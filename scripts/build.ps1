@@ -223,7 +223,10 @@ if ($Package) {
             $sp = Join-Path $Root "scripts\$sc"
             if (Test-Path $sp) { Copy-Item $sp (Join-Path $stageScripts $sc) -Force }
         }
-        Copy-Item (Join-Path $Root "README.md") (Join-Path $stageDir "README.md") -Force
+        foreach ($docFile in @("README.md", "LICENSE", "THIRD_PARTY_LICENSES.txt")) {
+            $dp = Join-Path $Root $docFile
+            if (Test-Path $dp) { Copy-Item $dp (Join-Path $stageDir $docFile) -Force }
+        }
 
         $zipName = "saeot-v$Version-win11-$a.zip"
         $zipPath = Join-Path $ReleaseDir $zipName

@@ -5,6 +5,7 @@
   <a href="https://github.com/sky923/saeot/releases"><img src="https://img.shields.io/github/v/release/sky923/saeot?include_prereleases&style=flat-square&color=059669" alt="Pre-Release" /></a>
   <a href="https://github.com/sky923/saeot/stargazers"><img src="https://img.shields.io/github/stars/sky923/saeot?style=flat-square" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/Windows%2011-x64%20%7C%20x86%20%7C%20ARM64-0078d4?style=flat-square" alt="Windows 11 x64 x86 ARM64" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT%20(FTL%20%2B%20BSD--2--Clause)-blue?style=flat-square" alt="License" /></a>
   <img src="https://img.shields.io/badge/i18n-한국어%20%7C%20English%20%7C%20Extensible-6366f1?style=flat-square" alt="Multilanguage" />
 </p>
 
@@ -97,3 +98,14 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 6. [06-changelog-and-worklog.md](docs/06-changelog-and-worklog.md) — 전체 개발 작업 내역 및 테스트 검증 결과 기록
 7. [07-color-emoji-rendering.md](docs/07-color-emoji-rendering.md) — macOS 스타일 컬러 이모지(COLRv1/COLRv0/sbix/CBDT) 및 레거시 타이틀바 렌더링 명세
 8. [lang/README.md](lang/README.md) — 다국어 언어팩 추가 및 번역 가이드
+
+---
+
+## 라이선스 및 오픈소스 고지 (License & Third-Party Notices)
+
+- **새옷 (`saeot`) 소스코드**: [MIT License](LICENSE)
+- **서드파티 구성요소 및 전문 고지**: [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)
+  - **FreeType 2.13.3**: **The FreeType Project License (FTL)** 선택 (이중 라이선스 FTL / GPLv2+ 중 MIT 호환 허용적 라이선스인 FTL 채택)
+    > Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org). All rights reserved.
+  - **MinHook v1.3.4 & HDE 32/64** *(x86/x64 빌드)*: **BSD 2-Clause License**
+  - **ARM64 인라인 훅 백엔드** (`src/hook/arm64_hook.cpp`): **MIT License** (자체 구현, 외부 의존성 0개)
