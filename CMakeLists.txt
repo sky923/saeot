@@ -1,0 +1,148 @@
+cmake_minimum_required(VERSION 3.25)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+cmake_policy(SET CMP0141 NEW)
+set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+
+project(saeot VERSION 1.4.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Detect target architecture (x64, x86, arm64) cleanly across MSVC/Ninja/VS generators
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" SAEOT_PROC_LOWER)
+if(SAEOT_PROC_LOWER MATCHES "arm64|aarch64" OR CMAKE_GENERATOR_PLATFORM MATCHES "^[Aa][Rr][Mm]64$")
+    set(SAEOT_ARCH_ARM64 TRUE)
+    set(SAEOT_ARCH_NAME "arm64")
+    set(SAEOT_HOOK_NAME "saeot_hookarm64")
+elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(SAEOT_ARCH_X64 TRUE)
+    set(SAEOT_ARCH_NAME "x64")
+    set(SAEOT_HOOK_NAME "saeot_hook64")
+else()
+    set(SAEOT_ARCH_X86 TRUE)
+    set(SAEOT_ARCH_NAME "x86")
+    set(SAEOT_HOOK_NAME "saeot_hook32")
+endif()
+
+message(STATUS "Configuring saeot (새옷) v${PROJECT_VERSION} for Windows 11 [${SAEOT_ARCH_NAME}]")
+
+# Force static MSVC CRT (/MT) across all targets including FreeType and MinHook
+# so injected hook DLLs have ZERO external VC++ runtime DLL dependencies!
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    add_compile_options(/W3 /EHsc /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN)
+    add_compile_options($<$<CONFIG:Release>:/O2>)
+endif()
+
+# ============================================================================
+# Third-Party Dependencies (Static builds, zero external DLL dependencies)
+# ============================================================================
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
+set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
+
+add_subdirectory(third_party/freetype EXCLUDE_FROM_ALL)
+if(NOT SAEOT_ARCH_ARM64)
+    add_subdirectory(third_party/minhook EXCLUDE_FROM_ALL)
+endif()
+
+# ============================================================================
+# Common Library (IPC, Config, Persistence, i18n, Safety, Watchdog, ACL)
+# ============================================================================
+add_library(saeot_common STATIC
+    src/common/saeot_shared.h
+    src/common/saeot_shared.cpp
+    src/common/saeot_config.h
+    src/common/saeot_config.cpp
+    src/common/saeot_safety.h
+    src/common/saeot_safety.cpp
+    src/common/saeot_i18n.h
+    src/common/saeot_i18n.cpp
+)
+target_include_directories(saeot_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(saeot_common PUBLIC advapi32 shell32 user32 gdi32)
+
+# ============================================================================
+# Core macOS FreeType Engine Library
+# ============================================================================
+add_library(saeot_engine STATIC
+    src/engine/macos_blending.h
+    src/engine/macos_blending.cpp
+    src/engine/macos_color_emoji.h
+    src/engine/macos_color_emoji.cpp
+    src/engine/macos_freetype_engine.h
+    src/engine/macos_freetype_engine.cpp
+)
+target_include_directories(saeot_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(saeot_engine PUBLIC saeot_common freetype)
+
+# ============================================================================
+# Injected Hook DLL (saeot_hook64 / saeot_hook32 / saeot_hookarm64)
+# ============================================================================
+set(SAEOT_HOOK_SOURCES
+    src/hook/saeot_hook_api.h
+    src/hook/hook_state.h
+    src/hook/hook_state.cpp
+    src/hook/gdi_hook.h
+    src/hook/gdi_hook.cpp
+    src/hook/dwrite_hook.h
+    src/hook/dwrite_hook.cpp
+    src/hook/d2d_gdiplus_hook.h
+    src/hook/d2d_gdiplus_hook.cpp
+    src/hook/titlebar_hook.h
+    src/hook/titlebar_hook.cpp
+    src/hook/dllmain.cpp
+)
+if(SAEOT_ARCH_ARM64)
+    list(APPEND SAEOT_HOOK_SOURCES src/hook/arm64_hook.cpp)
+endif()
+
+add_library(${SAEOT_HOOK_NAME} SHARED ${SAEOT_HOOK_SOURCES})
+if(SAEOT_ARCH_ARM64)
+    target_link_libraries(${SAEOT_HOOK_NAME} PRIVATE saeot_engine saeot_common gdi32 user32 advapi32)
+else()
+    target_link_libraries(${SAEOT_HOOK_NAME} PRIVATE saeot_engine saeot_common minhook gdi32 user32 advapi32)
+endif()
+
+# ============================================================================
+# Architecture-Specific Executables
+# ============================================================================
+# All 3 architectures (x64, x86, arm64) build standalone saeot_svc, saeot_tray,
+# saeot_cli, and saeot_tests so users on any Windows 11 arch can run natively!
+# x86 additionally builds saeot_helper32 for WoW64 injection from x64/arm64 hosts.
+add_executable(saeot_svc WIN32
+    src/service/injector.h
+    src/service/injector.cpp
+    src/service/main.cpp
+)
+target_link_libraries(saeot_svc PRIVATE saeot_common user32 advapi32)
+
+add_executable(saeot_tray WIN32
+    src/tray/main.cpp
+)
+target_link_libraries(saeot_tray PRIVATE saeot_engine saeot_common user32 gdi32 shell32 comctl32 dwmapi)
+
+add_executable(saeot_cli
+    src/cli/main.cpp
+)
+target_link_libraries(saeot_cli PRIVATE saeot_common user32 advapi32)
+
+add_executable(saeot_tests
+    tests/saeot_tests.cpp
+)
+target_link_libraries(saeot_tests PRIVATE saeot_engine saeot_common user32 gdi32 dwrite uxtheme)
+add_dependencies(saeot_tests ${SAEOT_HOOK_NAME})
+
+if(SAEOT_ARCH_X86)
+    add_executable(saeot_helper32 WIN32
+        src/service/injector.h
+        src/service/injector.cpp
+        src/service/helper32_main.cpp
+    )
+    target_link_libraries(saeot_helper32 PRIVATE saeot_common user32 shell32 advapi32)
+endif()

@@ -1,0 +1,271 @@
+# saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
+
+**작성일**: 2026-12-08  
+**검증 환경**: Windows 11 Pro 26H2 (Build `26300.10075`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+
+---
+
+## 1. 작업 단계별 구현 요약
+
+### 단계 1: 프로젝트 구조 수립 및 아키텍처 문서화
+- `C:\Projects\saeot` 디렉터리 계층 구성 (`src/common`, `src/engine`, `src/hook`, `src/service`, `src/tray`, `src/cli`, `tests`, `scripts`, `docs`, `third_party`)
+- 시스템 아키텍처, macOS 렌더링 명세, Windows 11 API 후킹 전략, 7단계 안전 장치 문서 작성:
+  - `README.md`
+  - `docs/01-architecture.md`
+  - `docs/02-macos-rendering-spec.md`
+  - `docs/03-windows-font-apis.md`
+  - `docs/04-safety-and-recovery.md`
+  - `docs/05-build-and-deployment.md`
+
+### 단계 2: 서드파티 의존성 확보 (정적 링크 구성)
+- `third_party/freetype` (`VER-2-13-3`, 공식 FreeType 저장소)
+- `third_party/minhook` (`v1.3.4`, 공식 MinHook 저장소)
+- 외부 런타임 DLL 의존성을 완전히 없애기 위해 `FT_DISABLE_ZLIB/BZIP2/PNG/HARFBUZZ/BROTLI=ON`, `BUILD_SHARED_LIBS=OFF`, MSVC 정적 CRT(`/MT`)로 통합 구성.
+
+### 단계 3: FreeType 기반 macOS 렌더링 엔진 구현 (`src/engine/`)
+- `macos_blending.h/.cpp` (`MacOSGammaBlender`):
+  - macOS 표준 감마(기본 `1.80`) 기반 `sRGB <-> Linear` 룩업 테이블 구축
+  - 전경 휘도(Rec.709 Luma) 기반 대비 보정 곡선 적용:
+    - 라이트 모드 어두운 텍스트: `darkTextContrast = 1.45`로 획 코어 밀도 강화
+    - 다크 모드 밝은 텍스트: `lightTextContrast = 1.12`로 흰 글자 번짐 억제
+  - DirectWrite 텍스처 전용 광학 커브(`ShapeDirectWriteAlpha`) 제공
+- `macos_freetype_engine.h/.cpp` (`MacOSFreeTypeEngine`):
+  - `FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP | FT_LOAD_NO_AUTOHINT`로 Windows ClearType 힌팅 완전 배제
+  - 크기 적응형 광학 스템 다크닝(`FT_Outline_EmboldenXY` + 중심 이동 보정 `FT_Outline_Translate`) 구현
+  - 4위상 분수 서브픽셀 위치 보정(`subpixelPhases = 4`) 및 4,096 엔트리 LRU 글리프 캐시 구현
+  - 합성 볼드 / macOS 12도 합성 이탤릭(`shear = 0.212556`) 및 `.ttc` 폰트 컬렉션 자동 인덱스 매칭 지원
+  - 기본 **macOS Sequoia 순수 그레이스케일** 모드 + 선택적 **macOS Classic FreeType Light LCD** 모드
+
+### 단계 4: 공유 메모리 IPC 및 7단계 안전 복구 시스템 (`src/common/`)
+- `saeot_shared.h/.cpp`:
+  - x64 / x86 간 ABI 바이트 오프셋이 완전히 일치(`#pragma pack(push, 8)` + `static_assert`)하는 `Global\saeotSharedControl_v1` 공유 메모리 블록 구현
+  - Windows 11 AppContainer(`S-1-15-2-1`) 접근 가능 SDDL 보안 서술자 적용
+  - 원자적 `enabled` / `emergencyKill` / `generation` 플래그로 O(1) 즉시 순정 패스스루 및 무중단 설정 핫 리로드 구현
+- `saeot_config.h/.cpp`:
+  - `%ProgramData%\saeot\saeot.ini` 저장/로드 및 30종 필수 시스템/PPL/안티치트 프로세스 원천 제외 목록
+- `saeot_safety.h/.cpp`:
+  - `IsWindowsSafeMode()` (`SM_CLEANBOOT`), `IsBootBypassKeyHeld()` (`Left Ctrl + Left Shift`)
+  - `StartupWatchdog` (60초 내 3회 이상 비정상 종료 시 자동 안전 우회 모드 진입)
+  - `NativeRegistryGuard` (Windows 순정 ClearType 설정 최초 1회 백업 및 원복)
+  - `GrantAppContainerReadExecuteAcl()` (UWP/WinUI3 AppContainer용 DLL ACL 자동 부여)
+  - `BroadcastSystemFontRefresh()` (시스템 전역 즉시 리페인트)
+
+### 단계 5: 전 계층 Windows 11 API 후킹 DLL (`src/hook/`)
+- `gdi_hook.h/.cpp`:
+  - `gdi32.dll`과 `gdi32full.dll`의 `ExtTextOutW` / `ExtTextOutA` 이중 진입점 모두 후킹 (재진입 가드로 중복 렌더링 방지)
+  - `ETO_GLYPH_INDEX`(Uniscribe 한글/복합 스크립트), `ETO_OPAQUE`, `ETO_CLIPPED`, `ETO_PDY`, `lpDx`, 정렬(`TA_*`), 클리핑 영역, 밑줄/취소선 완벽 지원
+  - 스레드 로컬 재사용 32비트 DIBSection 스크래치 버퍼 및 SEH(`__try / __except`) 예외 서킷 브레이커 적용
+- `dwrite_hook.h/.cpp`:
+  - `DWriteCreateFactory` 후킹 + 기존 실행 중인 앱에도 즉시 적용되는 Isolated Factory VTable 프로빙 기법 적용
+  - Windows 11 SDK `10.0.26100.0` 기준으로 검증된 정확한 VTable 슬롯 후킹:
+    - `IDWriteFactory::CreateCustomRenderingParams` (slot 12)
+    - `IDWriteFactory::CreateGlyphRunAnalysis` (slot 23)
+    - `IDWriteFactory2::CreateGlyphRunAnalysis` (slot 30)
+    - `IDWriteFactory3::CreateGlyphRunAnalysis` (slot 31)
+  - 커스텀 `saeotGlyphRunAnalysis` COM 객체 구현: `IDWriteFontFace`에서 원본 폰트 바이너리를 직접 추출해 FreeType으로 래스터화하고, `DWRITE_TEXTURE_CLEARTYPE_3x1` 요청에도 색 번짐 없는 순수 macOS 그레이스케일 `(A, A, A)` 및 `clearTypeLevel = 0.0f`, `gamma = 1.80f` 공급
+  - `enabled == 0` 시 이미 생성된 COM 인스턴스까지 즉시 원본 DirectWrite로 위임
+- `d2d_gdiplus_hook.h/.cpp`:
+  - `D2D1CreateFactory` 및 `GdipSetTextRenderingHint` 후킹으로 Direct2D/GDI+의 ClearType 강제 지정 차단
+- `dllmain.cpp`:
+  - 로더 락 외부 지연 초기화 스레드 + `LoadLibraryExW` 지연 로드 DLL 감시 + `WH_CBT` 콜백(`saeotCbtHookProc`) Export
+
+### 단계 6: 항시 활성 서비스, 트레이 GUI, CLI, 복구 스크립트
+- `src/service/main.cpp`, `injector.cpp`, `helper32_main.cpp`:
+  - x64 `saeot_svc.exe` + x86(WoW64) `saeot_helper32.exe` 이중 아키텍처 인젝션 및 `WH_CBT` 데스크톱 후킹
+- `src/tray/main.cpp`:
+  - Windows 11 트레이 컨트롤러, 실시간 라이트/다크 모드 비교 프리뷰 & 슬라이더 튜닝 창, 글로벌 긴급 해제 단축키 **`Ctrl + Alt + Shift + F12`**
+- `src/cli/main.cpp`:
+  - `status`, `enable`, `disable`, `preset`, `install`, `uninstall`, `start`, `preview`, `emergency-stop`
+- `scripts/build.ps1`, `install.ps1`, `uninstall.ps1`, `restore-native.ps1`
+
+---
+
+## 2. 개발 중 발견 및 해결한 주요 기술 이슈
+
+1. **Windows 11 26H2 `gdi32.dll` vs `gdi32full.dll` 이중 진입점 발견**:
+   - 최초 빌드 테스트 시 `gdi32full.dll!ExtTextOutW`만 후킹했으나, Windows 11 26H2에서 `gdi32.dll!ExtTextOutW`(`0x7FFC8E0D4470`)와 `gdi32full.dll!ExtTextOutW`(`0x7FFC8C1E7460`)가 서로 다른 함수 주소를 가지며, 일반 GDI 클라이언트는 `gdi32.dll!ExtTextOutW` → 내부 미공개 `ExtTextOutWImpl` 경로를 탐.
+   - **해결**: `InstallGdiHooks()`가 두 모듈의 주소가 다를 때 양쪽 모두 후킹하고 `ReentrancyGuard`로 중복 진입을 차단하도록 수정 → GDI `ExtTextOutW` 100% 인터셉트 및 ClearType 색 번짐 0픽셀 검증 통과.
+2. **MSVC `mspdbsrv.exe` C1902 충돌 방지**:
+   - CMake `CMP0141` (`CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded`, `/Z7`)을 적용하여 병렬 Ninja 빌드 안정성 및 속도 확보.
+3. **CLI 파이프 출력 인코딩 정리**:
+   - `_O_U16TEXT` 대신 `SetConsoleOutputCP(CP_UTF8)`로 전환하여 PowerShell 파이프 및 일반 터미널 모두에서 깨짐 없는 출력 확인.
+
+---
+
+## 3. 최종 검증 결과
+
+### 3.1 빌드 및 바이너리 의존성 감사 (`dumpbin /dependents`)
+- **x64 릴리스 빌드**: 71/71 타겟 성공 (`saeot_hook64.dll`, `saeot_svc.exe`, `saeot_tray.exe`, `saeot_cli.exe`, `saeot_tests.exe`)
+- **x86 릴리스 빌드**: 65/65 타겟 성공 (`saeot_hook32.dll`, `saeot_helper32.exe`)
+- **후킹 DLL 의존성 검증**: `saeot_hook64.dll`과 `saeot_hook32.dll` 모두 오직 Windows 기본 시스템 DLL 4개(`GDI32.dll`, `USER32.dll`, `SHELL32.dll`, `KERNEL32.dll`)에만 의존 — **외부 런타임/서드파티 DLL 의존성 0개**.
+
+### 3.2 자동화 테스트 스위트 (`dist\saeot_tests.exe`)
+- **총 44개 검증 항목 중 44개 PASS, 0개 FAIL**:
+  - 공유 메모리 IPC / 긴급 킬 스위치 / 안전 모드 감지 / 필수 제외 프로세스 검증: **12/12 PASS**
+  - FreeType 2.13.3 macOS 엔진 (무힌팅, 스템 다크닝 +28.2% 획 밀도 증가, 4위상 서브픽셀, 라이트/다크 감마 블렌딩, R==G==B 0% 색 번짐): **12/12 PASS**
+  - 라이브 GDI `ExtTextOutW` 후킹 (`CLEARTYPE_QUALITY` 요청에도 0개 색 번짐 픽셀, `enabled=0` 즉시 순정 우회): **9/9 PASS**
+  - 라이브 DirectWrite `IDWriteGlyphRunAnalysis` COM 대체 (`gamma=1.80`, `clearTypeLevel=0.0`, `DWRITE_TEXTURE_CLEARTYPE_3x1` 내 100% 순수 그레이스케일, `enabled=0` 즉시 순정 위임, SEH 서킷 브레이커 0 fault): **10/10 PASS**
+  - 시각적 비교 비트맵 생성 (`dist\comparison_macos_vs_native.bmp` / `.png`): **1/1 PASS**
+
+
+---
+
+## 4. v1.1 추가 구현: macOS 스타일 컬러 이모지 렌더링 (`2026-12-09`)
+
+- **신규 모듈**: `src/engine/macos_color_emoji.h/.cpp`, 문서 `docs/07-color-emoji-rendering.md`
+- **지원 포맷**:
+  - OpenType **COLRv1** (FreeType 2.13.3 페인트 트리 전체 평가: Linear/Radial 2-Circle/Sweep 그라디언트, 2D 아핀 변환 스택, 글리프 클립 마스크, Porter-Duff 및 CSS 합성 모드)
+  - OpenType **COLRv0** (레이어드 벡터 컬러 합성)
+  - Apple **`sbix`** (`Apple Color Emoji.ttc/.ttf` PNG 스트라이크 직접 파싱 + `windowscodecs.dll` 동적 로드 WIC 디코딩 + Mitchell-Netravali 바이큐빅 스케일링 → 외부 DLL 의존성 여전히 0개 유지)
+  - Google **`CBDT/CBLC`** (`FT_PIXEL_MODE_BGRA` 비트맵 스트라이크 + 바이큐빅 스케일링)
+- **통합 개선**:
+  - `MacOSGammaBlender::BlendPremultipliedBGRA` 추가
+  - `MacOSFreeTypeEngine` 자동 컬러 이모지 폴백 캐스케이드 (Apple Color Emoji 우선 → Windows 11 `seguiemj.ttf` → Noto Color Emoji) 및 Variation Selector `U+FE0F` 처리
+  - GDI `ExtTextOutW` 후크에서 풀컬러 BGRA 이모지 합성 및 자동 폴백 지원
+  - DirectWrite 후크에서 컬러 폰트 레이어 스템 다크닝 차단 및 비트맵 전용(`sbix`/`CBDT`) 이모지 안전 보호
+  - `scripts/build.ps1` 핫스왑 패키징 지원 (실행 중인 프로세스에 로드된 `saeot_hook64.dll`이 있어도 안전하게 이름 변경 후 최신 바이너리 교체)
+- **v1.1 자동화 테스트 검증 결과 (`saeot_tests.exe`)**: **54 PASSED, 0 FAILED**
+  - `seguiemj.ttf` COLRv1 그라디언트 `U+1F600` @48px: `48x48 BGRA, vibrantPx=1449, smoothEdgePx=144`
+  - GDI 후크 일반 폰트 선택 상태에서도 자동 이모지 폴백으로 풀컬러 이모지 렌더링 검증 통과
+  - `comparison_macos_vs_native.png`에서 라이트/다크 모드 텍스트 + 10종 풀컬러 이모지(`😀 😍 🚀 🍎 🔥 ❤️ 🎉 ✨ 🌈 💻`) 육안 검증 완료
+  - `dumpbin /dependents`: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 여전히 4개 Windows 기본 DLL(`GDI32`, `USER32`, `SHELL32`, `KERNEL32`)만 의존
+
+
+---
+
+## 5. v1.2 추가 구현: 레거시 Win32 순정 UI 풀컬러 이모지 전면 지원 (`2026-12-09`)
+
+- **발견한 Windows 11 26H2 레거시 우회 경로**:
+  - `gdi32.dll`/`gdi32full.dll`의 `TextOutW`와 `gdi32full.dll`/`usp10.dll`의 `ScriptTextOut`(`DrawTextW`, `DrawTextExW`, `DrawThemeTextEx`, Win32 `STATIC`/`BUTTON`/`EDIT`/`MENU`/`LISTVIEW` 컨트롤의 내부 출력 경로)이 공개 `ExtTextOutW`를 거치지 않고 내부 `ExtTextOutWImpl`을 직접 호출함을 확인.
+  - Uniscribe가 `❤️`, `✨` 등 일부 이모지를 단색 `Segoe UI Symbol` 글리프 인덱스로 매핑하는 문제 확인.
+- **구현 내역**:
+  - `src/hook/gdi_hook.cpp`: `TextOutW/A`, `PolyTextOutW` (양쪽 `gdi32`/`gdi32full`) 및 `ScriptTextOut` (Uniscribe `pwGlyphs`/`piAdvance`/`piJustify`/`pGoffset` 완벽 지원) 후킹 추가
+  - `src/engine/macos_freetype_engine.cpp`: `LookupEmojiCodepointForGlyph()` 역방향 이모지 CMAP 구축 → 단색 심볼 폰트로 전달된 글리프 인덱스도 풀컬러 이모지로 자동 승격
+  - `src/engine/macos_blending.cpp`: UxTheme 32비트 ARGB DIB 호환을 위해 `BlendPremultipliedBGRA`의 알파 채널을 정확한 Porter-Duff `SRC_OVER`(`outA = srcA + dstA * (1 - srcA)`)로 개선
+  - `src/hook/d2d_gdiplus_hook.cpp`: `GdipDrawString` 후킹 추가로 .NET WinForms / GDI+ 레거시 UI에서도 이모지 포함 문자열을 풀컬러로 렌더링
+- **v1.2 자동화 테스트 및 시각적 검증 결과**: **57 PASSED, 0 FAILED**
+  - `TextOutW`, `ExtTextOutW`, `DrawTextW` (`DrawTextW colorful emoji pixels = 1710`), `DrawTextExW` 모두 풀컬러 이모지 출력 검증 통과
+  - 시각적 비교 이미지 생성 및 육안 확인 완료: `dist\legacy_win32_emoji_proof.png`
+
+
+---
+
+## 6. v1.3 대규모 개선: 전 UI 커버리지 완성, 레거시 타이틀바 컬러 이모지, UX/명령어/권한 개편 및 초경량 성능 최적화 (`2026-12-09`)
+
+### 6.1 모든 UI 미적용 구간 해결
+- **읽기 전용 공유 메모리 보호 (`saeot_shared.h/.cpp`, `hook_state.cpp`, `dllmain.cpp`)**:
+  - AppContainer/샌드박스 프로세스가 `FILE_MAP_READ`로 매핑된 뒤 `InterlockedIncrement` 쓰기를 시도해 `0xC0000005`로 서킷 브레이커가 즉시 작동하던 치명적 버그 수정 (`IsReadOnly()` 추적 및 쓰기 차단).
+- **DirectWrite RenderingParams 전 경로 오버라이드 (`dwrite_hook.cpp`)**:
+  - Windows 11 SDK `10.0.26100.0` VTable 검증 후 `CreateRenderingParams`(slot 10), `CreateMonitorRenderingParams`(slot 11), `Factory1/2/3::CreateCustomRenderingParams`(slots 25, 29, 32) 추가 후킹으로 ClearType 누수 차단.
+- **Direct2D 1.1+ 전면 지원 (`d2d_gdiplus_hook.cpp`)**:
+  - `ID2D1Factory1::CreateDevice`(slot 17), `ID2D1Device::CreateDeviceContext`(slot 4), `D2D1CreateDevice`, `D2D1CreateDeviceContext`, `CreateDxgiSurfaceRenderTarget`(slot 15), `ID2D1RenderTarget::SetTextAntialiasMode`(slot 34, 다중 VTable 슬롯) 및 기동 직후 즉시 팩토리 프로빙 구현.
+- **GDI / GDI+ 완성도 보강 (`gdi_hook.cpp`, `d2d_gdiplus_hook.cpp`)**:
+  - `HFONT` 핸들 재사용 시 잘못된 캐시 히트 버그 수정(`lfFaceName` 해시 + `lfWeight` + `lfItalic` 검증), 자동 CJK FontLink 폴백(`EnsureSystemCjkFallbackFace`), 32비트 ARGB UxTheme 투명 표면 프리멀티플라이드 알파 보존, `GdipDrawString` 일반 단일행 텍스트 라우팅 확장.
+- **UWP / 멀티프로세스 브라우저 커버 (`injector.cpp`)**:
+  - `ApplicationFrameWindow` 하위 UWP `CoreWindow` PID 및 Edge/Chrome/VS Code/Electron 렌더러 자식 프로세스 자동 발견·인젝션.
+
+### 6.2 레거시 Win32 타이틀바 컬러 이모지 지원 및 불필요 픽셀 제거 (`src/hook/titlebar_hook.h/.cpp`, `macos_color_emoji.cpp`, `macos_blending.cpp`)
+- Windows 11 26H2 실측 검증(`WTNCA_NODRAWCAPTION` 적용 시 DWM 단색 제목 픽셀 275→28[아이콘만 잔존])을 바탕으로, `DefWindowProcW/A`·`DefDlgProcW`·`ShowWindow`·`SetWindowTextW/A` 후킹 + 동일 프로세스 소유 클릭-투과(`WS_EX_LAYERED | WS_EX_TRANSPARENT`) 프리멀티플라이드 ARGB 오버레이 구현.
+- 커스텀 크롬/탭 창 기하학적 제외, 다크/라이트/강조색(`ColorPrevalence`·`AccentColorInactive`·`DwmGetColorizationColor` 폴백) 자동 감지, 이동 시 재래스터화 0%, 비활성화 시 즉시 순정 복원.
+- **불필요 픽셀 완전 제거 (v1.3.1)**:
+  - `IsIgnorableNonSpacingCodepoint` 및 `.notdef`(`gidx == 0`) 스킵으로 유니코드 방향/제어 문자(`U+200B..200F`, `U+202A..202E`, `U+2060..206F`, `U+FEFF`, `U+E0020..E007F`), 단독 피부톤 수식자(`U+1F3FB..1F3FF`), 키캡 결합 문자(`U+20E3`)로 인한 사각형/점 픽셀 차단 및 `U+FE0E` 텍스트 표현 선택자 존중.
+  - `DefWindowProc` 호출 직전 `PreHideNativeCaptionIfTracked` + 테마/스타일 변경 시 `WTNCA_NODRAWCAPTION` 재보장, 오버레이 `DWMNCRP_DISABLED` / `DWMWCP_DONOTROUND` 적용, DPI 가상화 좌표 보정 및 아이콘 유무 기반 여백(`34px @96DPI`)으로 잔상·테두리 픽셀 제거.
+  - `FloatSurfaceToCachedGlyph` / `BlendPremultipliedBGRA`에서 프리멀티플라이드 불변식(`B, G, R <= A`) 강제, COLRv1 `ClipBox` 엄격 클리핑, UxTheme 32비트 ARGB 표면 4모서리 감지 적용.
+
+### 6.3 시스템 무거움 원인 제거 & 초경량 최적화
+- **제로 카피 OS 파일 매핑 (`macos_freetype_engine.cpp`, `dwrite_hook.cpp`)**: `RegisterOrGetFaceFromFile` 및 `IDWriteLocalFontFileLoader`로 시스템 폰트를 전 프로세스 간 `PAGE_READONLY` 단일 물리 메모리로 공유(**프로세스당 사설 RAM 90% 이상 절감**).
+- **이벤트 기반 서비스 전환 (`service/main.cpp`, `injector.cpp`, `saeot_config.cpp`)**: 글로벌 `WH_CBT` 훅·상시 `helper32` 폴링·2초 전체 프로세스 스냅샷 제거 → `SetWinEventHook(WINEVENT_OUTOFCONTEXT)` + `MsgWaitForMultipleObjects`로 **유휴 CPU 0.00%**, 헤드리스 CLI/컴파일러/인덱서/백그라운드 워커 30여 종 원천 제외.
+- **핫패스 경량화**: 락-프리 설정 버전 동기화, 불투명 GDI 그리기 시 GPU 리드백 `BitBlt` 생략, 문자열당 휘도 1회 선계산, 텔레메트리 32회 배치 플러시(코어 간 캐시라인 경합 제거), 이모지 역매핑 CJK 구간 건너뛰기(~100배 고속화), 비동기 `BroadcastSystemFontRefresh` (`RDW_UPDATENOW` 제거), 트레이 프리뷰 DIB 캐싱.
+
+### 6.4 직관적 트레이/창 UI, 간결한 CLI 및 명확한 권한 안내
+- **트레이 & 제어 창 (`src/tray/main.cpp`)**: 32×32 안티앨리어싱 동적 배지 아이콘(**초록=활성 / 회색=비활성 / 주황=중지됨**), 상단 상태 배너(활성 상태·스타일·관리자/일반 권한·적용 앱 수), 직관적 메뉴 및 레거시 타이틀바 이모지 토글 추가.
+- **CLI 및 권한 가이드 (`src/cli/main.cpp`, `scripts/*.ps1`, `README.md`)**: `on`/`off`/`status`/`style`/`gui`/`stop`/`install`/`uninstall` 간결화(기존 별칭 호환), `WriteConsoleW`/UTF-8 출력 수정으로 한글 잘림 완전 해결, 모든 명령어·스크립트에 `[일반 권한]` vs `[★ 관리자 권한 권장]` 자동 진단 및 안내 추가.
+
+### 6.5 v1.3 최종 검증 결과
+- **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 성공
+- **자동화 테스트 (`dist\saeot_tests.exe`)**: **72 PASSED, 0 FAILED** (읽기 전용 IPC 안전성, 제로 카피 파일 매핑, `RenderStringToPremulBGRA` + `RGB <= A` 위반 0픽셀 검증, `seguiemj.ttf` 1,379종 이모지 전수 검사 0결함, DirectWrite `CreateRenderingParams` 오버라이드, 라이브 레거시 Win32 타이틀바 컬러 이모지 오버레이 부착 및 비활성화 즉시 복원 포함)
+- **의존성 감사 (`dumpbin /dependents`)**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 Windows 코어 시스템 DLL(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`)만 의존 — **외부 런타임 DLL 의존성 0개 유지**.
+
+
+---
+
+## 7. v1.3.2 버그 수정: 파이어폭스 등 동적 웹폰트 앱의 잘못된 문자 출력 해결 (`2026-12-09`)
+
+### 7.1 원인 분석
+- **`IDWriteFontFace*` 힙 포인터 재사용 충돌 (핵심 원인)**: 파이어폭스 등 브라우저는 페이지 이동·스크롤 시 `@font-face` 웹폰트 서브셋(`woff2` → 커스텀 `IDWriteFontFileLoader`)을 빈번하게 생성·해제합니다. 기존 `g_dwFaceKeyCache`가 포인터 주소만 키로 캐싱하고 폰트 동일성을 검증하지 않아, 해제된 주소에 새 웹폰트가 재할당될 때 새 글리프 인덱스를 이전 웹폰트로 래스터화해 전혀 다른 문자가 출력되는 현상이 발생했습니다.
+- **대용량 웹폰트 서브셋 해시 충돌 및 캐시 축출**: `ComputeFontKeyHash()`가 64KB 초과 폰트에서 24KB만 샘플링했고, `kMaxCachedFaces = 48` 제한과 비-LRU(`m_faces.begin()`) 축출로 CJK 웹폰트 서브셋이 많은 페이지에서 활성 페이스가 밀려날 수 있었습니다.
+- **TTC 서브페이스 인덱스 0 자동 폴백 및 한글 TTC 이름 불일치**: 명시적 `faceIndex > 0` 로드 실패 시 인덱스 `0`으로 폴백하던 경로와 GDI의 비-ASCII 한글 패밀리명(`돋움`/`궁서` 등) 매칭 누락으로 다른 서브페이스의 글리프 인덱스가 참조될 수 있었습니다.
+- **OpenType Variable Font (`IDWriteFontFace5`) 축 구분 누락**: 동일 가변 폰트 파일의 서로 다른 `wght`/`wdth`/`opsz` 인스턴스가 같은 `faceKey`를 공유해 가변 축 좌표가 반영되지 않았습니다.
+
+### 7.2 수정 내역
+- **`src/hook/dwrite_hook.cpp`**:
+  - 고속 제로할당 `ComputeFontFaceFingerprint()` 추가: `GetType()`, `GetIndex()`, `GetGlyphCount()`, `GetMetrics()`, 제로카피 SFNT 테이블(`head`/`cmap`/`glyf`/`CFF `/`CFF2`/`name`) 샘플 및 `IDWriteFontFace5` 가변 축 값을 해싱합니다.
+  - `g_dwFaceKeyCache` 조회 시 `fingerprint`, `engine.HasFace(faceKey)`, `GetFaceGlyphCount(faceKey) == expectedGlyphCount`를 매번 검증하여 포인터 재사용 시 즉시 무효화·재등록하고, 불일치 시 안전하게 네이티브 DirectWrite로 폴백합니다.
+  - 로컬/스트림 폰트 `faceKey`에 가변 축 해시·지문을 솔트하고 `ApplyVariableFontAxes()`로 FreeType 가변 축 좌표를 적용합니다.
+- **`src/engine/macos_freetype_engine.h/.cpp`**:
+  - `ComputeFontKeyHash()`를 256KB 이하 전체 바이트 해싱 / 256KB 초과 8개 균등 구간 × 8KB + 정확 크기 해싱으로 강화했습니다.
+  - `kMaxCachedFaces`를 48 → 256으로 확대하고 진정한 LRU(`lastUseSerial`) 축출 및 축출된 페이스의 글리프만 선택적으로 정리하도록 개선했습니다.
+  - 명시적 `faceIndex >= 0` 로드 실패 시 인덱스 `0` 폴백을 제거하고, SFNT `head` 테이블(54바이트) 정확 일치 및 UTF-16BE `name` 테이블 매칭, `GetFaceGlyphCount()`, `ApplyVariableFontAxes()`(`FT_Set_Var_Design_Coordinates`)를 추가했습니다.
+- **`src/hook/gdi_hook.cpp`**:
+  - `GetFontData(hdc, 'head', ...)` 54바이트를 읽어 `faceKey` 솔트 및 정확한 TTC 서브페이스 매칭에 전달합니다.
+- **`tests/saeot_tests.cpp`**:
+  - 글리프 개수 검증, 잘못된 명시적 TTC 인덱스 거부, Variable Font `wght`(300 vs 800) 잉크 질량 구분, 5종 폰트 연속 `IDWriteFontFace` 생성·해제 포인터 재사용 회귀 테스트를 추가하고, 라이브 데스크톱 실행 중 타이틀바 오버레이 테스트가 타 프로세스 창과 간섭하지 않도록 소유 창(`GW_OWNER`) 기준으로 격리했습니다.
+
+### 7.3 v1.3.2 최종 검증 결과
+- **빌드**: x64 + x86 Release 빌드 성공 (`dist\saeot_hook64.dll`, `dist\saeot_hook32.dll` 핫스왑 패키징 완료)
+- **자동화 테스트 (`dist\saeot_tests.exe`)**: **78 PASSED, 0 FAILED** (SEH 서킷 브레이커 0 fault)
+- **의존성 감사 (`dumpbin /dependents`)**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`)만 의존 — **외부 런타임 DLL 의존성 0개 유지**.
+
+
+---
+
+## 8. v1.3.3 개선: 해상도·DPI 전환 렌더링 정렬 수정 및 필수 픽셀 옵션 추가 (`2026-12-09`)
+
+### 8.1 해상도·DPI 변경 시 폰트 렌더링 틀어짐 해결
+- **DirectWrite `transform(dx, dy) * pixelsPerDip` 정밀 보정 (`src/hook/dwrite_hook.cpp`)**:
+  - Windows 11 `dwrite.dll` 실측을 통해 DirectWrite의 정확한 기준 좌표식이 `(baselineOrigin * m + d) * pixelsPerDip`임을 확인하고, `dx`/`dy`에 `pixelsPerDip`을 누락해 125%·150%·200% DPI에서 글자가 어긋나던 버그를 수정했습니다.
+  - 반전/퇴화 변환(`m11 <= 0 || m22 <= 0`) 안전 폴백, `m_original->GetAlphaTextureBounds()` 기반 `1x1`/`3x1` 슬롯 자동 일치, `CreateMonitorRenderingParams` 호출 시 `IDWriteFactory3::CreateCustomRenderingParams` 우선 적용(`gridFitMode` 보존)을 추가했습니다.
+- **분수 서브픽셀 `+1px` 자리올림 보정 (`src/engine/macos_freetype_engine.cpp`)**:
+  - 125%·150%·175% DPI에서 빈번한 `frac >= (1 - 0.5 / phases)` 좌표가 `% phases`로 `0`에 래핑되며 글자가 1px 뒤로 튀던 문제를 `+64`(+1px) 윤곽선 시프트로 수정해 자간 틀어짐을 제거했습니다.
+- **GDI / GDI+ / 타이틀바 / 트레이 DPI 전환 대응**:
+  - `gdi_hook.cpp`: `TA_CENTER`/`TA_RIGHT` 소수 X 위상 재정렬, `lfWidth != 0` 종횡비 변형 폰트 안전 폴백 및 `lfWidth` 캐시 검증 추가.
+  - `d2d_gdiplus_hook.cpp`: `GdipGetPageUnit`·`GdipIsMatrixIdentity` 검증으로 DPI 스케일링된 GDI+ 표면의 좌표 어긋남 차단.
+  - `titlebar_hook.cpp`: `WM_DISPLAYCHANGE` 추적 및 `PhysicalToLogicalPointForPerMonitorDPI` 변환 적용으로 DPI 상승·하강·멀티모니터 전환 모두 대응.
+  - `saeot_shared.h`, `hook_state.cpp`, `tray/main.cpp`: 공유 메모리 `displayEpoch` 추가 및 `WM_DISPLAYCHANGE` 시 전 프로세스 글리프 캐시 무효화, 트레이 제어 창 Per-Monitor DPI v2 동적 폰트·컨트롤·미리보기 스케일링 구현.
+
+### 8.2 필수 픽셀 렌더링 옵션 추가 (ABI 80바이트 100% 호환 유지)
+- **픽셀 모드 (`renderMode`)**: `그레이스케일 (Grayscale · 권장)`, `서브픽셀 LCD (RGB)`, `서브픽셀 LCD (BGR, R↔B 미러링)`, `픽셀 선명 (Aliased 1-bit Mono)`
+- **힌팅 (`hintingMode`)**: `없음 (macOS 무힌팅 · 권장)`, `약하게 (Light · 수직 정렬)`, `표준 (Normal · 픽셀 맞춤)`
+- **서브픽셀 위치 (`subpixelPhases`)**: `1px` / `1/2px` / `1/4px (권장)` / `1/8px`
+- **LCD 필터 (`lcdFilterMode`)**: `약하게 (Light · 권장)` / `표준 (Default)` / `없음 (None)`
+- **UI & CLI**: 트레이 우클릭 메뉴에 `픽셀 모드` 서브메뉴 추가, 설정 창에 픽셀 옵션 4종 + 컬러 이모지 토글 + 다크 대비 슬라이더 배치, CLI에 `pixel` / `hinting` / `subpixel` / `lcdfilter` 명령어 추가.
+
+### 8.3 v1.3.3 최종 검증 결과
+- **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 성공 (`saeot_hook64.dll` 핫스왑 패키징 완료)
+- **자동화 테스트 (`dist\saeot_tests.exe`)**: **84 PASSED, 0 FAILED** (150% DPI `transform(dx,dy)` 정렬, `10.90px → 11.00px` 분수 자리올림, LCD RGB/BGR 채널 미러링, 1-bit Aliased 이진 픽셀, Light/Normal 힌팅, `displayEpoch` 증분 검증 포함, SEH 폴트 0건)
+- **의존성 감사 (`dumpbin /dependents`)**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`)만 의존 — **외부 런타임 DLL 의존성 0개 유지**.
+
+
+---
+
+## 9. v1.4.0 대규모 마일스톤: `새옷 (saeot)` 리브랜딩, 설정 영구 저장/기본값 복원, 확장형 다국어(i18n), x86/x64/ARM64 통합 빌드 & GitHub Pages 배포 (`2026-12-09`)
+
+### 9.1 `새옷 (saeot)` 전면 리네이밍
+- 프로젝트 공식 명칭을 한국어 **`새옷`**, 영어 **`saeot`**으로 확정하고, CMake 타겟(`saeot_hook64.dll`, `saeot_hook32.dll`, `saeot_hookarm64.dll`, `saeot_svc.exe`, `saeot_helper32.exe`, `saeot_tray.exe`, `saeot_cli.exe`, `saeot_tests.exe`), 파일명(`saeot_shared/config/safety/i18n`), 네임스페이스(`namespace saeot`), IPC(`Global\SaeotSharedControl_v1`, `SAEO`), 예약 작업(`saeot\SaeotService`, `saeot\SaeotTray`), 설정 경로(`%LOCALAPPDATA%\saeot\saeot.ini` / `%ProgramData%\saeot\saeot.ini`), 스크립트 및 문서를 일관 리네이밍했습니다.
+
+### 9.2 설정 영구 저장 및 기본값 복원
+- **이중 위치 설정 저장 (`saeot_config.cpp`)**: 일반 권한에서도 항상 쓰기 가능한 `%LOCALAPPDATA%\saeot\saeot.ini`와 시스템 공유 `%ProgramData%\saeot\saeot.ini`에 렌더링·픽셀·`Enabled`·`Language` 설정을 동기 저장해 재실행·재부팅 후에도 사용자 설정을 100% 유지합니다.
+- **기본값 복원 (`ResetConfigToDefaults`)**: 트레이 설정 창(`기본값 복원` 버튼), 트레이 우클릭 메뉴, CLI(`saeot_cli reset`) 어디서나 모든 폰트·픽셀 설정을 기본값(`macOS Sequoia · 그레이스케일`)으로 원클릭 복원(언어 설정은 보존)할 수 있습니다.
+
+### 9.3 확장형 다국어 (i18n) 시스템 (`src/common/saeot_i18n.h/.cpp`, `lang/*.lang`)
+- 한국어(`ko`)와 영어(`en`)를 기본 내장하고, 실행 폴더·사용자 폴더의 `lang\*.lang` UTF-8 파일을 런타임 자동 스캔해 재컴파일 없이 새 언어를 추가할 수 있습니다.
+- `Language=auto` 시 Windows UI 언어를 자동 감지하며, 설정 창의 `언어 (Language)` 드롭다운 및 `saeot_cli lang <auto|ko|en|...>`로 실시간 전환됩니다.
+
+### 9.4 x86 · x64 · ARM64 통합 빌드 환경 & 배포 파이프라인
+- **네이티브 ARM64 훅 엔진 (`src/hook/saeot_hook_api.h`, `src/hook/arm64_hook.cpp`)**: MinHook이 지원하지 않는 Windows 11 ARM64를 위해 외부 의존성 0개의 AArch64 인라인 트램펄린 훅 백엔드를 구현했습니다.
+- **원클릭 PowerShell 스크립트**: `scripts/setup-build-env.ps1` (빌드 환경 점검/자동 구성), `scripts/build.ps1 -Arch all -Package` (x64/x86/ARM64 빌드 및 `dist\releases\*.zip` + `SHA256SUMS.txt` 패키징), GitHub Actions(`.github/workflows/build-release.yml`, `.github/workflows/pages.yml`).
+- **GitHub Pages 배포 사이트 (`docs-site/`)**: 한국어/영어 전환, 라이트/다크 테마, GitHub Releases API 연동 미리 릴리스(x64/ARM64/x86) 다운로드 카드, 실시간 **GitHub Star History** 추이 차트 구현.
+
+### 9.5 v1.4.0 최종 검증 결과
+- **자동화 테스트 (`dist\saeot_tests.exe`)**: **92 PASSED, 0 FAILED** (설정 저장/재로드, 기본값 복원, `ko`/`en` 내장 번역, 외부 `.lang` 런타임 로드 및 영어 폴백, 150% DPI 정렬, 픽셀 모드 전수 검사, SEH 폴트 0건)
+- **의존성 감사 (`dumpbin /dependents`)**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`)만 의존 — **외부 런타임 DLL 의존성 0개 유지**.

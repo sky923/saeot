@@ -1,0 +1,257 @@
+#pragma once
+
+#include "../common/saeot_shared.h"
+#include "macos_blending.h"
+
+#include <atomic>
+#include <cstdint>
+#include <list>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+struct FT_LibraryRec_;
+struct FT_FaceRec_;
+
+namespace saeot {
+
+enum SyntheticStyleFlags : uint32_t {
+    kSynthNone    = 0,
+    kSynthBold    = 1 << 0,
+    kSynthOblique = 1 << 1,
+};
+
+struct CachedGlyph {
+    int32_t width       = 0;   // In pixels (for LCD mode, pixels = byteWidth / 3; for Color BGRA, pixels = byteWidth / 4)
+    int32_t height      = 0;
+    int32_t pitch       = 0;   // Bytes per row
+    int32_t bearingX    = 0;   // Left bearing in pixels
+    int32_t bearingY    = 0;   // Top bearing in pixels (positive = above baseline)
+    int32_t advanceX26_6 = 0;  // Unhinted fractional advance in 26.6 fixed point
+    bool    isLcd       = false;
+    bool    isColorBgra = false; // True when pixels hold premultiplied 32-bit BGRA color emoji
+    std::vector<uint8_t> pixels; // Grayscale: W*H; LCD: W*3*H; ColorBGRA: W*4*H
+};
+
+struct FontFaceEntry {
+    uint64_t faceKey = 0;
+    int32_t  faceIndex = 0;
+    uint32_t numGlyphs = 0;
+    uint64_t lastUseSerial = 0;
+    bool     isColorFont = false;
+    bool     emojiReverseMapBuilt = false;
+    std::unordered_map<uint32_t, uint32_t> glyphToEmojiCp; // glyphIndex -> Unicode emoji codepoint
+
+    // Zero-copy shared OS file mapping (0 private RAM across all processes!)
+    HANDLE         hFile      = INVALID_HANDLE_VALUE;
+    HANDLE         hMapping   = nullptr;
+    const uint8_t* mappedView = nullptr;
+    size_t         mappedSize = 0;
+
+    // Heap fallback only for transient in-memory/web fonts
+    std::vector<uint8_t> fontBytes;
+    FT_FaceRec_* ftFace = nullptr;
+
+    FontFaceEntry() = default;
+    ~FontFaceEntry();
+    FontFaceEntry(const FontFaceEntry&) = delete;
+    FontFaceEntry& operator=(const FontFaceEntry&) = delete;
+};
+
+struct GlyphCacheKey {
+    uint64_t faceKey;
+    uint32_t glyphIndex;
+    uint32_t ppemX26_6;
+    uint32_t ppemY26_6;
+    uint8_t  subpixelPhase;
+    uint8_t  synthFlags;
+    uint8_t  renderMode;
+    uint8_t  allowColor;
+    uint8_t  hintingMode;
+    uint8_t  lcdFilterMode;
+
+    bool operator==(const GlyphCacheKey& o) const noexcept {
+        return faceKey == o.faceKey &&
+               glyphIndex == o.glyphIndex &&
+               ppemX26_6 == o.ppemX26_6 &&
+               ppemY26_6 == o.ppemY26_6 &&
+               subpixelPhase == o.subpixelPhase &&
+               synthFlags == o.synthFlags &&
+               renderMode == o.renderMode &&
+               allowColor == o.allowColor &&
+               hintingMode == o.hintingMode &&
+               lcdFilterMode == o.lcdFilterMode;
+    }
+};
+
+struct GlyphCacheKeyHash {
+    size_t operator()(const GlyphCacheKey& k) const noexcept {
+        uint64_t h = k.faceKey ^ (static_cast<uint64_t>(k.glyphIndex) * 0x9E3779B97F4A7C15ULL);
+        h ^= (static_cast<uint64_t>(k.ppemX26_6) << 17) | (static_cast<uint64_t>(k.ppemY26_6) >> 3);
+        h ^= (static_cast<uint64_t>(k.subpixelPhase) << 48) | (static_cast<uint64_t>(k.synthFlags) << 40) |
+             (static_cast<uint64_t>(k.renderMode) << 32) | (static_cast<uint64_t>(k.allowColor) << 56) |
+             (static_cast<uint64_t>(k.hintingMode) << 24) | (static_cast<uint64_t>(k.lcdFilterMode) << 28);
+        h ^= (h >> 33);
+        h *= 0xff51afd7ed558ccdULL;
+        h ^= (h >> 33);
+        return static_cast<size_t>(h);
+    }
+};
+
+// Computes a fast deterministic 64-bit FNV-1a hash for font keys.
+uint64_t ComputeFontKeyHash(const void* data, size_t size, uint64_t salt = 0);
+
+// Core FreeType engine implementing macOS CoreGraphics/CoreText font rendering.
+class MacOSFreeTypeEngine {
+public:
+    MacOSFreeTypeEngine();
+    ~MacOSFreeTypeEngine();
+
+    MacOSFreeTypeEngine(const MacOSFreeTypeEngine&) = delete;
+    MacOSFreeTypeEngine& operator=(const MacOSFreeTypeEngine&) = delete;
+
+    bool Initialize();
+    void Shutdown();
+
+    // Updates rendering parameters and invalidates glyph cache if rendering parameters changed.
+    void UpdateConfig(const SaeotConfig& config, uint32_t generation);
+    SaeotConfig GetConfig() const;
+
+    // Loads or retrieves a cached FreeType face from raw TTF/OTF/TTC font bytes.
+    // If faceIndex < 0 and hintFamilyName/expectedHeadTable54 is provided, searches TTC sub-faces for the exact match.
+    bool RegisterOrGetFaceFromMemory(
+        uint64_t faceKey,
+        const uint8_t* data,
+        size_t size,
+        int32_t faceIndex,
+        const wchar_t* hintFamilyName = nullptr,
+        bool hintBold = false,
+        bool hintItalic = false,
+        const uint8_t* expectedHeadTable54 = nullptr);
+
+    // Zero-copy OS file-mapped font loader (shares single physical copy across all processes!).
+    bool RegisterOrGetFaceFromFile(
+        uint64_t faceKey,
+        const std::wstring& filePath,
+        int32_t faceIndex = 0,
+        const wchar_t* hintFamilyName = nullptr,
+        bool hintBold = false,
+        bool hintItalic = false,
+        const uint8_t* expectedHeadTable54 = nullptr);
+
+    // Applies OpenType Variable Font design axis coordinates (e.g., wght/wdth/opsz from IDWriteFontFace5).
+    bool ApplyVariableFontAxes(uint64_t faceKey, const std::vector<std::pair<uint32_t, float>>& tagValuePairs);
+
+    bool HasFace(uint64_t faceKey) const;
+    uint32_t GetFaceGlyphCount(uint64_t faceKey) const;
+    bool IsColorFont(uint64_t faceKey) const;
+    bool HasColorGlyph(uint64_t faceKey, uint32_t glyphIndex) const;
+
+    // Reverse-maps a glyph index from a monochrome font (e.g. Segoe UI Symbol / Malgun Gothic
+    // selected by Uniscribe/GDI FontLink) back to an Emoji Unicode codepoint (or 0 if not an emoji).
+    uint32_t LookupEmojiCodepointForGlyph(uint64_t faceKey, uint32_t glyphIndex);
+
+    // Auto-loads the best installed system color emoji font (Apple Color Emoji -> Segoe UI Emoji -> Noto Color Emoji).
+    // Returns 0 if no color emoji font is available on the system.
+    uint64_t EnsureSystemEmojiFace();
+
+    // Auto-loads a memory-mapped CJK/Korean fallback font (Malgun Gothic -> Yu Gothic -> Microsoft YaHei).
+    uint64_t EnsureSystemCjkFallbackFace();
+
+    // Loads a font file from disk into the cache via zero-copy file mapping.
+    bool LoadFaceFromFile(uint64_t faceKey, const std::wstring& filePath, int32_t faceIndex = 0);
+
+    // Maps a Unicode codepoint to a glyph index for a loaded face.
+    uint32_t GetGlyphIndex(uint64_t faceKey, uint32_t codepoint);
+
+    // Gets unhinted kerning adjustment in 26.6 fixed point.
+    int32_t GetKerning26_6(uint64_t faceKey, uint32_t leftGlyph, uint32_t rightGlyph, float ppemX, float ppemY);
+
+    // Gets font ascent/descent in pixels at the requested ppem.
+    bool GetFaceMetricsPixels(uint64_t faceKey, float ppemY, float& outAscent, float& outDescent, float& outLineHeight);
+
+    // Rasterizes (or fetches from LRU cache) a single glyph using macOS rendering pipeline.
+    // When allowColor=true and face is a color emoji font, produces premultiplied 32-bit BGRA color emoji!
+    std::shared_ptr<const CachedGlyph> RasterizeGlyph(
+        uint64_t faceKey,
+        uint32_t glyphIndex,
+        float ppemX,
+        float ppemY,
+        float fractionalX,
+        uint32_t synthFlags,
+        bool allowColor = true,
+        uint8_t fgR = 0, uint8_t fgG = 0, uint8_t fgB = 0);
+
+    // Renders a UTF-16 string directly into a 32-bit BGRA top-down opaque pixel buffer.
+    bool RenderStringToBGRA(
+        uint64_t faceKey,
+        const wchar_t* text,
+        size_t length,
+        float ppem,
+        uint32_t synthFlags,
+        float baselineX,
+        float baselineY,
+        uint8_t fgR, uint8_t fgG, uint8_t fgB,
+        uint8_t* dstBGRA,
+        int32_t dstWidth,
+        int32_t dstHeight,
+        int32_t dstStrideBytes);
+
+    // Renders a UTF-16 string with macOS FreeType + full-color emoji + CJK fallback into a
+    // transparent premultiplied 32-bit ARGB buffer (for UpdateLayeredWindow titlebar overlays).
+    // If maxWidthPx > 0 and text overflows, cleanly truncates with ellipsis ("…").
+    bool RenderStringToPremulBGRA(
+        uint64_t faceKey,
+        const wchar_t* text,
+        size_t length,
+        float ppem,
+        uint32_t synthFlags,
+        float baselineX,
+        float baselineY,
+        float maxWidthPx,
+        uint8_t fgR, uint8_t fgG, uint8_t fgB,
+        uint8_t* dstBGRA,
+        int32_t dstWidth,
+        int32_t dstHeight,
+        int32_t dstStrideBytes);
+
+    std::shared_ptr<const MacOSGammaBlender> GetBlender() const;
+    size_t GetCachedGlyphCount() const;
+    size_t GetCachedFaceCount() const;
+    void ClearGlyphCache();
+
+private:
+    static constexpr size_t kMaxCachedGlyphs = 2048;
+    static constexpr size_t kMaxCachedFaces  = 256;
+
+    int32_t ResolveTtcFaceIndexLocked(
+        const uint8_t* data, size_t size, const wchar_t* hintFamily,
+        bool hintBold, bool hintItalic, const uint8_t* expectedHeadTable54);
+    void EvictFaceIfFullLocked();
+
+    mutable std::mutex m_mutex;
+    FT_LibraryRec_* m_ftLib = nullptr;
+    SaeotConfig m_config{};
+    std::atomic<uint32_t> m_configGenerationAtomic{0};
+    uint32_t m_configGeneration = 0;
+    uint64_t m_faceUseCounter = 0;
+    std::shared_ptr<MacOSGammaBlender> m_blender;
+
+    std::unordered_map<uint64_t, std::unique_ptr<FontFaceEntry>> m_faces;
+    uint64_t m_systemEmojiFaceKey = 0;
+    bool     m_systemEmojiProbed  = false;
+    uint64_t m_systemCjkFaceKey   = 0;
+    bool     m_systemCjkProbed    = false;
+
+    // LRU glyph cache
+    using LruList = std::list<std::pair<GlyphCacheKey, std::shared_ptr<const CachedGlyph>>>;
+    LruList m_glyphLru;
+    std::unordered_map<GlyphCacheKey, LruList::iterator, GlyphCacheKeyHash> m_glyphMap;
+};
+
+// Process-wide singleton engine instance used by hook layers.
+MacOSFreeTypeEngine& GetGlobalEngine();
+
+} // namespace saeot

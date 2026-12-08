@@ -1,0 +1,40 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace saeot::i18n {
+
+struct LanguageDescriptor {
+    std::wstring code;        // e.g., "ko", "en", "ja"
+    std::wstring displayName; // e.g., "한국어 (Korean)", "English"
+    bool         external = false;
+};
+
+// Initializes built-in languages (ko, en) and discovers external UTF-8 lang/*.lang files.
+void Initialize();
+
+// Reloads external *.lang files from <exe>\lang, %LOCALAPPDATA%\saeot\lang, %ProgramData%\saeot\lang.
+void ReloadExternalLanguages();
+
+// Sets active language ("auto", "ko", "en", or any loaded external language code).
+// Returns the resolved active language code (e.g. "ko" or "en").
+std::wstring SetLanguage(const std::wstring& langPref);
+
+// Returns the configured preference ("auto", "ko", "en", ...) and the resolved active code ("ko", "en", ...).
+std::wstring GetLanguagePreference();
+std::wstring GetActiveLanguageCode();
+
+// Returns all available languages (built-in ko/en + any discovered external *.lang files).
+std::vector<LanguageDescriptor> GetAvailableLanguages();
+
+// Translates a key into the active language (falls back to English, then key itself).
+std::wstring Tr(const char* key);
+
+// Formatted translation helper (printf-style %s/%d/%ld/%.2f using wide format string from Tr(key)).
+std::wstring TrFmt(const char* key, ...);
+
+// Loads an explicit .lang file directly (useful for testing or custom plugin language packs).
+bool LoadLanguageFile(const std::wstring& filePath);
+
+} // namespace saeot::i18n

@@ -1,0 +1,58 @@
+# saeot (새옷) English Language Pack
+# Encoding: UTF-8
+# To add a new language, copy this file to lang/<code>.lang (e.g. lang/ja.lang),
+# translate the values, and restart saeot — no recompilation required!
+
+meta.code=en
+meta.name=English
+
+app.name=saeot (새옷)
+app.title=saeot — macOS Font Rendering Engine
+app.title.active=saeot [Active · %s] — macOS Font Engine
+app.title.inactive=saeot [Paused · Windows Native] — macOS Font Engine
+app.title.stopped=saeot [Engine Stopped] — macOS Font Engine
+lang.auto=Auto (System Language)
+
+preset.sequoia=macOS Sequoia (Recommended · Balanced)
+preset.light=macOS Light (4K/HiDPI · Crisp)
+preset.strong=macOS Strong (1080p · Bold)
+preset.classic=macOS Classic (Light LCD)
+preset.custom=Custom
+
+pixel.grayscale=Grayscale (Recommended · 0% Fringing)
+pixel.rgb=Subpixel LCD (RGB)
+pixel.bgr=Subpixel LCD (BGR)
+pixel.aliased=Aliased 1-bit (Crisp Pixel)
+pixel.native=Windows Native (Bypass)
+
+hinting.none=None (macOS Unhinted · Recommended)
+hinting.light=Light (Vertical Grid-Fit)
+hinting.normal=Normal (Full Pixel Grid-Fit)
+
+subpixel.1=1px (Integer Pixel Snap)
+subpixel.2=1/2px (2 Phases)
+subpixel.4=1/4px (macOS Default)
+subpixel.8=1/8px (Ultra-Fine)
+
+lcdfilter.light=Light (Recommended · Soft)
+lcdfilter.default=Default (Balanced 5-tap)
+lcdfilter.none=None (Raw Subpixel)
+
+gui.banner.active=saeot macOS Font Rendering Active
+gui.banner.inactive=Paused — Using Windows Native Fonts
+gui.banner.stopped=Background Engine Stopped — Click below to start
+gui.preview.title=saeot Live Preview (Light / Dark + Pixel Options)
+gui.lbl.style=Style Preset:
+gui.lbl.pixel=Pixel Mode:
+gui.lbl.hinting=Hinting (Grid-Fit):
+gui.lbl.subpixel=Subpixel Pos:
+gui.lbl.lcdfilter=LCD Filter:
+gui.lbl.language=Language:
+gui.chk.color_emoji=Enable Color Emoji
+gui.chk.titlebar_emoji=Legacy Titlebar Color Emoji
+gui.btn.turn_off=Pause saeot (Windows Native)
+gui.btn.turn_on=Enable saeot (macOS Fonts)
+gui.btn.start_on=Start Engine & Enable saeot
+gui.btn.apply=Save & Apply
+gui.btn.reset=Reset Defaults
+gui.btn.revert=Emergency Revert

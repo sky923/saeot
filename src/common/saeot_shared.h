@@ -1,0 +1,222 @@
+#pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <cstdint>
+#include <cstddef>
+
+namespace saeot {
+
+constexpr uint32_t kSharedMagic = 0x5341454Fu; // "SAEO"
+constexpr uint32_t kSharedVersion = 1u;
+
+constexpr wchar_t kSharedMemGlobalName[] = L"Global\\SaeotSharedControl_v1";
+constexpr wchar_t kSharedMemLocalName[]  = L"Local\\SaeotSharedControl_v1";
+constexpr wchar_t kServiceName[]         = L"SaeotService";
+constexpr wchar_t kServiceDisplayName[]  = L"saeot (새옷) macOS Font Rendering Engine";
+constexpr wchar_t kTrayWindowClass[]     = L"SaeotTrayControllerClass";
+constexpr wchar_t kDataDirSubpath[]      = L"saeot";
+constexpr wchar_t kAppVersionW[]         = L"1.4.0";
+
+enum SaeotRenderMode : uint32_t {
+    kRenderModeMacOSGrayscale     = 0, // Modern macOS (Mojave..Sequoia): Pure Grayscale (Zero ClearType, OLED/HiDPI optimal)
+    kRenderModeMacOSClassicLCD    = 1, // Subpixel LCD (RGB stripe order, FreeType LCD filter)
+    kRenderModeWindowsNative      = 2, // Complete passthrough to Windows native rendering
+    kRenderModeMacOSClassicLCDBGR = 3, // Subpixel LCD (BGR stripe order, for BGR panels)
+    kRenderModeAliasedMono        = 4  // Crisp 1-bit pixel rendering (No antialiasing / Aliased)
+};
+
+enum SaeotHintingMode : uint32_t {
+    kHintingNone   = 0, // Unhinted (macOS CoreGraphics standard, preserves true curves & spacing)
+    kHintingLight  = 1, // Light vertical-only auto-hinting (crisp horizontal stems on 100% FHD)
+    kHintingNormal = 2  // Full grid-fitting hinting (sharpest pixel alignment)
+};
+
+enum SaeotLcdFilterMode : uint32_t {
+    kLcdFilterLight   = 0, // Soft Light LCD filter (macOS Classic, minimal color fringing)
+    kLcdFilterDefault = 1, // Standard balanced 5-tap LCD filter
+    kLcdFilterNone    = 2  // Raw unfiltered subpixels (maximum sharpness)
+};
+
+inline bool IsLcdRenderMode(uint32_t renderMode) noexcept {
+    return renderMode == kRenderModeMacOSClassicLCD || renderMode == kRenderModeMacOSClassicLCDBGR;
+}
+
+enum SaeotPreset : uint32_t {
+    kPresetMacOSSequoia = 0, // Default balanced macOS Sequoia look
+    kPresetMacOSLight   = 1, // Lighter stem darkening for 4K / HiDPI displays
+    kPresetMacOSStrong  = 2, // Stronger stem darkening for 1080p 100% displays
+    kPresetMacOSClassic = 3, // Classic macOS FreeType Light LCD
+    kPresetCustom       = 4
+};
+
+#pragma pack(push, 8)
+struct SaeotConfig {
+    uint32_t renderMode;             // SaeotRenderMode
+    uint32_t preset;                 // SaeotPreset
+    float    stemDarkeningStrength;  // 0.0 .. 1.5 (0.55 = macOS Medium)
+    float    gamma;                  // 1.0 .. 2.6 (1.80 = macOS standard)
+    float    darkTextContrast;       // 1.0 .. 2.2 (1.45 = dark-on-light core boost)
+    float    lightTextContrast;      // 0.7 .. 1.6 (1.12 = light-on-dark dark mode tuning)
+    float    lcdFilterStrength;      // 0.0 .. 1.0 (used only in Classic LCD mode)
+    uint32_t subpixelPhases;         // 1, 2, 4, or 8 (4 = 1/4px fractional positioning)
+    uint32_t hookGdi;                // 1 = enabled
+    uint32_t hookDirectWrite;        // 1 = enabled
+    uint32_t hookDirect2D;           // 1 = enabled
+    uint32_t hookGdiPlus;            // 1 = enabled
+    uint32_t forceDisableClearType;  // 1 = never allow ClearType
+    uint32_t minPpem;                // Minimum pixel size to render with FreeType (default 5)
+    uint32_t maxPpem;                // Maximum pixel size to render with FreeType (default 256)
+    uint32_t enableColorEmoji;       // 1 = macOS-style full color emoji (COLRv1/COLRv0/sbix/CBDT)
+    uint32_t enableTitlebarEmoji;    // 1 = macOS font + full-color emoji overlay on legacy Win32 title bars
+    uint32_t hintingMode;            // SaeotHintingMode: 0=None(macOS), 1=Light(Vertical), 2=Normal(Grid-fit)
+    uint32_t lcdFilterMode;          // SaeotLcdFilterMode: 0=Light, 1=Default, 2=None
+    uint32_t reserved[1];
+};
+
+struct SaeotSharedControl {
+    uint32_t         magic;
+    uint32_t         version;
+    volatile LONG    enabled;               // 1 = Active, 0 = Instant Windows Native Passthrough
+    volatile LONG    emergencyKill;         // 1 = Emergency Kill Switch triggered
+    volatile LONG    generation;            // Monotonic config revision for lock-free hot reload
+    volatile LONG    servicePid;
+    volatile LONG    trayPid;
+    volatile LONG    activeHookedProcesses;
+    volatile LONG64  totalGlyphsRendered;
+    volatile LONG64  totalGdiCalls;
+    volatile LONG64  totalDWriteCalls;
+    volatile LONG64  totalFaultFallbacks;
+    SaeotConfig    config;
+    volatile LONG    serviceElevated;       // 1 = saeot_svc running with Administrator privileges
+    volatile LONG    displayEpoch;          // Incremented on WM_DISPLAYCHANGE / DPI transitions to flush stale glyph caches
+};
+#pragma pack(pop)
+
+static_assert(sizeof(SaeotConfig) == 80, "SaeotConfig must have fixed ABI size across x86 and x64");
+static_assert(offsetof(SaeotSharedControl, config) == 64, "SaeotSharedControl ABI layout must match across x86 and x64");
+
+inline SaeotConfig MakePresetConfig(SaeotPreset preset) {
+    SaeotConfig cfg{};
+    cfg.renderMode            = kRenderModeMacOSGrayscale;
+    cfg.preset                = preset;
+    cfg.stemDarkeningStrength = 0.55f;
+    cfg.gamma                 = 1.80f;
+    cfg.darkTextContrast      = 1.45f;
+    cfg.lightTextContrast     = 1.12f;
+    cfg.lcdFilterStrength     = 0.0f;
+    cfg.subpixelPhases        = 4;
+    cfg.hookGdi               = 1;
+    cfg.hookDirectWrite       = 1;
+    cfg.hookDirect2D          = 1;
+    cfg.hookGdiPlus           = 1;
+    cfg.forceDisableClearType = 1;
+    cfg.minPpem               = 5;
+    cfg.maxPpem               = 256;
+    cfg.enableColorEmoji      = 1;
+    cfg.enableTitlebarEmoji   = 1;
+    cfg.hintingMode           = kHintingNone;
+    cfg.lcdFilterMode         = kLcdFilterLight;
+
+    switch (preset) {
+        case kPresetMacOSSequoia:
+            cfg.renderMode            = kRenderModeMacOSGrayscale;
+            cfg.stemDarkeningStrength = 0.55f;
+            cfg.gamma                 = 1.80f;
+            cfg.darkTextContrast      = 1.45f;
+            cfg.lightTextContrast     = 1.12f;
+            break;
+        case kPresetMacOSLight:
+            cfg.renderMode            = kRenderModeMacOSGrayscale;
+            cfg.stemDarkeningStrength = 0.30f;
+            cfg.gamma                 = 1.65f;
+            cfg.darkTextContrast      = 1.25f;
+            cfg.lightTextContrast     = 1.05f;
+            break;
+        case kPresetMacOSStrong:
+            cfg.renderMode            = kRenderModeMacOSGrayscale;
+            cfg.stemDarkeningStrength = 0.85f;
+            cfg.gamma                 = 1.95f;
+            cfg.darkTextContrast      = 1.65f;
+            cfg.lightTextContrast     = 1.18f;
+            break;
+        case kPresetMacOSClassic:
+            cfg.renderMode            = kRenderModeMacOSClassicLCD;
+            cfg.stemDarkeningStrength = 0.45f;
+            cfg.gamma                 = 1.80f;
+            cfg.darkTextContrast      = 1.38f;
+            cfg.lightTextContrast     = 1.10f;
+            cfg.lcdFilterStrength     = 1.0f;
+            break;
+        default:
+            break;
+    }
+    return cfg;
+}
+
+class SharedControlHandle {
+public:
+    SharedControlHandle() = default;
+    ~SharedControlHandle() { Close(); }
+
+    SharedControlHandle(const SharedControlHandle&) = delete;
+    SharedControlHandle& operator=(const SharedControlHandle&) = delete;
+
+    // Creates or opens the shared control block with AppContainer-readable security descriptor.
+    bool CreateOrOpen(bool readOnly = false);
+    // Opens an existing shared control block (used by injected hook DLLs).
+    bool OpenExisting(bool readOnly = false);
+    void Close();
+
+    SaeotSharedControl* Get() const noexcept { return m_view; }
+    bool IsValid() const noexcept { return m_view != nullptr && m_view->magic == kSharedMagic; }
+    bool IsReadOnly() const noexcept { return m_readOnly; }
+    bool IsGlobalNamespace() const noexcept { return m_isGlobal; }
+
+    inline bool IsRenderingActive() const noexcept {
+        if (!m_view) return false;
+        if (m_view->emergencyKill != 0) return false;
+        if (m_view->enabled == 0) return false;
+        return m_view->config.renderMode != kRenderModeWindowsNative;
+    }
+
+    inline void SetEnabled(bool enable) noexcept {
+        if (!m_view || m_readOnly) return;
+        if (enable) {
+            InterlockedExchange(&m_view->emergencyKill, 0);
+            InterlockedExchange(&m_view->enabled, 1);
+        } else {
+            InterlockedExchange(&m_view->enabled, 0);
+        }
+        InterlockedIncrement(&m_view->generation);
+    }
+
+    inline void TriggerEmergencyKill() noexcept {
+        if (!m_view || m_readOnly) return;
+        InterlockedExchange(&m_view->emergencyKill, 1);
+        InterlockedExchange(&m_view->enabled, 0);
+        InterlockedIncrement(&m_view->generation);
+    }
+
+    inline void UpdateConfig(const SaeotConfig& cfg) noexcept {
+        if (!m_view || m_readOnly) return;
+        m_view->config = cfg;
+        InterlockedIncrement(&m_view->generation);
+    }
+
+    inline void NotifyDisplayChanged() noexcept {
+        if (!m_view || m_readOnly) return;
+        InterlockedIncrement(&m_view->displayEpoch);
+        InterlockedIncrement(&m_view->generation);
+    }
+
+private:
+    HANDLE m_mapping = nullptr;
+    SaeotSharedControl* m_view = nullptr;
+    bool m_isGlobal = false;
+    bool m_readOnly = true;
+};
+
+} // namespace saeot

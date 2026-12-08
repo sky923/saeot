@@ -1,0 +1,58 @@
+# 새옷 (saeot) 한국어 언어팩 (Korean Language Pack)
+# Encoding: UTF-8 (without BOM or with BOM)
+# 다른 언어를 추가하려면 이 파일을 복사해 lang/<code>.lang (예: lang/ja.lang)으로 저장하고
+# meta.code / meta.name 과 문자열을 번역하세요. 재컴파일 없이 즉시 인식됩니다!
+
+meta.code=ko
+meta.name=한국어 (Korean)
+
+app.name=새옷 (saeot)
+app.title=새옷 (saeot) — macOS 폰트 엔진
+app.title.active=새옷 (saeot) [활성 · %s] — macOS 폰트 엔진
+app.title.inactive=새옷 (saeot) [비활성 · Windows 기본] — macOS 폰트 엔진
+app.title.stopped=새옷 (saeot) [엔진 미실행] — macOS 폰트 엔진
+lang.auto=자동 (시스템 언어)
+
+preset.sequoia=macOS Sequoia (권장 · 균형)
+preset.light=macOS Light (4K/HiDPI · 선명)
+preset.strong=macOS Strong (FHD · 진하게)
+preset.classic=macOS Classic (Light LCD)
+preset.custom=사용자 지정 (Custom)
+
+pixel.grayscale=그레이스케일 (Grayscale · 권장)
+pixel.rgb=서브픽셀 LCD (RGB)
+pixel.bgr=서브픽셀 LCD (BGR)
+pixel.aliased=픽셀 선명 (Aliased 1-bit)
+pixel.native=Windows 기본 (비활성)
+
+hinting.none=없음 (macOS 무힌팅 · 권장)
+hinting.light=약하게 (Light · 수직 정렬)
+hinting.normal=표준 (Normal · 픽셀 맞춤)
+
+subpixel.1=1px (정수 픽셀 스냅)
+subpixel.2=1/2px (2단계)
+subpixel.4=1/4px (macOS 기본 권장)
+subpixel.8=1/8px (초정밀)
+
+lcdfilter.light=약하게 (Light · 권장)
+lcdfilter.default=표준 (Default · 선명)
+lcdfilter.none=없음 (None · 원시)
+
+gui.banner.active=새옷 (saeot) macOS 폰트 활성화됨
+gui.banner.inactive=비활성 — Windows 기본 폰트 사용 중
+gui.banner.stopped=백그라운드 엔진 미실행 — 아래 버튼을 눌러 시작하세요
+gui.preview.title=새옷 실시간 미리보기 (라이트 / 다크 + 픽셀 옵션 반영)
+gui.lbl.style=렌더링 스타일:
+gui.lbl.pixel=픽셀 모드:
+gui.lbl.hinting=힌팅 (픽셀 정렬):
+gui.lbl.subpixel=서브픽셀 위치:
+gui.lbl.lcdfilter=LCD 필터:
+gui.lbl.language=언어 (Language):
+gui.chk.color_emoji=컬러 이모지 적용
+gui.chk.titlebar_emoji=레거시 타이틀바 컬러 이모지
+gui.btn.turn_off=새옷 끄기 (Windows 기본)
+gui.btn.turn_on=새옷 켜기 (macOS 폰트)
+gui.btn.start_on=엔진 시작 및 새옷 켜기
+gui.btn.apply=설정 저장 및 적용
+gui.btn.reset=기본값 복원
+gui.btn.revert=긴급 복구

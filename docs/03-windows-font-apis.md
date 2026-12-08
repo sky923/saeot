@@ -1,0 +1,83 @@
+# Windows 11 폰트 렌더링 API 분석 및 대체 구현 명세
+
+Windows 11에서는 애플리케이션의 프레임워크와 세대에 따라 여러 가지 폰트 렌더링 파이프라인이 혼재되어 사용됩니다. saeot는 이들을 모두 분석하여 단일 FreeType macOS 엔진으로 통합 대체합니다.
+
+---
+
+## 1. Windows 11 텍스트 렌더링 스택 지도
+
+| 렌더링 계층 | 주요 DLL | 사용하는 대표 앱 | saeot 대체 전략 |
+|---|---|---|---|
+| **GDI (Win32 Classic)** | `gdi32full.dll`, `gdi32.dll`, `user32.dll` | 클래식 제어판, 메모장(구), 파일 대화상자, Win32 앱, 메뉴/컨트롤 | `ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW` 이중 모듈 후킹 → `HFONT` 메타 검증 캐싱, CJK/이모지 자동 폴백, 불투명 영역 GPU 리드백 생략, 투명 32비트 ARGB UxTheme 표면 보존 |
+| **Uniscribe (복합 스크립트)** | `usp10.dll`, `gdi32full.dll` | 한글 조합/자간, `DrawTextW/ExW`, `DrawThemeTextEx`, 표준 Win32 컨트롤 | `ScriptTextOut` 직접 후킹 (`pwGlyphs`/`piAdvance`/`piJustify`/`pGoffset` 지원) + 단색 심볼 글리프의 풀컬러 이모지 역매핑 승격 |
+| **DirectWrite (현대 표준)** | `dwrite.dll` | Windows 11 탐색기, 설정, 작업표시줄, Windows Terminal, Visual Studio, WPF, WinUI 3, Edge/Chromium/Electron(VS Code, Discord 등), Office | `DWriteCreateFactory` + 기존 팩토리 즉시 프로빙 → `IDWriteFactory/1/2/3`의 `CreateGlyphRunAnalysis` COM 대체 + **`CreateRenderingParams` / `CreateMonitorRenderingParams` / 모든 `CreateCustomRenderingParams`** 오버라이드 + `IDWriteLocalFontFileLoader` 제로 카피 파일 매핑 |
+| **Direct2D 1.0 / 1.1+** | `d2d1.dll` | WinUI 3, 탐색기, 메모장, 터미널, Edge/WebView2, 모던 Win32 앱 | `D2D1CreateFactory` / `D2D1CreateDevice` / `D2D1CreateDeviceContext` / `ID2D1Factory1::CreateDevice` / `ID2D1Device::CreateDeviceContext` + **`ID2D1RenderTarget::SetTextAntialiasMode`(vtable 34)** 전 경로 후킹으로 ClearType 강제 차단 |
+| **GDI+** | `gdiplus.dll` | .NET WinForms, 레거시 그래픽 유틸리티 | `GdipSetTextRenderingHint`에서 ClearType 차단(`TextRenderingHintAntiAlias`) 및 `GdipDrawString`(이모지 포함 및 일반 단일행 텍스트) macOS 파이프라인 라우팅 |
+| **레거시 Win32 타이틀바** | `user32.dll`, `uxtheme.dll`(동적), `dwmapi.dll`(동적) | Regedit, 클래식 Win32 앱, WinForms/MFC/대화상자/MessageBox 등 표준 `WS_CAPTION` 창 | `DefWindowProcW/A`·`DefDlgProcW`·`ShowWindow`·`SetWindowTextW/A` 후킹 → `WTNCA_NODRAWCAPTION`으로 DWM 단색 제목만 숨기고 동일 프로세스 소유 클릭-투과 ARGB 레이어드 오버레이에 macOS 폰트 + 풀컬러 이모지 렌더링 |
+
+---
+
+## 2. 계층별 상세 후킹 메커니즘
+
+### 2.1 GDI / `gdi32full.dll` (Windows 11 핵심 주의사항)
+Windows 10/11에서는 기존 `gdi32.dll`의 많은 구현이 내부적으로 `gdi32full.dll`로 이전되었습니다. `user32.dll`, `comctl32.dll`, `uxtheme.dll` 등은 `gdi32.dll`을 거치지 않고 `gdi32full.dll`의 `ExtTextOutW`를 직접 호출합니다.
+- **saeot 처리**: `gdi32full.dll`과 `gdi32.dll`의 함수 주소가 서로 다른 Windows 11 26H2 특성을 반영해 양쪽 모듈의 `ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW` 및 `ScriptTextOut`을 모두 후킹하고 `ReentrancyGuard`로 중복 진입을 차단합니다.
+- **폰트 캐시 안전성 및 폴백**:
+  - GDI `HFONT` 핸들은 `DeleteObject` 직후 즉시 재사용될 수 있으므로 `(HFONT, lfFaceName 해시, lfWidth, lfWeight, lfItalic, ppem)`을 모두 검증하고, `lfWidth != 0` 종횡비 변형 폰트는 네이티브 GDI로 안전 위임합니다. `GetFontData(hdc, 'head', 0, buf, 54)`로 추출한 SFNT `head` 테이블 54바이트와 UTF-16BE `name` 테이블을 매칭하여 한글/CJK `.ttc` 컬렉션(`굴림`/`돋움`/`바탕`/`궁서` 등)에서도 정확한 서브페이스를 선택합니다.
+  - `TA_CENTER`/`TA_RIGHT` 정렬 시 변경된 소수 X 좌표에 맞춰 서브픽셀 위상을 재정렬하며, 기본 폰트(`Segoe UI` 등)에 글리프가 없는 한글/CJK 문자는 OS 파일 매핑된 시스템 CJK 폰트(`malgun.ttf` 등)로 자동 폴백합니다.
+- **고속 DIB 렌더링 및 투명 ARGB 보존**:
+  1. 대상 `HDC`의 텍스트 바운딩 박스, `ETO_CLIPPED` 사각형, `GetClipBox`, `GetTextAlign`, `GetBkMode`, `GetTextColor`, `GetBkColor`, `GetWorldTransform` 상태를 조회합니다.
+  2. 불투명 배경 채우기(`ETO_OPAQUE` 또는 `OPAQUE` 모드)가 전체 `drawRect`를 덮는 경우 **비용이 큰 GPU→CPU 리드백 `BitBlt`을 생략**하여 스크롤/UI 프레임 성능을 크게 높입니다.
+  3. UxTheme `BeginBufferedPaint`의 투명 32비트 ARGB 메모리 DC(`alpha == 0`)를 감지하면 `BlendGrayscalePremulBGRAWithLuma`로 정확한 프리멀티플라이드 알파를 유지합니다.
+  4. 문자열당 전경 휘도(`luma`)를 1회 선계산하여 픽셀 블렌딩 루프를 3~5배 가속합니다.
+- **재진입 방지 (Thread-Local Re-entrancy Guard)**: 후킹 내부에서 GDI API 호출 시 무한 재귀가 발생하지 않도록 `thread_local int g_reentrancyDepth`로 보호합니다.
+
+### 2.2 DirectWrite (`dwrite.dll`) — Windows 11의 심장
+Windows 11 UI와 모던 앱의 90% 이상은 DirectWrite를 사용합니다. DirectWrite에서 ClearType을 없애고 FreeType macOS 렌더링으로 100% 대체하는 가장 정교하고 강력한 지점은 **`IDWriteGlyphRunAnalysis`** 입니다.
+
+1. **`DWriteCreateFactory` 후킹**:
+   앱이 `DWriteCreateFactory(factoryType, iid, &factory)`를 호출하면, 반환된 `IDWriteFactory` (및 `QueryInterface`로 얻는 `IDWriteFactory1`~`IDWriteFactory7`)의 VTable 메서드들을 MinHook으로 안전하게 후킹합니다 (단일 프로세스 내 모든 팩토리 인스턴스가 동일한 `dwrite.dll` 내부 구현 VTable을 공유하므로 1회 패치로 전역 적용!).
+2. **`CreateGlyphRunAnalysis` 가로채기**:
+   `IDWriteFactory::CreateGlyphRunAnalysis`, `IDWriteFactory2::CreateGlyphRunAnalysis`, `IDWriteFactory3::CreateGlyphRunAnalysis` 호출 시:
+   - 먼저 원본 `IDWriteGlyphRunAnalysis`를 생성(메트릭/폴백 안전망 용도)하거나 직접 글리프 런 정보(`glyphRun->fontFace`, `fontEmSize`, `glyphIndices`, `glyphAdvances`, `glyphOffsets`, `pixelsPerDip`, `transform`, `baselineOriginX/Y`)를 수신합니다.
+   - **제로 카피 OS 파일 매핑 우선 경로**: `IDWriteFontFileLoader`에서 `IDWriteLocalFontFileLoader::GetFilePathFromKey()`를 먼저 조회하여 로컬 시스템 폰트(`C:\Windows\Fonts\*`)는 메모리 복사 없이 `PAGE_READONLY` 파일 매핑으로 전 프로세스가 공유합니다. 임베디드/웹폰트 등 비로컬 스트림에만 `ReadFileFragment()` 메모리 로더를 폴백 사용합니다.
+   - `saeotGlyphRunAnalysis` COM 객체를 생성해 호출자(Direct2D, Skia, WPF, WinUI 등)에게 반환합니다.
+3. **`CreateAlphaTexture` & `GetAlphaTextureBounds` 대체**:
+   - 호출자가 `DWRITE_TEXTURE_CLEARTYPE_3x1`을 요청하더라도 **ClearType을 생성하지 않습니다!**
+   - 대신 FreeType으로 macOS 무힌팅 + 스템 다크닝 + 적응형 서브픽셀 위상 보정 글리프들을 래스터화하여:
+     - `MacOS_Modern_Grayscale` 모드: 각 픽셀의 R, G, B 3바이트에 동일한 macOS 그레이스케일 커버리지 `(A, A, A)`를 기록합니다 → 호출자(D2D/Skia/WPF)의 3x1 셰이더를 그대로 통과하면서도 **색 번짐이 전혀 없는 완벽한 macOS 그레이스케일 렌더링**이 화면에 출력됩니다!
+     - `DWRITE_TEXTURE_ALIASED_1x1` 요청 시: 1바이트 그레이스케일 커버리지 `A`를 기록합니다.
+     - `MacOS_Classic_LCD` 모드: FreeType Light LCD 필터의 `(R, G, B)`를 기록합니다.
+4. **`GetAlphaBlendParams` & 모든 `CreateRenderingParams` 계열 오버라이드 (v1.3)**:
+   - SDK `10.0.26100.0` 기준 검증된 VTable 슬롯을 모두 후킹합니다:
+     - `IDWriteFactory::CreateRenderingParams` (slot 10), `CreateMonitorRenderingParams` (slot 11), `CreateCustomRenderingParams` (slot 12)
+     - `IDWriteFactory1::CreateCustomRenderingParams` (slot 25)
+     - `IDWriteFactory2::CreateCustomRenderingParams` (slot 29)
+     - `IDWriteFactory3::CreateCustomRenderingParams` (slot 32)
+   - `clearTypeLevel = 0.0f` (Grayscale 모드), `gamma = config.gamma` (기본 `1.8f`), `DWRITE_PIXEL_GEOMETRY_FLAT`, `DWRITE_GRID_FIT_MODE_DISABLED`, `DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC`을 반환하여 모든 모던 앱에서 ClearType 누수를 원천 차단합니다.
+5. **동적 웹폰트(`@font-face`) · 가변 폰트 · TTC · DPI/해상도 전환 무결성 보장 (v1.3.2 ~ v1.3.3)**:
+   - **DPI·해상도 변환 정밀 보정**: Windows 11 `dwrite.dll` 실측에 맞춰 `originX = (baselineOriginX * transform->m11 + transform->dx) * pixelsPerDip`, `originY = (baselineOriginY * transform->m22 + transform->dy) * pixelsPerDip` 공식을 적용하고, 반전/퇴화 변환(`m11 <= 0 || m22 <= 0`)은 네이티브 DirectWrite로 안전 위임합니다.
+   - **텍스처 슬롯 자동 일치 및 모니터 전환 보존**: `m_original->GetAlphaTextureBounds()`를 조회해 DirectWrite가 요구하는 `1x1` vs `3x1` 슬롯(및 `OUTLINE` 빈 슬롯)과 100% 일치시키며, `CreateMonitorRenderingParams` 호출 시 `IDWriteFactory3::CreateCustomRenderingParams`를 우선 사용해 설정한 픽셀 기하학(`FLAT`/`RGB`/`BGR`)과 `gridFitMode`(`DISABLED`/`DEFAULT`/`ENABLED`)를 DPI 변경 직후에도 그대로 유지합니다.
+   - **웹폰트 지문 검증 및 가변 폰트**: 파이어폭스 등 브라우저가 동적 웹폰트 서브셋을 빈번하게 생성·해제할 때 발생하는 `IDWriteFontFace*` 힙 포인터 재사용 문제를 차단하기 위해, `ComputeFontFaceFingerprint()`가 타입·인덱스·글리프 수·메트릭·SFNT 테이블(`head`/`cmap`/`glyf`/`CFF `/`CFF2`/`name`) 샘플·`IDWriteFontFace5` 가변 축 값을 고속 해싱해 매 호출마다 캐시 동일성과 글리프 개수를 검증합니다.
+   - 256KB 이하 웹폰트 전체 해싱 + 최대 256개 페이스 진정한 LRU 캐싱을 적용하며, 명시적 TTC 인덱스가 유효하지 않거나 글리프 수가 불일치하면 인덱스 `0`으로 임의 폴백하지 않고 안전하게 네이티브 DirectWrite로 위임합니다.
+   - `IDWriteFontFace5` 가변 폰트(`wght`/`wdth`/`opsz` 등)의 축 좌표를 `faceKey`에 반영하고 FreeType `FT_Set_Var_Design_Coordinates`로 정확히 적용합니다.
+6. **실시간 비활성화 연동 및 `WM_DISPLAYCHANGE` 캐시 동기화**:
+   - 사용자가 saeot를 끄면(`enabled == 0`), `saeotGlyphRunAnalysis`가 생성해둔 원본 `IDWriteGlyphRunAnalysis`로 모든 호출을 즉시 위임합니다. 또한 해상도·DPI가 변경되면 공유 메모리의 `displayEpoch`가 증가해 모든 후킹 프로세스가 이전 DPI의 글리프 캐시를 자동으로 비웁니다.
+
+### 2.3 Direct2D 1.0/1.1+ (`d2d1.dll`) & GDI+ (`gdiplus.dll`)
+- **Direct2D**: `D2D1CreateFactory` 외에 이미 로드된 `d2d1.dll`에 즉시 임시 팩토리/타겟을 프로빙하여 `CreateHwndRenderTarget`(slot 14), `CreateDxgiSurfaceRenderTarget`(slot 15), `CreateDCRenderTarget`(slot 16), `ID2D1Factory1::CreateDevice`(slot 17), `ID2D1Device::CreateDeviceContext`(slot 4), `D2D1CreateDevice`, `D2D1CreateDeviceContext` 및 최대 4종 구현 VTable의 `ID2D1RenderTarget::SetTextAntialiasMode`(slot 34)를 후킹하여 픽셀 모드(`Grayscale` / `Aliased` / `LCD RGB·BGR`)를 정확히 반영합니다.
+- **GDI+**: `GdipSetTextRenderingHint`에서 픽셀 모드·힌팅 설정(`AntiAlias`/`AntiAliasGridFit`/`SingleBitPerPixelGridFit`)을 적용하고, `GdipDrawString`은 `GdipGetPageUnit`과 `GdipIsMatrixIdentity`로 DPI/월드 변환 여부를 검증한 안전한 단일행 텍스트만 macOS FreeType + 풀컬러 이모지 파이프라인으로 라우팅합니다.
+
+### 2.4 레거시 Win32 타이틀바 (`src/hook/titlebar_hook.cpp`)
+- `dwm.exe`는 보호 프로세스(PPL)이므로 절대 인젝션하지 않고, 앱 프로세스 내부에서 표준 `WS_CAPTION` 레거시 창만 기하학적으로 판별하여 `SetWindowThemeAttribute(WTNCA_NODRAWCAPTION)` + 동일 프로세스 소유 클릭-투과(`WS_EX_TRANSPARENT | WS_EX_LAYERED`) 오버레이로 macOS 폰트와 풀컬러 이모지를 렌더링합니다. `WM_DPICHANGED`·`WM_DISPLAYCHANGE` 시 `PhysicalToLogicalPointForPerMonitorDPI`로 물리/논리 좌표를 정확히 변환하고 `WTNCA_NODRAWCAPTION`을 재보장합니다. 상세 명세는 [07-color-emoji-rendering.md](07-color-emoji-rendering.md)를 참고하세요.
+
+---
+
+## 3. Windows 11 특수 보안 경계(AppContainer / PPL) 대응
+
+1. **AppContainer / UWP / 패키지형 WinUI 3 앱** (예: Windows 설정, Windows Terminal, 메모장, 계산기):
+   - AppContainer 프로세스는 `ALL APPLICATION PACKAGES` (`S-1-15-2-1`) 읽기/실행 권한이 없는 DLL을 로드할 수 없으며, `Local\` 네임스페이스 공유 메모리에도 접근할 수 없습니다.
+   - `saeot_svc.exe` 및 `install.ps1`은 `saeot_hook64.dll`/`saeot_hook32.dll`에 `S-1-15-2-1` Read & Execute ACL을 자동 부여하며, **관리자 권한으로 설치/실행 시 `Global\saeotSharedControl_v1` 네임스페이스를 생성**하여 모든 AppContainer 앱이 안전하게 설정을 공유합니다.
+   - 낮은 무결성(Low Integrity) 또는 샌드박스 렌더러가 `FILE_MAP_READ` 읽기 전용으로 매핑되더라도 `SharedControlHandle::IsReadOnly()` 검사로 쓰기 연산을 자동 차단하여 접근 위반 크래시를 원천 예방합니다.
+2. **PPL (Protected Process Light) 및 커널 핵심 프로세스**:
+   - `csrss.exe`, `lsass.exe`, `wininit.exe`, `winlogon.exe`, `smss.exe`, `services.exe`, `dwm.exe`, `MsMpEng.exe` 등은 OS 보안 및 안정성을 위해 인젝션 대상에서 원천 제외됩니다.

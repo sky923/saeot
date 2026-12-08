@@ -1,0 +1,307 @@
+#include "injector.h"
+#include "../common/saeot_shared.h"
+#include "../common/saeot_config.h"
+#include "../common/saeot_safety.h"
+#include "../common/saeot_i18n.h"
+
+#include <atomic>
+#include <string>
+#include <vector>
+
+using namespace saeot;
+
+namespace {
+
+std::atomic<bool> g_stopRequested{false};
+SERVICE_STATUS_HANDLE g_svcStatusHandle = nullptr;
+SERVICE_STATUS g_svcStatus{};
+
+// Active context for out-of-context WinEvent callback (zero hook overhead in target apps!)
+struct WinEventContext {
+    std::wstring hook64Path;
+    std::wstring helper32Path;
+    std::wstring hook32Path;
+    std::vector<std::wstring> userExclusions;
+    SharedControlHandle* shared = nullptr;
+};
+WinEventContext g_eventCtx;
+
+BOOL CALLBACK InjectUwpChildProc(HWND hwnd, LPARAM) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid > 4) {
+        svc::InjectGuiProcessByPid(pid, g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
+    }
+    return TRUE;
+}
+
+void CALLBACK OnDesktopWindowEvent(
+    HWINEVENTHOOK,
+    DWORD event,
+    HWND hwnd,
+    LONG idObject,
+    LONG idChild,
+    DWORD,
+    DWORD)
+{
+    if (!hwnd || !g_eventCtx.shared || !g_eventCtx.shared->IsRenderingActive()) return;
+    if (event == EVENT_OBJECT_SHOW && (idObject != OBJID_WINDOW || idChild != CHILDID_SELF)) return;
+
+    HWND top = GetAncestor(hwnd, GA_ROOT);
+    if (!top) top = hwnd;
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(top, &pid);
+    if (pid > 4 && pid != GetCurrentProcessId()) {
+        svc::InjectGuiProcessByPid(pid, g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
+
+        // If UWP ApplicationFrameWindow, also inject its hosted CoreWindow process immediately
+        wchar_t cls[64]{};
+        if (GetClassNameW(top, cls, _countof(cls)) > 0 && wcscmp(cls, L"ApplicationFrameWindow") == 0) {
+            EnumChildWindows(top, InjectUwpChildProc, 0);
+        }
+    }
+}
+
+void ReportServiceStatus(DWORD currentState, DWORD win32ExitCode = NO_ERROR, DWORD waitHint = 0) {
+    if (!g_svcStatusHandle) return;
+    g_svcStatus.dwCurrentState  = currentState;
+    g_svcStatus.dwWin32ExitCode = win32ExitCode;
+    g_svcStatus.dwWaitHint      = waitHint;
+    g_svcStatus.dwControlsAccepted = (currentState == SERVICE_RUNNING)
+        ? (SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN)
+        : 0;
+    SetServiceStatus(g_svcStatusHandle, &g_svcStatus);
+}
+
+void WINAPI ServiceCtrlHandler(DWORD ctrlCode) {
+    if (ctrlCode == SERVICE_CONTROL_STOP || ctrlCode == SERVICE_CONTROL_SHUTDOWN) {
+        ReportServiceStatus(SERVICE_STOP_PENDING, NO_ERROR, 3000);
+        g_stopRequested.store(true);
+    }
+}
+
+int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
+    // Safety Check 1: Safe Mode Auto-Disable
+    if (IsWindowsSafeMode()) {
+        LogMessage(L"Service", L"Windows Safe Mode detected. Saeot will remain completely inactive.");
+        return 0;
+    }
+
+    StartupWatchdog watchdog;
+    bool healthy = watchdog.RecordStartAndCheckHealthy();
+    bool bypassKeyHeld = IsBootBypassKeyHeld();
+
+    SharedControlHandle shared;
+    if (!shared.CreateOrOpen(false)) {
+        LogMessage(L"Service", L"Failed to create/open shared control memory!");
+        return 1;
+    }
+
+    SaeotConfig cfg = MakePresetConfig(kPresetMacOSSequoia);
+    SaeotGeneralSettings genSettings{};
+    std::vector<std::wstring> userExclusions;
+    std::wstring iniPath = GetDefaultConfigPath();
+    if (!LoadConfigFromIni(iniPath, cfg, &userExclusions, &genSettings)) {
+        SaveConfigToIni(iniPath, cfg, userExclusions, &genSettings);
+    }
+    i18n::Initialize();
+    i18n::SetLanguage(genSettings.language);
+
+    const bool elevated = IsCurrentProcessElevated();
+    shared.UpdateConfig(cfg);
+    InterlockedExchange(&shared.Get()->servicePid, static_cast<LONG>(GetCurrentProcessId()));
+    InterlockedExchange(&shared.Get()->serviceElevated, elevated ? 1 : 0);
+
+    if (!healthy || bypassKeyHeld || !genSettings.enabled) {
+        shared.SetEnabled(false);
+        LogMessage(L"Service", L"Starting in %s (healthy=%d, bootBypassKey=%d, savedEnabled=%d).",
+            (!healthy || bypassKeyHeld) ? L"SAFE BYPASS MODE" : L"PAUSED MODE (saved user preference)",
+            healthy ? 1 : 0, bypassKeyHeld ? 1 : 0, genSettings.enabled ? 1 : 0);
+    } else {
+        shared.SetEnabled(true);
+        NativeRegistryGuard::BackupNativeSettingsIfNeeded();
+        if (interactiveDesktopMode && cfg.forceDisableClearType) {
+            NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing();
+        }
+        LogMessage(L"Service", L"saeot activated (%s, elevated=%d, globalIPC=%d).",
+            RenderModeToName(static_cast<SaeotRenderMode>(cfg.renderMode)).c_str(),
+            elevated ? 1 : 0,
+            shared.IsGlobalNamespace() ? 1 : 0);
+    }
+
+    std::wstring exeDir = GetExecutableDirectory();
+#if defined(_M_ARM64) || defined(__aarch64__)
+    g_eventCtx.hook64Path     = exeDir + L"\\saeot_hookarm64.dll";
+#elif defined(_WIN64)
+    g_eventCtx.hook64Path     = exeDir + L"\\saeot_hook64.dll";
+#else
+    g_eventCtx.hook64Path     = exeDir + L"\\saeot_hook32.dll";
+#endif
+    g_eventCtx.helper32Path   = exeDir + L"\\saeot_helper32.exe";
+    g_eventCtx.hook32Path     = exeDir + L"\\saeot_hook32.dll";
+    g_eventCtx.userExclusions = userExclusions;
+    g_eventCtx.shared         = &shared;
+
+    // Grant Windows 11 AppContainer (UWP/WinUI3) Read+Execute ACL on hook DLLs
+    if (GetFileAttributesW(g_eventCtx.hook64Path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        GrantAppContainerReadExecuteAcl(g_eventCtx.hook64Path);
+    }
+    if (GetFileAttributesW(g_eventCtx.hook32Path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        GrantAppContainerReadExecuteAcl(g_eventCtx.hook32Path);
+    }
+
+    // Event-driven desktop GUI hooks (WINEVENT_OUTOFCONTEXT: ZERO win32k overhead in target processes!)
+    HWINEVENTHOOK hEvShow = nullptr;
+    HWINEVENTHOOK hEvFg   = nullptr;
+
+    auto installEventHooks = [&]() {
+        if (!interactiveDesktopMode) return;
+        if (!hEvFg) {
+            hEvFg = SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+                nullptr, OnDesktopWindowEvent, 0, 0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        }
+        if (!hEvShow) {
+            hEvShow = SetWinEventHook(
+                EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW,
+                nullptr, OnDesktopWindowEvent, 0, 0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        }
+    };
+
+    auto removeEventHooks = [&]() {
+        if (hEvShow) { UnhookWinEvent(hEvShow); hEvShow = nullptr; }
+        if (hEvFg)   { UnhookWinEvent(hEvFg);   hEvFg   = nullptr; }
+    };
+
+    if (shared.IsRenderingActive()) {
+        installEventHooks();
+        // Immediate targeted sweep of currently visible GUI apps + Windows 11 shell UI
+        svc::ScanAndInjectDesktopProcesses(
+            g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
+        BroadcastSystemFontRefresh();
+    }
+
+    // Named shutdown event so CLI can request clean daemon stop
+    HANDLE hStopEvent = CreateEventW(nullptr, TRUE, FALSE, L"Local\\SaeotDaemonStopEvent");
+
+    ULONGLONG lastReconcileTick = GetTickCount64();
+    bool wasActive = shared.IsRenderingActive();
+
+    while (!g_stopRequested.load()) {
+        // True zero-CPU idle wait: wakes instantly on WinEvents, Windows messages, or stop event!
+        DWORD waitRes = hStopEvent
+            ? MsgWaitForMultipleObjects(1, &hStopEvent, FALSE, 500, QS_ALLINPUT)
+            : MsgWaitForMultipleObjects(0, nullptr, FALSE, 500, QS_ALLINPUT);
+
+        if (hStopEvent && waitRes == WAIT_OBJECT_0) {
+            break;
+        }
+
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        bool isActive = shared.IsRenderingActive();
+        bool isKilled = (shared.Get()->emergencyKill != 0);
+
+        if (isKilled && wasActive) {
+            LogMessage(L"Service", L"Emergency Kill Switch detected! Removing event hooks and restoring native Windows settings.");
+            removeEventHooks();
+            if (interactiveDesktopMode) {
+                NativeRegistryGuard::RestoreNativeWindowsSettings();
+                BroadcastSystemFontRefresh();
+            }
+            wasActive = false;
+        } else if (isActive && !wasActive) {
+            svc::ResetInjectorCache();
+            installEventHooks();
+            if (interactiveDesktopMode && shared.Get()->config.forceDisableClearType) {
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing();
+            }
+            svc::ScanAndInjectDesktopProcesses(
+                g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
+            BroadcastSystemFontRefresh();
+            lastReconcileTick = GetTickCount64();
+            wasActive = true;
+        } else if (!isActive && wasActive) {
+            removeEventHooks();
+            if (interactiveDesktopMode) {
+                NativeRegistryGuard::RestoreNativeWindowsSettings();
+                BroadcastSystemFontRefresh();
+            }
+            wasActive = false;
+        }
+
+        // Gentle 10-second reconciliation ONLY to catch newly spawned browser/Electron child renderers
+        ULONGLONG now = GetTickCount64();
+        if (isActive && (now - lastReconcileTick >= 10000ULL)) {
+            lastReconcileTick = now;
+            svc::ScanAndInjectDesktopProcesses(
+                g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
+        }
+    }
+
+    removeEventHooks();
+    shared.SetEnabled(false);
+    InterlockedExchange(&shared.Get()->servicePid, 0);
+    InterlockedExchange(&shared.Get()->serviceElevated, 0);
+    if (interactiveDesktopMode) {
+        NativeRegistryGuard::RestoreNativeWindowsSettings();
+        BroadcastSystemFontRefresh();
+    }
+    if (hStopEvent) CloseHandle(hStopEvent);
+
+    watchdog.RecordCleanShutdown();
+    LogMessage(L"Service", L"Saeot service stopped cleanly.");
+    return 0;
+}
+
+void WINAPI ServiceMain(DWORD, LPWSTR*) {
+    g_svcStatusHandle = RegisterServiceCtrlHandlerW(kServiceName, ServiceCtrlHandler);
+    if (!g_svcStatusHandle) return;
+
+    g_svcStatus.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
+    ReportServiceStatus(SERVICE_START_PENDING, NO_ERROR, 3000);
+    ReportServiceStatus(SERVICE_RUNNING);
+
+    RunSaeotDaemonLoop(false);
+
+    ReportServiceStatus(SERVICE_STOPPED);
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR lpCmdLine, int) {
+    std::wstring cmdLine = lpCmdLine ? lpCmdLine : L"";
+
+    HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Local\\SaeotServiceSingleInstance");
+    if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(hMutex);
+        return 0;
+    }
+
+    int rc = 0;
+    if (cmdLine.find(L"--daemon") != std::wstring::npos || cmdLine.find(L"--interactive") != std::wstring::npos) {
+        rc = RunSaeotDaemonLoop(true);
+    } else {
+        SERVICE_TABLE_ENTRYW table[] = {
+            { const_cast<LPWSTR>(kServiceName), ServiceMain },
+            { nullptr, nullptr }
+        };
+        if (!StartServiceCtrlDispatcherW(table)) {
+            if (GetLastError() == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT) {
+                rc = RunSaeotDaemonLoop(true);
+            } else {
+                rc = 1;
+            }
+        }
+    }
+
+    if (hMutex) CloseHandle(hMutex);
+    return rc;
+}

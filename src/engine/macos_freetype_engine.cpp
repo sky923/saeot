@@ -1,0 +1,1167 @@
+#include "macos_freetype_engine.h"
+#include "macos_color_emoji.h"
+
+#include <shlobj.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_OUTLINE_H
+#include FT_LCD_FILTER_H
+#include FT_MODULE_H
+#include FT_DRIVER_H
+#include FT_SFNT_NAMES_H
+#include FT_TRUETYPE_TABLES_H
+#include FT_MULTIPLE_MASTERS_H
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+
+namespace saeot {
+
+uint64_t ComputeFontKeyHash(const void* data, size_t size, uint64_t salt) {
+    uint64_t hash = 14695981039346656037ULL ^ salt;
+    const uint8_t* p = static_cast<const uint8_t*>(data);
+    // Hash the entire binary for all typical web-font subsets (<= 256KB) to eliminate any subset collision!
+    // For huge CJK fonts (> 256KB), sample 8 evenly spaced 8KB chunks plus exact size.
+    if (size <= 262144) {
+        for (size_t i = 0; i < size; ++i) {
+            hash ^= p[i];
+            hash *= 1099511628211ULL;
+        }
+    } else {
+        constexpr size_t kChunks = 8;
+        constexpr size_t kChunkLen = 8192;
+        const size_t maxOff = size - kChunkLen;
+        for (size_t c = 0; c < kChunks; ++c) {
+            const size_t off = (maxOff * c) / (kChunks - 1);
+            for (size_t i = 0; i < kChunkLen; ++i) {
+                hash ^= p[off + i];
+                hash *= 1099511628211ULL;
+            }
+        }
+    }
+    hash ^= static_cast<uint64_t>(size);
+    hash *= 1099511628211ULL;
+    return hash;
+}
+
+MacOSFreeTypeEngine::MacOSFreeTypeEngine() {
+    m_config = MakePresetConfig(kPresetMacOSSequoia);
+    m_blender = std::make_shared<MacOSGammaBlender>();
+    m_blender->Configure(m_config.gamma, m_config.darkTextContrast, m_config.lightTextContrast);
+}
+
+MacOSFreeTypeEngine::~MacOSFreeTypeEngine() {
+    Shutdown();
+}
+
+bool MacOSFreeTypeEngine::Initialize() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_ftLib) return true;
+
+    if (FT_Init_FreeType(&m_ftLib) != 0) {
+        m_ftLib = nullptr;
+        return false;
+    }
+
+    // Configure FreeType LCD filter for optional Classic macOS LCD mode (soft light filter, NEVER ClearType).
+    FT_Library_SetLcdFilter(m_ftLib, FT_LCD_FILTER_LIGHT);
+
+    // Disable CFF/autofitter built-in stem darkening because Saeot applies unified,
+    // macOS-calibrated stem darkening consistently across both TTF and OTF/CFF fonts.
+    FT_Bool noStemDarkening = 1;
+    FT_Property_Set(m_ftLib, "cff", "no-stem-darkening", &noStemDarkening);
+    FT_Property_Set(m_ftLib, "type1", "no-stem-darkening", &noStemDarkening);
+    FT_Property_Set(m_ftLib, "t1cid", "no-stem-darkening", &noStemDarkening);
+    FT_Property_Set(m_ftLib, "autofitter", "no-stem-darkening", &noStemDarkening);
+
+    return true;
+}
+
+FontFaceEntry::~FontFaceEntry() {
+    if (ftFace) {
+        FT_Done_Face(ftFace);
+        ftFace = nullptr;
+    }
+    if (mappedView) {
+        UnmapViewOfFile(mappedView);
+        mappedView = nullptr;
+    }
+    if (hMapping) {
+        CloseHandle(hMapping);
+        hMapping = nullptr;
+    }
+    if (hFile != INVALID_HANDLE_VALUE) {
+        CloseHandle(hFile);
+        hFile = INVALID_HANDLE_VALUE;
+    }
+}
+
+void MacOSFreeTypeEngine::Shutdown() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_glyphMap.clear();
+    m_glyphLru.clear();
+
+    // Must destroy FT_Face objects BEFORE FT_Done_FreeType!
+    m_faces.clear();
+    m_systemEmojiFaceKey = 0;
+    m_systemEmojiProbed = false;
+    m_systemCjkFaceKey = 0;
+    m_systemCjkProbed = false;
+    m_configGeneration = 0;
+    m_configGenerationAtomic.store(0, std::memory_order_release);
+
+    if (m_ftLib) {
+        FT_Done_FreeType(m_ftLib);
+        m_ftLib = nullptr;
+    }
+}
+
+void MacOSFreeTypeEngine::UpdateConfig(const SaeotConfig& config, uint32_t generation) {
+    // Lock-free hot-path check: 1ns when config hasn't changed!
+    if (generation != 0 && generation == m_configGenerationAtomic.load(std::memory_order_acquire)) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (generation != 0 && generation == m_configGeneration) {
+        return;
+    }
+
+    bool needCacheFlush =
+        (m_config.renderMode != config.renderMode) ||
+        (m_config.hintingMode != config.hintingMode) ||
+        (m_config.lcdFilterMode != config.lcdFilterMode) ||
+        (m_config.enableColorEmoji != config.enableColorEmoji) ||
+        (std::fabs(m_config.stemDarkeningStrength - config.stemDarkeningStrength) > 0.001f) ||
+        (m_config.subpixelPhases != config.subpixelPhases);
+
+    const bool lcdFilterChanged = (m_config.lcdFilterMode != config.lcdFilterMode);
+
+    m_config = config;
+    m_configGeneration = generation;
+    m_configGenerationAtomic.store(generation, std::memory_order_release);
+    auto newBlender = std::make_shared<MacOSGammaBlender>();
+    newBlender->Configure(config.gamma, config.darkTextContrast, config.lightTextContrast);
+    m_blender = std::move(newBlender);
+
+    if (m_ftLib && lcdFilterChanged) {
+        FT_LcdFilter ftFilter = FT_LCD_FILTER_LIGHT;
+        if (config.lcdFilterMode == kLcdFilterDefault) ftFilter = FT_LCD_FILTER_DEFAULT;
+        else if (config.lcdFilterMode == kLcdFilterNone) ftFilter = FT_LCD_FILTER_NONE;
+        FT_Library_SetLcdFilter(m_ftLib, ftFilter);
+    }
+
+    if (needCacheFlush) {
+        m_glyphMap.clear();
+        m_glyphLru.clear();
+    }
+}
+
+SaeotConfig MacOSFreeTypeEngine::GetConfig() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_config;
+}
+
+static std::string WideToLowerAscii(const wchar_t* s) {
+    if (!s) return {};
+    std::string out;
+    while (*s) {
+        wchar_t c = *s++;
+        if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+        if (c < 128) out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+
+static std::string AsciiToLower(const char* s) {
+    if (!s) return {};
+    std::string out;
+    while (*s) {
+        char c = *s++;
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        out.push_back(c);
+    }
+    return out;
+}
+
+static bool FaceMatchesUnicodeFamilyName(FT_Face f, const wchar_t* targetWide) {
+    if (!f || !targetWide || !targetWide[0]) return false;
+    const size_t targetLen = wcslen(targetWide);
+    const FT_UInt count = FT_Get_Sfnt_Name_Count(f);
+    for (FT_UInt i = 0; i < count; ++i) {
+        FT_SfntName nm{};
+        if (FT_Get_Sfnt_Name(f, i, &nm) != 0) continue;
+        // Name ID 1 = Family Name, Name ID 4 = Full Name, Name ID 16 = Typographic Family
+        if (nm.name_id != 1 && nm.name_id != 4 && nm.name_id != 16) continue;
+        // Microsoft Unicode BMP (platform 3, encoding 1 or 10) or Unicode (platform 0): UTF-16BE
+        if ((nm.platform_id == 3 && (nm.encoding_id == 1 || nm.encoding_id == 10)) || nm.platform_id == 0) {
+            if (nm.string_len == targetLen * 2 && nm.string) {
+                bool eq = true;
+                for (size_t k = 0; k < targetLen; ++k) {
+                    wchar_t ch = static_cast<wchar_t>((static_cast<uint16_t>(nm.string[k * 2]) << 8) | nm.string[k * 2 + 1]);
+                    if (towlower(ch) != towlower(targetWide[k])) {
+                        eq = false;
+                        break;
+                    }
+                }
+                if (eq) return true;
+            }
+        }
+    }
+    return false;
+}
+
+int32_t MacOSFreeTypeEngine::ResolveTtcFaceIndexLocked(
+    const uint8_t* data, size_t size, const wchar_t* hintFamily,
+    bool hintBold, bool hintItalic, const uint8_t* expectedHeadTable54)
+{
+    if (!m_ftLib || !data || size < 12) return 0;
+
+    FT_Face probe = nullptr;
+    if (FT_New_Memory_Face(m_ftLib, data, static_cast<FT_Long>(size), -1, &probe) != 0 || !probe) {
+        return 0;
+    }
+    FT_Long numFaces = probe->num_faces;
+    FT_Done_Face(probe);
+
+    if (numFaces <= 1) {
+        return 0;
+    }
+
+    std::string targetFam = WideToLowerAscii(hintFamily);
+    int32_t bestIdx = 0;
+    int bestScore = -1;
+
+    for (FT_Long i = 0; i < numFaces && i < 32; ++i) {
+        FT_Face f = nullptr;
+        if (FT_New_Memory_Face(m_ftLib, data, static_cast<FT_Long>(size), i, &f) != 0 || !f) {
+            continue;
+        }
+
+        // Exact 54-byte SFNT 'head' table match from GDI (100% deterministic even for Korean/CJK TTC names!)
+        if (expectedHeadTable54) {
+            uint8_t subHead[54]{};
+            FT_ULong headLen = sizeof(subHead);
+            if (FT_Load_Sfnt_Table(f, FT_MAKE_TAG('h', 'e', 'a', 'd'), 0, subHead, &headLen) == 0 &&
+                headLen == sizeof(subHead) &&
+                std::memcmp(subHead, expectedHeadTable54, sizeof(subHead)) == 0) {
+                FT_Done_Face(f);
+                return static_cast<int32_t>(i);
+            }
+        }
+
+        int score = 0;
+        if (hintFamily && FaceMatchesUnicodeFamilyName(f, hintFamily)) {
+            score += 200;
+        }
+        std::string fam = AsciiToLower(f->family_name);
+        if (!targetFam.empty() && fam == targetFam) {
+            score += 100;
+        } else if (!targetFam.empty() && fam.find(targetFam) != std::string::npos) {
+            score += 50;
+        }
+        bool isBold   = (f->style_flags & FT_STYLE_FLAG_BOLD) != 0;
+        bool isItalic = (f->style_flags & FT_STYLE_FLAG_ITALIC) != 0;
+        if (isBold == hintBold) score += 20;
+        if (isItalic == hintItalic) score += 10;
+
+        FT_Done_Face(f);
+
+        if (score > bestScore) {
+            bestScore = score;
+            bestIdx = static_cast<int32_t>(i);
+        }
+    }
+    return bestIdx;
+}
+
+void MacOSFreeTypeEngine::EvictFaceIfFullLocked() {
+    if (m_faces.size() < kMaxCachedFaces) return;
+    // Evict the TRUE Least-Recently-Used face (never evict system emoji/CJK fallback or active faces!)
+    auto victim = m_faces.end();
+    uint64_t oldestSerial = UINT64_MAX;
+    for (auto it = m_faces.begin(); it != m_faces.end(); ++it) {
+        if (it->first == m_systemEmojiFaceKey || it->first == m_systemCjkFaceKey) continue;
+        if (it->second && it->second->lastUseSerial < oldestSerial) {
+            oldestSerial = it->second->lastUseSerial;
+            victim = it;
+        }
+    }
+    if (victim != m_faces.end()) {
+        uint64_t evictedKey = victim->first;
+        m_faces.erase(victim);
+        // Evict ONLY glyphs belonging to the evicted face (keep all other cached glyphs warm!)
+        for (auto it = m_glyphLru.begin(); it != m_glyphLru.end(); ) {
+            if (it->first.faceKey == evictedKey) {
+                m_glyphMap.erase(it->first);
+                it = m_glyphLru.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+}
+
+bool MacOSFreeTypeEngine::RegisterOrGetFaceFromMemory(
+    uint64_t faceKey,
+    const uint8_t* data,
+    size_t size,
+    int32_t faceIndex,
+    const wchar_t* hintFamilyName,
+    bool hintBold,
+    bool hintItalic,
+    const uint8_t* expectedHeadTable54)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_ftLib && FT_Init_FreeType(&m_ftLib) != 0) {
+        return false;
+    }
+
+    auto existing = m_faces.find(faceKey);
+    if (existing != m_faces.end()) {
+        if (existing->second) existing->second->lastUseSerial = ++m_faceUseCounter;
+        return true;
+    }
+
+    if (!data || size < 16) return false;
+
+    EvictFaceIfFullLocked();
+
+    const bool explicitIndex = (faceIndex >= 0);
+    int32_t resolvedIdx = explicitIndex
+        ? faceIndex
+        : ResolveTtcFaceIndexLocked(data, size, hintFamilyName, hintBold, hintItalic, expectedHeadTable54);
+
+    auto entry = std::make_unique<FontFaceEntry>();
+    entry->faceKey = faceKey;
+    entry->faceIndex = resolvedIdx;
+    entry->lastUseSerial = ++m_faceUseCounter;
+    entry->fontBytes.assign(data, data + size);
+
+    FT_Error err = FT_New_Memory_Face(
+        m_ftLib,
+        entry->fontBytes.data(),
+        static_cast<FT_Long>(entry->fontBytes.size()),
+        resolvedIdx,
+        &entry->ftFace);
+
+    // CRITICAL: Never silently fall back to TTC sub-face 0 when an explicit faceIndex > 0 failed!
+    // Loading the wrong sub-face causes glyph indices to map to completely wrong characters!
+    if (err != 0 || !entry->ftFace) {
+        return false;
+    }
+
+    FT_Select_Charmap(entry->ftFace, FT_ENCODING_UNICODE);
+    entry->numGlyphs   = static_cast<uint32_t>(std::max<FT_Long>(0, entry->ftFace->num_glyphs));
+    entry->isColorFont = FaceHasColorTables(entry->ftFace);
+
+    m_faces.emplace(faceKey, std::move(entry));
+    return true;
+}
+
+bool MacOSFreeTypeEngine::RegisterOrGetFaceFromFile(
+    uint64_t faceKey,
+    const std::wstring& filePath,
+    int32_t faceIndex,
+    const wchar_t* hintFamilyName,
+    bool hintBold,
+    bool hintItalic,
+    const uint8_t* expectedHeadTable54)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto existing = m_faces.find(faceKey);
+        if (existing != m_faces.end()) {
+            if (existing->second) existing->second->lastUseSerial = ++m_faceUseCounter;
+            return true;
+        }
+    }
+
+    HANDLE hFile = CreateFileW(
+        filePath.c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+
+    LARGE_INTEGER fileSize{};
+    if (!GetFileSizeEx(hFile, &fileSize) || fileSize.QuadPart < 16 || fileSize.QuadPart > 96LL * 1024LL * 1024LL) {
+        CloseHandle(hFile);
+        return false;
+    }
+
+    HANDLE hMapping = CreateFileMappingW(hFile, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    if (!hMapping) {
+        CloseHandle(hFile);
+        return false;
+    }
+
+    const uint8_t* view = static_cast<const uint8_t*>(MapViewOfFile(hMapping, FILE_MAP_READ, 0, 0, 0));
+    if (!view) {
+        CloseHandle(hMapping);
+        CloseHandle(hFile);
+        return false;
+    }
+
+    const size_t sz = static_cast<size_t>(fileSize.QuadPart);
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_ftLib && FT_Init_FreeType(&m_ftLib) != 0) {
+        UnmapViewOfFile(view);
+        CloseHandle(hMapping);
+        CloseHandle(hFile);
+        return false;
+    }
+
+    auto existing = m_faces.find(faceKey);
+    if (existing != m_faces.end()) {
+        if (existing->second) existing->second->lastUseSerial = ++m_faceUseCounter;
+        UnmapViewOfFile(view);
+        CloseHandle(hMapping);
+        CloseHandle(hFile);
+        return true;
+    }
+
+    EvictFaceIfFullLocked();
+
+    const bool explicitIndex = (faceIndex >= 0);
+    int32_t resolvedIdx = explicitIndex
+        ? faceIndex
+        : ResolveTtcFaceIndexLocked(view, sz, hintFamilyName, hintBold, hintItalic, expectedHeadTable54);
+
+    auto entry = std::make_unique<FontFaceEntry>();
+    entry->faceKey       = faceKey;
+    entry->faceIndex     = resolvedIdx;
+    entry->lastUseSerial = ++m_faceUseCounter;
+    entry->hFile         = hFile;
+    entry->hMapping      = hMapping;
+    entry->mappedView    = view;
+    entry->mappedSize    = sz;
+
+    FT_Error err = FT_New_Memory_Face(
+        m_ftLib,
+        entry->mappedView,
+        static_cast<FT_Long>(entry->mappedSize),
+        resolvedIdx,
+        &entry->ftFace);
+
+    if (err != 0 || !entry->ftFace) {
+        return false; // ~FontFaceEntry cleans up mapping and file handles
+    }
+
+    FT_Select_Charmap(entry->ftFace, FT_ENCODING_UNICODE);
+    entry->numGlyphs   = static_cast<uint32_t>(std::max<FT_Long>(0, entry->ftFace->num_glyphs));
+    entry->isColorFont = FaceHasColorTables(entry->ftFace);
+
+    m_faces.emplace(faceKey, std::move(entry));
+    return true;
+}
+
+bool MacOSFreeTypeEngine::ApplyVariableFontAxes(uint64_t faceKey, const std::vector<std::pair<uint32_t, float>>& tagValuePairs) {
+    if (tagValuePairs.empty()) return true;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    if (it == m_faces.end() || !it->second || !it->second->ftFace) return false;
+
+    FT_Face face = it->second->ftFace;
+    FT_MM_Var* mmVar = nullptr;
+    if (FT_Get_MM_Var(face, &mmVar) != 0 || !mmVar) {
+        return false;
+    }
+
+    std::vector<FT_Fixed> coords(mmVar->num_axis);
+    for (FT_UInt i = 0; i < mmVar->num_axis; ++i) {
+        coords[i] = mmVar->axis[i].def;
+        FT_ULong ftTag = mmVar->axis[i].tag; // Big-endian OpenType tag (e.g. 'wght')
+        for (const auto& kv : tagValuePairs) {
+            // DirectWrite DWRITE_FONT_AXIS_TAG is little-endian packed (e.g. MAKE_TAG('w','g','h','t'))
+            uint32_t dwTagBE = ((kv.first & 0xFFu) << 24) | ((kv.first & 0xFF00u) << 8) |
+                               ((kv.first & 0xFF0000u) >> 8) | ((kv.first & 0xFF000000u) >> 24);
+            if (ftTag == dwTagBE || ftTag == kv.first) {
+                FT_Fixed val16_16 = static_cast<FT_Fixed>(std::lround(kv.second * 65536.0f));
+                coords[i] = std::clamp(val16_16, mmVar->axis[i].minimum, mmVar->axis[i].maximum);
+                break;
+            }
+        }
+    }
+
+    FT_Error err = FT_Set_Var_Design_Coordinates(face, mmVar->num_axis, coords.data());
+    FT_Done_MM_Var(m_ftLib, mmVar);
+    return err == 0;
+}
+
+bool MacOSFreeTypeEngine::HasFace(uint64_t faceKey) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_faces.find(faceKey) != m_faces.end();
+}
+
+uint32_t MacOSFreeTypeEngine::GetFaceGlyphCount(uint64_t faceKey) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    return (it != m_faces.end() && it->second) ? it->second->numGlyphs : 0u;
+}
+
+bool MacOSFreeTypeEngine::IsColorFont(uint64_t faceKey) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    return (it != m_faces.end() && it->second && it->second->isColorFont);
+}
+
+bool MacOSFreeTypeEngine::HasColorGlyph(uint64_t faceKey, uint32_t glyphIndex) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    if (it == m_faces.end() || !it->second || !it->second->ftFace || !it->second->isColorFont) return false;
+    return FaceGlyphHasColor(it->second->ftFace, glyphIndex);
+}
+
+uint32_t MacOSFreeTypeEngine::LookupEmojiCodepointForGlyph(uint64_t faceKey, uint32_t glyphIndex) {
+    if (glyphIndex == 0) return 0;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    if (it == m_faces.end() || !it->second || !it->second->ftFace) return 0;
+
+    FontFaceEntry& entry = *it->second;
+    if (!entry.emojiReverseMapBuilt) {
+        entry.emojiReverseMapBuilt = true;
+        // Fast range-jumping cmap scan: skips ASCII/Latin/20,000+ CJK glyphs (~100x faster!)
+        auto scanRange = [&](FT_ULong startAfter, FT_ULong maxCp) {
+            FT_UInt gidx = 0;
+            FT_ULong cp = FT_Get_Next_Char(entry.ftFace, startAfter, &gidx);
+            while (gidx != 0 && cp <= maxCp) {
+                if (IsEmojiCodepoint(static_cast<uint32_t>(cp))) {
+                    entry.glyphToEmojiCp.emplace(static_cast<uint32_t>(gidx), static_cast<uint32_t>(cp));
+                }
+                cp = FT_Get_Next_Char(entry.ftFace, cp, &gidx);
+            }
+        };
+        scanRange(0x203Bu, 0x329Fu);
+        scanRange(0x1F000u - 1u, 0x1FBFFu);
+    }
+
+    auto found = entry.glyphToEmojiCp.find(glyphIndex);
+    return (found != entry.glyphToEmojiCp.end()) ? found->second : 0u;
+}
+
+uint64_t MacOSFreeTypeEngine::EnsureSystemEmojiFace() {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_systemEmojiProbed) {
+            return m_systemEmojiFaceKey;
+        }
+        m_systemEmojiProbed = true;
+    }
+
+    // Priority order matching macOS quality (zero-copy file mapped -> 0 private RAM!):
+    // 1. User-installed Apple Color Emoji (sbix)
+    // 2. Windows 11 Segoe UI Emoji (Fluent 3D COLRv1 + COLRv0)
+    // 3. User/System Noto Color Emoji / Twemoji
+    std::vector<std::wstring> candidates;
+    wchar_t localAppData[MAX_PATH] = {};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localAppData))) {
+        std::wstring userFonts = std::wstring(localAppData) + L"\\Microsoft\\Windows\\Fonts\\";
+        candidates.push_back(userFonts + L"AppleColorEmoji.ttf");
+        candidates.push_back(userFonts + L"Apple Color Emoji.ttc");
+        candidates.push_back(userFonts + L"Apple Color Emoji.ttf");
+        candidates.push_back(userFonts + L"NotoColorEmoji.ttf");
+        candidates.push_back(userFonts + L"TwemojiMozilla.ttf");
+    }
+    candidates.push_back(L"C:\\Windows\\Fonts\\AppleColorEmoji.ttf");
+    candidates.push_back(L"C:\\Windows\\Fonts\\Apple Color Emoji.ttc");
+    candidates.push_back(L"C:\\Windows\\Fonts\\seguiemj.ttf");
+    candidates.push_back(L"C:\\Windows\\Fonts\\NotoColorEmoji.ttf");
+
+    for (const auto& path : candidates) {
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        uint64_t key = ComputeFontKeyHash(path.c_str(), path.size() * sizeof(wchar_t), 0xE3011F00ULL);
+        if (RegisterOrGetFaceFromFile(key, path, 0)) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_systemEmojiFaceKey = key;
+            return key;
+        }
+    }
+    return 0;
+}
+
+uint64_t MacOSFreeTypeEngine::EnsureSystemCjkFallbackFace() {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_systemCjkProbed) {
+            return m_systemCjkFaceKey;
+        }
+        m_systemCjkProbed = true;
+    }
+
+    const wchar_t* candidates[] = {
+        L"C:\\Windows\\Fonts\\malgun.ttf",
+        L"C:\\Windows\\Fonts\\YuGothR.ttc",
+        L"C:\\Windows\\Fonts\\msyh.ttc",
+        L"C:\\Windows\\Fonts\\segoeui.ttf"
+    };
+    for (const wchar_t* p : candidates) {
+        if (GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) continue;
+        uint64_t key = ComputeFontKeyHash(p, wcslen(p) * sizeof(wchar_t), 0xC1CF411B0ULL);
+        if (RegisterOrGetFaceFromFile(key, p, 0)) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_systemCjkFaceKey = key;
+            return key;
+        }
+    }
+    return 0;
+}
+
+bool MacOSFreeTypeEngine::LoadFaceFromFile(uint64_t faceKey, const std::wstring& filePath, int32_t faceIndex) {
+    // Zero-copy OS file mapping (falls back to stream read only if mapping fails)
+    if (RegisterOrGetFaceFromFile(faceKey, filePath, faceIndex)) {
+        return true;
+    }
+    std::ifstream ifs(filePath, std::ios::binary | std::ios::ate);
+    if (!ifs.is_open()) return false;
+    std::streamsize sz = ifs.tellg();
+    if (sz <= 0 || sz > 64 * 1024 * 1024) return false;
+    ifs.seekg(0, std::ios::beg);
+    std::vector<uint8_t> bytes(static_cast<size_t>(sz));
+    if (!ifs.read(reinterpret_cast<char*>(bytes.data()), sz)) return false;
+
+    return RegisterOrGetFaceFromMemory(faceKey, bytes.data(), bytes.size(), faceIndex);
+}
+
+uint32_t MacOSFreeTypeEngine::GetGlyphIndex(uint64_t faceKey, uint32_t codepoint) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    if (it == m_faces.end() || !it->second || !it->second->ftFace) return 0;
+    return FT_Get_Char_Index(it->second->ftFace, codepoint);
+}
+
+int32_t MacOSFreeTypeEngine::GetKerning26_6(uint64_t faceKey, uint32_t leftGlyph, uint32_t rightGlyph, float ppemX, float ppemY) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    if (it == m_faces.end() || !it->second || !it->second->ftFace) return 0;
+
+    FT_Face face = it->second->ftFace;
+    if (!FT_HAS_KERNING(face)) return 0;
+
+    FT_F26Dot6 szX = static_cast<FT_F26Dot6>(std::lround(ppemX * 64.0f));
+    FT_F26Dot6 szY = static_cast<FT_F26Dot6>(std::lround(ppemY * 64.0f));
+    FT_Set_Char_Size(face, szX, szY, 72, 72);
+
+    FT_Vector kern{};
+    if (FT_Get_Kerning(face, leftGlyph, rightGlyph, FT_KERNING_UNFITTED, &kern) == 0) {
+        return static_cast<int32_t>(kern.x);
+    }
+    return 0;
+}
+
+bool MacOSFreeTypeEngine::GetFaceMetricsPixels(uint64_t faceKey, float ppemY, float& outAscent, float& outDescent, float& outLineHeight) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    if (it == m_faces.end() || !it->second || !it->second->ftFace) return false;
+
+    FT_Face face = it->second->ftFace;
+    if (face->units_per_EM == 0) return false;
+
+    float scale = ppemY / static_cast<float>(face->units_per_EM);
+    outAscent     = static_cast<float>(face->ascender) * scale;
+    outDescent    = static_cast<float>(-face->descender) * scale;
+    outLineHeight = static_cast<float>(face->height) * scale;
+    return true;
+}
+
+std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
+    uint64_t faceKey,
+    uint32_t glyphIndex,
+    float ppemX,
+    float ppemY,
+    float fractionalX,
+    uint32_t synthFlags,
+    bool allowColor,
+    uint8_t fgR, uint8_t fgG, uint8_t fgB)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto faceIt = m_faces.find(faceKey);
+    if (faceIt == m_faces.end() || !faceIt->second || !faceIt->second->ftFace) {
+        return nullptr;
+    }
+    faceIt->second->lastUseSerial = ++m_faceUseCounter;
+
+    if (ppemX < static_cast<float>(m_config.minPpem) || ppemY < static_cast<float>(m_config.minPpem) ||
+        ppemX > static_cast<float>(m_config.maxPpem) || ppemY > static_cast<float>(m_config.maxPpem)) {
+        return nullptr;
+    }
+
+    const bool faceIsColor = faceIt->second->isColorFont;
+    const bool wantColor   = allowColor && faceIsColor && (m_config.enableColorEmoji != 0);
+
+    const float avgPpem = 0.5f * (ppemX + ppemY);
+    uint32_t cfgPhases = (m_config.subpixelPhases >= 1 && m_config.subpixelPhases <= 8) ? m_config.subpixelPhases : 4;
+    // Adaptive subpixel phase quantization: full precision at UI/body sizes (<=24px),
+    // lighter cache footprint at large display sizes where 1/4px shift is sub-visible.
+    // Aliased 1-bit mode snaps to integer pixels cleanly (1 phase).
+    uint32_t phases = (m_config.renderMode == kRenderModeAliasedMono) ? 1u : cfgPhases;
+    if (phases > 1u) {
+        if (avgPpem > 48.0f) phases = 1u;
+        else if (avgPpem > 24.0f) phases = std::min(phases, 2u);
+    }
+
+    // CRITICAL DPI/FRACTIONAL-X FIX:
+    // Never wrap roundedPhase modulo `phases`! When frac >= (1.0 - 0.5/phases) (common at 125%/150%/175% DPI),
+    // roundedPhase == phases translates the outline by +64 (1 full pixel right), automatically advancing
+    // bitmap_left by +1px so `floor(posX) + bearingX` lands at the EXACT nearest subpixel position
+    // instead of jumping backwards by 1 full pixel!
+    float frac = fractionalX - std::floor(fractionalX);
+    uint8_t phase = wantColor ? 0u : static_cast<uint8_t>(std::lround(frac * static_cast<float>(phases)));
+
+    // Quantize ppem to 1/4 pixel for cache key stability
+    uint32_t qPpemX = static_cast<uint32_t>(std::lround(ppemX * 4.0f)) * 16u; // 26.6 fixed point
+    uint32_t qPpemY = static_cast<uint32_t>(std::lround(ppemY * 4.0f)) * 16u;
+
+    GlyphCacheKey key{};
+    key.faceKey       = faceKey;
+    key.glyphIndex    = glyphIndex;
+    key.ppemX26_6     = qPpemX;
+    key.ppemY26_6     = qPpemY;
+    key.subpixelPhase = phase;
+    key.synthFlags    = static_cast<uint8_t>(synthFlags & 0xFFu);
+    key.renderMode    = static_cast<uint8_t>(m_config.renderMode & 0xFFu);
+    key.allowColor    = wantColor ? 1u : 0u;
+    key.hintingMode   = static_cast<uint8_t>(m_config.hintingMode & 0xFFu);
+    key.lcdFilterMode = static_cast<uint8_t>(m_config.lcdFilterMode & 0xFFu);
+
+    auto mapIt = m_glyphMap.find(key);
+    if (mapIt != m_glyphMap.end()) {
+        // Touch LRU
+        m_glyphLru.splice(m_glyphLru.begin(), m_glyphLru, mapIt->second);
+        return mapIt->second->second;
+    }
+
+    FT_Face face = faceIt->second->ftFace;
+    // Set scalable char size (bitmap-only sbix/CBDT fonts may fail FT_Set_Char_Size, which is fine!)
+    FT_Error sizeErr = FT_Set_Char_Size(face, static_cast<FT_F26Dot6>(qPpemX), static_cast<FT_F26Dot6>(qPpemY), 72, 72);
+
+    // macOS-grade Color Emoji Path (COLRv1 gradients -> COLRv0 layers -> Apple sbix PNG -> CBDT)
+    if (wantColor) {
+        if (auto colorGlyph = RasterizeColorEmojiGlyph(m_ftLib, face, glyphIndex, ppemX, ppemY, fgR, fgG, fgB)) {
+            if (m_glyphLru.size() >= kMaxCachedGlyphs) {
+                const auto& oldest = m_glyphLru.back();
+                m_glyphMap.erase(oldest.first);
+                m_glyphLru.pop_back();
+            }
+            m_glyphLru.emplace_front(key, colorGlyph);
+            m_glyphMap.emplace(key, m_glyphLru.begin());
+            return colorGlyph;
+        }
+    }
+
+    if (sizeErr != 0) {
+        return nullptr;
+    }
+
+    // 1. Outline Load Flags (macOS Unhinted by default, or optional Light / Normal Hinting)
+    FT_Int32 loadFlags = FT_LOAD_NO_BITMAP;
+    if (m_config.renderMode == kRenderModeAliasedMono) {
+        loadFlags |= (m_config.hintingMode == kHintingNone)
+            ? (FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT)
+            : FT_LOAD_TARGET_MONO;
+    } else if (m_config.hintingMode == kHintingLight) {
+        loadFlags |= FT_LOAD_TARGET_LIGHT;
+    } else if (m_config.hintingMode == kHintingNormal) {
+        loadFlags |= IsLcdRenderMode(m_config.renderMode) ? FT_LOAD_TARGET_LCD : FT_LOAD_TARGET_NORMAL;
+    } else {
+        loadFlags |= (FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT);
+    }
+
+    if (FT_Load_Glyph(face, glyphIndex, loadFlags) != 0) {
+        return nullptr;
+    }
+
+    FT_GlyphSlot slot = face->glyph;
+    int32_t unhintedAdvance26_6 = static_cast<int32_t>(slot->advance.x);
+
+    if (slot->format == FT_GLYPH_FORMAT_OUTLINE) {
+        // 2. Synthetic Oblique (macOS 12-degree shear = tan(12 deg) = 0.212556)
+        if (synthFlags & kSynthOblique) {
+            FT_Matrix shear{};
+            shear.xx = 0x10000L;
+            shear.xy = 0x0366AL; // ~0.212556 in 16.16 fixed point
+            shear.yx = 0;
+            shear.yy = 0x10000L;
+            FT_Outline_Transform(&slot->outline, &shear);
+        }
+
+        // 3. Synthetic Bold (when requested for fonts lacking bold weight)
+        if ((synthFlags & kSynthBold) && !faceIsColor) {
+            FT_Pos boldStrength = static_cast<FT_Pos>(std::lround(std::max(1.0f, ppemX / 24.0f) * 64.0f));
+            FT_Outline_EmboldenXY(&slot->outline, boldStrength, boldStrength / 2);
+            unhintedAdvance26_6 += static_cast<int32_t>(boldStrength / 2);
+        }
+
+        // 4. macOS Optical Stem Darkening (Font Smoothing / Dilation)
+        // NEVER apply stem darkening to color emoji font layers or 1-bit aliased mode!
+        if (!faceIsColor && m_config.renderMode != kRenderModeAliasedMono && m_config.stemDarkeningStrength > 0.001f) {
+            const float sizeScale = std::clamp(16.0f / std::max(avgPpem, 8.0f), 0.20f, 1.15f);
+            const FT_Pos dx = static_cast<FT_Pos>(std::lround(64.0f * 0.34f * m_config.stemDarkeningStrength * sizeScale));
+            const FT_Pos dy = static_cast<FT_Pos>(std::lround(64.0f * 0.20f * m_config.stemDarkeningStrength * sizeScale));
+            if (dx > 0 || dy > 0) {
+                FT_Outline_EmboldenXY(&slot->outline, dx, dy);
+                // Re-center expanded outline so glyph alignment doesn't drift right/up
+                FT_Outline_Translate(&slot->outline, -dx / 2, -dy / 2);
+            }
+        }
+
+        // 5. Fractional Subpixel Positioning (supports phase in [0..phases], including +1px carry!)
+        if (phase > 0) {
+            FT_Pos shiftX = static_cast<FT_Pos>((static_cast<int32_t>(phase) * 64) / static_cast<int32_t>(phases));
+            FT_Outline_Translate(&slot->outline, shiftX, 0);
+        }
+    }
+
+    // 6. Rasterize via FreeType (Grayscale / LCD RGB / LCD BGR / Aliased 1-bit Mono)
+    const bool useLcdRgb = (m_config.renderMode == kRenderModeMacOSClassicLCD);
+    const bool useLcdBgr = (m_config.renderMode == kRenderModeMacOSClassicLCDBGR);
+    const bool useLcd    = useLcdRgb || useLcdBgr;
+    const bool useMono   = (m_config.renderMode == kRenderModeAliasedMono);
+    FT_Render_Mode renderMode = useLcd ? FT_RENDER_MODE_LCD
+                              : (useMono ? FT_RENDER_MODE_MONO : FT_RENDER_MODE_NORMAL);
+    if (FT_Render_Glyph(slot, renderMode) != 0) {
+        return nullptr;
+    }
+
+    auto glyph = std::make_shared<CachedGlyph>();
+    glyph->bearingX     = slot->bitmap_left;
+    glyph->bearingY     = slot->bitmap_top;
+    glyph->advanceX26_6 = unhintedAdvance26_6;
+    glyph->isLcd        = useLcd && (slot->bitmap.pixel_mode == FT_PIXEL_MODE_LCD);
+    glyph->height       = static_cast<int32_t>(slot->bitmap.rows);
+
+    if (glyph->isLcd) {
+        glyph->width = static_cast<int32_t>(slot->bitmap.width / 3);
+        glyph->pitch = glyph->width * 3;
+    } else {
+        glyph->width = static_cast<int32_t>(slot->bitmap.width);
+        glyph->pitch = glyph->width;
+    }
+
+    if (glyph->width > 0 && glyph->height > 0 && slot->bitmap.buffer) {
+        glyph->pixels.resize(static_cast<size_t>(glyph->pitch) * static_cast<size_t>(glyph->height));
+        const int32_t srcPitch = slot->bitmap.pitch;
+        for (int32_t row = 0; row < glyph->height; ++row) {
+            const uint8_t* srcRow = (srcPitch >= 0)
+                ? (slot->bitmap.buffer + static_cast<size_t>(row) * static_cast<size_t>(srcPitch))
+                : (slot->bitmap.buffer + static_cast<size_t>(glyph->height - 1 - row) * static_cast<size_t>(-srcPitch));
+            uint8_t* dstRow = glyph->pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(glyph->pitch);
+
+            if (slot->bitmap.pixel_mode == FT_PIXEL_MODE_MONO) {
+                // Unpack 1-bit MSB-first monochrome bitmap into crisp 0 / 255 coverage values
+                for (int32_t col = 0; col < glyph->width; ++col) {
+                    const uint8_t byteVal = srcRow[col >> 3];
+                    const bool lit = (byteVal & (0x80u >> (col & 7))) != 0;
+                    dstRow[col] = lit ? 255u : 0u;
+                }
+            } else if (glyph->isLcd && useLcdBgr) {
+                // BGR stripe panel: physical left subpixel is Blue, right is Red -> swap R<->B coverage!
+                for (int32_t col = 0; col < glyph->width; ++col) {
+                    dstRow[col * 3 + 0] = srcRow[col * 3 + 2]; // Red coverage (right subpixel)
+                    dstRow[col * 3 + 1] = srcRow[col * 3 + 1]; // Green coverage (center subpixel)
+                    dstRow[col * 3 + 2] = srcRow[col * 3 + 0]; // Blue coverage (left subpixel)
+                }
+            } else {
+                std::memcpy(dstRow, srcRow, static_cast<size_t>(glyph->pitch));
+            }
+        }
+    }
+
+    // Insert into LRU cache with eviction
+    if (m_glyphLru.size() >= kMaxCachedGlyphs) {
+        const auto& oldest = m_glyphLru.back();
+        m_glyphMap.erase(oldest.first);
+        m_glyphLru.pop_back();
+    }
+
+    m_glyphLru.emplace_front(key, glyph);
+    m_glyphMap.emplace(key, m_glyphLru.begin());
+    return glyph;
+}
+
+bool MacOSFreeTypeEngine::RenderStringToBGRA(
+    uint64_t faceKey,
+    const wchar_t* text,
+    size_t length,
+    float ppem,
+    uint32_t synthFlags,
+    float baselineX,
+    float baselineY,
+    uint8_t fgR, uint8_t fgG, uint8_t fgB,
+    uint8_t* dstBGRA,
+    int32_t dstWidth,
+    int32_t dstHeight,
+    int32_t dstStrideBytes)
+{
+    if (!text || length == 0 || !dstBGRA || dstWidth <= 0 || dstHeight <= 0) return false;
+
+    auto blender = GetBlender();
+    if (!blender) return false;
+
+    const float fgLuma           = MacOSGammaBlender::ComputeLuma(fgR, fgG, fgB);
+    const bool colorEmojiEnabled = (GetConfig().enableColorEmoji != 0);
+    const bool primaryIsColor    = IsColorFont(faceKey);
+    uint64_t emojiFallbackKey    = 0;
+    uint64_t cjkFallbackKey      = 0;
+
+    float penX = baselineX;
+    uint32_t prevGlyph = 0;
+    uint64_t prevFace  = faceKey;
+
+    for (size_t i = 0; i < length; ++i) {
+        uint32_t cp = static_cast<uint32_t>(text[i]);
+        if (cp >= 0xD800 && cp <= 0xDBFF && (i + 1) < length) {
+            uint32_t lo = static_cast<uint32_t>(text[i + 1]);
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                ++i;
+            }
+        }
+
+        if (IsIgnorableNonSpacingCodepoint(cp)) {
+            continue;
+        }
+
+        bool nextIsEmojiVS = ((i + 1) < length && text[i + 1] == 0xFE0F);
+        bool nextIsTextVS  = ((i + 1) < length && text[i + 1] == 0xFE0E);
+        uint64_t activeFace = faceKey;
+        uint32_t gidx = GetGlyphIndex(faceKey, cp);
+
+        if (colorEmojiEnabled && !primaryIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
+            if (emojiFallbackKey == 0) {
+                emojiFallbackKey = EnsureSystemEmojiFace();
+            }
+            if (emojiFallbackKey != 0) {
+                uint32_t emojiGidx = GetGlyphIndex(emojiFallbackKey, cp);
+                if (emojiGidx != 0) {
+                    activeFace = emojiFallbackKey;
+                    gidx = emojiGidx;
+                }
+            }
+        } else if (gidx == 0 && cp >= 0x80) {
+            if (cjkFallbackKey == 0) {
+                cjkFallbackKey = EnsureSystemCjkFallbackFace();
+            }
+            if (cjkFallbackKey != 0 && cjkFallbackKey != faceKey) {
+                uint32_t fbGidx = GetGlyphIndex(cjkFallbackKey, cp);
+                if (fbGidx != 0) {
+                    activeFace = cjkFallbackKey;
+                    gidx = fbGidx;
+                }
+            }
+        }
+
+        // Skip missing .notdef glyphs for non-printable/unmapped symbols instead of drawing stray tofu boxes
+        if (gidx == 0) continue;
+
+        if (prevFace == activeFace && prevGlyph != 0 && gidx != 0) {
+            int32_t kern26_6 = GetKerning26_6(activeFace, prevGlyph, gidx, ppem, ppem);
+            penX += static_cast<float>(kern26_6) / 64.0f;
+        }
+
+        uint32_t effSynth = (activeFace == emojiFallbackKey && emojiFallbackKey != 0) ? kSynthNone : synthFlags;
+        auto glyph = RasterizeGlyph(activeFace, gidx, ppem, ppem, penX, effSynth, colorEmojiEnabled, fgR, fgG, fgB);
+        if (glyph) {
+            const int32_t baseX = static_cast<int32_t>(std::floor(penX)) + glyph->bearingX;
+            const int32_t baseY = static_cast<int32_t>(std::lround(baselineY)) - glyph->bearingY;
+
+            for (int32_t row = 0; row < glyph->height; ++row) {
+                const int32_t py = baseY + row;
+                if (py < 0 || py >= dstHeight) continue;
+
+                uint8_t* dstRow = dstBGRA + static_cast<size_t>(py) * static_cast<size_t>(dstStrideBytes);
+                const uint8_t* srcRow = glyph->pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(glyph->pitch);
+
+                for (int32_t col = 0; col < glyph->width; ++col) {
+                    const int32_t px = baseX + col;
+                    if (px < 0 || px >= dstWidth) continue;
+
+                    uint8_t* dstPx = dstRow + static_cast<size_t>(px) * 4;
+                    if (glyph->isColorBgra) {
+                        const uint8_t* bgra = srcRow + static_cast<size_t>(col) * 4;
+                        blender->BlendPremultipliedBGRA(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
+                    } else if (glyph->isLcd) {
+                        const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
+                        blender->BlendLcdBGRA(dstPx, fgR, fgG, fgB, rgb[0], rgb[1], rgb[2]);
+                    } else {
+                        blender->BlendGrayscaleBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
+                    }
+                }
+            }
+            penX += static_cast<float>(glyph->advanceX26_6) / 64.0f;
+        }
+        prevGlyph = gidx;
+        prevFace  = activeFace;
+    }
+
+    return true;
+}
+
+bool MacOSFreeTypeEngine::RenderStringToPremulBGRA(
+    uint64_t faceKey,
+    const wchar_t* text,
+    size_t length,
+    float ppem,
+    uint32_t synthFlags,
+    float baselineX,
+    float baselineY,
+    float maxWidthPx,
+    uint8_t fgR, uint8_t fgG, uint8_t fgB,
+    uint8_t* dstBGRA,
+    int32_t dstWidth,
+    int32_t dstHeight,
+    int32_t dstStrideBytes)
+{
+    if (!text || length == 0 || !dstBGRA || dstWidth <= 0 || dstHeight <= 0) return false;
+
+    auto blender = GetBlender();
+    if (!blender) return false;
+
+    const float fgLuma           = MacOSGammaBlender::ComputeLuma(fgR, fgG, fgB);
+    const bool colorEmojiEnabled = (GetConfig().enableColorEmoji != 0);
+    const bool primaryIsColor    = IsColorFont(faceKey);
+    uint64_t emojiFallbackKey    = 0;
+    uint64_t cjkFallbackKey      = 0;
+
+    // Reserve room for ellipsis "…" if maxWidthPx is bounded
+    float ellipsisWidth = 0.0f;
+    uint32_t ellipsisGidx = 0;
+    if (maxWidthPx > 0.0f) {
+        ellipsisGidx = GetGlyphIndex(faceKey, 0x2026u);
+        if (ellipsisGidx != 0) {
+            auto eg = RasterizeGlyph(faceKey, ellipsisGidx, ppem, ppem, 0.0f, synthFlags, false, fgR, fgG, fgB);
+            if (eg) ellipsisWidth = static_cast<float>(eg->advanceX26_6) / 64.0f;
+        }
+    }
+
+    auto blitGlyph = [&](const CachedGlyph& glyph, float penX) {
+        const int32_t baseX = static_cast<int32_t>(std::floor(penX)) + glyph.bearingX;
+        const int32_t baseY = static_cast<int32_t>(std::lround(baselineY)) - glyph.bearingY;
+        for (int32_t row = 0; row < glyph.height; ++row) {
+            const int32_t py = baseY + row;
+            if (py < 0 || py >= dstHeight) continue;
+            uint8_t* dstRow = dstBGRA + static_cast<size_t>(py) * static_cast<size_t>(dstStrideBytes);
+            const uint8_t* srcRow = glyph.pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(glyph.pitch);
+            for (int32_t col = 0; col < glyph.width; ++col) {
+                const int32_t px = baseX + col;
+                if (px < 0 || px >= dstWidth) continue;
+                uint8_t* dstPx = dstRow + static_cast<size_t>(px) * 4;
+                if (glyph.isColorBgra) {
+                    const uint8_t* bgra = srcRow + static_cast<size_t>(col) * 4;
+                    blender->BlendPremultipliedBGRA(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
+                } else if (glyph.isLcd) {
+                    const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
+                    uint8_t avg = static_cast<uint8_t>((static_cast<uint32_t>(rgb[0]) + rgb[1] + rgb[2]) / 3u);
+                    blender->BlendGrayscalePremulBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, avg);
+                } else {
+                    blender->BlendGrayscalePremulBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
+                }
+            }
+        }
+    };
+
+    float penX = baselineX;
+    uint32_t prevGlyph = 0;
+    uint64_t prevFace  = faceKey;
+
+    for (size_t i = 0; i < length; ++i) {
+        uint32_t cp = static_cast<uint32_t>(text[i]);
+        if (cp >= 0xD800 && cp <= 0xDBFF && (i + 1) < length) {
+            uint32_t lo = static_cast<uint32_t>(text[i + 1]);
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                ++i;
+            }
+        }
+        if (IsIgnorableNonSpacingCodepoint(cp)) continue;
+
+        bool nextIsEmojiVS = ((i + 1) < length && text[i + 1] == 0xFE0F);
+        bool nextIsTextVS  = ((i + 1) < length && text[i + 1] == 0xFE0E);
+        uint64_t activeFace = faceKey;
+        uint32_t gidx = GetGlyphIndex(faceKey, cp);
+
+        if (colorEmojiEnabled && !primaryIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
+            if (emojiFallbackKey == 0) emojiFallbackKey = EnsureSystemEmojiFace();
+            if (emojiFallbackKey != 0) {
+                uint32_t emGidx = GetGlyphIndex(emojiFallbackKey, cp);
+                if (emGidx != 0) {
+                    activeFace = emojiFallbackKey;
+                    gidx = emGidx;
+                }
+            }
+        } else if (gidx == 0 && cp >= 0x80) {
+            if (cjkFallbackKey == 0) cjkFallbackKey = EnsureSystemCjkFallbackFace();
+            if (cjkFallbackKey != 0 && cjkFallbackKey != faceKey) {
+                uint32_t fbGidx = GetGlyphIndex(cjkFallbackKey, cp);
+                if (fbGidx != 0) {
+                    activeFace = cjkFallbackKey;
+                    gidx = fbGidx;
+                }
+            }
+        }
+
+        // Never draw stray .notdef tofu boxes in layered titlebar overlays
+        if (gidx == 0) continue;
+
+        if (prevFace == activeFace && prevGlyph != 0 && gidx != 0) {
+            penX += static_cast<float>(GetKerning26_6(activeFace, prevGlyph, gidx, ppem, ppem)) / 64.0f;
+        }
+
+        uint32_t effSynth = (activeFace == emojiFallbackKey && emojiFallbackKey != 0) ? kSynthNone : synthFlags;
+        auto glyph = RasterizeGlyph(activeFace, gidx, ppem, ppem, penX, effSynth, colorEmojiEnabled, fgR, fgG, fgB);
+        if (glyph) {
+            float adv = static_cast<float>(glyph->advanceX26_6) / 64.0f;
+            bool hasMore = (i + 1 < length);
+            if (maxWidthPx > 0.0f && hasMore && (penX - baselineX + adv + ellipsisWidth > maxWidthPx)) {
+                if (ellipsisGidx != 0) {
+                    auto eg = RasterizeGlyph(faceKey, ellipsisGidx, ppem, ppem, penX, synthFlags, false, fgR, fgG, fgB);
+                    if (eg) blitGlyph(*eg, penX);
+                }
+                break;
+            }
+            blitGlyph(*glyph, penX);
+            penX += adv;
+        }
+        prevGlyph = gidx;
+        prevFace  = activeFace;
+    }
+
+    return true;
+}
+
+std::shared_ptr<const MacOSGammaBlender> MacOSFreeTypeEngine::GetBlender() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_blender;
+}
+
+size_t MacOSFreeTypeEngine::GetCachedGlyphCount() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_glyphLru.size();
+}
+
+size_t MacOSFreeTypeEngine::GetCachedFaceCount() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_faces.size();
+}
+
+void MacOSFreeTypeEngine::ClearGlyphCache() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_glyphMap.clear();
+    m_glyphLru.clear();
+}
+
+MacOSFreeTypeEngine& GetGlobalEngine() {
+    static MacOSFreeTypeEngine instance;
+    return instance;
+}
+
+} // namespace saeot

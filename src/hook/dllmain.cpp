@@ -1,0 +1,220 @@
+#include "hook_state.h"
+#include "gdi_hook.h"
+#include "dwrite_hook.h"
+#include "d2d_gdiplus_hook.h"
+#include "titlebar_hook.h"
+
+#include "saeot_hook_api.h"
+#include <atomic>
+#include <mutex>
+
+namespace saeot::hook {
+
+using FnLoadLibraryExW = HMODULE(WINAPI*)(LPCWSTR, HANDLE, DWORD);
+static FnLoadLibraryExW g_origLoadLibraryExW = nullptr;
+static void* g_targetLoadLibraryExW = nullptr;
+static std::mutex g_lazyHookMutex;
+
+static void TryInstallLazyModuleHooks() {
+    std::lock_guard<std::mutex> lock(g_lazyHookMutex);
+    InstallDirectWriteHooks();
+    InstallDirect2DHooks();
+    InstallGdiPlusHooks();
+}
+
+static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dwFlags) {
+    HMODULE hMod = g_origLoadLibraryExW(lpLibFileName, hFile, dwFlags);
+    if (hMod && lpLibFileName && !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
+        // Fast substring check for font rendering DLLs loaded lazily after injection
+        if (wcsstr(lpLibFileName, L"dwrite") || wcsstr(lpLibFileName, L"DWrite") || wcsstr(lpLibFileName, L"DWRITE") ||
+            wcsstr(lpLibFileName, L"d2d1")   || wcsstr(lpLibFileName, L"D2D1")   ||
+            wcsstr(lpLibFileName, L"gdiplus")|| wcsstr(lpLibFileName, L"GdiPlus")) {
+            TryInstallLazyModuleHooks();
+        }
+    }
+    return hMod;
+}
+
+static bool InitializeAllHooksInternal(bool standaloneMode) {
+    auto& state = GetHookState();
+    if (state.initialized.exchange(true)) {
+        return true;
+    }
+
+    // Safety Check 1: Never activate in Windows Safe Mode!
+    if (IsWindowsSafeMode()) {
+        state.initialized.store(false);
+        return false;
+    }
+
+    // Safety Check 2: Never hook mandatory excluded processes (unless explicitly called in standalone test mode)
+    if (!standaloneMode) {
+        std::wstring procName = GetCurrentProcessNameLower();
+        SaeotConfig diskCfg{};
+        std::vector<std::wstring> userExclusions;
+        LoadConfigFromIni(GetDefaultConfigPath(), diskCfg, &userExclusions);
+        if (IsProcessExcluded(procName, userExclusions)) {
+            state.initialized.store(false);
+            return false;
+        }
+    }
+
+    if (!GetGlobalEngine().Initialize()) {
+        state.initialized.store(false);
+        return false;
+    }
+
+    if (!state.shared.OpenExisting(false)) {
+        if (standaloneMode) {
+            state.standaloneConfig = MakePresetConfig(kPresetMacOSSequoia);
+            state.standaloneEnabled.store(true);
+        }
+    } else if (state.shared.IsValid() && !state.shared.IsReadOnly()) {
+        if (!state.registeredInShared.exchange(true)) {
+            InterlockedIncrement(&state.shared.Get()->activeHookedProcesses);
+        }
+    }
+
+    if (MH_Initialize() != MH_OK) {
+        state.initialized.store(false);
+        return false;
+    }
+
+    InstallGdiHooks();
+    InstallDirectWriteHooks();
+    InstallDirect2DHooks();
+    InstallGdiPlusHooks();
+    InstallTitlebarHooks();
+
+    // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/d2d1/gdiplus
+    HMODULE hKernelBase = GetModuleHandleW(L"kernelbase.dll");
+    if (!hKernelBase) hKernelBase = GetModuleHandleW(L"kernel32.dll");
+    if (hKernelBase) {
+        g_targetLoadLibraryExW = reinterpret_cast<void*>(GetProcAddress(hKernelBase, "LoadLibraryExW"));
+        if (g_targetLoadLibraryExW) {
+            if (MH_CreateHook(g_targetLoadLibraryExW, reinterpret_cast<void*>(&Hook_LoadLibraryExW),
+                              reinterpret_cast<void**>(&g_origLoadLibraryExW)) == MH_OK) {
+                MH_EnableHook(g_targetLoadLibraryExW);
+            }
+        }
+    }
+
+    state.SyncEngineConfig();
+    if (!standaloneMode) {
+        RefreshCurrentProcessTitlebars();
+    }
+    return true;
+}
+
+static void ShutdownAllHooksInternal() {
+    auto& state = GetHookState();
+    state.shuttingDown.store(true, std::memory_order_release);
+
+    if (!state.initialized.exchange(false)) {
+        return;
+    }
+
+    if (g_targetLoadLibraryExW) {
+        MH_DisableHook(g_targetLoadLibraryExW);
+        MH_RemoveHook(g_targetLoadLibraryExW);
+        g_targetLoadLibraryExW = nullptr;
+    }
+
+    UninstallTitlebarHooks();
+    UninstallGdiPlusHooks();
+    UninstallDirect2DHooks();
+    UninstallDirectWriteHooks();
+    UninstallGdiHooks();
+
+    MH_Uninitialize();
+
+    state.FlushTelemetryNow();
+    if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
+        InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);
+    }
+    state.shared.Close();
+    GetGlobalEngine().Shutdown();
+}
+
+static DWORD WINAPI DeferredInitThread(LPVOID) {
+    // Runs outside DllMain loader lock to avoid deadlocks
+    InitializeAllHooksInternal(false);
+    return 0;
+}
+
+} // namespace saeot::hook
+
+// ============================================================================
+// Exported C API for Service Injection, WH_CBT Hooking, and Automated Tests
+// ============================================================================
+extern "C" {
+
+__declspec(dllexport) BOOL WINAPI SaeotHookInit(BOOL standaloneMode) {
+    return saeot::hook::InitializeAllHooksInternal(standaloneMode != FALSE) ? TRUE : FALSE;
+}
+
+__declspec(dllexport) void WINAPI SaeotHookShutdown() {
+    saeot::hook::ShutdownAllHooksInternal();
+}
+
+__declspec(dllexport) void WINAPI SaeotSetStandaloneActive(BOOL active) {
+    saeot::hook::GetHookState().standaloneEnabled.store(active != FALSE, std::memory_order_release);
+}
+
+__declspec(dllexport) BOOL WINAPI SaeotIsCircuitBroken() {
+    return saeot::hook::GetHookState().processCircuitBroken.load(std::memory_order_acquire) ? TRUE : FALSE;
+}
+
+// Exported CBT hook callback for clean desktop GUI injection via SetWindowsHookExW(WH_CBT, ...)
+__declspec(dllexport) LRESULT CALLBACK SaeotCbtHookProc(int nCode, WPARAM wParam, LPARAM lParam) {
+    return CallNextHookEx(nullptr, nCode, wParam, lParam);
+}
+
+} // extern "C"
+
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserved) {
+    switch (ul_reason_for_call) {
+        case DLL_PROCESS_ATTACH: {
+            DisableThreadLibraryCalls(hModule);
+
+            // Fast safety gate before spawning init thread
+            if (saeot::IsWindowsSafeMode()) {
+                return TRUE;
+            }
+
+            // If this is our own test runner or CLI loading the DLL explicitly, let it call SaeotHookInit directly.
+            std::wstring proc = saeot::GetCurrentProcessNameLower();
+            if (proc == L"saeot_tests.exe" || proc == L"saeot_svc.exe" ||
+                proc == L"saeot_helper32.exe" || proc == L"saeot_tray.exe" ||
+                proc == L"saeot_cli.exe") {
+                return TRUE;
+            }
+
+            if (saeot::IsMandatoryExcludedProcess(proc)) {
+                return TRUE;
+            }
+
+            HANDLE hThread = CreateThread(nullptr, 0, saeot::hook::DeferredInitThread, nullptr, 0, nullptr);
+            if (hThread) {
+                CloseHandle(hThread);
+            }
+            break;
+        }
+        case DLL_PROCESS_DETACH: {
+            if (lpReserved == nullptr) {
+                // Dynamic FreeLibrary unload: cleanly remove hooks
+                saeot::hook::ShutdownAllHooksInternal();
+            } else {
+                // Process termination: only decrement telemetry safely (never write to read-only mapping!)
+                auto& state = saeot::hook::GetHookState();
+                state.shuttingDown.store(true);
+                state.FlushTelemetryNow();
+                if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
+                    InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);
+                }
+            }
+            break;
+        }
+    }
+    return TRUE;
+}

@@ -1,0 +1,577 @@
+#include "d2d_gdiplus_hook.h"
+#include "hook_state.h"
+#include "../engine/macos_color_emoji.h"
+
+#include <d2d1.h>
+#include <d2d1_1.h>
+#include "saeot_hook_api.h"
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <vector>
+
+namespace saeot::hook {
+
+// ============================================================================
+// Direct2D 1.0 & 1.1+ (ID2D1RenderTarget + ID2D1DeviceContext) ClearType Override Hook
+// Direct2D renders text through DirectWrite's IDWriteGlyphRunAnalysis (replaced by our
+// FreeType engine), and we ALSO intercept SetTextAntialiasMode across HwndRT, DCRT,
+// DxgiSurfaceRT, and modern ID2D1DeviceContext (WinUI 3, Explorer, Notepad, Terminal, Edge)
+// so ClearType is never forced and grayscale antialiasing is applied consistently.
+// ============================================================================
+using FnD2D1CreateFactory        = HRESULT(WINAPI*)(D2D1_FACTORY_TYPE, REFIID, const D2D1_FACTORY_OPTIONS*, void**);
+using FnD2D1CreateDevice         = HRESULT(WINAPI*)(IDXGIDevice*, const D2D1_CREATION_PROPERTIES*, ID2D1Device**);
+using FnD2D1CreateDeviceContext  = HRESULT(WINAPI*)(IDXGISurface*, const D2D1_CREATION_PROPERTIES*, ID2D1DeviceContext**);
+using FnSetTextAntialiasMode     = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, D2D1_TEXT_ANTIALIAS_MODE);
+using FnCreateHwndRT             = HRESULT(STDMETHODCALLTYPE*)(ID2D1Factory*, const D2D1_RENDER_TARGET_PROPERTIES*, const D2D1_HWND_RENDER_TARGET_PROPERTIES*, ID2D1HwndRenderTarget**);
+using FnCreateDxgiRT             = HRESULT(STDMETHODCALLTYPE*)(ID2D1Factory*, IDXGISurface*, const D2D1_RENDER_TARGET_PROPERTIES*, ID2D1RenderTarget**);
+using FnCreateDcRT               = HRESULT(STDMETHODCALLTYPE*)(ID2D1Factory*, const D2D1_RENDER_TARGET_PROPERTIES*, ID2D1DCRenderTarget**);
+using FnFac1CreateDevice         = HRESULT(STDMETHODCALLTYPE*)(ID2D1Factory1*, IDXGIDevice*, ID2D1Device**);
+using FnDevCreateDeviceContext   = HRESULT(STDMETHODCALLTYPE*)(ID2D1Device*, D2D1_DEVICE_CONTEXT_OPTIONS, ID2D1DeviceContext**);
+
+static FnD2D1CreateFactory       g_origD2D1CreateFactory = nullptr;
+static FnD2D1CreateDevice        g_origD2D1CreateDevice  = nullptr;
+static FnD2D1CreateDeviceContext g_origD2D1CreateDevCtx  = nullptr;
+static FnCreateHwndRT            g_origCreateHwndRT      = nullptr;
+static FnCreateDxgiRT            g_origCreateDxgiRT      = nullptr;
+static FnCreateDcRT              g_origCreateDcRT        = nullptr;
+static FnFac1CreateDevice        g_origFac1CreateDevice  = nullptr;
+static FnDevCreateDeviceContext  g_origDevCreateDevCtx   = nullptr;
+
+static void* g_targetD2D1CreateFactory = nullptr;
+static void* g_targetD2D1CreateDevice  = nullptr;
+static void* g_targetD2D1CreateDevCtx  = nullptr;
+static void* g_targetCreateHwndRT      = nullptr;
+static void* g_targetCreateDxgiRT      = nullptr;
+static void* g_targetCreateDcRT        = nullptr;
+static void* g_targetFac1CreateDevice  = nullptr;
+static void* g_targetDevCreateDevCtx   = nullptr;
+
+static std::atomic<bool> g_d2dFactoryHooked{false};
+static std::atomic<bool> g_d2dDeviceHooked{false};
+
+// Support up to 4 distinct ID2D1RenderTarget::SetTextAntialiasMode vtable implementations
+// (e.g. DCRT, HwndRT, DeviceContext) cleanly without needing runtime codegen.
+static constexpr size_t kMaxSetTextAASlots = 4;
+static std::mutex g_setTextAAMutex;
+static void* g_targetSetTextAA[kMaxSetTextAASlots]{};
+static FnSetTextAntialiasMode g_origSetTextAA[kMaxSetTextAASlots]{};
+
+static void Dispatch_SetTextAntialiasMode(size_t slot, ID2D1RenderTarget* self, D2D1_TEXT_ANTIALIAS_MODE mode) {
+    if (GetHookState().IsD2DActive()) {
+        SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+        if (cfg.forceDisableClearType) {
+            if (cfg.renderMode == kRenderModeMacOSGrayscale) {
+                if (mode == D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE || mode == D2D1_TEXT_ANTIALIAS_MODE_DEFAULT) {
+                    mode = D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE;
+                }
+            } else if (cfg.renderMode == kRenderModeAliasedMono) {
+                mode = D2D1_TEXT_ANTIALIAS_MODE_ALIASED;
+            }
+        }
+    }
+    if (g_origSetTextAA[slot]) {
+        g_origSetTextAA[slot](self, mode);
+    }
+}
+
+static void STDMETHODCALLTYPE Hook_SetTextAA_0(ID2D1RenderTarget* s, D2D1_TEXT_ANTIALIAS_MODE m) { Dispatch_SetTextAntialiasMode(0, s, m); }
+static void STDMETHODCALLTYPE Hook_SetTextAA_1(ID2D1RenderTarget* s, D2D1_TEXT_ANTIALIAS_MODE m) { Dispatch_SetTextAntialiasMode(1, s, m); }
+static void STDMETHODCALLTYPE Hook_SetTextAA_2(ID2D1RenderTarget* s, D2D1_TEXT_ANTIALIAS_MODE m) { Dispatch_SetTextAntialiasMode(2, s, m); }
+static void STDMETHODCALLTYPE Hook_SetTextAA_3(ID2D1RenderTarget* s, D2D1_TEXT_ANTIALIAS_MODE m) { Dispatch_SetTextAntialiasMode(3, s, m); }
+
+static void* const kSetTextAADetours[kMaxSetTextAASlots] = {
+    reinterpret_cast<void*>(&Hook_SetTextAA_0),
+    reinterpret_cast<void*>(&Hook_SetTextAA_1),
+    reinterpret_cast<void*>(&Hook_SetTextAA_2),
+    reinterpret_cast<void*>(&Hook_SetTextAA_3),
+};
+
+static void ConfigureAndHookRenderTarget(ID2D1RenderTarget* rt) {
+    if (!rt) return;
+
+    // Hook ID2D1RenderTarget::SetTextAntialiasMode (verified SDK slot 34) for this concrete vtable!
+    void** vtbl = *reinterpret_cast<void***>(rt);
+    void* fnSetAA = vtbl ? vtbl[34] : nullptr;
+    if (fnSetAA) {
+        std::lock_guard<std::mutex> lock(g_setTextAAMutex);
+        bool already = false;
+        size_t freeSlot = kMaxSetTextAASlots;
+        for (size_t i = 0; i < kMaxSetTextAASlots; ++i) {
+            if (g_targetSetTextAA[i] == fnSetAA) {
+                already = true;
+                break;
+            }
+            if (!g_targetSetTextAA[i] && freeSlot == kMaxSetTextAASlots) {
+                freeSlot = i;
+            }
+        }
+        if (!already && freeSlot < kMaxSetTextAASlots) {
+            if (MH_CreateHook(fnSetAA, kSetTextAADetours[freeSlot],
+                              reinterpret_cast<void**>(&g_origSetTextAA[freeSlot])) == MH_OK) {
+                if (MH_EnableHook(fnSetAA) == MH_OK) {
+                    g_targetSetTextAA[freeSlot] = fnSetAA;
+                }
+            }
+        }
+    }
+
+    // Immediately configure newly created render target to match active Saeot pixel mode
+    if (GetHookState().IsD2DActive()) {
+        SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+        if (cfg.forceDisableClearType) {
+            if (cfg.renderMode == kRenderModeMacOSGrayscale) {
+                rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            } else if (cfg.renderMode == kRenderModeAliasedMono) {
+                rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_ALIASED);
+            }
+        }
+    }
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_DevCreateDeviceContext(
+    ID2D1Device* self,
+    D2D1_DEVICE_CONTEXT_OPTIONS options,
+    ID2D1DeviceContext** outCtx)
+{
+    HRESULT hr = g_origDevCreateDevCtx(self, options, outCtx);
+    if (SUCCEEDED(hr) && outCtx && *outCtx) {
+        ConfigureAndHookRenderTarget(*outCtx);
+    }
+    return hr;
+}
+
+static void HookD2DDeviceOnce(ID2D1Device* dev) {
+    if (!dev || g_d2dDeviceHooked.exchange(true)) return;
+    void** vtbl = *reinterpret_cast<void***>(dev);
+    // ID2D1Device vtable: 0..2 IUnknown, 3 GetFactory, 4 CreateDeviceContext
+    if (vtbl && vtbl[4]) {
+        g_targetDevCreateDevCtx = vtbl[4];
+        if (MH_CreateHook(g_targetDevCreateDevCtx, reinterpret_cast<void*>(&Hook_DevCreateDeviceContext),
+                          reinterpret_cast<void**>(&g_origDevCreateDevCtx)) == MH_OK) {
+            MH_EnableHook(g_targetDevCreateDevCtx);
+        } else {
+            g_targetDevCreateDevCtx = nullptr;
+        }
+    }
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_Fac1CreateDevice(
+    ID2D1Factory1* self,
+    IDXGIDevice* dxgiDevice,
+    ID2D1Device** outDev)
+{
+    HRESULT hr = g_origFac1CreateDevice(self, dxgiDevice, outDev);
+    if (SUCCEEDED(hr) && outDev && *outDev) {
+        HookD2DDeviceOnce(*outDev);
+    }
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateHwndRT(
+    ID2D1Factory* self,
+    const D2D1_RENDER_TARGET_PROPERTIES* rtProps,
+    const D2D1_HWND_RENDER_TARGET_PROPERTIES* hwndProps,
+    ID2D1HwndRenderTarget** outRt)
+{
+    HRESULT hr = g_origCreateHwndRT(self, rtProps, hwndProps, outRt);
+    if (SUCCEEDED(hr) && outRt && *outRt) {
+        ConfigureAndHookRenderTarget(*outRt);
+    }
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateDxgiRT(
+    ID2D1Factory* self,
+    IDXGISurface* dxgiSurface,
+    const D2D1_RENDER_TARGET_PROPERTIES* rtProps,
+    ID2D1RenderTarget** outRt)
+{
+    HRESULT hr = g_origCreateDxgiRT(self, dxgiSurface, rtProps, outRt);
+    if (SUCCEEDED(hr) && outRt && *outRt) {
+        ConfigureAndHookRenderTarget(*outRt);
+    }
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE Hook_CreateDcRT(
+    ID2D1Factory* self,
+    const D2D1_RENDER_TARGET_PROPERTIES* rtProps,
+    ID2D1DCRenderTarget** outRt)
+{
+    HRESULT hr = g_origCreateDcRT(self, rtProps, outRt);
+    if (SUCCEEDED(hr) && outRt && *outRt) {
+        ConfigureAndHookRenderTarget(*outRt);
+    }
+    return hr;
+}
+
+static void HookD2DFactoryOnce(IUnknown* unk) {
+    if (!unk || g_d2dFactoryHooked.exchange(true)) return;
+
+    auto hookOne = [](void* target, void* detour, void** orig, void*& slot) {
+        if (!target || slot != nullptr) return;
+        if (MH_CreateHook(target, detour, orig) == MH_OK) {
+            if (MH_EnableHook(target) == MH_OK) slot = target;
+        }
+    };
+
+    ID2D1Factory* fac = nullptr;
+    if (SUCCEEDED(unk->QueryInterface(__uuidof(ID2D1Factory), reinterpret_cast<void**>(&fac))) && fac) {
+        void** vtbl = *reinterpret_cast<void***>(fac);
+        // Verified Windows 11 SDK d2d1.h vtable slots:
+        // 14 CreateHwndRenderTarget, 15 CreateDxgiSurfaceRenderTarget, 16 CreateDCRenderTarget
+        hookOne(vtbl[14], reinterpret_cast<void*>(&Hook_CreateHwndRT), reinterpret_cast<void**>(&g_origCreateHwndRT), g_targetCreateHwndRT);
+        hookOne(vtbl[15], reinterpret_cast<void*>(&Hook_CreateDxgiRT), reinterpret_cast<void**>(&g_origCreateDxgiRT), g_targetCreateDxgiRT);
+        hookOne(vtbl[16], reinterpret_cast<void*>(&Hook_CreateDcRT),   reinterpret_cast<void**>(&g_origCreateDcRT),   g_targetCreateDcRT);
+
+        // Probe a lightweight temporary DCRenderTarget right away to hook SetTextAntialiasMode immediately!
+        D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
+            0, 0, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT);
+        ID2D1DCRenderTarget* probeRt = nullptr;
+        if (g_origCreateDcRT && SUCCEEDED(g_origCreateDcRT(fac, &props, &probeRt)) && probeRt) {
+            ConfigureAndHookRenderTarget(probeRt);
+            probeRt->Release();
+        }
+        fac->Release();
+    }
+
+    ID2D1Factory1* fac1 = nullptr;
+    if (SUCCEEDED(unk->QueryInterface(__uuidof(ID2D1Factory1), reinterpret_cast<void**>(&fac1))) && fac1) {
+        void** vtbl = *reinterpret_cast<void***>(fac1);
+        // Verified Windows 11 SDK d2d1_1.h: slot 17 = ID2D1Factory1::CreateDevice
+        hookOne(vtbl[17], reinterpret_cast<void*>(&Hook_Fac1CreateDevice), reinterpret_cast<void**>(&g_origFac1CreateDevice), g_targetFac1CreateDevice);
+        fac1->Release();
+    }
+}
+
+static HRESULT WINAPI Hook_D2D1CreateFactory(
+    D2D1_FACTORY_TYPE factoryType,
+    REFIID riid,
+    const D2D1_FACTORY_OPTIONS* factoryOptions,
+    void** ppIFactory)
+{
+    HRESULT hr = g_origD2D1CreateFactory(factoryType, riid, factoryOptions, ppIFactory);
+    if (SUCCEEDED(hr) && ppIFactory && *ppIFactory) {
+        HookD2DFactoryOnce(static_cast<IUnknown*>(*ppIFactory));
+    }
+    return hr;
+}
+
+static HRESULT WINAPI Hook_D2D1CreateDevice(
+    IDXGIDevice* dxgiDevice,
+    const D2D1_CREATION_PROPERTIES* creationProperties,
+    ID2D1Device** d2dDevice)
+{
+    HRESULT hr = g_origD2D1CreateDevice(dxgiDevice, creationProperties, d2dDevice);
+    if (SUCCEEDED(hr) && d2dDevice && *d2dDevice) {
+        HookD2DDeviceOnce(*d2dDevice);
+    }
+    return hr;
+}
+
+static HRESULT WINAPI Hook_D2D1CreateDeviceContext(
+    IDXGISurface* dxgiSurface,
+    const D2D1_CREATION_PROPERTIES* creationProperties,
+    ID2D1DeviceContext** d2dDeviceContext)
+{
+    HRESULT hr = g_origD2D1CreateDevCtx(dxgiSurface, creationProperties, d2dDeviceContext);
+    if (SUCCEEDED(hr) && d2dDeviceContext && *d2dDeviceContext) {
+        ConfigureAndHookRenderTarget(*d2dDeviceContext);
+    }
+    return hr;
+}
+
+bool InstallDirect2DHooks() {
+    HMODULE hD2D = GetModuleHandleW(L"d2d1.dll");
+    if (!hD2D) return false;
+    if (g_targetD2D1CreateFactory) return true;
+
+    g_targetD2D1CreateFactory = reinterpret_cast<void*>(GetProcAddress(hD2D, "D2D1CreateFactory"));
+    if (!g_targetD2D1CreateFactory) return false;
+
+    if (MH_CreateHook(g_targetD2D1CreateFactory, reinterpret_cast<void*>(&Hook_D2D1CreateFactory),
+                      reinterpret_cast<void**>(&g_origD2D1CreateFactory)) != MH_OK) {
+        g_targetD2D1CreateFactory = nullptr;
+        return false;
+    }
+    MH_EnableHook(g_targetD2D1CreateFactory);
+
+    if (void* pCreateDev = reinterpret_cast<void*>(GetProcAddress(hD2D, "D2D1CreateDevice"))) {
+        if (MH_CreateHook(pCreateDev, reinterpret_cast<void*>(&Hook_D2D1CreateDevice),
+                          reinterpret_cast<void**>(&g_origD2D1CreateDevice)) == MH_OK) {
+            if (MH_EnableHook(pCreateDev) == MH_OK) g_targetD2D1CreateDevice = pCreateDev;
+        }
+    }
+    if (void* pCreateDevCtx = reinterpret_cast<void*>(GetProcAddress(hD2D, "D2D1CreateDeviceContext"))) {
+        if (MH_CreateHook(pCreateDevCtx, reinterpret_cast<void*>(&Hook_D2D1CreateDeviceContext),
+                          reinterpret_cast<void**>(&g_origD2D1CreateDevCtx)) == MH_OK) {
+            if (MH_EnableHook(pCreateDevCtx) == MH_OK) g_targetD2D1CreateDevCtx = pCreateDevCtx;
+        }
+    }
+
+    // Immediately probe a temporary factory so already-running Direct2D apps get hooked right away!
+    IUnknown* probeFac = nullptr;
+    if (SUCCEEDED(g_origD2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), nullptr, reinterpret_cast<void**>(&probeFac))) && probeFac) {
+        HookD2DFactoryOnce(probeFac);
+        probeFac->Release();
+    }
+
+    return true;
+}
+
+void UninstallDirect2DHooks() {
+    auto rem = [](void*& t) {
+        if (t) {
+            MH_DisableHook(t);
+            MH_RemoveHook(t);
+            t = nullptr;
+        }
+    };
+    {
+        std::lock_guard<std::mutex> lock(g_setTextAAMutex);
+        for (size_t i = 0; i < kMaxSetTextAASlots; ++i) {
+            rem(g_targetSetTextAA[i]);
+            g_origSetTextAA[i] = nullptr;
+        }
+    }
+    rem(g_targetDevCreateDevCtx);
+    rem(g_targetFac1CreateDevice);
+    rem(g_targetCreateDcRT);
+    rem(g_targetCreateDxgiRT);
+    rem(g_targetCreateHwndRT);
+    rem(g_targetD2D1CreateDevCtx);
+    rem(g_targetD2D1CreateDevice);
+    rem(g_targetD2D1CreateFactory);
+    g_d2dFactoryHooked.store(false);
+    g_d2dDeviceHooked.store(false);
+}
+
+// ============================================================================
+// GDI+ (gdiplus.dll) ClearType Elimination + Color Emoji Hook
+// 1. Replaces TextRenderingHintClearTypeGridFit (5) with TextRenderingHintAntiAlias (4)
+// 2. Intercepts GdipDrawString when emojis are present so legacy WinForms/GDI+ UIs
+//    render full-color emojis instead of black-and-white monochrome outlines!
+// ============================================================================
+struct GpRectF {
+    float X, Y, Width, Height;
+};
+
+using FnGdipSetTextRenderingHint = int(WINAPI*)(void* graphics, int mode);
+using FnGdipDrawString           = int(WINAPI*)(void* graphics, const WCHAR* str, INT len, const void* font, const GpRectF* layoutRect, const void* fmt, const void* brush);
+using FnGdipGetDC                = int(WINAPI*)(void* graphics, HDC* hdc);
+using FnGdipReleaseDC            = int(WINAPI*)(void* graphics, HDC hdc);
+using FnGdipGetLogFontW          = int(WINAPI*)(const void* font, void* graphics, LOGFONTW* logfontW);
+using FnGdipGetBrushType         = int(WINAPI*)(const void* brush, int* type);
+using FnGdipGetSolidFillColor    = int(WINAPI*)(const void* brush, DWORD* argb);
+using FnGdipGetPageUnit          = int(WINAPI*)(void* graphics, int* unit);
+using FnGdipCreateMatrix         = int(WINAPI*)(void** matrix);
+using FnGdipDeleteMatrix         = int(WINAPI*)(void* matrix);
+using FnGdipGetWorldTransform    = int(WINAPI*)(void* graphics, void* matrix);
+using FnGdipIsMatrixIdentity     = int(WINAPI*)(void* matrix, BOOL* result);
+
+static FnGdipSetTextRenderingHint g_origGdipSetTextRenderingHint = nullptr;
+static FnGdipDrawString           g_origGdipDrawString           = nullptr;
+static FnGdipGetDC                g_pGdipGetDC                   = nullptr;
+static FnGdipReleaseDC            g_pGdipReleaseDC               = nullptr;
+static FnGdipGetLogFontW          g_pGdipGetLogFontW             = nullptr;
+static FnGdipGetBrushType         g_pGdipGetBrushType            = nullptr;
+static FnGdipGetSolidFillColor    g_pGdipGetSolidFillColor       = nullptr;
+static FnGdipGetPageUnit          g_pGdipGetPageUnit             = nullptr;
+static FnGdipCreateMatrix         g_pGdipCreateMatrix            = nullptr;
+static FnGdipDeleteMatrix         g_pGdipDeleteMatrix            = nullptr;
+static FnGdipGetWorldTransform    g_pGdipGetWorldTransform       = nullptr;
+static FnGdipIsMatrixIdentity     g_pGdipIsMatrixIdentity        = nullptr;
+
+static void* g_targetGdipSetTextRenderingHint = nullptr;
+static void* g_targetGdipDrawString           = nullptr;
+
+static bool StringContainsEmoji(const WCHAR* str, int len) noexcept {
+    for (int i = 0; i < len; ++i) {
+        uint32_t cp = static_cast<uint32_t>(str[i]);
+        if (cp >= 0xD800 && cp <= 0xDBFF && (i + 1) < len) {
+            uint32_t lo = static_cast<uint32_t>(str[i + 1]);
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                ++i;
+            }
+        }
+        if (cp == 0xFE0F || IsEmojiCodepoint(cp)) return true;
+    }
+    return false;
+}
+
+static bool TryDrawGdiPlusEmojiViaMacOS(
+    void* graphics, const WCHAR* str, int len, const void* font, const GpRectF* layoutRect, const void* brush)
+{
+    if (!graphics || !str || len <= 0 || !font || !layoutRect || !brush) return false;
+    if (!g_pGdipGetDC || !g_pGdipReleaseDC || !g_pGdipGetLogFontW || !g_pGdipGetBrushType || !g_pGdipGetSolidFillColor) {
+        return false;
+    }
+    // Keep multi-line wrapped strings on native GDI+ path if newlines are present
+    for (int i = 0; i < len; ++i) {
+        if (str[i] == L'\n' || str[i] == L'\r') return false;
+    }
+
+    // DPI/Scale safety: only route through raw pixel GdipGetDC when PageUnit is Display/Pixel
+    // and Graphics has an identity WorldTransform (prevents offset/scale distortion on DPI-scaled GDI+ surfaces!)
+    if (g_pGdipGetPageUnit) {
+        int unit = 0;
+        if (g_pGdipGetPageUnit(graphics, &unit) == 0 && unit != 0 /*UnitWorld*/ && unit != 1 /*UnitDisplay*/ && unit != 2 /*UnitPixel*/) {
+            return false;
+        }
+    }
+    if (g_pGdipCreateMatrix && g_pGdipDeleteMatrix && g_pGdipGetWorldTransform && g_pGdipIsMatrixIdentity) {
+        void* mat = nullptr;
+        if (g_pGdipCreateMatrix(&mat) == 0 && mat) {
+            BOOL isIdent = TRUE;
+            if (g_pGdipGetWorldTransform(graphics, mat) == 0) {
+                g_pGdipIsMatrixIdentity(mat, &isIdent);
+            }
+            g_pGdipDeleteMatrix(mat);
+            if (!isIdent) return false;
+        }
+    }
+
+    int brushType = -1;
+    if (g_pGdipGetBrushType(brush, &brushType) != 0 || brushType != 0 /*BrushTypeSolidColor*/) {
+        return false;
+    }
+    DWORD argb = 0xFF000000u;
+    if (g_pGdipGetSolidFillColor(brush, &argb) != 0) return false;
+
+    LOGFONTW lf{};
+    if (g_pGdipGetLogFontW(font, graphics, &lf) != 0) return false;
+
+    HDC hdc = nullptr;
+    if (g_pGdipGetDC(graphics, &hdc) != 0 || !hdc) return false;
+
+    bool ok = false;
+    HFONT hFont = CreateFontIndirectW(&lf);
+    if (hFont) {
+        HGDIOBJ oldFont = SelectObject(hdc, hFont);
+        int oldBk = SetBkMode(hdc, TRANSPARENT);
+        COLORREF oldCol = SetTextColor(hdc, RGB((argb >> 16) & 0xFFu, (argb >> 8) & 0xFFu, argb & 0xFFu));
+
+        UINT opts = 0;
+        RECT clipRc{};
+        const RECT* pClip = nullptr;
+        if (layoutRect->Width > 0.0f && layoutRect->Height > 0.0f) {
+            clipRc.left   = static_cast<LONG>(std::floor(layoutRect->X));
+            clipRc.top    = static_cast<LONG>(std::floor(layoutRect->Y));
+            clipRc.right  = static_cast<LONG>(std::ceil(layoutRect->X + layoutRect->Width));
+            clipRc.bottom = static_cast<LONG>(std::ceil(layoutRect->Y + layoutRect->Height));
+            opts = ETO_CLIPPED;
+            pClip = &clipRc;
+        }
+
+        // Routed directly through Saeot's hooked ExtTextOutW (macOS FreeType + Full-Color Emoji!)
+        ok = (ExtTextOutW(hdc, static_cast<int>(std::lround(layoutRect->X)),
+                          static_cast<int>(std::lround(layoutRect->Y)),
+                          opts, pClip, str, static_cast<UINT>(len), nullptr) != FALSE);
+
+        SetTextColor(hdc, oldCol);
+        SetBkMode(hdc, oldBk);
+        SelectObject(hdc, oldFont);
+        DeleteObject(hFont);
+    }
+
+    g_pGdipReleaseDC(graphics, hdc);
+    return ok;
+}
+
+static int WINAPI Hook_GdipDrawString(
+    void* graphics, const WCHAR* str, INT len, const void* font,
+    const GpRectF* layoutRect, const void* fmt, const void* brush)
+{
+    auto& state = GetHookState();
+    if (!ReentrancyGuard::IsInsideHook() && state.IsGdiPlusActive() && str) {
+        int actualLen = (len < 0) ? static_cast<int>(wcslen(str)) : len;
+        if (actualLen > 0 && actualLen <= 2048) {
+            SaeotConfig cfg = state.GetEffectiveConfig();
+            bool hasEmoji = cfg.enableColorEmoji && StringContainsEmoji(str, actualLen);
+            // Route emoji strings (for full-color emojis!) and simple unformatted single-line GDI+ text
+            // directly through our macOS FreeType GDI pipeline!
+            if (hasEmoji || fmt == nullptr) {
+                if (TryDrawGdiPlusEmojiViaMacOS(graphics, str, actualLen, font, layoutRect, brush)) {
+                    return 0; // Gdiplus::Ok
+                }
+            }
+        }
+    }
+    return g_origGdipDrawString(graphics, str, len, font, layoutRect, fmt, brush);
+}
+
+static int WINAPI Hook_GdipSetTextRenderingHint(void* graphics, int mode) {
+    if (GetHookState().IsGdiPlusActive()) {
+        SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+        if (cfg.forceDisableClearType) {
+            if (cfg.renderMode == kRenderModeAliasedMono) {
+                mode = 1; // TextRenderingHintSingleBitPerPixelGridFit
+            } else if (mode == 5 || mode == 0 || mode == 3) {
+                // 0=SystemDefault, 3=AntiAliasGridFit, 4=AntiAlias, 5=ClearTypeGridFit
+                mode = (cfg.hintingMode == kHintingNone) ? 4 : 3;
+            }
+        }
+    }
+    return g_origGdipSetTextRenderingHint(graphics, mode);
+}
+
+bool InstallGdiPlusHooks() {
+    HMODULE hGdip = GetModuleHandleW(L"gdiplus.dll");
+    if (!hGdip) return false;
+    if (g_targetGdipSetTextRenderingHint) return true;
+
+    g_pGdipGetDC             = reinterpret_cast<FnGdipGetDC>(GetProcAddress(hGdip, "GdipGetDC"));
+    g_pGdipReleaseDC         = reinterpret_cast<FnGdipReleaseDC>(GetProcAddress(hGdip, "GdipReleaseDC"));
+    g_pGdipGetLogFontW       = reinterpret_cast<FnGdipGetLogFontW>(GetProcAddress(hGdip, "GdipGetLogFontW"));
+    g_pGdipGetBrushType      = reinterpret_cast<FnGdipGetBrushType>(GetProcAddress(hGdip, "GdipGetBrushType"));
+    g_pGdipGetSolidFillColor = reinterpret_cast<FnGdipGetSolidFillColor>(GetProcAddress(hGdip, "GdipGetSolidFillColor"));
+    g_pGdipGetPageUnit       = reinterpret_cast<FnGdipGetPageUnit>(GetProcAddress(hGdip, "GdipGetPageUnit"));
+    g_pGdipCreateMatrix      = reinterpret_cast<FnGdipCreateMatrix>(GetProcAddress(hGdip, "GdipCreateMatrix"));
+    g_pGdipDeleteMatrix      = reinterpret_cast<FnGdipDeleteMatrix>(GetProcAddress(hGdip, "GdipDeleteMatrix"));
+    g_pGdipGetWorldTransform = reinterpret_cast<FnGdipGetWorldTransform>(GetProcAddress(hGdip, "GdipGetWorldTransform"));
+    g_pGdipIsMatrixIdentity  = reinterpret_cast<FnGdipIsMatrixIdentity>(GetProcAddress(hGdip, "GdipIsMatrixIdentity"));
+
+    bool ok = false;
+    g_targetGdipSetTextRenderingHint = reinterpret_cast<void*>(GetProcAddress(hGdip, "GdipSetTextRenderingHint"));
+    if (g_targetGdipSetTextRenderingHint) {
+        if (MH_CreateHook(g_targetGdipSetTextRenderingHint, reinterpret_cast<void*>(&Hook_GdipSetTextRenderingHint),
+                          reinterpret_cast<void**>(&g_origGdipSetTextRenderingHint)) == MH_OK) {
+            MH_EnableHook(g_targetGdipSetTextRenderingHint);
+            ok = true;
+        } else {
+            g_targetGdipSetTextRenderingHint = nullptr;
+        }
+    }
+
+    g_targetGdipDrawString = reinterpret_cast<void*>(GetProcAddress(hGdip, "GdipDrawString"));
+    if (g_targetGdipDrawString) {
+        if (MH_CreateHook(g_targetGdipDrawString, reinterpret_cast<void*>(&Hook_GdipDrawString),
+                          reinterpret_cast<void**>(&g_origGdipDrawString)) == MH_OK) {
+            MH_EnableHook(g_targetGdipDrawString);
+            ok = true;
+        } else {
+            g_targetGdipDrawString = nullptr;
+        }
+    }
+    return ok;
+}
+
+void UninstallGdiPlusHooks() {
+    if (g_targetGdipDrawString) {
+        MH_DisableHook(g_targetGdipDrawString);
+        MH_RemoveHook(g_targetGdipDrawString);
+        g_targetGdipDrawString = nullptr;
+    }
+    if (g_targetGdipSetTextRenderingHint) {
+        MH_DisableHook(g_targetGdipSetTextRenderingHint);
+        MH_RemoveHook(g_targetGdipSetTextRenderingHint);
+        g_targetGdipSetTextRenderingHint = nullptr;
+    }
+}
+
+} // namespace saeot::hook
