@@ -17,7 +17,7 @@
 - 글자가 안 보이거나 화면이 이상할 때 메뉴를 찾을 필요 없이 단축키를 누르면 즉시:
   1. 공유 메모리의 `emergency_kill = 1`, `enabled = 0` 설정
   2. 모든 창에 `WM_SETTINGCHANGE` / `RedrawWindow` 브로드캐스트하여 즉시 순정 폰트로 재그리기
-  3. 백업해둔 Windows 순정 ClearType 레지스트리 설정 복원(변경된 경우)
+  3. 백업해둔 Windows 순정 ClearType 및 모니터별 `HKCU\Software\Microsoft\Avalon.Graphics` 레지스트리 설정을 원본 그대로 무손실 복원(최초 적용 시 존재하지 않던 키/값은 자동 정리)
 
 ### ③ 안전 모드 자동 비활성화 (Safe Mode Auto-Bypass)
 - `saeot_svc.exe`, `saeot_tray.exe`, `saeot_hook*.dll` 모두 초기화 시 `GetSystemMetrics(SM_CLEANBOOT)`를 확인합니다.
@@ -44,9 +44,10 @@
   1. **단축키**: `Ctrl + Alt + Shift + F12`
   2. **트레이 메뉴**: 트레이 아이콘 우클릭 → `macOS 폰트 끄기 (Windows 기본)` 또는 `긴급 복구` / `saeot 완전 중지`
   3. **CLI 도구**: `saeot_cli.exe off` 또는 `saeot_cli.exe stop` 또는 `saeot_cli.exe uninstall` (기존 `disable`/`emergency-stop` 별칭 호환)
-  4. **독립 PowerShell 스크립트**: `scripts\restore-native.ps1` (saeot 바이너리가 전혀 없어도 서비스 중지, 작업 스케줄러 제거, 순정 ClearType 레지스트리 복원 수행)
+  4. **독립 PowerShell 스크립트**: `scripts\restore-native.ps1` (saeot 바이너리가 전혀 없어도 서비스 중지, 작업 스케줄러 제거, 백업된 순정 ClearType 및 `Avalon.Graphics` 레지스트리 완전 복원 수행)
 - `BroadcastSystemFontRefresh()`는 비동기 무효화(`RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME`, 동기 `RDW_UPDATENOW` 미사용)를 사용하여 전환 시 데스크톱 프리징 없이 즉시 복귀합니다.
 - 샌드박스/AppContainer 읽기 전용 공유 메모리 매핑(`IsReadOnly() == true`)에서는 텔레메트리 쓰기를 수행하지 않아 `0xC0000005` 예외를 원천 방지합니다.
+- **CIG(Code Integrity Guard) 사전 감지**: `saeot_svc.exe`는 인젝션 전 `GetProcessMitigationPolicy(ProcessSignaturePolicy)`를 확인하여 `MicrosoftSignedOnly`/`StoreSignedOnly`가 활성화된 Chrome·Edge 웹페이지 렌더러 프로세스에는 비서명 DLL을 주입하지 않고 안전하게 건너뜁니다. 이를 통해 `STATUS_INVALID_IMAGE_HASH`("앗, 이런!") 탭 크래시를 원천 방지하며, 보호 중인 렌더러 수는 `saeot_cli status`의 `Chromium CIG: N개 렌더러 보호됨 (Avalon.Graphics macOS 감마·대비 자동 동기화)` 항목으로 투명하게 표시되고 `Avalon.Graphics` 실시간 감마·대비 동기화 및 비-CIG 브라우저 호스트 DirectWrite 후킹으로 일관된 macOS 질감을 제공합니다.
 
 ---
 

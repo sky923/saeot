@@ -24,8 +24,11 @@ foreach ($rk in @("SaeotService", "SaeotTray", "WinFontService", "WinFontTray"))
     Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name $rk -ErrorAction SilentlyContinue
 }
 
-# 3. Windows 11 순정 ClearType 설정 복원 (백업 파일 우선, 없으면 Windows 11 기본값)
-$BackupIni = Join-Path $env:ProgramData "saeot\native_registry_backup.ini"
+# 3. Windows 11 순정 ClearType + Avalon.Graphics 설정 복원 (백업 파일 우선, 없으면 Windows 11 기본값)
+$BackupIni = Join-Path $env:LOCALAPPDATA "saeot\native_registry_backup.ini"
+if (-not (Test-Path $BackupIni)) {
+    $BackupIni = Join-Path $env:ProgramData "saeot\native_registry_backup.ini"
+}
 if (-not (Test-Path $BackupIni)) {
     $BackupIni = Join-Path $env:ProgramData "WinFont\native_registry_backup.ini"
 }
@@ -34,14 +37,58 @@ $FontSmoothingType = 2
 $FontSmoothingGamma = 1200
 $FontSmoothingOrientation = 1
 
+$AvalonSections = @{}
+$AvalonDisplays = @()
 if (Test-Path $BackupIni) {
+    $curSec = ""
     Get-Content $BackupIni | ForEach-Object {
-        if ($_ -match "^FontSmoothing=(.+)$")            { $FontSmoothing = $Matches[1].Trim() }
-        if ($_ -match "^FontSmoothingType=(\d+)$")       { $FontSmoothingType = [int]$Matches[1] }
-        if ($_ -match "^FontSmoothingGamma=(\d+)$")      { $FontSmoothingGamma = [int]$Matches[1] }
-        if ($_ -match "^FontSmoothingOrientation=(\d+)$"){ $FontSmoothingOrientation = [int]$Matches[1] }
+        $line = $_.Trim()
+        if ($line -match "^\[(.+)\]$") {
+            $curSec = $Matches[1].Trim()
+            if (-not $AvalonSections.ContainsKey($curSec)) { $AvalonSections[$curSec] = @{} }
+        } elseif ($line -match "^([^=]+)=(.*)$") {
+            $k = $Matches[1].Trim()
+            $v = $Matches[2].Trim()
+            if ($curSec -eq "Desktop") {
+                if ($k -eq "FontSmoothing")            { $FontSmoothing = $v }
+                if ($k -eq "FontSmoothingType")        { $FontSmoothingType = [int]$v }
+                if ($k -eq "FontSmoothingGamma")       { $FontSmoothingGamma = [int]$v }
+                if ($k -eq "FontSmoothingOrientation") { $FontSmoothingOrientation = [int]$v }
+            } elseif ($curSec -eq "Avalon" -and $k -eq "Displays") {
+                $AvalonDisplays = $v.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" }
+            } elseif ($curSec.StartsWith("Avalon_")) {
+                $AvalonSections[$curSec][$k] = $v
+            }
+        }
     }
     Write-Host "[OK] 백업된 순정 레지스트리 설정을 불러왔습니다." -ForegroundColor Green
+}
+
+$AvalonVals = @("GammaLevel", "EnhancedContrastLevel", "GrayscaleEnhancedContrastLevel", "ClearTypeLevel", "PixelStructure", "TextContrastLevel")
+foreach ($disp in $AvalonDisplays) {
+    $secName = "Avalon_$disp"
+    $regPath = "HKCU:\Software\Microsoft\Avalon.Graphics\$disp"
+    if ($AvalonSections.ContainsKey($secName) -and $AvalonSections[$secName]["BackedUp"] -eq "1") {
+        $sec = $AvalonSections[$secName]
+        if ($sec["Existed"] -eq "1") {
+            if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+            foreach ($vn in $AvalonVals) {
+                if ($sec["Has_$vn"] -eq "1") {
+                    Set-ItemProperty -Path $regPath -Name $vn -Value ([int]$sec[$vn]) -Type DWord -ErrorAction SilentlyContinue
+                } else {
+                    Remove-ItemProperty -Path $regPath -Name $vn -ErrorAction SilentlyContinue
+                }
+            }
+        } elseif (Test-Path $regPath) {
+            foreach ($vn in $AvalonVals) {
+                Remove-ItemProperty -Path $regPath -Name $vn -ErrorAction SilentlyContinue
+            }
+            $props = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
+            if ($props -and ($props.PSObject.Properties | Where-Object { $_.Name -notlike "PS*" }).Count -eq 0) {
+                Remove-Item -Path $regPath -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
 }
 
 $DesktopKey = "HKCU:\Control Panel\Desktop"

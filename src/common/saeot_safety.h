@@ -1,5 +1,6 @@
 #pragma once
 
+#include "saeot_shared.h"
 #include <windows.h>
 #include <string>
 
@@ -29,16 +30,34 @@ private:
     std::wstring m_statePath;
 };
 
-// Safely backs up and restores Windows native ClearType / FontSmoothing registry settings.
+// DirectWrite / Chromium (Chrome 132+) per-display Avalon.Graphics parameters mapped from SaeotConfig.
+struct AvalonDisplayParams {
+    DWORD gammaLevel = 1421;                    // 1000..2200 (lower = darker/richer macOS weight in unhooked DWrite/Skia)
+    DWORD enhancedContrastLevel = 185;          // 0..400 (100 = 1.0)
+    DWORD grayscaleEnhancedContrastLevel = 230; // 0..400
+    DWORD clearTypeLevel = 0;                   // 0..100 (0 = pure grayscale)
+    DWORD pixelStructure = 0;                   // 0 = Flat, 1 = RGB, 2 = BGR
+    DWORD textContrastLevel = 3;                // 0..6
+    BOOL  enableFontSmoothing = TRUE;           // FALSE only for Aliased 1-bit Mono mode
+    DWORD fontSmoothingType = 1;                // FE_FONTSMOOTHINGSTANDARD (1) or FE_FONTSMOOTHINGCLEARTYPE (2)
+    DWORD fontSmoothingOrientation = 1;         // FE_FONTSMOOTHINGORIENTATIONRGB (1) or BGR (0)
+};
+
+// Safely backs up and restores Windows native ClearType / FontSmoothing / Avalon.Graphics registry settings.
 class NativeRegistryGuard {
 public:
-    // Saves current Windows ClearType settings if no backup exists yet.
+    // Computes macOS-calibrated Windows DirectWrite / Chrome Avalon.Graphics parameters for a SaeotConfig.
+    static AvalonDisplayParams ComputeAvalonParamsForConfig(const SaeotConfig& cfg) noexcept;
+
+    // Saves current Windows ClearType & Avalon.Graphics settings if no backup exists yet.
     static bool BackupNativeSettingsIfNeeded();
 
-    // Configures Windows desktop FontSmoothing to standard (non-ClearType) while Saeot is active.
+    // Configures Windows desktop FontSmoothing + Avalon.Graphics (GammaLevel, EnhancedContrastLevel,
+    // GrayscaleEnhancedContrastLevel, ClearTypeLevel, PixelStructure) for macOS-consistent Chrome/DirectWrite rendering.
+    static bool ApplyMacOSFriendlyDesktopSmoothing(const SaeotConfig& cfg);
     static bool ApplyMacOSFriendlyDesktopSmoothing();
 
-    // Restores the exact backed-up Windows native ClearType settings (or Windows 11 defaults if no backup).
+    // Restores the exact backed-up Windows native ClearType & Avalon.Graphics settings cleanly.
     static bool RestoreNativeWindowsSettings();
 };
 

@@ -45,7 +45,10 @@ void CALLBACK OnDesktopWindowEvent(
     DWORD)
 {
     if (!hwnd || !g_eventCtx.shared || !g_eventCtx.shared->IsRenderingActive()) return;
-    if (event == EVENT_OBJECT_SHOW && (idObject != OBJID_WINDOW || idChild != CHILDID_SELF)) return;
+    if ((event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_NAMECHANGE) &&
+        (idObject != OBJID_WINDOW || idChild != CHILDID_SELF)) {
+        return;
+    }
 
     HWND top = GetAncestor(hwnd, GA_ROOT);
     if (!top) top = hwnd;
@@ -53,7 +56,17 @@ void CALLBACK OnDesktopWindowEvent(
     DWORD pid = 0;
     GetWindowThreadProcessId(top, &pid);
     if (pid > 4 && pid != GetCurrentProcessId()) {
+        if (event == EVENT_OBJECT_NAMECHANGE) {
+            // Browser/Electron tab switches & navigations change the top-level window title immediately.
+            // Throttle to 400ms and only scan siblings for Chromium/Electron windows (zero overhead elsewhere!).
+            static ULONGLONG s_lastTabScanTick = 0;
+            ULONGLONG now = GetTickCount64();
+            if (now - s_lastTabScanTick < 400ULL) return;
+            if (!svc::IsChromiumProcessByPid(pid)) return;
+            s_lastTabScanTick = now;
+        }
         svc::InjectGuiProcessByPid(pid, g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
+        InterlockedExchange(&g_eventCtx.shared->Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
 
         // If UWP ApplicationFrameWindow, also inject its hosted CoreWindow process immediately
         wchar_t cls[64]{};
@@ -122,7 +135,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         shared.SetEnabled(true);
         NativeRegistryGuard::BackupNativeSettingsIfNeeded();
         if (interactiveDesktopMode && cfg.forceDisableClearType) {
-            NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing();
+            NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfg);
         }
         LogMessage(L"Service", L"saeot activated (%s, elevated=%d, globalIPC=%d).",
             RenderModeToName(static_cast<SaeotRenderMode>(cfg.renderMode)).c_str(),
@@ -154,6 +167,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     // Event-driven desktop GUI hooks (WINEVENT_OUTOFCONTEXT: ZERO win32k overhead in target processes!)
     HWINEVENTHOOK hEvShow = nullptr;
     HWINEVENTHOOK hEvFg   = nullptr;
+    HWINEVENTHOOK hEvName = nullptr;
 
     auto installEventHooks = [&]() {
         if (!interactiveDesktopMode) return;
@@ -169,9 +183,16 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
                 nullptr, OnDesktopWindowEvent, 0, 0,
                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
+        if (!hEvName) {
+            hEvName = SetWinEventHook(
+                EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE,
+                nullptr, OnDesktopWindowEvent, 0, 0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        }
     };
 
     auto removeEventHooks = [&]() {
+        if (hEvName) { UnhookWinEvent(hEvName); hEvName = nullptr; }
         if (hEvShow) { UnhookWinEvent(hEvShow); hEvShow = nullptr; }
         if (hEvFg)   { UnhookWinEvent(hEvFg);   hEvFg   = nullptr; }
     };
@@ -181,6 +202,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         // Immediate targeted sweep of currently visible GUI apps + Windows 11 shell UI
         svc::ScanAndInjectDesktopProcesses(
             g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
+        InterlockedExchange(&shared.Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
         BroadcastSystemFontRefresh();
     }
 
@@ -188,7 +210,9 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     HANDLE hStopEvent = CreateEventW(nullptr, TRUE, FALSE, L"Local\\SaeotDaemonStopEvent");
 
     ULONGLONG lastReconcileTick = GetTickCount64();
+    ULONGLONG lastChromiumTick  = lastReconcileTick;
     bool wasActive = shared.IsRenderingActive();
+    LONG lastSyncedGen = shared.Get()->generation;
 
     while (!g_stopRequested.load()) {
         // True zero-CPU idle wait: wakes instantly on WinEvents, Windows messages, or stop event!
@@ -212,6 +236,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         if (isKilled && wasActive) {
             LogMessage(L"Service", L"Emergency Kill Switch detected! Removing event hooks and restoring native Windows settings.");
             removeEventHooks();
+            InterlockedExchange(&shared.Get()->cigProtectedProcesses, 0);
             if (interactiveDesktopMode) {
                 NativeRegistryGuard::RestoreNativeWindowsSettings();
                 BroadcastSystemFontRefresh();
@@ -221,15 +246,24 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             svc::ResetInjectorCache();
             installEventHooks();
             if (interactiveDesktopMode && shared.Get()->config.forceDisableClearType) {
-                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing();
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(shared.Get()->config);
             }
+            lastSyncedGen = shared.Get()->generation;
             svc::ScanAndInjectDesktopProcesses(
                 g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
+            InterlockedExchange(&shared.Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
             BroadcastSystemFontRefresh();
             lastReconcileTick = GetTickCount64();
+            lastChromiumTick  = lastReconcileTick;
             wasActive = true;
+        } else if (isActive && wasActive && shared.Get()->generation != lastSyncedGen) {
+            lastSyncedGen = shared.Get()->generation;
+            if (interactiveDesktopMode && shared.Get()->config.forceDisableClearType) {
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(shared.Get()->config);
+            }
         } else if (!isActive && wasActive) {
             removeEventHooks();
+            InterlockedExchange(&shared.Get()->cigProtectedProcesses, 0);
             if (interactiveDesktopMode) {
                 NativeRegistryGuard::RestoreNativeWindowsSettings();
                 BroadcastSystemFontRefresh();
@@ -237,12 +271,19 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             wasActive = false;
         }
 
-        // Gentle 10-second reconciliation ONLY to catch newly spawned browser/Electron child renderers
+        // Fast 2-second Chromium/Electron sibling sweep + 10-second full desktop reconciliation
         ULONGLONG now = GetTickCount64();
         if (isActive && (now - lastReconcileTick >= 10000ULL)) {
             lastReconcileTick = now;
+            lastChromiumTick  = now;
             svc::ScanAndInjectDesktopProcesses(
                 g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
+            InterlockedExchange(&shared.Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
+        } else if (isActive && (now - lastChromiumTick >= 2000ULL)) {
+            lastChromiumTick = now;
+            svc::ScanAndInjectChromiumSiblings(
+                g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
+            InterlockedExchange(&shared.Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
         }
     }
 
@@ -250,6 +291,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     shared.SetEnabled(false);
     InterlockedExchange(&shared.Get()->servicePid, 0);
     InterlockedExchange(&shared.Get()->serviceElevated, 0);
+    InterlockedExchange(&shared.Get()->cigProtectedProcesses, 0);
     if (interactiveDesktopMode) {
         NativeRegistryGuard::RestoreNativeWindowsSettings();
         BroadcastSystemFontRefresh();

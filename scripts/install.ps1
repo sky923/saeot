@@ -29,12 +29,12 @@ if (-not (Test-Path $Cli)) {
     throw "빌드된 바이너리(saeot_cli.exe)가 없습니다. 먼저 [일반 권한]으로 scripts\build.ps1 을 실행하세요."
 }
 
-# AppContainer (ALL APPLICATION PACKAGES) Read+Execute ACL 추가
+# AppContainer (ALL APPLICATION PACKAGES) & LPAC (ALL RESTRICTED APPLICATION PACKAGES) Read+Execute ACL 추가
 foreach ($dll in @("saeot_hook64.dll", "saeot_hook32.dll", "saeot_hookarm64.dll")) {
     $dllPath = Join-Path $DistDir $dll
     if (Test-Path $dllPath) {
-        icacls $dllPath /grant "*S-1-15-2-1:(RX)" | Out-Null
-        Write-Host "[ACL] ALL APPLICATION PACKAGES (RX) 부여 완료: $dll" -ForegroundColor Green
+        icacls $dllPath /grant "*S-1-15-2-1:(RX)" /grant "*S-1-15-2-2:(RX)" | Out-Null
+        Write-Host "[ACL] AppContainer + LPAC (S-1-15-2-1 / S-1-15-2-2) 부여 완료: $dll" -ForegroundColor Green
     }
 }
 

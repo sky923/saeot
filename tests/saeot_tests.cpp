@@ -110,6 +110,56 @@ static void TestSharedControlAndSafety() {
           "Read-only SharedControlHandle opens cleanly and reports IsReadOnly() == true");
     roView.SetEnabled(false); // Must be a safe no-op, NOT an access violation!
     CHECK(host.IsRenderingActive(), "Read-only handle safely ignored write attempt without mutating or faulting");
+
+    // Verify Avalon.Graphics parameter calibration for Chrome 132+ / Edge CIG renderers across presets & pixel modes
+    {
+        SaeotConfig light = MakePresetConfig(kPresetMacOSLight);
+        SaeotConfig seq   = MakePresetConfig(kPresetMacOSSequoia);
+        SaeotConfig strong= MakePresetConfig(kPresetMacOSStrong);
+        AvalonDisplayParams avLight  = NativeRegistryGuard::ComputeAvalonParamsForConfig(light);
+        AvalonDisplayParams avSeq    = NativeRegistryGuard::ComputeAvalonParamsForConfig(seq);
+        AvalonDisplayParams avStrong = NativeRegistryGuard::ComputeAvalonParamsForConfig(strong);
+
+        CHECK(avSeq.gammaLevel >= 1300 && avSeq.gammaLevel <= 1550 &&
+              avSeq.clearTypeLevel == 0 && avSeq.pixelStructure == 0 &&
+              avSeq.enhancedContrastLevel >= 160 && avSeq.grayscaleEnhancedContrastLevel >= 200 &&
+              avSeq.enableFontSmoothing == TRUE && avSeq.fontSmoothingType == FE_FONTSMOOTHINGSTANDARD,
+              "Avalon.Graphics Sequoia Grayscale params calibrated for Chrome 132+ (gamma~1421, contrast>=160, gray>=200, CT=0)");
+
+        // Critical monotonic weight check: lower Avalon gamma + higher contrast = richer macOS stroke weight
+        // Light (4K crisp) < Sequoia (balanced) < Strong (1080p bold)
+        CHECK(avLight.gammaLevel > avSeq.gammaLevel && avSeq.gammaLevel > avStrong.gammaLevel &&
+              avLight.enhancedContrastLevel < avSeq.enhancedContrastLevel &&
+              avSeq.enhancedContrastLevel < avStrong.enhancedContrastLevel &&
+              avLight.grayscaleEnhancedContrastLevel < avSeq.grayscaleEnhancedContrastLevel &&
+              avSeq.grayscaleEnhancedContrastLevel < avStrong.grayscaleEnhancedContrastLevel,
+              "Avalon.Graphics Light -> Sequoia -> Strong presets progress monotonically in DirectWrite/Skia weight");
+
+        SaeotConfig lcdRgb = MakePresetConfig(kPresetMacOSClassic);
+        AvalonDisplayParams avRgb = NativeRegistryGuard::ComputeAvalonParamsForConfig(lcdRgb);
+        CHECK(avRgb.pixelStructure == 1 && avRgb.clearTypeLevel == 50 &&
+              avRgb.enableFontSmoothing == TRUE &&
+              avRgb.fontSmoothingType == FE_FONTSMOOTHINGCLEARTYPE &&
+              avRgb.fontSmoothingOrientation == FE_FONTSMOOTHINGORIENTATIONRGB,
+              "Avalon.Graphics Classic LCD RGB params match ClearType RGB stripe & light level");
+
+        SaeotConfig lcdBgr = lcdRgb;
+        lcdBgr.renderMode = kRenderModeMacOSClassicLCDBGR;
+        AvalonDisplayParams avBgr = NativeRegistryGuard::ComputeAvalonParamsForConfig(lcdBgr);
+        CHECK(avBgr.pixelStructure == 2 && avBgr.fontSmoothingOrientation == FE_FONTSMOOTHINGORIENTATIONBGR,
+              "Avalon.Graphics Classic LCD BGR params match BGR stripe orientation");
+
+        SaeotConfig aliased = seq;
+        aliased.renderMode = kRenderModeAliasedMono;
+        AvalonDisplayParams avAlias = NativeRegistryGuard::ComputeAvalonParamsForConfig(aliased);
+        CHECK(avAlias.enableFontSmoothing == FALSE && avAlias.clearTypeLevel == 0,
+              "Avalon.Graphics Aliased 1-bit mode disables font smoothing cleanly");
+    }
+
+    // Verify CIG telemetry field in shared control block
+    InterlockedExchange(&host.Get()->cigProtectedProcesses, 4);
+    CHECK(roView.Get()->cigProtectedProcesses == 4, "SharedControlHandle propagates cigProtectedProcesses telemetry to read-only viewers");
+    InterlockedExchange(&host.Get()->cigProtectedProcesses, 0);
 }
 
 // ============================================================================
@@ -204,6 +254,17 @@ static void TestFreeTypeMacOSEngine() {
           (static_cast<int32_t>(std::floor(10.90f)) + gPhase90->bearingX ==
            static_cast<int32_t>(std::floor(11.00f)) + gPhase0->bearingX),
         "Fractional subpixel rounding (10.90px) carries cleanly to 11.00px (zero backward 1px jump at 125%/150% DPI)");
+
+    // Fractional subpixel Y positioning (Chrome/Skia 125%/150% DPI & zoomed line boxes)
+    auto gPhaseY0  = engine.RasterizeGlyph(key, glyphH, 15.0f, 15.0f, 0.0f, kSynthNone, false, 0, 0, 0, 20.00f);
+    auto gPhaseY50 = engine.RasterizeGlyph(key, glyphH, 15.0f, 15.0f, 0.0f, kSynthNone, false, 0, 0, 0, 20.50f);
+    auto gPhaseY90 = engine.RasterizeGlyph(key, glyphH, 15.0f, 15.0f, 0.0f, kSynthNone, false, 0, 0, 0, 20.90f);
+    CHECK(gPhaseY0 && gPhaseY50 && (gPhaseY0->pixels != gPhaseY50->pixels || gPhaseY0->bearingY != gPhaseY50->bearingY),
+        "Fractional subpixel Y positioning (0.00px vs 0.50px) produces distinct antialiased vertical phase");
+    CHECK(gPhaseY0 && gPhaseY90 &&
+          (static_cast<int32_t>(std::floor(20.90f)) - gPhaseY90->bearingY ==
+           static_cast<int32_t>(std::floor(21.00f)) - gPhaseY0->bearingY),
+        "Fractional subpixel Y rounding (20.90px) carries cleanly to 21.00px (zero backward vertical jump)");
 
     // Verify all essential pixel rendering options: Grayscale, LCD RGB, LCD BGR, Aliased 1-bit Mono, Hinting, LCD Filters
     {
@@ -647,6 +708,222 @@ static void TestLiveGdiAndDirectWriteHooks() {
                         CHECK(okBounds, "DirectWrite 150% DPI + non-zero transform (dx,dy) aligns accurately with Windows 11 baseline");
                         an->Release();
                     }
+
+                    // --- Chrome / Chromium / Skia (SkScalerContext_DW) Compatibility Checks ---
+                    // 1. Verify SHARED DirectWrite factory (used by Chrome Browser UI & IPC) returns calibrated contrast & grid-fit
+                    IDWriteFactory3* sharedFac3 = nullptr;
+                    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory3),
+                            reinterpret_cast<IUnknown**>(&sharedFac3))) && sharedFac3) {
+                        HMONITOR hMon = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+                        IDWriteRenderingParams* monRp = nullptr;
+                        if (SUCCEEDED(sharedFac3->CreateMonitorRenderingParams(hMon, &monRp)) && monRp) {
+                            IDWriteRenderingParams3* monRp3 = nullptr;
+                            bool okMonParams = false;
+                            if (SUCCEEDED(monRp->QueryInterface(__uuidof(IDWriteRenderingParams3), reinterpret_cast<void**>(&monRp3))) && monRp3) {
+                                okMonParams =
+                                    (std::fabs(monRp3->GetGamma() - 1.80f) < 0.05f) &&
+                                    (monRp3->GetEnhancedContrast() >= 0.85f) &&
+                                    (monRp3->GetGrayscaleEnhancedContrast() >= 1.30f) &&
+                                    (monRp3->GetClearTypeLevel() == 0.0f) &&
+                                    (monRp3->GetPixelGeometry() == DWRITE_PIXEL_GEOMETRY_FLAT) &&
+                                    (monRp3->GetGridFitMode() == DWRITE_GRID_FIT_MODE_DISABLED) &&
+                                    (monRp3->GetRenderingMode1() == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC);
+                                monRp3->Release();
+                            }
+                            CHECK(okMonParams, "Chrome SHARED factory CreateMonitorRenderingParams returns macOS gamma(1.80), strong contrast(>=0.85), gray(>=1.30), FLAT, unhinted");
+                            monRp->Release();
+                        }
+
+                        // 2. Verify CreateCustomRenderingParams3 also overrides contrast/gamma/ClearType/gridFit
+                        IDWriteRenderingParams3* custRp3 = nullptr;
+                        if (SUCCEEDED(sharedFac3->CreateCustomRenderingParams(
+                                2.2f, 0.2f, 0.2f, 1.0f, DWRITE_PIXEL_GEOMETRY_RGB,
+                                DWRITE_RENDERING_MODE1_GDI_CLASSIC, DWRITE_GRID_FIT_MODE_ENABLED, &custRp3)) && custRp3) {
+                            bool okCust =
+                                (std::fabs(custRp3->GetGamma() - 1.80f) < 0.05f) &&
+                                (custRp3->GetEnhancedContrast() >= 0.85f) &&
+                                (custRp3->GetGrayscaleEnhancedContrast() >= 1.30f) &&
+                                (custRp3->GetClearTypeLevel() == 0.0f) &&
+                                (custRp3->GetGridFitMode() == DWRITE_GRID_FIT_MODE_DISABLED) &&
+                                (custRp3->GetRenderingMode1() == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC);
+                            CHECK(okCust, "CreateCustomRenderingParams3 overrides GDI_CLASSIC/low-contrast/ClearType to macOS Sequoia params");
+                            custRp3->Release();
+                        }
+
+                        // 3. Verify IDWriteFontFace2 & IDWriteFontFace3::GetRecommendedRenderingMode never drop 12px fonts to ALIASED/GDI_CLASSIC
+                        IDWriteFontFace2* ff2 = nullptr;
+                        if (SUCCEEDED(fc->QueryInterface(__uuidof(IDWriteFontFace2), reinterpret_cast<void**>(&ff2))) && ff2) {
+                            DWRITE_RENDERING_MODE recMode = DWRITE_RENDERING_MODE_DEFAULT;
+                            DWRITE_GRID_FIT_MODE recGrid = DWRITE_GRID_FIT_MODE_DEFAULT;
+                            HRESULT hrRec = ff2->GetRecommendedRenderingMode(
+                                12.0f, 96.0f, 96.0f, nullptr, FALSE,
+                                DWRITE_OUTLINE_THRESHOLD_ALIASED, DWRITE_MEASURING_MODE_NATURAL,
+                                nullptr, &recMode, &recGrid);
+                            CHECK(SUCCEEDED(hrRec) && recMode == DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC && recGrid == DWRITE_GRID_FIT_MODE_DISABLED,
+                                  "IDWriteFontFace2::GetRecommendedRenderingMode upgrades 12px font to NATURAL_SYMMETRIC + GRID_FIT_DISABLED");
+                            ff2->Release();
+                        }
+
+                        IDWriteFontFace3* ff3 = nullptr;
+                        if (SUCCEEDED(fc->QueryInterface(__uuidof(IDWriteFontFace3), reinterpret_cast<void**>(&ff3))) && ff3) {
+                            DWRITE_RENDERING_MODE1 recMode1 = DWRITE_RENDERING_MODE1_DEFAULT;
+                            DWRITE_GRID_FIT_MODE recGrid1 = DWRITE_GRID_FIT_MODE_DEFAULT;
+                            HRESULT hrRec3 = ff3->GetRecommendedRenderingMode(
+                                12.0f, 96.0f, 96.0f, nullptr, FALSE,
+                                DWRITE_OUTLINE_THRESHOLD_ALIASED, DWRITE_MEASURING_MODE_NATURAL,
+                                nullptr, &recMode1, &recGrid1);
+                            CHECK(SUCCEEDED(hrRec3) && recMode1 == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC && recGrid1 == DWRITE_GRID_FIT_MODE_DISABLED,
+                                  "IDWriteFontFace3::GetRecommendedRenderingMode upgrades 12px font to NATURAL_SYMMETRIC + GRID_FIT_DISABLED");
+                            ff3->Release();
+                        }
+
+                        // 4. Verify Skia SkScalerContext_DW single-glyph grayscale call pattern (IDWriteFactory3, adv=0, subpixel dx/dy)
+                        FLOAT zeroAdv = 0.0f;
+                        DWRITE_GLYPH_OFFSET zeroOff{ 0.0f, 0.0f };
+                        DWRITE_GLYPH_RUN skiaRun{};
+                        skiaRun.fontFace = fc;
+                        skiaRun.fontEmSize = 14.0f;
+                        skiaRun.glyphCount = 1;
+                        skiaRun.glyphIndices = &gi;
+                        skiaRun.glyphAdvances = &zeroAdv;
+                        skiaRun.glyphOffsets = &zeroOff;
+                        DWRITE_MATRIX skiaXf{ 1.25f, 0.0f, 0.0f, 1.25f, 0.25f, 0.50f };
+                        IDWriteGlyphRunAnalysis* skiaAn = nullptr;
+                        HRESULT hrSkia = sharedFac3->CreateGlyphRunAnalysis(
+                            &skiaRun, &skiaXf,
+                            DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                            DWRITE_MEASURING_MODE_NATURAL,
+                            DWRITE_GRID_FIT_MODE_DISABLED,
+                            DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                            0.0f, 0.0f, &skiaAn);
+                        bool okSkia = false;
+                        if (SUCCEEDED(hrSkia) && skiaAn) {
+                            RECT sb{};
+                            if (SUCCEEDED(skiaAn->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &sb)) &&
+                                sb.right > sb.left && sb.bottom > sb.top) {
+                                const UINT32 sw = static_cast<UINT32>(sb.right - sb.left);
+                                const UINT32 shH = static_cast<UINT32>(sb.bottom - sb.top);
+                                std::vector<BYTE> sbuf(sw * shH, 0);
+                                if (SUCCEEDED(skiaAn->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &sb, sbuf.data(), static_cast<UINT32>(sbuf.size())))) {
+                                    uint32_t nonZero = 0;
+                                    for (BYTE bVal : sbuf) { if (bVal > 0) ++nonZero; }
+                                    okSkia = (nonZero > 10);
+                                }
+                            }
+                            skiaAn->Release();
+                        }
+                        CHECK(okSkia, "Skia SkScalerContext_DW single-glyph grayscale call (IDWriteFactory3 + 125% DPI fractional dx/dy) renders crisp 1x1 alpha mask");
+
+                        // 5. Verify Chromium/Skia synthetic oblique/italic shear matrix (m21 = -0.25f) is intercepted & rendered cleanly!
+                        DWRITE_MATRIX obliqueXf{ 1.0f, 0.0f, -0.25f, 1.0f, 0.0f, 0.0f };
+                        IDWriteGlyphRunAnalysis* obliqueAn = nullptr;
+                        LONG64 dwOblBefore = sh.Get()->totalDWriteCalls;
+                        HRESULT hrObl = sharedFac3->CreateGlyphRunAnalysis(
+                            &skiaRun, &obliqueXf,
+                            DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                            DWRITE_MEASURING_MODE_NATURAL,
+                            DWRITE_GRID_FIT_MODE_DISABLED,
+                            DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                            0.0f, 0.0f, &obliqueAn);
+                        bool okOblique = false;
+                        if (SUCCEEDED(hrObl) && obliqueAn) {
+                            RECT ob{};
+                            if (SUCCEEDED(obliqueAn->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &ob)) &&
+                                ob.right > ob.left && ob.bottom > ob.top) {
+                                const UINT32 ow = static_cast<UINT32>(ob.right - ob.left);
+                                const UINT32 oh = static_cast<UINT32>(ob.bottom - ob.top);
+                                std::vector<BYTE> obuf(ow * oh, 0);
+                                if (SUCCEEDED(obliqueAn->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &ob, obuf.data(), static_cast<UINT32>(obuf.size())))) {
+                                    okOblique = (sh.Get()->totalDWriteCalls > dwOblBefore);
+                                }
+                            }
+                            obliqueAn->Release();
+                        }
+                        CHECK(okOblique, "Chromium/Skia synthetic oblique/italic shear matrix (m21=-0.25) is intercepted by Saeot FreeType (not dropped to native)");
+
+                        // 6. Verify IDWriteFontFace3::GetRecommendedRenderingMode also upgrades sheared oblique runs
+                        IDWriteFontFace3* ff3Obl = nullptr;
+                        if (SUCCEEDED(fc->QueryInterface(__uuidof(IDWriteFontFace3), reinterpret_cast<void**>(&ff3Obl))) && ff3Obl) {
+                            DWRITE_RENDERING_MODE1 recModeObl = DWRITE_RENDERING_MODE1_DEFAULT;
+                            DWRITE_GRID_FIT_MODE recGridObl = DWRITE_GRID_FIT_MODE_DEFAULT;
+                            HRESULT hrRecObl = ff3Obl->GetRecommendedRenderingMode(
+                                12.0f, 96.0f, 96.0f, &obliqueXf, FALSE,
+                                DWRITE_OUTLINE_THRESHOLD_ALIASED, DWRITE_MEASURING_MODE_NATURAL,
+                                nullptr, &recModeObl, &recGridObl);
+                            CHECK(SUCCEEDED(hrRecObl) && recModeObl == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC &&
+                                  recGridObl == DWRITE_GRID_FIT_MODE_DISABLED,
+                                  "IDWriteFontFace3::GetRecommendedRenderingMode upgrades sheared oblique 12px font to NATURAL_SYMMETRIC + GRID_FIT_DISABLED");
+                            ff3Obl->Release();
+                        }
+
+                        // 7. Verify Chromium @font-face / in-memory font loader (IDWriteFactory5::CreateInMemoryFontFileLoader)
+                        //    gets hooked across multi-vtable dispatch and rendered by Saeot FreeType!
+                        IDWriteFactory5* sharedFac5 = nullptr;
+                        std::wstring memFontPath = FindTestFont();
+                        if (!memFontPath.empty() &&
+                            SUCCEEDED(sharedFac3->QueryInterface(__uuidof(IDWriteFactory5), reinterpret_cast<void**>(&sharedFac5))) && sharedFac5) {
+                            std::ifstream ifs(memFontPath, std::ios::binary | std::ios::ate);
+                            if (ifs.is_open()) {
+                                std::streamsize fsz = ifs.tellg();
+                                if (fsz > 64 && fsz < 32 * 1024 * 1024) {
+                                    ifs.seekg(0, std::ios::beg);
+                                    std::vector<uint8_t> rawFont(static_cast<size_t>(fsz));
+                                    if (ifs.read(reinterpret_cast<char*>(rawFont.data()), fsz)) {
+                                        IDWriteInMemoryFontFileLoader* memLoader = nullptr;
+                                        if (SUCCEEDED(sharedFac5->CreateInMemoryFontFileLoader(&memLoader)) && memLoader) {
+                                            if (SUCCEEDED(sharedFac5->RegisterFontFileLoader(memLoader))) {
+                                                IDWriteFontFile* memFile = nullptr;
+                                                if (SUCCEEDED(memLoader->CreateInMemoryFontFileReference(
+                                                        sharedFac5, rawFont.data(), static_cast<UINT32>(rawFont.size()), nullptr, &memFile)) && memFile) {
+                                                    IDWriteFontFace* memFace = nullptr;
+                                                    if (SUCCEEDED(sharedFac5->CreateFontFace(
+                                                            DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &memFile, 0, DWRITE_FONT_SIMULATIONS_NONE, &memFace)) && memFace) {
+                                                        UINT16 mgi = 0;
+                                                        memFace->GetGlyphIndicesW(&cp, 1, &mgi);
+                                                        DWRITE_GLYPH_RUN memRun{};
+                                                        memRun.fontFace = memFace;
+                                                        memRun.fontEmSize = 16.0f;
+                                                        memRun.glyphCount = 1;
+                                                        memRun.glyphIndices = &mgi;
+                                                        memRun.glyphAdvances = &zeroAdv;
+                                                        IDWriteGlyphRunAnalysis* memAn = nullptr;
+                                                        LONG64 dwMemBefore = sh.Get()->totalDWriteCalls;
+                                                        bool okMemFace = false;
+                                                        if (SUCCEEDED(sharedFac3->CreateGlyphRunAnalysis(
+                                                                &memRun, nullptr,
+                                                                DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                                                                DWRITE_MEASURING_MODE_NATURAL,
+                                                                DWRITE_GRID_FIT_MODE_DISABLED,
+                                                                DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                                                                0.0f, 0.0f, &memAn)) && memAn) {
+                                                            RECT mb{};
+                                                            if (SUCCEEDED(memAn->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &mb)) &&
+                                                                mb.right > mb.left && mb.bottom > mb.top) {
+                                                                std::vector<BYTE> mbuf(static_cast<size_t>(mb.right - mb.left) * (mb.bottom - mb.top), 0);
+                                                                if (SUCCEEDED(memAn->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &mb, mbuf.data(), static_cast<UINT32>(mbuf.size())))) {
+                                                                    okMemFace = (sh.Get()->totalDWriteCalls > dwMemBefore);
+                                                                }
+                                                            }
+                                                            memAn->Release();
+                                                        }
+                                                        CHECK(okMemFace, "In-memory @font-face web font (IDWriteInMemoryFontFileLoader) rendered cleanly via Saeot FreeType");
+                                                        memFace->Release();
+                                                    }
+                                                    memFile->Release();
+                                                }
+                                                sharedFac5->UnregisterFontFileLoader(memLoader);
+                                            }
+                                            memLoader->Release();
+                                        }
+                                    }
+                                }
+                            }
+                            sharedFac5->Release();
+                        }
+
+                        sharedFac3->Release();
+                    }
+
                     fc->Release(); fn->Release(); ff->Release();
                 }
             }
@@ -1029,6 +1306,7 @@ static void TestPersistenceResetAndI18n() {
 }
 
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
     printf("=============================================================\n");
     printf("  saeot (새옷) Automated Verification Suite (Windows 11)\n");
     printf("=============================================================\n");

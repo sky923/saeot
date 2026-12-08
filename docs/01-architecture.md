@@ -8,7 +8,7 @@
 
 1. **Windows 11 완벽 지원**: x64 및 x86(WoW64) 프로세스, 고해상도(HiDPI) 모니터, 다크 모드, Windows 11 24H2/26H2(`gdi32full.dll`, `dwrite.dll`, `d2d1.dll`, AppContainer/WinUI 3, 레거시 Win32 타이틀바 포함) 환경을 지원합니다.
 2. **ClearType 완전 배제 & macOS 동일 렌더링**: Windows ClearType의 힌팅(Grid-Fitting)과 3배 수평 RGB LCD 서브픽셀 방식을 사용하지 않고, FreeType의 무힌팅(Unhinted) 윤곽선, 광학 스템 다크닝(Stem Darkening / Font Smoothing), 적응형 서브픽셀 위치 보정(Fractional Positioning), macOS 감마 보정 알파 블렌딩 및 풀컬러 이모지(`COLRv1`/`COLRv0`/`sbix`/`CBDT`)를 구현합니다.
-3. **전 계층 폰트 API 대체**: GDI(`ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW`), Uniscribe(`ScriptTextOut`), DirectWrite(`IDWriteFactory/1/2/3`의 `CreateGlyphRunAnalysis` 및 모든 `CreateRenderingParams`), Direct2D 1.0/1.1+(`ID2D1DeviceContext`, `SetTextAntialiasMode`), GDI+(`GdipSetTextRenderingHint`, `GdipDrawString`), 그리고 레거시 Win32 타이틀바(`WTNCA_NODRAWCAPTION` + 클릭-투과 ARGB 오버레이)를 포괄적으로 지원합니다.
+3. **전 계층 폰트 API 대체 및 Chrome · Edge · WebView2 (Skia · CIG) 지원**: GDI(`ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW`), Uniscribe(`ScriptTextOut`), DirectWrite(`IDWriteFactory/1/2/3` `SHARED`/`ISOLATED` 동시 프로빙, `CreateGlyphRunAnalysis`, 모든 `CreateRenderingParams`, `IDWriteFontFace/1/2/3::GetRecommendedRenderingMode`), Direct2D 1.0/1.1+(`ID2D1DeviceContext`, `SetTextAntialiasMode`), GDI+(`GdipSetTextRenderingHint`, `GdipDrawString`), 레거시 Win32 타이틀바(`WTNCA_NODRAWCAPTION` + 클릭-투과 ARGB 오버레이), 그리고 Edge Startup Boost·`msedgewebview2.exe` 능동 후킹과 CIG 보호 Chrome 132+/Edge 렌더러용 모니터별 `Avalon.Graphics` 실시간 감마·대비 동기화를 포괄적으로 지원합니다.
 4. **초경량 이벤트 기반 동작 & 무중단 안전 복구**: OS 제로 카피 파일 매핑 폰트 공유, `SetWinEventHook` 이벤트 기반 GUI 선별 인젝션(유휴 CPU 0.00%), 동적 상태 아이콘(초록/회색/주황), 그리고 `Ctrl+Alt+Shift+F12` 긴급 복구·안전 모드 자동 감지·SEH 서킷 브레이커·워치독을 통해 언제든 즉시 Windows 순정 렌더링으로 100% 되돌릴 수 있습니다.
 
 ---
@@ -35,7 +35,8 @@
 |           전역 공유 메모리 제어 블록 (Global\saeotSharedControl_v1)       |
 |  - enabled / emergencyKill / generation   - serviceElevated / displayEpoch  |
 |  - saeotConfig (macOS 파라미터 + enableTitlebarEmoji)                   |
-|  - 읽기 전용 매핑(AppContainer/샌드박스) 쓰기 자동 차단 + 텔레메트리 배치 |
+|  - cigProtectedProcesses (CIG 보호 Chromium 렌더러 실시간 집계)          |
+|  - 읽기 전용 매핑(AppContainer/LPAC 샌드박스) 쓰기 자동 차단 + 배치      |
 +---------------------------------------------------------------------------+
                 ^                                      ^
                 | (O(1) 나노초 단위 상태 확인)         |
@@ -70,14 +71,14 @@
 
 | 디렉터리 / 타겟 | 결과물 | 역할 |
 |---|---|---|
-| `src/common/` | `saeot_common.lib` | 공유 메모리 IPC(`saeotSharedControl`, 읽기 전용 안전 보호 포함), INI 설정, 권한 감지(`IsCurrentProcessElevated`), 제외 프로세스 목록, 안전 모드/워치독/레지스트리 백업 |
-| `src/engine/` | `saeot_engine.lib` | FreeType 2.13.3 정적 링크 기반 macOS 엔진 (제로 카피 OS 파일 매핑 폰트 로더, 스템 다크닝, 적응형 서브픽셀 캐시, 고속 감마 블렌더, COLRv1/COLRv0/sbix/CBDT 컬러 이모지, CJK 폴백) |
-| `src/hook/` | `saeot_hook64.dll`<br>`saeot_hook32.dll` | 외부 DLL 의존성 제로의 인젝션 후킹 DLL. GDI, Uniscribe, DirectWrite(`Factory0~3`), Direct2D 1.1+, GDI+, 레거시 Win32 타이틀바 오버레이(`titlebar_hook`) 및 SEH 서킷 브레이커 |
-| `src/service/` | `saeot_svc.exe`<br>`saeot_helper32.exe` | `SetWinEventHook(OUTOFCONTEXT)` + `MsgWaitForMultipleObjects` 기반 초경량 이벤트 드리븐 GUI 인젝터 (유휴 CPU 0.00%, 32비트 헬퍼 온디맨드 실행) |
+| `src/common/` | `saeot_common.lib` | 공유 메모리 IPC(`saeotSharedControl`, 읽기 전용 안전 보호 포함), INI 설정, 권한 감지(`IsCurrentProcessElevated`), 제외 프로세스 목록, 안전 모드/워치독/`Avalon.Graphics`·ClearType 무손실 백업/복원 |
+| `src/engine/` | `saeot_engine.lib` | FreeType 2.13.3 정적 링크 기반 macOS 엔진 (제로 카피 OS 파일 매핑 폰트 로더, 스템 다크닝, 적응형 X/Y 분수 서브픽셀 캐시, 고속 감마 블렌더, COLRv1/COLRv0/sbix/CBDT 컬러 이모지, CJK 폴백) |
+| `src/hook/` | `saeot_hook64.dll`<br>`saeot_hook32.dll`<br>`saeot_hookarm64.dll` | 외부 DLL 의존성 제로의 인젝션 후킹 DLL. GDI, Uniscribe, DirectWrite(`Factory0~3` + `FontFace0~3::GetRecommendedRenderingMode`), Direct2D 1.1+, GDI+, 레거시 Win32 타이틀바 오버레이(`titlebar_hook`) 및 SEH 서킷 브레이커 |
+| `src/service/` | `saeot_svc.exe`<br>`saeot_helper32.exe` | `SetWinEventHook(OUTOFCONTEXT)` + `EVENT_OBJECT_NAMECHANGE` 탭 감지 + `MsgWaitForMultipleObjects` 기반 초경량 GUI 인젝터 (유휴 CPU 0.00%, CIG 프로세스 안전 보호 및 `cigProtectedProcesses` 집계, 전 Chromium/Electron 호스트 능동 탐지, `Avalon.Graphics` 실시간 동기화, 32비트 헬퍼 온디맨드 실행) |
 | `src/tray/` | `saeot_tray.exe` | Per-Monitor DPI v2 동적 스케일링, 상태 배지 아이콘(초록/회색/주황), 상태 배너, 필수 픽셀 옵션(그레이스케일/RGB/BGR/Aliased·힌팅·서브픽셀·LCD 필터), `WM_DISPLAYCHANGE` 전역 캐시 동기화, `Ctrl+Alt+Shift+F12` 단축키 |
-| `src/cli/` | `saeot_cli.exe` | 간결한 CLI 컨트롤러 (`on`, `off`, `status`, `style`, `pixel`, `hinting`, `subpixel`, `lcdfilter`, `gui`, `stop`, `install`, `uninstall`), 권한 안내 및 UTF-8/UTF-16 네이티브 출력 |
-| `scripts/` | `build.ps1`, `install.ps1`<br>`uninstall.ps1`, `restore-native.ps1` | 권한 자동 진단 배너가 포함된 통합 빌드, 설치, 제거 및 독립 순정 복구 스크립트 |
-| `tests/` | `saeot_tests.exe` | 84개 자동화 검증 스위트 (읽기 전용 IPC, 제로 카피 파일 매핑, 150% DPI 정렬 & 분수 서브픽셀 자리올림, 픽셀 모드 RGB/BGR/Aliased & 힌팅, Variable Font 축 & 포인터 재사용 회귀, 타이틀바 오버레이 라이브 테스트, 비교 BMP 생성) |
+| `src/cli/` | `saeot_cli.exe` | 간결한 CLI 컨트롤러 (`on`, `off`, `status`[CIG 보호 렌더러 수 표시 포함], `style`, `pixel`, `hinting`, `subpixel`, `lcdfilter`, `lang`, `reset`, `gui`, `stop`, `install`, `uninstall`), 권한 안내 및 UTF-8/UTF-16 네이티브 출력 |
+| `scripts/` | `build.ps1`, `install.ps1`<br>`uninstall.ps1`, `restore-native.ps1` | 권한 자동 진단 배너 및 AppContainer/LPAC(`S-1-15-2-1`/`S-1-15-2-2`) ACL이 포함된 통합 빌드, 설치, 제거 및 독립 순정 복구 스크립트 |
+| `tests/` | `saeot_tests.exe` | 108개 자동화 검증 스위트 (읽기 전용 IPC·CIG 텔레메트리, 제로 카피 파일 매핑, Chrome `SHARED` 다중 VTable/`GetRecommendedRenderingMode`/Skia 125% DPI 분수 `(dx,dy)`·합성 이탤릭(`m21`)·`@font-face` 메모리 웹폰트 및 `Avalon.Graphics` 단조 보정, 150% DPI 정렬, 픽셀 모드 RGB/BGR/Aliased & 힌팅, Variable Font 축 & 포인터 재사용 회귀, 타이틀바 오버레이 라이브 테스트, 비교 BMP 생성) |
 
 ---
 

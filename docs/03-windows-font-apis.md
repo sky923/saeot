@@ -35,13 +35,14 @@ Windows 10/11에서는 기존 `gdi32.dll`의 많은 구현이 내부적으로 `g
 ### 2.2 DirectWrite (`dwrite.dll`) — Windows 11의 심장
 Windows 11 UI와 모던 앱의 90% 이상은 DirectWrite를 사용합니다. DirectWrite에서 ClearType을 없애고 FreeType macOS 렌더링으로 100% 대체하는 가장 정교하고 강력한 지점은 **`IDWriteGlyphRunAnalysis`** 입니다.
 
-1. **`DWriteCreateFactory` 후킹**:
-   앱이 `DWriteCreateFactory(factoryType, iid, &factory)`를 호출하면, 반환된 `IDWriteFactory` (및 `QueryInterface`로 얻는 `IDWriteFactory1`~`IDWriteFactory7`)의 VTable 메서드들을 MinHook으로 안전하게 후킹합니다 (단일 프로세스 내 모든 팩토리 인스턴스가 동일한 `dwrite.dll` 내부 구현 VTable을 공유하므로 1회 패치로 전역 적용!).
+1. **`DWriteCreateFactory` 후킹 및 다중 VTable 지원 (`VTableSlotTable`)**:
+   앱이 `DWriteCreateFactory(factoryType, iid, &factory)`를 호출하면, `DWRITE_FACTORY_TYPE_SHARED`와 `ISOLATED` 팩토리 모두 프로빙하여 `IDWriteFactory`~`IDWriteFactory3` 및 `IDWriteFontFace`~`IDWriteFontFace3`의 VTable 메서드를 **메서드당 최대 4개 구현 VTable**까지 동시 후킹합니다(로컬 폰트 페이스뿐만 아니라 `@font-face` 메모리 로더·Chromium `DWriteFontProxy` 커스텀 페이스도 락-프리 Fast-Path로 자동 감지·후킹).
 2. **`CreateGlyphRunAnalysis` 가로채기**:
    `IDWriteFactory::CreateGlyphRunAnalysis`, `IDWriteFactory2::CreateGlyphRunAnalysis`, `IDWriteFactory3::CreateGlyphRunAnalysis` 호출 시:
    - 먼저 원본 `IDWriteGlyphRunAnalysis`를 생성(메트릭/폴백 안전망 용도)하거나 직접 글리프 런 정보(`glyphRun->fontFace`, `fontEmSize`, `glyphIndices`, `glyphAdvances`, `glyphOffsets`, `pixelsPerDip`, `transform`, `baselineOriginX/Y`)를 수신합니다.
-   - **제로 카피 OS 파일 매핑 우선 경로**: `IDWriteFontFileLoader`에서 `IDWriteLocalFontFileLoader::GetFilePathFromKey()`를 먼저 조회하여 로컬 시스템 폰트(`C:\Windows\Fonts\*`)는 메모리 복사 없이 `PAGE_READONLY` 파일 매핑으로 전 프로세스가 공유합니다. 임베디드/웹폰트 등 비로컬 스트림에만 `ReadFileFragment()` 메모리 로더를 폴백 사용합니다.
-   - `saeotGlyphRunAnalysis` COM 객체를 생성해 호출자(Direct2D, Skia, WPF, WinUI 등)에게 반환합니다.
+   - **수평 전단(합성 이탤릭/기울임) 지원**: Chromium/Skia가 한글·웹폰트의 `font-style: italic/oblique`에 전달하는 수평 전단 행렬(`DWRITE_MATRIX::m21 != 0, m12 == 0`)을 거부하지 않고 FreeType `FT_Outline_Transform`(`skewX`)으로 직접 렌더링합니다.
+   - **제로 카피 OS 파일 매핑 우선 경로 + 청크 폴백**: `IDWriteFontFileLoader`에서 `IDWriteLocalFontFileLoader::GetFilePathFromKey()`를 먼저 조회하여 로컬 시스템 폰트(`C:\Windows\Fonts\*`)는 메모리 복사 없이 `PAGE_READONLY` 파일 매핑으로 전 프로세스가 공유합니다. 임베디드/웹폰트·Chromium 프록시 스트림에는 `ReadFileFragment()` 메모리 로더(단일 읽기 실패 시 256KB 청크 폴백)를 사용합니다.
+   - `saeotGlyphRunAnalysis` COM 객체를 생성해 호출자(Direct2D, Skia, WPF, WinUI 등)에게 반환하며, Chromium/Electron 프로세스(`IsSkiaChromiumProcess()`)에서는 Skia 자체 감마 프리블렌드 LUT와의 이중 대비 증폭을 방지해 라이트/다크 모드 모두 균일한 굵기를 유지합니다.
 3. **`CreateAlphaTexture` & `GetAlphaTextureBounds` 대체**:
    - 호출자가 `DWRITE_TEXTURE_CLEARTYPE_3x1`을 요청하더라도 **ClearType을 생성하지 않습니다!**
    - 대신 FreeType으로 macOS 무힌팅 + 스템 다크닝 + 적응형 서브픽셀 위상 보정 글리프들을 래스터화하여:
@@ -75,9 +76,15 @@ Windows 11 UI와 모던 앱의 90% 이상은 DirectWrite를 사용합니다. Dir
 
 ## 3. Windows 11 특수 보안 경계(AppContainer / PPL) 대응
 
-1. **AppContainer / UWP / 패키지형 WinUI 3 앱** (예: Windows 설정, Windows Terminal, 메모장, 계산기):
-   - AppContainer 프로세스는 `ALL APPLICATION PACKAGES` (`S-1-15-2-1`) 읽기/실행 권한이 없는 DLL을 로드할 수 없으며, `Local\` 네임스페이스 공유 메모리에도 접근할 수 없습니다.
-   - `saeot_svc.exe` 및 `install.ps1`은 `saeot_hook64.dll`/`saeot_hook32.dll`에 `S-1-15-2-1` Read & Execute ACL을 자동 부여하며, **관리자 권한으로 설치/실행 시 `Global\saeotSharedControl_v1` 네임스페이스를 생성**하여 모든 AppContainer 앱이 안전하게 설정을 공유합니다.
-   - 낮은 무결성(Low Integrity) 또는 샌드박스 렌더러가 `FILE_MAP_READ` 읽기 전용으로 매핑되더라도 `SharedControlHandle::IsReadOnly()` 검사로 쓰기 연산을 자동 차단하여 접근 위반 크래시를 원천 예방합니다.
+1. **AppContainer / LPAC / UWP / 패키지형 WinUI 3 앱** (예: Windows 설정, Windows Terminal, 메모장, 계산기, Chromium/Edge/WebView2 샌드박스):
+   - 일반 AppContainer 프로세스는 `ALL APPLICATION PACKAGES` (`S-1-15-2-1`), 크로미움 LPAC(Less Privileged AppContainer) 샌드박스 프로세스는 `ALL RESTRICTED APPLICATION PACKAGES` (`S-1-15-2-2`) 읽기/실행 권한이 없는 DLL을 로드할 수 없으며, `Local\` 네임스페이스 공유 메모리에도 접근할 수 없습니다.
+   - `saeot_svc.exe` 및 `install.ps1`은 `saeot_hook64.dll`/`saeot_hook32.dll`에 **`S-1-15-2-1`과 `S-1-15-2-2` Read & Execute ACL을 모두 자동 부여**하며, **관리자 권한으로 설치/실행 시 `S:(ML;;NW;;;S-1-16-0)`(No-Write-Up) 무결성 레이블이 포함된 `Global\SaeotSharedControl_v1` 네임스페이스를 생성**해 Low/Untrusted/LPAC 프로세스도 안전하게 설정을 읽을 수 있습니다.
+   - 낮은 무결성(Low/Untrusted Integrity) 또는 샌드박스 렌더러가 `FILE_MAP_READ` 읽기 전용으로 매핑되더라도 `SharedControlHandle::IsReadOnly()` 검사로 쓰기 연산을 자동 차단하여 접근 위반 크래시를 원천 예방합니다.
 2. **PPL (Protected Process Light) 및 커널 핵심 프로세스**:
    - `csrss.exe`, `lsass.exe`, `wininit.exe`, `winlogon.exe`, `smss.exe`, `services.exe`, `dwm.exe`, `MsMpEng.exe` 등은 OS 보안 및 안정성을 위해 인젝션 대상에서 원천 제외됩니다.
+3. **Google Chrome · Microsoft Edge · WebView2 · Brave · Vivaldi · Opera · Whale · Arc (CIG `RendererCodeIntegrity` + Skia) 파이프라인 대응**:
+   - 최신 Chrome·Edge의 각 웹페이지 탭을 담당하는 렌더러 프로세스(`--type=renderer`)는 Windows 커널 보안 정책 **Code Integrity Guard (`MicrosoftSignedOnly`)** 를 강제하므로 비서명 DLL 로드가 차단됩니다. `saeot_svc.exe`는 `GetProcessMitigationPolicy(ProcessSignaturePolicy)`로 CIG 프로세스를 사전 판별해 DLL 주입을 의도적으로 건너뛰어 `STATUS_INVALID_IMAGE_HASH`("앗, 이런!") 탭 크래시를 원천 예방하며, 보호 중인 렌더러 수를 `saeot_cli status`의 `Chromium CIG: N개 렌더러 보호됨` 항목으로 투명하게 표시합니다.
+   - CIG가 적용되지 않는 브라우저 UI(탭 바·주소창·메뉴), Edge Startup Boost(`msedge.exe --no-startup-window`), 임베디드 **Edge WebView2(`msedgewebview2.exe`)**, Electron 앱(VS Code·Discord 등)은 `EVENT_OBJECT_NAMECHANGE`(탭 전환 즉시 감지) + 2초 경량 크로미움 동기화로 빠르게 후킹하고, 지연 부착 시 `HWND_MESSAGE`(`gfx::SingletonHwnd`)에 즉시 `WM_SETTINGCHANGE`를 보내 기존 `SkStrikeCache`를 무효화합니다.
+   - 동시에 **이중 경로**로 크로미움 브라우저의 UI와 웹 페이지 모두를 일관되게 처리합니다:
+     1. **비-CIG 호스트(브라우저 UI · Electron · WebView2 호스트 등) — FreeType 직접 렌더링**: `DWRITE_FACTORY_TYPE_SHARED`·`ISOLATED` 다중 VTable 후킹, `IDWriteFontFace{,1,2,3}::GetRecommendedRenderingMode`(슬롯 `15`/`27`/`34`/`44`) 후킹, 합성 이탤릭 수평 전단(`m21 != 0`) 및 분수 Y 서브픽셀 위상(`fractionalY`) 지원으로 무힌팅·광학 스템 다크닝을 100% 직접 적용합니다.
+     2. **CIG 보호 웹페이지 렌더러 — `Avalon.Graphics` macOS 감마·대비 자동 동기화**: DLL을 직접 주입할 수 없는 Chrome 132+·Edge 웹페이지 탭은 크로미움 자체 Skia+DirectWrite 엔진으로 그려지므로, `HKCU\Software\Microsoft\Avalon.Graphics\<DISPLAY*>` (`GammaLevel`: `Light 1562 → Sequoia 1421 → Strong 1256` 단조 보정, `EnhancedContrastLevel` / `GrayscaleEnhancedContrastLevel` `0..400`, `ClearTypeLevel`, `PixelStructure`, `TextContrastLevel`) 및 `SPI_SETFONTSMOOTHING*`를 실시간 동기화하여 FreeType 없이도 최대한 macOS에 가까운 굵기·대비·그레이스케일로 보정합니다(비활성화/복구 시 원본 레지스트리 100% 무손실 복원; 단, FreeType 자체로 치환되는 것은 아니므로 일반 앱과 미세한 힌팅 차이는 남을 수 있음).

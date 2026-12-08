@@ -32,6 +32,21 @@ void ScanAndInjectDesktopProcesses(
     const std::wstring& hook32Path,
     const std::vector<std::wstring>& userExclusions);
 
+// Ultra-lightweight Chromium/Electron sibling scan (runs on tab switches & 2s cadence)
+// so newly spawned renderer/GPU/WebView2 processes are hooked BEFORE Skia caches native glyphs!
+void ScanAndInjectChromiumSiblings(
+    const std::wstring& hook64Path,
+    const std::wstring& helper32Path,
+    const std::wstring& hook32Path,
+    const std::vector<std::wstring>& userExclusions);
+
+// Returns true if the given PID belongs to a Chromium/Electron multi-process browser host.
+bool IsChromiumProcessByPid(DWORD pid);
+
+// Returns live count of CIG-protected (MicrosoftSignedOnly) Chromium/Edge renderer processes
+// that safely receive Avalon.Graphics calibration instead of unsigned DLL injection.
+LONG GetActiveCigProtectedCount();
+
 // Clears attempted-PID cache (called when Saeot is re-enabled after being disabled).
 void ResetInjectorCache();
 

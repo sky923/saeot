@@ -681,7 +681,9 @@ std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
     float fractionalX,
     uint32_t synthFlags,
     bool allowColor,
-    uint8_t fgR, uint8_t fgG, uint8_t fgB)
+    uint8_t fgR, uint8_t fgG, uint8_t fgB,
+    float fractionalY,
+    float skewX)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     auto faceIt = m_faces.find(faceKey);
@@ -717,21 +719,33 @@ std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
     float frac = fractionalX - std::floor(fractionalX);
     uint8_t phase = wantColor ? 0u : static_cast<uint8_t>(std::lround(frac * static_cast<float>(phases)));
 
+    // Fractional vertical subpixel positioning (used by Chrome/Skia at 125%/150% DPI & zoomed lines).
+    // FreeType Y points UP while DirectWrite Y points DOWN; phaseY in [0..phasesY] shifts down with +1px carry.
+    const uint32_t phasesY = (phases > 1u && m_config.hintingMode == kHintingNone) ? std::min(phases, 4u) : 1u;
+    float fracY = fractionalY - std::floor(fractionalY);
+    uint8_t phaseY = (wantColor || phasesY <= 1u) ? 0u : static_cast<uint8_t>(std::lround(fracY * static_cast<float>(phasesY)));
+
     // Quantize ppem to 1/4 pixel for cache key stability
     uint32_t qPpemX = static_cast<uint32_t>(std::lround(ppemX * 4.0f)) * 16u; // 26.6 fixed point
     uint32_t qPpemY = static_cast<uint32_t>(std::lround(ppemY * 4.0f)) * 16u;
 
+    const int8_t skewQuant = wantColor
+        ? static_cast<int8_t>(0)
+        : static_cast<int8_t>(std::clamp(std::lround(skewX * 64.0f), -64L, 64L));
+
     GlyphCacheKey key{};
-    key.faceKey       = faceKey;
-    key.glyphIndex    = glyphIndex;
-    key.ppemX26_6     = qPpemX;
-    key.ppemY26_6     = qPpemY;
-    key.subpixelPhase = phase;
-    key.synthFlags    = static_cast<uint8_t>(synthFlags & 0xFFu);
-    key.renderMode    = static_cast<uint8_t>(m_config.renderMode & 0xFFu);
-    key.allowColor    = wantColor ? 1u : 0u;
-    key.hintingMode   = static_cast<uint8_t>(m_config.hintingMode & 0xFFu);
-    key.lcdFilterMode = static_cast<uint8_t>(m_config.lcdFilterMode & 0xFFu);
+    key.faceKey        = faceKey;
+    key.glyphIndex     = glyphIndex;
+    key.ppemX26_6      = qPpemX;
+    key.ppemY26_6      = qPpemY;
+    key.subpixelPhase  = phase;
+    key.subpixelPhaseY = phaseY;
+    key.synthFlags     = static_cast<uint8_t>(synthFlags & 0xFFu);
+    key.renderMode     = static_cast<uint8_t>(m_config.renderMode & 0xFFu);
+    key.allowColor     = wantColor ? 1u : 0u;
+    key.hintingMode    = static_cast<uint8_t>(m_config.hintingMode & 0xFFu);
+    key.lcdFilterMode  = static_cast<uint8_t>(m_config.lcdFilterMode & 0xFFu);
+    key.skewQuant      = skewQuant;
 
     auto mapIt = m_glyphMap.find(key);
     if (mapIt != m_glyphMap.end()) {
@@ -784,11 +798,12 @@ std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
     int32_t unhintedAdvance26_6 = static_cast<int32_t>(slot->advance.x);
 
     if (slot->format == FT_GLYPH_FORMAT_OUTLINE) {
-        // 2. Synthetic Oblique (macOS 12-degree shear = tan(12 deg) = 0.212556)
-        if (synthFlags & kSynthOblique) {
+        // 2. Synthetic Oblique (macOS 12-degree shear = 0.212556) + DirectWrite/Skia matrix horizontal shear
+        float totalSkew = ((synthFlags & kSynthOblique) ? 0.212556f : 0.0f) + (static_cast<float>(skewQuant) / 64.0f);
+        if (std::fabs(totalSkew) > 0.001f) {
             FT_Matrix shear{};
             shear.xx = 0x10000L;
-            shear.xy = 0x0366AL; // ~0.212556 in 16.16 fixed point
+            shear.xy = static_cast<FT_Fixed>(std::lround(totalSkew * 65536.0f));
             shear.yx = 0;
             shear.yy = 0x10000L;
             FT_Outline_Transform(&slot->outline, &shear);
@@ -814,10 +829,11 @@ std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
             }
         }
 
-        // 5. Fractional Subpixel Positioning (supports phase in [0..phases], including +1px carry!)
-        if (phase > 0) {
-            FT_Pos shiftX = static_cast<FT_Pos>((static_cast<int32_t>(phase) * 64) / static_cast<int32_t>(phases));
-            FT_Outline_Translate(&slot->outline, shiftX, 0);
+        // 5. Fractional Subpixel Positioning (supports phase in [0..phases], including +1px carry on both X and Y!)
+        if (phase > 0 || phaseY > 0) {
+            FT_Pos shiftX = (phase > 0) ? static_cast<FT_Pos>((static_cast<int32_t>(phase) * 64) / static_cast<int32_t>(phases)) : 0;
+            FT_Pos shiftY = (phaseY > 0) ? -static_cast<FT_Pos>((static_cast<int32_t>(phaseY) * 64) / static_cast<int32_t>(phasesY)) : 0;
+            FT_Outline_Translate(&slot->outline, shiftX, shiftY);
         }
     }
 

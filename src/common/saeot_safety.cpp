@@ -2,8 +2,12 @@
 #include "saeot_config.h"
 #include <aclapi.h>
 #include <sddl.h>
+#include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <set>
+#include <vector>
 
 namespace saeot {
 
@@ -85,57 +89,247 @@ void StartupWatchdog::Reset() {
     RecordCleanShutdown();
 }
 
-static std::wstring GetRegistryBackupPath() {
+static std::wstring GetUserRegistryBackupPath() {
+    return GetSaeotUserDataDir() + L"\\native_registry_backup.ini";
+}
+
+static std::wstring GetSystemRegistryBackupPath() {
     return GetSaeotDataDir() + L"\\native_registry_backup.ini";
+}
+
+static std::wstring GetRegistryBackupPath() {
+    std::wstring userPath = GetUserRegistryBackupPath();
+    if (GetFileAttributesW(userPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return userPath;
+    }
+    std::wstring sysPath = GetSystemRegistryBackupPath();
+    if (GetFileAttributesW(sysPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return sysPath;
+    }
+    return userPath;
+}
+
+static constexpr const wchar_t* kAvalonRootPath = L"Software\\Microsoft\\Avalon.Graphics";
+static constexpr const wchar_t* kAvalonValueNames[] = {
+    L"GammaLevel",
+    L"EnhancedContrastLevel",
+    L"GrayscaleEnhancedContrastLevel",
+    L"ClearTypeLevel",
+    L"PixelStructure",
+    L"TextContrastLevel"
+};
+
+static std::vector<std::wstring> EnumerateTargetAvalonDisplays() {
+    std::set<std::wstring> names;
+
+    // 1. Active Windows display devices (e.g. \\.\DISPLAY1 -> DISPLAY1)
+    DISPLAY_DEVICEW dd{};
+    dd.cb = sizeof(dd);
+    for (DWORD idx = 0; idx < 16 && EnumDisplayDevicesW(nullptr, idx, &dd, 0); ++idx) {
+        if ((dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) || idx == 0) {
+            std::wstring dev(dd.DeviceName);
+            if (dev.rfind(L"\\\\.\\", 0) == 0) {
+                dev = dev.substr(4);
+            }
+            if (!dev.empty()) {
+                names.insert(dev);
+            }
+        }
+        dd = {};
+        dd.cb = sizeof(dd);
+    }
+
+    // 2. Any pre-existing Avalon.Graphics display subkeys (e.g. DISPLAY1, DISPLAY2)
+    HKEY hAvalon = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kAvalonRootPath, 0, KEY_READ, &hAvalon) == ERROR_SUCCESS) {
+        wchar_t subName[128]{};
+        for (DWORD idx = 0; idx < 32; ++idx) {
+            DWORD len = _countof(subName);
+            if (RegEnumKeyExW(hAvalon, idx, subName, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+                break;
+            }
+            if (len > 0) {
+                names.insert(std::wstring(subName, len));
+            }
+        }
+        RegCloseKey(hAvalon);
+    }
+
+    // Always include DISPLAY1 because Chromium's FontUtilWin falls back to DISPLAY1
+    // when primary monitor enumeration is virtualized or reconnected!
+    names.insert(L"DISPLAY1");
+    return std::vector<std::wstring>(names.begin(), names.end());
+}
+
+static void BackupSingleAvalonDisplay(const std::wstring& display, const std::wstring& backupPath) {
+    std::wstring sec = L"Avalon_" + display;
+    if (GetPrivateProfileIntW(sec.c_str(), L"BackedUp", 0, backupPath.c_str()) != 0) {
+        return; // Never overwrite original native backup for this display!
+    }
+
+    std::wstring subPath = std::wstring(kAvalonRootPath) + L"\\" + display;
+    HKEY hDisp = nullptr;
+    const bool existed = (RegOpenKeyExW(HKEY_CURRENT_USER, subPath.c_str(), 0, KEY_READ, &hDisp) == ERROR_SUCCESS);
+
+    WritePrivateProfileStringW(sec.c_str(), L"BackedUp", L"1", backupPath.c_str());
+    WritePrivateProfileStringW(sec.c_str(), L"Existed", existed ? L"1" : L"0", backupPath.c_str());
+
+    if (existed && hDisp) {
+        for (const wchar_t* valName : kAvalonValueNames) {
+            DWORD val = 0;
+            DWORD type = 0;
+            DWORD size = sizeof(val);
+            bool has = (RegQueryValueExW(hDisp, valName, nullptr, &type, reinterpret_cast<LPBYTE>(&val), &size) == ERROR_SUCCESS && type == REG_DWORD);
+            std::wstring hasKey = std::wstring(L"Has_") + valName;
+            WritePrivateProfileStringW(sec.c_str(), hasKey.c_str(), has ? L"1" : L"0", backupPath.c_str());
+            if (has) {
+                wchar_t num[32]{};
+                swprintf_s(num, L"%lu", val);
+                WritePrivateProfileStringW(sec.c_str(), valName, num, backupPath.c_str());
+            }
+        }
+        RegCloseKey(hDisp);
+    }
+
+    // Track display list in [Avalon] Displays=...
+    wchar_t existingList[1024]{};
+    GetPrivateProfileStringW(L"Avalon", L"Displays", L"", existingList, _countof(existingList), backupPath.c_str());
+    std::wstring listStr(existingList);
+    if (listStr.find(display) == std::wstring::npos) {
+        if (!listStr.empty()) listStr += L",";
+        listStr += display;
+        WritePrivateProfileStringW(L"Avalon", L"Displays", listStr.c_str(), backupPath.c_str());
+    }
+}
+
+AvalonDisplayParams NativeRegistryGuard::ComputeAvalonParamsForConfig(const SaeotConfig& cfg) noexcept {
+    AvalonDisplayParams p{};
+    p.gammaLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeAvalonGammaForConfig(cfg) * 1000.0f), 1000L, 2200L));
+    p.enhancedContrastLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeAvalonEnhancedContrastForConfig(cfg) * 100.0f), 0L, 400L));
+    p.grayscaleEnhancedContrastLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeAvalonGrayscaleContrastForConfig(cfg) * 100.0f), 0L, 400L));
+    p.clearTypeLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeDirectWriteClearTypeLevel(cfg) * 100.0f), 0L, 100L));
+    p.textContrastLevel = static_cast<DWORD>(std::clamp(std::lround(1.0f + cfg.stemDarkeningStrength * 4.2f), 0L, 6L));
+    p.enableFontSmoothing = (cfg.renderMode != kRenderModeAliasedMono) ? TRUE : FALSE;
+
+    switch (cfg.renderMode) {
+        case kRenderModeMacOSClassicLCD:
+            p.pixelStructure = 1u; // RGB
+            p.fontSmoothingType = FE_FONTSMOOTHINGCLEARTYPE;
+            p.fontSmoothingOrientation = FE_FONTSMOOTHINGORIENTATIONRGB;
+            break;
+        case kRenderModeMacOSClassicLCDBGR:
+            p.pixelStructure = 2u; // BGR
+            p.fontSmoothingType = FE_FONTSMOOTHINGCLEARTYPE;
+            p.fontSmoothingOrientation = FE_FONTSMOOTHINGORIENTATIONBGR;
+            break;
+        case kRenderModeAliasedMono:
+            p.pixelStructure = 0u;
+            p.clearTypeLevel = 0u;
+            p.fontSmoothingType = FE_FONTSMOOTHINGSTANDARD;
+            p.fontSmoothingOrientation = FE_FONTSMOOTHINGORIENTATIONRGB;
+            break;
+        default:
+            p.pixelStructure = 0u; // Flat / Pure Grayscale
+            p.fontSmoothingType = FE_FONTSMOOTHINGSTANDARD;
+            p.fontSmoothingOrientation = FE_FONTSMOOTHINGORIENTATIONRGB;
+            break;
+    }
+    return p;
 }
 
 bool NativeRegistryGuard::BackupNativeSettingsIfNeeded() {
     std::wstring backupPath = GetRegistryBackupPath();
-    if (GetFileAttributesW(backupPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        return true; // Already backed up! Never overwrite original native backup.
+
+    // 1. Back up HKCU\Control Panel\Desktop (only once; never overwrite!)
+    if (GetPrivateProfileIntW(L"Desktop", L"BackedUp", 0, backupPath.c_str()) == 0 &&
+        GetPrivateProfileIntW(L"Desktop", L"FontSmoothingType", 0, backupPath.c_str()) == 0) {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+            wchar_t smoothing[16] = L"2";
+            DWORD size = sizeof(smoothing);
+            RegQueryValueExW(hKey, L"FontSmoothing", nullptr, nullptr, reinterpret_cast<LPBYTE>(smoothing), &size);
+
+            DWORD smoothingType = 2; // ClearType default on Windows 11
+            size = sizeof(DWORD);
+            RegQueryValueExW(hKey, L"FontSmoothingType", nullptr, nullptr, reinterpret_cast<LPBYTE>(&smoothingType), &size);
+
+            DWORD smoothingGamma = 1200;
+            size = sizeof(DWORD);
+            RegQueryValueExW(hKey, L"FontSmoothingGamma", nullptr, nullptr, reinterpret_cast<LPBYTE>(&smoothingGamma), &size);
+
+            DWORD smoothingOrient = 1;
+            size = sizeof(DWORD);
+            RegQueryValueExW(hKey, L"FontSmoothingOrientation", nullptr, nullptr, reinterpret_cast<LPBYTE>(&smoothingOrient), &size);
+
+            RegCloseKey(hKey);
+
+            WritePrivateProfileStringW(L"Desktop", L"BackedUp", L"1", backupPath.c_str());
+            WritePrivateProfileStringW(L"Desktop", L"FontSmoothing", smoothing, backupPath.c_str());
+            wchar_t buf[32] = {};
+            swprintf_s(buf, L"%u", smoothingType);
+            WritePrivateProfileStringW(L"Desktop", L"FontSmoothingType", buf, backupPath.c_str());
+            swprintf_s(buf, L"%u", smoothingGamma);
+            WritePrivateProfileStringW(L"Desktop", L"FontSmoothingGamma", buf, backupPath.c_str());
+            swprintf_s(buf, L"%u", smoothingOrient);
+            WritePrivateProfileStringW(L"Desktop", L"FontSmoothingOrientation", buf, backupPath.c_str());
+        }
     }
 
-    HKEY hKey = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
-        return false;
+    // 2. Back up HKCU\Software\Microsoft\Avalon.Graphics\<DISPLAY*> for all current displays
+    const auto displays = EnumerateTargetAvalonDisplays();
+    for (const auto& disp : displays) {
+        BackupSingleAvalonDisplay(disp, backupPath);
     }
 
-    wchar_t smoothing[16] = L"2";
-    DWORD size = sizeof(smoothing);
-    RegQueryValueExW(hKey, L"FontSmoothing", nullptr, nullptr, reinterpret_cast<LPBYTE>(smoothing), &size);
+    // Best-effort mirror to ProgramData so scripts\restore-native.ps1 always sees the latest backup
+    std::wstring sysPath = GetSystemRegistryBackupPath();
+    if (_wcsicmp(backupPath.c_str(), sysPath.c_str()) != 0) {
+        CopyFileW(backupPath.c_str(), sysPath.c_str(), FALSE);
+    }
+    return true;
+}
 
-    DWORD smoothingType = 2; // ClearType default on Windows 11
-    size = sizeof(DWORD);
-    RegQueryValueExW(hKey, L"FontSmoothingType", nullptr, nullptr, reinterpret_cast<LPBYTE>(&smoothingType), &size);
+bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(const SaeotConfig& cfg) {
+    if (cfg.renderMode == kRenderModeWindowsNative) {
+        return RestoreNativeWindowsSettings();
+    }
 
-    DWORD smoothingGamma = 1200;
-    size = sizeof(DWORD);
-    RegQueryValueExW(hKey, L"FontSmoothingGamma", nullptr, nullptr, reinterpret_cast<LPBYTE>(&smoothingGamma), &size);
+    BackupNativeSettingsIfNeeded();
+    const AvalonDisplayParams p = ComputeAvalonParamsForConfig(cfg);
+    const auto displays = EnumerateTargetAvalonDisplays();
+    const std::wstring backupPath = GetRegistryBackupPath();
 
-    DWORD smoothingOrient = 1;
-    size = sizeof(DWORD);
-    RegQueryValueExW(hKey, L"FontSmoothingOrientation", nullptr, nullptr, reinterpret_cast<LPBYTE>(&smoothingOrient), &size);
+    // Sync HKCU\Software\Microsoft\Avalon.Graphics\<DISPLAY*> so Chrome 132+ (including CIG-protected
+    // renderer processes that cannot load unsigned DLLs) and all DirectWrite/WPF apps receive
+    // macOS-calibrated GammaLevel, EnhancedContrastLevel, GrayscaleEnhancedContrastLevel, and ClearTypeLevel!
+    for (const auto& disp : displays) {
+        BackupSingleAvalonDisplay(disp, backupPath);
+        std::wstring subPath = std::wstring(kAvalonRootPath) + L"\\" + disp;
+        HKEY hDisp = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, subPath.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hDisp, nullptr) == ERROR_SUCCESS) {
+            RegSetValueExW(hDisp, L"GammaLevel", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&p.gammaLevel), sizeof(DWORD));
+            RegSetValueExW(hDisp, L"EnhancedContrastLevel", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&p.enhancedContrastLevel), sizeof(DWORD));
+            RegSetValueExW(hDisp, L"GrayscaleEnhancedContrastLevel", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&p.grayscaleEnhancedContrastLevel), sizeof(DWORD));
+            RegSetValueExW(hDisp, L"ClearTypeLevel", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&p.clearTypeLevel), sizeof(DWORD));
+            RegSetValueExW(hDisp, L"PixelStructure", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&p.pixelStructure), sizeof(DWORD));
+            RegSetValueExW(hDisp, L"TextContrastLevel", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&p.textContrastLevel), sizeof(DWORD));
+            RegCloseKey(hDisp);
+        }
+    }
 
-    RegCloseKey(hKey);
-
-    WritePrivateProfileStringW(L"Desktop", L"FontSmoothing", smoothing, backupPath.c_str());
-    wchar_t buf[32] = {};
-    swprintf_s(buf, L"%u", smoothingType);
-    WritePrivateProfileStringW(L"Desktop", L"FontSmoothingType", buf, backupPath.c_str());
-    swprintf_s(buf, L"%u", smoothingGamma);
-    WritePrivateProfileStringW(L"Desktop", L"FontSmoothingGamma", buf, backupPath.c_str());
-    swprintf_s(buf, L"%u", smoothingOrient);
-    WritePrivateProfileStringW(L"Desktop", L"FontSmoothingOrientation", buf, backupPath.c_str());
+    // Apply matching Win32 SystemParametersInfo font smoothing parameters
+    const UINT flags = SPIF_UPDATEINIFILE | SPIF_SENDCHANGE;
+    SystemParametersInfoW(SPI_SETFONTSMOOTHING, p.enableFontSmoothing, nullptr, flags);
+    SystemParametersInfoW(SPI_SETFONTSMOOTHINGTYPE, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(p.fontSmoothingType)), flags);
+    SystemParametersInfoW(SPI_SETFONTSMOOTHINGCONTRAST, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(p.gammaLevel)), flags);
+    SystemParametersInfoW(SPI_SETFONTSMOOTHINGORIENTATION, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(p.fontSmoothingOrientation)), flags);
     return true;
 }
 
 bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing() {
-    BackupNativeSettingsIfNeeded();
-    // Switch Windows' built-in SPI_SETFONTSMOOTHINGTYPE from ClearType (2) to Standard Grayscale (1)
-    // so even non-hooked/PPL windows avoid RGB ClearType fringing while Saeot handles hooked apps.
-    SystemParametersInfoW(SPI_SETFONTSMOOTHING, TRUE, nullptr, SPIF_SENDCHANGE);
-    SystemParametersInfoW(SPI_SETFONTSMOOTHINGTYPE, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(FE_FONTSMOOTHINGSTANDARD)), SPIF_SENDCHANGE);
-    return true;
+    SaeotConfig cfg = MakePresetConfig(kPresetMacOSSequoia);
+    LoadConfigFromIni(GetDefaultConfigPath(), cfg);
+    return ApplyMacOSFriendlyDesktopSmoothing(cfg);
 }
 
 bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
@@ -151,6 +345,53 @@ bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
         smoothingType   = GetPrivateProfileIntW(L"Desktop", L"FontSmoothingType", 2, backupPath.c_str());
         smoothingGamma  = GetPrivateProfileIntW(L"Desktop", L"FontSmoothingGamma", 1200, backupPath.c_str());
         smoothingOrient = GetPrivateProfileIntW(L"Desktop", L"FontSmoothingOrientation", 1, backupPath.c_str());
+
+        // Restore exact backed-up Avalon.Graphics display subkeys/values
+        wchar_t dispListBuf[1024]{};
+        GetPrivateProfileStringW(L"Avalon", L"Displays", L"", dispListBuf, _countof(dispListBuf), backupPath.c_str());
+        std::wstring dispList(dispListBuf);
+        size_t pos = 0;
+        while (pos < dispList.size()) {
+            size_t comma = dispList.find(L',', pos);
+            std::wstring disp = (comma == std::wstring::npos) ? dispList.substr(pos) : dispList.substr(pos, comma - pos);
+            pos = (comma == std::wstring::npos) ? dispList.size() : (comma + 1);
+            if (disp.empty()) continue;
+
+            std::wstring sec = L"Avalon_" + disp;
+            if (GetPrivateProfileIntW(sec.c_str(), L"BackedUp", 0, backupPath.c_str()) == 0) continue;
+            bool existed = (GetPrivateProfileIntW(sec.c_str(), L"Existed", 0, backupPath.c_str()) != 0);
+            std::wstring subPath = std::wstring(kAvalonRootPath) + L"\\" + disp;
+
+            HKEY hDisp = nullptr;
+            if (existed) {
+                if (RegCreateKeyExW(HKEY_CURRENT_USER, subPath.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hDisp, nullptr) == ERROR_SUCCESS) {
+                    for (const wchar_t* valName : kAvalonValueNames) {
+                        std::wstring hasKey = std::wstring(L"Has_") + valName;
+                        bool hadVal = (GetPrivateProfileIntW(sec.c_str(), hasKey.c_str(), 0, backupPath.c_str()) != 0);
+                        if (hadVal) {
+                            DWORD origVal = GetPrivateProfileIntW(sec.c_str(), valName, 0, backupPath.c_str());
+                            RegSetValueExW(hDisp, valName, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&origVal), sizeof(DWORD));
+                        } else {
+                            RegDeleteValueW(hDisp, valName);
+                        }
+                    }
+                    RegCloseKey(hDisp);
+                }
+            } else {
+                if (RegOpenKeyExW(HKEY_CURRENT_USER, subPath.c_str(), 0, KEY_READ | KEY_WRITE, &hDisp) == ERROR_SUCCESS) {
+                    for (const wchar_t* valName : kAvalonValueNames) {
+                        RegDeleteValueW(hDisp, valName);
+                    }
+                    DWORD valCount = 0, subCount = 0;
+                    bool isEmpty = (RegQueryInfoKeyW(hDisp, nullptr, nullptr, nullptr, &subCount, nullptr, nullptr, &valCount, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS &&
+                                    valCount == 0 && subCount == 0);
+                    RegCloseKey(hDisp);
+                    if (isEmpty) {
+                        RegDeleteKeyW(HKEY_CURRENT_USER, subPath.c_str());
+                    }
+                }
+            }
+        }
     }
 
     HKEY hKey = nullptr;
@@ -167,18 +408,24 @@ bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
     }
 
     BOOL enableSmooth = (smoothing[0] != L'0');
-    SystemParametersInfoW(SPI_SETFONTSMOOTHING, enableSmooth, nullptr, SPIF_SENDCHANGE);
-    SystemParametersInfoW(SPI_SETFONTSMOOTHINGTYPE, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(smoothingType)), SPIF_SENDCHANGE);
-    SystemParametersInfoW(SPI_SETFONTSMOOTHINGCONTRAST, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(smoothingGamma)), SPIF_SENDCHANGE);
-    SystemParametersInfoW(SPI_SETFONTSMOOTHINGORIENTATION, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(smoothingOrient)), SPIF_SENDCHANGE);
+    const UINT flags = SPIF_UPDATEINIFILE | SPIF_SENDCHANGE;
+    SystemParametersInfoW(SPI_SETFONTSMOOTHING, enableSmooth, nullptr, flags);
+    SystemParametersInfoW(SPI_SETFONTSMOOTHINGTYPE, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(smoothingType)), flags);
+    SystemParametersInfoW(SPI_SETFONTSMOOTHINGCONTRAST, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(smoothingGamma)), flags);
+    SystemParametersInfoW(SPI_SETFONTSMOOTHINGORIENTATION, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(smoothingOrient)), flags);
     return true;
 }
 
 bool GrantAppContainerReadExecuteAcl(const std::wstring& filePath) {
+    // Grant Read & Execute to BOTH:
+    //  - S-1-15-2-1: ALL APPLICATION PACKAGES (UWP / WinUI 3 / AppContainer)
+    //  - S-1-15-2-2: ALL RESTRICTED APPLICATION PACKAGES (Chrome / Edge / WebView2 LPAC sandbox!)
     PSID appPackagesSid = nullptr;
+    PSID restrictedAppPackagesSid = nullptr;
     if (!ConvertStringSidToSidW(L"S-1-15-2-1", &appPackagesSid)) {
         return false;
     }
+    ConvertStringSidToSidW(L"S-1-15-2-2", &restrictedAppPackagesSid);
 
     PACL oldDacl = nullptr;
     PSECURITY_DESCRIPTOR sd = nullptr;
@@ -188,16 +435,23 @@ bool GrantAppContainerReadExecuteAcl(const std::wstring& filePath) {
 
     bool ok = false;
     if (res == ERROR_SUCCESS) {
-        EXPLICIT_ACCESSW ea{};
-        ea.grfAccessPermissions = GENERIC_READ | GENERIC_EXECUTE;
-        ea.grfAccessMode        = GRANT_ACCESS;
-        ea.grfInheritance       = NO_INHERITANCE;
-        ea.Trustee.TrusteeForm  = TRUSTEE_IS_SID;
-        ea.Trustee.TrusteeType  = TRUSTEE_IS_WELL_KNOWN_GROUP;
-        ea.Trustee.ptstrName    = static_cast<LPWSTR>(appPackagesSid);
+        EXPLICIT_ACCESSW eas[2]{};
+        ULONG count = 1;
+        eas[0].grfAccessPermissions = GENERIC_READ | GENERIC_EXECUTE;
+        eas[0].grfAccessMode        = GRANT_ACCESS;
+        eas[0].grfInheritance       = NO_INHERITANCE;
+        eas[0].Trustee.TrusteeForm  = TRUSTEE_IS_SID;
+        eas[0].Trustee.TrusteeType  = TRUSTEE_IS_WELL_KNOWN_GROUP;
+        eas[0].Trustee.ptstrName    = static_cast<LPWSTR>(appPackagesSid);
+
+        if (restrictedAppPackagesSid) {
+            eas[1] = eas[0];
+            eas[1].Trustee.ptstrName = static_cast<LPWSTR>(restrictedAppPackagesSid);
+            count = 2;
+        }
 
         PACL newDacl = nullptr;
-        if (SetEntriesInAclW(1, &ea, oldDacl, &newDacl) == ERROR_SUCCESS) {
+        if (SetEntriesInAclW(count, eas, oldDacl, &newDacl) == ERROR_SUCCESS) {
             if (SetNamedSecurityInfoW(
                     const_cast<LPWSTR>(filePath.c_str()),
                     SE_FILE_OBJECT,
@@ -210,6 +464,7 @@ bool GrantAppContainerReadExecuteAcl(const std::wstring& filePath) {
         LocalFree(sd);
     }
 
+    if (restrictedAppPackagesSid) LocalFree(restrictedAppPackagesSid);
     LocalFree(appPackagesSid);
     return ok;
 }
@@ -224,9 +479,19 @@ static BOOL CALLBACK InvalidateTopWindowProc(HWND hwnd, LPARAM) {
 
 void BroadcastSystemFontRefresh() {
     DWORD_PTR result = 0;
+    // Notify Win32, DirectWrite, Edge, and Chrome SingletonHwnd listeners of font smoothing
+    // type, orientation, and Avalon.Graphics contrast/gamma updates even when only contrast sliders changed.
     SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING,
-        reinterpret_cast<LPARAM>(L"WindowMetrics"), SMTO_ABORTIFHUNG | SMTO_NORMAL, 200, &result);
-    SendMessageTimeoutW(HWND_BROADCAST, WM_FONTCHANGE, 0, 0, SMTO_ABORTIFHUNG | SMTO_NORMAL, 200, &result);
+        reinterpret_cast<LPARAM>(L"WindowMetrics"), SMTO_ABORTIFHUNG | SMTO_NORMAL, 150, &result);
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE,
+        0, SMTO_ABORTIFHUNG | SMTO_NORMAL, 100, &result);
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGCONTRAST,
+        0, SMTO_ABORTIFHUNG | SMTO_NORMAL, 100, &result);
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGORIENTATION,
+        0, SMTO_ABORTIFHUNG | SMTO_NORMAL, 100, &result);
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0,
+        0, SMTO_ABORTIFHUNG | SMTO_NORMAL, 100, &result);
+    SendMessageTimeoutW(HWND_BROADCAST, WM_FONTCHANGE, 0, 0, SMTO_ABORTIFHUNG | SMTO_NORMAL, 150, &result);
     EnumWindows(InvalidateTopWindowProc, 0);
 }
 

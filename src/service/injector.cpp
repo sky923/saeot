@@ -6,14 +6,19 @@
 #include <algorithm>
 #include <cwctype>
 #include <mutex>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace saeot::svc {
 
 namespace {
 
+constexpr int kSettledAttempt = 99;
+constexpr int kMaxRetryAttempts = 2;
+
 std::mutex g_injCacheMutex;
-std::unordered_set<DWORD> g_attemptedPids;
+std::unordered_map<DWORD, int> g_pidAttempts;
+std::unordered_set<DWORD> g_cigProtectedPids;
 
 std::wstring ToLower(std::wstring s) {
     std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) {
@@ -25,16 +30,24 @@ std::wstring ToLower(std::wstring s) {
 bool IsMultiProcessRendererHost(const std::wstring& nameLower) {
     static const wchar_t* kMultiProcHosts[] = {
         L"msedge.exe",
+        L"msedge_proxy.exe",
+        L"msedgewebview2.exe",
         L"chrome.exe",
+        L"chrome_proxy.exe",
+        L"chromium.exe",
+        L"thorium.exe",
+        L"comet.exe",
+        L"dia.exe",
         L"brave.exe",
         L"opera.exe",
         L"vivaldi.exe",
+        L"whale.exe",
+        L"arc.exe",
         L"firefox.exe",
         L"code.exe",
         L"code - insiders.exe",
         L"cursor.exe",
         L"electron.exe",
-        L"msedgewebview2.exe",
         L"discord.exe",
         L"slack.exe",
         L"notion.exe",
@@ -44,6 +57,43 @@ bool IsMultiProcessRendererHost(const std::wstring& nameLower) {
         L"spotify.exe"
     };
     for (const wchar_t* h : kMultiProcHosts) {
+        if (nameLower == h) return true;
+    }
+    return false;
+}
+
+// Chromium/Edge/Electron hosts that commonly spawn background/tab child processes without
+// their own visible top-level window (Startup Boost, embedded WebView2, PWA proxies, new tabs).
+// CIG-protected renderer children are skipped safely by HasCodeIntegrityGuard().
+bool IsProactiveChromiumHost(const std::wstring& nameLower) {
+    static const wchar_t* kProactiveHosts[] = {
+        L"msedge.exe",
+        L"msedgewebview2.exe",
+        L"msedge_proxy.exe",
+        L"chrome.exe",
+        L"chrome_proxy.exe",
+        L"chromium.exe",
+        L"thorium.exe",
+        L"comet.exe",
+        L"dia.exe",
+        L"brave.exe",
+        L"opera.exe",
+        L"vivaldi.exe",
+        L"whale.exe",
+        L"arc.exe",
+        L"electron.exe",
+        L"code.exe",
+        L"code - insiders.exe",
+        L"cursor.exe",
+        L"discord.exe",
+        L"slack.exe",
+        L"notion.exe",
+        L"obsidian.exe",
+        L"teams.exe",
+        L"ms-teams.exe",
+        L"spotify.exe"
+    };
+    for (const wchar_t* h : kProactiveHosts) {
         if (nameLower == h) return true;
     }
     return false;
@@ -103,6 +153,19 @@ bool InvokeHelper32Inject(const std::wstring& helper32Path, DWORD pid, const std
     return exitCode == 0;
 }
 
+bool HasCodeIntegrityGuard(HANDLE hProcess) {
+    using FnGetProcessMitigationPolicy = BOOL(WINAPI*)(HANDLE, PROCESS_MITIGATION_POLICY, PVOID, SIZE_T);
+    static auto pGetPolicy = reinterpret_cast<FnGetProcessMitigationPolicy>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetProcessMitigationPolicy"));
+    if (!pGetPolicy) return false;
+
+    PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY sig{};
+    if (pGetPolicy(hProcess, ProcessSignaturePolicy, &sig, sizeof(sig))) {
+        return (sig.MicrosoftSignedOnly != 0) || (sig.StoreSignedOnly != 0);
+    }
+    return false;
+}
+
 void TryInjectSinglePid(
     DWORD pid,
     const std::wstring& nameLower,
@@ -115,33 +178,65 @@ void TryInjectSinglePid(
 
     {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
-        if (g_attemptedPids.count(pid)) return;
-        g_attemptedPids.insert(pid);
+        auto it = g_pidAttempts.find(pid);
+        if (it != g_pidAttempts.end() && it->second >= kMaxRetryAttempts) return;
+        g_pidAttempts[pid] = (it == g_pidAttempts.end()) ? 1 : (it->second + 1);
     }
 
-    if (IsProcessExcluded(nameLower, userExclusions)) return;
+    auto markSettled = [&](bool isCig) {
+        std::lock_guard<std::mutex> lock(g_injCacheMutex);
+        g_pidAttempts[pid] = kSettledAttempt;
+        if (isCig) g_cigProtectedPids.insert(pid);
+    };
+
+    if (IsProcessExcluded(nameLower, userExclusions)) {
+        markSettled(false);
+        return;
+    }
 
     DWORD procSession = 0;
-    if (!ProcessIdToSessionId(pid, &procSession) || procSession == 0) return;
+    if (!ProcessIdToSessionId(pid, &procSession) || procSession == 0) {
+        markSettled(false);
+        return;
+    }
 
     HANDLE hQuery = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!hQuery) return;
+
+    // Never attempt unsigned DLL injection into Code Integrity Guard (CIG) processes
+    // (e.g., Chrome/Edge renderer processes with MicrosoftSignedOnly enabled).
+    // Avoiding CIG rejections prevents STATUS_INVALID_IMAGE_HASH ("Aw, Snap!") instability;
+    // those renderers receive macOS-calibrated contrast/gamma via Avalon.Graphics + Browser IPC!
+    if (HasCodeIntegrityGuard(hQuery)) {
+        CloseHandle(hQuery);
+        markSettled(true);
+        return;
+    }
 
     bool isWow64 = false;
     bool archOk = IsProcessWow64(hQuery, isWow64);
     CloseHandle(hQuery);
     if (!archOk) return;
 
+    bool injectedOrLoaded = false;
     if (isWow64) {
-        if (!IsModuleLoadedInProcess(pid, L"saeot_hook32.dll")) {
-            InvokeHelper32Inject(helper32Path, pid, hook32Path);
+        if (IsModuleLoadedInProcess(pid, L"saeot_hook32.dll")) {
+            injectedOrLoaded = true;
+        } else {
+            injectedOrLoaded = InvokeHelper32Inject(helper32Path, pid, hook32Path);
         }
     } else {
         size_t sl = hook64Path.find_last_of(L"\\/");
         std::wstring nativeDllName = (sl == std::wstring::npos) ? hook64Path : hook64Path.substr(sl + 1);
-        if (!IsModuleLoadedInProcess(pid, nativeDllName.c_str())) {
-            InjectDllSameArch(pid, hook64Path);
+        if (IsModuleLoadedInProcess(pid, nativeDllName.c_str())) {
+            injectedOrLoaded = true;
+        } else {
+            injectedOrLoaded = InjectDllSameArch(pid, hook64Path);
         }
+    }
+
+    if (injectedOrLoaded) {
+        markSettled(false);
     }
 }
 
@@ -257,7 +352,18 @@ bool InjectDllSameArch(DWORD pid, const std::wstring& dllFullPath) {
 
 void ResetInjectorCache() {
     std::lock_guard<std::mutex> lock(g_injCacheMutex);
-    g_attemptedPids.clear();
+    g_pidAttempts.clear();
+    g_cigProtectedPids.clear();
+}
+
+bool IsChromiumProcessByPid(DWORD pid) {
+    std::wstring nameLower;
+    return GetProcessImageNameLower(pid, nameLower) && IsProactiveChromiumHost(nameLower);
+}
+
+LONG GetActiveCigProtectedCount() {
+    std::lock_guard<std::mutex> lock(g_injCacheMutex);
+    return static_cast<LONG>(g_cigProtectedPids.size());
 }
 
 void InjectGuiProcessByPid(
@@ -269,15 +375,10 @@ void InjectGuiProcessByPid(
 {
     if (pid <= 4 || pid == GetCurrentProcessId()) return;
 
-    {
-        std::lock_guard<std::mutex> lock(g_injCacheMutex);
-        if (g_attemptedPids.count(pid)) return;
-    }
-
     std::wstring nameLower;
     if (!GetProcessImageNameLower(pid, nameLower)) {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
-        g_attemptedPids.insert(pid);
+        g_pidAttempts[pid] = kSettledAttempt;
         return;
     }
 
@@ -297,6 +398,54 @@ void InjectGuiProcessByPid(
                 } while (Process32NextW(snap, &pe));
             }
             CloseHandle(snap);
+        }
+    }
+}
+
+void ScanAndInjectChromiumSiblings(
+    const std::wstring& hook64Path,
+    const std::wstring& helper32Path,
+    const std::wstring& hook32Path,
+    const std::vector<std::wstring>& userExclusions)
+{
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+
+    std::unordered_set<DWORD> alivePids;
+    std::vector<std::pair<DWORD, std::wstring>> targets;
+
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            DWORD pid = pe.th32ProcessID;
+            alivePids.insert(pid);
+            if (pid <= 4 || pid == GetCurrentProcessId()) continue;
+            std::wstring nameLower = ToLower(pe.szExeFile);
+            if (IsProactiveChromiumHost(nameLower) && !IsProcessExcluded(nameLower, userExclusions)) {
+                targets.emplace_back(pid, std::move(nameLower));
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+
+    for (const auto& t : targets) {
+        TryInjectSinglePid(t.first, t.second, hook64Path, helper32Path, hook32Path, userExclusions);
+    }
+
+    std::lock_guard<std::mutex> lock(g_injCacheMutex);
+    for (auto it = g_pidAttempts.begin(); it != g_pidAttempts.end(); ) {
+        if (alivePids.find(it->first) == alivePids.end()) {
+            it = g_pidAttempts.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = g_cigProtectedPids.begin(); it != g_cigProtectedPids.end(); ) {
+        if (alivePids.find(*it) == alivePids.end()) {
+            it = g_cigProtectedPids.erase(it);
+        } else {
+            ++it;
         }
     }
 }
@@ -351,16 +500,26 @@ void ScanAndInjectDesktopProcesses(
     CloseHandle(snap);
 
     for (const auto& c : allDesktopProcs) {
-        if (col.pids.count(c.pid) || IsWindows11ShellUiHost(c.nameLower) || activeMultiProcNames.count(c.nameLower)) {
+        if (col.pids.count(c.pid) ||
+            IsWindows11ShellUiHost(c.nameLower) ||
+            IsProactiveChromiumHost(c.nameLower) ||
+            activeMultiProcNames.count(c.nameLower)) {
             TryInjectSinglePid(c.pid, c.nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
         }
     }
 
-    // Prune exited PIDs so recycled PIDs can be inspected cleanly
+    // Prune exited PIDs so recycled PIDs and CIG counts stay exact
     std::lock_guard<std::mutex> lock(g_injCacheMutex);
-    for (auto it = g_attemptedPids.begin(); it != g_attemptedPids.end(); ) {
+    for (auto it = g_pidAttempts.begin(); it != g_pidAttempts.end(); ) {
+        if (alivePids.find(it->first) == alivePids.end()) {
+            it = g_pidAttempts.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = g_cigProtectedPids.begin(); it != g_cigProtectedPids.end(); ) {
         if (alivePids.find(*it) == alivePids.end()) {
-            it = g_attemptedPids.erase(it);
+            it = g_cigProtectedPids.erase(it);
         } else {
             ++it;
         }

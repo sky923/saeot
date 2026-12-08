@@ -35,6 +35,36 @@ static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
     return hMod;
 }
 
+static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam) {
+    DWORD targetPid = static_cast<DWORD>(lParam);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == targetPid) {
+        PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
+        if (IsWindowVisible(hwnd)) {
+            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME);
+        }
+    }
+    return TRUE;
+}
+
+static void RefreshCurrentProcessFontCachesIfNeeded() {
+    // When attaching lazily to an already-running browser/Electron/desktop process,
+    // notify this process's own top-level & hidden SingletonHwnd windows so Chromium/Skia
+    // invalidates stale pre-hook FontRenderParams and SkStrikeCache immediately!
+    const DWORD selfPid = GetCurrentProcessId();
+    EnumWindows(NotifyOwnProcessWindowFontRefresh, static_cast<LPARAM>(selfPid));
+    // Also notify message-only windows (Chromium's gfx::SingletonHwnd is a HWND_MESSAGE window!)
+    HWND msgWnd = nullptr;
+    while ((msgWnd = FindWindowExW(HWND_MESSAGE, msgWnd, nullptr, nullptr)) != nullptr) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(msgWnd, &pid);
+        if (pid == selfPid) {
+            PostMessageW(msgWnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
+        }
+    }
+}
+
 static bool InitializeAllHooksInternal(bool standaloneMode) {
     auto& state = GetHookState();
     if (state.initialized.exchange(true)) {
@@ -102,6 +132,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     state.SyncEngineConfig();
     if (!standaloneMode) {
         RefreshCurrentProcessTitlebars();
+        RefreshCurrentProcessFontCachesIfNeeded();
     }
     return true;
 }

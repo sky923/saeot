@@ -213,6 +213,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.status.tb_on"]       = L" 켜짐 (레거시 창 컬러 이모지 지원)";
     m["cli.status.tb_off"]      = L" 꺼짐";
     m["cli.status.procs"]       = L"  적용 프로세스:  %ld개 (서비스 PID %ld / 트레이 PID %ld)\n";
+    m["cli.status.cig"]         = L"  Chromium CIG:   %ld개 렌더러 보호됨 (Avalon.Graphics macOS 감마·대비 자동 동기화)\n";
     m["cli.status.stats"]       = L"  렌더링 통계:    글리프 %lld회 (GDI %lld / DirectWrite %lld / 안전 폴백 %lld)\n";
     m["cli.status.tuning"]      = L"  세부 수치:      획 보정 %.2f | 감마 %.2f | 라이트 대비 %.2f | 다크 대비 %.2f\n\n";
     m["cli.msg.on"]             = L"[saeot] ● 새옷 macOS 폰트 렌더링이 활성화되었습니다.\n";
@@ -383,6 +384,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.status.tb_on"]       = L"Enabled (Legacy Win32 color emoji overlay)";
     m["cli.status.tb_off"]      = L"Disabled";
     m["cli.status.procs"]       = L"  Hooked Apps:    %ld (Service PID %ld / Tray PID %ld)\n";
+    m["cli.status.cig"]         = L"  Chromium CIG:   %ld protected renderer(s) (macOS Avalon.Graphics contrast/gamma synced)\n";
     m["cli.status.stats"]       = L"  Telemetry:      %lld glyphs (GDI %lld / DirectWrite %lld / Safe Fallbacks %lld)\n";
     m["cli.status.tuning"]      = L"  Tuning:         Stem %.2f | Gamma %.2f | Light Contrast %.2f | Dark Contrast %.2f\n\n";
     m["cli.msg.on"]             = L"[saeot] ● macOS font rendering enabled.\n";

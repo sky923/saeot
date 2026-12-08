@@ -17,6 +17,28 @@
 
 namespace saeot::hook {
 
+static bool DetectSkiaChromiumProcess() {
+    std::wstring p = GetCurrentProcessNameLower();
+    static const wchar_t* kHosts[] = {
+        L"chrome.exe", L"chrome_proxy.exe",
+        L"msedge.exe", L"msedge_proxy.exe", L"msedgewebview2.exe",
+        L"brave.exe", L"opera.exe", L"vivaldi.exe", L"whale.exe", L"arc.exe",
+        L"chromium.exe", L"thorium.exe", L"comet.exe", L"dia.exe",
+        L"electron.exe", L"code.exe", L"code - insiders.exe", L"cursor.exe",
+        L"discord.exe", L"slack.exe", L"notion.exe", L"obsidian.exe",
+        L"teams.exe", L"ms-teams.exe", L"spotify.exe"
+    };
+    for (const wchar_t* h : kHosts) {
+        if (p == h) return true;
+    }
+    return false;
+}
+
+static bool IsSkiaChromiumProcess() noexcept {
+    static const bool cached = DetectSkiaChromiumProcess();
+    return cached;
+}
+
 // Extracts and caches raw TTF/OTF/TTC font bytes from an IDWriteFontFace into MacOSFreeTypeEngine.
 // CRITICAL: Firefox / Chrome / Electron constantly create and destroy dynamic @font-face web-font
 // IDWriteFontFace* instances, and the heap immediately reuses freed IDWriteFontFace* pointer addresses!
@@ -184,7 +206,7 @@ static bool ExtractFontFaceToFreeType(IDWriteFontFace* fontFace, uint64_t& outFa
             localLoader->Release();
         }
 
-        // Fallback for non-local / embedded / web fonts: read from IDWriteFontFileStream
+        // Fallback for non-local / embedded / web / Chromium DWriteFontProxy fonts: read from IDWriteFontFileStream
         if (!ok && SUCCEEDED(loader->CreateStreamFromKey(refKey, refKeySize, &stream)) && stream) {
             UINT64 fileSize = 0;
             if (SUCCEEDED(stream->GetFileSize(&fileSize)) && fileSize >= 16 && fileSize <= 64ULL * 1024ULL * 1024ULL) {
@@ -203,6 +225,33 @@ static bool ExtractFontFaceToFreeType(IDWriteFontFace* fontFace, uint64_t& outFa
                         ok = true;
                     }
                     stream->ReleaseFileFragment(fragCtx);
+                } else {
+                    // Chunked fallback for segmented/proxy IDWriteFontFileStream implementations
+                    std::vector<uint8_t> fullBytes(static_cast<size_t>(fileSize));
+                    UINT64 offset = 0;
+                    bool readOk = true;
+                    constexpr UINT64 kChunk = 256ULL * 1024ULL;
+                    while (offset < fileSize) {
+                        UINT64 want = std::min(kChunk, fileSize - offset);
+                        const void* cStart = nullptr;
+                        void* cCtx = nullptr;
+                        if (FAILED(stream->ReadFileFragment(&cStart, offset, want, &cCtx)) || !cStart) {
+                            readOk = false;
+                            break;
+                        }
+                        std::memcpy(fullBytes.data() + static_cast<size_t>(offset), cStart, static_cast<size_t>(want));
+                        stream->ReleaseFileFragment(cCtx);
+                        offset += want;
+                    }
+                    if (readOk) {
+                        uint64_t key = ComputeFontKeyHash(fullBytes.data(), fullBytes.size(),
+                            (static_cast<uint64_t>(faceIndex) + 0xD717E001ULL) ^ fingerprint);
+                        if (engine.RegisterOrGetFaceFromMemory(
+                                key, fullBytes.data(), fullBytes.size(), static_cast<int32_t>(faceIndex))) {
+                            outFaceKey = key;
+                            ok = true;
+                        }
+                    }
                 }
             }
         }
@@ -251,6 +300,8 @@ public:
         float ppemY,
         float scaleX,
         float scaleY,
+        float shearM21Px,
+        float skewX,
         float baselineOriginX,
         float baselineOriginY,
         uint32_t synthFlags,
@@ -262,6 +313,8 @@ public:
         , m_ppemY(ppemY)
         , m_scaleX(scaleX)
         , m_scaleY(scaleY)
+        , m_shearM21Px(shearM21Px)
+        , m_skewX(skewX)
         , m_baselineX(baselineOriginX)
         , m_baselineY(baselineOriginY)
         , m_synthFlags(synthFlags)
@@ -298,6 +351,10 @@ public:
 
         auto& engine = GetGlobalEngine();
         GetHookState().SyncEngineConfig();
+        const SaeotConfig effCfg = GetHookState().GetEffectiveConfig();
+        m_useSubpixelY = (effCfg.hintingMode == kHintingNone &&
+                          effCfg.renderMode != kRenderModeAliasedMono &&
+                          effCfg.subpixelPhases > 1u);
 
         for (UINT32 i = 0; i < count; ++i) {
             GlyphItem& item = m_glyphs[i];
@@ -306,26 +363,34 @@ public:
             float adv = run->glyphAdvances ? (run->glyphAdvances[i] * m_scaleX) : 0.0f;
             float offX = 0.0f;
             float offY = 0.0f;
+            float rawAscOff = 0.0f;
             if (run->glyphOffsets) {
                 offX = run->glyphOffsets[i].advanceOffset * m_scaleX;
-                offY = run->glyphOffsets[i].ascenderOffset * m_scaleY;
+                rawAscOff = run->glyphOffsets[i].ascenderOffset;
+                offY = rawAscOff * m_scaleY;
             }
 
             if (m_isRtl) {
                 penX -= adv;
             }
 
-            item.posX = penX + (m_isRtl ? -offX : offX);
+            item.posX = penX + (m_isRtl ? -offX : offX) - rawAscOff * m_shearM21Px;
             item.posY = m_baselineY - offY;
 
             // IDWriteGlyphRunAnalysis produces alpha masks (used for both regular text and
             // individual color layers emitted by DirectWrite's TranslateColorGlyphRun).
             // Always request monochrome outline mask (allowColor=false); MacOSFreeTypeEngine
             // automatically suppresses stem darkening on color font faces to avoid layer seams!
-            item.cached = engine.RasterizeGlyph(m_faceKey, item.glyphIndex, m_ppemX, m_ppemY, item.posX, m_synthFlags, /*allowColor=*/false);
+            item.cached = engine.RasterizeGlyph(
+                m_faceKey, item.glyphIndex, m_ppemX, m_ppemY,
+                item.posX, m_synthFlags, /*allowColor=*/false, 0, 0, 0,
+                m_useSubpixelY ? item.posY : 0.0f,
+                m_skewX);
             if (item.cached && item.cached->width > 0 && item.cached->height > 0) {
                 int32_t gx0 = static_cast<int32_t>(std::floor(item.posX)) + item.cached->bearingX;
-                int32_t gy0 = static_cast<int32_t>(std::floor(item.posY + 0.5f)) - item.cached->bearingY;
+                int32_t gy0 = (m_useSubpixelY
+                    ? static_cast<int32_t>(std::floor(item.posY))
+                    : static_cast<int32_t>(std::floor(item.posY + 0.5f))) - item.cached->bearingY;
                 int32_t gx1 = gx0 + item.cached->width;
                 int32_t gy1 = gy0 + item.cached->height;
 
@@ -446,6 +511,9 @@ public:
 
         auto blender = GetGlobalEngine().GetBlender();
         const bool isAliasedMono = (GetHookState().GetEffectiveConfig().renderMode == kRenderModeAliasedMono);
+        // Skia (Chromium/Electron) applies its own luminance-aware gamma+contrast preblend LUT on top of
+        // CreateAlphaTexture, so skip extra midtone alpha inflation to avoid double-boosted dark mode halos!
+        const bool applyAlphaShape = (!isAliasedMono && !IsSkiaChromiumProcess() && blender != nullptr);
         uint32_t renderedCount = 0;
 
         for (const auto& item : m_glyphs) {
@@ -454,7 +522,9 @@ public:
             }
             const auto& g = *item.cached;
             const int32_t gx0 = static_cast<int32_t>(std::floor(item.posX)) + g.bearingX - textureBounds->left;
-            const int32_t gy0 = static_cast<int32_t>(std::floor(item.posY + 0.5f)) - g.bearingY - textureBounds->top;
+            const int32_t gy0 = (m_useSubpixelY
+                ? static_cast<int32_t>(std::floor(item.posY))
+                : static_cast<int32_t>(std::floor(item.posY + 0.5f))) - g.bearingY - textureBounds->top;
 
             for (int32_t row = 0; row < g.height; ++row) {
                 const int32_t dy = gy0 + row;
@@ -471,9 +541,9 @@ public:
                         uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 3;
                         if (g.isLcd) {
                             const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
-                            uint8_t r = blender ? blender->ShapeDirectWriteAlpha(rgb[0]) : rgb[0];
-                            uint8_t gr = blender ? blender->ShapeDirectWriteAlpha(rgb[1]) : rgb[1];
-                            uint8_t b = blender ? blender->ShapeDirectWriteAlpha(rgb[2]) : rgb[2];
+                            uint8_t r = applyAlphaShape ? blender->ShapeDirectWriteAlpha(rgb[0]) : rgb[0];
+                            uint8_t gr = applyAlphaShape ? blender->ShapeDirectWriteAlpha(rgb[1]) : rgb[1];
+                            uint8_t b = applyAlphaShape ? blender->ShapeDirectWriteAlpha(rgb[2]) : rgb[2];
                             dstPx[0] = std::max(dstPx[0], r);
                             dstPx[1] = std::max(dstPx[1], gr);
                             dstPx[2] = std::max(dstPx[2], b);
@@ -481,7 +551,7 @@ public:
                             // Modern macOS Pure Grayscale (or crisp 1-bit Aliased) inside 3x1 buffer:
                             // Identical (A, A, A) eliminates 100% of ClearType color fringing!
                             uint8_t raw = srcRow[col];
-                            uint8_t a = (!isAliasedMono && blender) ? blender->ShapeDirectWriteAlpha(raw) : raw;
+                            uint8_t a = applyAlphaShape ? blender->ShapeDirectWriteAlpha(raw) : raw;
                             dstPx[0] = std::max(dstPx[0], a);
                             dstPx[1] = std::max(dstPx[1], a);
                             dstPx[2] = std::max(dstPx[2], a);
@@ -490,7 +560,7 @@ public:
                         uint8_t raw = g.isLcd
                             ? static_cast<uint8_t>((static_cast<uint32_t>(srcRow[col * 3]) + srcRow[col * 3 + 1] + srcRow[col * 3 + 2]) / 3u)
                             : srcRow[col];
-                        uint8_t a = (!isAliasedMono && blender) ? blender->ShapeDirectWriteAlpha(raw) : raw;
+                        uint8_t a = applyAlphaShape ? blender->ShapeDirectWriteAlpha(raw) : raw;
                         dstRow[dx] = std::max(dstRow[dx], a);
                     }
                 }
@@ -516,9 +586,9 @@ public:
 
         SaeotConfig cfg = GetHookState().GetEffectiveConfig();
         if (blendGamma) *blendGamma = cfg.gamma;
-        if (blendEnhancedContrast) *blendEnhancedContrast = std::clamp((cfg.darkTextContrast - 1.0f) * 0.6f, 0.0f, 1.0f);
+        if (blendEnhancedContrast) *blendEnhancedContrast = ComputeDirectWriteEnhancedContrast(cfg);
         if (blendClearTypeLevel) {
-            *blendClearTypeLevel = IsLcdRenderMode(cfg.renderMode) ? 0.5f : 0.0f;
+            *blendClearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
         }
         return S_OK;
     }
@@ -538,65 +608,84 @@ private:
     float m_ppemY = 0.0f;
     float m_scaleX = 1.0f;
     float m_scaleY = 1.0f;
+    float m_shearM21Px = 0.0f;
+    float m_skewX = 0.0f;
     float m_baselineX = 0.0f;
     float m_baselineY = 0.0f;
     uint32_t m_synthFlags = 0;
     bool m_prefer1x1 = false;
     bool m_isRtl = false;
+    bool m_useSubpixelY = false;
     RECT m_bounds{ 0, 0, 0, 0 };
     std::vector<GlyphItem> m_glyphs;
 };
 
 // ============================================================================
-// DirectWrite Factory & VTable Hooks
+// DirectWrite Factory & Multi-VTable Hook Tables (supports up to 4 distinct
+// COM vtables per method — SHARED, ISOLATED, local & Chromium proxy FontFaces!)
 // ============================================================================
 using FnDWriteCreateFactory = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
-using FnCreateGlyphRunAnalysis0 = HRESULT(STDMETHODCALLTYPE*)(
-    IDWriteFactory*, DWRITE_GLYPH_RUN const*, FLOAT, DWRITE_MATRIX const*,
-    DWRITE_RENDERING_MODE, DWRITE_MEASURING_MODE, FLOAT, FLOAT, IDWriteGlyphRunAnalysis**);
-using FnCreateGlyphRunAnalysis2 = HRESULT(STDMETHODCALLTYPE*)(
-    IDWriteFactory2*, DWRITE_GLYPH_RUN const*, DWRITE_MATRIX const*,
-    DWRITE_RENDERING_MODE, DWRITE_MEASURING_MODE, DWRITE_GRID_FIT_MODE,
-    DWRITE_TEXT_ANTIALIAS_MODE, FLOAT, FLOAT, IDWriteGlyphRunAnalysis**);
-using FnCreateGlyphRunAnalysis3 = HRESULT(STDMETHODCALLTYPE*)(
-    IDWriteFactory3*, DWRITE_GLYPH_RUN const*, DWRITE_MATRIX const*,
-    DWRITE_RENDERING_MODE1, DWRITE_MEASURING_MODE, DWRITE_GRID_FIT_MODE,
-    DWRITE_TEXT_ANTIALIAS_MODE, FLOAT, FLOAT, IDWriteGlyphRunAnalysis**);
-using FnCreateRenderingParams0 = HRESULT(STDMETHODCALLTYPE*)(
-    IDWriteFactory*, IDWriteRenderingParams**);
-using FnCreateMonitorRenderingParams0 = HRESULT(STDMETHODCALLTYPE*)(
-    IDWriteFactory*, HMONITOR, IDWriteRenderingParams**);
-using FnCreateCustomRenderingParams0 = HRESULT(STDMETHODCALLTYPE*)(
-    IDWriteFactory*, FLOAT, FLOAT, FLOAT, DWRITE_PIXEL_GEOMETRY, DWRITE_RENDERING_MODE, IDWriteRenderingParams**);
-using FnCreateCustomRenderingParams1 = HRESULT(STDMETHODCALLTYPE*)(
-    IDWriteFactory1*, FLOAT, FLOAT, FLOAT, FLOAT, DWRITE_PIXEL_GEOMETRY, DWRITE_RENDERING_MODE, IDWriteRenderingParams1**);
-using FnCreateCustomRenderingParams2 = HRESULT(STDMETHODCALLTYPE*)(
-    IDWriteFactory2*, FLOAT, FLOAT, FLOAT, FLOAT, DWRITE_PIXEL_GEOMETRY, DWRITE_RENDERING_MODE, DWRITE_GRID_FIT_MODE, IDWriteRenderingParams2**);
-using FnCreateCustomRenderingParams3 = HRESULT(STDMETHODCALLTYPE*)(
-    IDWriteFactory3*, FLOAT, FLOAT, FLOAT, FLOAT, DWRITE_PIXEL_GEOMETRY, DWRITE_RENDERING_MODE1, DWRITE_GRID_FIT_MODE, IDWriteRenderingParams3**);
-
 static FnDWriteCreateFactory g_origDWriteCreateFactory = nullptr;
-static FnCreateGlyphRunAnalysis0 g_origCreateAnalysis0 = nullptr;
-static FnCreateGlyphRunAnalysis2 g_origCreateAnalysis2 = nullptr;
-static FnCreateGlyphRunAnalysis3 g_origCreateAnalysis3 = nullptr;
-static FnCreateRenderingParams0 g_origCreateParams0 = nullptr;
-static FnCreateMonitorRenderingParams0 g_origCreateMonParams0 = nullptr;
-static FnCreateCustomRenderingParams0 g_origCreateCustomParams0 = nullptr;
-static FnCreateCustomRenderingParams1 g_origCreateCustomParams1 = nullptr;
-static FnCreateCustomRenderingParams2 g_origCreateCustomParams2 = nullptr;
-static FnCreateCustomRenderingParams3 g_origCreateCustomParams3 = nullptr;
-
 static void* g_targetDWriteCreateFactory = nullptr;
-static void* g_targetCreateAnalysis0 = nullptr;
-static void* g_targetCreateAnalysis2 = nullptr;
-static void* g_targetCreateAnalysis3 = nullptr;
-static void* g_targetCreateParams0 = nullptr;
-static void* g_targetCreateMonParams0 = nullptr;
-static void* g_targetCreateCustomParams0 = nullptr;
-static void* g_targetCreateCustomParams1 = nullptr;
-static void* g_targetCreateCustomParams2 = nullptr;
-static void* g_targetCreateCustomParams3 = nullptr;
-static std::atomic<bool> g_factoryVtableHooked{false};
+static std::mutex g_vtableHookMutex;
+static constexpr size_t kMaxSeenFaceVtables = 4;
+static std::atomic<void*> g_seenFaceVtables[kMaxSeenFaceVtables]{};
+
+template <typename Tag, typename Ret, typename... Args>
+struct VTableSlotTable {
+    using Fn = Ret(STDMETHODCALLTYPE*)(Args...);
+    static constexpr size_t kMaxSlots = 4;
+    static inline void* targets[kMaxSlots]{};
+    static inline Fn origs[kMaxSlots]{};
+
+    template <size_t Slot>
+    static Ret STDMETHODCALLTYPE Thunk(Args... args) {
+        return Tag::Call(origs[Slot], args...);
+    }
+
+    static bool HookLocked(void* target) {
+        if (!target) return false;
+        size_t freeSlot = kMaxSlots;
+        for (size_t i = 0; i < kMaxSlots; ++i) {
+            if (targets[i] == target) return true;
+            if (!targets[i] && freeSlot == kMaxSlots) freeSlot = i;
+        }
+        if (freeSlot >= kMaxSlots) return false;
+        static void* const kThunks[kMaxSlots] = {
+            reinterpret_cast<void*>(&Thunk<0>),
+            reinterpret_cast<void*>(&Thunk<1>),
+            reinterpret_cast<void*>(&Thunk<2>),
+            reinterpret_cast<void*>(&Thunk<3>)
+        };
+        if (MH_CreateHook(target, kThunks[freeSlot], reinterpret_cast<void**>(&origs[freeSlot])) == MH_OK) {
+            if (MH_EnableHook(target) == MH_OK) {
+                targets[freeSlot] = target;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static Fn FirstOrig() noexcept {
+        for (size_t i = 0; i < kMaxSlots; ++i) {
+            if (origs[i]) return origs[i];
+        }
+        return nullptr;
+    }
+
+    static void UnhookAllLocked() {
+        for (size_t i = 0; i < kMaxSlots; ++i) {
+            if (targets[i]) {
+                MH_DisableHook(targets[i]);
+                MH_RemoveHook(targets[i]);
+                targets[i] = nullptr;
+                origs[i] = nullptr;
+            }
+        }
+    }
+};
+
+static void HookFontFaceVTableIfNew(IDWriteFontFace* face);
 
 static bool TryWrapGlyphRunAnalysis_Impl(
     const DWRITE_GLYPH_RUN* glyphRun,
@@ -611,25 +700,39 @@ static bool TryWrapGlyphRunAnalysis_Impl(
         return false;
     }
 
-    // Skip sideways/vertical runs or rotated/sheared matrices (safe fallback to native DWrite)
+    // Lazily hook IDWriteFontFace*::GetRecommendedRenderingMode for EVERY distinct vtable
+    // (covers both local system faces and Chromium DWriteFontProxy / web-font in-memory faces!)
+    HookFontFaceVTableIfNew(glyphRun->fontFace);
+
+    // Skip sideways/vertical runs (safe fallback to native DWrite)
     if (glyphRun->isSideways) return false;
 
     float scaleX = pixelsPerDip;
     float scaleY = pixelsPerDip;
+    float shearM21Px = 0.0f;
+    float skewX = 0.0f;
     float originX = baselineOriginX * pixelsPerDip;
     float originY = baselineOriginY * pixelsPerDip;
 
     if (transform) {
-        if (std::fabs(transform->m12) > 0.001f || std::fabs(transform->m21) > 0.001f ||
+        // Allow pure scale + optional horizontal shear (m21 != 0, used by Chromium/Skia for CSS
+        // font-style: italic/oblique on Korean and web fonts lacking a native italic face!).
+        // Still fall back safely on rotations (m12 != 0), flips (m11/m22 <= 0), or extreme shears.
+        if (std::fabs(transform->m12) > 0.001f ||
             transform->m11 <= 0.001f || transform->m22 <= 0.001f) {
-            return false; // Rotated, sheared, or flipped text -> fall back safely
+            return false;
+        }
+        const float relShear = -transform->m21 / transform->m22;
+        if (std::fabs(relShear) > 0.65f) {
+            return false;
         }
         scaleX *= transform->m11;
         scaleY *= transform->m22;
+        shearM21Px = transform->m21 * pixelsPerDip;
+        skewX = (std::fabs(relShear) > 0.001f) ? relShear : 0.0f;
         // CRITICAL DPI SCALING FIX (verified pixel-for-pixel against Windows 11 dwrite.dll):
-        // In DirectWrite, transform (including dx, dy) is in DIPs BEFORE multiplying by pixelsPerDip!
-        // Previously missing `* pixelsPerDip` on dx/dy shifted text whenever DPI != 100%!
-        originX = (baselineOriginX * transform->m11 + transform->dx) * pixelsPerDip;
+        // In DirectWrite, transform (including dx, dy and m21) is in DIPs BEFORE multiplying by pixelsPerDip!
+        originX = (baselineOriginX * transform->m11 + baselineOriginY * transform->m21 + transform->dx) * pixelsPerDip;
         originY = (baselineOriginY * transform->m22 + transform->dy) * pixelsPerDip;
     }
 
@@ -672,7 +775,7 @@ static bool TryWrapGlyphRunAnalysis_Impl(
 
     IDWriteGlyphRunAnalysis* orig = *ppAnalysis;
     auto* wrapped = new SaeotGlyphRunAnalysis(
-        orig, faceKey, glyphRun, ppemX, ppemY, scaleX, scaleY, originX, originY, synthFlags, prefer1x1);
+        orig, faceKey, glyphRun, ppemX, ppemY, scaleX, scaleY, shearM21Px, skewX, originX, originY, synthFlags, prefer1x1);
 
     // Transfer ownership: caller gets wrapped (ref=1), wrapped holds ref on orig, release caller's ref on orig
     orig->Release();
@@ -690,80 +793,6 @@ static bool SafeTryWrapAnalysis(
         if (outCode) *outCode = GetExceptionCode();
         return false;
     }
-}
-
-static HRESULT STDMETHODCALLTYPE Hook_CreateGlyphRunAnalysis0(
-    IDWriteFactory* self,
-    DWRITE_GLYPH_RUN const* glyphRun,
-    FLOAT pixelsPerDip,
-    DWRITE_MATRIX const* transform,
-    DWRITE_RENDERING_MODE renderingMode,
-    DWRITE_MEASURING_MODE measuringMode,
-    FLOAT baselineOriginX,
-    FLOAT baselineOriginY,
-    IDWriteGlyphRunAnalysis** glyphRunAnalysis)
-{
-    HRESULT hr = g_origCreateAnalysis0(self, glyphRun, pixelsPerDip, transform, renderingMode,
-                                       measuringMode, baselineOriginX, baselineOriginY, glyphRunAnalysis);
-    if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && GetHookState().IsDWriteActive()) {
-        bool prefer1x1 = (renderingMode == DWRITE_RENDERING_MODE_ALIASED);
-        DWORD exCode = 0;
-        SafeTryWrapAnalysis(glyphRun, pixelsPerDip, transform, baselineOriginX, baselineOriginY, prefer1x1, glyphRunAnalysis, &exCode);
-        if (exCode != 0) {
-            GetHookState().RecordFaultAndTripBreaker(L"DirectWrite::CreateGlyphRunAnalysis0", exCode);
-        }
-    }
-    return hr;
-}
-
-static HRESULT STDMETHODCALLTYPE Hook_CreateGlyphRunAnalysis2(
-    IDWriteFactory2* self,
-    DWRITE_GLYPH_RUN const* glyphRun,
-    DWRITE_MATRIX const* transform,
-    DWRITE_RENDERING_MODE renderingMode,
-    DWRITE_MEASURING_MODE measuringMode,
-    DWRITE_GRID_FIT_MODE gridFitMode,
-    DWRITE_TEXT_ANTIALIAS_MODE antialiasMode,
-    FLOAT baselineOriginX,
-    FLOAT baselineOriginY,
-    IDWriteGlyphRunAnalysis** glyphRunAnalysis)
-{
-    HRESULT hr = g_origCreateAnalysis2(self, glyphRun, transform, renderingMode, measuringMode,
-                                       gridFitMode, antialiasMode, baselineOriginX, baselineOriginY, glyphRunAnalysis);
-    if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && GetHookState().IsDWriteActive()) {
-        bool prefer1x1 = (antialiasMode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE || renderingMode == DWRITE_RENDERING_MODE_ALIASED);
-        DWORD exCode = 0;
-        SafeTryWrapAnalysis(glyphRun, 1.0f, transform, baselineOriginX, baselineOriginY, prefer1x1, glyphRunAnalysis, &exCode);
-        if (exCode != 0) {
-            GetHookState().RecordFaultAndTripBreaker(L"DirectWrite::CreateGlyphRunAnalysis2", exCode);
-        }
-    }
-    return hr;
-}
-
-static HRESULT STDMETHODCALLTYPE Hook_CreateGlyphRunAnalysis3(
-    IDWriteFactory3* self,
-    DWRITE_GLYPH_RUN const* glyphRun,
-    DWRITE_MATRIX const* transform,
-    DWRITE_RENDERING_MODE1 renderingMode,
-    DWRITE_MEASURING_MODE measuringMode,
-    DWRITE_GRID_FIT_MODE gridFitMode,
-    DWRITE_TEXT_ANTIALIAS_MODE antialiasMode,
-    FLOAT baselineOriginX,
-    FLOAT baselineOriginY,
-    IDWriteGlyphRunAnalysis** glyphRunAnalysis)
-{
-    HRESULT hr = g_origCreateAnalysis3(self, glyphRun, transform, renderingMode, measuringMode,
-                                       gridFitMode, antialiasMode, baselineOriginX, baselineOriginY, glyphRunAnalysis);
-    if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && GetHookState().IsDWriteActive()) {
-        bool prefer1x1 = (antialiasMode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE || renderingMode == DWRITE_RENDERING_MODE1_ALIASED);
-        DWORD exCode = 0;
-        SafeTryWrapAnalysis(glyphRun, 1.0f, transform, baselineOriginX, baselineOriginY, prefer1x1, glyphRunAnalysis, &exCode);
-        if (exCode != 0) {
-            GetHookState().RecordFaultAndTripBreaker(L"DirectWrite::CreateGlyphRunAnalysis3", exCode);
-        }
-    }
-    return hr;
 }
 
 static DWRITE_PIXEL_GEOMETRY PixelGeometryForConfig(const SaeotConfig& cfg) noexcept {
@@ -786,8 +815,10 @@ static DWRITE_RENDERING_MODE RenderingMode0ForConfig(const SaeotConfig& cfg, DWR
     if (cfg.renderMode == kRenderModeAliasedMono) {
         return DWRITE_RENDERING_MODE_ALIASED;
     }
-    if (current == DWRITE_RENDERING_MODE_GDI_CLASSIC ||
+    if (current == DWRITE_RENDERING_MODE_ALIASED ||
+        current == DWRITE_RENDERING_MODE_GDI_CLASSIC ||
         current == DWRITE_RENDERING_MODE_GDI_NATURAL ||
+        current == DWRITE_RENDERING_MODE_NATURAL ||
         current == DWRITE_RENDERING_MODE_DEFAULT) {
         return DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
     }
@@ -798,29 +829,326 @@ static DWRITE_RENDERING_MODE1 RenderingMode1ForConfig(const SaeotConfig& cfg, DW
     if (cfg.renderMode == kRenderModeAliasedMono) {
         return DWRITE_RENDERING_MODE1_ALIASED;
     }
-    if (current == DWRITE_RENDERING_MODE1_GDI_CLASSIC ||
+    if (current == DWRITE_RENDERING_MODE1_ALIASED ||
+        current == DWRITE_RENDERING_MODE1_GDI_CLASSIC ||
         current == DWRITE_RENDERING_MODE1_GDI_NATURAL ||
+        current == DWRITE_RENDERING_MODE1_NATURAL ||
         current == DWRITE_RENDERING_MODE1_DEFAULT) {
         return DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
     }
     return current;
 }
 
+static bool IsPpemEligibleForRecMode(float emSize, float scaleX, float scaleY, const DWRITE_MATRIX* transform, BOOL isSideways, const SaeotConfig& cfg) noexcept {
+    if (isSideways) return false;
+    if (transform) {
+        if (std::fabs(transform->m12) > 0.001f ||
+            transform->m11 <= 0.001f || transform->m22 <= 0.001f) {
+            return false;
+        }
+        if (std::fabs(transform->m21 / transform->m22) > 0.65f) {
+            return false;
+        }
+        scaleX *= transform->m11;
+        scaleY *= transform->m22;
+    }
+    const float ppemX = emSize * scaleX;
+    const float ppemY = emSize * scaleY;
+    return ppemX >= static_cast<float>(cfg.minPpem) && ppemY >= static_cast<float>(cfg.minPpem) &&
+           ppemX <= static_cast<float>(cfg.maxPpem) && ppemY <= static_cast<float>(cfg.maxPpem);
+}
+
+struct TagCreateAnalysis0 {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFactory* self, DWRITE_GLYPH_RUN const* glyphRun, FLOAT pixelsPerDip,
+        DWRITE_MATRIX const* transform, DWRITE_RENDERING_MODE renderingMode,
+        DWRITE_MEASURING_MODE measuringMode, FLOAT baselineOriginX, FLOAT baselineOriginY,
+        IDWriteGlyphRunAnalysis** glyphRunAnalysis)
+    {
+        HRESULT hr = orig(self, glyphRun, pixelsPerDip, transform, renderingMode,
+                          measuringMode, baselineOriginX, baselineOriginY, glyphRunAnalysis);
+        if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && GetHookState().IsDWriteActive()) {
+            bool prefer1x1 = (renderingMode == DWRITE_RENDERING_MODE_ALIASED);
+            DWORD exCode = 0;
+            SafeTryWrapAnalysis(glyphRun, pixelsPerDip, transform, baselineOriginX, baselineOriginY, prefer1x1, glyphRunAnalysis, &exCode);
+            if (exCode != 0) {
+                GetHookState().RecordFaultAndTripBreaker(L"DirectWrite::CreateGlyphRunAnalysis0", exCode);
+            }
+        }
+        return hr;
+    }
+};
+using TblCreateAnalysis0 = VTableSlotTable<
+    TagCreateAnalysis0, HRESULT, IDWriteFactory*, DWRITE_GLYPH_RUN const*, FLOAT, DWRITE_MATRIX const*,
+    DWRITE_RENDERING_MODE, DWRITE_MEASURING_MODE, FLOAT, FLOAT, IDWriteGlyphRunAnalysis**>;
+
+struct TagCreateAnalysis2 {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFactory2* self, DWRITE_GLYPH_RUN const* glyphRun, DWRITE_MATRIX const* transform,
+        DWRITE_RENDERING_MODE renderingMode, DWRITE_MEASURING_MODE measuringMode,
+        DWRITE_GRID_FIT_MODE gridFitMode, DWRITE_TEXT_ANTIALIAS_MODE antialiasMode,
+        FLOAT baselineOriginX, FLOAT baselineOriginY, IDWriteGlyphRunAnalysis** glyphRunAnalysis)
+    {
+        HRESULT hr = orig(self, glyphRun, transform, renderingMode, measuringMode,
+                          gridFitMode, antialiasMode, baselineOriginX, baselineOriginY, glyphRunAnalysis);
+        if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && GetHookState().IsDWriteActive()) {
+            bool prefer1x1 = (antialiasMode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE || renderingMode == DWRITE_RENDERING_MODE_ALIASED);
+            DWORD exCode = 0;
+            SafeTryWrapAnalysis(glyphRun, 1.0f, transform, baselineOriginX, baselineOriginY, prefer1x1, glyphRunAnalysis, &exCode);
+            if (exCode != 0) {
+                GetHookState().RecordFaultAndTripBreaker(L"DirectWrite::CreateGlyphRunAnalysis2", exCode);
+            }
+        }
+        return hr;
+    }
+};
+using TblCreateAnalysis2 = VTableSlotTable<
+    TagCreateAnalysis2, HRESULT, IDWriteFactory2*, DWRITE_GLYPH_RUN const*, DWRITE_MATRIX const*,
+    DWRITE_RENDERING_MODE, DWRITE_MEASURING_MODE, DWRITE_GRID_FIT_MODE,
+    DWRITE_TEXT_ANTIALIAS_MODE, FLOAT, FLOAT, IDWriteGlyphRunAnalysis**>;
+
+struct TagCreateAnalysis3 {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFactory3* self, DWRITE_GLYPH_RUN const* glyphRun, DWRITE_MATRIX const* transform,
+        DWRITE_RENDERING_MODE1 renderingMode, DWRITE_MEASURING_MODE measuringMode,
+        DWRITE_GRID_FIT_MODE gridFitMode, DWRITE_TEXT_ANTIALIAS_MODE antialiasMode,
+        FLOAT baselineOriginX, FLOAT baselineOriginY, IDWriteGlyphRunAnalysis** glyphRunAnalysis)
+    {
+        HRESULT hr = orig(self, glyphRun, transform, renderingMode, measuringMode,
+                          gridFitMode, antialiasMode, baselineOriginX, baselineOriginY, glyphRunAnalysis);
+        if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && GetHookState().IsDWriteActive()) {
+            bool prefer1x1 = (antialiasMode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE || renderingMode == DWRITE_RENDERING_MODE1_ALIASED);
+            DWORD exCode = 0;
+            SafeTryWrapAnalysis(glyphRun, 1.0f, transform, baselineOriginX, baselineOriginY, prefer1x1, glyphRunAnalysis, &exCode);
+            if (exCode != 0) {
+                GetHookState().RecordFaultAndTripBreaker(L"DirectWrite::CreateGlyphRunAnalysis3", exCode);
+            }
+        }
+        return hr;
+    }
+};
+using TblCreateAnalysis3 = VTableSlotTable<
+    TagCreateAnalysis3, HRESULT, IDWriteFactory3*, DWRITE_GLYPH_RUN const*, DWRITE_MATRIX const*,
+    DWRITE_RENDERING_MODE1, DWRITE_MEASURING_MODE, DWRITE_GRID_FIT_MODE,
+    DWRITE_TEXT_ANTIALIAS_MODE, FLOAT, FLOAT, IDWriteGlyphRunAnalysis**>;
+
+struct TagGetRecMode0 {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontFace* self, FLOAT emSize, FLOAT pixelsPerDip,
+        DWRITE_MEASURING_MODE measuringMode, IDWriteRenderingParams* renderingParams,
+        DWRITE_RENDERING_MODE* renderingMode)
+    {
+        HRESULT hr = orig(self, emSize, pixelsPerDip, measuringMode, renderingParams, renderingMode);
+        if (SUCCEEDED(hr) && renderingMode && GetHookState().IsDWriteActive()) {
+            SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (IsPpemEligibleForRecMode(emSize, pixelsPerDip, pixelsPerDip, nullptr, FALSE, cfg)) {
+                *renderingMode = RenderingMode0ForConfig(cfg, *renderingMode);
+            }
+        }
+        return hr;
+    }
+};
+using TblGetRecMode0 = VTableSlotTable<
+    TagGetRecMode0, HRESULT, IDWriteFontFace*, FLOAT, FLOAT, DWRITE_MEASURING_MODE,
+    IDWriteRenderingParams*, DWRITE_RENDERING_MODE*>;
+
+struct TagGetRecMode1 {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontFace1* self, FLOAT fontEmSize, FLOAT dpiX, FLOAT dpiY,
+        DWRITE_MATRIX const* transform, BOOL isSideways, DWRITE_OUTLINE_THRESHOLD outlineThreshold,
+        DWRITE_MEASURING_MODE measuringMode, DWRITE_RENDERING_MODE* renderingMode)
+    {
+        HRESULT hr = orig(self, fontEmSize, dpiX, dpiY, transform, isSideways, outlineThreshold, measuringMode, renderingMode);
+        if (SUCCEEDED(hr) && renderingMode && GetHookState().IsDWriteActive()) {
+            SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (IsPpemEligibleForRecMode(fontEmSize, dpiX / 96.0f, dpiY / 96.0f, transform, isSideways, cfg)) {
+                *renderingMode = RenderingMode0ForConfig(cfg, *renderingMode);
+            }
+        }
+        return hr;
+    }
+};
+using TblGetRecMode1 = VTableSlotTable<
+    TagGetRecMode1, HRESULT, IDWriteFontFace1*, FLOAT, FLOAT, FLOAT, DWRITE_MATRIX const*,
+    BOOL, DWRITE_OUTLINE_THRESHOLD, DWRITE_MEASURING_MODE, DWRITE_RENDERING_MODE*>;
+
+struct TagGetRecMode2 {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontFace2* self, FLOAT fontEmSize, FLOAT dpiX, FLOAT dpiY,
+        DWRITE_MATRIX const* transform, BOOL isSideways, DWRITE_OUTLINE_THRESHOLD outlineThreshold,
+        DWRITE_MEASURING_MODE measuringMode, IDWriteRenderingParams* renderingParams,
+        DWRITE_RENDERING_MODE* renderingMode, DWRITE_GRID_FIT_MODE* gridFitMode)
+    {
+        HRESULT hr = orig(self, fontEmSize, dpiX, dpiY, transform, isSideways, outlineThreshold, measuringMode, renderingParams, renderingMode, gridFitMode);
+        if (SUCCEEDED(hr) && renderingMode && GetHookState().IsDWriteActive()) {
+            SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (IsPpemEligibleForRecMode(fontEmSize, dpiX / 96.0f, dpiY / 96.0f, transform, isSideways, cfg)) {
+                *renderingMode = RenderingMode0ForConfig(cfg, *renderingMode);
+                if (gridFitMode) {
+                    *gridFitMode = GridFitForConfig(cfg);
+                }
+            }
+        }
+        return hr;
+    }
+};
+using TblGetRecMode2 = VTableSlotTable<
+    TagGetRecMode2, HRESULT, IDWriteFontFace2*, FLOAT, FLOAT, FLOAT, DWRITE_MATRIX const*,
+    BOOL, DWRITE_OUTLINE_THRESHOLD, DWRITE_MEASURING_MODE, IDWriteRenderingParams*,
+    DWRITE_RENDERING_MODE*, DWRITE_GRID_FIT_MODE*>;
+
+struct TagGetRecMode3 {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontFace3* self, FLOAT fontEmSize, FLOAT dpiX, FLOAT dpiY,
+        DWRITE_MATRIX const* transform, BOOL isSideways, DWRITE_OUTLINE_THRESHOLD outlineThreshold,
+        DWRITE_MEASURING_MODE measuringMode, IDWriteRenderingParams* renderingParams,
+        DWRITE_RENDERING_MODE1* renderingMode, DWRITE_GRID_FIT_MODE* gridFitMode)
+    {
+        HRESULT hr = orig(self, fontEmSize, dpiX, dpiY, transform, isSideways, outlineThreshold, measuringMode, renderingParams, renderingMode, gridFitMode);
+        if (SUCCEEDED(hr) && renderingMode && GetHookState().IsDWriteActive()) {
+            SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (IsPpemEligibleForRecMode(fontEmSize, dpiX / 96.0f, dpiY / 96.0f, transform, isSideways, cfg)) {
+                *renderingMode = RenderingMode1ForConfig(cfg, *renderingMode);
+                if (gridFitMode) {
+                    *gridFitMode = GridFitForConfig(cfg);
+                }
+            }
+        }
+        return hr;
+    }
+};
+using TblGetRecMode3 = VTableSlotTable<
+    TagGetRecMode3, HRESULT, IDWriteFontFace3*, FLOAT, FLOAT, FLOAT, DWRITE_MATRIX const*,
+    BOOL, DWRITE_OUTLINE_THRESHOLD, DWRITE_MEASURING_MODE, IDWriteRenderingParams*,
+    DWRITE_RENDERING_MODE1*, DWRITE_GRID_FIT_MODE*>;
+
+struct TagCreateCustomParams0 {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFactory* self, FLOAT gamma, FLOAT enhancedContrast, FLOAT clearTypeLevel,
+        DWRITE_PIXEL_GEOMETRY pixelGeometry, DWRITE_RENDERING_MODE renderingMode,
+        IDWriteRenderingParams** renderingParams)
+    {
+        if (GetHookState().IsDWriteActive()) {
+            SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (cfg.forceDisableClearType) {
+                gamma = cfg.gamma;
+                enhancedContrast = ComputeDirectWriteEnhancedContrast(cfg);
+                clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
+                pixelGeometry = PixelGeometryForConfig(cfg);
+                renderingMode = RenderingMode0ForConfig(cfg, renderingMode);
+            }
+        }
+        return orig(self, gamma, enhancedContrast, clearTypeLevel, pixelGeometry, renderingMode, renderingParams);
+    }
+};
+using TblCreateCustomParams0 = VTableSlotTable<
+    TagCreateCustomParams0, HRESULT, IDWriteFactory*, FLOAT, FLOAT, FLOAT,
+    DWRITE_PIXEL_GEOMETRY, DWRITE_RENDERING_MODE, IDWriteRenderingParams**>;
+
+struct TagCreateCustomParams1 {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFactory1* self, FLOAT gamma, FLOAT enhancedContrast,
+        FLOAT enhancedContrastGrayscale, FLOAT clearTypeLevel,
+        DWRITE_PIXEL_GEOMETRY pixelGeometry, DWRITE_RENDERING_MODE renderingMode,
+        IDWriteRenderingParams1** renderingParams)
+    {
+        if (GetHookState().IsDWriteActive()) {
+            SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (cfg.forceDisableClearType) {
+                gamma = cfg.gamma;
+                enhancedContrast = ComputeDirectWriteEnhancedContrast(cfg);
+                enhancedContrastGrayscale = ComputeDirectWriteGrayscaleContrast(cfg);
+                clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
+                pixelGeometry = PixelGeometryForConfig(cfg);
+                renderingMode = RenderingMode0ForConfig(cfg, renderingMode);
+            }
+        }
+        return orig(self, gamma, enhancedContrast, enhancedContrastGrayscale, clearTypeLevel, pixelGeometry, renderingMode, renderingParams);
+    }
+};
+using TblCreateCustomParams1 = VTableSlotTable<
+    TagCreateCustomParams1, HRESULT, IDWriteFactory1*, FLOAT, FLOAT, FLOAT, FLOAT,
+    DWRITE_PIXEL_GEOMETRY, DWRITE_RENDERING_MODE, IDWriteRenderingParams1**>;
+
+struct TagCreateCustomParams2 {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFactory2* self, FLOAT gamma, FLOAT enhancedContrast,
+        FLOAT grayscaleEnhancedContrast, FLOAT clearTypeLevel,
+        DWRITE_PIXEL_GEOMETRY pixelGeometry, DWRITE_RENDERING_MODE renderingMode,
+        DWRITE_GRID_FIT_MODE gridFitMode, IDWriteRenderingParams2** renderingParams)
+    {
+        if (GetHookState().IsDWriteActive()) {
+            SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (cfg.forceDisableClearType) {
+                gamma = cfg.gamma;
+                enhancedContrast = ComputeDirectWriteEnhancedContrast(cfg);
+                grayscaleEnhancedContrast = ComputeDirectWriteGrayscaleContrast(cfg);
+                clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
+                gridFitMode = GridFitForConfig(cfg);
+                pixelGeometry = PixelGeometryForConfig(cfg);
+                renderingMode = RenderingMode0ForConfig(cfg, renderingMode);
+            }
+        }
+        return orig(self, gamma, enhancedContrast, grayscaleEnhancedContrast, clearTypeLevel, pixelGeometry, renderingMode, gridFitMode, renderingParams);
+    }
+};
+using TblCreateCustomParams2 = VTableSlotTable<
+    TagCreateCustomParams2, HRESULT, IDWriteFactory2*, FLOAT, FLOAT, FLOAT, FLOAT,
+    DWRITE_PIXEL_GEOMETRY, DWRITE_RENDERING_MODE, DWRITE_GRID_FIT_MODE, IDWriteRenderingParams2**>;
+
+struct TagCreateCustomParams3 {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFactory3* self, FLOAT gamma, FLOAT enhancedContrast,
+        FLOAT grayscaleEnhancedContrast, FLOAT clearTypeLevel,
+        DWRITE_PIXEL_GEOMETRY pixelGeometry, DWRITE_RENDERING_MODE1 renderingMode,
+        DWRITE_GRID_FIT_MODE gridFitMode, IDWriteRenderingParams3** renderingParams)
+    {
+        if (GetHookState().IsDWriteActive()) {
+            SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (cfg.forceDisableClearType) {
+                gamma = cfg.gamma;
+                enhancedContrast = ComputeDirectWriteEnhancedContrast(cfg);
+                grayscaleEnhancedContrast = ComputeDirectWriteGrayscaleContrast(cfg);
+                clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
+                gridFitMode = GridFitForConfig(cfg);
+                pixelGeometry = PixelGeometryForConfig(cfg);
+                renderingMode = RenderingMode1ForConfig(cfg, renderingMode);
+            }
+        }
+        return orig(self, gamma, enhancedContrast, grayscaleEnhancedContrast, clearTypeLevel, pixelGeometry, renderingMode, gridFitMode, renderingParams);
+    }
+};
+using TblCreateCustomParams3 = VTableSlotTable<
+    TagCreateCustomParams3, HRESULT, IDWriteFactory3*, FLOAT, FLOAT, FLOAT, FLOAT,
+    DWRITE_PIXEL_GEOMETRY, DWRITE_RENDERING_MODE1, DWRITE_GRID_FIT_MODE, IDWriteRenderingParams3**>;
+
 static HRESULT CreateSaeotRenderingParamsFromFactory0(IDWriteFactory* self, const SaeotConfig& cfg, IDWriteRenderingParams** renderingParams) {
-    const float contrast = std::clamp((cfg.darkTextContrast - 1.0f) * 0.6f, 0.0f, 1.0f);
-    const float ctLevel  = IsLcdRenderMode(cfg.renderMode) ? 0.5f : 0.0f;
-    const DWRITE_PIXEL_GEOMETRY geom = PixelGeometryForConfig(cfg);
+    const float contrast     = ComputeDirectWriteEnhancedContrast(cfg);
+    const float grayContrast = ComputeDirectWriteGrayscaleContrast(cfg);
+    const float ctLevel      = ComputeDirectWriteClearTypeLevel(cfg);
+    const DWRITE_PIXEL_GEOMETRY geom   = PixelGeometryForConfig(cfg);
     const DWRITE_GRID_FIT_MODE gridFit = GridFitForConfig(cfg);
 
     // Prefer IDWriteFactory3::CreateCustomRenderingParams so GridFitMode (e.g. DISABLED for macOS unhinted)
-    // is preserved cleanly across monitor/DPI transitions (CreateMonitorRenderingParams)!
-    if (g_origCreateCustomParams3) {
+    // and GrayscaleEnhancedContrast are preserved across monitor/DPI transitions and Chrome Browser->Renderer IPC!
+    if (auto orig3 = TblCreateCustomParams3::FirstOrig()) {
         IDWriteFactory3* fac3 = nullptr;
         if (SUCCEEDED(self->QueryInterface(__uuidof(IDWriteFactory3), reinterpret_cast<void**>(&fac3))) && fac3) {
             IDWriteRenderingParams3* rp3 = nullptr;
             DWRITE_RENDERING_MODE1 rm1 = (cfg.renderMode == kRenderModeAliasedMono)
                 ? DWRITE_RENDERING_MODE1_ALIASED : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
-            HRESULT hr = g_origCreateCustomParams3(fac3, cfg.gamma, contrast, contrast, ctLevel, geom, rm1, gridFit, &rp3);
+            HRESULT hr = orig3(fac3, cfg.gamma, contrast, grayContrast, ctLevel, geom, rm1, gridFit, &rp3);
             fac3->Release();
             if (SUCCEEDED(hr) && rp3) {
                 *renderingParams = rp3; // IDWriteRenderingParams3 inherits IDWriteRenderingParams
@@ -829,186 +1157,177 @@ static HRESULT CreateSaeotRenderingParamsFromFactory0(IDWriteFactory* self, cons
         }
     }
 
-    if (g_origCreateCustomParams0) {
+    if (auto orig0 = TblCreateCustomParams0::FirstOrig()) {
         DWRITE_RENDERING_MODE rm0 = (cfg.renderMode == kRenderModeAliasedMono)
             ? DWRITE_RENDERING_MODE_ALIASED : DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
-        return g_origCreateCustomParams0(self, cfg.gamma, contrast, ctLevel, geom, rm0, renderingParams);
+        return orig0(self, cfg.gamma, contrast, ctLevel, geom, rm0, renderingParams);
     }
     return E_FAIL;
 }
 
-static HRESULT STDMETHODCALLTYPE Hook_CreateRenderingParams0(
-    IDWriteFactory* self,
-    IDWriteRenderingParams** renderingParams)
-{
-    if (GetHookState().IsDWriteActive()) {
-        SaeotConfig cfg = GetHookState().GetEffectiveConfig();
-        if (cfg.forceDisableClearType) {
-            HRESULT hr = CreateSaeotRenderingParamsFromFactory0(self, cfg, renderingParams);
-            if (SUCCEEDED(hr)) return hr;
+struct TagCreateParams0 {
+    template <typename OrigFn>
+    static HRESULT Call(OrigFn orig, IDWriteFactory* self, IDWriteRenderingParams** renderingParams) {
+        if (GetHookState().IsDWriteActive()) {
+            SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (cfg.forceDisableClearType) {
+                HRESULT hr = CreateSaeotRenderingParamsFromFactory0(self, cfg, renderingParams);
+                if (SUCCEEDED(hr)) return hr;
+            }
         }
+        return orig(self, renderingParams);
     }
-    return g_origCreateParams0(self, renderingParams);
-}
+};
+using TblCreateParams0 = VTableSlotTable<TagCreateParams0, HRESULT, IDWriteFactory*, IDWriteRenderingParams**>;
 
-static HRESULT STDMETHODCALLTYPE Hook_CreateMonitorRenderingParams0(
-    IDWriteFactory* self,
-    HMONITOR monitor,
-    IDWriteRenderingParams** renderingParams)
-{
-    if (GetHookState().IsDWriteActive()) {
-        SaeotConfig cfg = GetHookState().GetEffectiveConfig();
-        if (cfg.forceDisableClearType) {
-            HRESULT hr = CreateSaeotRenderingParamsFromFactory0(self, cfg, renderingParams);
-            if (SUCCEEDED(hr)) return hr;
+struct TagCreateMonParams0 {
+    template <typename OrigFn>
+    static HRESULT Call(OrigFn orig, IDWriteFactory* self, HMONITOR monitor, IDWriteRenderingParams** renderingParams) {
+        if (GetHookState().IsDWriteActive()) {
+            SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (cfg.forceDisableClearType) {
+                HRESULT hr = CreateSaeotRenderingParamsFromFactory0(self, cfg, renderingParams);
+                if (SUCCEEDED(hr)) return hr;
+            }
         }
+        return orig(self, monitor, renderingParams);
     }
-    return g_origCreateMonParams0(self, monitor, renderingParams);
-}
+};
+using TblCreateMonParams0 = VTableSlotTable<TagCreateMonParams0, HRESULT, IDWriteFactory*, HMONITOR, IDWriteRenderingParams**>;
 
-static HRESULT STDMETHODCALLTYPE Hook_CreateCustomRenderingParams0(
-    IDWriteFactory* self,
-    FLOAT gamma,
-    FLOAT enhancedContrast,
-    FLOAT clearTypeLevel,
-    DWRITE_PIXEL_GEOMETRY pixelGeometry,
-    DWRITE_RENDERING_MODE renderingMode,
-    IDWriteRenderingParams** renderingParams)
-{
-    if (GetHookState().IsDWriteActive()) {
-        SaeotConfig cfg = GetHookState().GetEffectiveConfig();
-        if (cfg.forceDisableClearType) {
-            gamma = cfg.gamma;
-            clearTypeLevel = IsLcdRenderMode(cfg.renderMode) ? 0.5f : 0.0f;
-            pixelGeometry = PixelGeometryForConfig(cfg);
-            renderingMode = RenderingMode0ForConfig(cfg, renderingMode);
-        }
-    }
-    return g_origCreateCustomParams0(self, gamma, enhancedContrast, clearTypeLevel, pixelGeometry, renderingMode, renderingParams);
-}
+static void HookFontFaceVTableIfNew(IDWriteFontFace* face) {
+    if (!face) return;
+    void* vtblPtr = *reinterpret_cast<void**>(face);
+    if (!vtblPtr) return;
 
-static HRESULT STDMETHODCALLTYPE Hook_CreateCustomRenderingParams1(
-    IDWriteFactory1* self,
-    FLOAT gamma,
-    FLOAT enhancedContrast,
-    FLOAT enhancedContrastGrayscale,
-    FLOAT clearTypeLevel,
-    DWRITE_PIXEL_GEOMETRY pixelGeometry,
-    DWRITE_RENDERING_MODE renderingMode,
-    IDWriteRenderingParams1** renderingParams)
-{
-    if (GetHookState().IsDWriteActive()) {
-        SaeotConfig cfg = GetHookState().GetEffectiveConfig();
-        if (cfg.forceDisableClearType) {
-            gamma = cfg.gamma;
-            clearTypeLevel = IsLcdRenderMode(cfg.renderMode) ? 0.5f : 0.0f;
-            pixelGeometry = PixelGeometryForConfig(cfg);
-            renderingMode = RenderingMode0ForConfig(cfg, renderingMode);
+    // Lock-free ~1ns fast path: already hooked this concrete IDWriteFontFace vtable?
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenFaceVtables[i].load(std::memory_order_acquire) == vtblPtr) {
+            return;
         }
     }
-    return g_origCreateCustomParams1(self, gamma, enhancedContrast, enhancedContrastGrayscale, clearTypeLevel, pixelGeometry, renderingMode, renderingParams);
-}
 
-static HRESULT STDMETHODCALLTYPE Hook_CreateCustomRenderingParams2(
-    IDWriteFactory2* self,
-    FLOAT gamma,
-    FLOAT enhancedContrast,
-    FLOAT grayscaleEnhancedContrast,
-    FLOAT clearTypeLevel,
-    DWRITE_PIXEL_GEOMETRY pixelGeometry,
-    DWRITE_RENDERING_MODE renderingMode,
-    DWRITE_GRID_FIT_MODE gridFitMode,
-    IDWriteRenderingParams2** renderingParams)
-{
-    if (GetHookState().IsDWriteActive()) {
-        SaeotConfig cfg = GetHookState().GetEffectiveConfig();
-        if (cfg.forceDisableClearType) {
-            gamma = cfg.gamma;
-            clearTypeLevel = IsLcdRenderMode(cfg.renderMode) ? 0.5f : 0.0f;
-            gridFitMode = GridFitForConfig(cfg);
-            pixelGeometry = PixelGeometryForConfig(cfg);
-            renderingMode = RenderingMode0ForConfig(cfg, renderingMode);
+    std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenFaceVtables[i].load(std::memory_order_relaxed) == vtblPtr) {
+            return;
         }
     }
-    return g_origCreateCustomParams2(self, gamma, enhancedContrast, grayscaleEnhancedContrast, clearTypeLevel, pixelGeometry, renderingMode, gridFitMode, renderingParams);
-}
 
-static HRESULT STDMETHODCALLTYPE Hook_CreateCustomRenderingParams3(
-    IDWriteFactory3* self,
-    FLOAT gamma,
-    FLOAT enhancedContrast,
-    FLOAT grayscaleEnhancedContrast,
-    FLOAT clearTypeLevel,
-    DWRITE_PIXEL_GEOMETRY pixelGeometry,
-    DWRITE_RENDERING_MODE1 renderingMode,
-    DWRITE_GRID_FIT_MODE gridFitMode,
-    IDWriteRenderingParams3** renderingParams)
-{
-    if (GetHookState().IsDWriteActive()) {
-        SaeotConfig cfg = GetHookState().GetEffectiveConfig();
-        if (cfg.forceDisableClearType) {
-            gamma = cfg.gamma;
-            clearTypeLevel = IsLcdRenderMode(cfg.renderMode) ? 0.5f : 0.0f;
-            gridFitMode = GridFitForConfig(cfg);
-            pixelGeometry = PixelGeometryForConfig(cfg);
-            renderingMode = RenderingMode1ForConfig(cfg, renderingMode);
+    // Verified against Windows 11 SDK 10.0.26100.0:
+    // IDWriteFontFace::GetRecommendedRenderingMode  = slot 15
+    // IDWriteFontFace1::GetRecommendedRenderingMode = slot 27
+    // IDWriteFontFace2::GetRecommendedRenderingMode = slot 34
+    // IDWriteFontFace3::GetRecommendedRenderingMode = slot 44
+    void** vtbl0 = reinterpret_cast<void**>(vtblPtr);
+    TblGetRecMode0::HookLocked(vtbl0[15]);
+
+    IDWriteFontFace1* ff1 = nullptr;
+    if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace1), reinterpret_cast<void**>(&ff1))) && ff1) {
+        void** vtbl1 = *reinterpret_cast<void***>(ff1);
+        if (vtbl1) TblGetRecMode1::HookLocked(vtbl1[27]);
+        ff1->Release();
+    }
+
+    IDWriteFontFace2* ff2 = nullptr;
+    if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace2), reinterpret_cast<void**>(&ff2))) && ff2) {
+        void** vtbl2 = *reinterpret_cast<void***>(ff2);
+        if (vtbl2) TblGetRecMode2::HookLocked(vtbl2[34]);
+        ff2->Release();
+    }
+
+    IDWriteFontFace3* ff3 = nullptr;
+    if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace3), reinterpret_cast<void**>(&ff3))) && ff3) {
+        void** vtbl3 = *reinterpret_cast<void***>(ff3);
+        if (vtbl3) TblGetRecMode3::HookLocked(vtbl3[44]);
+        ff3->Release();
+    }
+
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenFaceVtables[i].load(std::memory_order_relaxed) == nullptr) {
+            g_seenFaceVtables[i].store(vtblPtr, std::memory_order_release);
+            break;
         }
     }
-    return g_origCreateCustomParams3(self, gamma, enhancedContrast, grayscaleEnhancedContrast, clearTypeLevel, pixelGeometry, renderingMode, gridFitMode, renderingParams);
 }
 
 static void HookFactoryVTableOnce(IUnknown* unk) {
-    if (!unk || g_factoryVtableHooked.exchange(true)) return;
-
-    auto hookSlot = [](void* target, void* detour, void** orig, void*& slot) {
-        if (!target || slot != nullptr) return;
-        if (MH_CreateHook(target, detour, orig) == MH_OK) {
-            if (MH_EnableHook(target) == MH_OK) {
-                slot = target;
-            }
-        }
-    };
+    if (!unk) return;
 
     IDWriteFactory* fac0 = nullptr;
     if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory), reinterpret_cast<void**>(&fac0))) && fac0) {
-        void** vtbl = *reinterpret_cast<void***>(fac0);
-        // Verified against Windows 11 SDK 10.0.26100.0:
-        // slot 10 = CreateRenderingParams
-        // slot 11 = CreateMonitorRenderingParams
-        // slot 12 = CreateCustomRenderingParams
-        // slot 23 = CreateGlyphRunAnalysis
-        hookSlot(vtbl[12], reinterpret_cast<void*>(&Hook_CreateCustomRenderingParams0), reinterpret_cast<void**>(&g_origCreateCustomParams0), g_targetCreateCustomParams0);
-        hookSlot(vtbl[10], reinterpret_cast<void*>(&Hook_CreateRenderingParams0),       reinterpret_cast<void**>(&g_origCreateParams0),       g_targetCreateParams0);
-        hookSlot(vtbl[11], reinterpret_cast<void*>(&Hook_CreateMonitorRenderingParams0),reinterpret_cast<void**>(&g_origCreateMonParams0),    g_targetCreateMonParams0);
-        hookSlot(vtbl[23], reinterpret_cast<void*>(&Hook_CreateGlyphRunAnalysis0),      reinterpret_cast<void**>(&g_origCreateAnalysis0),     g_targetCreateAnalysis0);
+        {
+            std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+            void** vtbl = *reinterpret_cast<void***>(fac0);
+            // Verified against Windows 11 SDK 10.0.26100.0:
+            // slot 10 = CreateRenderingParams
+            // slot 11 = CreateMonitorRenderingParams
+            // slot 12 = CreateCustomRenderingParams
+            // slot 23 = CreateGlyphRunAnalysis
+            TblCreateCustomParams0::HookLocked(vtbl[12]);
+            TblCreateParams0::HookLocked(vtbl[10]);
+            TblCreateMonParams0::HookLocked(vtbl[11]);
+            TblCreateAnalysis0::HookLocked(vtbl[23]);
+        }
+
+        // Probe one system IDWriteFontFace so IDWriteFontFace*::GetRecommendedRenderingMode is hooked immediately
+        // (prevents Chrome/Skia from choosing GDI_CLASSIC or ALIASED on Korean/small fonts!).
+        if (g_seenFaceVtables[0].load(std::memory_order_acquire) == nullptr) {
+            IDWriteFontCollection* sysCol = nullptr;
+            if (SUCCEEDED(fac0->GetSystemFontCollection(&sysCol, FALSE)) && sysCol) {
+                UINT32 famCount = sysCol->GetFontFamilyCount();
+                for (UINT32 i = 0; i < famCount && i < 8; ++i) {
+                    IDWriteFontFamily* fam = nullptr;
+                    if (SUCCEEDED(sysCol->GetFontFamily(i, &fam)) && fam) {
+                        IDWriteFont* font = nullptr;
+                        if (SUCCEEDED(fam->GetFont(0, &font)) && font) {
+                            IDWriteFontFace* face = nullptr;
+                            if (SUCCEEDED(font->CreateFontFace(&face)) && face) {
+                                HookFontFaceVTableIfNew(face);
+                                face->Release();
+                                font->Release();
+                                fam->Release();
+                                break;
+                            }
+                            font->Release();
+                        }
+                        fam->Release();
+                    }
+                }
+                sysCol->Release();
+            }
+        }
         fac0->Release();
     }
 
     IDWriteFactory1* fac1 = nullptr;
     if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory1), reinterpret_cast<void**>(&fac1))) && fac1) {
+        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
         void** vtbl = *reinterpret_cast<void***>(fac1);
         // slot 25 = IDWriteFactory1::CreateCustomRenderingParams
-        hookSlot(vtbl[25], reinterpret_cast<void*>(&Hook_CreateCustomRenderingParams1), reinterpret_cast<void**>(&g_origCreateCustomParams1), g_targetCreateCustomParams1);
+        TblCreateCustomParams1::HookLocked(vtbl[25]);
         fac1->Release();
     }
 
     IDWriteFactory2* fac2 = nullptr;
     if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory2), reinterpret_cast<void**>(&fac2))) && fac2) {
+        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
         void** vtbl = *reinterpret_cast<void***>(fac2);
         // slot 29 = IDWriteFactory2::CreateCustomRenderingParams
         // slot 30 = IDWriteFactory2::CreateGlyphRunAnalysis
-        hookSlot(vtbl[29], reinterpret_cast<void*>(&Hook_CreateCustomRenderingParams2), reinterpret_cast<void**>(&g_origCreateCustomParams2), g_targetCreateCustomParams2);
-        hookSlot(vtbl[30], reinterpret_cast<void*>(&Hook_CreateGlyphRunAnalysis2),      reinterpret_cast<void**>(&g_origCreateAnalysis2),     g_targetCreateAnalysis2);
+        TblCreateCustomParams2::HookLocked(vtbl[29]);
+        TblCreateAnalysis2::HookLocked(vtbl[30]);
         fac2->Release();
     }
 
     IDWriteFactory3* fac3 = nullptr;
     if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory3), reinterpret_cast<void**>(&fac3))) && fac3) {
+        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
         void** vtbl = *reinterpret_cast<void***>(fac3);
         // slot 31 = IDWriteFactory3::CreateGlyphRunAnalysis
         // slot 32 = IDWriteFactory3::CreateCustomRenderingParams
-        hookSlot(vtbl[31], reinterpret_cast<void*>(&Hook_CreateGlyphRunAnalysis3),      reinterpret_cast<void**>(&g_origCreateAnalysis3),     g_targetCreateAnalysis3);
-        hookSlot(vtbl[32], reinterpret_cast<void*>(&Hook_CreateCustomRenderingParams3), reinterpret_cast<void**>(&g_origCreateCustomParams3), g_targetCreateCustomParams3);
+        TblCreateAnalysis3::HookLocked(vtbl[31]);
+        TblCreateCustomParams3::HookLocked(vtbl[32]);
         fac3->Release();
     }
 }
@@ -1040,38 +1359,49 @@ bool InstallDirectWriteHooks() {
     }
     MH_EnableHook(g_targetDWriteCreateFactory);
 
-    // Also probe an existing/temporary isolated factory right away so apps that ALREADY called
-    // DWriteCreateFactory BEFORE Saeot was injected (e.g. Explorer, VS Code, Terminal) STILL get
-    // their IDWriteFactory VTable hooked immediately!
-    IUnknown* probeFactory = nullptr;
-    if (SUCCEEDED(g_origDWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), &probeFactory)) && probeFactory) {
-        HookFactoryVTableOnce(probeFactory);
-        probeFactory->Release();
+    // Probe BOTH SHARED (used by Chrome Browser, Edge, Explorer, WinUI, Electron) and ISOLATED
+    // factories right away so already-running apps get hooked across all concrete vtables immediately!
+    IUnknown* probeShared = nullptr;
+    if (SUCCEEDED(g_origDWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &probeShared)) && probeShared) {
+        HookFactoryVTableOnce(probeShared);
+        probeShared->Release();
+    }
+    IUnknown* probeIsolated = nullptr;
+    if (SUCCEEDED(g_origDWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), &probeIsolated)) && probeIsolated) {
+        HookFactoryVTableOnce(probeIsolated);
+        probeIsolated->Release();
     }
 
     return true;
 }
 
 void UninstallDirectWriteHooks() {
-    auto removeOne = [](void*& target) {
-        if (target) {
-            MH_DisableHook(target);
-            MH_RemoveHook(target);
-            target = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+        TblGetRecMode3::UnhookAllLocked();
+        TblGetRecMode2::UnhookAllLocked();
+        TblGetRecMode1::UnhookAllLocked();
+        TblGetRecMode0::UnhookAllLocked();
+        for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+            g_seenFaceVtables[i].store(nullptr, std::memory_order_release);
         }
-    };
 
-    removeOne(g_targetCreateCustomParams3);
-    removeOne(g_targetCreateAnalysis3);
-    removeOne(g_targetCreateCustomParams2);
-    removeOne(g_targetCreateAnalysis2);
-    removeOne(g_targetCreateCustomParams1);
-    removeOne(g_targetCreateAnalysis0);
-    removeOne(g_targetCreateMonParams0);
-    removeOne(g_targetCreateParams0);
-    removeOne(g_targetCreateCustomParams0);
-    removeOne(g_targetDWriteCreateFactory);
-    g_factoryVtableHooked.store(false);
+        TblCreateCustomParams3::UnhookAllLocked();
+        TblCreateAnalysis3::UnhookAllLocked();
+        TblCreateCustomParams2::UnhookAllLocked();
+        TblCreateAnalysis2::UnhookAllLocked();
+        TblCreateCustomParams1::UnhookAllLocked();
+        TblCreateAnalysis0::UnhookAllLocked();
+        TblCreateMonParams0::UnhookAllLocked();
+        TblCreateParams0::UnhookAllLocked();
+        TblCreateCustomParams0::UnhookAllLocked();
+
+        if (g_targetDWriteCreateFactory) {
+            MH_DisableHook(g_targetDWriteCreateFactory);
+            MH_RemoveHook(g_targetDWriteCreateFactory);
+            g_targetDWriteCreateFactory = nullptr;
+        }
+    }
 
     std::lock_guard<std::mutex> lock(g_dwFaceCacheMutex);
     g_dwFaceKeyCache.clear();

@@ -21,7 +21,8 @@
 - **Windows 11 x64 · x86 · ARM64 네이티브 지원**
   - x86/x64(MinHook) 및 **ARM64 네이티브 인라인 트램펄린 훅 엔진**(`src/hook/arm64_hook.cpp`) 탑재 — 모든 아키텍처에서 외부 런타임 DLL 의존성 **0개**(`/MT` 정적 링크)
 - **모든 Windows 11 UI 전 계층 커버리지**
-  - **DirectWrite + Direct2D 1.1+**: `IDWriteFactory/1/2/3` (`CreateGlyphRunAnalysis` + 모든 `CreateRenderingParams`/`CreateMonitorRenderingParams`) 및 `ID2D1DeviceContext`/`SetTextAntialiasMode` 후킹으로 WinUI 3, 탐색기, 메모장, 터미널, 설정, Firefox, Edge, VS Code, Electron 전면 지원
+  - **DirectWrite + Direct2D 1.1+ & Chrome · Edge · WebView2 (Skia) 지원**: `IDWriteFactory/1/2/3` (`SHARED`/`ISOLATED` 동시 프로빙, `CreateGlyphRunAnalysis`, 모든 `CreateRenderingParams`/`CreateMonitorRenderingParams`), `IDWriteFontFace/1/2/3` (`GetRecommendedRenderingMode`로 소형/한글 폰트의 `GDI_CLASSIC`·`ALIASED` 강등 차단), `ID2D1DeviceContext`/`SetTextAntialiasMode` 후킹으로 WinUI 3, 탐색기, 메모장, 터미널, 설정, Firefox, Chrome, Edge, WebView2, VS Code, Electron 전면 지원
+  - **Chrome · Edge · WebView2 (Skia · CIG) 통합 보정**: `GetProcessMitigationPolicy`로 Windows 커널 CIG(`MicrosoftSignedOnly`)가 적용된 웹페이지 렌더러를 안전하게 건너뛰어 탭 크래시(`STATUS_INVALID_IMAGE_HASH`)를 예방하고(`saeot_cli status`에 `Chromium CIG: N개 렌더러 보호됨` 표시), 비-CIG 브라우저 UI·Edge Startup Boost(`msedge.exe`)·임베디드 `msedgewebview2.exe`·Brave/Vivaldi/Opera/Whale/Arc·Electron은 LPAC(`S-1-15-2-2`) ACL + 다중 VTable/합성 이탤릭(`m21`) 지원 FreeType 훅으로 직접 렌더링하며, CIG 보호 웹페이지 탭에는 모니터별 `HKCU\Software\Microsoft\Avalon.Graphics\<DISPLAY*>` (`GammaLevel`, `EnhancedContrastLevel`, `GrayscaleEnhancedContrastLevel`, `ClearTypeLevel`, `PixelStructure`)를 macOS 단조 가중치로 실시간 동기화(무손실 백업/복원 포함)합니다.
   - **GDI · Uniscribe · GDI+**: `gdi32`/`gdi32full` (`ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW`, `ScriptTextOut`) 및 `GdipDrawString` / `GdipSetTextRenderingHint`, 자동 CJK 폴백, 한글 TTC 정확 매칭
   - **레거시 Win32 타이틀바 컬러 이모지 & macOS 폰트**: `WTNCA_NODRAWCAPTION` + 클릭-투과 프리멀티플라이드 ARGB 레이어드 오버레이로 네이티브 크롬을 100% 유지하면서 풀컬러 `COLRv1`/`sbix`/`CBDT` 이모지 렌더링
 - **필수 픽셀 렌더링 옵션 & 설정 영구 저장 · 기본값 복원**
@@ -31,7 +32,7 @@
 - **확장형 다국어 (i18n)**
   - **한국어(`ko`)**와 **영어(`en`)**를 기본 내장하며, [`lang/`](lang/README.md) 폴더에 UTF-8 `.lang` 파일을 추가하면 **재컴파일 없이** 새로운 언어를 즉시 선택 가능
 - **해상도·DPI 변경 완벽 대응 & 초경량 안전 설계**
-  - DirectWrite `(origin * m + d) * pixelsPerDip` 정밀 보정, 분수 서브픽셀 `+1px` 자리올림, `PhysicalToLogicalPointForPerMonitorDPI` 타이틀바 좌표 변환, `WM_DISPLAYCHANGE` 전역 `displayEpoch` 캐시 무효화
+  - DirectWrite `(origin * m + d) * pixelsPerDip` 정밀 보정, 분수 X/Y 서브픽셀 `+1px` 자리올림, `PhysicalToLogicalPointForPerMonitorDPI` 타이틀바 좌표 변환, `WM_DISPLAYCHANGE` 전역 `displayEpoch` 캐시 무효화
   - OS 제로 카피 파일 매핑 폰트 공유(사설 RAM 90%+ 절감), `SetWinEventHook` 이벤트 기반 인젝션(**유휴 CPU 0.00%**), **`Ctrl + Alt + Shift + F12`** 0.001초 긴급 복구
 
 ---
@@ -49,7 +50,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. x64 · x86 · ARM64 빌드 및 배포 ZIP 산출물 생성 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 92항목 자동화 검증 스위트 실행 [일반 권한]
+# 4. 108항목 자동화 검증 스위트 실행 [일반 권한]
 .\dist\saeot_tests.exe
 
 # 5. 설치 및 자동 시작 등록 [★ 관리자 권한 PowerShell 권장]
@@ -64,15 +65,28 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 |---|---|---|---|
 | **환경 점검** | `pwsh -File .\scripts\setup-build-env.ps1` | 일반 권한 *(설치 시 관리자)* | Windows 11 x86/x64/ARM64 빌드 도구 점검 및 구성 |
 | **빌드 & 패키징** | `pwsh -File .\scripts\build.ps1 -Arch all -Package` | **일반 권한** | x64/x86/ARM64 빌드 및 `dist\releases\*.zip` + `SHA256SUMS.txt` 생성 |
-| **테스트** | `.\dist\saeot_tests.exe` | **일반 권한** | 92항목 자동 검증 + 시각 비교 이미지 생성 |
+| **테스트** | `.\dist\saeot_tests.exe` | **일반 권한** | 108항목 자동 검증 + 시각 비교 이미지 생성 |
 | **설치 (자동 시작)** | `pwsh -File .\scripts\install.ps1` | **★ 관리자 권한 권장** | WinUI/UWP·작업 표시줄·관리자 앱까지 100% 적용 + 최고 권한 등록 |
 | **켜기 / 끄기** | `.\dist\saeot_cli.exe on` / `off` | 일반 *(전체 UI는 관리자 권장)* | macOS 폰트 활성화 또는 즉시 Windows 기본 전환 (상태 저장) |
-| **상태 확인** | `.\dist\saeot_cli.exe status` | **일반 권한** | 활성 상태, 권한, 언어, 픽셀 옵션, 적용 앱 수 확인 |
+| **상태 확인** | `.\dist\saeot_cli.exe status` | **일반 권한** | 활성 상태, 권한, 언어, 픽셀 옵션, 적용 앱 수 및 Chromium CIG 보호 렌더러 수 확인 |
 | **스타일 / 픽셀** | `saeot_cli style sequoia` / `saeot_cli pixel grayscale` | **일반 권한** | 프리셋 및 픽셀 모드(`grayscale`\|`rgb`\|`bgr`\|`aliased`)·`hinting`·`subpixel`·`lcdfilter` |
 | **언어 / 기본값** | `saeot_cli lang ko` / `saeot_cli reset` | **일반 권한** | 표시 언어 변경(`auto`\|`ko`\|`en`\|외부팩) 및 폰트 설정 기본값 복원 |
 | **설정 창** | `.\dist\saeot_cli.exe gui` | **일반 권한** | Per-Monitor DPI v2 상태 배너 · 실시간 미리보기 · 픽셀 옵션 창 |
 | **완전 중지/제거** | `saeot_cli stop` / `.\scripts\uninstall.ps1` | **★ 관리자 권한 권장** | 백그라운드 엔진 완전 종료 · 자동 시작 해제 · Windows 순정 복원 |
 | **긴급 복구** | `Ctrl + Alt + Shift + F12` 또는 `.\scripts\restore-native.ps1` | **일반 권한** | 바이너리 없이도 100% Windows 11 순정 상태로 즉시 복원 |
+
+---
+
+## Windows 브라우저별 적용 범위 및 선택 가이드
+
+| 브라우저 / 앱 | UI (탭·주소창·메뉴) | 웹페이지 본문 | 비고 |
+|---|---|---|---|
+| **Firefox** *(웹 100% FreeType 권장)* | **FreeType 직접 적용** | **FreeType 100% 직접 적용** | 무힌팅·스템 다크닝·모든 슬라이더/픽셀 옵션이 웹 본문까지 100% 반영 |
+| **Chrome · Edge · WebView2** | **FreeType 직접 적용** | **`Avalon.Graphics` 감마·대비 동기화** | Windows 커널 CIG(`MicrosoftSignedOnly`)로 보호된 웹 렌더러는 크래시 방지를 위해 DLL 미주입 후 시스템 감마·대비로 근사 보정 |
+| **Electron 앱** *(VS Code·Discord 등)* | **FreeType 직접 적용** | **FreeType 100% 직접 적용** | 비-CIG 렌더러까지 자동 탐지·적용 |
+
+> **왜 Chrome·Edge 웹페이지 탭에는 `Chromium CIG`가 표시되나요?**  
+> Windows 커널의 `MicrosoftSignedOnly` 정책은 일반 EV 코드 서명·Microsoft Store 서명·WHQL 드라이버 서명으로 통과할 수 없는 OS 보안 경계입니다. `saeot`는 보안을 우회하지 않고 `Avalon.Graphics` 공식 경로로 보정하며, 웹페이지 본문까지 100% FreeType 렌더링이 필요한 경우 **Firefox** 사용을 권장합니다. 자세한 내용은 [Windows 브라우저 선택 가이드](docs/05-build-and-deployment.md#6-windows-브라우저-선택-및-렌더링-적용-범위-가이드)를 참고하세요.
 
 ---
 

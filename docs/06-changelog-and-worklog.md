@@ -269,3 +269,66 @@
 ### 9.5 v1.4.0 최종 검증 결과
 - **자동화 테스트 (`dist\saeot_tests.exe`)**: **92 PASSED, 0 FAILED** (설정 저장/재로드, 기본값 복원, `ko`/`en` 내장 번역, 외부 `.lang` 런타임 로드 및 영어 폴백, 150% DPI 정렬, 픽셀 모드 전수 검사, SEH 폴트 0건)
 - **의존성 감사 (`dumpbin /dependents`)**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`)만 의존 — **외부 런타임 DLL 의존성 0개 유지**.
+
+
+---
+
+## 10. v1.4.1 개선: Google Chrome · Microsoft Edge · WebView2 (Skia + CIG 렌더러) 폰트 렌더링 전면 지원 (`2026-12-09`)
+
+### 10.1 원인 분석
+1. **Chrome CIG(`RendererCodeIntegrity`) + `Avalon.Graphics` 미동기화**: Chrome 118+ 렌더러는 `MicrosoftSignedOnly` CIG 정책으로 비서명 DLL 로드를 차단합니다. 기존 `saeot`가 `FE_FONTSMOOTHINGSTANDARD`만 설정하고 `HKCU\Software\Microsoft\Avalon.Graphics\<DISPLAY*>`를 조정하지 않아, Chrome 132+ 웹 페이지가 낮은 기본 대비(`EnhancedContrastLevel=50`)·높은 감마(`2200`)의 얇고 흐릿한 회색 텍스트로 출력되었습니다.
+2. **DirectWrite `RenderingParams` 저대비 버그 및 `SHARED` 팩토리·`GetRecommendedRenderingMode` 누락**:
+   - `CreateSaeotRenderingParamsFromFactory0`가 `(darkTextContrast - 1.0) * 0.6 = 0.27f`(Windows 기본값 `0.50f`보다 낮음)를 반환했고, `CreateCustomRenderingParams0..3`는 `enhancedContrast`/`grayscaleEnhancedContrast`를 보정하지 않아 Chrome 브라우저→렌더러 IPC 대비가 크게 약화되었습니다.
+   - `InstallDirectWriteHooks()`가 `DWRITE_FACTORY_TYPE_ISOLATED`만 프로빙하고 `IDWriteFontFace*::GetRecommendedRenderingMode`를 후킹하지 않아 소형·한글 폰트가 `GDI_CLASSIC`/`ALIASED`로 강등될 수 있었고, 125%/150% DPI 분수 Y 서브픽셀 이동이 반올림 점프를 일으킬 수 있었습니다.
+
+### 10.2 구현 내역
+- **`src/common/saeot_shared.h`**: `ComputeDirectWriteEnhancedContrast()`, `ComputeDirectWriteGrayscaleContrast()`, `ComputeDirectWriteClearTypeLevel()` 통합 보정 공식 추가 (ABI 80바이트 100% 유지).
+- **`src/engine/macos_freetype_engine.h/.cpp`**: `RasterizeGlyph()`에 1/4px 분수 수직 서브픽셀 위치 보정(`fractionalY`, `+1px` 자리올림 포함) 및 `GlyphCacheKey::subpixelPhaseY` 추가.
+- **`src/hook/dwrite_hook.cpp`**:
+  - `DWRITE_FACTORY_TYPE_SHARED` + `ISOLATED` 동시 프로빙 및 스레드 안전 멀티 VTable 후킹.
+  - Windows 11 SDK `10.0.26100.0` 검증 슬롯 기반 `IDWriteFontFace{,1,2,3}::GetRecommendedRenderingMode`(슬롯 `15`, `27`, `34`, `44`) 후킹 추가로 소형/한글 폰트를 항상 `NATURAL_SYMMETRIC` + `GridFitMode`로 일관 유지.
+  - `CreateRenderingParams`, `CreateMonitorRenderingParams`, `CreateCustomRenderingParams0..3`, `GetAlphaBlendParams`에 macOS 보정 대비·감마·ClearType 레벨 전면 적용 및 `SaeotGlyphRunAnalysis` 분수 Y 서브픽셀 적용.
+- **`src/common/saeot_safety.h/.cpp`, `src/service/main.cpp`, `src/tray/main.cpp`, `src/cli/main.cpp`, `scripts/restore-native.ps1`**:
+  - 모든 활성 모니터(`EnumDisplayDevicesW`)의 `HKCU\Software\Microsoft\Avalon.Graphics\<DISPLAY*>`(`GammaLevel`, `EnhancedContrastLevel`, `GrayscaleEnhancedContrastLevel`, `ClearTypeLevel`, `PixelStructure`, `TextContrastLevel`) 및 `SPI_SETFONTSMOOTHING*` 실시간 동기화 + 원본 무손실 백업/복원 구현.
+- **`src/service/injector.cpp`**: `GetProcessMitigationPolicy(ProcessSignaturePolicy)`로 CIG(`MicrosoftSignedOnly`/`StoreSignedOnly`) 프로세스를 사전 판별·건너뛰어 Chrome/Edge 탭 크래시(`STATUS_INVALID_IMAGE_HASH`)를 원천 차단하고, 최상위 창 없이 실행되는 **Edge Startup Boost(`msedge.exe`)**·임베디드 **Edge WebView2(`msedgewebview2.exe`)**·PWA 프록시(`msedge_proxy.exe`/`chrome_proxy.exe`)·`whale.exe`/`arc.exe`까지 능동 탐지(`IsProactiveChromiumHost`)하도록 확장.
+- **`src/common/saeot_safety.cpp`**: `BroadcastSystemFontRefresh()`에서 `SPI_SETFONTSMOOTHINGTYPE`·`SPI_SETFONTSMOOTHINGCONTRAST` 브로드캐스트를 추가해 슬라이더 조정만으로도 Edge/Chrome이 `Avalon.Graphics` 변경을 즉시 감지하도록 개선.
+
+### 10.3 검증 결과
+- **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 성공 (`saeot_hook64.dll` 핫스왑 반영)
+- **자동화 테스트 (`dist\saeot_tests.exe`)**: **102 PASSED, 0 FAILED** (Chrome `SHARED` 팩토리 `CreateMonitorRenderingParams`·`CreateCustomRenderingParams3` 대비/감마 검증, `IDWriteFontFace2/3::GetRecommendedRenderingMode` 12px `NATURAL_SYMMETRIC` 승격, `SkScalerContext_DW` 125% DPI 분수 `(dx,dy)` 단일 글리프 호출 패턴, 분수 Y 서브픽셀 자리올림, `Avalon.Graphics` 프리셋/픽셀모드 매핑 검증 포함, SEH 폴트 0건)
+- **의존성 감사 (`dumpbin /dependents`)**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`)만 의존 — **외부 런타임 DLL 의존성 0개 유지**.
+
+
+---
+
+## 11. v1.4.2 심층 해결: 크로미움 계열 브라우저(Chrome·Edge·Brave·Vivaldi·Opera·Whale·Arc·Electron·WebView2) 렌더링 근본 수정 (`2026-12-09`)
+
+### 11.1 근본 원인 분석
+1. **`Avalon.Graphics` 감마 방향 반전 및 대비 상한 클램프 (CIG 보호 렌더러 핵심 원인)**:
+   - Windows DirectWrite / Skia에서 `GammaLevel`은 **낮을수록** 어두운 텍스트 획이 진해지고 **높을수록** 얇아집니다. 기존 `Avalon.Graphics` 동기화가 `cfg.gamma * 1000`을 그대로 기록해 `Sequoia(1800)`·`Strong(1950)`에서 오히려 Windows 기본(`1200`)보다 얇고 흐릿해지는 역전 현상이 발생했고, `EnhancedContrastLevel`도 `1.0(100)`으로 상한이 묶여 `Light`/`Sequoia`/`Strong` 프리셋 차이가 거의 나지 않았습니다.
+2. **Chromium LPAC 샌드박스(`S-1-15-2-2`) 및 Mandatory Integrity Label 누락**:
+   - Chrome/Edge/WebView2의 샌드박스 프로세스는 `ALL APPLICATION PACKAGES(S-1-15-2-1)` 대신 **LPAC(`ALL RESTRICTED APPLICATION PACKAGES`, `S-1-15-2-2`)** 및 Low/Untrusted 무결성 레벨로 실행됩니다. `saeot_hook*.dll` ACL과 `Global\SaeotSharedControl_v1` SDDL에 `S-1-15-2-2` 및 `S:(ML;;NW;;;S-1-16-0)`가 누락되어 LPAC 프로세스 로드·IPC 읽기가 차단될 수 있었습니다.
+3. **DirectWrite 단일 슬롯 VTable 훅·합성 이탤릭(`m21 != 0`) 탈락·Skia 이중 대비 증폭·스트림 단일 읽기 한계**:
+   - `dwrite_hook.cpp`가 메서드당 1개 VTable만 후킹해 `SHARED`/`ISOLATED` 또는 `@font-face` 커스텀 `IDWriteFontFace` 구현을 놓칠 수 있었고, Skia가 한글/웹폰트 `font-style: italic/oblique`에 사용하는 수평 전단 행렬(`DWRITE_MATRIX::m21 != 0`)을 네이티브로 되돌렸으며, Skia 자체 감마 프리블렌드 위에 `ShapeDirectWriteAlpha`가 중복 적용되었습니다.
+4. **신규 탭 자식 렌더러 10초 지연 주입 및 일시 실패 영구 캐시**:
+   - 크로미움/Electron에서 새 탭이 열릴 때 10초 주기까지 대기하여 Skia `SkStrikeCache`가 이미 네이티브 글리프로 채워진 뒤에야 훅이 붙었고, 일시적 초기화 실패 PID를 재시도 없이 영구 제외했으며, 지연 부착 시 `HWND_MESSAGE`(`gfx::SingletonHwnd`) 캐시 무효화를 보내지 않았습니다.
+
+### 11.2 구현 내역
+- **`src/common/saeot_shared.h/.cpp`**:
+  - `CreateAppContainerReadableSD`에 `S-1-15-2-2`(LPAC 읽기) 및 `S:(ML;;NW;;;S-1-16-0)`/`LW` Mandatory Label(No-Write-Up)과 단계적 폴백 추가.
+  - `ComputeAvalonGammaForConfig()`, `ComputeAvalonEnhancedContrastForConfig()`, `ComputeAvalonGrayscaleContrastForConfig()` 추가 및 `SaeotSharedControl::cigProtectedProcesses` 실시간 CIG 텔레메트리 필드 추가.
+- **`src/common/saeot_safety.h/.cpp`, `scripts/install.ps1`**:
+  - `GrantAppContainerReadExecuteAcl()` 및 `install.ps1`에서 `S-1-15-2-1` + `S-1-15-2-2` 이중 부여.
+  - `ComputeAvalonParamsForConfig()`를 `Light(1562) > Classic(1494) > Sequoia(1421) > Strong(1256)` 단조 감마 + `EnhancedContrastLevel(0..400)`/`GrayscaleEnhancedContrastLevel(0..400)` 전 범위 보정 + `Aliased 1-bit` 시 `SPI_SETFONTSMOOTHING = FALSE`로 수정.
+  - `EnumerateTargetAvalonDisplays()`가 항상 `DISPLAY1`을 포함하도록 보장하고 `BroadcastSystemFontRefresh()`에 `SPI_SETFONTSMOOTHINGORIENTATION` 및 빈 `WM_SETTINGCHANGE` 브로드캐스트 추가.
+- **`src/engine/macos_freetype_engine.h/.cpp`, `src/hook/dwrite_hook.cpp`, `src/hook/dllmain.cpp`**:
+  - `VTableSlotTable`(메서드당 최대 4개 VTable 동시 훅) + 락-프리 `IDWriteFontFace` VTable 자동 감지 도입.
+  - `DWRITE_MATRIX::m21` 수평 전단(`skewX`, `GlyphCacheKey::skewQuant`) 지원으로 크로미움/Skia 합성 이탤릭/기울임도 FreeType으로 일관 렌더링.
+  - 커스텀 `IDWriteFontFileStream` 256KB 청크 폴백 리더 추가, 크로미움/Electron 프로세스(`IsSkiaChromiumProcess()`)의 `ShapeDirectWriteAlpha` 이중 증폭 제거, 지연 부착 시 `EnumWindows` + `HWND_MESSAGE`(`SingletonHwnd`) 즉시 `WM_SETTINGCHANGE` 캐시 플러시 구현.
+- **`src/service/injector.h/.cpp`, `src/service/main.cpp`, `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`**:
+  - 전 크로미움/Electron 호스트(`chrome`, `msedge`, `msedgewebview2`, `brave`, `opera`, `vivaldi`, `whale`, `arc`, `chromium`, `thorium`, `comet`, `dia`, `electron`, `code`, `cursor`, `discord`, `slack`, `notion`, `obsidian`, `teams`, `spotify`) 능동 탐지, 일시 실패 2회 재시도, `EVENT_OBJECT_NAMECHANGE` 탭 전환 즉시 감지 + 2초 경량 크로미움 동기화 및 `saeot_cli status` CIG 보호 렌더러 상태 출력 추가.
+
+### 11.3 검증 결과
+- **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 성공 (`saeot_hook64.dll` 핫스왑 반영)
+- **자동화 테스트 (`dist\saeot_tests.exe`)**: **108 PASSED, 0 FAILED** (Avalon Light→Sequoia→Strong 단조 가중치·Aliased 스무딩 해제, `cigProtectedProcesses` IPC 전파, Chromium/Skia 합성 이탤릭 `m21=-0.25` FreeType 인터셉트 및 `GetRecommendedRenderingMode` 승격, `IDWriteInMemoryFontFileLoader` `@font-face` 웹폰트 렌더링 검증 포함, SEH 폴트 0건)
+- **의존성 감사 (`dumpbin /dependents`)**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`)만 의존 — **외부 런타임 DLL 의존성 0개 유지**.

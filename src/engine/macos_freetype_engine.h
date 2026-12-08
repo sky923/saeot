@@ -66,11 +66,13 @@ struct GlyphCacheKey {
     uint32_t ppemX26_6;
     uint32_t ppemY26_6;
     uint8_t  subpixelPhase;
+    uint8_t  subpixelPhaseY;
     uint8_t  synthFlags;
     uint8_t  renderMode;
     uint8_t  allowColor;
     uint8_t  hintingMode;
     uint8_t  lcdFilterMode;
+    int8_t   skewQuant; // Quantized horizontal shear in units of 1/64 (for Chromium/Skia oblique matrices)
 
     bool operator==(const GlyphCacheKey& o) const noexcept {
         return faceKey == o.faceKey &&
@@ -78,11 +80,13 @@ struct GlyphCacheKey {
                ppemX26_6 == o.ppemX26_6 &&
                ppemY26_6 == o.ppemY26_6 &&
                subpixelPhase == o.subpixelPhase &&
+               subpixelPhaseY == o.subpixelPhaseY &&
                synthFlags == o.synthFlags &&
                renderMode == o.renderMode &&
                allowColor == o.allowColor &&
                hintingMode == o.hintingMode &&
-               lcdFilterMode == o.lcdFilterMode;
+               lcdFilterMode == o.lcdFilterMode &&
+               skewQuant == o.skewQuant;
     }
 };
 
@@ -90,9 +94,11 @@ struct GlyphCacheKeyHash {
     size_t operator()(const GlyphCacheKey& k) const noexcept {
         uint64_t h = k.faceKey ^ (static_cast<uint64_t>(k.glyphIndex) * 0x9E3779B97F4A7C15ULL);
         h ^= (static_cast<uint64_t>(k.ppemX26_6) << 17) | (static_cast<uint64_t>(k.ppemY26_6) >> 3);
-        h ^= (static_cast<uint64_t>(k.subpixelPhase) << 48) | (static_cast<uint64_t>(k.synthFlags) << 40) |
-             (static_cast<uint64_t>(k.renderMode) << 32) | (static_cast<uint64_t>(k.allowColor) << 56) |
-             (static_cast<uint64_t>(k.hintingMode) << 24) | (static_cast<uint64_t>(k.lcdFilterMode) << 28);
+        h ^= (static_cast<uint64_t>(k.subpixelPhase) << 48) | (static_cast<uint64_t>(k.subpixelPhaseY) << 52) |
+             (static_cast<uint64_t>(k.synthFlags) << 40) | (static_cast<uint64_t>(k.renderMode) << 32) |
+             (static_cast<uint64_t>(k.allowColor) << 56) | (static_cast<uint64_t>(k.hintingMode) << 24) |
+             (static_cast<uint64_t>(k.lcdFilterMode) << 28) |
+             (static_cast<uint64_t>(static_cast<uint8_t>(k.skewQuant)) << 16);
         h ^= (h >> 33);
         h *= 0xff51afd7ed558ccdULL;
         h ^= (h >> 33);
@@ -182,7 +188,9 @@ public:
         float fractionalX,
         uint32_t synthFlags,
         bool allowColor = true,
-        uint8_t fgR = 0, uint8_t fgG = 0, uint8_t fgB = 0);
+        uint8_t fgR = 0, uint8_t fgG = 0, uint8_t fgB = 0,
+        float fractionalY = 0.0f,
+        float skewX = 0.0f);
 
     // Renders a UTF-16 string directly into a 32-bit BGRA top-down opaque pixel buffer.
     bool RenderStringToBGRA(

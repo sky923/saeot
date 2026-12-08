@@ -181,6 +181,9 @@ int wmain(int argc, wchar_t** argv) {
         PrintRawW(i18n::TrFmt("cli.status.pixel", mName.c_str(), hName.c_str(), s->config.subpixelPhases, lName.c_str()));
         PrintRawW(i18n::TrFmt("cli.status.titlebar", tbStr.c_str()));
         PrintRawW(i18n::TrFmt("cli.status.procs", s->activeHookedProcesses, s->servicePid, s->trayPid));
+        if (s->cigProtectedProcesses > 0) {
+            PrintRawW(i18n::TrFmt("cli.status.cig", s->cigProtectedProcesses));
+        }
         PrintRawW(i18n::TrFmt("cli.status.stats", s->totalGlyphsRendered, s->totalGdiCalls, s->totalDWriteCalls, s->totalFaultFallbacks));
         PrintRawW(i18n::TrFmt("cli.status.tuning", s->config.stemDarkeningStrength, s->config.gamma, s->config.darkTextContrast, s->config.lightTextContrast));
         return 0;
@@ -204,8 +207,10 @@ int wmain(int argc, wchar_t** argv) {
             StartupWatchdog wd;
             wd.Reset();
             sh.SetEnabled(true);
+            NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(sh.Get()->config);
+        } else {
+            NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing();
         }
-        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing();
         BroadcastSystemFontRefresh();
 
         PrintRawW(i18n::Tr("cli.msg.on"));
@@ -245,6 +250,9 @@ int wmain(int argc, wchar_t** argv) {
         SharedControlHandle sh;
         if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
             sh.UpdateConfig(def);
+            if (sh.IsRenderingActive() && def.forceDisableClearType) {
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(def);
+            }
         }
         BroadcastSystemFontRefresh();
         PrintRawW(i18n::Tr("cli.msg.reset"));
@@ -297,6 +305,9 @@ int wmain(int argc, wchar_t** argv) {
         SharedControlHandle sh;
         if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
             sh.UpdateConfig(cfg);
+            if (sh.IsRenderingActive() && cfg.forceDisableClearType) {
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfg);
+            }
         }
         BroadcastSystemFontRefresh();
         PrintRawW(i18n::TrFmt("cli.msg.style_ok", PresetToName(preset).c_str()));
@@ -361,6 +372,9 @@ int wmain(int argc, wchar_t** argv) {
         SaveConfigToIni(GetDefaultConfigPath(), cfg, excl, &gen);
         if (sh.IsValid() && !sh.IsReadOnly()) {
             sh.UpdateConfig(cfg);
+            if (sh.IsRenderingActive() && cfg.forceDisableClearType) {
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfg);
+            }
         }
         BroadcastSystemFontRefresh();
         return 0;

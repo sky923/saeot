@@ -3,58 +3,69 @@
 
 namespace saeot {
 
-static bool CreateAppContainerReadableSD(PSECURITY_DESCRIPTOR* outSD) {
+static bool CreateAppContainerReadableSD(PSECURITY_DESCRIPTOR* outSD, int saclLevel) {
     // Allow SYSTEM & Administrators full control, Authenticated Users read/write,
-    // and ALL APPLICATION PACKAGES (AC / S-1-15-2-1) read+write (telemetry counters) or read.
-    // D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)(A;;GRGW;;;AC)(A;;GR;;;WD)
-    constexpr wchar_t kSddl[] = L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)(A;;GRGW;;;AC)(A;;GR;;;WD)";
+    // ALL APPLICATION PACKAGES (AC / S-1-15-2-1) read/write,
+    // ALL RESTRICTED APPLICATION PACKAGES (LPAC / S-1-15-2-2, used by Chrome/Edge/WebView2) read,
+    // and Everyone read.
+    // Mandatory Label (S:(ML;;NW;;;S-1-16-0) or LW) lets Low/Untrusted/LPAC Chromium sandbox
+    // processes read Global\SaeotSharedControl_v1 even when saeot_svc runs elevated (High IL),
+    // while strictly blocking write-up (NW)!
+    const wchar_t* sddl = nullptr;
+    if (saclLevel == 0) {
+        sddl = L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)(A;;GRGW;;;AC)(A;;GR;;;S-1-15-2-2)(A;;GR;;;WD)S:(ML;;NW;;;S-1-16-0)";
+    } else if (saclLevel == 1) {
+        sddl = L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)(A;;GRGW;;;AC)(A;;GR;;;S-1-15-2-2)(A;;GR;;;WD)S:(ML;;NW;;;LW)";
+    } else {
+        sddl = L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)(A;;GRGW;;;AC)(A;;GR;;;S-1-15-2-2)(A;;GR;;;WD)";
+    }
     return ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        kSddl, SDDL_REVISION_1, outSD, nullptr) != FALSE;
+        sddl, SDDL_REVISION_1, outSD, nullptr) != FALSE;
+}
+
+static HANDLE CreateMappingWithBestSD(const wchar_t* name, DWORD protect, DWORD size, bool& outCreatedNew) {
+    outCreatedNew = false;
+    for (int level = 0; level <= 2; ++level) {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        SECURITY_ATTRIBUTES sa{};
+        sa.nLength = sizeof(sa);
+        sa.bInheritHandle = FALSE;
+        if (CreateAppContainerReadableSD(&sd, level)) {
+            sa.lpSecurityDescriptor = sd;
+        }
+        HANDLE h = CreateFileMappingW(INVALID_HANDLE_VALUE, sd ? &sa : nullptr, protect, 0, size, name);
+        DWORD err = GetLastError();
+        if (sd) LocalFree(sd);
+        if (h != nullptr) {
+            outCreatedNew = (err != ERROR_ALREADY_EXISTS);
+            return h;
+        }
+        if (err == ERROR_ACCESS_DENIED && level == 2) {
+            break;
+        }
+    }
+    return nullptr;
 }
 
 bool SharedControlHandle::CreateOrOpen(bool readOnly) {
     Close();
 
-    PSECURITY_DESCRIPTOR sd = nullptr;
-    SECURITY_ATTRIBUTES sa{};
-    sa.nLength = sizeof(sa);
-    sa.bInheritHandle = FALSE;
-    if (CreateAppContainerReadableSD(&sd)) {
-        sa.lpSecurityDescriptor = sd;
-    }
-
     DWORD protect = PAGE_READWRITE;
     DWORD access  = readOnly ? FILE_MAP_READ : FILE_MAP_ALL_ACCESS;
 
     bool createdNew = false;
-    m_mapping = CreateFileMappingW(
-        INVALID_HANDLE_VALUE,
-        sd ? &sa : nullptr,
-        protect,
-        0,
-        static_cast<DWORD>(sizeof(SaeotSharedControl)),
-        kSharedMemGlobalName);
+    m_mapping = CreateMappingWithBestSD(
+        kSharedMemGlobalName, protect, static_cast<DWORD>(sizeof(SaeotSharedControl)), createdNew);
 
     if (m_mapping != nullptr) {
         m_isGlobal = true;
-        createdNew = (GetLastError() != ERROR_ALREADY_EXISTS);
     } else {
         // Fallback to session-local namespace if caller lacks SeCreateGlobalPrivilege
-        m_mapping = CreateFileMappingW(
-            INVALID_HANDLE_VALUE,
-            sd ? &sa : nullptr,
-            protect,
-            0,
-            static_cast<DWORD>(sizeof(SaeotSharedControl)),
-            kSharedMemLocalName);
+        m_mapping = CreateMappingWithBestSD(
+            kSharedMemLocalName, protect, static_cast<DWORD>(sizeof(SaeotSharedControl)), createdNew);
         if (m_mapping != nullptr) {
             m_isGlobal = false;
-            createdNew = (GetLastError() != ERROR_ALREADY_EXISTS);
         }
-    }
-
-    if (sd) {
-        LocalFree(sd);
     }
 
     if (!m_mapping) {

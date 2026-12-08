@@ -419,7 +419,7 @@ void EnableMacOSRendering() {
         g_app.shared.SetEnabled(true);
     }
     if (g_app.editingCfg.forceDisableClearType) {
-        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing();
+        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg);
     }
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
@@ -446,6 +446,9 @@ void ApplyPreset(SaeotPreset preset) {
         g_app.shared.UpdateConfig(g_app.editingCfg);
     }
     PersistCurrentSettings();
+    if (QueryVisualState() == kVisualActive && g_app.editingCfg.forceDisableClearType) {
+        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg);
+    }
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
     if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
@@ -462,6 +465,9 @@ void ApplyPixelModeQuick(SaeotRenderMode mode) {
         g_app.shared.UpdateConfig(g_app.editingCfg);
     }
     PersistCurrentSettings();
+    if (QueryVisualState() == kVisualActive && g_app.editingCfg.forceDisableClearType) {
+        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg);
+    }
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
     if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
@@ -475,6 +481,9 @@ void PerformResetToDefaults(bool showNotification) {
     g_app.previewDirty = true;
     if (g_app.shared.IsValid()) {
         g_app.shared.UpdateConfig(g_app.editingCfg);
+    }
+    if (QueryVisualState() == kVisualActive && g_app.editingCfg.forceDisableClearType) {
+        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg);
     }
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
@@ -982,6 +991,9 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 if (g_app.shared.IsValid()) {
                     g_app.shared.UpdateConfig(g_app.editingCfg);
                     g_app.shared.SetEnabled(true);
+                }
+                if (g_app.editingCfg.forceDisableClearType) {
+                    NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg);
                 }
                 BroadcastSystemFontRefresh();
                 UpdateTrayIconAndTitle();
