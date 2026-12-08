@@ -1,0 +1,99 @@
+# 새옷 (saeot) — Windows 11용 초경량 macOS 폰트 & 컬러 이모지 엔진
+
+<p align="center">
+  <a href="https://sky923.github.io/saeot/"><img src="https://img.shields.io/badge/Website-sky923.github.io%2Fsaeot-10b981?style=flat-square" alt="Website" /></a>
+  <a href="https://github.com/sky923/saeot/releases"><img src="https://img.shields.io/github/v/release/sky923/saeot?include_prereleases&style=flat-square&color=059669" alt="Pre-Release" /></a>
+  <a href="https://github.com/sky923/saeot/stargazers"><img src="https://img.shields.io/github/stars/sky923/saeot?style=flat-square" alt="GitHub Stars" /></a>
+  <img src="https://img.shields.io/badge/Windows%2011-x64%20%7C%20x86%20%7C%20ARM64-0078d4?style=flat-square" alt="Windows 11 x64 x86 ARM64" />
+  <img src="https://img.shields.io/badge/i18n-한국어%20%7C%20English%20%7C%20Extensible-6366f1?style=flat-square" alt="Multilanguage" />
+</p>
+
+**새옷 (`saeot`)**은 Windows 11의 기본 ClearType을 대체하여 **FreeType 2.13.3** 기반의 **macOS CoreGraphics / CoreText 렌더링 파이프라인**을 구현하고, **GDI · Uniscribe · DirectWrite · Direct2D 1.1+ · GDI+ · 레거시 Win32 타이틀바**까지 Windows 11의 모든 UI에 macOS 폰트 품질과 풀컬러 이모지를 실시간 적용하는 초경량 오픈소스 엔진입니다.
+
+- **공식 배포 페이지 (GitHub Pages)**: https://sky923.github.io/saeot/
+- **미리 릴리스 다운로드 (x64 / ARM64 / x86)**: https://github.com/sky923/saeot/releases
+
+---
+
+## 주요 특징
+
+- **Windows 11 x64 · x86 · ARM64 네이티브 지원**
+  - x86/x64(MinHook) 및 **ARM64 네이티브 인라인 트램펄린 훅 엔진**(`src/hook/arm64_hook.cpp`) 탑재 — 모든 아키텍처에서 외부 런타임 DLL 의존성 **0개**(`/MT` 정적 링크)
+- **모든 Windows 11 UI 전 계층 커버리지**
+  - **DirectWrite + Direct2D 1.1+**: `IDWriteFactory/1/2/3` (`CreateGlyphRunAnalysis` + 모든 `CreateRenderingParams`/`CreateMonitorRenderingParams`) 및 `ID2D1DeviceContext`/`SetTextAntialiasMode` 후킹으로 WinUI 3, 탐색기, 메모장, 터미널, 설정, Firefox, Edge, VS Code, Electron 전면 지원
+  - **GDI · Uniscribe · GDI+**: `gdi32`/`gdi32full` (`ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW`, `ScriptTextOut`) 및 `GdipDrawString` / `GdipSetTextRenderingHint`, 자동 CJK 폴백, 한글 TTC 정확 매칭
+  - **레거시 Win32 타이틀바 컬러 이모지 & macOS 폰트**: `WTNCA_NODRAWCAPTION` + 클릭-투과 프리멀티플라이드 ARGB 레이어드 오버레이로 네이티브 크롬을 100% 유지하면서 풀컬러 `COLRv1`/`sbix`/`CBDT` 이모지 렌더링
+- **필수 픽셀 렌더링 옵션 & 설정 영구 저장 · 기본값 복원**
+  - **픽셀 모드**: `그레이스케일 (권장)` · `서브픽셀 LCD (RGB)` · `서브픽셀 LCD (BGR)` · `픽셀 선명 (Aliased 1-bit)`
+  - **힌팅 / 서브픽셀 / LCD 필터**: 힌팅(`없음`/`약하게`/`표준`), 서브픽셀 위치(`1`/`2`/`4`/`8`단계), LCD 필터(`약하게`/`표준`/`없음`), 라이트/다크 대비 슬라이더
+  - **영구 저장 & 기본값 복원**: 모든 설정이 `%LOCALAPPDATA%\saeot\saeot.ini`에 자동 저장되어 재실행 후에도 유지되며, 설정 창/트레이 메뉴/CLI(`saeot_cli reset`)에서 원클릭으로 기본값 복원 가능
+- **확장형 다국어 (i18n)**
+  - **한국어(`ko`)**와 **영어(`en`)**를 기본 내장하며, [`lang/`](lang/README.md) 폴더에 UTF-8 `.lang` 파일을 추가하면 **재컴파일 없이** 새로운 언어를 즉시 선택 가능
+- **해상도·DPI 변경 완벽 대응 & 초경량 안전 설계**
+  - DirectWrite `(origin * m + d) * pixelsPerDip` 정밀 보정, 분수 서브픽셀 `+1px` 자리올림, `PhysicalToLogicalPointForPerMonitorDPI` 타이틀바 좌표 변환, `WM_DISPLAYCHANGE` 전역 `displayEpoch` 캐시 무효화
+  - OS 제로 카피 파일 매핑 폰트 공유(사설 RAM 90%+ 절감), `SetWinEventHook` 이벤트 기반 인젝션(**유휴 CPU 0.00%**), **`Ctrl + Alt + Shift + F12`** 0.001초 긴급 복구
+
+---
+
+## 빠른 시작: Clone & 빌드 (Windows 11 x86 / x64 / ARM64)
+
+```powershell
+# 1. 저장소 복제 (서브모듈 포함)
+git clone --recursive https://github.com/sky923/saeot.git
+cd saeot
+
+# 2. Windows 11 빌드 환경 점검 (누락된 x64/x86/ARM64 도구 자동 설치는 -InstallMissing 추가)
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
+
+# 3. x64 · x86 · ARM64 빌드 및 배포 ZIP 산출물 생성 [일반 권한]
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
+
+# 4. 92항목 자동화 검증 스위트 실행 [일반 권한]
+.\dist\saeot_tests.exe
+
+# 5. 설치 및 자동 시작 등록 [★ 관리자 권한 PowerShell 권장]
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
+```
+
+---
+
+## 명령어 및 실행 권한 안내
+
+| 작업 | 명령어 | 권장 실행 권한 | 설명 |
+|---|---|---|---|
+| **환경 점검** | `pwsh -File .\scripts\setup-build-env.ps1` | 일반 권한 *(설치 시 관리자)* | Windows 11 x86/x64/ARM64 빌드 도구 점검 및 구성 |
+| **빌드 & 패키징** | `pwsh -File .\scripts\build.ps1 -Arch all -Package` | **일반 권한** | x64/x86/ARM64 빌드 및 `dist\releases\*.zip` + `SHA256SUMS.txt` 생성 |
+| **테스트** | `.\dist\saeot_tests.exe` | **일반 권한** | 92항목 자동 검증 + 시각 비교 이미지 생성 |
+| **설치 (자동 시작)** | `pwsh -File .\scripts\install.ps1` | **★ 관리자 권한 권장** | WinUI/UWP·작업 표시줄·관리자 앱까지 100% 적용 + 최고 권한 등록 |
+| **켜기 / 끄기** | `.\dist\saeot_cli.exe on` / `off` | 일반 *(전체 UI는 관리자 권장)* | macOS 폰트 활성화 또는 즉시 Windows 기본 전환 (상태 저장) |
+| **상태 확인** | `.\dist\saeot_cli.exe status` | **일반 권한** | 활성 상태, 권한, 언어, 픽셀 옵션, 적용 앱 수 확인 |
+| **스타일 / 픽셀** | `saeot_cli style sequoia` / `saeot_cli pixel grayscale` | **일반 권한** | 프리셋 및 픽셀 모드(`grayscale`\|`rgb`\|`bgr`\|`aliased`)·`hinting`·`subpixel`·`lcdfilter` |
+| **언어 / 기본값** | `saeot_cli lang ko` / `saeot_cli reset` | **일반 권한** | 표시 언어 변경(`auto`\|`ko`\|`en`\|외부팩) 및 폰트 설정 기본값 복원 |
+| **설정 창** | `.\dist\saeot_cli.exe gui` | **일반 권한** | Per-Monitor DPI v2 상태 배너 · 실시간 미리보기 · 픽셀 옵션 창 |
+| **완전 중지/제거** | `saeot_cli stop` / `.\scripts\uninstall.ps1` | **★ 관리자 권한 권장** | 백그라운드 엔진 완전 종료 · 자동 시작 해제 · Windows 순정 복원 |
+| **긴급 복구** | `Ctrl + Alt + Shift + F12` 또는 `.\scripts\restore-native.ps1` | **일반 권한** | 바이너리 없이도 100% Windows 11 순정 상태로 즉시 복원 |
+
+---
+
+## Star History
+
+<a href="https://star-history.com/#sky923/saeot&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=sky923/saeot&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=sky923/saeot&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=sky923/saeot&type=Date" />
+  </picture>
+</a>
+
+---
+
+## 상세 문서 목차
+
+1. [01-architecture.md](docs/01-architecture.md) — 전체 시스템 아키텍처, 모듈 구조 및 공유 메모리 IPC 설계
+2. [02-macos-rendering-spec.md](docs/02-macos-rendering-spec.md) — macOS CoreGraphics/CoreText vs ClearType 비교 및 픽셀 렌더링 명세
+3. [03-windows-font-apis.md](docs/03-windows-font-apis.md) — GDI, Uniscribe, DirectWrite, Direct2D, GDI+ 후킹 상세
+4. [04-safety-and-recovery.md](docs/04-safety-and-recovery.md) — 7단계 안전 장치, SEH 서킷 브레이커, 워치독 및 순정 복구 가이드
+5. [05-build-and-deployment.md](docs/05-build-and-deployment.md) — x86/x64/ARM64 빌드 환경, 배포 패키지, CLI 사용법, 트러블슈팅
+6. [06-changelog-and-worklog.md](docs/06-changelog-and-worklog.md) — 전체 개발 작업 내역 및 테스트 검증 결과 기록
+7. [07-color-emoji-rendering.md](docs/07-color-emoji-rendering.md) — macOS 스타일 컬러 이모지(COLRv1/COLRv0/sbix/CBDT) 및 레거시 타이틀바 렌더링 명세
+8. [lang/README.md](lang/README.md) — 다국어 언어팩 추가 및 번역 가이드
