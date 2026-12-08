@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>새옷 (saeot) — macOS Font Rendering &amp; Color Emoji Engine for Windows 11</title>
-  <meta name="description" content="Ultra-lightweight FreeType 2.13.3 macOS CoreGraphics/CoreText font rendering, essential pixel options, and full-color emoji engine for Windows 11 (x64, x86, ARM64)." />
+  <meta name="description" content="Ultra-lightweight FreeType 2.13.3 macOS CoreGraphics/CoreText font rendering, live preview settings UI, essential pixel options, and full-color emoji engine for Windows 11 (x64, x86, ARM64)." />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -15,6 +15,8 @@
         <span class="brand-title">새옷 <span class="brand-en">saeot</span></span>
       </a>
       <nav class="nav-links">
+        <a href="#settings-preview" data-i18n="nav.preview">설정 화면</a>
+        <a href="#strengths" data-i18n="nav.strengths">새옷의 강점</a>
         <a href="#downloads" data-i18n="nav.downloads">다운로드</a>
         <a href="#features" data-i18n="nav.features">주요 기능</a>
         <a href="#star-history" data-i18n="nav.stars">스타 추이</a>
@@ -39,33 +41,217 @@
         </div>
         <h1 data-i18n="hero.title">Windows 11에 macOS의 선명한<br />타이포그래피와 컬러 이모지를 입히다</h1>
         <p class="hero-sub" data-i18n="hero.subtitle">
-          <strong>새옷 (saeot)</strong>은 ClearType을 완전히 배제한 FreeType 2.13.3 기반 macOS CoreGraphics/CoreText 렌더링 엔진입니다.
-          그레이스케일·LCD RGB/BGR·힌팅 등 필수 픽셀 옵션과 레거시 타이틀바 풀컬러 이모지를 유휴 CPU 0%로 제공합니다.
+          <strong>새옷 (saeot)</strong>은 ClearType의 RGB 색 번짐을 완전히 걷어낸 FreeType 2.13.3 기반 macOS CoreGraphics/CoreText 렌더링 엔진입니다.
+          직관적인 실시간 미리보기 설정 창, 전 UI 계층 및 레거시 타이틀바 풀컬러 이모지, <strong>유휴 CPU 0%</strong>의 초경량 안전 설계를 한 번에 경험하세요.
         </p>
         <div class="hero-cta">
           <a href="#downloads" class="btn btn-primary" data-i18n="hero.cta.download">미리 릴리스 다운로드</a>
+          <a href="#settings-preview" class="btn btn-secondary" data-i18n="hero.cta.preview">설정 화면 보기</a>
           <a href="https://github.com/sky923/saeot" target="_blank" rel="noopener" class="btn btn-secondary" data-i18n="hero.cta.github">GitHub 저장소 보기</a>
         </div>
 
-        <div class="preview-card">
-          <div class="preview-pane preview-light">
-            <span class="pane-tag">macOS Light · Grayscale</span>
-            <p class="sample-kr">새옷 (saeot) — 다람쥐 헌 쳇바퀴에 타고파 😀🚀🍎✨❤️</p>
-            <p class="sample-en">The quick brown fox jumps over the lazy dog 0123456789</p>
-            <code>const auto font = saeot::macOS(FreeType, /*ClearType=*/false); 🎉</code>
+        <!-- Key Metrics Strip -->
+        <div class="hero-metrics">
+          <div class="metric-pill">
+            <span class="metric-num">0.00%</span>
+            <span class="metric-txt" data-i18n="hero.m1">유휴 CPU 점유율</span>
           </div>
-          <div class="preview-pane preview-dark">
-            <span class="pane-tag">macOS Dark · Optical Contrast</span>
-            <p class="sample-kr">새옷 (saeot) — 다람쥐 헌 쳇바퀴에 타고파 😀🚀🍎✨❤️</p>
-            <p class="sample-en">The quick brown fox jumps over the lazy dog 0123456789</p>
-            <code>const auto font = saeot::macOS(FreeType, /*ClearType=*/false); 🎉</code>
+          <div class="metric-pill">
+            <span class="metric-num">0.001s</span>
+            <span class="metric-txt" data-i18n="hero.m2">즉시 순정 Windows 복귀</span>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-num" data-i18n="hero.m3.num">0개</span>
+            <span class="metric-txt" data-i18n="hero.m3">외부 DLL · 시스템 파일 변경</span>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-num">x64 · x86 · ARM64</span>
+            <span class="metric-txt" data-i18n="hero.m4">Windows 11 전 아키텍처 네이티브</span>
           </div>
         </div>
       </div>
     </section>
 
+    <!-- Settings UI Screenshot & Live Rendering Comparison Showcase -->
+    <section id="settings-preview" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="ui.eyebrow">LIVE SETTINGS &amp; REAL RENDERING</span>
+          <h2 data-i18n="ui.title">한눈에 보고 즉시 조절하는 실시간 설정 화면</h2>
+          <p data-i18n="ui.sub">복잡한 INI 파일을 직접 편집할 필요 없습니다. 라이트·다크 모드를 동시에 비교하며 픽셀 옵션과 광학 파라미터를 클릭 한 번으로 완성하세요.</p>
+        </div>
+
+        <div class="showcase-shell">
+          <div class="showcase-toolbar">
+            <div class="showcase-tabs" role="tablist" aria-label="Settings UI Language">
+              <button id="shotTabKo" class="tab-btn active" type="button" role="tab" aria-selected="true" data-shot-lang="ko" data-i18n="ui.tab.ko">한국어 UI</button>
+              <button id="shotTabEn" class="tab-btn" type="button" role="tab" aria-selected="false" data-shot-lang="en" data-i18n="ui.tab.en">English UI</button>
+            </div>
+            <span class="zoom-hint" data-i18n="ui.zoomHint">🔍 이미지를 클릭하면 1:1 원본 크기로 자세히 볼 수 있습니다</span>
+          </div>
+
+          <figure class="shot-frame">
+            <img
+              id="settingsShotImg"
+              class="zoomable-img"
+              src="./assets/settings-ko.png"
+              alt="새옷 (saeot) Windows 11 실시간 macOS 폰트 설정 화면 스크린샷"
+              width="886"
+              height="579"
+            />
+            <figcaption id="settingsShotCaption" data-i18n="ui.caption.ko">
+              실제 Windows 11에서 동작 중인 새옷 (saeot) 설정 창 — 실시간 라이트/다크 FreeType 미리보기, 픽셀 모드·힌팅·서브픽셀 제어 및 상태 배너
+            </figcaption>
+          </figure>
+
+          <div class="ui-callouts">
+            <div class="callout-item">
+              <div class="callout-num">01</div>
+              <div>
+                <h3 data-i18n="ui.c1.t">실시간 상태 배너 &amp; 적용 앱 현황</h3>
+                <p data-i18n="ui.c1.d">현재 픽셀 모드, 실행 권한(전체 UI/표준), 실시간 후킹 중인 앱 수를 상단 배너와 트레이 아이콘 색상(초록·회색·주황)으로 즉시 확인합니다.</p>
+              </div>
+            </div>
+            <div class="callout-item">
+              <div class="callout-num">02</div>
+              <div>
+                <h3 data-i18n="ui.c2.t">라이트 · 다크 듀얼 실시간 FreeType 미리보기</h3>
+                <p data-i18n="ui.c2.d">한글·영문·코드·풀컬러 이모지까지, 슬라이더나 픽셀 옵션을 바꾸는 순간 실제 FreeType 엔진으로 양쪽 배경의 가독성을 동시에 검증합니다.</p>
+              </div>
+            </div>
+            <div class="callout-item">
+              <div class="callout-num">03</div>
+              <div>
+                <h3 data-i18n="ui.c3.t">프리셋부터 필수 픽셀 옵션까지 완벽 제어</h3>
+                <p data-i18n="ui.c3.d">Sequoia·Light·Strong·Classic 4종 프리셋과 그레이스케일·LCD RGB/BGR·Aliased, 힌팅, 서브픽셀(1~8단계), 획 굵기·감마·대비를 세밀하게 다룹니다.</p>
+              </div>
+            </div>
+            <div class="callout-item">
+              <div class="callout-num">04</div>
+              <div>
+                <h3 data-i18n="ui.c4.t">자동 영구 저장 · 기본값 복원 · 0.001초 긴급 복구</h3>
+                <p data-i18n="ui.c4.d">모든 설정은 재부팅 후에도 자동 유지되며, 원클릭 기본값 복원이나 <code>Ctrl+Alt+Shift+F12</code>로 언제든 순정 Windows로 되돌릴 수 있습니다.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Actual Pixel-by-Pixel Comparison -->
+        <div class="compare-proof">
+          <div class="compare-proof-head">
+            <div>
+              <span class="badge badge-green" data-i18n="proof.badge">실제 픽셀 출력 비교 (1:1 캡처)</span>
+              <h3 data-i18n="proof.title">새옷 (saeot) macOS Sequoia + 컬러 이모지 vs Windows 기본 ClearType</h3>
+              <p data-i18n="proof.desc">단순한 웹 목업이 아닌, 실제 <code>saeot</code> FreeType 엔진과 순정 Windows GDI ClearType의 픽셀 단위 출력 비교입니다. 한글 획의 균일한 농도, RGB 색 번짐 제거, 그리고 흑백 선화에서 살아나는 풀컬러 이모지를 직접 확인해 보세요.</p>
+            </div>
+          </div>
+          <figure class="shot-frame shot-frame-compact">
+            <img
+              id="comparisonShotImg"
+              class="zoomable-img"
+              src="./assets/comparison-macos-vs-native.png"
+              alt="새옷 (saeot) macOS FreeType + Color Emoji vs Windows Native GDI ClearType 실제 렌더링 비교"
+              loading="lazy"
+            />
+            <figcaption data-i18n="proof.caption">
+              상단: 새옷 (saeot) FreeType macOS Sequoia + COLRv1/sbix 풀컬러 이모지 (ClearType OFF) · 하단: Windows 기본 ClearType (RGB 색 번짐 + 흑백 이모지)
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Why saeot? Strengths & Comparison -->
+    <section id="strengths" class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="why.eyebrow">WHY SAEOT</span>
+          <h2 data-i18n="why.title">왜 기존 폰트 렌더링 도구 대신 '새옷'인가요?</h2>
+          <p data-i18n="why.sub">Windows 11 시대의 고해상도·OLED·ARM64 환경과 보안·안정성 기준에 맞춰 처음부터 새롭게 설계했습니다.</p>
+        </div>
+
+        <div class="strength-grid">
+          <article class="strength-card">
+            <div class="strength-tag" data-i18n="why.s1.tag">01 · 압도적 가독성</div>
+            <h3 data-i18n="why.s1.t">ClearType 없이 완성한 정통 macOS 타이포그래피</h3>
+            <p data-i18n="why.s1.d">Windows ClearType의 서브픽셀 RGB 색 번짐은 OLED·펜타일·고해상도 디스플레이에서 눈의 피로를 유발합니다. 새옷은 macOS CoreGraphics의 광학 스템 다크닝(Stem Darkening), 감마 1.80, 라이트/다크 독립 대비 보정을 FreeType 2.13.3으로 정밀 재현합니다.</p>
+          </article>
+
+          <article class="strength-card">
+            <div class="strength-tag" data-i18n="why.s2.tag">02 · 빈틈없는 전 계층 적용</div>
+            <h3 data-i18n="why.s2.t">WinUI 3부터 레거시 Win32 타이틀바 이모지까지</h3>
+            <p data-i18n="why.s2.d">DirectWrite, Direct2D 1.1+, GDI, Uniscribe, GDI+를 단일 엔진으로 아우르며, 기존 도구들이 포기했던 레거시 Win32 창 타이틀바에도 네이티브 크롬을 유지한 채 풀컬러 <code>COLRv1</code>/<code>sbix</code>/<code>CBDT</code> 이모지를 선명하게 그립니다.</p>
+          </article>
+
+          <article class="strength-card">
+            <div class="strength-tag" data-i18n="why.s3.tag">03 · 진짜 초경량 &amp; 제로 의존성</div>
+            <h3 data-i18n="why.s3.t">유휴 CPU 0.00%, 사설 RAM 90% 절감, 외부 DLL 0개</h3>
+            <p data-i18n="why.s3.d">타이머 폴링 대신 <code>SetWinEventHook</code> 이벤트 기반 인젝션과 OS 제로카피 파일 매핑 폰트 공유를 사용합니다. Visual C++ 재배포 패키지조차 필요 없는 <code>/MT</code> 순수 정적 빌드로 압축만 풀면 즉시 실행됩니다.</p>
+          </article>
+
+          <article class="strength-card">
+            <div class="strength-tag" data-i18n="why.s4.tag">04 · 차세대 ARM64 &amp; 7단계 안전 설계</div>
+            <h3 data-i18n="why.s4.t">Snapdragon X 네이티브 지원 + 시스템 무변경 복구</h3>
+            <p data-i18n="why.s4.d">x64/x86뿐 아니라 자체 ARM64 인라인 트램펄린 훅 엔진을 탑재해 Surface Pro·Snapdragon X에서도 네이티브 속도로 동작합니다. 시스템 파일·레지스트리를 일절 수정하지 않으며 SEH 서킷 브레이커와 0.001초 긴급 복구로 안심하고 사용할 수 있습니다.</p>
+          </article>
+        </div>
+
+        <!-- Comparison Table -->
+        <div class="compare-table-wrap">
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th data-i18n="cmp.col.item">비교 항목</th>
+                <th data-i18n="cmp.col.native">Windows 기본 (ClearType)</th>
+                <th data-i18n="cmp.col.legacy">기존 폰트 렌더러 (MacType 등)</th>
+                <th class="col-saeot" data-i18n="cmp.col.saeot">새옷 (saeot)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-i18n="cmp.r1.k">렌더링 파이프라인</td>
+                <td data-i18n="cmp.r1.n">ClearType (RGB 색 번짐 발생)</td>
+                <td data-i18n="cmp.r1.l">주로 GDI 중심 · DirectWrite 부분 지원</td>
+                <td class="col-saeot" data-i18n="cmp.r1.s">✓ FreeType 2.13.3 macOS 광학 엔진 (DWrite/D2D/GDI/GDI+ 전 계층)</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmp.r2.k">컬러 이모지 &amp; 레거시 타이틀바</td>
+                <td data-i18n="cmp.r2.n">GDI · 레거시 타이틀바 흑백 선화</td>
+                <td data-i18n="cmp.r2.l">미지원 또는 깨짐</td>
+                <td class="col-saeot" data-i18n="cmp.r2.s">✓ 전 UI + 레거시 Win32 타이틀바 COLRv1/sbix/CBDT 풀컬러</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmp.r3.k">Windows 11 ARM64 네이티브</td>
+                <td data-i18n="cmp.r3.n">기본 내장</td>
+                <td data-i18n="cmp.r3.l">미지원 (x86/x64 한정)</td>
+                <td class="col-saeot" data-i18n="cmp.r3.s">✓ x64 · x86 · ARM64 자체 인라인 훅 네이티브 지원</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmp.r4.k">실시간 설정 UI &amp; 픽셀 옵션</td>
+                <td data-i18n="cmp.r4.n">구형 ClearType 마법사 (제한적)</td>
+                <td data-i18n="cmp.r4.l">복잡한 INI 수동 편집 위주</td>
+                <td class="col-saeot" data-i18n="cmp.r4.s">✓ 라이트/다크 실시간 미리보기 + 픽셀·힌팅·서브픽셀 원클릭 제어</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmp.r5.k">성능 및 자원 사용</td>
+                <td data-i18n="cmp.r5.n">OS 내장</td>
+                <td data-i18n="cmp.r5.l">폴링·프로세스별 중복 메모리 발생 가능</td>
+                <td class="col-saeot" data-i18n="cmp.r5.s">✓ 이벤트 기반 유휴 CPU 0.00% · 제로카피 공유로 RAM 90%+ 절감</td>
+              </tr>
+              <tr>
+                <td data-i18n="cmp.r6.k">안전성 &amp; 순정 복구</td>
+                <td data-i18n="cmp.r6.n">기본 상태</td>
+                <td data-i18n="cmp.r6.l">재부팅·레지스트리 정리 필요</td>
+                <td class="col-saeot" data-i18n="cmp.r6.s">✓ 시스템 파일 무변경 · Ctrl+Alt+Shift+F12 0.001초 즉시 복구</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <!-- Pre-Release Downloads -->
-    <section id="downloads" class="section">
+    <section id="downloads" class="section section-alt">
       <div class="container">
         <div class="section-head">
           <h2 data-i18n="dl.title">미리 릴리스 (Pre-Release) 다운로드</h2>
@@ -108,7 +294,7 @@
     </section>
 
     <!-- Features -->
-    <section id="features" class="section section-alt">
+    <section id="features" class="section">
       <div class="container">
         <div class="section-head">
           <h2 data-i18n="feat.title">핵심 아키텍처 및 기능</h2>
@@ -150,7 +336,7 @@
     </section>
 
     <!-- GitHub Star History -->
-    <section id="star-history" class="section">
+    <section id="star-history" class="section section-alt">
       <div class="container">
         <div class="section-head">
           <h2 data-i18n="star.title">GitHub 스타 추이 (Star History)</h2>
@@ -197,7 +383,7 @@
     </section>
 
     <!-- Quick Start: Clone & Build -->
-    <section id="quickstart" class="section section-alt">
+    <section id="quickstart" class="section">
       <div class="container">
         <div class="section-head">
           <h2 data-i18n="qs.title">직접 빌드 및 설치 (Windows 11 x86 / x64 / ARM64)</h2>
@@ -239,6 +425,15 @@ pwsh -File .\scripts\setup-build-env.ps1</code></pre>
       </span>
     </div>
   </footer>
+
+  <!-- Click-to-zoom Image Lightbox -->
+  <div id="imgLightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="Screenshot Preview">
+    <button id="lightboxClose" class="lightbox-close" type="button" aria-label="Close">✕</button>
+    <div class="lightbox-inner">
+      <img id="lightboxImg" src="" alt="" />
+      <p id="lightboxCaption"></p>
+    </div>
+  </div>
 
   <script src="./app.js"></script>
 </body>
