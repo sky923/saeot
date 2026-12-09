@@ -77,6 +77,7 @@ std::wstring FormatRenderingModulesSummary(uint32_t flags);
 // Generalized runtime check (zero hardcoded app-name list!) for Chromium / Electron / CEF /
 // QtWebEngine / WebView2 / Skia processes inside the current process.
 bool IsCurrentProcessSkiaChromiumRuntime() noexcept;
+bool IsCurrentProcessChromiumBrowserForEbdtRedirect() noexcept;
 void InvalidateRuntimeEngineCache() noexcept;
 
 } // namespace saeot

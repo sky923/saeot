@@ -380,6 +380,7 @@ using FnGdipGetStringFormatFlags = int(WINAPI*)(const void* format, INT* flags);
 using FnGdipGetStringFormatAlign = int(WINAPI*)(const void* format, INT* align);
 using FnGdipGetStringFormatLineAlign = int(WINAPI*)(const void* format, INT* align);
 using FnGdipGetStringFormatTrimming  = int(WINAPI*)(const void* format, INT* trimming);
+using FnGdipGetStringFormatHotkeyPrefix = int(WINAPI*)(const void* format, INT* hotkeyPrefix);
 
 static FnGdipSetTextRenderingHint g_origGdipSetTextRenderingHint = nullptr;
 static FnGdipDrawString           g_origGdipDrawString           = nullptr;
@@ -397,6 +398,7 @@ static FnGdipGetStringFormatFlags g_pGdipGetStringFormatFlags    = nullptr;
 static FnGdipGetStringFormatAlign g_pGdipGetStringFormatAlign    = nullptr;
 static FnGdipGetStringFormatLineAlign g_pGdipGetStringFormatLineAlign = nullptr;
 static FnGdipGetStringFormatTrimming  g_pGdipGetStringFormatTrimming  = nullptr;
+static FnGdipGetStringFormatHotkeyPrefix g_pGdipGetStringFormatHotkeyPrefix = nullptr;
 
 static void* g_targetGdipSetTextRenderingHint = nullptr;
 static void* g_targetGdipDrawString           = nullptr;
@@ -443,6 +445,14 @@ static bool TryDrawGdiPlusTextViaMacOS(
         if ((flags & (0x0001 | 0x0002 | 0x0020)) != 0) return false;
         noClip = (flags & 0x4000 /*StringFormatFlagsNoClip*/) != 0;
 
+        if (g_pGdipGetStringFormatHotkeyPrefix) {
+            INT hk = 0;
+            if (g_pGdipGetStringFormatHotkeyPrefix(fmt, &hk) == 0 && hk != 0 /*HotkeyPrefixNone*/) {
+                for (int i = 0; i < len; ++i) {
+                    if (str[i] == L'&') return false;
+                }
+            }
+        }
         if (g_pGdipGetStringFormatAlign(fmt, &hAlign) != 0) return false;
         if (g_pGdipGetStringFormatLineAlign(fmt, &vAlign) != 0) return false;
         if (hAlign == 1) gdiHAlign = TA_CENTER;
@@ -599,6 +609,7 @@ bool InstallGdiPlusHooks() {
     g_pGdipGetStringFormatAlign    = reinterpret_cast<FnGdipGetStringFormatAlign>(GetProcAddress(hGdip, "GdipGetStringFormatAlign"));
     g_pGdipGetStringFormatLineAlign = reinterpret_cast<FnGdipGetStringFormatLineAlign>(GetProcAddress(hGdip, "GdipGetStringFormatLineAlign"));
     g_pGdipGetStringFormatTrimming  = reinterpret_cast<FnGdipGetStringFormatTrimming>(GetProcAddress(hGdip, "GdipGetStringFormatTrimming"));
+    g_pGdipGetStringFormatHotkeyPrefix = reinterpret_cast<FnGdipGetStringFormatHotkeyPrefix>(GetProcAddress(hGdip, "GdipGetStringFormatHotkeyPrefix"));
 
     bool ok = false;
     g_targetGdipSetTextRenderingHint = reinterpret_cast<void*>(GetProcAddress(hGdip, "GdipSetTextRenderingHint"));

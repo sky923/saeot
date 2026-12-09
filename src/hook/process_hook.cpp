@@ -183,7 +183,9 @@ bool CanInterceptChildProcess(DWORD dwCreationFlags, LPPROCESS_INFORMATION lpPro
     if (ReentrancyGuard::IsInsideHook()) return false;
     if (IsCurrentProcessSandboxed()) return false;
 
-    constexpr DWORD kSkipFlags = DEBUG_PROCESS | DEBUG_ONLY_THIS_PROCESS | CREATE_PROTECTED_PROCESS;
+    // Skip debugged, protected, OR caller-suspended processes (browser sandbox brokers such as
+    // Firefox/Chrome/Edge always pass CREATE_SUSPENDED to apply restricted tokens & mitigations before resume).
+    constexpr DWORD kSkipFlags = DEBUG_PROCESS | DEBUG_ONLY_THIS_PROCESS | CREATE_PROTECTED_PROCESS | CREATE_SUSPENDED;
     if (dwCreationFlags & kSkipFlags) return false;
 
     auto& state = GetHookState();

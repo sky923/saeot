@@ -327,15 +327,14 @@ void InvalidateRuntimeEngineCache() noexcept {
     g_skiaRuntimeState.compare_exchange_strong(expected, -1, std::memory_order_release);
 }
 
-bool IsCurrentProcessSkiaChromiumRuntime() noexcept {
-    int st = g_skiaRuntimeState.load(std::memory_order_acquire);
-    if (st >= 0) {
-        return st != 0;
-    }
+static bool IsGeckoFirefoxRuntime() noexcept {
+    // Firefox embeds Chromium's sandbox/win (exporting GetHandleVerifier & IsSandboxedProcess),
+    // so always exclude Gecko/Mozilla runtimes explicitly!
+    return GetModuleHandleW(L"mozglue.dll") != nullptr ||
+           GetModuleHandleW(L"xul.dll") != nullptr;
+}
 
-    bool detected = false;
-
-    // 1. Check loaded Chromium / Edge / CEF / QtWebEngine / NW.js / Skia modules (zero app-name hardcoding!)
+static bool HasChromiumCoreModuleLoaded() noexcept {
     static const wchar_t* kChromiumMods[] = {
         L"chrome.dll",
         L"chrome_elf.dll",
@@ -345,30 +344,72 @@ bool IsCurrentProcessSkiaChromiumRuntime() noexcept {
         L"qt6webenginecore.dll",
         L"qt5webenginecore.dll",
         L"nw.dll",
+        L"embeddedbrowserwebview.dll",
         L"skia.dll",
         L"libskia.dll"
     };
     for (const wchar_t* mod : kChromiumMods) {
         if (GetModuleHandleW(mod) != nullptr) {
-            detected = true;
-            break;
+            return true;
         }
     }
+    return false;
+}
 
-    // 2. Check standard Chromium/Electron main-executable exports (works for EVERY Electron/Chromium fork:
-    //    VS Code, Cursor, Discord, Slack, Notion, Obsidian, Teams, Spotify, Brave, Vivaldi, Arc, Dia, Comet, etc.)
-    if (!detected) {
-        HMODULE hSelf = GetModuleHandleW(nullptr);
-        if (hSelf) {
-            if (GetProcAddress(hSelf, "GetHandleVerifier") != nullptr ||
-                GetProcAddress(hSelf, "IsSandboxedProcess") != nullptr) {
-                detected = true;
+static bool HasElectronOrSingleBinaryChromiumMarkers() noexcept {
+    HMODULE hSelf = GetModuleHandleW(nullptr);
+    if (!hSelf) return false;
+    if (GetProcAddress(hSelf, "GetHandleVerifier") == nullptr) {
+        return false;
+    }
+    // Single-binary Electron / Chromium apps always ship alongside Chromium runtime assets/DLLs
+    // (whereas Firefox exports GetHandleVerifier from sandbox/win without Chromium assets).
+    if (GetModuleHandleW(L"ffmpeg.dll") != nullptr ||
+        GetModuleHandleW(L"vk_swiftshader.dll") != nullptr ||
+        GetModuleHandleW(L"libGLESv2.dll") != nullptr) {
+        return true;
+    }
+    wchar_t exePath[MAX_PATH * 2]{};
+    DWORD len = GetModuleFileNameW(nullptr, exePath, _countof(exePath));
+    if (len > 0 && len < _countof(exePath)) {
+        std::wstring dir(exePath, len);
+        size_t sl = dir.find_last_of(L"\\/");
+        if (sl != std::wstring::npos) {
+            dir.resize(sl + 1);
+            if (GetFileAttributesW((dir + L"icudtl.dat").c_str()) != INVALID_FILE_ATTRIBUTES ||
+                GetFileAttributesW((dir + L"v8_context_snapshot.bin").c_str()) != INVALID_FILE_ATTRIBUTES ||
+                GetFileAttributesW((dir + L"chrome_100_percent.pak").c_str()) != INVALID_FILE_ATTRIBUTES) {
+                return true;
             }
         }
     }
+    return false;
+}
 
+bool IsCurrentProcessSkiaChromiumRuntime() noexcept {
+    int st = g_skiaRuntimeState.load(std::memory_order_acquire);
+    if (st >= 0) {
+        return st != 0;
+    }
+
+    if (IsGeckoFirefoxRuntime()) {
+        g_skiaRuntimeState.store(0, std::memory_order_release);
+        return false;
+    }
+
+    const bool detected = HasChromiumCoreModuleLoaded() || HasElectronOrSingleBinaryChromiumMarkers();
     g_skiaRuntimeState.store(detected ? 1 : 0, std::memory_order_release);
     return detected;
+}
+
+bool IsCurrentProcessChromiumBrowserForEbdtRedirect() noexcept {
+    // CRITICAL SAFETY: NEVER redirect IDWriteLocalFontFileLoader paths inside sandboxed processes
+    // (Low-IL / AppContainer content renderers cannot open files outside C:\Windows\Fonts!)
+    // and NEVER redirect inside Firefox/Gecko (which already uses FreeType hooks directly in-process!).
+    if (IsCurrentProcessSandboxed() || IsGeckoFirefoxRuntime()) {
+        return false;
+    }
+    return HasChromiumCoreModuleLoaded() || HasElectronOrSingleBinaryChromiumMarkers();
 }
 
 } // namespace saeot

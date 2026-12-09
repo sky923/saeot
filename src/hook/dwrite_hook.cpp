@@ -27,7 +27,7 @@ static bool IsSkiaChromiumProcess() noexcept {
 
 static bool ShouldRedirectLocalLoaderForEbdt() noexcept {
     static const bool isTestRunner = (GetCurrentProcessNameLower() == L"saeot_tests.exe");
-    return isTestRunner || IsCurrentProcessSkiaChromiumRuntime();
+    return isTestRunner || IsCurrentProcessChromiumBrowserForEbdtRedirect();
 }
 
 static thread_local bool t_bypassLocalLoaderRedirect = false;
@@ -336,17 +336,22 @@ public:
         if (m_original) {
             m_original->AddRef();
             // Auto-align 1x1 vs 3x1 texture slot with DirectWrite's exact active texture type!
-            // Prevents missing/misaligned glyphs when DPI/monitor changes switch D2D/WinUI render modes.
+            // CRITICAL: Never override an explicit 1x1 caller contract (e.g. DWRITE_RENDERING_MODE_ALIASED
+            // or DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE) to 3x1, otherwise callers querying ALIASED_1x1
+            // receive an empty {0,0,0,0} rect and glyphs vanish completely!
             RECT orig1{}, orig3{};
             const bool has1 = SUCCEEDED(m_original->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &orig1)) &&
                               (orig1.right > orig1.left && orig1.bottom > orig1.top);
             const bool has3 = SUCCEEDED(m_original->GetAlphaTextureBounds(DWRITE_TEXTURE_CLEARTYPE_3x1, &orig3)) &&
                               (orig3.right > orig3.left && orig3.bottom > orig3.top);
-            if (has1 && !has3) {
-                m_prefer1x1 = true;
-            } else if (has3 && !has1) {
-                m_prefer1x1 = false;
-            } else if (!has1 && !has3) {
+            if (!m_prefer1x1) {
+                if (has1 && !has3) {
+                    m_prefer1x1 = true;
+                } else if (has3 && !has1) {
+                    m_prefer1x1 = false;
+                }
+            }
+            if (!has1 && !has3) {
                 // Outline-only or whitespace-only run -> preserve empty raster bounds
                 m_bounds = { 0, 0, 0, 0 };
                 return;
@@ -1114,12 +1119,15 @@ struct TagCreateAnalysis0 {
         const bool origWasAliased = (renderingMode == DWRITE_RENDERING_MODE_ALIASED);
         if (dwActive) {
             const SaeotConfig cfg = GetHookState().GetEffectiveConfig();
-            if (cfg.ignoreEmbeddedBitmaps != 0 && cfg.renderMode != kRenderModeAliasedMono) {
-                if (renderingMode == DWRITE_RENDERING_MODE_ALIASED ||
-                    renderingMode == DWRITE_RENDERING_MODE_GDI_CLASSIC ||
-                    renderingMode == DWRITE_RENDERING_MODE_GDI_NATURAL) {
-                    renderingMode = DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
-                }
+            // IMPORTANT: On IDWriteFactory (Factory0), there is NO DWRITE_TEXT_ANTIALIAS_MODE parameter!
+            // Changing DWRITE_RENDERING_MODE_ALIASED -> NATURAL_SYMMETRIC would change orig()'s texture type
+            // from ALIASED_1x1 to CLEARTYPE_3x1 and break callers (e.g. Firefox) that strictly query ALIASED_1x1!
+            // Leaving ALIASED intact for orig() preserves the 1x1 contract while SaeotGlyphRunAnalysis still
+            // rasterizes smooth macOS FreeType outlines into the 1x1 texture when IgnoreEmbeddedBitmaps=1.
+            if (cfg.ignoreEmbeddedBitmaps != 0 && cfg.renderMode != kRenderModeAliasedMono &&
+                (renderingMode == DWRITE_RENDERING_MODE_GDI_CLASSIC ||
+                 renderingMode == DWRITE_RENDERING_MODE_GDI_NATURAL)) {
+                renderingMode = DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
             }
         }
         HRESULT hr = orig(self, glyphRun, pixelsPerDip, transform, renderingMode,

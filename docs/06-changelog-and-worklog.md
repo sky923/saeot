@@ -461,3 +461,31 @@
 - **자동화 테스트 (`dist\saeot_tests.exe` x64 & `dist\x86\saeot_tests.exe` x86)**: **156 PASSED, 0 FAILED** *(PE `GUI`/`CUI` 분류, Qt/DWriteCore/Chromium/WPF/Java/FreeType/Flutter 모듈 일반화 분류, `cmd.exe` CUI 무간섭, `CreateProcessW` `QueueUserAPC`로 고속 기동 GUI 자식 프로세스의 `main()` 실행 전 `saeot_hook*.dll` 선행 로드 검증 포함, SEH 폴트 0건)*
 - **의존성 감사 (`dumpbin /dependents`)**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`)만 의존 — **외부 런타임 DLL 의존성 0개 유지**.
 - **실시간 서비스 검증**: 업그레이드 후 동일 데스크톱 세션에서 자동 적용 프로세스 **31개 → 66개** 확대, 안전 폴백 0회 확인.
+
+---
+
+## 16. v1.4.7 긴급 수정: Firefox 등 DirectWrite Factory0 `ALIASED` 및 샌드박스 EBDT 미러 오탐지로 인한 문자 누락 해결 (`2026-12-09`)
+
+### 16.1 원인 분석
+1. **DirectWrite Factory0 `CreateGlyphRunAnalysis(ALIASED)` `1x1` 텍스처 계약 파손 (`src/hook/dwrite_hook.cpp`)**:
+   - `IDWriteFactory::CreateGlyphRunAnalysis`(Factory0)에는 `DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE` 파라미터가 없으므로, v1.4.6에서 `DWRITE_RENDERING_MODE_ALIASED`를 `NATURAL_SYMMETRIC`으로 변환해 원본 `orig()`를 호출하면 원본 분석 객체가 `3x1` ClearType 슬롯으로 생성되고 `SaeotGlyphRunAnalysis` 생성자가 `m_prefer1x1 = false`로 덮어썼습니다. 그 결과 `DWRITE_TEXTURE_ALIASED_1x1`만 조회하는 호출자(Firefox 등)가 빈 `{0,0,0,0}` 바운드를 받아 해당 문자가 보이지 않았습니다.
+2. **Firefox의 Chromium 샌드박스 export 오탐지 및 콘텐츠 샌드박스 내 EBDT 경로 리다이렉션 (`src/common/saeot_process_probe.cpp`, `src/hook/dwrite_hook.cpp`)**:
+   - `firefox.exe`는 Chromium `sandbox/win`을 내장해 `GetHandleVerifier`·`IsSandboxedProcess`를 export합니다(`mozglue.dll` 동반 로드). 이로 인해 Firefox가 Chromium/Skia로 오인되어 샌드박스 콘텐츠 프로세스 내부에서 `IDWriteLocalFontFileLoader`가 `C:\Windows\Fonts` 외부(`ebdt_cache`) 경로로 리다이렉션되며 EBDT 폰트 로드가 차단되었습니다.
+
+### 16.2 수정 내역
+- **`src/hook/dwrite_hook.cpp`**:
+  - Factory0 `TagCreateAnalysis0`에서 `DWRITE_RENDERING_MODE_ALIASED`를 원본 `orig()`에 그대로 유지해 `1x1` 슬롯 계약을 보존하면서 `SaeotGlyphRunAnalysis`가 부드러운 FreeType 그레이스케일 아웃라인을 렌더링하도록 수정했습니다.
+  - `SaeotGlyphRunAnalysis` 생성자에서 명시적 `m_prefer1x1 = true` 계약이 `has3 && !has1`로 덮어씌워지지 않도록 보호했습니다.
+- **`src/common/saeot_process_probe.h/.cpp`**:
+  - `IsGeckoFirefoxRuntime()`(`mozglue.dll`/`xul.dll`)을 즉시 제외하고, 단일 바이너리 Electron 판별 시 Chromium 동반 런타임 모듈/리소스(`ffmpeg.dll`, `vk_swiftshader.dll`, `libGLESv2.dll`, `icudtl.dat` 등)를 함께 검증하도록 강화했습니다.
+  - `IsCurrentProcessChromiumBrowserForEbdtRedirect()`를 분리해 샌드박스 프로세스(`IsCurrentProcessSandboxed()`) 및 Firefox에서는 `IDWriteLocalFontFileLoader` 경로 리다이렉션이 절대 실행되지 않도록 차단했습니다.
+- **`src/hook/process_hook.cpp` & `src/hook/d2d_gdiplus_hook.cpp`**:
+  - 호출자가 직접 `CREATE_SUSPENDED`를 지정한 `CreateProcess` 호출(브라우저 샌드박스 브로커)에는 `QueueUserAPC`를 개입시키지 않도록 안전 가드를 추가했습니다.
+  - GDI+ `StringFormat`에 단축키 접두사(`HotkeyPrefix` + `&`)가 포함된 경우 네이티브 GDI+로 안전 폴백하도록 보강했습니다.
+- **`tests/saeot_tests.cpp`**:
+  - Factory0 `CreateGlyphRunAnalysis(DWRITE_RENDERING_MODE_ALIASED)` + `IgnoreEmbeddedBitmaps=1`에서 비어 있지 않은 `ALIASED_1x1` 바운드 및 부드러운 그레이스케일 출력을 검증하는 회귀 테스트를 추가했습니다.
+
+### 16.3 검증 결과
+- **빌드 & 패키징**: x64 + x86 + ARM64 Release 0 경고 0 에러 빌드 및 `v1.4.7-preview` 배포 ZIP + `SHA256SUMS.txt` 패키징 성공
+- **자동화 테스트 (`dist\saeot_tests.exe` x64 & `dist\x86\saeot_tests.exe` x86)**: **157 PASSED, 0 FAILED** (SEH 폴트 0건)
+- **의존성 감사**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개만 의존 — 외부 런타임 DLL 0개 유지.

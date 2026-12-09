@@ -1319,6 +1319,31 @@ static void TestLiveGdiAndDirectWriteHooks() {
                                                 }
                                                 aAn->Release();
                                             }
+
+                                            // 12. Regression check: Factory0 CreateGlyphRunAnalysis(ALIASED) with IgnoreEmbeddedBitmaps=1
+                                            // MUST preserve non-empty ALIASED_1x1 bounds & render smooth outlines (prevents invisible chars in Firefox!)
+                                            IDWriteGlyphRunAnalysis* a0An = nullptr;
+                                            if (SUCCEEDED(dwFac->CreateGlyphRunAnalysis(
+                                                    &aRun, 1.0f, nullptr,
+                                                    DWRITE_RENDERING_MODE_ALIASED,
+                                                    DWRITE_MEASURING_MODE_NATURAL,
+                                                    0.0f, 16.0f, &a0An)) && a0An) {
+                                                RECT a0b{};
+                                                bool a0Has1x1 = SUCCEEDED(a0An->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &a0b)) &&
+                                                                (a0b.right > a0b.left && a0b.bottom > a0b.top);
+                                                int a0Smooth = 0;
+                                                if (a0Has1x1) {
+                                                    UINT32 w0 = static_cast<UINT32>(a0b.right - a0b.left);
+                                                    UINT32 h0 = static_cast<UINT32>(a0b.bottom - a0b.top);
+                                                    std::vector<BYTE> b0(static_cast<size_t>(w0) * h0, 0);
+                                                    if (SUCCEEDED(a0An->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &a0b, b0.data(), static_cast<UINT32>(b0.size())))) {
+                                                        for (BYTE v : b0) if (v > 0 && v < 255) ++a0Smooth;
+                                                    }
+                                                }
+                                                CHECK(a0Has1x1 && a0Smooth > 5,
+                                                      "Factory0 CreateGlyphRunAnalysis(ALIASED) with IgnoreEmbeddedBitmaps=1 preserves non-empty 1x1 bounds & smooth outlines");
+                                                a0An->Release();
+                                            }
                                         }
                                         fac3Ebdt->Release();
                                     }
@@ -1843,8 +1868,8 @@ static void TestGeneralizedProcessAndEngineClassifier() {
           "Module classifier does not misclassify bare kernel/GDI-only console processes as GUI frameworks");
 
     // Verify self-process runtime check is clean (saeot_tests.exe is NOT a Chromium/Skia runtime)
-    CHECK(!IsCurrentProcessSkiaChromiumRuntime(),
-          "IsCurrentProcessSkiaChromiumRuntime accurately distinguishes non-Chromium process at runtime");
+    CHECK(!IsCurrentProcessSkiaChromiumRuntime() && !IsCurrentProcessChromiumBrowserForEbdtRedirect(),
+          "IsCurrentProcessSkiaChromiumRuntime & EBDT browser detector accurately exclude non-Chromium runtimes");
 }
 
 int main(int argc, char** argv) {
