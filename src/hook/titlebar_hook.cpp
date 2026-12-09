@@ -852,7 +852,7 @@ bool InstallTitlebarHooks() {
         void* target = reinterpret_cast<void*>(GetProcAddress(hUser32, name));
         if (!target) return false;
         if (MH_CreateHook(target, detour, orig) == MH_OK) {
-            if (MH_EnableHook(target) == MH_OK) {
+            if (MH_QueueEnableHook(target) == MH_OK) {
                 slot = target;
                 return true;
             }

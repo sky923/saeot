@@ -9,6 +9,7 @@
 
 #include "../src/common/saeot_shared.h"
 #include "../src/common/saeot_config.h"
+#include "../src/common/saeot_process_probe.h"
 #include "../src/common/saeot_safety.h"
 #include "../src/common/saeot_i18n.h"
 #include "../src/engine/macos_freetype_engine.h"
@@ -1434,6 +1435,84 @@ static void TestLiveGdiAndDirectWriteHooks() {
         }
     }
 
+    // --- Part D: Verify Generalized Early Child-Process Injection (CreateProcessW -> QueueUserAPC before main()) ---
+    {
+        // 1. Console child (IMAGE_SUBSYSTEM_WINDOWS_CUI) must NEVER be injected and must exit cleanly with 0
+        STARTUPINFOW siCmd{};
+        siCmd.cb = sizeof(siCmd);
+        siCmd.dwFlags = STARTF_USESHOWWINDOW;
+        siCmd.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION piCmd{};
+        std::wstring cmdLine = L"C:\\Windows\\System32\\cmd.exe /c exit 0";
+        BOOL cmdOk = CreateProcessW(nullptr, cmdLine.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &siCmd, &piCmd);
+        DWORD cmdExit = 999;
+        if (cmdOk) {
+            WaitForSingleObject(piCmd.hProcess, 5000);
+            GetExitCodeProcess(piCmd.hProcess, &cmdExit);
+            CloseHandle(piCmd.hThread);
+            CloseHandle(piCmd.hProcess);
+        }
+        CHECK(cmdOk && cmdExit == 0, "CreateProcessW hook passes console CUI child (cmd.exe) cleanly untouched");
+
+        // 2. Fast-starting GUI child (IMAGE_SUBSYSTEM_WINDOWS_GUI, e.g. P4Merge / Qt / Win32 tool)
+        //    Create a temporary GUI-subsystem clone of saeot_tests.exe and verify saeot_hook*.dll is ALREADY
+        //    loaded via QueueUserAPC BEFORE main() executes its very first instruction!
+        wchar_t selfPath[MAX_PATH * 2]{};
+        DWORD selfLen = GetModuleFileNameW(nullptr, selfPath, _countof(selfPath));
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmpDir);
+        std::wstring guiProbePath = std::wstring(tmpDir) + L"saeot_gui_child_probe.exe";
+        DeleteFileW(guiProbePath.c_str());
+
+        bool patchedGuiClone = false;
+        if (selfLen > 0 && CopyFileW(selfPath, guiProbePath.c_str(), FALSE)) {
+            HANDLE hf = CreateFileW(guiProbePath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hf != INVALID_HANDLE_VALUE) {
+                IMAGE_DOS_HEADER dos{};
+                DWORD rd = 0;
+                if (ReadFile(hf, &dos, sizeof(dos), &rd, nullptr) && rd == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE) {
+                    LARGE_INTEGER off{};
+                    off.QuadPart = dos.e_lfanew + static_cast<LONGLONG>(sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER));
+                    WORD optMagic = 0;
+                    if (SetFilePointerEx(hf, off, nullptr, FILE_BEGIN) && ReadFile(hf, &optMagic, sizeof(optMagic), &rd, nullptr) && rd == sizeof(optMagic)) {
+                        const LONGLONG subOff = (optMagic == IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+                            ? static_cast<LONGLONG>(offsetof(IMAGE_OPTIONAL_HEADER64, Subsystem))
+                            : static_cast<LONGLONG>(offsetof(IMAGE_OPTIONAL_HEADER32, Subsystem));
+                        off.QuadPart = dos.e_lfanew + static_cast<LONGLONG>(sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER)) + subOff;
+                        WORD guiSub = IMAGE_SUBSYSTEM_WINDOWS_GUI;
+                        DWORD wr = 0;
+                        if (SetFilePointerEx(hf, off, nullptr, FILE_BEGIN) && WriteFile(hf, &guiSub, sizeof(guiSub), &wr, nullptr) && wr == sizeof(guiSub)) {
+                            patchedGuiClone = true;
+                        }
+                    }
+                }
+                CloseHandle(hf);
+            }
+        }
+
+        PeExecInfo probePe{};
+        CHECK(patchedGuiClone && QueryExecutablePeInfo(guiProbePath, probePe) && probePe.IsGuiSubsystem(),
+              "QueryExecutablePeInfo classifies GUI-subsystem executable accurately via PE header");
+
+        if (patchedGuiClone) {
+            STARTUPINFOW siGui{};
+            siGui.cb = sizeof(siGui);
+            PROCESS_INFORMATION piGui{};
+            std::wstring guiCmd = L"\"" + guiProbePath + L"\" --check-early-hook";
+            BOOL guiOk = CreateProcessW(guiProbePath.c_str(), guiCmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &siGui, &piGui);
+            DWORD guiExit = 0;
+            if (guiOk) {
+                WaitForSingleObject(piGui.hProcess, 5000);
+                GetExitCodeProcess(piGui.hProcess, &guiExit);
+                CloseHandle(piGui.hThread);
+                CloseHandle(piGui.hProcess);
+            }
+            CHECK(guiOk && guiExit == 42,
+                  "CreateProcessW early QueueUserAPC injected saeot_hook DLL into fast-starting GUI child BEFORE main() ran!");
+            DeleteFileW(guiProbePath.c_str());
+        }
+    }
+
     CHECK(pBroken() == FALSE, "SEH Circuit Breaker remained untouched (zero faults/crashes)");
     pShut();
     FreeLibrary(hHook);
@@ -1730,7 +1809,57 @@ static void TestPersistenceResetAndI18n() {
     i18n::SetLanguage(L"auto");
 }
 
-int main() {
+static void TestGeneralizedProcessAndEngineClassifier() {
+    printf("\n[Test 8] Generalized PE Subsystem & Runtime Rendering-Engine Classification (Zero App-Name Lists)\n");
+
+    PeExecInfo cmdPe{};
+    CHECK(QueryExecutablePeInfo(L"C:\\Windows\\System32\\cmd.exe", cmdPe) && cmdPe.IsConsoleSubsystem() && !cmdPe.IsGuiSubsystem(),
+          "PE classifier identifies cmd.exe as Console (CUI) subsystem");
+
+    PeExecInfo expPe{};
+    CHECK(QueryExecutablePeInfo(L"C:\\Windows\\explorer.exe", expPe) && expPe.IsGuiSubsystem() && !expPe.IsConsoleSubsystem(),
+          "PE classifier identifies explorer.exe as Windows GUI subsystem");
+
+    // Verify pure module classifier recognizes Qt, DirectWrite, DWriteCore, Chromium/Skia, WPF, Java, FreeType, GTK/Flutter
+    CHECK((ClassifyModuleName(L"qt6gui.dll") & kFontModQt) != 0 &&
+          (ClassifyModuleName(L"qwindows.dll") & kFontModQt) != 0 &&
+          HasGuiOrFontFrameworkFlags(ClassifyModuleName(L"qt5gui.dll")),
+          "Module classifier detects Qt 5/6 & qwindows platform plugin generically");
+    CHECK((ClassifyModuleName(L"dwrite.dll") & kFontModDirectWrite) != 0 &&
+          (ClassifyModuleName(L"dwritecore.dll") & kFontModDirectWrite) != 0 &&
+          (ClassifyModuleName(L"d2d1.dll") & kFontModDirect2D) != 0 &&
+          (ClassifyModuleName(L"gdiplus.dll") & kFontModGdiPlus) != 0,
+          "Module classifier detects DirectWrite, DWriteCore, Direct2D, and GDI+");
+    CHECK((ClassifyModuleName(L"qt6webenginecore.dll") & (kFontModQt | kFontModChromiumSkia)) == (kFontModQt | kFontModChromiumSkia) &&
+          (ClassifyModuleName(L"libcef.dll") & kFontModChromiumSkia) != 0 &&
+          (ClassifyModuleName(L"chrome_elf.dll") & kFontModChromiumSkia) != 0 &&
+          (ClassifyModuleName(L"wpfgfx_cor3.dll") & kFontModWpf) != 0 &&
+          (ClassifyModuleName(L"fontmanager.dll") & kFontModJava) != 0 &&
+          (ClassifyModuleName(L"libfreetype-6.dll") & kFontModExternalFreeType) != 0 &&
+          (ClassifyModuleName(L"flutter_windows.dll") & kFontModToolkitOther) != 0,
+          "Module classifier detects Chromium/CEF/QtWebEngine, WPF, Java, FreeType, and Flutter generically");
+    CHECK(!HasGuiOrFontFrameworkFlags(ClassifyModuleName(L"kernel32.dll")) &&
+          !HasGuiOrFontFrameworkFlags(ClassifyModuleName(L"gdi32.dll")),
+          "Module classifier does not misclassify bare kernel/GDI-only console processes as GUI frameworks");
+
+    // Verify self-process runtime check is clean (saeot_tests.exe is NOT a Chromium/Skia runtime)
+    CHECK(!IsCurrentProcessSkiaChromiumRuntime(),
+          "IsCurrentProcessSkiaChromiumRuntime accurately distinguishes non-Chromium process at runtime");
+}
+
+int main(int argc, char** argv) {
+    // Fast child-probe mode used by Part D to prove early QueueUserAPC injection happened BEFORE main()!
+    if (argc >= 2 && std::strcmp(argv[1], "--check-early-hook") == 0) {
+#if defined(_M_ARM64) || defined(__aarch64__)
+        const wchar_t* dllName = L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+        const wchar_t* dllName = L"saeot_hook64.dll";
+#else
+        const wchar_t* dllName = L"saeot_hook32.dll";
+#endif
+        return (GetModuleHandleW(dllName) != nullptr) ? 42 : 1;
+    }
+
     setvbuf(stdout, nullptr, _IONBF, 0);
     printf("=============================================================\n");
     printf("  saeot (새옷) Automated Verification Suite (Windows 11)\n");
@@ -1738,6 +1867,7 @@ int main() {
 
     TestSharedControlAndSafety();
     TestPersistenceResetAndI18n();
+    TestGeneralizedProcessAndEngineClassifier();
     TestFreeTypeMacOSEngine();
     TestColorEmojiEngine();
     TestLiveGdiAndDirectWriteHooks();

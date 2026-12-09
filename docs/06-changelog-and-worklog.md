@@ -427,3 +427,37 @@
 - **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 및 `v1.4.5-preview` 배포 ZIP + `SHA256SUMS.txt` 패키징 성공
 - **자동화 테스트 (`dist\saeot_tests.exe` x64 & `dist\x86\saeot_tests.exe` x86)**: **146 PASSED, 0 FAILED** *(Session 0 DWM 타이틀바 1건 스킵; `IDWriteLocalFontFileLoader` `GetFilePathFromKey`/`CreateStreamFromKey` ON/OFF 리다이렉션 및 `totalEbdtMirrorRedirects` 텔레메트리 증가, `CreateGlyphRunAnalysis3(ALIASED)` 1x1 부드러운 그레이스케일, `InspectSystemEbdtMirrorStatus`·`RebuildSystemEbdtCache` 고아 파일 정리 및 100% 유효성 검증, 훅 해제 후 비후킹 CIG DirectWrite에서 EBDT 제거 TTF·멀티페이스 TTC 로드/글리프 수 일치/부드러운 아웃라인 렌더링 검증 포함, SEH 폴트 0건)*
 - **의존성 감사**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`)만 의존 — **외부 런타임 DLL 의존성 0개 유지**.
+
+---
+
+## 15. v1.4.6 개선: 일반화된 GUI/폰트 엔진 자동 탐지, `CreateProcess` 조기 주입(`QueueUserAPC`), 일괄 훅 고속화 및 프로세스 진단 CLI (`2026-12-09`)
+
+### 15.1 원인 분석 (`p4v` 정상 적용 vs `p4merge` 등 고속 기동·자식 앱 미적용)
+1. **비동기 지연 주입 레이스 + 58회 개별 스레드 정지**:
+   - 기존 `saeot_svc.exe`는 창 생성 이벤트(`EVENT_OBJECT_CREATE`)를 비동기(`WINEVENT_OUTOFCONTEXT`)로 수신한 뒤 주입했고, `DeferredInitThread`가 약 58개의 훅을 개별 `MH_EnableHook()` 호출(매회 전체 스레드 스냅샷 + 일시 정지)로 설치해 30~150ms가 소요됐습니다.
+   - `p4v.exe`는 로그인·WebEngine 초기화에 수 초가 걸려 훅이 먼저 부착되지만, `p4merge.exe`처럼 수십 ms 안에 Diff 화면을 그려 Qt `QTextureGlyphCache`를 채우는 경량 GUI 앱은 훅 설치 전에 이미 네이티브 글리프가 캐싱되어 유지되는 레이스가 발생했습니다.
+2. **하드코딩 앱 목록 의존 · 재시도 조기 소진 · 32비트 헬퍼 타임아웃 불일치**:
+   - `injector.cpp`와 `dwrite_hook.cpp`가 33종의 하드코딩 `.exe` 목록에 의존해 신규/타사 멀티프로세스·자식 앱을 놓칠 수 있었고, 초기 창 생성 시 연속 `EVENT_OBJECT_CREATE`가 들어오면 백오프 없이 재시도 4회를 수 ms 만에 소진해 영구 포기하거나, `InvokeHelper32Inject`(`2500ms`)가 `InjectDllSameArch`(`3500ms`)보다 짧아 32비트 앱 주입이 조기 실패할 수 있었습니다.
+3. **누락된 지연 로드 및 폰트 API 경로**:
+   - `LdrLoadDll`/delay-load 경로, Windows App SDK `DWriteCore.dll`, Qt `QWindowsFontEngineDirectWrite`가 사용하는 `IDWriteGdiInterop::CreateFontFaceFromHdc`, `IDWriteFactory::CreateGlyphRunAnalysis(ALIASED)` EBDT 승격, GDI 논리 폰트 치환(`MS Shell Dlg 2` → `GetTextFaceW`), `StringFormat` 포함 GDI+ 단일행 `GdipDrawString` 경로가 보강 대상이었습니다.
+
+### 15.2 구현 내역 (앱 이름 하드코딩 없는 일반화 아키텍처)
+- **공통 PE 서브시스템 & 렌더링 모듈 분류기 (`src/common/saeot_process_probe.h/.cpp`)**:
+  - `QueryExecutablePeInfo()`: DOS/PE 헤더를 경로 캐시 기반으로 고속 판독해 `IMAGE_SUBSYSTEM_WINDOWS_GUI` vs `CUI` 및 아키텍처(`x64`/`x86`/`ARM64`)를 앱 이름 없이 판별합니다.
+  - `ClassifyProcessRenderingModules()`: GDI, DirectWrite/DWriteCore, Direct2D, GDI+, Qt 5/6(`qt*gui`/`qwindows`/`qt*webengine`), Chromium/Skia/CEF/WebView2, WPF, Java/AWT, 외부 FreeType, GTK/Flutter/SDL 모듈을 패턴으로 일반화 분류합니다.
+  - `IsCurrentProcessSkiaChromiumRuntime()`: `dwrite_hook.cpp`의 33종 Chromium `.exe` 하드코딩 목록을 완전히 제거하고 로드된 모듈 및 메인 실행 파일 export(`GetHandleVerifier`/`IsSandboxedProcess`)로 런타임 자동 식별합니다.
+- **GUI 자식 프로세스 선행 주입 (`src/hook/process_hook.h/.cpp`)**:
+  - 이미 후킹된 부모 프로세스(`explorer.exe`, `p4v.exe`, IDE 등)의 `CreateProcessW/A`를 후킹해, 동일 아키텍처의 비제외 `IMAGE_SUBSYSTEM_WINDOWS_GUI` 자식 프로세스를 `CREATE_SUSPENDED`로 생성하고 `WinMain`/`QApplication` 실행 **이전**(`ntdll!LdrpInitializeProcess -> NtTestAlert`)에 `QueueUserAPC(LoadLibraryW)`로 `saeot_hook*.dll`을 선행 로드합니다(콘솔 CUI·제외·CIG·샌드박스 부모는 즉시 우회).
+- **일괄 훅 고속화 · `LdrRegisterDllNotification` · 폰트 API 보강 (`src/hook/dllmain.cpp`, `saeot_hook_api.h`, `arm64_hook.cpp`, `dwrite_hook.h/.cpp`, `gdi_hook.cpp`, `d2d_gdiplus_hook.cpp`, `titlebar_hook.cpp`)**:
+  - x86/x64(MinHook) 및 ARM64(`arm64_hook.cpp`) 모두에 `MH_QueueEnableHook`/`MH_ApplyQueued`를 통합해 초기 58여 개 훅을 단일 스레드 정지(~1~2ms)로 일괄 활성화하고, `DeferredInitThread`에 `THREAD_PRIORITY_HIGHEST`를 적용했습니다.
+  - `ntdll!LdrRegisterDllNotification` 콜백을 추가해 로더 락 외부 워커(`QueueUserWorkItem`)로 지연 로드된 `dwrite.dll`/`DWriteCore.dll`/`d2d1.dll`/`gdiplus.dll`/`usp10.dll` 및 Chromium/Skia 모듈을 즉시 감지·후킹합니다.
+  - `DWriteCore.dll`(`DWriteCoreCreateFactory`) 후킹, `CreateFontFaceFromHdc` vtable 선행 프로빙, `IDWriteFactory::CreateGlyphRunAnalysis(ALIASED)` EBDT 승격, GDI `GetTextFaceW` 논리 폰트(`MS Shell Dlg 2` 등) 물리명 해소, `StringFormat` 포함 단일행 `GdipDrawString` 지원을 추가했습니다.
+- **서비스 일반화 탐색 · 지수 백오프 · 프로세스 진단 CLI (`src/service/injector.h/.cpp`, `src/service/main.cpp`, `src/common/saeot_config.cpp`, `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`)**:
+  - 33종 하드코딩 호스트 목록을 제거하고, 신규 GUI 프로세스 500ms 델타 스윕·손자 포함 프로세스 트리(BFS) 탐색·지수 백오프(`250ms → 750ms → 2s → 5s`) 및 로더 락 중복 주입 방지·`helper32` 타임아웃 연장(`5000ms`)·잠금화면/GPU 드라이버 호스트(`lockapp.exe`, `taskhostw.exe`, `nvdisplay.container.exe`, `atieclxx.exe`) 제외를 적용했습니다.
+  - `saeot_cli diagnose [필터]` 명령을 추가해 실행 중인 앱별 아키텍처·PE 서브시스템·CIG 상태·감지된 폰트/UI 엔진·훅 상태를 표로 즉시 진단할 수 있습니다.
+
+### 15.3 검증 결과
+- **빌드 & 패키징**: x64 + x86 Release 0 경고 0 에러 빌드 및 `v1.4.6-preview` 배포 ZIP + `SHA256SUMS.txt` 패키징 성공
+- **자동화 테스트 (`dist\saeot_tests.exe` x64 & `dist\x86\saeot_tests.exe` x86)**: **156 PASSED, 0 FAILED** *(PE `GUI`/`CUI` 분류, Qt/DWriteCore/Chromium/WPF/Java/FreeType/Flutter 모듈 일반화 분류, `cmd.exe` CUI 무간섭, `CreateProcessW` `QueueUserAPC`로 고속 기동 GUI 자식 프로세스의 `main()` 실행 전 `saeot_hook*.dll` 선행 로드 검증 포함, SEH 폴트 0건)*
+- **의존성 감사 (`dumpbin /dependents`)**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`)만 의존 — **외부 런타임 DLL 의존성 0개 유지**.
+- **실시간 서비스 검증**: 업그레이드 후 동일 데스크톱 세션에서 자동 적용 프로세스 **31개 → 66개** 확대, 안전 폴백 0회 확인.

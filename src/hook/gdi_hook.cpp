@@ -219,7 +219,20 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
             bool wantBold   = (lf.lfWeight >= FW_SEMIBOLD);
             bool wantItalic = (lf.lfItalic != 0);
 
-            uint64_t salt = ComputeFontKeyHash(lf.lfFaceName, wcslen(lf.lfFaceName) * sizeof(wchar_t),
+            // Use GetTextFaceW to obtain the realized physical typeface name when LOGFONT uses
+            // logical Windows font substitution (e.g. "MS Shell Dlg 2" -> "Tahoma", used heavily by Qt/Win32 dialogs).
+            wchar_t realizedFace[LF_FACESIZE]{};
+            const wchar_t* effectiveFaceName = lf.lfFaceName;
+            if (GetTextFaceW(hdc, LF_FACESIZE, realizedFace) > 0 && realizedFace[0] != L'\0') {
+                if (lf.lfFaceName[0] == L'\0' ||
+                    _wcsicmp(lf.lfFaceName, L"MS Shell Dlg") == 0 ||
+                    _wcsicmp(lf.lfFaceName, L"MS Shell Dlg 2") == 0 ||
+                    _wcsicmp(lf.lfFaceName, L"System") == 0) {
+                    effectiveFaceName = realizedFace;
+                }
+            }
+
+            uint64_t salt = ComputeFontKeyHash(effectiveFaceName, wcslen(effectiveFaceName) * sizeof(wchar_t),
                 (wantBold ? 1ULL : 0ULL) | (wantItalic ? 2ULL : 0ULL));
             if (hasGdiHead) {
                 salt = ComputeFontKeyHash(gdiHead, sizeof(gdiHead), salt);
@@ -229,7 +242,7 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
             int32_t faceIdx = (tableTag == kTagTtcf) ? -1 : 0;
             if (GetGlobalEngine().RegisterOrGetFaceFromMemory(
                     faceKey, fontBytes.data(), fontBytes.size(), faceIdx,
-                    lf.lfFaceName, wantBold, wantItalic,
+                    effectiveFaceName, wantBold, wantItalic,
                     hasGdiHead ? gdiHead : nullptr)) {
                 bool aspectOk = true;
                 if (lf.lfWidth != 0) {
@@ -1319,7 +1332,7 @@ static DWORD WINAPI Hook_GetFontData_Gdi(HDC hdc, DWORD dwTable, DWORD dwOffset,
 static bool CreateAndEnableHook(void* target, void* detour, void** orig, void*& slot) {
     if (!target || slot != nullptr) return false;
     if (MH_CreateHook(target, detour, orig) == MH_OK) {
-        if (MH_EnableHook(target) == MH_OK) {
+        if (MH_QueueEnableHook(target) == MH_OK) {
             slot = target;
             return true;
         }

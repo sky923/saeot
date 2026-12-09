@@ -1,13 +1,17 @@
 // saeot (새옷) Command-Line Controller & Emergency Recovery Utility
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
+#include "../common/saeot_process_probe.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
 
 #include <windows.h>
+#include <tlhelp32.h>
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <cwctype>
 #include <string>
 #include <vector>
 
@@ -600,6 +604,99 @@ int wmain(int argc, wchar_t** argv) {
         StopRunningDaemons();
         StartDaemons(false);
         PrintRawW(i18n::Tr("cli.msg.install_done"));
+        return 0;
+    }
+
+    if (cmd == L"diagnose" || cmd == L"inspect" || cmd == L"apps") {
+        std::wstring filterLower;
+        if (argc >= 3) {
+            filterLower = argv[2];
+            std::transform(filterLower.begin(), filterLower.end(), filterLower.begin(), [](wchar_t c) {
+                return static_cast<wchar_t>(std::towlower(c));
+            });
+        }
+
+        SaeotConfig cfg{};
+        std::vector<std::wstring> userExclusions;
+        LoadConfigFromIni(GetDefaultConfigPath(), cfg, &userExclusions);
+
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == INVALID_HANDLE_VALUE) {
+            PrintW(L"[ERROR] Failed to enumerate processes.\n");
+            return 1;
+        }
+
+        PrintW(L"\n[saeot Process & Font-Engine Diagnostics]\n");
+        PrintW(L"  %-7s %-26s %-6s %-5s %-15s %s\n", L"PID", L"Process", L"Arch", L"Sub", L"Hook Status", L"Detected Font / UI Engines");
+        PrintW(L"  ----------------------------------------------------------------------------------------------------\n");
+
+        int shown = 0, hooked = 0, cigCount = 0;
+        PROCESSENTRY32W pe{};
+        pe.dwSize = sizeof(pe);
+        if (Process32FirstW(snap, &pe)) {
+            do {
+                DWORD pid = pe.th32ProcessID;
+                if (pid <= 4) continue;
+                DWORD sess = 0;
+                if (!ProcessIdToSessionId(pid, &sess) || sess == 0) continue;
+
+                std::wstring name(pe.szExeFile);
+                std::wstring nameLow = name;
+                std::transform(nameLow.begin(), nameLow.end(), nameLow.begin(), [](wchar_t c) {
+                    return static_cast<wchar_t>(std::towlower(c));
+                });
+                if (!filterLower.empty() && nameLow.find(filterLower) == std::wstring::npos &&
+                    std::to_wstring(pid) != filterLower) {
+                    continue;
+                }
+
+                std::wstring fullPath;
+                if (!GetProcessFullImagePath(pid, fullPath)) continue;
+
+                PeExecInfo peInfo{};
+                QueryExecutablePeInfo(fullPath, peInfo);
+                uint32_t mods = ClassifyProcessRenderingModules(pid);
+
+                // When unfiltered, show GUI subsystem processes or processes with active font frameworks / saeot hook
+                if (filterLower.empty() && !peInfo.IsGuiSubsystem() && !HasGuiOrFontFrameworkFlags(mods) &&
+                    (mods & kFontModSaeotHook) == 0) {
+                    continue;
+                }
+
+                const wchar_t* archStr = L"?";
+                if (peInfo.machine == IMAGE_FILE_MACHINE_AMD64) archStr = L"x64";
+                else if (peInfo.machine == IMAGE_FILE_MACHINE_I386) archStr = L"x86";
+                else if (peInfo.machine == IMAGE_FILE_MACHINE_ARM64) archStr = L"ARM64";
+
+                const wchar_t* subStr = peInfo.IsGuiSubsystem() ? L"GUI" : (peInfo.IsConsoleSubsystem() ? L"CUI" : L"-");
+
+                bool isCig = false;
+                if (HANDLE hQ = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+                    isCig = HasCodeIntegrityGuard(hQ);
+                    CloseHandle(hQ);
+                }
+
+                const wchar_t* statusStr = L"UNHOOKED";
+                if ((mods & kFontModSaeotHook) != 0) {
+                    statusStr = L"HOOKED";
+                    ++hooked;
+                } else if (isCig) {
+                    statusStr = L"CIG (Avalon)";
+                    ++cigCount;
+                } else if (IsProcessExcluded(nameLow, userExclusions)) {
+                    statusStr = L"EXCLUDED";
+                }
+
+                std::wstring engSummary = FormatRenderingModulesSummary(mods);
+                PrintW(L"  %-7lu %-26.26s %-6s %-5s %-15s %s\n",
+                    pid, name.c_str(), archStr, subStr, statusStr, engSummary.c_str());
+                ++shown;
+            } while (Process32NextW(snap, &pe));
+        }
+        CloseHandle(snap);
+        PrintW(L"  ----------------------------------------------------------------------------------------------------\n");
+        PrintW(L"  Total: %d GUI/font processes shown | %d hooked | %d CIG-protected (Avalon.Graphics)\n\n",
+            shown, hooked, cigCount);
         return 0;
     }
 

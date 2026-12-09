@@ -3,10 +3,13 @@
 #include "dwrite_hook.h"
 #include "d2d_gdiplus_hook.h"
 #include "titlebar_hook.h"
+#include "process_hook.h"
+#include "../common/saeot_process_probe.h"
 
 #include "saeot_hook_api.h"
 #include <atomic>
 #include <mutex>
+#include <vector>
 
 namespace saeot::hook {
 
@@ -15,26 +18,125 @@ static FnLoadLibraryExW g_origLoadLibraryExW = nullptr;
 static void* g_targetLoadLibraryExW = nullptr;
 static std::mutex g_lazyHookMutex;
 static thread_local bool t_inLazyModuleHook = false;
+static std::atomic<bool> g_ldrWorkItemQueued{false};
+
+// Minimal NT LdrRegisterDllNotification ABI definitions (avoids winternl/ntddk header conflicts)
+struct SaeotUnicodeString {
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR  Buffer;
+};
+struct SaeotLdrDllLoadedData {
+    ULONG Flags;
+    const SaeotUnicodeString* FullDllName;
+    const SaeotUnicodeString* BaseDllName;
+    PVOID DllBase;
+    ULONG SizeOfImage;
+};
+union SaeotLdrDllNotificationData {
+    SaeotLdrDllLoadedData Loaded;
+};
+using FnLdrDllNotification = VOID(CALLBACK*)(ULONG NotificationReason, const SaeotLdrDllNotificationData* NotificationData, PVOID Context);
+using FnLdrRegisterDllNotification   = LONG(NTAPI*)(ULONG Flags, FnLdrDllNotification NotificationFunction, PVOID Context, PVOID* Cookie);
+using FnLdrUnregisterDllNotification = LONG(NTAPI*)(PVOID Cookie);
+
+static constexpr ULONG kLdrDllReasonLoaded = 1u;
+static PVOID g_ldrNotifyCookie = nullptr;
+static FnLdrUnregisterDllNotification g_pLdrUnregister = nullptr;
+
+static bool AnyLazyFontModuleNeedsHook() noexcept {
+    return
+        (!IsDirectWriteHookInstalled()     && GetModuleHandleW(L"dwrite.dll")     != nullptr) ||
+        (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll") != nullptr) ||
+        (!IsDirect2DHookInstalled()        && GetModuleHandleW(L"d2d1.dll")       != nullptr) ||
+        (!IsGdiPlusHookInstalled()         && GetModuleHandleW(L"gdiplus.dll")    != nullptr) ||
+        (!IsScriptTextOutHookInstalled()   && GetModuleHandleW(L"usp10.dll")      != nullptr);
+}
 
 static void TryInstallLazyModuleHooks() {
     if (t_inLazyModuleHook) return;
+    auto& state = GetHookState();
+    if (!state.initialized.load(std::memory_order_acquire) || state.shuttingDown.load(std::memory_order_acquire)) {
+        return;
+    }
+
     t_inLazyModuleHook = true;
     {
         std::lock_guard<std::mutex> lock(g_lazyHookMutex);
+        bool queuedAny = false;
         if (!IsScriptTextOutHookInstalled() && GetModuleHandleW(L"usp10.dll")) {
             InstallGdiHooks();
+            queuedAny = true;
         }
-        if (!IsDirectWriteHookInstalled() && GetModuleHandleW(L"dwrite.dll")) {
+        if ((!IsDirectWriteHookInstalled() && GetModuleHandleW(L"dwrite.dll")) ||
+            (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll"))) {
             InstallDirectWriteHooks();
+            queuedAny = true;
         }
         if (!IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
             InstallDirect2DHooks();
+            queuedAny = true;
         }
         if (!IsGdiPlusHookInstalled() && GetModuleHandleW(L"gdiplus.dll")) {
             InstallGdiPlusHooks();
+            queuedAny = true;
         }
+        if (queuedAny) {
+            MH_ApplyQueued();
+        }
+        InvalidateRuntimeEngineCache();
     }
     t_inLazyModuleHook = false;
+}
+
+static DWORD WINAPI LdrDeferredLazyHookWorker(LPVOID) {
+    g_ldrWorkItemQueued.store(false, std::memory_order_release);
+    if (AnyLazyFontModuleNeedsHook()) {
+        TryInstallLazyModuleHooks();
+    }
+    return 0;
+}
+
+// Official Windows ntdll!LdrRegisterDllNotification callback.
+// Fires for EVERY DLL load path (LoadLibraryW/ExW, LdrLoadDll, delay-load, COM/WinRT, Qt plugins, CLR/Java).
+// Runs inside the OS loader lock -> NEVER call MinHook or allocate heavily here; defer via QueueUserWorkItem!
+static VOID CALLBACK OnLdrDllNotification(
+    ULONG reason,
+    const SaeotLdrDllNotificationData* data,
+    PVOID)
+{
+    if (reason != kLdrDllReasonLoaded || !data || !data->Loaded.BaseDllName || !data->Loaded.BaseDllName->Buffer) {
+        return;
+    }
+    auto& state = GetHookState();
+    if (!state.initialized.load(std::memory_order_relaxed) || state.shuttingDown.load(std::memory_order_relaxed)) {
+        return;
+    }
+
+    const wchar_t* buf = data->Loaded.BaseDllName->Buffer;
+    const size_t chars = data->Loaded.BaseDllName->Length / sizeof(wchar_t);
+    if (chars == 0 || chars > 128) return;
+
+    auto eqI = [&](const wchar_t* lit) -> bool {
+        size_t n = wcslen(lit);
+        return chars == n && _wcsnicmp(buf, lit, n) == 0;
+    };
+
+    // Invalidate cached Chromium/Skia runtime detection if a web/Skia module just loaded lazily
+    if (eqI(L"chrome.dll") || eqI(L"msedge.dll") || eqI(L"libcef.dll") ||
+        eqI(L"qt6webenginecore.dll") || eqI(L"qt5webenginecore.dll") ||
+        eqI(L"nw.dll") || eqI(L"skia.dll")) {
+        InvalidateRuntimeEngineCache();
+    }
+
+    if (eqI(L"dwrite.dll") || eqI(L"dwritecore.dll") ||
+        eqI(L"d2d1.dll") || eqI(L"gdiplus.dll") || eqI(L"usp10.dll")) {
+        if (!g_ldrWorkItemQueued.exchange(true, std::memory_order_acq_rel)) {
+            if (!QueueUserWorkItem(LdrDeferredLazyHookWorker, nullptr, WT_EXECUTEDEFAULT)) {
+                g_ldrWorkItemQueued.store(false, std::memory_order_release);
+            }
+        }
+    }
 }
 
 static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dwFlags) {
@@ -42,13 +144,8 @@ static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
     if (hMod && !t_inLazyModuleHook && !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
         // Catch BOTH direct loads (LoadLibrary("dwrite.dll")) AND transitive dependency loads
         // (e.g., Qt platforms\qwindows.dll -> dwrite.dll, WPF wpfgfx -> dwrite.dll, WinForms -> gdiplus.dll)!
-        // Fast path: once all 4 font modules are hooked, this is just 4 relaxed boolean checks (~2ns).
-        const bool needHook =
-            (!IsDirectWriteHookInstalled() && GetModuleHandleW(L"dwrite.dll") != nullptr) ||
-            (!IsDirect2DHookInstalled()    && GetModuleHandleW(L"d2d1.dll")   != nullptr) ||
-            (!IsGdiPlusHookInstalled()     && GetModuleHandleW(L"gdiplus.dll")!= nullptr) ||
-            (!IsScriptTextOutHookInstalled() && GetModuleHandleW(L"usp10.dll")!= nullptr);
-        if (needHook) {
+        // Fast path: once all font modules are hooked, this is just 5 relaxed boolean checks (~2ns).
+        if (AnyLazyFontModuleNeedsHook()) {
             TryInstallLazyModuleHooks();
         }
     }
@@ -101,10 +198,10 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     }
 
     // Safety Check 2: Never hook mandatory excluded processes (unless explicitly called in standalone test mode)
+    std::vector<std::wstring> userExclusions;
     if (!standaloneMode) {
         std::wstring procName = GetCurrentProcessNameLower();
         SaeotConfig diskCfg{};
-        std::vector<std::wstring> userExclusions;
         LoadConfigFromIni(GetDefaultConfigPath(), diskCfg, &userExclusions);
         if (IsProcessExcluded(procName, userExclusions)) {
             state.initialized.store(false);
@@ -133,13 +230,16 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         return false;
     }
 
+    // Batch-queue all initial hooks across GDI, DirectWrite, Direct2D, GDI+, Titlebar,
+    // Child-Process Early Injection, and LoadLibraryExW, then activate in ONE single thread freeze (~1-2ms)!
     InstallGdiHooks();
     InstallDirectWriteHooks();
     InstallDirect2DHooks();
     InstallGdiPlusHooks();
     InstallTitlebarHooks();
+    InstallProcessHooks(userExclusions);
 
-    // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/d2d1/gdiplus
+    // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/dwritecore/d2d1/gdiplus
     HMODULE hKernelBase = GetModuleHandleW(L"kernelbase.dll");
     if (!hKernelBase) hKernelBase = GetModuleHandleW(L"kernel32.dll");
     if (hKernelBase) {
@@ -147,8 +247,19 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         if (g_targetLoadLibraryExW) {
             if (MH_CreateHook(g_targetLoadLibraryExW, reinterpret_cast<void*>(&Hook_LoadLibraryExW),
                               reinterpret_cast<void**>(&g_origLoadLibraryExW)) == MH_OK) {
-                MH_EnableHook(g_targetLoadLibraryExW);
+                MH_QueueEnableHook(g_targetLoadLibraryExW);
             }
+        }
+    }
+
+    MH_ApplyQueued();
+
+    // Register ntdll!LdrRegisterDllNotification to catch LdrLoadDll / delay-load / COM / Qt plugin loads
+    if (HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll")) {
+        auto pReg = reinterpret_cast<FnLdrRegisterDllNotification>(GetProcAddress(hNtdll, "LdrRegisterDllNotification"));
+        g_pLdrUnregister = reinterpret_cast<FnLdrUnregisterDllNotification>(GetProcAddress(hNtdll, "LdrUnregisterDllNotification"));
+        if (pReg && !g_ldrNotifyCookie) {
+            pReg(0, OnLdrDllNotification, nullptr, &g_ldrNotifyCookie);
         }
     }
 
@@ -168,12 +279,18 @@ static void ShutdownAllHooksInternal() {
         return;
     }
 
+    if (g_ldrNotifyCookie && g_pLdrUnregister) {
+        g_pLdrUnregister(g_ldrNotifyCookie);
+        g_ldrNotifyCookie = nullptr;
+    }
+
     if (g_targetLoadLibraryExW) {
         MH_DisableHook(g_targetLoadLibraryExW);
         MH_RemoveHook(g_targetLoadLibraryExW);
         g_targetLoadLibraryExW = nullptr;
     }
 
+    UninstallProcessHooks();
     UninstallTitlebarHooks();
     UninstallGdiPlusHooks();
     UninstallDirect2DHooks();
@@ -231,6 +348,13 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         case DLL_PROCESS_ATTACH: {
             DisableThreadLibraryCalls(hModule);
 
+            // Capture our own hook DLL path once for generalized CreateProcess early child injection
+            wchar_t selfDllBuf[MAX_PATH * 2]{};
+            DWORD selfLen = GetModuleFileNameW(hModule, selfDllBuf, _countof(selfDllBuf));
+            if (selfLen > 0 && selfLen < _countof(selfDllBuf)) {
+                saeot::hook::SetSelfHookDllPath(std::wstring(selfDllBuf, selfLen));
+            }
+
             // Fast safety gate before spawning init thread
             if (saeot::IsWindowsSafeMode()) {
                 return TRUE;
@@ -250,6 +374,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 
             HANDLE hThread = CreateThread(nullptr, 0, saeot::hook::DeferredInitThread, nullptr, 0, nullptr);
             if (hThread) {
+                // Boost init thread priority so batched hook installation finishes (~2ms)
+                // BEFORE fast-starting GUI apps (e.g. P4Merge/Qt/Win32 tools) paint their first frame!
+                SetThreadPriority(hThread, THREAD_PRIORITY_HIGHEST);
                 CloseHandle(hThread);
             }
             break;

@@ -28,7 +28,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File C:\Projects\saeot\scripts\build.ps
 | `saeot_helper32.exe` | x86 | 32비트 GUI 앱 감지 시 온디맨드로 호출되는 보조 인젝터 |
 | `saeot_tray.exe` | x64 | 동적 상태 배지 아이콘(초록/회색/주황), 상태 배너·프리뷰 제어 창, `Ctrl+Alt+Shift+F12` 단축키 관리 |
 | `saeot_cli.exe` | x64 | 간결한 명령줄 컨트롤러, 권한 진단 및 긴급 복구 도구 |
-| `saeot_tests.exe` | x64 | 129항목 자동화 검증 스위트 및 비교 이미지 생성기 |
+| `saeot_tests.exe` | x64 | 156항목 자동화 검증 스위트 및 비교 이미지 생성기 |
 
 ---
 
@@ -108,6 +108,10 @@ MaxPpem=256
 ```powershell
 # 현재 동작 상태, 실행 권한(관리자/일반), 적용 앱 수 확인 [일반 권한]
 .\dist\saeot_cli.exe status
+
+# 실행 중 GUI/폰트 앱별 아키텍처·서브시스템·렌더링 엔진·훅 상태 정밀 진단 [일반 권한]
+.\dist\saeot_cli.exe diagnose
+.\dist\saeot_cli.exe diagnose p4merge
 
 # macOS 폰트 켜기 (엔진이 꺼져 있으면 자동 시작) [일반 / 전체 UI는 관리자 권장]
 .\dist\saeot_cli.exe on

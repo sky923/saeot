@@ -24,6 +24,8 @@ struct Arm64HookEntry {
     uint8_t* trampoline = nullptr;
     uint8_t  origBytes[kPatchBytes]{};
     bool     enabled = false;
+    bool     queuedEnable = false;
+    bool     queuedDisable = false;
 };
 
 std::mutex g_arm64HookMutex;
@@ -231,31 +233,110 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID* ppOrigina
 MH_STATUS WINAPI MH_EnableHook(LPVOID pTarget) {
     std::lock_guard<std::mutex> lock(g_arm64HookMutex);
     if (!g_arm64Initialized) return MH_ERROR_NOT_INITIALIZED;
+    auto enableEntry = [](Arm64HookEntry& e) -> MH_STATUS {
+        if (e.enabled) return MH_OK;
+        uint8_t patch[kPatchBytes]{};
+        uint8_t* p = patch;
+        EmitAbsJump(p, reinterpret_cast<uint64_t>(e.detour));
+        if (!WriteCodeBytes(e.target, patch, kPatchBytes)) {
+            return MH_ERROR_MEMORY_PROTECT;
+        }
+        e.enabled = true;
+        e.queuedEnable = false;
+        e.queuedDisable = false;
+        return MH_OK;
+    };
+    if (pTarget == MH_ALL_HOOKS) {
+        for (auto& kv : g_arm64Hooks) {
+            enableEntry(kv.second);
+        }
+        return MH_OK;
+    }
     auto it = g_arm64Hooks.find(pTarget);
     if (it == g_arm64Hooks.end()) return MH_ERROR_NOT_CREATED;
     if (it->second.enabled) return MH_ERROR_ENABLED;
-
-    uint8_t patch[kPatchBytes]{};
-    uint8_t* p = patch;
-    EmitAbsJump(p, reinterpret_cast<uint64_t>(it->second.detour));
-    if (!WriteCodeBytes(it->second.target, patch, kPatchBytes)) {
-        return MH_ERROR_MEMORY_PROTECT;
-    }
-    it->second.enabled = true;
-    return MH_OK;
+    return enableEntry(it->second);
 }
 
 MH_STATUS WINAPI MH_DisableHook(LPVOID pTarget) {
     std::lock_guard<std::mutex> lock(g_arm64HookMutex);
     if (!g_arm64Initialized) return MH_ERROR_NOT_INITIALIZED;
+    auto disableEntry = [](Arm64HookEntry& e) -> MH_STATUS {
+        if (!e.enabled) return MH_OK;
+        if (!WriteCodeBytes(e.target, e.origBytes, kPatchBytes)) {
+            return MH_ERROR_MEMORY_PROTECT;
+        }
+        e.enabled = false;
+        e.queuedEnable = false;
+        e.queuedDisable = false;
+        return MH_OK;
+    };
+    if (pTarget == MH_ALL_HOOKS) {
+        for (auto& kv : g_arm64Hooks) {
+            disableEntry(kv.second);
+        }
+        return MH_OK;
+    }
     auto it = g_arm64Hooks.find(pTarget);
     if (it == g_arm64Hooks.end()) return MH_ERROR_NOT_CREATED;
     if (!it->second.enabled) return MH_ERROR_DISABLED;
+    return disableEntry(it->second);
+}
 
-    if (!WriteCodeBytes(it->second.target, it->second.origBytes, kPatchBytes)) {
-        return MH_ERROR_MEMORY_PROTECT;
+MH_STATUS WINAPI MH_QueueEnableHook(LPVOID pTarget) {
+    std::lock_guard<std::mutex> lock(g_arm64HookMutex);
+    if (!g_arm64Initialized) return MH_ERROR_NOT_INITIALIZED;
+    if (pTarget == MH_ALL_HOOKS) {
+        for (auto& kv : g_arm64Hooks) {
+            kv.second.queuedEnable = true;
+            kv.second.queuedDisable = false;
+        }
+        return MH_OK;
     }
-    it->second.enabled = false;
+    auto it = g_arm64Hooks.find(pTarget);
+    if (it == g_arm64Hooks.end()) return MH_ERROR_NOT_CREATED;
+    it->second.queuedEnable = true;
+    it->second.queuedDisable = false;
+    return MH_OK;
+}
+
+MH_STATUS WINAPI MH_QueueDisableHook(LPVOID pTarget) {
+    std::lock_guard<std::mutex> lock(g_arm64HookMutex);
+    if (!g_arm64Initialized) return MH_ERROR_NOT_INITIALIZED;
+    if (pTarget == MH_ALL_HOOKS) {
+        for (auto& kv : g_arm64Hooks) {
+            kv.second.queuedDisable = true;
+            kv.second.queuedEnable = false;
+        }
+        return MH_OK;
+    }
+    auto it = g_arm64Hooks.find(pTarget);
+    if (it == g_arm64Hooks.end()) return MH_ERROR_NOT_CREATED;
+    it->second.queuedDisable = true;
+    it->second.queuedEnable = false;
+    return MH_OK;
+}
+
+MH_STATUS WINAPI MH_ApplyQueued(VOID) {
+    std::lock_guard<std::mutex> lock(g_arm64HookMutex);
+    if (!g_arm64Initialized) return MH_ERROR_NOT_INITIALIZED;
+    for (auto& kv : g_arm64Hooks) {
+        Arm64HookEntry& e = kv.second;
+        if (e.queuedEnable && !e.enabled) {
+            uint8_t patch[kPatchBytes]{};
+            uint8_t* p = patch;
+            EmitAbsJump(p, reinterpret_cast<uint64_t>(e.detour));
+            if (WriteCodeBytes(e.target, patch, kPatchBytes)) {
+                e.enabled = true;
+            }
+        } else if (e.queuedDisable && e.enabled) {
+            if (WriteCodeBytes(e.target, e.origBytes, kPatchBytes)) {
+                e.enabled = false;
+            }
+        }
+        e.queuedEnable = false;
+        e.queuedDisable = false;
+    }
     return MH_OK;
 }
 

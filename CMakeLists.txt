@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 1.4.5 LANGUAGES C CXX)
+project(saeot VERSION 1.4.6 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -63,6 +63,8 @@ add_library(saeot_common STATIC
     src/common/saeot_safety.cpp
     src/common/saeot_i18n.h
     src/common/saeot_i18n.cpp
+    src/common/saeot_process_probe.h
+    src/common/saeot_process_probe.cpp
 )
 target_include_directories(saeot_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(saeot_common PUBLIC advapi32 shell32 user32 gdi32)
@@ -96,6 +98,8 @@ set(SAEOT_HOOK_SOURCES
     src/hook/d2d_gdiplus_hook.cpp
     src/hook/titlebar_hook.h
     src/hook/titlebar_hook.cpp
+    src/hook/process_hook.h
+    src/hook/process_hook.cpp
     src/hook/dllmain.cpp
 )
 if(SAEOT_ARCH_ARM64)

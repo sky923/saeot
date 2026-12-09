@@ -1,0 +1,374 @@
+#include "saeot_process_probe.h"
+
+#include <tlhelp32.h>
+#include <algorithm>
+#include <atomic>
+#include <cwctype>
+#include <mutex>
+#include <unordered_map>
+
+namespace saeot {
+
+namespace {
+
+std::wstring ToLowerW(std::wstring s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) {
+        return static_cast<wchar_t>(std::towlower(c));
+    });
+    return s;
+}
+
+bool StartsWith(const std::wstring& s, const wchar_t* prefix) noexcept {
+    size_t n = wcslen(prefix);
+    return s.size() >= n && s.compare(0, n, prefix) == 0;
+}
+
+bool Contains(const std::wstring& s, const wchar_t* sub) noexcept {
+    return s.find(sub) != std::wstring::npos;
+}
+
+std::mutex g_peCacheMutex;
+std::unordered_map<std::wstring, PeExecInfo> g_peInfoCache;
+
+std::atomic<int> g_skiaRuntimeState{ -1 }; // -1 = unknown, 0 = not detected yet, 1 = confirmed Chromium/Skia
+
+bool ProbePeHeadersFromFile(const std::wstring& exePath, PeExecInfo& outInfo) {
+    outInfo = {};
+    if (exePath.empty()) return false;
+
+    HANDLE hFile = CreateFileW(
+        exePath.c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (hFile == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+
+    IMAGE_DOS_HEADER dos{};
+    DWORD bytesRead = 0;
+    bool ok = false;
+    if (ReadFile(hFile, &dos, sizeof(dos), &bytesRead, nullptr) &&
+        bytesRead == sizeof(dos) &&
+        dos.e_magic == IMAGE_DOS_SIGNATURE &&
+        dos.e_lfanew >= static_cast<LONG>(sizeof(IMAGE_DOS_HEADER)) &&
+        dos.e_lfanew < 16 * 1024 * 1024) {
+        LARGE_INTEGER off{};
+        off.QuadPart = dos.e_lfanew;
+        if (SetFilePointerEx(hFile, off, nullptr, FILE_BEGIN)) {
+            uint8_t ntBuf[sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) + sizeof(IMAGE_OPTIONAL_HEADER64)]{};
+            DWORD ntRead = 0;
+            if (ReadFile(hFile, ntBuf, sizeof(ntBuf), &ntRead, nullptr) &&
+                ntRead >= sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) + offsetof(IMAGE_OPTIONAL_HEADER32, Subsystem) + sizeof(WORD)) {
+                DWORD sig = 0;
+                std::memcpy(&sig, ntBuf, sizeof(sig));
+                if (sig == IMAGE_NT_SIGNATURE) {
+                    IMAGE_FILE_HEADER fh{};
+                    std::memcpy(&fh, ntBuf + sizeof(DWORD), sizeof(fh));
+
+                    const uint8_t* opt = ntBuf + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER);
+                    const size_t optAvail = ntRead - (sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER));
+                    WORD optMagic = 0;
+                    if (optAvail >= sizeof(WORD)) {
+                        std::memcpy(&optMagic, opt, sizeof(optMagic));
+                    }
+                    if (optMagic == IMAGE_NT_OPTIONAL_HDR32_MAGIC &&
+                        optAvail >= offsetof(IMAGE_OPTIONAL_HEADER32, Subsystem) + sizeof(WORD)) {
+                        WORD sub = 0;
+                        std::memcpy(&sub, opt + offsetof(IMAGE_OPTIONAL_HEADER32, Subsystem), sizeof(sub));
+                        outInfo.valid     = true;
+                        outInfo.machine   = fh.Machine;
+                        outInfo.subsystem = sub;
+                        ok = true;
+                    } else if (optMagic == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
+                               optAvail >= offsetof(IMAGE_OPTIONAL_HEADER64, Subsystem) + sizeof(WORD)) {
+                        WORD sub = 0;
+                        std::memcpy(&sub, opt + offsetof(IMAGE_OPTIONAL_HEADER64, Subsystem), sizeof(sub));
+                        outInfo.valid     = true;
+                        outInfo.machine   = fh.Machine;
+                        outInfo.subsystem = sub;
+                        ok = true;
+                    }
+                }
+            }
+        }
+    }
+
+    CloseHandle(hFile);
+    return ok;
+}
+
+} // namespace
+
+uint16_t GetCurrentBinaryMachine() noexcept {
+#if defined(_M_ARM64) || defined(__aarch64__)
+    return IMAGE_FILE_MACHINE_ARM64;
+#elif defined(_WIN64)
+    return IMAGE_FILE_MACHINE_AMD64;
+#else
+    return IMAGE_FILE_MACHINE_I386;
+#endif
+}
+
+bool QueryExecutablePeInfo(const std::wstring& exePath, PeExecInfo& outInfo) {
+    outInfo = {};
+    if (exePath.empty()) return false;
+
+    std::wstring key = ToLowerW(exePath);
+    {
+        std::lock_guard<std::mutex> lock(g_peCacheMutex);
+        auto it = g_peInfoCache.find(key);
+        if (it != g_peInfoCache.end()) {
+            outInfo = it->second;
+            return outInfo.valid;
+        }
+    }
+
+    PeExecInfo probed{};
+    ProbePeHeadersFromFile(exePath, probed);
+
+    {
+        std::lock_guard<std::mutex> lock(g_peCacheMutex);
+        if (g_peInfoCache.size() > 512) {
+            g_peInfoCache.clear();
+        }
+        g_peInfoCache[std::move(key)] = probed;
+    }
+
+    outInfo = probed;
+    return outInfo.valid;
+}
+
+bool GetProcessFullImagePath(DWORD pid, std::wstring& outFullPath, std::wstring* outBaseNameLower) {
+    outFullPath.clear();
+    if (outBaseNameLower) outBaseNameLower->clear();
+    if (pid <= 4) return false;
+
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hProc) return false;
+
+    wchar_t path[MAX_PATH * 4]{};
+    DWORD len = _countof(path);
+    bool ok = (QueryFullProcessImageNameW(hProc, 0, path, &len) != FALSE && len > 0);
+    CloseHandle(hProc);
+    if (!ok) return false;
+
+    outFullPath.assign(path, len);
+    if (outBaseNameLower) {
+        size_t pos = outFullPath.find_last_of(L"\\/");
+        *outBaseNameLower = ToLowerW(pos == std::wstring::npos ? outFullPath : outFullPath.substr(pos + 1));
+    }
+    return true;
+}
+
+bool HasCodeIntegrityGuard(HANDLE hProcess) noexcept {
+    if (!hProcess) return false;
+    using FnGetProcessMitigationPolicy = BOOL(WINAPI*)(HANDLE, PROCESS_MITIGATION_POLICY, PVOID, SIZE_T);
+    static auto pGetPolicy = reinterpret_cast<FnGetProcessMitigationPolicy>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetProcessMitigationPolicy"));
+    if (!pGetPolicy) return false;
+
+    PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY sig{};
+    if (pGetPolicy(hProcess, ProcessSignaturePolicy, &sig, sizeof(sig))) {
+        return (sig.MicrosoftSignedOnly != 0) || (sig.StoreSignedOnly != 0);
+    }
+    return false;
+}
+
+bool IsCurrentProcessSandboxed() noexcept {
+    static const bool cached = []() -> bool {
+        HANDLE hTok = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hTok)) {
+            return true; // Fail safe: treat unknown token as restricted
+        }
+
+        BOOL isAppContainer = FALSE;
+        DWORD len = 0;
+        if (GetTokenInformation(hTok, TokenIsAppContainer, &isAppContainer, sizeof(isAppContainer), &len) &&
+            isAppContainer) {
+            CloseHandle(hTok);
+            return true;
+        }
+
+        // Check mandatory integrity level (< Medium means Low / Untrusted sandbox)
+        uint8_t ilBuf[256]{};
+        len = sizeof(ilBuf);
+        if (GetTokenInformation(hTok, TokenIntegrityLevel, ilBuf, len, &len)) {
+            auto* til = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(ilBuf);
+            if (til->Label.Sid) {
+                UCHAR* subCount = GetSidSubAuthorityCount(til->Label.Sid);
+                if (subCount && *subCount > 0) {
+                    DWORD rid = *GetSidSubAuthority(til->Label.Sid, static_cast<DWORD>(*subCount - 1));
+                    if (rid < SECURITY_MANDATORY_MEDIUM_RID) {
+                        CloseHandle(hTok);
+                        return true;
+                    }
+                }
+            }
+        }
+
+        CloseHandle(hTok);
+        return false;
+    }();
+    return cached;
+}
+
+uint32_t ClassifyModuleName(const std::wstring& modLower) noexcept {
+    if (modLower.empty()) return kFontModNone;
+    uint32_t f = kFontModNone;
+
+    if (modLower == L"saeot_hook64.dll" || modLower == L"saeot_hook32.dll" || modLower == L"saeot_hookarm64.dll") {
+        return kFontModSaeotHook;
+    }
+
+    if (modLower == L"gdi32.dll" || modLower == L"gdi32full.dll" || modLower == L"usp10.dll") {
+        f |= kFontModGdi;
+    }
+    if (modLower == L"dwrite.dll" || modLower == L"dwritecore.dll") {
+        f |= kFontModDirectWrite;
+    }
+    if (modLower == L"d2d1.dll") {
+        f |= kFontModDirect2D;
+    }
+    if (modLower == L"gdiplus.dll") {
+        f |= kFontModGdiPlus;
+    }
+    if (modLower == L"uxtheme.dll" || modLower == L"dwmapi.dll" || modLower == L"comctl32.dll") {
+        f |= kFontModShellUi;
+    }
+
+    // Qt 5 / Qt 6 (including debug 'd' suffix, custom builds, qwindows platform plugin, QtWebEngine)
+    if (StartsWith(modLower, L"qt5gui") || StartsWith(modLower, L"qt6gui") ||
+        StartsWith(modLower, L"qt5widgets") || StartsWith(modLower, L"qt6widgets") ||
+        StartsWith(modLower, L"qwindows") ||
+        StartsWith(modLower, L"qt5webengine") || StartsWith(modLower, L"qt6webengine")) {
+        f |= kFontModQt;
+    }
+
+    // Chromium / Edge / Electron / CEF / WebView2 / QtWebEngine / NW.js / Skia
+    if (modLower == L"chrome.dll" || modLower == L"chrome_elf.dll" ||
+        modLower == L"msedge.dll" || modLower == L"msedge_elf.dll" ||
+        modLower == L"libcef.dll" || modLower == L"nw.dll" ||
+        modLower == L"webview2loader.dll" || modLower == L"embeddedbrowserwebview.dll" ||
+        StartsWith(modLower, L"qt5webenginecore") || StartsWith(modLower, L"qt6webenginecore") ||
+        modLower == L"skia.dll" || modLower == L"libskia.dll") {
+        f |= kFontModChromiumSkia;
+    }
+
+    // WPF / .NET PresentationCore
+    if (StartsWith(modLower, L"wpfgfx") || StartsWith(modLower, L"presentationnative")) {
+        f |= kFontModWpf;
+    }
+
+    // Java AWT / Swing / JavaFX / JetBrains JBR
+    if (modLower == L"awt.dll" || modLower == L"fontmanager.dll" || modLower == L"prism_d3d.dll" || modLower == L"glass.dll") {
+        f |= kFontModJava;
+    }
+
+    // External bundled FreeType
+    if (StartsWith(modLower, L"freetype") || StartsWith(modLower, L"libfreetype")) {
+        f |= kFontModExternalFreeType;
+    }
+
+    // Other cross-platform GUI/rendering toolkits (GTK/Cairo/Pango, wxWidgets, Flutter, SDL)
+    if (StartsWith(modLower, L"libcairo") || modLower == L"cairo.dll" ||
+        StartsWith(modLower, L"libpango") || StartsWith(modLower, L"libgtk") ||
+        StartsWith(modLower, L"wxmsw") || modLower == L"flutter_windows.dll" ||
+        modLower == L"sdl2.dll" || modLower == L"sdl3.dll" || modLower == L"sdl2_ttf.dll") {
+        f |= kFontModToolkitOther;
+    }
+
+    return f;
+}
+
+uint32_t ClassifyProcessRenderingModules(DWORD pid) {
+    if (pid <= 4) return kFontModNone;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snap == INVALID_HANDLE_VALUE) return kFontModNone;
+
+    uint32_t flags = kFontModNone;
+    MODULEENTRY32W me{};
+    me.dwSize = sizeof(me);
+    if (Module32FirstW(snap, &me)) {
+        do {
+            flags |= ClassifyModuleName(ToLowerW(me.szModule));
+        } while (Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
+    return flags;
+}
+
+std::wstring FormatRenderingModulesSummary(uint32_t flags) {
+    std::wstring out;
+    auto add = [&](uint32_t bit, const wchar_t* label) {
+        if ((flags & bit) == 0) return;
+        if (!out.empty()) out += L", ";
+        out += label;
+    };
+    add(kFontModGdi,              L"GDI");
+    add(kFontModDirectWrite,      L"DirectWrite");
+    add(kFontModDirect2D,         L"Direct2D");
+    add(kFontModGdiPlus,          L"GDI+");
+    add(kFontModQt,               L"Qt");
+    add(kFontModChromiumSkia,     L"Chromium/Skia");
+    add(kFontModWpf,              L"WPF");
+    add(kFontModJava,             L"Java/AWT");
+    add(kFontModExternalFreeType, L"FreeType");
+    add(kFontModToolkitOther,     L"GTK/SDL/Flutter");
+    return out.empty() ? L"-" : out;
+}
+
+void InvalidateRuntimeEngineCache() noexcept {
+    // Only invalidate if not yet confirmed true (once Chromium/Skia is loaded, it stays loaded)
+    int expected = 0;
+    g_skiaRuntimeState.compare_exchange_strong(expected, -1, std::memory_order_release);
+}
+
+bool IsCurrentProcessSkiaChromiumRuntime() noexcept {
+    int st = g_skiaRuntimeState.load(std::memory_order_acquire);
+    if (st >= 0) {
+        return st != 0;
+    }
+
+    bool detected = false;
+
+    // 1. Check loaded Chromium / Edge / CEF / QtWebEngine / NW.js / Skia modules (zero app-name hardcoding!)
+    static const wchar_t* kChromiumMods[] = {
+        L"chrome.dll",
+        L"chrome_elf.dll",
+        L"msedge.dll",
+        L"msedge_elf.dll",
+        L"libcef.dll",
+        L"qt6webenginecore.dll",
+        L"qt5webenginecore.dll",
+        L"nw.dll",
+        L"skia.dll",
+        L"libskia.dll"
+    };
+    for (const wchar_t* mod : kChromiumMods) {
+        if (GetModuleHandleW(mod) != nullptr) {
+            detected = true;
+            break;
+        }
+    }
+
+    // 2. Check standard Chromium/Electron main-executable exports (works for EVERY Electron/Chromium fork:
+    //    VS Code, Cursor, Discord, Slack, Notion, Obsidian, Teams, Spotify, Brave, Vivaldi, Arc, Dia, Comet, etc.)
+    if (!detected) {
+        HMODULE hSelf = GetModuleHandleW(nullptr);
+        if (hSelf) {
+            if (GetProcAddress(hSelf, "GetHandleVerifier") != nullptr ||
+                GetProcAddress(hSelf, "IsSandboxedProcess") != nullptr) {
+                detected = true;
+            }
+        }
+    }
+
+    g_skiaRuntimeState.store(detected ? 1 : 0, std::memory_order_release);
+    return detected;
+}
+
+} // namespace saeot

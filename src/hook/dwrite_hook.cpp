@@ -1,5 +1,6 @@
 #include "dwrite_hook.h"
 #include "hook_state.h"
+#include "../common/saeot_process_probe.h"
 
 #include <dwrite.h>
 #include <dwrite_1.h>
@@ -18,34 +19,15 @@
 
 namespace saeot::hook {
 
-static bool DetectSkiaChromiumProcess() {
-    std::wstring p = GetCurrentProcessNameLower();
-    static const wchar_t* kHosts[] = {
-        L"chrome.exe", L"chrome_proxy.exe",
-        L"msedge.exe", L"msedge_proxy.exe", L"msedgewebview2.exe",
-        L"brave.exe", L"opera.exe", L"vivaldi.exe", L"whale.exe", L"arc.exe",
-        L"chromium.exe", L"thorium.exe", L"comet.exe", L"dia.exe",
-        L"electron.exe", L"code.exe", L"code - insiders.exe", L"cursor.exe",
-        L"discord.exe", L"slack.exe", L"notion.exe", L"obsidian.exe",
-        L"teams.exe", L"ms-teams.exe", L"spotify.exe",
-        L"qtwebengineprocess.exe", L"jcef_helper.exe", L"obs-browser-page.exe",
-        L"steamwebhelper.exe", L"cefclient.exe", L"cefsimple.exe",
-        L"nw.exe", L"webviewhost.exe"
-    };
-    for (const wchar_t* h : kHosts) {
-        if (p == h) return true;
-    }
-    return false;
-}
-
+// Generalized runtime Chromium / Skia / Electron / CEF / QtWebEngine / WebView2 detection
+// (ZERO hardcoded app-name lists — inspects loaded runtime DLLs & main-exe exports dynamically!).
 static bool IsSkiaChromiumProcess() noexcept {
-    static const bool cached = DetectSkiaChromiumProcess();
-    return cached;
+    return IsCurrentProcessSkiaChromiumRuntime();
 }
 
 static bool ShouldRedirectLocalLoaderForEbdt() noexcept {
-    static const bool cached = DetectSkiaChromiumProcess() || (GetCurrentProcessNameLower() == L"saeot_tests.exe");
-    return cached;
+    static const bool isTestRunner = (GetCurrentProcessNameLower() == L"saeot_tests.exe");
+    return isTestRunner || IsCurrentProcessSkiaChromiumRuntime();
 }
 
 static thread_local bool t_bypassLocalLoaderRedirect = false;
@@ -660,6 +642,8 @@ private:
 using FnDWriteCreateFactory = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
 static FnDWriteCreateFactory g_origDWriteCreateFactory = nullptr;
 static void* g_targetDWriteCreateFactory = nullptr;
+static FnDWriteCreateFactory g_origDWriteCoreCreateFactory = nullptr;
+static void* g_targetDWriteCoreCreateFactory = nullptr;
 static std::mutex g_vtableHookMutex;
 static constexpr size_t kMaxSeenFaceVtables = 4;
 static std::atomic<void*> g_seenFaceVtables[kMaxSeenFaceVtables]{};
@@ -668,6 +652,8 @@ static std::mutex g_ebdtRedirectMutex;
 static std::unordered_map<std::wstring, std::wstring> g_ebdtRedirectCache;
 static LONG g_ebdtRedirectCacheGen = -1;
 static IDWriteFactory* g_redirectIsolatedFactory = nullptr;
+
+static thread_local bool t_batchDWriteHooks = false;
 
 template <typename Tag, typename Ret, typename... Args>
 struct VTableSlotTable {
@@ -696,7 +682,8 @@ struct VTableSlotTable {
             reinterpret_cast<void*>(&Thunk<3>)
         };
         if (MH_CreateHook(target, kThunks[freeSlot], reinterpret_cast<void**>(&origs[freeSlot])) == MH_OK) {
-            if (MH_EnableHook(target) == MH_OK) {
+            MH_STATUS enSt = t_batchDWriteHooks ? MH_QueueEnableHook(target) : MH_EnableHook(target);
+            if (enSt == MH_OK) {
                 targets[freeSlot] = target;
                 return true;
             }
@@ -1124,17 +1111,21 @@ struct TagCreateAnalysis0 {
         IDWriteGlyphRunAnalysis** glyphRunAnalysis)
     {
         const bool dwActive = GetHookState().IsDWriteActive();
+        const bool origWasAliased = (renderingMode == DWRITE_RENDERING_MODE_ALIASED);
         if (dwActive) {
             const SaeotConfig cfg = GetHookState().GetEffectiveConfig();
-            if (cfg.ignoreEmbeddedBitmaps != 0 && cfg.renderMode != kRenderModeAliasedMono &&
-                (renderingMode == DWRITE_RENDERING_MODE_GDI_CLASSIC || renderingMode == DWRITE_RENDERING_MODE_GDI_NATURAL)) {
-                renderingMode = DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+            if (cfg.ignoreEmbeddedBitmaps != 0 && cfg.renderMode != kRenderModeAliasedMono) {
+                if (renderingMode == DWRITE_RENDERING_MODE_ALIASED ||
+                    renderingMode == DWRITE_RENDERING_MODE_GDI_CLASSIC ||
+                    renderingMode == DWRITE_RENDERING_MODE_GDI_NATURAL) {
+                    renderingMode = DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+                }
             }
         }
         HRESULT hr = orig(self, glyphRun, pixelsPerDip, transform, renderingMode,
                           measuringMode, baselineOriginX, baselineOriginY, glyphRunAnalysis);
         if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && dwActive) {
-            bool prefer1x1 = (renderingMode == DWRITE_RENDERING_MODE_ALIASED);
+            bool prefer1x1 = origWasAliased;
             DWORD exCode = 0;
             SafeTryWrapAnalysis(glyphRun, pixelsPerDip, transform, baselineOriginX, baselineOriginY, prefer1x1, glyphRunAnalysis, &exCode);
             if (exCode != 0) {
@@ -1923,25 +1914,46 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
                 sysCol->Release();
             }
         }
-        // Probe one tiny 1x1 IDWriteBitmapRenderTarget so GDI-interop DirectWrite DrawGlyphRun
-        // (RichEdit, Office/Outlook, Scintilla DWrite, custom IDWriteTextRenderer) is hooked immediately!
+        // Probe one tiny 1x1 IDWriteBitmapRenderTarget AND a GDI-interop IDWriteFontFace
+        // so RichEdit / Office / Scintilla / Qt QWindowsFontEngineDirectWrite (CreateFontFaceFromHdc)
+        // have ALL distinct vtables hooked before the very first draw call!
         if (!TblBitmapDrawGlyphRun::FirstOrig()) {
             IDWriteGdiInterop* gdiInterop = nullptr;
             if (SUCCEEDED(fac0->GetGdiInterop(&gdiInterop)) && gdiInterop) {
                 IDWriteBitmapRenderTarget* probeRt = nullptr;
                 if (SUCCEEDED(gdiInterop->CreateBitmapRenderTarget(nullptr, 1, 1, &probeRt)) && probeRt) {
-                    std::lock_guard<std::mutex> lock(g_vtableHookMutex);
-                    void** rtVtbl = *reinterpret_cast<void***>(probeRt);
-                    // Verified Windows 11 SDK 10.0.26100.0 dwrite.h: slot 3 = IDWriteBitmapRenderTarget::DrawGlyphRun
-                    if (rtVtbl) TblBitmapDrawGlyphRun::HookLocked(rtVtbl[3]);
+                    {
+                        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                        void** rtVtbl = *reinterpret_cast<void***>(probeRt);
+                        // Verified Windows 11 SDK 10.0.26100.0 dwrite.h: slot 3 = IDWriteBitmapRenderTarget::DrawGlyphRun
+                        if (rtVtbl) TblBitmapDrawGlyphRun::HookLocked(rtVtbl[3]);
 
-                    IDWriteBitmapRenderTarget1* rt1 = nullptr;
-                    if (SUCCEEDED(probeRt->QueryInterface(__uuidof(IDWriteBitmapRenderTarget1), reinterpret_cast<void**>(&rt1))) && rt1) {
-                        void** rt1Vtbl = *reinterpret_cast<void***>(rt1);
-                        // Verified Windows 11 SDK 10.0.26100.0 dwrite_1.h: slot 12 = IDWriteBitmapRenderTarget1::SetTextAntialiasMode
-                        if (rt1Vtbl) TblBitmapSetTextAA::HookLocked(rt1Vtbl[12]);
-                        rt1->Release();
+                        IDWriteBitmapRenderTarget1* rt1 = nullptr;
+                        if (SUCCEEDED(probeRt->QueryInterface(__uuidof(IDWriteBitmapRenderTarget1), reinterpret_cast<void**>(&rt1))) && rt1) {
+                            void** rt1Vtbl = *reinterpret_cast<void***>(rt1);
+                            // Verified Windows 11 SDK 10.0.26100.0 dwrite_1.h: slot 12 = IDWriteBitmapRenderTarget1::SetTextAntialiasMode
+                            if (rt1Vtbl) TblBitmapSetTextAA::HookLocked(rt1Vtbl[12]);
+                            rt1->Release();
+                        }
                     }
+
+                    // Also probe CreateFontFaceFromHdc (used by Qt QWindowsFontEngineDirectWrite!)
+                    if (HDC memDc = probeRt->GetMemoryDC()) {
+                        HFONT probeFont = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                            DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+                        if (probeFont) {
+                            HGDIOBJ oldF = SelectObject(memDc, probeFont);
+                            IDWriteFontFace* hdcFace = nullptr;
+                            if (SUCCEEDED(gdiInterop->CreateFontFaceFromHdc(memDc, &hdcFace)) && hdcFace) {
+                                HookFontFaceVTableIfNew(hdcFace);
+                                hdcFace->Release();
+                            }
+                            SelectObject(memDc, oldF);
+                            DeleteObject(probeFont);
+                        }
+                    }
+
                     probeRt->Release();
                 }
                 gdiInterop->Release();
@@ -1994,39 +2006,86 @@ static HRESULT WINAPI Hook_DWriteCreateFactory(
     return hr;
 }
 
+static HRESULT WINAPI Hook_DWriteCoreCreateFactory(
+    DWRITE_FACTORY_TYPE factoryType,
+    REFIID iid,
+    IUnknown** factory)
+{
+    HRESULT hr = g_origDWriteCoreCreateFactory(factoryType, iid, factory);
+    if (SUCCEEDED(hr) && factory && *factory) {
+        HookFactoryVTableOnce(*factory);
+    }
+    return hr;
+}
+
 bool IsDirectWriteHookInstalled() noexcept {
     return g_targetDWriteCreateFactory != nullptr;
 }
 
+bool IsDirectWriteCoreHookInstalled() noexcept {
+    return g_targetDWriteCoreCreateFactory != nullptr;
+}
+
 bool InstallDirectWriteHooks() {
+    struct BatchGuard {
+        bool prev;
+        BatchGuard() noexcept : prev(t_batchDWriteHooks) { t_batchDWriteHooks = true; }
+        ~BatchGuard() noexcept { t_batchDWriteHooks = prev; }
+    } batchGuard;
+
+    bool anyOk = false;
+
+    // 1. Standard OS dwrite.dll
     HMODULE hDWrite = GetModuleHandleW(L"dwrite.dll");
-    if (!hDWrite) return false;
-    if (g_targetDWriteCreateFactory) return true; // Already installed
-
-    g_targetDWriteCreateFactory = reinterpret_cast<void*>(GetProcAddress(hDWrite, "DWriteCreateFactory"));
-    if (!g_targetDWriteCreateFactory) return false;
-
-    if (MH_CreateHook(g_targetDWriteCreateFactory, reinterpret_cast<void*>(&Hook_DWriteCreateFactory),
-                      reinterpret_cast<void**>(&g_origDWriteCreateFactory)) != MH_OK) {
-        g_targetDWriteCreateFactory = nullptr;
-        return false;
+    if (hDWrite && !g_targetDWriteCreateFactory) {
+        g_targetDWriteCreateFactory = reinterpret_cast<void*>(GetProcAddress(hDWrite, "DWriteCreateFactory"));
+        if (g_targetDWriteCreateFactory) {
+            if (MH_CreateHook(g_targetDWriteCreateFactory, reinterpret_cast<void*>(&Hook_DWriteCreateFactory),
+                              reinterpret_cast<void**>(&g_origDWriteCreateFactory)) == MH_OK) {
+                MH_QueueEnableHook(g_targetDWriteCreateFactory);
+                // Probe BOTH SHARED and ISOLATED factories right away so already-running apps get hooked immediately!
+                IUnknown* probeShared = nullptr;
+                if (SUCCEEDED(g_origDWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &probeShared)) && probeShared) {
+                    HookFactoryVTableOnce(probeShared);
+                    probeShared->Release();
+                }
+                IUnknown* probeIsolated = nullptr;
+                if (SUCCEEDED(g_origDWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), &probeIsolated)) && probeIsolated) {
+                    HookFactoryVTableOnce(probeIsolated);
+                    probeIsolated->Release();
+                }
+                anyOk = true;
+            } else {
+                g_targetDWriteCreateFactory = nullptr;
+            }
+        }
+    } else if (g_targetDWriteCreateFactory) {
+        anyOk = true;
     }
-    MH_EnableHook(g_targetDWriteCreateFactory);
 
-    // Probe BOTH SHARED (used by Chrome Browser, Edge, Explorer, WinUI, Electron) and ISOLATED
-    // factories right away so already-running apps get hooked across all concrete vtables immediately!
-    IUnknown* probeShared = nullptr;
-    if (SUCCEEDED(g_origDWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &probeShared)) && probeShared) {
-        HookFactoryVTableOnce(probeShared);
-        probeShared->Release();
-    }
-    IUnknown* probeIsolated = nullptr;
-    if (SUCCEEDED(g_origDWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), &probeIsolated)) && probeIsolated) {
-        HookFactoryVTableOnce(probeIsolated);
-        probeIsolated->Release();
+    // 2. Windows App SDK / WinUI 3 DWriteCore.dll (uses its own DirectWrite binary & vtables!)
+    HMODULE hDWriteCore = GetModuleHandleW(L"DWriteCore.dll");
+    if (hDWriteCore && !g_targetDWriteCoreCreateFactory) {
+        g_targetDWriteCoreCreateFactory = reinterpret_cast<void*>(GetProcAddress(hDWriteCore, "DWriteCoreCreateFactory"));
+        if (g_targetDWriteCoreCreateFactory) {
+            if (MH_CreateHook(g_targetDWriteCoreCreateFactory, reinterpret_cast<void*>(&Hook_DWriteCoreCreateFactory),
+                              reinterpret_cast<void**>(&g_origDWriteCoreCreateFactory)) == MH_OK) {
+                MH_QueueEnableHook(g_targetDWriteCoreCreateFactory);
+                IUnknown* probeCore = nullptr;
+                if (SUCCEEDED(g_origDWriteCoreCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &probeCore)) && probeCore) {
+                    HookFactoryVTableOnce(probeCore);
+                    probeCore->Release();
+                }
+                anyOk = true;
+            } else {
+                g_targetDWriteCoreCreateFactory = nullptr;
+            }
+        }
+    } else if (g_targetDWriteCoreCreateFactory) {
+        anyOk = true;
     }
 
-    return true;
+    return anyOk;
 }
 
 void UninstallDirectWriteHooks() {
@@ -2061,6 +2120,12 @@ void UninstallDirectWriteHooks() {
         TblCreateParams0::UnhookAllLocked();
         TblCreateCustomParams0::UnhookAllLocked();
 
+        if (g_targetDWriteCoreCreateFactory) {
+            MH_DisableHook(g_targetDWriteCoreCreateFactory);
+            MH_RemoveHook(g_targetDWriteCoreCreateFactory);
+            g_targetDWriteCoreCreateFactory = nullptr;
+            g_origDWriteCoreCreateFactory = nullptr;
+        }
         if (g_targetDWriteCreateFactory) {
             MH_DisableHook(g_targetDWriteCreateFactory);
             MH_RemoveHook(g_targetDWriteCreateFactory);

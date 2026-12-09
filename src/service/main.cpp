@@ -56,17 +56,17 @@ void CALLBACK OnDesktopWindowEvent(
     DWORD pid = 0;
     GetWindowThreadProcessId(top, &pid);
     if (pid > 4 && pid != GetCurrentProcessId()) {
-        if (event == EVENT_OBJECT_CREATE && svc::IsPidSettled(pid)) {
-            // Fast ~5ns exit for already-injected processes creating child/popup/tooltip windows!
+        if (event == EVENT_OBJECT_CREATE && svc::IsPidSettledOrBackingOff(pid)) {
+            // Fast ~5ns exit for already-injected or backoff-throttled processes creating child/popup/tooltip windows!
             return;
         }
         if (event == EVENT_OBJECT_NAMECHANGE) {
-            // Browser/Electron tab switches & navigations change the top-level window title immediately.
-            // Throttle to 400ms and only scan siblings for Chromium/Electron windows (zero overhead elsewhere!).
+            // Multi-process GUI tab switches & navigations change the top-level window title immediately.
+            // Throttle to 400ms and only scan siblings for multi-process GUI/Chromium/WebEngine apps!
             static ULONGLONG s_lastTabScanTick = 0;
             ULONGLONG now = GetTickCount64();
             if (now - s_lastTabScanTick < 400ULL) return;
-            if (!svc::IsChromiumProcessByPid(pid)) return;
+            if (!svc::IsMultiProcessGuiPid(pid)) return;
             s_lastTabScanTick = now;
         }
         svc::InjectGuiProcessByPid(pid, g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
@@ -234,7 +234,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     HANDLE hStopEvent = CreateEventW(nullptr, TRUE, FALSE, L"Local\\SaeotDaemonStopEvent");
 
     ULONGLONG lastReconcileTick = GetTickCount64();
-    ULONGLONG lastChromiumTick  = lastReconcileTick;
+    ULONGLONG lastDeltaTick     = lastReconcileTick;
     bool wasActive = shared.IsRenderingActive();
     LONG lastSyncedGen = shared.Get()->generation;
 
@@ -279,7 +279,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             InterlockedExchange(&shared.Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
             BroadcastSystemFontRefresh();
             lastReconcileTick = GetTickCount64();
-            lastChromiumTick  = lastReconcileTick;
+            lastDeltaTick     = lastReconcileTick;
             wasActive = true;
         } else if (isActive && wasActive && shared.Get()->generation != lastSyncedGen) {
             lastSyncedGen = shared.Get()->generation;
@@ -300,17 +300,18 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             wasActive = false;
         }
 
-        // Fast 2-second Chromium/Electron sibling sweep + 10-second full desktop reconciliation
+        // Fast 500ms new-GUI-process delta sweep (catches fast-starting GUI apps spawned from CLI tools
+        // like git/p4/pwsh as well as new browser/WebEngine/CEF children!) + 10s full reconciliation sweep
         ULONGLONG now = GetTickCount64();
         if (isActive && (now - lastReconcileTick >= 10000ULL)) {
             lastReconcileTick = now;
-            lastChromiumTick  = now;
+            lastDeltaTick     = now;
             svc::ScanAndInjectDesktopProcesses(
                 g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
             InterlockedExchange(&shared.Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
-        } else if (isActive && (now - lastChromiumTick >= 2000ULL)) {
-            lastChromiumTick = now;
-            svc::ScanAndInjectChromiumSiblings(
+        } else if (isActive && (now - lastDeltaTick >= 500ULL)) {
+            lastDeltaTick = now;
+            svc::ScanAndInjectNewGuiProcesses(
                 g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
             InterlockedExchange(&shared.Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
         }

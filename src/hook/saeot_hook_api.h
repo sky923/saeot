@@ -26,12 +26,17 @@ typedef enum MH_STATUS {
     MH_ERROR_MEMORY_PROTECT
 } MH_STATUS;
 
+#define MH_ALL_HOOKS NULL
+
 MH_STATUS WINAPI MH_Initialize(VOID);
 MH_STATUS WINAPI MH_Uninitialize(VOID);
 MH_STATUS WINAPI MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID* ppOriginal);
 MH_STATUS WINAPI MH_RemoveHook(LPVOID pTarget);
 MH_STATUS WINAPI MH_EnableHook(LPVOID pTarget);
 MH_STATUS WINAPI MH_DisableHook(LPVOID pTarget);
+MH_STATUS WINAPI MH_QueueEnableHook(LPVOID pTarget);
+MH_STATUS WINAPI MH_QueueDisableHook(LPVOID pTarget);
+MH_STATUS WINAPI MH_ApplyQueued(VOID);
 
 } // extern "C"
 

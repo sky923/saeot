@@ -376,6 +376,10 @@ using FnGdipCreateMatrix         = int(WINAPI*)(void** matrix);
 using FnGdipDeleteMatrix         = int(WINAPI*)(void* matrix);
 using FnGdipGetWorldTransform    = int(WINAPI*)(void* graphics, void* matrix);
 using FnGdipIsMatrixIdentity     = int(WINAPI*)(void* matrix, BOOL* result);
+using FnGdipGetStringFormatFlags = int(WINAPI*)(const void* format, INT* flags);
+using FnGdipGetStringFormatAlign = int(WINAPI*)(const void* format, INT* align);
+using FnGdipGetStringFormatLineAlign = int(WINAPI*)(const void* format, INT* align);
+using FnGdipGetStringFormatTrimming  = int(WINAPI*)(const void* format, INT* trimming);
 
 static FnGdipSetTextRenderingHint g_origGdipSetTextRenderingHint = nullptr;
 static FnGdipDrawString           g_origGdipDrawString           = nullptr;
@@ -389,6 +393,10 @@ static FnGdipCreateMatrix         g_pGdipCreateMatrix            = nullptr;
 static FnGdipDeleteMatrix         g_pGdipDeleteMatrix            = nullptr;
 static FnGdipGetWorldTransform    g_pGdipGetWorldTransform       = nullptr;
 static FnGdipIsMatrixIdentity     g_pGdipIsMatrixIdentity        = nullptr;
+static FnGdipGetStringFormatFlags g_pGdipGetStringFormatFlags    = nullptr;
+static FnGdipGetStringFormatAlign g_pGdipGetStringFormatAlign    = nullptr;
+static FnGdipGetStringFormatLineAlign g_pGdipGetStringFormatLineAlign = nullptr;
+static FnGdipGetStringFormatTrimming  g_pGdipGetStringFormatTrimming  = nullptr;
 
 static void* g_targetGdipSetTextRenderingHint = nullptr;
 static void* g_targetGdipDrawString           = nullptr;
@@ -408,8 +416,8 @@ static bool StringContainsEmoji(const WCHAR* str, int len) noexcept {
     return false;
 }
 
-static bool TryDrawGdiPlusEmojiViaMacOS(
-    void* graphics, const WCHAR* str, int len, const void* font, const GpRectF* layoutRect, const void* brush)
+static bool TryDrawGdiPlusTextViaMacOS(
+    void* graphics, const WCHAR* str, int len, const void* font, const GpRectF* layoutRect, const void* fmt, const void* brush)
 {
     if (!graphics || !str || len <= 0 || !font || !layoutRect || !brush) return false;
     if (!g_pGdipGetDC || !g_pGdipReleaseDC || !g_pGdipGetLogFontW || !g_pGdipGetBrushType || !g_pGdipGetSolidFillColor) {
@@ -417,7 +425,29 @@ static bool TryDrawGdiPlusEmojiViaMacOS(
     }
     // Keep multi-line wrapped strings on native GDI+ path if newlines are present
     for (int i = 0; i < len; ++i) {
-        if (str[i] == L'\n' || str[i] == L'\r') return false;
+        if (str[i] == L'\n' || str[i] == L'\r' || str[i] == L'\t') return false;
+    }
+
+    // Inspect optional StringFormat: support standard single-line horizontal text (Near/Center/Far)
+    // used by .NET WinForms / GDI+ apps while safely passing vertical, RTL, or trimmed/wrapped blocks to GDI+.
+    UINT gdiHAlign = TA_LEFT;
+    int lineAlign = 0; // StringAlignmentNear
+    bool noClip = false;
+    if (fmt != nullptr) {
+        if (!g_pGdipGetStringFormatFlags || !g_pGdipGetStringFormatAlign || !g_pGdipGetStringFormatLineAlign) {
+            return false;
+        }
+        INT flags = 0, hAlign = 0, vAlign = 0;
+        if (g_pGdipGetStringFormatFlags(fmt, &flags) != 0) return false;
+        // Reject RTL (0x0001), Vertical (0x0002), DisplayFormatControl (0x0020)
+        if ((flags & (0x0001 | 0x0002 | 0x0020)) != 0) return false;
+        noClip = (flags & 0x4000 /*StringFormatFlagsNoClip*/) != 0;
+
+        if (g_pGdipGetStringFormatAlign(fmt, &hAlign) != 0) return false;
+        if (g_pGdipGetStringFormatLineAlign(fmt, &vAlign) != 0) return false;
+        if (hAlign == 1) gdiHAlign = TA_CENTER;
+        else if (hAlign == 2) gdiHAlign = TA_RIGHT;
+        lineAlign = vAlign;
     }
 
     // DPI/Scale safety: only route through raw pixel GdipGetDC when PageUnit is Display/Pixel
@@ -446,6 +476,8 @@ static bool TryDrawGdiPlusEmojiViaMacOS(
     }
     DWORD argb = 0xFF000000u;
     if (g_pGdipGetSolidFillColor(brush, &argb) != 0) return false;
+    // Skip semi-transparent GDI+ brushes (let native GDI+ composite alpha brushes)
+    if (((argb >> 24) & 0xFFu) < 250u) return false;
 
     LOGFONTW lf{};
     if (g_pGdipGetLogFontW(font, graphics, &lf) != 0) return false;
@@ -460,22 +492,48 @@ static bool TryDrawGdiPlusEmojiViaMacOS(
         int oldBk = SetBkMode(hdc, TRANSPARENT);
         COLORREF oldCol = SetTextColor(hdc, RGB((argb >> 16) & 0xFFu, (argb >> 8) & 0xFFu, argb & 0xFFu));
 
-        UINT opts = 0;
-        RECT clipRc{};
-        const RECT* pClip = nullptr;
-        if (layoutRect->Width > 0.0f && layoutRect->Height > 0.0f) {
-            clipRc.left   = static_cast<LONG>(std::floor(layoutRect->X));
-            clipRc.top    = static_cast<LONG>(std::floor(layoutRect->Y));
-            clipRc.right  = static_cast<LONG>(std::ceil(layoutRect->X + layoutRect->Width));
-            clipRc.bottom = static_cast<LONG>(std::ceil(layoutRect->Y + layoutRect->Height));
-            opts = ETO_CLIPPED;
-            pClip = &clipRc;
+        // If layoutRect has a bounded width and text exceeds it (would wrap or ellipsis-trim), fall back to GDI+!
+        bool fitsSingleLine = true;
+        TEXTMETRICW tm{};
+        GetTextMetricsW(hdc, &tm);
+        if (layoutRect->Width > 0.0f && fmt != nullptr) {
+            SIZE sz{};
+            if (GetTextExtentPoint32W(hdc, str, len, &sz) && sz.cx > static_cast<LONG>(std::ceil(layoutRect->Width)) + 1) {
+                fitsSingleLine = false;
+            }
         }
 
-        // Routed directly through Saeot's hooked ExtTextOutW (macOS FreeType + Full-Color Emoji!)
-        ok = (ExtTextOutW(hdc, static_cast<int>(std::lround(layoutRect->X)),
-                          static_cast<int>(std::lround(layoutRect->Y)),
-                          opts, pClip, str, static_cast<UINT>(len), nullptr) != FALSE);
+        if (fitsSingleLine) {
+            UINT oldAlign = SetTextAlign(hdc, gdiHAlign | TA_TOP);
+            float drawX = layoutRect->X;
+            float drawY = layoutRect->Y;
+            if (layoutRect->Width > 0.0f) {
+                if (gdiHAlign == TA_CENTER) drawX = layoutRect->X + layoutRect->Width * 0.5f;
+                else if (gdiHAlign == TA_RIGHT) drawX = layoutRect->X + layoutRect->Width;
+            }
+            if (layoutRect->Height > 0.0f && tm.tmHeight > 0) {
+                if (lineAlign == 1 /*Center*/) drawY = layoutRect->Y + (layoutRect->Height - static_cast<float>(tm.tmHeight)) * 0.5f;
+                else if (lineAlign == 2 /*Far*/) drawY = layoutRect->Y + (layoutRect->Height - static_cast<float>(tm.tmHeight));
+            }
+
+            UINT opts = 0;
+            RECT clipRc{};
+            const RECT* pClip = nullptr;
+            if (!noClip && layoutRect->Width > 0.0f && layoutRect->Height > 0.0f) {
+                clipRc.left   = static_cast<LONG>(std::floor(layoutRect->X));
+                clipRc.top    = static_cast<LONG>(std::floor(layoutRect->Y));
+                clipRc.right  = static_cast<LONG>(std::ceil(layoutRect->X + layoutRect->Width));
+                clipRc.bottom = static_cast<LONG>(std::ceil(layoutRect->Y + layoutRect->Height));
+                opts = ETO_CLIPPED;
+                pClip = &clipRc;
+            }
+
+            // Routed directly through Saeot's hooked ExtTextOutW (macOS FreeType + Full-Color Emoji!)
+            ok = (ExtTextOutW(hdc, static_cast<int>(std::lround(drawX)),
+                              static_cast<int>(std::lround(drawY)),
+                              opts, pClip, str, static_cast<UINT>(len), nullptr) != FALSE);
+            SetTextAlign(hdc, oldAlign);
+        }
 
         SetTextColor(hdc, oldCol);
         SetBkMode(hdc, oldBk);
@@ -495,14 +553,8 @@ static int WINAPI Hook_GdipDrawString(
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiPlusActive() && str) {
         int actualLen = (len < 0) ? static_cast<int>(wcslen(str)) : len;
         if (actualLen > 0 && actualLen <= 2048) {
-            SaeotConfig cfg = state.GetEffectiveConfig();
-            bool hasEmoji = cfg.enableColorEmoji && StringContainsEmoji(str, actualLen);
-            // Route emoji strings (for full-color emojis!) and simple unformatted single-line GDI+ text
-            // directly through our macOS FreeType GDI pipeline!
-            if (hasEmoji || fmt == nullptr) {
-                if (TryDrawGdiPlusEmojiViaMacOS(graphics, str, actualLen, font, layoutRect, brush)) {
-                    return 0; // Gdiplus::Ok
-                }
+            if (TryDrawGdiPlusTextViaMacOS(graphics, str, actualLen, font, layoutRect, fmt, brush)) {
+                return 0; // Gdiplus::Ok
             }
         }
     }
@@ -541,15 +593,19 @@ bool InstallGdiPlusHooks() {
     g_pGdipGetPageUnit       = reinterpret_cast<FnGdipGetPageUnit>(GetProcAddress(hGdip, "GdipGetPageUnit"));
     g_pGdipCreateMatrix      = reinterpret_cast<FnGdipCreateMatrix>(GetProcAddress(hGdip, "GdipCreateMatrix"));
     g_pGdipDeleteMatrix      = reinterpret_cast<FnGdipDeleteMatrix>(GetProcAddress(hGdip, "GdipDeleteMatrix"));
-    g_pGdipGetWorldTransform = reinterpret_cast<FnGdipGetWorldTransform>(GetProcAddress(hGdip, "GdipGetWorldTransform"));
-    g_pGdipIsMatrixIdentity  = reinterpret_cast<FnGdipIsMatrixIdentity>(GetProcAddress(hGdip, "GdipIsMatrixIdentity"));
+    g_pGdipGetWorldTransform       = reinterpret_cast<FnGdipGetWorldTransform>(GetProcAddress(hGdip, "GdipGetWorldTransform"));
+    g_pGdipIsMatrixIdentity        = reinterpret_cast<FnGdipIsMatrixIdentity>(GetProcAddress(hGdip, "GdipIsMatrixIdentity"));
+    g_pGdipGetStringFormatFlags    = reinterpret_cast<FnGdipGetStringFormatFlags>(GetProcAddress(hGdip, "GdipGetStringFormatFlags"));
+    g_pGdipGetStringFormatAlign    = reinterpret_cast<FnGdipGetStringFormatAlign>(GetProcAddress(hGdip, "GdipGetStringFormatAlign"));
+    g_pGdipGetStringFormatLineAlign = reinterpret_cast<FnGdipGetStringFormatLineAlign>(GetProcAddress(hGdip, "GdipGetStringFormatLineAlign"));
+    g_pGdipGetStringFormatTrimming  = reinterpret_cast<FnGdipGetStringFormatTrimming>(GetProcAddress(hGdip, "GdipGetStringFormatTrimming"));
 
     bool ok = false;
     g_targetGdipSetTextRenderingHint = reinterpret_cast<void*>(GetProcAddress(hGdip, "GdipSetTextRenderingHint"));
     if (g_targetGdipSetTextRenderingHint) {
         if (MH_CreateHook(g_targetGdipSetTextRenderingHint, reinterpret_cast<void*>(&Hook_GdipSetTextRenderingHint),
                           reinterpret_cast<void**>(&g_origGdipSetTextRenderingHint)) == MH_OK) {
-            MH_EnableHook(g_targetGdipSetTextRenderingHint);
+            MH_QueueEnableHook(g_targetGdipSetTextRenderingHint);
             ok = true;
         } else {
             g_targetGdipSetTextRenderingHint = nullptr;
@@ -560,7 +616,7 @@ bool InstallGdiPlusHooks() {
     if (g_targetGdipDrawString) {
         if (MH_CreateHook(g_targetGdipDrawString, reinterpret_cast<void*>(&Hook_GdipDrawString),
                           reinterpret_cast<void**>(&g_origGdipDrawString)) == MH_OK) {
-            MH_EnableHook(g_targetGdipDrawString);
+            MH_QueueEnableHook(g_targetGdipDrawString);
             ok = true;
         } else {
             g_targetGdipDrawString = nullptr;

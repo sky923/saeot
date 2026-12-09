@@ -1,0 +1,82 @@
+#pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <cstdint>
+#include <string>
+
+namespace saeot {
+
+// Bitmask of detected GUI / font rendering subsystems inside a target process.
+// Used for generalized, app-name-agnostic process discovery, runtime hook tuning,
+// and live diagnostics (`saeot_cli diagnose`).
+enum FontModuleFlags : uint32_t {
+    kFontModNone             = 0u,
+    kFontModGdi              = 1u << 0,
+    kFontModDirectWrite      = 1u << 1,
+    kFontModDirect2D         = 1u << 2,
+    kFontModGdiPlus          = 1u << 3,
+    kFontModQt               = 1u << 4,
+    kFontModChromiumSkia     = 1u << 5,
+    kFontModWpf              = 1u << 6,
+    kFontModJava             = 1u << 7,
+    kFontModExternalFreeType = 1u << 8,
+    kFontModShellUi          = 1u << 9,
+    kFontModSaeotHook        = 1u << 10,
+    kFontModToolkitOther     = 1u << 11, // GTK/Cairo/Pango/wxWidgets/Flutter/SDL
+};
+
+struct PeExecInfo {
+    bool     valid     = false;
+    uint16_t machine   = IMAGE_FILE_MACHINE_UNKNOWN;
+    uint16_t subsystem = IMAGE_SUBSYSTEM_UNKNOWN;
+
+    bool IsGuiSubsystem() const noexcept {
+        return valid && subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI;
+    }
+    bool IsConsoleSubsystem() const noexcept {
+        return valid && subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI;
+    }
+};
+
+// Returns the IMAGE_FILE_MACHINE_* constant for the current compiled binary.
+uint16_t GetCurrentBinaryMachine() noexcept;
+
+// Reads DOS/PE headers (cached by lowercase path) to identify CPU architecture and Windows GUI vs CUI subsystem.
+bool QueryExecutablePeInfo(const std::wstring& exePath, PeExecInfo& outInfo);
+
+// Retrieves a process's full image path (and optional lowercase base filename).
+bool GetProcessFullImagePath(DWORD pid, std::wstring& outFullPath, std::wstring* outBaseNameLower = nullptr);
+
+// Returns true if the process enforces Code Integrity Guard (MicrosoftSignedOnly / StoreSignedOnly).
+bool HasCodeIntegrityGuard(HANDLE hProcess) noexcept;
+
+// Returns true if the current process runs inside an AppContainer / LPAC / Low-IL sandbox.
+bool IsCurrentProcessSandboxed() noexcept;
+
+// Pure classifier mapping a lowercase module basename (e.g. "qt6gui.dll") to FontModuleFlags.
+uint32_t ClassifyModuleName(const std::wstring& modLower) noexcept;
+
+// Enumerates loaded modules of `pid` (including 32-bit WoW64 modules) and returns combined FontModuleFlags.
+uint32_t ClassifyProcessRenderingModules(DWORD pid);
+
+// Returns true if `flags` indicates an active GUI/font rendering framework (excluding bare GDI alone).
+inline bool HasGuiOrFontFrameworkFlags(uint32_t flags) noexcept {
+    constexpr uint32_t kFrameworks =
+        kFontModDirectWrite | kFontModDirect2D | kFontModGdiPlus |
+        kFontModQt | kFontModChromiumSkia | kFontModWpf |
+        kFontModJava | kFontModExternalFreeType | kFontModToolkitOther;
+    return (flags & kFrameworks) != 0;
+}
+
+// Human-readable summary of detected font/UI engines (e.g. "GDI, DirectWrite, Qt").
+std::wstring FormatRenderingModulesSummary(uint32_t flags);
+
+// Generalized runtime check (zero hardcoded app-name list!) for Chromium / Electron / CEF /
+// QtWebEngine / WebView2 / Skia processes inside the current process.
+bool IsCurrentProcessSkiaChromiumRuntime() noexcept;
+void InvalidateRuntimeEngineCache() noexcept;
+
+} // namespace saeot
