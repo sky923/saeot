@@ -685,6 +685,8 @@ int wmain(int argc, wchar_t** argv) {
                     ++cigCount;
                 } else if (IsProcessExcluded(nameLow, userExclusions)) {
                     statusStr = L"EXCLUDED";
+                } else if (IsConsoleHostProcessName(nameLow) && !HasVisibleConsoleWindow(pid)) {
+                    statusStr = L"HEADLESS";
                 }
 
                 std::wstring engSummary = FormatRenderingModulesSummary(mods);

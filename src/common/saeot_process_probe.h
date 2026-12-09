@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace saeot {
 
@@ -79,5 +80,17 @@ std::wstring FormatRenderingModulesSummary(uint32_t flags);
 bool IsCurrentProcessSkiaChromiumRuntime() noexcept;
 bool IsCurrentProcessChromiumBrowserForEbdtRedirect() noexcept;
 void InvalidateRuntimeEngineCache() noexcept;
+
+// Console Host (conhost.exe / OpenConsole.exe) visible-window discovery.
+// Windows win32k spoofs GetWindowThreadProcessId() on ConsoleWindowClass HWNDs to the attached
+// console client (cmd.exe/pwsh.exe), so EnumThreadWindows on the real console host's threads is
+// required to distinguish visible interactive conhost windows from headless ConPTY hosts!
+bool HasVisibleConsoleWindow(DWORD pid);
+DWORD ResolveConsoleHostPidForWindow(HWND consoleHwnd);
+void CollectVisibleConsoleHostPids(std::vector<DWORD>& outPids);
+
+// Enumerates all top-level windows belonging to threads of the current process (including
+// ConsoleWindowClass windows whose GetWindowThreadProcessId is spoofed to a child client).
+void EnumOwnProcessTopWindows(std::vector<HWND>& outWindows);
 
 } // namespace saeot

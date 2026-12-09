@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/i18n-한국어%20%7C%20English%20%7C%20Extensible-6366f1?style=flat-square" alt="Multilanguage" />
 </p>
 
-**새옷 (`saeot`)**은 Windows 11의 기본 ClearType을 대체하여 **FreeType 2.13.3** 기반의 **macOS CoreGraphics / CoreText 렌더링 파이프라인**을 구현하고, **GDI · Uniscribe · DirectWrite · Direct2D 1.1+ · GDI+ · 레거시 Win32 타이틀바**까지 Windows 11의 모든 UI에 macOS 폰트 품질과 풀컬러 이모지를 실시간 적용하는 초경량 오픈소스 엔진입니다.
+**새옷 (`saeot`)**은 Windows 11의 기본 ClearType을 대체하여 **FreeType 2.13.3** 기반의 **macOS CoreGraphics / CoreText 렌더링 파이프라인**을 구현하고, **GDI · Uniscribe · DirectWrite · Direct2D 1.1+ · GDI+ · Windows 기본 콘솔(`conhost.exe`의 `cmd`/`pwsh`) · 레거시 Win32 타이틀바**까지 Windows 11의 모든 UI에 macOS 폰트 품질과 풀컬러 이모지를 실시간 적용하는 초경량 오픈소스 엔진입니다.
 
 - **공식 배포 페이지 (GitHub Pages)**: https://sky923.github.io/saeot/
 - **미리 릴리스 다운로드 (x64 / ARM64 / x86)**: https://github.com/sky923/saeot/releases
@@ -24,7 +24,8 @@
   - **DirectWrite (`dwrite.dll` · `DWriteCore.dll`) + Direct2D 1.1+ & Chrome · Edge · WebView2 · QtWebEngine (Skia · CIG) 지원**: `IDWriteFactory/1/2/3` (`SHARED`/`ISOLATED` + `DWriteCoreCreateFactory` 동시 프로빙, `CreateGlyphRunAnalysis`, 모든 `CreateRenderingParams`/`CreateMonitorRenderingParams`), `IDWriteFontFace/1/2/3` (`GetRecommendedRenderingMode` + `CreateFontFaceFromHdc` 선행 프로빙), `IDWriteBitmapRenderTarget::DrawGlyphRun` (GDI-Interop · RichEdit · Office · Scintilla), `ID2D1DeviceContext`/`SetTextAntialiasMode` 후킹으로 WinUI 3, Windows App SDK, 탐색기, 메모장, 터미널, 설정, Firefox, Chrome, Edge, WebView2, VS Code, Electron, Qt 5/6(P4V·P4Merge 등) 전면 지원
   - **앱 이름 하드코딩 없는 일반화 자동 탐지 & 조기 주입 (PE 서브시스템 · 모듈 분류 · `CreateProcess` `QueueUserAPC`)**: 실행 파일의 PE 헤더(`IMAGE_SUBSYSTEM_WINDOWS_GUI` vs `CUI`)와 로드된 렌더링 프레임워크 모듈(GDI/DirectWrite/DWriteCore/Direct2D/GDI+/Qt/Chromium·Skia/WPF/Java/FreeType/GTK·Flutter)을 런타임에 일반화 판별합니다. 이미 후킹된 부모 프로세스(`explorer.exe`, `p4v.exe`, IDE 등)가 실행하는 GUI 자식 프로세스(`p4merge.exe` 등 고속 기동 도구)는 `WinMain`/`QApplication` 실행 **이전**에 `QueueUserAPC(LoadLibraryW)`로 선행 주입하고, CLI 부모(`git`/`p4`/`pwsh`)에서 실행된 GUI 앱도 500ms 델타 스윕·손자 포함 프로세스 트리 탐색·지수 백오프 및 일괄 훅 활성화(`MH_ApplyQueued`, ~1~2ms)로 글리프 캐시 레이스 없이 자동 적용합니다.
   - **Chrome · Edge · WebView2 · QtWebEngine/CEF (Skia · CIG) 통합 보정**: `GetProcessMitigationPolicy`로 Windows 커널 CIG(`MicrosoftSignedOnly`)가 적용된 웹페이지 렌더러를 안전하게 건너뛰어 탭 크래시(`STATUS_INVALID_IMAGE_HASH`)를 예방하고(`saeot_cli status`에 `Chromium CIG: N개 렌더러 보호됨` 표시), 비-CIG 브라우저 UI·WebView2·Electron·QtWebEngine·CEF 자식 렌더러는 로드된 런타임 모듈·export 시그니처(`GetHandleVerifier`/`IsSandboxedProcess`)로 일반화 식별해 LPAC(`S-1-15-2-2`) ACL + 다중 VTable/합성 이탤릭(`m21`) 지원 FreeType 훅으로 직접 렌더링하며, CIG 보호 웹페이지 탭에는 모니터별 `HKCU\Software\Microsoft\Avalon.Graphics\<DISPLAY*>` (`GammaLevel`, `EnhancedContrastLevel`, `GrayscaleEnhancedContrastLevel`, `ClearTypeLevel`, `PixelStructure`)를 macOS 단조 가중치로 실시간 동기화(무손실 백업/복원 포함)합니다.
-  - **GDI · Uniscribe · GDI+ · Qt / CAD / OpenGL**: `gdi32`/`gdi32full` (`ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW`, `ScriptTextOut`, **`GetGlyphOutlineW/A`** [`GGO_GRAY8/4/2_BITMAP`·`GGO_BITMAP`·`MAT2`], **`GM_ADVANCED` `XFORM` 스케일/기울임/서브픽셀 및 `lfWidth != 0` 지원**, `GetTextFaceW` 논리 폰트 치환 해소) 및 `GdipDrawString`(`StringFormat` 단일행 포함) / `GdipSetTextRenderingHint`, `LoadLibraryExW` + **`ntdll!LdrRegisterDllNotification`** 지연 로드 후킹, `WM_FONTCHANGE` 캐시 무효화, 자동 CJK 폴백, 한글 TTC 정확 매칭
+  - **GDI · Uniscribe · GDI+ · Qt / CAD / OpenGL · Windows 기본 콘솔(`conhost.exe` `cmd`/`pwsh`)**: `gdi32`/`gdi32full` (`ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW`, `ScriptTextOut`, **`GetGlyphOutlineW/A`** [`GGO_GRAY8/4/2_BITMAP`·`GGO_BITMAP`·`MAT2`], **`GM_ADVANCED` `XFORM` 스케일/기울임/서브픽셀 및 `lfWidth != 0` 지원**, 가변 폰트 `wght` 축 자동 적용, `GetTextFaceW` 논리 폰트 치환 해소 및 54바이트 `'head'` 메타 2차 캐시) 및 `GdipDrawString`(`StringFormat` 단일행 포함) / `GdipSetTextRenderingHint`, `LoadLibraryExW` + **`ntdll!LdrRegisterDllNotification`** 지연 로드 후킹, `WM_FONTCHANGE` 캐시 무효화, 자동 CJK 폴백, 한글 TTC 정확 매칭
+  - **Windows 콘솔 호스트(`conhost.exe`) `cmd` · `pwsh` macOS 폰트 & 풀컬러 이모지 (v1.4.9)**: `ConsoleWindowClass` 스레드 창 열거로 Windows의 콘솔 클라이언트 PID 스푸핑을 우회해 **화면에 표시된 콘솔 창만 선별 인젝션**(백그라운드 헤드리스 ConPTY `conhost.exe`/`OpenConsole.exe`는 미주입 유지). 고정폭 콘솔 셀(`lpDx`) 비율 맞춤 컬러 이모지 스케일링·`seguiemj.ttf` 제로카피 매핑·가변 폰트 `wght`(`Cascadia Mono Light` 등) 적용으로 `cmd`/`pwsh`에서도 한글·영문·일반/밀집/ZWJ·스킨톤 컬러 이모지까지 선명하게 출력
   - **레거시 Win32 타이틀바 컬러 이모지 & macOS 폰트**: `WTNCA_NODRAWCAPTION` + 클릭-투과 프리멀티플라이드 ARGB 레이어드 오버레이로 네이티브 크롬을 100% 유지하면서 풀컬러 `COLRv1`/`sbix`/`CBDT` 이모지 렌더링
 - **필수 픽셀 렌더링 옵션 & 설정 영구 저장 · 기본값 복원**
   - **픽셀 모드**: `그레이스케일 (권장)` · `서브픽셀 LCD (RGB)` · `서브픽셀 LCD (BGR)` · `픽셀 선명 (Aliased 1-bit)`
@@ -51,7 +52,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. x64 · x86 · ARM64 빌드 및 배포 ZIP 산출물 생성 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 166항목 자동화 검증 스위트 실행 [일반 권한]
+# 4. 172항목 자동화 검증 스위트 실행 [일반 권한]
 .\dist\saeot_tests.exe
 
 # 5. 설치 및 자동 시작 등록 [★ 관리자 권한 PowerShell 권장]
@@ -66,7 +67,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 |---|---|---|---|
 | **환경 점검** | `pwsh -File .\scripts\setup-build-env.ps1` | 일반 권한 *(설치 시 관리자)* | Windows 11 x86/x64/ARM64 빌드 도구 점검 및 구성 |
 | **빌드 & 패키징** | `pwsh -File .\scripts\build.ps1 -Arch all -Package` | **일반 권한** | x64/x86/ARM64 빌드 및 `dist\releases\*.zip` + `SHA256SUMS.txt` 생성 |
-| **테스트** | `.\dist\saeot_tests.exe` | **일반 권한** | 166항목 자동 검증 + 시각 비교 이미지 생성 |
+| **테스트** | `.\dist\saeot_tests.exe` | **일반 권한** | 172항목 자동 검증 + 시각 비교 이미지 생성 |
 | **설치 (자동 시작)** | `pwsh -File .\scripts\install.ps1` | **★ 관리자 권한 권장** | WinUI/UWP·작업 표시줄·관리자 앱까지 100% 적용 + 최고 권한 등록 |
 | **켜기 / 끄기** | `.\dist\saeot_cli.exe on` / `off` | 일반 *(전체 UI는 관리자 권장)* | macOS 폰트 활성화 또는 즉시 Windows 기본 전환 (상태 저장) |
 | **상태 확인 / 앱 진단** | `saeot_cli status` / `saeot_cli diagnose [필터]` | **일반 권한** | 활성 상태·권한·EBDT 미러·CIG 보호 현황 및 실행 중 앱별 아키텍처·서브시스템·폰트 엔진·훅 상태 진단 |
@@ -86,6 +87,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 | **Chrome · Edge · WebView2** | **FreeType 직접 적용** | **`Avalon.Graphics` 감마·대비 동기화 + EBDT 제거 미러 공급** | Windows 커널 CIG(`MicrosoftSignedOnly`)로 보호된 웹 렌더러는 DLL 미주입 대신 시스템 감마·대비 보정 및 브라우저 `DWriteFontProxy` 미러 리다이렉션으로 EBDT 내장 비트맵 무시 완벽 적용 |
 | **Electron 앱** *(VS Code·Discord 등)* | **FreeType 직접 적용** | **FreeType 100% 직접 적용** | 비-CIG 렌더러까지 자동 탐지·적용 |
 | **Qt · QtWebEngine · 고속 기동 GUI 앱** *(P4V·P4Merge·OBS·Wireshark·VirtualBox·VLC·Qt Creator 등)* | **FreeType 100% 직접 적용** | **FreeType 100% 직접 적용** | `CreateProcess` `QueueUserAPC` 조기 주입(첫 프레임 전 후킹)·PE/모듈 일반화 탐지·`GetGlyphOutlineW/A`·`GM_ADVANCED` `XFORM`·`LdrRegisterDllNotification` 전이 후킹 *(단, `-platform windows:fontengine=freetype` 등 자체 내장 래스터라이저 강제 시 제외)* |
+| **Windows 기본 콘솔 (`conhost.exe` · `cmd` / `pwsh`)** | **FreeType + 풀컬러 이모지 직접 적용** | **가시 콘솔 창만 선별 적용** | `EnumThreadWindows` 기반 가시 `ConsoleWindowClass` 선별 인젝션(헤드리스 ConPTY 미간섭), `Cascadia Mono Light` 등 가변 폰트 `wght` 및 고정폭 셀 맞춤 `COLRv1`/`sbix` 풀컬러 이모지 출력 |
 
 > **왜 Chrome·Edge 웹페이지 탭에는 `Chromium CIG`가 표시되나요?**  
 > Windows 커널의 `MicrosoftSignedOnly` 정책은 일반 EV 코드 서명·Microsoft Store 서명·WHQL 드라이버 서명으로 통과할 수 없는 OS 보안 경계입니다. `saeot`는 보안을 우회하지 않고 `Avalon.Graphics` 공식 경로로 보정하며, 웹페이지 본문까지 100% FreeType 렌더링이 필요한 경우 **Firefox** 사용을 권장합니다. 자세한 내용은 [Windows 브라우저 선택 가이드](docs/05-build-and-deployment.md#6-windows-브라우저-선택-및-렌더링-적용-범위-가이드)를 참고하세요.

@@ -1,5 +1,6 @@
 #include "titlebar_hook.h"
 #include "hook_state.h"
+#include "../common/saeot_process_probe.h"
 #include "../engine/macos_color_emoji.h"
 
 #include "saeot_hook_api.h"
@@ -1092,6 +1093,19 @@ bool InstallTitlebarHooks() {
 }
 
 void RefreshCurrentProcessTitlebars() {
+    if (IsConsoleHostProcessName(GetCurrentProcessNameLower())) {
+        std::vector<HWND> ownWins;
+        EnumOwnProcessTopWindows(ownWins);
+        for (HWND hwnd : ownWins) {
+            if (IsWindowVisible(hwnd)) {
+                LONG style = GetWindowLongW(hwnd, GWL_STYLE);
+                if ((style & WS_CAPTION) == WS_CAPTION && !(style & WS_CHILD)) {
+                    RedrawWindow(hwnd, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE);
+                }
+            }
+        }
+        return;
+    }
     EnumWindows(RefreshProcWindowCallback, static_cast<LPARAM>(GetCurrentProcessId()));
 }
 

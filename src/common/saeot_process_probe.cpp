@@ -1,4 +1,5 @@
 #include "saeot_process_probe.h"
+#include "saeot_config.h"
 
 #include <tlhelp32.h>
 #include <algorithm>
@@ -6,6 +7,7 @@
 #include <cwctype>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace saeot {
 
@@ -419,6 +421,186 @@ bool IsCurrentProcessChromiumBrowserForEbdtRedirect() noexcept {
         return false;
     }
     return HasChromiumCoreModuleLoaded() || HasElectronOrSingleBinaryChromiumMarkers();
+}
+
+namespace {
+
+bool IsConsoleWindowClassHwnd(HWND hwnd) noexcept {
+    wchar_t cls[64]{};
+    return GetClassNameW(hwnd, cls, _countof(cls)) > 0 && wcscmp(cls, L"ConsoleWindowClass") == 0;
+}
+
+BOOL CALLBACK CheckVisibleConsoleWinProc(HWND hwnd, LPARAM lParam) {
+    if (IsWindowVisible(hwnd) && IsConsoleWindowClassHwnd(hwnd)) {
+        *reinterpret_cast<bool*>(lParam) = true;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+struct MatchHwndCtx {
+    HWND target = nullptr;
+    bool matched = false;
+};
+
+BOOL CALLBACK MatchTargetHwndProc(HWND hwnd, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<MatchHwndCtx*>(lParam);
+    if (hwnd == ctx->target) {
+        ctx->matched = true;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+BOOL CALLBACK CollectOwnThreadWinProc(HWND hwnd, LPARAM lParam) {
+    auto* list = reinterpret_cast<std::vector<HWND>*>(lParam);
+    if (hwnd && IsWindow(hwnd)) {
+        list->push_back(hwnd);
+    }
+    return TRUE;
+}
+
+} // namespace
+
+bool HasVisibleConsoleWindow(DWORD pid) {
+    if (pid <= 4) return false;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+
+    bool found = false;
+    THREADENTRY32 te{};
+    te.dwSize = sizeof(te);
+    if (Thread32First(snap, &te)) {
+        do {
+            if (te.dwSize >= FIELD_OFFSET(THREADENTRY32, th32OwnerProcessID) + sizeof(te.th32OwnerProcessID) &&
+                te.th32OwnerProcessID == pid) {
+                EnumThreadWindows(te.th32ThreadID, CheckVisibleConsoleWinProc, reinterpret_cast<LPARAM>(&found));
+                if (found) break;
+            }
+            te.dwSize = sizeof(te);
+        } while (Thread32Next(snap, &te));
+    }
+    CloseHandle(snap);
+    return found;
+}
+
+DWORD ResolveConsoleHostPidForWindow(HWND consoleHwnd) {
+    if (!consoleHwnd || !IsWindow(consoleHwnd) || !IsConsoleWindowClassHwnd(consoleHwnd)) {
+        return 0;
+    }
+
+    // Step 1: Collect active interactive console host PIDs (typically 3..15 processes)
+    std::unordered_set<DWORD> hostPids;
+    HANDLE procSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (procSnap == INVALID_HANDLE_VALUE) return 0;
+
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(procSnap, &pe)) {
+        do {
+            if (pe.th32ProcessID <= 4) continue;
+            if (IsConsoleHostProcessName(ToLowerW(pe.szExeFile))) {
+                DWORD sess = 0;
+                if (ProcessIdToSessionId(pe.th32ProcessID, &sess) && sess != 0) {
+                    hostPids.insert(pe.th32ProcessID);
+                }
+            }
+        } while (Process32NextW(procSnap, &pe));
+    }
+    CloseHandle(procSnap);
+    if (hostPids.empty()) return 0;
+
+    // Step 2: Single thread snapshot to find the exact host thread owning `consoleHwnd`
+    HANDLE thSnap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (thSnap == INVALID_HANDLE_VALUE) return 0;
+
+    DWORD ownerPid = 0;
+    THREADENTRY32 te{};
+    te.dwSize = sizeof(te);
+    if (Thread32First(thSnap, &te)) {
+        do {
+            if (te.dwSize >= FIELD_OFFSET(THREADENTRY32, th32OwnerProcessID) + sizeof(te.th32OwnerProcessID) &&
+                hostPids.count(te.th32OwnerProcessID)) {
+                MatchHwndCtx ctx{ consoleHwnd, false };
+                EnumThreadWindows(te.th32ThreadID, MatchTargetHwndProc, reinterpret_cast<LPARAM>(&ctx));
+                if (ctx.matched) {
+                    ownerPid = te.th32OwnerProcessID;
+                    break;
+                }
+            }
+            te.dwSize = sizeof(te);
+        } while (Thread32Next(thSnap, &te));
+    }
+    CloseHandle(thSnap);
+    return ownerPid;
+}
+
+void CollectVisibleConsoleHostPids(std::vector<DWORD>& outPids) {
+    outPids.clear();
+
+    std::unordered_set<DWORD> hostPids;
+    HANDLE procSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (procSnap == INVALID_HANDLE_VALUE) return;
+
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(procSnap, &pe)) {
+        do {
+            if (pe.th32ProcessID <= 4) continue;
+            if (IsConsoleHostProcessName(ToLowerW(pe.szExeFile))) {
+                DWORD sess = 0;
+                if (ProcessIdToSessionId(pe.th32ProcessID, &sess) && sess != 0) {
+                    hostPids.insert(pe.th32ProcessID);
+                }
+            }
+        } while (Process32NextW(procSnap, &pe));
+    }
+    CloseHandle(procSnap);
+    if (hostPids.empty()) return;
+
+    HANDLE thSnap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (thSnap == INVALID_HANDLE_VALUE) return;
+
+    std::unordered_set<DWORD> visibleHosts;
+    THREADENTRY32 te{};
+    te.dwSize = sizeof(te);
+    if (Thread32First(thSnap, &te)) {
+        do {
+            if (te.dwSize >= FIELD_OFFSET(THREADENTRY32, th32OwnerProcessID) + sizeof(te.th32OwnerProcessID) &&
+                hostPids.count(te.th32OwnerProcessID) &&
+                !visibleHosts.count(te.th32OwnerProcessID)) {
+                bool foundVis = false;
+                EnumThreadWindows(te.th32ThreadID, CheckVisibleConsoleWinProc, reinterpret_cast<LPARAM>(&foundVis));
+                if (foundVis) {
+                    visibleHosts.insert(te.th32OwnerProcessID);
+                }
+            }
+            te.dwSize = sizeof(te);
+        } while (Thread32Next(thSnap, &te));
+    }
+    CloseHandle(thSnap);
+
+    outPids.assign(visibleHosts.begin(), visibleHosts.end());
+}
+
+void EnumOwnProcessTopWindows(std::vector<HWND>& outWindows) {
+    outWindows.clear();
+    const DWORD selfPid = GetCurrentProcessId();
+    HANDLE thSnap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (thSnap == INVALID_HANDLE_VALUE) return;
+
+    THREADENTRY32 te{};
+    te.dwSize = sizeof(te);
+    if (Thread32First(thSnap, &te)) {
+        do {
+            if (te.dwSize >= FIELD_OFFSET(THREADENTRY32, th32OwnerProcessID) + sizeof(te.th32OwnerProcessID) &&
+                te.th32OwnerProcessID == selfPid) {
+                EnumThreadWindows(te.th32ThreadID, CollectOwnThreadWinProc, reinterpret_cast<LPARAM>(&outWindows));
+            }
+            te.dwSize = sizeof(te);
+        } while (Thread32Next(thSnap, &te));
+    }
+    CloseHandle(thSnap);
 }
 
 } // namespace saeot

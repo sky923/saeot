@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <dwrite.h>
 #include <dwrite_3.h>
+#include <usp10.h>
 #include <uxtheme.h>
 
 #include "../src/common/saeot_shared.h"
@@ -107,6 +108,12 @@ static void TestSharedControlAndSafety() {
     CHECK(!IsMandatoryExcludedProcess(L"notepad.exe"), "Normal desktop app notepad.exe allowed");
     CHECK(!IsMandatoryExcludedProcess(L"p4v.exe"), "Qt desktop app p4v.exe allowed");
     CHECK(!IsMandatoryExcludedProcess(L"qtwebengineprocess.exe"), "QtWebEngine child renderer qtwebengineprocess.exe allowed");
+    CHECK(!IsMandatoryExcludedProcess(L"conhost.exe"), "Windows Console Host conhost.exe allowed for visible console windows");
+    CHECK(!IsMandatoryExcludedProcess(L"openconsole.exe"), "OpenConsole.exe allowed for visible console windows");
+    CHECK(IsConsoleHostProcessName(L"conhost.exe") && IsConsoleHostProcessName(L"openconsole.exe") && !IsConsoleHostProcessName(L"cmd.exe"),
+          "IsConsoleHostProcessName accurately identifies console hosts vs CLI clients");
+    CHECK(IsMandatoryExcludedProcess(L"cmd.exe") && IsMandatoryExcludedProcess(L"pwsh.exe"),
+          "Headless CLI clients cmd.exe and pwsh.exe remain excluded (conhost.exe owns rendering)");
 
     // Verify Read-Only SharedControlHandle never crashes on write attempts (AppContainer/sandbox safety)
     SharedControlHandle roView;
@@ -794,9 +801,11 @@ static void TestLiveGdiAndDirectWriteHooks() {
             DeleteDC(idc);
         }
 
-        // Verify OpenConsole.exe (Windows Terminal headless ConPTY host) is mandatorily excluded
-        CHECK(IsMandatoryExcludedProcess(L"openconsole.exe"),
-              "OpenConsole.exe is in mandatory process exclusions alongside conhost.exe");
+        // Verify console hosts (conhost.exe / OpenConsole.exe) are classified for visible-only gating
+        // (headless ConPTY OpenConsole.exe / background conhost.exe stay unhooked!)
+        CHECK(IsConsoleHostProcessName(L"openconsole.exe") && IsConsoleHostProcessName(L"conhost.exe") &&
+              !HasVisibleConsoleWindow(GetCurrentProcessId()),
+              "conhost.exe and OpenConsole.exe are gated to visible ConsoleWindowClass windows (headless ConPTY skipped)");
 
         // Now test instant disable -> native Windows passthrough!
         sh.SetEnabled(false);
@@ -1694,6 +1703,130 @@ static void TestLiveGdiAndDirectWriteHooks() {
             CHECK(guiOk && guiExit == 42,
                   "CreateProcessW early QueueUserAPC injected saeot_hook DLL into fast-starting GUI child BEFORE main() ran!");
             DeleteFileW(guiProbePath.c_str());
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Verify conhost.exe GdiEngine::_FlushBufferLines exact rendering pipeline:
+    //  1) ASCII ExtTextOutW with ETO_OPAQUE | ETO_CLIPPED | ETO_IGNORELANGUAGE + lpDx
+    //  2) Korean + Full-Color Emoji via ScriptStringAnalyse(SSA_GLYPHS | SSA_FALLBACK) + ScriptStringOut + piDx
+    // ------------------------------------------------------------------------
+    {
+        HMODULE hUspMod = GetModuleHandleW(L"gdi32full.dll");
+        if (!hUspMod) hUspMod = LoadLibraryW(L"usp10.dll");
+        using FnSSA = HRESULT(WINAPI*)(HDC, const void*, int, int, int, DWORD, int, SCRIPT_CONTROL*, SCRIPT_STATE*, const int*, SCRIPT_TABDEF*, const BYTE*, SCRIPT_STRING_ANALYSIS*);
+        using FnSSO = HRESULT(WINAPI*)(SCRIPT_STRING_ANALYSIS, int, int, UINT, const RECT*, int, int, BOOL);
+        using FnSSF = HRESULT(WINAPI*)(SCRIPT_STRING_ANALYSIS*);
+        auto pSSA = hUspMod ? reinterpret_cast<FnSSA>(GetProcAddress(hUspMod, "ScriptStringAnalyse")) : nullptr;
+        auto pSSO = hUspMod ? reinterpret_cast<FnSSO>(GetProcAddress(hUspMod, "ScriptStringOut")) : nullptr;
+        auto pSSF = hUspMod ? reinterpret_cast<FnSSF>(GetProcAddress(hUspMod, "ScriptStringFree")) : nullptr;
+
+        if (pSSA && pSSO && pSSF) {
+            constexpr int cw = 420, ch = 80;
+            HDC conDc = CreateCompatibleDC(nullptr);
+            BITMAPINFO bmi{};
+            bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+            bmi.bmiHeader.biWidth       = cw;
+            bmi.bmiHeader.biHeight      = -ch;
+            bmi.bmiHeader.biPlanes      = 1;
+            bmi.bmiHeader.biBitCount    = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            uint8_t* conBits = nullptr;
+            HBITMAP conBmp = CreateDIBSection(conDc, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&conBits), nullptr, 0);
+            HGDIOBJ oldBmp = SelectObject(conDc, conBmp);
+
+            LOGFONTW clf{};
+            clf.lfHeight         = -16;
+            clf.lfWeight         = 300; // Cascadia Mono Light (Variable Font weight check!)
+            clf.lfCharSet        = DEFAULT_CHARSET;
+            clf.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
+            wcscpy_s(clf.lfFaceName, L"Cascadia Mono");
+            HFONT hConFont = CreateFontIndirectW(&clf);
+            HGDIOBJ oldFont = SelectObject(conDc, hConFont);
+
+            SetBkColor(conDc, RGB(12, 12, 12));
+            SetTextColor(conDc, RGB(220, 220, 220));
+            SetBkMode(conDc, OPAQUE);
+
+            // Clear canvas to dark console background
+            for (int i = 0; i < cw * ch; ++i) {
+                conBits[i * 4 + 0] = 12;
+                conBits[i * 4 + 1] = 12;
+                conBits[i * 4 + 2] = 12;
+                conBits[i * 4 + 3] = 0;
+            }
+
+            // Line 1: Pure ASCII via ExtTextOutW with ETO_IGNORELANGUAGE + lpDx
+            const wchar_t* asciiLine = L"C:\\> pwsh -v 7.4";
+            const int asciiLen = static_cast<int>(wcslen(asciiLine));
+            std::vector<int> asciiDx(static_cast<size_t>(asciiLen), 8);
+            RECT rcAscii{ 8, 8, 8 + asciiLen * 8, 30 };
+            pSetAct(TRUE);
+            ExtTextOutW(conDc, 8, 8, ETO_OPAQUE | ETO_CLIPPED | ETO_IGNORELANGUAGE, &rcAscii, asciiLine, static_cast<UINT>(asciiLen), asciiDx.data());
+
+            // Line 2: Korean + Full-Color Emojis via ScriptStringAnalyse + ScriptStringOut + piDx
+            const wchar_t emojiLine[] = L"한글 \U0001F600 \U0001F680 \U0001F525 \u2764\uFE0F \u2728 \u2705";
+            const int emojiLen = static_cast<int>(wcslen(emojiLine));
+            std::vector<int> emojiDx(static_cast<size_t>(emojiLen), 8);
+            for (int k = 0; k < emojiLen; ++k) {
+                wchar_t chCode = emojiLine[k];
+                if (chCode >= 0xAC00 && chCode <= 0xD7A3) {
+                    emojiDx[k] = 16; // Double-width Korean cell
+                } else if (chCode >= 0xD800 && chCode <= 0xDBFF && (k + 1) < emojiLen) {
+                    emojiDx[k] = 16;     // Double-width emoji cell
+                    emojiDx[k + 1] = 0;
+                    ++k;
+                } else if (chCode == 0xFE0F) {
+                    emojiDx[k] = 0;
+                } else if (chCode == 0x2764 || chCode == 0x2728 || chCode == 0x2705) {
+                    emojiDx[k] = 16;
+                }
+            }
+            RECT rcEmoji{ 8, 36, 400, 62 };
+            SCRIPT_STATE ss{};
+            ss.fDisplayZWG = 1;
+            SCRIPT_STRING_ANALYSIS ssa = nullptr;
+            HRESULT hrA = pSSA(conDc, emojiLine, emojiLen, 0, -1, SSA_GLYPHS | SSA_FALLBACK, 0, nullptr, &ss, emojiDx.data(), nullptr, nullptr, &ssa);
+            HRESULT hrO = E_FAIL;
+            if (SUCCEEDED(hrA) && ssa) {
+                hrO = pSSO(ssa, 8, 36, ETO_OPAQUE | ETO_CLIPPED, &rcEmoji, 0, 0, FALSE);
+                pSSF(&ssa);
+            }
+
+            int asciiLitPx = 0;
+            int asciiSmoothPx = 0;
+            for (int py = 8; py < 30; ++py) {
+                for (int px = 8; px < 200; ++px) {
+                    const uint8_t* p = conBits + (py * cw + px) * 4;
+                    if (p[0] != 12 || p[1] != 12 || p[2] != 12) {
+                        ++asciiLitPx;
+                        if (p[0] > 20 && p[0] < 210) ++asciiSmoothPx;
+                    }
+                }
+            }
+
+            int emojiColorPx = 0;
+            for (int py = 34; py < 64; ++py) {
+                for (int px = 8; px < 400; ++px) {
+                    const uint8_t* p = conBits + (py * cw + px) * 4;
+                    int maxC = std::max({ p[0], p[1], p[2] });
+                    int minC = std::min({ p[0], p[1], p[2] });
+                    if (maxC - minC > 45) {
+                        ++emojiColorPx;
+                    }
+                }
+            }
+
+            CHECK(SUCCEEDED(hrA) && SUCCEEDED(hrO) && asciiLitPx > 40 && asciiSmoothPx > 20,
+                  "conhost.exe GdiEngine ExtTextOutW + ScriptStringOut renders smooth macOS text on dark console");
+            CHECK(emojiColorPx > 40,
+                  "conhost.exe ScriptStringAnalyse/ScriptStringOut renders vibrant full-color emojis (not monochrome outlines)");
+
+            SelectObject(conDc, oldFont);
+            DeleteObject(hConFont);
+            SelectObject(conDc, oldBmp);
+            DeleteObject(conBmp);
+            DeleteDC(conDc);
         }
     }
 

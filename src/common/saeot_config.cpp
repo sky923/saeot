@@ -321,8 +321,6 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"securityhealthservice.exe",
         L"sgrmbroker.exe",
         L"audiodg.exe",
-        L"conhost.exe",
-        L"openconsole.exe",
         L"saeot_svc.exe",
         L"saeot_helper32.exe",
         L"saeot_cli.exe",
@@ -380,6 +378,10 @@ bool IsProcessExcluded(const std::wstring& procNameLower, const std::vector<std:
         if (procNameLower == ex) return true;
     }
     return false;
+}
+
+bool IsConsoleHostProcessName(const std::wstring& procNameLower) noexcept {
+    return procNameLower == L"conhost.exe" || procNameLower == L"openconsole.exe";
 }
 
 std::wstring PresetToName(SaeotPreset preset) {

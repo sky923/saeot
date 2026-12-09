@@ -64,6 +64,20 @@ Windows 11에서 기존 레거시 Win32 UI(`TextOutW`, `DrawTextW`, `DrawTextExW
 
 ---
 
+## 5.5 Windows 기본 콘솔 (`conhost.exe` · `cmd` / `pwsh`) 풀컬러 이모지 & 폰트 렌더링 (v1.4.9)
+
+Windows 11 기본 콘솔 호스트(`conhost.exe`)는 `GdiEngine::_FlushBufferLines`에서 순수 ASCII 줄은 `ExtTextOutW(..., ETO_OPAQUE | ETO_CLIPPED | ETO_IGNORELANGUAGE, lpDx)`로, 한글·이모지가 포함된 줄은 `ScriptStringAnalyse(SSA_GLYPHS | SSA_FALLBACK, piDx)` → `ScriptStringOut` → `ScriptTextOut` 경로로 렌더링합니다. 순정 GDI에서는 이모지가 흑백 단색 윤곽선으로만 출력됩니다.
+
+`saeot` v1.4.9는 다음 메커니즘으로 `conhost.exe`의 `cmd`·`pwsh` 창에서도 macOS 폰트와 풀컬러 이모지를 선명하게 렌더링합니다:
+1. **가시 콘솔 창 전용 선별 인젝션**: `win32k`가 `ConsoleWindowClass`의 `GetWindowThreadProcessId()`를 `cmd.exe`/`pwsh.exe`로 스푸핑하므로, `saeot_process_probe`가 `TH32CS_SNAPTHREAD` + `EnumThreadWindows`로 실제 가시 `ConsoleWindowClass`를 소유한 `conhost.exe` PID만 찾아 주입합니다(백그라운드 헤드리스 ConPTY `conhost.exe`/`OpenConsole.exe`는 미주입 유지).
+2. **제로카피 `seguiemj.ttf` 매핑 + 54바이트 `'head'` 2차 캐시**: `ScriptStringOut`이 매 라인마다 폴백 `HFONT`를 선택하더라도 12.9MB 폰트를 반복 복사하지 않고 O(1)로 캐시 히트하며, Uniscribe OpenType GSUB 셰이핑이 유지되므로 단일 이모지(`😀 🚀 🔥 ❤️ ✨ ✅ ⚡ ⭐`)뿐 아니라 **ZWJ 시퀀스(`👩‍💻`, `👨‍👩‍👧‍👦`)와 피부톤 조합(`👍🏽`)**까지 풀컬러 `COLRv1`으로 렌더링합니다.
+3. **고정폭 콘솔 셀(`lpDx`) 비율 맞춤 스케일링 & 터미널 기호 보존**:
+   - 컬러 이모지 비트맵이 콘솔이 할당한 셀 너비(`lpDx`) 또는 줄 높이(`tmHeight`)를 초과하면 비율을 유지해 축소·중앙 정렬함으로써 인접 문자(`😀🚀🔥`)와의 겹침이나 잘림을 방지합니다.
+   - 단색 글리프 승격 시 대상 이모지 폰트에 실제 컬러 글리프가 존재하는지(`HasColorGlyph`) 검증해 박스 드로잉(`─ │ ┌`), 프롬프트 화살표(`❯`) 등 터미널 기호가 훼손되지 않도록 보호합니다.
+   - GDI 가변 폰트(`Cascadia Mono Light`/`Bold` 등)의 `wght` 축을 자동 적용해 콘솔 글꼴 굵기를 정확히 재현합니다.
+
+---
+
 ## 6. 레거시 Win32 윈도우 타이틀바 컬러 이모지 & macOS 폰트 오버레이 (v1.3)
 
 ### 6.1 문제 원인: `dwm.exe` 아웃-오브-프로세스 제목 표시줄 렌더링

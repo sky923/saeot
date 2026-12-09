@@ -96,6 +96,16 @@ bool IsFreshlyStartedProcess(DWORD pid, ULONGLONG maxAgeMs) noexcept {
 //   (DirectWrite/D2D/GDI+/Qt/Chromium/Skia/WPF/Java/FreeType/GTK/UxTheme) so headless driver/service
 //   daemons that never render UI text remain completely untouched!
 bool IsGeneralizedGuiOrFontProcess(DWORD pid, const std::wstring& fullPath, bool allowModuleScan) {
+    // Console hosts (conhost.exe / OpenConsole.exe) have PE subsystem GUI even when running headless
+    // for ConPTY or hidden background services; ONLY inject them when they own a visible ConsoleWindowClass!
+    if (!fullPath.empty()) {
+        size_t sl = fullPath.find_last_of(L"\\/");
+        std::wstring baseLower = ToLower(sl == std::wstring::npos ? fullPath : fullPath.substr(sl + 1));
+        if (IsConsoleHostProcessName(baseLower)) {
+            return false;
+        }
+    }
+
     PeExecInfo pe{};
     const bool isGuiSub = (!fullPath.empty() && QueryExecutablePeInfo(fullPath, pe) && pe.IsGuiSubsystem());
     if (isGuiSub && IsFreshlyStartedProcess(pid, 3000ULL)) {
@@ -488,10 +498,12 @@ void InjectGuiProcessByPid(
         }
     }
 
-    // Also include same-image multi-process GUI siblings
-    for (const auto& r : rows) {
-        if (r.pid != pid && r.nameLower == nameLower) {
-            targets.insert(r.pid);
+    // Also include same-image multi-process GUI siblings (never fan out across headless sibling conhosts!)
+    if (!IsConsoleHostProcessName(nameLower)) {
+        for (const auto& r : rows) {
+            if (r.pid != pid && r.nameLower == nameLower) {
+                targets.insert(r.pid);
+            }
         }
     }
 
@@ -541,11 +553,24 @@ void ScanAndInjectNewGuiProcesses(
     }
     CloseHandle(snap);
 
+    std::vector<DWORD> visConHostList;
+    CollectVisibleConsoleHostPids(visConHostList);
+    std::unordered_set<DWORD> visConHosts(visConHostList.begin(), visConHostList.end());
+
     for (const auto& c : candidates) {
         DWORD procSession = 0;
         if (!ProcessIdToSessionId(c.first, &procSession) || procSession == 0) {
             std::lock_guard<std::mutex> lock(g_injCacheMutex);
             g_pidStates[c.first].settled = true;
+            continue;
+        }
+
+        // Visible interactive ConsoleWindowClass host (conhost.exe / OpenConsole.exe):
+        // inject immediately while leaving headless ConPTY / hidden background conhost processes untouched!
+        if (IsConsoleHostProcessName(c.second)) {
+            if (visConHosts.count(c.first)) {
+                TryInjectSinglePid(c.first, c.second, hook64Path, helper32Path, hook32Path, userExclusions);
+            }
             continue;
         }
 
@@ -580,9 +605,16 @@ void ScanAndInjectDesktopProcesses(
     const std::wstring& hook32Path,
     const std::vector<std::wstring>& userExclusions)
 {
-    // 1. Collect PIDs of all currently visible GUI top-level windows (+ UWP hosted CoreWindows)
+    // 1. Collect PIDs of all currently visible GUI top-level windows (+ UWP hosted CoreWindows + visible conhost.exe)
     WindowPidCollector col;
     EnumWindows(CollectTopGuiPids, reinterpret_cast<LPARAM>(&col));
+    {
+        std::vector<DWORD> visConHosts;
+        CollectVisibleConsoleHostPids(visConHosts);
+        for (DWORD chPid : visConHosts) {
+            col.pids.insert(chPid);
+        }
+    }
 
     // 2. Single lightweight process snapshot:
     //    - Inject every visible GUI window PID

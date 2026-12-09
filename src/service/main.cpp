@@ -1,6 +1,7 @@
 #include "injector.h"
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
+#include "../common/saeot_process_probe.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
 
@@ -53,6 +54,21 @@ void CALLBACK OnDesktopWindowEvent(
     HWND top = GetAncestor(hwnd, GA_ROOT);
     if (!top) top = hwnd;
 
+    // Windows win32k spoofs GetWindowThreadProcessId() on ConsoleWindowClass HWNDs to the attached
+    // console client (cmd.exe / pwsh.exe). Resolve the REAL conhost.exe / OpenConsole.exe host PID
+    // ONLY when the console window is actually visible (never inject headless/hidden ConPTY hosts!).
+    wchar_t cls[64]{};
+    const bool hasCls = (GetClassNameW(top, cls, _countof(cls)) > 0);
+    if (hasCls && wcscmp(cls, L"ConsoleWindowClass") == 0) {
+        if (!IsWindowVisible(top)) return;
+        DWORD hostPid = ResolveConsoleHostPidForWindow(top);
+        if (hostPid > 4 && hostPid != GetCurrentProcessId() && !svc::IsPidSettledOrBackingOff(hostPid)) {
+            svc::InjectGuiProcessByPid(hostPid, g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
+            InterlockedExchange(&g_eventCtx.shared->Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
+        }
+        return;
+    }
+
     DWORD pid = 0;
     GetWindowThreadProcessId(top, &pid);
     if (pid > 4 && pid != GetCurrentProcessId()) {
@@ -73,8 +89,7 @@ void CALLBACK OnDesktopWindowEvent(
         InterlockedExchange(&g_eventCtx.shared->Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
 
         // If UWP ApplicationFrameWindow, also inject its hosted CoreWindow process immediately
-        wchar_t cls[64]{};
-        if (GetClassNameW(top, cls, _countof(cls)) > 0 && wcscmp(cls, L"ApplicationFrameWindow") == 0) {
+        if (hasCls && wcscmp(cls, L"ApplicationFrameWindow") == 0) {
             EnumChildWindows(top, InjectUwpChildProc, 0);
         }
     }

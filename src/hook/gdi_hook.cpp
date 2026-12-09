@@ -187,6 +187,7 @@ struct CachedGdiFontInfo {
 
 static std::mutex g_gdiFontCacheMutex;
 static std::unordered_map<HFONT, CachedGdiFontInfo> g_gdiFontCache;
+static std::unordered_map<uint64_t, uint64_t> g_gdiFaceKeyByMeta;
 
 static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& outTm) {
     HFONT hFont = static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT));
@@ -232,15 +233,6 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
         }
     }
 
-    // Extract font file binary from GDI. Try 'ttcf' (0x66637474) first for TrueType Collections (.ttc).
-    constexpr DWORD kTagTtcf = 0x66637474u;
-    DWORD tableTag = kTagTtcf;
-    DWORD byteSize = GetFontData(hdc, tableTag, 0, nullptr, 0);
-    if (byteSize == GDI_ERROR || byteSize < 16) {
-        tableTag = 0;
-        byteSize = GetFontData(hdc, 0, 0, nullptr, 0);
-    }
-
     CachedGdiFontInfo info{};
     info.ppem = ppem;
     info.ppemX = ppem;
@@ -250,62 +242,112 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     info.lfItalic = lf.lfItalic;
     info.supported = false;
 
-    if (byteSize != GDI_ERROR && byteSize >= 16 && byteSize <= 64 * 1024 * 1024) {
-        // Read GDI's exact 54-byte 'head' table so TTC sub-faces (e.g. 굴림/돋움/바탕/궁서) match 100% identically!
-        constexpr DWORD kTagHead = 0x64616568u; // 'head' in little-endian GDI tag format
-        uint8_t gdiHead[54]{};
-        bool hasGdiHead = (GetFontData(hdc, kTagHead, 0, gdiHead, sizeof(gdiHead)) == sizeof(gdiHead));
+    const bool wantBold   = (lf.lfWeight >= FW_SEMIBOLD);
+    const bool wantItalic = (lf.lfItalic != 0);
 
-        std::vector<uint8_t> fontBytes(byteSize);
-        if (GetFontData(hdc, tableTag, 0, fontBytes.data(), byteSize) == byteSize) {
-            bool wantBold   = (lf.lfWeight >= FW_SEMIBOLD);
-            bool wantItalic = (lf.lfItalic != 0);
+    // Use GetTextFaceW to obtain the realized physical typeface name when LOGFONT uses
+    // logical Windows font substitution (e.g. "MS Shell Dlg 2" -> "Tahoma", or Uniscribe fallback).
+    wchar_t realizedFace[LF_FACESIZE]{};
+    const wchar_t* effectiveFaceName = lf.lfFaceName;
+    if (GetTextFaceW(hdc, LF_FACESIZE, realizedFace) > 0 && realizedFace[0] != L'\0') {
+        if (lf.lfFaceName[0] == L'\0' ||
+            _wcsicmp(lf.lfFaceName, L"MS Shell Dlg") == 0 ||
+            _wcsicmp(lf.lfFaceName, L"MS Shell Dlg 2") == 0 ||
+            _wcsicmp(lf.lfFaceName, L"System") == 0) {
+            effectiveFaceName = realizedFace;
+        }
+    }
 
-            // Use GetTextFaceW to obtain the realized physical typeface name when LOGFONT uses
-            // logical Windows font substitution (e.g. "MS Shell Dlg 2" -> "Tahoma", used heavily by Qt/Win32 dialogs).
-            wchar_t realizedFace[LF_FACESIZE]{};
-            const wchar_t* effectiveFaceName = lf.lfFaceName;
-            if (GetTextFaceW(hdc, LF_FACESIZE, realizedFace) > 0 && realizedFace[0] != L'\0') {
-                if (lf.lfFaceName[0] == L'\0' ||
-                    _wcsicmp(lf.lfFaceName, L"MS Shell Dlg") == 0 ||
-                    _wcsicmp(lf.lfFaceName, L"MS Shell Dlg 2") == 0 ||
-                    _wcsicmp(lf.lfFaceName, L"System") == 0) {
-                    effectiveFaceName = realizedFace;
+    // Read GDI's exact 54-byte 'head' table (~200ns, zero alloc) so TTC sub-faces (Gulim/Dotum/Batang)
+    // and transient Uniscribe fallback HFONTs (e.g. Segoe UI Emoji 12.9MB / Malgun Gothic 11MB in conhost.exe)
+    // match 100% deterministically without re-copying multi-megabyte font binaries!
+    constexpr DWORD kTagHead = 0x64616568u; // 'head' in little-endian GDI tag format
+    uint8_t gdiHead[54]{};
+    const bool hasGdiHead = (GetFontData(hdc, kTagHead, 0, gdiHead, sizeof(gdiHead)) == sizeof(gdiHead));
+
+    const LONG effWeight = (outTm.tmWeight > 0) ? outTm.tmWeight : lf.lfWeight;
+    uint64_t metaSalt = ComputeFontKeyHash(effectiveFaceName, wcslen(effectiveFaceName) * sizeof(wchar_t),
+        (wantBold ? 1ULL : 0ULL) | (wantItalic ? 2ULL : 0ULL) | (static_cast<uint64_t>(effWeight) << 16));
+    if (hasGdiHead) {
+        metaSalt = ComputeFontKeyHash(gdiHead, sizeof(gdiHead), metaSalt);
+    }
+
+    auto& engine = GetGlobalEngine();
+    uint64_t resolvedFaceKey = 0;
+
+    // Fast path 1: Secondary cache hit by realized physical font metadata + 'head' table
+    if (hasGdiHead) {
+        std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
+        auto mit = g_gdiFaceKeyByMeta.find(metaSalt);
+        if (mit != g_gdiFaceKeyByMeta.end() && engine.HasFace(mit->second)) {
+            resolvedFaceKey = mit->second;
+        }
+    }
+
+    // Fast path 2: Zero-copy file mapping for Windows Segoe UI Emoji (12.9MB) selected by Uniscribe
+    // in conhost.exe / legacy Win32 apps -> avoids 12.9MB private heap copy while keeping 100% exact glyph IDs!
+    if (resolvedFaceKey == 0 && _wcsicmp(effectiveFaceName, L"Segoe UI Emoji") == 0) {
+        const wchar_t* kSeguiEmjPath = L"C:\\Windows\\Fonts\\seguiemj.ttf";
+        if (GetFileAttributesW(kSeguiEmjPath) != INVALID_FILE_ATTRIBUTES) {
+            uint64_t key = ComputeFontKeyHash(kSeguiEmjPath, wcslen(kSeguiEmjPath) * sizeof(wchar_t), 0xE3011F00ULL);
+            if (engine.RegisterOrGetFaceFromFile(key, kSeguiEmjPath, 0)) {
+                resolvedFaceKey = key;
+            }
+        }
+    }
+
+    // Slow path: Extract font file binary from GDI. Try 'ttcf' (0x66637474) first for TrueType Collections (.ttc).
+    if (resolvedFaceKey == 0) {
+        constexpr DWORD kTagTtcf = 0x66637474u;
+        DWORD tableTag = kTagTtcf;
+        DWORD byteSize = GetFontData(hdc, tableTag, 0, nullptr, 0);
+        if (byteSize == GDI_ERROR || byteSize < 16) {
+            tableTag = 0;
+            byteSize = GetFontData(hdc, 0, 0, nullptr, 0);
+        }
+
+        if (byteSize != GDI_ERROR && byteSize >= 16 && byteSize <= 64 * 1024 * 1024) {
+            std::vector<uint8_t> fontBytes(byteSize);
+            if (GetFontData(hdc, tableTag, 0, fontBytes.data(), byteSize) == byteSize) {
+                uint64_t faceKey = ComputeFontKeyHash(fontBytes.data(), fontBytes.size(), metaSalt);
+                int32_t faceIdx = (tableTag == kTagTtcf) ? -1 : 0;
+                if (engine.RegisterOrGetFaceFromMemory(
+                        faceKey, fontBytes.data(), fontBytes.size(), faceIdx,
+                        effectiveFaceName, wantBold, wantItalic,
+                        hasGdiHead ? gdiHead : nullptr)) {
+                    // Apply OpenType Variable Font 'wght' axis when present (e.g. Cascadia Mono Light/Bold,
+                    // Segoe UI Variable, Bahnschrift). Fast no-op on non-variable static fonts!
+                    if (effWeight >= 100 && effWeight <= 1000) {
+                        constexpr uint32_t kWghtTagBE =
+                            (static_cast<uint32_t>('w') << 24) | (static_cast<uint32_t>('g') << 16) |
+                            (static_cast<uint32_t>('h') << 8)  | static_cast<uint32_t>('t');
+                        engine.ApplyVariableFontAxes(faceKey, { { kWghtTagBE, static_cast<float>(effWeight) } });
+                    }
+                    resolvedFaceKey = faceKey;
                 }
             }
+        }
+    }
 
-            uint64_t salt = ComputeFontKeyHash(effectiveFaceName, wcslen(effectiveFaceName) * sizeof(wchar_t),
-                (wantBold ? 1ULL : 0ULL) | (wantItalic ? 2ULL : 0ULL));
-            if (hasGdiHead) {
-                salt = ComputeFontKeyHash(gdiHead, sizeof(gdiHead), salt);
+    if (resolvedFaceKey != 0) {
+        bool aspectOk = true;
+        if (lf.lfWidth != 0) {
+            float natAvg = engine.GetFaceNaturalAvgWidthPixels(resolvedFaceKey, ppem);
+            float ratio = (natAvg > 0.5f) ? (static_cast<float>(std::abs(lf.lfWidth)) / natAvg) : 1.0f;
+            if (ratio >= 0.40f && ratio <= 2.50f) {
+                info.ppemX = ppem * ratio;
+            } else {
+                aspectOk = false;
             }
-            uint64_t faceKey = ComputeFontKeyHash(fontBytes.data(), fontBytes.size(), salt);
-
-            int32_t faceIdx = (tableTag == kTagTtcf) ? -1 : 0;
-            if (GetGlobalEngine().RegisterOrGetFaceFromMemory(
-                    faceKey, fontBytes.data(), fontBytes.size(), faceIdx,
-                    effectiveFaceName, wantBold, wantItalic,
-                    hasGdiHead ? gdiHead : nullptr)) {
-                bool aspectOk = true;
-                if (lf.lfWidth != 0) {
-                    float natAvg = GetGlobalEngine().GetFaceNaturalAvgWidthPixels(faceKey, ppem);
-                    float ratio = (natAvg > 0.5f) ? (static_cast<float>(std::abs(lf.lfWidth)) / natAvg) : 1.0f;
-                    if (ratio >= 0.40f && ratio <= 2.50f) {
-                        info.ppemX = ppem * ratio;
-                    } else {
-                        aspectOk = false;
-                    }
-                }
-                if (aspectOk) {
-                    info.faceKey = faceKey;
-                    info.supported = true;
-                    if (wantBold && outTm.tmWeight < FW_SEMIBOLD) {
-                        info.synthFlags |= kSynthBold;
-                    }
-                    if (wantItalic && outTm.tmItalic == 0) {
-                        info.synthFlags |= kSynthOblique;
-                    }
-                }
+        }
+        if (aspectOk) {
+            info.faceKey = resolvedFaceKey;
+            info.supported = true;
+            if (wantBold && outTm.tmWeight < FW_SEMIBOLD) {
+                info.synthFlags |= kSynthBold;
+            }
+            if (wantItalic && outTm.tmItalic == 0) {
+                info.synthFlags |= kSynthOblique;
             }
         }
     }
@@ -316,6 +358,12 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
             g_gdiFontCache.clear();
         }
         g_gdiFontCache[hFont] = info;
+        if (hasGdiHead && resolvedFaceKey != 0) {
+            if (g_gdiFaceKeyByMeta.size() > 256) {
+                g_gdiFaceKeyByMeta.clear();
+            }
+            g_gdiFaceKeyByMeta[metaSalt] = resolvedFaceKey;
+        }
     }
 
     outInfo = info;
@@ -490,7 +538,7 @@ static bool RenderGdiTextCore_Impl(
                     uint64_t emFace = getSystemEmojiFace();
                     if (emFace != 0) {
                         uint32_t emGidx = engine.GetGlyphIndex(emFace, emojiCp);
-                        if (emGidx != 0) {
+                        if (emGidx != 0 && engine.HasColorGlyph(emFace, emGidx)) {
                             activeFace = emFace;
                             gidx = emGidx;
                         }
@@ -537,7 +585,7 @@ static bool RenderGdiTextCore_Impl(
                 uint64_t emFace = getSystemEmojiFace();
                 if (emFace != 0) {
                     uint32_t emGidx = engine.GetGlyphIndex(emFace, cp);
-                    if (emGidx != 0) {
+                    if (emGidx != 0 && (gidx == 0 || engine.HasColorGlyph(emFace, emGidx))) {
                         activeFace = emFace;
                         gidx = emGidx;
                     }
@@ -562,10 +610,61 @@ static bool RenderGdiTextCore_Impl(
         float drawX = penX + (pGoffset ? (static_cast<float>(pGoffset[i].du) * scaleX - static_cast<float>(pGoffset[i].dv) * shearM21) : 0.0f);
         float drawY = penY - (pGoffset ? (static_cast<float>(pGoffset[i].dv) * scaleY) : 0.0f);
 
+        float cellAdvX = 0.0f;
+        if (lpDx) {
+            if (isPdy) {
+                cellAdvX = static_cast<float>(lpDx[i * 2]) * scaleX + static_cast<float>(lpDx[i * 2 + 1]) * shearM21;
+                if (consumedSurrogate && (i + 1) < c) {
+                    cellAdvX += static_cast<float>(lpDx[(i + 1) * 2]) * scaleX + static_cast<float>(lpDx[(i + 1) * 2 + 1]) * shearM21;
+                }
+            } else {
+                cellAdvX = static_cast<float>(lpDx[i]) * scaleX;
+                if (consumedSurrogate && (i + 1) < c) {
+                    cellAdvX += static_cast<float>(lpDx[i + 1]) * scaleX;
+                }
+            }
+        }
+
         uint32_t effSynth = (activeFace != fontInfo.faceKey) ? kSynthNone : fontInfo.synthFlags;
         auto cg = engine.RasterizeGlyph(activeFace, gidx, effPpemX, effPpemY,
                                         pageOriginX + drawX, effSynth, allowColor, fgR, fgG, fgB,
                                         useSubpixelY ? (baselineY + drawY) : 0.0f, skewX);
+
+        // Monospace terminal / fixed-cell color emoji fitting (conhost.exe & grid editors):
+        // When a color emoji bitmap exceeds its caller-allocated lpDx cell width or line height,
+        // proportionally scale it to fit cleanly inside the cell without clipping or overlapping neighbors!
+        if (cg && cg->isColorBgra && cg->width > 0 && cg->height > 0 && lpDx && cellAdvX >= 6.0f) {
+            const float lineH = scaledAscent + scaledDescent;
+            float fitScale = 1.0f;
+            if (static_cast<float>(cg->width) > cellAdvX + 1.5f) {
+                fitScale = std::min(fitScale, cellAdvX / static_cast<float>(cg->width));
+            }
+            if (lineH >= 6.0f && static_cast<float>(cg->height) > lineH + 1.0f) {
+                fitScale = std::min(fitScale, lineH / static_cast<float>(cg->height));
+            }
+            if (fitScale < 0.94f) {
+                const float fitPpemX = std::max(static_cast<float>(cfg.minPpem), effPpemX * fitScale);
+                const float fitPpemY = std::max(static_cast<float>(cfg.minPpem), effPpemY * fitScale);
+                if (auto fitted = engine.RasterizeGlyph(activeFace, gidx, fitPpemX, fitPpemY,
+                                                        pageOriginX + drawX, effSynth, allowColor, fgR, fgG, fgB,
+                                                        0.0f, 0.0f)) {
+                    cg = std::move(fitted);
+                    // Center fitted color emoji horizontally inside [penX .. penX + cellAdvX]
+                    drawX += (cellAdvX - static_cast<float>(cg->width)) * 0.5f - static_cast<float>(cg->bearingX);
+                }
+            }
+            // Keep color emoji vertically within [baselineY - scaledAscent .. baselineY + scaledDescent]
+            if (lineH >= 6.0f && cg->height > 0) {
+                const float topOff = -static_cast<float>(cg->bearingY);
+                const float botOff = topOff + static_cast<float>(cg->height);
+                if (topOff < -scaledAscent) {
+                    drawY += (-scaledAscent - topOff);
+                } else if (botOff > scaledDescent) {
+                    drawY -= (botOff - scaledDescent);
+                }
+            }
+        }
+
         if (cg) {
             glyphs.push_back({cg, activeFace, gidx, effSynth, drawX, drawY});
         }
@@ -1548,6 +1647,7 @@ void UninstallGdiHooks() {
 
     std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
     g_gdiFontCache.clear();
+    g_gdiFaceKeyByMeta.clear();
 }
 
 } // namespace saeot::hook

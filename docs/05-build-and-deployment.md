@@ -28,7 +28,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File C:\Projects\saeot\scripts\build.ps
 | `saeot_helper32.exe` | x86 | 32비트 GUI 앱 감지 시 온디맨드로 호출되는 보조 인젝터 |
 | `saeot_tray.exe` | x64 | `TaskbarCreated` + 로그온 자동 재등록 트레이 아이콘(초록/회색/주황), 상태 배너·프리뷰 제어 창, `Ctrl+Alt+Shift+F12` 단축키 관리 |
 | `saeot_cli.exe` | x64 | 간결한 명령줄 컨트롤러, 권한 진단 및 긴급 복구 도구 |
-| `saeot_tests.exe` | x64 | 166항목 자동화 검증 스위트 및 비교 이미지 생성기 |
+| `saeot_tests.exe` | x64 | 172항목 자동화 검증 스위트 및 비교 이미지 생성기 |
 
 ---
 
@@ -112,6 +112,7 @@ MaxPpem=256
 # 실행 중 GUI/폰트 앱별 아키텍처·서브시스템·렌더링 엔진·훅 상태 정밀 진단 [일반 권한]
 .\dist\saeot_cli.exe diagnose
 .\dist\saeot_cli.exe diagnose p4merge
+.\dist\saeot_cli.exe diagnose conhost      # 가시 콘솔 창은 HOOKED, 백그라운드 ConPTY는 HEADLESS 표시
 
 # macOS 폰트 켜기 (엔진이 꺼져 있으면 자동 시작) [일반 / 전체 UI는 관리자 권장]
 .\dist\saeot_cli.exe on
@@ -184,6 +185,7 @@ Windows 11에서는 브라우저별 보안 샌드박스 정책(CIG)에 따라 `s
 | **기타 크로미움 계열** *(Brave, Vivaldi, Opera, Whale, Arc 등)* | **FreeType 직접 적용** | **비-CIG 프로세스는 FreeType 직접 적용 / CIG 프로세스는 `Avalon.Graphics` 보정** | 크로미움 버전 및 렌더러 CIG 정책에 따라 자동 판별 |
 | **Electron 앱** *(VS Code, Cursor, Discord, Slack, Notion, Obsidian 등)* | **FreeType 100% 직접 적용** | **FreeType 100% 직접 적용** | 대부분 렌더러 CIG를 강제하지 않으므로 웹 뷰 본문까지 직접 적용 |
 | **Qt · QtWebEngine · CEF 앱** *(P4V, OBS, Wireshark, VirtualBox, VLC, Qt Creator 등)* | **FreeType 100% 직접 적용** | **FreeType 100% 직접 적용** | `GetGlyphOutlineW/A`·`GM_ADVANCED` `XFORM`·전이 `dwrite.dll` 후킹 및 `QtWebEngineProcess.exe`/`jcef_helper.exe` 자식 자동 탐지 *(단, `-platform windows:fontengine=freetype` 등 자체 내장 래스터라이저 강제 시 제외)* |
+| **Windows 기본 콘솔 (`conhost.exe` · `cmd` / `pwsh`)** | **FreeType + 풀컬러 이모지 직접 적용** | **가시 `ConsoleWindowClass`만 선별 적용** | `EnumThreadWindows` 스레드 창 탐지로 PID 스푸핑 우회(헤드리스 ConPTY 미주입 유지), 가변 폰트 `wght`·고정폭 셀 맞춤 `COLRv1`/`sbix` 풀컬러 이모지·타이틀바 오버레이 지원 |
 
 ### 6.2 왜 "Microsoft 서명 DLL"로 Chrome·Edge CIG를 통과할 수 없나요?
 

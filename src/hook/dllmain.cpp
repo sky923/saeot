@@ -167,11 +167,26 @@ static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam)
 }
 
 static void RefreshCurrentProcessFontCachesIfNeeded() {
-    // When attaching lazily to an already-running Qt/WPF/Chromium/Electron/desktop process,
+    // When attaching lazily to an already-running Qt/WPF/Chromium/Electron/conhost/desktop process,
     // notify this process's own top-level & hidden message-only windows (e.g., Chromium's
     // gfx::SingletonHwnd & Qt's QWindowsContext) so stale pre-hook glyph caches flush immediately!
     const DWORD selfPid = GetCurrentProcessId();
-    EnumWindows(NotifyOwnProcessWindowFontRefresh, static_cast<LPARAM>(selfPid));
+    if (IsConsoleHostProcessName(GetCurrentProcessNameLower())) {
+        // ConsoleWindowClass spoofs GetWindowThreadProcessId() to cmd.exe/pwsh.exe;
+        // enumerate our own threads' windows so existing conhost windows repaint immediately!
+        std::vector<HWND> ownWins;
+        EnumOwnProcessTopWindows(ownWins);
+        for (HWND hwnd : ownWins) {
+            PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
+            PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE, 0);
+            PostMessageW(hwnd, WM_FONTCHANGE, 0, 0);
+            if (IsWindowVisible(hwnd)) {
+                RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+            }
+        }
+    } else {
+        EnumWindows(NotifyOwnProcessWindowFontRefresh, static_cast<LPARAM>(selfPid));
+    }
     HWND msgWnd = nullptr;
     while ((msgWnd = FindWindowExW(HWND_MESSAGE, msgWnd, nullptr, nullptr)) != nullptr) {
         DWORD pid = 0;

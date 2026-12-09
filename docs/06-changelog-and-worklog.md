@@ -555,3 +555,34 @@
 - **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 완료 (`dist\saeot_hook64.dll` / `saeot_hook32.dll` 등 최신 배포 반영).
 - **자동화 테스트 (`dist\saeot_tests.exe` x64 & `dist\x86\saeot_tests.exe` x86)**: 양쪽 모두 **166 PASSED, 0 FAILED**.
 - **실전 검증**: `saeot` 활성 상태에서 `wt.exe` 5회 연속 실행 **5/5 정상 창 표시**(크래시·행 이벤트 0건), 32비트 DIB 아이콘 프로브 `opaqueBlack=0` 및 `Marlett` 네이티브 일치 확인.
+
+---
+
+## 19. v1.4.9 신규 기능: `conhost.exe` (`cmd` / `pwsh`) macOS 폰트 렌더링 및 풀컬러 이모지 지원 (`2026-12-10`)
+
+### 19.1 배경 및 원인 분석
+1. **필수 제외 목록 차단**: 기존 `conhost.exe` / `openconsole.exe`가 `kMandatoryExcludes`에 포함되어 `conhost.exe`로 실행한 `cmd.exe`·`pwsh.exe` 창에 폰트 렌더링이 적용되지 않았습니다.
+2. **Windows `ConsoleWindowClass` PID 스푸핑**: `win32k`(`NtUserConsoleControl`)가 `ConsoleWindowClass` 창의 `GetWindowThreadProcessId()` 결과를 실제 렌더러(`conhost.exe`)가 아닌 콘솔 클라이언트(`cmd.exe`/`pwsh.exe`) PID로 스푸핑하여 일반 `EnumWindows`/WinEvent 경로에서 `conhost.exe`를 식별할 수 없었습니다.
+3. **헤드리스 ConPTY 보호 및 GDI/Uniscribe 콘솔 렌더링 특성**:
+   - Windows Terminal·VS Code·백그라운드 도구가 생성하는 헤드리스 ConPTY `conhost.exe`도 PE 서브시스템이 `GUI`이므로 단순 PE 검사로 인젝션하면 불필요한 자원 점유가 발생합니다.
+   - `conhost.exe`의 `GdiEngine::_FlushBufferLines`는 ASCII에 `ExtTextOutW(..., ETO_IGNORELANGUAGE, lpDx)`, 한글/이모지에 `ScriptStringAnalyse(SSA_GLYPHS | SSA_FALLBACK, piDx)` → `ScriptStringOut` → `ScriptTextOut`를 호출하며, 순정 GDI에서는 모든 이모지가 흑백 단색 선화로만 출력됩니다.
+
+### 19.2 구현 내역
+- **가시 콘솔 창 선별 탐지 (`src/common/saeot_config.h/.cpp`, `src/common/saeot_process_probe.h/.cpp`, `src/service/injector.cpp`, `src/service/main.cpp`, `src/hook/process_hook.cpp`, `src/cli/main.cpp`)**:
+  - `conhost.exe`/`openconsole.exe`를 `kMandatoryExcludes`에서 분리해 `IsConsoleHostProcessName()` 기반 가시성 게이팅으로 전환했습니다(`cmd.exe`/`pwsh.exe`는 제외 유지).
+  - `TH32CS_SNAPTHREAD` + `EnumThreadWindows`로 PID 스푸핑을 우회하는 `HasVisibleConsoleWindow()`, `ResolveConsoleHostPidForWindow()`, `CollectVisibleConsoleHostPids()`, `EnumOwnProcessTopWindows()`를 구현해 **실제 화면에 표시된 `ConsoleWindowClass` 호스트만 선별 인젝션**하고, 헤드리스 ConPTY 호스트는 미주입(`saeot_cli diagnose`에 `HEADLESS` 표시) 상태로 유지합니다.
+- **GDI/Uniscribe 콘솔 폰트·컬러 이모지 최적화 (`src/hook/gdi_hook.cpp`)**:
+  - 물리 폰트 메타 + 54바이트 SFNT `'head'` 기반 2차 캐시(`g_gdiFaceKeyByMeta`) 및 `Segoe UI Emoji` 제로카피 파일 매핑 경로를 추가해 Uniscribe 임시 폴백 `HFONT` 반복 생성 시 12.9MB/11MB 복사를 제거했습니다.
+  - GDI OpenType Variable Font(`Cascadia Mono Light`/`Bold` 등)에 `outTm.tmWeight` 기반 `wght` 축을 자동 적용했습니다.
+  - 고정폭 콘솔 셀(`lpDx`) 및 줄 높이(`tmHeight`)를 초과하는 컬러 이모지를 비율 유지 축소·중앙 정렬하고, 단색 승격 시 `HasColorGlyph` 검증으로 터미널 기호(`─`, `❯` 등)가 유지되도록 보강했습니다.
+- **기실행 콘솔 창 즉시 리프레시 (`src/hook/dllmain.cpp`, `src/hook/titlebar_hook.cpp`)**:
+  - `EnumOwnProcessTopWindows()`를 통해 이미 열려 있는 `conhost.exe`에 부착될 때도 `ConsoleWindowClass`와 타이틀바 오버레이가 즉시 갱신되도록 수정했습니다.
+- **자동화 테스트 & 문서/배포 사이트 최신화 (`tests/saeot_tests.cpp`, `docs/*`, `docs-site/*`)**:
+  - 콘솔 호스트 가시성 게이팅 및 `conhost.exe` `ExtTextOutW` + `ScriptStringAnalyse`/`ScriptStringOut` 풀컬러 이모지 검증 테스트 6항목을 추가(총 **172항목**)했습니다.
+
+### 19.3 검증 결과
+- **빌드 & 패키징**: x64 + x86 Release 0 경고 0 에러 빌드 완료 (`v1.4.9-preview`).
+- **자동화 테스트**: x64 및 x86 모두 **172 PASSED, 0 FAILED** (SEH 폴트 0건).
+- **실전 `conhost.exe` 검증**:
+  - `saeot_cli diagnose conhost`: 백그라운드 ConPTY 5개 전부 `HEADLESS` 유지, 실제 실행한 `conhost.exe` 창만 `HOOKED` 확인.
+  - `conhost.exe pwsh.exe` 및 `conhost.exe cmd.exe` 화면 캡처에서 ASCII, 한글, 일반/밀집/ZWJ·스킨톤 컬러 이모지(`😀 🚀 🔥 🎉 ❤️ ✨ ✅ ⚡ ⭐ 👩‍💻 👍🏽 🫠 🫡 🫶 🦀` 등)와 타이틀바 오버레이 정상 동작 확인(`colorfulPx: 0 → 2900`).

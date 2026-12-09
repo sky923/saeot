@@ -45,6 +45,10 @@ SaeotConfig ResetConfigToDefaults(bool saveToDisk = true);
 bool IsMandatoryExcludedProcess(const std::wstring& procNameLower);
 bool IsProcessExcluded(const std::wstring& procNameLower, const std::vector<std::wstring>& userExclusions);
 
+// Returns true for Windows Console Host processes ("conhost.exe" / "openconsole.exe"),
+// which should only be injected when hosting a visible ConsoleWindowClass window (never headless ConPTY).
+bool IsConsoleHostProcessName(const std::wstring& procNameLower) noexcept;
+
 // Localized display names (powered by saeot::i18n)
 std::wstring PresetToName(SaeotPreset preset);
 std::wstring RenderModeToName(SaeotRenderMode mode);

@@ -112,7 +112,11 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath) {
     size_t sl = exePath.find_last_of(L"\\/");
     std::wstring baseLower = ToLowerW(sl == std::wstring::npos ? exePath : exePath.substr(sl + 1));
 
-    // Check mandatory + cached user exclusions
+    // Check mandatory + cached user exclusions (also skip conhost/openconsole early APC injection
+    // because headless ConPTY conhosts should stay unhooked; visible ones are injected on window show!)
+    if (IsConsoleHostProcessName(baseLower)) {
+        return false;
+    }
     {
         std::lock_guard<std::mutex> lock(g_procHookMutex);
         if (IsProcessExcluded(baseLower, g_cachedUserExclusions)) {
