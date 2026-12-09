@@ -28,7 +28,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File C:\Projects\saeot\scripts\build.ps
 | `saeot_helper32.exe` | x86 | 32비트 GUI 앱 감지 시 온디맨드로 호출되는 보조 인젝터 |
 | `saeot_tray.exe` | x64 | 동적 상태 배지 아이콘(초록/회색/주황), 상태 배너·프리뷰 제어 창, `Ctrl+Alt+Shift+F12` 단축키 관리 |
 | `saeot_cli.exe` | x64 | 간결한 명령줄 컨트롤러, 권한 진단 및 긴급 복구 도구 |
-| `saeot_tests.exe` | x64 | 108항목 자동화 검증 스위트 및 비교 이미지 생성기 |
+| `saeot_tests.exe` | x64 | 120항목 자동화 검증 스위트 및 비교 이미지 생성기 |
 
 ---
 
@@ -166,6 +166,7 @@ Windows 11에서는 브라우저별 보안 샌드박스 정책(CIG)에 따라 `s
 | **Google Chrome / Microsoft Edge / WebView2** | **FreeType 직접 적용** *(비-CIG 호스트)* | **`Avalon.Graphics` macOS 감마·대비·그레이스케일 자동 동기화** *(Skia + DirectWrite)* | 웹페이지 렌더러(`--type=renderer`)가 Windows 커널 CIG로 보호되어 DLL 미주입 대신 시스템 감마·대비로 근사 보정 |
 | **기타 크로미움 계열** *(Brave, Vivaldi, Opera, Whale, Arc 등)* | **FreeType 직접 적용** | **비-CIG 프로세스는 FreeType 직접 적용 / CIG 프로세스는 `Avalon.Graphics` 보정** | 크로미움 버전 및 렌더러 CIG 정책에 따라 자동 판별 |
 | **Electron 앱** *(VS Code, Cursor, Discord, Slack, Notion, Obsidian 등)* | **FreeType 100% 직접 적용** | **FreeType 100% 직접 적용** | 대부분 렌더러 CIG를 강제하지 않으므로 웹 뷰 본문까지 직접 적용 |
+| **Qt · QtWebEngine · CEF 앱** *(P4V, OBS, Wireshark, VirtualBox, VLC, Qt Creator 등)* | **FreeType 100% 직접 적용** | **FreeType 100% 직접 적용** | `GetGlyphOutlineW/A`·`GM_ADVANCED` `XFORM`·전이 `dwrite.dll` 후킹 및 `QtWebEngineProcess.exe`/`jcef_helper.exe` 자식 자동 탐지 *(단, `-platform windows:fontengine=freetype` 등 자체 내장 래스터라이저 강제 시 제외)* |
 
 ### 6.2 왜 "Microsoft 서명 DLL"로 Chrome·Edge CIG를 통과할 수 없나요?
 
@@ -192,6 +193,9 @@ Chrome·Edge 렌더러에 걸린 `MicrosoftSignedOnly` 정책은 **Microsoft 자
 - **Google Chrome · Microsoft Edge · WebView2에서 폰트 변경 적용**: Chrome 118+ 및 Edge 렌더러는 OS CIG 보안 정책을 강제하므로 `saeot`가 브라우저/WebView2 호스트(`msedge.exe`, `msedgewebview2.exe`, `chrome.exe`) DirectWrite 후킹과 모니터별 `HKCU\Software\Microsoft\Avalon.Graphics` 실시간 감마·대비 동기화를 함께 적용합니다.
   - 이미 실행 중이던 Chrome/Edge는 **모든 창을 닫고 재실행**하면 최신 DirectWrite·`Avalon.Graphics` 설정이 즉시 반영됩니다.
   - 특히 **Microsoft Edge**는 **시작 부스트(Startup Boost)** 기능으로 인해 창을 닫아도 `msedge.exe`가 백그라운드에 상주할 수 있으므로, 즉시 반영이 필요할 때는 Edge 설정(`edge://settings/system`)에서 백그라운드 실행을 끄거나 작업 관리자에서 `msedge.exe`를 완전히 종료한 뒤 재실행하세요.
+- **Qt / P4V / OBS / Wireshark 등 데스크톱 앱에서 폰트 반영**: `saeot` v1.4.3부터 `GetGlyphOutlineW/A`, `GM_ADVANCED` `XFORM` 변환, 전이적 `dwrite.dll` 지연 로드, `QtWebEngineProcess.exe` 자식 렌더러 및 `EVENT_OBJECT_CREATE` 조기 주입을 모두 지원합니다.
+  - 이미 실행 중이던 P4V·Qt 앱이 `QTextureGlyphCache`에 기존 글리프를 캐싱하고 있었다면 앱을 완전히 종료한 뒤 재실행하세요.
+  - 만약 해당 Qt 앱 폴더의 `qt.conf`나 실행 옵션에 `-platform windows:fontengine=freetype`이 지정되어 있으면 OS 폰트 API 대신 Qt 자체 FreeType을 사용하므로, `saeot` 렌더링을 적용하려면 기본값(`gdi` 또는 `directwrite`)을 사용하세요.
 - **업데이트/재빌드 후 이미 실행 중인 앱(Firefox 등)에 새 DLL 적용**: `scripts\build.ps1`은 실행 중인 앱이 사용 중인 `saeot_hook64.dll`을 안전하게 핫스왑(`*.old.*`)하므로, 업데이트 이전에 이미 열려 있던 브라우저·앱은 **완전히 종료 후 재실행**하면 최신 DLL이 적용됩니다.
 - **특정 앱의 텍스트가 어색하거나 깨질 때**: `%ProgramData%\saeot\saeot.ini`의 `[ExcludeProcesses]`에 해당 실행 파일명(예: `myapp.exe=1`)을 추가하세요. 만약 예외가 발생하면 saeot의 SEH 서킷 브레이커가 자동으로 해당 프로세스만 순정 렌더링으로 전환합니다.
 - **부팅 직후 saeot를 켜지 않고 진입하고 싶을 때**: Windows 로그인 시 **`Left Ctrl + Left Shift`**를 누르고 있거나 안전 모드로 부팅하세요.

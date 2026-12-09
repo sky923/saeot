@@ -673,6 +673,21 @@ bool MacOSFreeTypeEngine::GetFaceMetricsPixels(uint64_t faceKey, float ppemY, fl
     return true;
 }
 
+float MacOSFreeTypeEngine::GetFaceNaturalAvgWidthPixels(uint64_t faceKey, float ppemY) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    if (it == m_faces.end() || !it->second || !it->second->ftFace) return 0.0f;
+
+    FT_Face face = it->second->ftFace;
+    if (face->units_per_EM == 0) return 0.0f;
+
+    const TT_OS2* os2 = static_cast<const TT_OS2*>(FT_Get_Sfnt_Table(face, FT_SFNT_OS2));
+    if (os2 && os2->xAvgCharWidth > 0) {
+        return static_cast<float>(os2->xAvgCharWidth) * (ppemY / static_cast<float>(face->units_per_EM));
+    }
+    return ppemY * 0.5f;
+}
+
 std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
     uint64_t faceKey,
     uint32_t glyphIndex,

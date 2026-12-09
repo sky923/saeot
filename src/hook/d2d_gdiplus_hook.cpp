@@ -285,6 +285,10 @@ static HRESULT WINAPI Hook_D2D1CreateDeviceContext(
     return hr;
 }
 
+bool IsDirect2DHookInstalled() noexcept {
+    return g_targetD2D1CreateFactory != nullptr;
+}
+
 bool InstallDirect2DHooks() {
     HMODULE hD2D = GetModuleHandleW(L"d2d1.dll");
     if (!hD2D) return false;
@@ -518,6 +522,10 @@ static int WINAPI Hook_GdipSetTextRenderingHint(void* graphics, int mode) {
         }
     }
     return g_origGdipSetTextRenderingHint(graphics, mode);
+}
+
+bool IsGdiPlusHookInstalled() noexcept {
+    return g_targetGdipSetTextRenderingHint != nullptr || g_targetGdipDrawString != nullptr;
 }
 
 bool InstallGdiPlusHooks() {

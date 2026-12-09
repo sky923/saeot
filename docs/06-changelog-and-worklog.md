@@ -332,3 +332,39 @@
 - **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 성공 (`saeot_hook64.dll` 핫스왑 반영)
 - **자동화 테스트 (`dist\saeot_tests.exe`)**: **108 PASSED, 0 FAILED** (Avalon Light→Sequoia→Strong 단조 가중치·Aliased 스무딩 해제, `cigProtectedProcesses` IPC 전파, Chromium/Skia 합성 이탤릭 `m21=-0.25` FreeType 인터셉트 및 `GetRecommendedRenderingMode` 승격, `IDWriteInMemoryFontFileLoader` `@font-face` 웹폰트 렌더링 검증 포함, SEH 폴트 0건)
 - **의존성 감사 (`dumpbin /dependents`)**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`)만 의존 — **외부 런타임 DLL 의존성 0개 유지**.
+
+
+---
+
+## 12. v1.4.3 개선: P4V(Qt 5/6 · QtWebEngine) 및 유사 데스크톱 앱 전면 지원 (`2026-12-09`)
+
+### 12.1 근본 원인 분석
+1. **GDI `GetGlyphOutlineW/A` 미후킹 (Qt GDI, OpenGL/D3D/CAD, 레거시 Java/AWT 핵심 원인)**:
+   - `saeot`가 그레이스케일 모드에서 `FE_FONTSMOOTHINGSTANDARD`를 설정하면, Qt GDI 폰트 엔진(`QWindowsFontEngine::alphaMapForGlyph`)은 `ExtTextOutW` 대신 `GetGlyphOutlineW(..., GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX, ...)`로 글리프 알파맵을 추출해 자체 캐시합니다. 이 API가 후킹되지 않아 P4V·OBS·Wireshark·VirtualBox·VLC·Qt Creator 등의 텍스트가 네이티브 GDI로 우회되었습니다.
+2. **GDI `GM_ADVANCED` 변환 행렬(`XFORM`) 및 `lfWidth != 0` 거부**:
+   - Qt `drawGDIGlyph` 등이 High-DPI(125%/150%/200%) 스케일링·합성 이탤릭·서브픽셀 위치 보정에 `GM_ADVANCED` `SetWorldTransform`을 사용하지만 기존 `gdi_hook.cpp`는 단위 행렬이 아닌 `XFORM`과 `lfWidth != 0` 폰트를 모두 네이티브로 폴백했습니다.
+3. **전이적(Transitive) DLL 지연 로드 누락 (`qwindows.dll` / `wpfgfx` → `dwrite.dll`)**:
+   - `Hook_LoadLibraryExW`가 직접 로드된 DLL 경로 문자열에만 `"dwrite"`/`"d2d1"`/`"gdiplus"`를 검사해, Qt(`platforms\qwindows.dll`·`Qt6Gui.dll`), WPF(`wpfgfx_*.dll`), WinForms(`System.Drawing`)가 전이적으로 로드하는 `dwrite.dll`·`d2d1.dll`·`gdiplus.dll`·`usp10.dll`에 훅이 설치되지 않을 수 있었습니다.
+4. **대형 DLL 로더 락 인젝션 레이스 및 헤드리스 자식 렌더러(`QtWebEngineProcess.exe` 등) 미탐지**:
+   - `p4v.exe`가 초기 구동 시 `Qt6WebEngineCore.dll` 등 대형 DLL을 로드해 로더 락이 1.5초 이상 점유될 때 `InjectDllSameArch`가 타임아웃 직후 `VirtualFreeEx`로 경로 메모리를 해제하고 성공 마킹해 영구 미적용될 수 있었습니다.
+   - `QtWebEngineProcess.exe`, `jcef_helper.exe`, `obs-browser-page.exe`, `steamwebhelper.exe`, CEF 등 별도 실행 파일명의 헤드리스 자식 렌더러가 주입 대상에서 누락되었습니다.
+5. **DirectWrite GDI-Interop `IDWriteBitmapRenderTarget::DrawGlyphRun` 미후킹 및 캐시 무효화 부족**:
+   - RichEdit·Office/Outlook·Scintilla DirectWrite 등 `IDWriteGdiInterop::CreateBitmapRenderTarget` 기반 32비트 DIB 출력 경로가 `IDWriteFactory::CreateGlyphRunAnalysis` 공개 vtable을 우회할 수 있었고, 지연 부착 시 `WM_FONTCHANGE`가 전송되지 않았습니다.
+
+### 12.2 구현 내역
+- **`src/hook/gdi_hook.h/.cpp`, `src/engine/macos_freetype_engine.h/.cpp`**:
+  - `gdi32full.dll` + `gdi32.dll` 양쪽의 `GetGlyphOutlineW/A` 후킹 추가 (`GGO_GRAY8/4/2_BITMAP`·`GGO_BITMAP`·`GGO_GLYPH_INDEX`·`MAT2`+`XFORM` 스케일/기울임·4바이트 정렬 stride·원본 `GGO_METRICS` `gmCellIncX/Y` 보존, `GGO_NATIVE`/`GGO_BEZIER` 안전 패스스루).
+  - `RenderGdiTextCore_Impl`에서 `GM_ADVANCED` `XFORM`(스케일·기울임·서브픽셀 이동, RAII `WorldTransform` 복원) 및 `lfWidth != 0`(OS/2 `xAvgCharWidth` 기반 합리적 종횡비 `0.4~2.5`) 전면 지원.
+- **`src/hook/dwrite_hook.h/.cpp`**:
+  - `IDWriteBitmapRenderTarget::DrawGlyphRun`(slot 3) 및 `IDWriteBitmapRenderTarget1::SetTextAntialiasMode`(slot 12) 프로빙·후킹으로 32비트 DIB 직접 macOS FreeType 합성 및 `blackBoxRect` 출력 구현.
+  - `DetectSkiaChromiumProcess()`에 `qtwebengineprocess.exe`, `jcef_helper.exe`, `obs-browser-page.exe`, `steamwebhelper.exe`, `cefclient.exe`, `cefsimple.exe`, `nw.exe`, `webviewhost.exe` 추가.
+- **`src/hook/dllmain.cpp`, `src/hook/d2d_gdiplus_hook.h/.cpp`**:
+  - `Hook_LoadLibraryExW`에서 전이적 DLL 로드 후 `dwrite.dll`·`d2d1.dll`·`gdiplus.dll`·`usp10.dll`의 미설치 훅을 자동 감지·설치(스레드 로컬 재진입 방지 가드 포함).
+  - `RefreshCurrentProcessFontCachesIfNeeded()`에서 `WM_SETTINGCHANGE(SPI_SETFONTSMOOTHING / SPI_SETFONTSMOOTHINGTYPE)` + `WM_FONTCHANGE` 전송으로 Qt/WPF/Chromium 캐시 즉시 무효화.
+- **`src/service/injector.h/.cpp`, `src/service/main.cpp`, `src/common/saeot_config.cpp`**:
+  - `InjectDllSameArch` 대기 3500ms 연장, `WAIT_OBJECT_0` 완료 시에만 `VirtualFreeEx` 수행 및 실제 모듈 로드 검증, 타임아웃 시 재시도 허용(`kMaxRetryAttempts = 4`).
+  - `EVENT_OBJECT_CREATE` 조기 WinEvent 훅 추가(`IsPidSettled()` 고속 필터링), `QtWebEngineProcess`/JCEF/CEF 목록 확대 및 활성 GUI 프로세스의 자식 중 GUI/폰트 DLL 로드 프로세스 자동 탐지(`HasGuiOrFontRenderingModuleLoaded`), `p4.exe`/`svn.exe`/`hg.exe` 순수 CLI 제외 추가.
+
+### 12.3 검증 결과
+- **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 성공 (`saeot_hook64.dll` 핫스왑 반영)
+- **자동화 테스트 (`dist\saeot_tests.exe` x64 & `dist\x86\saeot_tests.exe` x86)**: **119 PASSED, 0 FAILED** *(Session 0 비대화형 환경에서 DWM 타이틀바 가시성 1건 자동 스킵, 대화형 데스크톱 세션 기준 120/120 검증; `GetGlyphOutlineW/A`·150% `MAT2`·`GGO_BITMAP`·`GGO_NATIVE` 패스스루, `GM_ADVANCED` `XFORM` 보존, `lfWidth != 0`, `IDWriteBitmapRenderTarget::DrawGlyphRun`, `p4.exe`/`p4v.exe`/`qtwebengineprocess.exe` 제외 정책 검증 포함, SEH 폴트 0건)*

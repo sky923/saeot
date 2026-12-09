@@ -45,7 +45,7 @@ void CALLBACK OnDesktopWindowEvent(
     DWORD)
 {
     if (!hwnd || !g_eventCtx.shared || !g_eventCtx.shared->IsRenderingActive()) return;
-    if ((event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_NAMECHANGE) &&
+    if ((event == EVENT_OBJECT_CREATE || event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_NAMECHANGE) &&
         (idObject != OBJID_WINDOW || idChild != CHILDID_SELF)) {
         return;
     }
@@ -56,6 +56,10 @@ void CALLBACK OnDesktopWindowEvent(
     DWORD pid = 0;
     GetWindowThreadProcessId(top, &pid);
     if (pid > 4 && pid != GetCurrentProcessId()) {
+        if (event == EVENT_OBJECT_CREATE && svc::IsPidSettled(pid)) {
+            // Fast ~5ns exit for already-injected processes creating child/popup/tooltip windows!
+            return;
+        }
         if (event == EVENT_OBJECT_NAMECHANGE) {
             // Browser/Electron tab switches & navigations change the top-level window title immediately.
             // Throttle to 400ms and only scan siblings for Chromium/Electron windows (zero overhead elsewhere!).
@@ -165,12 +169,19 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     }
 
     // Event-driven desktop GUI hooks (WINEVENT_OUTOFCONTEXT: ZERO win32k overhead in target processes!)
-    HWINEVENTHOOK hEvShow = nullptr;
-    HWINEVENTHOOK hEvFg   = nullptr;
-    HWINEVENTHOOK hEvName = nullptr;
+    HWINEVENTHOOK hEvCreate = nullptr;
+    HWINEVENTHOOK hEvShow   = nullptr;
+    HWINEVENTHOOK hEvFg     = nullptr;
+    HWINEVENTHOOK hEvName   = nullptr;
 
     auto installEventHooks = [&]() {
         if (!interactiveDesktopMode) return;
+        if (!hEvCreate) {
+            hEvCreate = SetWinEventHook(
+                EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE,
+                nullptr, OnDesktopWindowEvent, 0, 0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        }
         if (!hEvFg) {
             hEvFg = SetWinEventHook(
                 EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
@@ -192,9 +203,10 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     };
 
     auto removeEventHooks = [&]() {
-        if (hEvName) { UnhookWinEvent(hEvName); hEvName = nullptr; }
-        if (hEvShow) { UnhookWinEvent(hEvShow); hEvShow = nullptr; }
-        if (hEvFg)   { UnhookWinEvent(hEvFg);   hEvFg   = nullptr; }
+        if (hEvName)   { UnhookWinEvent(hEvName);   hEvName   = nullptr; }
+        if (hEvShow)   { UnhookWinEvent(hEvShow);   hEvShow   = nullptr; }
+        if (hEvFg)     { UnhookWinEvent(hEvFg);     hEvFg     = nullptr; }
+        if (hEvCreate) { UnhookWinEvent(hEvCreate); hEvCreate = nullptr; }
     };
 
     if (shared.IsRenderingActive()) {

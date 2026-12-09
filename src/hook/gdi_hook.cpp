@@ -21,30 +21,40 @@ using FnPolyTextOutW = BOOL(WINAPI*)(HDC, const POLYTEXTW*, int);
 using FnScriptTextOut = HRESULT(WINAPI*)(
     const HDC, SCRIPT_CACHE*, int, int, UINT, const RECT*, const SCRIPT_ANALYSIS*,
     const WCHAR*, int, const WORD*, int, const int*, const int*, const GOFFSET*);
+using FnGetGlyphOutlineW = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
+using FnGetGlyphOutlineA = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
 
-static FnExtTextOutW   g_origExtTextOutW_Full  = nullptr;
-static FnExtTextOutA   g_origExtTextOutA_Full  = nullptr;
-static FnExtTextOutW   g_origExtTextOutW_Gdi   = nullptr;
-static FnExtTextOutA   g_origExtTextOutA_Gdi   = nullptr;
-static FnTextOutW      g_origTextOutW_Full     = nullptr;
-static FnTextOutA      g_origTextOutA_Full     = nullptr;
-static FnTextOutW      g_origTextOutW_Gdi      = nullptr;
-static FnTextOutA      g_origTextOutA_Gdi      = nullptr;
-static FnPolyTextOutW  g_origPolyTextOutW_Full = nullptr;
-static FnPolyTextOutW  g_origPolyTextOutW_Gdi  = nullptr;
-static FnScriptTextOut g_origScriptTextOut     = nullptr;
+static FnExtTextOutW      g_origExtTextOutW_Full     = nullptr;
+static FnExtTextOutA      g_origExtTextOutA_Full     = nullptr;
+static FnExtTextOutW      g_origExtTextOutW_Gdi      = nullptr;
+static FnExtTextOutA      g_origExtTextOutA_Gdi      = nullptr;
+static FnTextOutW         g_origTextOutW_Full        = nullptr;
+static FnTextOutA         g_origTextOutA_Full        = nullptr;
+static FnTextOutW         g_origTextOutW_Gdi         = nullptr;
+static FnTextOutA         g_origTextOutA_Gdi         = nullptr;
+static FnPolyTextOutW     g_origPolyTextOutW_Full    = nullptr;
+static FnPolyTextOutW     g_origPolyTextOutW_Gdi     = nullptr;
+static FnScriptTextOut    g_origScriptTextOut        = nullptr;
+static FnGetGlyphOutlineW g_origGetGlyphOutlineW_Full = nullptr;
+static FnGetGlyphOutlineA g_origGetGlyphOutlineA_Full = nullptr;
+static FnGetGlyphOutlineW g_origGetGlyphOutlineW_Gdi  = nullptr;
+static FnGetGlyphOutlineA g_origGetGlyphOutlineA_Gdi  = nullptr;
 
-static void* g_targetExtTextOutW_Full  = nullptr;
-static void* g_targetExtTextOutA_Full  = nullptr;
-static void* g_targetExtTextOutW_Gdi   = nullptr;
-static void* g_targetExtTextOutA_Gdi   = nullptr;
-static void* g_targetTextOutW_Full     = nullptr;
-static void* g_targetTextOutA_Full     = nullptr;
-static void* g_targetTextOutW_Gdi      = nullptr;
-static void* g_targetTextOutA_Gdi      = nullptr;
-static void* g_targetPolyTextOutW_Full = nullptr;
-static void* g_targetPolyTextOutW_Gdi  = nullptr;
-static void* g_targetScriptTextOut     = nullptr;
+static void* g_targetExtTextOutW_Full      = nullptr;
+static void* g_targetExtTextOutA_Full      = nullptr;
+static void* g_targetExtTextOutW_Gdi       = nullptr;
+static void* g_targetExtTextOutA_Gdi       = nullptr;
+static void* g_targetTextOutW_Full         = nullptr;
+static void* g_targetTextOutA_Full         = nullptr;
+static void* g_targetTextOutW_Gdi          = nullptr;
+static void* g_targetTextOutA_Gdi          = nullptr;
+static void* g_targetPolyTextOutW_Full     = nullptr;
+static void* g_targetPolyTextOutW_Gdi      = nullptr;
+static void* g_targetScriptTextOut         = nullptr;
+static void* g_targetGetGlyphOutlineW_Full = nullptr;
+static void* g_targetGetGlyphOutlineA_Full = nullptr;
+static void* g_targetGetGlyphOutlineW_Gdi  = nullptr;
+static void* g_targetGetGlyphOutlineA_Gdi  = nullptr;
 
 // Thread-local reusable 32-bit top-down DIBSection scratch surface for fast GDI alpha blending
 struct ThreadDibScratch {
@@ -122,6 +132,7 @@ struct CachedGdiFontInfo {
     uint64_t faceKey = 0;
     uint64_t lfHash = 0;
     float    ppem = 0.0f;
+    float    ppemX = 0.0f;
     LONG     lfWidth = 0;
     LONG     lfWeight = 0;
     BYTE     lfItalic = 0;
@@ -141,9 +152,8 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     LOGFONTW lf{};
     if (GetObjectW(hFont, sizeof(LOGFONTW), &lf) != sizeof(LOGFONTW)) return false;
 
-    // Skip rotated text, explicitly aspect-stretched fonts (lfWidth != 0), vertical '@' CJK fonts, or bitmap/raster fonts
+    // Skip rotated text, vertical '@' CJK fonts, or bitmap/raster fonts
     if (lf.lfEscapement != 0 || lf.lfOrientation != 0) return false;
-    if (lf.lfWidth != 0) return false;
     if (lf.lfFaceName[0] == L'@') return false;
     if ((outTm.tmPitchAndFamily & TMPF_TRUETYPE) == 0 && (outTm.tmPitchAndFamily & TMPF_VECTOR) == 0) {
         return false;
@@ -186,6 +196,7 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
 
     CachedGdiFontInfo info{};
     info.ppem = ppem;
+    info.ppemX = ppem;
     info.lfHash = lfHash;
     info.lfWidth = lf.lfWidth;
     info.lfWeight = lf.lfWeight;
@@ -215,13 +226,25 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
                     faceKey, fontBytes.data(), fontBytes.size(), faceIdx,
                     lf.lfFaceName, wantBold, wantItalic,
                     hasGdiHead ? gdiHead : nullptr)) {
-                info.faceKey = faceKey;
-                info.supported = true;
-                if (wantBold && outTm.tmWeight < FW_SEMIBOLD) {
-                    info.synthFlags |= kSynthBold;
+                bool aspectOk = true;
+                if (lf.lfWidth != 0) {
+                    float natAvg = GetGlobalEngine().GetFaceNaturalAvgWidthPixels(faceKey, ppem);
+                    float ratio = (natAvg > 0.5f) ? (static_cast<float>(std::abs(lf.lfWidth)) / natAvg) : 1.0f;
+                    if (ratio >= 0.40f && ratio <= 2.50f) {
+                        info.ppemX = ppem * ratio;
+                    } else {
+                        aspectOk = false;
+                    }
                 }
-                if (wantItalic && outTm.tmItalic == 0) {
-                    info.synthFlags |= kSynthOblique;
+                if (aspectOk) {
+                    info.faceKey = faceKey;
+                    info.supported = true;
+                    if (wantBold && outTm.tmWeight < FW_SEMIBOLD) {
+                        info.synthFlags |= kSynthBold;
+                    }
+                    if (wantItalic && outTm.tmItalic == 0) {
+                        info.synthFlags |= kSynthOblique;
+                    }
                 }
             }
         }
@@ -260,14 +283,37 @@ static bool RenderGdiTextCore_Impl(
     if (objType != OBJ_DC && objType != OBJ_MEMDC) return false;
     if (GetDeviceCaps(hdc, TECHNOLOGY) != DT_RASDISPLAY) return false;
 
-    // Skip non-standard mapping modes or rotated/sheared world transforms
+    // Skip non-standard mapping modes; support GM_ADVANCED scaling, oblique shear, and subpixel translation
+    // (critical for Qt QWindowsFontEngine::drawGDIGlyph at 125%/150%/200% DPI & scaled GDI canvases!).
     if (GetMapMode(hdc) != MM_TEXT) return false;
+    XFORM worldXf{ 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
+    bool hasWorldXform = false;
+    float scaleX = 1.0f;
+    float scaleY = 1.0f;
+    float shearM21 = 0.0f;
+    float skewX = 0.0f;
     if (GetGraphicsMode(hdc) == GM_ADVANCED) {
         XFORM xf{};
         if (GetWorldTransform(hdc, &xf)) {
-            if (std::fabs(xf.eM11 - 1.0f) > 0.001f || std::fabs(xf.eM22 - 1.0f) > 0.001f ||
-                std::fabs(xf.eM12) > 0.001f || std::fabs(xf.eM21) > 0.001f) {
-                return false;
+            const bool isIdentity =
+                std::fabs(xf.eM11 - 1.0f) < 0.001f && std::fabs(xf.eM22 - 1.0f) < 0.001f &&
+                std::fabs(xf.eM12) < 0.001f && std::fabs(xf.eM21) < 0.001f &&
+                std::fabs(xf.eDx) < 0.001f && std::fabs(xf.eDy) < 0.001f;
+            if (!isIdentity) {
+                // Reject rotations (eM12 != 0), reflections/degenerate scales, or extreme shears
+                if (std::fabs(xf.eM12) > 0.001f || xf.eM11 <= 0.001f || xf.eM22 <= 0.001f) {
+                    return false;
+                }
+                const float relShear = -xf.eM21 / xf.eM22;
+                if (std::fabs(relShear) > 0.65f) {
+                    return false;
+                }
+                worldXf = xf;
+                hasWorldXform = true;
+                scaleX = xf.eM11;
+                scaleY = xf.eM22;
+                shearM21 = xf.eM21;
+                skewX = (std::fabs(relShear) > 0.001f) ? relShear : 0.0f;
             }
         }
     }
@@ -282,7 +328,10 @@ static bool RenderGdiTextCore_Impl(
     TEXTMETRICW tm{};
     if (!ResolveGdiFont(hdc, fontInfo, tm)) return false;
 
-    if (fontInfo.ppem < static_cast<float>(cfg.minPpem) || fontInfo.ppem > static_cast<float>(cfg.maxPpem)) {
+    const float effPpemX = fontInfo.ppemX * scaleX;
+    const float effPpemY = fontInfo.ppem * scaleY;
+    if (effPpemX < static_cast<float>(cfg.minPpem) || effPpemY < static_cast<float>(cfg.minPpem) ||
+        effPpemX > static_cast<float>(cfg.maxPpem) || effPpemY > static_cast<float>(cfg.maxPpem)) {
         return false;
     }
 
@@ -298,6 +347,25 @@ static bool RenderGdiTextCore_Impl(
             y = cp.y;
         }
     }
+
+    // Compute baseline in page space (applying GM_ADVANCED WorldTransform when present)
+    float logBaselineY = static_cast<float>(y);
+    UINT vAlign = align & (TA_TOP | TA_BOTTOM | TA_BASELINE);
+    if (vAlign == TA_TOP) {
+        logBaselineY = static_cast<float>(y + tm.tmAscent);
+    } else if (vAlign == TA_BOTTOM) {
+        logBaselineY = static_cast<float>(y - tm.tmDescent);
+    }
+    const float pageOriginX = hasWorldXform
+        ? (static_cast<float>(x) * scaleX + logBaselineY * shearM21 + worldXf.eDx)
+        : static_cast<float>(x);
+    const float baselineY = hasWorldXform
+        ? (logBaselineY * scaleY + worldXf.eDy)
+        : logBaselineY;
+    const float scaledAscent  = static_cast<float>(tm.tmAscent) * scaleY;
+    const float scaledDescent = static_cast<float>(tm.tmDescent) * scaleY;
+    const bool useSubpixelY = hasWorldXform &&
+        (cfg.hintingMode == kHintingNone && cfg.renderMode != kRenderModeAliasedMono && cfg.subpixelPhases > 1u);
 
     const bool isGlyphIndex = (options & ETO_GLYPH_INDEX) != 0;
     const bool isPdy        = (options & ETO_PDY) != 0;
@@ -382,16 +450,16 @@ static bool RenderGdiTextCore_Impl(
             if (IsIgnorableNonSpacingCodepoint(cp)) {
                 if (lpDx) {
                     if (isPdy) {
-                        penX += static_cast<float>(lpDx[i * 2]);
-                        penY += static_cast<float>(lpDx[i * 2 + 1]);
+                        penX += static_cast<float>(lpDx[i * 2]) * scaleX + static_cast<float>(lpDx[i * 2 + 1]) * shearM21;
+                        penY += static_cast<float>(lpDx[i * 2 + 1]) * scaleY;
                         if (consumedSurrogate && (i + 1) < c) {
-                            penX += static_cast<float>(lpDx[(i + 1) * 2]);
-                            penY += static_cast<float>(lpDx[(i + 1) * 2 + 1]);
+                            penX += static_cast<float>(lpDx[(i + 1) * 2]) * scaleX + static_cast<float>(lpDx[(i + 1) * 2 + 1]) * shearM21;
+                            penY += static_cast<float>(lpDx[(i + 1) * 2 + 1]) * scaleY;
                         }
                     } else {
-                        penX += static_cast<float>(lpDx[i]);
+                        penX += static_cast<float>(lpDx[i]) * scaleX;
                         if (consumedSurrogate && (i + 1) < c) {
-                            penX += static_cast<float>(lpDx[i + 1]);
+                            penX += static_cast<float>(lpDx[i + 1]) * scaleX;
                         }
                     }
                 }
@@ -428,31 +496,32 @@ static bool RenderGdiTextCore_Impl(
         }
 
         if (!lpDx && !isGlyphIndex && prevFace == activeFace && prevGidx != 0 && gidx != 0) {
-            penX += static_cast<float>(engine.GetKerning26_6(activeFace, prevGidx, gidx, fontInfo.ppem, fontInfo.ppem)) / 64.0f;
+            penX += static_cast<float>(engine.GetKerning26_6(activeFace, prevGidx, gidx, effPpemX, effPpemY)) / 64.0f;
         }
 
-        float drawX = penX + (pGoffset ? static_cast<float>(pGoffset[i].du) : 0.0f);
-        float drawY = penY - (pGoffset ? static_cast<float>(pGoffset[i].dv) : 0.0f);
+        float drawX = penX + (pGoffset ? (static_cast<float>(pGoffset[i].du) * scaleX - static_cast<float>(pGoffset[i].dv) * shearM21) : 0.0f);
+        float drawY = penY - (pGoffset ? (static_cast<float>(pGoffset[i].dv) * scaleY) : 0.0f);
 
         uint32_t effSynth = (activeFace != fontInfo.faceKey) ? kSynthNone : fontInfo.synthFlags;
-        auto cg = engine.RasterizeGlyph(activeFace, gidx, fontInfo.ppem, fontInfo.ppem,
-                                        static_cast<float>(x) + drawX, effSynth, allowColor, fgR, fgG, fgB);
+        auto cg = engine.RasterizeGlyph(activeFace, gidx, effPpemX, effPpemY,
+                                        pageOriginX + drawX, effSynth, allowColor, fgR, fgG, fgB,
+                                        useSubpixelY ? (baselineY + drawY) : 0.0f, skewX);
         if (cg) {
             glyphs.push_back({cg, activeFace, gidx, effSynth, drawX, drawY});
         }
 
         if (lpDx) {
             if (isPdy) {
-                penX += static_cast<float>(lpDx[i * 2]);
-                penY += static_cast<float>(lpDx[i * 2 + 1]);
+                penX += static_cast<float>(lpDx[i * 2]) * scaleX + static_cast<float>(lpDx[i * 2 + 1]) * shearM21;
+                penY += static_cast<float>(lpDx[i * 2 + 1]) * scaleY;
                 if (consumedSurrogate && (i + 1) < c) {
-                    penX += static_cast<float>(lpDx[(i + 1) * 2]);
-                    penY += static_cast<float>(lpDx[(i + 1) * 2 + 1]);
+                    penX += static_cast<float>(lpDx[(i + 1) * 2]) * scaleX + static_cast<float>(lpDx[(i + 1) * 2 + 1]) * shearM21;
+                    penY += static_cast<float>(lpDx[(i + 1) * 2 + 1]) * scaleY;
                 }
             } else {
-                penX += static_cast<float>(lpDx[i]);
+                penX += static_cast<float>(lpDx[i]) * scaleX;
                 if (consumedSurrogate && (i + 1) < c) {
-                    penX += static_cast<float>(lpDx[i + 1]);
+                    penX += static_cast<float>(lpDx[i + 1]) * scaleX;
                 }
             }
         } else if (cg) {
@@ -469,7 +538,7 @@ static bool RenderGdiTextCore_Impl(
     const float totalAdvanceX = penX;
 
     // Horizontal alignment adjustment (re-quantize subpixel phase if TA_RIGHT/TA_CENTER shifted fractional X)
-    float startX = static_cast<float>(x);
+    float startX = pageOriginX;
     UINT hAlign = align & (TA_LEFT | TA_RIGHT | TA_CENTER);
     if (hAlign == TA_RIGHT) {
         startX -= totalAdvanceX;
@@ -480,52 +549,94 @@ static bool RenderGdiTextCore_Impl(
         const float startFrac = startX - std::floor(startX);
         if (startFrac > 0.01f && startFrac < 0.99f) {
             for (auto& pg : glyphs) {
-                if (auto shifted = engine.RasterizeGlyph(pg.activeFace, pg.gidx, fontInfo.ppem, fontInfo.ppem,
-                                                         startX + pg.posX, pg.effSynth, allowColor, fgR, fgG, fgB)) {
+                if (auto shifted = engine.RasterizeGlyph(pg.activeFace, pg.gidx, effPpemX, effPpemY,
+                                                         startX + pg.posX, pg.effSynth, allowColor, fgR, fgG, fgB,
+                                                         useSubpixelY ? (baselineY + pg.posY) : 0.0f, skewX)) {
                     pg.glyph = std::move(shifted);
                 }
             }
         }
     }
 
-    // Vertical baseline calculation
-    float baselineY = static_cast<float>(y);
-    UINT vAlign = align & (TA_TOP | TA_BOTTOM | TA_BASELINE);
-    if (vAlign == TA_TOP) {
-        baselineY = static_cast<float>(y + tm.tmAscent);
-    } else if (vAlign == TA_BOTTOM) {
-        baselineY = static_cast<float>(y - tm.tmDescent);
-    }
-
     int32_t minX = static_cast<int32_t>(std::floor(startX));
     int32_t maxX = static_cast<int32_t>(std::ceil(startX + totalAdvanceX)) + 2;
-    int32_t minY = static_cast<int32_t>(std::floor(baselineY)) - tm.tmAscent - 2;
-    int32_t maxY = static_cast<int32_t>(std::ceil(baselineY)) + tm.tmDescent + 2;
+    int32_t minY = static_cast<int32_t>(std::floor(baselineY - scaledAscent)) - 2;
+    int32_t maxY = static_cast<int32_t>(std::ceil(baselineY + scaledDescent)) + 2;
 
     for (const auto& pg : glyphs) {
         int32_t gx0 = static_cast<int32_t>(std::floor(startX + pg.posX)) + pg.glyph->bearingX;
-        int32_t gy0 = static_cast<int32_t>(std::floor(baselineY + pg.posY + 0.5f)) - pg.glyph->bearingY;
+        int32_t gy0 = (useSubpixelY
+            ? static_cast<int32_t>(std::floor(baselineY + pg.posY))
+            : static_cast<int32_t>(std::floor(baselineY + pg.posY + 0.5f))) - pg.glyph->bearingY;
         minX = std::min(minX, gx0);
         minY = std::min(minY, gy0);
         maxX = std::max(maxX, gx0 + pg.glyph->width);
         maxY = std::max(maxY, gy0 + pg.glyph->height);
     }
 
-    RECT drawRect{ minX, minY, maxX, maxY };
-    if (lprect && (options & ETO_OPAQUE)) {
-        drawRect.left   = std::min(drawRect.left, lprect->left);
-        drawRect.top    = std::min(drawRect.top, lprect->top);
-        drawRect.right  = std::max(drawRect.right, lprect->right);
-        drawRect.bottom = std::max(drawRect.bottom, lprect->bottom);
+    RECT pageRect{};
+    const RECT* effRect = lprect;
+    if (lprect && hasWorldXform) {
+        const float xs[4] = {
+            lprect->left  * scaleX + lprect->top    * shearM21 + worldXf.eDx,
+            lprect->right * scaleX + lprect->top    * shearM21 + worldXf.eDx,
+            lprect->left  * scaleX + lprect->bottom * shearM21 + worldXf.eDx,
+            lprect->right * scaleX + lprect->bottom * shearM21 + worldXf.eDx
+        };
+        const float yTop = lprect->top    * scaleY + worldXf.eDy;
+        const float yBot = lprect->bottom * scaleY + worldXf.eDy;
+        pageRect.left   = static_cast<LONG>(std::floor(std::min({ xs[0], xs[1], xs[2], xs[3] })));
+        pageRect.right  = static_cast<LONG>(std::ceil (std::max({ xs[0], xs[1], xs[2], xs[3] })));
+        pageRect.top    = static_cast<LONG>(std::floor(std::min(yTop, yBot)));
+        pageRect.bottom = static_cast<LONG>(std::ceil (std::max(yTop, yBot)));
+        effRect = &pageRect;
     }
 
-    if (lprect && (options & ETO_CLIPPED)) {
-        if (!IntersectRect(&drawRect, &drawRect, lprect)) {
+    RECT drawRect{ minX, minY, maxX, maxY };
+    if (effRect && (options & ETO_OPAQUE)) {
+        drawRect.left   = std::min(drawRect.left, effRect->left);
+        drawRect.top    = std::min(drawRect.top, effRect->top);
+        drawRect.right  = std::max(drawRect.right, effRect->right);
+        drawRect.bottom = std::max(drawRect.bottom, effRect->bottom);
+    }
+
+    if (effRect && (options & ETO_CLIPPED)) {
+        if (!IntersectRect(&drawRect, &drawRect, effRect)) {
             if (align & TA_UPDATECP) {
-                MoveToEx(hdc, static_cast<int>(std::lround(startX + totalAdvanceX)), y, nullptr);
+                MoveToEx(hdc, static_cast<int>(std::lround(static_cast<float>(x) + totalAdvanceX / scaleX)), y, nullptr);
             }
             return true;
         }
+    }
+
+    // Temporarily reset WorldTransform to identity during 1:1 Page-space GetClipBox & BitBlt
+    // so scaled/sheared GM_ADVANCED surfaces read and write exact pixels without distortion!
+    struct WorldTransformResetGuard {
+        HDC hdc = nullptr;
+        XFORM saved{};
+        bool active = false;
+        WorldTransformResetGuard(HDC dc, const XFORM& xf, bool enable) : hdc(dc), saved(xf) {
+            if (enable) {
+                XFORM ident{ 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
+                if (SetWorldTransform(hdc, &ident)) {
+                    active = true;
+                }
+            }
+        }
+        ~WorldTransformResetGuard() {
+            Restore();
+        }
+        void Restore() {
+            if (active) {
+                SetWorldTransform(hdc, &saved);
+                active = false;
+            }
+        }
+    };
+
+    WorldTransformResetGuard xfGuard(hdc, worldXf, hasWorldXform);
+    if (hasWorldXform && !xfGuard.active) {
+        return false;
     }
 
     RECT clipBox{};
@@ -552,19 +663,19 @@ static bool RenderGdiTextCore_Impl(
     uint8_t* dibBits = t_dibScratch.bits;
 
     const bool bkOpaque = (GetBkMode(hdc) == OPAQUE);
-    const bool hasOpaqueFill = bkOpaque || (lprect && (options & ETO_OPAQUE));
+    const bool hasOpaqueFill = bkOpaque || (effRect && (options & ETO_OPAQUE));
     RECT fillRc{ 0, 0, 0, 0 };
     bool fullOpaqueCoverage = false;
 
     if (hasOpaqueFill) {
-        if (lprect && (options & ETO_OPAQUE)) {
-            IntersectRect(&fillRc, &drawRect, lprect);
+        if (effRect && (options & ETO_OPAQUE)) {
+            IntersectRect(&fillRc, &drawRect, effRect);
         } else {
             RECT textBg{
                 static_cast<LONG>(std::floor(startX)),
-                static_cast<LONG>(std::floor(baselineY)) - tm.tmAscent,
+                static_cast<LONG>(std::floor(baselineY - scaledAscent)),
                 static_cast<LONG>(std::ceil(startX + totalAdvanceX)),
-                static_cast<LONG>(std::ceil(baselineY)) + tm.tmDescent
+                static_cast<LONG>(std::ceil(baselineY + scaledDescent))
             };
             IntersectRect(&fillRc, &drawRect, &textBg);
         }
@@ -614,7 +725,9 @@ static bool RenderGdiTextCore_Impl(
         if (g.width <= 0 || g.height <= 0 || g.pixels.empty()) continue;
 
         int32_t gx0 = static_cast<int32_t>(std::floor(startX + pg.posX)) + g.bearingX - drawRect.left;
-        int32_t gy0 = static_cast<int32_t>(std::floor(baselineY + pg.posY + 0.5f)) - g.bearingY - drawRect.top;
+        int32_t gy0 = (useSubpixelY
+            ? static_cast<int32_t>(std::floor(baselineY + pg.posY))
+            : static_cast<int32_t>(std::floor(baselineY + pg.posY + 0.5f))) - g.bearingY - drawRect.top;
 
         for (int32_t row = 0; row < g.height; ++row) {
             int32_t dy = gy0 + row;
@@ -646,18 +759,18 @@ static bool RenderGdiTextCore_Impl(
     BitBlt(hdc, drawRect.left, drawRect.top, boxW, boxH, t_dibScratch.memDC, 0, 0, SRCCOPY);
 
     if (tm.tmUnderlined || tm.tmStruckOut) {
-        HPEN pen = CreatePen(PS_SOLID, std::max<int>(1, static_cast<int>(fontInfo.ppem / 14.0f)), tc);
+        HPEN pen = CreatePen(PS_SOLID, std::max<int>(1, static_cast<int>(effPpemY / 14.0f)), tc);
         if (pen) {
             HGDIOBJ oldPen = SelectObject(hdc, pen);
             int x0 = static_cast<int>(std::lround(startX));
             int x1 = static_cast<int>(std::lround(startX + totalAdvanceX));
             if (tm.tmUnderlined) {
-                int uy = static_cast<int>(std::lround(baselineY)) + std::max<int>(1, static_cast<int>(tm.tmDescent / 3));
+                int uy = static_cast<int>(std::lround(baselineY)) + std::max<int>(1, static_cast<int>(scaledDescent / 3.0f));
                 MoveToEx(hdc, x0, uy, nullptr);
                 LineTo(hdc, x1, uy);
             }
             if (tm.tmStruckOut) {
-                int sy = static_cast<int>(std::lround(baselineY)) - tm.tmAscent / 3;
+                int sy = static_cast<int>(std::lround(baselineY)) - static_cast<int>(scaledAscent / 3.0f);
                 MoveToEx(hdc, x0, sy, nullptr);
                 LineTo(hdc, x1, sy);
             }
@@ -666,8 +779,10 @@ static bool RenderGdiTextCore_Impl(
         }
     }
 
+    xfGuard.Restore();
+
     if (align & TA_UPDATECP) {
-        MoveToEx(hdc, static_cast<int>(std::lround(startX + totalAdvanceX)), y, nullptr);
+        MoveToEx(hdc, static_cast<int>(std::lround(static_cast<float>(x) + totalAdvanceX / scaleX)), y, nullptr);
     }
 
     state.RecordGdiCall(static_cast<uint32_t>(glyphs.size()));
@@ -880,6 +995,287 @@ static HRESULT WINAPI Hook_ScriptTextOut(
                                iReserved, pwGlyphs, cGlyphs, piAdvance, piJustify, pGoffset);
 }
 
+// ============================================================================
+// GetGlyphOutlineW / GetGlyphOutlineA Hooks (gdi32.dll + gdi32full.dll)
+// Intercepts Qt (P4V, OBS, Wireshark, VirtualBox, VLC, Qt Creator, etc.),
+// OpenGL/D3D/CAD/Java glyph bitmap extraction via GGO_GRAY8_BITMAP /
+// GGO_GRAY4_BITMAP / GGO_GRAY2_BITMAP / GGO_BITMAP while leaving vector
+// outline/metrics queries (GGO_NATIVE / GGO_BEZIER / GGO_METRICS) untouched!
+// ============================================================================
+static inline float Mat2FixedToFloat(FIXED f) noexcept {
+    return static_cast<float>(f.value) + static_cast<float>(f.fract) * (1.0f / 65536.0f);
+}
+
+static bool RenderGdiGlyphOutline_Impl(
+    FnGetGlyphOutlineW origFn,
+    HDC hdc,
+    UINT uChar,
+    UINT fuFormat,
+    LPGLYPHMETRICS lpgm,
+    DWORD cjBuffer,
+    LPVOID pvBuffer,
+    CONST MAT2* lpmat2,
+    DWORD* outResult)
+{
+    if (!hdc || !lpgm || !lpmat2 || !outResult) return false;
+
+    const UINT baseFmt = fuFormat & ~(GGO_GLYPH_INDEX | GGO_UNHINTED);
+    if (baseFmt != GGO_GRAY8_BITMAP && baseFmt != GGO_GRAY4_BITMAP &&
+        baseFmt != GGO_GRAY2_BITMAP && baseFmt != GGO_BITMAP) {
+        return false;
+    }
+
+    DWORD objType = GetObjectType(hdc);
+    if (objType != OBJ_DC && objType != OBJ_MEMDC) return false;
+    if (GetDeviceCaps(hdc, TECHNOLOGY) != DT_RASDISPLAY) return false;
+    if (GetMapMode(hdc) != MM_TEXT) return false;
+
+    float xfScaleX = 1.0f;
+    float xfScaleY = 1.0f;
+    float xfSkewX  = 0.0f;
+    if (GetGraphicsMode(hdc) == GM_ADVANCED) {
+        XFORM xf{};
+        if (GetWorldTransform(hdc, &xf)) {
+            if (std::fabs(xf.eM12) > 0.001f || xf.eM11 <= 0.001f || xf.eM22 <= 0.001f) {
+                return false;
+            }
+            const float relShear = -xf.eM21 / xf.eM22;
+            if (std::fabs(relShear) > 0.65f) {
+                return false;
+            }
+            xfScaleX = xf.eM11;
+            xfScaleY = xf.eM22;
+            xfSkewX  = (std::fabs(relShear) > 0.001f) ? relShear : 0.0f;
+        }
+    }
+
+    // In Windows GDI MAT2 (Y-up font space): x' = x*eM11 + y*eM12, y' = x*eM21 + y*eM22
+    const float m11 = Mat2FixedToFloat(lpmat2->eM11);
+    const float m12 = Mat2FixedToFloat(lpmat2->eM12);
+    const float m21 = Mat2FixedToFloat(lpmat2->eM21);
+    const float m22 = Mat2FixedToFloat(lpmat2->eM22);
+    if (std::fabs(m21) > 0.001f || m11 <= 0.001f || m22 <= 0.001f) {
+        return false;
+    }
+    const float matSkew = m12 / m22;
+    const float totalSkew = xfSkewX + matSkew;
+    if (std::fabs(totalSkew) > 0.65f) {
+        return false;
+    }
+
+    auto& state = GetHookState();
+    state.SyncEngineConfig();
+    SaeotConfig cfg = state.GetEffectiveConfig();
+
+    CachedGdiFontInfo fontInfo{};
+    TEXTMETRICW tm{};
+    if (!ResolveGdiFont(hdc, fontInfo, tm)) return false;
+
+    const float effPpemX = fontInfo.ppemX * xfScaleX * m11;
+    const float effPpemY = fontInfo.ppem  * xfScaleY * m22;
+    if (effPpemX < static_cast<float>(cfg.minPpem) || effPpemY < static_cast<float>(cfg.minPpem) ||
+        effPpemX > static_cast<float>(cfg.maxPpem) || effPpemY > static_cast<float>(cfg.maxPpem)) {
+        return false;
+    }
+
+    auto& engine = GetGlobalEngine();
+    uint32_t gidx = 0;
+    if (fuFormat & GGO_GLYPH_INDEX) {
+        gidx = static_cast<uint32_t>(uChar);
+    } else {
+        gidx = engine.GetGlyphIndex(fontInfo.faceKey, static_cast<uint32_t>(uChar));
+        if (gidx == 0 && uChar >= 0x20u) {
+            // Let native GDI handle missing glyph / FontLink fallback
+            return false;
+        }
+    }
+
+    // Preserve exact native cell increments (gmCellIncX/Y) so Qt/app layout spacing never drifts!
+    GLYPHMETRICS nativeGm{};
+    const UINT metricsFmt = (fuFormat & (GGO_GLYPH_INDEX | GGO_UNHINTED)) | GGO_METRICS;
+    if (origFn(hdc, uChar, metricsFmt, &nativeGm, 0, nullptr, lpmat2) == GDI_ERROR) {
+        return false;
+    }
+
+    const float skewArg = (std::fabs(totalSkew) > 0.001f) ? totalSkew : 0.0f;
+    auto cg = engine.RasterizeGlyph(
+        fontInfo.faceKey, gidx, effPpemX, effPpemY,
+        0.0f, fontInfo.synthFlags, /*allowColor=*/false, 0, 0, 0, 0.0f, skewArg);
+    if (!cg) {
+        return false;
+    }
+
+    if (cg->width <= 0 || cg->height <= 0 || cg->pixels.empty()) {
+        lpgm->gmBlackBoxX       = 0;
+        lpgm->gmBlackBoxY       = 0;
+        lpgm->gmptGlyphOrigin.x = 0;
+        lpgm->gmptGlyphOrigin.y = 0;
+        lpgm->gmCellIncX        = nativeGm.gmCellIncX;
+        lpgm->gmCellIncY        = nativeGm.gmCellIncY;
+        *outResult = 0;
+        return true;
+    }
+
+    const uint32_t dstStride = (baseFmt == GGO_BITMAP)
+        ? (((static_cast<uint32_t>(cg->width) + 31u) / 32u) * 4u)
+        : ((static_cast<uint32_t>(cg->width) + 3u) & ~3u);
+    const uint64_t requiredBytes64 = static_cast<uint64_t>(dstStride) * static_cast<uint64_t>(cg->height);
+    if (requiredBytes64 > 16ULL * 1024ULL * 1024ULL) {
+        return false;
+    }
+    const DWORD requiredBytes = static_cast<DWORD>(requiredBytes64);
+
+    lpgm->gmBlackBoxX       = static_cast<UINT>(cg->width);
+    lpgm->gmBlackBoxY       = static_cast<UINT>(cg->height);
+    lpgm->gmptGlyphOrigin.x = cg->bearingX;
+    lpgm->gmptGlyphOrigin.y = cg->bearingY;
+    lpgm->gmCellIncX        = nativeGm.gmCellIncX;
+    lpgm->gmCellIncY        = nativeGm.gmCellIncY;
+
+    if (cjBuffer == 0 || pvBuffer == nullptr) {
+        *outResult = requiredBytes;
+        return true;
+    }
+    if (cjBuffer < requiredBytes) {
+        *outResult = GDI_ERROR;
+        return true;
+    }
+
+    uint8_t* dstBuf = static_cast<uint8_t*>(pvBuffer);
+    std::memset(dstBuf, 0, requiredBytes);
+
+    auto blender = engine.GetBlender();
+    const bool applyShape = (cfg.renderMode != kRenderModeAliasedMono && blender != nullptr);
+
+    for (int32_t row = 0; row < cg->height; ++row) {
+        const uint8_t* srcRow = cg->pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(cg->pitch);
+        uint8_t* dstRow = dstBuf + static_cast<size_t>(row) * static_cast<size_t>(dstStride);
+
+        for (int32_t col = 0; col < cg->width; ++col) {
+            const uint8_t raw = cg->isLcd
+                ? static_cast<uint8_t>((static_cast<uint32_t>(srcRow[col * 3]) +
+                                        static_cast<uint32_t>(srcRow[col * 3 + 1]) +
+                                        static_cast<uint32_t>(srcRow[col * 3 + 2])) / 3u)
+                : srcRow[col];
+            const uint8_t a = applyShape ? blender->ShapeDirectWriteAlpha(raw) : raw;
+
+            if (baseFmt == GGO_GRAY8_BITMAP) {
+                dstRow[col] = static_cast<uint8_t>((static_cast<uint32_t>(a) * 64u + 127u) / 255u);
+            } else if (baseFmt == GGO_GRAY4_BITMAP) {
+                dstRow[col] = static_cast<uint8_t>((static_cast<uint32_t>(a) * 16u + 127u) / 255u);
+            } else if (baseFmt == GGO_GRAY2_BITMAP) {
+                dstRow[col] = static_cast<uint8_t>((static_cast<uint32_t>(a) * 4u + 127u) / 255u);
+            } else {
+                // GGO_BITMAP: 1-bit MSB-first monochrome bitmap
+                if (a >= 128u) {
+                    dstRow[col >> 3] |= static_cast<uint8_t>(0x80u >> (col & 7));
+                }
+            }
+        }
+    }
+
+    state.RecordGdiCall(1);
+    *outResult = requiredBytes;
+    return true;
+}
+
+static bool SafeInvokeGetGlyphOutline(
+    FnGetGlyphOutlineW origFn, HDC hdc, UINT uChar, UINT fuFormat,
+    LPGLYPHMETRICS lpgm, DWORD cjBuffer, LPVOID pvBuffer, CONST MAT2* lpmat2,
+    DWORD* outResult, DWORD* outCode)
+{
+    __try {
+        return RenderGdiGlyphOutline_Impl(origFn, hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2, outResult);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (outCode) *outCode = GetExceptionCode();
+        return false;
+    }
+}
+
+static DWORD WINAPI Dispatch_GetGlyphOutlineW(
+    FnGetGlyphOutlineW origFn,
+    HDC hdc, UINT uChar, UINT fuFormat, LPGLYPHMETRICS lpgm, DWORD cjBuffer, LPVOID pvBuffer, CONST MAT2* lpmat2)
+{
+    auto& state = GetHookState();
+    if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive()) {
+        ReentrancyGuard guard;
+        DWORD result = GDI_ERROR;
+        DWORD exCode = 0;
+        if (SafeInvokeGetGlyphOutline(origFn, hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2, &result, &exCode)) {
+            return result;
+        }
+        if (exCode != 0) {
+            state.RecordFaultAndTripBreaker(L"GDI::GetGlyphOutlineW", exCode);
+        }
+    }
+    return origFn(hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
+}
+
+static DWORD WINAPI Hook_GetGlyphOutlineW_Full(
+    HDC hdc, UINT uChar, UINT fuFormat, LPGLYPHMETRICS lpgm, DWORD cjBuffer, LPVOID pvBuffer, CONST MAT2* lpmat2)
+{
+    return Dispatch_GetGlyphOutlineW(g_origGetGlyphOutlineW_Full, hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
+}
+
+static DWORD WINAPI Hook_GetGlyphOutlineW_Gdi(
+    HDC hdc, UINT uChar, UINT fuFormat, LPGLYPHMETRICS lpgm, DWORD cjBuffer, LPVOID pvBuffer, CONST MAT2* lpmat2)
+{
+    return Dispatch_GetGlyphOutlineW(g_origGetGlyphOutlineW_Gdi, hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
+}
+
+static DWORD WINAPI Dispatch_GetGlyphOutlineA(
+    FnGetGlyphOutlineA origFnA, FnGetGlyphOutlineW origFnW,
+    HDC hdc, UINT uChar, UINT fuFormat, LPGLYPHMETRICS lpgm, DWORD cjBuffer, LPVOID pvBuffer, CONST MAT2* lpmat2)
+{
+    auto& state = GetHookState();
+    if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive() && origFnW) {
+        UINT wChar = uChar;
+        bool convOk = true;
+        if (!(fuFormat & GGO_GLYPH_INDEX)) {
+            char mb[2]{};
+            int mbLen = 0;
+            if (uChar > 0xFFu) {
+                mb[0] = static_cast<char>((uChar >> 8) & 0xFFu);
+                mb[1] = static_cast<char>(uChar & 0xFFu);
+                mbLen = 2;
+            } else {
+                mb[0] = static_cast<char>(uChar & 0xFFu);
+                mbLen = 1;
+            }
+            wchar_t wc[2]{};
+            if (MultiByteToWideChar(CP_ACP, 0, mb, mbLen, wc, 2) == 1) {
+                wChar = static_cast<UINT>(wc[0]);
+            } else {
+                convOk = false;
+            }
+        }
+        if (convOk) {
+            ReentrancyGuard guard;
+            DWORD result = GDI_ERROR;
+            DWORD exCode = 0;
+            if (SafeInvokeGetGlyphOutline(origFnW, hdc, wChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2, &result, &exCode)) {
+                return result;
+            }
+            if (exCode != 0) {
+                state.RecordFaultAndTripBreaker(L"GDI::GetGlyphOutlineA", exCode);
+            }
+        }
+    }
+    return origFnA(hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
+}
+
+static DWORD WINAPI Hook_GetGlyphOutlineA_Full(
+    HDC hdc, UINT uChar, UINT fuFormat, LPGLYPHMETRICS lpgm, DWORD cjBuffer, LPVOID pvBuffer, CONST MAT2* lpmat2)
+{
+    return Dispatch_GetGlyphOutlineA(g_origGetGlyphOutlineA_Full, g_origGetGlyphOutlineW_Full, hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
+}
+
+static DWORD WINAPI Hook_GetGlyphOutlineA_Gdi(
+    HDC hdc, UINT uChar, UINT fuFormat, LPGLYPHMETRICS lpgm, DWORD cjBuffer, LPVOID pvBuffer, CONST MAT2* lpmat2)
+{
+    return Dispatch_GetGlyphOutlineA(g_origGetGlyphOutlineA_Gdi, g_origGetGlyphOutlineW_Gdi, hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
+}
+
 static bool CreateAndEnableHook(void* target, void* detour, void** orig, void*& slot) {
     if (!target || slot != nullptr) return false;
     if (MH_CreateHook(target, detour, orig) == MH_OK) {
@@ -889,6 +1285,10 @@ static bool CreateAndEnableHook(void* target, void* detour, void** orig, void*& 
         }
     }
     return false;
+}
+
+bool IsScriptTextOutHookInstalled() noexcept {
+    return g_targetScriptTextOut != nullptr;
 }
 
 bool InstallGdiHooks() {
@@ -907,6 +1307,10 @@ bool InstallGdiHooks() {
                             reinterpret_cast<void**>(&g_origTextOutA_Full), g_targetTextOutA_Full);
         CreateAndEnableHook(GetProcAddress(hFull, "PolyTextOutW"), &Hook_PolyTextOutW_Full,
                             reinterpret_cast<void**>(&g_origPolyTextOutW_Full), g_targetPolyTextOutW_Full);
+        ok |= CreateAndEnableHook(GetProcAddress(hFull, "GetGlyphOutlineW"), &Hook_GetGlyphOutlineW_Full,
+                                  reinterpret_cast<void**>(&g_origGetGlyphOutlineW_Full), g_targetGetGlyphOutlineW_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "GetGlyphOutlineA"), &Hook_GetGlyphOutlineA_Full,
+                            reinterpret_cast<void**>(&g_origGetGlyphOutlineA_Full), g_targetGetGlyphOutlineA_Full);
 
         // Hook Uniscribe ScriptTextOut inside gdi32full.dll (shared with usp10.dll on Windows 11!)
         ok |= CreateAndEnableHook(GetProcAddress(hFull, "ScriptTextOut"), &Hook_ScriptTextOut,
@@ -922,11 +1326,13 @@ bool InstallGdiHooks() {
             return false;
         };
 
-        ok |= hookIfDistinct("ExtTextOutW",  g_targetExtTextOutW_Full,  &Hook_ExtTextOutW_Gdi,  reinterpret_cast<void**>(&g_origExtTextOutW_Gdi),  g_targetExtTextOutW_Gdi);
-        hookIfDistinct      ("ExtTextOutA",  g_targetExtTextOutA_Full,  &Hook_ExtTextOutA_Gdi,  reinterpret_cast<void**>(&g_origExtTextOutA_Gdi),  g_targetExtTextOutA_Gdi);
-        ok |= hookIfDistinct("TextOutW",     g_targetTextOutW_Full,     &Hook_TextOutW_Gdi,     reinterpret_cast<void**>(&g_origTextOutW_Gdi),     g_targetTextOutW_Gdi);
-        hookIfDistinct      ("TextOutA",     g_targetTextOutA_Full,     &Hook_TextOutA_Gdi,     reinterpret_cast<void**>(&g_origTextOutA_Gdi),     g_targetTextOutA_Gdi);
-        hookIfDistinct      ("PolyTextOutW", g_targetPolyTextOutW_Full, &Hook_PolyTextOutW_Gdi, reinterpret_cast<void**>(&g_origPolyTextOutW_Gdi), g_targetPolyTextOutW_Gdi);
+        ok |= hookIfDistinct("ExtTextOutW",      g_targetExtTextOutW_Full,      &Hook_ExtTextOutW_Gdi,      reinterpret_cast<void**>(&g_origExtTextOutW_Gdi),      g_targetExtTextOutW_Gdi);
+        hookIfDistinct      ("ExtTextOutA",      g_targetExtTextOutA_Full,      &Hook_ExtTextOutA_Gdi,      reinterpret_cast<void**>(&g_origExtTextOutA_Gdi),      g_targetExtTextOutA_Gdi);
+        ok |= hookIfDistinct("TextOutW",         g_targetTextOutW_Full,         &Hook_TextOutW_Gdi,         reinterpret_cast<void**>(&g_origTextOutW_Gdi),         g_targetTextOutW_Gdi);
+        hookIfDistinct      ("TextOutA",         g_targetTextOutA_Full,         &Hook_TextOutA_Gdi,         reinterpret_cast<void**>(&g_origTextOutA_Gdi),         g_targetTextOutA_Gdi);
+        hookIfDistinct      ("PolyTextOutW",     g_targetPolyTextOutW_Full,     &Hook_PolyTextOutW_Gdi,     reinterpret_cast<void**>(&g_origPolyTextOutW_Gdi),     g_targetPolyTextOutW_Gdi);
+        ok |= hookIfDistinct("GetGlyphOutlineW", g_targetGetGlyphOutlineW_Full, &Hook_GetGlyphOutlineW_Gdi, reinterpret_cast<void**>(&g_origGetGlyphOutlineW_Gdi), g_targetGetGlyphOutlineW_Gdi);
+        hookIfDistinct      ("GetGlyphOutlineA", g_targetGetGlyphOutlineA_Full, &Hook_GetGlyphOutlineA_Gdi, reinterpret_cast<void**>(&g_origGetGlyphOutlineA_Gdi), g_targetGetGlyphOutlineA_Gdi);
     }
 
     // Fallback: if usp10.dll is loaded separately and ScriptTextOut wasn't found in gdi32full
@@ -950,6 +1356,10 @@ void UninstallGdiHooks() {
         }
     };
     rem(g_targetScriptTextOut);
+    rem(g_targetGetGlyphOutlineA_Gdi);
+    rem(g_targetGetGlyphOutlineW_Gdi);
+    rem(g_targetGetGlyphOutlineA_Full);
+    rem(g_targetGetGlyphOutlineW_Full);
     rem(g_targetPolyTextOutW_Gdi);
     rem(g_targetPolyTextOutW_Full);
     rem(g_targetTextOutA_Gdi);

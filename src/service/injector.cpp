@@ -14,7 +14,7 @@ namespace saeot::svc {
 namespace {
 
 constexpr int kSettledAttempt = 99;
-constexpr int kMaxRetryAttempts = 2;
+constexpr int kMaxRetryAttempts = 4;
 
 std::mutex g_injCacheMutex;
 std::unordered_map<DWORD, int> g_pidAttempts;
@@ -54,7 +54,15 @@ bool IsMultiProcessRendererHost(const std::wstring& nameLower) {
         L"obsidian.exe",
         L"teams.exe",
         L"ms-teams.exe",
-        L"spotify.exe"
+        L"spotify.exe",
+        L"qtwebengineprocess.exe",
+        L"jcef_helper.exe",
+        L"obs-browser-page.exe",
+        L"steamwebhelper.exe",
+        L"cefclient.exe",
+        L"cefsimple.exe",
+        L"nw.exe",
+        L"webviewhost.exe"
     };
     for (const wchar_t* h : kMultiProcHosts) {
         if (nameLower == h) return true;
@@ -62,8 +70,8 @@ bool IsMultiProcessRendererHost(const std::wstring& nameLower) {
     return false;
 }
 
-// Chromium/Edge/Electron hosts that commonly spawn background/tab child processes without
-// their own visible top-level window (Startup Boost, embedded WebView2, PWA proxies, new tabs).
+// Chromium/Edge/Electron/QtWebEngine/CEF hosts that commonly spawn background/tab child processes without
+// their own visible top-level window (Startup Boost, embedded WebView2, QtWebEngine, JCEF, PWA proxies).
 // CIG-protected renderer children are skipped safely by HasCodeIntegrityGuard().
 bool IsProactiveChromiumHost(const std::wstring& nameLower) {
     static const wchar_t* kProactiveHosts[] = {
@@ -91,12 +99,58 @@ bool IsProactiveChromiumHost(const std::wstring& nameLower) {
         L"obsidian.exe",
         L"teams.exe",
         L"ms-teams.exe",
-        L"spotify.exe"
+        L"spotify.exe",
+        L"qtwebengineprocess.exe",
+        L"jcef_helper.exe",
+        L"obs-browser-page.exe",
+        L"steamwebhelper.exe",
+        L"cefclient.exe",
+        L"cefsimple.exe",
+        L"nw.exe",
+        L"webviewhost.exe"
     };
     for (const wchar_t* h : kProactiveHosts) {
         if (nameLower == h) return true;
     }
     return false;
+}
+
+// Checks whether a child process spawned by an active GUI app has loaded any GUI/font rendering
+// framework DLL (Qt, DirectWrite, Direct2D, GDI+, CEF, WPF) so headless renderer helpers are
+// discovered automatically while pure CLI tools remain untouched!
+bool HasGuiOrFontRenderingModuleLoaded(DWORD pid) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+
+    static const wchar_t* kGuiModules[] = {
+        L"dwrite.dll",
+        L"d2d1.dll",
+        L"gdiplus.dll",
+        L"qt5gui.dll",
+        L"qt6gui.dll",
+        L"qt5webenginecore.dll",
+        L"qt6webenginecore.dll",
+        L"libcef.dll",
+        L"wpfgfx_v0400.dll",
+        L"wpfgfx_cor3.dll"
+    };
+
+    MODULEENTRY32W me{};
+    me.dwSize = sizeof(me);
+    bool found = false;
+    if (Module32FirstW(snap, &me)) {
+        do {
+            std::wstring modLower = ToLower(me.szModule);
+            for (const wchar_t* m : kGuiModules) {
+                if (modLower == m) {
+                    found = true;
+                    break;
+                }
+            }
+        } while (!found && Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
+    return found;
 }
 
 bool IsWindows11ShellUiHost(const std::wstring& nameLower) {
@@ -332,20 +386,37 @@ bool InjectDllSameArch(DWORD pid, const std::wstring& dllFullPath) {
     }
 
     bool ok = false;
+    bool safeToFreeRemote = true;
     if (WriteProcessMemory(hProc, remoteMem, dllFullPath.c_str(), bytes, nullptr)) {
         HMODULE hK32 = GetModuleHandleW(L"kernel32.dll");
         auto pLoadLibraryW = reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(hK32, "LoadLibraryW"));
         if (pLoadLibraryW) {
             HANDLE hThread = CreateRemoteThread(hProc, nullptr, 0, pLoadLibraryW, remoteMem, 0, nullptr);
             if (hThread) {
-                WaitForSingleObject(hThread, 1500);
+                // Heavy Qt/QtWebEngine/Electron/IDE processes (e.g. P4V loading Qt6WebEngineCore.dll)
+                // can hold the OS loader lock for 1.5~3s during startup. Wait generously, and NEVER free
+                // remoteMem if WaitForSingleObject times out (otherwise LoadLibraryW would fault reading it!).
+                DWORD waitRes = WaitForSingleObject(hThread, 3500);
+                if (waitRes == WAIT_OBJECT_0) {
+                    size_t sl = dllFullPath.find_last_of(L"\\/");
+                    std::wstring dllName = (sl == std::wstring::npos) ? dllFullPath : dllFullPath.substr(sl + 1);
+                    DWORD exitCode = 0;
+                    GetExitCodeThread(hThread, &exitCode);
+                    ok = (exitCode != 0) || IsModuleLoadedInProcess(pid, dllName.c_str());
+                } else {
+                    // Remote LoadLibraryW is still running behind the loader lock: keep remoteMem valid
+                    // and return false so the next reconciliation sweep checks IsModuleLoadedInProcess().
+                    safeToFreeRemote = false;
+                    ok = false;
+                }
                 CloseHandle(hThread);
-                ok = true;
             }
         }
     }
 
-    VirtualFreeEx(hProc, remoteMem, 0, MEM_RELEASE);
+    if (safeToFreeRemote) {
+        VirtualFreeEx(hProc, remoteMem, 0, MEM_RELEASE);
+    }
     CloseHandle(hProc);
     return ok;
 }
@@ -359,6 +430,12 @@ void ResetInjectorCache() {
 bool IsChromiumProcessByPid(DWORD pid) {
     std::wstring nameLower;
     return GetProcessImageNameLower(pid, nameLower) && IsProactiveChromiumHost(nameLower);
+}
+
+bool IsPidSettled(DWORD pid) {
+    std::lock_guard<std::mutex> lock(g_injCacheMutex);
+    auto it = g_pidAttempts.find(pid);
+    return it != g_pidAttempts.end() && it->second >= kMaxRetryAttempts;
 }
 
 LONG GetActiveCigProtectedCount() {
@@ -384,21 +461,31 @@ void InjectGuiProcessByPid(
 
     TryInjectSinglePid(pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
 
-    // If this GUI window belongs to a multi-process browser/Electron app, also inject its renderer siblings!
-    if (IsMultiProcessRendererHost(nameLower)) {
-        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snap != INVALID_HANDLE_VALUE) {
-            PROCESSENTRY32W pe{};
-            pe.dwSize = sizeof(pe);
-            if (Process32FirstW(snap, &pe)) {
-                do {
-                    if (pe.th32ProcessID != pid && ToLower(pe.szExeFile) == nameLower) {
-                        TryInjectSinglePid(pe.th32ProcessID, nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
-                    }
-                } while (Process32NextW(snap, &pe));
-            }
-            CloseHandle(snap);
+    // Discover sibling renderers (same exe name for multi-process browsers/Electron) AND direct GUI/WebEngine
+    // child processes (e.g. p4v.exe -> QtWebEngineProcess.exe, JetBrains -> jcef_helper.exe)!
+    const bool scanSiblings = IsMultiProcessRendererHost(nameLower);
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32W pe{};
+        pe.dwSize = sizeof(pe);
+        if (Process32FirstW(snap, &pe)) {
+            do {
+                if (pe.th32ProcessID <= 4 || pe.th32ProcessID == pid || pe.th32ProcessID == GetCurrentProcessId()) {
+                    continue;
+                }
+                std::wstring otherName = ToLower(pe.szExeFile);
+                if (IsProcessExcluded(otherName, userExclusions)) continue;
+
+                const bool isSameMultiProc = scanSiblings && (otherName == nameLower);
+                const bool isDirectChild   = (pe.th32ParentProcessID == pid);
+                if (isSameMultiProc ||
+                    (isDirectChild && !IsPidSettled(pe.th32ProcessID) &&
+                     (IsProactiveChromiumHost(otherName) || HasGuiOrFontRenderingModuleLoaded(pe.th32ProcessID)))) {
+                    TryInjectSinglePid(pe.th32ProcessID, otherName, hook64Path, helper32Path, hook32Path, userExclusions);
+                }
+            } while (Process32NextW(snap, &pe));
         }
+        CloseHandle(snap);
     }
 }
 
@@ -472,6 +559,7 @@ void ScanAndInjectDesktopProcesses(
     std::unordered_set<std::wstring> activeMultiProcNames;
     struct Candidate {
         DWORD pid;
+        DWORD parentPid;
         std::wstring nameLower;
     };
     std::vector<Candidate> allDesktopProcs;
@@ -491,19 +579,27 @@ void ScanAndInjectDesktopProcesses(
                 if (IsMultiProcessRendererHost(nameLower)) {
                     activeMultiProcNames.insert(nameLower);
                 }
-                allDesktopProcs.push_back({ pid, std::move(nameLower) });
-            } else if (IsWindows11ShellUiHost(nameLower) || IsMultiProcessRendererHost(nameLower)) {
-                allDesktopProcs.push_back({ pid, std::move(nameLower) });
+                allDesktopProcs.push_back({ pid, pe.th32ParentProcessID, std::move(nameLower) });
+            } else if (IsWindows11ShellUiHost(nameLower) ||
+                       IsMultiProcessRendererHost(nameLower) ||
+                       col.pids.count(pe.th32ParentProcessID)) {
+                allDesktopProcs.push_back({ pid, pe.th32ParentProcessID, std::move(nameLower) });
             }
         } while (Process32NextW(snap, &pe));
     }
     CloseHandle(snap);
 
     for (const auto& c : allDesktopProcs) {
-        if (col.pids.count(c.pid) ||
+        const bool isGuiOrKnown =
+            col.pids.count(c.pid) ||
             IsWindows11ShellUiHost(c.nameLower) ||
             IsProactiveChromiumHost(c.nameLower) ||
-            activeMultiProcNames.count(c.nameLower)) {
+            activeMultiProcNames.count(c.nameLower);
+        const bool isGuiChildRenderer =
+            !isGuiOrKnown && col.pids.count(c.parentPid) &&
+            !IsPidSettled(c.pid) && HasGuiOrFontRenderingModuleLoaded(c.pid);
+
+        if (isGuiOrKnown || isGuiChildRenderer) {
             TryInjectSinglePid(c.pid, c.nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
         }
     }

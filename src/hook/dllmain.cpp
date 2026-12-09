@@ -14,21 +14,41 @@ using FnLoadLibraryExW = HMODULE(WINAPI*)(LPCWSTR, HANDLE, DWORD);
 static FnLoadLibraryExW g_origLoadLibraryExW = nullptr;
 static void* g_targetLoadLibraryExW = nullptr;
 static std::mutex g_lazyHookMutex;
+static thread_local bool t_inLazyModuleHook = false;
 
 static void TryInstallLazyModuleHooks() {
-    std::lock_guard<std::mutex> lock(g_lazyHookMutex);
-    InstallDirectWriteHooks();
-    InstallDirect2DHooks();
-    InstallGdiPlusHooks();
+    if (t_inLazyModuleHook) return;
+    t_inLazyModuleHook = true;
+    {
+        std::lock_guard<std::mutex> lock(g_lazyHookMutex);
+        if (!IsScriptTextOutHookInstalled() && GetModuleHandleW(L"usp10.dll")) {
+            InstallGdiHooks();
+        }
+        if (!IsDirectWriteHookInstalled() && GetModuleHandleW(L"dwrite.dll")) {
+            InstallDirectWriteHooks();
+        }
+        if (!IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
+            InstallDirect2DHooks();
+        }
+        if (!IsGdiPlusHookInstalled() && GetModuleHandleW(L"gdiplus.dll")) {
+            InstallGdiPlusHooks();
+        }
+    }
+    t_inLazyModuleHook = false;
 }
 
 static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dwFlags) {
     HMODULE hMod = g_origLoadLibraryExW(lpLibFileName, hFile, dwFlags);
-    if (hMod && lpLibFileName && !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
-        // Fast substring check for font rendering DLLs loaded lazily after injection
-        if (wcsstr(lpLibFileName, L"dwrite") || wcsstr(lpLibFileName, L"DWrite") || wcsstr(lpLibFileName, L"DWRITE") ||
-            wcsstr(lpLibFileName, L"d2d1")   || wcsstr(lpLibFileName, L"D2D1")   ||
-            wcsstr(lpLibFileName, L"gdiplus")|| wcsstr(lpLibFileName, L"GdiPlus")) {
+    if (hMod && !t_inLazyModuleHook && !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
+        // Catch BOTH direct loads (LoadLibrary("dwrite.dll")) AND transitive dependency loads
+        // (e.g., Qt platforms\qwindows.dll -> dwrite.dll, WPF wpfgfx -> dwrite.dll, WinForms -> gdiplus.dll)!
+        // Fast path: once all 4 font modules are hooked, this is just 4 relaxed boolean checks (~2ns).
+        const bool needHook =
+            (!IsDirectWriteHookInstalled() && GetModuleHandleW(L"dwrite.dll") != nullptr) ||
+            (!IsDirect2DHookInstalled()    && GetModuleHandleW(L"d2d1.dll")   != nullptr) ||
+            (!IsGdiPlusHookInstalled()     && GetModuleHandleW(L"gdiplus.dll")!= nullptr) ||
+            (!IsScriptTextOutHookInstalled() && GetModuleHandleW(L"usp10.dll")!= nullptr);
+        if (needHook) {
             TryInstallLazyModuleHooks();
         }
     }
@@ -41,6 +61,8 @@ static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam)
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == targetPid) {
         PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
+        PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE, 0);
+        PostMessageW(hwnd, WM_FONTCHANGE, 0, 0);
         if (IsWindowVisible(hwnd)) {
             RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME);
         }
@@ -49,18 +71,19 @@ static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam)
 }
 
 static void RefreshCurrentProcessFontCachesIfNeeded() {
-    // When attaching lazily to an already-running browser/Electron/desktop process,
-    // notify this process's own top-level & hidden SingletonHwnd windows so Chromium/Skia
-    // invalidates stale pre-hook FontRenderParams and SkStrikeCache immediately!
+    // When attaching lazily to an already-running Qt/WPF/Chromium/Electron/desktop process,
+    // notify this process's own top-level & hidden message-only windows (e.g., Chromium's
+    // gfx::SingletonHwnd & Qt's QWindowsContext) so stale pre-hook glyph caches flush immediately!
     const DWORD selfPid = GetCurrentProcessId();
     EnumWindows(NotifyOwnProcessWindowFontRefresh, static_cast<LPARAM>(selfPid));
-    // Also notify message-only windows (Chromium's gfx::SingletonHwnd is a HWND_MESSAGE window!)
     HWND msgWnd = nullptr;
     while ((msgWnd = FindWindowExW(HWND_MESSAGE, msgWnd, nullptr, nullptr)) != nullptr) {
         DWORD pid = 0;
         GetWindowThreadProcessId(msgWnd, &pid);
         if (pid == selfPid) {
             PostMessageW(msgWnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
+            PostMessageW(msgWnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE, 0);
+            PostMessageW(msgWnd, WM_FONTCHANGE, 0, 0);
         }
     }
 }

@@ -180,7 +180,7 @@
           <article class="strength-card">
             <div class="strength-tag" data-i18n="why.s2.tag">02 · 빈틈없는 전 계층 적용</div>
             <h3 data-i18n="why.s2.t">WinUI 3부터 레거시 Win32 타이틀바 이모지까지</h3>
-            <p data-i18n="why.s2.d">DirectWrite, Direct2D 1.1+, GDI, Uniscribe, GDI+와 Chrome·Edge·WebView2(Skia · CIG 렌더러 <code>Avalon.Graphics</code> 실시간 보정)까지 단일 파이프라인으로 아우르며, 기존 도구들이 포기했던 레거시 Win32 창 타이틀바에도 네이티브 크롬을 유지한 채 풀컬러 <code>COLRv1</code>/<code>sbix</code>/<code>CBDT</code> 이모지를 선명하게 그립니다.</p>
+            <p data-i18n="why.s2.d">DirectWrite(<code>BitmapRenderTarget</code> 포함), Direct2D 1.1+, GDI(<code>GetGlyphOutline</code>·<code>GM_ADVANCED</code> 포함), Uniscribe, GDI+와 Chrome·Edge·WebView2·Qt(P4V 등)/QtWebEngine까지 단일 파이프라인으로 아우르며, 기존 도구들이 포기했던 레거시 Win32 창 타이틀바에도 네이티브 크롬을 유지한 채 풀컬러 <code>COLRv1</code>/<code>sbix</code>/<code>CBDT</code> 이모지를 선명하게 그립니다.</p>
           </article>
 
           <article class="strength-card">
@@ -309,7 +309,7 @@
           <div class="feat-card">
             <div class="feat-icon">😀</div>
             <h3 data-i18n="feat.2.t">전 계층 UI + 타이틀바 컬러 이모지</h3>
-            <p data-i18n="feat.2.d">DirectWrite(Chrome·Edge·WebView2 CIG 보정 포함), Direct2D 1.1+, GDI, Uniscribe, GDI+와 레거시 Win32 타이틀바까지 COLRv1/sbix/CBDT 풀컬러 이모지를 지원합니다.</p>
+            <p data-i18n="feat.2.d">DirectWrite(Chrome·Edge·WebView2 CIG 보정 및 BitmapRenderTarget 포함), Direct2D 1.1+, GDI(Qt/CAD GetGlyphOutline·GM_ADVANCED 포함), Uniscribe, GDI+와 레거시 Win32 타이틀바까지 COLRv1/sbix/CBDT 풀컬러 이모지를 지원합니다.</p>
           </div>
           <div class="feat-card">
             <div class="feat-icon">📐</div>

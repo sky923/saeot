@@ -8,9 +8,9 @@ Windows 11에서는 애플리케이션의 프레임워크와 세대에 따라 �
 
 | 렌더링 계층 | 주요 DLL | 사용하는 대표 앱 | saeot 대체 전략 |
 |---|---|---|---|
-| **GDI (Win32 Classic)** | `gdi32full.dll`, `gdi32.dll`, `user32.dll` | 클래식 제어판, 메모장(구), 파일 대화상자, Win32 앱, 메뉴/컨트롤 | `ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW` 이중 모듈 후킹 → `HFONT` 메타 검증 캐싱, CJK/이모지 자동 폴백, 불투명 영역 GPU 리드백 생략, 투명 32비트 ARGB UxTheme 표면 보존 |
+| **GDI (Win32 Classic · Qt · OpenGL/CAD)** | `gdi32full.dll`, `gdi32.dll`, `user32.dll` | 클래식 제어판, 메모장(구), 파일 대화상자, Win32 앱, 메뉴/컨트롤, **Qt GDI 앱(P4V·OBS·Wireshark·VirtualBox·VLC·Qt Creator)**, OpenGL/D3D/CAD 도구 | `ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW`, **`GetGlyphOutlineW/A`**(`GGO_GRAY8/4/2_BITMAP`·`GGO_BITMAP`·`MAT2`·`GGO_GLYPH_INDEX`) 이중 모듈 후킹 → **`GM_ADVANCED` `XFORM`(스케일/기울임/서브픽셀) 및 `lfWidth != 0` 지원**, `HFONT` 메타 검증 캐싱, CJK/이모지 자동 폴백, 불투명 영역 GPU 리드백 생략, 투명 32비트 ARGB UxTheme 표면 보존 |
 | **Uniscribe (복합 스크립트)** | `usp10.dll`, `gdi32full.dll` | 한글 조합/자간, `DrawTextW/ExW`, `DrawThemeTextEx`, 표준 Win32 컨트롤 | `ScriptTextOut` 직접 후킹 (`pwGlyphs`/`piAdvance`/`piJustify`/`pGoffset` 지원) + 단색 심볼 글리프의 풀컬러 이모지 역매핑 승격 |
-| **DirectWrite (현대 표준)** | `dwrite.dll` | Windows 11 탐색기, 설정, 작업표시줄, Windows Terminal, Visual Studio, WPF, WinUI 3, Edge/Chromium/Electron(VS Code, Discord 등), Office | `DWriteCreateFactory` + 기존 팩토리 즉시 프로빙 → `IDWriteFactory/1/2/3`의 `CreateGlyphRunAnalysis` COM 대체 + **`CreateRenderingParams` / `CreateMonitorRenderingParams` / 모든 `CreateCustomRenderingParams`** 오버라이드 + `IDWriteLocalFontFileLoader` 제로 카피 파일 매핑 |
+| **DirectWrite (현대 표준 · Qt 6 · GDI-Interop)** | `dwrite.dll` | Windows 11 탐색기, 설정, 작업표시줄, Windows Terminal, Visual Studio, WPF, WinUI 3, Edge/Chromium/Electron/QtWebEngine, **Qt 6(P4V 2023+)**, Office/RichEdit/Scintilla | `DWriteCreateFactory` + `SHARED`/`ISOLATED` 즉시 프로빙 → `IDWriteFactory/1/2/3`의 `CreateGlyphRunAnalysis` COM 대체 + **`IDWriteBitmapRenderTarget::DrawGlyphRun`** & `IDWriteBitmapRenderTarget1::SetTextAntialiasMode` 후킹 + **`CreateRenderingParams` / `CreateMonitorRenderingParams` / 모든 `CreateCustomRenderingParams`** 오버라이드 + `IDWriteLocalFontFileLoader` 제로 카피 파일 매핑 |
 | **Direct2D 1.0 / 1.1+** | `d2d1.dll` | WinUI 3, 탐색기, 메모장, 터미널, Edge/WebView2, 모던 Win32 앱 | `D2D1CreateFactory` / `D2D1CreateDevice` / `D2D1CreateDeviceContext` / `ID2D1Factory1::CreateDevice` / `ID2D1Device::CreateDeviceContext` + **`ID2D1RenderTarget::SetTextAntialiasMode`(vtable 34)** 전 경로 후킹으로 ClearType 강제 차단 |
 | **GDI+** | `gdiplus.dll` | .NET WinForms, 레거시 그래픽 유틸리티 | `GdipSetTextRenderingHint`에서 ClearType 차단(`TextRenderingHintAntiAlias`) 및 `GdipDrawString`(이모지 포함 및 일반 단일행 텍스트) macOS 파이프라인 라우팅 |
 | **레거시 Win32 타이틀바** | `user32.dll`, `uxtheme.dll`(동적), `dwmapi.dll`(동적) | Regedit, 클래식 Win32 앱, WinForms/MFC/대화상자/MessageBox 등 표준 `WS_CAPTION` 창 | `DefWindowProcW/A`·`DefDlgProcW`·`ShowWindow`·`SetWindowTextW/A` 후킹 → `WTNCA_NODRAWCAPTION`으로 DWM 단색 제목만 숨기고 동일 프로세스 소유 클릭-투과 ARGB 레이어드 오버레이에 macOS 폰트 + 풀컬러 이모지 렌더링 |
@@ -21,9 +21,14 @@ Windows 11에서는 애플리케이션의 프레임워크와 세대에 따라 �
 
 ### 2.1 GDI / `gdi32full.dll` (Windows 11 핵심 주의사항)
 Windows 10/11에서는 기존 `gdi32.dll`의 많은 구현이 내부적으로 `gdi32full.dll`로 이전되었습니다. `user32.dll`, `comctl32.dll`, `uxtheme.dll` 등은 `gdi32.dll`을 거치지 않고 `gdi32full.dll`의 `ExtTextOutW`를 직접 호출합니다.
-- **saeot 처리**: `gdi32full.dll`과 `gdi32.dll`의 함수 주소가 서로 다른 Windows 11 26H2 특성을 반영해 양쪽 모듈의 `ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW` 및 `ScriptTextOut`을 모두 후킹하고 `ReentrancyGuard`로 중복 진입을 차단합니다.
-- **폰트 캐시 안전성 및 폴백**:
-  - GDI `HFONT` 핸들은 `DeleteObject` 직후 즉시 재사용될 수 있으므로 `(HFONT, lfFaceName 해시, lfWidth, lfWeight, lfItalic, ppem)`을 모두 검증하고, `lfWidth != 0` 종횡비 변형 폰트는 네이티브 GDI로 안전 위임합니다. `GetFontData(hdc, 'head', 0, buf, 54)`로 추출한 SFNT `head` 테이블 54바이트와 UTF-16BE `name` 테이블을 매칭하여 한글/CJK `.ttc` 컬렉션(`굴림`/`돋움`/`바탕`/`궁서` 등)에서도 정확한 서브페이스를 선택합니다.
+- **saeot 처리**: `gdi32full.dll`과 `gdi32.dll`의 함수 주소가 서로 다른 Windows 11 26H2 특성을 반영해 양쪽 모듈의 `ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW`, **`GetGlyphOutlineW/A`** 및 `ScriptTextOut`을 모두 후킹하고 `ReentrancyGuard`로 중복 진입을 차단합니다.
+- **Qt / OpenGL / D3D / CAD 글리프 비트맵 추출 (`GetGlyphOutlineW/A`)**:
+  - `saeot`가 그레이스케일 모드에서 `FE_FONTSMOOTHINGSTANDARD`를 활성화하면 Qt GDI 폰트 엔진(`QWindowsFontEngine::alphaMapForGlyph`)과 OpenGL/D3D/CAD 도구들은 `ExtTextOutW` 대신 `GetGlyphOutlineW(..., GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX, ...)`로 글리프 마스크를 직접 추출해 캐시합니다.
+  - `saeot`는 `GGO_GRAY8_BITMAP`(0..64), `GGO_GRAY4_BITMAP`(0..16), `GGO_GRAY2_BITMAP`(0..4), `GGO_BITMAP`(1-bit) 요청을 FreeType macOS 파이프라인으로 래스터화해 4바이트 정렬 stride와 원본 `GGO_METRICS` 셀 증분(`gmCellIncX/Y`)을 보존해 반환하며, 벡터 윤곽선(`GGO_NATIVE`/`GGO_BEZIER`) 및 순수 메트릭(`GGO_METRICS`) 조회는 네이티브 GDI로 그대로 통과시킵니다.
+- **폰트 캐시 안전성, `GM_ADVANCED` `XFORM` 및 `lfWidth != 0` 지원**:
+  - GDI `HFONT` 핸들은 `DeleteObject` 직후 즉시 재사용될 수 있으므로 `(HFONT, lfFaceName 해시, lfWidth, lfWeight, lfItalic, ppem)`을 모두 검증합니다. `lfWidth != 0` 폰트는 OS/2 `xAvgCharWidth` 대비 비율이 합리적 범위(`0.40~2.50`)이면 `ppemX`를 정밀 스케일링해 FreeType으로 렌더링하고, 극단적 변형만 네이티브로 위임합니다.
+  - Qt `drawGDIGlyph` 등이 High-DPI(125%/150%/200%)·기울임·서브픽셀 보정에 사용하는 `GM_ADVANCED` + `SetWorldTransform`(`eM11`/`eM22` 스케일, `eM21` 기울임, `eDx`/`eDy` 이동)을 지원하며, 1:1 `BitBlt` 수행 동안 일시적으로 단위 `XFORM`을 적용한 뒤 RAII 가드로 원본 `XFORM`을 100% 복원합니다.
+  - `GetFontData(hdc, 'head', 0, buf, 54)`로 추출한 SFNT `head` 테이블 54바이트와 UTF-16BE `name` 테이블을 매칭하여 한글/CJK `.ttc` 컬렉션(`굴림`/`돋움`/`바탕`/`궁서` 등)에서도 정확한 서브페이스를 선택합니다.
   - `TA_CENTER`/`TA_RIGHT` 정렬 시 변경된 소수 X 좌표에 맞춰 서브픽셀 위상을 재정렬하며, 기본 폰트(`Segoe UI` 등)에 글리프가 없는 한글/CJK 문자는 OS 파일 매핑된 시스템 CJK 폰트(`malgun.ttf` 등)로 자동 폴백합니다.
 - **고속 DIB 렌더링 및 투명 ARGB 보존**:
   1. 대상 `HDC`의 텍스트 바운딩 박스, `ETO_CLIPPED` 사각형, `GetClipBox`, `GetTextAlign`, `GetBkMode`, `GetTextColor`, `GetBkColor`, `GetWorldTransform` 상태를 조회합니다.
@@ -62,7 +67,9 @@ Windows 11 UI와 모던 앱의 90% 이상은 DirectWrite를 사용합니다. Dir
    - **웹폰트 지문 검증 및 가변 폰트**: 파이어폭스 등 브라우저가 동적 웹폰트 서브셋을 빈번하게 생성·해제할 때 발생하는 `IDWriteFontFace*` 힙 포인터 재사용 문제를 차단하기 위해, `ComputeFontFaceFingerprint()`가 타입·인덱스·글리프 수·메트릭·SFNT 테이블(`head`/`cmap`/`glyf`/`CFF `/`CFF2`/`name`) 샘플·`IDWriteFontFace5` 가변 축 값을 고속 해싱해 매 호출마다 캐시 동일성과 글리프 개수를 검증합니다.
    - 256KB 이하 웹폰트 전체 해싱 + 최대 256개 페이스 진정한 LRU 캐싱을 적용하며, 명시적 TTC 인덱스가 유효하지 않거나 글리프 수가 불일치하면 인덱스 `0`으로 임의 폴백하지 않고 안전하게 네이티브 DirectWrite로 위임합니다.
    - `IDWriteFontFace5` 가변 폰트(`wght`/`wdth`/`opsz` 등)의 축 좌표를 `faceKey`에 반영하고 FreeType `FT_Set_Var_Design_Coordinates`로 정확히 적용합니다.
-6. **실시간 비활성화 연동 및 `WM_DISPLAYCHANGE` 캐시 동기화**:
+6. **DirectWrite GDI-Interop (`IDWriteBitmapRenderTarget::DrawGlyphRun` & `IDWriteBitmapRenderTarget1`)**:
+   - RichEdit, Office/Outlook, Scintilla DirectWrite, 커스텀 `IDWriteTextRenderer` 등이 `IDWriteGdiInterop::CreateBitmapRenderTarget`으로 생성한 32비트 DIB 타겟에 `DrawGlyphRun`(slot 3)을 호출하면, `GetMemoryDC()`의 32비트 `DIBSECTION` 픽셀 버퍼에 FreeType macOS 엔진 + 감마 블렌더로 직접 합성하고 `blackBoxRect`를 정확히 채워 반환합니다(`IDWriteBitmapRenderTarget1::SetTextAntialiasMode` slot 12도 동시 오버라이드).
+7. **실시간 비활성화 연동 및 `WM_DISPLAYCHANGE` 캐시 동기화**:
    - 사용자가 saeot를 끄면(`enabled == 0`), `saeotGlyphRunAnalysis`가 생성해둔 원본 `IDWriteGlyphRunAnalysis`로 모든 호출을 즉시 위임합니다. 또한 해상도·DPI가 변경되면 공유 메모리의 `displayEpoch`가 증가해 모든 후킹 프로세스가 이전 DPI의 글리프 캐시를 자동으로 비웁니다.
 
 ### 2.3 Direct2D 1.0/1.1+ (`d2d1.dll`) & GDI+ (`gdiplus.dll`)
@@ -88,3 +95,8 @@ Windows 11 UI와 모던 앱의 90% 이상은 DirectWrite를 사용합니다. Dir
    - 동시에 **이중 경로**로 크로미움 브라우저의 UI와 웹 페이지 모두를 일관되게 처리합니다:
      1. **비-CIG 호스트(브라우저 UI · Electron · WebView2 호스트 등) — FreeType 직접 렌더링**: `DWRITE_FACTORY_TYPE_SHARED`·`ISOLATED` 다중 VTable 후킹, `IDWriteFontFace{,1,2,3}::GetRecommendedRenderingMode`(슬롯 `15`/`27`/`34`/`44`) 후킹, 합성 이탤릭 수평 전단(`m21 != 0`) 및 분수 Y 서브픽셀 위상(`fractionalY`) 지원으로 무힌팅·광학 스템 다크닝을 100% 직접 적용합니다.
      2. **CIG 보호 웹페이지 렌더러 — `Avalon.Graphics` macOS 감마·대비 자동 동기화**: DLL을 직접 주입할 수 없는 Chrome 132+·Edge 웹페이지 탭은 크로미움 자체 Skia+DirectWrite 엔진으로 그려지므로, `HKCU\Software\Microsoft\Avalon.Graphics\<DISPLAY*>` (`GammaLevel`: `Light 1562 → Sequoia 1421 → Strong 1256` 단조 보정, `EnhancedContrastLevel` / `GrayscaleEnhancedContrastLevel` `0..400`, `ClearTypeLevel`, `PixelStructure`, `TextContrastLevel`) 및 `SPI_SETFONTSMOOTHING*`를 실시간 동기화하여 FreeType 없이도 최대한 macOS에 가까운 굵기·대비·그레이스케일로 보정합니다(비활성화/복구 시 원본 레지스트리 100% 무손실 복원; 단, FreeType 자체로 치환되는 것은 아니므로 일반 앱과 미세한 힌팅 차이는 남을 수 있음).
+4. **Qt 5 / Qt 6 · QtWebEngine · CEF · 플러그인/대형 데스크톱 앱 (`P4V`, `OBS`, `Wireshark`, `VirtualBox`, `VLC`, `Qt Creator`, `JetBrains JCEF` 등)**:
+   - **전이적(Transitive) DLL 지연 로드 감지 (`dllmain.cpp`)**: `p4v.exe`가 `platforms\qwindows.dll`·`Qt6Gui.dll`을, WPF가 `wpfgfx_*.dll`을, WinForms가 `System.Drawing`을 로드할 때 Windows 로더가 `dwrite.dll`/`d2d1.dll`/`gdiplus.dll`/`usp10.dll`을 전이적으로 로드하는 경우까지 `Hook_LoadLibraryExW`에서 즉시 감지해 후킹합니다.
+   - **조기 주입 · 로더 락 안전 인젝션 · 캐시 무효화**: `EVENT_OBJECT_CREATE`로 첫 창 생성 시점(Qt `QTextureGlyphCache` 채워지기 전)에 주입하며, `Qt6WebEngineCore.dll` 등 대형 DLL 로딩으로 로더 락이 길게 점유될 때도 원격 메모리를 성급히 해제하지 않고(`WAIT_OBJECT_0` 검증 + 최대 4회 재시도) 안전하게 로드합니다. 부착 직후에는 `WM_FONTCHANGE`와 `SPI_SETFONTSMOOTHINGTYPE`을 전송해 기존 캐시를 즉시 갱신합니다.
+   - **헤드리스 자식 렌더러 자동 탐지**: `QtWebEngineProcess.exe`, `jcef_helper.exe`, `obs-browser-page.exe`, `steamwebhelper.exe`, `cefclient.exe`/`cefsimple.exe`/`nw.exe` 및 활성 GUI 앱의 자식 프로세스 중 GUI/폰트 DLL(`dwrite.dll`/`qt*gui.dll`/`qt*webenginecore.dll`/`libcef.dll`/`wpfgfx*.dll`)을 로드한 프로세스를 자동 주입하며, `p4.exe`/`svn.exe`/`hg.exe` 등 순수 CLI 자식 프로세스는 제외합니다.
+   - **자체 내장 래스터라이저 경계**: 특정 앱이 OS 폰트 API(GDI/DirectWrite)를 전혀 거치지 않고 자체 번들 FreeType/stb_truetype으로 `.ttf`를 직접 래스터화하도록 설정된 경우(예: Qt `-platform windows:fontengine=freetype`, JetBrains JBR 내부 FreeType, Blender/ImGui)는 OS API 후킹 경계 밖에 해당합니다.

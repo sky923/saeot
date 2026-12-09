@@ -43,6 +43,9 @@ void ScanAndInjectChromiumSiblings(
 // Returns true if the given PID belongs to a Chromium/Electron multi-process browser host.
 bool IsChromiumProcessByPid(DWORD pid);
 
+// Fast lock-checked query: returns true if PID is already settled (injected, excluded, or CIG-protected).
+bool IsPidSettled(DWORD pid);
+
 // Returns live count of CIG-protected (MicrosoftSignedOnly) Chromium/Edge renderer processes
 // that safely receive Avalon.Graphics calibration instead of unsigned DLL injection.
 LONG GetActiveCigProtectedCount();

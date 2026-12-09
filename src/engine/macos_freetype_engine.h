@@ -178,6 +178,9 @@ public:
     // Gets font ascent/descent in pixels at the requested ppem.
     bool GetFaceMetricsPixels(uint64_t faceKey, float ppemY, float& outAscent, float& outDescent, float& outLineHeight);
 
+    // Gets natural unscaled average character width in pixels (from OS/2 xAvgCharWidth) at ppemY.
+    float GetFaceNaturalAvgWidthPixels(uint64_t faceKey, float ppemY);
+
     // Rasterizes (or fetches from LRU cache) a single glyph using macOS rendering pipeline.
     // When allowColor=true and face is a color emoji font, produces premultiplied 32-bit BGRA color emoji!
     std::shared_ptr<const CachedGlyph> RasterizeGlyph(

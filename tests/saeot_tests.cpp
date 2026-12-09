@@ -102,7 +102,10 @@ static void TestSharedControlAndSafety() {
     CHECK(IsMandatoryExcludedProcess(L"dwm.exe"), "Mandatory exclusion blocks dwm.exe");
     CHECK(IsMandatoryExcludedProcess(L"lsass.exe"), "Mandatory exclusion blocks lsass.exe");
     CHECK(IsMandatoryExcludedProcess(L"cl.exe"), "Mandatory exclusion blocks headless compiler cl.exe");
+    CHECK(IsMandatoryExcludedProcess(L"p4.exe"), "Mandatory exclusion blocks headless CLI p4.exe");
     CHECK(!IsMandatoryExcludedProcess(L"notepad.exe"), "Normal desktop app notepad.exe allowed");
+    CHECK(!IsMandatoryExcludedProcess(L"p4v.exe"), "Qt desktop app p4v.exe allowed");
+    CHECK(!IsMandatoryExcludedProcess(L"qtwebengineprocess.exe"), "QtWebEngine child renderer qtwebengineprocess.exe allowed");
 
     // Verify Read-Only SharedControlHandle never crashes on write attempts (AppContainer/sandbox safety)
     SharedControlHandle roView;
@@ -357,10 +360,19 @@ static void TestLiveGdiAndDirectWriteHooks() {
     CHECK(hHook != nullptr, "Loaded native architecture saeot_hook DLL cleanly");
     if (!hHook) return;
 
-    auto pInit   = reinterpret_cast<FnHookInit>(GetProcAddress(hHook, "SaeotHookInit"));
-    auto pShut   = reinterpret_cast<FnHookShut>(GetProcAddress(hHook, "SaeotHookShutdown"));
-    auto pSetAct = reinterpret_cast<FnSetStand>(GetProcAddress(hHook, "SaeotSetStandaloneActive"));
-    auto pBroken = reinterpret_cast<FnIsBroken>(GetProcAddress(hHook, "SaeotIsCircuitBroken"));
+    auto resolveSym = [&](const char* name, const char* x86StdcallName) -> FARPROC {
+        FARPROC p = GetProcAddress(hHook, name);
+#if !defined(_WIN64) && !defined(_M_ARM64)
+        if (!p && x86StdcallName) p = GetProcAddress(hHook, x86StdcallName);
+#else
+        (void)x86StdcallName;
+#endif
+        return p;
+    };
+    auto pInit   = reinterpret_cast<FnHookInit>(resolveSym("SaeotHookInit", "_SaeotHookInit@4"));
+    auto pShut   = reinterpret_cast<FnHookShut>(resolveSym("SaeotHookShutdown", "_SaeotHookShutdown@0"));
+    auto pSetAct = reinterpret_cast<FnSetStand>(resolveSym("SaeotSetStandaloneActive", "_SaeotSetStandaloneActive@4"));
+    auto pBroken = reinterpret_cast<FnIsBroken>(resolveSym("SaeotIsCircuitBroken", "_SaeotIsCircuitBroken@0"));
     CHECK(pInit && pShut && pSetAct && pBroken, "Resolved all exported Saeot hook control symbols");
 
     // Ensure shared control block is active during live hook test (and restore prior state afterwards!)
@@ -368,6 +380,7 @@ static void TestLiveGdiAndDirectWriteHooks() {
     sh.CreateOrOpen(false);
     const LONG origEnabled = sh.IsValid() ? sh.Get()->enabled : 0;
     const LONG origKill    = sh.IsValid() ? sh.Get()->emergencyKill : 0;
+    const SaeotConfig origConfig = sh.IsValid() ? sh.Get()->config : MakePresetConfig(kPresetMacOSSequoia);
     sh.UpdateConfig(MakePresetConfig(kPresetMacOSSequoia));
     sh.SetEnabled(true);
 
@@ -515,6 +528,112 @@ static void TestLiveGdiAndDirectWriteHooks() {
             SelectObject(ldc, lold);
             DeleteObject(lbmp);
             DeleteDC(ldc);
+        }
+
+        // Test Qt / OpenGL / D3D / Java GetGlyphOutlineW (GGO_GRAY8_BITMAP, GGO_GLYPH_INDEX, MAT2 scaling, whitespace, GGO_NATIVE passthrough)
+        {
+            MAT2 matIdent{};
+            matIdent.eM11.value = 1; matIdent.eM22.value = 1;
+
+            GLYPHMETRICS gm{};
+            WORD gidxA = 0;
+            GetGlyphIndicesW(memDC, L"A", 1, &gidxA, 0);
+            DWORD needSz = GetGlyphOutlineW(memDC, gidxA, GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX, &gm, 0, nullptr, &matIdent);
+            CHECK(needSz != GDI_ERROR && needSz > 0 && gm.gmBlackBoxX > 0 && gm.gmBlackBoxY > 0 && (needSz % 4) == 0,
+                  "Qt GDI GetGlyphOutlineW(GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX) size query returns valid DWORD-aligned bounds");
+
+            if (needSz != GDI_ERROR && needSz > 0) {
+                std::vector<uint8_t> gbuf(needSz, 0);
+                LONG64 gdiGgoBefore = sh.Get()->totalGdiCalls;
+                DWORD gotSz = GetGlyphOutlineW(memDC, gidxA, GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX, &gm, needSz, gbuf.data(), &matIdent);
+                LONG64 gdiGgoAfter = sh.Get()->totalGdiCalls;
+                int nonZeroGray = 0;
+                bool validRange = true;
+                for (uint8_t v : gbuf) {
+                    if (v > 64) validRange = false;
+                    if (v > 0) ++nonZeroGray;
+                }
+                CHECK(gotSz == needSz && gdiGgoAfter > gdiGgoBefore && validRange && nonZeroGray > 20,
+                      "Qt GDI GetGlyphOutlineW(GGO_GRAY8_BITMAP) renders macOS FreeType 0..64 alpha map");
+            }
+
+            // Scaled MAT2 (150% DPI) + GGO_BITMAP (1-bit) + GetGlyphOutlineA + whitespace (' ') + GGO_NATIVE passthrough
+            MAT2 mat150{};
+            mat150.eM11.value = 1; mat150.eM11.fract = 32768; // 1.5
+            mat150.eM22.value = 1; mat150.eM22.fract = 32768; // 1.5
+            GLYPHMETRICS gm150{};
+            DWORD sz150 = GetGlyphOutlineW(memDC, L'H', GGO_GRAY8_BITMAP, &gm150, 0, nullptr, &mat150);
+            CHECK(sz150 != GDI_ERROR && sz150 > 0 && gm150.gmBlackBoxY > gm.gmBlackBoxY,
+                  "GetGlyphOutlineW supports 150% MAT2 scale cleanly");
+
+            GLYPHMETRICS gmMono{};
+            DWORD szMono = GetGlyphOutlineW(memDC, L'H', GGO_BITMAP, &gmMono, 0, nullptr, &matIdent);
+            std::vector<uint8_t> monoBuf(szMono != GDI_ERROR ? szMono : 0, 0);
+            DWORD gotMono = (szMono != GDI_ERROR && szMono > 0)
+                ? GetGlyphOutlineW(memDC, L'H', GGO_BITMAP, &gmMono, szMono, monoBuf.data(), &matIdent)
+                : GDI_ERROR;
+            CHECK(gotMono == szMono && gotMono > 0, "GetGlyphOutlineW(GGO_BITMAP) renders 1-bit monochrome glyph cleanly");
+
+            GLYPHMETRICS gmA{};
+            DWORD szA = GetGlyphOutlineA(memDC, 'M', GGO_GRAY8_BITMAP, &gmA, 0, nullptr, &matIdent);
+            std::vector<uint8_t> bufA(szA != GDI_ERROR ? szA : 0, 0);
+            DWORD gotA = (szA != GDI_ERROR && szA > 0)
+                ? GetGlyphOutlineA(memDC, 'M', GGO_GRAY8_BITMAP, &gmA, szA, bufA.data(), &matIdent)
+                : GDI_ERROR;
+            CHECK(gotA == szA && gotA > 0, "GetGlyphOutlineA intercepts ANSI glyph bitmap extraction cleanly");
+
+            GLYPHMETRICS gmSp{};
+            DWORD szSp = GetGlyphOutlineW(memDC, L' ', GGO_GRAY8_BITMAP, &gmSp, 0, nullptr, &matIdent);
+            CHECK(szSp == 0 && gmSp.gmCellIncX > 0, "GetGlyphOutlineW returns 0 with valid cell advance for space glyph");
+
+            GLYPHMETRICS gmNat{};
+            DWORD szNat = GetGlyphOutlineW(memDC, L'H', GGO_NATIVE, &gmNat, 0, nullptr, &matIdent);
+            CHECK(szNat != GDI_ERROR && szNat > 0, "GetGlyphOutlineW(GGO_NATIVE) passes vector outline query untouched to Windows");
+        }
+
+        // Test Qt drawGDIGlyph GM_ADVANCED scaled/sheared/subpixel XFORM + lfWidth != 0!
+        {
+            std::memset(bits, 255, static_cast<size_t>(W * H * 4));
+            int prevMode = SetGraphicsMode(memDC, GM_ADVANCED);
+            XFORM xf{ 1.5f, 0.0f, -0.18f, 1.5f, 12.25f, 6.50f };
+            SetWorldTransform(memDC, &xf);
+
+            LONG64 gdiXfBefore = sh.Get()->totalGdiCalls;
+            BOOL okXf = ExtTextOutW(memDC, 8, 10, 0, nullptr, L"Qt HiDPI XFORM", 14, nullptr);
+            LONG64 gdiXfAfter = sh.Get()->totalGdiCalls;
+
+            XFORM afterXf{};
+            GetWorldTransform(memDC, &afterXf);
+            bool xfPreserved =
+                std::fabs(afterXf.eM11 - xf.eM11) < 0.001f && std::fabs(afterXf.eM22 - xf.eM22) < 0.001f &&
+                std::fabs(afterXf.eM21 - xf.eM21) < 0.001f && std::fabs(afterXf.eDx - xf.eDx) < 0.001f &&
+                std::fabs(afterXf.eDy - xf.eDy) < 0.001f;
+
+            int xfDarkPx = 0, xfFringePx = 0;
+            for (int i = 0; i < W * H; ++i) {
+                uint8_t b = bits[i * 4 + 0], g = bits[i * 4 + 1], r = bits[i * 4 + 2];
+                if (r < 255 || g < 255 || b < 255) {
+                    ++xfDarkPx;
+                    if (r != g || g != b) ++xfFringePx;
+                }
+            }
+            ModifyWorldTransform(memDC, nullptr, MWT_IDENTITY);
+            SetGraphicsMode(memDC, prevMode);
+
+            CHECK(okXf != FALSE && gdiXfAfter > gdiXfBefore && xfDarkPx > 150 && xfFringePx == 0 && xfPreserved,
+                  "GDI GM_ADVANCED scaled/sheared/subpixel XFORM (Qt drawGDIGlyph) renders via FreeType and preserves WorldTransform");
+
+            // Test explicit lfWidth != 0 font (used by Win32/Qt/Scintilla stretched fonts)
+            std::memset(bits, 255, static_cast<size_t>(W * H * 4));
+            HFONT hfWide = CreateFontW(-20, 10, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+            HGDIOBJ prevF = SelectObject(memDC, hfWide);
+            LONG64 gdiWideBefore = sh.Get()->totalGdiCalls;
+            ExtTextOutW(memDC, 16, 20, 0, nullptr, L"ExplicitWidth", 13, nullptr);
+            CHECK(sh.Get()->totalGdiCalls > gdiWideBefore, "GDI font with explicit lfWidth != 0 renders through Saeot FreeType hook");
+            SelectObject(memDC, prevF);
+            DeleteObject(hfWide);
         }
 
         // Now test instant disable -> native Windows passthrough!
@@ -921,6 +1040,60 @@ static void TestLiveGdiAndDirectWriteHooks() {
                             sharedFac5->Release();
                         }
 
+                        // 8. Verify DirectWrite GDI-interop IDWriteBitmapRenderTarget::DrawGlyphRun
+                        //    (RichEdit, Office/Outlook, Scintilla DirectWrite, custom IDWriteTextRenderer)
+                        IDWriteGdiInterop* gdiInterop = nullptr;
+                        if (SUCCEEDED(dwFac->GetGdiInterop(&gdiInterop)) && gdiInterop) {
+                            IDWriteBitmapRenderTarget* brt = nullptr;
+                            if (SUCCEEDED(gdiInterop->CreateBitmapRenderTarget(nullptr, 240, 64, &brt)) && brt) {
+                                HDC brtDc = brt->GetMemoryDC();
+                                HBITMAP brtBmp = brtDc ? static_cast<HBITMAP>(GetCurrentObject(brtDc, OBJ_BITMAP)) : nullptr;
+                                DIBSECTION brtDs{};
+                                if (brtBmp && GetObjectW(brtBmp, sizeof(DIBSECTION), &brtDs) == sizeof(DIBSECTION) && brtDs.dsBm.bmBits) {
+                                    std::memset(brtDs.dsBm.bmBits, 255, static_cast<size_t>(std::abs(brtDs.dsBmih.biHeight)) * static_cast<size_t>(brtDs.dsBm.bmWidthBytes));
+                                    IDWriteRenderingParams* brtRp = nullptr;
+                                    dwFac->CreateRenderingParams(&brtRp);
+
+                                    const UINT32 bCps[] = { 'P', '4', 'V', ' ', 'Q', 't', '6' };
+                                    UINT16 bGis[7]{};
+                                    FLOAT bAdvs[7]{ 12.f, 12.f, 12.f, 6.f, 14.f, 8.f, 12.f };
+                                    fc->GetGlyphIndicesW(bCps, 7, bGis);
+                                    DWRITE_GLYPH_RUN bRun{};
+                                    bRun.fontFace = fc;
+                                    bRun.fontEmSize = 20.0f;
+                                    bRun.glyphCount = 7;
+                                    bRun.glyphIndices = bGis;
+                                    bRun.glyphAdvances = bAdvs;
+
+                                    RECT bb{};
+                                    LONG64 dwBrtBefore = sh.Get()->totalDWriteCalls;
+                                    HRESULT hrBrt = brt->DrawGlyphRun(12.0f, 40.0f, DWRITE_MEASURING_MODE_NATURAL, &bRun, brtRp, RGB(0, 0, 0), &bb);
+                                    LONG64 dwBrtAfter = sh.Get()->totalDWriteCalls;
+
+                                    int brtDarkPx = 0, brtFringePx = 0;
+                                    const uint8_t* bp = static_cast<const uint8_t*>(brtDs.dsBm.bmBits);
+                                    const int bh = std::abs(brtDs.dsBmih.biHeight);
+                                    for (int y = 0; y < bh; ++y) {
+                                        const uint8_t* row = bp + static_cast<size_t>(y) * static_cast<size_t>(brtDs.dsBm.bmWidthBytes);
+                                        for (int x = 0; x < brtDs.dsBm.bmWidth; ++x) {
+                                            uint8_t b = row[x * 4 + 0], g = row[x * 4 + 1], r = row[x * 4 + 2];
+                                            if (r < 255 || g < 255 || b < 255) {
+                                                ++brtDarkPx;
+                                                if (r != g || g != b) ++brtFringePx;
+                                            }
+                                        }
+                                    }
+                                    CHECK(SUCCEEDED(hrBrt) && dwBrtAfter > dwBrtBefore &&
+                                          bb.right > bb.left && bb.bottom > bb.top &&
+                                          brtDarkPx > 80 && brtFringePx == 0,
+                                          "IDWriteBitmapRenderTarget::DrawGlyphRun renders macOS FreeType zero-fringe grayscale into 32-bit DIB");
+                                    if (brtRp) brtRp->Release();
+                                }
+                                brt->Release();
+                            }
+                            gdiInterop->Release();
+                        }
+
                         sharedFac3->Release();
                     }
 
@@ -956,6 +1129,10 @@ static void TestLiveGdiAndDirectWriteHooks() {
         CHECK(legacyWnd != nullptr, "Created live legacy Win32 WS_OVERLAPPEDWINDOW with emoji title");
         if (legacyWnd) {
             ShowWindow(legacyWnd, SW_SHOWNOACTIVATE);
+            // If launched by a parent with STARTF_USESHOWWINDOW(SW_HIDE), Windows ignores nCmdShow on the 1st call!
+            if (!IsWindowVisible(legacyWnd)) {
+                ShowWindow(legacyWnd, SW_SHOWNOACTIVATE);
+            }
             UpdateWindow(legacyWnd);
             auto pumpMsgs = []() {
                 MSG m{};
@@ -986,9 +1163,15 @@ static void TestLiveGdiAndDirectWriteHooks() {
                 return ctx.found;
             };
 
+            DWORD procSession = 0;
+            ProcessIdToSessionId(GetCurrentProcessId(), &procSession);
             HWND overlay = findOwnedOverlay(legacyWnd);
-            CHECK(overlay != nullptr && IsWindowVisible(overlay),
-                  "Legacy Win32 titlebar color-emoji overlay attached and visible automatically!");
+            if (procSession == 0) {
+                printf("  [INFO] Session 0 (non-interactive, no DWM compositor) — skipping live DWM titlebar overlay visibility check\n");
+            } else {
+                CHECK(overlay != nullptr && IsWindowVisible(overlay),
+                      "Legacy Win32 titlebar color-emoji overlay attached and visible automatically!");
+            }
             if (overlay) {
                 LONG ex = GetWindowLongW(overlay, GWL_EXSTYLE);
                 CHECK((ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) ==
@@ -1019,6 +1202,7 @@ static void TestLiveGdiAndDirectWriteHooks() {
 
     // Restore prior shared state so running tests never mutates live user state
     if (sh.IsValid() && !sh.IsReadOnly()) {
+        sh.UpdateConfig(origConfig);
         if (origKill != 0) sh.TriggerEmergencyKill();
         else sh.SetEnabled(origEnabled != 0);
     }

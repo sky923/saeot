@@ -26,7 +26,10 @@ static bool DetectSkiaChromiumProcess() {
         L"chromium.exe", L"thorium.exe", L"comet.exe", L"dia.exe",
         L"electron.exe", L"code.exe", L"code - insiders.exe", L"cursor.exe",
         L"discord.exe", L"slack.exe", L"notion.exe", L"obsidian.exe",
-        L"teams.exe", L"ms-teams.exe", L"spotify.exe"
+        L"teams.exe", L"ms-teams.exe", L"spotify.exe",
+        L"qtwebengineprocess.exe", L"jcef_helper.exe", L"obs-browser-page.exe",
+        L"steamwebhelper.exe", L"cefclient.exe", L"cefsimple.exe",
+        L"nw.exe", L"webviewhost.exe"
     };
     for (const wchar_t* h : kHosts) {
         if (p == h) return true;
@@ -1195,6 +1198,283 @@ struct TagCreateMonParams0 {
 };
 using TblCreateMonParams0 = VTableSlotTable<TagCreateMonParams0, HRESULT, IDWriteFactory*, HMONITOR, IDWriteRenderingParams**>;
 
+// ============================================================================
+// IDWriteBitmapRenderTarget::DrawGlyphRun & IDWriteBitmapRenderTarget1 Hooks
+// Intercepts GDI-interop DirectWrite apps (RichEdit, Office/Outlook, Scintilla
+// DirectWrite, Visual Studio legacy surfaces, custom IDWriteTextRenderer) that
+// draw directly into a 32-bit DIBSection without going through IDWriteFactory
+// public COM CreateGlyphRunAnalysis vtables!
+// ============================================================================
+static bool TryDrawBitmapGlyphRun_Impl(
+    IDWriteBitmapRenderTarget* self,
+    FLOAT baselineOriginX,
+    FLOAT baselineOriginY,
+    DWRITE_GLYPH_RUN const* glyphRun,
+    COLORREF textColor,
+    RECT* blackBoxRect)
+{
+    if (!self || !glyphRun || !glyphRun->fontFace || glyphRun->glyphCount == 0 || glyphRun->isSideways) {
+        return false;
+    }
+
+    HookFontFaceVTableIfNew(glyphRun->fontFace);
+
+    HDC hdc = self->GetMemoryDC();
+    if (!hdc) return false;
+
+    HBITMAP hBmp = static_cast<HBITMAP>(GetCurrentObject(hdc, OBJ_BITMAP));
+    if (!hBmp) return false;
+
+    DIBSECTION ds{};
+    if (GetObjectW(hBmp, sizeof(DIBSECTION), &ds) != sizeof(DIBSECTION)) return false;
+    if (!ds.dsBm.bmBits || ds.dsBm.bmBitsPixel != 32 || ds.dsBm.bmWidth <= 0 || ds.dsBmih.biHeight == 0) {
+        return false;
+    }
+
+    const int32_t bmpW = ds.dsBm.bmWidth;
+    const int32_t bmpH = std::abs(ds.dsBmih.biHeight);
+    const bool topDown = (ds.dsBmih.biHeight < 0);
+    const int32_t stride = ds.dsBm.bmWidthBytes;
+    uint8_t* bits = static_cast<uint8_t*>(ds.dsBm.bmBits);
+
+    float ppd = self->GetPixelsPerDip();
+    if (ppd <= 0.001f) ppd = 1.0f;
+
+    DWRITE_MATRIX xf{ 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
+    if (FAILED(self->GetCurrentTransform(&xf))) {
+        xf = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
+    }
+    if (std::fabs(xf.m12) > 0.001f || xf.m11 <= 0.001f || xf.m22 <= 0.001f) {
+        return false;
+    }
+    const float relShear = -xf.m21 / xf.m22;
+    if (std::fabs(relShear) > 0.65f) {
+        return false;
+    }
+
+    const float scaleX = ppd * xf.m11;
+    const float scaleY = ppd * xf.m22;
+    const float shearM21Px = xf.m21 * ppd;
+    const float skewX = (std::fabs(relShear) > 0.001f) ? relShear : 0.0f;
+    const float originX = (baselineOriginX * xf.m11 + baselineOriginY * xf.m21 + xf.dx) * ppd;
+    const float originY = (baselineOriginY * xf.m22 + xf.dy) * ppd;
+
+    const float ppemX = glyphRun->fontEmSize * scaleX;
+    const float ppemY = glyphRun->fontEmSize * scaleY;
+
+    auto& state = GetHookState();
+    state.SyncEngineConfig();
+    const SaeotConfig cfg = state.GetEffectiveConfig();
+    if (ppemX < static_cast<float>(cfg.minPpem) || ppemY < static_cast<float>(cfg.minPpem) ||
+        ppemX > static_cast<float>(cfg.maxPpem) || ppemY > static_cast<float>(cfg.maxPpem)) {
+        return false;
+    }
+
+    uint64_t faceKey = 0;
+    if (!ExtractFontFaceToFreeType(glyphRun->fontFace, faceKey)) {
+        return false;
+    }
+
+    auto& engine = GetGlobalEngine();
+    auto blender = engine.GetBlender();
+    if (!blender) return false;
+
+    const bool allowColor = (cfg.enableColorEmoji != 0) && engine.IsColorFont(faceKey);
+    if (engine.IsColorFont(faceKey) && !allowColor) {
+        for (UINT32 i = 0; i < glyphRun->glyphCount && i < 8; ++i) {
+            if (engine.HasColorGlyph(faceKey, glyphRun->glyphIndices[i])) {
+                auto probe = engine.RasterizeGlyph(faceKey, glyphRun->glyphIndices[i], ppemX, ppemY, 0.0f, kSynthNone, false);
+                if (!probe || probe->width == 0 || probe->height == 0) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    DWRITE_FONT_SIMULATIONS sims = glyphRun->fontFace->GetSimulations();
+    uint32_t synthFlags = kSynthNone;
+    if (sims & DWRITE_FONT_SIMULATIONS_BOLD) synthFlags |= kSynthBold;
+    if (sims & DWRITE_FONT_SIMULATIONS_OBLIQUE) synthFlags |= kSynthOblique;
+
+    RECT clipRc{ 0, 0, bmpW, bmpH };
+    RECT dcClip{};
+    int clipType = GetClipBox(hdc, &dcClip);
+    if (clipType == NULLREGION) {
+        if (blackBoxRect) *blackBoxRect = { 0, 0, 0, 0 };
+        return true;
+    }
+    if (clipType == SIMPLEREGION || clipType == COMPLEXREGION) {
+        if (!IntersectRect(&clipRc, &clipRc, &dcClip)) {
+            if (blackBoxRect) *blackBoxRect = { 0, 0, 0, 0 };
+            return true;
+        }
+    }
+
+    const uint8_t fgR = GetRValue(textColor);
+    const uint8_t fgG = GetGValue(textColor);
+    const uint8_t fgB = GetBValue(textColor);
+    const float fgLuma = MacOSGammaBlender::ComputeLuma(fgR, fgG, fgB);
+    const bool isRtl = (glyphRun->bidiLevel & 1) != 0;
+    const bool useSubpixelY = (cfg.hintingMode == kHintingNone &&
+                               cfg.renderMode != kRenderModeAliasedMono &&
+                               cfg.subpixelPhases > 1u);
+
+    auto rowPtrAt = [&](int32_t y) -> uint8_t* {
+        int32_t physY = topDown ? y : (bmpH - 1 - y);
+        return bits + static_cast<size_t>(physY) * static_cast<size_t>(stride);
+    };
+
+    // Detect transparent 32-bit ARGB DIB targets (e.g. IDWriteBitmapRenderTarget1 grayscale over transparent glass)
+    bool isTransparentArgb = false;
+    if (clipRc.right - clipRc.left >= 2 && clipRc.bottom - clipRc.top >= 2) {
+        const uint32_t* rTop = reinterpret_cast<const uint32_t*>(rowPtrAt(clipRc.top));
+        const uint32_t* rBot = reinterpret_cast<const uint32_t*>(rowPtrAt(clipRc.bottom - 1));
+        isTransparentArgb = (rTop[clipRc.left] == 0u && rTop[clipRc.right - 1] == 0u &&
+                             rBot[clipRc.left] == 0u && rBot[clipRc.right - 1] == 0u);
+    }
+
+    float penX = originX;
+    int32_t minX = INT32_MAX, minY = INT32_MAX;
+    int32_t maxX = INT32_MIN, maxY = INT32_MIN;
+    bool hasPixels = false;
+    uint32_t renderedCount = 0;
+
+    for (UINT32 i = 0; i < glyphRun->glyphCount; ++i) {
+        const uint32_t gidx = glyphRun->glyphIndices[i];
+        const float adv = glyphRun->glyphAdvances ? (glyphRun->glyphAdvances[i] * scaleX) : 0.0f;
+        float offX = 0.0f;
+        float offY = 0.0f;
+        float rawAscOff = 0.0f;
+        if (glyphRun->glyphOffsets) {
+            offX = glyphRun->glyphOffsets[i].advanceOffset * scaleX;
+            rawAscOff = glyphRun->glyphOffsets[i].ascenderOffset;
+            offY = rawAscOff * scaleY;
+        }
+
+        if (isRtl) penX -= adv;
+
+        const float posX = penX + (isRtl ? -offX : offX) - rawAscOff * shearM21Px;
+        const float posY = originY - offY;
+
+        auto cg = engine.RasterizeGlyph(
+            faceKey, gidx, ppemX, ppemY,
+            posX, synthFlags, allowColor, fgR, fgG, fgB,
+            useSubpixelY ? posY : 0.0f, skewX);
+
+        if (cg && cg->width > 0 && cg->height > 0 && !cg->pixels.empty()) {
+            const int32_t gx0 = static_cast<int32_t>(std::floor(posX)) + cg->bearingX;
+            const int32_t gy0 = (useSubpixelY
+                ? static_cast<int32_t>(std::floor(posY))
+                : static_cast<int32_t>(std::floor(posY + 0.5f))) - cg->bearingY;
+
+            minX = std::min(minX, gx0);
+            minY = std::min(minY, gy0);
+            maxX = std::max(maxX, gx0 + cg->width);
+            maxY = std::max(maxY, gy0 + cg->height);
+            hasPixels = true;
+
+            for (int32_t row = 0; row < cg->height; ++row) {
+                const int32_t dy = gy0 + row;
+                if (dy < clipRc.top || dy >= clipRc.bottom) continue;
+
+                uint8_t* dstRow = rowPtrAt(dy);
+                const uint8_t* srcRow = cg->pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(cg->pitch);
+
+                for (int32_t col = 0; col < cg->width; ++col) {
+                    const int32_t dx = gx0 + col;
+                    if (dx < clipRc.left || dx >= clipRc.right) continue;
+
+                    uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 4;
+                    if (cg->isColorBgra) {
+                        const uint8_t* bgra = srcRow + static_cast<size_t>(col) * 4;
+                        blender->BlendPremultipliedBGRA(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
+                    } else if (cg->isLcd) {
+                        const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
+                        blender->BlendLcdBGRA(dstPx, fgR, fgG, fgB, rgb[0], rgb[1], rgb[2]);
+                    } else if (isTransparentArgb) {
+                        blender->BlendGrayscalePremulBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
+                    } else {
+                        blender->BlendGrayscaleBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
+                    }
+                }
+            }
+            ++renderedCount;
+        }
+
+        if (!isRtl) {
+            if (glyphRun->glyphAdvances) {
+                penX += adv;
+            } else if (cg) {
+                penX += static_cast<float>(cg->advanceX26_6) / 64.0f;
+            }
+        }
+    }
+
+    if (blackBoxRect) {
+        if (hasPixels) {
+            *blackBoxRect = { minX, minY, maxX, maxY };
+        } else {
+            *blackBoxRect = { 0, 0, 0, 0 };
+        }
+    }
+
+    state.RecordDWriteCall(renderedCount);
+    return true;
+}
+
+static bool SafeTryDrawBitmapGlyphRun(
+    IDWriteBitmapRenderTarget* self, FLOAT bx, FLOAT by,
+    DWRITE_GLYPH_RUN const* glyphRun, COLORREF textColor, RECT* blackBoxRect, DWORD* outCode)
+{
+    __try {
+        return TryDrawBitmapGlyphRun_Impl(self, bx, by, glyphRun, textColor, blackBoxRect);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (outCode) *outCode = GetExceptionCode();
+        return false;
+    }
+}
+
+struct TagBitmapDrawGlyphRun {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteBitmapRenderTarget* self,
+        FLOAT baselineOriginX, FLOAT baselineOriginY,
+        DWRITE_MEASURING_MODE measuringMode, DWRITE_GLYPH_RUN const* glyphRun,
+        IDWriteRenderingParams* renderingParams, COLORREF textColor, RECT* blackBoxRect)
+    {
+        auto& state = GetHookState();
+        if (!ReentrancyGuard::IsInsideHook() && state.IsDWriteActive()) {
+            ReentrancyGuard guard;
+            DWORD exCode = 0;
+            if (SafeTryDrawBitmapGlyphRun(self, baselineOriginX, baselineOriginY, glyphRun, textColor, blackBoxRect, &exCode)) {
+                return S_OK;
+            }
+            if (exCode != 0) {
+                state.RecordFaultAndTripBreaker(L"DirectWrite::BitmapRenderTarget::DrawGlyphRun", exCode);
+            }
+        }
+        return orig(self, baselineOriginX, baselineOriginY, measuringMode, glyphRun, renderingParams, textColor, blackBoxRect);
+    }
+};
+using TblBitmapDrawGlyphRun = VTableSlotTable<
+    TagBitmapDrawGlyphRun, HRESULT, IDWriteBitmapRenderTarget*,
+    FLOAT, FLOAT, DWRITE_MEASURING_MODE, DWRITE_GLYPH_RUN const*,
+    IDWriteRenderingParams*, COLORREF, RECT*>;
+
+struct TagBitmapSetTextAA {
+    template <typename OrigFn>
+    static HRESULT Call(OrigFn orig, IDWriteBitmapRenderTarget1* self, DWRITE_TEXT_ANTIALIAS_MODE mode) {
+        if (GetHookState().IsDWriteActive()) {
+            SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (cfg.forceDisableClearType && !IsLcdRenderMode(cfg.renderMode)) {
+                mode = DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE;
+            }
+        }
+        return orig(self, mode);
+    }
+};
+using TblBitmapSetTextAA = VTableSlotTable<TagBitmapSetTextAA, HRESULT, IDWriteBitmapRenderTarget1*, DWRITE_TEXT_ANTIALIAS_MODE>;
+
 static void HookFontFaceVTableIfNew(IDWriteFontFace* face) {
     if (!face) return;
     void* vtblPtr = *reinterpret_cast<void**>(face);
@@ -1297,6 +1577,30 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
                 sysCol->Release();
             }
         }
+        // Probe one tiny 1x1 IDWriteBitmapRenderTarget so GDI-interop DirectWrite DrawGlyphRun
+        // (RichEdit, Office/Outlook, Scintilla DWrite, custom IDWriteTextRenderer) is hooked immediately!
+        if (!TblBitmapDrawGlyphRun::FirstOrig()) {
+            IDWriteGdiInterop* gdiInterop = nullptr;
+            if (SUCCEEDED(fac0->GetGdiInterop(&gdiInterop)) && gdiInterop) {
+                IDWriteBitmapRenderTarget* probeRt = nullptr;
+                if (SUCCEEDED(gdiInterop->CreateBitmapRenderTarget(nullptr, 1, 1, &probeRt)) && probeRt) {
+                    std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                    void** rtVtbl = *reinterpret_cast<void***>(probeRt);
+                    // Verified Windows 11 SDK 10.0.26100.0 dwrite.h: slot 3 = IDWriteBitmapRenderTarget::DrawGlyphRun
+                    if (rtVtbl) TblBitmapDrawGlyphRun::HookLocked(rtVtbl[3]);
+
+                    IDWriteBitmapRenderTarget1* rt1 = nullptr;
+                    if (SUCCEEDED(probeRt->QueryInterface(__uuidof(IDWriteBitmapRenderTarget1), reinterpret_cast<void**>(&rt1))) && rt1) {
+                        void** rt1Vtbl = *reinterpret_cast<void***>(rt1);
+                        // Verified Windows 11 SDK 10.0.26100.0 dwrite_1.h: slot 12 = IDWriteBitmapRenderTarget1::SetTextAntialiasMode
+                        if (rt1Vtbl) TblBitmapSetTextAA::HookLocked(rt1Vtbl[12]);
+                        rt1->Release();
+                    }
+                    probeRt->Release();
+                }
+                gdiInterop->Release();
+            }
+        }
         fac0->Release();
     }
 
@@ -1344,6 +1648,10 @@ static HRESULT WINAPI Hook_DWriteCreateFactory(
     return hr;
 }
 
+bool IsDirectWriteHookInstalled() noexcept {
+    return g_targetDWriteCreateFactory != nullptr;
+}
+
 bool InstallDirectWriteHooks() {
     HMODULE hDWrite = GetModuleHandleW(L"dwrite.dll");
     if (!hDWrite) return false;
@@ -1378,6 +1686,8 @@ bool InstallDirectWriteHooks() {
 void UninstallDirectWriteHooks() {
     {
         std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+        TblBitmapSetTextAA::UnhookAllLocked();
+        TblBitmapDrawGlyphRun::UnhookAllLocked();
         TblGetRecMode3::UnhookAllLocked();
         TblGetRecMode2::UnhookAllLocked();
         TblGetRecMode1::UnhookAllLocked();
