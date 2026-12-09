@@ -26,9 +26,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File C:\Projects\saeot\scripts\build.ps
 | `saeot_hook32.dll` | x86 | 32비트(WoW64) 프로세스용 대체 DLL |
 | `saeot_svc.exe` | x64 | `SetWinEventHook` 이벤트 기반 초경량 데몬/GUI 선별 인젝터 (유휴 CPU 0.00%) |
 | `saeot_helper32.exe` | x86 | 32비트 GUI 앱 감지 시 온디맨드로 호출되는 보조 인젝터 |
-| `saeot_tray.exe` | x64 | 동적 상태 배지 아이콘(초록/회색/주황), 상태 배너·프리뷰 제어 창, `Ctrl+Alt+Shift+F12` 단축키 관리 |
+| `saeot_tray.exe` | x64 | `TaskbarCreated` + 로그온 자동 재등록 트레이 아이콘(초록/회색/주황), 상태 배너·프리뷰 제어 창, `Ctrl+Alt+Shift+F12` 단축키 관리 |
 | `saeot_cli.exe` | x64 | 간결한 명령줄 컨트롤러, 권한 진단 및 긴급 복구 도구 |
-| `saeot_tests.exe` | x64 | 157항목 자동화 검증 스위트 및 비교 이미지 생성기 |
+| `saeot_tests.exe` | x64 | 166항목 자동화 검증 스위트 및 비교 이미지 생성기 |
 
 ---
 

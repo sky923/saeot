@@ -164,11 +164,19 @@ bool GetProcessFullImagePath(DWORD pid, std::wstring& outFullPath, std::wstring*
     return true;
 }
 
+static std::atomic<int> g_sandboxedState{ -1 }; // -1 = unknown, 0 = normal, 1 = sandboxed
+static std::atomic<void*> g_pGetProcessMitigationPolicy{ nullptr };
+static std::atomic<bool>  g_pGetProcessMitigationPolicyResolved{ false };
+
 bool HasCodeIntegrityGuard(HANDLE hProcess) noexcept {
     if (!hProcess) return false;
     using FnGetProcessMitigationPolicy = BOOL(WINAPI*)(HANDLE, PROCESS_MITIGATION_POLICY, PVOID, SIZE_T);
-    static auto pGetPolicy = reinterpret_cast<FnGetProcessMitigationPolicy>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetProcessMitigationPolicy"));
+    if (!g_pGetProcessMitigationPolicyResolved.load(std::memory_order_acquire)) {
+        void* fn = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetProcessMitigationPolicy"));
+        g_pGetProcessMitigationPolicy.store(fn, std::memory_order_relaxed);
+        g_pGetProcessMitigationPolicyResolved.store(true, std::memory_order_release);
+    }
+    auto pGetPolicy = reinterpret_cast<FnGetProcessMitigationPolicy>(g_pGetProcessMitigationPolicy.load(std::memory_order_relaxed));
     if (!pGetPolicy) return false;
 
     PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY sig{};
@@ -179,41 +187,42 @@ bool HasCodeIntegrityGuard(HANDLE hProcess) noexcept {
 }
 
 bool IsCurrentProcessSandboxed() noexcept {
-    static const bool cached = []() -> bool {
-        HANDLE hTok = nullptr;
-        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hTok)) {
-            return true; // Fail safe: treat unknown token as restricted
-        }
+    int st = g_sandboxedState.load(std::memory_order_acquire);
+    if (st >= 0) {
+        return st != 0;
+    }
 
+    bool sandboxed = false;
+    HANDLE hTok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hTok)) {
+        sandboxed = true; // Fail safe: treat unknown token as restricted
+    } else {
         BOOL isAppContainer = FALSE;
         DWORD len = 0;
         if (GetTokenInformation(hTok, TokenIsAppContainer, &isAppContainer, sizeof(isAppContainer), &len) &&
             isAppContainer) {
-            CloseHandle(hTok);
-            return true;
-        }
-
-        // Check mandatory integrity level (< Medium means Low / Untrusted sandbox)
-        uint8_t ilBuf[256]{};
-        len = sizeof(ilBuf);
-        if (GetTokenInformation(hTok, TokenIntegrityLevel, ilBuf, len, &len)) {
-            auto* til = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(ilBuf);
-            if (til->Label.Sid) {
-                UCHAR* subCount = GetSidSubAuthorityCount(til->Label.Sid);
-                if (subCount && *subCount > 0) {
-                    DWORD rid = *GetSidSubAuthority(til->Label.Sid, static_cast<DWORD>(*subCount - 1));
-                    if (rid < SECURITY_MANDATORY_MEDIUM_RID) {
-                        CloseHandle(hTok);
-                        return true;
+            sandboxed = true;
+        } else {
+            // Check mandatory integrity level (< Medium means Low / Untrusted sandbox)
+            uint8_t ilBuf[256]{};
+            len = sizeof(ilBuf);
+            if (GetTokenInformation(hTok, TokenIntegrityLevel, ilBuf, len, &len)) {
+                auto* til = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(ilBuf);
+                if (til->Label.Sid) {
+                    UCHAR* subCount = GetSidSubAuthorityCount(til->Label.Sid);
+                    if (subCount && *subCount > 0) {
+                        DWORD rid = *GetSidSubAuthority(til->Label.Sid, static_cast<DWORD>(*subCount - 1));
+                        if (rid < SECURITY_MANDATORY_MEDIUM_RID) {
+                            sandboxed = true;
+                        }
                     }
                 }
             }
         }
-
         CloseHandle(hTok);
-        return false;
-    }();
-    return cached;
+    }
+    g_sandboxedState.store(sandboxed ? 1 : 0, std::memory_order_release);
+    return sandboxed;
 }
 
 uint32_t ClassifyModuleName(const std::wstring& modLower) noexcept {

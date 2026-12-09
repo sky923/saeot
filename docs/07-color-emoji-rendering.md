@@ -73,8 +73,8 @@ Windows 11에서 표준 `WS_CAPTION`을 가진 레거시 Win32 창(Regedit, 클�
 saeot는 `dwm.exe`에 전혀 손대지 않고, 대상 앱 프로세스 내부에서 다음 5단계로 레거시 타이틀바에 macOS 폰트와 풀컬러 이모지를 구현합니다:
 
 1. **초경량 메시지 필터 후킹**:
-   - `user32.dll`의 `DefWindowProcW`, `DefWindowProcA`, `DefDlgProcW`, `ShowWindow`, `SetWindowTextW`, `SetWindowTextA`를 후킹합니다.
-   - `WM_WINDOWPOSCHANGED`, `WM_NCACTIVATE`, `WM_SETTEXT`, `WM_NCPAINT`, `WM_SHOWWINDOW`, `WM_DESTROY`, `WM_DPICHANGED`, `WM_THEMECHANGED`, `WM_SETTINGCHANGE`, `WM_STYLECHANGED` 이외의 99.9% 메시지는 단 1회 정수 비교 후 즉시 통과(오버헤드 ~1ns)합니다.
+   - `user32.dll`의 `DefWindowProcW`, `DefWindowProcA`, `DefDlgProcW`(32비트 WoW64에서는 `ntdll!NtdllDefWindowProc_*`의 `FF 25 [ptr]` 간접 점프를 따라 실제 `user32!RealDefWindowProc*` 후킹), `ShowWindow`, `SetWindowTextW`, `SetWindowTextA`를 후킹합니다.
+   - `WM_WINDOWPOSCHANGED`, `WM_NCACTIVATE`, `WM_SETTEXT`, `WM_NCPAINT`, `WM_SHOWWINDOW`, `WM_DESTROY`, `WM_DPICHANGED`, `WM_DISPLAYCHANGE`, `WM_THEMECHANGED`, `WM_SETTINGCHANGE`, `WM_STYLECHANGED`, `WM_ENTERSIZEMOVE`, `WM_EXITSIZEMOVE`, `WM_SYSCOMMAND` 이외의 99.9% 메시지는 단 1회 정수 비교 후 즉시 통과(오버헤드 ~1ns)합니다.
 2. **순수 레거시 DWM 캡션 기하학 판별**:
    - `DWMWA_EXTENDED_FRAME_BOUNDS`와 `ClientToScreen({0, 0})`의 차이(`topChromeH >= 20px @96DPI`) 및 `DWMWA_CAPTION_BUTTON_BOUNDS` 유효성을 검사하여, 자체 탭/타이틀바를 그리는 모던 커스텀 크롬 앱(`Chrome_WidgetWin_*`, `CabinetWClass`, `ApplicationFrameWindow`, `CASCADIA_HOSTING_WINDOW_CLASS`, `MozillaWindowClass`)에는 절대 겹치지 않습니다.
 3. **네이티브 Windows 11 크롬 100% 보존 + 단색 제목만 숨김**:
@@ -85,7 +85,8 @@ saeot는 `dwm.exe`에 전혀 손대지 않고, 대상 앱 프로세스 내부에
    - `MacOSFreeTypeEngine::RenderStringToPremulBGRA`로 시스템 UI 폰트(`segoeui.ttf`) + 자동 CJK 폴백(`malgun.ttf`) + 풀컬러 이모지(`Apple Color Emoji` / `seguiemj.ttf` COLRv1) + 말줄임(`…`) 처리를 수행해 `UpdateLayeredWindow(ULW_ALPHA)`로 투명 합성합니다.
    - 다크 모드(`DWMWA_USE_IMMERSIVE_DARK_MODE`), Windows 강조색 타이틀바(`ColorPrevalence` + `AccentColor` 휘도 판별), 활성/비활성 상태에 맞는 정확한 전경색을 자동 선택합니다.
 5. **제로 래스터화 드래그, 불필요 픽셀 완전 차단 및 즉시 원복**:
-  - 창 이동 시에는 `SetWindowPos`만 호출하여 재래스터화 0%로 부드럽게 따라옵니다.
+  - 창 이동 및 테두리 직접 드래그(`WM_ENTERSIZEMOVE`~`WM_EXITSIZEMOVE`) 시에는 `SetWindowPos`만 호출하여 0ms 지연·재래스터화 0%로 부드럽게 따라옵니다.
+  - **DWM 창 전환 애니메이션 동기화 (v1.4.8)**: 최대화·복원·최소화(`WM_SYSCOMMAND` `SC_MAXIMIZE`/`SC_RESTORE`/`SC_MINIMIZE`, `ShowWindow`) 및 비드래그 스냅/크기 점프 시 DWM 애니메이션 구간(`260ms`, OS 애니메이션 비활성화 시 `0ms`) 동안 오버레이 전용 `OverlayWndProc` 타이머로 오버레이를 즉시 숨겼다가 창 애니메이션 완료 후 3단계 페이드인으로 자연스럽게 복귀시킵니다.
   - `DefWindowProcW/A`·`DefDlgProcW` 실행 직전(`PreHideNativeCaptionIfTracked`) 및 테마/스타일 변경 시 `WTNCA_NODRAWCAPTION`을 재보장하여 원본 단색 캡션 픽셀 잔상을 차단합니다.
   - 오버레이 창 자체에 `DWMWA_NCRENDERING_POLICY = DWMNCRP_DISABLED`와 `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND`를 설정해 Windows 11 DWM이 1px 테두리·모서리 그림자를 덧그리지 않게 방지합니다.
   - DPI-Unaware 레거시 앱의 물리/논리 좌표 불일치 보정, 아이콘 유무(`GCLP_HICONSM`/`GCLP_HICON`) 기반 여백(`34px @96DPI`), 상하 경계 내부 클리핑을 적용합니다.

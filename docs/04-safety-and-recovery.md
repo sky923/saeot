@@ -54,7 +54,7 @@
 ## 2. 필수 제외 프로세스 목록 (Built-in Exclusion List)
 
 시스템 안정성, 보안(PPL/안티치트), 그리고 **초경량 메모리/CPU 유지**를 위해 다음 프로세스들은 설정과 무관하게 항상 인젝션 및 후킹에서 제외됩니다:
-- 핵심 OS 프로세스: `System`, `Registry`, `smss.exe`, `csrss.exe`, `wininit.exe`, `winlogon.exe`, `services.exe`, `lsass.exe`, `lsaiso.exe`, `svchost.exe`, `dwm.exe`, `fontdrvhost.exe`, `sihost.exe`, `ctfmon.exe`, `LogonUI.exe`, `Taskmgr.exe`, `audiodg.exe`, `conhost.exe`
+- 핵심 OS 프로세스: `System`, `Registry`, `smss.exe`, `csrss.exe`, `wininit.exe`, `winlogon.exe`, `services.exe`, `lsass.exe`, `lsaiso.exe`, `svchost.exe`, `dwm.exe`, `fontdrvhost.exe`, `sihost.exe`, `ctfmon.exe`, `LogonUI.exe`, `Taskmgr.exe`, `audiodg.exe`, `conhost.exe`, `OpenConsole.exe`
 - 보안/백신/안티치트 프로세스: `MsMpEng.exe`, `NisSrv.exe`, `SecurityHealthService.exe`, `SgrmBroker.exe`, `EasyAntiCheat.exe`, `BEService.exe`, `vgtray.exe`, `vgc.exe`
 - saeot 자체 프로세스: `saeot_svc.exe`, `saeot_helper32.exe`, `saeot_cli.exe`, `saeot_tray.exe`
 - 헤드리스 CLI / 컴파일러 / 인덱서 / 백그라운드 워커: `cmd.exe`, `pwsh.exe`, `powershell.exe`, `git.exe`, `ssh.exe`, `node.exe`, `python.exe`, `pythonw.exe`, `cl.exe`, `link.exe`, `lib.exe`, `ninja.exe`, `cmake.exe`, `msbuild.exe`, `mspdbsrv.exe`, `SearchIndexer.exe`, `SearchProtocolHost.exe`, `SearchFilterHost.exe`, `RuntimeBroker.exe`, `backgroundTaskHost.exe`, `WmiPrvSE.exe`, `dllhost.exe`, `TiWorker.exe`, `TrustedInstaller.exe`, `MoUsoCoreWorker.exe`, `smartscreen.exe`, `msiexec.exe`, `spoolsv.exe`, `WerFault.exe`, `wermgr.exe`

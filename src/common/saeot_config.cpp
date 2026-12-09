@@ -322,6 +322,7 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"sgrmbroker.exe",
         L"audiodg.exe",
         L"conhost.exe",
+        L"openconsole.exe",
         L"saeot_svc.exe",
         L"saeot_helper32.exe",
         L"saeot_cli.exe",

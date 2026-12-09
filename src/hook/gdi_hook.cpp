@@ -61,7 +61,7 @@ static void* g_targetGetGlyphOutlineA_Gdi  = nullptr;
 static void* g_targetGetFontData_Full      = nullptr;
 static void* g_targetGetFontData_Gdi       = nullptr;
 
-// Thread-local reusable 32-bit top-down DIBSection scratch surface for fast GDI alpha blending
+// Lock-free reusable 32-bit top-down DIBSection scratch pool (ZERO implicit PE .tls / gs:[0x58]!)
 struct ThreadDibScratch {
     HDC      memDC  = nullptr;
     HBITMAP  bmp    = nullptr;
@@ -130,7 +130,47 @@ struct ThreadDibScratch {
     }
 };
 
-static thread_local ThreadDibScratch t_dibScratch;
+struct PooledDibScratchSlot {
+    std::atomic<bool> inUse{false};
+    ThreadDibScratch  scratch;
+};
+
+static constexpr size_t kDibScratchPoolSize = 4;
+static PooledDibScratchSlot g_dibScratchPool[kDibScratchPoolSize];
+
+struct ScopedDibScratch {
+    int slotIdx = -1;
+    ThreadDibScratch fallback;
+    ThreadDibScratch* ptr = nullptr;
+
+    ScopedDibScratch() noexcept {
+        for (size_t i = 0; i < kDibScratchPoolSize; ++i) {
+            bool expected = false;
+            if (g_dibScratchPool[i].inUse.compare_exchange_strong(expected, true, std::memory_order_acquire)) {
+                slotIdx = static_cast<int>(i);
+                ptr = &g_dibScratchPool[i].scratch;
+                return;
+            }
+        }
+        ptr = &fallback;
+    }
+    ~ScopedDibScratch() {
+        if (slotIdx >= 0) {
+            g_dibScratchPool[slotIdx].inUse.store(false, std::memory_order_release);
+        }
+    }
+    ThreadDibScratch& Get() noexcept { return *ptr; }
+};
+
+static void ReleaseDibScratchPool() {
+    for (size_t i = 0; i < kDibScratchPoolSize; ++i) {
+        bool expected = false;
+        if (g_dibScratchPool[i].inUse.compare_exchange_strong(expected, true, std::memory_order_acquire)) {
+            g_dibScratchPool[i].scratch.Release();
+            g_dibScratchPool[i].inUse.store(false, std::memory_order_release);
+        }
+    }
+}
 
 // Maps HFONT -> cached FreeType faceKey + metadata to avoid calling GetFontData on every draw call
 struct CachedGdiFontInfo {
@@ -157,9 +197,11 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     LOGFONTW lf{};
     if (GetObjectW(hFont, sizeof(LOGFONTW), &lf) != sizeof(LOGFONTW)) return false;
 
-    // Skip rotated text, vertical '@' CJK fonts, or bitmap/raster fonts
+    // Skip rotated text, vertical '@' CJK fonts, symbol-encoded UI icon fonts (Marlett/Wingdings/Webdings/Symbol),
+    // or bitmap/raster fonts so native GDI preserves exact symbol-charset mapping and UI arrows/glyphs!
     if (lf.lfEscapement != 0 || lf.lfOrientation != 0) return false;
     if (lf.lfFaceName[0] == L'@') return false;
+    if (lf.lfCharSet == SYMBOL_CHARSET || outTm.tmCharSet == SYMBOL_CHARSET) return false;
     if ((outTm.tmPitchAndFamily & TMPF_TRUETYPE) == 0 && (outTm.tmPitchAndFamily & TMPF_VECTOR) == 0) {
         return false;
     }
@@ -673,12 +715,28 @@ static bool RenderGdiTextCore_Impl(
     if (boxW <= 0 || boxH <= 0) return true;
     if (boxW > 4096 || boxH > 1024) return false;
 
-    if (!t_dibScratch.EnsureSize(boxW, boxH)) {
+    ScopedDibScratch scopedScratch;
+    ThreadDibScratch& dibScratch = scopedScratch.Get();
+    if (!dibScratch.EnsureSize(boxW, boxH)) {
         return false;
     }
 
-    const int32_t stride = t_dibScratch.width * 4;
-    uint8_t* dibBits = t_dibScratch.bits;
+    const int32_t stride = dibScratch.width * 4;
+    uint8_t* dibBits = dibScratch.bits;
+
+    // Inspect destination 32-bit DIBSection so we strictly preserve Windows GDI XRGB (alpha=0) vs
+    // premultiplied ARGB (UxTheme/Open-Shell glass/layered surfaces) contracts and NEVER stamp
+    // 0xFF000000 opaque black boxes onto zero-alpha icon/glyph DIBs!
+    bool dstIs32BitDib = false;
+    DIBSECTION dstDs{};
+    if (objType == OBJ_MEMDC) {
+        HBITMAP hDstBmp = static_cast<HBITMAP>(GetCurrentObject(hdc, OBJ_BITMAP));
+        if (hDstBmp && GetObjectW(hDstBmp, sizeof(DIBSECTION), &dstDs) == sizeof(DIBSECTION) &&
+            dstDs.dsBm.bmBits != nullptr && dstDs.dsBm.bmBitsPixel == 32 &&
+            dstDs.dsBm.bmWidth > 0 && dstDs.dsBmih.biHeight != 0) {
+            dstIs32BitDib = true;
+        }
+    }
 
     const bool bkOpaque = (GetBkMode(hdc) == OPAQUE);
     const bool hasOpaqueFill = bkOpaque || (effRect && (options & ETO_OPAQUE));
@@ -705,14 +763,80 @@ static bool RenderGdiTextCore_Impl(
     // PERFORMANCE OPTIMIZATION: Skip expensive GPU-to-CPU BitBlt readback whenever the opaque fill
     // completely covers drawRect! Saves huge frame latency on lists, menus, editors, and status bars.
     if (!fullOpaqueCoverage) {
-        if (!BitBlt(t_dibScratch.memDC, 0, 0, boxW, boxH, hdc, drawRect.left, drawRect.top, SRCCOPY)) {
+        if (!BitBlt(dibScratch.memDC, 0, 0, boxW, boxH, hdc, drawRect.left, drawRect.top, SRCCOPY)) {
             return false;
+        }
+    }
+
+    // Classify 32-bit DIB alpha contract BEFORE overwriting fillRc:
+    //  - isPremulArgbSurface: all-zero 0x00000000 layered/UxTheme DIB or translucent ARGB (0 < A < 255 / mixed A)
+    //  - preserveZeroAlphaXrgb: standard GDI 32-bit XRGB DIB (alpha == 0 everywhere, e.g. CreateDIBSection icon/glyph
+    //    buffers or GDI FillRect surfaces). Writing alpha=255 here tricks ImageList/CreateIconIndirect/Open-Shell into
+    //    interpreting the DIB as premultiplied ARGB and turning black backgrounds into solid opaque black boxes!
+    bool isPremulArgbSurface = false;
+    bool preserveZeroAlphaXrgb = false;
+    if (dstIs32BitDib) {
+        bool allZero = true;
+        bool anyNonZeroAlpha = false;
+        bool anyPartialAlpha = false;
+        bool anyZeroAlpha = false;
+
+        auto samplePx = [&](uint32_t px) noexcept {
+            if (px != 0u) allZero = false;
+            const uint8_t a = static_cast<uint8_t>(px >> 24);
+            if (a == 0u) anyZeroAlpha = true;
+            else {
+                anyNonZeroAlpha = true;
+                if (a < 255u) anyPartialAlpha = true;
+            }
+        };
+
+        if (!fullOpaqueCoverage) {
+            const int32_t stepX = std::max<int32_t>(1, boxW / 8);
+            const int32_t stepY = std::max<int32_t>(1, boxH / 8);
+            for (int32_t sy = 0; sy < boxH; sy += stepY) {
+                const uint32_t* row32 = reinterpret_cast<const uint32_t*>(
+                    dibBits + static_cast<size_t>(sy) * static_cast<size_t>(stride));
+                for (int32_t sx = 0; sx < boxW; sx += stepX) {
+                    samplePx(row32[sx]);
+                }
+                samplePx(row32[boxW - 1]);
+            }
+            const uint32_t* lastRow = reinterpret_cast<const uint32_t*>(
+                dibBits + static_cast<size_t>(boxH - 1) * static_cast<size_t>(stride));
+            samplePx(lastRow[0]);
+            samplePx(lastRow[boxW - 1]);
+        } else {
+            GdiFlush();
+            const int32_t dw = dstDs.dsBm.bmWidth;
+            const int32_t dh = std::abs(dstDs.dsBmih.biHeight);
+            const uint8_t* raw = static_cast<const uint8_t*>(dstDs.dsBm.bmBits);
+            const size_t rawStride = static_cast<size_t>(dstDs.dsBm.bmWidthBytes);
+            auto readDst = [&](int32_t px, int32_t py) noexcept -> uint32_t {
+                px = std::clamp(px, 0, dw - 1);
+                py = std::clamp(py, 0, dh - 1);
+                return reinterpret_cast<const uint32_t*>(raw + static_cast<size_t>(py) * rawStride)[px];
+            };
+            samplePx(readDst(0, 0));
+            samplePx(readDst(dw - 1, 0));
+            samplePx(readDst(0, dh - 1));
+            samplePx(readDst(dw - 1, dh - 1));
+            samplePx(readDst(dw / 2, dh / 2));
+        }
+
+        if (!hasOpaqueFill && allZero) {
+            isPremulArgbSurface = true;
+        } else if (!hasOpaqueFill && anyNonZeroAlpha && (anyPartialAlpha || anyZeroAlpha)) {
+            isPremulArgbSurface = true;
+        } else if (!anyNonZeroAlpha) {
+            preserveZeroAlphaXrgb = true;
         }
     }
 
     if (hasOpaqueFill && fillRc.right > fillRc.left && fillRc.bottom > fillRc.top) {
         COLORREF bk = GetBkColor(hdc);
-        uint32_t bgPixel = 0xFF000000u |
+        const uint32_t alphaBits = preserveZeroAlphaXrgb ? 0x00000000u : 0xFF000000u;
+        uint32_t bgPixel = alphaBits |
             (static_cast<uint32_t>(GetRValue(bk)) << 16) |
             (static_cast<uint32_t>(GetGValue(bk)) << 8)  |
             static_cast<uint32_t>(GetBValue(bk));
@@ -724,18 +848,6 @@ static bool RenderGdiTextCore_Impl(
                 row32[px - drawRect.left] = bgPixel;
             }
         }
-    }
-
-    // Detect transparent 32-bit ARGB UxTheme buffered paint DCs (e.g. DWM glass / composited controls)
-    // Check 4 corners instead of center so partially-drawn buffers are still detected accurately.
-    bool isTransparentArgbSurface = false;
-    if (!hasOpaqueFill && objType == OBJ_MEMDC && boxW >= 2 && boxH >= 2) {
-        const uint32_t* topRow = reinterpret_cast<const uint32_t*>(dibBits);
-        const uint32_t* botRow = reinterpret_cast<const uint32_t*>(
-            dibBits + static_cast<size_t>(boxH - 1) * static_cast<size_t>(stride));
-        isTransparentArgbSurface =
-            (topRow[0] == 0u && topRow[boxW - 1] == 0u &&
-             botRow[0] == 0u && botRow[boxW - 1] == 0u);
     }
 
     for (const auto& pg : glyphs) {
@@ -765,16 +877,19 @@ static bool RenderGdiTextCore_Impl(
                 } else if (g.isLcd) {
                     const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
                     blender->BlendLcdBGRA(dstPx, fgR, fgG, fgB, rgb[0], rgb[1], rgb[2]);
-                } else if (isTransparentArgbSurface) {
+                } else if (isPremulArgbSurface) {
                     blender->BlendGrayscalePremulBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
                 } else {
                     blender->BlendGrayscaleBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
+                }
+                if (preserveZeroAlphaXrgb) {
+                    dstPx[3] = 0;
                 }
             }
         }
     }
 
-    BitBlt(hdc, drawRect.left, drawRect.top, boxW, boxH, t_dibScratch.memDC, 0, 0, SRCCOPY);
+    BitBlt(hdc, drawRect.left, drawRect.top, boxW, boxH, dibScratch.memDC, 0, 0, SRCCOPY);
 
     if (tm.tmUnderlined || tm.tmStruckOut) {
         HPEN pen = CreatePen(PS_SOLID, std::max<int>(1, static_cast<int>(effPpemY / 14.0f)), tc);
@@ -1428,6 +1543,8 @@ void UninstallGdiHooks() {
     rem(g_targetExtTextOutW_Gdi);
     rem(g_targetExtTextOutA_Full);
     rem(g_targetExtTextOutW_Full);
+
+    ReleaseDibScratchPool();
 
     std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
     g_gdiFontCache.clear();

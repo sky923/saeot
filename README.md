@@ -51,7 +51,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. x64 · x86 · ARM64 빌드 및 배포 ZIP 산출물 생성 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 157항목 자동화 검증 스위트 실행 [일반 권한]
+# 4. 166항목 자동화 검증 스위트 실행 [일반 권한]
 .\dist\saeot_tests.exe
 
 # 5. 설치 및 자동 시작 등록 [★ 관리자 권한 PowerShell 권장]
@@ -66,7 +66,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 |---|---|---|---|
 | **환경 점검** | `pwsh -File .\scripts\setup-build-env.ps1` | 일반 권한 *(설치 시 관리자)* | Windows 11 x86/x64/ARM64 빌드 도구 점검 및 구성 |
 | **빌드 & 패키징** | `pwsh -File .\scripts\build.ps1 -Arch all -Package` | **일반 권한** | x64/x86/ARM64 빌드 및 `dist\releases\*.zip` + `SHA256SUMS.txt` 생성 |
-| **테스트** | `.\dist\saeot_tests.exe` | **일반 권한** | 157항목 자동 검증 + 시각 비교 이미지 생성 |
+| **테스트** | `.\dist\saeot_tests.exe` | **일반 권한** | 166항목 자동 검증 + 시각 비교 이미지 생성 |
 | **설치 (자동 시작)** | `pwsh -File .\scripts\install.ps1` | **★ 관리자 권한 권장** | WinUI/UWP·작업 표시줄·관리자 앱까지 100% 적용 + 최고 권한 등록 |
 | **켜기 / 끄기** | `.\dist\saeot_cli.exe on` / `off` | 일반 *(전체 UI는 관리자 권장)* | macOS 폰트 활성화 또는 즉시 Windows 기본 전환 (상태 저장) |
 | **상태 확인 / 앱 진단** | `saeot_cli status` / `saeot_cli diagnose [필터]` | **일반 권한** | 활성 상태·권한·EBDT 미러·CIG 보호 현황 및 실행 중 앱별 아키텍처·서브시스템·폰트 엔진·훅 상태 진단 |

@@ -27,10 +27,13 @@ using namespace saeot;
 
 namespace {
 
-constexpr UINT WM_TRAYICON       = WM_APP + 100;
-constexpr UINT kTrayIconId       = 1;
-constexpr UINT_PTR kSyncTimerId  = 10;
-constexpr int  kHotkeyEmergency  = 9001; // Ctrl + Alt + Shift + F12
+constexpr UINT WM_TRAYICON          = WM_APP + 100;
+constexpr UINT kTrayIconId          = 1;
+constexpr UINT_PTR kSyncTimerId     = 10;
+constexpr UINT_PTR kTrayRetryTimerId = 11;
+constexpr int  kHotkeyEmergency     = 9001; // Ctrl + Alt + Shift + F12
+
+UINT g_wmTaskbarCreated = 0;
 
 enum TrayVisualState {
     kVisualStopped  = 0, // Service not running or emergency stopped (Amber)
@@ -114,6 +117,7 @@ struct TrayAppState {
     bool previewDirty = true;
 
     TrayVisualState lastVisualState = kVisualStopped;
+    bool trayIconAdded = false;
     uint32_t lastObservedGen = 0;
     LONG lastObservedProcs = -1;
     LONG lastObservedEbdtCached = -1;
@@ -412,26 +416,64 @@ void ShowTrayBalloon(const std::wstring& title, const std::wstring& msg, DWORD f
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
+std::wstring BuildTrayTooltip(TrayVisualState st) {
+    if (st == kVisualActive) {
+        std::wstring pName = PresetToName(static_cast<SaeotPreset>(g_app.editingCfg.preset));
+        std::wstring priv  = IsServiceElevated() ? i18n::Tr("tray.priv.admin") : i18n::Tr("tray.priv.user");
+        return i18n::TrFmt("tray.tip.active", pName.c_str(), priv.c_str());
+    }
+    if (st == kVisualInactive) {
+        return i18n::Tr("tray.tip.inactive");
+    }
+    return i18n::Tr("tray.tip.stopped");
+}
+
+bool EnsureTrayIconAdded() {
+    if (!g_app.hwndTray || !IsWindow(g_app.hwndTray)) return false;
+
+    TrayVisualState st = QueryVisualState();
+    g_app.lastVisualState = st;
+
+    g_app.nid = {};
+    g_app.nid.cbSize           = sizeof(g_app.nid);
+    g_app.nid.hWnd             = g_app.hwndTray;
+    g_app.nid.uID              = kTrayIconId;
+    g_app.nid.uFlags           = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    g_app.nid.uCallbackMessage = WM_TRAYICON;
+    g_app.nid.hIcon            = GetIconForState(st);
+    wcsncpy_s(g_app.nid.szTip, BuildTrayTooltip(st).c_str(), _TRUNCATE);
+
+    if (Shell_NotifyIconW(NIM_ADD, &g_app.nid)) {
+        g_app.trayIconAdded = true;
+        KillTimer(g_app.hwndTray, kTrayRetryTimerId);
+        return true;
+    }
+
+    // At Windows logon via Task Scheduler, explorer.exe's taskbar (Shell_TrayWnd) may not exist yet.
+    // Keep retrying every 500ms (and also listen for WM_TASKBARCREATED) until registration succeeds!
+    g_app.trayIconAdded = false;
+    SetTimer(g_app.hwndTray, kTrayRetryTimerId, 500, nullptr);
+    return false;
+}
+
 void UpdateTrayIconAndTitle() {
     TrayVisualState st = QueryVisualState();
     g_app.lastVisualState = st;
 
-    NOTIFYICONDATAW nid = g_app.nid;
-    nid.uFlags = NIF_ICON | NIF_TIP;
-    nid.hIcon  = GetIconForState(st);
+    std::wstring tip = BuildTrayTooltip(st);
+    g_app.nid.hIcon = GetIconForState(st);
+    wcsncpy_s(g_app.nid.szTip, tip.c_str(), _TRUNCATE);
 
-    std::wstring tip;
-    if (st == kVisualActive) {
-        std::wstring pName = PresetToName(static_cast<SaeotPreset>(g_app.editingCfg.preset));
-        std::wstring priv  = IsServiceElevated() ? i18n::Tr("tray.priv.admin") : i18n::Tr("tray.priv.user");
-        tip = i18n::TrFmt("tray.tip.active", pName.c_str(), priv.c_str());
-    } else if (st == kVisualInactive) {
-        tip = i18n::Tr("tray.tip.inactive");
+    if (!g_app.trayIconAdded) {
+        EnsureTrayIconAdded();
     } else {
-        tip = i18n::Tr("tray.tip.stopped");
+        NOTIFYICONDATAW nid = g_app.nid;
+        nid.uFlags = NIF_ICON | NIF_TIP;
+        if (!Shell_NotifyIconW(NIM_MODIFY, &nid)) {
+            g_app.trayIconAdded = false;
+            EnsureTrayIconAdded();
+        }
     }
-    wcsncpy_s(nid.szTip, tip.c_str(), _TRUNCATE);
-    Shell_NotifyIconW(NIM_MODIFY, &nid);
 
     if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
         HICON wIcon = GetIconForState(st);
@@ -1305,10 +1347,29 @@ void ShowContextMenu(HWND hwnd) {
 }
 
 LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (g_wmTaskbarCreated != 0 && msg == g_wmTaskbarCreated) {
+        g_app.trayIconAdded = false;
+        EnsureTrayIconAdded();
+        UpdateTrayIconAndTitle();
+        return 0;
+    }
+
     switch (msg) {
         case WM_TIMER:
+            if (wParam == kTrayRetryTimerId) {
+                if (EnsureTrayIconAdded()) {
+                    UpdateTrayIconAndTitle();
+                }
+                return 0;
+            }
             if (wParam == kSyncTimerId) {
+                if (!g_app.trayIconAdded) {
+                    EnsureTrayIconAdded();
+                }
                 TrayVisualState cur = QueryVisualState();
+                if (g_app.shared.IsValid() && !g_app.shared.IsReadOnly() && g_app.shared.Get()->trayPid == 0) {
+                    InterlockedExchange(&g_app.shared.Get()->trayPid, static_cast<LONG>(GetCurrentProcessId()));
+                }
                 uint32_t gen = g_app.shared.IsValid() ? static_cast<uint32_t>(g_app.shared.Get()->generation) : 0u;
                 LONG procs = g_app.shared.IsValid() ? g_app.shared.Get()->activeHookedProcesses : 0;
                 LONG ebdtCached = g_app.shared.IsValid() ? g_app.shared.Get()->ebdtCachedMirrors : -1;
@@ -1396,9 +1457,13 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             }
             return 0;
         case WM_DESTROY:
+            KillTimer(hwnd, kTrayRetryTimerId);
             KillTimer(hwnd, kSyncTimerId);
             UnregisterHotKey(hwnd, kHotkeyEmergency);
-            Shell_NotifyIconW(NIM_DELETE, &g_app.nid);
+            if (g_app.trayIconAdded) {
+                Shell_NotifyIconW(NIM_DELETE, &g_app.nid);
+                g_app.trayIconAdded = false;
+            }
             PostQuitMessage(0);
             return 0;
     }
@@ -1453,19 +1518,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     wc.lpszClassName = kTrayWindowClass;
     RegisterClassExW(&wc);
 
+    g_wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     g_app.hwndTray = CreateWindowExW(0, kTrayWindowClass, L"saeot Tray", 0, 0, 0, 0, 0, nullptr, nullptr, hInstance, nullptr);
+    if (g_app.hwndTray && g_wmTaskbarCreated != 0) {
+        // Allow TaskbarCreated broadcast from medium-IL explorer.exe even if tray is launched elevated
+        ChangeWindowMessageFilterEx(g_app.hwndTray, g_wmTaskbarCreated, MSGFLT_ALLOW, nullptr);
+    }
 
     RegisterHotKey(g_app.hwndTray, kHotkeyEmergency, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_F12);
     SetTimer(g_app.hwndTray, kSyncTimerId, 1500, nullptr);
 
-    g_app.nid.cbSize           = sizeof(g_app.nid);
-    g_app.nid.hWnd             = g_app.hwndTray;
-    g_app.nid.uID              = kTrayIconId;
-    g_app.nid.uFlags           = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-    g_app.nid.uCallbackMessage = WM_TRAYICON;
-    g_app.nid.hIcon            = GetIconForState(QueryVisualState());
-    wcsncpy_s(g_app.nid.szTip, i18n::Tr("app.title").c_str(), _TRUNCATE);
-    Shell_NotifyIconW(NIM_ADD, &g_app.nid);
+    EnsureTrayIconAdded();
     UpdateTrayIconAndTitle();
 
     if (lpCmdLine && wcsstr(lpCmdLine, L"--preview")) {

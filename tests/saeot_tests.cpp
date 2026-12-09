@@ -717,6 +717,87 @@ static void TestLiveGdiAndDirectWriteHooks() {
             sh.UpdateConfig(MakePresetConfig(kPresetMacOSSequoia));
         }
 
+        // Verify 32-bit DIB alpha preservation (Open-Shell Menu / Windows Settings glyph icons regression):
+        // 1. Zero-alpha GDI XRGB 32-bit DIB with BkMode=OPAQUE must NEVER stamp 0xFF000000 opaque black boxes!
+        // 2. Translucent ARGB 32-bit DIB (0x80202020) with BkMode=TRANSPARENT must preserve premultiplied alpha!
+        // 3. SYMBOL_CHARSET (Marlett) must pass through natively rather than rendering .notdef boxes!
+        {
+            const int IW = 48, IH = 48;
+            HDC idc = CreateCompatibleDC(nullptr);
+            BITMAPINFO ibmi{};
+            ibmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+            ibmi.bmiHeader.biWidth       = IW;
+            ibmi.bmiHeader.biHeight      = -IH;
+            ibmi.bmiHeader.biPlanes      = 1;
+            ibmi.bmiHeader.biBitCount    = 32;
+            ibmi.bmiHeader.biCompression = BI_RGB;
+            uint32_t* ibits = nullptr;
+            HBITMAP ibmp = CreateDIBSection(idc, &ibmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&ibits), nullptr, 0);
+            HGDIOBJ iOldBmp = SelectObject(idc, ibmp);
+
+            // 1. Zero-alpha 32-bit DIB + OPAQUE black bg + white glyph -> 0 opaque black pixels (0xFF000000)
+            std::memset(ibits, 0, static_cast<size_t>(IW * IH) * sizeof(uint32_t));
+            HFONT fIcon = CreateFontW(-24, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+            HGDIOBJ iOldF = SelectObject(idc, fIcon);
+            SetBkMode(idc, OPAQUE);
+            SetBkColor(idc, RGB(0, 0, 0));
+            SetTextColor(idc, RGB(255, 255, 255));
+            ExtTextOutW(idc, 8, 8, 0, nullptr, L"A", 1, nullptr);
+            GdiFlush();
+            int opaqueBlackPx = 0, nonZeroAlphaPx = 0, litRgbPx = 0;
+            for (int i = 0; i < IW * IH; ++i) {
+                uint32_t v = ibits[i];
+                uint8_t a = static_cast<uint8_t>(v >> 24);
+                if (a != 0) ++nonZeroAlphaPx;
+                if (a == 255 && (v & 0x00FFFFFFu) == 0) ++opaqueBlackPx;
+                if ((v & 0x00FFFFFFu) != 0) ++litRgbPx;
+            }
+            CHECK(opaqueBlackPx == 0 && nonZeroAlphaPx == 0 && litRgbPx > 20,
+                  "GDI 32-bit zero-alpha XRGB DIB (BkMode=OPAQUE) preserves alpha=0 with 0 opaque black boxes");
+
+            // 2. Translucent premultiplied ARGB DIB (0x80202020) + TRANSPARENT -> preserves alpha on background & valid premul
+            for (int i = 0; i < IW * IH; ++i) ibits[i] = 0x80202020u;
+            SetBkMode(idc, TRANSPARENT);
+            SetTextColor(idc, RGB(255, 255, 255));
+            ExtTextOutW(idc, 8, 8, 0, nullptr, L"A", 1, nullptr);
+            GdiFlush();
+            int keptBg80 = 0, invalidPremul = 0, glyphLit = 0;
+            for (int i = 0; i < IW * IH; ++i) {
+                uint32_t v = ibits[i];
+                uint8_t b = v & 0xFFu, g = (v >> 8) & 0xFFu, r = (v >> 16) & 0xFFu, a = (v >> 24) & 0xFFu;
+                if (v == 0x80202020u) ++keptBg80;
+                if (r > a || g > a || b > a) ++invalidPremul;
+                if (a > 0x80u) ++glyphLit;
+            }
+            CHECK(keptBg80 > (IW * IH) / 2 && invalidPremul == 0 && glyphLit > 20,
+                  "GDI 32-bit translucent ARGB DIB preserves background alpha and valid premultiplied blending");
+
+            // 3. SYMBOL_CHARSET (Marlett) bypasses hook cleanly to preserve native UI arrows/symbols
+            HFONT fMarlett = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                SYMBOL_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                DEFAULT_PITCH | FF_DONTCARE, L"Marlett");
+            SelectObject(idc, fMarlett);
+            std::memset(ibits, 0, static_cast<size_t>(IW * IH) * sizeof(uint32_t));
+            LONG64 gdiBeforeSym = sh.Get()->totalGdiCalls;
+            ExtTextOutW(idc, 8, 8, 0, nullptr, L"4", 1, nullptr);
+            LONG64 gdiAfterSym = sh.Get()->totalGdiCalls;
+            CHECK(gdiAfterSym == gdiBeforeSym,
+                  "GDI SYMBOL_CHARSET (Marlett/Wingdings/Webdings) passes through natively without .notdef boxes");
+
+            SelectObject(idc, iOldF);
+            DeleteObject(fMarlett);
+            DeleteObject(fIcon);
+            SelectObject(idc, iOldBmp);
+            DeleteObject(ibmp);
+            DeleteDC(idc);
+        }
+
+        // Verify OpenConsole.exe (Windows Terminal headless ConPTY host) is mandatorily excluded
+        CHECK(IsMandatoryExcludedProcess(L"openconsole.exe"),
+              "OpenConsole.exe is in mandatory process exclusions alongside conhost.exe");
+
         // Now test instant disable -> native Windows passthrough!
         sh.SetEnabled(false);
         LONG64 gdiBeforeDisabled = sh.Get()->totalGdiCalls;
@@ -1168,6 +1249,60 @@ static void TestLiveGdiAndDirectWriteHooks() {
                                           bb.right > bb.left && bb.bottom > bb.top &&
                                           brtDarkPx > 80 && brtFringePx == 0,
                                           "IDWriteBitmapRenderTarget::DrawGlyphRun renders macOS FreeType zero-fringe grayscale into 32-bit DIB");
+
+                                    // 8b. Regression check (Sublime Text / Sublime Merge 2x-height BitmapRenderTarget):
+                                    //     Verify top-down DIB orientation (GetObjectW reports positive biHeight even for
+                                    //     top-down DIBs!) so white-on-black 'T' drawn in top half y=0..31 renders upright
+                                    //     in rows 0..31 (NEVER flipped upside-down into bottom half y=32..63!).
+                                    {
+                                        HBRUSH blkBr = CreateSolidBrush(RGB(0, 0, 0));
+                                        RECT fullRc{ 0, 0, brtDs.dsBm.bmWidth, bh };
+                                        FillRect(brtDc, &fullRc, blkBr);
+                                        DeleteObject(blkBr);
+
+                                        const UINT32 tCp = L'T';
+                                        UINT16 tGi = 0;
+                                        FLOAT tAdv = 0.0f;
+                                        fc->GetGlyphIndicesW(&tCp, 1, &tGi);
+                                        DWRITE_GLYPH_RUN tRun{};
+                                        tRun.fontFace = fc;
+                                        tRun.fontEmSize = 18.0f;
+                                        tRun.glyphCount = 1;
+                                        tRun.glyphIndices = &tGi;
+                                        tRun.glyphAdvances = &tAdv;
+
+                                        RECT tBb{};
+                                        HRESULT hrT = brt->DrawGlyphRun(6.0f, 22.0f, DWRITE_MEASURING_MODE_NATURAL, &tRun, brtRp, RGB(255, 255, 255), &tBb);
+                                        int topHalfPx = 0, botHalfPx = 0, tFringe = 0;
+                                        int minRow = bh, maxRow = -1;
+                                        for (int y = 0; y < bh; ++y) {
+                                            const uint8_t* row = bp + static_cast<size_t>(y) * static_cast<size_t>(brtDs.dsBm.bmWidthBytes);
+                                            for (int x = 0; x < 32; ++x) {
+                                                uint8_t b = row[x * 4 + 0], g = row[x * 4 + 1], r = row[x * 4 + 2];
+                                                if (r > 0 || g > 0 || b > 0) {
+                                                    if (r != g || g != b) ++tFringe;
+                                                    if (y < 32) ++topHalfPx; else ++botHalfPx;
+                                                    if (y < minRow) minRow = y;
+                                                    if (y > maxRow) maxRow = y;
+                                                }
+                                            }
+                                        }
+                                        // Upright 'T' has its wide horizontal crossbar in the top 3 rows and narrow stem in bottom 3 rows
+                                        int topBarSum = 0, botStemSum = 0;
+                                        if (minRow <= maxRow && (maxRow - minRow) >= 6) {
+                                            for (int y = minRow; y < minRow + 3; ++y) {
+                                                const uint8_t* row = bp + static_cast<size_t>(y) * static_cast<size_t>(brtDs.dsBm.bmWidthBytes);
+                                                for (int x = 0; x < 32; ++x) topBarSum += row[x * 4 + 1];
+                                            }
+                                            for (int y = maxRow - 2; y <= maxRow; ++y) {
+                                                const uint8_t* row = bp + static_cast<size_t>(y) * static_cast<size_t>(brtDs.dsBm.bmWidthBytes);
+                                                for (int x = 0; x < 32; ++x) botStemSum += row[x * 4 + 1];
+                                            }
+                                        }
+                                        CHECK(SUCCEEDED(hrT) && topHalfPx > 20 && botHalfPx == 0 && tFringe == 0 && topBarSum > botStemSum * 2,
+                                              "IDWriteBitmapRenderTarget::DrawGlyphRun writes upright top-down pixels in top half (Sublime Text 2x DIB regression)");
+                                    }
+
                                     if (brtRp) brtRp->Release();
                                 }
                                 brt->Release();
@@ -1446,6 +1581,30 @@ static void TestLiveGdiAndDirectWriteHooks() {
             // Verify dynamic SetWindowTextW updates cleanly without crashing
             SetWindowTextW(legacyWnd, L"Updated Emoji Title \U0001F525\u2728\U0001F389");
             pumpMsgs();
+
+            // Verify maximize transition animation hides the layered overlay during DWM's resize animation
+            // and smoothly reveals it once DWM settles (prevents premature teleport to target position!)
+            if (procSession != 0 && overlay != nullptr) {
+                ANIMATIONINFO ai{};
+                ai.cbSize = sizeof(ai);
+                bool animOn = !SystemParametersInfoW(SPI_GETANIMATION, sizeof(ai), &ai, 0) || (ai.iMinAnimate != 0);
+                ShowWindow(legacyWnd, SW_MAXIMIZE);
+                if (animOn) {
+                    CHECK(!IsWindowVisible(overlay),
+                          "Titlebar overlay hides immediately during DWM maximize animation (no premature teleport)");
+                }
+                // Pump past the 260ms DWM animation window + fade-in
+                for (int i = 0; i < 20; ++i) {
+                    MSG m{};
+                    while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                        TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                    Sleep(25);
+                }
+                CHECK(IsWindowVisible(overlay),
+                      "Titlebar overlay re-appears smoothly at settled maximized caption position after DWM animation");
+            }
 
             // Verify instant disable cleanly detaches overlay and restores native DWM titlebar!
             sh.SetEnabled(false);

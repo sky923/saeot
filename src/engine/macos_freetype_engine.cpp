@@ -367,7 +367,9 @@ bool MacOSFreeTypeEngine::RegisterOrGetFaceFromMemory(
         return false;
     }
 
-    FT_Select_Charmap(entry->ftFace, FT_ENCODING_UNICODE);
+    if (FT_Select_Charmap(entry->ftFace, FT_ENCODING_UNICODE) != 0) {
+        FT_Select_Charmap(entry->ftFace, FT_ENCODING_MS_SYMBOL);
+    }
     entry->numGlyphs          = static_cast<uint32_t>(std::max<FT_Long>(0, entry->ftFace->num_glyphs));
     entry->isColorFont        = FaceHasColorTables(entry->ftFace);
     entry->hasEmbeddedBitmaps = FaceHasEbdtTables(entry->ftFace, entry->isColorFont);
@@ -471,7 +473,9 @@ bool MacOSFreeTypeEngine::RegisterOrGetFaceFromFile(
         return false; // ~FontFaceEntry cleans up mapping and file handles
     }
 
-    FT_Select_Charmap(entry->ftFace, FT_ENCODING_UNICODE);
+    if (FT_Select_Charmap(entry->ftFace, FT_ENCODING_UNICODE) != 0) {
+        FT_Select_Charmap(entry->ftFace, FT_ENCODING_MS_SYMBOL);
+    }
     entry->numGlyphs          = static_cast<uint32_t>(std::max<FT_Long>(0, entry->ftFace->num_glyphs));
     entry->isColorFont        = FaceHasColorTables(entry->ftFace);
     entry->hasEmbeddedBitmaps = FaceHasEbdtTables(entry->ftFace, entry->isColorFont);
@@ -658,7 +662,12 @@ uint32_t MacOSFreeTypeEngine::GetGlyphIndex(uint64_t faceKey, uint32_t codepoint
     std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_faces.find(faceKey);
     if (it == m_faces.end() || !it->second || !it->second->ftFace) return 0;
-    return FT_Get_Char_Index(it->second->ftFace, codepoint);
+    FT_Face face = it->second->ftFace;
+    FT_UInt idx = FT_Get_Char_Index(face, codepoint);
+    if (idx == 0 && face->charmap && face->charmap->encoding == FT_ENCODING_MS_SYMBOL && codepoint <= 0xFFu) {
+        idx = FT_Get_Char_Index(face, 0xF000u + codepoint);
+    }
+    return idx;
 }
 
 int32_t MacOSFreeTypeEngine::GetKerning26_6(uint64_t faceKey, uint32_t leftGlyph, uint32_t rightGlyph, float ppemX, float ppemY) {
@@ -1304,9 +1313,10 @@ void MacOSFreeTypeEngine::ClearGlyphCache() {
     m_glyphLru.clear();
 }
 
+static MacOSFreeTypeEngine g_globalEngine;
+
 MacOSFreeTypeEngine& GetGlobalEngine() {
-    static MacOSFreeTypeEngine instance;
-    return instance;
+    return g_globalEngine;
 }
 
 } // namespace saeot

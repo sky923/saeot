@@ -25,20 +25,24 @@ static bool IsSkiaChromiumProcess() noexcept {
     return IsCurrentProcessSkiaChromiumRuntime();
 }
 
-static bool ShouldRedirectLocalLoaderForEbdt() noexcept {
-    static const bool isTestRunner = (GetCurrentProcessNameLower() == L"saeot_tests.exe");
-    return isTestRunner || IsCurrentProcessChromiumBrowserForEbdtRedirect();
-}
+static std::atomic<int> g_isTestRunnerState{ -1 };
 
-static thread_local bool t_bypassLocalLoaderRedirect = false;
+static bool ShouldRedirectLocalLoaderForEbdt() noexcept {
+    int st = g_isTestRunnerState.load(std::memory_order_acquire);
+    if (st < 0) {
+        st = (GetCurrentProcessNameLower() == L"saeot_tests.exe") ? 1 : 0;
+        g_isTestRunnerState.store(st, std::memory_order_release);
+    }
+    return (st != 0) || IsCurrentProcessChromiumBrowserForEbdtRedirect();
+}
 
 struct LocalLoaderBypassGuard {
     bool prev;
-    LocalLoaderBypassGuard() noexcept : prev(t_bypassLocalLoaderRedirect) {
-        t_bypassLocalLoaderRedirect = true;
+    LocalLoaderBypassGuard() noexcept : prev(GetHookTlsFlag(HookTlsFlag::BypassLocalLoaderRedirect)) {
+        SetHookTlsFlag(HookTlsFlag::BypassLocalLoaderRedirect, true);
     }
     ~LocalLoaderBypassGuard() noexcept {
-        t_bypassLocalLoaderRedirect = prev;
+        SetHookTlsFlag(HookTlsFlag::BypassLocalLoaderRedirect, prev);
     }
 };
 
@@ -658,8 +662,6 @@ static std::unordered_map<std::wstring, std::wstring> g_ebdtRedirectCache;
 static LONG g_ebdtRedirectCacheGen = -1;
 static IDWriteFactory* g_redirectIsolatedFactory = nullptr;
 
-static thread_local bool t_batchDWriteHooks = false;
-
 template <typename Tag, typename Ret, typename... Args>
 struct VTableSlotTable {
     using Fn = Ret(STDMETHODCALLTYPE*)(Args...);
@@ -687,7 +689,7 @@ struct VTableSlotTable {
             reinterpret_cast<void*>(&Thunk<3>)
         };
         if (MH_CreateHook(target, kThunks[freeSlot], reinterpret_cast<void**>(&origs[freeSlot])) == MH_OK) {
-            MH_STATUS enSt = t_batchDWriteHooks ? MH_QueueEnableHook(target) : MH_EnableHook(target);
+            MH_STATUS enSt = GetHookTlsFlag(HookTlsFlag::BatchDWriteHooks) ? MH_QueueEnableHook(target) : MH_EnableHook(target);
             if (enSt == MH_OK) {
                 targets[freeSlot] = target;
                 return true;
@@ -900,7 +902,7 @@ static bool ResolveEbdtStrippedPathForLocalKey(
     std::wstring& outStripped)
 {
     if (!self || !refKey || refKeySize == 0) return false;
-    if (!ShouldRedirectLocalLoaderForEbdt() || t_bypassLocalLoaderRedirect) return false;
+    if (!ShouldRedirectLocalLoaderForEbdt() || GetHookTlsFlag(HookTlsFlag::BypassLocalLoaderRedirect)) return false;
     if (!GetHookState().IsDWriteActive()) return false;
     if (GetHookState().GetEffectiveConfig().ignoreEmbeddedBitmaps == 0) return false;
 
@@ -1520,7 +1522,6 @@ static bool TryDrawBitmapGlyphRun_Impl(
 
     const int32_t bmpW = ds.dsBm.bmWidth;
     const int32_t bmpH = std::abs(ds.dsBmih.biHeight);
-    const bool topDown = (ds.dsBmih.biHeight < 0);
     const int32_t stride = ds.dsBm.bmWidthBytes;
     uint8_t* bits = static_cast<uint8_t*>(ds.dsBm.bmBits);
 
@@ -1606,19 +1607,21 @@ static bool TryDrawBitmapGlyphRun_Impl(
                                cfg.renderMode != kRenderModeAliasedMono &&
                                cfg.subpixelPhases > 1u);
 
+    // CRITICAL WINDOWS GDI/DIRECTWRITE CONTRACT:
+    // 1. GetObjectW(hBmp, sizeof(DIBSECTION), &ds) ALWAYS normalizes ds.dsBmih.biHeight to positive (+H)
+    //    even for top-down DIBSections! IDWriteBitmapRenderTarget ALWAYS creates a 32-bit top-down
+    //    DIBSection (row 0 = top), so physY == y directly. Flipping via (bmpH - 1 - y) wrote glyphs
+    //    upside-down into the bottom half of oversized targets (e.g., Sublime Text / Sublime Merge's 2x
+    //    BitmapRenderTarget), making all rendered text completely invisible!
+    // 2. Call GdiFlush() before direct CPU access to bmBits so any batched GDI FillRect/BitBlt on
+    //    GetMemoryDC() completes before blending.
+    // 3. IDWriteBitmapRenderTarget uses an opaque 32-bit XRGB DIB (alpha byte unused), so black
+    //    FillRect(0x00000000) backgrounds MUST use normal gamma-encoded BlendGrayscaleBGRAWithLuma
+    //    (matching DirectWrite's GetGamma() contract rather than linear premultiplied alpha).
+    GdiFlush();
     auto rowPtrAt = [&](int32_t y) -> uint8_t* {
-        int32_t physY = topDown ? y : (bmpH - 1 - y);
-        return bits + static_cast<size_t>(physY) * static_cast<size_t>(stride);
+        return bits + static_cast<size_t>(y) * static_cast<size_t>(stride);
     };
-
-    // Detect transparent 32-bit ARGB DIB targets (e.g. IDWriteBitmapRenderTarget1 grayscale over transparent glass)
-    bool isTransparentArgb = false;
-    if (clipRc.right - clipRc.left >= 2 && clipRc.bottom - clipRc.top >= 2) {
-        const uint32_t* rTop = reinterpret_cast<const uint32_t*>(rowPtrAt(clipRc.top));
-        const uint32_t* rBot = reinterpret_cast<const uint32_t*>(rowPtrAt(clipRc.bottom - 1));
-        isTransparentArgb = (rTop[clipRc.left] == 0u && rTop[clipRc.right - 1] == 0u &&
-                             rBot[clipRc.left] == 0u && rBot[clipRc.right - 1] == 0u);
-    }
 
     float penX = originX;
     int32_t minX = INT32_MAX, minY = INT32_MAX;
@@ -1678,8 +1681,6 @@ static bool TryDrawBitmapGlyphRun_Impl(
                     } else if (cg->isLcd) {
                         const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
                         blender->BlendLcdBGRA(dstPx, fgR, fgG, fgB, rgb[0], rgb[1], rgb[2]);
-                    } else if (isTransparentArgb) {
-                        blender->BlendGrayscalePremulBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
                     } else {
                         blender->BlendGrayscaleBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
                     }
@@ -2037,8 +2038,12 @@ bool IsDirectWriteCoreHookInstalled() noexcept {
 bool InstallDirectWriteHooks() {
     struct BatchGuard {
         bool prev;
-        BatchGuard() noexcept : prev(t_batchDWriteHooks) { t_batchDWriteHooks = true; }
-        ~BatchGuard() noexcept { t_batchDWriteHooks = prev; }
+        BatchGuard() noexcept : prev(GetHookTlsFlag(HookTlsFlag::BatchDWriteHooks)) {
+            SetHookTlsFlag(HookTlsFlag::BatchDWriteHooks, true);
+        }
+        ~BatchGuard() noexcept {
+            SetHookTlsFlag(HookTlsFlag::BatchDWriteHooks, prev);
+        }
     } batchGuard;
 
     bool anyOk = false;

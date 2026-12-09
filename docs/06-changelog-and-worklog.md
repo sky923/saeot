@@ -489,3 +489,69 @@
 - **빌드 & 패키징**: x64 + x86 + ARM64 Release 0 경고 0 에러 빌드 및 `v1.4.7-preview` 배포 ZIP + `SHA256SUMS.txt` 패키징 성공
 - **자동화 테스트 (`dist\saeot_tests.exe` x64 & `dist\x86\saeot_tests.exe` x86)**: **157 PASSED, 0 FAILED** (SEH 폴트 0건)
 - **의존성 감사**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개만 의존 — 외부 런타임 DLL 0개 유지.
+
+---
+
+## 17. v1.4.8 긴급 수정: Sublime Text / Sublime Merge 등 `IDWriteBitmapRenderTarget::DrawGlyphRun` 글자 완전 미표시 해결 (`2026-12-09`)
+
+### 17.1 원인 분석
+1. **Win32 `GetObjectW(DIBSECTION)`의 `biHeight` 부호 정규화로 인한 상하 반전 + 오프스크린 렌더링 (`src/hook/dwrite_hook.cpp`)**:
+   - Windows GDI의 `GetObjectW(hBmp, sizeof(DIBSECTION), &ds)`는 탑다운(`biHeight < 0`) DIBSection에 대해서도 `ds.dsBmih.biHeight`를 항상 **양수(`+H`)**로 반환합니다.
+   - `IDWriteBitmapRenderTarget`은 내부적으로 항상 **32비트 탑다운 DIBSection**(행 0 = 상단)을 생성하지만, 기존 `TryDrawBitmapGlyphRun_Impl`이 `const bool topDown = (ds.dsBmih.biHeight < 0);`으로 판별하여 `topDown`이 항상 `false`가 되었고, `physY = bmpH - 1 - y`로 모든 글리프를 **상하 반전해 비트맵 하단**에 기록했습니다.
+   - **Sublime Text / Sublime Merge**의 `direct_write_font::draw`는 `IDWriteBitmapRenderTarget`을 **2배 크기(`w*2 × h*2`)**로 생성한 뒤 상단 좌측(`0..h-1`)에 글리프를 그리고 `ds.dsBm.bmBits`의 `0..h-1` 행만 읽어 글리프 아틀라스에 복사합니다. 기존 코드가 모든 글리프를 하단 절반(`h..2h-1`)에 거꾸로 기록하면서 상단 절반이 전부 빈 검정(`0x00000000`)으로 남아 **모든 글자가 완전히 보이지 않는 문제**가 발생했습니다.
+2. **GDI 배치 플러시 누락 및 검정 배경 `isTransparentArgb` 오탐지**:
+   - Sublime Text는 `brt->DrawGlyphRun()` 직전에 GDI `FillRect(hdc, ..., blackBrush)`로 `0x00000000`을 채웁니다. CPU 직접 쓰기 전 `GdiFlush()`가 없으면 GDI 배치가 나중에 플러시될 위험이 있으며, 4모서리 `== 0u` 검사로 인해 검정 배경 `IDWriteBitmapRenderTarget`이 투명 ARGB로 오인되어 감마 인코딩(`GetGamma()`) 대신 선형 프리멀티플라이드 알파로 블렌딩되는 문제가 있었습니다.
+
+### 17.2 수정 내역
+- **`src/hook/dwrite_hook.cpp` (`TryDrawBitmapGlyphRun_Impl`)**:
+  - `IDWriteBitmapRenderTarget`의 탑다운 DIB 계약에 맞춰 `rowPtrAt(y)`가 항상 `bits + y * stride`를 직접 참조하도록 수정했습니다.
+  - `ds.dsBm.bmBits` 직접 접근 직전에 `GdiFlush()`를 호출해 선행 GDI `FillRect`/`BitBlt` 배치를 완료하도록 보장했습니다.
+  - 불투명 32비트 XRGB DIB인 `IDWriteBitmapRenderTarget`에서 검정 배경 오탐지를 유발하던 `isTransparentArgb` 분기를 제거하고 항상 `BlendGrayscaleBGRAWithLuma`로 DirectWrite `GetGamma()` 계약에 일치하는 감마 블렌딩을 수행하도록 수정했습니다.
+- **`tests/saeot_tests.cpp`**:
+  - Sublime Text / Sublime Merge의 2배 크기 `IDWriteBitmapRenderTarget` + 검정 `FillRect` + 흰색 `'T'` 글리프 렌더링을 재현하는 회귀 테스트를 추가해, 상단 절반(`y=0..31`)에만 제로 프린지 픽셀이 기록되고 하단 절반(`y=32..63`)은 0픽셀이며 `'T'`의 상단 가로획이 하단 기둥보다 넓어 **정방향(상하 정상)**임을 자동 검증하도록 보강했습니다.
+
+### 17.3 검증 결과
+- **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 완료 및 `dist\saeot_hook64.dll` / `dist\saeot_hook32.dll` 핫스왑 반영.
+- **회귀 테스트**: x64·x86 양쪽 모두 신규 `IDWriteBitmapRenderTarget::DrawGlyphRun writes upright top-down pixels in top half (Sublime Text 2x DIB regression)` PASS 확인.
+
+---
+
+## 18. Windows Terminal 미표시·로그온 트레이 미표시·Open-Shell 검은 박스·타이틀바 이모지 애니메이션 동기화 해결 (`2026-12-09`)
+
+### 18.1 원인 분석
+1. **Windows Terminal (`wt.exe` / `WindowsTerminal.exe`) 실행 후 창 미표시**:
+   - **원인 A (`dxgi.dll+0x46A74` 0xC0000005 레이스 크래시)**: `WindowsTerminal.exe` 기동 중 `Windows.UI.Xaml.dll`이 `CreateDXGIFactory1`을 호출하는 순간, `saeot_hook64.dll`의 지연 로드 훅(`InstallDirect2DHooks`)이 백그라운드/로더 스레드에서 임시 `D2D1CreateFactory` + `CreateDCRenderTarget`을 선행 프로빙 후 즉시 해제하면서 DXGI 전역 팩토리 상태와 충돌해 XAML 초기화 스레드가 크래시·데드락(`MainWindowHandle == 0`)되는 문제가 발생했습니다.
+   - **원인 B (`OpenConsole.exe` 크래시 & 암시적 PE `.tls` `gs:[0x58]` NULL 참조)**: Windows Terminal의 헤드리스 ConPTY 호스트인 `OpenConsole.exe`가 `conhost.exe`와 달리 필수 제외 목록에 빠져 있었고, `saeot_hook` 내부의 함수-지역 `static`(`/Zc:threadSafeInit`) 및 `thread_local` 변수가 정적 TLS 슬롯이 없는 조기 주입 스레드에서 `gs:[0x58]` NULL 역참조(`0xC0000005`)를 유발했습니다.
+2. **작업 스케줄러 로그온 자동 실행 시 `saeot_tray` 트레이 아이콘 미표시**:
+   - 로그온 시점에는 `explorer.exe` 작업 표시줄(`Shell_TrayWnd`)이 아직 준비되지 않은 상태에서 `saeot_tray.exe`가 먼저 실행됩니다. 기존 `src/tray/main.cpp`는 `Shell_NotifyIconW(NIM_ADD, ...)` 실패를 검사·재시도하지 않았고 `TaskbarCreated` 브로드캐스트 메시지도 처리하지 않아 프로세스는 살아 있으나 트레이 아이콘이 영구히 표시되지 않았습니다.
+   - 또한 관리자 권한 서비스가 `Global\SaeotSharedControl_v1`을 생성한 뒤 일반 사용자 프로세스가 `CreateOrOpen` 호출 시 `OpenFileMappingW` 대신 `Local\`로 분기되던 IPC 불일치도 함께 수정했습니다.
+3. **`Open-Shell Menu` 사용 시 Windows 설정 관련 아이콘 검은 박스 출력**:
+   - **원인 A (32비트 GDI DIB 알파 채널 오염)**: `src/hook/gdi_hook.cpp`가 32비트 제로-알파 XRGB DIB(`0x00000000`)에 `BkMode=OPAQUE` 배경을 채울 때 `0xFF000000`(알파=255 불투명 검정 박스)을 기록하고, 반투명 ARGB 표면(`0 < A < 255`, Open-Shell Metro/Glass 스킨)에서도 `dstPx[3] = 255`를 덮어써 `ImageList`/`CreateIconIndirect`/`StartMenuDLL`이 아이콘을 불투명 검은 박스로 해석했습니다.
+   - **원인 B (`SYMBOL_CHARSET` 기호 폰트 `.notdef` 박스)**: `Marlett`/`Wingdings`/`Webdings`/`Symbol` 등 `SYMBOL_CHARSET` 폰트에서 `FT_Select_Charmap(FT_ENCODING_UNICODE)`가 실패해 `.notdef` 사각형이 출력되었습니다.
+4. **레거시 윈도우 타이틀바 컬러 이모지 창 크기 전환 애니메이션 조기 표시**:
+   - 타이틀바 오버레이(`SaeotTitlebarEmojiOverlay_v1`)는 별도 `WS_POPUP | WS_EX_LAYERED` 창이므로, 최대화·복원·스냅 등 DWM 전환 애니메이션(~250ms) 동안 OS가 논리 `RECT`를 최종 위치로 즉시 변경할 때 오버레이가 창보다 먼저 목표 위치로 순간이동해 떠 보이는 어색함이 발생했습니다.
+
+### 18.2 수정 내역
+- **`src/hook/d2d_gdiplus_hook.cpp` & `src/common/saeot_config.cpp`**:
+  - `InstallDirect2DHooks()` / `HookD2DFactoryOnce()`에서 DXGI 레이스를 유발하는 선행 `D2D1CreateFactory`/`CreateDCRenderTarget` 프로빙을 제거하고 3개 팩토리/디바이스/컨텍스트 생성 익스포트를 `MH_QueueEnableHook` 배치 방식으로 후킹하도록 전환했습니다.
+  - `openconsole.exe`를 `kMandatoryExcludes`에 추가(`conhost.exe`와 동일 처리)했습니다.
+  - `TryDrawGdiPlusTextViaMacOS`에서도 `SYMBOL_CHARSET` 폰트를 네이티브 패스스루하도록 보강했습니다.
+- **`src/hook/hook_state.h/.cpp`, `src/hook/dllmain.cpp`, `src/hook/dwrite_hook.cpp`, `src/hook/gdi_hook.cpp`, `src/common/saeot_process_probe.cpp`, `src/engine/macos_freetype_engine.cpp`**:
+  - 핫패스 싱글턴(`GetHookState()`, `GetGlobalEngine()`)과 훅 재진입/플래그를 파일 스코프 전역 및 Win32 `TlsAlloc`/`TlsGetValue`/`TlsSetValue` + 4슬롯 락프리 `DibScratchPool`로 전환해 `gs:[0x58]` NULL 역참조 위험을 근본 제거했습니다.
+- **`src/tray/main.cpp` & `src/common/saeot_shared.cpp`**:
+  - `RegisterWindowMessageW(L"TaskbarCreated")` 수신 + `ChangeWindowMessageFilterEx(..., MSGFLT_ALLOW)` 적용(고권한 실행 시에도 `explorer.exe` 브로드캐스트 수신 보장).
+  - `EnsureTrayIconAdded()`에서 `Shell_NotifyIconW(NIM_ADD)` 실패 시 500ms 재시도 타이머(`kTrayRetryTimerId`)를 가동하고, `NIM_MODIFY` 실패 시 자동 재등록하며, 지연 기동된 `saeot_svc` 공유 메모리에 `trayPid`를 자동 재동기화하도록 수정했습니다.
+  - `SharedControlHandle::CreateOrOpen`이 기존 `Global\SaeotSharedControl_v1`이 존재할 때 `OpenFileMappingW`로 먼저 연결하도록 보강했습니다.
+- **`src/hook/gdi_hook.cpp` & `src/engine/macos_freetype_engine.cpp`**:
+  - 32비트 `OBJ_MEMDC` DIBSection의 알파 계약(투명 `0x00000000` ARGB / 반투명 `0 < A < 255` ARGB / 제로-알파 GDI XRGB / 불투명 ARGB)을 정밀 판별해 제로-알파 GDI DIB에서는 `alpha=0`을 엄격히 보존하고 반투명 ARGB 표면에서는 프리멀티플라이드 `SRC_OVER` 블렌딩을 적용하도록 수정했습니다.
+  - `ResolveGdiFont`에서 `SYMBOL_CHARSET` 폰트를 네이티브 GDI 패스스루로 처리하고, FreeType 엔진에도 `FT_ENCODING_MS_SYMBOL` 폴백 매핑을 추가했습니다.
+- **`src/hook/titlebar_hook.cpp`**:
+  - 오버레이 전용 `OverlayWndProc`을 추가하고 `WM_ENTERSIZEMOVE`/`WM_EXITSIZEMOVE`(직접 드래그 시 0ms 추적 유지)와 `WM_SYSCOMMAND`(`SC_MAXIMIZE`/`SC_RESTORE`/`SC_MINIMIZE`), `ShowWindow`, 비드래그 크기 점프(스냅/최대화/복원)를 감지해 DWM 애니메이션 구간(`260ms`, OS 애니메이션 비활성화 시 `0ms`) 동안 오버레이를 즉시 숨긴 뒤 완료 후 부드럽게 페이드인(3단계)하도록 구현했습니다.
+  - 32비트(x86 WoW64) `ntdll!NtdllDefWindowProc_W`의 `FF 25 [ptr]` 간접 점프를 따라 실제 `user32!RealDefWindowProcW`를 후킹하도록 보강해 32비트 앱의 `SendMessageW(WM_SETTINGCHANGE)` 경로까지 100% 대응했습니다.
+- **`tests/saeot_tests.cpp`**:
+  - 32비트 제로-알파 GDI DIB(`BkMode=OPAQUE`), 반투명 ARGB DIB(`0x80202020`), `SYMBOL_CHARSET`(Marlett), `openconsole.exe` 제외, 타이틀바 최대화 DWM 애니메이션 억제·복귀 회귀 테스트를 추가했습니다.
+
+### 18.3 검증 결과
+- **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 완료 (`dist\saeot_hook64.dll` / `saeot_hook32.dll` 등 최신 배포 반영).
+- **자동화 테스트 (`dist\saeot_tests.exe` x64 & `dist\x86\saeot_tests.exe` x86)**: 양쪽 모두 **166 PASSED, 0 FAILED**.
+- **실전 검증**: `saeot` 활성 상태에서 `wt.exe` 5회 연속 실행 **5/5 정상 창 표시**(크래시·행 이벤트 0건), 32비트 DIB 아이콘 프로브 `opaqueBlack=0` 및 `Marlett` 네이티브 일치 확인.

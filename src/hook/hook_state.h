@@ -45,6 +45,21 @@ struct HookRuntimeState {
 
 HookRuntimeState& GetHookState() noexcept;
 
+// Win32 TlsAlloc-backed per-thread state (NEVER uses implicit PE .tls / gs:[0x58],
+// eliminating 0xC0000005 crashes on injected threads lacking static TLS pointers!).
+enum class HookTlsFlag : uint32_t {
+    InLazyModuleHook         = 1u << 16,
+    BypassLocalLoaderRedirect = 1u << 17,
+    BatchDWriteHooks         = 1u << 18,
+};
+
+void InitHookTlsSlot() noexcept;
+void FreeHookTlsSlot() noexcept;
+bool GetHookTlsFlag(HookTlsFlag flag) noexcept;
+void SetHookTlsFlag(HookTlsFlag flag, bool value) noexcept;
+int  GetTitlebarReentrancyDepth() noexcept;
+void AdjustTitlebarReentrancyDepth(int delta) noexcept;
+
 // Thread-local re-entrancy guard prevents infinite recursion inside GDI/DWrite hooks.
 struct ReentrancyGuard {
     bool entered = false;

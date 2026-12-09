@@ -2,26 +2,96 @@
 
 namespace saeot::hook {
 
-static thread_local int t_reentrancyDepth = 0;
+static std::atomic<DWORD> g_hookTlsSlot{ TLS_OUT_OF_INDEXES };
+static HookRuntimeState g_hookState;
+
+static inline DWORD EnsureHookTlsSlot() noexcept {
+    DWORD slot = g_hookTlsSlot.load(std::memory_order_acquire);
+    if (slot != TLS_OUT_OF_INDEXES) return slot;
+    DWORD fresh = TlsAlloc();
+    if (fresh == TLS_OUT_OF_INDEXES) return TLS_OUT_OF_INDEXES;
+    DWORD expected = TLS_OUT_OF_INDEXES;
+    if (!g_hookTlsSlot.compare_exchange_strong(expected, fresh, std::memory_order_acq_rel)) {
+        TlsFree(fresh);
+        return expected;
+    }
+    return fresh;
+}
+
+static inline uintptr_t ReadHookTlsBits() noexcept {
+    DWORD slot = g_hookTlsSlot.load(std::memory_order_acquire);
+    if (slot == TLS_OUT_OF_INDEXES) return 0;
+    return reinterpret_cast<uintptr_t>(TlsGetValue(slot));
+}
+
+static inline void WriteHookTlsBits(uintptr_t bits) noexcept {
+    DWORD slot = EnsureHookTlsSlot();
+    if (slot != TLS_OUT_OF_INDEXES) {
+        TlsSetValue(slot, reinterpret_cast<LPVOID>(bits));
+    }
+}
+
+void InitHookTlsSlot() noexcept {
+    (void)EnsureHookTlsSlot();
+}
+
+void FreeHookTlsSlot() noexcept {
+    DWORD slot = g_hookTlsSlot.exchange(TLS_OUT_OF_INDEXES, std::memory_order_acq_rel);
+    if (slot != TLS_OUT_OF_INDEXES) {
+        TlsFree(slot);
+    }
+}
+
+bool GetHookTlsFlag(HookTlsFlag flag) noexcept {
+    return (ReadHookTlsBits() & static_cast<uintptr_t>(flag)) != 0;
+}
+
+void SetHookTlsFlag(HookTlsFlag flag, bool value) noexcept {
+    uintptr_t bits = ReadHookTlsBits();
+    if (value) bits |= static_cast<uintptr_t>(flag);
+    else       bits &= ~static_cast<uintptr_t>(flag);
+    WriteHookTlsBits(bits);
+}
+
+int GetTitlebarReentrancyDepth() noexcept {
+    return static_cast<int>((ReadHookTlsBits() >> 8) & 0xFFu);
+}
+
+void AdjustTitlebarReentrancyDepth(int delta) noexcept {
+    uintptr_t bits = ReadHookTlsBits();
+    int cur = static_cast<int>((bits >> 8) & 0xFFu);
+    int next = cur + delta;
+    if (next < 0) next = 0;
+    if (next > 255) next = 255;
+    bits = (bits & ~static_cast<uintptr_t>(0xFF00u)) | (static_cast<uintptr_t>(next) << 8);
+    WriteHookTlsBits(bits);
+}
 
 ReentrancyGuard::ReentrancyGuard() noexcept {
-    if (t_reentrancyDepth == 0) {
+    uintptr_t bits = ReadHookTlsBits();
+    int cur = static_cast<int>(bits & 0xFFu);
+    if (cur == 0) {
         entered = true;
     }
-    ++t_reentrancyDepth;
+    if (cur < 255) ++cur;
+    bits = (bits & ~static_cast<uintptr_t>(0xFFu)) | static_cast<uintptr_t>(cur);
+    WriteHookTlsBits(bits);
 }
 
 ReentrancyGuard::~ReentrancyGuard() noexcept {
-    --t_reentrancyDepth;
+    uintptr_t bits = ReadHookTlsBits();
+    int cur = static_cast<int>(bits & 0xFFu);
+    if (cur > 0) --cur;
+    bits = (bits & ~static_cast<uintptr_t>(0xFFu)) | static_cast<uintptr_t>(cur);
+    WriteHookTlsBits(bits);
 }
 
 bool ReentrancyGuard::IsInsideHook() noexcept {
-    return t_reentrancyDepth > 0;
+    return (ReadHookTlsBits() & 0xFFu) > 0;
 }
 
 HookRuntimeState& GetHookState() noexcept {
-    static HookRuntimeState state;
-    return state;
+    return g_hookState;
 }
 
 void HookRuntimeState::TryReconnectSharedIfNeeded() noexcept {

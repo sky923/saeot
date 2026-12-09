@@ -225,17 +225,6 @@ static void HookD2DFactoryOnce(IUnknown* unk) {
         hookOne(vtbl[14], reinterpret_cast<void*>(&Hook_CreateHwndRT), reinterpret_cast<void**>(&g_origCreateHwndRT), g_targetCreateHwndRT);
         hookOne(vtbl[15], reinterpret_cast<void*>(&Hook_CreateDxgiRT), reinterpret_cast<void**>(&g_origCreateDxgiRT), g_targetCreateDxgiRT);
         hookOne(vtbl[16], reinterpret_cast<void*>(&Hook_CreateDcRT),   reinterpret_cast<void**>(&g_origCreateDcRT),   g_targetCreateDcRT);
-
-        // Probe a lightweight temporary DCRenderTarget right away to hook SetTextAntialiasMode immediately!
-        D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
-            D2D1_RENDER_TARGET_TYPE_DEFAULT,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
-            0, 0, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT);
-        ID2D1DCRenderTarget* probeRt = nullptr;
-        if (g_origCreateDcRT && SUCCEEDED(g_origCreateDcRT(fac, &props, &probeRt)) && probeRt) {
-            ConfigureAndHookRenderTarget(probeRt);
-            probeRt->Release();
-        }
         fac->Release();
     }
 
@@ -302,28 +291,26 @@ bool InstallDirect2DHooks() {
         g_targetD2D1CreateFactory = nullptr;
         return false;
     }
-    MH_EnableHook(g_targetD2D1CreateFactory);
+    MH_QueueEnableHook(g_targetD2D1CreateFactory);
 
     if (void* pCreateDev = reinterpret_cast<void*>(GetProcAddress(hD2D, "D2D1CreateDevice"))) {
         if (MH_CreateHook(pCreateDev, reinterpret_cast<void*>(&Hook_D2D1CreateDevice),
                           reinterpret_cast<void**>(&g_origD2D1CreateDevice)) == MH_OK) {
-            if (MH_EnableHook(pCreateDev) == MH_OK) g_targetD2D1CreateDevice = pCreateDev;
+            if (MH_QueueEnableHook(pCreateDev) == MH_OK) g_targetD2D1CreateDevice = pCreateDev;
         }
     }
     if (void* pCreateDevCtx = reinterpret_cast<void*>(GetProcAddress(hD2D, "D2D1CreateDeviceContext"))) {
         if (MH_CreateHook(pCreateDevCtx, reinterpret_cast<void*>(&Hook_D2D1CreateDeviceContext),
                           reinterpret_cast<void**>(&g_origD2D1CreateDevCtx)) == MH_OK) {
-            if (MH_EnableHook(pCreateDevCtx) == MH_OK) g_targetD2D1CreateDevCtx = pCreateDevCtx;
+            if (MH_QueueEnableHook(pCreateDevCtx) == MH_OK) g_targetD2D1CreateDevCtx = pCreateDevCtx;
         }
     }
 
-    // Immediately probe a temporary factory so already-running Direct2D apps get hooked right away!
-    IUnknown* probeFac = nullptr;
-    if (SUCCEEDED(g_origD2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), nullptr, reinterpret_cast<void**>(&probeFac))) && probeFac) {
-        HookD2DFactoryOnce(probeFac);
-        probeFac->Release();
-    }
-
+    // IMPORTANT: Never proactively call D2D1CreateFactory / CreateDCRenderTarget from DllMain init
+    // or lazy DLL-load hooks! Probing D2D/DXGI on a background thread races with WinUI/XAML Islands
+    // (WindowsTerminal / Windows.UI.Xaml.dll -> CreateDXGIFactory1), causing dxgi.dll access violations.
+    // Hooking the 3 factory/device/context creation exports safely intercepts every real D2D instance
+    // on the application's own thread after DXGI initializes.
     return true;
 }
 
@@ -491,6 +478,7 @@ static bool TryDrawGdiPlusTextViaMacOS(
 
     LOGFONTW lf{};
     if (g_pGdipGetLogFontW(font, graphics, &lf) != 0) return false;
+    if (lf.lfCharSet == SYMBOL_CHARSET) return false;
 
     HDC hdc = nullptr;
     if (g_pGdipGetDC(graphics, &hdc) != 0 || !hdc) return false;

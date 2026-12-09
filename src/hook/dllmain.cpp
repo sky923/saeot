@@ -17,7 +17,6 @@ using FnLoadLibraryExW = HMODULE(WINAPI*)(LPCWSTR, HANDLE, DWORD);
 static FnLoadLibraryExW g_origLoadLibraryExW = nullptr;
 static void* g_targetLoadLibraryExW = nullptr;
 static std::mutex g_lazyHookMutex;
-static thread_local bool t_inLazyModuleHook = false;
 static std::atomic<bool> g_ldrWorkItemQueued{false};
 
 // Minimal NT LdrRegisterDllNotification ABI definitions (avoids winternl/ntddk header conflicts)
@@ -54,13 +53,13 @@ static bool AnyLazyFontModuleNeedsHook() noexcept {
 }
 
 static void TryInstallLazyModuleHooks() {
-    if (t_inLazyModuleHook) return;
+    if (GetHookTlsFlag(HookTlsFlag::InLazyModuleHook)) return;
     auto& state = GetHookState();
     if (!state.initialized.load(std::memory_order_acquire) || state.shuttingDown.load(std::memory_order_acquire)) {
         return;
     }
 
-    t_inLazyModuleHook = true;
+    SetHookTlsFlag(HookTlsFlag::InLazyModuleHook, true);
     {
         std::lock_guard<std::mutex> lock(g_lazyHookMutex);
         bool queuedAny = false;
@@ -86,7 +85,7 @@ static void TryInstallLazyModuleHooks() {
         }
         InvalidateRuntimeEngineCache();
     }
-    t_inLazyModuleHook = false;
+    SetHookTlsFlag(HookTlsFlag::InLazyModuleHook, false);
 }
 
 static DWORD WINAPI LdrDeferredLazyHookWorker(LPVOID) {
@@ -141,7 +140,7 @@ static VOID CALLBACK OnLdrDllNotification(
 
 static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dwFlags) {
     HMODULE hMod = g_origLoadLibraryExW(lpLibFileName, hFile, dwFlags);
-    if (hMod && !t_inLazyModuleHook && !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
+    if (hMod && !GetHookTlsFlag(HookTlsFlag::InLazyModuleHook) && !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
         // Catch BOTH direct loads (LoadLibrary("dwrite.dll")) AND transitive dependency loads
         // (e.g., Qt platforms\qwindows.dll -> dwrite.dll, WPF wpfgfx -> dwrite.dll, WinForms -> gdiplus.dll)!
         // Fast path: once all font modules are hooked, this is just 5 relaxed boolean checks (~2ns).
@@ -347,6 +346,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
     switch (ul_reason_for_call) {
         case DLL_PROCESS_ATTACH: {
             DisableThreadLibraryCalls(hModule);
+            saeot::hook::InitHookTlsSlot();
 
             // Capture our own hook DLL path once for generalized CreateProcess early child injection
             wchar_t selfDllBuf[MAX_PATH * 2]{};
@@ -385,6 +385,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             if (lpReserved == nullptr) {
                 // Dynamic FreeLibrary unload: cleanly remove hooks
                 saeot::hook::ShutdownAllHooksInternal();
+                saeot::hook::FreeHookTlsSlot();
             } else {
                 // Process termination: only decrement telemetry safely (never write to read-only mapping!)
                 auto& state = saeot::hook::GetHookState();
