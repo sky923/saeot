@@ -124,10 +124,12 @@ MaxPpem=256
 .\dist\saeot_cli.exe subpixel 4           # 1 | 2 | 4 | 8
 .\dist\saeot_cli.exe lcdfilter light      # light | default | none
 
-# EBDT 내장 비트맵 무시 옵션 및 설치된 EBDT 폰트 목록 확인 [일반 권한]
-.\dist\saeot_cli.exe ebdt on              # EBDT 무시 켜기 (부드러운 벡터 아웃라인 렌더링)
-.\dist\saeot_cli.exe ebdt off             # EBDT 무시 끄기 (폰트 내장 비트맵 스트라이크 사용)
-.\dist\saeot_cli.exe ebdt list            # 시스템에 설치된 EBDT/EBLC 포함 폰트 목록 스캔
+# EBDT 내장 비트맵 무시 옵션 및 폰트별 미러 캐시 상태 확인·갱신 [일반 권한]
+.\dist\saeot_cli.exe ebdt on              # EBDT 무시 켜기 (폰트별 미러 선택 활성화 · 부드러운 벡터 아웃라인)
+.\dist\saeot_cli.exe ebdt off             # EBDT 무시 끄기 (원본 폰트의 내장 비트맵 스트라이크 사용)
+.\dist\saeot_cli.exe ebdt list            # 시스템 EBDT 폰트 목록 + 폰트별 미러 유효/선택 상태 인디케이터 출력
+.\dist\saeot_cli.exe ebdt cache           # 설치된 모든 EBDT 폰트 미러 캐싱 및 무결성 검증
+.\dist\saeot_cli.exe ebdt refresh         # 오래된 고아 미러 정리 + 전체 EBDT 미러 재생성·ACL 재적용·브라우저 캐시 무효화
 
 # 상태 배너 · 실시간 미리보기 · 설정 창 열기 [일반 권한]
 .\dist\saeot_cli.exe gui
@@ -148,9 +150,13 @@ MaxPpem=256
 Chrome·Edge·WebView2 등 크로미움 계열 브라우저가 실행 중일 때 `saeot_cli status`에 아래와 같은 줄이 표시될 수 있습니다:
 
 ```text
+  EBDT 무시:      켜짐 (내장 비트맵 무시 · 부드러운 윤곽선 렌더링)
+  EBDT 미러:      ● 유효 · 폰트별 미러 선택 활성 (9/9 캐시 검증됨 | Edge/Chrome 선택 12회)
   적용 프로세스:  12개 (서비스 PID 4320 / 트레이 PID 5112)
   Chromium CIG:   8개 렌더러 보호됨 (Avalon.Graphics macOS 감마·대비 자동 동기화)
 ```
+
+- **`EBDT 미러` 상태 인디케이터**: `saeot`가 설치된 모든 시스템/사용자 EBDT 폰트를 `%ProgramData%\saeot\ebdt_cache\`(원본 `C:\Windows\Fonts` 무수정)에 사전 캐싱·검증해 두며, EBDT 무시가 켜지면 `● 유효 · 폰트별 미러 선택 활성`으로 표시되고 Edge/Chrome 브라우저 프로세스를 통해 CIG 렌더러로 전달된 미러 선택 횟수를 실시간으로 확인할 수 있습니다. 트레이 설정 창에서도 컬러 인디케이터 바 + **`미러 갱신`** / **`폰트별 미러 확인...`** 버튼으로 언제든 재캐싱·검증할 수 있습니다.
 
 - **`Chromium CIG` (Code Integrity Guard)**: 최신 Chrome·Edge는 각 웹페이지 탭을 담당하는 렌더러 프로세스(`--type=renderer`)에 Windows 커널 보안 정책(`MicrosoftSignedOnly`)을 강제합니다. Microsoft 서명이 없는 외부 DLL(`saeot_hook64.dll`)을 강제 주입하면 커널이 차단하며 탭이 `"앗, 이런!" (STATUS_INVALID_IMAGE_HASH)` 오류로 종료될 수 있습니다.
 - **`N개 렌더러 보호됨`**: 현재 실행 중인 크로미움 웹페이지/웹뷰 렌더러 중 CIG가 감지된 프로세스 수입니다. `saeot`는 탭 크래시를 막기 위해 해당 프로세스의 DLL 주입을 의도적으로 건너뛰어 안전하게 보호합니다.
@@ -170,7 +176,7 @@ Windows 11에서는 브라우저별 보안 샌드박스 정책(CIG)에 따라 `s
 | 브라우저 / 앱 유형 | UI (탭 바·주소창·메뉴) | 웹페이지 본문 렌더링 방식 | 비고 |
 |---|---|---|---|
 | **Mozilla Firefox** *(권장: 100% FreeType)* | **FreeType 100% 직접 적용** | **FreeType 100% 직접 적용** (무힌팅 · 광학 스템 다크닝 · 모든 픽셀/힌팅 옵션 반영) | 렌더러에 `MicrosoftSignedOnly` CIG를 강제하지 않아 웹페이지 본문까지 macOS 렌더링을 그대로 적용 |
-| **Google Chrome / Microsoft Edge / WebView2** | **FreeType 직접 적용** *(비-CIG 호스트)* | **`Avalon.Graphics` macOS 감마·대비·그레이스케일 자동 동기화** *(Skia + DirectWrite)* | 웹페이지 렌더러(`--type=renderer`)가 Windows 커널 CIG로 보호되어 DLL 미주입 대신 시스템 감마·대비로 근사 보정 |
+| **Google Chrome / Microsoft Edge / WebView2** | **FreeType 직접 적용** *(비-CIG 호스트)* | **`Avalon.Graphics` macOS 감마·대비 동기화 + EBDT 제거 미러 자동 공급** *(Skia + DirectWrite)* | 웹페이지 렌더러(`--type=renderer`)가 Windows 커널 CIG로 보호되어 DLL 미주입 대신 감마·대비 보정 및 `DWriteFontProxy` 미러 리다이렉션으로 EBDT 무시 완벽 적용 *(이미 열려 있던 탭은 브라우저 재시작 시 반영)* |
 | **기타 크로미움 계열** *(Brave, Vivaldi, Opera, Whale, Arc 등)* | **FreeType 직접 적용** | **비-CIG 프로세스는 FreeType 직접 적용 / CIG 프로세스는 `Avalon.Graphics` 보정** | 크로미움 버전 및 렌더러 CIG 정책에 따라 자동 판별 |
 | **Electron 앱** *(VS Code, Cursor, Discord, Slack, Notion, Obsidian 등)* | **FreeType 100% 직접 적용** | **FreeType 100% 직접 적용** | 대부분 렌더러 CIG를 강제하지 않으므로 웹 뷰 본문까지 직접 적용 |
 | **Qt · QtWebEngine · CEF 앱** *(P4V, OBS, Wireshark, VirtualBox, VLC, Qt Creator 등)* | **FreeType 100% 직접 적용** | **FreeType 100% 직접 적용** | `GetGlyphOutlineW/A`·`GM_ADVANCED` `XFORM`·전이 `dwrite.dll` 후킹 및 `QtWebEngineProcess.exe`/`jcef_helper.exe` 자식 자동 탐지 *(단, `-platform windows:fontengine=freetype` 등 자체 내장 래스터라이저 강제 시 제외)* |

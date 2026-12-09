@@ -127,6 +127,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.reset.msg"]      = L"모든 폰트·픽셀 렌더링 설정이 기본값(macOS Sequoia · 그레이스케일)으로 복원되었습니다.";
     m["balloon.saved.title"]    = L"설정 저장 및 적용 완료";
     m["balloon.saved.msg"]      = L"현재 폰트 설정이 저장되어 다시 실행해도 그대로 유지됩니다.";
+    m["balloon.ebdt_refreshed.title"] = L"EBDT 미러 캐시 갱신 완료";
+    m["balloon.ebdt_refreshed.msg"]   = L"설치된 시스템 EBDT 폰트 미러 %zu/%zu개가 최신 상태로 갱신·검증되었습니다.";
 
     // Tray Menu
     m["menu.status.active"]     = L"● 활성: 새옷 (%s)";
@@ -159,6 +161,21 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.chk.color_emoji"]    = L"컬러 이모지 적용";
     m["gui.chk.titlebar_emoji"] = L"레거시 타이틀바 컬러 이모지";
     m["gui.chk.ignore_ebdt"]    = L"EBDT 내장 비트맵 무시 (윤곽선)";
+    m["gui.ebdt.btn_refresh"]   = L"미러 갱신";
+    m["gui.ebdt.btn_status"]    = L"폰트별 미러 확인...";
+    m["gui.ebdt.ind_valid_active"] = L"EBDT 미러 유효 · 활성 (%zu/%zu 캐시 검증됨) — 폰트별 미러 선택 유효";
+    m["gui.ebdt.ind_valid_hits"]   = L"EBDT 미러 유효 · 활성 (%zu/%zu 캐시 검증됨 | Edge/Chrome 미러 선택 %lld회)";
+    m["gui.ebdt.ind_warn"]         = L"EBDT 미러 점검 필요 (%zu/%zu 유효) — 오른쪽 버튼으로 전체 캐싱";
+    m["gui.ebdt.ind_standby"]      = L"EBDT 미러 대기 (%zu/%zu 캐시됨) — EBDT 무시를 켜면 폰트별 미러 자동 선택";
+    m["gui.ebdt.ind_empty"]        = L"시스템 EBDT 내장 비트맵 폰트 없음 (0개)";
+    m["gui.ebdt.dlg_title"]        = L"새옷 (saeot) — 폰트별 EBDT 미러 상태 확인";
+    m["gui.ebdt.dlg_hdr_active"]   = L"● 상태: 유효 · 활성 (EBDT 무시 켜짐 — 폰트별 미러 선택 동작 중)\n";
+    m["gui.ebdt.dlg_hdr_standby"]  = L"○ 상태: 대기 (EBDT 무시 꺼짐 — 원본 시스템 폰트 사용 중)\n";
+    m["gui.ebdt.dlg_hdr_warn"]     = L"▲ 상태: 일부 미러 점검 필요\n";
+    m["gui.ebdt.dlg_meta"]         = L"설치된 EBDT 폰트: %zu개  |  검증된 미러: %zu/%zu개  |  Edge/Chrome 미러 선택: %lld회\n\n";
+    m["gui.ebdt.row_active"]       = L"● [미러 유효·선택됨]";
+    m["gui.ebdt.row_standby"]      = L"○ [미러 캐시됨·대기]";
+    m["gui.ebdt.row_invalid"]      = L"✗ [미러 누락/오류]";
     m["gui.sld.stem"]           = L"획 굵기 (Stem): %.2f";
     m["gui.sld.gamma"]          = L"감마 (Gamma): %.2f";
     m["gui.sld.contrast"]       = L"라이트 대비: %.2f";
@@ -186,7 +203,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli hinting <모드>    힌팅 정렬: none|light|normal             [일반 권한]\n"
         L"  saeot_cli subpixel <단계>   서브픽셀 위치: 1|2|4|8                   [일반 권한]\n"
         L"  saeot_cli lcdfilter <모드>  LCD 필터: light|default|none             [일반 권한]\n"
-        L"  saeot_cli ebdt <옵션>       EBDT 비트맵 무시: on|off|list            [일반 권한]\n"
+        L"  saeot_cli ebdt <옵션>       EBDT 무시: on|off|list|cache|refresh     [일반 권한]\n"
         L"  saeot_cli lang <코드>       언어 변경: auto|ko|en|(lang/*.lang)      [일반 권한]\n"
         L"  saeot_cli reset             폰트 설정을 기본값으로 되돌리기          [일반 권한]\n"
         L"  saeot_cli gui               설정 및 실시간 미리보기 창 열기          [일반 권한]\n"
@@ -217,6 +234,10 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.status.ebdt"]        = L"  EBDT 무시:      %s\n";
     m["cli.status.ebdt_on"]     = L"켜짐 (내장 비트맵 무시 · 부드러운 윤곽선 렌더링)";
     m["cli.status.ebdt_off"]    = L"꺼짐 (폰트 내장 비트맵 스트라이크 사용)";
+    m["cli.status.ebdt_mirror_valid"]   = L"  EBDT 미러:      ● 유효 · 폰트별 미러 선택 활성 (%zu/%zu 캐시 검증됨 | Edge/Chrome 선택 %lld회)\n";
+    m["cli.status.ebdt_mirror_warn"]    = L"  EBDT 미러:      ▲ 점검 필요 (%zu/%zu 유효 — 'saeot_cli ebdt cache'로 전체 캐싱)\n";
+    m["cli.status.ebdt_mirror_standby"] = L"  EBDT 미러:      ○ 대기 (%zu/%zu 캐시됨 — EBDT 무시 꺼짐, 원본 폰트 사용)\n";
+    m["cli.status.ebdt_mirror_empty"]   = L"  EBDT 미러:      — 시스템 EBDT 폰트 없음 (0개)\n";
     m["cli.status.procs"]       = L"  적용 프로세스:  %ld개 (서비스 PID %ld / 트레이 PID %ld)\n";
     m["cli.status.cig"]         = L"  Chromium CIG:   %ld개 렌더러 보호됨 (Avalon.Graphics macOS 감마·대비 자동 동기화)\n";
     m["cli.status.stats"]       = L"  렌더링 통계:    글리프 %lld회 (GDI %lld / DirectWrite %lld / 안전 폴백 %lld)\n";
@@ -238,8 +259,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.msg.lcd_err"]        = L"[오류] 알 수 없는 LCD 필터 '%s' (사용 가능: light | default | none)\n";
     m["cli.msg.ebdt_ok_on"]     = L"[saeot] EBDT 내장 비트맵 무시 활성화 — 모든 EBDT 폰트를 부드러운 macOS 윤곽선으로 렌더링합니다.\n";
     m["cli.msg.ebdt_ok_off"]    = L"[saeot] EBDT 내장 비트맵 무시 해제 — 일치하는 크기에서 폰트 내장 비트맵 스트라이크를 사용합니다.\n";
-    m["cli.msg.ebdt_err"]       = L"[오류] 알 수 없는 EBDT 옵션 '%s' (사용 가능: on | off | list)\n";
-    m["cli.msg.ebdt_list_hdr"]  = L"\n[시스템에 설치된 EBDT/EBLC 내장 비트맵 폰트: %zu개]\n";
+    m["cli.msg.ebdt_err"]       = L"[오류] 알 수 없는 EBDT 옵션 '%s' (사용 가능: on | off | list | cache | refresh)\n";
+    m["cli.msg.ebdt_cache_ok"]  = L"[saeot] ● 시스템 EBDT 폰트 전체 캐싱 및 검증 완료: %zu/%zu개 미러 유효\n";
+    m["cli.msg.ebdt_list_hdr"]  = L"\n[시스템에 설치된 EBDT/EBLC 내장 비트맵 폰트: %zu개 | 미러 캐시: %zu/%zu 유효]\n";
     m["cli.msg.ebdt_list_empty"]= L"  (EBDT 내장 비트맵 테이블이 포함된 설치 폰트가 없습니다.)\n\n";
     m["cli.msg.lang_ok"]        = L"[saeot] 언어 설정 저장 완료: %s (활성 언어: %s)\n";
     m["cli.msg.install_user"]   = L"\n[권한 안내] 일반 사용자 권한으로 설치 중입니다. 전체 Windows 11 UI 적용은 관리자 PowerShell 실행을 권장합니다.\n\n";
@@ -309,6 +331,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.reset.msg"]      = L"All font & pixel rendering options have been restored to factory defaults (macOS Sequoia · Grayscale).";
     m["balloon.saved.title"]    = L"Settings Saved & Applied";
     m["balloon.saved.msg"]      = L"Your font settings have been saved and will persist across restarts.";
+    m["balloon.ebdt_refreshed.title"] = L"EBDT Mirror Cache Refreshed";
+    m["balloon.ebdt_refreshed.msg"]   = L"Rebuilt and verified %zu/%zu installed EBDT font mirrors cleanly.";
 
     // Tray Menu
     m["menu.status.active"]     = L"● Active: saeot (%s)";
@@ -341,6 +365,21 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.chk.color_emoji"]    = L"Enable Color Emoji";
     m["gui.chk.titlebar_emoji"] = L"Legacy Titlebar Color Emoji";
     m["gui.chk.ignore_ebdt"]    = L"Ignore EBDT Bitmaps (Outlines)";
+    m["gui.ebdt.btn_refresh"]   = L"Refresh Mirrors";
+    m["gui.ebdt.btn_status"]    = L"Per-Font Mirrors...";
+    m["gui.ebdt.ind_valid_active"] = L"EBDT Mirrors Valid · Active (%zu/%zu verified) — Per-font mirror selection active";
+    m["gui.ebdt.ind_valid_hits"]   = L"EBDT Mirrors Valid · Active (%zu/%zu verified | Edge/Chrome mirror hits: %lld)";
+    m["gui.ebdt.ind_warn"]         = L"EBDT Mirrors Need Check (%zu/%zu valid) — Click right to cache all";
+    m["gui.ebdt.ind_standby"]      = L"EBDT Mirrors Standby (%zu/%zu cached) — Enable Ignore EBDT for per-font mirrors";
+    m["gui.ebdt.ind_empty"]        = L"No installed EBDT embedded bitmap fonts detected (0)";
+    m["gui.ebdt.dlg_title"]        = L"saeot — Per-Font EBDT Mirror Status";
+    m["gui.ebdt.dlg_hdr_active"]   = L"● Status: VALID · ACTIVE (Ignore EBDT ON — Per-font mirror selection active)\n";
+    m["gui.ebdt.dlg_hdr_standby"]  = L"○ Status: STANDBY (Ignore EBDT OFF — Using original system fonts)\n";
+    m["gui.ebdt.dlg_hdr_warn"]     = L"▲ Status: ATTENTION REQUIRED (Some mirrors missing/invalid)\n";
+    m["gui.ebdt.dlg_meta"]         = L"Installed EBDT fonts: %zu  |  Verified mirrors: %zu/%zu  |  Edge/Chrome mirror hits: %lld\n\n";
+    m["gui.ebdt.row_active"]       = L"● [Mirror Valid·Active]";
+    m["gui.ebdt.row_standby"]      = L"○ [Mirror Cached·Standby]";
+    m["gui.ebdt.row_invalid"]      = L"✗ [Mirror Missing/Invalid]";
     m["gui.sld.stem"]           = L"Stem Darkening: %.2f";
     m["gui.sld.gamma"]          = L"Gamma: %.2f";
     m["gui.sld.contrast"]       = L"Light Contrast: %.2f";
@@ -368,7 +407,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli hinting <mode>    Hinting: none|light|normal               [Standard User]\n"
         L"  saeot_cli subpixel <n>      Subpixel positioning: 1|2|4|8            [Standard User]\n"
         L"  saeot_cli lcdfilter <mode>  LCD filter: light|default|none           [Standard User]\n"
-        L"  saeot_cli ebdt <opt>        Ignore EBDT bitmaps: on|off|list         [Standard User]\n"
+        L"  saeot_cli ebdt <opt>        Ignore EBDT: on|off|list|cache|refresh   [Standard User]\n"
         L"  saeot_cli lang <code>       Language: auto|ko|en|(lang/*.lang)       [Standard User]\n"
         L"  saeot_cli reset             Reset all font settings to defaults      [Standard User]\n"
         L"  saeot_cli gui               Open settings & live preview window      [Standard User]\n"
@@ -398,6 +437,10 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.status.ebdt"]        = L"  Ignore EBDT:    %s\n";
     m["cli.status.ebdt_on"]     = L"Enabled (Ignore embedded bitmaps · smooth vector outlines)";
     m["cli.status.ebdt_off"]    = L"Disabled (Use embedded bitmap strikes when present)";
+    m["cli.status.ebdt_mirror_valid"]   = L"  EBDT Mirrors:   ● Valid · Per-font mirror active (%zu/%zu cached & verified | Edge/Chrome hits: %lld)\n";
+    m["cli.status.ebdt_mirror_warn"]    = L"  EBDT Mirrors:   ▲ Attention (%zu/%zu valid — run 'saeot_cli ebdt cache')\n";
+    m["cli.status.ebdt_mirror_standby"] = L"  EBDT Mirrors:   ○ Standby (%zu/%zu cached — Ignore EBDT OFF, using original fonts)\n";
+    m["cli.status.ebdt_mirror_empty"]   = L"  EBDT Mirrors:   — No installed EBDT fonts (0)\n";
     m["cli.status.procs"]       = L"  Hooked Apps:    %ld (Service PID %ld / Tray PID %ld)\n";
     m["cli.status.cig"]         = L"  Chromium CIG:   %ld protected renderer(s) (macOS Avalon.Graphics contrast/gamma synced)\n";
     m["cli.status.stats"]       = L"  Telemetry:      %lld glyphs (GDI %lld / DirectWrite %lld / Safe Fallbacks %lld)\n";
@@ -419,8 +462,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.msg.lcd_err"]        = L"[Error] Unknown LCD filter '%s' (available: light | default | none)\n";
     m["cli.msg.ebdt_ok_on"]     = L"[saeot] Ignore EBDT bitmaps enabled — rendering smooth macOS outlines for all EBDT fonts.\n";
     m["cli.msg.ebdt_ok_off"]    = L"[saeot] Ignore EBDT bitmaps disabled — embedded bitmap strikes will be used at matching sizes.\n";
-    m["cli.msg.ebdt_err"]       = L"[Error] Unknown EBDT option '%s' (available: on | off | list)\n";
-    m["cli.msg.ebdt_list_hdr"]  = L"\n[Installed System/User Fonts with EBDT/EBLC Embedded Bitmaps: %zu]\n";
+    m["cli.msg.ebdt_err"]       = L"[Error] Unknown EBDT option '%s' (available: on | off | list | cache | refresh)\n";
+    m["cli.msg.ebdt_cache_ok"]  = L"[saeot] ● Cached & verified all installed system EBDT fonts: %zu/%zu mirrors valid\n";
+    m["cli.msg.ebdt_list_hdr"]  = L"\n[Installed System/User EBDT/EBLC Fonts: %zu | Mirror Cache: %zu/%zu valid]\n";
     m["cli.msg.ebdt_list_empty"]= L"  (No installed fonts with EBDT embedded bitmap tables found.)\n\n";
     m["cli.msg.lang_ok"]        = L"[saeot] Language saved: %s (Active: %s)\n";
     m["cli.msg.install_user"]   = L"\n[Privilege Note] Installing as Standard User. Run in an Admin PowerShell for full Windows 11 UI coverage.\n\n";

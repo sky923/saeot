@@ -18,7 +18,7 @@ constexpr wchar_t kServiceName[]         = L"SaeotService";
 constexpr wchar_t kServiceDisplayName[]  = L"saeot (새옷) macOS Font Rendering Engine";
 constexpr wchar_t kTrayWindowClass[]     = L"SaeotTrayControllerClass";
 constexpr wchar_t kDataDirSubpath[]      = L"saeot";
-constexpr wchar_t kAppVersionW[]         = L"1.4.3";
+constexpr wchar_t kAppVersionW[]         = L"1.4.5";
 
 enum SaeotRenderMode : uint32_t {
     kRenderModeMacOSGrayscale     = 0, // Modern macOS (Mojave..Sequoia): Pure Grayscale (Zero ClearType, OLED/HiDPI optimal)
@@ -90,9 +90,12 @@ struct SaeotSharedControl {
     volatile LONG64  totalDWriteCalls;
     volatile LONG64  totalFaultFallbacks;
     SaeotConfig    config;
-    volatile LONG    serviceElevated;       // 1 = saeot_svc running with Administrator privileges
-    volatile LONG    displayEpoch;          // Incremented on WM_DISPLAYCHANGE / DPI transitions to flush stale glyph caches
-    volatile LONG    cigProtectedProcesses; // Live count of CIG-protected Chromium/Edge renderers using Avalon.Graphics calibration
+    volatile LONG    serviceElevated;          // 1 = saeot_svc running with Administrator privileges
+    volatile LONG    displayEpoch;             // Incremented on WM_DISPLAYCHANGE / DPI transitions to flush stale glyph caches
+    volatile LONG    cigProtectedProcesses;    // Live count of CIG-protected Chromium/Edge renderers using Avalon.Graphics calibration
+    volatile LONG    ebdtTotalFonts;           // Total installed system/user EBDT fonts detected
+    volatile LONG    ebdtCachedMirrors;        // Verified EBDT-free mirror copies ready on disk
+    volatile LONG64  totalEbdtMirrorRedirects; // Live count of Chromium/Edge DWriteFontProxy/FontDataService mirror selections
 };
 #pragma pack(pop)
 

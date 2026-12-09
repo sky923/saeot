@@ -397,3 +397,33 @@
 - **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 성공 (`saeot_hook64.dll` 핫스왑 반영)
 - **자동화 테스트 (`dist\saeot_tests.exe` x64 & `dist\x86\saeot_tests.exe` x86)**: **128 PASSED, 0 FAILED** *(Session 0 비대화형 DWM 타이틀바 가시성 1건 스킵, 대화형 데스크톱 세션 기준 129/129; `InspectFontFileForEbdt` 정상/컬러폰트 배제, 실제 Windows 설치 EBDT 폰트 FreeType ON/OFF 대조, GDI `GetFontData('EBDT')` 마스킹 ON/OFF, DirectWrite `IDWriteFontFace::TryGetFontTable('EBDT')` 마스킹 ON/OFF, INI 영구 저장 및 `ResetConfigToDefaults` 검증 포함, SEH 폴트 0건)*
 - **CLI 스캔 확인 (`saeot_cli ebdt list`)**: 현재 Windows 11 시스템에서 `calibri.ttf` 계열 4종, `cambria.ttc`/`cambriab.ttf`, `cour.ttf`, `lucon.ttf`, `simsunb.ttf` 등 **9개 EBDT/EBLC 폰트** 정확 탐지 확인.
+
+---
+
+## 14. v1.4.5 버그 수정: Edge · Chrome · Chromium 계열 EBDT 내장 비트맵 무시 미동작 근본 해결 (`2026-12-09`)
+
+### 14.1 원인 분석
+1. **CIG(`RendererCodeIntegrity`) 보호 렌더러가 `C:\Windows\Fonts` 원본 EBDT 폰트를 직접 로드**:
+   - Chrome/Edge/WebView2 렌더러 프로세스(`--type=renderer`)는 `MicrosoftSignedOnly` CIG 정책으로 비서명 훅 DLL을 로드할 수 없어, 렌더러 내부의 `IDWriteFontFace::TryGetFontTable` / `GetRecommendedRenderingMode` 후킹이 도달하지 못합니다.
+   - 크로미움 브라우저 프로세스(`DWriteFontProxyImpl::AddFilesForFont` / `FontDataServiceImpl`)가 `IDWriteLocalFontFileLoader::GetFilePathFromKey`로 `C:\Windows\Fonts\*.ttf/.ttc` 경로를 조회하면, 시스템 폰트 디렉터리 경로를 렌더러에 그대로 전달하고 렌더러가 원본 파일의 `EBDT`/`EBLC` 및 `gasp`(비-`GASP_DOGRAY`) 테이블을 직접 읽어 1비트 내장 비트맵/앨리어싱으로 렌더링했습니다.
+2. **후킹된 Chromium/Electron/WebView2의 지연 VTable 후킹 및 `ALIASED` 누락**:
+   - 기존 `HookFontFaceVTableIfNew()`가 `CreateGlyphRunAnalysis()` 이후에만 호출되어, 커스텀 로더(`DWriteFontCollectionProxy` / `@font-face`)로 생성된 `IDWriteFontFace`에서 Skia `SkScalerContext_DW`가 먼저 호출하는 `TryGetFontTable('EBLC'/'EBDT')` 및 `GetRecommendedRenderingMode`를 놓칠 수 있었습니다.
+   - `CreateGlyphRunAnalysis2/3` 후크가 `GDI_CLASSIC`/`GDI_NATURAL`만 승격하고 EBDT 1비트 스트라이크에서 요청되는 `DWRITE_RENDERING_MODE_ALIASED`를 처리하지 않았습니다.
+
+### 14.2 구현 내역
+- **Zero System File Modification SFNT/TTC EBDT 제거 미러 캐시 & 무결성 검증 (`src/common/saeot_config.h/.cpp`)**:
+  - `StripEbdtFromSfntBuffer()`: `C:\Windows\Fonts` 원본을 전혀 수정하지 않고 단일 TTF/OTF 및 멀티페이스 TTC의 `EBDT`/`EBLC`/`EBSC`/`bdat`/`bloc`(및 무효화된 `DSIG`) 테이블 디렉터리만 인플레이스 제거하고, `gasp` 테이블에 `GASP_DOGRAY | GASP_SYMMETRIC_SMOOTHING`을 정규화하며 테이블/`head.checkSumAdjustment` 체크섬을 재계산합니다(컬러 이모지 `CBDT`/`CBLC`/`COLR`/`sbix`/`SVG ` 및 비트맵 전용 폰트는 자동 보호).
+  - `EnsureEbdtStrippedFontCopy()` / `VerifyStrippedEbdtMirrorFile()` / `InspectSystemEbdtMirrorStatus()` / `RebuildSystemEbdtCache()`: `%ProgramData%\saeot\ebdt_cache\`(폴백 `%LOCALAPPDATA%\saeot\ebdt_cache\`)에 설치된 모든 시스템/사용자 EBDT 폰트 미러를 원자적으로 캐싱·검증하고 AppContainer(`S-1-15-2-1`) + LPAC(`S-1-15-2-2`) 읽기 ACL을 부여하며, 갱신 시 오래된 고아 캐시 파일 자동 정리 및 전체 미러 재생성을 수행합니다.
+- **Chromium/Edge `DWriteFontProxyImpl` · `FontDataServiceImpl` 인터셉션 및 텔레메트리 (`src/common/saeot_shared.h`, `src/hook/hook_state.h/.cpp`, `src/hook/dwrite_hook.cpp`)**:
+  - `IDWriteLocalFontFileLoader::CreateStreamFromKey`(slot 3), `GetFilePathLengthFromKey`(slot 4), `GetFilePathFromKey`(slot 5) 후킹 추가: 크로미움 계열 브라우저 프로세스에서 `ignoreEmbeddedBitmaps == 1`일 때 EBDT 폰트를 `C:\Windows\Fonts` 외부의 `ebdt_cache` 미러 경로/스트림으로 리다이렉트해, `DWriteFontProxyImpl`이 자동으로 `custom_font_path_set` → `base::File` 핸들 Mojo IPC 경로를 통해 **CIG 보호 렌더러에도 EBDT 없는 폰트를 안전하게 공급**합니다(`ignoreEmbeddedBitmaps == 0` 시 즉시 원본 경로 반환, `generation` 변경 시 리다이렉션 캐시 자동 무효화).
+  - `SaeotSharedControl`에 `ebdtTotalFonts`, `ebdtCachedMirrors`, `totalEbdtMirrorRedirects` 실시간 텔레메트리 추가(기존 `SaeotConfig` 80바이트 ABI 유지).
+  - `IDWriteFactory::CreateFontFace`(slot 9) 후킹으로 커스텀 로더/웹폰트 `IDWriteFontFace` 생성 직후 즉시 `TryGetFontTable`·`GetRecommendedRenderingMode`를 후킹하고, `CreateGlyphRunAnalysis2/3`에서 `ALIASED` 요청 시 `1x1` 텍스처 계약을 유지하면서 `NATURAL_SYMMETRIC` + `GRAYSCALE`로 승격합니다.
+- **실시간 폰트별 EBDT 미러 상태 인디케이터 · 미러 갱신 버튼 · 선제 캐싱 (`src/service/main.cpp`, `src/tray/main.cpp`, `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`, `lang/*.lang`)**:
+  - 서비스 기동·`saeot_cli install` 시 EBDT 옵션 ON/OFF와 무관하게 설치된 모든 EBDT 폰트를 선제 캐싱·검증해 공유 메모리에 게시합니다.
+  - 트레이 설정 창에 **실시간 컬러 상태 인디케이터 바**(초록 `● 유효·활성` + Edge/Chrome 선택 횟수 / 주황 `● 점검 필요` / 회색 `● 대기`), **`미러 갱신`** 버튼(고아 캐시 정리 + 전체 재생성 + 브라우저 캐시 무효화), **`폰트별 미러 확인...`** 상세 창을 추가했습니다.
+  - CLI `saeot_cli status`에 `EBDT 미러` 상태 라인을, `saeot_cli ebdt list|cache|refresh`에 폰트별 미러 유효/선택 배지·매핑 파일명·전체 갱신 명령을 추가했습니다.
+
+### 14.3 검증 결과
+- **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 및 `v1.4.5-preview` 배포 ZIP + `SHA256SUMS.txt` 패키징 성공
+- **자동화 테스트 (`dist\saeot_tests.exe` x64 & `dist\x86\saeot_tests.exe` x86)**: **146 PASSED, 0 FAILED** *(Session 0 DWM 타이틀바 1건 스킵; `IDWriteLocalFontFileLoader` `GetFilePathFromKey`/`CreateStreamFromKey` ON/OFF 리다이렉션 및 `totalEbdtMirrorRedirects` 텔레메트리 증가, `CreateGlyphRunAnalysis3(ALIASED)` 1x1 부드러운 그레이스케일, `InspectSystemEbdtMirrorStatus`·`RebuildSystemEbdtCache` 고아 파일 정리 및 100% 유효성 검증, 훅 해제 후 비후킹 CIG DirectWrite에서 EBDT 제거 TTF·멀티페이스 TTC 로드/글리프 수 일치/부드러운 아웃라인 렌더링 검증 포함, SEH 폴트 0건)*
+- **의존성 감사**: `saeot_hook64.dll` / `saeot_hook32.dll` 모두 시스템 코어 DLL 5개(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`)만 의존 — **외부 런타임 DLL 의존성 0개 유지**.

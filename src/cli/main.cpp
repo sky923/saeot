@@ -182,6 +182,20 @@ int wmain(int argc, wchar_t** argv) {
         PrintRawW(i18n::TrFmt("cli.status.pixel", mName.c_str(), hName.c_str(), s->config.subpixelPhases, lName.c_str()));
         PrintRawW(i18n::TrFmt("cli.status.titlebar", tbStr.c_str()));
         PrintRawW(i18n::TrFmt("cli.status.ebdt", ebdtStr.c_str()));
+        {
+            EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(false);
+            if (ms.totalFonts == 0) {
+                PrintRawW(i18n::Tr("cli.status.ebdt_mirror_empty"));
+            } else if (active && s->config.ignoreEmbeddedBitmaps != 0) {
+                if (ms.AllValid()) {
+                    PrintRawW(i18n::TrFmt("cli.status.ebdt_mirror_valid", ms.validCount, ms.totalFonts, s->totalEbdtMirrorRedirects));
+                } else {
+                    PrintRawW(i18n::TrFmt("cli.status.ebdt_mirror_warn", ms.validCount, ms.totalFonts));
+                }
+            } else {
+                PrintRawW(i18n::TrFmt("cli.status.ebdt_mirror_standby", ms.validCount, ms.totalFonts));
+            }
+        }
         PrintRawW(i18n::TrFmt("cli.status.procs", s->activeHookedProcesses, s->servicePid, s->trayPid));
         if (s->cigProtectedProcesses > 0) {
             PrintRawW(i18n::TrFmt("cli.status.cig", s->cigProtectedProcesses));
@@ -384,36 +398,94 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (cmd == L"ebdt" || cmd == L"bitmap") {
-        if (argc < 3 || std::wstring(argv[2]) == L"list" || std::wstring(argv[2]) == L"scan") {
+        std::wstring sub = (argc >= 3) ? std::wstring(argv[2]) : L"list";
+        if (sub == L"list" || sub == L"scan" || sub == L"status" ||
+            sub == L"cache" || sub == L"verify" || sub == L"sync" ||
+            sub == L"refresh" || sub == L"rebuild") {
             SaeotConfig cur = MakePresetConfig(kPresetMacOSSequoia);
             LoadConfigFromIni(GetDefaultConfigPath(), cur);
+            bool daemonActive = false;
+            LONG64 mirrorHits = 0;
             SharedControlHandle sh;
-            if (sh.OpenExisting(true) && sh.IsValid()) {
+            if (sh.OpenExisting(false) && sh.IsValid()) {
                 cur = sh.Get()->config;
+                daemonActive = sh.IsRenderingActive();
+                mirrorHits = sh.Get()->totalEbdtMirrorRedirects;
+            } else if (sh.OpenExisting(true) && sh.IsValid()) {
+                cur = sh.Get()->config;
+                daemonActive = sh.IsRenderingActive();
+                mirrorHits = sh.Get()->totalEbdtMirrorRedirects;
             }
-            std::wstring ebdtStr = cur.ignoreEmbeddedBitmaps ? i18n::Tr("cli.status.ebdt_on") : i18n::Tr("cli.status.ebdt_off");
+
+            const bool forceRebuild = (sub == L"refresh" || sub == L"rebuild");
+            const bool forceCache   = (sub == L"cache" || sub == L"verify" || sub == L"sync" || forceRebuild);
+            EbdtMirrorSummary ms = forceRebuild
+                ? RebuildSystemEbdtCache()
+                : InspectSystemEbdtMirrorStatus(true);
+            if (sh.IsValid() && !sh.IsReadOnly()) {
+                InterlockedExchange(&sh.Get()->ebdtTotalFonts, static_cast<LONG>(ms.totalFonts));
+                InterlockedExchange(&sh.Get()->ebdtCachedMirrors, static_cast<LONG>(ms.validCount));
+                if (forceRebuild) {
+                    sh.NotifyDisplayChanged();
+                }
+            }
+            if (forceRebuild) {
+                BroadcastSystemFontRefresh();
+            }
+
+            if (forceCache) {
+                PrintRawW(i18n::TrFmt("cli.msg.ebdt_cache_ok", ms.validCount, ms.totalFonts));
+            }
+
+            const bool mirrorActive = (cur.ignoreEmbeddedBitmaps != 0);
+            std::wstring ebdtStr = mirrorActive ? i18n::Tr("cli.status.ebdt_on") : i18n::Tr("cli.status.ebdt_off");
             PrintRawW(i18n::TrFmt("cli.status.ebdt", ebdtStr.c_str()));
 
-            auto fonts = EnumerateSystemEbdtFonts();
-            PrintRawW(i18n::TrFmt("cli.msg.ebdt_list_hdr", fonts.size()));
-            if (fonts.empty()) {
+            if (ms.totalFonts == 0) {
+                PrintRawW(i18n::Tr("cli.status.ebdt_mirror_empty"));
+            } else if (mirrorActive) {
+                if (ms.AllValid()) {
+                    PrintRawW(i18n::TrFmt("cli.status.ebdt_mirror_valid", ms.validCount, ms.totalFonts, mirrorHits));
+                } else {
+                    PrintRawW(i18n::TrFmt("cli.status.ebdt_mirror_warn", ms.validCount, ms.totalFonts));
+                }
+            } else {
+                PrintRawW(i18n::TrFmt("cli.status.ebdt_mirror_standby", ms.validCount, ms.totalFonts));
+            }
+            (void)daemonActive;
+
+            PrintRawW(i18n::TrFmt("cli.msg.ebdt_list_hdr", ms.totalFonts, ms.validCount, ms.totalFonts));
+            if (ms.fonts.empty()) {
                 PrintRawW(i18n::Tr("cli.msg.ebdt_list_empty"));
             } else {
-                for (const auto& f : fonts) {
-                    PrintW(L"  • %-24s  (%u face%s, %s%s)  %s\n",
+                for (const auto& f : ms.fonts) {
+                    std::wstring badge;
+                    if (!f.mirrorValid) {
+                        badge = i18n::Tr("gui.ebdt.row_invalid");
+                    } else if (mirrorActive) {
+                        badge = i18n::Tr("gui.ebdt.row_active");
+                    } else {
+                        badge = i18n::Tr("gui.ebdt.row_standby");
+                    }
+                    std::wstring mirrorLeaf = f.mirrorPath;
+                    size_t sl = mirrorLeaf.find_last_of(L"\\/");
+                    if (sl != std::wstring::npos) mirrorLeaf = mirrorLeaf.substr(sl + 1);
+
+                    PrintW(L"  %s %-18s (%u face%s, %s%s) -> %s\n",
+                        badge.c_str(),
                         f.fileName.c_str(),
                         f.subFaceCount,
                         f.subFaceCount > 1 ? L"s" : L"",
                         f.hasEbdt ? L"EBDT" : L"",
                         (f.hasEbdt && f.hasEblc) ? L"+EBLC" : (f.hasEblc ? L"EBLC" : L""),
-                        f.fullPath.c_str());
+                        mirrorLeaf.empty() ? L"-" : mirrorLeaf.c_str());
                 }
                 PrintRawW(L"\n");
             }
             return 0;
         }
 
-        std::wstring val = argv[2];
+        std::wstring val = sub;
         SaeotConfig cfg = MakePresetConfig(kPresetMacOSSequoia);
         SaeotGeneralSettings gen{};
         std::vector<std::wstring> excl;
@@ -425,10 +497,25 @@ int wmain(int argc, wchar_t** argv) {
 
         if (val == L"on" || val == L"ignore" || val == L"1" || val == L"true") {
             cfg.ignoreEmbeddedBitmaps = 1u;
+            EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(true);
+            if (sh.IsValid() && !sh.IsReadOnly()) {
+                InterlockedExchange(&sh.Get()->ebdtTotalFonts, static_cast<LONG>(ms.totalFonts));
+                InterlockedExchange(&sh.Get()->ebdtCachedMirrors, static_cast<LONG>(ms.validCount));
+            }
             PrintRawW(i18n::Tr("cli.msg.ebdt_ok_on"));
+            if (ms.totalFonts > 0) {
+                LONG64 hits = sh.IsValid() ? sh.Get()->totalEbdtMirrorRedirects : 0LL;
+                PrintRawW(ms.AllValid()
+                    ? i18n::TrFmt("cli.status.ebdt_mirror_valid", ms.validCount, ms.totalFonts, hits)
+                    : i18n::TrFmt("cli.status.ebdt_mirror_warn", ms.validCount, ms.totalFonts));
+            }
         } else if (val == L"off" || val == L"use" || val == L"0" || val == L"false") {
             cfg.ignoreEmbeddedBitmaps = 0u;
+            EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(false);
             PrintRawW(i18n::Tr("cli.msg.ebdt_ok_off"));
+            if (ms.totalFonts > 0) {
+                PrintRawW(i18n::TrFmt("cli.status.ebdt_mirror_standby", ms.validCount, ms.totalFonts));
+            }
         } else {
             PrintRawW(i18n::TrFmt("cli.msg.ebdt_err", val.c_str()));
             return 1;
@@ -464,6 +551,7 @@ int wmain(int argc, wchar_t** argv) {
         std::wstring tray = dir + L"\\saeot_tray.exe";
 
         NativeRegistryGuard::BackupNativeSettingsIfNeeded();
+        WarmupSystemEbdtCache();
 
         // Preserve any existing user settings; only write defaults on first install!
         SaeotConfig cfg = MakePresetConfig(kPresetMacOSSequoia);

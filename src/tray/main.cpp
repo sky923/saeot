@@ -71,6 +71,8 @@ enum CtrlId : int {
     kCtrlColorEmojiChk      = 2020,
     kCtrlTitlebarEmojiChk   = 2008,
     kCtrlIgnoreEbdtChk      = 2026,
+    kCtrlEbdtStatusBtn      = 2027,
+    kCtrlEbdtRefreshBtn     = 2028,
     kCtrlStemSlider         = 2002,
     kCtrlGammaSlider        = 2003,
     kCtrlContrastSlider     = 2004,
@@ -114,6 +116,10 @@ struct TrayAppState {
     TrayVisualState lastVisualState = kVisualStopped;
     uint32_t lastObservedGen = 0;
     LONG lastObservedProcs = -1;
+    LONG lastObservedEbdtCached = -1;
+    LONG64 lastObservedEbdtHits = -1;
+    EbdtMirrorSummary ebdtSummary{};
+    bool ebdtSummaryLoaded = false;
 };
 
 TrayAppState g_app;
@@ -173,6 +179,69 @@ uint32_t ComboIndexToSubpixelPhases(int idx) noexcept {
 
 void PersistCurrentSettings() {
     SaveConfigToIni(GetDefaultConfigPath(), g_app.editingCfg, g_app.userExclusions, &g_app.generalSettings);
+}
+
+void RefreshEbdtMirrorStatus(bool ensureCached, bool forceRebuild = false) {
+    g_app.ebdtSummary = forceRebuild
+        ? RebuildSystemEbdtCache()
+        : InspectSystemEbdtMirrorStatus(ensureCached);
+    g_app.ebdtSummaryLoaded = true;
+    if (g_app.shared.IsValid() && !g_app.shared.IsReadOnly()) {
+        InterlockedExchange(&g_app.shared.Get()->ebdtTotalFonts, static_cast<LONG>(g_app.ebdtSummary.totalFonts));
+        InterlockedExchange(&g_app.shared.Get()->ebdtCachedMirrors, static_cast<LONG>(g_app.ebdtSummary.validCount));
+        if (forceRebuild) {
+            g_app.shared.NotifyDisplayChanged();
+        }
+    }
+}
+
+TrayVisualState QueryVisualState();
+
+void ShowEbdtMirrorStatusDialog(HWND owner) {
+    RefreshEbdtMirrorStatus(true);
+    if (owner && IsWindow(owner)) {
+        InvalidateRect(owner, nullptr, FALSE);
+    }
+
+    const bool engineActive = (QueryVisualState() == kVisualActive);
+    const bool ebdtActive   = engineActive && (g_app.editingCfg.ignoreEmbeddedBitmaps != 0);
+    const LONG64 hits       = g_app.shared.IsValid() ? g_app.shared.Get()->totalEbdtMirrorRedirects : 0LL;
+
+    std::wstring body;
+    if (g_app.ebdtSummary.totalFonts == 0) {
+        body += i18n::Tr("gui.ebdt.ind_empty") + L"\n";
+    } else if (ebdtActive && g_app.ebdtSummary.AllValid()) {
+        body += i18n::Tr("gui.ebdt.dlg_hdr_active");
+    } else if (!g_app.ebdtSummary.AllValid()) {
+        body += i18n::Tr("gui.ebdt.dlg_hdr_warn");
+    } else {
+        body += i18n::Tr("gui.ebdt.dlg_hdr_standby");
+    }
+
+    body += i18n::TrFmt("gui.ebdt.dlg_meta",
+        g_app.ebdtSummary.totalFonts, g_app.ebdtSummary.validCount, g_app.ebdtSummary.totalFonts, hits);
+
+    for (const auto& f : g_app.ebdtSummary.fonts) {
+        std::wstring badge;
+        if (!f.mirrorValid) {
+            badge = i18n::Tr("gui.ebdt.row_invalid");
+        } else if (ebdtActive) {
+            badge = i18n::Tr("gui.ebdt.row_active");
+        } else {
+            badge = i18n::Tr("gui.ebdt.row_standby");
+        }
+        std::wstring mirrorLeaf = f.mirrorPath;
+        size_t sl = mirrorLeaf.find_last_of(L"\\/");
+        if (sl != std::wstring::npos) mirrorLeaf = mirrorLeaf.substr(sl + 1);
+
+        wchar_t line[512]{};
+        swprintf_s(line, L"%s  %s (%uf)  ->  %s\n",
+            badge.c_str(), f.fileName.c_str(), f.subFaceCount,
+            mirrorLeaf.empty() ? L"-" : mirrorLeaf.c_str());
+        body += line;
+    }
+
+    MessageBoxW(owner, body.c_str(), i18n::Tr("gui.ebdt.dlg_title").c_str(), MB_OK | MB_ICONINFORMATION);
 }
 
 // Creates a crisp 32x32 32-bit ARGB antialiased status badge icon for the tray & window
@@ -583,6 +652,8 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
     SetDlgItemTextW(hwnd, kCtrlColorEmojiChk,    i18n::Tr("gui.chk.color_emoji").c_str());
     SetDlgItemTextW(hwnd, kCtrlTitlebarEmojiChk, i18n::Tr("gui.chk.titlebar_emoji").c_str());
     SetDlgItemTextW(hwnd, kCtrlIgnoreEbdtChk,    i18n::Tr("gui.chk.ignore_ebdt").c_str());
+    SetDlgItemTextW(hwnd, kCtrlEbdtRefreshBtn,   i18n::Tr("gui.ebdt.btn_refresh").c_str());
+    SetDlgItemTextW(hwnd, kCtrlEbdtStatusBtn,    i18n::Tr("gui.ebdt.btn_status").c_str());
     SetDlgItemTextW(hwnd, kCtrlApplyBtn,         i18n::Tr("gui.btn.apply").c_str());
     SetDlgItemTextW(hwnd, kCtrlResetBtn,         i18n::Tr("gui.btn.reset").c_str());
     SetDlgItemTextW(hwnd, kCtrlRevertBtn,        i18n::Tr("gui.btn.revert").c_str());
@@ -770,6 +841,72 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     SelectObject(hdc, oldPn);
     DeleteObject(borderPen);
 
+    // EBDT Per-Font Mirror Status Confirmation Indicator Bar (Row 4.5, below checkboxes)
+    if (!g_app.ebdtSummaryLoaded) {
+        RefreshEbdtMirrorStatus(true);
+    }
+    const size_t ebdtTotal  = g_app.ebdtSummary.totalFonts;
+    const size_t ebdtValid  = g_app.ebdtSummary.validCount;
+    const bool ebdtOptionOn = (g_app.editingCfg.ignoreEmbeddedBitmaps != 0);
+    const bool ebdtEffective = (st == kVisualActive) && ebdtOptionOn;
+    const LONG64 ebdtHits   = g_app.shared.IsValid() ? g_app.shared.Get()->totalEbdtMirrorRedirects : 0LL;
+
+    COLORREF indBg     = RGB(241, 245, 249);
+    COLORREF indBorder = RGB(148, 163, 184);
+    COLORREF indDot    = RGB(100, 116, 139);
+    COLORREF indText   = RGB(51, 65, 85);
+    std::wstring indMsg;
+
+    if (ebdtTotal == 0) {
+        indMsg = i18n::Tr("gui.ebdt.ind_empty");
+    } else if (ebdtValid < ebdtTotal) {
+        indBg     = RGB(255, 251, 235);
+        indBorder = RGB(245, 158, 11);
+        indDot    = RGB(217, 119, 6);
+        indText   = RGB(146, 64, 14);
+        indMsg    = i18n::TrFmt("gui.ebdt.ind_warn", ebdtValid, ebdtTotal);
+    } else if (ebdtEffective) {
+        indBg     = RGB(236, 253, 245);
+        indBorder = RGB(16, 185, 129);
+        indDot    = RGB(5, 150, 105);
+        indText   = RGB(6, 95, 70);
+        indMsg    = (ebdtHits > 0)
+            ? i18n::TrFmt("gui.ebdt.ind_valid_hits", ebdtValid, ebdtTotal, ebdtHits)
+            : i18n::TrFmt("gui.ebdt.ind_valid_active", ebdtValid, ebdtTotal);
+    } else {
+        indMsg = i18n::TrFmt("gui.ebdt.ind_standby", ebdtValid, ebdtTotal);
+    }
+
+    const int indTop = ScaleDpi(252 + 136, dpi);
+    const int indH   = ScaleDpi(32, dpi);
+    const int indLeft = ScaleDpi(20, dpi);
+    const int indRight = ScaleDpi(600, dpi);
+
+    HBRUSH iBrush = CreateSolidBrush(indBg);
+    HPEN   iPen   = CreatePen(PS_SOLID, 1, indBorder);
+    oldBr = SelectObject(hdc, iBrush);
+    oldPn = SelectObject(hdc, iPen);
+    RoundRect(hdc, indLeft, indTop, indRight, indTop + indH, ScaleDpi(8, dpi), ScaleDpi(8, dpi));
+    SelectObject(hdc, oldBr);
+    SelectObject(hdc, oldPn);
+    DeleteObject(iBrush);
+    DeleteObject(iPen);
+
+    HBRUSH iDotBr = CreateSolidBrush(indDot);
+    HPEN   iDotPn = CreatePen(PS_SOLID, 1, indDot);
+    oldBr = SelectObject(hdc, iDotBr);
+    oldPn = SelectObject(hdc, iDotPn);
+    Ellipse(hdc, indLeft + ScaleDpi(11, dpi), indTop + ScaleDpi(11, dpi), indLeft + ScaleDpi(21, dpi), indTop + ScaleDpi(21, dpi));
+    SelectObject(hdc, oldBr);
+    SelectObject(hdc, oldPn);
+    DeleteObject(iDotBr);
+    DeleteObject(iDotPn);
+
+    SelectObject(hdc, g_app.uiFont ? g_app.uiFont : GetStockObject(DEFAULT_GUI_FONT));
+    SetTextColor(hdc, indText);
+    RECT indRc{ indLeft + ScaleDpi(28, dpi), indTop + ScaleDpi(2, dpi), indRight - ScaleDpi(8, dpi), indTop + indH - ScaleDpi(2, dpi) };
+    DrawTextW(hdc, indMsg.c_str(), -1, &indRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
     SetTextColor(hdc, RGB(100, 116, 139));
     RECT footRc{ margin, rc.bottom - ScaleDpi(28, dpi), margin + contentW, rc.bottom - ScaleDpi(8, dpi) };
     std::wstring footer = i18n::Tr("gui.footer");
@@ -817,22 +954,26 @@ void LayoutControlWindowChildren(HWND hwnd, UINT dpi) {
     place(kCtrlTitlebarEmojiChk, 230, yBase + 106, 280, 24);
     place(kCtrlIgnoreEbdtChk,    520, yBase + 106, 342, 24);
 
-    // Row 5 & 6: Sliders (2x2 clean grid)
-    place(kCtrlStemLabel,           20, yBase + 142, 155, 22);
-    place(kCtrlStemSlider,         178, yBase + 138, 244, 28);
-    place(kCtrlGammaLabel,         446, yBase + 142, 148, 22);
-    place(kCtrlGammaSlider,        598, yBase + 138, 264, 28);
+    // Row 4.5: EBDT Mirror Status Indicator Bar (painted 20..600) + Refresh & Per-Font Check Buttons
+    place(kCtrlEbdtRefreshBtn,   608, yBase + 138, 104, 28);
+    place(kCtrlEbdtStatusBtn,    718, yBase + 138, 144, 28);
 
-    place(kCtrlContrastLabel,       20, yBase + 178, 155, 22);
-    place(kCtrlContrastSlider,     178, yBase + 174, 244, 28);
-    place(kCtrlDarkContrastLabel,  446, yBase + 178, 148, 22);
-    place(kCtrlDarkContrastSlider, 598, yBase + 174, 264, 28);
+    // Row 5 & 6: Sliders (2x2 clean grid)
+    place(kCtrlStemLabel,           20, yBase + 180, 155, 22);
+    place(kCtrlStemSlider,         178, yBase + 176, 244, 28);
+    place(kCtrlGammaLabel,         446, yBase + 180, 148, 22);
+    place(kCtrlGammaSlider,        598, yBase + 176, 264, 28);
+
+    place(kCtrlContrastLabel,       20, yBase + 216, 155, 22);
+    place(kCtrlContrastSlider,     178, yBase + 212, 244, 28);
+    place(kCtrlDarkContrastLabel,  446, yBase + 216, 148, 22);
+    place(kCtrlDarkContrastSlider, 598, yBase + 212, 264, 28);
 
     // Action buttons (4 crisp buttons: Toggle | Save & Apply | Reset Defaults | Emergency Revert)
-    place(kCtrlToggleBtn,  20, yBase + 220, 250, 36);
-    place(kCtrlApplyBtn,  284, yBase + 220, 186, 36);
-    place(kCtrlResetBtn,  484, yBase + 220, 176, 36);
-    place(kCtrlRevertBtn, 674, yBase + 220, 188, 36);
+    place(kCtrlToggleBtn,  20, yBase + 258, 250, 36);
+    place(kCtrlApplyBtn,  284, yBase + 258, 186, 36);
+    place(kCtrlResetBtn,  484, yBase + 258, 176, 36);
+    place(kCtrlRevertBtn, 674, yBase + 258, 188, 36);
 }
 
 LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -870,6 +1011,10 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlTitlebarEmojiChk)), g_app.hInst, nullptr);
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlIgnoreEbdtChk)), g_app.hInst, nullptr);
+            CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlEbdtRefreshBtn)), g_app.hInst, nullptr);
+            CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlEbdtStatusBtn)), g_app.hInst, nullptr);
 
             mkSlider(kCtrlStemLabel,         kCtrlStemSlider,         0,   150);
             mkSlider(kCtrlGammaLabel,        kCtrlGammaSlider,        120, 240);
@@ -997,9 +1142,24 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             } else if (id == kCtrlIgnoreEbdtChk && code == BN_CLICKED) {
                 LRESULT chk = SendDlgItemMessageW(hwnd, kCtrlIgnoreEbdtChk, BM_GETCHECK, 0, 0);
                 g_app.editingCfg.ignoreEmbeddedBitmaps = (chk == BST_CHECKED) ? 1u : 0u;
+                if (g_app.editingCfg.ignoreEmbeddedBitmaps != 0 && !g_app.ebdtSummary.AllValid()) {
+                    RefreshEbdtMirrorStatus(true);
+                }
                 invalidatePreview();
+                InvalidateRect(hwnd, nullptr, FALSE);
+            } else if (id == kCtrlEbdtRefreshBtn) {
+                RefreshEbdtMirrorStatus(true, /*forceRebuild=*/true);
+                BroadcastSystemFontRefresh();
+                InvalidateRect(hwnd, nullptr, FALSE);
+                ShowTrayBalloon(
+                    i18n::Tr("balloon.ebdt_refreshed.title"),
+                    i18n::TrFmt("balloon.ebdt_refreshed.msg", g_app.ebdtSummary.validCount, g_app.ebdtSummary.totalFonts),
+                    NIIF_INFO);
+            } else if (id == kCtrlEbdtStatusBtn) {
+                ShowEbdtMirrorStatusDialog(hwnd);
             } else if (id == kCtrlApplyBtn) {
                 g_app.generalSettings.enabled = true;
+                RefreshEbdtMirrorStatus(true);
                 PersistCurrentSettings();
                 LaunchBackgroundServiceIfNeeded();
                 if (g_app.shared.IsValid()) {
@@ -1070,13 +1230,13 @@ void OpenOrFocusPreviewWindow() {
         0, wc.lpszClassName,
         title.c_str(),
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, sysDpi), ScaleDpi(586, sysDpi),
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, sysDpi), ScaleDpi(628, sysDpi),
         nullptr, nullptr, g_app.hInst, nullptr);
 
     if (g_app.hwndPreview) {
         UINT wndDpi = GetDpiForWindow(g_app.hwndPreview);
         if (wndDpi != sysDpi) {
-            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(586, wndDpi),
+            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(628, wndDpi),
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             RecreateUiFontsForDpi(wndDpi);
             LayoutControlWindowChildren(g_app.hwndPreview, wndDpi);
@@ -1151,6 +1311,8 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 TrayVisualState cur = QueryVisualState();
                 uint32_t gen = g_app.shared.IsValid() ? static_cast<uint32_t>(g_app.shared.Get()->generation) : 0u;
                 LONG procs = g_app.shared.IsValid() ? g_app.shared.Get()->activeHookedProcesses : 0;
+                LONG ebdtCached = g_app.shared.IsValid() ? g_app.shared.Get()->ebdtCachedMirrors : -1;
+                LONG64 ebdtHits = g_app.shared.IsValid() ? g_app.shared.Get()->totalEbdtMirrorRedirects : 0LL;
 
                 if (cur != g_app.lastVisualState || gen != g_app.lastObservedGen) {
                     if (g_app.shared.IsValid()) {
@@ -1167,16 +1329,21 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         }
                     }
                     g_app.lastObservedGen = gen;
+                    g_app.lastObservedEbdtCached = ebdtCached;
+                    g_app.lastObservedEbdtHits = ebdtHits;
                     UpdateTrayIconAndTitle();
                     if (g_app.hwndPreview && IsWindowVisible(g_app.hwndPreview)) {
                         SyncPreviewControls(g_app.hwndPreview);
                         InvalidateRect(g_app.hwndPreview, nullptr, TRUE);
                     }
-                } else if (procs != g_app.lastObservedProcs && g_app.hwndPreview && IsWindowVisible(g_app.hwndPreview)) {
+                } else if ((procs != g_app.lastObservedProcs ||
+                            ebdtCached != g_app.lastObservedEbdtCached ||
+                            ebdtHits != g_app.lastObservedEbdtHits) &&
+                           g_app.hwndPreview && IsWindowVisible(g_app.hwndPreview)) {
                     g_app.lastObservedProcs = procs;
-                    UINT dpi = GetDpiForWindow(g_app.hwndPreview);
-                    RECT bannerRc{ 0, 0, ScaleDpi(1200, dpi), ScaleDpi(80, dpi) };
-                    InvalidateRect(g_app.hwndPreview, &bannerRc, FALSE);
+                    g_app.lastObservedEbdtCached = ebdtCached;
+                    g_app.lastObservedEbdtHits = ebdtHits;
+                    InvalidateRect(g_app.hwndPreview, nullptr, FALSE);
                 }
             }
             return 0;

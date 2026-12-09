@@ -55,9 +55,24 @@ std::wstring LcdFilterModeToName(SaeotLcdFilterMode mode);
 struct EbdtFontInfo {
     std::wstring fileName;
     std::wstring fullPath;
+    std::wstring mirrorPath;
     uint32_t     subFaceCount = 1;
     bool         hasEbdt      = false;
     bool         hasEblc      = false;
+    bool         mirrorCached = false;
+    bool         mirrorValid  = false;
+};
+
+// Aggregated EBDT mirror cache & per-font validity snapshot across all installed system/user fonts.
+struct EbdtMirrorSummary {
+    size_t totalFonts  = 0;
+    size_t cachedCount = 0;
+    size_t validCount  = 0;
+    std::vector<EbdtFontInfo> fonts;
+
+    bool AllValid() const noexcept {
+        return totalFonts == 0 || validCount == totalFonts;
+    }
 };
 
 // Fast header-only inspection of a TTF/OTF/TTC file for non-color embedded bitmap tables (EBDT/EBLC/bdat).
@@ -66,5 +81,31 @@ bool InspectFontFileForEbdt(const std::wstring& filePath, EbdtFontInfo* outInfo 
 // Scans installed system (C:\Windows\Fonts) and user (%LOCALAPPDATA%\Microsoft\Windows\Fonts) fonts
 // and returns all fonts containing EBDT/EBLC/bdat embedded bitmap tables (excluding color emoji fonts).
 std::vector<EbdtFontInfo> EnumerateSystemEbdtFonts();
+
+// Strips non-color embedded bitmap tables (EBDT/EBLC/EBSC/bdat/bloc) and normalizes 'gasp'
+// grayscale/symmetric smoothing flags in-place inside a TTF/OTF/TTC binary buffer.
+// Preserves all vector outlines and refuses to modify color emoji or bitmap-only fonts.
+bool StripEbdtFromSfntBuffer(std::vector<uint8_t>& fontBytes);
+
+// Verifies that mirrorPath is a readable, structurally valid TTF/OTF/TTC file containing
+// ZERO non-color embedded bitmap tables (EBDT/EBLC/EBSC/bdat/bloc).
+bool VerifyStrippedEbdtMirrorFile(const std::wstring& mirrorPath);
+
+// Ensures an EBDT-stripped mirror copy of srcFontPath exists in saeot's cache directory
+// (without ever modifying C:\Windows\Fonts!) with AppContainer/LPAC read ACLs so Chromium/Edge
+// DWriteFontProxyImpl / FontDataServiceImpl can pass it safely to CIG-protected renderers.
+// Set forceRebuild=true to regenerate the mirror file & re-apply AppContainer/LPAC ACLs cleanly.
+bool EnsureEbdtStrippedFontCopy(const std::wstring& srcFontPath, std::wstring& outStrippedPath, bool forceRebuild = false);
+
+// Inspects (and optionally caches) every installed system/user EBDT font and validates each mirror file.
+EbdtMirrorSummary InspectSystemEbdtMirrorStatus(bool ensureCached = false);
+
+// Re-scans all installed system/user EBDT fonts, purges orphaned stale mirrors, rebuilds/re-verifies
+// every mirror copy with fresh AppContainer/LPAC ACLs, and returns the updated summary.
+EbdtMirrorSummary RebuildSystemEbdtCache();
+
+// Pre-warms EBDT-stripped mirror copies for all installed system/user EBDT fonts.
+// Returns the number of verified EBDT-stripped mirror files ready on disk.
+size_t WarmupSystemEbdtCache();
 
 } // namespace saeot

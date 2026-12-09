@@ -1,5 +1,6 @@
 #include "saeot_config.h"
 #include "saeot_i18n.h"
+#include "saeot_safety.h"
 #include <shlobj.h>
 #include <algorithm>
 #include <cwctype>
@@ -462,10 +463,12 @@ bool ScanSfntTableDirForEbdt(std::ifstream& ifs, uint64_t offset, uint64_t fileS
         const uint32_t tag = ReadBE32(dir.data() + static_cast<size_t>(i) * 16u);
         if (tag == MakeTagBE('E', 'B', 'D', 'T') || tag == MakeTagBE('b', 'd', 'a', 't')) {
             outHasEbdt = true;
-        } else if (tag == MakeTagBE('E', 'B', 'L', 'C') || tag == MakeTagBE('b', 'l', 'o', 'c')) {
+        } else if (tag == MakeTagBE('E', 'B', 'L', 'C') || tag == MakeTagBE('E', 'B', 'S', 'C') ||
+                   tag == MakeTagBE('b', 'l', 'o', 'c')) {
             outHasEblc = true;
-        } else if (tag == MakeTagBE('C', 'B', 'D', 'T') || tag == MakeTagBE('C', 'O', 'L', 'R') ||
-                   tag == MakeTagBE('s', 'b', 'i', 'x')) {
+        } else if (tag == MakeTagBE('C', 'B', 'D', 'T') || tag == MakeTagBE('C', 'B', 'L', 'C') ||
+                   tag == MakeTagBE('C', 'O', 'L', 'R') || tag == MakeTagBE('s', 'b', 'i', 'x') ||
+                   tag == MakeTagBE('S', 'V', 'G', ' ')) {
             outIsColorFont = true;
         }
     }
@@ -566,6 +569,527 @@ std::vector<EbdtFontInfo> EnumerateSystemEbdtFonts() {
         return ToLower(a.fileName) < ToLower(b.fileName);
     });
     return results;
+}
+
+namespace {
+
+inline void WriteBE16(uint8_t* p, uint16_t v) noexcept {
+    p[0] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    p[1] = static_cast<uint8_t>(v & 0xFFu);
+}
+
+inline void WriteBE32(uint8_t* p, uint32_t v) noexcept {
+    p[0] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    p[1] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+    p[2] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    p[3] = static_cast<uint8_t>(v & 0xFFu);
+}
+
+inline bool IsEbdtTableTagBE(uint32_t tag) noexcept {
+    return tag == MakeTagBE('E', 'B', 'D', 'T') ||
+           tag == MakeTagBE('E', 'B', 'L', 'C') ||
+           tag == MakeTagBE('E', 'B', 'S', 'C') ||
+           tag == MakeTagBE('b', 'd', 'a', 't') ||
+           tag == MakeTagBE('b', 'l', 'o', 'c');
+}
+
+inline bool IsColorFontTableTagBE(uint32_t tag) noexcept {
+    return tag == MakeTagBE('C', 'B', 'D', 'T') ||
+           tag == MakeTagBE('C', 'B', 'L', 'C') ||
+           tag == MakeTagBE('C', 'O', 'L', 'R') ||
+           tag == MakeTagBE('s', 'b', 'i', 'x') ||
+           tag == MakeTagBE('S', 'V', 'G', ' ');
+}
+
+inline bool IsOutlineTableTagBE(uint32_t tag) noexcept {
+    return tag == MakeTagBE('g', 'l', 'y', 'f') ||
+           tag == MakeTagBE('C', 'F', 'F', ' ') ||
+           tag == MakeTagBE('C', 'F', 'F', '2');
+}
+
+uint32_t ComputeOpenTypeChecksum(const uint8_t* data, size_t len) noexcept {
+    uint32_t sum = 0;
+    size_t i = 0;
+    for (; i + 4 <= len; i += 4) {
+        sum += ReadBE32(data + i);
+    }
+    if (i < len) {
+        uint8_t tail[4]{};
+        for (size_t k = 0; i + k < len; ++k) {
+            tail[k] = data[i + k];
+        }
+        sum += ReadBE32(tail);
+    }
+    return sum;
+}
+
+uint64_t HashWideStringAndMeta(const std::wstring& pathLower, uint64_t fileSize, uint32_t ftLow, uint32_t ftHigh) noexcept {
+    uint64_t h = 14695981039346656037ULL ^ 0xEBD7CACE00000001ULL;
+    auto mix = [&](const void* data, size_t len) {
+        const uint8_t* p = static_cast<const uint8_t*>(data);
+        for (size_t i = 0; i < len; ++i) {
+            h ^= p[i];
+            h *= 1099511628211ULL;
+        }
+    };
+    mix(pathLower.data(), pathLower.size() * sizeof(wchar_t));
+    mix(&fileSize, sizeof(fileSize));
+    mix(&ftLow, sizeof(ftLow));
+    mix(&ftHigh, sizeof(ftHigh));
+    return h;
+}
+
+bool IsPathInsideEbdtCache(const std::wstring& pathLower) {
+    return pathLower.find(L"\\saeot\\ebdt_cache\\") != std::wstring::npos;
+}
+
+bool TryWriteStrippedFontAtomic(const std::wstring& dir, const std::wstring& fileName,
+                                const std::vector<uint8_t>& bytes, std::wstring& outPath,
+                                bool forceOverwrite = false) {
+    if (dir.empty()) return false;
+    CreateDirectoryW(dir.c_str(), nullptr);
+    GrantAppContainerReadExecuteAcl(dir);
+
+    std::wstring finalPath = dir + L"\\" + fileName;
+    if (!forceOverwrite && GetFileAttributesW(finalPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        outPath = finalPath;
+        return true;
+    }
+
+    wchar_t tmpSuffix[64]{};
+    swprintf_s(tmpSuffix, L".tmp.%lu.%lu", GetCurrentProcessId(), GetCurrentThreadId());
+    std::wstring tmpPath = finalPath + tmpSuffix;
+
+    HANDLE hOut = CreateFileW(
+        tmpPath.c_str(),
+        GENERIC_WRITE,
+        0,
+        nullptr,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (hOut == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+
+    bool writeOk = true;
+    size_t offset = 0;
+    while (offset < bytes.size()) {
+        DWORD chunk = static_cast<DWORD>(std::min<size_t>(bytes.size() - offset, 1024u * 1024u));
+        DWORD written = 0;
+        if (!WriteFile(hOut, bytes.data() + offset, chunk, &written, nullptr) || written != chunk) {
+            writeOk = false;
+            break;
+        }
+        offset += chunk;
+    }
+    CloseHandle(hOut);
+
+    if (!writeOk) {
+        DeleteFileW(tmpPath.c_str());
+        return false;
+    }
+
+    GrantAppContainerReadExecuteAcl(tmpPath);
+    if (!MoveFileExW(tmpPath.c_str(), finalPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(tmpPath.c_str());
+        // Another process (e.g. Chromium renderer) may have finalPath mapped read-only right now;
+        // re-apply ACLs and reuse it if it is already verified valid.
+        if (GetFileAttributesW(finalPath.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            VerifyStrippedEbdtMirrorFile(finalPath)) {
+            GrantAppContainerReadExecuteAcl(finalPath);
+            outPath = finalPath;
+            return true;
+        }
+        return false;
+    }
+
+    GrantAppContainerReadExecuteAcl(finalPath);
+    outPath = finalPath;
+    return true;
+}
+
+bool BuildEbdtMirrorCacheFileName(const std::wstring& srcFontPath, std::wstring& outFileName, uint64_t* outFileSize = nullptr) {
+    if (srcFontPath.empty()) return false;
+    std::wstring pathLower = ToLower(srcFontPath);
+    if (IsPathInsideEbdtCache(pathLower)) return false;
+
+    WIN32_FILE_ATTRIBUTE_DATA attr{};
+    if (!GetFileAttributesExW(srcFontPath.c_str(), GetFileExInfoStandard, &attr) ||
+        (attr.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        return false;
+    }
+
+    const uint64_t fileSize = (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) | attr.nFileSizeLow;
+    if (fileSize < 16 || fileSize > 64ULL * 1024ULL * 1024ULL) {
+        return false;
+    }
+
+    size_t sl = srcFontPath.find_last_of(L"\\/");
+    std::wstring baseName = (sl == std::wstring::npos) ? srcFontPath : srcFontPath.substr(sl + 1);
+    size_t dot = baseName.find_last_of(L'.');
+    std::wstring stem = (dot == std::wstring::npos) ? baseName : baseName.substr(0, dot);
+    std::wstring ext  = (dot == std::wstring::npos) ? L".ttf" : ToLower(baseName.substr(dot));
+
+    const uint64_t keyHash = HashWideStringAndMeta(pathLower, fileSize, attr.ftLastWriteTime.dwLowDateTime, attr.ftLastWriteTime.dwHighDateTime);
+    wchar_t hashBuf[32]{};
+    swprintf_s(hashBuf, L"_%016llx", static_cast<unsigned long long>(keyHash));
+    outFileName = stem + hashBuf + ext;
+    if (outFileSize) *outFileSize = fileSize;
+    return true;
+}
+
+bool FindExistingEbdtMirrorPath(const std::wstring& srcFontPath, std::wstring& outMirrorPath) {
+    std::wstring cacheFileName;
+    if (!BuildEbdtMirrorCacheFileName(srcFontPath, cacheFileName, nullptr)) {
+        return false;
+    }
+    const std::wstring sysCandidate  = GetSaeotDataDir() + L"\\ebdt_cache\\" + cacheFileName;
+    if (GetFileAttributesW(sysCandidate.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        outMirrorPath = sysCandidate;
+        return true;
+    }
+    const std::wstring userCandidate = GetSaeotUserDataDir() + L"\\ebdt_cache\\" + cacheFileName;
+    if (GetFileAttributesW(userCandidate.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        outMirrorPath = userCandidate;
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+bool VerifyStrippedEbdtMirrorFile(const std::wstring& mirrorPath) {
+    if (mirrorPath.empty()) return false;
+    std::ifstream ifs(mirrorPath, std::ios::binary | std::ios::ate);
+    if (!ifs.is_open()) return false;
+    const std::streamoff endPos = ifs.tellg();
+    if (endPos < 16) return false;
+    const uint64_t fileSize = static_cast<uint64_t>(endPos);
+
+    ifs.seekg(0, std::ios::beg);
+    uint8_t magic[12]{};
+    if (!ifs.read(reinterpret_cast<char*>(magic), 12)) return false;
+
+    bool hasEbdt = false;
+    bool hasEblc = false;
+    bool isColor = false;
+    bool validHeader = false;
+
+    if (ReadBE32(magic) == MakeTagBE('t', 't', 'c', 'f')) {
+        const uint32_t numFonts = ReadBE32(magic + 8);
+        if (numFonts == 0 || numFonts > 64) return false;
+        if (12ULL + static_cast<uint64_t>(numFonts) * 4ULL > fileSize) return false;
+        std::vector<uint8_t> offBuf(static_cast<size_t>(numFonts) * 4u);
+        if (!ifs.read(reinterpret_cast<char*>(offBuf.data()), static_cast<std::streamsize>(offBuf.size()))) {
+            return false;
+        }
+        validHeader = true;
+        for (uint32_t i = 0; i < numFonts; ++i) {
+            const uint32_t faceOff = ReadBE32(offBuf.data() + static_cast<size_t>(i) * 4u);
+            if (!ScanSfntTableDirForEbdt(ifs, faceOff, fileSize, hasEbdt, hasEblc, isColor)) {
+                validHeader = false;
+                break;
+            }
+        }
+    } else {
+        validHeader = ScanSfntTableDirForEbdt(ifs, 0, fileSize, hasEbdt, hasEblc, isColor);
+    }
+
+    return validHeader && !hasEbdt && !hasEblc && !isColor;
+}
+
+bool StripEbdtFromSfntBuffer(std::vector<uint8_t>& fontBytes) {
+    const size_t fileSize = fontBytes.size();
+    if (fileSize < 16 || fileSize > 64ULL * 1024ULL * 1024ULL) {
+        return false;
+    }
+
+    uint8_t* buf = fontBytes.data();
+    const bool isTtc = (ReadBE32(buf) == MakeTagBE('t', 't', 'c', 'f'));
+    std::vector<size_t> faceOffsets;
+
+    if (isTtc) {
+        const uint32_t numFonts = ReadBE32(buf + 8);
+        if (numFonts == 0 || numFonts > 64) return false;
+        if (12u + static_cast<size_t>(numFonts) * 4u > fileSize) return false;
+        faceOffsets.reserve(numFonts);
+        for (uint32_t i = 0; i < numFonts; ++i) {
+            faceOffsets.push_back(static_cast<size_t>(ReadBE32(buf + 12u + static_cast<size_t>(i) * 4u)));
+        }
+    } else {
+        faceOffsets.push_back(0);
+    }
+
+    // Pass 1: Validate every face; refuse color fonts, bitmap-only fonts, or fonts without EBDT/EBLC.
+    bool anyEbdt = false;
+    for (size_t faceOff : faceOffsets) {
+        if (faceOff + 12u > fileSize) return false;
+        const uint32_t sfntVer = ReadBE32(buf + faceOff);
+        if (sfntVer != 0x00010000u && sfntVer != MakeTagBE('O', 'T', 'T', 'O') &&
+            sfntVer != MakeTagBE('t', 'r', 'u', 'e')) {
+            return false;
+        }
+        const uint16_t numTables = ReadBE16(buf + faceOff + 4u);
+        if (numTables == 0 || numTables > 256) return false;
+        if (faceOff + 12u + static_cast<size_t>(numTables) * 16u > fileSize) return false;
+
+        bool faceHasOutline = false;
+        bool faceHasEbdt = false;
+        for (uint16_t i = 0; i < numTables; ++i) {
+            const uint32_t tag = ReadBE32(buf + faceOff + 12u + static_cast<size_t>(i) * 16u);
+            if (IsColorFontTableTagBE(tag)) return false;
+            if (IsOutlineTableTagBE(tag)) faceHasOutline = true;
+            if (IsEbdtTableTagBE(tag)) faceHasEbdt = true;
+        }
+        if (faceHasEbdt && !faceHasOutline) {
+            return false; // Pure bitmap-only font with no vector outlines — never strip!
+        }
+        if (faceHasEbdt) {
+            anyEbdt = true;
+        }
+    }
+
+    if (!anyEbdt) {
+        return false;
+    }
+
+    // Pass 2: Strip EBDT/EBLC/EBSC/bdat/bloc (and invalidated DSIG) in-place, preserving all
+    // remaining table offsets & shared TTC tables, and normalize 'gasp' for smooth grayscale rendering.
+    size_t singleHeadOff = 0;
+    size_t singleHeadLen = 0;
+
+    for (size_t faceOff : faceOffsets) {
+        const uint16_t origNumTables = ReadBE16(buf + faceOff + 4u);
+        const size_t dirBase = faceOff + 12u;
+
+        std::vector<uint8_t> keptRecords;
+        keptRecords.reserve(static_cast<size_t>(origNumTables) * 16u);
+        uint16_t newNumTables = 0;
+
+        for (uint16_t i = 0; i < origNumTables; ++i) {
+            const uint8_t* rec = buf + dirBase + static_cast<size_t>(i) * 16u;
+            const uint32_t tag = ReadBE32(rec);
+            if (IsEbdtTableTagBE(tag) || tag == MakeTagBE('D', 'S', 'I', 'G')) {
+                continue;
+            }
+            keptRecords.insert(keptRecords.end(), rec, rec + 16u);
+            ++newNumTables;
+        }
+        if (newNumTables == 0) return false;
+
+        // Compact remaining table records & zero freed trailing directory slots
+        std::memcpy(buf + dirBase, keptRecords.data(), keptRecords.size());
+        const size_t freedBytes = static_cast<size_t>(origNumTables - newNumTables) * 16u;
+        if (freedBytes > 0) {
+            std::memset(buf + dirBase + keptRecords.size(), 0, freedBytes);
+        }
+
+        // Recompute OpenType binary-search header fields for newNumTables
+        uint16_t maxPow2 = 1;
+        uint16_t entrySelector = 0;
+        while (static_cast<uint32_t>(maxPow2) * 2u <= newNumTables) {
+            maxPow2 = static_cast<uint16_t>(maxPow2 * 2u);
+            ++entrySelector;
+        }
+        const uint16_t searchRange = static_cast<uint16_t>(maxPow2 * 16u);
+        const uint16_t rangeShift  = static_cast<uint16_t>(newNumTables * 16u - searchRange);
+
+        WriteBE16(buf + faceOff + 4u,  newNumTables);
+        WriteBE16(buf + faceOff + 6u,  searchRange);
+        WriteBE16(buf + faceOff + 8u,  entrySelector);
+        WriteBE16(buf + faceOff + 10u, rangeShift);
+
+        // Normalize 'gasp' table in-place (set GASP_DOGRAY | GASP_SYMMETRIC_SMOOTHING so
+        // unhooked DirectWrite in Chromium CIG renderers never downgrades to ALIASED!)
+        // and refresh 'head' table checksum.
+        for (uint16_t i = 0; i < newNumTables; ++i) {
+            uint8_t* rec = buf + dirBase + static_cast<size_t>(i) * 16u;
+            const uint32_t tag = ReadBE32(rec);
+            const size_t tOff  = static_cast<size_t>(ReadBE32(rec + 8u));
+            const size_t tLen  = static_cast<size_t>(ReadBE32(rec + 12u));
+            if (tOff + tLen > fileSize) continue;
+
+            if (tag == MakeTagBE('g', 'a', 's', 'p') && tLen >= 8u) {
+                const uint16_t numRanges = ReadBE16(buf + tOff + 2u);
+                if (4u + static_cast<size_t>(numRanges) * 4u <= tLen) {
+                    WriteBE16(buf + tOff, 1u); // version 1 enables DirectWrite symmetric flags
+                    for (uint16_t r = 0; r < numRanges; ++r) {
+                        uint8_t* behPtr = buf + tOff + 4u + static_cast<size_t>(r) * 4u + 2u;
+                        uint16_t beh = ReadBE16(behPtr);
+                        beh |= 0x000Au; // GASP_DOGRAY (0x0002) | GASP_SYMMETRIC_SMOOTHING (0x0008)
+                        WriteBE16(behPtr, beh);
+                    }
+                    WriteBE32(rec + 4u, ComputeOpenTypeChecksum(buf + tOff, tLen));
+                }
+            } else if (tag == MakeTagBE('h', 'e', 'a', 'd') && tLen >= 54u) {
+                WriteBE32(buf + tOff + 8u, 0u); // Zero checkSumAdjustment before computing checksum
+                WriteBE32(rec + 4u, ComputeOpenTypeChecksum(buf + tOff, tLen));
+                if (!isTtc) {
+                    singleHeadOff = tOff;
+                    singleHeadLen = tLen;
+                }
+            }
+        }
+    }
+
+    if (isTtc) {
+        // Clear TTC v2.0 DSIG pointer if present so strict validators see no stale signature
+        const uint32_t ttcVer = ReadBE32(buf + 4u);
+        const uint32_t numFonts = ReadBE32(buf + 8u);
+        const size_t dsigOff = 12u + static_cast<size_t>(numFonts) * 4u;
+        if (ttcVer >= 0x00020000u && dsigOff + 12u <= fileSize &&
+            ReadBE32(buf + dsigOff) == MakeTagBE('D', 'S', 'I', 'G')) {
+            std::memset(buf + dsigOff, 0, 12u);
+        }
+    } else if (singleHeadLen >= 54u && singleHeadOff + singleHeadLen <= fileSize) {
+        const uint32_t fileSum = ComputeOpenTypeChecksum(buf, fileSize);
+        WriteBE32(buf + singleHeadOff + 8u, 0xB1B0AFBAu - fileSum);
+    }
+
+    return true;
+}
+
+bool EnsureEbdtStrippedFontCopy(const std::wstring& srcFontPath, std::wstring& outStrippedPath, bool forceRebuild) {
+    uint64_t fileSize = 0;
+    std::wstring cacheFileName;
+    if (!BuildEbdtMirrorCacheFileName(srcFontPath, cacheFileName, &fileSize)) {
+        return false;
+    }
+
+    // Fast header-only check: skip non-EBDT & color emoji fonts without reading the whole file
+    if (!InspectFontFileForEbdt(srcFontPath, nullptr)) {
+        return false;
+    }
+
+    const std::wstring sysCacheDir  = GetSaeotDataDir() + L"\\ebdt_cache";
+    const std::wstring userCacheDir = GetSaeotUserDataDir() + L"\\ebdt_cache";
+
+    // Fast path: already pre-warmed and verified valid in %ProgramData% or %LOCALAPPDATA%!
+    if (!forceRebuild) {
+        const std::wstring sysCandidate = sysCacheDir + L"\\" + cacheFileName;
+        if (GetFileAttributesW(sysCandidate.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            if (VerifyStrippedEbdtMirrorFile(sysCandidate)) {
+                outStrippedPath = sysCandidate;
+                return true;
+            }
+            DeleteFileW(sysCandidate.c_str());
+        }
+        const std::wstring userCandidate = userCacheDir + L"\\" + cacheFileName;
+        if (GetFileAttributesW(userCandidate.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            if (VerifyStrippedEbdtMirrorFile(userCandidate)) {
+                outStrippedPath = userCandidate;
+                return true;
+            }
+            DeleteFileW(userCandidate.c_str());
+        }
+    }
+
+    // Read source font read-only (never modifies C:\Windows\Fonts!) and strip EBDT/EBLC in memory
+    std::ifstream ifs(srcFontPath, std::ios::binary);
+    if (!ifs.is_open()) return false;
+    std::vector<uint8_t> bytes(static_cast<size_t>(fileSize));
+    if (!ifs.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(fileSize))) {
+        return false;
+    }
+    ifs.close();
+
+    if (!StripEbdtFromSfntBuffer(bytes)) {
+        return false;
+    }
+
+    // Prefer shared %ProgramData%\saeot\ebdt_cache (accessible to all users & services),
+    // falling back cleanly to %LOCALAPPDATA%\saeot\ebdt_cache for non-elevated processes.
+    if (TryWriteStrippedFontAtomic(sysCacheDir, cacheFileName, bytes, outStrippedPath, forceRebuild)) {
+        return true;
+    }
+    if (_wcsicmp(userCacheDir.c_str(), sysCacheDir.c_str()) != 0 &&
+        TryWriteStrippedFontAtomic(userCacheDir, cacheFileName, bytes, outStrippedPath, forceRebuild)) {
+        return true;
+    }
+    return false;
+}
+
+EbdtMirrorSummary RebuildSystemEbdtCache() {
+    EbdtMirrorSummary summary{};
+    summary.fonts = EnumerateSystemEbdtFonts();
+    summary.totalFonts = summary.fonts.size();
+
+    // Compute active expected mirror filenames so orphaned stale files can be pruned safely
+    std::vector<std::wstring> activeNames;
+    activeNames.reserve(summary.fonts.size());
+    for (const auto& f : summary.fonts) {
+        std::wstring fname;
+        if (BuildEbdtMirrorCacheFileName(f.fullPath, fname, nullptr)) {
+            activeNames.push_back(ToLower(fname));
+        }
+    }
+
+    auto pruneOrphans = [&](const std::wstring& dir) {
+        if (dir.empty()) return;
+        WIN32_FIND_DATAW fd{};
+        HANDLE hFind = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+        if (hFind == INVALID_HANDLE_VALUE) return;
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            std::wstring nameLow = ToLower(fd.cFileName);
+            bool isActive = false;
+            for (const auto& a : activeNames) {
+                if (nameLow == a) {
+                    isActive = true;
+                    break;
+                }
+            }
+            if (!isActive) {
+                DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+            }
+        } while (FindNextFileW(hFind, &fd));
+        FindClose(hFind);
+    };
+
+    const std::wstring sysCacheDir  = GetSaeotDataDir() + L"\\ebdt_cache";
+    const std::wstring userCacheDir = GetSaeotUserDataDir() + L"\\ebdt_cache";
+    pruneOrphans(sysCacheDir);
+    if (_wcsicmp(userCacheDir.c_str(), sysCacheDir.c_str()) != 0) {
+        pruneOrphans(userCacheDir);
+    }
+
+    for (auto& f : summary.fonts) {
+        std::wstring mPath;
+        if (EnsureEbdtStrippedFontCopy(f.fullPath, mPath, /*forceRebuild=*/true) && !mPath.empty()) {
+            f.mirrorPath   = mPath;
+            f.mirrorCached = (GetFileAttributesW(mPath.c_str()) != INVALID_FILE_ATTRIBUTES);
+            f.mirrorValid  = f.mirrorCached && VerifyStrippedEbdtMirrorFile(mPath);
+            if (f.mirrorCached) ++summary.cachedCount;
+            if (f.mirrorValid)  ++summary.validCount;
+        }
+    }
+    return summary;
+}
+
+EbdtMirrorSummary InspectSystemEbdtMirrorStatus(bool ensureCached) {
+    EbdtMirrorSummary summary{};
+    summary.fonts = EnumerateSystemEbdtFonts();
+    summary.totalFonts = summary.fonts.size();
+
+    for (auto& f : summary.fonts) {
+        std::wstring mPath;
+        bool hasMirror = ensureCached
+            ? EnsureEbdtStrippedFontCopy(f.fullPath, mPath)
+            : FindExistingEbdtMirrorPath(f.fullPath, mPath);
+        if (hasMirror && !mPath.empty()) {
+            f.mirrorPath   = mPath;
+            f.mirrorCached = (GetFileAttributesW(mPath.c_str()) != INVALID_FILE_ATTRIBUTES);
+            f.mirrorValid  = f.mirrorCached && VerifyStrippedEbdtMirrorFile(mPath);
+            if (f.mirrorCached) ++summary.cachedCount;
+            if (f.mirrorValid)  ++summary.validCount;
+        }
+    }
+    return summary;
+}
+
+size_t WarmupSystemEbdtCache() {
+    return InspectSystemEbdtMirrorStatus(true).validCount;
 }
 
 } // namespace saeot

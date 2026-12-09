@@ -39,6 +39,7 @@ struct HookRuntimeState {
 
     void RecordGdiCall(uint32_t glyphCount) noexcept;
     void RecordDWriteCall(uint32_t glyphCount) noexcept;
+    void RecordEbdtMirrorRedirect() noexcept;
     void RecordFaultAndTripBreaker(const wchar_t* site, DWORD exceptionCode) noexcept;
 };
 

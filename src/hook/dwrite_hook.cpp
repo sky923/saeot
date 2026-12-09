@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <cwctype>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -41,6 +42,25 @@ static bool IsSkiaChromiumProcess() noexcept {
     static const bool cached = DetectSkiaChromiumProcess();
     return cached;
 }
+
+static bool ShouldRedirectLocalLoaderForEbdt() noexcept {
+    static const bool cached = DetectSkiaChromiumProcess() || (GetCurrentProcessNameLower() == L"saeot_tests.exe");
+    return cached;
+}
+
+static thread_local bool t_bypassLocalLoaderRedirect = false;
+
+struct LocalLoaderBypassGuard {
+    bool prev;
+    LocalLoaderBypassGuard() noexcept : prev(t_bypassLocalLoaderRedirect) {
+        t_bypassLocalLoaderRedirect = true;
+    }
+    ~LocalLoaderBypassGuard() noexcept {
+        t_bypassLocalLoaderRedirect = prev;
+    }
+};
+
+static void HookLocalFontFileLoaderIfNew(IDWriteLocalFontFileLoader* localLoader);
 
 // Extracts and caches raw TTF/OTF/TTC font bytes from an IDWriteFontFace into MacOSFreeTypeEngine.
 // CRITICAL: Firefox / Chrome / Electron constantly create and destroy dynamic @font-face web-font
@@ -191,8 +211,12 @@ static bool ExtractFontFaceToFreeType(IDWriteFontFace* fontFace, uint64_t& outFa
 
         // FAST PATH (Zero private RAM!): If this is a local disk font (C:\Windows\Fonts\*.ttf/.ttc),
         // map it read-only via OS file mapping so all processes share a single physical RAM copy!
+        // Always read the original (un-redirected) font file for FreeType so hooked processes can
+        // toggle IgnoreEmbeddedBitmaps ON/OFF instantaneously without reloading faces.
         IDWriteLocalFontFileLoader* localLoader = nullptr;
         if (SUCCEEDED(loader->QueryInterface(__uuidof(IDWriteLocalFontFileLoader), reinterpret_cast<void**>(&localLoader))) && localLoader) {
+            HookLocalFontFileLoaderIfNew(localLoader);
+            LocalLoaderBypassGuard bypass;
             UINT32 pathLen = 0;
             if (SUCCEEDED(localLoader->GetFilePathLengthFromKey(refKey, refKeySize, &pathLen)) && pathLen > 0 && pathLen < 2048) {
                 std::wstring filePath(pathLen + 1, L'\0');
@@ -210,7 +234,9 @@ static bool ExtractFontFaceToFreeType(IDWriteFontFace* fontFace, uint64_t& outFa
         }
 
         // Fallback for non-local / embedded / web / Chromium DWriteFontProxy fonts: read from IDWriteFontFileStream
-        if (!ok && SUCCEEDED(loader->CreateStreamFromKey(refKey, refKeySize, &stream)) && stream) {
+        if (!ok) {
+            LocalLoaderBypassGuard bypass;
+            if (SUCCEEDED(loader->CreateStreamFromKey(refKey, refKeySize, &stream)) && stream) {
             UINT64 fileSize = 0;
             if (SUCCEEDED(stream->GetFileSize(&fileSize)) && fileSize >= 16 && fileSize <= 64ULL * 1024ULL * 1024ULL) {
                 const void* fragStart = nullptr;
@@ -256,6 +282,7 @@ static bool ExtractFontFaceToFreeType(IDWriteFontFace* fontFace, uint64_t& outFa
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -636,6 +663,11 @@ static void* g_targetDWriteCreateFactory = nullptr;
 static std::mutex g_vtableHookMutex;
 static constexpr size_t kMaxSeenFaceVtables = 4;
 static std::atomic<void*> g_seenFaceVtables[kMaxSeenFaceVtables]{};
+static std::atomic<void*> g_seenLocalLoaderVtables[kMaxSeenFaceVtables]{};
+static std::mutex g_ebdtRedirectMutex;
+static std::unordered_map<std::wstring, std::wstring> g_ebdtRedirectCache;
+static LONG g_ebdtRedirectCacheGen = -1;
+static IDWriteFactory* g_redirectIsolatedFactory = nullptr;
 
 template <typename Tag, typename Ret, typename... Args>
 struct VTableSlotTable {
@@ -846,6 +878,190 @@ struct TagTryGetFontTable {
 using TblTryGetFontTable = VTableSlotTable<
     TagTryGetFontTable, HRESULT, IDWriteFontFace*, UINT32, const void**, UINT32*, void**, BOOL*>;
 
+// ============================================================================
+// Chromium / Edge DWriteFontProxyImpl & FontDataServiceImpl EBDT Interception
+// In Chrome / Edge / WebView2, renderer processes run under Code Integrity Guard
+// (CIG / MicrosoftSignedOnly) and cannot load unsigned hook DLLs. They obtain
+// system font files from the hooked Browser process via IDWriteLocalFontFileLoader
+// (GetFilePathLengthFromKey / GetFilePathFromKey / CreateStreamFromKey).
+// When IgnoreEmbeddedBitmaps == 1, redirecting EBDT-bearing fonts to a cached
+// EBDT-stripped mirror outside C:\Windows\Fonts causes Chromium's DWriteFontProxyImpl
+// to open the mirror file and pass its base::File handle over Mojo IPC to the CIG
+// renderer — removing EBDT/EBLC cleanly with ZERO system font modification!
+// ============================================================================
+static IDWriteFactory* GetIsolatedFactoryForEbdtRedirect() {
+    std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
+    if (!g_redirectIsolatedFactory && g_origDWriteCreateFactory) {
+        IUnknown* unk = nullptr;
+        if (SUCCEEDED(g_origDWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), &unk)) && unk) {
+            unk->QueryInterface(__uuidof(IDWriteFactory), reinterpret_cast<void**>(&g_redirectIsolatedFactory));
+            unk->Release();
+        }
+    }
+    return g_redirectIsolatedFactory;
+}
+
+static bool ResolveEbdtStrippedPathForLocalKey(
+    IDWriteLocalFontFileLoader* self,
+    const void* refKey,
+    UINT32 refKeySize,
+    std::wstring& outStripped)
+{
+    if (!self || !refKey || refKeySize == 0) return false;
+    if (!ShouldRedirectLocalLoaderForEbdt() || t_bypassLocalLoaderRedirect) return false;
+    if (!GetHookState().IsDWriteActive()) return false;
+    if (GetHookState().GetEffectiveConfig().ignoreEmbeddedBitmaps == 0) return false;
+
+    LocalLoaderBypassGuard bypass;
+    UINT32 origLen = 0;
+    if (FAILED(self->GetFilePathLengthFromKey(refKey, refKeySize, &origLen)) || origLen == 0 || origLen >= 2048) {
+        return false;
+    }
+
+    std::wstring origPath(origLen + 1u, L'\0');
+    if (FAILED(self->GetFilePathFromKey(refKey, refKeySize, origPath.data(), origLen + 1u))) {
+        return false;
+    }
+    origPath.resize(origLen);
+
+    std::wstring keyLower = origPath;
+    std::transform(keyLower.begin(), keyLower.end(), keyLower.begin(), [](wchar_t c) {
+        return static_cast<wchar_t>(std::towlower(c));
+    });
+
+    const LONG curGen = GetHookState().shared.IsValid() ? GetHookState().shared.Get()->generation : 0;
+    {
+        std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
+        if (curGen != g_ebdtRedirectCacheGen) {
+            g_ebdtRedirectCache.clear();
+            g_ebdtRedirectCacheGen = curGen;
+        }
+        auto it = g_ebdtRedirectCache.find(keyLower);
+        if (it != g_ebdtRedirectCache.end()) {
+            if (it->second.empty()) return false;
+            if (GetFileAttributesW(it->second.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                outStripped = it->second;
+                return true;
+            }
+            g_ebdtRedirectCache.erase(it);
+        }
+    }
+
+    std::wstring stripped;
+    const bool hasStripped = EnsureEbdtStrippedFontCopy(origPath, stripped);
+
+    {
+        std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
+        if (g_ebdtRedirectCache.size() > 512) {
+            g_ebdtRedirectCache.clear();
+        }
+        g_ebdtRedirectCache[keyLower] = hasStripped ? stripped : std::wstring{};
+    }
+
+    if (hasStripped) {
+        outStripped = std::move(stripped);
+        return true;
+    }
+    return false;
+}
+
+struct TagLocalCreateStream {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteLocalFontFileLoader* self,
+        void const* refKey, UINT32 refKeySize, IDWriteFontFileStream** fontFileStream)
+    {
+        if (fontFileStream) {
+            std::wstring stripped;
+            if (ResolveEbdtStrippedPathForLocalKey(self, refKey, refKeySize, stripped)) {
+                LocalLoaderBypassGuard bypass;
+                IDWriteFactory* fac = GetIsolatedFactoryForEbdtRedirect();
+                if (fac) {
+                    IDWriteFontFile* strippedFile = nullptr;
+                    if (SUCCEEDED(fac->CreateFontFileReference(stripped.c_str(), nullptr, &strippedFile)) && strippedFile) {
+                        const void* newKey = nullptr;
+                        UINT32 newKeySize = 0;
+                        HRESULT hrStream = E_FAIL;
+                        if (SUCCEEDED(strippedFile->GetReferenceKey(&newKey, &newKeySize)) && newKey && newKeySize > 0) {
+                            hrStream = orig(self, newKey, newKeySize, fontFileStream);
+                        }
+                        strippedFile->Release();
+                        if (SUCCEEDED(hrStream) && *fontFileStream) {
+                            GetHookState().RecordEbdtMirrorRedirect();
+                            return hrStream;
+                        }
+                    }
+                }
+            }
+        }
+        return orig(self, refKey, refKeySize, fontFileStream);
+    }
+};
+using TblLocalCreateStream = VTableSlotTable<
+    TagLocalCreateStream, HRESULT, IDWriteLocalFontFileLoader*, void const*, UINT32, IDWriteFontFileStream**>;
+
+struct TagLocalGetFilePathLen {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteLocalFontFileLoader* self,
+        void const* refKey, UINT32 refKeySize, UINT32* filePathLength)
+    {
+        if (filePathLength) {
+            std::wstring stripped;
+            if (ResolveEbdtStrippedPathForLocalKey(self, refKey, refKeySize, stripped)) {
+                *filePathLength = static_cast<UINT32>(stripped.size());
+                return S_OK;
+            }
+        }
+        return orig(self, refKey, refKeySize, filePathLength);
+    }
+};
+using TblLocalGetFilePathLen = VTableSlotTable<
+    TagLocalGetFilePathLen, HRESULT, IDWriteLocalFontFileLoader*, void const*, UINT32, UINT32*>;
+
+struct TagLocalGetFilePath {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteLocalFontFileLoader* self,
+        void const* refKey, UINT32 refKeySize, WCHAR* filePath, UINT32 filePathSize)
+    {
+        if (filePath) {
+            std::wstring stripped;
+            if (ResolveEbdtStrippedPathForLocalKey(self, refKey, refKeySize, stripped)) {
+                if (filePathSize <= stripped.size()) {
+                    return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+                }
+                std::memcpy(filePath, stripped.c_str(), (stripped.size() + 1u) * sizeof(wchar_t));
+                GetHookState().RecordEbdtMirrorRedirect();
+                return S_OK;
+            }
+        }
+        return orig(self, refKey, refKeySize, filePath, filePathSize);
+    }
+};
+using TblLocalGetFilePath = VTableSlotTable<
+    TagLocalGetFilePath, HRESULT, IDWriteLocalFontFileLoader*, void const*, UINT32, WCHAR*, UINT32>;
+
+struct TagCreateFontFace {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFactory* self, DWRITE_FONT_FACE_TYPE fontFaceType,
+        UINT32 numberOfFiles, IDWriteFontFile* const* fontFiles, UINT32 faceIndex,
+        DWRITE_FONT_SIMULATIONS fontFaceSimulationFlags, IDWriteFontFace** fontFace)
+    {
+        HRESULT hr = orig(self, fontFaceType, numberOfFiles, fontFiles, faceIndex, fontFaceSimulationFlags, fontFace);
+        if (SUCCEEDED(hr) && fontFace && *fontFace) {
+            // Immediately hook TryGetFontTable & GetRecommendedRenderingMode on custom-loader /
+            // Chromium DWriteFontCollectionProxy / @font-face font faces BEFORE Skia inspects EBLC/EBDT!
+            HookFontFaceVTableIfNew(*fontFace);
+        }
+        return hr;
+    }
+};
+using TblCreateFontFace = VTableSlotTable<
+    TagCreateFontFace, HRESULT, IDWriteFactory*, DWRITE_FONT_FACE_TYPE,
+    UINT32, IDWriteFontFile* const*, UINT32, DWRITE_FONT_SIMULATIONS, IDWriteFontFace**>;
+
 static DWRITE_RENDERING_MODE RenderingMode0ForConfig(const SaeotConfig& cfg, DWRITE_RENDERING_MODE current) noexcept {
     if (cfg.renderMode == kRenderModeAliasedMono) {
         return DWRITE_RENDERING_MODE_ALIASED;
@@ -943,9 +1159,14 @@ struct TagCreateAnalysis2 {
         const bool dwActive = GetHookState().IsDWriteActive();
         if (dwActive) {
             const SaeotConfig cfg = GetHookState().GetEffectiveConfig();
-            if (cfg.ignoreEmbeddedBitmaps != 0 && cfg.renderMode != kRenderModeAliasedMono &&
-                (renderingMode == DWRITE_RENDERING_MODE_GDI_CLASSIC || renderingMode == DWRITE_RENDERING_MODE_GDI_NATURAL)) {
-                renderingMode = DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+            if (cfg.ignoreEmbeddedBitmaps != 0 && cfg.renderMode != kRenderModeAliasedMono) {
+                if (renderingMode == DWRITE_RENDERING_MODE_ALIASED) {
+                    // Upgrade bi-level EBDT ALIASED request to smooth outline while preserving the 1x1 texture contract!
+                    renderingMode = DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+                    antialiasMode = DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE;
+                } else if (renderingMode == DWRITE_RENDERING_MODE_GDI_CLASSIC || renderingMode == DWRITE_RENDERING_MODE_GDI_NATURAL) {
+                    renderingMode = DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+                }
             }
         }
         HRESULT hr = orig(self, glyphRun, transform, renderingMode, measuringMode,
@@ -977,9 +1198,14 @@ struct TagCreateAnalysis3 {
         const bool dwActive = GetHookState().IsDWriteActive();
         if (dwActive) {
             const SaeotConfig cfg = GetHookState().GetEffectiveConfig();
-            if (cfg.ignoreEmbeddedBitmaps != 0 && cfg.renderMode != kRenderModeAliasedMono &&
-                (renderingMode == DWRITE_RENDERING_MODE1_GDI_CLASSIC || renderingMode == DWRITE_RENDERING_MODE1_GDI_NATURAL)) {
-                renderingMode = DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+            if (cfg.ignoreEmbeddedBitmaps != 0 && cfg.renderMode != kRenderModeAliasedMono) {
+                if (renderingMode == DWRITE_RENDERING_MODE1_ALIASED) {
+                    // Upgrade bi-level EBDT ALIASED request to smooth outline while preserving the 1x1 texture contract!
+                    renderingMode = DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+                    antialiasMode = DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE;
+                } else if (renderingMode == DWRITE_RENDERING_MODE1_GDI_CLASSIC || renderingMode == DWRITE_RENDERING_MODE1_GDI_NATURAL) {
+                    renderingMode = DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+                }
             }
         }
         HRESULT hr = orig(self, glyphRun, transform, renderingMode, measuringMode,
@@ -1537,6 +1763,41 @@ struct TagBitmapSetTextAA {
 };
 using TblBitmapSetTextAA = VTableSlotTable<TagBitmapSetTextAA, HRESULT, IDWriteBitmapRenderTarget1*, DWRITE_TEXT_ANTIALIAS_MODE>;
 
+static void HookLocalFontFileLoaderIfNew(IDWriteLocalFontFileLoader* localLoader) {
+    if (!localLoader) return;
+    void* vtblPtr = *reinterpret_cast<void**>(localLoader);
+    if (!vtblPtr) return;
+
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenLocalLoaderVtables[i].load(std::memory_order_acquire) == vtblPtr) {
+            return;
+        }
+    }
+
+    std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenLocalLoaderVtables[i].load(std::memory_order_relaxed) == vtblPtr) {
+            return;
+        }
+    }
+
+    // Verified against Windows 11 SDK 10.0.26100.0 dwrite.h:
+    // IDWriteFontFileLoader::CreateStreamFromKey             = slot 3
+    // IDWriteLocalFontFileLoader::GetFilePathLengthFromKey   = slot 4
+    // IDWriteLocalFontFileLoader::GetFilePathFromKey         = slot 5
+    void** vtbl = reinterpret_cast<void**>(vtblPtr);
+    TblLocalCreateStream::HookLocked(vtbl[3]);
+    TblLocalGetFilePathLen::HookLocked(vtbl[4]);
+    TblLocalGetFilePath::HookLocked(vtbl[5]);
+
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenLocalLoaderVtables[i].load(std::memory_order_relaxed) == nullptr) {
+            g_seenLocalLoaderVtables[i].store(vtblPtr, std::memory_order_release);
+            break;
+        }
+    }
+}
+
 static void HookFontFaceVTableIfNew(IDWriteFontFace* face) {
     if (!face) return;
     void* vtblPtr = *reinterpret_cast<void**>(face);
@@ -1604,10 +1865,12 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
             std::lock_guard<std::mutex> lock(g_vtableHookMutex);
             void** vtbl = *reinterpret_cast<void***>(fac0);
             // Verified against Windows 11 SDK 10.0.26100.0:
+            // slot  9 = CreateFontFace
             // slot 10 = CreateRenderingParams
             // slot 11 = CreateMonitorRenderingParams
             // slot 12 = CreateCustomRenderingParams
             // slot 23 = CreateGlyphRunAnalysis
+            TblCreateFontFace::HookLocked(vtbl[9]);
             TblCreateCustomParams0::HookLocked(vtbl[12]);
             TblCreateParams0::HookLocked(vtbl[10]);
             TblCreateMonParams0::HookLocked(vtbl[11]);
@@ -1628,6 +1891,25 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
                             IDWriteFontFace* face = nullptr;
                             if (SUCCEEDED(font->CreateFontFace(&face)) && face) {
                                 HookFontFaceVTableIfNew(face);
+                                // Also probe & hook IDWriteLocalFontFileLoader immediately so Chromium/Edge
+                                // DWriteFontProxyImpl & FontDataServiceImpl EBDT redirection is active from call #1!
+                                UINT32 fCount = 0;
+                                if (SUCCEEDED(face->GetFiles(&fCount, nullptr)) && fCount == 1) {
+                                    IDWriteFontFile* pFile = nullptr;
+                                    if (SUCCEEDED(face->GetFiles(&fCount, &pFile)) && pFile) {
+                                        IDWriteFontFileLoader* pLoader = nullptr;
+                                        if (SUCCEEDED(pFile->GetLoader(&pLoader)) && pLoader) {
+                                            IDWriteLocalFontFileLoader* pLocal = nullptr;
+                                            if (SUCCEEDED(pLoader->QueryInterface(__uuidof(IDWriteLocalFontFileLoader),
+                                                    reinterpret_cast<void**>(&pLocal))) && pLocal) {
+                                                HookLocalFontFileLoaderIfNew(pLocal);
+                                                pLocal->Release();
+                                            }
+                                            pLoader->Release();
+                                        }
+                                        pFile->Release();
+                                    }
+                                }
                                 face->Release();
                                 font->Release();
                                 fam->Release();
@@ -1761,6 +2043,14 @@ void UninstallDirectWriteHooks() {
             g_seenFaceVtables[i].store(nullptr, std::memory_order_release);
         }
 
+        TblLocalGetFilePath::UnhookAllLocked();
+        TblLocalGetFilePathLen::UnhookAllLocked();
+        TblLocalCreateStream::UnhookAllLocked();
+        for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+            g_seenLocalLoaderVtables[i].store(nullptr, std::memory_order_release);
+        }
+
+        TblCreateFontFace::UnhookAllLocked();
         TblCreateCustomParams3::UnhookAllLocked();
         TblCreateAnalysis3::UnhookAllLocked();
         TblCreateCustomParams2::UnhookAllLocked();
@@ -1775,6 +2065,15 @@ void UninstallDirectWriteHooks() {
             MH_DisableHook(g_targetDWriteCreateFactory);
             MH_RemoveHook(g_targetDWriteCreateFactory);
             g_targetDWriteCreateFactory = nullptr;
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
+        g_ebdtRedirectCache.clear();
+        if (g_redirectIsolatedFactory) {
+            g_redirectIsolatedFactory->Release();
+            g_redirectIsolatedFactory = nullptr;
         }
     }
 

@@ -209,6 +209,18 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         if (hEvCreate) { UnhookWinEvent(hEvCreate); hEvCreate = nullptr; }
     };
 
+    auto syncEbdtMirrorCacheTelemetry = [&]() {
+        EbdtMirrorSummary ebdtSummary = InspectSystemEbdtMirrorStatus(true);
+        InterlockedExchange(&shared.Get()->ebdtTotalFonts, static_cast<LONG>(ebdtSummary.totalFonts));
+        InterlockedExchange(&shared.Get()->ebdtCachedMirrors, static_cast<LONG>(ebdtSummary.validCount));
+        LogMessage(L"Service", L"System EBDT font mirror cache ready: %zu/%zu verified valid.",
+            ebdtSummary.validCount, ebdtSummary.totalFonts);
+    };
+
+    // Proactively cache & verify ALL installed system/user EBDT fonts on startup so toggling
+    // IgnoreEmbeddedBitmaps ON provides instant, verified per-font mirror selection in Chrome/Edge!
+    syncEbdtMirrorCacheTelemetry();
+
     if (shared.IsRenderingActive()) {
         installEventHooks();
         // Immediate targeted sweep of currently visible GUI apps + Windows 11 shell UI
@@ -255,6 +267,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             }
             wasActive = false;
         } else if (isActive && !wasActive) {
+            syncEbdtMirrorCacheTelemetry();
             svc::ResetInjectorCache();
             installEventHooks();
             if (interactiveDesktopMode && shared.Get()->config.forceDisableClearType) {
@@ -270,6 +283,10 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             wasActive = true;
         } else if (isActive && wasActive && shared.Get()->generation != lastSyncedGen) {
             lastSyncedGen = shared.Get()->generation;
+            if (shared.Get()->config.ignoreEmbeddedBitmaps != 0 &&
+                shared.Get()->ebdtCachedMirrors < shared.Get()->ebdtTotalFonts) {
+                syncEbdtMirrorCacheTelemetry();
+            }
             if (interactiveDesktopMode && shared.Get()->config.forceDisableClearType) {
                 NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(shared.Get()->config);
             }

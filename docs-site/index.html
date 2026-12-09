@@ -35,7 +35,7 @@
     <section class="hero">
       <div class="container hero-inner">
         <div class="hero-pills">
-          <span class="badge badge-green" id="releaseBadge">Pre-Release v1.4.4-preview</span>
+          <span class="badge badge-green" id="releaseBadge">Pre-Release v1.4.5-preview</span>
           <span class="badge">Windows 11 · x64 / x86 / ARM64</span>
           <span class="badge" id="heroStarPill">★ — Stars</span>
         </div>
@@ -123,7 +123,7 @@
               <div class="callout-num">03</div>
               <div>
                 <h3 data-i18n="ui.c3.t">프리셋부터 필수 픽셀 옵션까지 완벽 제어</h3>
-                <p data-i18n="ui.c3.d">Sequoia·Light·Strong·Classic 4종 프리셋과 그레이스케일·LCD RGB/BGR·Aliased, 힌팅, 서브픽셀(1~8단계), EBDT 내장 비트맵 비활성화(기본 켜짐), 획 굵기·감마·대비를 세밀하게 다룹니다.</p>
+                <p data-i18n="ui.c3.d">Sequoia·Light·Strong·Classic 4종 프리셋과 그레이스케일·LCD RGB/BGR·Aliased, 힌팅, 서브픽셀(1~8단계), EBDT 내장 비트맵 무시(Chrome·Edge 미러 상태 인디케이터 및 갱신 포함), 획 굵기·감마·대비를 세밀하게 다룹니다.</p>
               </div>
             </div>
             <div class="callout-item">
@@ -263,7 +263,7 @@
             <div class="dl-arch">Windows 11 · x64 <span class="rec-tag" data-i18n="dl.recommended">권장</span></div>
             <h3>saeot (x64 + WoW64 x86)</h3>
             <p data-i18n="dl.x64.desc">대부분의 Intel/AMD 64비트 Windows 11 PC용 패키지 (32비트 앱용 WoW64 헬퍼 포함).</p>
-            <div class="dl-meta" id="meta-x64">saeot-v1.4.4-preview-win11-x64.zip</div>
+            <div class="dl-meta" id="meta-x64">saeot-v1.4.5-preview-win11-x64.zip</div>
             <a id="link-x64" class="btn btn-primary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">ZIP 다운로드</a>
           </article>
 
@@ -271,7 +271,7 @@
             <div class="dl-arch">Windows 11 · ARM64</div>
             <h3>saeot (ARM64 Native)</h3>
             <p data-i18n="dl.arm64.desc">Snapdragon X / Surface Pro 등 Windows 11 on ARM 네이티브 후킹 엔진 패키지.</p>
-            <div class="dl-meta" id="meta-arm64">saeot-v1.4.4-preview-win11-arm64.zip</div>
+            <div class="dl-meta" id="meta-arm64">saeot-v1.4.5-preview-win11-arm64.zip</div>
             <a id="link-arm64" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">ZIP 다운로드</a>
           </article>
 
@@ -279,7 +279,7 @@
             <div class="dl-arch">Windows 11 · x86</div>
             <h3>saeot (32-bit x86)</h3>
             <p data-i18n="dl.x86.desc">32비트 단독 테스트 및 레거시 환경용 x86 바이너리 패키지.</p>
-            <div class="dl-meta" id="meta-x86">saeot-v1.4.4-preview-win11-x86.zip</div>
+            <div class="dl-meta" id="meta-x86">saeot-v1.4.5-preview-win11-x86.zip</div>
             <a id="link-x86" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">ZIP 다운로드</a>
           </article>
         </div>
@@ -304,7 +304,7 @@
           <div class="feat-card">
             <div class="feat-icon">🎨</div>
             <h3 data-i18n="feat.1.t">필수 픽셀 옵션 완비</h3>
-            <p data-i18n="feat.1.d">그레이스케일(권장), 서브픽셀 LCD RGB/BGR, Aliased 1-bit, 힌팅(없음/약하게/표준), 서브픽셀 위치(1~8단계), LCD 필터, EBDT 내장 비트맵 비활성화(기본 켜짐)를 실시간 전환합니다.</p>
+            <p data-i18n="feat.1.d">그레이스케일(권장), 서브픽셀 LCD RGB/BGR, Aliased 1-bit, 힌팅(없음/약하게/표준), 서브픽셀 위치(1~8단계), LCD 필터, EBDT 내장 비트맵 무시(Chrome·Edge CIG 미러 캐시 &amp; 상태 인디케이터 포함)를 실시간 전환합니다.</p>
           </div>
           <div class="feat-card">
             <div class="feat-icon">😀</div>
@@ -357,7 +357,7 @@
             <div class="stat-lbl" data-i18n="star.kpi.downloads">릴리스 다운로드</div>
           </div>
           <div class="stat-box">
-            <div class="stat-val" id="statLatest">v1.4.4-preview</div>
+            <div class="stat-val" id="statLatest">v1.4.5-preview</div>
             <div class="stat-lbl" data-i18n="star.kpi.latest">최신 릴리스</div>
           </div>
         </div>
@@ -406,7 +406,7 @@ pwsh -File .\scripts\setup-build-env.ps1</code></pre>
             <h3 data-i18n="qs.step3">3. 설치 및 픽셀 옵션 제어 (설치는 ★ 관리자 권한 권장)</h3>
             <pre><code>pwsh -ExecutionPolicy Bypass -File .\scripts\install.ps1
 .\dist\saeot_cli.exe pixel grayscale   # grayscale | rgb | bgr | aliased
-.\dist\saeot_cli.exe ebdt on           # EBDT 내장 비트맵 비활성화 (기본값: on | off | list)
+.\dist\saeot_cli.exe ebdt on           # EBDT 내장 비트맵 무시 (on | off | list | cache | refresh)
 .\dist\saeot_cli.exe lang ko           # auto | ko | en
 .\dist\saeot_cli.exe reset             # 기본값 복원</code></pre>
           </div>

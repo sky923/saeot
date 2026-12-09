@@ -132,6 +132,11 @@ void HookRuntimeState::RecordDWriteCall(uint32_t glyphCount) noexcept {
     }
 }
 
+void HookRuntimeState::RecordEbdtMirrorRedirect() noexcept {
+    if (!shared.IsValid() || shared.IsReadOnly()) return;
+    InterlockedIncrement64(&shared.Get()->totalEbdtMirrorRedirects);
+}
+
 void HookRuntimeState::RecordFaultAndTripBreaker(const wchar_t* site, DWORD exceptionCode) noexcept {
     uint32_t count = faultCount.fetch_add(1, std::memory_order_relaxed) + 1;
     processCircuitBroken.store(true, std::memory_order_release);

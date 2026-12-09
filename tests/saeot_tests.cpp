@@ -1210,6 +1210,118 @@ static void TestLiveGdiAndDirectWriteHooks() {
                                         &mData, &mSize, &mCtx, &mExists);
                                     CHECK(SUCCEEDED(hrMask) && mExists == FALSE && mSize == 0 && mData == nullptr,
                                           "DirectWrite IDWriteFontFace::TryGetFontTable('EBDT') hides EBDT table when IgnoreEmbeddedBitmaps=1");
+
+                                    // 10. Verify Chromium/Edge DWriteFontProxyImpl & FontDataServiceImpl EBDT redirection
+                                    // via IDWriteLocalFontFileLoader::GetFilePathLengthFromKey / GetFilePathFromKey / CreateStreamFromKey!
+                                    UINT32 lfCount = 0;
+                                    IDWriteFontFile* lfFile = nullptr;
+                                    if (SUCCEEDED(eFace->GetFiles(&lfCount, nullptr)) && lfCount == 1 &&
+                                        SUCCEEDED(eFace->GetFiles(&lfCount, &lfFile)) && lfFile) {
+                                        const void* refKey = nullptr; UINT32 refKeySize = 0;
+                                        IDWriteFontFileLoader* baseLoader = nullptr;
+                                        IDWriteLocalFontFileLoader* localLoader = nullptr;
+                                        if (SUCCEEDED(lfFile->GetReferenceKey(&refKey, &refKeySize)) &&
+                                            SUCCEEDED(lfFile->GetLoader(&baseLoader)) && baseLoader &&
+                                            SUCCEEDED(baseLoader->QueryInterface(__uuidof(IDWriteLocalFontFileLoader),
+                                                reinterpret_cast<void**>(&localLoader))) && localLoader) {
+                                            // OFF -> original C:\Windows\Fonts\... path
+                                            sh.UpdateConfig(cUse);
+                                            UINT32 offLen = 0;
+                                            std::wstring offPath;
+                                            if (SUCCEEDED(localLoader->GetFilePathLengthFromKey(refKey, refKeySize, &offLen)) && offLen > 0) {
+                                                offPath.resize(offLen + 1u, L'\0');
+                                                if (SUCCEEDED(localLoader->GetFilePathFromKey(refKey, refKeySize, offPath.data(), offLen + 1u))) {
+                                                    offPath.resize(offLen);
+                                                }
+                                            }
+                                            CHECK(!offPath.empty() && InspectFontFileForEbdt(offPath),
+                                                  "IDWriteLocalFontFileLoader returns original EBDT font path when IgnoreEmbeddedBitmaps=0");
+
+                                            // ON -> redirected EBDT-stripped mirror path outside C:\Windows\Fonts!
+                                            sh.UpdateConfig(cIgn);
+                                            const LONG64 hitsBefore = sh.Get()->totalEbdtMirrorRedirects;
+                                            UINT32 onLen = 0;
+                                            std::wstring onPath;
+                                            if (SUCCEEDED(localLoader->GetFilePathLengthFromKey(refKey, refKeySize, &onLen)) && onLen > 0) {
+                                                onPath.resize(onLen + 1u, L'\0');
+                                                if (SUCCEEDED(localLoader->GetFilePathFromKey(refKey, refKeySize, onPath.data(), onLen + 1u))) {
+                                                    onPath.resize(onLen);
+                                                }
+                                            }
+                                            std::wstring onPathLow = onPath;
+                                            for (wchar_t& ch : onPathLow) ch = static_cast<wchar_t>(towlower(ch));
+                                            const bool outsideWinFonts = (onPathLow.find(L"\\windows\\fonts\\") == std::wstring::npos);
+                                            CHECK(!onPath.empty() && outsideWinFonts && !InspectFontFileForEbdt(onPath) &&
+                                                  VerifyStrippedEbdtMirrorFile(onPath),
+                                                  "IDWriteLocalFontFileLoader redirects Chromium/Edge DWriteFontProxy to verified EBDT-stripped mirror outside Windows\\Fonts");
+                                            CHECK(sh.Get()->totalEbdtMirrorRedirects > hitsBefore,
+                                                  "IDWriteLocalFontFileLoader redirection increments live totalEbdtMirrorRedirects telemetry counter");
+
+                                            // Also verify CreateStreamFromKey streams EBDT-free font bytes (FontDataServiceImpl path)
+                                            IDWriteFontFileStream* strm = nullptr;
+                                            bool streamStrippedOk = false;
+                                            if (SUCCEEDED(localLoader->CreateStreamFromKey(refKey, refKeySize, &strm)) && strm) {
+                                                UINT64 fsz = 0;
+                                                const void* frag = nullptr; void* fctx = nullptr;
+                                                if (SUCCEEDED(strm->GetFileSize(&fsz)) && fsz >= 16 &&
+                                                    SUCCEEDED(strm->ReadFileFragment(&frag, 0, fsz, &fctx)) && frag) {
+                                                    std::vector<uint8_t> sbytes(static_cast<const uint8_t*>(frag),
+                                                        static_cast<const uint8_t*>(frag) + static_cast<size_t>(fsz));
+                                                    strm->ReleaseFileFragment(fctx);
+                                                    // StripEbdtFromSfntBuffer returns false when ZERO EBDT/EBLC tables remain!
+                                                    streamStrippedOk = !StripEbdtFromSfntBuffer(sbytes);
+                                                }
+                                                strm->Release();
+                                            }
+                                            CHECK(streamStrippedOk,
+                                                  "IDWriteLocalFontFileLoader::CreateStreamFromKey streams EBDT-free font bytes for Chromium FontDataService");
+
+                                            localLoader->Release();
+                                        }
+                                        if (baseLoader) baseLoader->Release();
+                                        lfFile->Release();
+                                    }
+
+                                    // 11. Verify CreateGlyphRunAnalysis3(ALIASED) with IgnoreEmbeddedBitmaps=1 keeps 1x1 slot & smooth grayscale
+                                    IDWriteFactory3* fac3Ebdt = nullptr;
+                                    if (SUCCEEDED(dwFac->QueryInterface(__uuidof(IDWriteFactory3), reinterpret_cast<void**>(&fac3Ebdt))) && fac3Ebdt) {
+                                        UINT32 cpA = L'g';
+                                        UINT16 gIdxA = 0;
+                                        if (SUCCEEDED(eFace->GetGlyphIndices(&cpA, 1, &gIdxA)) && gIdxA != 0) {
+                                            FLOAT advA = 10.0f;
+                                            DWRITE_GLYPH_RUN aRun{};
+                                            aRun.fontFace      = eFace;
+                                            aRun.fontEmSize    = 15.0f;
+                                            aRun.glyphCount    = 1;
+                                            aRun.glyphIndices  = &gIdxA;
+                                            aRun.glyphAdvances = &advA;
+                                            IDWriteGlyphRunAnalysis* aAn = nullptr;
+                                            if (SUCCEEDED(fac3Ebdt->CreateGlyphRunAnalysis(
+                                                    &aRun, nullptr,
+                                                    DWRITE_RENDERING_MODE1_ALIASED,
+                                                    DWRITE_MEASURING_MODE_NATURAL,
+                                                    DWRITE_GRID_FIT_MODE_DEFAULT,
+                                                    DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                                                    0.0f, 16.0f, &aAn)) && aAn) {
+                                                RECT ab{};
+                                                if (SUCCEEDED(aAn->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &ab)) &&
+                                                    ab.right > ab.left && ab.bottom > ab.top) {
+                                                    UINT32 bw = static_cast<UINT32>(ab.right - ab.left);
+                                                    UINT32 bh = static_cast<UINT32>(ab.bottom - ab.top);
+                                                    std::vector<BYTE> abuf(static_cast<size_t>(bw) * bh, 0);
+                                                    if (SUCCEEDED(aAn->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &ab, abuf.data(), static_cast<UINT32>(abuf.size())))) {
+                                                        int smoothGray = 0;
+                                                        for (BYTE v : abuf) if (v > 0 && v < 255) ++smoothGray;
+                                                        CHECK(smoothGray > 5,
+                                                              "CreateGlyphRunAnalysis3(ALIASED) with IgnoreEmbeddedBitmaps=1 preserves 1x1 slot & renders smooth outlines");
+                                                    }
+                                                }
+                                                aAn->Release();
+                                            }
+                                        }
+                                        fac3Ebdt->Release();
+                                    }
+
                                     testedDwEbdt = true;
                                     eFace->Release(); eFont->Release(); eFam->Release();
                                     break;
@@ -1629,6 +1741,148 @@ int main() {
     TestFreeTypeMacOSEngine();
     TestColorEmojiEngine();
     TestLiveGdiAndDirectWriteHooks();
+    // Run AFTER hook DLL is unloaded to prove an UNHOOKED CIG-protected Chrome/Edge renderer
+    // renders smooth outlines from saeot's EBDT-stripped mirror font files!
+    {
+        printf("\n[Test 7] Unhooked CIG Chromium/Edge Renderer EBDT-Stripped Mirror Verification\n");
+        const EbdtMirrorSummary summary = InspectSystemEbdtMirrorStatus(true);
+        const size_t warmed = summary.validCount;
+        auto ebdtFonts = EnumerateSystemEbdtFonts();
+        CHECK(ebdtFonts.empty() || (summary.totalFonts == ebdtFonts.size() && summary.AllValid() && warmed == ebdtFonts.size()),
+              "InspectSystemEbdtMirrorStatus(true) cached & verified valid mirrors for 100% of installed system EBDT fonts");
+        if (!summary.fonts.empty()) {
+            bool allEntriesValid = true;
+            for (const auto& ef : summary.fonts) {
+                if (!ef.mirrorCached || !ef.mirrorValid || ef.mirrorPath.empty() || VerifyStrippedEbdtMirrorFile(ef.fullPath)) {
+                    allEntriesValid = false;
+                    break;
+                }
+            }
+            CHECK(allEntriesValid,
+                  "Every per-font mirror entry is cached & valid while original Windows\\Fonts files remain untouched with EBDT intact");
+
+            // Verify RebuildSystemEbdtCache() prunes orphaned stale cache files & regenerates valid mirrors
+            const std::wstring orphanPath = GetSaeotDataDir() + L"\\ebdt_cache\\stale_orphan_test_0000000000000000.ttf";
+            bool createdOrphan = false;
+            {
+                std::ofstream ofs(orphanPath, std::ios::binary);
+                if (ofs.is_open()) {
+                    ofs.write("STALE", 5);
+                    createdOrphan = true;
+                }
+            }
+            const EbdtMirrorSummary rebuilt = RebuildSystemEbdtCache();
+            CHECK(rebuilt.totalFonts == ebdtFonts.size() && rebuilt.AllValid() && rebuilt.validCount == ebdtFonts.size(),
+                  "RebuildSystemEbdtCache() cleanly refreshes and verifies 100% of installed EBDT mirrors");
+            if (createdOrphan) {
+                CHECK(GetFileAttributesW(orphanPath.c_str()) == INVALID_FILE_ATTRIBUTES,
+                      "RebuildSystemEbdtCache() prunes orphaned stale files from ebdt_cache");
+            }
+        }
+
+        // Color emoji font must NEVER be stripped
+        std::wstring emojiDummy;
+        CHECK(!EnsureEbdtStrippedFontCopy(L"C:\\Windows\\Fonts\\seguiemj.ttf", emojiDummy),
+              "EnsureEbdtStrippedFontCopy refuses to modify/strip color emoji fonts (seguiemj.ttf)");
+
+        IDWriteFactory* rawFac = nullptr;
+        if (!ebdtFonts.empty() &&
+            SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&rawFac))) && rawFac) {
+            bool verifiedSingle = false;
+            bool verifiedTtc = false;
+            for (const auto& ef : ebdtFonts) {
+                std::wstring strippedPath;
+                if (!EnsureEbdtStrippedFontCopy(ef.fullPath, strippedPath)) continue;
+                CHECK(!InspectFontFileForEbdt(strippedPath),
+                      "Stripped mirror font file has zero EBDT/EBLC/EBSC/bdat/bloc tables");
+
+                IDWriteFontFile* origFile = nullptr;
+                IDWriteFontFile* stripFile = nullptr;
+                IDWriteFontFace* origFace = nullptr;
+                IDWriteFontFace* stripFace = nullptr;
+                const DWRITE_FONT_FACE_TYPE faceType = (ef.subFaceCount > 1)
+                    ? DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION
+                    : DWRITE_FONT_FACE_TYPE_TRUETYPE;
+                if (SUCCEEDED(rawFac->CreateFontFileReference(ef.fullPath.c_str(), nullptr, &origFile)) &&
+                    SUCCEEDED(rawFac->CreateFontFileReference(strippedPath.c_str(), nullptr, &stripFile)) &&
+                    SUCCEEDED(rawFac->CreateFontFace(faceType, 1, &origFile, 0, DWRITE_FONT_SIMULATIONS_NONE, &origFace)) &&
+                    SUCCEEDED(rawFac->CreateFontFace(faceType, 1, &stripFile, 0, DWRITE_FONT_SIMULATIONS_NONE, &stripFace))) {
+                    const void* td = nullptr; UINT32 ts = 0; void* tc = nullptr; BOOL hasE = TRUE;
+                    HRESULT hrE = stripFace->TryGetFontTable(DWRITE_MAKE_OPENTYPE_TAG('E', 'B', 'D', 'T'), &td, &ts, &tc, &hasE);
+                    if (hasE && tc) stripFace->ReleaseFontTable(tc);
+
+                    const void* ld = nullptr; UINT32 ls = 0; void* lc = nullptr; BOOL hasL = TRUE;
+                    HRESULT hrL = stripFace->TryGetFontTable(DWRITE_MAKE_OPENTYPE_TAG('E', 'B', 'L', 'C'), &ld, &ls, &lc, &hasL);
+                    if (hasL && lc) stripFace->ReleaseFontTable(lc);
+
+                    const bool glyphCountMatch = (stripFace->GetGlyphCount() == origFace->GetGlyphCount() && stripFace->GetGlyphCount() > 100);
+
+                    // Verify unhooked DirectWrite recommends smooth (non-ALIASED) rendering at EBDT strike size (15px)
+                    IDWriteRenderingParams* defParams = nullptr;
+                    DWRITE_RENDERING_MODE recMode = DWRITE_RENDERING_MODE_ALIASED;
+                    if (SUCCEEDED(rawFac->CreateRenderingParams(&defParams)) && defParams) {
+                        stripFace->GetRecommendedRenderingMode(15.0f, 1.0f, DWRITE_MEASURING_MODE_NATURAL, defParams, &recMode);
+                        defParams->Release();
+                    }
+
+                    // Rasterize 'g' at 15px (Calibri/Cambria EBDT strike size) using UNHOOKED DirectWrite
+                    UINT32 cp = L'g';
+                    UINT16 gid = 0;
+                    int smoothPx = 0;
+                    if (SUCCEEDED(stripFace->GetGlyphIndices(&cp, 1, &gid)) && gid != 0) {
+                        FLOAT adv = 9.0f;
+                        DWRITE_GLYPH_RUN run{};
+                        run.fontFace      = stripFace;
+                        run.fontEmSize    = 15.0f;
+                        run.glyphCount    = 1;
+                        run.glyphIndices  = &gid;
+                        run.glyphAdvances = &adv;
+                        IDWriteFactory3* rawFac3 = nullptr;
+                        if (SUCCEEDED(rawFac->QueryInterface(__uuidof(IDWriteFactory3), reinterpret_cast<void**>(&rawFac3))) && rawFac3) {
+                            IDWriteGlyphRunAnalysis* an = nullptr;
+                            if (SUCCEEDED(rawFac3->CreateGlyphRunAnalysis(
+                                    &run, nullptr,
+                                    DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                                    DWRITE_MEASURING_MODE_NATURAL,
+                                    DWRITE_GRID_FIT_MODE_DEFAULT,
+                                    DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                                    0.0f, 16.0f, &an)) && an) {
+                                RECT b{};
+                                if (SUCCEEDED(an->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &b)) &&
+                                    b.right > b.left && b.bottom > b.top) {
+                                    std::vector<BYTE> buf(static_cast<size_t>(b.right - b.left) * static_cast<size_t>(b.bottom - b.top), 0);
+                                    if (SUCCEEDED(an->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &b, buf.data(), static_cast<UINT32>(buf.size())))) {
+                                        for (BYTE v : buf) if (v > 0 && v < 255) ++smoothPx;
+                                    }
+                                }
+                                an->Release();
+                            }
+                            rawFac3->Release();
+                        }
+                    }
+
+                    if (ef.subFaceCount > 1 && !verifiedTtc) {
+                        CHECK(SUCCEEDED(hrE) && !hasE && SUCCEEDED(hrL) && !hasL && glyphCountMatch &&
+                              recMode != DWRITE_RENDERING_MODE_ALIASED && smoothPx > 5,
+                              "Unhooked CIG DirectWrite loads EBDT-stripped multi-face TTC with exact glyph count & smooth outlines");
+                        verifiedTtc = true;
+                    } else if (ef.subFaceCount == 1 && !verifiedSingle) {
+                        CHECK(SUCCEEDED(hrE) && !hasE && SUCCEEDED(hrL) && !hasL && glyphCountMatch &&
+                              recMode != DWRITE_RENDERING_MODE_ALIASED && smoothPx > 5,
+                              "Unhooked CIG DirectWrite loads EBDT-stripped TTF with exact glyph count & smooth outlines");
+                        verifiedSingle = true;
+                    }
+                }
+                if (stripFace) stripFace->Release();
+                if (origFace) origFace->Release();
+                if (stripFile) stripFile->Release();
+                if (origFile) origFile->Release();
+                if (verifiedSingle && verifiedTtc) break;
+            }
+            CHECK(verifiedSingle, "Verified unhooked CIG DirectWrite rendering on EBDT-stripped single-face TTF");
+            rawFac->Release();
+        }
+    }
     GenerateVisualComparisonBMP();
 
     printf("\n=============================================================\n");
