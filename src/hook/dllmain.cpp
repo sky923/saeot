@@ -38,10 +38,30 @@ union SaeotLdrDllNotificationData {
 using FnLdrDllNotification = VOID(CALLBACK*)(ULONG NotificationReason, const SaeotLdrDllNotificationData* NotificationData, PVOID Context);
 using FnLdrRegisterDllNotification   = LONG(NTAPI*)(ULONG Flags, FnLdrDllNotification NotificationFunction, PVOID Context, PVOID* Cookie);
 using FnLdrUnregisterDllNotification = LONG(NTAPI*)(PVOID Cookie);
+using FnLdrLockLoaderLock            = LONG(NTAPI*)(ULONG Flags, ULONG* Disposition, PVOID* Cookie);
+using FnLdrUnlockLoaderLock          = LONG(NTAPI*)(ULONG Flags, PVOID Cookie);
 
 static constexpr ULONG kLdrDllReasonLoaded = 1u;
+static constexpr ULONG kLdrLockDispositionAcquired = 1u;
 static PVOID g_ldrNotifyCookie = nullptr;
 static FnLdrUnregisterDllNotification g_pLdrUnregister = nullptr;
+static FnLdrLockLoaderLock            g_pLdrLockLoaderLock = nullptr;
+static FnLdrUnlockLoaderLock          g_pLdrUnlockLoaderLock = nullptr;
+
+static void WaitForLoaderLockDrain() noexcept {
+    // Acquire and immediately release the OS loader lock WITHOUT holding g_lazyHookMutex.
+    // This guarantees any in-progress LdrLoadDll + DllMain routines have completely finished
+    // and released LdrpLoaderLock before we call GetProcAddress / MinHook MH_ApplyQueued!
+    if (g_pLdrLockLoaderLock && g_pLdrUnlockLoaderLock) {
+        ULONG disposition = 0;
+        PVOID cookie = nullptr;
+        if (g_pLdrLockLoaderLock(0, &disposition, &cookie) == 0 && disposition == kLdrLockDispositionAcquired) {
+            g_pLdrUnlockLoaderLock(0, cookie);
+        }
+    }
+}
+
+static void QueueDeferredLazyHookWorker() noexcept;
 
 static bool AnyLazyFontModuleNeedsHook() noexcept {
     return
@@ -52,48 +72,81 @@ static bool AnyLazyFontModuleNeedsHook() noexcept {
         (!IsScriptTextOutHookInstalled()   && GetModuleHandleW(L"usp10.dll")      != nullptr);
 }
 
-static void TryInstallLazyModuleHooks() {
+static void TryInstallLazyModuleHooks(bool nonBlocking) {
     if (GetHookTlsFlag(HookTlsFlag::InLazyModuleHook)) return;
     auto& state = GetHookState();
     if (!state.initialized.load(std::memory_order_acquire) || state.shuttingDown.load(std::memory_order_acquire)) {
         return;
     }
 
-    SetHookTlsFlag(HookTlsFlag::InLazyModuleHook, true);
-    {
-        std::lock_guard<std::mutex> lock(g_lazyHookMutex);
-        bool queuedAny = false;
-        if (!IsScriptTextOutHookInstalled() && GetModuleHandleW(L"usp10.dll")) {
-            InstallGdiHooks();
-            queuedAny = true;
+    std::unique_lock<std::mutex> lock(g_lazyHookMutex, std::defer_lock);
+    if (nonBlocking) {
+        if (!lock.try_lock()) {
+            // Another thread is actively installing lazy hooks right now; queue a deferred pass
+            // rather than blocking the caller (prevents any possible AB-BA deadlock with OS locks).
+            QueueDeferredLazyHookWorker();
+            return;
         }
-        if ((!IsDirectWriteHookInstalled() && GetModuleHandleW(L"dwrite.dll")) ||
-            (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll"))) {
-            InstallDirectWriteHooks();
-            queuedAny = true;
-        }
-        if (!IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
-            InstallDirect2DHooks();
-            queuedAny = true;
-        }
-        if (!IsGdiPlusHookInstalled() && GetModuleHandleW(L"gdiplus.dll")) {
-            InstallGdiPlusHooks();
-            queuedAny = true;
-        }
-        if (queuedAny) {
-            MH_ApplyQueued();
-        }
-        InvalidateRuntimeEngineCache();
+    } else {
+        lock.lock();
     }
+
+    if (state.shuttingDown.load(std::memory_order_acquire)) {
+        return;
+    }
+
+    SetHookTlsFlag(HookTlsFlag::InLazyModuleHook, true);
+    bool queuedAny = false;
+    if (!IsScriptTextOutHookInstalled() && GetModuleHandleW(L"usp10.dll")) {
+        InstallGdiHooks();
+        queuedAny = true;
+    }
+    if ((!IsDirectWriteHookInstalled() && GetModuleHandleW(L"dwrite.dll")) ||
+        (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll"))) {
+        InstallDirectWriteHooks();
+        queuedAny = true;
+    }
+    if (!IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
+        InstallDirect2DHooks();
+        queuedAny = true;
+    }
+    if (!IsGdiPlusHookInstalled() && GetModuleHandleW(L"gdiplus.dll")) {
+        InstallGdiPlusHooks();
+        queuedAny = true;
+    }
+    if (queuedAny) {
+        MH_ApplyQueued();
+    }
+    InvalidateRuntimeEngineCache();
     SetHookTlsFlag(HookTlsFlag::InLazyModuleHook, false);
 }
 
 static DWORD WINAPI LdrDeferredLazyHookWorker(LPVOID) {
+    auto& state = GetHookState();
+    if (!state.initialized.load(std::memory_order_acquire) || state.shuttingDown.load(std::memory_order_acquire)) {
+        g_ldrWorkItemQueued.store(false, std::memory_order_release);
+        return 0;
+    }
+
+    // Strictly enforce lock ordering: wait for LdrpLoaderLock to drain BEFORE acquiring g_lazyHookMutex!
+    WaitForLoaderLockDrain();
     g_ldrWorkItemQueued.store(false, std::memory_order_release);
+
+    if (state.shuttingDown.load(std::memory_order_acquire)) {
+        return 0;
+    }
     if (AnyLazyFontModuleNeedsHook()) {
-        TryInstallLazyModuleHooks();
+        TryInstallLazyModuleHooks(/*nonBlocking=*/false);
     }
     return 0;
+}
+
+static void QueueDeferredLazyHookWorker() noexcept {
+    if (!g_ldrWorkItemQueued.exchange(true, std::memory_order_acq_rel)) {
+        if (!QueueUserWorkItem(LdrDeferredLazyHookWorker, nullptr, WT_EXECUTEDEFAULT)) {
+            g_ldrWorkItemQueued.store(false, std::memory_order_release);
+        }
+    }
 }
 
 // Official Windows ntdll!LdrRegisterDllNotification callback.
@@ -130,22 +183,36 @@ static VOID CALLBACK OnLdrDllNotification(
 
     if (eqI(L"dwrite.dll") || eqI(L"dwritecore.dll") ||
         eqI(L"d2d1.dll") || eqI(L"gdiplus.dll") || eqI(L"usp10.dll")) {
-        if (!g_ldrWorkItemQueued.exchange(true, std::memory_order_acq_rel)) {
-            if (!QueueUserWorkItem(LdrDeferredLazyHookWorker, nullptr, WT_EXECUTEDEFAULT)) {
-                g_ldrWorkItemQueued.store(false, std::memory_order_release);
-            }
+        // If the current thread is already inside Hook_LoadLibraryExW, the outermost LoadLibraryExW
+        // call will install hooks synchronously the instant LdrLoadDll releases the loader lock —
+        // skip spawning a racing worker thread! Only defer when loaded via direct LdrLoadDll/delay-load.
+        if (GetLoadLibraryDepth() == 0) {
+            QueueDeferredLazyHookWorker();
         }
     }
 }
 
 static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dwFlags) {
+    AdjustLoadLibraryDepth(+1);
     HMODULE hMod = g_origLoadLibraryExW(lpLibFileName, hFile, dwFlags);
-    if (hMod && !GetHookTlsFlag(HookTlsFlag::InLazyModuleHook) && !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
-        // Catch BOTH direct loads (LoadLibrary("dwrite.dll")) AND transitive dependency loads
-        // (e.g., Qt platforms\qwindows.dll -> dwrite.dll, WPF wpfgfx -> dwrite.dll, WinForms -> gdiplus.dll)!
-        // Fast path: once all font modules are hooked, this is just 5 relaxed boolean checks (~2ns).
+    AdjustLoadLibraryDepth(-1);
+
+    // CRITICAL DEADLOCK PREVENTION:
+    // Only install lazy hooks at the OUTERMOST LoadLibraryExW exit (GetLoadLibraryDepth() == 0),
+    // AFTER ntdll!LdrLoadDll + all transitive DllMain routines have released the OS loader lock!
+    // Nested LoadLibraryExW calls inside DllMain (e.g. Windows Defender shellext.dll -> gdiplus.dll
+    // on Open-Shell context menu right-click) MUST NEVER invoke MinHook / g_lazyHookMutex under loader lock.
+    // Also defer if a direct LdrLoadDll notification work item is already queued on this process.
+    if (hMod &&
+        GetLoadLibraryDepth() == 0 &&
+        !GetHookTlsFlag(HookTlsFlag::InLazyModuleHook) &&
+        !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)) &&
+        !g_ldrWorkItemQueued.load(std::memory_order_acquire))
+    {
         if (AnyLazyFontModuleNeedsHook()) {
-            TryInstallLazyModuleHooks();
+            const DWORD savedErr = GetLastError();
+            TryInstallLazyModuleHooks(/*nonBlocking=*/true);
+            SetLastError(savedErr);
         }
     }
     return hMod;
@@ -270,6 +337,8 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
 
     // Register ntdll!LdrRegisterDllNotification to catch LdrLoadDll / delay-load / COM / Qt plugin loads
     if (HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll")) {
+        g_pLdrLockLoaderLock   = reinterpret_cast<FnLdrLockLoaderLock>(GetProcAddress(hNtdll, "LdrLockLoaderLock"));
+        g_pLdrUnlockLoaderLock = reinterpret_cast<FnLdrUnlockLoaderLock>(GetProcAddress(hNtdll, "LdrUnlockLoaderLock"));
         auto pReg = reinterpret_cast<FnLdrRegisterDllNotification>(GetProcAddress(hNtdll, "LdrRegisterDllNotification"));
         g_pLdrUnregister = reinterpret_cast<FnLdrUnregisterDllNotification>(GetProcAddress(hNtdll, "LdrUnregisterDllNotification"));
         if (pReg && !g_ldrNotifyCookie) {

@@ -22,7 +22,7 @@ param(
     [ValidateSet("Release", "Debug")]
     [string]$Config = "Release",
     [string]$Arch = "all",
-    [string]$Version = "1.4.9",
+    [string]$Version = "1.4.10",
     [switch]$Clean,
     [switch]$Package,
     [switch]$StrictArch

@@ -1830,6 +1830,144 @@ static void TestLiveGdiAndDirectWriteHooks() {
         }
     }
 
+    // ------------------------------------------------------------------------
+    // Part I: Custom WM_WINDOWPOSCHANGED (conhost.exe) Titlebar Overlay Drag Follow
+    // Verifies that when a window's WndProc handles WM_WINDOWPOSCHANGED / WM_ENTERSIZEMOVE /
+    // WM_EXITSIZEMOVE and returns 0 WITHOUT calling DefWindowProcW (exact conhost.exe behavior),
+    // the titlebar overlay tracks every move cleanly via per-thread WH_CALLWNDPROCRET!
+    // ------------------------------------------------------------------------
+    {
+        auto customMoveWndProc = [](HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) -> LRESULT {
+            if (msg == WM_WINDOWPOSCHANGED || msg == WM_ENTERSIZEMOVE || msg == WM_EXITSIZEMOVE) {
+                return 0; // Intentionally bypass DefWindowProcW just like conhost.exe ConsoleWindowProc!
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        };
+
+        const wchar_t* clsName = L"SaeotConhostDragTestWnd_v1";
+        WNDCLASSEXW wc{};
+        wc.cbSize        = sizeof(wc);
+        wc.lpfnWndProc   = customMoveWndProc;
+        wc.hInstance     = GetModuleHandleW(nullptr);
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+        wc.lpszClassName = clsName;
+        RegisterClassExW(&wc);
+
+        pSetAct(TRUE);
+        HWND hTestWnd = CreateWindowExW(
+            0, clsName, L"conhost Drag Test \U0001F680",
+            WS_OVERLAPPEDWINDOW,
+            120, 120, 460, 220,
+            nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+
+        if (hTestWnd) {
+            auto pumpMsgs = []() {
+                MSG m{};
+                while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                    TranslateMessage(&m);
+                    DispatchMessageW(&m);
+                }
+            };
+            auto findOwnedOverlay = [](HWND owner) -> HWND {
+                struct Ctx { HWND owner; HWND found; } ctx{ owner, nullptr };
+                EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM lp) -> BOOL {
+                    auto* c = reinterpret_cast<Ctx*>(lp);
+                    wchar_t cls[64]{};
+                    if (GetClassNameW(w, cls, _countof(cls)) > 0 &&
+                        wcscmp(cls, L"SaeotTitlebarEmojiOverlay_v1") == 0 &&
+                        GetWindow(w, GW_OWNER) == c->owner) {
+                        c->found = w;
+                        return FALSE;
+                    }
+                    return TRUE;
+                }, reinterpret_cast<LPARAM>(&ctx));
+                return ctx.found;
+            };
+
+            ShowWindow(hTestWnd, SW_SHOWNOACTIVATE);
+            UpdateWindow(hTestWnd);
+            RedrawWindow(hTestWnd, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE);
+            pumpMsgs();
+            Sleep(30);
+            pumpMsgs();
+
+            HWND hOverlay = findOwnedOverlay(hTestWnd);
+            CHECK(hOverlay != nullptr && IsWindow(hOverlay),
+                  "Titlebar overlay attaches to legacy window with custom WM_WINDOWPOSCHANGED WndProc");
+
+            if (hOverlay) {
+                RECT rcBefore{};
+                GetWindowRect(hOverlay, &rcBefore);
+
+                SendMessageW(hTestWnd, WM_ENTERSIZEMOVE, 0, 0);
+                SetWindowPos(hTestWnd, nullptr, 240, 205, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                pumpMsgs();
+
+                RECT rcDuring{};
+                GetWindowRect(hOverlay, &rcDuring);
+                const int dxDuring = rcDuring.left - rcBefore.left;
+                const int dyDuring = rcDuring.top  - rcBefore.top;
+                CHECK(std::abs(dxDuring - 120) <= 2 && std::abs(dyDuring - 85) <= 2,
+                      "Titlebar overlay follows custom-WM_WINDOWPOSCHANGED window during interactive drag (conhost.exe fix)");
+
+                SendMessageW(hTestWnd, WM_EXITSIZEMOVE, 0, 0);
+                pumpMsgs();
+
+                RECT rcAfter{};
+                GetWindowRect(hOverlay, &rcAfter);
+                const int dxAfter = rcAfter.left - rcBefore.left;
+                const int dyAfter = rcAfter.top  - rcBefore.top;
+                CHECK(std::abs(dxAfter - 120) <= 2 && std::abs(dyAfter - 85) <= 2 && IsWindowVisible(hOverlay),
+                      "Titlebar overlay remains aligned and visible after WM_EXITSIZEMOVE");
+            }
+
+            DestroyWindow(hTestWnd);
+            pumpMsgs();
+            CHECK(findOwnedOverlay(hTestWnd) == nullptr,
+                  "Titlebar overlay cleanly destroyed on window WM_DESTROY");
+        }
+        UnregisterClassW(clsName, GetModuleHandleW(nullptr));
+    }
+
+    // ------------------------------------------------------------------------
+    // Part J: Transitive DLL Load Loader-Lock Deadlock & LastError Regression
+    // Verifies LoadLibraryExW on a DLL importing gdiplus.dll (e.g. Defender shellext.dll
+    // loaded during Open-Shell right-click context menu) NEVER deadlocks under loader lock!
+    // ------------------------------------------------------------------------
+    {
+        struct LoadTestCtx {
+            const wchar_t* path;
+            DWORD flags;
+            HMODULE result;
+        };
+        const wchar_t* defenderExt = L"C:\\Program Files\\Windows Defender\\shellext.dll";
+#if defined(_WIN64) && !defined(_M_ARM64)
+        const bool hasDefenderExt = (GetFileAttributesW(defenderExt) != INVALID_FILE_ATTRIBUTES);
+#else
+        const bool hasDefenderExt = false;
+#endif
+        LoadTestCtx lctx{ hasDefenderExt ? defenderExt : L"gdiplus.dll",
+                          hasDefenderExt ? LOAD_WITH_ALTERED_SEARCH_PATH : 0u,
+                          nullptr };
+        HANDLE hLoadThread = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
+            auto* c = reinterpret_cast<LoadTestCtx*>(p);
+            c->result = LoadLibraryExW(c->path, nullptr, c->flags);
+            return 0;
+        }, &lctx, 0, nullptr);
+        DWORD waitRes = hLoadThread ? WaitForSingleObject(hLoadThread, 4000) : WAIT_FAILED;
+        CHECK(waitRes == WAIT_OBJECT_0 && lctx.result != nullptr,
+              "Lazy-loading transitive gdiplus.dll / Defender shellext.dll completes without loader-lock deadlock");
+        if (hLoadThread) {
+            if (waitRes != WAIT_OBJECT_0) {
+                TerminateThread(hLoadThread, 1);
+            }
+            CloseHandle(hLoadThread);
+        }
+        if (lctx.result) {
+            FreeLibrary(lctx.result);
+        }
+    }
+
     CHECK(pBroken() == FALSE, "SEH Circuit Breaker remained untouched (zero faults/crashes)");
     pShut();
     FreeLibrary(hHook);

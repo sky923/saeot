@@ -121,7 +121,7 @@
       "qs.title": "직접 빌드하고 설치하기",
       "qs.sub": "소스 코드를 받은 뒤 PowerShell 스크립트 세 줄이면 빌드, 검증, 자동 시작 설치까지 끝납니다.",
       "qs.step1": "1. 저장소 복제 및 빌드 도구 점검",
-      "qs.step2": "2. 전체 아키텍처 빌드 & 172항목 자동 테스트 (일반 권한)",
+      "qs.step2": "2. 전체 아키텍처 빌드 & 177항목 자동 테스트 (일반 권한)",
       "qs.step3": "3. 설치 및 자주 쓰는 CLI 명령 (설치는 ★ 관리자 권한 권장)"
     },
     en: {
@@ -241,7 +241,7 @@
       "qs.title": "Build &amp; Install from Source",
       "qs.sub": "Clone the repo and run three PowerShell commands to build all architectures, verify tests, and install.",
       "qs.step1": "1. Clone Repository & Check Build Tools",
-      "qs.step2": "2. Build All Archs & Run 172 Automated Tests (Standard User)",
+      "qs.step2": "2. Build All Archs & Run 177 Automated Tests (Standard User)",
       "qs.step3": "3. Install & Useful CLI Commands (Admin Recommended for Install)"
     }
   };

@@ -586,3 +586,29 @@
 - **실전 `conhost.exe` 검증**:
   - `saeot_cli diagnose conhost`: 백그라운드 ConPTY 5개 전부 `HEADLESS` 유지, 실제 실행한 `conhost.exe` 창만 `HOOKED` 확인.
   - `conhost.exe pwsh.exe` 및 `conhost.exe cmd.exe` 화면 캡처에서 ASCII, 한글, 일반/밀집/ZWJ·스킨톤 컬러 이모지(`😀 🚀 🔥 🎉 ❤️ ✨ ✅ ⚡ ⭐ 👩‍💻 👍🏽 🫠 🫡 🫶 🦀` 등)와 타이틀바 오버레이 정상 동작 확인(`colorfulPx: 0 → 2900`).
+
+---
+
+## 20. v1.4.10 버그 수정: Open-Shell 우클릭 Explorer 교착(로더 락 데드락) 및 `conhost.exe` 타이틀바 드래그 추적 수정 (`2026-12-10`)
+
+### 20.1 근본 원인 분석
+1. **Open-Shell 메뉴 우클릭 시 Explorer/Taskbar 종료 후 재시작 (`AppHangB1`)**:
+   - Windows Error Reporting(`AppHangB1`) 분석 결과, 컨텍스트 메뉴 핸들러(`Windows Defender\shellext.dll`)가 정적 종속 `gdiplus.dll`을 로드하는 도중 OS 로더 락(`LdrpLoaderLock`)과 `saeot`의 `g_lazyHookMutex` 간 AB-BA 데드락이 발생했습니다.
+   - `OnLdrDllNotification("gdiplus.dll")`이 즉시 스레드풀 워커(`LdrDeferredLazyHookWorker`)를 깨워 `g_lazyHookMutex`를 잡은 채 `GetProcAddress`/`MH_ApplyQueued()`에서 로더 락을 대기하는 동시에, 메인 스레드가 `shellext!DllMain` 내부에서 `LoadLibraryExW`를 재귀 호출해 `Hook_LoadLibraryExW` → `TryInstallLazyModuleHooks()`에서 `g_lazyHookMutex`를 대기하며 영구 교착되었습니다.
+2. **`conhost.exe` 창 드래그 시 타이틀바 제목 텍스트 미추적**:
+   - `conhost.exe`의 `ConsoleWindowProc`은 `WM_WINDOWPOSCHANGED`를 직접 처리하고 `DefWindowProcW`를 호출하지 않고 `0`을 반환합니다. 기존 `titlebar_hook.cpp`는 `DefWindowProcW/A` 경로에서만 `WM_WINDOWPOSCHANGED`를 감지했기 때문에 드래그·리사이즈 중 타이틀바 레이어드 오버레이 좌표가 갱신되지 않았습니다.
+
+### 20.2 수정 내역
+- **로더 락 ↔ `g_lazyHookMutex` 데드락 원천 차단 (`src/hook/hook_state.h/.cpp`, `src/hook/dllmain.cpp`)**:
+  - Win32 TLS 슬롯에 스레드별 `LoadLibraryExW` 중첩 깊이(`GetLoadLibraryDepth`/`AdjustLoadLibraryDepth`)를 추가해 `DllMain` 내부의 중첩 `LoadLibraryExW`에서는 지연 훅 설치를 건너뛰고 최외곽 호출 종료(로더 락 해제) 후에만 실행하도록 수정했습니다(`GetLastError()` 보존 및 `try_lock` 비블로킹 위임 포함).
+  - `OnLdrDllNotification`은 현재 스레드가 이미 `Hook_LoadLibraryExW` 내부이면 중복 워커를 생성하지 않도록 변경하고, `LdrDeferredLazyHookWorker`는 `g_lazyHookMutex` 획득 전 `ntdll!LdrLockLoaderLock`/`LdrUnlockLoaderLock`으로 진행 중인 `LdrLoadDll` 완료를 먼저 대기하도록 락 순서를 강제했습니다.
+- **커스텀 `WM_WINDOWPOSCHANGED` 타이틀바 드래그 추적 (`src/hook/titlebar_hook.cpp`)**:
+  - 타이틀바 오버레이가 실제로 부착된 UI 스레드에 한해 로컬 스레드 전용 `WH_CALLWNDPROCRET`(`TitlebarCallWndRetProc`)을 지연 설치해 `DefWindowProcW`를 우회하는 `conhost.exe` 등의 `WM_WINDOWPOSCHANGED`·`WM_ENTERSIZEMOVE`·`WM_EXITSIZEMOVE`·`WM_DESTROY`를 추적하도록 개선했습니다.
+  - `WM_EXITSIZEMOVE` 완료 시 최종 좌표 동기화를 수행하고, `Hook_ShowWindow` / `Hook_SetWindowTextW/A`의 크로스-스레드 호출은 `kMsgOverlaySync` 메시지로 소유 UI 스레드에 안전하게 위임하도록 보강했습니다.
+- **회귀 테스트 추가 (`tests/saeot_tests.cpp`)**:
+  - Part I (`DefWindowProcW` 우회 `WM_WINDOWPOSCHANGED` 창 드래그·종료 추적 4항목) 및 Part J (`shellext.dll`/`gdiplus.dll` 전이 로드 데드락 회귀 1항목) 추가 — 총 **177항목**.
+
+### 20.3 검증 결과
+- **빌드 & 패키징**: x64 + x86 Release 0 경고 0 에러 빌드 및 `v1.4.10-preview` ZIP 패키징 완료.
+- **자동화 테스트**: x64 및 x86 모두 **177 PASSED, 0 FAILED** (SEH 폴트 0건).
+- **실환경 재현 검증**: `shellext.dll` 전이 로드 단독 재현 **10/10 즉시 통과**, 실제 Windows 11 `conhost.exe` 라이브 드래그 이동 테스트 오차 **0px (`LIVE_CONHOST_DRAG_PASS`)**.

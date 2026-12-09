@@ -67,6 +67,20 @@ void AdjustTitlebarReentrancyDepth(int delta) noexcept {
     WriteHookTlsBits(bits);
 }
 
+int GetLoadLibraryDepth() noexcept {
+    return static_cast<int>((ReadHookTlsBits() >> 24) & 0xFFu);
+}
+
+void AdjustLoadLibraryDepth(int delta) noexcept {
+    uintptr_t bits = ReadHookTlsBits();
+    int cur = static_cast<int>((bits >> 24) & 0xFFu);
+    int next = cur + delta;
+    if (next < 0) next = 0;
+    if (next > 255) next = 255;
+    bits = (bits & ~static_cast<uintptr_t>(0xFF000000u)) | (static_cast<uintptr_t>(next) << 24);
+    WriteHookTlsBits(bits);
+}
+
 ReentrancyGuard::ReentrancyGuard() noexcept {
     uintptr_t bits = ReadHookTlsBits();
     int cur = static_cast<int>(bits & 0xFFu);

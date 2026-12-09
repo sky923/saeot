@@ -59,6 +59,8 @@ bool GetHookTlsFlag(HookTlsFlag flag) noexcept;
 void SetHookTlsFlag(HookTlsFlag flag, bool value) noexcept;
 int  GetTitlebarReentrancyDepth() noexcept;
 void AdjustTitlebarReentrancyDepth(int delta) noexcept;
+int  GetLoadLibraryDepth() noexcept;
+void AdjustLoadLibraryDepth(int delta) noexcept;
 
 // Thread-local re-entrancy guard prevents infinite recursion inside GDI/DWrite hooks.
 struct ReentrancyGuard {
