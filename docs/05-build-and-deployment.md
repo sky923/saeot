@@ -28,7 +28,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File C:\Projects\saeot\scripts\build.ps
 | `saeot_helper32.exe` | x86 | 32비트 GUI 앱 감지 시 온디맨드로 호출되는 보조 인젝터 |
 | `saeot_tray.exe` | x64 | 동적 상태 배지 아이콘(초록/회색/주황), 상태 배너·프리뷰 제어 창, `Ctrl+Alt+Shift+F12` 단축키 관리 |
 | `saeot_cli.exe` | x64 | 간결한 명령줄 컨트롤러, 권한 진단 및 긴급 복구 도구 |
-| `saeot_tests.exe` | x64 | 120항목 자동화 검증 스위트 및 비교 이미지 생성기 |
+| `saeot_tests.exe` | x64 | 129항목 자동화 검증 스위트 및 비교 이미지 생성기 |
 
 ---
 
@@ -84,6 +84,8 @@ LcdFilterStrength=0.000
 SubpixelPhases=4
 EnableColorEmoji=1
 EnableTitlebarEmoji=1
+; IgnoreEmbeddedBitmaps: 1=시스템 폰트의 EBDT/EBLC 내장 비트맵 무시 후 벡터 아웃라인 렌더링(기본 권장), 0=내장 비트맵 스트라이크 사용
+IgnoreEmbeddedBitmaps=1
 
 [Hooks]
 GDI=1
@@ -121,6 +123,11 @@ MaxPpem=256
 .\dist\saeot_cli.exe hinting none         # none | light | normal
 .\dist\saeot_cli.exe subpixel 4           # 1 | 2 | 4 | 8
 .\dist\saeot_cli.exe lcdfilter light      # light | default | none
+
+# EBDT 내장 비트맵 무시 옵션 및 설치된 EBDT 폰트 목록 확인 [일반 권한]
+.\dist\saeot_cli.exe ebdt on              # EBDT 무시 켜기 (부드러운 벡터 아웃라인 렌더링)
+.\dist\saeot_cli.exe ebdt off             # EBDT 무시 끄기 (폰트 내장 비트맵 스트라이크 사용)
+.\dist\saeot_cli.exe ebdt list            # 시스템에 설치된 EBDT/EBLC 포함 폰트 목록 스캔
 
 # 상태 배너 · 실시간 미리보기 · 설정 창 열기 [일반 권한]
 .\dist\saeot_cli.exe gui

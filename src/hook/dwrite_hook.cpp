@@ -544,17 +544,19 @@ public:
                         uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 3;
                         if (g.isLcd) {
                             const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
-                            uint8_t r = applyAlphaShape ? blender->ShapeDirectWriteAlpha(rgb[0]) : rgb[0];
-                            uint8_t gr = applyAlphaShape ? blender->ShapeDirectWriteAlpha(rgb[1]) : rgb[1];
-                            uint8_t b = applyAlphaShape ? blender->ShapeDirectWriteAlpha(rgb[2]) : rgb[2];
+                            const bool itemShape = applyAlphaShape && !g.isEmbeddedBitmap;
+                            uint8_t r = itemShape ? blender->ShapeDirectWriteAlpha(rgb[0]) : rgb[0];
+                            uint8_t gr = itemShape ? blender->ShapeDirectWriteAlpha(rgb[1]) : rgb[1];
+                            uint8_t b = itemShape ? blender->ShapeDirectWriteAlpha(rgb[2]) : rgb[2];
                             dstPx[0] = std::max(dstPx[0], r);
                             dstPx[1] = std::max(dstPx[1], gr);
                             dstPx[2] = std::max(dstPx[2], b);
                         } else {
-                            // Modern macOS Pure Grayscale (or crisp 1-bit Aliased) inside 3x1 buffer:
+                            // Modern macOS Pure Grayscale (or crisp 1-bit Aliased / EBDT) inside 3x1 buffer:
                             // Identical (A, A, A) eliminates 100% of ClearType color fringing!
                             uint8_t raw = srcRow[col];
-                            uint8_t a = applyAlphaShape ? blender->ShapeDirectWriteAlpha(raw) : raw;
+                            const bool itemShape = applyAlphaShape && !g.isEmbeddedBitmap;
+                            uint8_t a = itemShape ? blender->ShapeDirectWriteAlpha(raw) : raw;
                             dstPx[0] = std::max(dstPx[0], a);
                             dstPx[1] = std::max(dstPx[1], a);
                             dstPx[2] = std::max(dstPx[2], a);
@@ -563,7 +565,8 @@ public:
                         uint8_t raw = g.isLcd
                             ? static_cast<uint8_t>((static_cast<uint32_t>(srcRow[col * 3]) + srcRow[col * 3 + 1] + srcRow[col * 3 + 2]) / 3u)
                             : srcRow[col];
-                        uint8_t a = applyAlphaShape ? blender->ShapeDirectWriteAlpha(raw) : raw;
+                        const bool itemShape = applyAlphaShape && !g.isEmbeddedBitmap;
+                        uint8_t a = itemShape ? blender->ShapeDirectWriteAlpha(raw) : raw;
                         dstRow[dx] = std::max(dstRow[dx], a);
                     }
                 }
@@ -814,9 +817,41 @@ static DWRITE_GRID_FIT_MODE GridFitForConfig(const SaeotConfig& cfg) noexcept {
     }
 }
 
+static bool IsEmbeddedBitmapTableTag(UINT32 tag) noexcept {
+    return tag == DWRITE_MAKE_OPENTYPE_TAG('E', 'B', 'D', 'T') ||
+           tag == DWRITE_MAKE_OPENTYPE_TAG('E', 'B', 'L', 'C') ||
+           tag == DWRITE_MAKE_OPENTYPE_TAG('E', 'B', 'S', 'C') ||
+           tag == DWRITE_MAKE_OPENTYPE_TAG('b', 'd', 'a', 't') ||
+           tag == DWRITE_MAKE_OPENTYPE_TAG('b', 'l', 'o', 'c');
+}
+
+struct TagTryGetFontTable {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontFace* self, UINT32 openTypeTableTag,
+        const void** tableData, UINT32* tableSize, void** tableContext, BOOL* exists)
+    {
+        if (IsEmbeddedBitmapTableTag(openTypeTableTag) && GetHookState().IsDWriteActive()) {
+            if (GetHookState().GetEffectiveConfig().ignoreEmbeddedBitmaps != 0) {
+                if (tableData) *tableData = nullptr;
+                if (tableSize) *tableSize = 0;
+                if (tableContext) *tableContext = nullptr;
+                if (exists) *exists = FALSE;
+                return S_OK;
+            }
+        }
+        return orig(self, openTypeTableTag, tableData, tableSize, tableContext, exists);
+    }
+};
+using TblTryGetFontTable = VTableSlotTable<
+    TagTryGetFontTable, HRESULT, IDWriteFontFace*, UINT32, const void**, UINT32*, void**, BOOL*>;
+
 static DWRITE_RENDERING_MODE RenderingMode0ForConfig(const SaeotConfig& cfg, DWRITE_RENDERING_MODE current) noexcept {
     if (cfg.renderMode == kRenderModeAliasedMono) {
         return DWRITE_RENDERING_MODE_ALIASED;
+    }
+    if (current == DWRITE_RENDERING_MODE_ALIASED && cfg.ignoreEmbeddedBitmaps == 0) {
+        return current;
     }
     if (current == DWRITE_RENDERING_MODE_ALIASED ||
         current == DWRITE_RENDERING_MODE_GDI_CLASSIC ||
@@ -831,6 +866,9 @@ static DWRITE_RENDERING_MODE RenderingMode0ForConfig(const SaeotConfig& cfg, DWR
 static DWRITE_RENDERING_MODE1 RenderingMode1ForConfig(const SaeotConfig& cfg, DWRITE_RENDERING_MODE1 current) noexcept {
     if (cfg.renderMode == kRenderModeAliasedMono) {
         return DWRITE_RENDERING_MODE1_ALIASED;
+    }
+    if (current == DWRITE_RENDERING_MODE1_ALIASED && cfg.ignoreEmbeddedBitmaps == 0) {
+        return current;
     }
     if (current == DWRITE_RENDERING_MODE1_ALIASED ||
         current == DWRITE_RENDERING_MODE1_GDI_CLASSIC ||
@@ -869,9 +907,17 @@ struct TagCreateAnalysis0 {
         DWRITE_MEASURING_MODE measuringMode, FLOAT baselineOriginX, FLOAT baselineOriginY,
         IDWriteGlyphRunAnalysis** glyphRunAnalysis)
     {
+        const bool dwActive = GetHookState().IsDWriteActive();
+        if (dwActive) {
+            const SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (cfg.ignoreEmbeddedBitmaps != 0 && cfg.renderMode != kRenderModeAliasedMono &&
+                (renderingMode == DWRITE_RENDERING_MODE_GDI_CLASSIC || renderingMode == DWRITE_RENDERING_MODE_GDI_NATURAL)) {
+                renderingMode = DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+            }
+        }
         HRESULT hr = orig(self, glyphRun, pixelsPerDip, transform, renderingMode,
                           measuringMode, baselineOriginX, baselineOriginY, glyphRunAnalysis);
-        if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && GetHookState().IsDWriteActive()) {
+        if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && dwActive) {
             bool prefer1x1 = (renderingMode == DWRITE_RENDERING_MODE_ALIASED);
             DWORD exCode = 0;
             SafeTryWrapAnalysis(glyphRun, pixelsPerDip, transform, baselineOriginX, baselineOriginY, prefer1x1, glyphRunAnalysis, &exCode);
@@ -894,9 +940,17 @@ struct TagCreateAnalysis2 {
         DWRITE_GRID_FIT_MODE gridFitMode, DWRITE_TEXT_ANTIALIAS_MODE antialiasMode,
         FLOAT baselineOriginX, FLOAT baselineOriginY, IDWriteGlyphRunAnalysis** glyphRunAnalysis)
     {
+        const bool dwActive = GetHookState().IsDWriteActive();
+        if (dwActive) {
+            const SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (cfg.ignoreEmbeddedBitmaps != 0 && cfg.renderMode != kRenderModeAliasedMono &&
+                (renderingMode == DWRITE_RENDERING_MODE_GDI_CLASSIC || renderingMode == DWRITE_RENDERING_MODE_GDI_NATURAL)) {
+                renderingMode = DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+            }
+        }
         HRESULT hr = orig(self, glyphRun, transform, renderingMode, measuringMode,
                           gridFitMode, antialiasMode, baselineOriginX, baselineOriginY, glyphRunAnalysis);
-        if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && GetHookState().IsDWriteActive()) {
+        if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && dwActive) {
             bool prefer1x1 = (antialiasMode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE || renderingMode == DWRITE_RENDERING_MODE_ALIASED);
             DWORD exCode = 0;
             SafeTryWrapAnalysis(glyphRun, 1.0f, transform, baselineOriginX, baselineOriginY, prefer1x1, glyphRunAnalysis, &exCode);
@@ -920,9 +974,17 @@ struct TagCreateAnalysis3 {
         DWRITE_GRID_FIT_MODE gridFitMode, DWRITE_TEXT_ANTIALIAS_MODE antialiasMode,
         FLOAT baselineOriginX, FLOAT baselineOriginY, IDWriteGlyphRunAnalysis** glyphRunAnalysis)
     {
+        const bool dwActive = GetHookState().IsDWriteActive();
+        if (dwActive) {
+            const SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+            if (cfg.ignoreEmbeddedBitmaps != 0 && cfg.renderMode != kRenderModeAliasedMono &&
+                (renderingMode == DWRITE_RENDERING_MODE1_GDI_CLASSIC || renderingMode == DWRITE_RENDERING_MODE1_GDI_NATURAL)) {
+                renderingMode = DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+            }
+        }
         HRESULT hr = orig(self, glyphRun, transform, renderingMode, measuringMode,
                           gridFitMode, antialiasMode, baselineOriginX, baselineOriginY, glyphRunAnalysis);
-        if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && GetHookState().IsDWriteActive()) {
+        if (SUCCEEDED(hr) && glyphRunAnalysis && *glyphRunAnalysis && dwActive) {
             bool prefer1x1 = (antialiasMode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE || renderingMode == DWRITE_RENDERING_MODE1_ALIASED);
             DWORD exCode = 0;
             SafeTryWrapAnalysis(glyphRun, 1.0f, transform, baselineOriginX, baselineOriginY, prefer1x1, glyphRunAnalysis, &exCode);
@@ -1495,11 +1557,13 @@ static void HookFontFaceVTableIfNew(IDWriteFontFace* face) {
     }
 
     // Verified against Windows 11 SDK 10.0.26100.0:
+    // IDWriteFontFace::TryGetFontTable              = slot 12
     // IDWriteFontFace::GetRecommendedRenderingMode  = slot 15
     // IDWriteFontFace1::GetRecommendedRenderingMode = slot 27
     // IDWriteFontFace2::GetRecommendedRenderingMode = slot 34
     // IDWriteFontFace3::GetRecommendedRenderingMode = slot 44
     void** vtbl0 = reinterpret_cast<void**>(vtblPtr);
+    TblTryGetFontTable::HookLocked(vtbl0[12]);
     TblGetRecMode0::HookLocked(vtbl0[15]);
 
     IDWriteFontFace1* ff1 = nullptr;
@@ -1692,6 +1756,7 @@ void UninstallDirectWriteHooks() {
         TblGetRecMode2::UnhookAllLocked();
         TblGetRecMode1::UnhookAllLocked();
         TblGetRecMode0::UnhookAllLocked();
+        TblTryGetFontTable::UnhookAllLocked();
         for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
             g_seenFaceVtables[i].store(nullptr, std::memory_order_release);
         }

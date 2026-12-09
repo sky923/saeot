@@ -324,6 +324,51 @@ static void TestFreeTypeMacOSEngine() {
         engine.UpdateConfig(MakePresetConfig(kPresetMacOSSequoia), 205);
     }
 
+    // Verify EBDT embedded bitmap detection & IgnoreEmbeddedBitmaps ON (smooth outline) vs OFF (EBDT strike)
+    {
+        auto ebdtFonts = EnumerateSystemEbdtFonts();
+        CHECK(!InspectFontFileForEbdt(L"C:\\Windows\\Fonts\\segoeui.ttf"),
+              "InspectFontFileForEbdt does not misclassify pure-outline segoeui.ttf");
+        CHECK(!InspectFontFileForEbdt(L"C:\\Windows\\Fonts\\seguiemj.ttf"),
+              "InspectFontFileForEbdt excludes color emoji seguiemj.ttf");
+        if (!ebdtFonts.empty()) {
+            const uint64_t ebKey = 0xEB07F047ULL;
+            CHECK(engine.RegisterOrGetFaceFromFile(ebKey, ebdtFonts[0].fullPath, 0) &&
+                  engine.HasEmbeddedBitmaps(ebKey),
+                  "Loaded real installed Windows EBDT font and detected embedded bitmap table");
+            uint32_t gA = engine.GetGlyphIndex(ebKey, L'A');
+            if (gA == 0) gA = engine.GetGlyphIndex(ebKey, 0x4E00u);
+            if (gA != 0) {
+                SaeotConfig cfgIgnore = MakePresetConfig(kPresetMacOSSequoia);
+                cfgIgnore.ignoreEmbeddedBitmaps = 1;
+                engine.UpdateConfig(cfgIgnore, 210);
+                auto gOutline = engine.RasterizeGlyph(ebKey, gA, 14.0f, 14.0f, 0.0f, kSynthNone, false);
+                int smoothMid = 0;
+                if (gOutline) {
+                    for (uint8_t v : gOutline->pixels) {
+                        if (v > 0 && v < 255) ++smoothMid;
+                    }
+                }
+                CHECK(gOutline && !gOutline->isEmbeddedBitmap && smoothMid > 3,
+                      "IgnoreEmbeddedBitmaps=1 bypasses EBDT and renders smooth antialiased macOS outlines");
+
+                SaeotConfig cfgUse = MakePresetConfig(kPresetMacOSSequoia);
+                cfgUse.ignoreEmbeddedBitmaps = 0;
+                engine.UpdateConfig(cfgUse, 211);
+                bool hitStrike = false;
+                for (float sz : { 12.0f, 13.0f, 14.0f, 15.0f, 16.0f }) {
+                    auto gBm = engine.RasterizeGlyph(ebKey, gA, sz, sz, 0.0f, kSynthNone, false);
+                    if (gBm && gBm->isEmbeddedBitmap && !gBm->pixels.empty()) {
+                        hitStrike = true;
+                        break;
+                    }
+                }
+                CHECK(hitStrike, "IgnoreEmbeddedBitmaps=0 preserves EBDT embedded bitmap strike at matching ppem size");
+                engine.UpdateConfig(MakePresetConfig(kPresetMacOSSequoia), 212);
+            }
+        }
+    }
+
     // Verify macOS Gamma-Aware Blending: dark-on-light vs light-on-dark & zero color fringing
     MacOSGammaBlender blender;
     blender.Configure(1.80f, 1.45f, 1.12f);
@@ -634,6 +679,41 @@ static void TestLiveGdiAndDirectWriteHooks() {
             CHECK(sh.Get()->totalGdiCalls > gdiWideBefore, "GDI font with explicit lfWidth != 0 renders through Saeot FreeType hook");
             SelectObject(memDC, prevF);
             DeleteObject(hfWide);
+
+            // Test GDI GetFontData('EBDT') masking when IgnoreEmbeddedBitmaps is toggled ON vs OFF
+            const wchar_t* gdiEbdtFamilies[] = {
+                L"Calibri", L"Cambria", L"Courier New", L"Lucida Console",
+                L"MS Gothic", L"SimSun", L"SimSun-ExtB", L"Gulim", L"Batang"
+            };
+            constexpr DWORD kGdiTagEbdt = 0x54444245u; // 'EBDT'
+            bool testedGdiEbdt = false;
+            for (const wchar_t* fam : gdiEbdtFamilies) {
+                HFONT hfEb = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                    DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                    DEFAULT_PITCH | FF_DONTCARE, fam);
+                HGDIOBJ pf = SelectObject(memDC, hfEb);
+
+                // First disable EBDT ignore to verify this system font actually has a native EBDT table
+                SaeotConfig cUse = MakePresetConfig(kPresetMacOSSequoia);
+                cUse.ignoreEmbeddedBitmaps = 0;
+                sh.UpdateConfig(cUse);
+                DWORD rawEbdtSz = GetFontData(memDC, kGdiTagEbdt, 0, nullptr, 0);
+                if (rawEbdtSz != GDI_ERROR && rawEbdtSz > 0) {
+                    SaeotConfig cIgn = MakePresetConfig(kPresetMacOSSequoia);
+                    cIgn.ignoreEmbeddedBitmaps = 1;
+                    sh.UpdateConfig(cIgn);
+                    DWORD maskedSz = GetFontData(memDC, kGdiTagEbdt, 0, nullptr, 0);
+                    CHECK(maskedSz == GDI_ERROR, "GDI GetFontData('EBDT') hides EBDT table when IgnoreEmbeddedBitmaps=1");
+                    testedGdiEbdt = true;
+                    SelectObject(memDC, pf);
+                    DeleteObject(hfEb);
+                    break;
+                }
+                SelectObject(memDC, pf);
+                DeleteObject(hfEb);
+            }
+            CHECK(testedGdiEbdt, "Located live GDI system EBDT font and verified GetFontData('EBDT') ON/OFF toggle");
+            sh.UpdateConfig(MakePresetConfig(kPresetMacOSSequoia));
         }
 
         // Now test instant disable -> native Windows passthrough!
@@ -1097,6 +1177,52 @@ static void TestLiveGdiAndDirectWriteHooks() {
                         sharedFac3->Release();
                     }
 
+                    // 9. Verify DirectWrite IDWriteFontFace::TryGetFontTable('EBDT') masking ON vs OFF
+                    {
+                        const wchar_t* dwEbdtFamilies[] = {
+                            L"Calibri", L"Cambria", L"Courier New", L"Lucida Console",
+                            L"MS Gothic", L"SimSun", L"SimSun-ExtB", L"Gulim", L"Batang"
+                        };
+                        bool testedDwEbdt = false;
+                        for (const wchar_t* famName : dwEbdtFamilies) {
+                            UINT32 eIdx = 0; BOOL eEx = FALSE;
+                            IDWriteFontFamily* eFam = nullptr;
+                            IDWriteFont* eFont = nullptr;
+                            IDWriteFontFace* eFace = nullptr;
+                            if (SUCCEEDED(sysFonts->FindFamilyName(famName, &eIdx, &eEx)) && eEx &&
+                                SUCCEEDED(sysFonts->GetFontFamily(eIdx, &eFam)) &&
+                                SUCCEEDED(eFam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &eFont)) &&
+                                SUCCEEDED(eFont->CreateFontFace(&eFace))) {
+                                SaeotConfig cUse = MakePresetConfig(kPresetMacOSSequoia);
+                                cUse.ignoreEmbeddedBitmaps = 0;
+                                sh.UpdateConfig(cUse);
+
+                                const void* tData = nullptr; UINT32 tSize = 0; void* tCtx = nullptr; BOOL hasEbdt = FALSE;
+                                if (SUCCEEDED(eFace->TryGetFontTable(DWRITE_MAKE_OPENTYPE_TAG('E', 'B', 'D', 'T'),
+                                        &tData, &tSize, &tCtx, &hasEbdt)) && hasEbdt && tSize > 0) {
+                                    eFace->ReleaseFontTable(tCtx);
+
+                                    SaeotConfig cIgn = MakePresetConfig(kPresetMacOSSequoia);
+                                    cIgn.ignoreEmbeddedBitmaps = 1;
+                                    sh.UpdateConfig(cIgn);
+                                    const void* mData = nullptr; UINT32 mSize = 0; void* mCtx = nullptr; BOOL mExists = TRUE;
+                                    HRESULT hrMask = eFace->TryGetFontTable(DWRITE_MAKE_OPENTYPE_TAG('E', 'B', 'D', 'T'),
+                                        &mData, &mSize, &mCtx, &mExists);
+                                    CHECK(SUCCEEDED(hrMask) && mExists == FALSE && mSize == 0 && mData == nullptr,
+                                          "DirectWrite IDWriteFontFace::TryGetFontTable('EBDT') hides EBDT table when IgnoreEmbeddedBitmaps=1");
+                                    testedDwEbdt = true;
+                                    eFace->Release(); eFont->Release(); eFam->Release();
+                                    break;
+                                }
+                            }
+                            if (eFace) eFace->Release();
+                            if (eFont) eFont->Release();
+                            if (eFam) eFam->Release();
+                        }
+                        CHECK(testedDwEbdt, "Located live DirectWrite system EBDT font and verified TryGetFontTable('EBDT') ON/OFF toggle");
+                        sh.UpdateConfig(MakePresetConfig(kPresetMacOSSequoia));
+                    }
+
                     fc->Release(); fn->Release(); ff->Release();
                 }
             }
@@ -1419,6 +1545,7 @@ static void TestPersistenceResetAndI18n() {
     saved.lightTextContrast     = 1.08f;
     saved.enableColorEmoji      = 0;
     saved.enableTitlebarEmoji   = 0;
+    saved.ignoreEmbeddedBitmaps = 0;
 
     SaeotGeneralSettings genSave{};
     genSave.enabled  = false;
@@ -1440,6 +1567,7 @@ static void TestPersistenceResetAndI18n() {
           std::fabs(loaded.gamma - 1.95f) < 0.01f &&
           loaded.enableColorEmoji == 0 &&
           loaded.enableTitlebarEmoji == 0 &&
+          loaded.ignoreEmbeddedBitmaps == 0 &&
           genLoad.enabled == false &&
           genLoad.language == L"en" &&
           loadedExcl.size() == 1 && loadedExcl[0] == L"sample_app.exe",
@@ -1454,7 +1582,8 @@ static void TestPersistenceResetAndI18n() {
           def.lcdFilterMode == kLcdFilterLight &&
           def.subpixelPhases == 4 &&
           def.enableColorEmoji == 1 &&
-          def.enableTitlebarEmoji == 1,
+          def.enableTitlebarEmoji == 1 &&
+          def.ignoreEmbeddedBitmaps == 1,
           "ResetConfigToDefaults restores clean macOS Sequoia Grayscale defaults");
 
     // 3. Multilanguage (i18n): built-in ko/en + dynamic external .lang hot-loading

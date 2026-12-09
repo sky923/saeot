@@ -158,6 +158,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.lbl.language"]       = L"언어 (Language):";
     m["gui.chk.color_emoji"]    = L"컬러 이모지 적용";
     m["gui.chk.titlebar_emoji"] = L"레거시 타이틀바 컬러 이모지";
+    m["gui.chk.ignore_ebdt"]    = L"EBDT 내장 비트맵 무시 (윤곽선)";
     m["gui.sld.stem"]           = L"획 굵기 (Stem): %.2f";
     m["gui.sld.gamma"]          = L"감마 (Gamma): %.2f";
     m["gui.sld.contrast"]       = L"라이트 대비: %.2f";
@@ -185,6 +186,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli hinting <모드>    힌팅 정렬: none|light|normal             [일반 권한]\n"
         L"  saeot_cli subpixel <단계>   서브픽셀 위치: 1|2|4|8                   [일반 권한]\n"
         L"  saeot_cli lcdfilter <모드>  LCD 필터: light|default|none             [일반 권한]\n"
+        L"  saeot_cli ebdt <옵션>       EBDT 비트맵 무시: on|off|list            [일반 권한]\n"
         L"  saeot_cli lang <코드>       언어 변경: auto|ko|en|(lang/*.lang)      [일반 권한]\n"
         L"  saeot_cli reset             폰트 설정을 기본값으로 되돌리기          [일반 권한]\n"
         L"  saeot_cli gui               설정 및 실시간 미리보기 창 열기          [일반 권한]\n"
@@ -212,6 +214,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.status.titlebar"]    = L"  타이틀바 이모지:%s\n";
     m["cli.status.tb_on"]       = L" 켜짐 (레거시 창 컬러 이모지 지원)";
     m["cli.status.tb_off"]      = L" 꺼짐";
+    m["cli.status.ebdt"]        = L"  EBDT 무시:      %s\n";
+    m["cli.status.ebdt_on"]     = L"켜짐 (내장 비트맵 무시 · 부드러운 윤곽선 렌더링)";
+    m["cli.status.ebdt_off"]    = L"꺼짐 (폰트 내장 비트맵 스트라이크 사용)";
     m["cli.status.procs"]       = L"  적용 프로세스:  %ld개 (서비스 PID %ld / 트레이 PID %ld)\n";
     m["cli.status.cig"]         = L"  Chromium CIG:   %ld개 렌더러 보호됨 (Avalon.Graphics macOS 감마·대비 자동 동기화)\n";
     m["cli.status.stats"]       = L"  렌더링 통계:    글리프 %lld회 (GDI %lld / DirectWrite %lld / 안전 폴백 %lld)\n";
@@ -231,6 +236,11 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.msg.sub_err"]        = L"[오류] 알 수 없는 서브픽셀 단계 '%s' (사용 가능: 1 | 2 | 4 | 8)\n";
     m["cli.msg.lcd_ok"]         = L"[saeot] LCD 필터 저장 및 적용 완료: %s\n";
     m["cli.msg.lcd_err"]        = L"[오류] 알 수 없는 LCD 필터 '%s' (사용 가능: light | default | none)\n";
+    m["cli.msg.ebdt_ok_on"]     = L"[saeot] EBDT 내장 비트맵 무시 활성화 — 모든 EBDT 폰트를 부드러운 macOS 윤곽선으로 렌더링합니다.\n";
+    m["cli.msg.ebdt_ok_off"]    = L"[saeot] EBDT 내장 비트맵 무시 해제 — 일치하는 크기에서 폰트 내장 비트맵 스트라이크를 사용합니다.\n";
+    m["cli.msg.ebdt_err"]       = L"[오류] 알 수 없는 EBDT 옵션 '%s' (사용 가능: on | off | list)\n";
+    m["cli.msg.ebdt_list_hdr"]  = L"\n[시스템에 설치된 EBDT/EBLC 내장 비트맵 폰트: %zu개]\n";
+    m["cli.msg.ebdt_list_empty"]= L"  (EBDT 내장 비트맵 테이블이 포함된 설치 폰트가 없습니다.)\n\n";
     m["cli.msg.lang_ok"]        = L"[saeot] 언어 설정 저장 완료: %s (활성 언어: %s)\n";
     m["cli.msg.install_user"]   = L"\n[권한 안내] 일반 사용자 권한으로 설치 중입니다. 전체 Windows 11 UI 적용은 관리자 PowerShell 실행을 권장합니다.\n\n";
     m["cli.msg.install_admin"]  = L"[saeot] ★ 관리자 권한 자동 실행 작업 등록 완료 (Task Scheduler /RL HIGHEST: %d/%d).\n";
@@ -330,6 +340,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.lbl.language"]       = L"Language:";
     m["gui.chk.color_emoji"]    = L"Enable Color Emoji";
     m["gui.chk.titlebar_emoji"] = L"Legacy Titlebar Color Emoji";
+    m["gui.chk.ignore_ebdt"]    = L"Ignore EBDT Bitmaps (Outlines)";
     m["gui.sld.stem"]           = L"Stem Darkening: %.2f";
     m["gui.sld.gamma"]          = L"Gamma: %.2f";
     m["gui.sld.contrast"]       = L"Light Contrast: %.2f";
@@ -357,6 +368,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli hinting <mode>    Hinting: none|light|normal               [Standard User]\n"
         L"  saeot_cli subpixel <n>      Subpixel positioning: 1|2|4|8            [Standard User]\n"
         L"  saeot_cli lcdfilter <mode>  LCD filter: light|default|none           [Standard User]\n"
+        L"  saeot_cli ebdt <opt>        Ignore EBDT bitmaps: on|off|list         [Standard User]\n"
         L"  saeot_cli lang <code>       Language: auto|ko|en|(lang/*.lang)       [Standard User]\n"
         L"  saeot_cli reset             Reset all font settings to defaults      [Standard User]\n"
         L"  saeot_cli gui               Open settings & live preview window      [Standard User]\n"
@@ -383,6 +395,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.status.titlebar"]    = L"  Titlebar Emoji: %s\n";
     m["cli.status.tb_on"]       = L"Enabled (Legacy Win32 color emoji overlay)";
     m["cli.status.tb_off"]      = L"Disabled";
+    m["cli.status.ebdt"]        = L"  Ignore EBDT:    %s\n";
+    m["cli.status.ebdt_on"]     = L"Enabled (Ignore embedded bitmaps · smooth vector outlines)";
+    m["cli.status.ebdt_off"]    = L"Disabled (Use embedded bitmap strikes when present)";
     m["cli.status.procs"]       = L"  Hooked Apps:    %ld (Service PID %ld / Tray PID %ld)\n";
     m["cli.status.cig"]         = L"  Chromium CIG:   %ld protected renderer(s) (macOS Avalon.Graphics contrast/gamma synced)\n";
     m["cli.status.stats"]       = L"  Telemetry:      %lld glyphs (GDI %lld / DirectWrite %lld / Safe Fallbacks %lld)\n";
@@ -402,6 +417,11 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.msg.sub_err"]        = L"[Error] Unknown subpixel phase '%s' (available: 1 | 2 | 4 | 8)\n";
     m["cli.msg.lcd_ok"]         = L"[saeot] LCD filter saved & applied: %s\n";
     m["cli.msg.lcd_err"]        = L"[Error] Unknown LCD filter '%s' (available: light | default | none)\n";
+    m["cli.msg.ebdt_ok_on"]     = L"[saeot] Ignore EBDT bitmaps enabled — rendering smooth macOS outlines for all EBDT fonts.\n";
+    m["cli.msg.ebdt_ok_off"]    = L"[saeot] Ignore EBDT bitmaps disabled — embedded bitmap strikes will be used at matching sizes.\n";
+    m["cli.msg.ebdt_err"]       = L"[Error] Unknown EBDT option '%s' (available: on | off | list)\n";
+    m["cli.msg.ebdt_list_hdr"]  = L"\n[Installed System/User Fonts with EBDT/EBLC Embedded Bitmaps: %zu]\n";
+    m["cli.msg.ebdt_list_empty"]= L"  (No installed fonts with EBDT embedded bitmap tables found.)\n\n";
     m["cli.msg.lang_ok"]        = L"[saeot] Language saved: %s (Active: %s)\n";
     m["cli.msg.install_user"]   = L"\n[Privilege Note] Installing as Standard User. Run in an Admin PowerShell for full Windows 11 UI coverage.\n\n";
     m["cli.msg.install_admin"]  = L"[saeot] ★ Registered elevated startup tasks (Task Scheduler /RL HIGHEST: %d/%d).\n";

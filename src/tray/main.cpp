@@ -70,6 +70,7 @@ enum CtrlId : int {
     kCtrlLangCombo          = 2024,
     kCtrlColorEmojiChk      = 2020,
     kCtrlTitlebarEmojiChk   = 2008,
+    kCtrlIgnoreEbdtChk      = 2026,
     kCtrlStemSlider         = 2002,
     kCtrlGammaSlider        = 2003,
     kCtrlContrastSlider     = 2004,
@@ -436,11 +437,13 @@ void EnableMacOSRendering() {
 }
 
 void ApplyPreset(SaeotPreset preset) {
-    uint32_t keepTb = g_app.editingCfg.enableTitlebarEmoji;
-    uint32_t keepEm = g_app.editingCfg.enableColorEmoji;
+    uint32_t keepTb   = g_app.editingCfg.enableTitlebarEmoji;
+    uint32_t keepEm   = g_app.editingCfg.enableColorEmoji;
+    uint32_t keepEbdt = g_app.editingCfg.ignoreEmbeddedBitmaps;
     g_app.editingCfg = MakePresetConfig(preset);
-    g_app.editingCfg.enableTitlebarEmoji = keepTb;
-    g_app.editingCfg.enableColorEmoji    = keepEm;
+    g_app.editingCfg.enableTitlebarEmoji   = keepTb;
+    g_app.editingCfg.enableColorEmoji      = keepEm;
+    g_app.editingCfg.ignoreEmbeddedBitmaps = keepEbdt;
     g_app.previewDirty = true;
     if (g_app.shared.IsValid()) {
         g_app.shared.UpdateConfig(g_app.editingCfg);
@@ -579,6 +582,7 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
     SetDlgItemTextW(hwnd, kCtrlLangLabel,        i18n::Tr("gui.lbl.language").c_str());
     SetDlgItemTextW(hwnd, kCtrlColorEmojiChk,    i18n::Tr("gui.chk.color_emoji").c_str());
     SetDlgItemTextW(hwnd, kCtrlTitlebarEmojiChk, i18n::Tr("gui.chk.titlebar_emoji").c_str());
+    SetDlgItemTextW(hwnd, kCtrlIgnoreEbdtChk,    i18n::Tr("gui.chk.ignore_ebdt").c_str());
     SetDlgItemTextW(hwnd, kCtrlApplyBtn,         i18n::Tr("gui.btn.apply").c_str());
     SetDlgItemTextW(hwnd, kCtrlResetBtn,         i18n::Tr("gui.btn.reset").c_str());
     SetDlgItemTextW(hwnd, kCtrlRevertBtn,        i18n::Tr("gui.btn.revert").c_str());
@@ -648,6 +652,7 @@ void SyncPreviewControls(HWND hwnd) {
 
     SendDlgItemMessageW(hwnd, kCtrlColorEmojiChk, BM_SETCHECK, g_app.editingCfg.enableColorEmoji ? BST_CHECKED : BST_UNCHECKED, 0);
     SendDlgItemMessageW(hwnd, kCtrlTitlebarEmojiChk, BM_SETCHECK, g_app.editingCfg.enableTitlebarEmoji ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendDlgItemMessageW(hwnd, kCtrlIgnoreEbdtChk, BM_SETCHECK, g_app.editingCfg.ignoreEmbeddedBitmaps ? BST_CHECKED : BST_UNCHECKED, 0);
 
     SendDlgItemMessageW(hwnd, kCtrlStemSlider, TBM_SETPOS, TRUE, static_cast<LPARAM>(std::lround(g_app.editingCfg.stemDarkeningStrength * 100.0f)));
     SendDlgItemMessageW(hwnd, kCtrlGammaSlider, TBM_SETPOS, TRUE, static_cast<LPARAM>(std::lround(g_app.editingCfg.gamma * 100.0f)));
@@ -808,8 +813,9 @@ void LayoutControlWindowChildren(HWND hwnd, UINT dpi) {
     place(kCtrlLangCombo,       562, yBase + 68, 300, 180);
 
     // Row 4: Checkboxes
-    place(kCtrlColorEmojiChk,    20, yBase + 106, 220, 24);
-    place(kCtrlTitlebarEmojiChk,250, yBase + 106, 320, 24);
+    place(kCtrlColorEmojiChk,     20, yBase + 106, 200, 24);
+    place(kCtrlTitlebarEmojiChk, 230, yBase + 106, 280, 24);
+    place(kCtrlIgnoreEbdtChk,    520, yBase + 106, 342, 24);
 
     // Row 5 & 6: Sliders (2x2 clean grid)
     place(kCtrlStemLabel,           20, yBase + 142, 155, 22);
@@ -862,6 +868,8 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlColorEmojiChk)), g_app.hInst, nullptr);
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlTitlebarEmojiChk)), g_app.hInst, nullptr);
+            CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+                0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlIgnoreEbdtChk)), g_app.hInst, nullptr);
 
             mkSlider(kCtrlStemLabel,         kCtrlStemSlider,         0,   150);
             mkSlider(kCtrlGammaLabel,        kCtrlGammaSlider,        120, 240);
@@ -932,11 +940,13 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (id == kCtrlPresetCombo && code == CBN_SELCHANGE) {
                 LRESULT sel = SendDlgItemMessageW(hwnd, kCtrlPresetCombo, CB_GETCURSEL, 0, 0);
                 if (sel >= 0 && sel <= kPresetMacOSClassic) {
-                    uint32_t keepTb = g_app.editingCfg.enableTitlebarEmoji;
-                    uint32_t keepEm = g_app.editingCfg.enableColorEmoji;
+                    uint32_t keepTb   = g_app.editingCfg.enableTitlebarEmoji;
+                    uint32_t keepEm   = g_app.editingCfg.enableColorEmoji;
+                    uint32_t keepEbdt = g_app.editingCfg.ignoreEmbeddedBitmaps;
                     g_app.editingCfg = MakePresetConfig(static_cast<SaeotPreset>(sel));
-                    g_app.editingCfg.enableTitlebarEmoji = keepTb;
-                    g_app.editingCfg.enableColorEmoji    = keepEm;
+                    g_app.editingCfg.enableTitlebarEmoji   = keepTb;
+                    g_app.editingCfg.enableColorEmoji      = keepEm;
+                    g_app.editingCfg.ignoreEmbeddedBitmaps = keepEbdt;
                     invalidatePreview();
                 }
             } else if (id == kCtrlPixelModeCombo && code == CBN_SELCHANGE) {
@@ -984,6 +994,10 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             } else if (id == kCtrlTitlebarEmojiChk && code == BN_CLICKED) {
                 LRESULT chk = SendDlgItemMessageW(hwnd, kCtrlTitlebarEmojiChk, BM_GETCHECK, 0, 0);
                 g_app.editingCfg.enableTitlebarEmoji = (chk == BST_CHECKED) ? 1u : 0u;
+            } else if (id == kCtrlIgnoreEbdtChk && code == BN_CLICKED) {
+                LRESULT chk = SendDlgItemMessageW(hwnd, kCtrlIgnoreEbdtChk, BM_GETCHECK, 0, 0);
+                g_app.editingCfg.ignoreEmbeddedBitmaps = (chk == BST_CHECKED) ? 1u : 0u;
+                invalidatePreview();
             } else if (id == kCtrlApplyBtn) {
                 g_app.generalSettings.enabled = true;
                 PersistCurrentSettings();

@@ -23,6 +23,7 @@ using FnScriptTextOut = HRESULT(WINAPI*)(
     const WCHAR*, int, const WORD*, int, const int*, const int*, const GOFFSET*);
 using FnGetGlyphOutlineW = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
 using FnGetGlyphOutlineA = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
+using FnGetFontData      = DWORD(WINAPI*)(HDC, DWORD, DWORD, PVOID, DWORD);
 
 static FnExtTextOutW      g_origExtTextOutW_Full     = nullptr;
 static FnExtTextOutA      g_origExtTextOutA_Full     = nullptr;
@@ -39,6 +40,8 @@ static FnGetGlyphOutlineW g_origGetGlyphOutlineW_Full = nullptr;
 static FnGetGlyphOutlineA g_origGetGlyphOutlineA_Full = nullptr;
 static FnGetGlyphOutlineW g_origGetGlyphOutlineW_Gdi  = nullptr;
 static FnGetGlyphOutlineA g_origGetGlyphOutlineA_Gdi  = nullptr;
+static FnGetFontData      g_origGetFontData_Full      = nullptr;
+static FnGetFontData      g_origGetFontData_Gdi       = nullptr;
 
 static void* g_targetExtTextOutW_Full      = nullptr;
 static void* g_targetExtTextOutA_Full      = nullptr;
@@ -55,6 +58,8 @@ static void* g_targetGetGlyphOutlineW_Full = nullptr;
 static void* g_targetGetGlyphOutlineA_Full = nullptr;
 static void* g_targetGetGlyphOutlineW_Gdi  = nullptr;
 static void* g_targetGetGlyphOutlineA_Gdi  = nullptr;
+static void* g_targetGetFontData_Full      = nullptr;
+static void* g_targetGetFontData_Gdi       = nullptr;
 
 // Thread-local reusable 32-bit top-down DIBSection scratch surface for fast GDI alpha blending
 struct ThreadDibScratch {
@@ -1145,7 +1150,7 @@ static bool RenderGdiGlyphOutline_Impl(
     std::memset(dstBuf, 0, requiredBytes);
 
     auto blender = engine.GetBlender();
-    const bool applyShape = (cfg.renderMode != kRenderModeAliasedMono && blender != nullptr);
+    const bool applyShape = (cfg.renderMode != kRenderModeAliasedMono && !cg->isEmbeddedBitmap && blender != nullptr);
 
     for (int32_t row = 0; row < cg->height; ++row) {
         const uint8_t* srcRow = cg->pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(cg->pitch);
@@ -1276,6 +1281,41 @@ static DWORD WINAPI Hook_GetGlyphOutlineA_Gdi(
     return Dispatch_GetGlyphOutlineA(g_origGetGlyphOutlineA_Gdi, g_origGetGlyphOutlineW_Gdi, hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
 }
 
+// ============================================================================
+// GetFontData Hook (gdi32.dll + gdi32full.dll)
+// When IgnoreEmbeddedBitmaps is enabled, hides EBDT/EBLC/EBSC/bdat/bloc tables
+// from external callers (Qt, Java, Skia, layout engines) so they never drop
+// legacy CJK fonts (Gulim/Dotum/Batang/MS Gothic/SimSun) into bitmap-only mode!
+// ============================================================================
+static inline bool IsGdiEbdtTableTag(DWORD tag) noexcept {
+    constexpr DWORD kTagEbdt = 0x54444245u; // 'EBDT' (little-endian)
+    constexpr DWORD kTagEblc = 0x434C4245u; // 'EBLC'
+    constexpr DWORD kTagEbsc = 0x43534245u; // 'EBSC'
+    constexpr DWORD kTagBdat = 0x74616462u; // 'bdat'
+    constexpr DWORD kTagBloc = 0x636F6C62u; // 'bloc'
+    return tag == kTagEbdt || tag == kTagEblc || tag == kTagEbsc || tag == kTagBdat || tag == kTagBloc;
+}
+
+static DWORD WINAPI Dispatch_GetFontData(
+    FnGetFontData origFn, HDC hdc, DWORD dwTable, DWORD dwOffset, PVOID pvBuffer, DWORD cjBuffer)
+{
+    if (IsGdiEbdtTableTag(dwTable) && !ReentrancyGuard::IsInsideHook()) {
+        auto& state = GetHookState();
+        if (state.IsGdiActive() && state.GetEffectiveConfig().ignoreEmbeddedBitmaps != 0) {
+            return GDI_ERROR;
+        }
+    }
+    return origFn(hdc, dwTable, dwOffset, pvBuffer, cjBuffer);
+}
+
+static DWORD WINAPI Hook_GetFontData_Full(HDC hdc, DWORD dwTable, DWORD dwOffset, PVOID pvBuffer, DWORD cjBuffer) {
+    return Dispatch_GetFontData(g_origGetFontData_Full, hdc, dwTable, dwOffset, pvBuffer, cjBuffer);
+}
+
+static DWORD WINAPI Hook_GetFontData_Gdi(HDC hdc, DWORD dwTable, DWORD dwOffset, PVOID pvBuffer, DWORD cjBuffer) {
+    return Dispatch_GetFontData(g_origGetFontData_Gdi, hdc, dwTable, dwOffset, pvBuffer, cjBuffer);
+}
+
 static bool CreateAndEnableHook(void* target, void* detour, void** orig, void*& slot) {
     if (!target || slot != nullptr) return false;
     if (MH_CreateHook(target, detour, orig) == MH_OK) {
@@ -1311,6 +1351,8 @@ bool InstallGdiHooks() {
                                   reinterpret_cast<void**>(&g_origGetGlyphOutlineW_Full), g_targetGetGlyphOutlineW_Full);
         CreateAndEnableHook(GetProcAddress(hFull, "GetGlyphOutlineA"), &Hook_GetGlyphOutlineA_Full,
                             reinterpret_cast<void**>(&g_origGetGlyphOutlineA_Full), g_targetGetGlyphOutlineA_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "GetFontData"), &Hook_GetFontData_Full,
+                            reinterpret_cast<void**>(&g_origGetFontData_Full), g_targetGetFontData_Full);
 
         // Hook Uniscribe ScriptTextOut inside gdi32full.dll (shared with usp10.dll on Windows 11!)
         ok |= CreateAndEnableHook(GetProcAddress(hFull, "ScriptTextOut"), &Hook_ScriptTextOut,
@@ -1333,6 +1375,7 @@ bool InstallGdiHooks() {
         hookIfDistinct      ("PolyTextOutW",     g_targetPolyTextOutW_Full,     &Hook_PolyTextOutW_Gdi,     reinterpret_cast<void**>(&g_origPolyTextOutW_Gdi),     g_targetPolyTextOutW_Gdi);
         ok |= hookIfDistinct("GetGlyphOutlineW", g_targetGetGlyphOutlineW_Full, &Hook_GetGlyphOutlineW_Gdi, reinterpret_cast<void**>(&g_origGetGlyphOutlineW_Gdi), g_targetGetGlyphOutlineW_Gdi);
         hookIfDistinct      ("GetGlyphOutlineA", g_targetGetGlyphOutlineA_Full, &Hook_GetGlyphOutlineA_Gdi, reinterpret_cast<void**>(&g_origGetGlyphOutlineA_Gdi), g_targetGetGlyphOutlineA_Gdi);
+        hookIfDistinct      ("GetFontData",      g_targetGetFontData_Full,      &Hook_GetFontData_Gdi,      reinterpret_cast<void**>(&g_origGetFontData_Gdi),      g_targetGetFontData_Gdi);
     }
 
     // Fallback: if usp10.dll is loaded separately and ScriptTextOut wasn't found in gdi32full
@@ -1356,6 +1399,8 @@ void UninstallGdiHooks() {
         }
     };
     rem(g_targetScriptTextOut);
+    rem(g_targetGetFontData_Gdi);
+    rem(g_targetGetFontData_Full);
     rem(g_targetGetGlyphOutlineA_Gdi);
     rem(g_targetGetGlyphOutlineW_Gdi);
     rem(g_targetGetGlyphOutlineA_Full);

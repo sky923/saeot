@@ -173,6 +173,7 @@ int wmain(int argc, wchar_t** argv) {
         std::wstring hName    = HintingModeToName(static_cast<SaeotHintingMode>(s->config.hintingMode));
         std::wstring lName    = LcdFilterModeToName(static_cast<SaeotLcdFilterMode>(s->config.lcdFilterMode));
         std::wstring tbStr    = s->config.enableTitlebarEmoji ? i18n::Tr("cli.status.tb_on") : i18n::Tr("cli.status.tb_off");
+        std::wstring ebdtStr  = s->config.ignoreEmbeddedBitmaps ? i18n::Tr("cli.status.ebdt_on") : i18n::Tr("cli.status.ebdt_off");
 
         PrintRawW(i18n::TrFmt("cli.status.state", stateStr.c_str()));
         PrintRawW(i18n::TrFmt("cli.status.priv", privStr.c_str(), sh.IsGlobalNamespace() ? L"Global" : L"Local"));
@@ -180,6 +181,7 @@ int wmain(int argc, wchar_t** argv) {
         PrintRawW(i18n::TrFmt("cli.status.style", pName.c_str()));
         PrintRawW(i18n::TrFmt("cli.status.pixel", mName.c_str(), hName.c_str(), s->config.subpixelPhases, lName.c_str()));
         PrintRawW(i18n::TrFmt("cli.status.titlebar", tbStr.c_str()));
+        PrintRawW(i18n::TrFmt("cli.status.ebdt", ebdtStr.c_str()));
         PrintRawW(i18n::TrFmt("cli.status.procs", s->activeHookedProcesses, s->servicePid, s->trayPid));
         if (s->cigProtectedProcesses > 0) {
             PrintRawW(i18n::TrFmt("cli.status.cig", s->cigProtectedProcesses));
@@ -299,8 +301,9 @@ int wmain(int argc, wchar_t** argv) {
         LoadConfigFromIni(GetDefaultConfigPath(), cur, &excl, &gen);
 
         SaeotConfig cfg = MakePresetConfig(preset);
-        cfg.enableColorEmoji    = cur.enableColorEmoji;
-        cfg.enableTitlebarEmoji = cur.enableTitlebarEmoji;
+        cfg.enableColorEmoji      = cur.enableColorEmoji;
+        cfg.enableTitlebarEmoji   = cur.enableTitlebarEmoji;
+        cfg.ignoreEmbeddedBitmaps = cur.ignoreEmbeddedBitmaps;
         SaveConfigToIni(GetDefaultConfigPath(), cfg, excl, &gen);
         SharedControlHandle sh;
         if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
@@ -375,6 +378,65 @@ int wmain(int argc, wchar_t** argv) {
             if (sh.IsRenderingActive() && cfg.forceDisableClearType) {
                 NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfg);
             }
+        }
+        BroadcastSystemFontRefresh();
+        return 0;
+    }
+
+    if (cmd == L"ebdt" || cmd == L"bitmap") {
+        if (argc < 3 || std::wstring(argv[2]) == L"list" || std::wstring(argv[2]) == L"scan") {
+            SaeotConfig cur = MakePresetConfig(kPresetMacOSSequoia);
+            LoadConfigFromIni(GetDefaultConfigPath(), cur);
+            SharedControlHandle sh;
+            if (sh.OpenExisting(true) && sh.IsValid()) {
+                cur = sh.Get()->config;
+            }
+            std::wstring ebdtStr = cur.ignoreEmbeddedBitmaps ? i18n::Tr("cli.status.ebdt_on") : i18n::Tr("cli.status.ebdt_off");
+            PrintRawW(i18n::TrFmt("cli.status.ebdt", ebdtStr.c_str()));
+
+            auto fonts = EnumerateSystemEbdtFonts();
+            PrintRawW(i18n::TrFmt("cli.msg.ebdt_list_hdr", fonts.size()));
+            if (fonts.empty()) {
+                PrintRawW(i18n::Tr("cli.msg.ebdt_list_empty"));
+            } else {
+                for (const auto& f : fonts) {
+                    PrintW(L"  • %-24s  (%u face%s, %s%s)  %s\n",
+                        f.fileName.c_str(),
+                        f.subFaceCount,
+                        f.subFaceCount > 1 ? L"s" : L"",
+                        f.hasEbdt ? L"EBDT" : L"",
+                        (f.hasEbdt && f.hasEblc) ? L"+EBLC" : (f.hasEblc ? L"EBLC" : L""),
+                        f.fullPath.c_str());
+                }
+                PrintRawW(L"\n");
+            }
+            return 0;
+        }
+
+        std::wstring val = argv[2];
+        SaeotConfig cfg = MakePresetConfig(kPresetMacOSSequoia);
+        SaeotGeneralSettings gen{};
+        std::vector<std::wstring> excl;
+        LoadConfigFromIni(GetDefaultConfigPath(), cfg, &excl, &gen);
+        SharedControlHandle sh;
+        if (sh.OpenExisting(false) && sh.IsValid()) {
+            cfg = sh.Get()->config;
+        }
+
+        if (val == L"on" || val == L"ignore" || val == L"1" || val == L"true") {
+            cfg.ignoreEmbeddedBitmaps = 1u;
+            PrintRawW(i18n::Tr("cli.msg.ebdt_ok_on"));
+        } else if (val == L"off" || val == L"use" || val == L"0" || val == L"false") {
+            cfg.ignoreEmbeddedBitmaps = 0u;
+            PrintRawW(i18n::Tr("cli.msg.ebdt_ok_off"));
+        } else {
+            PrintRawW(i18n::TrFmt("cli.msg.ebdt_err", val.c_str()));
+            return 1;
+        }
+
+        SaveConfigToIni(GetDefaultConfigPath(), cfg, excl, &gen);
+        if (sh.IsValid() && !sh.IsReadOnly()) {
+            sh.UpdateConfig(cfg);
         }
         BroadcastSystemFontRefresh();
         return 0;

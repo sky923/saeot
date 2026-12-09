@@ -368,3 +368,32 @@
 ### 12.3 검증 결과
 - **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 성공 (`saeot_hook64.dll` 핫스왑 반영)
 - **자동화 테스트 (`dist\saeot_tests.exe` x64 & `dist\x86\saeot_tests.exe` x86)**: **119 PASSED, 0 FAILED** *(Session 0 비대화형 환경에서 DWM 타이틀바 가시성 1건 자동 스킵, 대화형 데스크톱 세션 기준 120/120 검증; `GetGlyphOutlineW/A`·150% `MAT2`·`GGO_BITMAP`·`GGO_NATIVE` 패스스루, `GM_ADVANCED` `XFORM` 보존, `lfWidth != 0`, `IDWriteBitmapRenderTarget::DrawGlyphRun`, `p4.exe`/`p4v.exe`/`qtwebengineprocess.exe` 제외 정책 검증 포함, SEH 폴트 0건)*
+
+---
+
+## 13. v1.4.4 개선: 시스템 설치 폰트 EBDT 내장 비트맵 무시 렌더링 옵션 추가 (`2026-12-09`)
+
+### 13.1 배경 및 설계 원칙
+- Windows 시스템에 설치된 `calibri.ttf`, `cambria.ttc`, `cour.ttf`, `lucon.ttf`, `gulim.ttc`, `batang.ttc`, `msgothic.ttc`, `simsun.ttc`, `simsunb.ttf` 등에는 저해상도용 단색/그레이 내장 비트맵(`EBDT`/`EBLC`/`EBSC`/`bdat`/`bloc`)이 포함되어 있어, 작은 크기에서 거친 비트맵으로 강등되거나 앱(GDI/DirectWrite/Skia)이 `EBDT` 테이블을 감지해 앨리어싱 모드로 전환하는 문제가 있습니다.
+- `saeot`의 **Zero System File Modification** 원칙을 지켜 `C:\Windows\Fonts` 원본 파일을 전혀 건드리지 않고, 공유 메모리·INI·엔진·GDI·DirectWrite 전 계층에서 런타임으로 `EBDT`를 무시하거나 다시 사용할 수 있도록 구현했습니다(컬러 이모지 테이블 `CBDT`/`CBLC`/`COLR`/`sbix`는 항상 보존).
+
+### 13.2 구현 내역
+- **공유 ABI & INI 설정 & 시스템 EBDT 스캐너 (`src/common/saeot_shared.h`, `src/common/saeot_config.h/.cpp`)**:
+  - `SaeotConfig`의 기존 `reserved[1]` 슬롯을 `uint32_t ignoreEmbeddedBitmaps`로 할당해 `sizeof(SaeotConfig) == 80` ABI 100% 유지(기본값 `1` = EBDT 무시, 부드러운 벡터 아웃라인 렌더링).
+  - `saeot.ini` `[Rendering]` 섹션에 `IgnoreEmbeddedBitmaps` 영구 저장/로드 추가.
+  - SFNT/TTC 테이블 디렉터리 고속 헤더 파서 `InspectFontFileForEbdt()` 및 `%WINDIR%\Fonts`·`%LOCALAPPDATA%\Microsoft\Windows\Fonts` 스캐너 `EnumerateSystemEbdtFonts()` 구현(`CBDT`/`COLR`/`sbix` 컬러 폰트 자동 제외).
+- **FreeType 엔진 (`src/engine/macos_freetype_engine.h/.cpp`)**:
+  - 페이스 등록 시 비컬러 폰트의 `EBDT`/`EBLC`/`bdat`/`bloc` 보유 여부를 감지(`FaceHasEbdtTables`), `GlyphCacheKey::ignoreEbdt` 추가 및 옵션 전환 시 글리프 캐시 즉시 플러시.
+  - `ignoreEmbeddedBitmaps == 1`: `FT_LOAD_NO_BITMAP`으로 내장 비트맵을 무시하고 macOS 무힌팅 + 스템 다크닝 벡터 아웃라인 렌더링.
+  - `ignoreEmbeddedBitmaps == 0`: 비컬러 EBDT 폰트의 일치 ppem(`±0.75px`) 스트라이크를 `FT_Select_Size`로 선택해 `MONO`/`GRAY2`/`GRAY4`/`GRAY` 비트맵 언패킹(`CachedGlyph::isEmbeddedBitmap = true`), 광학 커브 변형 건너뛰기.
+- **DirectWrite & GDI 런타임 마스킹 (`src/hook/dwrite_hook.cpp`, `src/hook/gdi_hook.cpp`)**:
+  - DirectWrite: `IDWriteFontFace::TryGetFontTable`(vtable slot 12) 후킹으로 `ignoreEmbeddedBitmaps == 1` 시 `EBDT`/`EBLC`/`EBSC`/`bdat`/`bloc` 테이블을 `*exists = FALSE`로 숨기고, `GetRecommendedRenderingMode`·`CreateGlyphRunAnalysis`에서 `ALIASED`/`GDI_CLASSIC`/`GDI_NATURAL`을 `NATURAL_SYMMETRIC`으로 승격.
+  - GDI: `gdi32full.dll` + `gdi32.dll` 양쪽의 `GetFontData`를 후킹해 `ignoreEmbeddedBitmaps == 1` 시 `'EBDT'`/`'EBLC'`/`'EBSC'`/`'bdat'`/`'bloc'` 태그 조회에 `GDI_ERROR` 반환.
+- **GUI · CLI · 다국어 (`src/tray/main.cpp`, `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang`)**:
+  - 설정 창 Row 4에 `EBDT 내장 비트맵 무시 (부드러운 벡터 렌더링)` 체크박스(`kCtrlIgnoreEbdtChk`) 추가, 프리셋 변경 시 사용자 EBDT 설정 보존.
+  - CLI `saeot_cli ebdt [on|off|list]` 명령 및 `saeot_cli status` EBDT 상태 라인 추가.
+
+### 13.3 검증 결과
+- **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 성공 (`saeot_hook64.dll` 핫스왑 반영)
+- **자동화 테스트 (`dist\saeot_tests.exe` x64 & `dist\x86\saeot_tests.exe` x86)**: **128 PASSED, 0 FAILED** *(Session 0 비대화형 DWM 타이틀바 가시성 1건 스킵, 대화형 데스크톱 세션 기준 129/129; `InspectFontFileForEbdt` 정상/컬러폰트 배제, 실제 Windows 설치 EBDT 폰트 FreeType ON/OFF 대조, GDI `GetFontData('EBDT')` 마스킹 ON/OFF, DirectWrite `IDWriteFontFace::TryGetFontTable('EBDT')` 마스킹 ON/OFF, INI 영구 저장 및 `ResetConfigToDefaults` 검증 포함, SEH 폴트 0건)*
+- **CLI 스캔 확인 (`saeot_cli ebdt list`)**: 현재 Windows 11 시스템에서 `calibri.ttf` 계열 4종, `cambria.ttc`/`cambriab.ttf`, `cour.ttf`, `lucon.ttf`, `simsunb.ttf` 등 **9개 EBDT/EBLC 폰트** 정확 탐지 확인.

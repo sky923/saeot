@@ -50,6 +50,7 @@ gui.lbl.lcdfilter=LCD Filter:
 gui.lbl.language=Language:
 gui.chk.color_emoji=Enable Color Emoji
 gui.chk.titlebar_emoji=Legacy Titlebar Color Emoji
+gui.chk.ignore_ebdt=Ignore EBDT Bitmaps (Outlines)
 gui.btn.turn_off=Pause saeot (Windows Native)
 gui.btn.turn_on=Enable saeot (macOS Fonts)
 gui.btn.start_on=Start Engine & Enable saeot

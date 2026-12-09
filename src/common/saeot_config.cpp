@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cwctype>
 #include <cstdio>
+#include <fstream>
 
 namespace saeot {
 
@@ -121,6 +122,7 @@ static bool WriteConfigSingleFile(
     ok &= WriteIniUInt(L"Rendering", L"EnableTitlebarEmoji", config.enableTitlebarEmoji, iniPath);
     ok &= WriteIniUInt(L"Rendering", L"HintingMode", config.hintingMode, iniPath);
     ok &= WriteIniUInt(L"Rendering", L"LcdFilterMode", config.lcdFilterMode, iniPath);
+    ok &= WriteIniUInt(L"Rendering", L"IgnoreEmbeddedBitmaps", config.ignoreEmbeddedBitmaps ? 1u : 0u, iniPath);
 
     ok &= WriteIniUInt(L"Hooks", L"GDI", config.hookGdi, iniPath);
     ok &= WriteIniUInt(L"Hooks", L"DirectWrite", config.hookDirectWrite, iniPath);
@@ -183,6 +185,7 @@ bool LoadConfigFromIni(
     outConfig.enableTitlebarEmoji   = GetPrivateProfileIntW(L"Rendering", L"EnableTitlebarEmoji", outConfig.enableTitlebarEmoji, iniPath.c_str());
     outConfig.hintingMode           = GetPrivateProfileIntW(L"Rendering", L"HintingMode", outConfig.hintingMode, iniPath.c_str());
     outConfig.lcdFilterMode         = GetPrivateProfileIntW(L"Rendering", L"LcdFilterMode", outConfig.lcdFilterMode, iniPath.c_str());
+    outConfig.ignoreEmbeddedBitmaps = GetPrivateProfileIntW(L"Rendering", L"IgnoreEmbeddedBitmaps", outConfig.ignoreEmbeddedBitmaps, iniPath.c_str()) ? 1u : 0u;
 
     // Clamp to safe physical bounds
     if (outConfig.renderMode > kRenderModeAliasedMono) {
@@ -411,6 +414,158 @@ std::wstring LcdFilterModeToName(SaeotLcdFilterMode mode) {
         case kLcdFilterNone:    return i18n::Tr("lcdfilter.none");
         default:                return i18n::Tr("lcdfilter.light");
     }
+}
+
+namespace {
+
+inline uint16_t ReadBE16(const uint8_t* p) noexcept {
+    return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) | p[1]);
+}
+
+inline uint32_t ReadBE32(const uint8_t* p) noexcept {
+    return (static_cast<uint32_t>(p[0]) << 24) |
+           (static_cast<uint32_t>(p[1]) << 16) |
+           (static_cast<uint32_t>(p[2]) << 8)  |
+           static_cast<uint32_t>(p[3]);
+}
+
+constexpr uint32_t MakeTagBE(char a, char b, char c, char d) noexcept {
+    return (static_cast<uint32_t>(static_cast<uint8_t>(a)) << 24) |
+           (static_cast<uint32_t>(static_cast<uint8_t>(b)) << 16) |
+           (static_cast<uint32_t>(static_cast<uint8_t>(c)) << 8)  |
+           static_cast<uint32_t>(static_cast<uint8_t>(d));
+}
+
+bool ScanSfntTableDirForEbdt(std::ifstream& ifs, uint64_t offset, uint64_t fileSize,
+                             bool& outHasEbdt, bool& outHasEblc, bool& outIsColorFont) {
+    if (offset + 12 > fileSize) return false;
+    ifs.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+    uint8_t hdr[12]{};
+    if (!ifs.read(reinterpret_cast<char*>(hdr), 12)) return false;
+
+    const uint32_t sfntVer = ReadBE32(hdr);
+    if (sfntVer != 0x00010000u && sfntVer != MakeTagBE('O', 'T', 'T', 'O') &&
+        sfntVer != MakeTagBE('t', 'r', 'u', 'e')) {
+        return false;
+    }
+
+    const uint16_t numTables = ReadBE16(hdr + 4);
+    if (numTables == 0 || numTables > 256) return false;
+    if (offset + 12 + static_cast<uint64_t>(numTables) * 16 > fileSize) return false;
+
+    std::vector<uint8_t> dir(static_cast<size_t>(numTables) * 16u);
+    if (!ifs.read(reinterpret_cast<char*>(dir.data()), static_cast<std::streamsize>(dir.size()))) {
+        return false;
+    }
+
+    for (uint16_t i = 0; i < numTables; ++i) {
+        const uint32_t tag = ReadBE32(dir.data() + static_cast<size_t>(i) * 16u);
+        if (tag == MakeTagBE('E', 'B', 'D', 'T') || tag == MakeTagBE('b', 'd', 'a', 't')) {
+            outHasEbdt = true;
+        } else if (tag == MakeTagBE('E', 'B', 'L', 'C') || tag == MakeTagBE('b', 'l', 'o', 'c')) {
+            outHasEblc = true;
+        } else if (tag == MakeTagBE('C', 'B', 'D', 'T') || tag == MakeTagBE('C', 'O', 'L', 'R') ||
+                   tag == MakeTagBE('s', 'b', 'i', 'x')) {
+            outIsColorFont = true;
+        }
+    }
+    return true;
+}
+
+void ScanFontDirForEbdt(const std::wstring& dir, std::vector<EbdtFontInfo>& outList) {
+    if (dir.empty()) return;
+    WIN32_FIND_DATAW fd{};
+    HANDLE hFind = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (hFind == INVALID_HANDLE_VALUE) return;
+
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        std::wstring fname(fd.cFileName);
+        std::wstring low = ToLower(fname);
+        const bool isFont =
+            (low.size() > 4 && (low.compare(low.size() - 4, 4, L".ttf") == 0 ||
+                                low.compare(low.size() - 4, 4, L".ttc") == 0 ||
+                                low.compare(low.size() - 4, 4, L".otf") == 0));
+        if (!isFont) continue;
+
+        EbdtFontInfo info{};
+        if (InspectFontFileForEbdt(dir + L"\\" + fname, &info)) {
+            outList.push_back(std::move(info));
+        }
+    } while (FindNextFileW(hFind, &fd));
+
+    FindClose(hFind);
+}
+
+} // namespace
+
+bool InspectFontFileForEbdt(const std::wstring& filePath, EbdtFontInfo* outInfo) {
+    std::ifstream ifs(filePath, std::ios::binary | std::ios::ate);
+    if (!ifs.is_open()) return false;
+    const std::streamoff endPos = ifs.tellg();
+    if (endPos < 16) return false;
+    const uint64_t fileSize = static_cast<uint64_t>(endPos);
+
+    ifs.seekg(0, std::ios::beg);
+    uint8_t magic[12]{};
+    if (!ifs.read(reinterpret_cast<char*>(magic), 12)) return false;
+
+    bool hasEbdt = false;
+    bool hasEblc = false;
+    bool isColor = false;
+    uint32_t subFaces = 1;
+
+    if (ReadBE32(magic) == MakeTagBE('t', 't', 'c', 'f')) {
+        const uint32_t numFonts = ReadBE32(magic + 8);
+        if (numFonts == 0 || numFonts > 64) return false;
+        if (12ULL + static_cast<uint64_t>(numFonts) * 4ULL > fileSize) return false;
+        subFaces = numFonts;
+        std::vector<uint8_t> offBuf(static_cast<size_t>(numFonts) * 4u);
+        if (!ifs.read(reinterpret_cast<char*>(offBuf.data()), static_cast<std::streamsize>(offBuf.size()))) {
+            return false;
+        }
+        for (uint32_t i = 0; i < numFonts; ++i) {
+            const uint32_t faceOff = ReadBE32(offBuf.data() + static_cast<size_t>(i) * 4u);
+            ScanSfntTableDirForEbdt(ifs, faceOff, fileSize, hasEbdt, hasEblc, isColor);
+        }
+    } else {
+        ScanSfntTableDirForEbdt(ifs, 0, fileSize, hasEbdt, hasEblc, isColor);
+    }
+
+    if (isColor || (!hasEbdt && !hasEblc)) {
+        return false;
+    }
+
+    if (outInfo) {
+        size_t sl = filePath.find_last_of(L"\\/");
+        outInfo->fileName     = (sl == std::wstring::npos) ? filePath : filePath.substr(sl + 1);
+        outInfo->fullPath     = filePath;
+        outInfo->subFaceCount = subFaces;
+        outInfo->hasEbdt      = hasEbdt;
+        outInfo->hasEblc      = hasEblc;
+    }
+    return true;
+}
+
+std::vector<EbdtFontInfo> EnumerateSystemEbdtFonts() {
+    std::vector<EbdtFontInfo> results;
+
+    wchar_t winDir[MAX_PATH]{};
+    if (GetWindowsDirectoryW(winDir, MAX_PATH) > 0) {
+        ScanFontDirForEbdt(std::wstring(winDir) + L"\\Fonts", results);
+    } else {
+        ScanFontDirForEbdt(L"C:\\Windows\\Fonts", results);
+    }
+
+    wchar_t localAppData[MAX_PATH]{};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localAppData))) {
+        ScanFontDirForEbdt(std::wstring(localAppData) + L"\\Microsoft\\Windows\\Fonts", results);
+    }
+
+    std::sort(results.begin(), results.end(), [](const EbdtFontInfo& a, const EbdtFontInfo& b) {
+        return ToLower(a.fileName) < ToLower(b.fileName);
+    });
+    return results;
 }
 
 } // namespace saeot

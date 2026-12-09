@@ -73,7 +73,7 @@ struct SaeotConfig {
     uint32_t enableTitlebarEmoji;    // 1 = macOS font + full-color emoji overlay on legacy Win32 title bars
     uint32_t hintingMode;            // SaeotHintingMode: 0=None(macOS), 1=Light(Vertical), 2=Normal(Grid-fit)
     uint32_t lcdFilterMode;          // SaeotLcdFilterMode: 0=Light, 1=Default, 2=None
-    uint32_t reserved[1];
+    uint32_t ignoreEmbeddedBitmaps;  // 1 = Ignore EBDT/EBLC/bdat embedded bitmaps & render smooth outlines (recommended)
 };
 
 struct SaeotSharedControl {
@@ -162,6 +162,7 @@ inline SaeotConfig MakePresetConfig(SaeotPreset preset) {
     cfg.enableTitlebarEmoji   = 1;
     cfg.hintingMode           = kHintingNone;
     cfg.lcdFilterMode         = kLcdFilterLight;
+    cfg.ignoreEmbeddedBitmaps = 1;
 
     switch (preset) {
         case kPresetMacOSSequoia:

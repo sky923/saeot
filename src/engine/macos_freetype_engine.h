@@ -30,8 +30,9 @@ struct CachedGlyph {
     int32_t bearingX    = 0;   // Left bearing in pixels
     int32_t bearingY    = 0;   // Top bearing in pixels (positive = above baseline)
     int32_t advanceX26_6 = 0;  // Unhinted fractional advance in 26.6 fixed point
-    bool    isLcd       = false;
-    bool    isColorBgra = false; // True when pixels hold premultiplied 32-bit BGRA color emoji
+    bool    isLcd            = false;
+    bool    isColorBgra      = false; // True when pixels hold premultiplied 32-bit BGRA color emoji
+    bool    isEmbeddedBitmap = false; // True when rasterized directly from an EBDT/bdat embedded bitmap strike
     std::vector<uint8_t> pixels; // Grayscale: W*H; LCD: W*3*H; ColorBGRA: W*4*H
 };
 
@@ -41,6 +42,7 @@ struct FontFaceEntry {
     uint32_t numGlyphs = 0;
     uint64_t lastUseSerial = 0;
     bool     isColorFont = false;
+    bool     hasEmbeddedBitmaps = false; // True when non-color font has EBDT/bdat bitmap strikes
     bool     emojiReverseMapBuilt = false;
     std::unordered_map<uint32_t, uint32_t> glyphToEmojiCp; // glyphIndex -> Unicode emoji codepoint
 
@@ -72,6 +74,7 @@ struct GlyphCacheKey {
     uint8_t  allowColor;
     uint8_t  hintingMode;
     uint8_t  lcdFilterMode;
+    uint8_t  ignoreEbdt;
     int8_t   skewQuant; // Quantized horizontal shear in units of 1/64 (for Chromium/Skia oblique matrices)
 
     bool operator==(const GlyphCacheKey& o) const noexcept {
@@ -86,6 +89,7 @@ struct GlyphCacheKey {
                allowColor == o.allowColor &&
                hintingMode == o.hintingMode &&
                lcdFilterMode == o.lcdFilterMode &&
+               ignoreEbdt == o.ignoreEbdt &&
                skewQuant == o.skewQuant;
     }
 };
@@ -98,6 +102,7 @@ struct GlyphCacheKeyHash {
              (static_cast<uint64_t>(k.synthFlags) << 40) | (static_cast<uint64_t>(k.renderMode) << 32) |
              (static_cast<uint64_t>(k.allowColor) << 56) | (static_cast<uint64_t>(k.hintingMode) << 24) |
              (static_cast<uint64_t>(k.lcdFilterMode) << 28) |
+             (static_cast<uint64_t>(k.ignoreEbdt) << 58) |
              (static_cast<uint64_t>(static_cast<uint8_t>(k.skewQuant)) << 16);
         h ^= (h >> 33);
         h *= 0xff51afd7ed558ccdULL;
@@ -153,6 +158,7 @@ public:
     bool HasFace(uint64_t faceKey) const;
     uint32_t GetFaceGlyphCount(uint64_t faceKey) const;
     bool IsColorFont(uint64_t faceKey) const;
+    bool HasEmbeddedBitmaps(uint64_t faceKey) const;
     bool HasColorGlyph(uint64_t faceKey, uint32_t glyphIndex) const;
 
     // Reverse-maps a glyph index from a monochrome font (e.g. Segoe UI Symbol / Malgun Gothic

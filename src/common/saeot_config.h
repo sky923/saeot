@@ -51,4 +51,20 @@ std::wstring RenderModeToName(SaeotRenderMode mode);
 std::wstring HintingModeToName(SaeotHintingMode mode);
 std::wstring LcdFilterModeToName(SaeotLcdFilterMode mode);
 
+// Descriptor for an installed system/user font file containing an embedded bitmap (EBDT/EBLC/bdat) table.
+struct EbdtFontInfo {
+    std::wstring fileName;
+    std::wstring fullPath;
+    uint32_t     subFaceCount = 1;
+    bool         hasEbdt      = false;
+    bool         hasEblc      = false;
+};
+
+// Fast header-only inspection of a TTF/OTF/TTC file for non-color embedded bitmap tables (EBDT/EBLC/bdat).
+bool InspectFontFileForEbdt(const std::wstring& filePath, EbdtFontInfo* outInfo = nullptr);
+
+// Scans installed system (C:\Windows\Fonts) and user (%LOCALAPPDATA%\Microsoft\Windows\Fonts) fonts
+// and returns all fonts containing EBDT/EBLC/bdat embedded bitmap tables (excluding color emoji fonts).
+std::vector<EbdtFontInfo> EnumerateSystemEbdtFonts();
+
 } // namespace saeot

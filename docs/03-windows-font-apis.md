@@ -35,6 +35,9 @@ Windows 10/11에서는 기존 `gdi32.dll`의 많은 구현이 내부적으로 `g
   2. 불투명 배경 채우기(`ETO_OPAQUE` 또는 `OPAQUE` 모드)가 전체 `drawRect`를 덮는 경우 **비용이 큰 GPU→CPU 리드백 `BitBlt`을 생략**하여 스크롤/UI 프레임 성능을 크게 높입니다.
   3. UxTheme `BeginBufferedPaint`의 투명 32비트 ARGB 메모리 DC(`alpha == 0`)를 감지하면 `BlendGrayscalePremulBGRAWithLuma`로 정확한 프리멀티플라이드 알파를 유지합니다.
   4. 문자열당 전경 휘도(`luma`)를 1회 선계산하여 픽셀 블렌딩 루프를 3~5배 가속합니다.
+- **EBDT 내장 비트맵 무시 (Zero System File Modification)**:
+  - 시스템 폰트(`calibri.ttf`, `cambria.ttc`, `cour.ttf`, `lucon.ttf`, `gulim.ttc`, `batang.ttc`, `msgothic.ttc`, `simsun.ttc` 등)의 원본 파일을 일절 수정하지 않고, `IgnoreEmbeddedBitmaps=1`(기본 켜짐) 시 `gdi32full.dll`/`gdi32.dll`의 **`GetFontData`** 에서 `EBDT`/`EBLC`/`EBSC`/`bdat`/`bloc` 테이블 조회를 `GDI_ERROR`로 마스킹하고 FreeType에 `FT_LOAD_NO_BITMAP`을 적용해 부드러운 벡터 아웃라인으로 렌더링합니다.
+  - 반대로 `IgnoreEmbeddedBitmaps=0`이면 `GetFontData`를 그대로 통과시키고, FreeType 엔진에서 `FT_Select_Size`로 가장 근접한 내장 비트맵 스트라이크(`±0.75px`)를 `MONO`/`GRAY2`/`GRAY4`/`GRAY` 포맷으로 언패킹해 원본 비트맵 렌더링을 보존합니다(컬러 이모지 테이블 `CBDT`/`CBLC`/`COLR`/`sbix`는 항상 보존).
 - **재진입 방지 (Thread-Local Re-entrancy Guard)**: 후킹 내부에서 GDI API 호출 시 무한 재귀가 발생하지 않도록 `thread_local int g_reentrancyDepth`로 보호합니다.
 
 ### 2.2 DirectWrite (`dwrite.dll`) — Windows 11의 심장
@@ -69,7 +72,9 @@ Windows 11 UI와 모던 앱의 90% 이상은 DirectWrite를 사용합니다. Dir
    - `IDWriteFontFace5` 가변 폰트(`wght`/`wdth`/`opsz` 등)의 축 좌표를 `faceKey`에 반영하고 FreeType `FT_Set_Var_Design_Coordinates`로 정확히 적용합니다.
 6. **DirectWrite GDI-Interop (`IDWriteBitmapRenderTarget::DrawGlyphRun` & `IDWriteBitmapRenderTarget1`)**:
    - RichEdit, Office/Outlook, Scintilla DirectWrite, 커스텀 `IDWriteTextRenderer` 등이 `IDWriteGdiInterop::CreateBitmapRenderTarget`으로 생성한 32비트 DIB 타겟에 `DrawGlyphRun`(slot 3)을 호출하면, `GetMemoryDC()`의 32비트 `DIBSECTION` 픽셀 버퍼에 FreeType macOS 엔진 + 감마 블렌더로 직접 합성하고 `blackBoxRect`를 정확히 채워 반환합니다(`IDWriteBitmapRenderTarget1::SetTextAntialiasMode` slot 12도 동시 오버라이드).
-7. **실시간 비활성화 연동 및 `WM_DISPLAYCHANGE` 캐시 동기화**:
+7. **DirectWrite EBDT 테이블 마스킹 (`IDWriteFontFace::TryGetFontTable`, slot 12)**:
+   - `HookFontFaceVTableIfNew()`에서 `IDWriteFontFace::TryGetFontTable`(Windows 11 SDK `10.0.26100.0` 기준 vtable slot 12)을 후킹합니다. `IgnoreEmbeddedBitmaps=1`일 때 앱이나 DirectWrite/Skia가 `EBDT`/`EBLC`/`EBSC`/`bdat`/`bloc` 테이블을 조회하면 `*exists = FALSE, *tableSize = 0, *tableData = nullptr`을 반환하고, `GetRecommendedRenderingMode` 및 `CreateGlyphRunAnalysis`에서 `ALIASED`/`GDI_CLASSIC`/`GDI_NATURAL`을 `NATURAL_SYMMETRIC`으로 승격해 내장 비트맵 강등을 원천 차단합니다(`CBDT`/`CBLC`/`COLR`/`sbix` 컬러 이모지 테이블은 절대 숨기지 않음).
+8. **실시간 비활성화 연동 및 `WM_DISPLAYCHANGE` 캐시 동기화**:
    - 사용자가 saeot를 끄면(`enabled == 0`), `saeotGlyphRunAnalysis`가 생성해둔 원본 `IDWriteGlyphRunAnalysis`로 모든 호출을 즉시 위임합니다. 또한 해상도·DPI가 변경되면 공유 메모리의 `displayEpoch`가 증가해 모든 후킹 프로세스가 이전 DPI의 글리프 캐시를 자동으로 비웁니다.
 
 ### 2.3 Direct2D 1.0/1.1+ (`d2d1.dll`) & GDI+ (`gdiplus.dll`)

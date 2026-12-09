@@ -50,6 +50,7 @@ gui.lbl.lcdfilter=LCD 필터:
 gui.lbl.language=언어 (Language):
 gui.chk.color_emoji=컬러 이모지 적용
 gui.chk.titlebar_emoji=레거시 타이틀바 컬러 이모지
+gui.chk.ignore_ebdt=EBDT 내장 비트맵 무시 (윤곽선)
 gui.btn.turn_off=새옷 끄기 (Windows 기본)
 gui.btn.turn_on=새옷 켜기 (macOS 폰트)
 gui.btn.start_on=엔진 시작 및 새옷 켜기
