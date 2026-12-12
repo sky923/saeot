@@ -43,11 +43,11 @@
     <section class="page-hero">
       <div class="container">
         <div class="page-hero-top">
-          <span class="badge badge-amber" id="releaseBadge"><span class="badge-dot"></span>실험적 버전 · v1.4.15-experimental</span>
+          <span class="badge badge-amber" id="releaseBadge"><span class="badge-dot"></span>실험적 버전 · v1.4.16-experimental</span>
           <a class="badge badge-green" id="heroStarPill" href="https://github.com/sky923/saeot/stargazers" target="_blank" rel="noopener">★ — Stars</a>
         </div>
-        <h1 data-i18n="dl.hero.t">실험적 버전 다운로드 및 CLI · 빌드 가이드</h1>
-        <p data-i18n="dl.hero.d">사용 중인 Windows 11 아키텍처에 맞는 ZIP 패키지를 내려받아 바로 실행하거나 소스에서 직접 빌드할 수 있습니다.</p>
+        <h1 data-i18n="dl.hero.t">실험적 버전 설치 패키지 및 소스 빌드</h1>
+        <p data-i18n="dl.hero.d">Windows 11 아키텍처별 관리자 설치 패키지(약관 동의 · 경로 지정 · 조용한 설치 지원)를 내려받거나 소스에서 직접 빌드할 수 있습니다.</p>
       </div>
     </section>
 
@@ -67,24 +67,24 @@
             </div>
             <h3>saeot (x64 + WoW64 x86)</h3>
             <p data-i18n="dl.x64.d">일반 Intel/AMD 64비트 Windows 11 PC용 통합 패키지입니다. 32비트 앱 지원 헬퍼(WoW64)가 포함됩니다.</p>
-            <div class="dl-meta" id="meta-x64">saeot-v1.4.15-experimental-win11-x64.zip</div>
-            <a id="link-x64" class="btn btn-primary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">ZIP 다운로드</a>
+            <div class="dl-meta" id="meta-x64">saeot-v1.4.16-experimental-win11-x64-setup.exe</div>
+            <a id="link-x64" class="btn btn-primary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
           </article>
 
           <article class="dl-card">
             <div class="dl-arch"><span>Windows 11 · ARM64</span></div>
             <h3>saeot (ARM64 Native)</h3>
             <p data-i18n="dl.arm64.d">Snapdragon X, Surface Pro 등 Windows 11 on ARM 기기용 네이티브 인라인 훅 패키지입니다.</p>
-            <div class="dl-meta" id="meta-arm64">saeot-v1.4.15-experimental-win11-arm64.zip</div>
-            <a id="link-arm64" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">ZIP 다운로드</a>
+            <div class="dl-meta" id="meta-arm64">saeot-v1.4.16-experimental-win11-arm64-setup.exe</div>
+            <a id="link-arm64" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
           </article>
 
           <article class="dl-card">
             <div class="dl-arch"><span>Windows 11 · x86</span></div>
             <h3>saeot (32-bit x86)</h3>
             <p data-i18n="dl.x86.d">32비트 전용 테스트나 특수 레거시 환경 검증을 위한 단독 x86 바이너리 패키지입니다.</p>
-            <div class="dl-meta" id="meta-x86">saeot-v1.4.15-experimental-win11-x86.zip</div>
-            <a id="link-x86" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">ZIP 다운로드</a>
+            <div class="dl-meta" id="meta-x86">saeot-v1.4.16-experimental-win11-x86-setup.exe</div>
+            <a id="link-x86" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
           </article>
         </div>
 
@@ -103,35 +103,27 @@
     <section class="section">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow" data-i18n="dl.cli.eyebrow">CLI &amp; SOURCE BUILD</span>
-          <h2 data-i18n="dl.cli.title">설치 · 제어 CLI 명령어와 소스 빌드</h2>
-          <p data-i18n="dl.cli.sub">오른쪽 상단 복사 버튼으로 PowerShell에 바로 붙여넣어 실행할 수 있습니다.</p>
+          <span class="eyebrow" data-i18n="dl.cli.eyebrow">INSTALLER &amp; SOURCE BUILD</span>
+          <h2 data-i18n="dl.cli.title">관리자 설치 · 제거 및 소스 빌드</h2>
+          <p data-i18n="dl.cli.sub">설치 패키지는 기본 경로(C:\Program Files\saeot) 또는 지정 경로 설치와 조용한 설치(/S · 약관 자동 동의 및 표시)를 지원합니다.</p>
         </div>
 
         <div class="two-col">
           <div class="code-shell">
             <div class="code-head">
-              <span>PowerShell — CLI Quick Reference</span>
+              <span>PowerShell — Installer &amp; saeot_cli Install / Uninstall</span>
               <button class="copy-btn" type="button" data-copy-target="codeCli" data-i18n="dl.copy">복사</button>
             </div>
-            <pre><code id="codeCli"># 자동 시작 등록 &amp; 실행 (관리자 권한 권장)
-pwsh -ExecutionPolicy Bypass -File .\scripts\install.ps1
+            <pre><code id="codeCli"># 1. 관리자 설치 패키지 (약관 동의 · 경로 지정 · 기본: C:\Program Files\saeot)
+.\saeot-v1.4.16-experimental-win11-x64-setup.exe
 
-# 켜기 / 끄기 / 설정 창 / 상태 확인
-.\dist\saeot_cli.exe on
-.\dist\saeot_cli.exe off
-.\dist\saeot_cli.exe gui
-.\dist\saeot_cli.exe status
+# 2. 조용한 설치 (실험적 버전 약관 자동 동의 + 화면 표시)
+.\saeot-v1.4.16-experimental-win11-x64-setup.exe /S
+.\saeot-v1.4.16-experimental-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"
 
-# 호환성 진단 · 오류 로그 · 사용자 약관
-.\dist\saeot_cli.exe diagnose
-.\dist\saeot_cli.exe logs
-.\dist\saeot_cli.exe logs clear
-.\dist\saeot_cli.exe terms
-
-# 완전 중지 / 제거
-.\dist\saeot_cli.exe stop
-.\dist\saeot_cli.exe uninstall</code></pre>
+# 3. CLI로 자동 시작 설치 / 완전 제거 (관리자 권한 권장)
+saeot_cli install
+saeot_cli uninstall</code></pre>
           </div>
 
           <div class="code-shell">
@@ -146,11 +138,11 @@ cd saeot
 # 2. Windows 11 빌드 환경 점검
 pwsh -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 
-# 3. 전체 아키텍처 Release 빌드 &amp; ZIP 패키징
+# 3. 전체 아키텍처 Release 빌드 &amp; 관리자 설치 패키지 생성
 pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
   -Config Release -Arch all -Package
 
-# 4. 200항목 자동화 검증 스위트 실행
+# 4. 51항목 핵심 자동화 검증 스위트 실행
 .\dist\saeot_tests.exe</code></pre>
           </div>
         </div>
@@ -178,8 +170,8 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">↺</div>
-            <h3 data-i18n="dl.rec.3.t">독립 복구 스크립트</h3>
-            <p data-i18n="dl.rec.3.d"><code>saeot_cli stop</code> 또는 <code>scripts\restore-native.ps1</code>로 서비스·작업 스케줄러·백업 레지스트리를 바이너리 없이도 완전 복원합니다.</p>
+            <h3 data-i18n="dl.rec.3.t">CLI · 앱 완전 제거</h3>
+            <p data-i18n="dl.rec.3.d"><code>saeot_cli uninstall</code> 또는 Windows 설정 [앱] 제거로 자동 시작 작업·레지스트리·설치 파일을 완전 정리하고 순정 상태로 복원합니다.</p>
           </article>
         </div>
       </div>

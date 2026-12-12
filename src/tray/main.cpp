@@ -2075,7 +2075,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     }
 
     const int bannerTop = ScaleDpi(14, dpi);
-    const int bannerH   = ScaleDpi(58, dpi);
+    const int bannerH   = ScaleDpi(78, dpi);
     HBRUSH bBrush = CreateSolidBrush(bannerBg);
     HPEN   bPen   = CreatePen(PS_SOLID, 1, bannerBorder);
     HGDIOBJ oldBr = SelectObject(hdc, bBrush);
@@ -2117,7 +2117,35 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         subLine = i18n::Tr("gui.sub.stopped");
     }
     RECT subRc{ margin + ScaleDpi(36, dpi), bannerTop + ScaleDpi(32, dpi), margin + contentW - ScaleDpi(14, dpi), bannerTop + ScaleDpi(52, dpi) };
-    DrawTextW(hdc, subLine.c_str(), -1, &subRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdc, subLine.c_str(), -1, &subRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+    // Line 3: Official Installation Path Verification Indicator
+    {
+        DWORD svcPid = 0;
+        if (st != kVisualStopped && g_app.shared.IsValid() && g_app.shared.Get()->servicePid > 0) {
+            svcPid = static_cast<DWORD>(g_app.shared.Get()->servicePid);
+        }
+        const SaeotInstallStatus inst = QuerySaeotInstallStatus(svcPid);
+        std::wstring instLine;
+        COLORREF instCol = RGB(146, 64, 14);
+        if (inst.hasOfficialInstallRecord && inst.runningFromInstalledPath &&
+            (svcPid == 0 || inst.serviceFromInstalledPath)) {
+            instCol  = RGB(6, 95, 70);
+            instLine = i18n::TrFmt("gui.install.verified", inst.registeredInstallDir.c_str());
+        } else if (inst.hasOfficialInstallRecord && inst.runningFromInstalledPath && !inst.serviceFromInstalledPath) {
+            instCol  = RGB(180, 83, 9);
+            instLine = i18n::TrFmt("gui.install.svc_mismatch", inst.serviceExecDir.c_str(), inst.registeredInstallDir.c_str());
+        } else if (inst.hasOfficialInstallRecord) {
+            instCol  = RGB(180, 83, 9);
+            instLine = i18n::TrFmt("gui.install.mismatch", inst.currentExecDir.c_str(), inst.registeredInstallDir.c_str());
+        } else {
+            instCol  = RGB(100, 116, 139);
+            instLine = i18n::TrFmt("gui.install.portable", inst.currentExecDir.c_str());
+        }
+        SetTextColor(hdc, instCol);
+        RECT instRc{ margin + ScaleDpi(36, dpi), bannerTop + ScaleDpi(52, dpi), margin + contentW - ScaleDpi(14, dpi), bannerTop + ScaleDpi(72, dpi) };
+        DrawTextW(hdc, instLine.c_str(), -1, &instRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
 
     const int previewTop = bannerTop + bannerH + ScaleDpi(12, dpi);
     const int previewH   = ScaleDpi(156, dpi);
@@ -2178,7 +2206,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         indMsg = i18n::TrFmt("gui.ebdt.ind_standby", ebdtValid, ebdtTotal);
     }
 
-    const int indTop = ScaleDpi(252 + 162, dpi);
+    const int indTop = ScaleDpi(272 + 162, dpi);
     const int indH   = ScaleDpi(32, dpi);
     const int indLeft = ScaleDpi(20, dpi);
     const int indRight = ScaleDpi(600, dpi);
@@ -2226,7 +2254,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         diagMsg = i18n::Tr("gui.diag.ind_ok");
     }
 
-    const int diagTop = ScaleDpi(252 + 200, dpi);
+    const int diagTop = ScaleDpi(272 + 200, dpi);
     HBRUSH dBrush = CreateSolidBrush(diagBg);
     HPEN   dPen   = CreatePen(PS_SOLID, 1, diagBorder);
     oldBr = SelectObject(hdc, dBrush);
@@ -2275,7 +2303,7 @@ void LayoutControlWindowChildren(HWND hwnd, UINT dpi) {
         }
     };
 
-    const int yBase = 252;
+    const int yBase = 272;
     // Row 1: Preset | Pixel Mode
     place(kCtrlPresetLabel,      20, yBase + 4, 118, 22);
     place(kCtrlPresetCombo,     142, yBase,     280, 180);
@@ -2424,7 +2452,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             g_app.previewDirty = true;
             SyncPreviewControls(hwnd);
             UINT dpi = GetDpiForWindow(hwnd);
-            RECT inv{ 0, ScaleDpi(78, dpi), ScaleDpi(1200, dpi), ScaleDpi(248, dpi) };
+            RECT inv{ 0, ScaleDpi(98, dpi), ScaleDpi(1200, dpi), ScaleDpi(268, dpi) };
             InvalidateRect(hwnd, &inv, FALSE);
             return 0;
         }
@@ -2435,7 +2463,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 g_app.previewDirty = true;
                 SyncPreviewControls(hwnd);
                 UINT dpi = GetDpiForWindow(hwnd);
-                RECT inv{ 0, ScaleDpi(78, dpi), ScaleDpi(1200, dpi), ScaleDpi(248, dpi) };
+                RECT inv{ 0, ScaleDpi(98, dpi), ScaleDpi(1200, dpi), ScaleDpi(268, dpi) };
                 InvalidateRect(hwnd, &inv, FALSE);
             };
             if (id == kCtrlPresetCombo && code == CBN_SELCHANGE) {
@@ -2597,13 +2625,13 @@ void OpenOrFocusPreviewWindow() {
         0, wc.lpszClassName,
         title.c_str(),
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, sysDpi), ScaleDpi(698, sysDpi),
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, sysDpi), ScaleDpi(718, sysDpi),
         nullptr, nullptr, g_app.hInst, nullptr);
 
     if (g_app.hwndPreview) {
         UINT wndDpi = GetDpiForWindow(g_app.hwndPreview);
         if (wndDpi != sysDpi) {
-            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(698, wndDpi),
+            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(718, wndDpi),
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             RecreateUiFontsForDpi(wndDpi);
             LayoutControlWindowChildren(g_app.hwndPreview, wndDpi);

@@ -70,6 +70,27 @@ bool IsProcessAlive(DWORD pid);
 // Grants ALL APPLICATION PACKAGES (S-1-15-2-1) Read & Execute ACL to hook DLLs for Windows 11 AppContainer/WinUI3 apps.
 bool GrantAppContainerReadExecuteAcl(const std::wstring& filePath);
 
+// Official system installation verification metadata (HKLM\SOFTWARE\saeot).
+struct SaeotInstallStatus {
+    bool hasOfficialInstallRecord = false;
+    bool runningFromInstalledPath = false;
+    bool serviceFromInstalledPath = true;
+    std::wstring registeredInstallDir;
+    std::wstring registeredVersion;
+    std::wstring currentExecDir;
+    std::wstring serviceExecDir;
+};
+
+// Returns the default Windows system installation directory (e.g. C:\Program Files\saeot).
+std::wstring GetDefaultOfficialInstallDir();
+
+// Normalizes a directory path (full path, no trailing backslash) for reliable case-insensitive comparison.
+std::wstring NormalizeDirectoryPathW(const std::wstring& path);
+
+// Checks HKLM\SOFTWARE\saeot and verifies whether the current executable (and optional servicePid)
+// are running from the officially installed system directory.
+SaeotInstallStatus QuerySaeotInstallStatus(DWORD servicePid = 0);
+
 // Broadcasts WM_SETTINGCHANGE / WM_FONTCHANGE and triggers top-level windows to repaint immediately.
 void BroadcastSystemFontRefresh();
 

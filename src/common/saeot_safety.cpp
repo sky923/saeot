@@ -469,6 +469,90 @@ bool GrantAppContainerReadExecuteAcl(const std::wstring& filePath) {
     return ok;
 }
 
+std::wstring NormalizeDirectoryPathW(const std::wstring& path) {
+    if (path.empty()) return {};
+    wchar_t full[MAX_PATH * 2]{};
+    DWORD n = GetFullPathNameW(path.c_str(), _countof(full), full, nullptr);
+    std::wstring res = (n > 0 && n < _countof(full)) ? std::wstring(full, n) : path;
+    while (res.size() > 3 && (res.back() == L'\\' || res.back() == L'/')) {
+        res.pop_back();
+    }
+    return res;
+}
+
+std::wstring GetDefaultOfficialInstallDir() {
+    wchar_t pf[MAX_PATH]{};
+    DWORD len = GetEnvironmentVariableW(L"ProgramFiles", pf, _countof(pf));
+    if (len > 0 && len < _countof(pf)) {
+        return NormalizeDirectoryPathW(std::wstring(pf) + L"\\saeot");
+    }
+    return L"C:\\Program Files\\saeot";
+}
+
+SaeotInstallStatus QuerySaeotInstallStatus(DWORD servicePid) {
+    SaeotInstallStatus st{};
+    st.currentExecDir = NormalizeDirectoryPathW(GetExecutableDirectory());
+
+    auto readRegKey = [&](REGSAM viewFlag) -> bool {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\saeot", 0, KEY_READ | viewFlag, &hKey) != ERROR_SUCCESS) {
+            return false;
+        }
+        wchar_t dirBuf[MAX_PATH * 2]{};
+        DWORD dirSz = sizeof(dirBuf);
+        DWORD type = 0;
+        bool hasDir = (RegQueryValueExW(hKey, L"InstallDir", nullptr, &type,
+            reinterpret_cast<LPBYTE>(dirBuf), &dirSz) == ERROR_SUCCESS &&
+            (type == REG_SZ || type == REG_EXPAND_SZ) && dirBuf[0] != L'\0');
+
+        wchar_t verBuf[64]{};
+        DWORD verSz = sizeof(verBuf);
+        if (RegQueryValueExW(hKey, L"Version", nullptr, &type,
+            reinterpret_cast<LPBYTE>(verBuf), &verSz) == ERROR_SUCCESS && type == REG_SZ) {
+            st.registeredVersion = verBuf;
+        }
+        RegCloseKey(hKey);
+
+        if (hasDir) {
+            st.registeredInstallDir = NormalizeDirectoryPathW(dirBuf);
+            DWORD attr = GetFileAttributesW(st.registeredInstallDir.c_str());
+            st.hasOfficialInstallRecord = (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
+            return st.hasOfficialInstallRecord;
+        }
+        return false;
+    };
+
+    if (!readRegKey(KEY_WOW64_64KEY)) {
+        readRegKey(0);
+    }
+
+    if (st.hasOfficialInstallRecord) {
+        st.runningFromInstalledPath = (_wcsicmp(st.currentExecDir.c_str(), st.registeredInstallDir.c_str()) == 0);
+    }
+
+    if (servicePid > 0) {
+        HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, servicePid);
+        if (hProc) {
+            wchar_t imgBuf[MAX_PATH * 2]{};
+            DWORD sz = _countof(imgBuf);
+            if (QueryFullProcessImageNameW(hProc, 0, imgBuf, &sz) && sz > 0) {
+                std::wstring full(imgBuf, sz);
+                size_t sl = full.find_last_of(L"\\/");
+                if (sl != std::wstring::npos) {
+                    st.serviceExecDir = NormalizeDirectoryPathW(full.substr(0, sl));
+                    if (st.hasOfficialInstallRecord) {
+                        st.serviceFromInstalledPath = (_wcsicmp(st.serviceExecDir.c_str(), st.registeredInstallDir.c_str()) == 0);
+                    } else {
+                        st.serviceFromInstalledPath = false;
+                    }
+                }
+            }
+            CloseHandle(hProc);
+        }
+    }
+    return st;
+}
+
 static BOOL CALLBACK InvalidateTopWindowProc(HWND hwnd, LPARAM) {
     if (IsWindowVisible(hwnd)) {
         // Async invalidation (NO RDW_UPDATENOW!) prevents multi-second desktop stalls on toggle/preset change

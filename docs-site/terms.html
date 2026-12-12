@@ -43,12 +43,12 @@
     <section class="page-hero">
       <div class="container-narrow">
         <div class="page-hero-top">
-          <span class="badge badge-amber" id="releaseBadge"><span class="badge-dot"></span>실험적 버전 · v1.4.15-experimental</span>
+          <span class="badge badge-amber" id="releaseBadge"><span class="badge-dot"></span>실험적 버전 · v1.4.16-experimental</span>
           <span class="badge" data-i18n="terms.p2">진단 로그 100% 로컬 저장</span>
           <span class="badge badge-green" data-i18n="terms.p3">사용 시 암묵적 동의</span>
         </div>
         <h1 data-i18n="terms.hero.t">실험적 버전 안내 및 사용자 약관</h1>
-        <p data-i18n="terms.hero.d">본 약관은 CLI(<code>saeot_cli terms</code>) 및 환경설정 창 [사용자 약관...]에서도 동일하게 확인할 수 있습니다.</p>
+        <p data-i18n="terms.hero.d">본 약관은 설치 마법사(조용한 설치 포함) 및 환경설정 창 [사용자 약관...]에서도 동일하게 확인할 수 있습니다.</p>
       </div>
     </section>
 
@@ -75,7 +75,7 @@
             <span class="term-num">03</span>
             <div>
               <h3 data-i18n="terms.3.t">로컬 진단 로깅 및 실시간 실패 알림</h3>
-              <p data-i18n="terms.3.b">호환성 문제 해결을 위해 프로세스 렌더링 시도 내역은 <code>%ProgramData%\saeot\logs\saeot_diag.jsonl</code>에, 경고·오류·예외 등 문제 내역은 별도의 <code>%ProgramData%\saeot\logs\saeot_errors.jsonl</code> 파일(권한 제한 시 <code>%LOCALAPPDATA%\saeot\logs\</code>)에 기록됩니다. 로그에는 프로세스 이름·경로·아키텍처·오류 코드 등 기술 정보가 포함되며 외부로 자동 전송되지 않습니다. 실패가 감지되면 설정 창과 트레이에서 즉시 알려주며, 언제든 열람하거나 삭제(<code>saeot_cli logs clear</code>)할 수 있습니다.</p>
+              <p data-i18n="terms.3.b">호환성 문제 해결을 위해 프로세스 렌더링 시도 내역은 <code>%ProgramData%\saeot\logs\saeot_diag.jsonl</code>에, 경고·오류·예외 등 문제 내역은 별도의 <code>%ProgramData%\saeot\logs\saeot_errors.jsonl</code> 파일(권한 제한 시 <code>%LOCALAPPDATA%\saeot\logs\</code>)에 기록됩니다. 로그에는 프로세스 이름·경로·아키텍처·오류 코드 등 기술 정보가 포함되며 외부로 자동 전송되지 않습니다. 실패가 감지되면 설정 창과 트레이에서 즉시 알려주며, 언제든 열람하거나 초기화할 수 있습니다.</p>
             </div>
           </article>
 
@@ -83,7 +83,7 @@
             <span class="term-num">04</span>
             <div>
               <h3 data-i18n="terms.4.t">즉시 순정 복구 및 책임 제한</h3>
-              <p data-i18n="terms.4.b">문제가 발생하면 <code>Ctrl+Alt+Shift+F12</code> 단축키, <code>saeot_cli stop</code>, <code>scripts\restore-native.ps1</code>, 또는 Windows 안전 모드로 즉시 기본 폰트로 복귀할 수 있습니다. 본 소프트웨어는 있는 그대로(AS-IS) 제공되며, 실험적 버전 사용으로 인한 프로그램 오동작이나 데이터 손실에 대해 개발자는 법적 책임을 지지 않습니다.</p>
+              <p data-i18n="terms.4.b">문제가 발생하면 <code>Ctrl+Alt+Shift+F12</code> 단축키, <code>saeot_cli uninstall</code>, Windows 설정 [앱] 제거, 또는 Windows 안전 모드로 즉시 기본 폰트로 복귀할 수 있습니다. 본 소프트웨어는 있는 그대로(AS-IS) 제공되며, 실험적 버전 사용으로 인한 프로그램 오동작이나 데이터 손실에 대해 개발자는 법적 책임을 지지 않습니다.</p>
             </div>
           </article>
 

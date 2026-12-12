@@ -6,9 +6,9 @@
 flowchart LR
     SRC["소스 코드\n(C++20 · FreeType · MinHook)"] --> BUILD["scripts/build.ps1\nCMake + Ninja + MSVC /MT\nx64 · x86 · ARM64"]
     BUILD --> ACL["핫스왑 복사 + 자동 ACL\nS-1-15-2-1 (AppContainer)\nS-1-15-2-2 (LPAC)"]
-    ACL --> TEST["saeot_tests.exe\n50항목 핵심 검증 스위트\n(x64 · x86)"]
-    TEST -->|"로컬 사용"| INST["scripts/install.ps1\n레지스트리 백업 · Task Scheduler\nsaeot_svc + saeot_tray 실행"]
-    TEST -->|"v* 태그 푸시"| CI["GitHub Actions\nx64/x86/ARM64 ZIP + SHA256SUMS\nGitHub Release + Pages 자동 배포"]
+    ACL --> TEST["saeot_tests.exe\n51항목 핵심 검증 스위트\n(x64 · x86)"]
+    TEST -->|"시스템 설치"| INST["saeot-*-setup.exe (UAC 관리자)\n약관 동의 · 경로 지정 · /S 조용한 설치\nsaeot_cli install 연동"]
+    TEST -->|"v* 태그 푸시"| CI["GitHub Actions\nx64/x86/ARM64 *-setup.exe + ZIP + SHA256SUMS\nGitHub Release + Pages 자동 배포"]
 ```
 
 ---
@@ -31,9 +31,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | `saeot_hook64.dll` / `32.dll` / `arm64.dll` | x64 / x86 / ARM64 | 외부 의존성 0개의 폰트·이모지·심볼·다국어·타이틀바 훅 DLL |
 | `saeot_svc.exe` | x64 (또는 ARM64/x86) | 이벤트 기반 초경량 일반화 인젝터 데몬 (유휴 CPU 0.00%) |
 | `saeot_helper32.exe` | x86 | 32비트 WoW64 GUI 앱 온디맨드 보조 인젝터 |
-| `saeot_tray.exe` | x64 | 임베드 `saeot.ico`·`VERSIONINFO`·`AppUserModelID`(`새옷 (saeot)` 알림), 한국어 `옷` 배지, 자체 렌더링(`ApplyToTray`) 옵션, 설정·미리보기·EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` |
-| `saeot_cli.exe` | x64 | CLI 제어, 앱 진단(`diagnose`), 오류 로그 해설(`logs`), 약관(`terms`) |
-| `saeot_tests.exe` | x64 / x86 | **50항목** 핵심 기능·회귀 자동화 검증 스위트 |
+| `saeot_tray.exe` | x64 | 임베드 `saeot.ico`·`VERSIONINFO`·`AppUserModelID`(`새옷 (saeot)` 알림), 정상 설치 경로 표시, 한국어 `옷` 배지, 자체 렌더링(`ApplyToTray`) 옵션, 설정·미리보기·EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` |
+| `saeot_setup.exe` | x64 / x86 / ARM64 | UAC 관리자 자체 압축 해제(LZMS) 설치·제거 패키지 (약관 동의 페이지 · 조용한 설치 `/S` 시 자동 동의+표시 · 경로 지정 `/DIR`) |
+| `saeot_cli.exe` | x64 | `saeot_cli install` / `saeot_cli uninstall` 자동 시작 등록·제거 및 순정 복원 |
+| `saeot_tests.exe` | x64 / x86 | **51항목** 핵심 기능·회귀 자동화 검증 스위트 |
 
 ---
 
@@ -41,10 +42,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 작업 | 권장 권한 | 이유 |
 |---|---|---|
-| `scripts\build.ps1`, `saeot_tests.exe` | **일반 권한** | 컴파일·테스트는 관리자 권한 불필요 |
-| `scripts\install.ps1` / `saeot_cli install` | **★ 관리자 권한 권장** | `Global\` IPC v2 생성(WinUI 3/UWP 필수), 작업 표시줄·탐색기·고권한 앱 적용, Task Scheduler `/RL HIGHEST` 등록 |
-| `on` / `off` / `status` / `diagnose` / `logs` / `terms` / `gui` | **일반 권한** | 일상 제어·진단·로그 해설·약관 조회 (`on` 전체 UI는 관리자 권장) |
-| `stop` / `uninstall` | **★ 관리자 권한 권장** | 관리자 실행 데몬 및 최고 권한 스케줄러 항목 완전 정리 |
+| `scripts\build.ps1`, `saeot_tests.exe` | **일반 권한** | 컴파일·패키징(`*-setup.exe`)·테스트는 관리자 권한 불필요 |
+| `saeot-*-setup.exe` | **★ 관리자 권한 (UAC 자동 요청)** | 기본 `C:\Program Files\saeot`(또는 `/DIR`) 설치, AppContainer/LPAC ACL, `HKLM\SOFTWARE\saeot` 공식 설치 등록, `PATH`·시작 메뉴·자동 시작 등록 |
+| `saeot_cli install` / `saeot_cli uninstall` | **★ 관리자 권한 권장** | `Global\` IPC v2·작업 표시줄·WinUI 3/UWP 적용 및 Task Scheduler `/RL HIGHEST` 등록·완전 제거 |
 
 | 트레이 배지 | 상태 | 설명 |
 |---|---|---|
@@ -54,16 +54,16 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 ---
 
-## 4. CLI 명령어 레퍼런스
+## 4. 설치 패키지 옵션 및 `saeot_cli` 설치 · 제거
 
-| 카테고리 | 명령어 | 설명 |
+| 방식 | 명령어 | 설명 |
 |---|---|---|
-| **전원 · 설치** | `saeot_cli on` / `off` / `stop` / `install` / `uninstall` | 활성화, 즉시 순정 전환, 완전 중지, 자동 시작 등록/제거 |
-| **상태 · 진단** | `saeot_cli status` / `diagnose [필터]` | 활성·권한·CIG·EBDT·실패 감지 요약 / 앱별 엔진·훅(`HOOKED`/`CIG`/`SANDBOX`/`HEADLESS`) 진단 |
-| **로그 · 약관** | `saeot_cli logs [clear]` / `terms` | 오류 전용 로그(`saeot_errors.jsonl`) 쉬운 코드 해설 조회·초기화 / 실험적 버전 약관 전문 |
-| **스타일 · 픽셀** | `style sequoia\|light\|strong\|classic`<br>`pixel grayscale\|rgb\|bgr\|aliased` · `hinting` · `subpixel` · `lcdfilter` | 프리셋 및 픽셀/힌팅/서브픽셀/LCD 필터 실시간 전환 |
-| **EBDT 미러** | `ebdt on\|off\|list\|cache\|refresh` | 내장 비트맵 무시 토글, 폰트별 미러 상태 조회, 전체 캐싱 및 재생성 |
-| **기타** | `gui` / `lang auto\|ko\|en` / `reset` | 설정 창 열기, 언어 전환, 폰트 설정 기본값 복원 |
+| **대화형 관리자 설치** | `saeot-v1.4.16-experimental-win11-x64-setup.exe` | UAC 관리자 승격 → **실험적 버전 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 |
+| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.4.16-experimental-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 실험적 버전 약관 및 자동 동의 상태를 화면에 표시 |
+| **설치 경로 지정** | `saeot-v1.4.16-experimental-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
+| **시스템 패키지 제거** | `saeot_setup.exe /UNINSTALL` *(또는 Windows 설정 → 앱 제거)* | `saeot_cli uninstall` 실행 후 설치 파일·레지스트리·PATH·시작 메뉴 정리 |
+| **CLI 자동 시작 설치** | `saeot_cli install` | Task Scheduler(`/RL HIGHEST`) 자동 시작 등록 및 엔진·트레이 시작 |
+| **CLI 완전 제거 · 순정 복구** | `saeot_cli uninstall` | 자동 시작 해제, 프로세스 중지 및 Windows 11 순정 폰트 설정 복원 |
 
 ---
 
@@ -88,5 +88,5 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | **Chrome·Edge 설정 변경 미반영** | Edge 시작 부스트(Startup Boost) 포함 모든 `chrome.exe`/`msedge.exe` 백그라운드 프로세스 종료 후 재실행 |
 | **업데이트 후 기존 실행 앱 미반영** | `build.ps1`은 안전 핫스왑(`*.old.*`)을 수행하므로 기존 실행 중이던 앱을 재시작하면 최신 DLL이 로드됨 |
 | **특정 앱 텍스트 이상 또는 제외 필요** | `%ProgramData%\saeot\saeot.ini` `[ExcludeProcesses]`에 `app.exe=1` 추가 |
-| **오류 원인 확인 및 로그 정리** | 설정 창 **[진단 로그 확인...]** 또는 `saeot_cli logs`에서 쉬운 해설 확인 (`%ProgramData%\saeot\logs\saeot_errors.jsonl`), 초기화는 `saeot_cli logs clear` |
-| **즉시 Windows 순정 복구** | `Ctrl + Alt + Shift + F12`, `saeot_cli stop`, 부팅 시 `Left Ctrl + Left Shift`, 또는 `scripts\restore-native.ps1` |
+| **오류 원인 확인 및 로그 정리** | 설정 창 **[진단 로그...]** 전용 창에서 쉬운 오류 코드 해설 확인 및 초기화 (`%ProgramData%\saeot\logs\saeot_errors.jsonl`) |
+| **즉시 Windows 순정 복구** | `Ctrl + Alt + Shift + F12`, `saeot_cli uninstall`, 부팅 시 `Left Ctrl + Left Shift`, 또는 Windows 설정 → 앱 제거 |

@@ -233,6 +233,16 @@ int wmain(int argc, wchar_t** argv) {
         PrintRawW(i18n::TrFmt("cli.status.lang", i18n::GetLanguagePreference().c_str(), i18n::GetActiveLanguageCode().c_str()));
         if (!sh.OpenExisting(true) || !IsDaemonAlive(sh)) {
             PrintRawW(i18n::Tr("cli.status.stopped"));
+            {
+                const SaeotInstallStatus inst = QuerySaeotInstallStatus(0);
+                if (inst.hasOfficialInstallRecord && inst.runningFromInstalledPath) {
+                    PrintRawW(i18n::TrFmt("cli.status.install_verified", inst.registeredInstallDir.c_str()));
+                } else if (inst.hasOfficialInstallRecord) {
+                    PrintRawW(i18n::TrFmt("cli.status.install_mismatch", inst.currentExecDir.c_str(), inst.registeredInstallDir.c_str()));
+                } else {
+                    PrintRawW(i18n::TrFmt("cli.status.install_portable", inst.currentExecDir.c_str()));
+                }
+            }
             PrintRawW(i18n::TrFmt("cli.status.cfg", GetDefaultConfigPath().c_str()));
             {
                 std::vector<DiagFailureRecord> recs;
@@ -260,6 +270,17 @@ int wmain(int argc, wchar_t** argv) {
 
         PrintRawW(i18n::TrFmt("cli.status.state", stateStr.c_str()));
         PrintRawW(i18n::TrFmt("cli.status.priv", privStr.c_str(), sh.IsGlobalNamespace() ? L"Global" : L"Local"));
+        {
+            const DWORD svcPid = (s->servicePid > 0) ? static_cast<DWORD>(s->servicePid) : 0u;
+            const SaeotInstallStatus inst = QuerySaeotInstallStatus(svcPid);
+            if (inst.hasOfficialInstallRecord && inst.runningFromInstalledPath && (svcPid == 0 || inst.serviceFromInstalledPath)) {
+                PrintRawW(i18n::TrFmt("cli.status.install_verified", inst.registeredInstallDir.c_str()));
+            } else if (inst.hasOfficialInstallRecord) {
+                PrintRawW(i18n::TrFmt("cli.status.install_mismatch", inst.currentExecDir.c_str(), inst.registeredInstallDir.c_str()));
+            } else {
+                PrintRawW(i18n::TrFmt("cli.status.install_portable", inst.currentExecDir.c_str()));
+            }
+        }
         PrintRawW(i18n::TrFmt("cli.status.cfg", GetDefaultConfigPath().c_str()));
         PrintRawW(i18n::TrFmt("cli.status.style", pName.c_str()));
         PrintRawW(i18n::TrFmt("cli.status.pixel", mName.c_str(), hName.c_str(), s->config.subpixelPhases, lName.c_str()));

@@ -16,7 +16,7 @@
 
 > **실험적 버전(Experimental Version) 안내 및 사용자 약관**  
 > 새옷은 건드리면 안 되는 필수 OS·보안 보호 프로세스를 제외한 **모든 Windows 프로그램에서 안정적으로 동작하는 것**을 목표로 호환성을 집중 개선 중인 실험적 버전입니다.  
-> 전체 렌더링 시도는 `%ProgramData%\saeot\logs\saeot_diag.jsonl`에, 경고·오류·예외는 별도 파일(`%ProgramData%\saeot\logs\saeot_errors.jsonl`)에 로컬 기록되며(외부 자동 전송 없음), 문제 발생 시 설정 창과 트레이에서 쉬운 오류 코드 해설과 함께 즉시 알려줍니다. 본 버전을 설치·실행·사용하면 사용자 약관(`saeot_cli terms` · 설정 창 **[사용자 약관...]**)에 **암묵적으로 동의**한 것으로 간주됩니다.
+> 전체 렌더링 시도는 `%ProgramData%\saeot\logs\saeot_diag.jsonl`에, 경고·오류·예외는 별도 파일(`%ProgramData%\saeot\logs\saeot_errors.jsonl`)에 로컬 기록되며(외부 자동 전송 없음), 문제 발생 시 설정 창과 트레이에서 쉬운 오류 코드 해설과 함께 즉시 알려줍니다. 본 버전을 설치·실행·사용하면 설치 마법사 및 설정 창 **[사용자 약관...]**에 명시된 사용자 약관에 **암묵적으로 동의**한 것으로 간주됩니다.
 
 ---
 
@@ -45,7 +45,21 @@ flowchart LR
 
 ---
 
-## 빠른 시작: Clone & 빌드 (Windows 11 x86 / x64 / ARM64)
+## 설치 및 소스 빌드 (Windows 11 x64 / ARM64 / x86)
+
+### 1) 관리자 시스템 설치 패키지 (권장)
+
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.4.16-experimental-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
+
+| 설치 방식 | 명령 / 동작 | 특징 |
+|---|---|---|
+| **대화형 설치** | `saeot-*-setup.exe` 실행 | 관리자 권한(UAC) 자동 요청 · **실험적 버전 약관 동의 페이지** · 설치 경로 지정(기본 `C:\Program Files\saeot`) · 자동 시작 등록 |
+| **조용한 설치** | `saeot-*-setup.exe /S` | 클릭 없이 자동 설치 진행 (**실험적 버전 약관 자동 동의 + 화면 표시**) |
+| **경로 지정 + 조용한 설치** | `saeot-*-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 경로에 설치 후 `HKLM\SOFTWARE\saeot` 공식 설치 경로 등록(설정 창에서 정상 설치 여부 표시) |
+| **CLI 설치 · 제거** | `saeot_cli install` / `saeot_cli uninstall` | 관리자 PowerShell에서 자동 시작 등록·시작 및 완전 제거·Windows 11 순정 복원 |
+| **긴급 순정 복구** | `Ctrl + Alt + Shift + F12` | 언제든 0.001초 내 Windows 11 기본 폰트 렌더링으로 즉시 복원 |
+
+### 2) 소스 빌드 (개발자용)
 
 ```powershell
 # 1. 저장소 복제 (서브모듈 포함)
@@ -55,30 +69,16 @@ cd saeot
 # 2. 빌드 환경 점검 (누락 도구 자동 설치: -InstallMissing)
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 
-# 3. 전체 아키텍처 Release 빌드 및 ZIP 패키징 [일반 권한]
+# 3. 전체 아키텍처 Release 빌드 + 관리자 설치 패키지(*-setup.exe) 생성 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 50항목 핵심 자동화 검증 스위트 실행 [일반 권한]
+# 4. 51항목 핵심 자동화 검증 스위트 실행 [일반 권한]
 .\dist\saeot_tests.exe
 
-# 5. 설치 및 자동 시작 등록 [★ 관리자 권한 권장]
-pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
+# 5. CLI로 자동 시작 등록·시작 / 제거 [★ 관리자 권한 권장]
+.\dist\saeot_cli.exe install
+.\dist\saeot_cli.exe uninstall
 ```
-
----
-
-## 명령어 및 실행 권한 안내
-
-| 작업 | 명령어 | 권장 권한 | 설명 |
-|---|---|---|---|
-| **빌드 & 패키징** | `pwsh -File .\scripts\build.ps1 -Arch all -Package` | **일반 권한** | x64/x86/ARM64 빌드·핫스왑(ACL 자동 유지) + ZIP/SHA256 생성 |
-| **테스트** | `.\dist\saeot_tests.exe` | **일반 권한** | **50항목** 핵심 기능·회귀 자동 검증 스위트 (x64 · x86) |
-| **설치 / 제거** | `.\scripts\install.ps1` / `.\scripts\uninstall.ps1` | **★ 관리자 권한 권장** | WinUI 3/UWP·작업 표시줄까지 적용 + Task Scheduler 등록/삭제 |
-| **켜기 / 끄기 / 설정 창** | `saeot_cli on` / `off` / `gui` | 일반 *(전체 UI는 관리자 권장)* | 즉시 활성화/순정 전환 및 Per-Monitor DPI v2 설정 창 열기 |
-| **상태 / 앱 진단** | `saeot_cli status` / `diagnose [필터]` | **일반 권한** | 활성·권한·EBDT·CIG·실패 감지 상태 및 앱별 훅(`HOOKED`/`CIG`/`SANDBOX`/`HEADLESS`) 확인 |
-| **진단 로그 / 사용자 약관** | `saeot_cli logs [clear]` / `terms` | **일반 권한** | `saeot_errors.jsonl` 쉬운 오류 코드 해설 조회·초기화 및 사용자 약관 전문 확인 |
-| **스타일 / 픽셀 / EBDT** | `style` / `pixel` / `hinting` / `subpixel` / `lcdfilter` / `ebdt` | **일반 권한** | 프리셋·픽셀 옵션·EBDT 미러 목록/갱신 실시간 제어 |
-| **긴급 복구** | `Ctrl + Alt + Shift + F12` 또는 `.\scripts\restore-native.ps1` | **일반 권한** | 바이너리 없이도 100% Windows 11 순정 상태로 즉시 복원 |
 
 ---
 

@@ -16,8 +16,8 @@
 ```mermaid
 flowchart TB
     subgraph CTRL["사용자 제어 계층"]
-        TRAY["saeot_tray.exe\n제품 배지(옷 · saeot.Desktop) · 미리보기\n자체 렌더링(ApplyToTray) · EBDT/진단 창 · F12"]
-        CLI["saeot_cli.exe\non/off · status · diagnose · logs · terms · ebdt"]
+        TRAY["saeot_tray.exe\n제품 배지(옷 · saeot.Desktop) · 정상 설치 경로 표시\n자체 렌더링(ApplyToTray) · EBDT/진단 창 · F12"]
+        CLI["saeot_cli.exe\ninstall · uninstall"]
     end
 
     IPC[("공유 메모리 IPC\nGlobal\\SaeotSharedControl_v2\nenabled · config · generation · displayEpoch\ncigProtected · ebdtMirrors · diagAlertEpoch")]
@@ -98,10 +98,11 @@ sequenceDiagram
 | `src/engine/` | `saeot_engine.lib` | FreeType 2.13.3 정적 링크 macOS 엔진, 제로카피 파일 매핑 로더, 광학 스템 다크닝, X/Y 분수 서브픽셀 캐시, 감마 LUT 블렌더, 컬러 이모지(`COLRv1`/`COLRv0`/`sbix`/`CBDT`), `FT_ENCODING_MS_SYMBOL`, 8슬롯 다국어 폴백 캐스케이드 |
 | `src/hook/` | `saeot_hook64.dll`<br>`saeot_hook32.dll`<br>`saeot_hookarm64.dll` | 외부 DLL 의존성 0개(`/MT`). GDI/Uniscribe(`ScriptTextOut` `fNoGlyphIndex` 준수·`SYMBOL_CHARSET`·`GetGlyphOutline`·`XFORM`), DirectWrite(`dwrite`/`DWriteCore`·`BitmapRenderTarget`·EBDT 미러), Direct2D 1.1+, GDI+, `CreateProcess` 조기 APC(`IsWow64Process2` 검증), `LastErrorGuard`, `LoadLibraryExW`+`LdrRegisterDllNotification`, 레거시 타이틀바 Smart 1:1 Lockstep + DWM Handoff, `SaeotSetProcessEnabled` 프로세스 단위 실시간 토글 |
 | `src/service/` | `saeot_svc.exe`<br>`saeot_helper32.exe` | 이벤트 기반 초경량 일반화 인젝터, BFS 프로세스 트리·가시 `conhost.exe` 선별 주입, 커널 샌드박스(CIG/`Win32kLockdown`/`Untrusted`)·비가시 CUI·정상 종료/`LowerToken()` 레이스 필터링, `Avalon.Graphics`/EBDT 미러 동기화 |
-| `src/tray/` | `saeot_tray.exe` | Per-Monitor DPI v2 설정 창, 임베드 `saeot.ico`·`VERSIONINFO`·`AppUserModelID(saeot.Desktop)` 기반 `새옷 (saeot)` 알림 아이덴티티, 한국어 `옷` 상태 배지(초록/회색/주황), 설정 창·트레이 자체 렌더링(`ApplyToTray`) 실시간 토글, 전용 EBDT 미러·진단 로그 검사 모달 창, 사용자 약관, `Ctrl+Alt+Shift+F12` 단축키 |
-| `src/cli/` | `saeot_cli.exe` | CLI 제어(`on`/`off`/`status`/`diagnose`/`logs`/`terms`/`style`/`pixel`/`hinting`/`subpixel`/`lcdfilter`/`ebdt`/`lang`/`reset`/`gui`/`stop`/`install`/`uninstall`) |
-| `scripts/` | `build.ps1`, `install.ps1`<br>`uninstall.ps1`, `restore-native.ps1` | x64/x86/ARM64 통합 빌드·핫스왑(AppContainer/LPAC ACL 자동 유지), 설치/제거, 바이너리 독립 순정 복구 스크립트 |
-| `tests/` | `saeot_tests.exe` | **50항목** 핵심 기능·회귀 자동화 검증 스위트 (중복·BMP 덤프 제거 경량화 — IPC, 설정/약관, FreeType/이모지, GDI/DirectWrite/Skia/EBDT, `SYMBOL_CHARSET`, `GB2312`, `ScriptTextOut`, 타이틀바 1:1 Lockstep/DWM Handoff, `conhost.exe`, `LastError` 보존, `SaeotSetProcessEnabled`, 분리형 진단 로깅) |
+| `src/tray/` | `saeot_tray.exe` | Per-Monitor DPI v2 설정 창, 임베드 `saeot.ico`·`VERSIONINFO`·`AppUserModelID(saeot.Desktop)` 기반 `새옷 (saeot)` 알림, **공식 설치 경로(`HKLM\SOFTWARE\saeot`) 실행 여부 실시간 표시**, 한국어 `옷` 상태 배지, 설정 창·트레이 자체 렌더링(`ApplyToTray`) 실시간 토글, 전용 EBDT 미러·진단 로그 검사 창, 사용자 약관, `Ctrl+Alt+Shift+F12` 단축키 |
+| `src/setup/` | `saeot_setup.exe` | UAC 관리자 권한 자체 압축 해제(Windows LZMS) 설치·제거 패키지. 실험적 버전 약관 동의 페이지(조용한 설치 `/S` 시에도 자동 동의 + 화면 표시), 설치 경로 지정(기본 `C:\Program Files\saeot`), AppContainer/LPAC ACL, `HKLM\SOFTWARE\saeot`·`Uninstall`·`PATH`·시작 메뉴 등록 및 `saeot_cli install`/`uninstall` 연동 |
+| `src/cli/` | `saeot_cli.exe` | `saeot_cli install` / `saeot_cli uninstall` 기반 자동 시작 등록·제거 및 순정 복구 유틸리티 |
+| `scripts/` | `build.ps1`, `setup-build-env.ps1` | x64/x86/ARM64 통합 빌드·핫스왑(AppContainer/LPAC ACL 자동 유지) 및 `*-setup.exe` / ZIP / SHA256 패키징 |
+| `tests/` | `saeot_tests.exe` | **51항목** 핵심 기능·회귀 자동화 검증 스위트 (중복·BMP 덤프 제거 경량화 — IPC, 공식 설치 경로 검증, 설정/약관, FreeType/이모지, GDI/DirectWrite/Skia/EBDT, `SYMBOL_CHARSET`, `GB2312`, `ScriptTextOut`, 타이틀바 1:1 Lockstep/DWM Handoff, `conhost.exe`, `LastError` 보존, `SaeotSetProcessEnabled`, 분리형 진단 로깅) |
 
 ---
 

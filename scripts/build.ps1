@@ -4,7 +4,7 @@
 .DESCRIPTION
     - Windows 11 이상 환경에서 x64, x86, arm64 타겟을 CMake + Ninja + MSVC(/MT 정적 링크)로 빌드합니다.
     - 실행 중인 DLL이 있어도 안전하게 핫스왑(HOT-SWAP) 패키징합니다.
-    - -Package 지정 시 dist\releases\ 에 아키텍처별 배포 ZIP + SHA256SUMS.txt를 생성합니다.
+    - -Package 지정 시 dist\releases\ 에 아키텍처별 관리자 설치 패키지(*-setup.exe) + ZIP + SHA256SUMS.txt를 생성합니다.
 .PARAMETER Config
     Release (기본값) 또는 Debug
 .PARAMETER Arch
@@ -22,7 +22,7 @@ param(
     [ValidateSet("Release", "Debug")]
     [string]$Config = "Release",
     [string]$Arch = "all",
-    [string]$Version = "1.4.15",
+    [string]$Version = "1.4.16",
     [switch]$Clean,
     [switch]$Package,
     [switch]$StrictArch
@@ -207,8 +207,103 @@ if (Test-Path $LangSrcDir) {
     Copy-Item (Join-Path $LangSrcDir "*") $topLang -Recurse -Force
 }
 
-# Optional Release ZIP Packaging + SHA256SUMS.txt
+# Optional Release Packaging: Self-Extracting Admin Setup (*-setup.exe) + ZIP + SHA256SUMS.txt
 if ($Package) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.IO;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class SaeotSetupPacker {
+    private const uint COMPRESS_ALGORITHM_LZMS = 5;
+    private static readonly IntPtr RT_RCDATA = (IntPtr)10;
+
+    [DllImport("cabinet.dll", SetLastError = true)]
+    private static extern bool CreateCompressor(uint alg, IntPtr alloc, out IntPtr handle);
+
+    [DllImport("cabinet.dll", SetLastError = true)]
+    private static extern bool Compress(IntPtr handle, byte[] src, UIntPtr srcLen, byte[] dst, UIntPtr dstLen, out UIntPtr outLen);
+
+    [DllImport("cabinet.dll", SetLastError = true)]
+    private static extern bool CloseCompressor(IntPtr handle);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr BeginUpdateResourceW(string pFileName, bool bDeleteExistingResources);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool UpdateResourceW(IntPtr hUpdate, IntPtr lpType, IntPtr lpName, ushort wLanguage, byte[] lpData, uint cb);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool EndUpdateResourceW(IntPtr hUpdate, bool fDiscard);
+
+    public static int PackIntoSetup(string stageDir, string setupExePath) {
+        string[] allFiles = Directory.GetFiles(stageDir, "*", SearchOption.AllDirectories);
+        Array.Sort(allFiles, StringComparer.OrdinalIgnoreCase);
+
+        byte[] archive;
+        using (var ms = new MemoryStream())
+        using (var bw = new BinaryWriter(ms, Encoding.UTF8, true)) {
+            bw.Write(Encoding.ASCII.GetBytes("SAEO"));
+            bw.Write((uint)1);
+            bw.Write((uint)allFiles.Length);
+            foreach (string fullPath in allFiles) {
+                string rel = fullPath.Substring(stageDir.Length).TrimStart('\\', '/');
+                byte[] relBytes = Encoding.UTF8.GetBytes(rel);
+                byte[] fileBytes = File.ReadAllBytes(fullPath);
+                bw.Write((uint)relBytes.Length);
+                bw.Write(relBytes);
+                bw.Write((ulong)fileBytes.Length);
+                bw.Write(fileBytes);
+            }
+            bw.Flush();
+            archive = ms.ToArray();
+        }
+
+        IntPtr hComp;
+        if (!CreateCompressor(COMPRESS_ALGORITHM_LZMS, IntPtr.Zero, out hComp)) {
+            throw new InvalidOperationException("CreateCompressor(LZMS) failed: " + Marshal.GetLastWin32Error());
+        }
+        byte[] compressed;
+        try {
+            UIntPtr needed;
+            Compress(hComp, archive, (UIntPtr)archive.Length, null, UIntPtr.Zero, out needed);
+            compressed = new byte[(int)needed.ToUInt64()];
+            UIntPtr written;
+            if (!Compress(hComp, archive, (UIntPtr)archive.Length, compressed, needed, out written)) {
+                throw new InvalidOperationException("Compress(LZMS) failed: " + Marshal.GetLastWin32Error());
+            }
+            if ((int)written.ToUInt64() != compressed.Length) {
+                Array.Resize(ref compressed, (int)written.ToUInt64());
+            }
+        } finally {
+            CloseCompressor(hComp);
+        }
+
+        byte[] payload;
+        using (var pms = new MemoryStream(12 + compressed.Length))
+        using (var pbw = new BinaryWriter(pms)) {
+            pbw.Write(Encoding.ASCII.GetBytes("SAEZ"));
+            pbw.Write((ulong)archive.Length);
+            pbw.Write(compressed);
+            pbw.Flush();
+            payload = pms.ToArray();
+        }
+
+        IntPtr hUpd = BeginUpdateResourceW(setupExePath, false);
+        if (hUpd == IntPtr.Zero) {
+            throw new InvalidOperationException("BeginUpdateResourceW failed: " + Marshal.GetLastWin32Error());
+        }
+        bool ok = UpdateResourceW(hUpd, RT_RCDATA, (IntPtr)101, 0, payload, (uint)payload.Length);
+        if (!EndUpdateResourceW(hUpd, !ok) || !ok) {
+            throw new InvalidOperationException("UpdateResourceW/EndUpdateResourceW failed: " + Marshal.GetLastWin32Error());
+        }
+        return allFiles.Length;
+    }
+}
+"@ -ErrorAction Stop
+
     New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
     $HashLines = @()
 
@@ -218,6 +313,10 @@ if ($Package) {
         New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
         Copy-Item (Join-Path $DistDir "$a\*") $stageDir -Recurse -Force
+        # Remove test harness from packaged end-user payload
+        $stagedTests = Join-Path $stageDir "saeot_tests.exe"
+        if (Test-Path $stagedTests) { Remove-Item -Force $stagedTests }
+
         # Include WoW64 32-bit companion inside x64 and arm64 packages when x86 was built!
         if (($a -eq "x64" -or $a -eq "arm64") -and ($BuiltArchs -contains "x86")) {
             foreach ($w in @("saeot_hook32.dll", "saeot_helper32.exe")) {
@@ -225,18 +324,26 @@ if ($Package) {
                 if (Test-Path $wp) { Copy-Item $wp (Join-Path $stageDir $w) -Force }
             }
         }
-        # Include helper scripts & README inside each release ZIP
-        $stageScripts = Join-Path $stageDir "scripts"
-        New-Item -ItemType Directory -Force -Path $stageScripts | Out-Null
-        foreach ($sc in @("install.ps1", "uninstall.ps1", "restore-native.ps1")) {
-            $sp = Join-Path $Root "scripts\$sc"
-            if (Test-Path $sp) { Copy-Item $sp (Join-Path $stageScripts $sc) -Force }
-        }
         foreach ($docFile in @("README.md", "LICENSE", "THIRD_PARTY_LICENSES.txt")) {
             $dp = Join-Path $Root $docFile
             if (Test-Path $dp) { Copy-Item $dp (Join-Path $stageDir $docFile) -Force }
         }
 
+        # 1. Build self-extracting Administrator System Installer (*-setup.exe)
+        $setupStub = Join-Path $Root "build\$a-$Config\saeot_setup.exe"
+        if (Test-Path $setupStub) {
+            $setupName = "saeot-v$Version-win11-$a-setup.exe"
+            $setupPath = Join-Path $ReleaseDir $setupName
+            if (Test-Path $setupPath) { Remove-Item -Force $setupPath }
+            Copy-Item $setupStub $setupPath -Force
+            $packedCount = [SaeotSetupPacker]::PackIntoSetup($stageDir, $setupPath)
+            $hs = (Get-FileHash $setupPath -Algorithm SHA256).Hash.ToLower()
+            $HashLines += "$hs  $setupName"
+            $mb = [Math]::Round((Get-Item $setupPath).Length / 1MB, 2)
+            Write-Host "[PACKAGE] Created $setupName ($mb MB, $packedCount files, SHA256: $($hs.Substring(0,16))...)" -ForegroundColor Green
+        }
+
+        # 2. Build companion portable ZIP archive
         $zipName = "saeot-v$Version-win11-$a.zip"
         $zipPath = Join-Path $ReleaseDir $zipName
         if (Test-Path $zipPath) { Remove-Item -Force $zipPath }

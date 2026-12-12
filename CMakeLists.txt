@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 1.4.15 LANGUAGES C CXX)
+project(saeot VERSION 1.4.16 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -139,6 +139,15 @@ add_executable(saeot_cli
     src/cli/main.cpp
 )
 target_link_libraries(saeot_cli PRIVATE saeot_common user32 advapi32)
+
+add_executable(saeot_setup WIN32
+    src/setup/main.cpp
+    src/setup/saeot_setup.rc
+)
+target_link_libraries(saeot_setup PRIVATE saeot_common cabinet comctl32 dwmapi ole32 shell32 user32 gdi32 advapi32)
+if(MSVC)
+    target_link_options(saeot_setup PRIVATE /MANIFEST:NO)
+endif()
 
 add_executable(saeot_tests
     tests/saeot_tests.cpp

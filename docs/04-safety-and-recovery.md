@@ -17,7 +17,7 @@ flowchart TD
     CB --> ERR["saeot_errors.jsonl 분리 기록\n+ IPC v2 실시간 알림"]
     ERR --> UI["설정 창 경고 배너 · 트레이 알림\n쉬운 오류 코드 해설 제공"]
 
-    USER["사용자 긴급 복구 요청\nCtrl+Alt+Shift+F12 / saeot_cli stop"] --> KILL["enabled=0 · emergencyKill=1\nClearType & Avalon 원본 레지스트리 복원"]
+    USER["사용자 긴급 복구 / 제거\nCtrl+Alt+Shift+F12 / saeot_cli uninstall"] --> KILL["enabled=0 · emergencyKill=1\nClearType & Avalon 원본 레지스트리 복원"]
 ```
 
 ---
@@ -32,7 +32,7 @@ flowchart TD
 | **④ 부팅 우회 키** | `Left Ctrl + Left Shift` | 로그인 직후 누름 | `enabled=0` 순정 안전 대기 모드로 시작 |
 | **⑤ SEH 서킷 브레이커 & 분리 로깅** | `__try / __except` + `saeot_errors.jsonl` | 후킹 내부 예외/오류 | 크래시 차단 → 해당 프로세스만 영구 순정 우회 → `saeot_errors.jsonl` 기록 + 설정 창·트레이 실시간 알림 |
 | **⑥ 크래시 루프 워치독** | `%ProgramData%\saeot\watchdog.state` | 60초 내 3회 비정상 종료 | 자동 안전 우회 모드 진입으로 무한 재시작 차단 |
-| **⑦ 커널·OS 무결성 보호** | `LastErrorGuard` · 커널 샌드박스 사전/사후 감지 · 시스템 파일 0바이트 수정 | 모든 훅/인젝션 경로 | `TlsGetValue` `GetLastError()` 변질 차단(`SystemSettings.exe` 보호), CIG/`Win32kLockdown`/`Untrusted` 존중, `restore-native.ps1` 독립 복구 |
+| **⑦ 커널·OS 무결성 보호** | `LastErrorGuard` · 커널 샌드박스 사전/사후 감지 · 시스템 파일 0바이트 수정 | 모든 훅/인젝션 경로 | `TlsGetValue` `GetLastError()` 변질 차단(`SystemSettings.exe` 보호), CIG/`Win32kLockdown`/`Untrusted` 존중, `saeot_cli uninstall` 완전 복구 |
 
 ---
 
@@ -42,8 +42,8 @@ flowchart TD
 |---|---|---|
 | **전역 단축키** | `Ctrl + Alt + Shift + F12` | 메뉴 없이 0.001초 즉시 복원 |
 | **트레이 메뉴** | 트레이 아이콘(`옷`) 우클릭 → `Windows 기본으로 일시 전환` / `트레이 아이콘만 닫기 (엔진 유지)` / `새옷 완전히 끄기 (엔진·트레이 종료)` | 상황별 전용 알림(`완전 종료됨`·`일시 중지됨`·`트레이 닫힘`) 및 비동기 무효화로 프리징·유령 아이콘 0 |
-| **CLI 도구** | `saeot_cli off` / `saeot_cli stop` / `saeot_cli uninstall` | 관리자 실행 중이면 관리자 터미널 권장 |
-| **독립 스크립트** | `pwsh -File .\scripts\restore-native.ps1` | `saeot` 바이너리 없이도 작업 스케줄러·레지스트리 완전 복원 |
+| **CLI 제거** | `saeot_cli uninstall` | 관리자 실행 중이면 관리자 PowerShell에서 자동 시작 작업·레지스트리까지 완전 복원 |
+| **시스템 앱 제거** | Windows 설정 → 앱 → `새옷 (saeot)` 제거 (`saeot_setup.exe /UNINSTALL`) | `saeot_cli uninstall` 수행 후 설치 파일·레지스트리·PATH·시작 메뉴 일괄 정리 |
 
 ---
 

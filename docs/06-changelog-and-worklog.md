@@ -742,3 +742,23 @@
 | **Release 빌드 (`x64` · `x86` · `ARM64` CI)** | 0 경고 · 0 에러 (`/MT` 정적 링크, `sizeof(SaeotSharedControl)==752` ABI 유지) |
 | **핵심 자동화 검증 스위트 (`saeot_tests.exe`)** | **x64 50~51/50~51 PASS · x86 50~51/50~51 PASS** (SEH 폴트 0건, 커서 스냅 경계 외 전 항목 통과) |
 | **실시간 마우스 드래그 · Snap Bar · 트레이 알림 실측** | 일반 드래그 0px 지연 컬러 이모지 유지, 상단 Snap Bar 즉시 DWM 인계/복원, `새옷 (saeot)` 브랜드 토스트, 설정 창 실시간 `ApplyToTray` 토글 확인 |
+
+---
+
+## 26. v1.4.16 관리자 시스템 설치 패키지 (`saeot_setup.exe`) · 조용한 설치 약관 자동 동의 표시 · 설정 창 정상 설치 경로 검증 · 문서/웹사이트 실행 안내 정비 (`2026-12-12`)
+
+### 26.1 핵심 변경 요약
+
+| 영역 | 요구사항 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **관리자 시스템 설치 패키지 (`saeot_setup.exe`)** | 배포 과정에 관리자 권한 설치 패키징 추가, 기본 경로 + 사용자 지정 경로 및 조용한 설치 지원 | UAC `requireAdministrator` 매니페스트·Per-Monitor DPI v2·Windows 네이티브 `cabinet.dll` LZMS 자체 압축 해제 페이로드(`RCDATA #101`) 기반 네이티브 C++ 설치 프로그램 구현. 기본 설치 경로 `C:\Program Files\saeot` + 폴더 찾아보기/직접 입력(`/DIR="..."`), AppContainer/LPAC 및 `%ProgramData%\saeot` ACL, `HKLM\SOFTWARE\saeot`·`Uninstall\saeot`·`App Paths`·Machine `PATH`·시작 메뉴 등록 및 `saeot_cli install`/`uninstall` 연동 (`src/setup/main.cpp`, `src/setup/saeot_setup.rc`, `src/setup/saeot_setup.manifest`, `CMakeLists.txt`, `scripts/build.ps1`, `.github/workflows/build-release.yml`) |
+| **실험적 버전 약관 동의 페이지 & 조용한 설치 표시** | 설치 시 실험적 버전 약관 동의 페이지 표시, 조용한 설치 시에도 자동 동의하되 약관 내용을 화면에 표시 | 대화형 마법사 1단계에 전문 스크롤 약관 및 필수 동의 체크박스 제공. 조용한 설치(`/S`·`/SILENT`·`--silent`) 시에는 클릭 없이 자동 진행하되 약관 전문과 `"자동 동의되었습니다"` 배지가 담긴 비차단 창(및 콘솔 출력)을 표시 (`src/setup/main.cpp`) |
+| **환경설정 패널 정상 설치 경로 실행 여부 표시** | 정상 설치 경로로 실행된 상태인지 환경설정 패널에서 확인 가능하도록 구현 | `QuerySaeotInstallStatus()` 추가(`HKLM\SOFTWARE\saeot\InstallDir` vs 현재 트레이·서비스 실행 경로 정규화 비교) → 설정 창 상단 상태 배너 3번째 줄에 `✓ 정상 설치 경로 실행 중` / `⚠ 비설치 경로 실행 중` / `○ 미설치(포터블/빌드) 경로` 실시간 표시 (`src/common/saeot_safety.h/.cpp`, `src/tray/main.cpp`, `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`) |
+| **문서 & GitHub Pages (`docs-site/`) 정리** | 빌드 과정을 제외한 실행 방식을 제거하고 `saeot_cli` 설치/제거 및 설치 패키지 안내만 유지 | `README.md`, `docs/01`·`04`·`05`, `docs-site/download.html`·`app.js`·`terms.html`에서 `install.ps1`/`uninstall.ps1`/`restore-native.ps1` 및 기타 CLI 실행 목록을 제거하고 **설치 패키지(`*-setup.exe`) · `saeot_cli install`/`uninstall` · 소스 빌드 과정** 중심으로 정비 |
+
+### 26.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **설치 패키지 LZMS 페이로드 · UAC 매니페스트 검증** | `x64-setup.exe` (2.82 MB, 14파일 / 8.15 MB 압축), `x86-setup.exe` (2.06 MB, 13파일 / 6.55 MB 압축) 모두 `requireAdministrator` 및 LZMS 무결성 100% PASS |
+| **핵심 자동화 검증 스위트 (`saeot_tests.exe`)** | **x64 51/51 PASS · x86 51/51 PASS** (SEH 폴트 0건, 공식 설치 경로 검증 테스트 포함) |

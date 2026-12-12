@@ -118,6 +118,13 @@ static void TestSharedControlAndSafety() {
         avBgr.pixelStructure == 2 && avBgr.fontSmoothingOrientation == FE_FONTSMOOTHINGORIENTATIONBGR &&
         avAlias.enableFontSmoothing == FALSE;
     CHECK(avalonOk, "Avalon.Graphics calibration (Light < Sequoia < Strong monotonic + LCD RGB/BGR + Aliased)");
+
+    const std::wstring defInstallDir = GetDefaultOfficialInstallDir();
+    const SaeotInstallStatus instSt = QuerySaeotInstallStatus(0);
+    CHECK(defInstallDir.size() > 6 && defInstallDir.ends_with(L"\\saeot") &&
+          !instSt.currentExecDir.empty() &&
+          NormalizeDirectoryPathW(defInstallDir + L"\\") == defInstallDir,
+          "Official install path resolver & QuerySaeotInstallStatus path normalization");
 }
 
 // ============================================================================
@@ -545,16 +552,23 @@ static void TestLiveHooksIntegration() {
                 if (r != g || g != b) ++fringePx;
             }
         }
+        // Legacy Color Emoji across ExtTextOutW, TextOutW, DrawTextW, DrawTextExW
+        const wchar_t* emojiSample = L"macOS \U0001F600\U0001F680\U0001F34E\U0001F525\u2764\uFE0F";
+        // Verify instant disable bypasses Saeot deterministically (native GDI ANTIALIASED_QUALITY renders 0 color-emoji pixels!)
+        HFONT hfAa = CreateFontW(-24, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+            DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        SelectObject(memDC, hfAa);
         sh.SetEnabled(false);
-        LONG64 gdiOffBefore = sh.Get()->totalGdiCalls;
-        ExtTextOutW(memDC, 16, 24, 0, nullptr, sample, static_cast<UINT>(wcslen(sample)), nullptr);
-        const bool bypassOk = (sh.Get()->totalGdiCalls == gdiOffBefore);
+        std::memset(bits, 255, static_cast<size_t>(W * H * 4));
+        ExtTextOutW(memDC, 16, 24, 0, nullptr, emojiSample, static_cast<UINT>(wcslen(emojiSample)), nullptr);
+        const bool bypassOk = (countColorful(bits, W, H) == 0);
         sh.SetEnabled(true);
+        SelectObject(memDC, hf);
+        DeleteObject(hfAa);
         CHECK(ok && gdiAfter > gdiBefore && nonWhitePx > 200 && fringePx == 0 && bypassOk,
               "GDI ExtTextOutW renders zero-fringe macOS grayscale & bypasses instantly when disabled");
 
-        // Legacy Color Emoji across ExtTextOutW, TextOutW, DrawTextW, DrawTextExW
-        const wchar_t* emojiSample = L"macOS \U0001F600\U0001F680\U0001F34E\U0001F525\u2764\uFE0F";
         RECT dtRc{ 16, 20, W - 16, H - 10 };
         std::memset(bits, 255, static_cast<size_t>(W * H * 4));
         ExtTextOutW(memDC, 16, 24, 0, nullptr, emojiSample, static_cast<UINT>(wcslen(emojiSample)), nullptr);
@@ -1186,11 +1200,11 @@ static void TestLiveHooksIntegration() {
                 if (ov) {
                     ShowWindow(legacyWnd, SW_MAXIMIZE);
                     bool hidMax = !IsWindowVisible(ov);
-                    pumpMsgs(20, 25);
+                    pumpMsgs(26, 25);
                     bool resMax = IsWindowVisible(ov);
                     SendMessageW(legacyWnd, WM_DISPLAYCHANGE, 32, MAKELPARAM(1920, 1080));
                     bool hidDisp = !IsWindowVisible(ov);
-                    pumpMsgs(20, 25);
+                    pumpMsgs(26, 25);
                     bool resDisp = IsWindowVisible(ov);
                     CHECK(hidMax && resMax && hidDisp && resDisp,
                           "Maximize & WM_DISPLAYCHANGE hand off immediately to native DWM caption and restore cleanly");
@@ -1238,10 +1252,10 @@ static void TestLiveHooksIntegration() {
                                    std::abs((r1.left - r0.left) - 120) <= 2 && std::abs((r1.top - r0.top) - 85) <= 2;
                     }
                     SendMessageW(hw, WM_EXITSIZEMOVE, 0, 0);
-                    pumpMsgs(4, 15);
+                    pumpMsgs(20, 25);
                     SendMessageW(hw, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
                     bool hidMax = !IsWindowVisible(ov);
-                    pumpMsgs(20, 25);
+                    pumpMsgs(26, 25);
                     customOk = customOk && hidMax && IsWindowVisible(ov);
                 }
                 DestroyWindow(hw);

@@ -162,7 +162,11 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.banner.stopped"]     = L"백그라운드 엔진 미실행 — 아래 버튼을 눌러 시작하세요";
     m["gui.sub.active"]         = L"픽셀: %s   |   권한: %s   |   적용 앱: %ld개";
     m["gui.sub.inactive"]       = L"엔진 대기 중 (%s)   |   언제든 0.001초 즉시 전환 가능";
-    m["gui.sub.stopped"]        = L"전체 UI(작업 표시줄·WinUI·관리자 앱) 적용을 위해 관리자 권한 설치(install.ps1)를 권장합니다.";
+    m["gui.sub.stopped"]        = L"전체 UI(작업 표시줄·WinUI·관리자 앱) 적용을 위해 시스템 설치 패키지 또는 'saeot_cli install'을 권장합니다.";
+    m["gui.install.verified"]   = L"설치 상태: ✓ 정상 설치 경로에서 실행 중 (%s)";
+    m["gui.install.svc_mismatch"] = L"설치 상태: ⚠ 백그라운드 엔진이 비설치 경로(%s)에서 실행 중 — 공식 설치 경로: %s";
+    m["gui.install.mismatch"]   = L"설치 상태: ⚠ 비설치 경로(%s)에서 실행 중 — 정상 설치 경로: %s";
+    m["gui.install.portable"]   = L"설치 상태: ○ 미설치(포터블/빌드) 경로 실행 중 (%s) — 설치 패키지로 정상 설치 권장";
     m["gui.preview.title"]      = L"새옷 실시간 미리보기 (라이트 / 다크 + 픽셀 옵션 반영)";
     m["gui.lbl.style"]          = L"렌더링 스타일:";
     m["gui.lbl.pixel"]          = L"픽셀 모드:";
@@ -299,6 +303,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.status.hdr"]         = L"\n[새옷 (saeot) 상태]\n";
     m["cli.status.stopped"]     = L"  동작 상태:      ○ 중지됨 (Windows 기본 폰트 렌더링)\n";
     m["cli.status.cfg"]         = L"  설정 파일:      %s\n";
+    m["cli.status.install_verified"] = L"  설치 경로:      ✓ 정상 설치 경로 실행 중 (%s)\n";
+    m["cli.status.install_mismatch"] = L"  설치 경로:      ⚠ 비설치 경로 실행 중 (%s | 공식 설치: %s)\n";
+    m["cli.status.install_portable"] = L"  설치 경로:      ○ 미설치(포터블/빌드) 경로 (%s)\n";
     m["cli.status.lang"]        = L"  표시 언어:      %s (활성: %s)\n";
     m["cli.status.hint_on"]     = L"  안내:           'saeot_cli on'으로 즉시 켤 수 있습니다.\n\n";
     m["cli.status.active_val"]  = L"● 활성 (macOS FreeType 적용 중)";
@@ -453,7 +460,11 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.banner.stopped"]     = L"Background Engine Stopped — Click below to start";
     m["gui.sub.active"]         = L"Pixel: %s   |   Privilege: %s   |   Apps: %ld";
     m["gui.sub.inactive"]       = L"Engine Standby (%s)   |   Instant 0.001s switch anytime";
-    m["gui.sub.stopped"]        = L"Administrator install (install.ps1) is recommended for full Windows 11 UI coverage.";
+    m["gui.sub.stopped"]        = L"System installer package or 'saeot_cli install' (Admin) is recommended for full Windows 11 UI coverage.";
+    m["gui.install.verified"]   = L"Install Origin: ✓ Running from installed path (%s)";
+    m["gui.install.svc_mismatch"] = L"Install Origin: ⚠ Service running outside installed path (%s) — Installed: %s";
+    m["gui.install.mismatch"]   = L"Install Origin: ⚠ Running outside installed path (%s) — Installed: %s";
+    m["gui.install.portable"]   = L"Install Origin: ○ Portable / Uninstalled path (%s) — Official installer recommended";
     m["gui.preview.title"]      = L"saeot Live Preview (Light / Dark + Pixel Options)";
     m["gui.lbl.style"]          = L"Style Preset:";
     m["gui.lbl.pixel"]          = L"Pixel Mode:";
@@ -590,6 +601,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.status.hdr"]         = L"\n[saeot Status]\n";
     m["cli.status.stopped"]     = L"  Status:         ○ Stopped (Windows Native Font Rendering)\n";
     m["cli.status.cfg"]         = L"  Config File:    %s\n";
+    m["cli.status.install_verified"] = L"  Install Path:   ✓ Running from installed path (%s)\n";
+    m["cli.status.install_mismatch"] = L"  Install Path:   ⚠ Running outside installed path (%s | Installed: %s)\n";
+    m["cli.status.install_portable"] = L"  Install Path:   ○ Portable / Uninstalled path (%s)\n";
     m["cli.status.lang"]        = L"  Language:       %s (Active: %s)\n";
     m["cli.status.hint_on"]     = L"  Tip:            Run 'saeot_cli on' to enable immediately.\n\n";
     m["cli.status.active_val"]  = L"● Active (macOS FreeType Rendering)";
