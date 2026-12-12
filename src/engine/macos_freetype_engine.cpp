@@ -109,6 +109,10 @@ void MacOSFreeTypeEngine::Shutdown() {
     m_systemEmojiProbed = false;
     m_systemCjkFaceKey = 0;
     m_systemCjkProbed = false;
+    for (int i = 0; i < kFbCount; ++i) {
+        m_fallbackFaceKeys[i] = 0;
+        m_fallbackProbed[i] = false;
+    }
     m_configGeneration = 0;
     m_configGenerationAtomic.store(0, std::memory_order_release);
 
@@ -278,13 +282,21 @@ int32_t MacOSFreeTypeEngine::ResolveTtcFaceIndexLocked(
     return bestIdx;
 }
 
+bool MacOSFreeTypeEngine::IsProtectedSystemFaceLocked(uint64_t faceKey) const noexcept {
+    if (faceKey == m_systemEmojiFaceKey || faceKey == m_systemCjkFaceKey) return true;
+    for (int i = 0; i < kFbCount; ++i) {
+        if (m_fallbackFaceKeys[i] != 0 && m_fallbackFaceKeys[i] == faceKey) return true;
+    }
+    return false;
+}
+
 void MacOSFreeTypeEngine::EvictFaceIfFullLocked() {
     if (m_faces.size() < kMaxCachedFaces) return;
-    // Evict the TRUE Least-Recently-Used face (never evict system emoji/CJK fallback or active faces!)
+    // Evict the TRUE Least-Recently-Used face (never evict system emoji/fallback or active faces!)
     auto victim = m_faces.end();
     uint64_t oldestSerial = UINT64_MAX;
     for (auto it = m_faces.begin(); it != m_faces.end(); ++it) {
-        if (it->first == m_systemEmojiFaceKey || it->first == m_systemCjkFaceKey) continue;
+        if (IsProtectedSystemFaceLocked(it->first)) continue;
         if (it->second && it->second->lastUseSerial < oldestSerial) {
             oldestSerial = it->second->lastUseSerial;
             victim = it;
@@ -615,6 +627,102 @@ uint64_t MacOSFreeTypeEngine::EnsureSystemEmojiFace() {
     return 0;
 }
 
+uint64_t MacOSFreeTypeEngine::EnsureFallbackSlotFace(FallbackSlot slot) {
+    if (slot < 0 || slot >= kFbCount) return 0;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_fallbackProbed[slot]) {
+            return m_fallbackFaceKeys[slot];
+        }
+        m_fallbackProbed[slot] = true;
+    }
+
+    const wchar_t* primaryPath = nullptr;
+    const wchar_t* altPath     = nullptr;
+    switch (slot) {
+        case kFbMalgun:     primaryPath = L"C:\\Windows\\Fonts\\malgun.ttf";   break;
+        case kFbYaHei:      primaryPath = L"C:\\Windows\\Fonts\\msyh.ttc";     break;
+        case kFbJhengHei:   primaryPath = L"C:\\Windows\\Fonts\\msjh.ttc";     break;
+        case kFbYuGothic:   primaryPath = L"C:\\Windows\\Fonts\\YuGothR.ttc";  altPath = L"C:\\Windows\\Fonts\\meiryo.ttc"; break;
+        case kFbSimSun:     primaryPath = L"C:\\Windows\\Fonts\\simsun.ttc";   altPath = L"C:\\Windows\\Fonts\\msgothic.ttc"; break;
+        case kFbSegoeUI:    primaryPath = L"C:\\Windows\\Fonts\\segoeui.ttf";  break;
+        case kFbNirmala:    primaryPath = L"C:\\Windows\\Fonts\\Nirmala.ttf";  break;
+        case kFbLeelawadee: primaryPath = L"C:\\Windows\\Fonts\\LeelawUI.ttf"; break;
+        default:            return 0;
+    }
+
+    const wchar_t* paths[2] = { primaryPath, altPath };
+    for (const wchar_t* p : paths) {
+        if (!p || GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) continue;
+        uint64_t key = ComputeFontKeyHash(p, wcslen(p) * sizeof(wchar_t), 0xC1CF411B0ULL ^ static_cast<uint64_t>(slot));
+        if (RegisterOrGetFaceFromFile(key, p, 0)) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_fallbackFaceKeys[slot] = key;
+            return key;
+        }
+    }
+    return 0;
+}
+
+bool MacOSFreeTypeEngine::ResolveSystemFallbackGlyph(
+    uint32_t codepoint,
+    uint8_t charsetHint,
+    uint64_t excludeFaceKey,
+    uint64_t& outFaceKey,
+    uint32_t& outGlyphIndex)
+{
+    outFaceKey = 0;
+    outGlyphIndex = 0;
+    if (codepoint < 0x80u) return false;
+
+    FallbackSlot order[kFbCount]{};
+    int count = 0;
+    auto push = [&](FallbackSlot s) {
+        if (count < kFbCount) order[count++] = s;
+    };
+
+    switch (charsetHint) {
+        case GB2312_CHARSET: // Simplified Chinese (134)
+            push(kFbYaHei); push(kFbSimSun); push(kFbJhengHei); push(kFbMalgun); push(kFbYuGothic); push(kFbSegoeUI);
+            break;
+        case CHINESEBIG5_CHARSET: // Traditional Chinese (136)
+            push(kFbJhengHei); push(kFbYaHei); push(kFbSimSun); push(kFbMalgun); push(kFbYuGothic); push(kFbSegoeUI);
+            break;
+        case SHIFTJIS_CHARSET: // Japanese (128)
+            push(kFbYuGothic); push(kFbMalgun); push(kFbYaHei); push(kFbJhengHei); push(kFbSimSun); push(kFbSegoeUI);
+            break;
+        case THAI_CHARSET: // Thai (222)
+            push(kFbLeelawadee); push(kFbSegoeUI); push(kFbNirmala);
+            break;
+        case ARABIC_CHARSET:
+        case HEBREW_CHARSET:
+        case GREEK_CHARSET:
+        case RUSSIAN_CHARSET:
+        case TURKISH_CHARSET:
+        case VIETNAMESE_CHARSET:
+        case EASTEUROPE_CHARSET:
+        case BALTIC_CHARSET:
+            push(kFbSegoeUI); push(kFbNirmala); push(kFbMalgun); push(kFbYaHei);
+            break;
+        default: // HANGEUL_CHARSET / DEFAULT_CHARSET / ANSI_CHARSET
+            push(kFbMalgun); push(kFbYaHei); push(kFbJhengHei); push(kFbYuGothic);
+            push(kFbSimSun); push(kFbSegoeUI); push(kFbNirmala); push(kFbLeelawadee);
+            break;
+    }
+
+    for (int i = 0; i < count; ++i) {
+        uint64_t fk = EnsureFallbackSlotFace(order[i]);
+        if (fk == 0 || fk == excludeFaceKey) continue;
+        uint32_t gid = GetGlyphIndex(fk, codepoint);
+        if (gid != 0) {
+            outFaceKey = fk;
+            outGlyphIndex = gid;
+            return true;
+        }
+    }
+    return false;
+}
+
 uint64_t MacOSFreeTypeEngine::EnsureSystemCjkFallbackFace() {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -624,16 +732,10 @@ uint64_t MacOSFreeTypeEngine::EnsureSystemCjkFallbackFace() {
         m_systemCjkProbed = true;
     }
 
-    const wchar_t* candidates[] = {
-        L"C:\\Windows\\Fonts\\malgun.ttf",
-        L"C:\\Windows\\Fonts\\YuGothR.ttc",
-        L"C:\\Windows\\Fonts\\msyh.ttc",
-        L"C:\\Windows\\Fonts\\segoeui.ttf"
-    };
-    for (const wchar_t* p : candidates) {
-        if (GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) continue;
-        uint64_t key = ComputeFontKeyHash(p, wcslen(p) * sizeof(wchar_t), 0xC1CF411B0ULL);
-        if (RegisterOrGetFaceFromFile(key, p, 0)) {
+    const FallbackSlot order[] = { kFbMalgun, kFbYuGothic, kFbYaHei, kFbSegoeUI };
+    for (FallbackSlot s : order) {
+        uint64_t key = EnsureFallbackSlotFace(s);
+        if (key != 0) {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_systemCjkFaceKey = key;
             return key;
@@ -1065,7 +1167,6 @@ bool MacOSFreeTypeEngine::RenderStringToBGRA(
     const bool colorEmojiEnabled = (GetConfig().enableColorEmoji != 0);
     const bool primaryIsColor    = IsColorFont(faceKey);
     uint64_t emojiFallbackKey    = 0;
-    uint64_t cjkFallbackKey      = 0;
 
     float penX = baselineX;
     uint32_t prevGlyph = 0;
@@ -1102,15 +1203,11 @@ bool MacOSFreeTypeEngine::RenderStringToBGRA(
                 }
             }
         } else if (gidx == 0 && cp >= 0x80) {
-            if (cjkFallbackKey == 0) {
-                cjkFallbackKey = EnsureSystemCjkFallbackFace();
-            }
-            if (cjkFallbackKey != 0 && cjkFallbackKey != faceKey) {
-                uint32_t fbGidx = GetGlyphIndex(cjkFallbackKey, cp);
-                if (fbGidx != 0) {
-                    activeFace = cjkFallbackKey;
-                    gidx = fbGidx;
-                }
+            uint64_t fbFace = 0;
+            uint32_t fbGidx = 0;
+            if (ResolveSystemFallbackGlyph(cp, DEFAULT_CHARSET, faceKey, fbFace, fbGidx)) {
+                activeFace = fbFace;
+                gidx = fbGidx;
             }
         }
 
@@ -1184,7 +1281,6 @@ bool MacOSFreeTypeEngine::RenderStringToPremulBGRA(
     const bool colorEmojiEnabled = (GetConfig().enableColorEmoji != 0);
     const bool primaryIsColor    = IsColorFont(faceKey);
     uint64_t emojiFallbackKey    = 0;
-    uint64_t cjkFallbackKey      = 0;
 
     // Reserve room for ellipsis "…" if maxWidthPx is bounded
     float ellipsisWidth = 0.0f;
@@ -1253,13 +1349,11 @@ bool MacOSFreeTypeEngine::RenderStringToPremulBGRA(
                 }
             }
         } else if (gidx == 0 && cp >= 0x80) {
-            if (cjkFallbackKey == 0) cjkFallbackKey = EnsureSystemCjkFallbackFace();
-            if (cjkFallbackKey != 0 && cjkFallbackKey != faceKey) {
-                uint32_t fbGidx = GetGlyphIndex(cjkFallbackKey, cp);
-                if (fbGidx != 0) {
-                    activeFace = cjkFallbackKey;
-                    gidx = fbGidx;
-                }
+            uint64_t fbFace = 0;
+            uint32_t fbGidx = 0;
+            if (ResolveSystemFallbackGlyph(cp, DEFAULT_CHARSET, faceKey, fbFace, fbGidx)) {
+                activeFace = fbFace;
+                gidx = fbGidx;
             }
         }
 

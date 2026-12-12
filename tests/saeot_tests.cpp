@@ -728,7 +728,8 @@ static void TestLiveGdiAndDirectWriteHooks() {
         // Verify 32-bit DIB alpha preservation (Open-Shell Menu / Windows Settings glyph icons regression):
         // 1. Zero-alpha GDI XRGB 32-bit DIB with BkMode=OPAQUE must NEVER stamp 0xFF000000 opaque black boxes!
         // 2. Translucent ARGB 32-bit DIB (0x80202020) with BkMode=TRANSPARENT must preserve premultiplied alpha!
-        // 3. SYMBOL_CHARSET (Marlett) must pass through natively rather than rendering .notdef boxes!
+        // 3. SYMBOL_CHARSET (Marlett/Webdings/Wingdings/Symbol) must render via FreeType MS_SYMBOL
+        //    with smooth macOS antialiasing and accurate glyphs (never .notdef boxes)!
         {
             const int IW = 48, IH = 48;
             HDC idc = CreateCompatibleDC(nullptr);
@@ -782,19 +783,93 @@ static void TestLiveGdiAndDirectWriteHooks() {
             CHECK(keptBg80 > (IW * IH) / 2 && invalidPremul == 0 && glyphLit > 20,
                   "GDI 32-bit translucent ARGB DIB preserves background alpha and valid premultiplied blending");
 
-            // 3. SYMBOL_CHARSET (Marlett) bypasses hook cleanly to preserve native UI arrows/symbols
+            // 3. SYMBOL_CHARSET (Marlett & Webdings) render via FreeType MS_SYMBOL with smooth macOS antialiasing
             HFONT fMarlett = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                 SYMBOL_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
                 DEFAULT_PITCH | FF_DONTCARE, L"Marlett");
             SelectObject(idc, fMarlett);
-            std::memset(ibits, 0, static_cast<size_t>(IW * IH) * sizeof(uint32_t));
+            std::memset(ibits, 0xFF, static_cast<size_t>(IW * IH) * sizeof(uint32_t));
+            SetBkMode(idc, TRANSPARENT);
+            SetTextColor(idc, RGB(0, 0, 0));
             LONG64 gdiBeforeSym = sh.Get()->totalGdiCalls;
-            ExtTextOutW(idc, 8, 8, 0, nullptr, L"4", 1, nullptr);
+            ExtTextOutW(idc, 8, 8, 0, nullptr, L"4", 1, nullptr); // Marlett '4' = right-pointing arrow
+            GdiFlush();
             LONG64 gdiAfterSym = sh.Get()->totalGdiCalls;
-            CHECK(gdiAfterSym == gdiBeforeSym,
-                  "GDI SYMBOL_CHARSET (Marlett/Wingdings/Webdings) passes through natively without .notdef boxes");
+            int minX = IW, maxX = -1, inkCount = 0;
+            for (int py = 0; py < IH; ++py) {
+                for (int px = 0; px < IW; ++px) {
+                    uint8_t b = static_cast<uint8_t>(ibits[py * IW + px] & 0xFFu);
+                    if (b < 240) {
+                        ++inkCount;
+                        if (px < minX) minX = px;
+                        if (px > maxX) maxX = px;
+                    }
+                }
+            }
+            int leftHalfInk = 0, rightHalfInk = 0;
+            if (maxX > minX) {
+                int midX = (minX + maxX) / 2;
+                for (int py = 0; py < IH; ++py) {
+                    for (int px = minX; px <= maxX; ++px) {
+                        uint8_t b = static_cast<uint8_t>(ibits[py * IW + px] & 0xFFu);
+                        if (b < 200) {
+                            if (px <= midX) ++leftHalfInk;
+                            else            ++rightHalfInk;
+                        }
+                    }
+                }
+            }
+            CHECK(gdiAfterSym > gdiBeforeSym && inkCount > 15 && leftHalfInk > rightHalfInk,
+                  "GDI SYMBOL_CHARSET (Marlett) renders via macOS FreeType as accurate arrow glyph (not .notdef box)");
+
+            // Also verify Webdings (Script: Symbol) renders smooth antialiased macOS icons with zero RGB fringing
+            HFONT fWebdings = CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                SYMBOL_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                DEFAULT_PITCH | FF_DONTCARE, L"Webdings");
+            SelectObject(idc, fWebdings);
+            std::memset(ibits, 0xFF, static_cast<size_t>(IW * IH) * sizeof(uint32_t));
+            LONG64 gdiBeforeWeb = sh.Get()->totalGdiCalls;
+            ExtTextOutW(idc, 4, 8, 0, nullptr, L"AaBbYyZz", 8, nullptr);
+            GdiFlush();
+            LONG64 gdiAfterWeb = sh.Get()->totalGdiCalls;
+            int webSmoothPx = 0, webFringePx = 0;
+            for (int i = 0; i < IW * IH; ++i) {
+                uint32_t v = ibits[i];
+                uint8_t b = static_cast<uint8_t>(v & 0xFFu);
+                uint8_t g = static_cast<uint8_t>((v >> 8) & 0xFFu);
+                uint8_t r = static_cast<uint8_t>((v >> 16) & 0xFFu);
+                if (b > 15 && b < 240) ++webSmoothPx;
+                if (r != g || g != b) ++webFringePx;
+            }
+            CHECK(gdiAfterWeb > gdiBeforeWeb && webSmoothPx > 25 && webFringePx == 0,
+                  "GDI SYMBOL_CHARSET (Webdings/Wingdings/Symbol) receives smooth macOS FreeType antialiasing with zero RGB fringe");
+
+            // 4. GB2312_CHARSET Simplified Chinese on SimSun-ExtG (missing BMP glyphs -> multi-script YaHei/SimSun fallback)
+            HFONT fGb2312 = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                GB2312_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                DEFAULT_PITCH | FF_DONTCARE, L"SimSun-ExtG");
+            SelectObject(idc, fGb2312);
+            std::memset(ibits, 0xFF, static_cast<size_t>(IW * IH) * sizeof(uint32_t));
+            LONG64 gdiBeforeGb = sh.Get()->totalGdiCalls;
+            const wchar_t gbSample[] = { 0x5FAE, 0x8F6F, 0x4E2D, 0x6587, 0x8F6F, 0x4EF6, 0 }; // 微软中文软件
+            ExtTextOutW(idc, 4, 8, 0, nullptr, gbSample, 6, nullptr);
+            GdiFlush();
+            LONG64 gdiAfterGb = sh.Get()->totalGdiCalls;
+            int gbSmoothPx = 0, gbFringePx = 0;
+            for (int i = 0; i < IW * IH; ++i) {
+                uint32_t v = ibits[i];
+                uint8_t b = static_cast<uint8_t>(v & 0xFFu);
+                uint8_t g = static_cast<uint8_t>((v >> 8) & 0xFFu);
+                uint8_t r = static_cast<uint8_t>((v >> 16) & 0xFFu);
+                if (b > 15 && b < 240) ++gbSmoothPx;
+                if (r != g || g != b) ++gbFringePx;
+            }
+            CHECK(gdiAfterGb > gdiBeforeGb && gbSmoothPx > 30 && gbFringePx == 0,
+                  "GDI GB2312_CHARSET Simplified Chinese (SimSun-ExtG -> YaHei/SimSun fallback) renders smoothly via FreeType");
 
             SelectObject(idc, iOldF);
+            DeleteObject(fGb2312);
+            DeleteObject(fWebdings);
             DeleteObject(fMarlett);
             DeleteObject(fIcon);
             SelectObject(idc, iOldBmp);
@@ -1828,6 +1903,75 @@ static void TestLiveGdiAndDirectWriteHooks() {
             SelectObject(conDc, oldBmp);
             DeleteObject(conBmp);
             DeleteDC(conDc);
+        }
+
+        // Part H2: Uniscribe ScriptTextOut with psa->fNoGlyphIndex == 1 Regression
+        // (SQL Server Profiler / ChooseFont Batang/Dotum/Gulim raw UTF-16 codepoints in pwGlyphs!)
+        using FnSTO = HRESULT(WINAPI*)(const HDC, void**, int, int, UINT, const RECT*, const void*,
+                                       const WCHAR*, int, const WORD*, int, const int*, const int*, const void*);
+        HMODULE hGdiFull = GetModuleHandleW(L"gdi32full.dll");
+        auto pSTO = hGdiFull ? reinterpret_cast<FnSTO>(GetProcAddress(hGdiFull, "ScriptTextOut")) : nullptr;
+        if (pSTO) {
+            constexpr int W = 140, H = 32;
+            auto renderToVec = [&](int mode) -> std::vector<uint8_t> {
+                HDC dc = CreateCompatibleDC(nullptr);
+                BITMAPINFO bmi{};
+                bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+                bmi.bmiHeader.biWidth       = W;
+                bmi.bmiHeader.biHeight      = -H;
+                bmi.bmiHeader.biPlanes      = 1;
+                bmi.bmiHeader.biBitCount    = 32;
+                bmi.bmiHeader.biCompression = BI_RGB;
+                uint8_t* bits = nullptr;
+                HBITMAP bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
+                HGDIOBJ oldB = SelectObject(dc, bmp);
+                std::memset(bits, 0xFF, static_cast<size_t>(W) * H * 4);
+                HFONT hf = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                       ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                       DEFAULT_QUALITY, DEFAULT_PITCH, L"Batang");
+                HGDIOBJ oldF = SelectObject(dc, hf);
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, RGB(0, 0, 0));
+
+                const wchar_t* sample = L"Regular";
+                const int len = 7;
+                const int adv[7] = { 9, 7, 7, 8, 5, 7, 6 };
+                if (mode == 0) {
+                    // SCRIPT_ANALYSIS with fNoGlyphIndex = 1 (bit 15 = 0x8000), eScript = 0
+                    struct MinimalScriptAnalysis { WORD bits; WORD state; } sa{ 0x8000u, 0u };
+                    void* sc = nullptr;
+                    pSTO(dc, &sc, 6, 6, 0, nullptr, &sa, nullptr, 0,
+                         reinterpret_cast<const WORD*>(sample), len, adv, nullptr, nullptr);
+                } else if (mode == 1) {
+                    ExtTextOutW(dc, 6, 6, 0, nullptr, sample, static_cast<UINT>(len), adv);
+                } else {
+                    ExtTextOutW(dc, 6, 6, ETO_GLYPH_INDEX, nullptr, sample, static_cast<UINT>(len), adv);
+                }
+                GdiFlush();
+                std::vector<uint8_t> out(bits, bits + static_cast<size_t>(W) * H * 4);
+                SelectObject(dc, oldF);
+                DeleteObject(hf);
+                SelectObject(dc, oldB);
+                DeleteObject(bmp);
+                DeleteDC(dc);
+                return out;
+            };
+
+            pSetAct(TRUE);
+            auto imgStoNoGid = renderToVec(0);
+            auto imgTextChar = renderToVec(1);
+            auto imgGarbled  = renderToVec(2);
+
+            int diffStoVsText = 0;
+            int diffStoVsGarbled = 0;
+            int inkPx = 0;
+            for (size_t i = 0; i < imgStoNoGid.size(); i += 4) {
+                if (imgStoNoGid[i] < 240) ++inkPx;
+                if (std::abs(static_cast<int>(imgStoNoGid[i]) - static_cast<int>(imgTextChar[i])) > 4) ++diffStoVsText;
+                if (std::abs(static_cast<int>(imgStoNoGid[i]) - static_cast<int>(imgGarbled[i])) > 20) ++diffStoVsGarbled;
+            }
+            CHECK(inkPx > 30 && diffStoVsText == 0 && diffStoVsGarbled > 40,
+                  "Uniscribe ScriptTextOut(psa->fNoGlyphIndex=1) renders raw UTF-16 codepoints cleanly (SQL Server Profiler / ChooseFont fix)");
         }
     }
 

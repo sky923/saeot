@@ -182,7 +182,9 @@ struct CachedGdiFontInfo {
     LONG     lfWidth = 0;
     LONG     lfWeight = 0;
     BYTE     lfItalic = 0;
+    BYTE     charset = DEFAULT_CHARSET;
     uint32_t synthFlags = 0;
+    bool     isSymbolCharset = false;
     bool     supported = false;
 };
 
@@ -199,11 +201,10 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     LOGFONTW lf{};
     if (GetObjectW(hFont, sizeof(LOGFONTW), &lf) != sizeof(LOGFONTW)) return false;
 
-    // Skip rotated text, vertical '@' CJK fonts, symbol-encoded UI icon fonts (Marlett/Wingdings/Webdings/Symbol),
-    // or bitmap/raster fonts so native GDI preserves exact symbol-charset mapping and UI arrows/glyphs!
+    // Skip rotated text, vertical '@' CJK fonts, or bitmap/raster fonts.
+    // SYMBOL_CHARSET TrueType fonts (Webdings/Wingdings/Symbol/Marlett) ARE supported via FT_ENCODING_MS_SYMBOL!
     if (lf.lfEscapement != 0 || lf.lfOrientation != 0) return false;
     if (lf.lfFaceName[0] == L'@') return false;
-    if (lf.lfCharSet == SYMBOL_CHARSET || outTm.tmCharSet == SYMBOL_CHARSET) return false;
     if ((outTm.tmPitchAndFamily & TMPF_TRUETYPE) == 0 && (outTm.tmPitchAndFamily & TMPF_VECTOR) == 0) {
         return false;
     }
@@ -214,9 +215,10 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
         ppem = static_cast<float>(std::abs(lf.lfHeight));
     }
 
-    // Validate face name + width + weight + italic to guard against GDI HFONT handle recycling!
+    // Validate face name + width + weight + italic + charset to guard against GDI HFONT handle recycling!
     uint64_t lfHash = ComputeFontKeyHash(lf.lfFaceName, wcsnlen(lf.lfFaceName, LF_FACESIZE) * sizeof(wchar_t),
-        static_cast<uint64_t>(lf.lfWeight) ^ (static_cast<uint64_t>(lf.lfItalic) << 32));
+        static_cast<uint64_t>(lf.lfWeight) ^ (static_cast<uint64_t>(lf.lfItalic) << 32) ^
+        (static_cast<uint64_t>(lf.lfCharSet) << 40));
 
     {
         std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
@@ -241,22 +243,20 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     info.lfWidth = lf.lfWidth;
     info.lfWeight = lf.lfWeight;
     info.lfItalic = lf.lfItalic;
+    info.charset = (lf.lfCharSet != DEFAULT_CHARSET && lf.lfCharSet != ANSI_CHARSET) ? lf.lfCharSet : outTm.tmCharSet;
+    info.isSymbolCharset = (lf.lfCharSet == SYMBOL_CHARSET || outTm.tmCharSet == SYMBOL_CHARSET);
     info.supported = false;
 
     const bool wantBold   = (lf.lfWeight >= FW_SEMIBOLD);
     const bool wantItalic = (lf.lfItalic != 0);
 
-    // Use GetTextFaceW to obtain the realized physical typeface name when LOGFONT uses
-    // logical Windows font substitution (e.g. "MS Shell Dlg 2" -> "Tahoma", or Uniscribe fallback).
+    // Use GetTextFaceW to obtain the actual realized physical typeface name whenever Windows GDI
+    // performs font substitution (e.g. "MS Shell Dlg 2" -> "Tahoma", "MS Sans Serif" + HANGEUL_CHARSET -> "Gulim").
     wchar_t realizedFace[LF_FACESIZE]{};
     const wchar_t* effectiveFaceName = lf.lfFaceName;
     if (GetTextFaceW(hdc, LF_FACESIZE, realizedFace) > 0 && realizedFace[0] != L'\0') {
-        if (lf.lfFaceName[0] == L'\0' ||
-            _wcsicmp(lf.lfFaceName, L"MS Shell Dlg") == 0 ||
-            _wcsicmp(lf.lfFaceName, L"MS Shell Dlg 2") == 0 ||
-            _wcsicmp(lf.lfFaceName, L"System") == 0) {
-            effectiveFaceName = realizedFace;
-        }
+        if (realizedFace[0] == L'@') return false;
+        effectiveFaceName = realizedFace;
     }
 
     // Read GDI's exact 54-byte 'head' table (~200ns, zero alloc) so TTC sub-faces (Gulim/Dotum/Batang)
@@ -483,23 +483,15 @@ static bool RenderGdiTextCore_Impl(
 
     const bool isGlyphIndex = (options & ETO_GLYPH_INDEX) != 0;
     const bool isPdy        = (options & ETO_PDY) != 0;
-    const bool allowColor   = (cfg.enableColorEmoji != 0);
+    const bool allowColor   = (cfg.enableColorEmoji != 0) && !fontInfo.isSymbolCharset;
     const bool faceIsColor  = engine.IsColorFont(fontInfo.faceKey);
     uint64_t emojiFallbackKey = 0;
-    uint64_t cjkFallbackKey   = 0;
 
     auto getSystemEmojiFace = [&]() -> uint64_t {
         if (emojiFallbackKey == 0) {
             emojiFallbackKey = engine.EnsureSystemEmojiFace();
         }
         return emojiFallbackKey;
-    };
-
-    auto getSystemCjkFace = [&]() -> uint64_t {
-        if (cjkFallbackKey == 0) {
-            cjkFallbackKey = engine.EnsureSystemCjkFallbackFace();
-        }
-        return cjkFallbackKey;
     };
 
     COLORREF tc = GetTextColor(hdc);
@@ -586,8 +578,20 @@ static bool RenderGdiTextCore_Impl(
             bool nextIsTextVS  = (nextIdx < c && lpString[nextIdx] == 0xFE0E);
             gidx = engine.GetGlyphIndex(fontInfo.faceKey, cp);
 
-            // macOS-style automatic color emoji fallback cascade for legacy GDI apps
-            if (allowColor && !faceIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
+            if (fontInfo.isSymbolCharset) {
+                // SYMBOL_CHARSET fonts (Webdings, Wingdings, Symbol, Marlett) map codepoints via MS_SYMBOL
+                // (0xF000+cp) or GDI's native symbol table (including CP1252 0x80..0x9F Unicode mappings).
+                // Never substitute emoji or CJK fonts into a Symbol font run!
+                if (gidx == 0 && !consumedSurrogate) {
+                    WORD gdiGid = 0xFFFFu;
+                    wchar_t wch = lpString[i];
+                    if (GetGlyphIndicesW(hdc, &wch, 1, &gdiGid, GGI_MARK_NONEXISTING_GLYPHS) == 1 &&
+                        gdiGid != 0xFFFFu && gdiGid != 0u) {
+                        gidx = static_cast<uint32_t>(gdiGid);
+                    }
+                }
+            } else if (allowColor && !faceIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
+                // macOS-style automatic color emoji fallback cascade for legacy GDI apps
                 uint64_t emFace = getSystemEmojiFace();
                 if (emFace != 0) {
                     uint32_t emGidx = engine.GetGlyphIndex(emFace, cp);
@@ -597,14 +601,18 @@ static bool RenderGdiTextCore_Impl(
                     }
                 }
             } else if (gidx == 0 && cp >= 0x80) {
-                // Automatic GDI FontLink fallback for Korean/CJK/Symbols when primary font lacks glyph
-                uint64_t cjkFace = getSystemCjkFace();
-                if (cjkFace != 0 && cjkFace != fontInfo.faceKey) {
-                    uint32_t fbGidx = engine.GetGlyphIndex(cjkFace, cp);
-                    if (fbGidx != 0) {
-                        activeFace = cjkFace;
-                        gidx = fbGidx;
-                    }
+                // Multi-script GDI FontLink fallback cascade (ordered by GDI charset: GB2312 -> YaHei/SimSun,
+                // Big5 -> JhengHei, Shift-JIS -> Yu Gothic, Hangul/Default -> Malgun -> YaHei -> JhengHei ->
+                // Yu Gothic -> SimSun -> Segoe UI -> Nirmala -> Leelawadee) so Simplified/Traditional Chinese,
+                // Japanese, Arabic, Thai, etc. all receive smooth macOS FreeType rendering!
+                uint64_t fbFace = 0;
+                uint32_t fbGidx = 0;
+                if (engine.ResolveSystemFallbackGlyph(cp, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx)) {
+                    activeFace = fbFace;
+                    gidx = fbGidx;
+                } else if (cp != 0x00A0u && cp != 0x3000u) {
+                    // Only if no installed system fallback covers this codepoint, let native GDI handle it cleanly
+                    return false;
                 }
             }
         }
@@ -1093,7 +1101,7 @@ static BOOL WINAPI Dispatch_ExtTextOutA(
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive() && lpString && c > 0 && c <= 4096 && !(options & ETO_GLYPH_INDEX)) {
         int wlen = MultiByteToWideChar(CP_ACP, 0, lpString, static_cast<int>(c), nullptr, 0);
-        if (wlen > 0 && wlen <= 4096) {
+        if (wlen > 0 && wlen <= 4096 && (!lpDx || static_cast<UINT>(wlen) == c)) {
             std::vector<wchar_t> wbuf(static_cast<size_t>(wlen));
             if (MultiByteToWideChar(CP_ACP, 0, lpString, static_cast<int>(c), wbuf.data(), wlen) == wlen) {
                 return Dispatch_ExtTextOutW(origFnW, hdc, x, y, options, lprect, wbuf.data(), static_cast<UINT>(wlen), lpDx);
@@ -1226,12 +1234,16 @@ static HRESULT WINAPI Hook_ScriptTextOut(
     // Skip logical-order RTL runs (let Uniscribe reorder them safely); handle all visual/LTR/CJK/Emoji runs!
     bool isLogicalRtl = (psa && psa->fRTL && psa->fLogicalOrder);
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive() &&
-        hdc && pwGlyphs && cGlyphs > 0 && cGlyphs <= 8192 && !isLogicalRtl)
+        hdc && psa && pwGlyphs && cGlyphs > 0 && cGlyphs <= 8192 && !isLogicalRtl)
     {
         ReentrancyGuard guard;
         DWORD exCode = 0;
         const INT* adv = piJustify ? piJustify : piAdvance;
-        UINT opts = (fuOptions & ~ETO_PDY) | ETO_GLYPH_INDEX;
+        // CRITICAL: When psa->fNoGlyphIndex is set (e.g. Batang/Dotum/Gulim/legacy CJK fonts and
+        // SCRIPT_UNDEFINED runs in ChooseFont / SQL Server Profiler / MFC / Win32 controls),
+        // pwGlyphs holds RAW UTF-16 character codes rather than glyph indices! Never set ETO_GLYPH_INDEX then.
+        const bool noGlyphIndex = (psa->fNoGlyphIndex != 0);
+        UINT opts = (fuOptions & ~(ETO_PDY | ETO_GLYPH_INDEX)) | (noGlyphIndex ? 0u : ETO_GLYPH_INDEX);
         if (SafeInvokeGdiRender(hdc, x, y, opts, lprc,
                                 reinterpret_cast<LPCWSTR>(pwGlyphs),
                                 static_cast<UINT>(cGlyphs),
@@ -1335,6 +1347,14 @@ static bool RenderGdiGlyphOutline_Impl(
         gidx = static_cast<uint32_t>(uChar);
     } else {
         gidx = engine.GetGlyphIndex(fontInfo.faceKey, static_cast<uint32_t>(uChar));
+        if (gidx == 0 && fontInfo.isSymbolCharset && uChar <= 0xFFFFu) {
+            WORD gdiGid = 0xFFFFu;
+            wchar_t wch = static_cast<wchar_t>(uChar);
+            if (GetGlyphIndicesW(hdc, &wch, 1, &gdiGid, GGI_MARK_NONEXISTING_GLYPHS) == 1 &&
+                gdiGid != 0xFFFFu && gdiGid != 0u) {
+                gidx = static_cast<uint32_t>(gdiGid);
+            }
+        }
         if (gidx == 0 && uChar >= 0x20u) {
             // Let native GDI handle missing glyph / FontLink fallback
             return false;

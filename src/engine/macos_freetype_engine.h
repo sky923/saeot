@@ -172,6 +172,16 @@ public:
     // Auto-loads a memory-mapped CJK/Korean fallback font (Malgun Gothic -> Yu Gothic -> Microsoft YaHei).
     uint64_t EnsureSystemCjkFallbackFace();
 
+    // Resolves a missing non-ASCII Unicode codepoint across Windows 11 zero-copy mapped system fallback fonts
+    // (Malgun Gothic, Microsoft YaHei, Microsoft JhengHei, Yu Gothic, SimSun, Segoe UI, Nirmala, Leelawadee),
+    // prioritized by the GDI charset hint (e.g. GB2312_CHARSET -> Microsoft YaHei / SimSun first).
+    bool ResolveSystemFallbackGlyph(
+        uint32_t codepoint,
+        uint8_t charsetHint,
+        uint64_t excludeFaceKey,
+        uint64_t& outFaceKey,
+        uint32_t& outGlyphIndex);
+
     // Loads a font file from disk into the cache via zero-copy file mapping.
     bool LoadFaceFromFile(uint64_t faceKey, const std::wstring& filePath, int32_t faceIndex = 0);
 
@@ -243,6 +253,21 @@ private:
     static constexpr size_t kMaxCachedGlyphs = 2048;
     static constexpr size_t kMaxCachedFaces  = 256;
 
+    enum FallbackSlot : int {
+        kFbMalgun = 0,
+        kFbYaHei,
+        kFbJhengHei,
+        kFbYuGothic,
+        kFbSimSun,
+        kFbSegoeUI,
+        kFbNirmala,
+        kFbLeelawadee,
+        kFbCount
+    };
+
+    uint64_t EnsureFallbackSlotFace(FallbackSlot slot);
+    bool IsProtectedSystemFaceLocked(uint64_t faceKey) const noexcept;
+
     int32_t ResolveTtcFaceIndexLocked(
         const uint8_t* data, size_t size, const wchar_t* hintFamily,
         bool hintBold, bool hintItalic, const uint8_t* expectedHeadTable54);
@@ -261,6 +286,8 @@ private:
     bool     m_systemEmojiProbed  = false;
     uint64_t m_systemCjkFaceKey   = 0;
     bool     m_systemCjkProbed    = false;
+    uint64_t m_fallbackFaceKeys[kFbCount]{};
+    bool     m_fallbackProbed[kFbCount]{};
 
     // LRU glyph cache
     using LruList = std::list<std::pair<GlyphCacheKey, std::shared_ptr<const CachedGlyph>>>;

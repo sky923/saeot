@@ -479,7 +479,6 @@ static bool TryDrawGdiPlusTextViaMacOS(
 
     LOGFONTW lf{};
     if (g_pGdipGetLogFontW(font, graphics, &lf) != 0) return false;
-    if (lf.lfCharSet == SYMBOL_CHARSET) return false;
 
     HDC hdc = nullptr;
     if (g_pGdipGetDC(graphics, &hdc) != 0 || !hdc) return false;

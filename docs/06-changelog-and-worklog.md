@@ -697,3 +697,26 @@
 ### 23.2 검증 결과
 - **빌드 & 테스트**: x64 + x86 Release 0 경고 0 에러 빌드, x64·x86 모두 **197 PASSED, 0 FAILED** (SEH 폴트 0건).
 - **웹 UI 검증**: 5개 페이지 한/영 i18n 키 누락 0건, 내부 링크·이미지 누락 0건, `1280×860` 브라우저 라이트/다크·언어 전환·오버플로 0건·JS 콘솔 오류 0건 확인.
+
+---
+
+## 24. v1.4.14 `SQL Server Profiler` / `ChooseFont` 깨짐 해결 · `SYMBOL_CHARSET` 및 다국어(`GB2312` 등) 제로카피 폴백 구현 · 문서 전면 시각화 개편 (`2026-12-12`)
+
+### 24.1 핵심 원인 및 수정 요약
+
+| 대상 문제 | 근본 원인 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **`SQL Server Profiler` / `ChooseFont` 글자 깨짐 (`] _ ~ ¶ ® ¤`, `o ¤ «`)** | Windows Uniscribe `ScriptTextOut`이 `Batang`/`Dotum`/`Gulim` 및 `eScript==0` 구간에 `psa->fNoGlyphIndex = 1`과 **원본 UTF-16 코드포인트**를 전달했으나, `Hook_ScriptTextOut`이 무조건 `ETO_GLYPH_INDEX`를 강제함 | `psa->fNoGlyphIndex != 0` 시 `ETO_GLYPH_INDEX` 해제 + `ResolveGdiFont` `GetTextFaceW` 실제 물리 폰트명 반영 + `Dispatch_ExtTextOutA` DBCS `lpDx` 가드 (`src/hook/gdi_hook.cpp`) |
+| **`Script: Symbol` (`Webdings`/`Wingdings`/`Symbol`/`Marlett`) 새옷 미적용** | 구 `.notdef` 이슈 방어용 `SYMBOL_CHARSET` 우회가 남아 있어 1비트 거친 네이티브 GDI로 렌더링됨 | GDI·GDI+ `SYMBOL_CHARSET` 우회 해제, `FT_ENCODING_MS_SYMBOL`(`0xF000+cp`) + `GetGlyphIndicesW` 폴백 적용, 심볼 구간 이모지/CJK 치환 차단 (`src/hook/gdi_hook.cpp`, `src/hook/d2d_gdiplus_hook.cpp`) |
+| **`Script: Chinese GB2312` (`SimSun-ExtG` 등) 새옷 미적용** | `SimSun-ExtG`는 Plane 3 전용으로 BMP 간체(`微软中文软件`)가 없고, 단일 CJK 폴백(`malgun.ttf`)에도 `软`이 없어 네이티브 GDI로 폴백됨 | `ResolveSystemFallbackGlyph()` 8슬롯 지연 제로카피(`MapViewOfFile`) 폴백 캐스케이드 구현 — `GB2312`→`msyh.ttc`/`simsun.ttc`, `Big5`→`msjh.ttc`, `Shift-JIS`→`YuGothR.ttc`, `Thai`→`LeelawUI.ttf`, `Arabic/Hebrew/Greek/Cyrillic`→`segoeui.ttf`/`Nirmala.ttf` (`src/engine/macos_freetype_engine.h/.cpp`, `src/hook/gdi_hook.cpp`) |
+| **문서 가독성 개편** | 장문 서술 위주 문서를 구조화 다이어그램 중심으로 개선 요청 | `README.md` 및 `docs/01`~`07` 전체를 테이블 + Mermaid 동작 흐름도(`flowchart`/`sequenceDiagram`) 중심으로 전면 개편 |
+
+### 24.2 검증 결과 (`tests/saeot_tests.cpp`)
+
+| 검증 항목 | 결과 |
+|---|---|
+| `Uniscribe ScriptTextOut(psa->fNoGlyphIndex=1)` (`Batang` `Regular` 픽셀 100% 일치) | **PASS** (x64 & x86) |
+| `GDI SYMBOL_CHARSET (Marlett)` (실제 화살표 실루엣 검증, `.notdef` 0건) | **PASS** (x64 & x86) |
+| `GDI SYMBOL_CHARSET (Webdings)` (부드러운 그레이스케일 · 색 번짐 0) | **PASS** (x64 & x86) |
+| `GDI GB2312_CHARSET (SimSun-ExtG -> YaHei/SimSun 폴백)` (`微软中文软件` 부드러운 렌더링) | **PASS** (x64 & x86) |
+| **전체 자동화 검증 스위트** | **x64 200/200 PASS · x86 200/200 PASS** (SEH 폴트 0건) |
