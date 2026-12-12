@@ -850,3 +850,22 @@
 |---|---|
 | **Release 빌드 & 설치 패키지 (`x64` · `x86` · `ARM64` CI)** | 0 경고 · 0 에러 |
 | **핵심 자동화 검증 스위트 (`saeot_tests.exe`)** | **x64 56/56 PASS · x86 56/56 PASS** (`WS_EX_DLGMODALFRAME + WM_SETICON` `+21dp` 시프트 회귀 검증 포함) |
+
+---
+
+## 32. v1.4.22 레거시 타이틀바 단순 최대화 꿀렁임·깜빡임·1px 베이스라인 오차 완전 해결 (`2026-12-13`)
+
+### 32.1 핵심 변경 요약
+
+| 영역 | 문제 / 원인 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **DWM 최대화/복원 애니메이션 타이밍 정밀화** | Windows 11 실제 최대화/복원 DWM 애니메이션(`~303~312ms`, 안정화 `~325ms`)이 끝나기 전 `270ms`에 오버레이가 먼저 고정 좌표에 나타나 텍스트가 꿀렁이는 현상 | `kMinMaxAnimSettleMs`를 `330ms`로 보정(애니메이션 OFF 시 `0ms` 즉시 전환 유지)하고, `UpdateTitlebarForWindow()`의 실제 `isZoomOrRestore` 커밋 시점에 `forceResetTimer`로 타이머 기점을 정밀 동기화 (`src/hook/titlebar_hook.cpp`) |
+| **전환 양끝 빈 타이틀바 깜빡임 제거** | 시작 시 `HideOverlayWindowNow` → `SetNativeCaptionHidden(false)`, 복귀 시 `SetNativeCaptionHidden(true)` → `ShowWindow` 순서로 인해 동기 `WM_NCPAINT` 구간에 1~2프레임 빈 타이틀바가 노출 | 진입 시 `SetNativeCaptionHidden(false)` → `HideOverlayWindowNow`, 복귀 시 `RenderOverlayBitmap` → `ShowWindow(SW_SHOWNOACTIVATE)` → `SetNativeCaptionHidden(true)` 순서로 전환해 빈 프레임 0건 달성 (`src/hook/titlebar_hook.cpp`) |
+| **원본 DWM 수직 0px 베이스라인 일치 & `WM_GETICON` 단축** | `std::floor` 내림으로 Normal/Maximized 모두 원본보다 1px 위로 튀던 현상 및 일반 창에서 불필요한 `WM_GETICON` 동기 전송 | `baselineY`에 `std::round` 적용(원본 DWM과 수평 0px · 수직 0px 일치) 및 `WM_GETICON` 조회를 `WS_EX_DLGMODALFRAME` 창에 한정 (`src/hook/titlebar_hook.cpp`) |
+
+### 32.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **프레임별 실측 검증 (`x64`/`x86`)** | 최대화·복원 전환 구간 빈 프레임 **0건**, 최대화 원본 DWM vs 새옷 오버레이 바운딩 박스 `(24, 6)-(93, 17)` **0px 오차** 확인 |
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 56/56 PASS · x86 56/56 PASS** (`GetTickCount64()` 기반 `200ms` 애니메이션 중 유지 / `480ms` 복귀 회귀 검증 포함) |

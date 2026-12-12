@@ -1227,10 +1227,17 @@ static void TestLiveHooksIntegration() {
                     ShowWindow(legacyWnd, SW_MAXIMIZE);
                     bool maxTransitionOk = false;
                     if (osMinMaxAnim) {
+                        const ULONGLONG tMax0 = GetTickCount64();
                         const bool hidImmediate = !IsWindowVisible(ov);
-                        pumpMsgs(4, 20); // ~80ms: still mid-animation (<270ms) -> must remain in native DWM
+                        while (GetTickCount64() - tMax0 < 200ULL) {
+                            pumpMsgs(1, 15);
+                        }
+                        // ~200ms: still inside Windows 11's ~312ms maximize animation (<330ms) -> must stay in native DWM
                         const bool stillMidAnim = !IsWindowVisible(ov);
-                        pumpMsgs(16, 25); // +400ms (>270ms total) -> must restore cleanly to color-emoji overlay
+                        while (GetTickCount64() - tMax0 < 480ULL) {
+                            pumpMsgs(1, 20);
+                        }
+                        // ~480ms (>330ms) -> must restore cleanly to color-emoji overlay
                         const bool restoredAfterAnim = IsWindowVisible(ov);
                         maxTransitionOk = hidImmediate && stillMidAnim && restoredAfterAnim;
                     } else {

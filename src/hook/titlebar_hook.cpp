@@ -25,13 +25,13 @@ constexpr UINT_PTR kWatchdogTimerId    = 0x5A303u;
 constexpr UINT     kMsgOverlayReveal   = WM_APP + 0x5A1;
 constexpr UINT     kMsgOverlaySync     = WM_APP + 0x5A2;
 // Transition settle timing:
-// - When Windows Minimize/Maximize window animations are ENABLED, wait for Windows 11's ~250ms
-//   DWM transition animation (+ 1 VSync margin = 270ms) before switching back to the color-emoji
-//   overlay so the overlay never pops in mid-scale.
+// - When Windows Minimize/Maximize window animations are ENABLED, wait for Windows 11's ~312ms
+//   DWM transition animation (+ 1 VSync margin = 330ms) before switching back to the color-emoji
+//   overlay so the overlay never pops in while the window frame/icon is still easing into place.
 // - When animations are DISABLED, Maximize/Restore switches IMMEDIATELY (0ms delay)!
 // - Non-animation geometry/display settles (WM_DPICHANGED / WM_DISPLAYCHANGE / stability poll)
 //   use a 1-frame (16ms) check.
-constexpr UINT     kMinMaxAnimSettleMs = 270u;
+constexpr UINT     kMinMaxAnimSettleMs = 330u;
 constexpr UINT     kSnapBarUnshrinkMs  = 220u;
 constexpr UINT     kSnapDropAsyncMs    = 48u;
 constexpr UINT     kSettlePollMs       = 16u;
@@ -204,7 +204,7 @@ UINT ResolveSettleDelayMs(HandoffSettleMode mode) noexcept {
 }
 
 void SafeUpdateTitlebar(HWND hwnd, UINT msg, WPARAM wParam, DWORD* outExCode);
-void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, HandoffSettleMode settleMode, bool markIconic = false) noexcept;
+void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, HandoffSettleMode settleMode, bool markIconic = false, bool forceResetTimer = false) noexcept;
 
 void SetNativeCaptionHidden(HWND hwnd, bool hide) noexcept {
     if (!g_pSetWindowThemeAttribute || !hwnd || !IsWindow(hwnd)) return;
@@ -369,7 +369,7 @@ bool IsCursorAtScreenSnapEdge(UINT dpi) noexcept {
 //   1. Hides the layered overlay immediately (zero chance of wrong scale / floating position!)
 //   2. Clears WTNCA_NODRAWCAPTION so dwm.exe draws the title natively inside hwnd's own visual
 //      in 100% hardware transform lockstep!
-void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, HandoffSettleMode settleMode, bool markIconic) noexcept {
+void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, HandoffSettleMode settleMode, bool markIconic, bool forceResetTimer) noexcept {
     if (!hwnd) return;
     const bool scheduleSettle = (settleMode != HandoffSettleMode::None);
     const UINT settleMs = ResolveSettleDelayMs(settleMode);
@@ -416,6 +416,7 @@ void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, HandoffSettleMode settle
         }
         const ULONGLONG nowTick = GetTickCount64();
         const bool alreadyWaitingAnim =
+            !forceResetTimer &&
             st.inHandoff && scheduleSettle && st.settleUntilTick > nowTick &&
             (st.settleUntilTick - nowTick) >= (settleMs > 40u ? settleMs - 40u : 0u);
 
@@ -444,10 +445,11 @@ void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, HandoffSettleMode settle
 
     TitlebarGuard guard;
     KillTimer(overlayHwnd, kWatchdogTimerId);
-    HideOverlayWindowNow(overlayHwnd);
+    // Restore native DWM caption BEFORE hiding the overlay so DWM never composites a blank-title frame!
     if (needRestoreCaption) {
         SetNativeCaptionHidden(hwnd, false);
     }
+    HideOverlayWindowNow(overlayHwnd);
     if (!scheduleSettle) {
         KillTimer(overlayHwnd, kSettleTimerId);
     } else if (needStartTimer) {
@@ -1228,14 +1230,20 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
     bool isToolWindow = (exStyle & WS_EX_TOOLWINDOW) != 0;
     // Check BOTH per-instance icon (WM_GETICON ICON_SMALL/ICON_BIG — used by #32770 dialogs such as
     // Windows Run 'Win+R' which have WS_EX_DLGMODALFRAME + no class icon) AND class icon!
+    // Short-circuit for normal non-DLGMODALFRAME windows so we avoid redundant WM_GETICON messages.
     // Intentionally exclude ICON_SMALL2 so iconless WS_EX_DLGMODALFRAME dialogs stay at 9dp.
-    bool hasWindowIcon =
-        (SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0) != 0) ||
-        (SendMessageW(hwnd, WM_GETICON, ICON_BIG, 0) != 0) ||
-        (GetClassLongPtrW(hwnd, GCLP_HICONSM) != 0) ||
-        (GetClassLongPtrW(hwnd, GCLP_HICON) != 0);
-    bool hasIcon = !isToolWindow && ((style & WS_SYSMENU) != 0) &&
-                   (((exStyle & WS_EX_DLGMODALFRAME) == 0) || hasWindowIcon);
+    bool hasIcon = false;
+    if (!isToolWindow && (style & WS_SYSMENU) != 0) {
+        if ((exStyle & WS_EX_DLGMODALFRAME) == 0) {
+            hasIcon = true;
+        } else {
+            hasIcon =
+                (GetClassLongPtrW(hwnd, GCLP_HICONSM) != 0) ||
+                (GetClassLongPtrW(hwnd, GCLP_HICON) != 0) ||
+                (SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0) != 0) ||
+                (SendMessageW(hwnd, WM_GETICON, ICON_BIG, 0) != 0);
+        }
+    }
 
     // Empirically verified Windows 11 native DWM caption text origins (96 DPI -> scaled by outDpi):
     //   Normal    + Icon   : icon [9..24],  text origin = extRc.left + 30dp ('H'->31, emoji->32, 6px gap)
@@ -1368,9 +1376,9 @@ void RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         const float ppem = std::clamp(static_cast<float>(MulDiv(12, static_cast<int>(dpi), 96)), 10.0f, 36.0f);
         float asc = ppem * 0.80f, desc = ppem * 0.22f, lh = ppem * 1.2f;
         engine.GetFaceMetricsPixels(faceKey, ppem, asc, desc, lh);
-        // Match Windows 11 native DWM vertical centering (Normal 31px -> baseline 19, Maximized 23px -> baseline 15)
+        // Match Windows 11 native DWM vertical centering to 0px (Normal 31px -> baseline 20, Maximized 23px -> baseline 16)
         const float capHeight = ppem * 0.71f;
-        const float baselineY = std::floor((static_cast<float>(h) + capHeight) * 0.5f);
+        const float baselineY = std::round((static_cast<float>(h) + capHeight) * 0.5f);
 
         engine.RenderStringToPremulBGRA(
             faceKey,
@@ -1498,6 +1506,7 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     bool needShow = false;
     bool needHideNativeCaption = false;
     bool triggerHandoff = false;
+    bool triggerHandoffResetTimer = false;
     bool triggerSnapBarHandoff = false;
 
     {
@@ -1586,6 +1595,7 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
             if (triggerMsg != kMsgOverlayReveal && (isZoomOrRestore || isSizeJump) && minMaxAnimEnabled) {
                 st.settleCheckRc = ownerWinRc;
                 triggerHandoff = true;
+                triggerHandoffResetTimer = isZoomOrRestore;
                 overlayHwnd = nullptr;
             } else if (triggerMsg != kMsgOverlayReveal &&
                        ((st.settleUntilTick != 0 && nowTick < st.settleUntilTick) ||
@@ -1668,7 +1678,7 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     }
 
     if (triggerHandoff) {
-        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/false, HandoffSettleMode::MinMaxAnimation);
+        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/false, HandoffSettleMode::MinMaxAnimation, false, triggerHandoffResetTimer);
         return;
     }
 
@@ -1683,14 +1693,16 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
     }
 
-    if (needHideNativeCaption) {
-        SetNativeCaptionHidden(hwnd, true);
-    }
-
+    // Show the already-rendered layered overlay BEFORE hiding the native DWM caption so
+    // SetWindowThemeAttribute's synchronous WM_NCPAINT never flashes a blank titlebar frame!
     if (needShow) {
         if (g_origShowWindow) g_origShowWindow(overlayHwnd, SW_SHOWNOACTIVATE);
         else ShowWindow(overlayHwnd, SW_SHOWNOACTIVATE);
         SetTimer(overlayHwnd, kWatchdogTimerId, kWatchdogIntervalMs, nullptr);
+    }
+
+    if (needHideNativeCaption) {
+        SetNativeCaptionHidden(hwnd, true);
     }
 }
 
