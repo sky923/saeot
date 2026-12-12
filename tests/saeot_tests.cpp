@@ -1252,13 +1252,17 @@ static void TestLiveHooksIntegration() {
                         while (GetTickCount64() - tMax0 < 480ULL) {
                             pumpMsgs(1, 20);
                         }
-                        // ~480ms (>330ms) -> must restore cleanly to color-emoji overlay
-                        const bool restoredAfterAnim = IsWindowVisible(ov);
+                        // ~480ms (>330ms) -> must restore cleanly to color-emoji overlay at the maximized top-left origin
+                        RECT ovMaxRc{};
+                        const bool restoredAfterAnim = IsWindowVisible(ov) && GetWindowRect(ov, &ovMaxRc) &&
+                            ovMaxRc.top <= 8 && (ovMaxRc.right - ovMaxRc.left) >= 24 && (ovMaxRc.bottom - ovMaxRc.top) >= 16;
                         maxTransitionOk = hidImmediate && stillMidAnim && restoredAfterAnim;
                     } else {
                         // Animations disabled: must transition immediately (0ms delay) without staying hidden
                         pumpMsgs(1, 0);
-                        maxTransitionOk = IsWindowVisible(ov) != FALSE;
+                        RECT ovMaxRc{};
+                        maxTransitionOk = IsWindowVisible(ov) != FALSE && GetWindowRect(ov, &ovMaxRc) &&
+                            ovMaxRc.top <= 8 && (ovMaxRc.right - ovMaxRc.left) >= 24;
                     }
                     SendMessageW(legacyWnd, WM_DISPLAYCHANGE, 32, MAKELPARAM(1920, 1080));
                     bool hidDisp = !IsWindowVisible(ov);

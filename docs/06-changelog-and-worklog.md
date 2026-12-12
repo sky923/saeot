@@ -888,3 +888,22 @@
 |---|---|
 | **CLI & 시각 검증** | `saeot_cli theme` / `dark` / `light` / `auto` / 잘못된 인자 처리 검증 + Windows 11 다크 컨트롤(콤보박스·체크박스·슬라이더·리스트뷰 헤더·버튼) 화면 캡처 가독성 검증 완료 |
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 56/56 PASS · x86 56/56 PASS** (`UiTheme` INI 왕복, `NormalizeUiThemePreference`, `ResolveEffectiveUiDarkMode` 검증 포함) |
+
+---
+
+## 34. v1.4.24 6K(6144×3456)·175% 스케일 레거시 타이틀바 최대화 소실·상단 드래그·비-DPI-인식 창 보정 (`2026-12-13`)
+
+### 34.1 핵심 변경 요약
+
+| 영역 | 문제 / 원인 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **6K/8K 최대화 타이틀 텍스트 소실 해결** | `RenderOverlayBitmap()`의 4K(`w > 3840`) 상한 초과(`6K` 최대화 시 `w = 5746px`)로 조기 반환하면서 원본 DWM 캡션만 숨겨 타이틀 텍스트가 사라지던 문제 | 허용 상한을 `16384 × 256`(`ppem <= 64`, 8K/16K·500% DPI 대응)으로 확장하고 제목 폭 기반 경량 DIB 할당 적용, `RenderOverlayBitmap()`이 `bool`을 반환해 렌더링 실패 시 원본 캡션을 절대 숨기지 않도록 안전 가드 추가 (`src/hook/titlebar_hook.cpp`) |
+| **175% HiDPI 상단 드래그 컬러 이모지 미출력 해결** | 175%(`168 DPI`)에서 `topEdgeZone = 36dp (63px)`, `releaseZone = 260dp (455px)` 및 느린 상단 접촉 시 `snapBarEngaged`가 과도하게 걸려 상단 이동 중 컬러 이모지가 사라지던 문제 | 고속 상향 플릭 3프레임 선제 예측(`36dp` 투영)은 유지하되 직접 진입을 `14dp`로 정밀화하고, Snap Bar 미확장 시 `48dp` 이탈 즉시 컬러 이모지로 복귀하며 드래그 중 최신 `GetDpiForWindow(hwnd)` 실시간 조회 (`src/hook/titlebar_hook.cpp`) |
+| **175%+ 비-DPI-인식 창 `capBtnRc` 이중 축소 수정** | Windows 11이 비-DPI-인식 창에서 `DWMWA_CAPTION_BUTTON_BOUNDS` X좌표를 이미 논리 좌표로 반환하는데 `convW/extW`로 한 번 더 축소해 오버레이 너비가 절반 이하로 잘리던 문제 | `capBtnRc.right > winW + 16`일 때만 X좌표를 변환하고 높이(`bottom - top > 44dp`)만 별도 스케일링하도록 보정 (`src/hook/titlebar_hook.cpp`) |
+
+### 34.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **실제 6K(`6144×3456`) 175% 화면 실측 검증** | PMv2 최대화(`ovRc = (40,0,1496,40)`), 상단(`y=0`) 이동, 비-DPI-인식 창(`w=257 → 483`) 모두 컬러 이모지·텍스트 0px 정상 출력 확인 |
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 56/56 PASS · x86 56/56 PASS** (최대화 후 `ovMaxRc.top <= 8` 좌표·크기 회귀 검증 추가) |

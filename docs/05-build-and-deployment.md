@@ -58,9 +58,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 방식 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 관리자 설치** | `saeot-v1.4.23-experimental-win11-x64-setup.exe` | UAC 관리자 승격 → **실험적 버전 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 |
-| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.4.23-experimental-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 실험적 버전 약관 및 자동 동의 상태를 화면에 표시 |
-| **설치 경로 지정** | `saeot-v1.4.23-experimental-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
+| **대화형 관리자 설치** | `saeot-v1.4.24-experimental-win11-x64-setup.exe` | UAC 관리자 승격 → **실험적 버전 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 |
+| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.4.24-experimental-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 실험적 버전 약관 및 자동 동의 상태를 화면에 표시 |
+| **설치 경로 지정** | `saeot-v1.4.24-experimental-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
 | **내장 업데이트 · 업그레이드** | 트레이 메뉴 / 설정 창 **[업데이트 확인...]** *(또는 `saeot_cli update` / `saeot_cli upgrade`)* | GitHub Releases 최신 버전 확인 → SHA-256 검증 다운로드 → 관리자 설치기 업그레이드 → **재시작 필요 프로세스 목록 자동 표시** |
 | **UI 다크모드 · 테마 설정** | 설정 창 **UI 테마** / `saeot_cli theme <auto\|light\|dark>` | 환경설정 패널·서브 다이얼로그·트레이 메뉴 시스템 다크모드 자동 추적(`auto`/`system`) 또는 `light`·`dark` 즉시 전환 |
 | **시스템 패키지 제거** | `saeot_setup.exe /UNINSTALL` *(또는 Windows 설정 → 앱 제거)* | `saeot_cli uninstall` 실행 후 설치 파일·레지스트리·PATH·시작 메뉴 정리 |

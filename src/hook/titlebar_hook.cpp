@@ -307,23 +307,28 @@ bool IsTopSnapBarActiveForDrag(
     mi.cbSize = sizeof(mi);
     if (!GetMonitorInfoW(hMon, &mi)) return false;
 
-    const int effDpi = (dpi >= 96u && dpi <= 384u) ? static_cast<int>(dpi) : 96;
-    const int topEdgeZone = mi.rcMonitor.top + MulDiv(36, effDpi, 96);
+    const int effDpi = (dpi >= 96u && dpi <= 480u) ? static_cast<int>(dpi) : 96;
+    const int directTopZone = mi.rcMonitor.top + MulDiv(14, effDpi, 96);
+    const int fastTopZone   = mi.rcMonitor.top + MulDiv(36, effDpi, 96);
 
     if (alreadyEngaged) {
-        const int releaseZone = mi.rcMonitor.top + MulDiv(260, effDpi, 96);
-        if (pt.y <= releaseZone) return true;
+        // Keep native DWM active as long as the expanded Snap Bar island is open OR cursor is still in the top 48dp;
+        // once the user pulls away and no Snap Bar is open, restore color emojis without a giant 455px dead zone!
         if (IsWin11TopSnapBarWindowExpanded(mi.rcMonitor, effDpi)) return true;
-        return false;
+        const int releaseZone = mi.rcMonitor.top + MulDiv(48, effDpi, 96);
+        return pt.y <= releaseZone;
     }
 
-    // 1. Direct top-edge entry (36dp covers grabbing even the bottom pixels of a 31dp titlebar)
-    if (pt.y <= topEdgeZone) {
+    // 1. Direct top-edge entry (14dp matches Windows 11's actual Snap Bar activation band without
+    //    disabling color emojis when simply positioning a window near the top of a 175%+ HiDPI screen)
+    if (pt.y <= directTopZone) {
         return true;
     }
 
-    // 2. Window top edge slamming into monitor top while moving upward
-    if (hasWinTop && cursorDeltaY < 0 && winTopY <= mi.rcMonitor.top + MulDiv(6, effDpi, 96)) {
+    // 2. Window top edge slamming rapidly into monitor top while moving upward
+    if (hasWinTop && winTopY <= mi.rcMonitor.top + MulDiv(6, effDpi, 96) &&
+        (cursorDeltaY <= -MulDiv(6, effDpi, 96) || pt.y <= mi.rcMonitor.top + MulDiv(24, effDpi, 96)))
+    {
         return true;
     }
 
@@ -332,7 +337,7 @@ bool IsTopSnapBarActiveForDrag(
     const int fastVelThresh = -MulDiv(12, effDpi, 96);
     const int fastLookaheadMaxY = mi.rcMonitor.top + MulDiv(180, effDpi, 96);
     if (cursorDeltaY <= fastVelThresh && pt.y <= fastLookaheadMaxY &&
-        (pt.y + cursorDeltaY * 3) <= topEdgeZone)
+        (pt.y + cursorDeltaY * 3) <= fastTopZone)
     {
         return true;
     }
@@ -357,9 +362,9 @@ bool IsCursorAtScreenSnapEdge(UINT dpi) noexcept {
     mi.cbSize = sizeof(mi);
     if (!GetMonitorInfoW(hMon, &mi)) return false;
 
-    const int effDpi = (dpi >= 96u && dpi <= 384u) ? static_cast<int>(dpi) : 96;
+    const int effDpi = (dpi >= 96u && dpi <= 480u) ? static_cast<int>(dpi) : 96;
     const int edgeX  = MulDiv(10, effDpi, 96);
-    const int edgeTop = MulDiv(24, effDpi, 96);
+    const int edgeTop = MulDiv(14, effDpi, 96);
     return (pt.y <= mi.rcMonitor.top + edgeTop) ||
            (pt.x <= mi.rcMonitor.left + edgeX) ||
            (pt.x >= mi.rcMonitor.right - edgeX);
@@ -482,7 +487,8 @@ bool EvaluateDragSnapBarState(HWND hwnd, bool hasWinTop, int winTopY) noexcept {
         wasSnapBar  = st.snapBarEngaged;
         inHandoff   = st.inHandoff;
         overlayHwnd = st.overlayHwnd;
-        dpi         = st.lastDpi;
+        dpi         = g_pGetDpiForWindow ? g_pGetDpiForWindow(hwnd) : st.lastDpi;
+        if (dpi == 0) dpi = st.lastDpi;
         if (inSizeMove && haveCursor) {
             if (st.hasDragCursorY) {
                 cursorDy = curPt.y - st.lastDragCursorY;
@@ -604,7 +610,8 @@ void HandleEnterSizeMove(HWND hwnd) noexcept {
             it->second.snapBarEngaged  = false;
             it->second.hasDragCursorY  = havePt;
             it->second.lastDragCursorY = havePt ? pt.y : 0;
-            dpi = it->second.lastDpi;
+            dpi = g_pGetDpiForWindow ? g_pGetDpiForWindow(hwnd) : it->second.lastDpi;
+            if (dpi == 0) dpi = it->second.lastDpi;
             tracked = true;
         }
     }
@@ -634,7 +641,8 @@ void HandleExitSizeMove(HWND hwnd) noexcept {
         if (it != g_overlays.end() && it->second.overlayHwnd) {
             auto& st = it->second;
             tracked = true;
-            dpi = st.lastDpi;
+            dpi = g_pGetDpiForWindow ? g_pGetDpiForWindow(hwnd) : st.lastDpi;
+            if (dpi == 0) dpi = st.lastDpi;
             const bool isZoomedNow = (IsZoomed(hwnd) != FALSE);
             const bool atEdge = IsCursorAtScreenSnapEdge(dpi);
             wasSnapOrEdge = st.snapBarEngaged || atEdge;
@@ -1168,10 +1176,17 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
             const int convW = br.x - tl.x;
             if (convW > 0 && winW > 0 && std::abs(convW - winW) <= std::max(32, winW / 6)) {
                 if (extW > 0 && std::abs(convW - extW) > 4) {
-                    capBtnRc.left   = MulDiv(capBtnRc.left,   convW, extW);
-                    capBtnRc.top    = MulDiv(capBtnRc.top,    convW, extW);
-                    capBtnRc.right  = MulDiv(capBtnRc.right,  convW, extW);
-                    capBtnRc.bottom = MulDiv(capBtnRc.bottom, convW, extW);
+                    // On DPI-unaware windows at 150%+ scale, Windows 11 returns DWMWA_CAPTION_BUTTON_BOUNDS
+                    // X coordinates ALREADY in logical window space (capBtnRc.right <= winW), while Y height
+                    // may still be physical. Never double-scale X when it already fits inside winW!
+                    if (capBtnRc.right > winW + 16) {
+                        capBtnRc.left  = MulDiv(capBtnRc.left,  convW, extW);
+                        capBtnRc.right = MulDiv(capBtnRc.right, convW, extW);
+                    }
+                    if ((capBtnRc.bottom - capBtnRc.top) > MulDiv(44, static_cast<int>(outDpi), 96)) {
+                        capBtnRc.top    = MulDiv(capBtnRc.top,    convW, extW);
+                        capBtnRc.bottom = MulDiv(capBtnRc.bottom, convW, extW);
+                    }
                 }
                 extRc.left   = tl.x;
                 extRc.top    = tl.y;
@@ -1194,10 +1209,14 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
             extRc.top       = MulDiv(extRc.top,       static_cast<int>(outDpi), static_cast<int>(monDpiX));
             extRc.right     = MulDiv(extRc.right,     static_cast<int>(outDpi), static_cast<int>(monDpiX));
             extRc.bottom    = MulDiv(extRc.bottom,    static_cast<int>(outDpi), static_cast<int>(monDpiX));
-            capBtnRc.left   = MulDiv(capBtnRc.left,   static_cast<int>(outDpi), static_cast<int>(monDpiX));
-            capBtnRc.top    = MulDiv(capBtnRc.top,    static_cast<int>(outDpi), static_cast<int>(monDpiX));
-            capBtnRc.right  = MulDiv(capBtnRc.right,  static_cast<int>(outDpi), static_cast<int>(monDpiX));
-            capBtnRc.bottom = MulDiv(capBtnRc.bottom, static_cast<int>(outDpi), static_cast<int>(monDpiX));
+            if (capBtnRc.right > winW + 16) {
+                capBtnRc.left  = MulDiv(capBtnRc.left,  static_cast<int>(outDpi), static_cast<int>(monDpiX));
+                capBtnRc.right = MulDiv(capBtnRc.right, static_cast<int>(outDpi), static_cast<int>(monDpiX));
+            }
+            if ((capBtnRc.bottom - capBtnRc.top) > MulDiv(44, static_cast<int>(outDpi), 96)) {
+                capBtnRc.top    = MulDiv(capBtnRc.top,    static_cast<int>(outDpi), static_cast<int>(monDpiX));
+                capBtnRc.bottom = MulDiv(capBtnRc.bottom, static_cast<int>(outDpi), static_cast<int>(monDpiX));
+            }
         } else {
             int borderX = MulDiv(7, static_cast<int>(outDpi), 96);
             extRc.left   = winRc.left + borderX;
@@ -1341,19 +1360,29 @@ void DetachWindowAndCleanup(HWND hwnd) {
     UnhookThreadPair(unhookPair);
 }
 
-void RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::wstring& title, COLORREF fgColor) {
-    const int w = rc.right - rc.left;
+bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::wstring& title, COLORREF fgColor) {
+    const int availW = rc.right - rc.left;
     const int h = rc.bottom - rc.top;
-    if (w <= 0 || h <= 0 || w > 3840 || h > 128) return;
+    if (availW <= 0 || h <= 0 || availW > 16384 || h > 256) return false;
+
+    // On 6K/8K maximized windows (availW = 5700..7600px), size the layered DIB tightly to the
+    // generous upper bound of the title text width (never clipping, up to availW / 16384px) so
+    // UpdateLayeredWindow succeeds cleanly with minimal memory & 0% visual clipping.
+    const int effDpi = (dpi >= 96u && dpi <= 480u) ? static_cast<int>(dpi) : 96;
+    const int maxTextUpperW = std::clamp<int>(
+        static_cast<int>(title.size()) * MulDiv(32, effDpi, 96) + MulDiv(96, effDpi, 96),
+        MulDiv(256, effDpi, 96),
+        16384);
+    const int w = std::max(1, std::min(availW, maxTextUpperW));
 
     uint64_t faceKey = EnsureCaptionFontFace();
-    if (faceKey == 0) return;
+    if (faceKey == 0) return false;
 
     HDC screenDC = GetDC(nullptr);
     HDC memDC = CreateCompatibleDC(screenDC);
     if (!memDC) {
         if (screenDC) ReleaseDC(nullptr, screenDC);
-        return;
+        return false;
     }
 
     BITMAPINFO bmi{};
@@ -1364,6 +1393,7 @@ void RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
     bmi.bmiHeader.biBitCount    = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
 
+    bool updated = false;
     uint8_t* bits = nullptr;
     HBITMAP bmp = CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
     if (bmp && bits) {
@@ -1373,7 +1403,7 @@ void RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         auto& engine = GetGlobalEngine();
         GetHookState().SyncEngineConfig();
 
-        const float ppem = std::clamp(static_cast<float>(MulDiv(12, static_cast<int>(dpi), 96)), 10.0f, 36.0f);
+        const float ppem = std::clamp(static_cast<float>(MulDiv(12, effDpi, 96)), 10.0f, 64.0f);
         float asc = ppem * 0.80f, desc = ppem * 0.22f, lh = ppem * 1.2f;
         engine.GetFaceMetricsPixels(faceKey, ppem, asc, desc, lh);
         // Match Windows 11 native DWM vertical centering to 0px (Normal 31px -> baseline 20, Maximized 23px -> baseline 16)
@@ -1406,7 +1436,7 @@ void RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         bf.SourceConstantAlpha = 255;
         bf.AlphaFormat         = AC_SRC_ALPHA;
 
-        UpdateLayeredWindow(overlayHwnd, screenDC, &ptDst, &szWnd, memDC, &ptSrc, 0, &bf, ULW_ALPHA);
+        updated = (UpdateLayeredWindow(overlayHwnd, screenDC, &ptDst, &szWnd, memDC, &ptSrc, 0, &bf, ULW_ALPHA) != FALSE);
 
         SelectObject(memDC, oldBmp);
         DeleteObject(bmp);
@@ -1414,6 +1444,7 @@ void RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
 
     DeleteDC(memDC);
     if (screenDC) ReleaseDC(nullptr, screenDC);
+    return updated;
 }
 
 void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
@@ -1687,7 +1718,20 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     }
 
     if (needRender) {
-        RenderOverlayBitmap(overlayHwnd, capRc, dpi, title, fgColor);
+        if (!RenderOverlayBitmap(overlayHwnd, capRc, dpi, title, fgColor)) {
+            // Never hide the native DWM caption if layered surface rendering failed!
+            {
+                std::lock_guard<std::mutex> lock(g_overlayMutex);
+                auto it = g_overlays.find(hwnd);
+                if (it != g_overlays.end()) {
+                    it->second.visible       = false;
+                    it->second.captionHidden = false;
+                }
+            }
+            SetNativeCaptionHidden(hwnd, false);
+            HideOverlayWindowNow(overlayHwnd);
+            return;
+        }
     } else if (needMoveOnly) {
         SetWindowPos(overlayHwnd, nullptr, capRc.left, capRc.top, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
