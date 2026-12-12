@@ -800,3 +800,13 @@
 |---|---|
 | **Release 빌드 & 관리자 설치 패키지 (`x64` · `x86` · `ARM64` CI)** | 0 경고 · 0 에러 (`/MT` 정적 링크, `saeot_hook` 함수 로컬 정적 TLS 0건 유지) |
 | **핵심 자동화 검증 스위트 (`saeot_tests.exe`)** | **x64 52/52 PASS · x86 52/52 PASS** (`HasHandleAccessRights` 권한 박탈 핸들 vs 정상 핸들 검증, OS 애니메이션 활성/비활성 타이틀바 전환 타이밍 검증 포함) |
+
+---
+
+## 29. v1.4.19 `EARLY_APC` 안티탬퍼/샌드박스 차단 시 `saeot_svc` 안전 위임 (`2026-12-12`)
+
+| 항목 | 내용 |
+|---|---|
+| **문제** | `Riot Client.exe`(Electron/Chromium 기반) 내부 안티탬퍼·샌드박스 훅이 `VirtualAllocEx`를 가로채 `LastError = 0`으로 `NULL`을 반환할 때 최선 노력 최적화인 `EARLY_APC`가 `saeot_errors.jsonl`에 `ERROR`(`apc_virtual_alloc_failed`)를 오탐 기록 |
+| **해결** | `QueueEarlyApcLoadLibrary_Impl()`에서 `VirtualAllocEx`·`WriteProcessMemory`·`QueueUserAPC`가 차단되면 `ERROR` 대신 `DiagLevel::Info` (`early_apc_deferred_to_svc`)로만 기록하고 자식 스레드를 정상 재개해 후속 주입을 `saeot_svc`에 위임 (`src/hook/process_hook.cpp`, 실제 SEH 예외 `apc_seh_exception`은 `Fault` 유지) |
+| **검증** | `x64` · `x86` Release 빌드 및 자동화 테스트 **52/52 PASS** (SEH 폴트 0건) |

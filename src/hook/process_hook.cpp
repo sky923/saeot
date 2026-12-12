@@ -222,23 +222,30 @@ bool QueueEarlyApcLoadLibrary_Impl(
     auto pLoadLibraryW = reinterpret_cast<PAPCFUNC>(GetProcAddress(hK32, "LoadLibraryW"));
     if (!pLoadLibraryW) return false;
 
+    auto logDeferredToSvc = [&](const wchar_t* stage, DWORD err) {
+        DiagEvent ev{};
+        ev.level      = DiagLevel::Info;
+        ev.category   = L"EARLY_APC";
+        ev.event      = L"early_apc_deferred_to_svc";
+        ev.site       = L"QueueEarlyApcLoadLibrary_Impl";
+        ev.win32Error = err;
+        ev.detail     = std::wstring(stage) +
+                        L" unavailable during early APC (anti-tamper/sandbox/EDR or restricted child); deferring to saeot_svc";
+        ev.target     = &childInfo;
+        LogDiagEvent(ev, sh);
+    };
+
     const size_t bytes = (pathLen + 1u) * sizeof(wchar_t);
+    SetLastError(ERROR_SUCCESS);
     LPVOID remoteMem = VirtualAllocEx(hProcess, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remoteMem) {
-        DWORD err = GetLastError();
-        if (err != ERROR_ACCESS_DENIED) {
-            LogRenderFailure(DiagLevel::Error, L"EARLY_APC", L"apc_virtual_alloc_failed", L"QueueEarlyApcLoadLibrary_Impl",
-                L"VirtualAllocEx failed on suspended child process during early APC injection", err, 0, 0, &childInfo, sh, true);
-        }
+        logDeferredToSvc(L"VirtualAllocEx", GetLastError());
         return false;
     }
 
+    SetLastError(ERROR_SUCCESS);
     if (!WriteProcessMemory(hProcess, remoteMem, dllPath, bytes, nullptr)) {
-        DWORD err = GetLastError();
-        if (err != ERROR_ACCESS_DENIED) {
-            LogRenderFailure(DiagLevel::Error, L"EARLY_APC", L"apc_write_mem_failed", L"QueueEarlyApcLoadLibrary_Impl",
-                L"WriteProcessMemory failed on suspended child process during early APC injection", err, 0, 0, &childInfo, sh, true);
-        }
+        logDeferredToSvc(L"WriteProcessMemory", GetLastError());
         VirtualFreeEx(hProcess, remoteMem, 0, MEM_RELEASE);
         return false;
     }
@@ -246,12 +253,9 @@ bool QueueEarlyApcLoadLibrary_Impl(
     // Queue LoadLibraryW as a user-mode APC on the suspended main thread.
     // Windows ntdll!LdrpInitializeProcess invokes NtTestAlert() AFTER kernel32 is ready
     // and BEFORE mainCRTStartup / WinMain executes a single instruction!
+    SetLastError(ERROR_SUCCESS);
     if (QueueUserAPC(pLoadLibraryW, hThread, reinterpret_cast<ULONG_PTR>(remoteMem)) == 0) {
-        DWORD err = GetLastError();
-        if (err != ERROR_ACCESS_DENIED) {
-            LogRenderFailure(DiagLevel::Error, L"EARLY_APC", L"apc_queue_failed", L"QueueEarlyApcLoadLibrary_Impl",
-                L"QueueUserAPC(LoadLibraryW) failed on suspended child main thread", err, 0, 0, &childInfo, sh, true);
-        }
+        logDeferredToSvc(L"QueueUserAPC", GetLastError());
         VirtualFreeEx(hProcess, remoteMem, 0, MEM_RELEASE);
         return false;
     }
