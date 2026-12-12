@@ -830,3 +830,23 @@
 | **Release 빌드 & 설치 패키지 (`x64` · `x86` · `ARM64` CI)** | 0 경고 · 0 에러 (`saeot_hook*.dll` WinHTTP/BCrypt 의존성 0 유지) |
 | **핵심 자동화 검증 스위트 (`saeot_tests.exe`)** | **x64 55/55 PASS · x86 55/55 PASS** (Test 9: SemVer/GitHub JSON 파싱, BCrypt SHA-256 검증, `PendingUpgradeReport` 1회 소비 및 PID+생성시각 필터 검증 포함) |
 | **실시간 `saeot_cli update` E2E 검증** | GitHub Releases HTTPS 실시간 조회 정상 동작 확인 |
+
+---
+
+## 31. v1.4.21 고속 드래그 Top Snap Bar 선제 핸드오프 · 실행(`Win+R`) 창 아이콘 정렬 · WMP 리사이즈 동기화 · 테스트 로그 보존 (`2026-12-13`)
+
+### 31.1 핵심 변경 요약
+
+| 영역 | 문제 / 요구사항 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **고속 상향 드래그 Top Snap Bar 선제 핸드오프** | 화면 최상단 분할 도구로 매우 빠르게 드래그 시 간헐적으로 컬러 이모지 타이틀이 엉뚱한 위치에 남는 레이스 컨디션 | `WH_GETMESSAGE` (`TitlebarGetMsgProc`, 드래그 중일 때만 활성·유휴 시 원자적 로드 1회)로 `user32!xxxMoveSize` 모달 루프의 모든 `WM_MOUSEMOVE`를 0지연 감시 + 상향 플릭 3프레임 선제 예측(`dy <= -12dp`), `36dp` 상단 존, `wp->y` 상단 접촉, 비클로킹 확장 `XamlExplorerHostIslandWindow` 직접 감지, Snap Bar 이탈(`260dp` + `220ms`/`48ms` 축소 해제 대기) 및 비동기 스냅 드롭 정착(`SnapDropAsync`) 적용 (`src/hook/titlebar_hook.cpp`) |
+| **실행(`Win+R`) 창 아이콘·텍스트 겹침 해결** | `#32770` + `WS_EX_DLGMODALFRAME` 대화상자에서 인스턴스 아이콘(`WM_SETICON`) 위에 타이틀 텍스트가 겹침 | `ComputeCaptionTextRect()`에 `WM_GETICON(ICON_SMALL/ICON_BIG)` 검사 추가(`ICON_SMALL2` 제외) 및 `WM_SETICON` 메시지 추적 추가로 아이콘 존재 시 `30dp` 정렬 보장 (`src/hook/titlebar_hook.cpp`) |
+| **Windows Media Player Legacy 리사이즈 동기화** | WMP Legacy 창 크기 변경 시 다른 창보다 타이틀바 텍스트가 유독 늦게 따라옴 | `HandleInteractiveDragStep()`(`WM_WINDOWPOSCHANGING`)에서 순수 이동뿐 아니라 좌측/상단 테두리 리사이즈 중에도 `overlayHwnd`를 즉시 동기 이동하고, 확장 리사이즈 중 여유 너비 시 불필요한 FreeType 재래스터화를 생략 (`src/hook/titlebar_hook.cpp`) |
+| **테스트 실행 시 사용자 진단 로그 보존** | `saeot_tests.exe` Test 8의 `ClearDiagLogs()`가 실제 `saeot_errors.jsonl`을 삭제하던 문제 | `TestDiagnosticLogging()` 실행 전후로 기존 로그 파일과 IPC 알림 상태를 백업·복원하도록 수정 (`tests/saeot_tests.cpp`) |
+
+### 31.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 설치 패키지 (`x64` · `x86` · `ARM64` CI)** | 0 경고 · 0 에러 |
+| **핵심 자동화 검증 스위트 (`saeot_tests.exe`)** | **x64 56/56 PASS · x86 56/56 PASS** (`WS_EX_DLGMODALFRAME + WM_SETICON` `+21dp` 시프트 회귀 검증 포함) |

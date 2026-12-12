@@ -68,8 +68,8 @@ flowchart LR
 
 | 단계 | 구현 상세 |
 |---|---|
-| **초경량 필터 & 스레드 훅** | `DefWindowProcW/A`, `DefDlgProcW`, `ShowWindow`, `SetWindowTextW/A` + 소유 스레드 `WH_CALLWNDPROC` & `WH_CALLWNDPROCRET` (`conhost.exe` 커스텀 WndProc 포함) |
+| **초경량 필터 & 스레드 훅** | `DefWindowProcW/A`, `DefDlgProcW`, `ShowWindow`, `SetWindowTextW/A` + 소유 스레드 `WH_CALLWNDPROC` · `WH_CALLWNDPROCRET` · `WH_GETMESSAGE`(모달 드래그 `WM_MOUSEMOVE` 0지연 선제 감시, `conhost.exe` 포함) |
 | **네이티브 크롬 100% 보존** | `DWMWA_ALLOW_NCPAINT`를 사용하지 않고 `SetWindowThemeAttribute(WTNCA_NODRAWCAPTION)`만 적용 — Windows 11 1px 둥근 테두리·강조색·`conhost.exe` 어두운 GDI 영역 100% 보존 |
-| **Smart 1:1 Lockstep (일반 이동)** | `WM_WINDOWPOSCHANGING` 시점에 크기 불변(`SWP_NOSIZE` 또는 `cx/cy` 동일) 이동을 즉시 감지해 `overlayHwnd`를 동기 이동 — 일반 드래그·리사이즈 중 컬러 이모지 깜빡임·지연 **0px** |
-| **Targeted Native DWM Handoff & 애니메이션 연동 전환** | 상단 Snap Layouts 바(`pt.y <= top+24dp`, `200dp` 하향 복귀 시 즉시 복원), 화면 가장자리 스냅, 최대화/최소화, `WM_DPICHANGED`/`WM_DISPLAYCHANGE`(1프레임 `16ms`), `DWMWA_CLOAKED`, `Win+Tab`/`Alt+Tab`에서만 네이티브 DWM 캡션으로 인계. 최대화·복원·스냅은 `SPI_GETANIMATION`·`SPI_GETCLIENTAREAANIMATION`을 실시간 조회해 **OS 애니메이션 활성 시 270ms(애니메이션 재생 시간) 대기 후 전환**, **비활성 시 0ms 즉시 전환** |
-| **원본 DWM 0px 픽셀 정렬 & 즉시 복구** | `IsZoomed(hwnd)` 기반 Normal(`+30dp`/`+9dp`)·Maximized(`+23dp`/`+2dp`) 및 아이콘 유무별 1:1 좌표 일치. 비활성화/언로드 시 오버레이 파괴 및 `WTNCA_NODRAWCAPTION = 0` 복원 (`EnableTitlebarEmoji=1` 토글, `ApplyToTray=1` 시 설정 창 자체에도 적용) |
+| **Smart 1:1 Lockstep (이동 · 리사이즈)** | `WM_WINDOWPOSCHANGING` 시점에 일반 드래그뿐 아니라 좌측/상단 테두리 리사이즈에서도 `overlayHwnd`를 동기 이동하고, 확장 리사이즈 중 불필요한 재래스터화를 생략해 WMP Legacy 등 무거운 창에서도 지연 최소화 |
+| **Targeted Native DWM Handoff & 애니메이션 연동 전환** | 고속 상향 플릭 예측(`dy <= -12dp`), 상단 `36dp`/창 상단 접촉, 비클로킹 확장 Snap Bar 창 감지, 화면 가장자리 스냅, 최대화/최소화, `WM_DPICHANGED`/`WM_DISPLAYCHANGE`(1프레임 `16ms`), `DWMWA_CLOAKED`, `Win+Tab`/`Alt+Tab`에서만 네이티브 DWM 캡션으로 인계. 최대화·복원·스냅은 `SPI_GETANIMATION`·`SPI_GETCLIENTAREAANIMATION`을 실시간 조회해 **OS 애니메이션 활성 시 270ms 대기 후 전환**, **비활성 시 0ms 즉시 전환**(비동기 Snap Bar 드롭 `48ms` · 이탈 축소 해제 `220ms`/`48ms`) |
+| **원본 DWM 0px 픽셀 정렬 & 즉시 복구** | `IsZoomed(hwnd)` 및 `WM_GETICON(ICON_SMALL/ICON_BIG)` + `GCLP_HICON` 검사 기반 Normal(`+30dp`/`+9dp`)·Maximized(`+23dp`/`+2dp`)·실행(`Win+R`) 대화상자 1:1 정렬. 비활성화/언로드 시 오버레이 파괴 및 `WTNCA_NODRAWCAPTION = 0` 복원 (`EnableTitlebarEmoji=1` 토글, `ApplyToTray=1` 시 설정 창 자체에도 적용) |

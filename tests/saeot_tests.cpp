@@ -1256,6 +1256,36 @@ static void TestLiveHooksIntegration() {
         }
         UnregisterClassW(lwc.lpszClassName, lwc.hInstance);
 
+        // 1b. WS_EX_DLGMODALFRAME dialog with no class icon + instance WM_SETICON (Windows Run 'Win+R' fix)
+        if (procSession != 0) {
+            WNDCLASSEXW dwc{ sizeof(dwc) };
+            dwc.lpfnWndProc = DefWindowProcW; dwc.hInstance = GetModuleHandleW(nullptr);
+            dwc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+            dwc.lpszClassName = L"SaeotRunDlgIconTestClass";
+            RegisterClassExW(&dwc);
+            HWND dlgWnd = CreateWindowExW(WS_EX_DLGMODALFRAME, dwc.lpszClassName, L"Run",
+                WS_POPUP | WS_CAPTION | WS_SYSMENU, 140, 140, 420, 180, nullptr, nullptr, dwc.hInstance, nullptr);
+            if (dlgWnd) {
+                ShowWindow(dlgWnd, SW_SHOWNOACTIVATE);
+                UpdateWindow(dlgWnd);
+                pumpMsgs(3, 15);
+                HWND ov = findOwnedOverlay(dlgWnd);
+                RECT rcNoIcon{}, rcWithIcon{};
+                bool gotBefore = (ov && GetWindowRect(ov, &rcNoIcon));
+                HICON hAppIco = LoadIconW(nullptr, IDI_APPLICATION);
+                SendMessageW(dlgWnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hAppIco));
+                pumpMsgs(3, 15);
+                bool gotAfter = (ov && GetWindowRect(ov, &rcWithIcon));
+                UINT dlgDpi = GetDpiForWindow(dlgWnd);
+                int expectedShift = MulDiv(21, static_cast<int>(dlgDpi > 0 ? dlgDpi : 96u), 96); // 30dp - 9dp = 21dp
+                CHECK(gotBefore && gotAfter && std::abs((rcWithIcon.left - rcNoIcon.left) - expectedShift) <= 2,
+                      "WS_EX_DLGMODALFRAME + WM_SETICON (Run dialog) shifts caption +21dp cleanly past icon");
+                DestroyWindow(dlgWnd);
+                pumpMsgs();
+            }
+            UnregisterClassW(dwc.lpszClassName, dwc.hInstance);
+        }
+
         // 2. Custom conhost.exe-style WndProc (bypasses DefWindowProcW on move/size messages)
         if (procSession != 0) {
             auto customProc = [](HWND h, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
@@ -1590,6 +1620,42 @@ static void TestDiagnosticLogging() {
         return;
     }
 
+    // Preserve any existing live user diagnostic logs & IPC alert state so running saeot_tests.exe
+    // NEVER deletes or corrupts real user saeot_errors.jsonl / saeot_diag.jsonl logs!
+    struct LogFileBackup {
+        std::wstring origPath;
+        std::wstring bakPath;
+        bool         existed = false;
+    };
+    const std::wstring bakSuffix = L".testbak." + std::to_wstring(GetCurrentProcessId());
+    LogFileBackup backups[4] = {
+        { GetSaeotDiagLogPath(),             GetSaeotDiagLogPath() + bakSuffix,             false },
+        { GetSaeotErrorLogPath(),            GetSaeotErrorLogPath() + bakSuffix,            false },
+        { GetSaeotUserFallbackDiagLogPath(), GetSaeotUserFallbackDiagLogPath() + bakSuffix, false },
+        { GetSaeotUserFallbackErrorLogPath(),GetSaeotUserFallbackErrorLogPath() + bakSuffix,false },
+    };
+    for (auto& b : backups) {
+        if (!b.origPath.empty() && GetFileAttributesW(b.origPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            if (MoveFileExW(b.origPath.c_str(), b.bakPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+                b.existed = true;
+            }
+        }
+    }
+
+    LONG64 savedTotalFail = 0;
+    LONG   savedAlertEp   = 0;
+    LONG   savedAckEp     = 0;
+    wchar_t savedProc[64]{}, savedEvt[64]{}, savedSum[160]{};
+    if (sh.IsValid()) {
+        auto* s = sh.Get();
+        savedTotalFail = s->totalDiagFailures;
+        savedAlertEp   = s->diagAlertEpoch;
+        savedAckEp     = s->diagAckEpoch;
+        wcsncpy_s(savedProc, s->lastDiagProcess, _TRUNCATE);
+        wcsncpy_s(savedEvt,  s->lastDiagEvent,   _TRUNCATE);
+        wcsncpy_s(savedSum,  s->lastDiagSummary, _TRUNCATE);
+    }
+
     ClearDiagLogs();
     ResetDiagDedupCache();
     auto resetDiagIpc = [&]() {
@@ -1671,8 +1737,21 @@ static void TestDiagnosticLogging() {
     CHECK(explainOk, "ExplainDiagFailureForUser (Win32/SEH/DWrite KO+EN) & AcknowledgeDiagAlert");
 
     ClearDiagLogs();
+    for (const auto& b : backups) {
+        if (b.existed) {
+            MoveFileExW(b.bakPath.c_str(), b.origPath.c_str(), MOVEFILE_REPLACE_EXISTING);
+        }
+    }
     sh.SetTraceLogEnabled(origTraceLog);
-    resetDiagIpc();
+    if (sh.IsValid() && !sh.IsReadOnly()) {
+        auto* s = sh.Get();
+        InterlockedExchange64(&s->totalDiagFailures, savedTotalFail);
+        InterlockedExchange(&s->diagAlertEpoch, savedAlertEp);
+        InterlockedExchange(&s->diagAckEpoch, savedAckEp);
+        wcsncpy_s(s->lastDiagProcess, savedProc, _TRUNCATE);
+        wcsncpy_s(s->lastDiagEvent,   savedEvt,  _TRUNCATE);
+        wcsncpy_s(s->lastDiagSummary, savedSum,  _TRUNCATE);
+    }
 }
 
 // ============================================================================
