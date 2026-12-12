@@ -25,8 +25,8 @@ flowchart TD
     VIS -->|"No (ConPTY)"| SKIP_CON["미주입 (HEADLESS 유지)"]
     VIS -->|"Yes"| FIT["seguiemj.ttf 제로카피 매핑\n고정폭 lpDx 셀 비율 맞춤 축소·중앙 정렬\n터미널 기호(─ ❯) 보존"]
 
-    KIND -->|"레거시 Win32 타이틀바"| DWM["dwm.exe 무접촉\nWTNCA_NODRAWCAPTION 단색 제목 숨김"]
-    DWM --> OVL["클릭-투과 ARGB 레이어드 오버레이\nDWM 애니메이션 260ms 동기화\nWH_CALLWNDPROCRET 드래그 0px 추적"]
+    KIND -->|"레거시 Win32 타이틀바"| DWM["dwm.exe 무접촉 · DWMWA_ALLOW_NCPAINT 미사용\nWTNCA_NODRAWCAPTION (1px 테두리·다크 배경 100% 보존)"]
+    DWM --> OVL["Smart 1:1 Lockstep (WH_CALLWNDPROC 0px 동기 추적)\n+ Targeted DWM Handoff (상단 Snap Bar · 최대화 · 회전 · Win+Tab)"]
 
     REV --> CASCADE["이모지 폰트 자동 탐색\n1. Apple Color Emoji\n2. Windows 11 seguiemj.ttf\n3. Noto / Twemoji"]
     FIT --> CASCADE
@@ -55,12 +55,20 @@ flowchart TD
 | **메모리·성능 최적화** | `seguiemj.ttf` 제로카피 매핑 + 54바이트 `'head'` 2차 캐시 (매 줄 12.9MB 복사 제거) |
 | **ZWJ·스킨톤·가변 폰트** | Uniscribe GSUB 셰이핑 보존(`👩‍💻`, `👍🏽`), `Cascadia Mono Light/Bold` `wght` 축 자동 반영, `lpDx` 셀 맞춤 축소 |
 
-### 3.3 레거시 Win32 타이틀바 오버레이 (`titlebar_hook.cpp`)
+### 3.3 레거시 Win32 타이틀바 Smart 1:1 Lockstep + Targeted DWM Handoff (`titlebar_hook.cpp`)
+
+```mermaid
+flowchart LR
+    EVT["창 이동 / 크기 / 전환 이벤트"] --> KIND{"변환 유형 판별"}
+    KIND -->|"일반 1:1 드래그 · 테두리 리사이즈"| LOCK["Smart 1:1 Lockstep\nWH_CALLWNDPROC(WM_WINDOWPOSCHANGING)\n오버레이 0px 동기 이동 (컬러 이모지 유지)"]
+    KIND -->|"상단 Snap Bar (<=24dp) · 가장자리 스냅\n최대화 · 최소화 · 화면 회전 · Win+Tab"| HAND["Targeted Native DWM Handoff\n즉시 SW_HIDE + WTNCA_NODRAWCAPTION=0\n(DWM 스케일·회전·축소판 100% 네이티브)"]
+    HAND -->|"200dp 하향 복귀 또는\n애니메이션 정착 완료"| RESTORE["오버레이 정확 좌표 복원\n(컬러 이모지 재표시)"]
+```
 
 | 단계 | 구현 상세 |
 |---|---|
-| **초경량 필터** | `DefWindowProcW/A`, `DefDlgProcW`(x86은 `RealDefWindowProc*` 간접 점프 추적), `ShowWindow`, `SetWindowTextW/A` + 소유 스레드 `WH_CALLWNDPROCRET` (`conhost.exe` 드래그 추적) |
-| **대상 판별** | `DWMWA_EXTENDED_FRAME_BOUNDS` 기하학 검증으로 모던 커스텀 크롬 앱(`Chrome_WidgetWin_*`, `CabinetWClass`, `ApplicationFrameWindow`, `MozillaWindowClass`) 제외 |
-| **네이티브 크롬 보존** | `SetWindowThemeAttribute(WTNCA_NODRAWCAPTION)` 동적 호출 — 둥근 모서리·그림자·버튼·Snap Layout·강조색 100% 유지 |
-| **오버레이 합성** | `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` + `RenderStringToPremulBGRA`(다국어 8슬롯 폴백 + 풀컬러 이모지 + 말줄임 `…`) + DWM 260ms 애니메이션 숨김·페이드인 |
-| **즉시 복구** | 비활성화/언로드 시 오버레이 파괴 및 `WTNCA_NODRAWCAPTION = 0` 즉시 복원 (`EnableTitlebarEmoji=1` 개별 토글 가능) |
+| **초경량 필터 & 스레드 훅** | `DefWindowProcW/A`, `DefDlgProcW`, `ShowWindow`, `SetWindowTextW/A` + 소유 스레드 `WH_CALLWNDPROC` & `WH_CALLWNDPROCRET` (`conhost.exe` 커스텀 WndProc 포함) |
+| **네이티브 크롬 100% 보존** | `DWMWA_ALLOW_NCPAINT`를 사용하지 않고 `SetWindowThemeAttribute(WTNCA_NODRAWCAPTION)`만 적용 — Windows 11 1px 둥근 테두리·강조색·`conhost.exe` 어두운 GDI 영역 100% 보존 |
+| **Smart 1:1 Lockstep (일반 이동)** | `WM_WINDOWPOSCHANGING` 시점에 크기 불변(`SWP_NOSIZE` 또는 `cx/cy` 동일) 이동을 즉시 감지해 `overlayHwnd`를 동기 이동 — 일반 드래그·리사이즈 중 컬러 이모지 깜빡임·지연 **0px** |
+| **Targeted Native DWM Handoff** | 상단 Snap Layouts 바(`pt.y <= top+24dp`, `200dp` 히스테리시스 자동 복원), 화면 가장자리 스냅, 최대화/최소화, `WM_DPICHANGED`/`WM_DISPLAYCHANGE`(회전), `DWMWA_CLOAKED`, `Win+Tab`/`Alt+Tab`에서만 즉시 네이티브 DWM 캡션으로 전환 후 정착 시 복원 |
+| **즉시 복구 & 설정 창 지원** | 비활성화/언로드 시 오버레이 파괴 및 `WTNCA_NODRAWCAPTION = 0` 복원 (`EnableTitlebarEmoji=1` 토글 가능, `ApplyToTray=1` 시 설정 창 자체에도 적용) |

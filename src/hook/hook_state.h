@@ -13,6 +13,7 @@ struct HookRuntimeState {
     SharedControlHandle shared;
     std::atomic<bool> initialized{false};
     std::atomic<bool> shuttingDown{false};
+    std::atomic<bool> localEnabled{true};        // Per-process live toggle (used by saeot_tray self-rendering option)
     std::atomic<bool> processCircuitBroken{false};
     std::atomic<uint32_t> faultCount{0};
     std::atomic<bool> standaloneEnabled{false}; // Used in unit tests without service

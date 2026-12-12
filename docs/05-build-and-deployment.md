@@ -6,7 +6,7 @@
 flowchart LR
     SRC["소스 코드\n(C++20 · FreeType · MinHook)"] --> BUILD["scripts/build.ps1\nCMake + Ninja + MSVC /MT\nx64 · x86 · ARM64"]
     BUILD --> ACL["핫스왑 복사 + 자동 ACL\nS-1-15-2-1 (AppContainer)\nS-1-15-2-2 (LPAC)"]
-    ACL --> TEST["saeot_tests.exe\n200항목 자동 검증 스위트\n(x64 · x86)"]
+    ACL --> TEST["saeot_tests.exe\n50항목 핵심 검증 스위트\n(x64 · x86)"]
     TEST -->|"로컬 사용"| INST["scripts/install.ps1\n레지스트리 백업 · Task Scheduler\nsaeot_svc + saeot_tray 실행"]
     TEST -->|"v* 태그 푸시"| CI["GitHub Actions\nx64/x86/ARM64 ZIP + SHA256SUMS\nGitHub Release + Pages 자동 배포"]
 ```
@@ -31,9 +31,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | `saeot_hook64.dll` / `32.dll` / `arm64.dll` | x64 / x86 / ARM64 | 외부 의존성 0개의 폰트·이모지·심볼·다국어·타이틀바 훅 DLL |
 | `saeot_svc.exe` | x64 (또는 ARM64/x86) | 이벤트 기반 초경량 일반화 인젝터 데몬 (유휴 CPU 0.00%) |
 | `saeot_helper32.exe` | x86 | 32비트 WoW64 GUI 앱 온디맨드 보조 인젝터 |
-| `saeot_tray.exe` | x64 | 한국어 `옷` 배지 트레이(초록/회색/주황), 설정·미리보기·전용 EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` |
+| `saeot_tray.exe` | x64 | 임베드 `saeot.ico`·`VERSIONINFO`·`AppUserModelID`(`새옷 (saeot)` 알림), 한국어 `옷` 배지, 자체 렌더링(`ApplyToTray`) 옵션, 설정·미리보기·EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` |
 | `saeot_cli.exe` | x64 | CLI 제어, 앱 진단(`diagnose`), 오류 로그 해설(`logs`), 약관(`terms`) |
-| `saeot_tests.exe` | x64 / x86 | **200항목** 자동화 검증 스위트 및 시각 비교 이미지 생성기 |
+| `saeot_tests.exe` | x64 / x86 | **50항목** 핵심 기능·회귀 자동화 검증 스위트 |
 
 ---
 

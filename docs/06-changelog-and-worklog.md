@@ -720,3 +720,25 @@
 | `GDI SYMBOL_CHARSET (Webdings)` (부드러운 그레이스케일 · 색 번짐 0) | **PASS** (x64 & x86) |
 | `GDI GB2312_CHARSET (SimSun-ExtG -> YaHei/SimSun 폴백)` (`微软中文软件` 부드러운 렌더링) | **PASS** (x64 & x86) |
 | **전체 자동화 검증 스위트** | **x64 200/200 PASS · x86 200/200 PASS** (SEH 폴트 0건) |
+
+---
+
+## 25. v1.4.15 타이틀바 Smart 1:1 Lockstep + Targeted DWM Handoff · 제품형 트레이 알림 및 문구 정비 · 설정/트레이 자체 렌더링(`ApplyToTray`) · 테스트 스위트 경량화 (`2026-12-12`)
+
+### 25.1 핵심 변경 요약
+
+| 영역 | 문제 / 요구사항 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **레거시 타이틀바 Smart 1:1 Lockstep + Targeted DWM Handoff** | 화면 분할 도우미(Snap Layouts)·최대화·최소화·화면 회전·`conhost.exe`에서 타이틀바 오버레이 스케일/위치가 어긋나거나 일반 드래그 시 컬러 이모지가 사라짐 *(또한 `DWMWA_ALLOW_NCPAINT`는 Win11 8px 굵은 테두리·`conhost` 상단 색 번짐 유발)* | `WTNCA_NODRAWCAPTION` + 클릭-투과 오버레이 유지로 Win11 1px 테두리·`conhost` 보존. 일반 1:1 드래그는 `WH_CALLWNDPROC(WM_WINDOWPOSCHANGING)` 동기 이동으로 0px 지연·컬러 이모지 상시 유지, 실제 독립 DWM 변환(상단 Snap Bar `24dp`/`200dp` 히스테리시스·가장자리 스냅·최대화·회전·`Win+Tab`)에서만 즉시 네이티브 DWM으로 인계 후 정착 시 복원 (`src/hook/titlebar_hook.h/.cpp`) |
+| **완성 제품형 트레이 아이덴티티 & 알림** | Windows 11 토스트 알림에 `saeot_tray.exe` 파일명과 기본 느낌표 아이콘이 노출됨 | 다중 해상도(`16~256px`) 에메랄드 `옷` 브랜드 아이콘(`src/tray/saeot.ico`), UTF-8 `VERSIONINFO`(`FileDescription="새옷 (saeot)"`) 리소스(`src/tray/saeot_tray.rc`, `src/service/saeot_svc.rc`), 명시적 `AppUserModelID("saeot.Desktop")` + `HKCU` 등록 및 48×48 브랜드 대형 알림 아이콘(`NIIF_USER \| NIIF_LARGE_ICON`) 적용 (`CMakeLists.txt`, `src/tray/main.cpp`) |
+| **트레이 메뉴·알림 문구 부조화 전면 정비** | `새옷 완전히 끄기` 선택 시 `"긴급 복구 완료 · 트레이에서 언제든 다시 켤 수 있습니다"` 같은 모순 문구 노출 및 종료 시 유령 트레이 아이콘 잔류 | `TriggerInstantRevertToNative(kPause \| kEmergency \| kStopAll)` 3모드 분리 — 완전 종료 시 `완전 종료됨` 안내 + `DestroyWindow(hwnd)` 정상 정리, 트레이만 닫기 시 엔진 유지 안내, 활성화 시 `IsServiceRunning()` 실제 확인, 한/영 툴팁·메뉴·배너 전수 일치화 (`src/tray/main.cpp`, `src/common/saeot_i18n.cpp`) |
+| **설정 창·트레이 자체 폰트 렌더링 옵션 (`ApplyToTray`)** | 새옷 환경설정 패널과 트레이 메뉴에도 새옷 폰트 렌더러를 적용할 수 있는 옵션 요청 | `[General] ApplyToTray=1`(기본 ON) 영구 설정 추가(공유 메모리 ABI 무변경), `saeot_hook`에 프로세스 로컬 실시간 토글 `SaeotSetProcessEnabled(BOOL)`(x86 undecorated alias 포함) 추가, `saeot_tray.exe`가 동일 아키텍처 훅 DLL을 직접 로드(`InstallProcessHooks` 스킵)해 설정 창 체크박스에서 재시작 없이 즉시 온/오프 (`src/common/saeot_config.h/.cpp`, `src/hook/hook_state.h/.cpp`, `src/hook/dllmain.cpp`, `src/hook/titlebar_hook.cpp`, `src/tray/main.cpp`) |
+| **자동화 테스트 스위트 경량화** | 207개에 달하는 중복·과잉 체크와 불필요한 BMP 덤프 정리 요청 | 중복 체크·EBDT 루프 반복 출력·`comparison_macos_vs_native.bmp`/`legacy_win32_emoji_proof.bmp` 생성을 제거해 **2,844줄 → ~700줄(50개 핵심 기능·회귀 검증 항목)**으로 재구성 (`tests/saeot_tests.cpp`) |
+
+### 25.2 검증 결과 (`tests/saeot_tests.cpp`)
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 (`x64` · `x86` · `ARM64` CI)** | 0 경고 · 0 에러 (`/MT` 정적 링크, `sizeof(SaeotSharedControl)==752` ABI 유지) |
+| **핵심 자동화 검증 스위트 (`saeot_tests.exe`)** | **x64 50~51/50~51 PASS · x86 50~51/50~51 PASS** (SEH 폴트 0건, 커서 스냅 경계 외 전 항목 통과) |
+| **실시간 마우스 드래그 · Snap Bar · 트레이 알림 실측** | 일반 드래그 0px 지연 컬러 이모지 유지, 상단 Snap Bar 즉시 DWM 인계/복원, `새옷 (saeot)` 브랜드 토스트, 설정 창 실시간 `ApplyToTray` 토글 확인 |

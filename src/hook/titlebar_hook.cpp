@@ -19,12 +19,15 @@ namespace saeot::hook {
 
 namespace {
 
-constexpr wchar_t kOverlayClassName[] = L"SaeotTitlebarEmojiOverlay_v1";
-constexpr UINT_PTR kRevealTimerId     = 0x5A301u;
-constexpr UINT_PTR kFadeTimerId       = 0x5A302u;
-constexpr UINT     kMsgOverlayReveal  = WM_APP + 0x5A1;
-constexpr UINT     kMsgOverlaySync    = WM_APP + 0x5A2;
-constexpr ULONGLONG kDwmAnimSuppressMs = 260ULL;
+constexpr wchar_t  kOverlayClassName[] = L"SaeotTitlebarEmojiOverlay_v1";
+constexpr UINT_PTR kSettleTimerId      = 0x5A301u;
+constexpr UINT_PTR kWatchdogTimerId    = 0x5A303u;
+constexpr UINT     kMsgOverlayReveal   = WM_APP + 0x5A1;
+constexpr UINT     kMsgOverlaySync     = WM_APP + 0x5A2;
+// Settle window ONLY after genuine DWM animations (Snap Bar drop, maximize/restore/snap, rotation)
+constexpr UINT     kSettleAnimMs       = 300u;
+constexpr UINT     kSettleNoAnimMs     = 40u;
+constexpr UINT     kWatchdogIntervalMs = 150u;
 
 // Dynamic UxTheme & DWM API declarations (zero new static DLL imports in saeot_hook!)
 struct SaeotWtaOptions {
@@ -44,13 +47,13 @@ constexpr DWORD kDwmwaWindowCornerPreference = 33;
 constexpr DWORD kDwmNcrpDisabled             = 1;
 constexpr DWORD kDwmWcpDoNotRound            = 1;
 
-using FnSetWindowThemeAttribute = HRESULT(WINAPI*)(HWND, int, LPCVOID, DWORD);
-using FnDwmGetWindowAttribute   = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
-using FnDwmSetWindowAttribute   = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
-using FnDwmGetColorizationColor = HRESULT(WINAPI*)(DWORD*, BOOL*);
-using FnGetDpiForWindow              = UINT(WINAPI*)(HWND);
-using FnGetDpiForMonitor             = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
-using FnPhysicalToLogicalPointPMDpi  = BOOL(WINAPI*)(HWND, LPPOINT);
+using FnSetWindowThemeAttribute     = HRESULT(WINAPI*)(HWND, int, LPCVOID, DWORD);
+using FnDwmGetWindowAttribute       = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
+using FnDwmSetWindowAttribute       = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+using FnDwmGetColorizationColor     = HRESULT(WINAPI*)(DWORD*, BOOL*);
+using FnGetDpiForWindow             = UINT(WINAPI*)(HWND);
+using FnGetDpiForMonitor            = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+using FnPhysicalToLogicalPointPMDpi = BOOL(WINAPI*)(HWND, LPPOINT);
 
 using FnDefWindowProcW = LRESULT(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
 using FnDefWindowProcA = LRESULT(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
@@ -82,48 +85,56 @@ void* g_targetShowWindow     = nullptr;
 void* g_targetSetWindowTextW = nullptr;
 void* g_targetSetWindowTextA = nullptr;
 
-std::atomic<bool> g_overlayClassRegistered{false};
+std::atomic<bool>     g_overlayClassRegistered{false};
 std::atomic<uint64_t> g_captionFaceKey{0};
 
 // Cached DWM accent theme settings (refreshed only on WM_THEMECHANGED / WM_SETTINGCHANGE)
 struct CachedDwmTheme {
-    bool  loaded = false;
-    bool  colorPrevalence = false;
-    bool  hasInactiveAccent = false;
-    bool  appsLightTheme  = true;
-    DWORD accentAbgr      = 0xFF0078D4u;
+    bool  loaded             = false;
+    bool  colorPrevalence    = false;
+    bool  hasInactiveAccent  = false;
+    bool  appsLightTheme     = true;
+    DWORD accentAbgr         = 0xFF0078D4u;
     DWORD accentInactiveAbgr = 0xFF0078D4u;
 };
 std::mutex     g_themeMutex;
 CachedDwmTheme g_dwmTheme;
 
 struct TitlebarOverlayState {
-    HWND         overlayHwnd           = nullptr;
-    DWORD        ownerTid              = 0;
-    bool         captionHidden         = false;
-    bool         visible               = false;
-    bool         isActive              = true;
-    bool         inSizeMove            = false;
-    bool         hasBaselineGeom       = false;
-    bool         lastZoomed            = false;
-    bool         wasIconic             = false;
-    int          lastX                 = 0;
-    int          lastY                 = 0;
-    int          lastW                 = 0;
-    int          lastH                 = 0;
-    int          lastWinW              = 0;
-    int          lastWinH              = 0;
-    UINT         lastDpi               = 96;
-    COLORREF     lastFgColor           = 0;
-    uint32_t     lastConfigGen         = 0;
-    ULONGLONG    animSuppressUntilTick = 0;
-    int          fadeStep              = 0;
+    HWND         overlayHwnd     = nullptr;
+    DWORD        ownerTid        = 0;
+    bool         captionHidden   = false;
+    bool         visible         = false;
+    bool         isActive        = true;
+    bool         inSizeMove      = false;
+    bool         snapBarEngaged  = false; // True ONLY while cursor/window is inside Windows 11 top Snap Bar shrink zone
+    bool         inHandoff       = false; // True ONLY during actual DWM transform/animation (Snap Bar, Max/Min, Rotation, Win+Tab)
+    bool         hasBaselineGeom = false;
+    bool         lastZoomed      = false;
+    bool         wasIconic       = false;
+    int          lastX           = 0;
+    int          lastY           = 0;
+    int          lastW           = 0;
+    int          lastH           = 0;
+    int          relOffsetX      = 0;     // Cached (capRc.left - winRc.left) for 0-lag synchronous 1:1 drag move
+    int          relOffsetY      = 0;     // Cached (capRc.top  - winRc.top)  for 0-lag synchronous 1:1 drag move
+    RECT         lastWinRc       = {};
+    RECT         settleCheckRc   = {};
+    UINT         lastDpi         = 96;
+    COLORREF     lastFgColor     = 0;
+    uint32_t     lastConfigGen   = 0;
+    ULONGLONG    settleUntilTick = 0;
     std::wstring lastTitle;
+};
+
+struct ThreadHookPair {
+    HHOOK cwp    = nullptr; // Pre-WndProc: zero-lag synchronous drag lockstep + Snap Bar / SC_MIN/MAX/RESTORE capture (incl. conhost.exe)
+    HHOOK cwpRet = nullptr; // Post-WndProc: WM_EXITSIZEMOVE / WM_WINDOWPOSCHANGED / WM_SIZE / WM_SETTEXT / WM_DESTROY
 };
 
 std::mutex g_overlayMutex;
 std::unordered_map<HWND, TitlebarOverlayState> g_overlays;
-std::unordered_map<DWORD, HHOOK> g_threadCwpRetHooks;
+std::unordered_map<DWORD, ThreadHookPair> g_threadHooks;
 std::atomic<size_t> g_activeOverlayCount{0};
 
 struct TitlebarGuard {
@@ -140,7 +151,298 @@ bool AreWindowAnimationsEnabled() noexcept {
     return true;
 }
 
+UINT GetSettleDelayMs() noexcept {
+    return AreWindowAnimationsEnabled() ? kSettleAnimMs : kSettleNoAnimMs;
+}
+
 void SafeUpdateTitlebar(HWND hwnd, UINT msg, WPARAM wParam, DWORD* outExCode);
+void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, bool scheduleSettle) noexcept;
+
+void SetNativeCaptionHidden(HWND hwnd, bool hide) noexcept {
+    if (!g_pSetWindowThemeAttribute || !hwnd || !IsWindow(hwnd)) return;
+    SaeotWtaOptions opt{};
+    opt.dwFlags = hide ? kWtncaNoDrawCaption : 0u;
+    opt.dwMask  = kWtncaNoDrawCaption;
+    g_pSetWindowThemeAttribute(hwnd, kWtaNonClient, &opt, sizeof(opt));
+}
+
+void HideOverlayWindowNow(HWND overlayHwnd) noexcept {
+    if (!overlayHwnd || !IsWindow(overlayHwnd)) return;
+    if (g_origShowWindow) g_origShowWindow(overlayHwnd, SW_HIDE);
+    else ShowWindow(overlayHwnd, SW_HIDE);
+}
+
+bool IsOverlayTrackedWindow(HWND hwnd) noexcept {
+    if (!hwnd || g_activeOverlayCount.load(std::memory_order_acquire) == 0) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_overlayMutex);
+    return g_overlays.find(hwnd) != g_overlays.end();
+}
+
+bool IsWindowCloaked(HWND hwnd) noexcept {
+    if (!g_pDwmGetWindowAttribute || !hwnd) return false;
+    DWORD cloaked = 0;
+    return SUCCEEDED(g_pDwmGetWindowAttribute(hwnd, kDwmwaCloaked, &cloaked, sizeof(cloaked))) && cloaked != 0;
+}
+
+// Detects Windows 11 Shell Task View (Win+Tab), Alt+Tab, and Snap Assist hosts where DWM
+// shrinks/transforms desktop windows into live thumbnails without changing GetWindowRect.
+// Note: Do NOT scan FindWindowExW("XamlExplorerHostIslandWindow") indiscriminately because
+// Windows 11 pre-creates a dormant visible XamlExplorerHostIslandWindow (title="") at the top
+// of the monitor the instant ANY normal window drag begins even when the Snap Bar is NOT open!
+bool IsShellMultitaskingOrSnapActive() noexcept {
+    HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+    wchar_t cls[96]{};
+    int n = GetClassNameW(fg, cls, _countof(cls));
+    if (n > 0 &&
+        (_wcsicmp(cls, L"MultitaskingViewFrame") == 0 ||
+         _wcsicmp(cls, L"TaskSwitcherWnd") == 0 ||
+         _wcsicmp(cls, L"ForegroundStaging") == 0 ||
+         _wcsicmp(cls, L"XamlExplorerHostIslandWindow") == 0))
+    {
+        return true;
+    }
+    return false;
+}
+
+// Detects when an interactive drag triggers Windows 11's Top Snap Layouts Drag Bar
+// (화면 상단의 화면 분할 도우미), which shrinks the dragged window in DWM without changing GetWindowRect!
+// Uses a tight top-edge trigger (24dp) and hysteresis release (200dp, full Snap Bar drop height)
+// so normal 1:1 dragging across 95% of the screen NEVER flickers or drops color emojis!
+bool IsTopSnapBarActiveForDrag(bool alreadyEngaged, UINT dpi) noexcept {
+    if (IsShellMultitaskingOrSnapActive()) return true;
+
+    POINT pt{};
+    if (!GetCursorPos(&pt)) return false;
+    HMONITOR hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    if (!hMon) return false;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(hMon, &mi)) return false;
+
+    const int effDpi = (dpi >= 96u && dpi <= 384u) ? static_cast<int>(dpi) : 96;
+    const int triggerY = mi.rcMonitor.top + MulDiv(alreadyEngaged ? 200 : 24, effDpi, 96);
+    return pt.y <= triggerY;
+}
+
+// Detects when releasing an interactive drag at a monitor edge will trigger an Aero Snap / Maximize animation
+bool IsCursorAtScreenSnapEdge(UINT dpi) noexcept {
+    POINT pt{};
+    if (!GetCursorPos(&pt)) return false;
+    HMONITOR hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    if (!hMon) return false;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(hMon, &mi)) return false;
+
+    const int effDpi = (dpi >= 96u && dpi <= 384u) ? static_cast<int>(dpi) : 96;
+    const int edgeX  = MulDiv(10, effDpi, 96);
+    const int edgeTop = MulDiv(24, effDpi, 96);
+    return (pt.y <= mi.rcMonitor.top + edgeTop) ||
+           (pt.x <= mi.rcMonitor.left + edgeX) ||
+           (pt.x >= mi.rcMonitor.right - edgeX);
+}
+
+// Atomically hands titlebar rendering back to dwm.exe ONLY during genuine DWM GPU transforms:
+//   1. Hides the layered overlay immediately (zero chance of wrong scale / floating position!)
+//   2. Clears WTNCA_NODRAWCAPTION so dwm.exe draws the title natively inside hwnd's own visual
+//      in 100% hardware transform lockstep!
+void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, bool scheduleSettle) noexcept {
+    if (!hwnd) return;
+    HWND overlayHwnd = nullptr;
+    bool needRestoreCaption = false;
+    UINT settleMs = GetSettleDelayMs();
+
+    {
+        std::lock_guard<std::mutex> lock(g_overlayMutex);
+        auto it = g_overlays.find(hwnd);
+        if (it == g_overlays.end() || !it->second.overlayHwnd) return;
+
+        auto& st = it->second;
+        overlayHwnd = st.overlayHwnd;
+        if (!keepInSizeMove) {
+            st.inSizeMove     = false;
+            st.snapBarEngaged = false;
+        }
+        st.inHandoff = true;
+        st.visible   = false;
+        if (st.captionHidden) {
+            st.captionHidden = false;
+            needRestoreCaption = true;
+        }
+        if (scheduleSettle) {
+            st.settleUntilTick = GetTickCount64() + settleMs;
+            GetWindowRect(hwnd, &st.settleCheckRc);
+        } else {
+            st.settleUntilTick = 0;
+        }
+    }
+
+    TitlebarGuard guard;
+    KillTimer(overlayHwnd, kWatchdogTimerId);
+    HideOverlayWindowNow(overlayHwnd);
+    if (needRestoreCaption) {
+        SetNativeCaptionHidden(hwnd, false);
+    }
+    if (scheduleSettle) {
+        SetTimer(overlayHwnd, kSettleTimerId, settleMs, nullptr);
+    } else {
+        KillTimer(overlayHwnd, kSettleTimerId);
+    }
+}
+
+// Synchronous zero-lag drag follow called in WH_CALLWNDPROC(WM_WINDOWPOSCHANGING) BEFORE hwnd
+// commits its move! Keeps full-color emojis locked 1:1 during normal desktop dragging, and
+// instantaneously switches to native DWM caption the moment the top Snap Bar engages!
+void HandleInteractiveDragStep(HWND hwnd, const WINDOWPOS* wp) noexcept {
+    if (!hwnd || !wp) return;
+
+    HWND overlayHwnd = nullptr;
+    UINT dpi = 96;
+    bool inSizeMove = false;
+    bool wasSnapBar = false;
+    bool isVisible  = false;
+    bool inHandoff  = false;
+    int  relX = 0, relY = 0;
+    int  prevWinW = 0, prevWinH = 0;
+
+    {
+        std::lock_guard<std::mutex> lock(g_overlayMutex);
+        auto it = g_overlays.find(hwnd);
+        if (it == g_overlays.end() || !it->second.overlayHwnd) return;
+        auto& st = it->second;
+        inSizeMove  = st.inSizeMove;
+        wasSnapBar  = st.snapBarEngaged;
+        isVisible   = st.visible;
+        inHandoff   = st.inHandoff;
+        overlayHwnd = st.overlayHwnd;
+        dpi         = st.lastDpi;
+        relX        = st.relOffsetX;
+        relY        = st.relOffsetY;
+        prevWinW    = st.lastWinRc.right - st.lastWinRc.left;
+        prevWinH    = st.lastWinRc.bottom - st.lastWinRc.top;
+    }
+
+    if (!inSizeMove) return;
+
+    const bool snapBarNow = IsTopSnapBarActiveForDrag(wasSnapBar, dpi);
+    if (snapBarNow) {
+        if (!wasSnapBar || !inHandoff) {
+            {
+                std::lock_guard<std::mutex> lock(g_overlayMutex);
+                auto it = g_overlays.find(hwnd);
+                if (it != g_overlays.end()) it->second.snapBarEngaged = true;
+            }
+            EnterNativeHandoff(hwnd, /*keepInSizeMove=*/true, /*scheduleSettle=*/false);
+        }
+        return;
+    }
+
+    if (wasSnapBar) {
+        // User dragged back DOWN out of the Snap Bar without releasing: schedule settle to
+        // restore full-color emojis once DWM's un-shrink animation finishes!
+        UINT settleMs = GetSettleDelayMs();
+        {
+            std::lock_guard<std::mutex> lock(g_overlayMutex);
+            auto it = g_overlays.find(hwnd);
+            if (it != g_overlays.end()) {
+                it->second.snapBarEngaged  = false;
+                it->second.settleUntilTick = GetTickCount64() + settleMs;
+                GetWindowRect(hwnd, &it->second.settleCheckRc);
+            }
+        }
+        TitlebarGuard guard;
+        SetTimer(overlayHwnd, kSettleTimerId, settleMs, nullptr);
+        return;
+    }
+
+    // Normal 1:1 desktop drag (pure move): Windows 11's modal drag loop often omits SWP_NOSIZE
+    // in WM_WINDOWPOSCHANGING and passes cx==prevWinW, cy==prevWinH instead!
+    const bool sameSize = ((wp->flags & SWP_NOSIZE) != 0) || (wp->cx == prevWinW && wp->cy == prevWinH);
+    if (isVisible && !inHandoff && (wp->flags & SWP_NOMOVE) == 0 && sameSize) {
+        const int newX = wp->x + relX;
+        const int newY = wp->y + relY;
+        {
+            std::lock_guard<std::mutex> lock(g_overlayMutex);
+            auto it = g_overlays.find(hwnd);
+            if (it != g_overlays.end()) {
+                const int w = it->second.lastWinRc.right - it->second.lastWinRc.left;
+                const int h = it->second.lastWinRc.bottom - it->second.lastWinRc.top;
+                it->second.lastX = newX;
+                it->second.lastY = newY;
+                it->second.lastWinRc = { wp->x, wp->y, wp->x + w, wp->y + h };
+            }
+        }
+        TitlebarGuard guard;
+        SetWindowPos(overlayHwnd, nullptr, newX, newY, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+    }
+}
+
+void HandleEnterSizeMove(HWND hwnd) noexcept {
+    if (!hwnd) return;
+    UINT dpi = 96;
+    bool tracked = false;
+    {
+        std::lock_guard<std::mutex> lock(g_overlayMutex);
+        auto it = g_overlays.find(hwnd);
+        if (it != g_overlays.end() && it->second.overlayHwnd) {
+            it->second.inSizeMove     = true;
+            it->second.snapBarEngaged = false;
+            dpi = it->second.lastDpi;
+            tracked = true;
+        }
+    }
+    if (!tracked) return;
+
+    // Only hand off immediately if cursor is ALREADY inside the top Snap Bar zone!
+    // Otherwise keep full-color emojis 100% visible throughout the drag!
+    if (IsTopSnapBarActiveForDrag(false, dpi)) {
+        {
+            std::lock_guard<std::mutex> lock(g_overlayMutex);
+            auto it = g_overlays.find(hwnd);
+            if (it != g_overlays.end()) it->second.snapBarEngaged = true;
+        }
+        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/true, /*scheduleSettle=*/false);
+    }
+}
+
+void HandleExitSizeMove(HWND hwnd) noexcept {
+    if (!hwnd) return;
+    UINT dpi = 96;
+    bool needSnapSettle = false;
+    bool tracked = false;
+    {
+        std::lock_guard<std::mutex> lock(g_overlayMutex);
+        auto it = g_overlays.find(hwnd);
+        if (it != g_overlays.end() && it->second.overlayHwnd) {
+            auto& st = it->second;
+            tracked = true;
+            dpi = st.lastDpi;
+            const bool isZoomedNow = (IsZoomed(hwnd) != FALSE);
+            if (st.snapBarEngaged || st.inHandoff || st.lastZoomed != isZoomedNow || IsCursorAtScreenSnapEdge(dpi)) {
+                needSnapSettle = true;
+            }
+            st.inSizeMove     = false;
+            st.snapBarEngaged = false;
+        }
+    }
+    if (!tracked) return;
+
+    if (needSnapSettle) {
+        // Released on Snap Bar or screen edge -> Snap / Maximize animation is playing!
+        // Keep native DWM caption active until DWM animation finishes, then restore color emoji!
+        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/false, /*scheduleSettle=*/true);
+    } else {
+        // Normal 1:1 drag/resize finished cleanly in open desktop space: overlay never hid once;
+        // perform one exact final geometry sync!
+        DWORD ex = 0;
+        SafeUpdateTitlebar(hwnd, WM_EXITSIZEMOVE, 0, &ex);
+        if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::ExitSizeMove", ex);
+    }
+}
 
 bool IsTrackedTitlebarRetMessage(UINT msg) noexcept {
     switch (msg) {
@@ -157,7 +459,6 @@ bool IsTrackedTitlebarRetMessage(UINT msg) noexcept {
         case WM_THEMECHANGED:
         case WM_SETTINGCHANGE:
         case WM_STYLECHANGED:
-        case WM_ENTERSIZEMOVE:
         case WM_EXITSIZEMOVE:
             return true;
         default:
@@ -165,18 +466,49 @@ bool IsTrackedTitlebarRetMessage(UINT msg) noexcept {
     }
 }
 
-bool IsOverlayTrackedWindow(HWND hwnd) noexcept {
-    if (!hwnd || g_activeOverlayCount.load(std::memory_order_acquire) == 0) {
-        return false;
+// Per-thread PRE-WndProc hook installed lazily ONLY on UI threads owning an active overlay.
+// Catches WM_ENTERSIZEMOVE, WM_WINDOWPOSCHANGING (zero-lag 1:1 drag + instant Snap Bar handoff!),
+// WM_SYSCOMMAND (SC_MINIMIZE/SC_MAXIMIZE/SC_RESTORE), WM_DPICHANGED, and WM_DISPLAYCHANGE
+// BEFORE custom WndProcs (e.g. conhost.exe ConsoleWindowProc) consume them!
+LRESULT CALLBACK TitlebarCallWndProc(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode == HC_ACTION && lParam != 0) {
+        const auto* cw = reinterpret_cast<const CWPSTRUCT*>(lParam);
+        if (cw->hwnd &&
+            GetTitlebarReentrancyDepth() == 0 &&
+            !ReentrancyGuard::IsInsideHook())
+        {
+            if (cw->message == WM_WINDOWPOSCHANGING && cw->lParam != 0) {
+                if (IsOverlayTrackedWindow(cw->hwnd)) {
+                    LastErrorGuard errGuard;
+                    HandleInteractiveDragStep(cw->hwnd, reinterpret_cast<const WINDOWPOS*>(cw->lParam));
+                }
+            } else if (cw->message == WM_ENTERSIZEMOVE) {
+                if (IsOverlayTrackedWindow(cw->hwnd)) {
+                    LastErrorGuard errGuard;
+                    HandleEnterSizeMove(cw->hwnd);
+                }
+            } else if (cw->message == WM_SYSCOMMAND) {
+                const UINT sc = static_cast<UINT>(cw->wParam & 0xFFF0u);
+                if (sc == SC_MINIMIZE || sc == SC_MAXIMIZE || sc == SC_RESTORE) {
+                    if (IsOverlayTrackedWindow(cw->hwnd)) {
+                        LastErrorGuard errGuard;
+                        EnterNativeHandoff(cw->hwnd, false, sc != SC_MINIMIZE);
+                    }
+                }
+            } else if (cw->message == WM_DPICHANGED || cw->message == WM_DISPLAYCHANGE) {
+                if (IsOverlayTrackedWindow(cw->hwnd)) {
+                    LastErrorGuard errGuard;
+                    EnterNativeHandoff(cw->hwnd, false, true);
+                }
+            }
+        }
     }
-    std::lock_guard<std::mutex> lock(g_overlayMutex);
-    return g_overlays.find(hwnd) != g_overlays.end();
+    return CallNextHookEx(nullptr, nCode, wParam, lParam);
 }
 
-// Per-thread WH_CALLWNDPROCRET hook installed lazily ONLY on UI threads that own an active
-// titlebar overlay. Catches WM_WINDOWPOSCHANGED / WM_ENTERSIZEMOVE / WM_EXITSIZEMOVE / WM_DESTROY
-// AFTER custom WndProcs (e.g. conhost.exe ConsoleWindowProc::_HandleWindowPosChanged) handle
-// them and return 0 without forwarding to DefWindowProcW!
+// Per-thread POST-WndProc hook installed lazily ONLY on UI threads owning an active overlay.
+// Catches WM_EXITSIZEMOVE / WM_WINDOWPOSCHANGED / WM_SIZE / WM_MOVE / WM_SETTEXT / WM_DESTROY
+// AFTER custom WndProcs (e.g. conhost.exe ConsoleWindowProc) return 0 without calling DefWindowProcW!
 LRESULT CALLBACK TitlebarCallWndRetProc(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode == HC_ACTION && lParam != 0) {
         const auto* cw = reinterpret_cast<const CWPRETSTRUCT*>(lParam);
@@ -195,53 +527,64 @@ LRESULT CALLBACK TitlebarCallWndRetProc(int nCode, WPARAM wParam, LPARAM lParam)
             }
             if (!skipZOrderNoop && IsOverlayTrackedWindow(cw->hwnd)) {
                 LastErrorGuard errGuard;
-                DWORD ex = 0;
-                SafeUpdateTitlebar(cw->hwnd, cw->message, cw->wParam, &ex);
-                if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::CallWndRet", ex);
+                if (cw->message == WM_EXITSIZEMOVE) {
+                    HandleExitSizeMove(cw->hwnd);
+                } else {
+                    DWORD ex = 0;
+                    SafeUpdateTitlebar(cw->hwnd, cw->message, cw->wParam, &ex);
+                    if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::CallWndRet", ex);
+                }
             }
         }
     }
     return CallNextHookEx(nullptr, nCode, wParam, lParam);
 }
 
-void EnsureThreadCallWndRetHookInstalled(DWORD tid) {
+void EnsureThreadHooksInstalled(DWORD tid) {
     if (tid == 0) return;
     {
         std::lock_guard<std::mutex> lock(g_overlayMutex);
-        if (g_threadCwpRetHooks.find(tid) != g_threadCwpRetHooks.end()) {
+        auto it = g_threadHooks.find(tid);
+        if (it != g_threadHooks.end() && it->second.cwp != nullptr && it->second.cwpRet != nullptr) {
             return;
         }
     }
-    HHOOK hHook = SetWindowsHookExW(WH_CALLWNDPROCRET, TitlebarCallWndRetProc, nullptr, tid);
-    if (!hHook) return;
+    HHOOK hCwp    = SetWindowsHookExW(WH_CALLWNDPROC,    TitlebarCallWndProc,    nullptr, tid);
+    HHOOK hCwpRet = SetWindowsHookExW(WH_CALLWNDPROCRET, TitlebarCallWndRetProc, nullptr, tid);
 
-    bool keep = false;
+    HHOOK dropCwp = nullptr, dropCwpRet = nullptr;
     {
         std::lock_guard<std::mutex> lock(g_overlayMutex);
-        if (g_threadCwpRetHooks.find(tid) == g_threadCwpRetHooks.end()) {
-            g_threadCwpRetHooks[tid] = hHook;
-            keep = true;
-        }
+        auto& pair = g_threadHooks[tid];
+        if (!pair.cwp && hCwp) pair.cwp = hCwp;
+        else dropCwp = hCwp;
+        if (!pair.cwpRet && hCwpRet) pair.cwpRet = hCwpRet;
+        else dropCwpRet = hCwpRet;
     }
-    if (!keep) {
-        UnhookWindowsHookEx(hHook);
-    }
+    if (dropCwp) UnhookWindowsHookEx(dropCwp);
+    if (dropCwpRet) UnhookWindowsHookEx(dropCwpRet);
 }
 
-HHOOK PopUnusedThreadHookLocked(DWORD tid) {
-    if (tid == 0) return nullptr;
+ThreadHookPair PopUnusedThreadHooksLocked(DWORD tid) {
+    ThreadHookPair out{};
+    if (tid == 0) return out;
     for (const auto& kv : g_overlays) {
         if (kv.second.ownerTid == tid) {
-            return nullptr;
+            return out;
         }
     }
-    auto hit = g_threadCwpRetHooks.find(tid);
-    if (hit == g_threadCwpRetHooks.end()) {
-        return nullptr;
+    auto hit = g_threadHooks.find(tid);
+    if (hit == g_threadHooks.end()) {
+        return out;
     }
-    HHOOK h = hit->second;
-    g_threadCwpRetHooks.erase(hit);
-    return h;
+    out = hit->second;
+    g_threadHooks.erase(hit);
+    return out;
+}
+
+void UnhookThreadPair(const ThreadHookPair& pair) {
+    if (pair.cwp) UnhookWindowsHookEx(pair.cwp);
+    if (pair.cwpRet) UnhookWindowsHookEx(pair.cwpRet);
 }
 
 LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -255,51 +598,106 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
         return 0;
     }
     if (msg == WM_TIMER) {
-        if (wParam == kRevealTimerId) {
-            KillTimer(hwndOverlay, kRevealTimerId);
+        if (wParam == kSettleTimerId) {
             HWND owner = GetWindow(hwndOverlay, GW_OWNER);
-            if (owner && IsWindow(owner)) {
+            if (!owner || !IsWindow(owner)) {
+                KillTimer(hwndOverlay, kSettleTimerId);
+                return 0;
+            }
+            if (!IsWindowVisible(owner) || IsIconic(owner)) {
+                KillTimer(hwndOverlay, kSettleTimerId);
+                return 0;
+            }
+            if (IsWindowCloaked(owner) || IsShellMultitaskingOrSnapActive()) {
+                SetTimer(hwndOverlay, kSettleTimerId, kWatchdogIntervalMs, nullptr);
+                return 0;
+            }
+
+            RECT curWinRc{};
+            GetWindowRect(owner, &curWinRc);
+            bool stillBusy = false;
+            bool stillInSnapBar = false;
+            {
+                std::lock_guard<std::mutex> lock(g_overlayMutex);
+                auto it = g_overlays.find(owner);
+                if (it == g_overlays.end()) {
+                    KillTimer(hwndOverlay, kSettleTimerId);
+                    return 0;
+                }
+                auto& st = it->second;
+                if (st.snapBarEngaged || (st.inSizeMove && IsTopSnapBarActiveForDrag(st.snapBarEngaged, st.lastDpi))) {
+                    st.snapBarEngaged = true;
+                    stillInSnapBar = true;
+                } else if (!st.inSizeMove && !EqualRect(&curWinRc, &st.settleCheckRc)) {
+                    // Non-drag DWM animation/resize still in progress -> wait another settle period
+                    st.settleCheckRc   = curWinRc;
+                    st.settleUntilTick = GetTickCount64() + GetSettleDelayMs();
+                    stillBusy = true;
+                } else {
+                    st.inHandoff       = false;
+                    st.settleUntilTick = 0;
+                }
+            }
+            if (stillInSnapBar) {
+                KillTimer(hwndOverlay, kSettleTimerId);
+                return 0;
+            }
+            if (stillBusy) {
+                SetTimer(hwndOverlay, kSettleTimerId, GetSettleDelayMs(), nullptr);
+                return 0;
+            }
+            KillTimer(hwndOverlay, kSettleTimerId);
+            DWORD ex = 0;
+            SafeUpdateTitlebar(owner, kMsgOverlayReveal, 0, &ex);
+            if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::OverlayReveal", ex);
+            return 0;
+        }
+        if (wParam == kWatchdogTimerId) {
+            HWND owner = GetWindow(hwndOverlay, GW_OWNER);
+            if (!owner || !IsWindow(owner)) {
+                KillTimer(hwndOverlay, kWatchdogTimerId);
+                return 0;
+            }
+            if (!IsWindowVisible(owner) || IsIconic(owner) || IsWindowCloaked(owner)) {
+                EnterNativeHandoff(owner, false, false);
+                return 0;
+            }
+            if (IsShellMultitaskingOrSnapActive()) {
+                EnterNativeHandoff(owner, false, true);
+                return 0;
+            }
+
+            bool inSizeMove = false;
+            bool wasSnapBar = false;
+            UINT dpi = 96;
+            bool driftedOutsideDrag = false;
+            RECT curWinRc{};
+            const bool haveRc = (GetWindowRect(owner, &curWinRc) != FALSE);
+            {
+                std::lock_guard<std::mutex> lock(g_overlayMutex);
+                auto it = g_overlays.find(owner);
+                if (it != g_overlays.end()) {
+                    inSizeMove = it->second.inSizeMove;
+                    wasSnapBar = it->second.snapBarEngaged;
+                    dpi        = it->second.lastDpi;
+                    if (!inSizeMove && haveRc && it->second.visible && it->second.hasBaselineGeom &&
+                        !EqualRect(&curWinRc, &it->second.lastWinRc))
+                    {
+                        driftedOutsideDrag = true;
+                    }
+                }
+            }
+            if (inSizeMove && IsTopSnapBarActiveForDrag(wasSnapBar, dpi)) {
                 {
                     std::lock_guard<std::mutex> lock(g_overlayMutex);
                     auto it = g_overlays.find(owner);
-                    if (it != g_overlays.end()) {
-                        it->second.animSuppressUntilTick = 0;
-                        it->second.fadeStep = 1;
-                    }
+                    if (it != g_overlays.end()) it->second.snapBarEngaged = true;
                 }
-                DWORD ex = 0;
-                SafeUpdateTitlebar(owner, kMsgOverlayReveal, 0, &ex);
-                if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::OverlayReveal", ex);
+                EnterNativeHandoff(owner, /*keepInSizeMove=*/true, /*scheduleSettle=*/false);
+                return 0;
             }
-            return 0;
-        }
-        if (wParam == kFadeTimerId) {
-            HWND owner = GetWindow(hwndOverlay, GW_OWNER);
-            BYTE nextAlpha = 255;
-            bool done = true;
-            if (owner) {
-                std::lock_guard<std::mutex> lock(g_overlayMutex);
-                auto it = g_overlays.find(owner);
-                if (it != g_overlays.end() && it->second.visible && it->second.overlayHwnd == hwndOverlay) {
-                    ++it->second.fadeStep;
-                    if (it->second.fadeStep == 2) {
-                        nextAlpha = 185;
-                        done = false;
-                    } else {
-                        nextAlpha = 255;
-                        it->second.fadeStep = 0;
-                        done = true;
-                    }
-                }
-            }
-            BLENDFUNCTION bf{};
-            bf.BlendOp             = AC_SRC_OVER;
-            bf.BlendFlags          = 0;
-            bf.SourceConstantAlpha = nextAlpha;
-            bf.AlphaFormat         = AC_SRC_ALPHA;
-            UpdateLayeredWindow(hwndOverlay, nullptr, nullptr, nullptr, nullptr, nullptr, 0, &bf, ULW_ALPHA);
-            if (done) {
-                KillTimer(hwndOverlay, kFadeTimerId);
+            if (driftedOutsideDrag) {
+                EnterNativeHandoff(owner, false, true);
             }
             return 0;
         }
@@ -341,10 +739,10 @@ void RefreshDwmThemeCache(bool force) {
     std::lock_guard<std::mutex> lock(g_themeMutex);
     if (g_dwmTheme.loaded && !force) return;
 
-    g_dwmTheme.loaded = true;
-    g_dwmTheme.colorPrevalence = false;
+    g_dwmTheme.loaded            = true;
+    g_dwmTheme.colorPrevalence   = false;
     g_dwmTheme.hasInactiveAccent = false;
-    g_dwmTheme.appsLightTheme  = true;
+    g_dwmTheme.appsLightTheme    = true;
 
     HKEY hKey = nullptr;
     bool dwmRegOpened = (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", 0, KEY_READ, &hKey) == ERROR_SUCCESS);
@@ -364,7 +762,6 @@ void RefreshDwmThemeCache(bool force) {
         }
         RegCloseKey(hKey);
     } else if (g_pDwmGetColorizationColor) {
-        // Sandboxed / AppContainer fallback: read active DWM colorization directly via dwmapi
         DWORD argb = 0;
         BOOL opaque = FALSE;
         if (SUCCEEDED(g_pDwmGetColorizationColor(&argb, &opaque))) {
@@ -390,7 +787,6 @@ uint64_t EnsureCaptionFontFace() {
         return cached;
     }
 
-    // Use Windows 11 system UI caption font (zero-copy file mapped -> 0 private RAM!)
     const wchar_t* candidates[] = {
         L"C:\\Windows\\Fonts\\segoeui.ttf",
         L"C:\\Windows\\Fonts\\malgun.ttf",
@@ -444,7 +840,6 @@ bool IsExcludedCustomChromeClass(HWND hwnd) {
         L"WorkerW",
         L"#32768",
         L"tooltips_class32",
-        L"SaeotPreviewWindowClass",
         L"SaeotTrayControllerClass"
     };
     for (const wchar_t* ex : kExcludedClasses) {
@@ -458,11 +853,7 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
     if (outDpi == 0) outDpi = 96u;
 
     if (!g_pDwmGetWindowAttribute) return false;
-
-    DWORD cloaked = 0;
-    if (SUCCEEDED(g_pDwmGetWindowAttribute(hwnd, kDwmwaCloaked, &cloaked, sizeof(cloaked))) && cloaked != 0) {
-        return false;
-    }
+    if (IsWindowCloaked(hwnd)) return false;
 
     RECT extRc{};
     if (FAILED(g_pDwmGetWindowAttribute(hwnd, kDwmwaExtendedFrameBounds, &extRc, sizeof(extRc)))) {
@@ -476,10 +867,6 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
     RECT winRc{};
     if (!GetWindowRect(hwnd, &winRc)) return false;
 
-    // Handle DPI virtualization & dynamic DPI/resolution changes cleanly in BOTH directions (100%<->150%/200%):
-    // DWMWA_EXTENDED_FRAME_BOUNDS returns physical pixels while GetWindowRect/UpdateLayeredWindow
-    // use the window's logical coordinate space! PhysicalToLogicalPointForPerMonitorDPI maps
-    // physical screen coordinates accurately across multi-monitor mixed-DPI and resolution transitions.
     const int winW = winRc.right - winRc.left;
     const int extW = extRc.right - extRc.left;
     bool convertedViaWin32 = false;
@@ -489,7 +876,6 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
         if (g_pPhysicalToLogicalPointPMDpi(hwnd, &tl) && g_pPhysicalToLogicalPointPMDpi(hwnd, &br)) {
             const int convW = br.x - tl.x;
             if (convW > 0 && winW > 0 && std::abs(convW - winW) <= std::max(32, winW / 6)) {
-                // Scale caption button bounds by the exact physical->logical ratio if they differ
                 if (extW > 0 && std::abs(convW - extW) > 4) {
                     capBtnRc.left   = MulDiv(capBtnRc.left,   convW, extW);
                     capBtnRc.top    = MulDiv(capBtnRc.top,    convW, extW);
@@ -536,8 +922,6 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
         return false;
     }
 
-    // Verify genuine legacy DWM caption: client area MUST begin below the caption bar!
-    // Custom-chrome apps (Chrome, VS Code, Explorer, WinUI 3, Terminal) extend client area to top (delta <= 8px).
     POINT clientOrigin{ 0, 0 };
     if (!ClientToScreen(hwnd, &clientOrigin)) return false;
     const int topChromeH = clientOrigin.y - extRc.top;
@@ -548,19 +932,22 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
 
     LONG style   = GetWindowLongW(hwnd, GWL_STYLE);
     LONG exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+    if ((exStyle & WS_EX_LAYOUTRTL) != 0) {
+        return false;
+    }
+
     bool isToolWindow = (exStyle & WS_EX_TOOLWINDOW) != 0;
     bool hasClassIcon = (GetClassLongPtrW(hwnd, GCLP_HICONSM) != 0) || (GetClassLongPtrW(hwnd, GCLP_HICON) != 0);
-    // Windows 11 draws a 16x16 caption icon for standard WS_SYSMENU windows unless tool/iconless modal-frame dialog
     bool hasIcon = !isToolWindow && ((style & WS_SYSMENU) != 0) &&
                    (((exStyle & WS_EX_DLGMODALFRAME) == 0) || hasClassIcon);
 
     const int leftPad = hasIcon
-        ? MulDiv(34, static_cast<int>(outDpi), 96)
+        ? MulDiv(32, static_cast<int>(outDpi), 96)
         : MulDiv(12, static_cast<int>(outDpi), 96);
     const int rightPad = MulDiv(8, static_cast<int>(outDpi), 96);
 
     outRect.left   = extRc.left + leftPad;
-    outRect.top    = extRc.top + 2; // Strictly below 1px DWM top border line
+    outRect.top    = extRc.top + 2;
     outRect.right  = winRc.left + capBtnRc.left - rightPad;
     outRect.bottom = extRc.top + std::min<int>(topChromeH - 1, capBtnH + 1);
 
@@ -607,34 +994,42 @@ COLORREF ComputeCaptionTextColor(HWND hwnd, bool isActive) {
     return isActive ? RGB(22, 22, 26) : RGB(118, 118, 124);
 }
 
-void SetNativeCaptionHidden(HWND hwnd, bool hide) {
-    if (!g_pSetWindowThemeAttribute || !IsWindow(hwnd)) return;
-    SaeotWtaOptions opt{};
-    opt.dwFlags = hide ? kWtncaNoDrawCaption : 0u;
-    opt.dwMask  = kWtncaNoDrawCaption;
-    g_pSetWindowThemeAttribute(hwnd, kWtaNonClient, &opt, sizeof(opt));
-}
-
 void DetachOverlayLocked(HWND hwnd, TitlebarOverlayState& st) {
     if (st.overlayHwnd && IsWindow(st.overlayHwnd)) {
+        KillTimer(st.overlayHwnd, kSettleTimerId);
+        KillTimer(st.overlayHwnd, kWatchdogTimerId);
         if (!DestroyWindow(st.overlayHwnd)) {
             ShowWindowAsync(st.overlayHwnd, SW_HIDE);
             PostMessageW(st.overlayHwnd, WM_CLOSE, 0, 0);
         }
     }
-    st.overlayHwnd = nullptr;
-    st.visible = false;
+    st.overlayHwnd    = nullptr;
+    st.visible        = false;
+    st.inHandoff      = false;
+    st.inSizeMove     = false;
+    st.snapBarEngaged = false;
     if (st.captionHidden) {
         SetNativeCaptionHidden(hwnd, false);
         st.captionHidden = false;
-        if (IsWindow(hwnd)) {
-            SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        }
     }
 }
 
-void RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::wstring& title, COLORREF fgColor, BYTE constantAlpha = 255) {
+void DetachWindowAndCleanup(HWND hwnd) {
+    ThreadHookPair unhookPair{};
+    {
+        std::lock_guard<std::mutex> lock(g_overlayMutex);
+        auto it = g_overlays.find(hwnd);
+        if (it == g_overlays.end()) return;
+        const DWORD tid = it->second.ownerTid;
+        DetachOverlayLocked(hwnd, it->second);
+        g_overlays.erase(it);
+        g_activeOverlayCount.store(g_overlays.size(), std::memory_order_release);
+        unhookPair = PopUnusedThreadHooksLocked(tid);
+    }
+    UnhookThreadPair(unhookPair);
+}
+
+void RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::wstring& title, COLORREF fgColor) {
     const int w = rc.right - rc.left;
     const int h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0 || w > 3840 || h > 128) return;
@@ -694,7 +1089,7 @@ void RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         BLENDFUNCTION bf{};
         bf.BlendOp             = AC_SRC_OVER;
         bf.BlendFlags          = 0;
-        bf.SourceConstantAlpha = constantAlpha;
+        bf.SourceConstantAlpha = 255;
         bf.AlphaFormat         = AC_SRC_ALPHA;
 
         UpdateLayeredWindow(overlayHwnd, screenDC, &ptDst, &szWnd, memDC, &ptSrc, 0, &bf, ULW_ALPHA);
@@ -710,7 +1105,6 @@ void RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
 void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     if (!hwnd || !IsWindow(hwnd)) return;
 
-    // Fast style gate before acquiring any lock
     LONG style = GetWindowLongW(hwnd, GWL_STYLE);
     if ((style & WS_CHILD) != 0 || (style & WS_CAPTION) != WS_CAPTION) {
         return;
@@ -719,23 +1113,7 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     TitlebarGuard guard;
 
     if (triggerMsg == WM_DESTROY) {
-        HHOOK unhookHandle = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(g_overlayMutex);
-            auto it = g_overlays.find(hwnd);
-            if (it != g_overlays.end()) {
-                const DWORD tid = it->second.ownerTid;
-                if (it->second.overlayHwnd && IsWindow(it->second.overlayHwnd)) {
-                    DestroyWindow(it->second.overlayHwnd);
-                }
-                g_overlays.erase(it);
-                g_activeOverlayCount.store(g_overlays.size(), std::memory_order_release);
-                unhookHandle = PopUnusedThreadHookLocked(tid);
-            }
-        }
-        if (unhookHandle) {
-            UnhookWindowsHookEx(unhookHandle);
-        }
+        DetachWindowAndCleanup(hwnd);
         return;
     }
 
@@ -746,126 +1124,53 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     auto& state = GetHookState();
     const bool enabled = state.IsTitlebarOverlayActive();
     if (!enabled) {
-        HHOOK unhookHandle = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(g_overlayMutex);
-            auto it = g_overlays.find(hwnd);
-            if (it != g_overlays.end()) {
-                const DWORD tid = it->second.ownerTid;
-                DetachOverlayLocked(hwnd, it->second);
-                g_overlays.erase(it);
-                g_activeOverlayCount.store(g_overlays.size(), std::memory_order_release);
-                unhookHandle = PopUnusedThreadHookLocked(tid);
-            }
-        }
-        if (unhookHandle) {
-            UnhookWindowsHookEx(unhookHandle);
-        }
+        DetachWindowAndCleanup(hwnd);
         return;
     }
 
     if (IsExcludedCustomChromeClass(hwnd)) return;
 
-    if (triggerMsg == WM_ENTERSIZEMOVE) {
-        std::lock_guard<std::mutex> lock(g_overlayMutex);
-        auto it = g_overlays.find(hwnd);
-        if (it != g_overlays.end()) {
-            it->second.inSizeMove = true;
-        }
-        return;
-    }
-    bool exitingSizeMove = false;
-    if (triggerMsg == WM_EXITSIZEMOVE) {
-        std::lock_guard<std::mutex> lock(g_overlayMutex);
-        auto it = g_overlays.find(hwnd);
-        if (it == g_overlays.end()) {
-            return;
-        }
-        it->second.inSizeMove = false;
-        exitingSizeMove = true;
-        // Fall through to perform one final geometry sync after interactive drag/resize completes!
-    }
-
-    if (triggerMsg == WM_SHOWWINDOW && wParam == FALSE) {
-        std::lock_guard<std::mutex> lock(g_overlayMutex);
-        auto it = g_overlays.find(hwnd);
-        if (it != g_overlays.end() && it->second.overlayHwnd) {
-            KillTimer(it->second.overlayHwnd, kRevealTimerId);
-            KillTimer(it->second.overlayHwnd, kFadeTimerId);
-            it->second.animSuppressUntilTick = 0;
-            it->second.fadeStep = 0;
-            if (it->second.visible) {
-                if (g_origShowWindow) g_origShowWindow(it->second.overlayHwnd, SW_HIDE);
-                else ShowWindow(it->second.overlayHwnd, SW_HIDE);
-                it->second.visible = false;
-            }
-        }
+    if (triggerMsg == WM_DPICHANGED || triggerMsg == WM_DISPLAYCHANGE) {
+        EnterNativeHandoff(hwnd, false, true);
         return;
     }
 
-    // Handle hide / minimize cleanly without destroying state
-    if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) {
-        std::lock_guard<std::mutex> lock(g_overlayMutex);
-        auto it = g_overlays.find(hwnd);
-        if (it != g_overlays.end()) {
-            if (IsIconic(hwnd)) it->second.wasIconic = true;
-            if (it->second.overlayHwnd) {
-                KillTimer(it->second.overlayHwnd, kRevealTimerId);
-                KillTimer(it->second.overlayHwnd, kFadeTimerId);
-                it->second.animSuppressUntilTick = 0;
-                it->second.fadeStep = 0;
-                if (it->second.visible) {
-                    if (g_origShowWindow) g_origShowWindow(it->second.overlayHwnd, SW_HIDE);
-                    else ShowWindow(it->second.overlayHwnd, SW_HIDE);
-                    it->second.visible = false;
-                }
+    if ((triggerMsg == WM_SHOWWINDOW && wParam == FALSE) || !IsWindowVisible(hwnd) || IsIconic(hwnd)) {
+        {
+            std::lock_guard<std::mutex> lock(g_overlayMutex);
+            auto it = g_overlays.find(hwnd);
+            if (it != g_overlays.end() && IsIconic(hwnd)) {
+                it->second.wasIconic = true;
             }
         }
+        EnterNativeHandoff(hwnd, false, false);
+        return;
+    }
+
+    if (IsShellMultitaskingOrSnapActive()) {
+        EnterNativeHandoff(hwnd, false, true);
         return;
     }
 
     ResolveDynamicApisOnce();
     if (!g_pSetWindowThemeAttribute || !g_pDwmGetWindowAttribute) return;
 
+    if (IsWindowCloaked(hwnd)) {
+        EnterNativeHandoff(hwnd, false, false);
+        return;
+    }
+
     RECT capRc{};
     UINT dpi = 96;
     if (!ComputeCaptionTextRect(hwnd, capRc, dpi)) {
-        HHOOK unhookHandle = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(g_overlayMutex);
-            auto it = g_overlays.find(hwnd);
-            if (it != g_overlays.end()) {
-                const DWORD tid = it->second.ownerTid;
-                DetachOverlayLocked(hwnd, it->second);
-                g_overlays.erase(it);
-                g_activeOverlayCount.store(g_overlays.size(), std::memory_order_release);
-                unhookHandle = PopUnusedThreadHookLocked(tid);
-            }
-        }
-        if (unhookHandle) {
-            UnhookWindowsHookEx(unhookHandle);
-        }
+        DetachWindowAndCleanup(hwnd);
         return;
     }
 
     wchar_t titleBuf[512]{};
     int tlen = GetWindowTextW(hwnd, titleBuf, _countof(titleBuf));
     if (tlen <= 0) {
-        HHOOK unhookHandle = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(g_overlayMutex);
-            auto it = g_overlays.find(hwnd);
-            if (it != g_overlays.end()) {
-                const DWORD tid = it->second.ownerTid;
-                DetachOverlayLocked(hwnd, it->second);
-                g_overlays.erase(it);
-                g_activeOverlayCount.store(g_overlays.size(), std::memory_order_release);
-                unhookHandle = PopUnusedThreadHookLocked(tid);
-            }
-        }
-        if (unhookHandle) {
-            UnhookWindowsHookEx(unhookHandle);
-        }
+        DetachWindowAndCleanup(hwnd);
         return;
     }
     std::wstring title(titleBuf, static_cast<size_t>(tlen));
@@ -892,8 +1197,9 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     bool needRender = false;
     bool needMoveOnly = false;
     bool needShow = false;
-    bool startFade = false;
-    BYTE renderAlpha = 255;
+    bool needHideNativeCaption = false;
+    bool triggerHandoff = false;
+    bool triggerSnapBarHandoff = false;
 
     {
         std::lock_guard<std::mutex> lock(g_overlayMutex);
@@ -905,15 +1211,13 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
                 g_activeOverlayCount.store(g_overlays.size(), std::memory_order_release);
                 return;
             }
-            // Same-process owned click-through per-pixel-alpha layered window:
-            // OS automatically manages Z-order, minimize/restore, and destruction!
             st.overlayHwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                 kOverlayClassName,
                 L"",
                 WS_POPUP,
                 capRc.left, capRc.top, w, h,
-                hwnd, // Owner = target legacy window (same thread & process!)
+                hwnd,
                 nullptr,
                 GetModuleHandleW(nullptr),
                 nullptr);
@@ -929,7 +1233,6 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
             st.ownerTid = GetCurrentThreadId();
             ensureHookTid = st.ownerTid;
             g_activeOverlayCount.store(g_overlays.size(), std::memory_order_release);
-            // Prevent Windows 11 DWM from adding ANY 1px border, rounded corner, or drop shadow to the overlay!
             if (g_pDwmSetWindowAttribute) {
                 DWORD ncrp = kDwmNcrpDisabled;
                 g_pDwmSetWindowAttribute(st.overlayHwnd, kDwmwaNcRenderingPolicy, &ncrp, sizeof(ncrp));
@@ -944,101 +1247,103 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
             ensureHookTid = st.ownerTid;
         }
 
-        // Re-assert WTNCA_NODRAWCAPTION on initial attach AND after theme/style/DPI/display changes so DWM never ghosts monochrome text!
-        if (!st.captionHidden ||
-            triggerMsg == WM_THEMECHANGED ||
-            triggerMsg == WM_STYLECHANGED ||
-            triggerMsg == WM_DPICHANGED ||
-            triggerMsg == WM_DISPLAYCHANGE) {
-            SetNativeCaptionHidden(hwnd, true);
-            if (!st.captionHidden) {
-                st.captionHidden = true;
-                SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        // During interactive drag: check Top Snap Bar ONLY; keep 1:1 desktop drag & border resize
+        // continuously rendered in full color!
+        if (st.inSizeMove) {
+            if (st.snapBarEngaged || IsTopSnapBarActiveForDrag(st.snapBarEngaged, dpi)) {
+                st.snapBarEngaged = true;
+                st.lastWinRc      = ownerWinRc;
+                st.lastZoomed     = isZoomed;
+                triggerSnapBarHandoff = true;
+                overlayHwnd = nullptr;
             }
         }
 
-        // Detect DWM window resize/maximize/restore/snap transition animations (excluding interactive border drag!):
-        // Windows snaps the logical RECT to the final target immediately while DWM interpolates the window
-        // visually over ~220-260ms. Hide the separate layered overlay during DWM's transition so color emojis
-        // never teleport prematurely to the destination before the window finishes animating!
-        const bool interactiveMoveOrResize = st.inSizeMove || exitingSizeMove;
-        const bool isSizeJump = st.hasBaselineGeom && !interactiveMoveOrResize &&
-            (std::abs(winW - st.lastWinW) >= 48 || std::abs(winH - st.lastWinH) >= 48);
-        const bool isZoomOrRestoreTransition = st.hasBaselineGeom && !interactiveMoveOrResize &&
-            (st.lastZoomed != isZoomed || st.wasIconic);
+        if (!triggerSnapBarHandoff) {
+            const int prevWinW = st.lastWinRc.right - st.lastWinRc.left;
+            const int prevWinH = st.lastWinRc.bottom - st.lastWinRc.top;
+            // Non-interactive geometry jump (Win+Arrow Snap, Maximize, Restore, Snap Assist, external WM):
+            // hand off cleanly to native DWM caption during animation!
+            const bool isSizeJump = st.hasBaselineGeom && !st.inSizeMove && triggerMsg != WM_EXITSIZEMOVE &&
+                (std::abs(winW - prevWinW) >= 32 || std::abs(winH - prevWinH) >= 32);
+            const bool isZoomOrRestore = st.hasBaselineGeom && !st.inSizeMove && triggerMsg != WM_EXITSIZEMOVE &&
+                (st.lastZoomed != isZoomed || st.wasIconic);
 
-        st.hasBaselineGeom = true;
-        st.lastZoomed      = isZoomed;
-        st.wasIconic       = false;
-        st.lastWinW        = winW;
-        st.lastWinH        = winH;
+            st.hasBaselineGeom = true;
+            st.lastZoomed      = isZoomed;
+            st.wasIconic       = false;
+            st.lastWinRc       = ownerWinRc;
 
-        if (triggerMsg != kMsgOverlayReveal && (isZoomOrRestoreTransition || isSizeJump) && AreWindowAnimationsEnabled()) {
-            st.animSuppressUntilTick = nowTick + kDwmAnimSuppressMs;
-            st.fadeStep = 0;
-            KillTimer(st.overlayHwnd, kFadeTimerId);
-            if (st.visible) {
-                if (g_origShowWindow) g_origShowWindow(st.overlayHwnd, SW_HIDE);
-                else ShowWindow(st.overlayHwnd, SW_HIDE);
-                st.visible = false;
-            }
-            SetTimer(st.overlayHwnd, kRevealTimerId, static_cast<UINT>(kDwmAnimSuppressMs), nullptr);
-            overlayHwnd = nullptr;
-        } else if (st.animSuppressUntilTick != 0 && nowTick < st.animSuppressUntilTick) {
-            if (st.visible) {
-                if (g_origShowWindow) g_origShowWindow(st.overlayHwnd, SW_HIDE);
-                else ShowWindow(st.overlayHwnd, SW_HIDE);
-                st.visible = false;
-            }
-            overlayHwnd = nullptr;
-        } else {
-            st.animSuppressUntilTick = 0;
+            if (triggerMsg != kMsgOverlayReveal && (isZoomOrRestore || isSizeJump)) {
+                triggerHandoff = true;
+                overlayHwnd = nullptr;
+            } else if (triggerMsg != kMsgOverlayReveal && (st.inHandoff || (st.settleUntilTick != 0 && nowTick < st.settleUntilTick))) {
+                overlayHwnd = nullptr;
+            } else {
+                st.inHandoff       = false;
+                st.settleUntilTick = 0;
 
-            const bool contentChanged =
-                needRender ||
-                triggerMsg == kMsgOverlayReveal ||
-                triggerMsg == WM_DPICHANGED ||
-                triggerMsg == WM_DISPLAYCHANGE ||
-                st.lastW != w ||
-                st.lastH != h ||
-                st.lastDpi != dpi ||
-                st.lastFgColor != fgColor ||
-                st.lastConfigGen != cfgGen ||
-                st.lastTitle != title;
+                const bool contentChanged =
+                    needRender ||
+                    triggerMsg == kMsgOverlayReveal ||
+                    triggerMsg == WM_THEMECHANGED ||
+                    triggerMsg == WM_SETTINGCHANGE ||
+                    triggerMsg == WM_STYLECHANGED ||
+                    st.lastW != w ||
+                    st.lastH != h ||
+                    st.lastDpi != dpi ||
+                    st.lastFgColor != fgColor ||
+                    st.lastConfigGen != cfgGen ||
+                    st.lastTitle != title;
 
-            const bool posChanged = (st.lastX != capRc.left || st.lastY != capRc.top);
+                const bool posChanged = (st.lastX != capRc.left || st.lastY != capRc.top);
 
-            if (contentChanged) {
-                needRender = true;
-            } else if (posChanged) {
-                needMoveOnly = true;
-            }
-
-            if (!st.visible) {
-                needShow = true;
-                st.visible = true;
-                if (triggerMsg == kMsgOverlayReveal && st.fadeStep == 1) {
-                    renderAlpha = 105;
-                    startFade = true;
+                if (contentChanged) {
+                    needRender = true;
+                } else if (posChanged) {
+                    needMoveOnly = true;
                 }
-            }
 
-            st.isActive      = isActive;
-            st.lastX         = capRc.left;
-            st.lastY         = capRc.top;
-            st.lastW         = w;
-            st.lastH         = h;
-            st.lastDpi       = dpi;
-            st.lastFgColor   = fgColor;
-            st.lastConfigGen = cfgGen;
-            st.lastTitle     = title;
-            overlayHwnd      = st.overlayHwnd;
+                if (!st.visible) {
+                    needShow = true;
+                    st.visible = true;
+                }
+                if (!st.captionHidden ||
+                    triggerMsg == kMsgOverlayReveal ||
+                    triggerMsg == WM_THEMECHANGED ||
+                    triggerMsg == WM_STYLECHANGED) {
+                    st.captionHidden = true;
+                    needHideNativeCaption = true;
+                }
+
+                st.isActive      = isActive;
+                st.lastX         = capRc.left;
+                st.lastY         = capRc.top;
+                st.lastW         = w;
+                st.lastH         = h;
+                st.relOffsetX    = capRc.left - ownerWinRc.left;
+                st.relOffsetY    = capRc.top  - ownerWinRc.top;
+                st.lastDpi       = dpi;
+                st.lastFgColor   = fgColor;
+                st.lastConfigGen = cfgGen;
+                st.lastTitle     = title;
+                overlayHwnd      = st.overlayHwnd;
+            }
         }
     }
 
     if (ensureHookTid != 0) {
-        EnsureThreadCallWndRetHookInstalled(ensureHookTid);
+        EnsureThreadHooksInstalled(ensureHookTid);
+    }
+
+    if (triggerSnapBarHandoff) {
+        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/true, /*scheduleSettle=*/false);
+        return;
+    }
+
+    if (triggerHandoff) {
+        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/false, /*scheduleSettle=*/true);
+        return;
     }
 
     if (!overlayHwnd) {
@@ -1046,19 +1351,20 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     }
 
     if (needRender) {
-        RenderOverlayBitmap(overlayHwnd, capRc, dpi, title, fgColor, renderAlpha);
+        RenderOverlayBitmap(overlayHwnd, capRc, dpi, title, fgColor);
     } else if (needMoveOnly) {
-        // Pure move (dragging window): zero rasterization!
         SetWindowPos(overlayHwnd, nullptr, capRc.left, capRc.top, 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+    }
+
+    if (needHideNativeCaption) {
+        SetNativeCaptionHidden(hwnd, true);
     }
 
     if (needShow) {
         if (g_origShowWindow) g_origShowWindow(overlayHwnd, SW_SHOWNOACTIVATE);
         else ShowWindow(overlayHwnd, SW_SHOWNOACTIVATE);
-        if (startFade) {
-            SetTimer(overlayHwnd, kFadeTimerId, 16, nullptr);
-        }
+        SetTimer(overlayHwnd, kWatchdogTimerId, kWatchdogIntervalMs, nullptr);
     }
 }
 
@@ -1092,44 +1398,36 @@ inline bool IsTrackedTitlebarMessage(UINT msg) noexcept {
     }
 }
 
-void PreSuppressOverlayForTransition(HWND hwnd, bool scheduleReveal) noexcept {
-    if (!hwnd || !AreWindowAnimationsEnabled()) return;
-    std::lock_guard<std::mutex> lock(g_overlayMutex);
-    auto it = g_overlays.find(hwnd);
-    if (it == g_overlays.end() || !it->second.overlayHwnd) return;
-    TitlebarGuard guard;
-    KillTimer(it->second.overlayHwnd, kFadeTimerId);
-    it->second.fadeStep = 0;
-    if (it->second.visible) {
-        if (g_origShowWindow) g_origShowWindow(it->second.overlayHwnd, SW_HIDE);
-        else ShowWindow(it->second.overlayHwnd, SW_HIDE);
-        it->second.visible = false;
+inline void PreHandleDefProcTransition(HWND hwnd, UINT msg, WPARAM wParam) noexcept {
+    if (msg == WM_ENTERSIZEMOVE) {
+        HandleEnterSizeMove(hwnd);
+        return;
     }
-    if (scheduleReveal) {
-        it->second.animSuppressUntilTick = GetTickCount64() + kDwmAnimSuppressMs;
-        SetTimer(it->second.overlayHwnd, kRevealTimerId, static_cast<UINT>(kDwmAnimSuppressMs), nullptr);
-    } else {
-        KillTimer(it->second.overlayHwnd, kRevealTimerId);
-        it->second.animSuppressUntilTick = 0;
-    }
-}
-
-inline void PreHideNativeCaptionIfTracked(HWND hwnd, UINT msg, WPARAM wParam) noexcept {
     if (msg == WM_SYSCOMMAND) {
         const UINT sc = static_cast<UINT>(wParam & 0xFFF0u);
         if (sc == SC_MINIMIZE) {
-            PreSuppressOverlayForTransition(hwnd, false);
+            EnterNativeHandoff(hwnd, false, false);
         } else if (sc == SC_MAXIMIZE || sc == SC_RESTORE) {
-            PreSuppressOverlayForTransition(hwnd, true);
+            EnterNativeHandoff(hwnd, false, true);
         }
         return;
     }
-    if (msg != WM_NCPAINT && msg != WM_NCACTIVATE && msg != WM_SETTEXT &&
-        msg != WM_THEMECHANGED && msg != WM_DPICHANGED && msg != WM_DISPLAYCHANGE) return;
+    if (msg == WM_DPICHANGED || msg == WM_DISPLAYCHANGE) {
+        EnterNativeHandoff(hwnd, false, true);
+        return;
+    }
+    if (msg != WM_NCPAINT && msg != WM_NCACTIVATE && msg != WM_SETTEXT && msg != WM_THEMECHANGED) return;
     if (!g_pSetWindowThemeAttribute || !GetHookState().IsTitlebarOverlayActive()) return;
-    std::lock_guard<std::mutex> lock(g_overlayMutex);
-    auto it = g_overlays.find(hwnd);
-    if (it != g_overlays.end() && it->second.captionHidden) {
+
+    bool shouldReassertHidden = false;
+    {
+        std::lock_guard<std::mutex> lock(g_overlayMutex);
+        auto it = g_overlays.find(hwnd);
+        if (it != g_overlays.end() && it->second.captionHidden && !it->second.inHandoff && !it->second.snapBarEngaged) {
+            shouldReassertHidden = true;
+        }
+    }
+    if (shouldReassertHidden) {
         TitlebarGuard guard;
         SetNativeCaptionHidden(hwnd, true);
     }
@@ -1139,14 +1437,18 @@ LRESULT WINAPI Hook_DefWindowProcW(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
     const bool tracked = IsTrackedTitlebarMessage(msg) && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook();
     if (tracked) {
         LastErrorGuard preErr;
-        PreHideNativeCaptionIfTracked(hwnd, msg, wParam);
+        PreHandleDefProcTransition(hwnd, msg, wParam);
     }
     LRESULT res = g_origDefWindowProcW(hwnd, msg, wParam, lParam);
-    if (tracked && msg != WM_SYSCOMMAND) {
+    if (tracked && msg != WM_SYSCOMMAND && msg != WM_ENTERSIZEMOVE) {
         LastErrorGuard postErr;
-        DWORD ex = 0;
-        SafeUpdateTitlebar(hwnd, msg, wParam, &ex);
-        if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::DefWindowProcW", ex);
+        if (msg == WM_EXITSIZEMOVE) {
+            HandleExitSizeMove(hwnd);
+        } else {
+            DWORD ex = 0;
+            SafeUpdateTitlebar(hwnd, msg, wParam, &ex);
+            if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::DefWindowProcW", ex);
+        }
     }
     return res;
 }
@@ -1155,14 +1457,18 @@ LRESULT WINAPI Hook_DefWindowProcA(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
     const bool tracked = IsTrackedTitlebarMessage(msg) && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook();
     if (tracked) {
         LastErrorGuard preErr;
-        PreHideNativeCaptionIfTracked(hwnd, msg, wParam);
+        PreHandleDefProcTransition(hwnd, msg, wParam);
     }
     LRESULT res = g_origDefWindowProcA(hwnd, msg, wParam, lParam);
-    if (tracked && msg != WM_SYSCOMMAND) {
+    if (tracked && msg != WM_SYSCOMMAND && msg != WM_ENTERSIZEMOVE) {
         LastErrorGuard postErr;
-        DWORD ex = 0;
-        SafeUpdateTitlebar(hwnd, msg, wParam, &ex);
-        if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::DefWindowProcA", ex);
+        if (msg == WM_EXITSIZEMOVE) {
+            HandleExitSizeMove(hwnd);
+        } else {
+            DWORD ex = 0;
+            SafeUpdateTitlebar(hwnd, msg, wParam, &ex);
+            if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::DefWindowProcA", ex);
+        }
     }
     return res;
 }
@@ -1171,14 +1477,18 @@ LRESULT WINAPI Hook_DefDlgProcW(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     const bool tracked = IsTrackedTitlebarMessage(msg) && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook();
     if (tracked) {
         LastErrorGuard preErr;
-        PreHideNativeCaptionIfTracked(hwnd, msg, wParam);
+        PreHandleDefProcTransition(hwnd, msg, wParam);
     }
     LRESULT res = g_origDefDlgProcW(hwnd, msg, wParam, lParam);
-    if (tracked && msg != WM_SYSCOMMAND) {
+    if (tracked && msg != WM_SYSCOMMAND && msg != WM_ENTERSIZEMOVE) {
         LastErrorGuard postErr;
-        DWORD ex = 0;
-        SafeUpdateTitlebar(hwnd, msg, wParam, &ex);
-        if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::DefDlgProcW", ex);
+        if (msg == WM_EXITSIZEMOVE) {
+            HandleExitSizeMove(hwnd);
+        } else {
+            DWORD ex = 0;
+            SafeUpdateTitlebar(hwnd, msg, wParam, &ex);
+            if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::DefDlgProcW", ex);
+        }
     }
     return res;
 }
@@ -1206,8 +1516,6 @@ void UpdateOrDispatchFromExternalApi(HWND hwnd, UINT msg, WPARAM wParam, const w
         return;
     }
     if (!isSameThread && GetWindowThreadProcessId(hwnd, nullptr) != curTid) {
-        // Never create/mutate overlays from a non-UI thread (e.g. conhost I/O worker calling SetWindowTextW);
-        // the target UI thread already handles WM_SETTEXT / WM_SHOWWINDOW / WM_NCPAINT on its own thread!
         return;
     }
     DWORD ex = 0;
@@ -1228,11 +1536,11 @@ BOOL WINAPI Hook_ShowWindow(HWND hwnd, int nCmdShow) {
             }
         }
         if (sameThread) {
-            if (nCmdShow == SW_MINIMIZE || nCmdShow == SW_SHOWMINIMIZED || nCmdShow == SW_FORCEMINIMIZE) {
-                PreSuppressOverlayForTransition(hwnd, false);
+            if (nCmdShow == SW_MINIMIZE || nCmdShow == SW_SHOWMINIMIZED || nCmdShow == SW_FORCEMINIMIZE || nCmdShow == SW_HIDE) {
+                EnterNativeHandoff(hwnd, false, false);
             } else if (nCmdShow == SW_MAXIMIZE || nCmdShow == SW_SHOWMAXIMIZED || nCmdShow == SW_RESTORE ||
                        (nCmdShow == SW_SHOWNORMAL && (IsIconic(hwnd) || IsZoomed(hwnd)))) {
-                PreSuppressOverlayForTransition(hwnd, true);
+                EnterNativeHandoff(hwnd, false, true);
             }
         }
     }
@@ -1287,10 +1595,6 @@ bool InstallTitlebarHooks() {
         void* target = reinterpret_cast<void*>(GetProcAddress(hUser32, name));
         if (!target) return false;
 #if !defined(_WIN64)
-        // On 32-bit WoW64 Windows 11, user32!DefWindowProcW/A and DefDlgProcW forward to
-        // ntdll!NtdllDefWindowProc_* which is `FF 25 <imm32>` (jmp dword ptr [pRealFn]).
-        // win32k dispatches directly to *pRealFn (user32!RealDefWindowProc*), so follow the
-        // indirect jump to hook the actual implementation for both direct and SendMessageW paths!
         const uint8_t* bytes = static_cast<const uint8_t*>(target);
         if (bytes[0] == 0xFF && bytes[1] == 0x25) {
             uint32_t ptrAddr = 0;
@@ -1353,21 +1657,19 @@ void UninstallTitlebarHooks() {
     rem(g_targetDefWindowProcA);
     rem(g_targetDefWindowProcW);
 
-    // Unhook all per-thread WH_CALLWNDPROCRET hooks outside g_overlayMutex first
-    std::vector<HHOOK> hooksToRemove;
+    std::vector<ThreadHookPair> hooksToRemove;
     {
         std::lock_guard<std::mutex> lock(g_overlayMutex);
-        hooksToRemove.reserve(g_threadCwpRetHooks.size());
-        for (const auto& kv : g_threadCwpRetHooks) {
-            if (kv.second) hooksToRemove.push_back(kv.second);
+        hooksToRemove.reserve(g_threadHooks.size());
+        for (const auto& kv : g_threadHooks) {
+            hooksToRemove.push_back(kv.second);
         }
-        g_threadCwpRetHooks.clear();
+        g_threadHooks.clear();
     }
-    for (HHOOK h : hooksToRemove) {
-        UnhookWindowsHookEx(h);
+    for (const auto& pair : hooksToRemove) {
+        UnhookThreadPair(pair);
     }
 
-    // Cleanly restore native DWM caption text and destroy any active overlays
     std::lock_guard<std::mutex> lock(g_overlayMutex);
     for (auto& kv : g_overlays) {
         DetachOverlayLocked(kv.first, kv.second);

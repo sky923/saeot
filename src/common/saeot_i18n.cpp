@@ -109,34 +109,41 @@ void PopulateBuiltInKorean(StringMap& m) {
 
     // Tray tips & balloons
     m["tray.tip.active"]        = L"새옷 (saeot) ● 활성 (%s) | %s";
-    m["tray.tip.inactive"]      = L"새옷 (saeot) ○ 비활성 — Windows 기본 폰트";
-    m["tray.tip.stopped"]       = L"새옷 (saeot) ⚠ 중지됨 — 클릭하여 macOS 폰트 켜기";
+    m["tray.tip.inactive"]      = L"새옷 (saeot) ○ 일시 중지 — Windows 기본 폰트";
+    m["tray.tip.stopped"]       = L"새옷 (saeot) ⚠ 중지됨 — 우클릭 또는 더블클릭하여 설정 열기";
     m["tray.priv.admin"]        = L"관리자";
     m["tray.priv.user"]         = L"일반 권한";
     m["tray.priv.admin_full"]   = L"관리자 (전체 UI)";
     m["tray.priv.user_short"]   = L"일반 사용자";
 
-    m["balloon.active.title"]   = L"새옷 (saeot) 활성화됨";
+    m["app.toast.brand"]        = L"새옷 (saeot)";
+    m["balloon.active.title"]   = L"활성화됨";
     m["balloon.active.admin"]   = L"관리자 권한으로 모든 Windows 11 UI에 macOS 폰트가 적용됩니다.";
     m["balloon.active.user"]    = L"일반 권한으로 실행 중입니다. 전체 UI(WinUI/관리자 앱) 적용은 관리자 권한 실행을 권장합니다.";
-    m["balloon.off.title"]      = L"새옷 (saeot) 꺼짐 (Windows 기본)";
-    m["balloon.off.msg"]        = L"Windows 기본 폰트 렌더링으로 전환되었습니다.";
-    m["balloon.kill.title"]     = L"새옷 (saeot) 긴급 복구 완료";
+    m["balloon.svc_fail.title"] = L"백그라운드 엔진을 시작할 수 없음";
+    m["balloon.svc_fail.msg"]   = L"saeot_svc.exe 실행을 확인하지 못했습니다. 설치 폴더와 권한 상태를 확인해 주세요.";
+    m["balloon.off.title"]      = L"일시 중지됨 (Windows 기본)";
+    m["balloon.off.msg"]        = L"Windows 기본 폰트로 전환되었습니다. 트레이에서 언제든 다시 켤 수 있습니다.";
+    m["balloon.kill.title"]     = L"긴급 복구 완료";
     m["balloon.kill.msg"]       = L"즉시 Windows 기본 폰트로 복귀했습니다. 트레이에서 언제든 다시 켤 수 있습니다.";
+    m["balloon.stop_all.title"] = L"완전 종료됨";
+    m["balloon.stop_all.msg"]   = L"엔진과 트레이를 모두 종료하고 Windows 기본 폰트로 복원했습니다. 다시 사용하려면 새옷을 실행해 주세요.";
+    m["balloon.exit_tray.title"]= L"트레이 아이콘 닫힘";
+    m["balloon.exit_tray.msg"]  = L"트레이만 닫았습니다. 백그라운드 폰트 엔진은 계속 실행 중이며, 새옷을 다시 실행해 설정할 수 있습니다.";
     m["balloon.reset.title"]    = L"기본값으로 초기화 완료";
     m["balloon.reset.msg"]      = L"모든 폰트·픽셀 렌더링 설정이 기본값(macOS Sequoia · 그레이스케일)으로 복원되었습니다.";
     m["balloon.saved.title"]    = L"설정 저장 및 적용 완료";
     m["balloon.saved.msg"]      = L"현재 폰트 설정이 저장되어 다시 실행해도 그대로 유지됩니다.";
     m["balloon.ebdt_refreshed.title"] = L"EBDT 미러 캐시 갱신 완료";
     m["balloon.ebdt_refreshed.msg"]   = L"설치된 시스템 EBDT 폰트 미러 %zu/%zu개가 최신 상태로 갱신·검증되었습니다.";
-    m["balloon.diag.title"]           = L"새옷 (saeot) 호환성 문제 감지됨";
-    m["balloon.diag.msg"]             = L"'%s'에서 렌더링/훅 실패(%s)가 기록되었습니다. 설정 창의 [진단 로그...]에서 확인하세요.";
+    m["balloon.diag.title"]           = L"호환성 문제 감지됨";
+    m["balloon.diag.msg"]             = L"'%s'에서 렌더링/훅 실패(%s)가 기록되었습니다. 트레이 메뉴 또는 설정 창의 [진단 로그]에서 확인하세요.";
 
     // Tray Menu
     m["menu.status.active"]     = L"● 활성: 새옷 (%s) [실험적 버전]";
-    m["menu.status.inactive"]   = L"○ 비활성: Windows 기본 폰트";
+    m["menu.status.inactive"]   = L"○ 일시 중지: Windows 기본 폰트";
     m["menu.status.stopped"]    = L"⚠ 중지됨: 백그라운드 엔진 미실행";
-    m["menu.toggle.off"]        = L"새옷 끄기 (Windows 기본)";
+    m["menu.toggle.off"]        = L"새옷 일시 중지 (Windows 기본)";
     m["menu.toggle.on"]         = L"새옷 켜기 (macOS 폰트)";
     m["menu.open_settings"]     = L"설정 및 미리보기 열기...";
     m["menu.diag"]              = L"호환성 진단 로그 확인...";
@@ -146,8 +153,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["menu.pixel"]             = L"픽셀 모드";
     m["menu.reset"]             = L"폰트 설정 기본값으로 되돌리기";
     m["menu.emergency"]         = L"긴급 복구 (Ctrl+Alt+Shift+F12)";
-    m["menu.stop_all"]          = L"새옷 완전 중지";
-    m["menu.exit_tray"]         = L"트레이 아이콘만 닫기";
+    m["menu.stop_all"]          = L"새옷 완전히 끄기 (엔진·트레이 종료)";
+    m["menu.exit_tray"]         = L"트레이 아이콘만 닫기 (엔진 유지)";
 
     // GUI Control Panel
     m["gui.banner.active"]      = L"새옷 (saeot) macOS 폰트 활성화됨";
@@ -166,6 +173,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.chk.color_emoji"]    = L"컬러 이모지 적용";
     m["gui.chk.titlebar_emoji"] = L"레거시 타이틀바 컬러 이모지";
     m["gui.chk.ignore_ebdt"]    = L"EBDT 내장 비트맵 무시 (윤곽선)";
+    m["gui.chk.apply_to_tray"]  = L"새옷 설정·트레이 UI에도 적용";
     m["gui.ebdt.btn_refresh"]   = L"미러 갱신";
     m["gui.ebdt.btn_status"]    = L"폰트별 미러 확인...";
     m["gui.ebdt.ind_valid_active"] = L"EBDT 미러 유효 · 활성 (%zu/%zu 캐시 검증됨) — 폰트별 미러 선택 유효";
@@ -393,27 +401,34 @@ void PopulateBuiltInEnglish(StringMap& m) {
     // Tray tips & balloons
     m["tray.tip.active"]        = L"saeot ● Active (%s) | %s";
     m["tray.tip.inactive"]      = L"saeot ○ Paused — Windows Native Fonts";
-    m["tray.tip.stopped"]       = L"saeot ⚠ Stopped — Click to enable macOS fonts";
+    m["tray.tip.stopped"]       = L"saeot ⚠ Stopped — Right-click or double-click to open";
     m["tray.priv.admin"]        = L"Admin";
     m["tray.priv.user"]         = L"Standard User";
     m["tray.priv.admin_full"]   = L"Administrator (Full UI)";
     m["tray.priv.user_short"]   = L"Standard User";
 
-    m["balloon.active.title"]   = L"saeot Enabled";
+    m["app.toast.brand"]        = L"saeot";
+    m["balloon.active.title"]   = L"Enabled";
     m["balloon.active.admin"]   = L"macOS font rendering is active across all Windows 11 UI (Admin mode).";
     m["balloon.active.user"]    = L"Running as Standard User. Run install.ps1 as Administrator for WinUI/UWP & elevated apps.";
-    m["balloon.off.title"]      = L"saeot Paused (Windows Native)";
-    m["balloon.off.msg"]        = L"Switched immediately to Windows native font rendering.";
-    m["balloon.kill.title"]     = L"saeot Emergency Recovery Complete";
+    m["balloon.svc_fail.title"] = L"Background Engine Could Not Start";
+    m["balloon.svc_fail.msg"]   = L"Could not start saeot_svc.exe. Please check the install folder and permissions.";
+    m["balloon.off.title"]      = L"Paused (Windows Native)";
+    m["balloon.off.msg"]        = L"Switched to Windows native fonts. Re-enable anytime from the tray.";
+    m["balloon.kill.title"]     = L"Emergency Recovery Complete";
     m["balloon.kill.msg"]       = L"Restored Windows native fonts immediately. Re-enable anytime from the tray.";
+    m["balloon.stop_all.title"] = L"Exited Completely";
+    m["balloon.stop_all.msg"]   = L"Stopped the background engine and tray, and restored Windows native fonts. Launch saeot again to re-enable.";
+    m["balloon.exit_tray.title"]= L"Tray Icon Closed";
+    m["balloon.exit_tray.msg"]  = L"Closed the tray icon only. The background font engine is still running; launch saeot to reopen settings.";
     m["balloon.reset.title"]    = L"Settings Reset to Defaults";
     m["balloon.reset.msg"]      = L"All font & pixel rendering options have been restored to factory defaults (macOS Sequoia · Grayscale).";
     m["balloon.saved.title"]    = L"Settings Saved & Applied";
     m["balloon.saved.msg"]      = L"Your font settings have been saved and will persist across restarts.";
     m["balloon.ebdt_refreshed.title"] = L"EBDT Mirror Cache Refreshed";
     m["balloon.ebdt_refreshed.msg"]   = L"Rebuilt and verified %zu/%zu installed EBDT font mirrors cleanly.";
-    m["balloon.diag.title"]           = L"saeot Compatibility Issue Detected";
-    m["balloon.diag.msg"]             = L"'%s' recorded a rendering/hook failure (%s). Open [Diag Log...] in Settings to inspect.";
+    m["balloon.diag.title"]           = L"Compatibility Issue Detected";
+    m["balloon.diag.msg"]             = L"'%s' recorded a rendering/hook failure (%s). Open [Diag Log] from the tray menu or Settings.";
 
     // Tray Menu
     m["menu.status.active"]     = L"● Active: saeot (%s) [Experimental]";
@@ -429,8 +444,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["menu.pixel"]             = L"Pixel Mode";
     m["menu.reset"]             = L"Reset Font Settings to Defaults";
     m["menu.emergency"]         = L"Emergency Revert (Ctrl+Alt+Shift+F12)";
-    m["menu.stop_all"]          = L"Stop saeot Completely";
-    m["menu.exit_tray"]         = L"Close Tray Icon Only";
+    m["menu.stop_all"]          = L"Exit saeot Completely (Stop Engine & Tray)";
+    m["menu.exit_tray"]         = L"Close Tray Only (Keep Engine Running)";
 
     // GUI Control Panel
     m["gui.banner.active"]      = L"saeot macOS Font Rendering Active";
@@ -449,6 +464,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.chk.color_emoji"]    = L"Enable Color Emoji";
     m["gui.chk.titlebar_emoji"] = L"Legacy Titlebar Color Emoji";
     m["gui.chk.ignore_ebdt"]    = L"Ignore EBDT Bitmaps (Outlines)";
+    m["gui.chk.apply_to_tray"]  = L"Apply to saeot Settings & Tray UI";
     m["gui.ebdt.btn_refresh"]   = L"Refresh Mirrors";
     m["gui.ebdt.btn_status"]    = L"Per-Font Mirrors...";
     m["gui.ebdt.ind_valid_active"] = L"EBDT Mirrors Valid · Active (%zu/%zu verified) — Per-font mirror selection active";

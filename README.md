@@ -38,7 +38,7 @@ flowchart LR
 | 영역 | 핵심 기능 |
 |---|---|
 | **전 아키텍처 네이티브** | Windows 11 `x64` · `x86`(MinHook) · `ARM64`(자체 인라인 트램펄린) `/MT` 정적 빌드, 외부 DLL 의존성 **0개** |
-| **전 계층 렌더링** | GDI(`ExtTextOut`/`GetGlyphOutline`/`XFORM`), Uniscribe(`ScriptTextOut` `fNoGlyphIndex` 준수), DirectWrite(`dwrite`/`DWriteCore`/`BitmapRenderTarget`), Direct2D 1.1+, GDI+, 가시 `conhost.exe`(`cmd`/`pwsh`), 레거시 Win32 타이틀바 |
+| **전 계층 렌더링** | GDI(`ExtTextOut`/`GetGlyphOutline`/`XFORM`), Uniscribe(`ScriptTextOut` `fNoGlyphIndex` 준수), DirectWrite(`dwrite`/`DWriteCore`/`BitmapRenderTarget`), Direct2D 1.1+, GDI+, 가시 `conhost.exe`(`cmd`/`pwsh`), 레거시 Win32 타이틀바(Smart 1:1 Lockstep + DWM Handoff), 설정 창·트레이 자체 렌더링(`ApplyToTray`) |
 | **심볼 · 다국어 · 컬러 이모지** | `SYMBOL_CHARSET`(`Webdings`/`Wingdings`/`Symbol`/`Marlett`) FreeType 렌더링, 문자셋별 8슬롯 제로카피 다국어 폴백(`GB2312`·`Big5`·`Shift-JIS`·`Thai`·`Arabic` 등), `COLRv1`/`COLRv0`/`sbix`/`CBDT` 풀컬러 이모지 |
 | **픽셀 · EBDT 제어** | 그레이스케일·LCD(RGB/BGR)·Aliased 1-bit, 힌팅(`없음`/`약하게`/`표준`), 서브픽셀(`1`/`2`/`4`/`8`), EBDT 내장 비트맵 무시(Chrome·Edge CIG용 `ebdt_cache` 미러 포함), 설정 자동 저장 및 원클릭 복원 |
 | **진단 · 안전장치** | `LastErrorGuard` 전역 `GetLastError()` 보존, 커널 샌드박스(`CIG`/`Win32kLockdown`/`Untrusted`) 존중, SEH 서킷 브레이커, 분리형 오류 로그(`saeot_errors.jsonl`) + 전용 EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` 0.001초 복구 |
@@ -58,7 +58,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. 전체 아키텍처 Release 빌드 및 ZIP 패키징 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 200항목 자동화 검증 스위트 실행 [일반 권한]
+# 4. 50항목 핵심 자동화 검증 스위트 실행 [일반 권한]
 .\dist\saeot_tests.exe
 
 # 5. 설치 및 자동 시작 등록 [★ 관리자 권한 권장]
@@ -72,7 +72,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 | 작업 | 명령어 | 권장 권한 | 설명 |
 |---|---|---|---|
 | **빌드 & 패키징** | `pwsh -File .\scripts\build.ps1 -Arch all -Package` | **일반 권한** | x64/x86/ARM64 빌드·핫스왑(ACL 자동 유지) + ZIP/SHA256 생성 |
-| **테스트** | `.\dist\saeot_tests.exe` | **일반 권한** | **200항목** 자동 검증 + 시각 비교 이미지 생성 |
+| **테스트** | `.\dist\saeot_tests.exe` | **일반 권한** | **50항목** 핵심 기능·회귀 자동 검증 스위트 (x64 · x86) |
 | **설치 / 제거** | `.\scripts\install.ps1` / `.\scripts\uninstall.ps1` | **★ 관리자 권한 권장** | WinUI 3/UWP·작업 표시줄까지 적용 + Task Scheduler 등록/삭제 |
 | **켜기 / 끄기 / 설정 창** | `saeot_cli on` / `off` / `gui` | 일반 *(전체 UI는 관리자 권장)* | 즉시 활성화/순정 전환 및 Per-Monitor DPI v2 설정 창 열기 |
 | **상태 / 앱 진단** | `saeot_cli status` / `diagnose [필터]` | **일반 권한** | 활성·권한·EBDT·CIG·실패 감지 상태 및 앱별 훅(`HOOKED`/`CIG`/`SANDBOX`/`HEADLESS`) 확인 |

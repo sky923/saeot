@@ -16,7 +16,7 @@
 ```mermaid
 flowchart TB
     subgraph CTRL["사용자 제어 계층"]
-        TRAY["saeot_tray.exe\n상태 배지(옷) · 미리보기 · EBDT/진단 검사 창 · F12 단축키"]
+        TRAY["saeot_tray.exe\n제품 배지(옷 · saeot.Desktop) · 미리보기\n자체 렌더링(ApplyToTray) · EBDT/진단 창 · F12"]
         CLI["saeot_cli.exe\non/off · status · diagnose · logs · terms · ebdt"]
     end
 
@@ -96,12 +96,12 @@ sequenceDiagram
 |---|---|---|
 | `src/common/` | `saeot_common.lib` | 공유 메모리 IPC v2, INI 설정 영구 저장, 구조화 JSONL 진단 로거(`saeot_diag.jsonl`/`saeot_errors.jsonl`) & 한/영 오류 코드 해설, EBDT 미러 캐시, PE/모듈/커널 샌드박스/가시 콘솔 탐지기(`saeot_process_probe`), 워치독·`Avalon.Graphics` 백업/복원 |
 | `src/engine/` | `saeot_engine.lib` | FreeType 2.13.3 정적 링크 macOS 엔진, 제로카피 파일 매핑 로더, 광학 스템 다크닝, X/Y 분수 서브픽셀 캐시, 감마 LUT 블렌더, 컬러 이모지(`COLRv1`/`COLRv0`/`sbix`/`CBDT`), `FT_ENCODING_MS_SYMBOL`, 8슬롯 다국어 폴백 캐스케이드 |
-| `src/hook/` | `saeot_hook64.dll`<br>`saeot_hook32.dll`<br>`saeot_hookarm64.dll` | 외부 DLL 의존성 0개(`/MT`). GDI/Uniscribe(`ScriptTextOut` `fNoGlyphIndex` 준수·`SYMBOL_CHARSET`·`GetGlyphOutline`·`XFORM`), DirectWrite(`dwrite`/`DWriteCore`·`BitmapRenderTarget`·EBDT 미러), Direct2D 1.1+, GDI+, `CreateProcess` 조기 APC(`IsWow64Process2` 검증), `LastErrorGuard`, `LoadLibraryExW`+`LdrRegisterDllNotification`, 레거시 타이틀바 오버레이 |
+| `src/hook/` | `saeot_hook64.dll`<br>`saeot_hook32.dll`<br>`saeot_hookarm64.dll` | 외부 DLL 의존성 0개(`/MT`). GDI/Uniscribe(`ScriptTextOut` `fNoGlyphIndex` 준수·`SYMBOL_CHARSET`·`GetGlyphOutline`·`XFORM`), DirectWrite(`dwrite`/`DWriteCore`·`BitmapRenderTarget`·EBDT 미러), Direct2D 1.1+, GDI+, `CreateProcess` 조기 APC(`IsWow64Process2` 검증), `LastErrorGuard`, `LoadLibraryExW`+`LdrRegisterDllNotification`, 레거시 타이틀바 Smart 1:1 Lockstep + DWM Handoff, `SaeotSetProcessEnabled` 프로세스 단위 실시간 토글 |
 | `src/service/` | `saeot_svc.exe`<br>`saeot_helper32.exe` | 이벤트 기반 초경량 일반화 인젝터, BFS 프로세스 트리·가시 `conhost.exe` 선별 주입, 커널 샌드박스(CIG/`Win32kLockdown`/`Untrusted`)·비가시 CUI·정상 종료/`LowerToken()` 레이스 필터링, `Avalon.Graphics`/EBDT 미러 동기화 |
-| `src/tray/` | `saeot_tray.exe` | Per-Monitor DPI v2 설정 창, 한국어 `옷` 상태 배지(초록/회색/주황), `TaskbarCreated` 자동 재등록, 실시간 미리보기, 전용 EBDT 미러·진단 로그 검사 모달 창, 사용자 약관, `Ctrl+Alt+Shift+F12` 단축키 |
+| `src/tray/` | `saeot_tray.exe` | Per-Monitor DPI v2 설정 창, 임베드 `saeot.ico`·`VERSIONINFO`·`AppUserModelID(saeot.Desktop)` 기반 `새옷 (saeot)` 알림 아이덴티티, 한국어 `옷` 상태 배지(초록/회색/주황), 설정 창·트레이 자체 렌더링(`ApplyToTray`) 실시간 토글, 전용 EBDT 미러·진단 로그 검사 모달 창, 사용자 약관, `Ctrl+Alt+Shift+F12` 단축키 |
 | `src/cli/` | `saeot_cli.exe` | CLI 제어(`on`/`off`/`status`/`diagnose`/`logs`/`terms`/`style`/`pixel`/`hinting`/`subpixel`/`lcdfilter`/`ebdt`/`lang`/`reset`/`gui`/`stop`/`install`/`uninstall`) |
 | `scripts/` | `build.ps1`, `install.ps1`<br>`uninstall.ps1`, `restore-native.ps1` | x64/x86/ARM64 통합 빌드·핫스왑(AppContainer/LPAC ACL 자동 유지), 설치/제거, 바이너리 독립 순정 복구 스크립트 |
-| `tests/` | `saeot_tests.exe` | **200항목** 자동화 검증 스위트 (`SYMBOL_CHARSET` `Marlett`/`Webdings`, `GB2312` `SimSun-ExtG` 폴백, `ScriptTextOut` `fNoGlyphIndex=1`, `LastError` 보존, 커널 샌드박스 분류기, 분리형 진단 로깅·약관, `conhost.exe`, EBDT 미러, 타이틀바 오버레이 등) |
+| `tests/` | `saeot_tests.exe` | **50항목** 핵심 기능·회귀 자동화 검증 스위트 (중복·BMP 덤프 제거 경량화 — IPC, 설정/약관, FreeType/이모지, GDI/DirectWrite/Skia/EBDT, `SYMBOL_CHARSET`, `GB2312`, `ScriptTextOut`, 타이틀바 1:1 Lockstep/DWM Handoff, `conhost.exe`, `LastError` 보존, `SaeotSetProcessEnabled`, 분리형 진단 로깅) |
 
 ---
 

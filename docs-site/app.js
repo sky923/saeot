@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v1.4.14-experimental";
+  const FALLBACK_TAG = "v1.4.15-experimental";
   const CACHE_KEY = "saeot_gh_cache_v2";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 

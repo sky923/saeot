@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 1.4.14 LANGUAGES C CXX)
+project(saeot VERSION 1.4.15 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -125,11 +125,13 @@ add_executable(saeot_svc WIN32
     src/service/injector.h
     src/service/injector.cpp
     src/service/main.cpp
+    src/service/saeot_svc.rc
 )
 target_link_libraries(saeot_svc PRIVATE saeot_common user32 advapi32)
 
 add_executable(saeot_tray WIN32
     src/tray/main.cpp
+    src/tray/saeot_tray.rc
 )
 target_link_libraries(saeot_tray PRIVATE saeot_engine saeot_common user32 gdi32 shell32 comctl32 dwmapi)
 

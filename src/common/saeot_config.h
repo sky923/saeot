@@ -7,8 +7,9 @@
 namespace saeot {
 
 struct SaeotGeneralSettings {
-    bool         enabled  = true;
-    std::wstring language = L"auto"; // "auto", "ko", "en", or any lang/*.lang code
+    bool         enabled     = true;
+    std::wstring language    = L"auto"; // "auto", "ko", "en", or any lang/*.lang code
+    bool         applyToTray = true;    // true = apply macOS font rendering to saeot Settings & tray UI itself
 };
 
 // System shared data dir (%ProgramData%\saeot) and user-writable data dir (%LOCALAPPDATA%\saeot)

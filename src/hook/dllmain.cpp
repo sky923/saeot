@@ -284,13 +284,21 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         return false;
     }
 
-    // Safety Check 2: Never hook mandatory excluded processes (unless explicitly called in standalone test mode)
+    // Safety Check 2: Never hook mandatory excluded processes (unless explicitly called in standalone test mode,
+    // or saeot_tray.exe explicitly opting into self-rendering via General.ApplyToTray)
     std::vector<std::wstring> userExclusions;
+    std::wstring procName = GetCurrentProcessNameLower();
+    const bool isSelfTray = (procName == L"saeot_tray.exe");
     if (!standaloneMode) {
-        std::wstring procName = GetCurrentProcessNameLower();
         SaeotConfig diskCfg{};
-        LoadConfigFromIni(GetDefaultConfigPath(), diskCfg, &userExclusions);
-        if (IsProcessExcluded(procName, userExclusions)) {
+        SaeotGeneralSettings diskGeneral{};
+        LoadConfigFromIni(GetDefaultConfigPath(), diskCfg, &userExclusions, &diskGeneral);
+        if (isSelfTray) {
+            if (!diskGeneral.applyToTray) {
+                state.initialized.store(false);
+                return false;
+            }
+        } else if (IsProcessExcluded(procName, userExclusions)) {
             state.initialized.store(false);
             return false;
         }
@@ -337,7 +345,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     bool d2dOk = InstallDirect2DHooks();
     bool gpOk  = InstallGdiPlusHooks();
     bool tbOk  = InstallTitlebarHooks();
-    bool prOk  = InstallProcessHooks(userExclusions);
+    bool prOk  = isSelfTray ? false : InstallProcessHooks(userExclusions);
 
     // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/dwritecore/d2d1/gdiplus
     HMODULE hKernelBase = GetModuleHandleW(L"kernelbase.dll");
@@ -440,6 +448,14 @@ static DWORD WINAPI DeferredInitThread(LPVOID) {
 // ============================================================================
 extern "C" {
 
+#if !defined(_WIN64)
+#pragma comment(linker, "/export:SaeotHookInit=_SaeotHookInit@4")
+#pragma comment(linker, "/export:SaeotHookShutdown=_SaeotHookShutdown@0")
+#pragma comment(linker, "/export:SaeotSetStandaloneActive=_SaeotSetStandaloneActive@4")
+#pragma comment(linker, "/export:SaeotSetProcessEnabled=_SaeotSetProcessEnabled@4")
+#pragma comment(linker, "/export:SaeotIsCircuitBroken=_SaeotIsCircuitBroken@0")
+#endif
+
 __declspec(dllexport) BOOL WINAPI SaeotHookInit(BOOL standaloneMode) {
     return saeot::hook::InitializeAllHooksInternal(standaloneMode != FALSE) ? TRUE : FALSE;
 }
@@ -450,6 +466,11 @@ __declspec(dllexport) void WINAPI SaeotHookShutdown() {
 
 __declspec(dllexport) void WINAPI SaeotSetStandaloneActive(BOOL active) {
     saeot::hook::GetHookState().standaloneEnabled.store(active != FALSE, std::memory_order_release);
+}
+
+__declspec(dllexport) void WINAPI SaeotSetProcessEnabled(BOOL enabled) {
+    saeot::hook::GetHookState().localEnabled.store(enabled != FALSE, std::memory_order_release);
+    saeot::hook::RefreshCurrentProcessTitlebars();
 }
 
 __declspec(dllexport) BOOL WINAPI SaeotIsCircuitBroken() {

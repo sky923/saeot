@@ -134,6 +134,7 @@ void HookRuntimeState::TryReconnectSharedIfNeeded() noexcept {
 
 static bool IsGlobalActive(HookRuntimeState& s) noexcept {
     if (s.shuttingDown.load(std::memory_order_relaxed)) return false;
+    if (!s.localEnabled.load(std::memory_order_relaxed)) return false;
     if (s.processCircuitBroken.load(std::memory_order_relaxed)) return false;
 
     if (!s.shared.IsValid() && !s.standaloneEnabled.load(std::memory_order_relaxed)) {

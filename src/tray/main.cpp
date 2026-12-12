@@ -4,6 +4,7 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
@@ -35,6 +36,7 @@ constexpr UINT kTrayIconId          = 1;
 constexpr UINT_PTR kSyncTimerId     = 10;
 constexpr UINT_PTR kTrayRetryTimerId = 11;
 constexpr int  kHotkeyEmergency     = 9001; // Ctrl + Alt + Shift + F12
+constexpr wchar_t kAppUserModelId[] = L"saeot.Desktop";
 
 UINT g_wmTaskbarCreated = 0;
 
@@ -79,6 +81,7 @@ enum CtrlId : int {
     kCtrlColorEmojiChk      = 2020,
     kCtrlTitlebarEmojiChk   = 2008,
     kCtrlIgnoreEbdtChk      = 2026,
+    kCtrlApplyToTrayChk     = 2031,
     kCtrlEbdtStatusBtn      = 2027,
     kCtrlEbdtRefreshBtn     = 2028,
     kCtrlDiagLogBtn         = 2029,
@@ -107,6 +110,10 @@ struct TrayAppState {
     HICON iconActive = nullptr;
     HICON iconInactive = nullptr;
     HICON iconStopped = nullptr;
+    HICON balloonIconInfo = nullptr;
+    HICON balloonIconWarn = nullptr;
+    HMODULE hSelfHookDll  = nullptr;
+    bool    selfHookReady = false;
     NOTIFYICONDATAW nid{};
     SharedControlHandle shared;
     SaeotConfig editingCfg{};
@@ -198,6 +205,58 @@ uint32_t ComboIndexToSubpixelPhases(int idx) noexcept {
 
 void PersistCurrentSettings() {
     SaveConfigToIni(GetDefaultConfigPath(), g_app.editingCfg, g_app.userExclusions, &g_app.generalSettings);
+}
+
+// Loads/toggles saeot_hook inside saeot_tray.exe itself when the user opts into
+// "Apply to saeot Settings & Tray UI" — instant live ON/OFF with zero restart and zero FreeLibrary races!
+void SyncSelfTrayHook(bool wantEnabled) {
+    using FnHookInit       = BOOL(WINAPI*)(BOOL);
+    using FnSetProcEnabled = void(WINAPI*)(BOOL);
+
+    if (wantEnabled && !g_app.selfHookReady) {
+        if (!g_app.hSelfHookDll) {
+#if defined(_M_ARM64)
+            const wchar_t* dllName = L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            const wchar_t* dllName = L"saeot_hook64.dll";
+#else
+            const wchar_t* dllName = L"saeot_hook32.dll";
+#endif
+            std::wstring dllPath = GetExecutableDirectory() + L"\\" + dllName;
+            g_app.hSelfHookDll = LoadLibraryW(dllPath.c_str());
+        }
+        if (g_app.hSelfHookDll) {
+            auto pInit = reinterpret_cast<FnHookInit>(GetProcAddress(g_app.hSelfHookDll, "SaeotHookInit"));
+            if (pInit && pInit(FALSE)) {
+                g_app.selfHookReady = true;
+            }
+        }
+    }
+
+    if (g_app.selfHookReady && g_app.hSelfHookDll) {
+        auto pSetEnabled = reinterpret_cast<FnSetProcEnabled>(GetProcAddress(g_app.hSelfHookDll, "SaeotSetProcessEnabled"));
+        if (pSetEnabled) {
+            pSetEnabled(wantEnabled ? TRUE : FALSE);
+        }
+    }
+
+    if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+        RedrawWindow(g_app.hwndPreview, nullptr, nullptr,
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME | RDW_UPDATENOW);
+    }
+}
+
+void ShutdownSelfTrayHook() {
+    if (g_app.hSelfHookDll) {
+        if (g_app.selfHookReady) {
+            using FnHookShutdown = void(WINAPI*)();
+            auto pShut = reinterpret_cast<FnHookShutdown>(GetProcAddress(g_app.hSelfHookDll, "SaeotHookShutdown"));
+            if (pShut) pShut();
+            g_app.selfHookReady = false;
+        }
+        FreeLibrary(g_app.hSelfHookDll);
+        g_app.hSelfHookDll = nullptr;
+    }
 }
 
 void RefreshEbdtMirrorStatus(bool ensureCached, bool forceRebuild = false) {
@@ -1305,8 +1364,71 @@ void ShowUserTermsDialog(HWND owner) {
 }
 
 // Creates a crisp 32x32 32-bit ARGB antialiased status badge icon for the tray & window
-HICON CreateStatusBadgeIcon(COLORREF bgColor, bool isWarning, bool isActive) {
-    constexpr int S = 32;
+std::wstring EnsureCachedBrandIconFile() {
+    wchar_t localApp[MAX_PATH]{};
+    DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, _countof(localApp));
+    if (len == 0 || len >= _countof(localApp)) return L"";
+
+    std::wstring dir = std::wstring(localApp, len) + L"\\saeot";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    std::wstring icoPath = dir + L"\\saeot.ico";
+
+    HRSRC hRes = FindResourceW(nullptr, MAKEINTRESOURCEW(2), RT_RCDATA);
+    if (!hRes) return L"";
+    DWORD resSize = SizeofResource(nullptr, hRes);
+    HGLOBAL hMem = LoadResource(nullptr, hRes);
+    const void* resData = hMem ? LockResource(hMem) : nullptr;
+    if (!resData || resSize == 0) return L"";
+
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (GetFileAttributesExW(icoPath.c_str(), GetFileExInfoStandard, &fad) &&
+        fad.nFileSizeHigh == 0 && fad.nFileSizeLow == resSize) {
+        return icoPath;
+    }
+
+    HANDLE hFile = CreateFileW(icoPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hFile != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        WriteFile(hFile, resData, resSize, &written, nullptr);
+        CloseHandle(hFile);
+        if (written == resSize) return icoPath;
+    }
+    return L"";
+}
+
+// Registers Windows 11 AppUserModelID + per-user display metadata (DisplayName + cached brand .ico)
+// so Windows Notification Center / Action Center shows "새옷 (saeot)" + our emerald "옷" emblem
+// instead of the raw executable filename "saeot_tray.exe"!
+void RegisterProductNotificationIdentity(bool setProcessAumid) {
+    if (setProcessAumid) {
+        SetCurrentProcessExplicitAppUserModelID(kAppUserModelId);
+    }
+
+    std::wstring displayName = i18n::Tr("app.toast.brand");
+    if (displayName.empty()) displayName = L"새옷 (saeot)";
+
+    std::wstring iconUri = EnsureCachedBrandIconFile();
+
+    HKEY hKey = nullptr;
+    std::wstring subKey = std::wstring(L"Software\\Classes\\AppUserModelId\\") + kAppUserModelId;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, subKey.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
+        RegSetValueExW(hKey, L"DisplayName", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(displayName.c_str()),
+            static_cast<DWORD>((displayName.size() + 1) * sizeof(wchar_t)));
+        if (!iconUri.empty()) {
+            RegSetValueExW(hKey, L"IconUri", 0, REG_SZ,
+                reinterpret_cast<const BYTE*>(iconUri.c_str()),
+                static_cast<DWORD>((iconUri.size() + 1) * sizeof(wchar_t)));
+        }
+        const wchar_t bgTransparent[] = L"0";
+        RegSetValueExW(hKey, L"IconBackgroundColor", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(bgTransparent),
+            static_cast<DWORD>(sizeof(bgTransparent)));
+        RegCloseKey(hKey);
+    }
+}
+
+HICON CreateStatusBadgeIcon(COLORREF bgColor, bool isWarning, bool isActive, int S = 32) {
     HDC screenDC = GetDC(nullptr);
     HDC memDC = CreateCompatibleDC(screenDC);
 
@@ -1324,15 +1446,16 @@ HICON CreateStatusBadgeIcon(COLORREF bgColor, bool isWarning, bool isActive) {
 
     HICON result = nullptr;
     if (hColor && bits && hMask) {
-        std::memset(bits, 0, S * S * 4);
+        std::memset(bits, 0, static_cast<size_t>(S) * static_cast<size_t>(S) * 4u);
         const uint8_t bgR = GetRValue(bgColor);
         const uint8_t bgG = GetGValue(bgColor);
         const uint8_t bgB = GetBValue(bgColor);
 
-        const float half = 13.5f;
-        const float rad  = 7.0f;
-        const float cx   = 15.5f;
-        const float cy   = 15.5f;
+        const float scale = static_cast<float>(S) / 32.0f;
+        const float half = 13.5f * scale;
+        const float rad  = 7.0f * scale;
+        const float cx   = (static_cast<float>(S) - 1.0f) * 0.5f;
+        const float cy   = (static_cast<float>(S) - 1.0f) * 0.5f;
 
         for (int y = 0; y < S; ++y) {
             for (int x = 0; x < S; ++x) {
@@ -1367,15 +1490,21 @@ HICON CreateStatusBadgeIcon(COLORREF bgColor, bool isWarning, bool isActive) {
         };
 
         if (isWarning) {
-            for (int y = 7; y <= 18; ++y)
-                for (int x = 14; x <= 17; ++x) setWhitePx(x, y);
-            for (int y = 21; y <= 24; ++y)
-                for (int x = 14; x <= 17; ++x) setWhitePx(x, y);
+            const int x0 = static_cast<int>(std::lround(14.0f * scale));
+            const int x1 = static_cast<int>(std::lround(17.0f * scale));
+            const int barY0 = static_cast<int>(std::lround(7.0f * scale));
+            const int barY1 = static_cast<int>(std::lround(18.0f * scale));
+            const int dotY0 = static_cast<int>(std::lround(21.0f * scale));
+            const int dotY1 = static_cast<int>(std::lround(24.0f * scale));
+            for (int y = barY0; y <= barY1; ++y)
+                for (int x = x0; x <= x1; ++x) setWhitePx(x, y);
+            for (int y = dotY0; y <= dotY1; ++y)
+                for (int x = x0; x <= x1; ++x) setWhitePx(x, y);
         } else {
-            // Crisp antialiased Korean "옷" (U+C637) glyph centered inside the 32x32 badge
+            // Crisp antialiased Korean "옷" (U+C637) glyph centered inside the SxS badge
             bool glyphDrawn = false;
             HFONT hGlyphFont = CreateFontW(
-                -22, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                -static_cast<int>(std::lround(22.0f * scale)), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
                 HANGEUL_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
                 ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Malgun Gothic");
             if (hGlyphFont) {
@@ -1513,7 +1642,15 @@ void ShowTrayBalloon(const std::wstring& title, const std::wstring& msg, DWORD f
     nid.uFlags = NIF_INFO;
     wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
     wcsncpy_s(nid.szInfo, msg.c_str(), _TRUNCATE);
-    nid.dwInfoFlags = flags;
+    HICON customIcon = ((flags & NIIF_ICON_MASK) == NIIF_WARNING || (flags & NIIF_ICON_MASK) == NIIF_ERROR)
+        ? g_app.balloonIconWarn
+        : g_app.balloonIconInfo;
+    if (customIcon) {
+        nid.hBalloonIcon = customIcon;
+        nid.dwInfoFlags  = NIIF_USER | NIIF_LARGE_ICON;
+    } else {
+        nid.dwInfoFlags  = flags;
+    }
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
@@ -1597,7 +1734,14 @@ void UpdateTrayIconAndTitle() {
 void PopulateLocalizedControlStrings(HWND hwnd);
 void SyncPreviewControls(HWND hwnd);
 
-void TriggerInstantRevertToNative(bool isEmergency) {
+enum class RevertNotifyMode {
+    kPause,
+    kEmergency,
+    kStopAll
+};
+
+void TriggerInstantRevertToNative(RevertNotifyMode mode) {
+    const bool isEmergency = (mode == RevertNotifyMode::kEmergency || mode == RevertNotifyMode::kStopAll);
     g_app.generalSettings.enabled = false;
     SaveEnabledStateToIni(false);
     if (g_app.shared.IsValid()) {
@@ -1608,9 +1752,12 @@ void TriggerInstantRevertToNative(bool isEmergency) {
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
 
-    if (isEmergency) {
+    if (mode == RevertNotifyMode::kEmergency) {
         LogMessage(L"Tray", L"Emergency Kill triggered. Reverted to native Windows rendering.");
         ShowTrayBalloon(i18n::Tr("balloon.kill.title"), i18n::Tr("balloon.kill.msg"), NIIF_WARNING);
+    } else if (mode == RevertNotifyMode::kStopAll) {
+        LogMessage(L"Tray", L"Full shutdown requested. Stopping background engine and tray.");
+        ShowTrayBalloon(i18n::Tr("balloon.stop_all.title"), i18n::Tr("balloon.stop_all.msg"), NIIF_INFO);
     } else {
         ShowTrayBalloon(i18n::Tr("balloon.off.title"), i18n::Tr("balloon.off.msg"), NIIF_INFO);
     }
@@ -1637,10 +1784,17 @@ void EnableMacOSRendering() {
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
 
-    ShowTrayBalloon(
-        i18n::Tr("balloon.active.title"),
-        IsServiceElevated() ? i18n::Tr("balloon.active.admin") : i18n::Tr("balloon.active.user"),
-        NIIF_INFO);
+    if (IsServiceRunning()) {
+        ShowTrayBalloon(
+            i18n::Tr("balloon.active.title"),
+            IsServiceElevated() ? i18n::Tr("balloon.active.admin") : i18n::Tr("balloon.active.user"),
+            NIIF_INFO);
+    } else {
+        ShowTrayBalloon(
+            i18n::Tr("balloon.svc_fail.title"),
+            i18n::Tr("balloon.svc_fail.msg"),
+            NIIF_WARNING);
+    }
 
     if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
         SyncPreviewControls(g_app.hwndPreview);
@@ -1795,6 +1949,7 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
     SetDlgItemTextW(hwnd, kCtrlColorEmojiChk,    i18n::Tr("gui.chk.color_emoji").c_str());
     SetDlgItemTextW(hwnd, kCtrlTitlebarEmojiChk, i18n::Tr("gui.chk.titlebar_emoji").c_str());
     SetDlgItemTextW(hwnd, kCtrlIgnoreEbdtChk,    i18n::Tr("gui.chk.ignore_ebdt").c_str());
+    SetDlgItemTextW(hwnd, kCtrlApplyToTrayChk,   i18n::Tr("gui.chk.apply_to_tray").c_str());
     SetDlgItemTextW(hwnd, kCtrlEbdtRefreshBtn,   i18n::Tr("gui.ebdt.btn_refresh").c_str());
     SetDlgItemTextW(hwnd, kCtrlEbdtStatusBtn,    i18n::Tr("gui.ebdt.btn_status").c_str());
     SetDlgItemTextW(hwnd, kCtrlDiagLogBtn,       i18n::Tr("gui.diag.btn_log").c_str());
@@ -1869,6 +2024,7 @@ void SyncPreviewControls(HWND hwnd) {
     SendDlgItemMessageW(hwnd, kCtrlColorEmojiChk, BM_SETCHECK, g_app.editingCfg.enableColorEmoji ? BST_CHECKED : BST_UNCHECKED, 0);
     SendDlgItemMessageW(hwnd, kCtrlTitlebarEmojiChk, BM_SETCHECK, g_app.editingCfg.enableTitlebarEmoji ? BST_CHECKED : BST_UNCHECKED, 0);
     SendDlgItemMessageW(hwnd, kCtrlIgnoreEbdtChk, BM_SETCHECK, g_app.editingCfg.ignoreEmbeddedBitmaps ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendDlgItemMessageW(hwnd, kCtrlApplyToTrayChk, BM_SETCHECK, g_app.generalSettings.applyToTray ? BST_CHECKED : BST_UNCHECKED, 0);
 
     SendDlgItemMessageW(hwnd, kCtrlStemSlider, TBM_SETPOS, TRUE, static_cast<LPARAM>(std::lround(g_app.editingCfg.stemDarkeningStrength * 100.0f)));
     SendDlgItemMessageW(hwnd, kCtrlGammaSlider, TBM_SETPOS, TRUE, static_cast<LPARAM>(std::lround(g_app.editingCfg.gamma * 100.0f)));
@@ -2022,7 +2178,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         indMsg = i18n::TrFmt("gui.ebdt.ind_standby", ebdtValid, ebdtTotal);
     }
 
-    const int indTop = ScaleDpi(252 + 136, dpi);
+    const int indTop = ScaleDpi(252 + 162, dpi);
     const int indH   = ScaleDpi(32, dpi);
     const int indLeft = ScaleDpi(20, dpi);
     const int indRight = ScaleDpi(600, dpi);
@@ -2070,7 +2226,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         diagMsg = i18n::Tr("gui.diag.ind_ok");
     }
 
-    const int diagTop = ScaleDpi(252 + 174, dpi);
+    const int diagTop = ScaleDpi(252 + 200, dpi);
     HBRUSH dBrush = CreateSolidBrush(diagBg);
     HPEN   dPen   = CreatePen(PS_SOLID, 1, diagBorder);
     oldBr = SelectObject(hdc, dBrush);
@@ -2138,35 +2294,36 @@ void LayoutControlWindowChildren(HWND hwnd, UINT dpi) {
     place(kCtrlLangLabel,       446, yBase + 72, 112, 22);
     place(kCtrlLangCombo,       562, yBase + 68, 300, 180);
 
-    // Row 4: Checkboxes
-    place(kCtrlColorEmojiChk,     20, yBase + 106, 200, 24);
-    place(kCtrlTitlebarEmojiChk, 230, yBase + 106, 280, 24);
-    place(kCtrlIgnoreEbdtChk,    520, yBase + 106, 342, 24);
+    // Row 4: Checkboxes (clean 2x2 grid)
+    place(kCtrlColorEmojiChk,     20, yBase + 104, 402, 24);
+    place(kCtrlTitlebarEmojiChk, 446, yBase + 104, 416, 24);
+    place(kCtrlIgnoreEbdtChk,     20, yBase + 130, 402, 24);
+    place(kCtrlApplyToTrayChk,   446, yBase + 130, 416, 24);
 
     // Row 4.5: EBDT Mirror Status Indicator Bar (painted 20..600) + Refresh & Per-Font Check Buttons
-    place(kCtrlEbdtRefreshBtn,   608, yBase + 138, 104, 28);
-    place(kCtrlEbdtStatusBtn,    718, yBase + 138, 144, 28);
+    place(kCtrlEbdtRefreshBtn,   608, yBase + 164, 104, 28);
+    place(kCtrlEbdtStatusBtn,    718, yBase + 164, 144, 28);
 
     // Row 4.75: Diagnostic Failure Alert / Experimental Notice Bar (painted 20..600) + Diag Log & User Terms Buttons
-    place(kCtrlDiagLogBtn,       608, yBase + 176, 124, 28);
-    place(kCtrlTermsBtn,         738, yBase + 176, 124, 28);
+    place(kCtrlDiagLogBtn,       608, yBase + 202, 124, 28);
+    place(kCtrlTermsBtn,         738, yBase + 202, 124, 28);
 
     // Row 5 & 6: Sliders (2x2 clean grid)
-    place(kCtrlStemLabel,           20, yBase + 220, 155, 22);
-    place(kCtrlStemSlider,         178, yBase + 216, 244, 28);
-    place(kCtrlGammaLabel,         446, yBase + 220, 148, 22);
-    place(kCtrlGammaSlider,        598, yBase + 216, 264, 28);
+    place(kCtrlStemLabel,           20, yBase + 246, 155, 22);
+    place(kCtrlStemSlider,         178, yBase + 242, 244, 28);
+    place(kCtrlGammaLabel,         446, yBase + 246, 148, 22);
+    place(kCtrlGammaSlider,        598, yBase + 242, 264, 28);
 
-    place(kCtrlContrastLabel,       20, yBase + 256, 155, 22);
-    place(kCtrlContrastSlider,     178, yBase + 252, 244, 28);
-    place(kCtrlDarkContrastLabel,  446, yBase + 256, 148, 22);
-    place(kCtrlDarkContrastSlider, 598, yBase + 252, 264, 28);
+    place(kCtrlContrastLabel,       20, yBase + 282, 155, 22);
+    place(kCtrlContrastSlider,     178, yBase + 278, 244, 28);
+    place(kCtrlDarkContrastLabel,  446, yBase + 282, 148, 22);
+    place(kCtrlDarkContrastSlider, 598, yBase + 278, 264, 28);
 
     // Action buttons (4 crisp buttons: Toggle | Save & Apply | Reset Defaults | Emergency Revert)
-    place(kCtrlToggleBtn,  20, yBase + 298, 250, 36);
-    place(kCtrlApplyBtn,  284, yBase + 298, 186, 36);
-    place(kCtrlResetBtn,  484, yBase + 298, 176, 36);
-    place(kCtrlRevertBtn, 674, yBase + 298, 188, 36);
+    place(kCtrlToggleBtn,  20, yBase + 324, 250, 36);
+    place(kCtrlApplyBtn,  284, yBase + 324, 186, 36);
+    place(kCtrlResetBtn,  484, yBase + 324, 176, 36);
+    place(kCtrlRevertBtn, 674, yBase + 324, 188, 36);
 }
 
 LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -2204,6 +2361,8 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlTitlebarEmojiChk)), g_app.hInst, nullptr);
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlIgnoreEbdtChk)), g_app.hInst, nullptr);
+            CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+                0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlApplyToTrayChk)), g_app.hInst, nullptr);
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlEbdtRefreshBtn)), g_app.hInst, nullptr);
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
@@ -2322,6 +2481,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     newPref = g_app.langList[static_cast<size_t>(sel - 1)].code;
                 }
                 i18n::SetLanguage(newPref);
+                RegisterProductNotificationIdentity(false);
                 g_app.generalSettings.language = i18n::GetLanguagePreference();
                 SaveLanguageToIni(g_app.generalSettings.language);
                 PopulateLocalizedControlStrings(hwnd);
@@ -2344,6 +2504,11 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 }
                 invalidatePreview();
                 InvalidateRect(hwnd, nullptr, FALSE);
+            } else if (id == kCtrlApplyToTrayChk && code == BN_CLICKED) {
+                LRESULT chk = SendDlgItemMessageW(hwnd, kCtrlApplyToTrayChk, BM_GETCHECK, 0, 0);
+                g_app.generalSettings.applyToTray = (chk == BST_CHECKED);
+                PersistCurrentSettings();
+                SyncSelfTrayHook(g_app.generalSettings.applyToTray);
             } else if (id == kCtrlEbdtRefreshBtn) {
                 RefreshEbdtMirrorStatus(true, /*forceRebuild=*/true);
                 BroadcastSystemFontRefresh();
@@ -2379,12 +2544,12 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 PerformResetToDefaults(true);
             } else if (id == kCtrlToggleBtn) {
                 if (QueryVisualState() == kVisualActive) {
-                    TriggerInstantRevertToNative(false);
+                    TriggerInstantRevertToNative(RevertNotifyMode::kPause);
                 } else {
                     EnableMacOSRendering();
                 }
             } else if (id == kCtrlRevertBtn) {
-                TriggerInstantRevertToNative(true);
+                TriggerInstantRevertToNative(RevertNotifyMode::kEmergency);
             }
             return 0;
         }
@@ -2432,13 +2597,13 @@ void OpenOrFocusPreviewWindow() {
         0, wc.lpszClassName,
         title.c_str(),
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, sysDpi), ScaleDpi(672, sysDpi),
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, sysDpi), ScaleDpi(698, sysDpi),
         nullptr, nullptr, g_app.hInst, nullptr);
 
     if (g_app.hwndPreview) {
         UINT wndDpi = GetDpiForWindow(g_app.hwndPreview);
         if (wndDpi != sysDpi) {
-            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(672, wndDpi),
+            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(698, wndDpi),
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             RecreateUiFontsForDpi(wndDpi);
             LayoutControlWindowChildren(g_app.hwndPreview, wndDpi);
@@ -2550,6 +2715,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     std::wstring diskLang = LoadLanguageFromIni();
                     if (_wcsicmp(diskLang.c_str(), i18n::GetLanguagePreference().c_str()) != 0) {
                         i18n::SetLanguage(diskLang);
+                        RegisterProductNotificationIdentity(false);
                         g_app.generalSettings.language = i18n::GetLanguagePreference();
                         if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
                             PopulateLocalizedControlStrings(g_app.hwndPreview);
@@ -2590,7 +2756,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             return 0;
         case WM_HOTKEY:
             if (wParam == kHotkeyEmergency) {
-                TriggerInstantRevertToNative(true);
+                TriggerInstantRevertToNative(RevertNotifyMode::kEmergency);
             }
             return 0;
         case WM_TRAYICON:
@@ -2603,7 +2769,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         case WM_COMMAND:
             switch (LOWORD(wParam)) {
                 case kCmdToggleActive:
-                    if (QueryVisualState() == kVisualActive) TriggerInstantRevertToNative(false);
+                    if (QueryVisualState() == kVisualActive) TriggerInstantRevertToNative(RevertNotifyMode::kPause);
                     else EnableMacOSRendering();
                     break;
                 case kCmdOpenPreview:    OpenOrFocusPreviewWindow(); break;
@@ -2618,14 +2784,24 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 case kCmdResetDefaults:  PerformResetToDefaults(true); break;
                 case kCmdShowDiagLog:    ShowDiagLogDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
                 case kCmdShowTerms:      ShowUserTermsDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
-                case kCmdEmergencyStop:  TriggerInstantRevertToNative(true); break;
+                case kCmdEmergencyStop:  TriggerInstantRevertToNative(RevertNotifyMode::kEmergency); break;
                 case kCmdStopAll:
-                    TriggerInstantRevertToNative(true);
+                    TriggerInstantRevertToNative(RevertNotifyMode::kStopAll);
                     StopBackgroundServiceCleanly();
-                    PostQuitMessage(0);
+                    if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+                        DestroyWindow(g_app.hwndPreview);
+                    }
+                    DestroyWindow(hwnd);
                     break;
                 case kCmdExitTrayOnly:
-                    PostQuitMessage(0);
+                    if (QueryVisualState() == kVisualActive) {
+                        ShowTrayBalloon(i18n::Tr("balloon.exit_tray.title"), i18n::Tr("balloon.exit_tray.msg"), NIIF_INFO);
+                        Sleep(120);
+                    }
+                    if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+                        DestroyWindow(g_app.hwndPreview);
+                    }
+                    DestroyWindow(hwnd);
                     break;
             }
             return 0;
@@ -2667,6 +2843,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     i18n::Initialize();
     LoadConfigFromIni(GetDefaultConfigPath(), g_app.editingCfg, &g_app.userExclusions, &g_app.generalSettings);
     i18n::SetLanguage(g_app.generalSettings.language);
+    RegisterProductNotificationIdentity(true);
 
     g_app.hInst = hInstance;
     RecreateUiFontsForDpi(GetDpiForSystem());
@@ -2674,6 +2851,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.iconActive   = CreateStatusBadgeIcon(RGB(16, 185, 129), false, true);
     g_app.iconInactive = CreateStatusBadgeIcon(RGB(100, 116, 139), false, false);
     g_app.iconStopped  = CreateStatusBadgeIcon(RGB(245, 158, 11), true, false);
+    g_app.balloonIconInfo = reinterpret_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR));
+    if (!g_app.balloonIconInfo) {
+        g_app.balloonIconInfo = CreateStatusBadgeIcon(RGB(16, 185, 129), false, true, 48);
+    }
+    g_app.balloonIconWarn = CreateStatusBadgeIcon(RGB(245, 158, 11), true, false, 48);
 
     g_app.shared.OpenExisting(false);
     if (g_app.shared.IsValid()) {
@@ -2688,11 +2870,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     wc.cbSize        = sizeof(wc);
     wc.lpfnWndProc   = TrayWndProc;
     wc.hInstance     = hInstance;
+    wc.hIcon         = g_app.balloonIconInfo ? g_app.balloonIconInfo : g_app.iconActive;
+    wc.hIconSm       = g_app.iconActive;
     wc.lpszClassName = kTrayWindowClass;
     RegisterClassExW(&wc);
 
     g_wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-    g_app.hwndTray = CreateWindowExW(0, kTrayWindowClass, L"saeot Tray", 0, 0, 0, 0, 0, nullptr, nullptr, hInstance, nullptr);
+    std::wstring trayWinTitle = i18n::Tr("app.toast.brand");
+    g_app.hwndTray = CreateWindowExW(0, kTrayWindowClass, trayWinTitle.c_str(), 0, 0, 0, 0, 0, nullptr, nullptr, hInstance, nullptr);
     if (g_app.hwndTray && g_wmTaskbarCreated != 0) {
         // Allow TaskbarCreated broadcast from medium-IL explorer.exe even if tray is launched elevated
         ChangeWindowMessageFilterEx(g_app.hwndTray, g_wmTaskbarCreated, MSGFLT_ALLOW, nullptr);
@@ -2704,6 +2889,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     EnsureTrayIconAdded();
     RefreshDiagFailureStatus(false);
     UpdateTrayIconAndTitle();
+    SyncSelfTrayHook(g_app.generalSettings.applyToTray);
 
     if (lpCmdLine && wcsstr(lpCmdLine, L"--preview")) {
         OpenOrFocusPreviewWindow();
@@ -2715,6 +2901,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         DispatchMessageW(&msg);
     }
 
+    ShutdownSelfTrayHook();
+
     if (g_app.shared.IsValid() && !g_app.shared.IsReadOnly()) {
         InterlockedExchange(&g_app.shared.Get()->trayPid, 0);
     }
@@ -2724,6 +2912,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     if (g_app.iconActive) DestroyIcon(g_app.iconActive);
     if (g_app.iconInactive) DestroyIcon(g_app.iconInactive);
     if (g_app.iconStopped) DestroyIcon(g_app.iconStopped);
+    if (g_app.balloonIconInfo) DestroyIcon(g_app.balloonIconInfo);
+    if (g_app.balloonIconWarn) DestroyIcon(g_app.balloonIconWarn);
     if (hSingle) CloseHandle(hSingle);
     return 0;
 }
