@@ -141,14 +141,62 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath) {
     return true;
 }
 
+bool IsSameRuntimeArchAsCurrentProcess(HANDLE hChildProcess) noexcept {
+    if (!hChildProcess) return false;
+    using FnIsWow64Process2 = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
+    HMODULE hK32 = GetModuleHandleW(L"kernel32.dll");
+    auto pIsWow64Process2 = hK32
+        ? reinterpret_cast<FnIsWow64Process2>(GetProcAddress(hK32, "IsWow64Process2"))
+        : nullptr;
+
+    if (pIsWow64Process2) {
+        USHORT selfProc = IMAGE_FILE_MACHINE_UNKNOWN, selfNative = IMAGE_FILE_MACHINE_UNKNOWN;
+        USHORT childProc = IMAGE_FILE_MACHINE_UNKNOWN, childNative = IMAGE_FILE_MACHINE_UNKNOWN;
+        if (pIsWow64Process2(GetCurrentProcess(), &selfProc, &selfNative) &&
+            pIsWow64Process2(hChildProcess, &childProc, &childNative)) {
+            return selfProc == childProc;
+        }
+    }
+
+    BOOL selfWow = FALSE, childWow = FALSE;
+    if (IsWow64Process(GetCurrentProcess(), &selfWow) &&
+        IsWow64Process(hChildProcess, &childWow)) {
+        return (selfWow != FALSE) == (childWow != FALSE);
+    }
+    return false;
+}
+
 bool QueueEarlyApcLoadLibrary_Impl(
     HANDLE hProcess, HANDLE hThread, DWORD childPid,
     const wchar_t* childExePath, const wchar_t* dllPath, size_t pathLen)
 {
     if (!hProcess || !hThread || !dllPath || pathLen == 0) return false;
 
-    // Never inject unsigned DLL into Code Integrity Guard (CIG) processes (Chrome/Edge renderers)
-    if (HasCodeIntegrityGuard(hProcess)) {
+    // Verify LIVE runtime architecture of the created child process!
+    // .NET AnyCPU executables carry a PE32 (IMAGE_FILE_MACHINE_I386) header on disk,
+    // yet Windows promotes them to native x64 at CreateProcess time — queueing a 32-bit
+    // WoW64 APC into an x64 child fails with ERROR_INVALID_HANDLE (6); let saeot_svc inject x64 cleanly.
+    if (!IsSameRuntimeArchAsCurrentProcess(hProcess)) {
+        DiagProcessInfo skipInfo{};
+        skipInfo.pid  = childPid;
+        skipInfo.path = childExePath ? childExePath : L"";
+        size_t sl = skipInfo.path.find_last_of(L"\\/");
+        skipInfo.proc = (sl != std::wstring::npos) ? skipInfo.path.substr(sl + 1) : skipInfo.path;
+        skipInfo.arch = GetCurrentBuildArchName();
+        skipInfo.subsystem = L"GUI";
+        DiagEvent skipEv{};
+        skipEv.level    = DiagLevel::Info;
+        skipEv.category = L"EARLY_APC";
+        skipEv.event    = L"early_apc_skipped_arch_mismatch";
+        skipEv.site     = L"QueueEarlyApcLoadLibrary_Impl";
+        skipEv.detail   = L"Child runtime architecture differs from parent (e.g. .NET AnyCPU promoted to x64); deferring to saeot_svc";
+        skipEv.target   = &skipInfo;
+        LogDiagEvent(skipEv);
+        return false;
+    }
+
+    // Never inject unsigned DLL into kernel-sandboxed processes (CIG / Win32kLockdown / Untrusted)
+    if (QueryProcessKernelSandboxBlock(hProcess) != KernelSandboxBlockReason::None) {
         return false;
     }
 

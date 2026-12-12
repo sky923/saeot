@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>다운로드 · 빌드 — 새옷 (saeot)</title>
+  <meta name="description" content="새옷(saeot) Windows 11 x64·ARM64·x86 실험적 버전 다운로드, SHA256 검증, CLI 가이드 및 소스 빌드 방법." />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("saeot_theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="./index.html">
+        <span class="brand-badge">옷</span>
+        <span>새옷 <span class="brand-en">saeot</span></span>
+      </a>
+      <nav id="navLinks" class="nav-links" aria-label="Primary">
+        <a href="./index.html" data-i18n="nav.home">홈</a>
+        <a href="./features.html" data-i18n="nav.features">기능 · 미리보기</a>
+        <a href="./download.html" class="active" data-i18n="nav.download">다운로드 · 빌드</a>
+        <a href="./diagnostics.html" data-i18n="nav.diagnostics">호환성 · 진단</a>
+        <a href="./terms.html" data-i18n="nav.terms">사용자 약관</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="pill-btn" href="https://github.com/sky923/saeot" target="_blank" rel="noopener">GitHub</a>
+        <button id="langToggle" class="pill-btn" type="button" title="Switch Language">EN</button>
+        <button id="themeToggle" class="pill-btn" type="button" title="Toggle Dark Mode">☾</button>
+        <button id="navMenuBtn" class="pill-btn nav-menu-btn" type="button" aria-label="Menu" aria-expanded="false">☰</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <div class="page-hero-top">
+          <span class="badge badge-amber" id="releaseBadge"><span class="badge-dot"></span>실험적 버전 · v1.4.13-experimental</span>
+          <a class="badge badge-green" id="heroStarPill" href="https://github.com/sky923/saeot/stargazers" target="_blank" rel="noopener">★ — Stars</a>
+        </div>
+        <h1 data-i18n="dl.hero.t">실험적 버전 다운로드 및 CLI · 빌드 가이드</h1>
+        <p data-i18n="dl.hero.d">사용 중인 Windows 11 아키텍처에 맞는 ZIP 패키지를 내려받아 바로 실행하거나 소스에서 직접 빌드할 수 있습니다.</p>
+      </div>
+    </section>
+
+    <!-- Download Cards -->
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="dl.sec.title">아키텍처별 최신 실험적 버전 패키지</h2>
+          <p id="releaseMeta" data-i18n="dl.loading">GitHub Releases에서 최신 빌드를 확인하는 중...</p>
+        </div>
+
+        <div class="dl-grid">
+          <article class="dl-card featured">
+            <div class="dl-arch">
+              <span>Windows 11 · x64</span>
+              <span class="rec-tag" data-i18n="dl.rec">일반 PC 권장</span>
+            </div>
+            <h3>saeot (x64 + WoW64 x86)</h3>
+            <p data-i18n="dl.x64.d">일반 Intel/AMD 64비트 Windows 11 PC용 통합 패키지입니다. 32비트 앱 지원 헬퍼(WoW64)가 포함됩니다.</p>
+            <div class="dl-meta" id="meta-x64">saeot-v1.4.13-experimental-win11-x64.zip</div>
+            <a id="link-x64" class="btn btn-primary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">ZIP 다운로드</a>
+          </article>
+
+          <article class="dl-card">
+            <div class="dl-arch"><span>Windows 11 · ARM64</span></div>
+            <h3>saeot (ARM64 Native)</h3>
+            <p data-i18n="dl.arm64.d">Snapdragon X, Surface Pro 등 Windows 11 on ARM 기기용 네이티브 인라인 훅 패키지입니다.</p>
+            <div class="dl-meta" id="meta-arm64">saeot-v1.4.13-experimental-win11-arm64.zip</div>
+            <a id="link-arm64" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">ZIP 다운로드</a>
+          </article>
+
+          <article class="dl-card">
+            <div class="dl-arch"><span>Windows 11 · x86</span></div>
+            <h3>saeot (32-bit x86)</h3>
+            <p data-i18n="dl.x86.d">32비트 전용 테스트나 특수 레거시 환경 검증을 위한 단독 x86 바이너리 패키지입니다.</p>
+            <div class="dl-meta" id="meta-x86">saeot-v1.4.13-experimental-win11-x86.zip</div>
+            <a id="link-x86" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">ZIP 다운로드</a>
+          </article>
+        </div>
+
+        <div class="checksum-bar">
+          <span data-i18n="dl.verify">무결성 검증 및 변경 이력:</span>
+          <a id="link-sha256" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener">SHA256SUMS.txt</a>
+          <span>·</span>
+          <a href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.all">GitHub Releases 전체 보기 ↗</a>
+          <span>·</span>
+          <a href="./terms.html" data-i18n="nav.terms">사용자 약관</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- CLI & Source Build -->
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="dl.cli.eyebrow">CLI &amp; SOURCE BUILD</span>
+          <h2 data-i18n="dl.cli.title">설치 · 제어 CLI 명령어와 소스 빌드</h2>
+          <p data-i18n="dl.cli.sub">오른쪽 상단 복사 버튼으로 PowerShell에 바로 붙여넣어 실행할 수 있습니다.</p>
+        </div>
+
+        <div class="two-col">
+          <div class="code-shell">
+            <div class="code-head">
+              <span>PowerShell — CLI Quick Reference</span>
+              <button class="copy-btn" type="button" data-copy-target="codeCli" data-i18n="dl.copy">복사</button>
+            </div>
+            <pre><code id="codeCli"># 자동 시작 등록 &amp; 실행 (관리자 권한 권장)
+pwsh -ExecutionPolicy Bypass -File .\scripts\install.ps1
+
+# 켜기 / 끄기 / 설정 창 / 상태 확인
+.\dist\saeot_cli.exe on
+.\dist\saeot_cli.exe off
+.\dist\saeot_cli.exe gui
+.\dist\saeot_cli.exe status
+
+# 호환성 진단 · 오류 로그 · 사용자 약관
+.\dist\saeot_cli.exe diagnose
+.\dist\saeot_cli.exe logs
+.\dist\saeot_cli.exe logs clear
+.\dist\saeot_cli.exe terms
+
+# 완전 중지 / 제거
+.\dist\saeot_cli.exe stop
+.\dist\saeot_cli.exe uninstall</code></pre>
+          </div>
+
+          <div class="code-shell">
+            <div class="code-head">
+              <span>PowerShell — Build From Source (x64 · x86 · ARM64)</span>
+              <button class="copy-btn" type="button" data-copy-target="codeBuild" data-i18n="dl.copy">복사</button>
+            </div>
+            <pre><code id="codeBuild"># 1. 서브모듈 포함 저장소 복제
+git clone --recursive https://github.com/sky923/saeot.git
+cd saeot
+
+# 2. Windows 11 빌드 환경 점검
+pwsh -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
+
+# 3. 전체 아키텍처 Release 빌드 &amp; ZIP 패키징
+pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
+  -Config Release -Arch all -Package
+
+# 4. 197항목 자동화 검증 스위트 실행
+.\dist\saeot_tests.exe</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Instant Recovery -->
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="dl.rec.eyebrow">SAFETY &amp; INSTANT RECOVERY</span>
+          <h2 data-i18n="dl.rec.title">언제든 0.001초 만에 Windows 순정으로 복귀</h2>
+        </div>
+
+        <div class="feat-grid">
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">⌨</div>
+            <h3 data-i18n="dl.rec.1.t">긴급 복구 단축키</h3>
+            <p data-i18n="dl.rec.1.d">화면이 어색하거나 문제가 생기면 <code>Ctrl + Alt + Shift + F12</code>를 누르세요. 즉시 모든 훅이 우회되고 순정 ClearType/Avalon 설정이 복원됩니다.</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">🛡</div>
+            <h3 data-i18n="dl.rec.2.t">부팅 우회 &amp; 안전 모드</h3>
+            <p data-i18n="dl.rec.2.d">로그인 직후 <code>Left Ctrl + Left Shift</code>를 누르고 있으면 비활성 대기 모드로 시작하며, Windows 안전 모드에서는 자동으로 완전 중단됩니다.</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">↺</div>
+            <h3 data-i18n="dl.rec.3.t">독립 복구 스크립트</h3>
+            <p data-i18n="dl.rec.3.d"><code>saeot_cli stop</code> 또는 <code>scripts\restore-native.ps1</code>로 서비스·작업 스케줄러·백업 레지스트리를 바이너리 없이도 완전 복원합니다.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Star History -->
+    <section class="section">
+      <div class="container-narrow">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="dl.star.eyebrow">COMMUNITY</span>
+          <h2 data-i18n="dl.star.title">GitHub Star History</h2>
+          <p data-i18n="dl.star.sub">새옷은 MIT 라이선스 오픈소스 프로젝트입니다. 스타와 이슈 제보가 호환성 개선에 큰 힘이 됩니다.</p>
+        </div>
+        <div class="star-card">
+          <a href="https://star-history.com/#sky923/saeot&amp;Date" target="_blank" rel="noopener">
+            <img
+              id="starHistoryChart"
+              src="https://api.star-history.com/svg?repos=sky923/saeot&amp;type=Date"
+              alt="sky923/saeot Star History Chart"
+              loading="lazy"
+            />
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span data-i18n="footer.copy">새옷 (saeot) · MIT License · Portions © 2024 The FreeType Project</span>
+      <div class="footer-nav">
+        <a href="./index.html" data-i18n="nav.home">홈</a>
+        <a href="./features.html" data-i18n="nav.features">기능 · 미리보기</a>
+        <a href="./diagnostics.html" data-i18n="nav.diagnostics">호환성 · 진단</a>
+        <a href="./terms.html" data-i18n="nav.terms">사용자 약관</a>
+        <a href="https://github.com/sky923/saeot" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>

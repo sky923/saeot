@@ -1372,21 +1372,66 @@ HICON CreateStatusBadgeIcon(COLORREF bgColor, bool isWarning, bool isActive) {
             for (int y = 21; y <= 24; ++y)
                 for (int x = 14; x <= 17; ++x) setWhitePx(x, y);
         } else {
-            // Bold geometric "A" symbol
-            for (int y = 7; y <= 23; ++y) {
-                float t = static_cast<float>(y - 7) / 16.0f;
-                float leftX  = 15.5f - t * 6.8f;
-                float rightX = 15.5f + t * 6.8f;
-                for (int x = 6; x <= 25; ++x) {
-                    float dL = std::fabs(static_cast<float>(x) - leftX);
-                    float dR = std::fabs(static_cast<float>(x) - rightX);
-                    float d  = std::min(dL, dR);
-                    bool bar = (y >= 17 && y <= 19 && x >= static_cast<int>(leftX) && x <= static_cast<int>(rightX));
-                    if (bar) {
-                        setWhitePx(x, y, 255);
-                    } else if (d < 1.9f) {
-                        float cov = std::clamp((1.9f - d) / 0.9f, 0.0f, 1.0f);
-                        setWhitePx(x, y, static_cast<uint8_t>(cov * 255.0f));
+            // Crisp antialiased Korean "옷" (U+C637) glyph centered inside the 32x32 badge
+            bool glyphDrawn = false;
+            HFONT hGlyphFont = CreateFontW(
+                -22, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                HANGEUL_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+                ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Malgun Gothic");
+            if (hGlyphFont) {
+                HGDIOBJ oldF = SelectObject(memDC, hGlyphFont);
+                GLYPHMETRICS gm{};
+                MAT2 mat{};
+                mat.eM11.value = 1;
+                mat.eM22.value = 1;
+                DWORD bufSize = GetGlyphOutlineW(memDC, 0xC637u, GGO_GRAY8_BITMAP, &gm, 0, nullptr, &mat);
+                if (bufSize > 0 && bufSize != GDI_ERROR && gm.gmBlackBoxX > 0 && gm.gmBlackBoxY > 0) {
+                    std::vector<uint8_t> gbuf(bufSize, 0);
+                    if (GetGlyphOutlineW(memDC, 0xC637u, GGO_GRAY8_BITMAP, &gm, bufSize, gbuf.data(), &mat) != GDI_ERROR) {
+                        const int bw = static_cast<int>(gm.gmBlackBoxX);
+                        const int bh = static_cast<int>(gm.gmBlackBoxY);
+                        const int stride = (bw + 3) & ~3;
+                        const int ox = (S - bw) / 2;
+                        const int oy = (S - bh) / 2;
+                        for (int gy = 0; gy < bh; ++gy) {
+                            for (int gx = 0; gx < bw; ++gx) {
+                                uint8_t v = gbuf[static_cast<size_t>(gy) * stride + gx];
+                                if (v == 0) continue;
+                                // Gentle optical boost so strokes stay solid & legible at 16x16 tray scale
+                                float cov = std::clamp(static_cast<float>(v) / 64.0f, 0.0f, 1.0f);
+                                float boosted = std::pow(cov, 0.78f);
+                                setWhitePx(ox + gx, oy + gy, static_cast<uint8_t>(std::lround(boosted * 255.0f)));
+                            }
+                        }
+                        glyphDrawn = true;
+                    }
+                }
+                SelectObject(memDC, oldF);
+                DeleteObject(hGlyphFont);
+            }
+
+            if (!glyphDrawn) {
+                // Fallback geometric "옷" (ㅇ + ㅗ + ㅅ) if Malgun Gothic is unavailable
+                for (int y = 5; y <= 26; ++y) {
+                    for (int x = 6; x <= 25; ++x) {
+                        float fx = static_cast<float>(x);
+                        float fy = static_cast<float>(y);
+                        float ringD = std::fabs(std::hypot(fx - 15.5f, fy - 9.2f) - 3.3f);
+                        bool stemV  = (x >= 14 && x <= 16 && y >= 13 && y <= 16);
+                        bool barH   = (y >= 15 && y <= 17 && x >= 7 && x <= 24);
+                        float legD  = 99.0f;
+                        if (y >= 19 && y <= 25) {
+                            float t = (fy - 19.0f) / 6.0f;
+                            legD = std::min(std::fabs(fx - (15.5f - t * 6.0f)),
+                                            std::fabs(fx - (15.5f + t * 6.0f)));
+                        }
+                        float d = std::min(ringD, legD);
+                        if (stemV || barH) {
+                            setWhitePx(x, y, 255);
+                        } else if (d < 1.55f) {
+                            float cov = std::clamp((1.55f - d) / 0.85f, 0.0f, 1.0f);
+                            setWhitePx(x, y, static_cast<uint8_t>(cov * 255.0f));
+                        }
                     }
                 }
             }

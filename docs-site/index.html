@@ -3,250 +3,246 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>새옷 (saeot) — Windows 11 macOS 폰트 엔진 (실험적 버전)</title>
-  <meta name="description" content="Windows 11에 FreeType 2.13.3 기반 macOS 폰트 렌더링과 풀컬러 이모지를 적용하는 오픈소스 엔진. 실험적 버전 다운로드, 진단 로그 안내 및 사용자 약관." />
+  <title>새옷 (saeot) — Windows 11 macOS 폰트 &amp; 컬러 이모지 엔진</title>
+  <meta name="description" content="Windows 11에 macOS처럼 또렷하고 편안한 타이포그래피와 풀컬러 이모지를 입혀 주는 초경량 오픈소스 엔진. x64·x86·ARM64 실험적 버전." />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("saeot_theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <header class="site-header">
-    <div class="wrap header-row">
-      <a class="wordmark" href="#">
-        <span class="wordmark-ko">새옷</span>
-        <span class="wordmark-en">saeot</span>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="./index.html">
+        <span class="brand-badge">옷</span>
+        <span>새옷 <span class="brand-en">saeot</span></span>
       </a>
-      <nav class="site-nav" aria-label="Primary">
-        <a href="#preview" data-i18n="nav.preview">렌더링</a>
-        <a href="#downloads" data-i18n="nav.downloads">다운로드</a>
-        <a href="#terms" data-i18n="nav.terms">사용자 약관</a>
-        <a href="https://github.com/sky923/saeot" target="_blank" rel="noopener">GitHub</a>
+      <nav id="navLinks" class="nav-links" aria-label="Primary">
+        <a href="./index.html" class="active" data-i18n="nav.home">홈</a>
+        <a href="./features.html" data-i18n="nav.features">기능 · 미리보기</a>
+        <a href="./download.html" data-i18n="nav.download">다운로드 · 빌드</a>
+        <a href="./diagnostics.html" data-i18n="nav.diagnostics">호환성 · 진단</a>
+        <a href="./terms.html" data-i18n="nav.terms">사용자 약관</a>
       </nav>
-      <div class="header-controls">
-        <button id="langToggle" class="ctrl-btn" type="button" aria-label="Switch language">EN</button>
-        <button id="themeToggle" class="ctrl-btn" type="button" aria-label="Toggle color theme">Dark</button>
+      <div class="nav-actions">
+        <a class="pill-btn" href="https://github.com/sky923/saeot" target="_blank" rel="noopener">GitHub</a>
+        <button id="langToggle" class="pill-btn" type="button" title="Switch Language">EN</button>
+        <button id="themeToggle" class="pill-btn" type="button" title="Toggle Dark Mode">☾</button>
+        <button id="navMenuBtn" class="pill-btn nav-menu-btn" type="button" aria-label="Menu" aria-expanded="false">☰</button>
       </div>
     </div>
   </header>
 
-  <main class="wrap">
-    <!-- Intro -->
-    <section class="intro">
-      <p class="meta-line">
-        <span class="exp-tag" id="releaseBadge">실험적 버전 · v1.4.12</span>
-        <span class="meta-sep">/</span>
-        <span>Windows 11 (x64 · x86 · ARM64)</span>
-        <span class="meta-sep">/</span>
-        <a id="repoStarLink" class="meta-link" href="https://github.com/sky923/saeot/stargazers" target="_blank" rel="noopener">GitHub</a>
-      </p>
+  <main>
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-pills">
+          <span class="badge badge-amber" id="releaseBadge"><span class="badge-dot"></span>실험적 버전 · v1.4.13-experimental</span>
+          <span class="badge">Windows 11 · x64 / x86 / ARM64</span>
+          <a class="badge badge-green" id="heroStarPill" href="https://github.com/sky923/saeot/stargazers" target="_blank" rel="noopener">★ — Stars</a>
+        </div>
 
-      <h1 data-i18n="hero.title">Windows 11을 위한<br />macOS 스타일 폰트 &amp; 컬러 이모지 엔진</h1>
+        <h1 data-i18n="home.title">Windows 11의 모든 글자에<br /><span class="hero-accent">macOS 선명함과 컬러 이모지</span>를 입히다</h1>
 
-      <p class="lead" data-i18n="hero.lead">
-        <strong>새옷(saeot)</strong>은 ClearType 특유의 RGB 색 번짐 대신 FreeType 2.13.3으로 macOS와 유사한 획 농도와 부드러운 윤곽선을 렌더링합니다.
-        탐색기·브라우저·개발 도구부터 기본 콘솔(<code>conhost.exe</code>)과 레거시 타이틀바까지, Windows 시스템 파일을 수정하지 않고 동작합니다.
-      </p>
-
-      <div class="action-row">
-        <a href="#downloads" class="btn btn-ink" data-i18n="hero.cta.download">실험적 버전 다운로드</a>
-        <a href="#terms" class="btn btn-line" data-i18n="hero.cta.terms">사용자 약관 읽기</a>
-        <a href="https://github.com/sky923/saeot" target="_blank" rel="noopener" class="text-link">GitHub ↗</a>
-      </div>
-
-      <aside class="exp-notice" role="note" aria-label="Experimental version notice">
-        <p data-i18n="hero.notice">
-          <strong>실험적 버전 안내:</strong> 현재 다양한 Windows 프로그램과의 호환성을 집중 개선하는 단계입니다.
-          일부 앱이 실행되지 않거나 글자가 어긋날 수 있으며, 문제 해결을 위해 렌더링 시도 내역은 <code>saeot_diag.jsonl</code>에, 오류·문제 내역은 별도 파일(<code>saeot_errors.jsonl</code>)에 로컬 기록됩니다.
-          사용 시 <a href="#terms">사용자 약관</a>에 암묵적으로 동의한 것으로 간주됩니다.
+        <p class="hero-sub" data-i18n="home.sub">
+          <strong>새옷(saeot)</strong>은 ClearType 특유의 RGB 색 번짐을 없애고 FreeType 2.13.3으로 macOS처럼 균일하고 편안한 글꼴을 그려 주는 초경량 오픈소스 엔진입니다.
+          탐색기·브라우저·개발 도구부터 기본 콘솔(<code>conhost.exe</code>)과 레거시 타이틀바까지 시스템 파일 수정 없이 적용됩니다.
         </p>
-      </aside>
+
+        <div class="hero-cta">
+          <a href="./download.html" class="btn btn-primary" data-i18n="home.cta.dl">실험적 버전 다운로드</a>
+          <a href="./features.html" class="btn btn-secondary" data-i18n="home.cta.feat">기능 · 설정 창 보기</a>
+          <a href="./terms.html" class="btn btn-secondary" data-i18n="home.cta.terms">사용자 약관</a>
+        </div>
+
+        <aside class="exp-banner" role="note" aria-label="Experimental version notice">
+          <span class="exp-banner-icon" aria-hidden="true">!</span>
+          <p data-i18n="home.notice">
+            <strong>실험적 버전 안내:</strong> 다양한 Windows 프로그램과의 호환성을 집중 개선하는 단계입니다.
+            일부 앱에서 실행 오류나 렌더링 이상이 발생할 수 있으며, 문제 해결을 위해 전체 시도는 <code>saeot_diag.jsonl</code>에, 오류 내역은 별도 파일(<code>saeot_errors.jsonl</code>)에 로컬 기록됩니다.
+            사용 시 <a href="./terms.html">사용자 약관</a>에 암묵적으로 동의한 것으로 간주됩니다.
+          </p>
+        </aside>
+
+        <div class="hero-metrics">
+          <div class="metric-pill">
+            <span class="metric-num">0.00%</span>
+            <span class="metric-txt" data-i18n="home.m1">평상시 유휴 CPU</span>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-num">0.001s</span>
+            <span class="metric-txt" data-i18n="home.m2">단축키 한 번에 순정 복귀</span>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-num" data-i18n="home.m3.num">0개</span>
+            <span class="metric-txt" data-i18n="home.m3">외부 DLL · 시스템 파일 수정</span>
+          </div>
+          <div class="metric-pill">
+            <span class="metric-num">x64 · x86 · ARM64</span>
+            <span class="metric-txt" data-i18n="home.m4">Windows 11 전 아키텍처 네이티브</span>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <!-- Visual Proof & Settings -->
-    <section id="preview" class="block">
-      <div class="block-head">
-        <h2 data-i18n="preview.title">실제 렌더링 및 설정 창</h2>
-        <span class="hint" data-i18n="preview.zoom">이미지를 누르면 1:1 원본 픽셀로 확대됩니다.</span>
-      </div>
-
-      <figure class="figure">
-        <img
-          id="comparisonShotImg"
-          class="zoomable-img"
-          src="./assets/comparison-macos-vs-native.png"
-          alt="새옷 macOS Sequoia 렌더링과 Windows 기본 ClearType 1:1 픽셀 비교"
-        />
-        <figcaption data-i18n="preview.cap.desktop">
-          <strong>데스크톱 텍스트·이모지 비교 (1:1 캡처)</strong> — 위: 새옷 macOS Sequoia (색 번짐 없음 · 컬러 이모지) / 아래: Windows 기본 ClearType
-        </figcaption>
-      </figure>
-
-      <figure class="figure">
-        <img
-          id="conhostShotImg"
-          class="zoomable-img"
-          src="./assets/conhost-before-after.png"
-          alt="Windows 기본 콘솔 conhost.exe cmd 및 pwsh 적용 전후 비교"
-          loading="lazy"
-        />
-        <figcaption data-i18n="preview.cap.conhost">
-          <strong>Windows 기본 콘솔 (<code>conhost.exe</code>)</strong> — 왼쪽: 기본 렌더링 / 오른쪽: 새옷 적용 (가변 굵기 + 셀 맞춤 풀컬러 이모지)
-        </figcaption>
-      </figure>
-
-      <div class="shot-bar">
-        <span class="shot-label" data-i18n="preview.settingsLabel">실시간 설정 창</span>
-        <div class="seg-group" role="tablist" aria-label="Settings language">
-          <button id="shotTabKo" class="seg-btn active" type="button" role="tab" aria-selected="true">한국어</button>
-          <button id="shotTabEn" class="seg-btn" type="button" role="tab" aria-selected="false">English</button>
+    <!-- 1:1 Pixel Proof -->
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="home.proof.eyebrow">REAL 1:1 PIXEL PROOF</span>
+          <h2 data-i18n="home.proof.title">시뮬레이션이 아닌 실제 Windows 11 1:1 렌더링 캡처</h2>
+          <p data-i18n="home.proof.sub">이미지를 클릭하면 1:1 원본 픽셀 크기로 확대해 획의 농도와 색 번짐 제거 효과를 직접 확인할 수 있습니다.</p>
         </div>
-      </div>
 
-      <figure class="figure figure-tight">
-        <img
-          id="settingsShotImg"
-          class="zoomable-img"
-          src="./assets/settings-ko.png"
-          alt="새옷 Windows 11 설정 창 스크린샷"
-          loading="lazy"
-        />
-        <figcaption id="settingsShotCaption" data-i18n="preview.cap.settingsKo">
-          라이트·다크 실시간 미리보기, 픽셀·힌팅·EBDT 미러 설정, 호환성 실패 감지 알림 및 사용자 약관 보기 지원
-        </figcaption>
-      </figure>
-    </section>
-
-    <!-- Concise Specs & Compatibility Goal -->
-    <section id="overview" class="block">
-      <div class="block-head">
-        <h2 data-i18n="spec.title">핵심 설계와 호환성 목표</h2>
-      </div>
-
-      <dl class="spec-list">
-        <div class="spec-row">
-          <dt data-i18n="spec.1.k">호환성 목표</dt>
-          <dd data-i18n="spec.1.v">커널·보안·시스템 보호 등 건드리면 안 되는 필수 제외 대상을 제외한 <strong>모든 Windows 프로그램에서 안정적으로 동작</strong>하는 것이 목표입니다. Chrome·Edge의 CIG 보호 렌더러는 우회하지 않고 OS 공식 경로(<code>Avalon.Graphics</code> + EBDT 미러)로 보정합니다.</dd>
-        </div>
-        <div class="spec-row">
-          <dt data-i18n="spec.2.k">진단 로그 &amp; 실패 알림</dt>
-          <dd data-i18n="spec.2.v">프로세스 주입·렌더링 시도는 <code>saeot_diag.jsonl</code>에, 경고·오류·예외가 발생한 문제 내역은 별도의 <code>saeot_errors.jsonl</code> 파일에 분리 기록됩니다. 실패가 발생하면 환경설정 창의 진단 로그 뷰어(오류 코드 쉬운 설명 포함)와 트레이에서 즉시 알려주며, 외부로 자동 전송되지 않습니다.</dd>
-        </div>
-        <div class="spec-row">
-          <dt data-i18n="spec.3.k">픽셀 제어 &amp; 경량 구조</dt>
-          <dd data-i18n="spec.3.v">그레이스케일·LCD(RGB/BGR)·Aliased 모드, 힌팅, 서브픽셀, 내장 비트맵(EBDT) 무시 옵션을 실시간으로 바꿀 수 있습니다. 이벤트 기반 주입과 정적 링크(<code>/MT</code>)로 외부 DLL 의존성이 없고 유휴 CPU 점유를 최소화합니다.</dd>
-        </div>
-        <div class="spec-row">
-          <dt data-i18n="spec.4.k">즉시 순정 복구</dt>
-          <dd data-i18n="spec.4.v">Windows 시스템 파일은 수정하지 않습니다. 문제가 생기면 <code>Ctrl+Alt+Shift+F12</code> 단축키, <code>saeot_cli stop</code>, 또는 Windows 안전 모드로 즉시 기본 폰트로 복귀합니다.</dd>
-        </div>
-      </dl>
-    </section>
-
-    <!-- Downloads & CLI -->
-    <section id="downloads" class="block">
-      <div class="block-head">
-        <h2 data-i18n="dl.title">실험적 버전 다운로드</h2>
-        <span class="hint" id="releaseMeta" data-i18n="dl.loading">GitHub Releases 확인 중...</span>
-      </div>
-
-      <div class="file-list">
-        <div class="file-row">
-          <div class="file-info">
-            <div class="file-name">
-              <strong>Windows 11 · x64</strong>
-              <span class="rec-mark" data-i18n="dl.rec">일반 PC 권장</span>
+        <div class="proof-grid">
+          <article class="proof-card">
+            <div>
+              <span class="badge badge-green" data-i18n="home.proof.c1.b">데스크톱 · 앱 텍스트</span>
+              <h3 data-i18n="home.proof.c1.t">macOS Sequoia + 컬러 이모지 vs ClearType</h3>
+              <p data-i18n="home.proof.c1.d">RGB 색 번짐 없이 균일한 한글·영문 획 농도와 풀컬러 이모지 렌더링을 비교해 보세요.</p>
             </div>
-            <p class="file-desc" data-i18n="dl.x64.desc">Intel/AMD 64비트용 패키지 (32비트 앱 지원 헬퍼 포함)</p>
-            <code class="file-asset" id="meta-x64">saeot-win11-x64.zip</code>
-          </div>
-          <a id="link-x64" class="btn btn-ink btn-sm" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">다운로드</a>
-        </div>
+            <figure class="shot-frame">
+              <img
+                class="zoomable-img"
+                src="./assets/comparison-macos-vs-native.png"
+                alt="새옷 macOS Sequoia 렌더링과 Windows 기본 ClearType 1:1 픽셀 비교"
+              />
+              <figcaption data-i18n="home.proof.c1.cap">
+                위: 새옷 macOS Sequoia (색 번짐 없음 · 컬러 이모지) / 아래: Windows 기본 ClearType
+              </figcaption>
+            </figure>
+          </article>
 
-        <div class="file-row">
-          <div class="file-info">
-            <div class="file-name"><strong>Windows 11 · ARM64</strong></div>
-            <p class="file-desc" data-i18n="dl.arm64.desc">Snapdragon X·Surface Pro 등 ARM64 네이티브 패키지</p>
-            <code class="file-asset" id="meta-arm64">saeot-win11-arm64.zip</code>
-          </div>
-          <a id="link-arm64" class="btn btn-line btn-sm" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">다운로드</a>
-        </div>
-
-        <div class="file-row">
-          <div class="file-info">
-            <div class="file-name"><strong>Windows 11 · x86</strong></div>
-            <p class="file-desc" data-i18n="dl.x86.desc">32비트 전용 테스트 및 레거시 환경용 단독 패키지</p>
-            <code class="file-asset" id="meta-x86">saeot-win11-x86.zip</code>
-          </div>
-          <a id="link-x86" class="btn btn-line btn-sm" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">다운로드</a>
+          <article class="proof-card">
+            <div>
+              <span class="badge badge-green" data-i18n="home.proof.c2.b">Windows 기본 콘솔 (conhost.exe)</span>
+              <h3 data-i18n="home.proof.c2.t">cmd · pwsh에서도 macOS 폰트와 풀컬러 이모지</h3>
+              <p data-i18n="home.proof.c2.d">화면에 표시된 콘솔 창만 선별 감지해 헤드리스 ConPTY에 부담 없이 가변 굵기와 컬러 이모지를 적용합니다.</p>
+            </div>
+            <figure class="shot-frame">
+              <img
+                class="zoomable-img"
+                src="./assets/conhost-before-after.png"
+                alt="Windows 기본 콘솔 conhost.exe 적용 전후 비교"
+                loading="lazy"
+              />
+              <figcaption data-i18n="home.proof.c2.cap">
+                왼쪽: Windows 기본 conhost.exe / 오른쪽: 새옷 적용 (Cascadia Mono 가변 굵기 + 풀컬러 이모지)
+              </figcaption>
+            </figure>
+          </article>
         </div>
       </div>
-
-      <p class="file-foot">
-        <a id="link-sha256" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener">SHA256SUMS.txt</a>
-        <span class="meta-sep">·</span>
-        <a href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.all">모든 릴리스 및 변경 이력 ↗</a>
-      </p>
-
-      <details class="cli-details">
-        <summary data-i18n="cli.summary">CLI 명령어 및 소스 빌드 방법</summary>
-        <pre><code># 소스 복제 및 전체 아키텍처 빌드
-git clone --recursive https://github.com/sky923/saeot.git
-cd saeot
-pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
-
-# 주요 CLI 명령
-.\dist\saeot_cli.exe status          # 상태 및 호환성 실패 감지 여부 확인
-.\dist\saeot_cli.exe logs            # 오류 전용 로그(saeot_errors.jsonl) 및 쉬운 오류 코드 해석 조회
-.\dist\saeot_cli.exe logs clear      # 진단 로그 초기화 및 알림 해제
-.\dist\saeot_cli.exe terms           # 실험적 버전 사용자 약관 보기
-.\dist\saeot_cli.exe stop            # 즉시 중지 및 Windows 기본 폰트 복원</code></pre>
-      </details>
     </section>
 
-    <!-- User Terms -->
-    <section id="terms" class="block">
-      <div class="block-head">
-        <h2 data-i18n="terms.title">실험적 버전 안내 및 사용자 약관</h2>
-        <span class="hint" data-i18n="terms.where">CLI(<code>saeot_cli terms</code>) · 환경설정 창에서도 동일하게 확인할 수 있습니다.</span>
-      </div>
+    <!-- Page Directory Hub -->
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="home.hub.eyebrow">EXPLORE SAEOT</span>
+          <h2 data-i18n="home.hub.title">필요한 정보를 페이지별로 빠르게 살펴보세요</h2>
+          <p data-i18n="home.hub.sub">한 페이지에 길게 늘어놓지 않고 목적에 맞게 깔끔하게 분리했습니다.</p>
+        </div>
 
-      <ol class="terms-list">
-        <li>
-          <strong data-i18n="terms.1.t">실험적 버전 성격</strong>
-          <p data-i18n="terms.1.b">새옷(saeot)은 현재 <strong>실험적 버전(Experimental Version)</strong>으로 배포되며, 다양한 Windows 11 구성과 프로그램에서의 호환성 문제를 분석·해결하는 과정에 있습니다.</p>
-        </li>
-        <li>
-          <strong data-i18n="terms.2.t">호환성 위험과 프로젝트 목표</strong>
-          <p data-i18n="terms.2.b">사용 중 불특정 다수의 프로그램이 실행되지 않거나 강제 종료되거나 글자가 비정상적으로 그려질 수 있습니다. 새옷은 시스템·보안상 건드리면 안 되는 필수 보호 프로세스를 제외한 모든 프로그램에서 안정적으로 동작하는 것을 목표로 지속적으로 개선됩니다.</p>
-        </li>
-        <li>
-          <strong data-i18n="terms.3.t">로컬 진단 로깅 및 실패 알림</strong>
-          <p data-i18n="terms.3.b">문제 원인을 파악할 수 있도록 프로세스 렌더링 시도 내역은 <code>%ProgramData%\saeot\logs\saeot_diag.jsonl</code>에, 실패·경고·예외 등 문제 내역은 별도 파일(<code>%ProgramData%\saeot\logs\saeot_errors.jsonl</code>, 권한 제한 시 <code>%LOCALAPPDATA%\saeot\logs\</code>)에 기록됩니다. 기록에는 프로세스 이름·경로·아키텍처·오류 코드 등 기술 정보가 포함되며 외부로 자동 전송되지 않습니다. 실패가 감지되면 환경설정 창과 트레이에서 알려주며, 언제든 확인하거나 삭제(<code>saeot_cli logs clear</code>)할 수 있습니다.</p>
-        </li>
-        <li>
-          <strong data-i18n="terms.4.t">즉시 복구 및 책임 제한</strong>
-          <p data-i18n="terms.4.b">문제가 발생하면 <code>Ctrl+Alt+Shift+F12</code>, <code>saeot_cli stop</code>, 또는 Windows 안전 모드로 즉시 Windows 기본 폰트로 돌아갈 수 있습니다. 본 소프트웨어는 있는 그대로(AS-IS) 제공되며, 실험적 버전 사용으로 인한 프로그램 오동작이나 데이터 손실에 대해 개발자는 법적 책임을 지지 않습니다.</p>
-        </li>
-        <li>
-          <strong data-i18n="terms.5.t">사용에 따른 암묵적 동의</strong>
-          <p data-i18n="terms.5.b">본 실험적 버전을 다운로드하여 설치·실행·사용하는 경우, 위 호환성 위험과 로컬 진단 로깅을 포함한 본 약관의 모든 내용에 <strong>암묵적으로 동의</strong>한 것으로 간주됩니다. 동의하지 않는 경우 사용을 중단하고 제거(<code>saeot_cli uninstall</code>)해 주세요.</p>
-        </li>
-      </ol>
+        <div class="hub-grid">
+          <a class="hub-card" href="./features.html">
+            <div class="hub-card-top">
+              <span class="hub-icon" aria-hidden="true">✦</span>
+              <span class="hub-arrow">→</span>
+            </div>
+            <h3 data-i18n="home.hub.1.t">기능 · 설정 창 · 비교표</h3>
+            <p data-i18n="home.hub.1.d">실시간 라이트/다크 미리보기 설정 창, 픽셀·EBDT 옵션, 기존 도구와의 차이 및 브라우저별 적용 범위를 확인하세요.</p>
+            <div class="hub-tags">
+              <span class="mini-tag">Live Settings UI</span>
+              <span class="mini-tag">EBDT Mirror</span>
+              <span class="mini-tag">Browser Matrix</span>
+            </div>
+          </a>
+
+          <a class="hub-card" href="./download.html">
+            <div class="hub-card-top">
+              <span class="hub-icon" aria-hidden="true">↓</span>
+              <span class="hub-arrow">→</span>
+            </div>
+            <h3 data-i18n="home.hub.2.t">다운로드 · CLI · 소스 빌드</h3>
+            <p data-i18n="home.hub.2.d">x64 · ARM64 · x86 실험적 버전 ZIP 다운로드, SHA256 무결성 검증, 원클릭 복사 CLI 명령과 복구 방법을 안내합니다.</p>
+            <div class="hub-tags">
+              <span class="mini-tag">x64 / ARM64 / x86</span>
+              <span class="mini-tag">SHA256</span>
+              <span class="mini-tag">Star History</span>
+            </div>
+          </a>
+
+          <a class="hub-card" href="./diagnostics.html">
+            <div class="hub-card-top">
+              <span class="hub-icon" aria-hidden="true">◎</span>
+              <span class="hub-arrow">→</span>
+            </div>
+            <h3 data-i18n="home.hub.3.t">호환성 목표 · 진단 로그</h3>
+            <p data-i18n="home.hub.3.d">saeot_diag.jsonl과 오류 전용 saeot_errors.jsonl 분리 구조, 쉬운 오류 코드 해설, 커널 샌드박스 보호 정책을 설명합니다.</p>
+            <div class="hub-tags">
+              <span class="mini-tag">saeot_errors.jsonl</span>
+              <span class="mini-tag">Error Inspector</span>
+              <span class="mini-tag">Sandbox Guard</span>
+            </div>
+          </a>
+
+          <a class="hub-card" href="./terms.html">
+            <div class="hub-card-top">
+              <span class="hub-icon hub-icon-amber" aria-hidden="true">§</span>
+              <span class="hub-arrow">→</span>
+            </div>
+            <h3 data-i18n="home.hub.4.t">실험적 버전 사용자 약관</h3>
+            <p data-i18n="home.hub.4.d">실험적 버전의 호환성 위험, 로컬 진단 로깅(외부 전송 없음), 즉시 복구 방법, 암묵적 동의 및 오픈소스 라이선스 전문입니다.</p>
+            <div class="hub-tags">
+              <span class="mini-tag">Experimental</span>
+              <span class="mini-tag">Local-Only Logs</span>
+              <span class="mini-tag">MIT License</span>
+            </div>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom CTA -->
+    <section class="section" style="padding-top: 0;">
+      <div class="container">
+        <div class="cta-band">
+          <div>
+            <h2 data-i18n="home.cta2.t">지금 바로 Windows 11에 새옷을 입혀 보세요</h2>
+            <p data-i18n="home.cta2.d">시스템 파일을 수정하지 않으며, Ctrl+Alt+Shift+F12로 언제든 0.001초 만에 기본 화면으로 돌아갈 수 있습니다.</p>
+          </div>
+          <div class="cta-actions">
+            <a href="./download.html" class="btn btn-primary" data-i18n="home.cta2.b1">최신 패키지 받기</a>
+            <a href="./diagnostics.html" class="btn btn-secondary" data-i18n="home.cta2.b2">호환성 · 진단 구조 보기</a>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 
   <footer class="site-footer">
-    <div class="wrap footer-row">
-      <span>새옷 (saeot) · MIT License · Portions © 2024 The FreeType Project</span>
-      <span class="footer-links">
-        <a href="https://github.com/sky923/saeot/blob/develop/LICENSE" target="_blank" rel="noopener">LICENSE</a>
-        <a href="https://github.com/sky923/saeot/blob/develop/THIRD_PARTY_LICENSES.txt" target="_blank" rel="noopener">Third-Party</a>
+    <div class="container footer-inner">
+      <span data-i18n="footer.copy">새옷 (saeot) · MIT License · Portions © 2024 The FreeType Project</span>
+      <div class="footer-nav">
+        <a href="./features.html" data-i18n="nav.features">기능 · 미리보기</a>
+        <a href="./download.html" data-i18n="nav.download">다운로드 · 빌드</a>
+        <a href="./diagnostics.html" data-i18n="nav.diagnostics">호환성 · 진단</a>
+        <a href="./terms.html" data-i18n="nav.terms">사용자 약관</a>
         <a href="https://github.com/sky923/saeot" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener">Releases</a>
-      </span>
+      </div>
     </div>
   </footer>
 
-  <!-- 1:1 Image Lightbox -->
-  <div id="imgLightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="Original size preview">
+  <div id="imgLightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="1:1 Pixel Preview">
     <button id="lightboxClose" class="lightbox-close" type="button" aria-label="Close">×</button>
     <div class="lightbox-inner">
       <img id="lightboxImg" src="" alt="" />

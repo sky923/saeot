@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>사용자 약관 — 새옷 (saeot)</title>
+  <meta name="description" content="새옷(saeot) 실험적 버전 사용자 약관, 로컬 진단 로깅 고지, 암묵적 동의 및 오픈소스 라이선스." />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("saeot_theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="./index.html">
+        <span class="brand-badge">옷</span>
+        <span>새옷 <span class="brand-en">saeot</span></span>
+      </a>
+      <nav id="navLinks" class="nav-links" aria-label="Primary">
+        <a href="./index.html" data-i18n="nav.home">홈</a>
+        <a href="./features.html" data-i18n="nav.features">기능 · 미리보기</a>
+        <a href="./download.html" data-i18n="nav.download">다운로드 · 빌드</a>
+        <a href="./diagnostics.html" data-i18n="nav.diagnostics">호환성 · 진단</a>
+        <a href="./terms.html" class="active" data-i18n="nav.terms">사용자 약관</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="pill-btn" href="https://github.com/sky923/saeot" target="_blank" rel="noopener">GitHub</a>
+        <button id="langToggle" class="pill-btn" type="button" title="Switch Language">EN</button>
+        <button id="themeToggle" class="pill-btn" type="button" title="Toggle Dark Mode">☾</button>
+        <button id="navMenuBtn" class="pill-btn nav-menu-btn" type="button" aria-label="Menu" aria-expanded="false">☰</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <div class="container-narrow">
+        <div class="page-hero-top">
+          <span class="badge badge-amber" id="releaseBadge"><span class="badge-dot"></span>실험적 버전 · v1.4.13-experimental</span>
+          <span class="badge" data-i18n="terms.p2">진단 로그 100% 로컬 저장</span>
+          <span class="badge badge-green" data-i18n="terms.p3">사용 시 암묵적 동의</span>
+        </div>
+        <h1 data-i18n="terms.hero.t">실험적 버전 안내 및 사용자 약관</h1>
+        <p data-i18n="terms.hero.d">본 약관은 CLI(<code>saeot_cli terms</code>) 및 환경설정 창 [사용자 약관...]에서도 동일하게 확인할 수 있습니다.</p>
+      </div>
+    </section>
+
+    <section class="section section-alt">
+      <div class="container-narrow">
+        <div class="terms-stack">
+          <article class="term-card">
+            <span class="term-num">01</span>
+            <div>
+              <h3 data-i18n="terms.1.t">실험적 버전 성격</h3>
+              <p data-i18n="terms.1.b">새옷(saeot)은 현재 <strong>실험적 버전(Experimental Version)</strong>으로 배포되며, 다양한 Windows 11 환경 및 서드파티 프로그램과의 호환성 문제를 분석·개선하는 단계에 있습니다.</p>
+            </div>
+          </article>
+
+          <article class="term-card">
+            <span class="term-num">02</span>
+            <div>
+              <h3 data-i18n="terms.2.t">호환성 위험과 프로젝트 목표</h3>
+              <p data-i18n="terms.2.b">사용 중 불특정 다수의 프로그램이 실행되지 않거나 강제 종료되거나 글자가 비정상적으로 렌더링될 수 있습니다. 새옷은 OS 커널·보안·시스템 보호 등 건드리면 안 되는 필수 제외 대상을 제외한 <strong>모든 프로그램에서 안정적으로 동작하는 것</strong>을 목표로 지속적으로 개선됩니다.</p>
+            </div>
+          </article>
+
+          <article class="term-card">
+            <span class="term-num">03</span>
+            <div>
+              <h3 data-i18n="terms.3.t">로컬 진단 로깅 및 실시간 실패 알림</h3>
+              <p data-i18n="terms.3.b">호환성 문제 해결을 위해 프로세스 렌더링 시도 내역은 <code>%ProgramData%\saeot\logs\saeot_diag.jsonl</code>에, 경고·오류·예외 등 문제 내역은 별도의 <code>%ProgramData%\saeot\logs\saeot_errors.jsonl</code> 파일(권한 제한 시 <code>%LOCALAPPDATA%\saeot\logs\</code>)에 기록됩니다. 로그에는 프로세스 이름·경로·아키텍처·오류 코드 등 기술 정보가 포함되며 외부로 자동 전송되지 않습니다. 실패가 감지되면 설정 창과 트레이에서 즉시 알려주며, 언제든 열람하거나 삭제(<code>saeot_cli logs clear</code>)할 수 있습니다.</p>
+            </div>
+          </article>
+
+          <article class="term-card">
+            <span class="term-num">04</span>
+            <div>
+              <h3 data-i18n="terms.4.t">즉시 순정 복구 및 책임 제한</h3>
+              <p data-i18n="terms.4.b">문제가 발생하면 <code>Ctrl+Alt+Shift+F12</code> 단축키, <code>saeot_cli stop</code>, <code>scripts\restore-native.ps1</code>, 또는 Windows 안전 모드로 즉시 기본 폰트로 복귀할 수 있습니다. 본 소프트웨어는 있는 그대로(AS-IS) 제공되며, 실험적 버전 사용으로 인한 프로그램 오동작이나 데이터 손실에 대해 개발자는 법적 책임을 지지 않습니다.</p>
+            </div>
+          </article>
+
+          <article class="term-card highlight">
+            <span class="term-num">05</span>
+            <div>
+              <h3 data-i18n="terms.5.t">사용에 따른 암묵적 동의</h3>
+              <p data-i18n="terms.5.b">본 실험적 버전을 다운로드하여 설치·실행·사용하는 경우, 위 호환성 위험과 로컬 진단 로깅을 포함한 본 사용자 약관의 모든 내용에 <strong>암묵적으로 동의</strong>한 것으로 간주됩니다. 약관에 동의하지 않는 경우 즉시 사용을 중단하고 <code>saeot_cli uninstall</code>로 제거해 주세요.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container-narrow">
+        <div class="section-head section-head-left">
+          <span class="eyebrow" data-i18n="terms.lic.eyebrow">OPEN SOURCE LICENSES</span>
+          <h2 data-i18n="terms.lic.title">라이선스 및 서드파티 고지</h2>
+        </div>
+
+        <div class="terms-stack">
+          <div class="term-card">
+            <span class="term-num">MIT</span>
+            <div>
+              <p data-i18n="terms.lic.1"><strong>새옷(saeot) 소스코드 &amp; ARM64 인라인 훅:</strong> MIT License</p>
+              <p style="margin-top: 6px;" data-i18n="terms.lic.2"><strong>FreeType 2.13.3:</strong> The FreeType Project License (FTL) — Portions © 2024 The FreeType Project</p>
+              <p style="margin-top: 6px;" data-i18n="terms.lic.3"><strong>MinHook v1.3.4 &amp; HDE 32/64:</strong> BSD 2-Clause License</p>
+              <div class="checksum-bar" style="justify-content: flex-start; margin-top: 14px;">
+                <a href="https://github.com/sky923/saeot/blob/develop/LICENSE" target="_blank" rel="noopener">LICENSE ↗</a>
+                <span>·</span>
+                <a href="https://github.com/sky923/saeot/blob/develop/THIRD_PARTY_LICENSES.txt" target="_blank" rel="noopener">THIRD_PARTY_LICENSES.txt ↗</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span data-i18n="footer.copy">새옷 (saeot) · MIT License · Portions © 2024 The FreeType Project</span>
+      <div class="footer-nav">
+        <a href="./index.html" data-i18n="nav.home">홈</a>
+        <a href="./features.html" data-i18n="nav.features">기능 · 미리보기</a>
+        <a href="./download.html" data-i18n="nav.download">다운로드 · 빌드</a>
+        <a href="./diagnostics.html" data-i18n="nav.diagnostics">호환성 · 진단</a>
+        <a href="https://github.com/sky923/saeot" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>

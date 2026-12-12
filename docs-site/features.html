@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>기능 · 미리보기 — 새옷 (saeot)</title>
+  <meta name="description" content="새옷(saeot) 실시간 설정 창, 픽셀·EBDT 옵션, 기존 도구 비교 및 브라우저·앱 지원 범위 안내." />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("saeot_theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="./index.html">
+        <span class="brand-badge">옷</span>
+        <span>새옷 <span class="brand-en">saeot</span></span>
+      </a>
+      <nav id="navLinks" class="nav-links" aria-label="Primary">
+        <a href="./index.html" data-i18n="nav.home">홈</a>
+        <a href="./features.html" class="active" data-i18n="nav.features">기능 · 미리보기</a>
+        <a href="./download.html" data-i18n="nav.download">다운로드 · 빌드</a>
+        <a href="./diagnostics.html" data-i18n="nav.diagnostics">호환성 · 진단</a>
+        <a href="./terms.html" data-i18n="nav.terms">사용자 약관</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="pill-btn" href="https://github.com/sky923/saeot" target="_blank" rel="noopener">GitHub</a>
+        <button id="langToggle" class="pill-btn" type="button" title="Switch Language">EN</button>
+        <button id="themeToggle" class="pill-btn" type="button" title="Toggle Dark Mode">☾</button>
+        <button id="navMenuBtn" class="pill-btn nav-menu-btn" type="button" aria-label="Menu" aria-expanded="false">☰</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <div class="page-hero-top">
+          <span class="badge badge-green">FEATURES &amp; LIVE UI</span>
+          <span class="badge badge-amber" id="releaseBadge"><span class="badge-dot"></span>실험적 버전 · v1.4.13-experimental</span>
+        </div>
+        <h1 data-i18n="feat.hero.t">일상에서 바로 체감되는 핵심 기능과 실시간 설정</h1>
+        <p data-i18n="feat.hero.d">복잡한 설정 파일 편집 없이 라이트·다크 배경을 나란히 보며 프리셋, 픽셀 모드, EBDT 미러와 진단 상태를 한눈에 제어합니다.</p>
+      </div>
+    </section>
+
+    <!-- Live Settings Window Showcase -->
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="feat.ui.eyebrow">LIVE SETTINGS WINDOW</span>
+          <h2 data-i18n="feat.ui.title">직접 보면서 클릭 한 번으로 맞추는 설정 창</h2>
+          <p data-i18n="feat.ui.sub">슬라이더와 픽셀 옵션을 바꾸는 즉시 실제 FreeType 엔진으로 미리보기가 갱신되며, 재부팅 후에도 설정이 유지됩니다.</p>
+        </div>
+
+        <div class="showcase-shell">
+          <div class="showcase-toolbar">
+            <div class="showcase-tabs" role="tablist" aria-label="Settings UI Language">
+              <button id="shotTabKo" class="tab-btn active" type="button" role="tab" aria-selected="true" data-i18n="feat.ui.ko">한국어 UI</button>
+              <button id="shotTabEn" class="tab-btn" type="button" role="tab" aria-selected="false" data-i18n="feat.ui.en">English UI</button>
+            </div>
+            <span class="zoom-hint" data-i18n="feat.ui.zoom">🔍 이미지를 클릭하면 1:1 픽셀로 확대됩니다</span>
+          </div>
+
+          <figure class="shot-frame">
+            <img
+              id="settingsShotImg"
+              class="zoomable-img"
+              src="./assets/settings-ko.png"
+              alt="새옷 Windows 11 실시간 설정 창 스크린샷"
+              width="886"
+              height="579"
+            />
+            <figcaption id="settingsShotCaption" data-i18n="feat.ui.capKo">
+              한국어 UI — 라이트·다크 동시 미리보기, 프리셋·픽셀·EBDT 미러 제어, 실시간 호환성 알림 및 전용 검사 창
+            </figcaption>
+          </figure>
+
+          <div class="ui-callouts">
+            <div class="callout-item">
+              <div class="callout-num">01</div>
+              <div>
+                <h3 data-i18n="feat.c1.t">한눈에 보이는 상태 배너 &amp; 실패 감지</h3>
+                <p data-i18n="feat.c1.d">활성 픽셀 모드, 권한 상태, 후킹된 앱 수는 물론 호환성 문제 감지 시 즉시 경고 배너와 트레이 알림을 표시합니다.</p>
+              </div>
+            </div>
+            <div class="callout-item">
+              <div class="callout-num">02</div>
+              <div>
+                <h3 data-i18n="feat.c2.t">라이트 · 다크 동시 실시간 미리보기</h3>
+                <p data-i18n="feat.c2.d">한글·영문·코드·컬러 이모지를 밝은 배경과 어두운 배경에 동시에 그려 모니터별 최적 농도를 바로 찾습니다.</p>
+              </div>
+            </div>
+            <div class="callout-item">
+              <div class="callout-num">03</div>
+              <div>
+                <h3 data-i18n="feat.c3.t">전용 EBDT 미러 &amp; 진단 로그 검사 창</h3>
+                <p data-i18n="feat.c3.d">단순 팝업이 아닌 Windows 11 스타일 모달 창으로 폰트별 EBDT 미러 상태와 쉬운 오류 코드 해설을 확인합니다.</p>
+              </div>
+            </div>
+            <div class="callout-item">
+              <div class="callout-num">04</div>
+              <div>
+                <h3 data-i18n="feat.c4.t">자동 저장과 0.001초 원상 복구</h3>
+                <p data-i18n="feat.c4.d">모든 옵션은 %LOCALAPPDATA%\saeot\saeot.ini에 자동 저장되며, Ctrl+Alt+Shift+F12로 즉시 순정 복귀합니다.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6 Core Capabilities -->
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="feat.core.eyebrow">CORE CAPABILITIES</span>
+          <h2 data-i18n="feat.core.title">최신 Windows 11을 위해 처음부터 설계한 6가지 강점</h2>
+        </div>
+
+        <div class="feat-grid">
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">◈</div>
+            <h3 data-i18n="feat.1.t">정밀 픽셀 &amp; EBDT 내장 비트맵 무시</h3>
+            <p data-i18n="feat.1.d">그레이스케일(OLED/HiDPI 권장), LCD RGB/BGR, 1비트 선명 모드, 힌팅·서브픽셀 단계와 굴림/돋움 EBDT 제거 미러를 지원합니다.</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">☺</div>
+            <h3 data-i18n="feat.2.t">콘솔 · 레거시 타이틀바까지 풀컬러 이모지</h3>
+            <p data-i18n="feat.2.d">최신 앱뿐 아니라 conhost.exe(cmd/pwsh)와 오래된 Win32 창 제목 표시줄에서도 COLRv1·sbix·CBDT 컬러 이모지를 출력합니다.</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">⊞</div>
+            <h3 data-i18n="feat.3.t">멀티모니터 · Per-Monitor DPI v2 완벽 대응</h3>
+            <p data-i18n="feat.3.d">125%·150%·200% 배율과 서로 다른 해상도 모니터를 오가도 글자 위치, 굵기, 타이틀바 오버레이가 흐트러지지 않습니다.</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">⚡</div>
+            <h3 data-i18n="feat.4.t">초경량 제로카피 &amp; 이벤트 기반 아키텍처</h3>
+            <p data-i18n="feat.4.d">OS 파일 매핑으로 사설 RAM 90% 이상을 절감하고, SetWinEventHook 기반 선별 인젝션으로 유휴 CPU 0.00%를 유지합니다.</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">❖</div>
+            <h3 data-i18n="feat.5.t">외부 DLL 0개 · ARM64 네이티브 훅</h3>
+            <p data-i18n="feat.5.d">/MT 정적 링크로 외부 런타임 의존성이 없으며, x64·x86(MinHook)과 자체 구현 ARM64 인라인 트램펄린 훅을 모두 지원합니다.</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">文</div>
+            <h3 data-i18n="feat.6.t">확장형 다국어 (한국어 · English · 외부팩)</h3>
+            <p data-i18n="feat.6.d">한국어와 영어를 기본 내장하고 lang/ 폴더에 UTF-8 .lang 파일만 추가하면 재컴파일 없이 새 언어를 즉시 적용할 수 있습니다.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Comparison Table -->
+    <section class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="feat.cmp.eyebrow">COMPARISON</span>
+          <h2 data-i18n="feat.cmp.title">Windows 기본 · 기존 도구 · 새옷(saeot) 비교</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table class="cmp-table">
+            <thead>
+              <tr>
+                <th data-i18n="feat.cmp.h0">항목</th>
+                <th data-i18n="feat.cmp.h1">Windows 기본 (ClearType)</th>
+                <th data-i18n="feat.cmp.h2">기존 폰트 렌더링 도구</th>
+                <th class="col-saeot" data-i18n="feat.cmp.h3">새옷 (saeot)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-i18n="feat.cmp.r1.k">OLED · 고해상도 색 번짐</td>
+                <td data-i18n="feat.cmp.r1.a">RGB 서브픽셀 색 번짐 발생</td>
+                <td data-i18n="feat.cmp.r1.b">구형 LCD 서브픽셀 위주</td>
+                <td class="col-saeot" data-i18n="feat.cmp.r1.c">✓ macOS 순수 그레이스케일 + LCD 선택 지원</td>
+              </tr>
+              <tr>
+                <td data-i18n="feat.cmp.r2.k">WinUI 3 · DirectWrite · 콘솔</td>
+                <td data-i18n="feat.cmp.r2.a">기본 ClearType (콘솔 흑백 이모지)</td>
+                <td data-i18n="feat.cmp.r2.b">GDI 위주, 최신 앱·콘솔 미적용 다수</td>
+                <td class="col-saeot" data-i18n="feat.cmp.r2.c">✓ GDI·DirectWrite·D2D·GDI+·conhost·타이틀바 전면 지원</td>
+              </tr>
+              <tr>
+                <td data-i18n="feat.cmp.r3.k">아키텍처 지원</td>
+                <td data-i18n="feat.cmp.r3.a">OS 기본</td>
+                <td data-i18n="feat.cmp.r3.b">주로 x86/x64 한정</td>
+                <td class="col-saeot" data-i18n="feat.cmp.r3.c">✓ x64 · x86 · ARM64 네이티브 정적 빌드</td>
+              </tr>
+              <tr>
+                <td data-i18n="feat.cmp.r4.k">진단 · 호환성 안전장치</td>
+                <td data-i18n="feat.cmp.r4.a">해당 없음</td>
+                <td data-i18n="feat.cmp.r4.b">문제 시 원인 파악 어려움</td>
+                <td class="col-saeot" data-i18n="feat.cmp.r4.c">✓ SEH 서킷 브레이커 · 분리 오류 로그 · 쉬운 코드 해설</td>
+              </tr>
+              <tr>
+                <td data-i18n="feat.cmp.r5.k">원상 복구</td>
+                <td data-i18n="feat.cmp.r5.a">기본 상태</td>
+                <td data-i18n="feat.cmp.r5.b">재부팅·레지스트리 정리 필요</td>
+                <td class="col-saeot" data-i18n="feat.cmp.r5.c">✓ 시스템 파일 무수정 · Ctrl+Alt+Shift+F12 즉시 복구</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Browser & App Matrix -->
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="feat.br.eyebrow">BROWSER &amp; APP COVERAGE</span>
+          <h2 data-i18n="feat.br.title">브라우저 및 앱 유형별 적용 방식</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table class="cmp-table">
+            <thead>
+              <tr>
+                <th data-i18n="feat.br.h0">브라우저 / 앱 유형</th>
+                <th data-i18n="feat.br.h1">UI (탭 · 메뉴 · 창)</th>
+                <th class="col-saeot" data-i18n="feat.br.h2">본문 렌더링 방식</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong data-i18n="feat.br.r1.k">Mozilla Firefox (웹 100% 권장)</strong></td>
+                <td data-i18n="feat.br.r1.a">FreeType 직접 적용</td>
+                <td class="col-saeot" data-i18n="feat.br.r1.b">부모 · WebRender GPU FreeType 직접 적용 (콘텐츠 샌드박스는 안전 보호)</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="feat.br.r2.k">Chrome · Edge · WebView2</strong></td>
+                <td data-i18n="feat.br.r2.a">FreeType 직접 적용</td>
+                <td class="col-saeot" data-i18n="feat.br.r2.b">CIG 보호 렌더러에 Avalon.Graphics 감마·대비 동기화 + EBDT 제거 미러 공급</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="feat.br.r3.k">Electron · Qt · CEF · WinUI 3</strong></td>
+                <td data-i18n="feat.br.r3.a">FreeType 직접 적용</td>
+                <td class="col-saeot" data-i18n="feat.br.r3.b">QueueUserAPC 조기 주입 및 DirectWrite/GDI/GetGlyphOutline 전면 적용</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="feat.br.r4.k">Windows 기본 콘솔 (conhost.exe)</strong></td>
+                <td data-i18n="feat.br.r4.a">가시 창만 선별 적용</td>
+                <td class="col-saeot" data-i18n="feat.br.r4.b">가변 폰트 wght + 고정폭 셀 맞춤 풀컬러 이모지 (헤드리스 ConPTY 미간섭)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span data-i18n="footer.copy">새옷 (saeot) · MIT License · Portions © 2024 The FreeType Project</span>
+      <div class="footer-nav">
+        <a href="./index.html" data-i18n="nav.home">홈</a>
+        <a href="./download.html" data-i18n="nav.download">다운로드 · 빌드</a>
+        <a href="./diagnostics.html" data-i18n="nav.diagnostics">호환성 · 진단</a>
+        <a href="./terms.html" data-i18n="nav.terms">사용자 약관</a>
+        <a href="https://github.com/sky923/saeot" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <div id="imgLightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="1:1 Pixel Preview">
+    <button id="lightboxClose" class="lightbox-close" type="button" aria-label="Close">×</button>
+    <div class="lightbox-inner">
+      <img id="lightboxImg" src="" alt="" />
+      <p id="lightboxCaption"></p>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

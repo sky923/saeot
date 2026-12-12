@@ -58,8 +58,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File C:\Projects\saeot\scripts\install.
 6. `saeot_svc.exe --daemon`과 `saeot_tray.exe`를 즉시 시작합니다.
 
 ### 트레이 아이콘 및 창 상태 표시
-- **초록 배지 (`A`)**: `● 활성` — macOS 폰트 및 컬러 이모지 적용 중
-- **회색 배지 (`A`)**: `○ 비활성` — Windows 기본 폰트로 일시 전환(엔진 대기 중)
+- **초록 배지 (`옷`)**: `● 활성` — macOS 폰트 및 컬러 이모지 적용 중
+- **회색 배지 (`옷`)**: `○ 비활성` — Windows 기본 폰트로 일시 전환(엔진 대기 중)
 - **주황 배지 (`!`)**: `⚠ 중지됨` — 백그라운드 엔진 미실행 또는 긴급 중지 상태
 
 ---

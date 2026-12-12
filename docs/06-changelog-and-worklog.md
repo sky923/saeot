@@ -679,3 +679,21 @@
 ### 22.3 검증 결과
 - **빌드 & 테스트**: x64 + x86 Release 0 경고 0 에러 빌드, x64·x86 모두 **197 PASSED, 0 FAILED** (SEH 폴트 0건).
 - **실환경 스모크 검증**: `saeot_hook64.dll` AppContainer/LPAC ACL 부여 확인, `saeot_cli diagnose firefox`에서 부모·GPU `HOOKED` / 콘텐츠 프로세스 `SANDBOX (Lock)` 정확 분류, 종료 PID 대상 `saeot_helper32.exe` 종료 코드 `10 (TargetExited)` 및 `saeot_errors.jsonl` 오류 0건 확인.
+
+---
+
+## 23. v1.4.13 `.NET AnyCPU` 조기 APC 아키텍처 불일치 해결·한국어 **`옷`** 아이콘 적용 및 멀티 페이지 배포 사이트 개편 (`2026-12-12`)
+
+### 23.1 변경 및 수정 내역
+- **`.NET AnyCPU` 교차 아키텍처 조기 APC 오류(`apc_queue_failed`, `win32: 6`) 해결 (`src/hook/process_hook.cpp`)**:
+  - `Visual Studio Installer\setup.exe`처럼 디스크 PE32(`0x14C`) 헤더를 가진 `.NET AnyCPU` 바이너리는 실행 시 Windows 커널이 네이티브 64비트(`x64`)로 승격 생성합니다. 32비트 부모(`saeot_hook32.dll`)가 정적 PE 헤더만 보고 교차 `QueueUserAPC`를 시도해 `ERROR_INVALID_HANDLE(6)`이 발생하던 문제를 `IsSameRuntimeArchAsCurrentProcess()`(`IsWow64Process2` 런타임 대조, 암시적 TLS 미사용) 추가로 근본 해결하고, 교차 아키텍처 자식은 `saeot_svc`에 안전 위임(`INFO` `early_apc_skipped_arch_mismatch`)하도록 개선했습니다.
+  - 조기 APC 사전 검사도 `QueryProcessKernelSandboxBlock()`으로 통일해 CIG뿐 아니라 `Win32kLockdown`·`UntrustedLockdown` 자식도 사전 제외하도록 보강했습니다.
+- **새옷 브랜드 아이콘 문자 `A` → 한국어 `옷` 교체 (`src/tray/main.cpp`, `docs-site/*`, `docs/05-build-and-deployment.md`)**:
+  - `CreateStatusBadgeIcon()`이 `Malgun Gothic Bold`의 안티앨리어싱 **`옷` (`U+C637`)** 글리프(`GGO_GRAY8_BITMAP` + 16×16 트레이 축소 광학 보정 및 정중앙 정렬, 기하학적 폴백 포함)를 렌더링하도록 개편했습니다.
+  - `docs-site/` 전체 5개 페이지 상단 배지와 신규 SVG 파비콘(`docs-site/assets/favicon.svg`)을 모두 **`옷`** 에메랄드 배지로 통일했습니다.
+- **GitHub Pages (`docs-site/`) 5페이지 멀티 페이지 및 트렌디 UI 개편 (`docs-site/index.html`, `features.html`, `download.html`, `diagnostics.html`, `terms.html`, `styles.css`, `app.js`)**:
+  - 단일 장문 대신 **홈 · 기능/미리보기 · 다운로드/빌드 · 호환성/진단 · 사용자 약관** 5개 전용 페이지로 분리하고, 에메랄드 글래스모피즘 내비게이션·벤토 카드·1:1 라이트박스·원클릭 CLI 복사·`localStorage` 기반 다크/라이트 및 한/영 전 페이지 상태 유지를 구현했습니다.
+
+### 23.2 검증 결과
+- **빌드 & 테스트**: x64 + x86 Release 0 경고 0 에러 빌드, x64·x86 모두 **197 PASSED, 0 FAILED** (SEH 폴트 0건).
+- **웹 UI 검증**: 5개 페이지 한/영 i18n 키 누락 0건, 내부 링크·이미지 누락 0건, `1280×860` 브라우저 라이트/다크·언어 전환·오버플로 0건·JS 콘솔 오류 0건 확인.
