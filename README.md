@@ -49,7 +49,7 @@ flowchart LR
 
 ### 1) 관리자 시스템 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.4.22-experimental-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.4.23-experimental-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
 
 | 설치 방식 | 명령 / 동작 | 특징 |
 |---|---|---|
@@ -57,6 +57,7 @@ flowchart LR
 | **조용한 설치** | `saeot-*-setup.exe /S` | 클릭 없이 자동 설치 진행 (**실험적 버전 약관 자동 동의 + 화면 표시**) |
 | **경로 지정 + 조용한 설치** | `saeot-*-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 경로에 설치 후 `HKLM\SOFTWARE\saeot` 공식 설치 경로 등록(설정 창에서 정상 설치 여부 표시) |
 | **CLI 설치 · 제거** | `saeot_cli install` / `saeot_cli uninstall` | 관리자 PowerShell에서 자동 시작 등록·시작 및 완전 제거·Windows 11 순정 복원 |
+| **UI 다크모드 · 테마** | 설정 창 **UI 테마** / `saeot_cli theme <auto\|light\|dark>` | 환경설정 패널·서브 창·트레이 메뉴 시스템 다크모드 자동 대응 또는 `light` / `dark` 수동 지정 |
 | **긴급 순정 복구** | `Ctrl + Alt + Shift + F12` | 언제든 0.001초 내 Windows 11 기본 폰트 렌더링으로 즉시 복원 |
 
 ### 2) 소스 빌드 (개발자용)

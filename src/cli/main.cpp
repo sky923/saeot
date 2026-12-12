@@ -395,6 +395,13 @@ int wmain(int argc, wchar_t** argv) {
         PrintRawW(i18n::Tr("cli.status.hdr"));
         PrintPrivilegeBanner();
         PrintRawW(i18n::TrFmt("cli.status.lang", i18n::GetLanguagePreference().c_str(), i18n::GetActiveLanguageCode().c_str()));
+        {
+            std::wstring themePref = LoadUiThemeFromIni();
+            std::wstring themeName = UiThemeToName(themePref);
+            bool effDark = ResolveEffectiveUiDarkMode(themePref, false);
+            std::wstring activeLabel = effDark ? i18n::Tr("theme.short.dark") : i18n::Tr("theme.short.light");
+            PrintRawW(i18n::TrFmt("cli.status.theme", themeName.c_str(), activeLabel.c_str()));
+        }
         if (!sh.OpenExisting(true) || !IsDaemonAlive(sh)) {
             PrintRawW(i18n::Tr("cli.status.stopped"));
             {
@@ -579,6 +586,37 @@ int wmain(int argc, wchar_t** argv) {
             InterlockedIncrement(&sh.Get()->generation);
         }
         PrintRawW(i18n::TrFmt("cli.msg.lang_ok", i18n::GetLanguagePreference().c_str(), active.c_str()));
+        return 0;
+    }
+
+    if (cmd == L"theme" || cmd == L"darkmode" || cmd == L"ui-theme") {
+        if (argc < 3) {
+            std::wstring curPref = LoadUiThemeFromIni();
+            std::wstring curName = UiThemeToName(curPref);
+            bool effDark = ResolveEffectiveUiDarkMode(curPref, false);
+            std::wstring activeLabel = effDark ? i18n::Tr("theme.short.dark") : i18n::Tr("theme.short.light");
+            PrintRawW(i18n::TrFmt("cli.status.theme", curName.c_str(), activeLabel.c_str()));
+            PrintW(L"  Available: auto (system) | light | dark\n");
+            return 0;
+        }
+        std::wstring req = argv[2];
+        std::wstring norm = NormalizeUiThemePreference(req);
+        if (norm.empty()) {
+            PrintRawW(i18n::TrFmt("cli.msg.theme_err", req.c_str()));
+            return 1;
+        }
+        SaveUiThemeToIni(norm);
+        SharedControlHandle sh;
+        if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
+            InterlockedIncrement(&sh.Get()->generation);
+        }
+        if (HWND trayWnd = FindWindowW(kTrayWindowClass, nullptr)) {
+            constexpr UINT kWmSyncUiTheme = WM_APP + 115;
+            PostMessageW(trayWnd, kWmSyncUiTheme, 0, 0);
+        }
+        bool effDark = ResolveEffectiveUiDarkMode(norm, false);
+        std::wstring activeLabel = effDark ? i18n::Tr("theme.short.dark") : i18n::Tr("theme.short.light");
+        PrintRawW(i18n::TrFmt("cli.msg.theme_ok", UiThemeToName(norm).c_str(), activeLabel.c_str()));
         return 0;
     }
 

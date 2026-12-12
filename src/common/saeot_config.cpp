@@ -111,6 +111,9 @@ static bool WriteConfigSingleFile(
             general->language.empty() ? L"auto" : general->language.c_str(), iniPath.c_str()) != FALSE);
         ok &= WriteIniUInt(L"General", L"ApplyToTray", general->applyToTray ? 1u : 0u, iniPath);
         ok &= WriteIniUInt(L"General", L"EnableTraceLog", general->enableTraceLog ? 1u : 0u, iniPath);
+        std::wstring normTheme = NormalizeUiThemePreference(general->uiTheme);
+        ok &= (WritePrivateProfileStringW(L"General", L"UiTheme",
+            normTheme.empty() ? L"auto" : normTheme.c_str(), iniPath.c_str()) != FALSE);
     }
 
     ok &= WriteIniUInt(L"Rendering", L"Preset", config.preset, iniPath);
@@ -154,6 +157,7 @@ bool LoadConfigFromIni(
         outGeneral->language       = L"auto";
         outGeneral->applyToTray    = true;
         outGeneral->enableTraceLog = false;
+        outGeneral->uiTheme        = L"auto";
     }
 
     if (GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -168,6 +172,10 @@ bool LoadConfigFromIni(
         outGeneral->language = langBuf[0] ? std::wstring(langBuf) : L"auto";
         outGeneral->applyToTray = (GetPrivateProfileIntW(L"General", L"ApplyToTray", 1, iniPath.c_str()) != 0);
         outGeneral->enableTraceLog = (GetPrivateProfileIntW(L"General", L"EnableTraceLog", 0, iniPath.c_str()) != 0);
+        wchar_t themeBuf[64]{};
+        GetPrivateProfileStringW(L"General", L"UiTheme", L"auto", themeBuf, 64, iniPath.c_str());
+        std::wstring normTheme = NormalizeUiThemePreference(themeBuf);
+        outGeneral->uiTheme = normTheme.empty() ? L"auto" : normTheme;
     }
 
     uint32_t preset = GetPrivateProfileIntW(L"Rendering", L"Preset", kPresetMacOSSequoia, iniPath.c_str());
@@ -285,6 +293,75 @@ std::wstring LoadLanguageFromIni() {
     wchar_t buf[64]{};
     GetPrivateProfileStringW(L"General", L"Language", L"auto", buf, 64, path.c_str());
     return buf[0] ? std::wstring(buf) : L"auto";
+}
+
+std::wstring NormalizeUiThemePreference(const std::wstring& rawPref) {
+    std::wstring low = ToLower(rawPref);
+    if (low == L"auto" || low == L"system" || low == L"default") return L"auto";
+    if (low == L"light") return L"light";
+    if (low == L"dark")  return L"dark";
+    return L"";
+}
+
+bool SaveUiThemeToIni(const std::wstring& themePref) {
+    std::wstring norm = NormalizeUiThemePreference(themePref);
+    const wchar_t* val = norm.empty() ? L"auto" : norm.c_str();
+    const std::wstring userPath = GetUserConfigPath();
+    const std::wstring sysPath  = GetSystemConfigPath();
+    bool ok1 = (WritePrivateProfileStringW(L"General", L"UiTheme", val, userPath.c_str()) != FALSE);
+    bool ok2 = (WritePrivateProfileStringW(L"General", L"UiTheme", val, sysPath.c_str()) != FALSE);
+    return ok1 || ok2;
+}
+
+std::wstring LoadUiThemeFromIni() {
+    std::wstring path = GetDefaultConfigPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return L"auto";
+    }
+    wchar_t buf[64]{};
+    GetPrivateProfileStringW(L"General", L"UiTheme", L"auto", buf, 64, path.c_str());
+    std::wstring norm = NormalizeUiThemePreference(buf);
+    return norm.empty() ? L"auto" : norm;
+}
+
+static bool ReadPersonalizeDwordIsDark(const wchar_t* valueName) {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                      0, KEY_READ, &hKey) == ERROR_SUCCESS)
+    {
+        DWORD val = 1;
+        DWORD sz = sizeof(val);
+        DWORD type = 0;
+        LONG rc = RegQueryValueExW(hKey, valueName, nullptr, &type, reinterpret_cast<LPBYTE>(&val), &sz);
+        RegCloseKey(hKey);
+        if (rc == ERROR_SUCCESS && type == REG_DWORD) {
+            return val == 0;
+        }
+    }
+    return false;
+}
+
+bool IsSystemAppsDarkTheme() {
+    return ReadPersonalizeDwordIsDark(L"AppsUseLightTheme");
+}
+
+bool IsSystemTaskbarDarkTheme() {
+    return ReadPersonalizeDwordIsDark(L"SystemUsesLightTheme");
+}
+
+bool ResolveEffectiveUiDarkMode(const std::wstring& themePref, bool forTrayMenu) {
+    std::wstring norm = NormalizeUiThemePreference(themePref);
+    if (norm == L"dark")  return true;
+    if (norm == L"light") return false;
+    return forTrayMenu ? IsSystemTaskbarDarkTheme() : IsSystemAppsDarkTheme();
+}
+
+std::wstring UiThemeToName(const std::wstring& themePref) {
+    std::wstring norm = NormalizeUiThemePreference(themePref);
+    if (norm == L"light") return i18n::Tr("theme.light");
+    if (norm == L"dark")  return i18n::Tr("theme.dark");
+    return i18n::Tr("theme.auto");
 }
 
 SaeotConfig ResetConfigToDefaults(bool saveToDisk) {

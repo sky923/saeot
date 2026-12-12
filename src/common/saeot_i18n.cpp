@@ -76,6 +76,11 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["app.title.inactive"]     = L"새옷 (saeot) [실험적 버전 · 비활성 · Windows 기본]";
     m["app.title.stopped"]      = L"새옷 (saeot) [실험적 버전 · 엔진 미실행]";
     m["lang.auto"]              = L"자동 (시스템 언어)";
+    m["theme.auto"]             = L"시스템 설정에 따르기";
+    m["theme.light"]            = L"라이트 (Light)";
+    m["theme.dark"]             = L"다크 (Dark)";
+    m["theme.short.light"]      = L"라이트";
+    m["theme.short.dark"]       = L"다크";
 
     // Presets
     m["preset.sequoia"]         = L"macOS Sequoia (권장 · 균형)";
@@ -177,6 +182,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.lbl.subpixel"]       = L"서브픽셀 위치:";
     m["gui.lbl.lcdfilter"]      = L"LCD 필터:";
     m["gui.lbl.language"]       = L"언어 (Language):";
+    m["gui.lbl.theme"]          = L"UI 테마:";
     m["gui.chk.color_emoji"]    = L"컬러 이모지 적용";
     m["gui.chk.titlebar_emoji"] = L"레거시 타이틀바 컬러 이모지";
     m["gui.chk.ignore_ebdt"]    = L"EBDT 내장 비트맵 무시 (윤곽선)";
@@ -327,6 +333,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli upgrade [-y]      새 버전 다운로드·업그레이드·재시작 목록  [★ 관리자 승격]\n"
         L"  saeot_cli terms             실험적 버전 사용자 약관 전문 보기        [일반 권한]\n"
         L"  saeot_cli lang <코드>       언어 변경: auto|ko|en|(lang/*.lang)      [일반 권한]\n"
+        L"  saeot_cli theme <모드>      UI 테마: auto(system)|light|dark         [일반 권한]\n"
         L"  saeot_cli reset             폰트 설정을 기본값으로 되돌리기          [일반 권한]\n"
         L"  saeot_cli gui               설정 및 실시간 미리보기 창 열기          [일반 권한]\n"
         L"  saeot_cli stop              새옷 완전 중지 및 Windows 기본 복구      [일반 / 관리자 앱 중지 시 관리자]\n"
@@ -345,6 +352,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.status.install_mismatch"] = L"  설치 경로:      ⚠ 비설치 경로 실행 중 (%s | 공식 설치: %s)\n";
     m["cli.status.install_portable"] = L"  설치 경로:      ○ 미설치(포터블/빌드) 경로 (%s)\n";
     m["cli.status.lang"]        = L"  표시 언어:      %s (활성: %s)\n";
+    m["cli.status.theme"]       = L"  UI 테마:        %s (활성: %s)\n";
     m["cli.status.hint_on"]     = L"  안내:           'saeot_cli on'으로 즉시 켤 수 있습니다.\n\n";
     m["cli.status.active_val"]  = L"● 활성 (macOS FreeType 적용 중)";
     m["cli.status.inactive_val"]= L"○ 비활성 (Windows 기본 폰트 대기 중)";
@@ -396,6 +404,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.msg.ebdt_list_hdr"]  = L"\n[시스템에 설치된 EBDT/EBLC 내장 비트맵 폰트: %zu개 | 미러 캐시: %zu/%zu 유효]\n";
     m["cli.msg.ebdt_list_empty"]= L"  (EBDT 내장 비트맵 테이블이 포함된 설치 폰트가 없습니다.)\n\n";
     m["cli.msg.lang_ok"]        = L"[saeot] 언어 설정 저장 완료: %s (활성 언어: %s)\n";
+    m["cli.msg.theme_ok"]       = L"[saeot] UI 테마 저장 및 적용 완료: %s (현재 활성: %s)\n";
+    m["cli.msg.theme_err"]      = L"[오류] 알 수 없는 UI 테마 '%s' (사용 가능: auto | system | light | dark)\n";
     m["cli.msg.install_user"]   = L"\n[권한 안내] 일반 사용자 권한으로 설치 중입니다. 전체 Windows 11 UI 적용은 관리자 PowerShell 실행을 권장합니다.\n\n";
     m["cli.msg.install_admin"]  = L"[saeot] ★ 관리자 권한 자동 실행 작업 등록 완료 (Task Scheduler /RL HIGHEST: %d/%d).\n";
     m["cli.msg.install_hkcu"]   = L"[saeot] 일반 권한 자동 실행 등록 완료 (HKCU\\Run).\n";
@@ -412,6 +422,11 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["app.title.inactive"]     = L"saeot [Experimental · Paused · Windows Native]";
     m["app.title.stopped"]      = L"saeot [Experimental · Engine Stopped]";
     m["lang.auto"]              = L"Auto (System Language)";
+    m["theme.auto"]             = L"Follow System";
+    m["theme.light"]            = L"Light";
+    m["theme.dark"]             = L"Dark";
+    m["theme.short.light"]      = L"Light";
+    m["theme.short.dark"]       = L"Dark";
 
     // Presets
     m["preset.sequoia"]         = L"macOS Sequoia (Recommended · Balanced)";
@@ -513,6 +528,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.lbl.subpixel"]       = L"Subpixel Pos:";
     m["gui.lbl.lcdfilter"]      = L"LCD Filter:";
     m["gui.lbl.language"]       = L"Language:";
+    m["gui.lbl.theme"]          = L"UI Theme:";
     m["gui.chk.color_emoji"]    = L"Enable Color Emoji";
     m["gui.chk.titlebar_emoji"] = L"Legacy Titlebar Color Emoji";
     m["gui.chk.ignore_ebdt"]    = L"Ignore EBDT Bitmaps (Outlines)";
@@ -663,6 +679,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli upgrade [-y]      Download, upgrade & list restart procs   [★ Admin UAC]\n"
         L"  saeot_cli terms             Show Experimental Version User Terms     [Standard User]\n"
         L"  saeot_cli lang <code>       Language: auto|ko|en|(lang/*.lang)       [Standard User]\n"
+        L"  saeot_cli theme <mode>      UI Theme: auto(system)|light|dark        [Standard User]\n"
         L"  saeot_cli reset             Reset all font settings to defaults      [Standard User]\n"
         L"  saeot_cli gui               Open settings & live preview window      [Standard User]\n"
         L"  saeot_cli stop              Stop saeot completely & restore native   [User / Admin if elevated]\n"
@@ -681,6 +698,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.status.install_mismatch"] = L"  Install Path:   ⚠ Running outside installed path (%s | Installed: %s)\n";
     m["cli.status.install_portable"] = L"  Install Path:   ○ Portable / Uninstalled path (%s)\n";
     m["cli.status.lang"]        = L"  Language:       %s (Active: %s)\n";
+    m["cli.status.theme"]       = L"  UI Theme:       %s (Active: %s)\n";
     m["cli.status.hint_on"]     = L"  Tip:            Run 'saeot_cli on' to enable immediately.\n\n";
     m["cli.status.active_val"]  = L"● Active (macOS FreeType Rendering)";
     m["cli.status.inactive_val"]= L"○ Paused (Windows Native Standby)";
@@ -732,6 +750,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.msg.ebdt_list_hdr"]  = L"\n[Installed System/User EBDT/EBLC Fonts: %zu | Mirror Cache: %zu/%zu valid]\n";
     m["cli.msg.ebdt_list_empty"]= L"  (No installed fonts with EBDT embedded bitmap tables found.)\n\n";
     m["cli.msg.lang_ok"]        = L"[saeot] Language saved: %s (Active: %s)\n";
+    m["cli.msg.theme_ok"]       = L"[saeot] UI theme saved & applied: %s (Active: %s)\n";
+    m["cli.msg.theme_err"]      = L"[Error] Unknown UI theme '%s' (available: auto | system | light | dark)\n";
     m["cli.msg.install_user"]   = L"\n[Privilege Note] Installing as Standard User. Run in an Admin PowerShell for full Windows 11 UI coverage.\n\n";
     m["cli.msg.install_admin"]  = L"[saeot] ★ Registered elevated startup tasks (Task Scheduler /RL HIGHEST: %d/%d).\n";
     m["cli.msg.install_hkcu"]   = L"[saeot] Registered user startup entry (HKCU\\Run).\n";

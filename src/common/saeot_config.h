@@ -11,6 +11,7 @@ struct SaeotGeneralSettings {
     std::wstring language       = L"auto"; // "auto", "ko", "en", or any lang/*.lang code
     bool         applyToTray    = true;    // true = apply macOS font rendering to saeot Settings & tray UI itself
     bool         enableTraceLog = false;   // false = errors-only log (default); true = also record full attempt/info trace
+    std::wstring uiTheme        = L"auto"; // "auto" (follow system), "light", or "dark"
 };
 
 // System shared data dir (%ProgramData%\saeot) and user-writable data dir (%LOCALAPPDATA%\saeot)
@@ -34,10 +35,22 @@ bool SaveConfigToIni(
     const std::vector<std::wstring>& userExclusions = {},
     const SaeotGeneralSettings* general = nullptr);
 
-// Convenience helpers for persisting active toggle & language across restarts
+// Convenience helpers for persisting active toggle, language & UI theme across restarts
 bool SaveEnabledStateToIni(bool enabled);
 bool SaveLanguageToIni(const std::wstring& langPref);
 std::wstring LoadLanguageFromIni();
+bool SaveUiThemeToIni(const std::wstring& themePref);
+std::wstring LoadUiThemeFromIni();
+
+// Normalizes user input ("auto"/"system"/"default" -> "auto", "light" -> "light", "dark" -> "dark", invalid -> "")
+std::wstring NormalizeUiThemePreference(const std::wstring& rawPref);
+// Queries Windows 11 Personalize\AppsUseLightTheme (true = System Dark Mode for apps)
+bool IsSystemAppsDarkTheme();
+// Queries Windows 11 Personalize\SystemUsesLightTheme (true = System Dark Mode for taskbar/tray menus)
+bool IsSystemTaskbarDarkTheme();
+// Resolves effective dark mode (true = dark, false = light) for Settings panel or Tray menu
+bool ResolveEffectiveUiDarkMode(const std::wstring& themePref, bool forTrayMenu = false);
+std::wstring UiThemeToName(const std::wstring& themePref);
 
 // Resets all font/pixel/rendering parameters to factory defaults (macOS Sequoia · Grayscale)
 // while preserving the user's selected UI language and exclusions.

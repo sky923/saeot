@@ -869,3 +869,22 @@
 |---|---|
 | **프레임별 실측 검증 (`x64`/`x86`)** | 최대화·복원 전환 구간 빈 프레임 **0건**, 최대화 원본 DWM vs 새옷 오버레이 바운딩 박스 `(24, 6)-(93, 17)` **0px 오차** 확인 |
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 56/56 PASS · x86 56/56 PASS** (`GetTickCount64()` 기반 `200ms` 애니메이션 중 유지 / `480ms` 복귀 회귀 검증 포함) |
+
+---
+
+## 33. v1.4.23 환경설정 패널 · 서브 창 · 트레이 메뉴 Windows 11 시스템 다크모드 및 CLI/GUI 테마 옵션 (`2026-12-13`)
+
+### 33.1 핵심 변경 요약
+
+| 영역 | 요구사항 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **UI 테마 영속화 & Windows 11 시스템 다크모드 감지** | `시스템 설정에 따르기` / `light` / `dark` 옵션 저장 및 실시간 OS 테마 감지 | `SaeotGeneralSettings::uiTheme` (`[General] UiTheme=auto\|light\|dark`, 기본 `auto`), `NormalizeUiThemePreference()`, `IsSystemAppsDarkTheme()`(`AppsUseLightTheme`), `IsSystemTaskbarDarkTheme()`(`SystemUsesLightTheme`), `ResolveEffectiveUiDarkMode()` 추가 (`src/common/saeot_config.h/.cpp`) |
+| **환경설정 패널 · 서브 창 · 트레이 메뉴 네이티브 다크모드** | 환경설정 패널과 트레이 메뉴가 시스템 다크모드에 대응하고 설정 창에서 즉시 전환 | `uxtheme.dll` `SetPreferredAppMode`(#135)·`FlushMenuThemes`(#136)·`AllowDarkModeForWindow`(#133)로 `TrackPopupMenu` 네이티브 다크/라이트 메뉴 지원, `DWMWA_USE_IMMERSIVE_DARK_MODE` + 다크/라이트 팔레트·시맨틱 배너 카드 + `DarkMode_CFD`/`DarkMode_Explorer`/`DarkMode_ItemsView` + `NM_CUSTOMDRAW` 체크박스·리스트뷰 헤더 텍스트 처리, `WM_SETTINGCHANGE(ImmersiveColorSet)` & `WM_SYNC_UI_THEME` 실시간 반영, 설정 창 **UI 테마** 콤보박스 추가 (`src/tray/main.cpp`) |
+| **CLI `theme` 명령어 · `status` 출력 & 다국어** | CLI에서도 UI 테마(`auto`/`system`, `light`, `dark`) 설정·조회 가능 | `saeot_cli theme [auto\|system\|light\|dark]` 추가(INI 저장 + 실행 중인 `saeot_tray` 즉시 동기화) 및 `saeot_cli status`에 `UI 테마` 표시, 한국어/영어 i18n 키 추가 (`src/cli/main.cpp`, `src/common/saeot_i18n.cpp`) |
+
+### 33.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **CLI & 시각 검증** | `saeot_cli theme` / `dark` / `light` / `auto` / 잘못된 인자 처리 검증 + Windows 11 다크 컨트롤(콤보박스·체크박스·슬라이더·리스트뷰 헤더·버튼) 화면 캡처 가독성 검증 완료 |
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 56/56 PASS · x86 56/56 PASS** (`UiTheme` INI 왕복, `NormalizeUiThemePreference`, `ResolveEffectiveUiDarkMode` 검증 포함) |

@@ -8,6 +8,7 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
+#include <vssym32.h>
 
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
@@ -41,6 +42,7 @@ constexpr UINT WM_UPD_DLG_CHECK_DONE      = WM_APP + 111;
 constexpr UINT WM_UPD_DLG_DL_PROGRESS     = WM_APP + 112;
 constexpr UINT WM_UPD_DLG_DL_DONE         = WM_APP + 113;
 constexpr UINT WM_SHOW_POST_UPGRADE_RPT   = WM_APP + 114;
+constexpr UINT WM_SYNC_UI_THEME           = WM_APP + 115;
 constexpr UINT kTrayIconId                = 1;
 constexpr UINT_PTR kSyncTimerId           = 10;
 constexpr UINT_PTR kTrayRetryTimerId      = 11;
@@ -89,6 +91,8 @@ enum CtrlId : int {
     kCtrlLcdFilterCombo     = 2019,
     kCtrlLangLabel          = 2023,
     kCtrlLangCombo          = 2024,
+    kCtrlThemeLabel         = 2034,
+    kCtrlThemeCombo         = 2035,
     kCtrlColorEmojiChk      = 2020,
     kCtrlTitlebarEmojiChk   = 2008,
     kCtrlIgnoreEbdtChk      = 2026,
@@ -165,6 +169,12 @@ struct TrayAppState {
     bool              hasCachedUpdate = false;
     bool              bgUpdateChecked = false;
     PendingUpgradeReport pendingUpgradeReport{};
+
+    // Active UI theme state (Dark / Light / Auto) & cached brushes
+    bool              uiDarkMode = false;
+    bool              trayMenuDarkMode = false;
+    HBRUSH            hBrWindowBg = nullptr;
+    HBRUSH            hBrInputBg  = nullptr;
 };
 
 TrayAppState g_app;
@@ -297,11 +307,368 @@ HICON GetIconForState(TrayVisualState st);
 void ShowTrayBalloon(const std::wstring& title, const std::wstring& msg, DWORD flags);
 bool RefreshDiagFailureStatus(bool notifyBalloonIfNew);
 
+// ============================================================================
+// Windows 11 Native Dark / Light Mode Engine (Settings Panel, Dialogs & Tray Menu)
+// ============================================================================
+enum class PreferredAppMode : int {
+    Default    = 0,
+    AllowDark  = 1,
+    ForceDark  = 2,
+    ForceLight = 3
+};
+
+struct UiPalette {
+    bool     isDark;
+    COLORREF windowBg;
+    COLORREF surfaceBg;
+    COLORREF inputBg;
+    COLORREF listBg;
+    COLORREF listAltBg;
+    COLORREF border;
+    COLORREF text;
+    COLORREF subText;
+    COLORREF mutedText;
+    COLORREF pillBg;
+};
+
+struct SemanticCardColors {
+    COLORREF bg;
+    COLORREF border;
+    COLORREF dot;
+    COLORREF title;
+};
+
+enum class CardTone {
+    Emerald,
+    Slate,
+    Amber,
+    Red,
+    Blue
+};
+
+UiPalette GetActiveUiPalette(bool isDark) noexcept {
+    if (isDark) {
+        return UiPalette{
+            /*isDark=*/   true,
+            /*windowBg=*/ RGB(32, 32, 32),
+            /*surfaceBg=*/RGB(43, 43, 46),
+            /*inputBg=*/  RGB(38, 39, 43),
+            /*listBg=*/   RGB(28, 29, 32),
+            /*listAltBg=*/RGB(36, 38, 43),
+            /*border=*/   RGB(68, 72, 80),
+            /*text=*/     RGB(243, 244, 246),
+            /*subText=*/  RGB(186, 194, 206),
+            /*mutedText=*/RGB(148, 163, 184),
+            /*pillBg=*/   RGB(26, 28, 33)
+        };
+    }
+    return UiPalette{
+        /*isDark=*/   false,
+        /*windowBg=*/ RGB(255, 255, 255),
+        /*surfaceBg=*/RGB(248, 250, 252),
+        /*inputBg=*/  RGB(255, 255, 255),
+        /*listBg=*/   RGB(255, 255, 255),
+        /*listAltBg=*/RGB(248, 250, 252),
+        /*border=*/   RGB(203, 213, 225),
+        /*text=*/     RGB(24, 24, 27),
+        /*subText=*/  RGB(71, 85, 105),
+        /*mutedText=*/RGB(100, 116, 139),
+        /*pillBg=*/   RGB(255, 255, 255)
+    };
+}
+
+SemanticCardColors GetSemanticCardColors(CardTone tone, bool isDark) noexcept {
+    if (isDark) {
+        switch (tone) {
+            case CardTone::Emerald: return { RGB(18, 46, 36), RGB(16, 185, 129), RGB(52, 211, 153), RGB(110, 231, 183) };
+            case CardTone::Slate:   return { RGB(42, 46, 54), RGB(82, 92, 108),  RGB(148, 163, 184), RGB(226, 232, 240) };
+            case CardTone::Amber:   return { RGB(56, 40, 18), RGB(217, 119, 6),  RGB(251, 191, 36),  RGB(253, 224, 71)  };
+            case CardTone::Red:     return { RGB(58, 24, 28), RGB(220, 38, 38),  RGB(248, 113, 113), RGB(252, 165, 165) };
+            case CardTone::Blue:    return { RGB(24, 38, 66), RGB(59, 130, 246), RGB(96, 165, 250),  RGB(147, 197, 253) };
+        }
+    }
+    switch (tone) {
+        case CardTone::Emerald: return { RGB(236, 253, 245), RGB(16, 185, 129),  RGB(5, 150, 105),   RGB(6, 95, 70)    };
+        case CardTone::Slate:   return { RGB(241, 245, 249), RGB(148, 163, 184), RGB(100, 116, 139), RGB(51, 65, 85)   };
+        case CardTone::Amber:   return { RGB(255, 251, 235), RGB(245, 158, 11),  RGB(217, 119, 6),   RGB(146, 64, 14)  };
+        case CardTone::Red:     return { RGB(254, 242, 242), RGB(239, 68, 68),   RGB(220, 38, 38),   RGB(153, 27, 27)  };
+        case CardTone::Blue:    return { RGB(239, 246, 255), RGB(59, 130, 246),  RGB(37, 99, 235),   RGB(30, 64, 175)  };
+    }
+    return { RGB(241, 245, 249), RGB(148, 163, 184), RGB(100, 116, 139), RGB(51, 65, 85) };
+}
+
+void ApplyUxThemeProcessAppMode(PreferredAppMode mode) noexcept {
+    HMODULE hUx = GetModuleHandleW(L"uxtheme.dll");
+    if (!hUx) hUx = LoadLibraryW(L"uxtheme.dll");
+    if (!hUx) return;
+    using FnSetPreferredAppMode = PreferredAppMode(WINAPI*)(PreferredAppMode);
+    using FnFlushMenuThemes     = void(WINAPI*)();
+    auto pSetMode = reinterpret_cast<FnSetPreferredAppMode>(GetProcAddress(hUx, MAKEINTRESOURCEA(135)));
+    auto pFlush   = reinterpret_cast<FnFlushMenuThemes>(GetProcAddress(hUx, MAKEINTRESOURCEA(136)));
+    if (pSetMode) pSetMode(mode);
+    if (pFlush)   pFlush();
+}
+
+void AllowDarkModeOnHwnd(HWND hwnd, bool isDark) noexcept {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    HMODULE hUx = GetModuleHandleW(L"uxtheme.dll");
+    if (hUx) {
+        using FnAllowDarkModeForWindow = BOOL(WINAPI*)(HWND, BOOL);
+        auto pAllow = reinterpret_cast<FnAllowDarkModeForWindow>(GetProcAddress(hUx, MAKEINTRESOURCEA(133)));
+        if (pAllow) pAllow(hwnd, isDark ? TRUE : FALSE);
+    }
+    constexpr DWORD kDwmwaUseImmersiveDarkMode20 = 20;
+    constexpr DWORD kDwmwaUseImmersiveDarkMode19 = 19;
+    BOOL darkVal = isDark ? TRUE : FALSE;
+    if (FAILED(DwmSetWindowAttribute(hwnd, kDwmwaUseImmersiveDarkMode20, &darkVal, sizeof(darkVal)))) {
+        DwmSetWindowAttribute(hwnd, kDwmwaUseImmersiveDarkMode19, &darkVal, sizeof(darkVal));
+    }
+}
+
+void RebuildThemeBrushes(bool isDark) noexcept {
+    if (g_app.hBrWindowBg) { DeleteObject(g_app.hBrWindowBg); g_app.hBrWindowBg = nullptr; }
+    if (g_app.hBrInputBg)  { DeleteObject(g_app.hBrInputBg);  g_app.hBrInputBg  = nullptr; }
+    UiPalette pal = GetActiveUiPalette(isDark);
+    g_app.hBrWindowBg = CreateSolidBrush(pal.windowBg);
+    g_app.hBrInputBg  = CreateSolidBrush(pal.inputBg);
+}
+
+LRESULT CALLBACK DarkListViewSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_NOTIFY && g_app.uiDarkMode && lParam != 0) {
+        auto* hdr = reinterpret_cast<NMHDR*>(lParam);
+        HWND hHeader = ListView_GetHeader(hwnd);
+        if (hHeader && hdr->hwndFrom == hHeader && hdr->code == NM_CUSTOMDRAW) {
+            auto* cd = reinterpret_cast<NMCUSTOMDRAW*>(lParam);
+            if (cd->dwDrawStage == CDDS_PREPAINT) {
+                return CDRF_NOTIFYITEMDRAW;
+            }
+            if (cd->dwDrawStage == CDDS_ITEMPREPAINT) {
+                SetTextColor(cd->hdc, RGB(230, 234, 240));
+                return CDRF_NEWFONT;
+            }
+        }
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+void ApplyThemeToSingleControl(HWND hCtrl, bool isDark) noexcept {
+    if (!hCtrl || !IsWindow(hCtrl)) return;
+    wchar_t cls[64]{};
+    if (GetClassNameW(hCtrl, cls, _countof(cls)) <= 0) return;
+    UiPalette pal = GetActiveUiPalette(isDark);
+
+    AllowDarkModeOnHwnd(hCtrl, isDark);
+
+    if (_wcsicmp(cls, L"COMBOBOX") == 0) {
+        SetWindowTheme(hCtrl, isDark ? L"DarkMode_CFD" : L"Explorer", nullptr);
+        COMBOBOXINFO cbi{};
+        cbi.cbSize = sizeof(cbi);
+        if (GetComboBoxInfo(hCtrl, &cbi) && cbi.hwndList && IsWindow(cbi.hwndList)) {
+            AllowDarkModeOnHwnd(cbi.hwndList, isDark);
+            SetWindowTheme(cbi.hwndList, isDark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+        }
+    } else if (_wcsicmp(cls, L"BUTTON") == 0) {
+        SetWindowTheme(hCtrl, isDark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+    } else if (_wcsicmp(cls, L"EDIT") == 0) {
+        SetWindowTheme(hCtrl, isDark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+    } else if (_wcsicmp(cls, TRACKBAR_CLASSW) == 0) {
+        SetWindowTheme(hCtrl, isDark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+    } else if (_wcsicmp(cls, WC_LISTVIEWW) == 0) {
+        SetWindowTheme(hCtrl, isDark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+        ListView_SetBkColor(hCtrl, pal.listBg);
+        ListView_SetTextBkColor(hCtrl, pal.listBg);
+        ListView_SetTextColor(hCtrl, pal.text);
+        SetWindowSubclass(hCtrl, DarkListViewSubclassProc, 0x5A30u, 0);
+        if (HWND hHdr = ListView_GetHeader(hCtrl)) {
+            AllowDarkModeOnHwnd(hHdr, isDark);
+            SetWindowTheme(hHdr, isDark ? L"DarkMode_ItemsView" : L"Explorer", nullptr);
+            InvalidateRect(hHdr, nullptr, TRUE);
+        }
+    }
+    InvalidateRect(hCtrl, nullptr, TRUE);
+}
+
+void ApplyThemeToWindowAndChildren(HWND hwnd, bool isDark) noexcept {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    AllowDarkModeOnHwnd(hwnd, isDark);
+    EnumChildWindows(hwnd, [](HWND hChild, LPARAM lp) -> BOOL {
+        ApplyThemeToSingleControl(hChild, lp != 0);
+        return TRUE;
+    }, isDark ? 1 : 0);
+    // Notify DWM frame & our own titlebar overlay (if ApplyToTray is ON) to repaint immediately
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    SendMessageW(hwnd, WM_THEMECHANGED, 0, 0);
+    RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME | RDW_UPDATENOW);
+}
+
+bool EraseWindowWithThemeBg(HWND hwnd, HDC hdc) noexcept {
+    if (!hwnd || !hdc) return false;
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    if (!g_app.hBrWindowBg) {
+        RebuildThemeBrushes(g_app.uiDarkMode);
+    }
+    FillRect(hdc, &rc, g_app.hBrWindowBg ? g_app.hBrWindowBg : reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
+    return true;
+}
+
+bool HandleThemedControlColor(UINT msg, WPARAM wParam, LPARAM lParam, LRESULT& outResult) noexcept {
+    HDC hdc = reinterpret_cast<HDC>(wParam);
+    HWND hCtrl = reinterpret_cast<HWND>(lParam);
+    if (!hdc) return false;
+    if (!g_app.hBrWindowBg || !g_app.hBrInputBg) {
+        RebuildThemeBrushes(g_app.uiDarkMode);
+    }
+    UiPalette pal = GetActiveUiPalette(g_app.uiDarkMode);
+
+    if (msg == WM_CTLCOLORSTATIC) {
+        wchar_t cls[32]{};
+        bool isEdit = (hCtrl && GetClassNameW(hCtrl, cls, _countof(cls)) > 0 && _wcsicmp(cls, L"EDIT") == 0);
+        SetTextColor(hdc, pal.text);
+        SetBkColor(hdc, isEdit ? pal.inputBg : pal.windowBg);
+        outResult = reinterpret_cast<LRESULT>(isEdit ? g_app.hBrInputBg : g_app.hBrWindowBg);
+        return true;
+    }
+    if (msg == WM_CTLCOLORBTN) {
+        SetTextColor(hdc, pal.text);
+        SetBkColor(hdc, pal.windowBg);
+        outResult = reinterpret_cast<LRESULT>(g_app.hBrWindowBg);
+        return true;
+    }
+    if (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORLISTBOX) {
+        SetTextColor(hdc, pal.text);
+        SetBkColor(hdc, pal.inputBg);
+        outResult = reinterpret_cast<LRESULT>(g_app.hBrInputBg);
+        return true;
+    }
+    return false;
+}
+
+// Handles NM_CUSTOMDRAW for dark-mode BS_AUTOCHECKBOX so Windows 11 renders the modern
+// dark checkbox box WITH crisp bright text (avoiding Win32's black-text-on-dark-bg bug!).
+bool HandleDarkCheckboxCustomDraw(LPARAM lParam, LRESULT& outResult) noexcept {
+    if (!g_app.uiDarkMode) return false;
+    auto* cd = reinterpret_cast<NMCUSTOMDRAW*>(lParam);
+    if (!cd || !cd->hdr.hwndFrom) return false;
+    wchar_t cls[32]{};
+    if (GetClassNameW(cd->hdr.hwndFrom, cls, _countof(cls)) <= 0 || _wcsicmp(cls, L"BUTTON") != 0) {
+        return false;
+    }
+    LONG style = GetWindowLongW(cd->hdr.hwndFrom, GWL_STYLE);
+    LONG bsType = style & BS_TYPEMASK;
+    if (bsType != BS_AUTOCHECKBOX && bsType != BS_CHECKBOX) {
+        return false;
+    }
+    if (cd->dwDrawStage != CDDS_PREPAINT) return false;
+
+    HDC hdc = cd->hdc;
+    RECT rc = cd->rc;
+    UiPalette pal = GetActiveUiPalette(true);
+    if (g_app.hBrWindowBg) {
+        FillRect(hdc, &rc, g_app.hBrWindowBg);
+    }
+
+    const UINT dpi = GetDpiForWindow(cd->hdr.hwndFrom);
+    const int boxSz = ScaleDpi(16, dpi);
+    RECT boxRc{};
+    boxRc.left   = rc.left;
+    boxRc.top    = rc.top + ((rc.bottom - rc.top) - boxSz) / 2;
+    boxRc.right  = boxRc.left + boxSz;
+    boxRc.bottom = boxRc.top + boxSz;
+
+    const bool checked  = (SendMessageW(cd->hdr.hwndFrom, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    const bool disabled = (cd->uItemState & CDIS_DISABLED) != 0;
+    const bool hot      = (cd->uItemState & CDIS_HOT) != 0;
+    const bool pressed  = (cd->uItemState & CDIS_SELECTED) != 0;
+
+    int stateId = checked ? CBS_CHECKEDNORMAL : CBS_UNCHECKEDNORMAL;
+    if (disabled)     stateId = checked ? CBS_CHECKEDDISABLED : CBS_UNCHECKEDDISABLED;
+    else if (pressed) stateId = checked ? CBS_CHECKEDPRESSED  : CBS_UNCHECKEDPRESSED;
+    else if (hot)     stateId = checked ? CBS_CHECKEDHOT      : CBS_UNCHECKEDHOT;
+
+    HTHEME hTheme = OpenThemeData(cd->hdr.hwndFrom, L"DarkMode_Explorer::Button");
+    if (!hTheme) hTheme = OpenThemeData(cd->hdr.hwndFrom, L"Button");
+    if (hTheme) {
+        DrawThemeBackground(hTheme, hdc, BP_CHECKBOX, stateId, &boxRc, nullptr);
+        CloseThemeData(hTheme);
+    } else {
+        DrawFrameControl(hdc, &boxRc, DFC_BUTTON, DFCS_BUTTONCHECK | (checked ? DFCS_CHECKED : 0));
+    }
+
+    wchar_t textBuf[256]{};
+    GetWindowTextW(cd->hdr.hwndFrom, textBuf, _countof(textBuf));
+    RECT textRc = rc;
+    textRc.left = boxRc.right + ScaleDpi(6, dpi);
+
+    HFONT hFont = reinterpret_cast<HFONT>(SendMessageW(cd->hdr.hwndFrom, WM_GETFONT, 0, 0));
+    HGDIOBJ oldFont = hFont ? SelectObject(hdc, hFont) : nullptr;
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, disabled ? pal.mutedText : pal.text);
+    DrawTextW(hdc, textBuf, -1, &textRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    if ((cd->uItemState & CDIS_FOCUS) != 0 && (cd->uItemState & CDIS_SHOWKEYBOARDCUES) != 0) {
+        RECT focusRc = textRc;
+        DrawTextW(hdc, textBuf, -1, &focusRc, DT_CALCRECT | DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        focusRc.top = rc.top + 1;
+        focusRc.bottom = rc.bottom - 1;
+        DrawFocusRect(hdc, &focusRc);
+    }
+    if (oldFont) SelectObject(hdc, oldFont);
+
+    outResult = CDRF_SKIPDEFAULT;
+    return true;
+}
+
+int UiThemeToComboIndex(const std::wstring& themePref) noexcept {
+    std::wstring norm = NormalizeUiThemePreference(themePref);
+    if (norm == L"light") return 1;
+    if (norm == L"dark")  return 2;
+    return 0; // auto (follow system)
+}
+
+std::wstring ComboIndexToUiTheme(int idx) {
+    if (idx == 1) return L"light";
+    if (idx == 2) return L"dark";
+    return L"auto";
+}
+
+// Re-evaluates effective UI & tray menu dark mode from generalSettings.uiTheme + Windows Personalize,
+// updates process UxTheme mode, cached brushes, and live windows immediately!
+void SyncUiThemeState(bool forceRefresh = false) {
+    std::wstring norm = NormalizeUiThemePreference(g_app.generalSettings.uiTheme);
+    if (norm.empty()) norm = L"auto";
+    g_app.generalSettings.uiTheme = norm;
+
+    const bool wantUiDark   = ResolveEffectiveUiDarkMode(norm, /*forTrayMenu=*/false);
+    const bool wantMenuDark = ResolveEffectiveUiDarkMode(norm, /*forTrayMenu=*/true);
+
+    PreferredAppMode appMode = PreferredAppMode::AllowDark;
+    if (norm == L"dark")       appMode = PreferredAppMode::ForceDark;
+    else if (norm == L"light") appMode = PreferredAppMode::ForceLight;
+    else                       appMode = wantMenuDark ? PreferredAppMode::ForceDark : PreferredAppMode::ForceLight;
+
+    const bool changed = forceRefresh || (wantUiDark != g_app.uiDarkMode) || (wantMenuDark != g_app.trayMenuDarkMode) || !g_app.hBrWindowBg;
+    g_app.uiDarkMode       = wantUiDark;
+    g_app.trayMenuDarkMode = wantMenuDark;
+
+    if (changed) {
+        ApplyUxThemeProcessAppMode(appMode);
+        RebuildThemeBrushes(wantUiDark);
+        if (g_app.hwndTray && IsWindow(g_app.hwndTray)) {
+            AllowDarkModeOnHwnd(g_app.hwndTray, wantMenuDark);
+        }
+        if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+            ApplyThemeToWindowAndChildren(g_app.hwndPreview, wantUiDark);
+        }
+    }
+}
+
 void ApplyWin11DialogChrome(HWND hwnd) {
     if (!hwnd) return;
     constexpr DWORD kDwmwaWindowCornerPreference = 33;
     constexpr DWORD kDwmwcpRound = 2;
     DwmSetWindowAttribute(hwnd, kDwmwaWindowCornerPreference, &kDwmwcpRound, sizeof(kDwmwcpRound));
+    AllowDarkModeOnHwnd(hwnd, g_app.uiDarkMode);
     HICON icon = GetIconForState(QueryVisualState());
     if (icon) {
         SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
@@ -641,7 +1008,18 @@ LRESULT CALLBACK EbdtDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 
             st->PopulateList();
             st->Layout(hwnd);
+            ApplyThemeToWindowAndChildren(hwnd, g_app.uiDarkMode);
             return 0;
+        }
+        case WM_ERASEBKGND:
+            return EraseWindowWithThemeBg(hwnd, reinterpret_cast<HDC>(wParam)) ? 1 : 0;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            LRESULT res = 0;
+            if (HandleThemedControlColor(msg, wParam, lParam, res)) return res;
+            break;
         }
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
@@ -670,17 +1048,20 @@ LRESULT CALLBACK EbdtDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                     if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
                     if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
                         const bool odd = (cd->nmcd.dwItemSpec % 2) == 1;
-                        cd->clrTextBk = odd ? RGB(248, 250, 252) : RGB(255, 255, 255);
+                        UiPalette pal = GetActiveUiPalette(g_app.uiDarkMode);
+                        cd->clrTextBk = odd ? pal.listAltBg : pal.listBg;
                         if (cd->iSubItem == 0) {
                             LPARAM tag = cd->nmcd.lItemlParam;
-                            if (tag == 1)      cd->clrText = RGB(5, 150, 105);
-                            else if (tag == 2) cd->clrText = RGB(217, 119, 6);
-                            else               cd->clrText = RGB(100, 116, 139);
+                            if (tag == 1)      cd->clrText = g_app.uiDarkMode ? RGB(52, 211, 153)  : RGB(5, 150, 105);
+                            else if (tag == 2) cd->clrText = g_app.uiDarkMode ? RGB(251, 191, 36)  : RGB(217, 119, 6);
+                            else               cd->clrText = pal.mutedText;
                         } else if (cd->iSubItem == 5) {
                             LPARAM tag = cd->nmcd.lItemlParam;
-                            cd->clrText = (tag == 2) ? RGB(180, 83, 9) : RGB(51, 65, 85);
+                            cd->clrText = (tag == 2)
+                                ? (g_app.uiDarkMode ? RGB(251, 191, 36) : RGB(180, 83, 9))
+                                : pal.subText;
                         } else {
-                            cd->clrText = RGB(24, 24, 27);
+                            cd->clrText = pal.text;
                         }
                         return CDRF_NEWFONT;
                     }
@@ -725,19 +1106,22 @@ LRESULT CALLBACK EbdtDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 
                 const size_t total = g_app.ebdtSummary.totalFonts;
                 const size_t valid = g_app.ebdtSummary.validCount;
-                COLORREF bg = RGB(241, 245, 249), bd = RGB(148, 163, 184), dot = RGB(100, 116, 139), titleCol = RGB(51, 65, 85);
+                UiPalette pal = GetActiveUiPalette(g_app.uiDarkMode);
+                CardTone tone = CardTone::Slate;
                 std::wstring headline;
                 if (total == 0) {
                     headline = i18n::Tr("gui.ebdt.ind_empty");
                 } else if (valid < total) {
-                    bg = RGB(255, 251, 235); bd = RGB(245, 158, 11); dot = RGB(217, 119, 6); titleCol = RGB(146, 64, 14);
+                    tone = CardTone::Amber;
                     headline = i18n::Tr("gui.ebdt.dlg_hdr_warn");
                 } else if (st->ebdtActive) {
-                    bg = RGB(236, 253, 245); bd = RGB(16, 185, 129); dot = RGB(5, 150, 105); titleCol = RGB(6, 95, 70);
+                    tone = CardTone::Emerald;
                     headline = i18n::Tr("gui.ebdt.dlg_hdr_active");
                 } else {
                     headline = i18n::Tr("gui.ebdt.dlg_hdr_standby");
                 }
+                SemanticCardColors card = GetSemanticCardColors(tone, g_app.uiDarkMode);
+                COLORREF bg = card.bg, bd = card.border, dot = card.dot, titleCol = card.title;
 
                 const int top = ScaleDpi(14, dpi);
                 const int h = ScaleDpi(74, dpi);
@@ -763,13 +1147,13 @@ LRESULT CALLBACK EbdtDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                 DrawTextW(hdc, headline.c_str(), -1, &rHead, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
                 SelectObject(hdc, st->fontNormal);
-                SetTextColor(hdc, RGB(51, 65, 85));
+                SetTextColor(hdc, pal.subText);
                 std::wstring meta = i18n::TrFmt("gui.ebdt.dlg_meta", total, valid, total, st->hits);
                 RECT rMeta{ m + ScaleDpi(36, dpi), top + ScaleDpi(31, dpi), m + contentW - ScaleDpi(12, dpi), top + ScaleDpi(50, dpi) };
                 DrawTextW(hdc, meta.c_str(), -1, &rMeta, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
                 SelectObject(hdc, st->fontSmall);
-                SetTextColor(hdc, RGB(100, 116, 139));
+                SetTextColor(hdc, pal.mutedText);
                 std::wstring note = i18n::Tr("gui.ebdt.dlg_subnote");
                 RECT rNote{ m + ScaleDpi(36, dpi), top + ScaleDpi(51, dpi), m + contentW - ScaleDpi(12, dpi), top + ScaleDpi(68, dpi) };
                 DrawTextW(hdc, note.c_str(), -1, &rNote, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -1172,7 +1556,18 @@ LRESULT CALLBACK DiagDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 
             st->ReloadData();
             st->Layout(hwnd);
+            ApplyThemeToWindowAndChildren(hwnd, g_app.uiDarkMode);
             return 0;
+        }
+        case WM_ERASEBKGND:
+            return EraseWindowWithThemeBg(hwnd, reinterpret_cast<HDC>(wParam)) ? 1 : 0;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            LRESULT res = 0;
+            if (HandleThemedControlColor(msg, wParam, lParam, res)) return res;
+            break;
         }
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
@@ -1210,16 +1605,17 @@ LRESULT CALLBACK DiagDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                     if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
                     if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
                         const bool odd = (cd->nmcd.dwItemSpec % 2) == 1;
-                        cd->clrTextBk = odd ? RGB(248, 250, 252) : RGB(255, 255, 255);
+                        UiPalette pal = GetActiveUiPalette(g_app.uiDarkMode);
+                        cd->clrTextBk = odd ? pal.listAltBg : pal.listBg;
                         if (cd->iSubItem == 1) {
                             LPARAM sev = cd->nmcd.lItemlParam;
-                            if (sev == 2)      cd->clrText = RGB(153, 27, 27);  // FAULT
-                            else if (sev == 1) cd->clrText = RGB(220, 38, 38);  // ERROR
-                            else               cd->clrText = RGB(180, 83, 9);   // WARN
+                            if (sev == 2)      cd->clrText = g_app.uiDarkMode ? RGB(252, 165, 165) : RGB(153, 27, 27);  // FAULT
+                            else if (sev == 1) cd->clrText = g_app.uiDarkMode ? RGB(248, 113, 113) : RGB(220, 38, 38);  // ERROR
+                            else               cd->clrText = g_app.uiDarkMode ? RGB(251, 191, 36)  : RGB(180, 83, 9);   // WARN
                         } else if (cd->iSubItem == 4) {
-                            cd->clrText = RGB(30, 58, 138);
+                            cd->clrText = g_app.uiDarkMode ? RGB(147, 197, 253) : RGB(30, 58, 138);
                         } else {
-                            cd->clrText = RGB(24, 24, 27);
+                            cd->clrText = pal.text;
                         }
                         return CDRF_NEWFONT;
                     }
@@ -1289,10 +1685,12 @@ LRESULT CALLBACK DiagDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                 const int contentW = std::max<int>(ScaleDpi(500, dpi), (rc.right - rc.left) - m * 2);
 
                 const bool hasErr = (st->totalFailures > 0 || !st->records.empty());
-                COLORREF bg       = hasErr ? RGB(254, 242, 242) : RGB(236, 253, 245);
-                COLORREF bd       = hasErr ? RGB(239, 68, 68)   : RGB(16, 185, 129);
-                COLORREF dot      = hasErr ? RGB(220, 38, 38)   : RGB(5, 150, 105);
-                COLORREF titleCol = hasErr ? RGB(153, 27, 27)   : RGB(6, 95, 70);
+                UiPalette pal = GetActiveUiPalette(g_app.uiDarkMode);
+                SemanticCardColors card = GetSemanticCardColors(hasErr ? CardTone::Red : CardTone::Emerald, g_app.uiDarkMode);
+                COLORREF bg       = card.bg;
+                COLORREF bd       = card.border;
+                COLORREF dot      = card.dot;
+                COLORREF titleCol = card.title;
 
                 std::wstring headline = hasErr
                     ? i18n::TrFmt("gui.diag.dlg_banner_alert", st->totalFailures, st->records.size())
@@ -1325,7 +1723,7 @@ LRESULT CALLBACK DiagDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                 DrawTextW(hdc, headline.c_str(), -1, &rHead, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
                 SelectObject(hdc, st->fontSmall);
-                SetTextColor(hdc, RGB(71, 85, 105));
+                SetTextColor(hdc, pal.subText);
                 RECT rSub{ m + ScaleDpi(36, dpi), top + ScaleDpi(33, dpi), m + contentW - ScaleDpi(12, dpi), top + ScaleDpi(54, dpi) };
                 DrawTextW(hdc, sub.c_str(), -1, &rSub, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
@@ -1529,7 +1927,33 @@ LRESULT CALLBACK RestartProcsDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
 
             st->Layout(hwnd);
             st->RefreshList();
+            ApplyThemeToWindowAndChildren(hwnd, g_app.uiDarkMode);
             return 0;
+        }
+        case WM_ERASEBKGND:
+            return EraseWindowWithThemeBg(hwnd, reinterpret_cast<HDC>(wParam)) ? 1 : 0;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            LRESULT res = 0;
+            if (HandleThemedControlColor(msg, wParam, lParam, res)) return res;
+            break;
+        }
+        case WM_NOTIFY: {
+            auto* hdr = reinterpret_cast<NMHDR*>(lParam);
+            if (st && hdr && hdr->idFrom == RestartProcsDialogState::kList && hdr->code == NM_CUSTOMDRAW) {
+                auto* cd = reinterpret_cast<NMLVCUSTOMDRAW*>(lParam);
+                if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+                if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
+                if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
+                    UiPalette pal = GetActiveUiPalette(g_app.uiDarkMode);
+                    cd->clrTextBk = ((cd->nmcd.dwItemSpec % 2) == 1) ? pal.listAltBg : pal.listBg;
+                    cd->clrText = pal.text;
+                    return CDRF_NEWFONT;
+                }
+            }
+            break;
         }
         case WM_SIZE:
             if (st) { st->Layout(hwnd); InvalidateRect(hwnd, nullptr, TRUE); }
@@ -1571,9 +1995,11 @@ LRESULT CALLBACK RestartProcsDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
                 const int bTop = ScaleDpi(12, st->dpi);
                 const int bH = ScaleDpi(74, st->dpi);
                 const bool needRestart = !st->alive.empty();
-                COLORREF bg  = needRestart ? RGB(255, 251, 235) : RGB(236, 253, 245);
-                COLORREF brd = needRestart ? RGB(245, 158, 11)  : RGB(16, 185, 129);
-                COLORREF ttl = needRestart ? RGB(146, 64, 14)   : RGB(6, 95, 70);
+                UiPalette pal = GetActiveUiPalette(g_app.uiDarkMode);
+                SemanticCardColors card = GetSemanticCardColors(needRestart ? CardTone::Amber : CardTone::Emerald, g_app.uiDarkMode);
+                COLORREF bg  = card.bg;
+                COLORREF brd = card.border;
+                COLORREF ttl = card.title;
 
                 HBRUSH br = CreateSolidBrush(bg);
                 HPEN pn = CreatePen(PS_SOLID, 1, brd);
@@ -1593,7 +2019,7 @@ LRESULT CALLBACK RestartProcsDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
                 DrawTextW(hdc, hdr.c_str(), -1, &hdrRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
                 SelectObject(hdc, st->fontSmall ? st->fontSmall : GetStockObject(DEFAULT_GUI_FONT));
-                SetTextColor(hdc, RGB(71, 85, 105));
+                SetTextColor(hdc, pal.subText);
                 std::wstring sub = needRestart ? i18n::Tr("gui.rst.sub_need") : i18n::Tr("gui.rst.sub_none");
                 RECT subRc{ m + ScaleDpi(14, st->dpi), bTop + ScaleDpi(36, st->dpi), rc.right - m - ScaleDpi(14, st->dpi), bTop + bH - ScaleDpi(6, st->dpi) };
                 DrawTextW(hdc, sub.c_str(), -1, &subRc, DT_LEFT | DT_WORDBREAK);
@@ -1803,8 +2229,19 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             SendMessageW(st->hwndBtnRelease, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
             SendMessageW(st->hwndBtnClose,   WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
 
+            ApplyThemeToWindowAndChildren(hwnd, g_app.uiDarkMode);
             st->StartCheck(hwnd);
             return 0;
+        }
+        case WM_ERASEBKGND:
+            return EraseWindowWithThemeBg(hwnd, reinterpret_cast<HDC>(wParam)) ? 1 : 0;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            LRESULT res = 0;
+            if (HandleThemedControlColor(msg, wParam, lParam, res)) return res;
+            break;
         }
         case WM_UPD_DLG_CHECK_DONE: {
             auto* res = reinterpret_cast<UpdateCheckResult*>(lParam);
@@ -1933,24 +2370,27 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 const int bTop = ScaleDpi(14, st->dpi);
                 const int bH = ScaleDpi(76, st->dpi);
 
-                COLORREF bg = RGB(239, 246, 255), brd = RGB(59, 130, 246), ttl = RGB(30, 64, 175);
+                UiPalette pal = GetActiveUiPalette(g_app.uiDarkMode);
+                CardTone tone = CardTone::Blue;
                 std::wstring hdr = i18n::Tr("gui.upd.checking");
                 std::wstring sub = std::wstring(L"v") + kAppVersionW + L" (" + GetUpdaterArchTagW() + L")";
 
                 if (st->phase == UpdateDialogState::kUpToDate) {
-                    bg = RGB(236, 253, 245); brd = RGB(16, 185, 129); ttl = RGB(6, 95, 70);
+                    tone = CardTone::Emerald;
                     hdr = i18n::Tr("gui.upd.uptodate_hdr");
                     sub = i18n::TrFmt("gui.upd.uptodate_sub", kAppVersionW, st->result.latestTag.c_str(), st->result.publishedAt.c_str());
                 } else if (st->phase == UpdateDialogState::kAvailable || st->phase == UpdateDialogState::kDownloading || st->phase == UpdateDialogState::kLaunching) {
-                    bg = RGB(255, 251, 235); brd = RGB(245, 158, 11); ttl = RGB(146, 64, 14);
+                    tone = CardTone::Amber;
                     hdr = i18n::TrFmt("gui.upd.avail_hdr", st->result.latestTag.c_str());
                     double mb = static_cast<double>(st->result.setupSizeBytes) / (1024.0 * 1024.0);
                     sub = i18n::TrFmt("gui.upd.avail_sub", kAppVersionW, st->result.latestTag.c_str(), st->result.publishedAt.c_str(), mb);
                 } else if (st->phase == UpdateDialogState::kError) {
-                    bg = RGB(254, 242, 242); brd = RGB(239, 68, 68); ttl = RGB(153, 27, 27);
+                    tone = CardTone::Red;
                     hdr = i18n::Tr("gui.upd.err_hdr");
                     sub = st->statusDetail;
                 }
+                SemanticCardColors card = GetSemanticCardColors(tone, g_app.uiDarkMode);
+                COLORREF bg = card.bg, brd = card.border, ttl = card.title;
 
                 HBRUSH br = CreateSolidBrush(bg);
                 HPEN pn = CreatePen(PS_SOLID, 1, brd);
@@ -1967,7 +2407,7 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 DrawTextW(hdc, hdr.c_str(), -1, &hdrRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
                 SelectObject(hdc, st->fontSmall ? st->fontSmall : GetStockObject(DEFAULT_GUI_FONT));
-                SetTextColor(hdc, RGB(71, 85, 105));
+                SetTextColor(hdc, pal.subText);
                 RECT subRc{ m + ScaleDpi(14, st->dpi), bTop + ScaleDpi(40, st->dpi), rc.right - m - ScaleDpi(14, st->dpi), bTop + bH - ScaleDpi(8, st->dpi) };
                 DrawTextW(hdc, sub.c_str(), -1, &subRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 SelectObject(hdc, of);
@@ -2591,6 +3031,7 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
     SetDlgItemTextW(hwnd, kCtrlSubpixelLabel,    i18n::Tr("gui.lbl.subpixel").c_str());
     SetDlgItemTextW(hwnd, kCtrlLcdFilterLabel,   i18n::Tr("gui.lbl.lcdfilter").c_str());
     SetDlgItemTextW(hwnd, kCtrlLangLabel,        i18n::Tr("gui.lbl.language").c_str());
+    SetDlgItemTextW(hwnd, kCtrlThemeLabel,       i18n::Tr("gui.lbl.theme").c_str());
     SetDlgItemTextW(hwnd, kCtrlColorEmojiChk,    i18n::Tr("gui.chk.color_emoji").c_str());
     SetDlgItemTextW(hwnd, kCtrlTitlebarEmojiChk, i18n::Tr("gui.chk.titlebar_emoji").c_str());
     SetDlgItemTextW(hwnd, kCtrlIgnoreEbdtChk,    i18n::Tr("gui.chk.ignore_ebdt").c_str());
@@ -2647,6 +3088,11 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
         langItems.push_back(l.displayName);
     }
     refillCombo(kCtrlLangCombo, langItems);
+    refillCombo(kCtrlThemeCombo, {
+        i18n::Tr("theme.auto"),
+        i18n::Tr("theme.light"),
+        i18n::Tr("theme.dark")
+    });
 }
 
 void SyncPreviewControls(HWND hwnd) {
@@ -2668,6 +3114,7 @@ void SyncPreviewControls(HWND hwnd) {
         }
     }
     SendDlgItemMessageW(hwnd, kCtrlLangCombo, CB_SETCURSEL, static_cast<WPARAM>(langSel), 0);
+    SendDlgItemMessageW(hwnd, kCtrlThemeCombo, CB_SETCURSEL, static_cast<WPARAM>(UiThemeToComboIndex(g_app.generalSettings.uiTheme)), 0);
 
     const bool lcdActive = IsLcdRenderMode(g_app.editingCfg.renderMode);
     EnableWindow(GetDlgItem(hwnd, kCtrlLcdFilterCombo), lcdActive ? TRUE : FALSE);
@@ -2707,26 +3154,23 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     const int margin = ScaleDpi(18, dpi);
     const int contentW = std::max<int>(ScaleDpi(480, dpi), static_cast<int>(rc.right - rc.left) - margin * 2);
 
+    UiPalette pal = GetActiveUiPalette(g_app.uiDarkMode);
     TrayVisualState st = QueryVisualState();
-    COLORREF bannerBg = RGB(255, 251, 235);
-    COLORREF bannerBorder = RGB(245, 158, 11);
-    COLORREF dotColor = RGB(217, 119, 6);
-    COLORREF titleCol = RGB(146, 64, 14);
+    CardTone bannerTone = CardTone::Amber;
     std::wstring statusHeadline = i18n::Tr("gui.banner.stopped");
 
     if (st == kVisualActive) {
-        bannerBg     = RGB(236, 253, 245);
-        bannerBorder = RGB(16, 185, 129);
-        dotColor     = RGB(5, 150, 105);
-        titleCol     = RGB(6, 95, 70);
+        bannerTone = CardTone::Emerald;
         statusHeadline = i18n::Tr("gui.banner.active");
     } else if (st == kVisualInactive) {
-        bannerBg     = RGB(241, 245, 249);
-        bannerBorder = RGB(148, 163, 184);
-        dotColor     = RGB(100, 116, 139);
-        titleCol     = RGB(51, 65, 85);
+        bannerTone = CardTone::Slate;
         statusHeadline = i18n::Tr("gui.banner.inactive");
     }
+    SemanticCardColors bCard = GetSemanticCardColors(bannerTone, g_app.uiDarkMode);
+    COLORREF bannerBg     = bCard.bg;
+    COLORREF bannerBorder = bCard.border;
+    COLORREF dotColor     = bCard.dot;
+    COLORREF titleCol     = bCard.title;
 
     const int bannerTop = ScaleDpi(14, dpi);
     const int bannerH   = ScaleDpi(78, dpi);
@@ -2765,7 +3209,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     const int verLeft  = verRight - verPillW;
     const int verTop   = bannerTop + ScaleDpi(9, dpi);
     {
-        HBRUSH vBr = CreateSolidBrush(RGB(255, 255, 255));
+        HBRUSH vBr = CreateSolidBrush(pal.pillBg);
         HPEN   vPn = CreatePen(PS_SOLID, 1, bannerBorder);
         HGDIOBJ ob = SelectObject(hdc, vBr);
         HGDIOBJ op = SelectObject(hdc, vPn);
@@ -2786,7 +3230,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     DrawTextW(hdc, statusHeadline.c_str(), -1, &headRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     SelectObject(hdc, g_app.uiFont ? g_app.uiFont : GetStockObject(DEFAULT_GUI_FONT));
-    SetTextColor(hdc, RGB(71, 85, 105));
+    SetTextColor(hdc, pal.subText);
     std::wstring subLine;
     if (st == kVisualActive && g_app.shared.IsValid()) {
         auto* s = g_app.shared.Get();
@@ -2810,19 +3254,19 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         }
         const SaeotInstallStatus inst = QuerySaeotInstallStatus(svcPid);
         std::wstring instLine;
-        COLORREF instCol = RGB(146, 64, 14);
+        COLORREF instCol = g_app.uiDarkMode ? RGB(253, 224, 71) : RGB(146, 64, 14);
         if (inst.hasOfficialInstallRecord && inst.runningFromInstalledPath &&
             (svcPid == 0 || inst.serviceFromInstalledPath)) {
-            instCol  = RGB(6, 95, 70);
+            instCol  = g_app.uiDarkMode ? RGB(110, 231, 183) : RGB(6, 95, 70);
             instLine = i18n::TrFmt("gui.install.verified", inst.registeredInstallDir.c_str());
         } else if (inst.hasOfficialInstallRecord && inst.runningFromInstalledPath && !inst.serviceFromInstalledPath) {
-            instCol  = RGB(180, 83, 9);
+            instCol  = g_app.uiDarkMode ? RGB(251, 191, 36) : RGB(180, 83, 9);
             instLine = i18n::TrFmt("gui.install.svc_mismatch", inst.serviceExecDir.c_str(), inst.registeredInstallDir.c_str());
         } else if (inst.hasOfficialInstallRecord) {
-            instCol  = RGB(180, 83, 9);
+            instCol  = g_app.uiDarkMode ? RGB(251, 191, 36) : RGB(180, 83, 9);
             instLine = i18n::TrFmt("gui.install.mismatch", inst.currentExecDir.c_str(), inst.registeredInstallDir.c_str());
         } else {
-            instCol  = RGB(100, 116, 139);
+            instCol  = pal.mutedText;
             instLine = i18n::TrFmt("gui.install.portable", inst.currentExecDir.c_str());
         }
         SetTextColor(hdc, instCol);
@@ -2845,7 +3289,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     StretchDIBits(hdc, margin, previewTop, contentW, previewH, 0, 0, contentW, previewH,
                   g_app.cachedPreviewBgra.data(), &bmi, DIB_RGB_COLORS, SRCCOPY);
 
-    HPEN borderPen = CreatePen(PS_SOLID, 1, RGB(203, 213, 225));
+    HPEN borderPen = CreatePen(PS_SOLID, 1, pal.border);
     oldPn = SelectObject(hdc, borderPen);
     oldBr = SelectObject(hdc, GetStockObject(NULL_BRUSH));
     Rectangle(hdc, margin, previewTop, margin + contentW, previewTop + previewH);
@@ -2863,31 +3307,27 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     const bool ebdtEffective = (st == kVisualActive) && ebdtOptionOn;
     const LONG64 ebdtHits   = g_app.shared.IsValid() ? g_app.shared.Get()->totalEbdtMirrorRedirects : 0LL;
 
-    COLORREF indBg     = RGB(241, 245, 249);
-    COLORREF indBorder = RGB(148, 163, 184);
-    COLORREF indDot    = RGB(100, 116, 139);
-    COLORREF indText   = RGB(51, 65, 85);
+    CardTone indTone = CardTone::Slate;
     std::wstring indMsg;
 
     if (ebdtTotal == 0) {
         indMsg = i18n::Tr("gui.ebdt.ind_empty");
     } else if (ebdtValid < ebdtTotal) {
-        indBg     = RGB(255, 251, 235);
-        indBorder = RGB(245, 158, 11);
-        indDot    = RGB(217, 119, 6);
-        indText   = RGB(146, 64, 14);
-        indMsg    = i18n::TrFmt("gui.ebdt.ind_warn", ebdtValid, ebdtTotal);
+        indTone = CardTone::Amber;
+        indMsg  = i18n::TrFmt("gui.ebdt.ind_warn", ebdtValid, ebdtTotal);
     } else if (ebdtEffective) {
-        indBg     = RGB(236, 253, 245);
-        indBorder = RGB(16, 185, 129);
-        indDot    = RGB(5, 150, 105);
-        indText   = RGB(6, 95, 70);
-        indMsg    = (ebdtHits > 0)
+        indTone = CardTone::Emerald;
+        indMsg  = (ebdtHits > 0)
             ? i18n::TrFmt("gui.ebdt.ind_valid_hits", ebdtValid, ebdtTotal, ebdtHits)
             : i18n::TrFmt("gui.ebdt.ind_valid_active", ebdtValid, ebdtTotal);
     } else {
         indMsg = i18n::TrFmt("gui.ebdt.ind_standby", ebdtValid, ebdtTotal);
     }
+    SemanticCardColors iCard = GetSemanticCardColors(indTone, g_app.uiDarkMode);
+    COLORREF indBg     = iCard.bg;
+    COLORREF indBorder = iCard.border;
+    COLORREF indDot    = iCard.dot;
+    COLORREF indText   = iCard.title;
 
     const int indTop = ScaleDpi(272 + 188, dpi);
     const int indH   = ScaleDpi(32, dpi);
@@ -2924,10 +3364,11 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         RefreshDiagFailureStatus(false);
     }
     const bool hasDiagAlert = (g_app.diagFailureCount > 0);
-    COLORREF diagBg     = hasDiagAlert ? RGB(254, 242, 242) : RGB(248, 250, 252);
-    COLORREF diagBorder = hasDiagAlert ? RGB(239, 68, 68)   : RGB(203, 213, 225);
-    COLORREF diagDot    = hasDiagAlert ? RGB(220, 38, 38)   : RGB(100, 116, 139);
-    COLORREF diagText   = hasDiagAlert ? RGB(153, 27, 27)   : RGB(71, 85, 105);
+    SemanticCardColors dCard = GetSemanticCardColors(hasDiagAlert ? CardTone::Red : CardTone::Slate, g_app.uiDarkMode);
+    COLORREF diagBg     = hasDiagAlert ? dCard.bg     : pal.surfaceBg;
+    COLORREF diagBorder = hasDiagAlert ? dCard.border : pal.border;
+    COLORREF diagDot    = hasDiagAlert ? dCard.dot    : pal.mutedText;
+    COLORREF diagText   = hasDiagAlert ? dCard.title  : pal.subText;
     std::wstring diagMsg;
     if (hasDiagAlert) {
         std::wstring dProc = g_app.lastDiagProc.empty() ? L"unknown" : g_app.lastDiagProc;
@@ -2964,7 +3405,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     RECT diagRc{ indLeft + ScaleDpi(28, dpi), diagTop + ScaleDpi(2, dpi), diagRight - ScaleDpi(8, dpi), diagTop + indH - ScaleDpi(2, dpi) };
     DrawTextW(hdc, diagMsg.c_str(), -1, &diagRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-    SetTextColor(hdc, RGB(100, 116, 139));
+    SetTextColor(hdc, pal.mutedText);
     RECT footRc{ margin, rc.bottom - ScaleDpi(28, dpi), margin + contentW, rc.bottom - ScaleDpi(8, dpi) };
     std::wstring footer = i18n::Tr("gui.footer");
     DrawTextW(hdc, footer.c_str(), -1, &footRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -3006,12 +3447,16 @@ void LayoutControlWindowChildren(HWND hwnd, UINT dpi) {
     place(kCtrlLangLabel,       446, yBase + 72, 112, 22);
     place(kCtrlLangCombo,       562, yBase + 68, 300, 180);
 
-    // Row 4: Checkboxes (2x2 core toggles + full-width diagnostic trace log option)
-    place(kCtrlColorEmojiChk,     20, yBase + 104, 402, 24);
-    place(kCtrlTitlebarEmojiChk, 446, yBase + 104, 416, 24);
-    place(kCtrlIgnoreEbdtChk,     20, yBase + 130, 402, 24);
-    place(kCtrlApplyToTrayChk,   446, yBase + 130, 416, 24);
-    place(kCtrlTraceLogChk,       20, yBase + 156, 842, 24);
+    // Row 4: UI Theme Selector (System / Light / Dark) | Apply to saeot Settings & Tray UI
+    place(kCtrlThemeLabel,       20, yBase + 106, 118, 22);
+    place(kCtrlThemeCombo,      142, yBase + 102, 280, 180);
+    place(kCtrlApplyToTrayChk,  446, yBase + 104, 416, 24);
+
+    // Row 4b: Core rendering toggles (3 crisp columns) + full-width diagnostic trace log option
+    place(kCtrlColorEmojiChk,    20, yBase + 136, 224, 24);
+    place(kCtrlTitlebarEmojiChk,254, yBase + 136, 280, 24);
+    place(kCtrlIgnoreEbdtChk,   544, yBase + 136, 318, 24);
+    place(kCtrlTraceLogChk,      20, yBase + 161, 842, 24);
 
     // Row 4.5: EBDT Mirror Status Indicator Bar (painted 20..600) + Refresh & Per-Font Check Buttons
     place(kCtrlEbdtRefreshBtn,   608, yBase + 190, 104, 28);
@@ -3068,6 +3513,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             mkStatic(kCtrlSubpixelLabel);  mkCombo(kCtrlSubpixelCombo);
             mkStatic(kCtrlLcdFilterLabel); mkCombo(kCtrlLcdFilterCombo);
             mkStatic(kCtrlLangLabel);      mkCombo(kCtrlLangCombo);
+            mkStatic(kCtrlThemeLabel);     mkCombo(kCtrlThemeCombo);
 
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlColorEmojiChk)), g_app.hInst, nullptr);
@@ -3107,6 +3553,32 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             PopulateLocalizedControlStrings(hwnd);
             LayoutControlWindowChildren(hwnd, dpi);
             SyncPreviewControls(hwnd);
+            ApplyThemeToWindowAndChildren(hwnd, g_app.uiDarkMode);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return EraseWindowWithThemeBg(hwnd, reinterpret_cast<HDC>(wParam)) ? 1 : 0;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            LRESULT res = 0;
+            if (HandleThemedControlColor(msg, wParam, lParam, res)) return res;
+            break;
+        }
+        case WM_NOTIFY: {
+            auto* hdr = reinterpret_cast<NMHDR*>(lParam);
+            if (hdr && hdr->code == NM_CUSTOMDRAW) {
+                LRESULT res = 0;
+                if (HandleDarkCheckboxCustomDraw(lParam, res)) return res;
+            }
+            break;
+        }
+        case WM_SETTINGCHANGE: {
+            const wchar_t* area = reinterpret_cast<const wchar_t*>(lParam);
+            if (!area || _wcsicmp(area, L"ImmersiveColorSet") == 0) {
+                SyncUiThemeState(false);
+            }
             return 0;
         }
         case WM_DPICHANGED: {
@@ -3245,6 +3717,12 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 UpdateTrayIconAndTitle();
                 g_app.previewDirty = true;
                 InvalidateRect(hwnd, nullptr, TRUE);
+            } else if (id == kCtrlThemeCombo && code == CBN_SELCHANGE) {
+                LRESULT sel = SendDlgItemMessageW(hwnd, kCtrlThemeCombo, CB_GETCURSEL, 0, 0);
+                g_app.generalSettings.uiTheme = ComboIndexToUiTheme(static_cast<int>(sel));
+                SaveUiThemeToIni(g_app.generalSettings.uiTheme);
+                SyncUiThemeState(true);
+                SyncPreviewControls(hwnd);
             } else if (id == kCtrlColorEmojiChk && code == BN_CLICKED) {
                 LRESULT chk = SendDlgItemMessageW(hwnd, kCtrlColorEmojiChk, BM_GETCHECK, 0, 0);
                 g_app.editingCfg.enableColorEmoji = (chk == BST_CHECKED) ? 1u : 0u;
@@ -3338,6 +3816,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 void OpenOrFocusPreviewWindow() {
     RefreshDiagFailureStatus(false);
     if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+        SyncUiThemeState(false);
         PopulateLocalizedControlStrings(g_app.hwndPreview);
         SyncPreviewControls(g_app.hwndPreview);
         UpdateTrayIconAndTitle();
@@ -3376,11 +3855,17 @@ void OpenOrFocusPreviewWindow() {
     }
 
     UpdateTrayIconAndTitle();
+    ApplyThemeToWindowAndChildren(g_app.hwndPreview, g_app.uiDarkMode);
     ShowWindow(g_app.hwndPreview, SW_SHOWNORMAL);
     UpdateWindow(g_app.hwndPreview);
 }
 
 void ShowContextMenu(HWND hwnd) {
+    // Re-evaluate live system dark mode & apply native Windows 11 dark/light popup menu theme
+    SyncUiThemeState(false);
+    ApplyUxThemeProcessAppMode(g_app.trayMenuDarkMode ? PreferredAppMode::ForceDark : PreferredAppMode::ForceLight);
+    AllowDarkModeOnHwnd(hwnd, g_app.trayMenuDarkMode);
+
     HMENU menu = CreatePopupMenu();
     TrayVisualState st = QueryVisualState();
 
@@ -3447,6 +3932,11 @@ void ShowContextMenu(HWND hwnd) {
     SetForegroundWindow(hwnd);
     TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, nullptr);
     DestroyMenu(menu);
+
+    // If Windows is in Custom mode (e.g. Dark taskbar + Light apps), restore app theme for dialogs/scrollbars
+    if (g_app.trayMenuDarkMode != g_app.uiDarkMode) {
+        ApplyUxThemeProcessAppMode(g_app.uiDarkMode ? PreferredAppMode::ForceDark : PreferredAppMode::ForceLight);
+    }
 }
 
 LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -3498,7 +3988,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         g_app.editingCfg = g_app.shared.Get()->config;
                         g_app.previewDirty = true;
                     }
-                    // Also check if CLI updated language preference on disk
+                    // Also check if CLI updated language or UI theme preference on disk
                     std::wstring diskLang = LoadLanguageFromIni();
                     if (_wcsicmp(diskLang.c_str(), i18n::GetLanguagePreference().c_str()) != 0) {
                         i18n::SetLanguage(diskLang);
@@ -3507,6 +3997,11 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
                             PopulateLocalizedControlStrings(g_app.hwndPreview);
                         }
+                    }
+                    std::wstring diskTheme = LoadUiThemeFromIni();
+                    if (_wcsicmp(diskTheme.c_str(), g_app.generalSettings.uiTheme.c_str()) != 0) {
+                        g_app.generalSettings.uiTheme = diskTheme;
+                        SyncUiThemeState(true);
                     }
                     g_app.lastObservedGen = gen;
                     g_app.lastObservedEbdtCached = ebdtCached;
@@ -3530,8 +4025,36 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     g_app.hwndPreview && IsWindowVisible(g_app.hwndPreview)) {
                     InvalidateRect(g_app.hwndPreview, nullptr, FALSE);
                 }
+                // Keep UI & tray menu synced with live Windows system theme or CLI theme changes
+                {
+                    std::wstring diskTheme = LoadUiThemeFromIni();
+                    if (_wcsicmp(diskTheme.c_str(), g_app.generalSettings.uiTheme.c_str()) != 0) {
+                        g_app.generalSettings.uiTheme = diskTheme;
+                        SyncUiThemeState(true);
+                        if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+                            SyncPreviewControls(g_app.hwndPreview);
+                        }
+                    } else if (g_app.generalSettings.uiTheme == L"auto") {
+                        SyncUiThemeState(false);
+                    }
+                }
             }
             return 0;
+        case WM_SYNC_UI_THEME: {
+            g_app.generalSettings.uiTheme = LoadUiThemeFromIni();
+            SyncUiThemeState(true);
+            if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+                SyncPreviewControls(g_app.hwndPreview);
+            }
+            return 0;
+        }
+        case WM_SETTINGCHANGE: {
+            const wchar_t* area = reinterpret_cast<const wchar_t*>(lParam);
+            if (!area || _wcsicmp(area, L"ImmersiveColorSet") == 0) {
+                SyncUiThemeState(false);
+            }
+            return 0;
+        }
         case WM_UPD_BG_RESULT: {
             auto* res = reinterpret_cast<UpdateCheckResult*>(lParam);
             if (res && res->ok) {
@@ -3671,6 +4194,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     LoadConfigFromIni(GetDefaultConfigPath(), g_app.editingCfg, &g_app.userExclusions, &g_app.generalSettings);
     i18n::SetLanguage(g_app.generalSettings.language);
     RegisterProductNotificationIdentity(true);
+    SyncUiThemeState(true);
 
     g_app.hInst = hInstance;
     RecreateUiFontsForDpi(GetDpiForSystem());
@@ -3707,8 +4231,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     std::wstring trayWinTitle = i18n::Tr("app.toast.brand");
     g_app.hwndTray = CreateWindowExW(0, kTrayWindowClass, trayWinTitle.c_str(), 0, 0, 0, 0, 0, nullptr, nullptr, hInstance, nullptr);
     if (g_app.hwndTray && g_wmTaskbarCreated != 0) {
-        // Allow TaskbarCreated broadcast from medium-IL explorer.exe even if tray is launched elevated
+        // Allow TaskbarCreated & CLI theme-sync messages from medium-IL processes even if tray is elevated
         ChangeWindowMessageFilterEx(g_app.hwndTray, g_wmTaskbarCreated, MSGFLT_ALLOW, nullptr);
+        ChangeWindowMessageFilterEx(g_app.hwndTray, WM_SYNC_UI_THEME, MSGFLT_ALLOW, nullptr);
+    }
+    if (g_app.hwndTray) {
+        AllowDarkModeOnHwnd(g_app.hwndTray, g_app.trayMenuDarkMode);
     }
 
     RegisterHotKey(g_app.hwndTray, kHotkeyEmergency, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_F12);
@@ -3740,6 +4268,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         InterlockedExchange(&g_app.shared.Get()->trayPid, 0);
     }
     g_app.previewEngine.Shutdown();
+    if (g_app.hBrWindowBg) DeleteObject(g_app.hBrWindowBg);
+    if (g_app.hBrInputBg)  DeleteObject(g_app.hBrInputBg);
     if (g_app.uiFont) DeleteObject(g_app.uiFont);
     if (g_app.uiBoldFont) DeleteObject(g_app.uiBoldFont);
     if (g_app.iconActive) DestroyIcon(g_app.iconActive);

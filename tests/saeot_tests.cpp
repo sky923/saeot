@@ -155,6 +155,7 @@ static void TestPersistenceResetAndI18n() {
     genSave.language       = L"en";
     genSave.applyToTray    = false;
     genSave.enableTraceLog = true;
+    genSave.uiTheme        = L"dark";
 
     SaeotConfig loaded{};
     SaeotGeneralSettings genLoad{};
@@ -173,8 +174,22 @@ static void TestPersistenceResetAndI18n() {
         genLoad.language == L"en" &&
         genLoad.applyToTray == false &&
         genLoad.enableTraceLog == true &&
+        genLoad.uiTheme == L"dark" &&
         loadedExcl.size() == 1 && loadedExcl[0] == L"sample_app.exe";
     DeleteFileW(tmpIni.c_str());
+
+    const bool themeApiOk =
+        NormalizeUiThemePreference(L"auto") == L"auto" &&
+        NormalizeUiThemePreference(L"SYSTEM") == L"auto" &&
+        NormalizeUiThemePreference(L"Light") == L"light" &&
+        NormalizeUiThemePreference(L"DARK") == L"dark" &&
+        NormalizeUiThemePreference(L"neon").empty() &&
+        ResolveEffectiveUiDarkMode(L"dark", false) == true &&
+        ResolveEffectiveUiDarkMode(L"dark", true) == true &&
+        ResolveEffectiveUiDarkMode(L"light", false) == false &&
+        ResolveEffectiveUiDarkMode(L"light", true) == false &&
+        ResolveEffectiveUiDarkMode(L"auto", false) == IsSystemAppsDarkTheme() &&
+        ResolveEffectiveUiDarkMode(L"auto", true) == IsSystemTaskbarDarkTheme();
 
     SaeotConfig def = ResetConfigToDefaults(false);
     const bool defaultsOk =
@@ -183,7 +198,7 @@ static void TestPersistenceResetAndI18n() {
         def.enableColorEmoji == 1 &&
         def.enableTitlebarEmoji == 1 &&
         def.ignoreEmbeddedBitmaps == 1;
-    CHECK(roundtripOk && defaultsOk, "INI round-trip (including ApplyToTray & exclusions) and ResetConfigToDefaults");
+    CHECK(roundtripOk && themeApiOk && defaultsOk, "INI round-trip (including UiTheme, ApplyToTray & exclusions) and ResetConfigToDefaults");
 
     i18n::Initialize();
     i18n::SetLanguage(L"ko");
