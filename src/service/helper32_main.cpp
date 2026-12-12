@@ -24,7 +24,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     if (mode == L"--inject" && argc >= 4) {
         DWORD pid = static_cast<DWORD>(_wtoi(argv[2]));
         std::wstring dllPath = argv[3];
-        rc = saeot::svc::InjectDllSameArch(pid, dllPath) ? 0 : 2;
+        saeot::svc::InjectOutcome outcome = saeot::svc::InjectOutcome::Failed;
+        bool ok = saeot::svc::InjectDllSameArch(pid, dllPath, nullptr, &outcome);
+        if (ok || outcome == saeot::svc::InjectOutcome::Succeeded) {
+            rc = static_cast<int>(saeot::svc::kHelper32ExitOk);
+        } else if (outcome == saeot::svc::InjectOutcome::TargetExited) {
+            rc = static_cast<int>(saeot::svc::kHelper32ExitTargetExited);
+        } else if (outcome == saeot::svc::InjectOutcome::SandboxProtected) {
+            rc = static_cast<int>(saeot::svc::kHelper32ExitSandboxProtected);
+        } else if (outcome == saeot::svc::InjectOutcome::LoaderLockTimeout) {
+            rc = static_cast<int>(saeot::svc::kHelper32ExitLoaderLockTimeout);
+        } else {
+            rc = static_cast<int>(saeot::svc::kHelper32ExitFailed);
+        }
     } else if (mode == L"--cbt-daemon" && argc >= 3) {
         std::wstring dllPath = argv[2];
         HMODULE hMod = LoadLibraryW(dllPath.c_str());

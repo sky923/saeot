@@ -114,7 +114,7 @@
   function updateReleaseLabels() {
     const badge = document.getElementById("releaseBadge");
     const meta = document.getElementById("releaseMeta");
-    const tag = latestRelease ? latestRelease.tag : "v1.4.11";
+    const tag = latestRelease ? latestRelease.tag : "v1.4.12";
     const expPrefix = currentLang === "ko" ? "실험적 버전" : "Experimental";
 
     if (badge) {

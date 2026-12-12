@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       create_experimental:
-        description: 'Upload packaged ZIPs to experimental tag (e.g. v1.4.11-experimental)'
+        description: 'Upload packaged ZIPs to experimental tag (e.g. v1.4.12-experimental)'
         required: false
         default: ''
 
@@ -35,7 +35,7 @@ jobs:
       - name: Build x64, x86, and ARM64 + Package Release ZIPs
         shell: pwsh
         run: |
-          $ver = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart('v') } else { "1.4.11-experimental" }
+          $ver = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME.TrimStart('v') } else { "1.4.12-experimental" }
           pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Version $ver -Package -StrictArch
 
       - name: Run Automated Verification Suite (x64)

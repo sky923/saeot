@@ -22,7 +22,7 @@ param(
     [ValidateSet("Release", "Debug")]
     [string]$Config = "Release",
     [string]$Arch = "all",
-    [string]$Version = "1.4.11",
+    [string]$Version = "1.4.12",
     [switch]$Clean,
     [switch]$Package,
     [switch]$StrictArch
@@ -86,6 +86,12 @@ function Test-MsvcArchAvailable($TargetArch) {
     return $false
 }
 
+function Grant-HookDllAclSafe($DllPath) {
+    if (-not (Test-Path $DllPath)) { return }
+    # Preserve AppContainer (UWP/WinUI3) + LPAC (Chromium/Edge) Read+Execute ACL across hot-swap rebuilds!
+    & icacls $DllPath /grant "*S-1-15-2-1:(RX)" /grant "*S-1-15-2-2:(RX)" /Q 2>$null | Out-Null
+}
+
 function Copy-ArtifactSafe($Src, $Dst) {
     $DstDir = Split-Path -Parent $Dst
     if (-not (Test-Path $DstDir)) { New-Item -ItemType Directory -Force -Path $DstDir | Out-Null }
@@ -97,6 +103,9 @@ function Copy-ArtifactSafe($Src, $Dst) {
         Move-Item $Dst $Backup -Force
         Copy-Item $Src $Dst -Force
         Write-Host "[HOT-SWAP] Active binary renamed to $(Split-Path -Leaf $Backup); fresh binary installed at $(Split-Path -Leaf $Dst)" -ForegroundColor Yellow
+    }
+    if ((Split-Path -Leaf $Dst) -like "saeot_hook*.dll") {
+        Grant-HookDllAclSafe $Dst
     }
 }
 

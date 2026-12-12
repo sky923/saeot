@@ -12,9 +12,35 @@ bool IsProcessWow64(HANDLE hProcess, bool& outIsWow64);
 // Checks if a DLL (by filename) is already loaded in the target process.
 bool IsModuleLoadedInProcess(DWORD pid, const wchar_t* moduleFileName);
 
+// Structured outcome for DLL injection attempts so callers can distinguish genuine errors
+// from benign lifecycle events (process already exited, OS kernel sandbox / LowerToken race).
+enum class InjectOutcome : int {
+    Succeeded         = 0,
+    Failed            = 1,
+    TargetExited      = 2,
+    SandboxProtected  = 3,
+    LoaderLockTimeout = 4,
+};
+
+// Exit codes returned by saeot_helper32.exe --inject
+constexpr DWORD kHelper32ExitOk               = 0;
+constexpr DWORD kHelper32ExitFailed           = 2;
+constexpr DWORD kHelper32ExitTargetExited     = 10;
+constexpr DWORD kHelper32ExitSandboxProtected = 11;
+constexpr DWORD kHelper32ExitLoaderLockTimeout = 12;
+
 // Injects a same-architecture DLL into target PID via VirtualAllocEx + CreateRemoteThread(LoadLibraryW).
 // If `outTimedOutInLoaderLock` is non-null, sets it true when LoadLibraryW is still pending behind loader lock.
-bool InjectDllSameArch(DWORD pid, const std::wstring& dllFullPath, bool* outTimedOutInLoaderLock = nullptr);
+// If `outOutcome` is non-null, receives the structured InjectOutcome (including TargetExited / SandboxProtected).
+bool InjectDllSameArch(
+    DWORD pid,
+    const std::wstring& dllFullPath,
+    bool* outTimedOutInLoaderLock = nullptr,
+    InjectOutcome* outOutcome = nullptr);
+
+// Returns true if a PID discovered via a WinEvent is an eligible GUI/font rendering target.
+// Rejects invisible message-only/COM windows owned by short-lived CUI CLI tools (e.g. vswhere.exe).
+bool ShouldInjectWindowEventPid(DWORD pid, bool windowVisible);
 
 // Injects a single GUI process, its full process-tree GUI descendants (children & grandchildren),
 // and any same-image multi-process GUI sibling instances (generalized, zero hardcoded app lists!).

@@ -77,6 +77,11 @@ void CALLBACK OnDesktopWindowEvent(
             // Fast ~5ns exit for already-injected or backoff-throttled processes creating child/popup/tooltip windows!
             return;
         }
+        const bool visible = (IsWindowVisible(top) != FALSE);
+        if (event == EVENT_OBJECT_CREATE && !visible && !svc::ShouldInjectWindowEventPid(pid, false)) {
+            // Skip invisible COM/IME/ole32 message windows owned by short-lived CUI CLI tools (e.g. vswhere.exe)
+            return;
+        }
         if (event == EVENT_OBJECT_NAMECHANGE) {
             // Multi-process GUI tab switches & navigations change the top-level window title immediately.
             // Throttle to 400ms and only scan siblings for multi-process GUI/Chromium/WebEngine apps!

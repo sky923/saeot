@@ -717,6 +717,8 @@ size_t ReadRecentDiagFailures(
         }
     }
 
+    // Reverse file order first so entries logged within the exact same millisecond stay newest-first!
+    std::reverse(all.begin(), all.end());
     // Sort newest first by ISO-8601 timestamp string
     std::stable_sort(all.begin(), all.end(), [](const DiagFailureRecord& a, const DiagFailureRecord& b) {
         return a.ts > b.ts;

@@ -767,9 +767,9 @@ int wmain(int argc, wchar_t** argv) {
 
                 const wchar_t* subStr = peInfo.IsGuiSubsystem() ? L"GUI" : (peInfo.IsConsoleSubsystem() ? L"CUI" : L"-");
 
-                bool isCig = false;
+                KernelSandboxBlockReason sbReason = KernelSandboxBlockReason::None;
                 if (HANDLE hQ = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
-                    isCig = HasCodeIntegrityGuard(hQ);
+                    sbReason = QueryProcessKernelSandboxBlock(hQ);
                     CloseHandle(hQ);
                 }
 
@@ -777,9 +777,11 @@ int wmain(int argc, wchar_t** argv) {
                 if ((mods & kFontModSaeotHook) != 0) {
                     statusStr = L"HOOKED";
                     ++hooked;
-                } else if (isCig) {
+                } else if (sbReason == KernelSandboxBlockReason::CodeIntegrity) {
                     statusStr = L"CIG (Avalon)";
                     ++cigCount;
+                } else if (sbReason != KernelSandboxBlockReason::None) {
+                    statusStr = L"SANDBOX (Lock)";
                 } else if (IsProcessExcluded(nameLow, userExclusions)) {
                     statusStr = L"EXCLUDED";
                 } else if (IsConsoleHostProcessName(nameLow) && !HasVisibleConsoleWindow(pid)) {

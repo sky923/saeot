@@ -188,6 +188,59 @@ bool HasCodeIntegrityGuard(HANDLE hProcess) noexcept {
     return false;
 }
 
+KernelSandboxBlockReason QueryProcessKernelSandboxBlock(HANDLE hProcess) noexcept {
+    if (!hProcess) return KernelSandboxBlockReason::None;
+
+    if (HasCodeIntegrityGuard(hProcess)) {
+        return KernelSandboxBlockReason::CodeIntegrity;
+    }
+
+    using FnGetProcessMitigationPolicy = BOOL(WINAPI*)(HANDLE, PROCESS_MITIGATION_POLICY, PVOID, SIZE_T);
+    auto pGetPolicy = reinterpret_cast<FnGetProcessMitigationPolicy>(
+        g_pGetProcessMitigationPolicy.load(std::memory_order_relaxed));
+    if (pGetPolicy) {
+        PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY sysPol{};
+        if (pGetPolicy(hProcess, ProcessSystemCallDisablePolicy, &sysPol, sizeof(sysPol)) &&
+            sysPol.DisallowWin32kSystemCalls != 0) {
+            return KernelSandboxBlockReason::Win32kLockdown;
+        }
+    }
+
+    HANDLE hTok = nullptr;
+    if (OpenProcessToken(hProcess, TOKEN_QUERY, &hTok)) {
+        uint8_t ilBuf[256]{};
+        DWORD len = sizeof(ilBuf);
+        bool isUntrusted = false;
+        if (GetTokenInformation(hTok, TokenIntegrityLevel, ilBuf, len, &len)) {
+            auto* til = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(ilBuf);
+            if (til->Label.Sid) {
+                UCHAR* subCount = GetSidSubAuthorityCount(til->Label.Sid);
+                if (subCount && *subCount > 0) {
+                    DWORD rid = *GetSidSubAuthority(til->Label.Sid, static_cast<DWORD>(*subCount - 1));
+                    if (rid == SECURITY_MANDATORY_UNTRUSTED_RID) {
+                        isUntrusted = true;
+                    }
+                }
+            }
+        }
+        CloseHandle(hTok);
+        if (isUntrusted) {
+            return KernelSandboxBlockReason::UntrustedToken;
+        }
+    }
+
+    return KernelSandboxBlockReason::None;
+}
+
+const wchar_t* KernelSandboxBlockReasonName(KernelSandboxBlockReason reason) noexcept {
+    switch (reason) {
+        case KernelSandboxBlockReason::CodeIntegrity:  return L"CIG/MicrosoftSignedOnly";
+        case KernelSandboxBlockReason::Win32kLockdown: return L"Win32kLockdown";
+        case KernelSandboxBlockReason::UntrustedToken: return L"UntrustedLockdown";
+        default:                                       return L"None";
+    }
+}
+
 bool IsCurrentProcessSandboxed() noexcept {
     int st = g_sandboxedState.load(std::memory_order_acquire);
     if (st >= 0) {

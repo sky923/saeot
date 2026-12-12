@@ -2622,6 +2622,14 @@ int main(int argc, char** argv) {
               enTerms.find(L"implicitly agree") != std::wstring::npos,
               "English i18n uses 'Experimental' terminology and includes implicit-consent User Terms");
 
+        // 5. Kernel sandbox policy classifier checks (CIG / Win32kLockdown / UntrustedToken)
+        CHECK(QueryProcessKernelSandboxBlock(GetCurrentProcess()) == KernelSandboxBlockReason::None,
+              "QueryProcessKernelSandboxBlock returns None for normal desktop processes");
+        CHECK(wcscmp(KernelSandboxBlockReasonName(KernelSandboxBlockReason::CodeIntegrity), L"CIG/MicrosoftSignedOnly") == 0 &&
+              wcscmp(KernelSandboxBlockReasonName(KernelSandboxBlockReason::Win32kLockdown), L"Win32kLockdown") == 0 &&
+              wcscmp(KernelSandboxBlockReasonName(KernelSandboxBlockReason::UntrustedToken), L"UntrustedLockdown") == 0,
+              "KernelSandboxBlockReasonName maps CIG, Win32kLockdown, and UntrustedLockdown cleanly");
+
         // Clean up test diagnostic logs & shared state so no stale fake alert remains
         ClearDiagLogs();
         if (diagShared.IsValid() && !diagShared.IsReadOnly()) {

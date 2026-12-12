@@ -46,7 +46,31 @@ ULONGLONG BackoffMsForAttempt(int attempt) noexcept {
     }
 }
 
-bool InvokeHelper32Inject(
+bool IsProcessHandleTerminatingOrExited(HANDLE hProc) noexcept {
+    if (!hProc) return true;
+    DWORD exitCode = STILL_ACTIVE;
+    if (GetExitCodeProcess(hProc, &exitCode) && exitCode != STILL_ACTIVE) {
+        return true;
+    }
+    if (WaitForSingleObject(hProc, 0) == WAIT_OBJECT_0) {
+        return true;
+    }
+    return false;
+}
+
+bool IsPidStillAlive(DWORD pid) noexcept {
+    if (pid <= 4) return false;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+    if (!h) {
+        DWORD err = GetLastError();
+        return err != ERROR_INVALID_PARAMETER;
+    }
+    bool alive = !IsProcessHandleTerminatingOrExited(h);
+    CloseHandle(h);
+    return alive;
+}
+
+InjectOutcome InvokeHelper32Inject(
     const std::wstring& helper32Path,
     DWORD pid,
     const std::wstring& hook32Path,
@@ -55,7 +79,7 @@ bool InvokeHelper32Inject(
     if (GetFileAttributesW(helper32Path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         LogRenderFailure(DiagLevel::Error, L"INJECT", L"helper32_missing", L"InvokeHelper32Inject",
             L"32-bit helper executable not found: " + helper32Path, ERROR_FILE_NOT_FOUND, 0, 0, targetInfo, nullptr, true);
-        return false;
+        return InjectOutcome::Failed;
     }
 
     std::wstring cmd = L"\"" + helper32Path + L"\" --inject " + std::to_wstring(pid) + L" \"" + hook32Path + L"\"";
@@ -69,27 +93,51 @@ bool InvokeHelper32Inject(
         DWORD err = GetLastError();
         LogRenderFailure(DiagLevel::Error, L"INJECT", L"helper32_launch_failed", L"InvokeHelper32Inject",
             L"Failed to launch saeot_helper32.exe for WoW64 process injection", err, 0, 0, targetInfo, nullptr, true);
-        return false;
+        return InjectOutcome::Failed;
     }
     // Wait generously (> InjectDllSameArch's 3500ms loader-lock wait) so 32-bit Qt/heavy apps don't time out!
     DWORD waitRes = WaitForSingleObject(pi.hProcess, 5000);
-    DWORD exitCode = 1;
+    DWORD exitCode = kHelper32ExitFailed;
     GetExitCodeProcess(pi.hProcess, &exitCode);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     if (waitRes != WAIT_OBJECT_0) {
+        if (!IsPidStillAlive(pid)) {
+            return InjectOutcome::TargetExited;
+        }
         LogRenderFailure(DiagLevel::Error, L"INJECT", L"helper32_timeout", L"InvokeHelper32Inject",
             L"saeot_helper32.exe timed out (5000ms) injecting saeot_hook32.dll into 32-bit WoW64 target",
             WAIT_TIMEOUT, 0, 0, targetInfo, nullptr, true);
-        return false;
+        return InjectOutcome::LoaderLockTimeout;
     }
-    if (exitCode != 0) {
-        LogRenderFailure(DiagLevel::Error, L"INJECT", L"helper32_failed", L"InvokeHelper32Inject",
-            L"saeot_helper32.exe exited with code " + std::to_wstring(exitCode) + L" while injecting saeot_hook32.dll",
-            exitCode, 0, 0, targetInfo, nullptr, true);
-        return false;
+    if (exitCode == kHelper32ExitOk) {
+        return InjectOutcome::Succeeded;
     }
-    return true;
+    if (exitCode == kHelper32ExitTargetExited) {
+        return InjectOutcome::TargetExited;
+    }
+    if (exitCode == kHelper32ExitSandboxProtected) {
+        return InjectOutcome::SandboxProtected;
+    }
+    if (exitCode == kHelper32ExitLoaderLockTimeout) {
+        return InjectOutcome::LoaderLockTimeout;
+    }
+    // Short-lived processes often terminate while saeot_helper32.exe is launching; do not log false errors.
+    if (!IsPidStillAlive(pid)) {
+        return InjectOutcome::TargetExited;
+    }
+    if (HANDLE hCheck = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        KernelSandboxBlockReason sb = QueryProcessKernelSandboxBlock(hCheck);
+        CloseHandle(hCheck);
+        if (sb != KernelSandboxBlockReason::None) {
+            return InjectOutcome::SandboxProtected;
+        }
+    }
+    // Note: pass 0 for win32Error (helper32 exit code is NOT a Win32 error code).
+    LogRenderFailure(DiagLevel::Error, L"INJECT", L"helper32_failed", L"InvokeHelper32Inject",
+        L"saeot_helper32.exe exited with code " + std::to_wstring(exitCode) + L" while injecting saeot_hook32.dll",
+        0, 0, 0, targetInfo, nullptr, true);
+    return InjectOutcome::Failed;
 }
 
 DiagProcessInfo BuildTargetDiagInfo(DWORD pid, const std::wstring& nameLower, const std::wstring& fullPath, bool isWow64) {
@@ -227,7 +275,7 @@ void TryInjectSinglePid(
         return;
     }
 
-    HANDLE hQuery = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    HANDLE hQuery = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
     if (!hQuery) {
         DWORD err = GetLastError();
         if (err == ERROR_INVALID_PARAMETER) {
@@ -238,11 +286,34 @@ void TryInjectSinglePid(
         return;
     }
 
-    // Never attempt unsigned DLL injection into Code Integrity Guard (CIG) processes
-    // (e.g., Chrome/Edge renderer processes with MicrosoftSignedOnly enabled).
-    if (HasCodeIntegrityGuard(hQuery)) {
+    if (IsProcessHandleTerminatingOrExited(hQuery)) {
         CloseHandle(hQuery);
-        markSettled(true);
+        markSettled(false);
+        return;
+    }
+
+    // Never attempt unsigned DLL injection into kernel-locked-down sandbox processes:
+    // - Code Integrity Guard (MicrosoftSignedOnly / StoreSignedOnly: Chrome/Edge/Electron renderers)
+    // - Win32k Lockdown (DisallowWin32kSystemCalls: Firefox content / sandboxed renderers)
+    // - Untrusted Mandatory Integrity (SECURITY_MANDATORY_UNTRUSTED_RID / USER_LOCKDOWN restricted token)
+    KernelSandboxBlockReason sbReason = QueryProcessKernelSandboxBlock(hQuery);
+    if (sbReason != KernelSandboxBlockReason::None) {
+        CloseHandle(hQuery);
+        const bool isCig = (sbReason == KernelSandboxBlockReason::CodeIntegrity);
+        DiagProcessInfo skipInfo{};
+        skipInfo.pid  = pid;
+        skipInfo.proc = nameLower;
+        skipInfo.cig  = isCig ? 1 : 0;
+        DiagEvent skipEv{};
+        skipEv.level    = DiagLevel::Info;
+        skipEv.category = L"INJECT";
+        skipEv.event    = L"inject_skipped_sandbox_policy";
+        skipEv.site     = L"TryInjectSinglePid";
+        skipEv.detail   = std::wstring(L"Skipped kernel-restricted sandbox process (") +
+                          KernelSandboxBlockReasonName(sbReason) + L")";
+        skipEv.target   = &skipInfo;
+        LogDiagEventOnce(skipEv);
+        markSettled(isCig);
         return;
     }
 
@@ -261,17 +332,23 @@ void TryInjectSinglePid(
     bool injectedOrLoaded = false;
     bool alreadyLoaded = false;
     bool timedOutLoaderLock = false;
+    InjectOutcome outcome = InjectOutcome::Failed;
     if (isWow64) {
         if (IsModuleLoadedInProcess(pid, L"saeot_hook32.dll")) {
             injectedOrLoaded = true;
             alreadyLoaded = true;
+            outcome = InjectOutcome::Succeeded;
         } else if (!wasPendingLoaderLock) {
             LogRenderAttempt(L"INJECT", L"inject_attempt", L"TryInjectSinglePid",
                 L"Attempting WoW64 x86 hook injection via saeot_helper32 (attempt #" + std::to_wstring(attemptNum) + L")",
                 &targetInfo);
-            injectedOrLoaded = InvokeHelper32Inject(helper32Path, pid, hook32Path, &targetInfo);
-            if (!injectedOrLoaded && IsModuleLoadedInProcess(pid, L"saeot_hook32.dll")) {
+            outcome = InvokeHelper32Inject(helper32Path, pid, hook32Path, &targetInfo);
+            injectedOrLoaded = (outcome == InjectOutcome::Succeeded);
+            timedOutLoaderLock = (outcome == InjectOutcome::LoaderLockTimeout);
+            if (!injectedOrLoaded && outcome == InjectOutcome::Failed &&
+                IsModuleLoadedInProcess(pid, L"saeot_hook32.dll")) {
                 injectedOrLoaded = true;
+                outcome = InjectOutcome::Succeeded;
             }
         }
     } else {
@@ -280,11 +357,12 @@ void TryInjectSinglePid(
         if (IsModuleLoadedInProcess(pid, nativeDllName.c_str())) {
             injectedOrLoaded = true;
             alreadyLoaded = true;
+            outcome = InjectOutcome::Succeeded;
         } else if (!wasPendingLoaderLock) {
             LogRenderAttempt(L"INJECT", L"inject_attempt", L"TryInjectSinglePid",
                 L"Attempting same-arch hook injection with " + nativeDllName + L" (attempt #" + std::to_wstring(attemptNum) + L")",
                 &targetInfo);
-            injectedOrLoaded = InjectDllSameArch(pid, hook64Path, &timedOutLoaderLock);
+            injectedOrLoaded = InjectDllSameArch(pid, hook64Path, &timedOutLoaderLock, &outcome);
         } else {
             // Earlier LoadLibraryW was still running behind the loader lock: avoid spawning a duplicate thread;
             // allow one final re-injection attempt on the next retry if still not loaded.
@@ -304,8 +382,29 @@ void TryInjectSinglePid(
             LogDiagEvent(okEv);
         }
         markSettled(false);
+    } else if (outcome == InjectOutcome::TargetExited) {
+        markSettled(false);
+    } else if (outcome == InjectOutcome::SandboxProtected) {
+        bool isCig = false;
+        if (HANDLE hPost = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+            isCig = HasCodeIntegrityGuard(hPost);
+            CloseHandle(hPost);
+        }
+        markSettled(isCig);
     } else {
         if (attemptNum >= kMaxRetryAttempts) {
+            if (!IsPidStillAlive(pid)) {
+                markSettled(false);
+                return;
+            }
+            if (HANDLE hPost = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+                KernelSandboxBlockReason postSb = QueryProcessKernelSandboxBlock(hPost);
+                CloseHandle(hPost);
+                if (postSb != KernelSandboxBlockReason::None) {
+                    markSettled(postSb == KernelSandboxBlockReason::CodeIntegrity);
+                    return;
+                }
+            }
             LogRenderFailure(DiagLevel::Error, L"INJECT", L"inject_retries_exhausted", L"TryInjectSinglePid",
                 L"Exhausted all " + std::to_wstring(kMaxRetryAttempts) + L" injection attempts; process could not be hooked",
                 timedOutLoaderLock ? WAIT_TIMEOUT : 0, 0, 0, &targetInfo, nullptr, true);
@@ -405,8 +504,24 @@ bool IsModuleLoadedInProcess(DWORD pid, const wchar_t* moduleFileName) {
     return found;
 }
 
-bool InjectDllSameArch(DWORD pid, const std::wstring& dllFullPath, bool* outTimedOutInLoaderLock) {
+bool ShouldInjectWindowEventPid(DWORD pid, bool windowVisible) {
+    if (pid <= 4 || pid == GetCurrentProcessId()) return false;
+    if (windowVisible) return true;
+    std::wstring fullPath;
+    if (!GetProcessFullImagePath(pid, fullPath) || fullPath.empty()) {
+        return false;
+    }
+    return IsGeneralizedGuiOrFontProcess(pid, fullPath, true);
+}
+
+bool InjectDllSameArch(
+    DWORD pid,
+    const std::wstring& dllFullPath,
+    bool* outTimedOutInLoaderLock,
+    InjectOutcome* outOutcome)
+{
     if (outTimedOutInLoaderLock) *outTimedOutInLoaderLock = false;
+    if (outOutcome) *outOutcome = InjectOutcome::Failed;
     if (pid == 0 || pid == GetCurrentProcessId()) return false;
 
     std::wstring fullPath, nameLower;
@@ -420,11 +535,13 @@ bool InjectDllSameArch(DWORD pid, const std::wstring& dllFullPath, bool* outTime
     }
 
     HANDLE hProc = OpenProcess(
-        PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ,
+        PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ | SYNCHRONIZE,
         FALSE, pid);
     if (!hProc) {
         DWORD err = GetLastError();
-        if (err != ERROR_INVALID_PARAMETER) {
+        if (err == ERROR_INVALID_PARAMETER) {
+            if (outOutcome) *outOutcome = InjectOutcome::TargetExited;
+        } else {
             // If service is not elevated, ERROR_ACCESS_DENIED on elevated apps is expected — log as INFO for AI trace.
             // If service IS elevated and OpenProcess still fails, log as WARN (possible PPL/anti-cheat/sandbox incompatibility).
             if (err == ERROR_ACCESS_DENIED && !IsCurrentProcessElevated()) {
@@ -446,13 +563,46 @@ bool InjectDllSameArch(DWORD pid, const std::wstring& dllFullPath, bool* outTime
         return false;
     }
 
+    auto logSkippedSandbox = [&](KernelSandboxBlockReason sb) {
+        targetInfo.cig = (sb == KernelSandboxBlockReason::CodeIntegrity) ? 1 : 0;
+        DiagEvent ev{};
+        ev.level    = DiagLevel::Info;
+        ev.category = L"INJECT";
+        ev.event    = L"inject_skipped_sandbox_policy";
+        ev.site     = L"InjectDllSameArch";
+        ev.detail   = std::wstring(L"Target activated/enforced kernel sandbox policy (") +
+                      KernelSandboxBlockReasonName(sb) + L")";
+        ev.target   = &targetInfo;
+        LogDiagEventOnce(ev);
+        if (outOutcome) *outOutcome = InjectOutcome::SandboxProtected;
+    };
+
+    if (IsProcessHandleTerminatingOrExited(hProc)) {
+        if (outOutcome) *outOutcome = InjectOutcome::TargetExited;
+        CloseHandle(hProc);
+        return false;
+    }
+    if (KernelSandboxBlockReason sb = QueryProcessKernelSandboxBlock(hProc);
+        sb != KernelSandboxBlockReason::None) {
+        logSkippedSandbox(sb);
+        CloseHandle(hProc);
+        return false;
+    }
+
     const size_t bytes = (dllFullPath.size() + 1) * sizeof(wchar_t);
     LPVOID remoteMem = VirtualAllocEx(hProc, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remoteMem) {
         DWORD err = GetLastError();
-        LogRenderFailure(DiagLevel::Error, L"INJECT", L"virtual_alloc_failed", L"InjectDllSameArch",
-            L"VirtualAllocEx failed in target process; memory protection or EDR policy may block injection",
-            err, 0, 0, &targetInfo, nullptr, true);
+        if (IsProcessHandleTerminatingOrExited(hProc)) {
+            if (outOutcome) *outOutcome = InjectOutcome::TargetExited;
+        } else if (KernelSandboxBlockReason sb = QueryProcessKernelSandboxBlock(hProc);
+                   sb != KernelSandboxBlockReason::None) {
+            logSkippedSandbox(sb);
+        } else {
+            LogRenderFailure(DiagLevel::Error, L"INJECT", L"virtual_alloc_failed", L"InjectDllSameArch",
+                L"VirtualAllocEx failed in target process; memory protection or EDR policy may block injection",
+                err, 0, 0, &targetInfo, nullptr, true);
+        }
         CloseHandle(hProc);
         return false;
     }
@@ -474,7 +624,18 @@ bool InjectDllSameArch(DWORD pid, const std::wstring& dllFullPath, bool* outTime
                     DWORD exitCode = 0;
                     GetExitCodeThread(hThread, &exitCode);
                     ok = (exitCode != 0) || IsModuleLoadedInProcess(pid, dllName.c_str());
-                    if (!ok) {
+                    if (ok) {
+                        if (outOutcome) *outOutcome = InjectOutcome::Succeeded;
+                    } else if (IsProcessHandleTerminatingOrExited(hProc)) {
+                        if (outOutcome) *outOutcome = InjectOutcome::TargetExited;
+                    } else if (KernelSandboxBlockReason sb = QueryProcessKernelSandboxBlock(hProc);
+                               sb != KernelSandboxBlockReason::None) {
+                        // Catches Chromium/Electron/Edge LowerToken() race where MicrosoftSignedOnly /
+                        // Untrusted / Win32kLockdown activated milliseconds before LoadLibraryW executed.
+                        logSkippedSandbox(sb);
+                    } else {
+                        // Self-heal AppContainer/LPAC ACL (e.g. after hot-swap rebuild) so next retry succeeds cleanly.
+                        GrantAppContainerReadExecuteAcl(dllFullPath);
                         LogRenderFailure(DiagLevel::Error, L"INJECT", L"load_library_returned_null", L"InjectDllSameArch",
                             L"Remote LoadLibraryW returned NULL for " + dllName +
                             L"; check AppContainer/LPAC ACL, mitigation policy (CIG/ACG), or antivirus/EDR blocking",
@@ -483,24 +644,40 @@ bool InjectDllSameArch(DWORD pid, const std::wstring& dllFullPath, bool* outTime
                 } else {
                     safeToFreeRemote = false;
                     ok = false;
-                    if (outTimedOutInLoaderLock) *outTimedOutInLoaderLock = true;
-                    LogRenderFailure(DiagLevel::Error, L"INJECT", L"loader_lock_timeout", L"InjectDllSameArch",
-                        L"Remote LoadLibraryW timed out after 3500ms; target likely held OS loader lock or stalled during startup",
-                        WAIT_TIMEOUT, 0, 0, &targetInfo, nullptr, true);
+                    if (IsProcessHandleTerminatingOrExited(hProc)) {
+                        if (outOutcome) *outOutcome = InjectOutcome::TargetExited;
+                    } else {
+                        if (outTimedOutInLoaderLock) *outTimedOutInLoaderLock = true;
+                        if (outOutcome) *outOutcome = InjectOutcome::LoaderLockTimeout;
+                        LogRenderFailure(DiagLevel::Error, L"INJECT", L"loader_lock_timeout", L"InjectDllSameArch",
+                            L"Remote LoadLibraryW timed out after 3500ms; target likely held OS loader lock or stalled during startup",
+                            WAIT_TIMEOUT, 0, 0, &targetInfo, nullptr, true);
+                    }
                 }
                 CloseHandle(hThread);
             } else {
                 DWORD err = GetLastError();
-                LogRenderFailure(DiagLevel::Error, L"INJECT", L"create_remote_thread_failed", L"InjectDllSameArch",
-                    L"CreateRemoteThread failed; process may enforce thread creation mitigation or EDR block",
-                    err, 0, 0, &targetInfo, nullptr, true);
+                if (IsProcessHandleTerminatingOrExited(hProc)) {
+                    if (outOutcome) *outOutcome = InjectOutcome::TargetExited;
+                } else if (KernelSandboxBlockReason sb = QueryProcessKernelSandboxBlock(hProc);
+                           sb != KernelSandboxBlockReason::None) {
+                    logSkippedSandbox(sb);
+                } else {
+                    LogRenderFailure(DiagLevel::Error, L"INJECT", L"create_remote_thread_failed", L"InjectDllSameArch",
+                        L"CreateRemoteThread failed; process may enforce thread creation mitigation or EDR block",
+                        err, 0, 0, &targetInfo, nullptr, true);
+                }
             }
         }
     } else {
         DWORD err = GetLastError();
-        LogRenderFailure(DiagLevel::Error, L"INJECT", L"write_process_memory_failed", L"InjectDllSameArch",
-            L"WriteProcessMemory failed writing hook DLL path into target process",
-            err, 0, 0, &targetInfo, nullptr, true);
+        if (IsProcessHandleTerminatingOrExited(hProc)) {
+            if (outOutcome) *outOutcome = InjectOutcome::TargetExited;
+        } else {
+            LogRenderFailure(DiagLevel::Error, L"INJECT", L"write_process_memory_failed", L"InjectDllSameArch",
+                L"WriteProcessMemory failed writing hook DLL path into target process",
+                err, 0, 0, &targetInfo, nullptr, true);
+        }
     }
 
     if (safeToFreeRemote) {

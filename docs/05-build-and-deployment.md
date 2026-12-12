@@ -28,7 +28,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File C:\Projects\saeot\scripts\build.ps
 | `saeot_helper32.exe` | x86 | 32비트 GUI 앱 감지 시 온디맨드로 호출되는 보조 인젝터 |
 | `saeot_tray.exe` | x64 | `TaskbarCreated` + 로그온 자동 재등록 트레이 아이콘(초록/회색/주황), 상태 배너·호환성 문제 알림 배너·프리뷰 제어 창, 전용 EBDT 미러/진단 로그 검사 창, 사용자 약관, `Ctrl+Alt+Shift+F12` 단축키 관리 |
 | `saeot_cli.exe` | x64 | 간결한 명령줄 컨트롤러, 권한/앱 진단, 오류 로그 해설(`logs`), 사용자 약관(`terms`) 및 긴급 복구 도구 |
-| `saeot_tests.exe` | x64 | 195항목 자동화 검증 스위트 및 비교 이미지 생성기 |
+| `saeot_tests.exe` | x64 | 197항목 자동화 검증 스위트 및 비교 이미지 생성기 |
 
 ---
 

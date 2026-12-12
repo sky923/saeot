@@ -647,3 +647,35 @@
 ### 21.3 검증 결과
 - **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 완료 (`v1.4.11-experimental`).
 - **자동화 테스트 (`dist\saeot_tests.exe` & `dist\x86\saeot_tests.exe`)**: x64 및 x86 모두 **195 PASSED, 0 FAILED** (신규 `[Test 12]` 16/16 및 Part J `LastError` 회귀 2/2 포함 전 항목 통과, SEH 폴트 0건).
+
+---
+
+## 22. v1.4.12 진단 오류 로그(`saeot_errors.jsonl`) 25건 전량 해결: 커널 샌드박스 정책 감지·단명 CUI/종료 레이스 차단·핫스왑 ACL 유지 (`2026-12-12`)
+
+### 22.1 실환경 `saeot_errors.jsonl` 근본 원인 분석
+1. **단명 CUI 도구(`vswhere.exe`) 오주입 및 종료 레이스 (`17건`)**:
+   - `OnDesktopWindowEvent`가 `EVENT_OBJECT_CREATE`를 수신할 때 비가시 COM/ole32 메시지 창(`OleMainThreadWndClass`)을 생성한 CUI CLI 도구(`vswhere.exe`)를 필터링하지 않고 `saeot_helper32.exe` 주입을 시도했습니다.
+   - 10ms 내에 정상 종료된 프로세스에 `VirtualAllocEx`/`CreateRemoteThread`가 `ERROR_ACCESS_DENIED(5)`를 반환하고, `helper32` 종료 코드 `2`가 Win32 오류 코드(`ERROR_FILE_NOT_FOUND`)로 오기록되었습니다.
+2. **Firefox 콘텐츠 프로세스 커널 샌드박스(`IL=0x0` Untrusted + `Win32kLockdown`) 미감지 (`5건`)**:
+   - Firefox 콘텐츠 프로세스는 `ProcessSignaturePolicy == 0`(비-CIG)이지만 `USER_LOCKDOWN` 제한 토큰(`SECURITY_MANDATORY_UNTRUSTED_RID`, `NULL SID`)과 `DisallowWin32kSystemCalls = 1`이 적용되어 OS 커널이 디스크 DLL 로드 및 `user32/gdi32` 초기화를 원천 차단합니다(실제 렌더링은 이미 훅이 적용된 부모 브라우저 및 WebRender GPU 프로세스에서 수행).
+3. **Chromium/Electron/Edge `LowerToken()` CIG 활성화 레이스 (`3건`)**:
+   - `Antigravity.exe`/`msedge.exe` 렌더러가 `HasCodeIntegrityGuard` 사전 검사 직후 `LowerToken()`으로 `MicrosoftSignedOnly(Sig=0x5)`·`IL=0x0`을 활성화하면서 `LoadLibraryW`가 `NULL`을 반환했으나, 사후 재검사 없이 오류로 기록되었습니다.
+4. **핫스왑 시 `saeot_hook64.dll` AppContainer ACL 유실 및 동일 밀리초 로그 정렬 버그**:
+   - `scripts\build.ps1` 핫스왑 복사 시 새 `saeot_hook64.dll`에 `ALL APPLICATION PACKAGES`/`ALL RESTRICTED APPLICATION PACKAGES` RX 권한이 유지되지 않았고, `ReadRecentDiagFailures()`에서 동일 밀리초(`ts` 일치) 오류 2건이 최신순이 아닌 구순으로 유지되는 엣지 케이스가 있었습니다.
+
+### 22.2 수정 내역
+- **일반화 커널 샌드박스 정책 분류기 (`src/common/saeot_process_probe.h/.cpp`, `src/cli/main.cpp`)**:
+  - `QueryProcessKernelSandboxBlock()`을 추가해 `CodeIntegrity`(`MicrosoftSignedOnly`/`StoreSignedOnly`), `Win32kLockdown`(`DisallowWin32kSystemCalls`), `UntrustedToken`(`SECURITY_MANDATORY_UNTRUSTED_RID`)을 앱 이름 하드코딩 없이 커널 수준에서 일괄 감지하도록 구현했습니다(일반 UWP AppContainer·Firefox WebRender GPU는 정상 허용).
+  - `saeot_cli diagnose`에 `SANDBOX (Lock)` 상태를 구분 표시하도록 보강했습니다.
+- **비가시 CUI 창 필터링·프로세스 종료 레이스 및 `LowerToken()` 사후 재검사 (`src/service/main.cpp`, `src/service/injector.h/.cpp`, `src/service/helper32_main.cpp`)**:
+  - `OnDesktopWindowEvent`에서 비가시 `EVENT_OBJECT_CREATE`는 `ShouldInjectWindowEventPid()`로 GUI/폰트 프레임워크 프로세스만 통과시켜 단명 CUI CLI 도구 오주입을 원천 차단했습니다.
+  - 구조화 결과 `InjectOutcome`(`Succeeded`/`Failed`/`TargetExited`/`SandboxProtected`/`LoaderLockTimeout`) 및 `saeot_helper32` 전용 종료 코드(`0`/`10`/`11`/`12`/`2`)를 도입하고, 인젝션 전후로 대상 종료(`STILL_ACTIVE`/`WAIT_OBJECT_0`) 및 커널 샌드박스 전환(`LowerToken()` 레이스)을 재검사해 정상 생명주기 이벤트를 오류로 오기록하지 않도록 개선했습니다.
+- **핫스왑 ACL 자동 보존 및 동일 밀리초 진단 로그 최신순 보장 (`scripts/build.ps1`, `src/service/injector.cpp`, `src/common/saeot_diag.cpp`)**:
+  - `scripts\build.ps1`의 `Copy-ArtifactSafe`가 `saeot_hook*.dll` 복사 직후 `*S-1-15-2-1:(RX)`·`*S-1-15-2-2:(RX)` ACL을 자동 부여하며, `InjectDllSameArch`에서도 `LoadLibraryW == NULL` 시 ACL 자가 복구를 수행합니다.
+  - `ReadRecentDiagFailures()`에 역순 선행 정렬(`std::reverse` 후 `std::stable_sort`)을 적용해 동일 밀리초 내 오류도 항상 최신순으로 정렬되도록 수정했습니다.
+- **자동화 테스트 확대 (`tests/saeot_tests.cpp`)**:
+  - `QueryProcessKernelSandboxBlock()` 및 `KernelSandboxBlockReasonName()` 검증 2항목 추가 — 총 **197항목**.
+
+### 22.3 검증 결과
+- **빌드 & 테스트**: x64 + x86 Release 0 경고 0 에러 빌드, x64·x86 모두 **197 PASSED, 0 FAILED** (SEH 폴트 0건).
+- **실환경 스모크 검증**: `saeot_hook64.dll` AppContainer/LPAC ACL 부여 확인, `saeot_cli diagnose firefox`에서 부모·GPU `HOOKED` / 콘텐츠 프로세스 `SANDBOX (Lock)` 정확 분류, 종료 PID 대상 `saeot_helper32.exe` 종료 코드 `10 (TargetExited)` 및 `saeot_errors.jsonl` 오류 0건 확인.
