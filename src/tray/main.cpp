@@ -14,13 +14,17 @@
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_updater.h"
 #include "../engine/macos_freetype_engine.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #pragma comment(lib, "comctl32.lib")
@@ -31,10 +35,16 @@ using namespace saeot;
 
 namespace {
 
-constexpr UINT WM_TRAYICON          = WM_APP + 100;
-constexpr UINT kTrayIconId          = 1;
-constexpr UINT_PTR kSyncTimerId     = 10;
-constexpr UINT_PTR kTrayRetryTimerId = 11;
+constexpr UINT WM_TRAYICON                = WM_APP + 100;
+constexpr UINT WM_UPD_BG_RESULT           = WM_APP + 110;
+constexpr UINT WM_UPD_DLG_CHECK_DONE      = WM_APP + 111;
+constexpr UINT WM_UPD_DLG_DL_PROGRESS     = WM_APP + 112;
+constexpr UINT WM_UPD_DLG_DL_DONE         = WM_APP + 113;
+constexpr UINT WM_SHOW_POST_UPGRADE_RPT   = WM_APP + 114;
+constexpr UINT kTrayIconId                = 1;
+constexpr UINT_PTR kSyncTimerId           = 10;
+constexpr UINT_PTR kTrayRetryTimerId      = 11;
+constexpr UINT_PTR kBgUpdateTimerId       = 12;
 constexpr int  kHotkeyEmergency     = 9001; // Ctrl + Alt + Shift + F12
 constexpr wchar_t kAppUserModelId[] = L"saeot.Desktop";
 
@@ -60,6 +70,7 @@ enum MenuCmd : UINT {
     kCmdResetDefaults    = 1040,
     kCmdShowDiagLog      = 1045,
     kCmdShowTerms        = 1046,
+    kCmdCheckUpdate      = 1047,
     kCmdEmergencyStop    = 1020,
     kCmdStopAll          = 1021,
     kCmdExitTrayOnly     = 1099
@@ -87,6 +98,7 @@ enum CtrlId : int {
     kCtrlEbdtRefreshBtn     = 2028,
     kCtrlDiagLogBtn         = 2029,
     kCtrlTermsBtn           = 2030,
+    kCtrlUpdateBtn          = 2033,
     kCtrlStemSlider         = 2002,
     kCtrlGammaSlider        = 2003,
     kCtrlContrastSlider     = 2004,
@@ -147,6 +159,12 @@ struct TrayAppState {
     std::wstring lastDiagEvent;
     std::vector<DiagFailureRecord> recentDiagFailures;
     bool diagStatusLoaded = false;
+
+    std::mutex        updateMutex;
+    UpdateCheckResult cachedUpdate{};
+    bool              hasCachedUpdate = false;
+    bool              bgUpdateChecked = false;
+    PendingUpgradeReport pendingUpgradeReport{};
 };
 
 TrayAppState g_app;
@@ -1364,6 +1382,631 @@ void ShowUserTermsDialog(HWND owner) {
         MB_OK | MB_ICONINFORMATION);
 }
 
+// ============================================================================
+// Custom Window 3: Post-Upgrade Restart-Required Processes List
+// ============================================================================
+struct RestartProcsDialogState {
+    HWND owner = nullptr;
+    HWND hwndList = nullptr;
+    HWND hwndBtnCopy = nullptr;
+    HWND hwndBtnRefresh = nullptr;
+    HWND hwndBtnClose = nullptr;
+    HFONT fontNormal = nullptr;
+    HFONT fontBold = nullptr;
+    HFONT fontSmall = nullptr;
+    UINT dpi = 96;
+    std::wstring targetVersion;
+    std::vector<HookedProcessEntry> snapshot;
+    std::vector<HookedProcessEntry> alive;
+
+    enum Ctrl : int {
+        kList       = 3301,
+        kBtnCopy    = 3302,
+        kBtnRefresh = 3303,
+        kBtnClose   = 3304
+    };
+
+    void CreateFonts(UINT newDpi) {
+        if (newDpi == 0) newDpi = 96;
+        dpi = newDpi;
+        if (fontNormal) DeleteObject(fontNormal);
+        if (fontBold)   DeleteObject(fontBold);
+        if (fontSmall)  DeleteObject(fontSmall);
+        fontNormal = CreateFontW(-ScaleDpi(13, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        fontBold = CreateFontW(-ScaleDpi(15, dpi), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        fontSmall = CreateFontW(-ScaleDpi(12, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    }
+
+    ~RestartProcsDialogState() {
+        if (fontNormal) DeleteObject(fontNormal);
+        if (fontBold)   DeleteObject(fontBold);
+        if (fontSmall)  DeleteObject(fontSmall);
+    }
+
+    void RefreshList() {
+        alive = FilterStillRunningHookedProcesses(snapshot);
+        if (!hwndList) return;
+        SendMessageW(hwndList, WM_SETREDRAW, FALSE, 0);
+        ListView_DeleteAllItems(hwndList);
+        for (size_t i = 0; i < alive.size(); ++i) {
+            const auto& p = alive[i];
+            std::wstring proc = p.procName;
+            LVITEMW item{};
+            item.mask = LVIF_TEXT;
+            item.iItem = static_cast<int>(i);
+            item.pszText = proc.data();
+            int idx = ListView_InsertItem(hwndList, &item);
+            if (idx < 0) continue;
+
+            std::wstring pidStr = std::to_wstring(p.pid);
+            ListView_SetItemText(hwndList, idx, 1, pidStr.data());
+            std::wstring arch = p.arch;
+            ListView_SetItemText(hwndList, idx, 2, arch.data());
+            std::wstring title = p.windowTitle.empty() ? L"-" : p.windowTitle;
+            ListView_SetItemText(hwndList, idx, 3, title.data());
+        }
+        SendMessageW(hwndList, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(hwndList, nullptr, TRUE);
+        if (hwndBtnCopy) {
+            EnableWindow(hwndBtnCopy, alive.empty() ? FALSE : TRUE);
+        }
+    }
+
+    void Layout(HWND hwnd) {
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        const int W = rc.right - rc.left;
+        const int H = rc.bottom - rc.top;
+        const int m = ScaleDpi(16, dpi);
+        const int contentW = std::max<int>(ScaleDpi(420, dpi), W - m * 2);
+        const int bannerBottom = ScaleDpi(88, dpi);
+        const int footerH = ScaleDpi(34, dpi);
+        const int btnY = H - m - footerH;
+        const int listY = bannerBottom + ScaleDpi(10, dpi);
+        const int listH = std::max<int>(ScaleDpi(120, dpi), btnY - ScaleDpi(12, dpi) - listY);
+
+        if (hwndList) SetWindowPos(hwndList, nullptr, m, listY, contentW, listH, SWP_NOZORDER);
+        const int btnW1 = ScaleDpi(112, dpi);
+        const int btnW2 = ScaleDpi(104, dpi);
+        const int btnWClose = ScaleDpi(96, dpi);
+        if (hwndBtnCopy)    SetWindowPos(hwndBtnCopy,    nullptr, m, btnY, btnW1, footerH, SWP_NOZORDER);
+        if (hwndBtnRefresh) SetWindowPos(hwndBtnRefresh, nullptr, m + btnW1 + ScaleDpi(8, dpi), btnY, btnW2, footerH, SWP_NOZORDER);
+        if (hwndBtnClose)   SetWindowPos(hwndBtnClose,   nullptr, W - m - btnWClose, btnY, btnWClose, footerH, SWP_NOZORDER);
+    }
+};
+
+LRESULT CALLBACK RestartProcsDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* st = reinterpret_cast<RestartProcsDialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_CREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            st = reinterpret_cast<RestartProcsDialogState*>(cs->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+            st->CreateFonts(GetDpiForWindow(hwnd));
+            ApplyWin11DialogChrome(hwnd);
+
+            st->hwndList = CreateWindowExW(
+                WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+                0, 0, 100, 100, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(RestartProcsDialogState::kList)), g_app.hInst, nullptr);
+            ListView_SetExtendedListViewStyle(st->hwndList, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_GRIDLINES);
+            SetWindowTheme(st->hwndList, L"Explorer", nullptr);
+            SendMessageW(st->hwndList, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+
+            struct ColDef { const char* key; int width; int fmt; };
+            const ColDef cols[] = {
+                { "gui.rst.col_proc",  180, LVCFMT_LEFT },
+                { "gui.rst.col_pid",    76, LVCFMT_RIGHT },
+                { "gui.rst.col_arch",   72, LVCFMT_CENTER },
+                { "gui.rst.col_title", 340, LVCFMT_LEFT }
+            };
+            for (int i = 0; i < 4; ++i) {
+                std::wstring hdr = i18n::Tr(cols[i].key);
+                LVCOLUMNW col{};
+                col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
+                col.fmt = cols[i].fmt;
+                col.cx = ScaleDpi(cols[i].width, st->dpi);
+                col.pszText = hdr.data();
+                ListView_InsertColumn(st->hwndList, i, &col);
+            }
+
+            st->hwndBtnCopy = CreateWindowW(L"BUTTON", i18n::Tr("gui.rst.btn_copy").c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 100, 30, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(RestartProcsDialogState::kBtnCopy)), g_app.hInst, nullptr);
+            st->hwndBtnRefresh = CreateWindowW(L"BUTTON", i18n::Tr("gui.rst.btn_refresh").c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 100, 30, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(RestartProcsDialogState::kBtnRefresh)), g_app.hInst, nullptr);
+            st->hwndBtnClose = CreateWindowW(L"BUTTON", i18n::Tr("gui.rst.btn_close").c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 0, 100, 30, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(RestartProcsDialogState::kBtnClose)), g_app.hInst, nullptr);
+
+            SendMessageW(st->hwndBtnCopy,    WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+            SendMessageW(st->hwndBtnRefresh, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+            SendMessageW(st->hwndBtnClose,   WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+
+            st->Layout(hwnd);
+            st->RefreshList();
+            return 0;
+        }
+        case WM_SIZE:
+            if (st) { st->Layout(hwnd); InvalidateRect(hwnd, nullptr, TRUE); }
+            return 0;
+        case WM_COMMAND:
+            if (st) {
+                int id = LOWORD(wParam);
+                if (id == RestartProcsDialogState::kBtnCopy) {
+                    std::wstring txt;
+                    for (const auto& p : st->alive) {
+                        txt += p.procName + L" (PID " + std::to_wstring(p.pid) + L", " + p.arch + L")";
+                        if (!p.windowTitle.empty()) txt += L" - " + p.windowTitle;
+                        txt += L"\r\n";
+                    }
+                    if (CopyWideTextToClipboard(hwnd, txt)) {
+                        SetWindowTextW(st->hwndBtnCopy, i18n::Tr("gui.diag.btn_copied").c_str());
+                    }
+                    return 0;
+                }
+                if (id == RestartProcsDialogState::kBtnRefresh) {
+                    st->RefreshList();
+                    SetWindowTextW(st->hwndBtnCopy, i18n::Tr("gui.rst.btn_copy").c_str());
+                    InvalidateRect(hwnd, nullptr, TRUE);
+                    return 0;
+                }
+                if (id == RestartProcsDialogState::kBtnClose) {
+                    DestroyWindow(hwnd);
+                    return 0;
+                }
+            }
+            break;
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            if (st) {
+                RECT rc{};
+                GetClientRect(hwnd, &rc);
+                const int m = ScaleDpi(16, st->dpi);
+                const int bTop = ScaleDpi(12, st->dpi);
+                const int bH = ScaleDpi(74, st->dpi);
+                const bool needRestart = !st->alive.empty();
+                COLORREF bg  = needRestart ? RGB(255, 251, 235) : RGB(236, 253, 245);
+                COLORREF brd = needRestart ? RGB(245, 158, 11)  : RGB(16, 185, 129);
+                COLORREF ttl = needRestart ? RGB(146, 64, 14)   : RGB(6, 95, 70);
+
+                HBRUSH br = CreateSolidBrush(bg);
+                HPEN pn = CreatePen(PS_SOLID, 1, brd);
+                HGDIOBJ ob = SelectObject(hdc, br);
+                HGDIOBJ op = SelectObject(hdc, pn);
+                RoundRect(hdc, m, bTop, rc.right - m, bTop + bH, ScaleDpi(10, st->dpi), ScaleDpi(10, st->dpi));
+                SelectObject(hdc, ob); SelectObject(hdc, op);
+                DeleteObject(br); DeleteObject(pn);
+
+                SetBkMode(hdc, TRANSPARENT);
+                HGDIOBJ of = SelectObject(hdc, st->fontBold ? st->fontBold : GetStockObject(DEFAULT_GUI_FONT));
+                SetTextColor(hdc, ttl);
+                std::wstring hdr = needRestart
+                    ? i18n::TrFmt("gui.rst.hdr_need", st->targetVersion.c_str(), st->alive.size())
+                    : i18n::TrFmt("gui.rst.hdr_none", st->targetVersion.c_str());
+                RECT hdrRc{ m + ScaleDpi(14, st->dpi), bTop + ScaleDpi(10, st->dpi), rc.right - m - ScaleDpi(14, st->dpi), bTop + ScaleDpi(34, st->dpi) };
+                DrawTextW(hdc, hdr.c_str(), -1, &hdrRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                SelectObject(hdc, st->fontSmall ? st->fontSmall : GetStockObject(DEFAULT_GUI_FONT));
+                SetTextColor(hdc, RGB(71, 85, 105));
+                std::wstring sub = needRestart ? i18n::Tr("gui.rst.sub_need") : i18n::Tr("gui.rst.sub_none");
+                RECT subRc{ m + ScaleDpi(14, st->dpi), bTop + ScaleDpi(36, st->dpi), rc.right - m - ScaleDpi(14, st->dpi), bTop + bH - ScaleDpi(6, st->dpi) };
+                DrawTextW(hdc, sub.c_str(), -1, &subRc, DT_LEFT | DT_WORDBREAK);
+                SelectObject(hdc, of);
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void ShowPostUpgradeRestartDialog(HWND owner, const PendingUpgradeReport& report) {
+    WNDCLASSEXW wc{ sizeof(wc) };
+    wc.lpfnWndProc   = RestartProcsDialogWndProc;
+    wc.hInstance     = g_app.hInst;
+    wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.lpszClassName = L"SaeotRestartProcsDialogClass";
+    RegisterClassExW(&wc);
+
+    RestartProcsDialogState state{};
+    state.owner         = owner;
+    state.targetVersion = report.toVersion.empty() ? std::wstring(kAppVersionW) : report.toVersion;
+    state.snapshot      = report.preUpgradeHooked;
+
+    UINT dpi = (owner && IsWindow(owner)) ? GetDpiForWindow(owner) : GetDpiForSystem();
+    HWND hwndDlg = CreateWindowExW(
+        0, wc.lpszClassName, i18n::Tr("gui.rst.dlg_title").c_str(),
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(740, dpi), ScaleDpi(470, dpi),
+        owner, nullptr, g_app.hInst, &state);
+    if (!hwndDlg) return;
+
+    CenterDialogOnOwner(hwndDlg, owner);
+    RunModalOwnedWindow(hwndDlg, owner);
+}
+
+// ============================================================================
+// Custom Window 4: Check for Updates & One-Click Upgrade Dialog
+// ============================================================================
+struct UpdateDialogState {
+    HWND owner = nullptr;
+    HWND hwndDlg = nullptr;
+    HWND hwndProgress = nullptr;
+    HWND hwndStatusLbl = nullptr;
+    HWND hwndBtnUpgrade = nullptr;
+    HWND hwndBtnRecheck = nullptr;
+    HWND hwndBtnRelease = nullptr;
+    HWND hwndBtnClose = nullptr;
+    HFONT fontNormal = nullptr;
+    HFONT fontBold = nullptr;
+    HFONT fontSmall = nullptr;
+    UINT dpi = 96;
+
+    enum Phase { kChecking, kUpToDate, kAvailable, kError, kDownloading, kLaunching } phase = kChecking;
+    UpdateCheckResult result{};
+    std::wstring statusDetail;
+    std::atomic<bool> closing{ false };
+    std::thread worker;
+
+    enum Ctrl : int {
+        kProgress   = 3401,
+        kStatusLbl  = 3402,
+        kBtnUpgrade = 3403,
+        kBtnRecheck = 3404,
+        kBtnRelease = 3405,
+        kBtnClose   = 3406
+    };
+
+    void CreateFonts(UINT newDpi) {
+        if (newDpi == 0) newDpi = 96;
+        dpi = newDpi;
+        if (fontNormal) DeleteObject(fontNormal);
+        if (fontBold)   DeleteObject(fontBold);
+        if (fontSmall)  DeleteObject(fontSmall);
+        fontNormal = CreateFontW(-ScaleDpi(13, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        fontBold = CreateFontW(-ScaleDpi(15, dpi), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        fontSmall = CreateFontW(-ScaleDpi(12, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    }
+
+    ~UpdateDialogState() {
+        closing.store(true);
+        if (worker.joinable()) worker.join();
+        if (fontNormal) DeleteObject(fontNormal);
+        if (fontBold)   DeleteObject(fontBold);
+        if (fontSmall)  DeleteObject(fontSmall);
+    }
+
+    void SyncButtons() {
+        const bool busy = (phase == kChecking || phase == kDownloading);
+        if (hwndBtnUpgrade) {
+            EnableWindow(hwndBtnUpgrade, (!busy && phase == kAvailable && !result.setupDownloadUrl.empty()) ? TRUE : FALSE);
+        }
+        if (hwndBtnRecheck) {
+            EnableWindow(hwndBtnRecheck, busy ? FALSE : TRUE);
+        }
+        if (hwndBtnRelease) {
+            EnableWindow(hwndBtnRelease, (!result.releaseUrl.empty()) ? TRUE : FALSE);
+        }
+        if (hwndBtnClose) {
+            EnableWindow(hwndBtnClose, (phase == kDownloading) ? FALSE : TRUE);
+        }
+        if (hwndProgress) {
+            ShowWindow(hwndProgress, (phase == kDownloading || phase == kLaunching) ? SW_SHOW : SW_HIDE);
+        }
+    }
+
+    void StartCheck(HWND hwnd) {
+        if (worker.joinable()) worker.join();
+        phase = kChecking;
+        statusDetail = i18n::Tr("gui.upd.checking");
+        if (hwndStatusLbl) SetWindowTextW(hwndStatusLbl, statusDetail.c_str());
+        SyncButtons();
+        InvalidateRect(hwnd, nullptr, TRUE);
+
+        worker = std::thread([this, hwnd]() {
+            auto* res = new UpdateCheckResult(CheckForLatestRelease());
+            if (!closing.load() && IsWindow(hwnd)) {
+                PostMessageW(hwnd, WM_UPD_DLG_CHECK_DONE, 0, reinterpret_cast<LPARAM>(res));
+            } else {
+                delete res;
+            }
+        });
+    }
+
+    void StartUpgrade(HWND hwnd) {
+        if (worker.joinable()) worker.join();
+        phase = kDownloading;
+        statusDetail = i18n::TrFmt("gui.upd.downloading", 0);
+        if (hwndStatusLbl) SetWindowTextW(hwndStatusLbl, statusDetail.c_str());
+        if (hwndProgress) SendMessageW(hwndProgress, PBM_SETPOS, 0, 0);
+        SyncButtons();
+        InvalidateRect(hwnd, nullptr, TRUE);
+
+        const UpdateCheckResult infoCopy = result;
+        worker = std::thread([this, hwnd, infoCopy]() {
+            struct DlDone {
+                bool ok = false;
+                std::wstring localPath;
+                std::wstring err;
+            };
+            auto* done = new DlDone();
+            int lastPct = -1;
+            done->ok = DownloadAndVerifyUpgradeInstaller(infoCopy, done->localPath, done->err,
+                [this, hwnd, &lastPct, infoCopy](uint64_t got, uint64_t total) {
+                    if (closing.load() || !IsWindow(hwnd)) return;
+                    uint64_t denom = (total > 0) ? total : infoCopy.setupSizeBytes;
+                    int pct = (denom > 0) ? static_cast<int>(std::min<uint64_t>(100ULL, (got * 100ULL) / denom)) : 0;
+                    if (pct != lastPct) {
+                        lastPct = pct;
+                        PostMessageW(hwnd, WM_UPD_DLG_DL_PROGRESS, static_cast<WPARAM>(pct), 0);
+                    }
+                });
+            if (!closing.load() && IsWindow(hwnd)) {
+                PostMessageW(hwnd, WM_UPD_DLG_DL_DONE, 0, reinterpret_cast<LPARAM>(done));
+            } else {
+                delete done;
+            }
+        });
+    }
+};
+
+LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* st = reinterpret_cast<UpdateDialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_CREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            st = reinterpret_cast<UpdateDialogState*>(cs->lpCreateParams);
+            st->hwndDlg = hwnd;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+            st->CreateFonts(GetDpiForWindow(hwnd));
+            ApplyWin11DialogChrome(hwnd);
+
+            auto S = [&](int px) { return ScaleDpi(px, st->dpi); };
+            st->hwndStatusLbl = CreateWindowW(L"STATIC", i18n::Tr("gui.upd.checking").c_str(),
+                WS_CHILD | WS_VISIBLE, S(18), S(104), S(504), S(24), hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(UpdateDialogState::kStatusLbl)), g_app.hInst, nullptr);
+            SendMessageW(st->hwndStatusLbl, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+
+            st->hwndProgress = CreateWindowExW(0, PROGRESS_CLASSW, L"",
+                WS_CHILD | PBS_SMOOTH, S(18), S(132), S(504), S(18), hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(UpdateDialogState::kProgress)), g_app.hInst, nullptr);
+            SendMessageW(st->hwndProgress, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
+
+            st->hwndBtnUpgrade = CreateWindowW(L"BUTTON", i18n::Tr("gui.upd.btn_upgrade").c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, S(18), S(168), S(136), S(34), hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(UpdateDialogState::kBtnUpgrade)), g_app.hInst, nullptr);
+            st->hwndBtnRecheck = CreateWindowW(L"BUTTON", i18n::Tr("gui.upd.btn_recheck").c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, S(162), S(168), S(104), S(34), hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(UpdateDialogState::kBtnRecheck)), g_app.hInst, nullptr);
+            st->hwndBtnRelease = CreateWindowW(L"BUTTON", i18n::Tr("gui.upd.btn_release").c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, S(274), S(168), S(142), S(34), hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(UpdateDialogState::kBtnRelease)), g_app.hInst, nullptr);
+            st->hwndBtnClose = CreateWindowW(L"BUTTON", i18n::Tr("gui.upd.btn_close").c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, S(426), S(168), S(96), S(34), hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(UpdateDialogState::kBtnClose)), g_app.hInst, nullptr);
+
+            SendMessageW(st->hwndBtnUpgrade, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+            SendMessageW(st->hwndBtnRecheck, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+            SendMessageW(st->hwndBtnRelease, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+            SendMessageW(st->hwndBtnClose,   WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+
+            st->StartCheck(hwnd);
+            return 0;
+        }
+        case WM_UPD_DLG_CHECK_DONE: {
+            auto* res = reinterpret_cast<UpdateCheckResult*>(lParam);
+            if (st && res) {
+                st->result = *res;
+                {
+                    std::lock_guard<std::mutex> lock(g_app.updateMutex);
+                    g_app.cachedUpdate = *res;
+                    g_app.hasCachedUpdate = res->ok;
+                }
+                if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+                    std::wstring btnTxt = (res->ok && res->updateAvailable)
+                        ? i18n::TrFmt("gui.upd.btn_avail", res->latestVersion.c_str())
+                        : i18n::Tr("gui.upd.btn_check");
+                    SetDlgItemTextW(g_app.hwndPreview, kCtrlUpdateBtn, btnTxt.c_str());
+                }
+                if (!res->ok) {
+                    st->phase = UpdateDialogState::kError;
+                    st->statusDetail = res->errorMessage;
+                } else if (res->updateAvailable) {
+                    st->phase = UpdateDialogState::kAvailable;
+                    st->statusDetail = res->setupAssetName;
+                } else {
+                    st->phase = UpdateDialogState::kUpToDate;
+                    st->statusDetail = res->releaseUrl;
+                }
+                SetWindowTextW(st->hwndStatusLbl, st->statusDetail.c_str());
+                st->SyncButtons();
+                InvalidateRect(hwnd, nullptr, TRUE);
+            }
+            delete res;
+            return 0;
+        }
+        case WM_UPD_DLG_DL_PROGRESS: {
+            if (st) {
+                int pct = static_cast<int>(wParam);
+                SendMessageW(st->hwndProgress, PBM_SETPOS, static_cast<WPARAM>(pct), 0);
+                std::wstring txt = (pct >= 100) ? i18n::Tr("gui.upd.verifying") : i18n::TrFmt("gui.upd.downloading", pct);
+                SetWindowTextW(st->hwndStatusLbl, txt.c_str());
+            }
+            return 0;
+        }
+        case WM_UPD_DLG_DL_DONE: {
+            struct DlDone {
+                bool ok = false;
+                std::wstring localPath;
+                std::wstring err;
+            };
+            auto* done = reinterpret_cast<DlDone*>(lParam);
+            if (st && done) {
+                if (!done->ok) {
+                    st->phase = UpdateDialogState::kError;
+                    st->statusDetail = done->err;
+                    SetWindowTextW(st->hwndStatusLbl, done->err.c_str());
+                    st->SyncButtons();
+                    InvalidateRect(hwnd, nullptr, TRUE);
+                } else {
+                    SendMessageW(st->hwndProgress, PBM_SETPOS, 100, 0);
+                    SetWindowTextW(st->hwndStatusLbl, i18n::Tr("gui.upd.verifying").c_str());
+
+                    const SaeotInstallStatus instSt = QuerySaeotInstallStatus(0);
+                    const std::wstring targetDir = instSt.hasOfficialInstallRecord
+                        ? instSt.registeredInstallDir
+                        : GetDefaultOfficialInstallDir();
+
+                    // Save fallback pre-upgrade hooked snapshot in case setup runs in a restricted context
+                    PendingUpgradeReport preRpt{};
+                    FILETIME ftNow{}; GetSystemTimeAsFileTime(&ftNow);
+                    ULARGE_INTEGER uNow{}; uNow.LowPart = ftNow.dwLowDateTime; uNow.HighPart = ftNow.dwHighDateTime;
+                    preRpt.valid                 = true;
+                    preRpt.fromVersion           = kAppVersionW;
+                    preRpt.toVersion             = st->result.latestVersion;
+                    preRpt.upgradeStartTime100ns = uNow.QuadPart;
+                    preRpt.preUpgradeHooked      = EnumerateHookedProcesses();
+                    SavePendingUpgradeReport(preRpt);
+
+                    std::wstring launchErr;
+                    DWORD dummyExit = 0;
+                    if (!LaunchUpgradeInstallerElevated(done->localPath, targetDir, /*cliMode=*/false, /*waitForExit=*/false, &dummyExit, launchErr)) {
+                        DeleteFileW(GetPendingUpgradeReportPath().c_str());
+                        st->phase = UpdateDialogState::kAvailable;
+                        st->statusDetail = launchErr;
+                        SetWindowTextW(st->hwndStatusLbl, launchErr.c_str());
+                        st->SyncButtons();
+                        InvalidateRect(hwnd, nullptr, TRUE);
+                    } else {
+                        st->phase = UpdateDialogState::kLaunching;
+                        st->statusDetail = i18n::Tr("gui.upd.launching");
+                        SetWindowTextW(st->hwndStatusLbl, st->statusDetail.c_str());
+                        st->SyncButtons();
+                        InvalidateRect(hwnd, nullptr, TRUE);
+                    }
+                }
+            }
+            delete done;
+            return 0;
+        }
+        case WM_COMMAND:
+            if (st) {
+                int id = LOWORD(wParam);
+                if (id == UpdateDialogState::kBtnUpgrade) {
+                    st->StartUpgrade(hwnd);
+                    return 0;
+                }
+                if (id == UpdateDialogState::kBtnRecheck) {
+                    st->StartCheck(hwnd);
+                    return 0;
+                }
+                if (id == UpdateDialogState::kBtnRelease && !st->result.releaseUrl.empty()) {
+                    ShellExecuteW(nullptr, L"open", st->result.releaseUrl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                    return 0;
+                }
+                if (id == UpdateDialogState::kBtnClose) {
+                    DestroyWindow(hwnd);
+                    return 0;
+                }
+            }
+            break;
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            if (st) {
+                RECT rc{};
+                GetClientRect(hwnd, &rc);
+                const int m = ScaleDpi(18, st->dpi);
+                const int bTop = ScaleDpi(14, st->dpi);
+                const int bH = ScaleDpi(76, st->dpi);
+
+                COLORREF bg = RGB(239, 246, 255), brd = RGB(59, 130, 246), ttl = RGB(30, 64, 175);
+                std::wstring hdr = i18n::Tr("gui.upd.checking");
+                std::wstring sub = std::wstring(L"v") + kAppVersionW + L" (" + GetUpdaterArchTagW() + L")";
+
+                if (st->phase == UpdateDialogState::kUpToDate) {
+                    bg = RGB(236, 253, 245); brd = RGB(16, 185, 129); ttl = RGB(6, 95, 70);
+                    hdr = i18n::Tr("gui.upd.uptodate_hdr");
+                    sub = i18n::TrFmt("gui.upd.uptodate_sub", kAppVersionW, st->result.latestTag.c_str(), st->result.publishedAt.c_str());
+                } else if (st->phase == UpdateDialogState::kAvailable || st->phase == UpdateDialogState::kDownloading || st->phase == UpdateDialogState::kLaunching) {
+                    bg = RGB(255, 251, 235); brd = RGB(245, 158, 11); ttl = RGB(146, 64, 14);
+                    hdr = i18n::TrFmt("gui.upd.avail_hdr", st->result.latestTag.c_str());
+                    double mb = static_cast<double>(st->result.setupSizeBytes) / (1024.0 * 1024.0);
+                    sub = i18n::TrFmt("gui.upd.avail_sub", kAppVersionW, st->result.latestTag.c_str(), st->result.publishedAt.c_str(), mb);
+                } else if (st->phase == UpdateDialogState::kError) {
+                    bg = RGB(254, 242, 242); brd = RGB(239, 68, 68); ttl = RGB(153, 27, 27);
+                    hdr = i18n::Tr("gui.upd.err_hdr");
+                    sub = st->statusDetail;
+                }
+
+                HBRUSH br = CreateSolidBrush(bg);
+                HPEN pn = CreatePen(PS_SOLID, 1, brd);
+                HGDIOBJ ob = SelectObject(hdc, br);
+                HGDIOBJ op = SelectObject(hdc, pn);
+                RoundRect(hdc, m, bTop, rc.right - m, bTop + bH, ScaleDpi(10, st->dpi), ScaleDpi(10, st->dpi));
+                SelectObject(hdc, ob); SelectObject(hdc, op);
+                DeleteObject(br); DeleteObject(pn);
+
+                SetBkMode(hdc, TRANSPARENT);
+                HGDIOBJ of = SelectObject(hdc, st->fontBold ? st->fontBold : GetStockObject(DEFAULT_GUI_FONT));
+                SetTextColor(hdc, ttl);
+                RECT hdrRc{ m + ScaleDpi(14, st->dpi), bTop + ScaleDpi(12, st->dpi), rc.right - m - ScaleDpi(14, st->dpi), bTop + ScaleDpi(38, st->dpi) };
+                DrawTextW(hdc, hdr.c_str(), -1, &hdrRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                SelectObject(hdc, st->fontSmall ? st->fontSmall : GetStockObject(DEFAULT_GUI_FONT));
+                SetTextColor(hdc, RGB(71, 85, 105));
+                RECT subRc{ m + ScaleDpi(14, st->dpi), bTop + ScaleDpi(40, st->dpi), rc.right - m - ScaleDpi(14, st->dpi), bTop + bH - ScaleDpi(8, st->dpi) };
+                DrawTextW(hdc, sub.c_str(), -1, &subRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                SelectObject(hdc, of);
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_CLOSE:
+            if (st && st->phase == UpdateDialogState::kDownloading) return 0;
+            if (st) st->closing.store(true);
+            DestroyWindow(hwnd);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void ShowUpdateCheckDialog(HWND owner) {
+    WNDCLASSEXW wc{ sizeof(wc) };
+    wc.lpfnWndProc   = UpdateDialogWndProc;
+    wc.hInstance     = g_app.hInst;
+    wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.lpszClassName = L"SaeotUpdateCheckDialogClass";
+    RegisterClassExW(&wc);
+
+    UpdateDialogState state{};
+    state.owner = owner;
+    UINT dpi = (owner && IsWindow(owner)) ? GetDpiForWindow(owner) : GetDpiForSystem();
+    HWND hwndDlg = CreateWindowExW(
+        0, wc.lpszClassName, i18n::Tr("gui.upd.dlg_title").c_str(),
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(556, dpi), ScaleDpi(258, dpi),
+        owner, nullptr, g_app.hInst, &state);
+    if (!hwndDlg) return;
+
+    CenterDialogOnOwner(hwndDlg, owner);
+    RunModalOwnedWindow(hwndDlg, owner);
+}
+
 // Creates a crisp 32x32 32-bit ARGB antialiased status badge icon for the tray & window
 std::wstring EnsureCachedBrandIconFile() {
     wchar_t localApp[MAX_PATH]{};
@@ -1956,6 +2599,13 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
     SetDlgItemTextW(hwnd, kCtrlEbdtRefreshBtn,   i18n::Tr("gui.ebdt.btn_refresh").c_str());
     SetDlgItemTextW(hwnd, kCtrlEbdtStatusBtn,    i18n::Tr("gui.ebdt.btn_status").c_str());
     SetDlgItemTextW(hwnd, kCtrlDiagLogBtn,       i18n::Tr("gui.diag.btn_log").c_str());
+    {
+        std::lock_guard<std::mutex> lock(g_app.updateMutex);
+        std::wstring updTxt = (g_app.hasCachedUpdate && g_app.cachedUpdate.updateAvailable)
+            ? i18n::TrFmt("gui.upd.btn_avail", g_app.cachedUpdate.latestVersion.c_str())
+            : i18n::Tr("gui.upd.btn_check");
+        SetDlgItemTextW(hwnd, kCtrlUpdateBtn, updTxt.c_str());
+    }
     SetDlgItemTextW(hwnd, kCtrlTermsBtn,         i18n::Tr("gui.diag.btn_terms").c_str());
     SetDlgItemTextW(hwnd, kCtrlApplyBtn,         i18n::Tr("gui.btn.apply").c_str());
     SetDlgItemTextW(hwnd, kCtrlResetBtn,         i18n::Tr("gui.btn.reset").c_str());
@@ -2287,12 +2937,13 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         diagMsg = i18n::Tr("gui.diag.ind_ok");
     }
 
-    const int diagTop = ScaleDpi(272 + 226, dpi);
+    const int diagTop   = ScaleDpi(272 + 226, dpi);
+    const int diagRight = ScaleDpi(520, dpi);
     HBRUSH dBrush = CreateSolidBrush(diagBg);
     HPEN   dPen   = CreatePen(PS_SOLID, 1, diagBorder);
     oldBr = SelectObject(hdc, dBrush);
     oldPn = SelectObject(hdc, dPen);
-    RoundRect(hdc, indLeft, diagTop, indRight, diagTop + indH, ScaleDpi(8, dpi), ScaleDpi(8, dpi));
+    RoundRect(hdc, indLeft, diagTop, diagRight, diagTop + indH, ScaleDpi(8, dpi), ScaleDpi(8, dpi));
     SelectObject(hdc, oldBr);
     SelectObject(hdc, oldPn);
     DeleteObject(dBrush);
@@ -2310,7 +2961,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
 
     SelectObject(hdc, g_app.uiFont ? g_app.uiFont : GetStockObject(DEFAULT_GUI_FONT));
     SetTextColor(hdc, diagText);
-    RECT diagRc{ indLeft + ScaleDpi(28, dpi), diagTop + ScaleDpi(2, dpi), indRight - ScaleDpi(8, dpi), diagTop + indH - ScaleDpi(2, dpi) };
+    RECT diagRc{ indLeft + ScaleDpi(28, dpi), diagTop + ScaleDpi(2, dpi), diagRight - ScaleDpi(8, dpi), diagTop + indH - ScaleDpi(2, dpi) };
     DrawTextW(hdc, diagMsg.c_str(), -1, &diagRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     SetTextColor(hdc, RGB(100, 116, 139));
@@ -2366,9 +3017,10 @@ void LayoutControlWindowChildren(HWND hwnd, UINT dpi) {
     place(kCtrlEbdtRefreshBtn,   608, yBase + 190, 104, 28);
     place(kCtrlEbdtStatusBtn,    718, yBase + 190, 144, 28);
 
-    // Row 4.75: Diagnostic Failure Alert / Experimental Notice Bar (painted 20..600) + Diag Log & User Terms Buttons
-    place(kCtrlDiagLogBtn,       608, yBase + 228, 124, 28);
-    place(kCtrlTermsBtn,         738, yBase + 228, 124, 28);
+    // Row 4.75: Diagnostic Failure Alert Bar (painted 20..520) + Diag Log, Check Updates & User Terms Buttons
+    place(kCtrlDiagLogBtn,       528, yBase + 228, 106, 28);
+    place(kCtrlUpdateBtn,        640, yBase + 228, 114, 28);
+    place(kCtrlTermsBtn,         760, yBase + 228, 102, 28);
 
     // Row 5 & 6: Sliders (2x2 clean grid)
     place(kCtrlStemLabel,           20, yBase + 272, 155, 22);
@@ -2434,6 +3086,8 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlDiagLogBtn)), g_app.hInst, nullptr);
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlUpdateBtn)), g_app.hInst, nullptr);
+            CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlTermsBtn)), g_app.hInst, nullptr);
 
             mkSlider(kCtrlStemLabel,         kCtrlStemSlider,         0,   150);
@@ -2467,6 +3121,44 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             LayoutControlWindowChildren(hwnd, newDpi);
             g_app.previewDirty = true;
             InvalidateRect(hwnd, nullptr, TRUE);
+            return 0;
+        }
+        case WM_UPD_BG_RESULT: {
+            auto* res = reinterpret_cast<UpdateCheckResult*>(lParam);
+            if (res && res->ok) {
+                {
+                    std::lock_guard<std::mutex> lock(g_app.updateMutex);
+                    g_app.cachedUpdate = *res;
+                    g_app.hasCachedUpdate = true;
+                }
+                if (res->updateAvailable) {
+                    if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+                        SetDlgItemTextW(g_app.hwndPreview, kCtrlUpdateBtn,
+                            i18n::TrFmt("gui.upd.btn_avail", res->latestVersion.c_str()).c_str());
+                    }
+                    ShowTrayBalloon(
+                        i18n::Tr("balloon.upd_avail.title"),
+                        i18n::TrFmt("balloon.upd_avail.msg", res->latestTag.c_str()),
+                        NIIF_INFO);
+                }
+            }
+            delete res;
+            return 0;
+        }
+        case WM_SHOW_POST_UPGRADE_RPT: {
+            if (g_app.pendingUpgradeReport.valid) {
+                PendingUpgradeReport rpt = std::move(g_app.pendingUpgradeReport);
+                g_app.pendingUpgradeReport = {};
+                const auto needRestart = FilterStillRunningHookedProcesses(rpt.preUpgradeHooked);
+                ShowTrayBalloon(
+                    i18n::Tr("balloon.upd_done.title"),
+                    i18n::TrFmt("balloon.upd_done.msg", rpt.toVersion.c_str(), needRestart.size()),
+                    NIIF_INFO);
+                HWND owner = (g_app.hwndPreview && IsWindow(g_app.hwndPreview) && IsWindowVisible(g_app.hwndPreview))
+                    ? g_app.hwndPreview
+                    : hwnd;
+                ShowPostUpgradeRestartDialog(owner, rpt);
+            }
             return 0;
         }
         case WM_DISPLAYCHANGE: {
@@ -2592,6 +3284,8 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 ShowEbdtMirrorStatusDialog(hwnd);
             } else if (id == kCtrlDiagLogBtn) {
                 ShowDiagLogDialog(hwnd);
+            } else if (id == kCtrlUpdateBtn) {
+                ShowUpdateCheckDialog(hwnd);
             } else if (id == kCtrlTermsBtn) {
                 ShowUserTermsDialog(hwnd);
             } else if (id == kCtrlApplyBtn) {
@@ -2706,6 +3400,13 @@ void ShowContextMenu(HWND hwnd) {
     std::wstring toggleStr = (st == kVisualActive) ? i18n::Tr("menu.toggle.off") : i18n::Tr("menu.toggle.on");
     AppendMenuW(menu, MF_STRING, kCmdToggleActive, toggleStr.c_str());
     AppendMenuW(menu, MF_STRING, kCmdOpenPreview, i18n::Tr("menu.open_settings").c_str());
+    {
+        std::lock_guard<std::mutex> lock(g_app.updateMutex);
+        std::wstring updMenuStr = (g_app.hasCachedUpdate && g_app.cachedUpdate.updateAvailable)
+            ? i18n::TrFmt("menu.update_avail", g_app.cachedUpdate.latestVersion.c_str())
+            : i18n::Tr("menu.update");
+        AppendMenuW(menu, MF_STRING, kCmdCheckUpdate, updMenuStr.c_str());
+    }
     RefreshDiagFailureStatus(false);
     std::wstring diagMenuStr = (g_app.diagFailureCount > 0)
         ? i18n::TrFmt("menu.diag_alert", g_app.diagFailureCount)
@@ -2758,6 +3459,21 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
     switch (msg) {
         case WM_TIMER:
+            if (wParam == kBgUpdateTimerId) {
+                KillTimer(hwnd, kBgUpdateTimerId);
+                if (!g_app.bgUpdateChecked) {
+                    g_app.bgUpdateChecked = true;
+                    std::thread([hwnd]() {
+                        auto* res = new UpdateCheckResult(CheckForLatestRelease());
+                        if (IsWindow(hwnd)) {
+                            PostMessageW(hwnd, WM_UPD_BG_RESULT, 0, reinterpret_cast<LPARAM>(res));
+                        } else {
+                            delete res;
+                        }
+                    }).detach();
+                }
+                return 0;
+            }
             if (wParam == kTrayRetryTimerId) {
                 if (EnsureTrayIconAdded()) {
                     UpdateTrayIconAndTitle();
@@ -2816,6 +3532,44 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 }
             }
             return 0;
+        case WM_UPD_BG_RESULT: {
+            auto* res = reinterpret_cast<UpdateCheckResult*>(lParam);
+            if (res && res->ok) {
+                {
+                    std::lock_guard<std::mutex> lock(g_app.updateMutex);
+                    g_app.cachedUpdate = *res;
+                    g_app.hasCachedUpdate = true;
+                }
+                if (res->updateAvailable) {
+                    if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+                        SetDlgItemTextW(g_app.hwndPreview, kCtrlUpdateBtn,
+                            i18n::TrFmt("gui.upd.btn_avail", res->latestVersion.c_str()).c_str());
+                    }
+                    ShowTrayBalloon(
+                        i18n::Tr("balloon.upd_avail.title"),
+                        i18n::TrFmt("balloon.upd_avail.msg", res->latestTag.c_str()),
+                        NIIF_INFO);
+                }
+            }
+            delete res;
+            return 0;
+        }
+        case WM_SHOW_POST_UPGRADE_RPT: {
+            if (g_app.pendingUpgradeReport.valid) {
+                PendingUpgradeReport rpt = std::move(g_app.pendingUpgradeReport);
+                g_app.pendingUpgradeReport = {};
+                const auto needRestart = FilterStillRunningHookedProcesses(rpt.preUpgradeHooked);
+                ShowTrayBalloon(
+                    i18n::Tr("balloon.upd_done.title"),
+                    i18n::TrFmt("balloon.upd_done.msg", rpt.toVersion.c_str(), needRestart.size()),
+                    NIIF_INFO);
+                HWND owner = (g_app.hwndPreview && IsWindow(g_app.hwndPreview) && IsWindowVisible(g_app.hwndPreview))
+                    ? g_app.hwndPreview
+                    : hwnd;
+                ShowPostUpgradeRestartDialog(owner, rpt);
+            }
+            return 0;
+        }
         case WM_DISPLAYCHANGE:
             if (g_app.shared.IsValid() && g_app.shared.IsRenderingActive()) {
                 g_app.shared.NotifyDisplayChanged();
@@ -2854,6 +3608,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 case kCmdPixelAliased:   ApplyPixelModeQuick(kRenderModeAliasedMono); break;
                 case kCmdResetDefaults:  PerformResetToDefaults(true); break;
                 case kCmdShowDiagLog:    ShowDiagLogDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
+                case kCmdCheckUpdate:    ShowUpdateCheckDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
                 case kCmdShowTerms:      ShowUserTermsDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
                 case kCmdEmergencyStop:  TriggerInstantRevertToNative(RevertNotifyMode::kEmergency); break;
                 case kCmdStopAll:
@@ -2877,6 +3632,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             }
             return 0;
         case WM_DESTROY:
+            KillTimer(hwnd, kBgUpdateTimerId);
             KillTimer(hwnd, kTrayRetryTimerId);
             KillTimer(hwnd, kSyncTimerId);
             UnregisterHotKey(hwnd, kHotkeyEmergency);
@@ -2908,7 +3664,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     }
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_BAR_CLASSES | ICC_LISTVIEW_CLASSES };
+    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_BAR_CLASSES | ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS };
     InitCommonControlsEx(&icc);
 
     i18n::Initialize();
@@ -2957,6 +3713,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
 
     RegisterHotKey(g_app.hwndTray, kHotkeyEmergency, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_F12);
     SetTimer(g_app.hwndTray, kSyncTimerId, 1500, nullptr);
+    SetTimer(g_app.hwndTray, kBgUpdateTimerId, 4000, nullptr);
 
     EnsureTrayIconAdded();
     RefreshDiagFailureStatus(false);
@@ -2965,6 +3722,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
 
     if (lpCmdLine && wcsstr(lpCmdLine, L"--preview")) {
         OpenOrFocusPreviewWindow();
+    }
+
+    if (LoadAndConsumePendingUpgradeReport(g_app.pendingUpgradeReport)) {
+        PostMessageW(g_app.hwndTray, WM_SHOW_POST_UPGRADE_RPT, 0, 0);
     }
 
     MSG msg{};

@@ -1,0 +1,115 @@
+#pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace saeot {
+
+struct SaeotSemVer {
+    int  major        = 0;
+    int  minor        = 0;
+    int  patch        = 0;
+    bool valid        = false;
+    bool isPreRelease = false;
+};
+
+struct UpdateCheckResult {
+    bool         ok              = false;
+    bool         updateAvailable = false;
+    std::wstring currentVersion;
+    std::wstring latestTag;
+    std::wstring latestVersion;
+    std::wstring publishedAt;
+    std::wstring releaseUrl;
+    std::wstring setupAssetName;
+    std::wstring setupDownloadUrl;
+    uint64_t     setupSizeBytes  = 0;
+    std::wstring sha256SumsUrl;
+    std::wstring errorMessage;
+};
+
+struct HookedProcessEntry {
+    DWORD        pid            = 0;
+    uint64_t     createTime100ns = 0; // FILETIME::QuadPart to prevent PID-reuse false positives
+    std::wstring procName;
+    std::wstring imagePath;
+    std::wstring arch;                // L"x64", L"x86", L"arm64"
+    std::wstring windowTitle;         // Visible top-level window title if any
+};
+
+struct PendingUpgradeReport {
+    bool                            valid = false;
+    std::wstring                    fromVersion;
+    std::wstring                    toVersion;
+    uint64_t                        upgradeStartTime100ns = 0;
+    std::vector<HookedProcessEntry> preUpgradeHooked;
+};
+
+using DownloadProgressCallback = std::function<void(uint64_t downloadedBytes, uint64_t totalBytes)>;
+
+// Architecture tag matching GitHub Release installer filenames ("x64", "arm64", "x86").
+const wchar_t* GetUpdaterArchTagW() noexcept;
+
+// Parses "v1.4.19-experimental", "1.4.19", etc. into numeric (major, minor, patch) + prerelease flag.
+SaeotSemVer ParseSemVer(const std::wstring& verStr) noexcept;
+
+// Returns <0 if a < b, 0 if equal, >0 if a > b.
+// For identical (major, minor, patch), stable release > prerelease.
+int CompareSemVer(const SaeotSemVer& a, const SaeotSemVer& b) noexcept;
+
+// Pure offline parser for GitHub `/repos/sky923/saeot/releases` JSON array.
+// Selects the highest non-draft release carrying a setup installer for `archTag`.
+bool ParseGitHubReleasesJson(
+    const std::string& jsonUtf8,
+    const std::wstring& currentVersion,
+    const std::wstring& archTag,
+    UpdateCheckResult& outResult);
+
+// Queries GitHub Releases over HTTPS (WinHTTP, system proxy aware) for a newer saeot release.
+UpdateCheckResult CheckForLatestRelease();
+
+// Pure helper: extracts lowercase 64-hex SHA-256 digest for `assetFileName` from SHA256SUMS.txt text.
+std::wstring ExtractSha256ForAsset(const std::string& shaSumsText, const std::wstring& assetFileName);
+
+// Computes lowercase 64-hex SHA-256 digest of a local file using Windows BCrypt (zero external deps).
+bool ComputeFileSha256Hex(const std::wstring& filePath, std::wstring& outHex);
+
+// Downloads `info.setupDownloadUrl` to `%TEMP%\saeot-upgrade\<assetName>` and verifies SHA-256
+// against `info.sha256SumsUrl` when present.
+bool DownloadAndVerifyUpgradeInstaller(
+    const UpdateCheckResult& info,
+    std::wstring& outLocalInstallerPath,
+    std::wstring& outError,
+    const DownloadProgressCallback& onProgress = nullptr);
+
+// Enumerates all running non-saeot processes currently hosting saeot_hook64/32/arm64.dll (including .old.*).
+std::vector<HookedProcessEntry> EnumerateHookedProcesses();
+
+// Filters a pre-upgrade snapshot down to processes still alive with the exact same PID + creation time,
+// and refreshes their current top-level window titles.
+std::vector<HookedProcessEntry> FilterStillRunningHookedProcesses(
+    const std::vector<HookedProcessEntry>& preSnapshot);
+
+// Persists/consumes a one-shot post-upgrade report so the newly started saeot_tray.exe can display
+// the exact list of running processes that still hold the old hook DLL and need a restart.
+std::wstring GetPendingUpgradeReportPath();
+bool SavePendingUpgradeReport(const PendingUpgradeReport& report);
+bool LoadAndConsumePendingUpgradeReport(PendingUpgradeReport& outReport);
+
+// Launches the downloaded setup installer elevated via UAC (`runas`).
+// If `waitForExit` is true (used by saeot_cli upgrade), waits until setup finishes and sets `outExitCode`.
+bool LaunchUpgradeInstallerElevated(
+    const std::wstring& installerPath,
+    const std::wstring& installDir,
+    bool cliMode,
+    bool waitForExit,
+    DWORD* outExitCode,
+    std::wstring& outError);
+
+} // namespace saeot

@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 1.4.19 LANGUAGES C CXX)
+project(saeot VERSION 1.4.20 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -72,6 +72,17 @@ target_include_directories(saeot_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(saeot_common PUBLIC advapi32 shell32 user32 gdi32)
 
 # ============================================================================
+# Updater Library (GitHub Releases check, SHA-256 verification, Hooked process snapshot)
+# Kept separate from saeot_common so saeot_hook DLLs never import winhttp/bcrypt!
+# ============================================================================
+add_library(saeot_updater STATIC
+    src/common/saeot_updater.h
+    src/common/saeot_updater.cpp
+)
+target_include_directories(saeot_updater PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(saeot_updater PUBLIC saeot_common winhttp bcrypt)
+
+# ============================================================================
 # Core macOS FreeType Engine Library
 # ============================================================================
 add_library(saeot_engine STATIC
@@ -133,18 +144,18 @@ add_executable(saeot_tray WIN32
     src/tray/main.cpp
     src/tray/saeot_tray.rc
 )
-target_link_libraries(saeot_tray PRIVATE saeot_engine saeot_common user32 gdi32 shell32 comctl32 dwmapi)
+target_link_libraries(saeot_tray PRIVATE saeot_engine saeot_updater saeot_common user32 gdi32 shell32 comctl32 dwmapi)
 
 add_executable(saeot_cli
     src/cli/main.cpp
 )
-target_link_libraries(saeot_cli PRIVATE saeot_common user32 advapi32)
+target_link_libraries(saeot_cli PRIVATE saeot_updater saeot_common user32 advapi32)
 
 add_executable(saeot_setup WIN32
     src/setup/main.cpp
     src/setup/saeot_setup.rc
 )
-target_link_libraries(saeot_setup PRIVATE saeot_common cabinet comctl32 dwmapi ole32 shell32 user32 gdi32 advapi32)
+target_link_libraries(saeot_setup PRIVATE saeot_updater saeot_common cabinet comctl32 dwmapi ole32 shell32 user32 gdi32 advapi32)
 if(MSVC)
     target_link_options(saeot_setup PRIVATE /MANIFEST:NO)
 endif()
@@ -152,7 +163,7 @@ endif()
 add_executable(saeot_tests
     tests/saeot_tests.cpp
 )
-target_link_libraries(saeot_tests PRIVATE saeot_engine saeot_common user32 gdi32 dwrite uxtheme)
+target_link_libraries(saeot_tests PRIVATE saeot_engine saeot_updater saeot_common user32 gdi32 dwrite uxtheme)
 add_dependencies(saeot_tests ${SAEOT_HOOK_NAME})
 
 if(SAEOT_ARCH_X86)

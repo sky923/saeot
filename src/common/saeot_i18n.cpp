@@ -139,22 +139,24 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.diag.title"]           = L"호환성 문제 감지됨";
     m["balloon.diag.msg"]             = L"'%s'에서 렌더링/훅 실패(%s)가 기록되었습니다. 트레이 메뉴 또는 설정 창의 [진단 로그]에서 확인하세요.";
 
-    // Tray Menu
-    m["menu.status.active"]     = L"● 활성: 새옷 (%s) [실험적 버전]";
-    m["menu.status.inactive"]   = L"○ 일시 중지: Windows 기본 폰트";
-    m["menu.status.stopped"]    = L"⚠ 중지됨: 백그라운드 엔진 미실행";
-    m["menu.toggle.off"]        = L"새옷 일시 중지 (Windows 기본)";
-    m["menu.toggle.on"]         = L"새옷 켜기 (macOS 폰트)";
-    m["menu.open_settings"]     = L"설정 및 미리보기 열기...";
-    m["menu.diag"]              = L"호환성 진단 로그 확인...";
-    m["menu.diag_alert"]        = L"▲ 호환성 문제 감지됨 (%zu건) — 로그 확인...";
-    m["menu.terms"]             = L"사용자 약관 (실험적 버전)...";
-    m["menu.style"]             = L"스타일 선택";
+    // Tray Menu (kept intentionally compact so popup menu stays narrow and sleek)
+    m["menu.status.active"]     = L"● 활성: %s";
+    m["menu.status.inactive"]   = L"○ 일시 중지 (Windows 기본)";
+    m["menu.status.stopped"]    = L"⚠ 엔진 미실행";
+    m["menu.toggle.off"]        = L"새옷 일시 중지";
+    m["menu.toggle.on"]         = L"새옷 켜기 (macOS)";
+    m["menu.open_settings"]     = L"설정 및 미리보기...";
+    m["menu.update"]            = L"업데이트 확인...";
+    m["menu.update_avail"]      = L"업데이트 (v%s)...";
+    m["menu.diag"]              = L"진단 로그...";
+    m["menu.diag_alert"]        = L"▲ 진단 오류 (%zu건)...";
+    m["menu.terms"]             = L"사용자 약관...";
+    m["menu.style"]             = L"스타일";
     m["menu.pixel"]             = L"픽셀 모드";
-    m["menu.reset"]             = L"폰트 설정 기본값으로 되돌리기";
+    m["menu.reset"]             = L"기본값 복원";
     m["menu.emergency"]         = L"긴급 복구 (Ctrl+Alt+Shift+F12)";
-    m["menu.stop_all"]          = L"새옷 완전히 끄기 (엔진·트레이 종료)";
-    m["menu.exit_tray"]         = L"트레이 아이콘만 닫기 (엔진 유지)";
+    m["menu.stop_all"]          = L"새옷 완전히 끄기";
+    m["menu.exit_tray"]         = L"트레이만 닫기 (엔진 유지)";
 
     // GUI Control Panel
     m["gui.banner.active"]      = L"새옷 (saeot) macOS 폰트 활성화됨";
@@ -215,6 +217,38 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.diag.ind_alert"]        = L"호환성 문제 감지됨 (%zu건) · 최근: %s [%s] — 오른쪽에서 로그 확인";
     m["gui.diag.btn_log"]          = L"진단 로그...";
     m["gui.diag.btn_terms"]        = L"사용자 약관...";
+    m["gui.upd.btn_check"]         = L"업데이트 확인...";
+    m["gui.upd.btn_avail"]         = L"업데이트 (v%s)";
+    m["gui.upd.dlg_title"]         = L"새옷 (saeot) — 업데이트 확인 및 업그레이드";
+    m["gui.upd.checking"]          = L"GitHub Releases에서 최신 버전을 확인하는 중...";
+    m["gui.upd.uptodate_hdr"]      = L"최신 버전을 사용 중입니다";
+    m["gui.upd.uptodate_sub"]      = L"현재 설치 버전: v%s  |  최신 릴리스: %s (%s)";
+    m["gui.upd.avail_hdr"]         = L"새 버전이 있습니다: %s";
+    m["gui.upd.avail_sub"]         = L"현재 버전: v%s  →  새 버전: %s (%s)  |  패키지: %.2f MB";
+    m["gui.upd.err_hdr"]           = L"업데이트 확인에 실패했습니다";
+    m["gui.upd.downloading"]       = L"설치 패키지 다운로드 중... (%d%%)";
+    m["gui.upd.verifying"]         = L"SHA-256 무결성 검증 및 업그레이드 시작 중...";
+    m["gui.upd.launching"]         = L"관리자 설치기를 실행했습니다. 설치 완료 후 새 버전이 자동 시작됩니다.";
+    m["gui.upd.btn_upgrade"]       = L"지금 업그레이드";
+    m["gui.upd.btn_recheck"]       = L"다시 확인";
+    m["gui.upd.btn_release"]       = L"릴리스 페이지 열기";
+    m["gui.upd.btn_close"]         = L"닫기";
+    m["gui.rst.dlg_title"]         = L"새옷 (saeot) — 업그레이드 완료 · 재시작 필요 프로세스";
+    m["gui.rst.hdr_need"]          = L"v%s 업그레이드 완료 — %zu개 프로세스 재시작 필요";
+    m["gui.rst.sub_need"]          = L"아래 실행 중인 앱들은 업그레이드 이전 버전의 훅 DLL을 사용 중입니다. 해당 앱을 재시작하면 새 버전이 적용됩니다.";
+    m["gui.rst.hdr_none"]          = L"v%s 업그레이드 완료 — 재시작이 필요한 프로세스가 없습니다";
+    m["gui.rst.sub_none"]          = L"모든 새옷 구성 요소가 최신 버전으로 실행 중이며, 앞으로 여는 앱에도 즉시 새 버전이 적용됩니다.";
+    m["gui.rst.col_proc"]          = L"프로세스";
+    m["gui.rst.col_pid"]           = L"PID";
+    m["gui.rst.col_arch"]          = L"아키텍처";
+    m["gui.rst.col_title"]         = L"창 제목";
+    m["gui.rst.btn_copy"]          = L"목록 복사";
+    m["gui.rst.btn_refresh"]       = L"새로고침";
+    m["gui.rst.btn_close"]         = L"닫기";
+    m["balloon.upd_avail.title"]   = L"새옷 (saeot) 새 버전 발견";
+    m["balloon.upd_avail.msg"]     = L"새 버전 %s이(가) 출시되었습니다. 트레이 메뉴 또는 설정 창에서 바로 업그레이드할 수 있습니다.";
+    m["balloon.upd_done.title"]    = L"새옷 (saeot) 업그레이드 완료";
+    m["balloon.upd_done.msg"]      = L"v%s 업그레이드가 완료되었습니다. (재시작 필요 프로세스: %zu개)";
     m["gui.diag.dlg_title"]        = L"새옷 (saeot) — 호환성 진단 및 오류 로그";
     m["gui.diag.dlg_banner_ok"]    = L"감지된 렌더링·호환성 문제 없음";
     m["gui.diag.dlg_banner_alert"] = L"렌더링·호환성 문제 %zu건 감지됨 (최근 %zu건 표시)";
@@ -289,6 +323,8 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli ebdt <옵션>       EBDT 무시: on|off|list|cache|refresh     [일반 권한]\n"
         L"  saeot_cli diagnose [필터]   실행 중 앱별 서브시스템·엔진·훅 상태 진단 [일반 권한]\n"
         L"  saeot_cli logs [clear]      호환성 진단 로그(JSONL) 확인 및 초기화   [일반 권한]\n"
+        L"  saeot_cli update            GitHub Releases 최신 버전 확인           [일반 권한]\n"
+        L"  saeot_cli upgrade [-y]      새 버전 다운로드·업그레이드·재시작 목록  [★ 관리자 승격]\n"
         L"  saeot_cli terms             실험적 버전 사용자 약관 전문 보기        [일반 권한]\n"
         L"  saeot_cli lang <코드>       언어 변경: auto|ko|en|(lang/*.lang)      [일반 권한]\n"
         L"  saeot_cli reset             폰트 설정을 기본값으로 되돌리기          [일반 권한]\n"
@@ -439,22 +475,24 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.diag.title"]           = L"Compatibility Issue Detected";
     m["balloon.diag.msg"]             = L"'%s' recorded a rendering/hook failure (%s). Open [Diag Log] from the tray menu or Settings.";
 
-    // Tray Menu
-    m["menu.status.active"]     = L"● Active: saeot (%s) [Experimental]";
-    m["menu.status.inactive"]   = L"○ Paused: Windows Native Fonts";
-    m["menu.status.stopped"]    = L"⚠ Stopped: Background Engine Not Running";
-    m["menu.toggle.off"]        = L"Pause saeot (Windows Native)";
-    m["menu.toggle.on"]         = L"Enable saeot (macOS Fonts)";
-    m["menu.open_settings"]     = L"Open Settings & Live Preview...";
-    m["menu.diag"]              = L"View Compatibility Diagnostic Log...";
-    m["menu.diag_alert"]        = L"▲ Compatibility Issues (%zu) — View Log...";
-    m["menu.terms"]             = L"User Terms (Experimental Version)...";
+    // Tray Menu (kept intentionally compact so popup menu stays narrow and sleek)
+    m["menu.status.active"]     = L"● Active: %s";
+    m["menu.status.inactive"]   = L"○ Paused (Windows Native)";
+    m["menu.status.stopped"]    = L"⚠ Engine Stopped";
+    m["menu.toggle.off"]        = L"Pause saeot";
+    m["menu.toggle.on"]         = L"Enable saeot (macOS)";
+    m["menu.open_settings"]     = L"Settings & Preview...";
+    m["menu.update"]            = L"Check for Updates...";
+    m["menu.update_avail"]      = L"Upgrade (v%s)...";
+    m["menu.diag"]              = L"Diagnostic Log...";
+    m["menu.diag_alert"]        = L"▲ Diag Issues (%zu)...";
+    m["menu.terms"]             = L"User Terms...";
     m["menu.style"]             = L"Style Preset";
     m["menu.pixel"]             = L"Pixel Mode";
-    m["menu.reset"]             = L"Reset Font Settings to Defaults";
+    m["menu.reset"]             = L"Reset Defaults";
     m["menu.emergency"]         = L"Emergency Revert (Ctrl+Alt+Shift+F12)";
-    m["menu.stop_all"]          = L"Exit saeot Completely (Stop Engine & Tray)";
-    m["menu.exit_tray"]         = L"Close Tray Only (Keep Engine Running)";
+    m["menu.stop_all"]          = L"Exit saeot Completely";
+    m["menu.exit_tray"]         = L"Close Tray Only (Keep Engine)";
 
     // GUI Control Panel
     m["gui.banner.active"]      = L"saeot macOS Font Rendering Active";
@@ -515,6 +553,38 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.diag.ind_alert"]        = L"Compatibility issue detected (%zu) · Latest: %s [%s] — Inspect Diag Log";
     m["gui.diag.btn_log"]          = L"Diag Log...";
     m["gui.diag.btn_terms"]        = L"User Terms...";
+    m["gui.upd.btn_check"]         = L"Check Updates...";
+    m["gui.upd.btn_avail"]         = L"Upgrade (v%s)";
+    m["gui.upd.dlg_title"]         = L"saeot — Check for Updates & Upgrade";
+    m["gui.upd.checking"]          = L"Checking GitHub Releases for a newer version...";
+    m["gui.upd.uptodate_hdr"]      = L"You are running the latest version";
+    m["gui.upd.uptodate_sub"]      = L"Installed: v%s  |  Latest release: %s (%s)";
+    m["gui.upd.avail_hdr"]         = L"New version available: %s";
+    m["gui.upd.avail_sub"]         = L"Installed: v%s  →  Latest: %s (%s)  |  Size: %.2f MB";
+    m["gui.upd.err_hdr"]           = L"Failed to check for updates";
+    m["gui.upd.downloading"]       = L"Downloading installer package... (%d%%)";
+    m["gui.upd.verifying"]         = L"Verifying SHA-256 checksum & launching upgrade...";
+    m["gui.upd.launching"]         = L"Administrator installer launched. saeot will restart automatically once finished.";
+    m["gui.upd.btn_upgrade"]       = L"Upgrade Now";
+    m["gui.upd.btn_recheck"]       = L"Check Again";
+    m["gui.upd.btn_release"]       = L"Open Release Page";
+    m["gui.upd.btn_close"]         = L"Close";
+    m["gui.rst.dlg_title"]         = L"saeot — Upgrade Complete · Processes Requiring Restart";
+    m["gui.rst.hdr_need"]          = L"Upgraded to v%s — %zu process(es) need restart";
+    m["gui.rst.sub_need"]          = L"The running applications below still have the previous hook DLL loaded. Restart them to activate the new version.";
+    m["gui.rst.hdr_none"]          = L"Upgraded to v%s — No processes require restart";
+    m["gui.rst.sub_none"]          = L"All saeot components are running the latest version, and newly launched apps will use it immediately.";
+    m["gui.rst.col_proc"]          = L"Process";
+    m["gui.rst.col_pid"]           = L"PID";
+    m["gui.rst.col_arch"]          = L"Arch";
+    m["gui.rst.col_title"]         = L"Window Title";
+    m["gui.rst.btn_copy"]          = L"Copy List";
+    m["gui.rst.btn_refresh"]       = L"Refresh";
+    m["gui.rst.btn_close"]         = L"Close";
+    m["balloon.upd_avail.title"]   = L"saeot Update Available";
+    m["balloon.upd_avail.msg"]     = L"New version %s is available. Open the tray menu or Settings to upgrade.";
+    m["balloon.upd_done.title"]    = L"saeot Upgrade Complete";
+    m["balloon.upd_done.msg"]      = L"Upgraded to v%s. (Processes requiring restart: %zu)";
     m["gui.diag.dlg_title"]        = L"saeot — Compatibility & Error Diagnostic Log";
     m["gui.diag.dlg_banner_ok"]    = L"No Rendering or Compatibility Problems Detected";
     m["gui.diag.dlg_banner_alert"] = L"%zu Compatibility / Rendering Problem(s) Detected (showing latest %zu)";
@@ -589,6 +659,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli ebdt <opt>        Ignore EBDT: on|off|list|cache|refresh   [Standard User]\n"
         L"  saeot_cli diagnose [filter] Inspect app subsystem, engines & hook    [Standard User]\n"
         L"  saeot_cli logs [clear]      View or clear diagnostic JSONL logs      [Standard User]\n"
+        L"  saeot_cli update            Check GitHub Releases for newer version  [Standard User]\n"
+        L"  saeot_cli upgrade [-y]      Download, upgrade & list restart procs   [★ Admin UAC]\n"
         L"  saeot_cli terms             Show Experimental Version User Terms     [Standard User]\n"
         L"  saeot_cli lang <code>       Language: auto|ko|en|(lang/*.lang)       [Standard User]\n"
         L"  saeot_cli reset             Reset all font settings to defaults      [Standard User]\n"

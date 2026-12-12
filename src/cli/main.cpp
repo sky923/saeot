@@ -5,6 +5,7 @@
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_updater.h"
 
 #include <windows.h>
 #include <tlhelp32.h>
@@ -163,6 +164,169 @@ int wmain(int argc, wchar_t** argv) {
         PrintRawW(L"  " + i18n::Tr("terms.title") + L"\n");
         PrintRawW(L"========================================================================\n\n");
         PrintRawW(i18n::Tr("terms.body") + L"\n\n");
+        return 0;
+    }
+
+    if (cmd == L"update" || cmd == L"check-update" || cmd == L"check") {
+        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+        PrintRawW(ko ? L"\n[새옷 (saeot) 업데이트 확인]\n  GitHub Releases에서 최신 버전을 조회하는 중...\n"
+                     : L"\n[saeot Update Check]\n  Checking GitHub Releases for the latest version...\n");
+
+        UpdateCheckResult info = CheckForLatestRelease();
+        if (!info.ok) {
+            PrintRawW((ko ? L"  [오류] 업데이트 확인 실패: " : L"  [ERROR] Update check failed: ") + info.errorMessage + L"\n\n");
+            return 1;
+        }
+
+        PrintW(ko ? L"  현재 버전:    v%s (%s)\n" : L"  Installed:    v%s (%s)\n",
+               info.currentVersion.c_str(), GetUpdaterArchTagW());
+        PrintW(ko ? L"  최신 버전:    %s (%s)\n" : L"  Latest:       %s (%s)\n",
+               info.latestTag.c_str(), info.publishedAt.c_str());
+        if (!info.setupAssetName.empty()) {
+            double mb = static_cast<double>(info.setupSizeBytes) / (1024.0 * 1024.0);
+            PrintW(ko ? L"  설치 패키지:  %s (%.2f MB)\n" : L"  Package:      %s (%.2f MB)\n",
+                   info.setupAssetName.c_str(), mb);
+        }
+        if (info.updateAvailable) {
+            PrintRawW(ko ? L"\n  ★ 새 버전이 있습니다! 'saeot_cli upgrade' 명령으로 바로 업그레이드할 수 있습니다.\n"
+                         : L"\n  ★ A newer version is available! Run 'saeot_cli upgrade' to upgrade now.\n");
+            if (!info.releaseUrl.empty()) {
+                PrintW(L"  URL: %s\n", info.releaseUrl.c_str());
+            }
+            PrintRawW(L"\n");
+        } else {
+            PrintRawW(ko ? L"\n  ✓ 현재 최신 버전을 사용 중입니다.\n\n"
+                         : L"\n  ✓ You are already running the latest version.\n\n");
+        }
+        return 0;
+    }
+
+    if (cmd == L"upgrade") {
+        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+        bool autoYes = false;
+        bool checkOnly = false;
+        for (int i = 2; i < argc; ++i) {
+            std::wstring a = argv[i];
+            if (_wcsicmp(a.c_str(), L"-y") == 0 || _wcsicmp(a.c_str(), L"--yes") == 0 ||
+                _wcsicmp(a.c_str(), L"/s") == 0 || _wcsicmp(a.c_str(), L"--silent") == 0) {
+                autoYes = true;
+            } else if (_wcsicmp(a.c_str(), L"--check") == 0 || _wcsicmp(a.c_str(), L"--check-only") == 0) {
+                checkOnly = true;
+            }
+        }
+
+        PrintRawW(ko ? L"\n[새옷 (saeot) 업그레이드]\n  GitHub Releases에서 최신 버전을 확인하는 중...\n"
+                     : L"\n[saeot Upgrade]\n  Checking GitHub Releases for a newer version...\n");
+
+        UpdateCheckResult info = CheckForLatestRelease();
+        if (!info.ok) {
+            PrintRawW((ko ? L"  [오류] 업데이트 확인 실패: " : L"  [ERROR] Update check failed: ") + info.errorMessage + L"\n\n");
+            return 1;
+        }
+
+        PrintW(ko ? L"  현재 버전:    v%s (%s)\n" : L"  Installed:    v%s (%s)\n",
+               info.currentVersion.c_str(), GetUpdaterArchTagW());
+        PrintW(ko ? L"  최신 버전:    %s (%s)\n" : L"  Latest:       %s (%s)\n",
+               info.latestTag.c_str(), info.publishedAt.c_str());
+
+        if (!info.updateAvailable) {
+            PrintRawW(ko ? L"\n  ✓ 이미 최신 버전을 사용 중입니다.\n\n"
+                         : L"\n  ✓ Already running the latest version.\n\n");
+            return 0;
+        }
+        if (info.setupDownloadUrl.empty()) {
+            PrintRawW(ko ? L"\n  [오류] 현재 아키텍처에 맞는 설치 패키지(*-setup.exe)를 찾을 수 없습니다.\n\n"
+                         : L"\n  [ERROR] No matching installer package (*-setup.exe) found for this architecture.\n\n");
+            return 1;
+        }
+
+        double mb = static_cast<double>(info.setupSizeBytes) / (1024.0 * 1024.0);
+        PrintW(ko ? L"  패키지:       %s (%.2f MB)\n" : L"  Package:      %s (%.2f MB)\n",
+               info.setupAssetName.c_str(), mb);
+
+        if (checkOnly) {
+            PrintRawW(ko ? L"\n  (--check-only 모드: 다운로드를 건너뜁니다.)\n\n"
+                         : L"\n  (--check-only mode: skipping download.)\n\n");
+            return 0;
+        }
+
+        if (!autoYes) {
+            PrintRawW(ko ? L"\n  업그레이드를 진행하시겠습니까? (실험적 버전 약관 자동 동의) [Y/n]: "
+                         : L"\n  Proceed with upgrade? (Experimental User Terms auto-accepted) [Y/n]: ");
+            wchar_t ansBuf[16]{};
+            if (fgetws(ansBuf, _countof(ansBuf), stdin)) {
+                wchar_t c = towlower(ansBuf[0]);
+                if (c == L'n') {
+                    PrintRawW(ko ? L"  업그레이드가 취소되었습니다.\n\n" : L"  Upgrade cancelled.\n\n");
+                    return 0;
+                }
+            }
+        }
+
+        // Snapshot all currently hooked non-saeot processes BEFORE upgrading
+        const auto preHooked = EnumerateHookedProcesses();
+
+        int lastPct = -1;
+        std::wstring localSetupPath, dlErr;
+        PrintRawW(ko ? L"  설치 패키지 다운로드 및 SHA-256 무결성 검증 중...\n"
+                     : L"  Downloading installer package & verifying SHA-256 checksum...\n");
+        bool dlOk = DownloadAndVerifyUpgradeInstaller(info, localSetupPath, dlErr,
+            [&](uint64_t got, uint64_t total) {
+                uint64_t denom = (total > 0) ? total : info.setupSizeBytes;
+                int pct = (denom > 0) ? static_cast<int>(std::min<uint64_t>(100ULL, (got * 100ULL) / denom)) : 0;
+                if (pct != lastPct && (pct == 100 || pct - lastPct >= 10)) {
+                    lastPct = pct;
+                    PrintW(L"\r  Progress: %3d%% (%llu KB)", pct, static_cast<unsigned long long>(got / 1024ULL));
+                }
+            });
+        PrintRawW(L"\n");
+        if (!dlOk) {
+            PrintRawW((ko ? L"  [오류] 다운로드/검증 실패: " : L"  [ERROR] Download/verification failed: ") + dlErr + L"\n\n");
+            return 1;
+        }
+        PrintRawW(ko ? L"  ✓ 다운로드 및 SHA-256 검증 완료. 관리자 설치기를 실행합니다...\n"
+                     : L"  ✓ Download & SHA-256 verification passed. Launching administrator installer...\n");
+
+        const SaeotInstallStatus instSt = QuerySaeotInstallStatus(0);
+        const std::wstring targetDir = instSt.hasOfficialInstallRecord
+            ? instSt.registeredInstallDir
+            : GetDefaultOfficialInstallDir();
+
+        DWORD setupExit = 1;
+        std::wstring launchErr;
+        if (!LaunchUpgradeInstallerElevated(localSetupPath, targetDir, /*cliMode=*/true, /*waitForExit=*/true, &setupExit, launchErr)) {
+            PrintRawW((ko ? L"  [오류] 설치기 실행 실패: " : L"  [ERROR] Failed to launch installer: ") + launchErr + L"\n\n");
+            return 1;
+        }
+        if (setupExit != 0) {
+            PrintW(ko ? L"  [오류] 설치기가 오류 코드 %lu로 종료되었습니다.\n\n"
+                      : L"  [ERROR] Installer exited with code %lu.\n\n", setupExit);
+            return 1;
+        }
+
+        PrintW(ko ? L"\n  ✓ 새옷 (saeot) %s 업그레이드가 완료되었습니다! (%s)\n"
+                  : L"\n  ✓ saeot upgraded cleanly to %s! (%s)\n",
+               info.latestTag.c_str(), targetDir.c_str());
+
+        const auto needRestart = FilterStillRunningHookedProcesses(preHooked);
+        if (needRestart.empty()) {
+            PrintRawW(ko ? L"\n  [재시작 필요 프로세스] 없음 — 모든 구성 요소가 즉시 최신 버전으로 동작 중입니다.\n\n"
+                         : L"\n  [Processes Requiring Restart] None — all components are running the latest version.\n\n");
+        } else {
+            PrintW(ko ? L"\n  [재시작이 필요한 프로세스 목록 (%zu개)]\n"
+                      : L"\n  [Processes Requiring Restart (%zu)]\n", needRestart.size());
+            PrintRawW(ko ? L"  아래 실행 중인 앱들은 업그레이드 이전 훅 DLL을 사용 중입니다. 재시작 시 새 버전이 적용됩니다.\n"
+                         : L"  The running apps below still use the previous hook DLL. Restart them to load the new version.\n");
+            PrintRawW(L"  ------------------------------------------------------------------------------------\n");
+            PrintW(L"  %-7s %-28s %-6s %s\n", L"PID", L"Process", L"Arch", L"Window Title");
+            PrintRawW(L"  ------------------------------------------------------------------------------------\n");
+            for (const auto& p : needRestart) {
+                PrintW(L"  %-7lu %-28.28s %-6s %s\n",
+                       p.pid, p.procName.c_str(), p.arch.c_str(),
+                       p.windowTitle.empty() ? L"-" : p.windowTitle.c_str());
+            }
+            PrintRawW(L"  ------------------------------------------------------------------------------------\n\n");
+        }
         return 0;
     }
 

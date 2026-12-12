@@ -58,9 +58,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 방식 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 관리자 설치** | `saeot-v1.4.19-experimental-win11-x64-setup.exe` | UAC 관리자 승격 → **실험적 버전 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 |
-| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.4.19-experimental-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 실험적 버전 약관 및 자동 동의 상태를 화면에 표시 |
-| **설치 경로 지정** | `saeot-v1.4.19-experimental-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
+| **대화형 관리자 설치** | `saeot-v1.4.20-experimental-win11-x64-setup.exe` | UAC 관리자 승격 → **실험적 버전 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 |
+| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.4.20-experimental-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 실험적 버전 약관 및 자동 동의 상태를 화면에 표시 |
+| **설치 경로 지정** | `saeot-v1.4.20-experimental-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
+| **내장 업데이트 · 업그레이드** | 트레이 메뉴 / 설정 창 **[업데이트 확인...]** *(또는 `saeot_cli update` / `saeot_cli upgrade`)* | GitHub Releases 최신 버전 확인 → SHA-256 검증 다운로드 → 관리자 설치기 업그레이드 → **재시작 필요 프로세스 목록 자동 표시** |
 | **시스템 패키지 제거** | `saeot_setup.exe /UNINSTALL` *(또는 Windows 설정 → 앱 제거)* | `saeot_cli uninstall` 실행 후 설치 파일·레지스트리·PATH·시작 메뉴 정리 |
 | **CLI 자동 시작 설치** | `saeot_cli install` | Task Scheduler(`/RL HIGHEST`) 자동 시작 등록 및 엔진·트레이 시작 |
 | **CLI 완전 제거 · 순정 복구** | `saeot_cli uninstall` | 자동 시작 해제, 프로세스 중지 및 Windows 11 순정 폰트 설정 복원 |
@@ -86,7 +87,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | 증상 | 확인 / 해결 방법 |
 |---|---|
 | **Chrome·Edge 설정 변경 미반영** | Edge 시작 부스트(Startup Boost) 포함 모든 `chrome.exe`/`msedge.exe` 백그라운드 프로세스 종료 후 재실행 |
-| **업데이트 후 기존 실행 앱 미반영** | `build.ps1`은 안전 핫스왑(`*.old.*`)을 수행하므로 기존 실행 중이던 앱을 재시작하면 최신 DLL이 로드됨 |
+| **업데이트 후 기존 실행 앱 미반영** | 업그레이드 완료 직후 표시되는 **재시작 필요 프로세스 목록**의 앱을 재시작하면 최신 훅 DLL이 즉시 적용됨 (`saeot_setup.exe`가 잠긴 DLL을 `.old.*`로 안전 핫스왑) |
 | **특정 앱 텍스트 이상 또는 제외 필요** | `%ProgramData%\saeot\saeot.ini` `[ExcludeProcesses]`에 `app.exe=1` 추가 |
 | **오류 원인 확인 및 로그 정리** | 설정 창 **[진단 로그...]** 전용 창에서 쉬운 오류 코드 해설 확인 및 초기화 (`%ProgramData%\saeot\logs\saeot_errors.jsonl`) |
 | **즉시 Windows 순정 복구** | `Ctrl + Alt + Shift + F12`, `saeot_cli uninstall`, 부팅 시 `Left Ctrl + Left Shift`, 또는 Windows 설정 → 앱 제거 |

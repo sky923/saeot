@@ -14,6 +14,7 @@
 #include "../src/common/saeot_safety.h"
 #include "../src/common/saeot_i18n.h"
 #include "../src/common/saeot_diag.h"
+#include "../src/common/saeot_updater.h"
 #include "../src/engine/macos_freetype_engine.h"
 #include "../src/engine/macos_color_emoji.h"
 
@@ -1674,6 +1675,94 @@ static void TestDiagnosticLogging() {
     resetDiagIpc();
 }
 
+// ============================================================================
+// Test 9: Updater (SemVer, GitHub JSON, BCrypt SHA-256, Restart-Process Tracking)
+// ============================================================================
+static void TestUpdaterAndRestartProcessTracking() {
+    printf("\n[Test 9] Updater (SemVer, Releases JSON, SHA-256 & Restart-Process Report)\n");
+
+    // 1. SemVer parsing, comparison & offline GitHub Releases JSON parser
+    const bool svOk =
+        CompareSemVer(ParseSemVer(L"v1.4.19-experimental"), ParseSemVer(L"v1.4.20-experimental")) < 0 &&
+        CompareSemVer(ParseSemVer(L"v1.4.19-experimental"), ParseSemVer(L"v1.4.19")) < 0 &&
+        CompareSemVer(ParseSemVer(L"1.5.0"), ParseSemVer(L"1.4.99")) > 0 &&
+        CompareSemVer(ParseSemVer(L"1.4.19"), ParseSemVer(L"v1.4.19")) == 0;
+
+    const std::string sampleJson =
+        "["
+        "{\"tag_name\":\"v9.9.9-draft\",\"draft\":true,\"prerelease\":true,\"html_url\":\"https://example.invalid/draft\",\"published_at\":\"2026-12-13T00:00:00Z\",\"assets\":[]},"
+        "{\"tag_name\":\"v1.4.20-experimental\",\"draft\":false,\"prerelease\":true,\"html_url\":\"https://github.com/sky923/saeot/releases/tag/v1.4.20-experimental\",\"published_at\":\"2026-12-12T15:00:00Z\",\"assets\":["
+        "{\"name\":\"saeot-v1.4.20-experimental-win11-x64-setup.exe\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v1.4.20-experimental/saeot-v1.4.20-experimental-win11-x64-setup.exe\",\"size\":2960000},"
+        "{\"name\":\"saeot-v1.4.20-experimental-win11-arm64-setup.exe\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v1.4.20-experimental/saeot-v1.4.20-experimental-win11-arm64-setup.exe\",\"size\":2650000},"
+        "{\"name\":\"SHA256SUMS.txt\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v1.4.20-experimental/SHA256SUMS.txt\",\"size\":512}"
+        "]},"
+        "{\"tag_name\":\"v1.4.19-experimental\",\"draft\":false,\"prerelease\":true,\"html_url\":\"https://github.com/sky923/saeot/releases/tag/v1.4.19-experimental\",\"published_at\":\"2026-12-12T14:00:00Z\",\"assets\":[]}"
+        "]";
+
+    UpdateCheckResult resUpd{}, resSame{};
+    const bool jsonOk =
+        ParseGitHubReleasesJson(sampleJson, L"1.4.19", L"x64", resUpd) &&
+        resUpd.ok && resUpd.updateAvailable &&
+        resUpd.latestTag == L"v1.4.20-experimental" &&
+        resUpd.latestVersion == L"1.4.20" &&
+        resUpd.publishedAt == L"2026-12-12" &&
+        resUpd.setupAssetName == L"saeot-v1.4.20-experimental-win11-x64-setup.exe" &&
+        resUpd.setupSizeBytes == 2960000ULL &&
+        !resUpd.sha256SumsUrl.empty() &&
+        ParseGitHubReleasesJson(sampleJson, L"1.4.20", L"arm64", resSame) &&
+        resSame.ok && !resSame.updateAvailable &&
+        resSame.setupAssetName == L"saeot-v1.4.20-experimental-win11-arm64-setup.exe";
+    CHECK(svOk && jsonOk, "SemVer comparison & offline GitHub Releases JSON parser (draft skip, arch asset match)");
+
+    // 2. BCrypt SHA-256 verification & SHA256SUMS.txt parser
+    wchar_t tmpDir[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, tmpDir);
+    std::wstring tmpFile = std::wstring(tmpDir) + L"saeot_sha_test.bin";
+    {
+        std::ofstream ofs(tmpFile, std::ios::binary);
+        ofs.write("abc", 3);
+    }
+    std::wstring actualSha;
+    const std::wstring expectedAbcSha = L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    const std::string sumsSample =
+        "0000000000000000000000000000000000000000000000000000000000000000  other.zip\n"
+        "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD *saeot-v1.4.20-experimental-win11-x64-setup.exe\r\n";
+    const bool shaOk =
+        ComputeFileSha256Hex(tmpFile, actualSha) &&
+        actualSha == expectedAbcSha &&
+        ExtractSha256ForAsset(sumsSample, L"saeot-v1.4.20-experimental-win11-x64-setup.exe") == expectedAbcSha;
+    DeleteFileW(tmpFile.c_str());
+    CHECK(shaOk, "BCrypt SHA-256 file digest & SHA256SUMS.txt asset hash extractor");
+
+    // 3. Pending post-upgrade report round-trip, one-shot consume & live PID/createTime filter
+    FILETIME selfCr{}, selfEx{}, selfKr{}, selfUs{};
+    GetProcessTimes(GetCurrentProcess(), &selfCr, &selfEx, &selfKr, &selfUs);
+    ULARGE_INTEGER uSelf{}; uSelf.LowPart = selfCr.dwLowDateTime; uSelf.HighPart = selfCr.dwHighDateTime;
+
+    PendingUpgradeReport savedRpt{};
+    savedRpt.valid = true;
+    savedRpt.fromVersion = L"1.4.19";
+    savedRpt.toVersion   = L"1.4.20";
+    savedRpt.upgradeStartTime100ns = uSelf.QuadPart;
+    savedRpt.preUpgradeHooked.push_back({ GetCurrentProcessId(), uSelf.QuadPart, L"saeot_tests.exe", L"", L"x64", L"Test Runner" });
+    savedRpt.preUpgradeHooked.push_back({ GetCurrentProcessId(), uSelf.QuadPart + 12345ULL, L"recycled_pid.exe", L"", L"x64", L"Stale" });
+    savedRpt.preUpgradeHooked.push_back({ 0x7FFFFFFCu, 1ULL, L"exited_app.exe", L"", L"x64", L"Gone" });
+
+    PendingUpgradeReport loadedRpt{}, secondRead{};
+    const bool rptSaveOk = SavePendingUpgradeReport(savedRpt);
+    const bool rptLoadOk = LoadAndConsumePendingUpgradeReport(loadedRpt);
+    const bool rptConsumedOnce = !LoadAndConsumePendingUpgradeReport(secondRead);
+    const auto filtered = FilterStillRunningHookedProcesses(loadedRpt.preUpgradeHooked);
+    const bool restartTrackOk =
+        rptSaveOk && rptLoadOk && rptConsumedOnce &&
+        loadedRpt.fromVersion == L"1.4.19" && loadedRpt.toVersion == L"1.4.20" &&
+        loadedRpt.preUpgradeHooked.size() == 3 &&
+        filtered.size() == 1 &&
+        filtered[0].pid == GetCurrentProcessId() &&
+        filtered[0].procName == L"saeot_tests.exe";
+    CHECK(restartTrackOk, "PendingUpgradeReport one-shot persistence & FilterStillRunningHookedProcesses (PID+createTime match)");
+}
+
 int main(int argc, char** argv) {
     // Fast child-probe mode used by Test 6 Part D to prove early QueueUserAPC injection happened BEFORE main()!
     if (argc >= 2 && std::strcmp(argv[1], "--check-early-hook") == 0) {
@@ -1700,6 +1789,7 @@ int main(int argc, char** argv) {
     TestLiveHooksIntegration();
     TestUnhookedCigEbdtMirrors();
     TestDiagnosticLogging();
+    TestUpdaterAndRestartProcessTracking();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

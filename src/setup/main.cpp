@@ -19,6 +19,7 @@
 #include "../common/saeot_config.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
+#include "../common/saeot_updater.h"
 
 #include <algorithm>
 #include <atomic>
@@ -65,6 +66,8 @@ struct SetupOptions {
     bool uninstall = false;
     bool noStart = false;
     bool testVerifyPayload = false;
+    bool upgradeUi = false;
+    bool upgradeCli = false;
     std::wstring installDir;
 };
 
@@ -483,6 +486,35 @@ bool PerformSystemInstall(const std::wstring& rawDir, std::wstring& outErr) {
     HRESULT hrCom = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const std::wstring installDir = NormalizeDirectoryPathW(rawDir.empty() ? GetDefaultOfficialInstallDir() : rawDir);
 
+    // Detect previous installation & snapshot currently hooked processes (while elevated!) so the
+    // newly started saeot_tray.exe can report every running process that still holds the old hook DLL.
+    std::wstring prevInstalledVer;
+    {
+        HKEY hPrev = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\saeot", 0, KEY_READ | KEY_WOW64_64KEY, &hPrev) == ERROR_SUCCESS) {
+            wchar_t vbuf[64]{};
+            DWORD sz = sizeof(vbuf);
+            if (RegQueryValueExW(hPrev, L"Version", nullptr, nullptr, reinterpret_cast<LPBYTE>(vbuf), &sz) == ERROR_SUCCESS) {
+                prevInstalledVer = vbuf;
+            }
+            RegCloseKey(hPrev);
+        }
+    }
+    const bool isUpgradeFlow = g_st.opts.upgradeUi || g_st.opts.upgradeCli || !prevInstalledVer.empty();
+    PendingUpgradeReport upgradeReport{};
+    if (isUpgradeFlow && !g_st.opts.upgradeCli) {
+        FILETIME ftNow{};
+        GetSystemTimeAsFileTime(&ftNow);
+        ULARGE_INTEGER uNow{};
+        uNow.LowPart  = ftNow.dwLowDateTime;
+        uNow.HighPart = ftNow.dwHighDateTime;
+        upgradeReport.valid                 = true;
+        upgradeReport.fromVersion           = prevInstalledVer.empty() ? L"previous" : prevInstalledVer;
+        upgradeReport.toVersion             = kAppVersionW;
+        upgradeReport.upgradeStartTime100ns = uNow.QuadPart;
+        upgradeReport.preUpgradeHooked      = EnumerateHookedProcesses();
+    }
+
     PostProgress(8, g_st.korean ? L"설치 패키지 압축을 해제하는 중..." : L"Decompressing installer payload...");
     std::vector<PayloadFile> files;
     if (!LoadEmbeddedPayload(files, outErr)) {
@@ -538,6 +570,13 @@ bool PerformSystemInstall(const std::wstring& rawDir, std::wstring& outErr) {
     RegisterSystemInstallMetadata(installDir, totalBytes);
     UpdateMachinePath(installDir, true);
     CreateStartMenuShortcut(installDir);
+
+    if (upgradeReport.valid && !g_st.opts.upgradeCli) {
+        SavePendingUpgradeReport(upgradeReport);
+    } else if (g_st.opts.upgradeCli) {
+        // CLI displays the restart-required process list directly in the console; clear any stale UI report.
+        DeleteFileW(GetPendingUpgradeReportPath().c_str());
+    }
 
     if (!g_st.opts.noStart) {
         PostProgress(92, g_st.korean ? L"saeot_cli install로 자동 시작 등록 및 엔진 시작 중..." : L"Registering startup tasks & starting engine via saeot_cli install...");
@@ -1056,6 +1095,10 @@ void ParseCommandLine(SetupOptions& opts) {
             opts.noStart = true;
         } else if (low == L"/test-verify-payload" || low == L"--test-verify-payload") {
             opts.testVerifyPayload = true;
+        } else if (low == L"/upgrade-ui" || low == L"--upgrade-ui" || low == L"/upgrade" || low == L"--upgrade") {
+            opts.upgradeUi = true;
+        } else if (low == L"/upgrade-cli" || low == L"--upgrade-cli") {
+            opts.upgradeCli = true;
         } else if (low.rfind(L"/dir=", 0) == 0) {
             opts.installDir = NormalizeDirectoryPathW(a.substr(5));
         } else if (low.rfind(L"--dir=", 0) == 0) {

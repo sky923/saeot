@@ -810,3 +810,23 @@
 | **문제** | `Riot Client.exe`(Electron/Chromium 기반) 내부 안티탬퍼·샌드박스 훅이 `VirtualAllocEx`를 가로채 `LastError = 0`으로 `NULL`을 반환할 때 최선 노력 최적화인 `EARLY_APC`가 `saeot_errors.jsonl`에 `ERROR`(`apc_virtual_alloc_failed`)를 오탐 기록 |
 | **해결** | `QueueEarlyApcLoadLibrary_Impl()`에서 `VirtualAllocEx`·`WriteProcessMemory`·`QueueUserAPC`가 차단되면 `ERROR` 대신 `DiagLevel::Info` (`early_apc_deferred_to_svc`)로만 기록하고 자식 스레드를 정상 재개해 후속 주입을 `saeot_svc`에 위임 (`src/hook/process_hook.cpp`, 실제 SEH 예외 `apc_seh_exception`은 `Fault` 유지) |
 | **검증** | `x64` · `x86` Release 빌드 및 자동화 테스트 **52/52 PASS** (SEH 폴트 0건) |
+
+---
+
+## 30. v1.4.20 내장 업데이트 확인 · 원클릭 업그레이드 · 업그레이드 후 재시작 필요 프로세스 목록 (`2026-12-12`)
+
+### 30.1 핵심 변경 요약
+
+| 영역 | 요구사항 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **공유 업데이터 & 재시작 프로세스 추적 (`saeot_updater`)** | `saeot_cli`, 환경설정 패널, 트레이에서 새 버전 확인·업그레이드 및 재시작 필요 프로세스 목록 제공 | Windows 네이티브 `winhttp.dll` + `bcrypt.dll` 기반 별도 정적 라이브러리 `saeot_updater` 구현(`saeot_hook*.dll` 미링크로 훅 의존성 0 유지): GitHub Releases 최신 버전 SemVer 비교, 아키텍처별 `*-setup.exe` 다운로드 및 `SHA256SUMS.txt` SHA-256 무결성 검증, 업그레이드 전 `saeot_hook*.dll` 로드 프로세스 스냅샷(`PID + 생성 시각 + 아키텍처 + 창 제목`) 및 업그레이드 후 생존 프로세스 정밀 필터링 (`src/common/saeot_updater.h/.cpp`, `CMakeLists.txt`) |
+| **CLI 업데이트 · 업그레이드** | `saeot_cli`에서 새 버전 조회·업그레이드·재시작 필요 프로세스 목록 출력 | `saeot_cli update`(최신 릴리스 확인) 및 `saeot_cli upgrade [-y\|--check-only]`(진행률 다운로드 → SHA-256 검증 → UAC `/UPGRADE-CLI` 실행 → 완료 후 재시작 필요 프로세스 표 출력) 추가 (`src/cli/main.cpp`) |
+| **환경설정 패널 · 간결한 트레이 메뉴 · 재시작 목록 창** | 환경설정 패널·트레이에서 업데이트 확인·업그레이드 지원, 트레이 메뉴 폭 과대 방지, 업그레이드 후 재시작 필요 프로세스 창 표시 | 트레이 메뉴 문구 경량화 + `업데이트 확인...`/`업데이트 (vX.Y.Z)...` 추가, 설정 창 Row 4.75에 `업데이트 확인...` 버튼 배치, 비동기 `ShowUpdateCheckDialog` + `saeot_setup.exe /UPGRADE-UI` 완료 후 새 버전 `saeot_tray.exe` 시작 시 `ShowPostUpgradeRestartDialog`(ListView + 복사 + 새로고침) 자동 표시 (`src/tray/main.cpp`, `src/setup/main.cpp`, `src/common/saeot_i18n.cpp`) |
+
+### 30.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 설치 패키지 (`x64` · `x86` · `ARM64` CI)** | 0 경고 · 0 에러 (`saeot_hook*.dll` WinHTTP/BCrypt 의존성 0 유지) |
+| **핵심 자동화 검증 스위트 (`saeot_tests.exe`)** | **x64 55/55 PASS · x86 55/55 PASS** (Test 9: SemVer/GitHub JSON 파싱, BCrypt SHA-256 검증, `PendingUpgradeReport` 1회 소비 및 PID+생성시각 필터 검증 포함) |
+| **실시간 `saeot_cli update` E2E 검증** | GitHub Releases HTTPS 실시간 조회 정상 동작 확인 |
