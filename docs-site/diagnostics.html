@@ -44,7 +44,7 @@
       <div class="container">
         <div class="page-hero-top">
           <span class="badge badge-green">COMPATIBILITY &amp; DIAGNOSTICS</span>
-          <span class="badge badge-amber" id="releaseBadge"><span class="badge-dot"></span>실험적 버전 · v1.4.16-experimental</span>
+          <span class="badge badge-amber" id="releaseBadge"><span class="badge-dot"></span>실험적 버전 · v1.4.17-experimental</span>
         </div>
         <h1 data-i18n="diag.hero.t">모든 프로그램 안정화를 향한 호환성 진단 체계</h1>
         <p data-i18n="diag.hero.d">건드리면 안 되는 필수 OS·보안 프로세스를 제외한 모든 Windows 프로그램에서 안정적으로 동작하도록 구조화 진단 로깅과 실시간 알림을 내장했습니다.</p>
@@ -62,14 +62,14 @@
 
         <div class="diag-split-grid">
           <article class="diag-card">
-            <span class="badge badge-green" data-i18n="diag.f1.b">전체 추적 로그 (ALL EVENTS)</span>
+            <span class="badge badge-green" data-i18n="diag.f1.b">전체 추적 로그 (선택 · 기본 꺼짐)</span>
             <h3 data-i18n="diag.f1.t">렌더링 · 주입 시도 전체 기록</h3>
-            <p data-i18n="diag.f1.d">서비스 시작, 프로세스 주입 시도, 커널 샌드박스 건너뜀(INFO), 정상 로드 완료까지 시간순 JSONL로 기록합니다.</p>
+            <p data-i18n="diag.f1.d">기본값은 비활성화(디스크 I/O 최소화)이며, 환경설정 패널에서 켠 경우에만 서비스 시작·주입 시도·정상 로드 이력을 시간순 JSONL로 기록합니다.</p>
             <div class="path-chip">%ProgramData%\saeot\logs\saeot_diag.jsonl</div>
           </article>
 
           <article class="diag-card is-error">
-            <span class="badge badge-amber" data-i18n="diag.f2.b">오류 전용 로그 (PROBLEMS ONLY)</span>
+            <span class="badge badge-amber" data-i18n="diag.f2.b">오류 전용 로그 (기본 켜짐 · 항상 활성)</span>
             <h3 data-i18n="diag.f2.t">경고 · 오류 · 예외만 별도 분리</h3>
             <p data-i18n="diag.f2.d">WARN · ERROR · FAULT가 발생한 경우에만 별도 파일에 분리 기록하고, 공유 메모리 IPC(v2)로 설정 창과 트레이에 즉시 알립니다.</p>
             <div class="path-chip">%ProgramData%\saeot\logs\saeot_errors.jsonl</div>

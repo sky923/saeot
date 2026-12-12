@@ -82,6 +82,7 @@ enum CtrlId : int {
     kCtrlTitlebarEmojiChk   = 2008,
     kCtrlIgnoreEbdtChk      = 2026,
     kCtrlApplyToTrayChk     = 2031,
+    kCtrlTraceLogChk        = 2032,
     kCtrlEbdtStatusBtn      = 2027,
     kCtrlEbdtRefreshBtn     = 2028,
     kCtrlDiagLogBtn         = 2029,
@@ -1776,6 +1777,7 @@ void EnableMacOSRendering() {
     }
     if (g_app.shared.IsValid()) {
         g_app.shared.UpdateConfig(g_app.editingCfg);
+        g_app.shared.SetTraceLogEnabled(g_app.generalSettings.enableTraceLog);
         g_app.shared.SetEnabled(true);
     }
     if (g_app.editingCfg.forceDisableClearType) {
@@ -1950,6 +1952,7 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
     SetDlgItemTextW(hwnd, kCtrlTitlebarEmojiChk, i18n::Tr("gui.chk.titlebar_emoji").c_str());
     SetDlgItemTextW(hwnd, kCtrlIgnoreEbdtChk,    i18n::Tr("gui.chk.ignore_ebdt").c_str());
     SetDlgItemTextW(hwnd, kCtrlApplyToTrayChk,   i18n::Tr("gui.chk.apply_to_tray").c_str());
+    SetDlgItemTextW(hwnd, kCtrlTraceLogChk,      i18n::Tr("gui.chk.trace_log").c_str());
     SetDlgItemTextW(hwnd, kCtrlEbdtRefreshBtn,   i18n::Tr("gui.ebdt.btn_refresh").c_str());
     SetDlgItemTextW(hwnd, kCtrlEbdtStatusBtn,    i18n::Tr("gui.ebdt.btn_status").c_str());
     SetDlgItemTextW(hwnd, kCtrlDiagLogBtn,       i18n::Tr("gui.diag.btn_log").c_str());
@@ -2025,6 +2028,7 @@ void SyncPreviewControls(HWND hwnd) {
     SendDlgItemMessageW(hwnd, kCtrlTitlebarEmojiChk, BM_SETCHECK, g_app.editingCfg.enableTitlebarEmoji ? BST_CHECKED : BST_UNCHECKED, 0);
     SendDlgItemMessageW(hwnd, kCtrlIgnoreEbdtChk, BM_SETCHECK, g_app.editingCfg.ignoreEmbeddedBitmaps ? BST_CHECKED : BST_UNCHECKED, 0);
     SendDlgItemMessageW(hwnd, kCtrlApplyToTrayChk, BM_SETCHECK, g_app.generalSettings.applyToTray ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendDlgItemMessageW(hwnd, kCtrlTraceLogChk, BM_SETCHECK, g_app.generalSettings.enableTraceLog ? BST_CHECKED : BST_UNCHECKED, 0);
 
     SendDlgItemMessageW(hwnd, kCtrlStemSlider, TBM_SETPOS, TRUE, static_cast<LPARAM>(std::lround(g_app.editingCfg.stemDarkeningStrength * 100.0f)));
     SendDlgItemMessageW(hwnd, kCtrlGammaSlider, TBM_SETPOS, TRUE, static_cast<LPARAM>(std::lround(g_app.editingCfg.gamma * 100.0f)));
@@ -2098,9 +2102,38 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
 
     SetBkMode(hdc, TRANSPARENT);
     HGDIOBJ oldFont = SelectObject(hdc, g_app.uiBoldFont ? g_app.uiBoldFont : GetStockObject(DEFAULT_GUI_FONT));
+
+    // Top-right corner version pill inside the status banner
+    std::wstring verBadge = i18n::TrFmt("gui.banner.version", kAppVersionW);
+    SelectObject(hdc, g_app.uiFont ? g_app.uiFont : GetStockObject(DEFAULT_GUI_FONT));
+    SIZE verSz{};
+    GetTextExtentPoint32W(hdc, verBadge.c_str(), static_cast<int>(verBadge.size()), &verSz);
+    const int verPadX = ScaleDpi(10, dpi);
+    const int verPillW = verSz.cx + verPadX * 2;
+    const int verPillH = ScaleDpi(22, dpi);
+    const int verRight = margin + contentW - ScaleDpi(12, dpi);
+    const int verLeft  = verRight - verPillW;
+    const int verTop   = bannerTop + ScaleDpi(9, dpi);
+    {
+        HBRUSH vBr = CreateSolidBrush(RGB(255, 255, 255));
+        HPEN   vPn = CreatePen(PS_SOLID, 1, bannerBorder);
+        HGDIOBJ ob = SelectObject(hdc, vBr);
+        HGDIOBJ op = SelectObject(hdc, vPn);
+        RoundRect(hdc, verLeft, verTop, verRight, verTop + verPillH, ScaleDpi(10, dpi), ScaleDpi(10, dpi));
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        DeleteObject(vBr);
+        DeleteObject(vPn);
+
+        SetTextColor(hdc, titleCol);
+        RECT verRc{ verLeft, verTop, verRight, verTop + verPillH };
+        DrawTextW(hdc, verBadge.c_str(), -1, &verRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    SelectObject(hdc, g_app.uiBoldFont ? g_app.uiBoldFont : GetStockObject(DEFAULT_GUI_FONT));
     SetTextColor(hdc, titleCol);
-    RECT headRc{ margin + ScaleDpi(36, dpi), bannerTop + ScaleDpi(8, dpi), margin + contentW - ScaleDpi(14, dpi), bannerTop + ScaleDpi(32, dpi) };
-    DrawTextW(hdc, statusHeadline.c_str(), -1, &headRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT headRc{ margin + ScaleDpi(36, dpi), bannerTop + ScaleDpi(8, dpi), verLeft - ScaleDpi(10, dpi), bannerTop + ScaleDpi(32, dpi) };
+    DrawTextW(hdc, statusHeadline.c_str(), -1, &headRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     SelectObject(hdc, g_app.uiFont ? g_app.uiFont : GetStockObject(DEFAULT_GUI_FONT));
     SetTextColor(hdc, RGB(71, 85, 105));
@@ -2206,7 +2239,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         indMsg = i18n::TrFmt("gui.ebdt.ind_standby", ebdtValid, ebdtTotal);
     }
 
-    const int indTop = ScaleDpi(272 + 162, dpi);
+    const int indTop = ScaleDpi(272 + 188, dpi);
     const int indH   = ScaleDpi(32, dpi);
     const int indLeft = ScaleDpi(20, dpi);
     const int indRight = ScaleDpi(600, dpi);
@@ -2254,7 +2287,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         diagMsg = i18n::Tr("gui.diag.ind_ok");
     }
 
-    const int diagTop = ScaleDpi(272 + 200, dpi);
+    const int diagTop = ScaleDpi(272 + 226, dpi);
     HBRUSH dBrush = CreateSolidBrush(diagBg);
     HPEN   dPen   = CreatePen(PS_SOLID, 1, diagBorder);
     oldBr = SelectObject(hdc, dBrush);
@@ -2322,36 +2355,37 @@ void LayoutControlWindowChildren(HWND hwnd, UINT dpi) {
     place(kCtrlLangLabel,       446, yBase + 72, 112, 22);
     place(kCtrlLangCombo,       562, yBase + 68, 300, 180);
 
-    // Row 4: Checkboxes (clean 2x2 grid)
+    // Row 4: Checkboxes (2x2 core toggles + full-width diagnostic trace log option)
     place(kCtrlColorEmojiChk,     20, yBase + 104, 402, 24);
     place(kCtrlTitlebarEmojiChk, 446, yBase + 104, 416, 24);
     place(kCtrlIgnoreEbdtChk,     20, yBase + 130, 402, 24);
     place(kCtrlApplyToTrayChk,   446, yBase + 130, 416, 24);
+    place(kCtrlTraceLogChk,       20, yBase + 156, 842, 24);
 
     // Row 4.5: EBDT Mirror Status Indicator Bar (painted 20..600) + Refresh & Per-Font Check Buttons
-    place(kCtrlEbdtRefreshBtn,   608, yBase + 164, 104, 28);
-    place(kCtrlEbdtStatusBtn,    718, yBase + 164, 144, 28);
+    place(kCtrlEbdtRefreshBtn,   608, yBase + 190, 104, 28);
+    place(kCtrlEbdtStatusBtn,    718, yBase + 190, 144, 28);
 
     // Row 4.75: Diagnostic Failure Alert / Experimental Notice Bar (painted 20..600) + Diag Log & User Terms Buttons
-    place(kCtrlDiagLogBtn,       608, yBase + 202, 124, 28);
-    place(kCtrlTermsBtn,         738, yBase + 202, 124, 28);
+    place(kCtrlDiagLogBtn,       608, yBase + 228, 124, 28);
+    place(kCtrlTermsBtn,         738, yBase + 228, 124, 28);
 
     // Row 5 & 6: Sliders (2x2 clean grid)
-    place(kCtrlStemLabel,           20, yBase + 246, 155, 22);
-    place(kCtrlStemSlider,         178, yBase + 242, 244, 28);
-    place(kCtrlGammaLabel,         446, yBase + 246, 148, 22);
-    place(kCtrlGammaSlider,        598, yBase + 242, 264, 28);
+    place(kCtrlStemLabel,           20, yBase + 272, 155, 22);
+    place(kCtrlStemSlider,         178, yBase + 268, 244, 28);
+    place(kCtrlGammaLabel,         446, yBase + 272, 148, 22);
+    place(kCtrlGammaSlider,        598, yBase + 268, 264, 28);
 
-    place(kCtrlContrastLabel,       20, yBase + 282, 155, 22);
-    place(kCtrlContrastSlider,     178, yBase + 278, 244, 28);
-    place(kCtrlDarkContrastLabel,  446, yBase + 282, 148, 22);
-    place(kCtrlDarkContrastSlider, 598, yBase + 278, 264, 28);
+    place(kCtrlContrastLabel,       20, yBase + 308, 155, 22);
+    place(kCtrlContrastSlider,     178, yBase + 304, 244, 28);
+    place(kCtrlDarkContrastLabel,  446, yBase + 308, 148, 22);
+    place(kCtrlDarkContrastSlider, 598, yBase + 304, 264, 28);
 
     // Action buttons (4 crisp buttons: Toggle | Save & Apply | Reset Defaults | Emergency Revert)
-    place(kCtrlToggleBtn,  20, yBase + 324, 250, 36);
-    place(kCtrlApplyBtn,  284, yBase + 324, 186, 36);
-    place(kCtrlResetBtn,  484, yBase + 324, 176, 36);
-    place(kCtrlRevertBtn, 674, yBase + 324, 188, 36);
+    place(kCtrlToggleBtn,  20, yBase + 350, 250, 36);
+    place(kCtrlApplyBtn,  284, yBase + 350, 186, 36);
+    place(kCtrlResetBtn,  484, yBase + 350, 176, 36);
+    place(kCtrlRevertBtn, 674, yBase + 350, 188, 36);
 }
 
 LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -2391,6 +2425,8 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlIgnoreEbdtChk)), g_app.hInst, nullptr);
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlApplyToTrayChk)), g_app.hInst, nullptr);
+            CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+                0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlTraceLogChk)), g_app.hInst, nullptr);
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlEbdtRefreshBtn)), g_app.hInst, nullptr);
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
@@ -2537,6 +2573,13 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 g_app.generalSettings.applyToTray = (chk == BST_CHECKED);
                 PersistCurrentSettings();
                 SyncSelfTrayHook(g_app.generalSettings.applyToTray);
+            } else if (id == kCtrlTraceLogChk && code == BN_CLICKED) {
+                LRESULT chk = SendDlgItemMessageW(hwnd, kCtrlTraceLogChk, BM_GETCHECK, 0, 0);
+                g_app.generalSettings.enableTraceLog = (chk == BST_CHECKED);
+                PersistCurrentSettings();
+                if (g_app.shared.IsValid()) {
+                    g_app.shared.SetTraceLogEnabled(g_app.generalSettings.enableTraceLog);
+                }
             } else if (id == kCtrlEbdtRefreshBtn) {
                 RefreshEbdtMirrorStatus(true, /*forceRebuild=*/true);
                 BroadcastSystemFontRefresh();
@@ -2625,13 +2668,13 @@ void OpenOrFocusPreviewWindow() {
         0, wc.lpszClassName,
         title.c_str(),
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, sysDpi), ScaleDpi(718, sysDpi),
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, sysDpi), ScaleDpi(744, sysDpi),
         nullptr, nullptr, g_app.hInst, nullptr);
 
     if (g_app.hwndPreview) {
         UINT wndDpi = GetDpiForWindow(g_app.hwndPreview);
         if (wndDpi != sysDpi) {
-            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(718, wndDpi),
+            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(744, wndDpi),
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             RecreateUiFontsForDpi(wndDpi);
             LayoutControlWindowChildren(g_app.hwndPreview, wndDpi);
@@ -2889,6 +2932,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     if (g_app.shared.IsValid()) {
         if (!g_app.shared.IsReadOnly()) {
             InterlockedExchange(&g_app.shared.Get()->trayPid, static_cast<LONG>(GetCurrentProcessId()));
+            g_app.shared.SetTraceLogEnabled(g_app.generalSettings.enableTraceLog);
         }
         g_app.editingCfg = g_app.shared.Get()->config;
         g_app.lastObservedGen = static_cast<uint32_t>(g_app.shared.Get()->generation);

@@ -110,6 +110,7 @@ static bool WriteConfigSingleFile(
         ok &= (WritePrivateProfileStringW(L"General", L"Language",
             general->language.empty() ? L"auto" : general->language.c_str(), iniPath.c_str()) != FALSE);
         ok &= WriteIniUInt(L"General", L"ApplyToTray", general->applyToTray ? 1u : 0u, iniPath);
+        ok &= WriteIniUInt(L"General", L"EnableTraceLog", general->enableTraceLog ? 1u : 0u, iniPath);
     }
 
     ok &= WriteIniUInt(L"Rendering", L"Preset", config.preset, iniPath);
@@ -149,9 +150,10 @@ bool LoadConfigFromIni(
     SaeotGeneralSettings* outGeneral)
 {
     if (outGeneral) {
-        outGeneral->enabled     = true;
-        outGeneral->language    = L"auto";
-        outGeneral->applyToTray = true;
+        outGeneral->enabled        = true;
+        outGeneral->language       = L"auto";
+        outGeneral->applyToTray    = true;
+        outGeneral->enableTraceLog = false;
     }
 
     if (GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -165,6 +167,7 @@ bool LoadConfigFromIni(
         GetPrivateProfileStringW(L"General", L"Language", L"auto", langBuf, 64, iniPath.c_str());
         outGeneral->language = langBuf[0] ? std::wstring(langBuf) : L"auto";
         outGeneral->applyToTray = (GetPrivateProfileIntW(L"General", L"ApplyToTray", 1, iniPath.c_str()) != 0);
+        outGeneral->enableTraceLog = (GetPrivateProfileIntW(L"General", L"EnableTraceLog", 0, iniPath.c_str()) != 0);
     }
 
     uint32_t preset = GetPrivateProfileIntW(L"Rendering", L"Preset", kPresetMacOSSequoia, iniPath.c_str());

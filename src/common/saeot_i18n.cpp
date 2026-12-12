@@ -158,6 +158,7 @@ void PopulateBuiltInKorean(StringMap& m) {
 
     // GUI Control Panel
     m["gui.banner.active"]      = L"새옷 (saeot) macOS 폰트 활성화됨";
+    m["gui.banner.version"]     = L"v%s · 실험적 버전";
     m["gui.banner.inactive"]    = L"비활성 — Windows 기본 폰트 사용 중";
     m["gui.banner.stopped"]     = L"백그라운드 엔진 미실행 — 아래 버튼을 눌러 시작하세요";
     m["gui.sub.active"]         = L"픽셀: %s   |   권한: %s   |   적용 앱: %ld개";
@@ -178,6 +179,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.chk.titlebar_emoji"] = L"레거시 타이틀바 컬러 이모지";
     m["gui.chk.ignore_ebdt"]    = L"EBDT 내장 비트맵 무시 (윤곽선)";
     m["gui.chk.apply_to_tray"]  = L"새옷 설정·트레이 UI에도 적용";
+    m["gui.chk.trace_log"]      = L"렌더링 · 주입 시도 전체 추적 로그 기록 (saeot_diag.jsonl — 기본 꺼짐 · 오류 전용 로그는 항상 기록)";
     m["gui.ebdt.btn_refresh"]   = L"미러 갱신";
     m["gui.ebdt.btn_status"]    = L"폰트별 미러 확인...";
     m["gui.ebdt.ind_valid_active"] = L"EBDT 미러 유효 · 활성 (%zu/%zu 캐시 검증됨) — 폰트별 미러 선택 유효";
@@ -456,6 +458,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
 
     // GUI Control Panel
     m["gui.banner.active"]      = L"saeot macOS Font Rendering Active";
+    m["gui.banner.version"]     = L"v%s · Experimental";
     m["gui.banner.inactive"]    = L"Paused — Using Windows Native Fonts";
     m["gui.banner.stopped"]     = L"Background Engine Stopped — Click below to start";
     m["gui.sub.active"]         = L"Pixel: %s   |   Privilege: %s   |   Apps: %ld";
@@ -476,6 +479,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.chk.titlebar_emoji"] = L"Legacy Titlebar Color Emoji";
     m["gui.chk.ignore_ebdt"]    = L"Ignore EBDT Bitmaps (Outlines)";
     m["gui.chk.apply_to_tray"]  = L"Apply to saeot Settings & Tray UI";
+    m["gui.chk.trace_log"]      = L"Record full rendering & injection trace log (saeot_diag.jsonl — off by default; errors always logged)";
     m["gui.ebdt.btn_refresh"]   = L"Refresh Mirrors";
     m["gui.ebdt.btn_status"]    = L"Per-Font Mirrors...";
     m["gui.ebdt.ind_valid_active"] = L"EBDT Mirrors Valid · Active (%zu/%zu verified) — Per-font mirror selection active";

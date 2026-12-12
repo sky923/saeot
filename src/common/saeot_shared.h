@@ -18,7 +18,7 @@ constexpr wchar_t kServiceName[]         = L"SaeotService";
 constexpr wchar_t kServiceDisplayName[]  = L"saeot (새옷) macOS Font Rendering Engine";
 constexpr wchar_t kTrayWindowClass[]     = L"SaeotTrayControllerClass";
 constexpr wchar_t kDataDirSubpath[]      = L"saeot";
-constexpr wchar_t kAppVersionW[]         = L"1.4.16";
+constexpr wchar_t kAppVersionW[]         = L"1.4.17";
 
 enum SaeotRenderMode : uint32_t {
     kRenderModeMacOSGrayscale     = 0, // Modern macOS (Mojave..Sequoia): Pure Grayscale (Zero ClearType, OLED/HiDPI optimal)
@@ -107,13 +107,16 @@ struct SaeotSharedControl {
     wchar_t          lastDiagProcess[64];      // Target executable basename (e.g. "app.exe")
     wchar_t          lastDiagEvent[48];        // Machine-readable event identifier (e.g. "loader_lock_timeout")
     wchar_t          lastDiagSummary[160];     // Concise human+AI-readable failure description
+    volatile LONG    enableTraceLog;           // 0 = Errors-only (default, saeot_errors.jsonl), 1 = Full trace (saeot_diag.jsonl + saeot_errors.jsonl)
+    volatile LONG    reservedDiagPad;          // 8-byte struct alignment padding
 };
 #pragma pack(pop)
 
 static_assert(sizeof(SaeotConfig) == 80, "SaeotConfig must have fixed ABI size across x86 and x64");
 static_assert(offsetof(SaeotSharedControl, config) == 64, "SaeotSharedControl ABI layout must match across x86 and x64");
 static_assert(offsetof(SaeotSharedControl, totalDiagFailures) == 176, "SaeotSharedControl diag telemetry offset must match across x86 and x64");
-static_assert(sizeof(SaeotSharedControl) == 752, "SaeotSharedControl total ABI size must match across x86 and x64");
+static_assert(offsetof(SaeotSharedControl, enableTraceLog) == 752, "SaeotSharedControl trace-log flag appended safely after v2 fields");
+static_assert(sizeof(SaeotSharedControl) == 760, "SaeotSharedControl total ABI size must match across x86 and x64");
 
 // Unified macOS-calibrated DirectWrite / Chromium Skia contrast & ClearType level formulas.
 // 1. Hooked DirectWrite/D2D/Skia apps already receive FreeType macOS stem darkening, so
@@ -315,6 +318,16 @@ public:
     inline bool HasUnacknowledgedDiagFailure() const noexcept {
         if (!m_view) return false;
         return m_view->totalDiagFailures > 0 && m_view->diagAlertEpoch > m_view->diagAckEpoch;
+    }
+
+    inline bool IsTraceLogEnabled() const noexcept {
+        if (!m_view) return false;
+        return m_view->enableTraceLog != 0;
+    }
+
+    inline void SetTraceLogEnabled(bool enable) noexcept {
+        if (!m_view || m_readOnly) return;
+        InterlockedExchange(&m_view->enableTraceLog, enable ? 1 : 0);
     }
 
 private:

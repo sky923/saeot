@@ -49,7 +49,7 @@ flowchart LR
 
 ### 1) 관리자 시스템 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.4.16-experimental-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.4.17-experimental-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
 
 | 설치 방식 | 명령 / 동작 | 특징 |
 |---|---|---|

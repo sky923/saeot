@@ -150,9 +150,10 @@ static void TestPersistenceResetAndI18n() {
     saved.ignoreEmbeddedBitmaps = 0;
 
     SaeotGeneralSettings genSave{};
-    genSave.enabled     = false;
-    genSave.language    = L"en";
-    genSave.applyToTray = false;
+    genSave.enabled        = false;
+    genSave.language       = L"en";
+    genSave.applyToTray    = false;
+    genSave.enableTraceLog = true;
 
     SaeotConfig loaded{};
     SaeotGeneralSettings genLoad{};
@@ -170,6 +171,7 @@ static void TestPersistenceResetAndI18n() {
         genLoad.enabled == false &&
         genLoad.language == L"en" &&
         genLoad.applyToTray == false &&
+        genLoad.enableTraceLog == true &&
         loadedExcl.size() == 1 && loadedExcl[0] == L"sample_app.exe";
     DeleteFileW(tmpIni.c_str());
 
@@ -1564,16 +1566,26 @@ static void TestDiagnosticLogging() {
         return GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fad) && (fad.nFileSizeHigh > 0 || fad.nFileSizeLow > 0);
     };
 
+    const bool origTraceLog = sh.IsTraceLogEnabled();
     DiagProcessInfo target{ 42424, L"sample_app.exe", L"C:\\Sample\\sample_app.exe", L"x64", L"GUI" };
 
-    // 1. Render attempt logs only to saeot_diag.jsonl (no error file, no alert)
+    // 1. Default mode (enableTraceLog=false): LogRenderAttempt is skipped (0 disk writes, 0 alert),
+    //    while enabling trace log writes only to saeot_diag.jsonl without touching saeot_errors.jsonl!
+    sh.SetTraceLogEnabled(false);
     const uint64_t sig0 = GetDiagLogsChangeSignature();
-    const bool attemptOk =
+    const bool defaultOffOk =
+        !LogRenderAttempt(L"INJECT", L"inject_attempt", L"TestUnit", L"Skipped when trace log OFF", &target, &sh) &&
+        !hasNonEmpty(GetSaeotDiagLogPath()) && !hasNonEmpty(GetSaeotUserFallbackDiagLogPath()) &&
+        !hasNonEmpty(GetSaeotErrorLogPath()) && !hasNonEmpty(GetSaeotUserFallbackErrorLogPath()) &&
+        !sh.HasUnacknowledgedDiagFailure();
+    sh.SetTraceLogEnabled(true);
+    const bool traceOnOk =
         LogRenderAttempt(L"INJECT", L"inject_attempt", L"TestUnit", L"Attempting hook", &target, &sh) &&
         !sh.HasUnacknowledgedDiagFailure() && sh.Get()->totalDiagFailures == 0 &&
         (hasNonEmpty(GetSaeotDiagLogPath()) || hasNonEmpty(GetSaeotUserFallbackDiagLogPath())) &&
         !hasNonEmpty(GetSaeotErrorLogPath()) && !hasNonEmpty(GetSaeotUserFallbackErrorLogPath());
-    CHECK(attemptOk, "LogRenderAttempt writes only to saeot_diag.jsonl without triggering error log or alert");
+    sh.SetTraceLogEnabled(false);
+    CHECK(defaultOffOk && traceOnOk, "Trace log (saeot_diag.jsonl) is OFF by default and records attempts only when enabled");
 
     // 2. Render failure writes saeot_errors.jsonl, updates IPC, deduplicates hot-path warnings & parses newest-first
     const bool failWriteOk = LogRenderFailure(DiagLevel::Error, L"DWRITE", L"dwrite_font_extract_failed",
@@ -1615,6 +1627,7 @@ static void TestDiagnosticLogging() {
     CHECK(explainOk, "ExplainDiagFailureForUser (Win32/SEH/DWrite KO+EN) & AcknowledgeDiagAlert");
 
     ClearDiagLogs();
+    sh.SetTraceLogEnabled(origTraceLog);
     resetDiagIpc();
 }
 

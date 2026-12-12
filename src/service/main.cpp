@@ -149,6 +149,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     const bool elevated = IsCurrentProcessElevated();
     EnsureDiagLogDirectoryAcl();
     shared.UpdateConfig(cfg);
+    shared.SetTraceLogEnabled(genSettings.enableTraceLog);
     InterlockedExchange(&shared.Get()->servicePid, static_cast<LONG>(GetCurrentProcessId()));
     InterlockedExchange(&shared.Get()->serviceElevated, elevated ? 1 : 0);
 

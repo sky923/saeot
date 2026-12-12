@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v1.4.16-experimental";
+  const FALLBACK_TAG = "v1.4.17-experimental";
   const CACHE_KEY = "saeot_gh_cache_v2";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -22,7 +22,7 @@
       "home.cta.dl": "실험적 버전 다운로드",
       "home.cta.feat": "기능 · 설정 창 보기",
       "home.cta.terms": "사용자 약관",
-      "home.notice": "<strong>실험적 버전 안내:</strong> 다양한 Windows 프로그램과의 호환성을 집중 개선하는 단계입니다. 일부 앱에서 실행 오류나 렌더링 이상이 발생할 수 있으며, 문제 해결을 위해 전체 시도는 <code>saeot_diag.jsonl</code>에, 오류 내역은 별도 파일(<code>saeot_errors.jsonl</code>)에 로컬 기록됩니다. 사용 시 <a href=\"./terms.html\">사용자 약관</a>에 암묵적으로 동의한 것으로 간주됩니다.",
+      "home.notice": "<strong>실험적 버전 안내:</strong> 다양한 Windows 프로그램과의 호환성을 집중 개선하는 단계입니다. 일부 앱에서 실행 오류나 렌더링 이상이 발생할 수 있으며, 문제 해결을 위해 오류 내역은 기본적으로 <code>saeot_errors.jsonl</code>에 로컬 기록됩니다(전체 시도 로그 <code>saeot_diag.jsonl</code>은 기본 꺼짐·설정 창에서 선택 활성화). 사용 시 <a href=\"./terms.html\">사용자 약관</a>에 암묵적으로 동의한 것으로 간주됩니다.",
       "home.m1": "평상시 유휴 CPU",
       "home.m2": "단축키 한 번에 순정 복귀",
       "home.m3.num": "0개",
@@ -173,10 +173,10 @@
       "diag.split.eyebrow": "DUAL-FILE JSONL LOGGING",
       "diag.split.title": "전체 시도 로그와 오류 전용 로그를 깔끔하게 분리",
       "diag.split.sub": "일반 동작 이력과 실제 문제가 발생한 항목을 별도 파일로 나누어, 사용자와 개발자 모두 원인만 즉시 확인할 수 있습니다.",
-      "diag.f1.b": "전체 추적 로그 (ALL EVENTS)",
+      "diag.f1.b": "전체 추적 로그 (선택 · 기본 꺼짐)",
       "diag.f1.t": "렌더링 · 주입 시도 전체 기록",
-      "diag.f1.d": "서비스 시작, 프로세스 주입 시도, 커널 샌드박스 건너뜀(INFO), 정상 로드 완료까지 시간순 JSONL로 기록합니다.",
-      "diag.f2.b": "오류 전용 로그 (PROBLEMS ONLY)",
+      "diag.f1.d": "기본값은 비활성화(디스크 I/O 최소화)이며, 환경설정 패널에서 켠 경우에만 서비스 시작·주입 시도·정상 로드 이력을 시간순 JSONL로 기록합니다.",
+      "diag.f2.b": "오류 전용 로그 (기본 켜짐 · 항상 활성)",
       "diag.f2.t": "경고 · 오류 · 예외만 별도 분리",
       "diag.f2.d": "WARN · ERROR · FAULT가 발생한 경우에만 별도 파일에 분리 기록하고, 공유 메모리 IPC(v2)로 설정 창과 트레이에 즉시 알립니다.",
       "diag.ex.eyebrow": "PLAIN-LANGUAGE ERROR INSPECTOR",
@@ -234,7 +234,7 @@
       "home.cta.dl": "Download Experimental Version",
       "home.cta.feat": "Explore Features & UI",
       "home.cta.terms": "User Terms",
-      "home.notice": "<strong>Experimental Version Notice:</strong> saeot is actively hardening compatibility across Windows applications. Some apps may fail to launch or render incorrectly. Full traces are logged locally to <code>saeot_diag.jsonl</code> and problems are isolated in <code>saeot_errors.jsonl</code>. Using this build implies acceptance of the <a href=\"./terms.html\">User Terms</a>.",
+      "home.notice": "<strong>Experimental Version Notice:</strong> saeot is actively hardening compatibility across Windows applications. Some apps may fail to launch or render incorrectly. Errors are logged locally to <code>saeot_errors.jsonl</code> by default (full trace logging to <code>saeot_diag.jsonl</code> is OFF by default and toggleable in Settings). Using this build implies acceptance of the <a href=\"./terms.html\">User Terms</a>.",
       "home.m1": "Idle CPU Usage",
       "home.m2": "One-Hotkey Native Restore",
       "home.m3.num": "Zero",
@@ -385,10 +385,10 @@
       "diag.split.eyebrow": "DUAL-FILE JSONL LOGGING",
       "diag.split.title": "Clean Separation Between Traces and Problem Logs",
       "diag.split.sub": "Routine attachment traces and real failures live in separate JSONL files so issues surface instantly without noise.",
-      "diag.f1.b": "Full Trace Log (ALL EVENTS)",
+      "diag.f1.b": "Full Trace Log (OPTIONAL · OFF BY DEFAULT)",
       "diag.f1.t": "All Rendering & Attachment Attempts",
-      "diag.f1.d": "Chronological JSONL trace of service startup, injection attempts, kernel sandbox skips (INFO), and successful hook loads.",
-      "diag.f2.b": "Dedicated Error Log (PROBLEMS ONLY)",
+      "diag.f1.d": "Disabled by default to avoid routine disk I/O; when enabled in Settings, records chronological JSONL traces of service startup, injection attempts, and hook loads.",
+      "diag.f2.b": "Dedicated Error Log (ON BY DEFAULT)",
       "diag.f2.t": "Warnings, Errors & Faults Isolated",
       "diag.f2.d": "Captures only WARN, ERROR, and FAULT records in a dedicated file and notifies the Settings UI and tray immediately via SharedControl IPC v2.",
       "diag.ex.eyebrow": "PLAIN-LANGUAGE ERROR INSPECTOR",

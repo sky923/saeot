@@ -24,10 +24,10 @@ constexpr UINT_PTR kSettleTimerId      = 0x5A301u;
 constexpr UINT_PTR kWatchdogTimerId    = 0x5A303u;
 constexpr UINT     kMsgOverlayReveal   = WM_APP + 0x5A1;
 constexpr UINT     kMsgOverlaySync     = WM_APP + 0x5A2;
-// Settle window ONLY after genuine DWM animations (Snap Bar drop, maximize/restore/snap, rotation)
-constexpr UINT     kSettleAnimMs       = 300u;
-constexpr UINT     kSettleNoAnimMs     = 40u;
-constexpr UINT     kWatchdogIntervalMs = 150u;
+// Frame-paced (16ms = 1 VSync) stability check: ZERO artificial sleep between native DWM
+// caption and color-emoji overlay modes!
+constexpr UINT     kSettlePollMs       = 16u;
+constexpr UINT     kWatchdogIntervalMs = 50u;
 
 // Dynamic UxTheme & DWM API declarations (zero new static DLL imports in saeot_hook!)
 struct SaeotWtaOptions {
@@ -142,17 +142,8 @@ struct TitlebarGuard {
     ~TitlebarGuard() noexcept { AdjustTitlebarReentrancyDepth(-1); }
 };
 
-bool AreWindowAnimationsEnabled() noexcept {
-    ANIMATIONINFO ai{};
-    ai.cbSize = sizeof(ai);
-    if (SystemParametersInfoW(SPI_GETANIMATION, sizeof(ai), &ai, 0)) {
-        return ai.iMinAnimate != 0;
-    }
-    return true;
-}
-
 UINT GetSettleDelayMs() noexcept {
-    return AreWindowAnimationsEnabled() ? kSettleAnimMs : kSettleNoAnimMs;
+    return kSettlePollMs;
 }
 
 void SafeUpdateTitlebar(HWND hwnd, UINT msg, WPARAM wParam, DWORD* outExCode);
@@ -341,20 +332,20 @@ void HandleInteractiveDragStep(HWND hwnd, const WINDOWPOS* wp) noexcept {
     }
 
     if (wasSnapBar) {
-        // User dragged back DOWN out of the Snap Bar without releasing: schedule settle to
-        // restore full-color emojis once DWM's un-shrink animation finishes!
-        UINT settleMs = GetSettleDelayMs();
+        // User dragged back DOWN out of the Snap Bar without releasing: restore full-color
+        // emojis immediately on the next frame (zero artificial delay)!
         {
             std::lock_guard<std::mutex> lock(g_overlayMutex);
             auto it = g_overlays.find(hwnd);
             if (it != g_overlays.end()) {
                 it->second.snapBarEngaged  = false;
-                it->second.settleUntilTick = GetTickCount64() + settleMs;
-                GetWindowRect(hwnd, &it->second.settleCheckRc);
+                it->second.inHandoff       = false;
+                it->second.settleUntilTick = 0;
             }
         }
         TitlebarGuard guard;
-        SetTimer(overlayHwnd, kSettleTimerId, settleMs, nullptr);
+        KillTimer(overlayHwnd, kSettleTimerId);
+        PostMessageW(overlayHwnd, kMsgOverlaySync, 0, 0);
         return;
     }
 
@@ -941,15 +932,22 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
     bool hasIcon = !isToolWindow && ((style & WS_SYSMENU) != 0) &&
                    (((exStyle & WS_EX_DLGMODALFRAME) == 0) || hasClassIcon);
 
-    const int leftPad = hasIcon
-        ? MulDiv(32, static_cast<int>(outDpi), 96)
-        : MulDiv(12, static_cast<int>(outDpi), 96);
+    // Empirically verified Windows 11 native DWM caption text origins (96 DPI -> scaled by outDpi):
+    //   Normal    + Icon   : icon [9..24],  text origin = extRc.left + 30dp ('H'->31, emoji->32, 6px gap)
+    //   Normal    + NoIcon :                text origin = extRc.left +  9dp ('H'->10)
+    //   Maximized + Icon   : icon [2..17],  text origin = extRc.left + 23dp ('H'->24, emoji->25, 6px gap)
+    //   Maximized + NoIcon :                text origin = extRc.left +  2dp ('H'-> 3)
+    const bool isMaximized = (IsZoomed(hwnd) != FALSE);
+    const int leftPadDp = hasIcon
+        ? (isMaximized ? 23 : 30)
+        : (isMaximized ?  2 :  9);
+    const int leftPad  = MulDiv(leftPadDp, static_cast<int>(outDpi), 96);
     const int rightPad = MulDiv(8, static_cast<int>(outDpi), 96);
 
     outRect.left   = extRc.left + leftPad;
-    outRect.top    = extRc.top + 2;
+    outRect.top    = extRc.top;
     outRect.right  = winRc.left + capBtnRc.left - rightPad;
-    outRect.bottom = extRc.top + std::min<int>(topChromeH - 1, capBtnH + 1);
+    outRect.bottom = extRc.top + std::min<int>(topChromeH, capBtnH + 1);
 
     return (outRect.right - outRect.left) >= 24 && (outRect.bottom - outRect.top) >= 16;
 }
@@ -1064,7 +1062,9 @@ void RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         const float ppem = std::clamp(static_cast<float>(MulDiv(12, static_cast<int>(dpi), 96)), 10.0f, 36.0f);
         float asc = ppem * 0.80f, desc = ppem * 0.22f, lh = ppem * 1.2f;
         engine.GetFaceMetricsPixels(faceKey, ppem, asc, desc, lh);
-        const float baselineY = std::floor((static_cast<float>(h) + asc - desc) * 0.5f + 0.5f);
+        // Match Windows 11 native DWM vertical centering (Normal 31px -> baseline 19, Maximized 23px -> baseline 15)
+        const float capHeight = ppem * 0.71f;
+        const float baselineY = std::floor((static_cast<float>(h) + capHeight) * 0.5f);
 
         engine.RenderStringToPremulBGRA(
             faceKey,

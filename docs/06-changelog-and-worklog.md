@@ -762,3 +762,23 @@
 |---|---|
 | **설치 패키지 LZMS 페이로드 · UAC 매니페스트 검증** | `x64-setup.exe` (2.82 MB, 14파일 / 8.15 MB 압축), `x86-setup.exe` (2.06 MB, 13파일 / 6.55 MB 압축) 모두 `requireAdministrator` 및 LZMS 무결성 100% PASS |
 | **핵심 자동화 검증 스위트 (`saeot_tests.exe`)** | **x64 51/51 PASS · x86 51/51 PASS** (SEH 폴트 0건, 공식 설치 경로 검증 테스트 포함) |
+
+---
+
+## 27. v1.4.17 타이틀바 원본 0px 정렬 · 무지연 모드 전환 · 설정 창 버전 배지 · 전체 추적 로그 기본 비활성화 옵션 (`2026-12-12`)
+
+### 27.1 핵심 변경 요약
+
+| 영역 | 요구사항 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **레거시 타이틀바 원본 1:1 0px 정렬** | 컬러 이모지 렌더링 중 제목 텍스트가 앱 아이콘에서 멀어져 보이는 어색함 제거 | Windows 11 순정 DWM 타이틀바 좌표를 Normal/Maximized 및 Icon/NoIcon 4가지 조합별 실측 후 `ComputeCaptionTextRect()`에 `IsZoomed(hwnd)` 분기(Normal+Icon `extRc.left+30dp`, Maximized+Icon `extRc.left+23dp`) 및 수직 베이스라인 정밀 보정 반영 (`src/hook/titlebar_hook.cpp`) |
+| **타이틀바 모드 전환 인위적 딜레이 제거** | 컬러 이모지 모드 ↔ 순정 DWM 모드 전환을 최대한 빠르게 수행 | 고정 `300ms` 안정화 대기 및 `150ms` 워치독을 `16ms`(1프레임) 폴링 / `50ms` 워치독으로 단축하고, 상단 Snap Bar에서 아래로 드래그 복귀 시 `kMsgOverlaySync` 즉시 포스트(`0ms` 인위적 지연) (`src/hook/titlebar_hook.cpp`) |
+| **환경설정 패널 버전 배지 표시** | 환경설정 패널 한켠에 현재 새옷 버전이 보이도록 표시 | 설정 창 상단 상태 배너 우측 상단에 `v1.4.17 · 실험적 버전` 라운드 필 배지 렌더링 추가 (`src/tray/main.cpp`, `src/common/saeot_i18n.cpp`) |
+| **전체 추적 로그 기본 OFF & 설정 옵션화** | 렌더링·주입 시도 전체 기록(`saeot_diag.jsonl`)을 기본 비활성화하고 오류 전용 로그(`saeot_errors.jsonl`)만 기본 활성화된 상태로 환경설정 옵션 제공 | `SaeotSharedControl::enableTraceLog`(오프셋 `752`, 기존 v2 오프셋 100% 보존) + `[General] EnableTraceLog=0`(기본 OFF) 영구 설정 + `LogDiagEvent()` 즉시 단락(Attempt/Info만 스킵, Warn/Error/Fault는 항상 `saeot_errors.jsonl` 기록) + 설정 창 실시간 체크박스(`kCtrlTraceLogChk`) 추가 (`src/common/saeot_shared.h`, `src/common/saeot_config.h/.cpp`, `src/common/saeot_diag.cpp`, `src/service/main.cpp`, `src/tray/main.cpp`, `src/common/saeot_i18n.cpp`) |
+
+### 27.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 관리자 설치 패키지 (`x64` · `x86` · `ARM64` CI)** | 0 경고 · 0 에러 (`/MT` 정적 링크, `sizeof(SaeotSharedControl)==760` 전방 호환 유지) |
+| **핵심 자동화 검증 스위트 (`saeot_tests.exe`)** | **x64 52/52 PASS · x86 52/52 PASS** (`EnableTraceLog` 기본 OFF / 오류 전용 항상 ON / 타이틀바 Normal·Max 0px 정렬 검증 포함) |

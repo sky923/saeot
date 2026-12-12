@@ -503,19 +503,26 @@ const DiagProcessInfo& GetCurrentProcessDiagInfo() {
 }
 
 bool LogDiagEvent(const DiagEvent& ev, SharedControlHandle* optShared) {
-    const DiagProcessInfo& pinfo = (ev.target && ev.target->pid != 0)
-        ? *ev.target
-        : GetCurrentProcessDiagInfo();
-
-    // Open shared memory opportunistically if caller didn't pass one and this is a failure event
+    // Open shared memory opportunistically to check trace-log preference and report failures
     SharedControlHandle localShared;
     SharedControlHandle* sh = optShared;
     const bool isFailure = ev.countsAsFailure || (ev.level >= DiagLevel::Warn);
-    if (!sh && isFailure) {
-        if (localShared.OpenExisting(false)) {
+    if (!sh) {
+        if (localShared.OpenExisting(!isFailure)) {
             sh = &localShared;
         }
     }
+
+    // By default, full attempt/info trace logging (saeot_diag.jsonl) is OFF; only error logs
+    // (saeot_errors.jsonl) are recorded unless the user explicitly enables trace logging in Settings.
+    const bool traceEnabled = (sh && sh->IsValid()) ? sh->IsTraceLogEnabled() : false;
+    if (!isFailure && !traceEnabled) {
+        return false;
+    }
+
+    const DiagProcessInfo& pinfo = (ev.target && ev.target->pid != 0)
+        ? *ev.target
+        : GetCurrentProcessDiagInfo();
 
     LONG seq = (sh && sh->IsValid() && !sh->IsReadOnly()) ? sh->NextDiagSequence() : 0;
 
@@ -595,9 +602,11 @@ bool LogDiagEvent(const DiagEvent& ev, SharedControlHandle* optShared) {
     bool written = false;
     {
         std::lock_guard<std::mutex> lock(g_diagWriteMutex);
-        // 1. Always append to the unified chronological trace log (saeot_diag.jsonl)
-        written = AppendToPrimaryOrFallback(L"saeot_diag.jsonl", L"saeot_diag.prev.jsonl", line);
-        // 2. Write problems (WARN / ERROR / FAULT) to the dedicated error log (saeot_errors.jsonl)
+        // 1. Append to full chronological trace log (saeot_diag.jsonl) ONLY when explicitly enabled
+        if (traceEnabled) {
+            written = AppendToPrimaryOrFallback(L"saeot_diag.jsonl", L"saeot_diag.prev.jsonl", line);
+        }
+        // 2. Always write problems (WARN / ERROR / FAULT) to the dedicated error log (saeot_errors.jsonl)
         if (isFailure) {
             bool errWritten = AppendToPrimaryOrFallback(L"saeot_errors.jsonl", L"saeot_errors.prev.jsonl", line);
             written = written || errWritten;
