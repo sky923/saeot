@@ -195,8 +195,10 @@ bool QueueEarlyApcLoadLibrary_Impl(
         return false;
     }
 
-    // Never inject unsigned DLL into kernel-sandboxed processes (CIG / Win32kLockdown / Untrusted)
-    if (QueryProcessKernelSandboxBlock(hProcess) != KernelSandboxBlockReason::None) {
+    // Never inject unsigned DLL into kernel-sandboxed/protected processes (CIG / Win32kLockdown / Untrusted / PPL)
+    // or handles whose VM rights were stripped by a kernel anti-cheat/EDR driver (ObRegisterCallbacks).
+    if (QueryProcessKernelSandboxBlock(hProcess) != KernelSandboxBlockReason::None ||
+        !HasHandleAccessRights(hProcess, PROCESS_VM_OPERATION | PROCESS_VM_WRITE)) {
         return false;
     }
 
@@ -224,15 +226,19 @@ bool QueueEarlyApcLoadLibrary_Impl(
     LPVOID remoteMem = VirtualAllocEx(hProcess, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remoteMem) {
         DWORD err = GetLastError();
-        LogRenderFailure(DiagLevel::Error, L"EARLY_APC", L"apc_virtual_alloc_failed", L"QueueEarlyApcLoadLibrary_Impl",
-            L"VirtualAllocEx failed on suspended child process during early APC injection", err, 0, 0, &childInfo, sh, true);
+        if (err != ERROR_ACCESS_DENIED) {
+            LogRenderFailure(DiagLevel::Error, L"EARLY_APC", L"apc_virtual_alloc_failed", L"QueueEarlyApcLoadLibrary_Impl",
+                L"VirtualAllocEx failed on suspended child process during early APC injection", err, 0, 0, &childInfo, sh, true);
+        }
         return false;
     }
 
     if (!WriteProcessMemory(hProcess, remoteMem, dllPath, bytes, nullptr)) {
         DWORD err = GetLastError();
-        LogRenderFailure(DiagLevel::Error, L"EARLY_APC", L"apc_write_mem_failed", L"QueueEarlyApcLoadLibrary_Impl",
-            L"WriteProcessMemory failed on suspended child process during early APC injection", err, 0, 0, &childInfo, sh, true);
+        if (err != ERROR_ACCESS_DENIED) {
+            LogRenderFailure(DiagLevel::Error, L"EARLY_APC", L"apc_write_mem_failed", L"QueueEarlyApcLoadLibrary_Impl",
+                L"WriteProcessMemory failed on suspended child process during early APC injection", err, 0, 0, &childInfo, sh, true);
+        }
         VirtualFreeEx(hProcess, remoteMem, 0, MEM_RELEASE);
         return false;
     }
@@ -242,8 +248,10 @@ bool QueueEarlyApcLoadLibrary_Impl(
     // and BEFORE mainCRTStartup / WinMain executes a single instruction!
     if (QueueUserAPC(pLoadLibraryW, hThread, reinterpret_cast<ULONG_PTR>(remoteMem)) == 0) {
         DWORD err = GetLastError();
-        LogRenderFailure(DiagLevel::Error, L"EARLY_APC", L"apc_queue_failed", L"QueueEarlyApcLoadLibrary_Impl",
-            L"QueueUserAPC(LoadLibraryW) failed on suspended child main thread", err, 0, 0, &childInfo, sh, true);
+        if (err != ERROR_ACCESS_DENIED) {
+            LogRenderFailure(DiagLevel::Error, L"EARLY_APC", L"apc_queue_failed", L"QueueEarlyApcLoadLibrary_Impl",
+                L"QueueUserAPC(LoadLibraryW) failed on suspended child main thread", err, 0, 0, &childInfo, sh, true);
+        }
         VirtualFreeEx(hProcess, remoteMem, 0, MEM_RELEASE);
         return false;
     }

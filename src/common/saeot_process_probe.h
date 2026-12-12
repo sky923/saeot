@@ -54,17 +54,23 @@ bool GetProcessFullImagePath(DWORD pid, std::wstring& outFullPath, std::wstring*
 // Returns true if the process enforces Code Integrity Guard (MicrosoftSignedOnly / StoreSignedOnly).
 bool HasCodeIntegrityGuard(HANDLE hProcess) noexcept;
 
-// Kernel-enforced sandbox policies that make remote unsigned DLL injection / user32+gdi32
-// initialization impossible by OS design (zero hardcoded app names).
+// Kernel-enforced sandbox / security protection policies that make remote unsigned DLL injection
+// or user32+gdi32 initialization impossible by OS/driver design (zero hardcoded app names).
 enum class KernelSandboxBlockReason : uint32_t {
-    None            = 0,
-    CodeIntegrity   = 1, // ProcessSignaturePolicy (MicrosoftSignedOnly / StoreSignedOnly)
-    Win32kLockdown  = 2, // ProcessSystemCallDisablePolicy (DisallowWin32kSystemCalls)
-    UntrustedToken  = 3, // TokenIntegrityLevel == SECURITY_MANDATORY_UNTRUSTED_RID (0x0 / USER_LOCKDOWN)
+    None                   = 0,
+    CodeIntegrity          = 1, // ProcessSignaturePolicy (MicrosoftSignedOnly / StoreSignedOnly)
+    Win32kLockdown         = 2, // ProcessSystemCallDisablePolicy (DisallowWin32kSystemCalls)
+    UntrustedToken         = 3, // TokenIntegrityLevel == SECURITY_MANDATORY_UNTRUSTED_RID (0x0 / USER_LOCKDOWN)
+    ProtectedProcess       = 4, // PS_PROTECTION != 0 (PPL / Protected Process)
+    KernelHandleProtection = 5, // ObRegisterCallbacks handle-access stripping or kernel anti-cheat/EDR memory block
 };
 
 KernelSandboxBlockReason QueryProcessKernelSandboxBlock(HANDLE hProcess) noexcept;
 const wchar_t* KernelSandboxBlockReasonName(KernelSandboxBlockReason reason) noexcept;
+
+// Queries actual GrantedAccess on an already-opened handle via NtQueryObject(ObjectBasicInformation).
+// Returns false if a kernel driver (e.g. anti-cheat/EDR ObRegisterCallbacks) stripped any bit in `requiredRights`.
+bool HasHandleAccessRights(HANDLE hObject, ACCESS_MASK requiredRights, ACCESS_MASK* outGranted = nullptr) noexcept;
 
 // Returns true if the current process runs inside an AppContainer / LPAC / Low-IL sandbox.
 bool IsCurrentProcessSandboxed() noexcept;

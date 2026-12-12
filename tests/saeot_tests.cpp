@@ -223,11 +223,28 @@ static void TestGeneralizedProcessAndEngineClassifier() {
     printf("\n[Test 3] PE Subsystem, Kernel Sandbox & Rendering-Engine Classification\n");
 
     PeExecInfo cmdPe{}, expPe{};
+    // Simulate an ObRegisterCallbacks-stripped handle (only QUERY_LIMITED | SYNCHRONIZE) vs full inject handle.
+    constexpr ACCESS_MASK kInjectRights = PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_CREATE_THREAD;
+    HANDLE hStripped = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    HANDLE hFull     = OpenProcess(kInjectRights | PROCESS_QUERY_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    ACCESS_MASK strippedGranted = 0, fullGranted = 0;
+    const bool handleAccessCheckOk =
+        hStripped != nullptr && hFull != nullptr &&
+        !HasHandleAccessRights(hStripped, kInjectRights, &strippedGranted) &&
+        HasHandleAccessRights(hFull, kInjectRights, &fullGranted) &&
+        (fullGranted & kInjectRights) == kInjectRights &&
+        IsMandatoryExcludedProcess(L"vgm.exe") &&
+        IsMandatoryExcludedProcess(L"easyanticheat_eos.exe") &&
+        IsMandatoryExcludedProcess(L"saeot_setup.exe");
+    if (hStripped) CloseHandle(hStripped);
+    if (hFull)     CloseHandle(hFull);
+
     const bool peOk =
         QueryExecutablePeInfo(L"C:\\Windows\\System32\\cmd.exe", cmdPe) && cmdPe.IsConsoleSubsystem() &&
         QueryExecutablePeInfo(L"C:\\Windows\\explorer.exe", expPe) && expPe.IsGuiSubsystem() &&
-        QueryProcessKernelSandboxBlock(GetCurrentProcess()) == KernelSandboxBlockReason::None;
-    CHECK(peOk, "PE subsystem (CUI vs GUI) & kernel sandbox policy classifier");
+        QueryProcessKernelSandboxBlock(GetCurrentProcess()) == KernelSandboxBlockReason::None &&
+        handleAccessCheckOk;
+    CHECK(peOk, "PE subsystem (CUI vs GUI), kernel sandbox/PPL & ObRegisterCallbacks handle-stripping detector");
 
     const bool modOk =
         (ClassifyModuleName(L"qt6gui.dll") & kFontModQt) != 0 &&
@@ -1200,16 +1217,32 @@ static void TestLiveHooksIntegration() {
                           "Normal 1:1 drag keeps full-color titlebar overlay continuously visible & synchronously locked");
                 }
                 if (ov) {
+                    ANIMATIONINFO ai{ sizeof(ai), 0 };
+                    BOOL clientAnim = TRUE;
+                    const bool osMinMaxAnim =
+                        (!SystemParametersInfoW(SPI_GETANIMATION, sizeof(ai), &ai, 0) || ai.iMinAnimate != 0) &&
+                        (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &clientAnim, 0) || clientAnim != FALSE);
+
                     ShowWindow(legacyWnd, SW_MAXIMIZE);
-                    bool hidMax = !IsWindowVisible(ov);
-                    pumpMsgs(26, 25);
-                    bool resMax = IsWindowVisible(ov);
+                    bool maxTransitionOk = false;
+                    if (osMinMaxAnim) {
+                        const bool hidImmediate = !IsWindowVisible(ov);
+                        pumpMsgs(4, 20); // ~80ms: still mid-animation (<270ms) -> must remain in native DWM
+                        const bool stillMidAnim = !IsWindowVisible(ov);
+                        pumpMsgs(16, 25); // +400ms (>270ms total) -> must restore cleanly to color-emoji overlay
+                        const bool restoredAfterAnim = IsWindowVisible(ov);
+                        maxTransitionOk = hidImmediate && stillMidAnim && restoredAfterAnim;
+                    } else {
+                        // Animations disabled: must transition immediately (0ms delay) without staying hidden
+                        pumpMsgs(1, 0);
+                        maxTransitionOk = IsWindowVisible(ov) != FALSE;
+                    }
                     SendMessageW(legacyWnd, WM_DISPLAYCHANGE, 32, MAKELPARAM(1920, 1080));
                     bool hidDisp = !IsWindowVisible(ov);
-                    pumpMsgs(26, 25);
+                    pumpMsgs(10, 20);
                     bool resDisp = IsWindowVisible(ov);
-                    CHECK(hidMax && resMax && hidDisp && resDisp,
-                          "Maximize & WM_DISPLAYCHANGE hand off immediately to native DWM caption and restore cleanly");
+                    CHECK(maxTransitionOk && hidDisp && resDisp,
+                          "Maximize respects OS animation setting (waits anim duration if ON, instant if OFF) & WM_DISPLAYCHANGE restores");
                 }
             }
             sh.SetEnabled(false);
@@ -1255,10 +1288,20 @@ static void TestLiveHooksIntegration() {
                     }
                     SendMessageW(hw, WM_EXITSIZEMOVE, 0, 0);
                     pumpMsgs(20, 25);
+                    ANIMATIONINFO aiC{ sizeof(aiC), 0 };
+                    BOOL clientAnimC = TRUE;
+                    const bool osMinMaxAnimC =
+                        (!SystemParametersInfoW(SPI_GETANIMATION, sizeof(aiC), &aiC, 0) || aiC.iMinAnimate != 0) &&
+                        (!SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &clientAnimC, 0) || clientAnimC != FALSE);
                     SendMessageW(hw, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
-                    bool hidMax = !IsWindowVisible(ov);
-                    pumpMsgs(26, 25);
-                    customOk = customOk && hidMax && IsWindowVisible(ov);
+                    if (osMinMaxAnimC) {
+                        bool hidMax = !IsWindowVisible(ov);
+                        pumpMsgs(20, 25);
+                        customOk = customOk && hidMax && IsWindowVisible(ov);
+                    } else {
+                        pumpMsgs(1, 0);
+                        customOk = customOk && IsWindowVisible(ov);
+                    }
                 }
                 DestroyWindow(hw);
                 pumpMsgs();

@@ -169,6 +169,10 @@ bool GetProcessFullImagePath(DWORD pid, std::wstring& outFullPath, std::wstring*
 static std::atomic<int> g_sandboxedState{ -1 }; // -1 = unknown, 0 = normal, 1 = sandboxed
 static std::atomic<void*> g_pGetProcessMitigationPolicy{ nullptr };
 static std::atomic<bool>  g_pGetProcessMitigationPolicyResolved{ false };
+static std::atomic<void*> g_pNtQueryInfoProc{ nullptr };
+static std::atomic<bool>  g_ntQueryInfoResolved{ false };
+static std::atomic<void*> g_pNtQueryObject{ nullptr };
+static std::atomic<bool>  g_ntQueryObjectResolved{ false };
 
 bool HasCodeIntegrityGuard(HANDLE hProcess) noexcept {
     if (!hProcess) return false;
@@ -229,15 +233,75 @@ KernelSandboxBlockReason QueryProcessKernelSandboxBlock(HANDLE hProcess) noexcep
         }
     }
 
+    // Detect Protected Process / Protected Process Light (PP / PPL, ProcessProtectionInformation = 61).
+    // Works with PROCESS_QUERY_LIMITED_INFORMATION so PPL processes are skipped cleanly before OpenProcess(VM_WRITE).
+    {
+        using FnNtQueryInfoProc = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+        if (!g_ntQueryInfoResolved.load(std::memory_order_acquire)) {
+            HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
+            void* fn = hNt ? reinterpret_cast<void*>(GetProcAddress(hNt, "NtQueryInformationProcess")) : nullptr;
+            g_pNtQueryInfoProc.store(fn, std::memory_order_relaxed);
+            g_ntQueryInfoResolved.store(true, std::memory_order_release);
+        }
+        auto pNtQuery = reinterpret_cast<FnNtQueryInfoProc>(g_pNtQueryInfoProc.load(std::memory_order_relaxed));
+        if (pNtQuery) {
+            constexpr ULONG kProcessProtectionInformation = 61u; // ProcessProtectionInformation
+            uint8_t protectionLevel = 0; // PS_PROTECTION (1 byte: Type:3, Audit:1, Signer:4)
+            ULONG retLen = 0;
+            LONG status = pNtQuery(hProcess, kProcessProtectionInformation, &protectionLevel, sizeof(protectionLevel), &retLen);
+            if (status >= 0 && (protectionLevel & 0x07u) != 0u) {
+                return KernelSandboxBlockReason::ProtectedProcess;
+            }
+        }
+    }
+
     return KernelSandboxBlockReason::None;
+}
+
+bool HasHandleAccessRights(HANDLE hObject, ACCESS_MASK requiredRights, ACCESS_MASK* outGranted) noexcept {
+    if (outGranted) *outGranted = 0;
+    if (!hObject || hObject == INVALID_HANDLE_VALUE) return false;
+
+    using FnNtQueryObject = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+    if (!g_ntQueryObjectResolved.load(std::memory_order_acquire)) {
+        HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
+        void* fn = hNt ? reinterpret_cast<void*>(GetProcAddress(hNt, "NtQueryObject")) : nullptr;
+        g_pNtQueryObject.store(fn, std::memory_order_relaxed);
+        g_ntQueryObjectResolved.store(true, std::memory_order_release);
+    }
+    auto pNtQueryObject = reinterpret_cast<FnNtQueryObject>(g_pNtQueryObject.load(std::memory_order_relaxed));
+    if (!pNtQueryObject) {
+        return true; // Cannot query; let caller proceed normally
+    }
+
+    struct ObjectBasicInfo {
+        ULONG       Attributes;
+        ACCESS_MASK GrantedAccess;
+        ULONG       HandleCount;
+        ULONG       PointerCount;
+        ULONG       Reserved[10];
+    };
+    static_assert(sizeof(ObjectBasicInfo) == 56, "PUBLIC_OBJECT_BASIC_INFORMATION must be 56 bytes");
+
+    ObjectBasicInfo obi{};
+    ULONG retLen = 0;
+    constexpr ULONG kObjectBasicInformation = 0u;
+    LONG status = pNtQueryObject(hObject, kObjectBasicInformation, &obi, sizeof(obi), &retLen);
+    if (status < 0) {
+        return true; // Query unsupported; fall back to normal check
+    }
+    if (outGranted) *outGranted = obi.GrantedAccess;
+    return (obi.GrantedAccess & requiredRights) == requiredRights;
 }
 
 const wchar_t* KernelSandboxBlockReasonName(KernelSandboxBlockReason reason) noexcept {
     switch (reason) {
-        case KernelSandboxBlockReason::CodeIntegrity:  return L"CIG/MicrosoftSignedOnly";
-        case KernelSandboxBlockReason::Win32kLockdown: return L"Win32kLockdown";
-        case KernelSandboxBlockReason::UntrustedToken: return L"UntrustedLockdown";
-        default:                                       return L"None";
+        case KernelSandboxBlockReason::CodeIntegrity:          return L"CIG/MicrosoftSignedOnly";
+        case KernelSandboxBlockReason::Win32kLockdown:         return L"Win32kLockdown";
+        case KernelSandboxBlockReason::UntrustedToken:         return L"UntrustedLockdown";
+        case KernelSandboxBlockReason::ProtectedProcess:       return L"ProtectedProcess/PPL";
+        case KernelSandboxBlockReason::KernelHandleProtection: return L"KernelHandleProtection/AntiCheatOrEDR";
+        default:                                               return L"None";
     }
 }
 

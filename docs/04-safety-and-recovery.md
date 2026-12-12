@@ -8,7 +8,7 @@ flowchart TD
     SM -->|"Yes"| SAFE["즉시 완전 비활성 / 순정 대기"]
     SM -->|"No"| WD{"워치독:\n60초 내 3회 비정상 종료?"}
     WD -->|"Yes"| SAFE
-    WD -->|"No"| FILTER["프로세스 필터링\n필수 제외 · 비가시 CUI · 커널 샌드박스\n(CIG / Win32kLockdown / Untrusted)"]
+    WD -->|"No"| FILTER["프로세스 필터링\n필수 제외 · 비가시 CUI · 커널 보호 사전 감지\n(CIG · Win32kLockdown · Untrusted · PPL · ObRegisterCallbacks)"]
 
     FILTER -->|"안전 대상만 통과"| HOOK["훅 실행 (LastErrorGuard + __try/__except)"]
     HOOK -->|"정상"| RENDER["macOS FreeType 렌더링"]
@@ -32,7 +32,7 @@ flowchart TD
 | **④ 부팅 우회 키** | `Left Ctrl + Left Shift` | 로그인 직후 누름 | `enabled=0` 순정 안전 대기 모드로 시작 |
 | **⑤ SEH 서킷 브레이커 & 분리 로깅** | `__try / __except` + `saeot_errors.jsonl` | 후킹 내부 예외/오류 | 크래시 차단 → 해당 프로세스만 영구 순정 우회 → `saeot_errors.jsonl` 기록 + 설정 창·트레이 실시간 알림 |
 | **⑥ 크래시 루프 워치독** | `%ProgramData%\saeot\watchdog.state` | 60초 내 3회 비정상 종료 | 자동 안전 우회 모드 진입으로 무한 재시작 차단 |
-| **⑦ 커널·OS 무결성 보호** | `LastErrorGuard` · 커널 샌드박스 사전/사후 감지 · 시스템 파일 0바이트 수정 | 모든 훅/인젝션 경로 | `TlsGetValue` `GetLastError()` 변질 차단(`SystemSettings.exe` 보호), CIG/`Win32kLockdown`/`Untrusted` 존중, `saeot_cli uninstall` 완전 복구 |
+| **⑦ 커널·OS·안티치트 무결성 보호** | `LastErrorGuard` · PPL(`NtQueryInformationProcess`) & `ObRegisterCallbacks` 핸들 권한 박탈(`NtQueryObject`) 사전 감지 · 시스템 파일 0바이트 수정 | 모든 훅/인젝션 경로 | `TlsGetValue` `GetLastError()` 변질 차단(`SystemSettings.exe` 보호), CIG/`Win32kLockdown`/`Untrusted`/PPL 및 커널 안티치트(Vanguard/EAC/BattlEye)·EDR 보호 게임 프로세스를 `VirtualAllocEx` 전에 0회 재시도로 안전 건너뜀 |
 
 ---
 
@@ -52,7 +52,7 @@ flowchart TD
 | 분류 | 제외 대상 프로세스 | 이유 |
 |---|---|---|
 | **핵심 OS · 커널** | `System`, `Registry`, `smss`, `csrss`, `wininit`, `winlogon`, `services`, `lsass`, `lsaiso`, `svchost`, `dwm`, `fontdrvhost`, `sihost`, `ctfmon`, `LogonUI`, `LockApp`, `Taskmgr`, `audiodg` | 시스템 안정성 및 PPL 보호 |
-| **보안 · 안티치트** | `MsMpEng`, `NisSrv`, `SecurityHealthService`, `SgrmBroker`, `EasyAntiCheat`, `BEService`, `vgtray`, `vgc` | 보안 제품 및 게임 안티치트 충돌 방지 |
+| **보안 · 안티치트** | `MsMpEng`, `NisSrv`, `SecurityHealthService`, `SgrmBroker`, `EasyAntiCheat`, `EasyAntiCheat_EOS`, `start_protected_game`, `BEService`, `BEClient`/`BEClient_x64`, `vgtray`, `vgc`, `vgm`, `faceitclient`/`faceitservice`, `gamemon`/`gamemon64`, `xhunter1`, `xxd-0.xem` | 보안 제품 및 게임 안티치트 충돌 방지 (보호 게임은 `ObRegisterCallbacks` 핸들 권한 박탈 일반 감지로 자동 건너뜀) |
 | **콘솔 호스트 (선별)** | `conhost.exe`, `OpenConsole.exe` | 헤드리스 ConPTY 제외, 화면에 표시된 `ConsoleWindowClass`만 선별 주입 |
 | **CLI · 빌드 · 백그라운드** | `cmd`, `pwsh`, `powershell`, `git`, `p4`, `node`, `python`, `cl`, `link`, `ninja`, `cmake`, `msbuild`, `SearchIndexer`, `RuntimeBroker`, `backgroundTaskHost`, `WmiPrvSE`, `dllhost`, `TiWorker`, `TrustedInstaller`, `WerFault` + 비가시 CUI 창 자동 필터 | 불필요한 주입 방지 및 유휴 CPU 0% 유지 |
 | **사용자 지정** | `%ProgramData%\saeot\saeot.ini`의 `[ExcludeProcesses]` | 사용자가 원하는 특정 앱 개별 제외 |

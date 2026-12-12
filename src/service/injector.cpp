@@ -541,10 +541,29 @@ bool InjectDllSameArch(
         DWORD err = GetLastError();
         if (err == ERROR_INVALID_PARAMETER) {
             if (outOutcome) *outOutcome = InjectOutcome::TargetExited;
-        } else {
-            // If service is not elevated, ERROR_ACCESS_DENIED on elevated apps is expected — log as INFO for AI trace.
-            // If service IS elevated and OpenProcess still fails, log as WARN (possible PPL/anti-cheat/sandbox incompatibility).
-            if (err == ERROR_ACCESS_DENIED && !IsCurrentProcessElevated()) {
+        } else if (err == ERROR_ACCESS_DENIED) {
+            // Check if the target is protected by OS/kernel policy (PPL / CIG / Win32kLockdown / Untrusted)
+            // using a minimal PROCESS_QUERY_LIMITED_INFORMATION handle.
+            KernelSandboxBlockReason sbDenied = KernelSandboxBlockReason::None;
+            if (HANDLE hLim = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+                sbDenied = QueryProcessKernelSandboxBlock(hLim);
+                CloseHandle(hLim);
+            }
+            if (sbDenied != KernelSandboxBlockReason::None) {
+                targetInfo.cig = (sbDenied == KernelSandboxBlockReason::CodeIntegrity) ? 1 : 0;
+                DiagEvent ev{};
+                ev.level      = DiagLevel::Info;
+                ev.category   = L"INJECT";
+                ev.event      = L"inject_skipped_sandbox_policy";
+                ev.site       = L"InjectDllSameArch";
+                ev.win32Error = err;
+                ev.detail     = std::wstring(L"Target is protected by kernel policy (") +
+                                KernelSandboxBlockReasonName(sbDenied) + L")";
+                ev.target     = &targetInfo;
+                LogDiagEventOnce(ev);
+                if (outOutcome) *outOutcome = InjectOutcome::SandboxProtected;
+            } else if (!IsCurrentProcessElevated()) {
+                // Non-elevated service cannot open elevated processes; settle cleanly without error spam.
                 DiagEvent ev{};
                 ev.level      = DiagLevel::Info;
                 ev.category   = L"INJECT";
@@ -554,11 +573,25 @@ bool InjectDllSameArch(
                 ev.detail     = L"OpenProcess denied while saeot_svc is non-elevated; target may require Administrator privileges";
                 ev.target     = &targetInfo;
                 LogDiagEventOnce(ev);
+                if (outOutcome) *outOutcome = InjectOutcome::SandboxProtected;
             } else {
-                LogRenderFailure(DiagLevel::Warn, L"INJECT", L"open_process_failed", L"InjectDllSameArch",
-                    L"OpenProcess failed (possible PPL, anti-cheat, or restricted security descriptor)",
-                    err, 0, 0, &targetInfo, nullptr, true);
+                // Elevated service received ERROR_ACCESS_DENIED on OpenProcess: target is protected by a
+                // kernel driver (anti-cheat/EDR/PPL security descriptor) — skip permanently with zero retries.
+                DiagEvent ev{};
+                ev.level      = DiagLevel::Info;
+                ev.category   = L"INJECT";
+                ev.event      = L"inject_skipped_kernel_protection";
+                ev.site       = L"InjectDllSameArch";
+                ev.win32Error = err;
+                ev.detail     = L"OpenProcess denied for elevated service (kernel anti-cheat, EDR, or protected security descriptor)";
+                ev.target     = &targetInfo;
+                LogDiagEventOnce(ev);
+                if (outOutcome) *outOutcome = InjectOutcome::SandboxProtected;
             }
+        } else {
+            LogRenderFailure(DiagLevel::Warn, L"INJECT", L"open_process_failed", L"InjectDllSameArch",
+                L"OpenProcess failed with unexpected Win32 error",
+                err, 0, 0, &targetInfo, nullptr, true);
         }
         return false;
     }
@@ -589,6 +622,31 @@ bool InjectDllSameArch(
         return false;
     }
 
+    // Detect ObRegisterCallbacks handle-access stripping BEFORE calling VirtualAllocEx / CreateRemoteThread!
+    // Kernel anti-cheats (Riot Vanguard, EasyAntiCheat, BattlEye, etc.) and EDR drivers allow OpenProcess
+    // to succeed but silently strip PROCESS_VM_OPERATION / PROCESS_VM_WRITE / PROCESS_CREATE_THREAD from the
+    // returned handle. Checking GrantedAccess via NtQueryObject avoids touching protected game memory at all.
+    constexpr ACCESS_MASK kRequiredInjectAccess =
+        PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_CREATE_THREAD;
+    ACCESS_MASK grantedAccess = 0;
+    if (!HasHandleAccessRights(hProc, kRequiredInjectAccess, &grantedAccess)) {
+        wchar_t detailBuf[256]{};
+        swprintf_s(detailBuf,
+            L"Kernel driver (anti-cheat/EDR ObRegisterCallbacks) stripped handle access (granted=0x%08lX); skipping cleanly",
+            static_cast<unsigned long>(grantedAccess));
+        DiagEvent ev{};
+        ev.level    = DiagLevel::Info;
+        ev.category = L"INJECT";
+        ev.event    = L"inject_skipped_kernel_protection";
+        ev.site     = L"InjectDllSameArch";
+        ev.detail   = detailBuf;
+        ev.target   = &targetInfo;
+        LogDiagEventOnce(ev);
+        if (outOutcome) *outOutcome = InjectOutcome::SandboxProtected;
+        CloseHandle(hProc);
+        return false;
+    }
+
     const size_t bytes = (dllFullPath.size() + 1) * sizeof(wchar_t);
     LPVOID remoteMem = VirtualAllocEx(hProc, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remoteMem) {
@@ -598,6 +656,10 @@ bool InjectDllSameArch(
         } else if (KernelSandboxBlockReason sb = QueryProcessKernelSandboxBlock(hProc);
                    sb != KernelSandboxBlockReason::None) {
             logSkippedSandbox(sb);
+        } else if (err == ERROR_ACCESS_DENIED) {
+            // OpenProcess succeeded with full VM_OPERATION rights yet VirtualAllocEx was denied:
+            // a kernel memory filter / anti-cheat / EDR actively blocks remote memory allocation.
+            logSkippedSandbox(KernelSandboxBlockReason::KernelHandleProtection);
         } else {
             LogRenderFailure(DiagLevel::Error, L"INJECT", L"virtual_alloc_failed", L"InjectDllSameArch",
                 L"VirtualAllocEx failed in target process; memory protection or EDR policy may block injection",
@@ -662,6 +724,8 @@ bool InjectDllSameArch(
                 } else if (KernelSandboxBlockReason sb = QueryProcessKernelSandboxBlock(hProc);
                            sb != KernelSandboxBlockReason::None) {
                     logSkippedSandbox(sb);
+                } else if (err == ERROR_ACCESS_DENIED) {
+                    logSkippedSandbox(KernelSandboxBlockReason::KernelHandleProtection);
                 } else {
                     LogRenderFailure(DiagLevel::Error, L"INJECT", L"create_remote_thread_failed", L"InjectDllSameArch",
                         L"CreateRemoteThread failed; process may enforce thread creation mitigation or EDR block",
@@ -673,6 +737,8 @@ bool InjectDllSameArch(
         DWORD err = GetLastError();
         if (IsProcessHandleTerminatingOrExited(hProc)) {
             if (outOutcome) *outOutcome = InjectOutcome::TargetExited;
+        } else if (err == ERROR_ACCESS_DENIED) {
+            logSkippedSandbox(KernelSandboxBlockReason::KernelHandleProtection);
         } else {
             LogRenderFailure(DiagLevel::Error, L"INJECT", L"write_process_memory_failed", L"InjectDllSameArch",
                 L"WriteProcessMemory failed writing hook DLL path into target process",

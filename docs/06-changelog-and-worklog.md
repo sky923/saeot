@@ -782,3 +782,21 @@
 |---|---|
 | **Release 빌드 & 관리자 설치 패키지 (`x64` · `x86` · `ARM64` CI)** | 0 경고 · 0 에러 (`/MT` 정적 링크, `sizeof(SaeotSharedControl)==760` 전방 호환 유지) |
 | **핵심 자동화 검증 스위트 (`saeot_tests.exe`)** | **x64 52/52 PASS · x86 52/52 PASS** (`EnableTraceLog` 기본 OFF / 오류 전용 항상 ON / 타이틀바 Normal·Max 0px 정렬 검증 포함) |
+
+---
+
+## 28. v1.4.18 커널 안티치트/EDR 핸들 권한 박탈(`ObRegisterCallbacks`)·PPL 일반 감지 & OS 애니메이션 연동 레거시 타이틀바 전환 (`2026-12-12`)
+
+### 28.1 핵심 변경 요약
+
+| 영역 | 요구사항 / 문제 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **커널 안티치트/EDR 핸들 보호 & PPL 사전 일반 감지** | Riot Vanguard(`vgm.exe`) 및 Vanguard 커널 드라이버(`vgk.sys` `ObRegisterCallbacks`) 보호 게임(`valorant.exe`, `valorant-win64-shipping.exe`, `epicwebhelper.exe`)에서 `VirtualAllocEx` `Win32 5` 및 5회 재시도 오류(`inject_retries_exhausted`) 반복 발생 | `HasHandleAccessRights()`(`NtQueryObject(ObjectBasicInformation)`)로 열린 핸들의 실제 `GrantedAccess`를 `VirtualAllocEx` 전에 사전 검사해 커널 핸들 권한 박탈 프로세스를 게임 이름 하드코딩 없이 일반 감지 + `NtQueryInformationProcess(ProcessProtectionInformation)` PPL 감지 추가 → 0회 재시도·`saeot_errors.jsonl` 미기록(`Info` 1회)으로 즉시 안전 정착. `vgm.exe`, `easyanticheat_eos.exe`, `start_protected_game.exe`, `beclient*`, `faceit*`, `gamemon*`, `xhunter1.exe`, `saeot_setup.exe` 필수 제외 추가 (`src/common/saeot_process_probe.h/.cpp`, `src/common/saeot_config.cpp`, `src/service/injector.cpp`, `src/hook/process_hook.cpp`) |
+| **OS 창 애니메이션 연동 레거시 타이틀바 전환 타이밍** | 최대화·최소화 애니메이션이 켜진 경우에만 애니메이션 재생 시간만큼 원본 타이틀→컬러 이모지 전환을 늦추고, 애니메이션이 꺼져 있으면 즉시 전환 | `IsWindowMinMaxAnimationEnabled()`(`SPI_GETANIMATION::iMinAnimate` & `SPI_GETCLIENTAREAANIMATION` 실시간 조회) 및 `HandoffSettleMode`(`None` / `QuickFrame 16ms` / `MinMaxAnimation`) 도입: 애니메이션 ON 시 Windows 11 창 애니메이션 재생 시간(`270ms`) 대기 후 전환(이중 타이머 리셋 방지), 애니메이션 OFF 시 `0ms` 동기 즉시 전환 (`src/hook/titlebar_hook.cpp`) |
+
+### 28.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 관리자 설치 패키지 (`x64` · `x86` · `ARM64` CI)** | 0 경고 · 0 에러 (`/MT` 정적 링크, `saeot_hook` 함수 로컬 정적 TLS 0건 유지) |
+| **핵심 자동화 검증 스위트 (`saeot_tests.exe`)** | **x64 52/52 PASS · x86 52/52 PASS** (`HasHandleAccessRights` 권한 박탈 핸들 vs 정상 핸들 검증, OS 애니메이션 활성/비활성 타이틀바 전환 타이밍 검증 포함) |

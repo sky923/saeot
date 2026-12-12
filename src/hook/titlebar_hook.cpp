@@ -24,10 +24,22 @@ constexpr UINT_PTR kSettleTimerId      = 0x5A301u;
 constexpr UINT_PTR kWatchdogTimerId    = 0x5A303u;
 constexpr UINT     kMsgOverlayReveal   = WM_APP + 0x5A1;
 constexpr UINT     kMsgOverlaySync     = WM_APP + 0x5A2;
-// Frame-paced (16ms = 1 VSync) stability check: ZERO artificial sleep between native DWM
-// caption and color-emoji overlay modes!
+// Transition settle timing:
+// - When Windows Minimize/Maximize window animations are ENABLED, wait for Windows 11's ~250ms
+//   DWM transition animation (+ 1 VSync margin = 270ms) before switching back to the color-emoji
+//   overlay so the overlay never pops in mid-scale.
+// - When animations are DISABLED, Maximize/Restore switches IMMEDIATELY (0ms delay)!
+// - Non-animation geometry/display settles (WM_DPICHANGED / WM_DISPLAYCHANGE / stability poll)
+//   use a 1-frame (16ms) check.
+constexpr UINT     kMinMaxAnimSettleMs = 270u;
 constexpr UINT     kSettlePollMs       = 16u;
 constexpr UINT     kWatchdogIntervalMs = 50u;
+
+enum class HandoffSettleMode : uint8_t {
+    None = 0,        // Stay hidden until restored (SC_MINIMIZE, SW_HIDE, cloaked, Snap Bar hover)
+    QuickFrame,      // 1-frame settle (16ms): WM_DPICHANGED, WM_DISPLAYCHANGE, Win+Tab, external drift
+    MinMaxAnimation, // Minimize/Maximize/Restore/Snap animation: kMinMaxAnimSettleMs if enabled, else 0ms immediate
+};
 
 // Dynamic UxTheme & DWM API declarations (zero new static DLL imports in saeot_hook!)
 struct SaeotWtaOptions {
@@ -142,12 +154,35 @@ struct TitlebarGuard {
     ~TitlebarGuard() noexcept { AdjustTitlebarReentrancyDepth(-1); }
 };
 
-UINT GetSettleDelayMs() noexcept {
-    return kSettlePollMs;
+// Queries live Windows 11 Minimize/Maximize window animation preference.
+// Honors BOTH "Animate windows when minimizing and maximizing" (SPI_GETANIMATION::iMinAnimate)
+// AND Settings -> Accessibility -> Visual effects -> "Animation effects" (SPI_GETCLIENTAREAANIMATION).
+bool IsWindowMinMaxAnimationEnabled() noexcept {
+    ANIMATIONINFO ai{};
+    ai.cbSize = sizeof(ai);
+    if (SystemParametersInfoW(SPI_GETANIMATION, sizeof(ai), &ai, 0) && ai.iMinAnimate == 0) {
+        return false;
+    }
+    BOOL clientAnim = TRUE;
+    if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &clientAnim, 0) && !clientAnim) {
+        return false;
+    }
+    return true;
+}
+
+UINT ResolveSettleDelayMs(HandoffSettleMode mode) noexcept {
+    switch (mode) {
+        case HandoffSettleMode::MinMaxAnimation:
+            return IsWindowMinMaxAnimationEnabled() ? kMinMaxAnimSettleMs : 0u;
+        case HandoffSettleMode::QuickFrame:
+            return kSettlePollMs;
+        default:
+            return 0u;
+    }
 }
 
 void SafeUpdateTitlebar(HWND hwnd, UINT msg, WPARAM wParam, DWORD* outExCode);
-void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, bool scheduleSettle) noexcept;
+void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, HandoffSettleMode settleMode, bool markIconic = false) noexcept;
 
 void SetNativeCaptionHidden(HWND hwnd, bool hide) noexcept {
     if (!g_pSetWindowThemeAttribute || !hwnd || !IsWindow(hwnd)) return;
@@ -240,11 +275,34 @@ bool IsCursorAtScreenSnapEdge(UINT dpi) noexcept {
 //   1. Hides the layered overlay immediately (zero chance of wrong scale / floating position!)
 //   2. Clears WTNCA_NODRAWCAPTION so dwm.exe draws the title natively inside hwnd's own visual
 //      in 100% hardware transform lockstep!
-void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, bool scheduleSettle) noexcept {
+void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, HandoffSettleMode settleMode, bool markIconic) noexcept {
     if (!hwnd) return;
+    const bool scheduleSettle = (settleMode != HandoffSettleMode::None);
+    const UINT settleMs = ResolveSettleDelayMs(settleMode);
+    if (settleMode == HandoffSettleMode::MinMaxAnimation && settleMs == 0u) {
+        // Minimize/Maximize animations are DISABLED: switch immediately with zero handoff delay!
+        HWND overlayHwnd = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(g_overlayMutex);
+            auto it = g_overlays.find(hwnd);
+            if (it == g_overlays.end() || !it->second.overlayHwnd) return;
+            overlayHwnd = it->second.overlayHwnd;
+            if (!keepInSizeMove) {
+                it->second.inSizeMove     = false;
+                it->second.snapBarEngaged = false;
+            }
+            it->second.inHandoff       = false;
+            it->second.settleUntilTick = 0;
+        }
+        TitlebarGuard guard;
+        KillTimer(overlayHwnd, kSettleTimerId);
+        return;
+    }
+
     HWND overlayHwnd = nullptr;
     bool needRestoreCaption = false;
-    UINT settleMs = GetSettleDelayMs();
+    bool needStartTimer = false;
+    UINT timerDelayMs = settleMs;
 
     {
         std::lock_guard<std::mutex> lock(g_overlayMutex);
@@ -257,6 +315,14 @@ void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, bool scheduleSettle) noe
             st.inSizeMove     = false;
             st.snapBarEngaged = false;
         }
+        if (markIconic) {
+            st.wasIconic = true;
+        }
+        const ULONGLONG nowTick = GetTickCount64();
+        const bool alreadyWaitingAnim =
+            st.inHandoff && scheduleSettle && st.settleUntilTick > nowTick &&
+            (st.settleUntilTick - nowTick) >= (settleMs > 40u ? settleMs - 40u : 0u);
+
         st.inHandoff = true;
         st.visible   = false;
         if (st.captionHidden) {
@@ -264,8 +330,17 @@ void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, bool scheduleSettle) noe
             needRestoreCaption = true;
         }
         if (scheduleSettle) {
-            st.settleUntilTick = GetTickCount64() + settleMs;
             GetWindowRect(hwnd, &st.settleCheckRc);
+            if (!alreadyWaitingAnim) {
+                const ULONGLONG targetTick = nowTick + settleMs;
+                if (targetTick > st.settleUntilTick) {
+                    st.settleUntilTick = targetTick;
+                }
+                timerDelayMs = static_cast<UINT>(std::max<ULONGLONG>(
+                    kSettlePollMs,
+                    (st.settleUntilTick > nowTick) ? (st.settleUntilTick - nowTick) : settleMs));
+                needStartTimer = true;
+            }
         } else {
             st.settleUntilTick = 0;
         }
@@ -277,10 +352,10 @@ void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, bool scheduleSettle) noe
     if (needRestoreCaption) {
         SetNativeCaptionHidden(hwnd, false);
     }
-    if (scheduleSettle) {
-        SetTimer(overlayHwnd, kSettleTimerId, settleMs, nullptr);
-    } else {
+    if (!scheduleSettle) {
         KillTimer(overlayHwnd, kSettleTimerId);
+    } else if (needStartTimer) {
+        SetTimer(overlayHwnd, kSettleTimerId, timerDelayMs, nullptr);
     }
 }
 
@@ -326,7 +401,7 @@ void HandleInteractiveDragStep(HWND hwnd, const WINDOWPOS* wp) noexcept {
                 auto it = g_overlays.find(hwnd);
                 if (it != g_overlays.end()) it->second.snapBarEngaged = true;
             }
-            EnterNativeHandoff(hwnd, /*keepInSizeMove=*/true, /*scheduleSettle=*/false);
+            EnterNativeHandoff(hwnd, /*keepInSizeMove=*/true, HandoffSettleMode::None);
         }
         return;
     }
@@ -396,7 +471,7 @@ void HandleEnterSizeMove(HWND hwnd) noexcept {
             auto it = g_overlays.find(hwnd);
             if (it != g_overlays.end()) it->second.snapBarEngaged = true;
         }
-        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/true, /*scheduleSettle=*/false);
+        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/true, HandoffSettleMode::None);
     }
 }
 
@@ -423,9 +498,24 @@ void HandleExitSizeMove(HWND hwnd) noexcept {
     if (!tracked) return;
 
     if (needSnapSettle) {
-        // Released on Snap Bar or screen edge -> Snap / Maximize animation is playing!
-        // Keep native DWM caption active until DWM animation finishes, then restore color emoji!
-        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/false, /*scheduleSettle=*/true);
+        if (IsWindowMinMaxAnimationEnabled()) {
+            // Released on Snap Bar or screen edge while animations are enabled:
+            // keep native DWM caption active for the animation duration, then restore color emoji!
+            EnterNativeHandoff(hwnd, /*keepInSizeMove=*/false, HandoffSettleMode::MinMaxAnimation);
+        } else {
+            // Animations disabled: switch back to color-emoji titlebar immediately (0ms)!
+            {
+                std::lock_guard<std::mutex> lock(g_overlayMutex);
+                auto it = g_overlays.find(hwnd);
+                if (it != g_overlays.end()) {
+                    it->second.inHandoff       = false;
+                    it->second.settleUntilTick = 0;
+                }
+            }
+            DWORD ex = 0;
+            SafeUpdateTitlebar(hwnd, kMsgOverlayReveal, 0, &ex);
+            if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::ExitSizeMoveInstant", ex);
+        }
     } else {
         // Normal 1:1 drag/resize finished cleanly in open desktop space: overlay never hid once;
         // perform one exact final geometry sync!
@@ -480,16 +570,21 @@ LRESULT CALLBACK TitlebarCallWndProc(int nCode, WPARAM wParam, LPARAM lParam) {
                 }
             } else if (cw->message == WM_SYSCOMMAND) {
                 const UINT sc = static_cast<UINT>(cw->wParam & 0xFFF0u);
-                if (sc == SC_MINIMIZE || sc == SC_MAXIMIZE || sc == SC_RESTORE) {
+                if (sc == SC_MINIMIZE) {
                     if (IsOverlayTrackedWindow(cw->hwnd)) {
                         LastErrorGuard errGuard;
-                        EnterNativeHandoff(cw->hwnd, false, sc != SC_MINIMIZE);
+                        EnterNativeHandoff(cw->hwnd, false, HandoffSettleMode::None, /*markIconic=*/true);
+                    }
+                } else if (sc == SC_MAXIMIZE || sc == SC_RESTORE) {
+                    if (IsOverlayTrackedWindow(cw->hwnd) && IsWindowMinMaxAnimationEnabled()) {
+                        LastErrorGuard errGuard;
+                        EnterNativeHandoff(cw->hwnd, false, HandoffSettleMode::MinMaxAnimation);
                     }
                 }
             } else if (cw->message == WM_DPICHANGED || cw->message == WM_DISPLAYCHANGE) {
                 if (IsOverlayTrackedWindow(cw->hwnd)) {
                     LastErrorGuard errGuard;
-                    EnterNativeHandoff(cw->hwnd, false, true);
+                    EnterNativeHandoff(cw->hwnd, false, HandoffSettleMode::QuickFrame);
                 }
             }
         }
@@ -606,8 +701,10 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
 
             RECT curWinRc{};
             GetWindowRect(owner, &curWinRc);
+            const ULONGLONG nowTick = GetTickCount64();
             bool stillBusy = false;
             bool stillInSnapBar = false;
+            UINT nextDelayMs = kSettlePollMs;
             {
                 std::lock_guard<std::mutex> lock(g_overlayMutex);
                 auto it = g_overlays.find(owner);
@@ -619,11 +716,17 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
                 if (st.snapBarEngaged || (st.inSizeMove && IsTopSnapBarActiveForDrag(st.snapBarEngaged, st.lastDpi))) {
                     st.snapBarEngaged = true;
                     stillInSnapBar = true;
-                } else if (!st.inSizeMove && !EqualRect(&curWinRc, &st.settleCheckRc)) {
-                    // Non-drag DWM animation/resize still in progress -> wait another settle period
-                    st.settleCheckRc   = curWinRc;
-                    st.settleUntilTick = GetTickCount64() + GetSettleDelayMs();
+                } else if (st.settleUntilTick != 0 && nowTick < st.settleUntilTick) {
+                    // Animation playback duration has not elapsed yet -> keep waiting for remaining duration
+                    st.settleCheckRc = curWinRc;
+                    nextDelayMs = static_cast<UINT>(std::clamp<ULONGLONG>(st.settleUntilTick - nowTick, kSettlePollMs, 500ULL));
                     stillBusy = true;
+                } else if (!st.inSizeMove && !EqualRect(&curWinRc, &st.settleCheckRc)) {
+                    // Window rect changed on final frame -> poll 1 more frame (16ms) until stable
+                    st.settleCheckRc   = curWinRc;
+                    st.settleUntilTick = nowTick + kSettlePollMs;
+                    nextDelayMs        = kSettlePollMs;
+                    stillBusy          = true;
                 } else {
                     st.inHandoff       = false;
                     st.settleUntilTick = 0;
@@ -634,7 +737,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
                 return 0;
             }
             if (stillBusy) {
-                SetTimer(hwndOverlay, kSettleTimerId, GetSettleDelayMs(), nullptr);
+                SetTimer(hwndOverlay, kSettleTimerId, nextDelayMs, nullptr);
                 return 0;
             }
             KillTimer(hwndOverlay, kSettleTimerId);
@@ -650,11 +753,11 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
                 return 0;
             }
             if (!IsWindowVisible(owner) || IsIconic(owner) || IsWindowCloaked(owner)) {
-                EnterNativeHandoff(owner, false, false);
+                EnterNativeHandoff(owner, false, HandoffSettleMode::None, IsIconic(owner) != FALSE);
                 return 0;
             }
             if (IsShellMultitaskingOrSnapActive()) {
-                EnterNativeHandoff(owner, false, true);
+                EnterNativeHandoff(owner, false, HandoffSettleMode::QuickFrame);
                 return 0;
             }
 
@@ -684,11 +787,11 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
                     auto it = g_overlays.find(owner);
                     if (it != g_overlays.end()) it->second.snapBarEngaged = true;
                 }
-                EnterNativeHandoff(owner, /*keepInSizeMove=*/true, /*scheduleSettle=*/false);
+                EnterNativeHandoff(owner, /*keepInSizeMove=*/true, HandoffSettleMode::None);
                 return 0;
             }
             if (driftedOutsideDrag) {
-                EnterNativeHandoff(owner, false, true);
+                EnterNativeHandoff(owner, false, HandoffSettleMode::QuickFrame);
             }
             return 0;
         }
@@ -1131,24 +1234,17 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     if (IsExcludedCustomChromeClass(hwnd)) return;
 
     if (triggerMsg == WM_DPICHANGED || triggerMsg == WM_DISPLAYCHANGE) {
-        EnterNativeHandoff(hwnd, false, true);
+        EnterNativeHandoff(hwnd, false, HandoffSettleMode::QuickFrame);
         return;
     }
 
     if ((triggerMsg == WM_SHOWWINDOW && wParam == FALSE) || !IsWindowVisible(hwnd) || IsIconic(hwnd)) {
-        {
-            std::lock_guard<std::mutex> lock(g_overlayMutex);
-            auto it = g_overlays.find(hwnd);
-            if (it != g_overlays.end() && IsIconic(hwnd)) {
-                it->second.wasIconic = true;
-            }
-        }
-        EnterNativeHandoff(hwnd, false, false);
+        EnterNativeHandoff(hwnd, false, HandoffSettleMode::None, IsIconic(hwnd) != FALSE);
         return;
     }
 
     if (IsShellMultitaskingOrSnapActive()) {
-        EnterNativeHandoff(hwnd, false, true);
+        EnterNativeHandoff(hwnd, false, HandoffSettleMode::QuickFrame);
         return;
     }
 
@@ -1156,7 +1252,7 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     if (!g_pSetWindowThemeAttribute || !g_pDwmGetWindowAttribute) return;
 
     if (IsWindowCloaked(hwnd)) {
-        EnterNativeHandoff(hwnd, false, false);
+        EnterNativeHandoff(hwnd, false, HandoffSettleMode::None);
         return;
     }
 
@@ -1274,10 +1370,16 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
             st.wasIconic       = false;
             st.lastWinRc       = ownerWinRc;
 
-            if (triggerMsg != kMsgOverlayReveal && (isZoomOrRestore || isSizeJump)) {
+            const bool minMaxAnimEnabled = IsWindowMinMaxAnimationEnabled();
+            if (triggerMsg != kMsgOverlayReveal && (isZoomOrRestore || isSizeJump) && minMaxAnimEnabled) {
+                st.settleCheckRc = ownerWinRc;
                 triggerHandoff = true;
                 overlayHwnd = nullptr;
-            } else if (triggerMsg != kMsgOverlayReveal && (st.inHandoff || (st.settleUntilTick != 0 && nowTick < st.settleUntilTick))) {
+            } else if (triggerMsg != kMsgOverlayReveal &&
+                       ((st.settleUntilTick != 0 && nowTick < st.settleUntilTick) ||
+                        (st.inHandoff && st.settleUntilTick != 0))) {
+                // Active animation/display settle timer is still running -> refresh target rect and stay in native DWM
+                st.settleCheckRc = ownerWinRc;
                 overlayHwnd = nullptr;
             } else {
                 st.inHandoff       = false;
@@ -1337,12 +1439,12 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     }
 
     if (triggerSnapBarHandoff) {
-        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/true, /*scheduleSettle=*/false);
+        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/true, HandoffSettleMode::None);
         return;
     }
 
     if (triggerHandoff) {
-        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/false, /*scheduleSettle=*/true);
+        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/false, HandoffSettleMode::MinMaxAnimation);
         return;
     }
 
@@ -1406,14 +1508,14 @@ inline void PreHandleDefProcTransition(HWND hwnd, UINT msg, WPARAM wParam) noexc
     if (msg == WM_SYSCOMMAND) {
         const UINT sc = static_cast<UINT>(wParam & 0xFFF0u);
         if (sc == SC_MINIMIZE) {
-            EnterNativeHandoff(hwnd, false, false);
-        } else if (sc == SC_MAXIMIZE || sc == SC_RESTORE) {
-            EnterNativeHandoff(hwnd, false, true);
+            EnterNativeHandoff(hwnd, false, HandoffSettleMode::None, /*markIconic=*/true);
+        } else if ((sc == SC_MAXIMIZE || sc == SC_RESTORE) && IsWindowMinMaxAnimationEnabled()) {
+            EnterNativeHandoff(hwnd, false, HandoffSettleMode::MinMaxAnimation);
         }
         return;
     }
     if (msg == WM_DPICHANGED || msg == WM_DISPLAYCHANGE) {
-        EnterNativeHandoff(hwnd, false, true);
+        EnterNativeHandoff(hwnd, false, HandoffSettleMode::QuickFrame);
         return;
     }
     if (msg != WM_NCPAINT && msg != WM_NCACTIVATE && msg != WM_SETTEXT && msg != WM_THEMECHANGED) return;
@@ -1537,10 +1639,12 @@ BOOL WINAPI Hook_ShowWindow(HWND hwnd, int nCmdShow) {
         }
         if (sameThread) {
             if (nCmdShow == SW_MINIMIZE || nCmdShow == SW_SHOWMINIMIZED || nCmdShow == SW_FORCEMINIMIZE || nCmdShow == SW_HIDE) {
-                EnterNativeHandoff(hwnd, false, false);
-            } else if (nCmdShow == SW_MAXIMIZE || nCmdShow == SW_SHOWMAXIMIZED || nCmdShow == SW_RESTORE ||
-                       (nCmdShow == SW_SHOWNORMAL && (IsIconic(hwnd) || IsZoomed(hwnd)))) {
-                EnterNativeHandoff(hwnd, false, true);
+                const bool isMin = (nCmdShow != SW_HIDE);
+                EnterNativeHandoff(hwnd, false, HandoffSettleMode::None, isMin);
+            } else if ((nCmdShow == SW_MAXIMIZE || nCmdShow == SW_SHOWMAXIMIZED || nCmdShow == SW_RESTORE ||
+                        (nCmdShow == SW_SHOWNORMAL && (IsIconic(hwnd) || IsZoomed(hwnd)))) &&
+                       IsWindowMinMaxAnimationEnabled()) {
+                EnterNativeHandoff(hwnd, false, HandoffSettleMode::MinMaxAnimation);
             }
         }
     }

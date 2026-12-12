@@ -62,7 +62,8 @@ flowchart LR
     EVT["창 이동 / 크기 / 전환 이벤트"] --> KIND{"변환 유형 판별"}
     KIND -->|"일반 1:1 드래그 · 테두리 리사이즈"| LOCK["Smart 1:1 Lockstep\nWH_CALLWNDPROC(WM_WINDOWPOSCHANGING)\n오버레이 0px 동기 이동 (컬러 이모지 유지)"]
     KIND -->|"상단 Snap Bar (<=24dp) · 가장자리 스냅\n최대화 · 최소화 · 화면 회전 · Win+Tab"| HAND["Targeted Native DWM Handoff\n즉시 SW_HIDE + WTNCA_NODRAWCAPTION=0\n(DWM 스케일·회전·축소판 100% 네이티브)"]
-    HAND -->|"200dp 하향 복귀 또는\n애니메이션 정착 완료"| RESTORE["오버레이 정확 좌표 복원\n(컬러 이모지 재표시)"]
+    HAND -->|"OS 애니메이션 ON (최대화·복원·스냅)"| WAIT["애니메이션 재생 시간(270ms) 대기 후\n오버레이 0px 원본 정렬 복원"]
+    HAND -->|"OS 애니메이션 OFF 또는\nSnap Bar 200dp 하향 복귀"| INSTANT["0ms 즉시 동기 전환\n(오버레이 0px 원본 정렬 복원)"]
 ```
 
 | 단계 | 구현 상세 |
@@ -70,5 +71,5 @@ flowchart LR
 | **초경량 필터 & 스레드 훅** | `DefWindowProcW/A`, `DefDlgProcW`, `ShowWindow`, `SetWindowTextW/A` + 소유 스레드 `WH_CALLWNDPROC` & `WH_CALLWNDPROCRET` (`conhost.exe` 커스텀 WndProc 포함) |
 | **네이티브 크롬 100% 보존** | `DWMWA_ALLOW_NCPAINT`를 사용하지 않고 `SetWindowThemeAttribute(WTNCA_NODRAWCAPTION)`만 적용 — Windows 11 1px 둥근 테두리·강조색·`conhost.exe` 어두운 GDI 영역 100% 보존 |
 | **Smart 1:1 Lockstep (일반 이동)** | `WM_WINDOWPOSCHANGING` 시점에 크기 불변(`SWP_NOSIZE` 또는 `cx/cy` 동일) 이동을 즉시 감지해 `overlayHwnd`를 동기 이동 — 일반 드래그·리사이즈 중 컬러 이모지 깜빡임·지연 **0px** |
-| **Targeted Native DWM Handoff** | 상단 Snap Layouts 바(`pt.y <= top+24dp`, `200dp` 히스테리시스 자동 복원), 화면 가장자리 스냅, 최대화/최소화, `WM_DPICHANGED`/`WM_DISPLAYCHANGE`(회전), `DWMWA_CLOAKED`, `Win+Tab`/`Alt+Tab`에서만 즉시 네이티브 DWM 캡션으로 전환 후 정착 시 복원 |
-| **즉시 복구 & 설정 창 지원** | 비활성화/언로드 시 오버레이 파괴 및 `WTNCA_NODRAWCAPTION = 0` 복원 (`EnableTitlebarEmoji=1` 토글 가능, `ApplyToTray=1` 시 설정 창 자체에도 적용) |
+| **Targeted Native DWM Handoff & 애니메이션 연동 전환** | 상단 Snap Layouts 바(`pt.y <= top+24dp`, `200dp` 하향 복귀 시 즉시 복원), 화면 가장자리 스냅, 최대화/최소화, `WM_DPICHANGED`/`WM_DISPLAYCHANGE`(1프레임 `16ms`), `DWMWA_CLOAKED`, `Win+Tab`/`Alt+Tab`에서만 네이티브 DWM 캡션으로 인계. 최대화·복원·스냅은 `SPI_GETANIMATION`·`SPI_GETCLIENTAREAANIMATION`을 실시간 조회해 **OS 애니메이션 활성 시 270ms(애니메이션 재생 시간) 대기 후 전환**, **비활성 시 0ms 즉시 전환** |
+| **원본 DWM 0px 픽셀 정렬 & 즉시 복구** | `IsZoomed(hwnd)` 기반 Normal(`+30dp`/`+9dp`)·Maximized(`+23dp`/`+2dp`) 및 아이콘 유무별 1:1 좌표 일치. 비활성화/언로드 시 오버레이 파괴 및 `WTNCA_NODRAWCAPTION = 0` 복원 (`EnableTitlebarEmoji=1` 토글, `ApplyToTray=1` 시 설정 창 자체에도 적용) |

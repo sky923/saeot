@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v1.4.17-experimental";
+  const FALLBACK_TAG = "v1.4.18-experimental";
   const CACHE_KEY = "saeot_gh_cache_v2";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -190,8 +190,8 @@
       "diag.ex.3.d": "고권한 앱·보안 보호 프로세스(PPL/안티치트) 또는 종료 중인 프로세스로 인한 접근 거부를 정확히 구분해 설명합니다.",
       "diag.sb.eyebrow": "KERNEL SANDBOX & PRIVACY",
       "diag.sb.title": "건드리지 않아야 할 프로세스는 커널 수준에서 안전 보호",
-      "diag.sb.1.t": "CIG · Win32kLockdown · Untrusted 자동 감지",
-      "diag.sb.1.d": "MicrosoftSignedOnly(Chrome/Edge), DisallowWin32kSystemCalls(Firefox 콘텐츠), Untrusted 토큰 프로세스는 커널 정책을 존중해 자동 건너뜁니다.",
+      "diag.sb.1.t": "CIG · Win32kLockdown · PPL · 커널 안티치트 자동 감지",
+      "diag.sb.1.d": "MicrosoftSignedOnly(Chrome/Edge), DisallowWin32kSystemCalls(Firefox), PPL 및 ObRegisterCallbacks 커널 안티치트/EDR 핸들 보호 프로세스는 원격 메모리에 접근하지 않고 자동 건너뜁니다.",
       "diag.sb.2.t": "외부 자동 전송 없음 (100% 로컬)",
       "diag.sb.2.d": "모든 진단 로그는 사용자 PC 로컬 폴더에만 저장되며 외부 서버로 전송되지 않습니다. 언제든 설정 창 [진단 로그...]에서 초기화할 수 있습니다.",
       "diag.sb.3.t": "GetLastError() 전역 무결성 보존",
@@ -402,8 +402,8 @@
       "diag.ex.3.d": "Distinguishes elevated targets, protected security/anti-cheat processes (PPL), and processes exiting normally mid-attachment.",
       "diag.sb.eyebrow": "KERNEL SANDBOX & PRIVACY",
       "diag.sb.title": "Kernel-Level Respect for Protected Processes & Privacy",
-      "diag.sb.1.t": "CIG · Win32kLockdown · Untrusted Detection",
-      "diag.sb.1.d": "Automatically skips MicrosoftSignedOnly (Chrome/Edge), DisallowWin32kSystemCalls (Firefox content), and Untrusted lockdown tokens cleanly.",
+      "diag.sb.1.t": "CIG · Win32kLockdown · PPL · Kernel Anti-Cheat Detection",
+      "diag.sb.1.d": "Automatically skips MicrosoftSignedOnly (Chrome/Edge), DisallowWin32kSystemCalls (Firefox), PPL, and ObRegisterCallbacks kernel anti-cheat/EDR protected processes without touching remote memory.",
       "diag.sb.2.t": "Zero Network Telemetry (100% Local)",
       "diag.sb.2.d": "Diagnostic logs remain strictly on your local disk and are never uploaded. Clear them anytime inside the Settings Diagnostic Inspector.",
       "diag.sb.3.t": "Global GetLastError() Preservation",
