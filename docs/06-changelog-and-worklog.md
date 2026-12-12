@@ -612,3 +612,38 @@
 - **빌드 & 패키징**: x64 + x86 Release 0 경고 0 에러 빌드 및 `v1.4.10-preview` ZIP 패키징 완료.
 - **자동화 테스트**: x64 및 x86 모두 **177 PASSED, 0 FAILED** (SEH 폴트 0건).
 - **실환경 재현 검증**: `shellext.dll` 전이 로드 단독 재현 **10/10 즉시 통과**, 실제 Windows 11 `conhost.exe` 라이브 드래그 이동 테스트 오차 **0px (`LIVE_CONHOST_DRAG_PASS`)**.
+
+---
+
+## 21. v1.4.11 실험적 버전 전환·분리형 진단 로깅·고도화 검사 창·배포 페이지 리뉴얼 및 `SystemSettings.exe` 크래시 해결 (`2026-12-12`)
+
+### 21.1 배경 및 `SystemSettings.exe` 크래시 근본 원인 분석
+1. **호환성 개선을 위한 실험적 버전 체계 및 구조화 진단 필요성**:
+   - 다양한 Windows 11 프로그램에서 발생하는 간헐적 실행 실패·렌더링 이상 원인을 신속히 추적·해결할 수 있도록, 프리 릴리스 표기를 **실험적 버전(Experimental Version)**으로 전환하고 암묵적 동의 기반 사용자 약관 및 AI·개발자 친화적 JSONL 진단 로깅/실시간 알림 체계를 구축했습니다.
+2. **`SystemSettings.exe` 실행 시 `0x0000000000000000` 메모리 읽기 불가(`0xC0000005`) 크래시**:
+   - Windows Error Reporting(`Report.wer`) 및 `SystemSettings.DataModel.dll` 디스어셈블리 분석 결과, 오류 위치는 `SystemSettings.DataModel.dll+0x10144`였습니다.
+   - `settingsenvironmentdatabaseserver.cpp`는 먼저 `LoadLibraryExW(L"SettingsEnvironment.dll", nullptr, 0x4000)`을 호출한 뒤 `GetLastError()`가 `ERROR_MOD_NOT_FOUND(126)` (`HRESULT 0x8007007E`)인지 검사하고, 해당 에러일 때만 `shell32.dll` 서수 `0x394` 폴백을 호출해 `[rbx+0x58]` 포인터를 초기화합니다.
+   - 그런데 `saeot_hook64.dll`의 `Hook_LoadLibraryExW` 종료부에서 호출한 `AdjustLoadLibraryDepth(-1)` → `ReadHookTlsBits()` 내부의 Win32 `TlsGetValue()`가 성공 시마다 호출 스레드의 `TEB->LastErrorValue`를 무조건 `0`(`ERROR_SUCCESS`)으로 덮어썼습니다. 그 결과 `LoadLibraryExW` 실패 후 `GetLastError()`가 `0`으로 변질되어 `shell32.dll` 폴백이 건너뛰어졌고, 직후 `[rbx+0x58]`의 `NULL` 포인터를 역참조하며 크래시가 발생했습니다.
+
+### 21.2 수정 및 구현 내역
+- **실험적 버전 용어 전환 및 사용자 약관 (`lang/ko.lang`, `lang/en.lang`, `src/common/saeot_i18n.cpp`, `src/cli/main.cpp`, `src/tray/main.cpp`, `scripts/install.ps1`, `.github/workflows/build-release.yml`, `README.md`)**:
+  - 전 UI·CLI·설치 스크립트·릴리스 워크플로의 프리 릴리스 표기를 **실험적 버전 (`Experimental Version`)**으로 통일했습니다.
+  - 필수 제외 대상을 제외한 모든 프로그램의 안정 동작 목표, 로컬 진단 로깅(외부 자동 전송 없음), 실험적 버전 사용 시 암묵적 동의를 명시한 사용자 약관을 작성해 `saeot_cli terms` 및 설정 창 **[사용자 약관...]**에 노출했습니다.
+- **분리형 구조화 JSONL 진단 로깅 & 쉬운 오류 코드 해설 (`src/common/saeot_diag.h/.cpp`, `src/common/saeot_shared.h/.cpp`, `src/hook/*`, `src/service/*`, `src/cli/main.cpp`)**:
+  - 전체 렌더링 시도 이벤트는 `%ProgramData%\saeot\logs\saeot_diag.jsonl`에, 경고·오류·예외(WARN/ERROR/FAULT)는 **별도 파일 `%ProgramData%\saeot\logs\saeot_errors.jsonl`**에 분리 기록하도록 구현했습니다(샌드박스/권한 제한 프로세스는 `%LOCALAPPDATA%\saeot\logs\` 자동 폴백, 핫패스 중복 제거 포함).
+  - 공유 메모리 IPC를 `SaeotSharedControl` v2(`Global\SaeotSharedControl_v2`)로 확장해 진단 실패 발생 시 설정 창 배너와 트레이 알림이 실시간으로 감지·표시하도록 연동했습니다.
+  - `ExplainDiagFailureForUser()`를 구현해 Win32 에러 코드(`5`, `8`, `87`, `126`, `299`, `1455` 등), DirectWrite/COM `HRESULT`(`0x80070005`, `0x88985000`~`0x8898500A` 등), SEH 예외(`0xC0000005`, `0xC00000FD` 등) 및 `saeot` 내부 이벤트를 한국어·영어 일반 사용자 친화적 문장으로 자동 해설하도록 추가했습니다(`saeot_cli logs [clear]` 지원).
+- **설정 창 전용 EBDT 미러 상태 & 진단 로그 검사 창 고도화 (`src/tray/main.cpp`)**:
+  - 기존 단순 `MessageBoxW` 팝업을 대체해 Windows 11 스타일의 전용 커스텀 Win32 모달 창 2종을 구현했습니다:
+    1. **폰트별 EBDT 미러 상태 창 (`ShowEbdtMirrorStatusDialog`)**: 상단 KPI 요약 카드, `ListView`(`LVS_REPORT`) 폰트별 미러 상태·원본/미러 경로 테이블, 상태 필터(`전체`/`준비됨`/`문제 있음`), 원클릭 미러 갱신·캐시 폴더 열기·리포트 복사 기능 제공.
+    2. **호환성 진단 로그 검사 창 (`ShowDiagLogDialog`)**: 상단 상태 배너·심각도 필터(`전체`/`치명적`/`오류`/`경고`), `ListView` 목록 + 하단 **오류 코드 쉬운 해설 카드**(오류 코드 의미·발생 원인·권장 조치·원본 JSON/기술 세부 정보), 로그 폴더 열기·초기화·복사 기능 제공.
+- **배포 페이지(`docs-site/`) 간결화 및 에디토리얼 디자인 리뉴얼 (`docs-site/index.html`, `docs-site/styles.css`, `docs-site/app.js`)**:
+  - 장황한 섹션과 과장된 AI 템플릿 스타일(네온 글로우·장식적 배지 남발)을 걷어내고, 오프화이트 페이퍼 톤·고대비 타이포그래피·정제된 표와 여백 중심의 문서형 에디토리얼 레이아웃으로 재설계했으며, 실험적 버전 안내·진단 로깅·사용자 약관 핵심 사항을 명확히 배치했습니다.
+- **`SystemSettings.exe` 크래시 근본 해결 — 전역 `LastErrorGuard` (`src/hook/hook_state.h/.cpp`, `src/hook/dllmain.cpp`, `src/hook/titlebar_hook.cpp`, `src/hook/process_hook.cpp`)**:
+  - `ReadHookTlsBits()`/`WriteHookTlsBits()` 내부 및 `Hook_LoadLibraryExW`, `OnLdrDllNotification`, `titlebar_hook`, `process_hook`에 RAII `LastErrorGuard`(`GetLastError()`/`SetLastError()`)를 적용해, `TlsGetValue()` 또는 훅 내부 보조 API 호출이 호출 스레드의 Win32 `LastError` 값을 절대 변조하지 않도록 원천 차단했습니다.
+- **회귀 및 기능 자동화 테스트 확대 (`tests/saeot_tests.cpp`)**:
+  - Part J에 `Hook_LoadLibraryExW`의 미존재 DLL(`SettingsEnvironment.dll` 시나리오) `ERROR_MOD_NOT_FOUND(126)` 보존 및 임의 `SetLastError()` 값 유지 회귀 테스트 2항목을 추가하고, `[Test 12]`에 분리형 `saeot_errors.jsonl` 로깅·중복 제거·실시간 IPC 알림·한/영 오류 코드 해설·실험적 버전 사용자 약관 검증 16항목을 추가 — 총 **195항목**.
+
+### 21.3 검증 결과
+- **빌드**: x64 + x86 Release 0 경고 0 에러 빌드 완료 (`v1.4.11-experimental`).
+- **자동화 테스트 (`dist\saeot_tests.exe` & `dist\x86\saeot_tests.exe`)**: x64 및 x86 모두 **195 PASSED, 0 FAILED** (신규 `[Test 12]` 16/16 및 Part J `LastError` 회귀 2/2 포함 전 항목 통과, SEH 폴트 0건).

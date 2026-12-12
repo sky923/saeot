@@ -1,5 +1,6 @@
 #include "d2d_gdiplus_hook.h"
 #include "hook_state.h"
+#include "../common/saeot_diag.h"
 #include "../engine/macos_color_emoji.h"
 
 #include <d2d1.h>
@@ -613,11 +614,15 @@ bool InstallGdiPlusHooks() {
 
     g_targetGdipDrawString = reinterpret_cast<void*>(GetProcAddress(hGdip, "GdipDrawString"));
     if (g_targetGdipDrawString) {
-        if (MH_CreateHook(g_targetGdipDrawString, reinterpret_cast<void*>(&Hook_GdipDrawString),
-                          reinterpret_cast<void**>(&g_origGdipDrawString)) == MH_OK) {
+        MH_STATUS mhGp = MH_CreateHook(g_targetGdipDrawString, reinterpret_cast<void*>(&Hook_GdipDrawString),
+                                       reinterpret_cast<void**>(&g_origGdipDrawString));
+        if (mhGp == MH_OK) {
             MH_QueueEnableHook(g_targetGdipDrawString);
             ok = true;
         } else {
+            LogRenderFailure(DiagLevel::Warn, L"GDIPLUS", L"gdiplus_hook_install_failed", L"InstallGdiPlusHooks",
+                L"MH_CreateHook(GdipDrawString) failed with status " + std::to_wstring(static_cast<int>(mhGp)),
+                static_cast<DWORD>(mhGp), 0, 0, nullptr, GetHookState().shared.IsValid() ? &GetHookState().shared : nullptr, true);
             g_targetGdipDrawString = nullptr;
         }
     }

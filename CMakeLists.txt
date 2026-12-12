@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 1.4.10 LANGUAGES C CXX)
+project(saeot VERSION 1.4.11 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,6 +61,8 @@ add_library(saeot_common STATIC
     src/common/saeot_config.cpp
     src/common/saeot_safety.h
     src/common/saeot_safety.cpp
+    src/common/saeot_diag.h
+    src/common/saeot_diag.cpp
     src/common/saeot_i18n.h
     src/common/saeot_i18n.cpp
     src/common/saeot_process_probe.h

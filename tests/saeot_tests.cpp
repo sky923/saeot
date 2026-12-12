@@ -13,6 +13,7 @@
 #include "../src/common/saeot_process_probe.h"
 #include "../src/common/saeot_safety.h"
 #include "../src/common/saeot_i18n.h"
+#include "../src/common/saeot_diag.h"
 #include "../src/engine/macos_freetype_engine.h"
 #include "../src/engine/macos_color_emoji.h"
 
@@ -1966,6 +1967,23 @@ static void TestLiveGdiAndDirectWriteHooks() {
         if (lctx.result) {
             FreeLibrary(lctx.result);
         }
+
+        // Regression test for SystemSettings.exe (SystemSettings.DataModel.dll+0x10144 NULL deref):
+        // LoadLibraryExW on a missing optional DLL MUST preserve GetLastError() == ERROR_MOD_NOT_FOUND (126),
+        // never clobbered to 0 by TlsGetValue() inside Hook_LoadLibraryExW!
+        SetLastError(ERROR_SUCCESS);
+        HMODULE hMissing = LoadLibraryExW(L"Saeot_NonExistent_SettingsEnvironment_Probe.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        DWORD missingErr = GetLastError();
+        CHECK(hMissing == nullptr && missingErr == ERROR_MOD_NOT_FOUND,
+              "Hook_LoadLibraryExW preserves GetLastError() == ERROR_MOD_NOT_FOUND (126) on missing optional DLL (SystemSettings.exe fix)");
+
+        // Successful LoadLibraryExW must also NOT clobber LastError with ERROR_MOD_NOT_FOUND from AnyLazyFontModuleNeedsHook()
+        SetLastError(ERROR_ALREADY_EXISTS);
+        HMODULE hUser32 = LoadLibraryExW(L"user32.dll", nullptr, 0);
+        DWORD okErr = GetLastError();
+        CHECK(hUser32 != nullptr && okErr != ERROR_MOD_NOT_FOUND,
+              "Hook_LoadLibraryExW does not clobber LastError with ERROR_MOD_NOT_FOUND on successful load");
+        if (hUser32) FreeLibrary(hUser32);
     }
 
     CHECK(pBroken() == FALSE, "SEH Circuit Breaker remained untouched (zero faults/crashes)");
@@ -2468,6 +2486,155 @@ int main(int argc, char** argv) {
             rawFac->Release();
         }
     }
+    // ========================================================================
+    // Test 12: Structured AI-Friendly Diagnostic Logging, Failure Alerts & Terms
+    // ========================================================================
+    {
+        printf("\n[Test 12] Structured Diagnostic JSONL Logging, Failure Alerts & Experimental Terms\n");
+        SharedControlHandle diagShared;
+        CHECK(diagShared.CreateOrOpen(false) && diagShared.IsValid(),
+              "SharedControlHandle v2 opens cleanly for diagnostic alert verification");
+
+        ClearDiagLogs();
+        ResetDiagDedupCache();
+        if (diagShared.IsValid() && !diagShared.IsReadOnly()) {
+            auto* s = diagShared.Get();
+            InterlockedExchange64(&s->totalDiagFailures, 0);
+            InterlockedExchange(&s->diagAlertEpoch, 0);
+            InterlockedExchange(&s->diagAckEpoch, 0);
+            s->lastDiagProcess[0] = L'\0';
+            s->lastDiagEvent[0] = L'\0';
+            s->lastDiagSummary[0] = L'\0';
+        }
+
+        const uint64_t sigBefore = GetDiagLogsChangeSignature();
+
+        DiagProcessInfo fakeTarget{};
+        fakeTarget.pid = 42424;
+        fakeTarget.proc = L"sample_app.exe";
+        fakeTarget.path = L"C:\\Program Files\\Sample\\sample_app.exe";
+        fakeTarget.arch = L"x64";
+        fakeTarget.subsystem = L"GUI";
+
+        auto hasNonEmptyFile = [](const std::wstring& p) -> bool {
+            WIN32_FILE_ATTRIBUTE_DATA fad{};
+            if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fad)) return false;
+            return fad.nFileSizeHigh > 0 || fad.nFileSizeLow > 0;
+        };
+
+        // 1. Render attempt should write to saeot_diag.jsonl without creating/populating saeot_errors.jsonl or triggering alert
+        CHECK(LogRenderAttempt(L"INJECT", L"inject_attempt", L"TestUnit",
+                               L"Attempting hook injection for test target", &fakeTarget, &diagShared),
+              "LogRenderAttempt appends structured JSONL event");
+        CHECK(!diagShared.HasUnacknowledgedDiagFailure() && diagShared.Get()->totalDiagFailures == 0,
+              "LogRenderAttempt does not falsely trigger compatibility failure alert");
+        CHECK((hasNonEmptyFile(GetSaeotDiagLogPath()) || hasNonEmptyFile(GetSaeotUserFallbackDiagLogPath())) &&
+              !hasNonEmptyFile(GetSaeotErrorLogPath()) && !hasNonEmptyFile(GetSaeotUserFallbackErrorLogPath()),
+              "LogRenderAttempt writes only to saeot_diag.jsonl and leaves dedicated saeot_errors.jsonl clean");
+
+        // 2. Render failure should write to dedicated saeot_errors.jsonl, propagate to shared IPC, and be readable via ReadRecentDiagFailures
+        CHECK(LogRenderFailure(DiagLevel::Error, L"DWRITE", L"dwrite_font_extract_failed",
+                               L"ExtractFaceFromDWrite",
+                               L"Simulated font extraction failure for AI diagnosis",
+                               ERROR_ACCESS_DENIED, E_FAIL, 0, &fakeTarget, &diagShared, false),
+              "LogRenderFailure records structured ERROR event and propagates alert");
+        CHECK(hasNonEmptyFile(GetSaeotErrorLogPath()) || hasNonEmptyFile(GetSaeotUserFallbackErrorLogPath()),
+              "LogRenderFailure writes problem entry to dedicated saeot_errors.jsonl file");
+        CHECK(diagShared.HasUnacknowledgedDiagFailure() &&
+              diagShared.Get()->totalDiagFailures == 1 &&
+              wcscmp(diagShared.Get()->lastDiagProcess, L"sample_app.exe") == 0 &&
+              wcscmp(diagShared.Get()->lastDiagEvent, L"dwrite_font_extract_failed") == 0,
+              "SharedControlHandle receives live compatibility failure notification for Settings UI");
+
+        const uint64_t sigAfter = GetDiagLogsChangeSignature();
+        CHECK(sigAfter != sigBefore, "GetDiagLogsChangeSignature reflects newly logged diagnostic failure");
+
+        // 3. Deduplicated hot-path warning should log once even if called repeatedly
+        LogRenderFailure(DiagLevel::Warn, L"GDI", L"gdi_dib_alloc_failed",
+                         L"Hook_ExtTextOutW", L"Repeated DIB alloc failure",
+                         ERROR_NOT_ENOUGH_MEMORY, 0, 0, &fakeTarget, &diagShared, true);
+        LogRenderFailure(DiagLevel::Warn, L"GDI", L"gdi_dib_alloc_failed",
+                         L"Hook_ExtTextOutW", L"Repeated DIB alloc failure",
+                         ERROR_NOT_ENOUGH_MEMORY, 0, 0, &fakeTarget, &diagShared, true);
+        CHECK(diagShared.Get()->totalDiagFailures == 2,
+              "Deduplicated LogRenderFailure logs identical hot-path failures only once per process");
+
+        std::vector<DiagFailureRecord> failures;
+        size_t totalFound = 0;
+        ReadRecentDiagFailures(10, failures, &totalFound);
+        CHECK(totalFound == 2 && failures.size() == 2 &&
+              failures[0].event == L"gdi_dib_alloc_failed" &&
+              failures[1].event == L"dwrite_font_extract_failed" &&
+              failures[1].proc == L"sample_app.exe" &&
+              failures[1].win32Error == ERROR_ACCESS_DENIED,
+              "ReadRecentDiagFailures parses newest-first structured JSONL failure records accurately");
+
+        // 3b. Plain-language bilingual error code explanation checks (Win32 / HRESULT / SEH)
+        {
+            DiagUserExplanation exKo = ExplainDiagFailureForUser(failures[1], true);
+            DiagUserExplanation exEn = ExplainDiagFailureForUser(failures[1], false);
+            CHECK(!exKo.codeLabel.empty() && !exKo.codeExplain.empty() &&
+                  !exKo.summary.empty() && !exKo.causeExplain.empty() && !exKo.actionHint.empty() &&
+                  exKo.codeLabel.find(L"ACCESS_DENIED") != std::wstring::npos &&
+                  !exEn.codeExplain.empty() && exEn.codeLabel.find(L"ACCESS_DENIED") != std::wstring::npos,
+                  "ExplainDiagFailureForUser translates Win32 ERROR_ACCESS_DENIED into Korean & English prose");
+
+            DiagFailureRecord sehRec{};
+            sehRec.level = L"FAULT";
+            sehRec.category = L"DWRITE";
+            sehRec.event = L"dwrite_seh_fault";
+            sehRec.exceptionHex = L"0xC0000005";
+            DiagUserExplanation sehKo = ExplainDiagFailureForUser(sehRec, true);
+            DiagUserExplanation sehEn = ExplainDiagFailureForUser(sehRec, false);
+            CHECK(sehKo.codeLabel.find(L"ACCESS_VIOLATION") != std::wstring::npos &&
+                  !sehKo.codeExplain.empty() && !sehEn.codeExplain.empty(),
+                  "ExplainDiagFailureForUser translates SEH 0xC0000005 into user-friendly Korean & English explanations");
+
+            DiagFailureRecord hrRec{};
+            hrRec.level = L"ERROR";
+            hrRec.category = L"DWRITE";
+            hrRec.event = L"dwrite_native_glyph_run_failed";
+            hrRec.hresultHex = L"0x88985004";
+            DiagUserExplanation hrKo = ExplainDiagFailureForUser(hrRec, true);
+            CHECK(hrKo.codeLabel.find(L"DWRITE_E_FILEACCESS") != std::wstring::npos &&
+                  !hrKo.codeExplain.empty(),
+                  "ExplainDiagFailureForUser translates DirectWrite HRESULT 0x88985004 accurately");
+        }
+
+        diagShared.AcknowledgeDiagAlert();
+        CHECK(!diagShared.HasUnacknowledgedDiagFailure(),
+              "AcknowledgeDiagAlert clears unacknowledged alert state cleanly");
+
+        // 4. Verify Experimental Version terminology & User Terms (KO + EN)
+        i18n::SetLanguage(L"ko");
+        std::wstring koTitle = i18n::Tr("app.title");
+        std::wstring koTerms = i18n::Tr("terms.body");
+        CHECK(koTitle.find(L"실험적 버전") != std::wstring::npos &&
+              koTerms.find(L"실험적 버전") != std::wstring::npos &&
+              koTerms.find(L"암묵적") != std::wstring::npos,
+              "Korean i18n uses '실험적 버전' terminology and includes implicit-consent User Terms");
+
+        i18n::SetLanguage(L"en");
+        std::wstring enTitle = i18n::Tr("app.title");
+        std::wstring enTerms = i18n::Tr("terms.body");
+        CHECK(enTitle.find(L"Experimental") != std::wstring::npos &&
+              enTerms.find(L"Experimental Version") != std::wstring::npos &&
+              enTerms.find(L"implicitly agree") != std::wstring::npos,
+              "English i18n uses 'Experimental' terminology and includes implicit-consent User Terms");
+
+        // Clean up test diagnostic logs & shared state so no stale fake alert remains
+        ClearDiagLogs();
+        if (diagShared.IsValid() && !diagShared.IsReadOnly()) {
+            auto* s = diagShared.Get();
+            InterlockedExchange64(&s->totalDiagFailures, 0);
+            InterlockedExchange(&s->diagAlertEpoch, 0);
+            InterlockedExchange(&s->diagAckEpoch, 0);
+            s->lastDiagProcess[0] = L'\0';
+            s->lastDiagEvent[0] = L'\0';
+            s->lastDiagSummary[0] = L'\0';
+        }
+    }
+
     GenerateVisualComparisonBMP();
 
     printf("\n=============================================================\n");

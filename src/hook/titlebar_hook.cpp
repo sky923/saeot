@@ -1,5 +1,6 @@
 #include "titlebar_hook.h"
 #include "hook_state.h"
+#include "../common/saeot_diag.h"
 #include "../common/saeot_process_probe.h"
 #include "../engine/macos_color_emoji.h"
 
@@ -193,6 +194,7 @@ LRESULT CALLBACK TitlebarCallWndRetProc(int nCode, WPARAM wParam, LPARAM lParam)
                 }
             }
             if (!skipZOrderNoop && IsOverlayTrackedWindow(cw->hwnd)) {
+                LastErrorGuard errGuard;
                 DWORD ex = 0;
                 SafeUpdateTitlebar(cw->hwnd, cw->message, cw->wParam, &ex);
                 if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::CallWndRet", ex);
@@ -916,6 +918,10 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
                 GetModuleHandleW(nullptr),
                 nullptr);
             if (!st.overlayHwnd) {
+                DWORD err = GetLastError();
+                LogRenderFailure(DiagLevel::Warn, L"TITLEBAR", L"titlebar_overlay_create_failed", L"UpdateTitlebarForWindow",
+                    L"CreateWindowExW failed creating layered titlebar overlay (" + std::to_wstring(w) + L"x" + std::to_wstring(h) + L")",
+                    err, 0, 0, nullptr, state.shared.IsValid() ? &state.shared : nullptr, true);
                 g_overlays.erase(hwnd);
                 g_activeOverlayCount.store(g_overlays.size(), std::memory_order_release);
                 return;
@@ -1131,9 +1137,13 @@ inline void PreHideNativeCaptionIfTracked(HWND hwnd, UINT msg, WPARAM wParam) no
 
 LRESULT WINAPI Hook_DefWindowProcW(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     const bool tracked = IsTrackedTitlebarMessage(msg) && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook();
-    if (tracked) PreHideNativeCaptionIfTracked(hwnd, msg, wParam);
+    if (tracked) {
+        LastErrorGuard preErr;
+        PreHideNativeCaptionIfTracked(hwnd, msg, wParam);
+    }
     LRESULT res = g_origDefWindowProcW(hwnd, msg, wParam, lParam);
     if (tracked && msg != WM_SYSCOMMAND) {
+        LastErrorGuard postErr;
         DWORD ex = 0;
         SafeUpdateTitlebar(hwnd, msg, wParam, &ex);
         if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::DefWindowProcW", ex);
@@ -1143,9 +1153,13 @@ LRESULT WINAPI Hook_DefWindowProcW(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 
 LRESULT WINAPI Hook_DefWindowProcA(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     const bool tracked = IsTrackedTitlebarMessage(msg) && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook();
-    if (tracked) PreHideNativeCaptionIfTracked(hwnd, msg, wParam);
+    if (tracked) {
+        LastErrorGuard preErr;
+        PreHideNativeCaptionIfTracked(hwnd, msg, wParam);
+    }
     LRESULT res = g_origDefWindowProcA(hwnd, msg, wParam, lParam);
     if (tracked && msg != WM_SYSCOMMAND) {
+        LastErrorGuard postErr;
         DWORD ex = 0;
         SafeUpdateTitlebar(hwnd, msg, wParam, &ex);
         if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::DefWindowProcA", ex);
@@ -1155,9 +1169,13 @@ LRESULT WINAPI Hook_DefWindowProcA(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 
 LRESULT WINAPI Hook_DefDlgProcW(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     const bool tracked = IsTrackedTitlebarMessage(msg) && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook();
-    if (tracked) PreHideNativeCaptionIfTracked(hwnd, msg, wParam);
+    if (tracked) {
+        LastErrorGuard preErr;
+        PreHideNativeCaptionIfTracked(hwnd, msg, wParam);
+    }
     LRESULT res = g_origDefDlgProcW(hwnd, msg, wParam, lParam);
     if (tracked && msg != WM_SYSCOMMAND) {
+        LastErrorGuard postErr;
         DWORD ex = 0;
         SafeUpdateTitlebar(hwnd, msg, wParam, &ex);
         if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::DefDlgProcW", ex);
@@ -1200,6 +1218,7 @@ void UpdateOrDispatchFromExternalApi(HWND hwnd, UINT msg, WPARAM wParam, const w
 BOOL WINAPI Hook_ShowWindow(HWND hwnd, int nCmdShow) {
     const bool track = (GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook());
     if (track && hwnd && IsWindow(hwnd)) {
+        LastErrorGuard preErr;
         bool sameThread = (GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId());
         if (!sameThread && g_activeOverlayCount.load(std::memory_order_acquire) > 0) {
             std::lock_guard<std::mutex> lock(g_overlayMutex);
@@ -1219,6 +1238,7 @@ BOOL WINAPI Hook_ShowWindow(HWND hwnd, int nCmdShow) {
     }
     BOOL res = g_origShowWindow(hwnd, nCmdShow);
     if (track) {
+        LastErrorGuard postErr;
         WPARAM showing = (nCmdShow == SW_HIDE || nCmdShow == SW_MINIMIZE || nCmdShow == SW_FORCEMINIMIZE || nCmdShow == SW_SHOWMINIMIZED) ? FALSE : TRUE;
         UpdateOrDispatchFromExternalApi(hwnd, WM_SHOWWINDOW, showing, L"Titlebar::ShowWindow");
     }
@@ -1228,6 +1248,7 @@ BOOL WINAPI Hook_ShowWindow(HWND hwnd, int nCmdShow) {
 BOOL WINAPI Hook_SetWindowTextW(HWND hwnd, LPCWSTR lpString) {
     BOOL res = g_origSetWindowTextW(hwnd, lpString);
     if (res && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook()) {
+        LastErrorGuard postErr;
         UpdateOrDispatchFromExternalApi(hwnd, WM_SETTEXT, 0, L"Titlebar::SetWindowTextW");
     }
     return res;
@@ -1236,6 +1257,7 @@ BOOL WINAPI Hook_SetWindowTextW(HWND hwnd, LPCWSTR lpString) {
 BOOL WINAPI Hook_SetWindowTextA(HWND hwnd, LPCSTR lpString) {
     BOOL res = g_origSetWindowTextA(hwnd, lpString);
     if (res && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook()) {
+        LastErrorGuard postErr;
         UpdateOrDispatchFromExternalApi(hwnd, WM_SETTEXT, 0, L"Titlebar::SetWindowTextA");
     }
     return res;

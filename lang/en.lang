@@ -7,10 +7,10 @@ meta.code=en
 meta.name=English
 
 app.name=saeot (새옷)
-app.title=saeot — macOS Font Rendering Engine
-app.title.active=saeot [Active · %s] — macOS Font Engine
-app.title.inactive=saeot [Paused · Windows Native] — macOS Font Engine
-app.title.stopped=saeot [Engine Stopped] — macOS Font Engine
+app.title=saeot [Experimental] — macOS Font Rendering Engine
+app.title.active=saeot [Experimental · Active · %s]
+app.title.inactive=saeot [Experimental · Paused · Windows Native]
+app.title.stopped=saeot [Experimental · Engine Stopped]
 lang.auto=Auto (System Language)
 
 preset.sequoia=macOS Sequoia (Recommended · Balanced)
@@ -53,6 +53,8 @@ gui.chk.titlebar_emoji=Legacy Titlebar Color Emoji
 gui.chk.ignore_ebdt=Ignore EBDT Bitmaps (Outlines)
 gui.ebdt.btn_refresh=Refresh Mirrors
 gui.ebdt.btn_status=Per-Font Mirrors...
+gui.diag.btn_log=Diag Log...
+gui.diag.btn_terms=User Terms...
 gui.btn.turn_off=Pause saeot (Windows Native)
 gui.btn.turn_on=Enable saeot (macOS Fonts)
 gui.btn.start_on=Start Engine & Enable saeot

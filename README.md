@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://sky923.github.io/saeot/"><img src="https://img.shields.io/badge/Website-sky923.github.io%2Fsaeot-10b981?style=flat-square" alt="Website" /></a>
-  <a href="https://github.com/sky923/saeot/releases"><img src="https://img.shields.io/github/v/release/sky923/saeot?include_prereleases&style=flat-square&color=059669" alt="Pre-Release" /></a>
+  <a href="https://github.com/sky923/saeot/releases"><img src="https://img.shields.io/github/v/release/sky923/saeot?include_prereleases&style=flat-square&color=d97706&label=Experimental" alt="Experimental Version" /></a>
   <a href="https://github.com/sky923/saeot/stargazers"><img src="https://img.shields.io/github/stars/sky923/saeot?style=flat-square" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/Windows%2011-x64%20%7C%20x86%20%7C%20ARM64-0078d4?style=flat-square" alt="Windows 11 x64 x86 ARM64" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT%20(FTL%20%2B%20BSD--2--Clause)-blue?style=flat-square" alt="License" /></a>
@@ -12,7 +12,11 @@
 **새옷 (`saeot`)**은 Windows 11의 기본 ClearType을 대체하여 **FreeType 2.13.3** 기반의 **macOS CoreGraphics / CoreText 렌더링 파이프라인**을 구현하고, **GDI · Uniscribe · DirectWrite · Direct2D 1.1+ · GDI+ · Windows 기본 콘솔(`conhost.exe`의 `cmd`/`pwsh`) · 레거시 Win32 타이틀바**까지 Windows 11의 모든 UI에 macOS 폰트 품질과 풀컬러 이모지를 실시간 적용하는 초경량 오픈소스 엔진입니다.
 
 - **공식 배포 페이지 (GitHub Pages)**: https://sky923.github.io/saeot/
-- **미리 릴리스 다운로드 (x64 / ARM64 / x86)**: https://github.com/sky923/saeot/releases
+- **실험적 버전 다운로드 (x64 / ARM64 / x86)**: https://github.com/sky923/saeot/releases
+
+> **실험적 버전(Experimental Version) 안내 및 사용자 약관**  
+> 새옷은 현재 호환성을 집중 개선 중인 **실험적 버전**입니다. 사용 중 일부 프로그램에서 실행 실패나 비정상 렌더링이 발생할 수 있으며, 커널·보안·시스템 보호 등 건드리면 안 되는 필수 제외 대상을 제외한 **모든 프로그램에서 안정적으로 동작하는 것**을 목표로 합니다.  
+> 호환성 문제 해결을 위해 프로세스 렌더링 시도 이벤트는 로컬 전체 진단 로그(`%ProgramData%\saeot\logs\saeot_diag.jsonl`)에, 경고·오류·예외 등 **문제가 발생한 내역은 별도의 오류 전용 로그(`%ProgramData%\saeot\logs\saeot_errors.jsonl`)**에 분리 기록되며(외부 자동 전송 없음), 실패가 감지되면 설정 창과 트레이에서 즉시 알려줍니다. 본 실험적 버전을 설치·실행·사용할 경우 위 사항 및 사용자 약관(`saeot_cli terms` 또는 설정 창 **[사용자 약관...]**)에 **암묵적으로 동의**한 것으로 간주됩니다.
 
 ---
 
@@ -35,7 +39,7 @@
   - **한국어(`ko`)**와 **영어(`en`)**를 기본 내장하며, [`lang/`](lang/README.md) 폴더에 UTF-8 `.lang` 파일을 추가하면 **재컴파일 없이** 새로운 언어를 즉시 선택 가능
 - **해상도·DPI 변경 완벽 대응 & 초경량 안전 설계**
   - DirectWrite `(origin * m + d) * pixelsPerDip` 정밀 보정, 분수 X/Y 서브픽셀 `+1px` 자리올림, `PhysicalToLogicalPointForPerMonitorDPI` 타이틀바 좌표 변환, `WM_DISPLAYCHANGE` 전역 `displayEpoch` 캐시 무효화
-  - OS 제로 카피 파일 매핑 폰트 공유(사설 RAM 90%+ 절감), `SetWinEventHook` 이벤트 기반 인젝션(**유휴 CPU 0.00%**), **`Ctrl + Alt + Shift + F12`** 0.001초 긴급 복구
+  - OS 제로 카피 파일 매핑 폰트 공유(사설 RAM 90%+ 절감), `SetWinEventHook` 이벤트 기반 인젝션(**유휴 CPU 0.00%**), TLS/로더 훅 전역 `GetLastError()` 무결성 보존(`LastErrorGuard`, `SystemSettings.exe` 등 UWP/WinUI 호환), **`Ctrl + Alt + Shift + F12`** 0.001초 긴급 복구
 
 ---
 
@@ -52,7 +56,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. x64 · x86 · ARM64 빌드 및 배포 ZIP 산출물 생성 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 177항목 자동화 검증 스위트 실행 [일반 권한]
+# 4. 195항목 자동화 검증 스위트 실행 [일반 권한]
 .\dist\saeot_tests.exe
 
 # 5. 설치 및 자동 시작 등록 [★ 관리자 권한 PowerShell 권장]
@@ -67,13 +71,14 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 |---|---|---|---|
 | **환경 점검** | `pwsh -File .\scripts\setup-build-env.ps1` | 일반 권한 *(설치 시 관리자)* | Windows 11 x86/x64/ARM64 빌드 도구 점검 및 구성 |
 | **빌드 & 패키징** | `pwsh -File .\scripts\build.ps1 -Arch all -Package` | **일반 권한** | x64/x86/ARM64 빌드 및 `dist\releases\*.zip` + `SHA256SUMS.txt` 생성 |
-| **테스트** | `.\dist\saeot_tests.exe` | **일반 권한** | 177항목 자동 검증 + 시각 비교 이미지 생성 |
+| **테스트** | `.\dist\saeot_tests.exe` | **일반 권한** | 195항목 자동 검증 + 시각 비교 이미지 생성 |
 | **설치 (자동 시작)** | `pwsh -File .\scripts\install.ps1` | **★ 관리자 권한 권장** | WinUI/UWP·작업 표시줄·관리자 앱까지 100% 적용 + 최고 권한 등록 |
 | **켜기 / 끄기** | `.\dist\saeot_cli.exe on` / `off` | 일반 *(전체 UI는 관리자 권장)* | macOS 폰트 활성화 또는 즉시 Windows 기본 전환 (상태 저장) |
-| **상태 확인 / 앱 진단** | `saeot_cli status` / `saeot_cli diagnose [필터]` | **일반 권한** | 활성 상태·권한·EBDT 미러·CIG 보호 현황 및 실행 중 앱별 아키텍처·서브시스템·폰트 엔진·훅 상태 진단 |
+| **상태 확인 / 앱 진단** | `saeot_cli status` / `saeot_cli diagnose [필터]` | **일반 권한** | 활성 상태·권한·진단 실패 감지 여부·EBDT 미러·CIG 현황 및 앱별 엔진/훅 상태 진단 |
+| **진단 로그 / 사용자 약관** | `saeot_cli logs [clear]` / `saeot_cli terms` | **일반 권한** | 별도 오류 전용 로그(`saeot_errors.jsonl`) 쉬운 원인·오류 코드 해설 조회·초기화 및 실험적 버전 사용자 약관 전문 확인 |
 | **스타일 / 픽셀 / EBDT** | `saeot_cli style sequoia` / `saeot_cli pixel grayscale` / `saeot_cli ebdt on\|off\|list\|cache\|refresh` | **일반 권한** | 프리셋, 픽셀 모드(`grayscale`\|`rgb`\|`bgr`\|`aliased`)·`hinting`·`subpixel`·`lcdfilter`, 시스템 EBDT 폰트 미러 상태·전체 캐싱·갱신 및 무시 설정 |
 | **언어 / 기본값** | `saeot_cli lang ko` / `saeot_cli reset` | **일반 권한** | 표시 언어 변경(`auto`\|`ko`\|`en`\|외부팩) 및 폰트 설정 기본값 복원 |
-| **설정 창** | `.\dist\saeot_cli.exe gui` | **일반 권한** | Per-Monitor DPI v2 상태 배너 · 실시간 미리보기 · 픽셀 옵션 창 |
+| **설정 창** | `.\dist\saeot_cli.exe gui` | **일반 권한** | Per-Monitor DPI v2 상태 배너 · 실시간 미리보기 · 픽셀 옵션 · 전용 EBDT 미러/진단 로그 검사 창 · 사용자 약관 |
 | **완전 중지/제거** | `saeot_cli stop` / `.\scripts\uninstall.ps1` | **★ 관리자 권한 권장** | 백그라운드 엔진 완전 종료 · 자동 시작 해제 · Windows 순정 복원 |
 | **긴급 복구** | `Ctrl + Alt + Shift + F12` 또는 `.\scripts\restore-native.ps1` | **일반 권한** | 바이너리 없이도 100% Windows 11 순정 상태로 즉시 복원 |
 

@@ -26,9 +26,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File C:\Projects\saeot\scripts\build.ps
 | `saeot_hook32.dll` | x86 | 32비트(WoW64) 프로세스용 대체 DLL |
 | `saeot_svc.exe` | x64 | `SetWinEventHook` 이벤트 기반 초경량 데몬/GUI 선별 인젝터 (유휴 CPU 0.00%) |
 | `saeot_helper32.exe` | x86 | 32비트 GUI 앱 감지 시 온디맨드로 호출되는 보조 인젝터 |
-| `saeot_tray.exe` | x64 | `TaskbarCreated` + 로그온 자동 재등록 트레이 아이콘(초록/회색/주황), 상태 배너·프리뷰 제어 창, `Ctrl+Alt+Shift+F12` 단축키 관리 |
-| `saeot_cli.exe` | x64 | 간결한 명령줄 컨트롤러, 권한 진단 및 긴급 복구 도구 |
-| `saeot_tests.exe` | x64 | 177항목 자동화 검증 스위트 및 비교 이미지 생성기 |
+| `saeot_tray.exe` | x64 | `TaskbarCreated` + 로그온 자동 재등록 트레이 아이콘(초록/회색/주황), 상태 배너·호환성 문제 알림 배너·프리뷰 제어 창, 전용 EBDT 미러/진단 로그 검사 창, 사용자 약관, `Ctrl+Alt+Shift+F12` 단축키 관리 |
+| `saeot_cli.exe` | x64 | 간결한 명령줄 컨트롤러, 권한/앱 진단, 오류 로그 해설(`logs`), 사용자 약관(`terms`) 및 긴급 복구 도구 |
+| `saeot_tests.exe` | x64 | 195항목 자동화 검증 스위트 및 비교 이미지 생성기 |
 
 ---
 
@@ -136,6 +136,11 @@ MaxPpem=256
 .\dist\saeot_cli.exe ebdt cache           # 설치된 모든 EBDT 폰트 미러 캐싱 및 무결성 검증
 .\dist\saeot_cli.exe ebdt refresh         # 오래된 고아 미러 정리 + 전체 EBDT 미러 재생성·ACL 재적용·브라우저 캐시 무효화
 
+# 호환성 진단 오류 로그 조회·초기화 및 실험적 버전 사용자 약관 확인 [일반 권한]
+.\dist\saeot_cli.exe logs                  # saeot_errors.jsonl 최근 오류 및 쉬운 원인·오류 코드 해설 출력
+.\dist\saeot_cli.exe logs clear            # 진단/오류 로그 파일 및 알림 초기화
+.\dist\saeot_cli.exe terms                 # 실험적 버전 사용자 약관 전문 출력
+
 # 상태 배너 · 실시간 미리보기 · 설정 창 열기 [일반 권한]
 .\dist\saeot_cli.exe gui
 
@@ -219,4 +224,7 @@ Chrome·Edge 렌더러에 걸린 `MicrosoftSignedOnly` 정책은 **Microsoft 자
 - **특정 앱의 텍스트가 어색하거나 깨질 때**: `%ProgramData%\saeot\saeot.ini`의 `[ExcludeProcesses]`에 해당 실행 파일명(예: `myapp.exe=1`)을 추가하세요. 만약 예외가 발생하면 saeot의 SEH 서킷 브레이커가 자동으로 해당 프로세스만 순정 렌더링으로 전환합니다.
 - **부팅 직후 saeot를 켜지 않고 진입하고 싶을 때**: Windows 로그인 시 **`Left Ctrl + Left Shift`**를 누르고 있거나 안전 모드로 부팅하세요.
 - **즉시 순정으로 돌아가고 싶을 때**: **`Ctrl + Alt + Shift + F12`**를 누르거나 `scripts\restore-native.ps1`을 실행하세요.
-- **로그 확인**: `%ProgramData%\saeot\logs\saeot.log`에서 서비스 시작, 워치독, SEH 서킷 브레이커 이력을 확인할 수 있습니다.
+- **로그 확인**:
+  - 일반 서비스 로그: `%ProgramData%\saeot\logs\saeot.log` (서비스 시작, 워치독, SEH 서킷 브레이커 이력)
+  - 전체 진단 이벤트(JSONL): `%ProgramData%\saeot\logs\saeot_diag.jsonl`
+  - **오류 전용 진단 로그(JSONL)**: `%ProgramData%\saeot\logs\saeot_errors.jsonl` (WARN/ERROR/FAULT만 분리 기록, 권한 제한 프로세스는 `%LOCALAPPDATA%\saeot\logs\saeot_errors.jsonl` 폴백). 트레이 설정 창의 **[진단 로그 확인...]** 전용 창이나 `saeot_cli logs`에서 Win32/HRESULT/SEH 오류 코드의 쉬운 해설과 함께 확인·복사·초기화할 수 있습니다.

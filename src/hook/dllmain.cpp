@@ -4,6 +4,7 @@
 #include "d2d_gdiplus_hook.h"
 #include "titlebar_hook.h"
 #include "process_hook.h"
+#include "../common/saeot_diag.h"
 #include "../common/saeot_process_probe.h"
 
 #include "saeot_hook_api.h"
@@ -157,6 +158,7 @@ static VOID CALLBACK OnLdrDllNotification(
     const SaeotLdrDllNotificationData* data,
     PVOID)
 {
+    LastErrorGuard errGuard;
     if (reason != kLdrDllReasonLoaded || !data || !data->Loaded.BaseDllName || !data->Loaded.BaseDllName->Buffer) {
         return;
     }
@@ -195,6 +197,11 @@ static VOID CALLBACK OnLdrDllNotification(
 static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dwFlags) {
     AdjustLoadLibraryDepth(+1);
     HMODULE hMod = g_origLoadLibraryExW(lpLibFileName, hFile, dwFlags);
+    // CRITICAL: Capture the exact LastError returned by real LoadLibraryExW BEFORE any
+    // TLS/GetModuleHandleW/hook work! Windows system modules (e.g. SystemSettings.DataModel.dll
+    // probing optional SettingsEnvironment.dll -> fallback to shell32.dll) strictly check
+    // GetLastError() == ERROR_MOD_NOT_FOUND (126) and crash with a NULL dereference if clobbered!
+    const DWORD savedErr = GetLastError();
     AdjustLoadLibraryDepth(-1);
 
     // CRITICAL DEADLOCK PREVENTION:
@@ -210,11 +217,10 @@ static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
         !g_ldrWorkItemQueued.load(std::memory_order_acquire))
     {
         if (AnyLazyFontModuleNeedsHook()) {
-            const DWORD savedErr = GetLastError();
             TryInstallLazyModuleHooks(/*nonBlocking=*/true);
-            SetLastError(savedErr);
         }
     }
+    SetLastError(savedErr);
     return hMod;
 }
 
@@ -291,6 +297,9 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     }
 
     if (!GetGlobalEngine().Initialize()) {
+        LogRenderFailure(DiagLevel::Error, L"ENGINE", L"freetype_init_failed", L"InitializeAllHooksInternal",
+            L"FT_Init_FreeType failed inside hooked process; aborting hook activation",
+            GetLastError(), 0, 0, nullptr, nullptr, true);
         state.initialized.store(false);
         return false;
     }
@@ -306,19 +315,29 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         }
     }
 
-    if (MH_Initialize() != MH_OK) {
+    LogRenderAttempt(L"HOOK_INIT", L"hook_init_attempt", L"InitializeAllHooksInternal",
+        std::wstring(L"Initializing rendering hooks (standalone=") + (standaloneMode ? L"1" : L"0") +
+        L", sharedValid=" + (state.shared.IsValid() ? L"1" : L"0") +
+        L", sharedRO=" + (state.shared.IsReadOnly() ? L"1" : L"0") + L")",
+        nullptr, state.shared.IsValid() ? &state.shared : nullptr);
+
+    MH_STATUS mhInit = MH_Initialize();
+    if (mhInit != MH_OK) {
+        LogRenderFailure(DiagLevel::Error, L"HOOK_INIT", L"minhook_init_failed", L"InitializeAllHooksInternal",
+            L"MH_Initialize failed with status " + std::to_wstring(static_cast<int>(mhInit)),
+            static_cast<DWORD>(mhInit), 0, 0, nullptr, state.shared.IsValid() ? &state.shared : nullptr, true);
         state.initialized.store(false);
         return false;
     }
 
     // Batch-queue all initial hooks across GDI, DirectWrite, Direct2D, GDI+, Titlebar,
     // Child-Process Early Injection, and LoadLibraryExW, then activate in ONE single thread freeze (~1-2ms)!
-    InstallGdiHooks();
-    InstallDirectWriteHooks();
-    InstallDirect2DHooks();
-    InstallGdiPlusHooks();
-    InstallTitlebarHooks();
-    InstallProcessHooks(userExclusions);
+    bool gdiOk = InstallGdiHooks();
+    bool dwOk  = InstallDirectWriteHooks();
+    bool d2dOk = InstallDirect2DHooks();
+    bool gpOk  = InstallGdiPlusHooks();
+    bool tbOk  = InstallTitlebarHooks();
+    bool prOk  = InstallProcessHooks(userExclusions);
 
     // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/dwritecore/d2d1/gdiplus
     HMODULE hKernelBase = GetModuleHandleW(L"kernelbase.dll");
@@ -333,7 +352,25 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         }
     }
 
-    MH_ApplyQueued();
+    MH_STATUS mhApply = MH_ApplyQueued();
+    if (mhApply != MH_OK) {
+        LogRenderFailure(DiagLevel::Error, L"HOOK_INIT", L"minhook_apply_failed", L"InitializeAllHooksInternal",
+            L"MH_ApplyQueued failed with status " + std::to_wstring(static_cast<int>(mhApply)),
+            static_cast<DWORD>(mhApply), 0, 0, nullptr, state.shared.IsValid() ? &state.shared : nullptr, true);
+    } else {
+        DiagEvent okEv{};
+        okEv.level    = DiagLevel::Info;
+        okEv.category = L"HOOK_INIT";
+        okEv.event    = L"hook_init_ok";
+        okEv.site     = L"InitializeAllHooksInternal";
+        okEv.detail   = std::wstring(L"Hooks active: gdi=") + (gdiOk ? L"1" : L"0") +
+                        L", dwrite=" + (dwOk ? L"1" : L"0") +
+                        L", d2d=" + (d2dOk ? L"1" : L"0") +
+                        L", gdiplus=" + (gpOk ? L"1" : L"0") +
+                        L", titlebar=" + (tbOk ? L"1" : L"0") +
+                        L", proc=" + (prOk ? L"1" : L"0");
+        LogDiagEvent(okEv, state.shared.IsValid() ? &state.shared : nullptr);
+    }
 
     // Register ntdll!LdrRegisterDllNotification to catch LdrLoadDll / delay-load / COM / Qt plugin loads
     if (HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll")) {

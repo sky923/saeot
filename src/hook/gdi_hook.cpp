@@ -1,5 +1,6 @@
 #include "gdi_hook.h"
 #include "hook_state.h"
+#include "../common/saeot_diag.h"
 #include "../engine/macos_color_emoji.h"
 
 #include <usp10.h>
@@ -324,6 +325,11 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
                         engine.ApplyVariableFontAxes(faceKey, { { kWghtTagBE, static_cast<float>(effWeight) } });
                     }
                     resolvedFaceKey = faceKey;
+                } else {
+                    LogRenderFailure(DiagLevel::Warn, L"GDI", L"gdi_font_register_failed", L"ResolveGdiFont",
+                        std::wstring(L"FreeType failed to parse GDI font bytes for face '") + effectiveFaceName +
+                        L"' (size=" + std::to_wstring(byteSize) + L" bytes, ttc=" + (tableTag == kTagTtcf ? L"1" : L"0") + L")",
+                        0, 0, 0, nullptr, GetHookState().shared.IsValid() ? &GetHookState().shared : nullptr, true);
                 }
             }
         }
@@ -817,6 +823,9 @@ static bool RenderGdiTextCore_Impl(
     ScopedDibScratch scopedScratch;
     ThreadDibScratch& dibScratch = scopedScratch.Get();
     if (!dibScratch.EnsureSize(boxW, boxH)) {
+        LogRenderFailure(DiagLevel::Warn, L"GDI", L"gdi_dib_alloc_failed", L"RenderGdiTextCore_Impl",
+            L"CreateDIBSection scratch allocation failed (" + std::to_wstring(boxW) + L"x" + std::to_wstring(boxH) + L")",
+            GetLastError(), 0, 0, nullptr, state.shared.IsValid() ? &state.shared : nullptr, true);
         return false;
     }
 
@@ -863,6 +872,11 @@ static bool RenderGdiTextCore_Impl(
     // completely covers drawRect! Saves huge frame latency on lists, menus, editors, and status bars.
     if (!fullOpaqueCoverage) {
         if (!BitBlt(dibScratch.memDC, 0, 0, boxW, boxH, hdc, drawRect.left, drawRect.top, SRCCOPY)) {
+            DWORD err = GetLastError();
+            LogRenderFailure(DiagLevel::Warn, L"GDI", L"gdi_bitblt_readback_failed", L"RenderGdiTextCore_Impl",
+                L"BitBlt readback from target HDC failed (" + std::to_wstring(boxW) + L"x" + std::to_wstring(boxH) +
+                L", objType=" + std::to_wstring(objType) + L"); fell back to native GDI",
+                err, 0, 0, nullptr, state.shared.IsValid() ? &state.shared : nullptr, true);
             return false;
         }
     }
@@ -988,7 +1002,12 @@ static bool RenderGdiTextCore_Impl(
         }
     }
 
-    BitBlt(hdc, drawRect.left, drawRect.top, boxW, boxH, dibScratch.memDC, 0, 0, SRCCOPY);
+    if (!BitBlt(hdc, drawRect.left, drawRect.top, boxW, boxH, dibScratch.memDC, 0, 0, SRCCOPY)) {
+        DWORD err = GetLastError();
+        LogRenderFailure(DiagLevel::Warn, L"GDI", L"gdi_bitblt_writeback_failed", L"RenderGdiTextCore_Impl",
+            L"BitBlt writeback to target HDC failed (" + std::to_wstring(boxW) + L"x" + std::to_wstring(boxH) + L")",
+            err, 0, 0, nullptr, state.shared.IsValid() ? &state.shared : nullptr, true);
+    }
 
     if (tm.tmUnderlined || tm.tmStruckOut) {
         HPEN pen = CreatePen(PS_SOLID, std::max<int>(1, static_cast<int>(effPpemY / 14.0f)), tc);

@@ -53,14 +53,17 @@ bool SharedControlHandle::CreateOrOpen(bool readOnly) {
     DWORD protect = PAGE_READWRITE;
     DWORD access  = readOnly ? FILE_MAP_READ : (FILE_MAP_READ | FILE_MAP_WRITE);
 
+    constexpr DWORD kMappingSize = 4096u;
+    static_assert(sizeof(SaeotSharedControl) <= kMappingSize, "SaeotSharedControl exceeds 4KB mapping page");
+
     bool createdNew = false;
     m_mapping = CreateMappingWithBestSD(
-        kSharedMemGlobalName, protect, static_cast<DWORD>(sizeof(SaeotSharedControl)), createdNew);
+        kSharedMemGlobalName, protect, kMappingSize, createdNew);
 
     if (m_mapping != nullptr) {
         m_isGlobal = true;
     } else {
-        // If Global\SaeotSharedControl_v1 already exists (created by an elevated service with AU=GRGW),
+        // If Global\SaeotSharedControl_v2 already exists (created by an elevated service with AU=GRGW),
         // standard users lack SeCreateGlobalPrivilege for CreateFileMappingW but CAN open it read-write!
         m_mapping = OpenFileMappingW(access, FALSE, kSharedMemGlobalName);
         if (m_mapping != nullptr) {
@@ -69,7 +72,7 @@ bool SharedControlHandle::CreateOrOpen(bool readOnly) {
         } else {
             // Fallback to session-local namespace if no Global mapping exists and caller lacks privilege
             m_mapping = CreateMappingWithBestSD(
-                kSharedMemLocalName, protect, static_cast<DWORD>(sizeof(SaeotSharedControl)), createdNew);
+                kSharedMemLocalName, protect, kMappingSize, createdNew);
             if (m_mapping != nullptr) {
                 m_isGlobal = false;
             }

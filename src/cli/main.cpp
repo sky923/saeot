@@ -4,6 +4,7 @@
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
+#include "../common/saeot_diag.h"
 
 #include <windows.h>
 #include <tlhelp32.h>
@@ -157,6 +158,74 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
 
+    if (cmd == L"terms" || cmd == L"eula" || cmd == L"notice" || cmd == L"agreement") {
+        PrintRawW(L"\n========================================================================\n");
+        PrintRawW(L"  " + i18n::Tr("terms.title") + L"\n");
+        PrintRawW(L"========================================================================\n\n");
+        PrintRawW(i18n::Tr("terms.body") + L"\n\n");
+        return 0;
+    }
+
+    if (cmd == L"logs" || cmd == L"diag" || cmd == L"issues" || cmd == L"errors") {
+        if (argc >= 3 && (_wcsicmp(argv[2], L"clear") == 0 || _wcsicmp(argv[2], L"reset") == 0)) {
+            ClearDiagLogs();
+            SharedControlHandle sh;
+            if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
+                auto* s = sh.Get();
+                InterlockedExchange64(&s->totalDiagFailures, 0);
+                InterlockedExchange(&s->diagAlertEpoch, 0);
+                InterlockedExchange(&s->diagAckEpoch, 0);
+                s->lastDiagProcess[0] = L'\0';
+                s->lastDiagEvent[0] = L'\0';
+                s->lastDiagSummary[0] = L'\0';
+            }
+            PrintRawW(i18n::Tr("cli.logs.cleared"));
+            return 0;
+        }
+
+        std::vector<DiagFailureRecord> records;
+        size_t totalFailures = 0;
+        ReadRecentDiagFailures(20, records, &totalFailures);
+        std::wstring logPath = GetSaeotErrorLogPath();
+        if (GetFileAttributesW(logPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            std::wstring fb = GetSaeotUserFallbackErrorLogPath();
+            if (GetFileAttributesW(fb.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                logPath = fb;
+            }
+        }
+        PrintRawW(i18n::TrFmt("cli.logs.hdr", logPath.c_str(), totalFailures, records.size()));
+        if (records.empty()) {
+            PrintRawW(i18n::Tr("cli.logs.empty"));
+        } else {
+            const bool isKorean = (i18n::GetActiveLanguageCode() == L"ko");
+            PrintW(L"  ----------------------------------------------------------------------------------------------------\n");
+            for (size_t i = 0; i < records.size(); ++i) {
+                const auto& r = records[i];
+                DiagUserExplanation ex = ExplainDiagFailureForUser(r, isKorean);
+                PrintW(L"  %2zu) [%s] %-5s %s/%s | %s (PID %lu, %s)",
+                    i + 1, r.ts.c_str(), r.level.c_str(), r.category.c_str(), r.event.c_str(),
+                    r.proc.empty() ? L"?" : r.proc.c_str(), r.pid, r.arch.empty() ? L"?" : r.arch.c_str());
+                if (r.win32Error != 0) PrintW(L" | win32=%lu", r.win32Error);
+                if (!r.hresultHex.empty()) PrintW(L" | hr=%s", r.hresultHex.c_str());
+                if (!r.exceptionHex.empty()) PrintW(L" | exc=%s", r.exceptionHex.c_str());
+                PrintW(L"\n");
+                PrintW(isKorean ? L"      [요약] %s\n" : L"      [Summary] %s\n", ex.summary.c_str());
+                if (!ex.codeLabel.empty() && !ex.codeExplain.empty()) {
+                    PrintW(isKorean ? L"      [오류 코드] %s — %s\n" : L"      [Error Code] %s — %s\n",
+                        ex.codeLabel.c_str(), ex.codeExplain.c_str());
+                }
+                if (!ex.actionHint.empty()) {
+                    PrintW(isKorean ? L"      [권장 조치] %s\n" : L"      [Action] %s\n", ex.actionHint.c_str());
+                }
+                if (!r.site.empty() || !r.detail.empty()) {
+                    PrintW(L"      site=%s | %s\n", r.site.c_str(), r.detail.c_str());
+                }
+            }
+            PrintW(L"  ----------------------------------------------------------------------------------------------------\n\n");
+        }
+        return 0;
+    }
+
     if (cmd == L"status") {
         SharedControlHandle sh;
         PrintRawW(i18n::Tr("cli.status.hdr"));
@@ -165,6 +234,16 @@ int wmain(int argc, wchar_t** argv) {
         if (!sh.OpenExisting(true) || !IsDaemonAlive(sh)) {
             PrintRawW(i18n::Tr("cli.status.stopped"));
             PrintRawW(i18n::TrFmt("cli.status.cfg", GetDefaultConfigPath().c_str()));
+            {
+                std::vector<DiagFailureRecord> recs;
+                size_t totalFail = 0;
+                ReadRecentDiagFailures(1, recs, &totalFail);
+                if (totalFail > 0 && !recs.empty()) {
+                    PrintRawW(i18n::TrFmt("cli.status.diag_alert", totalFail, recs.front().proc.c_str(), recs.front().event.c_str()));
+                } else {
+                    PrintRawW(i18n::TrFmt("cli.status.diag_ok", GetSaeotErrorLogPath().c_str()));
+                }
+            }
             PrintRawW(i18n::Tr("cli.status.hint_on"));
             return 0;
         }
@@ -206,6 +285,22 @@ int wmain(int argc, wchar_t** argv) {
         }
         PrintRawW(i18n::TrFmt("cli.status.stats", s->totalGlyphsRendered, s->totalGdiCalls, s->totalDWriteCalls, s->totalFaultFallbacks));
         PrintRawW(i18n::TrFmt("cli.status.tuning", s->config.stemDarkeningStrength, s->config.gamma, s->config.darkTextContrast, s->config.lightTextContrast));
+        {
+            std::vector<DiagFailureRecord> recs;
+            size_t diskTotal = 0;
+            ReadRecentDiagFailures(1, recs, &diskTotal);
+            size_t sharedTotal = (s->totalDiagFailures > 0) ? static_cast<size_t>(s->totalDiagFailures) : 0u;
+            size_t effectiveTotal = std::max(diskTotal, sharedTotal);
+            if (effectiveTotal > 0) {
+                std::wstring dProc = !recs.empty() ? recs.front().proc : std::wstring(s->lastDiagProcess);
+                std::wstring dEvt  = !recs.empty() ? recs.front().event : std::wstring(s->lastDiagEvent);
+                PrintRawW(i18n::TrFmt("cli.status.diag_alert", effectiveTotal,
+                    dProc.empty() ? L"unknown" : dProc.c_str(),
+                    dEvt.empty() ? L"failure" : dEvt.c_str()));
+            } else {
+                PrintRawW(i18n::TrFmt("cli.status.diag_ok", GetSaeotDiagLogPath().c_str()));
+            }
+        }
         return 0;
     }
 
@@ -234,6 +329,7 @@ int wmain(int argc, wchar_t** argv) {
         BroadcastSystemFontRefresh();
 
         PrintRawW(i18n::Tr("cli.msg.on"));
+        PrintRawW(i18n::Tr("cli.msg.terms_hint"));
         if (!elevated && (!sh.IsValid() || sh.Get()->serviceElevated == 0)) {
             PrintRawW(i18n::Tr("cli.msg.on_user_warn"));
         }
@@ -604,6 +700,7 @@ int wmain(int argc, wchar_t** argv) {
         StopRunningDaemons();
         StartDaemons(false);
         PrintRawW(i18n::Tr("cli.msg.install_done"));
+        PrintRawW(i18n::Tr("cli.msg.terms_hint"));
         return 0;
     }
 

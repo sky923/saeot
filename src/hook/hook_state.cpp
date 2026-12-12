@@ -1,4 +1,6 @@
 #include "hook_state.h"
+#include "../common/saeot_diag.h"
+#include <cstdio>
 
 namespace saeot::hook {
 
@@ -21,14 +23,22 @@ static inline DWORD EnsureHookTlsSlot() noexcept {
 static inline uintptr_t ReadHookTlsBits() noexcept {
     DWORD slot = g_hookTlsSlot.load(std::memory_order_acquire);
     if (slot == TLS_OUT_OF_INDEXES) return 0;
-    return reinterpret_cast<uintptr_t>(TlsGetValue(slot));
+    // CRITICAL: Win32 TlsGetValue() unconditionally calls SetLastError(ERROR_SUCCESS)!
+    // Always preserve TEB->LastErrorValue so hooks (especially LoadLibraryExW) never wipe
+    // caller error codes such as ERROR_MOD_NOT_FOUND (126).
+    const DWORD savedErr = GetLastError();
+    LPVOID val = TlsGetValue(slot);
+    SetLastError(savedErr);
+    return reinterpret_cast<uintptr_t>(val);
 }
 
 static inline void WriteHookTlsBits(uintptr_t bits) noexcept {
+    const DWORD savedErr = GetLastError();
     DWORD slot = EnsureHookTlsSlot();
     if (slot != TLS_OUT_OF_INDEXES) {
         TlsSetValue(slot, reinterpret_cast<LPVOID>(bits));
     }
+    SetLastError(savedErr);
 }
 
 void InitHookTlsSlot() noexcept {
@@ -227,8 +237,26 @@ void HookRuntimeState::RecordFaultAndTripBreaker(const wchar_t* site, DWORD exce
     if (shared.IsValid() && !shared.IsReadOnly()) {
         InterlockedIncrement64(&shared.Get()->totalFaultFallbacks);
     }
+    const wchar_t* safeSite = site ? site : L"unknown";
     LogMessage(L"CircuitBreaker", L"Exception 0x%08lX caught at %s (fault #%u). Process permanently reverted to Windows Native rendering.",
-        exceptionCode, site ? site : L"unknown", count);
+        exceptionCode, safeSite, count);
+
+    wchar_t hexBuf[32]{};
+    swprintf_s(hexBuf, L"0x%08lX", exceptionCode);
+    std::wstring detail = std::wstring(L"SEH exception ") + hexBuf + L" at " + safeSite +
+        L" (fault #" + std::to_wstring(count) + L"); circuit breaker tripped and process reverted to Windows Native rendering";
+    LogRenderFailure(
+        DiagLevel::Fault,
+        L"FAULT",
+        L"seh_circuit_breaker_tripped",
+        safeSite,
+        detail,
+        0,
+        0,
+        exceptionCode,
+        nullptr,
+        shared.IsValid() ? &shared : nullptr,
+        false);
 }
 
 } // namespace saeot::hook

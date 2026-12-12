@@ -10,15 +10,15 @@
 namespace saeot {
 
 constexpr uint32_t kSharedMagic = 0x5341454Fu; // "SAEO"
-constexpr uint32_t kSharedVersion = 1u;
+constexpr uint32_t kSharedVersion = 2u;
 
-constexpr wchar_t kSharedMemGlobalName[] = L"Global\\SaeotSharedControl_v1";
-constexpr wchar_t kSharedMemLocalName[]  = L"Local\\SaeotSharedControl_v1";
+constexpr wchar_t kSharedMemGlobalName[] = L"Global\\SaeotSharedControl_v2";
+constexpr wchar_t kSharedMemLocalName[]  = L"Local\\SaeotSharedControl_v2";
 constexpr wchar_t kServiceName[]         = L"SaeotService";
 constexpr wchar_t kServiceDisplayName[]  = L"saeot (새옷) macOS Font Rendering Engine";
 constexpr wchar_t kTrayWindowClass[]     = L"SaeotTrayControllerClass";
 constexpr wchar_t kDataDirSubpath[]      = L"saeot";
-constexpr wchar_t kAppVersionW[]         = L"1.4.10";
+constexpr wchar_t kAppVersionW[]         = L"1.4.11";
 
 enum SaeotRenderMode : uint32_t {
     kRenderModeMacOSGrayscale     = 0, // Modern macOS (Mojave..Sequoia): Pure Grayscale (Zero ClearType, OLED/HiDPI optimal)
@@ -96,11 +96,24 @@ struct SaeotSharedControl {
     volatile LONG    ebdtTotalFonts;           // Total installed system/user EBDT fonts detected
     volatile LONG    ebdtCachedMirrors;        // Verified EBDT-free mirror copies ready on disk
     volatile LONG64  totalEbdtMirrorRedirects; // Live count of Chromium/Edge DWriteFontProxy/FontDataService mirror selections
+    // Cross-process diagnostic failure telemetry (detected in real time by Settings UI & CLI)
+    volatile LONG64  totalDiagFailures;        // Total WARN/ERROR/FAULT diagnostic issues recorded
+    volatile LONG    diagAlertEpoch;           // Monotonically incremented whenever a new issue is logged
+    volatile LONG    diagAckEpoch;             // Last diagAlertEpoch acknowledged/dismissed by Settings UI
+    volatile LONG    lastDiagPid;              // Target PID of the most recent compatibility/rendering issue
+    volatile LONG    lastDiagErrorCode;        // Win32 / HRESULT / SEH exception code of most recent issue
+    volatile LONG    lastDiagLevel;            // DiagLevel (2=WARN, 3=ERROR, 4=FAULT)
+    volatile LONG    diagSeq;                  // Monotonic diagnostic sequence counter across all processes
+    wchar_t          lastDiagProcess[64];      // Target executable basename (e.g. "app.exe")
+    wchar_t          lastDiagEvent[48];        // Machine-readable event identifier (e.g. "loader_lock_timeout")
+    wchar_t          lastDiagSummary[160];     // Concise human+AI-readable failure description
 };
 #pragma pack(pop)
 
 static_assert(sizeof(SaeotConfig) == 80, "SaeotConfig must have fixed ABI size across x86 and x64");
 static_assert(offsetof(SaeotSharedControl, config) == 64, "SaeotSharedControl ABI layout must match across x86 and x64");
+static_assert(offsetof(SaeotSharedControl, totalDiagFailures) == 176, "SaeotSharedControl diag telemetry offset must match across x86 and x64");
+static_assert(sizeof(SaeotSharedControl) == 752, "SaeotSharedControl total ABI size must match across x86 and x64");
 
 // Unified macOS-calibrated DirectWrite / Chromium Skia contrast & ClearType level formulas.
 // 1. Hooked DirectWrite/D2D/Skia apps already receive FreeType macOS stem darkening, so
@@ -257,6 +270,51 @@ public:
         if (!m_view || m_readOnly) return;
         InterlockedIncrement(&m_view->displayEpoch);
         InterlockedIncrement(&m_view->generation);
+    }
+
+    inline LONG NextDiagSequence() noexcept {
+        if (!m_view || m_readOnly) return 0;
+        return InterlockedIncrement(&m_view->diagSeq);
+    }
+
+    inline void ReportDiagFailure(
+        DWORD targetPid,
+        LONG level,
+        LONG errorCode,
+        const wchar_t* processName,
+        const wchar_t* eventName,
+        const wchar_t* summary) noexcept
+    {
+        if (!m_view || m_readOnly) return;
+        auto copyWide = [](wchar_t* dst, size_t cap, const wchar_t* src) noexcept {
+            if (!dst || cap == 0) return;
+            size_t i = 0;
+            if (src) {
+                for (; i + 1 < cap && src[i] != L'\0'; ++i) {
+                    dst[i] = src[i];
+                }
+            }
+            dst[i] = L'\0';
+        };
+        InterlockedExchange(&m_view->lastDiagPid, static_cast<LONG>(targetPid));
+        InterlockedExchange(&m_view->lastDiagErrorCode, errorCode);
+        InterlockedExchange(&m_view->lastDiagLevel, level);
+        copyWide(m_view->lastDiagProcess, sizeof(m_view->lastDiagProcess) / sizeof(m_view->lastDiagProcess[0]), processName);
+        copyWide(m_view->lastDiagEvent, sizeof(m_view->lastDiagEvent) / sizeof(m_view->lastDiagEvent[0]), eventName);
+        copyWide(m_view->lastDiagSummary, sizeof(m_view->lastDiagSummary) / sizeof(m_view->lastDiagSummary[0]), summary);
+        InterlockedIncrement64(&m_view->totalDiagFailures);
+        InterlockedIncrement(&m_view->diagAlertEpoch);
+    }
+
+    inline void AcknowledgeDiagAlert() noexcept {
+        if (!m_view || m_readOnly) return;
+        LONG cur = m_view->diagAlertEpoch;
+        InterlockedExchange(&m_view->diagAckEpoch, cur);
+    }
+
+    inline bool HasUnacknowledgedDiagFailure() const noexcept {
+        if (!m_view) return false;
+        return m_view->totalDiagFailures > 0 && m_view->diagAlertEpoch > m_view->diagAckEpoch;
     }
 
 private:

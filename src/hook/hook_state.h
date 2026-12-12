@@ -62,6 +62,18 @@ void AdjustTitlebarReentrancyDepth(int delta) noexcept;
 int  GetLoadLibraryDepth() noexcept;
 void AdjustLoadLibraryDepth(int delta) noexcept;
 
+// Zero-overhead RAII guard that preserves TEB->LastErrorValue across hook bookkeeping.
+// Prevents Windows APIs like TlsGetValue() (which always resets LastError to 0) or
+// internal GetModuleHandleW/GetFileAttributesW probes from breaking callers that check
+// GetLastError() (e.g. SystemSettings.DataModel.dll LoadLibraryExW -> ERROR_MOD_NOT_FOUND).
+struct LastErrorGuard {
+    DWORD saved;
+    LastErrorGuard() noexcept : saved(GetLastError()) {}
+    ~LastErrorGuard() noexcept { SetLastError(saved); }
+    LastErrorGuard(const LastErrorGuard&) = delete;
+    LastErrorGuard& operator=(const LastErrorGuard&) = delete;
+};
+
 // Thread-local re-entrancy guard prevents infinite recursion inside GDI/DWrite hooks.
 struct ReentrancyGuard {
     bool entered = false;

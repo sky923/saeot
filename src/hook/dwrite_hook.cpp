@@ -1,5 +1,6 @@
 #include "dwrite_hook.h"
 #include "hook_state.h"
+#include "../common/saeot_diag.h"
 #include "../common/saeot_process_probe.h"
 
 #include <dwrite.h>
@@ -282,13 +283,29 @@ static bool ExtractFontFaceToFreeType(IDWriteFontFace* fontFace, uint64_t& outFa
     // 2. Verify FreeType's loaded face has the EXACT same glyph count as DirectWrite's IDWriteFontFace!
     //    If there is ANY mismatch, refuse to substitute and let DirectWrite render natively!
     if (ok) {
-        if (expectedGlyphCount > 0 && engine.GetFaceGlyphCount(outFaceKey) != expectedGlyphCount) {
+        const uint32_t ftGlyphCount = engine.GetFaceGlyphCount(outFaceKey);
+        if (expectedGlyphCount > 0 && ftGlyphCount != expectedGlyphCount) {
+            LogRenderFailure(DiagLevel::Warn, L"DWRITE", L"dwrite_glyph_count_mismatch", L"ExtractFontFaceToFreeType",
+                L"FreeType glyphCount=" + std::to_wstring(ftGlyphCount) +
+                L" != DirectWrite glyphCount=" + std::to_wstring(expectedGlyphCount) +
+                L" (faceIndex=" + std::to_wstring(fontFace->GetIndex()) + L"); fell back to native DirectWrite to prevent garbled glyphs",
+                0, 0, 0, nullptr, GetHookState().shared.IsValid() ? &GetHookState().shared : nullptr, true);
             ok = false;
         } else if (!varAxes.empty()) {
             if (!engine.ApplyVariableFontAxes(outFaceKey, varAxes)) {
+                LogRenderFailure(DiagLevel::Warn, L"DWRITE", L"dwrite_var_axes_failed", L"ExtractFontFaceToFreeType",
+                    L"Failed to apply " + std::to_wstring(varAxes.size()) + L" OpenType variable font axes; fell back to native DirectWrite",
+                    0, 0, 0, nullptr, GetHookState().shared.IsValid() ? &GetHookState().shared : nullptr, true);
                 ok = false;
             }
         }
+    } else {
+        LogRenderFailure(DiagLevel::Warn, L"DWRITE", L"dwrite_font_extract_failed", L"ExtractFontFaceToFreeType",
+            L"Could not extract DirectWrite font stream/file into FreeType (faceType=" +
+            std::to_wstring(static_cast<int>(fontFace->GetType())) +
+            L", faceIndex=" + std::to_wstring(fontFace->GetIndex()) +
+            L", glyphCount=" + std::to_wstring(expectedGlyphCount) + L"); fell back to native DirectWrite",
+            0, 0, 0, nullptr, GetHookState().shared.IsValid() ? &GetHookState().shared : nullptr, true);
     }
 
     if (ok) {
@@ -2053,8 +2070,9 @@ bool InstallDirectWriteHooks() {
     if (hDWrite && !g_targetDWriteCreateFactory) {
         g_targetDWriteCreateFactory = reinterpret_cast<void*>(GetProcAddress(hDWrite, "DWriteCreateFactory"));
         if (g_targetDWriteCreateFactory) {
-            if (MH_CreateHook(g_targetDWriteCreateFactory, reinterpret_cast<void*>(&Hook_DWriteCreateFactory),
-                              reinterpret_cast<void**>(&g_origDWriteCreateFactory)) == MH_OK) {
+            MH_STATUS mhDw = MH_CreateHook(g_targetDWriteCreateFactory, reinterpret_cast<void*>(&Hook_DWriteCreateFactory),
+                                           reinterpret_cast<void**>(&g_origDWriteCreateFactory));
+            if (mhDw == MH_OK) {
                 MH_QueueEnableHook(g_targetDWriteCreateFactory);
                 // Probe BOTH SHARED and ISOLATED factories right away so already-running apps get hooked immediately!
                 IUnknown* probeShared = nullptr;
@@ -2069,6 +2087,9 @@ bool InstallDirectWriteHooks() {
                 }
                 anyOk = true;
             } else {
+                LogRenderFailure(DiagLevel::Error, L"DWRITE", L"dwrite_hook_install_failed", L"InstallDirectWriteHooks",
+                    L"MH_CreateHook(DWriteCreateFactory) failed with status " + std::to_wstring(static_cast<int>(mhDw)),
+                    static_cast<DWORD>(mhDw), 0, 0, nullptr, GetHookState().shared.IsValid() ? &GetHookState().shared : nullptr, true);
                 g_targetDWriteCreateFactory = nullptr;
             }
         }

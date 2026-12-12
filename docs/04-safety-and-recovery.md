@@ -7,7 +7,7 @@
 ## 1. 7단계 안전 장치 체계
 
 ### ① O(1) 즉시 전역 토글 (Instant Native Passthrough)
-- 모든 후킹된 프로세스는 공유 메모리 `Global\saeotSharedControl_v1`의 `atomic<uint32_t> enabled` 및 `emergency_kill` 플래그를 참조합니다.
+- 모든 후킹된 프로세스는 공유 메모리 `Global\SaeotSharedControl_v2`의 `atomic<uint32_t> enabled` 및 `emergency_kill` 플래그를 참조합니다.
 - 비활성화 시 모든 GDI / DirectWrite / Direct2D / GDI+ 후크는 **단 하나의 원자적 정수 비교 후 즉시 원본 Windows API로 분기**합니다.
 - 앱 재시작이나 로그오프 없이 즉시 100% Windows 순정 렌더링으로 돌아옵니다.
 
@@ -32,7 +32,8 @@
   1. 예외를 안전하게 포착하여 **앱이 크래시하지 않도록 방지**합니다.
   2. 해당 프로세스 내부의 로컬 서킷 브레이커(`g_processCircuitBroken = true`)를 작동시켜 **그 프로세스의 모든 후킹을 영구 우회**합니다.
   3. 즉시 원본 Windows 순정 API를 호출하여 정상적으로 글자를 출력합니다.
-  4. 오류 카운트와 로그를 `%ProgramData%\saeot\logs\`에 기록합니다.
+  4. 전체 렌더링 시도 로그는 `%ProgramData%\saeot\logs\saeot_diag.jsonl`에, 경고·오류·SEH 예외 등 **문제가 발생한 내역은 별도의 오류 전용 파일 `%ProgramData%\saeot\logs\saeot_errors.jsonl`**에 JSONL 형식으로 분리 기록합니다(권한 제한 프로세스에서는 `%LOCALAPPDATA%\saeot\logs\`로 자동 폴백).
+  5. 오류 기록 즉시 공유 메모리(`SaeotSharedControl` v2)의 진단 알림 에폭이 갱신되어, 설정 창 배너와 트레이 알림이 사용자에게 호환성 문제 발생을 즉시 알리고 **진단 로그 검사 창**에서 Win32/HRESULT/SEH 오류 코드의 쉬운 해설을 제공합니다.
 
 ### ⑥ 부팅 크래시 루프 워치독 (Crash-Loop Watchdog)
 - `saeot_svc.exe`는 시작 시 `%ProgramData%\saeot\watchdog.state`에 타임스탬프와 비정상 종료 횟수를 기록합니다.
@@ -47,6 +48,7 @@
   4. **독립 PowerShell 스크립트**: `scripts\restore-native.ps1` (saeot 바이너리가 전혀 없어도 서비스 중지, 작업 스케줄러 제거, 백업된 순정 ClearType 및 `Avalon.Graphics` 레지스트리 완전 복원 수행)
 - `BroadcastSystemFontRefresh()`는 비동기 무효화(`RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME`, 동기 `RDW_UPDATENOW` 미사용)를 사용하여 전환 시 데스크톱 프리징 없이 즉시 복귀합니다.
 - 샌드박스/AppContainer 읽기 전용 공유 메모리 매핑(`IsReadOnly() == true`)에서는 텔레메트리 쓰기를 수행하지 않아 `0xC0000005` 예외를 원천 방지합니다.
+- **Win32 `GetLastError()` 무결성 보존 (`LastErrorGuard`, v1.4.11)**: `TlsGetValue()`는 성공 시 호출 스레드의 `TEB->LastErrorValue`를 무조건 `0`(`ERROR_SUCCESS`)으로 초기화합니다. `ReadHookTlsBits`/`WriteHookTlsBits`와 `Hook_LoadLibraryExW`·`OnLdrDllNotification`·타이틀바/프로세스 훅 전역에 `LastErrorGuard`를 적용해, `SystemSettings.exe`(`SystemSettings.DataModel.dll`)처럼 실패 시 `GetLastError() == ERROR_MOD_NOT_FOUND(126)`을 검사해 폴백 분기를 타는 OS·UWP·Win32 앱이 오동작하거나 NULL 역참조로 크래시하지 않도록 보장합니다.
 - **CIG(Code Integrity Guard) 사전 감지**: `saeot_svc.exe`는 인젝션 전 `GetProcessMitigationPolicy(ProcessSignaturePolicy)`를 확인하여 `MicrosoftSignedOnly`/`StoreSignedOnly`가 활성화된 Chrome·Edge 웹페이지 렌더러 프로세스에는 비서명 DLL을 주입하지 않고 안전하게 건너뜁니다. 이를 통해 `STATUS_INVALID_IMAGE_HASH`("앗, 이런!") 탭 크래시를 원천 방지하며, 보호 중인 렌더러 수는 `saeot_cli status`의 `Chromium CIG: N개 렌더러 보호됨 (Avalon.Graphics macOS 감마·대비 자동 동기화)` 항목으로 투명하게 표시되고 `Avalon.Graphics` 실시간 감마·대비 동기화 및 비-CIG 브라우저 호스트 DirectWrite 후킹으로 일관된 macOS 질감을 제공합니다.
 
 ---

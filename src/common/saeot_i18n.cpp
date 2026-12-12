@@ -71,10 +71,10 @@ std::wstring UnescapeValue(const std::wstring& s) {
 
 void PopulateBuiltInKorean(StringMap& m) {
     m["app.name"]               = L"새옷 (saeot)";
-    m["app.title"]              = L"새옷 (saeot) — macOS 폰트 엔진";
-    m["app.title.active"]       = L"새옷 (saeot) [활성 · %s] — macOS 폰트 엔진";
-    m["app.title.inactive"]     = L"새옷 (saeot) [비활성 · Windows 기본] — macOS 폰트 엔진";
-    m["app.title.stopped"]      = L"새옷 (saeot) [엔진 미실행] — macOS 폰트 엔진";
+    m["app.title"]              = L"새옷 (saeot) [실험적 버전] — macOS 폰트 엔진";
+    m["app.title.active"]       = L"새옷 (saeot) [실험적 버전 · 활성 · %s]";
+    m["app.title.inactive"]     = L"새옷 (saeot) [실험적 버전 · 비활성 · Windows 기본]";
+    m["app.title.stopped"]      = L"새옷 (saeot) [실험적 버전 · 엔진 미실행]";
     m["lang.auto"]              = L"자동 (시스템 언어)";
 
     // Presets
@@ -129,14 +129,19 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.saved.msg"]      = L"현재 폰트 설정이 저장되어 다시 실행해도 그대로 유지됩니다.";
     m["balloon.ebdt_refreshed.title"] = L"EBDT 미러 캐시 갱신 완료";
     m["balloon.ebdt_refreshed.msg"]   = L"설치된 시스템 EBDT 폰트 미러 %zu/%zu개가 최신 상태로 갱신·검증되었습니다.";
+    m["balloon.diag.title"]           = L"새옷 (saeot) 호환성 문제 감지됨";
+    m["balloon.diag.msg"]             = L"'%s'에서 렌더링/훅 실패(%s)가 기록되었습니다. 설정 창의 [진단 로그...]에서 확인하세요.";
 
     // Tray Menu
-    m["menu.status.active"]     = L"● 활성: 새옷 (%s)";
+    m["menu.status.active"]     = L"● 활성: 새옷 (%s) [실험적 버전]";
     m["menu.status.inactive"]   = L"○ 비활성: Windows 기본 폰트";
     m["menu.status.stopped"]    = L"⚠ 중지됨: 백그라운드 엔진 미실행";
     m["menu.toggle.off"]        = L"새옷 끄기 (Windows 기본)";
     m["menu.toggle.on"]         = L"새옷 켜기 (macOS 폰트)";
     m["menu.open_settings"]     = L"설정 및 미리보기 열기...";
+    m["menu.diag"]              = L"호환성 진단 로그 확인...";
+    m["menu.diag_alert"]        = L"▲ 호환성 문제 감지됨 (%zu건) — 로그 확인...";
+    m["menu.terms"]             = L"사용자 약관 (실험적 버전)...";
     m["menu.style"]             = L"스타일 선택";
     m["menu.pixel"]             = L"픽셀 모드";
     m["menu.reset"]             = L"폰트 설정 기본값으로 되돌리기";
@@ -168,14 +173,78 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.ebdt.ind_warn"]         = L"EBDT 미러 점검 필요 (%zu/%zu 유효) — 오른쪽 버튼으로 전체 캐싱";
     m["gui.ebdt.ind_standby"]      = L"EBDT 미러 대기 (%zu/%zu 캐시됨) — EBDT 무시를 켜면 폰트별 미러 자동 선택";
     m["gui.ebdt.ind_empty"]        = L"시스템 EBDT 내장 비트맵 폰트 없음 (0개)";
-    m["gui.ebdt.dlg_title"]        = L"새옷 (saeot) — 폰트별 EBDT 미러 상태 확인";
-    m["gui.ebdt.dlg_hdr_active"]   = L"● 상태: 유효 · 활성 (EBDT 무시 켜짐 — 폰트별 미러 선택 동작 중)\n";
-    m["gui.ebdt.dlg_hdr_standby"]  = L"○ 상태: 대기 (EBDT 무시 꺼짐 — 원본 시스템 폰트 사용 중)\n";
-    m["gui.ebdt.dlg_hdr_warn"]     = L"▲ 상태: 일부 미러 점검 필요\n";
-    m["gui.ebdt.dlg_meta"]         = L"설치된 EBDT 폰트: %zu개  |  검증된 미러: %zu/%zu개  |  Edge/Chrome 미러 선택: %lld회\n\n";
+    m["gui.ebdt.dlg_title"]        = L"새옷 (saeot) — 폰트별 EBDT 미러 상태";
+    m["gui.ebdt.dlg_hdr_active"]   = L"EBDT 미러 유효 · 활성 (폰트별 윤곽선 미러 적용 중)";
+    m["gui.ebdt.dlg_hdr_standby"]  = L"EBDT 미러 대기 (EBDT 무시 꺼짐 — 원본 폰트 사용 중)";
+    m["gui.ebdt.dlg_hdr_warn"]     = L"EBDT 미러 점검 필요 (일부 미러 누락 또는 오류)";
+    m["gui.ebdt.dlg_meta"]         = L"설치된 EBDT 폰트: %zu개   |   검증된 미러: %zu/%zu개   |   Edge/Chrome 미러 선택: %lld회";
+    m["gui.ebdt.dlg_subnote"]      = L"원본 C:\\Windows\\Fonts 파일은 수정하지 않으며, 비트맵이 제거된 미러 캐시를 별도 폴더에 보관합니다.";
+    m["gui.ebdt.col_status"]       = L"상태";
+    m["gui.ebdt.col_font"]         = L"원본 폰트";
+    m["gui.ebdt.col_faces"]        = L"페이스";
+    m["gui.ebdt.col_tables"]       = L"비트맵 테이블";
+    m["gui.ebdt.col_mirror"]       = L"미러 캐시 파일";
+    m["gui.ebdt.col_verify"]       = L"검증 상태";
+    m["gui.ebdt.st_active"]        = L"● 활성";
+    m["gui.ebdt.st_standby"]       = L"○ 대기";
+    m["gui.ebdt.st_invalid"]       = L"✗ 오류";
+    m["gui.ebdt.ver_ok"]           = L"윤곽선 미러 정상";
+    m["gui.ebdt.ver_fail"]         = L"누락 / 재생성 필요";
+    m["gui.ebdt.detail_hdr"]       = L"선택한 폰트 상세 경로";
+    m["gui.ebdt.detail_empty"]     = L"목록에서 폰트를 선택하면 원본 경로와 EBDT 제거 미러 파일 경로를 확인할 수 있습니다.";
+    m["gui.ebdt.btn_open_dir"]     = L"미러 폴더 열기";
+    m["gui.ebdt.btn_close"]        = L"닫기";
     m["gui.ebdt.row_active"]       = L"● [미러 유효·선택됨]";
     m["gui.ebdt.row_standby"]      = L"○ [미러 캐시됨·대기]";
     m["gui.ebdt.row_invalid"]      = L"✗ [미러 누락/오류]";
+    m["gui.diag.ind_ok"]           = L"실험적 버전 · 감지된 렌더링 실패 없음 — 사용 시 사용자 약관에 암묵적 동의";
+    m["gui.diag.ind_alert"]        = L"호환성 문제 감지됨 (%zu건) · 최근: %s [%s] — 오른쪽에서 로그 확인";
+    m["gui.diag.btn_log"]          = L"진단 로그...";
+    m["gui.diag.btn_terms"]        = L"사용자 약관...";
+    m["gui.diag.dlg_title"]        = L"새옷 (saeot) — 호환성 진단 및 오류 로그";
+    m["gui.diag.dlg_banner_ok"]    = L"감지된 렌더링·호환성 문제 없음";
+    m["gui.diag.dlg_banner_alert"] = L"렌더링·호환성 문제 %zu건 감지됨 (최근 %zu건 표시)";
+    m["gui.diag.dlg_sub_ok"]       = L"오류 전용 로그: %s   (문제 발생 시 별도 파일에 자동 기록됩니다)";
+    m["gui.diag.dlg_sub_alert"]    = L"오류 전용 로그: %s   |   아래 목록에서 항목을 선택하면 오류 코드 해석과 조치 방법을 볼 수 있습니다.";
+    m["gui.diag.col_time"]         = L"시각";
+    m["gui.diag.col_level"]        = L"등급";
+    m["gui.diag.col_proc"]         = L"프로세스";
+    m["gui.diag.col_event"]        = L"단계 / 이벤트";
+    m["gui.diag.col_code"]         = L"오류 코드";
+    m["gui.diag.col_summary"]      = L"쉬운 요약";
+    m["gui.diag.detail_hdr"]       = L"선택한 오류 상세 해석 및 권장 조치";
+    m["gui.diag.detail_empty"]     = L"현재 기록된 호환성 오류나 렌더링 실패가 없습니다.\r\n\r\n새옷은 문제 발생 시 전체 추적 로그(saeot_diag.jsonl)와 별개로 오류 전용 로그(saeot_errors.jsonl)에 자동 기록하며, 이 창에서 쉬운 설명과 함께 확인할 수 있습니다.";
+    m["gui.diag.btn_open_err"]     = L"오류 로그 파일 열기";
+    m["gui.diag.btn_open_dir"]     = L"로그 폴더 열기";
+    m["gui.diag.btn_copy"]         = L"선택 항목 복사";
+    m["gui.diag.btn_copied"]       = L"복사됨 ✓";
+    m["gui.diag.btn_clear"]        = L"로그 초기화";
+    m["gui.diag.btn_refresh"]      = L"새로고침";
+    m["gui.diag.btn_close"]        = L"닫기";
+    m["gui.diag.sec_cause"]        = L"[쉬운 원인 설명]";
+    m["gui.diag.sec_code"]         = L"[오류 코드 해석]";
+    m["gui.diag.sec_action"]       = L"[권장 조치]";
+    m["gui.diag.sec_tech"]         = L"[기술 상세 정보 (개발자/AI 분석용)]";
+    m["gui.diag.dlg_empty"]        = L"현재 감지된 렌더링·호환성 실패 로그가 없습니다.";
+    m["gui.diag.dlg_hdr"]          = L"총 %zu건의 렌더링/호환성 실패가 감지되었습니다. (최근 %zu건 표시)\n오류 로그 파일: %s\n\n";
+    m["gui.diag.dlg_actions"]      = L"";
+    m["terms.title"]               = L"새옷 (saeot) 실험적 버전 사용자 약관";
+    m["terms.body"]                =
+        L"[새옷 (saeot) 실험적 버전 사용자 약관]\n\n"
+        L"1. 실험적 버전 안내\n"
+        L"   새옷(saeot)은 현재 '실험적 버전(Experimental Version)'으로 제공되며, 다양한 Windows 11 환경 및 애플리케이션과의 호환성을 개선하는 과정에 있습니다.\n\n"
+        L"2. 호환성 위험 및 프로젝트 목표\n"
+        L"   실험적 버전 사용 중 불특정 다수의 프로그램에서 실행 실패, 크래시 또는 비정상적인 폰트 렌더링이 발생할 수 있습니다.\n"
+        L"   새옷의 목표는 커널·보안·시스템 보호 등 건드리면 안 되는 필수 제외 프로그램을 제외한 모든 일반 프로그램에서 안정적으로 동작하는 것입니다.\n\n"
+        L"3. 로컬 진단 로깅 (문제 해결 목적)\n"
+        L"   호환성 문제를 정확히 파악하고 해결할 수 있도록, 프로세스 렌더링 시도는 saeot_diag.jsonl에, 렌더링·훅 실패는 별도의 오류 전용 파일(saeot_errors.jsonl)에 구조화된 형식으로 기록됩니다.\n"
+        L"   기록 내용에는 프로세스 이름·경로·아키텍처·오류 코드 등 기술 진단 정보가 포함되며, 외부 서버로 자동 전송되지 않습니다. 사용자는 언제든 로그를 확인하거나 삭제('saeot_cli logs clear')할 수 있습니다.\n\n"
+        L"4. 즉시 복구 및 책임 제한\n"
+        L"   문제 발생 시 Ctrl+Alt+Shift+F12 단축키, 'saeot_cli stop', 또는 Windows 안전 모드를 통해 즉시 Windows 기본 폰트 렌더링으로 복귀할 수 있습니다.\n"
+        L"   본 소프트웨어는 '있는 그대로(AS-IS)' 제공되며, 실험적 버전 사용으로 인한 프로그램 오동작이나 데이터 손실에 대해 개발자는 법적 책임을 지지 않습니다.\n\n"
+        L"5. 암묵적 동의\n"
+        L"   본 실험적 버전을 설치, 실행 또는 사용하는 경우 위 약관의 모든 내용(실험적 성격, 호환성 위험, 로컬 진단 로깅)에 암묵적으로 동의한 것으로 간주됩니다.\n"
+        L"   약관에 동의하지 않는 경우 즉시 사용을 중단하고 제거('saeot_cli uninstall')해 주시기 바랍니다.";
     m["gui.sld.stem"]           = L"획 굵기 (Stem): %.2f";
     m["gui.sld.gamma"]          = L"감마 (Gamma): %.2f";
     m["gui.sld.contrast"]       = L"라이트 대비: %.2f";
@@ -189,7 +258,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.footer"]             = L"긴급 복구: Ctrl+Alt+Shift+F12  |  트레이 색상: 초록(활성)·회색(비활성)·주황(중지)  |  설정 자동 저장";
 
     // CLI
-    m["cli.banner"]             = L"  새옷 (saeot) v%s — Windows 11용 macOS 폰트 & 컬러 이모지 컨트롤러";
+    m["cli.banner"]             = L"  새옷 (saeot) v%s [실험적 버전] — Windows 11용 macOS 폰트 & 컬러 이모지 컨트롤러";
     m["cli.priv.admin"]         = L"[관리자 권한] — 전체 Windows 11 UI 적용 및 최고 권한 설치 가능";
     m["cli.priv.user"]          = L"[일반 사용자 권한] — 일반 앱 제어 가능 (전체 UI/자동 시작 등록은 관리자 권한 권장)";
     m["cli.priv.line"]          = L"  현재 터미널 권한: %s\n";
@@ -197,7 +266,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"\n[주요 명령어]\n"
         L"  saeot_cli on                새옷 켜기 (엔진 자동 시작)               [일반 / 전체 UI는 관리자 권장]\n"
         L"  saeot_cli off               Windows 기본 폰트로 즉시 전환 (대기)     [일반 권한]\n"
-        L"  saeot_cli status            현재 활성 상태 · 권한 · 설정 확인        [일반 권한]\n"
+        L"  saeot_cli status            현재 활성 상태 · 권한 · 진단 상태 확인   [일반 권한]\n"
         L"  saeot_cli style <이름>      스타일: sequoia|light|strong|classic     [일반 권한]\n"
         L"  saeot_cli pixel <모드>      픽셀 모드: grayscale|rgb|bgr|aliased     [일반 권한]\n"
         L"  saeot_cli hinting <모드>    힌팅 정렬: none|light|normal             [일반 권한]\n"
@@ -205,6 +274,8 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli lcdfilter <모드>  LCD 필터: light|default|none             [일반 권한]\n"
         L"  saeot_cli ebdt <옵션>       EBDT 무시: on|off|list|cache|refresh     [일반 권한]\n"
         L"  saeot_cli diagnose [필터]   실행 중 앱별 서브시스템·엔진·훅 상태 진단 [일반 권한]\n"
+        L"  saeot_cli logs [clear]      호환성 진단 로그(JSONL) 확인 및 초기화   [일반 권한]\n"
+        L"  saeot_cli terms             실험적 버전 사용자 약관 전문 보기        [일반 권한]\n"
         L"  saeot_cli lang <코드>       언어 변경: auto|ko|en|(lang/*.lang)      [일반 권한]\n"
         L"  saeot_cli reset             폰트 설정을 기본값으로 되돌리기          [일반 권한]\n"
         L"  saeot_cli gui               설정 및 실시간 미리보기 창 열기          [일반 권한]\n"
@@ -212,9 +283,10 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"\n[설치 / 제거 (부팅 시 자동 실행)]\n"
         L"  saeot_cli install           부팅 시 자동 실행 등록 + 즉시 시작       [★ 관리자 권한 권장]\n"
         L"  saeot_cli uninstall         자동 실행 해제 + 완전 중지 + 순정 복구   [★ 관리자 권한 권장]\n"
-        L"\n[권한 및 긴급 복구 안내]\n"
-        L"  • 관리자 권한 설치 시 작업 표시줄·탐색기·WinUI/UWP·관리자 앱까지 100%% 적용됩니다.\n"
-        L"  • 모든 설정은 사용자 폴더에 저장되어 재실행 후에도 그대로 유지됩니다.\n"
+        L"\n[실험적 버전 · 약관 및 긴급 복구 안내]\n"
+        L"  • 본 프로그램은 '실험적 버전'이며, 사용 시 호환성 위험 및 로컬 진단 로깅을 포함한\n"
+        L"    사용자 약관('saeot_cli terms')에 암묵적으로 동의한 것으로 간주됩니다.\n"
+        L"  • 관리자 권한 설치 시 작업 표시줄·탐색기·WinUI/UWP·관리자 앱까지 적용됩니다.\n"
         L"  • 긴급 복구 단축키: Ctrl + Alt + Shift + F12\n\n";
     m["cli.status.hdr"]         = L"\n[새옷 (saeot) 상태]\n";
     m["cli.status.stopped"]     = L"  동작 상태:      ○ 중지됨 (Windows 기본 폰트 렌더링)\n";
@@ -242,7 +314,13 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.status.procs"]       = L"  적용 프로세스:  %ld개 (서비스 PID %ld / 트레이 PID %ld)\n";
     m["cli.status.cig"]         = L"  Chromium CIG:   %ld개 렌더러 보호됨 (Avalon.Graphics macOS 감마·대비 자동 동기화)\n";
     m["cli.status.stats"]       = L"  렌더링 통계:    글리프 %lld회 (GDI %lld / DirectWrite %lld / 안전 폴백 %lld)\n";
-    m["cli.status.tuning"]      = L"  세부 수치:      획 보정 %.2f | 감마 %.2f | 라이트 대비 %.2f | 다크 대비 %.2f\n\n";
+    m["cli.status.tuning"]      = L"  세부 수치:      획 보정 %.2f | 감마 %.2f | 라이트 대비 %.2f | 다크 대비 %.2f\n";
+    m["cli.status.diag_ok"]     = L"  진단 로그:      ● 정상 (감지된 렌더링/호환성 실패 없음 | %s)\n\n";
+    m["cli.status.diag_alert"]  = L"  진단 로그:      ▲ 호환성 실패 %zu건 감지됨 (최근: %s / %s — 'saeot_cli logs'로 확인)\n\n";
+    m["cli.logs.hdr"]           = L"\n[새옷 (saeot) 호환성 진단 로그 (JSONL)]\n  로그 경로:   %s\n  감지된 실패: 총 %zu건 (최근 %zu건 표시)\n";
+    m["cli.logs.empty"]         = L"  기록된 렌더링/호환성 실패 이벤트가 없습니다.\n\n";
+    m["cli.logs.cleared"]       = L"[saeot] ✓ 진단 로그를 초기화하고 호환성 알림을 해제했습니다.\n";
+    m["cli.msg.terms_hint"]     = L"  [실험적 버전 약관] 사용 시 호환성 위험 및 로컬 진단 로깅에 암묵적으로 동의한 것으로 간주됩니다. ('saeot_cli terms'로 전문 확인)\n";
     m["cli.msg.on"]             = L"[saeot] ● 새옷 macOS 폰트 렌더링이 활성화되었습니다.\n";
     m["cli.msg.on_user_warn"]   = L"  [안내] 일반 권한으로 실행 중입니다. WinUI/UWP·관리자 앱까지 적용하려면 관리자 PowerShell에서 'saeot_cli install'을 실행하세요.\n";
     m["cli.msg.off"]            = L"[saeot] ○ 비활성화 완료 — 즉시 Windows 기본 폰트로 전환되었습니다.\n";
@@ -276,10 +354,10 @@ void PopulateBuiltInKorean(StringMap& m) {
 
 void PopulateBuiltInEnglish(StringMap& m) {
     m["app.name"]               = L"saeot (새옷)";
-    m["app.title"]              = L"saeot — macOS Font Rendering Engine";
-    m["app.title.active"]       = L"saeot [Active · %s] — macOS Font Engine";
-    m["app.title.inactive"]     = L"saeot [Paused · Windows Native] — macOS Font Engine";
-    m["app.title.stopped"]      = L"saeot [Engine Stopped] — macOS Font Engine";
+    m["app.title"]              = L"saeot [Experimental] — macOS Font Rendering Engine";
+    m["app.title.active"]       = L"saeot [Experimental · Active · %s]";
+    m["app.title.inactive"]     = L"saeot [Experimental · Paused · Windows Native]";
+    m["app.title.stopped"]      = L"saeot [Experimental · Engine Stopped]";
     m["lang.auto"]              = L"Auto (System Language)";
 
     // Presets
@@ -334,14 +412,19 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.saved.msg"]      = L"Your font settings have been saved and will persist across restarts.";
     m["balloon.ebdt_refreshed.title"] = L"EBDT Mirror Cache Refreshed";
     m["balloon.ebdt_refreshed.msg"]   = L"Rebuilt and verified %zu/%zu installed EBDT font mirrors cleanly.";
+    m["balloon.diag.title"]           = L"saeot Compatibility Issue Detected";
+    m["balloon.diag.msg"]             = L"'%s' recorded a rendering/hook failure (%s). Open [Diag Log...] in Settings to inspect.";
 
     // Tray Menu
-    m["menu.status.active"]     = L"● Active: saeot (%s)";
+    m["menu.status.active"]     = L"● Active: saeot (%s) [Experimental]";
     m["menu.status.inactive"]   = L"○ Paused: Windows Native Fonts";
     m["menu.status.stopped"]    = L"⚠ Stopped: Background Engine Not Running";
     m["menu.toggle.off"]        = L"Pause saeot (Windows Native)";
     m["menu.toggle.on"]         = L"Enable saeot (macOS Fonts)";
     m["menu.open_settings"]     = L"Open Settings & Live Preview...";
+    m["menu.diag"]              = L"View Compatibility Diagnostic Log...";
+    m["menu.diag_alert"]        = L"▲ Compatibility Issues (%zu) — View Log...";
+    m["menu.terms"]             = L"User Terms (Experimental Version)...";
     m["menu.style"]             = L"Style Preset";
     m["menu.pixel"]             = L"Pixel Mode";
     m["menu.reset"]             = L"Reset Font Settings to Defaults";
@@ -374,13 +457,77 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.ebdt.ind_standby"]      = L"EBDT Mirrors Standby (%zu/%zu cached) — Enable Ignore EBDT for per-font mirrors";
     m["gui.ebdt.ind_empty"]        = L"No installed EBDT embedded bitmap fonts detected (0)";
     m["gui.ebdt.dlg_title"]        = L"saeot — Per-Font EBDT Mirror Status";
-    m["gui.ebdt.dlg_hdr_active"]   = L"● Status: VALID · ACTIVE (Ignore EBDT ON — Per-font mirror selection active)\n";
-    m["gui.ebdt.dlg_hdr_standby"]  = L"○ Status: STANDBY (Ignore EBDT OFF — Using original system fonts)\n";
-    m["gui.ebdt.dlg_hdr_warn"]     = L"▲ Status: ATTENTION REQUIRED (Some mirrors missing/invalid)\n";
-    m["gui.ebdt.dlg_meta"]         = L"Installed EBDT fonts: %zu  |  Verified mirrors: %zu/%zu  |  Edge/Chrome mirror hits: %lld\n\n";
+    m["gui.ebdt.dlg_hdr_active"]   = L"EBDT Mirrors Valid · Active (Per-font outline mirrors in use)";
+    m["gui.ebdt.dlg_hdr_standby"]  = L"EBDT Mirrors Standby (Ignore EBDT OFF — using original fonts)";
+    m["gui.ebdt.dlg_hdr_warn"]     = L"EBDT Mirrors Need Attention (Some mirrors missing or invalid)";
+    m["gui.ebdt.dlg_meta"]         = L"Installed EBDT fonts: %zu   |   Verified mirrors: %zu/%zu   |   Edge/Chrome mirror hits: %lld";
+    m["gui.ebdt.dlg_subnote"]      = L"Original C:\\Windows\\Fonts files are never modified; bitmap-stripped mirrors are stored separately.";
+    m["gui.ebdt.col_status"]       = L"Status";
+    m["gui.ebdt.col_font"]         = L"Original Font";
+    m["gui.ebdt.col_faces"]        = L"Faces";
+    m["gui.ebdt.col_tables"]       = L"Bitmap Tables";
+    m["gui.ebdt.col_mirror"]       = L"Mirror Cache File";
+    m["gui.ebdt.col_verify"]       = L"Verification";
+    m["gui.ebdt.st_active"]        = L"● Active";
+    m["gui.ebdt.st_standby"]       = L"○ Standby";
+    m["gui.ebdt.st_invalid"]       = L"✗ Error";
+    m["gui.ebdt.ver_ok"]           = L"Outline mirror valid";
+    m["gui.ebdt.ver_fail"]         = L"Missing / rebuild needed";
+    m["gui.ebdt.detail_hdr"]       = L"Selected Font Paths";
+    m["gui.ebdt.detail_empty"]     = L"Select a font above to inspect its original path and EBDT-stripped mirror path.";
+    m["gui.ebdt.btn_open_dir"]     = L"Open Mirror Folder";
+    m["gui.ebdt.btn_close"]        = L"Close";
     m["gui.ebdt.row_active"]       = L"● [Mirror Valid·Active]";
     m["gui.ebdt.row_standby"]      = L"○ [Mirror Cached·Standby]";
     m["gui.ebdt.row_invalid"]      = L"✗ [Mirror Missing/Invalid]";
+    m["gui.diag.ind_ok"]           = L"Experimental Version · No rendering failures detected — Use implies acceptance of User Terms";
+    m["gui.diag.ind_alert"]        = L"Compatibility issue detected (%zu) · Latest: %s [%s] — Inspect Diag Log";
+    m["gui.diag.btn_log"]          = L"Diag Log...";
+    m["gui.diag.btn_terms"]        = L"User Terms...";
+    m["gui.diag.dlg_title"]        = L"saeot — Compatibility & Error Diagnostic Log";
+    m["gui.diag.dlg_banner_ok"]    = L"No Rendering or Compatibility Problems Detected";
+    m["gui.diag.dlg_banner_alert"] = L"%zu Compatibility / Rendering Problem(s) Detected (showing latest %zu)";
+    m["gui.diag.dlg_sub_ok"]       = L"Error log: %s   (Problems are automatically written to this dedicated file)";
+    m["gui.diag.dlg_sub_alert"]    = L"Error log: %s   |   Select any row below to read a plain-language explanation and error-code breakdown.";
+    m["gui.diag.col_time"]         = L"Time";
+    m["gui.diag.col_level"]        = L"Level";
+    m["gui.diag.col_proc"]         = L"Process";
+    m["gui.diag.col_event"]        = L"Stage / Event";
+    m["gui.diag.col_code"]         = L"Error Code";
+    m["gui.diag.col_summary"]      = L"Summary";
+    m["gui.diag.detail_hdr"]       = L"Plain-Language Explanation & Recommended Action";
+    m["gui.diag.detail_empty"]     = L"No rendering or compatibility failures have been recorded.\r\n\r\nWhenever a problem occurs, saeot writes it to a dedicated error log (saeot_errors.jsonl) in addition to the full trace (saeot_diag.jsonl), and explains error codes here in plain language.";
+    m["gui.diag.btn_open_err"]     = L"Open Error Log";
+    m["gui.diag.btn_open_dir"]     = L"Open Log Folder";
+    m["gui.diag.btn_copy"]         = L"Copy Selected";
+    m["gui.diag.btn_copied"]       = L"Copied ✓";
+    m["gui.diag.btn_clear"]        = L"Clear Logs";
+    m["gui.diag.btn_refresh"]      = L"Refresh";
+    m["gui.diag.btn_close"]        = L"Close";
+    m["gui.diag.sec_cause"]        = L"[What Happened]";
+    m["gui.diag.sec_code"]         = L"[Error Code Explanation]";
+    m["gui.diag.sec_action"]       = L"[Recommended Action]";
+    m["gui.diag.sec_tech"]         = L"[Technical Details (for AI / Developer Analysis)]";
+    m["gui.diag.dlg_empty"]        = L"No rendering or compatibility failure events have been recorded.";
+    m["gui.diag.dlg_hdr"]          = L"%zu rendering/compatibility failure(s) detected (showing latest %zu).\nError log: %s\n\n";
+    m["gui.diag.dlg_actions"]      = L"";
+    m["terms.title"]               = L"saeot Experimental Version — User Terms";
+    m["terms.body"]                =
+        L"[saeot Experimental Version — User Terms]\n\n"
+        L"1. Experimental Version Notice\n"
+        L"   saeot is currently provided as an Experimental Version while system and application compatibility is actively investigated and improved.\n\n"
+        L"2. Compatibility Risks & Project Goal\n"
+        L"   During use of this experimental version, various third-party or system applications may fail to launch, crash, or render text incorrectly.\n"
+        L"   Our goal is stable operation across all programs except protected/mandatory-excluded system and security processes that must not be touched.\n\n"
+        L"3. Local Diagnostic Logging\n"
+        L"   To diagnose and resolve compatibility issues, saeot records rendering attempts into saeot_diag.jsonl and failures/errors into a dedicated saeot_errors.jsonl file on your PC.\n"
+        L"   Logs include technical metadata such as process name, executable path, architecture, and error codes. Nothing is uploaded automatically; you may inspect or clear logs anytime ('saeot_cli logs clear').\n\n"
+        L"4. Instant Recovery & Disclaimer\n"
+        L"   Press Ctrl+Alt+Shift+F12, run 'saeot_cli stop', or boot into Windows Safe Mode to restore native Windows font rendering immediately.\n"
+        L"   This software is provided 'AS-IS' without warranty; the authors are not liable for application malfunction or data loss arising from experimental use.\n\n"
+        L"5. Implicit Agreement\n"
+        L"   By installing, running, or using this experimental version, you implicitly agree to these User Terms, including compatibility risks and local diagnostic logging.\n"
+        L"   If you do not agree, stop using saeot and uninstall it ('saeot_cli uninstall').";
     m["gui.sld.stem"]           = L"Stem Darkening: %.2f";
     m["gui.sld.gamma"]          = L"Gamma: %.2f";
     m["gui.sld.contrast"]       = L"Light Contrast: %.2f";
@@ -394,7 +541,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.footer"]             = L"Emergency Revert: Ctrl+Alt+Shift+F12  |  Tray: Green(Active)·Gray(Paused)·Amber(Stopped)  |  Auto-Saved";
 
     // CLI
-    m["cli.banner"]             = L"  saeot (새옷) v%s — macOS Font Rendering & Color Emoji Controller for Windows 11";
+    m["cli.banner"]             = L"  saeot (새옷) v%s [Experimental] — macOS Font Rendering & Color Emoji Controller for Windows 11";
     m["cli.priv.admin"]         = L"[Administrator] — Full Windows 11 UI coverage & elevated startup install available";
     m["cli.priv.user"]          = L"[Standard User] — Desktop app control ready (Admin recommended for WinUI/UWP & install)";
     m["cli.priv.line"]          = L"  Terminal Privilege: %s\n";
@@ -402,7 +549,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"\n[Commands]\n"
         L"  saeot_cli on                Enable saeot (auto-starts engine)        [User / Admin recommended]\n"
         L"  saeot_cli off               Pause & switch to Windows native fonts   [Standard User]\n"
-        L"  saeot_cli status            Show status, privilege & pixel settings  [Standard User]\n"
+        L"  saeot_cli status            Show status, privilege & diag alerts     [Standard User]\n"
         L"  saeot_cli style <name>      Preset: sequoia|light|strong|classic     [Standard User]\n"
         L"  saeot_cli pixel <mode>      Pixel: grayscale|rgb|bgr|aliased         [Standard User]\n"
         L"  saeot_cli hinting <mode>    Hinting: none|light|normal               [Standard User]\n"
@@ -410,6 +557,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli lcdfilter <mode>  LCD filter: light|default|none           [Standard User]\n"
         L"  saeot_cli ebdt <opt>        Ignore EBDT: on|off|list|cache|refresh   [Standard User]\n"
         L"  saeot_cli diagnose [filter] Inspect app subsystem, engines & hook    [Standard User]\n"
+        L"  saeot_cli logs [clear]      View or clear diagnostic JSONL logs      [Standard User]\n"
+        L"  saeot_cli terms             Show Experimental Version User Terms     [Standard User]\n"
         L"  saeot_cli lang <code>       Language: auto|ko|en|(lang/*.lang)       [Standard User]\n"
         L"  saeot_cli reset             Reset all font settings to defaults      [Standard User]\n"
         L"  saeot_cli gui               Open settings & live preview window      [Standard User]\n"
@@ -417,7 +566,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"\n[Install / Uninstall (Auto-Start)]\n"
         L"  saeot_cli install           Register startup task & start            [★ Admin Recommended]\n"
         L"  saeot_cli uninstall         Remove startup task & restore native     [★ Admin Recommended]\n"
-        L"\n[Notes]\n"
+        L"\n[Experimental Version · User Terms & Recovery]\n"
+        L"  • saeot is an Experimental Version. Using it implies acceptance of the User Terms\n"
+        L"    ('saeot_cli terms'), including compatibility risks and local diagnostic logging.\n"
         L"  • Settings are saved automatically and persist across restarts.\n"
         L"  • Emergency Revert Hotkey: Ctrl + Alt + Shift + F12\n\n";
     m["cli.status.hdr"]         = L"\n[saeot Status]\n";
@@ -446,7 +597,13 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.status.procs"]       = L"  Hooked Apps:    %ld (Service PID %ld / Tray PID %ld)\n";
     m["cli.status.cig"]         = L"  Chromium CIG:   %ld protected renderer(s) (macOS Avalon.Graphics contrast/gamma synced)\n";
     m["cli.status.stats"]       = L"  Telemetry:      %lld glyphs (GDI %lld / DirectWrite %lld / Safe Fallbacks %lld)\n";
-    m["cli.status.tuning"]      = L"  Tuning:         Stem %.2f | Gamma %.2f | Light Contrast %.2f | Dark Contrast %.2f\n\n";
+    m["cli.status.tuning"]      = L"  Tuning:         Stem %.2f | Gamma %.2f | Light Contrast %.2f | Dark Contrast %.2f\n";
+    m["cli.status.diag_ok"]     = L"  Diag Log:       ● Clean (no rendering/compatibility failures detected | %s)\n\n";
+    m["cli.status.diag_alert"]  = L"  Diag Log:       ▲ %zu compatibility failure(s) detected (Latest: %s / %s — run 'saeot_cli logs')\n\n";
+    m["cli.logs.hdr"]           = L"\n[saeot Compatibility Diagnostic Log (JSONL)]\n  Log File:  %s\n  Failures:  %zu total (showing latest %zu)\n";
+    m["cli.logs.empty"]         = L"  No rendering/compatibility failure events recorded.\n\n";
+    m["cli.logs.cleared"]       = L"[saeot] ✓ Diagnostic logs cleared and compatibility alert acknowledged.\n";
+    m["cli.msg.terms_hint"]     = L"  [Experimental Terms] Using this experimental version implies acceptance of the User Terms, including compatibility risks and local diagnostic logging. (Run 'saeot_cli terms' to read.)\n";
     m["cli.msg.on"]             = L"[saeot] ● macOS font rendering enabled.\n";
     m["cli.msg.on_user_warn"]   = L"  [Note] Running as Standard User. For WinUI/UWP & elevated apps, run 'saeot_cli install' in an Admin PowerShell.\n";
     m["cli.msg.off"]            = L"[saeot] ○ Paused — switched immediately to Windows native fonts.\n";

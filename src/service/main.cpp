@@ -1,6 +1,7 @@
 #include "injector.h"
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
+#include "../common/saeot_diag.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
@@ -141,9 +142,22 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     i18n::SetLanguage(genSettings.language);
 
     const bool elevated = IsCurrentProcessElevated();
+    EnsureDiagLogDirectoryAcl();
     shared.UpdateConfig(cfg);
     InterlockedExchange(&shared.Get()->servicePid, static_cast<LONG>(GetCurrentProcessId()));
     InterlockedExchange(&shared.Get()->serviceElevated, elevated ? 1 : 0);
+
+    {
+        DiagEvent startEv{};
+        startEv.level    = DiagLevel::Info;
+        startEv.category = L"SERVICE";
+        startEv.event    = L"service_started";
+        startEv.site     = L"RunSaeotDaemonLoop";
+        startEv.detail   = L"elevated=" + std::to_wstring(elevated ? 1 : 0) +
+                           L", globalIPC=" + std::to_wstring(shared.IsGlobalNamespace() ? 1 : 0) +
+                           L", mode=" + RenderModeToName(static_cast<SaeotRenderMode>(cfg.renderMode));
+        LogDiagEvent(startEv, &shared);
+    }
 
     if (!healthy || bypassKeyHeld || !genSettings.enabled) {
         shared.SetEnabled(false);

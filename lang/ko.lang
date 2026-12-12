@@ -7,10 +7,10 @@ meta.code=ko
 meta.name=한국어 (Korean)
 
 app.name=새옷 (saeot)
-app.title=새옷 (saeot) — macOS 폰트 엔진
-app.title.active=새옷 (saeot) [활성 · %s] — macOS 폰트 엔진
-app.title.inactive=새옷 (saeot) [비활성 · Windows 기본] — macOS 폰트 엔진
-app.title.stopped=새옷 (saeot) [엔진 미실행] — macOS 폰트 엔진
+app.title=새옷 (saeot) [실험적 버전] — macOS 폰트 엔진
+app.title.active=새옷 (saeot) [실험적 버전 · 활성 · %s]
+app.title.inactive=새옷 (saeot) [실험적 버전 · 비활성 · Windows 기본]
+app.title.stopped=새옷 (saeot) [실험적 버전 · 엔진 미실행]
 lang.auto=자동 (시스템 언어)
 
 preset.sequoia=macOS Sequoia (권장 · 균형)
@@ -53,6 +53,8 @@ gui.chk.titlebar_emoji=레거시 타이틀바 컬러 이모지
 gui.chk.ignore_ebdt=EBDT 내장 비트맵 무시 (윤곽선)
 gui.ebdt.btn_refresh=미러 갱신
 gui.ebdt.btn_status=폰트별 미러 확인...
+gui.diag.btn_log=진단 로그...
+gui.diag.btn_terms=사용자 약관...
 gui.btn.turn_off=새옷 끄기 (Windows 기본)
 gui.btn.turn_on=새옷 켜기 (macOS 폰트)
 gui.btn.start_on=엔진 시작 및 새옷 켜기

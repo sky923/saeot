@@ -6,11 +6,13 @@
 #include <shellapi.h>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <uxtheme.h>
 
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
+#include "../common/saeot_diag.h"
 #include "../engine/macos_freetype_engine.h"
 
 #include <algorithm>
@@ -22,6 +24,7 @@
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "uxtheme.lib")
 
 using namespace saeot;
 
@@ -53,6 +56,8 @@ enum MenuCmd : UINT {
     kCmdPixelLcdBgr      = 1032,
     kCmdPixelAliased     = 1033,
     kCmdResetDefaults    = 1040,
+    kCmdShowDiagLog      = 1045,
+    kCmdShowTerms        = 1046,
     kCmdEmergencyStop    = 1020,
     kCmdStopAll          = 1021,
     kCmdExitTrayOnly     = 1099
@@ -76,6 +81,8 @@ enum CtrlId : int {
     kCtrlIgnoreEbdtChk      = 2026,
     kCtrlEbdtStatusBtn      = 2027,
     kCtrlEbdtRefreshBtn     = 2028,
+    kCtrlDiagLogBtn         = 2029,
+    kCtrlTermsBtn           = 2030,
     kCtrlStemSlider         = 2002,
     kCtrlGammaSlider        = 2003,
     kCtrlContrastSlider     = 2004,
@@ -124,6 +131,14 @@ struct TrayAppState {
     LONG64 lastObservedEbdtHits = -1;
     EbdtMirrorSummary ebdtSummary{};
     bool ebdtSummaryLoaded = false;
+
+    LONG lastObservedDiagEpoch = 0;
+    uint64_t lastObservedDiagLogSig = 0;
+    size_t diagFailureCount = 0;
+    std::wstring lastDiagProc;
+    std::wstring lastDiagEvent;
+    std::vector<DiagFailureRecord> recentDiagFailures;
+    bool diagStatusLoaded = false;
 };
 
 TrayAppState g_app;
@@ -200,6 +215,498 @@ void RefreshEbdtMirrorStatus(bool ensureCached, bool forceRebuild = false) {
 }
 
 TrayVisualState QueryVisualState();
+HICON GetIconForState(TrayVisualState st);
+void ShowTrayBalloon(const std::wstring& title, const std::wstring& msg, DWORD flags);
+bool RefreshDiagFailureStatus(bool notifyBalloonIfNew);
+
+void ApplyWin11DialogChrome(HWND hwnd) {
+    if (!hwnd) return;
+    constexpr DWORD kDwmwaWindowCornerPreference = 33;
+    constexpr DWORD kDwmwcpRound = 2;
+    DwmSetWindowAttribute(hwnd, kDwmwaWindowCornerPreference, &kDwmwcpRound, sizeof(kDwmwcpRound));
+    HICON icon = GetIconForState(QueryVisualState());
+    if (icon) {
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
+    }
+}
+
+void CenterDialogOnOwner(HWND hwndDlg, HWND owner) {
+    RECT rcDlg{};
+    GetWindowRect(hwndDlg, &rcDlg);
+    int w = rcDlg.right - rcDlg.left;
+    int h = rcDlg.bottom - rcDlg.top;
+
+    RECT refRc{};
+    if (owner && IsWindow(owner) && IsWindowVisible(owner)) {
+        GetWindowRect(owner, &refRc);
+    } else {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &refRc, 0);
+    }
+    int x = refRc.left + ((refRc.right - refRc.left) - w) / 2;
+    int y = refRc.top  + ((refRc.bottom - refRc.top) - h) / 2;
+
+    HMONITOR mon = MonitorFromPoint(POINT{ x + w / 2, y + h / 2 }, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(mon, &mi)) {
+        if (x < mi.rcWork.left) x = mi.rcWork.left;
+        if (y < mi.rcWork.top)  y = mi.rcWork.top;
+        if (x + w > mi.rcWork.right)  x = std::max<int>(mi.rcWork.left, mi.rcWork.right - w);
+        if (y + h > mi.rcWork.bottom) y = std::max<int>(mi.rcWork.top,  mi.rcWork.bottom - h);
+    }
+    SetWindowPos(hwndDlg, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void RunModalOwnedWindow(HWND hwndDlg, HWND owner) {
+    const bool disableOwner = (owner && IsWindow(owner) && IsWindowVisible(owner) && owner != hwndDlg);
+    if (disableOwner) {
+        EnableWindow(owner, FALSE);
+    }
+    ShowWindow(hwndDlg, SW_SHOWNORMAL);
+    UpdateWindow(hwndDlg);
+    SetForegroundWindow(hwndDlg);
+
+    MSG msg{};
+    while (IsWindow(hwndDlg) && GetMessageW(&msg, nullptr, 0, 0)) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE &&
+            (msg.hwnd == hwndDlg || IsChild(hwndDlg, msg.hwnd))) {
+            DestroyWindow(hwndDlg);
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    if (disableOwner && IsWindow(owner)) {
+        EnableWindow(owner, TRUE);
+        SetForegroundWindow(owner);
+        InvalidateRect(owner, nullptr, FALSE);
+    }
+}
+
+bool CopyWideTextToClipboard(HWND owner, const std::wstring& text) {
+    if (text.empty()) return false;
+    if (!OpenClipboard(owner)) return false;
+    EmptyClipboard();
+    const size_t bytes = (text.size() + 1u) * sizeof(wchar_t);
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (hMem) {
+        void* p = GlobalLock(hMem);
+        if (p) {
+            std::memcpy(p, text.c_str(), bytes);
+            GlobalUnlock(hMem);
+            SetClipboardData(CF_UNICODETEXT, hMem);
+        } else {
+            GlobalFree(hMem);
+        }
+    }
+    CloseClipboard();
+    return hMem != nullptr;
+}
+
+std::wstring ResolveActiveErrorLogPath() {
+    std::wstring primary = GetSaeotErrorLogPath();
+    if (GetFileAttributesW(primary.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return primary;
+    }
+    std::wstring fb = GetSaeotUserFallbackErrorLogPath();
+    if (!fb.empty() && GetFileAttributesW(fb.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return fb;
+    }
+    return primary;
+}
+
+void OpenErrorLogFileInExplorer() {
+    std::wstring primary = GetSaeotErrorLogPath();
+    if (GetFileAttributesW(primary.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        std::wstring args = L"/select,\"" + primary + L"\"";
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+        return;
+    }
+    std::wstring fb = GetSaeotUserFallbackErrorLogPath();
+    if (!fb.empty() && GetFileAttributesW(fb.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        std::wstring args = L"/select,\"" + fb + L"\"";
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+        return;
+    }
+    EnsureDiagLogDirectoryAcl();
+    ShellExecuteW(nullptr, L"open", GetSaeotDiagLogDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void OpenDiagLogsDirectoryInExplorer() {
+    std::wstring dir = GetSaeotDiagLogDir();
+    if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        EnsureDiagLogDirectoryAcl();
+    }
+    ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+// ============================================================================
+// Custom Window 1: Per-Font EBDT Mirror Status Inspector
+// ============================================================================
+struct EbdtDialogState {
+    HWND owner = nullptr;
+    HWND hwndList = nullptr;
+    HWND hwndDetailLbl = nullptr;
+    HWND hwndDetailEdit = nullptr;
+    HWND hwndBtnRefresh = nullptr;
+    HWND hwndBtnOpenDir = nullptr;
+    HWND hwndBtnClose = nullptr;
+    HFONT fontNormal = nullptr;
+    HFONT fontBold = nullptr;
+    HFONT fontSmall = nullptr;
+    HFONT fontMono = nullptr;
+    UINT dpi = 96;
+    bool ebdtActive = false;
+    LONG64 hits = 0;
+
+    enum Ctrl : int {
+        kList = 3101,
+        kDetailLbl = 3102,
+        kDetailEdit = 3103,
+        kBtnRefresh = 3104,
+        kBtnOpenDir = 3105,
+        kBtnClose = 3106
+    };
+
+    void CreateFonts(UINT newDpi) {
+        if (newDpi == 0) newDpi = 96;
+        dpi = newDpi;
+        if (fontNormal) DeleteObject(fontNormal);
+        if (fontBold)   DeleteObject(fontBold);
+        if (fontSmall)  DeleteObject(fontSmall);
+        if (fontMono)   DeleteObject(fontMono);
+        fontNormal = CreateFontW(-ScaleDpi(13, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        fontBold = CreateFontW(-ScaleDpi(15, dpi), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        fontSmall = CreateFontW(-ScaleDpi(12, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        fontMono = CreateFontW(-ScaleDpi(12, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+    }
+
+    ~EbdtDialogState() {
+        if (fontNormal) DeleteObject(fontNormal);
+        if (fontBold)   DeleteObject(fontBold);
+        if (fontSmall)  DeleteObject(fontSmall);
+        if (fontMono)   DeleteObject(fontMono);
+    }
+
+    void UpdateSelectedDetail() {
+        if (!hwndList || !hwndDetailEdit) return;
+        int sel = ListView_GetNextItem(hwndList, -1, LVNI_SELECTED);
+        if (sel < 0 || static_cast<size_t>(sel) >= g_app.ebdtSummary.fonts.size()) {
+            SetWindowTextW(hwndDetailEdit, i18n::Tr("gui.ebdt.detail_empty").c_str());
+            return;
+        }
+        const auto& f = g_app.ebdtSummary.fonts[static_cast<size_t>(sel)];
+        const bool koActive = (i18n::GetActiveLanguageCode() == L"ko");
+        std::wstring text;
+        text += (koActive ? L"원본 폰트: " : L"Original:  ") + f.fullPath + L"\r\n";
+        text += (koActive ? L"미러 캐시: " : L"Mirror:    ") + (f.mirrorPath.empty() ? L"-" : f.mirrorPath);
+        SetWindowTextW(hwndDetailEdit, text.c_str());
+    }
+
+    void PopulateList() {
+        if (!hwndList) return;
+        const bool engineActive = (QueryVisualState() == kVisualActive);
+        ebdtActive = engineActive && (g_app.editingCfg.ignoreEmbeddedBitmaps != 0);
+        hits = g_app.shared.IsValid() ? g_app.shared.Get()->totalEbdtMirrorRedirects : 0LL;
+
+        SendMessageW(hwndList, WM_SETREDRAW, FALSE, 0);
+        ListView_DeleteAllItems(hwndList);
+
+        for (size_t i = 0; i < g_app.ebdtSummary.fonts.size(); ++i) {
+            const auto& f = g_app.ebdtSummary.fonts[i];
+            std::wstring stStr = !f.mirrorValid
+                ? i18n::Tr("gui.ebdt.st_invalid")
+                : (ebdtActive ? i18n::Tr("gui.ebdt.st_active") : i18n::Tr("gui.ebdt.st_standby"));
+
+            LVITEMW item{};
+            item.mask = LVIF_TEXT | LVIF_PARAM;
+            item.iItem = static_cast<int>(i);
+            item.pszText = stStr.data();
+            item.lParam = !f.mirrorValid ? 2 : (ebdtActive ? 1 : 0);
+            int idx = ListView_InsertItem(hwndList, &item);
+            if (idx < 0) continue;
+
+            std::wstring fontName = f.fileName;
+            ListView_SetItemText(hwndList, idx, 1, fontName.data());
+
+            wchar_t faceBuf[32]{};
+            swprintf_s(faceBuf, L"%u", f.subFaceCount);
+            ListView_SetItemText(hwndList, idx, 2, faceBuf);
+
+            std::wstring tblStr;
+            if (f.hasEbdt && f.hasEblc) tblStr = L"EBDT + EBLC";
+            else if (f.hasEbdt) tblStr = L"EBDT";
+            else if (f.hasEblc) tblStr = L"EBLC";
+            else tblStr = L"-";
+            ListView_SetItemText(hwndList, idx, 3, tblStr.data());
+
+            std::wstring mirrorLeaf = f.mirrorPath;
+            size_t sl = mirrorLeaf.find_last_of(L"\\/");
+            if (sl != std::wstring::npos) mirrorLeaf = mirrorLeaf.substr(sl + 1);
+            if (mirrorLeaf.empty()) mirrorLeaf = L"-";
+            ListView_SetItemText(hwndList, idx, 4, mirrorLeaf.data());
+
+            std::wstring verStr = f.mirrorValid ? i18n::Tr("gui.ebdt.ver_ok") : i18n::Tr("gui.ebdt.ver_fail");
+            ListView_SetItemText(hwndList, idx, 5, verStr.data());
+        }
+        SendMessageW(hwndList, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(hwndList, nullptr, TRUE);
+
+        if (!g_app.ebdtSummary.fonts.empty()) {
+            ListView_SetItemState(hwndList, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        }
+        UpdateSelectedDetail();
+    }
+
+    void Layout(HWND hwnd) {
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        const int W = rc.right - rc.left;
+        const int H = rc.bottom - rc.top;
+        const int m = ScaleDpi(16, dpi);
+        const int contentW = std::max<int>(ScaleDpi(420, dpi), W - m * 2);
+
+        const int bannerBottom = ScaleDpi(92, dpi);
+        const int footerH = ScaleDpi(34, dpi);
+        const int detailEditH = ScaleDpi(54, dpi);
+        const int detailLblH = ScaleDpi(20, dpi);
+        const int gap = ScaleDpi(10, dpi);
+
+        const int btnY = H - m - footerH;
+        const int detailEditY = btnY - gap - detailEditH;
+        const int detailLblY = detailEditY - detailLblH - ScaleDpi(2, dpi);
+        const int listY = bannerBottom + ScaleDpi(10, dpi);
+        const int listH = std::max<int>(ScaleDpi(120, dpi), detailLblY - gap - listY);
+
+        if (hwndList) SetWindowPos(hwndList, nullptr, m, listY, contentW, listH, SWP_NOZORDER);
+        if (hwndDetailLbl) SetWindowPos(hwndDetailLbl, nullptr, m, detailLblY, contentW, detailLblH, SWP_NOZORDER);
+        if (hwndDetailEdit) SetWindowPos(hwndDetailEdit, nullptr, m, detailEditY, contentW, detailEditH, SWP_NOZORDER);
+
+        const int btnW1 = ScaleDpi(122, dpi);
+        const int btnW2 = ScaleDpi(136, dpi);
+        const int btnWClose = ScaleDpi(96, dpi);
+        if (hwndBtnRefresh) SetWindowPos(hwndBtnRefresh, nullptr, m, btnY, btnW1, footerH, SWP_NOZORDER);
+        if (hwndBtnOpenDir) SetWindowPos(hwndBtnOpenDir, nullptr, m + btnW1 + ScaleDpi(8, dpi), btnY, btnW2, footerH, SWP_NOZORDER);
+        if (hwndBtnClose)   SetWindowPos(hwndBtnClose,   nullptr, W - m - btnWClose, btnY, btnWClose, footerH, SWP_NOZORDER);
+    }
+};
+
+LRESULT CALLBACK EbdtDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* st = reinterpret_cast<EbdtDialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_CREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            st = reinterpret_cast<EbdtDialogState*>(cs->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+            st->CreateFonts(GetDpiForWindow(hwnd));
+            ApplyWin11DialogChrome(hwnd);
+
+            st->hwndList = CreateWindowExW(
+                WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+                0, 0, 100, 100, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(EbdtDialogState::kList)), g_app.hInst, nullptr);
+            ListView_SetExtendedListViewStyle(st->hwndList, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_GRIDLINES);
+            SetWindowTheme(st->hwndList, L"Explorer", nullptr);
+            SendMessageW(st->hwndList, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+
+            struct ColDef { const char* key; int width; int fmt; };
+            const ColDef cols[] = {
+                { "gui.ebdt.col_status", 86,  LVCFMT_LEFT },
+                { "gui.ebdt.col_font",   142, LVCFMT_LEFT },
+                { "gui.ebdt.col_faces",  58,  LVCFMT_RIGHT },
+                { "gui.ebdt.col_tables", 104, LVCFMT_LEFT },
+                { "gui.ebdt.col_mirror", 220, LVCFMT_LEFT },
+                { "gui.ebdt.col_verify", 150, LVCFMT_LEFT }
+            };
+            for (int i = 0; i < 6; ++i) {
+                std::wstring hdr = i18n::Tr(cols[i].key);
+                LVCOLUMNW col{};
+                col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
+                col.fmt = cols[i].fmt;
+                col.cx = ScaleDpi(cols[i].width, st->dpi);
+                col.pszText = hdr.data();
+                ListView_InsertColumn(st->hwndList, i, &col);
+            }
+
+            st->hwndDetailLbl = CreateWindowW(L"STATIC", i18n::Tr("gui.ebdt.detail_hdr").c_str(),
+                WS_CHILD | WS_VISIBLE, 0, 0, 100, 20, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(EbdtDialogState::kDetailLbl)), g_app.hInst, nullptr);
+            SendMessageW(st->hwndDetailLbl, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontSmall), TRUE);
+
+            st->hwndDetailEdit = CreateWindowExW(
+                WS_EX_CLIENTEDGE, L"EDIT", L"",
+                WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_READONLY | ES_AUTOHSCROLL,
+                0, 0, 100, 50, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(EbdtDialogState::kDetailEdit)), g_app.hInst, nullptr);
+            SendMessageW(st->hwndDetailEdit, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontMono), TRUE);
+            SendMessageW(st->hwndDetailEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(ScaleDpi(8, st->dpi), ScaleDpi(8, st->dpi)));
+
+            st->hwndBtnRefresh = CreateWindowW(L"BUTTON", i18n::Tr("gui.ebdt.btn_refresh").c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 100, 30, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(EbdtDialogState::kBtnRefresh)), g_app.hInst, nullptr);
+            st->hwndBtnOpenDir = CreateWindowW(L"BUTTON", i18n::Tr("gui.ebdt.btn_open_dir").c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 100, 30, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(EbdtDialogState::kBtnOpenDir)), g_app.hInst, nullptr);
+            st->hwndBtnClose = CreateWindowW(L"BUTTON", i18n::Tr("gui.ebdt.btn_close").c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 0, 100, 30, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(EbdtDialogState::kBtnClose)), g_app.hInst, nullptr);
+
+            SendMessageW(st->hwndBtnRefresh, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+            SendMessageW(st->hwndBtnOpenDir, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+            SendMessageW(st->hwndBtnClose,   WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+
+            st->PopulateList();
+            st->Layout(hwnd);
+            return 0;
+        }
+        case WM_GETMINMAXINFO: {
+            auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
+            UINT dpi = st ? st->dpi : GetDpiForWindow(hwnd);
+            mmi->ptMinTrackSize.x = ScaleDpi(680, dpi);
+            mmi->ptMinTrackSize.y = ScaleDpi(420, dpi);
+            return 0;
+        }
+        case WM_SIZE:
+            if (st) {
+                st->Layout(hwnd);
+                InvalidateRect(hwnd, nullptr, TRUE);
+            }
+            return 0;
+        case WM_NOTIFY: {
+            auto* hdr = reinterpret_cast<NMHDR*>(lParam);
+            if (st && hdr && hdr->idFrom == EbdtDialogState::kList) {
+                if (hdr->code == LVN_ITEMCHANGED) {
+                    auto* nmlv = reinterpret_cast<NMLISTVIEW*>(lParam);
+                    if ((nmlv->uNewState & LVIS_SELECTED) != 0) {
+                        st->UpdateSelectedDetail();
+                    }
+                } else if (hdr->code == NM_CUSTOMDRAW) {
+                    auto* cd = reinterpret_cast<NMLVCUSTOMDRAW*>(lParam);
+                    if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+                    if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
+                    if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
+                        const bool odd = (cd->nmcd.dwItemSpec % 2) == 1;
+                        cd->clrTextBk = odd ? RGB(248, 250, 252) : RGB(255, 255, 255);
+                        if (cd->iSubItem == 0) {
+                            LPARAM tag = cd->nmcd.lItemlParam;
+                            if (tag == 1)      cd->clrText = RGB(5, 150, 105);
+                            else if (tag == 2) cd->clrText = RGB(217, 119, 6);
+                            else               cd->clrText = RGB(100, 116, 139);
+                        } else if (cd->iSubItem == 5) {
+                            LPARAM tag = cd->nmcd.lItemlParam;
+                            cd->clrText = (tag == 2) ? RGB(180, 83, 9) : RGB(51, 65, 85);
+                        } else {
+                            cd->clrText = RGB(24, 24, 27);
+                        }
+                        return CDRF_NEWFONT;
+                    }
+                }
+            }
+            break;
+        }
+        case WM_COMMAND: {
+            if (!st) break;
+            int id = LOWORD(wParam);
+            if (id == EbdtDialogState::kBtnClose || id == IDCANCEL) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (id == EbdtDialogState::kBtnRefresh) {
+                RefreshEbdtMirrorStatus(true, /*forceRebuild=*/true);
+                BroadcastSystemFontRefresh();
+                st->PopulateList();
+                InvalidateRect(hwnd, nullptr, TRUE);
+                if (st->owner && IsWindow(st->owner)) {
+                    InvalidateRect(st->owner, nullptr, FALSE);
+                }
+                return 0;
+            }
+            if (id == EbdtDialogState::kBtnOpenDir) {
+                std::wstring cacheDir = GetSaeotDataDir() + L"\\ebdt_cache";
+                CreateDirectoryW(cacheDir.c_str(), nullptr);
+                ShellExecuteW(nullptr, L"open", cacheDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                return 0;
+            }
+            break;
+        }
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            if (st) {
+                RECT rc{};
+                GetClientRect(hwnd, &rc);
+                const UINT dpi = st->dpi;
+                const int m = ScaleDpi(16, dpi);
+                const int contentW = std::max<int>(ScaleDpi(420, dpi), (rc.right - rc.left) - m * 2);
+
+                const size_t total = g_app.ebdtSummary.totalFonts;
+                const size_t valid = g_app.ebdtSummary.validCount;
+                COLORREF bg = RGB(241, 245, 249), bd = RGB(148, 163, 184), dot = RGB(100, 116, 139), titleCol = RGB(51, 65, 85);
+                std::wstring headline;
+                if (total == 0) {
+                    headline = i18n::Tr("gui.ebdt.ind_empty");
+                } else if (valid < total) {
+                    bg = RGB(255, 251, 235); bd = RGB(245, 158, 11); dot = RGB(217, 119, 6); titleCol = RGB(146, 64, 14);
+                    headline = i18n::Tr("gui.ebdt.dlg_hdr_warn");
+                } else if (st->ebdtActive) {
+                    bg = RGB(236, 253, 245); bd = RGB(16, 185, 129); dot = RGB(5, 150, 105); titleCol = RGB(6, 95, 70);
+                    headline = i18n::Tr("gui.ebdt.dlg_hdr_active");
+                } else {
+                    headline = i18n::Tr("gui.ebdt.dlg_hdr_standby");
+                }
+
+                const int top = ScaleDpi(14, dpi);
+                const int h = ScaleDpi(74, dpi);
+                HBRUSH br = CreateSolidBrush(bg);
+                HPEN pn = CreatePen(PS_SOLID, 1, bd);
+                HGDIOBJ oldBr = SelectObject(hdc, br);
+                HGDIOBJ oldPn = SelectObject(hdc, pn);
+                RoundRect(hdc, m, top, m + contentW, top + h, ScaleDpi(10, dpi), ScaleDpi(10, dpi));
+                SelectObject(hdc, oldBr); SelectObject(hdc, oldPn);
+                DeleteObject(br); DeleteObject(pn);
+
+                HBRUSH dBr = CreateSolidBrush(dot);
+                HPEN dPn = CreatePen(PS_SOLID, 1, dot);
+                oldBr = SelectObject(hdc, dBr); oldPn = SelectObject(hdc, dPn);
+                Ellipse(hdc, m + ScaleDpi(15, dpi), top + ScaleDpi(14, dpi), m + ScaleDpi(27, dpi), top + ScaleDpi(26, dpi));
+                SelectObject(hdc, oldBr); SelectObject(hdc, oldPn);
+                DeleteObject(dBr); DeleteObject(dPn);
+
+                SetBkMode(hdc, TRANSPARENT);
+                HGDIOBJ oldFont = SelectObject(hdc, st->fontBold);
+                SetTextColor(hdc, titleCol);
+                RECT rHead{ m + ScaleDpi(36, dpi), top + ScaleDpi(8, dpi), m + contentW - ScaleDpi(12, dpi), top + ScaleDpi(30, dpi) };
+                DrawTextW(hdc, headline.c_str(), -1, &rHead, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                SelectObject(hdc, st->fontNormal);
+                SetTextColor(hdc, RGB(51, 65, 85));
+                std::wstring meta = i18n::TrFmt("gui.ebdt.dlg_meta", total, valid, total, st->hits);
+                RECT rMeta{ m + ScaleDpi(36, dpi), top + ScaleDpi(31, dpi), m + contentW - ScaleDpi(12, dpi), top + ScaleDpi(50, dpi) };
+                DrawTextW(hdc, meta.c_str(), -1, &rMeta, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                SelectObject(hdc, st->fontSmall);
+                SetTextColor(hdc, RGB(100, 116, 139));
+                std::wstring note = i18n::Tr("gui.ebdt.dlg_subnote");
+                RECT rNote{ m + ScaleDpi(36, dpi), top + ScaleDpi(51, dpi), m + contentW - ScaleDpi(12, dpi), top + ScaleDpi(68, dpi) };
+                DrawTextW(hdc, note.c_str(), -1, &rNote, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                SelectObject(hdc, oldFont);
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
 
 void ShowEbdtMirrorStatusDialog(HWND owner) {
     RefreshEbdtMirrorStatus(true);
@@ -207,45 +714,594 @@ void ShowEbdtMirrorStatusDialog(HWND owner) {
         InvalidateRect(owner, nullptr, FALSE);
     }
 
-    const bool engineActive = (QueryVisualState() == kVisualActive);
-    const bool ebdtActive   = engineActive && (g_app.editingCfg.ignoreEmbeddedBitmaps != 0);
-    const LONG64 hits       = g_app.shared.IsValid() ? g_app.shared.Get()->totalEbdtMirrorRedirects : 0LL;
+    WNDCLASSEXW wc{};
+    wc.cbSize        = sizeof(wc);
+    wc.lpfnWndProc   = EbdtDialogWndProc;
+    wc.hInstance     = g_app.hInst;
+    wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.lpszClassName = L"SaeotEbdtMirrorDialogClass";
+    RegisterClassExW(&wc);
 
-    std::wstring body;
-    if (g_app.ebdtSummary.totalFonts == 0) {
-        body += i18n::Tr("gui.ebdt.ind_empty") + L"\n";
-    } else if (ebdtActive && g_app.ebdtSummary.AllValid()) {
-        body += i18n::Tr("gui.ebdt.dlg_hdr_active");
-    } else if (!g_app.ebdtSummary.AllValid()) {
-        body += i18n::Tr("gui.ebdt.dlg_hdr_warn");
-    } else {
-        body += i18n::Tr("gui.ebdt.dlg_hdr_standby");
-    }
+    EbdtDialogState state{};
+    state.owner = owner;
+    UINT dpi = (owner && IsWindow(owner)) ? GetDpiForWindow(owner) : GetDpiForSystem();
+    HWND hwndDlg = CreateWindowExW(
+        0, wc.lpszClassName, i18n::Tr("gui.ebdt.dlg_title").c_str(),
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(820, dpi), ScaleDpi(540, dpi),
+        owner, nullptr, g_app.hInst, &state);
+    if (!hwndDlg) return;
 
-    body += i18n::TrFmt("gui.ebdt.dlg_meta",
-        g_app.ebdtSummary.totalFonts, g_app.ebdtSummary.validCount, g_app.ebdtSummary.totalFonts, hits);
+    CenterDialogOnOwner(hwndDlg, owner);
+    RunModalOwnedWindow(hwndDlg, owner);
+}
 
-    for (const auto& f : g_app.ebdtSummary.fonts) {
-        std::wstring badge;
-        if (!f.mirrorValid) {
-            badge = i18n::Tr("gui.ebdt.row_invalid");
-        } else if (ebdtActive) {
-            badge = i18n::Tr("gui.ebdt.row_active");
-        } else {
-            badge = i18n::Tr("gui.ebdt.row_standby");
+bool RefreshDiagFailureStatus(bool notifyBalloonIfNew) {
+    LONG curEpoch = 0;
+    size_t sharedTotal = 0;
+    std::wstring sharedProc;
+    std::wstring sharedEvent;
+    if (g_app.shared.IsValid()) {
+        auto* s = g_app.shared.Get();
+        curEpoch = s->diagAlertEpoch;
+        if (s->totalDiagFailures > 0) {
+            sharedTotal = static_cast<size_t>(s->totalDiagFailures);
         }
-        std::wstring mirrorLeaf = f.mirrorPath;
-        size_t sl = mirrorLeaf.find_last_of(L"\\/");
-        if (sl != std::wstring::npos) mirrorLeaf = mirrorLeaf.substr(sl + 1);
-
-        wchar_t line[512]{};
-        swprintf_s(line, L"%s  %s (%uf)  ->  %s\n",
-            badge.c_str(), f.fileName.c_str(), f.subFaceCount,
-            mirrorLeaf.empty() ? L"-" : mirrorLeaf.c_str());
-        body += line;
+        sharedProc = s->lastDiagProcess;
+        sharedEvent = s->lastDiagEvent;
     }
 
-    MessageBoxW(owner, body.c_str(), i18n::Tr("gui.ebdt.dlg_title").c_str(), MB_OK | MB_ICONINFORMATION);
+    const uint64_t curSig = GetDiagLogsChangeSignature();
+    if (g_app.diagStatusLoaded &&
+        curEpoch == g_app.lastObservedDiagEpoch &&
+        curSig == g_app.lastObservedDiagLogSig) {
+        return false;
+    }
+
+    const size_t prevTotal = g_app.diagFailureCount;
+    const LONG prevEpoch = g_app.lastObservedDiagEpoch;
+    const bool wasLoaded = g_app.diagStatusLoaded;
+
+    std::vector<DiagFailureRecord> latest;
+    size_t diskTotal = 0;
+    ReadRecentDiagFailures(12, latest, &diskTotal);
+
+    const size_t effectiveTotal = std::max(diskTotal, sharedTotal);
+    std::wstring procName;
+    std::wstring eventName;
+    if (!latest.empty()) {
+        procName = latest.front().proc;
+        eventName = latest.front().event;
+    } else if (!sharedProc.empty()) {
+        procName = sharedProc;
+        eventName = sharedEvent;
+    }
+
+    g_app.recentDiagFailures = std::move(latest);
+    g_app.diagFailureCount = effectiveTotal;
+    g_app.lastDiagProc = procName;
+    g_app.lastDiagEvent = eventName;
+    g_app.lastObservedDiagEpoch = curEpoch;
+    g_app.lastObservedDiagLogSig = curSig;
+    g_app.diagStatusLoaded = true;
+
+    const bool hasNewFailure = wasLoaded &&
+        (effectiveTotal > prevTotal || curEpoch > prevEpoch) &&
+        effectiveTotal > 0;
+    if (notifyBalloonIfNew && hasNewFailure) {
+        const std::wstring dispProc = procName.empty() ? L"unknown" : procName;
+        const std::wstring dispEvent = eventName.empty() ? L"render_failure" : eventName;
+        ShowTrayBalloon(
+            i18n::Tr("balloon.diag.title"),
+            i18n::TrFmt("balloon.diag.msg", dispProc.c_str(), dispEvent.c_str()),
+            NIIF_WARNING);
+    }
+    return true;
+}
+
+// ============================================================================
+// Custom Window 2: Compatibility & Error Diagnostic Log Inspector
+// ============================================================================
+struct DiagDialogState {
+    HWND owner = nullptr;
+    HWND hwndList = nullptr;
+    HWND hwndDetailLbl = nullptr;
+    HWND hwndDetailEdit = nullptr;
+    HWND hwndBtnOpenErr = nullptr;
+    HWND hwndBtnOpenDir = nullptr;
+    HWND hwndBtnCopy = nullptr;
+    HWND hwndBtnRefresh = nullptr;
+    HWND hwndBtnClear = nullptr;
+    HWND hwndBtnClose = nullptr;
+    HFONT fontNormal = nullptr;
+    HFONT fontBold = nullptr;
+    HFONT fontSmall = nullptr;
+    UINT dpi = 96;
+    bool korean = true;
+    size_t totalFailures = 0;
+    std::wstring errLogPath;
+    std::vector<DiagFailureRecord> records;
+    std::vector<DiagUserExplanation> explanations;
+    std::wstring currentDetailText;
+
+    enum Ctrl : int {
+        kList = 3201,
+        kDetailLbl = 3202,
+        kDetailEdit = 3203,
+        kBtnOpenErr = 3204,
+        kBtnOpenDir = 3205,
+        kBtnCopy = 3206,
+        kBtnRefresh = 3207,
+        kBtnClear = 3208,
+        kBtnClose = 3209
+    };
+    static constexpr UINT_PTR kCopyFlashTimerId = 91;
+
+    void CreateFonts(UINT newDpi) {
+        if (newDpi == 0) newDpi = 96;
+        dpi = newDpi;
+        if (fontNormal) DeleteObject(fontNormal);
+        if (fontBold)   DeleteObject(fontBold);
+        if (fontSmall)  DeleteObject(fontSmall);
+        fontNormal = CreateFontW(-ScaleDpi(13, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        fontBold = CreateFontW(-ScaleDpi(15, dpi), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        fontSmall = CreateFontW(-ScaleDpi(12, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    }
+
+    ~DiagDialogState() {
+        if (fontNormal) DeleteObject(fontNormal);
+        if (fontBold)   DeleteObject(fontBold);
+        if (fontSmall)  DeleteObject(fontSmall);
+    }
+
+    std::wstring FormatShortTime(const std::wstring& isoTs) const {
+        // "2026-12-12T18:19:53.123" -> "12-12 18:19:53"
+        if (isoTs.size() >= 19) {
+            return isoTs.substr(5, 5) + L" " + isoTs.substr(11, 8);
+        }
+        return isoTs.empty() ? L"-" : isoTs;
+    }
+
+    std::wstring BuildInspectorText(size_t idx) const {
+        if (idx >= records.size() || idx >= explanations.size()) {
+            return i18n::Tr("gui.diag.detail_empty");
+        }
+        const auto& r = records[idx];
+        const auto& ex = explanations[idx];
+
+        std::wstring s;
+        s.reserve(1024);
+        s += i18n::Tr("gui.diag.sec_cause") + L"\r\n";
+        s += ex.causeExplain + L"\r\n\r\n";
+
+        s += i18n::Tr("gui.diag.sec_code") + L"\r\n";
+        s += ex.codeExplain + L"\r\n\r\n";
+
+        s += i18n::Tr("gui.diag.sec_action") + L"\r\n";
+        s += ex.actionHint + L"\r\n\r\n";
+
+        s += i18n::Tr("gui.diag.sec_tech") + L"\r\n";
+        wchar_t procLine[320]{};
+        swprintf_s(procLine,
+            korean ? L"• 프로세스: %s (PID %lu, %s)  |  시각: %s\r\n"
+                   : L"• Process:  %s (PID %lu, %s)  |  Time: %s\r\n",
+            r.proc.empty() ? L"unknown" : r.proc.c_str(), r.pid,
+            r.arch.empty() ? L"?" : r.arch.c_str(),
+            r.ts.empty() ? L"-" : r.ts.c_str());
+        s += procLine;
+        if (!r.path.empty()) {
+            s += (korean ? L"• 실행 경로: " : L"• Path:     ") + r.path + L"\r\n";
+        }
+        s += (korean ? L"• 이벤트/위치: " : L"• Event/Site: ") + r.category + L" / " + r.event;
+        if (!r.site.empty()) s += L" (" + r.site + L")";
+        s += L"\r\n";
+        if (!r.detail.empty()) {
+            s += (korean ? L"• 원본 메시지: " : L"• Raw Detail: ") + r.detail + L"\r\n";
+        }
+        s += (korean ? L"• 오류 로그: " : L"• Error Log:  ") + errLogPath;
+        return s;
+    }
+
+    void UpdateSelectedDetail() {
+        if (!hwndList || !hwndDetailEdit) return;
+        int sel = ListView_GetNextItem(hwndList, -1, LVNI_SELECTED);
+        if (sel < 0 || static_cast<size_t>(sel) >= records.size()) {
+            currentDetailText = i18n::Tr("gui.diag.detail_empty");
+        } else {
+            currentDetailText = BuildInspectorText(static_cast<size_t>(sel));
+        }
+        SetWindowTextW(hwndDetailEdit, currentDetailText.c_str());
+        if (hwndBtnCopy) {
+            EnableWindow(hwndBtnCopy, (sel >= 0 && static_cast<size_t>(sel) < records.size()) ? TRUE : FALSE);
+        }
+    }
+
+    void ReloadData() {
+        korean = (i18n::GetActiveLanguageCode() == L"ko");
+        errLogPath = ResolveActiveErrorLogPath();
+        records.clear();
+        explanations.clear();
+        totalFailures = 0;
+        ReadRecentDiagFailures(100, records, &totalFailures);
+        if (g_app.shared.IsValid() && g_app.shared.Get()->totalDiagFailures > 0) {
+            size_t shTot = static_cast<size_t>(g_app.shared.Get()->totalDiagFailures);
+            if (shTot > totalFailures) totalFailures = shTot;
+        }
+
+        explanations.reserve(records.size());
+        for (const auto& r : records) {
+            explanations.push_back(ExplainDiagFailureForUser(r, korean));
+        }
+
+        if (!hwndList) return;
+        SendMessageW(hwndList, WM_SETREDRAW, FALSE, 0);
+        ListView_DeleteAllItems(hwndList);
+
+        for (size_t i = 0; i < records.size(); ++i) {
+            const auto& r = records[i];
+            const auto& ex = explanations[i];
+            std::wstring shortTs = FormatShortTime(r.ts);
+
+            LPARAM sevTag = 0; // 0=WARN, 1=ERROR, 2=FAULT
+            if (r.level == L"FAULT") sevTag = 2;
+            else if (r.level == L"ERROR") sevTag = 1;
+
+            LVITEMW item{};
+            item.mask = LVIF_TEXT | LVIF_PARAM;
+            item.iItem = static_cast<int>(i);
+            item.pszText = shortTs.data();
+            item.lParam = sevTag;
+            int idx = ListView_InsertItem(hwndList, &item);
+            if (idx < 0) continue;
+
+            std::wstring lvl = r.level;
+            ListView_SetItemText(hwndList, idx, 1, lvl.data());
+
+            wchar_t procBuf[160]{};
+            swprintf_s(procBuf, L"%s (%lu)", r.proc.empty() ? L"?" : r.proc.c_str(), r.pid);
+            ListView_SetItemText(hwndList, idx, 2, procBuf);
+
+            std::wstring stageEvt = r.category + L" / " + r.event;
+            ListView_SetItemText(hwndList, idx, 3, stageEvt.data());
+
+            std::wstring codeLbl = ex.codeLabel;
+            ListView_SetItemText(hwndList, idx, 4, codeLbl.data());
+
+            std::wstring sum = ex.summary;
+            ListView_SetItemText(hwndList, idx, 5, sum.data());
+        }
+
+        SendMessageW(hwndList, WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(hwndList, nullptr, TRUE);
+
+        if (!records.empty()) {
+            ListView_SetItemState(hwndList, 0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        }
+        UpdateSelectedDetail();
+    }
+
+    void Layout(HWND hwnd) {
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        const int W = rc.right - rc.left;
+        const int H = rc.bottom - rc.top;
+        const int m = ScaleDpi(16, dpi);
+        const int contentW = std::max<int>(ScaleDpi(500, dpi), W - m * 2);
+
+        const int bannerBottom = ScaleDpi(80, dpi);
+        const int footerH = ScaleDpi(34, dpi);
+        const int detailLblH = ScaleDpi(20, dpi);
+        const int gap = ScaleDpi(10, dpi);
+
+        const int btnY = H - m - footerH;
+        const int bodyTop = bannerBottom + ScaleDpi(10, dpi);
+        const int bodyH = std::max<int>(ScaleDpi(240, dpi), btnY - gap - bodyTop);
+        const int listH = std::max<int>(ScaleDpi(120, dpi), (bodyH - detailLblH - gap) * 46 / 100);
+        const int detailLblY = bodyTop + listH + gap;
+        const int detailEditY = detailLblY + detailLblH + ScaleDpi(2, dpi);
+        const int detailEditH = std::max<int>(ScaleDpi(110, dpi), btnY - gap - detailEditY);
+
+        if (hwndList)       SetWindowPos(hwndList,       nullptr, m, bodyTop, contentW, listH, SWP_NOZORDER);
+        if (hwndDetailLbl)  SetWindowPos(hwndDetailLbl,  nullptr, m, detailLblY, contentW, detailLblH, SWP_NOZORDER);
+        if (hwndDetailEdit) SetWindowPos(hwndDetailEdit, nullptr, m, detailEditY, contentW, detailEditH, SWP_NOZORDER);
+
+        int x = m;
+        const int sp = ScaleDpi(8, dpi);
+        auto placeBtn = [&](HWND h, int wPx) {
+            if (!h) return;
+            int w = ScaleDpi(wPx, dpi);
+            SetWindowPos(h, nullptr, x, btnY, w, footerH, SWP_NOZORDER);
+            x += w + sp;
+        };
+        placeBtn(hwndBtnOpenErr, 134);
+        placeBtn(hwndBtnOpenDir, 118);
+        placeBtn(hwndBtnCopy,    118);
+        placeBtn(hwndBtnRefresh,  92);
+        placeBtn(hwndBtnClear,   104);
+
+        const int closeW = ScaleDpi(92, dpi);
+        if (hwndBtnClose) SetWindowPos(hwndBtnClose, nullptr, W - m - closeW, btnY, closeW, footerH, SWP_NOZORDER);
+    }
+};
+
+LRESULT CALLBACK DiagDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* st = reinterpret_cast<DiagDialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_CREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            st = reinterpret_cast<DiagDialogState*>(cs->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+            st->CreateFonts(GetDpiForWindow(hwnd));
+            ApplyWin11DialogChrome(hwnd);
+
+            st->hwndList = CreateWindowExW(
+                WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+                0, 0, 100, 100, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(DiagDialogState::kList)), g_app.hInst, nullptr);
+            ListView_SetExtendedListViewStyle(st->hwndList, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_GRIDLINES);
+            SetWindowTheme(st->hwndList, L"Explorer", nullptr);
+            SendMessageW(st->hwndList, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+
+            struct ColDef { const char* key; int width; };
+            const ColDef cols[] = {
+                { "gui.diag.col_time",    114 },
+                { "gui.diag.col_level",    62 },
+                { "gui.diag.col_proc",    152 },
+                { "gui.diag.col_event",   174 },
+                { "gui.diag.col_code",    156 },
+                { "gui.diag.col_summary", 216 }
+            };
+            for (int i = 0; i < 6; ++i) {
+                std::wstring hdr = i18n::Tr(cols[i].key);
+                LVCOLUMNW col{};
+                col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
+                col.fmt = LVCFMT_LEFT;
+                col.cx = ScaleDpi(cols[i].width, st->dpi);
+                col.pszText = hdr.data();
+                ListView_InsertColumn(st->hwndList, i, &col);
+            }
+
+            st->hwndDetailLbl = CreateWindowW(L"STATIC", i18n::Tr("gui.diag.detail_hdr").c_str(),
+                WS_CHILD | WS_VISIBLE, 0, 0, 100, 20, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(DiagDialogState::kDetailLbl)), g_app.hInst, nullptr);
+            SendMessageW(st->hwndDetailLbl, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontSmall), TRUE);
+
+            st->hwndDetailEdit = CreateWindowExW(
+                WS_EX_CLIENTEDGE, L"EDIT", L"",
+                WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+                0, 0, 100, 100, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(DiagDialogState::kDetailEdit)), g_app.hInst, nullptr);
+            SendMessageW(st->hwndDetailEdit, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+            SendMessageW(st->hwndDetailEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(ScaleDpi(10, st->dpi), ScaleDpi(10, st->dpi)));
+
+            auto mkBtn = [&](int id, const char* key, DWORD style) -> HWND {
+                HWND b = CreateWindowW(L"BUTTON", i18n::Tr(key).c_str(),
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | style, 0, 0, 100, 30, hwnd,
+                    reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g_app.hInst, nullptr);
+                SendMessageW(b, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
+                return b;
+            };
+            st->hwndBtnOpenErr = mkBtn(DiagDialogState::kBtnOpenErr, "gui.diag.btn_open_err", BS_PUSHBUTTON);
+            st->hwndBtnOpenDir = mkBtn(DiagDialogState::kBtnOpenDir, "gui.diag.btn_open_dir", BS_PUSHBUTTON);
+            st->hwndBtnCopy    = mkBtn(DiagDialogState::kBtnCopy,    "gui.diag.btn_copy",     BS_PUSHBUTTON);
+            st->hwndBtnRefresh = mkBtn(DiagDialogState::kBtnRefresh, "gui.diag.btn_refresh",  BS_PUSHBUTTON);
+            st->hwndBtnClear   = mkBtn(DiagDialogState::kBtnClear,   "gui.diag.btn_clear",    BS_PUSHBUTTON);
+            st->hwndBtnClose   = mkBtn(DiagDialogState::kBtnClose,   "gui.diag.btn_close",    BS_DEFPUSHBUTTON);
+
+            st->ReloadData();
+            st->Layout(hwnd);
+            return 0;
+        }
+        case WM_GETMINMAXINFO: {
+            auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
+            UINT dpi = st ? st->dpi : GetDpiForWindow(hwnd);
+            mmi->ptMinTrackSize.x = ScaleDpi(760, dpi);
+            mmi->ptMinTrackSize.y = ScaleDpi(500, dpi);
+            return 0;
+        }
+        case WM_SIZE:
+            if (st) {
+                st->Layout(hwnd);
+                InvalidateRect(hwnd, nullptr, TRUE);
+            }
+            return 0;
+        case WM_TIMER:
+            if (st && wParam == DiagDialogState::kCopyFlashTimerId) {
+                KillTimer(hwnd, DiagDialogState::kCopyFlashTimerId);
+                if (st->hwndBtnCopy) {
+                    SetWindowTextW(st->hwndBtnCopy, i18n::Tr("gui.diag.btn_copy").c_str());
+                }
+                return 0;
+            }
+            break;
+        case WM_NOTIFY: {
+            auto* hdr = reinterpret_cast<NMHDR*>(lParam);
+            if (st && hdr && hdr->idFrom == DiagDialogState::kList) {
+                if (hdr->code == LVN_ITEMCHANGED) {
+                    auto* nmlv = reinterpret_cast<NMLISTVIEW*>(lParam);
+                    if ((nmlv->uNewState & LVIS_SELECTED) != 0) {
+                        st->UpdateSelectedDetail();
+                    }
+                } else if (hdr->code == NM_CUSTOMDRAW) {
+                    auto* cd = reinterpret_cast<NMLVCUSTOMDRAW*>(lParam);
+                    if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+                    if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
+                    if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
+                        const bool odd = (cd->nmcd.dwItemSpec % 2) == 1;
+                        cd->clrTextBk = odd ? RGB(248, 250, 252) : RGB(255, 255, 255);
+                        if (cd->iSubItem == 1) {
+                            LPARAM sev = cd->nmcd.lItemlParam;
+                            if (sev == 2)      cd->clrText = RGB(153, 27, 27);  // FAULT
+                            else if (sev == 1) cd->clrText = RGB(220, 38, 38);  // ERROR
+                            else               cd->clrText = RGB(180, 83, 9);   // WARN
+                        } else if (cd->iSubItem == 4) {
+                            cd->clrText = RGB(30, 58, 138);
+                        } else {
+                            cd->clrText = RGB(24, 24, 27);
+                        }
+                        return CDRF_NEWFONT;
+                    }
+                }
+            }
+            break;
+        }
+        case WM_COMMAND: {
+            if (!st) break;
+            int id = LOWORD(wParam);
+            if (id == DiagDialogState::kBtnClose || id == IDCANCEL) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (id == DiagDialogState::kBtnOpenErr) {
+                OpenErrorLogFileInExplorer();
+                return 0;
+            }
+            if (id == DiagDialogState::kBtnOpenDir) {
+                OpenDiagLogsDirectoryInExplorer();
+                return 0;
+            }
+            if (id == DiagDialogState::kBtnCopy) {
+                if (CopyWideTextToClipboard(hwnd, st->currentDetailText)) {
+                    SetWindowTextW(st->hwndBtnCopy, i18n::Tr("gui.diag.btn_copied").c_str());
+                    SetTimer(hwnd, DiagDialogState::kCopyFlashTimerId, 1600, nullptr);
+                }
+                return 0;
+            }
+            if (id == DiagDialogState::kBtnRefresh) {
+                g_app.diagStatusLoaded = false;
+                RefreshDiagFailureStatus(false);
+                st->ReloadData();
+                InvalidateRect(hwnd, nullptr, TRUE);
+                return 0;
+            }
+            if (id == DiagDialogState::kBtnClear) {
+                ClearDiagLogs();
+                if (g_app.shared.IsValid() && !g_app.shared.IsReadOnly()) {
+                    auto* s = g_app.shared.Get();
+                    InterlockedExchange64(&s->totalDiagFailures, 0);
+                    InterlockedExchange(&s->diagAlertEpoch, 0);
+                    InterlockedExchange(&s->diagAckEpoch, 0);
+                    s->lastDiagProcess[0] = L'\0';
+                    s->lastDiagEvent[0] = L'\0';
+                    s->lastDiagSummary[0] = L'\0';
+                }
+                g_app.diagStatusLoaded = false;
+                RefreshDiagFailureStatus(false);
+                st->ReloadData();
+                InvalidateRect(hwnd, nullptr, TRUE);
+                if (st->owner && IsWindow(st->owner)) {
+                    InvalidateRect(st->owner, nullptr, FALSE);
+                }
+                return 0;
+            }
+            break;
+        }
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            if (st) {
+                RECT rc{};
+                GetClientRect(hwnd, &rc);
+                const UINT dpi = st->dpi;
+                const int m = ScaleDpi(16, dpi);
+                const int contentW = std::max<int>(ScaleDpi(500, dpi), (rc.right - rc.left) - m * 2);
+
+                const bool hasErr = (st->totalFailures > 0 || !st->records.empty());
+                COLORREF bg       = hasErr ? RGB(254, 242, 242) : RGB(236, 253, 245);
+                COLORREF bd       = hasErr ? RGB(239, 68, 68)   : RGB(16, 185, 129);
+                COLORREF dot      = hasErr ? RGB(220, 38, 38)   : RGB(5, 150, 105);
+                COLORREF titleCol = hasErr ? RGB(153, 27, 27)   : RGB(6, 95, 70);
+
+                std::wstring headline = hasErr
+                    ? i18n::TrFmt("gui.diag.dlg_banner_alert", st->totalFailures, st->records.size())
+                    : i18n::Tr("gui.diag.dlg_banner_ok");
+                std::wstring sub = hasErr
+                    ? i18n::TrFmt("gui.diag.dlg_sub_alert", st->errLogPath.c_str())
+                    : i18n::TrFmt("gui.diag.dlg_sub_ok", st->errLogPath.c_str());
+
+                const int top = ScaleDpi(14, dpi);
+                const int h = ScaleDpi(60, dpi);
+                HBRUSH br = CreateSolidBrush(bg);
+                HPEN pn = CreatePen(PS_SOLID, 1, bd);
+                HGDIOBJ oldBr = SelectObject(hdc, br);
+                HGDIOBJ oldPn = SelectObject(hdc, pn);
+                RoundRect(hdc, m, top, m + contentW, top + h, ScaleDpi(10, dpi), ScaleDpi(10, dpi));
+                SelectObject(hdc, oldBr); SelectObject(hdc, oldPn);
+                DeleteObject(br); DeleteObject(pn);
+
+                HBRUSH dBr = CreateSolidBrush(dot);
+                HPEN dPn = CreatePen(PS_SOLID, 1, dot);
+                oldBr = SelectObject(hdc, dBr); oldPn = SelectObject(hdc, dPn);
+                Ellipse(hdc, m + ScaleDpi(15, dpi), top + ScaleDpi(14, dpi), m + ScaleDpi(27, dpi), top + ScaleDpi(26, dpi));
+                SelectObject(hdc, oldBr); SelectObject(hdc, oldPn);
+                DeleteObject(dBr); DeleteObject(dPn);
+
+                SetBkMode(hdc, TRANSPARENT);
+                HGDIOBJ oldFont = SelectObject(hdc, st->fontBold);
+                SetTextColor(hdc, titleCol);
+                RECT rHead{ m + ScaleDpi(36, dpi), top + ScaleDpi(8, dpi), m + contentW - ScaleDpi(12, dpi), top + ScaleDpi(31, dpi) };
+                DrawTextW(hdc, headline.c_str(), -1, &rHead, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                SelectObject(hdc, st->fontSmall);
+                SetTextColor(hdc, RGB(71, 85, 105));
+                RECT rSub{ m + ScaleDpi(36, dpi), top + ScaleDpi(33, dpi), m + contentW - ScaleDpi(12, dpi), top + ScaleDpi(54, dpi) };
+                DrawTextW(hdc, sub.c_str(), -1, &rSub, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                SelectObject(hdc, oldFont);
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void ShowDiagLogDialog(HWND owner) {
+    RefreshDiagFailureStatus(false);
+    if (g_app.shared.IsValid() && !g_app.shared.IsReadOnly()) {
+        g_app.shared.AcknowledgeDiagAlert();
+    }
+
+    WNDCLASSEXW wc{};
+    wc.cbSize        = sizeof(wc);
+    wc.lpfnWndProc   = DiagDialogWndProc;
+    wc.hInstance     = g_app.hInst;
+    wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.lpszClassName = L"SaeotDiagLogDialogClass";
+    RegisterClassExW(&wc);
+
+    DiagDialogState state{};
+    state.owner = owner;
+    UINT dpi = (owner && IsWindow(owner)) ? GetDpiForWindow(owner) : GetDpiForSystem();
+    HWND hwndDlg = CreateWindowExW(
+        0, wc.lpszClassName, i18n::Tr("gui.diag.dlg_title").c_str(),
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(920, dpi), ScaleDpi(640, dpi),
+        owner, nullptr, g_app.hInst, &state);
+    if (!hwndDlg) return;
+
+    CenterDialogOnOwner(hwndDlg, owner);
+    RunModalOwnedWindow(hwndDlg, owner);
+
+    if (owner && IsWindow(owner)) {
+        InvalidateRect(owner, nullptr, FALSE);
+    }
+}
+
+void ShowUserTermsDialog(HWND owner) {
+    MessageBoxW(
+        owner,
+        i18n::Tr("terms.body").c_str(),
+        i18n::Tr("terms.title").c_str(),
+        MB_OK | MB_ICONINFORMATION);
 }
 
 // Creates a crisp 32x32 32-bit ARGB antialiased status badge icon for the tray & window
@@ -696,6 +1752,8 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
     SetDlgItemTextW(hwnd, kCtrlIgnoreEbdtChk,    i18n::Tr("gui.chk.ignore_ebdt").c_str());
     SetDlgItemTextW(hwnd, kCtrlEbdtRefreshBtn,   i18n::Tr("gui.ebdt.btn_refresh").c_str());
     SetDlgItemTextW(hwnd, kCtrlEbdtStatusBtn,    i18n::Tr("gui.ebdt.btn_status").c_str());
+    SetDlgItemTextW(hwnd, kCtrlDiagLogBtn,       i18n::Tr("gui.diag.btn_log").c_str());
+    SetDlgItemTextW(hwnd, kCtrlTermsBtn,         i18n::Tr("gui.diag.btn_terms").c_str());
     SetDlgItemTextW(hwnd, kCtrlApplyBtn,         i18n::Tr("gui.btn.apply").c_str());
     SetDlgItemTextW(hwnd, kCtrlResetBtn,         i18n::Tr("gui.btn.reset").c_str());
     SetDlgItemTextW(hwnd, kCtrlRevertBtn,        i18n::Tr("gui.btn.revert").c_str());
@@ -949,6 +2007,50 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     RECT indRc{ indLeft + ScaleDpi(28, dpi), indTop + ScaleDpi(2, dpi), indRight - ScaleDpi(8, dpi), indTop + indH - ScaleDpi(2, dpi) };
     DrawTextW(hdc, indMsg.c_str(), -1, &indRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
+    // Compatibility & Rendering Diagnostic Failure Alert Bar (Row 4.75)
+    if (!g_app.diagStatusLoaded) {
+        RefreshDiagFailureStatus(false);
+    }
+    const bool hasDiagAlert = (g_app.diagFailureCount > 0);
+    COLORREF diagBg     = hasDiagAlert ? RGB(254, 242, 242) : RGB(248, 250, 252);
+    COLORREF diagBorder = hasDiagAlert ? RGB(239, 68, 68)   : RGB(203, 213, 225);
+    COLORREF diagDot    = hasDiagAlert ? RGB(220, 38, 38)   : RGB(100, 116, 139);
+    COLORREF diagText   = hasDiagAlert ? RGB(153, 27, 27)   : RGB(71, 85, 105);
+    std::wstring diagMsg;
+    if (hasDiagAlert) {
+        std::wstring dProc = g_app.lastDiagProc.empty() ? L"unknown" : g_app.lastDiagProc;
+        std::wstring dEvt  = g_app.lastDiagEvent.empty() ? L"failure" : g_app.lastDiagEvent;
+        diagMsg = i18n::TrFmt("gui.diag.ind_alert", g_app.diagFailureCount, dProc.c_str(), dEvt.c_str());
+    } else {
+        diagMsg = i18n::Tr("gui.diag.ind_ok");
+    }
+
+    const int diagTop = ScaleDpi(252 + 174, dpi);
+    HBRUSH dBrush = CreateSolidBrush(diagBg);
+    HPEN   dPen   = CreatePen(PS_SOLID, 1, diagBorder);
+    oldBr = SelectObject(hdc, dBrush);
+    oldPn = SelectObject(hdc, dPen);
+    RoundRect(hdc, indLeft, diagTop, indRight, diagTop + indH, ScaleDpi(8, dpi), ScaleDpi(8, dpi));
+    SelectObject(hdc, oldBr);
+    SelectObject(hdc, oldPn);
+    DeleteObject(dBrush);
+    DeleteObject(dPen);
+
+    HBRUSH dDotBr = CreateSolidBrush(diagDot);
+    HPEN   dDotPn = CreatePen(PS_SOLID, 1, diagDot);
+    oldBr = SelectObject(hdc, dDotBr);
+    oldPn = SelectObject(hdc, dDotPn);
+    Ellipse(hdc, indLeft + ScaleDpi(11, dpi), diagTop + ScaleDpi(11, dpi), indLeft + ScaleDpi(21, dpi), diagTop + ScaleDpi(21, dpi));
+    SelectObject(hdc, oldBr);
+    SelectObject(hdc, oldPn);
+    DeleteObject(dDotBr);
+    DeleteObject(dDotPn);
+
+    SelectObject(hdc, g_app.uiFont ? g_app.uiFont : GetStockObject(DEFAULT_GUI_FONT));
+    SetTextColor(hdc, diagText);
+    RECT diagRc{ indLeft + ScaleDpi(28, dpi), diagTop + ScaleDpi(2, dpi), indRight - ScaleDpi(8, dpi), diagTop + indH - ScaleDpi(2, dpi) };
+    DrawTextW(hdc, diagMsg.c_str(), -1, &diagRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
     SetTextColor(hdc, RGB(100, 116, 139));
     RECT footRc{ margin, rc.bottom - ScaleDpi(28, dpi), margin + contentW, rc.bottom - ScaleDpi(8, dpi) };
     std::wstring footer = i18n::Tr("gui.footer");
@@ -1000,22 +2102,26 @@ void LayoutControlWindowChildren(HWND hwnd, UINT dpi) {
     place(kCtrlEbdtRefreshBtn,   608, yBase + 138, 104, 28);
     place(kCtrlEbdtStatusBtn,    718, yBase + 138, 144, 28);
 
-    // Row 5 & 6: Sliders (2x2 clean grid)
-    place(kCtrlStemLabel,           20, yBase + 180, 155, 22);
-    place(kCtrlStemSlider,         178, yBase + 176, 244, 28);
-    place(kCtrlGammaLabel,         446, yBase + 180, 148, 22);
-    place(kCtrlGammaSlider,        598, yBase + 176, 264, 28);
+    // Row 4.75: Diagnostic Failure Alert / Experimental Notice Bar (painted 20..600) + Diag Log & User Terms Buttons
+    place(kCtrlDiagLogBtn,       608, yBase + 176, 124, 28);
+    place(kCtrlTermsBtn,         738, yBase + 176, 124, 28);
 
-    place(kCtrlContrastLabel,       20, yBase + 216, 155, 22);
-    place(kCtrlContrastSlider,     178, yBase + 212, 244, 28);
-    place(kCtrlDarkContrastLabel,  446, yBase + 216, 148, 22);
-    place(kCtrlDarkContrastSlider, 598, yBase + 212, 264, 28);
+    // Row 5 & 6: Sliders (2x2 clean grid)
+    place(kCtrlStemLabel,           20, yBase + 220, 155, 22);
+    place(kCtrlStemSlider,         178, yBase + 216, 244, 28);
+    place(kCtrlGammaLabel,         446, yBase + 220, 148, 22);
+    place(kCtrlGammaSlider,        598, yBase + 216, 264, 28);
+
+    place(kCtrlContrastLabel,       20, yBase + 256, 155, 22);
+    place(kCtrlContrastSlider,     178, yBase + 252, 244, 28);
+    place(kCtrlDarkContrastLabel,  446, yBase + 256, 148, 22);
+    place(kCtrlDarkContrastSlider, 598, yBase + 252, 264, 28);
 
     // Action buttons (4 crisp buttons: Toggle | Save & Apply | Reset Defaults | Emergency Revert)
-    place(kCtrlToggleBtn,  20, yBase + 258, 250, 36);
-    place(kCtrlApplyBtn,  284, yBase + 258, 186, 36);
-    place(kCtrlResetBtn,  484, yBase + 258, 176, 36);
-    place(kCtrlRevertBtn, 674, yBase + 258, 188, 36);
+    place(kCtrlToggleBtn,  20, yBase + 298, 250, 36);
+    place(kCtrlApplyBtn,  284, yBase + 298, 186, 36);
+    place(kCtrlResetBtn,  484, yBase + 298, 176, 36);
+    place(kCtrlRevertBtn, 674, yBase + 298, 188, 36);
 }
 
 LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -1057,6 +2163,10 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlEbdtRefreshBtn)), g_app.hInst, nullptr);
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlEbdtStatusBtn)), g_app.hInst, nullptr);
+            CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlDiagLogBtn)), g_app.hInst, nullptr);
+            CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlTermsBtn)), g_app.hInst, nullptr);
 
             mkSlider(kCtrlStemLabel,         kCtrlStemSlider,         0,   150);
             mkSlider(kCtrlGammaLabel,        kCtrlGammaSlider,        120, 240);
@@ -1199,6 +2309,10 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     NIIF_INFO);
             } else if (id == kCtrlEbdtStatusBtn) {
                 ShowEbdtMirrorStatusDialog(hwnd);
+            } else if (id == kCtrlDiagLogBtn) {
+                ShowDiagLogDialog(hwnd);
+            } else if (id == kCtrlTermsBtn) {
+                ShowUserTermsDialog(hwnd);
             } else if (id == kCtrlApplyBtn) {
                 g_app.generalSettings.enabled = true;
                 RefreshEbdtMirrorStatus(true);
@@ -1247,6 +2361,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 }
 
 void OpenOrFocusPreviewWindow() {
+    RefreshDiagFailureStatus(false);
     if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
         PopulateLocalizedControlStrings(g_app.hwndPreview);
         SyncPreviewControls(g_app.hwndPreview);
@@ -1272,13 +2387,13 @@ void OpenOrFocusPreviewWindow() {
         0, wc.lpszClassName,
         title.c_str(),
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, sysDpi), ScaleDpi(628, sysDpi),
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, sysDpi), ScaleDpi(672, sysDpi),
         nullptr, nullptr, g_app.hInst, nullptr);
 
     if (g_app.hwndPreview) {
         UINT wndDpi = GetDpiForWindow(g_app.hwndPreview);
         if (wndDpi != sysDpi) {
-            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(628, wndDpi),
+            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(672, wndDpi),
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             RecreateUiFontsForDpi(wndDpi);
             LayoutControlWindowChildren(g_app.hwndPreview, wndDpi);
@@ -1310,6 +2425,12 @@ void ShowContextMenu(HWND hwnd) {
     std::wstring toggleStr = (st == kVisualActive) ? i18n::Tr("menu.toggle.off") : i18n::Tr("menu.toggle.on");
     AppendMenuW(menu, MF_STRING, kCmdToggleActive, toggleStr.c_str());
     AppendMenuW(menu, MF_STRING, kCmdOpenPreview, i18n::Tr("menu.open_settings").c_str());
+    RefreshDiagFailureStatus(false);
+    std::wstring diagMenuStr = (g_app.diagFailureCount > 0)
+        ? i18n::TrFmt("menu.diag_alert", g_app.diagFailureCount)
+        : i18n::Tr("menu.diag");
+    AppendMenuW(menu, MF_STRING, kCmdShowDiagLog, diagMenuStr.c_str());
+    AppendMenuW(menu, MF_STRING, kCmdShowTerms, i18n::Tr("menu.terms").c_str());
 
     HMENU styleMenu = CreatePopupMenu();
     AppendMenuW(styleMenu, MF_STRING | (g_app.editingCfg.preset == kPresetMacOSSequoia ? MF_CHECKED : 0),
@@ -1406,6 +2527,11 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     g_app.lastObservedEbdtHits = ebdtHits;
                     InvalidateRect(g_app.hwndPreview, nullptr, FALSE);
                 }
+
+                if (RefreshDiagFailureStatus(/*notifyBalloonIfNew=*/true) &&
+                    g_app.hwndPreview && IsWindowVisible(g_app.hwndPreview)) {
+                    InvalidateRect(g_app.hwndPreview, nullptr, FALSE);
+                }
             }
             return 0;
         case WM_DISPLAYCHANGE:
@@ -1445,6 +2571,8 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 case kCmdPixelLcdBgr:    ApplyPixelModeQuick(kRenderModeMacOSClassicLCDBGR); break;
                 case kCmdPixelAliased:   ApplyPixelModeQuick(kRenderModeAliasedMono); break;
                 case kCmdResetDefaults:  PerformResetToDefaults(true); break;
+                case kCmdShowDiagLog:    ShowDiagLogDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
+                case kCmdShowTerms:      ShowUserTermsDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
                 case kCmdEmergencyStop:  TriggerInstantRevertToNative(true); break;
                 case kCmdStopAll:
                     TriggerInstantRevertToNative(true);
@@ -1488,7 +2616,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     }
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_BAR_CLASSES };
+    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_BAR_CLASSES | ICC_LISTVIEW_CLASSES };
     InitCommonControlsEx(&icc);
 
     i18n::Initialize();
@@ -1529,6 +2657,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     SetTimer(g_app.hwndTray, kSyncTimerId, 1500, nullptr);
 
     EnsureTrayIconAdded();
+    RefreshDiagFailureStatus(false);
     UpdateTrayIconAndTitle();
 
     if (lpCmdLine && wcsstr(lpCmdLine, L"--preview")) {

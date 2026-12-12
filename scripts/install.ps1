@@ -38,11 +38,14 @@ foreach ($dll in @("saeot_hook64.dll", "saeot_hook32.dll", "saeot_hookarm64.dll"
     }
 }
 
-# Ensure %ProgramData%\saeot allows standard user settings saves when installed as Admin
+# Ensure %ProgramData%\saeot allows standard user settings saves & unified diagnostic logging from hooked/sandboxed apps
 $ProgDataDir = Join-Path $env:ProgramData "saeot"
+$ProgLogDir  = Join-Path $ProgDataDir "logs"
 if (-not (Test-Path $ProgDataDir)) { New-Item -ItemType Directory -Force -Path $ProgDataDir | Out-Null }
+if (-not (Test-Path $ProgLogDir))  { New-Item -ItemType Directory -Force -Path $ProgLogDir | Out-Null }
 if ($IsAdmin) {
     icacls $ProgDataDir /grant "*S-1-5-32-545:(OI)(CI)M" | Out-Null
+    icacls $ProgLogDir  /grant "*S-1-5-32-545:(OI)(CI)M" /grant "*S-1-15-2-1:(OI)(CI)M" /grant "*S-1-15-2-2:(OI)(CI)M" | Out-Null
 }
 
 & $Cli install

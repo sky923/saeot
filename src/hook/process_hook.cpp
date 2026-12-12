@@ -1,6 +1,7 @@
 #include "process_hook.h"
 #include "hook_state.h"
 #include "../common/saeot_config.h"
+#include "../common/saeot_diag.h"
 #include "../common/saeot_process_probe.h"
 #include "saeot_hook_api.h"
 
@@ -140,13 +141,31 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath) {
     return true;
 }
 
-bool QueueEarlyApcLoadLibrary_Impl(HANDLE hProcess, HANDLE hThread, const wchar_t* dllPath, size_t pathLen) {
+bool QueueEarlyApcLoadLibrary_Impl(
+    HANDLE hProcess, HANDLE hThread, DWORD childPid,
+    const wchar_t* childExePath, const wchar_t* dllPath, size_t pathLen)
+{
     if (!hProcess || !hThread || !dllPath || pathLen == 0) return false;
 
     // Never inject unsigned DLL into Code Integrity Guard (CIG) processes (Chrome/Edge renderers)
     if (HasCodeIntegrityGuard(hProcess)) {
         return false;
     }
+
+    DiagProcessInfo childInfo{};
+    childInfo.pid  = childPid;
+    childInfo.path = childExePath ? childExePath : L"";
+    size_t sl = childInfo.path.find_last_of(L"\\/");
+    childInfo.proc = (sl != std::wstring::npos) ? childInfo.path.substr(sl + 1) : childInfo.path;
+    childInfo.arch = GetCurrentBuildArchName();
+    childInfo.subsystem = L"GUI";
+    childInfo.cig  = 0;
+
+    auto& state = GetHookState();
+    SharedControlHandle* sh = state.shared.IsValid() ? &state.shared : nullptr;
+
+    LogRenderAttempt(L"EARLY_APC", L"early_apc_attempt", L"QueueEarlyApcLoadLibrary_Impl",
+        L"Queueing pre-entry LoadLibraryW APC into suspended child process", &childInfo, sh);
 
     HMODULE hK32 = GetModuleHandleW(L"kernel32.dll");
     if (!hK32) return false;
@@ -155,9 +174,17 @@ bool QueueEarlyApcLoadLibrary_Impl(HANDLE hProcess, HANDLE hThread, const wchar_
 
     const size_t bytes = (pathLen + 1u) * sizeof(wchar_t);
     LPVOID remoteMem = VirtualAllocEx(hProcess, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (!remoteMem) return false;
+    if (!remoteMem) {
+        DWORD err = GetLastError();
+        LogRenderFailure(DiagLevel::Error, L"EARLY_APC", L"apc_virtual_alloc_failed", L"QueueEarlyApcLoadLibrary_Impl",
+            L"VirtualAllocEx failed on suspended child process during early APC injection", err, 0, 0, &childInfo, sh, true);
+        return false;
+    }
 
     if (!WriteProcessMemory(hProcess, remoteMem, dllPath, bytes, nullptr)) {
+        DWORD err = GetLastError();
+        LogRenderFailure(DiagLevel::Error, L"EARLY_APC", L"apc_write_mem_failed", L"QueueEarlyApcLoadLibrary_Impl",
+            L"WriteProcessMemory failed on suspended child process during early APC injection", err, 0, 0, &childInfo, sh, true);
         VirtualFreeEx(hProcess, remoteMem, 0, MEM_RELEASE);
         return false;
     }
@@ -166,6 +193,9 @@ bool QueueEarlyApcLoadLibrary_Impl(HANDLE hProcess, HANDLE hThread, const wchar_
     // Windows ntdll!LdrpInitializeProcess invokes NtTestAlert() AFTER kernel32 is ready
     // and BEFORE mainCRTStartup / WinMain executes a single instruction!
     if (QueueUserAPC(pLoadLibraryW, hThread, reinterpret_cast<ULONG_PTR>(remoteMem)) == 0) {
+        DWORD err = GetLastError();
+        LogRenderFailure(DiagLevel::Error, L"EARLY_APC", L"apc_queue_failed", L"QueueEarlyApcLoadLibrary_Impl",
+            L"QueueUserAPC(LoadLibraryW) failed on suspended child main thread", err, 0, 0, &childInfo, sh, true);
         VirtualFreeEx(hProcess, remoteMem, 0, MEM_RELEASE);
         return false;
     }
@@ -174,10 +204,14 @@ bool QueueEarlyApcLoadLibrary_Impl(HANDLE hProcess, HANDLE hThread, const wchar_
     return true;
 }
 
-bool SafeQueueEarlyApc(HANDLE hProcess, HANDLE hThread, const wchar_t* dllPathPtr, size_t pathLen) {
+bool SafeQueueEarlyApc(
+    HANDLE hProcess, HANDLE hThread, DWORD childPid,
+    const wchar_t* childExePath, const wchar_t* dllPathPtr, size_t pathLen, DWORD* outExCode)
+{
     __try {
-        return QueueEarlyApcLoadLibrary_Impl(hProcess, hThread, dllPathPtr, pathLen);
+        return QueueEarlyApcLoadLibrary_Impl(hProcess, hThread, childPid, childExePath, dllPathPtr, pathLen);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (outExCode) *outExCode = GetExceptionCode();
         return false;
     }
 }
@@ -211,8 +245,10 @@ BOOL WINAPI Hook_CreateProcessW(
 {
     bool wantEarlyInject = false;
     std::wstring dllPathCopy;
+    std::wstring targetExeCopy;
 
     if (CanInterceptChildProcess(dwCreationFlags, lpProcessInformation)) {
+        LastErrorGuard preErr;
         ReentrancyGuard guard;
         std::wstring targetExe;
         if (ExtractTargetExecutablePathW(lpApplicationName, lpCommandLine, targetExe) &&
@@ -220,6 +256,7 @@ BOOL WINAPI Hook_CreateProcessW(
             std::lock_guard<std::mutex> lock(g_procHookMutex);
             if (!g_selfDllPath.empty()) {
                 dllPathCopy = g_selfDllPath;
+                targetExeCopy = std::move(targetExe);
                 wantEarlyInject = true;
             }
         }
@@ -241,7 +278,14 @@ BOOL WINAPI Hook_CreateProcessW(
     if (ok && lpProcessInformation) {
         DWORD savedErr = GetLastError();
         if (lpProcessInformation->hProcess && lpProcessInformation->hThread) {
-            SafeQueueEarlyApc(lpProcessInformation->hProcess, lpProcessInformation->hThread, dllPathCopy.c_str(), dllPathCopy.size());
+            DWORD exCode = 0;
+            SafeQueueEarlyApc(lpProcessInformation->hProcess, lpProcessInformation->hThread,
+                lpProcessInformation->dwProcessId, targetExeCopy.c_str(),
+                dllPathCopy.c_str(), dllPathCopy.size(), &exCode);
+            if (exCode != 0) {
+                LogRenderFailure(DiagLevel::Fault, L"EARLY_APC", L"apc_seh_exception", L"Hook_CreateProcessW",
+                    L"SEH exception while queueing early APC into " + targetExeCopy, 0, 0, exCode, nullptr, nullptr, true);
+            }
         }
         if (!callerSuspended && lpProcessInformation->hThread) {
             ResumeThread(lpProcessInformation->hThread);
@@ -265,8 +309,10 @@ BOOL WINAPI Hook_CreateProcessA(
 {
     bool wantEarlyInject = false;
     std::wstring dllPathCopy;
+    std::wstring targetExeCopy;
 
     if (CanInterceptChildProcess(dwCreationFlags, lpProcessInformation)) {
+        LastErrorGuard preErr;
         ReentrancyGuard guard;
         auto toWide = [](LPCSTR s) -> std::wstring {
             if (!s || !s[0]) return {};
@@ -286,6 +332,7 @@ BOOL WINAPI Hook_CreateProcessA(
             std::lock_guard<std::mutex> lock(g_procHookMutex);
             if (!g_selfDllPath.empty()) {
                 dllPathCopy = g_selfDllPath;
+                targetExeCopy = std::move(targetExe);
                 wantEarlyInject = true;
             }
         }
@@ -307,7 +354,14 @@ BOOL WINAPI Hook_CreateProcessA(
     if (ok && lpProcessInformation) {
         DWORD savedErr = GetLastError();
         if (lpProcessInformation->hProcess && lpProcessInformation->hThread) {
-            SafeQueueEarlyApc(lpProcessInformation->hProcess, lpProcessInformation->hThread, dllPathCopy.c_str(), dllPathCopy.size());
+            DWORD exCode = 0;
+            SafeQueueEarlyApc(lpProcessInformation->hProcess, lpProcessInformation->hThread,
+                lpProcessInformation->dwProcessId, targetExeCopy.c_str(),
+                dllPathCopy.c_str(), dllPathCopy.size(), &exCode);
+            if (exCode != 0) {
+                LogRenderFailure(DiagLevel::Fault, L"EARLY_APC", L"apc_seh_exception", L"Hook_CreateProcessA",
+                    L"SEH exception while queueing early APC into " + targetExeCopy, 0, 0, exCode, nullptr, nullptr, true);
+            }
         }
         if (!callerSuspended && lpProcessInformation->hThread) {
             ResumeThread(lpProcessInformation->hThread);
