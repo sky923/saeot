@@ -1,0 +1,158 @@
+# Frequently Asked Questions (FAQ) — saeot (새옷)
+
+<p align="center">
+  <a href="#english-faq"><strong>English FAQ</strong></a> · <a href="#한국어-faq"><strong>한국어 FAQ</strong></a> · <a href="https://sky923.github.io/saeot/faq.html">Interactive Web FAQ ↗</a> · <a href="README.md">README</a> · <a href="SECURITY.md">SECURITY.md</a>
+</p>
+
+---
+
+<a id="english-faq"></a>
+## English FAQ
+
+### Security, Trust & Antivirus
+
+#### 1. Why does Windows SmartScreen or my antivirus warn about `saeot`?
+Two reasons:
+1. **Unsigned open-source binaries**: Release executables do not have a paid EV Code Signing certificate yet, so Windows SmartScreen shows an "Unknown publisher" warning by default.
+2. **Process-level hooking**: Because `saeot` hooks GDI/DirectWrite font rendering APIs inside running GUI applications via `CreateRemoteThread` / `QueueUserAPC` (just like MacType, Windhawk, or Special K), heuristic antivirus engines can flag it as a false positive.
+
+**How to verify before running:**
+- Every release is compiled publicly from this repository by [GitHub Actions](.github/workflows/build-release.yml) with `SHA256SUMS.txt`.
+- You can inspect 100% of the C++20 source code (zero obfuscation, zero external closed-source DLLs) and build it yourself locally via `.\scripts\build.ps1`.
+- See [SECURITY.md](SECURITY.md) for full details.
+
+#### 2. Why does the installer ask for Administrator privileges?
+Administrator privileges are only needed so `saeot` can:
+- Install into `C:\Program Files\saeot` and grant `ALL APPLICATION PACKAGES` read/execute ACLs so WinUI 3 / UWP / AppContainer apps can load `saeot_hook*.dll`.
+- Render fonts consistently in elevated apps (Task Scheduler, Regedit, elevated terminals, installers) and register an elevated startup task.
+- **Zero Windows system files (`C:\Windows\Fonts`, `gdi32.dll`, `dwrite.dll`, etc.) are ever modified or replaced.**
+
+#### 3. Is `saeot` safe to use with Anti-Cheat games (Vanguard, EasyAntiCheat, BattlEye, FACEIT)?
+`saeot` maintains a built-in mandatory exclusion list covering **30+ protected OS, PPL, security, and anti-cheat processes**, and proactively inspects `ObRegisterCallbacks` handle-stripping and kernel sandbox policies before touching any process.
+However, kernel-mode anti-cheat drivers are notoriously strict about global user-mode injectors. **When playing competitive online games with kernel anti-cheat, we conservatively recommend pausing or closing `saeot` first** (`Ctrl+Alt+Shift+F12` or Tray → *Quit saeot completely*).
+
+#### 4. Does `saeot` collect telemetry or connect to the internet?
+- **Zero telemetry**: Diagnostic logs (`%ProgramData%\saeot\logs\saeot_errors.jsonl`; optional trace log `saeot_diag.jsonl` is OFF by default) are stored **100% locally** and never uploaded automatically.
+- **Only network access**: `saeot_tray.exe` and `saeot_cli.exe` only make read-only HTTPS requests to `api.github.com/repos/sky923/saeot/releases` when checking for or downloading updates (verified via BCrypt SHA-256 against `SHA256SUMS.txt`). `saeot_hook*.dll` has **zero network imports** (`winhttp`/`wininet`/`ws2_32` are never linked).
+
+---
+
+### Rendering, Browsers & Compatibility
+
+#### 5. How is `saeot` different from MacType?
+| Aspect | MacType | saeot (새옷) |
+|---|---|---|
+| **Windows 11 24H2–26H2 & DirectWrite** | Primarily GDI-focused; limited modern DirectWrite/WinUI 3/CIG support | Built from scratch for Windows 11 across **GDI, Uniscribe, DirectWrite, Direct2D, GDI+, WinUI 3** |
+| **Chrome / Edge CIG Sandbox** | Typically bypassed or requires disabling `--no-sandbox` / renderer flags | **Respects CIG (`MicrosoftSignedOnly`)** — uses `Avalon.Graphics` macOS gamma/contrast sync + `ebdt_cache` EBDT-stripped mirror |
+| **Color Emojis & Legacy Titlebars** | No legacy Win32 color emoji or titlebar overlay | Full **`COLRv1`/`COLRv0`/`sbix`/`CBDT` color emoji** in legacy Win32 apps, `conhost.exe`, and 0px-aligned Win32 titlebars |
+| **6K/8K HiDPI & `Raster Fonts`** | Legacy limits | Tested up to **6K/8K (`16384px`) & `100%–600%` DPI**, hybrid `Raster Fonts` (`Terminal`) non-English rendering |
+| **Architecture & Dependencies** | x86/x64 | Native `x64` / `x86` / `ARM64` static `/MT` builds with **0 external DLLs** |
+
+#### 6. Why do Chrome / Edge web pages behave differently from Firefox?
+Modern Chromium/Edge renderer processes run under Windows' **Code Integrity Guard (CIG / `MicrosoftSignedOnly`)**, which blocks unsigned third-party DLLs at the OS kernel level.
+Rather than weakening browser security by disabling CIG, `saeot`:
+1. Applies full FreeType rendering to the Chrome/Edge **browser UI** (tabs, omnibox, menus) and **Electron / CEF** apps without CIG.
+2. Automatically calibrates Chromium's official DirectWrite `Avalon.Graphics` registry contrast/gamma parameters to macOS curves.
+3. Mirrors EBDT-bearing system CJK/legacy fonts into `%ProgramData%\saeot\ebdt_cache\` (leaving `C:\Windows\Fonts` untouched) so Chromium's DirectWrite renderer draws smooth outlines instead of jagged embedded bitmaps.
+
+For **100% direct FreeType rendering on web page content**, **Mozilla Firefox** is recommended (its parent & WebRender GPU processes receive direct FreeType rendering while respecting `Win32kLockdown` content sandboxes).
+
+#### 7. What resolutions, DPI scales, and monitors are supported?
+- **Resolutions**: Tested from `720p`/`1080p` up to **6K (`6144×3456`) and 8K (`7680×4320`) / Super-Ultrawide** (up to `16384×2048` GDI rows and `16384×384` titlebars).
+- **DPI Scales**: Verified across **`100%`–`400%` DPI** (`96`–`384 DPI`, with headroom up to `600%` DPI + Windows Accessibility Text Size scaling). Titlebars align to **0px X/Y** with Windows 11 DWM across 11 Win32 window border styles.
+- **Small / High-Scale Screens**: Settings Panel and Setup Wizard automatically scale to fit compact monitor work areas (e.g., `1080p@150%`, `768p@100%`, `1440p@200%`, `4K@300%`) without clipping buttons.
+
+#### 8. Does `saeot` support legacy `conhost.exe` (`cmd`/`pwsh`) and `Raster Fonts` (`Terminal`)?
+Yes! `saeot` selectively attaches only to visible `ConsoleWindowClass` windows (skipping headless ConPTY), supports variable font `wght` axes (e.g., Cascadia Mono Light/Bold) and cell-fitted full-color emojis, and includes a **hybrid `Raster Fonts` (`Terminal`) mode**: 7-bit ASCII stays authentic native raster bitmaps while non-English scripts (Korean, Japanese, Chinese, Cyrillic, Greek, accented Latin, box-drawing) and emojis render cleanly via FreeType instead of broken OEM `` ` `` symbols.
+
+#### 9. Does `saeot` work on Windows 11 ARM64 (Snapdragon X, etc.)?
+`saeot` includes custom native ARM64 inline trampoline hooks and is built and packaged for `ARM64` in GitHub Actions CI. However, **ARM64 builds have not yet been verified on physical ARM64 hardware** — please treat ARM64 as early-experimental and report results via GitHub Issues!
+
+---
+
+### Performance, Troubleshooting & Recovery
+
+#### 10. How much CPU and RAM does `saeot` use?
+- **Idle CPU**: `< 0.1%` (event-driven via `SetWinEventHook` + lightweight 500ms delta sweep).
+- **RAM**: A few MB for `saeot_svc.exe` + `saeot_tray.exe`, plus a bounded per-process LRU glyph cache (`4,096` glyphs) and zero-copy font file mapping for large emoji/fallback fonts.
+
+#### 11. What if a specific app looks wrong or crashes?
+1. Check Settings → **Diagnostic Logs** (`%ProgramData%\saeot\logs\saeot_errors.jsonl`) — `saeot` translates Win32 / HRESULT / SEH error codes into plain-language explanations.
+2. Add the app's executable name (e.g., `myapp.exe`) to the `[Exclusions]` list in `%LOCALAPPDATA%\saeot\saeot.ini` (or `saeot_cli exclude add myapp.exe`).
+3. If an unexpected exception ever occurs inside a hook, the **per-process SEH circuit breaker** catches it, prevents the app from crashing, and falls back that process to native Windows rendering automatically.
+4. Please open a **Compatibility Report** on GitHub Issues with the relevant lines from `saeot_errors.jsonl`!
+
+#### 12. How do I pause or completely uninstall `saeot`?
+- **0.001s instant rollback**: Press **`Ctrl + Alt + Shift + F12`** at any time (or Tray → *Emergency Revert*).
+- **Complete clean uninstall**: Run `saeot_cli uninstall` (as Administrator), or uninstall via **Windows Settings → Apps → Installed apps → saeot**, or run `saeot-*-setup.exe /UNINSTALL`. This removes startup tasks, cleans `ebdt_cache`, restores your backed-up native ClearType registry values, and leaves zero system changes behind.
+
+---
+
+<a id="한국어-faq"></a>
+## 한국어 FAQ
+
+### 보안 · 신뢰 · 백신
+
+#### 1. Windows SmartScreen이나 백신에서 경고가 뜨는 이유는 무엇인가요?
+두 가지 이유 때문입니다.
+1. **미서명 오픈소스 바이너리**: 유료 EV 코드 서명 인증서가 아직 없어 Windows SmartScreen이 "알 수 없는 게시자" 경고를 표시합니다.
+2. **프로세스 후킹 동작**: `saeot`은 MacType·Windhawk·Special K 등과 마찬가지로 실행 중인 GUI 앱의 GDI/DirectWrite 폰트 API를 후킹(`CreateRemoteThread`/`QueueUserAPC`)하므로 일부 백신의 휴리스틱 엔진이 오탐(False Positive)을 낼 수 있습니다.
+
+**실행 전 검증 방법:**
+- 모든 릴리즈는 [GitHub Actions](.github/workflows/build-release.yml)에서 100% 공개 소스로부터 빌드되며 `SHA256SUMS.txt` 해시를 함께 제공합니다.
+- C++20 전체 소스를 직접 검토하고 `.\scripts\build.ps1`로 약 2분 만에 로컬 빌드할 수 있습니다. 자세한 내용은 [SECURITY.md](SECURITY.md)를 확인하세요.
+
+#### 2. 설치 시 관리자 권한(UAC)이 필요한 이유는 무엇인가요?
+- `C:\Program Files\saeot` 설치 및 WinUI 3 / UWP / AppContainer 앱이 `saeot_hook*.dll`을 읽을 수 있도록 `ALL APPLICATION PACKAGES` 권한(ACL)을 부여하기 위함입니다.
+- 관리자 권한으로 실행된 앱(작업 스케줄러, 레지스트리 편집기, 관리자 터미널 등)에도 폰트를 일관되게 적용하고 자동 시작 작업을 등록합니다.
+- **`C:\Windows\Fonts`, `gdi32.dll`, `dwrite.dll` 등 Windows 시스템 파일은 단 하나도 수정하지 않습니다.**
+
+#### 3. 안티치트(Vanguard, EasyAntiCheat, BattlEye, FACEIT 등)가 있는 게임과 함께 써도 안전한가요?
+`saeot`은 **30종 이상의 필수 OS·PPL·보안·안티치트 프로세스를 원천 제외**하고 `ObRegisterCallbacks` 핸들 스트리핑을 감지해 보호 프로세스를 건드리지 않습니다.
+다만 커널 안티치트는 전역 인젝터에 매우 민감하므로, **경쟁형 온라인 게임 실행 시에는 보수적으로 `Ctrl+Alt+Shift+F12` 또는 트레이 → `새옷 완전히 끄기`로 중지한 뒤 플레이하는 것을 권장**합니다.
+
+#### 4. 외부로 데이터를 전송하거나 텔레메트리를 수집하나요?
+- **텔레메트리 0%**: 오류 로그(`%ProgramData%\saeot\logs\saeot_errors.jsonl`, 선택적 전체 시도 로그 `saeot_diag.jsonl`은 기본 꺼짐)는 **100% 로컬에만 저장**되며 외부로 자동 전송되지 않습니다.
+- **유일한 네트워크 통신**: 업데이트 확인/업그레이드 시 `saeot_tray.exe`·`saeot_cli.exe`가 `api.github.com/repos/sky923/saeot/releases`를 조회하고 `SHA256SUMS.txt`를 검증할 때만 사용합니다. 훅 DLL(`saeot_hook*.dll`)에는 네트워크 API 임포트가 전혀 없습니다.
+
+---
+
+### 렌더링 · 브라우저 · 호환성
+
+#### 5. 기존 MacType과 어떤 점이 다른가요?
+- **Windows 11 현대 API 전면 지원**: GDI뿐 아니라 Uniscribe, DirectWrite, Direct2D, GDI+, WinUI 3, 가시 `conhost.exe`까지 통합 지원합니다.
+- **Chrome/Edge CIG 샌드박스 존중**: 보안 샌드박스를 끄지 않고 `Avalon.Graphics` macOS 감마·대비 동기화와 `ebdt_cache` 미러로 보정합니다.
+- **풀컬러 이모지 & 0px 타이틀바**: 레거시 Win32 앱, `conhost.exe`, 레거시 타이틀바에 `COLRv1`/`sbix` 풀컬러 이모지와 100%~600% DPI 0px 정렬을 제공합니다.
+- **초고해상도·래스터 폰트·ARM64**: 6K/8K(`16384px`) 대응, `Raster Fonts`(`Terminal`) 하이브리드 비영어권 렌더링, 외부 DLL 0개의 정적 `/MT` 빌드(`x64`/`x86`/`ARM64`)를 제공합니다.
+
+#### 6. Chrome / Edge 본문과 Firefox의 적용 방식이 다른 이유는 무엇인가요?
+Chrome과 Edge의 웹 페이지 렌더러 프로세스는 Windows 커널의 **CIG(`MicrosoftSignedOnly`)** 보호를 받아 서명되지 않은 DLL 로드가 차단됩니다. `saeot`은 브라우저 보안을 약화시키지 않기 위해 UI(탭·주소창·메뉴)는 FreeType으로 직접 렌더링하고, 본문은 `Avalon.Graphics` 파라미터 동기화 + EBDT 제거 미러(`ebdt_cache`)로 보정합니다. 웹 본문까지 **100% 직접 FreeType 렌더링**을 원하시면 **Mozilla Firefox** 사용을 권장합니다.
+
+#### 7. 어떤 해상도와 DPI 배율까지 지원하나요?
+- **해상도**: `720p`/`1080p`부터 **6K(`6144×3456`)·8K(`7680×4320`)·슈퍼울트라와이드**(`16384×2048` GDI 행, `16384×384` 타이틀바)까지 지원합니다.
+- **DPI 배율**: `100% ~ 400%`(`96 ~ 384 DPI`) 전 구간에서 DWM 타이틀바 수직·수평 **0px 정렬**을 검증했으며, 접근성 텍스트 확대를 포함해 최대 `600%`까지 여유 상한을 둡니다.
+- **소형/고배율 화면**: `1080p@150%`, `768p@100%`, `1440p@200%`, `4K@300%`에서도 환경설정창과 설치창이 작업영역에 맞게 자동 축소·중앙 배치되어 버튼이 잘리지 않습니다.
+
+#### 8. `conhost.exe`의 `Raster Fonts`(`Terminal`)에서도 한글과 이모지가 나오나요?
+네! `v1.4.26`부터 **하이브리드 래스터 폰트 렌더링**을 지원합니다. 7-bit ASCII는 원본 `Terminal` 비트맵 폰트를 그대로 유지하면서, 한글·일본어·중국어·키릴·그리스어·확장 라틴(`é`)·박스 드로잉(`┌─█`)·컬러 이모지(`😍`)는 FreeType 다국어·COLRv1 폴백으로 콘솔 셀 크기에 맞춰 선명하게 합성합니다.
+
+#### 9. ARM64(Snapdragon X 등)에서도 동작하나요?
+자체 구현한 ARM64 인라인 트램펄린 훅이 포함되어 GitHub Actions에서 네이티브 빌드·패키징되지만, **실제 ARM64 기기 실측 검증은 아직 완료되지 않은 초기 실험적 빌드**입니다. ARM64 기기에서 테스트해 보신 분들은 GitHub Issues로 결과를 공유해 주시면 큰 도움이 됩니다.
+
+---
+
+### 성능 · 문제 해결 · 완전 복구
+
+#### 10. CPU와 메모리 사용량은 어느 정도인가요?
+- **평상시 유휴 CPU**: `0.1%` 미만 (`SetWinEventHook` 이벤트 기반 + 경량 500ms 델타 스윕).
+- **메모리**: 서비스/트레이 수 MB + 프로세스당 유한 LRU 글리프 캐시(`4,096`개) 및 대용량 폰트 제로카피 매핑.
+
+#### 11. 특정 프로그램에서 글자가 깨지거나 오류가 나면 어떻게 하나요?
+1. 설정 창 **[진단 로그...]**에서 쉬운 오류 코드 해설(`%ProgramData%\saeot\logs\saeot_errors.jsonl`)을 확인하세요.
+2. `%LOCALAPPDATA%\saeot\saeot.ini`의 `[Exclusions]`에 해당 실행 파일명을 추가해 개별 제외할 수 있습니다.
+3. 훅 내부에서 예외가 발생하더라도 **프로세스별 SEH 서킷 브레이커**가 즉시 가로채 앱 종료를 막고 해당 프로세스만 Windows 기본 폰트로 자동 복귀합니다.
+4. `saeot_errors.jsonl`의 관련 항목을 GitHub Issues에 제보해 주시면 빠르게 호환성을 개선합니다.
+
+#### 12. 즉시 끄거나 흔적 없이 완전히 제거하려면 어떻게 하나요?
+- **0.001초 즉시 복구**: 언제든 **`Ctrl + Alt + Shift + F12`**를 누르거나 트레이 → **긴급 순정 복구**를 클릭하세요.
+- **완전 제거**: 관리자 PowerShell에서 `saeot_cli uninstall` 실행, **Windows 설정 → 앱 → 설치된 앱 → 새옷(saeot) 제거**, 또는 설치 파일 `/UNINSTALL` 실행으로 자동 시작·`ebdt_cache`·레지스트리를 원래 Windows 11 순정 상태로 깔끔하게 복원합니다.

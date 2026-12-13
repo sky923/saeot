@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Frequently Asked Questions (FAQ)
+    url: https://sky923.github.io/saeot/faq.html
+    about: Check answers for SmartScreen, Anti-Cheat, Chrome CIG, DPI/6K/8K, Raster Fonts & Recovery.
+  - name: Security & Trust Policy
+    url: https://github.com/sky923/saeot/blob/develop/SECURITY.md
+    about: Learn how releases are built/verified and how to report security issues privately.

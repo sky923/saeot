@@ -13,6 +13,7 @@
       "nav.features": "기능 · 미리보기",
       "nav.download": "다운로드 · 빌드",
       "nav.diagnostics": "호환성 · 진단",
+      "nav.faq": "FAQ",
       "nav.terms": "사용자 약관",
       "footer.copy": "새옷 (saeot) · MIT License · Portions © 2024 The FreeType Project",
 
@@ -217,7 +218,45 @@
       "terms.lic.title": "라이선스 및 서드파티 고지",
       "terms.lic.1": "<strong>새옷(saeot) 소스코드 &amp; ARM64 인라인 훅:</strong> MIT License",
       "terms.lic.2": "<strong>FreeType 2.13.3:</strong> The FreeType Project License (FTL) — Portions © 2024 The FreeType Project",
-      "terms.lic.3": "<strong>MinHook v1.3.4 &amp; HDE 32/64:</strong> BSD 2-Clause License"
+      "terms.lic.3": "<strong>MinHook v1.3.4 &amp; HDE 32/64:</strong> BSD 2-Clause License",
+
+      // FAQ Page
+      "faq.p1": "보안 · 안티치트 · 브라우저 · 복구",
+      "faq.hero.t": "자주 묻는 질문 (FAQ)",
+      "faq.hero.d": "Windows SmartScreen, 백신 오탐, 안티치트, MacType과의 차이, Chrome CIG, 6K/8K HiDPI, Raster Fonts 및 완전 복구까지 가장 많이 받는 질문을 정리했습니다.",
+      "faq.cat1.eyebrow": "SECURITY &amp; TRUST",
+      "faq.cat1.title": "보안 · 신뢰 · 백신 · 안티치트",
+      "faq.q1.q": "Windows SmartScreen이나 백신에서 경고가 뜨는 이유는 무엇인가요?",
+      "faq.q1.a": "두 가지 이유입니다. 첫째, 아직 유료 EV 코드 서명 인증서가 없는 미서명 오픈소스 바이너리이므로 SmartScreen 경고가 표시됩니다. 둘째, MacType·Windhawk처럼 실행 중인 GUI 프로세스의 폰트 API를 후킹(<code>CreateRemoteThread</code>/<code>QueueUserAPC</code>)하므로 일부 휴리스틱 백신이 오탐을 낼 수 있습니다. 모든 릴리즈는 GitHub Actions에서 100% 공개 소스로부터 빌드되며 <code>SHA256SUMS.txt</code>가 함께 제공됩니다. 직접 <code>.\\scripts\\build.ps1</code>로 로컬 빌드해 검증할 수도 있습니다.",
+      "faq.q2.q": "설치 시 관리자 권한(UAC)이 필요한 이유는 무엇인가요?",
+      "faq.q2.a": "<code>C:\\Program Files\\saeot</code> 설치, WinUI 3 / UWP / AppContainer 앱이 훅 DLL을 읽을 수 있도록 <code>ALL APPLICATION PACKAGES</code> 읽기·실행 ACL 부여, 관리자 권한 앱 폰트 적용 및 자동 시작 등록을 위해서만 사용됩니다. <strong><code>C:\\Windows\\Fonts</code>나 <code>gdi32.dll</code>·<code>dwrite.dll</code> 등 Windows 시스템 파일은 단 하나도 수정하지 않습니다.</strong>",
+      "faq.q3.q": "안티치트(Vanguard, EasyAntiCheat, BattlEye, FACEIT 등)가 있는 게임과 함께 써도 안전한가요?",
+      "faq.q3.a": "새옷은 30종 이상의 필수 OS·PPL·보안·안티치트 프로세스를 원천 제외하고 <code>ObRegisterCallbacks</code> 핸들 스트리핑을 감지해 보호 프로세스를 건드리지 않습니다. 다만 커널 안티치트는 전역 인젝터에 매우 보수적으로 반응할 수 있으므로, <strong>경쟁형 온라인 게임 플레이 전에는 <code>Ctrl+Alt+Shift+F12</code> 또는 트레이 → 새옷 완전히 끄기로 중지한 뒤 실행하는 것을 권장</strong>합니다.",
+      "faq.q4.q": "외부로 데이터를 전송하거나 텔레메트리를 수집하나요?",
+      "faq.q4.a": "<strong>텔레메트리 0%</strong>입니다. 오류 로그(<code>%ProgramData%\\saeot\\logs\\saeot_errors.jsonl</code>, 전체 추적 로그 <code>saeot_diag.jsonl</code>은 기본 꺼짐)는 100% 로컬에만 저장됩니다. 네트워크 요청은 설정 창/CLI에서 업데이트 확인·업그레이드 시 <code>api.github.com/repos/sky923/saeot/releases</code>를 조회하고 SHA-256 해시를 검증할 때만 발생하며, 주입되는 <code>saeot_hook*.dll</code>에는 네트워크 API 임포트가 전혀 없습니다.",
+      "faq.cat2.eyebrow": "RENDERING &amp; COMPATIBILITY",
+      "faq.cat2.title": "렌더링 · 브라우저 · 초고해상도 · 호환성",
+      "faq.q5.q": "기존 MacType과 어떤 점이 다른가요?",
+      "faq.q5.a": "새옷은 Windows 11 24H2–26H2 환경을 위해 처음부터 설계되었습니다. GDI뿐 아니라 <strong>DirectWrite · Direct2D · Uniscribe · GDI+ · WinUI 3 · 가시 <code>conhost.exe</code></strong>를 통합 지원하고, Chrome/Edge CIG 샌드박스를 끄지 않고 공식 OS 경로(<code>Avalon.Graphics</code> + <code>ebdt_cache</code> 미러)로 보정합니다. 또한 레거시 Win32 앱·타이틀바 풀컬러 이모지(0px 정렬), 6K/8K HiDPI, <code>Raster Fonts</code> 하이브리드 렌더링, 외부 DLL 0개 정적 <code>/MT</code> 빌드(<code>x64</code>/<code>x86</code>/<code>ARM64</code>)를 제공합니다.",
+      "faq.q6.q": "Chrome / Edge 웹 본문과 Firefox의 적용 방식이 다른 이유는 무엇인가요?",
+      "faq.q6.a": "Chrome과 Edge 렌더러 프로세스는 Windows 커널 <strong>CIG(<code>MicrosoftSignedOnly</code>)</strong> 보호를 받아 서명되지 않은 DLL 로드가 차단됩니다. 새옷은 브라우저 보안을 약화시키지 않기 위해 UI(탭·주소창·메뉴)는 FreeType으로 직접 렌더링하고, 본문은 <code>Avalon.Graphics</code> macOS 감마·대비 동기화 + EBDT 제거 미러(<code>ebdt_cache</code>)로 보정합니다. 웹 본문까지 100% 직접 FreeType 렌더링을 원하시면 <strong>Mozilla Firefox</strong>를 권장합니다.",
+      "faq.q7.q": "어떤 해상도와 DPI 배율까지 지원하나요?",
+      "faq.q7.a": "<code>720p</code>/<code>1080p</code>부터 <strong>6K(<code>6144×3456</code>)·8K(<code>7680×4320</code>)·슈퍼울트라와이드</strong>(<code>16384×2048</code> GDI 행, <code>16384×384</code> 타이틀바)까지 지원합니다. <code>100% ~ 400%</code>(<code>96 ~ 384 DPI</code>, 접근성 확대 포함 최대 <code>600%</code> 상한) 전 구간에서 11종 창 스타일 타이틀바가 Windows 11 DWM과 <strong>0px 오차</strong>로 정렬되며, <code>1080p@150%</code>·<code>768p</code> 같은 소형/고배율 화면에서도 환경설정창과 설치창이 작업영역에 맞게 자동 축소됩니다.",
+      "faq.q8.q": "conhost.exe에서 Raster Fonts(Terminal)를 써도 한글과 이모지가 나오나요?",
+      "faq.q8.a": "네. <code>v1.4.26</code>부터 <strong>하이브리드 래스터 폰트 렌더링</strong>을 지원합니다. 7-bit ASCII는 원본 <code>Terminal</code> 비트맵 폰트를 0 오버헤드로 그대로 유지하면서, 한글·일본어·중국어·키릴·그리스어·확장 라틴(<code>é</code>)·박스 드로잉(<code>┌─█</code>)·컬러 이모지(<code>😍</code>)만 FreeType 다국어/COLRv1 폴백으로 콘솔 셀 크기에 맞춰 선명하게 합성합니다.",
+      "faq.q9.q": "Windows 11 ARM64(Snapdragon X 등)에서도 동작하나요?",
+      "faq.q9.a": "자체 구현한 ARM64 네이티브 인라인 트램펄린 훅을 포함해 GitHub Actions에서 <code>ARM64</code> 패키지가 자동 빌드·배포됩니다. 다만 <strong>실제 ARM64 하드웨어 실측 검증은 아직 진행 중인 초기 실험적 빌드</strong>이므로 ARM64 사용자의 테스트 피드백을 환영합니다.",
+      "faq.cat3.eyebrow": "PERFORMANCE &amp; RECOVERY",
+      "faq.cat3.title": "성능 · 문제 해결 · 완전 복구",
+      "faq.q10.q": "CPU와 메모리 사용량은 어느 정도인가요?",
+      "faq.q10.a": "평상시 유휴 CPU는 <strong>0.1% 미만</strong>(이벤트 기반 <code>SetWinEventHook</code> + 경량 500ms 델타 스윕)이며, 서비스·트레이는 수 MB 수준입니다. 각 프로세스에는 유한 크기 LRU 글리프 캐시(<code>4,096</code>개)와 대용량 이모지·폴백 폰트 제로카피 매핑을 적용해 메모리 증가를 억제합니다.",
+      "faq.q11.q": "특정 프로그램에서 글자가 깨지거나 오류가 나면 어떻게 하나요?",
+      "faq.q11.a": "설정 창 <strong>[진단 로그...]</strong>에서 쉬운 오류 코드 해설을 확인하고, <code>%LOCALAPPDATA%\\saeot\\saeot.ini</code>의 <code>[Exclusions]</code>에 해당 실행 파일명을 추가해 개별 제외할 수 있습니다. 예외가 발생하더라도 <strong>SEH 서킷 브레이커</strong>가 앱 강제 종료를 막고 해당 프로세스만 자동으로 순정 폰트로 전환합니다. 로그를 GitHub Issues에 제보해 주시면 빠르게 호환성을 개선합니다.",
+      "faq.q12.q": "즉시 끄거나 흔적 없이 완전히 제거하려면 어떻게 하나요?",
+      "faq.q12.a": "언제든 <strong><code>Ctrl + Alt + Shift + F12</code></strong>로 0.001초 만에 Windows 11 순정 상태로 되돌릴 수 있습니다. 완전 제거는 관리자 PowerShell에서 <code>saeot_cli uninstall</code> 실행, Windows 설정 <strong>[앱 → 설치된 앱 → 새옷 제거]</strong>, 또는 설치 파일 <code>/UNINSTALL</code>로 자동 시작·<code>ebdt_cache</code>·ClearType 백업 레지스트리까지 깨끗하게 원복됩니다.",
+      "faq.link.md": "GitHub FAQ.md 원문 ↗",
+      "faq.link.sec": "SECURITY.md 보안 정책 ↗",
+      "faq.link.issues": "호환성 이슈 제보 ↗"
     },
     en: {
       // Shared Nav & Footer
@@ -225,6 +264,7 @@
       "nav.features": "Features",
       "nav.download": "Download",
       "nav.diagnostics": "Diagnostics",
+      "nav.faq": "FAQ",
       "nav.terms": "Terms",
       "footer.copy": "saeot · MIT License · Portions © 2024 The FreeType Project",
 
@@ -429,7 +469,45 @@
       "terms.lic.title": "License & Third-Party Notices",
       "terms.lic.1": "<strong>saeot Source Code &amp; ARM64 Inline Hook:</strong> MIT License",
       "terms.lic.2": "<strong>FreeType 2.13.3:</strong> The FreeType Project License (FTL) — Portions © 2024 The FreeType Project",
-      "terms.lic.3": "<strong>MinHook v1.3.4 &amp; HDE 32/64:</strong> BSD 2-Clause License"
+      "terms.lic.3": "<strong>MinHook v1.3.4 &amp; HDE 32/64:</strong> BSD 2-Clause License",
+
+      // FAQ Page
+      "faq.p1": "Security · Anti-Cheat · Browsers · Recovery",
+      "faq.hero.t": "Frequently Asked Questions (FAQ)",
+      "faq.hero.d": "Straight answers on Windows SmartScreen, antivirus false positives, anti-cheat, MacType differences, Chrome CIG, 6K/8K HiDPI, Raster Fonts, and clean removal.",
+      "faq.cat1.eyebrow": "SECURITY &amp; TRUST",
+      "faq.cat1.title": "Security, Trust, Antivirus &amp; Anti-Cheat",
+      "faq.q1.q": "Why do Windows SmartScreen or some antivirus engines flag saeot?",
+      "faq.q1.a": "Two reasons: first, saeot is an unsigned open-source binary (no paid EV code-signing certificate yet), which triggers SmartScreen; second, like MacType or Windhawk, it injects a hook DLL (<code>CreateRemoteThread</code>/<code>QueueUserAPC</code>) into GUI apps to replace font rendering, which heuristic AV scanners often flag. Every release is built transparently by GitHub Actions from this public repository with <code>SHA256SUMS.txt</code>, and you can also compile everything locally with <code>.\\scripts\\build.ps1</code>.",
+      "faq.q2.q": "Why does installation require Administrator (UAC) privileges?",
+      "faq.q2.a": "Elevation is used strictly to install into <code>C:\\Program Files\\saeot</code>, grant read/execute ACLs to <code>ALL APPLICATION PACKAGES</code> so WinUI 3 / UWP / AppContainer apps can load the hook DLL, hook elevated desktop apps, and register optional auto-start. <strong>Zero Windows system files (<code>C:\\Windows\\Fonts</code>, <code>gdi32.dll</code>, <code>dwrite.dll</code>, etc.) are ever modified.</strong>",
+      "faq.q3.q": "Is it safe to run alongside anti-cheat games (Vanguard, EAC, BattlEye, FACEIT)?",
+      "faq.q3.a": "saeot explicitly excludes 30+ mandatory OS, PPL, security, and anti-cheat processes and detects <code>ObRegisterCallbacks</code> handle stripping so protected processes are skipped. However, kernel anti-cheats are intentionally strict toward system-wide injectors — <strong>before launching competitive online games, press <code>Ctrl+Alt+Shift+F12</code> or choose Tray → Completely Turn Off saeot</strong>.",
+      "faq.q4.q": "Does saeot phone home or collect any telemetry?",
+      "faq.q4.a": "<strong>Zero telemetry.</strong> Error logs (<code>%ProgramData%\\saeot\\logs\\saeot_errors.jsonl</code>; full trace log <code>saeot_diag.jsonl</code> is OFF by default) stay 100% local on disk. The only outbound network requests happen when you explicitly check for updates or upgrade via Settings/CLI (querying <code>api.github.com/repos/sky923/saeot/releases</code> and verifying SHA-256). The injected <code>saeot_hook*.dll</code> imports zero networking APIs.",
+      "faq.cat2.eyebrow": "RENDERING &amp; COMPATIBILITY",
+      "faq.cat2.title": "Rendering, Browsers, HiDPI &amp; Compatibility",
+      "faq.q5.q": "How is saeot different from MacType?",
+      "faq.q5.a": "saeot is built from scratch for Windows 11 24H2–26H2. Beyond GDI, it unifies <strong>DirectWrite, Direct2D, Uniscribe, GDI+, WinUI 3, and visible <code>conhost.exe</code></strong>, enhances Chrome/Edge without weakening CIG sandboxing (via <code>Avalon.Graphics</code> + EBDT-free font mirrors), adds 0px-aligned full-color emoji to legacy Win32 apps and titlebars, supports 6K/8K HiDPI and hybrid <code>Raster Fonts</code>, and ships static <code>/MT</code> builds with zero external DLLs (<code>x64</code>/<code>x86</code>/<code>ARM64</code>).",
+      "faq.q6.q": "Why do Chrome / Edge web pages differ from Firefox?",
+      "faq.q6.a": "Chrome and Edge renderer processes enforce Windows kernel <strong>CIG (<code>MicrosoftSignedOnly</code>)</strong>, which blocks unsigned DLLs. Rather than disabling browser security, saeot renders browser UI directly via FreeType and tunes web page rendering through official OS paths (<code>Avalon.Graphics</code> macOS gamma/contrast + EBDT-free font mirrors). If you want direct FreeType rendering inside web content too, <strong>Mozilla Firefox</strong> is recommended.",
+      "faq.q7.q": "What display resolutions and DPI scales are supported?",
+      "faq.q7.a": "From <code>720p</code>/<code>1080p</code> all the way up to <strong>6K (<code>6144×3456</code>), 8K (<code>7680×4320</code>), and super-ultrawide</strong> (<code>16384×2048</code> GDI row buffers, <code>16384×384</code> titlebar buffers). Across <code>100%–400%</code> (<code>96–384 DPI</code>, headroom up to <code>600%</code>), all 11 Win32 window frame styles align to Windows 11 DWM with <strong>0px offset</strong>, and both Settings and Setup dialogs auto-scale to fit compact/high-DPI screens (<code>1080p@150%</code>, <code>768p</code>).",
+      "faq.q8.q": "Does conhost.exe with Raster Fonts (Terminal) display CJK and color emoji?",
+      "faq.q8.a": "Yes. Starting in <code>v1.4.26</code>, saeot includes a <strong>hybrid Raster Fonts renderer</strong>: pure 7-bit ASCII stays 100% native GDI <code>Terminal</code> bitmap with zero overhead, while non-ASCII runs (Korean, Japanese, Chinese, Cyrillic, Greek, accented Latin <code>é</code>, box-drawing <code>┌─█</code>, and COLRv1 color emoji <code>😍</code>) are seamlessly composited with FreeType multi-script fallback fitted to each console cell.",
+      "faq.q9.q": "Does it run on Windows 11 ARM64 (Snapdragon X, etc.)?",
+      "faq.q9.a": "Yes — GitHub Actions automatically builds and publishes a native <code>ARM64</code> package with a custom ARM64 inline trampoline hook engine. That said, <strong>real ARM64 hardware verification is still ongoing</strong>, so field reports from ARM64 users are very welcome.",
+      "faq.cat3.eyebrow": "PERFORMANCE &amp; RECOVERY",
+      "faq.cat3.title": "Performance, Troubleshooting &amp; Clean Removal",
+      "faq.q10.q": "How much CPU and RAM does saeot use?",
+      "faq.q10.a": "Idle CPU stays <strong>below 0.1%</strong> (event-driven <code>SetWinEventHook</code> + lightweight 500ms delta sweep), and the background service + tray use just a few MB of RAM. Each hooked app uses a bounded LRU glyph cache (<code>4,096</code> entries) and OS zero-copy file mapping for large emoji/fallback fonts.",
+      "faq.q11.q": "What if a specific app renders oddly or throws an error?",
+      "faq.q11.a": "Open <strong>Settings → Diagnostic Logs...</strong> for plain-language Win32/HRESULT/SEH explanations, and add the process executable under <code>[Exclusions]</code> in <code>%LOCALAPPDATA%\\saeot\\saeot.ini</code>. Even if an unexpected fault occurs, the per-process <strong>SEH circuit breaker</strong> catches it to prevent crashes and falls back to native Windows fonts. Please share logs on GitHub Issues so we can fix it permanently.",
+      "faq.q12.q": "How do I turn it off instantly or uninstall completely?",
+      "faq.q12.a": "Press <strong><code>Ctrl + Alt + Shift + F12</code></strong> anytime to restore native Windows 11 rendering in 0.001s. To uninstall completely with zero leftovers, run <code>saeot_cli uninstall</code> in an elevated PowerShell, use Windows <strong>Settings → Apps → Installed apps → Uninstall</strong>, or run the installer with <code>/UNINSTALL</code> — startup tasks, <code>ebdt_cache</code>, and backed-up ClearType/Avalon registry keys are all cleanly restored.",
+      "faq.link.md": "Read FAQ.md on GitHub ↗",
+      "faq.link.sec": "SECURITY.md Policy ↗",
+      "faq.link.issues": "Report Compatibility Issue ↗"
     }
   };
 
@@ -523,6 +601,7 @@
           features: "기능 · 미리보기 — 새옷 (saeot)",
           download: "다운로드 · 빌드 — 새옷 (saeot)",
           diagnostics: "호환성 · 진단 — 새옷 (saeot)",
+          faq: "자주 묻는 질문 (FAQ) — 새옷 (saeot)",
           terms: "사용자 약관 — 새옷 (saeot)",
           home: "새옷 (saeot) — Windows 11 macOS 폰트 & 컬러 이모지 엔진"
         }
@@ -530,12 +609,14 @@
           features: "Features & Live UI — saeot",
           download: "Downloads & Build — saeot",
           diagnostics: "Compatibility & Diagnostics — saeot",
+          faq: "FAQ — saeot",
           terms: "User Terms — saeot",
           home: "saeot — macOS Font & Color Emoji Engine for Windows 11"
         };
     if (path.endsWith("features.html")) document.title = titles.features;
     else if (path.endsWith("download.html")) document.title = titles.download;
     else if (path.endsWith("diagnostics.html")) document.title = titles.diagnostics;
+    else if (path.endsWith("faq.html")) document.title = titles.faq;
     else if (path.endsWith("terms.html")) document.title = titles.terms;
     else document.title = titles.home;
 

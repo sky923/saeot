@@ -1,0 +1,131 @@
+# 새옷 (saeot) — Windows 11용 초경량 macOS 폰트 & 컬러 이모지 엔진
+
+<p align="center">
+  <a href="README.md">English</a> · <strong>한국어</strong> · <a href="FAQ.md">FAQ</a> · <a href="SECURITY.md">보안 · 신뢰 정책</a> · <a href="https://sky923.github.io/saeot/">공식 사이트</a>
+</p>
+
+<p align="center">
+  <a href="https://sky923.github.io/saeot/"><img src="https://img.shields.io/badge/Website-sky923.github.io%2Fsaeot-10b981?style=flat-square" alt="Website" /></a>
+  <a href="https://github.com/sky923/saeot/releases"><img src="https://img.shields.io/github/v/release/sky923/saeot?include_prereleases&style=flat-square&color=d97706&label=Experimental" alt="Experimental Version" /></a>
+  <a href="https://github.com/sky923/saeot/stargazers"><img src="https://img.shields.io/github/stars/sky923/saeot?style=flat-square" alt="GitHub Stars" /></a>
+  <img src="https://img.shields.io/badge/Windows%2011-x64%20%7C%20x86%20%7C%20ARM64-0078d4?style=flat-square" alt="Windows 11 x64 x86 ARM64" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT%20(FTL%20%2B%20BSD--2--Clause)-blue?style=flat-square" alt="License" /></a>
+  <img src="https://img.shields.io/badge/i18n-한국어%20%7C%20English%20%7C%20Extensible-6366f1?style=flat-square" alt="Multilanguage" />
+</p>
+
+**새옷 (`saeot`)**은 Windows 11의 ClearType 대신 **FreeType 2.13.3** 기반 **macOS CoreGraphics / CoreText 렌더링 파이프라인**을 구현해, 탐색기·브라우저·개발 도구·`conhost.exe`(`cmd`/`pwsh`)·레거시 Win32 타이틀바·심볼/래스터/다국어 폰트까지 시스템 파일 수정 없이 실시간 적용하는 오픈소스 엔진입니다.
+
+- **공식 배포 사이트 (GitHub Pages)**: https://sky923.github.io/saeot/
+- **실험적 버전 다운로드 (x64 / ARM64 / x86)**: https://github.com/sky923/saeot/releases
+- **자주 묻는 질문 (SmartScreen · 백신 · 안티치트 · MacType 비교 · Chrome CIG · 복구)**: [FAQ.md](FAQ.md)
+
+<p align="center">
+  <img src="docs-site/assets/comparison-macos-vs-native.png" alt="새옷 macOS Sequoia + 컬러 이모지 vs Windows 기본 ClearType 1:1 비교" width="880" />
+</p>
+
+> **실험적 버전(Experimental Version) · 보안 및 투명성 안내**
+> - **실험적 버전 성격**: 새옷은 건드리면 안 되는 필수 OS·보안 보호 프로세스를 제외한 **모든 Windows 프로그램에서 안정적으로 동작하는 것**을 목표로 호환성을 집중 개선 중인 실험적 버전입니다. 본 버전을 설치·실행·사용하면 설치 마법사 및 설정 창 **[사용자 약관...]**에 명시된 약관에 암묵적으로 동의한 것으로 간주됩니다.
+> - **미서명 바이너리 & SmartScreen**: GitHub Actions에서 100% 소스 공개 빌드 및 `SHA256SUMS.txt`를 제공하지만, EV 코드 서명이 없어 Windows SmartScreen이나 일부 백신 휴리스틱 경고가 표시될 수 있습니다. 자세한 내용은 [SECURITY.md](SECURITY.md)와 [FAQ.md](FAQ.md)를 참고하세요.
+> - **안티치트(Anti-Cheat) 안내**: PPL/커널 보호 프로세스 및 주요 안티치트는 원천 제외되지만, 경쟁형 온라인 게임(Vanguard, EAC, BattlEye, FACEIT 등) 실행 시에는 안전을 위해 `Ctrl+Alt+Shift+F12` 또는 트레이 일시 정지를 권장합니다.
+> - **로컬 전용 로그**: 오류 로그는 `%ProgramData%\saeot\logs\saeot_errors.jsonl`에 로컬 저장되며 외부로 자동 전송되지 않습니다(전체 시도 로그 `saeot_diag.jsonl`은 기본 꺼짐).
+> - **ARM64 안내**: ARM64 네이티브 인라인 훅은 CI 크로스컴파일·패키징까지 완료되었으나 실기기 검증은 아직 진행 중인 실험적 빌드입니다.
+
+---
+
+## 실제 동작 프로세스
+
+```mermaid
+flowchart LR
+    U["사용자 제어\nsaeot_tray (옷 배지 · 다크모드)\nsaeot_cli"] <--> IPC[("SharedControl IPC v2\n잠금 없는 원자적 설정·알림")]
+    IPC <--> SVC["saeot_svc.exe\nWinEvent + 500ms 델타 스윕\n커널 샌드박스·비가시 CUI 필터"]
+    SVC -->|"안전 GUI 프로세스 선별 주입\n(x86은 saeot_helper32)"| HOOK["saeot_hook*.dll\nGDI · Uniscribe · DirectWrite\nDirect2D · GDI+ · 타이틀바"]
+    HOOK --> FT["MacOSFreeTypeEngine\n무힌팅 · 스템 다크닝 · EBDT 무시\n컬러 이모지 · SYMBOL · Raster 하이브리드"]
+    HOOK -->|"오류·SEH 발생 시 즉시 순정 우회"| ERR["saeot_errors.jsonl\n+ 트레이/설정 창 실시간 해설 알림"]
+```
+
+---
+
+## 주요 특징 요약
+
+| 영역 | 핵심 기능 |
+|---|---|
+| **전 아키텍처 네이티브** | Windows 11 `x64` · `x86`(MinHook) · `ARM64`(자체 인라인 트램펄린) `/MT` 정적 빌드, 외부 DLL 의존성 **0개** |
+| **전 계층 렌더링** | GDI(`ExtTextOut`/`GetGlyphOutline`/`XFORM`, 8K `16384×2048` 와이드 행 지원), Uniscribe(`ScriptTextOut` `fNoGlyphIndex` 준수), DirectWrite(`dwrite`/`DWriteCore`/`BitmapRenderTarget`), Direct2D 1.1+, GDI+, 가시 `conhost.exe`(`cmd`/`pwsh`), 레거시 Win32 타이틀바(100%~600% DPI · 11종 창 스타일 0px 정렬), 설정 창·트레이 자체 렌더링(`ApplyToTray`) |
+| **심볼 · 래스터 · 다국어 · 컬러 이모지** | `SYMBOL_CHARSET`(`Webdings`/`Wingdings`/`Symbol`/`Marlett`) FreeType 렌더링, **`Raster Fonts`(`Terminal`) 하이브리드 비영어권·이모지 렌더링**, 문자셋별 8슬롯 다국어 폴백, `COLRv1`/`COLRv0`/`sbix`/`CBDT` 풀컬러 이모지 |
+| **픽셀 · EBDT · 다크모드 · 업데이터** | 그레이스케일·LCD(RGB/BGR)·Aliased 1-bit, 힌팅(`없음`/`약하게`/`표준`), 서브픽셀(`1`/`2`/`4`/`8`), EBDT 내장 비트맵 무시(Chrome·Edge CIG용 `ebdt_cache` 미러), 시스템 다크모드(`auto`/`light`/`dark`), 저해상도/고배율 작업영역 자동 피팅, 내장 GitHub 릴리즈 업데이터 |
+| **진단 · 안전장치** | `LastErrorGuard` 전역 `GetLastError()` 보존, 커널 샌드박스(`CIG`/`Win32kLockdown`/`Untrusted`) 존중, SEH 서킷 브레이커, 분리형 오류 로그(`saeot_errors.jsonl`) + 전용 EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` 0.001초 복구 |
+
+---
+
+## 설치 및 소스 빌드 (Windows 11 x64 / ARM64 / x86)
+
+### 1) 관리자 시스템 설치 패키지 (권장)
+
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.4.26-experimental-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
+
+| 설치 방식 | 명령 / 동작 | 특징 |
+|---|---|---|
+| **대화형 설치** | `saeot-*-setup.exe` 실행 | 관리자 권한(UAC) 자동 요청 · **실험적 버전 약관 동의 페이지** · 설치 경로 지정(기본 `C:\Program Files\saeot`) · 자동 시작 등록 |
+| **조용한 설치** | `saeot-*-setup.exe /S` | 클릭 없이 자동 설치 진행 (**실험적 버전 약관 자동 동의 + 화면 표시**) |
+| **경로 지정 + 조용한 설치** | `saeot-*-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 경로에 설치 후 `HKLM\SOFTWARE\saeot` 공식 설치 경로 등록(설정 창에서 정상 설치 여부 표시) |
+| **CLI 제어 · 업그레이드** | `saeot_cli install` / `uninstall` / `upgrade` / `theme <auto\|light\|dark>` | 자동 시작 등록·제거, SHA-256 검증 자동 업그레이드, UI 다크/라이트 테마 전환 |
+| **긴급 순정 복구** | `Ctrl + Alt + Shift + F12` | 언제든 0.001초 내 Windows 11 기본 폰트 렌더링으로 즉시 복원 |
+
+### 2) 소스 빌드 (개발자용)
+
+```powershell
+# 1. 저장소 복제 (서브모듈 포함)
+git clone --recursive https://github.com/sky923/saeot.git
+cd saeot
+
+# 2. 빌드 환경 점검 (누락 도구 자동 설치: -InstallMissing)
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
+
+# 3. 전체 아키텍처 Release 빌드 + 관리자 설치 패키지(*-setup.exe) 생성 [일반 권한]
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
+
+# 4. 57항목 핵심 자동화 검증 스위트 실행 [일반 권한]
+.\dist\saeot_tests.exe
+
+# 5. CLI로 자동 시작 등록·시작 / 제거 [★ 관리자 권한 권장]
+.\dist\saeot_cli.exe install
+.\dist\saeot_cli.exe uninstall
+```
+
+---
+
+## 브라우저 · 앱별 적용 범위
+
+| 브라우저 / 앱 | UI (탭·주소창·메뉴) | 본문 렌더링 | 비고 |
+|---|---|---|---|
+| **Mozilla Firefox** *(권장)* | **FreeType 직접 적용** | **부모·WebRender GPU FreeType 직접 적용** | 콘텐츠 `Win32kLockdown` 샌드박스는 안전 보호(`SANDBOX (Lock)`) |
+| **Chrome · Edge · WebView2** | **FreeType 직접 적용** | **`Avalon.Graphics` 동기화 + `ebdt_cache` 미러** | 커널 CIG(`MicrosoftSignedOnly`) 비우회, 공식 OS 경로로 보정 |
+| **Electron · Qt · CEF · MFC · WinUI 3** | **FreeType 직접 적용** | **FreeType 100% 직접 적용** | `QueueUserAPC` 조기 주입, `ScriptTextOut` `fNoGlyphIndex`·`SYMBOL`·다국어 폴백 지원 |
+| **Windows 기본 콘솔 (`conhost.exe`)** | **가시 창만 선별 적용** | **가변 `wght` · 풀컬러 이모지 · `Raster Fonts` 하이브리드** | 헤드리스 ConPTY 미주입(`HEADLESS`) 유지 |
+
+---
+
+## 상세 문서 목차
+
+| 문서 | 내용 |
+|---|---|
+| [FAQ.md](FAQ.md) | 자주 묻는 질문 (보안·SmartScreen·안티치트·MacType 비교·Chrome CIG·HiDPI·래스터 폰트·복구) |
+| [SECURITY.md](SECURITY.md) | 보안 아키텍처, 미서명 빌드 검증, 프로세스 제외 정책 및 취약점 제보 |
+| [docs/01-architecture.md](docs/01-architecture.md) | 시스템 아키텍처, 런타임 시퀀스(Mermaid) 및 모듈 구성표 |
+| [docs/02-macos-rendering-spec.md](docs/02-macos-rendering-spec.md) | 6단계 macOS 렌더링 파이프라인, 심볼·다국어 글리프 해석 흐름 및 프리셋표 |
+| [docs/03-windows-font-apis.md](docs/03-windows-font-apis.md) | GDI·Uniscribe·DirectWrite·D2D·GDI+ 후킹 맵 및 Chrome/Edge CIG 이중 보정 흐름 |
+| [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md) | 7단계 안전 장치 흐름도, 제외 프로세스 및 4가지 순정 복구 경로 |
+| [docs/05-build-and-deployment.md](docs/05-build-and-deployment.md) | 빌드·배포 파이프라인, 권한·CLI 레퍼런스, 브라우저 가이드 및 트러블슈팅 |
+| [docs/06-changelog-and-worklog.md](docs/06-changelog-and-worklog.md) | 버전별 전체 개발·버그 수정 이력 및 자동화 검증 결과 |
+| [docs/07-color-emoji-rendering.md](docs/07-color-emoji-rendering.md) | 4대 컬러 이모지 포맷, `conhost.exe` 및 레거시 Win32 타이틀바 오버레이 명세 |
+| [lang/README.md](lang/README.md) | 다국어 언어팩 추가 및 번역 가이드 |
+
+---
+
+## 라이선스 및 오픈소스 고지
+
+| 구성요소 | 라이선스 | 비고 |
+|---|---|---|
+| **새옷 (`saeot`) & ARM64 인라인 훅** | [MIT License](LICENSE) | 자체 구현, 외부 의존성 0개 |
+| **FreeType 2.13.3** | The FreeType Project License (FTL) | Portions © 2024 The FreeType Project — [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) |
+| **MinHook v1.3.4 & HDE 32/64** | BSD 2-Clause License | x86/x64 빌드 정적 링크 |

@@ -1,0 +1,49 @@
+name: Compatibility / Rendering Issue (호환성 · 렌더링 오류 제보)
+description: Report an app crash, missing text, misaligned titlebar, or broken font rendering with saeot.
+title: "[Compat] "
+labels: ["compatibility", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping stabilize **saeot (Experimental)**!
+        Please attach any relevant entries from `%ProgramData%\saeot\logs\saeot_errors.jsonl` (Settings → **Diagnostic Logs** → Copy).
+
+  - type: input
+    id: version
+    attributes:
+      label: saeot Version & Architecture
+      placeholder: "e.g., v1.4.26-experimental (x64 / ARM64 / x86)"
+    validations:
+      required: true
+
+  - type: input
+    id: os_display
+    attributes:
+      label: Windows 11 Build, Resolution & DPI Scale
+      placeholder: "e.g., Windows 11 24H2 (26100), 3840x2160 @ 150% DPI, Dark Mode"
+    validations:
+      required: true
+
+  - type: input
+    id: app
+    attributes:
+      label: Affected Application & Font
+      placeholder: "e.g., SQL Server Profiler (SimSun), conhost.exe (Raster Fonts), etc."
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? (Steps to reproduce & Screenshots)
+      description: Describe the rendering glitch, crash, or misalignment. Drag-and-drop screenshots if possible.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostic Log Snippet (saeot_errors.jsonl)
+      description: Optional — copy relevant lines from Settings → Diagnostic Logs (review for any personal paths before posting).
+      render: json

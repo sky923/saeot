@@ -1,0 +1,17 @@
+name: Feature Request / Question (기능 제안 · 문의)
+description: Suggest an improvement, new preset, localization pack, or ask a question not covered in FAQ.md.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before asking a general question (SmartScreen, Anti-Cheat, Chrome CIG, MacType differences, Uninstall), please check [FAQ.md](https://github.com/sky923/saeot/blob/develop/FAQ.md) first!
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Idea or Question
+      description: Describe the feature you would like to see or the question you have.
+    validations:
+      required: true
