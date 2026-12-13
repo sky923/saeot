@@ -93,15 +93,22 @@ struct ThreadDibScratch {
     }
 
     bool EnsureSize(int32_t reqW, int32_t reqH) {
-        if (reqW <= 0 || reqH <= 0 || reqW > 4096 || reqH > 1024) return false;
+        if (reqW <= 0 || reqH <= 0 || reqW > 16384 || reqH > 2048) return false;
+        if (static_cast<int64_t>(reqW) * static_cast<int64_t>(reqH) > 16LL * 1024LL * 1024LL) return false;
         if (memDC && bmp && bits && reqW <= width && reqH <= height) {
             return true;
         }
 
         int32_t allocW = std::max(reqW, std::max(width, 256));
         int32_t allocH = std::max(reqH, std::max(height, 64));
-        allocW = (allocW + 63) & ~63;
-        allocH = (allocH + 15) & ~15;
+        allocW = std::min<int32_t>(16384, (allocW + 63) & ~63);
+        allocH = std::min<int32_t>(2048,  (allocH + 15) & ~15);
+        // If growing only one axis would exceed the 16M-pixel cap due to a previous tall/wide draw,
+        // tighten the non-requested axis back down to reqW/reqH!
+        if (static_cast<int64_t>(allocW) * static_cast<int64_t>(allocH) > 16LL * 1024LL * 1024LL) {
+            allocW = std::min<int32_t>(16384, (reqW + 63) & ~63);
+            allocH = std::min<int32_t>(2048,  (reqH + 15) & ~15);
+        }
 
         Release();
 
@@ -157,6 +164,11 @@ struct ScopedDibScratch {
     }
     ~ScopedDibScratch() {
         if (slotIdx >= 0) {
+            auto& sc = g_dibScratchPool[slotIdx].scratch;
+            // Release transient giant 5K/6K/8K buffers (> 8 MB) so pooled slots stay lightweight
+            if (static_cast<int64_t>(sc.width) * static_cast<int64_t>(sc.height) > 2LL * 1024LL * 1024LL) {
+                sc.Release();
+            }
             g_dibScratchPool[slotIdx].inUse.store(false, std::memory_order_release);
         }
     }
@@ -826,7 +838,8 @@ static bool RenderGdiTextCore_Impl(
     int32_t boxW = drawRect.right - drawRect.left;
     int32_t boxH = drawRect.bottom - drawRect.top;
     if (boxW <= 0 || boxH <= 0) return true;
-    if (boxW > 4096 || boxH > 1024) return false;
+    if (boxW > 16384 || boxH > 2048 ||
+        static_cast<int64_t>(boxW) * static_cast<int64_t>(boxH) > 16LL * 1024LL * 1024LL) return false;
 
     ScopedDibScratch scopedScratch;
     ThreadDibScratch& dibScratch = scopedScratch.Get();

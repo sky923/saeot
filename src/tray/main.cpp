@@ -183,6 +183,28 @@ inline int ScaleDpi(int px, UINT dpi) noexcept {
     return MulDiv(px, static_cast<int>(dpi > 0 ? dpi : 96u), 96);
 }
 
+// Clamps the Settings Panel (900x744dp) effective DPI to fit cleanly inside the target monitor's
+// work area (e.g. 1080p@150%, 768p@100%, 1440p@200%, 4K@300%) so bottom action buttons never clip!
+UINT ComputeEffectivePanelDpi(HWND hwnd, UINT rawDpi) {
+    UINT dpi = (rawDpi >= 96u) ? rawDpi : 96u;
+    HMONITOR mon = (hwnd && IsWindow(hwnd))
+        ? MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+        : MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (mon && GetMonitorInfoW(mon, &mi)) {
+        const int workW = std::max<int>(320, (mi.rcWork.right - mi.rcWork.left) - 16);
+        const int workH = std::max<int>(240, (mi.rcWork.bottom - mi.rcWork.top) - 16);
+        const UINT maxDpiW = static_cast<UINT>(MulDiv(workW, 96, 900));
+        const UINT maxDpiH = static_cast<UINT>(MulDiv(workH, 96, 744));
+        const UINT fitDpi  = std::max<UINT>(72u, std::min(maxDpiW, maxDpiH));
+        if (dpi > fitDpi) {
+            dpi = fitDpi;
+        }
+    }
+    return dpi;
+}
+
 void RecreateUiFontsForDpi(UINT dpi) {
     if (dpi == 0) dpi = 96;
     g_app.currentDpi = dpi;
@@ -3150,7 +3172,7 @@ void SyncPreviewControls(HWND hwnd) {
 void PaintControlWindow(HWND hwnd, HDC hdc) {
     RECT rc{};
     GetClientRect(hwnd, &rc);
-    const UINT dpi = GetDpiForWindow(hwnd);
+    const UINT dpi = ComputeEffectivePanelDpi(hwnd, GetDpiForWindow(hwnd));
     const int margin = ScaleDpi(18, dpi);
     const int contentW = std::max<int>(ScaleDpi(480, dpi), static_cast<int>(rc.right - rc.left) - margin * 2);
 
@@ -3488,7 +3510,7 @@ void LayoutControlWindowChildren(HWND hwnd, UINT dpi) {
 LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
-            UINT dpi = GetDpiForWindow(hwnd);
+            UINT dpi = ComputeEffectivePanelDpi(hwnd, GetDpiForWindow(hwnd));
             if (dpi != g_app.currentDpi) RecreateUiFontsForDpi(dpi);
 
             auto mkStatic = [&](int id) {
@@ -3582,13 +3604,17 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
         case WM_DPICHANGED: {
-            UINT newDpi = HIWORD(wParam);
+            UINT newDpi = ComputeEffectivePanelDpi(hwnd, HIWORD(wParam));
             RecreateUiFontsForDpi(newDpi);
             if (const RECT* suggested = reinterpret_cast<const RECT*>(lParam)) {
                 SetWindowPos(hwnd, nullptr,
                     suggested->left, suggested->top,
-                    suggested->right - suggested->left, suggested->bottom - suggested->top,
+                    ScaleDpi(900, newDpi), ScaleDpi(744, newDpi),
                     SWP_NOZORDER | SWP_NOACTIVATE);
+            } else {
+                SetWindowPos(hwnd, nullptr, 0, 0,
+                    ScaleDpi(900, newDpi), ScaleDpi(744, newDpi),
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             LayoutControlWindowChildren(hwnd, newDpi);
             g_app.previewDirty = true;
@@ -3634,10 +3660,13 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
         case WM_DISPLAYCHANGE: {
-            UINT dpi = GetDpiForWindow(hwnd);
+            UINT dpi = ComputeEffectivePanelDpi(hwnd, GetDpiForWindow(hwnd));
             if (dpi != g_app.currentDpi) {
                 RecreateUiFontsForDpi(dpi);
+                SetWindowPos(hwnd, nullptr, 0, 0, ScaleDpi(900, dpi), ScaleDpi(744, dpi),
+                             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
                 LayoutControlWindowChildren(hwnd, dpi);
+                CenterDialogOnOwner(hwnd, nullptr);
             }
             g_app.previewDirty = true;
             InvalidateRect(hwnd, nullptr, TRUE);
@@ -3651,7 +3680,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             g_app.editingCfg.lightTextContrast     = static_cast<float>(SendDlgItemMessageW(hwnd, kCtrlDarkContrastSlider, TBM_GETPOS, 0, 0)) / 100.0f;
             g_app.previewDirty = true;
             SyncPreviewControls(hwnd);
-            UINT dpi = GetDpiForWindow(hwnd);
+            UINT dpi = ComputeEffectivePanelDpi(hwnd, GetDpiForWindow(hwnd));
             RECT inv{ 0, ScaleDpi(98, dpi), ScaleDpi(1200, dpi), ScaleDpi(268, dpi) };
             InvalidateRect(hwnd, &inv, FALSE);
             return 0;
@@ -3662,7 +3691,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             auto invalidatePreview = [&]() {
                 g_app.previewDirty = true;
                 SyncPreviewControls(hwnd);
-                UINT dpi = GetDpiForWindow(hwnd);
+                UINT dpi = ComputeEffectivePanelDpi(hwnd, GetDpiForWindow(hwnd));
                 RECT inv{ 0, ScaleDpi(98, dpi), ScaleDpi(1200, dpi), ScaleDpi(268, dpi) };
                 InvalidateRect(hwnd, &inv, FALSE);
             };
@@ -3835,23 +3864,24 @@ void OpenOrFocusPreviewWindow() {
     wc.lpszClassName = L"SaeotPreviewWindowClass";
     RegisterClassExW(&wc);
 
-    UINT sysDpi = GetDpiForSystem();
+    UINT initDpi = ComputeEffectivePanelDpi(nullptr, GetDpiForSystem());
     std::wstring title = i18n::Tr("app.title");
     g_app.hwndPreview = CreateWindowExW(
         0, wc.lpszClassName,
         title.c_str(),
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, sysDpi), ScaleDpi(744, sysDpi),
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, initDpi), ScaleDpi(744, initDpi),
         nullptr, nullptr, g_app.hInst, nullptr);
 
     if (g_app.hwndPreview) {
-        UINT wndDpi = GetDpiForWindow(g_app.hwndPreview);
-        if (wndDpi != sysDpi) {
+        UINT wndDpi = ComputeEffectivePanelDpi(g_app.hwndPreview, GetDpiForWindow(g_app.hwndPreview));
+        if (wndDpi != initDpi) {
             SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(744, wndDpi),
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             RecreateUiFontsForDpi(wndDpi);
             LayoutControlWindowChildren(g_app.hwndPreview, wndDpi);
         }
+        CenterDialogOnOwner(g_app.hwndPreview, nullptr);
     }
 
     UpdateTrayIconAndTitle();

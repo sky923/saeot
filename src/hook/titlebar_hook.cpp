@@ -66,9 +66,13 @@ using FnSetWindowThemeAttribute     = HRESULT(WINAPI*)(HWND, int, LPCVOID, DWORD
 using FnDwmGetWindowAttribute       = HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD);
 using FnDwmSetWindowAttribute       = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
 using FnDwmGetColorizationColor     = HRESULT(WINAPI*)(DWORD*, BOOL*);
-using FnGetDpiForWindow             = UINT(WINAPI*)(HWND);
-using FnGetDpiForMonitor            = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
-using FnPhysicalToLogicalPointPMDpi = BOOL(WINAPI*)(HWND, LPPOINT);
+using FnGetDpiForWindow                  = UINT(WINAPI*)(HWND);
+using FnGetDpiForMonitor                 = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+using FnPhysicalToLogicalPointPMDpi      = BOOL(WINAPI*)(HWND, LPPOINT);
+using FnGetSystemMetricsForDpi           = int(WINAPI*)(int, UINT);
+using FnSystemParametersInfoForDpi       = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
+using FnGetThreadDpiAwarenessContext     = DPI_AWARENESS_CONTEXT(WINAPI*)();
+using FnGetAwarenessFromDpiAwarenessCtx  = DPI_AWARENESS(WINAPI*)(DPI_AWARENESS_CONTEXT);
 
 using FnDefWindowProcW = LRESULT(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
 using FnDefWindowProcA = LRESULT(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
@@ -81,10 +85,14 @@ FnSetWindowThemeAttribute     g_pSetWindowThemeAttribute     = nullptr;
 FnDwmGetWindowAttribute       g_pDwmGetWindowAttribute       = nullptr;
 FnDwmSetWindowAttribute       g_pDwmSetWindowAttribute       = nullptr;
 FnDwmGetColorizationColor     g_pDwmGetColorizationColor     = nullptr;
-FnGetDpiForWindow             g_pGetDpiForWindow             = nullptr;
-FnGetDpiForMonitor            g_pGetDpiForMonitor            = nullptr;
-FnPhysicalToLogicalPointPMDpi g_pPhysicalToLogicalPointPMDpi = nullptr;
-std::atomic<bool>             g_dynApisResolved{false};
+FnGetDpiForWindow                  g_pGetDpiForWindow                 = nullptr;
+FnGetDpiForMonitor                 g_pGetDpiForMonitor                = nullptr;
+FnPhysicalToLogicalPointPMDpi      g_pPhysicalToLogicalPointPMDpi     = nullptr;
+FnGetSystemMetricsForDpi           g_pGetSystemMetricsForDpi          = nullptr;
+FnSystemParametersInfoForDpi       g_pSystemParametersInfoForDpi      = nullptr;
+FnGetThreadDpiAwarenessContext     g_pGetThreadDpiAwarenessContext    = nullptr;
+FnGetAwarenessFromDpiAwarenessCtx  g_pGetAwarenessFromDpiAwarenessCtx = nullptr;
+std::atomic<bool>                  g_dynApisResolved{false};
 
 FnDefWindowProcW g_origDefWindowProcW = nullptr;
 FnDefWindowProcA g_origDefWindowProcA = nullptr;
@@ -112,8 +120,15 @@ struct CachedDwmTheme {
     DWORD accentAbgr         = 0xFF0078D4u;
     DWORD accentInactiveAbgr = 0xFF0078D4u;
 };
+struct CachedCaptionFontMetrics {
+    float ppem      = 12.0f;
+    int   tmHeight  = 15;
+    int   tmAscent  = 12;
+    int   tmDescent = 3;
+};
 std::mutex     g_themeMutex;
 CachedDwmTheme g_dwmTheme;
+std::unordered_map<UINT, CachedCaptionFontMetrics> g_captionMetricsCache;
 
 struct TitlebarOverlayState {
     HWND         overlayHwnd     = nullptr;
@@ -290,6 +305,24 @@ bool IsWin11TopSnapBarWindowExpanded(const RECT& monRc, int effDpi) noexcept {
 // - Slow/normal drags keep full color emojis continuously visible down to 36dp from the top edge.
 // - High-velocity upward flicks into the top 180dp predictively hand off 1~3 frames BEFORE hitting y=0
 //   so DWM can never shrink the window while the 1:1 overlay is still visible!
+// Resolves the effective DPI matching the coordinate space of GetCursorPos / GetMonitorInfoW:
+// - Per-Monitor Aware threads receive physical coordinates of the cursor's current monitor (hMon),
+//   even while dragging a window across mixed-DPI monitors before WM_DPICHANGED fires!
+// - DPI-Unaware / System-Aware threads receive virtualized coordinates at window DPI (fallbackDpi).
+int ResolveCursorMonitorEffectiveDpi(HMONITOR hMon, UINT fallbackDpi) noexcept {
+    UINT dpi = fallbackDpi;
+    if (hMon && g_pGetDpiForMonitor && g_pGetThreadDpiAwarenessContext && g_pGetAwarenessFromDpiAwarenessCtx) {
+        DPI_AWARENESS_CONTEXT ctx = g_pGetThreadDpiAwarenessContext();
+        if (g_pGetAwarenessFromDpiAwarenessCtx(ctx) == DPI_AWARENESS_PER_MONITOR_AWARE) {
+            UINT monX = 0, monY = 0;
+            if (SUCCEEDED(g_pGetDpiForMonitor(hMon, 0 /*MDT_EFFECTIVE_DPI*/, &monX, &monY)) && monX >= 96u) {
+                dpi = monX;
+            }
+        }
+    }
+    return (dpi >= 96u && dpi <= 576u) ? static_cast<int>(dpi) : 96;
+}
+
 bool IsTopSnapBarActiveForDrag(
     bool alreadyEngaged,
     UINT dpi,
@@ -307,9 +340,9 @@ bool IsTopSnapBarActiveForDrag(
     mi.cbSize = sizeof(mi);
     if (!GetMonitorInfoW(hMon, &mi)) return false;
 
-    const int effDpi = (dpi >= 96u && dpi <= 480u) ? static_cast<int>(dpi) : 96;
+    const int effDpi = ResolveCursorMonitorEffectiveDpi(hMon, dpi);
     const int directTopZone = mi.rcMonitor.top + MulDiv(14, effDpi, 96);
-    const int fastTopZone   = mi.rcMonitor.top + MulDiv(36, effDpi, 96);
+    const int fastTopZone   = mi.rcMonitor.top + MulDiv(16, effDpi, 96);
 
     if (alreadyEngaged) {
         // Keep native DWM active as long as the expanded Snap Bar island is open OR cursor is still in the top 48dp;
@@ -325,17 +358,18 @@ bool IsTopSnapBarActiveForDrag(
         return true;
     }
 
-    // 2. Window top edge slamming rapidly into monitor top while moving upward
+    // 2. Window top edge slamming rapidly into monitor top while moving briskly upward toward Snap Bar
     if (hasWinTop && winTopY <= mi.rcMonitor.top + MulDiv(6, effDpi, 96) &&
-        (cursorDeltaY <= -MulDiv(6, effDpi, 96) || pt.y <= mi.rcMonitor.top + MulDiv(24, effDpi, 96)))
+        cursorDeltaY <= -MulDiv(8, effDpi, 96) &&
+        pt.y <= mi.rcMonitor.top + MulDiv(24, effDpi, 96))
     {
         return true;
     }
 
-    // 3. Fast upward flick prediction: if moving rapidly upward inside the top 180dp and the
+    // 3. Fast upward flick prediction: if moving rapidly upward inside the top 120dp and the
     //    projected position within 3 polls crosses into the top trigger zone, hand off BEFORE y=0!
     const int fastVelThresh = -MulDiv(12, effDpi, 96);
-    const int fastLookaheadMaxY = mi.rcMonitor.top + MulDiv(180, effDpi, 96);
+    const int fastLookaheadMaxY = mi.rcMonitor.top + MulDiv(120, effDpi, 96);
     if (cursorDeltaY <= fastVelThresh && pt.y <= fastLookaheadMaxY &&
         (pt.y + cursorDeltaY * 3) <= fastTopZone)
     {
@@ -352,6 +386,18 @@ bool IsTopSnapBarActiveForDrag(
     return false;
 }
 
+bool IsWin11TopSnapBarWindowExpandedAtCursor(UINT dpi) noexcept {
+    POINT pt{};
+    if (!GetCursorPos(&pt)) return false;
+    HMONITOR hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    if (!hMon) return false;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(hMon, &mi)) return false;
+    const int effDpi = ResolveCursorMonitorEffectiveDpi(hMon, dpi);
+    return IsWin11TopSnapBarWindowExpanded(mi.rcMonitor, effDpi);
+}
+
 // Detects when releasing an interactive drag at a monitor edge will trigger an Aero Snap / Maximize animation
 bool IsCursorAtScreenSnapEdge(UINT dpi) noexcept {
     POINT pt{};
@@ -362,7 +408,7 @@ bool IsCursorAtScreenSnapEdge(UINT dpi) noexcept {
     mi.cbSize = sizeof(mi);
     if (!GetMonitorInfoW(hMon, &mi)) return false;
 
-    const int effDpi = (dpi >= 96u && dpi <= 480u) ? static_cast<int>(dpi) : 96;
+    const int effDpi = ResolveCursorMonitorEffectiveDpi(hMon, dpi);
     const int edgeX  = MulDiv(10, effDpi, 96);
     const int edgeTop = MulDiv(14, effDpi, 96);
     return (pt.y <= mi.rcMonitor.top + edgeTop) ||
@@ -633,7 +679,8 @@ void HandleExitSizeMove(HWND hwnd) noexcept {
     if (!hwnd) return;
     UINT dpi = 96;
     bool needSnapSettle = false;
-    bool wasSnapOrEdge = false;
+    bool activeSnapOrEdge = false;
+    bool zoomChanged = false;
     bool tracked = false;
     {
         std::lock_guard<std::mutex> lock(g_overlayMutex);
@@ -644,9 +691,11 @@ void HandleExitSizeMove(HWND hwnd) noexcept {
             dpi = g_pGetDpiForWindow ? g_pGetDpiForWindow(hwnd) : st.lastDpi;
             if (dpi == 0) dpi = st.lastDpi;
             const bool isZoomedNow = (IsZoomed(hwnd) != FALSE);
+            zoomChanged = (st.lastZoomed != isZoomedNow);
             const bool atEdge = IsCursorAtScreenSnapEdge(dpi);
-            wasSnapOrEdge = st.snapBarEngaged || atEdge;
-            if (wasSnapOrEdge || st.inHandoff || st.lastZoomed != isZoomedNow) {
+            const bool snapBarOpenNow = IsWin11TopSnapBarWindowExpandedAtCursor(dpi);
+            activeSnapOrEdge = atEdge || snapBarOpenNow;
+            if (activeSnapOrEdge || st.snapBarEngaged || st.inHandoff || zoomChanged) {
                 needSnapSettle = true;
             }
             SetInSizeMoveLocked(st, false);
@@ -657,14 +706,15 @@ void HandleExitSizeMove(HWND hwnd) noexcept {
     if (!tracked) return;
 
     if (needSnapSettle) {
-        if (wasSnapOrEdge) {
-            // Released in Top Snap Bar or screen edge: Explorer.exe commits the split/snap rect
-            // asynchronously after WM_EXITSIZEMOVE (48ms when animations OFF, 270ms when ON).
+        if (activeSnapOrEdge) {
+            // Released inside an expanded Top Snap Bar or at a screen snap edge: Explorer.exe commits
+            // the split/snap rect asynchronously after WM_EXITSIZEMOVE.
             EnterNativeHandoff(hwnd, /*keepInSizeMove=*/false, HandoffSettleMode::SnapDropAsync);
-        } else if (IsWindowMinMaxAnimationEnabled()) {
+        } else if (zoomChanged && IsWindowMinMaxAnimationEnabled()) {
             EnterNativeHandoff(hwnd, /*keepInSizeMove=*/false, HandoffSettleMode::MinMaxAnimation);
         } else {
-            // Pure resize/maximize without Snap Bar while animations OFF -> restore immediately (0ms)!
+            // Dropped in open desktop space without triggering a Snap Bar/edge snap or maximize animation:
+            // restore full-color overlay immediately (0ms) so there is no awkward delayed handoff switch!
             {
                 std::lock_guard<std::mutex> lock(g_overlayMutex);
                 auto it = g_overlays.find(hwnd);
@@ -1012,6 +1062,14 @@ void ResolveDynamicApisOnce() {
         g_pGetDpiForWindow = reinterpret_cast<FnGetDpiForWindow>(GetProcAddress(hUser, "GetDpiForWindow"));
         g_pPhysicalToLogicalPointPMDpi = reinterpret_cast<FnPhysicalToLogicalPointPMDpi>(
             GetProcAddress(hUser, "PhysicalToLogicalPointForPerMonitorDPI"));
+        g_pGetSystemMetricsForDpi = reinterpret_cast<FnGetSystemMetricsForDpi>(
+            GetProcAddress(hUser, "GetSystemMetricsForDpi"));
+        g_pSystemParametersInfoForDpi = reinterpret_cast<FnSystemParametersInfoForDpi>(
+            GetProcAddress(hUser, "SystemParametersInfoForDpi"));
+        g_pGetThreadDpiAwarenessContext = reinterpret_cast<FnGetThreadDpiAwarenessContext>(
+            GetProcAddress(hUser, "GetThreadDpiAwarenessContext"));
+        g_pGetAwarenessFromDpiAwarenessCtx = reinterpret_cast<FnGetAwarenessFromDpiAwarenessCtx>(
+            GetProcAddress(hUser, "GetAwarenessFromDpiAwarenessContext"));
     }
 
     HMODULE hUx = GetModuleHandleW(L"uxtheme.dll");
@@ -1037,6 +1095,9 @@ void ResolveDynamicApisOnce() {
 void RefreshDwmThemeCache(bool force) {
     std::lock_guard<std::mutex> lock(g_themeMutex);
     if (g_dwmTheme.loaded && !force) return;
+    if (force) {
+        g_captionMetricsCache.clear();
+    }
 
     g_dwmTheme.loaded            = true;
     g_dwmTheme.colorPrevalence   = false;
@@ -1205,10 +1266,6 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
             if (hMon) g_pGetDpiForMonitor(hMon, 0 /*MDT_EFFECTIVE_DPI*/, &monDpiX, &monDpiY);
         }
         if (monDpiX != outDpi && monDpiX > 0) {
-            extRc.left      = MulDiv(extRc.left,      static_cast<int>(outDpi), static_cast<int>(monDpiX));
-            extRc.top       = MulDiv(extRc.top,       static_cast<int>(outDpi), static_cast<int>(monDpiX));
-            extRc.right     = MulDiv(extRc.right,     static_cast<int>(outDpi), static_cast<int>(monDpiX));
-            extRc.bottom    = MulDiv(extRc.bottom,    static_cast<int>(outDpi), static_cast<int>(monDpiX));
             if (capBtnRc.right > winW + 16) {
                 capBtnRc.left  = MulDiv(capBtnRc.left,  static_cast<int>(outDpi), static_cast<int>(monDpiX));
                 capBtnRc.right = MulDiv(capBtnRc.right, static_cast<int>(outDpi), static_cast<int>(monDpiX));
@@ -1217,18 +1274,21 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
                 capBtnRc.top    = MulDiv(capBtnRc.top,    static_cast<int>(outDpi), static_cast<int>(monDpiX));
                 capBtnRc.bottom = MulDiv(capBtnRc.bottom, static_cast<int>(outDpi), static_cast<int>(monDpiX));
             }
-        } else {
-            int borderX = MulDiv(7, static_cast<int>(outDpi), 96);
-            extRc.left   = winRc.left + borderX;
-            extRc.top    = winRc.top;
-            extRc.right  = winRc.right - borderX;
-            extRc.bottom = winRc.bottom - borderX;
         }
+        // Safe anchor relative to winRc (avoids origin distortion on secondary/negative-coordinate monitors!)
+        const LONG st = GetWindowLongW(hwnd, GWL_STYLE);
+        const int borderX = (IsZoomed(hwnd) != FALSE)
+            ? 0
+            : ((st & WS_THICKFRAME) ? MulDiv(7, static_cast<int>(outDpi), 96) : 1);
+        extRc.left   = winRc.left + borderX;
+        extRc.top    = winRc.top;
+        extRc.right  = winRc.right - borderX;
+        extRc.bottom = winRc.bottom - borderX;
     }
 
     const int capBtnW = capBtnRc.right - capBtnRc.left;
     const int capBtnH = capBtnRc.bottom - capBtnRc.top;
-    if (capBtnW < 24 || capBtnH < 16 || capBtnH > MulDiv(64, static_cast<int>(outDpi), 96)) {
+    if (capBtnW < 24 || capBtnH < 16 || capBtnH > MulDiv(96, static_cast<int>(outDpi), 96)) {
         return false;
     }
 
@@ -1264,16 +1324,26 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
         }
     }
 
-    // Empirically verified Windows 11 native DWM caption text origins (96 DPI -> scaled by outDpi):
-    //   Normal    + Icon   : icon [9..24],  text origin = extRc.left + 30dp ('H'->31, emoji->32, 6px gap)
-    //   Normal    + NoIcon :                text origin = extRc.left +  9dp ('H'->10)
-    //   Maximized + Icon   : icon [2..17],  text origin = extRc.left + 23dp ('H'->24, emoji->25, 6px gap)
-    //   Maximized + NoIcon :                text origin = extRc.left +  2dp ('H'-> 3)
+    // Empirically verified Windows 11 native DWM caption text origins across ALL window border styles
+    // (Sizable WS_THICKFRAME, FixedSingle, FixedDialog, Fixed3D, ToolWindow, Maximized) & DPIs:
+    //   - Maximized uses a constant 2px inner margin from extRc.left.
+    //   - Non-maximized windows place caption content at extRc.left + extOff + 2*borderPx
+    //     (where extOff = extRc.left - winRc.left and borderPx = clientOrigin.x - extRc.left,
+    //      matching Sizable, FixedSingle/FixedDialog/FixedTool, and Fixed3D to 0px!).
+    //   - When a small caption icon is present, text shifts right by SM_CXSMICON(dpi) + MulDiv(5, dpi, 96)
+    //     (96 DPI: 16+5=21; 168 DPI: 28+9=37).
     const bool isMaximized = (IsZoomed(hwnd) != FALSE);
-    const int leftPadDp = hasIcon
-        ? (isMaximized ? 23 : 30)
-        : (isMaximized ?  2 :  9);
-    const int leftPad  = MulDiv(leftPadDp, static_cast<int>(outDpi), 96);
+    int basePad = 2;
+    if (!isMaximized) {
+        const int extOff   = std::clamp<int>(extRc.left - winRc.left, 0, MulDiv(24, static_cast<int>(outDpi), 96));
+        const int borderPx = std::clamp<int>(clientOrigin.x - extRc.left, 1, MulDiv(4, static_cast<int>(outDpi), 96));
+        basePad = extOff + 2 * borderPx;
+    }
+    const int iconW = g_pGetSystemMetricsForDpi
+        ? g_pGetSystemMetricsForDpi(SM_CXSMICON, outDpi)
+        : MulDiv(16, static_cast<int>(outDpi), 96);
+    const int iconGap = MulDiv(5, static_cast<int>(outDpi), 96);
+    const int leftPad  = basePad + (hasIcon ? (iconW + iconGap) : 0);
     const int rightPad = MulDiv(8, static_cast<int>(outDpi), 96);
 
     outRect.left   = extRc.left + leftPad;
@@ -1360,15 +1430,68 @@ void DetachWindowAndCleanup(HWND hwnd) {
     UnhookThreadPair(unhookPair);
 }
 
+CachedCaptionFontMetrics GetNativeCaptionFontMetrics(UINT dpi, HDC memDC) {
+    {
+        std::lock_guard<std::mutex> lock(g_themeMutex);
+        auto it = g_captionMetricsCache.find(dpi);
+        if (it != g_captionMetricsCache.end()) {
+            return it->second;
+        }
+    }
+
+    CachedCaptionFontMetrics out{};
+    out.ppem = std::clamp(static_cast<float>(MulDiv(12, static_cast<int>(dpi), 96)), 10.0f, 128.0f);
+    out.tmAscent  = static_cast<int>(std::lround(out.ppem * 1.10f));
+    out.tmDescent = static_cast<int>(std::lround(out.ppem * 0.28f));
+    out.tmHeight  = out.tmAscent + out.tmDescent;
+
+    NONCLIENTMETRICSW ncm{};
+    ncm.cbSize = sizeof(ncm);
+    bool haveNcm = false;
+    if (g_pSystemParametersInfoForDpi) {
+        haveNcm = (g_pSystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi) != FALSE);
+    }
+    if (!haveNcm) {
+        if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0) != FALSE) {
+            ncm.lfCaptionFont.lfHeight = -MulDiv(12, static_cast<int>(dpi), 96);
+            haveNcm = true;
+        }
+    }
+
+    if (haveNcm && memDC) {
+        if (ncm.lfCaptionFont.lfHeight != 0) {
+            out.ppem = std::clamp(static_cast<float>(std::abs(ncm.lfCaptionFont.lfHeight)), 10.0f, 128.0f);
+        }
+        HFONT hf = CreateFontIndirectW(&ncm.lfCaptionFont);
+        if (hf) {
+            HGDIOBJ oldF = SelectObject(memDC, hf);
+            TEXTMETRICW tm{};
+            if (GetTextMetricsW(memDC, &tm) && tm.tmHeight > 0 && tm.tmAscent > 0) {
+                out.tmHeight  = tm.tmHeight;
+                out.tmAscent  = tm.tmAscent;
+                out.tmDescent = tm.tmDescent;
+            }
+            SelectObject(memDC, oldF);
+            DeleteObject(hf);
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_themeMutex);
+        g_captionMetricsCache[dpi] = out;
+    }
+    return out;
+}
+
 bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::wstring& title, COLORREF fgColor) {
     const int availW = rc.right - rc.left;
     const int h = rc.bottom - rc.top;
-    if (availW <= 0 || h <= 0 || availW > 16384 || h > 256) return false;
+    if (availW <= 0 || h <= 0 || availW > 16384 || h > 384) return false;
 
     // On 6K/8K maximized windows (availW = 5700..7600px), size the layered DIB tightly to the
     // generous upper bound of the title text width (never clipping, up to availW / 16384px) so
     // UpdateLayeredWindow succeeds cleanly with minimal memory & 0% visual clipping.
-    const int effDpi = (dpi >= 96u && dpi <= 480u) ? static_cast<int>(dpi) : 96;
+    const int effDpi = (dpi >= 96u && dpi <= 576u) ? static_cast<int>(dpi) : 96;
     const int maxTextUpperW = std::clamp<int>(
         static_cast<int>(title.size()) * MulDiv(32, effDpi, 96) + MulDiv(96, effDpi, 96),
         MulDiv(256, effDpi, 96),
@@ -1403,12 +1526,13 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         auto& engine = GetGlobalEngine();
         GetHookState().SyncEngineConfig();
 
-        const float ppem = std::clamp(static_cast<float>(MulDiv(12, effDpi, 96)), 10.0f, 64.0f);
-        float asc = ppem * 0.80f, desc = ppem * 0.22f, lh = ppem * 1.2f;
-        engine.GetFaceMetricsPixels(faceKey, ppem, asc, desc, lh);
-        // Match Windows 11 native DWM vertical centering to 0px (Normal 31px -> baseline 20, Maximized 23px -> baseline 16)
-        const float capHeight = ppem * 0.71f;
-        const float baselineY = std::round((static_cast<float>(h) + capHeight) * 0.5f);
+        const CachedCaptionFontMetrics capMet = GetNativeCaptionFontMetrics(static_cast<UINT>(effDpi), memDC);
+        const float ppem = capMet.ppem;
+        // Match Windows 11 native DWM DrawThemeTextEx(DT_VCENTER) vertical centering to 0px across ALL DPIs:
+        //   top = (h - tmHeight) / 2, baselineY = top + tmAscent
+        //   (96 DPI: Normal 31 -> 8+12=20, Max 23 -> 4+12=16;
+        //   168 DPI: Normal 52 -> 11+24=35, Max 40 -> 5+24=29)
+        const float baselineY = static_cast<float>(((h - capMet.tmHeight) / 2) + capMet.tmAscent);
 
         engine.RenderStringToPremulBGRA(
             faceKey,

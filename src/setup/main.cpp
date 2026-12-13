@@ -822,7 +822,18 @@ LRESULT CALLBACK SetupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     switch (msg) {
         case WM_CREATE: {
             g_st.hwnd = hwnd;
-            RecreateFonts(GetDpiForWindow(hwnd));
+            RECT workRc{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+            HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi{ sizeof(mi) };
+            if (mon && GetMonitorInfoW(mon, &mi)) workRc = mi.rcWork;
+            const int workW = std::max<int>(320, (workRc.right - workRc.left) - 16);
+            const int workH = std::max<int>(240, (workRc.bottom - workRc.top) - 16);
+            const int baseH = g_st.opts.silent ? 440 : 500;
+            const UINT rawDpi = GetDpiForWindow(hwnd);
+            const UINT fitDpi = std::max<UINT>(72u, std::min<UINT>(
+                static_cast<UINT>(MulDiv(workW, 96, 660)),
+                static_cast<UINT>(MulDiv(workH, 96, baseH))));
+            RecreateFonts(std::min<UINT>(rawDpi >= 96u ? rawDpi : 96u, fitDpi));
             BOOL useLight = FALSE;
             DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &useLight, sizeof(useLight));
             DWORD corner = 2; // DWMWCP_ROUND
@@ -890,6 +901,21 @@ LRESULT CALLBACK SetupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             if (g_st.opts.silent || g_st.opts.uninstall) {
                 g_st.silentStartTick = GetTickCount();
                 StartWorker(hwnd);
+            }
+            return 0;
+        }
+        case WM_DPICHANGED: {
+            UINT newDpi = HIWORD(wParam);
+            if (newDpi >= 96u) {
+                RecreateFonts(newDpi);
+                if (const RECT* suggested = reinterpret_cast<const RECT*>(lParam)) {
+                    SetWindowPos(hwnd, nullptr,
+                        suggested->left, suggested->top,
+                        suggested->right - suggested->left, suggested->bottom - suggested->top,
+                        SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                LayoutSetupWindow(hwnd);
+                InvalidateRect(hwnd, nullptr, TRUE);
             }
             return 0;
         }
@@ -1183,12 +1209,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     RegisterClassExW(&wc);
 
     const UINT sysDpi = GetDpiForSystem();
-    const int winW = ScaleDpi(660, sysDpi);
-    const int winH = ScaleDpi(g_st.opts.silent ? 440 : 500, sysDpi);
-    const int scrW = GetSystemMetrics(SM_CXSCREEN);
-    const int scrH = GetSystemMetrics(SM_CYSCREEN);
-    const int posX = std::max(0, (scrW - winW) / 2);
-    const int posY = std::max(0, (scrH - winH) / 2);
+    RECT workRc{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &workRc, 0);
+    const int workW = std::max<int>(320, (workRc.right - workRc.left) - 16);
+    const int workH = std::max<int>(240, (workRc.bottom - workRc.top) - 16);
+    const int baseH = g_st.opts.silent ? 440 : 500;
+    const UINT maxDpiW = static_cast<UINT>(MulDiv(workW, 96, 660));
+    const UINT maxDpiH = static_cast<UINT>(MulDiv(workH, 96, baseH));
+    const UINT effDpi  = std::min<UINT>(sysDpi, std::max<UINT>(72u, std::min(maxDpiW, maxDpiH)));
+    const int winW = ScaleDpi(660, effDpi);
+    const int winH = ScaleDpi(baseH, effDpi);
+    const int posX = workRc.left + std::max<int>(0, ((workRc.right - workRc.left) - winW) / 2);
+    const int posY = workRc.top  + std::max<int>(0, ((workRc.bottom - workRc.top) - winH) / 2);
 
     std::wstring winTitle = g_st.opts.uninstall
         ? (g_st.korean ? L"새옷 (saeot) 제거" : L"Uninstall saeot")

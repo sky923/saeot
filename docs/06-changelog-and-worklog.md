@@ -907,3 +907,24 @@
 |---|---|
 | **실제 6K(`6144×3456`) 175% 화면 실측 검증** | PMv2 최대화(`ovRc = (40,0,1496,40)`), 상단(`y=0`) 이동, 비-DPI-인식 창(`w=257 → 483`) 모두 컬러 이모지·텍스트 0px 정상 출력 확인 |
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 56/56 PASS · x86 56/56 PASS** (최대화 후 `ovMaxRc.top <= 8` 좌표·크기 회귀 검증 추가) |
+
+---
+
+## 35. v1.4.25 전 DPI(100%~600%) · 전 창 스타일 0px 타이틀바 정렬, 8K GDI 와이드 행 및 저해상도/고배율 UI 자동 피팅 (`2026-12-13`)
+
+### 35.1 핵심 변경 요약
+
+| 영역 | 문제 / 원인 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **전 DPI 타이틀바 0px 수직·수평 정렬 & 11종 창 스타일 통합** | 175%(`168 DPI`)에서 근사 `baselineY`(`ppem*0.71`)와 일괄 `MulDiv(30/23/9/2)`로 인해 네이티브 DWM 대비 `Δx=+2px, Δy=-2px` 어긋남이 발생하고, `FixedSingle`/`FixedDialog`/`Fixed3D`/`FixedToolWindow` 등 고정 테두리 창에서는 `+9px`까지 밀리던 문제 | `SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS)` + `GetTextMetricsW` DPI별 캐싱으로 Windows 11 DWM `DT_VCENTER`와 동일한 `((h - tmHeight) / 2) + tmAscent` 베이스라인 적용; `extOff + 2*borderPx` + `GetSystemMetricsForDpi(SM_CXSMICON)` + `5dp` 공식으로 11종 창 스타일 전체 0px 정렬 (`src/hook/titlebar_hook.cpp`) |
+| **화면 상단 일반 드롭 전환 지연 제거 · 멀티모니터 혼합 DPI & 초고배율 확장** | 화면 상단 부근 일반 공간 드롭 시 오탐된 `snapBarEngaged`로 330ms 네이티브 대기 후 전환되던 문제, 멀티모니터 혼합 DPI 드래그 시 이전 모니터 DPI 사용, 초고배율+접근성 텍스트 확대 시 상한 부족 | 상단 일반 드롭(`!snapBarOpenNow && !atEdge && !zoomChanged`) 즉시 0ms 복귀, `ResolveCursorMonitorEffectiveDpi()`로 `Per-Monitor Aware` 드래그 시 커서 모니터 DPI 실시간 조회, 보조 모니터 폴백 원점 보정, 상한을 `600% DPI(576)` · `ppem <= 128` · `16384×384`로 확장 (`src/hook/titlebar_hook.cpp`) |
+| **5K/6K/8K GDI 전체 폭 텍스트 행(`boxW > 4096`) 지원** | `ThreadDibScratch` 및 `RenderGdiTextCore_Impl()`의 `4096×1024` 상한으로 5K/6K/8K 최대화 레거시 GDI 앱(`cmd.exe`, `메모장`, `ListView` 등)의 긴 행이 ClearType으로 폴백될 수 있던 문제 | 허용 상한을 `16384×2048`(16M 픽셀 가드 + `> 8 MB` 일시 버퍼 자동 해제)로 확장 (`src/hook/gdi_hook.cpp`) |
+| **저해상도·고배율 환경설정창 & 설치 마법사 작업영역 자동 피팅** | `1920×1080@150%`, `1366×768@100%`, `2560×1440@200%`, `4K@300%` 등에서 `900×744dp` 환경설정창 하단 버튼이 잘릴 수 있고 설치창에 `WM_DPICHANGED` 대응이 없던 문제 | `ComputeEffectivePanelDpi()`로 모니터 `mi.rcWork` 내 자동 피팅·중앙 배치(`WM_CREATE`/`WM_DPICHANGED`/`WM_DISPLAYCHANGE`) 적용 및 `saeot_setup` `WM_DPICHANGED`·작업영역 피팅 추가 (`src/tray/main.cpp`, `src/setup/main.cpp`) |
+
+### 35.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Windows 11 `uxtheme!DrawThemeTextEx` 전 배율(`100%~400%`) 실측** | 10개 DPI(`96..384`) × `Normal / Fixed / Maximized` = **30/30 케이스 수직 베이스라인 오차 `0px`** |
+| **6K 175% (`168 DPI`) 11종 창 스타일 실측** | `Sizable`, `Maximized`, `FixedSingle`, `FixedDialog`, `Fixed3D`, `SizableTool`, `FixedTool`(아이콘 유/무) **11/11 전부 `dX = 0px, dY = 0px`** |
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 56/56 PASS · x86 56/56 PASS** (8K `7680px` GDI 와이드 행 렌더링 및 DirectWrite `100%~400%` 멀티 DPI 제로-프린지 베이스라인 회귀 검증 추가) |

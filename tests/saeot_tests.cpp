@@ -601,8 +601,52 @@ static void TestLiveHooksIntegration() {
         sh.SetEnabled(true);
         SelectObject(memDC, hf);
         DeleteObject(hfAa);
-        CHECK(ok && gdiAfter > gdiBefore && nonWhitePx > 200 && fringePx == 0 && bypassOk,
-              "GDI ExtTextOutW renders zero-fringe macOS grayscale & bypasses instantly when disabled");
+        // 5K/6K/8K wide-line GDI surface check (boxW = 7680 > 4096 must still render via FreeType!)
+        bool wide8kOk = false;
+        {
+            const int w8k = 7680, h8k = 64;
+            BITMAPINFO bmi8{};
+            bmi8.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bmi8.bmiHeader.biWidth = w8k;
+            bmi8.bmiHeader.biHeight = -h8k;
+            bmi8.bmiHeader.biPlanes = 1;
+            bmi8.bmiHeader.biBitCount = 32;
+            bmi8.bmiHeader.biCompression = BI_RGB;
+            uint8_t* bits8 = nullptr;
+            HDC dc8 = CreateCompatibleDC(nullptr);
+            HBITMAP bmp8 = dc8 ? CreateDIBSection(dc8, &bmi8, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits8), nullptr, 0) : nullptr;
+            if (dc8 && bmp8 && bits8) {
+                HGDIOBJ ob8 = SelectObject(dc8, bmp8);
+                HGDIOBJ of8 = SelectObject(dc8, hf);
+                SetTextColor(dc8, RGB(20, 20, 24));
+                SetBkColor(dc8, RGB(255, 255, 255));
+                SetBkMode(dc8, OPAQUE);
+                std::memset(bits8, 255, static_cast<size_t>(w8k) * h8k * 4u);
+                RECT fullRow{ 0, 0, w8k, h8k };
+                const wchar_t* wideTxt = L"8K Wide Row Test";
+                LONG64 gdi8Before = sh.Get()->totalGdiCalls;
+                BOOL ok8 = ExtTextOutW(dc8, 32, 16, ETO_OPAQUE | ETO_CLIPPED, &fullRow,
+                                       wideTxt, static_cast<UINT>(wcslen(wideTxt)), nullptr);
+                LONG64 gdi8After = sh.Get()->totalGdiCalls;
+                int ink8 = 0, fringe8 = 0;
+                for (int y = 0; y < h8k; ++y) {
+                    for (int x = 0; x < 400; ++x) {
+                        const uint8_t* p = bits8 + (static_cast<size_t>(y) * w8k + x) * 4u;
+                        if (p[0] < 245 || p[1] < 245 || p[2] < 245) {
+                            ++ink8;
+                            if (std::abs(int(p[2]) - int(p[0])) > 10) ++fringe8;
+                        }
+                    }
+                }
+                wide8kOk = (ok8 && gdi8After > gdi8Before && ink8 > 150 && fringe8 == 0);
+                SelectObject(dc8, of8);
+                SelectObject(dc8, ob8);
+            }
+            if (bmp8) DeleteObject(bmp8);
+            if (dc8) DeleteDC(dc8);
+        }
+        CHECK(ok && gdiAfter > gdiBefore && nonWhitePx > 200 && fringePx == 0 && bypassOk && wide8kOk,
+              "GDI ExtTextOutW renders zero-fringe macOS grayscale (incl. 8K 7680px wide rows) & bypasses cleanly");
 
         RECT dtRc{ 16, 20, W - 16, H - 10 };
         std::memset(bits, 255, static_cast<size_t>(W * H * 4));
@@ -901,7 +945,7 @@ static void TestLiveHooksIntegration() {
                 CHECK(hashes.size() >= 4, "Rapid IDWriteFontFace create/release renders distinct faces (zero pointer-reuse corruption)");
             }
 
-            // 150% DPI + transform (dx, dy) baseline alignment
+            // Multi-DPI (100%..400%) + 150% transform (dx, dy) baseline alignment
             {
                 UINT32 cp = 'H'; UINT16 gi = 0; FLOAT adv = 12.0f;
                 face->GetGlyphIndicesW(&cp, 1, &gi);
@@ -916,7 +960,33 @@ static void TestLiveHooksIntegration() {
                             std::abs(b.bottom - 87) <= 2 && std::abs(b.left - 56) <= 3;
                     an->Release();
                 }
-                CHECK(okDpi, "DirectWrite 150% DPI + non-zero transform (dx,dy) baseline alignment");
+                const float dpiScales[] = { 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f, 4.0f };
+                for (float sc : dpiScales) {
+                    IDWriteGlyphRunAnalysis* anSc = nullptr;
+                    if (SUCCEEDED(dwFac->CreateGlyphRunAnalysis(&dr, sc, nullptr,
+                            DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL, 10.0f, 30.0f, &anSc)) && anSc) {
+                        RECT b{};
+                        if (SUCCEEDED(anSc->GetAlphaTextureBounds(DWRITE_TEXTURE_CLEARTYPE_3x1, &b)) &&
+                            b.right > b.left && b.bottom > b.top) {
+                            const int expectedBase = static_cast<int>(std::lround(30.0f * sc));
+                            if (std::abs(b.bottom - expectedBase) > 2) okDpi = false;
+                            std::vector<BYTE> tx(static_cast<size_t>(b.right - b.left) * (b.bottom - b.top) * 3u, 0);
+                            if (SUCCEEDED(anSc->CreateAlphaTexture(DWRITE_TEXTURE_CLEARTYPE_3x1, &b, tx.data(), static_cast<UINT32>(tx.size())))) {
+                                for (size_t i = 0; i + 2 < tx.size(); i += 3) {
+                                    if (tx[i] != tx[i + 1] || tx[i + 1] != tx[i + 2]) { okDpi = false; break; }
+                                }
+                            } else {
+                                okDpi = false;
+                            }
+                        } else {
+                            okDpi = false;
+                        }
+                        anSc->Release();
+                    } else {
+                        okDpi = false;
+                    }
+                }
+                CHECK(okDpi, "DirectWrite multi-DPI (100%..400%) & 150% transform (dx,dy) zero-fringe baseline alignment");
             }
 
             // Chrome / Skia (Factory3 Monitor/Custom params, GetRecommendedRenderingMode, single-glyph, oblique, @font-face)
