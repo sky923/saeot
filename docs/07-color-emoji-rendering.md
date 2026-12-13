@@ -54,6 +54,7 @@ flowchart TD
 | **PID 스푸핑 우회** | `TH32CS_SNAPTHREAD` + `EnumThreadWindows`로 가시 `ConsoleWindowClass` 소유 `conhost.exe`만 선별 주입 |
 | **메모리·성능 최적화** | `seguiemj.ttf` 제로카피 매핑 + 54바이트 `'head'` 2차 캐시 (매 줄 12.9MB 복사 제거) |
 | **ZWJ·스킨톤·가변 폰트** | Uniscribe GSUB 셰이핑 보존(`👩‍💻`, `👍🏽`), `Cascadia Mono Light/Bold` `wght` 축 자동 반영, `lpDx` 셀 맞춤 축소 |
+| **Raster Fonts (`Terminal`) 하이브리드 폴백** | `conhost.exe`의 `Raster Fonts`(`6×8 ~ 12×16`)에서 순수 ASCII는 원본 비트맵을 0 오버헤드로 유지하고, 한글·CJK·키릴·그리스·확장 라틴(`é`)·박스 드로잉(`┌─█`)·컬러 이모지(`>= 0x80`)만 FreeType 다국어/COLRv1 폴백으로 동일 `dibScratch`에 합성 후 원자적 `BitBlt` + `lpDx` 셀 맞춤 중앙 정렬 (`PolyTextOutW` 항목별 개별 폴백 포함) |
 
 ### 3.3 레거시 Win32 타이틀바 Smart 1:1 Lockstep + Targeted DWM Handoff (`titlebar_hook.cpp`)
 

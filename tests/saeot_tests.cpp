@@ -846,6 +846,43 @@ static void TestLiveHooksIntegration() {
             SelectObject(idc, iOldBmp); DeleteObject(ibmp); DeleteDC(idc);
         }
 
+        // Raster Fonts (conhost.exe 'Terminal' 12x16 OEM_CHARSET):
+        // pure ASCII stays native GDI while non-ASCII (Korean/CJK/Emoji) renders cleanly via FreeType fallback!
+        {
+            HFONT fTerm = CreateFontW(16, 12, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                OEM_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FIXED_PITCH | FF_MODERN, L"Terminal");
+            HGDIOBJ prevF = SelectObject(memDC, fTerm);
+            SetTextColor(memDC, RGB(0, 0, 0));
+            SetBkColor(memDC, RGB(255, 255, 255));
+            SetBkMode(memDC, OPAQUE);
+            std::memset(bits, 255, static_cast<size_t>(W * H * 4));
+            LONG64 bAscii = sh.Get()->totalGdiCalls;
+            ExtTextOutW(memDC, 4, 16, 0, nullptr, L"ASCII", 5, nullptr);
+            const bool asciiPassthrough = (sh.Get()->totalGdiCalls == bAscii);
+
+            std::memset(bits, 255, static_cast<size_t>(W * H * 4));
+            const wchar_t rasterMix[] = L"A \uD55C\uAE00 \U0001F60D"; // "A 한글 😍"
+            const int rasterDx[] = { 12, 12, 24, 24, 12, 24, 0 };
+            LONG64 bRas = sh.Get()->totalGdiCalls;
+            ExtTextOutW(memDC, 4, 16, 0, nullptr, rasterMix, static_cast<UINT>(wcslen(rasterMix)), rasterDx);
+            GdiFlush();
+            int rasAsciiInk = 0, rasKoSmooth = 0, rasColorPx = 0;
+            for (int py = 0; py < H; ++py) {
+                for (int px = 0; px < 140 && px < W; ++px) {
+                    const uint8_t* p = bits + (static_cast<size_t>(py) * W + px) * 4u;
+                    uint8_t b = p[0], g = p[1], r = p[2];
+                    if (px < 20 && (r < 200 || g < 200 || b < 200)) ++rasAsciiInk;
+                    if (px >= 24 && px < 80 && b > 15 && b < 240 && r == g && g == b) ++rasKoSmooth;
+                    if (px >= 84 && (std::abs(int(r) - int(g)) > 20 || std::abs(int(r) - int(b)) > 20)) ++rasColorPx;
+                }
+            }
+            SelectObject(memDC, prevF);
+            DeleteObject(fTerm);
+            CHECK(asciiPassthrough && sh.Get()->totalGdiCalls > bRas &&
+                  rasAsciiInk > 10 && rasKoSmooth > 25 && rasColorPx > 15,
+                  "Raster Fonts (Terminal 12x16 OEM) keeps native ASCII & renders Korean/CJK/Emoji via FreeType");
+        }
+
         SelectObject(memDC, oldFont); DeleteObject(hf);
         SelectObject(memDC, oldBmp); DeleteObject(bmp); DeleteDC(memDC);
     }

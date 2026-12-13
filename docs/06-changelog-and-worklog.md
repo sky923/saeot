@@ -928,3 +928,21 @@
 | **Windows 11 `uxtheme!DrawThemeTextEx` 전 배율(`100%~400%`) 실측** | 10개 DPI(`96..384`) × `Normal / Fixed / Maximized` = **30/30 케이스 수직 베이스라인 오차 `0px`** |
 | **6K 175% (`168 DPI`) 11종 창 스타일 실측** | `Sizable`, `Maximized`, `FixedSingle`, `FixedDialog`, `Fixed3D`, `SizableTool`, `FixedTool`(아이콘 유/무) **11/11 전부 `dX = 0px, dY = 0px`** |
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 56/56 PASS · x86 56/56 PASS** (8K `7680px` GDI 와이드 행 렌더링 및 DirectWrite `100%~400%` 멀티 DPI 제로-프린지 베이스라인 회귀 검증 추가) |
+
+---
+
+## 36. v1.4.26 `Raster Fonts` (`Terminal`) 하이브리드 비영어권 · 컬러 이모지 렌더링 지원 (`2026-12-13`)
+
+### 36.1 핵심 변경 요약
+
+| 영역 | 문제 / 원인 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **래스터 폰트(`Terminal` 등 `.FON`) 비영어권·이모지 출력 깨짐 해결** | `conhost.exe`에서 `Raster Fonts`(`Terminal` `6×8 ~ 12×16`, `OEM_CHARSET`, `TMPF_TRUETYPE=0`) 선택 시 Windows GDI가 `.FON` 비트맵 폰트에 FontLink를 적용하지 않아 한글·CJK·키릴·그리스·박스 드로잉·이모지가 기본 기호(`` ` ``/`▼`/공백)로 깨지고 확장 라틴(`é`)이 `Ú`로 오출력되던 문제 | `ResolveGdiFont()`에 `isRasterFont` 플래그 추가: 순수 7-bit ASCII(`cp < 0x80`)는 0 오버헤드로 원본 GDI 래스터 비트맵을 유지하고, 비영어권/이모지(`cp >= 0x80`)가 포함된 줄만 ASCII 구간을 `dibScratch.memDC`에 원본 `Terminal`로 그린 뒤 `GdiFlush()` 후 비영어권·COLRv1 이모지를 FreeType 다국어 폴백으로 동일 `dibScratch`에 합성(`lpDx` 콘솔 셀 비율 축소 + 수평 중앙 정렬 + 단일 원자적 `BitBlt`) (`src/hook/gdi_hook.cpp`) |
+| **`PolyTextOutW` 항목별 개별 폴백 보강** | 한 번의 `PolyTextOutW` 호출에 비영어권 항목과 순수 ASCII 항목이 혼재할 때 순수 ASCII 패스스루로 인해 전체가 `origFn`으로 재호출되어 비영어권 글리프를 덮어쓸 수 있던 문제 | 항목 단위로 `SafeInvokeGdiRender` 실패/패스스루 시 해당 항목만 `origFn(hdc, &ppt[i], 1)`로 개별 실행하도록 개선 (`src/hook/gdi_hook.cpp`) |
+
+### 36.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **`Terminal` 전 크기(`6×8 ~ 12×16`) 시각 실측** | `12×16`, `8×12`, `7×12`, `16×12`, `8×8`, `6×8`, `16×8` (`lpDx` 유/무)에서 한글·일본어·중국어·`café`·키릴·그리스·박스 드로잉·컬러 이모지 모두 깨짐 없이 정상 출력 확인 |
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 57/57 PASS · x86 57/57 PASS** (`Raster Fonts` 순수 ASCII 패스스루 + 혼합 `A 한글 😍` 하이브리드 렌더링 회귀 테스트 추가) |

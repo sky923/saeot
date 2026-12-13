@@ -197,6 +197,7 @@ struct CachedGdiFontInfo {
     BYTE     charset = DEFAULT_CHARSET;
     uint32_t synthFlags = 0;
     bool     isSymbolCharset = false;
+    bool     isRasterFont = false;
     bool     supported = false;
 };
 
@@ -213,13 +214,15 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     LOGFONTW lf{};
     if (GetObjectW(hFont, sizeof(LOGFONTW), &lf) != sizeof(LOGFONTW)) return false;
 
-    // Skip rotated text, vertical '@' CJK fonts, or bitmap/raster fonts.
-    // SYMBOL_CHARSET TrueType fonts (Webdings/Wingdings/Symbol/Marlett) ARE supported via FT_ENCODING_MS_SYMBOL!
+    // Skip rotated text and vertical '@' CJK fonts.
+    // SYMBOL_CHARSET TrueType fonts (Webdings/Wingdings/Symbol/Marlett) ARE supported via FT_ENCODING_MS_SYMBOL.
+    // Legacy bitmap/raster fonts (e.g. conhost.exe 'Raster Fonts' / Terminal / Fixedsys / System) are flagged
+    // isRasterFont=true so pure ASCII keeps 100% native GDI bitmap pixels while non-ASCII (Korean/CJK/Emoji)
+    // seamlessly composites via FreeType multi-script fallback instead of broken OEM default '`' glyphs!
     if (lf.lfEscapement != 0 || lf.lfOrientation != 0) return false;
     if (lf.lfFaceName[0] == L'@') return false;
-    if ((outTm.tmPitchAndFamily & TMPF_TRUETYPE) == 0 && (outTm.tmPitchAndFamily & TMPF_VECTOR) == 0) {
-        return false;
-    }
+    const bool isRasterFont =
+        ((outTm.tmPitchAndFamily & TMPF_TRUETYPE) == 0 && (outTm.tmPitchAndFamily & TMPF_VECTOR) == 0);
 
     // Compute exact ppem from tmHeight - tmInternalLeading (which matches GDI EM height in device pixels)
     float ppem = static_cast<float>(outTm.tmHeight - outTm.tmInternalLeading);
@@ -227,10 +230,10 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
         ppem = static_cast<float>(std::abs(lf.lfHeight));
     }
 
-    // Validate face name + width + weight + italic + charset to guard against GDI HFONT handle recycling!
+    // Validate face name + width + weight + italic + charset + raster flag to guard against HFONT handle recycling!
     uint64_t lfHash = ComputeFontKeyHash(lf.lfFaceName, wcsnlen(lf.lfFaceName, LF_FACESIZE) * sizeof(wchar_t),
         static_cast<uint64_t>(lf.lfWeight) ^ (static_cast<uint64_t>(lf.lfItalic) << 32) ^
-        (static_cast<uint64_t>(lf.lfCharSet) << 40));
+        (static_cast<uint64_t>(lf.lfCharSet) << 40) ^ (isRasterFont ? (1ULL << 48) : 0ULL));
 
     {
         std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
@@ -240,8 +243,9 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
             it->second.lfWidth == lf.lfWidth &&
             it->second.lfWeight == lf.lfWeight &&
             it->second.lfItalic == lf.lfItalic &&
+            it->second.isRasterFont == isRasterFont &&
             std::fabs(it->second.ppem - ppem) < 0.01f) {
-            if (!it->second.supported || GetGlobalEngine().HasFace(it->second.faceKey)) {
+            if (!it->second.supported || it->second.isRasterFont || GetGlobalEngine().HasFace(it->second.faceKey)) {
                 outInfo = it->second;
                 return outInfo.supported;
             }
@@ -255,12 +259,36 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     info.lfWidth = lf.lfWidth;
     info.lfWeight = lf.lfWeight;
     info.lfItalic = lf.lfItalic;
-    info.charset = (lf.lfCharSet != DEFAULT_CHARSET && lf.lfCharSet != ANSI_CHARSET) ? lf.lfCharSet : outTm.tmCharSet;
+    info.charset = (lf.lfCharSet != DEFAULT_CHARSET && lf.lfCharSet != ANSI_CHARSET && lf.lfCharSet != OEM_CHARSET)
+        ? lf.lfCharSet
+        : ((outTm.tmCharSet != OEM_CHARSET) ? outTm.tmCharSet : DEFAULT_CHARSET);
     info.isSymbolCharset = (lf.lfCharSet == SYMBOL_CHARSET || outTm.tmCharSet == SYMBOL_CHARSET);
+    info.isRasterFont = isRasterFont;
     info.supported = false;
 
     const bool wantBold   = (lf.lfWeight >= FW_SEMIBOLD);
     const bool wantItalic = (lf.lfItalic != 0);
+
+    if (isRasterFont) {
+        if (!info.isSymbolCharset && ppem >= 4.0f) {
+            info.supported = true;
+            if (wantBold && outTm.tmWeight < FW_SEMIBOLD) {
+                info.synthFlags |= kSynthBold;
+            }
+            if (wantItalic && outTm.tmItalic == 0) {
+                info.synthFlags |= kSynthOblique;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
+            if (g_gdiFontCache.size() > 512) {
+                g_gdiFontCache.clear();
+            }
+            g_gdiFontCache[hFont] = info;
+        }
+        outInfo = info;
+        return outInfo.supported;
+    }
 
     // Use GetTextFaceW to obtain the actual realized physical typeface name whenever Windows GDI
     // performs font substitution (e.g. "MS Shell Dlg 2" -> "Tahoma", "MS Sans Serif" + HANGEUL_CHARSET -> "Gulim").
@@ -454,6 +482,22 @@ static bool RenderGdiTextCore_Impl(
     TEXTMETRICW tm{};
     if (!ResolveGdiFont(hdc, fontInfo, tm)) return false;
 
+    const bool isGlyphIndex = (options & ETO_GLYPH_INDEX) != 0;
+    if (fontInfo.isRasterFont) {
+        // Only engage hybrid FreeType fallback on Raster Fonts (e.g. conhost.exe 'Terminal')
+        // when the run contains non-ASCII characters (>= 0x80) that OEM/ANSI .FON bitmap fonts
+        // cannot represent; pure ASCII stays 100% native GDI with zero overhead!
+        if (isGlyphIndex || hasWorldXform) return false;
+        bool hasNonAscii = false;
+        for (UINT i = 0; i < c; ++i) {
+            if (lpString[i] >= 0x80u) {
+                hasNonAscii = true;
+                break;
+            }
+        }
+        if (!hasNonAscii) return false;
+    }
+
     const float effPpemX = fontInfo.ppemX * scaleX;
     const float effPpemY = fontInfo.ppem * scaleY;
     if (effPpemX < static_cast<float>(cfg.minPpem) || effPpemY < static_cast<float>(cfg.minPpem) ||
@@ -493,10 +537,9 @@ static bool RenderGdiTextCore_Impl(
     const bool useSubpixelY = hasWorldXform &&
         (cfg.hintingMode == kHintingNone && cfg.renderMode != kRenderModeAliasedMono && cfg.subpixelPhases > 1u);
 
-    const bool isGlyphIndex = (options & ETO_GLYPH_INDEX) != 0;
     const bool isPdy        = (options & ETO_PDY) != 0;
     const bool allowColor   = (cfg.enableColorEmoji != 0) && !fontInfo.isSymbolCharset;
-    const bool faceIsColor  = engine.IsColorFont(fontInfo.faceKey);
+    const bool faceIsColor  = !fontInfo.isRasterFont && engine.IsColorFont(fontInfo.faceKey);
     uint64_t emojiFallbackKey = 0;
 
     auto getSystemEmojiFace = [&]() -> uint64_t {
@@ -521,8 +564,16 @@ static bool RenderGdiTextCore_Impl(
         float posY = 0.0f;
     };
 
+    struct RasterAsciiSpan {
+        UINT  startIdx = 0;
+        UINT  count    = 0;
+        float posX     = 0.0f;
+        float posY     = 0.0f;
+    };
+
     std::vector<PositionedGlyph> glyphs;
     glyphs.reserve(c);
+    std::vector<RasterAsciiSpan> asciiSpans;
 
     float penX = 0.0f;
     float penY = 0.0f;
@@ -588,43 +639,124 @@ static bool RenderGdiTextCore_Impl(
             UINT nextIdx = consumedSurrogate ? (i + 2) : (i + 1);
             bool nextIsEmojiVS = (nextIdx < c && lpString[nextIdx] == 0xFE0F);
             bool nextIsTextVS  = (nextIdx < c && lpString[nextIdx] == 0xFE0E);
-            gidx = engine.GetGlyphIndex(fontInfo.faceKey, cp);
 
-            if (fontInfo.isSymbolCharset) {
-                // SYMBOL_CHARSET fonts (Webdings, Wingdings, Symbol, Marlett) map codepoints via MS_SYMBOL
-                // (0xF000+cp) or GDI's native symbol table (including CP1252 0x80..0x9F Unicode mappings).
-                // Never substitute emoji or CJK fonts into a Symbol font run!
-                if (gidx == 0 && !consumedSurrogate) {
-                    WORD gdiGid = 0xFFFFu;
-                    wchar_t wch = lpString[i];
-                    if (GetGlyphIndicesW(hdc, &wch, 1, &gdiGid, GGI_MARK_NONEXISTING_GLYPHS) == 1 &&
-                        gdiGid != 0xFFFFu && gdiGid != 0u) {
-                        gidx = static_cast<uint32_t>(gdiGid);
+            if (fontInfo.isRasterFont) {
+                if (cp < 0x80u && !nextIsEmojiVS) {
+                    // Keep 7-bit ASCII in native GDI Raster Font spans (authentic Terminal / Fixedsys bitmap!)
+                    if (!asciiSpans.empty() &&
+                        asciiSpans.back().startIdx + asciiSpans.back().count == i &&
+                        !isPdy && !pGoffset &&
+                        std::fabs(asciiSpans.back().posY - penY) < 0.01f) {
+                        asciiSpans.back().count += 1;
+                    } else {
+                        asciiSpans.push_back({ i, 1, penX, penY });
+                    }
+                    if (lpDx) {
+                        if (isPdy) {
+                            penX += static_cast<float>(lpDx[i * 2]);
+                            penY += static_cast<float>(lpDx[i * 2 + 1]);
+                        } else {
+                            penX += static_cast<float>(lpDx[i]);
+                        }
+                    } else {
+                        SIZE chSz{};
+                        if (GetTextExtentPoint32W(hdc, &lpString[i], 1, &chSz) && chSz.cx > 0) {
+                            penX += static_cast<float>(chSz.cx);
+                        } else {
+                            penX += static_cast<float>(std::max<LONG>(1, tm.tmAveCharWidth));
+                        }
+                    }
+                    prevGidx = 0;
+                    prevFace = 0;
+                    continue;
+                }
+
+                // Non-ASCII character inside a Raster Font (Korean/Japanese/Chinese/Cyrillic/Greek/Latin-Ext/Box/Emoji):
+                // resolve via full-color emoji or multi-script FreeType fallback cascade!
+                bool resolved = false;
+                if (allowColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
+                    uint64_t emFace = getSystemEmojiFace();
+                    if (emFace != 0) {
+                        uint32_t emGidx = engine.GetGlyphIndex(emFace, cp);
+                        if (emGidx != 0) {
+                            activeFace = emFace;
+                            gidx = emGidx;
+                            resolved = true;
+                        }
                     }
                 }
-            } else if (allowColor && !faceIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
-                // macOS-style automatic color emoji fallback cascade for legacy GDI apps
-                uint64_t emFace = getSystemEmojiFace();
-                if (emFace != 0) {
-                    uint32_t emGidx = engine.GetGlyphIndex(emFace, cp);
-                    if (emGidx != 0 && (gidx == 0 || engine.HasColorGlyph(emFace, emGidx))) {
-                        activeFace = emFace;
-                        gidx = emGidx;
+                if (!resolved) {
+                    uint64_t fbFace = 0;
+                    uint32_t fbGidx = 0;
+                    if (engine.ResolveSystemFallbackGlyph(cp, fontInfo.charset, 0, fbFace, fbGidx)) {
+                        activeFace = fbFace;
+                        gidx = fbGidx;
+                        resolved = true;
                     }
                 }
-            } else if (gidx == 0 && cp >= 0x80) {
-                // Multi-script GDI FontLink fallback cascade (ordered by GDI charset: GB2312 -> YaHei/SimSun,
-                // Big5 -> JhengHei, Shift-JIS -> Yu Gothic, Hangul/Default -> Malgun -> YaHei -> JhengHei ->
-                // Yu Gothic -> SimSun -> Segoe UI -> Nirmala -> Leelawadee) so Simplified/Traditional Chinese,
-                // Japanese, Arabic, Thai, etc. all receive smooth macOS FreeType rendering!
-                uint64_t fbFace = 0;
-                uint32_t fbGidx = 0;
-                if (engine.ResolveSystemFallbackGlyph(cp, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx)) {
-                    activeFace = fbFace;
-                    gidx = fbGidx;
-                } else if (cp != 0x00A0u && cp != 0x3000u) {
-                    // Only if no installed system fallback covers this codepoint, let native GDI handle it cleanly
-                    return false;
+                if (!resolved) {
+                    // Unmapped non-ASCII whitespace/symbol: advance cleanly without falling back to garbage '`'
+                    if (lpDx) {
+                        if (isPdy) {
+                            penX += static_cast<float>(lpDx[i * 2]);
+                            penY += static_cast<float>(lpDx[i * 2 + 1]);
+                            if (consumedSurrogate && (i + 1) < c) {
+                                penX += static_cast<float>(lpDx[(i + 1) * 2]);
+                                penY += static_cast<float>(lpDx[(i + 1) * 2 + 1]);
+                            }
+                        } else {
+                            penX += static_cast<float>(lpDx[i]);
+                            if (consumedSurrogate && (i + 1) < c) {
+                                penX += static_cast<float>(lpDx[i + 1]);
+                            }
+                        }
+                    } else {
+                        penX += static_cast<float>(std::max<LONG>(1, tm.tmAveCharWidth));
+                    }
+                    if (consumedSurrogate) ++i;
+                    prevGidx = 0;
+                    prevFace = 0;
+                    continue;
+                }
+            } else {
+                gidx = engine.GetGlyphIndex(fontInfo.faceKey, cp);
+
+                if (fontInfo.isSymbolCharset) {
+                    // SYMBOL_CHARSET fonts (Webdings, Wingdings, Symbol, Marlett) map codepoints via MS_SYMBOL
+                    // (0xF000+cp) or GDI's native symbol table (including CP1252 0x80..0x9F Unicode mappings).
+                    // Never substitute emoji or CJK fonts into a Symbol font run!
+                    if (gidx == 0 && !consumedSurrogate) {
+                        WORD gdiGid = 0xFFFFu;
+                        wchar_t wch = lpString[i];
+                        if (GetGlyphIndicesW(hdc, &wch, 1, &gdiGid, GGI_MARK_NONEXISTING_GLYPHS) == 1 &&
+                            gdiGid != 0xFFFFu && gdiGid != 0u) {
+                            gidx = static_cast<uint32_t>(gdiGid);
+                        }
+                    }
+                } else if (allowColor && !faceIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
+                    // macOS-style automatic color emoji fallback cascade for legacy GDI apps
+                    uint64_t emFace = getSystemEmojiFace();
+                    if (emFace != 0) {
+                        uint32_t emGidx = engine.GetGlyphIndex(emFace, cp);
+                        if (emGidx != 0 && (gidx == 0 || engine.HasColorGlyph(emFace, emGidx))) {
+                            activeFace = emFace;
+                            gidx = emGidx;
+                        }
+                    }
+                } else if (gidx == 0 && cp >= 0x80) {
+                    // Multi-script GDI FontLink fallback cascade (ordered by GDI charset: GB2312 -> YaHei/SimSun,
+                    // Big5 -> JhengHei, Shift-JIS -> Yu Gothic, Hangul/Default -> Malgun -> YaHei -> JhengHei ->
+                    // Yu Gothic -> SimSun -> Segoe UI -> Nirmala -> Leelawadee) so Simplified/Traditional Chinese,
+                    // Japanese, Arabic, Thai, etc. all receive smooth macOS FreeType rendering!
+                    uint64_t fbFace = 0;
+                    uint32_t fbGidx = 0;
+                    if (engine.ResolveSystemFallbackGlyph(cp, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx)) {
+                        activeFace = fbFace;
+                        gidx = fbGidx;
+                    } else if (cp != 0x00A0u && cp != 0x3000u) {
+                        // Only if no installed system fallback covers this codepoint, let native GDI handle it cleanly
+                        return false;
+                    }
                 }
             }
         }
@@ -651,18 +783,22 @@ static bool RenderGdiTextCore_Impl(
             }
         }
 
-        uint32_t effSynth = (activeFace != fontInfo.faceKey) ? kSynthNone : fontInfo.synthFlags;
+        uint32_t effSynth = (fontInfo.isRasterFont || activeFace != fontInfo.faceKey)
+            ? ((fontInfo.isRasterFont && activeFace != emojiFallbackKey) ? fontInfo.synthFlags : kSynthNone)
+            : fontInfo.synthFlags;
         auto cg = engine.RasterizeGlyph(activeFace, gidx, effPpemX, effPpemY,
                                         pageOriginX + drawX, effSynth, allowColor, fgR, fgG, fgB,
                                         useSubpixelY ? (baselineY + drawY) : 0.0f, skewX);
 
-        // Monospace terminal / fixed-cell color emoji fitting (conhost.exe & grid editors):
-        // When a color emoji bitmap exceeds its caller-allocated lpDx cell width or line height,
-        // proportionally scale it to fit cleanly inside the cell without clipping or overlapping neighbors!
-        if (cg && cg->isColorBgra && cg->width > 0 && cg->height > 0 && lpDx && cellAdvX >= 6.0f) {
+        // Monospace terminal / fixed-cell fitting (conhost.exe, grid editors & Raster Fonts fallback):
+        // - For color emojis (any font) AND non-ASCII fallback glyphs inside Raster Fonts ('Terminal' 6x8..12x16),
+        //   proportionally fit oversized bitmaps into [cellAdvX x lineH] and center horizontally inside wide cells!
+        const bool fitToCell = cg && cg->width > 0 && cg->height > 0 && lpDx &&
+            ((cg->isColorBgra && cellAdvX >= 6.0f) || (fontInfo.isRasterFont && cellAdvX >= 4.0f));
+        if (fitToCell) {
             const float lineH = scaledAscent + scaledDescent;
             float fitScale = 1.0f;
-            if (static_cast<float>(cg->width) > cellAdvX + 1.5f) {
+            if (static_cast<float>(cg->width) > cellAdvX + 1.0f) {
                 fitScale = std::min(fitScale, cellAdvX / static_cast<float>(cg->width));
             }
             if (lineH >= 6.0f && static_cast<float>(cg->height) > lineH + 1.0f) {
@@ -675,11 +811,13 @@ static bool RenderGdiTextCore_Impl(
                                                         pageOriginX + drawX, effSynth, allowColor, fgR, fgG, fgB,
                                                         0.0f, 0.0f)) {
                     cg = std::move(fitted);
-                    // Center fitted color emoji horizontally inside [penX .. penX + cellAdvX]
                     drawX += (cellAdvX - static_cast<float>(cg->width)) * 0.5f - static_cast<float>(cg->bearingX);
                 }
+            } else if (fontInfo.isRasterFont && cellAdvX > static_cast<float>(cg->width) + 1.5f) {
+                // Center CJK/non-English glyphs horizontally inside wide raster console cells (e.g. 24px slot for 12x16 Terminal)
+                drawX += (cellAdvX - static_cast<float>(cg->width)) * 0.5f - static_cast<float>(cg->bearingX);
             }
-            // Keep color emoji vertically within [baselineY - scaledAscent .. baselineY + scaledDescent]
+            // Keep glyph vertically within [baselineY - scaledAscent .. baselineY + scaledDescent]
             if (lineH >= 6.0f && cg->height > 0) {
                 const float topOff = -static_cast<float>(cg->bearingY);
                 const float botOff = topOff + static_cast<float>(cg->height);
@@ -984,6 +1122,39 @@ static bool RenderGdiTextCore_Impl(
         }
     }
 
+    // Hybrid Raster Font pass: draw native 7-bit ASCII bitmap spans onto dibScratch.memDC first,
+    // flush GDI to DIB memory, then composite FreeType non-ASCII & full-color emoji glyphs in one atomic BitBlt!
+    if (fontInfo.isRasterFont && !asciiSpans.empty()) {
+        FnExtTextOutW origEto = g_origExtTextOutW_Full ? g_origExtTextOutW_Full : g_origExtTextOutW_Gdi;
+        if (origEto) {
+            HFONT curFont = static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT));
+            HGDIOBJ oldScrFont = curFont ? SelectObject(dibScratch.memDC, curFont) : nullptr;
+            SetTextColor(dibScratch.memDC, tc);
+            SetBkMode(dibScratch.memDC, TRANSPARENT);
+            SetTextAlign(dibScratch.memDC, TA_LEFT | TA_BASELINE | TA_NOUPDATECP);
+            const int scratchBaseY = static_cast<int>(std::lround(baselineY)) - drawRect.top;
+            for (const auto& sp : asciiSpans) {
+                const int sx = static_cast<int>(std::lround(startX + sp.posX)) - drawRect.left;
+                const int sy = scratchBaseY + static_cast<int>(std::lround(sp.posY));
+                const INT* spanDx = lpDx ? (lpDx + (isPdy ? sp.startIdx * 2u : sp.startIdx)) : nullptr;
+                origEto(dibScratch.memDC, sx, sy, isPdy ? ETO_PDY : 0u, nullptr,
+                        lpString + sp.startIdx, sp.count, spanDx);
+            }
+            if (oldScrFont) SelectObject(dibScratch.memDC, oldScrFont);
+            GdiFlush();
+            // GDI ExtTextOutW on a 32-bit DIB zeros alpha of drawn pixels; restore contract alpha before CPU blending
+            if (!isPremulArgbSurface) {
+                const uint8_t targetAlpha = preserveZeroAlphaXrgb ? 0x00u : 0xFFu;
+                for (int32_t py = 0; py < boxH; ++py) {
+                    uint8_t* rowPtr = dibBits + static_cast<size_t>(py) * static_cast<size_t>(stride);
+                    for (int32_t px = 0; px < boxW; ++px) {
+                        rowPtr[px * 4 + 3] = targetAlpha;
+                    }
+                }
+            }
+        }
+    }
+
     for (const auto& pg : glyphs) {
         const auto& g = *pg.glyph;
         if (g.width <= 0 || g.height <= 0 || g.pixels.empty()) continue;
@@ -1199,17 +1370,18 @@ static BOOL WINAPI Dispatch_PolyTextOutW(FnPolyTextOutW origFn, HDC hdc, const P
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive() && ppt && nstrings > 0 && nstrings <= 256) {
         ReentrancyGuard guard;
-        bool allOk = true;
+        BOOL ok = TRUE;
         for (int i = 0; i < nstrings; ++i) {
             DWORD exCode = 0;
             const RECT* rc = (ppt[i].uiFlags & (ETO_OPAQUE | ETO_CLIPPED)) ? &ppt[i].rcl : nullptr;
             if (!SafeInvokeGdiRender(hdc, ppt[i].x, ppt[i].y, ppt[i].uiFlags, rc, ppt[i].lpstr, ppt[i].n, ppt[i].pdx, nullptr, &exCode)) {
                 if (exCode != 0) state.RecordFaultAndTripBreaker(L"GDI::PolyTextOutW", exCode);
-                allOk = false;
-                break;
+                if (!origFn(hdc, &ppt[i], 1)) {
+                    ok = FALSE;
+                }
             }
         }
-        if (allOk) return TRUE;
+        return ok;
     }
     return origFn(hdc, ppt, nstrings);
 }
@@ -1346,6 +1518,7 @@ static bool RenderGdiGlyphOutline_Impl(
     CachedGdiFontInfo fontInfo{};
     TEXTMETRICW tm{};
     if (!ResolveGdiFont(hdc, fontInfo, tm)) return false;
+    if (fontInfo.isRasterFont || fontInfo.faceKey == 0) return false;
 
     const float effPpemX = fontInfo.ppemX * xfScaleX * m11;
     const float effPpemY = fontInfo.ppem  * xfScaleY * m22;
