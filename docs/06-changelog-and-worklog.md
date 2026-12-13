@@ -946,3 +946,20 @@
 |---|---|
 | **`Terminal` 전 크기(`6×8 ~ 12×16`) 시각 실측** | `12×16`, `8×12`, `7×12`, `16×12`, `8×8`, `6×8`, `16×8` (`lpDx` 유/무)에서 한글·일본어·중국어·`café`·키릴·그리스·박스 드로잉·컬러 이모지 모두 깨짐 없이 정상 출력 확인 |
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 57/57 PASS · x86 57/57 PASS** (`Raster Fonts` 순수 ASCII 패스스루 + 혼합 `A 한글 😍` 하이브리드 렌더링 회귀 테스트 추가) |
+
+---
+
+## 37. v1.4.27 BattlEye/안티치트 3중 격리 및 일시 정지·로더 락 주입 오류 해결 (`2026-12-13`)
+
+### 37.1 핵심 변경 요약
+
+| 영역 | 문제 / 원인 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **BattlEye Launcher(`*_be.exe`) 및 안티치트 보호 게임 3중 격리** | 기존 필수 제외 목록에 `beservice.exe`/`beclient*.exe`만 포함되어 있어 `TslGame_BE.exe`(BattlEye Launcher) 등 `*_be.exe` 런처와 게임 프로세스가 `Steam.exe` 조기 APC 훅(`Hook_CreateProcessW`) 및 `saeot_svc` BFS에 의해 주입되던 문제 | `IsAntiCheatProcessName()`(`*_be.exe`/`*_be_x64.exe`/`*_eac.exe`/`*_zk.exe`/`*_uc.exe`, BattlEye·PUBG·EAC·Vanguard·EA AntiCheat·ACE·GameGuard·XIGNCODE 패턴) + `IsAntiCheatProtectedImagePath()`(게임 폴더·상위 2단계 내 `BattlEye\`/`EasyAntiCheat\`/`BEClient_x64.dll`/형제 `*_BE.exe` 마커 캐시 감지) + 부모 계보(`GetParentProcessId`) 검사 구현 및 `process_hook.cpp` · `injector.cpp` · `dllmain.cpp` 3중 차단 (`src/common/saeot_config.cpp`, `src/hook/process_hook.cpp`, `src/service/injector.cpp`, `src/hook/dllmain.cpp`) |
+| **일시 정지/로더 미초기화(`dotnetfx35.exe`) 타임아웃 & 중복 원격 스레드 제거** | AppCompat/Fondue에 의해 일시 정지되거나 로더 미초기화(`modules=""`) 상태인 32비트 부트스트래퍼(`dotnetfx35.exe`)에 즉시 원격 `LoadLibraryW`를 시도하고, `wasPendingLoaderLock` 초기화 버그로 중복 원격 스레드를 3회 생성해 `saeot_errors.jsonl`에 `loader_lock_timeout` ×3 + `inject_retries_exhausted` 오류가 기록되던 문제 | `IsProcessSuspendedOrUninitialized()`(`NtQuerySystemInformation(SystemProcessInformation)` 전 스레드 `Suspended` 감지 + `kernel32.dll` 매핑 확인)로 `InjectOutcome::Deferred`(`kHelper32ExitDeferred = 13`) 무오류 보류, 로더 락 대기 시 `remoteLoadQueued = true` 영구 유지(중복 `CreateRemoteThread` 0회 · 모듈 로드 폴링 전용) 및 GUI/폰트 모듈 없는 정지 부트스트래퍼 `Info` 조용한 정착 처리 (`src/common/saeot_process_probe.cpp`, `src/service/injector.cpp`, `src/service/helper32_main.cpp`) |
+
+### 37.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 59/59 PASS · x86 59/59 PASS** (BattlEye `*_be.exe`/PUBG/EAC/폴더 마커 제외 및 실제 `CREATE_SUSPENDED` 자식 프로세스 감지 회귀 테스트 2건 추가) |

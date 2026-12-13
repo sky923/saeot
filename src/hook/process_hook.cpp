@@ -113,9 +113,12 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath) {
     size_t sl = exePath.find_last_of(L"\\/");
     std::wstring baseLower = ToLowerW(sl == std::wstring::npos ? exePath : exePath.substr(sl + 1));
 
-    // Check mandatory + cached user exclusions (also skip conhost/openconsole early APC injection
-    // because headless ConPTY conhosts should stay unhooked; visible ones are injected on window show!)
+    // Check mandatory + cached user exclusions AND anti-cheat-protected game directories
+    // (never force CREATE_SUSPENDED or QueueUserAPC on BattlEye / EAC / Vanguard / anti-cheat launchers or games!).
     if (IsConsoleHostProcessName(baseLower)) {
+        return false;
+    }
+    if (IsAntiCheatProtectedImagePath(exePath)) {
         return false;
     }
     {

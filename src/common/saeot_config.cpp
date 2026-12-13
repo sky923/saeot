@@ -6,6 +6,8 @@
 #include <cwctype>
 #include <cstdio>
 #include <fstream>
+#include <mutex>
+#include <unordered_map>
 
 namespace saeot {
 
@@ -377,7 +379,238 @@ SaeotConfig ResetConfigToDefaults(bool saveToDisk) {
     return def;
 }
 
+static bool EndsWithLower(const std::wstring& s, const wchar_t* suffix) noexcept {
+    const size_t n = wcslen(suffix);
+    return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
+}
+
+static bool IsSharedContainerFolderName(const std::wstring& leafLower) noexcept {
+    static const wchar_t* kSharedContainers[] = {
+        L"windows", L"system32", L"syswow64",
+        L"program files", L"program files (x86)", L"programdata",
+        L"users", L"common", L"steamapps", L"steam", L"epic games",
+        L"games", L"appdata", L"local", L"roaming", L"temp", L"tmp"
+    };
+    for (const wchar_t* name : kSharedContainers) {
+        if (leafLower == name) return true;
+    }
+    return false;
+}
+
+static bool DirContainsAntiCheatMarkers(const std::wstring& dirPath) {
+    static std::mutex s_acDirCacheMutex;
+    static std::unordered_map<std::wstring, bool> s_acDirCache;
+
+    std::wstring key = ToLower(dirPath);
+    {
+        std::lock_guard<std::mutex> lock(s_acDirCacheMutex);
+        auto it = s_acDirCache.find(key);
+        if (it != s_acDirCache.end()) {
+            return it->second;
+        }
+    }
+
+    auto hasDir = [&](const wchar_t* sub) -> bool {
+        std::wstring p = dirPath + L"\\" + sub;
+        DWORD a = GetFileAttributesW(p.c_str());
+        return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    };
+    auto hasFile = [&](const wchar_t* sub) -> bool {
+        std::wstring p = dirPath + L"\\" + sub;
+        DWORD a = GetFileAttributesW(p.c_str());
+        return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) == 0;
+    };
+
+    bool found =
+        hasDir(L"BattlEye") ||
+        hasDir(L"EasyAntiCheat") ||
+        hasDir(L"EasyAntiCheat_EOS") ||
+        hasDir(L"GameGuard") ||
+        hasDir(L"XIGNCODE") ||
+        hasDir(L"EAAntiCheat") ||
+        hasDir(L"AntiCheatExpert") ||
+        hasFile(L"BEClient_x64.dll") ||
+        hasFile(L"BEClient.dll") ||
+        hasFile(L"BEService_x64.exe") ||
+        hasFile(L"BEService.exe") ||
+        hasFile(L"EasyAntiCheat_x64.dll") ||
+        hasFile(L"EasyAntiCheat_x86.dll") ||
+        hasFile(L"start_protected_game.exe") ||
+        hasFile(L"EAAntiCheat.GameServiceLauncher.exe");
+
+    {
+        std::lock_guard<std::mutex> lock(s_acDirCacheMutex);
+        if (s_acDirCache.size() > 512) {
+            s_acDirCache.clear();
+        }
+        s_acDirCache[std::move(key)] = found;
+    }
+    return found;
+}
+
+bool IsAntiCheatProcessName(const std::wstring& procNameLower) {
+    if (procNameLower.empty()) return false;
+
+    static const wchar_t* kAntiCheatExact[] = {
+        // BattlEye (services, clients, launchers)
+        L"beservice.exe",
+        L"beservice_x64.exe",
+        L"beclient.exe",
+        L"beclient_x64.exe",
+        L"belauncher.exe",
+        L"battleye.exe",
+        L"arma3battleye.exe",
+        // PUBG / Krafton / Zakynthos / Wellbia / Uncheater
+        L"execpubg.exe",
+        L"tslgame.exe",
+        L"tslgame_be.exe",
+        L"tslgame_zk.exe",
+        L"tslgame_uc.exe",
+        L"zksvc.exe",
+        L"ucsvc.exe",
+        // EasyAntiCheat / EOS
+        L"easyanticheat.exe",
+        L"easyanticheat_eos.exe",
+        L"easyanticheat_setup.exe",
+        L"easyanticheat_eos_setup.exe",
+        L"start_protected_game.exe",
+        L"eac_launcher.exe",
+        // Riot Vanguard
+        L"vgtray.exe",
+        L"vgc.exe",
+        L"vgm.exe",
+        L"valorant-win64-shipping.exe",
+        L"valorant.exe",
+        // FACEIT / ESEA
+        L"faceit.exe",
+        L"faceitclient.exe",
+        L"faceitservice.exe",
+        L"eseaclient.exe",
+        // EA AntiCheat (Javelin)
+        L"eaanticheat.gameservice.exe",
+        L"eaanticheat.gameservicelauncher.exe",
+        L"eaanticheat.installer.exe",
+        // Tencent ACE / SGuard
+        L"sguard64.exe",
+        L"sguardsvc64.exe",
+        L"ace-tray.exe",
+        L"ace-guard.exe",
+        // nProtect GameGuard / XIGNCODE / Nexon Game Security
+        L"gamemon.des",
+        L"gamemon64.des",
+        L"gameguard.des",
+        L"xhunter1.exe",
+        L"xxd-0.xem",
+        L"blackcipher.aes",
+        L"blackcipher64.aes",
+        L"nexonguard.exe",
+        L"ngm.exe"
+    };
+    for (const wchar_t* name : kAntiCheatExact) {
+        if (procNameLower == name) return true;
+    }
+
+    // Generalized anti-cheat launcher suffixes (*_be.exe for all BattlEye games, *_eac.exe, *_zk.exe, *_uc.exe)
+    if (EndsWithLower(procNameLower, L"_be.exe") ||
+        EndsWithLower(procNameLower, L"_be_x64.exe") ||
+        EndsWithLower(procNameLower, L"_eac.exe") ||
+        EndsWithLower(procNameLower, L"_eac_eos.exe") ||
+        EndsWithLower(procNameLower, L"_zk.exe") ||
+        EndsWithLower(procNameLower, L"_uc.exe")) {
+        return true;
+    }
+
+    // Generalized anti-cheat keyword match
+    if (procNameLower.find(L"battleye") != std::wstring::npos ||
+        procNameLower.find(L"easyanticheat") != std::wstring::npos ||
+        procNameLower.find(L"anticheat") != std::wstring::npos ||
+        procNameLower.find(L"gameguard") != std::wstring::npos ||
+        procNameLower.find(L"xigncode") != std::wstring::npos ||
+        procNameLower.find(L"wellbia") != std::wstring::npos ||
+        procNameLower.find(L"vanguard") != std::wstring::npos) {
+        return true;
+    }
+
+    return false;
+}
+
+bool IsAntiCheatProtectedImagePath(const std::wstring& fullExePath) {
+    if (fullExePath.empty()) return false;
+
+    std::wstring pathLower = ToLower(fullExePath);
+    for (wchar_t& ch : pathLower) {
+        if (ch == L'/') ch = L'\\';
+    }
+
+    // Check basename first
+    size_t lastSlash = pathLower.find_last_of(L'\\');
+    std::wstring baseLower = (lastSlash == std::wstring::npos) ? pathLower : pathLower.substr(lastSlash + 1);
+    if (IsAntiCheatProcessName(baseLower)) {
+        return true;
+    }
+
+    // Check known anti-cheat path segments
+    static const wchar_t* kAntiCheatPathSegments[] = {
+        L"\\battleye\\",
+        L"\\easyanticheat\\",
+        L"\\easyanticheat_eos\\",
+        L"\\riot vanguard\\",
+        L"\\eaanticheat\\",
+        L"\\gameguard\\",
+        L"\\xigncode\\",
+        L"\\wellbia\\",
+        L"\\anticheatexpert\\",
+        L"\\faceit ac\\"
+    };
+    for (const wchar_t* seg : kAntiCheatPathSegments) {
+        if (pathLower.find(seg) != std::wstring::npos) {
+            return true;
+        }
+    }
+
+    if (lastSlash == std::wstring::npos || lastSlash < 3) {
+        return false;
+    }
+
+    // Check sibling BattlEye / EAC launcher next to this game executable (e.g. FooGame.exe -> FooGame_BE.exe)
+    std::wstring curDir = fullExePath.substr(0, lastSlash);
+    for (wchar_t& ch : curDir) {
+        if (ch == L'/') ch = L'\\';
+    }
+    if (EndsWithLower(baseLower, L".exe") && baseLower.size() > 4) {
+        std::wstring stem = fullExePath.substr(lastSlash + 1, fullExePath.size() - lastSlash - 5);
+        std::wstring sibBe  = curDir + L"\\" + stem + L"_BE.exe";
+        std::wstring sibEac = curDir + L"\\" + stem + L"_EAC.exe";
+        DWORD aBe  = GetFileAttributesW(sibBe.c_str());
+        DWORD aEac = GetFileAttributesW(sibEac.c_str());
+        if ((aBe != INVALID_FILE_ATTRIBUTES && (aBe & FILE_ATTRIBUTE_DIRECTORY) == 0) ||
+            (aEac != INVALID_FILE_ATTRIBUTES && (aEac & FILE_ATTRIBUTE_DIRECTORY) == 0)) {
+            return true;
+        }
+    }
+
+    // Inspect executable's folder and up to 2 game-root parent folders (never climbing into shared OS/store roots)
+    std::wstring walk = curDir;
+    for (int level = 0; level < 3; ++level) {
+        if (walk.size() <= 3) break;
+        size_t sl = walk.find_last_of(L'\\');
+        std::wstring leafLower = ToLower(sl == std::wstring::npos ? walk : walk.substr(sl + 1));
+        if (IsSharedContainerFolderName(leafLower)) {
+            break;
+        }
+        if (DirContainsAntiCheatMarkers(walk)) {
+            return true;
+        }
+        if (sl == std::wstring::npos || sl <= 2) break;
+        walk = walk.substr(0, sl);
+    }
+
+    return false;
+}
+
 bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
+    if (IsAntiCheatProcessName(procNameLower)) return true;
+
     static const wchar_t* kMandatoryExcludes[] = {
         L"system",
         L"registry",
@@ -410,22 +643,6 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"saeot_tray.exe",
         L"saeot_setup.exe",
         L"saeot_tests.exe",
-        // Kernel anti-cheat services, monitors & launchers (never probe or open VM handles)
-        L"easyanticheat.exe",
-        L"easyanticheat_eos.exe",
-        L"start_protected_game.exe",
-        L"beservice.exe",
-        L"beclient.exe",
-        L"beclient_x64.exe",
-        L"vgtray.exe",
-        L"vgc.exe",
-        L"vgm.exe",
-        L"faceitclient.exe",
-        L"faceitservice.exe",
-        L"gamemon.des",
-        L"gamemon64.des",
-        L"xhunter1.exe",
-        L"xxd-0.xem",
         // Headless CLI, build tools, indexers & background workers (never need GUI font hooks -> saves massive RAM/CPU)
         L"cmd.exe",
         L"pwsh.exe",

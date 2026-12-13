@@ -275,6 +275,79 @@ static void TestGeneralizedProcessAndEngineClassifier() {
         !HasGuiOrFontFrameworkFlags(ClassifyModuleName(L"kernel32.dll")) &&
         !IsCurrentProcessSkiaChromiumRuntime();
     CHECK(modOk, "Generic rendering-engine module classifier (Qt, DWrite, Skia/CEF, WPF, Java, Flutter)");
+
+    // Anti-cheat launcher name patterns (*_be.exe, BattlEye, PUBG, EAC, Vanguard, EA AntiCheat) + directory markers
+    wchar_t tmpRoot[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, tmpRoot);
+    std::wstring acBase     = std::wstring(tmpRoot) + L"saeot_ac_probe_test";
+    std::wstring acGameDir  = acBase + L"\\Game\\Binaries\\Win64";
+    std::wstring acBeSubDir = acGameDir + L"\\BattlEye";
+    std::wstring acSibDir   = acBase + L"\\SibGame";
+    std::wstring acNormDir  = acBase + L"\\NormalApp";
+    CreateDirectoryW(acBase.c_str(), nullptr);
+    CreateDirectoryW((acBase + L"\\Game").c_str(), nullptr);
+    CreateDirectoryW((acBase + L"\\Game\\Binaries").c_str(), nullptr);
+    CreateDirectoryW(acGameDir.c_str(), nullptr);
+    CreateDirectoryW(acBeSubDir.c_str(), nullptr);
+    CreateDirectoryW(acSibDir.c_str(), nullptr);
+    CreateDirectoryW(acNormDir.c_str(), nullptr);
+    {
+        std::ofstream ofs(acSibDir + L"\\FooGame_BE.exe", std::ios::binary);
+        ofs << "MZ";
+    }
+
+    const bool acOk =
+        IsMandatoryExcludedProcess(L"tslgame_be.exe") &&
+        IsMandatoryExcludedProcess(L"rainbowsix_be.exe") &&
+        IsMandatoryExcludedProcess(L"dayz_be.exe") &&
+        IsMandatoryExcludedProcess(L"beservice_x64.exe") &&
+        IsMandatoryExcludedProcess(L"belauncher.exe") &&
+        IsMandatoryExcludedProcess(L"execpubg.exe") &&
+        IsMandatoryExcludedProcess(L"tslgame.exe") &&
+        IsMandatoryExcludedProcess(L"tslgame_zk.exe") &&
+        IsMandatoryExcludedProcess(L"tslgame_uc.exe") &&
+        IsMandatoryExcludedProcess(L"zksvc.exe") &&
+        IsMandatoryExcludedProcess(L"mygame_eac.exe") &&
+        IsMandatoryExcludedProcess(L"eaanticheat.gameservicelauncher.exe") &&
+        IsMandatoryExcludedProcess(L"sguard64.exe") &&
+        !IsMandatoryExcludedProcess(L"notepad.exe") &&
+        !IsMandatoryExcludedProcess(L"chrome.exe") &&
+        !IsMandatoryExcludedProcess(L"telegram.exe") &&
+        !IsMandatoryExcludedProcess(L"youtube.exe") &&
+        IsAntiCheatProtectedImagePath(acGameDir + L"\\MyGame.exe") &&
+        IsAntiCheatProtectedImagePath(acSibDir + L"\\FooGame.exe") &&
+        !IsAntiCheatProtectedImagePath(acNormDir + L"\\NormalApp.exe") &&
+        !IsAntiCheatProtectedImagePath(L"C:\\Windows\\notepad.exe");
+
+    DeleteFileW((acSibDir + L"\\FooGame_BE.exe").c_str());
+    RemoveDirectoryW(acBeSubDir.c_str());
+    RemoveDirectoryW(acGameDir.c_str());
+    RemoveDirectoryW((acBase + L"\\Game\\Binaries").c_str());
+    RemoveDirectoryW((acBase + L"\\Game").c_str());
+    RemoveDirectoryW(acSibDir.c_str());
+    RemoveDirectoryW(acNormDir.c_str());
+    RemoveDirectoryW(acBase.c_str());
+    CHECK(acOk, "Anti-cheat launcher/service/path protection (BattlEye *_be.exe, PUBG, EAC, Vanguard, dir markers)");
+
+    // Suspended / uninitialized process detection (prevents loader_lock_timeout on CREATE_SUSPENDED / Fondue stubs)
+    bool suspOk =
+        !IsProcessSuspendedOrUninitialized(GetCurrentProcessId()) &&
+        GetParentProcessId(GetCurrentProcessId()) > 0;
+    {
+        wchar_t cmdLine[] = L"cmd.exe /c exit 0";
+        STARTUPINFOW si{}; si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(nullptr, cmdLine, nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            suspOk = suspOk && IsProcessSuspendedOrUninitialized(pi.dwProcessId);
+            TerminateProcess(pi.hProcess, 0);
+            WaitForSingleObject(pi.hProcess, 2000);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        } else {
+            suspOk = false;
+        }
+    }
+    CHECK(suspOk, "Suspended/uninitialized process guard (live=false, CREATE_SUSPENDED child=true, parent PID)");
 }
 
 // ============================================================================

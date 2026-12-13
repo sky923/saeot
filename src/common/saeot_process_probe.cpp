@@ -2,6 +2,7 @@
 #include "saeot_config.h"
 
 #include <tlhelp32.h>
+#include <winternl.h>
 #include <algorithm>
 #include <atomic>
 #include <cwctype>
@@ -292,6 +293,124 @@ bool HasHandleAccessRights(HANDLE hObject, ACCESS_MASK requiredRights, ACCESS_MA
     }
     if (outGranted) *outGranted = obi.GrantedAccess;
     return (obi.GrantedAccess & requiredRights) == requiredRights;
+}
+
+DWORD GetParentProcessId(DWORD pid) noexcept {
+    if (pid <= 4) return 0;
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hProc) return 0;
+
+    using FnNtQueryInfoProc = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+    if (!g_ntQueryInfoResolved.load(std::memory_order_acquire)) {
+        HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
+        void* fn = hNt ? reinterpret_cast<void*>(GetProcAddress(hNt, "NtQueryInformationProcess")) : nullptr;
+        g_pNtQueryInfoProc.store(fn, std::memory_order_relaxed);
+        g_ntQueryInfoResolved.store(true, std::memory_order_release);
+    }
+    auto pNtQuery = reinterpret_cast<FnNtQueryInfoProc>(g_pNtQueryInfoProc.load(std::memory_order_relaxed));
+    DWORD parentPid = 0;
+    if (pNtQuery) {
+        PROCESS_BASIC_INFORMATION pbi{};
+        ULONG retLen = 0;
+        if (pNtQuery(hProc, ProcessBasicInformation, &pbi, sizeof(pbi), &retLen) >= 0) {
+            // In winternl.h, PROCESS_BASIC_INFORMATION::Reserved3 holds InheritedFromUniqueProcessId
+            parentPid = static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(pbi.Reserved3));
+        }
+    }
+    CloseHandle(hProc);
+    return parentPid;
+}
+
+bool IsProcessSuspendedOrUninitialized(DWORD pid) noexcept {
+    if (pid <= 4) return true;
+
+    // 1. Inspect live thread states via NtQuerySystemInformation(SystemProcessInformation):
+    //    If EVERY thread in the process is Waiting with WaitReason == Suspended (5), the process is
+    //    CREATE_SUSPENDED, AppCompat-held (e.g. dotnetfx35.exe Fondue hold), or UWP-frozen.
+    static std::atomic<void*> s_pNtQuerySysInfo{ nullptr };
+    static std::atomic<bool>  s_ntQuerySysInfoResolved{ false };
+    using FnNtQuerySystemInformation = LONG(NTAPI*)(ULONG, PVOID, ULONG, PULONG);
+    if (!s_ntQuerySysInfoResolved.load(std::memory_order_acquire)) {
+        HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
+        void* fn = hNt ? reinterpret_cast<void*>(GetProcAddress(hNt, "NtQuerySystemInformation")) : nullptr;
+        s_pNtQuerySysInfo.store(fn, std::memory_order_relaxed);
+        s_ntQuerySysInfoResolved.store(true, std::memory_order_release);
+    }
+    auto pNtQuerySysInfo = reinterpret_cast<FnNtQuerySystemInformation>(s_pNtQuerySysInfo.load(std::memory_order_relaxed));
+    if (pNtQuerySysInfo) {
+        constexpr LONG kStatusInfoLengthMismatch = static_cast<LONG>(0xC0000004L);
+        constexpr ULONG kThreadStateWaiting = 5u;
+        constexpr ULONG kWaitReasonSuspended = 5u;
+
+        ULONG bufSize = 256u * 1024u;
+        std::vector<uint8_t> buf;
+        LONG status = kStatusInfoLengthMismatch;
+        for (int tries = 0; tries < 6 && status == kStatusInfoLengthMismatch && bufSize <= 16u * 1024u * 1024u; ++tries) {
+            buf.resize(bufSize);
+            ULONG retLen = 0;
+            status = pNtQuerySysInfo(static_cast<ULONG>(SystemProcessInformation), buf.data(), bufSize, &retLen);
+            if (status == kStatusInfoLengthMismatch) {
+                bufSize = (retLen > bufSize) ? (retLen + 64u * 1024u) : (bufSize * 2u);
+            }
+        }
+        if (status >= 0 && buf.size() >= sizeof(SYSTEM_PROCESS_INFORMATION)) {
+            size_t offset = 0;
+            while (offset + sizeof(SYSTEM_PROCESS_INFORMATION) <= buf.size()) {
+                const auto* spi = reinterpret_cast<const SYSTEM_PROCESS_INFORMATION*>(buf.data() + offset);
+                const size_t entryLimit = (spi->NextEntryOffset != 0 && offset + spi->NextEntryOffset <= buf.size())
+                    ? (offset + spi->NextEntryOffset)
+                    : buf.size();
+                if (reinterpret_cast<ULONG_PTR>(spi->UniqueProcessId) == static_cast<ULONG_PTR>(pid)) {
+                    if (spi->NumberOfThreads == 0) {
+                        return true;
+                    }
+                    const size_t threadsOffset = offset + sizeof(SYSTEM_PROCESS_INFORMATION);
+                    const size_t threadsBytes  = static_cast<size_t>(spi->NumberOfThreads) * sizeof(SYSTEM_THREAD_INFORMATION);
+                    if (threadsOffset + threadsBytes <= entryLimit) {
+                        const auto* threads = reinterpret_cast<const SYSTEM_THREAD_INFORMATION*>(buf.data() + threadsOffset);
+                        ULONG suspendedCount = 0;
+                        for (ULONG i = 0; i < spi->NumberOfThreads; ++i) {
+                            if (threads[i].ThreadState == kThreadStateWaiting &&
+                                threads[i].WaitReason == kWaitReasonSuspended) {
+                                ++suspendedCount;
+                            }
+                        }
+                        if (suspendedCount == spi->NumberOfThreads) {
+                            return true;
+                        }
+                    }
+                    break;
+                }
+                if (spi->NextEntryOffset == 0) break;
+                offset += spi->NextEntryOffset;
+            }
+        }
+    }
+
+    // 2. Verify PEB.Ldr has finished initial DLL mapping (kernel32.dll present).
+    //    Do NOT treat ERROR_ACCESS_DENIED as uninitialized (that indicates PPL/kernel protection).
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snap == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        if (err == ERROR_PARTIAL_COPY || err == ERROR_BAD_LENGTH) {
+            return true;
+        }
+        return false;
+    }
+
+    bool hasKernel32 = false;
+    MODULEENTRY32W me{};
+    me.dwSize = sizeof(me);
+    if (Module32FirstW(snap, &me)) {
+        do {
+            if (_wcsicmp(me.szModule, L"kernel32.dll") == 0) {
+                hasKernel32 = true;
+                break;
+            }
+        } while (Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
+    return !hasKernel32;
 }
 
 const wchar_t* KernelSandboxBlockReasonName(KernelSandboxBlockReason reason) noexcept {

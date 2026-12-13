@@ -20,14 +20,16 @@ enum class InjectOutcome : int {
     TargetExited      = 2,
     SandboxProtected  = 3,
     LoaderLockTimeout = 4,
+    Deferred          = 5, // Target is CREATE_SUSPENDED or PEB.Ldr uninitialized; retry later with zero error
 };
 
 // Exit codes returned by saeot_helper32.exe --inject
-constexpr DWORD kHelper32ExitOk               = 0;
-constexpr DWORD kHelper32ExitFailed           = 2;
-constexpr DWORD kHelper32ExitTargetExited     = 10;
-constexpr DWORD kHelper32ExitSandboxProtected = 11;
+constexpr DWORD kHelper32ExitOk                = 0;
+constexpr DWORD kHelper32ExitFailed            = 2;
+constexpr DWORD kHelper32ExitTargetExited      = 10;
+constexpr DWORD kHelper32ExitSandboxProtected  = 11;
 constexpr DWORD kHelper32ExitLoaderLockTimeout = 12;
+constexpr DWORD kHelper32ExitDeferred          = 13;
 
 // Injects a same-architecture DLL into target PID via VirtualAllocEx + CreateRemoteThread(LoadLibraryW).
 // If `outTimedOutInLoaderLock` is non-null, sets it true when LoadLibraryW is still pending behind loader lock.

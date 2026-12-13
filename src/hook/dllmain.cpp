@@ -298,9 +298,16 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
                 state.initialized.store(false);
                 return false;
             }
-        } else if (IsProcessExcluded(procName, userExclusions)) {
-            state.initialized.store(false);
-            return false;
+        } else {
+            wchar_t selfExeBuf[MAX_PATH * 2]{};
+            DWORD exeLen = GetModuleFileNameW(nullptr, selfExeBuf, _countof(selfExeBuf));
+            std::wstring selfExePath = (exeLen > 0 && exeLen < _countof(selfExeBuf))
+                ? std::wstring(selfExeBuf, exeLen) : std::wstring{};
+            if (IsProcessExcluded(procName, userExclusions) ||
+                IsAntiCheatProtectedImagePath(selfExePath)) {
+                state.initialized.store(false);
+                return false;
+            }
         }
     }
 

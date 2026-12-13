@@ -53,7 +53,7 @@ flowchart LR
 | **전 계층 렌더링** | GDI(`ExtTextOut`/`GetGlyphOutline`/`XFORM`, 8K `16384×2048` 와이드 행 지원), Uniscribe(`ScriptTextOut` `fNoGlyphIndex` 준수), DirectWrite(`dwrite`/`DWriteCore`/`BitmapRenderTarget`), Direct2D 1.1+, GDI+, 가시 `conhost.exe`(`cmd`/`pwsh`), 레거시 Win32 타이틀바(100%~600% DPI · 11종 창 스타일 0px 정렬), 설정 창·트레이 자체 렌더링(`ApplyToTray`) |
 | **심볼 · 래스터 · 다국어 · 컬러 이모지** | `SYMBOL_CHARSET`(`Webdings`/`Wingdings`/`Symbol`/`Marlett`) FreeType 렌더링, **`Raster Fonts`(`Terminal`) 하이브리드 비영어권·이모지 렌더링**, 문자셋별 8슬롯 다국어 폴백, `COLRv1`/`COLRv0`/`sbix`/`CBDT` 풀컬러 이모지 |
 | **픽셀 · EBDT · 다크모드 · 업데이터** | 그레이스케일·LCD(RGB/BGR)·Aliased 1-bit, 힌팅(`없음`/`약하게`/`표준`), 서브픽셀(`1`/`2`/`4`/`8`), EBDT 내장 비트맵 무시(Chrome·Edge CIG용 `ebdt_cache` 미러), 시스템 다크모드(`auto`/`light`/`dark`), 저해상도/고배율 작업영역 자동 피팅, 내장 GitHub 릴리즈 업데이터 |
-| **진단 · 안전장치** | `LastErrorGuard` 전역 `GetLastError()` 보존, 커널 샌드박스(`CIG`/`Win32kLockdown`/`Untrusted`) 존중, SEH 서킷 브레이커, 분리형 오류 로그(`saeot_errors.jsonl`) + 전용 EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` 0.001초 복구 |
+| **진단 · 안전장치** | `LastErrorGuard` 전역 `GetLastError()` 보존, 커널 샌드박스(`CIG`/`Win32kLockdown`/`Untrusted`/PPL) · 안티치트(BattlEye/EAC/Vanguard 런처·폴더·부모 계보) 3중 격리 및 일시 정지 프로세스 가드, SEH 서킷 브레이커, 분리형 오류 로그(`saeot_errors.jsonl`) + 전용 EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` 0.001초 복구 |
 
 ---
 
@@ -61,7 +61,7 @@ flowchart LR
 
 ### 1) 관리자 시스템 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.4.26-experimental-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.4.27-experimental-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
 
 | 설치 방식 | 명령 / 동작 | 특징 |
 |---|---|---|

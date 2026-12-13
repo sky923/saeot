@@ -54,7 +54,7 @@ flowchart LR
 | **Pixel-Locked HiDPI Titlebars** | 0px X/Y alignment with Windows 11 DWM across `100%–600%` DPI (`16384×384`, 6K/8K ready) and 11 Win32 window border styles (`Sizable`, `FixedDialog`, `FixedSingle`, `Fixed3D`, `ToolWindow`, `Maximized`), Smart 1:1 Lockstep drag & targeted native DWM handoff synced to OS animation settings |
 | **Multi-Script, Symbol, Raster & Color Emoji** | `COLRv1`/`COLRv0`/`sbix`/`CBDT` full-color emojis, `SYMBOL_CHARSET` (`Webdings`/`Wingdings`/`Symbol`/`Marlett`), charset-ordered 8-slot fallback (`Hangul`/`GB2312`/`Big5`/`Shift-JIS`/`Thai`/`Arabic`/etc.), and **hybrid `Raster Fonts` (`Terminal`) rendering** that keeps native ASCII bitmaps while rendering non-English & emoji cleanly via FreeType |
 | **Fine-Grained Controls & Dark Mode** | Grayscale / LCD (RGB/BGR) / Aliased 1-bit, Hinting (`None`/`Light`/`Standard`), Subpixel (`1`/`2`/`4`/`8`), EBDT embedded-bitmap bypass (including Chrome/Edge CIG `ebdt_cache` mirror), Windows 11 system Dark/Light mode (`auto`/`light`/`dark`), work-area auto-fit UI, and built-in GitHub Releases updater with post-upgrade restart list |
-| **7-Layer Safety & 0.001s Recovery** | Global `LastErrorGuard`, kernel sandbox respect (`CIG`/`Win32kLockdown`/`Untrusted`), per-process SEH circuit breaker, isolated `saeot_errors.jsonl` with plain-language OS error explanations, and instant **`Ctrl+Alt+Shift+F12`** native rollback |
+| **7-Layer Safety & 0.001s Recovery** | Global `LastErrorGuard`, kernel sandbox & 3-layer anti-cheat isolation (`CIG`/`Win32kLockdown`/`Untrusted`/PPL + BattlEye/EAC/Vanguard launcher/directory/parent exclusion + suspended-process guard), per-process SEH circuit breaker, isolated `saeot_errors.jsonl` with plain-language OS error explanations, and instant **`Ctrl+Alt+Shift+F12`** native rollback |
 
 ---
 
@@ -62,7 +62,7 @@ flowchart LR
 
 ### 1) System Installer Package (Recommended)
 
-Download the installer for your architecture (`saeot-v1.4.26-experimental-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download the installer for your architecture (`saeot-v1.4.27-experimental-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 | Mode | Command / Action | Details |
 |---|---|---|

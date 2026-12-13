@@ -72,6 +72,14 @@ const wchar_t* KernelSandboxBlockReasonName(KernelSandboxBlockReason reason) noe
 // Returns false if a kernel driver (e.g. anti-cheat/EDR ObRegisterCallbacks) stripped any bit in `requiredRights`.
 bool HasHandleAccessRights(HANDLE hObject, ACCESS_MASK requiredRights, ACCESS_MASK* outGranted = nullptr) noexcept;
 
+// Queries a process's parent PID via NtQueryInformationProcess(ProcessBasicInformation). Returns 0 on failure.
+DWORD GetParentProcessId(DWORD pid) noexcept;
+
+// Returns true if every thread of `pid` is currently Suspended (CREATE_SUSPENDED / frozen UWP / AppCompat hold)
+// OR if the target's OS loader has not yet mapped kernel32.dll (PEB.Ldr uninitialized).
+// Injecting a remote LoadLibraryW thread in this state would deadlock/timeout behind the loader lock.
+bool IsProcessSuspendedOrUninitialized(DWORD pid) noexcept;
+
 // Returns true if the current process runs inside an AppContainer / LPAC / Low-IL sandbox.
 bool IsCurrentProcessSandboxed() noexcept;
 

@@ -20,10 +20,11 @@ constexpr int kMaxRetryAttempts = 5;
 
 struct PidState {
     int       attempts          = 0;
+    int       deferredCount     = 0;
     ULONGLONG nextRetryTick     = 0;
     bool      settled           = false;
     bool      isCig             = false;
-    bool      pendingLoaderLock = false;
+    bool      remoteLoadQueued  = false;
 };
 
 std::mutex g_injCacheMutex;
@@ -105,9 +106,15 @@ InjectOutcome InvokeHelper32Inject(
         if (!IsPidStillAlive(pid)) {
             return InjectOutcome::TargetExited;
         }
-        LogRenderFailure(DiagLevel::Error, L"INJECT", L"helper32_timeout", L"InvokeHelper32Inject",
-            L"saeot_helper32.exe timed out (5000ms) injecting saeot_hook32.dll into 32-bit WoW64 target",
-            WAIT_TIMEOUT, 0, 0, targetInfo, nullptr, true);
+        DiagEvent ev{};
+        ev.level      = DiagLevel::Info;
+        ev.category   = L"INJECT";
+        ev.event      = L"helper32_loader_lock_deferred";
+        ev.site       = L"InvokeHelper32Inject";
+        ev.win32Error = WAIT_TIMEOUT;
+        ev.detail     = L"saeot_helper32.exe timed out (5000ms) while target held OS loader lock; polling module load without re-spawning";
+        ev.target     = targetInfo;
+        LogDiagEventOnce(ev);
         return InjectOutcome::LoaderLockTimeout;
     }
     if (exitCode == kHelper32ExitOk) {
@@ -121,6 +128,9 @@ InjectOutcome InvokeHelper32Inject(
     }
     if (exitCode == kHelper32ExitLoaderLockTimeout) {
         return InjectOutcome::LoaderLockTimeout;
+    }
+    if (exitCode == kHelper32ExitDeferred) {
+        return InjectOutcome::Deferred;
     }
     // Short-lived processes often terminate while saeot_helper32.exe is launching; do not log false errors.
     if (!IsPidStillAlive(pid)) {
@@ -187,7 +197,29 @@ bool IsFreshlyStartedProcess(DWORD pid, ULONGLONG maxAgeMs) noexcept {
 // - Already-running background processes must have loaded an actual GUI/font framework DLL
 //   (DirectWrite/D2D/GDI+/Qt/Chromium/Skia/WPF/Java/FreeType/GTK/UxTheme) so headless driver/service
 //   daemons that never render UI text remain completely untouched!
+bool IsDescendantOfAntiCheatProcess(DWORD pid) {
+    DWORD cur = pid;
+    for (int depth = 0; depth < 3; ++depth) {
+        DWORD parentPid = GetParentProcessId(cur);
+        if (parentPid <= 4 || parentPid == cur) break;
+        std::wstring parentPath, parentNameLower;
+        if (GetProcessFullImagePath(parentPid, parentPath, &parentNameLower)) {
+            if (IsAntiCheatProcessName(parentNameLower) ||
+                IsAntiCheatProtectedImagePath(parentPath)) {
+                return true;
+            }
+        }
+        cur = parentPid;
+    }
+    return false;
+}
+
 bool IsGeneralizedGuiOrFontProcess(DWORD pid, const std::wstring& fullPath, bool allowModuleScan) {
+    // Never touch anti-cheat launchers or games protected by BattlEye / EAC / Vanguard / etc.
+    if (IsAntiCheatProtectedImagePath(fullPath)) {
+        return false;
+    }
+
     // Console hosts (conhost.exe / OpenConsole.exe) have PE subsystem GUI even when running headless
     // for ConPTY or hidden background services; ONLY inject them when they own a visible ConsoleWindowClass!
     if (!fullPath.empty()) {
@@ -196,6 +228,12 @@ bool IsGeneralizedGuiOrFontProcess(DWORD pid, const std::wstring& fullPath, bool
         if (IsConsoleHostProcessName(baseLower)) {
             return false;
         }
+    }
+
+    // Skip suspended (CREATE_SUSPENDED / AppCompat Fondue hold / UWP frozen) or uninitialized processes
+    // until their loader finishes mapping kernel32.dll and a thread resumes.
+    if (IsProcessSuspendedOrUninitialized(pid)) {
+        return false;
     }
 
     PeExecInfo pe{};
@@ -226,23 +264,19 @@ void TryInjectSinglePid(
     if (pid <= 4 || pid == GetCurrentProcessId()) return;
 
     const ULONGLONG now = GetTickCount64();
-    bool wasPendingLoaderLock = false;
+    bool alreadyQueuedRemoteLoad = false;
     int attemptNum = 0;
 
     {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
         if (st.settled) return;
-        if (st.attempts > 0 && now < st.nextRetryTick) return;
+        if ((st.attempts > 0 || st.deferredCount > 0) && now < st.nextRetryTick) return;
         if (st.attempts >= kMaxRetryAttempts) {
             st.settled = true;
             return;
         }
-        wasPendingLoaderLock = st.pendingLoaderLock;
-        st.attempts++;
-        attemptNum = st.attempts;
-        // Optimistically set backoff immediately so rapid-fire WinEvents never re-enter concurrently
-        st.nextRetryTick = now + BackoffMsForAttempt(attemptNum);
+        alreadyQueuedRemoteLoad = st.remoteLoadQueued;
     }
 
     auto markSettled = [&](bool isCig) {
@@ -250,16 +284,16 @@ void TryInjectSinglePid(
         PidState& st = g_pidStates[pid];
         st.settled = true;
         st.isCig = isCig;
-        st.pendingLoaderLock = false;
         if (isCig) g_cigProtectedPids.insert(pid);
     };
 
-    auto markRetry = [&](bool timedOutLoaderLock) {
+    auto markDeferred = [&]() {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
-        st.pendingLoaderLock = timedOutLoaderLock;
-        st.nextRetryTick = GetTickCount64() + BackoffMsForAttempt(st.attempts);
-        if (st.attempts >= kMaxRetryAttempts) {
+        st.deferredCount++;
+        const ULONGLONG waitMs = (st.deferredCount <= 2) ? 600ULL : (st.deferredCount <= 5 ? 2000ULL : 4000ULL);
+        st.nextRetryTick = GetTickCount64() + waitMs;
+        if (st.deferredCount >= 8) {
             st.settled = true;
         }
     };
@@ -274,6 +308,56 @@ void TryInjectSinglePid(
         markSettled(false);
         return;
     }
+
+    std::wstring targetPath;
+    GetProcessFullImagePath(pid, targetPath);
+    if (IsAntiCheatProtectedImagePath(targetPath) || IsDescendantOfAntiCheatProcess(pid)) {
+        DiagProcessInfo acInfo{};
+        acInfo.pid  = pid;
+        acInfo.proc = nameLower;
+        acInfo.path = targetPath;
+        DiagEvent acEv{};
+        acEv.level    = DiagLevel::Info;
+        acEv.category = L"INJECT";
+        acEv.event    = L"inject_skipped_anticheat";
+        acEv.site     = L"TryInjectSinglePid";
+        acEv.detail   = L"Skipped anti-cheat launcher or anti-cheat-protected game process cleanly (zero VM/thread probe)";
+        acEv.target   = &acInfo;
+        LogDiagEventOnce(acEv);
+        markSettled(false);
+        return;
+    }
+
+    // Do NOT inject or burn retry attempts on suspended / pre-init processes (e.g. CREATE_SUSPENDED,
+    // AppCompat/Fondue .NET 3.5 installer holds, or UWP suspended apps). Wait until resumed!
+    if (!alreadyQueuedRemoteLoad && IsProcessSuspendedOrUninitialized(pid)) {
+        markDeferred();
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_injCacheMutex);
+        PidState& st = g_pidStates[pid];
+        if (st.settled) return;
+        st.attempts++;
+        attemptNum = st.attempts;
+        // Optimistically set backoff immediately so rapid-fire WinEvents never re-enter concurrently
+        st.nextRetryTick = GetTickCount64() + BackoffMsForAttempt(attemptNum);
+    }
+
+    auto markRetry = [&](bool timedOutLoaderLock) {
+        std::lock_guard<std::mutex> lock(g_injCacheMutex);
+        PidState& st = g_pidStates[pid];
+        // Once a remote LoadLibraryW thread is pending behind the loader lock, keep remoteLoadQueued=true
+        // permanently for this PID so subsequent polls NEVER spawn duplicate remote threads!
+        if (timedOutLoaderLock) {
+            st.remoteLoadQueued = true;
+        }
+        st.nextRetryTick = GetTickCount64() + BackoffMsForAttempt(st.attempts);
+        if (st.attempts >= kMaxRetryAttempts) {
+            st.settled = true;
+        }
+    };
 
     HANDLE hQuery = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
     if (!hQuery) {
@@ -325,20 +409,18 @@ void TryInjectSinglePid(
         return;
     }
 
-    std::wstring targetPath;
-    GetProcessFullImagePath(pid, targetPath);
     DiagProcessInfo targetInfo = BuildTargetDiagInfo(pid, nameLower, targetPath, isWow64);
 
     bool injectedOrLoaded = false;
     bool alreadyLoaded = false;
-    bool timedOutLoaderLock = false;
-    InjectOutcome outcome = InjectOutcome::Failed;
+    bool timedOutLoaderLock = alreadyQueuedRemoteLoad;
+    InjectOutcome outcome = alreadyQueuedRemoteLoad ? InjectOutcome::LoaderLockTimeout : InjectOutcome::Failed;
     if (isWow64) {
         if (IsModuleLoadedInProcess(pid, L"saeot_hook32.dll")) {
             injectedOrLoaded = true;
-            alreadyLoaded = true;
+            alreadyLoaded = !alreadyQueuedRemoteLoad;
             outcome = InjectOutcome::Succeeded;
-        } else if (!wasPendingLoaderLock) {
+        } else if (!alreadyQueuedRemoteLoad) {
             LogRenderAttempt(L"INJECT", L"inject_attempt", L"TryInjectSinglePid",
                 L"Attempting WoW64 x86 hook injection via saeot_helper32 (attempt #" + std::to_wstring(attemptNum) + L")",
                 &targetInfo);
@@ -356,17 +438,13 @@ void TryInjectSinglePid(
         std::wstring nativeDllName = (sl == std::wstring::npos) ? hook64Path : hook64Path.substr(sl + 1);
         if (IsModuleLoadedInProcess(pid, nativeDllName.c_str())) {
             injectedOrLoaded = true;
-            alreadyLoaded = true;
+            alreadyLoaded = !alreadyQueuedRemoteLoad;
             outcome = InjectOutcome::Succeeded;
-        } else if (!wasPendingLoaderLock) {
+        } else if (!alreadyQueuedRemoteLoad) {
             LogRenderAttempt(L"INJECT", L"inject_attempt", L"TryInjectSinglePid",
                 L"Attempting same-arch hook injection with " + nativeDllName + L" (attempt #" + std::to_wstring(attemptNum) + L")",
                 &targetInfo);
             injectedOrLoaded = InjectDllSameArch(pid, hook64Path, &timedOutLoaderLock, &outcome);
-        } else {
-            // Earlier LoadLibraryW was still running behind the loader lock: avoid spawning a duplicate thread;
-            // allow one final re-injection attempt on the next retry if still not loaded.
-            timedOutLoaderLock = false;
         }
     }
 
@@ -384,6 +462,8 @@ void TryInjectSinglePid(
         markSettled(false);
     } else if (outcome == InjectOutcome::TargetExited) {
         markSettled(false);
+    } else if (outcome == InjectOutcome::Deferred) {
+        markDeferred();
     } else if (outcome == InjectOutcome::SandboxProtected) {
         bool isCig = false;
         if (HANDLE hPost = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
@@ -405,9 +485,26 @@ void TryInjectSinglePid(
                     return;
                 }
             }
+            // If the target stayed suspended, uninitialized, or never loaded any GUI/font rendering
+            // module (e.g. a stalled SFX/bootstrapper like dotnetfx35.exe held by Windows AppCompat),
+            // settle cleanly as Info rather than alarming the user with a false ERROR notification.
+            const uint32_t postMods = ClassifyProcessRenderingModules(pid);
+            if (timedOutLoaderLock || IsProcessSuspendedOrUninitialized(pid) || postMods == kFontModNone) {
+                DiagEvent stallEv{};
+                stallEv.level      = DiagLevel::Info;
+                stallEv.category   = L"INJECT";
+                stallEv.event      = L"inject_deferred_stalled";
+                stallEv.site       = L"TryInjectSinglePid";
+                stallEv.win32Error = timedOutLoaderLock ? WAIT_TIMEOUT : 0;
+                stallEv.detail     = L"Target remained stalled/suspended or loaded no GUI font modules across polling window; settling without error";
+                stallEv.target     = &targetInfo;
+                LogDiagEventOnce(stallEv);
+                markSettled(false);
+                return;
+            }
             LogRenderFailure(DiagLevel::Error, L"INJECT", L"inject_retries_exhausted", L"TryInjectSinglePid",
                 L"Exhausted all " + std::to_wstring(kMaxRetryAttempts) + L" injection attempts; process could not be hooked",
-                timedOutLoaderLock ? WAIT_TIMEOUT : 0, 0, 0, &targetInfo, nullptr, true);
+                0, 0, 0, &targetInfo, nullptr, true);
         }
         markRetry(timedOutLoaderLock);
     }
@@ -526,6 +623,14 @@ bool InjectDllSameArch(
 
     std::wstring fullPath, nameLower;
     GetProcessFullImagePath(pid, fullPath, &nameLower);
+    if (IsMandatoryExcludedProcess(nameLower) || IsAntiCheatProtectedImagePath(fullPath)) {
+        if (outOutcome) *outOutcome = InjectOutcome::SandboxProtected;
+        return false;
+    }
+    if (IsProcessSuspendedOrUninitialized(pid)) {
+        if (outOutcome) *outOutcome = InjectOutcome::Deferred;
+        return false;
+    }
     DiagProcessInfo targetInfo = BuildTargetDiagInfo(pid, nameLower.empty() ? L"unknown" : nameLower, fullPath, false);
 
     if (GetFileAttributesW(dllFullPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -711,9 +816,17 @@ bool InjectDllSameArch(
                     } else {
                         if (outTimedOutInLoaderLock) *outTimedOutInLoaderLock = true;
                         if (outOutcome) *outOutcome = InjectOutcome::LoaderLockTimeout;
-                        LogRenderFailure(DiagLevel::Error, L"INJECT", L"loader_lock_timeout", L"InjectDllSameArch",
-                            L"Remote LoadLibraryW timed out after 3500ms; target likely held OS loader lock or stalled during startup",
-                            WAIT_TIMEOUT, 0, 0, &targetInfo, nullptr, true);
+                        // Log as Info (not Error): the queued LoadLibraryW thread remains alive and
+                        // typically completes as soon as the target releases its startup loader lock.
+                        DiagEvent llEv{};
+                        llEv.level      = DiagLevel::Info;
+                        llEv.category   = L"INJECT";
+                        llEv.event      = L"loader_lock_deferred";
+                        llEv.site       = L"InjectDllSameArch";
+                        llEv.win32Error = WAIT_TIMEOUT;
+                        llEv.detail     = L"Remote LoadLibraryW still waiting after 3500ms (OS loader lock busy); will poll completion without spawning duplicate threads";
+                        llEv.target     = &targetInfo;
+                        LogDiagEventOnce(llEv);
                     }
                 }
                 CloseHandle(hThread);
@@ -816,6 +929,14 @@ void InjectGuiProcessByPid(
         return;
     }
 
+    if (IsProcessExcluded(nameLower, userExclusions) ||
+        IsAntiCheatProtectedImagePath(fullPath) ||
+        IsDescendantOfAntiCheatProcess(pid)) {
+        std::lock_guard<std::mutex> lock(g_injCacheMutex);
+        g_pidStates[pid].settled = true;
+        return;
+    }
+
     TryInjectSinglePid(pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
 
     // Discover BOTH:
@@ -859,6 +980,11 @@ void InjectGuiProcessByPid(
         auto it = childrenMap.find(cur);
         if (it == childrenMap.end()) continue;
         for (DWORD child : it->second) {
+            auto cnIt = pidToName.find(child);
+            if (cnIt != pidToName.end() && IsAntiCheatProcessName(cnIt->second)) {
+                // Never include an anti-cheat launcher or recurse into its protected game children!
+                continue;
+            }
             if (child != pid && targets.insert(child).second) {
                 q.push({ child, depth + 1 });
             }
@@ -944,6 +1070,11 @@ void ScanAndInjectNewGuiProcesses(
         std::wstring fullPath;
         if (!GetProcessFullImagePath(c.first, fullPath)) {
             continue; // Protected/system/exiting process
+        }
+        if (IsAntiCheatProtectedImagePath(fullPath)) {
+            std::lock_guard<std::mutex> lock(g_injCacheMutex);
+            g_pidStates[c.first].settled = true;
+            continue;
         }
 
         // Generalized PE-header + rendering-module classification:
@@ -1031,6 +1162,11 @@ void ScanAndInjectDesktopProcesses(
 
         std::wstring fullPath;
         if (!GetProcessFullImagePath(c.first, fullPath)) {
+            continue;
+        }
+        if (IsAntiCheatProtectedImagePath(fullPath)) {
+            std::lock_guard<std::mutex> lock(g_injCacheMutex);
+            g_pidStates[c.first].settled = true;
             continue;
         }
 
