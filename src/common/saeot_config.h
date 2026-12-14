@@ -103,8 +103,9 @@ bool InspectFontFileForEbdt(const std::wstring& filePath, EbdtFontInfo* outInfo 
 // and returns all fonts containing EBDT/EBLC/bdat embedded bitmap tables (excluding color emoji fonts).
 std::vector<EbdtFontInfo> EnumerateSystemEbdtFonts();
 
-// Strips non-color embedded bitmap tables (EBDT/EBLC/EBSC/bdat/bloc) and normalizes 'gasp'
-// grayscale/symmetric smoothing flags in-place inside a TTF/OTF/TTC binary buffer.
+// Strips non-color embedded bitmap tables (EBDT/EBLC/EBSC/bdat/bloc) and clears 'gasp'
+// TrueType grid-fitting flags (setting 0x000A: GASP_DOGRAY | GASP_SYMMETRIC_SMOOTHING)
+// in-place inside a TTF/OTF/TTC binary buffer.
 // Preserves all vector outlines and refuses to modify color emoji or bitmap-only fonts.
 bool StripEbdtFromSfntBuffer(std::vector<uint8_t>& fontBytes);
 
@@ -117,6 +118,25 @@ bool VerifyStrippedEbdtMirrorFile(const std::wstring& mirrorPath);
 // DWriteFontProxyImpl / FontDataServiceImpl can pass it safely to CIG-protected renderers.
 // Set forceRebuild=true to regenerate the mirror file & re-apply AppContainer/LPAC ACLs cleanly.
 bool EnsureEbdtStrippedFontCopy(const std::wstring& srcFontPath, std::wstring& outStrippedPath, bool forceRebuild = false);
+
+// Clears TrueType grid-fitting flags in the 'gasp' table (version 1, all ranges -> 0x000A:
+// GASP_DOGRAY | GASP_SYMMETRIC_SMOOTHING) in-place inside a TrueType TTF/TTC buffer while
+// preserving all vector outlines. Refuses color emoji fonts and OTF/CFF fonts.
+bool StripGaspGridfitFromSfntBuffer(std::vector<uint8_t>& fontBytes);
+
+// Verifies that mirrorPath is a readable, structurally valid non-color TrueType TTF/TTC whose
+// 'gasp' table has version == 1 and every range behavior == 0x000A (unhinted symmetric grayscale).
+bool VerifyUnhintedGaspMirrorFile(const std::wstring& mirrorPath);
+
+// Lazily creates/verifies an unhinted 'gasp' mirror copy of a hinted TrueType font inside
+// %ProgramData%\saeot\unhint_cache\ (fallback %LOCALAPPDATA%\saeot\unhint_cache\) with
+// AppContainer/LPAC read ACLs so CIG-protected Chromium/Edge DirectWrite renderers draw smooth
+// macOS-like unhinted curves without ever touching C:\Windows\Fonts or disabling CIG.
+bool EnsureUnhintedGaspFontCopy(const std::wstring& srcFontPath, std::wstring& outMirrorPath, bool forceRebuild = false);
+
+// Best-effort cleanup of cached font mirror files (used on cache rebuild & uninstall).
+void ClearUnhintedGaspCache();
+void ClearEbdtMirrorCache();
 
 // Inspects (and optionally caches) every installed system/user EBDT font and validates each mirror file.
 EbdtMirrorSummary InspectSystemEbdtMirrorStatus(bool ensureCached = false);

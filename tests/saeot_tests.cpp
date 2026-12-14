@@ -112,9 +112,11 @@ static void TestSharedControlAndSafety() {
     const AvalonDisplayParams avAlias  = NativeRegistryGuard::ComputeAvalonParamsForConfig(aliased);
 
     const bool avalonOk =
-        avSeq.gammaLevel >= 1300 && avSeq.gammaLevel <= 1550 && avSeq.clearTypeLevel == 0 && avSeq.pixelStructure == 0 &&
+        avSeq.gammaLevel >= 1650 && avSeq.gammaLevel <= 1850 && avSeq.clearTypeLevel == 0 && avSeq.pixelStructure == 0 &&
         avLight.gammaLevel > avSeq.gammaLevel && avSeq.gammaLevel > avStrong.gammaLevel &&
         avLight.enhancedContrastLevel < avSeq.enhancedContrastLevel && avSeq.enhancedContrastLevel < avStrong.enhancedContrastLevel &&
+        avLight.grayscaleEnhancedContrastLevel < avSeq.grayscaleEnhancedContrastLevel &&
+        avSeq.grayscaleEnhancedContrastLevel < avStrong.grayscaleEnhancedContrastLevel &&
         avRgb.pixelStructure == 1 && avRgb.fontSmoothingOrientation == FE_FONTSMOOTHINGORIENTATIONRGB &&
         avBgr.pixelStructure == 2 && avBgr.fontSmoothingOrientation == FE_FONTSMOOTHINGORIENTATIONBGR &&
         avAlias.enableFontSmoothing == FALSE;
@@ -1364,6 +1366,58 @@ static void TestLiveHooksIntegration() {
                 sh.UpdateConfig(MakePresetConfig(kPresetMacOSSequoia));
                 CHECK(dwEbdtRedirectOk, "DirectWrite TryGetFontTable('EBDT') mask & LocalFontFileLoader path/stream mirror redirect");
                 CHECK(dwAliasedSmoothOk, "DirectWrite Factory0 & Factory3 ALIASED_1x1 render smooth outlines with IgnoreEmbeddedBitmaps=1");
+
+                // Unhinted 'gasp' (0x000A) mirror redirect on hinted non-EBDT TrueType fonts (HintingMode=None vs Normal)
+                bool dwUnhintToggleOk = false;
+                const wchar_t* hintedFams[] = { L"Malgun Gothic", L"Segoe UI", L"Arial", L"Consolas" };
+                for (const wchar_t* hFamName : hintedFams) {
+                    UINT32 hIdx = 0; BOOL hEx = FALSE;
+                    IDWriteFontFamily* hFam = nullptr; IDWriteFont* hFont = nullptr; IDWriteFontFace* hFace = nullptr;
+                    if (SUCCEEDED(sysFonts->FindFamilyName(hFamName, &hIdx, &hEx)) && hEx &&
+                        SUCCEEDED(sysFonts->GetFontFamily(hIdx, &hFam)) &&
+                        SUCCEEDED(hFam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &hFont)) &&
+                        SUCCEEDED(hFont->CreateFontFace(&hFace))) {
+                        UINT32 hfc = 0; IDWriteFontFile* hff = nullptr;
+                        if (SUCCEEDED(hFace->GetFiles(&hfc, nullptr)) && hfc == 1 && SUCCEEDED(hFace->GetFiles(&hfc, &hff)) && hff) {
+                            const void* rk = nullptr; UINT32 rks = 0;
+                            IDWriteFontFileLoader* bl = nullptr; IDWriteLocalFontFileLoader* ll = nullptr;
+                            if (SUCCEEDED(hff->GetReferenceKey(&rk, &rks)) && SUCCEEDED(hff->GetLoader(&bl)) && bl &&
+                                SUCCEEDED(bl->QueryInterface(__uuidof(IDWriteLocalFontFileLoader), reinterpret_cast<void**>(&ll))) && ll) {
+                                SaeotConfig cUnhint = MakePresetConfig(kPresetMacOSSequoia);
+                                cUnhint.hintingMode = kHintingNone;
+                                sh.UpdateConfig(cUnhint);
+                                UINT32 lenOn = 0; std::wstring pathOn;
+                                if (SUCCEEDED(ll->GetFilePathLengthFromKey(rk, rks, &lenOn)) && lenOn > 0) {
+                                    pathOn.resize(lenOn + 1u, L'\0');
+                                    if (SUCCEEDED(ll->GetFilePathFromKey(rk, rks, pathOn.data(), lenOn + 1u))) pathOn.resize(lenOn);
+                                }
+
+                                SaeotConfig cHint = cUnhint;
+                                cHint.hintingMode = kHintingNormal;
+                                sh.UpdateConfig(cHint);
+                                UINT32 lenOff = 0; std::wstring pathOff;
+                                if (SUCCEEDED(ll->GetFilePathLengthFromKey(rk, rks, &lenOff)) && lenOff > 0) {
+                                    pathOff.resize(lenOff + 1u, L'\0');
+                                    if (SUCCEEDED(ll->GetFilePathFromKey(rk, rks, pathOff.data(), lenOff + 1u))) pathOff.resize(lenOff);
+                                }
+
+                                if (!pathOn.empty() && !pathOff.empty() &&
+                                    VerifyUnhintedGaspMirrorFile(pathOn) &&
+                                    !VerifyUnhintedGaspMirrorFile(pathOff) &&
+                                    _wcsicmp(pathOn.c_str(), pathOff.c_str()) != 0) {
+                                    dwUnhintToggleOk = true;
+                                }
+                                ll->Release();
+                            }
+                            if (bl) bl->Release();
+                            hff->Release();
+                        }
+                    }
+                    if (hFace) hFace->Release(); if (hFont) hFont->Release(); if (hFam) hFam->Release();
+                    if (dwUnhintToggleOk) break;
+                }
+                sh.UpdateConfig(MakePresetConfig(kPresetMacOSSequoia));
+                CHECK(dwUnhintToggleOk, "DirectWrite LocalFontFileLoader unhint_cache mirror toggles cleanly with HintingMode (None vs Normal)");
             }
         }
         if (face) face->Release(); if (font) font->Release(); if (family) family->Release();
@@ -1833,6 +1887,78 @@ static void TestUnhookedCigEbdtMirrors() {
               "Unhooked CIG DirectWrite loads EBDT-stripped TTF/TTC mirrors with matching glyph count & smooth outlines");
         rawFac->Release();
     }
+
+    // Verify UNHOOKED DirectWrite loads unhinted 'gasp' (0x000A) TrueType mirror & produces smoother unhinted pixels
+    bool unhintMirrorOk = false;
+    std::wstring emojiUnhintDummy;
+    const bool emojiRejected = !EnsureUnhintedGaspFontCopy(L"C:\\Windows\\Fonts\\seguiemj.ttf", emojiUnhintDummy);
+    const wchar_t* hintedPaths[] = {
+        L"C:\\Windows\\Fonts\\malgun.ttf",
+        L"C:\\Windows\\Fonts\\segoeui.ttf",
+        L"C:\\Windows\\Fonts\\arial.ttf",
+        L"C:\\Windows\\Fonts\\consola.ttf"
+    };
+    IDWriteFactory* rawUnhintFac = nullptr;
+    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&rawUnhintFac))) && rawUnhintFac) {
+        IDWriteFactory3* rawUnhintFac3 = nullptr;
+        rawUnhintFac->QueryInterface(__uuidof(IDWriteFactory3), reinterpret_cast<void**>(&rawUnhintFac3));
+        for (const wchar_t* hp : hintedPaths) {
+            if (GetFileAttributesW(hp) == INVALID_FILE_ATTRIBUTES) continue;
+            std::wstring umPath;
+            if (!EnsureUnhintedGaspFontCopy(hp, umPath, /*forceRebuild=*/true)) continue;
+            if (!VerifyUnhintedGaspMirrorFile(umPath) || VerifyUnhintedGaspMirrorFile(hp)) continue;
+
+            IDWriteFontFile* of = nullptr; IDWriteFontFile* uf = nullptr;
+            IDWriteFontFace* ofc = nullptr; IDWriteFontFace* ufc = nullptr;
+            if (rawUnhintFac3 &&
+                SUCCEEDED(rawUnhintFac->CreateFontFileReference(hp, nullptr, &of)) &&
+                SUCCEEDED(rawUnhintFac->CreateFontFileReference(umPath.c_str(), nullptr, &uf)) &&
+                SUCCEEDED(rawUnhintFac->CreateFontFace(DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &of, 0, DWRITE_FONT_SIMULATIONS_NONE, &ofc)) &&
+                SUCCEEDED(rawUnhintFac->CreateFontFace(DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &uf, 0, DWRITE_FONT_SIMULATIONS_NONE, &ufc)) &&
+                ufc->GetGlyphCount() == ofc->GetGlyphCount()) {
+                auto renderAlpha = [&](IDWriteFontFace* fc, RECT& outBounds) -> std::vector<BYTE> {
+                    UINT32 cp = L'e'; UINT16 gid = 0; FLOAT adv = 10.0f;
+                    if (FAILED(fc->GetGlyphIndices(&cp, 1, &gid)) || gid == 0) return {};
+                    DWRITE_GLYPH_RUN run{}; run.fontFace = fc; run.fontEmSize = 15.0f;
+                    run.glyphCount = 1; run.glyphIndices = &gid; run.glyphAdvances = &adv;
+                    IDWriteGlyphRunAnalysis* an = nullptr;
+                    if (FAILED(rawUnhintFac3->CreateGlyphRunAnalysis(&run, nullptr, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                            DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                            0.0f, 16.0f, &an)) || !an) return {};
+                    std::vector<BYTE> out;
+                    if (SUCCEEDED(an->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &outBounds)) &&
+                        outBounds.right > outBounds.left && outBounds.bottom > outBounds.top) {
+                        out.assign(static_cast<size_t>(outBounds.right - outBounds.left) * (outBounds.bottom - outBounds.top), 0);
+                        if (FAILED(an->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &outBounds, out.data(), static_cast<UINT32>(out.size())))) {
+                            out.clear();
+                        }
+                    }
+                    an->Release();
+                    return out;
+                };
+                RECT ob{}, ub{};
+                std::vector<BYTE> oBuf = renderAlpha(ofc, ob);
+                std::vector<BYTE> uBuf = renderAlpha(ufc, ub);
+                int smoothPx = 0;
+                for (BYTE v : uBuf) if (v > 0 && v < 255) ++smoothPx;
+                bool differs = (oBuf.size() != uBuf.size()) || (ob.left != ub.left) || (ob.top != ub.top);
+                if (!differs) {
+                    for (size_t i = 0; i < oBuf.size(); ++i) {
+                        if (oBuf[i] != uBuf[i]) { differs = true; break; }
+                    }
+                }
+                if (smoothPx > 5 && differs) {
+                    unhintMirrorOk = true;
+                }
+            }
+            if (ufc) ufc->Release(); if (ofc) ofc->Release(); if (uf) uf->Release(); if (of) of->Release();
+            if (unhintMirrorOk) break;
+        }
+        if (rawUnhintFac3) rawUnhintFac3->Release();
+        rawUnhintFac->Release();
+    }
+    CHECK(emojiRejected && unhintMirrorOk,
+          "Unhooked CIG DirectWrite honors unhint_cache 'gasp' (0x000A) mirror with smooth unhinted outlines (seguiemj untouched)");
 }
 
 // ============================================================================

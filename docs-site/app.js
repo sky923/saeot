@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v1.4.28-experimental";
+  const FALLBACK_TAG = "v1.4.29-experimental";
   const CACHE_KEY = "saeot_gh_cache_v2";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -237,9 +237,9 @@
       "faq.cat2.eyebrow": "RENDERING &amp; COMPATIBILITY",
       "faq.cat2.title": "렌더링 · 브라우저 · 초고해상도 · 호환성",
       "faq.q5.q": "기존 MacType과 어떤 점이 다른가요?",
-      "faq.q5.a": "새옷은 Windows 11 24H2–26H2 환경을 위해 처음부터 설계되었습니다. GDI뿐 아니라 <strong>DirectWrite · Direct2D · Uniscribe · GDI+ · WinUI 3 · 가시 <code>conhost.exe</code></strong>를 통합 지원하고, Chrome/Edge CIG 샌드박스를 끄지 않고 공식 OS 경로(<code>Avalon.Graphics</code> + <code>ebdt_cache</code> 미러)로 보정합니다. 또한 레거시 Win32 앱·타이틀바 풀컬러 이모지(0px 정렬), 6K/8K HiDPI, <code>Raster Fonts</code> 하이브리드 렌더링, 외부 DLL 0개 정적 <code>/MT</code> 빌드(<code>x64</code>/<code>x86</code>/<code>ARM64</code>)를 제공합니다.",
+      "faq.q5.a": "새옷은 Windows 11 24H2–26H2 환경을 위해 처음부터 설계되었습니다. GDI뿐 아니라 <strong>DirectWrite · Direct2D · Uniscribe · GDI+ · WinUI 3 · 가시 <code>conhost.exe</code></strong>를 통합 지원하고, Chrome/Edge CIG 샌드박스를 끄지 않고 공식 OS 경로(라이트/다크 균형 <code>Avalon.Graphics</code> + <code>unhint_cache</code>/<code>ebdt_cache</code> 미러)로 보정합니다. 또한 레거시 Win32 앱·타이틀바 풀컬러 이모지(0px 정렬), 6K/8K HiDPI, <code>Raster Fonts</code> 하이브리드 렌더링, 외부 DLL 0개 정적 <code>/MT</code> 빌드(<code>x64</code>/<code>x86</code>/<code>ARM64</code>)를 제공합니다.",
       "faq.q6.q": "Chrome / Edge 웹 본문과 Firefox의 적용 방식이 다른 이유는 무엇인가요?",
-      "faq.q6.a": "Chrome과 Edge 렌더러 프로세스는 Windows 커널 <strong>CIG(<code>MicrosoftSignedOnly</code>)</strong> 보호를 받아 서명되지 않은 DLL 로드가 차단됩니다. 새옷은 브라우저 보안을 약화시키지 않기 위해 UI(탭·주소창·메뉴)는 FreeType으로 직접 렌더링하고, 본문은 <code>Avalon.Graphics</code> macOS 감마·대비 동기화 + EBDT 제거 미러(<code>ebdt_cache</code>)로 보정합니다. 웹 본문까지 100% 직접 FreeType 렌더링을 원하시면 <strong>Mozilla Firefox</strong>를 권장합니다.",
+      "faq.q6.a": "Chrome과 Edge 렌더러 프로세스는 Windows 커널 <strong>CIG(<code>MicrosoftSignedOnly</code>)</strong> 보호를 받아 서명되지 않은 DLL 로드가 차단됩니다. 새옷은 브라우저 보안을 약화시키지 않기 위해 UI(탭·주소창·메뉴)는 FreeType으로 직접 렌더링하고, 본문은 라이트/다크 균형 <code>Avalon.Graphics</code> macOS 감마·대비 동기화 + 온디맨드 <code>gasp</code> 무힌팅(<code>unhint_cache</code>) · EBDT 제거 미러(<code>ebdt_cache</code>)로 보정합니다. 웹 본문까지 100% 직접 FreeType 렌더링을 원하시면 <strong>Mozilla Firefox</strong>를 권장합니다.",
       "faq.q7.q": "어떤 해상도와 DPI 배율까지 지원하나요?",
       "faq.q7.a": "<code>720p</code>/<code>1080p</code>부터 <strong>6K(<code>6144×3456</code>)·8K(<code>7680×4320</code>)·슈퍼울트라와이드</strong>(<code>16384×2048</code> GDI 행, <code>16384×384</code> 타이틀바)까지 지원합니다. <code>100% ~ 400%</code>(<code>96 ~ 384 DPI</code>, 접근성 확대 포함 최대 <code>600%</code> 상한) 전 구간에서 11종 창 스타일 타이틀바가 Windows 11 DWM과 <strong>0px 오차</strong>로 정렬되며, <code>1080p@150%</code>·<code>768p</code> 같은 소형/고배율 화면에서도 환경설정창과 설치창이 작업영역에 맞게 자동 축소됩니다.",
       "faq.q8.q": "conhost.exe에서 Raster Fonts(Terminal)를 써도 한글과 이모지가 나오나요?",
@@ -253,7 +253,7 @@
       "faq.q11.q": "특정 프로그램에서 글자가 깨지거나 오류가 나면 어떻게 하나요?",
       "faq.q11.a": "설정 창 <strong>[진단 로그...]</strong>에서 쉬운 오류 코드 해설을 확인하고, <code>%LOCALAPPDATA%\\saeot\\saeot.ini</code>의 <code>[Exclusions]</code>에 해당 실행 파일명을 추가해 개별 제외할 수 있습니다. 예외가 발생하더라도 <strong>SEH 서킷 브레이커</strong>가 앱 강제 종료를 막고 해당 프로세스만 자동으로 순정 폰트로 전환합니다. 로그를 GitHub Issues에 제보해 주시면 빠르게 호환성을 개선합니다.",
       "faq.q12.q": "즉시 끄거나 흔적 없이 완전히 제거하려면 어떻게 하나요?",
-      "faq.q12.a": "언제든 <strong><code>Ctrl + Alt + Shift + F12</code></strong>로 0.001초 만에 Windows 11 순정 상태로 되돌릴 수 있습니다. 완전 제거는 관리자 PowerShell에서 <code>saeot_cli uninstall</code> 실행, Windows 설정 <strong>[앱 → 설치된 앱 → 새옷 제거]</strong>, 또는 설치 파일 <code>/UNINSTALL</code>로 자동 시작·<code>ebdt_cache</code>·ClearType 백업 레지스트리까지 깨끗하게 원복됩니다.",
+      "faq.q12.a": "언제든 <strong><code>Ctrl + Alt + Shift + F12</code></strong>로 0.001초 만에 Windows 11 순정 상태로 되돌릴 수 있습니다. 완전 제거는 관리자 PowerShell에서 <code>saeot_cli uninstall</code> 실행, Windows 설정 <strong>[앱 → 설치된 앱 → 새옷 제거]</strong>, 또는 설치 파일 <code>/UNINSTALL</code>로 자동 시작·<code>ebdt_cache</code>·<code>unhint_cache</code>·ClearType 백업 레지스트리까지 깨끗하게 원복됩니다.",
       "faq.link.md": "GitHub FAQ.md 원문 ↗",
       "faq.link.sec": "SECURITY.md 보안 정책 ↗",
       "faq.link.issues": "호환성 이슈 제보 ↗"
@@ -488,9 +488,9 @@
       "faq.cat2.eyebrow": "RENDERING &amp; COMPATIBILITY",
       "faq.cat2.title": "Rendering, Browsers, HiDPI &amp; Compatibility",
       "faq.q5.q": "How is saeot different from MacType?",
-      "faq.q5.a": "saeot is built from scratch for Windows 11 24H2–26H2. Beyond GDI, it unifies <strong>DirectWrite, Direct2D, Uniscribe, GDI+, WinUI 3, and visible <code>conhost.exe</code></strong>, enhances Chrome/Edge without weakening CIG sandboxing (via <code>Avalon.Graphics</code> + EBDT-free font mirrors), adds 0px-aligned full-color emoji to legacy Win32 apps and titlebars, supports 6K/8K HiDPI and hybrid <code>Raster Fonts</code>, and ships static <code>/MT</code> builds with zero external DLLs (<code>x64</code>/<code>x86</code>/<code>ARM64</code>).",
+      "faq.q5.a": "saeot is built from scratch for Windows 11 24H2–26H2. Beyond GDI, it unifies <strong>DirectWrite, Direct2D, Uniscribe, GDI+, WinUI 3, and visible <code>conhost.exe</code></strong>, enhances Chrome/Edge without weakening CIG sandboxing (via Light/Dark balanced <code>Avalon.Graphics</code> + on-demand unhinted <code>gasp</code> &amp; EBDT-free font mirrors), adds 0px-aligned full-color emoji to legacy Win32 apps and titlebars, supports 6K/8K HiDPI and hybrid <code>Raster Fonts</code>, and ships static <code>/MT</code> builds with zero external DLLs (<code>x64</code>/<code>x86</code>/<code>ARM64</code>).",
       "faq.q6.q": "Why do Chrome / Edge web pages differ from Firefox?",
-      "faq.q6.a": "Chrome and Edge renderer processes enforce Windows kernel <strong>CIG (<code>MicrosoftSignedOnly</code>)</strong>, which blocks unsigned DLLs. Rather than disabling browser security, saeot renders browser UI directly via FreeType and tunes web page rendering through official OS paths (<code>Avalon.Graphics</code> macOS gamma/contrast + EBDT-free font mirrors). If you want direct FreeType rendering inside web content too, <strong>Mozilla Firefox</strong> is recommended.",
+      "faq.q6.a": "Chrome and Edge renderer processes enforce Windows kernel <strong>CIG (<code>MicrosoftSignedOnly</code>)</strong>, which blocks unsigned DLLs. Rather than disabling browser security, saeot renders browser UI directly via FreeType and tunes web page rendering through official OS paths (Light/Dark balanced <code>Avalon.Graphics</code> macOS gamma/contrast + on-demand unhinted <code>gasp</code> <code>unhint_cache</code> &amp; EBDT-free <code>ebdt_cache</code> mirrors). If you want direct FreeType rendering inside web content too, <strong>Mozilla Firefox</strong> is recommended.",
       "faq.q7.q": "What display resolutions and DPI scales are supported?",
       "faq.q7.a": "From <code>720p</code>/<code>1080p</code> all the way up to <strong>6K (<code>6144×3456</code>), 8K (<code>7680×4320</code>), and super-ultrawide</strong> (<code>16384×2048</code> GDI row buffers, <code>16384×384</code> titlebar buffers). Across <code>100%–400%</code> (<code>96–384 DPI</code>, headroom up to <code>600%</code>), all 11 Win32 window frame styles align to Windows 11 DWM with <strong>0px offset</strong>, and both Settings and Setup dialogs auto-scale to fit compact/high-DPI screens (<code>1080p@150%</code>, <code>768p</code>).",
       "faq.q8.q": "Does conhost.exe with Raster Fonts (Terminal) display CJK and color emoji?",
@@ -504,7 +504,7 @@
       "faq.q11.q": "What if a specific app renders oddly or throws an error?",
       "faq.q11.a": "Open <strong>Settings → Diagnostic Logs...</strong> for plain-language Win32/HRESULT/SEH explanations, and add the process executable under <code>[Exclusions]</code> in <code>%LOCALAPPDATA%\\saeot\\saeot.ini</code>. Even if an unexpected fault occurs, the per-process <strong>SEH circuit breaker</strong> catches it to prevent crashes and falls back to native Windows fonts. Please share logs on GitHub Issues so we can fix it permanently.",
       "faq.q12.q": "How do I turn it off instantly or uninstall completely?",
-      "faq.q12.a": "Press <strong><code>Ctrl + Alt + Shift + F12</code></strong> anytime to restore native Windows 11 rendering in 0.001s. To uninstall completely with zero leftovers, run <code>saeot_cli uninstall</code> in an elevated PowerShell, use Windows <strong>Settings → Apps → Installed apps → Uninstall</strong>, or run the installer with <code>/UNINSTALL</code> — startup tasks, <code>ebdt_cache</code>, and backed-up ClearType/Avalon registry keys are all cleanly restored.",
+      "faq.q12.a": "Press <strong><code>Ctrl + Alt + Shift + F12</code></strong> anytime to restore native Windows 11 rendering in 0.001s. To uninstall completely with zero leftovers, run <code>saeot_cli uninstall</code> in an elevated PowerShell, use Windows <strong>Settings → Apps → Installed apps → Uninstall</strong>, or run the installer with <code>/UNINSTALL</code> — startup tasks, <code>ebdt_cache</code>, <code>unhint_cache</code>, and backed-up ClearType/Avalon registry keys are all cleanly restored.",
       "faq.link.md": "Read FAQ.md on GitHub ↗",
       "faq.link.sec": "SECURITY.md Policy ↗",
       "faq.link.issues": "Report Compatibility Issue ↗"

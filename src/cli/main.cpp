@@ -1049,6 +1049,8 @@ int wmain(int argc, wchar_t** argv) {
             RegCloseKey(hRun);
         }
 
+        ClearEbdtMirrorCache();
+        ClearUnhintedGaspCache();
         NativeRegistryGuard::RestoreNativeWindowsSettings();
         BroadcastSystemFontRefresh();
         PrintRawW(i18n::Tr("cli.msg.uninstall_done"));

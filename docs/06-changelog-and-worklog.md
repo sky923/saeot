@@ -980,3 +980,20 @@
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 60/60 PASS · x86 60/60 PASS** (`FontSmoothingGamma` / LCD contrast `[1000, 2200]` 범위 강제, `0` 거부 및 라이브 `SPI_GETFONTSMOOTHINGCONTRAST` 검증 회귀 테스트 추가) |
+
+---
+
+## 39. v1.4.29 Chrome/Edge CIG 렌더러 `gasp` 무힌팅 미러(`unhint_cache`) & `Avalon.Graphics` 라이트/다크 재보정 (`2026-12-14`)
+
+### 39.1 핵심 변경 요약
+
+| 영역 | 문제 / 원인 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **온디맨드 `gasp` 무힌팅 TrueType 미러 (`unhint_cache`)** | CIG(`MicrosoftSignedOnly`)로 보호된 Chrome/Edge 웹 렌더러는 비후킹 DirectWrite가 TrueType `gasp` 테이블의 `GASP_GRIDFIT(0x0001)` · `GASP_SYMMETRIC_GRIDFIT(0x0004)` 플래그에 따라 스트로크를 강하게 격자 스냅해 FreeType 무힌팅 곡선과 크게 달라 보였고, 기존 `ebdt_cache`도 `beh \|= 0x000A`로 격자 스냅 비트를 지우지 않던 문제 | `StripEbdtFromSfntBuffer`에서 `gasp` 동작을 `0x000A`(`GASP_DOGRAY \| GASP_SYMMETRIC_SMOOTHING`, 격자 스냅 비트 해제)로 교정하고 해시 솔트를 v2로 갱신. 추가로 `StripGaspGridfitFromSfntBuffer` · `VerifyUnhintedGaspMirrorFile` · `EnsureUnhintedGaspFontCopy`를 구현해 `malgun.ttf`/`segoeui.ttf`/`arial.ttf`/`consola.ttf` 등 힌팅된 비컬러 TrueType 폰트만 온디맨드로 `%ProgramData%\saeot\unhint_cache\`(AppContainer/LPAC ACL 적용, `C:\Windows\Fonts`·컬러 이모지·OTF/CFF 무변경)에 미러링하고, 크로미움 브라우저 프로세스 `IDWriteLocalFontFileLoader`에서 `HintingMode == None && RenderMode != AliasedMono`일 때 자동 공급(`Light`/`Normal`/`Aliased` 전환 시 즉시 해제). `saeot_cli uninstall` 및 `RebuildSystemEbdtCache`에 캐시 정리 연동 (`src/common/saeot_config.h`, `src/common/saeot_config.cpp`, `src/hook/dwrite_hook.cpp`, `src/cli/main.cpp`) |
+| **`Avalon.Graphics` 라이트/다크 균형 감마·대비 재보정** | 기존 `Avalon.Graphics` 공식(Sequoia `GammaLevel=1421`, `GrayscaleEnhancedContrastLevel=230`)은 다크모드 흰 글자를 어둡고 거칠게 만들고 라이트모드 가장자리를 과도하게 뭉개던 문제 | Windows 11 실픽셀 1:1 비교 검증을 바탕으로 `ComputeAvalonGammaForConfig`(`[1.45, 2.20]`, Sequoia `1738` / Light `1807` / Strong `1659`), `ComputeAvalonEnhancedContrastForConfig`(`[0, 2.0]`, Sequoia `112`), `ComputeAvalonGrayscaleContrastForConfig`(`[0, 2.5]`, Sequoia `165`), `TextContrastLevel`(`0..4`, Sequoia `2`)로 재보정. 단조성(`Light > Sequoia > Strong`) 및 Java Swing LCD contrast `[1000, 2200]` 안전 범위 유지 (`src/common/saeot_shared.h`, `src/common/saeot_safety.cpp`) |
+
+### 39.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 62/62 PASS · x86 62/62 PASS** (`Avalon.Graphics` 재보정 단조성 검증, `IDWriteLocalFontFileLoader` `HintingMode` None↔Normal 라이브 토글, 비후킹 CIG DirectWrite `unhint_cache` `gasp 0x000A` 실픽셀 변화 및 `seguiemj.ttf` 무변경 회귀 테스트 추가) |

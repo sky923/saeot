@@ -43,7 +43,7 @@ However, kernel-mode anti-cheat drivers are notoriously strict about global user
 | Aspect | MacType | saeot (새옷) |
 |---|---|---|
 | **Windows 11 24H2–26H2 & DirectWrite** | Primarily GDI-focused; limited modern DirectWrite/WinUI 3/CIG support | Built from scratch for Windows 11 across **GDI, Uniscribe, DirectWrite, Direct2D, GDI+, WinUI 3** |
-| **Chrome / Edge CIG Sandbox** | Typically bypassed or requires disabling `--no-sandbox` / renderer flags | **Respects CIG (`MicrosoftSignedOnly`)** — uses `Avalon.Graphics` macOS gamma/contrast sync + `ebdt_cache` EBDT-stripped mirror |
+| **Chrome / Edge CIG Sandbox** | Typically bypassed or requires disabling `--no-sandbox` / renderer flags | **Respects CIG (`MicrosoftSignedOnly`)** — uses Light/Dark balanced `Avalon.Graphics` macOS gamma/contrast sync + on-demand unhinted `gasp` (`unhint_cache`) & `ebdt_cache` mirrors |
 | **Color Emojis & Legacy Titlebars** | No legacy Win32 color emoji or titlebar overlay | Full **`COLRv1`/`COLRv0`/`sbix`/`CBDT` color emoji** in legacy Win32 apps, `conhost.exe`, and 0px-aligned Win32 titlebars |
 | **6K/8K HiDPI & `Raster Fonts`** | Legacy limits | Tested up to **6K/8K (`16384px`) & `100%–600%` DPI**, hybrid `Raster Fonts` (`Terminal`) non-English rendering |
 | **Architecture & Dependencies** | x86/x64 | Native `x64` / `x86` / `ARM64` static `/MT` builds with **0 external DLLs** |
@@ -52,8 +52,8 @@ However, kernel-mode anti-cheat drivers are notoriously strict about global user
 Modern Chromium/Edge renderer processes run under Windows' **Code Integrity Guard (CIG / `MicrosoftSignedOnly`)**, which blocks unsigned third-party DLLs at the OS kernel level.
 Rather than weakening browser security by disabling CIG, `saeot`:
 1. Applies full FreeType rendering to the Chrome/Edge **browser UI** (tabs, omnibox, menus) and **Electron / CEF** apps without CIG.
-2. Automatically calibrates Chromium's official DirectWrite `Avalon.Graphics` registry contrast/gamma parameters to macOS curves.
-3. Mirrors EBDT-bearing system CJK/legacy fonts into `%ProgramData%\saeot\ebdt_cache\` (leaving `C:\Windows\Fonts` untouched) so Chromium's DirectWrite renderer draws smooth outlines instead of jagged embedded bitmaps.
+2. Automatically calibrates Chromium's official DirectWrite `Avalon.Graphics` registry contrast/gamma parameters to Light/Dark balanced macOS curves (preventing Dark Mode over-dimming while softening Light Mode edges).
+3. Lazily mirrors EBDT-bearing and hinted TrueType fonts into `%ProgramData%\saeot\ebdt_cache\` and `%ProgramData%\saeot\unhint_cache\` with `gasp` grid-fitting cleared (`0x000A`, leaving `C:\Windows\Fonts` and color emoji fonts untouched) so Chromium's CIG DirectWrite renderer draws smooth macOS-like unhinted curves instead of harsh grid-fitted strokes or jagged embedded bitmaps.
 
 For **100% direct FreeType rendering on web page content**, **Mozilla Firefox** is recommended (its parent & WebRender GPU processes receive direct FreeType rendering while respecting `Win32kLockdown` content sandboxes).
 
@@ -84,7 +84,7 @@ Yes! `saeot` selectively attaches only to visible `ConsoleWindowClass` windows (
 
 #### 12. How do I pause or completely uninstall `saeot`?
 - **0.001s instant rollback**: Press **`Ctrl + Alt + Shift + F12`** at any time (or Tray → *Emergency Revert*).
-- **Complete clean uninstall**: Run `saeot_cli uninstall` (as Administrator), or uninstall via **Windows Settings → Apps → Installed apps → saeot**, or run `saeot-*-setup.exe /UNINSTALL`. This removes startup tasks, cleans `ebdt_cache`, restores your backed-up native ClearType registry values, and leaves zero system changes behind.
+- **Complete clean uninstall**: Run `saeot_cli uninstall` (as Administrator), or uninstall via **Windows Settings → Apps → Installed apps → saeot**, or run `saeot-*-setup.exe /UNINSTALL`. This removes startup tasks, cleans `ebdt_cache` and `unhint_cache`, restores your backed-up native ClearType registry values, and leaves zero system changes behind.
 
 ---
 
@@ -121,12 +121,12 @@ Yes! `saeot` selectively attaches only to visible `ConsoleWindowClass` windows (
 
 #### 5. 기존 MacType과 어떤 점이 다른가요?
 - **Windows 11 현대 API 전면 지원**: GDI뿐 아니라 Uniscribe, DirectWrite, Direct2D, GDI+, WinUI 3, 가시 `conhost.exe`까지 통합 지원합니다.
-- **Chrome/Edge CIG 샌드박스 존중**: 보안 샌드박스를 끄지 않고 `Avalon.Graphics` macOS 감마·대비 동기화와 `ebdt_cache` 미러로 보정합니다.
+- **Chrome/Edge CIG 샌드박스 존중**: 보안 샌드박스를 끄지 않고 라이트/다크 균형 `Avalon.Graphics` macOS 감마·대비 동기화와 온디맨드 무힌팅 `gasp`(`unhint_cache`) · `ebdt_cache` 미러로 보정합니다.
 - **풀컬러 이모지 & 0px 타이틀바**: 레거시 Win32 앱, `conhost.exe`, 레거시 타이틀바에 `COLRv1`/`sbix` 풀컬러 이모지와 100%~600% DPI 0px 정렬을 제공합니다.
 - **초고해상도·래스터 폰트·ARM64**: 6K/8K(`16384px`) 대응, `Raster Fonts`(`Terminal`) 하이브리드 비영어권 렌더링, 외부 DLL 0개의 정적 `/MT` 빌드(`x64`/`x86`/`ARM64`)를 제공합니다.
 
 #### 6. Chrome / Edge 본문과 Firefox의 적용 방식이 다른 이유는 무엇인가요?
-Chrome과 Edge의 웹 페이지 렌더러 프로세스는 Windows 커널의 **CIG(`MicrosoftSignedOnly`)** 보호를 받아 서명되지 않은 DLL 로드가 차단됩니다. `saeot`은 브라우저 보안을 약화시키지 않기 위해 UI(탭·주소창·메뉴)는 FreeType으로 직접 렌더링하고, 본문은 `Avalon.Graphics` 파라미터 동기화 + EBDT 제거 미러(`ebdt_cache`)로 보정합니다. 웹 본문까지 **100% 직접 FreeType 렌더링**을 원하시면 **Mozilla Firefox** 사용을 권장합니다.
+Chrome과 Edge의 웹 페이지 렌더러 프로세스는 Windows 커널의 **CIG(`MicrosoftSignedOnly`)** 보호를 받아 서명되지 않은 DLL 로드가 차단됩니다. `saeot`은 브라우저 보안을 약화시키지 않기 위해 UI(탭·주소창·메뉴)는 FreeType으로 직접 렌더링하고, 본문은 라이트/다크 균형 `Avalon.Graphics` 파라미터 동기화 + 온디맨드 `gasp` 무힌팅(`0x000A`) · EBDT 제거 미러(`unhint_cache` + `ebdt_cache`)로 macOS에 가까운 부드러운 곡선으로 보정합니다. 웹 본문까지 **100% 직접 FreeType 렌더링**을 원하시면 **Mozilla Firefox** 사용을 권장합니다.
 
 #### 7. 어떤 해상도와 DPI 배율까지 지원하나요?
 - **해상도**: `720p`/`1080p`부터 **6K(`6144×3456`)·8K(`7680×4320`)·슈퍼울트라와이드**(`16384×2048` GDI 행, `16384×384` 타이틀바)까지 지원합니다.
@@ -155,4 +155,4 @@ Chrome과 Edge의 웹 페이지 렌더러 프로세스는 Windows 커널의 **CI
 
 #### 12. 즉시 끄거나 흔적 없이 완전히 제거하려면 어떻게 하나요?
 - **0.001초 즉시 복구**: 언제든 **`Ctrl + Alt + Shift + F12`**를 누르거나 트레이 → **긴급 순정 복구**를 클릭하세요.
-- **완전 제거**: 관리자 PowerShell에서 `saeot_cli uninstall` 실행, **Windows 설정 → 앱 → 설치된 앱 → 새옷(saeot) 제거**, 또는 설치 파일 `/UNINSTALL` 실행으로 자동 시작·`ebdt_cache`·레지스트리를 원래 Windows 11 순정 상태로 깔끔하게 복원합니다.
+- **완전 제거**: 관리자 PowerShell에서 `saeot_cli uninstall` 실행, **Windows 설정 → 앱 → 설치된 앱 → 새옷(saeot) 제거**, 또는 설치 파일 `/UNINSTALL` 실행으로 자동 시작·`ebdt_cache`·`unhint_cache`·레지스트리를 원래 Windows 11 순정 상태로 깔끔하게 복원합니다.

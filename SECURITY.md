@@ -23,7 +23,7 @@ Official releases are currently **not EV code-signed**, which causes Windows Sma
 1. Check the public [GitHub Actions Build & Release workflow](.github/workflows/build-release.yml) run that generated the release tag.
 2. Verify the downloaded installer/ZIP against the release's `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\saeot-v1.4.28-experimental-win11-x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\saeot-v1.4.29-experimental-win11-x64-setup.exe -Algorithm SHA256
    ```
 3. Or build directly from source with zero external binary blobs:
    ```powershell

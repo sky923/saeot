@@ -676,7 +676,7 @@ static std::atomic<void*> g_seenFaceVtables[kMaxSeenFaceVtables]{};
 static std::atomic<void*> g_seenLocalLoaderVtables[kMaxSeenFaceVtables]{};
 static std::mutex g_ebdtRedirectMutex;
 static std::unordered_map<std::wstring, std::wstring> g_ebdtRedirectCache;
-static LONG g_ebdtRedirectCacheGen = -1;
+static uint64_t g_ebdtRedirectCacheTag = UINT64_MAX;
 static IDWriteFactory* g_redirectIsolatedFactory = nullptr;
 
 template <typename Tag, typename Ret, typename... Args>
@@ -890,15 +890,19 @@ using TblTryGetFontTable = VTableSlotTable<
     TagTryGetFontTable, HRESULT, IDWriteFontFace*, UINT32, const void**, UINT32*, void**, BOOL*>;
 
 // ============================================================================
-// Chromium / Edge DWriteFontProxyImpl & FontDataServiceImpl EBDT Interception
+// Chromium / Edge DWriteFontProxyImpl & FontDataServiceImpl Mirror Interception
 // In Chrome / Edge / WebView2, renderer processes run under Code Integrity Guard
 // (CIG / MicrosoftSignedOnly) and cannot load unsigned hook DLLs. They obtain
 // system font files from the hooked Browser process via IDWriteLocalFontFileLoader
 // (GetFilePathLengthFromKey / GetFilePathFromKey / CreateStreamFromKey).
-// When IgnoreEmbeddedBitmaps == 1, redirecting EBDT-bearing fonts to a cached
-// EBDT-stripped mirror outside C:\Windows\Fonts causes Chromium's DWriteFontProxyImpl
-// to open the mirror file and pass its base::File handle over Mojo IPC to the CIG
-// renderer — removing EBDT/EBLC cleanly with ZERO system font modification!
+// 1. When IgnoreEmbeddedBitmaps == 1, EBDT-bearing fonts are redirected to an
+//    EBDT-stripped + unhinted 'gasp' (0x000A) mirror in ebdt_cache\.
+// 2. When HintingMode == None (macOS standard) and RenderMode != AliasedMono,
+//    hinted non-color TrueType fonts (e.g. malgun.ttf, segoeui.ttf, arial.ttf)
+//    are lazily mirrored with 'gasp' grid-fitting cleared (0x000A) in unhint_cache\.
+// Chromium's DWriteFontProxyImpl automatically opens the mirror outside C:\Windows\Fonts
+// and passes its base::File handle over Mojo IPC to the CIG renderer — yielding smooth
+// macOS-like unhinted DirectWrite outlines with ZERO CIG weakening or system font edits!
 // ============================================================================
 static IDWriteFactory* GetIsolatedFactoryForEbdtRedirect() {
     std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
@@ -921,7 +925,11 @@ static bool ResolveEbdtStrippedPathForLocalKey(
     if (!self || !refKey || refKeySize == 0) return false;
     if (!ShouldRedirectLocalLoaderForEbdt() || GetHookTlsFlag(HookTlsFlag::BypassLocalLoaderRedirect)) return false;
     if (!GetHookState().IsDWriteActive()) return false;
-    if (GetHookState().GetEffectiveConfig().ignoreEmbeddedBitmaps == 0) return false;
+
+    const SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+    const bool wantEbdt   = (cfg.ignoreEmbeddedBitmaps != 0);
+    const bool wantUnhint = (cfg.hintingMode == kHintingNone && cfg.renderMode != kRenderModeAliasedMono);
+    if (!wantEbdt && !wantUnhint) return false;
 
     LocalLoaderBypassGuard bypass;
     UINT32 origLen = 0;
@@ -941,11 +949,15 @@ static bool ResolveEbdtStrippedPathForLocalKey(
     });
 
     const LONG curGen = GetHookState().shared.IsValid() ? GetHookState().shared.Get()->generation : 0;
+    const uint64_t curTag =
+        (static_cast<uint64_t>(static_cast<uint32_t>(curGen)) << 2) |
+        (wantEbdt ? 2ULL : 0ULL) |
+        (wantUnhint ? 1ULL : 0ULL);
     {
         std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
-        if (curGen != g_ebdtRedirectCacheGen) {
+        if (curTag != g_ebdtRedirectCacheTag) {
             g_ebdtRedirectCache.clear();
-            g_ebdtRedirectCacheGen = curGen;
+            g_ebdtRedirectCacheTag = curTag;
         }
         auto it = g_ebdtRedirectCache.find(keyLower);
         if (it != g_ebdtRedirectCache.end()) {
@@ -959,7 +971,13 @@ static bool ResolveEbdtStrippedPathForLocalKey(
     }
 
     std::wstring stripped;
-    const bool hasStripped = EnsureEbdtStrippedFontCopy(origPath, stripped);
+    bool hasStripped = false;
+    if (wantEbdt) {
+        hasStripped = EnsureEbdtStrippedFontCopy(origPath, stripped);
+    }
+    if (!hasStripped && wantUnhint) {
+        hasStripped = EnsureUnhintedGaspFontCopy(origPath, stripped);
+    }
 
     {
         std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
@@ -2170,6 +2188,7 @@ void UninstallDirectWriteHooks() {
     {
         std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
         g_ebdtRedirectCache.clear();
+        g_ebdtRedirectCacheTag = UINT64_MAX;
         if (g_redirectIsolatedFactory) {
             g_redirectIsolatedFactory->Release();
             g_redirectIsolatedFactory = nullptr;

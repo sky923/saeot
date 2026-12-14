@@ -18,7 +18,7 @@ constexpr wchar_t kServiceName[]         = L"SaeotService";
 constexpr wchar_t kServiceDisplayName[]  = L"saeot (새옷) macOS Font Rendering Engine";
 constexpr wchar_t kTrayWindowClass[]     = L"SaeotTrayControllerClass";
 constexpr wchar_t kDataDirSubpath[]      = L"saeot";
-constexpr wchar_t kAppVersionW[]         = L"1.4.28";
+constexpr wchar_t kAppVersionW[]         = L"1.4.29";
 
 enum SaeotRenderMode : uint32_t {
     kRenderModeMacOSGrayscale     = 0, // Modern macOS (Mojave..Sequoia): Pure Grayscale (Zero ClearType, OLED/HiDPI optimal)
@@ -122,9 +122,11 @@ static_assert(sizeof(SaeotSharedControl) == 760, "SaeotSharedControl total ABI s
 // 1. Hooked DirectWrite/D2D/Skia apps already receive FreeType macOS stem darkening, so
 //    RenderingParams keep cfg.gamma and bounded contrast [0..1] (grayscale [0..4]).
 // 2. Unhooked CIG-protected Chromium/Edge renderers cannot load unsigned hook DLLs; they read
-//    HKCU\Software\Microsoft\Avalon.Graphics\<DISPLAY*>, where LOWER GammaLevel (1000..1700)
-//    and HIGHER EnhancedContrastLevel/GrayscaleEnhancedContrastLevel (0..400) compensate for
-//    DirectWrite's lack of macOS optical stem darkening!
+//    HKCU\Software\Microsoft\Avalon.Graphics\<DISPLAY*>, combined with saeot's on-demand
+//    unhinted 'gasp' (0x000A) font mirror (unhint_cache + ebdt_cache). Keeping GammaLevel in the
+//    macOS Light/Dark balanced band [1450..2200] (Sequoia ~1738) and GrayscaleEnhancedContrastLevel
+//    near ~165 prevents Dark Mode over-dimming while delivering smooth macOS-like outlines on both
+//    Light and Dark backgrounds!
 inline float ComputeDirectWriteEnhancedContrast(const SaeotConfig& cfg) noexcept {
     float c = 0.50f + (cfg.darkTextContrast - 1.0f) * 0.65f + cfg.stemDarkeningStrength * 0.35f;
     return c < 0.0f ? 0.0f : (c > 1.0f ? 1.0f : c);
@@ -137,18 +139,18 @@ inline float ComputeDirectWriteGrayscaleContrast(const SaeotConfig& cfg) noexcep
 
 inline float ComputeAvalonGammaForConfig(const SaeotConfig& cfg) noexcept {
     const float weightBoost = cfg.stemDarkeningStrength * 0.55f + (cfg.darkTextContrast - 1.0f) * 0.45f;
-    float g = 1.85f - weightBoost * 0.85f + (cfg.gamma - 1.80f) * 0.35f;
-    return g < 1.00f ? 1.00f : (g > 2.20f ? 2.20f : g);
+    float g = 1.94f - weightBoost * 0.40f + (cfg.gamma - 1.80f) * 0.15f;
+    return g < 1.45f ? 1.45f : (g > 2.20f ? 2.20f : g);
 }
 
 inline float ComputeAvalonEnhancedContrastForConfig(const SaeotConfig& cfg) noexcept {
-    float c = 0.70f + (cfg.darkTextContrast - 1.0f) * 1.15f + cfg.stemDarkeningStrength * 1.15f;
-    return c < 0.0f ? 0.0f : (c > 4.0f ? 4.0f : c);
+    float c = 0.55f + (cfg.darkTextContrast - 1.0f) * 0.60f + cfg.stemDarkeningStrength * 0.55f;
+    return c < 0.0f ? 0.0f : (c > 2.0f ? 2.0f : c);
 }
 
 inline float ComputeAvalonGrayscaleContrastForConfig(const SaeotConfig& cfg) noexcept {
-    float c = 0.95f + (cfg.darkTextContrast - 1.0f) * 1.35f + cfg.stemDarkeningStrength * 1.35f;
-    return c < 0.0f ? 0.0f : (c > 4.0f ? 4.0f : c);
+    float c = 0.90f + (cfg.darkTextContrast - 1.0f) * 0.75f + cfg.stemDarkeningStrength * 0.75f;
+    return c < 0.0f ? 0.0f : (c > 2.5f ? 2.5f : c);
 }
 
 inline float ComputeDirectWriteClearTypeLevel(const SaeotConfig& cfg) noexcept {
