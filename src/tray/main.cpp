@@ -4221,6 +4221,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     InitCommonControlsEx(&icc);
 
     i18n::Initialize();
+    NativeRegistryGuard::RepairInvalidSystemContrastIfNeeded();
     LoadConfigFromIni(GetDefaultConfigPath(), g_app.editingCfg, &g_app.userExclusions, &g_app.generalSettings);
     i18n::SetLanguage(g_app.generalSettings.language);
     RegisterProductNotificationIdentity(true);

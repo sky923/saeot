@@ -202,6 +202,39 @@ static void BackupSingleAvalonDisplay(const std::wstring& display, const std::ws
     }
 }
 
+DWORD NativeRegistryGuard::SanitizeFontSmoothingContrast(DWORD raw) noexcept {
+    if (raw < kMinFontSmoothingContrast || raw > kMaxFontSmoothingContrast) {
+        return kDefaultFontSmoothingContrast;
+    }
+    return raw;
+}
+
+DWORD NativeRegistryGuard::SanitizeFontSmoothingType(DWORD raw) noexcept {
+    return (raw == FE_FONTSMOOTHINGSTANDARD || raw == FE_FONTSMOOTHINGCLEARTYPE)
+        ? raw
+        : static_cast<DWORD>(FE_FONTSMOOTHINGCLEARTYPE);
+}
+
+DWORD NativeRegistryGuard::SanitizeFontSmoothingOrientation(DWORD raw) noexcept {
+    return (raw == FE_FONTSMOOTHINGORIENTATIONBGR || raw == FE_FONTSMOOTHINGORIENTATIONRGB)
+        ? raw
+        : static_cast<DWORD>(FE_FONTSMOOTHINGORIENTATIONRGB);
+}
+
+static void ApplyDesktopFontSmoothingAtomically(BOOL enableSmooth, DWORD smoothingType, DWORD smoothingContrast, DWORD smoothingOrient) noexcept {
+    const DWORD safeType     = NativeRegistryGuard::SanitizeFontSmoothingType(smoothingType);
+    const DWORD safeContrast = NativeRegistryGuard::SanitizeFontSmoothingContrast(smoothingContrast);
+    const DWORD safeOrient   = NativeRegistryGuard::SanitizeFontSmoothingOrientation(smoothingOrient);
+
+    // Update contrast, orientation, and type BEFORE broadcasting SPIF_SENDCHANGE so running
+    // Java/Swing/JetBrains apps (WDesktopProperties.getDesktopAAHints) never observe a torn
+    // WM_SETTINGCHANGE with ClearType enabled while SPI_GETFONTSMOOTHINGCONTRAST is invalid (0).
+    SystemParametersInfoW(SPI_SETFONTSMOOTHINGCONTRAST, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(safeContrast)), SPIF_UPDATEINIFILE);
+    SystemParametersInfoW(SPI_SETFONTSMOOTHINGORIENTATION, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(safeOrient)), SPIF_UPDATEINIFILE);
+    SystemParametersInfoW(SPI_SETFONTSMOOTHINGTYPE, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(safeType)), SPIF_UPDATEINIFILE);
+    SystemParametersInfoW(SPI_SETFONTSMOOTHING, enableSmooth, nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+
 AvalonDisplayParams NativeRegistryGuard::ComputeAvalonParamsForConfig(const SaeotConfig& cfg) noexcept {
     AvalonDisplayParams p{};
     p.gammaLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeAvalonGammaForConfig(cfg) * 1000.0f), 1000L, 2200L));
@@ -240,38 +273,82 @@ AvalonDisplayParams NativeRegistryGuard::ComputeAvalonParamsForConfig(const Saeo
 bool NativeRegistryGuard::BackupNativeSettingsIfNeeded() {
     std::wstring backupPath = GetRegistryBackupPath();
 
-    // 1. Back up HKCU\Control Panel\Desktop (only once; never overwrite!)
-    if (GetPrivateProfileIntW(L"Desktop", L"BackedUp", 0, backupPath.c_str()) == 0 &&
-        GetPrivateProfileIntW(L"Desktop", L"FontSmoothingType", 0, backupPath.c_str()) == 0) {
+    // 1. Back up HKCU\Control Panel\Desktop (only once; never overwrite valid backups!)
+    const bool alreadyBackedUp =
+        GetPrivateProfileIntW(L"Desktop", L"BackedUp", 0, backupPath.c_str()) != 0 ||
+        GetPrivateProfileIntW(L"Desktop", L"FontSmoothingType", 0, backupPath.c_str()) != 0;
+
+    if (!alreadyBackedUp) {
+        wchar_t smoothing[16] = L"2";
+        DWORD smoothingType   = FE_FONTSMOOTHINGCLEARTYPE;
+        DWORD smoothingGamma  = 0;
+        DWORD smoothingOrient = FE_FONTSMOOTHINGORIENTATIONRGB;
+        bool  hasRegGamma     = false;
+
         HKEY hKey = nullptr;
         if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
-            wchar_t smoothing[16] = L"2";
+            DWORD type = 0;
             DWORD size = sizeof(smoothing);
-            RegQueryValueExW(hKey, L"FontSmoothing", nullptr, nullptr, reinterpret_cast<LPBYTE>(smoothing), &size);
+            if (RegQueryValueExW(hKey, L"FontSmoothing", nullptr, &type, reinterpret_cast<LPBYTE>(smoothing), &size) != ERROR_SUCCESS ||
+                type != REG_SZ || smoothing[0] == L'\0') {
+                wcscpy_s(smoothing, L"2");
+            }
 
-            DWORD smoothingType = 2; // ClearType default on Windows 11
+            DWORD tmp = 0;
             size = sizeof(DWORD);
-            RegQueryValueExW(hKey, L"FontSmoothingType", nullptr, nullptr, reinterpret_cast<LPBYTE>(&smoothingType), &size);
+            if (RegQueryValueExW(hKey, L"FontSmoothingType", nullptr, &type, reinterpret_cast<LPBYTE>(&tmp), &size) == ERROR_SUCCESS &&
+                type == REG_DWORD && size == sizeof(DWORD)) {
+                smoothingType = SanitizeFontSmoothingType(tmp);
+            }
 
-            DWORD smoothingGamma = 1200;
             size = sizeof(DWORD);
-            RegQueryValueExW(hKey, L"FontSmoothingGamma", nullptr, nullptr, reinterpret_cast<LPBYTE>(&smoothingGamma), &size);
+            if (RegQueryValueExW(hKey, L"FontSmoothingGamma", nullptr, &type, reinterpret_cast<LPBYTE>(&tmp), &size) == ERROR_SUCCESS &&
+                type == REG_DWORD && size == sizeof(DWORD) &&
+                tmp >= kMinFontSmoothingContrast && tmp <= kMaxFontSmoothingContrast) {
+                smoothingGamma = tmp;
+                hasRegGamma = true;
+            }
 
-            DWORD smoothingOrient = 1;
             size = sizeof(DWORD);
-            RegQueryValueExW(hKey, L"FontSmoothingOrientation", nullptr, nullptr, reinterpret_cast<LPBYTE>(&smoothingOrient), &size);
+            if (RegQueryValueExW(hKey, L"FontSmoothingOrientation", nullptr, &type, reinterpret_cast<LPBYTE>(&tmp), &size) == ERROR_SUCCESS &&
+                type == REG_DWORD && size == sizeof(DWORD)) {
+                smoothingOrient = SanitizeFontSmoothingOrientation(tmp);
+            }
 
             RegCloseKey(hKey);
+        }
 
-            WritePrivateProfileStringW(L"Desktop", L"BackedUp", L"1", backupPath.c_str());
-            WritePrivateProfileStringW(L"Desktop", L"FontSmoothing", smoothing, backupPath.c_str());
+        // Fresh Windows 11 profiles frequently store FontSmoothingGamma=0 in the registry until cttune.exe runs.
+        // Fall back to live SPI_GETFONTSMOOTHINGCONTRAST and sanitize to [1000, 2200] (default 1200) so we NEVER
+        // archive 0 and later break Java/JetBrains RenderingHints.KEY_TEXT_LCD_CONTRAST on restore!
+        if (!hasRegGamma) {
+            UINT spiContrast = 0;
+            if (SystemParametersInfoW(SPI_GETFONTSMOOTHINGCONTRAST, 0, &spiContrast, 0) &&
+                spiContrast >= kMinFontSmoothingContrast && spiContrast <= kMaxFontSmoothingContrast) {
+                smoothingGamma = static_cast<DWORD>(spiContrast);
+            } else {
+                smoothingGamma = kDefaultFontSmoothingContrast;
+            }
+        }
+        smoothingGamma = SanitizeFontSmoothingContrast(smoothingGamma);
+
+        WritePrivateProfileStringW(L"Desktop", L"BackedUp", L"1", backupPath.c_str());
+        WritePrivateProfileStringW(L"Desktop", L"FontSmoothing", smoothing, backupPath.c_str());
+        wchar_t buf[32] = {};
+        swprintf_s(buf, L"%u", smoothingType);
+        WritePrivateProfileStringW(L"Desktop", L"FontSmoothingType", buf, backupPath.c_str());
+        swprintf_s(buf, L"%u", smoothingGamma);
+        WritePrivateProfileStringW(L"Desktop", L"FontSmoothingGamma", buf, backupPath.c_str());
+        swprintf_s(buf, L"%u", smoothingOrient);
+        WritePrivateProfileStringW(L"Desktop", L"FontSmoothingOrientation", buf, backupPath.c_str());
+    } else {
+        // Self-heal legacy backup files that previously recorded an invalid FontSmoothingGamma (e.g. 0)
+        DWORD backedGamma = GetPrivateProfileIntW(L"Desktop", L"FontSmoothingGamma", 0, backupPath.c_str());
+        DWORD safeGamma   = SanitizeFontSmoothingContrast(backedGamma);
+        if (safeGamma != backedGamma) {
             wchar_t buf[32] = {};
-            swprintf_s(buf, L"%u", smoothingType);
-            WritePrivateProfileStringW(L"Desktop", L"FontSmoothingType", buf, backupPath.c_str());
-            swprintf_s(buf, L"%u", smoothingGamma);
+            swprintf_s(buf, L"%u", safeGamma);
             WritePrivateProfileStringW(L"Desktop", L"FontSmoothingGamma", buf, backupPath.c_str());
-            swprintf_s(buf, L"%u", smoothingOrient);
-            WritePrivateProfileStringW(L"Desktop", L"FontSmoothingOrientation", buf, backupPath.c_str());
         }
     }
 
@@ -286,6 +363,49 @@ bool NativeRegistryGuard::BackupNativeSettingsIfNeeded() {
     if (_wcsicmp(backupPath.c_str(), sysPath.c_str()) != 0) {
         CopyFileW(backupPath.c_str(), sysPath.c_str(), FALSE);
     }
+    return true;
+}
+
+bool NativeRegistryGuard::RepairInvalidSystemContrastIfNeeded() {
+    UINT liveContrast = 0;
+    const bool haveSpi = (SystemParametersInfoW(SPI_GETFONTSMOOTHINGCONTRAST, 0, &liveContrast, 0) != FALSE);
+    const bool spiInvalid = haveSpi && (liveContrast < kMinFontSmoothingContrast || liveContrast > kMaxFontSmoothingContrast);
+
+    bool regInvalid = false;
+    DWORD regGamma = 0;
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
+        DWORD type = 0;
+        DWORD size = sizeof(DWORD);
+        if (RegQueryValueExW(hKey, L"FontSmoothingGamma", nullptr, &type, reinterpret_cast<LPBYTE>(&regGamma), &size) == ERROR_SUCCESS) {
+            if (type != REG_DWORD || size != sizeof(DWORD) ||
+                regGamma < kMinFontSmoothingContrast || regGamma > kMaxFontSmoothingContrast) {
+                regInvalid = true;
+            }
+        }
+        RegCloseKey(hKey);
+    }
+
+    if (!spiInvalid && !regInvalid) {
+        return false;
+    }
+
+    const DWORD safeContrast = spiInvalid
+        ? (regInvalid ? kDefaultFontSmoothingContrast : SanitizeFontSmoothingContrast(regGamma))
+        : SanitizeFontSmoothingContrast(static_cast<DWORD>(liveContrast));
+
+    HKEY hWr = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_WRITE, &hWr) == ERROR_SUCCESS) {
+        RegSetValueExW(hWr, L"FontSmoothingGamma", 0, REG_DWORD,
+            reinterpret_cast<const BYTE*>(&safeContrast), sizeof(DWORD));
+        RegCloseKey(hWr);
+    }
+    SystemParametersInfoW(SPI_SETFONTSMOOTHINGCONTRAST, 0,
+        reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(safeContrast)),
+        SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+
+    LogMessage(L"Safety", L"Repaired invalid Windows FontSmoothingGamma/contrast (spi=%u, reg=%u -> %u) for Java/JetBrains compatibility.",
+        liveContrast, regGamma, safeContrast);
     return true;
 }
 
@@ -317,12 +437,8 @@ bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(const SaeotConfig& 
         }
     }
 
-    // Apply matching Win32 SystemParametersInfo font smoothing parameters
-    const UINT flags = SPIF_UPDATEINIFILE | SPIF_SENDCHANGE;
-    SystemParametersInfoW(SPI_SETFONTSMOOTHING, p.enableFontSmoothing, nullptr, flags);
-    SystemParametersInfoW(SPI_SETFONTSMOOTHINGTYPE, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(p.fontSmoothingType)), flags);
-    SystemParametersInfoW(SPI_SETFONTSMOOTHINGCONTRAST, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(p.gammaLevel)), flags);
-    SystemParametersInfoW(SPI_SETFONTSMOOTHINGORIENTATION, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(p.fontSmoothingOrientation)), flags);
+    // Apply matching Win32 SystemParametersInfo font smoothing parameters atomically
+    ApplyDesktopFontSmoothingAtomically(p.enableFontSmoothing, p.fontSmoothingType, p.gammaLevel, p.fontSmoothingOrientation);
     return true;
 }
 
@@ -342,9 +458,9 @@ bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
 
     if (GetFileAttributesW(backupPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
         GetPrivateProfileStringW(L"Desktop", L"FontSmoothing", L"2", smoothing, 16, backupPath.c_str());
-        smoothingType   = GetPrivateProfileIntW(L"Desktop", L"FontSmoothingType", 2, backupPath.c_str());
-        smoothingGamma  = GetPrivateProfileIntW(L"Desktop", L"FontSmoothingGamma", 1200, backupPath.c_str());
-        smoothingOrient = GetPrivateProfileIntW(L"Desktop", L"FontSmoothingOrientation", 1, backupPath.c_str());
+        smoothingType   = SanitizeFontSmoothingType(GetPrivateProfileIntW(L"Desktop", L"FontSmoothingType", 2, backupPath.c_str()));
+        smoothingGamma  = SanitizeFontSmoothingContrast(GetPrivateProfileIntW(L"Desktop", L"FontSmoothingGamma", kDefaultFontSmoothingContrast, backupPath.c_str()));
+        smoothingOrient = SanitizeFontSmoothingOrientation(GetPrivateProfileIntW(L"Desktop", L"FontSmoothingOrientation", 1, backupPath.c_str()));
 
         // Restore exact backed-up Avalon.Graphics display subkeys/values
         wchar_t dispListBuf[1024]{};
@@ -394,6 +510,10 @@ bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
         }
     }
 
+    smoothingType   = SanitizeFontSmoothingType(smoothingType);
+    smoothingGamma  = SanitizeFontSmoothingContrast(smoothingGamma);
+    smoothingOrient = SanitizeFontSmoothingOrientation(smoothingOrient);
+
     HKEY hKey = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_WRITE, &hKey) == ERROR_SUCCESS) {
         RegSetValueExW(hKey, L"FontSmoothing", 0, REG_SZ,
@@ -408,11 +528,7 @@ bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
     }
 
     BOOL enableSmooth = (smoothing[0] != L'0');
-    const UINT flags = SPIF_UPDATEINIFILE | SPIF_SENDCHANGE;
-    SystemParametersInfoW(SPI_SETFONTSMOOTHING, enableSmooth, nullptr, flags);
-    SystemParametersInfoW(SPI_SETFONTSMOOTHINGTYPE, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(smoothingType)), flags);
-    SystemParametersInfoW(SPI_SETFONTSMOOTHINGCONTRAST, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(smoothingGamma)), flags);
-    SystemParametersInfoW(SPI_SETFONTSMOOTHINGORIENTATION, 0, reinterpret_cast<PVOID>(static_cast<ULONG_PTR>(smoothingOrient)), flags);
+    ApplyDesktopFontSmoothingAtomically(enableSmooth, smoothingType, smoothingGamma, smoothingOrient);
     return true;
 }
 

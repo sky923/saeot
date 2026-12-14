@@ -165,6 +165,10 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         LogDiagEvent(startEv, &shared);
     }
 
+    if (interactiveDesktopMode) {
+        NativeRegistryGuard::RepairInvalidSystemContrastIfNeeded();
+    }
+
     if (!healthy || bypassKeyHeld || !genSettings.enabled) {
         shared.SetEnabled(false);
         LogMessage(L"Service", L"Starting in %s (healthy=%d, bootBypassKey=%d, savedEnabled=%d).",

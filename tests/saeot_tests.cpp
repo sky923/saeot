@@ -120,6 +120,27 @@ static void TestSharedControlAndSafety() {
         avAlias.enableFontSmoothing == FALSE;
     CHECK(avalonOk, "Avalon.Graphics calibration (Light < Sequoia < Strong monotonic + LCD RGB/BGR + Aliased)");
 
+    // Java/JetBrains Swing WDesktopProperties.getDesktopAAHints() requires SPI_GETFONTSMOOTHINGCONTRAST / 10 in [100, 250]
+    // (i.e. Windows FontSmoothingGamma in [1000, 2200]); value 0 throws IllegalArgumentException on IDE startup.
+    UINT liveSpiContrast = 0;
+    NativeRegistryGuard::RepairInvalidSystemContrastIfNeeded();
+    const bool gotSpi = (SystemParametersInfoW(SPI_GETFONTSMOOTHINGCONTRAST, 0, &liveSpiContrast, 0) != FALSE);
+    const bool contrastSanitizeOk =
+        NativeRegistryGuard::SanitizeFontSmoothingContrast(0)    == 1200 &&
+        NativeRegistryGuard::SanitizeFontSmoothingContrast(999)  == 1200 &&
+        NativeRegistryGuard::SanitizeFontSmoothingContrast(2201) == 1200 &&
+        NativeRegistryGuard::SanitizeFontSmoothingContrast(1000) == 1000 &&
+        NativeRegistryGuard::SanitizeFontSmoothingContrast(1421) == 1421 &&
+        NativeRegistryGuard::SanitizeFontSmoothingContrast(2200) == 2200 &&
+        NativeRegistryGuard::SanitizeFontSmoothingType(0)        == FE_FONTSMOOTHINGCLEARTYPE &&
+        NativeRegistryGuard::SanitizeFontSmoothingType(1)        == FE_FONTSMOOTHINGSTANDARD &&
+        NativeRegistryGuard::SanitizeFontSmoothingType(2)        == FE_FONTSMOOTHINGCLEARTYPE &&
+        NativeRegistryGuard::SanitizeFontSmoothingOrientation(9) == FE_FONTSMOOTHINGORIENTATIONRGB &&
+        (avLight.gammaLevel / 10 >= 100 && avLight.gammaLevel / 10 <= 250) &&
+        (avStrong.gammaLevel / 10 >= 100 && avStrong.gammaLevel / 10 <= 250) &&
+        (!gotSpi || (liveSpiContrast >= 1000 && liveSpiContrast <= 2200));
+    CHECK(contrastSanitizeOk, "FontSmoothingGamma / LCD contrast sanitizer ([1000,2200] -> Java [100,220], rejects 0)");
+
     const std::wstring defInstallDir = GetDefaultOfficialInstallDir();
     const SaeotInstallStatus instSt = QuerySaeotInstallStatus(0);
     CHECK(defInstallDir.size() > 6 && defInstallDir.ends_with(L"\\saeot") &&

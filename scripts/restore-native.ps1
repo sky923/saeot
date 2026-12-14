@@ -91,6 +91,11 @@ foreach ($disp in $AvalonDisplays) {
     }
 }
 
+# Sanitize FontSmoothing values so invalid 0/out-of-range contrast can never crash Java/JetBrains Swing apps
+if ($FontSmoothingType -ne 1 -and $FontSmoothingType -ne 2) { $FontSmoothingType = 2 }
+if ($FontSmoothingGamma -lt 1000 -or $FontSmoothingGamma -gt 2200) { $FontSmoothingGamma = 1200 }
+if ($FontSmoothingOrientation -ne 0 -and $FontSmoothingOrientation -ne 1) { $FontSmoothingOrientation = 1 }
+
 $DesktopKey = "HKCU:\Control Panel\Desktop"
 Set-ItemProperty -Path $DesktopKey -Name "FontSmoothing" -Value $FontSmoothing
 Set-ItemProperty -Path $DesktopKey -Name "FontSmoothingType" -Value $FontSmoothingType -Type DWord
@@ -111,11 +116,13 @@ public static class SaeotNativeRestore {
         const uint SPI_SETFONTSMOOTHINGORIENTATION = 0x2013;
         const uint SPIF_UPDATEINIFILE = 0x01;
         const uint SPIF_SENDCHANGE = 0x02;
-        uint f = SPIF_UPDATEINIFILE | SPIF_SENDCHANGE;
-        SystemParametersInfo(SPI_SETFONTSMOOTHING, smooth ? 1u : 0u, IntPtr.Zero, f);
-        SystemParametersInfo(SPI_SETFONTSMOOTHINGTYPE, 0, new IntPtr(type), f);
-        SystemParametersInfo(SPI_SETFONTSMOOTHINGCONTRAST, 0, new IntPtr(gamma), f);
-        SystemParametersInfo(SPI_SETFONTSMOOTHINGORIENTATION, 0, new IntPtr(orient), f);
+        if (type != 1 && type != 2) type = 2;
+        if (gamma < 1000 || gamma > 2200) gamma = 1200;
+        if (orient != 0 && orient != 1) orient = 1;
+        SystemParametersInfo(SPI_SETFONTSMOOTHINGCONTRAST, 0, new IntPtr(gamma), SPIF_UPDATEINIFILE);
+        SystemParametersInfo(SPI_SETFONTSMOOTHINGORIENTATION, 0, new IntPtr(orient), SPIF_UPDATEINIFILE);
+        SystemParametersInfo(SPI_SETFONTSMOOTHINGTYPE, 0, new IntPtr(type), SPIF_UPDATEINIFILE);
+        SystemParametersInfo(SPI_SETFONTSMOOTHING, smooth ? 1u : 0u, IntPtr.Zero, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
     }
 }
 "@

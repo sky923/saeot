@@ -963,3 +963,20 @@
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 59/59 PASS · x86 59/59 PASS** (BattlEye `*_be.exe`/PUBG/EAC/폴더 마커 제외 및 실제 `CREATE_SUSPENDED` 자식 프로세스 감지 회귀 테스트 2건 추가) |
+
+---
+
+## 38. v1.4.28 Java/JetBrains IDE `KEY_TEXT_LCD_CONTRAST` (`0`) 시작 크래시 해결 (`2026-12-14`)
+
+### 38.1 핵심 변경 요약
+
+| 영역 | 문제 / 원인 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **`FontSmoothingGamma = 0` 백업·복원 차단 및 자가 치유** | `cttune.exe`를 실행하지 않은 Windows 11에서 `HKCU\Control Panel\Desktop\FontSmoothingGamma`가 `0`일 때 `BackupNativeSettingsIfNeeded()`가 `0`을 백업하고 `RestoreNativeWindowsSettings()` / `restore-native.ps1`가 `ClearType(2) + FontSmoothingGamma=0`으로 복원해, JetBrains IDE(IntelliJ/Rider/Android Studio) 및 Java Swing 앱의 `WDesktopProperties.getDesktopAAHints()`(`contrast / 10 ∈ [100, 250]`)에서 `IllegalArgumentException: 0 incompatible with Text-specific LCD contrast key` 크래시가 발생하던 문제 | `SanitizeFontSmoothingContrast()`(`[1000, 2200]` → Java `[100, 220]`, 범위 외 `1200` 치환) · `SanitizeFontSmoothingType()` · `SanitizeFontSmoothingOrientation()` 추가, 백업 시 `REG_DWORD` 타입 검증 + `SPI_GETFONTSMOOTHINGCONTRAST` 폴백 및 기존 `FontSmoothingGamma=0` 백업 파일 자동 치유, `RepairInvalidSystemContrastIfNeeded()`로 서비스(`saeot_svc`) · 대화형 트레이(`saeot_tray`) 시작 시 손상된 OS 대비값 자동 복구 (`src/common/saeot_safety.h`, `src/common/saeot_safety.cpp`, `src/service/main.cpp`, `src/tray/main.cpp`, `scripts/restore-native.ps1`) |
+| **원자적 `SystemParametersInfoW` 적용 순서** | `SPI_SETFONTSMOOTHINGTYPE`을 `SPI_SETFONTSMOOTHINGCONTRAST`보다 먼저 `SPIF_SENDCHANGE`로 호출해 실행 중인 Java/JetBrains 앱이 `(ClearType=2, contrast=0)` 중간 상태를 관측할 수 있던 문제 | `ApplyDesktopFontSmoothingAtomically()`에서 `CONTRAST` → `ORIENTATION` → `TYPE`을 `SPIF_UPDATEINIFILE`로 먼저 맞춘 뒤 마지막 `SPI_SETFONTSMOOTHING`에서만 단일 `SPIF_SENDCHANGE` 브로드캐스트 (`src/common/saeot_safety.cpp`, `scripts/restore-native.ps1`) |
+
+### 38.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 60/60 PASS · x86 60/60 PASS** (`FontSmoothingGamma` / LCD contrast `[1000, 2200]` 범위 강제, `0` 거부 및 라이브 `SPI_GETFONTSMOOTHINGCONTRAST` 검증 회귀 테스트 추가) |

@@ -46,11 +46,28 @@ struct AvalonDisplayParams {
 // Safely backs up and restores Windows native ClearType / FontSmoothing / Avalon.Graphics registry settings.
 class NativeRegistryGuard {
 public:
+    static constexpr DWORD kMinFontSmoothingContrast     = 1000u;
+    static constexpr DWORD kMaxFontSmoothingContrast     = 2200u;
+    static constexpr DWORD kDefaultFontSmoothingContrast = 1200u;
+
+    // Sanitizes FontSmoothingGamma / SPI_SETFONTSMOOTHINGCONTRAST into Windows' valid [1000, 2200] range
+    // (100..220 in OpenJDK/JetBrains RenderingHints.KEY_TEXT_LCD_CONTRAST) so invalid OS values like 0
+    // can never be backed up, written, or restored and crash Java/Swing/JetBrains IDEs.
+    static DWORD SanitizeFontSmoothingContrast(DWORD raw) noexcept;
+    static DWORD SanitizeFontSmoothingType(DWORD raw) noexcept;
+    static DWORD SanitizeFontSmoothingOrientation(DWORD raw) noexcept;
+
     // Computes macOS-calibrated Windows DirectWrite / Chrome Avalon.Graphics parameters for a SaeotConfig.
     static AvalonDisplayParams ComputeAvalonParamsForConfig(const SaeotConfig& cfg) noexcept;
 
-    // Saves current Windows ClearType & Avalon.Graphics settings if no backup exists yet.
+    // Saves current Windows ClearType & Avalon.Graphics settings if no backup exists yet
+    // (and self-heals any previously backed-up invalid FontSmoothingGamma such as 0).
     static bool BackupNativeSettingsIfNeeded();
+
+    // Checks live SPI_GETFONTSMOOTHINGCONTRAST & HKCU\Control Panel\Desktop\FontSmoothingGamma;
+    // if either is invalid (e.g. 0 on fresh Windows 11), repairs it to 1200 so Java/JetBrains apps never crash.
+    // Returns true if a repair was performed.
+    static bool RepairInvalidSystemContrastIfNeeded();
 
     // Configures Windows desktop FontSmoothing + Avalon.Graphics (GammaLevel, EnhancedContrastLevel,
     // GrayscaleEnhancedContrastLevel, ClearTypeLevel, PixelStructure) for macOS-consistent Chrome/DirectWrite rendering.
