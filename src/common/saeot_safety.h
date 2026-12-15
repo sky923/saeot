@@ -60,7 +60,7 @@ public:
     // Computes macOS-calibrated Windows DirectWrite / Chrome Avalon.Graphics parameters for a SaeotConfig.
     static AvalonDisplayParams ComputeAvalonParamsForConfig(
         const SaeotConfig& cfg,
-        SaeotChromiumBoostMode boostMode = kChromiumBoostHanjaOnly) noexcept;
+        SaeotChromiumBoostMode boostMode = kChromiumBoostOff) noexcept;
 
     // Saves current Windows ClearType & Avalon.Graphics settings if no backup exists yet
     // (and self-heals any previously backed-up invalid FontSmoothingGamma such as 0).
@@ -75,7 +75,7 @@ public:
     // GrayscaleEnhancedContrastLevel, ClearTypeLevel, PixelStructure) for macOS-consistent Chrome/DirectWrite rendering.
     static bool ApplyMacOSFriendlyDesktopSmoothing(
         const SaeotConfig& cfg,
-        SaeotChromiumBoostMode boostMode = kChromiumBoostHanjaOnly);
+        SaeotChromiumBoostMode boostMode = kChromiumBoostOff);
     static bool ApplyMacOSFriendlyDesktopSmoothing();
 
     // Restores the exact backed-up Windows native ClearType & Avalon.Graphics settings cleanly.

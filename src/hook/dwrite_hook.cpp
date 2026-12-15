@@ -919,7 +919,7 @@ static IDWriteFactory* GetIsolatedFactoryForEbdtRedirect() {
 static SaeotChromiumBoostMode GetActiveChromiumBoostMode() noexcept {
     return GetHookState().shared.IsValid()
         ? GetHookState().shared.GetChromiumBoostMode()
-        : kChromiumBoostHanjaOnly;
+        : kChromiumBoostOff;
 }
 
 static bool ResolveEbdtStrippedPathForLocalKey(

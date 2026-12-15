@@ -71,10 +71,10 @@ std::wstring UnescapeValue(const std::wstring& s) {
 
 void PopulateBuiltInKorean(StringMap& m) {
     m["app.name"]               = L"새옷 (saeot)";
-    m["app.title"]              = L"새옷 (saeot) [실험적 버전] — macOS 폰트 엔진";
-    m["app.title.active"]       = L"새옷 (saeot) [실험적 버전 · 활성 · %s]";
-    m["app.title.inactive"]     = L"새옷 (saeot) [실험적 버전 · 비활성 · Windows 기본]";
-    m["app.title.stopped"]      = L"새옷 (saeot) [실험적 버전 · 엔진 미실행]";
+    m["app.title"]              = L"새옷 (saeot) — macOS 폰트 엔진";
+    m["app.title.active"]       = L"새옷 (saeot) [활성 · %s]";
+    m["app.title.inactive"]     = L"새옷 (saeot) [비활성 · Windows 기본]";
+    m["app.title.stopped"]      = L"새옷 (saeot) [엔진 미실행]";
     m["lang.auto"]              = L"자동 (시스템 언어)";
     m["theme.auto"]             = L"시스템 설정에 따르기";
     m["theme.light"]            = L"라이트 (Light)";
@@ -113,9 +113,17 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["lcdfilter.none"]         = L"없음 (None · 원시)";
 
     // Chromium CIG boost scope
-    m["chromium_boost.hanja"]   = L"한자(중/일)만 선명하게 (권장)";
-    m["chromium_boost.all"]     = L"모든 문자 진하게 (전역 감마)";
     m["chromium_boost.off"]     = L"꺼짐 (기본 균형)";
+    m["chromium_boost.hanja"]   = L"한자만 선명하게";
+    m["chromium_boost.all"]     = L"모든 문자 진하게 (전역 감마)";
+
+    // Update channels
+    m["channel.release"]        = L"안정 버전 (Release)";
+    m["channel.beta"]           = L"베타 버전 (Beta · 테스트)";
+    m["channel.short.release"]  = L"Release";
+    m["channel.short.beta"]     = L"Beta";
+    m["channel.kind.release"]   = L"안정";
+    m["channel.kind.beta"]      = L"베타";
 
     // Tray tips & balloons
     m["tray.tip.active"]        = L"새옷 (saeot) ● 활성 (%s) | %s";
@@ -170,7 +178,8 @@ void PopulateBuiltInKorean(StringMap& m) {
 
     // GUI Control Panel
     m["gui.banner.active"]      = L"새옷 (saeot) macOS 폰트 활성화됨";
-    m["gui.banner.version"]     = L"v%s · 실험적 버전";
+    m["gui.banner.version"]     = L"v%s · Release";
+    m["gui.banner.version_beta"]= L"v%s · Beta";
     m["gui.banner.inactive"]    = L"비활성 — Windows 기본 폰트 사용 중";
     m["gui.banner.stopped"]     = L"백그라운드 엔진 미실행 — 아래 버튼을 눌러 시작하세요";
     m["gui.sub.active"]         = L"픽셀: %s   |   권한: %s   |   적용 앱: %ld개";
@@ -189,6 +198,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.lbl.language"]       = L"언어 (Language):";
     m["gui.lbl.theme"]          = L"UI 테마:";
     m["gui.lbl.chromium_boost"] = L"크로미움 보강:";
+    m["gui.lbl.update_channel"] = L"업데이트 채널:";
     m["gui.chk.color_emoji"]    = L"컬러 이모지 적용";
     m["gui.chk.titlebar_emoji"] = L"레거시 타이틀바 컬러 이모지";
     m["gui.chk.ignore_ebdt"]    = L"EBDT 내장 비트맵 무시 (윤곽선)";
@@ -231,11 +241,17 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.diag.btn_terms"]        = L"사용자 약관...";
     m["gui.upd.btn_check"]         = L"업데이트 확인...";
     m["gui.upd.btn_avail"]         = L"업데이트 (v%s)";
+    m["gui.upd.ind_avail"]         = L"★ [%s 채널] 새 업데이트 사용 가능: %s (%s) — 현재 v%s";
+    m["gui.upd.ind_uptodate"]      = L"[%s 채널] 최신 버전 사용 중 (현재 v%s · 최신 %s)";
+    m["gui.upd.ind_none"]          = L"[%s 채널] 상위 배포 버전 없음 (현재 v%s)";
+    m["gui.upd.ind_checking"]      = L"[%s 채널] 업데이트 확인 중... (현재 v%s)";
+    m["gui.upd.ind_err"]           = L"[%s 채널] 업데이트 확인 실패 — 오른쪽 버튼으로 다시 확인";
     m["gui.upd.dlg_title"]         = L"새옷 (saeot) — 업데이트 확인 및 업그레이드";
     m["gui.upd.checking"]          = L"GitHub Releases에서 최신 버전을 확인하는 중...";
-    m["gui.upd.uptodate_hdr"]      = L"최신 버전을 사용 중입니다";
+    m["gui.upd.uptodate_hdr"]      = L"최신 버전을 사용 중입니다 (%s 채널)";
     m["gui.upd.uptodate_sub"]      = L"현재 설치 버전: v%s  |  최신 릴리스: %s (%s)";
-    m["gui.upd.avail_hdr"]         = L"새 버전이 있습니다: %s";
+    m["gui.upd.uptodate_none_sub"] = L"현재 설치 버전: v%s  |  선택한 채널에 더 높은 릴리스가 없습니다";
+    m["gui.upd.avail_hdr"]         = L"새 버전이 있습니다 (%s 채널): %s";
     m["gui.upd.avail_sub"]         = L"현재 버전: v%s  →  새 버전: %s (%s)  |  패키지: %.2f MB";
     m["gui.upd.err_hdr"]           = L"업데이트 확인에 실패했습니다";
     m["gui.upd.downloading"]       = L"설치 패키지 다운로드 중... (%d%%)";
@@ -318,7 +334,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.footer"]             = L"긴급 복구: Ctrl+Alt+Shift+F12  |  트레이 색상: 초록(활성)·회색(비활성)·주황(중지)  |  설정 자동 저장";
 
     // CLI
-    m["cli.banner"]             = L"  새옷 (saeot) v%s [실험적 버전] — Windows 11용 macOS 폰트 & 컬러 이모지 컨트롤러";
+    m["cli.banner"]             = L"  새옷 (saeot) v%s [%s] — Windows 11용 macOS 폰트 & 컬러 이모지 컨트롤러";
     m["cli.priv.admin"]         = L"[관리자 권한] — 전체 Windows 11 UI 적용 및 최고 권한 설치 가능";
     m["cli.priv.user"]          = L"[일반 사용자 권한] — 일반 앱 제어 가능 (전체 UI/자동 시작 등록은 관리자 권한 권장)";
     m["cli.priv.line"]          = L"  현재 터미널 권한: %s\n";
@@ -333,7 +349,8 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli subpixel <단계>   서브픽셀 위치: 1|2|4|8                   [일반 권한]\n"
         L"  saeot_cli lcdfilter <모드>  LCD 필터: light|default|none             [일반 권한]\n"
         L"  saeot_cli ebdt <옵션>       EBDT 무시: on|off|list|cache|refresh     [일반 권한]\n"
-        L"  saeot_cli chromium-boost <m> 크로미움 보강: hanja|all|off            [일반 권한]\n"
+        L"  saeot_cli chromium-boost <m> 크로미움 보강: off|hanja|all            [일반 권한]\n"
+        L"  saeot_cli channel <채널>    업데이트 채널: release|beta              [일반 권한]\n"
         L"  saeot_cli diagnose [필터]   실행 중 앱별 서브시스템·엔진·훅 상태 진단 [일반 권한]\n"
         L"  saeot_cli logs [clear]      호환성 진단 로그(JSONL) 확인 및 초기화   [일반 권한]\n"
         L"  saeot_cli update            GitHub Releases 최신 버전 확인           [일반 권한]\n"
@@ -374,6 +391,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.status.tb_off"]      = L" 꺼짐";
     m["cli.status.ebdt"]        = L"  EBDT 무시:      %s\n";
     m["cli.status.chromium_boost"] = L"  크로미움 보강:  %s (%s)\n";
+    m["cli.status.channel"]     = L"  업데이트 채널:  %s (%s)\n";
     m["cli.status.ebdt_on"]     = L"켜짐 (내장 비트맵 무시 · 부드러운 윤곽선 렌더링)";
     m["cli.status.ebdt_off"]    = L"꺼짐 (폰트 내장 비트맵 스트라이크 사용)";
     m["cli.status.ebdt_mirror_valid"]   = L"  EBDT 미러:      ● 유효 · 폰트별 미러 선택 활성 (%zu/%zu 캐시 검증됨 | Edge/Chrome 선택 %lld회)\n";
@@ -415,7 +433,10 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.msg.theme_ok"]       = L"[saeot] UI 테마 저장 및 적용 완료: %s (현재 활성: %s)\n";
     m["cli.msg.theme_err"]      = L"[오류] 알 수 없는 UI 테마 '%s' (사용 가능: auto | system | light | dark)\n";
     m["cli.msg.chromium_boost_ok"]  = L"[saeot] 크로미움 브라우저 글꼴 보강 모드 저장 및 적용 완료: %s (%s)\n";
-    m["cli.msg.chromium_boost_err"] = L"[오류] 알 수 없는 크로미움 보강 모드 '%s' (사용 가능: hanja | all | off)\n";
+    m["cli.msg.chromium_boost_err"] = L"[오류] 알 수 없는 크로미움 보강 모드 '%s' (사용 가능: off | hanja | all)\n";
+    m["cli.msg.channel_ok"]         = L"[saeot] 업데이트 채널 저장 완료: %s (%s)\n";
+    m["cli.msg.channel_err"]        = L"[오류] 알 수 없는 업데이트 채널 '%s' (사용 가능: release | beta)\n";
+    m["cli.msg.update_banner"]      = L"  ★ [업데이트 · %s 채널] 새 버전 %s (%s) 사용 가능 (현재 v%s) — 'saeot_cli upgrade'로 업그레이드\n";
     m["cli.msg.install_user"]   = L"\n[권한 안내] 일반 사용자 권한으로 설치 중입니다. 전체 Windows 11 UI 적용은 관리자 PowerShell 실행을 권장합니다.\n\n";
     m["cli.msg.install_admin"]  = L"[saeot] ★ 관리자 권한 자동 실행 작업 등록 완료 (Task Scheduler /RL HIGHEST: %d/%d).\n";
     m["cli.msg.install_hkcu"]   = L"[saeot] 일반 권한 자동 실행 등록 완료 (HKCU\\Run).\n";
@@ -427,10 +448,10 @@ void PopulateBuiltInKorean(StringMap& m) {
 
 void PopulateBuiltInEnglish(StringMap& m) {
     m["app.name"]               = L"saeot (새옷)";
-    m["app.title"]              = L"saeot [Experimental] — macOS Font Rendering Engine";
-    m["app.title.active"]       = L"saeot [Experimental · Active · %s]";
-    m["app.title.inactive"]     = L"saeot [Experimental · Paused · Windows Native]";
-    m["app.title.stopped"]      = L"saeot [Experimental · Engine Stopped]";
+    m["app.title"]              = L"saeot — macOS Font Rendering Engine";
+    m["app.title.active"]       = L"saeot [Active · %s]";
+    m["app.title.inactive"]     = L"saeot [Paused · Windows Native]";
+    m["app.title.stopped"]      = L"saeot [Engine Stopped]";
     m["lang.auto"]              = L"Auto (System Language)";
     m["theme.auto"]             = L"Follow System";
     m["theme.light"]            = L"Light";
@@ -469,9 +490,17 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["lcdfilter.none"]         = L"None (Raw Subpixel)";
 
     // Chromium CIG boost scope
-    m["chromium_boost.hanja"]   = L"CJK Hanja/Kanji Only (Recommended)";
-    m["chromium_boost.all"]     = L"All Characters (Global Gamma)";
     m["chromium_boost.off"]     = L"Off (Balanced Default)";
+    m["chromium_boost.hanja"]   = L"Hanja Only (Sharp Ideographs)";
+    m["chromium_boost.all"]     = L"All Characters (Global Gamma)";
+
+    // Update channels
+    m["channel.release"]        = L"Release (Stable)";
+    m["channel.beta"]           = L"Beta (Unstable / Pre-release)";
+    m["channel.short.release"]  = L"Release";
+    m["channel.short.beta"]     = L"Beta";
+    m["channel.kind.release"]   = L"stable";
+    m["channel.kind.beta"]      = L"beta";
 
     // Tray tips & balloons
     m["tray.tip.active"]        = L"saeot ● Active (%s) | %s";
@@ -526,7 +555,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
 
     // GUI Control Panel
     m["gui.banner.active"]      = L"saeot macOS Font Rendering Active";
-    m["gui.banner.version"]     = L"v%s · Experimental";
+    m["gui.banner.version"]     = L"v%s · Release";
+    m["gui.banner.version_beta"]= L"v%s · Beta";
     m["gui.banner.inactive"]    = L"Paused — Using Windows Native Fonts";
     m["gui.banner.stopped"]     = L"Background Engine Stopped — Click below to start";
     m["gui.sub.active"]         = L"Pixel: %s   |   Privilege: %s   |   Apps: %ld";
@@ -545,6 +575,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.lbl.language"]       = L"Language:";
     m["gui.lbl.theme"]          = L"UI Theme:";
     m["gui.lbl.chromium_boost"] = L"Chromium Boost:";
+    m["gui.lbl.update_channel"] = L"Update Channel:";
     m["gui.chk.color_emoji"]    = L"Enable Color Emoji";
     m["gui.chk.titlebar_emoji"] = L"Legacy Titlebar Color Emoji";
     m["gui.chk.ignore_ebdt"]    = L"Ignore EBDT Bitmaps (Outlines)";
@@ -587,11 +618,17 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.diag.btn_terms"]        = L"User Terms...";
     m["gui.upd.btn_check"]         = L"Check Updates...";
     m["gui.upd.btn_avail"]         = L"Upgrade (v%s)";
+    m["gui.upd.ind_avail"]         = L"★ [%s Channel] Update available: %s (%s) — Installed v%s";
+    m["gui.upd.ind_uptodate"]      = L"[%s Channel] Up to date (Installed v%s · Latest %s)";
+    m["gui.upd.ind_none"]          = L"[%s Channel] No newer release published yet (Installed v%s)";
+    m["gui.upd.ind_checking"]      = L"[%s Channel] Checking for updates... (Installed v%s)";
+    m["gui.upd.ind_err"]           = L"[%s Channel] Update check failed — Click right to retry";
     m["gui.upd.dlg_title"]         = L"saeot — Check for Updates & Upgrade";
     m["gui.upd.checking"]          = L"Checking GitHub Releases for a newer version...";
-    m["gui.upd.uptodate_hdr"]      = L"You are running the latest version";
+    m["gui.upd.uptodate_hdr"]      = L"You are running the latest version (%s channel)";
     m["gui.upd.uptodate_sub"]      = L"Installed: v%s  |  Latest release: %s (%s)";
-    m["gui.upd.avail_hdr"]         = L"New version available: %s";
+    m["gui.upd.uptodate_none_sub"] = L"Installed: v%s  |  No newer release published on this channel yet";
+    m["gui.upd.avail_hdr"]         = L"New version available (%s channel): %s";
     m["gui.upd.avail_sub"]         = L"Installed: v%s  →  Latest: %s (%s)  |  Size: %.2f MB";
     m["gui.upd.err_hdr"]           = L"Failed to check for updates";
     m["gui.upd.downloading"]       = L"Downloading installer package... (%d%%)";
@@ -674,7 +711,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.footer"]             = L"Emergency Revert: Ctrl+Alt+Shift+F12  |  Tray: Green(Active)·Gray(Paused)·Amber(Stopped)  |  Auto-Saved";
 
     // CLI
-    m["cli.banner"]             = L"  saeot (새옷) v%s [Experimental] — macOS Font Rendering & Color Emoji Controller for Windows 11";
+    m["cli.banner"]             = L"  saeot (새옷) v%s [%s] — macOS Font Rendering & Color Emoji Controller for Windows 11";
     m["cli.priv.admin"]         = L"[Administrator] — Full Windows 11 UI coverage & elevated startup install available";
     m["cli.priv.user"]          = L"[Standard User] — Desktop app control ready (Admin recommended for WinUI/UWP & install)";
     m["cli.priv.line"]          = L"  Terminal Privilege: %s\n";
@@ -689,7 +726,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli subpixel <n>      Subpixel positioning: 1|2|4|8            [Standard User]\n"
         L"  saeot_cli lcdfilter <mode>  LCD filter: light|default|none           [Standard User]\n"
         L"  saeot_cli ebdt <opt>        Ignore EBDT: on|off|list|cache|refresh   [Standard User]\n"
-        L"  saeot_cli chromium-boost <m> Chromium boost: hanja|all|off           [Standard User]\n"
+        L"  saeot_cli chromium-boost <m> Chromium boost: off|hanja|all           [Standard User]\n"
+        L"  saeot_cli channel <ch>      Update channel: release|beta             [Standard User]\n"
         L"  saeot_cli diagnose [filter] Inspect app subsystem, engines & hook    [Standard User]\n"
         L"  saeot_cli logs [clear]      View or clear diagnostic JSONL logs      [Standard User]\n"
         L"  saeot_cli update            Check GitHub Releases for newer version  [Standard User]\n"
@@ -730,6 +768,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.status.tb_off"]      = L"Disabled";
     m["cli.status.ebdt"]        = L"  Ignore EBDT:    %s\n";
     m["cli.status.chromium_boost"] = L"  Chromium Boost: %s (%s)\n";
+    m["cli.status.channel"]     = L"  Update Channel: %s (%s)\n";
     m["cli.status.ebdt_on"]     = L"Enabled (Ignore embedded bitmaps · smooth vector outlines)";
     m["cli.status.ebdt_off"]    = L"Disabled (Use embedded bitmap strikes when present)";
     m["cli.status.ebdt_mirror_valid"]   = L"  EBDT Mirrors:   ● Valid · Per-font mirror active (%zu/%zu cached & verified | Edge/Chrome hits: %lld)\n";
@@ -771,7 +810,10 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.msg.theme_ok"]       = L"[saeot] UI theme saved & applied: %s (Active: %s)\n";
     m["cli.msg.theme_err"]      = L"[Error] Unknown UI theme '%s' (available: auto | system | light | dark)\n";
     m["cli.msg.chromium_boost_ok"]  = L"[saeot] Chromium browser boost mode saved & applied: %s (%s)\n";
-    m["cli.msg.chromium_boost_err"] = L"[Error] Unknown Chromium boost mode '%s' (available: hanja | all | off)\n";
+    m["cli.msg.chromium_boost_err"] = L"[Error] Unknown Chromium boost mode '%s' (available: off | hanja | all)\n";
+    m["cli.msg.channel_ok"]         = L"[saeot] Update channel saved: %s (%s)\n";
+    m["cli.msg.channel_err"]        = L"[Error] Unknown update channel '%s' (available: release | beta)\n";
+    m["cli.msg.update_banner"]      = L"  ★ [Update · %s channel] New version %s (%s) available (installed v%s) — run 'saeot_cli upgrade'\n";
     m["cli.msg.install_user"]   = L"\n[Privilege Note] Installing as Standard User. Run in an Admin PowerShell for full Windows 11 UI coverage.\n\n";
     m["cli.msg.install_admin"]  = L"[saeot] ★ Registered elevated startup tasks (Task Scheduler /RL HIGHEST: %d/%d).\n";
     m["cli.msg.install_hkcu"]   = L"[saeot] Registered user startup entry (HKCU\\Run).\n";

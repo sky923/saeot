@@ -26,7 +26,7 @@ namespace saeot {
 namespace {
 
 constexpr wchar_t kGitHubApiHost[]     = L"api.github.com";
-constexpr wchar_t kGitHubReleasesUri[] = L"/repos/sky923/saeot/releases?per_page=10";
+constexpr wchar_t kGitHubReleasesUri[] = L"/repos/sky923/saeot/releases?per_page=30";
 
 std::wstring ToLowerW(std::wstring s) {
     std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) {
@@ -301,7 +301,8 @@ bool WinHttpGetInternal(
     std::string* outMemoryBody,
     HANDLE hOutputFile,
     std::wstring& outError,
-    const DownloadProgressCallback& onProgress = nullptr)
+    const DownloadProgressCallback& onProgress = nullptr,
+    DWORD timeoutMs = 10000)
 {
     URL_COMPONENTS uc{};
     uc.dwStructSize = sizeof(uc);
@@ -333,7 +334,10 @@ bool WinHttpGetInternal(
         return false;
     }
 
-    WinHttpSetTimeouts(hSession, 10000, 10000, 15000, 30000);
+    const DWORD effTimeout = (timeoutMs >= 500u) ? timeoutMs : 500u;
+    const DWORD recvTimeout = (hOutputFile != INVALID_HANDLE_VALUE) ? std::max<DWORD>(effTimeout, 30000u) : effTimeout;
+    WinHttpSetTimeouts(hSession, static_cast<int>(effTimeout), static_cast<int>(effTimeout),
+                       static_cast<int>(effTimeout), static_cast<int>(recvTimeout));
     DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
     WinHttpSetOption(hSession, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
 
@@ -512,6 +516,67 @@ std::wstring GetPendingUpgradeReportUserFallbackPath() {
     return GetSaeotUserDataDir() + L"\\pending_upgrade_report.ini";
 }
 
+std::wstring GetUpdateCacheIniPath() {
+    return GetSaeotUserDataDir() + L"\\update_cache.ini";
+}
+
+uint64_t GetCurrentUtcSeconds() noexcept {
+    FILETIME ft{};
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER u{};
+    u.LowPart  = ft.dwLowDateTime;
+    u.HighPart = ft.dwHighDateTime;
+    return u.QuadPart / 10000000ULL;
+}
+
+std::vector<std::wstring> SplitDotIdentifiers(const std::wstring& pre) {
+    std::vector<std::wstring> parts;
+    size_t start = 0;
+    while (start <= pre.size()) {
+        size_t dot = pre.find(L'.', start);
+        if (dot == std::wstring::npos) {
+            parts.push_back(ToLowerW(pre.substr(start)));
+            break;
+        }
+        parts.push_back(ToLowerW(pre.substr(start, dot - start)));
+        start = dot + 1;
+    }
+    return parts;
+}
+
+bool IsAllDigitsW(const std::wstring& s) noexcept {
+    if (s.empty()) return false;
+    for (wchar_t c : s) {
+        if (!std::iswdigit(c)) return false;
+    }
+    return true;
+}
+
+int ComparePreReleaseIds(const std::wstring& aPre, const std::wstring& bPre) {
+    if (aPre.empty() && bPre.empty()) return 0;
+    if (aPre.empty()) return -1;
+    if (bPre.empty()) return 1;
+    const auto pa = SplitDotIdentifiers(aPre);
+    const auto pb = SplitDotIdentifiers(bPre);
+    const size_t n = std::min(pa.size(), pb.size());
+    for (size_t i = 0; i < n; ++i) {
+        if (pa[i] == pb[i]) continue;
+        const bool aNum = IsAllDigitsW(pa[i]);
+        const bool bNum = IsAllDigitsW(pb[i]);
+        if (aNum && bNum) {
+            const uint64_t av = _wcstoui64(pa[i].c_str(), nullptr, 10);
+            const uint64_t bv = _wcstoui64(pb[i].c_str(), nullptr, 10);
+            if (av != bv) return (av < bv) ? -1 : 1;
+        } else if (aNum != bNum) {
+            return aNum ? -1 : 1; // SemVer 2.0.0: numeric identifiers have lower precedence than non-numeric
+        } else {
+            return (pa[i] < pb[i]) ? -1 : 1;
+        }
+    }
+    if (pa.size() != pb.size()) return (pa.size() < pb.size()) ? -1 : 1;
+    return 0;
+}
+
 } // namespace
 
 const wchar_t* GetUpdaterArchTagW() noexcept {
@@ -554,6 +619,12 @@ SaeotSemVer ParseSemVer(const std::wstring& verStr) noexcept {
     }
     if (i < verStr.size() && verStr[i] == L'-') {
         out.isPreRelease = true;
+        ++i;
+        size_t endPre = i;
+        while (endPre < verStr.size() && verStr[endPre] != L'+' && !std::iswspace(verStr[endPre])) {
+            ++endPre;
+        }
+        out.preRelease = verStr.substr(i, endPre - i);
     }
     out.valid = true;
     return out;
@@ -566,6 +637,9 @@ int CompareSemVer(const SaeotSemVer& a, const SaeotSemVer& b) noexcept {
     if (a.isPreRelease != b.isPreRelease) {
         return a.isPreRelease ? -1 : 1; // Stable > prerelease for same numeric version
     }
+    if (a.isPreRelease && b.isPreRelease) {
+        return ComparePreReleaseIds(a.preRelease, b.preRelease);
+    }
     return 0;
 }
 
@@ -573,9 +647,11 @@ bool ParseGitHubReleasesJson(
     const std::string& jsonUtf8,
     const std::wstring& currentVersion,
     const std::wstring& archTag,
-    UpdateCheckResult& outResult)
+    UpdateCheckResult& outResult,
+    SaeotUpdateChannel channel)
 {
     outResult = {};
+    outResult.channel = channel;
     outResult.currentVersion = currentVersion;
 
     JsonScanner js{ jsonUtf8, 0 };
@@ -604,20 +680,31 @@ bool ParseGitHubReleasesJson(
     }
 
     if (releases.empty()) {
-        outResult.errorMessage = L"No published releases found on GitHub";
-        return false;
+        outResult.ok = true;
+        outResult.updateAvailable = false;
+        return true;
     }
 
     const std::wstring setupSuffixLower = L"-win11-" + ToLowerW(archTag) + L"-setup.exe";
 
     const ParsedRelease* bestRel = nullptr;
     SaeotSemVer bestVer{};
+    bool bestIsPre = false;
     const ParsedAsset* bestSetupAsset = nullptr;
     const ParsedAsset* bestShaAsset = nullptr;
 
     for (const auto& rel : releases) {
         SaeotSemVer sv = ParseSemVer(rel.tagName);
         if (!sv.valid) continue;
+
+        const bool relIsPre = rel.prerelease || sv.isPreRelease;
+        sv.isPreRelease = relIsPre;
+
+        // Release channel strictly accepts ONLY stable (non-prerelease) releases.
+        // Beta channel accepts BOTH release (stable) and beta (unstable) releases and picks highest SemVer.
+        if (channel == kUpdateChannelRelease && relIsPre) {
+            continue;
+        }
 
         const ParsedAsset* foundSetup = nullptr;
         const ParsedAsset* foundSha = nullptr;
@@ -632,27 +719,34 @@ bool ParseGitHubReleasesJson(
             }
         }
 
-        // Prefer releases with a matching setup installer asset; compare SemVer numerically
+        // Prefer releases with a matching setup installer asset; compare SemVer 2.0 numerically
         const bool betterAssetMatch = (foundSetup != nullptr && bestSetupAsset == nullptr);
         const bool sameAssetClass   = ((foundSetup != nullptr) == (bestSetupAsset != nullptr));
         if (!bestRel || betterAssetMatch || (sameAssetClass && CompareSemVer(sv, bestVer) > 0)) {
             bestRel        = &rel;
             bestVer        = sv;
+            bestIsPre      = relIsPre;
             bestSetupAsset = foundSetup;
             bestShaAsset   = foundSha;
         }
     }
 
     if (!bestRel) {
-        outResult.errorMessage = L"No valid version tags found in GitHub Releases";
-        return false;
+        // Valid GitHub response, simply no release published on this channel yet (e.g. Release channel)
+        outResult.ok = true;
+        outResult.updateAvailable = false;
+        return true;
     }
 
-    outResult.ok             = true;
-    outResult.latestTag      = bestRel->tagName;
-    outResult.latestVersion  = std::to_wstring(bestVer.major) + L"." +
-                               std::to_wstring(bestVer.minor) + L"." +
-                               std::to_wstring(bestVer.patch);
+    outResult.ok                 = true;
+    outResult.latestIsPreRelease = bestIsPre;
+    outResult.latestTag          = bestRel->tagName;
+    outResult.latestVersion      = std::to_wstring(bestVer.major) + L"." +
+                                   std::to_wstring(bestVer.minor) + L"." +
+                                   std::to_wstring(bestVer.patch);
+    if (bestVer.isPreRelease && !bestVer.preRelease.empty()) {
+        outResult.latestVersion += L"-" + bestVer.preRelease;
+    }
     outResult.publishedAt    = (bestRel->publishedAt.size() >= 10)
         ? bestRel->publishedAt.substr(0, 10)
         : bestRel->publishedAt;
@@ -666,39 +760,120 @@ bool ParseGitHubReleasesJson(
         outResult.sha256SumsUrl = bestShaAsset->downloadUrl;
     }
 
-    // Current version is experimental when tag carries "-experimental" -> compare purely numeric (major,minor,patch)
-    // unless numeric parts are identical and latest is a stable non-prerelease promotion!
     SaeotSemVer curVer = ParseSemVer(currentVersion);
     if (curVer.valid) {
-        // Current builds are experimental unless explicitly promoted; treat same numeric version with
-        // prerelease tag as up-to-date so v1.4.19 doesn't infinitely offer v1.4.19-experimental.
-        if (bestVer.major != curVer.major || bestVer.minor != curVer.minor || bestVer.patch != curVer.patch) {
-            SaeotSemVer curNum = curVer; curNum.isPreRelease = false;
-            SaeotSemVer latNum = bestVer; latNum.isPreRelease = false;
-            outResult.updateAvailable = (CompareSemVer(latNum, curNum) > 0);
-        } else {
-            outResult.updateAvailable = (!bestVer.isPreRelease && curVer.isPreRelease);
-        }
+        outResult.updateAvailable = (CompareSemVer(bestVer, curVer) > 0);
     }
 
     return true;
 }
 
-UpdateCheckResult CheckForLatestRelease() {
+void SaveCachedUpdateCheck(const UpdateCheckResult& result) {
+    if (!result.ok) return;
+    const std::wstring path = GetUpdateCacheIniPath();
+    const std::wstring sec = (result.channel == kUpdateChannelBeta) ? L"Channel_beta" : L"Channel_release";
+    const uint64_t nowSec = GetCurrentUtcSeconds();
+
+    wchar_t numBuf[64]{};
+    swprintf_s(numBuf, L"%llu", static_cast<unsigned long long>(nowSec));
+    WritePrivateProfileStringW(sec.c_str(), L"CheckedUtcSec", numBuf, path.c_str());
+    WritePrivateProfileStringW(sec.c_str(), L"CurrentVersion", result.currentVersion.c_str(), path.c_str());
+    WritePrivateProfileStringW(sec.c_str(), L"UpdateAvailable", result.updateAvailable ? L"1" : L"0", path.c_str());
+    WritePrivateProfileStringW(sec.c_str(), L"LatestIsPreRelease", result.latestIsPreRelease ? L"1" : L"0", path.c_str());
+    WritePrivateProfileStringW(sec.c_str(), L"LatestTag", result.latestTag.c_str(), path.c_str());
+    WritePrivateProfileStringW(sec.c_str(), L"LatestVersion", result.latestVersion.c_str(), path.c_str());
+    WritePrivateProfileStringW(sec.c_str(), L"PublishedAt", result.publishedAt.c_str(), path.c_str());
+    WritePrivateProfileStringW(sec.c_str(), L"ReleaseUrl", result.releaseUrl.c_str(), path.c_str());
+    WritePrivateProfileStringW(sec.c_str(), L"SetupAssetName", result.setupAssetName.c_str(), path.c_str());
+    WritePrivateProfileStringW(sec.c_str(), L"SetupDownloadUrl", result.setupDownloadUrl.c_str(), path.c_str());
+    swprintf_s(numBuf, L"%llu", static_cast<unsigned long long>(result.setupSizeBytes));
+    WritePrivateProfileStringW(sec.c_str(), L"SetupSizeBytes", numBuf, path.c_str());
+    WritePrivateProfileStringW(sec.c_str(), L"Sha256SumsUrl", result.sha256SumsUrl.c_str(), path.c_str());
+}
+
+bool LoadCachedUpdateCheck(
+    SaeotUpdateChannel channel,
+    uint64_t maxAgeSeconds,
+    UpdateCheckResult& outResult)
+{
+    outResult = {};
+    outResult.channel = channel;
+    outResult.currentVersion = kAppVersionW;
+
+    const std::wstring path = GetUpdateCacheIniPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+
+    const std::wstring sec = (channel == kUpdateChannelBeta) ? L"Channel_beta" : L"Channel_release";
+    auto readStr = [&](const wchar_t* key) -> std::wstring {
+        wchar_t buf[1024]{};
+        DWORD n = GetPrivateProfileStringW(sec.c_str(), key, L"", buf, _countof(buf), path.c_str());
+        return std::wstring(buf, n);
+    };
+
+    const std::wstring tsStr = readStr(L"CheckedUtcSec");
+    if (tsStr.empty()) return false;
+    const uint64_t checkedSec = _wcstoui64(tsStr.c_str(), nullptr, 10);
+    const uint64_t nowSec = GetCurrentUtcSeconds();
+    if (checkedSec == 0 || nowSec < checkedSec || (nowSec - checkedSec) > maxAgeSeconds) {
+        return false;
+    }
+
+    const std::wstring cachedCur = readStr(L"CurrentVersion");
+    if (_wcsicmp(cachedCur.c_str(), kAppVersionW) != 0) {
+        return false; // Installed version changed since cache was written
+    }
+
+    outResult.ok                 = true;
+    outResult.updateAvailable    = (GetPrivateProfileIntW(sec.c_str(), L"UpdateAvailable", 0, path.c_str()) != 0);
+    outResult.latestIsPreRelease = (GetPrivateProfileIntW(sec.c_str(), L"LatestIsPreRelease", 0, path.c_str()) != 0);
+    outResult.latestTag          = readStr(L"LatestTag");
+    outResult.latestVersion      = readStr(L"LatestVersion");
+    outResult.publishedAt        = readStr(L"PublishedAt");
+    outResult.releaseUrl         = readStr(L"ReleaseUrl");
+    outResult.setupAssetName     = readStr(L"SetupAssetName");
+    outResult.setupDownloadUrl   = readStr(L"SetupDownloadUrl");
+    const std::wstring szStr     = readStr(L"SetupSizeBytes");
+    outResult.setupSizeBytes     = szStr.empty() ? 0ULL : _wcstoui64(szStr.c_str(), nullptr, 10);
+    outResult.sha256SumsUrl      = readStr(L"Sha256SumsUrl");
+    return true;
+}
+
+void ClearCachedUpdateCheck() {
+    DeleteFileW(GetUpdateCacheIniPath().c_str());
+}
+
+UpdateCheckResult CheckForLatestRelease(SaeotUpdateChannel channel, DWORD timeoutMs) {
     UpdateCheckResult res{};
+    res.channel = channel;
     res.currentVersion = kAppVersionW;
 
     std::string body;
     std::wstring err;
     std::wstring url = std::wstring(L"https://") + kGitHubApiHost + kGitHubReleasesUri;
-    if (!WinHttpGetInternal(url, L"application/vnd.github+json", &body, INVALID_HANDLE_VALUE, err)) {
+    if (!WinHttpGetInternal(url, L"application/vnd.github+json", &body, INVALID_HANDLE_VALUE, err, nullptr, timeoutMs)) {
         res.ok = false;
         res.errorMessage = err;
         return res;
     }
 
-    ParseGitHubReleasesJson(body, kAppVersionW, GetUpdaterArchTagW(), res);
+    if (ParseGitHubReleasesJson(body, kAppVersionW, GetUpdaterArchTagW(), res, channel) && res.ok) {
+        SaveCachedUpdateCheck(res);
+    }
     return res;
+}
+
+UpdateCheckResult CheckForUpdateCachedOrQuick(
+    SaeotUpdateChannel channel,
+    uint64_t maxAgeSeconds,
+    DWORD quickTimeoutMs)
+{
+    UpdateCheckResult cached{};
+    if (LoadCachedUpdateCheck(channel, maxAgeSeconds, cached)) {
+        return cached;
+    }
+    return CheckForLatestRelease(channel, quickTimeoutMs);
 }
 
 std::wstring ExtractSha256ForAsset(const std::string& shaSumsText, const std::wstring& assetFileName) {

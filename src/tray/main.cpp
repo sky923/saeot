@@ -43,6 +43,7 @@ constexpr UINT WM_UPD_DLG_DL_PROGRESS     = WM_APP + 112;
 constexpr UINT WM_UPD_DLG_DL_DONE         = WM_APP + 113;
 constexpr UINT WM_SHOW_POST_UPGRADE_RPT   = WM_APP + 114;
 constexpr UINT WM_SYNC_UI_THEME           = WM_APP + 115;
+constexpr UINT WM_SYNC_UPDATE_CHANNEL     = WM_APP + 116;
 constexpr UINT kTrayIconId                = 1;
 constexpr UINT_PTR kSyncTimerId           = 10;
 constexpr UINT_PTR kTrayRetryTimerId      = 11;
@@ -95,6 +96,8 @@ enum CtrlId : int {
     kCtrlThemeCombo         = 2035,
     kCtrlChromiumBoostLabel = 2036,
     kCtrlChromiumBoostCombo = 2037,
+    kCtrlUpdateChannelLabel = 2038,
+    kCtrlUpdateChannelCombo = 2039,
     kCtrlColorEmojiChk      = 2020,
     kCtrlTitlebarEmojiChk   = 2008,
     kCtrlIgnoreEbdtChk      = 2026,
@@ -168,8 +171,11 @@ struct TrayAppState {
 
     std::mutex        updateMutex;
     UpdateCheckResult cachedUpdate{};
-    bool              hasCachedUpdate = false;
-    bool              bgUpdateChecked = false;
+    bool              hasCachedUpdate     = false;
+    bool              bgUpdateChecked     = false;
+    bool              updateCheckInFlight = false;
+    ULONGLONG         lastUpdateCheckTick = 0;
+    uint32_t          updateCheckSeq      = 0;
     PendingUpgradeReport pendingUpgradeReport{};
 
     // Active UI theme state (Dark / Light / Auto) & cached brushes
@@ -185,7 +191,7 @@ inline int ScaleDpi(int px, UINT dpi) noexcept {
     return MulDiv(px, static_cast<int>(dpi > 0 ? dpi : 96u), 96);
 }
 
-// Clamps the Settings Panel (900x768dp) effective DPI to fit cleanly inside the target monitor's
+// Clamps the Settings Panel (900x792dp) effective DPI to fit cleanly inside the target monitor's
 // work area (e.g. 1080p@150%, 768p@100%, 1440p@200%, 4K@300%) so bottom action buttons never clip!
 UINT ComputeEffectivePanelDpi(HWND hwnd, UINT rawDpi) {
     UINT dpi = (rawDpi >= 96u) ? rawDpi : 96u;
@@ -198,7 +204,7 @@ UINT ComputeEffectivePanelDpi(HWND hwnd, UINT rawDpi) {
         const int workW = std::max<int>(320, (mi.rcWork.right - mi.rcWork.left) - 16);
         const int workH = std::max<int>(240, (mi.rcWork.bottom - mi.rcWork.top) - 16);
         const UINT maxDpiW = static_cast<UINT>(MulDiv(workW, 96, 900));
-        const UINT maxDpiH = static_cast<UINT>(MulDiv(workH, 96, 768));
+        const UINT maxDpiH = static_cast<UINT>(MulDiv(workH, 96, 792));
         const UINT fitDpi  = std::max<UINT>(72u, std::min(maxDpiW, maxDpiH));
         if (dpi > fitDpi) {
             dpi = fitDpi;
@@ -331,6 +337,108 @@ TrayVisualState QueryVisualState();
 HICON GetIconForState(TrayVisualState st);
 void ShowTrayBalloon(const std::wstring& title, const std::wstring& msg, DWORD flags);
 bool RefreshDiagFailureStatus(bool notifyBalloonIfNew);
+
+struct BgUpdatePayload {
+    uint32_t          seq           = 0;
+    bool              notifyBalloon = false;
+    UpdateCheckResult result{};
+};
+
+void RefreshPreviewUpdateButton() {
+    if (!g_app.hwndPreview || !IsWindow(g_app.hwndPreview)) return;
+    std::wstring btnTxt = i18n::Tr("gui.upd.btn_check");
+    {
+        std::lock_guard<std::mutex> lock(g_app.updateMutex);
+        if (g_app.hasCachedUpdate && g_app.cachedUpdate.ok && g_app.cachedUpdate.updateAvailable) {
+            btnTxt = i18n::TrFmt("gui.upd.btn_avail", g_app.cachedUpdate.latestVersion.c_str());
+        }
+    }
+    SetDlgItemTextW(g_app.hwndPreview, kCtrlUpdateBtn, btnTxt.c_str());
+}
+
+void TriggerAsyncUpdateCheck(bool notifyBalloon, bool forceCheck) {
+    const SaeotUpdateChannel ch = g_app.generalSettings.updateChannel;
+    uint32_t seq = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_app.updateMutex);
+        const ULONGLONG now = GetTickCount64();
+        if (!forceCheck) {
+            if (g_app.updateCheckInFlight) return;
+            if (g_app.hasCachedUpdate && g_app.cachedUpdate.ok &&
+                g_app.cachedUpdate.channel == ch &&
+                (now - g_app.lastUpdateCheckTick) < 30000ULL) {
+                return;
+            }
+        }
+        g_app.updateCheckInFlight = true;
+        seq = ++g_app.updateCheckSeq;
+        if (forceCheck) {
+            g_app.hasCachedUpdate = false;
+        }
+    }
+    RefreshPreviewUpdateButton();
+    if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+        InvalidateRect(g_app.hwndPreview, nullptr, FALSE);
+    }
+
+    HWND targetHwnd = g_app.hwndTray;
+    if (!targetHwnd || !IsWindow(targetHwnd)) {
+        targetHwnd = g_app.hwndPreview;
+    }
+    if (!targetHwnd || !IsWindow(targetHwnd)) {
+        std::lock_guard<std::mutex> lock(g_app.updateMutex);
+        g_app.updateCheckInFlight = false;
+        return;
+    }
+
+    std::thread([targetHwnd, ch, seq, notifyBalloon]() {
+        auto* payload = new BgUpdatePayload();
+        payload->seq           = seq;
+        payload->notifyBalloon = notifyBalloon;
+        payload->result        = CheckForLatestRelease(ch);
+        if (IsWindow(targetHwnd)) {
+            PostMessageW(targetHwnd, WM_UPD_BG_RESULT, 0, reinterpret_cast<LPARAM>(payload));
+        } else {
+            delete payload;
+        }
+    }).detach();
+}
+
+void HandleAsyncUpdateResult(LPARAM lParam) {
+    auto* payload = reinterpret_cast<BgUpdatePayload*>(lParam);
+    if (!payload) return;
+
+    bool accepted = false;
+    bool notify   = false;
+    std::wstring latestTag;
+    {
+        std::lock_guard<std::mutex> lock(g_app.updateMutex);
+        if (payload->seq == g_app.updateCheckSeq) {
+            g_app.updateCheckInFlight = false;
+            g_app.lastUpdateCheckTick = GetTickCount64();
+            g_app.cachedUpdate        = payload->result;
+            g_app.hasCachedUpdate     = true;
+            accepted = true;
+            if (payload->notifyBalloon && payload->result.ok && payload->result.updateAvailable) {
+                notify = true;
+                latestTag = payload->result.latestTag;
+            }
+        }
+    }
+    if (accepted) {
+        RefreshPreviewUpdateButton();
+        if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+            InvalidateRect(g_app.hwndPreview, nullptr, FALSE);
+        }
+        if (notify) {
+            ShowTrayBalloon(
+                i18n::Tr("balloon.upd_avail.title"),
+                i18n::TrFmt("balloon.upd_avail.msg", latestTag.c_str()),
+                NIIF_INFO);
+        }
+    }
+    delete payload;
+}
 
 // ============================================================================
 // Windows 11 Native Dark / Light Mode Engine (Settings Panel, Dialogs & Tray Menu)
@@ -2167,8 +2275,9 @@ struct UpdateDialogState {
         SyncButtons();
         InvalidateRect(hwnd, nullptr, TRUE);
 
-        worker = std::thread([this, hwnd]() {
-            auto* res = new UpdateCheckResult(CheckForLatestRelease());
+        const SaeotUpdateChannel ch = g_app.generalSettings.updateChannel;
+        worker = std::thread([this, hwnd, ch]() {
+            auto* res = new UpdateCheckResult(CheckForLatestRelease(ch));
             if (!closing.load() && IsWindow(hwnd)) {
                 PostMessageW(hwnd, WM_UPD_DLG_CHECK_DONE, 0, reinterpret_cast<LPARAM>(res));
             } else {
@@ -2274,14 +2383,14 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 st->result = *res;
                 {
                     std::lock_guard<std::mutex> lock(g_app.updateMutex);
-                    g_app.cachedUpdate = *res;
-                    g_app.hasCachedUpdate = res->ok;
+                    g_app.cachedUpdate        = *res;
+                    g_app.hasCachedUpdate     = true;
+                    g_app.updateCheckInFlight = false;
+                    g_app.lastUpdateCheckTick = GetTickCount64();
                 }
+                RefreshPreviewUpdateButton();
                 if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
-                    std::wstring btnTxt = (res->ok && res->updateAvailable)
-                        ? i18n::TrFmt("gui.upd.btn_avail", res->latestVersion.c_str())
-                        : i18n::Tr("gui.upd.btn_check");
-                    SetDlgItemTextW(g_app.hwndPreview, kCtrlUpdateBtn, btnTxt.c_str());
+                    InvalidateRect(g_app.hwndPreview, nullptr, FALSE);
                 }
                 if (!res->ok) {
                     st->phase = UpdateDialogState::kError;
@@ -2400,13 +2509,18 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 std::wstring hdr = i18n::Tr("gui.upd.checking");
                 std::wstring sub = std::wstring(L"v") + kAppVersionW + L" (" + GetUpdaterArchTagW() + L")";
 
+                const std::wstring chShort = (g_app.generalSettings.updateChannel == kUpdateChannelBeta)
+                    ? i18n::Tr("channel.short.beta")
+                    : i18n::Tr("channel.short.release");
                 if (st->phase == UpdateDialogState::kUpToDate) {
                     tone = CardTone::Emerald;
-                    hdr = i18n::Tr("gui.upd.uptodate_hdr");
-                    sub = i18n::TrFmt("gui.upd.uptodate_sub", kAppVersionW, st->result.latestTag.c_str(), st->result.publishedAt.c_str());
+                    hdr = i18n::TrFmt("gui.upd.uptodate_hdr", chShort.c_str());
+                    sub = st->result.latestTag.empty()
+                        ? i18n::TrFmt("gui.upd.uptodate_none_sub", kAppVersionW)
+                        : i18n::TrFmt("gui.upd.uptodate_sub", kAppVersionW, st->result.latestTag.c_str(), st->result.publishedAt.c_str());
                 } else if (st->phase == UpdateDialogState::kAvailable || st->phase == UpdateDialogState::kDownloading || st->phase == UpdateDialogState::kLaunching) {
                     tone = CardTone::Amber;
-                    hdr = i18n::TrFmt("gui.upd.avail_hdr", st->result.latestTag.c_str());
+                    hdr = i18n::TrFmt("gui.upd.avail_hdr", chShort.c_str(), st->result.latestTag.c_str());
                     double mb = static_cast<double>(st->result.setupSizeBytes) / (1024.0 * 1024.0);
                     sub = i18n::TrFmt("gui.upd.avail_sub", kAppVersionW, st->result.latestTag.c_str(), st->result.publishedAt.c_str(), mb);
                 } else if (st->phase == UpdateDialogState::kError) {
@@ -2958,7 +3072,7 @@ void ApplyPixelModeQuick(SaeotRenderMode mode) {
 
 void PerformResetToDefaults(bool showNotification) {
     g_app.editingCfg = ResetConfigToDefaults(true);
-    g_app.generalSettings.chromiumBoostMode = kChromiumBoostHanjaOnly;
+    g_app.generalSettings.chromiumBoostMode = kChromiumBoostOff;
     g_app.previewDirty = true;
     if (g_app.shared.IsValid()) {
         g_app.shared.UpdateConfig(g_app.editingCfg);
@@ -3061,6 +3175,7 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
     SetDlgItemTextW(hwnd, kCtrlLangLabel,        i18n::Tr("gui.lbl.language").c_str());
     SetDlgItemTextW(hwnd, kCtrlThemeLabel,         i18n::Tr("gui.lbl.theme").c_str());
     SetDlgItemTextW(hwnd, kCtrlChromiumBoostLabel, i18n::Tr("gui.lbl.chromium_boost").c_str());
+    SetDlgItemTextW(hwnd, kCtrlUpdateChannelLabel, i18n::Tr("gui.lbl.update_channel").c_str());
     SetDlgItemTextW(hwnd, kCtrlColorEmojiChk,    i18n::Tr("gui.chk.color_emoji").c_str());
     SetDlgItemTextW(hwnd, kCtrlTitlebarEmojiChk, i18n::Tr("gui.chk.titlebar_emoji").c_str());
     SetDlgItemTextW(hwnd, kCtrlIgnoreEbdtChk,    i18n::Tr("gui.chk.ignore_ebdt").c_str());
@@ -3123,9 +3238,13 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
         i18n::Tr("theme.dark")
     });
     refillCombo(kCtrlChromiumBoostCombo, {
+        i18n::Tr("chromium_boost.off"),
         i18n::Tr("chromium_boost.hanja"),
-        i18n::Tr("chromium_boost.all"),
-        i18n::Tr("chromium_boost.off")
+        i18n::Tr("chromium_boost.all")
+    });
+    refillCombo(kCtrlUpdateChannelCombo, {
+        i18n::Tr("channel.release"),
+        i18n::Tr("channel.beta")
     });
 }
 
@@ -3150,6 +3269,7 @@ void SyncPreviewControls(HWND hwnd) {
     SendDlgItemMessageW(hwnd, kCtrlLangCombo, CB_SETCURSEL, static_cast<WPARAM>(langSel), 0);
     SendDlgItemMessageW(hwnd, kCtrlThemeCombo, CB_SETCURSEL, static_cast<WPARAM>(UiThemeToComboIndex(g_app.generalSettings.uiTheme)), 0);
     SendDlgItemMessageW(hwnd, kCtrlChromiumBoostCombo, CB_SETCURSEL, static_cast<WPARAM>(static_cast<uint32_t>(g_app.generalSettings.chromiumBoostMode)), 0);
+    SendDlgItemMessageW(hwnd, kCtrlUpdateChannelCombo, CB_SETCURSEL, static_cast<WPARAM>(static_cast<uint32_t>(g_app.generalSettings.updateChannel)), 0);
 
     const bool lcdActive = IsLcdRenderMode(g_app.editingCfg.renderMode);
     EnableWindow(GetDlgItem(hwnd, kCtrlLcdFilterCombo), lcdActive ? TRUE : FALSE);
@@ -3233,7 +3353,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     HGDIOBJ oldFont = SelectObject(hdc, g_app.uiBoldFont ? g_app.uiBoldFont : GetStockObject(DEFAULT_GUI_FONT));
 
     // Top-right corner version pill inside the status banner
-    std::wstring verBadge = i18n::TrFmt("gui.banner.version", kAppVersionW);
+    std::wstring verBadge = i18n::TrFmt(kAppIsBetaBuild ? "gui.banner.version_beta" : "gui.banner.version", kAppVersionW);
     SelectObject(hdc, g_app.uiFont ? g_app.uiFont : GetStockObject(DEFAULT_GUI_FONT));
     SIZE verSz{};
     GetTextExtentPoint32W(hdc, verBadge.c_str(), static_cast<int>(verBadge.size()), &verSz);
@@ -3364,8 +3484,8 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     COLORREF indDot    = iCard.dot;
     COLORREF indText   = iCard.title;
 
-    const int indTop = ScaleDpi(272 + 214, dpi);
-    const int indH   = ScaleDpi(32, dpi);
+    const int indTop = ScaleDpi(272 + 222, dpi);
+    const int indH   = ScaleDpi(30, dpi);
     const int indLeft = ScaleDpi(20, dpi);
     const int indRight = ScaleDpi(600, dpi);
 
@@ -3413,8 +3533,8 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         diagMsg = i18n::Tr("gui.diag.ind_ok");
     }
 
-    const int diagTop   = ScaleDpi(272 + 252, dpi);
-    const int diagRight = ScaleDpi(520, dpi);
+    const int diagTop   = ScaleDpi(272 + 258, dpi);
+    const int diagRight = ScaleDpi(626, dpi);
     HBRUSH dBrush = CreateSolidBrush(diagBg);
     HPEN   dPen   = CreatePen(PS_SOLID, 1, diagBorder);
     oldBr = SelectObject(hdc, dBrush);
@@ -3429,7 +3549,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     HPEN   dDotPn = CreatePen(PS_SOLID, 1, diagDot);
     oldBr = SelectObject(hdc, dDotBr);
     oldPn = SelectObject(hdc, dDotPn);
-    Ellipse(hdc, indLeft + ScaleDpi(11, dpi), diagTop + ScaleDpi(11, dpi), indLeft + ScaleDpi(21, dpi), diagTop + ScaleDpi(21, dpi));
+    Ellipse(hdc, indLeft + ScaleDpi(11, dpi), diagTop + ScaleDpi(10, dpi), indLeft + ScaleDpi(21, dpi), diagTop + ScaleDpi(20, dpi));
     SelectObject(hdc, oldBr);
     SelectObject(hdc, oldPn);
     DeleteObject(dDotBr);
@@ -3440,8 +3560,79 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     RECT diagRc{ indLeft + ScaleDpi(28, dpi), diagTop + ScaleDpi(2, dpi), diagRight - ScaleDpi(8, dpi), diagTop + indH - ScaleDpi(2, dpi) };
     DrawTextW(hdc, diagMsg.c_str(), -1, &diagRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
+    // Update Channel & Available Update Indicator Bar (Bar 3, painted 20..712)
+    {
+        UpdateCheckResult updSnap{};
+        bool hasUpd = false;
+        bool inFlight = false;
+        {
+            std::lock_guard<std::mutex> lock(g_app.updateMutex);
+            updSnap  = g_app.cachedUpdate;
+            hasUpd   = g_app.hasCachedUpdate;
+            inFlight = g_app.updateCheckInFlight;
+        }
+        const std::wstring chShort = (g_app.generalSettings.updateChannel == kUpdateChannelBeta)
+            ? i18n::Tr("channel.short.beta")
+            : i18n::Tr("channel.short.release");
+        CardTone updTone = CardTone::Slate;
+        std::wstring updMsg;
+        if (inFlight && (!hasUpd || updSnap.channel != g_app.generalSettings.updateChannel)) {
+            updTone = CardTone::Blue;
+            updMsg  = i18n::TrFmt("gui.upd.ind_checking", chShort.c_str(), kAppVersionW);
+        } else if (hasUpd && updSnap.ok && updSnap.updateAvailable) {
+            updTone = CardTone::Amber;
+            std::wstring relKind = updSnap.latestIsPreRelease ? i18n::Tr("channel.kind.beta") : i18n::Tr("channel.kind.release");
+            updMsg  = i18n::TrFmt("gui.upd.ind_avail", chShort.c_str(), updSnap.latestTag.c_str(), relKind.c_str(), kAppVersionW);
+        } else if (hasUpd && updSnap.ok) {
+            updTone = CardTone::Emerald;
+            updMsg  = updSnap.latestTag.empty()
+                ? i18n::TrFmt("gui.upd.ind_none", chShort.c_str(), kAppVersionW)
+                : i18n::TrFmt("gui.upd.ind_uptodate", chShort.c_str(), kAppVersionW, updSnap.latestTag.c_str());
+        } else if (hasUpd && !updSnap.ok) {
+            updTone = CardTone::Slate;
+            updMsg  = i18n::TrFmt("gui.upd.ind_err", chShort.c_str());
+        } else {
+            updTone = CardTone::Slate;
+            updMsg  = i18n::TrFmt("gui.upd.ind_checking", chShort.c_str(), kAppVersionW);
+        }
+
+        SemanticCardColors uCard = GetSemanticCardColors(updTone, g_app.uiDarkMode);
+        const bool useNeutral = (updTone == CardTone::Slate);
+        COLORREF uBg     = useNeutral ? pal.surfaceBg : uCard.bg;
+        COLORREF uBorder = useNeutral ? pal.border    : uCard.border;
+        COLORREF uDot    = useNeutral ? pal.mutedText : uCard.dot;
+        COLORREF uText   = useNeutral ? pal.subText   : uCard.title;
+
+        const int updTop   = ScaleDpi(272 + 294, dpi);
+        const int updRight = ScaleDpi(712, dpi);
+        HBRUSH uBrush = CreateSolidBrush(uBg);
+        HPEN   uPen   = CreatePen(PS_SOLID, 1, uBorder);
+        oldBr = SelectObject(hdc, uBrush);
+        oldPn = SelectObject(hdc, uPen);
+        RoundRect(hdc, indLeft, updTop, updRight, updTop + indH, ScaleDpi(8, dpi), ScaleDpi(8, dpi));
+        SelectObject(hdc, oldBr);
+        SelectObject(hdc, oldPn);
+        DeleteObject(uBrush);
+        DeleteObject(uPen);
+
+        HBRUSH uDotBr = CreateSolidBrush(uDot);
+        HPEN   uDotPn = CreatePen(PS_SOLID, 1, uDot);
+        oldBr = SelectObject(hdc, uDotBr);
+        oldPn = SelectObject(hdc, uDotPn);
+        Ellipse(hdc, indLeft + ScaleDpi(11, dpi), updTop + ScaleDpi(10, dpi), indLeft + ScaleDpi(21, dpi), updTop + ScaleDpi(20, dpi));
+        SelectObject(hdc, oldBr);
+        SelectObject(hdc, oldPn);
+        DeleteObject(uDotBr);
+        DeleteObject(uDotPn);
+
+        SelectObject(hdc, g_app.uiFont ? g_app.uiFont : GetStockObject(DEFAULT_GUI_FONT));
+        SetTextColor(hdc, uText);
+        RECT updRc{ indLeft + ScaleDpi(28, dpi), updTop + ScaleDpi(2, dpi), updRight - ScaleDpi(8, dpi), updTop + indH - ScaleDpi(2, dpi) };
+        DrawTextW(hdc, updMsg.c_str(), -1, &updRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+
     SetTextColor(hdc, pal.mutedText);
-    RECT footRc{ margin, rc.bottom - ScaleDpi(28, dpi), margin + contentW, rc.bottom - ScaleDpi(8, dpi) };
+    RECT footRc{ margin, rc.bottom - ScaleDpi(26, dpi), margin + contentW, rc.bottom - ScaleDpi(6, dpi) };
     std::wstring footer = i18n::Tr("gui.footer");
     DrawTextW(hdc, footer.c_str(), -1, &footRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
@@ -3482,44 +3673,50 @@ void LayoutControlWindowChildren(HWND hwnd, UINT dpi) {
     place(kCtrlLangLabel,       446, yBase + 72, 112, 22);
     place(kCtrlLangCombo,       562, yBase + 68, 300, 180);
 
-    // Row 4: UI Theme Selector (System / Light / Dark) | Chromium Browser Boost (Hanja Only / All / Off)
+    // Row 4: UI Theme Selector (System / Light / Dark) | Chromium Browser Boost (Off / Hanja / All)
     place(kCtrlThemeLabel,          20, yBase + 106, 118, 22);
     place(kCtrlThemeCombo,         142, yBase + 102, 280, 180);
     place(kCtrlChromiumBoostLabel, 446, yBase + 106, 112, 22);
     place(kCtrlChromiumBoostCombo, 562, yBase + 102, 300, 180);
 
-    // Row 4b: Core rendering toggles (3 crisp columns) + Tray UI toggle + full-width diagnostic trace log option
-    place(kCtrlColorEmojiChk,    20, yBase + 136, 224, 24);
-    place(kCtrlTitlebarEmojiChk,254, yBase + 136, 280, 24);
-    place(kCtrlIgnoreEbdtChk,   544, yBase + 136, 318, 24);
-    place(kCtrlApplyToTrayChk,   20, yBase + 161, 416, 24);
-    place(kCtrlTraceLogChk,      20, yBase + 185, 842, 24);
+    // Row 5: Update Channel (Release / Beta) | Apply to saeot Settings & Tray UI
+    place(kCtrlUpdateChannelLabel,  20, yBase + 140, 118, 22);
+    place(kCtrlUpdateChannelCombo, 142, yBase + 136, 280, 180);
+    place(kCtrlApplyToTrayChk,     446, yBase + 138, 416, 24);
 
-    // Row 4.5: EBDT Mirror Status Indicator Bar (painted 20..600) + Refresh & Per-Font Check Buttons
-    place(kCtrlEbdtRefreshBtn,   608, yBase + 216, 104, 28);
-    place(kCtrlEbdtStatusBtn,    718, yBase + 216, 144, 28);
+    // Row 5b: Core rendering toggles (3 crisp columns) + full-width diagnostic trace log option
+    place(kCtrlColorEmojiChk,    20, yBase + 170, 224, 24);
+    place(kCtrlTitlebarEmojiChk,254, yBase + 170, 280, 24);
+    place(kCtrlIgnoreEbdtChk,   544, yBase + 170, 318, 24);
+    place(kCtrlTraceLogChk,      20, yBase + 194, 842, 24);
 
-    // Row 4.75: Diagnostic Failure Alert Bar (painted 20..520) + Diag Log, Check Updates & User Terms Buttons
-    place(kCtrlDiagLogBtn,       528, yBase + 254, 106, 28);
-    place(kCtrlUpdateBtn,        640, yBase + 254, 114, 28);
-    place(kCtrlTermsBtn,         760, yBase + 254, 102, 28);
+    // Bar 1: EBDT Mirror Status Indicator Bar (painted 20..600) + Refresh & Per-Font Check Buttons
+    place(kCtrlEbdtRefreshBtn,   608, yBase + 223, 104, 28);
+    place(kCtrlEbdtStatusBtn,    718, yBase + 223, 144, 28);
 
-    // Row 5 & 6: Sliders (2x2 clean grid)
-    place(kCtrlStemLabel,           20, yBase + 298, 155, 22);
-    place(kCtrlStemSlider,         178, yBase + 294, 244, 28);
-    place(kCtrlGammaLabel,         446, yBase + 298, 148, 22);
-    place(kCtrlGammaSlider,        598, yBase + 294, 264, 28);
+    // Bar 2: Diagnostic Failure Alert Bar (painted 20..626) + Diag Log & User Terms Buttons
+    place(kCtrlDiagLogBtn,       634, yBase + 259, 110, 28);
+    place(kCtrlTermsBtn,         750, yBase + 259, 112, 28);
 
-    place(kCtrlContrastLabel,       20, yBase + 334, 155, 22);
-    place(kCtrlContrastSlider,     178, yBase + 330, 244, 28);
-    place(kCtrlDarkContrastLabel,  446, yBase + 334, 148, 22);
-    place(kCtrlDarkContrastSlider, 598, yBase + 330, 264, 28);
+    // Bar 3: Update Channel & Available Update Bar (painted 20..712) + Check/Upgrade Button
+    place(kCtrlUpdateBtn,        720, yBase + 295, 142, 28);
+
+    // Sliders (2x2 clean grid)
+    place(kCtrlStemLabel,           20, yBase + 338, 155, 22);
+    place(kCtrlStemSlider,         178, yBase + 334, 244, 28);
+    place(kCtrlGammaLabel,         446, yBase + 338, 148, 22);
+    place(kCtrlGammaSlider,        598, yBase + 334, 264, 28);
+
+    place(kCtrlContrastLabel,       20, yBase + 372, 155, 22);
+    place(kCtrlContrastSlider,     178, yBase + 368, 244, 28);
+    place(kCtrlDarkContrastLabel,  446, yBase + 372, 148, 22);
+    place(kCtrlDarkContrastSlider, 598, yBase + 368, 264, 28);
 
     // Action buttons (4 crisp buttons: Toggle | Save & Apply | Reset Defaults | Emergency Revert)
-    place(kCtrlToggleBtn,  20, yBase + 374, 250, 36);
-    place(kCtrlApplyBtn,  284, yBase + 374, 186, 36);
-    place(kCtrlResetBtn,  484, yBase + 374, 176, 36);
-    place(kCtrlRevertBtn, 674, yBase + 374, 188, 36);
+    place(kCtrlToggleBtn,  20, yBase + 410, 250, 34);
+    place(kCtrlApplyBtn,  284, yBase + 410, 186, 34);
+    place(kCtrlResetBtn,  484, yBase + 410, 176, 34);
+    place(kCtrlRevertBtn, 674, yBase + 410, 188, 34);
 }
 
 LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -3552,6 +3749,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             mkStatic(kCtrlLangLabel);      mkCombo(kCtrlLangCombo);
             mkStatic(kCtrlThemeLabel);         mkCombo(kCtrlThemeCombo);
             mkStatic(kCtrlChromiumBoostLabel); mkCombo(kCtrlChromiumBoostCombo);
+            mkStatic(kCtrlUpdateChannelLabel); mkCombo(kCtrlUpdateChannelCombo);
 
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlColorEmojiChk)), g_app.hInst, nullptr);
@@ -3625,11 +3823,11 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (const RECT* suggested = reinterpret_cast<const RECT*>(lParam)) {
                 SetWindowPos(hwnd, nullptr,
                     suggested->left, suggested->top,
-                    ScaleDpi(900, newDpi), ScaleDpi(768, newDpi),
+                    ScaleDpi(900, newDpi), ScaleDpi(792, newDpi),
                     SWP_NOZORDER | SWP_NOACTIVATE);
             } else {
                 SetWindowPos(hwnd, nullptr, 0, 0,
-                    ScaleDpi(900, newDpi), ScaleDpi(768, newDpi),
+                    ScaleDpi(900, newDpi), ScaleDpi(792, newDpi),
                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             LayoutControlWindowChildren(hwnd, newDpi);
@@ -3637,28 +3835,9 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             InvalidateRect(hwnd, nullptr, TRUE);
             return 0;
         }
-        case WM_UPD_BG_RESULT: {
-            auto* res = reinterpret_cast<UpdateCheckResult*>(lParam);
-            if (res && res->ok) {
-                {
-                    std::lock_guard<std::mutex> lock(g_app.updateMutex);
-                    g_app.cachedUpdate = *res;
-                    g_app.hasCachedUpdate = true;
-                }
-                if (res->updateAvailable) {
-                    if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
-                        SetDlgItemTextW(g_app.hwndPreview, kCtrlUpdateBtn,
-                            i18n::TrFmt("gui.upd.btn_avail", res->latestVersion.c_str()).c_str());
-                    }
-                    ShowTrayBalloon(
-                        i18n::Tr("balloon.upd_avail.title"),
-                        i18n::TrFmt("balloon.upd_avail.msg", res->latestTag.c_str()),
-                        NIIF_INFO);
-                }
-            }
-            delete res;
+        case WM_UPD_BG_RESULT:
+            HandleAsyncUpdateResult(lParam);
             return 0;
-        }
         case WM_SHOW_POST_UPGRADE_RPT: {
             if (g_app.pendingUpgradeReport.valid) {
                 PendingUpgradeReport rpt = std::move(g_app.pendingUpgradeReport);
@@ -3679,7 +3858,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             UINT dpi = ComputeEffectivePanelDpi(hwnd, GetDpiForWindow(hwnd));
             if (dpi != g_app.currentDpi) {
                 RecreateUiFontsForDpi(dpi);
-                SetWindowPos(hwnd, nullptr, 0, 0, ScaleDpi(900, dpi), ScaleDpi(768, dpi),
+                SetWindowPos(hwnd, nullptr, 0, 0, ScaleDpi(900, dpi), ScaleDpi(792, dpi),
                              SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
                 LayoutControlWindowChildren(hwnd, dpi);
                 CenterDialogOnOwner(hwnd, nullptr);
@@ -3770,7 +3949,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 SyncPreviewControls(hwnd);
             } else if (id == kCtrlChromiumBoostCombo && code == CBN_SELCHANGE) {
                 LRESULT sel = SendDlgItemMessageW(hwnd, kCtrlChromiumBoostCombo, CB_GETCURSEL, 0, 0);
-                if (sel >= 0 && sel <= static_cast<LRESULT>(kChromiumBoostOff)) {
+                if (sel >= 0 && sel <= static_cast<LRESULT>(kChromiumBoostAll)) {
                     g_app.generalSettings.chromiumBoostMode = static_cast<SaeotChromiumBoostMode>(sel);
                     SaveChromiumBoostModeToIni(g_app.generalSettings.chromiumBoostMode);
                     if (g_app.shared.IsValid()) {
@@ -3783,6 +3962,18 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     }
                     SyncPreviewControls(hwnd);
                     InvalidateRect(hwnd, nullptr, FALSE);
+                }
+            } else if (id == kCtrlUpdateChannelCombo && code == CBN_SELCHANGE) {
+                LRESULT sel = SendDlgItemMessageW(hwnd, kCtrlUpdateChannelCombo, CB_GETCURSEL, 0, 0);
+                if (sel >= 0 && sel <= static_cast<LRESULT>(kUpdateChannelBeta)) {
+                    g_app.generalSettings.updateChannel = static_cast<SaeotUpdateChannel>(sel);
+                    SaveUpdateChannelToIni(g_app.generalSettings.updateChannel);
+                    ClearCachedUpdateCheck();
+                    if (g_app.shared.IsValid() && !g_app.shared.IsReadOnly()) {
+                        InterlockedIncrement(&g_app.shared.Get()->generation);
+                    }
+                    SyncPreviewControls(hwnd);
+                    TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, /*forceCheck=*/true);
                 }
             } else if (id == kCtrlColorEmojiChk && code == BN_CLICKED) {
                 LRESULT chk = SendDlgItemMessageW(hwnd, kCtrlColorEmojiChk, BM_GETCHECK, 0, 0);
@@ -3877,6 +4068,22 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
 void OpenOrFocusPreviewWindow() {
     RefreshDiagFailureStatus(false);
+    // Sync latest channel preference from disk (in case CLI changed it) and seed from cache if present
+    const SaeotUpdateChannel diskCh = LoadUpdateChannelFromIni();
+    const bool channelChanged = (diskCh != g_app.generalSettings.updateChannel);
+    if (channelChanged) {
+        g_app.generalSettings.updateChannel = diskCh;
+    }
+    {
+        UpdateCheckResult diskCached{};
+        if (LoadCachedUpdateCheck(diskCh, 900, diskCached)) {
+            std::lock_guard<std::mutex> lock(g_app.updateMutex);
+            if (!g_app.hasCachedUpdate || channelChanged) {
+                g_app.cachedUpdate    = diskCached;
+                g_app.hasCachedUpdate = true;
+            }
+        }
+    }
     if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
         SyncUiThemeState(false);
         PopulateLocalizedControlStrings(g_app.hwndPreview);
@@ -3885,6 +4092,7 @@ void OpenOrFocusPreviewWindow() {
         ShowWindow(g_app.hwndPreview, SW_SHOWNORMAL);
         SetForegroundWindow(g_app.hwndPreview);
         InvalidateRect(g_app.hwndPreview, nullptr, TRUE);
+        TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, channelChanged);
         return;
     }
 
@@ -3903,13 +4111,13 @@ void OpenOrFocusPreviewWindow() {
         0, wc.lpszClassName,
         title.c_str(),
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, initDpi), ScaleDpi(768, initDpi),
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, initDpi), ScaleDpi(792, initDpi),
         nullptr, nullptr, g_app.hInst, nullptr);
 
     if (g_app.hwndPreview) {
         UINT wndDpi = ComputeEffectivePanelDpi(g_app.hwndPreview, GetDpiForWindow(g_app.hwndPreview));
         if (wndDpi != initDpi) {
-            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(768, wndDpi),
+            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(792, wndDpi),
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             RecreateUiFontsForDpi(wndDpi);
             LayoutControlWindowChildren(g_app.hwndPreview, wndDpi);
@@ -3921,6 +4129,7 @@ void OpenOrFocusPreviewWindow() {
     ApplyThemeToWindowAndChildren(g_app.hwndPreview, g_app.uiDarkMode);
     ShowWindow(g_app.hwndPreview, SW_SHOWNORMAL);
     UpdateWindow(g_app.hwndPreview);
+    TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, channelChanged);
 }
 
 void ShowContextMenu(HWND hwnd) {
@@ -3949,11 +4158,12 @@ void ShowContextMenu(HWND hwnd) {
     AppendMenuW(menu, MF_STRING, kCmdToggleActive, toggleStr.c_str());
     AppendMenuW(menu, MF_STRING, kCmdOpenPreview, i18n::Tr("menu.open_settings").c_str());
     {
+        // Only display the update entry in the system tray popup menu when an update is actually available!
         std::lock_guard<std::mutex> lock(g_app.updateMutex);
-        std::wstring updMenuStr = (g_app.hasCachedUpdate && g_app.cachedUpdate.updateAvailable)
-            ? i18n::TrFmt("menu.update_avail", g_app.cachedUpdate.latestVersion.c_str())
-            : i18n::Tr("menu.update");
-        AppendMenuW(menu, MF_STRING, kCmdCheckUpdate, updMenuStr.c_str());
+        if (g_app.hasCachedUpdate && g_app.cachedUpdate.ok && g_app.cachedUpdate.updateAvailable) {
+            std::wstring updMenuStr = i18n::TrFmt("menu.update_avail", g_app.cachedUpdate.latestVersion.c_str());
+            AppendMenuW(menu, MF_STRING, kCmdCheckUpdate, updMenuStr.c_str());
+        }
     }
     RefreshDiagFailureStatus(false);
     std::wstring diagMenuStr = (g_app.diagFailureCount > 0)
@@ -4016,14 +4226,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 KillTimer(hwnd, kBgUpdateTimerId);
                 if (!g_app.bgUpdateChecked) {
                     g_app.bgUpdateChecked = true;
-                    std::thread([hwnd]() {
-                        auto* res = new UpdateCheckResult(CheckForLatestRelease());
-                        if (IsWindow(hwnd)) {
-                            PostMessageW(hwnd, WM_UPD_BG_RESULT, 0, reinterpret_cast<LPARAM>(res));
-                        } else {
-                            delete res;
-                        }
-                    }).detach();
+                    TriggerAsyncUpdateCheck(/*notifyBalloon=*/true, /*forceCheck=*/false);
                 }
                 return 0;
             }
@@ -4094,7 +4297,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     g_app.hwndPreview && IsWindowVisible(g_app.hwndPreview)) {
                     InvalidateRect(g_app.hwndPreview, nullptr, FALSE);
                 }
-                // Keep UI & tray menu synced with live Windows system theme or CLI theme changes
+                // Keep UI & tray menu synced with live Windows system theme or CLI theme/channel changes
                 {
                     std::wstring diskTheme = LoadUiThemeFromIni();
                     if (_wcsicmp(diskTheme.c_str(), g_app.generalSettings.uiTheme.c_str()) != 0) {
@@ -4105,6 +4308,14 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         }
                     } else if (g_app.generalSettings.uiTheme == L"auto") {
                         SyncUiThemeState(false);
+                    }
+                    const SaeotUpdateChannel diskCh = LoadUpdateChannelFromIni();
+                    if (diskCh != g_app.generalSettings.updateChannel) {
+                        g_app.generalSettings.updateChannel = diskCh;
+                        if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+                            SyncPreviewControls(g_app.hwndPreview);
+                        }
+                        TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, /*forceCheck=*/true);
                     }
                 }
             }
@@ -4117,6 +4328,15 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             }
             return 0;
         }
+        case WM_SYNC_UPDATE_CHANNEL: {
+            const SaeotUpdateChannel diskCh = LoadUpdateChannelFromIni();
+            g_app.generalSettings.updateChannel = diskCh;
+            if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
+                SyncPreviewControls(g_app.hwndPreview);
+            }
+            TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, /*forceCheck=*/true);
+            return 0;
+        }
         case WM_SETTINGCHANGE: {
             const wchar_t* area = reinterpret_cast<const wchar_t*>(lParam);
             if (!area || _wcsicmp(area, L"ImmersiveColorSet") == 0) {
@@ -4124,28 +4344,9 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             }
             return 0;
         }
-        case WM_UPD_BG_RESULT: {
-            auto* res = reinterpret_cast<UpdateCheckResult*>(lParam);
-            if (res && res->ok) {
-                {
-                    std::lock_guard<std::mutex> lock(g_app.updateMutex);
-                    g_app.cachedUpdate = *res;
-                    g_app.hasCachedUpdate = true;
-                }
-                if (res->updateAvailable) {
-                    if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
-                        SetDlgItemTextW(g_app.hwndPreview, kCtrlUpdateBtn,
-                            i18n::TrFmt("gui.upd.btn_avail", res->latestVersion.c_str()).c_str());
-                    }
-                    ShowTrayBalloon(
-                        i18n::Tr("balloon.upd_avail.title"),
-                        i18n::TrFmt("balloon.upd_avail.msg", res->latestTag.c_str()),
-                        NIIF_INFO);
-                }
-            }
-            delete res;
+        case WM_UPD_BG_RESULT:
+            HandleAsyncUpdateResult(lParam);
             return 0;
-        }
         case WM_SHOW_POST_UPGRADE_RPT: {
             if (g_app.pendingUpgradeReport.valid) {
                 PendingUpgradeReport rpt = std::move(g_app.pendingUpgradeReport);
@@ -4305,6 +4506,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         // Allow TaskbarCreated & CLI theme-sync messages from medium-IL processes even if tray is elevated
         ChangeWindowMessageFilterEx(g_app.hwndTray, g_wmTaskbarCreated, MSGFLT_ALLOW, nullptr);
         ChangeWindowMessageFilterEx(g_app.hwndTray, WM_SYNC_UI_THEME, MSGFLT_ALLOW, nullptr);
+        ChangeWindowMessageFilterEx(g_app.hwndTray, WM_SYNC_UPDATE_CHANNEL, MSGFLT_ALLOW, nullptr);
     }
     if (g_app.hwndTray) {
         AllowDarkModeOnHwnd(g_app.hwndTray, g_app.trayMenuDarkMode);

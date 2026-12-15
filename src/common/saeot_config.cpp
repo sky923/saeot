@@ -119,6 +119,9 @@ static bool WriteConfigSingleFile(
         std::wstring normTheme = NormalizeUiThemePreference(general->uiTheme);
         ok &= (WritePrivateProfileStringW(L"General", L"UiTheme",
             normTheme.empty() ? L"auto" : normTheme.c_str(), iniPath.c_str()) != FALSE);
+        std::wstring chKey = UpdateChannelToKey(general->updateChannel);
+        ok &= (WritePrivateProfileStringW(L"General", L"UpdateChannel",
+            chKey.c_str(), iniPath.c_str()) != FALSE);
         std::wstring boostKey = ChromiumBoostModeToKey(general->chromiumBoostMode);
         ok &= (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode",
             boostKey.c_str(), iniPath.c_str()) != FALSE);
@@ -166,7 +169,8 @@ bool LoadConfigFromIni(
         outGeneral->applyToTray       = true;
         outGeneral->enableTraceLog    = false;
         outGeneral->uiTheme           = L"auto";
-        outGeneral->chromiumBoostMode = kChromiumBoostHanjaOnly;
+        outGeneral->chromiumBoostMode = kChromiumBoostOff;
+        outGeneral->updateChannel     = kUpdateChannelRelease;
     }
 
     if (GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -185,9 +189,15 @@ bool LoadConfigFromIni(
         GetPrivateProfileStringW(L"General", L"UiTheme", L"auto", themeBuf, 64, iniPath.c_str());
         std::wstring normTheme = NormalizeUiThemePreference(themeBuf);
         outGeneral->uiTheme = normTheme.empty() ? L"auto" : normTheme;
+        wchar_t chBuf[64]{};
+        GetPrivateProfileStringW(L"General", L"UpdateChannel", L"release", chBuf, 64, iniPath.c_str());
+        SaeotUpdateChannel parsedCh = kUpdateChannelRelease;
+        if (ParseUpdateChannel(chBuf, parsedCh)) {
+            outGeneral->updateChannel = parsedCh;
+        }
         wchar_t boostBuf[64]{};
-        GetPrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", L"hanja", boostBuf, 64, iniPath.c_str());
-        SaeotChromiumBoostMode parsedBoost = kChromiumBoostHanjaOnly;
+        GetPrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", L"off", boostBuf, 64, iniPath.c_str());
+        SaeotChromiumBoostMode parsedBoost = kChromiumBoostOff;
         if (ParseChromiumBoostMode(boostBuf, parsedBoost)) {
             outGeneral->chromiumBoostMode = parsedBoost;
         }
@@ -381,17 +391,17 @@ std::wstring UiThemeToName(const std::wstring& themePref) {
 
 bool ParseChromiumBoostMode(const std::wstring& raw, SaeotChromiumBoostMode& outMode) {
     std::wstring low = ToLower(raw);
+    if (low == L"off" || low == L"none" || low == L"disabled" || low == L"0") {
+        outMode = kChromiumBoostOff;
+        return true;
+    }
     if (low == L"hanja" || low == L"cjk" || low == L"ideograph" || low == L"kanji" ||
-        low == L"hanzi" || low == L"hanja-only" || low == L"hanja_only" || low == L"0") {
+        low == L"hanzi" || low == L"hanja-only" || low == L"hanja_only" || low == L"1") {
         outMode = kChromiumBoostHanjaOnly;
         return true;
     }
-    if (low == L"all" || low == L"global" || low == L"full" || low == L"1") {
+    if (low == L"all" || low == L"global" || low == L"full" || low == L"2") {
         outMode = kChromiumBoostAll;
-        return true;
-    }
-    if (low == L"off" || low == L"none" || low == L"disabled" || low == L"2") {
-        outMode = kChromiumBoostOff;
         return true;
     }
     return false;
@@ -399,17 +409,17 @@ bool ParseChromiumBoostMode(const std::wstring& raw, SaeotChromiumBoostMode& out
 
 std::wstring ChromiumBoostModeToKey(SaeotChromiumBoostMode mode) {
     switch (mode) {
-        case kChromiumBoostAll: return L"all";
-        case kChromiumBoostOff: return L"off";
-        default:                return L"hanja";
+        case kChromiumBoostHanjaOnly: return L"hanja";
+        case kChromiumBoostAll:       return L"all";
+        default:                      return L"off";
     }
 }
 
 std::wstring ChromiumBoostModeToName(SaeotChromiumBoostMode mode) {
     switch (mode) {
-        case kChromiumBoostAll: return i18n::Tr("chromium_boost.all");
-        case kChromiumBoostOff: return i18n::Tr("chromium_boost.off");
-        default:                return i18n::Tr("chromium_boost.hanja");
+        case kChromiumBoostHanjaOnly: return i18n::Tr("chromium_boost.hanja");
+        case kChromiumBoostAll:       return i18n::Tr("chromium_boost.all");
+        default:                      return i18n::Tr("chromium_boost.off");
     }
 }
 
@@ -425,12 +435,54 @@ bool SaveChromiumBoostModeToIni(SaeotChromiumBoostMode mode) {
 SaeotChromiumBoostMode LoadChromiumBoostModeFromIni() {
     std::wstring path = GetDefaultConfigPath();
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        return kChromiumBoostHanjaOnly;
+        return kChromiumBoostOff;
     }
     wchar_t buf[64]{};
-    GetPrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", L"hanja", buf, 64, path.c_str());
-    SaeotChromiumBoostMode parsed = kChromiumBoostHanjaOnly;
-    return ParseChromiumBoostMode(buf, parsed) ? parsed : kChromiumBoostHanjaOnly;
+    GetPrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", L"off", buf, 64, path.c_str());
+    SaeotChromiumBoostMode parsed = kChromiumBoostOff;
+    return ParseChromiumBoostMode(buf, parsed) ? parsed : kChromiumBoostOff;
+}
+
+bool ParseUpdateChannel(const std::wstring& raw, SaeotUpdateChannel& outChannel) {
+    std::wstring low = ToLower(raw);
+    if (low == L"release" || low == L"stable" || low == L"master" || low == L"main" || low == L"0") {
+        outChannel = kUpdateChannelRelease;
+        return true;
+    }
+    if (low == L"beta" || low == L"unstable" || low == L"develop" || low == L"dev" ||
+        low == L"prerelease" || low == L"pre" || low == L"1") {
+        outChannel = kUpdateChannelBeta;
+        return true;
+    }
+    return false;
+}
+
+std::wstring UpdateChannelToKey(SaeotUpdateChannel ch) {
+    return (ch == kUpdateChannelBeta) ? L"beta" : L"release";
+}
+
+std::wstring UpdateChannelToName(SaeotUpdateChannel ch) {
+    return (ch == kUpdateChannelBeta) ? i18n::Tr("channel.beta") : i18n::Tr("channel.release");
+}
+
+bool SaveUpdateChannelToIni(SaeotUpdateChannel ch) {
+    const std::wstring val = UpdateChannelToKey(ch);
+    const std::wstring userPath = GetUserConfigPath();
+    const std::wstring sysPath  = GetSystemConfigPath();
+    bool ok1 = (WritePrivateProfileStringW(L"General", L"UpdateChannel", val.c_str(), userPath.c_str()) != FALSE);
+    bool ok2 = (WritePrivateProfileStringW(L"General", L"UpdateChannel", val.c_str(), sysPath.c_str()) != FALSE);
+    return ok1 || ok2;
+}
+
+SaeotUpdateChannel LoadUpdateChannelFromIni() {
+    std::wstring path = GetDefaultConfigPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return kUpdateChannelRelease;
+    }
+    wchar_t buf[64]{};
+    GetPrivateProfileStringW(L"General", L"UpdateChannel", L"release", buf, 64, path.c_str());
+    SaeotUpdateChannel parsed = kUpdateChannelRelease;
+    return ParseUpdateChannel(buf, parsed) ? parsed : kUpdateChannelRelease;
 }
 
 SaeotConfig ResetConfigToDefaults(bool saveToDisk) {
@@ -440,8 +492,8 @@ SaeotConfig ResetConfigToDefaults(bool saveToDisk) {
         std::vector<std::wstring> exclusions;
         SaeotGeneralSettings gen{};
         LoadConfigFromIni(GetDefaultConfigPath(), existing, &exclusions, &gen);
-        // Reset Chromium rendering boost mode alongside font rendering defaults while preserving language/UI/exclusions
-        gen.chromiumBoostMode = kChromiumBoostHanjaOnly;
+        // Reset Chromium rendering boost mode alongside font rendering defaults while preserving language/UI/channel/exclusions
+        gen.chromiumBoostMode = kChromiumBoostOff;
         SaveConfigToIni(GetDefaultConfigPath(), def, exclusions, &gen);
     }
     return def;

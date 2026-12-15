@@ -57,11 +57,25 @@ void PrintPrivilegeBanner() {
     PrintRawW(i18n::TrFmt("cli.priv.line", privText.c_str()));
 }
 
+void PrintCliUpdateBannerIfAvailable(bool forceLive = false) {
+    const SaeotUpdateChannel ch = LoadUpdateChannelFromIni();
+    UpdateCheckResult res = forceLive
+        ? CheckForLatestRelease(ch, 2500)
+        : CheckForUpdateCachedOrQuick(ch, 900, 1500);
+    if (res.ok && res.updateAvailable && !res.latestTag.empty()) {
+        std::wstring chShort = i18n::Tr(ch == kUpdateChannelBeta ? "channel.short.beta" : "channel.short.release");
+        std::wstring relKind = i18n::Tr(res.latestIsPreRelease ? "channel.kind.beta" : "channel.kind.release");
+        PrintRawW(i18n::TrFmt("cli.msg.update_banner",
+            chShort.c_str(), res.latestTag.c_str(), relKind.c_str(), kAppVersionW));
+    }
+}
+
 void PrintUsage() {
     PrintRawW(L"\n========================================================================\n");
-    PrintRawW(i18n::TrFmt("cli.banner", kAppVersionW) + L"\n");
+    PrintRawW(i18n::TrFmt("cli.banner", kAppVersionW, kAppIsBetaBuild ? L"Beta" : L"Release") + L"\n");
     PrintRawW(L"========================================================================\n");
     PrintPrivilegeBanner();
+    PrintCliUpdateBannerIfAvailable(false);
     PrintRawW(i18n::Tr("cli.usage.cmds"));
 }
 
@@ -141,13 +155,11 @@ bool IsDaemonAlive(SharedControlHandle& sh) {
 
 } // namespace
 
-int wmain(int argc, wchar_t** argv) {
-    SetConsoleOutputCP(CP_UTF8);
-    i18n::Initialize();
-    i18n::SetLanguage(LoadLanguageFromIni());
-
+int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
+    outSkipUpdateBanner = false;
     if (argc < 2) {
         PrintUsage();
+        outSkipUpdateBanner = true;
         return 0;
     }
 
@@ -156,6 +168,7 @@ int wmain(int argc, wchar_t** argv) {
 
     if (cmd == L"help" || cmd == L"-h" || cmd == L"--help") {
         PrintUsage();
+        outSkipUpdateBanner = true;
         return 0;
     }
 
@@ -168,20 +181,33 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (cmd == L"update" || cmd == L"check-update" || cmd == L"check") {
+        outSkipUpdateBanner = true;
         const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
-        PrintRawW(ko ? L"\n[새옷 (saeot) 업데이트 확인]\n  GitHub Releases에서 최신 버전을 조회하는 중...\n"
-                     : L"\n[saeot Update Check]\n  Checking GitHub Releases for the latest version...\n");
+        const SaeotUpdateChannel ch = LoadUpdateChannelFromIni();
+        const std::wstring chName = UpdateChannelToName(ch);
+        const std::wstring chKey  = UpdateChannelToKey(ch);
+        PrintW(ko ? L"\n[새옷 (saeot) 업데이트 확인 · %s (%s)]\n  GitHub Releases에서 최신 버전을 조회하는 중...\n"
+                  : L"\n[saeot Update Check · %s (%s)]\n  Checking GitHub Releases for the latest version...\n",
+               chName.c_str(), chKey.c_str());
 
-        UpdateCheckResult info = CheckForLatestRelease();
+        UpdateCheckResult info = CheckForLatestRelease(ch);
         if (!info.ok) {
             PrintRawW((ko ? L"  [오류] 업데이트 확인 실패: " : L"  [ERROR] Update check failed: ") + info.errorMessage + L"\n\n");
             return 1;
         }
 
+        PrintW(ko ? L"  업데이트 채널: %s (%s)\n" : L"  Channel:      %s (%s)\n",
+               chName.c_str(), chKey.c_str());
         PrintW(ko ? L"  현재 버전:    v%s (%s)\n" : L"  Installed:    v%s (%s)\n",
                info.currentVersion.c_str(), GetUpdaterArchTagW());
-        PrintW(ko ? L"  최신 버전:    %s (%s)\n" : L"  Latest:       %s (%s)\n",
-               info.latestTag.c_str(), info.publishedAt.c_str());
+        if (info.latestTag.empty()) {
+            PrintRawW(ko ? L"  최신 버전:    없음 (선택한 채널에 배포된 릴리스가 없습니다)\n"
+                         : L"  Latest:       None (no release published on this channel yet)\n");
+        } else {
+            const std::wstring relKind = i18n::Tr(info.latestIsPreRelease ? "channel.kind.beta" : "channel.kind.release");
+            PrintW(ko ? L"  최신 버전:    %s [%s] (%s)\n" : L"  Latest:       %s [%s] (%s)\n",
+                   info.latestTag.c_str(), relKind.c_str(), info.publishedAt.c_str());
+        }
         if (!info.setupAssetName.empty()) {
             double mb = static_cast<double>(info.setupSizeBytes) / (1024.0 * 1024.0);
             PrintW(ko ? L"  설치 패키지:  %s (%.2f MB)\n" : L"  Package:      %s (%.2f MB)\n",
@@ -195,14 +221,18 @@ int wmain(int argc, wchar_t** argv) {
             }
             PrintRawW(L"\n");
         } else {
-            PrintRawW(ko ? L"\n  ✓ 현재 최신 버전을 사용 중입니다.\n\n"
-                         : L"\n  ✓ You are already running the latest version.\n\n");
+            PrintRawW(ko ? L"\n  ✓ 선택한 채널의 최신 버전을 사용 중입니다.\n\n"
+                         : L"\n  ✓ You are already running the latest version on this channel.\n\n");
         }
         return 0;
     }
 
     if (cmd == L"upgrade") {
+        outSkipUpdateBanner = true;
         const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+        const SaeotUpdateChannel ch = LoadUpdateChannelFromIni();
+        const std::wstring chName = UpdateChannelToName(ch);
+        const std::wstring chKey  = UpdateChannelToKey(ch);
         bool autoYes = false;
         bool checkOnly = false;
         for (int i = 2; i < argc; ++i) {
@@ -215,23 +245,32 @@ int wmain(int argc, wchar_t** argv) {
             }
         }
 
-        PrintRawW(ko ? L"\n[새옷 (saeot) 업그레이드]\n  GitHub Releases에서 최신 버전을 확인하는 중...\n"
-                     : L"\n[saeot Upgrade]\n  Checking GitHub Releases for a newer version...\n");
+        PrintW(ko ? L"\n[새옷 (saeot) 업그레이드 · %s (%s)]\n  GitHub Releases에서 최신 버전을 확인하는 중...\n"
+                  : L"\n[saeot Upgrade · %s (%s)]\n  Checking GitHub Releases for a newer version...\n",
+               chName.c_str(), chKey.c_str());
 
-        UpdateCheckResult info = CheckForLatestRelease();
+        UpdateCheckResult info = CheckForLatestRelease(ch);
         if (!info.ok) {
             PrintRawW((ko ? L"  [오류] 업데이트 확인 실패: " : L"  [ERROR] Update check failed: ") + info.errorMessage + L"\n\n");
             return 1;
         }
 
+        PrintW(ko ? L"  업데이트 채널: %s (%s)\n" : L"  Channel:      %s (%s)\n",
+               chName.c_str(), chKey.c_str());
         PrintW(ko ? L"  현재 버전:    v%s (%s)\n" : L"  Installed:    v%s (%s)\n",
                info.currentVersion.c_str(), GetUpdaterArchTagW());
-        PrintW(ko ? L"  최신 버전:    %s (%s)\n" : L"  Latest:       %s (%s)\n",
-               info.latestTag.c_str(), info.publishedAt.c_str());
+        if (info.latestTag.empty()) {
+            PrintRawW(ko ? L"  최신 버전:    없음 (선택한 채널에 배포된 릴리스가 없습니다)\n"
+                         : L"  Latest:       None (no release published on this channel yet)\n");
+        } else {
+            const std::wstring relKind = i18n::Tr(info.latestIsPreRelease ? "channel.kind.beta" : "channel.kind.release");
+            PrintW(ko ? L"  최신 버전:    %s [%s] (%s)\n" : L"  Latest:       %s [%s] (%s)\n",
+                   info.latestTag.c_str(), relKind.c_str(), info.publishedAt.c_str());
+        }
 
         if (!info.updateAvailable) {
-            PrintRawW(ko ? L"\n  ✓ 이미 최신 버전을 사용 중입니다.\n\n"
-                         : L"\n  ✓ Already running the latest version.\n\n");
+            PrintRawW(ko ? L"\n  ✓ 이미 선택한 채널의 최신 버전을 사용 중입니다.\n\n"
+                         : L"\n  ✓ Already running the latest version on this channel.\n\n");
             return 0;
         }
         if (info.setupDownloadUrl.empty()) {
@@ -304,6 +343,7 @@ int wmain(int argc, wchar_t** argv) {
             return 1;
         }
 
+        ClearCachedUpdateCheck();
         PrintW(ko ? L"\n  ✓ 새옷 (saeot) %s 업그레이드가 완료되었습니다! (%s)\n"
                   : L"\n  ✓ saeot upgraded cleanly to %s! (%s)\n",
                info.latestTag.c_str(), targetDir.c_str());
@@ -422,6 +462,12 @@ int wmain(int argc, wchar_t** argv) {
                     ChromiumBoostModeToKey(savedBoost).c_str()));
             }
             {
+                const SaeotUpdateChannel savedCh = LoadUpdateChannelFromIni();
+                PrintRawW(i18n::TrFmt("cli.status.channel",
+                    UpdateChannelToName(savedCh).c_str(),
+                    UpdateChannelToKey(savedCh).c_str()));
+            }
+            {
                 std::vector<DiagFailureRecord> recs;
                 size_t totalFail = 0;
                 ReadRecentDiagFailures(1, recs, &totalFail);
@@ -468,6 +514,10 @@ int wmain(int argc, wchar_t** argv) {
             PrintRawW(i18n::TrFmt("cli.status.chromium_boost",
                 ChromiumBoostModeToName(curBoost).c_str(),
                 ChromiumBoostModeToKey(curBoost).c_str()));
+            const SaeotUpdateChannel curCh = LoadUpdateChannelFromIni();
+            PrintRawW(i18n::TrFmt("cli.status.channel",
+                UpdateChannelToName(curCh).c_str(),
+                UpdateChannelToKey(curCh).c_str()));
             const uint32_t curTier = ComputeHanjaBoostTier(s->config, curBoost);
             EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(false, curTier);
             if (ms.totalFonts == 0) {
@@ -552,6 +602,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (cmd == L"stop" || cmd == L"emergency-stop") {
+        outSkipUpdateBanner = true;
         SaveEnabledStateToIni(false);
         SharedControlHandle sh;
         if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
@@ -569,9 +620,9 @@ int wmain(int argc, wchar_t** argv) {
         SharedControlHandle sh;
         if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
             sh.UpdateConfig(def);
-            sh.SetChromiumBoostMode(kChromiumBoostHanjaOnly);
+            sh.SetChromiumBoostMode(kChromiumBoostOff);
             if (sh.IsRenderingActive() && def.forceDisableClearType) {
-                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(def, kChromiumBoostHanjaOnly);
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(def, kChromiumBoostOff);
             }
         }
         BroadcastSystemFontRefresh();
@@ -742,11 +793,11 @@ int wmain(int argc, wchar_t** argv) {
             PrintRawW(i18n::TrFmt("cli.status.chromium_boost",
                 ChromiumBoostModeToName(curMode).c_str(),
                 ChromiumBoostModeToKey(curMode).c_str()));
-            PrintW(L"  Available: hanja (CJK Hanja/Kanji only, default) | all (global Chromium gamma) | off (balanced default)\n");
+            PrintW(L"  Available: off (balanced default) | hanja (Hanja only) | all (global Chromium gamma)\n");
             return 0;
         }
         std::wstring req = argv[2];
-        SaeotChromiumBoostMode mode = kChromiumBoostHanjaOnly;
+        SaeotChromiumBoostMode mode = kChromiumBoostOff;
         if (!ParseChromiumBoostMode(req, mode)) {
             PrintRawW(i18n::TrFmt("cli.msg.chromium_boost_err", req.c_str()));
             return 1;
@@ -763,6 +814,39 @@ int wmain(int argc, wchar_t** argv) {
         PrintRawW(i18n::TrFmt("cli.msg.chromium_boost_ok",
             ChromiumBoostModeToName(mode).c_str(),
             ChromiumBoostModeToKey(mode).c_str()));
+        return 0;
+    }
+
+    if (cmd == L"channel" || cmd == L"update-channel" || cmd == L"ch") {
+        if (argc < 3) {
+            const SaeotUpdateChannel curCh = LoadUpdateChannelFromIni();
+            PrintRawW(i18n::TrFmt("cli.status.channel",
+                UpdateChannelToName(curCh).c_str(),
+                UpdateChannelToKey(curCh).c_str()));
+            PrintW(L"  Available: release (stable only, default) | beta (latest across release & beta)\n");
+            return 0;
+        }
+        std::wstring req = argv[2];
+        SaeotUpdateChannel ch = kUpdateChannelRelease;
+        if (!ParseUpdateChannel(req, ch)) {
+            PrintRawW(i18n::TrFmt("cli.msg.channel_err", req.c_str()));
+            return 1;
+        }
+        SaveUpdateChannelToIni(ch);
+        ClearCachedUpdateCheck();
+        SharedControlHandle sh;
+        if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
+            InterlockedIncrement(&sh.Get()->generation);
+        }
+        if (HWND trayWnd = FindWindowW(kTrayWindowClass, nullptr)) {
+            constexpr UINT kWmSyncUpdateChannel = WM_APP + 116;
+            PostMessageW(trayWnd, kWmSyncUpdateChannel, 0, 0);
+        }
+        PrintRawW(i18n::TrFmt("cli.msg.channel_ok",
+            UpdateChannelToName(ch).c_str(),
+            UpdateChannelToKey(ch).c_str()));
+        PrintCliUpdateBannerIfAvailable(true);
+        outSkipUpdateBanner = true;
         return 0;
     }
 
@@ -1078,6 +1162,7 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     if (cmd == L"uninstall") {
+        outSkipUpdateBanner = true;
         if (!elevated) {
             PrintRawW(i18n::Tr("cli.msg.uninstall_user"));
         }
@@ -1111,5 +1196,19 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     PrintRawW(i18n::TrFmt("cli.msg.unknown_cmd", cmd.c_str()));
+    outSkipUpdateBanner = true;
     return 1;
+}
+
+int wmain(int argc, wchar_t** argv) {
+    SetConsoleOutputCP(CP_UTF8);
+    i18n::Initialize();
+    i18n::SetLanguage(LoadLanguageFromIni());
+
+    bool skipUpdateBanner = false;
+    int rc = RunCliCommand(argc, argv, skipUpdateBanner);
+    if (rc == 0 && !skipUpdateBanner) {
+        PrintCliUpdateBannerIfAvailable(false);
+    }
+    return rc;
 }

@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://sky923.github.io/saeot/"><img src="https://img.shields.io/badge/Website-sky923.github.io%2Fsaeot-10b981?style=flat-square" alt="Website" /></a>
-  <a href="https://github.com/sky923/saeot/releases"><img src="https://img.shields.io/github/v/release/sky923/saeot?include_prereleases&style=flat-square&color=d97706&label=Experimental" alt="Experimental Version" /></a>
+  <a href="https://github.com/sky923/saeot/releases"><img src="https://img.shields.io/github/v/release/sky923/saeot?style=flat-square&color=10b981&label=Release" alt="Latest Stable Release" /></a>
   <a href="https://github.com/sky923/saeot/stargazers"><img src="https://img.shields.io/github/stars/sky923/saeot?style=flat-square" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/Windows%2011-x64%20%7C%20x86%20%7C%20ARM64-0078d4?style=flat-square" alt="Windows 11 x64 x86 ARM64" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT%20(FTL%20%2B%20BSD--2--Clause)-blue?style=flat-square" alt="License" /></a>
@@ -16,7 +16,7 @@
 **saeot** (*"new clothes"* in Korean) replaces Windows 11 ClearType's subpixel RGB fringing and grid-fitting distortion with a **FreeType 2.13.3** **macOS CoreGraphics / CoreText** rendering pipeline — bringing smooth, unhinted macOS grayscale typography and full-color emojis to File Explorer, browsers, IDEs, `conhost.exe` (`cmd`/`pwsh`), legacy Win32 titlebars, and classic Win32 apps **without modifying any Windows system files**.
 
 - **Official Website (EN / KO auto-detected)**: https://sky923.github.io/saeot/
-- **Experimental Releases (x64 / ARM64 / x86)**: https://github.com/sky923/saeot/releases
+- **Releases (`master` = Release / `develop` = Beta · x64 / ARM64 / x86)**: https://github.com/sky923/saeot/releases
 - **Frequently Asked Questions (SmartScreen, Anti-Cheat, MacType, CIG, DPI, Recovery)**: [FAQ.md](FAQ.md)
 
 <p align="center">
@@ -53,7 +53,7 @@ flowchart LR
 | **Full-Stack Rendering** | GDI (`ExtTextOut`/`TextOut`/`PolyTextOut`/`GetGlyphOutline`/`XFORM` up to `16384×2048` 8K rows), Uniscribe (`ScriptTextOut` respecting `fNoGlyphIndex`), DirectWrite (`dwrite`/`DWriteCore`/`BitmapRenderTarget`), Direct2D 1.1+, GDI+, visible `conhost.exe` (`cmd`/`pwsh`), legacy Win32 titlebar overlays, and optional self-rendering (`ApplyToTray`) |
 | **Pixel-Locked HiDPI Titlebars** | 0px X/Y alignment with Windows 11 DWM across `100%–600%` DPI (`16384×384`, 6K/8K ready) and 11 Win32 window border styles (`Sizable`, `FixedDialog`, `FixedSingle`, `Fixed3D`, `ToolWindow`, `Maximized`), Smart 1:1 Lockstep drag & targeted native DWM handoff synced to OS animation settings |
 | **Multi-Script, Symbol, Raster & Color Emoji** | `COLRv1`/`COLRv0`/`sbix`/`CBDT` full-color emojis, `SYMBOL_CHARSET` (`Webdings`/`Wingdings`/`Symbol`/`Marlett`), charset-ordered 8-slot fallback (`Hangul`/`GB2312`/`Big5`/`Shift-JIS`/`Thai`/`Arabic`/etc.), and **hybrid `Raster Fonts` (`Terminal`) rendering** that keeps native ASCII bitmaps while rendering non-English & emoji cleanly via FreeType |
-| **Fine-Grained Controls & Dark Mode** | Grayscale / LCD (RGB/BGR) / Aliased 1-bit, Hinting (`None`/`Light`/`Standard`), Subpixel (`1`/`2`/`4`/`8`), EBDT embedded-bitmap bypass & on-demand `gasp` unhinted + **Hanja/Kanji-only `glyf` optical stem darkening** mirrors (`ebdt_cache` + `unhint_cache`, `chromium-boost <hanja\|all\|off>`) for Chrome/Edge CIG, Windows 11 system Dark/Light mode (`auto`/`light`/`dark`), work-area auto-fit UI, and built-in GitHub Releases updater with post-upgrade restart list |
+| **Fine-Grained Controls & Update Channels** | Grayscale / LCD (RGB/BGR) / Aliased 1-bit, Hinting (`None`/`Light`/`Standard`), Subpixel (`1`/`2`/`4`/`8`), EBDT embedded-bitmap bypass & on-demand `gasp` unhinted + optional **Hanja-only `glyf` optical stem darkening** mirrors (`ebdt_cache` + `unhint_cache`, `chromium-boost <off\|hanja\|all>`, default `off`), Windows 11 system Dark/Light mode (`auto`/`light`/`dark`), work-area auto-fit UI, and **channel-aware GitHub Releases updater (`release` stable-only default / `beta` latest across both)** with smart tray visibility, Settings/CLI update banners, and post-upgrade restart list |
 | **7-Layer Safety & 0.001s Recovery** | Global `LastErrorGuard`, kernel sandbox & 3-layer anti-cheat isolation (`CIG`/`Win32kLockdown`/`Untrusted`/PPL + BattlEye/EAC/Vanguard launcher/directory/parent exclusion + suspended-process guard), per-process SEH circuit breaker, isolated `saeot_errors.jsonl` with plain-language OS error explanations, and instant **`Ctrl+Alt+Shift+F12`** native rollback |
 
 ---
@@ -62,14 +62,14 @@ flowchart LR
 
 ### 1) System Installer Package (Recommended)
 
-Download the installer for your architecture (`saeot-v1.4.32-experimental-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download the installer for your architecture (`saeot-v1.5.0-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 | Mode | Command / Action | Details |
 |---|---|---|
 | **Interactive Setup** | Run `saeot-*-setup.exe` | Requests UAC admin → **Experimental User Terms** → customizable install directory (default `C:\Program Files\saeot`) → auto-start registration |
 | **Silent Install** | `saeot-*-setup.exe /S` | Zero-click install (displays Experimental Terms & auto-accepts) |
 | **Custom Path Silent** | `saeot-*-setup.exe /S /DIR="D:\Apps\saeot"` | Installs to custom folder and registers verified install path (`HKLM\SOFTWARE\saeot`) |
-| **CLI Control & Upgrade** | `saeot_cli status` / `upgrade` / `theme <auto\|light\|dark>` / `chromium-boost <hanja\|all\|off>` | Check live status, upgrade directly from GitHub Releases (with SHA-256 verification), toggle theme or Chromium CJK Hanja boost, or `install` / `uninstall` |
+| **CLI Control & Upgrade** | `saeot_cli status` / `channel <release\|beta>` / `upgrade` / `theme <auto\|light\|dark>` / `chromium-boost <off\|hanja\|all>` | Check live status, switch update channel (`release` stable-only default / `beta` latest revision), upgrade from GitHub Releases (SHA-256 verified), toggle theme or Chromium Hanja boost, or `install` / `uninstall` |
 | **Instant Native Rollback** | `Ctrl + Alt + Shift + F12` | Immediately reverts all processes to Windows 11 native ClearType in 0.001s |
 
 ### 2) Build from Source (Developers)
@@ -85,7 +85,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. Build Release for installed architectures + package installers & ZIPs [Standard user]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. Run the 63-item automated verification suite [Standard user]
+# 4. Run the 64-item automated verification suite [Standard user]
 .\dist\saeot_tests.exe
 
 # 5. Register auto-start & launch / full uninstall [Administrator recommended]
@@ -100,7 +100,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | Browser / Framework | Chrome / UI (Tabs, Menus) | Content Rendering | Notes |
 |---|---|---|---|
 | **Mozilla Firefox** *(Recommended)* | **Direct FreeType** | **Direct FreeType (Parent + WebRender GPU)** | Content `Win32kLockdown` sandbox safely respected (`SANDBOX (Lock)`) |
-| **Chrome · Edge · WebView2** | **Direct FreeType** | **Light/Dark balanced `Avalon.Graphics` + `unhint_cache` (`gasp 0x000A`) & `ebdt_cache` mirrors + selective CJK Hanja/Kanji `glyf` boost (`hanja` default / `all` / `off`)** | Never bypasses kernel CIG (`MicrosoftSignedOnly`); thickens dense Chinese/Japanese ideographs while keeping Hangul/Kana/Latin untouched |
+| **Chrome · Edge · WebView2** | **Direct FreeType** | **Light/Dark balanced `Avalon.Graphics` + `unhint_cache` (`gasp 0x000A`) & `ebdt_cache` mirrors + optional Hanja-only `glyf` boost (`off` default / `hanja` / `all`)** | Never bypasses kernel CIG (`MicrosoftSignedOnly`); default `off` keeps balanced rendering while `hanja` sharpens dense ideographs without touching Hangul/Kana/Latin |
 | **Electron · Qt · CEF · MFC · WinUI 3** | **Direct FreeType** | **100% Direct FreeType** | Early `QueueUserAPC` injection, `ScriptTextOut` `fNoGlyphIndex`, `SYMBOL`, multi-script fallback |
 | **Windows Console (`conhost.exe`)** | **Visible windows only** | **Variable `wght`, color emoji & hybrid `Raster Fonts`** | Headless ConPTY instances are skipped (`HEADLESS`) |
 

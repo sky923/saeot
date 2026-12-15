@@ -12,7 +12,8 @@ struct SaeotGeneralSettings {
     bool                   applyToTray       = true;    // true = apply macOS font rendering to saeot Settings & tray UI itself
     bool                   enableTraceLog    = false;   // false = errors-only log (default); true = also record full attempt/info trace
     std::wstring           uiTheme           = L"auto"; // "auto" (follow system), "light", or "dark"
-    SaeotChromiumBoostMode chromiumBoostMode = kChromiumBoostHanjaOnly; // Chromium CIG boost scope: hanja (default) | all | off
+    SaeotChromiumBoostMode chromiumBoostMode = kChromiumBoostOff;     // Chromium CIG boost scope: off (default) | hanja | all
+    SaeotUpdateChannel     updateChannel     = kUpdateChannelRelease; // Update channel: release (default) | beta
 };
 
 // System shared data dir (%ProgramData%\saeot) and user-writable data dir (%LOCALAPPDATA%\saeot)
@@ -47,6 +48,11 @@ std::wstring ChromiumBoostModeToKey(SaeotChromiumBoostMode mode);
 std::wstring ChromiumBoostModeToName(SaeotChromiumBoostMode mode);
 bool SaveChromiumBoostModeToIni(SaeotChromiumBoostMode mode);
 SaeotChromiumBoostMode LoadChromiumBoostModeFromIni();
+bool ParseUpdateChannel(const std::wstring& raw, SaeotUpdateChannel& outChannel);
+std::wstring UpdateChannelToKey(SaeotUpdateChannel ch);
+std::wstring UpdateChannelToName(SaeotUpdateChannel ch);
+bool SaveUpdateChannelToIni(SaeotUpdateChannel ch);
+SaeotUpdateChannel LoadUpdateChannelFromIni();
 
 // Normalizes user input ("auto"/"system"/"default" -> "auto", "light" -> "light", "dark" -> "dark", invalid -> "")
 std::wstring NormalizeUiThemePreference(const std::wstring& rawPref);

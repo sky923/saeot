@@ -1085,3 +1085,38 @@ flowchart TD
 |---|---|
 | **1:1 픽셀 및 미러 생성 속도 실측 (`msgothic.ttc` · `YuGothR.ttc` · `malgun.ttf`)** | 1회 캐시 생성 `78~172ms`(이후 `<0.1ms` 캐시 적중). `hanja` 모드에서 한자(`東`·`漢`·`主要`·`東京`·`鬱`)만 라이트/다크 양쪽에서 선명하게 보강되고, **한글(`한`)·영문(`A`)·Bold(`malgunbd.ttf`)는 0픽셀 차이(비트 단위 완전 동일)** 확인 |
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 63/63 PASS · x86 63/63 PASS** (`ChromiumBoostMode` IPC·INI 왕복·`ComputeHanjaBoostTier`·균형 vs 전역 `Avalon.Graphics` 분기, 비후킹 DirectWrite 한자(`東`) 잉크 증가 vs 한글(`한`)/영문(`A`) 비트 동일 및 Bold 미적용 회귀 테스트 추가) |
+
+---
+
+## 43. v1.5.0 업데이트 채널(`release`/`beta`), 스마트 업데이트 알림 & 크로미움 보강 기본값 개편 (`2026-12-15`)
+
+### 43.1 핵심 변경 요약
+
+| 영역 | 요구사항 / 변경 내용 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **크로미움 보강 기본값·문구 정비** | `한자(중/일)` 표현을 간결하게 `한자`로 통일하고 기본값을 `꺼짐 (기본 균형)`으로 전환 | `SaeotChromiumBoostMode` 열거형 재배치(`kChromiumBoostOff=0` 기본 · `kChromiumBoostHanjaOnly=1` · `kChromiumBoostAll=2`, IPC 제로 초기화 자동 일치 · `sizeof==760` 유지), `saeot_i18n.cpp` 문구 **`한자만 선명하게`**(`Hanja Only (Sharp Ideographs)`) 정비, `ResetConfigToDefaults`·설정 UI·CLI 기본값 `off` 전환 (`src/common/saeot_shared.h`, `src/common/saeot_config.h/.cpp`, `src/common/saeot_i18n.cpp`, `src/hook/dwrite_hook.cpp`, `src/tray/main.cpp`, `src/cli/main.cpp`) |
+| **`master`(`release`) / `develop`(`beta`) 브랜치 배포 파이프라인** | `master` 배포는 안정 `release`, `develop` 배포는 불안정 `beta` 빌드로 자동 분류 | `CMakeLists.txt` `VERSION 1.5.0` 및 `SAEOT_FULL_VERSION`/`SAEOT_BUILD_CHANNEL` 자동 유도, `scripts/build.ps1` `-Channel auto\|release\|beta` + `.saeot_ver_stamp` 재구성 감지, `.github/workflows/build-release.yml` 브랜치/태그 기반 채널·`prerelease`·`make_latest` 자동 분기 (`CMakeLists.txt`, `scripts/build.ps1`, `.github/workflows/build-release.yml`, `src/*/*.rc`, `src/setup/saeot_setup.manifest`) |
+| **채널별 SemVer 2.0 업데이터 & 로컬 캐시** | `release` 채널은 반드시 안정 `release`만, `beta` 채널은 `release`+`beta` 통합 최고 SemVer 리비전으로 업데이트 | `SaeotUpdateChannel` (`kUpdateChannelRelease=0` 기본 · `kUpdateChannelBeta=1`) 및 `[General] UpdateChannel=release\|beta` 영속화. `SaeotSemVer::preRelease` 점구분 SemVer 2.0.0 비교(`beta.2 < beta.10 < stable`), `ParseGitHubReleasesJson(..., channel)` 채널 필터링(`per_page=30`), 채널별 로컬 캐시(`%LOCALAPPDATA%\saeot\update_cache.ini`, `CheckForUpdateCachedOrQuick`) 구현 (`src/common/saeot_updater.h/.cpp`, `src/common/saeot_config.h/.cpp`) |
+| **트레이 조건부 메뉴 · 설정/CLI 업데이트 배너** | 트레이 `업데이트 확인` 메뉴는 실제 업데이트 존재 시에만 표시; 설정 창 오픈·CLI 실행 시 현재 채널의 업데이트 자동 안내 | 트레이 컨텍스트 메뉴(`ShowContextMenu`)에서 `cachedUpdate.ok && cachedUpdate.updateAvailable`일 때만 `업데이트 (vX.Y.Z)...` 노출. 설정 패널(`900×792dp`) Row 5 **업데이트 채널** 콤보박스 + Bar 3 채널별 업데이트 상태 배너(`TriggerAsyncUpdateCheck` 시퀀스 취소·`WM_SYNC_UPDATE_CHANNEL` 실시간 동기화) 추가. CLI `saeot_cli channel <release\|beta>` 신설 및 전 명령 실행 시 `PrintCliUpdateBannerIfAvailable()` 자동 표시 (`src/tray/main.cpp`, `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`) |
+
+```mermaid
+flowchart LR
+    M["master 브랜치 배포"] -->|"v1.5.0 (prerelease=false, Latest)"| REL["GitHub Release\nRelease (안정)"]
+    D["develop 브랜치 배포"] -->|"v1.5.x-beta.N (prerelease=true)"| BETA["GitHub Release\nBeta (불안정)"]
+
+    REL --> RC{"사용자 채널 = release\n(기본값)"}
+    REL --> BC{"사용자 채널 = beta"}
+    BETA --> BC
+
+    RC -->|"안정 버전만 비교"| UPD["업데이트 판정\n(SemVer 2.0.0)"]
+    BC -->|"Release · Beta 통틀어\n최신 리비전 비교"| UPD
+
+    UPD -->|"업데이트 존재 시에만"| TRAY["트레이 메뉴\n'업데이트 (vX.Y.Z)...' 노출"]
+    UPD -->|"업데이트 존재/상태 표시"| UI["설정 창 오픈 배너\n& saeot_cli 실행 알림"]
+```
+
+### 43.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 64/64 PASS · x86 64/64 PASS** (SemVer 2.0 프리릴리스 정렬, `release` 안정 전용 필터 vs `beta` 안정+베타 통합 최고 리비전 필터, 채널별 캐시 격리, `UpdateChannel` INI 왕복, `ChromiumBoostMode` `off` 기본값 및 `한자만 선명하게` 로컬라이징 검증) |

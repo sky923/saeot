@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include "saeot_shared.h"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -12,26 +13,29 @@
 namespace saeot {
 
 struct SaeotSemVer {
-    int  major        = 0;
-    int  minor        = 0;
-    int  patch        = 0;
-    bool valid        = false;
-    bool isPreRelease = false;
+    int          major        = 0;
+    int          minor        = 0;
+    int          patch        = 0;
+    bool         valid        = false;
+    bool         isPreRelease = false;
+    std::wstring preRelease; // Dot-separated prerelease identifiers (e.g. "beta.1", "experimental")
 };
 
 struct UpdateCheckResult {
-    bool         ok              = false;
-    bool         updateAvailable = false;
-    std::wstring currentVersion;
-    std::wstring latestTag;
-    std::wstring latestVersion;
-    std::wstring publishedAt;
-    std::wstring releaseUrl;
-    std::wstring setupAssetName;
-    std::wstring setupDownloadUrl;
-    uint64_t     setupSizeBytes  = 0;
-    std::wstring sha256SumsUrl;
-    std::wstring errorMessage;
+    bool               ok                 = false;
+    bool               updateAvailable    = false;
+    SaeotUpdateChannel channel            = kUpdateChannelRelease;
+    bool               latestIsPreRelease = false;
+    std::wstring       currentVersion;
+    std::wstring       latestTag;
+    std::wstring       latestVersion;
+    std::wstring       publishedAt;
+    std::wstring       releaseUrl;
+    std::wstring       setupAssetName;
+    std::wstring       setupDownloadUrl;
+    uint64_t           setupSizeBytes     = 0;
+    std::wstring       sha256SumsUrl;
+    std::wstring       errorMessage;
 };
 
 struct HookedProcessEntry {
@@ -64,15 +68,37 @@ SaeotSemVer ParseSemVer(const std::wstring& verStr) noexcept;
 int CompareSemVer(const SaeotSemVer& a, const SaeotSemVer& b) noexcept;
 
 // Pure offline parser for GitHub `/repos/sky923/saeot/releases` JSON array.
-// Selects the highest non-draft release carrying a setup installer for `archTag`.
+// Channel filtering rules:
+//  - kUpdateChannelRelease: ONLY non-draft, stable (non-prerelease) releases.
+//  - kUpdateChannelBeta:    ALL non-draft releases (both stable & beta/prerelease), picking highest SemVer.
 bool ParseGitHubReleasesJson(
     const std::string& jsonUtf8,
     const std::wstring& currentVersion,
     const std::wstring& archTag,
-    UpdateCheckResult& outResult);
+    UpdateCheckResult& outResult,
+    SaeotUpdateChannel channel = kUpdateChannelRelease);
 
-// Queries GitHub Releases over HTTPS (WinHTTP, system proxy aware) for a newer saeot release.
-UpdateCheckResult CheckForLatestRelease();
+// Queries GitHub Releases over HTTPS (WinHTTP, system proxy aware) for a newer saeot release
+// on the specified update channel and persists the result to the local per-channel cache.
+UpdateCheckResult CheckForLatestRelease(
+    SaeotUpdateChannel channel = kUpdateChannelRelease,
+    DWORD timeoutMs = 10000);
+
+// Local per-channel update check cache (%LOCALAPPDATA%\saeot\update_cache.ini) so CLI invocations
+// and Settings Panel open smoothly while still showing exact available updates per channel.
+bool LoadCachedUpdateCheck(
+    SaeotUpdateChannel channel,
+    uint64_t maxAgeSeconds,
+    UpdateCheckResult& outResult);
+void SaveCachedUpdateCheck(const UpdateCheckResult& result);
+void ClearCachedUpdateCheck();
+
+// Returns a fresh cached result if available; otherwise performs a fast timeout-bounded live check
+// on `channel` and caches the result.
+UpdateCheckResult CheckForUpdateCachedOrQuick(
+    SaeotUpdateChannel channel,
+    uint64_t maxAgeSeconds = 900,
+    DWORD quickTimeoutMs = 1500);
 
 // Pure helper: extracts lowercase 64-hex SHA-256 digest for `assetFileName` from SHA256SUMS.txt text.
 std::wstring ExtractSha256ForAsset(const std::string& shaSumsText, const std::wstring& assetFileName);

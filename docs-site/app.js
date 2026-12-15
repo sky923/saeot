@@ -2,8 +2,8 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v1.4.32-experimental";
-  const CACHE_KEY = "saeot_gh_cache_v2";
+  const FALLBACK_TAG = "v1.5.0";
+  const CACHE_KEY = "saeot_gh_cache_v3";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
   const I18N = {
@@ -20,7 +20,7 @@
       // Home
       "home.title": "Windows 11의 모든 글자에<br /><span class=\"hero-accent\">macOS 선명함과 컬러 이모지</span>를 입히다",
       "home.sub": "<strong>새옷(saeot)</strong>은 ClearType 특유의 RGB 색 번짐을 없애고 FreeType 2.13.3으로 macOS처럼 균일하고 편안한 글꼴을 그려 주는 초경량 오픈소스 엔진입니다. 탐색기·브라우저·개발 도구부터 기본 콘솔(<code>conhost.exe</code>)과 레거시 타이틀바까지 시스템 파일 수정 없이 적용됩니다.",
-      "home.cta.dl": "실험적 버전 다운로드",
+      "home.cta.dl": "최신 버전 다운로드",
       "home.cta.feat": "기능 · 설정 창 보기",
       "home.cta.terms": "사용자 약관",
       "home.notice": "<strong>실험적 버전 안내:</strong> 다양한 Windows 프로그램과의 호환성을 집중 개선하는 단계입니다. 일부 앱에서 실행 오류나 렌더링 이상이 발생할 수 있으며, 문제 해결을 위해 오류 내역은 기본적으로 <code>saeot_errors.jsonl</code>에 로컬 기록됩니다(전체 시도 로그 <code>saeot_diag.jsonl</code>은 기본 꺼짐·설정 창에서 선택 활성화). 사용 시 <a href=\"./terms.html\">사용자 약관</a>에 암묵적으로 동의한 것으로 간주됩니다.",
@@ -131,7 +131,7 @@
       "feat.br.r1.b": "부모 · WebRender GPU FreeType 직접 적용 (콘텐츠 샌드박스는 안전 보호)",
       "feat.br.r2.k": "Chrome · Edge · WebView2",
       "feat.br.r2.a": "FreeType 직접 적용",
-      "feat.br.r2.b": "CIG 보호 렌더러에 라이트/다크 균형 Avalon.Graphics + 무힌팅/EBDT 미러 + 한자(중/일) 전용 광학 보강(hanja 기본 / all / off) 공급",
+      "feat.br.r2.b": "CIG 보호 렌더러에 라이트/다크 균형 Avalon.Graphics + 무힌팅/EBDT 미러 + 한자 전용 광학 보강(off 기본 / hanja / all) 공급",
       "feat.br.r3.k": "Electron · Qt · CEF · WinUI 3",
       "feat.br.r3.a": "FreeType 직접 적용",
       "feat.br.r3.b": "QueueUserAPC 조기 주입 및 DirectWrite/GDI/GetGlyphOutline 전면 적용",
@@ -140,7 +140,7 @@
       "feat.br.r4.b": "가변 폰트 wght + 고정폭 셀 맞춤 풀컬러 이모지 (헤드리스 ConPTY 미간섭)",
 
       // Download Page
-      "dl.hero.t": "실험적 버전 설치 패키지 및 소스 빌드",
+      "dl.hero.t": "관리자 설치 패키지 및 소스 빌드",
       "dl.hero.d": "Windows 11 아키텍처별 관리자 설치 패키지(약관 동의 · 경로 지정 · 조용한 설치 지원)를 내려받거나 소스에서 직접 빌드할 수 있습니다.",
       "dl.sec.title": "아키텍처별 최신 관리자 설치 패키지",
       "dl.loading": "GitHub Releases에서 최신 빌드를 확인하는 중...",
@@ -271,7 +271,7 @@
       // Home
       "home.title": "Bring <span class=\"hero-accent\">macOS Crispness &amp; Color Emoji</span><br />to Every Font on Windows 11",
       "home.sub": "<strong>saeot</strong> replaces ClearType's RGB fringing with FreeType 2.13.3 rendering tuned for macOS-like stroke weight and clarity. It spans Explorer, browsers, dev tools, classic <code>conhost.exe</code> consoles, and legacy title bars without altering a single OS file.",
-      "home.cta.dl": "Download Experimental Version",
+      "home.cta.dl": "Download Latest Release",
       "home.cta.feat": "Explore Features & UI",
       "home.cta.terms": "User Terms",
       "home.notice": "<strong>Experimental Version Notice:</strong> saeot is actively hardening compatibility across Windows applications. Some apps may fail to launch or render incorrectly. Errors are logged locally to <code>saeot_errors.jsonl</code> by default (full trace logging to <code>saeot_diag.jsonl</code> is OFF by default and toggleable in Settings). Using this build implies acceptance of the <a href=\"./terms.html\">User Terms</a>.",
@@ -382,7 +382,7 @@
       "feat.br.r1.b": "Direct FreeType in Browser & WebRender GPU (locked content sandboxes respected)",
       "feat.br.r2.k": "Chrome · Edge · WebView2",
       "feat.br.r2.a": "Direct FreeType",
-      "feat.br.r2.b": "Balanced Avalon.Graphics + unhinted/EBDT mirrors + selective CJK Hanja/Kanji boost (hanja default / all / off) for CIG renderers",
+      "feat.br.r2.b": "Balanced Avalon.Graphics + unhinted/EBDT mirrors + selective Hanja optical boost (off default / hanja / all) for CIG renderers",
       "feat.br.r3.k": "Electron · Qt · CEF · WinUI 3",
       "feat.br.r3.a": "Direct FreeType",
       "feat.br.r3.b": "Early QueueUserAPC injection + DirectWrite, GDI & GetGlyphOutline hooks",
@@ -391,7 +391,7 @@
       "feat.br.r4.b": "Variable-weight wght + cell-fitted color emoji (headless ConPTY untouched)",
 
       // Download Page
-      "dl.hero.t": "Experimental System Installers & Build From Source",
+      "dl.hero.t": "System Installers & Build From Source",
       "dl.hero.d": "Download the elevated Windows 11 installer package (Terms agreement, custom path, silent /S install) or build straight from source.",
       "dl.sec.title": "Latest Administrator Installer Packages by Architecture",
       "dl.loading": "Checking GitHub Releases for the latest build...",
@@ -536,9 +536,14 @@
     const meta = document.getElementById("releaseMeta");
     const starPill = document.getElementById("heroStarPill");
     const tag = latestRelease ? latestRelease.tag : FALLBACK_TAG;
-    const prefix = currentLang === "ko" ? "실험적 버전" : "Experimental";
+    const isBeta = latestRelease ? !!latestRelease.prerelease : false;
+    const prefix = isBeta
+      ? (currentLang === "ko" ? "베타 버전 (Beta)" : "Beta")
+      : (currentLang === "ko" ? "안정 버전 (Release)" : "Release");
 
     if (badge) {
+      badge.classList.toggle("badge-amber", isBeta);
+      badge.classList.toggle("badge-green", !isBeta);
       badge.innerHTML = `<span class="badge-dot"></span>${prefix} · ${tag}`;
     }
     if (meta && latestRelease) {
@@ -693,10 +698,12 @@
       const relRes = await fetch(`${REPO_API}/releases`);
       if (relRes.ok) {
         const releases = await relRes.json();
-        const latest = releases[0];
+        const nonDraft = releases.filter((r) => !r.draft);
+        const latest = nonDraft.find((r) => !r.prerelease) || nonDraft[0];
         if (latest) {
           payload.release = {
             tag: latest.tag_name,
+            prerelease: !!latest.prerelease,
             date: (latest.published_at || "").slice(0, 10),
             assets: (latest.assets || []).map((a) => ({
               name: a.name,

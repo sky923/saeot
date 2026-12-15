@@ -3,7 +3,25 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 1.4.32 LANGUAGES C CXX)
+project(saeot VERSION 1.5.0 LANGUAGES C CXX)
+
+set(SAEOT_FULL_VERSION "${PROJECT_VERSION}" CACHE STRING "Full SemVer version string (e.g. 1.5.0 or 1.5.1-beta.1)")
+set(SAEOT_BUILD_CHANNEL "" CACHE STRING "Build channel: release (master/stable) or beta (develop/unstable)")
+if(SAEOT_BUILD_CHANNEL STREQUAL "")
+    if(SAEOT_FULL_VERSION MATCHES "-")
+        set(SAEOT_EFFECTIVE_CHANNEL "beta")
+    else()
+        set(SAEOT_EFFECTIVE_CHANNEL "release")
+    endif()
+else()
+    string(TOLOWER "${SAEOT_BUILD_CHANNEL}" SAEOT_EFFECTIVE_CHANNEL)
+endif()
+if(SAEOT_EFFECTIVE_CHANNEL STREQUAL "beta")
+    set(SAEOT_IS_BETA_NUM 1)
+else()
+    set(SAEOT_EFFECTIVE_CHANNEL "release")
+    set(SAEOT_IS_BETA_NUM 0)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,7 +43,7 @@ else()
     set(SAEOT_HOOK_NAME "saeot_hook32")
 endif()
 
-message(STATUS "Configuring saeot (새옷) v${PROJECT_VERSION} for Windows 11 [${SAEOT_ARCH_NAME}]")
+message(STATUS "Configuring saeot (새옷) v${SAEOT_FULL_VERSION} [${SAEOT_EFFECTIVE_CHANNEL}] for Windows 11 [${SAEOT_ARCH_NAME}]")
 
 # Force static MSVC CRT (/MT) across all targets including FreeType and MinHook
 # so injected hook DLLs have ZERO external VC++ runtime DLL dependencies!
@@ -69,6 +87,11 @@ add_library(saeot_common STATIC
     src/common/saeot_process_probe.cpp
 )
 target_include_directories(saeot_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(saeot_common PUBLIC
+    SAEOT_FULL_VERSION_W=L"${SAEOT_FULL_VERSION}"
+    SAEOT_BUILD_CHANNEL_W=L"${SAEOT_EFFECTIVE_CHANNEL}"
+    SAEOT_IS_BETA_BUILD=${SAEOT_IS_BETA_NUM}
+)
 target_link_libraries(saeot_common PUBLIC advapi32 shell32 user32 gdi32)
 
 # ============================================================================

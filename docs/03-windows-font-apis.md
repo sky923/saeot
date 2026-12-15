@@ -45,8 +45,8 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    CFG["saeot 설정 변경\n프리셋 · 크로미움 보강(hanja|all|off)\n힌팅 · EBDT 무시"] --> SVC["saeot_svc.exe"]
-    SVC -->|"1. EBDT 제거 + 무힌팅 gasp(0x000A)\n+ 한자(중/일) 전용 glyf 광학 획 보강"| CACHE["%ProgramData%\\saeot\\ebdt_cache\\ & unhint_cache\\\n원본 C:\\Windows\\Fonts 무수정\nAppContainer + LPAC ACL"]
+    CFG["saeot 설정 변경\n프리셋 · 크로미움 보강(off|hanja|all)\n힌팅 · EBDT 무시"] --> SVC["saeot_svc.exe"]
+    SVC -->|"1. EBDT 제거 + 무힌팅 gasp(0x000A)\n+ 선택적 한자 전용 glyf 광학 획 보강"| CACHE["%ProgramData%\\saeot\\ebdt_cache\\ & unhint_cache\\\n원본 C:\\Windows\\Fonts 무수정\nAppContainer + LPAC ACL"]
     SVC -->|"2. 모드별 모니터 감마·대비 동기화\n(hanja/off: 균형 1.73 | all: 전역 1.26)"| AVALON["HKCU\\...\\Avalon.Graphics\\DISPLAY*\nGammaLevel · EnhancedContrast\nClearTypeLevel · PixelStructure"]
 
     CACHE -->|"IDWriteLocalFontFileLoader 후킹"| BROWSER["비-CIG 브라우저 호스트\nmsedge.exe / chrome.exe\n(UI는 FreeType 직접 적용)"]

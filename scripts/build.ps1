@@ -22,7 +22,9 @@ param(
     [ValidateSet("Release", "Debug")]
     [string]$Config = "Release",
     [string]$Arch = "all",
-    [string]$Version = "1.4.32",
+    [string]$Version = "1.5.0",
+    [ValidateSet("auto", "release", "beta")]
+    [string]$Channel = "auto",
     [switch]$Clean,
     [switch]$Package,
     [switch]$StrictArch
@@ -128,12 +130,23 @@ function Build-TargetArch($TargetArch) {
     Write-Host "`n=== Building saeot (새옷) [$TargetArch / $Config] ===" -ForegroundColor Cyan
     if ($Clean -and (Test-Path $BuildDir)) { Remove-Item -Recurse -Force $BuildDir }
 
-    $extraCmake = ""
+    $EffectiveChannel = if ($Channel -eq "auto") {
+        if ($Version -like "*-*") { "beta" } else { "release" }
+    } else {
+        $Channel.ToLower()
+    }
+    $extraCmake = "-DSAEOT_FULL_VERSION=`"$Version`" -DSAEOT_BUILD_CHANNEL=`"$EffectiveChannel`""
     if ($TargetArch -eq "arm64") {
-        $extraCmake = "-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64"
+        $extraCmake = "-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64 $extraCmake"
     }
 
-    if (-not (Test-Path (Join-Path $BuildDir "build.ninja"))) {
+    $stampPath = Join-Path $BuildDir ".saeot_ver_stamp"
+    $stampVal  = "$Version|$EffectiveChannel"
+    $needConfig = (-not (Test-Path (Join-Path $BuildDir "build.ninja"))) -or
+                  (-not (Test-Path $stampPath)) -or
+                  ((Get-Content $stampPath -Raw -ErrorAction SilentlyContinue).Trim() -ne $stampVal)
+
+    if ($needConfig) {
         $cmd = "`"$VsDevCmd`" -arch=$VsArch -host_arch=amd64 -no_logo && cmake -S `"$Root`" -B `"$BuildDir`" -G Ninja $extraCmake -DCMAKE_BUILD_TYPE=$Config -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded && cmake --build `"$BuildDir`" --parallel"
     } else {
         $cmd = "`"$VsDevCmd`" -arch=$VsArch -host_arch=amd64 -no_logo && cmake --build `"$BuildDir`" --parallel"
@@ -142,6 +155,7 @@ function Build-TargetArch($TargetArch) {
     if ($LASTEXITCODE -ne 0) {
         throw "Build failed for $TargetArch (exit code $LASTEXITCODE)"
     }
+    Set-Content -Path $stampPath -Value $stampVal -NoNewline
 
     # Package per-arch folder dist\<arch>\
     $ArchDist = Join-Path $DistDir $TargetArch

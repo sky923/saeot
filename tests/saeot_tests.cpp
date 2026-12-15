@@ -67,6 +67,10 @@ static void TestSharedControlAndSafety() {
     SharedControlHandle host;
     bool ipcOk = host.CreateOrOpen(false) && host.IsValid();
     if (ipcOk) {
+        const LONG origEnabled = host.Get()->enabled;
+        const LONG origKill    = host.Get()->emergencyKill;
+        const SaeotChromiumBoostMode origBoost = host.GetChromiumBoostMode();
+
         host.SetEnabled(true);
         ipcOk = ipcOk && host.IsRenderingActive();
         host.SetEnabled(false);
@@ -91,6 +95,11 @@ static void TestSharedControlAndSafety() {
             roView.SetChromiumBoostMode(kChromiumBoostAll);
             ipcOk = ipcOk && host.IsRenderingActive() && host.GetChromiumBoostMode() == kChromiumBoostHanjaOnly;
         }
+
+        // Restore live daemon IPC state cleanly so running tests never mutates user settings
+        host.SetChromiumBoostMode(origBoost);
+        if (origKill != 0) host.TriggerEmergencyKill();
+        else host.SetEnabled(origEnabled != 0);
     }
     CHECK(ipcOk, "SharedControl IPC lifecycle (enable/disable, emergency kill, read-only sandbox safety)");
 
@@ -138,6 +147,9 @@ static void TestSharedControlAndSafety() {
     const DirectWriteCalibrationParams dwFfStr       = ComputeDirectWriteCalibrationForProcess(cfgStrong, false, kChromiumBoostAll);
 
     const bool hanjaTierOk =
+        SaeotGeneralSettings{}.chromiumBoostMode == kChromiumBoostOff &&
+        SaeotGeneralSettings{}.updateChannel == kUpdateChannelRelease &&
+        ComputeHanjaBoostTier(cfgSeq) == 0u &&
         ComputeHanjaBoostTier(cfgLight, kChromiumBoostHanjaOnly) == 1u &&
         ComputeHanjaBoostTier(cfgSeq, kChromiumBoostHanjaOnly) == 2u &&
         ComputeHanjaBoostTier(cfgStrong, kChromiumBoostHanjaOnly) == 3u &&
@@ -227,6 +239,7 @@ static void TestPersistenceResetAndI18n() {
     genSave.enableTraceLog    = true;
     genSave.uiTheme           = L"dark";
     genSave.chromiumBoostMode = kChromiumBoostAll;
+    genSave.updateChannel     = kUpdateChannelBeta;
 
     SaeotConfig loaded{};
     SaeotGeneralSettings genLoad{};
@@ -247,6 +260,7 @@ static void TestPersistenceResetAndI18n() {
         genLoad.enableTraceLog == true &&
         genLoad.uiTheme == L"dark" &&
         genLoad.chromiumBoostMode == kChromiumBoostAll &&
+        genLoad.updateChannel == kUpdateChannelBeta &&
         loadedExcl.size() == 1 && loadedExcl[0] == L"sample_app.exe";
     DeleteFileW(tmpIni.c_str());
 
@@ -260,6 +274,16 @@ static void TestPersistenceResetAndI18n() {
         ChromiumBoostModeToKey(kChromiumBoostHanjaOnly) == L"hanja" &&
         ChromiumBoostModeToKey(kChromiumBoostAll) == L"all" &&
         ChromiumBoostModeToKey(kChromiumBoostOff) == L"off";
+
+    SaeotUpdateChannel parsedCh = kUpdateChannelRelease;
+    const bool channelParseOk =
+        ParseUpdateChannel(L"release", parsedCh)  && parsedCh == kUpdateChannelRelease &&
+        ParseUpdateChannel(L"STABLE", parsedCh)   && parsedCh == kUpdateChannelRelease &&
+        ParseUpdateChannel(L"beta", parsedCh)     && parsedCh == kUpdateChannelBeta &&
+        ParseUpdateChannel(L"Unstable", parsedCh) && parsedCh == kUpdateChannelBeta &&
+        !ParseUpdateChannel(L"nightly", parsedCh) &&
+        UpdateChannelToKey(kUpdateChannelRelease) == L"release" &&
+        UpdateChannelToKey(kUpdateChannelBeta) == L"beta";
 
     const bool themeApiOk =
         NormalizeUiThemePreference(L"auto") == L"auto" &&
@@ -281,22 +305,32 @@ static void TestPersistenceResetAndI18n() {
         def.enableColorEmoji == 1 &&
         def.enableTitlebarEmoji == 1 &&
         def.ignoreEmbeddedBitmaps == 1;
-    CHECK(roundtripOk && boostParseOk && themeApiOk && defaultsOk, "INI round-trip (including ChromiumBoostMode, UiTheme, ApplyToTray & exclusions) and ResetConfigToDefaults");
+    CHECK(roundtripOk && boostParseOk && channelParseOk && themeApiOk && defaultsOk,
+          "INI round-trip (UpdateChannel, ChromiumBoostMode, UiTheme, ApplyToTray & exclusions) and ResetConfigToDefaults");
 
     i18n::Initialize();
     i18n::SetLanguage(L"ko");
     const bool koOk =
         i18n::GetActiveLanguageCode() == L"ko" &&
         i18n::Tr("gui.btn.reset") == L"기본값 복원" &&
-        i18n::Tr("app.title").find(L"실험적 버전") != std::wstring::npos &&
+        i18n::Tr("chromium_boost.off") == L"꺼짐 (기본 균형)" &&
+        i18n::Tr("chromium_boost.hanja") == L"한자만 선명하게" &&
+        i18n::Tr("chromium_boost.hanja").find(L"중/일") == std::wstring::npos &&
+        i18n::Tr("channel.release").find(L"Release") != std::wstring::npos &&
+        i18n::Tr("channel.beta").find(L"Beta") != std::wstring::npos &&
+        i18n::Tr("terms.title").find(L"실험적 버전") != std::wstring::npos &&
         i18n::Tr("terms.body").find(L"암묵적") != std::wstring::npos;
     i18n::SetLanguage(L"en");
     const bool enOk =
         i18n::GetActiveLanguageCode() == L"en" &&
         i18n::Tr("gui.btn.reset") == L"Reset Defaults" &&
-        i18n::Tr("app.title").find(L"Experimental") != std::wstring::npos &&
+        i18n::Tr("chromium_boost.off") == L"Off (Balanced Default)" &&
+        i18n::Tr("chromium_boost.hanja") == L"Hanja Only (Sharp Ideographs)" &&
+        i18n::Tr("channel.release").find(L"Release") != std::wstring::npos &&
+        i18n::Tr("channel.beta").find(L"Beta") != std::wstring::npos &&
+        i18n::Tr("terms.title").find(L"Experimental") != std::wstring::npos &&
         i18n::Tr("terms.body").find(L"implicitly agree") != std::wstring::npos;
-    CHECK(koOk && enOk, "Built-in Korean/English localization, Experimental terminology & User Terms");
+    CHECK(koOk && enOk, "Built-in Korean/English localization (Channels, Hanja label & User Terms)");
 
     std::wstring tmpLang = std::wstring(tmpDir) + L"saeot_test_ja.lang";
     {
@@ -2399,38 +2433,84 @@ static void TestDiagnosticLogging() {
 static void TestUpdaterAndRestartProcessTracking() {
     printf("\n[Test 9] Updater (SemVer, Releases JSON, SHA-256 & Restart-Process Report)\n");
 
-    // 1. SemVer parsing, comparison & offline GitHub Releases JSON parser
+    // 1. SemVer 2.0 parsing, prerelease comparison & channel-aware GitHub Releases JSON parser
     const bool svOk =
-        CompareSemVer(ParseSemVer(L"v1.4.19-experimental"), ParseSemVer(L"v1.4.20-experimental")) < 0 &&
-        CompareSemVer(ParseSemVer(L"v1.4.19-experimental"), ParseSemVer(L"v1.4.19")) < 0 &&
-        CompareSemVer(ParseSemVer(L"1.5.0"), ParseSemVer(L"1.4.99")) > 0 &&
-        CompareSemVer(ParseSemVer(L"1.4.19"), ParseSemVer(L"v1.4.19")) == 0;
+        CompareSemVer(ParseSemVer(L"v1.4.32-experimental"), ParseSemVer(L"v1.5.0-beta.1")) < 0 &&
+        CompareSemVer(ParseSemVer(L"v1.5.0-beta.2"), ParseSemVer(L"v1.5.0-beta.10")) < 0 &&
+        CompareSemVer(ParseSemVer(L"v1.5.0-beta.10"), ParseSemVer(L"v1.5.0")) < 0 &&
+        CompareSemVer(ParseSemVer(L"v1.5.0"), ParseSemVer(L"v1.5.1-beta.1")) < 0 &&
+        CompareSemVer(ParseSemVer(L"v1.5.1-beta.1"), ParseSemVer(L"v1.5.1")) < 0 &&
+        CompareSemVer(ParseSemVer(L"1.5.0"), ParseSemVer(L"v1.5.0")) == 0;
 
     const std::string sampleJson =
         "["
-        "{\"tag_name\":\"v9.9.9-draft\",\"draft\":true,\"prerelease\":true,\"html_url\":\"https://example.invalid/draft\",\"published_at\":\"2026-12-13T00:00:00Z\",\"assets\":[]},"
-        "{\"tag_name\":\"v1.4.20-experimental\",\"draft\":false,\"prerelease\":true,\"html_url\":\"https://github.com/sky923/saeot/releases/tag/v1.4.20-experimental\",\"published_at\":\"2026-12-12T15:00:00Z\",\"assets\":["
-        "{\"name\":\"saeot-v1.4.20-experimental-win11-x64-setup.exe\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v1.4.20-experimental/saeot-v1.4.20-experimental-win11-x64-setup.exe\",\"size\":2960000},"
-        "{\"name\":\"saeot-v1.4.20-experimental-win11-arm64-setup.exe\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v1.4.20-experimental/saeot-v1.4.20-experimental-win11-arm64-setup.exe\",\"size\":2650000},"
-        "{\"name\":\"SHA256SUMS.txt\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v1.4.20-experimental/SHA256SUMS.txt\",\"size\":512}"
+        "{\"tag_name\":\"v9.9.9-draft\",\"draft\":true,\"prerelease\":true,\"html_url\":\"https://example.invalid/draft\",\"published_at\":\"2026-12-20T00:00:00Z\",\"assets\":[]},"
+        "{\"tag_name\":\"v1.5.1-beta.2\",\"draft\":false,\"prerelease\":true,\"html_url\":\"https://github.com/sky923/saeot/releases/tag/v1.5.1-beta.2\",\"published_at\":\"2026-12-16T15:00:00Z\",\"assets\":["
+        "{\"name\":\"saeot-v1.5.1-beta.2-win11-x64-setup.exe\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v1.5.1-beta.2/saeot-v1.5.1-beta.2-win11-x64-setup.exe\",\"size\":3010000},"
+        "{\"name\":\"SHA256SUMS.txt\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v1.5.1-beta.2/SHA256SUMS.txt\",\"size\":512}"
         "]},"
-        "{\"tag_name\":\"v1.4.19-experimental\",\"draft\":false,\"prerelease\":true,\"html_url\":\"https://github.com/sky923/saeot/releases/tag/v1.4.19-experimental\",\"published_at\":\"2026-12-12T14:00:00Z\",\"assets\":[]}"
+        "{\"tag_name\":\"v1.5.1-beta.1\",\"draft\":false,\"prerelease\":true,\"html_url\":\"https://github.com/sky923/saeot/releases/tag/v1.5.1-beta.1\",\"published_at\":\"2026-12-16T12:00:00Z\",\"assets\":[]},"
+        "{\"tag_name\":\"v1.5.0\",\"draft\":false,\"prerelease\":false,\"html_url\":\"https://github.com/sky923/saeot/releases/tag/v1.5.0\",\"published_at\":\"2026-12-15T21:00:00Z\",\"assets\":["
+        "{\"name\":\"saeot-v1.5.0-win11-x64-setup.exe\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v1.5.0/saeot-v1.5.0-win11-x64-setup.exe\",\"size\":2960000},"
+        "{\"name\":\"saeot-v1.5.0-win11-arm64-setup.exe\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v1.5.0/saeot-v1.5.0-win11-arm64-setup.exe\",\"size\":2650000},"
+        "{\"name\":\"SHA256SUMS.txt\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v1.5.0/SHA256SUMS.txt\",\"size\":512}"
+        "]},"
+        "{\"tag_name\":\"v1.4.32-experimental\",\"draft\":false,\"prerelease\":true,\"html_url\":\"https://github.com/sky923/saeot/releases/tag/v1.4.32-experimental\",\"published_at\":\"2026-12-15T10:00:00Z\",\"assets\":[]}"
         "]";
 
-    UpdateCheckResult resUpd{}, resSame{};
-    const bool jsonOk =
-        ParseGitHubReleasesJson(sampleJson, L"1.4.19", L"x64", resUpd) &&
-        resUpd.ok && resUpd.updateAvailable &&
-        resUpd.latestTag == L"v1.4.20-experimental" &&
-        resUpd.latestVersion == L"1.4.20" &&
-        resUpd.publishedAt == L"2026-12-12" &&
-        resUpd.setupAssetName == L"saeot-v1.4.20-experimental-win11-x64-setup.exe" &&
-        resUpd.setupSizeBytes == 2960000ULL &&
-        !resUpd.sha256SumsUrl.empty() &&
-        ParseGitHubReleasesJson(sampleJson, L"1.4.20", L"arm64", resSame) &&
-        resSame.ok && !resSame.updateAvailable &&
-        resSame.setupAssetName == L"saeot-v1.4.20-experimental-win11-arm64-setup.exe";
-    CHECK(svOk && jsonOk, "SemVer comparison & offline GitHub Releases JSON parser (draft skip, arch asset match)");
+    const std::string betaWithNewerStableJson =
+        "["
+        "{\"tag_name\":\"v1.5.1\",\"draft\":false,\"prerelease\":false,\"html_url\":\"https://github.com/sky923/saeot/releases/tag/v1.5.1\",\"published_at\":\"2026-12-17T00:00:00Z\",\"assets\":[]},"
+        "{\"tag_name\":\"v1.5.1-beta.2\",\"draft\":false,\"prerelease\":true,\"html_url\":\"https://github.com/sky923/saeot/releases/tag/v1.5.1-beta.2\",\"published_at\":\"2026-12-16T15:00:00Z\",\"assets\":[]}"
+        "]";
+
+    const std::string prereleaseOnlyJson =
+        "[{\"tag_name\":\"v1.5.0-beta.1\",\"draft\":false,\"prerelease\":true,\"html_url\":\"https://example.invalid/b1\",\"published_at\":\"2026-12-15T00:00:00Z\",\"assets\":[]}]";
+
+    // Release channel: strictly updates ONLY from stable (non-prerelease) releases!
+    UpdateCheckResult relFromOld{}, relOnLatest{}, relNoStable{};
+    const bool releaseChannelOk =
+        ParseGitHubReleasesJson(sampleJson, L"1.4.32-experimental", L"x64", relFromOld, kUpdateChannelRelease) &&
+        relFromOld.ok && relFromOld.updateAvailable && !relFromOld.latestIsPreRelease &&
+        relFromOld.latestTag == L"v1.5.0" && relFromOld.latestVersion == L"1.5.0" &&
+        relFromOld.publishedAt == L"2026-12-15" &&
+        relFromOld.setupAssetName == L"saeot-v1.5.0-win11-x64-setup.exe" &&
+        relFromOld.setupSizeBytes == 2960000ULL && !relFromOld.sha256SumsUrl.empty() &&
+        ParseGitHubReleasesJson(sampleJson, L"1.5.0", L"arm64", relOnLatest, kUpdateChannelRelease) &&
+        relOnLatest.ok && !relOnLatest.updateAvailable && !relOnLatest.latestIsPreRelease &&
+        relOnLatest.latestTag == L"v1.5.0" &&
+        relOnLatest.setupAssetName == L"saeot-v1.5.0-win11-arm64-setup.exe" &&
+        ParseGitHubReleasesJson(prereleaseOnlyJson, L"1.4.32-experimental", L"x64", relNoStable, kUpdateChannelRelease) &&
+        relNoStable.ok && !relNoStable.updateAvailable && relNoStable.latestTag.empty();
+
+    // Beta channel: picks strictly highest SemVer across BOTH release (stable) AND beta (prerelease)!
+    UpdateCheckResult betaFromStable{}, betaFromOlderBeta{}, betaPicksNewerStable{};
+    const bool betaChannelOk =
+        ParseGitHubReleasesJson(sampleJson, L"1.5.0", L"x64", betaFromStable, kUpdateChannelBeta) &&
+        betaFromStable.ok && betaFromStable.updateAvailable && betaFromStable.latestIsPreRelease &&
+        betaFromStable.latestTag == L"v1.5.1-beta.2" && betaFromStable.latestVersion == L"1.5.1-beta.2" &&
+        betaFromStable.setupAssetName == L"saeot-v1.5.1-beta.2-win11-x64-setup.exe" &&
+        ParseGitHubReleasesJson(sampleJson, L"1.5.1-beta.1", L"x64", betaFromOlderBeta, kUpdateChannelBeta) &&
+        betaFromOlderBeta.ok && betaFromOlderBeta.updateAvailable && betaFromOlderBeta.latestTag == L"v1.5.1-beta.2" &&
+        ParseGitHubReleasesJson(betaWithNewerStableJson, L"1.5.1-beta.2", L"x64", betaPicksNewerStable, kUpdateChannelBeta) &&
+        betaPicksNewerStable.ok && betaPicksNewerStable.updateAvailable && !betaPicksNewerStable.latestIsPreRelease &&
+        betaPicksNewerStable.latestTag == L"v1.5.1";
+
+    // Per-channel local update cache round-trip & channel isolation
+    ClearCachedUpdateCheck();
+    UpdateCheckResult cachedRel = relFromOld;
+    cachedRel.currentVersion = kAppVersionW;
+    cachedRel.channel = kUpdateChannelRelease;
+    SaveCachedUpdateCheck(cachedRel);
+    UpdateCheckResult loadedRel{}, loadedWrongCh{};
+    const bool cacheOk =
+        LoadCachedUpdateCheck(kUpdateChannelRelease, 900, loadedRel) &&
+        loadedRel.ok && loadedRel.updateAvailable && loadedRel.latestTag == L"v1.5.0" &&
+        !LoadCachedUpdateCheck(kUpdateChannelBeta, 900, loadedWrongCh);
+    ClearCachedUpdateCheck();
+
+    CHECK(svOk && releaseChannelOk && betaChannelOk && cacheOk,
+          "SemVer 2.0, Release/Beta channel update filtering & per-channel cache isolation");
 
     // 2. BCrypt SHA-256 verification & SHA256SUMS.txt parser
     wchar_t tmpDir[MAX_PATH]{};
