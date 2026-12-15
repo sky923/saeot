@@ -451,7 +451,7 @@ bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(
 }
 
 bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing() {
-    SaeotConfig cfg = MakePresetConfig(kPresetMacOSSequoia);
+    SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
     SaeotGeneralSettings gen{};
     LoadConfigFromIni(GetDefaultConfigPath(), cfg, nullptr, &gen);
     return ApplyMacOSFriendlyDesktopSmoothing(cfg, gen.chromiumBoostMode);

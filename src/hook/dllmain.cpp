@@ -321,7 +321,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
 
     if (!state.shared.OpenExisting(false)) {
         if (standaloneMode) {
-            state.standaloneConfig = MakePresetConfig(kPresetMacOSSequoia);
+            state.standaloneConfig = MakePresetConfig(kDefaultPreset);
             state.standaloneEnabled.store(true);
         }
     } else if (state.shared.IsValid() && !state.shared.IsReadOnly()) {

@@ -174,7 +174,7 @@ bool LoadConfigFromIni(
     }
 
     if (GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        outConfig = MakePresetConfig(kPresetMacOSSequoia);
+        outConfig = MakePresetConfig(kDefaultPreset);
         return false;
     }
 
@@ -203,7 +203,7 @@ bool LoadConfigFromIni(
         }
     }
 
-    uint32_t preset = GetPrivateProfileIntW(L"Rendering", L"Preset", kPresetMacOSSequoia, iniPath.c_str());
+    uint32_t preset = GetPrivateProfileIntW(L"Rendering", L"Preset", kDefaultPreset, iniPath.c_str());
     outConfig = MakePresetConfig(static_cast<SaeotPreset>(preset));
 
     outConfig.renderMode            = GetPrivateProfileIntW(L"Rendering", L"RenderMode", outConfig.renderMode, iniPath.c_str());
@@ -486,7 +486,7 @@ SaeotUpdateChannel LoadUpdateChannelFromIni() {
 }
 
 SaeotConfig ResetConfigToDefaults(bool saveToDisk) {
-    SaeotConfig def = MakePresetConfig(kPresetMacOSSequoia);
+    SaeotConfig def = MakePresetConfig(kDefaultPreset);
     if (saveToDisk) {
         SaeotConfig existing{};
         std::vector<std::wstring> exclusions;
@@ -819,12 +819,13 @@ bool IsConsoleHostProcessName(const std::wstring& procNameLower) noexcept {
 
 std::wstring PresetToName(SaeotPreset preset) {
     switch (preset) {
-        case kPresetMacOSSequoia: return i18n::Tr("preset.sequoia");
-        case kPresetMacOSLight:   return i18n::Tr("preset.light");
-        case kPresetMacOSStrong:  return i18n::Tr("preset.strong");
-        case kPresetMacOSClassic: return i18n::Tr("preset.classic");
-        case kPresetCustom:       return i18n::Tr("preset.custom");
-        default:                  return i18n::Tr("preset.custom");
+        case kPresetMacOSClassicGrayscale: return i18n::Tr("preset.classic_grayscale");
+        case kPresetMacOSSequoia:          return i18n::Tr("preset.sequoia");
+        case kPresetMacOSLight:            return i18n::Tr("preset.light");
+        case kPresetMacOSStrong:           return i18n::Tr("preset.strong");
+        case kPresetMacOSClassic:          return i18n::Tr("preset.classic");
+        case kPresetCustom:                return i18n::Tr("preset.custom");
+        default:                           return i18n::Tr("preset.custom");
     }
 }
 

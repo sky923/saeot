@@ -685,11 +685,14 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
 
     if ((cmd == L"style" || cmd == L"preset") && argc >= 3) {
         std::wstring p = argv[2];
-        SaeotPreset preset = kPresetMacOSSequoia;
-        if (p == L"sequoia")      preset = kPresetMacOSSequoia;
-        else if (p == L"light")   preset = kPresetMacOSLight;
-        else if (p == L"strong")  preset = kPresetMacOSStrong;
-        else if (p == L"classic") preset = kPresetMacOSClassic;
+        std::transform(p.begin(), p.end(), p.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+        SaeotPreset preset = kDefaultPreset;
+        if (p == L"classic-grayscale" || p == L"classic-gray" || p == L"classic_grayscale" || p == L"classicgray") {
+            preset = kPresetMacOSClassicGrayscale;
+        } else if (p == L"sequoia") preset = kPresetMacOSSequoia;
+        else if (p == L"light")     preset = kPresetMacOSLight;
+        else if (p == L"strong")    preset = kPresetMacOSStrong;
+        else if (p == L"classic")   preset = kPresetMacOSClassic;
         else {
             PrintRawW(i18n::TrFmt("cli.msg.style_err", p.c_str()));
             return 1;
@@ -719,7 +722,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
 
     if ((cmd == L"pixel" || cmd == L"hinting" || cmd == L"subpixel" || cmd == L"lcdfilter") && argc >= 3) {
         std::wstring val = argv[2];
-        SaeotConfig cfg = MakePresetConfig(kPresetMacOSSequoia);
+        SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
         SaeotGeneralSettings gen{};
         std::vector<std::wstring> excl;
         LoadConfigFromIni(GetDefaultConfigPath(), cfg, &excl, &gen);
@@ -855,7 +858,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         if (sub == L"list" || sub == L"scan" || sub == L"status" ||
             sub == L"cache" || sub == L"verify" || sub == L"sync" ||
             sub == L"refresh" || sub == L"rebuild") {
-            SaeotConfig cur = MakePresetConfig(kPresetMacOSSequoia);
+            SaeotConfig cur = MakePresetConfig(kDefaultPreset);
             SaeotGeneralSettings genEbdt{};
             LoadConfigFromIni(GetDefaultConfigPath(), cur, nullptr, &genEbdt);
             SaeotChromiumBoostMode curBoost = genEbdt.chromiumBoostMode;
@@ -944,7 +947,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         }
 
         std::wstring val = sub;
-        SaeotConfig cfg = MakePresetConfig(kPresetMacOSSequoia);
+        SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
         SaeotGeneralSettings gen{};
         std::vector<std::wstring> excl;
         LoadConfigFromIni(GetDefaultConfigPath(), cfg, &excl, &gen);
@@ -1013,7 +1016,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         NativeRegistryGuard::BackupNativeSettingsIfNeeded();
 
         // Preserve any existing user settings; only write defaults on first install!
-        SaeotConfig cfg = MakePresetConfig(kPresetMacOSSequoia);
+        SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
         SaeotGeneralSettings gen{};
         std::vector<std::wstring> excl;
         if (!LoadConfigFromIni(GetDefaultConfigPath(), cfg, &excl, &gen)) {

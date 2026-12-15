@@ -7,13 +7,14 @@ meta.code=en
 meta.name=English
 
 app.name=saeot (새옷)
-app.title=saeot [Experimental] — macOS Font Rendering Engine
-app.title.active=saeot [Experimental · Active · %s]
-app.title.inactive=saeot [Experimental · Paused · Windows Native]
-app.title.stopped=saeot [Experimental · Engine Stopped]
+app.title=saeot — macOS Font Rendering Engine
+app.title.active=saeot [Active · %s]
+app.title.inactive=saeot [Paused · Windows Native]
+app.title.stopped=saeot [Engine Stopped]
 lang.auto=Auto (System Language)
 
-preset.sequoia=macOS Sequoia (Recommended · Balanced)
+preset.classic_grayscale=macOS Classic Grayscale (Default · Recommended)
+preset.sequoia=macOS Sequoia (Balanced)
 preset.light=macOS Light (4K/HiDPI · Crisp)
 preset.strong=macOS Strong (1080p · Bold)
 preset.classic=macOS Classic (Light LCD)

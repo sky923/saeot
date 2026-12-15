@@ -97,7 +97,7 @@ bool SharedControlHandle::CreateOrOpen(bool readOnly) {
         m_view->version    = kSharedVersion;
         m_view->enabled    = 1;
         m_view->generation = 1;
-        m_view->config     = MakePresetConfig(kPresetMacOSSequoia);
+        m_view->config     = MakePresetConfig(kDefaultPreset);
     }
 
     return m_view->magic == kSharedMagic;

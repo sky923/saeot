@@ -299,20 +299,39 @@ static void TestPersistenceResetAndI18n() {
         ResolveEffectiveUiDarkMode(L"auto", true) == IsSystemTaskbarDarkTheme();
 
     SaeotConfig def = ResetConfigToDefaults(false);
+    const SaeotConfig classicLcd = MakePresetConfig(kPresetMacOSClassic);
+    const SaeotConfig classicGray = MakePresetConfig(kPresetMacOSClassicGrayscale);
+    const bool classicGrayParityOk =
+        classicGray.preset == kPresetMacOSClassicGrayscale &&
+        classicGray.renderMode == kRenderModeMacOSGrayscale &&
+        classicLcd.renderMode == kRenderModeMacOSClassicLCD &&
+        std::fabs(classicGray.stemDarkeningStrength - classicLcd.stemDarkeningStrength) < 0.0001f &&
+        std::fabs(classicGray.gamma - classicLcd.gamma) < 0.0001f &&
+        std::fabs(classicGray.darkTextContrast - classicLcd.darkTextContrast) < 0.0001f &&
+        std::fabs(classicGray.lightTextContrast - classicLcd.lightTextContrast) < 0.0001f &&
+        classicGray.subpixelPhases == classicLcd.subpixelPhases &&
+        classicGray.hintingMode == classicLcd.hintingMode &&
+        classicGray.lcdFilterMode == classicLcd.lcdFilterMode;
     const bool defaultsOk =
-        def.preset == kPresetMacOSSequoia &&
+        classicGrayParityOk &&
+        def.preset == kPresetMacOSClassicGrayscale &&
         def.renderMode == kRenderModeMacOSGrayscale &&
+        std::fabs(def.stemDarkeningStrength - 0.45f) < 0.001f &&
+        std::fabs(def.gamma - 1.80f) < 0.001f &&
+        std::fabs(def.darkTextContrast - 1.38f) < 0.001f &&
+        std::fabs(def.lightTextContrast - 1.10f) < 0.001f &&
         def.enableColorEmoji == 1 &&
         def.enableTitlebarEmoji == 1 &&
         def.ignoreEmbeddedBitmaps == 1;
     CHECK(roundtripOk && boostParseOk && channelParseOk && themeApiOk && defaultsOk,
-          "INI round-trip (UpdateChannel, ChromiumBoostMode, UiTheme, ApplyToTray & exclusions) and ResetConfigToDefaults");
+          "INI round-trip, macOS Classic Grayscale default preset parity & ResetConfigToDefaults");
 
     i18n::Initialize();
     i18n::SetLanguage(L"ko");
     const bool koOk =
         i18n::GetActiveLanguageCode() == L"ko" &&
         i18n::Tr("gui.btn.reset") == L"기본값 복원" &&
+        PresetToName(kPresetMacOSClassicGrayscale).find(L"macOS Classic Grayscale") != std::wstring::npos &&
         i18n::Tr("chromium_boost.off") == L"꺼짐 (기본 균형)" &&
         i18n::Tr("chromium_boost.hanja") == L"한자만 선명하게" &&
         i18n::Tr("chromium_boost.hanja").find(L"중/일") == std::wstring::npos &&
@@ -324,6 +343,7 @@ static void TestPersistenceResetAndI18n() {
     const bool enOk =
         i18n::GetActiveLanguageCode() == L"en" &&
         i18n::Tr("gui.btn.reset") == L"Reset Defaults" &&
+        PresetToName(kPresetMacOSClassicGrayscale).find(L"macOS Classic Grayscale") != std::wstring::npos &&
         i18n::Tr("chromium_boost.off") == L"Off (Balanced Default)" &&
         i18n::Tr("chromium_boost.hanja") == L"Hanja Only (Sharp Ideographs)" &&
         i18n::Tr("channel.release").find(L"Release") != std::wstring::npos &&

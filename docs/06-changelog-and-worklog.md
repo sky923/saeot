@@ -1137,3 +1137,20 @@ flowchart LR
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 65/65 PASS · x86 65/65 PASS** (신규 `ISOLATED` 팩토리의 미초기화 `IDWriteFontFace` 2종으로 `TryGetFontTable('EBLC') + ReleaseFontTable(ctx)` 및 직접 `ReleaseFontTable(nullptr)` 회귀 테스트 추가 검증) |
+
+---
+
+## 45. v1.5.2 `macOS Classic Grayscale` 프리셋 신설 및 기본값 전환 (`2026-12-15`)
+
+### 45.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **`macOS Classic Grayscale` 프리셋 신설 & 기본값 전환** | `macOS Classic (Light LCD)`(`stemDarkeningStrength=0.45`, `gamma=1.80`, `darkTextContrast=1.38`, `lightTextContrast=1.10`, `subpixelPhases=4`, `hintingMode=None`, `lcdFilterMode=Light`)와 모든 렌더링 스타일이 동일하되 픽셀 모드만 `Grayscale`인 프리셋을 신설하고 기본 프리셋으로 설정 | 기존 INI 호환성(`0..4`)을 보존하며 `kPresetMacOSClassicGrayscale = 5` 및 `kDefaultPreset = kPresetMacOSClassicGrayscale` 정의. 신규 실행·초기화(`ResetConfigToDefaults`)·공유 메모리·서비스·엔진·CLI·트레이 기본값을 모두 `kDefaultPreset`으로 통일 (`src/common/saeot_shared.h/.cpp`, `src/common/saeot_config.cpp`, `src/common/saeot_safety.cpp`, `src/engine/macos_freetype_engine.cpp`, `src/hook/dllmain.cpp`, `src/service/main.cpp`) |
+| **환경설정 UI · 트레이 · CLI · 다국어 연동** | 설정 패널 스타일 콤보박스, 트레이 스타일 메뉴, CLI `style` 명령 및 다국어팩에 `macOS Classic Grayscale` 최상단 추가 | `PresetToComboIndex`/`ComboIndexToPreset` 명시 매핑 도입, 트레이 `kCmdPresetClassicGrayscale` 추가, `saeot_cli style classic-grayscale` 지원 및 `saeot_i18n.cpp` · `lang/ko.lang` · `lang/en.lang` 갱신 (`src/tray/main.cpp`, `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang`) |
+
+### 45.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 65/65 PASS · x86 65/65 PASS** (`macOS Classic Grayscale` vs `macOS Classic (Light LCD)` 전체 파라미터 일치·픽셀 모드만 `Grayscale` 분기, `ResetConfigToDefaults` 기본값 및 KO/EN 로컬라이징 검증) |

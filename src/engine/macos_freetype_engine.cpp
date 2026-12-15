@@ -360,7 +360,7 @@ uint64_t ComputeFontKeyHash(const void* data, size_t size, uint64_t salt) {
 }
 
 MacOSFreeTypeEngine::MacOSFreeTypeEngine() {
-    m_config = MakePresetConfig(kPresetMacOSSequoia);
+    m_config = MakePresetConfig(kDefaultPreset);
     m_blender = std::make_shared<MacOSGammaBlender>();
     m_blender->Configure(m_config.gamma, m_config.darkTextContrast, m_config.lightTextContrast);
 }

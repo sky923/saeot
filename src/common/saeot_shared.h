@@ -19,7 +19,7 @@ constexpr wchar_t kServiceDisplayName[]  = L"saeot (새옷) macOS Font Rendering
 constexpr wchar_t kTrayWindowClass[]     = L"SaeotTrayControllerClass";
 constexpr wchar_t kDataDirSubpath[]      = L"saeot";
 #ifndef SAEOT_FULL_VERSION_W
-#define SAEOT_FULL_VERSION_W L"1.5.0"
+#define SAEOT_FULL_VERSION_W L"1.5.2"
 #endif
 #ifndef SAEOT_BUILD_CHANNEL_W
 #define SAEOT_BUILD_CHANNEL_W L"release"
@@ -56,12 +56,14 @@ inline bool IsLcdRenderMode(uint32_t renderMode) noexcept {
 }
 
 enum SaeotPreset : uint32_t {
-    kPresetMacOSSequoia = 0, // Default balanced macOS Sequoia look
-    kPresetMacOSLight   = 1, // Lighter stem darkening for 4K / HiDPI displays
-    kPresetMacOSStrong  = 2, // Stronger stem darkening for 1080p 100% displays
-    kPresetMacOSClassic = 3, // Classic macOS FreeType Light LCD
-    kPresetCustom       = 4
+    kPresetMacOSSequoia          = 0, // Balanced macOS Sequoia look
+    kPresetMacOSLight            = 1, // Lighter stem darkening for 4K / HiDPI displays
+    kPresetMacOSStrong           = 2, // Stronger stem darkening for 1080p 100% displays
+    kPresetMacOSClassic          = 3, // Classic macOS FreeType Light LCD
+    kPresetCustom                = 4,
+    kPresetMacOSClassicGrayscale = 5  // Default: Classic (Light LCD) tuning with pure Grayscale pixel mode
 };
+constexpr SaeotPreset kDefaultPreset = kPresetMacOSClassicGrayscale;
 
 // Controls how unhooked CIG-protected Chromium/Edge browsers are boosted toward Firefox FreeType parity:
 //  - Off (default): Balanced Avalon.Graphics + pure unhinted 'gasp' mirrors with no extra Chromium boost.
@@ -264,10 +266,10 @@ inline SaeotConfig MakePresetConfig(SaeotPreset preset) {
     SaeotConfig cfg{};
     cfg.renderMode            = kRenderModeMacOSGrayscale;
     cfg.preset                = preset;
-    cfg.stemDarkeningStrength = 0.55f;
+    cfg.stemDarkeningStrength = 0.45f;
     cfg.gamma                 = 1.80f;
-    cfg.darkTextContrast      = 1.45f;
-    cfg.lightTextContrast     = 1.12f;
+    cfg.darkTextContrast      = 1.38f;
+    cfg.lightTextContrast     = 1.10f;
     cfg.lcdFilterStrength     = 0.0f;
     cfg.subpixelPhases        = 4;
     cfg.hookGdi               = 1;
@@ -284,6 +286,14 @@ inline SaeotConfig MakePresetConfig(SaeotPreset preset) {
     cfg.ignoreEmbeddedBitmaps = 1;
 
     switch (preset) {
+        case kPresetMacOSClassicGrayscale:
+            cfg.renderMode            = kRenderModeMacOSGrayscale;
+            cfg.stemDarkeningStrength = 0.45f;
+            cfg.gamma                 = 1.80f;
+            cfg.darkTextContrast      = 1.38f;
+            cfg.lightTextContrast     = 1.10f;
+            cfg.lcdFilterStrength     = 0.0f;
+            break;
         case kPresetMacOSSequoia:
             cfg.renderMode            = kRenderModeMacOSGrayscale;
             cfg.stemDarkeningStrength = 0.55f;

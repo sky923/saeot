@@ -7,13 +7,14 @@ meta.code=ko
 meta.name=한국어 (Korean)
 
 app.name=새옷 (saeot)
-app.title=새옷 (saeot) [실험적 버전] — macOS 폰트 엔진
-app.title.active=새옷 (saeot) [실험적 버전 · 활성 · %s]
-app.title.inactive=새옷 (saeot) [실험적 버전 · 비활성 · Windows 기본]
-app.title.stopped=새옷 (saeot) [실험적 버전 · 엔진 미실행]
+app.title=새옷 (saeot) — macOS 폰트 엔진
+app.title.active=새옷 (saeot) [활성 · %s]
+app.title.inactive=새옷 (saeot) [비활성 · Windows 기본]
+app.title.stopped=새옷 (saeot) [엔진 미실행]
 lang.auto=자동 (시스템 언어)
 
-preset.sequoia=macOS Sequoia (권장 · 균형)
+preset.classic_grayscale=macOS Classic Grayscale (기본 · 권장)
+preset.sequoia=macOS Sequoia (균형)
 preset.light=macOS Light (4K/HiDPI · 선명)
 preset.strong=macOS Strong (FHD · 진하게)
 preset.classic=macOS Classic (Light LCD)

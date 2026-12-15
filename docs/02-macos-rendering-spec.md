@@ -26,12 +26,12 @@ flowchart LR
 
 ### 핵심 수식 (광학 스템 다크닝 & 감마 블렌딩)
 
-- **스템 다크닝** (`strength` ∈ `[0.0, 1.5]`, 기본 `0.55` = macOS Medium):
+- **스템 다크닝** (`strength` ∈ `[0.0, 1.5]`, 기본 `0.45` = macOS Classic Grayscale):
   $$\text{scale}(p) = \text{clamp}\left(\frac{16.0}{\max(p, 8.0)},\; 0.20,\; 1.15\right)$$
   $$\Delta x = \text{round}(64 \cdot 0.34 \cdot \text{strength} \cdot \text{scale}(p)), \quad \Delta y = \text{round}(64 \cdot 0.20 \cdot \text{strength} \cdot \text{scale}(p))$$
 - **전경 휘도 인식 감마 블렌딩**:
-  - 어두운 글자 ($L_{fg} < 0.5$): $\alpha' = \alpha^{1/\gamma_{dark}}$ (기본 `1.45`)
-  - 밝은 글자 ($L_{fg} \ge 0.5$, 다크 모드): $\alpha' = \alpha^{\gamma_{light}}$ (기본 `1.12`)
+  - 어두운 글자 ($L_{fg} < 0.5$): $\alpha' = \alpha^{1/\gamma_{dark}}$ (기본 `1.38`)
+  - 밝은 글자 ($L_{fg} \ge 0.5$, 다크 모드): $\alpha' = \alpha^{\gamma_{light}}$ (기본 `1.10`)
   - 물리 광량 혼합: $C_{out} = \left( \alpha' \cdot C_{fg}^{\gamma} + (1 - \alpha') \cdot C_{bg}^{\gamma} \right)^{1/\gamma}$
 
 ---
@@ -81,10 +81,11 @@ flowchart TD
 
 ### 기본 프리셋
 
-| 프리셋 | 모드 | 스템 다크닝 | 감마 | 권장 환경 |
-|---|---|---|---|---|
-| **macOS Sequoia (기본)** | Grayscale | `0.55` | `1.80` | 일반 · HiDPI · OLED 전천후 밸런스 |
-| **macOS Light (Sharp)** | Grayscale | `0.30` | `1.65` | 4K · Retina 고DPI(150%~200%) |
-| **macOS Bold (Strong)** | Grayscale | `0.85` | `1.95` | 1080p 100% 배율 진한 가독성 |
-| **macOS Classic LCD** | LCD RGB (Light) | `0.45` | `1.80` | 구형 macOS 스타일 RGB LCD 패널 |
-| **Windows Native** | Passthrough | - | - | 즉시 순정 Windows 우회 |
+| 프리셋 | 모드 | 스템 다크닝 | 감마 | 라이트/다크 대비 | 권장 환경 |
+|---|---|---|---|---|---|
+| **macOS Classic Grayscale (기본)** | Grayscale | `0.45` | `1.80` | `1.38` / `1.10` | **기본값** — Classic(Light LCD) 튜닝 + 색 번짐 0% 순수 그레이스케일 |
+| **macOS Sequoia** | Grayscale | `0.55` | `1.80` | `1.45` / `1.12` | 일반 · HiDPI · OLED 균형 |
+| **macOS Light (Sharp)** | Grayscale | `0.30` | `1.65` | `1.25` / `1.05` | 4K · Retina 고DPI(150%~200%) |
+| **macOS Strong (Bold)** | Grayscale | `0.85` | `1.95` | `1.65` / `1.18` | 1080p 100% 배율 진한 가독성 |
+| **macOS Classic (Light LCD)** | LCD RGB (Light) | `0.45` | `1.80` | `1.38` / `1.10` | 구형 macOS 스타일 RGB LCD 패널 |
+| **Windows Native** | Passthrough | - | - | - | 즉시 순정 Windows 우회 |

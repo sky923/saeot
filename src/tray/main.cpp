@@ -62,10 +62,11 @@ enum TrayVisualState {
 enum MenuCmd : UINT {
     kCmdToggleActive     = 1001,
     kCmdOpenPreview      = 1002,
-    kCmdPresetSequoia    = 1010,
-    kCmdPresetLight      = 1011,
-    kCmdPresetStrong     = 1012,
-    kCmdPresetClassic    = 1013,
+    kCmdPresetSequoia          = 1010,
+    kCmdPresetLight            = 1011,
+    kCmdPresetStrong           = 1012,
+    kCmdPresetClassic          = 1013,
+    kCmdPresetClassicGrayscale = 1014,
     kCmdPixelGrayscale   = 1030,
     kCmdPixelLcdRgb      = 1031,
     kCmdPixelLcdBgr      = 1032,
@@ -225,6 +226,29 @@ void RecreateUiFontsForDpi(UINT dpi) {
     g_app.uiBoldFont = CreateFontW(-ScaleDpi(15, dpi), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
         DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+}
+
+int PresetToComboIndex(uint32_t preset) noexcept {
+    switch (preset) {
+        case kPresetMacOSClassicGrayscale: return 0;
+        case kPresetMacOSSequoia:          return 1;
+        case kPresetMacOSLight:            return 2;
+        case kPresetMacOSStrong:           return 3;
+        case kPresetMacOSClassic:          return 4;
+        case kPresetCustom:                return 5;
+        default:                           return 5;
+    }
+}
+
+SaeotPreset ComboIndexToPreset(int idx) noexcept {
+    switch (idx) {
+        case 0: return kPresetMacOSClassicGrayscale;
+        case 1: return kPresetMacOSSequoia;
+        case 2: return kPresetMacOSLight;
+        case 3: return kPresetMacOSStrong;
+        case 4: return kPresetMacOSClassic;
+        default: return kPresetCustom;
+    }
 }
 
 int PixelModeToComboIndex(uint32_t renderMode) noexcept {
@@ -3206,6 +3230,7 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
     };
 
     refillCombo(kCtrlPresetCombo, {
+        i18n::Tr("preset.classic_grayscale"),
         i18n::Tr("preset.sequoia"), i18n::Tr("preset.light"),
         i18n::Tr("preset.strong"),  i18n::Tr("preset.classic"),
         i18n::Tr("preset.custom")
@@ -3249,7 +3274,7 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
 }
 
 void SyncPreviewControls(HWND hwnd) {
-    SendDlgItemMessageW(hwnd, kCtrlPresetCombo, CB_SETCURSEL, static_cast<WPARAM>(g_app.editingCfg.preset), 0);
+    SendDlgItemMessageW(hwnd, kCtrlPresetCombo, CB_SETCURSEL, static_cast<WPARAM>(PresetToComboIndex(g_app.editingCfg.preset)), 0);
     SendDlgItemMessageW(hwnd, kCtrlPixelModeCombo, CB_SETCURSEL, static_cast<WPARAM>(PixelModeToComboIndex(g_app.editingCfg.renderMode)), 0);
     SendDlgItemMessageW(hwnd, kCtrlHintingCombo, CB_SETCURSEL, static_cast<WPARAM>(g_app.editingCfg.hintingMode), 0);
     SendDlgItemMessageW(hwnd, kCtrlSubpixelCombo, CB_SETCURSEL, static_cast<WPARAM>(SubpixelPhasesToComboIndex(g_app.editingCfg.subpixelPhases)), 0);
@@ -3892,11 +3917,11 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             };
             if (id == kCtrlPresetCombo && code == CBN_SELCHANGE) {
                 LRESULT sel = SendDlgItemMessageW(hwnd, kCtrlPresetCombo, CB_GETCURSEL, 0, 0);
-                if (sel >= 0 && sel <= kPresetMacOSClassic) {
+                if (sel >= 0 && sel <= 4) {
                     uint32_t keepTb   = g_app.editingCfg.enableTitlebarEmoji;
                     uint32_t keepEm   = g_app.editingCfg.enableColorEmoji;
                     uint32_t keepEbdt = g_app.editingCfg.ignoreEmbeddedBitmaps;
-                    g_app.editingCfg = MakePresetConfig(static_cast<SaeotPreset>(sel));
+                    g_app.editingCfg = MakePresetConfig(ComboIndexToPreset(static_cast<int>(sel)));
                     g_app.editingCfg.enableTitlebarEmoji   = keepTb;
                     g_app.editingCfg.enableColorEmoji      = keepEm;
                     g_app.editingCfg.ignoreEmbeddedBitmaps = keepEbdt;
@@ -4173,6 +4198,8 @@ void ShowContextMenu(HWND hwnd) {
     AppendMenuW(menu, MF_STRING, kCmdShowTerms, i18n::Tr("menu.terms").c_str());
 
     HMENU styleMenu = CreatePopupMenu();
+    AppendMenuW(styleMenu, MF_STRING | (g_app.editingCfg.preset == kPresetMacOSClassicGrayscale ? MF_CHECKED : 0),
+                kCmdPresetClassicGrayscale, i18n::Tr("preset.classic_grayscale").c_str());
     AppendMenuW(styleMenu, MF_STRING | (g_app.editingCfg.preset == kPresetMacOSSequoia ? MF_CHECKED : 0),
                 kCmdPresetSequoia, i18n::Tr("preset.sequoia").c_str());
     AppendMenuW(styleMenu, MF_STRING | (g_app.editingCfg.preset == kPresetMacOSLight ? MF_CHECKED : 0),
@@ -4391,6 +4418,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     else EnableMacOSRendering();
                     break;
                 case kCmdOpenPreview:    OpenOrFocusPreviewWindow(); break;
+                case kCmdPresetClassicGrayscale: ApplyPreset(kPresetMacOSClassicGrayscale); break;
                 case kCmdPresetSequoia:  ApplyPreset(kPresetMacOSSequoia); break;
                 case kCmdPresetLight:    ApplyPreset(kPresetMacOSLight); break;
                 case kCmdPresetStrong:   ApplyPreset(kPresetMacOSStrong); break;

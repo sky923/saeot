@@ -136,7 +136,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         return 1;
     }
 
-    SaeotConfig cfg = MakePresetConfig(kPresetMacOSSequoia);
+    SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
     SaeotGeneralSettings genSettings{};
     std::vector<std::wstring> userExclusions;
     std::wstring iniPath = GetDefaultConfigPath();

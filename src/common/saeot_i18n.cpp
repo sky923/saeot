@@ -83,11 +83,12 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["theme.short.dark"]       = L"다크";
 
     // Presets
-    m["preset.sequoia"]         = L"macOS Sequoia (권장 · 균형)";
-    m["preset.light"]           = L"macOS Light (4K/HiDPI · 선명)";
-    m["preset.strong"]          = L"macOS Strong (FHD · 진하게)";
-    m["preset.classic"]         = L"macOS Classic (Light LCD)";
-    m["preset.custom"]          = L"사용자 지정 (Custom)";
+    m["preset.classic_grayscale"] = L"macOS Classic Grayscale (기본 · 권장)";
+    m["preset.sequoia"]           = L"macOS Sequoia (균형)";
+    m["preset.light"]             = L"macOS Light (4K/HiDPI · 선명)";
+    m["preset.strong"]            = L"macOS Strong (FHD · 진하게)";
+    m["preset.classic"]           = L"macOS Classic (Light LCD)";
+    m["preset.custom"]            = L"사용자 지정 (Custom)";
 
     // Pixel modes
     m["pixel.grayscale"]        = L"그레이스케일 (Grayscale · 권장)";
@@ -149,7 +150,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.exit_tray.title"]= L"트레이 아이콘 닫힘";
     m["balloon.exit_tray.msg"]  = L"트레이만 닫았습니다. 백그라운드 폰트 엔진은 계속 실행 중이며, 새옷을 다시 실행해 설정할 수 있습니다.";
     m["balloon.reset.title"]    = L"기본값으로 초기화 완료";
-    m["balloon.reset.msg"]      = L"모든 폰트·픽셀 렌더링 설정이 기본값(macOS Sequoia · 그레이스케일)으로 복원되었습니다.";
+    m["balloon.reset.msg"]      = L"모든 폰트·픽셀 렌더링 설정이 기본값(macOS Classic Grayscale)으로 복원되었습니다.";
     m["balloon.saved.title"]    = L"설정 저장 및 적용 완료";
     m["balloon.saved.msg"]      = L"현재 폰트 설정이 저장되어 다시 실행해도 그대로 유지됩니다.";
     m["balloon.ebdt_refreshed.title"] = L"EBDT 미러 캐시 갱신 완료";
@@ -343,7 +344,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli on                새옷 켜기 (엔진 자동 시작)               [일반 / 전체 UI는 관리자 권장]\n"
         L"  saeot_cli off               Windows 기본 폰트로 즉시 전환 (대기)     [일반 권한]\n"
         L"  saeot_cli status            현재 활성 상태 · 권한 · 진단 상태 확인   [일반 권한]\n"
-        L"  saeot_cli style <이름>      스타일: sequoia|light|strong|classic     [일반 권한]\n"
+        L"  saeot_cli style <이름>      스타일: classic-grayscale|sequoia|light|strong|classic\n"
         L"  saeot_cli pixel <모드>      픽셀 모드: grayscale|rgb|bgr|aliased     [일반 권한]\n"
         L"  saeot_cli hinting <모드>    힌팅 정렬: none|light|normal             [일반 권한]\n"
         L"  saeot_cli subpixel <단계>   서브픽셀 위치: 1|2|4|8                   [일반 권한]\n"
@@ -412,9 +413,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.msg.on_user_warn"]   = L"  [안내] 일반 권한으로 실행 중입니다. WinUI/UWP·관리자 앱까지 적용하려면 관리자 PowerShell에서 'saeot_cli install'을 실행하세요.\n";
     m["cli.msg.off"]            = L"[saeot] ○ 비활성화 완료 — 즉시 Windows 기본 폰트로 전환되었습니다.\n";
     m["cli.msg.stop"]           = L"[saeot] ■ 완전 중지 완료 — Windows 11 기본 폰트 렌더링이 복원되었습니다.\n";
-    m["cli.msg.reset"]          = L"[saeot] ↺ 모든 폰트·픽셀 설정이 기본값(macOS Sequoia · 그레이스케일)으로 복원 및 저장되었습니다.\n";
+    m["cli.msg.reset"]          = L"[saeot] ↺ 모든 폰트·픽셀 설정이 기본값(macOS Classic Grayscale)으로 복원 및 저장되었습니다.\n";
     m["cli.msg.style_ok"]       = L"[saeot] 스타일 저장 및 적용 완료: %s\n";
-    m["cli.msg.style_err"]      = L"[오류] 알 수 없는 스타일 '%s' (사용 가능: sequoia | light | strong | classic)\n";
+    m["cli.msg.style_err"]      = L"[오류] 알 수 없는 스타일 '%s' (사용 가능: classic-grayscale | sequoia | light | strong | classic)\n";
     m["cli.msg.pixel_ok"]       = L"[saeot] 픽셀 모드 저장 및 적용 완료: %s\n";
     m["cli.msg.pixel_err"]      = L"[오류] 알 수 없는 픽셀 모드 '%s' (사용 가능: grayscale | rgb | bgr | aliased)\n";
     m["cli.msg.hint_ok"]        = L"[saeot] 힌팅 모드 저장 및 적용 완료: %s\n";
@@ -460,11 +461,12 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["theme.short.dark"]       = L"Dark";
 
     // Presets
-    m["preset.sequoia"]         = L"macOS Sequoia (Recommended · Balanced)";
-    m["preset.light"]           = L"macOS Light (4K/HiDPI · Crisp)";
-    m["preset.strong"]          = L"macOS Strong (1080p · Bold)";
-    m["preset.classic"]         = L"macOS Classic (Light LCD)";
-    m["preset.custom"]          = L"Custom";
+    m["preset.classic_grayscale"] = L"macOS Classic Grayscale (Default · Recommended)";
+    m["preset.sequoia"]           = L"macOS Sequoia (Balanced)";
+    m["preset.light"]             = L"macOS Light (4K/HiDPI · Crisp)";
+    m["preset.strong"]            = L"macOS Strong (1080p · Bold)";
+    m["preset.classic"]           = L"macOS Classic (Light LCD)";
+    m["preset.custom"]            = L"Custom";
 
     // Pixel modes
     m["pixel.grayscale"]        = L"Grayscale (Recommended · 0% Fringing)";
@@ -526,7 +528,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.exit_tray.title"]= L"Tray Icon Closed";
     m["balloon.exit_tray.msg"]  = L"Closed the tray icon only. The background font engine is still running; launch saeot to reopen settings.";
     m["balloon.reset.title"]    = L"Settings Reset to Defaults";
-    m["balloon.reset.msg"]      = L"All font & pixel rendering options have been restored to factory defaults (macOS Sequoia · Grayscale).";
+    m["balloon.reset.msg"]      = L"All font & pixel rendering options have been restored to factory defaults (macOS Classic Grayscale).";
     m["balloon.saved.title"]    = L"Settings Saved & Applied";
     m["balloon.saved.msg"]      = L"Your font settings have been saved and will persist across restarts.";
     m["balloon.ebdt_refreshed.title"] = L"EBDT Mirror Cache Refreshed";
@@ -720,7 +722,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli on                Enable saeot (auto-starts engine)        [User / Admin recommended]\n"
         L"  saeot_cli off               Pause & switch to Windows native fonts   [Standard User]\n"
         L"  saeot_cli status            Show status, privilege & diag alerts     [Standard User]\n"
-        L"  saeot_cli style <name>      Preset: sequoia|light|strong|classic     [Standard User]\n"
+        L"  saeot_cli style <name>      Preset: classic-grayscale|sequoia|light|strong|classic\n"
         L"  saeot_cli pixel <mode>      Pixel: grayscale|rgb|bgr|aliased         [Standard User]\n"
         L"  saeot_cli hinting <mode>    Hinting: none|light|normal               [Standard User]\n"
         L"  saeot_cli subpixel <n>      Subpixel positioning: 1|2|4|8            [Standard User]\n"
@@ -789,9 +791,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.msg.on_user_warn"]   = L"  [Note] Running as Standard User. For WinUI/UWP & elevated apps, run 'saeot_cli install' in an Admin PowerShell.\n";
     m["cli.msg.off"]            = L"[saeot] ○ Paused — switched immediately to Windows native fonts.\n";
     m["cli.msg.stop"]           = L"[saeot] ■ Stopped completely — Windows 11 native font rendering restored.\n";
-    m["cli.msg.reset"]          = L"[saeot] ↺ All font & pixel settings reset to factory defaults (macOS Sequoia · Grayscale) and saved.\n";
+    m["cli.msg.reset"]          = L"[saeot] ↺ All font & pixel settings reset to factory defaults (macOS Classic Grayscale) and saved.\n";
     m["cli.msg.style_ok"]       = L"[saeot] Style preset saved & applied: %s\n";
-    m["cli.msg.style_err"]      = L"[Error] Unknown style '%s' (available: sequoia | light | strong | classic)\n";
+    m["cli.msg.style_err"]      = L"[Error] Unknown style '%s' (available: classic-grayscale | sequoia | light | strong | classic)\n";
     m["cli.msg.pixel_ok"]       = L"[saeot] Pixel mode saved & applied: %s\n";
     m["cli.msg.pixel_err"]      = L"[Error] Unknown pixel mode '%s' (available: grayscale | rgb | bgr | aliased)\n";
     m["cli.msg.hint_ok"]        = L"[saeot] Hinting mode saved & applied: %s\n";
