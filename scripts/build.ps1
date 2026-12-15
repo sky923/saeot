@@ -22,7 +22,7 @@ param(
     [ValidateSet("Release", "Debug")]
     [string]$Config = "Release",
     [string]$Arch = "all",
-    [string]$Version = "1.5.2",
+    [string]$Version = "1.5.3",
     [ValidateSet("auto", "release", "beta")]
     [string]$Channel = "auto",
     [switch]$Clean,

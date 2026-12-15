@@ -192,7 +192,7 @@ inline int ScaleDpi(int px, UINT dpi) noexcept {
     return MulDiv(px, static_cast<int>(dpi > 0 ? dpi : 96u), 96);
 }
 
-// Clamps the Settings Panel (900x792dp) effective DPI to fit cleanly inside the target monitor's
+// Clamps the Settings Panel (900x784dp) effective DPI to fit cleanly inside the target monitor's
 // work area (e.g. 1080p@150%, 768p@100%, 1440p@200%, 4K@300%) so bottom action buttons never clip!
 UINT ComputeEffectivePanelDpi(HWND hwnd, UINT rawDpi) {
     UINT dpi = (rawDpi >= 96u) ? rawDpi : 96u;
@@ -205,7 +205,7 @@ UINT ComputeEffectivePanelDpi(HWND hwnd, UINT rawDpi) {
         const int workW = std::max<int>(320, (mi.rcWork.right - mi.rcWork.left) - 16);
         const int workH = std::max<int>(240, (mi.rcWork.bottom - mi.rcWork.top) - 16);
         const UINT maxDpiW = static_cast<UINT>(MulDiv(workW, 96, 900));
-        const UINT maxDpiH = static_cast<UINT>(MulDiv(workH, 96, 792));
+        const UINT maxDpiH = static_cast<UINT>(MulDiv(workH, 96, 784));
         const UINT fitDpi  = std::max<UINT>(72u, std::min(maxDpiW, maxDpiH));
         if (dpi > fitDpi) {
             dpi = fitDpi;
@@ -3509,7 +3509,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     COLORREF indDot    = iCard.dot;
     COLORREF indText   = iCard.title;
 
-    const int indTop = ScaleDpi(272 + 222, dpi);
+    const int indTop = ScaleDpi(272 + 215, dpi);
     const int indH   = ScaleDpi(30, dpi);
     const int indLeft = ScaleDpi(20, dpi);
     const int indRight = ScaleDpi(600, dpi);
@@ -3558,7 +3558,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         diagMsg = i18n::Tr("gui.diag.ind_ok");
     }
 
-    const int diagTop   = ScaleDpi(272 + 258, dpi);
+    const int diagTop   = ScaleDpi(272 + 251, dpi);
     const int diagRight = ScaleDpi(626, dpi);
     HBRUSH dBrush = CreateSolidBrush(diagBg);
     HPEN   dPen   = CreatePen(PS_SOLID, 1, diagBorder);
@@ -3585,7 +3585,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     RECT diagRc{ indLeft + ScaleDpi(28, dpi), diagTop + ScaleDpi(2, dpi), diagRight - ScaleDpi(8, dpi), diagTop + indH - ScaleDpi(2, dpi) };
     DrawTextW(hdc, diagMsg.c_str(), -1, &diagRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-    // Update Channel & Available Update Indicator Bar (Bar 3, painted 20..712)
+    // Update Channel & Available Update Indicator Bar (Bar 3, painted 20..428, beside Channel combo + Update button)
     {
         UpdateCheckResult updSnap{};
         bool hasUpd = false;
@@ -3628,8 +3628,8 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         COLORREF uDot    = useNeutral ? pal.mutedText : uCard.dot;
         COLORREF uText   = useNeutral ? pal.subText   : uCard.title;
 
-        const int updTop   = ScaleDpi(272 + 294, dpi);
-        const int updRight = ScaleDpi(712, dpi);
+        const int updTop   = ScaleDpi(272 + 287, dpi);
+        const int updRight = ScaleDpi(428, dpi);
         HBRUSH uBrush = CreateSolidBrush(uBg);
         HPEN   uPen   = CreatePen(PS_SOLID, 1, uBorder);
         oldBr = SelectObject(hdc, uBrush);
@@ -3704,44 +3704,42 @@ void LayoutControlWindowChildren(HWND hwnd, UINT dpi) {
     place(kCtrlChromiumBoostLabel, 446, yBase + 106, 112, 22);
     place(kCtrlChromiumBoostCombo, 562, yBase + 102, 300, 180);
 
-    // Row 5: Update Channel (Release / Beta) | Apply to saeot Settings & Tray UI
-    place(kCtrlUpdateChannelLabel,  20, yBase + 140, 118, 22);
-    place(kCtrlUpdateChannelCombo, 142, yBase + 136, 280, 180);
-    place(kCtrlApplyToTrayChk,     446, yBase + 138, 416, 24);
-
-    // Row 5b: Core rendering toggles (3 crisp columns) + full-width diagnostic trace log option
-    place(kCtrlColorEmojiChk,    20, yBase + 170, 224, 24);
-    place(kCtrlTitlebarEmojiChk,254, yBase + 170, 280, 24);
-    place(kCtrlIgnoreEbdtChk,   544, yBase + 170, 318, 24);
-    place(kCtrlTraceLogChk,      20, yBase + 194, 842, 24);
+    // Row 4b: Core rendering toggles (3 crisp columns) + Tray UI toggle + full-width diagnostic trace log option
+    place(kCtrlColorEmojiChk,    20, yBase + 136, 224, 24);
+    place(kCtrlTitlebarEmojiChk,254, yBase + 136, 280, 24);
+    place(kCtrlIgnoreEbdtChk,   544, yBase + 136, 318, 24);
+    place(kCtrlApplyToTrayChk,   20, yBase + 161, 416, 24);
+    place(kCtrlTraceLogChk,      20, yBase + 185, 842, 24);
 
     // Bar 1: EBDT Mirror Status Indicator Bar (painted 20..600) + Refresh & Per-Font Check Buttons
-    place(kCtrlEbdtRefreshBtn,   608, yBase + 223, 104, 28);
-    place(kCtrlEbdtStatusBtn,    718, yBase + 223, 144, 28);
+    place(kCtrlEbdtRefreshBtn,   608, yBase + 216, 104, 28);
+    place(kCtrlEbdtStatusBtn,    718, yBase + 216, 144, 28);
 
     // Bar 2: Diagnostic Failure Alert Bar (painted 20..626) + Diag Log & User Terms Buttons
-    place(kCtrlDiagLogBtn,       634, yBase + 259, 110, 28);
-    place(kCtrlTermsBtn,         750, yBase + 259, 112, 28);
+    place(kCtrlDiagLogBtn,       634, yBase + 252, 110, 28);
+    place(kCtrlTermsBtn,         750, yBase + 252, 112, 28);
 
-    // Bar 3: Update Channel & Available Update Bar (painted 20..712) + Check/Upgrade Button
-    place(kCtrlUpdateBtn,        720, yBase + 295, 142, 28);
+    // Bar 3: Available Update Bar (painted 20..428) + Update Channel Selector + Check/Upgrade Button
+    place(kCtrlUpdateChannelLabel, 434, yBase + 292,  96,  22);
+    place(kCtrlUpdateChannelCombo, 536, yBase + 288, 192, 140);
+    place(kCtrlUpdateBtn,          734, yBase + 288, 128,  28);
 
     // Sliders (2x2 clean grid)
-    place(kCtrlStemLabel,           20, yBase + 338, 155, 22);
-    place(kCtrlStemSlider,         178, yBase + 334, 244, 28);
-    place(kCtrlGammaLabel,         446, yBase + 338, 148, 22);
-    place(kCtrlGammaSlider,        598, yBase + 334, 264, 28);
+    place(kCtrlStemLabel,           20, yBase + 332, 155, 22);
+    place(kCtrlStemSlider,         178, yBase + 328, 244, 28);
+    place(kCtrlGammaLabel,         446, yBase + 332, 148, 22);
+    place(kCtrlGammaSlider,        598, yBase + 328, 264, 28);
 
-    place(kCtrlContrastLabel,       20, yBase + 372, 155, 22);
-    place(kCtrlContrastSlider,     178, yBase + 368, 244, 28);
-    place(kCtrlDarkContrastLabel,  446, yBase + 372, 148, 22);
-    place(kCtrlDarkContrastSlider, 598, yBase + 368, 264, 28);
+    place(kCtrlContrastLabel,       20, yBase + 366, 155, 22);
+    place(kCtrlContrastSlider,     178, yBase + 362, 244, 28);
+    place(kCtrlDarkContrastLabel,  446, yBase + 366, 148, 22);
+    place(kCtrlDarkContrastSlider, 598, yBase + 362, 264, 28);
 
     // Action buttons (4 crisp buttons: Toggle | Save & Apply | Reset Defaults | Emergency Revert)
-    place(kCtrlToggleBtn,  20, yBase + 410, 250, 34);
-    place(kCtrlApplyBtn,  284, yBase + 410, 186, 34);
-    place(kCtrlResetBtn,  484, yBase + 410, 176, 34);
-    place(kCtrlRevertBtn, 674, yBase + 410, 188, 34);
+    place(kCtrlToggleBtn,  20, yBase + 404, 250, 34);
+    place(kCtrlApplyBtn,  284, yBase + 404, 186, 34);
+    place(kCtrlResetBtn,  484, yBase + 404, 176, 34);
+    place(kCtrlRevertBtn, 674, yBase + 404, 188, 34);
 }
 
 LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -3774,7 +3772,9 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             mkStatic(kCtrlLangLabel);      mkCombo(kCtrlLangCombo);
             mkStatic(kCtrlThemeLabel);         mkCombo(kCtrlThemeCombo);
             mkStatic(kCtrlChromiumBoostLabel); mkCombo(kCtrlChromiumBoostCombo);
-            mkStatic(kCtrlUpdateChannelLabel); mkCombo(kCtrlUpdateChannelCombo);
+            CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_RIGHT, 0, 0, 10, 10, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlUpdateChannelLabel)), g_app.hInst, nullptr);
+            mkCombo(kCtrlUpdateChannelCombo);
 
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlColorEmojiChk)), g_app.hInst, nullptr);
@@ -3848,11 +3848,11 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (const RECT* suggested = reinterpret_cast<const RECT*>(lParam)) {
                 SetWindowPos(hwnd, nullptr,
                     suggested->left, suggested->top,
-                    ScaleDpi(900, newDpi), ScaleDpi(792, newDpi),
+                    ScaleDpi(900, newDpi), ScaleDpi(784, newDpi),
                     SWP_NOZORDER | SWP_NOACTIVATE);
             } else {
                 SetWindowPos(hwnd, nullptr, 0, 0,
-                    ScaleDpi(900, newDpi), ScaleDpi(792, newDpi),
+                    ScaleDpi(900, newDpi), ScaleDpi(784, newDpi),
                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             LayoutControlWindowChildren(hwnd, newDpi);
@@ -3883,7 +3883,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             UINT dpi = ComputeEffectivePanelDpi(hwnd, GetDpiForWindow(hwnd));
             if (dpi != g_app.currentDpi) {
                 RecreateUiFontsForDpi(dpi);
-                SetWindowPos(hwnd, nullptr, 0, 0, ScaleDpi(900, dpi), ScaleDpi(792, dpi),
+                SetWindowPos(hwnd, nullptr, 0, 0, ScaleDpi(900, dpi), ScaleDpi(784, dpi),
                              SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
                 LayoutControlWindowChildren(hwnd, dpi);
                 CenterDialogOnOwner(hwnd, nullptr);
@@ -4136,13 +4136,13 @@ void OpenOrFocusPreviewWindow() {
         0, wc.lpszClassName,
         title.c_str(),
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, initDpi), ScaleDpi(792, initDpi),
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, initDpi), ScaleDpi(784, initDpi),
         nullptr, nullptr, g_app.hInst, nullptr);
 
     if (g_app.hwndPreview) {
         UINT wndDpi = ComputeEffectivePanelDpi(g_app.hwndPreview, GetDpiForWindow(g_app.hwndPreview));
         if (wndDpi != initDpi) {
-            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(792, wndDpi),
+            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(784, wndDpi),
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             RecreateUiFontsForDpi(wndDpi);
             LayoutControlWindowChildren(g_app.hwndPreview, wndDpi);
