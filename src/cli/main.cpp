@@ -416,6 +416,12 @@ int wmain(int argc, wchar_t** argv) {
             }
             PrintRawW(i18n::TrFmt("cli.status.cfg", GetDefaultConfigPath().c_str()));
             {
+                const SaeotChromiumBoostMode savedBoost = LoadChromiumBoostModeFromIni();
+                PrintRawW(i18n::TrFmt("cli.status.chromium_boost",
+                    ChromiumBoostModeToName(savedBoost).c_str(),
+                    ChromiumBoostModeToKey(savedBoost).c_str()));
+            }
+            {
                 std::vector<DiagFailureRecord> recs;
                 size_t totalFail = 0;
                 ReadRecentDiagFailures(1, recs, &totalFail);
@@ -458,7 +464,12 @@ int wmain(int argc, wchar_t** argv) {
         PrintRawW(i18n::TrFmt("cli.status.titlebar", tbStr.c_str()));
         PrintRawW(i18n::TrFmt("cli.status.ebdt", ebdtStr.c_str()));
         {
-            EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(false);
+            const SaeotChromiumBoostMode curBoost = sh.GetChromiumBoostMode();
+            PrintRawW(i18n::TrFmt("cli.status.chromium_boost",
+                ChromiumBoostModeToName(curBoost).c_str(),
+                ChromiumBoostModeToKey(curBoost).c_str()));
+            const uint32_t curTier = ComputeHanjaBoostTier(s->config, curBoost);
+            EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(false, curTier);
             if (ms.totalFonts == 0) {
                 PrintRawW(i18n::Tr("cli.status.ebdt_mirror_empty"));
             } else if (active && s->config.ignoreEmbeddedBitmaps != 0) {
@@ -514,7 +525,7 @@ int wmain(int argc, wchar_t** argv) {
             StartupWatchdog wd;
             wd.Reset();
             sh.SetEnabled(true);
-            NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(sh.Get()->config);
+            NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(sh.Get()->config, sh.GetChromiumBoostMode());
         } else {
             NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing();
         }
@@ -558,8 +569,9 @@ int wmain(int argc, wchar_t** argv) {
         SharedControlHandle sh;
         if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
             sh.UpdateConfig(def);
+            sh.SetChromiumBoostMode(kChromiumBoostHanjaOnly);
             if (sh.IsRenderingActive() && def.forceDisableClearType) {
-                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(def);
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(def, kChromiumBoostHanjaOnly);
             }
         }
         BroadcastSystemFontRefresh();
@@ -646,7 +658,7 @@ int wmain(int argc, wchar_t** argv) {
         if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
             sh.UpdateConfig(cfg);
             if (sh.IsRenderingActive() && cfg.forceDisableClearType) {
-                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfg);
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfg, sh.GetChromiumBoostMode());
             }
         }
         BroadcastSystemFontRefresh();
@@ -713,10 +725,44 @@ int wmain(int argc, wchar_t** argv) {
         if (sh.IsValid() && !sh.IsReadOnly()) {
             sh.UpdateConfig(cfg);
             if (sh.IsRenderingActive() && cfg.forceDisableClearType) {
-                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfg);
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfg, sh.GetChromiumBoostMode());
             }
         }
         BroadcastSystemFontRefresh();
+        return 0;
+    }
+
+    if (cmd == L"chromium-boost" || cmd == L"cjk-boost" || cmd == L"hanja-boost" || cmd == L"hanja") {
+        if (argc < 3) {
+            SaeotChromiumBoostMode curMode = LoadChromiumBoostModeFromIni();
+            SharedControlHandle sh;
+            if (sh.OpenExisting(true) && sh.IsValid()) {
+                curMode = sh.GetChromiumBoostMode();
+            }
+            PrintRawW(i18n::TrFmt("cli.status.chromium_boost",
+                ChromiumBoostModeToName(curMode).c_str(),
+                ChromiumBoostModeToKey(curMode).c_str()));
+            PrintW(L"  Available: hanja (CJK Hanja/Kanji only, default) | all (global Chromium gamma) | off (balanced default)\n");
+            return 0;
+        }
+        std::wstring req = argv[2];
+        SaeotChromiumBoostMode mode = kChromiumBoostHanjaOnly;
+        if (!ParseChromiumBoostMode(req, mode)) {
+            PrintRawW(i18n::TrFmt("cli.msg.chromium_boost_err", req.c_str()));
+            return 1;
+        }
+        SaveChromiumBoostModeToIni(mode);
+        SharedControlHandle sh;
+        if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
+            sh.SetChromiumBoostMode(mode);
+            if (sh.IsRenderingActive() && sh.Get()->config.forceDisableClearType) {
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(sh.Get()->config, mode);
+            }
+        }
+        BroadcastSystemFontRefresh();
+        PrintRawW(i18n::TrFmt("cli.msg.chromium_boost_ok",
+            ChromiumBoostModeToName(mode).c_str(),
+            ChromiumBoostModeToKey(mode).c_str()));
         return 0;
     }
 
@@ -726,25 +772,30 @@ int wmain(int argc, wchar_t** argv) {
             sub == L"cache" || sub == L"verify" || sub == L"sync" ||
             sub == L"refresh" || sub == L"rebuild") {
             SaeotConfig cur = MakePresetConfig(kPresetMacOSSequoia);
-            LoadConfigFromIni(GetDefaultConfigPath(), cur);
+            SaeotGeneralSettings genEbdt{};
+            LoadConfigFromIni(GetDefaultConfigPath(), cur, nullptr, &genEbdt);
+            SaeotChromiumBoostMode curBoost = genEbdt.chromiumBoostMode;
             bool daemonActive = false;
             LONG64 mirrorHits = 0;
             SharedControlHandle sh;
             if (sh.OpenExisting(false) && sh.IsValid()) {
                 cur = sh.Get()->config;
+                curBoost = sh.GetChromiumBoostMode();
                 daemonActive = sh.IsRenderingActive();
                 mirrorHits = sh.Get()->totalEbdtMirrorRedirects;
             } else if (sh.OpenExisting(true) && sh.IsValid()) {
                 cur = sh.Get()->config;
+                curBoost = sh.GetChromiumBoostMode();
                 daemonActive = sh.IsRenderingActive();
                 mirrorHits = sh.Get()->totalEbdtMirrorRedirects;
             }
 
+            const uint32_t curTier = ComputeHanjaBoostTier(cur, curBoost);
             const bool forceRebuild = (sub == L"refresh" || sub == L"rebuild");
             const bool forceCache   = (sub == L"cache" || sub == L"verify" || sub == L"sync" || forceRebuild);
             EbdtMirrorSummary ms = forceRebuild
-                ? RebuildSystemEbdtCache()
-                : InspectSystemEbdtMirrorStatus(true);
+                ? RebuildSystemEbdtCache(curTier)
+                : InspectSystemEbdtMirrorStatus(true, curTier);
             if (sh.IsValid() && !sh.IsReadOnly()) {
                 InterlockedExchange(&sh.Get()->ebdtTotalFonts, static_cast<LONG>(ms.totalFonts));
                 InterlockedExchange(&sh.Get()->ebdtCachedMirrors, static_cast<LONG>(ms.validCount));
@@ -820,7 +871,8 @@ int wmain(int argc, wchar_t** argv) {
 
         if (val == L"on" || val == L"ignore" || val == L"1" || val == L"true") {
             cfg.ignoreEmbeddedBitmaps = 1u;
-            EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(true);
+            const uint32_t curTier = ComputeHanjaBoostTier(cfg, sh.IsValid() ? sh.GetChromiumBoostMode() : gen.chromiumBoostMode);
+            EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(true, curTier);
             if (sh.IsValid() && !sh.IsReadOnly()) {
                 InterlockedExchange(&sh.Get()->ebdtTotalFonts, static_cast<LONG>(ms.totalFonts));
                 InterlockedExchange(&sh.Get()->ebdtCachedMirrors, static_cast<LONG>(ms.validCount));
@@ -834,7 +886,8 @@ int wmain(int argc, wchar_t** argv) {
             }
         } else if (val == L"off" || val == L"use" || val == L"0" || val == L"false") {
             cfg.ignoreEmbeddedBitmaps = 0u;
-            EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(false);
+            const uint32_t curTier = ComputeHanjaBoostTier(cfg, sh.IsValid() ? sh.GetChromiumBoostMode() : gen.chromiumBoostMode);
+            EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(false, curTier);
             PrintRawW(i18n::Tr("cli.msg.ebdt_ok_off"));
             if (ms.totalFonts > 0) {
                 PrintRawW(i18n::TrFmt("cli.status.ebdt_mirror_standby", ms.validCount, ms.totalFonts));
@@ -874,7 +927,6 @@ int wmain(int argc, wchar_t** argv) {
         std::wstring tray = dir + L"\\saeot_tray.exe";
 
         NativeRegistryGuard::BackupNativeSettingsIfNeeded();
-        WarmupSystemEbdtCache();
 
         // Preserve any existing user settings; only write defaults on first install!
         SaeotConfig cfg = MakePresetConfig(kPresetMacOSSequoia);
@@ -883,6 +935,7 @@ int wmain(int argc, wchar_t** argv) {
         if (!LoadConfigFromIni(GetDefaultConfigPath(), cfg, &excl, &gen)) {
             SaveConfigToIni(GetDefaultConfigPath(), cfg, excl, &gen);
         }
+        WarmupSystemEbdtCache(ComputeHanjaBoostTier(cfg, gen.chromiumBoostMode));
 
         // Remove any legacy WinFont scheduled tasks/Run keys cleanly
         RunHiddenCommand(L"schtasks /Delete /F /TN \"WinFont\\WinFontService\"");

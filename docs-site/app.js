@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v1.4.31-experimental";
+  const FALLBACK_TAG = "v1.4.32-experimental";
   const CACHE_KEY = "saeot_gh_cache_v2";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -131,7 +131,7 @@
       "feat.br.r1.b": "부모 · WebRender GPU FreeType 직접 적용 (콘텐츠 샌드박스는 안전 보호)",
       "feat.br.r2.k": "Chrome · Edge · WebView2",
       "feat.br.r2.a": "FreeType 직접 적용",
-      "feat.br.r2.b": "CIG 보호 렌더러에 Avalon.Graphics 감마·대비 동기화 + EBDT 제거 미러 공급",
+      "feat.br.r2.b": "CIG 보호 렌더러에 라이트/다크 균형 Avalon.Graphics + 무힌팅/EBDT 미러 + 한자(중/일) 전용 광학 보강(hanja 기본 / all / off) 공급",
       "feat.br.r3.k": "Electron · Qt · CEF · WinUI 3",
       "feat.br.r3.a": "FreeType 직접 적용",
       "feat.br.r3.b": "QueueUserAPC 조기 주입 및 DirectWrite/GDI/GetGlyphOutline 전면 적용",
@@ -382,7 +382,7 @@
       "feat.br.r1.b": "Direct FreeType in Browser & WebRender GPU (locked content sandboxes respected)",
       "feat.br.r2.k": "Chrome · Edge · WebView2",
       "feat.br.r2.a": "Direct FreeType",
-      "feat.br.r2.b": "Avalon.Graphics macOS gamma/contrast sync + EBDT-free font mirrors for CIG renderers",
+      "feat.br.r2.b": "Balanced Avalon.Graphics + unhinted/EBDT mirrors + selective CJK Hanja/Kanji boost (hanja default / all / off) for CIG renderers",
       "feat.br.r3.k": "Electron · Qt · CEF · WinUI 3",
       "feat.br.r3.a": "Direct FreeType",
       "feat.br.r3.b": "Early QueueUserAPC injection + DirectWrite, GDI & GetGlyphOutline hooks",

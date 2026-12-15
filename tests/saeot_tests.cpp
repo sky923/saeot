@@ -77,11 +77,19 @@ static void TestSharedControlAndSafety() {
         host.SetEnabled(true);
         ipcOk = ipcOk && host.IsRenderingActive() && host.Get()->emergencyKill == 0;
 
+        host.SetChromiumBoostMode(kChromiumBoostAll);
+        ipcOk = ipcOk && host.GetChromiumBoostMode() == kChromiumBoostAll;
+        host.SetChromiumBoostMode(kChromiumBoostOff);
+        ipcOk = ipcOk && host.GetChromiumBoostMode() == kChromiumBoostOff;
+        host.SetChromiumBoostMode(kChromiumBoostHanjaOnly);
+        ipcOk = ipcOk && host.GetChromiumBoostMode() == kChromiumBoostHanjaOnly;
+
         SharedControlHandle roView;
         ipcOk = ipcOk && roView.OpenExisting(true) && roView.IsValid() && roView.IsReadOnly();
         if (roView.IsValid()) {
             roView.SetEnabled(false); // Must be safe no-op in read-only sandbox view
-            ipcOk = ipcOk && host.IsRenderingActive();
+            roView.SetChromiumBoostMode(kChromiumBoostAll);
+            ipcOk = ipcOk && host.IsRenderingActive() && host.GetChromiumBoostMode() == kChromiumBoostHanjaOnly;
         }
     }
     CHECK(ipcOk, "SharedControl IPC lifecycle (enable/disable, emergency kill, read-only sandbox safety)");
@@ -103,9 +111,17 @@ static void TestSharedControlAndSafety() {
         !IsConsoleHostProcessName(L"cmd.exe");
     CHECK(exclOk, "Mandatory exclusion & console-host classification (system/CLI blocked, GUI/console hosts allowed)");
 
-    const AvalonDisplayParams avLight  = NativeRegistryGuard::ComputeAvalonParamsForConfig(MakePresetConfig(kPresetMacOSLight));
-    const AvalonDisplayParams avSeq    = NativeRegistryGuard::ComputeAvalonParamsForConfig(MakePresetConfig(kPresetMacOSSequoia));
-    const AvalonDisplayParams avStrong = NativeRegistryGuard::ComputeAvalonParamsForConfig(MakePresetConfig(kPresetMacOSStrong));
+    const SaeotConfig cfgLight  = MakePresetConfig(kPresetMacOSLight);
+    const SaeotConfig cfgSeq    = MakePresetConfig(kPresetMacOSSequoia);
+    const SaeotConfig cfgStrong = MakePresetConfig(kPresetMacOSStrong);
+    // Balanced default curve (kChromiumBoostHanjaOnly / kChromiumBoostOff): preserves Light/Dark balance on Hangul/Latin
+    const AvalonDisplayParams avLight  = NativeRegistryGuard::ComputeAvalonParamsForConfig(cfgLight, kChromiumBoostHanjaOnly);
+    const AvalonDisplayParams avSeq    = NativeRegistryGuard::ComputeAvalonParamsForConfig(cfgSeq, kChromiumBoostHanjaOnly);
+    const AvalonDisplayParams avStrong = NativeRegistryGuard::ComputeAvalonParamsForConfig(cfgStrong, kChromiumBoostHanjaOnly);
+    // Global all-characters boost curve (kChromiumBoostAll): matches Firefox FreeType ink mass globally
+    const AvalonDisplayParams avAllLight  = NativeRegistryGuard::ComputeAvalonParamsForConfig(cfgLight, kChromiumBoostAll);
+    const AvalonDisplayParams avAllSeq    = NativeRegistryGuard::ComputeAvalonParamsForConfig(cfgSeq, kChromiumBoostAll);
+    const AvalonDisplayParams avAllStrong = NativeRegistryGuard::ComputeAvalonParamsForConfig(cfgStrong, kChromiumBoostAll);
     SaeotConfig lcdRgb = MakePresetConfig(kPresetMacOSClassic);
     const AvalonDisplayParams avRgb    = NativeRegistryGuard::ComputeAvalonParamsForConfig(lcdRgb);
     SaeotConfig lcdBgr = lcdRgb;
@@ -115,28 +131,43 @@ static void TestSharedControlAndSafety() {
     aliased.renderMode = kRenderModeAliasedMono;
     const AvalonDisplayParams avAlias  = NativeRegistryGuard::ComputeAvalonParamsForConfig(aliased);
 
-    const DirectWriteCalibrationParams dwCigSeq = ComputeDirectWriteCalibrationForProcess(MakePresetConfig(kPresetMacOSSequoia), true);
-    const DirectWriteCalibrationParams dwCigStr = ComputeDirectWriteCalibrationForProcess(MakePresetConfig(kPresetMacOSStrong), true);
-    const DirectWriteCalibrationParams dwFfSeq  = ComputeDirectWriteCalibrationForProcess(MakePresetConfig(kPresetMacOSSequoia), false);
-    const DirectWriteCalibrationParams dwFfStr  = ComputeDirectWriteCalibrationForProcess(MakePresetConfig(kPresetMacOSStrong), false);
+    const DirectWriteCalibrationParams dwCigSeqHanja = ComputeDirectWriteCalibrationForProcess(cfgSeq, true, kChromiumBoostHanjaOnly);
+    const DirectWriteCalibrationParams dwCigSeqAll   = ComputeDirectWriteCalibrationForProcess(cfgSeq, true, kChromiumBoostAll);
+    const DirectWriteCalibrationParams dwCigStrAll   = ComputeDirectWriteCalibrationForProcess(cfgStrong, true, kChromiumBoostAll);
+    const DirectWriteCalibrationParams dwFfSeq       = ComputeDirectWriteCalibrationForProcess(cfgSeq, false, kChromiumBoostAll);
+    const DirectWriteCalibrationParams dwFfStr       = ComputeDirectWriteCalibrationForProcess(cfgStrong, false, kChromiumBoostAll);
+
+    const bool hanjaTierOk =
+        ComputeHanjaBoostTier(cfgLight, kChromiumBoostHanjaOnly) == 1u &&
+        ComputeHanjaBoostTier(cfgSeq, kChromiumBoostHanjaOnly) == 2u &&
+        ComputeHanjaBoostTier(cfgStrong, kChromiumBoostHanjaOnly) == 3u &&
+        ComputeHanjaBoostTier(cfgSeq, kChromiumBoostAll) == 0u &&
+        ComputeHanjaBoostTier(cfgSeq, kChromiumBoostOff) == 0u &&
+        ComputeHanjaBoostTier(aliased, kChromiumBoostHanjaOnly) == 0u;
 
     const bool avalonOk =
-        avSeq.gammaLevel >= 1180 && avSeq.gammaLevel <= 1340 && avSeq.clearTypeLevel == 0 && avSeq.pixelStructure == 0 &&
-        avSeq.enhancedContrastLevel >= 100 && avStrong.gammaLevel >= 1000 && avStrong.gammaLevel <= 1150 &&
+        hanjaTierOk &&
+        // Balanced curve (Hanja-only / Off): GammaLevel ~1.73 Sequoia, monotonic Light > Sequoia > Strong
+        avSeq.gammaLevel >= 1680 && avSeq.gammaLevel <= 1800 && avSeq.clearTypeLevel == 0 && avSeq.pixelStructure == 0 &&
+        avSeq.enhancedContrastLevel >= 100 && avStrong.gammaLevel >= 1580 && avStrong.gammaLevel <= 1720 &&
         avLight.gammaLevel > avSeq.gammaLevel && avSeq.gammaLevel > avStrong.gammaLevel &&
         avLight.enhancedContrastLevel < avSeq.enhancedContrastLevel && avSeq.enhancedContrastLevel < avStrong.enhancedContrastLevel &&
         avLight.grayscaleEnhancedContrastLevel < avSeq.grayscaleEnhancedContrastLevel &&
         avSeq.grayscaleEnhancedContrastLevel < avStrong.grayscaleEnhancedContrastLevel &&
-        // CIG Chromium browsers must receive Avalon-calibrated darker gamma (< cfg.gamma, Sequoia > Strong)
-        // while hooked Firefox/native apps continue to receive FreeType cfg.gamma (1.80 / 1.95).
-        dwCigSeq.gamma < dwFfSeq.gamma && dwCigStr.gamma < dwCigSeq.gamma &&
-        dwCigSeq.enhancedContrast >= 1.0f && dwCigStr.enhancedContrast >= 1.0f &&
+        // Global All-chars curve: stronger darker gamma (~1.26 Sequoia / ~1.04 Strong) for Firefox ink parity across all scripts
+        avAllSeq.gammaLevel >= 1180 && avAllSeq.gammaLevel <= 1340 &&
+        avAllStrong.gammaLevel >= 1000 && avAllStrong.gammaLevel <= 1150 &&
+        avAllLight.gammaLevel > avAllSeq.gammaLevel && avAllSeq.gammaLevel > avAllStrong.gammaLevel &&
+        avAllSeq.gammaLevel < avSeq.gammaLevel &&
+        // CIG Chromium browsers follow ChromiumBoostMode while hooked Firefox/native apps keep FreeType cfg.gamma (1.80 / 1.95).
+        dwCigSeqAll.gamma < dwCigSeqHanja.gamma && dwCigStrAll.gamma < dwCigSeqAll.gamma &&
+        dwCigSeqAll.enhancedContrast >= 1.0f && dwCigStrAll.enhancedContrast >= 1.0f &&
         std::fabs(dwFfSeq.gamma - 1.80f) < 0.01f && std::fabs(dwFfStr.gamma - 1.95f) < 0.01f &&
         !IsCurrentProcessCigChromiumBrowser() &&
         avRgb.pixelStructure == 1 && avRgb.fontSmoothingOrientation == FE_FONTSMOOTHINGORIENTATIONRGB &&
         avBgr.pixelStructure == 2 && avBgr.fontSmoothingOrientation == FE_FONTSMOOTHINGORIENTATIONBGR &&
         avAlias.enableFontSmoothing == FALSE;
-    CHECK(avalonOk, "Avalon.Graphics & CIG Chromium calibration (Light < Sequoia < Strong monotonic + Firefox parity)");
+    CHECK(avalonOk, "Avalon.Graphics & CIG ChromiumBoostMode (Hanja-only balanced vs All-chars strong + tiers)");
 
     // Java/JetBrains Swing WDesktopProperties.getDesktopAAHints() requires SPI_GETFONTSMOOTHINGCONTRAST / 10 in [100, 250]
     // (i.e. Windows FontSmoothingGamma in [1000, 2200]); value 0 throws IllegalArgumentException on IDE startup.
@@ -190,11 +221,12 @@ static void TestPersistenceResetAndI18n() {
     saved.ignoreEmbeddedBitmaps = 0;
 
     SaeotGeneralSettings genSave{};
-    genSave.enabled        = false;
-    genSave.language       = L"en";
-    genSave.applyToTray    = false;
-    genSave.enableTraceLog = true;
-    genSave.uiTheme        = L"dark";
+    genSave.enabled           = false;
+    genSave.language          = L"en";
+    genSave.applyToTray       = false;
+    genSave.enableTraceLog    = true;
+    genSave.uiTheme           = L"dark";
+    genSave.chromiumBoostMode = kChromiumBoostAll;
 
     SaeotConfig loaded{};
     SaeotGeneralSettings genLoad{};
@@ -214,8 +246,20 @@ static void TestPersistenceResetAndI18n() {
         genLoad.applyToTray == false &&
         genLoad.enableTraceLog == true &&
         genLoad.uiTheme == L"dark" &&
+        genLoad.chromiumBoostMode == kChromiumBoostAll &&
         loadedExcl.size() == 1 && loadedExcl[0] == L"sample_app.exe";
     DeleteFileW(tmpIni.c_str());
+
+    SaeotChromiumBoostMode parsedBoost = kChromiumBoostOff;
+    const bool boostParseOk =
+        ParseChromiumBoostMode(L"hanja", parsedBoost) && parsedBoost == kChromiumBoostHanjaOnly &&
+        ParseChromiumBoostMode(L"CJK", parsedBoost)   && parsedBoost == kChromiumBoostHanjaOnly &&
+        ParseChromiumBoostMode(L"all", parsedBoost)   && parsedBoost == kChromiumBoostAll &&
+        ParseChromiumBoostMode(L"off", parsedBoost)   && parsedBoost == kChromiumBoostOff &&
+        !ParseChromiumBoostMode(L"invalid_boost", parsedBoost) &&
+        ChromiumBoostModeToKey(kChromiumBoostHanjaOnly) == L"hanja" &&
+        ChromiumBoostModeToKey(kChromiumBoostAll) == L"all" &&
+        ChromiumBoostModeToKey(kChromiumBoostOff) == L"off";
 
     const bool themeApiOk =
         NormalizeUiThemePreference(L"auto") == L"auto" &&
@@ -237,7 +281,7 @@ static void TestPersistenceResetAndI18n() {
         def.enableColorEmoji == 1 &&
         def.enableTitlebarEmoji == 1 &&
         def.ignoreEmbeddedBitmaps == 1;
-    CHECK(roundtripOk && themeApiOk && defaultsOk, "INI round-trip (including UiTheme, ApplyToTray & exclusions) and ResetConfigToDefaults");
+    CHECK(roundtripOk && boostParseOk && themeApiOk && defaultsOk, "INI round-trip (including ChromiumBoostMode, UiTheme, ApplyToTray & exclusions) and ResetConfigToDefaults");
 
     i18n::Initialize();
     i18n::SetLanguage(L"ko");
@@ -2101,6 +2145,106 @@ static void TestUnhookedCigEbdtMirrors() {
     }
     CHECK(emojiRejected && unhintMirrorOk,
           "Unhooked CIG DirectWrite honors unhint_cache 'gasp' (0x000A) mirror with smooth unhinted outlines (seguiemj untouched)");
+
+    // Verify Hanja-only 'glyf' optical stem darkening: CJK Ideographs gain crisp ink mass while
+    // Hangul & Latin remain 100% BIT-FOR-BIT IDENTICAL and Bold faces are untouched!
+    bool hanjaSelectiveOk = false;
+    bool boldUntouchedOk = true;
+    if (GetFileAttributesW(L"C:\\Windows\\Fonts\\malgunbd.ttf") != INVALID_FILE_ATTRIBUTES) {
+        std::ifstream bfs(L"C:\\Windows\\Fonts\\malgunbd.ttf", std::ios::binary | std::ios::ate);
+        if (bfs.is_open()) {
+            const size_t bsz = static_cast<size_t>(bfs.tellg());
+            bfs.seekg(0);
+            std::vector<uint8_t> bbytes(bsz);
+            if (bfs.read(reinterpret_cast<char*>(bbytes.data()), static_cast<std::streamsize>(bsz))) {
+                uint32_t boldBoosted = 999u;
+                boldUntouchedOk = !ApplyHanjaGlyfBoostToSfntBuffer(bbytes, 2u, false, true, &boldBoosted) && boldBoosted == 0u;
+            }
+        }
+    }
+    const wchar_t* cjkCandidates[] = {
+        L"C:\\Windows\\Fonts\\malgun.ttf",
+        L"C:\\Windows\\Fonts\\YuGothR.ttc",
+        L"C:\\Windows\\Fonts\\msgothic.ttc"
+    };
+    IDWriteFactory* rawHanjaFac = nullptr;
+    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&rawHanjaFac))) && rawHanjaFac) {
+        IDWriteFactory3* rawHanjaFac3 = nullptr;
+        rawHanjaFac->QueryInterface(__uuidof(IDWriteFactory3), reinterpret_cast<void**>(&rawHanjaFac3));
+        for (const wchar_t* cpPath : cjkCandidates) {
+            if (GetFileAttributesW(cpPath) == INVALID_FILE_ATTRIBUTES) continue;
+            const bool isEbdtSrc = InspectFontFileForEbdt(cpPath, nullptr);
+            std::wstring pureMirror, hanjaMirror;
+            bool builtBoth = isEbdtSrc
+                ? (EnsureEbdtStrippedFontCopy(cpPath, pureMirror, true, 0u) &&
+                   EnsureEbdtStrippedFontCopy(cpPath, hanjaMirror, true, 2u))
+                : (EnsureUnhintedGaspFontCopy(cpPath, pureMirror, true, 0u, true) &&
+                   EnsureUnhintedGaspFontCopy(cpPath, hanjaMirror, true, 2u, true));
+            if (!builtBoth || _wcsicmp(pureMirror.c_str(), hanjaMirror.c_str()) == 0) continue;
+
+            IDWriteFontFile* pf = nullptr; IDWriteFontFile* hf = nullptr;
+            IDWriteFontFace* pfc = nullptr; IDWriteFontFace* hfc = nullptr;
+            const bool isTtc = (std::wstring(cpPath).ends_with(L".ttc"));
+            const DWRITE_FONT_FACE_TYPE fft = isTtc ? DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION : DWRITE_FONT_FACE_TYPE_TRUETYPE;
+            if (rawHanjaFac3 &&
+                SUCCEEDED(rawHanjaFac->CreateFontFileReference(pureMirror.c_str(), nullptr, &pf)) &&
+                SUCCEEDED(rawHanjaFac->CreateFontFileReference(hanjaMirror.c_str(), nullptr, &hf)) &&
+                SUCCEEDED(rawHanjaFac->CreateFontFace(fft, 1, &pf, 0, DWRITE_FONT_SIMULATIONS_NONE, &pfc)) &&
+                SUCCEEDED(rawHanjaFac->CreateFontFace(fft, 1, &hf, 0, DWRITE_FONT_SIMULATIONS_NONE, &hfc)) &&
+                pfc->GetGlyphCount() == hfc->GetGlyphCount())
+            {
+                auto renderCp = [&](IDWriteFontFace* fc, UINT32 cp, RECT& outB, uint64_t& outSum) -> std::vector<BYTE> {
+                    outSum = 0; outB = {};
+                    UINT16 gid = 0; FLOAT adv = 14.0f;
+                    if (FAILED(fc->GetGlyphIndices(&cp, 1, &gid)) || gid == 0) return {};
+                    DWRITE_GLYPH_RUN run{}; run.fontFace = fc; run.fontEmSize = 14.0f;
+                    run.glyphCount = 1; run.glyphIndices = &gid; run.glyphAdvances = &adv;
+                    IDWriteGlyphRunAnalysis* an = nullptr;
+                    if (FAILED(rawHanjaFac3->CreateGlyphRunAnalysis(&run, nullptr, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                            DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_ENABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                            0.0f, 16.0f, &an)) || !an) return {};
+                    std::vector<BYTE> out;
+                    if (SUCCEEDED(an->GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1, &outB)) &&
+                        outB.right > outB.left && outB.bottom > outB.top) {
+                        out.assign(static_cast<size_t>(outB.right - outB.left) * (outB.bottom - outB.top), 0);
+                        if (SUCCEEDED(an->CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &outB, out.data(), static_cast<UINT32>(out.size())))) {
+                            for (BYTE v : out) outSum += v;
+                        } else {
+                            out.clear();
+                        }
+                    }
+                    an->Release();
+                    return out;
+                };
+
+                RECT rb1{}, rb2{}, rb3{}, rb4{}, rb5{}, rb6{};
+                uint64_t sumHanjaPure = 0, sumHanjaBoost = 0;
+                uint64_t sumLatinPure = 0, sumLatinBoost = 0;
+                uint64_t sumHangulPure = 0, sumHangulBoost = 0;
+                auto bufHanjaPure  = renderCp(pfc, 0x6771u /*東*/, rb1, sumHanjaPure);
+                auto bufHanjaBoost = renderCp(hfc, 0x6771u /*東*/, rb2, sumHanjaBoost);
+                auto bufLatinPure  = renderCp(pfc, static_cast<UINT32>(L'A'), rb3, sumLatinPure);
+                auto bufLatinBoost = renderCp(hfc, static_cast<UINT32>(L'A'), rb4, sumLatinBoost);
+                auto bufHangulPure  = renderCp(pfc, 0xD55Cu /*한*/, rb5, sumHangulPure);
+                auto bufHangulBoost = renderCp(hfc, 0xD55Cu /*한*/, rb6, sumHangulBoost);
+
+                const bool hanjaBoosted   = (!bufHanjaPure.empty() && sumHanjaBoost > sumHanjaPure);
+                const bool latinIdentical = (!bufLatinPure.empty() && bufLatinPure == bufLatinBoost &&
+                                             std::memcmp(&rb3, &rb4, sizeof(RECT)) == 0);
+                const bool hangulIdentical = (bufHangulPure.empty() ||
+                                              (bufHangulPure == bufHangulBoost && std::memcmp(&rb5, &rb6, sizeof(RECT)) == 0));
+                if (hanjaBoosted && latinIdentical && hangulIdentical) {
+                    hanjaSelectiveOk = true;
+                }
+            }
+            if (hfc) hfc->Release(); if (pfc) pfc->Release(); if (hf) hf->Release(); if (pf) pf->Release();
+            if (hanjaSelectiveOk) break;
+        }
+        if (rawHanjaFac3) rawHanjaFac3->Release();
+        rawHanjaFac->Release();
+    }
+    CHECK(hanjaSelectiveOk && boldUntouchedOk,
+          "Hanja-only 'glyf' mirror thickens CJK Ideographs ('東') while Hangul ('한'), Latin ('A') & Bold remain 100% untouched");
 }
 
 // ============================================================================

@@ -235,13 +235,18 @@ static void ApplyDesktopFontSmoothingAtomically(BOOL enableSmooth, DWORD smoothi
     SystemParametersInfoW(SPI_SETFONTSMOOTHING, enableSmooth, nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
 }
 
-AvalonDisplayParams NativeRegistryGuard::ComputeAvalonParamsForConfig(const SaeotConfig& cfg) noexcept {
+AvalonDisplayParams NativeRegistryGuard::ComputeAvalonParamsForConfig(
+    const SaeotConfig& cfg,
+    SaeotChromiumBoostMode boostMode) noexcept
+{
     AvalonDisplayParams p{};
-    p.gammaLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeAvalonGammaForConfig(cfg) * 1000.0f), 1000L, 2200L));
-    p.enhancedContrastLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeAvalonEnhancedContrastForConfig(cfg) * 100.0f), 0L, 400L));
-    p.grayscaleEnhancedContrastLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeAvalonGrayscaleContrastForConfig(cfg) * 100.0f), 0L, 400L));
+    p.gammaLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeAvalonGammaForConfig(cfg, boostMode) * 1000.0f), 1000L, 2200L));
+    p.enhancedContrastLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeAvalonEnhancedContrastForConfig(cfg, boostMode) * 100.0f), 0L, 400L));
+    p.grayscaleEnhancedContrastLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeAvalonGrayscaleContrastForConfig(cfg, boostMode) * 100.0f), 0L, 400L));
     p.clearTypeLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeDirectWriteClearTypeLevel(cfg) * 100.0f), 0L, 100L));
-    p.textContrastLevel = static_cast<DWORD>(std::clamp(std::lround(1.0f + cfg.stemDarkeningStrength * 3.5f), 0L, 5L));
+    p.textContrastLevel = (boostMode == kChromiumBoostAll)
+        ? static_cast<DWORD>(std::clamp(std::lround(1.0f + cfg.stemDarkeningStrength * 3.5f), 0L, 5L))
+        : static_cast<DWORD>(std::clamp(std::lround(1.0f + cfg.stemDarkeningStrength * 2.4f), 0L, 4L));
     p.enableFontSmoothing = (cfg.renderMode != kRenderModeAliasedMono) ? TRUE : FALSE;
 
     switch (cfg.renderMode) {
@@ -409,13 +414,16 @@ bool NativeRegistryGuard::RepairInvalidSystemContrastIfNeeded() {
     return true;
 }
 
-bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(const SaeotConfig& cfg) {
+bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(
+    const SaeotConfig& cfg,
+    SaeotChromiumBoostMode boostMode)
+{
     if (cfg.renderMode == kRenderModeWindowsNative) {
         return RestoreNativeWindowsSettings();
     }
 
     BackupNativeSettingsIfNeeded();
-    const AvalonDisplayParams p = ComputeAvalonParamsForConfig(cfg);
+    const AvalonDisplayParams p = ComputeAvalonParamsForConfig(cfg, boostMode);
     const auto displays = EnumerateTargetAvalonDisplays();
     const std::wstring backupPath = GetRegistryBackupPath();
 
@@ -444,8 +452,9 @@ bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(const SaeotConfig& 
 
 bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing() {
     SaeotConfig cfg = MakePresetConfig(kPresetMacOSSequoia);
-    LoadConfigFromIni(GetDefaultConfigPath(), cfg);
-    return ApplyMacOSFriendlyDesktopSmoothing(cfg);
+    SaeotGeneralSettings gen{};
+    LoadConfigFromIni(GetDefaultConfigPath(), cfg, nullptr, &gen);
+    return ApplyMacOSFriendlyDesktopSmoothing(cfg, gen.chromiumBoostMode);
 }
 
 bool NativeRegistryGuard::RestoreNativeWindowsSettings() {

@@ -112,6 +112,11 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["lcdfilter.default"]      = L"표준 (Default · 선명)";
     m["lcdfilter.none"]         = L"없음 (None · 원시)";
 
+    // Chromium CIG boost scope
+    m["chromium_boost.hanja"]   = L"한자(중/일)만 선명하게 (권장)";
+    m["chromium_boost.all"]     = L"모든 문자 진하게 (전역 감마)";
+    m["chromium_boost.off"]     = L"꺼짐 (기본 균형)";
+
     // Tray tips & balloons
     m["tray.tip.active"]        = L"새옷 (saeot) ● 활성 (%s) | %s";
     m["tray.tip.inactive"]      = L"새옷 (saeot) ○ 일시 중지 — Windows 기본 폰트";
@@ -183,6 +188,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.lbl.lcdfilter"]      = L"LCD 필터:";
     m["gui.lbl.language"]       = L"언어 (Language):";
     m["gui.lbl.theme"]          = L"UI 테마:";
+    m["gui.lbl.chromium_boost"] = L"크로미움 보강:";
     m["gui.chk.color_emoji"]    = L"컬러 이모지 적용";
     m["gui.chk.titlebar_emoji"] = L"레거시 타이틀바 컬러 이모지";
     m["gui.chk.ignore_ebdt"]    = L"EBDT 내장 비트맵 무시 (윤곽선)";
@@ -327,6 +333,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli subpixel <단계>   서브픽셀 위치: 1|2|4|8                   [일반 권한]\n"
         L"  saeot_cli lcdfilter <모드>  LCD 필터: light|default|none             [일반 권한]\n"
         L"  saeot_cli ebdt <옵션>       EBDT 무시: on|off|list|cache|refresh     [일반 권한]\n"
+        L"  saeot_cli chromium-boost <m> 크로미움 보강: hanja|all|off            [일반 권한]\n"
         L"  saeot_cli diagnose [필터]   실행 중 앱별 서브시스템·엔진·훅 상태 진단 [일반 권한]\n"
         L"  saeot_cli logs [clear]      호환성 진단 로그(JSONL) 확인 및 초기화   [일반 권한]\n"
         L"  saeot_cli update            GitHub Releases 최신 버전 확인           [일반 권한]\n"
@@ -366,6 +373,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.status.tb_on"]       = L" 켜짐 (레거시 창 컬러 이모지 지원)";
     m["cli.status.tb_off"]      = L" 꺼짐";
     m["cli.status.ebdt"]        = L"  EBDT 무시:      %s\n";
+    m["cli.status.chromium_boost"] = L"  크로미움 보강:  %s (%s)\n";
     m["cli.status.ebdt_on"]     = L"켜짐 (내장 비트맵 무시 · 부드러운 윤곽선 렌더링)";
     m["cli.status.ebdt_off"]    = L"꺼짐 (폰트 내장 비트맵 스트라이크 사용)";
     m["cli.status.ebdt_mirror_valid"]   = L"  EBDT 미러:      ● 유효 · 폰트별 미러 선택 활성 (%zu/%zu 캐시 검증됨 | Edge/Chrome 선택 %lld회)\n";
@@ -406,6 +414,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.msg.lang_ok"]        = L"[saeot] 언어 설정 저장 완료: %s (활성 언어: %s)\n";
     m["cli.msg.theme_ok"]       = L"[saeot] UI 테마 저장 및 적용 완료: %s (현재 활성: %s)\n";
     m["cli.msg.theme_err"]      = L"[오류] 알 수 없는 UI 테마 '%s' (사용 가능: auto | system | light | dark)\n";
+    m["cli.msg.chromium_boost_ok"]  = L"[saeot] 크로미움 브라우저 글꼴 보강 모드 저장 및 적용 완료: %s (%s)\n";
+    m["cli.msg.chromium_boost_err"] = L"[오류] 알 수 없는 크로미움 보강 모드 '%s' (사용 가능: hanja | all | off)\n";
     m["cli.msg.install_user"]   = L"\n[권한 안내] 일반 사용자 권한으로 설치 중입니다. 전체 Windows 11 UI 적용은 관리자 PowerShell 실행을 권장합니다.\n\n";
     m["cli.msg.install_admin"]  = L"[saeot] ★ 관리자 권한 자동 실행 작업 등록 완료 (Task Scheduler /RL HIGHEST: %d/%d).\n";
     m["cli.msg.install_hkcu"]   = L"[saeot] 일반 권한 자동 실행 등록 완료 (HKCU\\Run).\n";
@@ -457,6 +467,11 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["lcdfilter.light"]        = L"Light (Recommended · Soft)";
     m["lcdfilter.default"]      = L"Default (Balanced 5-tap)";
     m["lcdfilter.none"]         = L"None (Raw Subpixel)";
+
+    // Chromium CIG boost scope
+    m["chromium_boost.hanja"]   = L"CJK Hanja/Kanji Only (Recommended)";
+    m["chromium_boost.all"]     = L"All Characters (Global Gamma)";
+    m["chromium_boost.off"]     = L"Off (Balanced Default)";
 
     // Tray tips & balloons
     m["tray.tip.active"]        = L"saeot ● Active (%s) | %s";
@@ -529,6 +544,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.lbl.lcdfilter"]      = L"LCD Filter:";
     m["gui.lbl.language"]       = L"Language:";
     m["gui.lbl.theme"]          = L"UI Theme:";
+    m["gui.lbl.chromium_boost"] = L"Chromium Boost:";
     m["gui.chk.color_emoji"]    = L"Enable Color Emoji";
     m["gui.chk.titlebar_emoji"] = L"Legacy Titlebar Color Emoji";
     m["gui.chk.ignore_ebdt"]    = L"Ignore EBDT Bitmaps (Outlines)";
@@ -673,6 +689,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli subpixel <n>      Subpixel positioning: 1|2|4|8            [Standard User]\n"
         L"  saeot_cli lcdfilter <mode>  LCD filter: light|default|none           [Standard User]\n"
         L"  saeot_cli ebdt <opt>        Ignore EBDT: on|off|list|cache|refresh   [Standard User]\n"
+        L"  saeot_cli chromium-boost <m> Chromium boost: hanja|all|off           [Standard User]\n"
         L"  saeot_cli diagnose [filter] Inspect app subsystem, engines & hook    [Standard User]\n"
         L"  saeot_cli logs [clear]      View or clear diagnostic JSONL logs      [Standard User]\n"
         L"  saeot_cli update            Check GitHub Releases for newer version  [Standard User]\n"
@@ -712,6 +729,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.status.tb_on"]       = L"Enabled (Legacy Win32 color emoji overlay)";
     m["cli.status.tb_off"]      = L"Disabled";
     m["cli.status.ebdt"]        = L"  Ignore EBDT:    %s\n";
+    m["cli.status.chromium_boost"] = L"  Chromium Boost: %s (%s)\n";
     m["cli.status.ebdt_on"]     = L"Enabled (Ignore embedded bitmaps · smooth vector outlines)";
     m["cli.status.ebdt_off"]    = L"Disabled (Use embedded bitmap strikes when present)";
     m["cli.status.ebdt_mirror_valid"]   = L"  EBDT Mirrors:   ● Valid · Per-font mirror active (%zu/%zu cached & verified | Edge/Chrome hits: %lld)\n";
@@ -752,6 +770,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.msg.lang_ok"]        = L"[saeot] Language saved: %s (Active: %s)\n";
     m["cli.msg.theme_ok"]       = L"[saeot] UI theme saved & applied: %s (Active: %s)\n";
     m["cli.msg.theme_err"]      = L"[Error] Unknown UI theme '%s' (available: auto | system | light | dark)\n";
+    m["cli.msg.chromium_boost_ok"]  = L"[saeot] Chromium browser boost mode saved & applied: %s (%s)\n";
+    m["cli.msg.chromium_boost_err"] = L"[Error] Unknown Chromium boost mode '%s' (available: hanja | all | off)\n";
     m["cli.msg.install_user"]   = L"\n[Privilege Note] Installing as Standard User. Run in an Admin PowerShell for full Windows 11 UI coverage.\n\n";
     m["cli.msg.install_admin"]  = L"[saeot] ★ Registered elevated startup tasks (Task Scheduler /RL HIGHEST: %d/%d).\n";
     m["cli.msg.install_hkcu"]   = L"[saeot] Registered user startup entry (HKCU\\Run).\n";

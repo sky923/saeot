@@ -18,7 +18,7 @@ constexpr wchar_t kServiceName[]         = L"SaeotService";
 constexpr wchar_t kServiceDisplayName[]  = L"saeot (새옷) macOS Font Rendering Engine";
 constexpr wchar_t kTrayWindowClass[]     = L"SaeotTrayControllerClass";
 constexpr wchar_t kDataDirSubpath[]      = L"saeot";
-constexpr wchar_t kAppVersionW[]         = L"1.4.31";
+constexpr wchar_t kAppVersionW[]         = L"1.4.32";
 
 enum SaeotRenderMode : uint32_t {
     kRenderModeMacOSGrayscale     = 0, // Modern macOS (Mojave..Sequoia): Pure Grayscale (Zero ClearType, OLED/HiDPI optimal)
@@ -50,6 +50,17 @@ enum SaeotPreset : uint32_t {
     kPresetMacOSStrong  = 2, // Stronger stem darkening for 1080p 100% displays
     kPresetMacOSClassic = 3, // Classic macOS FreeType Light LCD
     kPresetCustom       = 4
+};
+
+// Controls how unhooked CIG-protected Chromium/Edge browsers are boosted toward Firefox FreeType parity:
+//  - HanjaOnly (default): Balanced Avalon.Graphics (keeps Hangul/Kana/Latin/Dark Mode untouched) +
+//    per-glyph CJK Ideograph (Hanja/Kanji) optical stem darkening inside mirrored TrueType fonts.
+//  - All: Global Avalon.Graphics / CreateRenderingParams gamma & contrast boost across all characters.
+//  - Off: Balanced Avalon.Graphics + pure unhinted 'gasp' mirrors with no extra Chromium boost.
+enum SaeotChromiumBoostMode : uint32_t {
+    kChromiumBoostHanjaOnly = 0,
+    kChromiumBoostAll       = 1,
+    kChromiumBoostOff       = 2
 };
 
 #pragma pack(push, 8)
@@ -108,7 +119,7 @@ struct SaeotSharedControl {
     wchar_t          lastDiagEvent[48];        // Machine-readable event identifier (e.g. "loader_lock_timeout")
     wchar_t          lastDiagSummary[160];     // Concise human+AI-readable failure description
     volatile LONG    enableTraceLog;           // 0 = Errors-only (default, saeot_errors.jsonl), 1 = Full trace (saeot_diag.jsonl + saeot_errors.jsonl)
-    volatile LONG    reservedDiagPad;          // 8-byte struct alignment padding
+    volatile LONG    chromiumBoostMode;        // SaeotChromiumBoostMode: 0=HanjaOnly (default), 1=All, 2=Off
 };
 #pragma pack(pop)
 
@@ -116,6 +127,7 @@ static_assert(sizeof(SaeotConfig) == 80, "SaeotConfig must have fixed ABI size a
 static_assert(offsetof(SaeotSharedControl, config) == 64, "SaeotSharedControl ABI layout must match across x86 and x64");
 static_assert(offsetof(SaeotSharedControl, totalDiagFailures) == 176, "SaeotSharedControl diag telemetry offset must match across x86 and x64");
 static_assert(offsetof(SaeotSharedControl, enableTraceLog) == 752, "SaeotSharedControl trace-log flag appended safely after v2 fields");
+static_assert(offsetof(SaeotSharedControl, chromiumBoostMode) == 756, "SaeotSharedControl chromiumBoostMode occupies former padding slot safely");
 static_assert(sizeof(SaeotSharedControl) == 760, "SaeotSharedControl total ABI size must match across x86 and x64");
 
 // Unified macOS-calibrated DirectWrite / Chromium Skia contrast & ClearType level formulas.
@@ -123,15 +135,28 @@ static_assert(sizeof(SaeotSharedControl) == 760, "SaeotSharedControl total ABI s
 //    FT_Outline_EmboldenXY optical stem darkening, so RenderingParams keep cfg.gamma and bounded
 //    contrast [0..1] (grayscale [0..4]).
 // 2. Unhooked CIG-protected Chromium/Edge/Brave/Vivaldi/Opera/Whale/WebView2 renderers cannot load
-//    unsigned hook DLLs and lack FreeType stem darkening. Their browser process queries
-//    IDWriteFactory::CreateRenderingParams() (ui/gfx/font_util_win.cc), clamps contrast to [0..1]
-//    (SkSurfaceProps::kMaxContrastInclusive), and blends via Skia SkMaskGamma:
-//      - Light Mode: darkness = 1 - (1 - srca)^(1/gamma) with full contrast boost
-//      - Dark Mode:  brightness = raw^(1/gamma) with adjustedContrast = 0 (zero Dark Mode bloom)
-//    Calibrating Avalon/CIG gamma to ~1.26 (Sequoia), ~1.44 (Light), ~1.04 (Strong), ~1.33 (Classic)
-//    with EnhancedContrast >= 1.0 (Sequoia/Strong/Classic) aligns Chromium's unhinted Japanese/CJK/Latin
-//    stroke clarity and weight (~92-96% ink mass) cleanly with hooked Firefox FreeType while keeping
-//    Dark Mode crisp and staying safely inside Windows/Java [1000, 2200] FontSmoothingGamma bounds!
+//    unsigned hook DLLs. Depending on SaeotChromiumBoostMode:
+//      - kChromiumBoostHanjaOnly (default): Balanced Avalon.Graphics (Sequoia ~1.73) leaves Hangul,
+//        Kana, Latin, and Dark Mode clean while per-glyph CJK Ideograph (Hanja/Kanji) 'glyf' stem
+//        darkening inside font mirrors brings dense Chinese/Japanese ideographs up to Firefox clarity.
+//      - kChromiumBoostAll: Global Avalon/CIG gamma (~1.26 Sequoia / ~1.04 Strong) & full Skia
+//        contrast (>= 1.0) darkens all characters uniformly to match Firefox FreeType ink mass.
+//      - kChromiumBoostOff: Balanced Avalon.Graphics + pure unhinted 'gasp' mirrors only.
+inline uint32_t ComputeHanjaBoostTier(
+    const SaeotConfig& cfg,
+    SaeotChromiumBoostMode boostMode = kChromiumBoostHanjaOnly) noexcept
+{
+    if (boostMode != kChromiumBoostHanjaOnly ||
+        cfg.renderMode == kRenderModeAliasedMono ||
+        cfg.renderMode == kRenderModeWindowsNative ||
+        cfg.stemDarkeningStrength <= 0.05f) {
+        return 0u;
+    }
+    if (cfg.stemDarkeningStrength < 0.42f) return 1u; // Light  (+0.95% X / +0.60% Y)
+    if (cfg.stemDarkeningStrength < 0.72f) return 2u; // Medium (+1.35% X / +0.85% Y)
+    return 3u;                                        // Strong (+1.70% X / +1.10% Y)
+}
+
 inline float ComputeDirectWriteEnhancedContrast(const SaeotConfig& cfg) noexcept {
     float c = 0.50f + (cfg.darkTextContrast - 1.0f) * 0.65f + cfg.stemDarkeningStrength * 0.35f;
     return c < 0.0f ? 0.0f : (c > 1.0f ? 1.0f : c);
@@ -142,20 +167,41 @@ inline float ComputeDirectWriteGrayscaleContrast(const SaeotConfig& cfg) noexcep
     return c < 0.0f ? 0.0f : (c > 4.0f ? 4.0f : c);
 }
 
-inline float ComputeAvalonGammaForConfig(const SaeotConfig& cfg) noexcept {
+inline float ComputeAvalonGammaForConfig(
+    const SaeotConfig& cfg,
+    SaeotChromiumBoostMode boostMode = kChromiumBoostHanjaOnly) noexcept
+{
     const float weightBoost = cfg.stemDarkeningStrength * 0.65f + (cfg.darkTextContrast - 1.0f) * 0.35f;
-    float g = 1.70f - weightBoost * 0.86f + (cfg.gamma - 1.80f) * 0.10f;
-    return g < 1.00f ? 1.00f : (g > 2.20f ? 2.20f : g);
+    if (boostMode == kChromiumBoostAll) {
+        float g = 1.70f - weightBoost * 0.86f + (cfg.gamma - 1.80f) * 0.10f;
+        return g < 1.00f ? 1.00f : (g > 2.20f ? 2.20f : g);
+    }
+    float g = 1.94f - weightBoost * 0.40f + (cfg.gamma - 1.80f) * 0.15f;
+    return g < 1.45f ? 1.45f : (g > 2.20f ? 2.20f : g);
 }
 
-inline float ComputeAvalonEnhancedContrastForConfig(const SaeotConfig& cfg) noexcept {
-    float c = 0.50f + (cfg.darkTextContrast - 1.0f) * 0.75f + cfg.stemDarkeningStrength * 0.70f;
-    return c < 0.0f ? 0.0f : (c > 2.5f ? 2.5f : c);
+inline float ComputeAvalonEnhancedContrastForConfig(
+    const SaeotConfig& cfg,
+    SaeotChromiumBoostMode boostMode = kChromiumBoostHanjaOnly) noexcept
+{
+    if (boostMode == kChromiumBoostAll) {
+        float c = 0.50f + (cfg.darkTextContrast - 1.0f) * 0.75f + cfg.stemDarkeningStrength * 0.70f;
+        return c < 0.0f ? 0.0f : (c > 2.5f ? 2.5f : c);
+    }
+    float c = 0.45f + (cfg.darkTextContrast - 1.0f) * 0.65f + cfg.stemDarkeningStrength * 0.68f;
+    return c < 0.0f ? 0.0f : (c > 2.0f ? 2.0f : c);
 }
 
-inline float ComputeAvalonGrayscaleContrastForConfig(const SaeotConfig& cfg) noexcept {
-    float c = 1.15f + (cfg.darkTextContrast - 1.0f) * 1.10f + cfg.stemDarkeningStrength * 1.15f;
-    return c < 0.0f ? 0.0f : (c > 3.5f ? 3.5f : c);
+inline float ComputeAvalonGrayscaleContrastForConfig(
+    const SaeotConfig& cfg,
+    SaeotChromiumBoostMode boostMode = kChromiumBoostHanjaOnly) noexcept
+{
+    if (boostMode == kChromiumBoostAll) {
+        float c = 1.15f + (cfg.darkTextContrast - 1.0f) * 1.10f + cfg.stemDarkeningStrength * 1.15f;
+        return c < 0.0f ? 0.0f : (c > 3.5f ? 3.5f : c);
+    }
+    float c = 0.85f + (cfg.darkTextContrast - 1.0f) * 0.85f + cfg.stemDarkeningStrength * 0.78f;
+    return c < 0.0f ? 0.0f : (c > 3.0f ? 3.0f : c);
 }
 
 struct DirectWriteCalibrationParams {
@@ -168,13 +214,15 @@ struct DirectWriteCalibrationParams {
 // processes forward Avalon-calibrated gamma/contrast to their unhooked CIG renderers instead of
 // overriding CreateRenderingParams() with hooked-FreeType cfg.gamma (1.80 / 1.95).
 inline DirectWriteCalibrationParams ComputeDirectWriteCalibrationForProcess(
-    const SaeotConfig& cfg, bool isCigChromiumBrowser) noexcept
+    const SaeotConfig& cfg,
+    bool isCigChromiumBrowser,
+    SaeotChromiumBoostMode boostMode = kChromiumBoostHanjaOnly) noexcept
 {
     if (isCigChromiumBrowser) {
         return {
-            ComputeAvalonGammaForConfig(cfg),
-            ComputeAvalonEnhancedContrastForConfig(cfg),
-            ComputeAvalonGrayscaleContrastForConfig(cfg)
+            ComputeAvalonGammaForConfig(cfg, boostMode),
+            ComputeAvalonEnhancedContrastForConfig(cfg, boostMode),
+            ComputeAvalonGrayscaleContrastForConfig(cfg, boostMode)
         };
     }
     return {
@@ -361,6 +409,21 @@ public:
     inline void SetTraceLogEnabled(bool enable) noexcept {
         if (!m_view || m_readOnly) return;
         InterlockedExchange(&m_view->enableTraceLog, enable ? 1 : 0);
+    }
+
+    inline SaeotChromiumBoostMode GetChromiumBoostMode() const noexcept {
+        if (!m_view) return kChromiumBoostHanjaOnly;
+        LONG raw = m_view->chromiumBoostMode;
+        if (raw == static_cast<LONG>(kChromiumBoostAll)) return kChromiumBoostAll;
+        if (raw == static_cast<LONG>(kChromiumBoostOff)) return kChromiumBoostOff;
+        return kChromiumBoostHanjaOnly;
+    }
+
+    inline void SetChromiumBoostMode(SaeotChromiumBoostMode mode) noexcept {
+        if (!m_view || m_readOnly) return;
+        LONG val = (mode <= kChromiumBoostOff) ? static_cast<LONG>(mode) : static_cast<LONG>(kChromiumBoostHanjaOnly);
+        InterlockedExchange(&m_view->chromiumBoostMode, val);
+        InterlockedIncrement(&m_view->generation);
     }
 
 private:

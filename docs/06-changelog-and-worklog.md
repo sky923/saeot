@@ -1054,3 +1054,34 @@ flowchart LR
 |---|---|
 | **`yahoo.co.jp` (`MS PGothic 14px/12px`, `Yu Gothic 14px`, `맑은 고딕`, `Segoe UI`) 1:1 실측** | Chromium 라이트 모드 잉크 밀도(Firefox 대비): **Sequoia** `82.1% → 92.3%`, **Strong** `75.6% → 91.5%`(Firefox Sequoia 대비 `96.5%`)로 일체감 대폭 개선, 다크 모드 번짐 0% 유지 |
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 62/62 PASS · x86 62/62 PASS** (`Avalon.Graphics` 재보정 범위/단조성 및 `ComputeDirectWriteCalibrationForProcess` CIG Chromium vs Firefox 분기 회귀 테스트 보강) |
+
+---
+
+## 42. v1.4.32 Chromium 한자(CJK Ideograph) 전용 `glyf` 광학 획 보강 & 환경설정/CLI 옵션화 (`2026-12-15`)
+
+### 42.1 핵심 변경 요약
+
+| 영역 | 요구사항 / 문제 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **중국어·일본어 한자 전용 `glyf` 광학 획 보강 (`ApplyHanjaGlyfBoostToSfntBuffer`)** | `v1.4.31`의 전역 `Avalon.Graphics` 감마 하향은 모든 문자(한글·라틴·가나 포함)를 일괄 진하게 만들어 비교적 단순한 한글·영문까지 과도하게 두꺼워지던 문제; 반면 중국어/일본어 한자(`msgothic.ttc`, `YuGothR.ttc`, `malgun.ttf`, `simsun.ttc`, `meiryo.ttc`, `msyh.ttc`, `mingliub.ttc`, `gulim.ttc`, `batang.ttc`)는 100% TrueType 단순 `glyf` 윤곽선으로 저장됨 | `ApplyHanjaGlyfBoostToSfntBuffer()` 구현: 유니코드 `cmap`(Format 4/12)에서 **순수 한자 코드포인트(`U+3400..4DBF`, `U+4E00..9FFF`, `U+F900..FAFF`, `U+20000..2FA1F`, 비한자 공용 GID 제외)**의 단순 `glyf` 글리프에만 FreeType `FT_Outline_EmboldenXY` 기하와 동일한 외곽 광학 획 보강(다중 중점 포함 깊이 패리티 + 개별 와인딩 검사로 `SimSun`/`Gulim`/`Batang` 혼합 와인딩 및 중첩 섬 `回`/`國` 무침식 보장)을 미러 캐시(`ebdt_cache`/`unhint_cache`)에 적용. 한글·가나·라틴·숫자·Bold(`usWeightClass >= 600` / `macStyle & 1`)·컬러 이모지·OTF/CFF 및 원본 `C:\Windows\Fonts`는 100% 무변경, 프리셋별 3단계 티어(`Light 0.95%/0.60%` · `Sequoia 1.35%/0.85%` · `Strong 1.75%/1.10%`)로 캐시 폭증 방지 (`src/common/saeot_config.h`, `src/common/saeot_config.cpp`, `src/hook/dwrite_hook.cpp`) |
+| **3단계 `ChromiumBoostMode` (`hanja` / `all` / `off`) IPC·영속화·UI·CLI 옵션화** | 한자 전용 보강(기본값)과 전역 보강(`v1.4.31`) 및 기본 균형(`off`)을 환경설정 패널과 CLI에서 자유롭게 선택 가능하도록 옵션화 | `SaeotChromiumBoostMode` (`kChromiumBoostHanjaOnly=0` 기본 · `kChromiumBoostAll=1` · `kChromiumBoostOff=2`) 추가. 기존 `SaeotSharedControl::reservedDiagPad`(오프셋 `756`) 슬롯 재활용으로 `sizeof==760` ABI 100% 무중단 호환, `[Rendering] ChromiumBoostMode=hanja\|all\|off` INI 저장, `hanja`/`off` 모드 시 `Avalon.Graphics`는 라이트/다크 균형(`Sequoia Gamma=1734`) 유지·`all` 모드 시 전역 보강(`1257`) 전환. 설정 창 Row 4 우측 **`크로미움 보강`** 콤보박스(`900×768dp`) 및 **`saeot_cli chromium-boost <hanja\|all\|off>`** (`status` 출력 포함)·한국어/영어 다국어 추가 (`src/common/saeot_shared.h`, `src/common/saeot_safety.h/.cpp`, `src/common/saeot_config.h/.cpp`, `src/common/saeot_i18n.cpp`, `src/service/main.cpp`, `src/tray/main.cpp`, `src/cli/main.cpp`) |
+
+```mermaid
+flowchart TD
+    OPT{"ChromiumBoostMode<br/>(Settings UI / saeot_cli chromium-boost)"}
+    OPT -- "hanja (기본·권장)" --> B1["Avalon.Graphics: 라이트/다크 균형 (Gamma 1.73)<br/>한글 · 가나 · 영문 · 다크모드 100% 순정 균형"]
+    OPT -- "hanja (기본·권장)" --> B2["ebdt_cache / unhint_cache SFNT 미러<br/>한자(CJK Ideograph) glyf만 광학 획 보강 (Tier 1~3)<br/>한글·영문·Bold 글리프 바이트 무변경"]
+    OPT -- "all" --> A1["Avalon.Graphics & CreateRenderingParams<br/>전역 감마/대비 보강 (Sequoia 1.26 / Strong 1.04)"]
+    OPT -- "off" --> O1["Avalon.Graphics: 균형 (1.73)<br/>순수 무힌팅 gasp(0x000A) 미러만 공급"]
+    B1 --> CIG["CIG Chromium/Edge 렌더러<br/>(CIG 비우회 · Windows\\Fonts 무수정)"]
+    B2 --> CIG
+    A1 --> CIG
+    O1 --> CIG
+```
+
+### 42.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **1:1 픽셀 및 미러 생성 속도 실측 (`msgothic.ttc` · `YuGothR.ttc` · `malgun.ttf`)** | 1회 캐시 생성 `78~172ms`(이후 `<0.1ms` 캐시 적중). `hanja` 모드에서 한자(`東`·`漢`·`主要`·`東京`·`鬱`)만 라이트/다크 양쪽에서 선명하게 보강되고, **한글(`한`)·영문(`A`)·Bold(`malgunbd.ttf`)는 0픽셀 차이(비트 단위 완전 동일)** 확인 |
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 63/63 PASS · x86 63/63 PASS** (`ChromiumBoostMode` IPC·INI 왕복·`ComputeHanjaBoostTier`·균형 vs 전역 `Avalon.Graphics` 분기, 비후킹 DirectWrite 한자(`東`) 잉크 증가 vs 한글(`한`)/영문(`A`) 비트 동일 및 Bold 미적용 회귀 테스트 추가) |

@@ -3,9 +3,12 @@
 #include "saeot_safety.h"
 #include <shlobj.h>
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <cwctype>
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <unordered_map>
 
@@ -116,6 +119,9 @@ static bool WriteConfigSingleFile(
         std::wstring normTheme = NormalizeUiThemePreference(general->uiTheme);
         ok &= (WritePrivateProfileStringW(L"General", L"UiTheme",
             normTheme.empty() ? L"auto" : normTheme.c_str(), iniPath.c_str()) != FALSE);
+        std::wstring boostKey = ChromiumBoostModeToKey(general->chromiumBoostMode);
+        ok &= (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode",
+            boostKey.c_str(), iniPath.c_str()) != FALSE);
     }
 
     ok &= WriteIniUInt(L"Rendering", L"Preset", config.preset, iniPath);
@@ -155,11 +161,12 @@ bool LoadConfigFromIni(
     SaeotGeneralSettings* outGeneral)
 {
     if (outGeneral) {
-        outGeneral->enabled        = true;
-        outGeneral->language       = L"auto";
-        outGeneral->applyToTray    = true;
-        outGeneral->enableTraceLog = false;
-        outGeneral->uiTheme        = L"auto";
+        outGeneral->enabled           = true;
+        outGeneral->language          = L"auto";
+        outGeneral->applyToTray       = true;
+        outGeneral->enableTraceLog    = false;
+        outGeneral->uiTheme           = L"auto";
+        outGeneral->chromiumBoostMode = kChromiumBoostHanjaOnly;
     }
 
     if (GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -178,6 +185,12 @@ bool LoadConfigFromIni(
         GetPrivateProfileStringW(L"General", L"UiTheme", L"auto", themeBuf, 64, iniPath.c_str());
         std::wstring normTheme = NormalizeUiThemePreference(themeBuf);
         outGeneral->uiTheme = normTheme.empty() ? L"auto" : normTheme;
+        wchar_t boostBuf[64]{};
+        GetPrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", L"hanja", boostBuf, 64, iniPath.c_str());
+        SaeotChromiumBoostMode parsedBoost = kChromiumBoostHanjaOnly;
+        if (ParseChromiumBoostMode(boostBuf, parsedBoost)) {
+            outGeneral->chromiumBoostMode = parsedBoost;
+        }
     }
 
     uint32_t preset = GetPrivateProfileIntW(L"Rendering", L"Preset", kPresetMacOSSequoia, iniPath.c_str());
@@ -366,6 +379,60 @@ std::wstring UiThemeToName(const std::wstring& themePref) {
     return i18n::Tr("theme.auto");
 }
 
+bool ParseChromiumBoostMode(const std::wstring& raw, SaeotChromiumBoostMode& outMode) {
+    std::wstring low = ToLower(raw);
+    if (low == L"hanja" || low == L"cjk" || low == L"ideograph" || low == L"kanji" ||
+        low == L"hanzi" || low == L"hanja-only" || low == L"hanja_only" || low == L"0") {
+        outMode = kChromiumBoostHanjaOnly;
+        return true;
+    }
+    if (low == L"all" || low == L"global" || low == L"full" || low == L"1") {
+        outMode = kChromiumBoostAll;
+        return true;
+    }
+    if (low == L"off" || low == L"none" || low == L"disabled" || low == L"2") {
+        outMode = kChromiumBoostOff;
+        return true;
+    }
+    return false;
+}
+
+std::wstring ChromiumBoostModeToKey(SaeotChromiumBoostMode mode) {
+    switch (mode) {
+        case kChromiumBoostAll: return L"all";
+        case kChromiumBoostOff: return L"off";
+        default:                return L"hanja";
+    }
+}
+
+std::wstring ChromiumBoostModeToName(SaeotChromiumBoostMode mode) {
+    switch (mode) {
+        case kChromiumBoostAll: return i18n::Tr("chromium_boost.all");
+        case kChromiumBoostOff: return i18n::Tr("chromium_boost.off");
+        default:                return i18n::Tr("chromium_boost.hanja");
+    }
+}
+
+bool SaveChromiumBoostModeToIni(SaeotChromiumBoostMode mode) {
+    const std::wstring val = ChromiumBoostModeToKey(mode);
+    const std::wstring userPath = GetUserConfigPath();
+    const std::wstring sysPath  = GetSystemConfigPath();
+    bool ok1 = (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", val.c_str(), userPath.c_str()) != FALSE);
+    bool ok2 = (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", val.c_str(), sysPath.c_str()) != FALSE);
+    return ok1 || ok2;
+}
+
+SaeotChromiumBoostMode LoadChromiumBoostModeFromIni() {
+    std::wstring path = GetDefaultConfigPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return kChromiumBoostHanjaOnly;
+    }
+    wchar_t buf[64]{};
+    GetPrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", L"hanja", buf, 64, path.c_str());
+    SaeotChromiumBoostMode parsed = kChromiumBoostHanjaOnly;
+    return ParseChromiumBoostMode(buf, parsed) ? parsed : kChromiumBoostHanjaOnly;
+}
+
 SaeotConfig ResetConfigToDefaults(bool saveToDisk) {
     SaeotConfig def = MakePresetConfig(kPresetMacOSSequoia);
     if (saveToDisk) {
@@ -373,7 +440,8 @@ SaeotConfig ResetConfigToDefaults(bool saveToDisk) {
         std::vector<std::wstring> exclusions;
         SaeotGeneralSettings gen{};
         LoadConfigFromIni(GetDefaultConfigPath(), existing, &exclusions, &gen);
-        // Preserve user's language and exclusion list when resetting font rendering parameters
+        // Reset Chromium rendering boost mode alongside font rendering defaults while preserving language/UI/exclusions
+        gen.chromiumBoostMode = kChromiumBoostHanjaOnly;
         SaveConfigToIni(GetDefaultConfigPath(), def, exclusions, &gen);
     }
     return def;
@@ -1064,12 +1132,465 @@ bool BuildMirrorCacheFileName(const std::wstring& srcFontPath, uint64_t salt, st
     return true;
 }
 
-bool BuildEbdtMirrorCacheFileName(const std::wstring& srcFontPath, std::wstring& outFileName, uint64_t* outFileSize = nullptr) {
-    return BuildMirrorCacheFileName(srcFontPath, kEbdtMirrorHashSalt, outFileName, outFileSize);
+bool BuildEbdtMirrorCacheFileName(
+    const std::wstring& srcFontPath,
+    std::wstring& outFileName,
+    uint64_t* outFileSize = nullptr,
+    uint32_t hanjaBoostTier = 0)
+{
+    uint64_t salt = kEbdtMirrorHashSalt;
+    if (hanjaBoostTier > 0) {
+        salt ^= static_cast<uint64_t>(hanjaBoostTier & 0xFFu) * 0x9E3779B97F4A7C15ULL;
+    }
+    return BuildMirrorCacheFileName(srcFontPath, salt, outFileName, outFileSize);
 }
 
-bool BuildUnhintMirrorCacheFileName(const std::wstring& srcFontPath, std::wstring& outFileName, uint64_t* outFileSize = nullptr) {
-    return BuildMirrorCacheFileName(srcFontPath, kUnhintMirrorHashSalt, outFileName, outFileSize);
+bool BuildUnhintMirrorCacheFileName(
+    const std::wstring& srcFontPath,
+    std::wstring& outFileName,
+    uint64_t* outFileSize = nullptr,
+    uint32_t hanjaBoostTier = 0,
+    bool stripGaspGridfit = true)
+{
+    uint64_t salt = kUnhintMirrorHashSalt;
+    if (hanjaBoostTier > 0 || !stripGaspGridfit) {
+        uint64_t mix = static_cast<uint64_t>(hanjaBoostTier & 0xFFu) | (stripGaspGridfit ? 0x100ULL : 0x200ULL);
+        salt ^= mix * 0x9E3779B97F4A7C15ULL;
+    }
+    return BuildMirrorCacheFileName(srcFontPath, salt, outFileName, outFileSize);
+}
+
+inline int16_t ReadBES16(const uint8_t* p) noexcept {
+    return static_cast<int16_t>(ReadBE16(p));
+}
+
+inline bool IsHanjaIdeographCodepoint(uint32_t cp) noexcept {
+    return (cp >= 0x3400u && cp <= 0x4DBFu) ||   // CJK Unified Ideographs Extension A
+           (cp >= 0x4E00u && cp <= 0x9FFFu) ||   // CJK Unified Ideographs (Basic)
+           (cp >= 0xF900u && cp <= 0xFAFFu) ||   // CJK Compatibility Ideographs
+           (cp >= 0x20000u && cp <= 0x2FA1Fu);   // CJK Extensions B..I + Compatibility Supplement
+}
+
+void CollectHanjaGidsFromCmapTable(
+    const uint8_t* cmap,
+    size_t len,
+    uint32_t numGlyphs,
+    std::vector<uint8_t>& isHanja,
+    std::vector<uint8_t>& isNonHanja)
+{
+    if (!cmap || len < 4u || numGlyphs == 0u) return;
+    const uint16_t numTables = ReadBE16(cmap + 2u);
+    if (4u + static_cast<size_t>(numTables) * 8u > len) return;
+
+    for (uint16_t t = 0; t < numTables; ++t) {
+        const uint16_t plat = ReadBE16(cmap + 4u + static_cast<size_t>(t) * 8u);
+        const uint16_t enc  = ReadBE16(cmap + 6u + static_cast<size_t>(t) * 8u);
+        const size_t off    = static_cast<size_t>(ReadBE32(cmap + 8u + static_cast<size_t>(t) * 8u));
+        if (!((plat == 3u && (enc == 1u || enc == 10u)) || plat == 0u)) continue;
+        if (off + 4u > len) continue;
+        const uint16_t fmt = ReadBE16(cmap + off);
+
+        if (fmt == 4u && off + 14u <= len) {
+            const size_t subLen = ReadBE16(cmap + off + 2u);
+            if (subLen < 14u || off + subLen > len) continue;
+            const uint16_t segCountX2 = ReadBE16(cmap + off + 6u);
+            const uint16_t segCount = static_cast<uint16_t>(segCountX2 / 2u);
+            const size_t endOff   = off + 14u;
+            const size_t startOff = endOff + static_cast<size_t>(segCount) * 2u + 2u;
+            const size_t deltaOff = startOff + static_cast<size_t>(segCount) * 2u;
+            const size_t rangeOff = deltaOff + static_cast<size_t>(segCount) * 2u;
+            if (rangeOff + static_cast<size_t>(segCount) * 2u > off + subLen) continue;
+
+            for (uint16_t s = 0; s < segCount; ++s) {
+                const uint16_t endCode       = ReadBE16(cmap + endOff + static_cast<size_t>(s) * 2u);
+                const uint16_t startCode     = ReadBE16(cmap + startOff + static_cast<size_t>(s) * 2u);
+                const int16_t  idDelta       = ReadBES16(cmap + deltaOff + static_cast<size_t>(s) * 2u);
+                const uint16_t idRangeOffset = ReadBE16(cmap + rangeOff + static_cast<size_t>(s) * 2u);
+                if (startCode == 0xFFFFu && endCode == 0xFFFFu) break;
+                if (endCode < startCode) continue;
+                for (uint32_t cp = startCode; cp <= endCode; ++cp) {
+                    uint16_t gid = 0;
+                    if (idRangeOffset == 0u) {
+                        gid = static_cast<uint16_t>((cp + static_cast<uint32_t>(static_cast<int32_t>(idDelta))) & 0xFFFFu);
+                    } else {
+                        const size_t roPos = rangeOff + static_cast<size_t>(s) * 2u + idRangeOffset +
+                                             static_cast<size_t>(cp - startCode) * 2u;
+                        if (roPos + 2u <= off + subLen) {
+                            gid = ReadBE16(cmap + roPos);
+                            if (gid != 0u) {
+                                gid = static_cast<uint16_t>((gid + static_cast<uint32_t>(static_cast<int32_t>(idDelta))) & 0xFFFFu);
+                            }
+                        }
+                    }
+                    if (gid > 0u && gid < numGlyphs) {
+                        if (IsHanjaIdeographCodepoint(cp)) isHanja[gid] = 1u;
+                        else isNonHanja[gid] = 1u;
+                    }
+                }
+            }
+        } else if (fmt == 12u && off + 16u <= len) {
+            const uint32_t numGroups = ReadBE32(cmap + off + 12u);
+            if (static_cast<uint64_t>(off) + 16ULL + static_cast<uint64_t>(numGroups) * 12ULL > len) continue;
+            for (uint32_t g = 0; g < numGroups; ++g) {
+                const size_t gOff = off + 16u + static_cast<size_t>(g) * 12u;
+                const uint32_t startChar = ReadBE32(cmap + gOff);
+                const uint32_t endChar   = ReadBE32(cmap + gOff + 4u);
+                const uint32_t startGid  = ReadBE32(cmap + gOff + 8u);
+                if (endChar < startChar || endChar > 0x10FFFFu) continue;
+                const uint32_t maxSpan = (endChar - startChar > 65536u) ? 65536u : (endChar - startChar);
+                for (uint32_t d = 0; d <= maxSpan; ++d) {
+                    const uint32_t cp  = startChar + d;
+                    const uint32_t gid = startGid + d;
+                    if (gid > 0u && gid < numGlyphs) {
+                        if (IsHanjaIdeographCodepoint(cp)) isHanja[gid] = 1u;
+                        else isNonHanja[gid] = 1u;
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct SimpleGlyfPoint {
+    double  x       = 0.0;
+    double  y       = 0.0;
+    uint8_t onCurve = 0u;
+};
+
+// Outward optical stem darkening for a single TrueType simple 'glyf' record, matching FreeType
+// FT_Outline_EmboldenXY geometry while checking per-contour nesting depth & signed winding so
+// mixed-winding CJK fonts (SimSun, Gulim, Batang) and nested islands (回/國) never erode inward.
+bool EmboldenSimpleTrueTypeGlyf(
+    const uint8_t* raw,
+    size_t rawLen,
+    double dxFUnits,
+    double dyFUnits,
+    std::vector<uint8_t>& out)
+{
+    if (!raw || rawLen < 12u) return false;
+    const int16_t nContours = ReadBES16(raw);
+    if (nContours <= 0 || nContours > 512) return false; // Empty or composite glyph -> keep untouched
+
+    size_t pos = 10u;
+    if (pos + static_cast<size_t>(nContours) * 2u + 2u > rawLen) return false;
+
+    std::vector<uint16_t> endPts(static_cast<size_t>(nContours));
+    for (int c = 0; c < nContours; ++c) {
+        endPts[static_cast<size_t>(c)] = ReadBE16(raw + pos);
+        pos += 2u;
+        if (c > 0 && endPts[static_cast<size_t>(c)] < endPts[static_cast<size_t>(c - 1)]) {
+            return false;
+        }
+    }
+    const int nPts = static_cast<int>(endPts[static_cast<size_t>(nContours - 1)]) + 1;
+    if (nPts <= 0 || nPts > 8192) return false;
+
+    const uint16_t instrLen = ReadBE16(raw + pos);
+    pos += 2u + static_cast<size_t>(instrLen);
+    if (pos > rawLen) return false;
+
+    // Decode RLE point flags
+    std::vector<uint8_t> flags(static_cast<size_t>(nPts));
+    for (int i = 0; i < nPts; ) {
+        if (pos >= rawLen) return false;
+        const uint8_t fl = raw[pos++];
+        flags[static_cast<size_t>(i++)] = fl;
+        if (fl & 0x08u) {
+            if (pos >= rawLen) return false;
+            uint8_t rep = raw[pos++];
+            while (rep-- > 0u && i < nPts) {
+                flags[static_cast<size_t>(i++)] = fl;
+            }
+        }
+    }
+
+    // Decode X & Y coordinates
+    std::vector<SimpleGlyfPoint> pts(static_cast<size_t>(nPts));
+    int32_t cx = 0;
+    for (int i = 0; i < nPts; ++i) {
+        const uint8_t fl = flags[static_cast<size_t>(i)];
+        int32_t dx = 0;
+        if (fl & 0x02u) {
+            if (pos >= rawLen) return false;
+            const int32_t v = raw[pos++];
+            dx = (fl & 0x10u) ? v : -v;
+        } else if (!(fl & 0x10u)) {
+            if (pos + 2u > rawLen) return false;
+            dx = ReadBES16(raw + pos);
+            pos += 2u;
+        }
+        cx += dx;
+        pts[static_cast<size_t>(i)].x = static_cast<double>(cx);
+        pts[static_cast<size_t>(i)].onCurve = fl & 0x01u;
+    }
+
+    int32_t cy = 0;
+    for (int i = 0; i < nPts; ++i) {
+        const uint8_t fl = flags[static_cast<size_t>(i)];
+        int32_t dy = 0;
+        if (fl & 0x04u) {
+            if (pos >= rawLen) return false;
+            const int32_t v = raw[pos++];
+            dy = (fl & 0x20u) ? v : -v;
+        } else if (!(fl & 0x20u)) {
+            if (pos + 2u > rawLen) return false;
+            dy = ReadBES16(raw + pos);
+            pos += 2u;
+        }
+        cy += dy;
+        pts[static_cast<size_t>(i)].y = static_cast<double>(cy);
+    }
+
+    struct ContourMeta {
+        int    first  = 0;
+        int    last   = 0;
+        double area2  = 0.0;
+        double minX   = 0.0;
+        double maxX   = 0.0;
+        double minY   = 0.0;
+        double maxY   = 0.0;
+        int    parent = -1;
+    };
+    std::vector<ContourMeta> ci(static_cast<size_t>(nContours));
+    int st = 0;
+    for (int c = 0; c < nContours; ++c) {
+        const int en = static_cast<int>(endPts[static_cast<size_t>(c)]);
+        auto& m = ci[static_cast<size_t>(c)];
+        m.first = st;
+        m.last  = en;
+        m.minX = m.maxX = pts[static_cast<size_t>(st)].x;
+        m.minY = m.maxY = pts[static_cast<size_t>(st)].y;
+        double a2 = 0.0;
+        for (int i = st; i <= en; ++i) {
+            const auto& p0 = pts[static_cast<size_t>(i)];
+            const auto& p1 = pts[static_cast<size_t>((i == en) ? st : (i + 1))];
+            m.minX = std::min(m.minX, p0.x);
+            m.maxX = std::max(m.maxX, p0.x);
+            m.minY = std::min(m.minY, p0.y);
+            m.maxY = std::max(m.maxY, p0.y);
+            a2 += p0.x * p1.y - p1.x * p0.y;
+        }
+        m.area2 = a2;
+        st = en + 1;
+    }
+
+    auto ptInPoly = [&](int cIdx, double px, double py) -> bool {
+        int winding = 0;
+        const int f = ci[static_cast<size_t>(cIdx)].first;
+        const int l = ci[static_cast<size_t>(cIdx)].last;
+        for (int i = f; i <= l; ++i) {
+            const auto& a = pts[static_cast<size_t>(i)];
+            const auto& b = pts[static_cast<size_t>((i == l) ? f : (i + 1))];
+            const double cross = (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
+            if (a.y <= py) {
+                if (b.y > py && cross > 0.0) ++winding;
+            } else {
+                if (b.y <= py && cross < 0.0) --winding;
+            }
+        }
+        return winding != 0;
+    };
+
+    // Determine minimal enclosing parent contour via multi-midpoint majority test
+    for (int c = 0; c < nContours; ++c) {
+        if (ci[static_cast<size_t>(c)].area2 == 0.0) continue;
+        const int fC = ci[static_cast<size_t>(c)].first;
+        const int lC = ci[static_cast<size_t>(c)].last;
+        const int lenC = lC - fC + 1;
+        const int samples = std::min(lenC, 4);
+        double bestArea = 1e300;
+        int bestParent = -1;
+
+        for (int o = 0; o < nContours; ++o) {
+            if (o == c) continue;
+            const double oArea = std::fabs(ci[static_cast<size_t>(o)].area2);
+            if (oArea <= std::fabs(ci[static_cast<size_t>(c)].area2) || oArea >= bestArea) continue;
+            if (ci[static_cast<size_t>(c)].minX < ci[static_cast<size_t>(o)].minX ||
+                ci[static_cast<size_t>(c)].maxX > ci[static_cast<size_t>(o)].maxX ||
+                ci[static_cast<size_t>(c)].minY < ci[static_cast<size_t>(o)].minY ||
+                ci[static_cast<size_t>(c)].maxY > ci[static_cast<size_t>(o)].maxY) {
+                continue;
+            }
+            int hits = 0;
+            for (int k = 0; k < samples; ++k) {
+                const int i0 = fC + (k * lenC) / samples;
+                const int i1 = (i0 == lC) ? fC : (i0 + 1);
+                const double mx = 0.5 * (pts[static_cast<size_t>(i0)].x + pts[static_cast<size_t>(i1)].x);
+                const double my = 0.5 * (pts[static_cast<size_t>(i0)].y + pts[static_cast<size_t>(i1)].y);
+                if (ptInPoly(o, mx, my)) ++hits;
+            }
+            if (hits * 2 > samples) {
+                bestArea = oArea;
+                bestParent = o;
+            }
+        }
+        ci[static_cast<size_t>(c)].parent = bestParent;
+    }
+
+    const double hx = dxFUnits * 0.5;
+    const double hy = dyFUnits * 0.5;
+    std::vector<SimpleGlyfPoint> newPts = pts;
+
+    for (int c = 0; c < nContours; ++c) {
+        if (ci[static_cast<size_t>(c)].area2 == 0.0) continue;
+        int depth = 0;
+        for (int p = ci[static_cast<size_t>(c)].parent, guard = 0; p != -1 && guard < nContours; ++guard) {
+            ++depth;
+            p = ci[static_cast<size_t>(p)].parent;
+        }
+        // Even depth = outer/island (expand area); odd depth = hole (shrink area to thicken stroke).
+        // Combined with contour's own winding sign, this guarantees outward thickening even on mixed-winding glyphs!
+        const bool wantExpandSelf = ((depth & 1) == 0);
+        const bool contourIsCW    = (ci[static_cast<size_t>(c)].area2 < 0.0);
+        const bool useLeftNormal  = (wantExpandSelf == contourIsCW);
+
+        const int f = ci[static_cast<size_t>(c)].first;
+        const int l = ci[static_cast<size_t>(c)].last;
+        const int m = l - f + 1;
+        if (m < 2) continue;
+
+        for (int idx = 0; idx < m; ++idx) {
+            const int cur = f + idx;
+            double inX = 0.0, inY = 0.0, lIn = 0.0;
+            for (int step = 1; step < m; ++step) {
+                const int prv = f + ((idx - step + m) % m);
+                const double vx = pts[static_cast<size_t>(cur)].x - pts[static_cast<size_t>(prv)].x;
+                const double vy = pts[static_cast<size_t>(cur)].y - pts[static_cast<size_t>(prv)].y;
+                const double len = std::hypot(vx, vy);
+                if (len > 1e-6) {
+                    inX = vx / len;
+                    inY = vy / len;
+                    lIn = len;
+                    break;
+                }
+            }
+            double outX = 0.0, outY = 0.0, lOut = 0.0;
+            for (int step = 1; step < m; ++step) {
+                const int nxt = f + ((idx + step) % m);
+                const double vx = pts[static_cast<size_t>(nxt)].x - pts[static_cast<size_t>(cur)].x;
+                const double vy = pts[static_cast<size_t>(nxt)].y - pts[static_cast<size_t>(cur)].y;
+                const double len = std::hypot(vx, vy);
+                if (len > 1e-6) {
+                    outX = vx / len;
+                    outY = vy / len;
+                    lOut = len;
+                    break;
+                }
+            }
+            if (lIn <= 0.0 || lOut <= 0.0) continue;
+
+            const double d = inX * outX + inY * outY;
+            double sx = 0.0, sy = 0.0;
+            if (d > -0.9375) { // ~160 deg turn guard (matches FreeType ftoutln.c)
+                const double denom = 1.0 + d;
+                const double bisX  = useLeftNormal ? -(inY + outY) : (inY + outY);
+                const double bisY  = useLeftNormal ? (inX + outX)  : -(inX + outX);
+                double q = outX * inY - outY * inX;
+                if (useLeftNormal) q = -q;
+                const double lmin = std::min(lIn, lOut);
+
+                if (hx * q <= lmin * denom) sx = bisX * hx / denom;
+                else if (q > 1e-6)          sx = bisX * lmin / q;
+
+                if (hy * q <= lmin * denom) sy = bisY * hy / denom;
+                else if (q > 1e-6)          sy = bisY * lmin / q;
+
+                sx = std::clamp(sx, -dxFUnits * 1.25, dxFUnits * 1.25);
+                sy = std::clamp(sy, -dyFUnits * 1.25, dyFUnits * 1.25);
+            }
+            newPts[static_cast<size_t>(cur)].x = std::round(pts[static_cast<size_t>(cur)].x + sx);
+            newPts[static_cast<size_t>(cur)].y = std::round(pts[static_cast<size_t>(cur)].y + sy);
+        }
+    }
+
+    std::vector<int16_t> ix(static_cast<size_t>(nPts));
+    std::vector<int16_t> iy(static_cast<size_t>(nPts));
+    int16_t minX = static_cast<int16_t>(std::clamp(std::lround(newPts[0].x), -32768L, 32767L));
+    int16_t maxX = minX;
+    int16_t minY = static_cast<int16_t>(std::clamp(std::lround(newPts[0].y), -32768L, 32767L));
+    int16_t maxY = minY;
+    for (int i = 0; i < nPts; ++i) {
+        ix[static_cast<size_t>(i)] = static_cast<int16_t>(std::clamp(std::lround(newPts[static_cast<size_t>(i)].x), -32768L, 32767L));
+        iy[static_cast<size_t>(i)] = static_cast<int16_t>(std::clamp(std::lround(newPts[static_cast<size_t>(i)].y), -32768L, 32767L));
+        minX = std::min(minX, ix[static_cast<size_t>(i)]);
+        maxX = std::max(maxX, ix[static_cast<size_t>(i)]);
+        minY = std::min(minY, iy[static_cast<size_t>(i)]);
+        maxY = std::max(maxY, iy[static_cast<size_t>(i)]);
+    }
+
+    out.clear();
+    out.reserve(rawLen + 32u);
+    auto push16 = [&](uint16_t v) {
+        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+        out.push_back(static_cast<uint8_t>(v & 0xFFu));
+    };
+    push16(static_cast<uint16_t>(nContours));
+    push16(static_cast<uint16_t>(minX));
+    push16(static_cast<uint16_t>(minY));
+    push16(static_cast<uint16_t>(maxX));
+    push16(static_cast<uint16_t>(maxY));
+    for (int c = 0; c < nContours; ++c) {
+        push16(endPts[static_cast<size_t>(c)]);
+    }
+    push16(0u); // instructionLength = 0 (displaced Hanja points should not run stale delta hints)
+
+    std::vector<uint8_t> encFlags(static_cast<size_t>(nPts));
+    std::vector<uint8_t> encX;
+    std::vector<uint8_t> encY;
+    encX.reserve(static_cast<size_t>(nPts) * 2u);
+    encY.reserve(static_cast<size_t>(nPts) * 2u);
+
+    int32_t prevX = 0, prevY = 0;
+    for (int i = 0; i < nPts; ++i) {
+        uint8_t fl = newPts[static_cast<size_t>(i)].onCurve ? 0x01u : 0x00u;
+        const int32_t dx = static_cast<int32_t>(ix[static_cast<size_t>(i)]) - prevX;
+        const int32_t dy = static_cast<int32_t>(iy[static_cast<size_t>(i)]) - prevY;
+        prevX = ix[static_cast<size_t>(i)];
+        prevY = iy[static_cast<size_t>(i)];
+
+        if (dx == 0) {
+            fl |= 0x10u;
+        } else if (dx >= -255 && dx <= 255) {
+            fl |= 0x02u;
+            if (dx > 0) fl |= 0x10u;
+            encX.push_back(static_cast<uint8_t>(dx < 0 ? -dx : dx));
+        } else {
+            encX.push_back(static_cast<uint8_t>((dx >> 8) & 0xFF));
+            encX.push_back(static_cast<uint8_t>(dx & 0xFF));
+        }
+
+        if (dy == 0) {
+            fl |= 0x20u;
+        } else if (dy >= -255 && dy <= 255) {
+            fl |= 0x04u;
+            if (dy > 0) fl |= 0x20u;
+            encY.push_back(static_cast<uint8_t>(dy < 0 ? -dy : dy));
+        } else {
+            encY.push_back(static_cast<uint8_t>((dy >> 8) & 0xFF));
+            encY.push_back(static_cast<uint8_t>(dy & 0xFF));
+        }
+        encFlags[static_cast<size_t>(i)] = fl;
+    }
+
+    for (int i = 0; i < nPts; ) {
+        const uint8_t fl = encFlags[static_cast<size_t>(i)];
+        int run = 1;
+        while (i + run < nPts && encFlags[static_cast<size_t>(i + run)] == fl && run < 256) {
+            ++run;
+        }
+        if (run >= 3) {
+            out.push_back(static_cast<uint8_t>(fl | 0x08u));
+            out.push_back(static_cast<uint8_t>(run - 1));
+            i += run;
+        } else {
+            out.push_back(fl);
+            ++i;
+        }
+    }
+    out.insert(out.end(), encX.begin(), encX.end());
+    out.insert(out.end(), encY.begin(), encY.end());
+    while (out.size() & 3u) out.push_back(0u);
+    return true;
 }
 
 bool ScanSfntFaceForGasp(
@@ -1192,9 +1713,9 @@ void DeleteFilesInDirectoryBestEffort(const std::wstring& dir) {
     FindClose(hFind);
 }
 
-bool FindExistingEbdtMirrorPath(const std::wstring& srcFontPath, std::wstring& outMirrorPath) {
+bool FindExistingEbdtMirrorPath(const std::wstring& srcFontPath, std::wstring& outMirrorPath, uint32_t hanjaBoostTier = 0) {
     std::wstring cacheFileName;
-    if (!BuildEbdtMirrorCacheFileName(srcFontPath, cacheFileName, nullptr)) {
+    if (!BuildEbdtMirrorCacheFileName(srcFontPath, cacheFileName, nullptr, hanjaBoostTier)) {
         return false;
     }
     const std::wstring sysCandidate  = GetSaeotDataDir() + L"\\ebdt_cache\\" + cacheFileName;
@@ -1208,6 +1729,14 @@ bool FindExistingEbdtMirrorPath(const std::wstring& srcFontPath, std::wstring& o
         return true;
     }
     return false;
+}
+
+bool VerifyTrueTypeMirrorFile(const std::wstring& mirrorPath) {
+    bool hasGlyf = false, hasCff = false, isColor = false, hasEbdt = false, hasGasp = false, gaspNeedsUnhint = false;
+    if (!InspectFontFileGaspState(mirrorPath, hasGlyf, hasCff, isColor, hasEbdt, hasGasp, gaspNeedsUnhint)) {
+        return false;
+    }
+    return hasGlyf && !hasCff && !isColor;
 }
 
 } // namespace
@@ -1402,10 +1931,371 @@ bool StripEbdtFromSfntBuffer(std::vector<uint8_t>& fontBytes) {
     return true;
 }
 
-bool EnsureEbdtStrippedFontCopy(const std::wstring& srcFontPath, std::wstring& outStrippedPath, bool forceRebuild) {
+bool ApplyHanjaGlyfBoostToSfntBuffer(
+    std::vector<uint8_t>& fontBytes,
+    uint32_t hanjaBoostTier,
+    bool stripEbdt,
+    bool stripGaspGridfit,
+    uint32_t* outBoostedGlyphs)
+{
+    if (outBoostedGlyphs) *outBoostedGlyphs = 0u;
+    if (hanjaBoostTier == 0u) return false;
+
+    const size_t fileSize = fontBytes.size();
+    if (fileSize < 16u || fileSize > 64ULL * 1024ULL * 1024ULL) {
+        return false;
+    }
+
+    double pctX = 0.0135, pctY = 0.0085;
+    if (hanjaBoostTier == 1u) {
+        pctX = 0.0095; pctY = 0.0060;
+    } else if (hanjaBoostTier >= 3u) {
+        pctX = 0.0175; pctY = 0.0110;
+    }
+
+    const uint8_t* src = fontBytes.data();
+    const bool isTtc = (ReadBE32(src) == MakeTagBE('t', 't', 'c', 'f'));
+    std::vector<uint32_t> faceOffs;
+
+    if (isTtc) {
+        const uint32_t numFonts = ReadBE32(src + 8u);
+        if (numFonts == 0u || numFonts > 64u) return false;
+        if (12u + static_cast<size_t>(numFonts) * 4u > fileSize) return false;
+        faceOffs.reserve(numFonts);
+        for (uint32_t i = 0; i < numFonts; ++i) {
+            faceOffs.push_back(ReadBE32(src + 12u + static_cast<size_t>(i) * 4u));
+        }
+    } else {
+        faceOffs.push_back(0u);
+    }
+
+    struct TblRec {
+        uint32_t tag  = 0;
+        uint32_t csum = 0;
+        uint32_t off  = 0;
+        uint32_t len  = 0;
+    };
+    struct FaceInfo {
+        uint32_t sfntVer = 0;
+        std::vector<TblRec> tables;
+        uint32_t glyfOff = 0, glyfLen = 0;
+        uint32_t locaOff = 0, locaLen = 0;
+        uint32_t headOff = 0, headLen = 0;
+        uint32_t maxpOff = 0, maxpLen = 0;
+        uint32_t cmapOff = 0, cmapLen = 0;
+        uint32_t os2Off  = 0, os2Len  = 0;
+    };
+    struct GlyfGroup {
+        uint32_t glyfOff = 0, glyfLen = 0;
+        uint32_t locaOff = 0, locaLen = 0;
+        uint16_t upem = 0, numGlyphs = 0;
+        int16_t  locaFmt = 0;
+        int16_t  outLocaFmt = 0;
+        bool     anyNonBoldFace = false;
+        std::vector<uint8_t> isHanja;
+        std::vector<uint8_t> isNonHanja;
+        std::vector<uint8_t> newGlyf;
+        std::vector<uint8_t> newLoca;
+    };
+
+    std::vector<FaceInfo> faces(faceOffs.size());
+    std::map<std::pair<uint32_t, uint32_t>, GlyfGroup> glyfGroups;
+
+    for (size_t fi = 0; fi < faceOffs.size(); ++fi) {
+        const size_t fo = static_cast<size_t>(faceOffs[fi]);
+        if (fo + 12u > fileSize) return false;
+        auto& f = faces[fi];
+        f.sfntVer = ReadBE32(src + fo);
+        if (f.sfntVer != 0x00010000u && f.sfntVer != MakeTagBE('t', 'r', 'u', 'e')) {
+            return false; // Refuse OTF/CFF or invalid SFNT
+        }
+        const uint16_t nt = ReadBE16(src + fo + 4u);
+        if (nt == 0u || nt > 256u) return false;
+        if (fo + 12u + static_cast<size_t>(nt) * 16u > fileSize) return false;
+
+        f.tables.resize(nt);
+        bool faceHasEbdt = false;
+        for (uint16_t i = 0; i < nt; ++i) {
+            const uint8_t* p = src + fo + 12u + static_cast<size_t>(i) * 16u;
+            const TblRec rec{ ReadBE32(p), ReadBE32(p + 4u), ReadBE32(p + 8u), ReadBE32(p + 12u) };
+            if (static_cast<uint64_t>(rec.off) + static_cast<uint64_t>(rec.len) > fileSize) return false;
+            f.tables[i] = rec;
+
+            if (IsColorFontTableTagBE(rec.tag)) return false;
+            if (rec.tag == MakeTagBE('C', 'F', 'F', ' ') || rec.tag == MakeTagBE('C', 'F', 'F', '2')) return false;
+            if (IsEbdtTableTagBE(rec.tag)) faceHasEbdt = true;
+
+            if      (rec.tag == MakeTagBE('g', 'l', 'y', 'f')) { f.glyfOff = rec.off; f.glyfLen = rec.len; }
+            else if (rec.tag == MakeTagBE('l', 'o', 'c', 'a')) { f.locaOff = rec.off; f.locaLen = rec.len; }
+            else if (rec.tag == MakeTagBE('h', 'e', 'a', 'd')) { f.headOff = rec.off; f.headLen = rec.len; }
+            else if (rec.tag == MakeTagBE('m', 'a', 'x', 'p')) { f.maxpOff = rec.off; f.maxpLen = rec.len; }
+            else if (rec.tag == MakeTagBE('c', 'm', 'a', 'p')) { f.cmapOff = rec.off; f.cmapLen = rec.len; }
+            else if (rec.tag == MakeTagBE('O', 'S', '/', '2')) { f.os2Off  = rec.off; f.os2Len  = rec.len; }
+        }
+
+        if (stripEbdt && faceHasEbdt && f.glyfLen == 0u) {
+            return false; // Never strip bitmap-only faces
+        }
+        if (f.glyfLen == 0u || f.locaLen == 0u || f.headLen < 54u || f.maxpLen < 6u || f.cmapLen < 4u) {
+            continue;
+        }
+
+        const uint16_t upem      = ReadBE16(src + f.headOff + 18u);
+        const uint16_t macStyle  = ReadBE16(src + f.headOff + 44u);
+        const int16_t  locaFmt   = ReadBES16(src + f.headOff + 50u);
+        const uint16_t numGlyphs = ReadBE16(src + f.maxpOff + 4u);
+        if (upem < 16u || upem > 16384u || numGlyphs == 0u || (locaFmt != 0 && locaFmt != 1)) {
+            continue;
+        }
+        const size_t needLoca = static_cast<size_t>(numGlyphs + 1u) * (locaFmt == 0 ? 2u : 4u);
+        if (f.locaLen < needLoca) continue;
+
+        bool isBoldFace = ((macStyle & 0x0001u) != 0u);
+        if (f.os2Len >= 6u && ReadBE16(src + f.os2Off + 4u) >= 600u) {
+            isBoldFace = true;
+        }
+
+        auto& grp = glyfGroups[std::make_pair(f.glyfOff, f.locaOff)];
+        if (grp.glyfLen == 0u) {
+            grp.glyfOff   = f.glyfOff;
+            grp.glyfLen   = f.glyfLen;
+            grp.locaOff   = f.locaOff;
+            grp.locaLen   = f.locaLen;
+            grp.upem      = upem;
+            grp.numGlyphs = numGlyphs;
+            grp.locaFmt   = locaFmt;
+            grp.outLocaFmt = locaFmt;
+            grp.isHanja.assign(numGlyphs, 0u);
+            grp.isNonHanja.assign(numGlyphs, 0u);
+        }
+        if (!isBoldFace) {
+            grp.anyNonBoldFace = true;
+        }
+        if (grp.numGlyphs == numGlyphs) {
+            CollectHanjaGidsFromCmapTable(src + f.cmapOff, f.cmapLen, numGlyphs, grp.isHanja, grp.isNonHanja);
+        }
+    }
+
+    uint32_t totalBoosted = 0u;
+    for (auto& kv : glyfGroups) {
+        auto& g = kv.second;
+        if (!g.anyNonBoldFace || g.upem == 0u || g.numGlyphs == 0u) continue;
+
+        // Fast check: skip fonts with ZERO exclusive-Hanja glyphs (e.g. Segoe UI, Arial, Consolas, NanumGothic-only)
+        bool hasAnyHanja = false;
+        for (uint32_t gid = 1u; gid < g.numGlyphs; ++gid) {
+            if (g.isHanja[gid] && !g.isNonHanja[gid]) {
+                hasAnyHanja = true;
+                break;
+            }
+        }
+        if (!hasAnyHanja) continue;
+
+        const double dx = std::max(1.0, static_cast<double>(g.upem) * pctX);
+        const double dy = std::max(1.0, static_cast<double>(g.upem) * pctY);
+
+        std::vector<uint32_t> oldOffs(static_cast<size_t>(g.numGlyphs) + 1u);
+        for (uint32_t i = 0u; i <= g.numGlyphs; ++i) {
+            oldOffs[i] = (g.locaFmt == 0)
+                ? static_cast<uint32_t>(ReadBE16(src + g.locaOff + static_cast<size_t>(i) * 2u)) * 2u
+                : ReadBE32(src + g.locaOff + static_cast<size_t>(i) * 4u);
+            if (oldOffs[i] > g.glyfLen || (i > 0u && oldOffs[i] < oldOffs[i - 1u])) {
+                return false;
+            }
+        }
+
+        g.newGlyf.reserve(static_cast<size_t>(g.glyfLen) + static_cast<size_t>(g.glyfLen) / 8u);
+        std::vector<uint32_t> newOffs(static_cast<size_t>(g.numGlyphs) + 1u);
+        std::vector<uint8_t> tmpGlyf;
+        uint32_t groupBoosted = 0u;
+
+        for (uint32_t gid = 0u; gid < g.numGlyphs; ++gid) {
+            newOffs[gid] = static_cast<uint32_t>(g.newGlyf.size());
+            const uint32_t s = oldOffs[gid];
+            const uint32_t e = oldOffs[gid + 1u];
+            if (e <= s) continue;
+            const uint8_t* raw = src + g.glyfOff + s;
+            const size_t rlen = static_cast<size_t>(e - s);
+            if (g.isHanja[gid] && !g.isNonHanja[gid] && EmboldenSimpleTrueTypeGlyf(raw, rlen, dx, dy, tmpGlyf)) {
+                g.newGlyf.insert(g.newGlyf.end(), tmpGlyf.begin(), tmpGlyf.end());
+                ++groupBoosted;
+            } else {
+                g.newGlyf.insert(g.newGlyf.end(), raw, raw + rlen);
+                while (g.newGlyf.size() & 3u) g.newGlyf.push_back(0u);
+            }
+        }
+        newOffs[g.numGlyphs] = static_cast<uint32_t>(g.newGlyf.size());
+
+        if (groupBoosted == 0u) {
+            g.newGlyf.clear();
+            continue;
+        }
+        totalBoosted += groupBoosted;
+
+        g.outLocaFmt = (newOffs[g.numGlyphs] <= 131070u && g.locaFmt == 0) ? 0 : 1;
+        if (g.outLocaFmt == 0) {
+            g.newLoca.resize((static_cast<size_t>(g.numGlyphs) + 1u) * 2u);
+            for (uint32_t i = 0u; i <= g.numGlyphs; ++i) {
+                WriteBE16(g.newLoca.data() + static_cast<size_t>(i) * 2u, static_cast<uint16_t>(newOffs[i] / 2u));
+            }
+        } else {
+            g.newLoca.resize((static_cast<size_t>(g.numGlyphs) + 1u) * 4u);
+            for (uint32_t i = 0u; i <= g.numGlyphs; ++i) {
+                WriteBE32(g.newLoca.data() + static_cast<size_t>(i) * 4u, newOffs[i]);
+            }
+        }
+    }
+
+    if (totalBoosted == 0u) {
+        return false; // Zero Hanja glyphs boosted -> let caller fall back to fast in-place strip
+    }
+
+    static constexpr uint8_t kUnhintedGasp[8] = { 0x00, 0x01, 0x00, 0x01, 0xFF, 0xFF, 0x00, 0x0A };
+
+    std::vector<uint8_t> out;
+    size_t hdrSize = isTtc ? (12u + faces.size() * 4u) : 0u;
+    std::vector<uint32_t> newFaceOffs(faces.size());
+    std::vector<std::vector<TblRec>> outTables(faces.size());
+
+    for (size_t fi = 0; fi < faces.size(); ++fi) {
+        newFaceOffs[fi] = static_cast<uint32_t>(hdrSize);
+        bool hasGasp = false;
+        for (const auto& t : faces[fi].tables) {
+            if (t.tag == MakeTagBE('D', 'S', 'I', 'G')) continue;
+            if (stripEbdt && IsEbdtTableTagBE(t.tag)) continue;
+            if (t.tag == MakeTagBE('g', 'a', 's', 'p')) hasGasp = true;
+            outTables[fi].push_back(t);
+        }
+        if (stripGaspGridfit && !hasGasp) {
+            outTables[fi].push_back({ MakeTagBE('g', 'a', 's', 'p'), 0u, 0u, 8u });
+        }
+        std::sort(outTables[fi].begin(), outTables[fi].end(), [](const TblRec& a, const TblRec& b) {
+            return a.tag < b.tag;
+        });
+        hdrSize += 12u + outTables[fi].size() * 16u;
+    }
+    while (hdrSize & 3u) ++hdrSize;
+    out.resize(hdrSize, 0u);
+
+    std::map<std::pair<uint32_t, uint32_t>, std::pair<uint32_t, uint32_t>> written;
+    uint32_t gaspWrittenOff = 0u;
+    std::vector<uint8_t> patchedHead;
+
+    for (size_t fi = 0; fi < faces.size(); ++fi) {
+        auto itGrp = glyfGroups.find(std::make_pair(faces[fi].glyfOff, faces[fi].locaOff));
+        const bool hasRebuilt = (itGrp != glyfGroups.end() && !itGrp->second.newGlyf.empty());
+
+        for (auto& t : outTables[fi]) {
+            if (stripGaspGridfit && t.tag == MakeTagBE('g', 'a', 's', 'p')) {
+                if (gaspWrittenOff == 0u) {
+                    gaspWrittenOff = static_cast<uint32_t>(out.size());
+                    out.insert(out.end(), kUnhintedGasp, kUnhintedGasp + 8u);
+                }
+                t.off  = gaspWrittenOff;
+                t.len  = 8u;
+                t.csum = ComputeOpenTypeChecksum(kUnhintedGasp, 8u);
+                continue;
+            }
+
+            const auto key = std::make_pair(t.tag, t.off);
+            auto wit = written.find(key);
+            if (wit != written.end()) {
+                t.off  = wit->second.first;
+                t.len  = wit->second.second;
+                t.csum = ComputeOpenTypeChecksum(out.data() + t.off, t.len);
+                continue;
+            }
+
+            const uint8_t* dataPtr = src + t.off;
+            size_t dataLen = t.len;
+            if (t.tag == MakeTagBE('h', 'e', 'a', 'd') && t.len >= 54u) {
+                patchedHead.assign(src + t.off, src + t.off + t.len);
+                WriteBE32(patchedHead.data() + 8u, 0u); // Zero checkSumAdjustment
+                if (hasRebuilt) {
+                    WriteBE16(patchedHead.data() + 50u, static_cast<uint16_t>(itGrp->second.outLocaFmt));
+                }
+                dataPtr = patchedHead.data();
+                dataLen = patchedHead.size();
+            } else if (hasRebuilt) {
+                if (t.tag == MakeTagBE('g', 'l', 'y', 'f')) {
+                    dataPtr = itGrp->second.newGlyf.data();
+                    dataLen = itGrp->second.newGlyf.size();
+                } else if (t.tag == MakeTagBE('l', 'o', 'c', 'a')) {
+                    dataPtr = itGrp->second.newLoca.data();
+                    dataLen = itGrp->second.newLoca.size();
+                }
+            }
+
+            const uint32_t newOff = static_cast<uint32_t>(out.size());
+            out.insert(out.end(), dataPtr, dataPtr + dataLen);
+            while (out.size() & 3u) out.push_back(0u);
+            t.off  = newOff;
+            t.len  = static_cast<uint32_t>(dataLen);
+            t.csum = ComputeOpenTypeChecksum(out.data() + newOff, dataLen);
+            written[key] = { newOff, static_cast<uint32_t>(dataLen) };
+        }
+    }
+
+    if (isTtc) {
+        WriteBE32(out.data() + 0u, MakeTagBE('t', 't', 'c', 'f'));
+        WriteBE32(out.data() + 4u, 0x00010000u); // Clean TTC v1.0 header (no stale DSIG)
+        WriteBE32(out.data() + 8u, static_cast<uint32_t>(faces.size()));
+        for (size_t fi = 0; fi < faces.size(); ++fi) {
+            WriteBE32(out.data() + 12u + fi * 4u, newFaceOffs[fi]);
+        }
+    }
+
+    for (size_t fi = 0; fi < faces.size(); ++fi) {
+        uint8_t* h = out.data() + newFaceOffs[fi];
+        const uint16_t nt = static_cast<uint16_t>(outTables[fi].size());
+        uint16_t maxPow2 = 1u;
+        uint16_t entrySelector = 0u;
+        while (static_cast<uint32_t>(maxPow2) * 2u <= nt) {
+            maxPow2 = static_cast<uint16_t>(maxPow2 * 2u);
+            ++entrySelector;
+        }
+        const uint16_t searchRange = static_cast<uint16_t>(maxPow2 * 16u);
+        const uint16_t rangeShift  = static_cast<uint16_t>(nt * 16u - searchRange);
+
+        WriteBE32(h + 0u,  faces[fi].sfntVer);
+        WriteBE16(h + 4u,  nt);
+        WriteBE16(h + 6u,  searchRange);
+        WriteBE16(h + 8u,  entrySelector);
+        WriteBE16(h + 10u, rangeShift);
+
+        for (uint16_t i = 0; i < nt; ++i) {
+            uint8_t* r = h + 12u + static_cast<size_t>(i) * 16u;
+            WriteBE32(r + 0u,  outTables[fi][i].tag);
+            WriteBE32(r + 4u,  outTables[fi][i].csum);
+            WriteBE32(r + 8u,  outTables[fi][i].off);
+            WriteBE32(r + 12u, outTables[fi][i].len);
+        }
+    }
+
+    if (!isTtc && !outTables.empty()) {
+        const uint32_t totalSum = ComputeOpenTypeChecksum(out.data(), out.size());
+        for (const auto& t : outTables[0]) {
+            if (t.tag == MakeTagBE('h', 'e', 'a', 'd') && t.len >= 54u && t.off + t.len <= out.size()) {
+                WriteBE32(out.data() + t.off + 8u, 0xB1B0AFBAu - totalSum);
+                break;
+            }
+        }
+    }
+
+    fontBytes.swap(out);
+    if (outBoostedGlyphs) *outBoostedGlyphs = totalBoosted;
+    return true;
+}
+
+bool EnsureEbdtStrippedFontCopy(
+    const std::wstring& srcFontPath,
+    std::wstring& outStrippedPath,
+    bool forceRebuild,
+    uint32_t hanjaBoostTier)
+{
     uint64_t fileSize = 0;
     std::wstring cacheFileName;
-    if (!BuildEbdtMirrorCacheFileName(srcFontPath, cacheFileName, &fileSize)) {
+    if (!BuildEbdtMirrorCacheFileName(srcFontPath, cacheFileName, &fileSize, hanjaBoostTier)) {
         return false;
     }
 
@@ -1446,8 +2336,14 @@ bool EnsureEbdtStrippedFontCopy(const std::wstring& srcFontPath, std::wstring& o
     }
     ifs.close();
 
-    if (!StripEbdtFromSfntBuffer(bytes)) {
-        return false;
+    bool transformed = false;
+    if (hanjaBoostTier > 0u) {
+        transformed = ApplyHanjaGlyfBoostToSfntBuffer(bytes, hanjaBoostTier, /*stripEbdt=*/true, /*stripGaspGridfit=*/true, nullptr);
+    }
+    if (!transformed) {
+        if (!StripEbdtFromSfntBuffer(bytes)) {
+            return false;
+        }
     }
 
     // Prefer shared %ProgramData%\saeot\ebdt_cache (accessible to all users & services),
@@ -1628,29 +2524,43 @@ bool VerifyUnhintedGaspMirrorFile(const std::wstring& mirrorPath) {
     return hasGlyf && !hasCff && !isColor && hasGasp && !gaspNeedsUnhint;
 }
 
-bool EnsureUnhintedGaspFontCopy(const std::wstring& srcFontPath, std::wstring& outMirrorPath, bool forceRebuild) {
-    uint64_t fileSize = 0;
-    std::wstring cacheFileName;
-    if (!BuildUnhintMirrorCacheFileName(srcFontPath, cacheFileName, &fileSize)) {
+bool EnsureUnhintedGaspFontCopy(
+    const std::wstring& srcFontPath,
+    std::wstring& outMirrorPath,
+    bool forceRebuild,
+    uint32_t hanjaBoostTier,
+    bool stripGaspGridfit)
+{
+    if (!stripGaspGridfit && hanjaBoostTier == 0u) {
         return false;
     }
 
-    // Fast header-only check: skip color emoji, OTF/CFF, EBDT (handled by ebdt_cache), and already-unhinted fonts
+    uint64_t fileSize = 0;
+    std::wstring cacheFileName;
+    if (!BuildUnhintMirrorCacheFileName(srcFontPath, cacheFileName, &fileSize, hanjaBoostTier, stripGaspGridfit)) {
+        return false;
+    }
+
+    // Fast header-only check: skip color emoji, OTF/CFF, and EBDT (handled by ebdt_cache)
     bool hasGlyf = false, hasCff = false, isColor = false, hasEbdt = false, hasGasp = false, gaspNeedsUnhint = false;
     if (!InspectFontFileGaspState(srcFontPath, hasGlyf, hasCff, isColor, hasEbdt, hasGasp, gaspNeedsUnhint)) {
         return false;
     }
-    if (!hasGlyf || hasCff || isColor || hasEbdt || !hasGasp || !gaspNeedsUnhint) {
+    if (!hasGlyf || hasCff || isColor || hasEbdt) {
+        return false;
+    }
+    if (hanjaBoostTier == 0u && (!hasGasp || !gaspNeedsUnhint)) {
         return false;
     }
 
+    auto verifyFn = stripGaspGridfit ? &VerifyUnhintedGaspMirrorFile : &VerifyTrueTypeMirrorFile;
     const std::wstring sysCacheDir  = GetSaeotDataDir() + L"\\unhint_cache";
     const std::wstring userCacheDir = GetSaeotUserDataDir() + L"\\unhint_cache";
 
     if (!forceRebuild) {
         const std::wstring sysCandidate = sysCacheDir + L"\\" + cacheFileName;
         if (GetFileAttributesW(sysCandidate.c_str()) != INVALID_FILE_ATTRIBUTES) {
-            if (VerifyUnhintedGaspMirrorFile(sysCandidate)) {
+            if (verifyFn(sysCandidate)) {
                 outMirrorPath = sysCandidate;
                 return true;
             }
@@ -1658,7 +2568,7 @@ bool EnsureUnhintedGaspFontCopy(const std::wstring& srcFontPath, std::wstring& o
         }
         const std::wstring userCandidate = userCacheDir + L"\\" + cacheFileName;
         if (GetFileAttributesW(userCandidate.c_str()) != INVALID_FILE_ATTRIBUTES) {
-            if (VerifyUnhintedGaspMirrorFile(userCandidate)) {
+            if (verifyFn(userCandidate)) {
                 outMirrorPath = userCandidate;
                 return true;
             }
@@ -1674,15 +2584,25 @@ bool EnsureUnhintedGaspFontCopy(const std::wstring& srcFontPath, std::wstring& o
     }
     ifs.close();
 
-    if (!StripGaspGridfitFromSfntBuffer(bytes)) {
+    bool transformed = false;
+    if (hanjaBoostTier > 0u) {
+        uint32_t boostedCount = 0u;
+        transformed = ApplyHanjaGlyfBoostToSfntBuffer(bytes, hanjaBoostTier, /*stripEbdt=*/false, stripGaspGridfit, &boostedCount) && (boostedCount > 0u);
+    }
+    if (!transformed) {
+        if (stripGaspGridfit && hasGasp && gaspNeedsUnhint) {
+            transformed = StripGaspGridfitFromSfntBuffer(bytes);
+        }
+    }
+    if (!transformed) {
         return false;
     }
 
-    if (TryWriteFontMirrorAtomic(sysCacheDir, cacheFileName, bytes, outMirrorPath, &VerifyUnhintedGaspMirrorFile, forceRebuild)) {
+    if (TryWriteFontMirrorAtomic(sysCacheDir, cacheFileName, bytes, outMirrorPath, verifyFn, forceRebuild)) {
         return true;
     }
     if (_wcsicmp(userCacheDir.c_str(), sysCacheDir.c_str()) != 0 &&
-        TryWriteFontMirrorAtomic(userCacheDir, cacheFileName, bytes, outMirrorPath, &VerifyUnhintedGaspMirrorFile, forceRebuild)) {
+        TryWriteFontMirrorAtomic(userCacheDir, cacheFileName, bytes, outMirrorPath, verifyFn, forceRebuild)) {
         return true;
     }
     return false;
@@ -1706,7 +2626,7 @@ void ClearEbdtMirrorCache() {
     }
 }
 
-EbdtMirrorSummary RebuildSystemEbdtCache() {
+EbdtMirrorSummary RebuildSystemEbdtCache(uint32_t hanjaBoostTier) {
     ClearUnhintedGaspCache();
     EbdtMirrorSummary summary{};
     summary.fonts = EnumerateSystemEbdtFonts();
@@ -1717,7 +2637,7 @@ EbdtMirrorSummary RebuildSystemEbdtCache() {
     activeNames.reserve(summary.fonts.size());
     for (const auto& f : summary.fonts) {
         std::wstring fname;
-        if (BuildEbdtMirrorCacheFileName(f.fullPath, fname, nullptr)) {
+        if (BuildEbdtMirrorCacheFileName(f.fullPath, fname, nullptr, hanjaBoostTier)) {
             activeNames.push_back(ToLower(fname));
         }
     }
@@ -1753,7 +2673,7 @@ EbdtMirrorSummary RebuildSystemEbdtCache() {
 
     for (auto& f : summary.fonts) {
         std::wstring mPath;
-        if (EnsureEbdtStrippedFontCopy(f.fullPath, mPath, /*forceRebuild=*/true) && !mPath.empty()) {
+        if (EnsureEbdtStrippedFontCopy(f.fullPath, mPath, /*forceRebuild=*/true, hanjaBoostTier) && !mPath.empty()) {
             f.mirrorPath   = mPath;
             f.mirrorCached = (GetFileAttributesW(mPath.c_str()) != INVALID_FILE_ATTRIBUTES);
             f.mirrorValid  = f.mirrorCached && VerifyStrippedEbdtMirrorFile(mPath);
@@ -1764,7 +2684,7 @@ EbdtMirrorSummary RebuildSystemEbdtCache() {
     return summary;
 }
 
-EbdtMirrorSummary InspectSystemEbdtMirrorStatus(bool ensureCached) {
+EbdtMirrorSummary InspectSystemEbdtMirrorStatus(bool ensureCached, uint32_t hanjaBoostTier) {
     EbdtMirrorSummary summary{};
     summary.fonts = EnumerateSystemEbdtFonts();
     summary.totalFonts = summary.fonts.size();
@@ -1772,8 +2692,8 @@ EbdtMirrorSummary InspectSystemEbdtMirrorStatus(bool ensureCached) {
     for (auto& f : summary.fonts) {
         std::wstring mPath;
         bool hasMirror = ensureCached
-            ? EnsureEbdtStrippedFontCopy(f.fullPath, mPath)
-            : FindExistingEbdtMirrorPath(f.fullPath, mPath);
+            ? EnsureEbdtStrippedFontCopy(f.fullPath, mPath, false, hanjaBoostTier)
+            : FindExistingEbdtMirrorPath(f.fullPath, mPath, hanjaBoostTier);
         if (hasMirror && !mPath.empty()) {
             f.mirrorPath   = mPath;
             f.mirrorCached = (GetFileAttributesW(mPath.c_str()) != INVALID_FILE_ATTRIBUTES);
@@ -1785,8 +2705,8 @@ EbdtMirrorSummary InspectSystemEbdtMirrorStatus(bool ensureCached) {
     return summary;
 }
 
-size_t WarmupSystemEbdtCache() {
-    return InspectSystemEbdtMirrorStatus(true).validCount;
+size_t WarmupSystemEbdtCache(uint32_t hanjaBoostTier) {
+    return InspectSystemEbdtMirrorStatus(true, hanjaBoostTier).validCount;
 }
 
 } // namespace saeot

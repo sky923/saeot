@@ -52,7 +52,7 @@ flowchart LR
 | **전 아키텍처 네이티브** | Windows 11 `x64` · `x86`(MinHook) · `ARM64`(자체 인라인 트램펄린) `/MT` 정적 빌드, 외부 DLL 의존성 **0개** |
 | **전 계층 렌더링** | GDI(`ExtTextOut`/`GetGlyphOutline`/`XFORM`, 8K `16384×2048` 와이드 행 지원), Uniscribe(`ScriptTextOut` `fNoGlyphIndex` 준수), DirectWrite(`dwrite`/`DWriteCore`/`BitmapRenderTarget`), Direct2D 1.1+, GDI+, 가시 `conhost.exe`(`cmd`/`pwsh`), 레거시 Win32 타이틀바(100%~600% DPI · 11종 창 스타일 0px 정렬), 설정 창·트레이 자체 렌더링(`ApplyToTray`) |
 | **심볼 · 래스터 · 다국어 · 컬러 이모지** | `SYMBOL_CHARSET`(`Webdings`/`Wingdings`/`Symbol`/`Marlett`) FreeType 렌더링, **`Raster Fonts`(`Terminal`) 하이브리드 비영어권·이모지 렌더링**, 문자셋별 8슬롯 다국어 폴백, `COLRv1`/`COLRv0`/`sbix`/`CBDT` 풀컬러 이모지 |
-| **픽셀 · EBDT · 다크모드 · 업데이터** | 그레이스케일·LCD(RGB/BGR)·Aliased 1-bit, 힌팅(`없음`/`약하게`/`표준`), 서브픽셀(`1`/`2`/`4`/`8`), EBDT 내장 비트맵 무시 및 Chrome·Edge CIG용 온디맨드 `gasp` 무힌팅 미러(`ebdt_cache` + `unhint_cache`), 시스템 다크모드(`auto`/`light`/`dark`), 저해상도/고배율 작업영역 자동 피팅, 내장 GitHub 릴리즈 업데이터 |
+| **픽셀 · EBDT · 한자 보강 · 다크모드 · 업데이터** | 그레이스케일·LCD(RGB/BGR)·Aliased 1-bit, 힌팅(`없음`/`약하게`/`표준`), 서브픽셀(`1`/`2`/`4`/`8`), EBDT 내장 비트맵 무시 및 Chrome·Edge CIG용 온디맨드 `gasp` 무힌팅 + **중국어·일본어 한자 전용 `glyf` 광학 획 보강** 미러(`chromium-boost <hanja\|all\|off>`), 시스템 다크모드(`auto`/`light`/`dark`), 저해상도/고배율 작업영역 자동 피팅, 내장 GitHub 릴리즈 업데이터 |
 | **진단 · 안전장치** | `LastErrorGuard` 전역 `GetLastError()` 보존, 커널 샌드박스(`CIG`/`Win32kLockdown`/`Untrusted`/PPL) · 안티치트(BattlEye/EAC/Vanguard 런처·폴더·부모 계보) 3중 격리 및 일시 정지 프로세스 가드, SEH 서킷 브레이커, 분리형 오류 로그(`saeot_errors.jsonl`) + 전용 EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` 0.001초 복구 |
 
 ---
@@ -61,14 +61,14 @@ flowchart LR
 
 ### 1) 관리자 시스템 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.4.31-experimental-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.4.32-experimental-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
 
 | 설치 방식 | 명령 / 동작 | 특징 |
 |---|---|---|
 | **대화형 설치** | `saeot-*-setup.exe` 실행 | 관리자 권한(UAC) 자동 요청 · **실험적 버전 약관 동의 페이지** · 설치 경로 지정(기본 `C:\Program Files\saeot`) · 자동 시작 등록 |
 | **조용한 설치** | `saeot-*-setup.exe /S` | 클릭 없이 자동 설치 진행 (**실험적 버전 약관 자동 동의 + 화면 표시**) |
 | **경로 지정 + 조용한 설치** | `saeot-*-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 경로에 설치 후 `HKLM\SOFTWARE\saeot` 공식 설치 경로 등록(설정 창에서 정상 설치 여부 표시) |
-| **CLI 제어 · 업그레이드** | `saeot_cli install` / `uninstall` / `upgrade` / `theme <auto\|light\|dark>` | 자동 시작 등록·제거, SHA-256 검증 자동 업그레이드, UI 다크/라이트 테마 전환 |
+| **CLI 제어 · 업그레이드** | `saeot_cli install` / `uninstall` / `upgrade` / `theme <auto\|light\|dark>` / `chromium-boost <hanja\|all\|off>` | 자동 시작 등록·제거, SHA-256 검증 자동 업그레이드, UI 다크/라이트 테마 및 크로미움 한자 보강 모드 전환 |
 | **긴급 순정 복구** | `Ctrl + Alt + Shift + F12` | 언제든 0.001초 내 Windows 11 기본 폰트 렌더링으로 즉시 복원 |
 
 ### 2) 소스 빌드 (개발자용)
@@ -84,7 +84,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. 전체 아키텍처 Release 빌드 + 관리자 설치 패키지(*-setup.exe) 생성 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 62항목 핵심 자동화 검증 스위트 실행 [일반 권한]
+# 4. 63항목 핵심 자동화 검증 스위트 실행 [일반 권한]
 .\dist\saeot_tests.exe
 
 # 5. CLI로 자동 시작 등록·시작 / 제거 [★ 관리자 권한 권장]
@@ -99,7 +99,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | 브라우저 / 앱 | UI (탭·주소창·메뉴) | 본문 렌더링 | 비고 |
 |---|---|---|---|
 | **Mozilla Firefox** *(권장)* | **FreeType 직접 적용** | **부모·WebRender GPU FreeType 직접 적용** | 콘텐츠 `Win32kLockdown` 샌드박스는 안전 보호(`SANDBOX (Lock)`) |
-| **Chrome · Edge · WebView2** | **FreeType 직접 적용** | **라이트/다크 균형 `Avalon.Graphics` + `unhint_cache` (`gasp 0x000A`) · `ebdt_cache` 미러** | 커널 CIG(`MicrosoftSignedOnly`) 비우회, 공식 OS 경로로 무힌팅 macOS 곡선·명암 보정 |
+| **Chrome · Edge · WebView2** | **FreeType 직접 적용** | **라이트/다크 균형 `Avalon.Graphics` + `unhint_cache`/`ebdt_cache` 미러 + 한자(중/일) 전용 `glyf` 획 보강(`hanja` 기본 / `all` / `off`)** | 커널 CIG(`MicrosoftSignedOnly`) 비우회, 한글·가나·영문은 순정 균형 유지하고 복잡한 한자만 선명 보강 |
 | **Electron · Qt · CEF · MFC · WinUI 3** | **FreeType 직접 적용** | **FreeType 100% 직접 적용** | `QueueUserAPC` 조기 주입, `ScriptTextOut` `fNoGlyphIndex`·`SYMBOL`·다국어 폴백 지원 |
 | **Windows 기본 콘솔 (`conhost.exe`)** | **가시 창만 선별 적용** | **가변 `wght` · 풀컬러 이모지 · `Raster Fonts` 하이브리드** | 헤드리스 ConPTY 미주입(`HEADLESS`) 유지 |
 

@@ -150,6 +150,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     EnsureDiagLogDirectoryAcl();
     shared.UpdateConfig(cfg);
     shared.SetTraceLogEnabled(genSettings.enableTraceLog);
+    shared.SetChromiumBoostMode(genSettings.chromiumBoostMode);
     InterlockedExchange(&shared.Get()->servicePid, static_cast<LONG>(GetCurrentProcessId()));
     InterlockedExchange(&shared.Get()->serviceElevated, elevated ? 1 : 0);
 
@@ -178,7 +179,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         shared.SetEnabled(true);
         NativeRegistryGuard::BackupNativeSettingsIfNeeded();
         if (interactiveDesktopMode && cfg.forceDisableClearType) {
-            NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfg);
+            NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfg, shared.GetChromiumBoostMode());
         }
         LogMessage(L"Service", L"saeot activated (%s, elevated=%d, globalIPC=%d).",
             RenderModeToName(static_cast<SaeotRenderMode>(cfg.renderMode)).c_str(),
@@ -248,12 +249,15 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         if (hEvCreate) { UnhookWinEvent(hEvCreate); hEvCreate = nullptr; }
     };
 
+    uint32_t lastSyncedHanjaTier = ComputeHanjaBoostTier(cfg, shared.GetChromiumBoostMode());
     auto syncEbdtMirrorCacheTelemetry = [&]() {
-        EbdtMirrorSummary ebdtSummary = InspectSystemEbdtMirrorStatus(true);
+        const uint32_t curTier = ComputeHanjaBoostTier(shared.Get()->config, shared.GetChromiumBoostMode());
+        lastSyncedHanjaTier = curTier;
+        EbdtMirrorSummary ebdtSummary = InspectSystemEbdtMirrorStatus(true, curTier);
         InterlockedExchange(&shared.Get()->ebdtTotalFonts, static_cast<LONG>(ebdtSummary.totalFonts));
         InterlockedExchange(&shared.Get()->ebdtCachedMirrors, static_cast<LONG>(ebdtSummary.validCount));
-        LogMessage(L"Service", L"System EBDT font mirror cache ready: %zu/%zu verified valid.",
-            ebdtSummary.validCount, ebdtSummary.totalFonts);
+        LogMessage(L"Service", L"System EBDT font mirror cache ready: %zu/%zu verified valid (hanjaTier=%u).",
+            ebdtSummary.validCount, ebdtSummary.totalFonts, curTier);
     };
 
     // Proactively cache & verify ALL installed system/user EBDT fonts on startup so toggling
@@ -310,7 +314,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             svc::ResetInjectorCache();
             installEventHooks();
             if (interactiveDesktopMode && shared.Get()->config.forceDisableClearType) {
-                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(shared.Get()->config);
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(shared.Get()->config, shared.GetChromiumBoostMode());
             }
             lastSyncedGen = shared.Get()->generation;
             svc::ScanAndInjectDesktopProcesses(
@@ -322,12 +326,14 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             wasActive = true;
         } else if (isActive && wasActive && shared.Get()->generation != lastSyncedGen) {
             lastSyncedGen = shared.Get()->generation;
-            if (shared.Get()->config.ignoreEmbeddedBitmaps != 0 &&
-                shared.Get()->ebdtCachedMirrors < shared.Get()->ebdtTotalFonts) {
+            const uint32_t curTier = ComputeHanjaBoostTier(shared.Get()->config, shared.GetChromiumBoostMode());
+            if (curTier != lastSyncedHanjaTier ||
+                (shared.Get()->config.ignoreEmbeddedBitmaps != 0 &&
+                 shared.Get()->ebdtCachedMirrors < shared.Get()->ebdtTotalFonts)) {
                 syncEbdtMirrorCacheTelemetry();
             }
             if (interactiveDesktopMode && shared.Get()->config.forceDisableClearType) {
-                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(shared.Get()->config);
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(shared.Get()->config, shared.GetChromiumBoostMode());
             }
         } else if (!isActive && wasActive) {
             removeEventHooks();

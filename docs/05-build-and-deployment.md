@@ -58,11 +58,12 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 방식 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 관리자 설치** | `saeot-v1.4.31-experimental-win11-x64-setup.exe` | UAC 관리자 승격 → **실험적 버전 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 |
-| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.4.31-experimental-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 실험적 버전 약관 및 자동 동의 상태를 화면에 표시 |
-| **설치 경로 지정** | `saeot-v1.4.31-experimental-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
+| **대화형 관리자 설치** | `saeot-v1.4.32-experimental-win11-x64-setup.exe` | UAC 관리자 승격 → **실험적 버전 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 |
+| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.4.32-experimental-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 실험적 버전 약관 및 자동 동의 상태를 화면에 표시 |
+| **설치 경로 지정** | `saeot-v1.4.32-experimental-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
 | **내장 업데이트 · 업그레이드** | 트레이 메뉴 / 설정 창 **[업데이트 확인...]** *(또는 `saeot_cli update` / `saeot_cli upgrade`)* | GitHub Releases 최신 버전 확인 → SHA-256 검증 다운로드 → 관리자 설치기 업그레이드 → **재시작 필요 프로세스 목록 자동 표시** |
 | **UI 다크모드 · 테마 설정** | 설정 창 **UI 테마** / `saeot_cli theme <auto\|light\|dark>` | 환경설정 패널·서브 다이얼로그·트레이 메뉴 시스템 다크모드 자동 추적(`auto`/`system`) 또는 `light`·`dark` 즉시 전환 |
+| **크로미움 한자 보강 모드** | 설정 창 **크로미움 보강** / `saeot_cli chromium-boost <hanja\|all\|off>` | `hanja`(기본·권장: 중/일 한자 글리프만 광학 획 보강, 한글·가나·영문 순정 균형), `all`(전역 감마/대비 보강), `off`(균형 기본) 선택 |
 | **시스템 패키지 제거** | `saeot_setup.exe /UNINSTALL` *(또는 Windows 설정 → 앱 제거)* | `saeot_cli uninstall` 실행 후 설치 파일·레지스트리·PATH·시작 메뉴 정리 |
 | **CLI 자동 시작 설치** | `saeot_cli install` | Task Scheduler(`/RL HIGHEST`) 자동 시작 등록 및 엔진·트레이 시작 |
 | **CLI 완전 제거 · 순정 복구** | `saeot_cli uninstall` | 자동 시작 해제, 프로세스 중지 및 Windows 11 순정 폰트 설정 복원 |
@@ -74,7 +75,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | 브라우저 / 앱 유형 | UI (탭·주소창·메뉴) | 본문 렌더링 방식 | 비고 |
 |---|---|---|---|
 | **Mozilla Firefox** *(권장)* | **FreeType 직접 적용** | **부모·WebRender GPU FreeType 직접 적용** | 콘텐츠 `Win32kLockdown` 샌드박스는 안전 보호(`SANDBOX (Lock)`) |
-| **Chrome · Edge · WebView2** | **FreeType 직접 적용** | **라이트/다크 균형 `Avalon.Graphics` + `unhint_cache` (`gasp 0x000A`) · `ebdt_cache` 미러** | 커널 CIG(`MicrosoftSignedOnly`) 비우회, 공식 OS 경로로 무힌팅 곡선·명암 보정 *(기존 탭은 재시작 시 반영)* |
+| **Chrome · Edge · WebView2** | **FreeType 직접 적용** | **라이트/다크 균형 `Avalon.Graphics` + `unhint_cache`/`ebdt_cache` 미러 + 한자(중/일) 전용 `glyf` 보강 (`chromium-boost`)** | 커널 CIG(`MicrosoftSignedOnly`) 비우회, `hanja`(기본) 시 한자만 선명 보강하고 한글·가나·영문 균형 유지 *(기존 탭은 재시작 시 반영)* |
 | **Electron · Qt · CEF · MFC · WinUI 3** | **FreeType 직접 적용** | **FreeType 100% 직접 적용** | `QueueUserAPC` 조기 주입, `ScriptTextOut` `fNoGlyphIndex`·`SYMBOL_CHARSET`·다국어 폴백 지원 |
 | **Windows 기본 콘솔 (`conhost.exe`)** | **가시 창만 선별 적용** | **가변 `wght` + 고정폭 셀 맞춤 풀컬러 이모지** | 헤드리스 ConPTY는 미주입(`HEADLESS`) 유지 |
 

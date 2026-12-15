@@ -916,6 +916,12 @@ static IDWriteFactory* GetIsolatedFactoryForEbdtRedirect() {
     return g_redirectIsolatedFactory;
 }
 
+static SaeotChromiumBoostMode GetActiveChromiumBoostMode() noexcept {
+    return GetHookState().shared.IsValid()
+        ? GetHookState().shared.GetChromiumBoostMode()
+        : kChromiumBoostHanjaOnly;
+}
+
 static bool ResolveEbdtStrippedPathForLocalKey(
     IDWriteLocalFontFileLoader* self,
     const void* refKey,
@@ -927,9 +933,11 @@ static bool ResolveEbdtStrippedPathForLocalKey(
     if (!GetHookState().IsDWriteActive()) return false;
 
     const SaeotConfig cfg = GetHookState().GetEffectiveConfig();
+    const SaeotChromiumBoostMode boostMode = GetActiveChromiumBoostMode();
+    const uint32_t hanjaTier = ComputeHanjaBoostTier(cfg, boostMode);
     const bool wantEbdt   = (cfg.ignoreEmbeddedBitmaps != 0);
     const bool wantUnhint = (cfg.hintingMode == kHintingNone && cfg.renderMode != kRenderModeAliasedMono);
-    if (!wantEbdt && !wantUnhint) return false;
+    if (!wantEbdt && !wantUnhint && hanjaTier == 0u) return false;
 
     LocalLoaderBypassGuard bypass;
     UINT32 origLen = 0;
@@ -950,7 +958,8 @@ static bool ResolveEbdtStrippedPathForLocalKey(
 
     const LONG curGen = GetHookState().shared.IsValid() ? GetHookState().shared.Get()->generation : 0;
     const uint64_t curTag =
-        (static_cast<uint64_t>(static_cast<uint32_t>(curGen)) << 2) |
+        (static_cast<uint64_t>(static_cast<uint32_t>(curGen)) << 6) |
+        (static_cast<uint64_t>(hanjaTier & 0xFu) << 2) |
         (wantEbdt ? 2ULL : 0ULL) |
         (wantUnhint ? 1ULL : 0ULL);
     {
@@ -973,10 +982,10 @@ static bool ResolveEbdtStrippedPathForLocalKey(
     std::wstring stripped;
     bool hasStripped = false;
     if (wantEbdt) {
-        hasStripped = EnsureEbdtStrippedFontCopy(origPath, stripped);
+        hasStripped = EnsureEbdtStrippedFontCopy(origPath, stripped, false, hanjaTier);
     }
-    if (!hasStripped && wantUnhint) {
-        hasStripped = EnsureUnhintedGaspFontCopy(origPath, stripped);
+    if (!hasStripped && (wantUnhint || hanjaTier > 0u)) {
+        hasStripped = EnsureUnhintedGaspFontCopy(origPath, stripped, false, hanjaTier, wantUnhint);
     }
 
     {
@@ -1366,7 +1375,7 @@ struct TagCreateCustomParams0 {
         if (GetHookState().IsDWriteActive()) {
             SaeotConfig cfg = GetHookState().GetEffectiveConfig();
             if (cfg.forceDisableClearType) {
-                const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser());
+                const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser(), GetActiveChromiumBoostMode());
                 gamma = dwCal.gamma;
                 enhancedContrast = dwCal.enhancedContrast;
                 clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
@@ -1392,7 +1401,7 @@ struct TagCreateCustomParams1 {
         if (GetHookState().IsDWriteActive()) {
             SaeotConfig cfg = GetHookState().GetEffectiveConfig();
             if (cfg.forceDisableClearType) {
-                const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser());
+                const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser(), GetActiveChromiumBoostMode());
                 gamma = dwCal.gamma;
                 enhancedContrast = dwCal.enhancedContrast;
                 enhancedContrastGrayscale = dwCal.grayscaleContrast;
@@ -1419,7 +1428,7 @@ struct TagCreateCustomParams2 {
         if (GetHookState().IsDWriteActive()) {
             SaeotConfig cfg = GetHookState().GetEffectiveConfig();
             if (cfg.forceDisableClearType) {
-                const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser());
+                const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser(), GetActiveChromiumBoostMode());
                 gamma = dwCal.gamma;
                 enhancedContrast = dwCal.enhancedContrast;
                 grayscaleEnhancedContrast = dwCal.grayscaleContrast;
@@ -1447,7 +1456,7 @@ struct TagCreateCustomParams3 {
         if (GetHookState().IsDWriteActive()) {
             SaeotConfig cfg = GetHookState().GetEffectiveConfig();
             if (cfg.forceDisableClearType) {
-                const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser());
+                const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser(), GetActiveChromiumBoostMode());
                 gamma = dwCal.gamma;
                 enhancedContrast = dwCal.enhancedContrast;
                 grayscaleEnhancedContrast = dwCal.grayscaleContrast;
@@ -1470,7 +1479,7 @@ static HRESULT CreateSaeotRenderingParamsFromFactory0(IDWriteFactory* self, cons
     // renderer processes. Returning Avalon-calibrated gamma (~1.26 Sequoia / ~1.04 Strong) & full
     // Skia contrast (>= 1.0) ensures Chromium web pages match hooked Firefox FreeType weight and
     // clarity instead of overriding Avalon.Graphics with FreeType's higher cfg.gamma (1.80 / 1.95)!
-    const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser());
+    const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser(), GetActiveChromiumBoostMode());
     const float ctLevel = ComputeDirectWriteClearTypeLevel(cfg);
     const DWRITE_PIXEL_GEOMETRY geom   = PixelGeometryForConfig(cfg);
     const DWRITE_GRID_FIT_MODE gridFit = GridFitForConfig(cfg);

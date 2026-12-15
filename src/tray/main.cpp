@@ -93,6 +93,8 @@ enum CtrlId : int {
     kCtrlLangCombo          = 2024,
     kCtrlThemeLabel         = 2034,
     kCtrlThemeCombo         = 2035,
+    kCtrlChromiumBoostLabel = 2036,
+    kCtrlChromiumBoostCombo = 2037,
     kCtrlColorEmojiChk      = 2020,
     kCtrlTitlebarEmojiChk   = 2008,
     kCtrlIgnoreEbdtChk      = 2026,
@@ -183,7 +185,7 @@ inline int ScaleDpi(int px, UINT dpi) noexcept {
     return MulDiv(px, static_cast<int>(dpi > 0 ? dpi : 96u), 96);
 }
 
-// Clamps the Settings Panel (900x744dp) effective DPI to fit cleanly inside the target monitor's
+// Clamps the Settings Panel (900x768dp) effective DPI to fit cleanly inside the target monitor's
 // work area (e.g. 1080p@150%, 768p@100%, 1440p@200%, 4K@300%) so bottom action buttons never clip!
 UINT ComputeEffectivePanelDpi(HWND hwnd, UINT rawDpi) {
     UINT dpi = (rawDpi >= 96u) ? rawDpi : 96u;
@@ -196,7 +198,7 @@ UINT ComputeEffectivePanelDpi(HWND hwnd, UINT rawDpi) {
         const int workW = std::max<int>(320, (mi.rcWork.right - mi.rcWork.left) - 16);
         const int workH = std::max<int>(240, (mi.rcWork.bottom - mi.rcWork.top) - 16);
         const UINT maxDpiW = static_cast<UINT>(MulDiv(workW, 96, 900));
-        const UINT maxDpiH = static_cast<UINT>(MulDiv(workH, 96, 744));
+        const UINT maxDpiH = static_cast<UINT>(MulDiv(workH, 96, 768));
         const UINT fitDpi  = std::max<UINT>(72u, std::min(maxDpiW, maxDpiH));
         if (dpi > fitDpi) {
             dpi = fitDpi;
@@ -311,9 +313,10 @@ void ShutdownSelfTrayHook() {
 }
 
 void RefreshEbdtMirrorStatus(bool ensureCached, bool forceRebuild = false) {
+    const uint32_t hanjaTier = ComputeHanjaBoostTier(g_app.editingCfg, g_app.generalSettings.chromiumBoostMode);
     g_app.ebdtSummary = forceRebuild
-        ? RebuildSystemEbdtCache()
-        : InspectSystemEbdtMirrorStatus(ensureCached);
+        ? RebuildSystemEbdtCache(hanjaTier)
+        : InspectSystemEbdtMirrorStatus(ensureCached, hanjaTier);
     g_app.ebdtSummaryLoaded = true;
     if (g_app.shared.IsValid() && !g_app.shared.IsReadOnly()) {
         InterlockedExchange(&g_app.shared.Get()->ebdtTotalFonts, static_cast<LONG>(g_app.ebdtSummary.totalFonts));
@@ -2883,10 +2886,11 @@ void EnableMacOSRendering() {
     if (g_app.shared.IsValid()) {
         g_app.shared.UpdateConfig(g_app.editingCfg);
         g_app.shared.SetTraceLogEnabled(g_app.generalSettings.enableTraceLog);
+        g_app.shared.SetChromiumBoostMode(g_app.generalSettings.chromiumBoostMode);
         g_app.shared.SetEnabled(true);
     }
     if (g_app.editingCfg.forceDisableClearType) {
-        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg);
+        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg, g_app.generalSettings.chromiumBoostMode);
     }
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
@@ -2923,7 +2927,7 @@ void ApplyPreset(SaeotPreset preset) {
     }
     PersistCurrentSettings();
     if (QueryVisualState() == kVisualActive && g_app.editingCfg.forceDisableClearType) {
-        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg);
+        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg, g_app.generalSettings.chromiumBoostMode);
     }
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
@@ -2942,7 +2946,7 @@ void ApplyPixelModeQuick(SaeotRenderMode mode) {
     }
     PersistCurrentSettings();
     if (QueryVisualState() == kVisualActive && g_app.editingCfg.forceDisableClearType) {
-        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg);
+        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg, g_app.generalSettings.chromiumBoostMode);
     }
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
@@ -2954,12 +2958,14 @@ void ApplyPixelModeQuick(SaeotRenderMode mode) {
 
 void PerformResetToDefaults(bool showNotification) {
     g_app.editingCfg = ResetConfigToDefaults(true);
+    g_app.generalSettings.chromiumBoostMode = kChromiumBoostHanjaOnly;
     g_app.previewDirty = true;
     if (g_app.shared.IsValid()) {
         g_app.shared.UpdateConfig(g_app.editingCfg);
+        g_app.shared.SetChromiumBoostMode(g_app.generalSettings.chromiumBoostMode);
     }
     if (QueryVisualState() == kVisualActive && g_app.editingCfg.forceDisableClearType) {
-        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg);
+        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg, g_app.generalSettings.chromiumBoostMode);
     }
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
@@ -3053,7 +3059,8 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
     SetDlgItemTextW(hwnd, kCtrlSubpixelLabel,    i18n::Tr("gui.lbl.subpixel").c_str());
     SetDlgItemTextW(hwnd, kCtrlLcdFilterLabel,   i18n::Tr("gui.lbl.lcdfilter").c_str());
     SetDlgItemTextW(hwnd, kCtrlLangLabel,        i18n::Tr("gui.lbl.language").c_str());
-    SetDlgItemTextW(hwnd, kCtrlThemeLabel,       i18n::Tr("gui.lbl.theme").c_str());
+    SetDlgItemTextW(hwnd, kCtrlThemeLabel,         i18n::Tr("gui.lbl.theme").c_str());
+    SetDlgItemTextW(hwnd, kCtrlChromiumBoostLabel, i18n::Tr("gui.lbl.chromium_boost").c_str());
     SetDlgItemTextW(hwnd, kCtrlColorEmojiChk,    i18n::Tr("gui.chk.color_emoji").c_str());
     SetDlgItemTextW(hwnd, kCtrlTitlebarEmojiChk, i18n::Tr("gui.chk.titlebar_emoji").c_str());
     SetDlgItemTextW(hwnd, kCtrlIgnoreEbdtChk,    i18n::Tr("gui.chk.ignore_ebdt").c_str());
@@ -3115,6 +3122,11 @@ void PopulateLocalizedControlStrings(HWND hwnd) {
         i18n::Tr("theme.light"),
         i18n::Tr("theme.dark")
     });
+    refillCombo(kCtrlChromiumBoostCombo, {
+        i18n::Tr("chromium_boost.hanja"),
+        i18n::Tr("chromium_boost.all"),
+        i18n::Tr("chromium_boost.off")
+    });
 }
 
 void SyncPreviewControls(HWND hwnd) {
@@ -3137,6 +3149,7 @@ void SyncPreviewControls(HWND hwnd) {
     }
     SendDlgItemMessageW(hwnd, kCtrlLangCombo, CB_SETCURSEL, static_cast<WPARAM>(langSel), 0);
     SendDlgItemMessageW(hwnd, kCtrlThemeCombo, CB_SETCURSEL, static_cast<WPARAM>(UiThemeToComboIndex(g_app.generalSettings.uiTheme)), 0);
+    SendDlgItemMessageW(hwnd, kCtrlChromiumBoostCombo, CB_SETCURSEL, static_cast<WPARAM>(static_cast<uint32_t>(g_app.generalSettings.chromiumBoostMode)), 0);
 
     const bool lcdActive = IsLcdRenderMode(g_app.editingCfg.renderMode);
     EnableWindow(GetDlgItem(hwnd, kCtrlLcdFilterCombo), lcdActive ? TRUE : FALSE);
@@ -3351,7 +3364,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
     COLORREF indDot    = iCard.dot;
     COLORREF indText   = iCard.title;
 
-    const int indTop = ScaleDpi(272 + 188, dpi);
+    const int indTop = ScaleDpi(272 + 214, dpi);
     const int indH   = ScaleDpi(32, dpi);
     const int indLeft = ScaleDpi(20, dpi);
     const int indRight = ScaleDpi(600, dpi);
@@ -3400,7 +3413,7 @@ void PaintControlWindow(HWND hwnd, HDC hdc) {
         diagMsg = i18n::Tr("gui.diag.ind_ok");
     }
 
-    const int diagTop   = ScaleDpi(272 + 226, dpi);
+    const int diagTop   = ScaleDpi(272 + 252, dpi);
     const int diagRight = ScaleDpi(520, dpi);
     HBRUSH dBrush = CreateSolidBrush(diagBg);
     HPEN   dPen   = CreatePen(PS_SOLID, 1, diagBorder);
@@ -3469,42 +3482,44 @@ void LayoutControlWindowChildren(HWND hwnd, UINT dpi) {
     place(kCtrlLangLabel,       446, yBase + 72, 112, 22);
     place(kCtrlLangCombo,       562, yBase + 68, 300, 180);
 
-    // Row 4: UI Theme Selector (System / Light / Dark) | Apply to saeot Settings & Tray UI
-    place(kCtrlThemeLabel,       20, yBase + 106, 118, 22);
-    place(kCtrlThemeCombo,      142, yBase + 102, 280, 180);
-    place(kCtrlApplyToTrayChk,  446, yBase + 104, 416, 24);
+    // Row 4: UI Theme Selector (System / Light / Dark) | Chromium Browser Boost (Hanja Only / All / Off)
+    place(kCtrlThemeLabel,          20, yBase + 106, 118, 22);
+    place(kCtrlThemeCombo,         142, yBase + 102, 280, 180);
+    place(kCtrlChromiumBoostLabel, 446, yBase + 106, 112, 22);
+    place(kCtrlChromiumBoostCombo, 562, yBase + 102, 300, 180);
 
-    // Row 4b: Core rendering toggles (3 crisp columns) + full-width diagnostic trace log option
+    // Row 4b: Core rendering toggles (3 crisp columns) + Tray UI toggle + full-width diagnostic trace log option
     place(kCtrlColorEmojiChk,    20, yBase + 136, 224, 24);
     place(kCtrlTitlebarEmojiChk,254, yBase + 136, 280, 24);
     place(kCtrlIgnoreEbdtChk,   544, yBase + 136, 318, 24);
-    place(kCtrlTraceLogChk,      20, yBase + 161, 842, 24);
+    place(kCtrlApplyToTrayChk,   20, yBase + 161, 416, 24);
+    place(kCtrlTraceLogChk,      20, yBase + 185, 842, 24);
 
     // Row 4.5: EBDT Mirror Status Indicator Bar (painted 20..600) + Refresh & Per-Font Check Buttons
-    place(kCtrlEbdtRefreshBtn,   608, yBase + 190, 104, 28);
-    place(kCtrlEbdtStatusBtn,    718, yBase + 190, 144, 28);
+    place(kCtrlEbdtRefreshBtn,   608, yBase + 216, 104, 28);
+    place(kCtrlEbdtStatusBtn,    718, yBase + 216, 144, 28);
 
     // Row 4.75: Diagnostic Failure Alert Bar (painted 20..520) + Diag Log, Check Updates & User Terms Buttons
-    place(kCtrlDiagLogBtn,       528, yBase + 228, 106, 28);
-    place(kCtrlUpdateBtn,        640, yBase + 228, 114, 28);
-    place(kCtrlTermsBtn,         760, yBase + 228, 102, 28);
+    place(kCtrlDiagLogBtn,       528, yBase + 254, 106, 28);
+    place(kCtrlUpdateBtn,        640, yBase + 254, 114, 28);
+    place(kCtrlTermsBtn,         760, yBase + 254, 102, 28);
 
     // Row 5 & 6: Sliders (2x2 clean grid)
-    place(kCtrlStemLabel,           20, yBase + 272, 155, 22);
-    place(kCtrlStemSlider,         178, yBase + 268, 244, 28);
-    place(kCtrlGammaLabel,         446, yBase + 272, 148, 22);
-    place(kCtrlGammaSlider,        598, yBase + 268, 264, 28);
+    place(kCtrlStemLabel,           20, yBase + 298, 155, 22);
+    place(kCtrlStemSlider,         178, yBase + 294, 244, 28);
+    place(kCtrlGammaLabel,         446, yBase + 298, 148, 22);
+    place(kCtrlGammaSlider,        598, yBase + 294, 264, 28);
 
-    place(kCtrlContrastLabel,       20, yBase + 308, 155, 22);
-    place(kCtrlContrastSlider,     178, yBase + 304, 244, 28);
-    place(kCtrlDarkContrastLabel,  446, yBase + 308, 148, 22);
-    place(kCtrlDarkContrastSlider, 598, yBase + 304, 264, 28);
+    place(kCtrlContrastLabel,       20, yBase + 334, 155, 22);
+    place(kCtrlContrastSlider,     178, yBase + 330, 244, 28);
+    place(kCtrlDarkContrastLabel,  446, yBase + 334, 148, 22);
+    place(kCtrlDarkContrastSlider, 598, yBase + 330, 264, 28);
 
     // Action buttons (4 crisp buttons: Toggle | Save & Apply | Reset Defaults | Emergency Revert)
-    place(kCtrlToggleBtn,  20, yBase + 350, 250, 36);
-    place(kCtrlApplyBtn,  284, yBase + 350, 186, 36);
-    place(kCtrlResetBtn,  484, yBase + 350, 176, 36);
-    place(kCtrlRevertBtn, 674, yBase + 350, 188, 36);
+    place(kCtrlToggleBtn,  20, yBase + 374, 250, 36);
+    place(kCtrlApplyBtn,  284, yBase + 374, 186, 36);
+    place(kCtrlResetBtn,  484, yBase + 374, 176, 36);
+    place(kCtrlRevertBtn, 674, yBase + 374, 188, 36);
 }
 
 LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -3535,7 +3550,8 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             mkStatic(kCtrlSubpixelLabel);  mkCombo(kCtrlSubpixelCombo);
             mkStatic(kCtrlLcdFilterLabel); mkCombo(kCtrlLcdFilterCombo);
             mkStatic(kCtrlLangLabel);      mkCombo(kCtrlLangCombo);
-            mkStatic(kCtrlThemeLabel);     mkCombo(kCtrlThemeCombo);
+            mkStatic(kCtrlThemeLabel);         mkCombo(kCtrlThemeCombo);
+            mkStatic(kCtrlChromiumBoostLabel); mkCombo(kCtrlChromiumBoostCombo);
 
             CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
                 0, 0, 10, 10, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlColorEmojiChk)), g_app.hInst, nullptr);
@@ -3609,11 +3625,11 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (const RECT* suggested = reinterpret_cast<const RECT*>(lParam)) {
                 SetWindowPos(hwnd, nullptr,
                     suggested->left, suggested->top,
-                    ScaleDpi(900, newDpi), ScaleDpi(744, newDpi),
+                    ScaleDpi(900, newDpi), ScaleDpi(768, newDpi),
                     SWP_NOZORDER | SWP_NOACTIVATE);
             } else {
                 SetWindowPos(hwnd, nullptr, 0, 0,
-                    ScaleDpi(900, newDpi), ScaleDpi(744, newDpi),
+                    ScaleDpi(900, newDpi), ScaleDpi(768, newDpi),
                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             LayoutControlWindowChildren(hwnd, newDpi);
@@ -3663,7 +3679,7 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             UINT dpi = ComputeEffectivePanelDpi(hwnd, GetDpiForWindow(hwnd));
             if (dpi != g_app.currentDpi) {
                 RecreateUiFontsForDpi(dpi);
-                SetWindowPos(hwnd, nullptr, 0, 0, ScaleDpi(900, dpi), ScaleDpi(744, dpi),
+                SetWindowPos(hwnd, nullptr, 0, 0, ScaleDpi(900, dpi), ScaleDpi(768, dpi),
                              SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
                 LayoutControlWindowChildren(hwnd, dpi);
                 CenterDialogOnOwner(hwnd, nullptr);
@@ -3752,6 +3768,22 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 SaveUiThemeToIni(g_app.generalSettings.uiTheme);
                 SyncUiThemeState(true);
                 SyncPreviewControls(hwnd);
+            } else if (id == kCtrlChromiumBoostCombo && code == CBN_SELCHANGE) {
+                LRESULT sel = SendDlgItemMessageW(hwnd, kCtrlChromiumBoostCombo, CB_GETCURSEL, 0, 0);
+                if (sel >= 0 && sel <= static_cast<LRESULT>(kChromiumBoostOff)) {
+                    g_app.generalSettings.chromiumBoostMode = static_cast<SaeotChromiumBoostMode>(sel);
+                    SaveChromiumBoostModeToIni(g_app.generalSettings.chromiumBoostMode);
+                    if (g_app.shared.IsValid()) {
+                        g_app.shared.SetChromiumBoostMode(g_app.generalSettings.chromiumBoostMode);
+                    }
+                    RefreshEbdtMirrorStatus(true);
+                    if (QueryVisualState() == kVisualActive && g_app.editingCfg.forceDisableClearType) {
+                        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg, g_app.generalSettings.chromiumBoostMode);
+                        BroadcastSystemFontRefresh();
+                    }
+                    SyncPreviewControls(hwnd);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
             } else if (id == kCtrlColorEmojiChk && code == BN_CLICKED) {
                 LRESULT chk = SendDlgItemMessageW(hwnd, kCtrlColorEmojiChk, BM_GETCHECK, 0, 0);
                 g_app.editingCfg.enableColorEmoji = (chk == BST_CHECKED) ? 1u : 0u;
@@ -3802,10 +3834,11 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 LaunchBackgroundServiceIfNeeded();
                 if (g_app.shared.IsValid()) {
                     g_app.shared.UpdateConfig(g_app.editingCfg);
+                    g_app.shared.SetChromiumBoostMode(g_app.generalSettings.chromiumBoostMode);
                     g_app.shared.SetEnabled(true);
                 }
                 if (g_app.editingCfg.forceDisableClearType) {
-                    NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg);
+                    NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg, g_app.generalSettings.chromiumBoostMode);
                 }
                 BroadcastSystemFontRefresh();
                 UpdateTrayIconAndTitle();
@@ -3870,13 +3903,13 @@ void OpenOrFocusPreviewWindow() {
         0, wc.lpszClassName,
         title.c_str(),
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, initDpi), ScaleDpi(744, initDpi),
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(900, initDpi), ScaleDpi(768, initDpi),
         nullptr, nullptr, g_app.hInst, nullptr);
 
     if (g_app.hwndPreview) {
         UINT wndDpi = ComputeEffectivePanelDpi(g_app.hwndPreview, GetDpiForWindow(g_app.hwndPreview));
         if (wndDpi != initDpi) {
-            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(744, wndDpi),
+            SetWindowPos(g_app.hwndPreview, nullptr, 0, 0, ScaleDpi(900, wndDpi), ScaleDpi(768, wndDpi),
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             RecreateUiFontsForDpi(wndDpi);
             LayoutControlWindowChildren(g_app.hwndPreview, wndDpi);
@@ -4015,7 +4048,13 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
                 if (cur != g_app.lastVisualState || gen != g_app.lastObservedGen) {
                     if (g_app.shared.IsValid()) {
+                        const uint32_t oldTier = ComputeHanjaBoostTier(g_app.editingCfg, g_app.generalSettings.chromiumBoostMode);
                         g_app.editingCfg = g_app.shared.Get()->config;
+                        g_app.generalSettings.chromiumBoostMode = g_app.shared.GetChromiumBoostMode();
+                        const uint32_t newTier = ComputeHanjaBoostTier(g_app.editingCfg, g_app.generalSettings.chromiumBoostMode);
+                        if (oldTier != newTier) {
+                            g_app.ebdtSummaryLoaded = false;
+                        }
                         g_app.previewDirty = true;
                     }
                     // Also check if CLI updated language or UI theme preference on disk
@@ -4246,6 +4285,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
             g_app.shared.SetTraceLogEnabled(g_app.generalSettings.enableTraceLog);
         }
         g_app.editingCfg = g_app.shared.Get()->config;
+        g_app.generalSettings.chromiumBoostMode = g_app.shared.GetChromiumBoostMode();
         g_app.lastObservedGen = static_cast<uint32_t>(g_app.shared.Get()->generation);
     }
 

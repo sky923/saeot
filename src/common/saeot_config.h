@@ -7,11 +7,12 @@
 namespace saeot {
 
 struct SaeotGeneralSettings {
-    bool         enabled        = true;
-    std::wstring language       = L"auto"; // "auto", "ko", "en", or any lang/*.lang code
-    bool         applyToTray    = true;    // true = apply macOS font rendering to saeot Settings & tray UI itself
-    bool         enableTraceLog = false;   // false = errors-only log (default); true = also record full attempt/info trace
-    std::wstring uiTheme        = L"auto"; // "auto" (follow system), "light", or "dark"
+    bool                   enabled           = true;
+    std::wstring           language          = L"auto"; // "auto", "ko", "en", or any lang/*.lang code
+    bool                   applyToTray       = true;    // true = apply macOS font rendering to saeot Settings & tray UI itself
+    bool                   enableTraceLog    = false;   // false = errors-only log (default); true = also record full attempt/info trace
+    std::wstring           uiTheme           = L"auto"; // "auto" (follow system), "light", or "dark"
+    SaeotChromiumBoostMode chromiumBoostMode = kChromiumBoostHanjaOnly; // Chromium CIG boost scope: hanja (default) | all | off
 };
 
 // System shared data dir (%ProgramData%\saeot) and user-writable data dir (%LOCALAPPDATA%\saeot)
@@ -35,12 +36,17 @@ bool SaveConfigToIni(
     const std::vector<std::wstring>& userExclusions = {},
     const SaeotGeneralSettings* general = nullptr);
 
-// Convenience helpers for persisting active toggle, language & UI theme across restarts
+// Convenience helpers for persisting active toggle, language, UI theme & Chromium boost mode across restarts
 bool SaveEnabledStateToIni(bool enabled);
 bool SaveLanguageToIni(const std::wstring& langPref);
 std::wstring LoadLanguageFromIni();
 bool SaveUiThemeToIni(const std::wstring& themePref);
 std::wstring LoadUiThemeFromIni();
+bool ParseChromiumBoostMode(const std::wstring& raw, SaeotChromiumBoostMode& outMode);
+std::wstring ChromiumBoostModeToKey(SaeotChromiumBoostMode mode);
+std::wstring ChromiumBoostModeToName(SaeotChromiumBoostMode mode);
+bool SaveChromiumBoostModeToIni(SaeotChromiumBoostMode mode);
+SaeotChromiumBoostMode LoadChromiumBoostModeFromIni();
 
 // Normalizes user input ("auto"/"system"/"default" -> "auto", "light" -> "light", "dark" -> "dark", invalid -> "")
 std::wstring NormalizeUiThemePreference(const std::wstring& rawPref);
@@ -113,11 +119,28 @@ bool StripEbdtFromSfntBuffer(std::vector<uint8_t>& fontBytes);
 // ZERO non-color embedded bitmap tables (EBDT/EBLC/EBSC/bdat/bloc).
 bool VerifyStrippedEbdtMirrorFile(const std::wstring& mirrorPath);
 
+// Applies subtle macOS-like optical 'glyf' stem darkening ONLY to CJK Ideograph (Hanja/Kanji)
+// simple glyphs (U+3400..U+4DBF, U+4E00..U+9FFF, U+F900..U+FAFF, U+20000..U+2FA1F, excluding any
+// GID also mapped to non-Hanja), leaving Hangul, Kana, Latin, digits, and Bold faces untouched.
+// Optionally strips EBDT/EBLC tables and/or clears 'gasp' grid-fitting (0x000A) in the same rebuild.
+// Returns true iff at least one Hanja glyph was safely emboldened and the SFNT buffer was rebuilt.
+bool ApplyHanjaGlyfBoostToSfntBuffer(
+    std::vector<uint8_t>& fontBytes,
+    uint32_t hanjaBoostTier,
+    bool stripEbdt,
+    bool stripGaspGridfit,
+    uint32_t* outBoostedGlyphs = nullptr);
+
 // Ensures an EBDT-stripped mirror copy of srcFontPath exists in saeot's cache directory
 // (without ever modifying C:\Windows\Fonts!) with AppContainer/LPAC read ACLs so Chromium/Edge
 // DWriteFontProxyImpl / FontDataServiceImpl can pass it safely to CIG-protected renderers.
 // Set forceRebuild=true to regenerate the mirror file & re-apply AppContainer/LPAC ACLs cleanly.
-bool EnsureEbdtStrippedFontCopy(const std::wstring& srcFontPath, std::wstring& outStrippedPath, bool forceRebuild = false);
+// When hanjaBoostTier (1..3) is non-zero, also applies Hanja-only optical 'glyf' stem darkening.
+bool EnsureEbdtStrippedFontCopy(
+    const std::wstring& srcFontPath,
+    std::wstring& outStrippedPath,
+    bool forceRebuild = false,
+    uint32_t hanjaBoostTier = 0);
 
 // Clears TrueType grid-fitting flags in the 'gasp' table (version 1, all ranges -> 0x000A:
 // GASP_DOGRAY | GASP_SYMMETRIC_SMOOTHING) in-place inside a TrueType TTF/TTC buffer while
@@ -128,25 +151,31 @@ bool StripGaspGridfitFromSfntBuffer(std::vector<uint8_t>& fontBytes);
 // 'gasp' table has version == 1 and every range behavior == 0x000A (unhinted symmetric grayscale).
 bool VerifyUnhintedGaspMirrorFile(const std::wstring& mirrorPath);
 
-// Lazily creates/verifies an unhinted 'gasp' mirror copy of a hinted TrueType font inside
+// Lazily creates/verifies a mirror copy of a non-EBDT TrueType font inside
 // %ProgramData%\saeot\unhint_cache\ (fallback %LOCALAPPDATA%\saeot\unhint_cache\) with
 // AppContainer/LPAC read ACLs so CIG-protected Chromium/Edge DirectWrite renderers draw smooth
-// macOS-like unhinted curves without ever touching C:\Windows\Fonts or disabling CIG.
-bool EnsureUnhintedGaspFontCopy(const std::wstring& srcFontPath, std::wstring& outMirrorPath, bool forceRebuild = false);
+// macOS-like unhinted curves and/or Hanja-only optical stem darkening without ever touching
+// C:\Windows\Fonts or disabling CIG.
+bool EnsureUnhintedGaspFontCopy(
+    const std::wstring& srcFontPath,
+    std::wstring& outMirrorPath,
+    bool forceRebuild = false,
+    uint32_t hanjaBoostTier = 0,
+    bool stripGaspGridfit = true);
 
 // Best-effort cleanup of cached font mirror files (used on cache rebuild & uninstall).
 void ClearUnhintedGaspCache();
 void ClearEbdtMirrorCache();
 
 // Inspects (and optionally caches) every installed system/user EBDT font and validates each mirror file.
-EbdtMirrorSummary InspectSystemEbdtMirrorStatus(bool ensureCached = false);
+EbdtMirrorSummary InspectSystemEbdtMirrorStatus(bool ensureCached = false, uint32_t hanjaBoostTier = 0);
 
 // Re-scans all installed system/user EBDT fonts, purges orphaned stale mirrors, rebuilds/re-verifies
 // every mirror copy with fresh AppContainer/LPAC ACLs, and returns the updated summary.
-EbdtMirrorSummary RebuildSystemEbdtCache();
+EbdtMirrorSummary RebuildSystemEbdtCache(uint32_t hanjaBoostTier = 0);
 
 // Pre-warms EBDT-stripped mirror copies for all installed system/user EBDT fonts.
 // Returns the number of verified EBDT-stripped mirror files ready on disk.
-size_t WarmupSystemEbdtCache();
+size_t WarmupSystemEbdtCache(uint32_t hanjaBoostTier = 0);
 
 } // namespace saeot

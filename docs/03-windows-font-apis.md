@@ -41,16 +41,16 @@ flowchart TD
 
 ---
 
-## 3. Chrome · Edge · WebView2 (CIG) 이중 보정 흐름
+## 3. Chrome · Edge · WebView2 (CIG) 이중 보정 및 한자 전용 `glyf` 보강 흐름
 
 ```mermaid
 flowchart LR
-    CFG["saeot 설정 변경\n프리셋 · 감마 · EBDT 무시"] --> SVC["saeot_svc.exe"]
-    SVC -->|"1. EBDT 제거 미러 사전 생성"| CACHE["%ProgramData%\\saeot\\ebdt_cache\\\n원본 C:\\Windows\\Fonts 무수정\nAppContainer + LPAC ACL"]
-    SVC -->|"2. 모니터별 감마·대비 동기화"| AVALON["HKCU\\...\\Avalon.Graphics\\DISPLAY*\nGammaLevel · EnhancedContrast\nClearTypeLevel · PixelStructure"]
+    CFG["saeot 설정 변경\n프리셋 · 크로미움 보강(hanja|all|off)\n힌팅 · EBDT 무시"] --> SVC["saeot_svc.exe"]
+    SVC -->|"1. EBDT 제거 + 무힌팅 gasp(0x000A)\n+ 한자(중/일) 전용 glyf 광학 획 보강"| CACHE["%ProgramData%\\saeot\\ebdt_cache\\ & unhint_cache\\\n원본 C:\\Windows\\Fonts 무수정\nAppContainer + LPAC ACL"]
+    SVC -->|"2. 모드별 모니터 감마·대비 동기화\n(hanja/off: 균형 1.73 | all: 전역 1.26)"| AVALON["HKCU\\...\\Avalon.Graphics\\DISPLAY*\nGammaLevel · EnhancedContrast\nClearTypeLevel · PixelStructure"]
 
     CACHE -->|"IDWriteLocalFontFileLoader 후킹"| BROWSER["비-CIG 브라우저 호스트\nmsedge.exe / chrome.exe\n(UI는 FreeType 직접 적용)"]
-    BROWSER -->|"DWriteFontProxy Mojo IPC"| CIG["CIG 보호 웹 렌더러\n(--type=renderer, DLL 미주입)"]
+    BROWSER -->|"DWriteFontProxy Mojo IPC\n+ CreateRenderingParams 동기화"| CIG["CIG 보호 웹 렌더러\n(--type=renderer, DLL 미주입)"]
     AVALON -->|"Skia + DirectWrite 공식 참조"| CIG
 ```
 
