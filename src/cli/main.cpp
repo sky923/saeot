@@ -173,10 +173,23 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
     }
 
     if (cmd == L"terms" || cmd == L"eula" || cmd == L"notice" || cmd == L"agreement") {
+        const char* titleKey = "terms.title";
+        const char* bodyKey  = "terms.body";
+        if (argc >= 3) {
+            const wchar_t* sub = argv[2];
+            if (_wcsicmp(sub, L"release") == 0 || _wcsicmp(sub, L"stable") == 0) {
+                titleKey = "terms.release.title";
+                bodyKey  = "terms.release.body";
+            } else if (_wcsicmp(sub, L"beta") == 0 || _wcsicmp(sub, L"unstable") == 0 ||
+                       _wcsicmp(sub, L"dev") == 0 || _wcsicmp(sub, L"develop") == 0) {
+                titleKey = "terms.beta.title";
+                bodyKey  = "terms.beta.body";
+            }
+        }
         PrintRawW(L"\n========================================================================\n");
-        PrintRawW(L"  " + i18n::Tr("terms.title") + L"\n");
+        PrintRawW(L"  " + i18n::Tr(titleKey) + L"\n");
         PrintRawW(L"========================================================================\n\n");
-        PrintRawW(i18n::Tr("terms.body") + L"\n\n");
+        PrintRawW(i18n::Tr(bodyKey) + L"\n\n");
         return 0;
     }
 
@@ -290,8 +303,13 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         }
 
         if (!autoYes) {
-            PrintRawW(ko ? L"\n  업그레이드를 진행하시겠습니까? (실험적 버전 약관 자동 동의) [Y/n]: "
-                         : L"\n  Proceed with upgrade? (Experimental User Terms auto-accepted) [Y/n]: ");
+            if (info.latestIsPreRelease) {
+                PrintRawW(ko ? L"\n  업그레이드를 진행하시겠습니까? (베타 버전 사용자 약관 자동 동의) [Y/n]: "
+                             : L"\n  Proceed with upgrade? (Beta Version User Terms auto-accepted) [Y/n]: ");
+            } else {
+                PrintRawW(ko ? L"\n  업그레이드를 진행하시겠습니까? (정식 버전 사용자 약관 자동 동의) [Y/n]: "
+                             : L"\n  Proceed with upgrade? (Release Version User Terms auto-accepted) [Y/n]: ");
+            }
             wchar_t ansBuf[16]{};
             if (fgetws(ansBuf, _countof(ansBuf), stdin)) {
                 wchar_t c = towlower(ansBuf[0]);

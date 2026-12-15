@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>사용자 약관 — 새옷 (saeot)</title>
-  <meta name="description" content="새옷(saeot) 실험적 버전 사용자 약관, 로컬 진단 로깅 고지, 암묵적 동의 및 오픈소스 라이선스." />
+  <meta name="description" content="새옷(saeot) 정식 버전(Release) 및 베타 버전(Beta) 사용자 약관, 로컬 오류 진단 로깅 고지, 암묵적 동의 및 오픈소스 라이선스." />
   <script>
     (function () {
       try {
@@ -44,55 +44,61 @@
     <section class="page-hero">
       <div class="container-narrow">
         <div class="page-hero-top">
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v1.5.3</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v1.5.4</span>
           <span class="badge" data-i18n="terms.p2">진단 로그 100% 로컬 저장</span>
           <span class="badge badge-green" data-i18n="terms.p3">사용 시 암묵적 동의</span>
         </div>
-        <h1 data-i18n="terms.hero.t">실험적 버전 안내 및 사용자 약관</h1>
-        <p data-i18n="terms.hero.d">본 약관은 설치 마법사(조용한 설치 포함) 및 환경설정 창 [사용자 약관...]에서도 동일하게 확인할 수 있습니다.</p>
+        <h1 data-i18n="terms.hero.t">사용자 약관 (정식 · 베타 버전)</h1>
+        <p data-i18n="terms.hero.d">설치 마법사(조용한 설치 포함), 환경설정 창 및 트레이 메뉴 [사용자 약관...]과 <code>saeot_cli terms</code>에서 현재 채널에 맞는 약관을 확인할 수 있습니다.</p>
       </div>
     </section>
 
     <section class="section section-alt">
       <div class="container-narrow">
+        <div class="section-head section-head-left">
+          <span class="eyebrow" data-i18n="terms.rel.eyebrow">RELEASE VERSION (STABLE CHANNEL)</span>
+          <h2 data-i18n="terms.rel.title">정식 버전 (Release) 사용자 약관</h2>
+          <p data-i18n="terms.rel.sub">안정화 검증을 거쳐 <code>master</code> 브랜치에서 배포되는 정식 릴리스에 적용됩니다.</p>
+        </div>
+
         <div class="terms-stack">
           <article class="term-card">
             <span class="term-num">01</span>
             <div>
-              <h3 data-i18n="terms.1.t">실험적 버전 성격</h3>
-              <p data-i18n="terms.1.b">새옷(saeot)은 현재 <strong>실험적 버전(Experimental Version)</strong>으로 배포되며, 다양한 Windows 11 환경 및 서드파티 프로그램과의 호환성 문제를 분석·개선하는 단계에 있습니다.</p>
+              <h3 data-i18n="terms.rel.1.t">정식 버전 안내 및 비파괴 동작 방식</h3>
+              <p data-i18n="terms.rel.1.b">새옷(saeot) <strong>정식 버전(Release)</strong>은 Windows 11에서 FreeType 기반 macOS 스타일 폰트 렌더링과 풀컬러 이모지를 제공하기 위해 안정화 검증을 거쳐 배포되는 릴리스입니다. 시스템 폰트 파일(<code>C:\Windows\Fonts</code>)은 일절 수정하지 않으며, 런타임 API 훅과 비파괴 EBDT 미러 캐시(<code>%ProgramData%\saeot\ebdt_cache</code>)로 동작합니다.</p>
             </div>
           </article>
 
           <article class="term-card">
             <span class="term-num">02</span>
             <div>
-              <h3 data-i18n="terms.2.t">호환성 위험과 프로젝트 목표</h3>
-              <p data-i18n="terms.2.b">사용 중 불특정 다수의 프로그램이 실행되지 않거나 강제 종료되거나 글자가 비정상적으로 렌더링될 수 있습니다. 새옷은 OS 커널·보안·시스템 보호 등 건드리면 안 되는 필수 제외 대상을 제외한 <strong>모든 프로그램에서 안정적으로 동작하는 것</strong>을 목표로 지속적으로 개선됩니다.</p>
+              <h3 data-i18n="terms.rel.2.t">호환성 범위 및 주의 사항</h3>
+              <p data-i18n="terms.rel.2.b">커널·보안·안티치트·시스템 보호 프로세스 등 필수 제외 대상을 제외한 일반 Windows 11 애플리케이션에서 안정적으로 동작하는 것을 목표로 합니다. 다만 OS 누적 업데이트, GPU 드라이버, 서드파티 보안 프로그램 또는 특수 렌더링 앱에서는 렌더링 이상이 발생할 수 있으며, 필요 시 설정의 제외 목록에 추가할 수 있습니다.</p>
             </div>
           </article>
 
           <article class="term-card">
             <span class="term-num">03</span>
             <div>
-              <h3 data-i18n="terms.3.t">로컬 진단 로깅 및 실시간 실패 알림</h3>
-              <p data-i18n="terms.3.b">호환성 문제 해결을 위해 프로세스 렌더링 시도 내역은 <code>%ProgramData%\saeot\logs\saeot_diag.jsonl</code>에, 경고·오류·예외 등 문제 내역은 별도의 <code>%ProgramData%\saeot\logs\saeot_errors.jsonl</code> 파일(권한 제한 시 <code>%LOCALAPPDATA%\saeot\logs\</code>)에 기록됩니다. 로그에는 프로세스 이름·경로·아키텍처·오류 코드 등 기술 정보가 포함되며 외부로 자동 전송되지 않습니다. 실패가 감지되면 설정 창과 트레이에서 즉시 알려주며, 언제든 열람하거나 초기화할 수 있습니다.</p>
+              <h3 data-i18n="terms.rel.3.t">로컬 진단 로깅 (오류 전용 기본 활성)</h3>
+              <p data-i18n="terms.rel.3.b">훅·렌더링 오류가 발생할 경우 <code>%ProgramData%\saeot\logs\saeot_errors.jsonl</code>(권한 제한 시 <code>%LOCALAPPDATA%\saeot\logs\</code>)에 프로세스 이름·경로·아키텍처·오류 코드 등 기술 진단 정보가 기록됩니다. 전체 추적 로그(<code>saeot_diag.jsonl</code>)는 기본 꺼짐이며 설정에서 선택 활성화할 수 있습니다. 모든 로그는 100% 로컬에만 저장되고 외부로 전송되지 않으며, 언제든 확인하거나 초기화(<code>saeot_cli logs clear</code>)할 수 있습니다.</p>
             </div>
           </article>
 
           <article class="term-card">
             <span class="term-num">04</span>
             <div>
-              <h3 data-i18n="terms.4.t">즉시 순정 복구 및 책임 제한</h3>
-              <p data-i18n="terms.4.b">문제가 발생하면 <code>Ctrl+Alt+Shift+F12</code> 단축키, <code>saeot_cli uninstall</code>, Windows 설정 [앱] 제거, 또는 Windows 안전 모드로 즉시 기본 폰트로 복귀할 수 있습니다. 본 소프트웨어는 있는 그대로(AS-IS) 제공되며, 실험적 버전 사용으로 인한 프로그램 오동작이나 데이터 손실에 대해 개발자는 법적 책임을 지지 않습니다.</p>
+              <h3 data-i18n="terms.rel.4.t">즉시 순정 복구 및 책임 제한</h3>
+              <p data-i18n="terms.rel.4.b">문제가 발생하면 <code>Ctrl+Alt+Shift+F12</code> 단축키, <code>saeot_cli stop</code>, <code>saeot_cli uninstall</code>, Windows 설정 [앱] 제거, 또는 Windows 안전 모드로 즉시 Windows 11 기본 폰트로 복귀할 수 있습니다. 본 소프트웨어는 MIT 라이선스로 있는 그대로(AS-IS) 제공되며, 사용 중 발생할 수 있는 프로그램 오동작이나 데이터 손실에 대해 개발자는 법적 책임을 지지 않습니다.</p>
             </div>
           </article>
 
           <article class="term-card highlight">
             <span class="term-num">05</span>
             <div>
-              <h3 data-i18n="terms.5.t">사용에 따른 암묵적 동의</h3>
-              <p data-i18n="terms.5.b">본 실험적 버전을 다운로드하여 설치·실행·사용하는 경우, 위 호환성 위험과 로컬 진단 로깅을 포함한 본 사용자 약관의 모든 내용에 <strong>암묵적으로 동의</strong>한 것으로 간주됩니다. 약관에 동의하지 않는 경우 즉시 사용을 중단하고 <code>saeot_cli uninstall</code>로 제거해 주세요.</p>
+              <h3 data-i18n="terms.rel.5.t">업데이트 채널 및 암묵적 동의</h3>
+              <p data-i18n="terms.rel.5.b">정식 버전은 기본적으로 안정 채널(<code>release</code>) 업데이트만 안내하며 설정·CLI에서 <code>beta</code> 채널로 전환할 수 있습니다. 본 소프트웨어를 설치·실행·사용하는 경우 위 약관의 모든 내용에 <strong>암묵적으로 동의</strong>한 것으로 간주됩니다. 동의하지 않는 경우 사용을 중단하고 <code>saeot_cli uninstall</code>로 제거해 주세요.</p>
             </div>
           </article>
         </div>
@@ -100,6 +106,58 @@
     </section>
 
     <section class="section">
+      <div class="container-narrow">
+        <div class="section-head section-head-left">
+          <span class="eyebrow" data-i18n="terms.beta.eyebrow">BETA VERSION (PRE-RELEASE CHANNEL)</span>
+          <h2 data-i18n="terms.beta.title">베타 버전 (Beta) 사용자 약관</h2>
+          <p data-i18n="terms.beta.sub">신규 기능과 호환성 개선 사항을 먼저 시험하는 <code>develop</code> 사전 배포 빌드에 적용됩니다.</p>
+        </div>
+
+        <div class="terms-stack">
+          <article class="term-card">
+            <span class="term-num">B1</span>
+            <div>
+              <h3 data-i18n="terms.beta.1.t">베타(프리릴리스) 버전 안내</h3>
+              <p data-i18n="terms.beta.1.b">새옷(saeot) <strong>베타 버전(Beta / develop 채널)</strong>은 차기 정식 버전에 포함될 신규 기능과 호환성 개선 사항을 먼저 시험하는 사전 배포 빌드입니다. 정식 버전과 달리 기능·설정·동작 방식이 예고 없이 변경되거나 미완성 동작이 포함될 수 있습니다.</p>
+            </div>
+          </article>
+
+          <article class="term-card">
+            <span class="term-num">B2</span>
+            <div>
+              <h3 data-i18n="terms.beta.2.t">높은 호환성·안정성 위험 고지</h3>
+              <p data-i18n="terms.beta.2.b">베타 버전 사용 중에는 정식 버전보다 더 높은 빈도로 프로그램 실행 실패, 강제 종료(크래시), 타이틀바·UI 어긋남 또는 비정상적인 폰트 렌더링이 발생할 수 있습니다. 중요한 업무 환경이나 데이터 무결성이 필수적인 시스템에서는 <strong>정식 버전(<code>release</code> 채널)</strong> 사용을 권장합니다.</p>
+            </div>
+          </article>
+
+          <article class="term-card">
+            <span class="term-num">B3</span>
+            <div>
+              <h3 data-i18n="terms.beta.3.t">로컬 진단 로깅 및 문제 제보</h3>
+              <p data-i18n="terms.beta.3.b">베타 테스트 중 발생하는 호환성 문제를 신속히 파악하고 수정할 수 있도록, 훅·렌더링 실패 시 <code>%ProgramData%\saeot\logs\saeot_errors.jsonl</code>에 기술 진단 정보가 로컬 기록됩니다. 외부 서버로 자동 전송되지 않으며, 이슈 제보 시 직접 첨부하여 품질 개선에 기여할 수 있습니다.</p>
+            </div>
+          </article>
+
+          <article class="term-card">
+            <span class="term-num">B4</span>
+            <div>
+              <h3 data-i18n="terms.beta.4.t">즉시 복구 및 책임 제한</h3>
+              <p data-i18n="terms.beta.4.b">이상 동작 발생 시 <code>Ctrl+Alt+Shift+F12</code>, <code>saeot_cli stop</code>, 정식 버전 재설치 또는 Windows 안전 모드로 즉시 기본 폰트로 복귀할 수 있습니다. 베타 버전은 있는 그대로(AS-IS) 제공되며, 테스트 중 발생하는 프로그램 오동작·시스템 불안정·데이터 손실에 대해 개발자는 법적 책임을 지지 않습니다.</p>
+            </div>
+          </article>
+
+          <article class="term-card highlight">
+            <span class="term-num">B5</span>
+            <div>
+              <h3 data-i18n="terms.beta.5.t">베타 사용에 따른 암묵적 동의</h3>
+              <p data-i18n="terms.beta.5.b">베타 버전을 설치·실행·사용하거나 업데이트 채널을 <code>beta</code>로 전환하여 업그레이드하는 경우, 사전 배포 성격과 높은 호환성 위험 및 로컬 진단 로깅을 포함한 위 베타 약관의 모든 내용에 <strong>암묵적으로 동의</strong>한 것으로 간주됩니다. 동의하지 않는 경우 정식 버전으로 전환하거나 <code>saeot_cli uninstall</code>로 제거해 주세요.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt">
       <div class="container-narrow">
         <div class="section-head section-head-left">
           <span class="eyebrow" data-i18n="terms.lic.eyebrow">OPEN SOURCE LICENSES</span>

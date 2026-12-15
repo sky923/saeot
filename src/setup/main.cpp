@@ -439,7 +439,7 @@ void RegisterSystemInstallMetadata(const std::wstring& installDir, uint64_t tota
     HKEY hUninst = nullptr;
     if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\saeot",
             0, nullptr, 0, KEY_WRITE | KEY_WOW64_64KEY, nullptr, &hUninst, nullptr) == ERROR_SUCCESS) {
-        setSz(hUninst, L"DisplayName", L"새옷 (saeot) [Experimental]");
+        setSz(hUninst, L"DisplayName", kAppIsBetaBuild ? L"새옷 (saeot) [Beta]" : L"새옷 (saeot)");
         setSz(hUninst, L"DisplayVersion", kAppVersionW);
         setSz(hUninst, L"Publisher", L"saeot");
         setSz(hUninst, L"URLInfoAbout", L"https://sky923.github.io/saeot/");
@@ -844,11 +844,20 @@ LRESULT CALLBACK SetupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 WS_CHILD | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                 0, 0, 100, 100, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlTermsEdit)), g_st.hInst, nullptr);
 
-            const wchar_t* chkText = g_st.opts.silent
-                ? (g_st.korean ? L"실험적 버전 사용자 약관에 자동 동의되었습니다 (조용한 설치 모드)"
-                               : L"Experimental Version User Terms auto-accepted (Silent Install Mode)")
-                : (g_st.korean ? L"위 실험적 버전 안내 및 사용자 약관의 모든 내용에 동의합니다 (필수)"
-                               : L"I agree to all terms of the Experimental Version User Terms above (Required)");
+            const wchar_t* chkText = nullptr;
+            if (g_st.opts.silent) {
+                chkText = kAppIsBetaBuild
+                    ? (g_st.korean ? L"베타 버전 사용자 약관에 자동 동의되었습니다 (조용한 설치 모드)"
+                                   : L"Beta Version User Terms auto-accepted (Silent Install Mode)")
+                    : (g_st.korean ? L"정식 버전 사용자 약관에 자동 동의되었습니다 (조용한 설치 모드)"
+                                   : L"Release Version User Terms auto-accepted (Silent Install Mode)");
+            } else {
+                chkText = kAppIsBetaBuild
+                    ? (g_st.korean ? L"위 베타 버전 안내 및 사용자 약관의 모든 내용에 동의합니다 (필수)"
+                                   : L"I agree to all terms of the Beta Version User Terms above (Required)")
+                    : (g_st.korean ? L"위 정식 버전 사용자 약관의 모든 내용에 동의합니다 (필수)"
+                                   : L"I agree to all terms of the Release Version User Terms above (Required)");
+            }
             HWND hChk = CreateWindowW(L"BUTTON", chkText, WS_CHILD | BS_AUTOCHECKBOX | WS_TABSTOP,
                 0, 0, 100, 24, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlAgreeChk)), g_st.hInst, nullptr);
             if (g_st.opts.silent) {
@@ -958,15 +967,27 @@ LRESULT CALLBACK SetupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 sub   = g_st.korean ? L"백그라운드 엔진을 중지하고 Windows 11 순정 폰트 상태로 복원합니다."
                                     : L"Stopping engine and restoring Windows 11 native font rendering.";
             } else if (g_st.opts.silent) {
-                title = g_st.korean ? L"새옷 (saeot) 자동 설치 — 실험적 버전 약관 자동 동의됨"
-                                    : L"saeot Silent Setup — Experimental Terms Auto-Accepted";
-                sub   = g_st.korean ? L"조용한 설치 모드입니다. 아래 실험적 버전 사용자 약관에 자동 동의하고 시스템에 설치합니다."
-                                    : L"Silent installation mode: Experimental Version User Terms are displayed and auto-accepted.";
+                title = kAppIsBetaBuild
+                    ? (g_st.korean ? L"새옷 (saeot) 자동 설치 — 베타 버전 약관 자동 동의됨"
+                                   : L"saeot Silent Setup — Beta Terms Auto-Accepted")
+                    : (g_st.korean ? L"새옷 (saeot) 자동 설치 — 정식 버전 약관 자동 동의됨"
+                                   : L"saeot Silent Setup — Release Terms Auto-Accepted");
+                sub   = kAppIsBetaBuild
+                    ? (g_st.korean ? L"조용한 설치 모드입니다. 아래 베타 버전 사용자 약관에 자동 동의하고 시스템에 설치합니다."
+                                   : L"Silent installation mode: Beta Version User Terms are displayed and auto-accepted.")
+                    : (g_st.korean ? L"조용한 설치 모드입니다. 아래 정식 버전 사용자 약관에 자동 동의하고 시스템에 설치합니다."
+                                   : L"Silent installation mode: Release Version User Terms are displayed and auto-accepted.");
             } else if (g_st.page == 0) {
-                title = g_st.korean ? L"새옷 (saeot) 실험적 버전 — 사용자 약관 동의"
-                                    : L"saeot Experimental Version — User Terms Agreement";
-                sub   = g_st.korean ? L"1/3 단계 · 설치를 진행하려면 아래 실험적 버전 약관을 확인하고 동의해 주세요."
-                                    : L"Step 1 of 3 · Please review and accept the Experimental Version User Terms.";
+                title = kAppIsBetaBuild
+                    ? (g_st.korean ? L"새옷 (saeot) 베타 버전 — 사용자 약관 동의"
+                                   : L"saeot Beta Version — User Terms Agreement")
+                    : (g_st.korean ? L"새옷 (saeot) 정식 버전 — 사용자 약관 동의"
+                                   : L"saeot Release Version — User Terms Agreement");
+                sub   = kAppIsBetaBuild
+                    ? (g_st.korean ? L"1/3 단계 · 설치를 진행하려면 아래 베타 버전 약관을 확인하고 동의해 주세요."
+                                   : L"Step 1 of 3 · Please review and accept the Beta Version User Terms.")
+                    : (g_st.korean ? L"1/3 단계 · 설치를 진행하려면 아래 정식 버전 약관을 확인하고 동의해 주세요."
+                                   : L"Step 1 of 3 · Please review and accept the Release Version User Terms.");
             } else if (g_st.page == 1) {
                 title = g_st.korean ? L"설치 위치 선택 (관리자 권한)" : L"Choose Install Location (Administrator)";
                 sub   = g_st.korean ? L"2/3 단계 · 기본 경로(C:\\Program Files\\saeot)를 사용하거나 원하는 폴더를 지정하세요."
@@ -1178,8 +1199,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
 
     if (g_st.opts.silent) {
         PrintConsoleW(L"\n========================================================================\n");
-        PrintConsoleW(g_st.korean ? L"  새옷 (saeot) 조용한 설치 — 실험적 버전 사용자 약관 (자동 동의됨)\n"
-                                  : L"  saeot Silent Setup — Experimental Version User Terms (Auto-Accepted)\n");
+        PrintConsoleW(kAppIsBetaBuild
+            ? (g_st.korean ? L"  새옷 (saeot) 조용한 설치 — 베타 버전 사용자 약관 (자동 동의됨)\n"
+                           : L"  saeot Silent Setup — Beta Version User Terms (Auto-Accepted)\n")
+            : (g_st.korean ? L"  새옷 (saeot) 조용한 설치 — 정식 버전 사용자 약관 (자동 동의됨)\n"
+                           : L"  saeot Silent Setup — Release Version User Terms (Auto-Accepted)\n"));
         PrintConsoleW(L"========================================================================\n");
         PrintConsoleW(i18n::Tr("terms.body") + L"\n\n");
         PrintConsoleW((g_st.korean ? L"[자동 동의됨] 설치 경로: " : L"[Auto-Accepted] Install Directory: ") + g_st.opts.installDir + L"\n");
@@ -1224,7 +1248,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
 
     std::wstring winTitle = g_st.opts.uninstall
         ? (g_st.korean ? L"새옷 (saeot) 제거" : L"Uninstall saeot")
-        : (g_st.korean ? L"새옷 (saeot) 설치 [실험적 버전]" : L"saeot Setup [Experimental Version]");
+        : (kAppIsBetaBuild
+            ? (g_st.korean ? L"새옷 (saeot) 설치 [베타 버전]" : L"saeot Setup [Beta Version]")
+            : (g_st.korean ? L"새옷 (saeot) 설치 [정식 버전]" : L"saeot Setup [Release Version]"));
 
     HWND hwnd = CreateWindowExW(
         0, wc.lpszClassName, winTitle.c_str(),

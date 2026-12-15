@@ -62,22 +62,11 @@ enum TrayVisualState {
 enum MenuCmd : UINT {
     kCmdToggleActive     = 1001,
     kCmdOpenPreview      = 1002,
-    kCmdPresetSequoia          = 1010,
-    kCmdPresetLight            = 1011,
-    kCmdPresetStrong           = 1012,
-    kCmdPresetClassic          = 1013,
-    kCmdPresetClassicGrayscale = 1014,
-    kCmdPixelGrayscale   = 1030,
-    kCmdPixelLcdRgb      = 1031,
-    kCmdPixelLcdBgr      = 1032,
-    kCmdPixelAliased     = 1033,
-    kCmdResetDefaults    = 1040,
     kCmdShowDiagLog      = 1045,
     kCmdShowTerms        = 1046,
     kCmdCheckUpdate      = 1047,
     kCmdEmergencyStop    = 1020,
-    kCmdStopAll          = 1021,
-    kCmdExitTrayOnly     = 1099
+    kCmdStopAll          = 1021
 };
 
 enum CtrlId : int {
@@ -1929,12 +1918,283 @@ void ShowDiagLogDialog(HWND owner) {
     }
 }
 
+// ============================================================================
+// Custom Window 2B: Per-Monitor V2 Dark-Mode-Aware User Terms Dialog
+// ============================================================================
+struct TermsDialogState {
+    HWND owner = nullptr;
+    HWND hwndEdit = nullptr;
+    HWND hwndBtnCopy = nullptr;
+    HWND hwndBtnOk = nullptr;
+    HFONT fontNormal = nullptr;
+    HFONT fontBold = nullptr;
+    HFONT fontSmall = nullptr;
+    UINT dpi = 96;
+    std::wstring termsTextRaw;
+    std::wstring termsTextCrlf;
+
+    enum Ctrl : int {
+        kEdit    = 3251,
+        kBtnCopy = 3252,
+        kBtnOk   = 3253
+    };
+    static constexpr UINT_PTR kCopyFlashTimerId = 9102;
+
+    void CreateFonts(UINT newDpi) {
+        if (newDpi == 0) newDpi = 96;
+        dpi = newDpi;
+        if (fontNormal) DeleteObject(fontNormal);
+        if (fontBold)   DeleteObject(fontBold);
+        if (fontSmall)  DeleteObject(fontSmall);
+        fontNormal = CreateFontW(-ScaleDpi(13, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        fontBold = CreateFontW(-ScaleDpi(15, dpi), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        fontSmall = CreateFontW(-ScaleDpi(12, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    }
+
+    ~TermsDialogState() {
+        if (fontNormal) DeleteObject(fontNormal);
+        if (fontBold)   DeleteObject(fontBold);
+        if (fontSmall)  DeleteObject(fontSmall);
+    }
+
+    void ApplyFonts() {
+        if (hwndEdit)    SendMessageW(hwndEdit,    WM_SETFONT, reinterpret_cast<WPARAM>(fontNormal), TRUE);
+        if (hwndBtnCopy) SendMessageW(hwndBtnCopy, WM_SETFONT, reinterpret_cast<WPARAM>(fontNormal), TRUE);
+        if (hwndBtnOk)   SendMessageW(hwndBtnOk,   WM_SETFONT, reinterpret_cast<WPARAM>(fontNormal), TRUE);
+    }
+
+    void Layout(HWND hwnd) {
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        const int W = rc.right - rc.left;
+        const int H = rc.bottom - rc.top;
+        const int m = ScaleDpi(16, dpi);
+        const int contentW = std::max<int>(ScaleDpi(320, dpi), W - m * 2);
+        const int bannerBottom = ScaleDpi(74, dpi);
+        const int footerH = ScaleDpi(34, dpi);
+        const int gap = ScaleDpi(12, dpi);
+        const int btnY = H - m - footerH;
+        const int editTop = bannerBottom + ScaleDpi(10, dpi);
+        const int editH = std::max<int>(ScaleDpi(160, dpi), btnY - gap - editTop);
+
+        if (hwndEdit) {
+            SetWindowPos(hwndEdit, nullptr, m, editTop, contentW, editH, SWP_NOZORDER);
+            SendMessageW(hwndEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
+                         MAKELPARAM(ScaleDpi(10, dpi), ScaleDpi(10, dpi)));
+        }
+        const int copyW = ScaleDpi(118, dpi);
+        const int okW   = ScaleDpi(96, dpi);
+        if (hwndBtnCopy) SetWindowPos(hwndBtnCopy, nullptr, m, btnY, copyW, footerH, SWP_NOZORDER);
+        if (hwndBtnOk)   SetWindowPos(hwndBtnOk,   nullptr, W - m - okW, btnY, okW, footerH, SWP_NOZORDER);
+    }
+};
+
+std::wstring ConvertLfToCrlf(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size() + 64);
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == L'\n' && (i == 0 || s[i - 1] != L'\r')) {
+            out += L"\r\n";
+        } else {
+            out += s[i];
+        }
+    }
+    return out;
+}
+
+LRESULT CALLBACK TermsDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* st = reinterpret_cast<TermsDialogState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_CREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            st = reinterpret_cast<TermsDialogState*>(cs->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(st));
+            st->CreateFonts(GetDpiForWindow(hwnd));
+            ApplyWin11DialogChrome(hwnd);
+
+            st->hwndEdit = CreateWindowExW(
+                WS_EX_CLIENTEDGE, L"EDIT", st->termsTextCrlf.c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+                0, 0, 100, 100, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(TermsDialogState::kEdit)), g_app.hInst, nullptr);
+
+            st->hwndBtnCopy = CreateWindowW(
+                L"BUTTON", i18n::Tr("gui.terms.btn_copy").c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                0, 0, 100, 32, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(TermsDialogState::kBtnCopy)), g_app.hInst, nullptr);
+
+            st->hwndBtnOk = CreateWindowW(
+                L"BUTTON", i18n::Tr("gui.terms.btn_ok").c_str(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                0, 0, 96, 32, hwnd,
+                reinterpret_cast<HMENU>(static_cast<INT_PTR>(TermsDialogState::kBtnOk)), g_app.hInst, nullptr);
+
+            st->ApplyFonts();
+            st->Layout(hwnd);
+            ApplyThemeToWindowAndChildren(hwnd, g_app.uiDarkMode);
+            return 0;
+        }
+        case WM_DPICHANGED: {
+            if (st) {
+                UINT newDpi = HIWORD(wParam);
+                if (newDpi >= 96u) {
+                    st->CreateFonts(newDpi);
+                    st->ApplyFonts();
+                    if (const RECT* suggested = reinterpret_cast<const RECT*>(lParam)) {
+                        SetWindowPos(hwnd, nullptr,
+                            suggested->left, suggested->top,
+                            suggested->right - suggested->left, suggested->bottom - suggested->top,
+                            SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                    st->Layout(hwnd);
+                    InvalidateRect(hwnd, nullptr, TRUE);
+                }
+            }
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return EraseWindowWithThemeBg(hwnd, reinterpret_cast<HDC>(wParam)) ? 1 : 0;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLOREDIT: {
+            LRESULT res = 0;
+            if (HandleThemedControlColor(msg, wParam, lParam, res)) return res;
+            break;
+        }
+        case WM_GETMINMAXINFO: {
+            auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
+            UINT dpi = st ? st->dpi : GetDpiForWindow(hwnd);
+            mmi->ptMinTrackSize.x = ScaleDpi(560, dpi);
+            mmi->ptMinTrackSize.y = ScaleDpi(420, dpi);
+            return 0;
+        }
+        case WM_SIZE:
+            if (st) {
+                st->Layout(hwnd);
+                InvalidateRect(hwnd, nullptr, TRUE);
+            }
+            return 0;
+        case WM_TIMER:
+            if (st && wParam == TermsDialogState::kCopyFlashTimerId) {
+                KillTimer(hwnd, TermsDialogState::kCopyFlashTimerId);
+                if (st->hwndBtnCopy) {
+                    SetWindowTextW(st->hwndBtnCopy, i18n::Tr("gui.terms.btn_copy").c_str());
+                }
+                return 0;
+            }
+            break;
+        case WM_COMMAND: {
+            if (!st) break;
+            int id = LOWORD(wParam);
+            if (id == TermsDialogState::kBtnOk || id == IDOK || id == IDCANCEL) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (id == TermsDialogState::kBtnCopy) {
+                if (CopyWideTextToClipboard(hwnd, st->termsTextRaw)) {
+                    SetWindowTextW(st->hwndBtnCopy, i18n::Tr("gui.terms.btn_copied").c_str());
+                    SetTimer(hwnd, TermsDialogState::kCopyFlashTimerId, 1600, nullptr);
+                }
+                return 0;
+            }
+            break;
+        }
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            if (st) {
+                RECT rc{};
+                GetClientRect(hwnd, &rc);
+                const UINT dpi = st->dpi;
+                const int m = ScaleDpi(16, dpi);
+                const int contentW = std::max<int>(ScaleDpi(320, dpi), (rc.right - rc.left) - m * 2);
+
+                UiPalette pal = GetActiveUiPalette(g_app.uiDarkMode);
+                SemanticCardColors card = GetSemanticCardColors(
+                    kAppIsBetaBuild ? CardTone::Amber : CardTone::Emerald, g_app.uiDarkMode);
+
+                std::wstring headline = i18n::TrFmt(
+                    kAppIsBetaBuild ? "gui.terms.badge_beta" : "gui.terms.badge_release",
+                    kAppVersionW);
+                std::wstring sub = i18n::Tr(
+                    kAppIsBetaBuild ? "gui.terms.sub_beta" : "gui.terms.sub_release");
+
+                const int top = ScaleDpi(14, dpi);
+                const int h = ScaleDpi(60, dpi);
+                HBRUSH br = CreateSolidBrush(card.bg);
+                HPEN pn = CreatePen(PS_SOLID, 1, card.border);
+                HGDIOBJ oldBr = SelectObject(hdc, br);
+                HGDIOBJ oldPn = SelectObject(hdc, pn);
+                RoundRect(hdc, m, top, m + contentW, top + h, ScaleDpi(10, dpi), ScaleDpi(10, dpi));
+                SelectObject(hdc, oldBr); SelectObject(hdc, oldPn);
+                DeleteObject(br); DeleteObject(pn);
+
+                HBRUSH dBr = CreateSolidBrush(card.dot);
+                HPEN dPn = CreatePen(PS_SOLID, 1, card.dot);
+                oldBr = SelectObject(hdc, dBr); oldPn = SelectObject(hdc, dPn);
+                Ellipse(hdc, m + ScaleDpi(15, dpi), top + ScaleDpi(14, dpi), m + ScaleDpi(27, dpi), top + ScaleDpi(26, dpi));
+                SelectObject(hdc, oldBr); SelectObject(hdc, oldPn);
+                DeleteObject(dBr); DeleteObject(dPn);
+
+                SetBkMode(hdc, TRANSPARENT);
+                HGDIOBJ oldFont = SelectObject(hdc, st->fontBold);
+                SetTextColor(hdc, card.title);
+                RECT rHead{ m + ScaleDpi(36, dpi), top + ScaleDpi(8, dpi), m + contentW - ScaleDpi(12, dpi), top + ScaleDpi(31, dpi) };
+                DrawTextW(hdc, headline.c_str(), -1, &rHead, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                SelectObject(hdc, st->fontSmall);
+                SetTextColor(hdc, pal.subText);
+                RECT rSub{ m + ScaleDpi(36, dpi), top + ScaleDpi(33, dpi), m + contentW - ScaleDpi(12, dpi), top + ScaleDpi(54, dpi) };
+                DrawTextW(hdc, sub.c_str(), -1, &rSub, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                SelectObject(hdc, oldFont);
+            }
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
 void ShowUserTermsDialog(HWND owner) {
-    MessageBoxW(
-        owner,
-        i18n::Tr("terms.body").c_str(),
-        i18n::Tr("terms.title").c_str(),
-        MB_OK | MB_ICONINFORMATION);
+    SyncUiThemeState(false);
+
+    WNDCLASSEXW wc{};
+    wc.cbSize        = sizeof(wc);
+    wc.lpfnWndProc   = TermsDialogWndProc;
+    wc.hInstance     = g_app.hInst;
+    wc.hIcon         = g_app.balloonIconInfo ? g_app.balloonIconInfo : g_app.iconActive;
+    wc.hIconSm       = g_app.iconActive;
+    wc.hCursor       = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.lpszClassName = L"SaeotUserTermsDialogClass";
+    RegisterClassExW(&wc);
+
+    TermsDialogState state{};
+    state.owner         = owner;
+    state.termsTextRaw  = i18n::Tr("terms.body");
+    state.termsTextCrlf = ConvertLfToCrlf(state.termsTextRaw);
+
+    UINT dpi = (owner && IsWindow(owner) && IsWindowVisible(owner))
+        ? GetDpiForWindow(owner) : GetDpiForSystem();
+    if (dpi == 0) dpi = 96;
+    HWND hwndDlg = CreateWindowExW(
+        0, wc.lpszClassName, i18n::Tr("terms.title").c_str(),
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME,
+        CW_USEDEFAULT, CW_USEDEFAULT, ScaleDpi(740, dpi), ScaleDpi(560, dpi),
+        (owner && IsWindow(owner) && IsWindowVisible(owner)) ? owner : nullptr,
+        nullptr, g_app.hInst, &state);
+    if (!hwndDlg) return;
+
+    CenterDialogOnOwner(hwndDlg, (owner && IsWindow(owner) && IsWindowVisible(owner)) ? owner : nullptr);
+    RunModalOwnedWindow(hwndDlg, (owner && IsWindow(owner) && IsWindowVisible(owner)) ? owner : nullptr);
 }
 
 // ============================================================================
@@ -3051,49 +3311,6 @@ void EnableMacOSRendering() {
     }
 }
 
-void ApplyPreset(SaeotPreset preset) {
-    uint32_t keepTb   = g_app.editingCfg.enableTitlebarEmoji;
-    uint32_t keepEm   = g_app.editingCfg.enableColorEmoji;
-    uint32_t keepEbdt = g_app.editingCfg.ignoreEmbeddedBitmaps;
-    g_app.editingCfg = MakePresetConfig(preset);
-    g_app.editingCfg.enableTitlebarEmoji   = keepTb;
-    g_app.editingCfg.enableColorEmoji      = keepEm;
-    g_app.editingCfg.ignoreEmbeddedBitmaps = keepEbdt;
-    g_app.previewDirty = true;
-    if (g_app.shared.IsValid()) {
-        g_app.shared.UpdateConfig(g_app.editingCfg);
-    }
-    PersistCurrentSettings();
-    if (QueryVisualState() == kVisualActive && g_app.editingCfg.forceDisableClearType) {
-        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg, g_app.generalSettings.chromiumBoostMode);
-    }
-    BroadcastSystemFontRefresh();
-    UpdateTrayIconAndTitle();
-    if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
-        SyncPreviewControls(g_app.hwndPreview);
-        InvalidateRect(g_app.hwndPreview, nullptr, FALSE);
-    }
-}
-
-void ApplyPixelModeQuick(SaeotRenderMode mode) {
-    g_app.editingCfg.renderMode = mode;
-    g_app.editingCfg.preset = kPresetCustom;
-    g_app.previewDirty = true;
-    if (g_app.shared.IsValid()) {
-        g_app.shared.UpdateConfig(g_app.editingCfg);
-    }
-    PersistCurrentSettings();
-    if (QueryVisualState() == kVisualActive && g_app.editingCfg.forceDisableClearType) {
-        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_app.editingCfg, g_app.generalSettings.chromiumBoostMode);
-    }
-    BroadcastSystemFontRefresh();
-    UpdateTrayIconAndTitle();
-    if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
-        SyncPreviewControls(g_app.hwndPreview);
-        InvalidateRect(g_app.hwndPreview, nullptr, FALSE);
-    }
-}
-
 void PerformResetToDefaults(bool showNotification) {
     g_app.editingCfg = ResetConfigToDefaults(true);
     g_app.generalSettings.chromiumBoostMode = kChromiumBoostOff;
@@ -4196,36 +4413,9 @@ void ShowContextMenu(HWND hwnd) {
         : i18n::Tr("menu.diag");
     AppendMenuW(menu, MF_STRING, kCmdShowDiagLog, diagMenuStr.c_str());
     AppendMenuW(menu, MF_STRING, kCmdShowTerms, i18n::Tr("menu.terms").c_str());
-
-    HMENU styleMenu = CreatePopupMenu();
-    AppendMenuW(styleMenu, MF_STRING | (g_app.editingCfg.preset == kPresetMacOSClassicGrayscale ? MF_CHECKED : 0),
-                kCmdPresetClassicGrayscale, i18n::Tr("preset.classic_grayscale").c_str());
-    AppendMenuW(styleMenu, MF_STRING | (g_app.editingCfg.preset == kPresetMacOSSequoia ? MF_CHECKED : 0),
-                kCmdPresetSequoia, i18n::Tr("preset.sequoia").c_str());
-    AppendMenuW(styleMenu, MF_STRING | (g_app.editingCfg.preset == kPresetMacOSLight ? MF_CHECKED : 0),
-                kCmdPresetLight, i18n::Tr("preset.light").c_str());
-    AppendMenuW(styleMenu, MF_STRING | (g_app.editingCfg.preset == kPresetMacOSStrong ? MF_CHECKED : 0),
-                kCmdPresetStrong, i18n::Tr("preset.strong").c_str());
-    AppendMenuW(styleMenu, MF_STRING | (g_app.editingCfg.preset == kPresetMacOSClassic ? MF_CHECKED : 0),
-                kCmdPresetClassic, i18n::Tr("preset.classic").c_str());
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(styleMenu), i18n::Tr("menu.style").c_str());
-
-    HMENU pixelMenu = CreatePopupMenu();
-    AppendMenuW(pixelMenu, MF_STRING | (g_app.editingCfg.renderMode == kRenderModeMacOSGrayscale ? MF_CHECKED : 0),
-                kCmdPixelGrayscale, i18n::Tr("pixel.grayscale").c_str());
-    AppendMenuW(pixelMenu, MF_STRING | (g_app.editingCfg.renderMode == kRenderModeMacOSClassicLCD ? MF_CHECKED : 0),
-                kCmdPixelLcdRgb, i18n::Tr("pixel.rgb").c_str());
-    AppendMenuW(pixelMenu, MF_STRING | (g_app.editingCfg.renderMode == kRenderModeMacOSClassicLCDBGR ? MF_CHECKED : 0),
-                kCmdPixelLcdBgr, i18n::Tr("pixel.bgr").c_str());
-    AppendMenuW(pixelMenu, MF_STRING | (g_app.editingCfg.renderMode == kRenderModeAliasedMono ? MF_CHECKED : 0),
-                kCmdPixelAliased, i18n::Tr("pixel.aliased").c_str());
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(pixelMenu), i18n::Tr("menu.pixel").c_str());
-
-    AppendMenuW(menu, MF_STRING, kCmdResetDefaults, i18n::Tr("menu.reset").c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCmdEmergencyStop, i18n::Tr("menu.emergency").c_str());
     AppendMenuW(menu, MF_STRING, kCmdStopAll,       i18n::Tr("menu.stop_all").c_str());
-    AppendMenuW(menu, MF_STRING, kCmdExitTrayOnly,  i18n::Tr("menu.exit_tray").c_str());
 
     POINT pt{};
     GetCursorPos(&pt);
@@ -4418,16 +4608,6 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     else EnableMacOSRendering();
                     break;
                 case kCmdOpenPreview:    OpenOrFocusPreviewWindow(); break;
-                case kCmdPresetClassicGrayscale: ApplyPreset(kPresetMacOSClassicGrayscale); break;
-                case kCmdPresetSequoia:  ApplyPreset(kPresetMacOSSequoia); break;
-                case kCmdPresetLight:    ApplyPreset(kPresetMacOSLight); break;
-                case kCmdPresetStrong:   ApplyPreset(kPresetMacOSStrong); break;
-                case kCmdPresetClassic:  ApplyPreset(kPresetMacOSClassic); break;
-                case kCmdPixelGrayscale: ApplyPixelModeQuick(kRenderModeMacOSGrayscale); break;
-                case kCmdPixelLcdRgb:    ApplyPixelModeQuick(kRenderModeMacOSClassicLCD); break;
-                case kCmdPixelLcdBgr:    ApplyPixelModeQuick(kRenderModeMacOSClassicLCDBGR); break;
-                case kCmdPixelAliased:   ApplyPixelModeQuick(kRenderModeAliasedMono); break;
-                case kCmdResetDefaults:  PerformResetToDefaults(true); break;
                 case kCmdShowDiagLog:    ShowDiagLogDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
                 case kCmdCheckUpdate:    ShowUpdateCheckDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
                 case kCmdShowTerms:      ShowUserTermsDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
@@ -4435,16 +4615,6 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 case kCmdStopAll:
                     TriggerInstantRevertToNative(RevertNotifyMode::kStopAll);
                     StopBackgroundServiceCleanly();
-                    if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
-                        DestroyWindow(g_app.hwndPreview);
-                    }
-                    DestroyWindow(hwnd);
-                    break;
-                case kCmdExitTrayOnly:
-                    if (QueryVisualState() == kVisualActive) {
-                        ShowTrayBalloon(i18n::Tr("balloon.exit_tray.title"), i18n::Tr("balloon.exit_tray.msg"), NIIF_INFO);
-                        Sleep(120);
-                    }
                     if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
                         DestroyWindow(g_app.hwndPreview);
                     }

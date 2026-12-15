@@ -337,8 +337,12 @@ static void TestPersistenceResetAndI18n() {
         i18n::Tr("chromium_boost.hanja").find(L"중/일") == std::wstring::npos &&
         i18n::Tr("channel.release").find(L"Release") != std::wstring::npos &&
         i18n::Tr("channel.beta").find(L"Beta") != std::wstring::npos &&
-        i18n::Tr("terms.title").find(L"실험적 버전") != std::wstring::npos &&
-        i18n::Tr("terms.body").find(L"암묵적") != std::wstring::npos;
+        i18n::Tr("terms.release.title").find(L"정식 버전") != std::wstring::npos &&
+        i18n::Tr("terms.release.body").find(L"암묵적") != std::wstring::npos &&
+        i18n::Tr("terms.beta.title").find(L"베타 버전") != std::wstring::npos &&
+        i18n::Tr("terms.beta.body").find(L"사전 배포") != std::wstring::npos &&
+        i18n::Tr("terms.title") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.title" : "terms.release.title") &&
+        i18n::Tr("terms.body") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.body" : "terms.release.body");
     i18n::SetLanguage(L"en");
     const bool enOk =
         i18n::GetActiveLanguageCode() == L"en" &&
@@ -348,9 +352,13 @@ static void TestPersistenceResetAndI18n() {
         i18n::Tr("chromium_boost.hanja") == L"Hanja Only (Sharp Ideographs)" &&
         i18n::Tr("channel.release").find(L"Release") != std::wstring::npos &&
         i18n::Tr("channel.beta").find(L"Beta") != std::wstring::npos &&
-        i18n::Tr("terms.title").find(L"Experimental") != std::wstring::npos &&
-        i18n::Tr("terms.body").find(L"implicitly agree") != std::wstring::npos;
-    CHECK(koOk && enOk, "Built-in Korean/English localization (Channels, Hanja label & User Terms)");
+        i18n::Tr("terms.release.title").find(L"Release Version") != std::wstring::npos &&
+        i18n::Tr("terms.release.body").find(L"implicitly agree") != std::wstring::npos &&
+        i18n::Tr("terms.beta.title").find(L"Beta Version") != std::wstring::npos &&
+        i18n::Tr("terms.beta.body").find(L"pre-release") != std::wstring::npos &&
+        i18n::Tr("terms.title") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.title" : "terms.release.title") &&
+        i18n::Tr("terms.body") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.body" : "terms.release.body");
+    CHECK(koOk && enOk, "Built-in Korean/English localization (Channels, Hanja label & Release/Beta User Terms)");
 
     std::wstring tmpLang = std::wstring(tmpDir) + L"saeot_test_ja.lang";
     {
@@ -1843,6 +1851,59 @@ static void TestLiveHooksIntegration() {
                 pumpMsgs();
             }
             UnregisterClassW(dwc.lpszClassName, dwc.hInstance);
+        }
+
+        // 1c. Mixed-DPI Modal Dialog Drag Lockstep (PMv2 thread hosting DPI-Unaware/System-Aware MessageBox-style popup)
+        if (procSession != 0) {
+            WNDCLASSEXW mwc{ sizeof(mwc) };
+            mwc.lpfnWndProc = DefWindowProcW; mwc.hInstance = GetModuleHandleW(nullptr);
+            mwc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+            mwc.lpszClassName = L"SaeotMixedDpiModalDragTestClass";
+            RegisterClassExW(&mwc);
+
+            DPI_AWARENESS_CONTEXT savedCtx = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
+            HWND mixedWnd = CreateWindowExW(WS_EX_DLGMODALFRAME, mwc.lpszClassName, L"새옷 Mixed-DPI Terms Drag",
+                WS_POPUP | WS_CAPTION | WS_SYSMENU, 220, 180, 380, 180, nullptr, nullptr, mwc.hInstance, nullptr);
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+            if (mixedWnd) {
+                ShowWindow(mixedWnd, SW_SHOWNOACTIVATE);
+                UpdateWindow(mixedWnd);
+                // Pump >=120ms in PMv2 so the 50ms overlay watchdog timer ticks under mismatched thread DPI context!
+                pumpMsgs(6, 22);
+                HWND ov = findOwnedOverlay(mixedWnd);
+
+                SendMessageW(mixedWnd, WM_ENTERSIZEMOVE, 0, 0);
+                for (int step = 1; step <= 3; ++step) {
+                    DPI_AWARENESS_CONTEXT prev = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(mixedWnd));
+                    SetWindowPos(mixedWnd, nullptr, 220 + step * 55, 180 + step * 35, 0, 0,
+                                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    SetThreadDpiAwarenessContext(prev);
+                    pumpMsgs(2, 20);
+                }
+                SendMessageW(mixedWnd, WM_EXITSIZEMOVE, 0, 0);
+                pumpMsgs(5, 22);
+
+                ov = findOwnedOverlay(mixedWnd);
+                RECT winPm{}, ovPm{};
+                const bool haveRects = (ov != nullptr && IsWindowVisible(ov) &&
+                    GetWindowRect(mixedWnd, &winPm) && GetWindowRect(ov, &ovPm));
+                const bool ctxMatched = (ov != nullptr &&
+                    AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(ov), GetWindowDpiAwarenessContext(mixedWnd)));
+                const int relX = ovPm.left - winPm.left;
+                const int relY = ovPm.top  - winPm.top;
+                const bool aligned = haveRects && ctxMatched &&
+                    std::abs(relY) <= 4 &&
+                    relX >= 0 && relX <= 80 &&
+                    ovPm.right <= winPm.right &&
+                    (ovPm.right - ovPm.left) >= 24;
+                CHECK(aligned,
+                      "Mixed-DPI modal dialog (PMv2 host + Unaware dialog) keeps titlebar overlay 0-drift across drag & watchdog");
+                DestroyWindow(mixedWnd);
+                pumpMsgs();
+            }
+            if (savedCtx) SetThreadDpiAwarenessContext(savedCtx);
+            UnregisterClassW(mwc.lpszClassName, mwc.hInstance);
         }
 
         // 2. Custom conhost.exe-style WndProc (bypasses DefWindowProcW on move/size messages)

@@ -236,10 +236,19 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.ebdt.row_active"]       = L"● [미러 유효·선택됨]";
     m["gui.ebdt.row_standby"]      = L"○ [미러 캐시됨·대기]";
     m["gui.ebdt.row_invalid"]      = L"✗ [미러 누락/오류]";
-    m["gui.diag.ind_ok"]           = L"실험적 버전 · 감지된 렌더링 실패 없음 — 사용 시 사용자 약관에 암묵적 동의";
+    m["gui.diag.ind_ok"]           = kAppIsBetaBuild
+        ? L"베타 버전 (Beta) · 감지된 렌더링 실패 없음 — 사용 시 베타 사용자 약관에 암묵적 동의"
+        : L"정식 버전 (Release) · 감지된 렌더링 실패 없음 — 사용 시 정식 사용자 약관에 암묵적 동의";
     m["gui.diag.ind_alert"]        = L"호환성 문제 감지됨 (%zu건) · 최근: %s [%s] — 오른쪽에서 로그 확인";
     m["gui.diag.btn_log"]          = L"진단 로그...";
     m["gui.diag.btn_terms"]        = L"사용자 약관...";
+    m["gui.terms.badge_release"]   = L"정식 버전 (Release) · v%s";
+    m["gui.terms.badge_beta"]      = L"베타 버전 (Beta) · v%s";
+    m["gui.terms.sub_release"]     = L"안정화 검증을 거쳐 배포되는 정식 릴리스용 사용자 약관입니다.";
+    m["gui.terms.sub_beta"]        = L"신규 기능·호환성 개선을 먼저 시험하는 사전 배포(develop) 베타용 약관입니다.";
+    m["gui.terms.btn_copy"]        = L"약관 복사";
+    m["gui.terms.btn_copied"]      = L"복사됨 ✓";
+    m["gui.terms.btn_ok"]          = L"확인";
     m["gui.upd.btn_check"]         = L"업데이트 확인...";
     m["gui.upd.btn_avail"]         = L"업데이트 (v%s)";
     m["gui.upd.ind_avail"]         = L"★ [%s 채널] 새 업데이트: %s (%s) · 현재 v%s";
@@ -305,23 +314,44 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.diag.dlg_empty"]        = L"현재 감지된 렌더링·호환성 실패 로그가 없습니다.";
     m["gui.diag.dlg_hdr"]          = L"총 %zu건의 렌더링/호환성 실패가 감지되었습니다. (최근 %zu건 표시)\n오류 로그 파일: %s\n\n";
     m["gui.diag.dlg_actions"]      = L"";
-    m["terms.title"]               = L"새옷 (saeot) 실험적 버전 사용자 약관";
-    m["terms.body"]                =
-        L"[새옷 (saeot) 실험적 버전 사용자 약관]\n\n"
-        L"1. 실험적 버전 안내\n"
-        L"   새옷(saeot)은 현재 '실험적 버전(Experimental Version)'으로 제공되며, 다양한 Windows 11 환경 및 애플리케이션과의 호환성을 개선하는 과정에 있습니다.\n\n"
-        L"2. 호환성 위험 및 프로젝트 목표\n"
-        L"   실험적 버전 사용 중 불특정 다수의 프로그램에서 실행 실패, 크래시 또는 비정상적인 폰트 렌더링이 발생할 수 있습니다.\n"
-        L"   새옷의 목표는 커널·보안·시스템 보호 등 건드리면 안 되는 필수 제외 프로그램을 제외한 모든 일반 프로그램에서 안정적으로 동작하는 것입니다.\n\n"
-        L"3. 로컬 진단 로깅 (문제 해결 목적)\n"
-        L"   호환성 문제를 정확히 파악하고 해결할 수 있도록, 프로세스 렌더링 시도는 saeot_diag.jsonl에, 렌더링·훅 실패는 별도의 오류 전용 파일(saeot_errors.jsonl)에 구조화된 형식으로 기록됩니다.\n"
-        L"   기록 내용에는 프로세스 이름·경로·아키텍처·오류 코드 등 기술 진단 정보가 포함되며, 외부 서버로 자동 전송되지 않습니다. 사용자는 언제든 로그를 확인하거나 삭제('saeot_cli logs clear')할 수 있습니다.\n\n"
+    m["terms.release.title"]       = L"새옷 (saeot) 정식 버전 사용자 약관";
+    m["terms.release.body"]        =
+        L"[새옷 (saeot) 정식 버전 사용자 약관]\n\n"
+        L"1. 정식 버전 안내 및 동작 방식\n"
+        L"   새옷(saeot) 정식 버전(Release)은 Windows 11에서 FreeType 기반 macOS 스타일 폰트 렌더링과 풀컬러 이모지를 제공하기 위해 안정화 검증을 거쳐 배포되는 릴리스입니다.\n"
+        L"   시스템 폰트 파일(C:\\Windows\\Fonts)은 일절 수정하지 않으며, 런타임 API 훅과 비파괴 EBDT 미러 캐시(%ProgramData%\\saeot\\ebdt_cache)를 통해 동작합니다.\n\n"
+        L"2. 호환성 범위 및 주의 사항\n"
+        L"   커널·보안·안티치트·시스템 보호 프로세스 등 필수 제외 대상을 제외한 일반 Windows 11 애플리케이션에서 안정적으로 동작하는 것을 목표로 합니다.\n"
+        L"   다만 운영체제 누적 업데이트, 그래픽 드라이버, 서드파티 보안 프로그램 또는 특수 렌더링 구조를 가진 일부 앱에서는 의도치 않은 렌더링 이상이나 호환성 문제가 발생할 수 있으며, 필요 시 설정의 제외 목록에 해당 앱을 추가할 수 있습니다.\n\n"
+        L"3. 로컬 진단 로깅 (오류 전용 기본 활성)\n"
+        L"   호환성 문제 해결을 돕기 위해 훅·렌더링 오류가 발생할 경우 %ProgramData%\\saeot\\logs\\saeot_errors.jsonl(권한 제한 시 %LOCALAPPDATA%\\saeot\\logs\\)에 프로세스 이름·경로·아키텍처·오류 코드 등 기술 진단 정보가 기록됩니다.\n"
+        L"   전체 추적 로그(saeot_diag.jsonl)는 기본 비활성화되어 있으며 필요 시 설정에서 직접 켤 수 있습니다. 모든 로그는 100% 사용자 PC 내부에만 저장되어 외부로 자동 전송되지 않으며, 언제든 확인하거나 초기화('saeot_cli logs clear')할 수 있습니다.\n\n"
         L"4. 즉시 복구 및 책임 제한\n"
-        L"   문제 발생 시 Ctrl+Alt+Shift+F12 단축키, 'saeot_cli stop', 또는 Windows 안전 모드를 통해 즉시 Windows 기본 폰트 렌더링으로 복귀할 수 있습니다.\n"
-        L"   본 소프트웨어는 '있는 그대로(AS-IS)' 제공되며, 실험적 버전 사용으로 인한 프로그램 오동작이나 데이터 손실에 대해 개발자는 법적 책임을 지지 않습니다.\n\n"
+        L"   문제 발생 시 Ctrl+Alt+Shift+F12 단축키, 'saeot_cli stop', 제거('saeot_cli uninstall'), 또는 Windows 안전 모드를 통해 즉시 Windows 11 기본 폰트 렌더링으로 복귀할 수 있습니다.\n"
+        L"   본 소프트웨어는 오픈소스(MIT License)로 '있는 그대로(AS-IS)' 제공되며, 사용 중 발생할 수 있는 프로그램 오동작이나 데이터 손실에 대해 개발자는 법적 책임을 지지 않습니다.\n\n"
+        L"5. 업데이트 채널 및 암묵적 동의\n"
+        L"   정식 버전은 기본적으로 안정 채널(release) 업데이트만 안내하며, 설정 또는 CLI에서 베타 채널(beta)로 전환할 수 있습니다.\n"
+        L"   본 소프트웨어를 설치·실행·사용하는 경우 위 약관의 모든 내용(동작 방식, 호환성 안내, 로컬 오류 진단 로깅, 책임 제한)에 암묵적으로 동의한 것으로 간주됩니다. 동의하지 않는 경우 사용을 중단하고 제거('saeot_cli uninstall')해 주시기 바랍니다.";
+    m["terms.beta.title"]          = L"새옷 (saeot) 베타 버전 사용자 약관";
+    m["terms.beta.body"]           =
+        L"[새옷 (saeot) 베타 버전 사용자 약관]\n\n"
+        L"1. 베타(프리릴리스) 버전 안내\n"
+        L"   새옷(saeot) 베타 버전(Beta / develop 채널)은 차기 정식 버전에 포함될 신규 기능과 호환성 개선 사항을 먼저 시험하는 사전 배포 빌드입니다.\n"
+        L"   정식 버전과 달리 기능·설정·동작 방식이 예고 없이 변경되거나 미완성 동작이 포함될 수 있습니다.\n\n"
+        L"2. 높은 호환성·안정성 위험 고지\n"
+        L"   베타 버전 사용 중에는 정식 버전보다 더 높은 빈도로 프로그램 실행 실패, 강제 종료(크래시), 타이틀바·UI 어긋남 또는 비정상적인 폰트 렌더링이 발생할 수 있습니다.\n"
+        L"   중요한 업무 환경이나 데이터 무결성이 필수적인 시스템에서는 베타 채널 대신 정식 버전(release 채널) 사용을 권장합니다.\n\n"
+        L"3. 로컬 진단 로깅 및 문제 제보\n"
+        L"   베타 테스트 중 발생하는 호환성 문제를 신속히 파악하고 수정할 수 있도록, 훅·렌더링 실패 시 %ProgramData%\\saeot\\logs\\saeot_errors.jsonl(권한 제한 시 %LOCALAPPDATA%\\saeot\\logs\\)에 프로세스 이름·경로·아키텍처·오류 코드 등 기술 정보가 기록됩니다.\n"
+        L"   모든 로그는 로컬에만 저장되며 외부 서버로 자동 전송되지 않습니다. 사용자는 언제든 로그를 열람·복사하거나 초기화('saeot_cli logs clear')할 수 있으며, 이슈 제보 시 직접 첨부하여 품질 개선에 기여할 수 있습니다.\n\n"
+        L"4. 즉시 복구 및 책임 제한\n"
+        L"   이상 동작 발생 시 Ctrl+Alt+Shift+F12 단축키, 'saeot_cli stop', 정식 버전 재설치, 또는 Windows 안전 모드를 통해 즉시 Windows 기본 폰트로 복귀할 수 있습니다.\n"
+        L"   본 베타 버전은 '있는 그대로(AS-IS)' 제공되며, 테스트 중 발생하는 프로그램 오동작·시스템 불안정·데이터 손실에 대해 개발자는 법적 책임을 지지 않습니다.\n\n"
         L"5. 암묵적 동의\n"
-        L"   본 실험적 버전을 설치, 실행 또는 사용하는 경우 위 약관의 모든 내용(실험적 성격, 호환성 위험, 로컬 진단 로깅)에 암묵적으로 동의한 것으로 간주됩니다.\n"
-        L"   약관에 동의하지 않는 경우 즉시 사용을 중단하고 제거('saeot_cli uninstall')해 주시기 바랍니다.";
+        L"   본 베타 버전을 설치·실행·사용하거나 업데이트 채널을 beta로 전환하여 업그레이드하는 경우 위 약관의 모든 내용(사전 배포 성격, 높은 호환성 위험, 로컬 진단 로깅, 책임 제한)에 암묵적으로 동의한 것으로 간주됩니다.\n"
+        L"   약관에 동의하지 않는 경우 즉시 사용을 중단하고 정식 버전으로 전환하거나 제거('saeot_cli uninstall')해 주시기 바랍니다.";
+    m["terms.title"]               = kAppIsBetaBuild ? m["terms.beta.title"] : m["terms.release.title"];
+    m["terms.body"]                = kAppIsBetaBuild ? m["terms.beta.body"]  : m["terms.release.body"];
     m["gui.sld.stem"]           = L"획 굵기 (Stem): %.2f";
     m["gui.sld.gamma"]          = L"감마 (Gamma): %.2f";
     m["gui.sld.contrast"]       = L"라이트 대비: %.2f";
@@ -356,7 +386,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli logs [clear]      호환성 진단 로그(JSONL) 확인 및 초기화   [일반 권한]\n"
         L"  saeot_cli update            GitHub Releases 최신 버전 확인           [일반 권한]\n"
         L"  saeot_cli upgrade [-y]      새 버전 다운로드·업그레이드·재시작 목록  [★ 관리자 승격]\n"
-        L"  saeot_cli terms             실험적 버전 사용자 약관 전문 보기        [일반 권한]\n"
+        L"  saeot_cli terms [release|beta] 사용자 약관 전문 보기 (정식/베타)      [일반 권한]\n"
         L"  saeot_cli lang <코드>       언어 변경: auto|ko|en|(lang/*.lang)      [일반 권한]\n"
         L"  saeot_cli theme <모드>      UI 테마: auto(system)|light|dark         [일반 권한]\n"
         L"  saeot_cli reset             폰트 설정을 기본값으로 되돌리기          [일반 권한]\n"
@@ -365,9 +395,9 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"\n[설치 / 제거 (부팅 시 자동 실행)]\n"
         L"  saeot_cli install           부팅 시 자동 실행 등록 + 즉시 시작       [★ 관리자 권한 권장]\n"
         L"  saeot_cli uninstall         자동 실행 해제 + 완전 중지 + 순정 복구   [★ 관리자 권한 권장]\n"
-        L"\n[실험적 버전 · 약관 및 긴급 복구 안내]\n"
-        L"  • 본 프로그램은 '실험적 버전'이며, 사용 시 호환성 위험 및 로컬 진단 로깅을 포함한\n"
-        L"    사용자 약관('saeot_cli terms')에 암묵적으로 동의한 것으로 간주됩니다.\n"
+        L"\n[사용자 약관 및 긴급 복구 안내]\n"
+        L"  • 본 프로그램을 설치·실행·사용하는 경우 현재 채널(정식/베타)의 사용자 약관\n"
+        L"    ('saeot_cli terms')에 암묵적으로 동의한 것으로 간주됩니다.\n"
         L"  • 관리자 권한 설치 시 작업 표시줄·탐색기·WinUI/UWP·관리자 앱까지 적용됩니다.\n"
         L"  • 긴급 복구 단축키: Ctrl + Alt + Shift + F12\n\n";
     m["cli.status.hdr"]         = L"\n[새옷 (saeot) 상태]\n";
@@ -408,7 +438,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.logs.hdr"]           = L"\n[새옷 (saeot) 호환성 진단 로그 (JSONL)]\n  로그 경로:   %s\n  감지된 실패: 총 %zu건 (최근 %zu건 표시)\n";
     m["cli.logs.empty"]         = L"  기록된 렌더링/호환성 실패 이벤트가 없습니다.\n\n";
     m["cli.logs.cleared"]       = L"[saeot] ✓ 진단 로그를 초기화하고 호환성 알림을 해제했습니다.\n";
-    m["cli.msg.terms_hint"]     = L"  [실험적 버전 약관] 사용 시 호환성 위험 및 로컬 진단 로깅에 암묵적으로 동의한 것으로 간주됩니다. ('saeot_cli terms'로 전문 확인)\n";
+    m["cli.msg.terms_hint"]     = kAppIsBetaBuild
+        ? L"  [베타 버전 약관] 사전 배포 베타 빌드 사용 시 호환성 위험 및 로컬 오류 로깅에 암묵적으로 동의한 것으로 간주됩니다. ('saeot_cli terms'로 전문 확인)\n"
+        : L"  [정식 버전 약관] 사용 시 동작 방식, 호환성 안내 및 로컬 오류 로깅에 암묵적으로 동의한 것으로 간주됩니다. ('saeot_cli terms'로 전문 확인)\n";
     m["cli.msg.on"]             = L"[saeot] ● 새옷 macOS 폰트 렌더링이 활성화되었습니다.\n";
     m["cli.msg.on_user_warn"]   = L"  [안내] 일반 권한으로 실행 중입니다. WinUI/UWP·관리자 앱까지 적용하려면 관리자 PowerShell에서 'saeot_cli install'을 실행하세요.\n";
     m["cli.msg.off"]            = L"[saeot] ○ 비활성화 완료 — 즉시 Windows 기본 폰트로 전환되었습니다.\n";
@@ -614,10 +646,19 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.ebdt.row_active"]       = L"● [Mirror Valid·Active]";
     m["gui.ebdt.row_standby"]      = L"○ [Mirror Cached·Standby]";
     m["gui.ebdt.row_invalid"]      = L"✗ [Mirror Missing/Invalid]";
-    m["gui.diag.ind_ok"]           = L"Experimental Version · No rendering failures detected — Use implies acceptance of User Terms";
+    m["gui.diag.ind_ok"]           = kAppIsBetaBuild
+        ? L"Beta Build · No rendering failures detected — Use implies acceptance of Beta User Terms"
+        : L"Release Build · No rendering failures detected — Use implies acceptance of Release User Terms";
     m["gui.diag.ind_alert"]        = L"Compatibility issue detected (%zu) · Latest: %s [%s] — Inspect Diag Log";
     m["gui.diag.btn_log"]          = L"Diag Log...";
     m["gui.diag.btn_terms"]        = L"User Terms...";
+    m["gui.terms.badge_release"]   = L"Release Version · v%s";
+    m["gui.terms.badge_beta"]      = L"Beta Version · v%s";
+    m["gui.terms.sub_release"]     = L"User Terms for stabilized Release builds distributed from the release channel.";
+    m["gui.terms.sub_beta"]        = L"User Terms for pre-release Beta (develop) builds for early testing.";
+    m["gui.terms.btn_copy"]        = L"Copy Terms";
+    m["gui.terms.btn_copied"]      = L"Copied ✓";
+    m["gui.terms.btn_ok"]          = L"OK";
     m["gui.upd.btn_check"]         = L"Check Updates...";
     m["gui.upd.btn_avail"]         = L"Upgrade (v%s)";
     m["gui.upd.ind_avail"]         = L"★ [%s] Update available: %s (%s) · v%s";
@@ -683,23 +724,44 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.diag.dlg_empty"]        = L"No rendering or compatibility failure events have been recorded.";
     m["gui.diag.dlg_hdr"]          = L"%zu rendering/compatibility failure(s) detected (showing latest %zu).\nError log: %s\n\n";
     m["gui.diag.dlg_actions"]      = L"";
-    m["terms.title"]               = L"saeot Experimental Version — User Terms";
-    m["terms.body"]                =
-        L"[saeot Experimental Version — User Terms]\n\n"
-        L"1. Experimental Version Notice\n"
-        L"   saeot is currently provided as an Experimental Version while system and application compatibility is actively investigated and improved.\n\n"
-        L"2. Compatibility Risks & Project Goal\n"
-        L"   During use of this experimental version, various third-party or system applications may fail to launch, crash, or render text incorrectly.\n"
-        L"   Our goal is stable operation across all programs except protected/mandatory-excluded system and security processes that must not be touched.\n\n"
-        L"3. Local Diagnostic Logging\n"
-        L"   To diagnose and resolve compatibility issues, saeot records rendering attempts into saeot_diag.jsonl and failures/errors into a dedicated saeot_errors.jsonl file on your PC.\n"
-        L"   Logs include technical metadata such as process name, executable path, architecture, and error codes. Nothing is uploaded automatically; you may inspect or clear logs anytime ('saeot_cli logs clear').\n\n"
+    m["terms.release.title"]       = L"saeot Release Version — User Terms";
+    m["terms.release.body"]        =
+        L"[saeot Release Version — User Terms]\n\n"
+        L"1. Release Version Overview & Operation\n"
+        L"   saeot Release is a stabilized Windows 11 release providing FreeType-powered macOS-style font rendering and full-color emoji.\n"
+        L"   It never modifies system font files (C:\\Windows\\Fonts) and operates via runtime API hooks and a non-destructive EBDT mirror cache (%ProgramData%\\saeot\\ebdt_cache).\n\n"
+        L"2. Compatibility Scope & Precautions\n"
+        L"   saeot targets stable operation across general Windows 11 applications while automatically excluding kernel, security, anti-cheat, and protected system processes.\n"
+        L"   However, OS updates, GPU driver changes, third-party security software, or specialized custom renderers may occasionally exhibit rendering quirks or compatibility issues. You can exclude any specific app anytime in Settings.\n\n"
+        L"3. Local Diagnostic Logging (Error-Only by Default)\n"
+        L"   To help diagnose compatibility issues, hook or rendering failures are recorded locally to %ProgramData%\\saeot\\logs\\saeot_errors.jsonl (or %LOCALAPPDATA%\\saeot\\logs\\ if restricted) with technical metadata such as process name, executable path, architecture, and error codes.\n"
+        L"   Full attempt tracing (saeot_diag.jsonl) is disabled by default and opt-in via Settings. All logs stay 100% local on your PC, are never uploaded automatically, and can be inspected or cleared anytime ('saeot_cli logs clear').\n\n"
         L"4. Instant Recovery & Disclaimer\n"
-        L"   Press Ctrl+Alt+Shift+F12, run 'saeot_cli stop', or boot into Windows Safe Mode to restore native Windows font rendering immediately.\n"
-        L"   This software is provided 'AS-IS' without warranty; the authors are not liable for application malfunction or data loss arising from experimental use.\n\n"
+        L"   Press Ctrl+Alt+Shift+F12, run 'saeot_cli stop' or 'saeot_cli uninstall', or boot into Windows Safe Mode to restore native Windows 11 font rendering immediately.\n"
+        L"   This open-source software (MIT License) is provided 'AS-IS' without warranty; the authors are not liable for application malfunction or data loss resulting from its use.\n\n"
+        L"5. Update Channel & Implicit Agreement\n"
+        L"   Release builds track stable releases only by default; you may switch to the beta channel anytime in Settings or CLI.\n"
+        L"   By installing, running, or using saeot, you implicitly agree to all terms above (operation model, compatibility notice, local error logging, and disclaimer). If you do not agree, stop using saeot and uninstall it ('saeot_cli uninstall').";
+    m["terms.beta.title"]          = L"saeot Beta Version — User Terms";
+    m["terms.beta.body"]           =
+        L"[saeot Beta Version — User Terms]\n\n"
+        L"1. Beta (Pre-Release) Version Notice\n"
+        L"   saeot Beta (develop channel) is a pre-release test build providing early access to upcoming features and compatibility improvements ahead of the next stable release.\n"
+        L"   Features, defaults, and behavior may change without notice and may contain incomplete or unverified changes.\n\n"
+        L"2. Elevated Compatibility & Stability Risks\n"
+        L"   Compared to Release builds, Beta builds carry a higher risk of application launch failures, crashes, titlebar/UI misalignment, or rendering regressions.\n"
+        L"   For production workloads or environments where strict stability is required, we recommend staying on the stable Release channel.\n\n"
+        L"3. Local Diagnostic Logging & Issue Reporting\n"
+        L"   To help identify and fix regressions quickly during beta testing, hook and rendering failures are written locally to %ProgramData%\\saeot\\logs\\saeot_errors.jsonl (or %LOCALAPPDATA%\\saeot\\logs\\ if restricted) with technical metadata such as process name, path, architecture, and error codes.\n"
+        L"   All logs remain 100% local and are never transmitted automatically. You may inspect, copy, or clear logs anytime ('saeot_cli logs clear') and optionally attach them when reporting issues.\n\n"
+        L"4. Instant Recovery & Disclaimer\n"
+        L"   Press Ctrl+Alt+Shift+F12, run 'saeot_cli stop', reinstall the stable Release build, or boot into Windows Safe Mode to restore native Windows font rendering immediately.\n"
+        L"   This Beta build is provided 'AS-IS' without warranty; the authors are not liable for application malfunction, system instability, or data loss during beta testing.\n\n"
         L"5. Implicit Agreement\n"
-        L"   By installing, running, or using this experimental version, you implicitly agree to these User Terms, including compatibility risks and local diagnostic logging.\n"
-        L"   If you do not agree, stop using saeot and uninstall it ('saeot_cli uninstall').";
+        L"   By installing, running, using this Beta build, or switching your update channel to beta, you implicitly agree to all terms above (pre-release nature, elevated compatibility risks, local diagnostic logging, and disclaimer).\n"
+        L"   If you do not agree, stop using the Beta build and switch back to Release or uninstall ('saeot_cli uninstall').";
+    m["terms.title"]               = kAppIsBetaBuild ? m["terms.beta.title"] : m["terms.release.title"];
+    m["terms.body"]                = kAppIsBetaBuild ? m["terms.beta.body"]  : m["terms.release.body"];
     m["gui.sld.stem"]           = L"Stem Darkening: %.2f";
     m["gui.sld.gamma"]          = L"Gamma: %.2f";
     m["gui.sld.contrast"]       = L"Light Contrast: %.2f";
@@ -734,7 +796,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli logs [clear]      View or clear diagnostic JSONL logs      [Standard User]\n"
         L"  saeot_cli update            Check GitHub Releases for newer version  [Standard User]\n"
         L"  saeot_cli upgrade [-y]      Download, upgrade & list restart procs   [★ Admin UAC]\n"
-        L"  saeot_cli terms             Show Experimental Version User Terms     [Standard User]\n"
+        L"  saeot_cli terms [release|beta] Show User Terms (Release or Beta)     [Standard User]\n"
         L"  saeot_cli lang <code>       Language: auto|ko|en|(lang/*.lang)       [Standard User]\n"
         L"  saeot_cli theme <mode>      UI Theme: auto(system)|light|dark        [Standard User]\n"
         L"  saeot_cli reset             Reset all font settings to defaults      [Standard User]\n"
@@ -743,9 +805,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"\n[Install / Uninstall (Auto-Start)]\n"
         L"  saeot_cli install           Register startup task & start            [★ Admin Recommended]\n"
         L"  saeot_cli uninstall         Remove startup task & restore native     [★ Admin Recommended]\n"
-        L"\n[Experimental Version · User Terms & Recovery]\n"
-        L"  • saeot is an Experimental Version. Using it implies acceptance of the User Terms\n"
-        L"    ('saeot_cli terms'), including compatibility risks and local diagnostic logging.\n"
+        L"\n[User Terms & Recovery]\n"
+        L"  • Installing, running, or using saeot implies acceptance of the User Terms for\n"
+        L"    your build channel (Release/Beta) — run 'saeot_cli terms' to read.\n"
         L"  • Settings are saved automatically and persist across restarts.\n"
         L"  • Emergency Revert Hotkey: Ctrl + Alt + Shift + F12\n\n";
     m["cli.status.hdr"]         = L"\n[saeot Status]\n";
@@ -786,7 +848,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.logs.hdr"]           = L"\n[saeot Compatibility Diagnostic Log (JSONL)]\n  Log File:  %s\n  Failures:  %zu total (showing latest %zu)\n";
     m["cli.logs.empty"]         = L"  No rendering/compatibility failure events recorded.\n\n";
     m["cli.logs.cleared"]       = L"[saeot] ✓ Diagnostic logs cleared and compatibility alert acknowledged.\n";
-    m["cli.msg.terms_hint"]     = L"  [Experimental Terms] Using this experimental version implies acceptance of the User Terms, including compatibility risks and local diagnostic logging. (Run 'saeot_cli terms' to read.)\n";
+    m["cli.msg.terms_hint"]     = kAppIsBetaBuild
+        ? L"  [Beta Terms] Using this pre-release Beta build implies acceptance of the Beta User Terms, including elevated compatibility risks and local error logging. (Run 'saeot_cli terms' to read.)\n"
+        : L"  [Release Terms] Using saeot implies acceptance of the Release User Terms, including operation model, compatibility notice, and local error logging. (Run 'saeot_cli terms' to read.)\n";
     m["cli.msg.on"]             = L"[saeot] ● macOS font rendering enabled.\n";
     m["cli.msg.on_user_warn"]   = L"  [Note] Running as Standard User. For WinUI/UWP & elevated apps, run 'saeot_cli install' in an Admin PowerShell.\n";
     m["cli.msg.off"]            = L"[saeot] ○ Paused — switched immediately to Windows native fonts.\n";

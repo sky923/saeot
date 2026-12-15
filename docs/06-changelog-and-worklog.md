@@ -1163,3 +1163,23 @@ flowchart LR
 |---|---|---|
 | **업데이트 행 통합 배치 (`900×784dp`)** | 상단 설정 행에 분리되어 있던 **업데이트 채널** 콤보박스를 Bar 3의 **`[업데이트 확인...]`** 버튼 바로 왼쪽(`업데이트 상태 바 20..428` · `채널 라벨 434..530` · `채널 콤보 536..728` · `업데이트 버튼 734..862`)으로 이동해 업데이트 관련 UI를 한 행에 깔끔하게 통합하고 상태 바 문구를 좁아진 폭에 맞춰 간결화 | `src/tray/main.cpp`, `src/common/saeot_i18n.cpp` |
 | **검증 결과** | **x64 65/65 PASS · x86 65/65 PASS** | `tests/saeot_tests.cpp` |
+
+---
+
+## 47. v1.5.4 혼합 DPI 팝업 타이틀바 드래그 어긋남 해결 · 정식/베타 약관 분리 · 트레이 메뉴 경량화 (`2026-12-15`)
+
+### 47.1 근본 원인 및 변경 사항
+
+| 영역 | 원인 / 변경 내용 | 수정 파일 |
+|---|---|---|
+| **혼합 DPI 타이틀바 오버레이 2배/배율 이탈 근본 해결 (`ScopedWindowDpiContext`)** | Per-Monitor V2 프로세스(`saeot_tray.exe` 등)에서 System-Aware/DPI-Unaware `#32770` `MessageBoxW` 팝업을 띄울 때 오버레이 워치독·타이머·드래그 훅이 스레드의 PMv2 좌표계로 `GetWindowRect`/`UpdateLayeredWindow`를 호출하면서 DWM 가상화가 좌표를 배율만큼 중복 곱해(예: 192/96 = 2×, `(3344,1952)→(6688,3904)`) 타이틀 텍스트가 엉뚱한 위치에 그려지던 문제 규명. `ScopedWindowDpiContext(hwnd)`로 모든 좌표 계산·오버레이 생성·`SetWindowPos`·`UpdateLayeredWindow`·워치독을 대상 창과 동일한 `DPI_AWARENESS_CONTEXT`에서 실행하고, `WS_EX_TOPMOST` Z-순서 동기화, DWM `extRc` 프레임 지연 방어 및 혼합 DPI `DWMWA_CAPTION_BUTTON_BOUNDS` 버튼 폭 보정 추가 | `src/hook/titlebar_hook.cpp` |
+| **`사용자 약관` Per-Monitor V2 다크모드 전용 창 업그레이드** | 레거시 흰색 `MessageBoxW` 팝업을 다른 새옷 대화상자와 동일한 Per-Monitor V2 · 다크/라이트 테마 대응 전용 모달 창(`SaeotUserTermsDialogClass`, 채널 배지 헤더 + 스크롤 약관 본문 + 약관 복사/확인 버튼)으로 교체 | `src/tray/main.cpp` |
+| **정식(Release) / 베타(Beta) 사용자 약관 분리 갱신** | 기존 '실험적 버전' 단일 문구를 `terms.release.*`(정식 버전: 안정화 배포·비파괴 동작·오류 전용 기본 로깅·안정 채널)와 `terms.beta.*`(베타 버전: `develop` 사전 배포·높은 호환성 위험 고지·테스트 피드백)로 분리하고 빌드 채널(`kAppIsBetaBuild`)에 따라 트레이·환경설정·CLI(`saeot_cli terms [release\|beta]`)·설치 마법사(`saeot_setup`)·웹사이트(`docs-site/terms.html`) 전반에 자동 반영 | `src/common/saeot_i18n.cpp`, `src/cli/main.cpp`, `src/setup/main.cpp`, `docs-site/terms.html`, `docs-site/app.js` |
+| **시스템 트레이 컨텍스트 메뉴 경량화** | 시스템 트레이 우클릭 메뉴에서 `스타일`, `픽셀 모드`, `기본값 복원`, `트레이만 닫기 (엔진 유지)` 4개 항목 및 미사용 핸들러를 제거해 핵심 제어 항목만 간결하게 유지 | `src/tray/main.cpp` |
+| **자동화 회귀 테스트 보강** | Test 2에 KO/EN 정식·베타 사용자 약관 및 채널 매핑 검증 추가, Test 6 Part C에 혼합 DPI 모달 팝업(PMv2 호스트 + Unaware 다이얼로그) 드래그·워치독 0px 이탈 회귀 테스트 추가 | `tests/saeot_tests.cpp` |
+
+### 47.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 66/66 PASS · x86 66/66 PASS** (혼합 DPI 모달 드래그·워치독 0px 정렬 및 KO/EN 정식·베타 약관 포함 전 항목 통과) |

@@ -72,6 +72,9 @@ using FnPhysicalToLogicalPointPMDpi      = BOOL(WINAPI*)(HWND, LPPOINT);
 using FnGetSystemMetricsForDpi           = int(WINAPI*)(int, UINT);
 using FnSystemParametersInfoForDpi       = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
 using FnGetThreadDpiAwarenessContext     = DPI_AWARENESS_CONTEXT(WINAPI*)();
+using FnGetWindowDpiAwarenessContext     = DPI_AWARENESS_CONTEXT(WINAPI*)(HWND);
+using FnSetThreadDpiAwarenessContext     = DPI_AWARENESS_CONTEXT(WINAPI*)(DPI_AWARENESS_CONTEXT);
+using FnAreDpiAwarenessContextsEqual     = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT);
 using FnGetAwarenessFromDpiAwarenessCtx  = DPI_AWARENESS(WINAPI*)(DPI_AWARENESS_CONTEXT);
 
 using FnDefWindowProcW = LRESULT(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
@@ -91,6 +94,9 @@ FnPhysicalToLogicalPointPMDpi      g_pPhysicalToLogicalPointPMDpi     = nullptr;
 FnGetSystemMetricsForDpi           g_pGetSystemMetricsForDpi          = nullptr;
 FnSystemParametersInfoForDpi       g_pSystemParametersInfoForDpi      = nullptr;
 FnGetThreadDpiAwarenessContext     g_pGetThreadDpiAwarenessContext    = nullptr;
+FnGetWindowDpiAwarenessContext     g_pGetWindowDpiAwarenessContext    = nullptr;
+FnSetThreadDpiAwarenessContext     g_pSetThreadDpiAwarenessContext    = nullptr;
+FnAreDpiAwarenessContextsEqual     g_pAreDpiAwarenessContextsEqual    = nullptr;
 FnGetAwarenessFromDpiAwarenessCtx  g_pGetAwarenessFromDpiAwarenessCtx = nullptr;
 std::atomic<bool>                  g_dynApisResolved{false};
 
@@ -187,6 +193,38 @@ void SetInSizeMoveLocked(TitlebarOverlayState& st, bool newVal) noexcept {
 struct TitlebarGuard {
     TitlebarGuard() noexcept { AdjustTitlebarReentrancyDepth(+1); }
     ~TitlebarGuard() noexcept { AdjustTitlebarReentrancyDepth(-1); }
+};
+
+void ResolveDynamicApisOnce();
+
+// Ensures all Win32 geometry queries, DWM coordinate conversions, overlay window creation,
+// SetWindowPos, and UpdateLayeredWindow calls execute in hwnd's exact DPI_AWARENESS_CONTEXT.
+// Eliminates scaled/drifting overlay positions when a Per-Monitor V2 process (e.g. saeot_tray.exe)
+// hosts a System-Aware or DPI-Unaware dialog such as MessageBoxW (#32770) and the watchdog,
+// settle timer, or drag hook executes under a different thread DPI awareness context.
+class ScopedWindowDpiContext {
+public:
+    explicit ScopedWindowDpiContext(HWND hwnd) noexcept {
+        if (!hwnd) return;
+        ResolveDynamicApisOnce();
+        if (!g_pGetWindowDpiAwarenessContext || !g_pSetThreadDpiAwarenessContext) return;
+        DPI_AWARENESS_CONTEXT target = g_pGetWindowDpiAwarenessContext(hwnd);
+        if (!target) return;
+        DPI_AWARENESS_CONTEXT cur = g_pGetThreadDpiAwarenessContext ? g_pGetThreadDpiAwarenessContext() : nullptr;
+        if (cur && g_pAreDpiAwarenessContextsEqual && g_pAreDpiAwarenessContextsEqual(cur, target)) {
+            return;
+        }
+        prev_ = g_pSetThreadDpiAwarenessContext(target);
+    }
+    ~ScopedWindowDpiContext() noexcept {
+        if (prev_ && g_pSetThreadDpiAwarenessContext) {
+            g_pSetThreadDpiAwarenessContext(prev_);
+        }
+    }
+    ScopedWindowDpiContext(const ScopedWindowDpiContext&) = delete;
+    ScopedWindowDpiContext& operator=(const ScopedWindowDpiContext&) = delete;
+private:
+    DPI_AWARENESS_CONTEXT prev_ = nullptr;
 };
 
 // Queries live Windows 11 Minimize/Maximize window animation preference.
@@ -422,6 +460,7 @@ bool IsCursorAtScreenSnapEdge(UINT dpi) noexcept {
 //      in 100% hardware transform lockstep!
 void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, HandoffSettleMode settleMode, bool markIconic, bool forceResetTimer) noexcept {
     if (!hwnd) return;
+    ScopedWindowDpiContext dpiScope(hwnd);
     const bool scheduleSettle = (settleMode != HandoffSettleMode::None);
     const UINT settleMs = ResolveSettleDelayMs(settleMode);
     if (settleMode == HandoffSettleMode::MinMaxAnimation && settleMs == 0u) {
@@ -513,6 +552,7 @@ void EnterNativeHandoff(HWND hwnd, bool keepInSizeMove, HandoffSettleMode settle
 // Returns true if currently in Snap Bar / DWM un-shrink handoff (caller must NOT move/show overlay).
 bool EvaluateDragSnapBarState(HWND hwnd, bool hasWinTop, int winTopY) noexcept {
     if (!hwnd) return false;
+    ScopedWindowDpiContext dpiScope(hwnd);
 
     POINT curPt{};
     const bool haveCursor = (GetCursorPos(&curPt) != FALSE);
@@ -587,6 +627,7 @@ bool EvaluateDragSnapBarState(HWND hwnd, bool hasWinTop, int winTopY) noexcept {
 // instantaneously switches to native DWM caption the moment a fast flick or Top Snap Bar engages!
 void HandleInteractiveDragStep(HWND hwnd, const WINDOWPOS* wp) noexcept {
     if (!hwnd || !wp) return;
+    ScopedWindowDpiContext dpiScope(hwnd);
 
     const bool hasWinTop = ((wp->flags & SWP_NOMOVE) == 0);
     if (EvaluateDragSnapBarState(hwnd, hasWinTop, wp->y)) {
@@ -644,6 +685,7 @@ void HandleInteractiveDragStep(HWND hwnd, const WINDOWPOS* wp) noexcept {
 
 void HandleEnterSizeMove(HWND hwnd) noexcept {
     if (!hwnd) return;
+    ScopedWindowDpiContext dpiScope(hwnd);
     POINT pt{};
     const bool havePt = (GetCursorPos(&pt) != FALSE);
     UINT dpi = 96;
@@ -677,6 +719,7 @@ void HandleEnterSizeMove(HWND hwnd) noexcept {
 
 void HandleExitSizeMove(HWND hwnd) noexcept {
     if (!hwnd) return;
+    ScopedWindowDpiContext dpiScope(hwnd);
     UINT dpi = 96;
     bool needSnapSettle = false;
     bool activeSnapOrEdge = false;
@@ -945,6 +988,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
                 KillTimer(hwndOverlay, kSettleTimerId);
                 return 0;
             }
+            ScopedWindowDpiContext dpiScope(owner);
             if (!IsWindowVisible(owner) || IsIconic(owner)) {
                 KillTimer(hwndOverlay, kSettleTimerId);
                 return 0;
@@ -1007,6 +1051,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
                 KillTimer(hwndOverlay, kWatchdogTimerId);
                 return 0;
             }
+            ScopedWindowDpiContext dpiScope(owner);
             if (!IsWindowVisible(owner) || IsIconic(owner) || IsWindowCloaked(owner)) {
                 EnterNativeHandoff(owner, false, HandoffSettleMode::None, IsIconic(owner) != FALSE);
                 return 0;
@@ -1068,6 +1113,12 @@ void ResolveDynamicApisOnce() {
             GetProcAddress(hUser, "SystemParametersInfoForDpi"));
         g_pGetThreadDpiAwarenessContext = reinterpret_cast<FnGetThreadDpiAwarenessContext>(
             GetProcAddress(hUser, "GetThreadDpiAwarenessContext"));
+        g_pGetWindowDpiAwarenessContext = reinterpret_cast<FnGetWindowDpiAwarenessContext>(
+            GetProcAddress(hUser, "GetWindowDpiAwarenessContext"));
+        g_pSetThreadDpiAwarenessContext = reinterpret_cast<FnSetThreadDpiAwarenessContext>(
+            GetProcAddress(hUser, "SetThreadDpiAwarenessContext"));
+        g_pAreDpiAwarenessContextsEqual = reinterpret_cast<FnAreDpiAwarenessContextsEqual>(
+            GetProcAddress(hUser, "AreDpiAwarenessContextsEqual"));
         g_pGetAwarenessFromDpiAwarenessCtx = reinterpret_cast<FnGetAwarenessFromDpiAwarenessCtx>(
             GetProcAddress(hUser, "GetAwarenessFromDpiAwarenessContext"));
     }
@@ -1209,6 +1260,7 @@ bool IsExcludedCustomChromeClass(HWND hwnd) {
 }
 
 bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
+    ScopedWindowDpiContext dpiScope(hwnd);
     outDpi = g_pGetDpiForWindow ? g_pGetDpiForWindow(hwnd) : 96u;
     if (outDpi == 0) outDpi = 96u;
 
@@ -1227,6 +1279,9 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
     RECT winRc{};
     if (!GetWindowRect(hwnd, &winRc)) return false;
 
+    POINT clientOrigin{ 0, 0 };
+    if (!ClientToScreen(hwnd, &clientOrigin)) return false;
+
     const int winW = winRc.right - winRc.left;
     const int extW = extRc.right - extRc.left;
     bool convertedViaWin32 = false;
@@ -1243,6 +1298,10 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
                     if (capBtnRc.right > winW + 16) {
                         capBtnRc.left  = MulDiv(capBtnRc.left,  convW, extW);
                         capBtnRc.right = MulDiv(capBtnRc.right, convW, extW);
+                    } else if ((capBtnRc.bottom - capBtnRc.top) > MulDiv(44, static_cast<int>(outDpi), 96)) {
+                        // Windows 11 mixed-DPI quirk: capBtnRc.right is logical while button width/height are physical.
+                        int scaledBtnW = MulDiv(capBtnRc.right - capBtnRc.left, convW, extW);
+                        capBtnRc.left = std::max<int>(0, capBtnRc.right - scaledBtnW);
                     }
                     if ((capBtnRc.bottom - capBtnRc.top) > MulDiv(44, static_cast<int>(outDpi), 96)) {
                         capBtnRc.top    = MulDiv(capBtnRc.top,    convW, extW);
@@ -1258,28 +1317,36 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
         }
     }
 
-    if (!convertedViaWin32 && winW > 0 && extW > 0 &&
-        (extRc.left < winRc.left - 16 || extRc.right > winRc.right + 16 || std::abs(extW - winW) > 24)) {
-        UINT monDpiX = outDpi, monDpiY = outDpi;
-        if (g_pGetDpiForMonitor) {
-            HMONITOR hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-            if (hMon) g_pGetDpiForMonitor(hMon, 0 /*MDT_EFFECTIVE_DPI*/, &monDpiX, &monDpiY);
-        }
-        if (monDpiX != outDpi && monDpiX > 0) {
-            if (capBtnRc.right > winW + 16) {
-                capBtnRc.left  = MulDiv(capBtnRc.left,  static_cast<int>(outDpi), static_cast<int>(monDpiX));
-                capBtnRc.right = MulDiv(capBtnRc.right, static_cast<int>(outDpi), static_cast<int>(monDpiX));
+    const bool extDesyncedFromWin =
+        (extRc.left < winRc.left - 16 || extRc.right > winRc.right + 16 ||
+         std::abs(extRc.top - winRc.top) > 24 || std::abs((extRc.right - extRc.left) - winW) > 24);
+    if (winW > 0 && extW > 0 && (!convertedViaWin32 && extDesyncedFromWin || (convertedViaWin32 && (extRc.left < winRc.left - 16 || extRc.right > winRc.right + 16 || std::abs(extRc.top - winRc.top) > 24)))) {
+        if (!convertedViaWin32) {
+            UINT monDpiX = outDpi, monDpiY = outDpi;
+            if (g_pGetDpiForMonitor) {
+                HMONITOR hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if (hMon) g_pGetDpiForMonitor(hMon, 0 /*MDT_EFFECTIVE_DPI*/, &monDpiX, &monDpiY);
             }
-            if ((capBtnRc.bottom - capBtnRc.top) > MulDiv(44, static_cast<int>(outDpi), 96)) {
-                capBtnRc.top    = MulDiv(capBtnRc.top,    static_cast<int>(outDpi), static_cast<int>(monDpiX));
-                capBtnRc.bottom = MulDiv(capBtnRc.bottom, static_cast<int>(outDpi), static_cast<int>(monDpiX));
+            if (monDpiX != outDpi && monDpiX > 0) {
+                if (capBtnRc.right > winW + 16) {
+                    capBtnRc.left  = MulDiv(capBtnRc.left,  static_cast<int>(outDpi), static_cast<int>(monDpiX));
+                    capBtnRc.right = MulDiv(capBtnRc.right, static_cast<int>(outDpi), static_cast<int>(monDpiX));
+                }
+                if ((capBtnRc.bottom - capBtnRc.top) > MulDiv(44, static_cast<int>(outDpi), 96)) {
+                    capBtnRc.top    = MulDiv(capBtnRc.top,    static_cast<int>(outDpi), static_cast<int>(monDpiX));
+                    capBtnRc.bottom = MulDiv(capBtnRc.bottom, static_cast<int>(outDpi), static_cast<int>(monDpiX));
+                }
             }
         }
-        // Safe anchor relative to winRc (avoids origin distortion on secondary/negative-coordinate monitors!)
+        // Safe anchor relative to winRc (avoids origin distortion on secondary/negative-coordinate monitors
+        // and protects against 1-frame DWM extended-frame drag lag!).
         const LONG st = GetWindowLongW(hwnd, GWL_STYLE);
+        const int rawBorderX = clientOrigin.x - winRc.left;
         const int borderX = (IsZoomed(hwnd) != FALSE)
             ? 0
-            : ((st & WS_THICKFRAME) ? MulDiv(7, static_cast<int>(outDpi), 96) : 1);
+            : ((rawBorderX >= 2 && rawBorderX <= MulDiv(16, static_cast<int>(outDpi), 96))
+                ? std::max(0, rawBorderX - MulDiv(1, static_cast<int>(outDpi), 96))
+                : ((st & WS_THICKFRAME) ? MulDiv(7, static_cast<int>(outDpi), 96) : MulDiv(5, static_cast<int>(outDpi), 96)));
         extRc.left   = winRc.left + borderX;
         extRc.top    = winRc.top;
         extRc.right  = winRc.right - borderX;
@@ -1292,8 +1359,6 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
         return false;
     }
 
-    POINT clientOrigin{ 0, 0 };
-    if (!ClientToScreen(hwnd, &clientOrigin)) return false;
     const int topChromeH = clientOrigin.y - extRc.top;
     const int minExpectedCaptionH = MulDiv(20, static_cast<int>(outDpi), 96);
     if (topChromeH < minExpectedCaptionH) {
@@ -1573,6 +1638,7 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
 
 void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     if (!hwnd || !IsWindow(hwnd)) return;
+    ScopedWindowDpiContext dpiScope(hwnd);
 
     LONG style = GetWindowLongW(hwnd, GWL_STYLE);
     if ((style & WS_CHILD) != 0 || (style & WS_CAPTION) != WS_CAPTION) {
@@ -1654,12 +1720,15 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     const bool isZoomed = (IsZoomed(hwnd) != FALSE);
     const ULONGLONG nowTick = GetTickCount64();
 
+    const bool ownerTopmost = ((GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0);
+
     HWND overlayHwnd = nullptr;
     DWORD ensureHookTid = 0;
     bool needRender = false;
     bool needMoveOnly = false;
     bool needShow = false;
     bool needHideNativeCaption = false;
+    bool needSyncTopmost = false;
     bool triggerHandoff = false;
     bool triggerHandoffResetTimer = false;
     bool triggerSnapBarHandoff = false;
@@ -1668,14 +1737,34 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
         std::lock_guard<std::mutex> lock(g_overlayMutex);
         auto& st = g_overlays[hwnd];
 
+        // If an existing overlay somehow has a mismatched DPI awareness context relative to hwnd,
+        // recreate it inside our active ScopedWindowDpiContext(hwnd) so UpdateLayeredWindow/SetWindowPos
+        // never suffer DWM virtualization double-scaling!
+        if (st.overlayHwnd && IsWindow(st.overlayHwnd) &&
+            g_pGetWindowDpiAwarenessContext && g_pAreDpiAwarenessContextsEqual)
+        {
+            DPI_AWARENESS_CONTEXT ownerCtx = g_pGetWindowDpiAwarenessContext(hwnd);
+            DPI_AWARENESS_CONTEXT ovCtx    = g_pGetWindowDpiAwarenessContext(st.overlayHwnd);
+            if (ownerCtx && ovCtx && !g_pAreDpiAwarenessContextsEqual(ownerCtx, ovCtx)) {
+                KillTimer(st.overlayHwnd, kSettleTimerId);
+                KillTimer(st.overlayHwnd, kWatchdogTimerId);
+                DestroyWindow(st.overlayHwnd);
+                st.overlayHwnd = nullptr;
+                st.visible = false;
+            }
+        }
+
         if (!st.overlayHwnd || !IsWindow(st.overlayHwnd)) {
             if (!EnsureOverlayClassRegistered()) {
                 g_overlays.erase(hwnd);
                 g_activeOverlayCount.store(g_overlays.size(), std::memory_order_release);
                 return;
             }
+            const DWORD ovExStyle =
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW |
+                (ownerTopmost ? WS_EX_TOPMOST : 0u);
             st.overlayHwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                ovExStyle,
                 kOverlayClassName,
                 L"",
                 WS_POPUP,
@@ -1819,6 +1908,12 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
                 st.lastConfigGen = cfgGen;
                 st.lastTitle     = title;
                 overlayHwnd      = st.overlayHwnd;
+                if (overlayHwnd) {
+                    const bool ovTopmost = ((GetWindowLongW(overlayHwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0);
+                    if (ovTopmost != ownerTopmost) {
+                        needSyncTopmost = true;
+                    }
+                }
             }
         }
     }
@@ -1859,6 +1954,11 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     } else if (needMoveOnly) {
         SetWindowPos(overlayHwnd, nullptr, capRc.left, capRc.top, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+    }
+
+    if (needSyncTopmost) {
+        SetWindowPos(overlayHwnd, ownerTopmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
     }
 
     // Show the already-rendered layered overlay BEFORE hiding the native DWM caption so
