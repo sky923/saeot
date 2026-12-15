@@ -997,3 +997,32 @@
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 62/62 PASS · x86 62/62 PASS** (`Avalon.Graphics` 재보정 단조성 검증, `IDWriteLocalFontFileLoader` `HintingMode` None↔Normal 라이브 토글, 비후킹 CIG DirectWrite `unhint_cache` `gasp 0x000A` 실픽셀 변화 및 `seguiemj.ttf` 무변경 회귀 테스트 추가) |
+
+---
+
+## 40. v1.4.30 혼합 와인딩 글리프 컨투어 정규화 (`Dotum`/`Gulim`/`Batang`/`SimSun` 획 침식·소실 해결) (`2026-12-15`)
+
+### 40.1 핵심 변경 요약
+
+| 영역 | 문제 / 원인 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **혼합 컨투어 와인딩 글리프의 `FT_Outline_EmboldenXY` 역팽창(획 침식·소실) 해결** | Windows 11 기본 `gulim.ttc`(`Dotum`/`DotumChe`/`Gulim`/`GulimChe` 535글리프), `batang.ttc`(`Batang`/`Gungsuh` 1,300글리프), `simsun.ttc`, `NotoSansKR-VF` 등의 일부 글리프가 한 글자 안에서 컴포넌트별로 반대 와인딩 방향을 혼용함(예: Firefox `dict.naver.com` 상단 내비게이션 `font-family: ..., dotum, sans-serif; font-size: 12px; font-weight: bold`의 **`영`(`U+C601`)**은 초성 `ㅇ`·중성 `ㅕ`가 CCW 외곽/CW 구멍인 반면 종성 받침 `ㅇ`은 CW 외곽/CCW 구멍). FreeType `FT_Outline_EmboldenXY`는 글리프 전체에 단일 전역 `FT_Outline_Get_Orientation()`만 사용하므로 합성 볼드(`kSynthBold`)와 macOS 광학 스템 다크닝 실행 시 반대 와인딩 컴포넌트(받침 `ㅇ`, `용`의 `ㅛ`, `%`의 빗금, 한자 부수 등)가 바깥이 아닌 **안쪽으로 수축·침식**되어 얇은 점선/파편으로 무너지던 문제 | `NormalizeOutlineWindingForEmbolden()` 구현 및 `MacOSFreeTypeEngine::RasterizeGlyph()`에서 합성 볼드 / 광학 스템 다크닝 실행 직전 호출: 2차(TrueType)/3차(CFF) 베지어 곡선 평탄화 → 최소 면적 포함 부모 트리 구축(중첩 구멍/내부 섬 `◎` 및 겹치는 동방향 획 `+` 정확 보존) → 비제로 와인딩 규칙 하에서 지배적 최상위 방향과 반대인 독립 컴포넌트 트리 전체를 원자적으로 반전(`points`/`tags` 병렬 반전; `FT_OUTLINE_EVEN_ODD_FILL`은 깊이 패리티 교대). 단일 방향 글리프 및 정상 폰트는 0-할당 패스트패스로 즉시 우회 (`src/engine/macos_freetype_engine.h`, `src/engine/macos_freetype_engine.cpp`) |
+
+```mermaid
+flowchart LR
+    A["FT_Load_Glyph<br/>(Outline)"] --> B{"Embolden /<br/>Stem Darkening?"}
+    B -- No --> F["FT_Render_Glyph"]
+    B -- Yes --> C["NormalizeOutlineWindingForEmbolden<br/>(0-alloc fast path if uniform sign)"]
+    C --> D["Flatten Beziers & Build<br/>Immediate-Enclosure Tree"]
+    D --> E["Flip Opposite-Wound<br/>Root Component Trees"]
+    E --> G["FT_Outline_EmboldenXY<br/>(All strokes expand outward!)"]
+    G --> F
+```
+
+### 40.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Windows 11 기본 CJK/한글·가변 폰트 전수 스캔** | `gulim.ttc`(4페이스 × 35,762 글리프 중 535건 교정), `batang.ttc`(4페이스 × 34,844 글리프 중 1,300건 교정), `simsun.ttc`(9건), `NotoSansKR-VF`(7건) 모두 `FT_Outline_EmboldenXY` 시 침식·소실 없이 균일 팽창 확인; `MS Gothic` / `Yu Gothic` / `Segoe UI Variable` / `Webdings` / `Wingdings` 무변경(0건 오탐) |
+| **`Dotum` 12px/16px (`2560×1440 100%`) 시각 실측** | `영`(`U+C601`), `어`(`U+C5B4`), `용`(`U+C6A9`), `%`가 Sequoia 기본 및 Strong + `kSynthBold` 조건에서 받침 `ㅇ`·중성 `ㅛ` 획이 완전히 정상 복원됨 확인 |
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 62/62 PASS · x86 62/62 PASS** (합성 혼합 와인딩 이중 고리 `FT_Outline_EmboldenXY` 팽창 검증, 중첩 섬 `◎` 및 겹침 획 `+` 무변경 검증, `gulim.ttc` `Dotum` `'영'` 하단 잉크 밀도 회귀 테스트 추가) |

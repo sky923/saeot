@@ -14,6 +14,7 @@
 
 struct FT_LibraryRec_;
 struct FT_FaceRec_;
+struct FT_Outline_;
 
 namespace saeot {
 
@@ -113,6 +114,12 @@ struct GlyphCacheKeyHash {
 
 // Computes a fast deterministic 64-bit FNV-1a hash for font keys.
 uint64_t ComputeFontKeyHash(const void* data, size_t size, uint64_t salt = 0);
+
+// Normalizes mixed per-contour winding in-place before FT_Outline_EmboldenXY so fonts with
+// reversed sub-component contours (e.g. stock Windows Gulim/Dotum/Batang/Gungsuh/SimSun/Noto)
+// expand every stroke outward consistently instead of eroding reversed strokes inward.
+// Returns the number of contours whose winding was reversed.
+int NormalizeOutlineWindingForEmbolden(FT_Outline_* outline);
 
 // Core FreeType engine implementing macOS CoreGraphics/CoreText font rendering.
 class MacOSFreeTypeEngine {

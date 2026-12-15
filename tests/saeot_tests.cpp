@@ -18,6 +18,10 @@
 #include "../src/engine/macos_freetype_engine.h"
 #include "../src/engine/macos_color_emoji.h"
 
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_OUTLINE_H
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -531,6 +535,132 @@ static void TestFreeTypeMacOSEngine() {
           blender.AdjustCoverageForLuminance(128, 255, 255, 255) < 128 &&
           px[0] == px[1] && px[1] == px[2],
           "Gamma-aware blending (dark-on-light boost, Dark Mode bloom control, 0% RGB fringe)");
+
+    // Mixed-winding per-contour normalization before FT_Outline_EmboldenXY
+    // (Prevents reversed sub-components such as stock Windows Dotum '영' bottom 'ㅇ' from eroding inward!)
+    {
+        auto signedArea2 = [](const FT_Outline& ol, int first, int last) -> double {
+            double s = 0.0;
+            for (int i = first; i <= last; ++i) {
+                const FT_Vector& a = ol.points[i];
+                const FT_Vector& b = ol.points[(i == last) ? first : (i + 1)];
+                s += static_cast<double>(a.x) * static_cast<double>(b.y) -
+                     static_cast<double>(b.x) * static_cast<double>(a.y);
+            }
+            return s;
+        };
+        auto contourSpanX = [](const FT_Outline& ol, int first, int last) -> FT_Pos {
+            FT_Pos mn = ol.points[first].x, mx = mn;
+            for (int i = first + 1; i <= last; ++i) {
+                mn = std::min(mn, ol.points[i].x);
+                mx = std::max(mx, ol.points[i].x);
+            }
+            return mx - mn;
+        };
+
+        // 1) Synthetic mixed-winding two-ring glyph (Ring A = CCW outer / CW hole; Ring B = reversed CW outer / CCW hole)
+        std::vector<FT_Vector> pts = {
+            // c[0]: Ring A outer (CCW, slightly larger so global orient is PS/CCW)
+            { 0, 1200 }, { 1100, 1200 }, { 1100, 2300 }, { 0, 2300 },
+            // c[1]: Ring A hole (CW)
+            { 250, 1450 }, { 250, 2050 }, { 850, 2050 }, { 850, 1450 },
+            // c[2]: Ring B outer (CW - REVERSED!)
+            { 0, 0 }, { 0, 1000 }, { 1000, 1000 }, { 1000, 0 },
+            // c[3]: Ring B hole (CCW - REVERSED!)
+            { 200, 200 }, { 800, 200 }, { 800, 800 }, { 200, 800 },
+        };
+        std::vector<unsigned char> tags(pts.size(), FT_CURVE_TAG_ON);
+        std::vector<unsigned short> contours = { 3, 7, 11, 15 };
+        FT_Outline mixedOl{};
+        mixedOl.n_contours = 4;
+        mixedOl.n_points   = static_cast<unsigned short>(pts.size());
+        mixedOl.points     = pts.data();
+        mixedOl.tags       = tags.data();
+        mixedOl.contours   = contours.data();
+        mixedOl.flags      = 0;
+
+        const int flipped = NormalizeOutlineWindingForEmbolden(&mixedOl);
+        const double a0 = signedArea2(mixedOl, 0, 3);
+        const double a1 = signedArea2(mixedOl, 4, 7);
+        const double a2 = signedArea2(mixedOl, 8, 11);
+        const double a3 = signedArea2(mixedOl, 12, 15);
+        const bool signsUnified =
+            (flipped == 2) &&
+            (a0 > 0.0) && (a1 < 0.0) && (a2 > 0.0) && (a3 < 0.0) &&
+            (FT_Outline_Get_Orientation(&mixedOl) == FT_ORIENTATION_POSTSCRIPT);
+
+        const FT_Pos beforeOuterB = contourSpanX(mixedOl, 8, 11);
+        const FT_Pos beforeHoleB  = contourSpanX(mixedOl, 12, 15);
+        const bool emboldenOk = (FT_Outline_EmboldenXY(&mixedOl, 128, 128) == 0);
+        const FT_Pos afterOuterB  = contourSpanX(mixedOl, 8, 11);
+        const FT_Pos afterHoleB   = contourSpanX(mixedOl, 12, 15);
+        const bool ringBExpanded  = emboldenOk && (afterOuterB > beforeOuterB) && (afterHoleB < beforeHoleB);
+
+        // 2) Clean nested concentric island ('◎': outer CW, hole CCW, inner dot CW) -> must perform 0 flips
+        std::vector<FT_Vector> nestPts = {
+            { 0, 0 }, { 0, 1000 }, { 1000, 1000 }, { 1000, 0 },         // CW outer
+            { 200, 200 }, { 800, 200 }, { 800, 800 }, { 200, 800 },     // CCW hole
+            { 400, 400 }, { 400, 600 }, { 600, 600 }, { 600, 400 },     // CW inner dot
+        };
+        std::vector<unsigned char> nestTags(nestPts.size(), FT_CURVE_TAG_ON);
+        std::vector<unsigned short> nestContours = { 3, 7, 11 };
+        FT_Outline nestOl{};
+        nestOl.n_contours = 3;
+        nestOl.n_points   = static_cast<unsigned short>(nestPts.size());
+        nestOl.points     = nestPts.data();
+        nestOl.tags       = nestTags.data();
+        nestOl.contours   = nestContours.data();
+        const bool nestUntouched = (NormalizeOutlineWindingForEmbolden(&nestOl) == 0);
+
+        // 3) Overlapping same-sign cross ('+': two CW bars) -> must perform 0 flips
+        std::vector<FT_Vector> crossPts = {
+            { 0, 400 }, { 0, 600 }, { 1000, 600 }, { 1000, 400 },       // CW horizontal
+            { 400, 0 }, { 400, 1000 }, { 600, 1000 }, { 600, 0 },       // CW vertical
+        };
+        std::vector<unsigned char> crossTags(crossPts.size(), FT_CURVE_TAG_ON);
+        std::vector<unsigned short> crossContours = { 3, 7 };
+        FT_Outline crossOl{};
+        crossOl.n_contours = 2;
+        crossOl.n_points   = static_cast<unsigned short>(crossPts.size());
+        crossOl.points     = crossPts.data();
+        crossOl.tags       = crossTags.data();
+        crossOl.contours   = crossContours.data();
+        const bool crossUntouched = (NormalizeOutlineWindingForEmbolden(&crossOl) == 0);
+
+        // 4) Real Dotum '영' (U+C601) end-to-end check if stock gulim.ttc is installed
+        bool dotumOk = true;
+        if (GetFileAttributesW(L"C:\\Windows\\Fonts\\gulim.ttc") != INVALID_FILE_ATTRIBUTES) {
+            constexpr uint64_t kDotumKey = 0xD0703C601ULL;
+            if (engine.RegisterOrGetFaceFromFile(kDotumKey, L"C:\\Windows\\Fonts\\gulim.ttc", 2)) {
+                const uint32_t gYeong = engine.GetGlyphIndex(kDotumKey, 0xC601u);
+                if (gYeong != 0) {
+                    auto bottomThirdInk = [](const std::shared_ptr<const CachedGlyph>& g) -> uint64_t {
+                        if (!g || g->height < 6 || g->width <= 0) return 0;
+                        uint64_t sum = 0;
+                        const int startRow = (g->height * 2) / 3;
+                        for (int r = startRow; r < g->height; ++r) {
+                            const uint8_t* row = g->pixels.data() + static_cast<size_t>(r) * g->pitch;
+                            for (int c = 0; c < g->width; ++c) sum += row[c];
+                        }
+                        return sum;
+                    };
+                    SaeotConfig cRaw = MakePresetConfig(kPresetMacOSSequoia);
+                    cRaw.stemDarkeningStrength = 0.0f;
+                    engine.UpdateConfig(cRaw, 220);
+                    auto gRaw = engine.RasterizeGlyph(kDotumKey, gYeong, 12.0f, 12.0f, 0.0f, kSynthNone, false);
+
+                    SaeotConfig cBold = MakePresetConfig(kPresetMacOSStrong);
+                    engine.UpdateConfig(cBold, 221);
+                    auto gBold = engine.RasterizeGlyph(kDotumKey, gYeong, 12.0f, 12.0f, 0.0f, kSynthBold, false);
+                    engine.UpdateConfig(MakePresetConfig(kPresetMacOSSequoia), 222);
+                    dotumOk = gRaw && gBold && (bottomThirdInk(gBold) > bottomThirdInk(gRaw));
+                }
+            }
+        }
+
+        CHECK(signsUnified && ringBExpanded && nestUntouched && crossUntouched && dotumOk,
+              "Mixed-winding outline normalization before embolden (reversed ring thickens, concentric/overlapping untouched)");
+    }
 }
 
 // ============================================================================

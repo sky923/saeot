@@ -18,12 +18,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "saeot"
             VALUE "FileDescription",  "새옷 (saeot) Service"
-            VALUE "FileVersion",      "1.4.29.0"
+            VALUE "FileVersion",      "1.4.30.0"
             VALUE "InternalName",     "saeot_svc"
             VALUE "LegalCopyright",   "Copyright (c) saeot"
             VALUE "OriginalFilename", "saeot_svc.exe"
             VALUE "ProductName",      "새옷 (saeot)"
-            VALUE "ProductVersion",   "1.4.29.0"
+            VALUE "ProductVersion",   "1.4.30.0"
         END
     END
     BLOCK "VarFileInfo"

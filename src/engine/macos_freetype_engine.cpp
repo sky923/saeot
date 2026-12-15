@@ -19,6 +19,319 @@
 
 namespace saeot {
 
+namespace {
+
+struct FlatContourPoly {
+    std::vector<FT_Vector> pts;
+    double area2 = 0.0; // 2 * signed area (>0 CCW, <0 CW)
+    FT_Pos minX = 0, maxX = 0, minY = 0, maxY = 0;
+};
+
+static inline void AppendQuadraticSegments(std::vector<FT_Vector>& out, FT_Vector p0, FT_Vector p1, FT_Vector p2) {
+    for (int step = 1; step <= 4; ++step) {
+        const int64_t t = step;
+        const int64_t u = 4 - step;
+        const int64_t x = (u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x + 8) / 16;
+        const int64_t y = (u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y + 8) / 16;
+        out.push_back({ static_cast<FT_Pos>(x), static_cast<FT_Pos>(y) });
+    }
+}
+
+static inline void AppendCubicSegments(std::vector<FT_Vector>& out, FT_Vector p0, FT_Vector p1, FT_Vector p2, FT_Vector p3) {
+    for (int step = 1; step <= 4; ++step) {
+        const int64_t t = step;
+        const int64_t u = 4 - step;
+        const int64_t x = (u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x + 32) / 64;
+        const int64_t y = (u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y + 32) / 64;
+        out.push_back({ static_cast<FT_Pos>(x), static_cast<FT_Pos>(y) });
+    }
+}
+
+static void FlattenOutlineContour(const FT_Outline& ol, int first, int last, FlatContourPoly& fc) {
+    fc.pts.clear();
+    fc.area2 = 0.0;
+    const int n = last - first + 1;
+    if (n < 2) return;
+
+    auto pt = [&](int idx) -> FT_Vector { return ol.points[first + (idx % n)]; };
+    auto tag = [&](int idx) -> int { return FT_CURVE_TAG(ol.tags[first + (idx % n)]); };
+
+    int startIdx = -1;
+    for (int i = 0; i < n; ++i) {
+        if (tag(i) == FT_CURVE_TAG_ON) {
+            startIdx = i;
+            break;
+        }
+    }
+
+    FT_Vector cur{};
+    int i = 0;
+    if (startIdx >= 0) {
+        cur = pt(startIdx);
+        i = 1;
+    } else {
+        // Pure conic off-curve contour: start at implicit on-curve midpoint between last and first point
+        const FT_Vector a = pt(n - 1);
+        const FT_Vector b = pt(0);
+        cur = { (a.x + b.x) / 2, (a.y + b.y) / 2 };
+        startIdx = 0;
+        i = 0;
+    }
+
+    fc.pts.reserve(static_cast<size_t>(n) * 3);
+    int count = 0;
+    while (count < n) {
+        const int idx = (startIdx + i) % n;
+        const int t = tag(idx);
+        if (t == FT_CURVE_TAG_ON) {
+            const FT_Vector p = pt(idx);
+            fc.pts.push_back(p);
+            cur = p;
+            ++i;
+            ++count;
+        } else if (t == FT_CURVE_TAG_CONIC) {
+            const FT_Vector ctrl = pt(idx);
+            const int nextIdx = (startIdx + i + 1) % n;
+            if (count + 1 < n && tag(nextIdx) == FT_CURVE_TAG_ON) {
+                const FT_Vector end = pt(nextIdx);
+                AppendQuadraticSegments(fc.pts, cur, ctrl, end);
+                cur = end;
+                i += 2;
+                count += 2;
+            } else {
+                const FT_Vector nextPt = pt(nextIdx);
+                const FT_Vector mid = { (ctrl.x + nextPt.x) / 2, (ctrl.y + nextPt.y) / 2 };
+                AppendQuadraticSegments(fc.pts, cur, ctrl, mid);
+                cur = mid;
+                ++i;
+                ++count;
+            }
+        } else { // FT_CURVE_TAG_CUBIC
+            const int c2Idx = (startIdx + i + 1) % n;
+            const int endIdx = (startIdx + i + 2) % n;
+            if (count + 2 < n && tag(c2Idx) == FT_CURVE_TAG_CUBIC && tag(endIdx) == FT_CURVE_TAG_ON) {
+                const FT_Vector c1 = pt(idx);
+                const FT_Vector c2 = pt(c2Idx);
+                const FT_Vector end = pt(endIdx);
+                AppendCubicSegments(fc.pts, cur, c1, c2, end);
+                cur = end;
+                i += 3;
+                count += 3;
+            } else {
+                const FT_Vector p = pt(idx);
+                fc.pts.push_back(p);
+                cur = p;
+                ++i;
+                ++count;
+            }
+        }
+    }
+
+    if (fc.pts.size() < 3) return;
+
+    fc.minX = fc.maxX = fc.pts[0].x;
+    fc.minY = fc.maxY = fc.pts[0].y;
+    double area2 = 0.0;
+    const size_t m = fc.pts.size();
+    for (size_t k = 0; k < m; ++k) {
+        const FT_Vector& p0 = fc.pts[k];
+        const FT_Vector& p1 = fc.pts[(k + 1) % m];
+        if (p0.x < fc.minX) fc.minX = p0.x;
+        if (p0.x > fc.maxX) fc.maxX = p0.x;
+        if (p0.y < fc.minY) fc.minY = p0.y;
+        if (p0.y > fc.maxY) fc.maxY = p0.y;
+        area2 += static_cast<double>(p0.x) * static_cast<double>(p1.y) -
+                 static_cast<double>(p1.x) * static_cast<double>(p0.y);
+    }
+    fc.area2 = area2;
+}
+
+// Non-zero winding point-in-polygon test: +1 strictly inside, -1 strictly outside, 0 on boundary.
+static int PointInFlatPolygon(const std::vector<FT_Vector>& poly, FT_Pos px, FT_Pos py) {
+    int winding = 0;
+    const size_t m = poly.size();
+    for (size_t i = 0; i < m; ++i) {
+        const FT_Vector& a = poly[i];
+        const FT_Vector& b = poly[(i + 1) % m];
+        const double dx = static_cast<double>(b.x) - static_cast<double>(a.x);
+        const double dy = static_cast<double>(b.y) - static_cast<double>(a.y);
+        const double cross = dx * (static_cast<double>(py) - static_cast<double>(a.y)) -
+                             dy * (static_cast<double>(px) - static_cast<double>(a.x));
+        if (cross == 0.0) {
+            if (px >= std::min(a.x, b.x) && px <= std::max(a.x, b.x) &&
+                py >= std::min(a.y, b.y) && py <= std::max(a.y, b.y)) {
+                return 0;
+            }
+        }
+        if (a.y <= py) {
+            if (b.y > py && cross > 0.0) ++winding;
+        } else {
+            if (b.y <= py && cross < 0.0) --winding;
+        }
+    }
+    return (winding != 0) ? 1 : -1;
+}
+
+static bool IsFlatContourEnclosedBy(const FlatContourPoly& inner, const FlatContourPoly& outer) {
+    if (inner.pts.size() < 3 || outer.pts.size() < 3) return false;
+    if (std::fabs(inner.area2) >= std::fabs(outer.area2)) return false;
+    if (inner.minX < outer.minX || inner.maxX > outer.maxX ||
+        inner.minY < outer.minY || inner.maxY > outer.maxY) {
+        return false;
+    }
+
+    int insideCount = 0;
+    const size_t m = inner.pts.size();
+    const size_t step = (m > 32) ? (m / 16) : 1;
+    for (size_t i = 0; i < m; i += step) {
+        const FT_Vector& p0 = inner.pts[i];
+        const FT_Vector& p1 = inner.pts[(i + 1) % m];
+        const int res = PointInFlatPolygon(outer.pts, (p0.x + p1.x) / 2, (p0.y + p1.y) / 2);
+        if (res < 0) return false;
+        if (res > 0) ++insideCount;
+    }
+    return insideCount > 0;
+}
+
+static void ReverseSingleOutlineContour(FT_Outline& ol, int first, int last) {
+    while (first < last) {
+        std::swap(ol.points[first], ol.points[last]);
+        std::swap(ol.tags[first], ol.tags[last]);
+        ++first;
+        --last;
+    }
+}
+
+} // namespace
+
+int NormalizeOutlineWindingForEmbolden(FT_Outline_* outline) {
+    if (!outline || outline->n_contours < 2 || outline->n_contours > 256 ||
+        outline->n_points < 3 || outline->n_points > 16384 ||
+        !outline->points || !outline->tags || !outline->contours) {
+        return 0;
+    }
+
+    const int nContours = static_cast<int>(outline->n_contours);
+    const int nPoints   = static_cast<int>(outline->n_points);
+    const bool evenOdd  = (outline->flags & FT_OUTLINE_EVEN_ODD_FILL) != 0;
+
+    // Fast validation + zero-allocation check: if all contours share one sign under non-zero fill
+    // (no holes and no mixed components), skip flattening completely.
+    int firstRawSign = 0;
+    bool allSameRawSign = true;
+    int start = 0;
+    for (int c = 0; c < nContours; ++c) {
+        const int end = static_cast<int>(outline->contours[c]);
+        if (end < start || end >= nPoints) return 0;
+        double rawArea2 = 0.0;
+        for (int i = start; i <= end; ++i) {
+            const FT_Vector& p0 = outline->points[i];
+            const FT_Vector& p1 = outline->points[(i == end) ? start : (i + 1)];
+            if (p0.x < -0x1000000L || p0.x > 0x1000000L || p0.y < -0x1000000L || p0.y > 0x1000000L) {
+                return 0;
+            }
+            rawArea2 += static_cast<double>(p0.x) * static_cast<double>(p1.y) -
+                        static_cast<double>(p1.x) * static_cast<double>(p0.y);
+        }
+        if (rawArea2 != 0.0) {
+            const int s = (rawArea2 > 0.0) ? 1 : -1;
+            if (firstRawSign == 0) firstRawSign = s;
+            else if (s != firstRawSign) allSameRawSign = false;
+        }
+        start = end + 1;
+    }
+    if (allSameRawSign && !evenOdd) {
+        return 0;
+    }
+
+    std::vector<FlatContourPoly> flats(static_cast<size_t>(nContours));
+    std::vector<int> firsts(static_cast<size_t>(nContours));
+    std::vector<int> lasts(static_cast<size_t>(nContours));
+
+    start = 0;
+    for (int c = 0; c < nContours; ++c) {
+        const int end = static_cast<int>(outline->contours[c]);
+        firsts[c] = start;
+        lasts[c] = end;
+        FlattenOutlineContour(*outline, start, end, flats[c]);
+        start = end + 1;
+    }
+
+    // Build immediate enclosing parent tree (smallest-area enclosing contour per contour)
+    std::vector<int> parent(static_cast<size_t>(nContours), -1);
+    for (int c = 0; c < nContours; ++c) {
+        if (flats[c].area2 == 0.0) continue;
+        int bestParent = -1;
+        double bestAbsArea = 1e300;
+        for (int o = 0; o < nContours; ++o) {
+            if (o == c || flats[o].area2 == 0.0) continue;
+            const double oAbs = std::fabs(flats[o].area2);
+            if (oAbs >= bestAbsArea) continue;
+            if (IsFlatContourEnclosedBy(flats[c], flats[o])) {
+                bestAbsArea = oAbs;
+                bestParent = o;
+            }
+        }
+        parent[c] = bestParent;
+    }
+
+    // Check top-level (root) contours for inconsistent winding across independent components
+    double rootAreaSum = 0.0;
+    bool hasMixedRoots = false;
+    int firstRootSign = 0;
+    for (int c = 0; c < nContours; ++c) {
+        if (parent[c] != -1 || flats[c].area2 == 0.0) continue;
+        rootAreaSum += flats[c].area2;
+        const int s = (flats[c].area2 > 0.0) ? 1 : -1;
+        if (firstRootSign == 0) firstRootSign = s;
+        else if (s != firstRootSign) hasMixedRoots = true;
+    }
+
+    if (!evenOdd && !hasMixedRoots) {
+        return 0;
+    }
+
+    // Match dominant root sign (tie-break to TrueType CW = -1) so standard clean fonts incur minimal flips
+    const int targetOuterSign = (rootAreaSum > 0.0) ? 1 : -1;
+
+    int reversed = 0;
+    if (!evenOdd) {
+        // Flip every entire component tree whose root disagrees with targetOuterSign.
+        // Negating every contour in an independent tree preserves exact non-zero fill (|w| != 0)
+        // while aligning every component to FT_Outline_Get_Orientation for FT_Outline_EmboldenXY!
+        for (int c = 0; c < nContours; ++c) {
+            if (flats[c].area2 == 0.0) continue;
+            int root = c;
+            int guard = 0;
+            while (parent[root] != -1 && guard++ < nContours) root = parent[root];
+            const int rootSign = (flats[root].area2 > 0.0) ? 1 : -1;
+            if (rootSign != targetOuterSign) {
+                ReverseSingleOutlineContour(*outline, firsts[c], lasts[c]);
+                ++reversed;
+            }
+        }
+    } else {
+        // Even-odd fill: strictly alternate winding by nesting depth
+        for (int c = 0; c < nContours; ++c) {
+            if (flats[c].area2 == 0.0) continue;
+            int depth = 0;
+            int cur = c;
+            while (parent[cur] != -1 && depth < nContours) {
+                cur = parent[cur];
+                ++depth;
+            }
+            const int desiredSign = (depth % 2 == 0) ? targetOuterSign : -targetOuterSign;
+            const int origSign = (flats[c].area2 > 0.0) ? 1 : -1;
+            if (origSign != desiredSign) {
+                ReverseSingleOutlineContour(*outline, firsts[c], lasts[c]);
+                ++reversed;
+            }
+        }
+    }
+
+    return reversed;
+}
+
 uint64_t ComputeFontKeyHash(const void* data, size_t size, uint64_t salt) {
     uint64_t hash = 14695981039346656037ULL ^ salt;
     const uint8_t* p = static_cast<const uint8_t*>(data);
@@ -1049,8 +1362,23 @@ std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
             FT_Outline_Transform(&slot->outline, &shear);
         }
 
+        // Normalize per-contour winding before FT_Outline_EmboldenXY so legacy/CJK fonts with
+        // mixed component orientations (e.g. stock Windows Dotum/Gulim/Batang/SimSun) expand every
+        // stroke outward uniformly instead of eroding reversed contours inward.
+        const bool doSynthBold = (synthFlags & kSynthBold) && !faceIsColor;
+        FT_Pos stemDx = 0, stemDy = 0;
+        if (!faceIsColor && m_config.renderMode != kRenderModeAliasedMono && m_config.stemDarkeningStrength > 0.001f) {
+            const float sizeScale = std::clamp(16.0f / std::max(avgPpem, 8.0f), 0.20f, 1.15f);
+            stemDx = static_cast<FT_Pos>(std::lround(64.0f * 0.34f * m_config.stemDarkeningStrength * sizeScale));
+            stemDy = static_cast<FT_Pos>(std::lround(64.0f * 0.20f * m_config.stemDarkeningStrength * sizeScale));
+        }
+        const bool doStemDarken = (stemDx > 0 || stemDy > 0);
+        if (doSynthBold || doStemDarken) {
+            NormalizeOutlineWindingForEmbolden(&slot->outline);
+        }
+
         // 3. Synthetic Bold (when requested for fonts lacking bold weight)
-        if ((synthFlags & kSynthBold) && !faceIsColor) {
+        if (doSynthBold) {
             FT_Pos boldStrength = static_cast<FT_Pos>(std::lround(std::max(1.0f, ppemX / 24.0f) * 64.0f));
             FT_Outline_EmboldenXY(&slot->outline, boldStrength, boldStrength / 2);
             unhintedAdvance26_6 += static_cast<int32_t>(boldStrength / 2);
@@ -1058,15 +1386,10 @@ std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
 
         // 4. macOS Optical Stem Darkening (Font Smoothing / Dilation)
         // NEVER apply stem darkening to color emoji font layers or 1-bit aliased mode!
-        if (!faceIsColor && m_config.renderMode != kRenderModeAliasedMono && m_config.stemDarkeningStrength > 0.001f) {
-            const float sizeScale = std::clamp(16.0f / std::max(avgPpem, 8.0f), 0.20f, 1.15f);
-            const FT_Pos dx = static_cast<FT_Pos>(std::lround(64.0f * 0.34f * m_config.stemDarkeningStrength * sizeScale));
-            const FT_Pos dy = static_cast<FT_Pos>(std::lround(64.0f * 0.20f * m_config.stemDarkeningStrength * sizeScale));
-            if (dx > 0 || dy > 0) {
-                FT_Outline_EmboldenXY(&slot->outline, dx, dy);
-                // Re-center expanded outline so glyph alignment doesn't drift right/up
-                FT_Outline_Translate(&slot->outline, -dx / 2, -dy / 2);
-            }
+        if (doStemDarken) {
+            FT_Outline_EmboldenXY(&slot->outline, stemDx, stemDy);
+            // Re-center expanded outline so glyph alignment doesn't drift right/up
+            FT_Outline_Translate(&slot->outline, -stemDx / 2, -stemDy / 2);
         }
 
         // 5. Fractional Subpixel Positioning (supports phase in [0..phases], including +1px carry on both X and Y!)
