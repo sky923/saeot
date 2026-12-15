@@ -16,6 +16,7 @@
 #include "../common/saeot_i18n.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_updater.h"
+#include "../common/saeot_task_broker.h"
 #include "../engine/macos_freetype_engine.h"
 
 #include <algorithm>
@@ -3121,26 +3122,33 @@ void LaunchBackgroundServiceIfNeeded() {
     std::wstring svcPath = GetExecutableDirectory() + L"\\saeot_svc.exe";
     if (GetFileAttributesW(svcPath.c_str()) == INVALID_FILE_ATTRIBUTES) return;
 
-    std::wstring cmd = L"\"" + svcPath + L"\" --daemon";
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
     bool launched = false;
-    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
+    // 1. Primary path (ZERO UAC prompt!): trigger pre-registered elevated Task Scheduler broker
+    //    (\saeot\SaeotService) created during installation with least-privilege per-user GRGX SDDL.
+    if (StartRegisteredSaeotServiceTask(svcPath)) {
         launched = true;
-    } else if (GetLastError() == ERROR_ELEVATION_REQUIRED) {
-        SHELLEXECUTEINFOW sei{};
-        sei.cbSize       = sizeof(sei);
-        sei.lpVerb       = L"runas";
-        sei.lpFile       = svcPath.c_str();
-        sei.lpParameters = L"--daemon";
-        sei.nShow        = SW_HIDE;
-        launched = (ShellExecuteExW(&sei) != FALSE);
+    } else {
+        // 2. Fallback for portable / unregistered runs outside official install
+        std::wstring cmd = L"\"" + svcPath + L"\" --daemon";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            launched = true;
+        } else if (GetLastError() == ERROR_ELEVATION_REQUIRED) {
+            SHELLEXECUTEINFOW sei{};
+            sei.cbSize       = sizeof(sei);
+            sei.lpVerb       = L"runas";
+            sei.lpFile       = svcPath.c_str();
+            sei.lpParameters = L"--daemon";
+            sei.nShow        = SW_HIDE;
+            launched = (ShellExecuteExW(&sei) != FALSE);
+        }
     }
     if (launched) {
-        for (int i = 0; i < 20; ++i) {
+        for (int i = 0; i < 30; ++i) {
             Sleep(60);
             if (!g_app.shared.IsValid()) g_app.shared.OpenExisting(false);
             if (IsServiceRunning()) break;
@@ -4664,7 +4672,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     if (hSingle && GetLastError() == ERROR_ALREADY_EXISTS) {
         if (lpCmdLine && wcsstr(lpCmdLine, L"--preview")) {
             HWND existing = FindWindowW(kTrayWindowClass, nullptr);
-            if (existing) PostMessageW(existing, WM_COMMAND, kCmdOpenPreview, 0);
+            if (existing) PostMessageW(existing, WM_OPEN_PREVIEW_FROM_CLI, 0, 0);
         }
         CloseHandle(hSingle);
         return 0;
@@ -4694,7 +4702,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.balloonIconWarn = CreateStatusBadgeIcon(RGB(245, 158, 11), true, false, 48);
 
     g_app.shared.OpenExisting(false);
-    if (lpCmdLine && wcsstr(lpCmdLine, L"--start-svc")) {
+    if ((lpCmdLine && wcsstr(lpCmdLine, L"--start-svc")) ||
+        (g_app.generalSettings.enabled && !IsServiceRunning())) {
         LaunchBackgroundServiceIfNeeded();
         if (!g_app.shared.IsValid()) {
             g_app.shared.OpenExisting(false);

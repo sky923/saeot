@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 1.5.6 LANGUAGES C CXX)
+project(saeot VERSION 1.5.7 LANGUAGES C CXX)
 
 set(SAEOT_FULL_VERSION "${PROJECT_VERSION}" CACHE STRING "Full SemVer version string (e.g. 1.5.0 or 1.5.1-beta.1)")
 set(SAEOT_BUILD_CHANNEL "" CACHE STRING "Build channel: release (master/stable) or beta (develop/unstable)")
@@ -95,15 +95,17 @@ target_compile_definitions(saeot_common PUBLIC
 target_link_libraries(saeot_common PUBLIC advapi32 shell32 user32 gdi32)
 
 # ============================================================================
-# Updater Library (GitHub Releases check, SHA-256 verification, Hooked process snapshot)
-# Kept separate from saeot_common so saeot_hook DLLs never import winhttp/bcrypt!
+# Updater & Task-Broker Library (GitHub Releases, SHA-256, Task Scheduler COM)
+# Kept separate from saeot_common so saeot_hook DLLs never import winhttp/bcrypt/ole32!
 # ============================================================================
 add_library(saeot_updater STATIC
     src/common/saeot_updater.h
     src/common/saeot_updater.cpp
+    src/common/saeot_task_broker.h
+    src/common/saeot_task_broker.cpp
 )
 target_include_directories(saeot_updater PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(saeot_updater PUBLIC saeot_common winhttp bcrypt)
+target_link_libraries(saeot_updater PUBLIC saeot_common winhttp bcrypt ole32 oleaut32 taskschd)
 
 # ============================================================================
 # Core macOS FreeType Engine Library

@@ -7,6 +7,7 @@
 #include "../common/saeot_i18n.h"
 
 #include <atomic>
+#include <sddl.h>
 #include <string>
 #include <vector>
 
@@ -273,8 +274,34 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         BroadcastSystemFontRefresh();
     }
 
-    // Named shutdown event so CLI can request clean daemon stop
-    HANDLE hStopEvent = CreateEventW(nullptr, TRUE, FALSE, L"Local\\SaeotDaemonStopEvent");
+    // Named shutdown event with Medium-IL EVENT_MODIFY_STATE SDDL so non-elevated saeot_tray.exe
+    // and saeot_cli stop can cleanly stop an elevated saeot_svc.exe without ACCESS_DENIED, while
+    // blocking Low/AppContainer/Untrusted sandboxes from terminating the font engine.
+    auto createStopEvent = []() -> HANDLE {
+        const wchar_t* sddls[] = {
+            L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100002;;;AU)S:(ML;;NW;;;ME)",
+            L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100002;;;AU)"
+        };
+        for (const wchar_t* sddl : sddls) {
+            PSECURITY_DESCRIPTOR sd = nullptr;
+            if (ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr) && sd) {
+                SECURITY_ATTRIBUTES sa{};
+                sa.nLength = sizeof(sa);
+                sa.lpSecurityDescriptor = sd;
+                sa.bInheritHandle = FALSE;
+                HANDLE h = CreateEventW(&sa, TRUE, FALSE, L"Local\\SaeotDaemonStopEvent");
+                LocalFree(sd);
+                if (h) {
+                    ResetEvent(h);
+                    return h;
+                }
+            }
+        }
+        HANDLE h = CreateEventW(nullptr, TRUE, FALSE, L"Local\\SaeotDaemonStopEvent");
+        if (h) ResetEvent(h);
+        return h;
+    };
+    HANDLE hStopEvent = createStopEvent();
 
     ULONGLONG lastReconcileTick = GetTickCount64();
     ULONGLONG lastDeltaTick     = lastReconcileTick;

@@ -1220,3 +1220,21 @@ flowchart LR
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 68/68 PASS · x86 68/68 PASS** (`saeot_tray.exe` · `saeot_svc.exe` 내장 `RT_MANIFEST` `requireAdministrator` 및 `saeot_cli.exe` `asInvoker` 검증 포함) |
+
+---
+
+## 50. v1.5.7 일상 실행 UAC / `Unknown publisher` 경고 제거 — Task Scheduler COM 관리자 브로커 아키텍처 (`2026-12-15`)
+
+### 50.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **Windows Task Scheduler 2.0 COM 관리자 브로커 (`saeot_task_broker`)** | 최초 설치(`saeot_setup.exe`) 1회 관리자 승격 시 `\saeot\SaeotService`(`TASK_RUNLEVEL_HIGHEST`, 대화형 세션)와 `\saeot\SaeotTray`(`TASK_RUNLEVEL_LUA`)를 COM `ITaskService`로 등록. `\saeot\SaeotService` SDDL에 **설치 본인 계정 SID에 한해 읽기·실행 전용(`GRGX`, 수정 불가)** 권한만 부여해 일반 권한(Medium-IL) `saeot_tray.exe` · `saeot_cli.exe`가 `IRegisteredTask::Run()`으로 관리자 엔진(`elevated=1`)을 **UAC 팝업 0회**로 즉시 기동(경로·`RunLevel` 엄격 검증 포함). 기존 `schtasks`의 배터리 제한·72시간 강제 종료 기본값도 `DisallowStartIfOnBatteries=false`, `StopIfGoingOnBatteries=false`, `ExecutionTimeLimit=PT0S`로 함께 해소 | `src/common/saeot_task_broker.h`, `src/common/saeot_task_broker.cpp`, `CMakeLists.txt` |
+| **트레이·시작 메뉴 `asInvoker` 복귀 & UIPI 안전 연동** | `saeot_tray.exe` 매니페스트를 `asInvoker`로 복귀하고 시작 메뉴 바로가기에서 `SLDF_RUNAS_USER`를 제거하여 시작 메뉴·탐색기 실행 시 UAC/`Unknown publisher` 경고가 전혀 뜨지 않도록 개선(`saeot_svc.exe`는 미등록/포터블 실행 보호를 위해 `requireAdministrator` 유지). 단일 인스턴스 `--preview` 포커스도 UIPI 안전 메시지(`WM_OPEN_PREVIEW_FROM_CLI`)로 통일 | `src/tray/saeot_tray.manifest`, `src/tray/main.cpp`, `src/setup/main.cpp`, `src/cli/main.cpp` |
+| **Medium-IL 안전 종료 이벤트 SDDL (`Local\SaeotDaemonStopEvent`)** | `saeot_svc.exe`가 생성하는 종료 이벤트에 `D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100002;;;AU)S:(ML;;NW;;;ME)`를 적용해 일반 권한 `saeot_tray.exe`(`새옷 완전히 끄기`)와 `saeot_cli stop`이 관리자 권한 `saeot_svc.exe`를 `ACCESS_DENIED` 없이 깔끔하게 중지(AppContainer/Low 샌드박스는 차단 유지) | `src/service/main.cpp` |
+
+### 50.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 69/69 PASS · x86 69/69 PASS** (`saeot_tray.exe`/`saeot_cli.exe` `asInvoker` + `saeot_svc.exe` `requireAdministrator` 매니페스트, 최소 권한 사용자별 `GRGX` SDDL 파싱 및 불일치 실행 경로 거부 검증 포함) |

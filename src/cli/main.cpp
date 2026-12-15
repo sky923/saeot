@@ -6,6 +6,7 @@
 #include "../common/saeot_i18n.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_updater.h"
+#include "../common/saeot_task_broker.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -155,43 +156,34 @@ void StartDaemons(bool openPreview = false) {
         return false;
     };
 
-    // When non-elevated CLI starts daemons (saeot_svc.exe & saeot_tray.exe both embed
-    // requireAdministrator manifests), consolidate into ONE single UAC prompt by elevating
-    // saeot_tray.exe --start-svc (which then spawns saeot_svc.exe elevated without a 2nd prompt)!
-    if (!IsCurrentProcessElevated()) {
+    // 1. Start elevated saeot_svc.exe via pre-registered Task Scheduler broker (\saeot\SaeotService)
+    //    with ZERO UAC prompt when officially installed; fall back to CreateProcessW / runas for portable runs.
+    if (hasSvc) {
+        SharedControlHandle sh;
+        const bool svcAlreadyAlive = sh.OpenExisting(true) && sh.IsValid() &&
+                                     sh.Get()->servicePid > 0 && IsProcessAlive(static_cast<DWORD>(sh.Get()->servicePid));
+        if (!svcAlreadyAlive) {
+            if (!StartRegisteredSaeotServiceTask(svcPath)) {
+                launchDetached(svcPath, L"--daemon", SW_HIDE);
+            }
+        }
+    }
+
+    Sleep(250);
+
+    // 2. Start or focus non-elevated saeot_tray.exe (asInvoker -> ZERO UAC prompt!)
+    if (hasTray) {
         HWND existingTray = FindWindowW(kTrayWindowClass, nullptr);
         if (existingTray) {
-            if (hasSvc) {
-                SharedControlHandle sh;
-                bool svcAlive = sh.OpenExisting(true) && sh.IsValid() &&
-                                sh.Get()->servicePid > 0 && IsProcessAlive(static_cast<DWORD>(sh.Get()->servicePid));
-                if (!svcAlive) {
-                    launchElevated(svcPath, L"--daemon", SW_HIDE);
-                }
-            }
             if (openPreview) {
                 constexpr UINT kWmOpenPreviewFromCli = WM_APP + 117;
                 PostMessageW(existingTray, kWmOpenPreviewFromCli, 0, 0);
             }
-            return;
+        } else if (IsCurrentProcessElevated() && !openPreview && StartRegisteredSaeotTrayTask(trayPath)) {
+            // Launched cleanly at Medium IL via \saeot\SaeotTray right after elevated install/upgrade!
+        } else {
+            launchDetached(trayPath, openPreview ? L"--preview" : L"", SW_SHOWNORMAL);
         }
-        if (hasTray) {
-            std::wstring params = openPreview ? L"--start-svc --preview" : L"--start-svc";
-            launchElevated(trayPath, params, SW_SHOWNORMAL);
-            return;
-        }
-        if (hasSvc) {
-            launchElevated(svcPath, L"--daemon", SW_HIDE);
-        }
-        return;
-    }
-
-    if (hasSvc) {
-        launchDetached(svcPath, L"--daemon", SW_HIDE);
-    }
-    Sleep(250);
-    if (hasTray) {
-        launchDetached(trayPath, openPreview ? L"--preview" : L"", SW_SHOWNORMAL);
     }
 }
 
@@ -1090,15 +1082,14 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         }
         WarmupSystemEbdtCache(ComputeHanjaBoostTier(cfg, gen.chromiumBoostMode));
 
-        // Remove any legacy WinFont scheduled tasks/Run keys cleanly
-        RunHiddenCommand(L"schtasks /Delete /F /TN \"WinFont\\WinFontService\"");
-        RunHiddenCommand(L"schtasks /Delete /F /TN \"WinFont\\WinFontTray\"");
-
-        std::wstring taskSvcCmd  = L"schtasks /Create /F /TN \"saeot\\SaeotService\" /TR \"\\\"" + svc + L"\\\" --daemon\" /SC ONLOGON /RL HIGHEST";
-        std::wstring taskTrayCmd = L"schtasks /Create /F /TN \"saeot\\SaeotTray\" /TR \"\\\"" + tray + L"\\\"\" /SC ONLOGON /RL HIGHEST";
-
-        bool okSvc  = elevated && RunHiddenCommand(taskSvcCmd);
-        bool okTray = elevated && RunHiddenCommand(taskTrayCmd);
+        // Register battery-safe, unlimited-uptime Task Scheduler entries via COM ITaskService:
+        //  - \saeot\SaeotService : TASK_RUNLEVEL_HIGHEST + per-user GRGX SDDL (zero-UAC broker!)
+        //  - \saeot\SaeotTray    : TASK_RUNLEVEL_LUA (asInvoker -> zero UAC prompt!)
+        bool okSvc  = false;
+        bool okTray = false;
+        if (elevated) {
+            RegisterSaeotScheduledTasks(svc, tray, &okSvc, &okTray);
+        }
 
         if (okSvc) {
             HKEY hRun = nullptr;
@@ -1242,6 +1233,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         }
         StopRunningDaemons();
 
+        UnregisterSaeotScheduledTasks();
         RunHiddenCommand(L"schtasks /Delete /F /TN \"saeot\\SaeotService\"");
         RunHiddenCommand(L"schtasks /Delete /F /TN \"saeot\\SaeotTray\"");
         RunHiddenCommand(L"schtasks /Delete /F /TN \"WinFont\\WinFontService\"");

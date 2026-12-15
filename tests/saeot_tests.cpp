@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <dwrite.h>
 #include <dwrite_3.h>
+#include <sddl.h>
 #include <usp10.h>
 #include <uxtheme.h>
 
@@ -15,6 +16,7 @@
 #include "../src/common/saeot_i18n.h"
 #include "../src/common/saeot_diag.h"
 #include "../src/common/saeot_updater.h"
+#include "../src/common/saeot_task_broker.h"
 #include "../src/engine/macos_freetype_engine.h"
 #include "../src/engine/macos_color_emoji.h"
 
@@ -227,10 +229,25 @@ static void TestSharedControlAndSafety() {
     const std::string trayMan = readEmbeddedManifest(execDir + L"\\saeot_tray.exe");
     const std::string svcMan  = readEmbeddedManifest(execDir + L"\\saeot_svc.exe");
     const std::string cliMan  = readEmbeddedManifest(execDir + L"\\saeot_cli.exe");
-    CHECK(trayMan.find("requireAdministrator") != std::string::npos &&
+    CHECK(trayMan.find("asInvoker") != std::string::npos &&
+          trayMan.find("requireAdministrator") == std::string::npos &&
           svcMan.find("requireAdministrator") != std::string::npos &&
           cliMan.find("asInvoker") != std::string::npos,
-          "Installed saeot_tray.exe & saeot_svc.exe embed requireAdministrator UAC manifest (CLI stays asInvoker)");
+          "Zero-UAC tray/CLI asInvoker manifests + elevated saeot_svc.exe requireAdministrator manifest");
+
+    const std::wstring curSid = GetCurrentProcessUserSidString();
+    const std::wstring taskSddl = BuildSaeotServiceTaskSddl(curSid);
+    PSECURITY_DESCRIPTOR parsedSd = nullptr;
+    const bool sddlValid = !curSid.empty() && curSid.rfind(L"S-1-", 0) == 0 &&
+        taskSddl.find(L"(A;;FA;;;SY)") != std::wstring::npos &&
+        taskSddl.find(L"(A;;FA;;;BA)") != std::wstring::npos &&
+        taskSddl.find(L"(A;;GRGX;;;" + curSid + L")") != std::wstring::npos &&
+        taskSddl.find(L";;;AU)") == std::wstring::npos &&
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(taskSddl.c_str(), SDDL_REVISION_1, &parsedSd, nullptr) != FALSE &&
+        parsedSd != nullptr &&
+        !StartRegisteredSaeotServiceTask(L"C:\\NonExistent\\mismatch_saeot_svc.exe");
+    if (parsedSd) LocalFree(parsedSd);
+    CHECK(sddlValid, "Task Scheduler broker least-privilege per-user GRGX SDDL & strict exe-path verification");
 }
 
 // ============================================================================
