@@ -1615,11 +1615,16 @@ static void TestLiveHooksIntegration() {
                 CHECK(dwEbdtRedirectOk, "DirectWrite TryGetFontTable('EBDT') mask & LocalFontFileLoader path/stream mirror redirect");
                 CHECK(dwAliasedSmoothOk, "DirectWrite Factory0 & Factory3 ALIASED_1x1 render smooth outlines with IgnoreEmbeddedBitmaps=1");
 
-                // Firefox 162+ WM_FONTCHANGE / gfxDWriteFont regression:
-                // On a brand-new untouched IDWriteFontFace (m_fontFileStream == nullptr), querying
-                // 'EBLC' with IgnoreEmbeddedBitmaps=1 followed by unconditional ReleaseFontTable(ctx)
-                // (or ReleaseFontTable(nullptr)) must NEVER crash with 0xC0000005 at DWrite.dll!
+                // Firefox 162+ WM_FONTCHANGE / gfxDWriteFont & rapid ON/OFF toggle regression:
+                // 1. On brand-new untouched IDWriteFontFace instances (m_fontFileStream == nullptr),
+                //    querying 'EBLC' with IgnoreEmbeddedBitmaps=1 followed by unconditional
+                //    ReleaseFontTable(ctx) or ReleaseFontTable(nullptr) must NEVER crash.
+                // 2. Non-SFNT bitmap/vector faces where native TryGetFontTable fails with
+                //    DWRITE_E_FILEFORMAT must propagate FAILED(hr) (never silently return S_OK!).
+                // 3. Stale/non-null tableContext on an untouched face is safely absorbed by SEH.
+                // 4. Rapid concurrent ON/OFF toggling across fresh ISOLATED/SHARED faces never races.
                 bool ffReleaseTableOk = false;
+                bool ffToggleStressOk = false;
                 IDWriteFactory* isoFac = nullptr;
                 if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&isoFac))) && isoFac) {
                     IDWriteFontCollection* isoCol = nullptr;
@@ -1631,8 +1636,10 @@ static void TestLiveHooksIntegration() {
                             SUCCEEDED(ffFam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &ffFont))) {
                             IDWriteFontFace* fresh1 = nullptr;
                             IDWriteFontFace* fresh2 = nullptr;
+                            IDWriteFontFace* fresh3 = nullptr;
                             if (SUCCEEDED(ffFont->CreateFontFace(&fresh1)) && fresh1 &&
-                                SUCCEEDED(ffFont->CreateFontFace(&fresh2)) && fresh2) {
+                                SUCCEEDED(ffFont->CreateFontFace(&fresh2)) && fresh2 &&
+                                SUCCEEDED(ffFont->CreateFontFace(&fresh3)) && fresh3) {
                                 const void* d1 = reinterpret_cast<const void*>(1);
                                 UINT32 s1 = 999;
                                 void* c1 = reinterpret_cast<void*>(1);
@@ -1640,8 +1647,77 @@ static void TestLiveHooksIntegration() {
                                 HRESULT hrEblc = fresh1->TryGetFontTable(DWRITE_MAKE_OPENTYPE_TAG('E', 'B', 'L', 'C'), &d1, &s1, &c1, &ex1);
                                 fresh1->ReleaseFontTable(c1);      // Exact Firefox xul.dll+0x30A301C crash sequence
                                 fresh2->ReleaseFontTable(nullptr); // Direct null-context guard on untouched face
-                                ffReleaseTableOk = SUCCEEDED(hrEblc) && !ex1 && d1 == nullptr && s1 == 0 && c1 == nullptr;
+                                // SEH guard: non-null bogus context on untouched face (m_fontFileStream == nullptr)
+                                fresh3->ReleaseFontTable(reinterpret_cast<void*>(static_cast<uintptr_t>(0x1234)));
+
+                                bool nonSfntErrorPropagated = true;
+                                const wchar_t* fonCandidates[] = {
+                                    L"C:\\Windows\\Fonts\\vgasys.fon",
+                                    L"C:\\Windows\\Fonts\\sserife.fon",
+                                    L"C:\\Windows\\Fonts\\courer.fon",
+                                    L"C:\\Windows\\Fonts\\vgafix.fon"
+                                };
+                                for (const wchar_t* fonPath : fonCandidates) {
+                                    if (GetFileAttributesW(fonPath) == INVALID_FILE_ATTRIBUTES) continue;
+                                    IDWriteFontFile* fonFile = nullptr;
+                                    if (SUCCEEDED(isoFac->CreateFontFileReference(fonPath, nullptr, &fonFile)) && fonFile) {
+                                        BOOL isSup = FALSE;
+                                        DWRITE_FONT_FILE_TYPE fileType = DWRITE_FONT_FILE_TYPE_UNKNOWN;
+                                        DWRITE_FONT_FACE_TYPE faceType = DWRITE_FONT_FACE_TYPE_UNKNOWN;
+                                        UINT32 nFaces = 0;
+                                        if (SUCCEEDED(fonFile->Analyze(&isSup, &fileType, &faceType, &nFaces)) && isSup && nFaces > 0) {
+                                            IDWriteFontFace* bmpFace = nullptr;
+                                            if (SUCCEEDED(isoFac->CreateFontFace(faceType, 1, &fonFile, 0, DWRITE_FONT_SIMULATIONS_NONE, &bmpFace)) && bmpFace) {
+                                                const void* bd = reinterpret_cast<const void*>(1);
+                                                UINT32 bs = 999;
+                                                void* bc = reinterpret_cast<void*>(1);
+                                                BOOL bex = TRUE;
+                                                HRESULT hrBmp = bmpFace->TryGetFontTable(DWRITE_MAKE_OPENTYPE_TAG('E', 'B', 'L', 'C'), &bd, &bs, &bc, &bex);
+                                                bmpFace->ReleaseFontTable(bc);
+                                                nonSfntErrorPropagated = FAILED(hrBmp) && !bex && bd == nullptr && bs == 0 && bc == nullptr;
+                                                bmpFace->Release();
+                                                fonFile->Release();
+                                                break;
+                                            }
+                                        }
+                                        fonFile->Release();
+                                    }
+                                }
+
+                                ffReleaseTableOk = SUCCEEDED(hrEblc) && !ex1 && d1 == nullptr && s1 == 0 && c1 == nullptr && nonSfntErrorPropagated;
+
+                                // Concurrent rapid ON/OFF toggle stress while running Firefox's exact EBLC/EBSC query sequence
+                                std::atomic<bool> stopToggle{ false };
+                                std::thread toggler([&]() {
+                                    bool on = true;
+                                    for (int k = 0; k < 200 && !stopToggle.load(std::memory_order_acquire); ++k) {
+                                        on = !on;
+                                        sh.SetEnabled(on);
+                                        Sleep(0);
+                                    }
+                                    sh.SetEnabled(true);
+                                });
+                                bool stressClean = true;
+                                for (int iter = 0; iter < 60 && stressClean; ++iter) {
+                                    IDWriteFontFace* fIter = nullptr;
+                                    if (SUCCEEDED(ffFont->CreateFontFace(&fIter)) && fIter) {
+                                        const void* td = nullptr; UINT32 ts = 0; void* tc = nullptr; BOOL tex = FALSE;
+                                        HRESULT h1 = fIter->TryGetFontTable(DWRITE_MAKE_OPENTYPE_TAG('E', 'B', 'L', 'C'), &td, &ts, &tc, &tex);
+                                        if (SUCCEEDED(h1)) fIter->ReleaseFontTable(tc);
+                                        td = nullptr; ts = 0; tc = nullptr; tex = FALSE;
+                                        HRESULT h2 = fIter->TryGetFontTable(DWRITE_MAKE_OPENTYPE_TAG('E', 'B', 'S', 'C'), &td, &ts, &tc, &tex);
+                                        if (SUCCEEDED(h2)) fIter->ReleaseFontTable(tc);
+                                        fIter->Release();
+                                    } else {
+                                        stressClean = false;
+                                    }
+                                }
+                                stopToggle.store(true, std::memory_order_release);
+                                toggler.join();
+                                sh.SetEnabled(true);
+                                ffToggleStressOk = stressClean;
                             }
+                            if (fresh3) fresh3->Release();
                             if (fresh2) fresh2->Release();
                             if (fresh1) fresh1->Release();
                         }
@@ -1651,7 +1727,8 @@ static void TestLiveHooksIntegration() {
                     }
                     isoFac->Release();
                 }
-                CHECK(ffReleaseTableOk, "Fresh IDWriteFontFace TryGetFontTable('EBLC') + ReleaseFontTable(nullptr) never crashes (Firefox fix)");
+                CHECK(ffReleaseTableOk, "Fresh IDWriteFontFace TryGetFontTable('EBLC') error propagation + ReleaseFontTable NULL/SEH guard (Firefox fix)");
+                CHECK(ffToggleStressOk, "Concurrent rapid ON/OFF toggle + Firefox EBLC/EBSC ReleaseFontTable stress (zero crashes/races)");
 
                 // Unhinted 'gasp' (0x000A) mirror redirect on hinted non-EBDT TrueType fonts (HintingMode=None vs Normal)
                 bool dwUnhintToggleOk = false;

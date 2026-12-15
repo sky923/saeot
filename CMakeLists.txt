@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 1.5.4 LANGUAGES C CXX)
+project(saeot VERSION 1.5.5 LANGUAGES C CXX)
 
 set(SAEOT_FULL_VERSION "${PROJECT_VERSION}" CACHE STRING "Full SemVer version string (e.g. 1.5.0 or 1.5.1-beta.1)")
 set(SAEOT_BUILD_CHANNEL "" CACHE STRING "Build channel: release (master/stable) or beta (develop/unstable)")
@@ -137,12 +137,17 @@ set(SAEOT_HOOK_SOURCES
     src/hook/process_hook.h
     src/hook/process_hook.cpp
     src/hook/dllmain.cpp
+    src/hook/saeot_hook.rc
 )
 if(SAEOT_ARCH_ARM64)
     list(APPEND SAEOT_HOOK_SOURCES src/hook/arm64_hook.cpp)
 endif()
 
 add_library(${SAEOT_HOOK_NAME} SHARED ${SAEOT_HOOK_SOURCES})
+target_compile_definitions(${SAEOT_HOOK_NAME} PRIVATE
+    SAEOT_HOOK_RC_NAME="${SAEOT_HOOK_NAME}"
+    SAEOT_HOOK_RC_FILE="${SAEOT_HOOK_NAME}.dll"
+)
 if(SAEOT_ARCH_ARM64)
     target_link_libraries(${SAEOT_HOOK_NAME} PRIVATE saeot_engine saeot_common gdi32 user32 advapi32)
 else()

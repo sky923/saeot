@@ -1106,6 +1106,14 @@ DiagUserExplanation ExplainDiagFailureForUser(const DiagFailureRecord& rec, bool
         out.actionHint = ko
             ? L"특정 커스텀 폰트나 비표준 DC에서 일시적으로 발생할 수 있습니다. 글자가 깨지거나 빠진다면 로그 파일을 공유해 주세요."
             : L"This can happen with custom/non-standard GDI device contexts. Share the log if text looks missing or garbled.";
+    } else if (ev == L"dwrite_release_font_table_seh") {
+        out.summary = ko ? L"DirectWrite 글꼴 테이블 해제 예외 자동 방어" : L"Intercepted DirectWrite ReleaseFontTable exception";
+        out.causeExplain = ko
+            ? L"앱(예: Firefox)이 폰트 목록을 재구성하거나 새옷을 빠르게 켜고 끌 때 미초기화 DirectWrite 글꼴 스트림에서 ReleaseFontTable 예외가 발생했으나, 새옷의 SEH 보호가 앱 크래시를 안전하게 차단했습니다."
+            : L"An app (such as Firefox) invoked ReleaseFontTable on an uninitialized DirectWrite font stream during font-list refresh or rapid toggling; saeot's SEH guard safely absorbed the exception and prevented a crash.";
+        out.actionHint = ko
+            ? L"앱은 정상 동작을 계속합니다. 구버전 훅이 남아 있지 않도록 업그레이드 후 해당 앱을 한 번 재시작해 주세요."
+            : L"The app continues running safely. After upgrading saeot, restart the app once so it loads the latest hook DLL.";
     } else if (ev == L"dwrite_font_extract_failed" || ev == L"dwrite_glyph_count_mismatch" || ev == L"dwrite_var_axes_failed") {
         out.summary = ko ? L"DirectWrite 폰트 해석 실패 (기본 폴백)" : L"DirectWrite font parse fallback";
         out.causeExplain = ko

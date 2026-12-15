@@ -398,6 +398,13 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         }
     }
 
+    // Close the ~1-2ms startup window where a concurrent app thread (e.g. Firefox launching
+    // xul.dll -> dwrite.dll) could finish loading dwrite/d2d1/gdiplus AFTER our initial check
+    // above and BEFORE LoadLibraryExW / LdrRegisterDllNotification became active!
+    if (AnyLazyFontModuleNeedsHook()) {
+        TryInstallLazyModuleHooks(/*nonBlocking=*/false);
+    }
+
     state.SyncEngineConfig();
     if (!standaloneMode) {
         RefreshCurrentProcessTitlebars();

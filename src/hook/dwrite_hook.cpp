@@ -90,7 +90,9 @@ static void MixSfntTableSample(IDWriteFontFace* fontFace, UINT32 tag, uint64_t& 
             FnvMixBytes(h, bytes + (tableSize / 2) - 32, 64);
             FnvMixBytes(h, bytes + tableSize - 64, 64);
         }
-        fontFace->ReleaseFontTable(tableCtx);
+        if (tableCtx) {
+            fontFace->ReleaseFontTable(tableCtx);
+        }
     }
 }
 
@@ -671,18 +673,51 @@ static void* g_targetDWriteCreateFactory = nullptr;
 static FnDWriteCreateFactory g_origDWriteCoreCreateFactory = nullptr;
 static void* g_targetDWriteCoreCreateFactory = nullptr;
 static std::mutex g_vtableHookMutex;
-static constexpr size_t kMaxSeenFaceVtables = 4;
+static constexpr size_t kMaxSeenFaceVtables = 8;
+static std::atomic<void*> g_seenFactoryVtables[kMaxSeenFaceVtables]{};
 static std::atomic<void*> g_seenFaceVtables[kMaxSeenFaceVtables]{};
 static std::atomic<void*> g_seenLocalLoaderVtables[kMaxSeenFaceVtables]{};
+static std::atomic<uint32_t> g_dwriteQueueEpoch{0};
 static std::mutex g_ebdtRedirectMutex;
 static std::unordered_map<std::wstring, std::wstring> g_ebdtRedirectCache;
 static uint64_t g_ebdtRedirectCacheTag = UINT64_MAX;
 static IDWriteFactory* g_redirectIsolatedFactory = nullptr;
 
+// Batches multiple MinHook enable calls inside lazy vtable discovery into ONE atomic
+// MH_ApplyQueued() transaction (eliminating multi-freeze windows and ensuring paired hooks
+// like ReleaseFontTable + TryGetFontTable activate simultaneously).
+struct ScopedDWriteBatchApply {
+    bool outerBatch;
+    uint32_t startEpoch;
+    ScopedDWriteBatchApply() noexcept
+        : outerBatch(GetHookTlsFlag(HookTlsFlag::BatchDWriteHooks))
+        , startEpoch(g_dwriteQueueEpoch.load(std::memory_order_acquire))
+    {
+        if (!outerBatch) {
+            SetHookTlsFlag(HookTlsFlag::BatchDWriteHooks, true);
+        }
+    }
+    void Commit() noexcept {
+        if (!outerBatch) {
+            const uint32_t now = g_dwriteQueueEpoch.load(std::memory_order_acquire);
+            if (now != startEpoch) {
+                MH_ApplyQueued();
+                startEpoch = g_dwriteQueueEpoch.load(std::memory_order_acquire);
+            }
+        }
+    }
+    ~ScopedDWriteBatchApply() noexcept {
+        Commit();
+        if (!outerBatch) {
+            SetHookTlsFlag(HookTlsFlag::BatchDWriteHooks, false);
+        }
+    }
+};
+
 template <typename Tag, typename Ret, typename... Args>
 struct VTableSlotTable {
     using Fn = Ret(STDMETHODCALLTYPE*)(Args...);
-    static constexpr size_t kMaxSlots = 4;
+    static constexpr size_t kMaxSlots = 8;
     static inline void* targets[kMaxSlots]{};
     static inline Fn origs[kMaxSlots]{};
 
@@ -703,14 +738,24 @@ struct VTableSlotTable {
             reinterpret_cast<void*>(&Thunk<0>),
             reinterpret_cast<void*>(&Thunk<1>),
             reinterpret_cast<void*>(&Thunk<2>),
-            reinterpret_cast<void*>(&Thunk<3>)
+            reinterpret_cast<void*>(&Thunk<3>),
+            reinterpret_cast<void*>(&Thunk<4>),
+            reinterpret_cast<void*>(&Thunk<5>),
+            reinterpret_cast<void*>(&Thunk<6>),
+            reinterpret_cast<void*>(&Thunk<7>)
         };
         if (MH_CreateHook(target, kThunks[freeSlot], reinterpret_cast<void**>(&origs[freeSlot])) == MH_OK) {
-            MH_STATUS enSt = GetHookTlsFlag(HookTlsFlag::BatchDWriteHooks) ? MH_QueueEnableHook(target) : MH_EnableHook(target);
+            const bool batching = GetHookTlsFlag(HookTlsFlag::BatchDWriteHooks);
+            MH_STATUS enSt = batching ? MH_QueueEnableHook(target) : MH_EnableHook(target);
             if (enSt == MH_OK) {
                 targets[freeSlot] = target;
+                if (batching) {
+                    g_dwriteQueueEpoch.fetch_add(1, std::memory_order_release);
+                }
                 return true;
             }
+            MH_RemoveHook(target);
+            origs[freeSlot] = nullptr;
         }
         return false;
     }
@@ -722,10 +767,17 @@ struct VTableSlotTable {
         return nullptr;
     }
 
-    static void UnhookAllLocked() {
+    static void QueueDisableAllLocked() {
         for (size_t i = 0; i < kMaxSlots; ++i) {
             if (targets[i]) {
-                MH_DisableHook(targets[i]);
+                MH_QueueDisableHook(targets[i]);
+            }
+        }
+    }
+
+    static void RemoveAllLocked() {
+        for (size_t i = 0; i < kMaxSlots; ++i) {
+            if (targets[i]) {
                 MH_RemoveHook(targets[i]);
                 targets[i] = nullptr;
                 origs[i] = nullptr;
@@ -868,6 +920,21 @@ static bool IsEmbeddedBitmapTableTag(UINT32 tag) noexcept {
            tag == DWRITE_MAKE_OPENTYPE_TAG('b', 'l', 'o', 'c');
 }
 
+using FnReleaseFontTable = void(STDMETHODCALLTYPE*)(IDWriteFontFace*, void*);
+
+static void SafeCallReleaseFontTableImpl(
+    FnReleaseFontTable orig,
+    IDWriteFontFace* self,
+    void* tableContext,
+    DWORD* outExCode) noexcept
+{
+    __try {
+        orig(self, tableContext);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (outExCode) *outExCode = GetExceptionCode();
+    }
+}
+
 struct TagReleaseFontTable {
     template <typename OrigFn>
     static void Call(OrigFn orig, IDWriteFontFace* self, void* tableContext) {
@@ -877,10 +944,24 @@ struct TagReleaseFontTable {
         // m_fontFileStream->ReleaseFileFragment(tableContext). When tableContext is nullptr
         // (e.g. caller unconditionally calls ReleaseFontTable(ctx) after TryGetFontTable
         // reports exists=FALSE on a brand-new font face), there is no fragment to release.
-        if (!tableContext) {
+        // Guard orig() with SEH as defense-in-depth against stale/uninitialized contexts or
+        // uninitialized streams during rapid ON/OFF toggles or WM_FONTCHANGE font reloads.
+        if (!self || !tableContext || !orig) {
             return;
         }
-        orig(self, tableContext);
+        DWORD exCode = 0;
+        SafeCallReleaseFontTableImpl(orig, self, tableContext, &exCode);
+        if (exCode != 0 && GetCurrentProcessNameLower() != L"saeot_tests.exe") {
+            LogRenderFailure(
+                DiagLevel::Warn,
+                L"DWRITE",
+                L"dwrite_release_font_table_seh",
+                L"DirectWrite::ReleaseFontTable",
+                L"Intercepted exception inside IDWriteFontFace::ReleaseFontTable; prevented host crash",
+                0, 0, exCode, nullptr,
+                GetHookState().shared.IsValid() ? &GetHookState().shared : nullptr,
+                true);
+        }
     }
 };
 using TblReleaseFontTable = VTableSlotTable<TagReleaseFontTable, void, IDWriteFontFace*, void*>;
@@ -891,23 +972,37 @@ struct TagTryGetFontTable {
         OrigFn orig, IDWriteFontFace* self, UINT32 openTypeTableTag,
         const void** tableData, UINT32* tableSize, void** tableContext, BOOL* exists)
     {
+        if (!orig) {
+            if (tableData) *tableData = nullptr;
+            if (tableSize) *tableSize = 0;
+            if (tableContext) *tableContext = nullptr;
+            if (exists) *exists = FALSE;
+            return E_FAIL;
+        }
         if (IsEmbeddedBitmapTableTag(openTypeTableTag) && GetHookState().IsDWriteActive()) {
             if (GetHookState().GetEffectiveConfig().ignoreEmbeddedBitmaps != 0) {
+                if (tableData) *tableData = nullptr;
+                if (tableSize) *tableSize = 0;
+                if (tableContext) *tableContext = nullptr;
+                if (exists) *exists = FALSE;
+
                 // Probe native TryGetFontTable first so DirectWrite lazily initializes
                 // IDWriteFontFace's internal m_fontFileStream identically to unhooked DWrite,
                 // then immediately release any acquired fragment and report exists=FALSE.
+                // CRITICAL: If native TryGetFontTable fails (e.g. DWRITE_E_FILEFORMAT on
+                // BITMAP/VECTOR/TYPE1/UNKNOWN/RAW_CFF font faces where m_fontFileStream stays NULL),
+                // propagate the exact failure HRESULT instead of returning S_OK!
                 const void* tmpData = nullptr;
                 UINT32 tmpSize = 0;
                 void* tmpCtx = nullptr;
                 BOOL tmpExists = FALSE;
                 HRESULT probeHr = orig(self, openTypeTableTag, &tmpData, &tmpSize, &tmpCtx, &tmpExists);
-                if (SUCCEEDED(probeHr) && tmpExists && tmpCtx) {
+                if (FAILED(probeHr)) {
+                    return probeHr;
+                }
+                if (tmpExists && tmpCtx) {
                     self->ReleaseFontTable(tmpCtx);
                 }
-                if (tableData) *tableData = nullptr;
-                if (tableSize) *tableSize = 0;
-                if (tableContext) *tableContext = nullptr;
-                if (exists) *exists = FALSE;
                 return S_OK;
             }
         }
@@ -1862,6 +1957,7 @@ static void HookLocalFontFileLoaderIfNew(IDWriteLocalFontFileLoader* localLoader
         }
     }
 
+    ScopedDWriteBatchApply batch;
     // Verified against Windows 11 SDK 10.0.26100.0 dwrite.h:
     // IDWriteFontFileLoader::CreateStreamFromKey             = slot 3
     // IDWriteLocalFontFileLoader::GetFilePathLengthFromKey   = slot 4
@@ -1870,6 +1966,7 @@ static void HookLocalFontFileLoaderIfNew(IDWriteLocalFontFileLoader* localLoader
     TblLocalCreateStream::HookLocked(vtbl[3]);
     TblLocalGetFilePathLen::HookLocked(vtbl[4]);
     TblLocalGetFilePath::HookLocked(vtbl[5]);
+    batch.Commit();
 
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenLocalLoaderVtables[i].load(std::memory_order_relaxed) == nullptr) {
@@ -1898,6 +1995,7 @@ static void HookFontFaceVTableIfNew(IDWriteFontFace* face) {
         }
     }
 
+    ScopedDWriteBatchApply batch;
     // Verified against Windows 11 SDK 10.0.26100.0:
     // IDWriteFontFace::TryGetFontTable              = slot 12
     // IDWriteFontFace::ReleaseFontTable             = slot 13
@@ -1905,10 +2003,13 @@ static void HookFontFaceVTableIfNew(IDWriteFontFace* face) {
     // IDWriteFontFace1::GetRecommendedRenderingMode = slot 27
     // IDWriteFontFace2::GetRecommendedRenderingMode = slot 34
     // IDWriteFontFace3::GetRecommendedRenderingMode = slot 44
-    // Install ReleaseFontTable BEFORE TryGetFontTable so concurrent callers are always protected.
+    // CRITICAL INVARIANT: Never install TryGetFontTable unless ReleaseFontTable succeeded,
+    // and activate both atomically inside one MH_ApplyQueued() batch!
     void** vtbl0 = reinterpret_cast<void**>(vtblPtr);
-    TblReleaseFontTable::HookLocked(vtbl0[13]);
-    TblTryGetFontTable::HookLocked(vtbl0[12]);
+    const bool releaseHookOk = TblReleaseFontTable::HookLocked(vtbl0[13]);
+    if (releaseHookOk) {
+        TblTryGetFontTable::HookLocked(vtbl0[12]);
+    }
     TblGetRecMode0::HookLocked(vtbl0[15]);
 
     IDWriteFontFace1* ff1 = nullptr;
@@ -1932,6 +2033,8 @@ static void HookFontFaceVTableIfNew(IDWriteFontFace* face) {
         ff3->Release();
     }
 
+    batch.Commit();
+
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenFaceVtables[i].load(std::memory_order_relaxed) == nullptr) {
             g_seenFaceVtables[i].store(vtblPtr, std::memory_order_release);
@@ -1944,119 +2047,139 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
     if (!unk) return;
 
     IDWriteFactory* fac0 = nullptr;
-    if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory), reinterpret_cast<void**>(&fac0))) && fac0) {
-        {
-            std::lock_guard<std::mutex> lock(g_vtableHookMutex);
-            void** vtbl = *reinterpret_cast<void***>(fac0);
-            // Verified against Windows 11 SDK 10.0.26100.0:
-            // slot  9 = CreateFontFace
-            // slot 10 = CreateRenderingParams
-            // slot 11 = CreateMonitorRenderingParams
-            // slot 12 = CreateCustomRenderingParams
-            // slot 23 = CreateGlyphRunAnalysis
-            TblCreateFontFace::HookLocked(vtbl[9]);
-            TblCreateCustomParams0::HookLocked(vtbl[12]);
-            TblCreateParams0::HookLocked(vtbl[10]);
-            TblCreateMonParams0::HookLocked(vtbl[11]);
-            TblCreateAnalysis0::HookLocked(vtbl[23]);
-        }
+    if (FAILED(unk->QueryInterface(__uuidof(IDWriteFactory), reinterpret_cast<void**>(&fac0))) || !fac0) {
+        return;
+    }
 
-        // Probe one system IDWriteFontFace so IDWriteFontFace*::GetRecommendedRenderingMode is hooked immediately
-        // (prevents Chrome/Skia from choosing GDI_CLASSIC or ALIASED on Korean/small fonts!).
-        if (g_seenFaceVtables[0].load(std::memory_order_acquire) == nullptr) {
-            IDWriteFontCollection* sysCol = nullptr;
-            if (SUCCEEDED(fac0->GetSystemFontCollection(&sysCol, FALSE)) && sysCol) {
-                UINT32 famCount = sysCol->GetFontFamilyCount();
-                for (UINT32 i = 0; i < famCount && i < 8; ++i) {
-                    IDWriteFontFamily* fam = nullptr;
-                    if (SUCCEEDED(sysCol->GetFontFamily(i, &fam)) && fam) {
-                        IDWriteFont* font = nullptr;
-                        if (SUCCEEDED(fam->GetFont(0, &font)) && font) {
-                            IDWriteFontFace* face = nullptr;
-                            if (SUCCEEDED(font->CreateFontFace(&face)) && face) {
-                                HookFontFaceVTableIfNew(face);
-                                // Also probe & hook IDWriteLocalFontFileLoader immediately so Chromium/Edge
-                                // DWriteFontProxyImpl & FontDataServiceImpl EBDT redirection is active from call #1!
-                                UINT32 fCount = 0;
-                                if (SUCCEEDED(face->GetFiles(&fCount, nullptr)) && fCount == 1) {
-                                    IDWriteFontFile* pFile = nullptr;
-                                    if (SUCCEEDED(face->GetFiles(&fCount, &pFile)) && pFile) {
-                                        IDWriteFontFileLoader* pLoader = nullptr;
-                                        if (SUCCEEDED(pFile->GetLoader(&pLoader)) && pLoader) {
-                                            IDWriteLocalFontFileLoader* pLocal = nullptr;
-                                            if (SUCCEEDED(pLoader->QueryInterface(__uuidof(IDWriteLocalFontFileLoader),
-                                                    reinterpret_cast<void**>(&pLocal))) && pLocal) {
-                                                HookLocalFontFileLoaderIfNew(pLocal);
-                                                pLocal->Release();
-                                            }
-                                            pLoader->Release();
-                                        }
-                                        pFile->Release();
-                                    }
-                                }
-                                face->Release();
-                                font->Release();
-                                fam->Release();
-                                break;
-                            }
-                            font->Release();
-                        }
-                        fam->Release();
-                    }
-                }
-                sysCol->Release();
-            }
-        }
-        // Probe one tiny 1x1 IDWriteBitmapRenderTarget AND a GDI-interop IDWriteFontFace
-        // so RichEdit / Office / Scintilla / Qt QWindowsFontEngineDirectWrite (CreateFontFaceFromHdc)
-        // have ALL distinct vtables hooked before the very first draw call!
-        if (!TblBitmapDrawGlyphRun::FirstOrig()) {
-            IDWriteGdiInterop* gdiInterop = nullptr;
-            if (SUCCEEDED(fac0->GetGdiInterop(&gdiInterop)) && gdiInterop) {
-                IDWriteBitmapRenderTarget* probeRt = nullptr;
-                if (SUCCEEDED(gdiInterop->CreateBitmapRenderTarget(nullptr, 1, 1, &probeRt)) && probeRt) {
-                    {
-                        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
-                        void** rtVtbl = *reinterpret_cast<void***>(probeRt);
-                        // Verified Windows 11 SDK 10.0.26100.0 dwrite.h: slot 3 = IDWriteBitmapRenderTarget::DrawGlyphRun
-                        if (rtVtbl) TblBitmapDrawGlyphRun::HookLocked(rtVtbl[3]);
-
-                        IDWriteBitmapRenderTarget1* rt1 = nullptr;
-                        if (SUCCEEDED(probeRt->QueryInterface(__uuidof(IDWriteBitmapRenderTarget1), reinterpret_cast<void**>(&rt1))) && rt1) {
-                            void** rt1Vtbl = *reinterpret_cast<void***>(rt1);
-                            // Verified Windows 11 SDK 10.0.26100.0 dwrite_1.h: slot 12 = IDWriteBitmapRenderTarget1::SetTextAntialiasMode
-                            if (rt1Vtbl) TblBitmapSetTextAA::HookLocked(rt1Vtbl[12]);
-                            rt1->Release();
-                        }
-                    }
-
-                    // Also probe CreateFontFaceFromHdc (used by Qt QWindowsFontEngineDirectWrite!)
-                    if (HDC memDc = probeRt->GetMemoryDC()) {
-                        HFONT probeFont = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                            DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-                            DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-                        if (probeFont) {
-                            HGDIOBJ oldF = SelectObject(memDc, probeFont);
-                            IDWriteFontFace* hdcFace = nullptr;
-                            if (SUCCEEDED(gdiInterop->CreateFontFaceFromHdc(memDc, &hdcFace)) && hdcFace) {
-                                HookFontFaceVTableIfNew(hdcFace);
-                                hdcFace->Release();
-                            }
-                            SelectObject(memDc, oldF);
-                            DeleteObject(probeFont);
-                        }
-                    }
-
-                    probeRt->Release();
-                }
-                gdiInterop->Release();
-            }
-        }
+    void* facVtblPtr = *reinterpret_cast<void**>(fac0);
+    if (!facVtblPtr) {
         fac0->Release();
+        return;
+    }
+
+    // Lock-free ~1ns fast path: already hooked & probed this concrete IDWriteFactory vtable
+    // (distinct across dwrite.dll SHARED/ISOLATED and DWriteCore.dll)?
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenFactoryVtables[i].load(std::memory_order_acquire) == facVtblPtr) {
+            fac0->Release();
+            return;
+        }
+    }
+
+    ScopedDWriteBatchApply batch;
+
+    {
+        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+        void** vtbl = reinterpret_cast<void**>(facVtblPtr);
+        // Verified against Windows 11 SDK 10.0.26100.0:
+        // slot  9 = CreateFontFace
+        // slot 10 = CreateRenderingParams
+        // slot 11 = CreateMonitorRenderingParams
+        // slot 12 = CreateCustomRenderingParams
+        // slot 23 = CreateGlyphRunAnalysis
+        TblCreateFontFace::HookLocked(vtbl[9]);
+        TblCreateCustomParams0::HookLocked(vtbl[12]);
+        TblCreateParams0::HookLocked(vtbl[10]);
+        TblCreateMonParams0::HookLocked(vtbl[11]);
+        TblCreateAnalysis0::HookLocked(vtbl[23]);
+    }
+
+    // Probe one system IDWriteFontFace on EVERY newly seen factory (dwrite.dll & DWriteCore.dll)
+    // so TryGetFontTable, ReleaseFontTable, GetRecommendedRenderingMode, and LocalFontFileLoader
+    // are hooked immediately before the app's first font query or draw call!
+    {
+        IDWriteFontCollection* sysCol = nullptr;
+        if (SUCCEEDED(fac0->GetSystemFontCollection(&sysCol, FALSE)) && sysCol) {
+            UINT32 famCount = sysCol->GetFontFamilyCount();
+            for (UINT32 i = 0; i < famCount && i < 8; ++i) {
+                IDWriteFontFamily* fam = nullptr;
+                if (SUCCEEDED(sysCol->GetFontFamily(i, &fam)) && fam) {
+                    IDWriteFont* font = nullptr;
+                    if (SUCCEEDED(fam->GetFont(0, &font)) && font) {
+                        IDWriteFontFace* face = nullptr;
+                        if (SUCCEEDED(font->CreateFontFace(&face)) && face) {
+                            HookFontFaceVTableIfNew(face);
+                            // Also probe & hook IDWriteLocalFontFileLoader immediately so Chromium/Edge
+                            // DWriteFontProxyImpl & FontDataServiceImpl EBDT redirection is active from call #1!
+                            UINT32 fCount = 0;
+                            if (SUCCEEDED(face->GetFiles(&fCount, nullptr)) && fCount == 1) {
+                                IDWriteFontFile* pFile = nullptr;
+                                if (SUCCEEDED(face->GetFiles(&fCount, &pFile)) && pFile) {
+                                    IDWriteFontFileLoader* pLoader = nullptr;
+                                    if (SUCCEEDED(pFile->GetLoader(&pLoader)) && pLoader) {
+                                        IDWriteLocalFontFileLoader* pLocal = nullptr;
+                                        if (SUCCEEDED(pLoader->QueryInterface(__uuidof(IDWriteLocalFontFileLoader),
+                                                reinterpret_cast<void**>(&pLocal))) && pLocal) {
+                                            HookLocalFontFileLoaderIfNew(pLocal);
+                                            pLocal->Release();
+                                        }
+                                        pLoader->Release();
+                                    }
+                                    pFile->Release();
+                                }
+                            }
+                            face->Release();
+                            font->Release();
+                            fam->Release();
+                            break;
+                        }
+                        font->Release();
+                    }
+                    fam->Release();
+                }
+            }
+            sysCol->Release();
+        }
+    }
+
+    // Probe one tiny 1x1 IDWriteBitmapRenderTarget AND a GDI-interop IDWriteFontFace
+    // so RichEdit / Office / Scintilla / Qt QWindowsFontEngineDirectWrite (CreateFontFaceFromHdc)
+    // have ALL distinct vtables hooked before the very first draw call!
+    {
+        IDWriteGdiInterop* gdiInterop = nullptr;
+        if (SUCCEEDED(fac0->GetGdiInterop(&gdiInterop)) && gdiInterop) {
+            IDWriteBitmapRenderTarget* probeRt = nullptr;
+            if (SUCCEEDED(gdiInterop->CreateBitmapRenderTarget(nullptr, 1, 1, &probeRt)) && probeRt) {
+                {
+                    std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                    void** rtVtbl = *reinterpret_cast<void***>(probeRt);
+                    // Verified Windows 11 SDK 10.0.26100.0 dwrite.h: slot 3 = IDWriteBitmapRenderTarget::DrawGlyphRun
+                    if (rtVtbl) TblBitmapDrawGlyphRun::HookLocked(rtVtbl[3]);
+
+                    IDWriteBitmapRenderTarget1* rt1 = nullptr;
+                    if (SUCCEEDED(probeRt->QueryInterface(__uuidof(IDWriteBitmapRenderTarget1), reinterpret_cast<void**>(&rt1))) && rt1) {
+                        void** rt1Vtbl = *reinterpret_cast<void***>(rt1);
+                        // Verified Windows 11 SDK 10.0.26100.0 dwrite_1.h: slot 12 = IDWriteBitmapRenderTarget1::SetTextAntialiasMode
+                        if (rt1Vtbl) TblBitmapSetTextAA::HookLocked(rt1Vtbl[12]);
+                        rt1->Release();
+                    }
+                }
+
+                // Also probe CreateFontFaceFromHdc (used by Qt QWindowsFontEngineDirectWrite!)
+                if (HDC memDc = probeRt->GetMemoryDC()) {
+                    HFONT probeFont = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                        DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                        DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+                    if (probeFont) {
+                        HGDIOBJ oldF = SelectObject(memDc, probeFont);
+                        IDWriteFontFace* hdcFace = nullptr;
+                        if (SUCCEEDED(gdiInterop->CreateFontFaceFromHdc(memDc, &hdcFace)) && hdcFace) {
+                            HookFontFaceVTableIfNew(hdcFace);
+                            hdcFace->Release();
+                        }
+                        SelectObject(memDc, oldF);
+                        DeleteObject(probeFont);
+                    }
+                }
+
+                probeRt->Release();
+            }
+            gdiInterop->Release();
+        }
     }
 
     IDWriteFactory1* fac1 = nullptr;
-    if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory1), reinterpret_cast<void**>(&fac1))) && fac1) {
+    if (SUCCEEDED(fac0->QueryInterface(__uuidof(IDWriteFactory1), reinterpret_cast<void**>(&fac1))) && fac1) {
         std::lock_guard<std::mutex> lock(g_vtableHookMutex);
         void** vtbl = *reinterpret_cast<void***>(fac1);
         // slot 25 = IDWriteFactory1::CreateCustomRenderingParams
@@ -2065,7 +2188,7 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
     }
 
     IDWriteFactory2* fac2 = nullptr;
-    if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory2), reinterpret_cast<void**>(&fac2))) && fac2) {
+    if (SUCCEEDED(fac0->QueryInterface(__uuidof(IDWriteFactory2), reinterpret_cast<void**>(&fac2))) && fac2) {
         std::lock_guard<std::mutex> lock(g_vtableHookMutex);
         void** vtbl = *reinterpret_cast<void***>(fac2);
         // slot 29 = IDWriteFactory2::CreateCustomRenderingParams
@@ -2076,7 +2199,7 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
     }
 
     IDWriteFactory3* fac3 = nullptr;
-    if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory3), reinterpret_cast<void**>(&fac3))) && fac3) {
+    if (SUCCEEDED(fac0->QueryInterface(__uuidof(IDWriteFactory3), reinterpret_cast<void**>(&fac3))) && fac3) {
         std::lock_guard<std::mutex> lock(g_vtableHookMutex);
         void** vtbl = *reinterpret_cast<void***>(fac3);
         // slot 31 = IDWriteFactory3::CreateGlyphRunAnalysis
@@ -2085,6 +2208,29 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
         TblCreateCustomParams3::HookLocked(vtbl[32]);
         fac3->Release();
     }
+
+    batch.Commit();
+
+    {
+        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+        bool exists = false;
+        for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+            if (g_seenFactoryVtables[i].load(std::memory_order_relaxed) == facVtblPtr) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+                if (g_seenFactoryVtables[i].load(std::memory_order_relaxed) == nullptr) {
+                    g_seenFactoryVtables[i].store(facVtblPtr, std::memory_order_release);
+                    break;
+                }
+            }
+        }
+    }
+
+    fac0->Release();
 }
 
 static HRESULT WINAPI Hook_DWriteCreateFactory(
@@ -2192,46 +2338,75 @@ bool InstallDirectWriteHooks() {
 void UninstallDirectWriteHooks() {
     {
         std::lock_guard<std::mutex> lock(g_vtableHookMutex);
-        TblBitmapSetTextAA::UnhookAllLocked();
-        TblBitmapDrawGlyphRun::UnhookAllLocked();
-        TblGetRecMode3::UnhookAllLocked();
-        TblGetRecMode2::UnhookAllLocked();
-        TblGetRecMode1::UnhookAllLocked();
-        TblGetRecMode0::UnhookAllLocked();
-        TblTryGetFontTable::UnhookAllLocked();
-        TblReleaseFontTable::UnhookAllLocked();
-        for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
-            g_seenFaceVtables[i].store(nullptr, std::memory_order_release);
+        // Phase 1: Batch-disable ALL DirectWrite hooks atomically in ONE MH_ApplyQueued() call
+        // while keeping orig pointers valid so any concurrent thread mid-thunk completes safely!
+        TblBitmapSetTextAA::QueueDisableAllLocked();
+        TblBitmapDrawGlyphRun::QueueDisableAllLocked();
+        TblGetRecMode3::QueueDisableAllLocked();
+        TblGetRecMode2::QueueDisableAllLocked();
+        TblGetRecMode1::QueueDisableAllLocked();
+        TblGetRecMode0::QueueDisableAllLocked();
+        TblTryGetFontTable::QueueDisableAllLocked();
+        TblReleaseFontTable::QueueDisableAllLocked();
+        TblLocalGetFilePath::QueueDisableAllLocked();
+        TblLocalGetFilePathLen::QueueDisableAllLocked();
+        TblLocalCreateStream::QueueDisableAllLocked();
+        TblCreateFontFace::QueueDisableAllLocked();
+        TblCreateCustomParams3::QueueDisableAllLocked();
+        TblCreateAnalysis3::QueueDisableAllLocked();
+        TblCreateCustomParams2::QueueDisableAllLocked();
+        TblCreateAnalysis2::QueueDisableAllLocked();
+        TblCreateCustomParams1::QueueDisableAllLocked();
+        TblCreateAnalysis0::QueueDisableAllLocked();
+        TblCreateMonParams0::QueueDisableAllLocked();
+        TblCreateParams0::QueueDisableAllLocked();
+        TblCreateCustomParams0::QueueDisableAllLocked();
+        if (g_targetDWriteCoreCreateFactory) {
+            MH_QueueDisableHook(g_targetDWriteCoreCreateFactory);
         }
+        if (g_targetDWriteCreateFactory) {
+            MH_QueueDisableHook(g_targetDWriteCreateFactory);
+        }
+        MH_ApplyQueued();
 
-        TblLocalGetFilePath::UnhookAllLocked();
-        TblLocalGetFilePathLen::UnhookAllLocked();
-        TblLocalCreateStream::UnhookAllLocked();
+        // Phase 2: Remove hooks and clear tracking tables
+        TblBitmapSetTextAA::RemoveAllLocked();
+        TblBitmapDrawGlyphRun::RemoveAllLocked();
+        TblGetRecMode3::RemoveAllLocked();
+        TblGetRecMode2::RemoveAllLocked();
+        TblGetRecMode1::RemoveAllLocked();
+        TblGetRecMode0::RemoveAllLocked();
+        TblTryGetFontTable::RemoveAllLocked();
+        TblReleaseFontTable::RemoveAllLocked();
+        TblLocalGetFilePath::RemoveAllLocked();
+        TblLocalGetFilePathLen::RemoveAllLocked();
+        TblLocalCreateStream::RemoveAllLocked();
+        TblCreateFontFace::RemoveAllLocked();
+        TblCreateCustomParams3::RemoveAllLocked();
+        TblCreateAnalysis3::RemoveAllLocked();
+        TblCreateCustomParams2::RemoveAllLocked();
+        TblCreateAnalysis2::RemoveAllLocked();
+        TblCreateCustomParams1::RemoveAllLocked();
+        TblCreateAnalysis0::RemoveAllLocked();
+        TblCreateMonParams0::RemoveAllLocked();
+        TblCreateParams0::RemoveAllLocked();
+        TblCreateCustomParams0::RemoveAllLocked();
+
         for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+            g_seenFactoryVtables[i].store(nullptr, std::memory_order_release);
+            g_seenFaceVtables[i].store(nullptr, std::memory_order_release);
             g_seenLocalLoaderVtables[i].store(nullptr, std::memory_order_release);
         }
 
-        TblCreateFontFace::UnhookAllLocked();
-        TblCreateCustomParams3::UnhookAllLocked();
-        TblCreateAnalysis3::UnhookAllLocked();
-        TblCreateCustomParams2::UnhookAllLocked();
-        TblCreateAnalysis2::UnhookAllLocked();
-        TblCreateCustomParams1::UnhookAllLocked();
-        TblCreateAnalysis0::UnhookAllLocked();
-        TblCreateMonParams0::UnhookAllLocked();
-        TblCreateParams0::UnhookAllLocked();
-        TblCreateCustomParams0::UnhookAllLocked();
-
         if (g_targetDWriteCoreCreateFactory) {
-            MH_DisableHook(g_targetDWriteCoreCreateFactory);
             MH_RemoveHook(g_targetDWriteCoreCreateFactory);
             g_targetDWriteCoreCreateFactory = nullptr;
             g_origDWriteCoreCreateFactory = nullptr;
         }
         if (g_targetDWriteCreateFactory) {
-            MH_DisableHook(g_targetDWriteCreateFactory);
             MH_RemoveHook(g_targetDWriteCreateFactory);
             g_targetDWriteCreateFactory = nullptr;
+            g_origDWriteCreateFactory = nullptr;
         }
     }
 

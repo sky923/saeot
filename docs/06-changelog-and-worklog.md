@@ -1183,3 +1183,22 @@ flowchart LR
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 66/66 PASS · x86 66/66 PASS** (혼합 DPI 모달 드래그·워치독 0px 정렬 및 KO/EN 정식·베타 약관 포함 전 항목 통과) |
+
+---
+
+## 48. v1.5.5 새옷 ON/OFF 토글 · Firefox 동시 실행 시 `DWrite.dll` `ReleaseFontTable` 크래시 및 초기화 경합 근본 강화 (`2026-12-15`)
+
+### 48.1 원인 분석 및 핵심 변경 요약
+
+| 영역 | 원인 분석 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **DirectWrite `TryGetFontTable` 비-SFNT 오류 전파 복원 (`TagTryGetFontTable`)** | Firefox 162(`xul.dll+0x30A2F90` `gfxDWriteFont::HasBitmapStrikeForSize`)는 `TryGetFontTable('EBLC')`가 `FAILED(hr)`를 반환하면 즉시 탈출하고, `SUCCEEDED(hr)` + `!exists`일 때만 `ReleaseFontTable(ctx)`를 무조건 호출함. `BITMAP`/`VECTOR`/`TYPE1`/`UNKNOWN`/`RAW_CFF` 폰트 페이스나 스트림 열기 실패 시 네이티브 `DWrite.dll`은 `DWRITE_E_FILEFORMAT`(`0x88985009`/`0x88985000`)을 반환하고 `m_fontFileStream`을 `NULL`로 두는데, 기존 `TagTryGetFontTable`이 `FAILED(probeHr)`를 삼키고 `S_OK` + `exists=FALSE`를 반환해 불필요한 `ReleaseFontTable` 호출을 유발할 수 있었음 | 출력 포인터를 먼저 초기화한 뒤 네이티브 `orig()`를 호출하고 **`FAILED(probeHr)`이면 원본 오류 `HRESULT`를 그대로 전파**하도록 수정. `MixSfntTableSample`에서도 `tableCtx != nullptr`일 때만 `ReleaseFontTable` 호출 (`src/hook/dwrite_hook.cpp`) |
+| **`ReleaseFontTable` NULL/SEH 다중 방어 (`TagReleaseFontTable`)** | `DWrite.dll+0xAEF70` → `0xAF063`는 `tableContext`와 `[this+0x100]`(`m_fontFileStream`)의 NULL 여부를 검사하지 않아, 미초기화·손상 스트림이나 비-NULL 잔여 컨텍스트가 들어올 경우 즉시 `EXCEPTION_ACCESS_VIOLATION_READ @ 0x0` 발생 | `if (!self \|\| !tableContext \|\| !orig) return;` 가드에 더해 전용 SEH 래퍼(`SafeCallReleaseFontTableImpl`)로 `orig()`를 보호하여 어떤 경합 타이밍에서도 브라우저 크래시를 원천 차단하고, 진단 로그에 사용자 친화적 설명(`dwrite_release_font_table_seh`) 추가 (`src/hook/dwrite_hook.cpp`, `src/common/saeot_diag.cpp`) |
+| **지연 vtable 후킹 원자적 배치 (`ScopedDWriteBatchApply`) & 쌍(Pair) 불변식** | `Hook_DWriteCreateFactory` · `TagCreateFontFace` · `TryWrapGlyphRunAnalysis` 경로에서 지연 후킹 시 `BatchDWriteHooks=false`여서 메서드별 개별 `MH_EnableHook`(최대 15회 연속 스레드 정지)이 발생했고, `ReleaseFontTable` 후킹 실패 여부를 확인하지 않고 `TryGetFontTable`을 후킹했으며, `g_seenFaceVtables[0]` 체크로 인해 `ISOLATED`/`DWriteCore` 팩토리 프로브가 생략됨 | ① `ScopedDWriteBatchApply` + `g_dwriteQueueEpoch`로 지연 vtable 후킹을 단일 `MH_ApplyQueued()` 트랜잭션으로 원자화하고 종료 시에도 일괄 비활성화 후 제거(`QueueDisableAllLocked` → `MH_ApplyQueued` → `RemoveAllLocked`). ② `ReleaseFontTable` 후킹 성공 시에만 `TryGetFontTable` 후킹(`if (releaseHookOk)`). ③ `g_seenFactoryVtables[8]` 락프리 캐시로 모든 팩토리(`SHARED`/`ISOLATED`/`DWriteCore`)의 콘크리트 vtable을 1회씩 원자 프로브 (`src/hook/dwrite_hook.cpp`) |
+| **초기화 직후 `LdrRegisterDllNotification` 1~2ms 경합 창 차단 & 훅 DLL 버전 리소스** | `InitializeAllHooksInternal()`에서 `InstallDirectWriteHooks()`와 `LdrRegisterDllNotification` 등록 사이의 1~2ms 구간에 Firefox가 `dwrite.dll`을 로드하면 지연 후킹을 놓칠 수 있었고, `saeot_hook64.dll`/`saeot_hook32.dll`에 버전 리소스가 없어 업그레이드 후 구버전 훅 잔류 여부 식별이 어려웠음 | `LdrRegisterDllNotification` 등록 직후 `if (AnyLazyFontModuleNeedsHook()) TryInstallLazyModuleHooks(false);` 재검사로 경합 창 제거, `src/hook/saeot_hook.rc`(`VFT_DLL` `VS_VERSION_INFO`) 신설 및 `CMakeLists.txt` 연동 (`src/hook/dllmain.cpp`, `src/hook/saeot_hook.rc`, `CMakeLists.txt`) |
+
+### 48.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 67/67 PASS · x86 67/67 PASS** (비-SFNT 비트맵 폰트 `TryGetFontTable('EBLC')` 오류 전파, 미초기화 `IDWriteFontFace` NULL/비-NULL `ReleaseFontTable` SEH 방어, 200회 동시 ON/OFF 토글 + Firefox `EBLC`/`EBSC` 스트레스 회귀 테스트 포함 전 항목 통과) |
