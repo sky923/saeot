@@ -1026,3 +1026,31 @@ flowchart LR
 | **Windows 11 기본 CJK/한글·가변 폰트 전수 스캔** | `gulim.ttc`(4페이스 × 35,762 글리프 중 535건 교정), `batang.ttc`(4페이스 × 34,844 글리프 중 1,300건 교정), `simsun.ttc`(9건), `NotoSansKR-VF`(7건) 모두 `FT_Outline_EmboldenXY` 시 침식·소실 없이 균일 팽창 확인; `MS Gothic` / `Yu Gothic` / `Segoe UI Variable` / `Webdings` / `Wingdings` 무변경(0건 오탐) |
 | **`Dotum` 12px/16px (`2560×1440 100%`) 시각 실측** | `영`(`U+C601`), `어`(`U+C5B4`), `용`(`U+C6A9`), `%`가 Sequoia 기본 및 Strong + `kSynthBold` 조건에서 받침 `ㅇ`·중성 `ㅛ` 획이 완전히 정상 복원됨 확인 |
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 62/62 PASS · x86 62/62 PASS** (합성 혼합 와인딩 이중 고리 `FT_Outline_EmboldenXY` 팽창 검증, 중첩 섬 `◎` 및 겹침 획 `+` 무변경 검증, `gulim.ttc` `Dotum` `'영'` 하단 잉크 밀도 회귀 테스트 추가) |
+
+---
+
+## 41. v1.4.31 Chromium CIG 브라우저 `CreateRenderingParams` 감마 덮어쓰기 버그 수정 & Firefox 일체감 기본값 재보정 (`2026-12-15`)
+
+### 41.1 핵심 변경 요약
+
+| 영역 | 문제 / 원인 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **Chromium CIG 브라우저 프로세스 `CreateRenderingParams()` 감마 역행 버그 수정** | Chromium 계열 브라우저(`chrome.exe`, `msedge.exe`, Brave, Vivaldi, Opera, Whale, WebView2)의 브라우저 프로세스(`ui/gfx/font_util_win.cc`)는 `Avalon.Graphics\<DISPLAY>` 존재 확인 후 `IDWriteFactory::CreateRenderingParams()`를 호출해 `gamma`·`contrast`(Skia `[0, 1]` 클램프)를 읽어 CIG 비후킹 렌더러(`SkSurfaceProps` → `SkMaskGamma`)로 전달함. 기존 `dwrite_hook.cpp`의 `CreateSaeotRenderingParamsFromFactory0`가 이 호출을 가로채 FreeType 전용 `cfg.gamma`(`Sequoia 1.80`, `Strong 1.95`)를 반환해 `Avalon.Graphics` 보정값을 무시했을 뿐 아니라, `Strong` 프리셋일수록 오히려 `gamma`가 높아져(`1.95`) Chromium 웹페이지(`yahoo.co.jp`의 `MS PGothic`/`Yu Gothic` 등)가 Firefox 대비 `75.6~82.1%` 잉크 밀도로 엷고 뿌옇게 출력되던 문제 | `IsCurrentProcessCigChromiumBrowser()`(`chrome.dll`/`chrome_elf.dll`/`msedge.dll`/`msedge_elf.dll`/`embeddedbrowserwebview.dll` 동적 감지, Firefox/Electron 제외) 및 `ComputeDirectWriteCalibrationForProcess()` 도입: CIG Chromium 브라우저의 `CreateRenderingParams` / `CreateMonitorRenderingParams` / `CreateCustomRenderingParams*`가 `Avalon.Graphics`와 동일한 보정 감마·대비를 반환하도록 동기화 (`src/common/saeot_process_probe.h`, `src/common/saeot_process_probe.cpp`, `src/common/saeot_shared.h`, `src/hook/dwrite_hook.cpp`) |
+| **Firefox FreeType 일체감을 위한 `Avalon.Graphics` 기본값 재보정** | 비후킹 CIG Chromium은 FreeType 광학 스템 다크닝(`FT_Outline_EmboldenXY`)이 없으므로 `v1.4.29`의 `GammaLevel=1738` 설정으로는 `yahoo.co.jp`(`MS PGothic 14px/12px`, `Yu Gothic 14px`) 및 `맑은 고딕`/`Segoe UI` 라이트 모드 획이 Firefox 대비 현저히 엷게 보이던 문제 | Skia `SkMaskGamma` 수식(라이트 `1 - (1 - srca)^(1/g)` · 다크 `raw^(1/g)` + `adjustedContrast=0` 무번짐)과 `MacOSFreeTypeEngine` 1:1 픽셀 실측에 맞춰 `ComputeAvalonGammaForConfig`·`ComputeAvalonEnhancedContrastForConfig`·`ComputeAvalonGrayscaleContrastForConfig` 및 `TextContrastLevel` 재보정 — **Sequoia(기본)** `GammaLevel=1257, EC=122(Skia 1.00), GEC=228, TC=3`, **Strong** `GammaLevel=1044, EC=158(Skia 1.00), GEC=284, TC=4`, **Light** `GammaLevel=1442, EC=90, GEC=177, TC=2`, **Classic** `GammaLevel=1334, EC=110, GEC=209, TC=3` (Java/JetBrains `[1000, 2200]` 안전 범위 및 단조성 유지) (`src/common/saeot_shared.h`, `src/common/saeot_safety.cpp`) |
+
+```mermaid
+flowchart LR
+    A["saeot Config<br/>(Sequoia / Strong / Light)"] --> B["Avalon.Graphics\\DISPLAY*<br/>Gamma 1257 / 1044 / 1442"]
+    A --> C{"Process Type?"}
+    C -- "CIG Chromium Browser<br/>(Chrome/Edge/Brave/Vivaldi)" --> D["CreateRenderingParams() Hook<br/>returns Avalon Gamma + EC≥1.0"]
+    D --> E["IPC → Unhooked CIG Renderer<br/>SkMaskGamma + unhint_cache"]
+    C -- "Hooked App<br/>(Firefox / Electron / Win32)" --> F["FreeType Stem Darkening<br/>+ cfg.gamma (1.80 / 1.95)"]
+    E -. "92~96% Ink Parity" .-> F
+```
+
+### 41.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **`yahoo.co.jp` (`MS PGothic 14px/12px`, `Yu Gothic 14px`, `맑은 고딕`, `Segoe UI`) 1:1 실측** | Chromium 라이트 모드 잉크 밀도(Firefox 대비): **Sequoia** `82.1% → 92.3%`, **Strong** `75.6% → 91.5%`(Firefox Sequoia 대비 `96.5%`)로 일체감 대폭 개선, 다크 모드 번짐 0% 유지 |
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 62/62 PASS · x86 62/62 PASS** (`Avalon.Graphics` 재보정 범위/단조성 및 `ComputeDirectWriteCalibrationForProcess` CIG Chromium vs Firefox 분기 회귀 테스트 보강) |

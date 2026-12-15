@@ -115,16 +115,28 @@ static void TestSharedControlAndSafety() {
     aliased.renderMode = kRenderModeAliasedMono;
     const AvalonDisplayParams avAlias  = NativeRegistryGuard::ComputeAvalonParamsForConfig(aliased);
 
+    const DirectWriteCalibrationParams dwCigSeq = ComputeDirectWriteCalibrationForProcess(MakePresetConfig(kPresetMacOSSequoia), true);
+    const DirectWriteCalibrationParams dwCigStr = ComputeDirectWriteCalibrationForProcess(MakePresetConfig(kPresetMacOSStrong), true);
+    const DirectWriteCalibrationParams dwFfSeq  = ComputeDirectWriteCalibrationForProcess(MakePresetConfig(kPresetMacOSSequoia), false);
+    const DirectWriteCalibrationParams dwFfStr  = ComputeDirectWriteCalibrationForProcess(MakePresetConfig(kPresetMacOSStrong), false);
+
     const bool avalonOk =
-        avSeq.gammaLevel >= 1650 && avSeq.gammaLevel <= 1850 && avSeq.clearTypeLevel == 0 && avSeq.pixelStructure == 0 &&
+        avSeq.gammaLevel >= 1180 && avSeq.gammaLevel <= 1340 && avSeq.clearTypeLevel == 0 && avSeq.pixelStructure == 0 &&
+        avSeq.enhancedContrastLevel >= 100 && avStrong.gammaLevel >= 1000 && avStrong.gammaLevel <= 1150 &&
         avLight.gammaLevel > avSeq.gammaLevel && avSeq.gammaLevel > avStrong.gammaLevel &&
         avLight.enhancedContrastLevel < avSeq.enhancedContrastLevel && avSeq.enhancedContrastLevel < avStrong.enhancedContrastLevel &&
         avLight.grayscaleEnhancedContrastLevel < avSeq.grayscaleEnhancedContrastLevel &&
         avSeq.grayscaleEnhancedContrastLevel < avStrong.grayscaleEnhancedContrastLevel &&
+        // CIG Chromium browsers must receive Avalon-calibrated darker gamma (< cfg.gamma, Sequoia > Strong)
+        // while hooked Firefox/native apps continue to receive FreeType cfg.gamma (1.80 / 1.95).
+        dwCigSeq.gamma < dwFfSeq.gamma && dwCigStr.gamma < dwCigSeq.gamma &&
+        dwCigSeq.enhancedContrast >= 1.0f && dwCigStr.enhancedContrast >= 1.0f &&
+        std::fabs(dwFfSeq.gamma - 1.80f) < 0.01f && std::fabs(dwFfStr.gamma - 1.95f) < 0.01f &&
+        !IsCurrentProcessCigChromiumBrowser() &&
         avRgb.pixelStructure == 1 && avRgb.fontSmoothingOrientation == FE_FONTSMOOTHINGORIENTATIONRGB &&
         avBgr.pixelStructure == 2 && avBgr.fontSmoothingOrientation == FE_FONTSMOOTHINGORIENTATIONBGR &&
         avAlias.enableFontSmoothing == FALSE;
-    CHECK(avalonOk, "Avalon.Graphics calibration (Light < Sequoia < Strong monotonic + LCD RGB/BGR + Aliased)");
+    CHECK(avalonOk, "Avalon.Graphics & CIG Chromium calibration (Light < Sequoia < Strong monotonic + Firefox parity)");
 
     // Java/JetBrains Swing WDesktopProperties.getDesktopAAHints() requires SPI_GETFONTSMOOTHINGCONTRAST / 10 in [100, 250]
     // (i.e. Windows FontSmoothingGamma in [1000, 2200]); value 0 throws IllegalArgumentException on IDE startup.

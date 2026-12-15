@@ -659,6 +659,30 @@ bool IsCurrentProcessChromiumBrowserForEbdtRedirect() noexcept {
     return HasChromiumCoreModuleLoaded() || HasElectronOrSingleBinaryChromiumMarkers();
 }
 
+bool IsCurrentProcessCigChromiumBrowser() noexcept {
+    // Non-sandboxed Chromium/Edge/Brave/Vivaldi/Opera/Whale/WebView2 browser processes whose
+    // web renderers run under Code Integrity Guard (CIG) and read text gamma/contrast via
+    // ui/gfx/font_util_win.cc -> IDWriteFactory::CreateRenderingParams().
+    // Single-binary Electron apps (VS Code, Discord, etc.) do NOT ship chrome_elf/msedge_elf
+    // and their renderers ARE hooked by FreeType directly, so exclude them here.
+    if (IsCurrentProcessSandboxed() || IsGeckoFirefoxRuntime()) {
+        return false;
+    }
+    static const wchar_t* kCigBrowserMods[] = {
+        L"chrome.dll",
+        L"chrome_elf.dll",
+        L"msedge.dll",
+        L"msedge_elf.dll",
+        L"embeddedbrowserwebview.dll"
+    };
+    for (const wchar_t* mod : kCigBrowserMods) {
+        if (GetModuleHandleW(mod) != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
 namespace {
 
 bool IsConsoleWindowClassHwnd(HWND hwnd) noexcept {

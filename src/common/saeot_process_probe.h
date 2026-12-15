@@ -105,6 +105,7 @@ std::wstring FormatRenderingModulesSummary(uint32_t flags);
 // QtWebEngine / WebView2 / Skia processes inside the current process.
 bool IsCurrentProcessSkiaChromiumRuntime() noexcept;
 bool IsCurrentProcessChromiumBrowserForEbdtRedirect() noexcept;
+bool IsCurrentProcessCigChromiumBrowser() noexcept;
 void InvalidateRuntimeEngineCache() noexcept;
 
 // Console Host (conhost.exe / OpenConsole.exe) visible-window discovery.

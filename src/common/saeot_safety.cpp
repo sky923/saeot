@@ -241,7 +241,7 @@ AvalonDisplayParams NativeRegistryGuard::ComputeAvalonParamsForConfig(const Saeo
     p.enhancedContrastLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeAvalonEnhancedContrastForConfig(cfg) * 100.0f), 0L, 400L));
     p.grayscaleEnhancedContrastLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeAvalonGrayscaleContrastForConfig(cfg) * 100.0f), 0L, 400L));
     p.clearTypeLevel = static_cast<DWORD>(std::clamp(std::lround(ComputeDirectWriteClearTypeLevel(cfg) * 100.0f), 0L, 100L));
-    p.textContrastLevel = static_cast<DWORD>(std::clamp(std::lround(1.0f + cfg.stemDarkeningStrength * 2.4f), 0L, 4L));
+    p.textContrastLevel = static_cast<DWORD>(std::clamp(std::lround(1.0f + cfg.stemDarkeningStrength * 3.5f), 0L, 5L));
     p.enableFontSmoothing = (cfg.renderMode != kRenderModeAliasedMono) ? TRUE : FALSE;
 
     switch (cfg.renderMode) {

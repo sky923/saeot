@@ -1366,8 +1366,9 @@ struct TagCreateCustomParams0 {
         if (GetHookState().IsDWriteActive()) {
             SaeotConfig cfg = GetHookState().GetEffectiveConfig();
             if (cfg.forceDisableClearType) {
-                gamma = cfg.gamma;
-                enhancedContrast = ComputeDirectWriteEnhancedContrast(cfg);
+                const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser());
+                gamma = dwCal.gamma;
+                enhancedContrast = dwCal.enhancedContrast;
                 clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
                 pixelGeometry = PixelGeometryForConfig(cfg);
                 renderingMode = RenderingMode0ForConfig(cfg, renderingMode);
@@ -1391,9 +1392,10 @@ struct TagCreateCustomParams1 {
         if (GetHookState().IsDWriteActive()) {
             SaeotConfig cfg = GetHookState().GetEffectiveConfig();
             if (cfg.forceDisableClearType) {
-                gamma = cfg.gamma;
-                enhancedContrast = ComputeDirectWriteEnhancedContrast(cfg);
-                enhancedContrastGrayscale = ComputeDirectWriteGrayscaleContrast(cfg);
+                const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser());
+                gamma = dwCal.gamma;
+                enhancedContrast = dwCal.enhancedContrast;
+                enhancedContrastGrayscale = dwCal.grayscaleContrast;
                 clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
                 pixelGeometry = PixelGeometryForConfig(cfg);
                 renderingMode = RenderingMode0ForConfig(cfg, renderingMode);
@@ -1417,9 +1419,10 @@ struct TagCreateCustomParams2 {
         if (GetHookState().IsDWriteActive()) {
             SaeotConfig cfg = GetHookState().GetEffectiveConfig();
             if (cfg.forceDisableClearType) {
-                gamma = cfg.gamma;
-                enhancedContrast = ComputeDirectWriteEnhancedContrast(cfg);
-                grayscaleEnhancedContrast = ComputeDirectWriteGrayscaleContrast(cfg);
+                const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser());
+                gamma = dwCal.gamma;
+                enhancedContrast = dwCal.enhancedContrast;
+                grayscaleEnhancedContrast = dwCal.grayscaleContrast;
                 clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
                 gridFitMode = GridFitForConfig(cfg);
                 pixelGeometry = PixelGeometryForConfig(cfg);
@@ -1444,9 +1447,10 @@ struct TagCreateCustomParams3 {
         if (GetHookState().IsDWriteActive()) {
             SaeotConfig cfg = GetHookState().GetEffectiveConfig();
             if (cfg.forceDisableClearType) {
-                gamma = cfg.gamma;
-                enhancedContrast = ComputeDirectWriteEnhancedContrast(cfg);
-                grayscaleEnhancedContrast = ComputeDirectWriteGrayscaleContrast(cfg);
+                const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser());
+                gamma = dwCal.gamma;
+                enhancedContrast = dwCal.enhancedContrast;
+                grayscaleEnhancedContrast = dwCal.grayscaleContrast;
                 clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
                 gridFitMode = GridFitForConfig(cfg);
                 pixelGeometry = PixelGeometryForConfig(cfg);
@@ -1461,9 +1465,13 @@ using TblCreateCustomParams3 = VTableSlotTable<
     DWRITE_PIXEL_GEOMETRY, DWRITE_RENDERING_MODE1, DWRITE_GRID_FIT_MODE, IDWriteRenderingParams3**>;
 
 static HRESULT CreateSaeotRenderingParamsFromFactory0(IDWriteFactory* self, const SaeotConfig& cfg, IDWriteRenderingParams** renderingParams) {
-    const float contrast     = ComputeDirectWriteEnhancedContrast(cfg);
-    const float grayContrast = ComputeDirectWriteGrayscaleContrast(cfg);
-    const float ctLevel      = ComputeDirectWriteClearTypeLevel(cfg);
+    // CRITICAL: Chromium/Edge browser processes call IDWriteFactory::CreateRenderingParams() in
+    // ui/gfx/font_util_win.cc to read system gamma & contrast and forward them to UNHOOKED CIG
+    // renderer processes. Returning Avalon-calibrated gamma (~1.26 Sequoia / ~1.04 Strong) & full
+    // Skia contrast (>= 1.0) ensures Chromium web pages match hooked Firefox FreeType weight and
+    // clarity instead of overriding Avalon.Graphics with FreeType's higher cfg.gamma (1.80 / 1.95)!
+    const auto dwCal = ComputeDirectWriteCalibrationForProcess(cfg, IsCurrentProcessCigChromiumBrowser());
+    const float ctLevel = ComputeDirectWriteClearTypeLevel(cfg);
     const DWRITE_PIXEL_GEOMETRY geom   = PixelGeometryForConfig(cfg);
     const DWRITE_GRID_FIT_MODE gridFit = GridFitForConfig(cfg);
 
@@ -1475,7 +1483,7 @@ static HRESULT CreateSaeotRenderingParamsFromFactory0(IDWriteFactory* self, cons
             IDWriteRenderingParams3* rp3 = nullptr;
             DWRITE_RENDERING_MODE1 rm1 = (cfg.renderMode == kRenderModeAliasedMono)
                 ? DWRITE_RENDERING_MODE1_ALIASED : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
-            HRESULT hr = orig3(fac3, cfg.gamma, contrast, grayContrast, ctLevel, geom, rm1, gridFit, &rp3);
+            HRESULT hr = orig3(fac3, dwCal.gamma, dwCal.enhancedContrast, dwCal.grayscaleContrast, ctLevel, geom, rm1, gridFit, &rp3);
             fac3->Release();
             if (SUCCEEDED(hr) && rp3) {
                 *renderingParams = rp3; // IDWriteRenderingParams3 inherits IDWriteRenderingParams
@@ -1487,7 +1495,7 @@ static HRESULT CreateSaeotRenderingParamsFromFactory0(IDWriteFactory* self, cons
     if (auto orig0 = TblCreateCustomParams0::FirstOrig()) {
         DWRITE_RENDERING_MODE rm0 = (cfg.renderMode == kRenderModeAliasedMono)
             ? DWRITE_RENDERING_MODE_ALIASED : DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
-        return orig0(self, cfg.gamma, contrast, ctLevel, geom, rm0, renderingParams);
+        return orig0(self, dwCal.gamma, dwCal.enhancedContrast, ctLevel, geom, rm0, renderingParams);
     }
     return E_FAIL;
 }

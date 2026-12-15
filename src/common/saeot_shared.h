@@ -18,7 +18,7 @@ constexpr wchar_t kServiceName[]         = L"SaeotService";
 constexpr wchar_t kServiceDisplayName[]  = L"saeot (새옷) macOS Font Rendering Engine";
 constexpr wchar_t kTrayWindowClass[]     = L"SaeotTrayControllerClass";
 constexpr wchar_t kDataDirSubpath[]      = L"saeot";
-constexpr wchar_t kAppVersionW[]         = L"1.4.30";
+constexpr wchar_t kAppVersionW[]         = L"1.4.31";
 
 enum SaeotRenderMode : uint32_t {
     kRenderModeMacOSGrayscale     = 0, // Modern macOS (Mojave..Sequoia): Pure Grayscale (Zero ClearType, OLED/HiDPI optimal)
@@ -119,14 +119,19 @@ static_assert(offsetof(SaeotSharedControl, enableTraceLog) == 752, "SaeotSharedC
 static_assert(sizeof(SaeotSharedControl) == 760, "SaeotSharedControl total ABI size must match across x86 and x64");
 
 // Unified macOS-calibrated DirectWrite / Chromium Skia contrast & ClearType level formulas.
-// 1. Hooked DirectWrite/D2D/Skia apps already receive FreeType macOS stem darkening, so
-//    RenderingParams keep cfg.gamma and bounded contrast [0..1] (grayscale [0..4]).
-// 2. Unhooked CIG-protected Chromium/Edge renderers cannot load unsigned hook DLLs; they read
-//    HKCU\Software\Microsoft\Avalon.Graphics\<DISPLAY*>, combined with saeot's on-demand
-//    unhinted 'gasp' (0x000A) font mirror (unhint_cache + ebdt_cache). Keeping GammaLevel in the
-//    macOS Light/Dark balanced band [1450..2200] (Sequoia ~1738) and GrayscaleEnhancedContrastLevel
-//    near ~165 prevents Dark Mode over-dimming while delivering smooth macOS-like outlines on both
-//    Light and Dark backgrounds!
+// 1. Hooked DirectWrite/D2D/Skia apps (Firefox, Electron, WPF, WinUI3) already receive FreeType
+//    FT_Outline_EmboldenXY optical stem darkening, so RenderingParams keep cfg.gamma and bounded
+//    contrast [0..1] (grayscale [0..4]).
+// 2. Unhooked CIG-protected Chromium/Edge/Brave/Vivaldi/Opera/Whale/WebView2 renderers cannot load
+//    unsigned hook DLLs and lack FreeType stem darkening. Their browser process queries
+//    IDWriteFactory::CreateRenderingParams() (ui/gfx/font_util_win.cc), clamps contrast to [0..1]
+//    (SkSurfaceProps::kMaxContrastInclusive), and blends via Skia SkMaskGamma:
+//      - Light Mode: darkness = 1 - (1 - srca)^(1/gamma) with full contrast boost
+//      - Dark Mode:  brightness = raw^(1/gamma) with adjustedContrast = 0 (zero Dark Mode bloom)
+//    Calibrating Avalon/CIG gamma to ~1.26 (Sequoia), ~1.44 (Light), ~1.04 (Strong), ~1.33 (Classic)
+//    with EnhancedContrast >= 1.0 (Sequoia/Strong/Classic) aligns Chromium's unhinted Japanese/CJK/Latin
+//    stroke clarity and weight (~92-96% ink mass) cleanly with hooked Firefox FreeType while keeping
+//    Dark Mode crisp and staying safely inside Windows/Java [1000, 2200] FontSmoothingGamma bounds!
 inline float ComputeDirectWriteEnhancedContrast(const SaeotConfig& cfg) noexcept {
     float c = 0.50f + (cfg.darkTextContrast - 1.0f) * 0.65f + cfg.stemDarkeningStrength * 0.35f;
     return c < 0.0f ? 0.0f : (c > 1.0f ? 1.0f : c);
@@ -138,19 +143,45 @@ inline float ComputeDirectWriteGrayscaleContrast(const SaeotConfig& cfg) noexcep
 }
 
 inline float ComputeAvalonGammaForConfig(const SaeotConfig& cfg) noexcept {
-    const float weightBoost = cfg.stemDarkeningStrength * 0.55f + (cfg.darkTextContrast - 1.0f) * 0.45f;
-    float g = 1.94f - weightBoost * 0.40f + (cfg.gamma - 1.80f) * 0.15f;
-    return g < 1.45f ? 1.45f : (g > 2.20f ? 2.20f : g);
+    const float weightBoost = cfg.stemDarkeningStrength * 0.65f + (cfg.darkTextContrast - 1.0f) * 0.35f;
+    float g = 1.70f - weightBoost * 0.86f + (cfg.gamma - 1.80f) * 0.10f;
+    return g < 1.00f ? 1.00f : (g > 2.20f ? 2.20f : g);
 }
 
 inline float ComputeAvalonEnhancedContrastForConfig(const SaeotConfig& cfg) noexcept {
-    float c = 0.55f + (cfg.darkTextContrast - 1.0f) * 0.60f + cfg.stemDarkeningStrength * 0.55f;
-    return c < 0.0f ? 0.0f : (c > 2.0f ? 2.0f : c);
+    float c = 0.50f + (cfg.darkTextContrast - 1.0f) * 0.75f + cfg.stemDarkeningStrength * 0.70f;
+    return c < 0.0f ? 0.0f : (c > 2.5f ? 2.5f : c);
 }
 
 inline float ComputeAvalonGrayscaleContrastForConfig(const SaeotConfig& cfg) noexcept {
-    float c = 0.90f + (cfg.darkTextContrast - 1.0f) * 0.75f + cfg.stemDarkeningStrength * 0.75f;
-    return c < 0.0f ? 0.0f : (c > 2.5f ? 2.5f : c);
+    float c = 1.15f + (cfg.darkTextContrast - 1.0f) * 1.10f + cfg.stemDarkeningStrength * 1.15f;
+    return c < 0.0f ? 0.0f : (c > 3.5f ? 3.5f : c);
+}
+
+struct DirectWriteCalibrationParams {
+    float gamma;
+    float enhancedContrast;
+    float grayscaleContrast;
+};
+
+// Resolves DirectWrite RenderingParams values for the current process so CIG Chromium browser
+// processes forward Avalon-calibrated gamma/contrast to their unhooked CIG renderers instead of
+// overriding CreateRenderingParams() with hooked-FreeType cfg.gamma (1.80 / 1.95).
+inline DirectWriteCalibrationParams ComputeDirectWriteCalibrationForProcess(
+    const SaeotConfig& cfg, bool isCigChromiumBrowser) noexcept
+{
+    if (isCigChromiumBrowser) {
+        return {
+            ComputeAvalonGammaForConfig(cfg),
+            ComputeAvalonEnhancedContrastForConfig(cfg),
+            ComputeAvalonGrayscaleContrastForConfig(cfg)
+        };
+    }
+    return {
+        cfg.gamma,
+        ComputeDirectWriteEnhancedContrast(cfg),
+        ComputeDirectWriteGrayscaleContrast(cfg)
+    };
 }
 
 inline float ComputeDirectWriteClearTypeLevel(const SaeotConfig& cfg) noexcept {
