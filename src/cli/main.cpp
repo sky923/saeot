@@ -8,6 +8,7 @@
 #include "../common/saeot_updater.h"
 
 #include <windows.h>
+#include <shellapi.h>
 #include <tlhelp32.h>
 #include <algorithm>
 #include <cstdarg>
@@ -125,25 +126,72 @@ void StartDaemons(bool openPreview = false) {
     std::wstring dir = GetExecutableDirectory();
     std::wstring svcPath  = dir + L"\\saeot_svc.exe";
     std::wstring trayPath = dir + L"\\saeot_tray.exe";
+    const bool hasSvc  = (GetFileAttributesW(svcPath.c_str()) != INVALID_FILE_ATTRIBUTES);
+    const bool hasTray = (GetFileAttributesW(trayPath.c_str()) != INVALID_FILE_ATTRIBUTES);
 
-    auto launchDetached = [](const std::wstring& cmdLine) {
-        std::wstring cmd = cmdLine;
+    auto launchElevated = [](const std::wstring& exePath, const std::wstring& params, int nShow) -> bool {
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize       = sizeof(sei);
+        sei.lpVerb       = L"runas";
+        sei.lpFile       = exePath.c_str();
+        sei.lpParameters = params.empty() ? nullptr : params.c_str();
+        sei.nShow        = nShow;
+        return ShellExecuteExW(&sei) != FALSE;
+    };
+
+    auto launchDetached = [&](const std::wstring& exePath, const std::wstring& params, int nShow) -> bool {
+        std::wstring cmd = L"\"" + exePath + L"\"" + (params.empty() ? L"" : (L" " + params));
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
         if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
+            return true;
         }
+        if (GetLastError() == ERROR_ELEVATION_REQUIRED) {
+            return launchElevated(exePath, params, nShow);
+        }
+        return false;
     };
 
-    if (GetFileAttributesW(svcPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        launchDetached(L"\"" + svcPath + L"\" --daemon");
+    // When non-elevated CLI starts daemons (saeot_svc.exe & saeot_tray.exe both embed
+    // requireAdministrator manifests), consolidate into ONE single UAC prompt by elevating
+    // saeot_tray.exe --start-svc (which then spawns saeot_svc.exe elevated without a 2nd prompt)!
+    if (!IsCurrentProcessElevated()) {
+        HWND existingTray = FindWindowW(kTrayWindowClass, nullptr);
+        if (existingTray) {
+            if (hasSvc) {
+                SharedControlHandle sh;
+                bool svcAlive = sh.OpenExisting(true) && sh.IsValid() &&
+                                sh.Get()->servicePid > 0 && IsProcessAlive(static_cast<DWORD>(sh.Get()->servicePid));
+                if (!svcAlive) {
+                    launchElevated(svcPath, L"--daemon", SW_HIDE);
+                }
+            }
+            if (openPreview) {
+                constexpr UINT kWmOpenPreviewFromCli = WM_APP + 117;
+                PostMessageW(existingTray, kWmOpenPreviewFromCli, 0, 0);
+            }
+            return;
+        }
+        if (hasTray) {
+            std::wstring params = openPreview ? L"--start-svc --preview" : L"--start-svc";
+            launchElevated(trayPath, params, SW_SHOWNORMAL);
+            return;
+        }
+        if (hasSvc) {
+            launchElevated(svcPath, L"--daemon", SW_HIDE);
+        }
+        return;
+    }
+
+    if (hasSvc) {
+        launchDetached(svcPath, L"--daemon", SW_HIDE);
     }
     Sleep(250);
-    if (GetFileAttributesW(trayPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        std::wstring args = openPreview ? L" --preview" : L"";
-        launchDetached(L"\"" + trayPath + L"\"" + args);
+    if (hasTray) {
+        launchDetached(trayPath, openPreview ? L"--preview" : L"", SW_SHOWNORMAL);
     }
 }
 
@@ -581,8 +629,8 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         bool running = sh.OpenExisting(false) && IsDaemonAlive(sh);
         if (!running) {
             StartDaemons(false);
-            for (int i = 0; i < 15; ++i) {
-                Sleep(80);
+            for (int i = 0; i < 25; ++i) {
+                Sleep(100);
                 if (sh.OpenExisting(false) && IsDaemonAlive(sh)) {
                     running = true;
                     break;
@@ -1047,7 +1095,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         RunHiddenCommand(L"schtasks /Delete /F /TN \"WinFont\\WinFontTray\"");
 
         std::wstring taskSvcCmd  = L"schtasks /Create /F /TN \"saeot\\SaeotService\" /TR \"\\\"" + svc + L"\\\" --daemon\" /SC ONLOGON /RL HIGHEST";
-        std::wstring taskTrayCmd = L"schtasks /Create /F /TN \"saeot\\SaeotTray\" /TR \"\\\"" + tray + L"\\\"\" /SC ONLOGON";
+        std::wstring taskTrayCmd = L"schtasks /Create /F /TN \"saeot\\SaeotTray\" /TR \"\\\"" + tray + L"\\\"\" /SC ONLOGON /RL HIGHEST";
 
         bool okSvc  = elevated && RunHiddenCommand(taskSvcCmd);
         bool okTray = elevated && RunHiddenCommand(taskTrayCmd);

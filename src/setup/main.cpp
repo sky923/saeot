@@ -403,6 +403,17 @@ void CreateStartMenuShortcut(const std::wstring& installDir) {
         psl->SetDescription(L"새옷 (saeot) — macOS Font & Color Emoji Engine");
         psl->SetIconLocation(target.c_str(), 0);
 
+        // Explicitly mark the Start Menu shortcut with SLDF_RUNAS_USER (Run as Administrator)
+        // in addition to saeot_tray.exe's embedded requireAdministrator UAC manifest.
+        IShellLinkDataList* pdl = nullptr;
+        if (SUCCEEDED(psl->QueryInterface(IID_IShellLinkDataList, reinterpret_cast<void**>(&pdl))) && pdl) {
+            DWORD flags = 0;
+            if (SUCCEEDED(pdl->GetFlags(&flags))) {
+                pdl->SetFlags(flags | SLDF_RUNAS_USER);
+            }
+            pdl->Release();
+        }
+
         IPersistFile* ppf = nullptr;
         if (SUCCEEDED(psl->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&ppf))) && ppf) {
             ppf->Save(lnkPath.c_str(), TRUE);

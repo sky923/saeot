@@ -208,6 +208,29 @@ static void TestSharedControlAndSafety() {
           !instSt.currentExecDir.empty() &&
           NormalizeDirectoryPathW(defInstallDir + L"\\") == defInstallDir,
           "Official install path resolver & QuerySaeotInstallStatus path normalization");
+
+    auto readEmbeddedManifest = [](const std::wstring& exePath) -> std::string {
+        HMODULE hMod = LoadLibraryExW(exePath.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+        if (!hMod) return {};
+        std::string xml;
+        HRSRC hRes = FindResourceW(hMod, MAKEINTRESOURCEW(1), RT_MANIFEST);
+        if (hRes) {
+            DWORD sz = SizeofResource(hMod, hRes);
+            HGLOBAL hMem = LoadResource(hMod, hRes);
+            const char* ptr = hMem ? static_cast<const char*>(LockResource(hMem)) : nullptr;
+            if (ptr && sz > 0) xml.assign(ptr, ptr + sz);
+        }
+        FreeLibrary(hMod);
+        return xml;
+    };
+    const std::wstring execDir = GetExecutableDirectory();
+    const std::string trayMan = readEmbeddedManifest(execDir + L"\\saeot_tray.exe");
+    const std::string svcMan  = readEmbeddedManifest(execDir + L"\\saeot_svc.exe");
+    const std::string cliMan  = readEmbeddedManifest(execDir + L"\\saeot_cli.exe");
+    CHECK(trayMan.find("requireAdministrator") != std::string::npos &&
+          svcMan.find("requireAdministrator") != std::string::npos &&
+          cliMan.find("asInvoker") != std::string::npos,
+          "Installed saeot_tray.exe & saeot_svc.exe embed requireAdministrator UAC manifest (CLI stays asInvoker)");
 }
 
 // ============================================================================

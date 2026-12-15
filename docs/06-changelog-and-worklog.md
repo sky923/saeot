@@ -1202,3 +1202,21 @@ flowchart LR
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 67/67 PASS · x86 67/67 PASS** (비-SFNT 비트맵 폰트 `TryGetFontTable('EBLC')` 오류 전파, 미초기화 `IDWriteFontFace` NULL/비-NULL `ReleaseFontTable` SEH 방어, 200회 동시 ON/OFF 토글 + Firefox `EBLC`/`EBSC` 스트레스 회귀 테스트 포함 전 항목 통과) |
+
+---
+
+## 49. v1.5.6 설치 패키지 실행 파일 관리자 권한(UAC) 요구 및 자동 시작 승격 연동 (`2026-12-15`)
+
+### 49.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **`saeot_tray.exe` · `saeot_svc.exe` 내장 UAC 매니페스트 (`requireAdministrator`)** | 설치 패키지로부터 설치된 새옷 실행 파일(`saeot_tray.exe`, `saeot_svc.exe`)을 시작 메뉴나 탐색기에서 직접 실행할 때 표준 사용자 권한(`elevated=0`)으로 떨어지지 않도록 `<requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>` UAC 매니페스트를 내장하고 `/MANIFEST:NO`로 중복 매니페스트 방지 (`saeot_cli.exe`는 터미널 인라인 출력을 위해 `asInvoker` 유지) | `src/tray/saeot_tray.manifest`, `src/tray/saeot_tray.rc`, `src/service/saeot_svc.manifest`, `src/service/saeot_svc.rc`, `CMakeLists.txt` |
+| **시작 메뉴 바로가기 `SLDF_RUNAS_USER` 설정** | 설치 마법사(`CreateStartMenuShortcut`)가 생성하는 시작 메뉴 `새옷 (saeot).lnk`에도 `IShellLinkDataList::SetFlags(SLDF_RUNAS_USER)`를 명시 설정 | `src/setup/main.cpp` |
+| **작업 스케줄러 `/RL HIGHEST` 및 비승격 CLI 단일 UAC 연동** | 로그온 자동 시작 작업 `saeot\SaeotTray`에도 `/RL HIGHEST`를 추가해 Windows 로그온 시 UAC 팝업 없이 관리자 권한으로 자동 시작되도록 보강. 일반 터미널에서 `saeot_cli on`/`gui` 실행 시 `ERROR_ELEVATION_REQUIRED(740)` 실패 없이 `saeot_tray.exe --start-svc` 단일 UAC 승격으로 트레이·서비스를 함께 기동하고, 이미 실행 중인 트레이 창은 `WM_OPEN_PREVIEW_FROM_CLI`(UIPI 허용)로 추가 UAC 없이 즉시 포커스 | `src/cli/main.cpp`, `src/tray/main.cpp` |
+
+### 49.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 68/68 PASS · x86 68/68 PASS** (`saeot_tray.exe` · `saeot_svc.exe` 내장 `RT_MANIFEST` `requireAdministrator` 및 `saeot_cli.exe` `asInvoker` 검증 포함) |

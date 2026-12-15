@@ -44,6 +44,7 @@ constexpr UINT WM_UPD_DLG_DL_DONE         = WM_APP + 113;
 constexpr UINT WM_SHOW_POST_UPGRADE_RPT   = WM_APP + 114;
 constexpr UINT WM_SYNC_UI_THEME           = WM_APP + 115;
 constexpr UINT WM_SYNC_UPDATE_CHANNEL     = WM_APP + 116;
+constexpr UINT WM_OPEN_PREVIEW_FROM_CLI   = WM_APP + 117;
 constexpr UINT kTrayIconId                = 1;
 constexpr UINT_PTR kSyncTimerId           = 10;
 constexpr UINT_PTR kTrayRetryTimerId      = 11;
@@ -3124,10 +3125,22 @@ void LaunchBackgroundServiceIfNeeded() {
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
+    bool launched = false;
     if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-        for (int i = 0; i < 15; ++i) {
+        launched = true;
+    } else if (GetLastError() == ERROR_ELEVATION_REQUIRED) {
+        SHELLEXECUTEINFOW sei{};
+        sei.cbSize       = sizeof(sei);
+        sei.lpVerb       = L"runas";
+        sei.lpFile       = svcPath.c_str();
+        sei.lpParameters = L"--daemon";
+        sei.nShow        = SW_HIDE;
+        launched = (ShellExecuteExW(&sei) != FALSE);
+    }
+    if (launched) {
+        for (int i = 0; i < 20; ++i) {
             Sleep(60);
             if (!g_app.shared.IsValid()) g_app.shared.OpenExisting(false);
             if (IsServiceRunning()) break;
@@ -4564,6 +4577,9 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         case WM_UPD_BG_RESULT:
             HandleAsyncUpdateResult(lParam);
             return 0;
+        case WM_OPEN_PREVIEW_FROM_CLI:
+            OpenOrFocusPreviewWindow();
+            return 0;
         case WM_SHOW_POST_UPGRADE_RPT: {
             if (g_app.pendingUpgradeReport.valid) {
                 PendingUpgradeReport rpt = std::move(g_app.pendingUpgradeReport);
@@ -4678,6 +4694,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     g_app.balloonIconWarn = CreateStatusBadgeIcon(RGB(245, 158, 11), true, false, 48);
 
     g_app.shared.OpenExisting(false);
+    if (lpCmdLine && wcsstr(lpCmdLine, L"--start-svc")) {
+        LaunchBackgroundServiceIfNeeded();
+        if (!g_app.shared.IsValid()) {
+            g_app.shared.OpenExisting(false);
+        }
+    }
     if (g_app.shared.IsValid()) {
         if (!g_app.shared.IsReadOnly()) {
             InterlockedExchange(&g_app.shared.Get()->trayPid, static_cast<LONG>(GetCurrentProcessId()));
@@ -4701,10 +4723,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
     std::wstring trayWinTitle = i18n::Tr("app.toast.brand");
     g_app.hwndTray = CreateWindowExW(0, kTrayWindowClass, trayWinTitle.c_str(), 0, 0, 0, 0, 0, nullptr, nullptr, hInstance, nullptr);
     if (g_app.hwndTray && g_wmTaskbarCreated != 0) {
-        // Allow TaskbarCreated & CLI theme-sync messages from medium-IL processes even if tray is elevated
+        // Allow TaskbarCreated & safe CLI messages from medium-IL processes even when tray is elevated
         ChangeWindowMessageFilterEx(g_app.hwndTray, g_wmTaskbarCreated, MSGFLT_ALLOW, nullptr);
         ChangeWindowMessageFilterEx(g_app.hwndTray, WM_SYNC_UI_THEME, MSGFLT_ALLOW, nullptr);
         ChangeWindowMessageFilterEx(g_app.hwndTray, WM_SYNC_UPDATE_CHANNEL, MSGFLT_ALLOW, nullptr);
+        ChangeWindowMessageFilterEx(g_app.hwndTray, WM_OPEN_PREVIEW_FROM_CLI, MSGFLT_ALLOW, nullptr);
     }
     if (g_app.hwndTray) {
         AllowDarkModeOnHwnd(g_app.hwndTray, g_app.trayMenuDarkMode);

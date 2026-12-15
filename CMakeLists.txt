@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 1.5.5 LANGUAGES C CXX)
+project(saeot VERSION 1.5.6 LANGUAGES C CXX)
 
 set(SAEOT_FULL_VERSION "${PROJECT_VERSION}" CACHE STRING "Full SemVer version string (e.g. 1.5.0 or 1.5.1-beta.1)")
 set(SAEOT_BUILD_CHANNEL "" CACHE STRING "Build channel: release (master/stable) or beta (develop/unstable)")
@@ -167,12 +167,18 @@ add_executable(saeot_svc WIN32
     src/service/saeot_svc.rc
 )
 target_link_libraries(saeot_svc PRIVATE saeot_common user32 advapi32)
+if(MSVC)
+    target_link_options(saeot_svc PRIVATE /MANIFEST:NO)
+endif()
 
 add_executable(saeot_tray WIN32
     src/tray/main.cpp
     src/tray/saeot_tray.rc
 )
 target_link_libraries(saeot_tray PRIVATE saeot_engine saeot_updater saeot_common user32 gdi32 shell32 comctl32 dwmapi)
+if(MSVC)
+    target_link_options(saeot_tray PRIVATE /MANIFEST:NO)
+endif()
 
 add_executable(saeot_cli
     src/cli/main.cpp
