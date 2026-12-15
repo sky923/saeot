@@ -1120,3 +1120,20 @@ flowchart LR
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 64/64 PASS · x86 64/64 PASS** (SemVer 2.0 프리릴리스 정렬, `release` 안정 전용 필터 vs `beta` 안정+베타 통합 최고 리비전 필터, 채널별 캐시 격리, `UpdateChannel` INI 왕복, `ChromiumBoostMode` `off` 기본값 및 `한자만 선명하게` 로컬라이징 검증) |
+
+---
+
+## 44. v1.5.1 Firefox 설정 적용 시 `DWrite.dll` NULL 역참조 크래시 및 GitHub Pages `master` 배포 해결 (`2026-12-15`)
+
+### 44.1 원인 분석 및 핵심 변경 요약
+
+| 영역 | 원인 분석 | 해결 구현 (`수정 파일`) |
+|---|---|---|
+| **Firefox `설정 저장 및 적용` 시 `DWrite.dll` 크래시 (`0xC0000005` @ `0x0`)** | 설정 적용 시 브로드캐스트되는 `WM_FONTCHANGE`를 수신한 Firefox(`xul.dll` `gfxDWriteFont`)가 폰트 리스트를 재생성하며 **신규 `IDWriteFontFace`**에서 가장 먼저 `TryGetFontTable('EBLC', ...)`를 조회한 뒤 `exists==FALSE`여도 무조건 `ReleaseFontTable(ctx)`(`ctx==nullptr`)를 호출함. 기존 `TagTryGetFontTable`이 원본 `orig()`를 생략하고 조기 반환하면서 `DWrite.dll` 내부 지연 초기화 필드(`m_fontFileStream` @ `[this+0x100]`)가 `nullptr`로 남았고, `DWrite.dll!IDWriteFontFace::ReleaseFontTable`은 `tableContext`/`m_fontFileStream` NULL 검사를 하지 않아 즉시 `0x0` 역참조 크래시 발생 (`R8='EBLC'`, `RCX=0`, `RDX=0`) | **이중 방어 구현**: ① `IDWriteFontFace::ReleaseFontTable`(vtable slot 13)을 `TryGetFontTable`(slot 12)보다 먼저 후킹해 `tableContext == nullptr` 호출을 안전하게 no-op 반환(`TagReleaseFontTable`). ② `TagTryGetFontTable`이 EBDT/EBLC 테이블을 마스킹할 때도 네이티브 `orig()`를 선조회해 `m_fontFileStream`을 순정 DirectWrite와 동일하게 초기화한 뒤 획득된 컨텍스트를 즉시 해제하고 `exists=FALSE` 반환. ③ `CreateSaeotRenderingParamsFromFactory0` NULL 인자 가드 추가 (`src/hook/dwrite_hook.cpp`) |
+| **GitHub Pages `master` 브랜치 배포 차단** | 저장소의 `github-pages` Environment 배포 브랜치 정책에 `develop`만 등록되어 있어 `master` 병합·푸시 시 `Deploy saeot GitHub Pages` 워크플로가 보호 규칙으로 거부됨 | GitHub Environment(`github-pages`) 배포 허용 브랜치 정책에 `master`를 정식 추가해 `develop`·`master` 모두 정상 배포되도록 해결 |
+
+### 44.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 핵심 자동화 스위트 (`saeot_tests.exe`)** | **x64 65/65 PASS · x86 65/65 PASS** (신규 `ISOLATED` 팩토리의 미초기화 `IDWriteFontFace` 2종으로 `TryGetFontTable('EBLC') + ReleaseFontTable(ctx)` 및 직접 `ReleaseFontTable(nullptr)` 회귀 테스트 추가 검증) |

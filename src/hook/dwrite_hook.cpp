@@ -868,6 +868,23 @@ static bool IsEmbeddedBitmapTableTag(UINT32 tag) noexcept {
            tag == DWRITE_MAKE_OPENTYPE_TAG('b', 'l', 'o', 'c');
 }
 
+struct TagReleaseFontTable {
+    template <typename OrigFn>
+    static void Call(OrigFn orig, IDWriteFontFace* self, void* tableContext) {
+        // CRITICAL (Firefox 162+ gfxDWriteFont crash fix):
+        // DWrite.dll's IDWriteFontFace::ReleaseFontTable does NOT null-check tableContext
+        // OR its lazy internal m_fontFileStream ([this+0x100]), blindly calling
+        // m_fontFileStream->ReleaseFileFragment(tableContext). When tableContext is nullptr
+        // (e.g. caller unconditionally calls ReleaseFontTable(ctx) after TryGetFontTable
+        // reports exists=FALSE on a brand-new font face), there is no fragment to release.
+        if (!tableContext) {
+            return;
+        }
+        orig(self, tableContext);
+    }
+};
+using TblReleaseFontTable = VTableSlotTable<TagReleaseFontTable, void, IDWriteFontFace*, void*>;
+
 struct TagTryGetFontTable {
     template <typename OrigFn>
     static HRESULT Call(
@@ -876,6 +893,17 @@ struct TagTryGetFontTable {
     {
         if (IsEmbeddedBitmapTableTag(openTypeTableTag) && GetHookState().IsDWriteActive()) {
             if (GetHookState().GetEffectiveConfig().ignoreEmbeddedBitmaps != 0) {
+                // Probe native TryGetFontTable first so DirectWrite lazily initializes
+                // IDWriteFontFace's internal m_fontFileStream identically to unhooked DWrite,
+                // then immediately release any acquired fragment and report exists=FALSE.
+                const void* tmpData = nullptr;
+                UINT32 tmpSize = 0;
+                void* tmpCtx = nullptr;
+                BOOL tmpExists = FALSE;
+                HRESULT probeHr = orig(self, openTypeTableTag, &tmpData, &tmpSize, &tmpCtx, &tmpExists);
+                if (SUCCEEDED(probeHr) && tmpExists && tmpCtx) {
+                    self->ReleaseFontTable(tmpCtx);
+                }
                 if (tableData) *tableData = nullptr;
                 if (tableSize) *tableSize = 0;
                 if (tableContext) *tableContext = nullptr;
@@ -1474,6 +1502,7 @@ using TblCreateCustomParams3 = VTableSlotTable<
     DWRITE_PIXEL_GEOMETRY, DWRITE_RENDERING_MODE1, DWRITE_GRID_FIT_MODE, IDWriteRenderingParams3**>;
 
 static HRESULT CreateSaeotRenderingParamsFromFactory0(IDWriteFactory* self, const SaeotConfig& cfg, IDWriteRenderingParams** renderingParams) {
+    if (!self || !renderingParams) return E_INVALIDARG;
     // CRITICAL: Chromium/Edge browser processes call IDWriteFactory::CreateRenderingParams() in
     // ui/gfx/font_util_win.cc to read system gamma & contrast and forward them to UNHOOKED CIG
     // renderer processes. Returning Avalon-calibrated gamma (~1.26 Sequoia / ~1.04 Strong) & full
@@ -1871,11 +1900,14 @@ static void HookFontFaceVTableIfNew(IDWriteFontFace* face) {
 
     // Verified against Windows 11 SDK 10.0.26100.0:
     // IDWriteFontFace::TryGetFontTable              = slot 12
+    // IDWriteFontFace::ReleaseFontTable             = slot 13
     // IDWriteFontFace::GetRecommendedRenderingMode  = slot 15
     // IDWriteFontFace1::GetRecommendedRenderingMode = slot 27
     // IDWriteFontFace2::GetRecommendedRenderingMode = slot 34
     // IDWriteFontFace3::GetRecommendedRenderingMode = slot 44
+    // Install ReleaseFontTable BEFORE TryGetFontTable so concurrent callers are always protected.
     void** vtbl0 = reinterpret_cast<void**>(vtblPtr);
+    TblReleaseFontTable::HookLocked(vtbl0[13]);
     TblTryGetFontTable::HookLocked(vtbl0[12]);
     TblGetRecMode0::HookLocked(vtbl0[15]);
 
@@ -2167,6 +2199,7 @@ void UninstallDirectWriteHooks() {
         TblGetRecMode1::UnhookAllLocked();
         TblGetRecMode0::UnhookAllLocked();
         TblTryGetFontTable::UnhookAllLocked();
+        TblReleaseFontTable::UnhookAllLocked();
         for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
             g_seenFaceVtables[i].store(nullptr, std::memory_order_release);
         }

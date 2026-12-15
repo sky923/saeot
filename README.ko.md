@@ -61,7 +61,7 @@ flowchart LR
 
 ### 1) 관리자 시스템 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.5.0-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.5.1-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
 
 | 설치 방식 | 명령 / 동작 | 특징 |
 |---|---|---|
@@ -84,7 +84,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. 전체 아키텍처 Release 빌드 + 관리자 설치 패키지(*-setup.exe) 생성 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 64항목 핵심 자동화 검증 스위트 실행 [일반 권한]
+# 4. 65항목 핵심 자동화 검증 스위트 실행 [일반 권한]
 .\dist\saeot_tests.exe
 
 # 5. CLI로 자동 시작 등록·시작 / 제거 [★ 관리자 권한 권장]

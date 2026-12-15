@@ -62,7 +62,7 @@ flowchart LR
 
 ### 1) System Installer Package (Recommended)
 
-Download the installer for your architecture (`saeot-v1.5.0-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download the installer for your architecture (`saeot-v1.5.1-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 | Mode | Command / Action | Details |
 |---|---|---|
@@ -85,7 +85,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. Build Release for installed architectures + package installers & ZIPs [Standard user]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. Run the 64-item automated verification suite [Standard user]
+# 4. Run the 65-item automated verification suite [Standard user]
 .\dist\saeot_tests.exe
 
 # 5. Register auto-start & launch / full uninstall [Administrator recommended]

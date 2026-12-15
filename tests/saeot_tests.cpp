@@ -1587,6 +1587,44 @@ static void TestLiveHooksIntegration() {
                 CHECK(dwEbdtRedirectOk, "DirectWrite TryGetFontTable('EBDT') mask & LocalFontFileLoader path/stream mirror redirect");
                 CHECK(dwAliasedSmoothOk, "DirectWrite Factory0 & Factory3 ALIASED_1x1 render smooth outlines with IgnoreEmbeddedBitmaps=1");
 
+                // Firefox 162+ WM_FONTCHANGE / gfxDWriteFont regression:
+                // On a brand-new untouched IDWriteFontFace (m_fontFileStream == nullptr), querying
+                // 'EBLC' with IgnoreEmbeddedBitmaps=1 followed by unconditional ReleaseFontTable(ctx)
+                // (or ReleaseFontTable(nullptr)) must NEVER crash with 0xC0000005 at DWrite.dll!
+                bool ffReleaseTableOk = false;
+                IDWriteFactory* isoFac = nullptr;
+                if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&isoFac))) && isoFac) {
+                    IDWriteFontCollection* isoCol = nullptr;
+                    if (SUCCEEDED(isoFac->GetSystemFontCollection(&isoCol, FALSE)) && isoCol) {
+                        UINT32 fi = 0; BOOL fex = FALSE;
+                        IDWriteFontFamily* ffFam = nullptr; IDWriteFont* ffFont = nullptr;
+                        if (SUCCEEDED(isoCol->FindFamilyName(L"Segoe UI", &fi, &fex)) && fex &&
+                            SUCCEEDED(isoCol->GetFontFamily(fi, &ffFam)) &&
+                            SUCCEEDED(ffFam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &ffFont))) {
+                            IDWriteFontFace* fresh1 = nullptr;
+                            IDWriteFontFace* fresh2 = nullptr;
+                            if (SUCCEEDED(ffFont->CreateFontFace(&fresh1)) && fresh1 &&
+                                SUCCEEDED(ffFont->CreateFontFace(&fresh2)) && fresh2) {
+                                const void* d1 = reinterpret_cast<const void*>(1);
+                                UINT32 s1 = 999;
+                                void* c1 = reinterpret_cast<void*>(1);
+                                BOOL ex1 = TRUE;
+                                HRESULT hrEblc = fresh1->TryGetFontTable(DWRITE_MAKE_OPENTYPE_TAG('E', 'B', 'L', 'C'), &d1, &s1, &c1, &ex1);
+                                fresh1->ReleaseFontTable(c1);      // Exact Firefox xul.dll+0x30A301C crash sequence
+                                fresh2->ReleaseFontTable(nullptr); // Direct null-context guard on untouched face
+                                ffReleaseTableOk = SUCCEEDED(hrEblc) && !ex1 && d1 == nullptr && s1 == 0 && c1 == nullptr;
+                            }
+                            if (fresh2) fresh2->Release();
+                            if (fresh1) fresh1->Release();
+                        }
+                        if (ffFont) ffFont->Release();
+                        if (ffFam) ffFam->Release();
+                        isoCol->Release();
+                    }
+                    isoFac->Release();
+                }
+                CHECK(ffReleaseTableOk, "Fresh IDWriteFontFace TryGetFontTable('EBLC') + ReleaseFontTable(nullptr) never crashes (Firefox fix)");
+
                 // Unhinted 'gasp' (0x000A) mirror redirect on hinted non-EBDT TrueType fonts (HintingMode=None vs Normal)
                 bool dwUnhintToggleOk = false;
                 const wchar_t* hintedFams[] = { L"Malgun Gothic", L"Segoe UI", L"Arial", L"Consolas" };
