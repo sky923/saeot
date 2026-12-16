@@ -138,4 +138,95 @@ bool LaunchUpgradeInstallerElevated(
     DWORD* outExitCode,
     std::wstring& outError);
 
+// Shared state-machine policy for the Update Check & One-Click Upgrade dialog so button visibility
+// (hiding "Upgrade Now" whenever no downloadable update is available) and duplicate-request guards
+// ("Upgrade Now" & "Check Again" single-flight + cooldown) are single-source-of-truth and unit-tested.
+enum class UpdateDialogPhase : uint32_t {
+    Idle = 0,
+    Checking,
+    UpToDate,
+    Available,
+    Error,
+    Downloading,
+    Launching
+};
+
+inline constexpr uint64_t kUpdateRecheckCooldownMs = 3000ULL;
+inline constexpr uint64_t kUpdateUpgradeCooldownMs = 2000ULL;
+inline constexpr uint64_t kUpdateLaunchGraceMs     = 10000ULL;
+
+struct UpdateDialogPolicyInput {
+    UpdateDialogPhase phase                 = UpdateDialogPhase::Idle;
+    bool              workerRunning         = false;
+    bool              closing               = false;
+    bool              resultOk              = false;
+    bool              updateAvailable       = false;
+    bool              hasSetupDownloadUrl   = false;
+    bool              hasReleaseUrl         = false;
+    bool              externalUpgradeActive = false;
+    uint64_t          nowTickMs             = 0;
+    uint64_t          lastCheckDoneTickMs   = 0;
+    uint64_t          lastUpgradeFailTickMs = 0;
+};
+
+struct UpdateDialogPolicy {
+    bool busy                  = false;
+    bool recheckCooldownActive = false;
+    bool upgradeCooldownActive = false;
+    bool showUpgradeBtn        = false;
+    bool enableUpgradeBtn      = false;
+    bool enableRecheckBtn      = false;
+    bool enableReleaseBtn      = false;
+    bool enableCloseBtn        = true;
+    bool showProgress          = false;
+    bool canStartInitialCheck  = false;
+    bool canStartRecheck       = false;
+    bool canStartUpgrade       = false;
+    bool needCooldownTimer     = false;
+};
+
+inline UpdateDialogPolicy EvaluateUpdateDialogPolicy(const UpdateDialogPolicyInput& in) noexcept {
+    UpdateDialogPolicy p{};
+    p.busy = in.workerRunning ||
+             in.phase == UpdateDialogPhase::Checking ||
+             in.phase == UpdateDialogPhase::Downloading ||
+             in.phase == UpdateDialogPhase::Launching;
+    p.recheckCooldownActive =
+        (in.lastCheckDoneTickMs != 0 && in.nowTickMs >= in.lastCheckDoneTickMs &&
+         (in.nowTickMs - in.lastCheckDoneTickMs) < kUpdateRecheckCooldownMs);
+    p.upgradeCooldownActive =
+        (in.lastUpgradeFailTickMs != 0 && in.nowTickMs >= in.lastUpgradeFailTickMs &&
+         (in.nowTickMs - in.lastUpgradeFailTickMs) < kUpdateUpgradeCooldownMs);
+
+    const bool hasDownloadableUpdate =
+        in.resultOk && in.updateAvailable && in.hasSetupDownloadUrl;
+
+    // Never show "Upgrade Now" while checking, on latest version, on error, or without a downloadable installer.
+    p.showUpgradeBtn =
+        hasDownloadableUpdate &&
+        (in.phase == UpdateDialogPhase::Available ||
+         in.phase == UpdateDialogPhase::Downloading ||
+         in.phase == UpdateDialogPhase::Launching);
+
+    p.canStartInitialCheck = !in.closing && !p.busy;
+    p.canStartRecheck      = !in.closing && !p.busy && !p.recheckCooldownActive;
+    p.canStartUpgrade      = !in.closing && !p.busy &&
+                             in.phase == UpdateDialogPhase::Available &&
+                             hasDownloadableUpdate &&
+                             !p.upgradeCooldownActive &&
+                             !in.externalUpgradeActive;
+
+    p.enableUpgradeBtn = p.showUpgradeBtn && p.canStartUpgrade;
+    p.enableRecheckBtn = p.canStartRecheck;
+    p.enableReleaseBtn = !p.busy && in.hasReleaseUrl;
+    p.enableCloseBtn   = (in.phase != UpdateDialogPhase::Downloading);
+    p.showProgress     = (in.phase == UpdateDialogPhase::Downloading ||
+                          in.phase == UpdateDialogPhase::Launching);
+    p.needCooldownTimer = !in.closing && !p.busy &&
+                          (p.recheckCooldownActive ||
+                           (p.showUpgradeBtn && in.phase == UpdateDialogPhase::Available &&
+                            (p.upgradeCooldownActive || in.externalUpgradeActive)));
+    return p;
+}
+
 } // namespace saeot

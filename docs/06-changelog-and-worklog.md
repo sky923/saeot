@@ -1255,3 +1255,21 @@ flowchart LR
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 74/74 PASS · x86 74/74 PASS** (Qt/Perforce 96 DPI 100% 스케일 `margin=0` `GGO_METRICS`↔`ExtTextOutW` 0px 클리핑 회귀 테스트, `GM_ADVANCED` 변환 검증, `[Test 10]` 멀티스레드 INI/EBDT/업데이트 캐시/뮤텍스 동시성 테스트 포함) |
+
+---
+
+## 52. v1.5.9 업데이트 확인 창 버튼 가시성·중복 요청 차단 및 WinUI 지원 안내 정비 (`2026-12-16`)
+
+### 52.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **업데이트 확인 창 초기 조회 데드락 해소 및 최신 버전 시 `지금 업그레이드` 버튼 제거** | `UpdateDialogState::phase` 초기값을 `UpdateDialogPhase::Idle`로 분리해 창 오픈 시 초기 GitHub Releases 조회가 정상 기동되도록 수정. `지금 업그레이드` 버튼은 기본 숨김·비활성 상태로 생성하고 실제 다운로드 가능한 상위 릴리스가 확인된 경우에만 노출하며, 최신 버전·확인 중·오류·패키지 미존재 상태에서는 완전히 숨기고 남은 3개 버튼(`다시 확인`, `릴리스 페이지 열기`, `닫기`)을 균형 있게 재배치 | `src/common/saeot_updater.h`, `src/tray/main.cpp` |
+| **`지금 업그레이드` · `다시 확인` 다중 중복 요청 방지** | 단일 진실 공급원 정책(`EvaluateUpdateDialogPolicy`)을 도입해 조회·다운로드·설치기 기동 중 버튼 비활성화, `다시 확인` 3초 쿨다운 타이머(`kUpdateRecheckCooldownMs`), 업그레이드 실패/UAC 취소 후 2초 쿨다운(`kUpdateUpgradeCooldownMs`), 프로세스 내 원자적 슬롯(`g_app.upgradeOpInFlight`) + 설치기 기동 10초 유예(`g_app.upgradeLaunchedTick`) + 크로스-프로세스 뮤텍스(`kMutexUpgradeOpName`/`kMutexSetupInstanceName`)를 결합하고 `WM_COMMAND`에서 실제 가시·활성 상태 재검증 및 대기 클릭 소거 적용 | `src/common/saeot_updater.h`, `src/tray/main.cpp`, `tests/saeot_tests.cpp` |
+| **WinUI 2 · WinUI 3 지원 범위 문서 및 io 페이지 보강** | WinUI 3, WinUI 2 / XAML Islands(파일 탐색기·메모장·Windows 터미널·설정), CIG/PPL 스토어 앱, WebView2, OS 핵심 보호 호스트별 적용 범위를 일반 사용자 눈높이 표와 FAQ로 정리해 레포 문서 및 GitHub Pages(한/영) 반영 | `docs/03-windows-font-apis.md`, `README.ko.md`, `README.md`, `FAQ.md`, `docs-site/features.html`, `docs-site/faq.html`, `docs-site/app.js` |
+
+### 52.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 75/75 PASS · x86 75/75 PASS** (`EvaluateUpdateDialogPolicy` 초기 `Idle` 조회, 최신 버전/확인 중/오류 시 `지금 업그레이드` 숨김, `지금 업그레이드`·`다시 확인` 쿨다운/진행 중/기동 유예 중복 요청 차단 회귀 테스트 포함) |

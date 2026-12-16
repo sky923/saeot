@@ -179,6 +179,8 @@ struct TrayAppState {
     int               lastActionId      = 0;
     ULONGLONG         lastActionTick    = 0;
     ULONGLONG         lastDisplayChangeTick = 0;
+    std::atomic<bool> upgradeOpInFlight{ false };
+    ULONGLONG         upgradeLaunchedTick = 0;
 
     // Active UI theme state (Dark / Light / Auto) & cached brushes
     bool              uiDarkMode = false;
@@ -188,6 +190,13 @@ struct TrayAppState {
 };
 
 TrayAppState g_app;
+
+bool IsTrayUpgradeRecentlyLaunched() noexcept {
+    const ULONGLONG t = g_app.upgradeLaunchedTick;
+    if (t == 0) return false;
+    const ULONGLONG now = GetTickCount64();
+    return now >= t && (now - t) < kUpdateLaunchGraceMs;
+}
 
 inline int ScaleDpi(int px, UINT dpi) noexcept {
     return MulDiv(px, static_cast<int>(dpi > 0 ? dpi : 96u), 96);
@@ -2723,14 +2732,18 @@ struct UpdateDialogState {
     HFONT fontSmall = nullptr;
     UINT dpi = 96;
 
-    enum Phase { kChecking, kUpToDate, kAvailable, kError, kDownloading, kLaunching } phase = kChecking;
+    UpdateDialogPhase phase = UpdateDialogPhase::Idle;
     UpdateCheckResult result{};
     std::wstring statusDetail;
     std::atomic<bool> closing{ false };
     std::atomic<bool> workerRunning{ false };
     uint64_t opSeq = 0;
     ULONGLONG lastCheckDoneTick = 0;
+    ULONGLONG lastUpgradeFailTick = 0;
+    bool ownsUpgradeOp = false;
     std::thread worker;
+
+    static constexpr UINT_PTR kTimerCooldownId = 3499;
 
     enum Ctrl : int {
         kProgress   = 3401,
@@ -2755,55 +2768,115 @@ struct UpdateDialogState {
             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
     }
 
+    void ReleaseUpgradeOpSlot() noexcept {
+        if (ownsUpgradeOp) {
+            g_app.upgradeOpInFlight.store(false);
+            ownsUpgradeOp = false;
+        }
+    }
+
     ~UpdateDialogState() {
         closing.store(true);
         if (worker.joinable()) worker.join();
+        ReleaseUpgradeOpSlot();
         if (fontNormal) DeleteObject(fontNormal);
         if (fontBold)   DeleteObject(fontBold);
         if (fontSmall)  DeleteObject(fontSmall);
     }
 
-    bool IsBusy() const noexcept {
-        return workerRunning.load() ||
-               phase == kChecking ||
-               phase == kDownloading ||
-               phase == kLaunching;
+    UpdateDialogPolicy BuildPolicy(ULONGLONG now = GetTickCount64()) const {
+        UpdateDialogPolicyInput in{};
+        in.phase                 = phase;
+        in.workerRunning         = workerRunning.load();
+        in.closing               = closing.load();
+        in.resultOk              = result.ok;
+        in.updateAvailable       = result.updateAvailable;
+        in.hasSetupDownloadUrl   = !result.setupDownloadUrl.empty();
+        in.hasReleaseUrl         = !result.releaseUrl.empty();
+        in.externalUpgradeActive = (!ownsUpgradeOp && g_app.upgradeOpInFlight.load()) ||
+                                   IsTrayUpgradeRecentlyLaunched() ||
+                                   IsSaeotUpgradeOrSetupActive();
+        in.nowTickMs             = now;
+        in.lastCheckDoneTickMs   = lastCheckDoneTick;
+        in.lastUpgradeFailTickMs = lastUpgradeFailTick;
+        return EvaluateUpdateDialogPolicy(in);
     }
 
     void SyncButtons() {
-        const bool busy = IsBusy();
+        const UpdateDialogPolicy pol = BuildPolicy();
+        auto S = [&](int px) { return ScaleDpi(px, dpi); };
+
         if (hwndBtnUpgrade) {
-            EnableWindow(hwndBtnUpgrade, (!busy && phase == kAvailable && !result.setupDownloadUrl.empty()) ? TRUE : FALSE);
+            if (pol.showUpgradeBtn) {
+                SetWindowPos(hwndBtnUpgrade, nullptr, S(18), S(168), S(136), S(34),
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+                ShowWindow(hwndBtnUpgrade, SW_SHOW);
+                EnableWindow(hwndBtnUpgrade, pol.enableUpgradeBtn ? TRUE : FALSE);
+            } else {
+                if (GetFocus() == hwndBtnUpgrade && hwndBtnClose && IsWindow(hwndBtnClose)) {
+                    SetFocus(hwndBtnClose);
+                }
+                EnableWindow(hwndBtnUpgrade, FALSE);
+                ShowWindow(hwndBtnUpgrade, SW_HIDE);
+            }
+            SendMessageW(hwndBtnUpgrade, BM_SETSTYLE,
+                         (pol.showUpgradeBtn && pol.enableUpgradeBtn) ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, TRUE);
         }
         if (hwndBtnRecheck) {
-            EnableWindow(hwndBtnRecheck, busy ? FALSE : TRUE);
+            if (pol.showUpgradeBtn) {
+                SetWindowPos(hwndBtnRecheck, nullptr, S(162), S(168), S(104), S(34),
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            } else {
+                SetWindowPos(hwndBtnRecheck, nullptr, S(18), S(168), S(116), S(34),
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            EnableWindow(hwndBtnRecheck, pol.enableRecheckBtn ? TRUE : FALSE);
         }
         if (hwndBtnRelease) {
-            EnableWindow(hwndBtnRelease, (!result.releaseUrl.empty()) ? TRUE : FALSE);
+            if (pol.showUpgradeBtn) {
+                SetWindowPos(hwndBtnRelease, nullptr, S(274), S(168), S(142), S(34),
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            } else {
+                SetWindowPos(hwndBtnRelease, nullptr, S(142), S(168), S(156), S(34),
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            EnableWindow(hwndBtnRelease, pol.enableReleaseBtn ? TRUE : FALSE);
         }
         if (hwndBtnClose) {
-            EnableWindow(hwndBtnClose, (phase == kDownloading) ? FALSE : TRUE);
+            SetWindowPos(hwndBtnClose, nullptr, S(426), S(168), S(96), S(34),
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            EnableWindow(hwndBtnClose, pol.enableCloseBtn ? TRUE : FALSE);
+            SendMessageW(hwndBtnClose, BM_SETSTYLE,
+                         (!pol.showUpgradeBtn && pol.enableCloseBtn) ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, TRUE);
         }
         if (hwndProgress) {
-            ShowWindow(hwndProgress, (phase == kDownloading || phase == kLaunching) ? SW_SHOW : SW_HIDE);
+            ShowWindow(hwndProgress, pol.showProgress ? SW_SHOW : SW_HIDE);
+        }
+        if (hwndDlg && IsWindow(hwndDlg)) {
+            if (pol.needCooldownTimer) {
+                SetTimer(hwndDlg, kTimerCooldownId, 250, nullptr);
+            } else {
+                KillTimer(hwndDlg, kTimerCooldownId);
+            }
         }
     }
 
     void StartCheck(HWND hwnd, bool isInitial = false) {
-        if (closing.load() || IsBusy()) {
-            DrainQueuedButtonClicks(hwnd);
-            return;
-        }
-        const ULONGLONG now = GetTickCount64();
-        if (!isInitial && lastCheckDoneTick != 0 && now >= lastCheckDoneTick && (now - lastCheckDoneTick) < 1500ULL) {
-            statusDetail = i18n::Tr("gui.upd.cooldown");
-            if (hwndStatusLbl) SetWindowTextW(hwndStatusLbl, statusDetail.c_str());
+        const UpdateDialogPolicy pol = BuildPolicy();
+        const bool allowed = isInitial ? pol.canStartInitialCheck : pol.canStartRecheck;
+        if (!allowed) {
+            if (!isInitial && !pol.busy && pol.recheckCooldownActive) {
+                statusDetail = i18n::Tr("gui.upd.cooldown");
+                if (hwndStatusLbl) SetWindowTextW(hwndStatusLbl, statusDetail.c_str());
+            }
+            SyncButtons();
             DrainQueuedButtonClicks(hwnd);
             return;
         }
         if (worker.joinable()) worker.join();
 
-        phase = kChecking;
+        phase = UpdateDialogPhase::Checking;
+        result = {};
         workerRunning.store(true);
         const uint64_t seq = ++opSeq;
         statusDetail = i18n::Tr("gui.upd.checking");
@@ -2827,20 +2900,40 @@ struct UpdateDialogState {
     }
 
     void StartUpgrade(HWND hwnd) {
-        if (closing.load() || IsBusy() || phase != kAvailable || result.setupDownloadUrl.empty()) {
+        const UpdateDialogPolicy pol = BuildPolicy();
+        if (!pol.canStartUpgrade) {
+            if (!pol.busy && phase == UpdateDialogPhase::Available &&
+                result.ok && result.updateAvailable && !result.setupDownloadUrl.empty() &&
+                (IsSaeotUpgradeOrSetupActive() || IsTrayUpgradeRecentlyLaunched() || g_app.upgradeOpInFlight.load())) {
+                statusDetail = i18n::Tr("gui.upd.already_running");
+                if (hwndStatusLbl) SetWindowTextW(hwndStatusLbl, statusDetail.c_str());
+                InvalidateRect(hwnd, nullptr, TRUE);
+            }
+            SyncButtons();
             DrainQueuedButtonClicks(hwnd);
             return;
         }
-        if (IsSaeotUpgradeOrSetupActive()) {
+        if (g_app.upgradeOpInFlight.exchange(true)) {
             statusDetail = i18n::Tr("gui.upd.already_running");
             if (hwndStatusLbl) SetWindowTextW(hwndStatusLbl, statusDetail.c_str());
+            SyncButtons();
+            DrainQueuedButtonClicks(hwnd);
+            InvalidateRect(hwnd, nullptr, TRUE);
+            return;
+        }
+        ownsUpgradeOp = true;
+        if (IsSaeotUpgradeOrSetupActive() || IsTrayUpgradeRecentlyLaunched()) {
+            ReleaseUpgradeOpSlot();
+            statusDetail = i18n::Tr("gui.upd.already_running");
+            if (hwndStatusLbl) SetWindowTextW(hwndStatusLbl, statusDetail.c_str());
+            SyncButtons();
             DrainQueuedButtonClicks(hwnd);
             InvalidateRect(hwnd, nullptr, TRUE);
             return;
         }
         if (worker.joinable()) worker.join();
 
-        phase = kDownloading;
+        phase = UpdateDialogPhase::Downloading;
         workerRunning.store(true);
         const uint64_t seq = ++opSeq;
         statusDetail = i18n::TrFmt("gui.upd.downloading", 0);
@@ -2897,17 +2990,18 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(UpdateDialogState::kProgress)), g_app.hInst, nullptr);
             SendMessageW(st->hwndProgress, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
 
+            // Create "Upgrade Now" hidden & disabled by default; SyncButtons() only reveals it when a downloadable update exists.
             st->hwndBtnUpgrade = CreateWindowW(L"BUTTON", i18n::Tr("gui.upd.btn_upgrade").c_str(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, S(18), S(168), S(136), S(34), hwnd,
+                WS_CHILD | WS_TABSTOP | WS_DISABLED | BS_PUSHBUTTON, S(18), S(168), S(136), S(34), hwnd,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(UpdateDialogState::kBtnUpgrade)), g_app.hInst, nullptr);
             st->hwndBtnRecheck = CreateWindowW(L"BUTTON", i18n::Tr("gui.upd.btn_recheck").c_str(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, S(162), S(168), S(104), S(34), hwnd,
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_DISABLED | BS_PUSHBUTTON, S(18), S(168), S(116), S(34), hwnd,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(UpdateDialogState::kBtnRecheck)), g_app.hInst, nullptr);
             st->hwndBtnRelease = CreateWindowW(L"BUTTON", i18n::Tr("gui.upd.btn_release").c_str(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, S(274), S(168), S(142), S(34), hwnd,
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_DISABLED | BS_PUSHBUTTON, S(142), S(168), S(156), S(34), hwnd,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(UpdateDialogState::kBtnRelease)), g_app.hInst, nullptr);
             st->hwndBtnClose = CreateWindowW(L"BUTTON", i18n::Tr("gui.upd.btn_close").c_str(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, S(426), S(168), S(96), S(34), hwnd,
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, S(426), S(168), S(96), S(34), hwnd,
                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(UpdateDialogState::kBtnClose)), g_app.hInst, nullptr);
 
             SendMessageW(st->hwndBtnUpgrade, WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
@@ -2916,6 +3010,7 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             SendMessageW(st->hwndBtnClose,   WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
 
             ApplyThemeToWindowAndChildren(hwnd, g_app.uiDarkMode);
+            st->SyncButtons();
             st->StartCheck(hwnd, /*isInitial=*/true);
             return 0;
         }
@@ -2929,9 +3024,15 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             if (HandleThemedControlColor(msg, wParam, lParam, res)) return res;
             break;
         }
+        case WM_TIMER:
+            if (st && wParam == UpdateDialogState::kTimerCooldownId) {
+                st->SyncButtons();
+                return 0;
+            }
+            break;
         case WM_UPD_DLG_CHECK_DONE: {
             auto* payload = reinterpret_cast<UpdateCheckDonePayload*>(lParam);
-            if (st && payload && payload->seq == st->opSeq && st->phase == UpdateDialogState::kChecking) {
+            if (st && payload && payload->seq == st->opSeq && st->phase == UpdateDialogPhase::Checking) {
                 const UpdateCheckResult& res = payload->res;
                 st->result = res;
                 st->lastCheckDoneTick = GetTickCount64();
@@ -2939,21 +3040,21 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     std::lock_guard<std::mutex> lock(g_app.updateMutex);
                     g_app.cachedUpdate        = res;
                     g_app.hasCachedUpdate     = true;
-                    g_app.updateCheckInFlight = false;
                     g_app.lastUpdateCheckTick = GetTickCount64();
+                    ++g_app.updateCheckSeq; // Supersede any older in-flight bg check without corrupting updateCheckInFlight
                 }
                 RefreshPreviewUpdateButton();
                 if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
                     InvalidateRect(g_app.hwndPreview, nullptr, FALSE);
                 }
                 if (!res.ok) {
-                    st->phase = UpdateDialogState::kError;
+                    st->phase = UpdateDialogPhase::Error;
                     st->statusDetail = res.errorMessage;
                 } else if (res.updateAvailable) {
-                    st->phase = UpdateDialogState::kAvailable;
-                    st->statusDetail = res.setupAssetName;
+                    st->phase = UpdateDialogPhase::Available;
+                    st->statusDetail = !res.setupAssetName.empty() ? res.setupAssetName : res.releaseUrl;
                 } else {
-                    st->phase = UpdateDialogState::kUpToDate;
+                    st->phase = UpdateDialogPhase::UpToDate;
                     st->statusDetail = res.releaseUrl;
                 }
                 SetWindowTextW(st->hwndStatusLbl, st->statusDetail.c_str());
@@ -2966,7 +3067,7 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             return 0;
         }
         case WM_UPD_DLG_DL_PROGRESS: {
-            if (st && st->phase == UpdateDialogState::kDownloading &&
+            if (st && st->phase == UpdateDialogPhase::Downloading &&
                 static_cast<uint64_t>(lParam) == st->opSeq) {
                 int pct = static_cast<int>(wParam);
                 SendMessageW(st->hwndProgress, PBM_SETPOS, static_cast<WPARAM>(pct), 0);
@@ -2977,9 +3078,11 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         }
         case WM_UPD_DLG_DL_DONE: {
             auto* done = reinterpret_cast<UpdateDlDonePayload*>(lParam);
-            if (st && done && done->seq == st->opSeq && st->phase == UpdateDialogState::kDownloading) {
+            if (st && done && done->seq == st->opSeq && st->phase == UpdateDialogPhase::Downloading) {
                 if (!done->ok) {
-                    st->phase = UpdateDialogState::kError;
+                    st->ReleaseUpgradeOpSlot();
+                    st->lastUpgradeFailTick = GetTickCount64();
+                    st->phase = UpdateDialogPhase::Error;
                     st->statusDetail = done->err;
                     SetWindowTextW(st->hwndStatusLbl, done->err.c_str());
                     DrainQueuedButtonClicks(hwnd);
@@ -2987,9 +3090,9 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                     DrainQueuedButtonClicks(hwnd);
                     InvalidateRect(hwnd, nullptr, TRUE);
                 } else {
-                    // Transition to kLaunching & lock buttons BEFORE invoking UAC ShellExecuteExW so
+                    // Transition to Launching & lock buttons BEFORE invoking UAC ShellExecuteExW so
                     // neither spam clicks nor concurrent CLI upgrade can spawn a second installer!
-                    st->phase = UpdateDialogState::kLaunching;
+                    st->phase = UpdateDialogPhase::Launching;
                     st->SyncButtons();
                     DrainQueuedButtonClicks(hwnd);
                     SendMessageW(st->hwndProgress, PBM_SETPOS, 100, 0);
@@ -2997,10 +3100,14 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
 
                     ScopedNamedMutex launchLock;
                     if (!launchLock.TryAcquire(kMutexUpgradeOpName) || IsNamedMutexPresent(kMutexSetupInstanceName)) {
-                        st->phase = UpdateDialogState::kAvailable;
+                        st->ReleaseUpgradeOpSlot();
+                        st->lastUpgradeFailTick = GetTickCount64();
+                        st->phase = UpdateDialogPhase::Available;
                         st->statusDetail = i18n::Tr("gui.upd.already_running");
                         SetWindowTextW(st->hwndStatusLbl, st->statusDetail.c_str());
+                        DrainQueuedButtonClicks(hwnd);
                         st->SyncButtons();
+                        DrainQueuedButtonClicks(hwnd);
                         InvalidateRect(hwnd, nullptr, TRUE);
                     } else {
                         const SaeotInstallStatus instSt = QuerySaeotInstallStatus(0);
@@ -3023,7 +3130,9 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                         DWORD dummyExit = 0;
                         if (!LaunchUpgradeInstallerElevated(done->localPath, targetDir, /*cliMode=*/false, /*waitForExit=*/false, &dummyExit, launchErr)) {
                             DeleteFileW(GetPendingUpgradeReportPath().c_str());
-                            st->phase = UpdateDialogState::kAvailable;
+                            st->ReleaseUpgradeOpSlot();
+                            st->lastUpgradeFailTick = GetTickCount64();
+                            st->phase = UpdateDialogPhase::Available;
                             st->statusDetail = launchErr;
                             SetWindowTextW(st->hwndStatusLbl, launchErr.c_str());
                             DrainQueuedButtonClicks(hwnd);
@@ -3031,7 +3140,11 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                             DrainQueuedButtonClicks(hwnd);
                             InvalidateRect(hwnd, nullptr, TRUE);
                         } else {
-                            st->phase = UpdateDialogState::kLaunching;
+                            // Record launch timestamp BEFORE releasing upgradeOpInFlight so reopening the
+                            // dialog while saeot_setup.exe initializes cannot trigger a second upgrade.
+                            g_app.upgradeLaunchedTick = GetTickCount64();
+                            st->ReleaseUpgradeOpSlot();
+                            st->phase = UpdateDialogPhase::Launching;
                             st->statusDetail = i18n::Tr("gui.upd.launching");
                             SetWindowTextW(st->hwndStatusLbl, st->statusDetail.c_str());
                             DrainQueuedButtonClicks(hwnd);
@@ -3050,11 +3163,19 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 int code = HIWORD(wParam);
                 if (code != BN_CLICKED && id != IDCANCEL) break;
                 if (id == UpdateDialogState::kBtnUpgrade) {
-                    st->StartUpgrade(hwnd);
+                    if (st->hwndBtnUpgrade && IsWindowVisible(st->hwndBtnUpgrade) && IsWindowEnabled(st->hwndBtnUpgrade)) {
+                        st->StartUpgrade(hwnd);
+                    } else {
+                        DrainQueuedButtonClicks(hwnd);
+                    }
                     return 0;
                 }
                 if (id == UpdateDialogState::kBtnRecheck) {
-                    st->StartCheck(hwnd, /*isInitial=*/false);
+                    if (st->hwndBtnRecheck && IsWindowEnabled(st->hwndBtnRecheck)) {
+                        st->StartCheck(hwnd, /*isInitial=*/false);
+                    } else {
+                        DrainQueuedButtonClicks(hwnd);
+                    }
                     return 0;
                 }
                 if (id == UpdateDialogState::kBtnRelease && !st->result.releaseUrl.empty()) {
@@ -3085,18 +3206,18 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 const std::wstring chShort = (g_app.generalSettings.updateChannel == kUpdateChannelBeta)
                     ? i18n::Tr("channel.short.beta")
                     : i18n::Tr("channel.short.release");
-                if (st->phase == UpdateDialogState::kUpToDate) {
+                if (st->phase == UpdateDialogPhase::UpToDate) {
                     tone = CardTone::Emerald;
                     hdr = i18n::TrFmt("gui.upd.uptodate_hdr", chShort.c_str());
                     sub = st->result.latestTag.empty()
                         ? i18n::TrFmt("gui.upd.uptodate_none_sub", kAppVersionW)
                         : i18n::TrFmt("gui.upd.uptodate_sub", kAppVersionW, st->result.latestTag.c_str(), st->result.publishedAt.c_str());
-                } else if (st->phase == UpdateDialogState::kAvailable || st->phase == UpdateDialogState::kDownloading || st->phase == UpdateDialogState::kLaunching) {
+                } else if (st->phase == UpdateDialogPhase::Available || st->phase == UpdateDialogPhase::Downloading || st->phase == UpdateDialogPhase::Launching) {
                     tone = CardTone::Amber;
                     hdr = i18n::TrFmt("gui.upd.avail_hdr", chShort.c_str(), st->result.latestTag.c_str());
                     double mb = static_cast<double>(st->result.setupSizeBytes) / (1024.0 * 1024.0);
                     sub = i18n::TrFmt("gui.upd.avail_sub", kAppVersionW, st->result.latestTag.c_str(), st->result.publishedAt.c_str(), mb);
-                } else if (st->phase == UpdateDialogState::kError) {
+                } else if (st->phase == UpdateDialogPhase::Error) {
                     tone = CardTone::Red;
                     hdr = i18n::Tr("gui.upd.err_hdr");
                     sub = st->statusDetail;
@@ -3128,9 +3249,13 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             return 0;
         }
         case WM_CLOSE:
-            if (st && st->phase == UpdateDialogState::kDownloading) return 0;
+            if (st && st->phase == UpdateDialogPhase::Downloading) return 0;
             if (st) st->closing.store(true);
+            KillTimer(hwnd, UpdateDialogState::kTimerCooldownId);
             DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            KillTimer(hwnd, UpdateDialogState::kTimerCooldownId);
             return 0;
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);

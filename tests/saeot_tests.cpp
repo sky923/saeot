@@ -3195,6 +3195,108 @@ static void TestConcurrencyAndReentrancyHardening() {
         CHECK(cacheErrors.load() == 0,
               "4-thread concurrent SaveCachedUpdateCheck/LoadCachedUpdateCheck atomic channel integrity");
     }
+
+    // 5. Update dialog state machine: initial check starts cleanly, "Upgrade Now" hidden when up-to-date/checking/error,
+    //    and duplicate clicks on both "Upgrade Now" & "Check Again" are blocked across in-flight + cooldown + launch grace.
+    {
+        // (a) Initial Idle state must allow initial check and hide Upgrade button (v1.5.8 kChecking deadlock regression)
+        UpdateDialogPolicyInput idleIn{};
+        idleIn.phase = UpdateDialogPhase::Idle;
+        idleIn.nowTickMs = 10000ULL;
+        const UpdateDialogPolicy pIdle = EvaluateUpdateDialogPolicy(idleIn);
+        const bool idleOk = !pIdle.busy && pIdle.canStartInitialCheck &&
+                            !pIdle.showUpgradeBtn && !pIdle.enableUpgradeBtn && !pIdle.canStartUpgrade;
+
+        // (b) Active Checking state blocks duplicate Check Again & Upgrade Now and keeps Upgrade hidden
+        UpdateDialogPolicyInput chkIn = idleIn;
+        chkIn.phase = UpdateDialogPhase::Checking;
+        chkIn.workerRunning = true;
+        const UpdateDialogPolicy pChk = EvaluateUpdateDialogPolicy(chkIn);
+        const bool chkOk = pChk.busy && !pChk.showUpgradeBtn && !pChk.enableUpgradeBtn &&
+                           !pChk.enableRecheckBtn && !pChk.canStartRecheck && !pChk.canStartUpgrade;
+
+        // (c) UpToDate (latest version): Upgrade Now MUST be hidden & disabled; Check Again locked during cooldown then unlocked
+        UpdateDialogPolicyInput utdCoolIn{};
+        utdCoolIn.phase               = UpdateDialogPhase::UpToDate;
+        utdCoolIn.resultOk            = true;
+        utdCoolIn.updateAvailable     = false;
+        utdCoolIn.hasSetupDownloadUrl = true; // Even if release asset exists, latest version must NOT show Upgrade!
+        utdCoolIn.hasReleaseUrl       = true;
+        utdCoolIn.lastCheckDoneTickMs = 20000ULL;
+        utdCoolIn.nowTickMs           = 20000ULL + 500ULL;
+        const UpdateDialogPolicy pUtdCool = EvaluateUpdateDialogPolicy(utdCoolIn);
+        utdCoolIn.nowTickMs           = 20000ULL + kUpdateRecheckCooldownMs;
+        const UpdateDialogPolicy pUtdReady = EvaluateUpdateDialogPolicy(utdCoolIn);
+        const bool upToDateOk =
+            !pUtdCool.showUpgradeBtn && !pUtdCool.enableUpgradeBtn && !pUtdCool.canStartUpgrade &&
+            pUtdCool.recheckCooldownActive && !pUtdCool.enableRecheckBtn && !pUtdCool.canStartRecheck &&
+            pUtdCool.needCooldownTimer && pUtdCool.enableReleaseBtn && pUtdCool.enableCloseBtn &&
+            !pUtdReady.showUpgradeBtn && !pUtdReady.enableUpgradeBtn && !pUtdReady.canStartUpgrade &&
+            !pUtdReady.recheckCooldownActive && pUtdReady.enableRecheckBtn && pUtdReady.canStartRecheck &&
+            !pUtdReady.needCooldownTimer;
+
+        // (d) Available with downloadable setup vs missing setup URL vs Error
+        UpdateDialogPolicyInput availIn{};
+        availIn.phase               = UpdateDialogPhase::Available;
+        availIn.resultOk            = true;
+        availIn.updateAvailable     = true;
+        availIn.hasSetupDownloadUrl = true;
+        availIn.hasReleaseUrl       = true;
+        availIn.lastCheckDoneTickMs = 30000ULL;
+        availIn.nowTickMs           = 30000ULL + 400ULL;
+        const UpdateDialogPolicy pAvail = EvaluateUpdateDialogPolicy(availIn);
+
+        UpdateDialogPolicyInput availNoAssetIn = availIn;
+        availNoAssetIn.hasSetupDownloadUrl = false;
+        const UpdateDialogPolicy pAvailNoAsset = EvaluateUpdateDialogPolicy(availNoAssetIn);
+
+        UpdateDialogPolicyInput errIn = availIn;
+        errIn.phase = UpdateDialogPhase::Error;
+        errIn.resultOk = false;
+        const UpdateDialogPolicy pErr = EvaluateUpdateDialogPolicy(errIn);
+
+        const bool availOk =
+            pAvail.showUpgradeBtn && pAvail.enableUpgradeBtn && pAvail.canStartUpgrade &&
+            !pAvail.enableRecheckBtn && !pAvail.canStartRecheck &&
+            !pAvailNoAsset.showUpgradeBtn && !pAvailNoAsset.enableUpgradeBtn && !pAvailNoAsset.canStartUpgrade &&
+            !pErr.showUpgradeBtn && !pErr.enableUpgradeBtn && !pErr.canStartUpgrade;
+
+        // (e) Downloading / Launching / External-upgrade grace / Post-UAC-cancel cooldown block duplicate Upgrade & Recheck
+        UpdateDialogPolicyInput dlIn = availIn;
+        dlIn.phase = UpdateDialogPhase::Downloading;
+        dlIn.workerRunning = true;
+        dlIn.nowTickMs = 40000ULL;
+        const UpdateDialogPolicy pDl = EvaluateUpdateDialogPolicy(dlIn);
+
+        UpdateDialogPolicyInput launchIn = dlIn;
+        launchIn.phase = UpdateDialogPhase::Launching;
+        launchIn.workerRunning = false;
+        const UpdateDialogPolicy pLaunch = EvaluateUpdateDialogPolicy(launchIn);
+
+        UpdateDialogPolicyInput extIn = availIn;
+        extIn.nowTickMs = 40000ULL;
+        extIn.externalUpgradeActive = true;
+        const UpdateDialogPolicy pExt = EvaluateUpdateDialogPolicy(extIn);
+
+        UpdateDialogPolicyInput failCoolIn = availIn;
+        failCoolIn.lastUpgradeFailTickMs = 50000ULL;
+        failCoolIn.nowTickMs = 50000ULL + 300ULL;
+        const UpdateDialogPolicy pFailCool = EvaluateUpdateDialogPolicy(failCoolIn);
+        failCoolIn.nowTickMs = 50000ULL + kUpdateUpgradeCooldownMs;
+        const UpdateDialogPolicy pFailReady = EvaluateUpdateDialogPolicy(failCoolIn);
+
+        const bool dedupOk =
+            pDl.busy && pDl.showUpgradeBtn && !pDl.enableUpgradeBtn && !pDl.canStartUpgrade &&
+            !pDl.enableRecheckBtn && !pDl.canStartRecheck && !pDl.enableCloseBtn && pDl.showProgress &&
+            pLaunch.busy && pLaunch.showUpgradeBtn && !pLaunch.enableUpgradeBtn && !pLaunch.canStartUpgrade &&
+            !pLaunch.enableRecheckBtn && !pLaunch.canStartRecheck && pLaunch.enableCloseBtn && pLaunch.showProgress &&
+            pExt.showUpgradeBtn && !pExt.enableUpgradeBtn && !pExt.canStartUpgrade && pExt.needCooldownTimer &&
+            pFailCool.upgradeCooldownActive && !pFailCool.enableUpgradeBtn && !pFailCool.canStartUpgrade && pFailCool.needCooldownTimer &&
+            !pFailReady.upgradeCooldownActive && pFailReady.enableUpgradeBtn && pFailReady.canStartUpgrade;
+
+        CHECK(idleOk && chkOk && upToDateOk && availOk && dedupOk,
+              "Update dialog policy: initial check, hide Upgrade Now when up-to-date/error, & anti-duplicate Upgrade/Recheck guards");
+    }
 }
 
 int main(int argc, char** argv) {
