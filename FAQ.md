@@ -57,32 +57,47 @@ Rather than weakening browser security by disabling CIG, `saeot`:
 
 For **100% direct FreeType rendering on web page content**, **Mozilla Firefox** is recommended (its parent & WebRender GPU processes receive direct FreeType rendering while respecting `Win32kLockdown` content sandboxes).
 
-#### 7. What resolutions, DPI scales, and monitors are supported?
+#### 7. Does `saeot` work with modern Windows 11 apps (WinUI 2 / WinUI 3 — Explorer, Notepad, Terminal, Settings, Store)?
+Yes — with clear, security-first boundaries:
+
+| Modern Windows 11 App Type | Examples | How `saeot` Handles It |
+|---|---|---|
+| **Standard WinUI 3 apps** | Third-party Windows App SDK apps (packaged or unpackaged) | **Direct FreeType rendering** across bundled `DWriteCore.dll`, OS `dwrite.dll`, and Direct2D (`ID2D1DeviceContext`) |
+| **Built-in WinUI 2 / XAML apps** | File Explorer, Notepad, Windows Terminal, Windows Settings | **Direct FreeType rendering** — installer automatically grants AppContainer read/execute ACLs and detects hosted `CoreWindow` windows |
+| **Signature-locked Store / system apps** | Microsoft Store (`WinStore.App.exe`) and other CIG/PPL-hardened apps | **OS calibration only (not hooked)** — `saeot` never weakens Microsoft/Store signature locks; OS `Avalon.Graphics` contrast/gamma tuning applies instead |
+| **Embedded WebView2 inside WinUI apps** | Web pages shown inside a WinUI app | **OS calibration + unhinted/EBDT font mirrors** (same safe path as Chrome/Edge) |
+| **Critical OS system hosts** | Lock Screen (`LockApp.exe`), Task Manager (`Taskmgr.exe`), `dwm.exe` | **Excluded by design** for system stability |
+
+**Two quick tips for everyday use:**
+- **Restart already-open apps once**: WinUI apps cache their text textures when they first launch. Apps opened *after* `saeot` starts look crisp right away; if Explorer, Notepad, or a WinUI app was already open beforehand, simply close and reopen it once.
+- **Special text fallback**: Vertical text (`isSideways`), arbitrarily rotated text, and outline-free bitmap color emojis automatically fall back to native Windows DirectWrite so nothing ever breaks or clips.
+
+#### 8. What resolutions, DPI scales, and monitors are supported?
 - **Resolutions**: Tested from `720p`/`1080p` up to **6K (`6144×3456`) and 8K (`7680×4320`) / Super-Ultrawide** (up to `16384×2048` GDI rows and `16384×384` titlebars).
 - **DPI Scales**: Verified across **`100%`–`400%` DPI** (`96`–`384 DPI`, with headroom up to `600%` DPI + Windows Accessibility Text Size scaling). Titlebars align to **0px X/Y** with Windows 11 DWM across 11 Win32 window border styles.
 - **Small / High-Scale Screens**: Settings Panel and Setup Wizard automatically scale to fit compact monitor work areas (e.g., `1080p@150%`, `768p@100%`, `1440p@200%`, `4K@300%`) without clipping buttons.
 
-#### 8. Does `saeot` support legacy `conhost.exe` (`cmd`/`pwsh`) and `Raster Fonts` (`Terminal`)?
+#### 9. Does `saeot` support legacy `conhost.exe` (`cmd`/`pwsh`) and `Raster Fonts` (`Terminal`)?
 Yes! `saeot` selectively attaches only to visible `ConsoleWindowClass` windows (skipping headless ConPTY), supports variable font `wght` axes (e.g., Cascadia Mono Light/Bold) and cell-fitted full-color emojis, and includes a **hybrid `Raster Fonts` (`Terminal`) mode**: 7-bit ASCII stays authentic native raster bitmaps while non-English scripts (Korean, Japanese, Chinese, Cyrillic, Greek, accented Latin, box-drawing) and emojis render cleanly via FreeType instead of broken OEM `` ` `` symbols.
 
-#### 9. Does `saeot` work on Windows 11 ARM64 (Snapdragon X, etc.)?
+#### 10. Does `saeot` work on Windows 11 ARM64 (Snapdragon X, etc.)?
 `saeot` includes custom native ARM64 inline trampoline hooks and is built and packaged for `ARM64` in GitHub Actions CI. However, **ARM64 builds have not yet been verified on physical ARM64 hardware** — please treat ARM64 as early-experimental and report results via GitHub Issues!
 
 ---
 
 ### Performance, Troubleshooting & Recovery
 
-#### 10. How much CPU and RAM does `saeot` use?
+#### 11. How much CPU and RAM does `saeot` use?
 - **Idle CPU**: `< 0.1%` (event-driven via `SetWinEventHook` + lightweight 500ms delta sweep).
 - **RAM**: A few MB for `saeot_svc.exe` + `saeot_tray.exe`, plus a bounded per-process LRU glyph cache (`4,096` glyphs) and zero-copy font file mapping for large emoji/fallback fonts.
 
-#### 11. What if a specific app looks wrong or crashes?
+#### 12. What if a specific app looks wrong or crashes?
 1. Check Settings → **Diagnostic Logs** (`%ProgramData%\saeot\logs\saeot_errors.jsonl`) — `saeot` translates Win32 / HRESULT / SEH error codes into plain-language explanations.
 2. Add the app's executable name (e.g., `myapp.exe`) to the `[Exclusions]` list in `%LOCALAPPDATA%\saeot\saeot.ini` (or `saeot_cli exclude add myapp.exe`).
 3. If an unexpected exception ever occurs inside a hook, the **per-process SEH circuit breaker** catches it, prevents the app from crashing, and falls back that process to native Windows rendering automatically.
 4. Please open a **Compatibility Report** on GitHub Issues with the relevant lines from `saeot_errors.jsonl`!
 
-#### 12. How do I pause or completely uninstall `saeot`?
+#### 13. How do I pause or completely uninstall `saeot`?
 - **0.001s instant rollback**: Press **`Ctrl + Alt + Shift + F12`** at any time (or Tray → *Emergency Revert*).
 - **Complete clean uninstall**: Run `saeot_cli uninstall` (as Administrator), or uninstall via **Windows Settings → Apps → Installed apps → saeot**, or run `saeot-*-setup.exe /UNINSTALL`. This removes startup tasks, cleans `ebdt_cache` and `unhint_cache`, restores your backed-up native ClearType registry values, and leaves zero system changes behind.
 
@@ -128,31 +143,46 @@ Yes! `saeot` selectively attaches only to visible `ConsoleWindowClass` windows (
 #### 6. Chrome / Edge 본문과 Firefox의 적용 방식이 다른 이유는 무엇인가요?
 Chrome과 Edge의 웹 페이지 렌더러 프로세스는 Windows 커널의 **CIG(`MicrosoftSignedOnly`)** 보호를 받아 서명되지 않은 DLL 로드가 차단됩니다. `saeot`은 브라우저 보안을 약화시키지 않기 위해 UI(탭·주소창·메뉴)는 FreeType으로 직접 렌더링하고, 본문은 라이트/다크 균형 `Avalon.Graphics` 파라미터 동기화 + 온디맨드 `gasp` 무힌팅(`0x000A`) · EBDT 제거 미러(`unhint_cache` + `ebdt_cache`)로 macOS에 가까운 부드러운 곡선으로 보정합니다. 웹 본문까지 **100% 직접 FreeType 렌더링**을 원하시면 **Mozilla Firefox** 사용을 권장합니다.
 
-#### 7. 어떤 해상도와 DPI 배율까지 지원하나요?
+#### 7. 탐색기·메모장·설정·스토어 같은 Windows 11 최신 앱(WinUI 2 / WinUI 3)도 지원하나요?
+네! Windows 11 최신 앱은 보안 잠금 여부에 따라 아래처럼 깔끔하게 동작합니다.
+
+| Windows 11 최신 앱 유형 | 대표 예시 | 새옷 적용 방식 |
+|---|---|---|
+| **일반 최신 WinUI 3 앱** | Windows App SDK로 만든 일반 Windows 11 앱 | **macOS 글꼴 직접 적용** (`DWriteCore.dll` · `dwrite.dll` · Direct2D 통합 지원) |
+| **Windows 11 기본 최신 앱 (WinUI 2 / XAML)** | 파일 탐색기, 메모장, Windows Terminal, Windows 설정 | **macOS 글꼴 직접 적용** (설치 시 샌드박스 읽기 권한 자동 설정 + 실제 창 자동 탐지) |
+| **보안 잠금이 걸린 일부 스토어·시스템 앱** | Microsoft Store 등 Microsoft 서명 파일만 허용하는 앱 | **OS 기본 보정만 안전 적용** (보안을 깨지 않기 위해 직접 개입하지 않고 감마·대비만 보정) |
+| **WinUI 앱 안의 웹 화면 (WebView2)** | 최신 앱 안에 띄워진 웹 페이지 영역 | **OS 보정 + 폰트 미러** (Chrome / Edge 웹 본문과 동일한 안전한 보정 방식) |
+| **시스템 핵심 화면** | 잠금 화면(`LockApp.exe`), 작업 관리자(`Taskmgr.exe`), `dwm.exe` | **안정성을 위해 의도적 제외** |
+
+**사용할 때 알아두면 좋은 팁:**
+- **이미 열어 둔 앱은 한 번 껐다 켜 주세요**: 새옷을 켜기 전에 이미 열려 있던 탐색기·메모장·WinUI 앱은 예전 글자 그림을 기억(캐시)하고 있을 수 있어, 한 번 닫았다가 다시 열면 모든 글자에 부드럽게 적용됩니다.
+- **세로쓰기·회전된 특수 글자**: 글자가 깨지지 않도록 Windows 기본 방식으로 안전하게 자동 전환됩니다.
+
+#### 8. 어떤 해상도와 DPI 배율까지 지원하나요?
 - **해상도**: `720p`/`1080p`부터 **6K(`6144×3456`)·8K(`7680×4320`)·슈퍼울트라와이드**(`16384×2048` GDI 행, `16384×384` 타이틀바)까지 지원합니다.
 - **DPI 배율**: `100% ~ 400%`(`96 ~ 384 DPI`) 전 구간에서 DWM 타이틀바 수직·수평 **0px 정렬**을 검증했으며, 접근성 텍스트 확대를 포함해 최대 `600%`까지 여유 상한을 둡니다.
 - **소형/고배율 화면**: `1080p@150%`, `768p@100%`, `1440p@200%`, `4K@300%`에서도 환경설정창과 설치창이 작업영역에 맞게 자동 축소·중앙 배치되어 버튼이 잘리지 않습니다.
 
-#### 8. `conhost.exe`의 `Raster Fonts`(`Terminal`)에서도 한글과 이모지가 나오나요?
+#### 9. `conhost.exe`의 `Raster Fonts`(`Terminal`)에서도 한글과 이모지가 나오나요?
 네! `v1.4.26`부터 **하이브리드 래스터 폰트 렌더링**을 지원합니다. 7-bit ASCII는 원본 `Terminal` 비트맵 폰트를 그대로 유지하면서, 한글·일본어·중국어·키릴·그리스어·확장 라틴(`é`)·박스 드로잉(`┌─█`)·컬러 이모지(`😍`)는 FreeType 다국어·COLRv1 폴백으로 콘솔 셀 크기에 맞춰 선명하게 합성합니다.
 
-#### 9. ARM64(Snapdragon X 등)에서도 동작하나요?
+#### 10. ARM64(Snapdragon X 등)에서도 동작하나요?
 자체 구현한 ARM64 인라인 트램펄린 훅이 포함되어 GitHub Actions에서 네이티브 빌드·패키징되지만, **실제 ARM64 기기 실측 검증은 아직 완료되지 않은 초기 실험적 빌드**입니다. ARM64 기기에서 테스트해 보신 분들은 GitHub Issues로 결과를 공유해 주시면 큰 도움이 됩니다.
 
 ---
 
 ### 성능 · 문제 해결 · 완전 복구
 
-#### 10. CPU와 메모리 사용량은 어느 정도인가요?
+#### 11. CPU와 메모리 사용량은 어느 정도인가요?
 - **평상시 유휴 CPU**: `0.1%` 미만 (`SetWinEventHook` 이벤트 기반 + 경량 500ms 델타 스윕).
 - **메모리**: 서비스/트레이 수 MB + 프로세스당 유한 LRU 글리프 캐시(`4,096`개) 및 대용량 폰트 제로카피 매핑.
 
-#### 11. 특정 프로그램에서 글자가 깨지거나 오류가 나면 어떻게 하나요?
+#### 12. 특정 프로그램에서 글자가 깨지거나 오류가 나면 어떻게 하나요?
 1. 설정 창 **[진단 로그...]**에서 쉬운 오류 코드 해설(`%ProgramData%\saeot\logs\saeot_errors.jsonl`)을 확인하세요.
 2. `%LOCALAPPDATA%\saeot\saeot.ini`의 `[Exclusions]`에 해당 실행 파일명을 추가해 개별 제외할 수 있습니다.
 3. 훅 내부에서 예외가 발생하더라도 **프로세스별 SEH 서킷 브레이커**가 즉시 가로채 앱 종료를 막고 해당 프로세스만 Windows 기본 폰트로 자동 복귀합니다.
 4. `saeot_errors.jsonl`의 관련 항목을 GitHub Issues에 제보해 주시면 빠르게 호환성을 개선합니다.
 
-#### 12. 즉시 끄거나 흔적 없이 완전히 제거하려면 어떻게 하나요?
+#### 13. 즉시 끄거나 흔적 없이 완전히 제거하려면 어떻게 하나요?
 - **0.001초 즉시 복구**: 언제든 **`Ctrl + Alt + Shift + F12`**를 누르거나 트레이 → **긴급 순정 복구**를 클릭하세요.
 - **완전 제거**: 관리자 PowerShell에서 `saeot_cli uninstall` 실행, **Windows 설정 → 앱 → 설치된 앱 → 새옷(saeot) 제거**, 또는 설치 파일 `/UNINSTALL` 실행으로 자동 시작·`ebdt_cache`·`unhint_cache`·레지스트리를 원래 Windows 11 순정 상태로 깔끔하게 복원합니다.

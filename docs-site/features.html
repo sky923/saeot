@@ -245,9 +245,14 @@
                 <td class="col-saeot" data-i18n="feat.br.r2.b">CIG 보호 렌더러에 라이트/다크 균형 Avalon.Graphics + 무힌팅/EBDT 미러 + 한자 전용 광학 보강(off 기본 / hanja / all) 공급</td>
               </tr>
               <tr>
-                <td><strong data-i18n="feat.br.r3.k">Electron · Qt · CEF · WinUI 3</strong></td>
-                <td data-i18n="feat.br.r3.a">FreeType 직접 적용</td>
-                <td class="col-saeot" data-i18n="feat.br.r3.b">QueueUserAPC 조기 주입 및 DirectWrite/GDI/GetGlyphOutline 전면 적용</td>
+                <td><strong data-i18n="feat.br.r3.k">Windows 11 최신 앱 (WinUI 2 · WinUI 3)</strong></td>
+                <td data-i18n="feat.br.r3.a">FreeType 직접 적용 (일반 앱 · 탐색기 · 메모장 · 터미널 · 설정)</td>
+                <td class="col-saeot" data-i18n="feat.br.r3.b">DWriteCore · DirectWrite · Direct2D 직접 적용 (Microsoft Store 등 서명 잠금 앱과 앱 내 WebView2는 보안을 유지하며 OS 보정 적용)</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="feat.br.r3b.k">Electron · Qt · CEF · 클래식 Win32</strong></td>
+                <td data-i18n="feat.br.r3b.a">FreeType 직접 적용</td>
+                <td class="col-saeot" data-i18n="feat.br.r3b.b">QueueUserAPC 조기 주입 및 DirectWrite·GDI·GetGlyphOutline(Qt 100% 배율 0px 클리핑 방지 포함) 전면 적용</td>
               </tr>
               <tr>
                 <td><strong data-i18n="feat.br.r4.k">Windows 기본 콘솔 (conhost.exe)</strong></td>
@@ -256,6 +261,74 @@
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Plain-Language WinUI Guide -->
+    <section class="section section-alt" id="winui-guide">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="feat.winui.eyebrow">WINDOWS 11 MODERN APPS (WINUI)</span>
+          <h2 data-i18n="feat.winui.title">Windows 11 최신 앱(WinUI) 지원 범위 한눈에 보기</h2>
+          <p data-i18n="feat.winui.sub">파일 탐색기·메모장·설정·최신 WinUI 3 앱에서 새옷이 어디까지 직접 글꼴을 바꾸고, 보안을 위해 어떤 앱은 건드리지 않는지 쉽게 정리했습니다.</p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="cmp-table">
+            <thead>
+              <tr>
+                <th data-i18n="feat.winui.h0">앱 종류</th>
+                <th data-i18n="feat.winui.h1">대표 앱 예시</th>
+                <th class="col-saeot" data-i18n="feat.winui.h2">적용 방식</th>
+                <th data-i18n="feat.winui.h3">알아두면 좋은 점</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong data-i18n="feat.winui.r1.k">일반 WinUI 3 최신 앱</strong></td>
+                <td data-i18n="feat.winui.r1.a">Windows App SDK 기반 최신 데스크톱·스토어 앱</td>
+                <td class="col-saeot" data-i18n="feat.winui.r1.b">✓ macOS 글꼴 직접 적용</td>
+                <td data-i18n="feat.winui.r1.c">앱 내장 엔진(DWriteCore)까지 자동 감지해 색 번짐 없이 선명하게 렌더링</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="feat.winui.r2.k">Windows 11 기본 최신 앱</strong></td>
+                <td data-i18n="feat.winui.r2.a">파일 탐색기 · 메모장 · Windows Terminal · 설정</td>
+                <td class="col-saeot" data-i18n="feat.winui.r2.b">✓ macOS 글꼴 직접 적용</td>
+                <td data-i18n="feat.winui.r2.c">설치 시 샌드박스 읽기 권한을 자동 설정해 별도 작업 없이 바로 동작</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="feat.winui.r3.k">보안 잠금 앱 · 앱 내 웹 화면</strong></td>
+                <td data-i18n="feat.winui.r3.a">Microsoft Store · 서명 잠금(CIG/PPL) 앱 · WebView2</td>
+                <td class="col-saeot" data-i18n="feat.winui.r3.b">🛡 Windows 공식 보정 적용</td>
+                <td data-i18n="feat.winui.r3.c">Windows 보안을 깨지 않고 감마·대비 보정(WebView2는 폰트 미러 포함)만 안전 적용</td>
+              </tr>
+              <tr>
+                <td><strong data-i18n="feat.winui.r4.k">시스템 핵심 화면</strong></td>
+                <td data-i18n="feat.winui.r4.a">잠금 화면 · 작업 관리자 · 화면 합성기(DWM)</td>
+                <td class="col-saeot" data-i18n="feat.winui.r4.b">— 안정성을 위해 제외</td>
+                <td data-i18n="feat.winui.r4.c">시스템 충돌을 막기 위해 의도적으로 기본 상태 유지</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="feat-grid" style="margin-top: 24px;">
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">↻</div>
+            <h3 data-i18n="feat.winui.t1.t">이미 켜 둔 앱은 한 번 껐다 켜 주세요</h3>
+            <p data-i18n="feat.winui.t1.d">새옷을 켜기 전부터 열려 있던 탐색기·메모장·WinUI 앱은 예전 글자 이미지를 기억(캐시)하고 있을 수 있습니다. 앱을 한 번 닫았다가 다시 열면 모든 글자에 깔끔하게 반영됩니다.</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">🔓</div>
+            <h3 data-i18n="feat.winui.t2.t">별도 설정 없이 샌드박스 권한 자동 처리</h3>
+            <p data-i18n="feat.winui.t2.d">설치 마법사가 Windows 앱 샌드박스(AppContainer) 읽기 권한을 자동으로 부여하므로 사용자가 권한을 직접 건드릴 필요가 없습니다.</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">✓</div>
+            <h3 data-i18n="feat.winui.t3.t">특수 글자 안전 처리 · 전 PC 지원</h3>
+            <p data-i18n="feat.winui.t3.d">세로쓰기나 비스듬히 회전된 특수 글자는 깨지지 않도록 Windows 기본 방식으로 안전하게 넘겨 주며, Intel/AMD(x64·x86)와 ARM64 PC 모두 동일하게 지원합니다.</p>
+          </article>
         </div>
       </div>
     </section>

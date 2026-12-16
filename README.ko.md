@@ -100,7 +100,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 |---|---|---|---|
 | **Mozilla Firefox** *(권장)* | **FreeType 직접 적용** | **부모·WebRender GPU FreeType 직접 적용** | 콘텐츠 `Win32kLockdown` 샌드박스는 안전 보호(`SANDBOX (Lock)`) |
 | **Chrome · Edge · WebView2** | **FreeType 직접 적용** | **라이트/다크 균형 `Avalon.Graphics` + `unhint_cache`/`ebdt_cache` 미러 + 선택적 한자 전용 `glyf` 획 보강(`off` 기본 / `hanja` / `all`)** | 커널 CIG(`MicrosoftSignedOnly`) 비우회, 기본 `off`(균형) 유지 및 `hanja` 선택 시 한글·가나·영문 균형은 유지하고 복잡한 한자만 선명 보강 |
-| **Electron · Qt · CEF · MFC · WinUI 3** | **FreeType 직접 적용** | **FreeType 100% 직접 적용** | `QueueUserAPC` 조기 주입, `ScriptTextOut` `fNoGlyphIndex`·`SYMBOL`·다국어 폴백 지원 |
+| **Windows 11 최신 앱 (WinUI 2 · WinUI 3)** | **FreeType 직접 적용** *(일반 WinUI 3 · 탐색기 · 메모장 · 터미널 · 설정)* | **`DWriteCore.dll` + DirectWrite + Direct2D 직접 적용** | 설치 시 샌드박스(AppContainer) 권한 자동 설정. 이미 켜 둔 앱은 **한 번 껐다 켜면** 전체 적용됨. Microsoft Store 등 서명 잠금(CIG/PPL) 앱·앱 내 WebView2는 보안을 유지하며 OS 보정만 적용, 잠금화면·작업관리자는 안전 제외 |
+| **Electron · Qt · CEF · MFC · 클래식 Win32** | **FreeType 직접 적용** | **FreeType 100% 직접 적용** | `QueueUserAPC` 조기 주입, Qt 96 DPI(100% 배율) `GGO_METRICS` 0px 클리핑 방지, `ScriptTextOut` `fNoGlyphIndex`·`SYMBOL`·다국어 폴백 지원 |
 | **Windows 기본 콘솔 (`conhost.exe`)** | **가시 창만 선별 적용** | **가변 `wght` · 풀컬러 이모지 · `Raster Fonts` 하이브리드** | 헤드리스 ConPTY 미주입(`HEADLESS`) 유지 |
 
 ---

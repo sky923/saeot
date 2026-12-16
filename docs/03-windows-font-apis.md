@@ -65,3 +65,26 @@ flowchart LR
 | **Win32kLockdown / Untrusted (`IL=0x0`)** | `DisallowWin32kSystemCalls` 또는 `SECURITY_MANDATORY_UNTRUSTED_RID` | Firefox 콘텐츠 등 커널 잠금 샌드박스 안전 건너뜀(`SANDBOX (Lock)` 표시; 부모·WebRender GPU는 정상 후킹) |
 | **가시 vs 헤드리스 콘솔 호스트** | `EnumThreadWindows` 기반 `ConsoleWindowClass` 가시성 | 실제 화면 표시 `conhost.exe`만 선별 주입, 백그라운드 ConPTY는 `HEADLESS` 유지 |
 | **자체 내장 래스터라이저** | Qt `-platform windows:fontengine=freetype`, Blender/ImGui 등 | OS 폰트 API 미경유로 훅 경계 외 (`saeot_cli diagnose`로 엔진 확인 가능) |
+
+---
+
+## 5. WinUI (Windows 11 최신 앱) 지원 범위 상세 안내
+
+Windows 11의 최신 기본 앱(파일 탐색기, 메모장, Windows Terminal, 설정 등)과 최신 Windows App SDK 기반 앱들은 **WinUI 2 / UWP / XAML Islands / WinUI 3**를 사용합니다. 새옷은 이 앱들의 내부 엔진과 샌드박스 권한을 고려해 아래와 같이 동작합니다.
+
+### 5.1 앱 유형별 적용 범위 (한눈에 보기)
+
+| WinUI 앱 유형 | 대표 예시 | 적용 방식 | 사용자 참고 사항 |
+|---|---|---|---|
+| **일반 최신 WinUI 3 앱** | Windows App SDK 기반 서드파티 앱(비패키지 / 일반 패키지) | **FreeType 직접 적용** (`DWriteCore.dll` + `dwrite.dll` + `d2d1.dll`) | 설치 시 자동 부여되는 AppContainer 권한으로 별도 설정 없이 macOS 글꼴·색 번짐 제거·실시간 ON/OFF 적용 |
+| **Windows 11 기본 최신 앱 (WinUI 2 / XAML Islands)** | 파일 탐색기, 메모장, Windows Terminal, Windows 설정(`SystemSettings.exe`) 등 | **FreeType 직접 적용** (`dwrite.dll` + `d2d1.dll` + `CoreWindow` 탐지) | `ApplicationFrameHost` 내부의 실제 `CoreWindow` 창까지 자동 탐지하며, `GetLastError()` 보존 및 DXGI 충돌 방지 적용 |
+| **강력한 보안 잠금(CIG / PPL)이 걸린 일부 스토어·시스템 앱** | Microsoft Store(`WinStore.App.exe`) 등 Microsoft/Store 서명 강제 앱 | **OS 공식 보정만 적용** (DLL 미주입) | Windows 보안을 약화시키지 않기 위해 훅을 주입하지 않고 `Avalon.Graphics` 감마·대비와 폰트 스무딩 보정만 안전하게 적용 |
+| **WinUI 앱 내부의 웹 화면 (WebView2)** | WinUI 앱 안에 삽입된 웹 페이지 영역 | **OS 공식 보정 + 폰트 미러** (Chrome/Edge와 동일) | WebView2 렌더러는 Chromium CIG 샌드박스이므로 `Avalon.Graphics` + `unhint_cache`/`ebdt_cache` 미러로 보정 |
+| **필수 시스템 핵심 호스트** | 잠금 화면(`LockApp.exe`), 작업 관리자(`Taskmgr.exe`), `dwm.exe`, `sihost.exe` | **의도적 제외** | OS 안정성 보호를 위해 후킹 대상에서 원천 제외 |
+
+### 5.2 동작 원리 및 실사용 팁
+
+- **별도 수동 설정 불필요**: 설치 마법사(`saeot_setup.exe`)와 `saeot_svc.exe`가 훅 DLL에 `ALL APPLICATION PACKAGES`(`S-1-15-2-1`)·`ALL RESTRICTED APPLICATION PACKAGES`(`S-1-15-2-2`) 읽기·실행 권한을 자동 부여하고, 공유 메모리(`Global\SaeotSharedControl_v2`)도 AppContainer에서 안전하게 읽을 수 있도록 구성합니다.
+- **이미 켜 둔 WinUI 앱은 재시작 권장**: 새옷을 켜기 전에 이미 열려 있던 탐색기·메모장·WinUI 앱은 시작 시 만든 글자 캐시(글리프 아틀라스)를 유지할 수 있습니다. 앱을 한 번 닫았다가 다시 열면 모든 글자에 깔끔하게 반영됩니다.
+- **특수 텍스트 안전 폴백**: 세로쓰기(`isSideways`), 임의 회전(`m12 != 0`) 텍스트, 아웃라인 없는 비트맵 전용 컬러 이모지는 깨짐을 막기 위해 Windows 기본 DirectWrite로 자동 처리됩니다.
+- **전 아키텍처 동일 지원**: `x64`, `x86`, `ARM64` 빌드 모두 `DWriteCore.dll` 및 AppContainer 지원이 동일하게 포함됩니다.

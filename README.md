@@ -101,7 +101,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 |---|---|---|---|
 | **Mozilla Firefox** *(Recommended)* | **Direct FreeType** | **Direct FreeType (Parent + WebRender GPU)** | Content `Win32kLockdown` sandbox safely respected (`SANDBOX (Lock)`) |
 | **Chrome · Edge · WebView2** | **Direct FreeType** | **Light/Dark balanced `Avalon.Graphics` + `unhint_cache` (`gasp 0x000A`) & `ebdt_cache` mirrors + optional Hanja-only `glyf` boost (`off` default / `hanja` / `all`)** | Never bypasses kernel CIG (`MicrosoftSignedOnly`); default `off` keeps balanced rendering while `hanja` sharpens dense ideographs without touching Hangul/Kana/Latin |
-| **Electron · Qt · CEF · MFC · WinUI 3** | **Direct FreeType** | **100% Direct FreeType** | Early `QueueUserAPC` injection, `ScriptTextOut` `fNoGlyphIndex`, `SYMBOL`, multi-script fallback |
+| **Modern Windows 11 Apps (WinUI 2 · WinUI 3)** | **Direct FreeType** *(WinUI 3 apps, File Explorer, Notepad, Terminal, Settings)* | **Direct `DWriteCore.dll` + DirectWrite + Direct2D** | AppContainer permissions are configured automatically at install. **Restart already-open WinUI apps once** so pre-cached glyphs refresh. Signature-locked Store apps (CIG/PPL) & embedded WebView2 keep OS security intact with OS calibration only; Lock Screen & Task Manager are safely excluded |
+| **Electron · Qt · CEF · MFC · Classic Win32** | **Direct FreeType** | **100% Direct FreeType** | Early `QueueUserAPC` injection, Qt 96 DPI (100% scale) `GGO_METRICS` zero-clipping fix, `ScriptTextOut` `fNoGlyphIndex`, `SYMBOL`, multi-script fallback |
 | **Windows Console (`conhost.exe`)** | **Visible windows only** | **Variable `wght`, color emoji & hybrid `Raster Fonts`** | Headless ConPTY instances are skipped (`HEADLESS`) |
 
 ---
