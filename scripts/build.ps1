@@ -22,7 +22,7 @@ param(
     [ValidateSet("Release", "Debug")]
     [string]$Config = "Release",
     [string]$Arch = "all",
-    [string]$Version = "1.5.9",
+    [string]$Version = "1.6.0-beta.1",
     [ValidateSet("auto", "release", "beta")]
     [string]$Channel = "auto",
     [switch]$Clean,
@@ -83,7 +83,11 @@ if (Test-Path (Join-Path $VsRoot "MSBuild\Microsoft\VC\v180\Platforms\x64\Platfo
     $DetectedToolset = "v143"
 }
 $WinSdkLatest = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" -Directory -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match '^10\.0\.\d+\.\d+$' } | Sort-Object Name -Descending | Select-Object -First 1
+    Where-Object {
+        $_.Name -match '^10\.0\.\d+\.\d+$' -and
+        (Test-Path (Join-Path $_.FullName "um\windows.h")) -and
+        (Test-Path (Join-Path $_.FullName "cppwinrt\winrt\base.h"))
+    } | Sort-Object Name -Descending | Select-Object -First 1
 $WinSdkVer = if ($WinSdkLatest) { $WinSdkLatest.Name } else { "10.0.26100.0" }
 
 function Test-MsvcArchAvailable($TargetArch) {

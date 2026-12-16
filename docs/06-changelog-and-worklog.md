@@ -1273,3 +1273,21 @@ flowchart LR
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 75/75 PASS · x86 75/75 PASS** (`EvaluateUpdateDialogPolicy` 초기 `Idle` 조회, 최신 버전/확인 중/오류 시 `지금 업그레이드` 숨김, `지금 업그레이드`·`다시 확인` 쿨다운/진행 중/기동 유예 중복 요청 차단 회귀 테스트 포함) |
+
+---
+
+## 53. v1.6.0-beta.1 새옷 전체 UI 네이티브 C++/WinRT WinUI 3 (Self-Contained) 전면 개편 (`2026-12-17`)
+
+### 53.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **네이티브 C++/WinRT WinUI 3 환경설정·미리보기 앱 전면 개편** | 기존 Win32 GDI `src/tray/main.cpp`를 Windows App SDK 1.7 기반 **Self-Contained C++/WinRT WinUI 3** (`/MT` 정적 CRT, `.NET`/외부 VC++ 런타임 0 의존성)으로 전면 재구현. `MicaBackdrop` + 확장 타이틀바(에메랄드 `옷` 배지·버전/상태 알약) + 좌측 `NavigationView` 5개 뷰(**렌더링·미리보기**, **EBDT 미러 캐시**, **진단·오류 로그**, **업데이트**, **일반·약관**)와 업그레이드 후 재시작 프로세스 `ContentDialog` 제공. `MacOSFreeTypeEngine` → `WriteableBitmap` 네이티브 DPI 1:1 라이트/다크 분할 실시간 미리보기 및 `EvaluateUpdateDialogPolicy` 최신 버전 버튼 숨김·중복 요청 차단 100% 반영 | `src/ui/SaeotWinUI.vcxproj`, `src/ui/App.xaml*`, `src/ui/MainWindow.*`, `src/ui/TrayBackend.*`, `src/ui/winmain.cpp`, `src/ui/SaeotWinUI.rc` |
+| **WinUI 3 설치·업그레이드·제거 마법사 & 단일 부트스트래퍼** | 공유 설치 코어(`saeot_setup_core`)를 분리하고 `saeot_setup.exe`를 경량 UAC 부트스트래퍼로 전환. 내장 LZMS 페이로드(`RCDATA #101`)를 `%TEMP%`에 스테이징해 관리자 토큰을 상속한 WinUI 3 `SetupWindow`(`--setup-wizard`)를 실행함으로써 WinUI 3 런타임 중복 없이 대화형 3단계 설치·조용한 설치(`/S`, 약관 표시 + 자동 동의)·업그레이드·대화형 제거를 모두 WinUI 3로 통일 | `src/setup/setup_core.h`, `src/setup/setup_core.cpp`, `src/setup/main.cpp`, `src/ui/SetupWindow.*` |
+| **통합 멀티-아키텍처 빌드·패키징 및 회귀 검증** | `scripts/build.ps1`에서 CMake(`/MT` 코어·훅·서비스·CLI·부트스트래퍼)와 MSBuild WinUI 3(`x64`/`x86`/`arm64`, VS 2022 `v143` · VS 2026 `v145` 자동 감지)를 일괄 빌드·패키징하도록 통합하고, `saeot_tray.exe` WinUI 3 `asInvoker`+`Microsoft.UI.Xaml` SxS 매니페스트 및 `setup_core` CLI 파서 검증 테스트 추가 | `CMakeLists.txt`, `scripts/build.ps1`, `.gitignore`, `tests/saeot_tests.cpp` |
+
+### 53.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 76/76 PASS · x86 76/76 PASS** (WinUI 3 `asInvoker` + `Microsoft.UI.Xaml` SxS 매니페스트 검증, `setup_core` CLI/경로 안전성 검증, `x64`/`x86` `MainWindow`·`SetupWindow` 실구동 및 Per-Monitor V2 DPI 스크린샷 검증 완료) |
