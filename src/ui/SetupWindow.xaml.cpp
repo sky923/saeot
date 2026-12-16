@@ -1,0 +1,425 @@
+#include "pch.h"
+#include "SetupWindow.xaml.h"
+#if __has_include("SetupWindow.g.cpp")
+#include "SetupWindow.g.cpp"
+#endif
+
+#include "TrayBackend.h"
+#include "../common/saeot_shared.h"
+#include "../common/saeot_config.h"
+#include "../common/saeot_i18n.h"
+
+#include <algorithm>
+#include <chrono>
+
+using namespace winrt;
+using namespace winrt::Microsoft::UI;
+using namespace winrt::Microsoft::UI::Dispatching;
+using namespace winrt::Microsoft::UI::Windowing;
+using namespace winrt::Microsoft::UI::Xaml;
+using namespace winrt::Microsoft::UI::Xaml::Controls;
+using namespace winrt::Windows::UI;
+using namespace saeot;
+using namespace saeot::setup;
+using namespace saeot::ui;
+
+namespace {
+
+inline hstring W2H(const std::wstring& s) {
+    return hstring(s);
+}
+
+} // namespace
+
+namespace winrt::SaeotWinUI::implementation {
+
+SetupWindow::SetupWindow() {
+    InitializeComponent();
+    m_dispatcher = DispatcherQueue::GetForCurrentThread();
+
+    if (auto winNative = this->try_as<::IWindowNative>()) {
+        winNative->get_WindowHandle(&m_hwnd);
+    }
+
+    m_silentCloseTimer = DispatcherTimer();
+    m_silentCloseTimer.Tick([this](auto&&, auto&&) {
+        m_silentCloseTimer.Stop();
+        FinishAndClose(m_succeeded ? 0 : 1);
+    });
+
+    AppWindow().Closing([this](winrt::Microsoft::UI::Windowing::AppWindow const&, AppWindowClosingEventArgs const& args) {
+        if (m_working) {
+            args.Cancel(true);
+            return;
+        }
+        m_closing.store(true);
+        if (m_onExitCode) {
+            m_onExitCode(m_completed ? (m_succeeded ? 0 : 1) : 1);
+        }
+    });
+}
+
+SetupWindow::~SetupWindow() {
+    m_closing.store(true);
+    if (m_silentCloseTimer) m_silentCloseTimer.Stop();
+    if (m_worker.joinable()) m_worker.join();
+}
+
+void SetupWindow::ConfigureChrome() {
+    ExtendsContentIntoTitleBar(true);
+    SetTitleBar(SetupTitleBar());
+
+    auto appWin = AppWindow();
+    const std::wstring icoPath = EnsureCachedBrandIconFile();
+    if (!icoPath.empty()) {
+        appWin.SetIcon(W2H(icoPath));
+    }
+
+    const bool dark = QuerySystemAppsDarkMode();
+    ApplyTitlebarDarkMode(m_hwnd, dark);
+    if (AppWindowTitleBar::IsCustomizationSupported()) {
+        auto tb = appWin.TitleBar();
+        tb.ButtonBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
+        tb.ButtonInactiveBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
+        if (dark) {
+            tb.ButtonForegroundColor(Color{ 255, 240, 242, 245 });
+            tb.ButtonHoverForegroundColor(winrt::Microsoft::UI::Colors::White());
+            tb.ButtonHoverBackgroundColor(Color{ 30, 255, 255, 255 });
+            tb.ButtonPressedBackgroundColor(Color{ 50, 255, 255, 255 });
+            tb.ButtonInactiveForegroundColor(Color{ 255, 148, 163, 184 });
+        } else {
+            tb.ButtonForegroundColor(Color{ 255, 24, 24, 27 });
+            tb.ButtonHoverForegroundColor(winrt::Microsoft::UI::Colors::Black());
+            tb.ButtonHoverBackgroundColor(Color{ 18, 0, 0, 0 });
+            tb.ButtonPressedBackgroundColor(Color{ 32, 0, 0, 0 });
+            tb.ButtonInactiveForegroundColor(Color{ 255, 100, 116, 139 });
+        }
+    }
+
+    const int logicalW = 700;
+    const int logicalH = m_opts.silent ? 500 : 540;
+    UINT dpi = m_hwnd ? GetDpiForWindow(m_hwnd) : GetDpiForSystem();
+    if (dpi == 0) dpi = 96;
+    const int physW = MulDiv(logicalW, static_cast<int>(dpi), 96);
+    const int physH = MulDiv(logicalH, static_cast<int>(dpi), 96);
+
+    appWin.Resize({ physW, physH });
+    if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
+        presenter.IsResizable(false);
+        presenter.IsMaximizable(false);
+    }
+
+    HMONITOR mon = m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST)
+                          : MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi{ sizeof(mi) };
+    if (GetMonitorInfoW(mon, &mi)) {
+        int cx = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - physW) / 2;
+        int cy = mi.rcWork.top  + ((mi.rcWork.bottom - mi.rcWork.top) - physH) / 2;
+        appWin.Move({ cx, cy });
+    }
+}
+
+void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void(int)> onExitCode) {
+    m_opts       = opts;
+    m_onExitCode = std::move(onExitCode);
+    m_korean     = (i18n::GetActiveLanguageCode() == L"ko");
+
+    ConfigureChrome();
+
+    const std::wstring winTitle = m_opts.uninstall
+        ? (m_korean ? (std::wstring(L"새옷 (saeot) v") + kAppVersionW + L" 제거")
+                    : (std::wstring(L"Uninstall saeot v") + kAppVersionW))
+        : (m_korean ? (std::wstring(L"새옷 (saeot) v") + kAppVersionW + L" 설치 마법사")
+                    : (std::wstring(L"saeot v") + kAppVersionW + L" Setup"));
+    Title(W2H(winTitle));
+    LblWindowTitle().Text(W2H(winTitle));
+
+    LblHeaderTitle().Text(W2H(m_opts.uninstall
+        ? (m_korean ? L"새옷 (saeot) 시스템 제거" : L"Uninstall saeot from Windows 11")
+        : (m_korean ? (std::wstring(L"새옷 (saeot) v") + kAppVersionW + L" 설치")
+                    : (std::wstring(L"Install saeot v") + kAppVersionW))));
+
+    LblSetupFooterMeta().Text(W2H(std::wstring(L"v") + kAppVersionW + L" · " + GetArchTagW() +
+                                  (kAppIsBetaBuild ? L" · Beta" : L" · Release")));
+
+    TxtSetupTerms().Text(W2H(i18n::Tr("terms.body")));
+    ChkAgreeTerms().Content(box_value(W2H(
+        m_opts.silent
+            ? (m_korean ? L"[조용한 설치] 위 사용자 약관에 자동 동의하여 설치를 진행합니다."
+                        : L"[Silent Install] User Terms automatically accepted.")
+            : (kAppIsBetaBuild
+                ? (m_korean ? L"위 베타 버전 사용자 약관을 모두 읽었으며 이에 동의합니다."
+                            : L"I have read and agree to the Beta Version User Terms above.")
+                : (m_korean ? L"위 정식 버전 사용자 약관을 모두 읽었으며 이에 동의합니다."
+                            : L"I have read and agree to the Release Version User Terms above.")))));
+
+    LblPathHeading().Text(W2H(m_korean ? L"설치 위치 (기본 경로 권장):" : L"Install Location (default recommended):"));
+    TxtInstallDir().Text(W2H(m_opts.installDir));
+    BtnBrowseDir().Content(box_value(W2H(m_korean ? L"찾아보기..." : L"Browse...")));
+    LblPathNote().Text(W2H(m_korean
+        ? L"• 관리자 권한으로 시스템 폴더에 설치하며 AppContainer/LPAC 읽기·실행 권한(ACL)을 자동 구성합니다.\n"
+          L"• 시스템 PATH, 시작 메뉴 바로가기, Windows 설정 > 설치된 앱 제거 항목을 자동 등록합니다.\n"
+          L"• 작업 스케줄러 브로커를 등록해 일상 실행 시 UAC 팝업 없이 백그라운드 엔진을 시작합니다."
+        : L"• Installs with Administrator privileges and configures AppContainer/LPAC Read+Execute ACLs.\n"
+          L"• Registers system PATH, Start Menu shortcut, and Windows Settings > Installed Apps uninstaller.\n"
+          L"• Registers the Task Scheduler broker so everyday launches require zero UAC prompts."));
+
+    LblUninstTitle().Text(W2H(m_korean ? L"새옷 (saeot)을 시스템에서 제거하시겠습니까?" : L"Uninstall saeot from this PC?"));
+    LblUninstBody().Text(W2H(m_korean
+        ? (L"설치 위치: " + m_opts.installDir + L"\n\n"
+           L"제거를 진행하면 백그라운드 엔진을 종료하고 Windows 11 순정 ClearType/폰트 설정으로 완전히 복원한 뒤 "
+           L"프로그램 파일, PATH, 시작 메뉴 바로가기 및 등록 정보를 정리합니다.")
+        : (L"Install Location: " + m_opts.installDir + L"\n\n"
+           L"Uninstalling stops the background engine, restores native Windows 11 ClearType/font settings, "
+           L"and removes installed files, PATH entry, shortcuts, and registry metadata.")));
+
+    BtnBack().Content  (box_value(W2H(m_korean ? L"< 이전" : L"< Back")));
+    BtnCancel().Content(box_value(W2H(m_korean ? L"취소" : L"Cancel")));
+
+    if (m_opts.silent) {
+        m_silentStartTick = GetTickCount64();
+        m_step = m_opts.uninstall ? 2 : 0;
+        ChkAgreeTerms().IsChecked(true);
+        ChkAgreeTerms().IsEnabled(false);
+        PanelSilentProgress().Visibility(Visibility::Visible);
+        LblSilentDir().Text(W2H((m_korean ? L"설치 위치: " : L"Install Location: ") + m_opts.installDir));
+        FooterBar().Visibility(Visibility::Collapsed);
+        UpdateStepUi();
+        StartSetupWorker();
+    } else if (m_opts.uninstall) {
+        m_step = 3;
+        UpdateStepUi();
+    } else {
+        m_step = 0;
+        ChkAgreeTerms().IsChecked(false);
+        UpdateStepUi();
+    }
+}
+
+void SetupWindow::UpdateStepUi() {
+    if (m_opts.silent) {
+        if (m_opts.uninstall) {
+            PanelTerms().Visibility(Visibility::Collapsed);
+            PanelLocation().Visibility(Visibility::Collapsed);
+            PanelUninstallConfirm().Visibility(Visibility::Collapsed);
+            PanelProgress().Visibility(Visibility::Visible);
+            LblHeaderSub().Text(W2H(m_korean ? L"조용한 제거 진행 중..." : L"Running silent uninstall..."));
+        } else {
+            PanelTerms().Visibility(Visibility::Visible);
+            PanelLocation().Visibility(Visibility::Collapsed);
+            PanelUninstallConfirm().Visibility(Visibility::Collapsed);
+            PanelProgress().Visibility(Visibility::Collapsed);
+            LblHeaderSub().Text(W2H(m_korean
+                ? L"조용한 설치 모드 — 사용자 약관 자동 동의 확인 및 설치 진행 중"
+                : L"Silent Install — User Terms auto-accepted, installing..."));
+        }
+        return;
+    }
+
+    PanelTerms().Visibility           (m_step == 0 ? Visibility::Visible : Visibility::Collapsed);
+    PanelLocation().Visibility        (m_step == 1 ? Visibility::Visible : Visibility::Collapsed);
+    PanelProgress().Visibility        (m_step == 2 ? Visibility::Visible : Visibility::Collapsed);
+    PanelUninstallConfirm().Visibility(m_step == 3 ? Visibility::Visible : Visibility::Collapsed);
+
+    if (m_step == 0) {
+        LblHeaderSub().Text(W2H(m_korean ? L"1 / 3 단계 — 사용자 약관 동의" : L"Step 1 of 3 — User Terms Agreement"));
+        BtnBack().Visibility(Visibility::Collapsed);
+        BtnNext().Content(box_value(W2H(m_korean ? L"다음 >" : L"Next >")));
+        bool agreed = ChkAgreeTerms().IsChecked() && ChkAgreeTerms().IsChecked().GetBoolean();
+        BtnNext().IsEnabled(agreed);
+        BtnCancel().Visibility(Visibility::Visible);
+        BtnCancel().IsEnabled(true);
+    } else if (m_step == 1) {
+        LblHeaderSub().Text(W2H(m_korean ? L"2 / 3 단계 — 설치 위치 선택" : L"Step 2 of 3 — Choose Install Location"));
+        BtnBack().Visibility(Visibility::Visible);
+        BtnBack().IsEnabled(true);
+        BtnNext().Content(box_value(W2H(m_korean ? L"설치" : L"Install")));
+        BtnNext().IsEnabled(true);
+        BtnCancel().Visibility(Visibility::Visible);
+        BtnCancel().IsEnabled(true);
+    } else if (m_step == 3) {
+        LblHeaderSub().Text(W2H(m_korean ? L"시스템 제거 확인" : L"Confirm System Uninstall"));
+        BtnBack().Visibility(Visibility::Collapsed);
+        BtnNext().Content(box_value(W2H(m_korean ? L"제거" : L"Uninstall")));
+        BtnNext().IsEnabled(true);
+        BtnCancel().Visibility(Visibility::Visible);
+        BtnCancel().IsEnabled(true);
+    } else {
+        LblHeaderSub().Text(W2H(m_opts.uninstall
+            ? (m_korean ? L"제거 진행 중..." : L"Uninstalling saeot...")
+            : (m_korean ? L"3 / 3 단계 — 설치 진행" : L"Step 3 of 3 — Installing")));
+        BtnBack().Visibility(Visibility::Collapsed);
+        BtnNext().Content(box_value(W2H(m_korean ? L"완료" : L"Finish")));
+        BtnNext().IsEnabled(m_completed);
+        BtnCancel().Visibility(m_completed ? Visibility::Collapsed : Visibility::Visible);
+        BtnCancel().IsEnabled(!m_working);
+    }
+}
+
+void SetupWindow::OnAgreeChanged(IInspectable const&, RoutedEventArgs const&) {
+    if (!m_opts.silent && m_step == 0) {
+        bool agreed = ChkAgreeTerms().IsChecked() && ChkAgreeTerms().IsChecked().GetBoolean();
+        BtnNext().IsEnabled(agreed);
+    }
+}
+
+void SetupWindow::OnBrowseDirClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_browsing || m_working) return;
+    m_browsing = true;
+    BtnBrowseDir().IsEnabled(false);
+
+    std::wstring cur(TxtInstallDir().Text());
+    std::wstring picked = BrowseForFolder(m_hwnd, cur);
+    if (!picked.empty()) {
+        std::wstring norm = NormalizeDirectoryPathW(picked);
+        size_t sl = norm.find_last_of(L"\\/");
+        std::wstring leaf = (sl != std::wstring::npos) ? norm.substr(sl + 1) : norm;
+        if (_wcsicmp(leaf.c_str(), L"saeot") != 0) {
+            norm += L"\\saeot";
+        }
+        TxtInstallDir().Text(W2H(norm));
+        PathErrorBar().IsOpen(false);
+    }
+
+    BtnBrowseDir().IsEnabled(true);
+    m_browsing = false;
+}
+
+void SetupWindow::OnBackClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_working) return;
+    if (m_step == 1) {
+        m_step = 0;
+        UpdateStepUi();
+    }
+}
+
+void SetupWindow::OnNextClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_working) return;
+
+    if (m_step == 0) {
+        bool agreed = ChkAgreeTerms().IsChecked() && ChkAgreeTerms().IsChecked().GetBoolean();
+        if (!agreed) return;
+        m_step = 1;
+        UpdateStepUi();
+        return;
+    }
+
+    if (m_step == 1) {
+        std::wstring chosen = NormalizeDirectoryPathW(std::wstring(TxtInstallDir().Text()));
+        if (chosen.size() < 4 || chosen[1] != L':') {
+            PathErrorBar().Title(W2H(m_korean ? L"올바르지 않은 설치 경로" : L"Invalid Install Path"));
+            PathErrorBar().Message(W2H(m_korean
+                ? L"드라이브 문자를 포함한 전체 경로(예: C:\\Program Files\\saeot)를 입력해 주세요."
+                : L"Please enter a full path including drive letter (e.g. C:\\Program Files\\saeot)."));
+            PathErrorBar().IsOpen(true);
+            return;
+        }
+        PathErrorBar().IsOpen(false);
+        m_opts.installDir = chosen;
+        m_step = 2;
+        UpdateStepUi();
+        StartSetupWorker();
+        return;
+    }
+
+    if (m_step == 3) {
+        m_step = 2;
+        UpdateStepUi();
+        StartSetupWorker();
+        return;
+    }
+
+    if (m_step == 2 && m_completed) {
+        FinishAndClose(m_succeeded ? 0 : 1);
+    }
+}
+
+void SetupWindow::OnCancelClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_working) return;
+    FinishAndClose(1);
+}
+
+void SetupWindow::StartSetupWorker() {
+    if (m_working) return;
+    m_working   = true;
+    m_completed = false;
+    m_succeeded = false;
+    UpdateStepUi();
+
+    if (m_worker.joinable()) m_worker.join();
+
+    const SetupOptions optsCopy = m_opts;
+    const bool korean = m_korean;
+    auto disp = m_dispatcher;
+
+    m_worker = std::thread([this, disp, optsCopy, korean]() {
+        auto onProgress = [this, disp](int pct, const std::wstring& msg) {
+            if (m_closing.load() || !disp) return;
+            disp.TryEnqueue([this, pct, msg]() {
+                if (m_closing.load()) return;
+                if (m_opts.silent && !m_opts.uninstall) {
+                    ProgSilent().Value(pct);
+                    LblSilentStatus().Text(W2H(msg));
+                } else {
+                    ProgMain().Value(pct);
+                    LblProgStatus().Text(W2H(msg));
+                }
+            });
+        };
+
+        std::wstring err;
+        bool ok = optsCopy.uninstall
+            ? PerformSystemUninstall(optsCopy, korean, onProgress, err)
+            : PerformSystemInstall(optsCopy, korean, onProgress, err);
+
+        if (!m_closing.load() && disp) {
+            disp.TryEnqueue([this, ok, err = std::move(err)]() {
+                if (m_closing.load()) return;
+                m_working   = false;
+                m_completed = true;
+                m_succeeded = ok;
+
+                if (m_opts.silent) {
+                    if (!ok && !err.empty()) {
+                        if (!m_opts.uninstall) LblSilentStatus().Text(W2H(err));
+                        else                   LblProgStatus().Text(W2H(err));
+                    }
+                    const ULONGLONG elapsed = GetTickCount64() - m_silentStartTick;
+                    const ULONGLONG waitMs  = (elapsed < 1800ULL) ? (1800ULL - elapsed) : 250ULL;
+                    m_silentCloseTimer.Interval(std::chrono::milliseconds(waitMs));
+                    m_silentCloseTimer.Start();
+                    return;
+                }
+
+                if (ok) {
+                    SetupResultBar().Severity(InfoBarSeverity::Success);
+                    SetupResultBar().Title(W2H(m_opts.uninstall
+                        ? (m_korean ? L"제거 완료" : L"Uninstall Complete")
+                        : (m_korean ? L"설치 완료" : L"Installation Complete")));
+                    SetupResultBar().Message(W2H(m_opts.uninstall
+                        ? (m_korean ? L"새옷 (saeot)이 깔끔하게 제거되었으며 Windows 11 순정 폰트 설정으로 복원되었습니다."
+                                    : L"saeot was uninstalled cleanly and native Windows 11 rendering has been restored.")
+                        : (m_korean ? (L"새옷 (saeot)이 성공적으로 설치되었습니다: " + m_opts.installDir)
+                                    : (L"saeot has been installed cleanly to: " + m_opts.installDir))));
+                } else {
+                    SetupResultBar().Severity(InfoBarSeverity::Error);
+                    SetupResultBar().Title(W2H(m_korean ? L"오류가 발생했습니다" : L"Setup Failed"));
+                    SetupResultBar().Message(W2H(err));
+                }
+                SetupResultBar().IsOpen(true);
+                UpdateStepUi();
+            });
+        }
+    });
+}
+
+void SetupWindow::FinishAndClose(int exitCode) {
+    m_closing.store(true);
+    if (m_onExitCode) {
+        m_onExitCode(exitCode);
+    }
+    Close();
+    Application::Current().Exit();
+}
+
+} // namespace winrt::SaeotWinUI::implementation

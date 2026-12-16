@@ -1,0 +1,100 @@
+#include "pch.h"
+#include "App.xaml.h"
+#include "TrayBackend.h"
+#include "../setup/setup_core.h"
+#include "../common/saeot_shared.h"
+#include "../common/saeot_safety.h"
+#include "../common/saeot_config.h"
+#include "../common/saeot_i18n.h"
+
+#include <cstring>
+#include <cwchar>
+
+namespace saeot::ui {
+
+static LaunchModeConfig g_launchCfg{};
+
+LaunchModeConfig& GetLaunchConfig() noexcept {
+    return g_launchCfg;
+}
+
+} // namespace saeot::ui
+
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
+    using namespace saeot;
+    using namespace saeot::ui;
+
+    g_launchCfg = {};
+    g_launchCfg.hInst = hInstance;
+
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    for (int i = 1; i < argc; ++i) {
+        if (!argv[i]) continue;
+        if (_wcsicmp(argv[i], L"--setup-wizard") == 0) {
+            g_launchCfg.isSetupWizard = true;
+        } else if (_wcsicmp(argv[i], L"--preview") == 0) {
+            g_launchCfg.openPreview = true;
+        } else if (_wcsicmp(argv[i], L"--standalone-preview") == 0) {
+            g_launchCfg.openPreview = true;
+            g_launchCfg.standalonePreview = true;
+        } else if (_wcsicmp(argv[i], L"--start-svc") == 0) {
+            g_launchCfg.forceStartSvc = true;
+        }
+    }
+
+    if (g_launchCfg.isSetupWizard) {
+        g_launchCfg.setupOpts = setup::ParseSetupCommandLine(argc, argv);
+        if (argv) LocalFree(argv);
+
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+
+        i18n::Initialize();
+        i18n::SetLanguage(LoadLanguageFromIni());
+
+        winrt::Microsoft::UI::Xaml::Application::Start(
+            [](auto&&) {
+                winrt::make<winrt::SaeotWinUI::implementation::App>();
+            });
+
+        winrt::uninit_apartment();
+        return g_launchCfg.exitCode;
+    }
+
+    if (argv) LocalFree(argv);
+
+    if (IsWindowsSafeMode()) {
+        return 0;
+    }
+
+    bool alreadyRunning = false;
+    HANDLE hSingle = nullptr;
+    if (!g_launchCfg.standalonePreview) {
+        hSingle = CreateMediumIlMutex(kMutexTrayInstanceName, TRUE, &alreadyRunning);
+        if (hSingle && alreadyRunning) {
+            if (g_launchCfg.openPreview || (lpCmdLine && wcsstr(lpCmdLine, L"--preview"))) {
+                HWND existing = FindWindowW(kTrayWindowClass, nullptr);
+                if (existing) {
+                    constexpr UINT kWmOpenPreviewFromCli = WM_APP + 117;
+                    PostMessageW(existing, kWmOpenPreviewFromCli, 0, 0);
+                }
+            }
+            CloseHandle(hSingle);
+            return 0;
+        }
+    }
+
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    winrt::init_apartment(winrt::apartment_type::single_threaded);
+
+    winrt::Microsoft::UI::Xaml::Application::Start(
+        [](auto&&) {
+            winrt::make<winrt::SaeotWinUI::implementation::App>();
+        });
+
+    ShutdownTrayBackend();
+    winrt::uninit_apartment();
+    if (hSingle) CloseHandle(hSingle);
+    return g_launchCfg.exitCode;
+}

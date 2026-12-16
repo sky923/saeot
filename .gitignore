@@ -2,6 +2,13 @@
 build/
 dist/
 out/
+src/ui/obj/
+src/ui/Generated Files/
+src/ui/x64/
+src/ui/Win32/
+src/ui/ARM64/
+src/ui/Release/
+src/ui/Debug/
 *.obj
 *.pdb
 *.ilk
@@ -13,6 +20,9 @@ out/
 *.bmp
 *.log
 *.old.*
+*.winmd
+*.pri
+*.xbf
 
 # IDE & OS metadata
 .vs/

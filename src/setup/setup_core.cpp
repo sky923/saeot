@@ -1,0 +1,819 @@
+#include "setup_core.h"
+
+#include "../common/saeot_shared.h"
+#include "../common/saeot_config.h"
+#include "../common/saeot_safety.h"
+#include "../common/saeot_updater.h"
+
+#include <compressapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <shellapi.h>
+#include <tlhelp32.h>
+
+#include <algorithm>
+#include <cstring>
+#include <cwctype>
+
+namespace saeot::setup {
+
+namespace {
+
+std::wstring Utf8ToWide(const char* data, size_t len) {
+    if (!data || len == 0) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, data, static_cast<int>(len), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, data, static_cast<int>(len), out.data(), n);
+    return out;
+}
+
+std::wstring ToLowerW(std::wstring s) {
+    for (wchar_t& ch : s) ch = static_cast<wchar_t>(towlower(ch));
+    return s;
+}
+
+void CollectStageFilesRecursive(
+    const std::wstring& rootDir,
+    const std::wstring& relPrefix,
+    std::vector<std::wstring>& outRelPaths)
+{
+    const std::wstring searchDir = relPrefix.empty() ? rootDir : (rootDir + L"\\" + relPrefix);
+    WIN32_FIND_DATAW fd{};
+    HANDLE hFind = FindFirstFileW((searchDir + L"\\*").c_str(), &fd);
+    if (hFind == INVALID_HANDLE_VALUE) return;
+    do {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        std::wstring rel = relPrefix.empty() ? std::wstring(fd.cFileName) : (relPrefix + L"\\" + fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            CollectStageFilesRecursive(rootDir, rel, outRelPaths);
+        } else {
+            outRelPaths.push_back(std::move(rel));
+        }
+    } while (FindNextFileW(hFind, &fd));
+    FindClose(hFind);
+}
+
+bool IsTargetProcessName(const wchar_t* exeName) noexcept {
+    if (!exeName) return false;
+    return _wcsicmp(exeName, L"saeot_helper32.exe") == 0 ||
+           _wcsicmp(exeName, L"saeot_svc.exe") == 0 ||
+           _wcsicmp(exeName, L"saeot_tray.exe") == 0 ||
+           _wcsicmp(exeName, L"winfont_helper32.exe") == 0 ||
+           _wcsicmp(exeName, L"winfont_svc.exe") == 0 ||
+           _wcsicmp(exeName, L"winfont_tray.exe") == 0;
+}
+
+} // namespace
+
+const wchar_t* GetArchTagW() noexcept {
+#if defined(_M_ARM64) || defined(__aarch64__)
+    return L"arm64";
+#elif defined(_WIN64)
+    return L"x64";
+#else
+    return L"x86";
+#endif
+}
+
+bool CreateDirectoriesRecursive(const std::wstring& dirPath) {
+    std::wstring p = NormalizeDirectoryPathW(dirPath);
+    if (p.empty()) return false;
+    DWORD attr = GetFileAttributesW(p.c_str());
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0) return true;
+    int res = SHCreateDirectoryExW(nullptr, p.c_str(), nullptr);
+    return (res == ERROR_SUCCESS || res == ERROR_ALREADY_EXISTS || res == ERROR_FILE_EXISTS);
+}
+
+bool IsSafeRelativePath(const std::wstring& rel) {
+    if (rel.empty()) return false;
+    if (rel[0] == L'\\' || rel[0] == L'/' || rel.find(L':') != std::wstring::npos) return false;
+    if (rel.find(L"..") != std::wstring::npos) return false;
+    return true;
+}
+
+bool RunHiddenProcess(const std::wstring& cmdLine, DWORD timeoutMs, DWORD* outExit) {
+    std::wstring cmd = cmdLine;
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+    WaitForSingleObject(pi.hProcess, timeoutMs);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    if (outExit) *outExit = code;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code == 0;
+}
+
+bool WriteFileHotSwapSafe(const std::wstring& dstPath, const uint8_t* data, size_t size) {
+    size_t sl = dstPath.find_last_of(L"\\/");
+    if (sl != std::wstring::npos) {
+        CreateDirectoriesRecursive(dstPath.substr(0, sl));
+    }
+
+    auto tryWrite = [&](const std::wstring& path) -> bool {
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        size_t writtenTotal = 0;
+        bool ok = true;
+        while (writtenTotal < size) {
+            DWORD chunk = static_cast<DWORD>(std::min<size_t>(size - writtenTotal, 1024 * 1024));
+            DWORD wr = 0;
+            if (!WriteFile(h, data + writtenTotal, chunk, &wr, nullptr) || wr != chunk) {
+                ok = false;
+                break;
+            }
+            writtenTotal += wr;
+        }
+        CloseHandle(h);
+        return ok;
+    };
+
+    if (tryWrite(dstPath)) return true;
+
+    // Active mapped hook DLL / runtime DLL upgrade: move locked file aside and mark for deletion on reboot
+    std::wstring backup = dstPath + L".old." + std::to_wstring(GetTickCount64());
+    if (MoveFileExW(dstPath.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        MoveFileExW(backup.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        return tryWrite(dstPath);
+    }
+    return false;
+}
+
+bool CopyFileHotSwapSafe(const std::wstring& srcPath, const std::wstring& dstPath) {
+    size_t sl = dstPath.find_last_of(L"\\/");
+    if (sl != std::wstring::npos) {
+        CreateDirectoriesRecursive(dstPath.substr(0, sl));
+    }
+    if (CopyFileW(srcPath.c_str(), dstPath.c_str(), FALSE)) {
+        return true;
+    }
+    std::wstring backup = dstPath + L".old." + std::to_wstring(GetTickCount64());
+    if (MoveFileExW(dstPath.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        MoveFileExW(backup.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        return CopyFileW(srcPath.c_str(), dstPath.c_str(), FALSE) != FALSE;
+    }
+    return false;
+}
+
+bool CopyDirectoryRecursive(const std::wstring& srcDir, const std::wstring& dstDir, std::wstring& outErr) {
+    const std::wstring normSrc = NormalizeDirectoryPathW(srcDir);
+    const std::wstring normDst = NormalizeDirectoryPathW(dstDir);
+    if (!CreateDirectoriesRecursive(normDst)) {
+        outErr = L"Failed to create directory: " + normDst;
+        return false;
+    }
+    std::vector<std::wstring> rels;
+    CollectStageFilesRecursive(normSrc, L"", rels);
+    for (const auto& rel : rels) {
+        if (!CopyFileHotSwapSafe(normSrc + L"\\" + rel, normDst + L"\\" + rel)) {
+            outErr = L"Failed to copy file: " + rel;
+            return false;
+        }
+    }
+    return true;
+}
+
+void DeleteDirectoryRecursiveBestEffort(const std::wstring& dirPath) {
+    const std::wstring norm = NormalizeDirectoryPathW(dirPath);
+    if (norm.size() < 4) return;
+    WIN32_FIND_DATAW fd{};
+    HANDLE hFind = FindFirstFileW((norm + L"\\*").c_str(), &fd);
+    if (hFind != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            std::wstring p = norm + L"\\" + fd.cFileName;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                DeleteDirectoryRecursiveBestEffort(p);
+            } else {
+                SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+                if (!DeleteFileW(p.c_str())) {
+                    MoveFileExW(p.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+                }
+            }
+        } while (FindNextFileW(hFind, &fd));
+        FindClose(hFind);
+    }
+    if (!RemoveDirectoryW(norm.c_str())) {
+        MoveFileExW(norm.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    }
+}
+
+SetupOptions ParseSetupCommandLine(int argc, wchar_t** argv) {
+    SetupOptions opts{};
+    // Default to existing registered official install dir for smooth upgrades
+    SaeotInstallStatus curSt = QuerySaeotInstallStatus(0);
+    opts.installDir = curSt.hasOfficialInstallRecord
+        ? curSt.registeredInstallDir
+        : GetDefaultOfficialInstallDir();
+
+    auto stripQuotes = [](std::wstring v) -> std::wstring {
+        if (v.size() >= 2 && v.front() == L'"' && v.back() == L'"') {
+            v = v.substr(1, v.size() - 2);
+        }
+        return v;
+    };
+
+    for (int i = 1; i < argc; ++i) {
+        std::wstring a = argv[i] ? argv[i] : L"";
+        std::wstring low = ToLowerW(a);
+
+        if (low == L"/s" || low == L"/silent" || low == L"/verysilent" || low == L"--silent" || low == L"-s") {
+            opts.silent = true;
+        } else if (low == L"/uninstall" || low == L"--uninstall" || low == L"/u") {
+            opts.uninstall = true;
+        } else if (low == L"/nostart" || low == L"--no-start") {
+            opts.noStart = true;
+        } else if (low == L"/test-verify-payload" || low == L"--test-verify-payload") {
+            opts.testVerifyPayload = true;
+        } else if (low == L"/upgrade-ui" || low == L"--upgrade-ui" || low == L"/upgrade" || low == L"--upgrade") {
+            opts.upgradeUi = true;
+        } else if (low == L"/upgrade-cli" || low == L"--upgrade-cli") {
+            opts.upgradeCli = true;
+        } else if (low.rfind(L"/dir=", 0) == 0 || low.rfind(L"--dir=", 0) == 0) {
+            size_t eq = a.find(L'=');
+            std::wstring val = stripQuotes(a.substr(eq + 1));
+            if (!val.empty()) opts.installDir = NormalizeDirectoryPathW(val);
+        } else if ((low == L"/dir" || low == L"--dir") && i + 1 < argc) {
+            std::wstring val = stripQuotes(argv[++i]);
+            if (!val.empty()) opts.installDir = NormalizeDirectoryPathW(val);
+        } else if (low.rfind(L"--stage-dir=", 0) == 0) {
+            size_t eq = a.find(L'=');
+            std::wstring val = stripQuotes(a.substr(eq + 1));
+            if (!val.empty()) opts.stageDir = NormalizeDirectoryPathW(val);
+        } else if (low == L"--stage-dir" && i + 1 < argc) {
+            std::wstring val = stripQuotes(argv[++i]);
+            if (!val.empty()) opts.stageDir = NormalizeDirectoryPathW(val);
+        } else if (low.rfind(L"--setup-exe=", 0) == 0) {
+            size_t eq = a.find(L'=');
+            std::wstring val = stripQuotes(a.substr(eq + 1));
+            if (!val.empty()) opts.setupExePath = val;
+        } else if (low == L"--setup-exe" && i + 1 < argc) {
+            std::wstring val = stripQuotes(argv[++i]);
+            if (!val.empty()) opts.setupExePath = val;
+        }
+    }
+    return opts;
+}
+
+bool LoadEmbeddedPayload(HMODULE hModule, bool korean, std::vector<PayloadFile>& outFiles, std::wstring& outError) {
+    outFiles.clear();
+    HRSRC hRes = FindResourceW(hModule, MAKEINTRESOURCEW(kPayloadResourceId), RT_RCDATA);
+    if (!hRes) {
+        outError = korean
+            ? L"설치 패키지에 내장 페이로드(RCDATA #101)가 없습니다. build.ps1 -Package로 패키징된 설치 파일을 사용해 주세요."
+            : L"Embedded payload (RCDATA #101) not found. Please use an installer packaged by build.ps1 -Package.";
+        return false;
+    }
+    DWORD resSize = SizeofResource(hModule, hRes);
+    HGLOBAL hMem = LoadResource(hModule, hRes);
+    const uint8_t* raw = hMem ? static_cast<const uint8_t*>(LockResource(hMem)) : nullptr;
+    if (!raw || resSize < 12 || std::memcmp(raw, "SAEZ", 4) != 0) {
+        outError = korean ? L"설치 패키지 헤더가 손상되었습니다." : L"Corrupted installer payload header.";
+        return false;
+    }
+
+    uint64_t uncompSize = 0;
+    std::memcpy(&uncompSize, raw + 4, sizeof(uint64_t));
+    if (uncompSize < 12 || uncompSize > 512ULL * 1024ULL * 1024ULL) {
+        outError = korean ? L"설치 패키지 크기가 비정상적입니다." : L"Invalid uncompressed payload size.";
+        return false;
+    }
+
+    DECOMPRESSOR_HANDLE hDecomp = nullptr;
+    if (!CreateDecompressor(COMPRESS_ALGORITHM_LZMS, nullptr, &hDecomp)) {
+        outError = korean ? L"Windows LZMS 압축 해제기 초기화에 실패했습니다." : L"Failed to initialize Windows LZMS decompressor.";
+        return false;
+    }
+
+    std::vector<uint8_t> archive(static_cast<size_t>(uncompSize));
+    SIZE_T outSize = 0;
+    BOOL ok = Decompress(hDecomp, raw + 12, resSize - 12, archive.data(), archive.size(), &outSize);
+    CloseDecompressor(hDecomp);
+    if (!ok || outSize != archive.size()) {
+        outError = korean ? L"설치 패키지 압축 해제에 실패했습니다." : L"Failed to decompress installer payload.";
+        return false;
+    }
+
+    if (archive.size() < 12 || std::memcmp(archive.data(), "SAEO", 4) != 0) {
+        outError = korean ? L"내부 아카이브 형식이 올바르지 않습니다." : L"Invalid internal archive signature.";
+        return false;
+    }
+    uint32_t ver = 0, fileCount = 0;
+    std::memcpy(&ver, archive.data() + 4, 4);
+    std::memcpy(&fileCount, archive.data() + 8, 4);
+    if (ver != 1 || fileCount == 0 || fileCount > 8192) {
+        outError = korean ? L"지원하지 않는 아카이브 버전입니다." : L"Unsupported internal archive version.";
+        return false;
+    }
+
+    size_t pos = 12;
+    outFiles.reserve(fileCount);
+    for (uint32_t i = 0; i < fileCount; ++i) {
+        if (pos + 4 > archive.size()) return false;
+        uint32_t pathLen = 0;
+        std::memcpy(&pathLen, archive.data() + pos, 4);
+        pos += 4;
+        if (pathLen == 0 || pathLen > 2048 || pos + pathLen + 8 > archive.size()) return false;
+
+        std::wstring relPath = Utf8ToWide(reinterpret_cast<const char*>(archive.data() + pos), pathLen);
+        pos += pathLen;
+        for (wchar_t& ch : relPath) if (ch == L'/') ch = L'\\';
+        if (!IsSafeRelativePath(relPath)) {
+            outError = korean ? L"잘못된 상대 경로가 포함되었습니다." : L"Unsafe relative path inside payload.";
+            return false;
+        }
+
+        uint64_t dataLen = 0;
+        std::memcpy(&dataLen, archive.data() + pos, 8);
+        pos += 8;
+        if (pos + dataLen > archive.size()) return false;
+
+        PayloadFile pf;
+        pf.relPath = std::move(relPath);
+        pf.data.assign(archive.data() + pos, archive.data() + pos + static_cast<size_t>(dataLen));
+        pos += static_cast<size_t>(dataLen);
+        outFiles.push_back(std::move(pf));
+    }
+    return true;
+}
+
+bool ExtractEmbeddedPayloadToDir(HMODULE hModule, const std::wstring& stageDir, bool korean, std::wstring& outError) {
+    std::vector<PayloadFile> files;
+    if (!LoadEmbeddedPayload(hModule, korean, files, outError)) {
+        return false;
+    }
+    if (!CreateDirectoriesRecursive(stageDir)) {
+        outError = korean ? (L"임시 스테이징 폴더를 생성할 수 없습니다: " + stageDir)
+                          : (L"Failed to create staging directory: " + stageDir);
+        return false;
+    }
+    for (const auto& pf : files) {
+        std::wstring dst = stageDir + L"\\" + pf.relPath;
+        if (!WriteFileHotSwapSafe(dst, pf.data.data(), pf.data.size())) {
+            outError = (korean ? L"임시 파일 추출 실패: " : L"Failed extracting staged file: ") + pf.relPath;
+            return false;
+        }
+    }
+    return true;
+}
+
+void StopExistingSaeotProcessesExceptSelf() {
+    HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Local\\SaeotDaemonStopEvent");
+    if (ev) {
+        SetEvent(ev);
+        CloseHandle(ev);
+        Sleep(350);
+    }
+
+    const DWORD selfPid = GetCurrentProcessId();
+    HWND trayWnd = FindWindowW(kTrayWindowClass, nullptr);
+    if (trayWnd) {
+        DWORD trayPid = 0;
+        GetWindowThreadProcessId(trayWnd, &trayPid);
+        if (trayPid != 0 && trayPid != selfPid) {
+            PostMessageW(trayWnd, WM_CLOSE, 0, 0);
+            Sleep(250);
+        }
+    }
+
+    // Terminate any lingering saeot daemon/helper/tray instances EXCEPT the active setup wizard itself!
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32W pe{};
+        pe.dwSize = sizeof(pe);
+        if (Process32FirstW(snap, &pe)) {
+            do {
+                if (pe.th32ProcessID <= 4 || pe.th32ProcessID == selfPid) continue;
+                if (!IsTargetProcessName(pe.szExeFile)) continue;
+                HANDLE hProc = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+                if (hProc) {
+                    TerminateProcess(hProc, 0);
+                    WaitForSingleObject(hProc, 1500);
+                    CloseHandle(hProc);
+                }
+            } while (Process32NextW(snap, &pe));
+        }
+        CloseHandle(snap);
+    }
+}
+
+void UpdateMachinePath(const std::wstring& dir, bool add) {
+    const std::wstring normDir = NormalizeDirectoryPathW(dir);
+    if (normDir.empty()) return;
+
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+            L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+            0, KEY_READ | KEY_WRITE, &hKey) != ERROR_SUCCESS) {
+        return;
+    }
+
+    DWORD type = 0, sz = 0;
+    std::wstring cur;
+    if (RegQueryValueExW(hKey, L"Path", nullptr, &type, nullptr, &sz) == ERROR_SUCCESS && sz > 0) {
+        cur.resize(sz / sizeof(wchar_t), L'\0');
+        if (RegQueryValueExW(hKey, L"Path", nullptr, &type, reinterpret_cast<LPBYTE>(cur.data()), &sz) == ERROR_SUCCESS) {
+            while (!cur.empty() && cur.back() == L'\0') cur.pop_back();
+        } else {
+            cur.clear();
+        }
+    }
+
+    std::vector<std::wstring> parts;
+    size_t pos = 0;
+    bool found = false;
+    while (pos <= cur.size()) {
+        size_t semi = cur.find(L';', pos);
+        std::wstring item = (semi == std::wstring::npos) ? cur.substr(pos) : cur.substr(pos, semi - pos);
+        if (!item.empty()) {
+            std::wstring normItem = NormalizeDirectoryPathW(item);
+            if (_wcsicmp(normItem.c_str(), normDir.c_str()) == 0) {
+                found = true;
+                if (add) parts.push_back(item);
+            } else {
+                parts.push_back(item);
+            }
+        }
+        if (semi == std::wstring::npos) break;
+        pos = semi + 1;
+    }
+
+    if (add && !found) {
+        parts.push_back(normDir);
+    }
+
+    if ((add && !found) || (!add && found)) {
+        std::wstring joined;
+        for (size_t i = 0; i < parts.size(); ++i) {
+            if (i > 0) joined.push_back(L';');
+            joined += parts[i];
+        }
+        RegSetValueExW(hKey, L"Path", 0, REG_EXPAND_SZ,
+            reinterpret_cast<const BYTE*>(joined.c_str()),
+            static_cast<DWORD>((joined.size() + 1) * sizeof(wchar_t)));
+        DWORD_PTR res = 0;
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0,
+            reinterpret_cast<LPARAM>(L"Environment"), SMTO_ABORTIFHUNG, 500, &res);
+    }
+    RegCloseKey(hKey);
+}
+
+std::wstring GetStartMenuShortcutPath() {
+    PWSTR p = nullptr;
+    std::wstring res;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_CommonPrograms, 0, nullptr, &p)) && p) {
+        res = std::wstring(p) + L"\\새옷 (saeot).lnk";
+        CoTaskMemFree(p);
+    }
+    return res;
+}
+
+void CreateStartMenuShortcut(const std::wstring& installDir) {
+    std::wstring lnkPath = GetStartMenuShortcutPath();
+    if (lnkPath.empty()) return;
+
+    IShellLinkW* psl = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, reinterpret_cast<void**>(&psl))) && psl) {
+        std::wstring target = installDir + L"\\saeot_tray.exe";
+        psl->SetPath(target.c_str());
+        psl->SetArguments(L"--preview");
+        psl->SetWorkingDirectory(installDir.c_str());
+        psl->SetDescription(L"새옷 (saeot) — macOS Font & Color Emoji Engine");
+        psl->SetIconLocation(target.c_str(), 0);
+
+        IPersistFile* ppf = nullptr;
+        if (SUCCEEDED(psl->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&ppf))) && ppf) {
+            ppf->Save(lnkPath.c_str(), TRUE);
+            ppf->Release();
+        }
+        psl->Release();
+    }
+}
+
+void RegisterSystemInstallMetadata(const std::wstring& installDir, uint64_t totalBytes) {
+    const std::wstring normDir   = NormalizeDirectoryPathW(installDir);
+    const std::wstring setupCopy = normDir + L"\\saeot_setup.exe";
+    const std::wstring trayExe   = normDir + L"\\saeot_tray.exe";
+    const std::wstring cliExe    = normDir + L"\\saeot_cli.exe";
+
+    auto setSz = [](HKEY h, const wchar_t* name, const std::wstring& val) {
+        RegSetValueExW(h, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(val.c_str()),
+            static_cast<DWORD>((val.size() + 1) * sizeof(wchar_t)));
+    };
+    auto setDw = [](HKEY h, const wchar_t* name, DWORD val) {
+        RegSetValueExW(h, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&val), sizeof(DWORD));
+    };
+
+    HKEY hSaeot = nullptr;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\saeot", 0, nullptr, 0, KEY_WRITE | KEY_WOW64_64KEY, nullptr, &hSaeot, nullptr) == ERROR_SUCCESS) {
+        setSz(hSaeot, L"InstallDir", normDir);
+        setSz(hSaeot, L"Version", kAppVersionW);
+        setSz(hSaeot, L"Arch", GetArchTagW());
+        setDw(hSaeot, L"InstalledBySetup", 1);
+        setDw(hSaeot, L"TermsAccepted", 1);
+        RegCloseKey(hSaeot);
+    }
+
+    HKEY hUninst = nullptr;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\saeot",
+            0, nullptr, 0, KEY_WRITE | KEY_WOW64_64KEY, nullptr, &hUninst, nullptr) == ERROR_SUCCESS) {
+        setSz(hUninst, L"DisplayName", kAppIsBetaBuild ? L"새옷 (saeot) [Beta]" : L"새옷 (saeot)");
+        setSz(hUninst, L"DisplayVersion", kAppVersionW);
+        setSz(hUninst, L"Publisher", L"saeot");
+        setSz(hUninst, L"URLInfoAbout", L"https://sky923.github.io/saeot/");
+        setSz(hUninst, L"InstallLocation", normDir);
+        setSz(hUninst, L"DisplayIcon", trayExe + L",0");
+        setSz(hUninst, L"UninstallString", L"\"" + setupCopy + L"\" /UNINSTALL");
+        setSz(hUninst, L"QuietUninstallString", L"\"" + setupCopy + L"\" /UNINSTALL /S");
+        setDw(hUninst, L"NoModify", 1);
+        setDw(hUninst, L"NoRepair", 1);
+        setDw(hUninst, L"EstimatedSize", static_cast<DWORD>(std::max<uint64_t>(totalBytes / 1024ULL, 1024ULL)));
+        RegCloseKey(hUninst);
+    }
+
+    HKEY hAppPath = nullptr;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\saeot_cli.exe",
+            0, nullptr, 0, KEY_WRITE | KEY_WOW64_64KEY, nullptr, &hAppPath, nullptr) == ERROR_SUCCESS) {
+        setSz(hAppPath, L"", cliExe);
+        setSz(hAppPath, L"Path", normDir);
+        RegCloseKey(hAppPath);
+    }
+}
+
+void RemoveSystemInstallMetadata(const std::wstring& installDir) {
+    RegDeleteKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\saeot", KEY_WOW64_64KEY, 0);
+    RegDeleteKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\saeot", KEY_WOW64_64KEY, 0);
+    RegDeleteKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\saeot_cli.exe", KEY_WOW64_64KEY, 0);
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\saeot");
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\saeot");
+
+    std::wstring lnk = GetStartMenuShortcutPath();
+    if (!lnk.empty()) DeleteFileW(lnk.c_str());
+    UpdateMachinePath(installDir, false);
+}
+
+bool PerformSystemInstall(
+    const SetupOptions& opts,
+    bool korean,
+    const SetupProgressCallback& onProgress,
+    std::wstring& outErr)
+{
+    auto emit = [&](int pct, const std::wstring& msg) {
+        if (onProgress) onProgress(pct, msg);
+    };
+
+    HRESULT hrCom = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const std::wstring installDir = NormalizeDirectoryPathW(
+        opts.installDir.empty() ? GetDefaultOfficialInstallDir() : opts.installDir);
+
+    std::wstring prevInstalledVer;
+    {
+        HKEY hPrev = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\saeot", 0, KEY_READ | KEY_WOW64_64KEY, &hPrev) == ERROR_SUCCESS) {
+            wchar_t vbuf[64]{};
+            DWORD sz = sizeof(vbuf);
+            if (RegQueryValueExW(hPrev, L"Version", nullptr, nullptr, reinterpret_cast<LPBYTE>(vbuf), &sz) == ERROR_SUCCESS) {
+                prevInstalledVer = vbuf;
+            }
+            RegCloseKey(hPrev);
+        }
+    }
+
+    const bool isUpgradeFlow = opts.upgradeUi || opts.upgradeCli || !prevInstalledVer.empty();
+    PendingUpgradeReport upgradeReport{};
+    if (isUpgradeFlow && !opts.upgradeCli) {
+        FILETIME ftNow{};
+        GetSystemTimeAsFileTime(&ftNow);
+        ULARGE_INTEGER uNow{};
+        uNow.LowPart  = ftNow.dwLowDateTime;
+        uNow.HighPart = ftNow.dwHighDateTime;
+        upgradeReport.valid                 = true;
+        upgradeReport.fromVersion           = prevInstalledVer.empty() ? L"previous" : prevInstalledVer;
+        upgradeReport.toVersion             = kAppVersionW;
+        upgradeReport.upgradeStartTime100ns = uNow.QuadPart;
+        upgradeReport.preUpgradeHooked      = EnumerateHookedProcesses();
+    }
+
+    std::vector<PayloadFile> memFiles;
+    std::vector<std::wstring> stagedRelPaths;
+    const bool useStageDir = !opts.stageDir.empty() &&
+        GetFileAttributesW(opts.stageDir.c_str()) != INVALID_FILE_ATTRIBUTES;
+
+    if (useStageDir) {
+        emit(10, korean ? L"스테이징된 설치 파일 목록을 확인하는 중..." : L"Scanning staged installation files...");
+        CollectStageFilesRecursive(opts.stageDir, L"", stagedRelPaths);
+        if (stagedRelPaths.empty()) {
+            outErr = korean ? L"스테이징 폴더에 설치할 파일이 없습니다." : L"No installation files found in staging directory.";
+            if (SUCCEEDED(hrCom)) CoUninitialize();
+            return false;
+        }
+    } else {
+        emit(8, korean ? L"설치 패키지 압축을 해제하는 중..." : L"Decompressing installer payload...");
+        if (!LoadEmbeddedPayload(nullptr, korean, memFiles, outErr)) {
+            if (SUCCEEDED(hrCom)) CoUninitialize();
+            return false;
+        }
+    }
+
+    emit(20, korean ? L"기존 실행 중인 새옷 프로세스를 정리하는 중..." : L"Stopping existing saeot processes...");
+    StopExistingSaeotProcessesExceptSelf();
+
+    if (!CreateDirectoriesRecursive(installDir)) {
+        outErr = korean ? (L"설치 폴더를 생성할 수 없습니다: " + installDir)
+                        : (L"Failed to create install directory: " + installDir);
+        if (SUCCEEDED(hrCom)) CoUninitialize();
+        return false;
+    }
+
+    uint64_t totalBytes = 0;
+    if (useStageDir) {
+        for (size_t i = 0; i < stagedRelPaths.size(); ++i) {
+            int pct = 25 + static_cast<int>((i * 45) / std::max<size_t>(1, stagedRelPaths.size()));
+            if (i % 4 == 0 || i + 1 == stagedRelPaths.size()) {
+                emit(pct, (korean ? L"파일 설치 중: " : L"Installing: ") + stagedRelPaths[i]);
+            }
+            const std::wstring src = opts.stageDir + L"\\" + stagedRelPaths[i];
+            const std::wstring dst = installDir + L"\\" + stagedRelPaths[i];
+            if (!CopyFileHotSwapSafe(src, dst)) {
+                outErr = (korean ? L"파일 복사에 실패했습니다: " : L"Failed to copy file: ") + dst;
+                if (SUCCEEDED(hrCom)) CoUninitialize();
+                return false;
+            }
+            WIN32_FILE_ATTRIBUTE_DATA fad{};
+            if (GetFileAttributesExW(dst.c_str(), GetFileExInfoStandard, &fad)) {
+                totalBytes += (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+            }
+        }
+    } else {
+        for (size_t i = 0; i < memFiles.size(); ++i) {
+            int pct = 25 + static_cast<int>((i * 45) / std::max<size_t>(1, memFiles.size()));
+            if (i % 4 == 0 || i + 1 == memFiles.size()) {
+                emit(pct, (korean ? L"파일 설치 중: " : L"Installing: ") + memFiles[i].relPath);
+            }
+            const std::wstring dst = installDir + L"\\" + memFiles[i].relPath;
+            if (!WriteFileHotSwapSafe(dst, memFiles[i].data.data(), memFiles[i].data.size())) {
+                outErr = (korean ? L"파일 쓰기에 실패했습니다: " : L"Failed to write file: ") + dst;
+                if (SUCCEEDED(hrCom)) CoUninitialize();
+                return false;
+            }
+            totalBytes += memFiles[i].data.size();
+        }
+    }
+
+    // Copy saeot_setup.exe bootstrapper into installDir so Windows Settings -> Installed Apps can uninstall cleanly
+    std::wstring setupSrc = opts.setupExePath;
+    if (setupSrc.empty()) {
+        wchar_t selfPath[MAX_PATH * 2]{};
+        if (GetModuleFileNameW(nullptr, selfPath, _countof(selfPath)) > 0) {
+            setupSrc = selfPath;
+        }
+    }
+    if (!setupSrc.empty() && GetFileAttributesW(setupSrc.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        const std::wstring dstSetup = installDir + L"\\saeot_setup.exe";
+        if (_wcsicmp(setupSrc.c_str(), dstSetup.c_str()) != 0) {
+            CopyFileHotSwapSafe(setupSrc, dstSetup);
+        }
+    }
+
+    emit(74, korean ? L"AppContainer / LPAC 및 프로그램 데이터 권한 설정 중..." : L"Configuring AppContainer/LPAC and data ACLs...");
+    for (const wchar_t* dll : { L"\\saeot_hook64.dll", L"\\saeot_hook32.dll", L"\\saeot_hookarm64.dll" }) {
+        std::wstring p = installDir + dll;
+        if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            GrantAppContainerReadExecuteAcl(p);
+        }
+    }
+    const std::wstring progData = GetSaeotDataDir();
+    const std::wstring progLogs = progData + L"\\logs";
+    CreateDirectoriesRecursive(progLogs);
+    RunHiddenProcess(L"icacls \"" + progData + L"\" /grant \"*S-1-5-32-545:(OI)(CI)M\" /Q", 8000);
+    RunHiddenProcess(L"icacls \"" + progLogs + L"\" /grant \"*S-1-5-32-545:(OI)(CI)M\" /grant \"*S-1-15-2-1:(OI)(CI)M\" /grant \"*S-1-15-2-2:(OI)(CI)M\" /Q", 8000);
+
+    emit(84, korean ? L"시스템 설치 경로, PATH 및 시작 메뉴 등록 중..." : L"Registering system install metadata, PATH & shortcut...");
+    RegisterSystemInstallMetadata(installDir, totalBytes);
+    UpdateMachinePath(installDir, true);
+    CreateStartMenuShortcut(installDir);
+
+    if (upgradeReport.valid && !opts.upgradeCli) {
+        SavePendingUpgradeReport(upgradeReport);
+    } else if (opts.upgradeCli) {
+        DeleteFileW(GetPendingUpgradeReportPath().c_str());
+    }
+
+    if (!opts.noStart) {
+        emit(92, korean ? L"saeot_cli install로 자동 시작 등록 및 엔진 시작 중..." : L"Registering startup tasks & starting engine via saeot_cli install...");
+        std::wstring cliPath = installDir + L"\\saeot_cli.exe";
+        if (GetFileAttributesW(cliPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            RunHiddenProcess(L"\"" + cliPath + L"\" install", 25000);
+        }
+    }
+
+    emit(100, korean ? (L"설치 완료: " + installDir) : (L"Installation complete: " + installDir));
+    if (SUCCEEDED(hrCom)) CoUninitialize();
+    return true;
+}
+
+bool PerformSystemUninstall(
+    const SetupOptions& opts,
+    bool korean,
+    const SetupProgressCallback& onProgress,
+    std::wstring& outErr)
+{
+    auto emit = [&](int pct, const std::wstring& msg) {
+        if (onProgress) onProgress(pct, msg);
+    };
+
+    const SaeotInstallStatus inst = QuerySaeotInstallStatus(0);
+    std::wstring installDir = !opts.installDir.empty()
+        ? opts.installDir
+        : (inst.hasOfficialInstallRecord ? inst.registeredInstallDir : GetExecutableDirectory());
+    installDir = NormalizeDirectoryPathW(installDir);
+
+    emit(20, korean ? L"saeot_cli uninstall 실행 중 (엔진 중지 및 순정 복원)..." : L"Running saeot_cli uninstall & restoring native fonts...");
+    std::wstring cliPath = installDir + L"\\saeot_cli.exe";
+    if (GetFileAttributesW(cliPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        RunHiddenProcess(L"\"" + cliPath + L"\" uninstall", 20000);
+    } else {
+        StopExistingSaeotProcessesExceptSelf();
+        NativeRegistryGuard::RestoreNativeWindowsSettings();
+        BroadcastSystemFontRefresh();
+    }
+
+    emit(60, korean ? L"레지스트리, PATH 및 시작 메뉴 항목 정리 중..." : L"Removing registry entries, PATH & Start Menu shortcut...");
+    RemoveSystemInstallMetadata(installDir);
+
+    emit(85, korean ? L"설치된 프로그램 파일 제거 중..." : L"Removing installed files...");
+    WIN32_FIND_DATAW fd{};
+    HANDLE hFind = FindFirstFileW((installDir + L"\\*").c_str(), &fd);
+    if (hFind != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            if (_wcsicmp(fd.cFileName, L"saeot_setup.exe") == 0) continue;
+            std::wstring p = installDir + L"\\" + fd.cFileName;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                DeleteDirectoryRecursiveBestEffort(p);
+            } else {
+                SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+                if (!DeleteFileW(p.c_str())) {
+                    MoveFileExW(p.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+                }
+            }
+        } while (FindNextFileW(hFind, &fd));
+        FindClose(hFind);
+    }
+
+    // Spawn delayed self-cleanup for saeot_setup.exe & empty installDir once bootstrapper exits
+    std::wstring cleanupCmd = L"cmd.exe /c ping -n 4 127.0.0.1 >nul & rmdir /s /q \"" + installDir + L"\"";
+    STARTUPINFOW si{ sizeof(si) };
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(nullptr, cleanupCmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+
+    emit(100, korean ? L"새옷 (saeot) 제거 및 Windows 11 순정 복원이 완료되었습니다."
+                     : L"saeot has been uninstalled and native Windows 11 rendering restored.");
+    (void)outErr;
+    return true;
+}
+
+std::wstring BrowseForFolder(HWND owner, const std::wstring& initialDir) {
+    std::wstring result;
+    IFileOpenDialog* dlg = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_IFileOpenDialog, reinterpret_cast<void**>(&dlg))) && dlg) {
+        DWORD opts = 0;
+        if (SUCCEEDED(dlg->GetOptions(&opts))) {
+            dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        }
+        if (!initialDir.empty()) {
+            IShellItem* initItem = nullptr;
+            if (SUCCEEDED(SHCreateItemFromParsingName(initialDir.c_str(), nullptr, IID_IShellItem, reinterpret_cast<void**>(&initItem))) && initItem) {
+                dlg->SetFolder(initItem);
+                initItem->Release();
+            }
+        }
+        if (SUCCEEDED(dlg->Show(owner))) {
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+                PWSTR path = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
+                    result = path;
+                    CoTaskMemFree(path);
+                }
+                item->Release();
+            }
+        }
+        dlg->Release();
+    }
+    return result;
+}
+
+} // namespace saeot::setup

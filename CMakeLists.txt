@@ -157,10 +157,23 @@ else()
 endif()
 
 # ============================================================================
+# Shared System Setup / Install / Uninstall Core Library
+# Linked by both saeot_setup.exe bootstrapper and WinUI 3 saeot_tray.exe (--setup-wizard)
+# ============================================================================
+add_library(saeot_setup_core STATIC
+    src/setup/setup_core.h
+    src/setup/setup_core.cpp
+)
+target_include_directories(saeot_setup_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(saeot_setup_core PUBLIC saeot_updater saeot_common cabinet ole32 shell32 user32 advapi32)
+
+# ============================================================================
 # Architecture-Specific Executables
 # ============================================================================
-# All 3 architectures (x64, x86, arm64) build standalone saeot_svc, saeot_tray,
-# saeot_cli, and saeot_tests so users on any Windows 11 arch can run natively!
+# All 3 architectures (x64, x86, arm64) build standalone saeot_svc, saeot_cli,
+# saeot_setup (WinUI 3 self-extracting bootstrapper), and saeot_tests.
+# WinUI 3 C++/WinRT saeot_tray.exe is built by src/ui/SaeotWinUI.vcxproj (linked
+# directly against the /MT static libraries built here).
 # x86 additionally builds saeot_helper32 for WoW64 injection from x64/arm64 hosts.
 add_executable(saeot_svc WIN32
     src/service/injector.h
@@ -173,15 +186,6 @@ if(MSVC)
     target_link_options(saeot_svc PRIVATE /MANIFEST:NO)
 endif()
 
-add_executable(saeot_tray WIN32
-    src/tray/main.cpp
-    src/tray/saeot_tray.rc
-)
-target_link_libraries(saeot_tray PRIVATE saeot_engine saeot_updater saeot_common user32 gdi32 shell32 comctl32 dwmapi)
-if(MSVC)
-    target_link_options(saeot_tray PRIVATE /MANIFEST:NO)
-endif()
-
 add_executable(saeot_cli
     src/cli/main.cpp
 )
@@ -191,7 +195,7 @@ add_executable(saeot_setup WIN32
     src/setup/main.cpp
     src/setup/saeot_setup.rc
 )
-target_link_libraries(saeot_setup PRIVATE saeot_updater saeot_common cabinet comctl32 dwmapi ole32 shell32 user32 gdi32 advapi32)
+target_link_libraries(saeot_setup PRIVATE saeot_setup_core saeot_updater saeot_common cabinet dwmapi ole32 shell32 user32 gdi32 advapi32)
 if(MSVC)
     target_link_options(saeot_setup PRIVATE /MANIFEST:NO)
 endif()
@@ -199,7 +203,7 @@ endif()
 add_executable(saeot_tests
     tests/saeot_tests.cpp
 )
-target_link_libraries(saeot_tests PRIVATE saeot_engine saeot_updater saeot_common user32 gdi32 dwrite uxtheme)
+target_link_libraries(saeot_tests PRIVATE saeot_engine saeot_setup_core saeot_updater saeot_common user32 gdi32 dwrite uxtheme)
 add_dependencies(saeot_tests ${SAEOT_HOOK_NAME})
 
 if(SAEOT_ARCH_X86)

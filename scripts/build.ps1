@@ -71,6 +71,20 @@ if (-not $VsDevCmd) {
 
 $VsRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $VsDevCmd))
 $MsvcLatest = Get-ChildItem (Join-Path $VsRoot "VC\Tools\MSVC") -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+$MsBuildExe = Join-Path $VsRoot "MSBuild\Current\Bin\amd64\MSBuild.exe"
+if (-not (Test-Path $MsBuildExe)) { $MsBuildExe = Join-Path $VsRoot "MSBuild\Current\Bin\MSBuild.exe" }
+$WinUiProj  = Join-Path $Root "src\ui\SaeotWinUI.vcxproj"
+
+# Detect matching MSVC PlatformToolset (v145 for VS 2026 / v143 for VS 2022) & latest Windows 11 SDK
+$DetectedToolset = "v143"
+if (Test-Path (Join-Path $VsRoot "MSBuild\Microsoft\VC\v180\Platforms\x64\PlatformToolsets\v145")) {
+    $DetectedToolset = "v145"
+} elseif (Test-Path (Join-Path $VsRoot "MSBuild\Microsoft\VC\v170\Platforms\x64\PlatformToolsets\v143")) {
+    $DetectedToolset = "v143"
+}
+$WinSdkLatest = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" -Directory -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^10\.0\.\d+\.\d+$' } | Sort-Object Name -Descending | Select-Object -First 1
+$WinSdkVer = if ($WinSdkLatest) { $WinSdkLatest.Name } else { "10.0.26100.0" }
 
 function Test-MsvcArchAvailable($TargetArch) {
     if (-not $MsvcLatest) { return $false }
@@ -166,7 +180,7 @@ function Build-TargetArch($TargetArch) {
         "x86"   { "saeot_hook32.dll" }
         "arm64" { "saeot_hookarm64.dll" }
     }
-    $Files = @($HookDll, "saeot_svc.exe", "saeot_tray.exe", "saeot_cli.exe", "saeot_tests.exe")
+    $Files = @($HookDll, "saeot_svc.exe", "saeot_cli.exe", "saeot_tests.exe")
     if ($TargetArch -eq "x86") { $Files += "saeot_helper32.exe" }
 
     foreach ($f in $Files) {
@@ -175,6 +189,43 @@ function Build-TargetArch($TargetArch) {
             Copy-ArtifactSafe $src (Join-Path $ArchDist $f)
         }
     }
+
+    # Build WinUI 3 C++/WinRT Self-Contained UI (saeot_tray.exe + Windows App Runtime)
+    if ((Test-Path $WinUiProj) -and (Test-Path $MsBuildExe)) {
+        $MsbPlat = switch ($TargetArch) {
+            "x64"   { "x64" }
+            "x86"   { "Win32" }
+            "arm64" { "ARM64" }
+        }
+        $isBetaNum = if ($EffectiveChannel -eq "beta") { "1" } else { "0" }
+        Write-Host "--- Building WinUI 3 C++/WinRT UI [$TargetArch / $Config / $DetectedToolset / SDK $WinSdkVer] ---" -ForegroundColor Cyan
+        & $MsBuildExe $WinUiProj /restore /t:Build `
+            "/p:Configuration=$Config" `
+            "/p:Platform=$MsbPlat" `
+            "/p:PlatformToolset=$DetectedToolset" `
+            "/p:WindowsTargetPlatformVersion=$WinSdkVer" `
+            "/p:SaeotFullVersion=$Version" `
+            "/p:SaeotBuildChannel=$EffectiveChannel" `
+            "/p:SaeotIsBetaBuild=$isBetaNum" `
+            /m /v:minimal
+        if ($LASTEXITCODE -ne 0) {
+            throw "WinUI 3 build failed for $TargetArch (exit code $LASTEXITCODE)"
+        }
+
+        $WinUiOut = Join-Path $Root "build\winui\$TargetArch-$Config"
+        $SkipExts = @(".pdb", ".lib", ".exp", ".winmd", ".xml", ".ilk", ".iobj", ".ipdb", ".recipe", ".lastbuildstate")
+        foreach ($wf in (Get-ChildItem $WinUiOut -Recurse -File)) {
+            if ($SkipExts -contains $wf.Extension.ToLower()) { continue }
+            $rel = $wf.FullName.Substring($WinUiOut.Length).TrimStart('\', '/')
+            Copy-ArtifactSafe $wf.FullName (Join-Path $ArchDist $rel)
+        }
+        # Mirror saeot_tray.exe into CMake build dir too so running build\<arch>\saeot_tests.exe finds it
+        $winUiExe = Join-Path $WinUiOut "saeot_tray.exe"
+        if (Test-Path $winUiExe) {
+            Copy-ArtifactSafe $winUiExe (Join-Path $BuildDir "saeot_tray.exe")
+        }
+    }
+
     if (Test-Path $LangSrcDir) {
         $archLang = Join-Path $ArchDist "lang"
         New-Item -ItemType Directory -Force -Path $archLang | Out-Null
@@ -206,8 +257,9 @@ if ($BuiltArchs.Count -eq 0) {
 # Populate top-level dist\ for immediate local execution on the host PC (x64 primary + x86 WoW64 helper)
 $HostPrimary = if ($BuiltArchs -contains "x64") { "x64" } elseif ($BuiltArchs -contains "arm64") { "arm64" } else { "x86" }
 $PrimaryDist = Join-Path $DistDir $HostPrimary
-foreach ($item in Get-ChildItem $PrimaryDist -File) {
-    Copy-ArtifactSafe $item.FullName (Join-Path $DistDir $item.Name)
+foreach ($item in (Get-ChildItem $PrimaryDist -Recurse -File)) {
+    $rel = $item.FullName.Substring($PrimaryDist.Length).TrimStart('\', '/')
+    Copy-ArtifactSafe $item.FullName (Join-Path $DistDir $rel)
 }
 if ($BuiltArchs -contains "x86") {
     foreach ($f in @("saeot_hook32.dll", "saeot_helper32.exe")) {

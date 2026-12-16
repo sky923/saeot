@@ -1,0 +1,8 @@
+namespace SaeotWinUI
+{
+    [default_interface]
+    runtimeclass SetupWindow : Microsoft.UI.Xaml.Window
+    {
+        SetupWindow();
+    }
+}

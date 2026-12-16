@@ -1,0 +1,1595 @@
+#include "pch.h"
+#include "TrayBackend.h"
+
+#include <dwmapi.h>
+#include <shobjidl.h>
+#include <uxtheme.h>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <thread>
+
+#pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "uxtheme.lib")
+
+namespace saeot::ui {
+
+namespace {
+
+constexpr UINT WM_TRAYICON              = WM_APP + 100;
+constexpr UINT WM_UPD_BG_RESULT         = WM_APP + 110;
+constexpr UINT WM_SHOW_POST_UPGRADE_RPT = WM_APP + 114;
+constexpr UINT WM_SYNC_UI_THEME         = WM_APP + 115;
+constexpr UINT WM_SYNC_UPDATE_CHANNEL   = WM_APP + 116;
+constexpr UINT WM_OPEN_PREVIEW_FROM_CLI = WM_APP + 117;
+
+constexpr UINT     kTrayIconId       = 1;
+constexpr UINT_PTR kSyncTimerId      = 10;
+constexpr UINT_PTR kTrayRetryTimerId = 11;
+constexpr UINT_PTR kBgUpdateTimerId  = 12;
+constexpr int      kHotkeyEmergency  = 9001;
+constexpr wchar_t  kAppUserModelId[] = L"saeot.Desktop";
+
+enum MenuCmd : UINT {
+    kCmdToggleActive  = 1001,
+    kCmdOpenPreview   = 1002,
+    kCmdEmergencyStop = 1020,
+    kCmdStopAll       = 1021,
+    kCmdShowDiagLog   = 1045,
+    kCmdShowTerms     = 1046,
+    kCmdCheckUpdate   = 1047
+};
+
+enum class PreferredAppMode : int {
+    Default    = 0,
+    AllowDark  = 1,
+    ForceDark  = 2,
+    ForceLight = 3
+};
+
+struct BgUpdatePayload {
+    uint32_t          seq           = 0;
+    bool              notifyBalloon = false;
+    UpdateCheckResult result{};
+};
+
+TrayBackendState g_be;
+UINT g_wmTaskbarCreated = 0;
+
+void SetUxThemePreferredAppMode(PreferredAppMode mode) noexcept {
+    HMODULE hUx = GetModuleHandleW(L"uxtheme.dll");
+    if (!hUx) hUx = LoadLibraryW(L"uxtheme.dll");
+    if (!hUx) return;
+    using FnSetPreferredAppMode = int(WINAPI*)(int);
+    using FnFlushMenuThemes     = void(WINAPI*)();
+    auto pSet   = reinterpret_cast<FnSetPreferredAppMode>(GetProcAddress(hUx, MAKEINTRESOURCEA(135)));
+    auto pFlush = reinterpret_cast<FnFlushMenuThemes>(GetProcAddress(hUx, MAKEINTRESOURCEA(136)));
+    if (pSet) pSet(static_cast<int>(mode));
+    if (pFlush) pFlush();
+}
+
+// Anti-bounce + cross-process control lock guard
+class ScopedBackendActionGuard {
+public:
+    ScopedBackendActionGuard(int actionId, ULONGLONG cooldownMs, bool acquireControlLock = true)
+        : m_actionId(actionId)
+    {
+        if (g_be.uiActionBusy || g_be.shuttingDownTray) return;
+        const ULONGLONG now = GetTickCount64();
+        if (actionId != 0 && cooldownMs > 0 &&
+            g_be.lastActionId == actionId &&
+            now >= g_be.lastActionTick &&
+            (now - g_be.lastActionTick) < cooldownMs) {
+            return;
+        }
+        g_be.uiActionBusy = true;
+        m_active = true;
+        if (acquireControlLock) {
+            m_controlLock.Acquire(kMutexControlName, 5000);
+        }
+    }
+
+    ~ScopedBackendActionGuard() {
+        if (!m_active) return;
+        m_controlLock.Unlock();
+        g_be.lastActionId   = m_actionId;
+        g_be.lastActionTick = GetTickCount64();
+        g_be.uiActionBusy   = false;
+    }
+
+    bool IsEntered() const noexcept { return m_active; }
+
+private:
+    int              m_actionId = 0;
+    bool             m_active   = false;
+    ScopedNamedMutex m_controlLock;
+};
+
+HICON CreateStatusBadgeIcon(COLORREF bgColor, bool isWarning, bool isActive, int S = 32) {
+    HDC screenDC = GetDC(nullptr);
+    HDC memDC = CreateCompatibleDC(screenDC);
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = S;
+    bmi.bmiHeader.biHeight      = -S;
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    uint8_t* bits = nullptr;
+    HBITMAP hColor = CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
+    HBITMAP hMask  = CreateBitmap(S, S, 1, 1, nullptr);
+
+    HICON result = nullptr;
+    if (hColor && bits && hMask) {
+        std::memset(bits, 0, static_cast<size_t>(S) * static_cast<size_t>(S) * 4u);
+        const uint8_t bgR = GetRValue(bgColor);
+        const uint8_t bgG = GetGValue(bgColor);
+        const uint8_t bgB = GetBValue(bgColor);
+
+        const float scale = static_cast<float>(S) / 32.0f;
+        const float half = 13.5f * scale;
+        const float rad  = 7.0f * scale;
+        const float cx   = (static_cast<float>(S) - 1.0f) * 0.5f;
+        const float cy   = (static_cast<float>(S) - 1.0f) * 0.5f;
+
+        for (int y = 0; y < S; ++y) {
+            for (int x = 0; x < S; ++x) {
+                float dx = std::fabs(static_cast<float>(x) - cx) - (half - rad);
+                float dy = std::fabs(static_cast<float>(y) - cy) - (half - rad);
+                float dist = std::sqrt(std::max(dx, 0.0f) * std::max(dx, 0.0f) +
+                                       std::max(dy, 0.0f) * std::max(dy, 0.0f)) +
+                             std::min(std::max(dx, dy), 0.0f) - rad;
+                float alpha = std::clamp(0.5f - dist, 0.0f, 1.0f);
+                if (alpha <= 0.0f) continue;
+
+                float shade = 1.05f - 0.12f * (static_cast<float>(y) / static_cast<float>(S));
+                uint8_t r = static_cast<uint8_t>(std::clamp(static_cast<int>(bgR * shade), 0, 255));
+                uint8_t g = static_cast<uint8_t>(std::clamp(static_cast<int>(bgG * shade), 0, 255));
+                uint8_t b = static_cast<uint8_t>(std::clamp(static_cast<int>(bgB * shade), 0, 255));
+                uint8_t a = static_cast<uint8_t>(std::lround(alpha * 255.0f));
+
+                uint8_t* p = bits + (y * S + x) * 4;
+                p[0] = b; p[1] = g; p[2] = r; p[3] = a;
+            }
+        }
+
+        auto setWhitePx = [&](int x, int y, uint8_t a = 255) {
+            if (x < 0 || x >= S || y < 0 || y >= S) return;
+            uint8_t* p = bits + (y * S + x) * 4;
+            uint32_t fg = isActive ? 255u : (isWarning ? 255u : 230u);
+            uint32_t inv = 255u - a;
+            p[0] = static_cast<uint8_t>((fg * a + p[0] * inv) / 255u);
+            p[1] = static_cast<uint8_t>((fg * a + p[1] * inv) / 255u);
+            p[2] = static_cast<uint8_t>((fg * a + p[2] * inv) / 255u);
+            p[3] = std::max(p[3], a);
+        };
+
+        if (isWarning) {
+            const int x0 = static_cast<int>(std::lround(14.0f * scale));
+            const int x1 = static_cast<int>(std::lround(17.0f * scale));
+            const int barY0 = static_cast<int>(std::lround(7.0f * scale));
+            const int barY1 = static_cast<int>(std::lround(18.0f * scale));
+            const int dotY0 = static_cast<int>(std::lround(21.0f * scale));
+            const int dotY1 = static_cast<int>(std::lround(24.0f * scale));
+            for (int y = barY0; y <= barY1; ++y)
+                for (int x = x0; x <= x1; ++x) setWhitePx(x, y, 255);
+            for (int y = dotY0; y <= dotY1; ++y)
+                for (int x = x0; x <= x1; ++x) setWhitePx(x, y, 255);
+        } else {
+            bool glyphDrawn = false;
+            HFONT hGlyphFont = CreateFontW(
+                -static_cast<int>(std::lround(22.0f * scale)), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                HANGUL_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                DEFAULT_PITCH | FF_SWISS, L"Malgun Gothic");
+            if (hGlyphFont) {
+                HGDIOBJ oldF = SelectObject(memDC, hGlyphFont);
+                GLYPHMETRICS gm{};
+                MAT2 mat{};
+                mat.eM11.value = 1;
+                mat.eM22.value = 1;
+                DWORD bufSz = GetGlyphOutlineW(memDC, 0xC637u /* 옷 */, GGO_GRAY8_BITMAP, &gm, 0, nullptr, &mat);
+                if (bufSz != GDI_ERROR && bufSz > 0 && gm.gmBlackBoxX > 0 && gm.gmBlackBoxY > 0) {
+                    std::vector<uint8_t> gbuf(bufSz);
+                    if (GetGlyphOutlineW(memDC, 0xC637u, GGO_GRAY8_BITMAP, &gm, bufSz, gbuf.data(), &mat) != GDI_ERROR) {
+                        const int gw = static_cast<int>(gm.gmBlackBoxX);
+                        const int gh = static_cast<int>(gm.gmBlackBoxY);
+                        const int stride = (gw + 3) & ~3;
+                        const int ox = (S - gw) / 2;
+                        const int oy = (S - gh) / 2;
+                        for (int gy = 0; gy < gh; ++gy) {
+                            for (int gx = 0; gx < gw; ++gx) {
+                                uint8_t v = gbuf[static_cast<size_t>(gy) * static_cast<size_t>(stride) + static_cast<size_t>(gx)];
+                                if (v == 0) continue;
+                                float cov = std::clamp(static_cast<float>(v) / 64.0f, 0.0f, 1.0f);
+                                float boosted = std::pow(cov, 0.78f);
+                                setWhitePx(ox + gx, oy + gy, static_cast<uint8_t>(std::lround(boosted * 255.0f)));
+                            }
+                        }
+                        glyphDrawn = true;
+                    }
+                }
+                SelectObject(memDC, oldF);
+                DeleteObject(hGlyphFont);
+            }
+            if (!glyphDrawn) {
+                for (int y = 5; y <= 26; ++y) {
+                    for (int x = 6; x <= 25; ++x) {
+                        float fx = static_cast<float>(x);
+                        float fy = static_cast<float>(y);
+                        float ringD = std::fabs(std::hypot(fx - 15.5f, fy - 9.2f) - 3.3f);
+                        bool stemV  = (x >= 14 && x <= 16 && y >= 13 && y <= 16);
+                        bool barH   = (y >= 15 && y <= 17 && x >= 7 && x <= 24);
+                        float legD  = 99.0f;
+                        if (y >= 19 && y <= 25) {
+                            float t = (fy - 19.0f) / 6.0f;
+                            legD = std::min(std::fabs(fx - (15.5f - t * 6.0f)),
+                                            std::fabs(fx - (15.5f + t * 6.0f)));
+                        }
+                        float d = std::min(ringD, legD);
+                        if (stemV || barH) setWhitePx(x, y, 255);
+                        else if (d < 1.55f) {
+                            float cov = std::clamp((1.55f - d) / 0.85f, 0.0f, 1.0f);
+                            setWhitePx(x, y, static_cast<uint8_t>(cov * 255.0f));
+                        }
+                    }
+                }
+            }
+        }
+
+        ICONINFO ii{};
+        ii.fIcon    = TRUE;
+        ii.hbmMask  = hMask;
+        ii.hbmColor = hColor;
+        result = CreateIconIndirect(&ii);
+    }
+
+    if (hMask)  DeleteObject(hMask);
+    if (hColor) DeleteObject(hColor);
+    if (memDC)  DeleteDC(memDC);
+    if (screenDC) ReleaseDC(nullptr, screenDC);
+    return result ? result : LoadIconW(nullptr, IDI_APPLICATION);
+}
+
+HICON GetIconForState(TrayVisualState st) noexcept {
+    switch (st) {
+        case kVisualActive:   return g_be.iconActive;
+        case kVisualInactive: return g_be.iconInactive;
+        default:              return g_be.iconStopped;
+    }
+}
+
+std::wstring BuildTrayTooltip(TrayVisualState st) {
+    if (st == kVisualActive) {
+        std::wstring pName = PresetToName(static_cast<SaeotPreset>(g_be.editingCfg.preset));
+        std::wstring priv  = IsServiceElevated() ? i18n::Tr("tray.priv.admin") : i18n::Tr("tray.priv.user");
+        return i18n::TrFmt("tray.tip.active", pName.c_str(), priv.c_str());
+    }
+    if (st == kVisualInactive) {
+        return i18n::Tr("tray.tip.inactive");
+    }
+    return i18n::Tr("tray.tip.stopped");
+}
+
+bool EnsureTrayIconAdded() {
+    if (!g_be.hwndTray || !IsWindow(g_be.hwndTray)) return false;
+
+    TrayVisualState st = QueryVisualState();
+    g_be.lastVisualState = st;
+
+    g_be.nid = {};
+    g_be.nid.cbSize           = sizeof(g_be.nid);
+    g_be.nid.hWnd             = g_be.hwndTray;
+    g_be.nid.uID              = kTrayIconId;
+    g_be.nid.uFlags           = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    g_be.nid.uCallbackMessage = WM_TRAYICON;
+    g_be.nid.hIcon            = GetIconForState(st);
+    wcsncpy_s(g_be.nid.szTip, BuildTrayTooltip(st).c_str(), _TRUNCATE);
+
+    if (Shell_NotifyIconW(NIM_ADD, &g_be.nid)) {
+        g_be.trayIconAdded = true;
+        KillTimer(g_be.hwndTray, kTrayRetryTimerId);
+        return true;
+    }
+
+    g_be.trayIconAdded = false;
+    SetTimer(g_be.hwndTray, kTrayRetryTimerId, 500, nullptr);
+    return false;
+}
+
+void HandleAsyncUpdateResult(LPARAM lParam) {
+    auto* payload = reinterpret_cast<BgUpdatePayload*>(lParam);
+    if (!payload) return;
+
+    bool accepted      = false;
+    bool notify        = false;
+    bool runFollowUp   = false;
+    bool followBalloon = false;
+    std::wstring latestTag;
+    {
+        std::lock_guard<std::mutex> lock(g_be.updateMutex);
+        g_be.updateCheckInFlight = false;
+        if (g_be.pendingForceUpdateCheck) {
+            runFollowUp = true;
+            followBalloon = g_be.pendingForceUpdateBalloon;
+            g_be.pendingForceUpdateCheck   = false;
+            g_be.pendingForceUpdateBalloon = false;
+        } else if (payload->seq == g_be.updateCheckSeq) {
+            g_be.lastUpdateCheckTick = GetTickCount64();
+            g_be.cachedUpdate        = payload->result;
+            g_be.hasCachedUpdate     = true;
+            accepted = true;
+            if (payload->notifyBalloon && payload->result.ok && payload->result.updateAvailable) {
+                notify = true;
+                latestTag = payload->result.latestTag;
+            }
+        }
+    }
+    if (accepted) {
+        if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+        if (notify) {
+            ShowTrayBalloon(
+                i18n::Tr("balloon.upd_avail.title"),
+                i18n::TrFmt("balloon.upd_avail.msg", latestTag.c_str()),
+                NIIF_INFO);
+        }
+    }
+    delete payload;
+    if (runFollowUp && !g_be.shuttingDownTray) {
+        TriggerAsyncUpdateCheck(followBalloon, /*forceCheck=*/true);
+    }
+}
+
+void TriggerInstantRevertInternal(RevertNotifyMode mode) {
+    const bool isEmergency = (mode == RevertNotifyMode::kEmergency || mode == RevertNotifyMode::kStopAll);
+    g_be.generalSettings.enabled = false;
+    SaveEnabledStateToIni(false);
+    if (g_be.shared.IsValid()) {
+        if (isEmergency) g_be.shared.TriggerEmergencyKill();
+        else             g_be.shared.SetEnabled(false);
+    }
+    NativeRegistryGuard::RestoreNativeWindowsSettings();
+    BroadcastSystemFontRefresh();
+    UpdateTrayIconAndTitle();
+
+    if (mode == RevertNotifyMode::kEmergency) {
+        LogMessage(L"Tray", L"Emergency Kill triggered. Reverted to native Windows rendering.");
+        ShowTrayBalloon(i18n::Tr("balloon.kill.title"), i18n::Tr("balloon.kill.msg"), NIIF_WARNING);
+    } else if (mode == RevertNotifyMode::kStopAll) {
+        LogMessage(L"Tray", L"Full shutdown requested. Stopping background engine and tray.");
+        ShowTrayBalloon(i18n::Tr("balloon.stop_all.title"), i18n::Tr("balloon.stop_all.msg"), NIIF_INFO);
+    } else {
+        ShowTrayBalloon(i18n::Tr("balloon.off.title"), i18n::Tr("balloon.off.msg"), NIIF_INFO);
+    }
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+}
+
+void EnableMacOSRenderingInternal() {
+    g_be.generalSettings.enabled = true;
+    PersistCurrentSettings();
+    LaunchBackgroundServiceIfNeeded();
+    if (!g_be.shared.IsValid()) {
+        g_be.shared.CreateOrOpen(false);
+    }
+    if (g_be.shared.IsValid()) {
+        g_be.shared.UpdateConfig(g_be.editingCfg);
+        g_be.shared.SetTraceLogEnabled(g_be.generalSettings.enableTraceLog);
+        g_be.shared.SetChromiumBoostMode(g_be.generalSettings.chromiumBoostMode);
+        g_be.shared.SetEnabled(true);
+    }
+    if (g_be.editingCfg.forceDisableClearType) {
+        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
+    }
+    BroadcastSystemFontRefresh();
+    UpdateTrayIconAndTitle();
+
+    if (IsServiceRunning()) {
+        ShowTrayBalloon(
+            i18n::Tr("balloon.active.title"),
+            IsServiceElevated() ? i18n::Tr("balloon.active.admin") : i18n::Tr("balloon.active.user"),
+            NIIF_INFO);
+    } else {
+        ShowTrayBalloon(
+            i18n::Tr("balloon.svc_fail.title"),
+            i18n::Tr("balloon.svc_fail.msg"),
+            NIIF_WARNING);
+    }
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+}
+
+void ShowContextMenu(HWND hwnd) {
+    if (g_be.shuttingDownTray || g_be.uiActionBusy) return;
+    SyncUiThemeState(false);
+    SetUxThemePreferredAppMode(g_be.trayMenuDarkMode ? PreferredAppMode::ForceDark : PreferredAppMode::ForceLight);
+
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+
+    TrayVisualState st = QueryVisualState();
+    std::wstring statusHdr;
+    if (st == kVisualActive) {
+        std::wstring pName = PresetToName(static_cast<SaeotPreset>(g_be.editingCfg.preset));
+        statusHdr = i18n::TrFmt("menu.status.active", pName.c_str());
+    } else if (st == kVisualInactive) {
+        statusHdr = i18n::Tr("menu.status.inactive");
+    } else {
+        statusHdr = i18n::Tr("menu.status.stopped");
+    }
+
+    AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, statusHdr.c_str());
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+    std::wstring toggleStr = (st == kVisualActive) ? i18n::Tr("menu.toggle.off") : i18n::Tr("menu.toggle.on");
+    AppendMenuW(menu, MF_STRING, kCmdToggleActive, toggleStr.c_str());
+    AppendMenuW(menu, MF_STRING, kCmdOpenPreview, i18n::Tr("menu.open_settings").c_str());
+    {
+        std::lock_guard<std::mutex> lock(g_be.updateMutex);
+        if (g_be.hasCachedUpdate && g_be.cachedUpdate.ok && g_be.cachedUpdate.updateAvailable) {
+            std::wstring updMenuStr = i18n::TrFmt("menu.update_avail", g_be.cachedUpdate.latestVersion.c_str());
+            AppendMenuW(menu, MF_STRING, kCmdCheckUpdate, updMenuStr.c_str());
+        }
+    }
+    RefreshDiagFailureStatus(false);
+    std::wstring diagMenuStr = (g_be.diagFailureCount > 0)
+        ? i18n::TrFmt("menu.diag_alert", g_be.diagFailureCount)
+        : i18n::Tr("menu.diag");
+    AppendMenuW(menu, MF_STRING, kCmdShowDiagLog, diagMenuStr.c_str());
+    AppendMenuW(menu, MF_STRING, kCmdShowTerms, i18n::Tr("menu.terms").c_str());
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kCmdEmergencyStop, i18n::Tr("menu.emergency").c_str());
+    AppendMenuW(menu, MF_STRING, kCmdStopAll,       i18n::Tr("menu.stop_all").c_str());
+
+    POINT pt{};
+    GetCursorPos(&pt);
+    SetForegroundWindow(hwnd);
+    TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, nullptr);
+    DestroyMenu(menu);
+
+    if (g_be.trayMenuDarkMode != g_be.uiDarkMode) {
+        SetUxThemePreferredAppMode(g_be.uiDarkMode ? PreferredAppMode::ForceDark : PreferredAppMode::ForceLight);
+    }
+}
+
+bool LoadPreviewFont() {
+    if (g_be.previewFaceKey != 0) return true;
+    g_be.previewEngine.Initialize();
+    const wchar_t* candidates[] = {
+        L"C:\\Windows\\Fonts\\malgun.ttf",
+        L"C:\\Windows\\Fonts\\segoeui.ttf",
+        L"C:\\Windows\\Fonts\\arial.ttf"
+    };
+    for (const wchar_t* p : candidates) {
+        if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) {
+            uint64_t key = ComputeFontKeyHash(p, wcslen(p) * sizeof(wchar_t), 0xA11CE01ULL);
+            if (g_be.previewEngine.LoadFaceFromFile(key, p, 0)) {
+                g_be.previewFaceKey = key;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (g_wmTaskbarCreated != 0 && msg == g_wmTaskbarCreated) {
+        g_be.trayIconAdded = false;
+        EnsureTrayIconAdded();
+        UpdateTrayIconAndTitle();
+        return 0;
+    }
+
+    switch (msg) {
+        case WM_TIMER: {
+            if (wParam == kTrayRetryTimerId) {
+                EnsureTrayIconAdded();
+                return 0;
+            }
+            if (wParam == kBgUpdateTimerId) {
+                KillTimer(hwnd, kBgUpdateTimerId);
+                if (!g_be.bgUpdateChecked) {
+                    g_be.bgUpdateChecked = true;
+                    TriggerAsyncUpdateCheck(/*notifyBalloon=*/true, /*forceCheck=*/false);
+                }
+                return 0;
+            }
+            if (wParam == kSyncTimerId) {
+                if (!g_be.trayIconAdded) EnsureTrayIconAdded();
+                if (!g_be.shared.IsValid()) g_be.shared.OpenExisting(false);
+
+                LONG curGen = g_be.shared.IsValid() ? g_be.shared.Get()->generation : -1;
+                if (g_be.shared.IsValid() && g_be.shared.Get()->trayPid == 0) {
+                    InterlockedExchange(&g_be.shared.Get()->trayPid, static_cast<LONG>(GetCurrentProcessId()));
+                }
+
+                TrayVisualState curSt = QueryVisualState();
+                LONG curProcs = g_be.shared.IsValid() ? g_be.shared.Get()->activeHookedProcesses : 0;
+                LONG curEbdtCached = g_be.shared.IsValid() ? g_be.shared.Get()->ebdtCachedMirrors : 0;
+                LONG64 curEbdtHits = g_be.shared.IsValid() ? g_be.shared.Get()->totalEbdtMirrorRedirects : 0;
+                bool stateOrGenChanged = (curGen != g_be.lastObservedGen) || (curSt != g_be.lastVisualState);
+                bool countersChanged = (curProcs != g_be.lastHookedProcs) ||
+                                       (curEbdtCached != g_be.lastEbdtCached) ||
+                                       (curEbdtHits != g_be.lastEbdtHits);
+                bool notifyUi = false;
+
+                if (stateOrGenChanged) {
+                    g_be.lastObservedGen = curGen;
+                    g_be.lastHookedProcs = curProcs;
+                    g_be.lastEbdtCached  = curEbdtCached;
+                    g_be.lastEbdtHits    = curEbdtHits;
+
+                    if (g_be.shared.IsValid()) {
+                        const uint32_t oldTier = ComputeHanjaBoostTier(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
+                        g_be.editingCfg = g_be.shared.Get()->config;
+                        g_be.generalSettings.chromiumBoostMode = g_be.shared.GetChromiumBoostMode();
+                        const uint32_t newTier = ComputeHanjaBoostTier(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
+                        if (newTier != oldTier) g_be.ebdtSummaryLoaded = false;
+                    }
+
+                    std::wstring diskLang = LoadLanguageFromIni();
+                    if (diskLang != g_be.generalSettings.language) {
+                        g_be.generalSettings.language = diskLang;
+                        i18n::SetLanguage(diskLang);
+                        RegisterProductNotificationIdentity(false);
+                        if (g_be.callbacks.onLanguageChanged) g_be.callbacks.onLanguageChanged();
+                    }
+                    std::wstring diskTheme = LoadUiThemeFromIni();
+                    if (diskTheme != g_be.generalSettings.uiTheme) {
+                        g_be.generalSettings.uiTheme = diskTheme;
+                        SyncUiThemeState(true);
+                    }
+                    UpdateTrayIconAndTitle();
+                    notifyUi = true;
+                } else if (countersChanged) {
+                    g_be.lastHookedProcs = curProcs;
+                    g_be.lastEbdtCached  = curEbdtCached;
+                    g_be.lastEbdtHits    = curEbdtHits;
+                    notifyUi = true;
+                }
+
+                if (RefreshDiagFailureStatus(true)) {
+                    notifyUi = true;
+                }
+
+                const std::wstring diskThemeNow = LoadUiThemeFromIni();
+                if (diskThemeNow != g_be.generalSettings.uiTheme) {
+                    g_be.generalSettings.uiTheme = diskThemeNow;
+                    SyncUiThemeState(true);
+                } else if (g_be.generalSettings.uiTheme == L"auto") {
+                    SyncUiThemeState(false);
+                }
+
+                const SaeotUpdateChannel diskChNow = LoadUpdateChannelFromIni();
+                if (diskChNow != g_be.generalSettings.updateChannel) {
+                    g_be.generalSettings.updateChannel = diskChNow;
+                    TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, /*forceCheck=*/true);
+                    notifyUi = true;
+                }
+
+                if (notifyUi && g_be.callbacks.onStateChanged) {
+                    g_be.callbacks.onStateChanged();
+                }
+            }
+            return 0;
+        }
+        case WM_UPD_BG_RESULT:
+            HandleAsyncUpdateResult(lParam);
+            return 0;
+        case WM_SYNC_UI_THEME:
+            g_be.generalSettings.uiTheme = LoadUiThemeFromIni();
+            SyncUiThemeState(true);
+            return 0;
+        case WM_SYNC_UPDATE_CHANNEL: {
+            const SaeotUpdateChannel diskCh = LoadUpdateChannelFromIni();
+            g_be.generalSettings.updateChannel = diskCh;
+            TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, /*forceCheck=*/true);
+            if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+            return 0;
+        }
+        case WM_SETTINGCHANGE: {
+            const wchar_t* area = reinterpret_cast<const wchar_t*>(lParam);
+            if (!area || _wcsicmp(area, L"ImmersiveColorSet") == 0) {
+                SyncUiThemeState(false);
+            }
+            return 0;
+        }
+        case WM_OPEN_PREVIEW_FROM_CLI:
+            if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Rendering);
+            return 0;
+        case WM_SHOW_POST_UPGRADE_RPT: {
+            if (g_be.pendingUpgradeReport.valid) {
+                PendingUpgradeReport rpt = g_be.pendingUpgradeReport;
+                g_be.pendingUpgradeReport.valid = false;
+                const auto stillAlive = FilterStillRunningHookedProcesses(rpt.preUpgradeHooked);
+                const std::wstring verStr = rpt.toVersion.empty() ? std::wstring(kAppVersionW) : rpt.toVersion;
+                if (stillAlive.empty()) {
+                    ShowTrayBalloon(
+                        i18n::Tr("balloon.upd_done.title"),
+                        i18n::TrFmt("balloon.upd_done.msg_none", verStr.c_str()),
+                        NIIF_INFO);
+                } else {
+                    ShowTrayBalloon(
+                        i18n::Tr("balloon.upd_done.title"),
+                        i18n::TrFmt("balloon.upd_done.msg_restart", verStr.c_str(), stillAlive.size()),
+                        NIIF_INFO);
+                }
+                if (g_be.callbacks.onShowPostUpgradeReport) {
+                    g_be.callbacks.onShowPostUpgradeReport(rpt);
+                }
+            }
+            return 0;
+        }
+        case WM_DISPLAYCHANGE: {
+            const ULONGLONG now = GetTickCount64();
+            if (g_be.lastDisplayChangeTick != 0 && now >= g_be.lastDisplayChangeTick &&
+                (now - g_be.lastDisplayChangeTick) < 400ULL) {
+                return 0;
+            }
+            g_be.lastDisplayChangeTick = now;
+            if (g_be.shared.IsValid() && g_be.shared.IsRenderingActive()) {
+                g_be.shared.NotifyDisplayChanged();
+                BroadcastSystemFontRefresh();
+            }
+            if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+            return 0;
+        }
+        case WM_HOTKEY:
+            if (wParam == kHotkeyEmergency) {
+                ActionEmergencyRevert();
+            }
+            return 0;
+        case WM_TRAYICON:
+            if (g_be.shuttingDownTray) return 0;
+            if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
+                ShowContextMenu(hwnd);
+            } else if (lParam == WM_LBUTTONDBLCLK) {
+                if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Rendering);
+            }
+            return 0;
+        case WM_COMMAND:
+            if (g_be.shuttingDownTray) return 0;
+            switch (LOWORD(wParam)) {
+                case kCmdToggleActive:
+                    ActionToggleActive();
+                    break;
+                case kCmdOpenPreview:
+                    if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Rendering);
+                    break;
+                case kCmdCheckUpdate:
+                    if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Updates);
+                    break;
+                case kCmdShowDiagLog:
+                    if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Diagnostics);
+                    break;
+                case kCmdShowTerms:
+                    if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::General);
+                    break;
+                case kCmdEmergencyStop:
+                    ActionEmergencyRevert();
+                    break;
+                case kCmdStopAll:
+                    ActionStopAllAndExit();
+                    break;
+            }
+            return 0;
+        case WM_CLOSE:
+            // External stop signal (e.g. from saeot_cli stop / saeot_setup.exe)
+            g_be.shuttingDownTray = true;
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            UnregisterHotKey(hwnd, kHotkeyEmergency);
+            KillTimer(hwnd, kSyncTimerId);
+            KillTimer(hwnd, kTrayRetryTimerId);
+            KillTimer(hwnd, kBgUpdateTimerId);
+            if (g_be.trayIconAdded) {
+                Shell_NotifyIconW(NIM_DELETE, &g_be.nid);
+                g_be.trayIconAdded = false;
+            }
+            g_be.hwndTray = nullptr;
+            if (g_be.callbacks.onRequestAppExit) {
+                g_be.callbacks.onRequestAppExit();
+            }
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+} // namespace
+
+TrayBackendState& Backend() noexcept { return g_be; }
+
+std::wstring EnsureCachedBrandIconFile() {
+    wchar_t localApp[MAX_PATH]{};
+    DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, _countof(localApp));
+    if (len == 0 || len >= _countof(localApp)) return L"";
+
+    std::wstring dir = std::wstring(localApp, len) + L"\\saeot";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    std::wstring icoPath = dir + L"\\saeot.ico";
+
+    HRSRC hRes = FindResourceW(nullptr, MAKEINTRESOURCEW(2), RT_RCDATA);
+    if (!hRes) return L"";
+    DWORD resSize = SizeofResource(nullptr, hRes);
+    HGLOBAL hMem = LoadResource(nullptr, hRes);
+    const void* resData = hMem ? LockResource(hMem) : nullptr;
+    if (!resData || resSize == 0) return L"";
+
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (GetFileAttributesExW(icoPath.c_str(), GetFileExInfoStandard, &fad) &&
+        fad.nFileSizeHigh == 0 && fad.nFileSizeLow == resSize) {
+        return icoPath;
+    }
+
+    HANDLE hFile = CreateFileW(icoPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hFile != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        WriteFile(hFile, resData, resSize, &written, nullptr);
+        CloseHandle(hFile);
+        if (written == resSize) return icoPath;
+    }
+    return L"";
+}
+
+void RegisterProductNotificationIdentity(bool setProcessAumid) {
+    if (setProcessAumid) {
+        SetCurrentProcessExplicitAppUserModelID(kAppUserModelId);
+    }
+
+    std::wstring displayName = i18n::Tr("app.toast.brand");
+    if (displayName.empty()) displayName = L"새옷 (saeot)";
+    std::wstring iconUri = EnsureCachedBrandIconFile();
+
+    HKEY hKey = nullptr;
+    std::wstring subKey = std::wstring(L"Software\\Classes\\AppUserModelId\\") + kAppUserModelId;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, subKey.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
+        RegSetValueExW(hKey, L"DisplayName", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(displayName.c_str()),
+            static_cast<DWORD>((displayName.size() + 1) * sizeof(wchar_t)));
+        if (!iconUri.empty()) {
+            RegSetValueExW(hKey, L"IconUri", 0, REG_SZ,
+                reinterpret_cast<const BYTE*>(iconUri.c_str()),
+                static_cast<DWORD>((iconUri.size() + 1) * sizeof(wchar_t)));
+        }
+        const wchar_t bgTransparent[] = L"0";
+        RegSetValueExW(hKey, L"IconBackgroundColor", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(bgTransparent),
+            static_cast<DWORD>(sizeof(bgTransparent)));
+        RegCloseKey(hKey);
+    }
+}
+
+bool QuerySystemAppsDarkMode() noexcept {
+    DWORD val = 1;
+    DWORD sz = sizeof(val);
+    if (RegGetValueW(HKEY_CURRENT_USER,
+                     L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &val, &sz) == ERROR_SUCCESS) {
+        return val == 0;
+    }
+    return false;
+}
+
+bool QuerySystemTaskbarDarkMode() noexcept {
+    DWORD val = 1;
+    DWORD sz = sizeof(val);
+    if (RegGetValueW(HKEY_CURRENT_USER,
+                     L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &val, &sz) == ERROR_SUCCESS) {
+        return val == 0;
+    }
+    return QuerySystemAppsDarkMode();
+}
+
+bool ResolveEffectiveUiDarkMode(const std::wstring& uiTheme) noexcept {
+    if (_wcsicmp(uiTheme.c_str(), L"dark") == 0)  return true;
+    if (_wcsicmp(uiTheme.c_str(), L"light") == 0) return false;
+    return QuerySystemAppsDarkMode();
+}
+
+void ApplyUxThemeProcessAppMode(bool isDark) noexcept {
+    SetUxThemePreferredAppMode(isDark ? PreferredAppMode::ForceDark : PreferredAppMode::ForceLight);
+}
+
+void ApplyTitlebarDarkMode(HWND hwnd, bool isDark) noexcept {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    BOOL useDark = isDark ? TRUE : FALSE;
+    if (FAILED(DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &useDark, sizeof(useDark)))) {
+        DwmSetWindowAttribute(hwnd, 19, &useDark, sizeof(useDark));
+    }
+}
+
+bool SyncUiThemeState(bool forceNotify) {
+    const bool wantUiDark = ResolveEffectiveUiDarkMode(g_be.generalSettings.uiTheme);
+    const bool wantTrayDark = (_wcsicmp(g_be.generalSettings.uiTheme.c_str(), L"auto") == 0)
+        ? QuerySystemTaskbarDarkMode()
+        : wantUiDark;
+
+    const bool changed = forceNotify ||
+                         (wantUiDark != g_be.uiDarkMode) ||
+                         (wantTrayDark != g_be.trayMenuDarkMode);
+    if (!changed) return false;
+
+    g_be.uiDarkMode       = wantUiDark;
+    g_be.trayMenuDarkMode = wantTrayDark;
+    ApplyUxThemeProcessAppMode(wantUiDark);
+    if (g_be.hwndMainWindow && IsWindow(g_be.hwndMainWindow)) {
+        ApplyTitlebarDarkMode(g_be.hwndMainWindow, wantUiDark);
+    }
+    if (g_be.callbacks.onThemeChanged) {
+        g_be.callbacks.onThemeChanged(wantUiDark);
+    }
+    return true;
+}
+
+bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUiCallbacks& callbacks, bool standaloneMode) {
+    g_be.hInst = hInst;
+    g_be.callbacks = callbacks;
+
+    i18n::Initialize();
+    NativeRegistryGuard::RepairInvalidSystemContrastIfNeeded();
+
+    g_be.editingCfg = MakePresetConfig(kDefaultPreset);
+    LoadConfigFromIni(GetDefaultConfigPath(), g_be.editingCfg, &g_be.userExclusions, &g_be.generalSettings);
+    g_be.langList = i18n::GetAvailableLanguages();
+    i18n::SetLanguage(g_be.generalSettings.language);
+    RegisterProductNotificationIdentity(true);
+    SyncUiThemeState(true);
+
+    g_be.iconActive   = CreateStatusBadgeIcon(RGB(16, 185, 129), false, true,  32);
+    g_be.iconInactive = CreateStatusBadgeIcon(RGB(100, 116, 139), false, false, 32);
+    g_be.iconStopped  = CreateStatusBadgeIcon(RGB(245, 158, 11), true,  false, 32);
+    g_be.balloonIconInfo = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR));
+    if (!g_be.balloonIconInfo) {
+        g_be.balloonIconInfo = CreateStatusBadgeIcon(RGB(16, 185, 129), false, true, 48);
+    }
+    g_be.balloonIconWarn = CreateStatusBadgeIcon(RGB(245, 158, 11), true, false, 48);
+
+    g_be.shared.OpenExisting(false);
+    if (!standaloneMode && (forceStartService || (g_be.generalSettings.enabled && !IsServiceRunning()))) {
+        LaunchBackgroundServiceIfNeeded();
+    }
+    if (g_be.shared.IsValid()) {
+        if (!standaloneMode) {
+            InterlockedExchange(&g_be.shared.Get()->trayPid, static_cast<LONG>(GetCurrentProcessId()));
+            g_be.shared.SetTraceLogEnabled(g_be.generalSettings.enableTraceLog);
+        }
+        g_be.editingCfg = g_be.shared.Get()->config;
+        g_be.generalSettings.chromiumBoostMode = g_be.shared.GetChromiumBoostMode();
+        g_be.lastObservedGen = g_be.shared.Get()->generation;
+    }
+
+    // Seed update cache from 15-min disk cache so UI immediately reflects known updates
+    {
+        UpdateCheckResult diskCached{};
+        if (LoadCachedUpdateCheck(g_be.generalSettings.updateChannel, 900, diskCached)) {
+            std::lock_guard<std::mutex> lock(g_be.updateMutex);
+            g_be.cachedUpdate    = diskCached;
+            g_be.hasCachedUpdate = true;
+        }
+    }
+
+    WNDCLASSEXW wc{ sizeof(wc) };
+    wc.lpfnWndProc   = TrayWndProc;
+    wc.hInstance     = hInst;
+    wc.lpszClassName = kTrayWindowClass;
+    RegisterClassExW(&wc);
+
+    g_wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    g_be.hwndTray = CreateWindowExW(0, kTrayWindowClass, L"saeot Tray Controller",
+        0, 0, 0, 0, 0, nullptr, nullptr, hInst, nullptr);
+    if (!g_be.hwndTray) return false;
+
+    if (g_wmTaskbarCreated != 0) {
+        ChangeWindowMessageFilterEx(g_be.hwndTray, g_wmTaskbarCreated, MSGFLT_ALLOW, nullptr);
+    }
+    ChangeWindowMessageFilterEx(g_be.hwndTray, WM_SYNC_UI_THEME,         MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(g_be.hwndTray, WM_SYNC_UPDATE_CHANNEL,   MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(g_be.hwndTray, WM_OPEN_PREVIEW_FROM_CLI, MSGFLT_ALLOW, nullptr);
+
+    if (!standaloneMode) {
+        RegisterHotKey(g_be.hwndTray, kHotkeyEmergency, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_F12);
+        SetTimer(g_be.hwndTray, kSyncTimerId, 1500, nullptr);
+        SetTimer(g_be.hwndTray, kBgUpdateTimerId, 4000, nullptr);
+        EnsureTrayIconAdded();
+        UpdateTrayIconAndTitle();
+    }
+    RefreshDiagFailureStatus(false);
+    SyncSelfTrayHook(g_be.generalSettings.applyToTray);
+
+    return true;
+}
+
+void CheckAndDispatchPendingUpgradeReport() {
+    if (LoadAndConsumePendingUpgradeReport(g_be.pendingUpgradeReport) && g_be.hwndTray) {
+        PostMessageW(g_be.hwndTray, WM_SHOW_POST_UPGRADE_RPT, 0, 0);
+    }
+}
+
+void SetMainWindowHwnd(HWND hwnd) noexcept {
+    g_be.hwndMainWindow = hwnd;
+    if (hwnd && IsWindow(hwnd)) {
+        ApplyTitlebarDarkMode(hwnd, g_be.uiDarkMode);
+        HICON wIcon = GetIconForState(QueryVisualState());
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(wIcon));
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(wIcon));
+    }
+}
+
+void ShutdownTrayBackend() {
+    g_be.shuttingDownTray = true;
+    if (g_be.hwndTray && IsWindow(g_be.hwndTray)) {
+        DestroyWindow(g_be.hwndTray);
+        g_be.hwndTray = nullptr;
+    }
+    ShutdownSelfTrayHook();
+    if (g_be.shared.IsValid()) {
+        if (g_be.shared.Get()->trayPid == static_cast<LONG>(GetCurrentProcessId())) {
+            InterlockedExchange(&g_be.shared.Get()->trayPid, 0);
+        }
+    }
+    g_be.previewEngine.Shutdown();
+    if (g_be.iconActive)      { DestroyIcon(g_be.iconActive);      g_be.iconActive = nullptr; }
+    if (g_be.iconInactive)    { DestroyIcon(g_be.iconInactive);    g_be.iconInactive = nullptr; }
+    if (g_be.iconStopped)     { DestroyIcon(g_be.iconStopped);     g_be.iconStopped = nullptr; }
+    if (g_be.balloonIconInfo) { DestroyIcon(g_be.balloonIconInfo); g_be.balloonIconInfo = nullptr; }
+    if (g_be.balloonIconWarn) { DestroyIcon(g_be.balloonIconWarn); g_be.balloonIconWarn = nullptr; }
+}
+
+bool IsServiceRunning() {
+    if (!g_be.shared.IsValid()) g_be.shared.OpenExisting(false);
+    if (!g_be.shared.IsValid()) return false;
+    LONG pid = g_be.shared.Get()->servicePid;
+    return pid > 0 && IsProcessAlive(static_cast<DWORD>(pid));
+}
+
+bool IsServiceElevated() {
+    if (!g_be.shared.IsValid()) return IsCurrentProcessElevated();
+    return g_be.shared.Get()->serviceElevated != 0;
+}
+
+TrayVisualState QueryVisualState() {
+    if (!IsServiceRunning()) return kVisualStopped;
+    if (g_be.shared.Get()->emergencyKill != 0) return kVisualStopped;
+    return g_be.shared.IsRenderingActive() ? kVisualActive : kVisualInactive;
+}
+
+bool IsTrayUpgradeRecentlyLaunched() noexcept {
+    const ULONGLONG t = g_be.upgradeLaunchedTick;
+    if (t == 0) return false;
+    const ULONGLONG now = GetTickCount64();
+    return now >= t && (now - t) < kUpdateLaunchGraceMs;
+}
+
+void LaunchBackgroundServiceIfNeeded() {
+    if (IsServiceRunning()) return;
+    if (IsNamedMutexPresent(kMutexSvcInstanceName)) {
+        for (int i = 0; i < 25; ++i) {
+            Sleep(60);
+            if (!g_be.shared.IsValid()) g_be.shared.OpenExisting(false);
+            if (IsServiceRunning()) return;
+        }
+    }
+    std::wstring svcPath = GetExecutableDirectory() + L"\\saeot_svc.exe";
+    if (GetFileAttributesW(svcPath.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+
+    bool launched = false;
+    if (StartRegisteredSaeotServiceTask(svcPath)) {
+        launched = true;
+    } else {
+        std::wstring cmd = L"\"" + svcPath + L"\" --daemon";
+        STARTUPINFOW si{ sizeof(si) };
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            launched = true;
+        } else if (GetLastError() == ERROR_ELEVATION_REQUIRED) {
+            SHELLEXECUTEINFOW sei{ sizeof(sei) };
+            sei.lpVerb       = L"runas";
+            sei.lpFile       = svcPath.c_str();
+            sei.lpParameters = L"--daemon";
+            sei.nShow        = SW_HIDE;
+            launched = (ShellExecuteExW(&sei) != FALSE);
+        }
+    }
+    if (launched) {
+        for (int i = 0; i < 30; ++i) {
+            Sleep(60);
+            if (!g_be.shared.IsValid()) g_be.shared.OpenExisting(false);
+            if (IsServiceRunning()) break;
+        }
+    }
+}
+
+void StopBackgroundServiceCleanly() {
+    HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Local\\SaeotDaemonStopEvent");
+    if (ev) {
+        SetEvent(ev);
+        CloseHandle(ev);
+        Sleep(300);
+    }
+}
+
+void ShowTrayBalloon(const std::wstring& title, const std::wstring& msg, DWORD flags) {
+    if (!g_be.hwndTray || !IsWindow(g_be.hwndTray)) return;
+    NOTIFYICONDATAW nid = g_be.nid;
+    nid.uFlags = NIF_INFO;
+    wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
+    wcsncpy_s(nid.szInfo, msg.c_str(), _TRUNCATE);
+    HICON customIcon = ((flags & NIIF_ICON_MASK) == NIIF_WARNING || (flags & NIIF_ICON_MASK) == NIIF_ERROR)
+        ? g_be.balloonIconWarn
+        : g_be.balloonIconInfo;
+    if (customIcon) {
+        nid.hBalloonIcon = customIcon;
+        nid.dwInfoFlags  = NIIF_USER | NIIF_LARGE_ICON;
+    } else {
+        nid.dwInfoFlags  = flags;
+    }
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+std::wstring BuildMainWindowTitle() {
+    TrayVisualState st = QueryVisualState();
+    if (st == kVisualActive) {
+        std::wstring pName = PresetToName(static_cast<SaeotPreset>(g_be.editingCfg.preset));
+        return i18n::TrFmt("app.title.active", pName.c_str());
+    }
+    if (st == kVisualInactive) {
+        return i18n::Tr("app.title.inactive");
+    }
+    return i18n::Tr("app.title.stopped");
+}
+
+void UpdateTrayIconAndTitle() {
+    TrayVisualState st = QueryVisualState();
+    g_be.lastVisualState = st;
+
+    std::wstring tip = BuildTrayTooltip(st);
+    g_be.nid.hIcon = GetIconForState(st);
+    wcsncpy_s(g_be.nid.szTip, tip.c_str(), _TRUNCATE);
+
+    if (!g_be.trayIconAdded) {
+        EnsureTrayIconAdded();
+    } else {
+        NOTIFYICONDATAW nid = g_be.nid;
+        nid.uFlags = NIF_ICON | NIF_TIP;
+        if (!Shell_NotifyIconW(NIM_MODIFY, &nid)) {
+            g_be.trayIconAdded = false;
+            EnsureTrayIconAdded();
+        }
+    }
+
+    if (g_be.hwndMainWindow && IsWindow(g_be.hwndMainWindow)) {
+        HICON wIcon = GetIconForState(st);
+        SendMessageW(g_be.hwndMainWindow, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(wIcon));
+        SendMessageW(g_be.hwndMainWindow, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(wIcon));
+    }
+}
+
+int PresetToComboIndex(uint32_t preset) noexcept {
+    switch (preset) {
+        case kPresetMacOSClassicGrayscale: return 0;
+        case kPresetMacOSSequoia:          return 1;
+        case kPresetMacOSLight:            return 2;
+        case kPresetMacOSStrong:           return 3;
+        case kPresetMacOSClassic:          return 4;
+        case kPresetCustom:                return 5;
+        default:                           return 5;
+    }
+}
+
+SaeotPreset ComboIndexToPreset(int idx) noexcept {
+    switch (idx) {
+        case 0: return kPresetMacOSClassicGrayscale;
+        case 1: return kPresetMacOSSequoia;
+        case 2: return kPresetMacOSLight;
+        case 3: return kPresetMacOSStrong;
+        case 4: return kPresetMacOSClassic;
+        default: return kPresetCustom;
+    }
+}
+
+int PixelModeToComboIndex(uint32_t renderMode) noexcept {
+    switch (renderMode) {
+        case kRenderModeMacOSGrayscale:     return 0;
+        case kRenderModeMacOSClassicLCD:    return 1;
+        case kRenderModeMacOSClassicLCDBGR: return 2;
+        case kRenderModeAliasedMono:        return 3;
+        default:                            return 0;
+    }
+}
+
+uint32_t ComboIndexToPixelMode(int idx) noexcept {
+    switch (idx) {
+        case 0: return kRenderModeMacOSGrayscale;
+        case 1: return kRenderModeMacOSClassicLCD;
+        case 2: return kRenderModeMacOSClassicLCDBGR;
+        case 3: return kRenderModeAliasedMono;
+        default: return kRenderModeMacOSGrayscale;
+    }
+}
+
+int SubpixelPhasesToComboIndex(uint32_t phases) noexcept {
+    switch (phases) {
+        case 1: return 0;
+        case 2: return 1;
+        case 4: return 2;
+        case 8: return 3;
+        default: return 2;
+    }
+}
+
+uint32_t ComboIndexToSubpixelPhases(int idx) noexcept {
+    static constexpr uint32_t kMap[4] = { 1, 2, 4, 8 };
+    return (idx >= 0 && idx < 4) ? kMap[idx] : 4u;
+}
+
+int ThemeKeyToComboIndex(const std::wstring& key) noexcept {
+    if (_wcsicmp(key.c_str(), L"light") == 0) return 1;
+    if (_wcsicmp(key.c_str(), L"dark") == 0)  return 2;
+    return 0;
+}
+
+std::wstring ComboIndexToThemeKey(int idx) {
+    if (idx == 1) return L"light";
+    if (idx == 2) return L"dark";
+    return L"auto";
+}
+
+void PersistCurrentSettings() {
+    SaveConfigToIni(GetDefaultConfigPath(), g_be.editingCfg, g_be.userExclusions, &g_be.generalSettings);
+}
+
+void SyncSelfTrayHook(bool wantEnabled) {
+    using FnHookInit       = BOOL(WINAPI*)(BOOL);
+    using FnSetProcEnabled = void(WINAPI*)(BOOL);
+
+    if (wantEnabled && !g_be.selfHookReady) {
+        if (!g_be.hSelfHookDll) {
+#if defined(_M_ARM64)
+            const wchar_t* dllName = L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            const wchar_t* dllName = L"saeot_hook64.dll";
+#else
+            const wchar_t* dllName = L"saeot_hook32.dll";
+#endif
+            std::wstring dllPath = GetExecutableDirectory() + L"\\" + dllName;
+            g_be.hSelfHookDll = LoadLibraryW(dllPath.c_str());
+        }
+        if (g_be.hSelfHookDll) {
+            auto pInit = reinterpret_cast<FnHookInit>(GetProcAddress(g_be.hSelfHookDll, "SaeotHookInit"));
+            if (pInit && pInit(FALSE)) {
+                g_be.selfHookReady = true;
+            }
+        }
+    }
+
+    if (g_be.selfHookReady && g_be.hSelfHookDll) {
+        auto pSetEnabled = reinterpret_cast<FnSetProcEnabled>(GetProcAddress(g_be.hSelfHookDll, "SaeotSetProcessEnabled"));
+        if (pSetEnabled) {
+            pSetEnabled(wantEnabled ? TRUE : FALSE);
+        }
+    }
+}
+
+void ShutdownSelfTrayHook() {
+    if (g_be.hSelfHookDll) {
+        if (g_be.selfHookReady) {
+            using FnHookShutdown = void(WINAPI*)();
+            auto pShut = reinterpret_cast<FnHookShutdown>(GetProcAddress(g_be.hSelfHookDll, "SaeotHookShutdown"));
+            if (pShut) pShut();
+            g_be.selfHookReady = false;
+        }
+        FreeLibrary(g_be.hSelfHookDll);
+        g_be.hSelfHookDll = nullptr;
+    }
+}
+
+void RefreshEbdtMirrorStatus(bool ensureCached, bool forceRebuild) {
+    const uint32_t hanjaTier = ComputeHanjaBoostTier(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
+    g_be.ebdtSummary = forceRebuild
+        ? RebuildSystemEbdtCache(hanjaTier)
+        : InspectSystemEbdtMirrorStatus(ensureCached, hanjaTier);
+    g_be.ebdtSummaryLoaded = true;
+    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
+        InterlockedExchange(&g_be.shared.Get()->ebdtTotalFonts, static_cast<LONG>(g_be.ebdtSummary.totalFonts));
+        InterlockedExchange(&g_be.shared.Get()->ebdtCachedMirrors, static_cast<LONG>(g_be.ebdtSummary.validCount));
+        if (forceRebuild) {
+            g_be.shared.NotifyDisplayChanged();
+        }
+    }
+}
+
+bool RefreshDiagFailureStatus(bool notifyBalloonIfNew) {
+    LONG curEpoch = g_be.shared.IsValid() ? g_be.shared.Get()->diagAlertEpoch : 0;
+    uint64_t curSig = GetDiagLogsChangeSignature();
+    if (g_be.diagStatusLoaded && curEpoch == g_be.lastObservedDiagEpoch && curSig == g_be.lastObservedDiagLogSig) {
+        return false;
+    }
+
+    const size_t prevCount = g_be.diagFailureCount;
+    const LONG   prevEpoch = g_be.lastObservedDiagEpoch;
+    const bool   wasLoaded = g_be.diagStatusLoaded;
+
+    g_be.lastObservedDiagEpoch  = curEpoch;
+    g_be.lastObservedDiagLogSig = curSig;
+    g_be.diagStatusLoaded       = true;
+
+    std::vector<DiagFailureRecord> recs;
+    ReadRecentDiagFailures(100, recs);
+    g_be.recentDiagFailures = recs;
+    g_be.diagFailureCount   = recs.size();
+    if (!recs.empty()) {
+        g_be.lastDiagProc  = recs[0].proc;
+        g_be.lastDiagEvent = recs[0].event;
+    } else {
+        g_be.lastDiagProc.clear();
+        g_be.lastDiagEvent.clear();
+    }
+
+    if (notifyBalloonIfNew && wasLoaded && !recs.empty() &&
+        (curEpoch > prevEpoch || g_be.diagFailureCount > prevCount)) {
+        ShowTrayBalloon(
+            i18n::Tr("balloon.diag.title"),
+            i18n::TrFmt("balloon.diag.msg", g_be.lastDiagProc.c_str(), g_be.lastDiagEvent.c_str(), g_be.diagFailureCount),
+            NIIF_WARNING);
+    }
+    return true;
+}
+
+void AcknowledgeDiagAlert() {
+    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
+        g_be.shared.AcknowledgeDiagAlert();
+    }
+}
+
+std::wstring ResolveActiveErrorLogPath() {
+    std::wstring primary = GetSaeotErrorLogPath();
+    if (GetFileAttributesW(primary.c_str()) != INVALID_FILE_ATTRIBUTES) return primary;
+    std::wstring fb = GetSaeotUserFallbackErrorLogPath();
+    if (!fb.empty() && GetFileAttributesW(fb.c_str()) != INVALID_FILE_ATTRIBUTES) return fb;
+    return primary;
+}
+
+void OpenErrorLogFileInExplorer() {
+    std::wstring path = ResolveActiveErrorLogPath();
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        std::wstring params = L"/select,\"" + path + L"\"";
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr, SW_SHOWNORMAL);
+    } else {
+        OpenDiagLogsDirectoryInExplorer();
+    }
+}
+
+void OpenDiagLogsDirectoryInExplorer() {
+    std::wstring dir = GetSaeotDiagLogDir();
+    CreateDirectoryW(dir.c_str(), nullptr);
+    ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void OpenEbdtCacheDirectoryInExplorer() {
+    std::wstring cacheDir = GetSaeotDataDir() + L"\\ebdt_cache";
+    CreateDirectoryW(cacheDir.c_str(), nullptr);
+    ShellExecuteW(nullptr, L"open", cacheDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+bool CopyWideTextToClipboard(HWND owner, const std::wstring& text) {
+    if (text.empty()) return false;
+    if (!OpenClipboard(owner)) return false;
+    EmptyClipboard();
+    const size_t bytes = (text.size() + 1u) * sizeof(wchar_t);
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (hMem) {
+        void* p = GlobalLock(hMem);
+        if (p) {
+            std::memcpy(p, text.c_str(), bytes);
+            GlobalUnlock(hMem);
+            SetClipboardData(CF_UNICODETEXT, hMem);
+        } else {
+            GlobalFree(hMem);
+        }
+    }
+    CloseClipboard();
+    return hMem != nullptr;
+}
+
+void TriggerAsyncUpdateCheck(bool notifyBalloon, bool forceCheck) {
+    const SaeotUpdateChannel ch = g_be.generalSettings.updateChannel;
+    uint32_t seq = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_be.updateMutex);
+        const ULONGLONG now = GetTickCount64();
+        if (g_be.updateCheckInFlight) {
+            if (forceCheck) {
+                g_be.pendingForceUpdateCheck   = true;
+                g_be.pendingForceUpdateBalloon = g_be.pendingForceUpdateBalloon || notifyBalloon;
+                g_be.hasCachedUpdate           = false;
+                ++g_be.updateCheckSeq;
+            }
+            return;
+        }
+        if (!forceCheck) {
+            if (g_be.hasCachedUpdate && g_be.cachedUpdate.ok &&
+                g_be.cachedUpdate.channel == ch &&
+                (now - g_be.lastUpdateCheckTick) < 30000ULL) {
+                return;
+            }
+        }
+        g_be.updateCheckInFlight       = true;
+        g_be.pendingForceUpdateCheck   = false;
+        g_be.pendingForceUpdateBalloon = false;
+        seq = ++g_be.updateCheckSeq;
+        if (forceCheck) g_be.hasCachedUpdate = false;
+    }
+
+    HWND targetHwnd = g_be.hwndTray;
+    if (!targetHwnd || !IsWindow(targetHwnd)) {
+        std::lock_guard<std::mutex> lock(g_be.updateMutex);
+        g_be.updateCheckInFlight = false;
+        return;
+    }
+
+    std::thread([targetHwnd, ch, seq, notifyBalloon]() {
+        auto* payload = new BgUpdatePayload();
+        payload->seq           = seq;
+        payload->notifyBalloon = notifyBalloon;
+        payload->result        = CheckForLatestRelease(ch);
+        if (IsWindow(targetHwnd)) {
+            PostMessageW(targetHwnd, WM_UPD_BG_RESULT, 0, reinterpret_cast<LPARAM>(payload));
+        } else {
+            delete payload;
+        }
+    }).detach();
+}
+
+bool ActionToggleActive() {
+    ScopedBackendActionGuard guard(101, 450, true);
+    if (!guard.IsEntered()) return false;
+    if (QueryVisualState() == kVisualActive) {
+        TriggerInstantRevertInternal(RevertNotifyMode::kPause);
+    } else {
+        EnableMacOSRenderingInternal();
+    }
+    return true;
+}
+
+bool ActionApplySettings() {
+    ScopedBackendActionGuard guard(102, 450, true);
+    if (!guard.IsEntered()) return false;
+
+    g_be.generalSettings.enabled = true;
+    if (g_be.editingCfg.ignoreEmbeddedBitmaps) {
+        RefreshEbdtMirrorStatus(true, false);
+    }
+    PersistCurrentSettings();
+    LaunchBackgroundServiceIfNeeded();
+    if (!g_be.shared.IsValid()) g_be.shared.CreateOrOpen(false);
+    if (g_be.shared.IsValid()) {
+        g_be.shared.UpdateConfig(g_be.editingCfg);
+        g_be.shared.SetTraceLogEnabled(g_be.generalSettings.enableTraceLog);
+        g_be.shared.SetChromiumBoostMode(g_be.generalSettings.chromiumBoostMode);
+        g_be.shared.SetEnabled(true);
+    }
+    if (g_be.editingCfg.forceDisableClearType) {
+        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
+    }
+    BroadcastSystemFontRefresh();
+    UpdateTrayIconAndTitle();
+    ShowTrayBalloon(i18n::Tr("balloon.saved.title"), i18n::Tr("balloon.saved.msg"), NIIF_INFO);
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+    return true;
+}
+
+bool ActionResetDefaults() {
+    ScopedBackendActionGuard guard(103, 450, true);
+    if (!guard.IsEntered()) return false;
+
+    g_be.editingCfg = ResetConfigToDefaults(true);
+    g_be.generalSettings.chromiumBoostMode = kChromiumBoostOff;
+    if (g_be.shared.IsValid()) {
+        g_be.shared.UpdateConfig(g_be.editingCfg);
+        g_be.shared.SetChromiumBoostMode(g_be.generalSettings.chromiumBoostMode);
+    }
+    if (QueryVisualState() == kVisualActive && g_be.editingCfg.forceDisableClearType) {
+        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
+    }
+    BroadcastSystemFontRefresh();
+    UpdateTrayIconAndTitle();
+    ShowTrayBalloon(i18n::Tr("balloon.reset.title"), i18n::Tr("balloon.reset.msg"), NIIF_INFO);
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+    return true;
+}
+
+bool ActionEmergencyRevert() {
+    ScopedBackendActionGuard guard(104, 450, true);
+    if (!guard.IsEntered()) return false;
+    TriggerInstantRevertInternal(RevertNotifyMode::kEmergency);
+    return true;
+}
+
+void ActionStopAllAndExit() {
+    if (g_be.shuttingDownTray || g_be.uiActionBusy || g_be.upgradeOpInFlight.load()) return;
+    g_be.shuttingDownTray = true;
+    {
+        ScopedNamedMutex ctrlLock(kMutexControlName, 5000);
+        TriggerInstantRevertInternal(RevertNotifyMode::kStopAll);
+        StopBackgroundServiceCleanly();
+    }
+    if (g_be.hwndTray && IsWindow(g_be.hwndTray)) {
+        DestroyWindow(g_be.hwndTray);
+    } else if (g_be.callbacks.onRequestAppExit) {
+        g_be.callbacks.onRequestAppExit();
+    }
+}
+
+bool ActionRefreshEbdtMirrors(bool forceRebuild, bool showBalloon) {
+    ScopedBackendActionGuard guard(105, 600, true);
+    if (!guard.IsEntered()) return false;
+    RefreshEbdtMirrorStatus(true, forceRebuild);
+    BroadcastSystemFontRefresh();
+    if (showBalloon) {
+        ShowTrayBalloon(
+            i18n::Tr("balloon.ebdt_refreshed.title"),
+            i18n::TrFmt("balloon.ebdt_refreshed.msg", g_be.ebdtSummary.validCount, g_be.ebdtSummary.totalFonts),
+            NIIF_INFO);
+    }
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+    return true;
+}
+
+bool ActionClearDiagLogs() {
+    ScopedBackendActionGuard guard(106, 350, true);
+    if (!guard.IsEntered()) return false;
+
+    ClearDiagLogs();
+    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
+        auto* s = g_be.shared.Get();
+        InterlockedExchange64(&s->totalDiagFailures, 0);
+        InterlockedExchange(&s->diagAlertEpoch, 0);
+        InterlockedExchange(&s->diagAckEpoch, 0);
+        s->lastDiagProcess[0] = L'\0';
+        s->lastDiagEvent[0]   = L'\0';
+        s->lastDiagSummary[0] = L'\0';
+    }
+    g_be.diagStatusLoaded = false;
+    RefreshDiagFailureStatus(false);
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+    return true;
+}
+
+void ActionChangeLanguage(const std::wstring& langCode) {
+    g_be.generalSettings.language = langCode;
+    i18n::SetLanguage(langCode);
+    RegisterProductNotificationIdentity(false);
+    SaveLanguageToIni(langCode);
+    UpdateTrayIconAndTitle();
+    if (g_be.callbacks.onLanguageChanged) g_be.callbacks.onLanguageChanged();
+    if (g_be.callbacks.onStateChanged)    g_be.callbacks.onStateChanged();
+}
+
+void ActionChangeUiTheme(const std::wstring& themeKey) {
+    g_be.generalSettings.uiTheme = themeKey;
+    SaveUiThemeToIni(themeKey);
+    SyncUiThemeState(true);
+}
+
+void ActionChangeChromiumBoost(SaeotChromiumBoostMode mode) {
+    ScopedBackendActionGuard guard(107, 200, true);
+    if (!guard.IsEntered()) return;
+
+    g_be.generalSettings.chromiumBoostMode = mode;
+    SaveChromiumBoostModeToIni(mode);
+    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
+        g_be.shared.SetChromiumBoostMode(mode);
+    }
+    RefreshEbdtMirrorStatus(true, false);
+    if (QueryVisualState() == kVisualActive && g_be.editingCfg.forceDisableClearType) {
+        NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_be.editingCfg, mode);
+        BroadcastSystemFontRefresh();
+    }
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+}
+
+void ActionChangeApplyToTray(bool enabled) {
+    g_be.generalSettings.applyToTray = enabled;
+    PersistCurrentSettings();
+    SyncSelfTrayHook(enabled);
+}
+
+void ActionChangeTraceLog(bool enabled) {
+    g_be.generalSettings.enableTraceLog = enabled;
+    PersistCurrentSettings();
+    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
+        g_be.shared.SetTraceLogEnabled(enabled);
+    }
+}
+
+void ActionChangeUpdateChannel(SaeotUpdateChannel channel) {
+    g_be.generalSettings.updateChannel = channel;
+    SaveUpdateChannelToIni(channel);
+    ClearCachedUpdateCheck();
+    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
+        InterlockedIncrement(&g_be.shared.Get()->generation);
+    }
+    TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, /*forceCheck=*/true);
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+}
+
+void RenderSplitPreviewBGRA(int panelW, int panelH, float dpiScale, std::vector<uint8_t>& outBgra) {
+    if (panelW < 32) panelW = 32;
+    if (panelH < 32) panelH = 32;
+    if (dpiScale < 0.75f) dpiScale = 1.0f;
+
+    outBgra.assign(static_cast<size_t>(panelW) * static_cast<size_t>(panelH) * 4u, 255u);
+    const int halfW = panelW / 2;
+
+    for (int y = 0; y < panelH; ++y) {
+        uint8_t* row = outBgra.data() + static_cast<size_t>(y) * static_cast<size_t>(panelW) * 4u;
+        for (int x = 0; x < panelW; ++x) {
+            uint8_t* p = row + static_cast<size_t>(x) * 4u;
+            if (x < halfW) {
+                p[0] = 255; p[1] = 255; p[2] = 255; p[3] = 255;
+            } else {
+                p[0] = 30;  p[1] = 28;  p[2] = 28;  p[3] = 255;
+            }
+        }
+    }
+
+    if (LoadPreviewFont()) {
+        g_be.previewEngine.UpdateConfig(g_be.editingCfg, 0);
+
+        std::wstring title = i18n::Tr("gui.preview.title");
+        const wchar_t* line1 = L"새옷 (saeot) 다람쥐 헌 쳇바퀴에 타고파 \U0001F600\U0001F680\U0001F34E\u2728\u2764\uFE0F";
+        const wchar_t* line2 = L"The quick brown fox jumps over the lazy dog 0123456789";
+        const wchar_t* line3 = L"const auto font = saeot::macOS(FreeType, /*ClearType=*/false); \U0001F389";
+
+        // Fit typography cleanly inside each half so nothing ever clips or crosses the Light/Dark seam
+        const float textScale = std::clamp(std::min(dpiScale, static_cast<float>(halfW) / 425.0f), 0.55f, dpiScale);
+        const float padX = std::max(10.0f, 14.0f * textScale);
+
+        auto renderHalf = [&](int xStart, int xWidth, uint8_t bgB, uint8_t bgG, uint8_t bgR,
+                              uint8_t fgR, uint8_t fgG, uint8_t fgB) {
+            std::vector<uint8_t> halfBuf(static_cast<size_t>(xWidth) * static_cast<size_t>(panelH) * 4u, 255u);
+            const size_t nPx = static_cast<size_t>(xWidth) * static_cast<size_t>(panelH);
+            for (size_t i = 0; i < nPx; ++i) {
+                halfBuf[i * 4u + 0u] = bgB;
+                halfBuf[i * 4u + 1u] = bgG;
+                halfBuf[i * 4u + 2u] = bgR;
+                halfBuf[i * 4u + 3u] = 255u;
+            }
+            const int stride = xWidth * 4;
+            g_be.previewEngine.RenderStringToBGRA(g_be.previewFaceKey, title.c_str(), title.size(), 12.0f * textScale, kSynthBold,
+                padX, static_cast<float>(panelH) * 0.17f, fgR, fgG, fgB, halfBuf.data(), xWidth, panelH, stride);
+            g_be.previewEngine.RenderStringToBGRA(g_be.previewFaceKey, line1, wcslen(line1), 16.0f * textScale, kSynthNone,
+                padX, static_cast<float>(panelH) * 0.41f, fgR, fgG, fgB, halfBuf.data(), xWidth, panelH, stride);
+            g_be.previewEngine.RenderStringToBGRA(g_be.previewFaceKey, line2, wcslen(line2), 13.0f * textScale, kSynthNone,
+                padX, static_cast<float>(panelH) * 0.65f, fgR, fgG, fgB, halfBuf.data(), xWidth, panelH, stride);
+            g_be.previewEngine.RenderStringToBGRA(g_be.previewFaceKey, line3, wcslen(line3), 11.8f * textScale, kSynthNone,
+                padX, static_cast<float>(panelH) * 0.87f, fgR, fgG, fgB, halfBuf.data(), xWidth, panelH, stride);
+
+            for (int y = 0; y < panelH; ++y) {
+                uint8_t* dstRow = outBgra.data() + (static_cast<size_t>(y) * static_cast<size_t>(panelW) + static_cast<size_t>(xStart)) * 4u;
+                const uint8_t* srcRow = halfBuf.data() + static_cast<size_t>(y) * static_cast<size_t>(xWidth) * 4u;
+                std::memcpy(dstRow, srcRow, static_cast<size_t>(xWidth) * 4u);
+            }
+        };
+
+        renderHalf(0,     halfW,          255, 255, 255,  24,  24,  28);
+        renderHalf(halfW, panelW - halfW,  30,  28,  28, 242, 242, 247);
+
+        // Crisp 1px vertical seam divider + opaque alpha=255 for WinUI 3 WriteableBitmap
+        const size_t totalPx = static_cast<size_t>(panelW) * static_cast<size_t>(panelH);
+        for (size_t i = 0; i < totalPx; ++i) {
+            outBgra[i * 4u + 3u] = 255u;
+        }
+        if (halfW > 0 && halfW < panelW) {
+            for (int y = 0; y < panelH; ++y) {
+                uint8_t* p = outBgra.data() + (static_cast<size_t>(y) * static_cast<size_t>(panelW) + static_cast<size_t>(halfW)) * 4u;
+                p[0] = 90; p[1] = 86; p[2] = 82; p[3] = 255;
+            }
+        }
+    }
+}
+
+} // namespace saeot::ui

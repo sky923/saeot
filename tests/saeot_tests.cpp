@@ -17,6 +17,7 @@
 #include "../src/common/saeot_diag.h"
 #include "../src/common/saeot_updater.h"
 #include "../src/common/saeot_task_broker.h"
+#include "../src/setup/setup_core.h"
 #include "../src/engine/macos_freetype_engine.h"
 #include "../src/engine/macos_color_emoji.h"
 
@@ -231,9 +232,10 @@ static void TestSharedControlAndSafety() {
     const std::string cliMan  = readEmbeddedManifest(execDir + L"\\saeot_cli.exe");
     CHECK(trayMan.find("asInvoker") != std::string::npos &&
           trayMan.find("requireAdministrator") == std::string::npos &&
+          trayMan.find("Microsoft.UI.Xaml") != std::string::npos &&
           svcMan.find("requireAdministrator") != std::string::npos &&
           cliMan.find("asInvoker") != std::string::npos,
-          "Zero-UAC tray/CLI asInvoker manifests + elevated saeot_svc.exe requireAdministrator manifest");
+          "Zero-UAC WinUI 3 tray (asInvoker + Xaml SxS) / CLI manifests + elevated saeot_svc requireAdministrator manifest");
 
     const std::wstring curSid = GetCurrentProcessUserSidString();
     const std::wstring taskSddl = BuildSaeotServiceTaskSddl(curSid);
@@ -3296,6 +3298,29 @@ static void TestConcurrencyAndReentrancyHardening() {
 
         CHECK(idleOk && chkOk && upToDateOk && availOk && dedupOk,
               "Update dialog policy: initial check, hide Upgrade Now when up-to-date/error, & anti-duplicate Upgrade/Recheck guards");
+    }
+
+    // 6. WinUI 3 Setup core CLI parser & path safety
+    {
+        wchar_t a0[] = L"saeot_tray.exe";
+        wchar_t a1[] = L"--setup-wizard";
+        wchar_t a2[] = L"/S";
+        wchar_t a3[] = L"/DIR=D:\\Custom\\saeot";
+        wchar_t a4[] = L"--stage-dir=C:\\Temp\\stage1";
+        wchar_t a5[] = L"--setup-exe=C:\\Temp\\saeot_setup.exe";
+        wchar_t a6[] = L"/UPGRADE-UI";
+        wchar_t a7[] = L"/NOSTART";
+        wchar_t* argv[] = { a0, a1, a2, a3, a4, a5, a6, a7 };
+        const setup::SetupOptions parsed = setup::ParseSetupCommandLine(8, argv);
+        const bool parseOk =
+            parsed.silent && !parsed.uninstall && parsed.upgradeUi && !parsed.upgradeCli && parsed.noStart &&
+            _wcsicmp(parsed.installDir.c_str(), L"D:\\Custom\\saeot") == 0 &&
+            _wcsicmp(parsed.stageDir.c_str(), L"C:\\Temp\\stage1") == 0 &&
+            _wcsicmp(parsed.setupExePath.c_str(), L"C:\\Temp\\saeot_setup.exe") == 0 &&
+            !setup::IsSafeRelativePath(L"..\\evil.dll") &&
+            !setup::IsSafeRelativePath(L"C:\\abs.dll") &&
+            setup::IsSafeRelativePath(L"Microsoft.UI.Xaml\\Assets\\NoiseAsset_256X256_PNG.png");
+        CHECK(parseOk, "WinUI 3 setup_core CLI parser (/S, /DIR, --stage-dir, --setup-exe, /UPGRADE-UI) & path safety");
     }
 }
 

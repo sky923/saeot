@@ -1,0 +1,201 @@
+#pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shellapi.h>
+
+#include "../common/saeot_shared.h"
+#include "../common/saeot_config.h"
+#include "../common/saeot_safety.h"
+#include "../common/saeot_i18n.h"
+#include "../common/saeot_diag.h"
+#include "../common/saeot_updater.h"
+#include "../common/saeot_task_broker.h"
+#include "../engine/macos_freetype_engine.h"
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace saeot::ui {
+
+enum class UiNavPage : int {
+    Rendering = 0,
+    EbdtMirrors = 1,
+    Diagnostics = 2,
+    Updates = 3,
+    General = 4
+};
+
+enum TrayVisualState {
+    kVisualStopped  = 0,
+    kVisualInactive = 1,
+    kVisualActive   = 2
+};
+
+enum class RevertNotifyMode {
+    kPause,
+    kEmergency,
+    kStopAll
+};
+
+struct TrayUiCallbacks {
+    std::function<void(UiNavPage page)>                      onOpenPage;
+    std::function<void()>                                    onStateChanged;
+    std::function<void(bool isDark)>                         onThemeChanged;
+    std::function<void()>                                    onLanguageChanged;
+    std::function<void(const PendingUpgradeReport& report)>  onShowPostUpgradeReport;
+    std::function<void()>                                    onRequestAppExit;
+};
+
+struct TrayBackendState {
+    HINSTANCE         hInst = nullptr;
+    HWND              hwndTray = nullptr;
+    HWND              hwndMainWindow = nullptr;
+    NOTIFYICONDATAW   nid{};
+    bool              trayIconAdded = false;
+
+    HICON             iconActive      = nullptr;
+    HICON             iconInactive    = nullptr;
+    HICON             iconStopped     = nullptr;
+    HICON             balloonIconInfo = nullptr;
+    HICON             balloonIconWarn = nullptr;
+
+    SharedControlHandle      shared;
+    SaeotConfig              editingCfg{};
+    std::vector<std::wstring> userExclusions;
+    SaeotGeneralSettings     generalSettings{};
+    std::vector<i18n::LanguageDescriptor> langList;
+
+    MacOSFreeTypeEngine previewEngine;
+    uint64_t            previewFaceKey = 0;
+
+    LONG              lastObservedGen  = -1;
+    TrayVisualState   lastVisualState  = kVisualStopped;
+    LONG              lastHookedProcs  = -1;
+    LONG              lastEbdtCached   = -1;
+    LONG64            lastEbdtHits     = -1;
+
+    EbdtMirrorSummary ebdtSummary{};
+    bool              ebdtSummaryLoaded = false;
+
+    HMODULE           hSelfHookDll  = nullptr;
+    bool              selfHookReady = false;
+
+    LONG              lastObservedDiagEpoch  = 0;
+    uint64_t          lastObservedDiagLogSig = 0;
+    size_t            diagFailureCount       = 0;
+    std::wstring      lastDiagProc;
+    std::wstring      lastDiagEvent;
+    std::vector<DiagFailureRecord> recentDiagFailures;
+    bool              diagStatusLoaded = false;
+
+    std::mutex        updateMutex;
+    UpdateCheckResult cachedUpdate{};
+    bool              hasCachedUpdate           = false;
+    bool              bgUpdateChecked           = false;
+    bool              updateCheckInFlight       = false;
+    bool              pendingForceUpdateCheck   = false;
+    bool              pendingForceUpdateBalloon = false;
+    ULONGLONG         lastUpdateCheckTick       = 0;
+    uint32_t          updateCheckSeq            = 0;
+    PendingUpgradeReport pendingUpgradeReport{};
+
+    std::atomic<bool> upgradeOpInFlight{ false };
+    ULONGLONG         upgradeLaunchedTick = 0;
+
+    bool              uiActionBusy     = false;
+    bool              shuttingDownTray = false;
+    int               lastActionId     = 0;
+    ULONGLONG         lastActionTick   = 0;
+    ULONGLONG         lastDisplayChangeTick = 0;
+
+    bool              uiDarkMode       = false;
+    bool              trayMenuDarkMode = false;
+
+    TrayUiCallbacks   callbacks{};
+};
+
+TrayBackendState& Backend() noexcept;
+
+// Lifecycle
+bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUiCallbacks& callbacks, bool standaloneMode = false);
+void ShutdownTrayBackend();
+void SetMainWindowHwnd(HWND hwnd) noexcept;
+void CheckAndDispatchPendingUpgradeReport();
+
+// Brand icon & notifications
+std::wstring EnsureCachedBrandIconFile();
+void RegisterProductNotificationIdentity(bool setProcessAumid);
+void ShowTrayBalloon(const std::wstring& title, const std::wstring& msg, DWORD flags = NIIF_INFO);
+void UpdateTrayIconAndTitle();
+
+// Theme helpers
+bool QuerySystemAppsDarkMode() noexcept;
+bool QuerySystemTaskbarDarkMode() noexcept;
+bool ResolveEffectiveUiDarkMode(const std::wstring& uiTheme) noexcept;
+bool SyncUiThemeState(bool forceNotify);
+void ApplyUxThemeProcessAppMode(bool isDark) noexcept;
+void ApplyTitlebarDarkMode(HWND hwnd, bool isDark) noexcept;
+
+// Visual state & service control
+bool IsServiceRunning();
+bool IsServiceElevated();
+TrayVisualState QueryVisualState();
+bool IsTrayUpgradeRecentlyLaunched() noexcept;
+void LaunchBackgroundServiceIfNeeded();
+void StopBackgroundServiceCleanly();
+
+// Combo <-> Enum mapping
+int PresetToComboIndex(uint32_t preset) noexcept;
+SaeotPreset ComboIndexToPreset(int idx) noexcept;
+int PixelModeToComboIndex(uint32_t renderMode) noexcept;
+uint32_t ComboIndexToPixelMode(int idx) noexcept;
+int SubpixelPhasesToComboIndex(uint32_t phases) noexcept;
+uint32_t ComboIndexToSubpixelPhases(int idx) noexcept;
+int ThemeKeyToComboIndex(const std::wstring& key) noexcept;
+std::wstring ComboIndexToThemeKey(int idx);
+
+// Actions (all serialized with ScopedNamedMutex(kMutexControlName) & anti-bounce)
+void PersistCurrentSettings();
+void SyncSelfTrayHook(bool wantEnabled);
+void ShutdownSelfTrayHook();
+
+bool ActionToggleActive();
+bool ActionApplySettings();
+bool ActionResetDefaults();
+bool ActionEmergencyRevert();
+void ActionStopAllAndExit();
+bool ActionRefreshEbdtMirrors(bool forceRebuild, bool showBalloon);
+bool ActionClearDiagLogs();
+
+void ActionChangeLanguage(const std::wstring& langCode);
+void ActionChangeUiTheme(const std::wstring& themeKey);
+void ActionChangeChromiumBoost(SaeotChromiumBoostMode mode);
+void ActionChangeApplyToTray(bool enabled);
+void ActionChangeTraceLog(bool enabled);
+void ActionChangeUpdateChannel(SaeotUpdateChannel channel);
+
+// Data queries & utilities
+void RefreshEbdtMirrorStatus(bool ensureCached, bool forceRebuild = false);
+bool RefreshDiagFailureStatus(bool notifyBalloonIfNew);
+void AcknowledgeDiagAlert();
+std::wstring ResolveActiveErrorLogPath();
+void OpenErrorLogFileInExplorer();
+void OpenDiagLogsDirectoryInExplorer();
+void OpenEbdtCacheDirectoryInExplorer();
+bool CopyWideTextToClipboard(HWND owner, const std::wstring& text);
+void TriggerAsyncUpdateCheck(bool notifyBalloon, bool forceCheck);
+
+// Live FreeType preview renderer (opaque premultiplied BGRA, alpha=255 for WinUI 3 WriteableBitmap)
+void RenderSplitPreviewBGRA(int panelW, int panelH, float dpiScale, std::vector<uint8_t>& outBgra);
+
+// Helper for WinUI 3 main window title
+std::wstring BuildMainWindowTitle();
+
+} // namespace saeot::ui
