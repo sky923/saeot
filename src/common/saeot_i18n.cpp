@@ -267,6 +267,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.upd.downloading"]       = L"설치 패키지 다운로드 중... (%d%%)";
     m["gui.upd.verifying"]         = L"SHA-256 무결성 검증 및 업그레이드 시작 중...";
     m["gui.upd.launching"]         = L"관리자 설치기를 실행했습니다. 설치 완료 후 새 버전이 자동 시작됩니다.";
+    m["gui.upd.already_running"]   = L"이미 다른 새옷 설치 또는 업그레이드가 진행 중입니다. 완료 후 다시 시도해 주세요.";
+    m["gui.upd.cooldown"]          = L"방금 업데이트를 확인했습니다. 잠시 후 다시 시도해 주세요.";
     m["gui.upd.btn_upgrade"]       = L"지금 업그레이드";
     m["gui.upd.btn_recheck"]       = L"다시 확인";
     m["gui.upd.btn_release"]       = L"릴리스 페이지 열기";
@@ -476,6 +478,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.msg.install_done"]   = L"[saeot] ● 설치 및 시작 완료! 트레이 아이콘이 초록색이면 활성화 상태입니다. (긴급 복구: Ctrl+Alt+Shift+F12)\n";
     m["cli.msg.uninstall_user"] = L"[권한 안내] 일반 권한으로 제거 중입니다. 관리자 자동 실행 작업 삭제는 관리자 PowerShell 실행을 권장합니다.\n";
     m["cli.msg.uninstall_done"] = L"[saeot] ✓ 완전 제거 및 Windows 11 기본 폰트 복원 완료.\n";
+    m["cli.msg.busy"]           = L"[안내] 다른 새옷 작업이 진행 중이어서 대기 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.\n";
+    m["cli.msg.upgrade_busy"]   = L"[안내] 이미 다른 새옷 업그레이드 또는 설치가 진행 중입니다. 완료 후 다시 시도해 주세요.\n";
     m["cli.msg.unknown_cmd"]    = L"[오류] 알 수 없는 명령어 '%s'. 'saeot_cli help'로 사용법을 확인하세요.\n";
 }
 
@@ -677,6 +681,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.upd.downloading"]       = L"Downloading installer package... (%d%%)";
     m["gui.upd.verifying"]         = L"Verifying SHA-256 checksum & launching upgrade...";
     m["gui.upd.launching"]         = L"Administrator installer launched. saeot will restart automatically once finished.";
+    m["gui.upd.already_running"]   = L"Another saeot installation or upgrade is already in progress. Please wait for it to finish.";
+    m["gui.upd.cooldown"]          = L"Just checked for updates. Please wait a moment before checking again.";
     m["gui.upd.btn_upgrade"]       = L"Upgrade Now";
     m["gui.upd.btn_recheck"]       = L"Check Again";
     m["gui.upd.btn_release"]       = L"Open Release Page";
@@ -886,6 +892,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.msg.install_done"]   = L"[saeot] ● Installed & started! Green tray icon means active. (Emergency Revert: Ctrl+Alt+Shift+F12)\n";
     m["cli.msg.uninstall_user"] = L"[Privilege Note] Uninstalling as Standard User. Run as Admin to remove elevated scheduled tasks.\n";
     m["cli.msg.uninstall_done"] = L"[saeot] ✓ Uninstalled completely and restored Windows 11 native fonts.\n";
+    m["cli.msg.busy"]           = L"[Busy] Another saeot operation is currently in progress. Please try again in a moment.\n";
+    m["cli.msg.upgrade_busy"]   = L"[Busy] Another saeot upgrade or installation is already in progress. Please wait for it to finish.\n";
     m["cli.msg.unknown_cmd"]    = L"[Error] Unknown command '%s'. Run 'saeot_cli help' for usage.\n";
 }
 

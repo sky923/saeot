@@ -163,12 +163,22 @@ struct TrayAppState {
 
     std::mutex        updateMutex;
     UpdateCheckResult cachedUpdate{};
-    bool              hasCachedUpdate     = false;
-    bool              bgUpdateChecked     = false;
-    bool              updateCheckInFlight = false;
-    ULONGLONG         lastUpdateCheckTick = 0;
-    uint32_t          updateCheckSeq      = 0;
+    bool              hasCachedUpdate           = false;
+    bool              bgUpdateChecked           = false;
+    bool              updateCheckInFlight       = false;
+    bool              pendingForceUpdateCheck   = false;
+    bool              pendingForceUpdateBalloon = false;
+    ULONGLONG         lastUpdateCheckTick       = 0;
+    uint32_t          updateCheckSeq            = 0;
     PendingUpgradeReport pendingUpgradeReport{};
+
+    // Re-entrancy, anti-bounce & single-modal-dialog protection
+    HWND              activeModalDialog = nullptr;
+    bool              uiActionBusy      = false;
+    bool              shuttingDownTray  = false;
+    int               lastActionId      = 0;
+    ULONGLONG         lastActionTick    = 0;
+    ULONGLONG         lastDisplayChangeTick = 0;
 
     // Active UI theme state (Dark / Light / Auto) & cached brushes
     bool              uiDarkMode = false;
@@ -371,21 +381,134 @@ void RefreshPreviewUpdateButton() {
     SetDlgItemTextW(g_app.hwndPreview, kCtrlUpdateBtn, btnTxt.c_str());
 }
 
+// Discards buffered button clicks / Space+Enter repeats accumulated while a synchronous action ran.
+void DrainQueuedButtonClicks(HWND hwndRoot) {
+    if (!hwndRoot || !IsWindow(hwndRoot)) return;
+    MSG msg{};
+    while (PeekMessageW(&msg, hwndRoot, WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, PM_REMOVE)) {}
+    EnumChildWindows(hwndRoot, [](HWND hChild, LPARAM) -> BOOL {
+        wchar_t cls[32]{};
+        if (GetClassNameW(hChild, cls, _countof(cls)) > 0 && _wcsicmp(cls, L"BUTTON") == 0) {
+            MSG cm{};
+            while (PeekMessageW(&cm, hChild, WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, PM_REMOVE)) {}
+            while (PeekMessageW(&cm, hChild, WM_KEYDOWN, WM_KEYUP, PM_REMOVE)) {}
+            while (PeekMessageW(&cm, hChild, BM_CLICK, BM_CLICK, PM_REMOVE)) {}
+        }
+        return TRUE;
+    }, 0);
+}
+
+// Serializes mutating Settings Panel & Tray actions against double-clicks, spam-clicks, re-entrancy,
+// and concurrent CLI commands while providing clear visual busy feedback (disabled buttons + wait cursor).
+class ScopedPanelActionGuard {
+public:
+    ScopedPanelActionGuard(HWND hwndPanel, int actionId, ULONGLONG cooldownMs, bool showWaitCursor, bool acquireControlLock = true)
+        : m_hwndPanel(hwndPanel), m_actionId(actionId), m_showWaitCursor(showWaitCursor)
+    {
+        if (g_app.uiActionBusy || g_app.shuttingDownTray) {
+            return;
+        }
+        const ULONGLONG now = GetTickCount64();
+        if (actionId != 0 && cooldownMs > 0 &&
+            g_app.lastActionId == actionId &&
+            now >= g_app.lastActionTick &&
+            (now - g_app.lastActionTick) < cooldownMs) {
+            if (hwndPanel && IsWindow(hwndPanel)) {
+                DrainQueuedButtonClicks(hwndPanel);
+            }
+            return;
+        }
+
+        g_app.uiActionBusy = true;
+        m_active = true;
+
+        if (m_showWaitCursor) {
+            m_prevCursor = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+        }
+
+        static constexpr int kActionCtrls[] = {
+            kCtrlApplyBtn, kCtrlToggleBtn, kCtrlResetBtn, kCtrlRevertBtn,
+            kCtrlEbdtRefreshBtn, kCtrlEbdtStatusBtn, kCtrlDiagLogBtn,
+            kCtrlUpdateBtn, kCtrlTermsBtn, kCtrlChromiumBoostCombo
+        };
+        if (m_hwndPanel && IsWindow(m_hwndPanel)) {
+            for (int cid : kActionCtrls) {
+                HWND hc = GetDlgItem(m_hwndPanel, cid);
+                if (hc && IsWindow(hc) && IsWindowEnabled(hc)) {
+                    EnableWindow(hc, FALSE);
+                    m_disabledCtrls.push_back(hc);
+                }
+            }
+        }
+
+        if (acquireControlLock) {
+            m_controlLock.Acquire(kMutexControlName, 5000);
+        }
+    }
+
+    ~ScopedPanelActionGuard() {
+        if (!m_active) return;
+        m_controlLock.Unlock();
+
+        if (m_hwndPanel && IsWindow(m_hwndPanel)) {
+            DrainQueuedButtonClicks(m_hwndPanel);
+            for (HWND hc : m_disabledCtrls) {
+                if (hc && IsWindow(hc)) {
+                    EnableWindow(hc, TRUE);
+                }
+            }
+            DrainQueuedButtonClicks(m_hwndPanel);
+        }
+        if (m_showWaitCursor) {
+            SetCursor(m_prevCursor ? m_prevCursor : LoadCursorW(nullptr, IDC_ARROW));
+        }
+        g_app.lastActionId   = m_actionId;
+        g_app.lastActionTick = GetTickCount64();
+        g_app.uiActionBusy   = false;
+    }
+
+    ScopedPanelActionGuard(const ScopedPanelActionGuard&) = delete;
+    ScopedPanelActionGuard& operator=(const ScopedPanelActionGuard&) = delete;
+
+    bool IsEntered() const noexcept { return m_active; }
+
+private:
+    HWND               m_hwndPanel = nullptr;
+    int                m_actionId  = 0;
+    bool               m_showWaitCursor = false;
+    bool               m_active    = false;
+    HCURSOR            m_prevCursor = nullptr;
+    std::vector<HWND>  m_disabledCtrls;
+    ScopedNamedMutex   m_controlLock;
+};
+
 void TriggerAsyncUpdateCheck(bool notifyBalloon, bool forceCheck) {
     const SaeotUpdateChannel ch = g_app.generalSettings.updateChannel;
     uint32_t seq = 0;
     {
         std::lock_guard<std::mutex> lock(g_app.updateMutex);
         const ULONGLONG now = GetTickCount64();
+        if (g_app.updateCheckInFlight) {
+            // Never spawn a storm of parallel detached threads if channel is changed rapidly!
+            // Coalesce into a single follow-up check once the in-flight worker completes.
+            if (forceCheck) {
+                g_app.pendingForceUpdateCheck   = true;
+                g_app.pendingForceUpdateBalloon = g_app.pendingForceUpdateBalloon || notifyBalloon;
+                g_app.hasCachedUpdate           = false;
+                ++g_app.updateCheckSeq;
+            }
+            return;
+        }
         if (!forceCheck) {
-            if (g_app.updateCheckInFlight) return;
             if (g_app.hasCachedUpdate && g_app.cachedUpdate.ok &&
                 g_app.cachedUpdate.channel == ch &&
                 (now - g_app.lastUpdateCheckTick) < 30000ULL) {
                 return;
             }
         }
-        g_app.updateCheckInFlight = true;
+        g_app.updateCheckInFlight       = true;
+        g_app.pendingForceUpdateCheck   = false;
+        g_app.pendingForceUpdateBalloon = false;
         seq = ++g_app.updateCheckSeq;
         if (forceCheck) {
             g_app.hasCachedUpdate = false;
@@ -423,13 +546,20 @@ void HandleAsyncUpdateResult(LPARAM lParam) {
     auto* payload = reinterpret_cast<BgUpdatePayload*>(lParam);
     if (!payload) return;
 
-    bool accepted = false;
-    bool notify   = false;
+    bool accepted     = false;
+    bool notify       = false;
+    bool runFollowUp  = false;
+    bool followBalloon = false;
     std::wstring latestTag;
     {
         std::lock_guard<std::mutex> lock(g_app.updateMutex);
-        if (payload->seq == g_app.updateCheckSeq) {
-            g_app.updateCheckInFlight = false;
+        g_app.updateCheckInFlight = false;
+        if (g_app.pendingForceUpdateCheck) {
+            runFollowUp = true;
+            followBalloon = g_app.pendingForceUpdateBalloon;
+            g_app.pendingForceUpdateCheck   = false;
+            g_app.pendingForceUpdateBalloon = false;
+        } else if (payload->seq == g_app.updateCheckSeq) {
             g_app.lastUpdateCheckTick = GetTickCount64();
             g_app.cachedUpdate        = payload->result;
             g_app.hasCachedUpdate     = true;
@@ -453,6 +583,9 @@ void HandleAsyncUpdateResult(LPARAM lParam) {
         }
     }
     delete payload;
+    if (runFollowUp && !g_app.shuttingDownTray) {
+        TriggerAsyncUpdateCheck(followBalloon, /*forceCheck=*/true);
+    }
 }
 
 // ============================================================================
@@ -851,7 +984,19 @@ void CenterDialogOnOwner(HWND hwndDlg, HWND owner) {
     SetWindowPos(hwndDlg, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+bool FocusExistingModalDialogIfOpen() {
+    if (g_app.activeModalDialog && IsWindow(g_app.activeModalDialog)) {
+        ShowWindow(g_app.activeModalDialog, SW_SHOWNORMAL);
+        SetForegroundWindow(g_app.activeModalDialog);
+        return true;
+    }
+    return false;
+}
+
 void RunModalOwnedWindow(HWND hwndDlg, HWND owner) {
+    HWND prevModal = g_app.activeModalDialog;
+    g_app.activeModalDialog = hwndDlg;
+
     const bool disableOwner = (owner && IsWindow(owner) && IsWindowVisible(owner) && owner != hwndDlg);
     if (disableOwner) {
         EnableWindow(owner, FALSE);
@@ -864,15 +1009,23 @@ void RunModalOwnedWindow(HWND hwndDlg, HWND owner) {
     while (IsWindow(hwndDlg) && GetMessageW(&msg, nullptr, 0, 0)) {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE &&
             (msg.hwnd == hwndDlg || IsChild(hwndDlg, msg.hwnd))) {
-            DestroyWindow(hwndDlg);
-            break;
+            // Route through WM_CLOSE so dialogs (e.g. UpdateDialog during download) can safely guard closing!
+            SendMessageW(hwndDlg, WM_CLOSE, 0, 0);
+            if (!IsWindow(hwndDlg)) break;
+            continue;
         }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
 
+    if (g_app.activeModalDialog == hwndDlg) {
+        g_app.activeModalDialog = prevModal;
+    }
+
     if (disableOwner && IsWindow(owner)) {
+        DrainQueuedButtonClicks(owner);
         EnableWindow(owner, TRUE);
+        DrainQueuedButtonClicks(owner);
         SetForegroundWindow(owner);
         InvalidateRect(owner, nullptr, FALSE);
     }
@@ -953,6 +1106,8 @@ struct EbdtDialogState {
     UINT dpi = 96;
     bool ebdtActive = false;
     LONG64 hits = 0;
+    bool busy = false;
+    ULONGLONG lastRefreshTick = 0;
 
     enum Ctrl : int {
         kList = 3101,
@@ -1220,18 +1375,39 @@ LRESULT CALLBACK EbdtDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         case WM_COMMAND: {
             if (!st) break;
             int id = LOWORD(wParam);
+            int code = HIWORD(wParam);
+            if (code != BN_CLICKED && id != IDCANCEL) break;
             if (id == EbdtDialogState::kBtnClose || id == IDCANCEL) {
-                DestroyWindow(hwnd);
+                if (!st->busy) DestroyWindow(hwnd);
                 return 0;
             }
             if (id == EbdtDialogState::kBtnRefresh) {
-                RefreshEbdtMirrorStatus(true, /*forceRebuild=*/true);
-                BroadcastSystemFontRefresh();
+                const ULONGLONG now = GetTickCount64();
+                if (st->busy || (st->lastRefreshTick != 0 && (now - st->lastRefreshTick) < 600ULL)) {
+                    DrainQueuedButtonClicks(hwnd);
+                    return 0;
+                }
+                st->busy = true;
+                if (st->hwndBtnRefresh) EnableWindow(st->hwndBtnRefresh, FALSE);
+                if (st->hwndBtnClose)   EnableWindow(st->hwndBtnClose, FALSE);
+                HCURSOR prevCur = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+                {
+                    ScopedNamedMutex ctrlLock(kMutexControlName, 5000);
+                    RefreshEbdtMirrorStatus(true, /*forceRebuild=*/true);
+                    BroadcastSystemFontRefresh();
+                }
                 st->PopulateList();
                 InvalidateRect(hwnd, nullptr, TRUE);
                 if (st->owner && IsWindow(st->owner)) {
                     InvalidateRect(st->owner, nullptr, FALSE);
                 }
+                DrainQueuedButtonClicks(hwnd);
+                if (st->hwndBtnRefresh) EnableWindow(st->hwndBtnRefresh, TRUE);
+                if (st->hwndBtnClose)   EnableWindow(st->hwndBtnClose, TRUE);
+                DrainQueuedButtonClicks(hwnd);
+                SetCursor(prevCur ? prevCur : LoadCursorW(nullptr, IDC_ARROW));
+                st->lastRefreshTick = GetTickCount64();
+                st->busy = false;
                 return 0;
             }
             if (id == EbdtDialogState::kBtnOpenDir) {
@@ -1319,6 +1495,7 @@ LRESULT CALLBACK EbdtDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 }
 
 void ShowEbdtMirrorStatusDialog(HWND owner) {
+    if (FocusExistingModalDialogIfOpen()) return;
     RefreshEbdtMirrorStatus(true);
     if (owner && IsWindow(owner)) {
         InvalidateRect(owner, nullptr, FALSE);
@@ -1429,6 +1606,8 @@ struct DiagDialogState {
     HFONT fontSmall = nullptr;
     UINT dpi = 96;
     bool korean = true;
+    bool busy = false;
+    ULONGLONG lastOpTick = 0;
     size_t totalFailures = 0;
     std::wstring errLogPath;
     std::vector<DiagFailureRecord> records;
@@ -1774,8 +1953,10 @@ LRESULT CALLBACK DiagDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         case WM_COMMAND: {
             if (!st) break;
             int id = LOWORD(wParam);
+            int code = HIWORD(wParam);
+            if (code != BN_CLICKED && id != IDCANCEL) break;
             if (id == DiagDialogState::kBtnClose || id == IDCANCEL) {
-                DestroyWindow(hwnd);
+                if (!st->busy) DestroyWindow(hwnd);
                 return 0;
             }
             if (id == DiagDialogState::kBtnOpenErr) {
@@ -1794,22 +1975,42 @@ LRESULT CALLBACK DiagDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                 return 0;
             }
             if (id == DiagDialogState::kBtnRefresh) {
+                const ULONGLONG now = GetTickCount64();
+                if (st->busy || (st->lastOpTick != 0 && (now - st->lastOpTick) < 350ULL)) {
+                    DrainQueuedButtonClicks(hwnd);
+                    return 0;
+                }
+                st->busy = true;
                 g_app.diagStatusLoaded = false;
                 RefreshDiagFailureStatus(false);
                 st->ReloadData();
                 InvalidateRect(hwnd, nullptr, TRUE);
+                DrainQueuedButtonClicks(hwnd);
+                st->lastOpTick = GetTickCount64();
+                st->busy = false;
                 return 0;
             }
             if (id == DiagDialogState::kBtnClear) {
-                ClearDiagLogs();
-                if (g_app.shared.IsValid() && !g_app.shared.IsReadOnly()) {
-                    auto* s = g_app.shared.Get();
-                    InterlockedExchange64(&s->totalDiagFailures, 0);
-                    InterlockedExchange(&s->diagAlertEpoch, 0);
-                    InterlockedExchange(&s->diagAckEpoch, 0);
-                    s->lastDiagProcess[0] = L'\0';
-                    s->lastDiagEvent[0] = L'\0';
-                    s->lastDiagSummary[0] = L'\0';
+                const ULONGLONG now = GetTickCount64();
+                if (st->busy || (st->lastOpTick != 0 && (now - st->lastOpTick) < 350ULL)) {
+                    DrainQueuedButtonClicks(hwnd);
+                    return 0;
+                }
+                st->busy = true;
+                if (st->hwndBtnClear)   EnableWindow(st->hwndBtnClear, FALSE);
+                if (st->hwndBtnRefresh) EnableWindow(st->hwndBtnRefresh, FALSE);
+                {
+                    ScopedNamedMutex ctrlLock(kMutexControlName, 5000);
+                    ClearDiagLogs();
+                    if (g_app.shared.IsValid() && !g_app.shared.IsReadOnly()) {
+                        auto* s = g_app.shared.Get();
+                        InterlockedExchange64(&s->totalDiagFailures, 0);
+                        InterlockedExchange(&s->diagAlertEpoch, 0);
+                        InterlockedExchange(&s->diagAckEpoch, 0);
+                        s->lastDiagProcess[0] = L'\0';
+                        s->lastDiagEvent[0] = L'\0';
+                        s->lastDiagSummary[0] = L'\0';
+                    }
                 }
                 g_app.diagStatusLoaded = false;
                 RefreshDiagFailureStatus(false);
@@ -1818,6 +2019,12 @@ LRESULT CALLBACK DiagDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
                 if (st->owner && IsWindow(st->owner)) {
                     InvalidateRect(st->owner, nullptr, FALSE);
                 }
+                DrainQueuedButtonClicks(hwnd);
+                if (st->hwndBtnClear)   EnableWindow(st->hwndBtnClear, TRUE);
+                if (st->hwndBtnRefresh) EnableWindow(st->hwndBtnRefresh, TRUE);
+                DrainQueuedButtonClicks(hwnd);
+                st->lastOpTick = GetTickCount64();
+                st->busy = false;
                 return 0;
             }
             break;
@@ -1888,6 +2095,7 @@ LRESULT CALLBACK DiagDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 }
 
 void ShowDiagLogDialog(HWND owner) {
+    if (FocusExistingModalDialogIfOpen()) return;
     RefreshDiagFailureStatus(false);
     if (g_app.shared.IsValid() && !g_app.shared.IsReadOnly()) {
         g_app.shared.AcknowledgeDiagAlert();
@@ -2092,6 +2300,8 @@ LRESULT CALLBACK TermsDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         case WM_COMMAND: {
             if (!st) break;
             int id = LOWORD(wParam);
+            int code = HIWORD(wParam);
+            if (code != BN_CLICKED && id != IDOK && id != IDCANCEL) break;
             if (id == TermsDialogState::kBtnOk || id == IDOK || id == IDCANCEL) {
                 DestroyWindow(hwnd);
                 return 0;
@@ -2166,6 +2376,7 @@ LRESULT CALLBACK TermsDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
 }
 
 void ShowUserTermsDialog(HWND owner) {
+    if (FocusExistingModalDialogIfOpen()) return;
     SyncUiThemeState(false);
 
     WNDCLASSEXW wc{};
@@ -2380,6 +2591,8 @@ LRESULT CALLBACK RestartProcsDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
         case WM_COMMAND:
             if (st) {
                 int id = LOWORD(wParam);
+                int code = HIWORD(wParam);
+                if (code != BN_CLICKED && id != IDCANCEL) break;
                 if (id == RestartProcsDialogState::kBtnCopy) {
                     std::wstring txt;
                     for (const auto& p : st->alive) {
@@ -2398,7 +2611,7 @@ LRESULT CALLBACK RestartProcsDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
                     InvalidateRect(hwnd, nullptr, TRUE);
                     return 0;
                 }
-                if (id == RestartProcsDialogState::kBtnClose) {
+                if (id == RestartProcsDialogState::kBtnClose || id == IDCANCEL) {
                     DestroyWindow(hwnd);
                     return 0;
                 }
@@ -2455,6 +2668,7 @@ LRESULT CALLBACK RestartProcsDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
 }
 
 void ShowPostUpgradeRestartDialog(HWND owner, const PendingUpgradeReport& report) {
+    if (FocusExistingModalDialogIfOpen()) return;
     WNDCLASSEXW wc{ sizeof(wc) };
     wc.lpfnWndProc   = RestartProcsDialogWndProc;
     wc.hInstance     = g_app.hInst;
@@ -2483,6 +2697,18 @@ void ShowPostUpgradeRestartDialog(HWND owner, const PendingUpgradeReport& report
 // ============================================================================
 // Custom Window 4: Check for Updates & One-Click Upgrade Dialog
 // ============================================================================
+struct UpdateCheckDonePayload {
+    uint64_t          seq = 0;
+    UpdateCheckResult res{};
+};
+
+struct UpdateDlDonePayload {
+    uint64_t     seq = 0;
+    bool         ok  = false;
+    std::wstring localPath;
+    std::wstring err;
+};
+
 struct UpdateDialogState {
     HWND owner = nullptr;
     HWND hwndDlg = nullptr;
@@ -2501,6 +2727,9 @@ struct UpdateDialogState {
     UpdateCheckResult result{};
     std::wstring statusDetail;
     std::atomic<bool> closing{ false };
+    std::atomic<bool> workerRunning{ false };
+    uint64_t opSeq = 0;
+    ULONGLONG lastCheckDoneTick = 0;
     std::thread worker;
 
     enum Ctrl : int {
@@ -2534,8 +2763,15 @@ struct UpdateDialogState {
         if (fontSmall)  DeleteObject(fontSmall);
     }
 
+    bool IsBusy() const noexcept {
+        return workerRunning.load() ||
+               phase == kChecking ||
+               phase == kDownloading ||
+               phase == kLaunching;
+    }
+
     void SyncButtons() {
-        const bool busy = (phase == kChecking || phase == kDownloading);
+        const bool busy = IsBusy();
         if (hwndBtnUpgrade) {
             EnableWindow(hwndBtnUpgrade, (!busy && phase == kAvailable && !result.setupDownloadUrl.empty()) ? TRUE : FALSE);
         }
@@ -2553,53 +2789,83 @@ struct UpdateDialogState {
         }
     }
 
-    void StartCheck(HWND hwnd) {
+    void StartCheck(HWND hwnd, bool isInitial = false) {
+        if (closing.load() || IsBusy()) {
+            DrainQueuedButtonClicks(hwnd);
+            return;
+        }
+        const ULONGLONG now = GetTickCount64();
+        if (!isInitial && lastCheckDoneTick != 0 && now >= lastCheckDoneTick && (now - lastCheckDoneTick) < 1500ULL) {
+            statusDetail = i18n::Tr("gui.upd.cooldown");
+            if (hwndStatusLbl) SetWindowTextW(hwndStatusLbl, statusDetail.c_str());
+            DrainQueuedButtonClicks(hwnd);
+            return;
+        }
         if (worker.joinable()) worker.join();
+
         phase = kChecking;
+        workerRunning.store(true);
+        const uint64_t seq = ++opSeq;
         statusDetail = i18n::Tr("gui.upd.checking");
         if (hwndStatusLbl) SetWindowTextW(hwndStatusLbl, statusDetail.c_str());
         SyncButtons();
+        DrainQueuedButtonClicks(hwnd);
         InvalidateRect(hwnd, nullptr, TRUE);
 
         const SaeotUpdateChannel ch = g_app.generalSettings.updateChannel;
-        worker = std::thread([this, hwnd, ch]() {
-            auto* res = new UpdateCheckResult(CheckForLatestRelease(ch));
+        worker = std::thread([this, hwnd, ch, seq]() {
+            auto* payload = new UpdateCheckDonePayload();
+            payload->seq = seq;
+            payload->res = CheckForLatestRelease(ch);
+            workerRunning.store(false);
             if (!closing.load() && IsWindow(hwnd)) {
-                PostMessageW(hwnd, WM_UPD_DLG_CHECK_DONE, 0, reinterpret_cast<LPARAM>(res));
+                PostMessageW(hwnd, WM_UPD_DLG_CHECK_DONE, 0, reinterpret_cast<LPARAM>(payload));
             } else {
-                delete res;
+                delete payload;
             }
         });
     }
 
     void StartUpgrade(HWND hwnd) {
+        if (closing.load() || IsBusy() || phase != kAvailable || result.setupDownloadUrl.empty()) {
+            DrainQueuedButtonClicks(hwnd);
+            return;
+        }
+        if (IsSaeotUpgradeOrSetupActive()) {
+            statusDetail = i18n::Tr("gui.upd.already_running");
+            if (hwndStatusLbl) SetWindowTextW(hwndStatusLbl, statusDetail.c_str());
+            DrainQueuedButtonClicks(hwnd);
+            InvalidateRect(hwnd, nullptr, TRUE);
+            return;
+        }
         if (worker.joinable()) worker.join();
+
         phase = kDownloading;
+        workerRunning.store(true);
+        const uint64_t seq = ++opSeq;
         statusDetail = i18n::TrFmt("gui.upd.downloading", 0);
         if (hwndStatusLbl) SetWindowTextW(hwndStatusLbl, statusDetail.c_str());
         if (hwndProgress) SendMessageW(hwndProgress, PBM_SETPOS, 0, 0);
         SyncButtons();
+        DrainQueuedButtonClicks(hwnd);
         InvalidateRect(hwnd, nullptr, TRUE);
 
         const UpdateCheckResult infoCopy = result;
-        worker = std::thread([this, hwnd, infoCopy]() {
-            struct DlDone {
-                bool ok = false;
-                std::wstring localPath;
-                std::wstring err;
-            };
-            auto* done = new DlDone();
+        worker = std::thread([this, hwnd, infoCopy, seq]() {
+            auto* done = new UpdateDlDonePayload();
+            done->seq = seq;
             int lastPct = -1;
             done->ok = DownloadAndVerifyUpgradeInstaller(infoCopy, done->localPath, done->err,
-                [this, hwnd, &lastPct, infoCopy](uint64_t got, uint64_t total) {
+                [this, hwnd, &lastPct, infoCopy, seq](uint64_t got, uint64_t total) {
                     if (closing.load() || !IsWindow(hwnd)) return;
                     uint64_t denom = (total > 0) ? total : infoCopy.setupSizeBytes;
                     int pct = (denom > 0) ? static_cast<int>(std::min<uint64_t>(100ULL, (got * 100ULL) / denom)) : 0;
                     if (pct != lastPct) {
                         lastPct = pct;
-                        PostMessageW(hwnd, WM_UPD_DLG_DL_PROGRESS, static_cast<WPARAM>(pct), 0);
+                        PostMessageW(hwnd, WM_UPD_DLG_DL_PROGRESS, static_cast<WPARAM>(pct), static_cast<LPARAM>(seq));
                     }
                 });
+            workerRunning.store(false);
             if (!closing.load() && IsWindow(hwnd)) {
                 PostMessageW(hwnd, WM_UPD_DLG_DL_DONE, 0, reinterpret_cast<LPARAM>(done));
             } else {
@@ -2650,7 +2916,7 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             SendMessageW(st->hwndBtnClose,   WM_SETFONT, reinterpret_cast<WPARAM>(st->fontNormal), TRUE);
 
             ApplyThemeToWindowAndChildren(hwnd, g_app.uiDarkMode);
-            st->StartCheck(hwnd);
+            st->StartCheck(hwnd, /*isInitial=*/true);
             return 0;
         }
         case WM_ERASEBKGND:
@@ -2664,12 +2930,14 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             break;
         }
         case WM_UPD_DLG_CHECK_DONE: {
-            auto* res = reinterpret_cast<UpdateCheckResult*>(lParam);
-            if (st && res) {
-                st->result = *res;
+            auto* payload = reinterpret_cast<UpdateCheckDonePayload*>(lParam);
+            if (st && payload && payload->seq == st->opSeq && st->phase == UpdateDialogState::kChecking) {
+                const UpdateCheckResult& res = payload->res;
+                st->result = res;
+                st->lastCheckDoneTick = GetTickCount64();
                 {
                     std::lock_guard<std::mutex> lock(g_app.updateMutex);
-                    g_app.cachedUpdate        = *res;
+                    g_app.cachedUpdate        = res;
                     g_app.hasCachedUpdate     = true;
                     g_app.updateCheckInFlight = false;
                     g_app.lastUpdateCheckTick = GetTickCount64();
@@ -2678,25 +2946,28 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
                     InvalidateRect(g_app.hwndPreview, nullptr, FALSE);
                 }
-                if (!res->ok) {
+                if (!res.ok) {
                     st->phase = UpdateDialogState::kError;
-                    st->statusDetail = res->errorMessage;
-                } else if (res->updateAvailable) {
+                    st->statusDetail = res.errorMessage;
+                } else if (res.updateAvailable) {
                     st->phase = UpdateDialogState::kAvailable;
-                    st->statusDetail = res->setupAssetName;
+                    st->statusDetail = res.setupAssetName;
                 } else {
                     st->phase = UpdateDialogState::kUpToDate;
-                    st->statusDetail = res->releaseUrl;
+                    st->statusDetail = res.releaseUrl;
                 }
                 SetWindowTextW(st->hwndStatusLbl, st->statusDetail.c_str());
+                DrainQueuedButtonClicks(hwnd);
                 st->SyncButtons();
+                DrainQueuedButtonClicks(hwnd);
                 InvalidateRect(hwnd, nullptr, TRUE);
             }
-            delete res;
+            delete payload;
             return 0;
         }
         case WM_UPD_DLG_DL_PROGRESS: {
-            if (st) {
+            if (st && st->phase == UpdateDialogState::kDownloading &&
+                static_cast<uint64_t>(lParam) == st->opSeq) {
                 int pct = static_cast<int>(wParam);
                 SendMessageW(st->hwndProgress, PBM_SETPOS, static_cast<WPARAM>(pct), 0);
                 std::wstring txt = (pct >= 100) ? i18n::Tr("gui.upd.verifying") : i18n::TrFmt("gui.upd.downloading", pct);
@@ -2705,54 +2976,68 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             return 0;
         }
         case WM_UPD_DLG_DL_DONE: {
-            struct DlDone {
-                bool ok = false;
-                std::wstring localPath;
-                std::wstring err;
-            };
-            auto* done = reinterpret_cast<DlDone*>(lParam);
-            if (st && done) {
+            auto* done = reinterpret_cast<UpdateDlDonePayload*>(lParam);
+            if (st && done && done->seq == st->opSeq && st->phase == UpdateDialogState::kDownloading) {
                 if (!done->ok) {
                     st->phase = UpdateDialogState::kError;
                     st->statusDetail = done->err;
                     SetWindowTextW(st->hwndStatusLbl, done->err.c_str());
+                    DrainQueuedButtonClicks(hwnd);
                     st->SyncButtons();
+                    DrainQueuedButtonClicks(hwnd);
                     InvalidateRect(hwnd, nullptr, TRUE);
                 } else {
+                    // Transition to kLaunching & lock buttons BEFORE invoking UAC ShellExecuteExW so
+                    // neither spam clicks nor concurrent CLI upgrade can spawn a second installer!
+                    st->phase = UpdateDialogState::kLaunching;
+                    st->SyncButtons();
+                    DrainQueuedButtonClicks(hwnd);
                     SendMessageW(st->hwndProgress, PBM_SETPOS, 100, 0);
                     SetWindowTextW(st->hwndStatusLbl, i18n::Tr("gui.upd.verifying").c_str());
 
-                    const SaeotInstallStatus instSt = QuerySaeotInstallStatus(0);
-                    const std::wstring targetDir = instSt.hasOfficialInstallRecord
-                        ? instSt.registeredInstallDir
-                        : GetDefaultOfficialInstallDir();
-
-                    // Save fallback pre-upgrade hooked snapshot in case setup runs in a restricted context
-                    PendingUpgradeReport preRpt{};
-                    FILETIME ftNow{}; GetSystemTimeAsFileTime(&ftNow);
-                    ULARGE_INTEGER uNow{}; uNow.LowPart = ftNow.dwLowDateTime; uNow.HighPart = ftNow.dwHighDateTime;
-                    preRpt.valid                 = true;
-                    preRpt.fromVersion           = kAppVersionW;
-                    preRpt.toVersion             = st->result.latestVersion;
-                    preRpt.upgradeStartTime100ns = uNow.QuadPart;
-                    preRpt.preUpgradeHooked      = EnumerateHookedProcesses();
-                    SavePendingUpgradeReport(preRpt);
-
-                    std::wstring launchErr;
-                    DWORD dummyExit = 0;
-                    if (!LaunchUpgradeInstallerElevated(done->localPath, targetDir, /*cliMode=*/false, /*waitForExit=*/false, &dummyExit, launchErr)) {
-                        DeleteFileW(GetPendingUpgradeReportPath().c_str());
+                    ScopedNamedMutex launchLock;
+                    if (!launchLock.TryAcquire(kMutexUpgradeOpName) || IsNamedMutexPresent(kMutexSetupInstanceName)) {
                         st->phase = UpdateDialogState::kAvailable;
-                        st->statusDetail = launchErr;
-                        SetWindowTextW(st->hwndStatusLbl, launchErr.c_str());
-                        st->SyncButtons();
-                        InvalidateRect(hwnd, nullptr, TRUE);
-                    } else {
-                        st->phase = UpdateDialogState::kLaunching;
-                        st->statusDetail = i18n::Tr("gui.upd.launching");
+                        st->statusDetail = i18n::Tr("gui.upd.already_running");
                         SetWindowTextW(st->hwndStatusLbl, st->statusDetail.c_str());
                         st->SyncButtons();
                         InvalidateRect(hwnd, nullptr, TRUE);
+                    } else {
+                        const SaeotInstallStatus instSt = QuerySaeotInstallStatus(0);
+                        const std::wstring targetDir = instSt.hasOfficialInstallRecord
+                            ? instSt.registeredInstallDir
+                            : GetDefaultOfficialInstallDir();
+
+                        // Save fallback pre-upgrade hooked snapshot in case setup runs in a restricted context
+                        PendingUpgradeReport preRpt{};
+                        FILETIME ftNow{}; GetSystemTimeAsFileTime(&ftNow);
+                        ULARGE_INTEGER uNow{}; uNow.LowPart = ftNow.dwLowDateTime; uNow.HighPart = ftNow.dwHighDateTime;
+                        preRpt.valid                 = true;
+                        preRpt.fromVersion           = kAppVersionW;
+                        preRpt.toVersion             = st->result.latestVersion;
+                        preRpt.upgradeStartTime100ns = uNow.QuadPart;
+                        preRpt.preUpgradeHooked      = EnumerateHookedProcesses();
+                        SavePendingUpgradeReport(preRpt);
+
+                        std::wstring launchErr;
+                        DWORD dummyExit = 0;
+                        if (!LaunchUpgradeInstallerElevated(done->localPath, targetDir, /*cliMode=*/false, /*waitForExit=*/false, &dummyExit, launchErr)) {
+                            DeleteFileW(GetPendingUpgradeReportPath().c_str());
+                            st->phase = UpdateDialogState::kAvailable;
+                            st->statusDetail = launchErr;
+                            SetWindowTextW(st->hwndStatusLbl, launchErr.c_str());
+                            DrainQueuedButtonClicks(hwnd);
+                            st->SyncButtons();
+                            DrainQueuedButtonClicks(hwnd);
+                            InvalidateRect(hwnd, nullptr, TRUE);
+                        } else {
+                            st->phase = UpdateDialogState::kLaunching;
+                            st->statusDetail = i18n::Tr("gui.upd.launching");
+                            SetWindowTextW(st->hwndStatusLbl, st->statusDetail.c_str());
+                            DrainQueuedButtonClicks(hwnd);
+                            st->SyncButtons();
+                            InvalidateRect(hwnd, nullptr, TRUE);
+                        }
                     }
                 }
             }
@@ -2762,20 +3047,22 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         case WM_COMMAND:
             if (st) {
                 int id = LOWORD(wParam);
+                int code = HIWORD(wParam);
+                if (code != BN_CLICKED && id != IDCANCEL) break;
                 if (id == UpdateDialogState::kBtnUpgrade) {
                     st->StartUpgrade(hwnd);
                     return 0;
                 }
                 if (id == UpdateDialogState::kBtnRecheck) {
-                    st->StartCheck(hwnd);
+                    st->StartCheck(hwnd, /*isInitial=*/false);
                     return 0;
                 }
                 if (id == UpdateDialogState::kBtnRelease && !st->result.releaseUrl.empty()) {
                     ShellExecuteW(nullptr, L"open", st->result.releaseUrl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
                     return 0;
                 }
-                if (id == UpdateDialogState::kBtnClose) {
-                    DestroyWindow(hwnd);
+                if (id == UpdateDialogState::kBtnClose || id == IDCANCEL) {
+                    SendMessageW(hwnd, WM_CLOSE, 0, 0);
                     return 0;
                 }
             }
@@ -2850,6 +3137,7 @@ LRESULT CALLBACK UpdateDialogWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
 }
 
 void ShowUpdateCheckDialog(HWND owner) {
+    if (FocusExistingModalDialogIfOpen()) return;
     WNDCLASSEXW wc{ sizeof(wc) };
     wc.lpfnWndProc   = UpdateDialogWndProc;
     wc.hInstance     = g_app.hInst;
@@ -3119,6 +3407,14 @@ HICON GetIconForState(TrayVisualState st) {
 
 void LaunchBackgroundServiceIfNeeded() {
     if (IsServiceRunning()) return;
+    if (IsNamedMutexPresent(kMutexSvcInstanceName)) {
+        // Another launch just started saeot_svc.exe — wait briefly for its shared memory instead of spawning twice!
+        for (int i = 0; i < 25; ++i) {
+            Sleep(60);
+            if (!g_app.shared.IsValid()) g_app.shared.OpenExisting(false);
+            if (IsServiceRunning()) return;
+        }
+    }
     std::wstring svcPath = GetExecutableDirectory() + L"\\saeot_svc.exe";
     if (GetFileAttributesW(svcPath.c_str()) == INVALID_FILE_ATTRIBUTES) return;
 
@@ -4213,6 +4509,8 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             } else if (id == kCtrlChromiumBoostCombo && code == CBN_SELCHANGE) {
                 LRESULT sel = SendDlgItemMessageW(hwnd, kCtrlChromiumBoostCombo, CB_GETCURSEL, 0, 0);
                 if (sel >= 0 && sel <= static_cast<LRESULT>(kChromiumBoostAll)) {
+                    ScopedPanelActionGuard guard(hwnd, kCtrlChromiumBoostCombo, 200, /*showWaitCursor=*/true);
+                    if (!guard.IsEntered()) return 0;
                     g_app.generalSettings.chromiumBoostMode = static_cast<SaeotChromiumBoostMode>(sel);
                     SaveChromiumBoostModeToIni(g_app.generalSettings.chromiumBoostMode);
                     if (g_app.shared.IsValid()) {
@@ -4249,7 +4547,10 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 LRESULT chk = SendDlgItemMessageW(hwnd, kCtrlIgnoreEbdtChk, BM_GETCHECK, 0, 0);
                 g_app.editingCfg.ignoreEmbeddedBitmaps = (chk == BST_CHECKED) ? 1u : 0u;
                 if (g_app.editingCfg.ignoreEmbeddedBitmaps != 0 && !g_app.ebdtSummary.AllValid()) {
-                    RefreshEbdtMirrorStatus(true);
+                    ScopedPanelActionGuard guard(hwnd, kCtrlIgnoreEbdtChk, 200, /*showWaitCursor=*/true);
+                    if (guard.IsEntered()) {
+                        RefreshEbdtMirrorStatus(true);
+                    }
                 }
                 invalidatePreview();
                 InvalidateRect(hwnd, nullptr, FALSE);
@@ -4265,7 +4566,9 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 if (g_app.shared.IsValid()) {
                     g_app.shared.SetTraceLogEnabled(g_app.generalSettings.enableTraceLog);
                 }
-            } else if (id == kCtrlEbdtRefreshBtn) {
+            } else if (id == kCtrlEbdtRefreshBtn && code == BN_CLICKED) {
+                ScopedPanelActionGuard guard(hwnd, kCtrlEbdtRefreshBtn, 600, /*showWaitCursor=*/true);
+                if (!guard.IsEntered()) return 0;
                 RefreshEbdtMirrorStatus(true, /*forceRebuild=*/true);
                 BroadcastSystemFontRefresh();
                 InvalidateRect(hwnd, nullptr, FALSE);
@@ -4273,15 +4576,17 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     i18n::Tr("balloon.ebdt_refreshed.title"),
                     i18n::TrFmt("balloon.ebdt_refreshed.msg", g_app.ebdtSummary.validCount, g_app.ebdtSummary.totalFonts),
                     NIIF_INFO);
-            } else if (id == kCtrlEbdtStatusBtn) {
+            } else if (id == kCtrlEbdtStatusBtn && code == BN_CLICKED) {
                 ShowEbdtMirrorStatusDialog(hwnd);
-            } else if (id == kCtrlDiagLogBtn) {
+            } else if (id == kCtrlDiagLogBtn && code == BN_CLICKED) {
                 ShowDiagLogDialog(hwnd);
-            } else if (id == kCtrlUpdateBtn) {
+            } else if (id == kCtrlUpdateBtn && code == BN_CLICKED) {
                 ShowUpdateCheckDialog(hwnd);
-            } else if (id == kCtrlTermsBtn) {
+            } else if (id == kCtrlTermsBtn && code == BN_CLICKED) {
                 ShowUserTermsDialog(hwnd);
-            } else if (id == kCtrlApplyBtn) {
+            } else if (id == kCtrlApplyBtn && code == BN_CLICKED) {
+                ScopedPanelActionGuard guard(hwnd, kCtrlApplyBtn, 450, /*showWaitCursor=*/true);
+                if (!guard.IsEntered()) return 0;
                 g_app.generalSettings.enabled = true;
                 RefreshEbdtMirrorStatus(true);
                 PersistCurrentSettings();
@@ -4299,15 +4604,21 @@ LRESULT CALLBACK PreviewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 SyncPreviewControls(hwnd);
                 ShowTrayBalloon(i18n::Tr("balloon.saved.title"), i18n::Tr("balloon.saved.msg"), NIIF_INFO);
                 InvalidateRect(hwnd, nullptr, TRUE);
-            } else if (id == kCtrlResetBtn) {
+            } else if (id == kCtrlResetBtn && code == BN_CLICKED) {
+                ScopedPanelActionGuard guard(hwnd, kCtrlResetBtn, 450, /*showWaitCursor=*/true);
+                if (!guard.IsEntered()) return 0;
                 PerformResetToDefaults(true);
-            } else if (id == kCtrlToggleBtn) {
+            } else if (id == kCtrlToggleBtn && code == BN_CLICKED) {
+                ScopedPanelActionGuard guard(hwnd, kCtrlToggleBtn, 450, /*showWaitCursor=*/true);
+                if (!guard.IsEntered()) return 0;
                 if (QueryVisualState() == kVisualActive) {
                     TriggerInstantRevertToNative(RevertNotifyMode::kPause);
                 } else {
                     EnableMacOSRendering();
                 }
-            } else if (id == kCtrlRevertBtn) {
+            } else if (id == kCtrlRevertBtn && code == BN_CLICKED) {
+                ScopedPanelActionGuard guard(hwnd, kCtrlRevertBtn, 450, /*showWaitCursor=*/true);
+                if (!guard.IsEntered()) return 0;
                 TriggerInstantRevertToNative(RevertNotifyMode::kEmergency);
             }
             return 0;
@@ -4396,6 +4707,8 @@ void OpenOrFocusPreviewWindow() {
 }
 
 void ShowContextMenu(HWND hwnd) {
+    if (g_app.shuttingDownTray || g_app.uiActionBusy) return;
+    if (FocusExistingModalDialogIfOpen()) return;
     // Re-evaluate live system dark mode & apply native Windows 11 dark/light popup menu theme
     SyncUiThemeState(false);
     ApplyUxThemeProcessAppMode(g_app.trayMenuDarkMode ? PreferredAppMode::ForceDark : PreferredAppMode::ForceLight);
@@ -4604,8 +4917,11 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             }
             return 0;
         }
-        case WM_DISPLAYCHANGE:
-            if (g_app.shared.IsValid() && g_app.shared.IsRenderingActive()) {
+        case WM_DISPLAYCHANGE: {
+            const ULONGLONG now = GetTickCount64();
+            if (g_app.shared.IsValid() && g_app.shared.IsRenderingActive() &&
+                (now - g_app.lastDisplayChangeTick) >= 400ULL) {
+                g_app.lastDisplayChangeTick = now;
                 g_app.shared.NotifyDisplayChanged();
                 BroadcastSystemFontRefresh();
             }
@@ -4613,37 +4929,70 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 PostMessageW(g_app.hwndPreview, WM_DISPLAYCHANGE, wParam, lParam);
             }
             return 0;
+        }
         case WM_HOTKEY:
             if (wParam == kHotkeyEmergency) {
-                TriggerInstantRevertToNative(RevertNotifyMode::kEmergency);
+                ScopedPanelActionGuard guard(g_app.hwndPreview, kHotkeyEmergency, 500, /*showWaitCursor=*/false);
+                if (guard.IsEntered()) {
+                    TriggerInstantRevertToNative(RevertNotifyMode::kEmergency);
+                }
             }
             return 0;
         case WM_TRAYICON:
+            if (g_app.shuttingDownTray) return 0;
             if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
                 ShowContextMenu(hwnd);
             } else if (lParam == WM_LBUTTONDBLCLK) {
-                OpenOrFocusPreviewWindow();
+                if (!FocusExistingModalDialogIfOpen()) {
+                    OpenOrFocusPreviewWindow();
+                }
             }
             return 0;
         case WM_COMMAND:
+            if (g_app.shuttingDownTray) return 0;
             switch (LOWORD(wParam)) {
-                case kCmdToggleActive:
-                    if (QueryVisualState() == kVisualActive) TriggerInstantRevertToNative(RevertNotifyMode::kPause);
-                    else EnableMacOSRendering();
+                case kCmdToggleActive: {
+                    ScopedPanelActionGuard guard(g_app.hwndPreview, kCmdToggleActive, 450, /*showWaitCursor=*/true);
+                    if (guard.IsEntered()) {
+                        if (QueryVisualState() == kVisualActive) TriggerInstantRevertToNative(RevertNotifyMode::kPause);
+                        else EnableMacOSRendering();
+                    }
                     break;
-                case kCmdOpenPreview:    OpenOrFocusPreviewWindow(); break;
+                }
+                case kCmdOpenPreview:
+                    if (!FocusExistingModalDialogIfOpen()) OpenOrFocusPreviewWindow();
+                    break;
                 case kCmdShowDiagLog:    ShowDiagLogDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
                 case kCmdCheckUpdate:    ShowUpdateCheckDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
                 case kCmdShowTerms:      ShowUserTermsDialog(g_app.hwndPreview && IsWindow(g_app.hwndPreview) ? g_app.hwndPreview : hwnd); break;
-                case kCmdEmergencyStop:  TriggerInstantRevertToNative(RevertNotifyMode::kEmergency); break;
-                case kCmdStopAll:
-                    TriggerInstantRevertToNative(RevertNotifyMode::kStopAll);
-                    StopBackgroundServiceCleanly();
+                case kCmdEmergencyStop: {
+                    ScopedPanelActionGuard guard(g_app.hwndPreview, kCmdEmergencyStop, 450, /*showWaitCursor=*/true);
+                    if (guard.IsEntered()) {
+                        TriggerInstantRevertToNative(RevertNotifyMode::kEmergency);
+                    }
+                    break;
+                }
+                case kCmdStopAll: {
+                    if (FocusExistingModalDialogIfOpen()) {
+                        // Close non-busy modal dialog first; if an update download is active, focus it and refuse abrupt kill!
+                        SendMessageW(g_app.activeModalDialog, WM_CLOSE, 0, 0);
+                        if (g_app.activeModalDialog && IsWindow(g_app.activeModalDialog)) {
+                            break;
+                        }
+                    }
+                    if (g_app.shuttingDownTray || g_app.uiActionBusy) break;
+                    g_app.shuttingDownTray = true;
+                    {
+                        ScopedNamedMutex ctrlLock(kMutexControlName, 5000);
+                        TriggerInstantRevertToNative(RevertNotifyMode::kStopAll);
+                        StopBackgroundServiceCleanly();
+                    }
                     if (g_app.hwndPreview && IsWindow(g_app.hwndPreview)) {
                         DestroyWindow(g_app.hwndPreview);
                     }
                     DestroyWindow(hwnd);
                     break;
+                }
             }
             return 0;
         case WM_DESTROY:
@@ -4668,8 +5017,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         return 0;
     }
 
-    HANDLE hSingle = CreateMutexW(nullptr, TRUE, L"Local\\SaeotTraySingleInstance");
-    if (hSingle && GetLastError() == ERROR_ALREADY_EXISTS) {
+    bool alreadyRunning = false;
+    HANDLE hSingle = CreateMediumIlMutex(kMutexTrayInstanceName, TRUE, &alreadyRunning);
+    if (hSingle && alreadyRunning) {
         if (lpCmdLine && wcsstr(lpCmdLine, L"--preview")) {
             HWND existing = FindWindowW(kTrayWindowClass, nullptr);
             if (existing) PostMessageW(existing, WM_OPEN_PREVIEW_FROM_CLI, 0, 0);

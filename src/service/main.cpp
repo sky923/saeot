@@ -423,8 +423,9 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR lpCmdLine, int) {
     std::wstring cmdLine = lpCmdLine ? lpCmdLine : L"";
 
-    HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Local\\SaeotServiceSingleInstance");
-    if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+    bool alreadyRunning = false;
+    HANDLE hMutex = CreateMediumIlMutex(kMutexSvcInstanceName, TRUE, &alreadyRunning);
+    if (hMutex && alreadyRunning) {
         CloseHandle(hMutex);
         return 0;
     }

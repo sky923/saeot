@@ -1080,6 +1080,233 @@ static void TestLiveHooksIntegration() {
                   "GetGlyphOutlineW/A (GRAY8 0..64, 150% MAT2, 1-bit GGO_BITMAP, space, GGO_NATIVE passthrough)");
         }
 
+        // Qt/Perforce QWindowsFontEngine (GDI @ 96 DPI / 100% scale, margin=0) zero-clipping regression:
+        // Verifies GetGlyphOutlineW(GGO_METRICS | GGO_GLYPH_INDEX) matches ExtTextOutW(ETO_GLYPH_INDEX)
+        // pixel-for-pixel across small 96 DPI UI fonts (Segoe UI, Malgun Gothic, Tahoma, Gulim),
+        // default macOS Classic Grayscale AND Classic LCD, UI symbols, and GM_ADVANCED transforms!
+        {
+            const SaeotConfig prevCfg = sh.Get()->config;
+            const SaeotPreset testPresets[] = { kPresetMacOSClassicGrayscale, kPresetMacOSClassic };
+            struct QtFontCase { const wchar_t* face; int lfHeight; int weight; BYTE italic; const wchar_t* sample; };
+            const QtFontCase cases[] = {
+                { L"Segoe UI",      -12, FW_NORMAL, FALSE, L"AgWpQyj089\u2605\u2713" }, // 9pt @ 96 DPI + ★ ✓
+                { L"Segoe UI",      -11, FW_BOLD,   TRUE,  L"Perforce P4V" },          // 8pt Bold Italic @ 96 DPI
+                { L"Tahoma",        -11, FW_NORMAL, FALSE, L"Depot Workspace" },       // 8pt MS Shell Dlg 2 @ 96 DPI
+                { L"Malgun Gothic", -12, FW_NORMAL, FALSE, L"\uD37C\uD3EC\uC2A4 \uD55C\uAE00 Ag" }, // Korean 9pt @ 96 DPI
+                { L"Gulim",         -12, FW_NORMAL, FALSE, L"\uAC00\uB098\uB2E4 Wg" }  // EBDT legacy Korean 9pt @ 96 DPI
+            };
+
+            MAT2 matIdent{}; matIdent.eM11.value = 1; matIdent.eM22.value = 1;
+            HDC metricsDC = CreateCompatibleDC(nullptr); // 1x1 mono DC like QWindowsFontEngineData::hdc
+            int checkedGlyphs = 0;
+            int clippedGlyphs = 0;
+            int advanceMismatches = 0;
+            int gray8Mismatches = 0;
+            int expandedVsNative = 0;
+
+            for (SaeotPreset pr : testPresets) {
+                sh.UpdateConfig(MakePresetConfig(pr));
+                for (const auto& tcCase : cases) {
+                    HFONT hfQt = CreateFontW(tcCase.lfHeight, 0, 0, 0, tcCase.weight, tcCase.italic, FALSE, FALSE,
+                        DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                        DEFAULT_PITCH | FF_DONTCARE, tcCase.face);
+                    if (!hfQt) continue;
+                    HGDIOBJ oldMetF = SelectObject(metricsDC, hfQt);
+
+                    const size_t nChars = wcslen(tcCase.sample);
+                    for (size_t ci = 0; ci < nChars; ++ci) {
+                        const wchar_t ch = tcCase.sample[ci];
+                        if (ch == L' ') continue;
+                        WORD gid = 0xFFFFu;
+                        if (GetGlyphIndicesW(metricsDC, &ch, 1, &gid, GGI_MARK_NONEXISTING_GLYPHS) != 1 ||
+                            gid == 0xFFFFu || gid == 0u) {
+                            continue;
+                        }
+
+                        // Query native metrics with Saeot paused to confirm exact advance preservation
+                        sh.SetEnabled(false);
+                        GLYPHMETRICS natGm{};
+                        const DWORD natRes = GetGlyphOutlineW(metricsDC, gid, GGO_METRICS | GGO_GLYPH_INDEX, &natGm, 0, nullptr, &matIdent);
+                        sh.SetEnabled(true);
+                        if (natRes == GDI_ERROR) continue;
+
+                        GLYPHMETRICS gm{}, gmGray{};
+                        const DWORD metRes = GetGlyphOutlineW(metricsDC, gid, GGO_METRICS | GGO_GLYPH_INDEX, &gm, 0, nullptr, &matIdent);
+                        const DWORD g8Res  = GetGlyphOutlineW(metricsDC, gid, GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX, &gmGray, 0, nullptr, &matIdent);
+                        if (metRes == GDI_ERROR || g8Res == GDI_ERROR) continue;
+
+                        if (gm.gmCellIncX != natGm.gmCellIncX || gm.gmCellIncY != natGm.gmCellIncY) {
+                            ++advanceMismatches;
+                        }
+                        if (gm.gmBlackBoxX != gmGray.gmBlackBoxX || gm.gmBlackBoxY != gmGray.gmBlackBoxY ||
+                            gm.gmptGlyphOrigin.x != gmGray.gmptGlyphOrigin.x || gm.gmptGlyphOrigin.y != gmGray.gmptGlyphOrigin.y) {
+                            ++gray8Mismatches;
+                        }
+                        if (gm.gmBlackBoxX > natGm.gmBlackBoxX || gm.gmBlackBoxY > natGm.gmBlackBoxY ||
+                            gm.gmptGlyphOrigin.x < natGm.gmptGlyphOrigin.x || gm.gmptGlyphOrigin.y > natGm.gmptGlyphOrigin.y) {
+                            ++expandedVsNative;
+                        }
+                        if (gm.gmBlackBoxX == 0 || gm.gmBlackBoxY == 0) continue;
+
+                        // 1) Spacious 64x64 unclipped reference canvas at (32, 32) TA_BASELINE
+                        const int RW = 64, RH = 64, ROX = 32, ROY = 32;
+                        HDC refDC = CreateCompatibleDC(nullptr);
+                        BITMAPINFO rbmi{};
+                        rbmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); rbmi.bmiHeader.biWidth = RW; rbmi.bmiHeader.biHeight = -RH;
+                        rbmi.bmiHeader.biPlanes = 1; rbmi.bmiHeader.biBitCount = 32; rbmi.bmiHeader.biCompression = BI_RGB;
+                        uint8_t* rbits = nullptr;
+                        HBITMAP rbmp = CreateDIBSection(refDC, &rbmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&rbits), nullptr, 0);
+                        HGDIOBJ rOldB = SelectObject(refDC, rbmp);
+                        HGDIOBJ rOldF = SelectObject(refDC, hfQt);
+                        std::memset(rbits, 0xFF, static_cast<size_t>(RW * RH * 4));
+                        SetTextColor(refDC, RGB(0, 0, 0)); SetBkMode(refDC, TRANSPARENT); SetTextAlign(refDC, TA_BASELINE);
+                        ExtTextOutW(refDC, ROX, ROY, ETO_GLYPH_INDEX, nullptr, reinterpret_cast<LPCWSTR>(&gid), 1, nullptr);
+                        GdiFlush();
+
+                        // 2) Exact Qt QWindowsFontEngine::drawGDIGlyph(margin=0) tight DIB: (gmBlackBoxX x gmBlackBoxY)
+                        const int TW = static_cast<int>(gm.gmBlackBoxX);
+                        const int TH = static_cast<int>(gm.gmBlackBoxY);
+                        HDC tightDC = CreateCompatibleDC(nullptr);
+                        BITMAPINFO tbmi{};
+                        tbmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); tbmi.bmiHeader.biWidth = TW; tbmi.bmiHeader.biHeight = -TH;
+                        tbmi.bmiHeader.biPlanes = 1; tbmi.bmiHeader.biBitCount = 32; tbmi.bmiHeader.biCompression = BI_RGB;
+                        uint8_t* tbits = nullptr;
+                        HBITMAP tbmp = CreateDIBSection(tightDC, &tbmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&tbits), nullptr, 0);
+                        HGDIOBJ tOldB = SelectObject(tightDC, tbmp);
+                        HGDIOBJ tOldF = SelectObject(tightDC, hfQt);
+                        std::memset(tbits, 0xFF, static_cast<size_t>(TW * TH * 4));
+                        SetTextColor(tightDC, RGB(0, 0, 0)); SetBkMode(tightDC, TRANSPARENT); SetTextAlign(tightDC, TA_BASELINE);
+                        ExtTextOutW(tightDC, -gm.gmptGlyphOrigin.x, gm.gmptGlyphOrigin.y, ETO_GLYPH_INDEX, nullptr,
+                                    reinterpret_cast<LPCWSTR>(&gid), 1, nullptr);
+                        GdiFlush();
+
+                        const int boxL = ROX + gm.gmptGlyphOrigin.x;
+                        const int boxT = ROY - gm.gmptGlyphOrigin.y;
+                        const int boxR = boxL + TW;
+                        const int boxB = boxT + TH;
+
+                        bool anyClip = false;
+                        // Verify ZERO ink pixels fall outside the GGO_METRICS box on the spacious canvas!
+                        for (int py = 0; py < RH && !anyClip; ++py) {
+                            for (int px = 0; px < RW; ++px) {
+                                const uint8_t* p = rbits + (static_cast<size_t>(py) * RW + px) * 4u;
+                                const bool hasInk = (p[0] < 255 || p[1] < 255 || p[2] < 255);
+                                if (hasInk && (px < boxL || px >= boxR || py < boxT || py >= boxB)) {
+                                    anyClip = true;
+                                    break;
+                                }
+                            }
+                        }
+                        // Verify tight DIB matches the spacious canvas inside the box 100% pixel-for-pixel!
+                        for (int py = 0; py < TH && !anyClip; ++py) {
+                            for (int px = 0; px < TW; ++px) {
+                                const uint8_t* tp = tbits + (static_cast<size_t>(py) * TW + px) * 4u;
+                                const uint8_t* rp = rbits + (static_cast<size_t>(boxT + py) * RW + (boxL + px)) * 4u;
+                                if (tp[0] != rp[0] || tp[1] != rp[1] || tp[2] != rp[2]) {
+                                    anyClip = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (anyClip) ++clippedGlyphs;
+                        ++checkedGlyphs;
+
+                        SelectObject(tightDC, tOldF); SelectObject(tightDC, tOldB); DeleteObject(tbmp); DeleteDC(tightDC);
+                        SelectObject(refDC, rOldF); SelectObject(refDC, rOldB); DeleteObject(rbmp); DeleteDC(refDC);
+                    }
+
+                    SelectObject(metricsDC, oldMetF);
+                    DeleteObject(hfQt);
+                }
+            }
+
+            // Also verify Qt drawGDIGlyph GM_ADVANCED scaled/sheared transform path (margin=0)
+            bool xformQtOk = false;
+            {
+                sh.UpdateConfig(MakePresetConfig(kPresetMacOSClassicGrayscale));
+                HFONT hfXf = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                    DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                    DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+                if (hfXf) {
+                    HGDIOBJ oldMf = SelectObject(metricsDC, hfXf);
+                    WORD gidW = 0;
+                    if (GetGlyphIndicesW(metricsDC, L"W", 1, &gidW, 0) == 1 && gidW != 0) {
+                        SetGraphicsMode(metricsDC, GM_ADVANCED);
+                        XFORM qxf{ 1.5f, 0.0f, -0.15f, 1.5f, 0.0f, 0.0f };
+                        SetWorldTransform(metricsDC, &qxf);
+                        GLYPHMETRICS gmXf{};
+                        const DWORD rXf = GetGlyphOutlineW(metricsDC, gidW, GGO_METRICS | GGO_GLYPH_INDEX, &gmXf, 0, nullptr, &matIdent);
+                        ModifyWorldTransform(metricsDC, nullptr, MWT_IDENTITY);
+                        SetGraphicsMode(metricsDC, GM_COMPATIBLE);
+
+                        if (rXf != GDI_ERROR && gmXf.gmBlackBoxX > 0 && gmXf.gmBlackBoxY > 0) {
+                            const int TW = static_cast<int>(gmXf.gmBlackBoxX);
+                            const int TH = static_cast<int>(gmXf.gmBlackBoxY);
+                            const int RW = 64, RH = 64, ROX = 32, ROY = 32;
+                            HDC rdc = CreateCompatibleDC(nullptr), tdc = CreateCompatibleDC(nullptr);
+                            BITMAPINFO rbmi{}, tbmi{};
+                            rbmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); rbmi.bmiHeader.biWidth = RW; rbmi.bmiHeader.biHeight = -RH;
+                            rbmi.bmiHeader.biPlanes = 1; rbmi.bmiHeader.biBitCount = 32; rbmi.bmiHeader.biCompression = BI_RGB;
+                            tbmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); tbmi.bmiHeader.biWidth = TW; tbmi.bmiHeader.biHeight = -TH;
+                            tbmi.bmiHeader.biPlanes = 1; tbmi.bmiHeader.biBitCount = 32; tbmi.bmiHeader.biCompression = BI_RGB;
+                            uint8_t *rb = nullptr, *tb = nullptr;
+                            HBITMAP rbm = CreateDIBSection(rdc, &rbmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&rb), nullptr, 0);
+                            HBITMAP tbm = CreateDIBSection(tdc, &tbmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&tb), nullptr, 0);
+                            HGDIOBJ rOB = SelectObject(rdc, rbm), rOF = SelectObject(rdc, hfXf);
+                            HGDIOBJ tOB = SelectObject(tdc, tbm), tOF = SelectObject(tdc, hfXf);
+                            std::memset(rb, 0xFF, static_cast<size_t>(RW * RH * 4));
+                            std::memset(tb, 0xFF, static_cast<size_t>(TW * TH * 4));
+                            SetTextColor(rdc, RGB(0, 0, 0)); SetBkMode(rdc, TRANSPARENT); SetTextAlign(rdc, TA_BASELINE);
+                            SetTextColor(tdc, RGB(0, 0, 0)); SetBkMode(tdc, TRANSPARENT); SetTextAlign(tdc, TA_BASELINE);
+
+                            SetGraphicsMode(rdc, GM_ADVANCED);
+                            XFORM rxf = qxf; rxf.eDx = static_cast<FLOAT>(ROX); rxf.eDy = static_cast<FLOAT>(ROY);
+                            SetWorldTransform(rdc, &rxf);
+                            ExtTextOutW(rdc, 0, 0, ETO_GLYPH_INDEX, nullptr, reinterpret_cast<LPCWSTR>(&gidW), 1, nullptr);
+
+                            SetGraphicsMode(tdc, GM_ADVANCED);
+                            XFORM txf = qxf; txf.eDx = static_cast<FLOAT>(-gmXf.gmptGlyphOrigin.x); txf.eDy = static_cast<FLOAT>(gmXf.gmptGlyphOrigin.y);
+                            SetWorldTransform(tdc, &txf);
+                            ExtTextOutW(tdc, 0, 0, ETO_GLYPH_INDEX, nullptr, reinterpret_cast<LPCWSTR>(&gidW), 1, nullptr);
+                            GdiFlush();
+
+                            const int bL = ROX + gmXf.gmptGlyphOrigin.x, bT = ROY - gmXf.gmptGlyphOrigin.y;
+                            bool okAll = true;
+                            for (int py = 0; py < RH && okAll; ++py) {
+                                for (int px = 0; px < RW; ++px) {
+                                    const uint8_t* p = rb + (static_cast<size_t>(py) * RW + px) * 4u;
+                                    if ((p[0] < 255 || p[1] < 255 || p[2] < 255) &&
+                                        (px < bL || px >= bL + TW || py < bT || py >= bT + TH)) {
+                                        okAll = false; break;
+                                    }
+                                }
+                            }
+                            for (int py = 0; py < TH && okAll; ++py) {
+                                for (int px = 0; px < TW; ++px) {
+                                    const uint8_t* tp = tb + (static_cast<size_t>(py) * TW + px) * 4u;
+                                    const uint8_t* rp = rb + (static_cast<size_t>(bT + py) * RW + (bL + px)) * 4u;
+                                    if (tp[0] != rp[0] || tp[1] != rp[1] || tp[2] != rp[2]) { okAll = false; break; }
+                                }
+                            }
+                            xformQtOk = okAll;
+
+                            SelectObject(tdc, tOF); SelectObject(tdc, tOB); DeleteObject(tbm); DeleteDC(tdc);
+                            SelectObject(rdc, rOF); SelectObject(rdc, rOB); DeleteObject(rbm); DeleteDC(rdc);
+                        }
+                    }
+                    SelectObject(metricsDC, oldMf);
+                    DeleteObject(hfXf);
+                }
+            }
+
+            DeleteDC(metricsDC);
+            sh.UpdateConfig(prevCfg);
+
+            CHECK(checkedGlyphs >= 60 && clippedGlyphs == 0 && advanceMismatches == 0 &&
+                  gray8Mismatches == 0 && expandedVsNative > 0 && xformQtOk,
+                  "Qt/Perforce QWindowsFontEngine (96 DPI 100% scale, margin=0) GGO_METRICS matches ExtTextOutW with 0 clipped pixels");
+        }
+
         // GM_ADVANCED scaled/sheared XFORM + explicit lfWidth != 0
         {
             std::memset(bits, 255, static_cast<size_t>(W * H * 4));
@@ -2797,6 +3024,179 @@ static void TestUpdaterAndRestartProcessTracking() {
     CHECK(restartTrackOk, "PendingUpgradeReport one-shot persistence & FilterStillRunningHookedProcesses (PID+createTime match)");
 }
 
+static void TestConcurrencyAndReentrancyHardening() {
+    printf("\n[Test 10] Concurrency, Spam-Click & Cross-Process Lock Hardening\n");
+
+    // 1. ScopedNamedMutex cross-thread exclusion, TryAcquire rejection, and active-upgrade guard
+    {
+        std::wstring testLockName = L"Local\\SaeotTestLock_" + std::to_wstring(GetCurrentProcessId());
+        ScopedNamedMutex outerLock;
+        const bool outerOk = outerLock.TryAcquire(testLockName.c_str());
+
+        bool workerRejected = false;
+        bool workerSawLocked = false;
+        std::thread t1([&]() {
+            workerSawLocked = IsNamedMutexLockedByOther(testLockName.c_str());
+            ScopedNamedMutex inner;
+            workerRejected = !inner.TryAcquire(testLockName.c_str());
+        });
+        t1.join();
+
+        outerLock.Unlock();
+
+        bool workerAcquiredAfterRelease = false;
+        std::thread t2([&]() {
+            ScopedNamedMutex inner;
+            workerAcquiredAfterRelease = inner.TryAcquire(testLockName.c_str());
+        });
+        t2.join();
+
+        // Simulate an active upgrade lock held on another thread -> DownloadAndVerifyUpgradeInstaller MUST reject immediately!
+        std::atomic<bool> holdReady{ false };
+        std::atomic<bool> releaseHold{ false };
+        std::thread holder([&]() {
+            ScopedNamedMutex upg;
+            if (upg.TryAcquire(kMutexUpgradeOpName)) {
+                holdReady.store(true);
+                while (!releaseHold.load()) Sleep(5);
+            }
+        });
+        while (!holdReady.load()) Sleep(2);
+
+        const bool detectedActiveUpgrade = IsSaeotUpgradeOrSetupActive();
+        UpdateCheckResult dummyInfo{};
+        dummyInfo.setupAssetName   = L"saeot-test-setup.exe";
+        dummyInfo.setupDownloadUrl = L"https://127.0.0.1:1/never-reached.exe";
+        std::wstring dlPath, dlErr;
+        const bool rejectedConcurrentDl = !DownloadAndVerifyUpgradeInstaller(dummyInfo, dlPath, dlErr);
+
+        releaseHold.store(true);
+        holder.join();
+        const bool clearedAfterRelease = !IsNamedMutexLockedByOther(kMutexUpgradeOpName);
+
+        CHECK(outerOk && workerSawLocked && workerRejected && workerAcquiredAfterRelease &&
+              detectedActiveUpgrade && rejectedConcurrentDl && clearedAfterRelease,
+              "ScopedNamedMutex cross-thread exclusion, TryAcquire rejection & concurrent upgrade block");
+    }
+
+    // 2. 8-thread concurrent SaveConfigToIni + LoadConfigFromIni atomic integrity stress test
+    {
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmpDir);
+        std::wstring stressIni = std::wstring(tmpDir) + L"saeot_stress_cfg_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
+        DeleteFileW(stressIni.c_str());
+
+        const SaeotConfig cfgA = MakePresetConfig(kPresetMacOSClassicGrayscale);
+        const SaeotConfig cfgB = MakePresetConfig(kPresetMacOSStrong);
+        SaeotGeneralSettings genA{};
+        genA.language = L"ko";
+        genA.uiTheme  = L"dark";
+        genA.chromiumBoostMode = kChromiumBoostHanjaOnly;
+        genA.updateChannel     = kUpdateChannelBeta;
+        SaeotGeneralSettings genB{};
+        genB.language = L"en";
+        genB.uiTheme  = L"light";
+        genB.chromiumBoostMode = kChromiumBoostOff;
+        genB.updateChannel     = kUpdateChannelRelease;
+
+        SaveConfigToIni(stressIni, cfgA, {}, &genA);
+
+        std::atomic<int> tornReads{ 0 };
+        std::atomic<int> ioFailures{ 0 };
+        std::vector<std::thread> threads;
+        for (int tid = 0; tid < 8; ++tid) {
+            threads.emplace_back([&, tid]() {
+                for (int it = 0; it < 24; ++it) {
+                    const bool useA = ((tid + it) % 2) == 0;
+                    if (!SaveConfigToIni(stressIni, useA ? cfgA : cfgB, {}, useA ? &genA : &genB)) {
+                        ioFailures.fetch_add(1);
+                    }
+                    SaeotConfig loaded{};
+                    SaeotGeneralSettings loadedGen{};
+                    if (!LoadConfigFromIni(stressIni, loaded, nullptr, &loadedGen)) {
+                        ioFailures.fetch_add(1);
+                        continue;
+                    }
+                    const bool matchesA =
+                        (loaded.preset == cfgA.preset) &&
+                        (std::fabs(loaded.stemDarkeningStrength - cfgA.stemDarkeningStrength) < 0.01f) &&
+                        (std::fabs(loaded.gamma - cfgA.gamma) < 0.01f) &&
+                        (loadedGen.language == genA.language) &&
+                        (loadedGen.updateChannel == genA.updateChannel);
+                    const bool matchesB =
+                        (loaded.preset == cfgB.preset) &&
+                        (std::fabs(loaded.stemDarkeningStrength - cfgB.stemDarkeningStrength) < 0.01f) &&
+                        (std::fabs(loaded.gamma - cfgB.gamma) < 0.01f) &&
+                        (loadedGen.language == genB.language) &&
+                        (loadedGen.updateChannel == genB.updateChannel);
+                    if (!matchesA && !matchesB) {
+                        tornReads.fetch_add(1);
+                    }
+                }
+            });
+        }
+        for (auto& th : threads) th.join();
+        DeleteFileW(stressIni.c_str());
+
+        CHECK(ioFailures.load() == 0 && tornReads.load() == 0,
+              "8-thread concurrent SaveConfigToIni/LoadConfigFromIni atomic consistency (0 torn reads, 0 I/O errors)");
+    }
+
+    // 3. 4-thread concurrent EBDT mirror rebuild & inspect stress test
+    {
+        const EbdtMirrorSummary baseline = InspectSystemEbdtMirrorStatus(true, 0);
+        std::atomic<int> mismatchCount{ 0 };
+        std::vector<std::thread> threads;
+        for (int tid = 0; tid < 4; ++tid) {
+            threads.emplace_back([&, tid]() {
+                EbdtMirrorSummary s = (tid == 0)
+                    ? RebuildSystemEbdtCache(0)
+                    : InspectSystemEbdtMirrorStatus(true, 0);
+                if (s.totalFonts != baseline.totalFonts || s.validCount != s.totalFonts) {
+                    mismatchCount.fetch_add(1);
+                }
+            });
+        }
+        for (auto& th : threads) th.join();
+
+        CHECK(mismatchCount.load() == 0,
+              "4-thread concurrent RebuildSystemEbdtCache & InspectSystemEbdtMirrorStatus stability");
+    }
+
+    // 4. 4-thread concurrent update-cache & pending-upgrade-report atomic stress test
+    {
+        ClearCachedUpdateCheck();
+        std::atomic<int> cacheErrors{ 0 };
+        std::vector<std::thread> threads;
+        for (int tid = 0; tid < 4; ++tid) {
+            threads.emplace_back([&, tid]() {
+                UpdateCheckResult r{};
+                r.ok             = true;
+                r.channel        = (tid % 2 == 0) ? kUpdateChannelRelease : kUpdateChannelBeta;
+                r.currentVersion = kAppVersionW;
+                r.updateAvailable = true;
+                r.latestIsPreRelease = (r.channel == kUpdateChannelBeta);
+                r.latestTag      = (r.channel == kUpdateChannelBeta) ? L"v9.9.9-beta.1" : L"v9.9.9";
+                r.latestVersion  = (r.channel == kUpdateChannelBeta) ? L"9.9.9-beta.1" : L"9.9.9";
+                r.publishedAt    = L"2026-12-31";
+                for (int it = 0; it < 16; ++it) {
+                    SaveCachedUpdateCheck(r);
+                    UpdateCheckResult got{};
+                    if (!LoadCachedUpdateCheck(r.channel, 900, got) ||
+                        !got.ok || got.latestTag != r.latestTag || got.latestVersion != r.latestVersion) {
+                        cacheErrors.fetch_add(1);
+                    }
+                }
+            });
+        }
+        for (auto& th : threads) th.join();
+        ClearCachedUpdateCheck();
+
+        CHECK(cacheErrors.load() == 0,
+              "4-thread concurrent SaveCachedUpdateCheck/LoadCachedUpdateCheck atomic channel integrity");
+    }
+}
+
 int main(int argc, char** argv) {
     // Fast child-probe mode used by Test 6 Part D to prove early QueueUserAPC injection happened BEFORE main()!
     if (argc >= 2 && std::strcmp(argv[1], "--check-early-hook") == 0) {
@@ -2824,6 +3224,7 @@ int main(int argc, char** argv) {
     TestUnhookedCigEbdtMirrors();
     TestDiagnosticLogging();
     TestUpdaterAndRestartProcessTracking();
+    TestConcurrencyAndReentrancyHardening();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

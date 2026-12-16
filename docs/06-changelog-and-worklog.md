@@ -1238,3 +1238,20 @@ flowchart LR
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 69/69 PASS · x86 69/69 PASS** (`saeot_tray.exe`/`saeot_cli.exe` `asInvoker` + `saeot_svc.exe` `requireAdministrator` 매니페스트, 최소 권한 사용자별 `GRGX` SDDL 파싱 및 불일치 실행 경로 거부 검증 포함) |
+
+---
+
+## 51. v1.5.8 GUI/CLI 동시성·연타 방어 강화 및 Qt/Perforce 96 DPI (100% 스케일) GDI 글리프 클리핑 해결 (`2026-12-16`)
+
+### 51.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **Qt / Perforce 96 DPI (100% 스케일) GDI 글리프 외곽 클리핑 해결** | `devicePixelRatio == 1.0` 환경(예: 2560×1440 @ 100% 스케일)에서 Qt(`QWindowsFontEngine`)가 `GetGlyphOutlineW(GGO_METRICS \| GGO_GLYPH_INDEX)`로 글리프 아틀라스 셀과 `drawGDIGlyph(margin=0)` DIB 크기를 산정할 때 미후킹된 GDI 힌팅/EBDT 박스가 반환되어 FreeType 스템 다크닝 글리프의 상·하·좌·우 외곽이 잘리던 문제 근본 해결. `GGO_METRICS`에서도 FreeType 실제 외접 박스(`gmBlackBoxX/Y`, `gmptGlyphOrigin`)를 반환하면서 원본 자간(`gmCellIncX/Y`)은 100% 보존하고, 단일 글리프 흑백 알파 마스크 DIB 내부의 컬러 이모지 폰트 치환 방지 | `src/hook/gdi_hook.cpp` |
+| **GUI 연타·재진입 및 다중 CLI 동시 호출 동시성 하드닝** | `ScopedNamedMutex` 기반 크로스-프로세스 상호 배제(`ConfigIni`, `EbdtCache`, `Control`, `UpgradeOp`, `Svc`/`Tray`/`Setup` 단일 인스턴스)와 원자적 임시파일 교체(`MoveFileExW` + INI 캐시 플러시), `BroadcastSystemFontRefresh` 직렬화·상태 시그니처 병합 적용. 환경설정 패널·업데이트 창·설치 마법사 모든 액션 버튼에 `BN_CLICKED` 필터, `ScopedPanelActionGuard`, 대기 클릭 드레인(`DrainQueuedButtonClicks`), 단일 모달 가드, 비동기 시퀀스 번호(`opSeq`)·쿨다운 적용 | `src/common/saeot_safety.h`, `src/common/saeot_safety.cpp`, `src/common/saeot_config.cpp`, `src/common/saeot_updater.cpp`, `src/common/saeot_i18n.cpp`, `src/tray/main.cpp`, `src/cli/main.cpp`, `src/service/main.cpp`, `src/setup/main.cpp` |
+
+### 51.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 74/74 PASS · x86 74/74 PASS** (Qt/Perforce 96 DPI 100% 스케일 `margin=0` `GGO_METRICS`↔`ExtTextOutW` 0px 클리핑 회귀 테스트, `GM_ADVANCED` 변환 검증, `[Test 10]` 멀티스레드 INI/EBDT/업데이트 캐시/뮤텍스 동시성 테스트 포함) |

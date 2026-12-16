@@ -770,25 +770,45 @@ bool ParseGitHubReleasesJson(
 
 void SaveCachedUpdateCheck(const UpdateCheckResult& result) {
     if (!result.ok) return;
+    ScopedNamedMutex lock(kMutexUpdateCacheName, 5000);
     const std::wstring path = GetUpdateCacheIniPath();
     const std::wstring sec = (result.channel == kUpdateChannelBeta) ? L"Channel_beta" : L"Channel_release";
     const uint64_t nowSec = GetCurrentUtcSeconds();
 
-    wchar_t numBuf[64]{};
-    swprintf_s(numBuf, L"%llu", static_cast<unsigned long long>(nowSec));
-    WritePrivateProfileStringW(sec.c_str(), L"CheckedUtcSec", numBuf, path.c_str());
-    WritePrivateProfileStringW(sec.c_str(), L"CurrentVersion", result.currentVersion.c_str(), path.c_str());
-    WritePrivateProfileStringW(sec.c_str(), L"UpdateAvailable", result.updateAvailable ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(sec.c_str(), L"LatestIsPreRelease", result.latestIsPreRelease ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(sec.c_str(), L"LatestTag", result.latestTag.c_str(), path.c_str());
-    WritePrivateProfileStringW(sec.c_str(), L"LatestVersion", result.latestVersion.c_str(), path.c_str());
-    WritePrivateProfileStringW(sec.c_str(), L"PublishedAt", result.publishedAt.c_str(), path.c_str());
-    WritePrivateProfileStringW(sec.c_str(), L"ReleaseUrl", result.releaseUrl.c_str(), path.c_str());
-    WritePrivateProfileStringW(sec.c_str(), L"SetupAssetName", result.setupAssetName.c_str(), path.c_str());
-    WritePrivateProfileStringW(sec.c_str(), L"SetupDownloadUrl", result.setupDownloadUrl.c_str(), path.c_str());
-    swprintf_s(numBuf, L"%llu", static_cast<unsigned long long>(result.setupSizeBytes));
-    WritePrivateProfileStringW(sec.c_str(), L"SetupSizeBytes", numBuf, path.c_str());
-    WritePrivateProfileStringW(sec.c_str(), L"Sha256SumsUrl", result.sha256SumsUrl.c_str(), path.c_str());
+    wchar_t tmpSuffix[64]{};
+    swprintf_s(tmpSuffix, L".tmp.%lu.%lu", GetCurrentProcessId(), GetCurrentThreadId());
+    const std::wstring tmpPath = path + tmpSuffix;
+    DeleteFileW(tmpPath.c_str());
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        CopyFileW(path.c_str(), tmpPath.c_str(), FALSE);
+    }
+
+    auto writeAll = [&](const std::wstring& target) {
+        wchar_t numBuf[64]{};
+        swprintf_s(numBuf, L"%llu", static_cast<unsigned long long>(nowSec));
+        WritePrivateProfileStringW(sec.c_str(), L"CheckedUtcSec", numBuf, target.c_str());
+        WritePrivateProfileStringW(sec.c_str(), L"CurrentVersion", result.currentVersion.c_str(), target.c_str());
+        WritePrivateProfileStringW(sec.c_str(), L"UpdateAvailable", result.updateAvailable ? L"1" : L"0", target.c_str());
+        WritePrivateProfileStringW(sec.c_str(), L"LatestIsPreRelease", result.latestIsPreRelease ? L"1" : L"0", target.c_str());
+        WritePrivateProfileStringW(sec.c_str(), L"LatestTag", result.latestTag.c_str(), target.c_str());
+        WritePrivateProfileStringW(sec.c_str(), L"LatestVersion", result.latestVersion.c_str(), target.c_str());
+        WritePrivateProfileStringW(sec.c_str(), L"PublishedAt", result.publishedAt.c_str(), target.c_str());
+        WritePrivateProfileStringW(sec.c_str(), L"ReleaseUrl", result.releaseUrl.c_str(), target.c_str());
+        WritePrivateProfileStringW(sec.c_str(), L"SetupAssetName", result.setupAssetName.c_str(), target.c_str());
+        WritePrivateProfileStringW(sec.c_str(), L"SetupDownloadUrl", result.setupDownloadUrl.c_str(), target.c_str());
+        swprintf_s(numBuf, L"%llu", static_cast<unsigned long long>(result.setupSizeBytes));
+        WritePrivateProfileStringW(sec.c_str(), L"SetupSizeBytes", numBuf, target.c_str());
+        WritePrivateProfileStringW(sec.c_str(), L"Sha256SumsUrl", result.sha256SumsUrl.c_str(), target.c_str());
+        WritePrivateProfileStringW(nullptr, nullptr, nullptr, target.c_str());
+    };
+
+    writeAll(tmpPath);
+    if (MoveFileExW(tmpPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
+    } else {
+        DeleteFileW(tmpPath.c_str());
+        writeAll(path);
+    }
 }
 
 bool LoadCachedUpdateCheck(
@@ -796,6 +816,7 @@ bool LoadCachedUpdateCheck(
     uint64_t maxAgeSeconds,
     UpdateCheckResult& outResult)
 {
+    ScopedNamedMutex lock(kMutexUpdateCacheName, 5000);
     outResult = {};
     outResult.channel = channel;
     outResult.currentVersion = kAppVersionW;
@@ -841,7 +862,10 @@ bool LoadCachedUpdateCheck(
 }
 
 void ClearCachedUpdateCheck() {
-    DeleteFileW(GetUpdateCacheIniPath().c_str());
+    ScopedNamedMutex lock(kMutexUpdateCacheName, 5000);
+    const std::wstring path = GetUpdateCacheIniPath();
+    WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
+    DeleteFileW(path.c_str());
 }
 
 UpdateCheckResult CheckForLatestRelease(SaeotUpdateChannel channel, DWORD timeoutMs) {
@@ -975,6 +999,18 @@ bool DownloadAndVerifyUpgradeInstaller(
     outLocalInstallerPath.clear();
     outError.clear();
 
+    if (IsNamedMutexPresent(kMutexSetupInstanceName)) {
+        outError = L"Another saeot installer is already running.";
+        return false;
+    }
+
+    // Prevent concurrent downloads across Tray GUI and CLI (same-thread reentrant if caller already holds it).
+    ScopedNamedMutex upgradeLock;
+    if (!upgradeLock.TryAcquire(kMutexUpgradeOpName)) {
+        outError = L"Another saeot upgrade is already in progress.";
+        return false;
+    }
+
     if (info.setupDownloadUrl.empty() || info.setupAssetName.empty()) {
         outError = L"No compatible installer asset found for this architecture.";
         return false;
@@ -995,7 +1031,10 @@ bool DownloadAndVerifyUpgradeInstaller(
     if (sl != std::wstring::npos) safeName = safeName.substr(sl + 1);
 
     std::wstring dstPath = upgradeDir + L"\\" + safeName;
-    std::wstring partPath = dstPath + L".part";
+    wchar_t partSuffix[64]{};
+    swprintf_s(partSuffix, L".part.%lu.%lu.%llu",
+        GetCurrentProcessId(), GetCurrentThreadId(), static_cast<unsigned long long>(GetTickCount64()));
+    std::wstring partPath = dstPath + partSuffix;
     DeleteFileW(partPath.c_str());
 
     HANDLE hFile = CreateFileW(partPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -1029,9 +1068,18 @@ bool DownloadAndVerifyUpgradeInstaller(
     }
 
     if (!MoveFileExW(partPath.c_str(), dstPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        DeleteFileW(partPath.c_str());
-        outError = L"Failed to finalize downloaded installer file.";
-        return false;
+        // If dstPath is temporarily locked by a closing installer/AV scan, move to a unique executable name instead!
+        size_t dot = safeName.find_last_of(L'.');
+        std::wstring altName = (dot != std::wstring::npos)
+            ? (safeName.substr(0, dot) + L"_" + std::to_wstring(GetCurrentProcessId()) + safeName.substr(dot))
+            : (safeName + L"_" + std::to_wstring(GetCurrentProcessId()) + L".exe");
+        std::wstring altPath = upgradeDir + L"\\" + altName;
+        if (!MoveFileExW(partPath.c_str(), altPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(partPath.c_str());
+            outError = L"Failed to finalize downloaded installer file.";
+            return false;
+        }
+        dstPath = altPath;
     }
 
     outLocalInstallerPath = dstPath;
@@ -1136,14 +1184,20 @@ std::wstring GetPendingUpgradeReportPath() {
 }
 
 bool SavePendingUpgradeReport(const PendingUpgradeReport& report) {
+    ScopedNamedMutex lock(kMutexUpgradeReportName, 5000);
     auto writeOne = [&](const std::wstring& path) -> bool {
-        DeleteFileW(path.c_str());
-        if (!WritePrivateProfileStringW(L"Upgrade", L"FromVersion", report.fromVersion.c_str(), path.c_str())) {
+        wchar_t tmpSuffix[64]{};
+        swprintf_s(tmpSuffix, L".tmp.%lu.%lu", GetCurrentProcessId(), GetCurrentThreadId());
+        const std::wstring tmpPath = path + tmpSuffix;
+        DeleteFileW(tmpPath.c_str());
+
+        if (!WritePrivateProfileStringW(L"Upgrade", L"FromVersion", report.fromVersion.c_str(), tmpPath.c_str())) {
+            DeleteFileW(tmpPath.c_str());
             return false;
         }
-        WritePrivateProfileStringW(L"Upgrade", L"ToVersion", report.toVersion.c_str(), path.c_str());
-        WritePrivateProfileStringW(L"Upgrade", L"StartTime", std::to_wstring(report.upgradeStartTime100ns).c_str(), path.c_str());
-        WritePrivateProfileStringW(L"Upgrade", L"Count", std::to_wstring(report.preUpgradeHooked.size()).c_str(), path.c_str());
+        WritePrivateProfileStringW(L"Upgrade", L"ToVersion", report.toVersion.c_str(), tmpPath.c_str());
+        WritePrivateProfileStringW(L"Upgrade", L"StartTime", std::to_wstring(report.upgradeStartTime100ns).c_str(), tmpPath.c_str());
+        WritePrivateProfileStringW(L"Upgrade", L"Count", std::to_wstring(report.preUpgradeHooked.size()).c_str(), tmpPath.c_str());
 
         for (size_t i = 0; i < report.preUpgradeHooked.size(); ++i) {
             const auto& p = report.preUpgradeHooked[i];
@@ -1158,8 +1212,14 @@ bool SavePendingUpgradeReport(const PendingUpgradeReport& report) {
                                p.arch + L"|" +
                                p.procName + L"|" +
                                titleClean;
-            WritePrivateProfileStringW(L"PreHooked", key.c_str(), val.c_str(), path.c_str());
+            WritePrivateProfileStringW(L"PreHooked", key.c_str(), val.c_str(), tmpPath.c_str());
         }
+        WritePrivateProfileStringW(nullptr, nullptr, nullptr, tmpPath.c_str());
+        if (!MoveFileExW(tmpPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(tmpPath.c_str());
+            return false;
+        }
+        WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());
         return true;
     };
 
@@ -1169,6 +1229,7 @@ bool SavePendingUpgradeReport(const PendingUpgradeReport& report) {
 }
 
 bool LoadAndConsumePendingUpgradeReport(PendingUpgradeReport& outReport) {
+    ScopedNamedMutex lock(kMutexUpgradeReportName, 5000);
     outReport = {};
 
     std::wstring chosenPath;
@@ -1221,6 +1282,8 @@ bool LoadAndConsumePendingUpgradeReport(PendingUpgradeReport& outReport) {
     }
 
     // Consume both locations immediately so the post-upgrade dialog only shows once
+    WritePrivateProfileStringW(nullptr, nullptr, nullptr, sysPath.c_str());
+    WritePrivateProfileStringW(nullptr, nullptr, nullptr, userPath.c_str());
     DeleteFileW(sysPath.c_str());
     DeleteFileW(userPath.c_str());
 
@@ -1238,6 +1301,11 @@ bool LaunchUpgradeInstallerElevated(
 {
     if (outExitCode) *outExitCode = 1;
     outError.clear();
+
+    if (IsNamedMutexPresent(kMutexSetupInstanceName)) {
+        outError = L"Another saeot installer is already running.";
+        return false;
+    }
 
     if (GetFileAttributesW(installerPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
         outError = L"Installer executable not found: " + installerPath;

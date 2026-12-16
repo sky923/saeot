@@ -793,11 +793,17 @@ void LayoutSetupWindow(HWND hwnd) {
 }
 
 void StartWorker(HWND hwnd) {
-    if (g_st.working) return;
+    if (g_st.working || g_st.completed || g_st.worker.joinable()) return;
     g_st.working = true;
     g_st.completed = false;
     g_st.succeeded = false;
     g_st.errorText.clear();
+    // Immediately disable navigation/install buttons before spawning worker so rapid double-clicks
+    // or queued Enter key presses can NEVER re-enter StartWorker!
+    if (HWND hNext   = GetDlgItem(hwnd, kCtrlNextBtn))   EnableWindow(hNext, FALSE);
+    if (HWND hBack   = GetDlgItem(hwnd, kCtrlBackBtn))   EnableWindow(hBack, FALSE);
+    if (HWND hCancel = GetDlgItem(hwnd, kCtrlCancelBtn)) EnableWindow(hCancel, FALSE);
+    if (HWND hBrowse = GetDlgItem(hwnd, kCtrlBrowseBtn)) EnableWindow(hBrowse, FALSE);
     if (!g_st.opts.silent) {
         g_st.page = 2;
         UpdatePageVisibility(hwnd);
@@ -1053,11 +1059,18 @@ LRESULT CALLBACK SetupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             break;
         case WM_COMMAND: {
             int id = LOWORD(wParam);
+            int code = HIWORD(wParam);
+            if (code != BN_CLICKED && id != IDOK && id != IDCANCEL) break;
+            if (g_st.working) return 0;
             if (id == kCtrlAgreeChk) {
                 UpdatePageVisibility(hwnd);
                 return 0;
             }
             if (id == kCtrlBrowseBtn) {
+                static bool s_browsing = false;
+                if (s_browsing) return 0;
+                s_browsing = true;
+                if (HWND hb = GetDlgItem(hwnd, kCtrlBrowseBtn)) EnableWindow(hb, FALSE);
                 wchar_t buf[MAX_PATH * 2]{};
                 GetDlgItemTextW(hwnd, kCtrlPathEdit, buf, _countof(buf));
                 std::wstring picked = BrowseForFolder(hwnd, buf);
@@ -1071,6 +1084,8 @@ LRESULT CALLBACK SetupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                     }
                     SetDlgItemTextW(hwnd, kCtrlPathEdit, norm.c_str());
                 }
+                if (HWND hb = GetDlgItem(hwnd, kCtrlBrowseBtn)) EnableWindow(hb, TRUE);
+                s_browsing = false;
                 return 0;
             }
             if (id == kCtrlBackBtn && g_st.page == 1) {
@@ -1080,6 +1095,9 @@ LRESULT CALLBACK SetupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             }
             if (id == kCtrlNextBtn) {
                 if (g_st.page == 0) {
+                    if (SendDlgItemMessageW(hwnd, kCtrlAgreeChk, BM_GETCHECK, 0, 0) != BST_CHECKED) {
+                        return 0;
+                    }
                     g_st.page = 1;
                     UpdatePageVisibility(hwnd);
                 } else if (g_st.page == 1) {
@@ -1100,7 +1118,7 @@ LRESULT CALLBACK SetupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 }
                 return 0;
             }
-            if (id == kCtrlCancelBtn && !g_st.working) {
+            if ((id == kCtrlCancelBtn || id == IDCANCEL) && !g_st.working) {
                 DestroyWindow(hwnd);
                 return 0;
             }
@@ -1183,6 +1201,39 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
                          : (L"[FAIL] " + err + L"\n"));
         CoUninitialize();
         return ok ? 0 : 1;
+    }
+
+    // Single-instance cross-process guard: prevents double-clicked installers or concurrent
+    // Tray + CLI upgrades from running two setup pipelines simultaneously and corrupting files!
+    bool setupAlreadyRunning = false;
+    HANDLE hSetupMutex = CreateMediumIlMutex(kMutexSetupInstanceName, TRUE, &setupAlreadyRunning);
+    struct SetupMutexReleaser {
+        HANDLE h = nullptr;
+        ~SetupMutexReleaser() {
+            if (h) {
+                ReleaseMutex(h);
+                CloseHandle(h);
+            }
+        }
+    } setupMutexGuard{ hSetupMutex };
+
+    if (hSetupMutex && setupAlreadyRunning) {
+        setupMutexGuard.h = nullptr;
+        CloseHandle(hSetupMutex);
+        HWND existing = FindWindowW(L"SaeotSystemSetupWindowClass", nullptr);
+        if (existing && IsWindow(existing)) {
+            ShowWindow(existing, SW_SHOWNORMAL);
+            SetForegroundWindow(existing);
+        }
+        const std::wstring busyMsg = g_st.korean
+            ? L"이미 새옷 (saeot) 설치 또는 제거 프로그램이 실행 중입니다. 완료 후 다시 시도해 주세요."
+            : L"Another saeot setup or uninstaller instance is already running. Please wait for it to finish.";
+        PrintConsoleW(L"[BUSY] " + busyMsg + L"\n");
+        if (!g_st.opts.silent && (!existing || !IsWindow(existing))) {
+            MessageBoxW(nullptr, busyMsg.c_str(), L"새옷 (saeot) Setup", MB_OK | MB_ICONINFORMATION);
+        }
+        CoUninitialize();
+        return g_st.opts.silent ? 1 : 0;
     }
 
     if (g_st.opts.uninstall && !g_st.opts.silent) {

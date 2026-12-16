@@ -6,6 +6,55 @@
 
 namespace saeot {
 
+// Well-known session-scoped named mutexes shared cleanly across elevated (saeot_svc/saeot_setup/admin CLI)
+// and standard-user (saeot_tray/user CLI) processes in strict lock order (Control -> Subsystem -> Broadcast).
+inline constexpr const wchar_t* kMutexControlName       = L"Local\\SaeotControlMutex";
+inline constexpr const wchar_t* kMutexConfigIniName     = L"Local\\SaeotConfigIniMutex";
+inline constexpr const wchar_t* kMutexRegistryGuardName = L"Local\\SaeotRegistryGuardMutex";
+inline constexpr const wchar_t* kMutexEbdtCacheName     = L"Local\\SaeotEbdtCacheMutex";
+inline constexpr const wchar_t* kMutexUpdateCacheName   = L"Local\\SaeotUpdateCacheMutex";
+inline constexpr const wchar_t* kMutexUpgradeReportName = L"Local\\SaeotUpgradeReportMutex";
+inline constexpr const wchar_t* kMutexUpgradeOpName     = L"Local\\SaeotUpgradeOpMutex";
+inline constexpr const wchar_t* kMutexSetupInstanceName = L"Local\\SaeotSetupSingleInstance";
+inline constexpr const wchar_t* kMutexBroadcastName     = L"Local\\SaeotBroadcastMutex";
+inline constexpr const wchar_t* kMutexSvcInstanceName   = L"Local\\SaeotServiceSingleInstance";
+inline constexpr const wchar_t* kMutexTrayInstanceName  = L"Local\\SaeotTraySingleInstance";
+
+// Creates or opens a named mutex with a Medium-IL compatible SDDL so elevated and non-elevated
+// processes in the same user session can synchronize safely without ACCESS_DENIED.
+HANDLE CreateMediumIlMutex(const wchar_t* name, BOOL initialOwner, bool* outAlreadyExisted = nullptr);
+
+// Returns true if a named mutex currently exists (even if owned by an elevated process).
+bool IsNamedMutexPresent(const wchar_t* name);
+
+// Returns true if another process/thread currently owns the named mutex (non-blocking probe).
+bool IsNamedMutexLockedByOther(const wchar_t* name);
+
+// Returns true if an upgrade download/launch or saeot_setup.exe instance is currently active.
+bool IsSaeotUpgradeOrSetupActive();
+
+// RAII cross-process named mutex guard with WAIT_ABANDONED recovery and bounded timeout.
+class ScopedNamedMutex {
+public:
+    ScopedNamedMutex() = default;
+    ScopedNamedMutex(const wchar_t* name, DWORD timeoutMs = 5000);
+    ~ScopedNamedMutex();
+
+    ScopedNamedMutex(const ScopedNamedMutex&) = delete;
+    ScopedNamedMutex& operator=(const ScopedNamedMutex&) = delete;
+    ScopedNamedMutex(ScopedNamedMutex&& other) noexcept;
+    ScopedNamedMutex& operator=(ScopedNamedMutex&& other) noexcept;
+
+    bool Acquire(const wchar_t* name, DWORD timeoutMs = 5000);
+    bool TryAcquire(const wchar_t* name) { return Acquire(name, 0); }
+    void Unlock() noexcept;
+    bool IsLocked() const noexcept { return m_locked; }
+
+private:
+    HANDLE m_handle = nullptr;
+    bool   m_locked = false;
+};
+
 // Returns true if Windows booted into Safe Mode or Safe Mode with Networking.
 bool IsWindowsSafeMode();
 

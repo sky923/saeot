@@ -103,58 +103,90 @@ static bool WriteIniUInt(const wchar_t* section, const wchar_t* key, uint32_t va
     return WritePrivateProfileStringW(section, key, buf, path.c_str()) != FALSE;
 }
 
+static void FlushWin32IniCache(const std::wstring& iniPath) {
+    if (!iniPath.empty()) {
+        WritePrivateProfileStringW(nullptr, nullptr, nullptr, iniPath.c_str());
+    }
+}
+
 static bool WriteConfigSingleFile(
     const std::wstring& iniPath,
     const SaeotConfig& config,
     const std::vector<std::wstring>& userExclusions,
     const SaeotGeneralSettings* general)
 {
-    bool ok = true;
-    if (general) {
-        ok &= WriteIniUInt(L"General", L"Enabled", general->enabled ? 1u : 0u, iniPath);
-        ok &= (WritePrivateProfileStringW(L"General", L"Language",
-            general->language.empty() ? L"auto" : general->language.c_str(), iniPath.c_str()) != FALSE);
-        ok &= WriteIniUInt(L"General", L"ApplyToTray", general->applyToTray ? 1u : 0u, iniPath);
-        ok &= WriteIniUInt(L"General", L"EnableTraceLog", general->enableTraceLog ? 1u : 0u, iniPath);
-        std::wstring normTheme = NormalizeUiThemePreference(general->uiTheme);
-        ok &= (WritePrivateProfileStringW(L"General", L"UiTheme",
-            normTheme.empty() ? L"auto" : normTheme.c_str(), iniPath.c_str()) != FALSE);
-        std::wstring chKey = UpdateChannelToKey(general->updateChannel);
-        ok &= (WritePrivateProfileStringW(L"General", L"UpdateChannel",
-            chKey.c_str(), iniPath.c_str()) != FALSE);
-        std::wstring boostKey = ChromiumBoostModeToKey(general->chromiumBoostMode);
-        ok &= (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode",
-            boostKey.c_str(), iniPath.c_str()) != FALSE);
+    if (iniPath.empty()) return false;
+
+    // Atomic stage-and-replace write under kMutexConfigIniName so concurrent readers NEVER see a
+    // partially written or torn saeot.ini even if multiple CLI/Tray processes spam settings!
+    wchar_t tmpSuffix[64]{};
+    swprintf_s(tmpSuffix, L".tmp.%lu.%lu", GetCurrentProcessId(), GetCurrentThreadId());
+    const std::wstring tmpPath = iniPath + tmpSuffix;
+    DeleteFileW(tmpPath.c_str());
+    if (GetFileAttributesW(iniPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        CopyFileW(iniPath.c_str(), tmpPath.c_str(), FALSE);
     }
 
-    ok &= WriteIniUInt(L"Rendering", L"Preset", config.preset, iniPath);
-    ok &= WriteIniUInt(L"Rendering", L"RenderMode", config.renderMode, iniPath);
-    ok &= WriteIniFloat(L"Rendering", L"StemDarkeningStrength", config.stemDarkeningStrength, iniPath);
-    ok &= WriteIniFloat(L"Rendering", L"Gamma", config.gamma, iniPath);
-    ok &= WriteIniFloat(L"Rendering", L"DarkTextContrast", config.darkTextContrast, iniPath);
-    ok &= WriteIniFloat(L"Rendering", L"LightTextContrast", config.lightTextContrast, iniPath);
-    ok &= WriteIniFloat(L"Rendering", L"LcdFilterStrength", config.lcdFilterStrength, iniPath);
-    ok &= WriteIniUInt(L"Rendering", L"SubpixelPhases", config.subpixelPhases, iniPath);
-    ok &= WriteIniUInt(L"Rendering", L"EnableColorEmoji", config.enableColorEmoji, iniPath);
-    ok &= WriteIniUInt(L"Rendering", L"EnableTitlebarEmoji", config.enableTitlebarEmoji, iniPath);
-    ok &= WriteIniUInt(L"Rendering", L"HintingMode", config.hintingMode, iniPath);
-    ok &= WriteIniUInt(L"Rendering", L"LcdFilterMode", config.lcdFilterMode, iniPath);
-    ok &= WriteIniUInt(L"Rendering", L"IgnoreEmbeddedBitmaps", config.ignoreEmbeddedBitmaps ? 1u : 0u, iniPath);
-
-    ok &= WriteIniUInt(L"Hooks", L"GDI", config.hookGdi, iniPath);
-    ok &= WriteIniUInt(L"Hooks", L"DirectWrite", config.hookDirectWrite, iniPath);
-    ok &= WriteIniUInt(L"Hooks", L"Direct2D", config.hookDirect2D, iniPath);
-    ok &= WriteIniUInt(L"Hooks", L"GdiPlus", config.hookGdiPlus, iniPath);
-    ok &= WriteIniUInt(L"Hooks", L"ForceDisableClearType", config.forceDisableClearType, iniPath);
-    ok &= WriteIniUInt(L"Hooks", L"MinPpem", config.minPpem, iniPath);
-    ok &= WriteIniUInt(L"Hooks", L"MaxPpem", config.maxPpem, iniPath);
-
-    if (!userExclusions.empty()) {
-        for (const auto& ex : userExclusions) {
-            WritePrivateProfileStringW(L"ExcludeProcesses", ex.c_str(), L"1", iniPath.c_str());
+    auto writeAllKeys = [&](const std::wstring& targetPath) -> bool {
+        bool ok = true;
+        if (general) {
+            ok &= WriteIniUInt(L"General", L"Enabled", general->enabled ? 1u : 0u, targetPath);
+            ok &= (WritePrivateProfileStringW(L"General", L"Language",
+                general->language.empty() ? L"auto" : general->language.c_str(), targetPath.c_str()) != FALSE);
+            ok &= WriteIniUInt(L"General", L"ApplyToTray", general->applyToTray ? 1u : 0u, targetPath);
+            ok &= WriteIniUInt(L"General", L"EnableTraceLog", general->enableTraceLog ? 1u : 0u, targetPath);
+            std::wstring normTheme = NormalizeUiThemePreference(general->uiTheme);
+            ok &= (WritePrivateProfileStringW(L"General", L"UiTheme",
+                normTheme.empty() ? L"auto" : normTheme.c_str(), targetPath.c_str()) != FALSE);
+            std::wstring chKey = UpdateChannelToKey(general->updateChannel);
+            ok &= (WritePrivateProfileStringW(L"General", L"UpdateChannel",
+                chKey.c_str(), targetPath.c_str()) != FALSE);
+            std::wstring boostKey = ChromiumBoostModeToKey(general->chromiumBoostMode);
+            ok &= (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode",
+                boostKey.c_str(), targetPath.c_str()) != FALSE);
         }
+
+        ok &= WriteIniUInt(L"Rendering", L"Preset", config.preset, targetPath);
+        ok &= WriteIniUInt(L"Rendering", L"RenderMode", config.renderMode, targetPath);
+        ok &= WriteIniFloat(L"Rendering", L"StemDarkeningStrength", config.stemDarkeningStrength, targetPath);
+        ok &= WriteIniFloat(L"Rendering", L"Gamma", config.gamma, targetPath);
+        ok &= WriteIniFloat(L"Rendering", L"DarkTextContrast", config.darkTextContrast, targetPath);
+        ok &= WriteIniFloat(L"Rendering", L"LightTextContrast", config.lightTextContrast, targetPath);
+        ok &= WriteIniFloat(L"Rendering", L"LcdFilterStrength", config.lcdFilterStrength, targetPath);
+        ok &= WriteIniUInt(L"Rendering", L"SubpixelPhases", config.subpixelPhases, targetPath);
+        ok &= WriteIniUInt(L"Rendering", L"EnableColorEmoji", config.enableColorEmoji, targetPath);
+        ok &= WriteIniUInt(L"Rendering", L"EnableTitlebarEmoji", config.enableTitlebarEmoji, targetPath);
+        ok &= WriteIniUInt(L"Rendering", L"HintingMode", config.hintingMode, targetPath);
+        ok &= WriteIniUInt(L"Rendering", L"LcdFilterMode", config.lcdFilterMode, targetPath);
+        ok &= WriteIniUInt(L"Rendering", L"IgnoreEmbeddedBitmaps", config.ignoreEmbeddedBitmaps ? 1u : 0u, targetPath);
+
+        ok &= WriteIniUInt(L"Hooks", L"GDI", config.hookGdi, targetPath);
+        ok &= WriteIniUInt(L"Hooks", L"DirectWrite", config.hookDirectWrite, targetPath);
+        ok &= WriteIniUInt(L"Hooks", L"Direct2D", config.hookDirect2D, targetPath);
+        ok &= WriteIniUInt(L"Hooks", L"GdiPlus", config.hookGdiPlus, targetPath);
+        ok &= WriteIniUInt(L"Hooks", L"ForceDisableClearType", config.forceDisableClearType, targetPath);
+        ok &= WriteIniUInt(L"Hooks", L"MinPpem", config.minPpem, targetPath);
+        ok &= WriteIniUInt(L"Hooks", L"MaxPpem", config.maxPpem, targetPath);
+
+        if (!userExclusions.empty()) {
+            for (const auto& ex : userExclusions) {
+                WritePrivateProfileStringW(L"ExcludeProcesses", ex.c_str(), L"1", targetPath.c_str());
+            }
+        }
+        FlushWin32IniCache(targetPath);
+        return ok;
+    };
+
+    bool stagedOk = writeAllKeys(tmpPath);
+    if (stagedOk && MoveFileExW(tmpPath.c_str(), iniPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        FlushWin32IniCache(iniPath);
+        return true;
     }
-    return ok;
+    DeleteFileW(tmpPath.c_str());
+
+    // Fallback: direct serialized write (still protected by kMutexConfigIniName) when folder
+    // permissions disallow temp rename (e.g. non-elevated write to ProgramData).
+    return writeAllKeys(iniPath);
 }
 
 bool LoadConfigFromIni(
@@ -163,6 +195,7 @@ bool LoadConfigFromIni(
     std::vector<std::wstring>* outUserExclusions,
     SaeotGeneralSettings* outGeneral)
 {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     if (outGeneral) {
         outGeneral->enabled           = true;
         outGeneral->language          = L"auto";
@@ -275,6 +308,7 @@ bool SaveConfigToIni(
     const std::vector<std::wstring>& userExclusions,
     const SaeotGeneralSettings* general)
 {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     bool okPrimary = WriteConfigSingleFile(iniPath, config, userExclusions, general);
 
     // Mirror saves between user-writable %LOCALAPPDATA%\saeot\saeot.ini and %ProgramData%\saeot\saeot.ini
@@ -294,23 +328,30 @@ bool SaveConfigToIni(
 }
 
 bool SaveEnabledStateToIni(bool enabled) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     const std::wstring userPath = GetUserConfigPath();
     const std::wstring sysPath  = GetSystemConfigPath();
     bool ok1 = WriteIniUInt(L"General", L"Enabled", enabled ? 1u : 0u, userPath);
     bool ok2 = WriteIniUInt(L"General", L"Enabled", enabled ? 1u : 0u, sysPath);
+    FlushWin32IniCache(userPath);
+    FlushWin32IniCache(sysPath);
     return ok1 || ok2;
 }
 
 bool SaveLanguageToIni(const std::wstring& langPref) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     const wchar_t* val = langPref.empty() ? L"auto" : langPref.c_str();
     const std::wstring userPath = GetUserConfigPath();
     const std::wstring sysPath  = GetSystemConfigPath();
     bool ok1 = (WritePrivateProfileStringW(L"General", L"Language", val, userPath.c_str()) != FALSE);
     bool ok2 = (WritePrivateProfileStringW(L"General", L"Language", val, sysPath.c_str()) != FALSE);
+    FlushWin32IniCache(userPath);
+    FlushWin32IniCache(sysPath);
     return ok1 || ok2;
 }
 
 std::wstring LoadLanguageFromIni() {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     std::wstring path = GetDefaultConfigPath();
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         return L"auto";
@@ -329,16 +370,20 @@ std::wstring NormalizeUiThemePreference(const std::wstring& rawPref) {
 }
 
 bool SaveUiThemeToIni(const std::wstring& themePref) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     std::wstring norm = NormalizeUiThemePreference(themePref);
     const wchar_t* val = norm.empty() ? L"auto" : norm.c_str();
     const std::wstring userPath = GetUserConfigPath();
     const std::wstring sysPath  = GetSystemConfigPath();
     bool ok1 = (WritePrivateProfileStringW(L"General", L"UiTheme", val, userPath.c_str()) != FALSE);
     bool ok2 = (WritePrivateProfileStringW(L"General", L"UiTheme", val, sysPath.c_str()) != FALSE);
+    FlushWin32IniCache(userPath);
+    FlushWin32IniCache(sysPath);
     return ok1 || ok2;
 }
 
 std::wstring LoadUiThemeFromIni() {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     std::wstring path = GetDefaultConfigPath();
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         return L"auto";
@@ -424,15 +469,19 @@ std::wstring ChromiumBoostModeToName(SaeotChromiumBoostMode mode) {
 }
 
 bool SaveChromiumBoostModeToIni(SaeotChromiumBoostMode mode) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     const std::wstring val = ChromiumBoostModeToKey(mode);
     const std::wstring userPath = GetUserConfigPath();
     const std::wstring sysPath  = GetSystemConfigPath();
     bool ok1 = (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", val.c_str(), userPath.c_str()) != FALSE);
     bool ok2 = (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", val.c_str(), sysPath.c_str()) != FALSE);
+    FlushWin32IniCache(userPath);
+    FlushWin32IniCache(sysPath);
     return ok1 || ok2;
 }
 
 SaeotChromiumBoostMode LoadChromiumBoostModeFromIni() {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     std::wstring path = GetDefaultConfigPath();
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         return kChromiumBoostOff;
@@ -466,15 +515,19 @@ std::wstring UpdateChannelToName(SaeotUpdateChannel ch) {
 }
 
 bool SaveUpdateChannelToIni(SaeotUpdateChannel ch) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     const std::wstring val = UpdateChannelToKey(ch);
     const std::wstring userPath = GetUserConfigPath();
     const std::wstring sysPath  = GetSystemConfigPath();
     bool ok1 = (WritePrivateProfileStringW(L"General", L"UpdateChannel", val.c_str(), userPath.c_str()) != FALSE);
     bool ok2 = (WritePrivateProfileStringW(L"General", L"UpdateChannel", val.c_str(), sysPath.c_str()) != FALSE);
+    FlushWin32IniCache(userPath);
+    FlushWin32IniCache(sysPath);
     return ok1 || ok2;
 }
 
 SaeotUpdateChannel LoadUpdateChannelFromIni() {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
     std::wstring path = GetDefaultConfigPath();
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         return kUpdateChannelRelease;
@@ -488,6 +541,7 @@ SaeotUpdateChannel LoadUpdateChannelFromIni() {
 SaeotConfig ResetConfigToDefaults(bool saveToDisk) {
     SaeotConfig def = MakePresetConfig(kDefaultPreset);
     if (saveToDisk) {
+        ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
         SaeotConfig existing{};
         std::vector<std::wstring> exclusions;
         SaeotGeneralSettings gen{};
@@ -2360,15 +2414,15 @@ bool EnsureEbdtStrippedFontCopy(
     const std::wstring sysCacheDir  = GetSaeotDataDir() + L"\\ebdt_cache";
     const std::wstring userCacheDir = GetSaeotUserDataDir() + L"\\ebdt_cache";
 
-    // Fast path: already pre-warmed and verified valid in %ProgramData% or %LOCALAPPDATA%!
-    if (!forceRebuild) {
+    // Fast path (lock-free): already pre-warmed and verified valid in %ProgramData% or %LOCALAPPDATA%!
+    auto tryFastHit = [&](bool deleteInvalid) -> bool {
         const std::wstring sysCandidate = sysCacheDir + L"\\" + cacheFileName;
         if (GetFileAttributesW(sysCandidate.c_str()) != INVALID_FILE_ATTRIBUTES) {
             if (VerifyStrippedEbdtMirrorFile(sysCandidate)) {
                 outStrippedPath = sysCandidate;
                 return true;
             }
-            DeleteFileW(sysCandidate.c_str());
+            if (deleteInvalid) DeleteFileW(sysCandidate.c_str());
         }
         const std::wstring userCandidate = userCacheDir + L"\\" + cacheFileName;
         if (GetFileAttributesW(userCandidate.c_str()) != INVALID_FILE_ATTRIBUTES) {
@@ -2376,8 +2430,20 @@ bool EnsureEbdtStrippedFontCopy(
                 outStrippedPath = userCandidate;
                 return true;
             }
-            DeleteFileW(userCandidate.c_str());
+            if (deleteInvalid) DeleteFileW(userCandidate.c_str());
         }
+        return false;
+    };
+
+    if (!forceRebuild && tryFastHit(/*deleteInvalid=*/false)) {
+        return true;
+    }
+
+    // Slow path: serialize cache mutations across Tray, CLI, and Service so concurrent rebuilds
+    // never race, delete each other's outputs, or duplicate work for the same font!
+    ScopedNamedMutex cacheLock(kMutexEbdtCacheName, 15000);
+    if (!forceRebuild && tryFastHit(/*deleteInvalid=*/true)) {
+        return true;
     }
 
     // Read source font read-only (never modifies C:\Windows\Fonts!) and strip EBDT/EBLC in memory
@@ -2610,14 +2676,14 @@ bool EnsureUnhintedGaspFontCopy(
     const std::wstring sysCacheDir  = GetSaeotDataDir() + L"\\unhint_cache";
     const std::wstring userCacheDir = GetSaeotUserDataDir() + L"\\unhint_cache";
 
-    if (!forceRebuild) {
+    auto tryFastUnhintHit = [&](bool deleteInvalid) -> bool {
         const std::wstring sysCandidate = sysCacheDir + L"\\" + cacheFileName;
         if (GetFileAttributesW(sysCandidate.c_str()) != INVALID_FILE_ATTRIBUTES) {
             if (verifyFn(sysCandidate)) {
                 outMirrorPath = sysCandidate;
                 return true;
             }
-            DeleteFileW(sysCandidate.c_str());
+            if (deleteInvalid) DeleteFileW(sysCandidate.c_str());
         }
         const std::wstring userCandidate = userCacheDir + L"\\" + cacheFileName;
         if (GetFileAttributesW(userCandidate.c_str()) != INVALID_FILE_ATTRIBUTES) {
@@ -2625,8 +2691,18 @@ bool EnsureUnhintedGaspFontCopy(
                 outMirrorPath = userCandidate;
                 return true;
             }
-            DeleteFileW(userCandidate.c_str());
+            if (deleteInvalid) DeleteFileW(userCandidate.c_str());
         }
+        return false;
+    };
+
+    if (!forceRebuild && tryFastUnhintHit(/*deleteInvalid=*/false)) {
+        return true;
+    }
+
+    ScopedNamedMutex cacheLock(kMutexEbdtCacheName, 15000);
+    if (!forceRebuild && tryFastUnhintHit(/*deleteInvalid=*/true)) {
+        return true;
     }
 
     std::ifstream ifs(srcFontPath, std::ios::binary);
@@ -2662,6 +2738,7 @@ bool EnsureUnhintedGaspFontCopy(
 }
 
 void ClearUnhintedGaspCache() {
+    ScopedNamedMutex cacheLock(kMutexEbdtCacheName, 15000);
     const std::wstring sysCacheDir  = GetSaeotDataDir() + L"\\unhint_cache";
     const std::wstring userCacheDir = GetSaeotUserDataDir() + L"\\unhint_cache";
     DeleteFilesInDirectoryBestEffort(sysCacheDir);
@@ -2671,6 +2748,7 @@ void ClearUnhintedGaspCache() {
 }
 
 void ClearEbdtMirrorCache() {
+    ScopedNamedMutex cacheLock(kMutexEbdtCacheName, 15000);
     const std::wstring sysCacheDir  = GetSaeotDataDir() + L"\\ebdt_cache";
     const std::wstring userCacheDir = GetSaeotUserDataDir() + L"\\ebdt_cache";
     DeleteFilesInDirectoryBestEffort(sysCacheDir);
@@ -2680,6 +2758,7 @@ void ClearEbdtMirrorCache() {
 }
 
 EbdtMirrorSummary RebuildSystemEbdtCache(uint32_t hanjaBoostTier) {
+    ScopedNamedMutex cacheLock(kMutexEbdtCacheName, 30000);
     ClearUnhintedGaspCache();
     EbdtMirrorSummary summary{};
     summary.fonts = EnumerateSystemEbdtFonts();
@@ -2738,6 +2817,10 @@ EbdtMirrorSummary RebuildSystemEbdtCache(uint32_t hanjaBoostTier) {
 }
 
 EbdtMirrorSummary InspectSystemEbdtMirrorStatus(bool ensureCached, uint32_t hanjaBoostTier) {
+    ScopedNamedMutex cacheLock;
+    if (ensureCached) {
+        cacheLock.Acquire(kMutexEbdtCacheName, 30000);
+    }
     EbdtMirrorSummary summary{};
     summary.fonts = EnumerateSystemEbdtFonts();
     summary.totalFonts = summary.fonts.size();

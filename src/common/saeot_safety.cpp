@@ -3,6 +3,7 @@
 #include <aclapi.h>
 #include <sddl.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -10,6 +11,146 @@
 #include <vector>
 
 namespace saeot {
+
+HANDLE CreateMediumIlMutex(const wchar_t* name, BOOL initialOwner, bool* outAlreadyExisted) {
+    if (outAlreadyExisted) *outAlreadyExisted = false;
+    if (!name || !name[0]) return nullptr;
+
+    // Grant SYSTEM/Admins full access and Authenticated Users MUTEX_ALL_ACCESS (0x001F0001) at Medium IL
+    // so elevated saeot_svc/saeot_setup and standard-user saeot_tray/saeot_cli synchronize seamlessly.
+    static constexpr const wchar_t* kSddls[] = {
+        L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x001F0001;;;AU)S:(ML;;NW;;;ME)",
+        L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x001F0001;;;AU)"
+    };
+    for (const wchar_t* sddl : kSddls) {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr) && sd) {
+            SECURITY_ATTRIBUTES sa{};
+            sa.nLength              = sizeof(sa);
+            sa.lpSecurityDescriptor = sd;
+            sa.bInheritHandle       = FALSE;
+            SetLastError(ERROR_SUCCESS);
+            HANDLE h = CreateMutexW(&sa, initialOwner, name);
+            DWORD err = GetLastError();
+            LocalFree(sd);
+            if (h) {
+                if (outAlreadyExisted) *outAlreadyExisted = (err == ERROR_ALREADY_EXISTS);
+                return h;
+            }
+            if (err == ERROR_ACCESS_DENIED) {
+                HANDLE hOpen = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, name);
+                if (hOpen) {
+                    if (outAlreadyExisted) *outAlreadyExisted = true;
+                    return hOpen;
+                }
+            }
+        }
+    }
+
+    SetLastError(ERROR_SUCCESS);
+    HANDLE h = CreateMutexW(nullptr, initialOwner, name);
+    DWORD err = GetLastError();
+    if (h) {
+        if (outAlreadyExisted) *outAlreadyExisted = (err == ERROR_ALREADY_EXISTS);
+        return h;
+    }
+    if (err == ERROR_ACCESS_DENIED) {
+        HANDLE hOpen = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, name);
+        if (hOpen) {
+            if (outAlreadyExisted) *outAlreadyExisted = true;
+            return hOpen;
+        }
+    }
+    return nullptr;
+}
+
+bool IsNamedMutexPresent(const wchar_t* name) {
+    if (!name || !name[0]) return false;
+    SetLastError(ERROR_SUCCESS);
+    HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, name);
+    if (h) {
+        CloseHandle(h);
+        return true;
+    }
+    return GetLastError() == ERROR_ACCESS_DENIED;
+}
+
+bool IsNamedMutexLockedByOther(const wchar_t* name) {
+    if (!name || !name[0]) return false;
+    SetLastError(ERROR_SUCCESS);
+    HANDLE h = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, name);
+    if (!h) {
+        return GetLastError() == ERROR_ACCESS_DENIED;
+    }
+    DWORD w = WaitForSingleObject(h, 0);
+    bool lockedByOther = false;
+    if (w == WAIT_OBJECT_0 || w == WAIT_ABANDONED) {
+        ReleaseMutex(h);
+    } else if (w == WAIT_TIMEOUT) {
+        lockedByOther = true;
+    }
+    CloseHandle(h);
+    return lockedByOther;
+}
+
+bool IsSaeotUpgradeOrSetupActive() {
+    return IsNamedMutexPresent(kMutexSetupInstanceName) ||
+           IsNamedMutexLockedByOther(kMutexUpgradeOpName);
+}
+
+ScopedNamedMutex::ScopedNamedMutex(const wchar_t* name, DWORD timeoutMs) {
+    Acquire(name, timeoutMs);
+}
+
+ScopedNamedMutex::~ScopedNamedMutex() {
+    Unlock();
+}
+
+ScopedNamedMutex::ScopedNamedMutex(ScopedNamedMutex&& other) noexcept
+    : m_handle(other.m_handle), m_locked(other.m_locked)
+{
+    other.m_handle = nullptr;
+    other.m_locked = false;
+}
+
+ScopedNamedMutex& ScopedNamedMutex::operator=(ScopedNamedMutex&& other) noexcept {
+    if (this != &other) {
+        Unlock();
+        m_handle = other.m_handle;
+        m_locked = other.m_locked;
+        other.m_handle = nullptr;
+        other.m_locked = false;
+    }
+    return *this;
+}
+
+bool ScopedNamedMutex::Acquire(const wchar_t* name, DWORD timeoutMs) {
+    Unlock();
+    if (!name || !name[0]) return false;
+    m_handle = CreateMediumIlMutex(name, FALSE, nullptr);
+    if (!m_handle) return false;
+
+    DWORD w = WaitForSingleObject(m_handle, timeoutMs);
+    if (w == WAIT_OBJECT_0 || w == WAIT_ABANDONED) {
+        m_locked = true;
+        return true;
+    }
+    CloseHandle(m_handle);
+    m_handle = nullptr;
+    m_locked = false;
+    return false;
+}
+
+void ScopedNamedMutex::Unlock() noexcept {
+    if (m_handle) {
+        if (m_locked) {
+            ReleaseMutex(m_handle);
+            m_locked = false;
+        }
+        CloseHandle(m_handle);
+        m_handle = nullptr;
+    }
+}
 
 bool IsWindowsSafeMode() {
     return GetSystemMetrics(SM_CLEANBOOT) != 0;
@@ -52,6 +193,7 @@ StartupWatchdog::StartupWatchdog() {
 }
 
 bool StartupWatchdog::RecordStartAndCheckHealthy() {
+    ScopedNamedMutex lock(kMutexConfigIniName, 3000);
     ULONGLONG nowSec = GetTickCount64() / 1000ULL;
     UINT activeDirty = GetPrivateProfileIntW(L"Watchdog", L"UncleanActive", 0, m_statePath.c_str());
     UINT failCount   = GetPrivateProfileIntW(L"Watchdog", L"RecentCrashCount", 0, m_statePath.c_str());
@@ -81,6 +223,7 @@ bool StartupWatchdog::RecordStartAndCheckHealthy() {
 }
 
 void StartupWatchdog::RecordCleanShutdown() {
+    ScopedNamedMutex lock(kMutexConfigIniName, 3000);
     WritePrivateProfileStringW(L"Watchdog", L"UncleanActive", L"0", m_statePath.c_str());
     WritePrivateProfileStringW(L"Watchdog", L"RecentCrashCount", L"0", m_statePath.c_str());
 }
@@ -276,6 +419,7 @@ AvalonDisplayParams NativeRegistryGuard::ComputeAvalonParamsForConfig(
 }
 
 bool NativeRegistryGuard::BackupNativeSettingsIfNeeded() {
+    ScopedNamedMutex lock(kMutexRegistryGuardName, 5000);
     std::wstring backupPath = GetRegistryBackupPath();
 
     // 1. Back up HKCU\Control Panel\Desktop (only once; never overwrite valid backups!)
@@ -372,6 +516,7 @@ bool NativeRegistryGuard::BackupNativeSettingsIfNeeded() {
 }
 
 bool NativeRegistryGuard::RepairInvalidSystemContrastIfNeeded() {
+    ScopedNamedMutex lock(kMutexRegistryGuardName, 5000);
     UINT liveContrast = 0;
     const bool haveSpi = (SystemParametersInfoW(SPI_GETFONTSMOOTHINGCONTRAST, 0, &liveContrast, 0) != FALSE);
     const bool spiInvalid = haveSpi && (liveContrast < kMinFontSmoothingContrast || liveContrast > kMaxFontSmoothingContrast);
@@ -418,6 +563,7 @@ bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(
     const SaeotConfig& cfg,
     SaeotChromiumBoostMode boostMode)
 {
+    ScopedNamedMutex lock(kMutexRegistryGuardName, 5000);
     if (cfg.renderMode == kRenderModeWindowsNative) {
         return RestoreNativeWindowsSettings();
     }
@@ -458,6 +604,7 @@ bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing() {
 }
 
 bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
+    ScopedNamedMutex lock(kMutexRegistryGuardName, 5000);
     std::wstring backupPath = GetRegistryBackupPath();
 
     DWORD smoothingType = 2; // Windows 11 native ClearType
@@ -686,7 +833,98 @@ static BOOL CALLBACK InvalidateTopWindowProc(HWND hwnd, LPARAM) {
     return TRUE;
 }
 
+struct SharedBroadcastStamp {
+    uint64_t lastTick;
+    uint64_t lastStateSig;
+};
+
+static uint64_t ComputeCurrentBroadcastStateSig() noexcept {
+    SharedControlHandle sh;
+    if (!sh.OpenExisting(true) || !sh.IsValid()) {
+        return 0ULL;
+    }
+    const auto* s = sh.Get();
+    uint64_t h = 14695981039346656037ULL;
+    auto mix = [&](uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ULL;
+    };
+    mix(static_cast<uint64_t>(s->enabled));
+    mix(static_cast<uint64_t>(s->emergencyKill));
+    mix(static_cast<uint64_t>(s->generation));
+    mix(static_cast<uint64_t>(s->displayEpoch));
+    mix(static_cast<uint64_t>(s->chromiumBoostMode));
+    mix(static_cast<uint64_t>(s->config.renderMode));
+    mix(static_cast<uint64_t>(s->config.preset));
+    mix(static_cast<uint64_t>(s->config.ignoreEmbeddedBitmaps));
+    return (h == 0ULL) ? 1ULL : h;
+}
+
+static HANDLE GetCachedBroadcastStampMap() {
+    static std::atomic<HANDLE> s_cached{ nullptr };
+    HANDLE existing = s_cached.load(std::memory_order_acquire);
+    if (existing) return existing;
+
+    static constexpr const wchar_t* kStampName = L"Local\\SaeotBroadcastStamp";
+    static constexpr const wchar_t* kSddls[] = {
+        L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x000F001F;;;AU)S:(ML;;NW;;;ME)",
+        L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x000F001F;;;AU)"
+    };
+    HANDLE created = nullptr;
+    for (const wchar_t* sddl : kSddls) {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr) && sd) {
+            SECURITY_ATTRIBUTES sa{};
+            sa.nLength              = sizeof(sa);
+            sa.lpSecurityDescriptor = sd;
+            sa.bInheritHandle       = FALSE;
+            created = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(SharedBroadcastStamp), kStampName);
+            DWORD err = GetLastError();
+            LocalFree(sd);
+            if (created) break;
+            if (err == ERROR_ACCESS_DENIED) {
+                created = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, kStampName);
+                if (created) break;
+            }
+        }
+    }
+    if (!created) {
+        created = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(SharedBroadcastStamp), kStampName);
+        if (!created && GetLastError() == ERROR_ACCESS_DENIED) {
+            created = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, kStampName);
+        }
+    }
+    if (!created) return nullptr;
+
+    HANDLE expected = nullptr;
+    if (!s_cached.compare_exchange_strong(expected, created, std::memory_order_acq_rel)) {
+        CloseHandle(created);
+        return expected;
+    }
+    return created;
+}
+
 void BroadcastSystemFontRefresh() {
+    ScopedNamedMutex lock(kMutexBroadcastName, 2500);
+
+    const uint64_t stateSig = ComputeCurrentBroadcastStateSig();
+    const uint64_t nowTick  = GetTickCount64();
+
+    // Coalesce duplicate broadcasts for the exact same rendering state across processes (e.g.
+    // saeot_tray + saeot_svc reacting to the same toggle, or rapid CLI spam of identical commands)
+    // while ALWAYS immediately broadcasting whenever the state signature actually changed!
+    HANDLE hStamp = GetCachedBroadcastStampMap();
+    SharedBroadcastStamp* stamp = hStamp
+        ? static_cast<SharedBroadcastStamp*>(MapViewOfFile(hStamp, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(SharedBroadcastStamp)))
+        : nullptr;
+    if (stamp && stateSig != 0ULL &&
+        stamp->lastStateSig == stateSig &&
+        nowTick >= stamp->lastTick &&
+        (nowTick - stamp->lastTick) < 350ULL) {
+        UnmapViewOfFile(stamp);
+        return;
+    }
+
     DWORD_PTR result = 0;
     // Notify Win32, DirectWrite, Edge, and Chrome SingletonHwnd listeners of font smoothing
     // type, orientation, and Avalon.Graphics contrast/gamma updates even when only contrast sliders changed.
@@ -702,6 +940,12 @@ void BroadcastSystemFontRefresh() {
         0, SMTO_ABORTIFHUNG | SMTO_NORMAL, 100, &result);
     SendMessageTimeoutW(HWND_BROADCAST, WM_FONTCHANGE, 0, 0, SMTO_ABORTIFHUNG | SMTO_NORMAL, 150, &result);
     EnumWindows(InvalidateTopWindowProc, 0);
+
+    if (stamp) {
+        stamp->lastTick     = GetTickCount64();
+        stamp->lastStateSig = stateSig;
+        UnmapViewOfFile(stamp);
+    }
 }
 
 void LogMessage(const wchar_t* component, const wchar_t* fmt, ...) {

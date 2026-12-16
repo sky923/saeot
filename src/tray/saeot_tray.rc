@@ -6,8 +6,8 @@
 1 24 "saeot_tray.manifest"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,5,7,0
- PRODUCTVERSION 1,5,7,0
+ FILEVERSION 1,5,8,0
+ PRODUCTVERSION 1,5,8,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -20,12 +20,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "saeot"
             VALUE "FileDescription",  "새옷 (saeot)"
-            VALUE "FileVersion",      "1.5.7.0"
+            VALUE "FileVersion",      "1.5.8.0"
             VALUE "InternalName",     "saeot_tray"
             VALUE "LegalCopyright",   "Copyright (c) saeot"
             VALUE "OriginalFilename", "saeot_tray.exe"
             VALUE "ProductName",      "새옷 (saeot)"
-            VALUE "ProductVersion",   "1.5.7.0"
+            VALUE "ProductVersion",   "1.5.8.0"
         END
     END
     BLOCK "VarFileInfo"

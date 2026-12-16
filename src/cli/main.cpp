@@ -100,6 +100,26 @@ bool RunHiddenCommand(const std::wstring& cmdLine, DWORD* outExitCode = nullptr)
     return code == 0;
 }
 
+bool AnyProcessNameRunning(const wchar_t* const* names, size_t count) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return true; // Conservative fallback
+    bool found = false;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            for (size_t i = 0; i < count; ++i) {
+                if (_wcsicmp(pe.szExeFile, names[i]) == 0) {
+                    found = true;
+                    break;
+                }
+            }
+        } while (!found && Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return found;
+}
+
 void StopRunningDaemons() {
     HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Local\\SaeotDaemonStopEvent");
     if (ev) {
@@ -114,13 +134,19 @@ void StopRunningDaemons() {
         Sleep(200);
     }
 
-    RunHiddenCommand(L"taskkill /F /IM saeot_helper32.exe");
-    RunHiddenCommand(L"taskkill /F /IM saeot_svc.exe");
-    RunHiddenCommand(L"taskkill /F /IM saeot_tray.exe");
-    // Also clean up any legacy WinFont processes from earlier builds
-    RunHiddenCommand(L"taskkill /F /IM winfont_helper32.exe");
-    RunHiddenCommand(L"taskkill /F /IM winfont_svc.exe");
-    RunHiddenCommand(L"taskkill /F /IM winfont_tray.exe");
+    static constexpr const wchar_t* kSaeotProcs[] = {
+        L"saeot_helper32.exe", L"saeot_svc.exe", L"saeot_tray.exe",
+        L"winfont_helper32.exe", L"winfont_svc.exe", L"winfont_tray.exe"
+    };
+    if (!AnyProcessNameRunning(kSaeotProcs, _countof(kSaeotProcs))) {
+        return; // Already stopped cleanly — avoid spawning 6 redundant taskkill processes under rapid CLI loops!
+    }
+
+    for (const wchar_t* proc : kSaeotProcs) {
+        if (AnyProcessNameRunning(&proc, 1)) {
+            RunHiddenCommand(std::wstring(L"taskkill /F /IM ") + proc);
+        }
+    }
 }
 
 void StartDaemons(bool openPreview = false) {
@@ -160,29 +186,39 @@ void StartDaemons(bool openPreview = false) {
     //    with ZERO UAC prompt when officially installed; fall back to CreateProcessW / runas for portable runs.
     if (hasSvc) {
         SharedControlHandle sh;
-        const bool svcAlreadyAlive = sh.OpenExisting(true) && sh.IsValid() &&
-                                     sh.Get()->servicePid > 0 && IsProcessAlive(static_cast<DWORD>(sh.Get()->servicePid));
+        const bool svcAlreadyAlive =
+            (sh.OpenExisting(true) && sh.IsValid() &&
+             sh.Get()->servicePid > 0 && IsProcessAlive(static_cast<DWORD>(sh.Get()->servicePid))) ||
+            IsNamedMutexPresent(kMutexSvcInstanceName);
         if (!svcAlreadyAlive) {
             if (!StartRegisteredSaeotServiceTask(svcPath)) {
                 launchDetached(svcPath, L"--daemon", SW_HIDE);
             }
+            Sleep(250);
         }
     }
-
-    Sleep(250);
 
     // 2. Start or focus non-elevated saeot_tray.exe (asInvoker -> ZERO UAC prompt!)
     if (hasTray) {
         HWND existingTray = FindWindowW(kTrayWindowClass, nullptr);
+        if (!existingTray && IsNamedMutexPresent(kMutexTrayInstanceName)) {
+            for (int i = 0; i < 12; ++i) {
+                Sleep(50);
+                existingTray = FindWindowW(kTrayWindowClass, nullptr);
+                if (existingTray) break;
+            }
+        }
         if (existingTray) {
             if (openPreview) {
                 constexpr UINT kWmOpenPreviewFromCli = WM_APP + 117;
                 PostMessageW(existingTray, kWmOpenPreviewFromCli, 0, 0);
             }
-        } else if (IsCurrentProcessElevated() && !openPreview && StartRegisteredSaeotTrayTask(trayPath)) {
-            // Launched cleanly at Medium IL via \saeot\SaeotTray right after elevated install/upgrade!
-        } else {
-            launchDetached(trayPath, openPreview ? L"--preview" : L"", SW_SHOWNORMAL);
+        } else if (!IsNamedMutexPresent(kMutexTrayInstanceName)) {
+            if (IsCurrentProcessElevated() && !openPreview && StartRegisteredSaeotTrayTask(trayPath)) {
+                // Launched cleanly at Medium IL via \saeot\SaeotTray right after elevated install/upgrade!
+            } else {
+                launchDetached(trayPath, openPreview ? L"--preview" : L"", SW_SHOWNORMAL);
+            }
         }
     }
 }
@@ -191,6 +227,33 @@ bool IsDaemonAlive(SharedControlHandle& sh) {
     if (!sh.IsValid()) return false;
     LONG pid = sh.Get()->servicePid;
     return pid > 0 && IsProcessAlive(static_cast<DWORD>(pid));
+}
+
+bool IsMutatingCliCommand(const std::wstring& cmd, int argc, wchar_t** argv) {
+    if (cmd == L"on" || cmd == L"enable" || cmd == L"start" ||
+        cmd == L"off" || cmd == L"disable" ||
+        cmd == L"stop" || cmd == L"emergency-stop" ||
+        cmd == L"reset" || cmd == L"defaults" ||
+        cmd == L"ebdt" || cmd == L"bitmap" ||
+        cmd == L"gui" || cmd == L"preview" ||
+        cmd == L"install" || cmd == L"uninstall") {
+        return true;
+    }
+    if (argc >= 3) {
+        if (cmd == L"lang" || cmd == L"language" ||
+            cmd == L"theme" || cmd == L"darkmode" || cmd == L"ui-theme" ||
+            cmd == L"style" || cmd == L"preset" ||
+            cmd == L"pixel" || cmd == L"hinting" || cmd == L"subpixel" || cmd == L"lcdfilter" ||
+            cmd == L"chromium-boost" || cmd == L"cjk-boost" || cmd == L"hanja-boost" || cmd == L"hanja" ||
+            cmd == L"channel" || cmd == L"update-channel" || cmd == L"ch") {
+            return true;
+        }
+        if ((cmd == L"logs" || cmd == L"diag" || cmd == L"issues" || cmd == L"errors") &&
+            (_wcsicmp(argv[2], L"clear") == 0 || _wcsicmp(argv[2], L"reset") == 0)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -204,7 +267,21 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
     }
 
     std::wstring cmd = argv[1];
+    std::transform(cmd.begin(), cmd.end(), cmd.begin(), [](wchar_t c) {
+        return static_cast<wchar_t>(std::towlower(c));
+    });
     const bool elevated = IsCurrentProcessElevated();
+
+    // Serialize all mutating CLI commands across concurrent invocations & Tray GUI actions so
+    // rapid loops or parallel CLI calls never corrupt saeot.ini, ClearType backup, or daemon state!
+    ScopedNamedMutex cliControlLock;
+    if (IsMutatingCliCommand(cmd, argc, argv)) {
+        if (!cliControlLock.Acquire(kMutexControlName, 15000)) {
+            PrintRawW(i18n::Tr("cli.msg.busy"));
+            outSkipUpdateBanner = true;
+            return 1;
+        }
+    }
 
     if (cmd == L"help" || cmd == L"-h" || cmd == L"--help") {
         PrintUsage();
@@ -295,6 +372,15 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                 autoYes = true;
             } else if (_wcsicmp(a.c_str(), L"--check") == 0 || _wcsicmp(a.c_str(), L"--check-only") == 0) {
                 checkOnly = true;
+            }
+        }
+
+        // Reject duplicate concurrent upgrades (e.g. repeated CLI upgrade or Tray + CLI upgrade simultaneously)
+        ScopedNamedMutex upgradeLock;
+        if (!checkOnly) {
+            if (!upgradeLock.TryAcquire(kMutexUpgradeOpName) || IsNamedMutexPresent(kMutexSetupInstanceName)) {
+                PrintRawW(i18n::Tr("cli.msg.upgrade_busy"));
+                return 1;
             }
         }
 

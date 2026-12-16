@@ -555,6 +555,29 @@ static bool RenderGdiTextCore_Impl(
     uint8_t fgB = GetBValue(tc);
     const float fgLuma = MacOSGammaBlender::ComputeLuma(fgR, fgG, fgB);
 
+    // Detect single-glyph black-on-DIB alpha-mask rasterization (e.g. Qt QWindowsFontEngine::drawGDIGlyph):
+    // Qt measures the glyph box via GetGlyphOutlineW(GGO_METRICS | GGO_GLYPH_INDEX), allocates a tight DIB
+    // (with margin == 0 under Grayscale / ClearType OFF), draws 1 black glyph at TA_BASELINE with ETO_GLYPH_INDEX,
+    // and converts RGB luminance to an 8-bit alpha mask. Never substitute a differently-sized color emoji font
+    // into such a tight mask DIB or its strokes will clip and yellow/light colors will wash out to faint gray!
+    bool isSingleGlyphAlphaMask = false;
+    if (isGlyphIndex && c == 1 && !lpDx && !pGoffset && !lprect &&
+        objType == OBJ_MEMDC && vAlign == TA_BASELINE &&
+        GetBkMode(hdc) == TRANSPARENT && tc == RGB(0, 0, 0))
+    {
+        HBITMAP hMaskBmp = static_cast<HBITMAP>(GetCurrentObject(hdc, OBJ_BITMAP));
+        DIBSECTION maskDs{};
+        if (hMaskBmp && GetObjectW(hMaskBmp, sizeof(DIBSECTION), &maskDs) == sizeof(DIBSECTION) &&
+            maskDs.dsBm.bmBits != nullptr && maskDs.dsBm.bmBitsPixel == 32) {
+            const int32_t maxMaskW = std::max<int32_t>(64, static_cast<int32_t>(std::ceil(effPpemX * 4.0f)));
+            const int32_t maxMaskH = std::max<int32_t>(64, static_cast<int32_t>(std::ceil(effPpemY * 4.0f)));
+            if (maskDs.dsBm.bmWidth > 0 && maskDs.dsBm.bmWidth <= maxMaskW &&
+                std::abs(maskDs.dsBmih.biHeight) > 0 && std::abs(maskDs.dsBmih.biHeight) <= maxMaskH) {
+                isSingleGlyphAlphaMask = true;
+            }
+        }
+    }
+
     struct PositionedGlyph {
         std::shared_ptr<const CachedGlyph> glyph;
         uint64_t activeFace = 0;
@@ -593,7 +616,7 @@ static bool RenderGdiTextCore_Impl(
             // Windows GDI FontLink often routes emojis to monochrome 'Segoe UI Symbol' or monochrome
             // glyphs in 'Segoe UI'/'Malgun Gothic'! Reverse-map emoji glyph indices and upgrade
             // them to full-color Apple Color Emoji / Windows 11 COLRv1 seguiemj.ttf!
-            if (allowColor && !faceIsColor && gidx != 0) {
+            if (allowColor && !faceIsColor && !isSingleGlyphAlphaMask && gidx != 0) {
                 uint32_t emojiCp = engine.LookupEmojiCodepointForGlyph(fontInfo.faceKey, gidx);
                 if (emojiCp != 0) {
                     uint64_t emFace = getSystemEmojiFace();
@@ -1445,10 +1468,18 @@ static HRESULT WINAPI Hook_ScriptTextOut(
 
 // ============================================================================
 // GetGlyphOutlineW / GetGlyphOutlineA Hooks (gdi32.dll + gdi32full.dll)
-// Intercepts Qt (P4V, OBS, Wireshark, VirtualBox, VLC, Qt Creator, etc.),
-// OpenGL/D3D/CAD/Java glyph bitmap extraction via GGO_GRAY8_BITMAP /
-// GGO_GRAY4_BITMAP / GGO_GRAY2_BITMAP / GGO_BITMAP while leaving vector
-// outline/metrics queries (GGO_NATIVE / GGO_BEZIER / GGO_METRICS) untouched!
+// Intercepts Qt (P4V, P4Merge, OBS, Wireshark, VirtualBox, VLC, Qt Creator, etc.),
+// OpenGL/D3D/CAD/Java glyph metrics & bitmap extraction via GGO_METRICS /
+// GGO_GRAY8_BITMAP / GGO_GRAY4_BITMAP / GGO_GRAY2_BITMAP / GGO_BITMAP while
+// leaving vector outline queries (GGO_NATIVE / GGO_BEZIER) untouched!
+//
+// CRITICAL Qt 96 DPI (100% scale) FIX:
+// At devicePixelRatio == 1.0 (e.g. 2560x1440 @ 100% scale), Qt's QWindowsFontDatabase
+// uses the GDI QWindowsFontEngine rather than DirectWrite. QWindowsFontEngine queries
+// GetGlyphOutlineW(GGO_METRICS | GGO_GLYPH_INDEX) to size both its texture atlas cell
+// and its QWindowsNativeImage DIB in drawGDIGlyph (with margin = 0 under Grayscale!).
+// Returning FreeType's exact unhinted + stem-darkened black box (while preserving
+// native gmCellIncX/Y advances) prevents per-glyph rectangular outer-edge clipping!
 // ============================================================================
 static inline float Mat2FixedToFloat(FIXED f) noexcept {
     return static_cast<float>(f.value) + static_cast<float>(f.fract) * (1.0f / 65536.0f);
@@ -1468,7 +1499,9 @@ static bool RenderGdiGlyphOutline_Impl(
     if (!hdc || !lpgm || !lpmat2 || !outResult) return false;
 
     const UINT baseFmt = fuFormat & ~(GGO_GLYPH_INDEX | GGO_UNHINTED);
-    if (baseFmt != GGO_GRAY8_BITMAP && baseFmt != GGO_GRAY4_BITMAP &&
+    const bool isMetricsOnly = (baseFmt == GGO_METRICS);
+    if (!isMetricsOnly &&
+        baseFmt != GGO_GRAY8_BITMAP && baseFmt != GGO_GRAY4_BITMAP &&
         baseFmt != GGO_GRAY2_BITMAP && baseFmt != GGO_BITMAP) {
         return false;
     }
@@ -1528,6 +1561,7 @@ static bool RenderGdiGlyphOutline_Impl(
     }
 
     auto& engine = GetGlobalEngine();
+    uint64_t activeFace = fontInfo.faceKey;
     uint32_t gidx = 0;
     if (fuFormat & GGO_GLYPH_INDEX) {
         gidx = static_cast<uint32_t>(uChar);
@@ -1541,6 +1575,14 @@ static bool RenderGdiGlyphOutline_Impl(
                 gidx = static_cast<uint32_t>(gdiGid);
             }
         }
+        if (gidx == 0 && !fontInfo.isSymbolCharset && uChar >= 0x80u) {
+            uint64_t fbFace = 0;
+            uint32_t fbGidx = 0;
+            if (engine.ResolveSystemFallbackGlyph(static_cast<uint32_t>(uChar), fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx)) {
+                activeFace = fbFace;
+                gidx = fbGidx;
+            }
+        }
         if (gidx == 0 && uChar >= 0x20u) {
             // Let native GDI handle missing glyph / FontLink fallback
             return false;
@@ -1550,14 +1592,16 @@ static bool RenderGdiGlyphOutline_Impl(
     // Preserve exact native cell increments (gmCellIncX/Y) so Qt/app layout spacing never drifts!
     GLYPHMETRICS nativeGm{};
     const UINT metricsFmt = (fuFormat & (GGO_GLYPH_INDEX | GGO_UNHINTED)) | GGO_METRICS;
-    if (origFn(hdc, uChar, metricsFmt, &nativeGm, 0, nullptr, lpmat2) == GDI_ERROR) {
+    const DWORD nativeRes = origFn(hdc, uChar, metricsFmt, &nativeGm, 0, nullptr, lpmat2);
+    if (nativeRes == GDI_ERROR) {
         return false;
     }
 
+    const uint32_t effSynth = (activeFace != fontInfo.faceKey) ? kSynthNone : fontInfo.synthFlags;
     const float skewArg = (std::fabs(totalSkew) > 0.001f) ? totalSkew : 0.0f;
     auto cg = engine.RasterizeGlyph(
-        fontInfo.faceKey, gidx, effPpemX, effPpemY,
-        0.0f, fontInfo.synthFlags, /*allowColor=*/false, 0, 0, 0, 0.0f, skewArg);
+        activeFace, gidx, effPpemX, effPpemY,
+        0.0f, effSynth, /*allowColor=*/false, 0, 0, 0, 0.0f, skewArg);
     if (!cg) {
         return false;
     }
@@ -1569,7 +1613,19 @@ static bool RenderGdiGlyphOutline_Impl(
         lpgm->gmptGlyphOrigin.y = 0;
         lpgm->gmCellIncX        = nativeGm.gmCellIncX;
         lpgm->gmCellIncY        = nativeGm.gmCellIncY;
-        *outResult = 0;
+        *outResult = isMetricsOnly ? nativeRes : 0;
+        return true;
+    }
+
+    lpgm->gmBlackBoxX       = static_cast<UINT>(cg->width);
+    lpgm->gmBlackBoxY       = static_cast<UINT>(cg->height);
+    lpgm->gmptGlyphOrigin.x = cg->bearingX;
+    lpgm->gmptGlyphOrigin.y = cg->bearingY;
+    lpgm->gmCellIncX        = nativeGm.gmCellIncX;
+    lpgm->gmCellIncY        = nativeGm.gmCellIncY;
+
+    if (isMetricsOnly) {
+        *outResult = nativeRes;
         return true;
     }
 
@@ -1581,13 +1637,6 @@ static bool RenderGdiGlyphOutline_Impl(
         return false;
     }
     const DWORD requiredBytes = static_cast<DWORD>(requiredBytes64);
-
-    lpgm->gmBlackBoxX       = static_cast<UINT>(cg->width);
-    lpgm->gmBlackBoxY       = static_cast<UINT>(cg->height);
-    lpgm->gmptGlyphOrigin.x = cg->bearingX;
-    lpgm->gmptGlyphOrigin.y = cg->bearingY;
-    lpgm->gmCellIncX        = nativeGm.gmCellIncX;
-    lpgm->gmCellIncY        = nativeGm.gmCellIncY;
 
     if (cjBuffer == 0 || pvBuffer == nullptr) {
         *outResult = requiredBytes;
