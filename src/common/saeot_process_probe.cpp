@@ -607,10 +607,31 @@ bool IsCurrentProcessWpfRuntime() noexcept {
 }
 
 static bool IsGeckoFirefoxRuntime() noexcept {
-    // Firefox embeds Chromium's sandbox/win (exporting GetHandleVerifier & IsSandboxedProcess),
-    // so always exclude Gecko/Mozilla runtimes explicitly!
-    return GetModuleHandleW(L"mozglue.dll") != nullptr ||
-           GetModuleHandleW(L"xul.dll") != nullptr;
+    // Firefox/Gecko embeds Chromium's sandbox/win (exporting GetHandleVerifier & IsSandboxedProcess),
+    // so always identify Gecko/Mozilla runtimes explicitly!
+    if (GetModuleHandleW(L"mozglue.dll") != nullptr ||
+        GetModuleHandleW(L"xul.dll") != nullptr) {
+        return true;
+    }
+    wchar_t exePath[MAX_PATH]{};
+    const DWORD len = GetModuleFileNameW(nullptr, exePath, _countof(exePath));
+    if (len > 0 && len < _countof(exePath)) {
+        const wchar_t* base = wcsrchr(exePath, L'\\');
+        base = base ? (base + 1) : exePath;
+        if (_wcsicmp(base, L"firefox.exe") == 0 ||
+            _wcsicmp(base, L"waterfox.exe") == 0 ||
+            _wcsicmp(base, L"librewolf.exe") == 0 ||
+            _wcsicmp(base, L"floorp.exe") == 0 ||
+            _wcsicmp(base, L"zen.exe") == 0 ||
+            _wcsicmp(base, L"thunderbird.exe") == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IsCurrentProcessGeckoBrowser() noexcept {
+    return IsGeckoFirefoxRuntime();
 }
 
 static bool HasChromiumCoreModuleLoaded() noexcept {

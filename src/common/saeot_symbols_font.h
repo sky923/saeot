@@ -86,8 +86,16 @@ bool ActivateSaeotSymbolsFont();
 // Cleanly deactivates "Saeot Symbols" when saeot is paused, stopped, emergency-reverted, or uninstalled:
 // - Strips saeot_symbols.ttf from HKLM FontLink\SystemLink entries
 // - Removes "Saeot Symbols (TrueType)" from both HKLM and HKCU Fonts
+// - Removes saeot-managed Firefox/Gecko userContent.css & user.js symbol blocks cleanly
 // - Unloads GDI font resource cleanly
 bool DeactivateSaeotSymbolsFont();
+
+// Synchronizes non-destructive, marker-delimited @font-face PUA rules in a single Gecko (Firefox)
+// profile directory (chrome/userContent.css + user.js) so websites using @font-face webfonts
+// followed only by generic families (e.g. 'Pretendard', sans-serif on meeco.kr) render Apple Logo,
+// Nintendo Buttons & Linux Tux despite Gecko's W3C CSS Fonts Level 4 generic-family PUA restriction.
+// Locally installed font families are automatically skipped to avoid shadowing native fonts.
+bool SyncGeckoWebfontSymbolRulesForProfileDir(const std::wstring& profileDir, bool enable);
 
 // Returns true if "Saeot Symbols (TrueType)" is currently registered in HKLM or HKCU Fonts.
 bool IsSaeotSymbolsFontRegistered();

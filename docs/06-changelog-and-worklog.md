@@ -1507,3 +1507,27 @@ flowchart LR
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 96/96 PASS · x86 96/96 PASS** — `NotoSansKR-VF.ttf` 가변 `HVAR` 증강·축 보존, 바이너리 아이콘 팩 가드(`SegoeIcons`/`segmdl2`/`marlett`/`SaeotSymbols`), `GetGlyphOutlineW`(직접 BMP + 센티널 GID) 및 사전 예열 `ScriptShape(NULL)`, 사용자 `HKCU` 폰트 섀도우 및 비활성화 시 원본 완벽 보존 포함 전 항목 통과 |
 | **시스템 전체 179개 `.ttf`/`.ttc` 전수 감사 (`audit_all_fonts.exe`)** | **적격 171/171 (100.0%) 증강 성공 · DirectWrite 검증 통과 (`augFail=0`, `dwFail=0`, 1.12초)**, 고아 캐시 정리로 `sym_fonts\` 897.6MB(338개) → 459.5MB(172개) 경량화 |
 | **언훅 비핵심 13개 폰트 & 시스템 UI · WPF(`RaiDrive`) 라이브 검증** | `Noto Sans KR`·`Noto Serif KR`·`Intel One Mono`·`Comic Sans MS`·`Impact`·`Nirmala UI`·`Gadugi`·`Palatino Linotype`·`Gabriola`·`Segoe Print`·`Jetendard`·`Leelawadee UI`·`Ebrima` **언훅 DirectWrite 103/103 매핑(TOFU 0)**, `sysui_symbol_audit.exe` 0 TOFU, 172개 섀도우 활성 상태에서 **WPF `.NET 4.8` / `.NET 8.0` / Pack-URI + WebView2 모두 `EXIT=0`** |
+
+---
+
+## 63. v1.7.2 Firefox `@font-face` 웹폰트(`meeco.kr` `Pretendard, sans-serif` 등) Apple 로고·PUA 기호 미출력 해결 및 `SharedFontList` `cmap` 오염 수정 (`2026-12-18`)
+
+### 63.1 원인 분석
+Firefox에서 `https://meeco.kr`(본문 및 상단 검색창 `.in_global_search`)에 Apple 로고(``, `U+F8FF`)·리눅스 펭귄(`U+F17C`)이 Chrome과 달리 `[F8FF]` 네모 박스로 표시되던 원인이 **2중 구조**임을 Gecko 소스 코드(`gfxTextRun.cpp`, `gfxDWriteFontList.cpp`, `SharedFontList.cpp`) 분석 및 실제 Firefox 162 캡처로 규명했습니다:
+1. **Firefox `SharedFontList` 교차 프로세스 `cmap` 오염 (`dwrite_hook.cpp`)**: Firefox 메인 프로세스(`firefox.exe`, `saeot_hook64.dll` 주입됨)가 언훅 `-win32kLockedDown` 탭 프로세스와 공유하는 `SharedFontList`를 생성할 때 `IDWriteFont::CreateFontFace()`를 호출합니다. 기존 `TrySubstituteSymbolAugmentedFontFace*`가 메인 프로세스에서 원본 `C:\Windows\Fonts\malgun.ttf`(`mIndex=2`)를 `malgun_sym`으로 치환해 버려, `mIndex=2`의 공유 `mCharacterMap`에 `U+F8FF=true`가 기록되었습니다. 그 결과 언훅 탭 프로세스가 `mIndex=3`(`malgun_sym`)로 넘어가지 않고 원본 `mIndex=2`(`malgun.ttf`, `GID=0`)를 열어 TOFU가 발생했습니다.
+2. **Firefox Gecko의 W3C CSS Fonts Level 4 제네릭 패밀리 PUA 차단 (`gfxTextRun.cpp:3419` · `gfxPlatformFontList.cpp:885`)**: `meeco.kr`처럼 `font: 13px 'Pretendard', sans-serif;`와 같이 **원격 `@font-face` 웹폰트 뒤에 `sans-serif` 등 제네릭 패밀리만 지정된 경우**, Firefox는 `if (t.generic != StyleGenericFontFamily::None && IsPUA(aCh)) return false;` 및 `SkipFontFallbackForChar(PUA)`로 인해 `Malgun Gothic`/`Arial` 섀도우에 `U+F8FF`가 존재하더라도 의도적으로 건너뛰어 `[F8FF]`를 출력합니다(Chrome Blink는 `sans-serif` 및 DirectWrite `MapCharacters` 폴백을 허용).
+
+### 63.2 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **Firefox `SharedFontList` `cmap` 오염 방지** | `IsCurrentProcessGeckoBrowser()`(`mozglue.dll`/`xul.dll` 및 `firefox`/`waterfox`/`librewolf`/`floorp`/`zen`/`thunderbird`)를 공개하고 `TrySubstituteSymbolAugmentedFontFace` / `3` / `5`에서 Gecko 런타임을 제외. 메인·언훅 탭 프로세스 모두 원본 `mIndex=2`의 정직한 `cmap`을 보고 자연스럽게 `HKCU` 섀도우 `mIndex=3`으로 진행 | `src/common/saeot_process_probe.h`, `src/common/saeot_process_probe.cpp`, `src/hook/dwrite_hook.cpp` |
+| **비파괴 Gecko `@font-face` PUA 브리지 (`userContent.css` + `user.js`)** | `ActivateSaeotSymbolsFont()` / `DeactivateSaeotSymbolsFont()`에서 활성 Gecko 프로필(`prefs.js` 존재 프로필만 대상)의 `chrome/userContent.css` 및 `user.js`에 마커(`SAEOT-SYMBOLS-BEGIN..END`)로 구분된 사용자 원본 `@font-face` PUA 75종(`local('Saeot Symbols')`, `font-weight: 100 900`, `normal`/`italic`) 규칙을 원자적 동기화·완전 제거. **DirectWrite에 로컬 설치된 패밀리는 자동 제외**해 로컬 폰트 가림(shadowing)을 원천 차단하고, 사용자 원본 우선순위 덕에 웹폰트 자체 글리프(`Pretendard`의 `U+E0E0` 등) 및 아이콘 폰트는 100% 보존 | `src/common/saeot_symbols_font.h`, `src/common/saeot_symbols_font.cpp` |
+| **자동화 테스트 보강** | `tests/saeot_tests.cpp`에 Gecko PUA 브리지(기존 사용자 CSS/`user.js` 바이트 단위 보존·로컬 설치 폰트 자동 제외·멱등성·비활성화 시 빈 파일/`chrome\` 정리) 검증 추가 및 Snap 구역 커서 위치에 독립적인 Mixed-DPI 대기 루프 보강 | `tests/saeot_tests.cpp` |
+
+### 63.3 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 96/96 PASS · x86 96/96 PASS** (Gecko PUA 브리지 보존/제외/정리 및 `SharedFontList` 포함 전 항목 통과) |
+| **실제 Firefox 162 `https://meeco.kr` 상단 검색창(`.in_global_search`) 전/후 비교** | 수정 전 `Apple [F8FF] Mac ⌘ Linux [F17C]` → 수정 후 **`Apple  Mac ⌘ Linux 🐧`** 정상 출력(`Pretendard` 본문 및 `XEIcon` 아이콘 100% 보존, 게시글 작성/제출 없이 읽기 전용 검증) |

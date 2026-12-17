@@ -2039,9 +2039,9 @@ static std::vector<uint8_t> BuildNameTable() {
         { 0,  L"Copyright (c) saeot Contributors. Original vector outlines." },
         { 1,  L"Saeot Symbols" },
         { 2,  L"Regular" },
-        { 3,  L"SaeotSymbols-Regular-1.71" },
+        { 3,  L"SaeotSymbols-Regular-1.72" },
         { 4,  L"Saeot Symbols" },
-        { 5,  L"Version 1.71" },
+        { 5,  L"Version 1.72" },
         { 6,  L"SaeotSymbols-Regular" },
         { 16, L"Saeot Symbols" },
         { 17, L"Regular" },
@@ -2492,7 +2492,7 @@ std::vector<uint8_t> BuildSaeotSymbolsTtfBuffer() {
     // 4. head (54 bytes; checkSumAdjustment patched after assembly)
     std::vector<uint8_t> headTable;
     PutU32(headTable, 0x00010000u); // major=1, minor=0
-    PutU32(headTable, 0x0001B5C3u); // fontRevision 1.71
+    PutU32(headTable, 0x0001B852u); // fontRevision 1.72
     PutU32(headTable, 0u);          // checkSumAdjustment (placeholder)
     PutU32(headTable, 0x5F0F3CF5u); // magicNumber
     PutU16(headTable, 0x000Bu);     // flags: baseline at y=0, lsb at x=0, integer ppem
@@ -4849,6 +4849,362 @@ std::wstring EnsureSaeotSymbolsFontFile() {
     return ResolveExistingSaeotSymbolsFontPath();
 }
 
+namespace {
+
+static std::string WideToUtf8Local(const wchar_t* ws) {
+    if (!ws || !ws[0]) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return {};
+    std::string out(static_cast<size_t>(n - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, ws, -1, out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+static std::string BuildGeckoPuaUnicodeRangeCss() {
+    std::vector<uint32_t> puaCps;
+    for (uint32_t cp : GetAllSaeotSymbolCodepoints()) {
+        if (ClassifySaeotSymbol(cp) != SaeotSymbolCategory::AppleKeyboard) {
+            puaCps.push_back(cp);
+        }
+    }
+    std::sort(puaCps.begin(), puaCps.end());
+    puaCps.erase(std::unique(puaCps.begin(), puaCps.end()), puaCps.end());
+
+    std::string out;
+    out.reserve(512u);
+    size_t i = 0;
+    while (i < puaCps.size()) {
+        const uint32_t start = puaCps[i];
+        uint32_t end = start;
+        while ((i + 1u) < puaCps.size() && puaCps[i + 1u] == end + 1u) {
+            ++i;
+            end = puaCps[i];
+        }
+        if (!out.empty()) out += ',';
+        char buf[32]{};
+        if (start == end) {
+            snprintf(buf, sizeof(buf), "U+%X", start);
+        } else {
+            snprintf(buf, sizeof(buf), "U+%X-%X", start, end);
+        }
+        out += buf;
+        ++i;
+    }
+    return out;
+}
+
+static std::string BuildGeckoUserContentCssBlock() {
+    // Popular text webfonts (Korean / Japanese / Chinese / Global UI & Code) that frequently appear
+    // as `font-family: '<WebFont>', sans-serif;` on sites like meeco.kr.
+    // CRITICAL SAFETY:
+    //  1) ZERO icon fonts are ever listed here.
+    //  2) Any family already installed locally in DirectWrite is SKIPPED so user-origin @font-face
+    //     can NEVER shadow a locally installed Windows font family (gfxFontGroup::AddPlatformFont!).
+    //  3) User-origin @font-face sits BELOW author @font-face in CSS cascade order, so glyphs
+    //     already defined by the website's own webfont are 100% preserved and ONLY missing Saeot
+    //     PUA symbols (Apple Logo, Nintendo, Linux Tux) are filled from local('Saeot Symbols')!
+    static constexpr const wchar_t* kWebfontCandidates[] = {
+        // Korean webfonts
+        L"Pretendard", L"Pretendard Variable", L"Pretendard JP", L"Pretendard JP Variable", L"Pretendard STD",
+        L"SUIT", L"SUIT Variable", L"Wanted Sans", L"Wanted Sans Variable",
+        L"Spoqa Han Sans", L"Spoqa Han Sans Neo",
+        L"Noto Sans KR", L"Noto Serif KR",
+        L"NanumGothic", L"Nanum Gothic", L"\uB098\uB214\uACE0\uB515",
+        L"NanumBarunGothic", L"\uB098\uB214\uBC14\uB978\uACE0\uB515",
+        L"NanumSquare", L"\uB098\uB214\uC2A4\uD018\uC5B4", L"NanumSquareNeo", L"NanumSquare Neo", L"NanumSquareRound",
+        L"NanumMyeongjo", L"\uB098\uB214\uBA85\uC870",
+        L"Apple SD Gothic Neo", L"IBM Plex Sans KR",
+        L"Gmarket Sans", L"GmarketSansMedium", L"GmarketSans",
+        L"Paperlogy", L"LINESeedKR", L"LINE Seed Sans KR",
+        L"Gothic A1", L"Gowun Dodum", L"Gowun Batang",
+        L"KoPubDotum", L"KoPubWorldDotum", L"\uBCF8\uACE0\uB515",
+        L"Source Han Sans KR", L"Source Han Sans K",
+        L"S-CoreDream", L"RIDIBatang", L"MaruBuri", L"D2Coding",
+        // Japanese & Chinese webfonts
+        L"Noto Sans JP", L"Noto Serif JP", L"Noto Sans SC", L"Noto Sans TC", L"Noto Serif SC", L"Noto Serif TC",
+        L"Hiragino Sans", L"Hiragino Kaku Gothic ProN", L"Hiragino Kaku Gothic Pro",
+        L"BIZ UDPGothic", L"M PLUS 1p", L"M PLUS Rounded 1c", L"Zen Kaku Gothic New", L"Source Han Sans JP",
+        L"PingFang SC", L"PingFang TC", L"PingFang HK", L"MiSans", L"HarmonyOS Sans",
+        // Global UI / Web / Code webfonts
+        L"Inter", L"Inter Variable", L"Roboto", L"Roboto Flex",
+        L"Open Sans", L"Lato", L"Montserrat", L"Poppins",
+        L"Source Sans 3", L"Source Sans Pro", L"Nunito", L"Nunito Sans",
+        L"Work Sans", L"Plus Jakarta Sans", L"DM Sans", L"Manrope", L"Outfit",
+        L"Geist", L"Geist Sans", L"Geist Mono",
+        L"IBM Plex Sans", L"IBM Plex Mono",
+        L"SF Pro", L"SF Pro Text", L"SF Pro Display", L"Helvetica Neue", L"Helvetica",
+        L"Ubuntu", L"Fira Sans", L"Fira Code", L"JetBrains Mono",
+        L"Source Code Pro", L"Roboto Mono", L"Inconsolata", L"Cascadia Code", L"Cascadia Mono",
+        L"Reddit Sans", L"TwitterChirp", L"Chirp", L"gg sans", L"Slack-Lato",
+        L"Merriweather", L"Playfair Display", L"PT Sans", L"Rubik", L"Raleway",
+        L"Quicksand", L"Karla", L"Mulish", L"Barlow", L"Space Grotesk",
+        L"Lexend", L"Sora", L"Figtree", L"Public Sans", L"Atkinson Hyperlegible"
+    };
+
+    const std::string puaRange = BuildGeckoPuaUnicodeRangeCss();
+    if (puaRange.empty()) return {};
+
+    // Probe DirectWrite's installed system font collection once so locally installed families are skipped!
+    IDWriteFactory* dwFac = nullptr;
+    IDWriteFontCollection* sysCol = nullptr;
+    HMODULE hDw = GetModuleHandleW(L"dwrite.dll");
+    HMODULE hLoaded = nullptr;
+    if (!hDw) {
+        hLoaded = LoadLibraryW(L"dwrite.dll");
+        hDw = hLoaded;
+    }
+    if (hDw) {
+        using FnDwCreate = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
+        if (auto pCreate = reinterpret_cast<FnDwCreate>(GetProcAddress(hDw, "DWriteCreateFactory"))) {
+            IUnknown* unk = nullptr;
+            if (SUCCEEDED(pCreate(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &unk)) && unk) {
+                if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory), reinterpret_cast<void**>(&dwFac))) && dwFac) {
+                    dwFac->GetSystemFontCollection(&sysCol, FALSE);
+                }
+                unk->Release();
+            }
+        }
+    }
+
+    auto isLocallyInstalled = [&](const wchar_t* famW) -> bool {
+        if (!sysCol || !famW || !famW[0]) return false;
+        UINT32 idx = 0;
+        BOOL exists = FALSE;
+        return SUCCEEDED(sysCol->FindFamilyName(famW, &idx, &exists)) && exists != FALSE;
+    };
+
+    std::string css;
+    css.reserve(40000u);
+    css += "/* >>> SAEOT-SYMBOLS-BEGIN (auto-managed by saeot; do not edit inside markers) >>> */\n";
+    for (const wchar_t* famW : kWebfontCandidates) {
+        if (isLocallyInstalled(famW)) continue;
+        const std::string famUtf8 = WideToUtf8Local(famW);
+        if (famUtf8.empty()) continue;
+        css += "@font-face{font-family:'";
+        css += famUtf8;
+        css += "';font-weight:100 900;font-style:normal;font-stretch:50% 200%;src:local('Saeot Symbols');unicode-range:";
+        css += puaRange;
+        css += ";}\n";
+        css += "@font-face{font-family:'";
+        css += famUtf8;
+        css += "';font-weight:100 900;font-style:italic;font-stretch:50% 200%;src:local('Saeot Symbols');unicode-range:";
+        css += puaRange;
+        css += ";}\n";
+    }
+    css += "/* <<< SAEOT-SYMBOLS-END <<< */\n";
+
+    if (sysCol) sysCol->Release();
+    if (dwFac) dwFac->Release();
+    if (hLoaded) FreeLibrary(hLoaded);
+    return css;
+}
+
+static bool IsWhitespaceOnlyAscii(const std::string& s) noexcept {
+    for (unsigned char c : s) {
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') return false;
+    }
+    return true;
+}
+
+static bool WriteUtf8FileAtomic(const std::wstring& path, const std::string& content) {
+    const size_t sl = path.find_last_of(L"\\/");
+    if (sl != std::wstring::npos) {
+        CreateDirectoryW(path.substr(0, sl).c_str(), nullptr);
+    }
+    wchar_t tmpSfx[64]{};
+    swprintf_s(tmpSfx, L".saeot.tmp.%lu.%lu", GetCurrentProcessId(), GetCurrentThreadId());
+    const std::wstring tmpPath = path + tmpSfx;
+    {
+        std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
+        if (!ofs.is_open()) return false;
+        ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
+        if (!ofs.good()) {
+            ofs.close();
+            DeleteFileW(tmpPath.c_str());
+            return false;
+        }
+    }
+    if (!MoveFileExW(tmpPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(tmpPath.c_str());
+        return false;
+    }
+    return true;
+}
+
+static bool UpdateMarkedUtf8File(
+    const std::wstring& path,
+    const std::string& beginMarker,
+    const std::string& endMarker,
+    const std::string& desiredBlock,
+    bool enable,
+    bool* outDeletedEmpty = nullptr)
+{
+    if (outDeletedEmpty) *outDeletedEmpty = false;
+
+    std::string orig;
+    bool existed = false;
+    {
+        std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+        if (ifs.is_open()) {
+            existed = true;
+            const std::streamoff sz = ifs.tellg();
+            if (sz > 0 && sz < 8LL * 1024LL * 1024LL) {
+                orig.resize(static_cast<size_t>(sz));
+                ifs.seekg(0, std::ios::beg);
+                ifs.read(orig.data(), static_cast<std::streamsize>(sz));
+            }
+        }
+    }
+
+    std::string stripped = orig;
+    bool hadMarkers = false;
+    const size_t bPos = stripped.find(beginMarker);
+    if (bPos != std::string::npos) {
+        const size_t ePos = stripped.find(endMarker, bPos + beginMarker.size());
+        if (ePos != std::string::npos) {
+            hadMarkers = true;
+            size_t eraseStart = bPos;
+            size_t eraseEnd   = ePos + endMarker.size();
+            if (eraseEnd < stripped.size() && stripped[eraseEnd] == '\r') ++eraseEnd;
+            if (eraseEnd < stripped.size() && stripped[eraseEnd] == '\n') ++eraseEnd;
+            if (eraseStart > 0 && stripped[eraseStart - 1u] == '\n') {
+                // Trim a single blank separator line we inserted before our block
+                size_t prev = eraseStart - 1u;
+                if (prev > 0 && stripped[prev - 1u] == '\r') --prev;
+                if (prev > 0 && stripped[prev - 1u] == '\n') {
+                    eraseStart = prev;
+                }
+            }
+            stripped.erase(eraseStart, eraseEnd - eraseStart);
+        }
+    }
+
+    if (!enable) {
+        if (!existed || !hadMarkers) return true;
+        if (IsWhitespaceOnlyAscii(stripped)) {
+            DeleteFileW(path.c_str());
+            if (outDeletedEmpty) *outDeletedEmpty = true;
+            return true;
+        }
+        return WriteUtf8FileAtomic(path, stripped);
+    }
+
+    if (desiredBlock.empty()) return false;
+    std::string updated = stripped;
+    if (!updated.empty() && updated.back() != '\n') {
+        updated += '\n';
+    }
+    updated += desiredBlock;
+
+    if (existed && updated == orig) {
+        return true; // Already up to date -> zero disk churn
+    }
+    return WriteUtf8FileAtomic(path, updated);
+}
+
+static bool SyncAllGeckoWebfontSymbolRules(bool enable) {
+    wchar_t appData[MAX_PATH]{};
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData)) || !appData[0]) {
+        return false;
+    }
+
+    static constexpr const wchar_t* kGeckoProfileRoots[] = {
+        L"\\Mozilla\\Firefox\\Profiles",
+        L"\\Waterfox\\Profiles",
+        L"\\LibreWolf\\Profiles",
+        L"\\Floorp\\Profiles",
+        L"\\zen\\Profiles",
+        L"\\Thunderbird\\Profiles"
+    };
+
+    bool anyTouched = false;
+    for (const wchar_t* relRoot : kGeckoProfileRoots) {
+        const std::wstring rootDir = std::wstring(appData) + relRoot;
+        if (GetFileAttributesW(rootDir.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+
+        WIN32_FIND_DATAW fd{};
+        HANDLE hFind = FindFirstFileW((rootDir + L"\\*").c_str(), &fd);
+        if (hFind == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            const std::wstring profDir = rootDir + L"\\" + fd.cFileName;
+            // Only manage active Gecko profiles that already contain prefs.js
+            if (GetFileAttributesW((profDir + L"\\prefs.js").c_str()) == INVALID_FILE_ATTRIBUTES) {
+                continue;
+            }
+            if (SyncGeckoWebfontSymbolRulesForProfileDir(profDir, enable)) {
+                anyTouched = true;
+            }
+        } while (FindNextFileW(hFind, &fd));
+        FindClose(hFind);
+    }
+    return anyTouched;
+}
+
+} // namespace
+
+bool SyncGeckoWebfontSymbolRulesForProfileDir(const std::wstring& profileDir, bool enable) {
+    if (profileDir.empty() || GetFileAttributesW(profileDir.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+
+    static const std::string kCssBegin = "/* >>> SAEOT-SYMBOLS-BEGIN";
+    static const std::string kCssEnd   = "/* <<< SAEOT-SYMBOLS-END <<< */";
+    static const std::string kJsBegin  = "// >>> SAEOT-SYMBOLS-BEGIN";
+    static const std::string kJsEnd    = "// <<< SAEOT-SYMBOLS-END <<<";
+
+    const std::wstring chromeDir = profileDir + L"\\chrome";
+    const std::wstring cssPath   = chromeDir + L"\\userContent.css";
+    const std::wstring userJsPath = profileDir + L"\\user.js";
+
+    std::string cssBlock;
+    std::string jsBlock;
+    if (enable) {
+        cssBlock = BuildGeckoUserContentCssBlock();
+        jsBlock =
+            "// >>> SAEOT-SYMBOLS-BEGIN (auto-managed by saeot) >>>\n"
+            "user_pref(\"toolkit.legacyUserProfileCustomizations.stylesheets\", true);\n"
+            "// <<< SAEOT-SYMBOLS-END <<<\n";
+    }
+
+    bool cssDeletedEmpty = false;
+    const bool cssOk = UpdateMarkedUtf8File(cssPath, kCssBegin, kCssEnd, cssBlock, enable, &cssDeletedEmpty);
+    if (!enable && cssDeletedEmpty) {
+        // Remove chrome\ ONLY if completely empty (fails cleanly if user has userChrome.css or other files)
+        RemoveDirectoryW(chromeDir.c_str());
+    }
+
+    // For user.js: if enabling and user ALREADY set stylesheets=true outside our markers, avoid duplicate pref
+    bool jsOk = true;
+    if (enable) {
+        bool alreadyHasPrefOutsideMarkers = false;
+        {
+            std::ifstream ifs(userJsPath, std::ios::binary);
+            if (ifs.is_open()) {
+                std::string existing((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                const size_t bp = existing.find(kJsBegin);
+                if (bp != std::string::npos) {
+                    const size_t ep = existing.find(kJsEnd, bp);
+                    if (ep != std::string::npos) {
+                        existing.erase(bp, (ep + kJsEnd.size()) - bp);
+                    }
+                }
+                if (existing.find("toolkit.legacyUserProfileCustomizations.stylesheets") != std::string::npos) {
+                    alreadyHasPrefOutsideMarkers = true;
+                }
+            }
+        }
+        if (!alreadyHasPrefOutsideMarkers) {
+            jsOk = UpdateMarkedUtf8File(userJsPath, kJsBegin, kJsEnd, jsBlock, true);
+        }
+    } else {
+        jsOk = UpdateMarkedUtf8File(userJsPath, kJsBegin, kJsEnd, {}, false);
+    }
+
+    return cssOk && jsOk;
+}
+
 bool ActivateSaeotSymbolsFont() {
     ScopedNamedMutex lock(kMutexRegistryGuardName, 15000);
 
@@ -4949,7 +5305,14 @@ bool ActivateSaeotSymbolsFont() {
     }
     AddFontResourceW(fontPath.c_str());
 
-    // 5. Also refresh DirectWrite FontCache cross-process section cleanly and notify windows.
+    // 5. Sync non-destructive Gecko/Firefox @font-face PUA bridge rules (chrome/userContent.css + user.js)
+    //    for non-local webfonts (e.g. Pretendard, Roboto, Inter) so Gecko's W3C generic-family PUA rule
+    //    never blocks Apple Logo / Nintendo / Linux Tux on webfont + sans-serif sites like meeco.kr.
+    if (IsInteractiveUserSession()) {
+        SyncAllGeckoWebfontSymbolRules(/*enable=*/true);
+    }
+
+    // 6. Also refresh DirectWrite FontCache cross-process section cleanly and notify windows.
     FlushDirectWriteSystemFontCache(/*waitForDeactivateDrain=*/false, fontPath);
     if (IsInteractiveUserSession()) {
         SendNotifyMessageW(HWND_BROADCAST, WM_FONTCHANGE, 0, 0);
@@ -5005,7 +5368,13 @@ bool DeactivateSaeotSymbolsFont() {
         Sleep(180);
     }
 
-    // 4. Synchronously verify & flush DirectWrite FontCache so removed HKCU shadows revert to stock immediately!
+    // 4. Cleanly strip saeot-managed Firefox/Gecko userContent.css & user.js symbol blocks
+    //    (preserving any user-authored CSS/prefs outside our markers byte-for-byte).
+    if (IsInteractiveUserSession()) {
+        SyncAllGeckoWebfontSymbolRules(/*enable=*/false);
+    }
+
+    // 5. Synchronously verify & flush DirectWrite FontCache so removed HKCU shadows revert to stock immediately!
     FlushDirectWriteSystemFontCache(/*waitForDeactivateDrain=*/true, existingPath);
     if (IsInteractiveUserSession()) {
         SendNotifyMessageW(HWND_BROADCAST, WM_FONTCHANGE, 0, 0);

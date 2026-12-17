@@ -2294,7 +2294,13 @@ static void TestLiveHooksIntegration() {
                     pumpMsgs(2, 20);
                 }
                 SendMessageW(mixedWnd, WM_EXITSIZEMOVE, 0, 0);
-                pumpMsgs(5, 22);
+                // Allow up to ~450ms if the live cursor happens to be parked in a Snap edge zone (330ms OS anim settle)
+                for (int w = 0; w < 18; ++w) {
+                    pumpMsgs(1, 25);
+                    HWND chkOv = findOwnedOverlay(mixedWnd);
+                    if (chkOv && IsWindowVisible(chkOv)) break;
+                }
+                pumpMsgs(2, 22);
 
                 ov = findOwnedOverlay(mixedWnd);
                 RECT winPm{}, ovPm{};
@@ -2309,6 +2315,12 @@ static void TestLiveHooksIntegration() {
                     relX >= 0 && relX <= 80 &&
                     ovPm.right <= winPm.right &&
                     (ovPm.right - ovPm.left) >= 24;
+                if (!aligned) {
+                    printf("    [DIAG] Mixed-DPI: ov=%p vis=%d haveRects=%d ctxMatched=%d win=(%ld,%ld,%ld,%ld) ov=(%ld,%ld,%ld,%ld) rel=(%d,%d)\n",
+                        static_cast<void*>(ov), (ov && IsWindowVisible(ov)) ? 1 : 0, haveRects ? 1 : 0, ctxMatched ? 1 : 0,
+                        winPm.left, winPm.top, winPm.right, winPm.bottom,
+                        ovPm.left, ovPm.top, ovPm.right, ovPm.bottom, relX, relY);
+                }
                 CHECK(aligned,
                       "Mixed-DPI modal dialog (PMv2 host + Unaware dialog) keeps titlebar overlay 0-drift across drag & watchdog");
                 DestroyWindow(mixedWnd);
@@ -4818,6 +4830,113 @@ static void TestSaeotSymbolsFontAndFallback() {
 
         CHECK(activateOk && unhookedShadowOk && deactivateOk && hkcuClean && revertedToStock,
               "HKCU per-user symbol shadows work in unhooked DirectWrite FontCache & revert 100% cleanly to stock");
+
+        // 6. Firefox/Gecko webfont PUA bridge (userContent.css + user.js) & Gecko runtime probe:
+        //    - Preserves pre-existing user CSS & user.js byte-for-byte on enable & disable
+        //    - Skips locally installed fonts (e.g. Cascadia Mono / Noto Sans KR) so local families are never shadowed
+        //    - Cleans up empty chrome\userContent.css & user.js cleanly on deactivate
+        bool geckoBridgeOk = false;
+        {
+            const bool notGeckoHere = !IsCurrentProcessGeckoBrowser();
+            wchar_t tmpDir[MAX_PATH]{};
+            if (notGeckoHere && GetTempPathW(MAX_PATH, tmpDir) > 0) {
+                auto readStr = [](const std::wstring& p) -> std::string {
+                    std::ifstream ifs(p, std::ios::binary);
+                    if (!ifs.is_open()) return {};
+                    return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                };
+
+                // Case A: Profile with pre-existing user CSS & user.js
+                const std::wstring profA = std::wstring(tmpDir) + L"saeot_gecko_prof_a_" + std::to_wstring(GetCurrentProcessId());
+                const std::wstring chrA  = profA + L"\\chrome";
+                const std::wstring cssA  = chrA + L"\\userContent.css";
+                const std::wstring jsA   = profA + L"\\user.js";
+                CreateDirectoryW(profA.c_str(), nullptr);
+                CreateDirectoryW(chrA.c_str(), nullptr);
+                const std::string kOrigCss = "/* user custom css */\nbody { text-rendering: optimizeLegibility; }\n";
+                const std::string kOrigJs  = "// user custom pref\nuser_pref(\"my.custom.pref\", true);\n";
+                { std::ofstream(profA + L"\\prefs.js", std::ios::binary) << "// prefs\n"; }
+                { std::ofstream(cssA, std::ios::binary) << kOrigCss; }
+                { std::ofstream(jsA, std::ios::binary)  << kOrigJs; }
+
+                const bool en1 = SyncGeckoWebfontSymbolRulesForProfileDir(profA, true);
+                const std::string cssAfter1 = readStr(cssA);
+                const std::string jsAfter1  = readStr(jsA);
+                const bool en2 = SyncGeckoWebfontSymbolRulesForProfileDir(profA, true);
+                const std::string cssAfter2 = readStr(cssA);
+                const std::string jsAfter2  = readStr(jsA);
+
+                // Verify local system font (Cascadia Mono) is NOT emitted in userContent.css if installed locally
+                bool localSkippedOk = true;
+                {
+                    IDWriteFactory* df = nullptr;
+                    IDWriteFontCollection* dc = nullptr;
+                    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&df))) && df &&
+                        SUCCEEDED(df->GetSystemFontCollection(&dc, FALSE)) && dc) {
+                        UINT32 fi = 0; BOOL ex = FALSE;
+                        if (SUCCEEDED(dc->FindFamilyName(L"Cascadia Mono", &fi, &ex)) && ex) {
+                            if (cssAfter1.find("font-family:'Cascadia Mono'") != std::string::npos) {
+                                localSkippedOk = false;
+                            }
+                        }
+                        if (SUCCEEDED(dc->FindFamilyName(L"Pretendard", &fi, &ex)) && !ex) {
+                            if (cssAfter1.find("font-family:'Pretendard'") == std::string::npos) {
+                                localSkippedOk = false;
+                            }
+                        }
+                        dc->Release();
+                    }
+                    if (df) df->Release();
+                }
+
+                const bool hasExpectedCss =
+                    cssAfter1.find(kOrigCss) == 0 &&
+                    cssAfter1.find("SAEOT-SYMBOLS-BEGIN") != std::string::npos &&
+                    cssAfter1.find("local('Saeot Symbols')") != std::string::npos &&
+                    cssAfter1.find("U+F8FF") != std::string::npos &&
+                    cssAfter1.find("U+F17C") != std::string::npos &&
+                    cssAfter1 == cssAfter2 &&
+                    jsAfter1.find(kOrigJs) == 0 &&
+                    jsAfter1.find("toolkit.legacyUserProfileCustomizations.stylesheets") != std::string::npos &&
+                    jsAfter1 == jsAfter2;
+
+                const bool dis1 = SyncGeckoWebfontSymbolRulesForProfileDir(profA, false);
+                const std::string cssRestored = readStr(cssA);
+                const std::string jsRestored  = readStr(jsA);
+                const bool restoredExact = (cssRestored == kOrigCss) && (jsRestored == kOrigJs);
+
+                DeleteFileW(cssA.c_str());
+                DeleteFileW(jsA.c_str());
+                DeleteFileW((profA + L"\\prefs.js").c_str());
+                RemoveDirectoryW(chrA.c_str());
+                RemoveDirectoryW(profA.c_str());
+
+                // Case B: Fresh profile (no userContent.css or user.js) -> deactivate deletes empty files & chrome\ dir
+                const std::wstring profB = std::wstring(tmpDir) + L"saeot_gecko_prof_b_" + std::to_wstring(GetCurrentProcessId());
+                const std::wstring chrB  = profB + L"\\chrome";
+                CreateDirectoryW(profB.c_str(), nullptr);
+                { std::ofstream(profB + L"\\prefs.js", std::ios::binary) << "// prefs\n"; }
+                const bool bEn  = SyncGeckoWebfontSymbolRulesForProfileDir(profB, true);
+                const bool bEx  = (GetFileAttributesW((chrB + L"\\userContent.css").c_str()) != INVALID_FILE_ATTRIBUTES) &&
+                                  (GetFileAttributesW((profB + L"\\user.js").c_str()) != INVALID_FILE_ATTRIBUTES);
+                const bool bDis = SyncGeckoWebfontSymbolRulesForProfileDir(profB, false);
+                const bool bGone = (GetFileAttributesW((chrB + L"\\userContent.css").c_str()) == INVALID_FILE_ATTRIBUTES) &&
+                                   (GetFileAttributesW((profB + L"\\user.js").c_str()) == INVALID_FILE_ATTRIBUTES) &&
+                                   (GetFileAttributesW(chrB.c_str()) == INVALID_FILE_ATTRIBUTES);
+                DeleteFileW((profB + L"\\prefs.js").c_str());
+                RemoveDirectoryW(profB.c_str());
+
+                geckoBridgeOk = en1 && en2 && dis1 && localSkippedOk && hasExpectedCss && restoredExact &&
+                                bEn && bEx && bDis && bGone;
+                if (!geckoBridgeOk) {
+                    printf("    [DIAG] geckoBridge: en1=%d en2=%d dis1=%d local=%d expCss=%d rest=%d(cssEq=%d jsEq=%d) bEn=%d bEx=%d bDis=%d bGone=%d css1Len=%zu js1Len=%zu\n",
+                        en1?1:0, en2?1:0, dis1?1:0, localSkippedOk?1:0, hasExpectedCss?1:0, restoredExact?1:0,
+                        (cssRestored == kOrigCss)?1:0, (jsRestored == kOrigJs)?1:0,
+                        bEn?1:0, bEx?1:0, bDis?1:0, bGone?1:0, cssAfter1.size(), jsAfter1.size());
+                }
+            }
+        }
+        CHECK(geckoBridgeOk, "Firefox/Gecko webfont PUA bridge (userContent.css + user.js) preserves user rules, skips local fonts & cleans up");
     }
 }
 

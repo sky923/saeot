@@ -3123,14 +3123,20 @@ static IDWriteFontFace* CreateSymbolAugmentedReplacementFace(IDWriteFontFace* or
 }
 
 static void TrySubstituteSymbolAugmentedFontFace(IDWriteFontFace*& inOutFace, const void* ownerObj) noexcept {
-    // CRITICAL WPF & SANDBOX COMPATIBILITY:
+    // CRITICAL WPF, GECKO & SANDBOX COMPATIBILITY:
     // - WPF (RaiDrive / PresentationCore / DirectWriteForwarder) enforces strict invariants on
     //   IDWriteFontFace (FontUri, GlyphCount) and renders Saeot Symbols cleanly via HKCU FontCache.
+    // - Gecko/Firefox MAIN process builds the cross-process SharedFontList (mCharacterMap per mIndex)
+    //   for unhooked Win32kLockdown tab processes! Substituting stock mIndex=2 (C:\Windows\Fonts\malgun.ttf)
+    //   with malgun_sym in MAIN poisons SharedFontList so unhooked tabs think mIndex=2 has U+F8FF, stop
+    //   before mIndex=3 (malgun_sym), open stock malgun.ttf, and draw [F8FF] TOFU! Skipping substitution
+    //   in Gecko keeps mIndex=2 honest so BOTH MAIN and unhooked tabs seamlessly advance to mIndex=3!
     // - Sandboxed renderers (Low-IL / AppContainer, e.g. CEF NVIDIA Web Helper renderer) cannot
     //   reliably open mirror files outside C:\Windows\Fonts; they use in-memory fallback + HKCU!
     if (!inOutFace || !GetHookState().IsDWriteActive() ||
         GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
         IsCurrentProcessWpfRuntime() ||
+        IsCurrentProcessGeckoBrowser() ||
         IsCurrentProcessSandboxed()) {
         return;
     }
@@ -3148,6 +3154,7 @@ static void TrySubstituteSymbolAugmentedFontFace3(IDWriteFontFace3*& inOutFace3,
     if (!inOutFace3 || !GetHookState().IsDWriteActive() ||
         GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
         IsCurrentProcessWpfRuntime() ||
+        IsCurrentProcessGeckoBrowser() ||
         IsCurrentProcessSandboxed()) {
         return;
     }
@@ -3169,6 +3176,7 @@ static void TrySubstituteSymbolAugmentedFontFace5(IDWriteFontFace5*& inOutFace5,
     if (!inOutFace5 || !GetHookState().IsDWriteActive() ||
         GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
         IsCurrentProcessWpfRuntime() ||
+        IsCurrentProcessGeckoBrowser() ||
         IsCurrentProcessSandboxed()) {
         return;
     }

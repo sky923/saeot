@@ -104,6 +104,7 @@ std::wstring FormatRenderingModulesSummary(uint32_t flags);
 // Generalized runtime check (zero hardcoded app-name list!) for Chromium / Electron / CEF /
 // QtWebEngine / WebView2 / Skia / WPF processes inside the current process.
 bool IsCurrentProcessWpfRuntime() noexcept;
+bool IsCurrentProcessGeckoBrowser() noexcept;
 bool IsCurrentProcessSkiaChromiumRuntime() noexcept;
 bool IsCurrentProcessChromiumBrowserForEbdtRedirect() noexcept;
 bool IsCurrentProcessCigChromiumBrowser() noexcept;
