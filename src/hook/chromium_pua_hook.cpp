@@ -688,7 +688,9 @@ bool AtomicPatchCallRel32(
                 CONTEXT ctx{};
                 ctx.ContextFlags = CONTEXT_CONTROL;
                 if (GetThreadContext(handles[i], &ctx)) {
-#if defined(_WIN64)
+#if defined(_M_ARM64) || defined(__aarch64__)
+                    const uintptr_t ip = static_cast<uintptr_t>(ctx.Pc);
+#elif defined(_WIN64)
                     const uintptr_t ip = static_cast<uintptr_t>(ctx.Rip);
 #else
                     const uintptr_t ip = static_cast<uintptr_t>(ctx.Eip);
