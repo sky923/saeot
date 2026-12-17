@@ -107,6 +107,18 @@ bool IsCurrentProcessWpfRuntime() noexcept;
 bool IsCurrentProcessSkiaChromiumRuntime() noexcept;
 bool IsCurrentProcessChromiumBrowserForEbdtRedirect() noexcept;
 bool IsCurrentProcessCigChromiumBrowser() noexcept;
+// Returns true when the current process is an interactive GPU companion/overlay or CEF UI host
+// (NVIDIA App/Overlay/Web Helper, AMD Adrenalin, Intel Arc, RTSS, MSI Afterburner, or any process
+// loading libcef.dll / nvspcap* / rtsshooks* / gameoverlayrenderer*). In Safe Font-Only Mode,
+// GDI + DirectWrite + GDI+ macOS font rendering remain 100% ACTIVE while conflicting D2D/DXGI,
+// CreateProcess APC, and Titlebar overlay hooks are skipped cleanly.
+bool IsCurrentProcessSafeFontOnlyUi() noexcept;
+// Returns true for Chromium/CEF/Electron non-rendering subprocess command lines
+// (--type=gpu-process, --type=utility, --type=crashpad-handler, --type=broker, --type=ppapi,
+// --type=zygote, --type=storage-service, --type=audio, --type=network).
+// Returns false for --type=renderer and main browser UI processes so their text stays hooked!
+bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) noexcept;
+bool IsNonRenderingChromiumSubprocessPid(DWORD pid);
 void InvalidateRuntimeEngineCache() noexcept;
 
 // Console Host (conhost.exe / OpenConsole.exe) visible-window discovery.

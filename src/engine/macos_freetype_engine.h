@@ -48,6 +48,8 @@ struct FontFaceEntry {
     std::unordered_map<uint32_t, uint32_t> glyphToEmojiCp; // glyphIndex -> Unicode emoji codepoint
     bool     saeotKbdReverseMapBuilt = false;
     std::unordered_map<uint32_t, uint32_t> glyphToSaeotKbdCp; // glyphIndex -> standard Apple Keyboard symbol codepoint
+    bool     saeotSymReverseMapBuilt = false;
+    std::unordered_map<uint32_t, uint32_t> glyphToSaeotSymCp; // glyphIndex -> any Saeot Symbol codepoint (for Segoe UI Symbol)
 
     // Zero-copy shared OS file mapping (0 private RAM across all processes!)
     HANDLE         hFile      = INVALID_HANDLE_VALUE;
@@ -178,6 +180,10 @@ public:
     // Uniscribe/DrawTextW) back to one of the 28 standard Unicode Apple Keyboard symbol codepoints
     // (never touches PUA icons), or returns 0 if not an Apple Keyboard symbol glyph.
     uint32_t LookupSaeotKeyboardCodepointForGlyph(uint64_t faceKey, uint32_t glyphIndex);
+
+    // Reverse-maps a glyph index from Segoe UI Symbol (which Windows GDI FontLink maps onto 60
+    // Nintendo PUA + 28 Apple Keyboard codepoints) back to the matching Saeot Symbol codepoint.
+    uint32_t LookupSaeotSymbolCodepointForGlyph(uint64_t faceKey, uint32_t glyphIndex);
 
     // Auto-loads the built-in "Saeot Symbols" TrueType face (zero-copy file mapped or embedded memory).
     uint64_t EnsureSaeotSymbolsFallbackFace();

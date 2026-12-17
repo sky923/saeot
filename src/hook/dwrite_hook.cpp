@@ -2091,6 +2091,8 @@ static bool ReadLocalizedFamilyName(IDWriteLocalizedStrings* names, wchar_t* buf
 static bool IsUglyAppleKbdFallbackFamily(const wchar_t* familyName) noexcept {
     if (!familyName || !familyName[0]) return false;
     return _wcsicmp(familyName, L"Segoe UI Symbol") == 0 ||
+           _wcsicmp(familyName, L"Segoe UI Emoji") == 0 ||
+           _wcsicmp(familyName, L"Malgun Gothic") == 0 ||
            _wcsicmp(familyName, L"Yu Gothic") == 0 ||
            _wcsicmp(familyName, L"Yu Gothic UI") == 0 ||
            _wcsicmp(familyName, L"MS Gothic") == 0 ||
@@ -2331,33 +2333,55 @@ static bool ResolveSaeotSymbolsFallbackFont(
     return false;
 }
 
-// Builds & caches a genuine DirectWrite IDWriteFontFallback (via IDWriteFontFallbackBuilder)
-// that chains "Saeot Symbols" (Apple Logo, Apple Keyboard, Nintendo Buttons, Linux Tux) ahead of
-// the Windows system fallback for IDWriteTextFormat / IDWriteTextLayout apps (Notepad, WinUI 3,
-// Windows Terminal, Office, Visual Studio, Direct2D DrawText). Primary fonts are NEVER overridden!
-static IDWriteFontFallback* GetOrBuildSaeotTextFallback(bool isCore) {
-    std::lock_guard<std::mutex> lock(g_symFallbackMutex);
-    SaeotSymbolsDWriteCache& cache = isCore ? g_symFallbackCore : g_symFallbackOs;
-    if (cache.builtFallback) {
-        cache.builtFallback->AddRef();
-        return cache.builtFallback;
+// Helper: builds compact sorted DWRITE_UNICODE_RANGE slices for either the 28 standard Unicode
+// Apple Keyboard symbols OR the 75 PUA symbols (Apple Logo, Nintendo Buttons, Linux Tux).
+static void BuildSaeotSymbolUnicodeRanges(
+    std::vector<DWRITE_UNICODE_RANGE>& outKbdRanges,
+    std::vector<DWRITE_UNICODE_RANGE>& outPuaRanges)
+{
+    std::vector<uint32_t> kbdCps;
+    std::vector<uint32_t> puaCps;
+    for (uint32_t cp : GetAllSaeotSymbolCodepoints()) {
+        if (ClassifySaeotSymbol(cp) == SaeotSymbolCategory::AppleKeyboard) {
+            kbdCps.push_back(cp);
+        } else {
+            puaCps.push_back(cp);
+        }
     }
+    auto coalesce = [](std::vector<uint32_t>& cps, std::vector<DWRITE_UNICODE_RANGE>& out) {
+        std::sort(cps.begin(), cps.end());
+        cps.erase(std::unique(cps.begin(), cps.end()), cps.end());
+        out.clear();
+        for (uint32_t cp : cps) {
+            if (!out.empty() && out.back().last + 1u == cp) {
+                out.back().last = cp;
+            } else {
+                out.push_back({ cp, cp });
+            }
+        }
+    };
+    coalesce(kbdCps, outKbdRanges);
+    coalesce(puaCps, outPuaRanges);
+}
 
+// Ensures cache.factory and cache.customCol ("Saeot Symbols" private font collection on the
+// matching dwrite.dll or DWriteCore.dll factory) are ready. Caller MUST hold g_symFallbackMutex!
+static bool EnsureSaeotSymbolsCollectionLocked(SaeotSymbolsDWriteCache& cache, bool isCore) {
     if (!cache.factory) {
         FnDWriteCreateFactory createFn = isCore ? g_origDWriteCoreCreateFactory : g_origDWriteCreateFactory;
-        if (!createFn) return nullptr;
+        if (!createFn) return false;
         IUnknown* unk = nullptr;
         if (SUCCEEDED(createFn(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5), &unk)) && unk) {
             unk->QueryInterface(__uuidof(IDWriteFactory5), reinterpret_cast<void**>(&cache.factory));
             unk->Release();
         }
-        if (!cache.factory) return nullptr;
+        if (!cache.factory) return false;
     }
 
     if (!cache.customCol) {
         IDWriteFontFile* fontFile = nullptr;
         const std::wstring diskPath = ResolveExistingSaeotSymbolsFontPath();
-        if (!diskPath.empty()) {
+        if (!diskPath.empty() && !IsCurrentProcessSandboxed()) {
             cache.factory->CreateFontFileReference(diskPath.c_str(), nullptr, &fontFile);
         }
         if (!fontFile) {
@@ -2402,41 +2426,88 @@ static IDWriteFontFallback* GetOrBuildSaeotTextFallback(bool isCore) {
             fontFile->Release();
         }
     }
+    return cache.customCol != nullptr;
+}
 
-    if (!cache.customCol) return nullptr;
+// Wraps ANY IDWriteFontFallback (system or app-custom, e.g. WinUI 3 / XAML / Notepad / Terminal)
+// into a 3-stage chained fallback on the SAME DirectWrite/DWriteCore factory:
+//   Stage 1: 28 standard Unicode Apple Keyboard symbols -> Saeot Symbols (primary font still wins!)
+//   Stage 2: origFallback mappings verbatim (preserves custom Segoe Fluent Icons / MDL2 Assets PUA!)
+//   Stage 3: 75 PUA symbols (Apple Logo, Nintendo Buttons, Linux Tux) -> Saeot Symbols!
+// This fixes DWriteCore.dll / WinUI 3 where IDWriteTextLayout::Draw calls custom IDWriteFontFallback
+// internally without dispatching through the public COM MapCharacters vtable!
+static IDWriteFontFallback* BuildChainedFallbackLocked(
+    SaeotSymbolsDWriteCache& cache,
+    IDWriteFontFallback* baseFallback)
+{
+    if (!cache.factory || !cache.customCol || !baseFallback) return nullptr;
 
     IDWriteFontFallbackBuilder* fbBuilder = nullptr;
     if (FAILED(cache.factory->CreateFontFallbackBuilder(&fbBuilder)) || !fbBuilder) {
         return nullptr;
     }
 
-    // Coalesce sorted codepoints into compact DWRITE_UNICODE_RANGE intervals
-    std::vector<uint32_t> sortedCps = GetAllSaeotSymbolCodepoints();
-    std::sort(sortedCps.begin(), sortedCps.end());
-    sortedCps.erase(std::unique(sortedCps.begin(), sortedCps.end()), sortedCps.end());
-
-    std::vector<DWRITE_UNICODE_RANGE> ranges;
-    for (uint32_t cp : sortedCps) {
-        if (!ranges.empty() && ranges.back().last + 1u == cp) {
-            ranges.back().last = cp;
-        } else {
-            ranges.push_back({ cp, cp });
-        }
+    static std::vector<DWRITE_UNICODE_RANGE> s_kbdRanges;
+    static std::vector<DWRITE_UNICODE_RANGE> s_puaRanges;
+    if (s_kbdRanges.empty() || s_puaRanges.empty()) {
+        BuildSaeotSymbolUnicodeRanges(s_kbdRanges, s_puaRanges);
     }
 
     const WCHAR* famNames[1] = { kSaeotSymbolsFamilyName };
-    HRESULT hrMap = fbBuilder->AddMapping(
-        ranges.data(), static_cast<UINT32>(ranges.size()),
-        famNames, 1, cache.customCol, nullptr, nullptr, 1.0f);
+    HRESULT hr = S_OK;
+    if (!s_kbdRanges.empty()) {
+        hr = fbBuilder->AddMapping(
+            s_kbdRanges.data(), static_cast<UINT32>(s_kbdRanges.size()),
+            famNames, 1, cache.customCol, nullptr, nullptr, 1.0f);
+    }
+    if (SUCCEEDED(hr)) {
+        hr = fbBuilder->AddMappings(baseFallback);
+    }
+    if (SUCCEEDED(hr) && !s_puaRanges.empty()) {
+        hr = fbBuilder->AddMapping(
+            s_puaRanges.data(), static_cast<UINT32>(s_puaRanges.size()),
+            famNames, 1, cache.customCol, nullptr, nullptr, 1.0f);
+    }
 
-    IDWriteFontFallback* sysFb = nullptr;
-    if (SUCCEEDED(hrMap) && SUCCEEDED(cache.factory->GetSystemFontFallback(&sysFb)) && sysFb) {
-        if (SUCCEEDED(fbBuilder->AddMappings(sysFb))) {
-            fbBuilder->CreateFontFallback(&cache.builtFallback);
+    IDWriteFontFallback* chained = nullptr;
+    if (SUCCEEDED(hr)) {
+        if (FAILED(fbBuilder->CreateFontFallback(&chained))) {
+            chained = nullptr;
         }
-        sysFb->Release();
     }
     fbBuilder->Release();
+    return chained;
+}
+
+static IDWriteFontFallback* WrapCustomFallbackWithSaeotSymbols(IDWriteFontFallback* origFb, bool isCore) {
+    if (!origFb) return nullptr;
+    std::lock_guard<std::mutex> lock(g_symFallbackMutex);
+    SaeotSymbolsDWriteCache& cache = isCore ? g_symFallbackCore : g_symFallbackOs;
+    if (!EnsureSaeotSymbolsCollectionLocked(cache, isCore)) return nullptr;
+    return BuildChainedFallbackLocked(cache, origFb);
+}
+
+// Builds & caches a genuine DirectWrite IDWriteFontFallback (via IDWriteFontFallbackBuilder)
+// that chains "Saeot Symbols" (Apple Logo, Apple Keyboard, Nintendo Buttons, Linux Tux) with
+// the Windows system fallback for IDWriteTextFormat / IDWriteTextLayout apps (Notepad, WinUI 3,
+// Windows Terminal, Office, Visual Studio, Direct2D DrawText). Primary fonts are NEVER overridden!
+static IDWriteFontFallback* GetOrBuildSaeotTextFallback(bool isCore) {
+    std::lock_guard<std::mutex> lock(g_symFallbackMutex);
+    SaeotSymbolsDWriteCache& cache = isCore ? g_symFallbackCore : g_symFallbackOs;
+    if (cache.builtFallback) {
+        cache.builtFallback->AddRef();
+        return cache.builtFallback;
+    }
+
+    if (!EnsureSaeotSymbolsCollectionLocked(cache, isCore)) {
+        return nullptr;
+    }
+
+    IDWriteFontFallback* sysFb = nullptr;
+    if (SUCCEEDED(cache.factory->GetSystemFontFallback(&sysFb)) && sysFb) {
+        cache.builtFallback = BuildChainedFallbackLocked(cache, sysFb);
+        sysFb->Release();
+    }
 
     if (cache.builtFallback) {
         cache.builtFallback->AddRef();
@@ -2741,6 +2812,18 @@ struct TagFallbackBuilderCreate {
         if (SUCCEEDED(hr) && fontFallback && *fontFallback &&
             !GetHookTlsFlag(HookTlsFlag::InFontFallbackHook)) {
             HookFontFallbackVTableIfNew(*fontFallback);
+            // Chain Saeot Symbols directly inside app-built custom fallbacks (WinUI 3 / XAML /
+            // DWriteCore.dll / Notepad / Terminal) so internal non-virtual fallback dispatch
+            // resolves all 103 Apple/Nintendo/Linux symbols while preserving custom icon mappings!
+            if (GetHookState().IsDWriteActive() && !IsCurrentProcessWpfRuntime()) {
+                FontFallbackTlsGuard guard;
+                const bool isCore = IsFallbackObjectDWriteCore(self);
+                if (IDWriteFontFallback* chained = WrapCustomFallbackWithSaeotSymbols(*fontFallback, isCore)) {
+                    HookFontFallbackVTableIfNew(chained);
+                    (*fontFallback)->Release();
+                    *fontFallback = chained;
+                }
+            }
         }
         return hr;
     }
@@ -2907,14 +2990,24 @@ static IDWriteFontFace* CreateSymbolAugmentedReplacementFace(IDWriteFontFace* or
         return nullptr;
     }
 
-    // Never replace OpenType Variable Fonts via CreateFontFace (which drops live variation axis values!);
-    // core Windows 11 Variable Fonts (SegUIVar, CascadiaMono, CascadiaCode) are already shadowed via HKCU
-    // with full gvar/HVAR variation tables preserved intact.
+    // Preserve live OpenType Variable Font axes (e.g. SegUIVar.ttf wght/opsz, CascadiaMono/Code,
+    // Bahnschrift, SitkaVF) when substituting faces inside already-running System UI processes!
+    bool hasVars = false;
+    std::vector<DWRITE_FONT_AXIS_VALUE> varAxes;
     IDWriteFontFace5* origFace5 = nullptr;
     if (SUCCEEDED(origFace->QueryInterface(__uuidof(IDWriteFontFace5), reinterpret_cast<void**>(&origFace5))) && origFace5) {
-        const bool hasVars = (origFace5->HasVariations() != FALSE);
-        origFace5->Release();
+        hasVars = (origFace5->HasVariations() != FALSE);
         if (hasVars) {
+            const UINT32 axisCount = origFace5->GetFontAxisValueCount();
+            if (axisCount > 0 && axisCount <= 64u) {
+                varAxes.resize(axisCount);
+                if (FAILED(origFace5->GetFontAxisValues(varAxes.data(), axisCount))) {
+                    varAxes.clear();
+                }
+            }
+        }
+        origFace5->Release();
+        if (hasVars && varAxes.empty()) {
             return nullptr;
         }
     }
@@ -2981,8 +3074,24 @@ static IDWriteFontFace* CreateSymbolAugmentedReplacementFace(IDWriteFontFace* or
     if (SUCCEEDED(fac->CreateFontFileReference(mirrorPath.c_str(), nullptr, &mirrorFile)) && mirrorFile) {
         const DWRITE_FONT_SIMULATIONS sims = origFace->GetSimulations();
         const UINT32 faceIdx = origFace->GetIndex();
-        if (FAILED(fac->CreateFontFace(origType, 1u, &mirrorFile, faceIdx, sims, &newFace))) {
-            newFace = nullptr;
+        if (hasVars) {
+            IDWriteFactory6* fac6 = nullptr;
+            if (SUCCEEDED(fac->QueryInterface(__uuidof(IDWriteFactory6), reinterpret_cast<void**>(&fac6))) && fac6) {
+                IDWriteFontResource* mirrorRes = nullptr;
+                if (SUCCEEDED(fac6->CreateFontResource(mirrorFile, faceIdx, &mirrorRes)) && mirrorRes) {
+                    IDWriteFontFace5* newFace5 = nullptr;
+                    if (SUCCEEDED(mirrorRes->CreateFontFace(
+                            sims, varAxes.data(), static_cast<UINT32>(varAxes.size()), &newFace5)) && newFace5) {
+                        newFace = newFace5; // IDWriteFontFace5 inherits IDWriteFontFace
+                    }
+                    mirrorRes->Release();
+                }
+                fac6->Release();
+            }
+        } else {
+            if (FAILED(fac->CreateFontFace(origType, 1u, &mirrorFile, faceIdx, sims, &newFace))) {
+                newFace = nullptr;
+            }
         }
         mirrorFile->Release();
     }
@@ -2991,13 +3100,15 @@ static IDWriteFontFace* CreateSymbolAugmentedReplacementFace(IDWriteFontFace* or
 }
 
 static void TrySubstituteSymbolAugmentedFontFace(IDWriteFontFace*& inOutFace, const void* ownerObj) noexcept {
-    // CRITICAL WPF COMPATIBILITY (RaiDrive / PresentationCore / DirectWriteForwarder):
-    // WPF maintains strict invariants between IDWriteFont, IDWriteFontFace (FontUri, GlyphCount),
-    // and ISOLATED vs SHARED factories (especially for custom/embedded icon fonts). Never swap
-    // IDWriteFontFace* underneath WPF — WPF still renders Saeot Symbols cleanly via HKCU FontCache!
+    // CRITICAL WPF & SANDBOX COMPATIBILITY:
+    // - WPF (RaiDrive / PresentationCore / DirectWriteForwarder) enforces strict invariants on
+    //   IDWriteFontFace (FontUri, GlyphCount) and renders Saeot Symbols cleanly via HKCU FontCache.
+    // - Sandboxed renderers (Low-IL / AppContainer, e.g. CEF NVIDIA Web Helper renderer) cannot
+    //   reliably open mirror files outside C:\Windows\Fonts; they use in-memory fallback + HKCU!
     if (!inOutFace || !GetHookState().IsDWriteActive() ||
         GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
-        IsCurrentProcessWpfRuntime()) {
+        IsCurrentProcessWpfRuntime() ||
+        IsCurrentProcessSandboxed()) {
         return;
     }
     FontFallbackTlsGuard fbGuard;
@@ -3013,7 +3124,8 @@ static void TrySubstituteSymbolAugmentedFontFace(IDWriteFontFace*& inOutFace, co
 static void TrySubstituteSymbolAugmentedFontFace3(IDWriteFontFace3*& inOutFace3, const void* ownerObj) noexcept {
     if (!inOutFace3 || !GetHookState().IsDWriteActive() ||
         GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
-        IsCurrentProcessWpfRuntime()) {
+        IsCurrentProcessWpfRuntime() ||
+        IsCurrentProcessSandboxed()) {
         return;
     }
     FontFallbackTlsGuard fbGuard;
@@ -3029,6 +3141,48 @@ static void TrySubstituteSymbolAugmentedFontFace3(IDWriteFontFace3*& inOutFace3,
         repl->Release();
     }
 }
+
+static void TrySubstituteSymbolAugmentedFontFace5(IDWriteFontFace5*& inOutFace5, const void* ownerObj) noexcept {
+    if (!inOutFace5 || !GetHookState().IsDWriteActive() ||
+        GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
+        IsCurrentProcessWpfRuntime() ||
+        IsCurrentProcessSandboxed()) {
+        return;
+    }
+    FontFallbackTlsGuard fbGuard;
+    LocalLoaderBypassGuard bypass;
+    const bool isCore = IsFallbackObjectDWriteCore(ownerObj);
+    if (IDWriteFontFace* repl = CreateSymbolAugmentedReplacementFace(inOutFace5, isCore)) {
+        IDWriteFontFace5* repl5 = nullptr;
+        if (SUCCEEDED(repl->QueryInterface(__uuidof(IDWriteFontFace5), reinterpret_cast<void**>(&repl5))) && repl5) {
+            HookFontFaceVTableIfNew(repl5);
+            inOutFace5->Release();
+            inOutFace5 = repl5;
+        }
+        repl->Release();
+    }
+}
+
+struct TagFontResourceCreateFace {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontResource* self,
+        DWRITE_FONT_SIMULATIONS fontSimulations,
+        DWRITE_FONT_AXIS_VALUE const* fontAxisValues,
+        UINT32 fontAxisValueCount,
+        IDWriteFontFace5** fontFace)
+    {
+        HRESULT hr = orig(self, fontSimulations, fontAxisValues, fontAxisValueCount, fontFace);
+        if (SUCCEEDED(hr) && fontFace && *fontFace) {
+            HookFontFaceVTableIfNew(*fontFace);
+            TrySubstituteSymbolAugmentedFontFace5(*fontFace, self);
+        }
+        return hr;
+    }
+};
+using TblFontResourceCreateFace = VTableSlotTable<
+    TagFontResourceCreateFace, HRESULT, IDWriteFontResource*,
+    DWRITE_FONT_SIMULATIONS, DWRITE_FONT_AXIS_VALUE const*, UINT32, IDWriteFontFace5**>;
 
 struct TagFontCreateFontFace {
     template <typename OrigFn>
@@ -3266,6 +3420,22 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
                         IDWriteFontFace* face = nullptr;
                         if (SUCCEEDED(font->CreateFontFace(&face)) && face) {
                             HookFontFaceVTableIfNew(face);
+                            // Also probe & hook IDWriteFontResource::CreateFontFace (slot 13) so Variable
+                            // Font face instantiation (WinUI 3 / XAML / SegUIVar / Bahnschrift) gets live
+                            // axis-preserving symbol augmentation immediately!
+                            IDWriteFontFace5* face5 = nullptr;
+                            if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace5), reinterpret_cast<void**>(&face5))) && face5) {
+                                IDWriteFontResource* fontRes = nullptr;
+                                if (SUCCEEDED(face5->GetFontResource(&fontRes)) && fontRes) {
+                                    std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                                    void** resVtbl = *reinterpret_cast<void***>(fontRes);
+                                    // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h:
+                                    // slot 13 = IDWriteFontResource::CreateFontFace
+                                    if (resVtbl) TblFontResourceCreateFace::HookLocked(resVtbl[13]);
+                                    fontRes->Release();
+                                }
+                                face5->Release();
+                            }
                             // Also probe & hook IDWriteLocalFontFileLoader immediately so Chromium/Edge
                             // DWriteFontProxyImpl & FontDataServiceImpl EBDT redirection is active from call #1!
                             UINT32 fCount = 0;
@@ -3302,7 +3472,9 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
     // Probe one tiny 1x1 IDWriteBitmapRenderTarget AND a GDI-interop IDWriteFontFace
     // so RichEdit / Office / Scintilla / Qt QWindowsFontEngineDirectWrite (CreateFontFaceFromHdc)
     // have ALL distinct vtables hooked before the very first draw call!
-    {
+    // Skip win32k/GDI interop probing inside sandboxed renderer processes (Low-IL / AppContainer,
+    // e.g. CEF NVIDIA Web Helper renderer) where GDI handles are restricted or disallowed!
+    if (!IsCurrentProcessSandboxed()) {
         IDWriteGdiInterop* gdiInterop = nullptr;
         if (SUCCEEDED(fac0->GetGdiInterop(&gdiInterop)) && gdiInterop) {
             IDWriteBitmapRenderTarget* probeRt = nullptr;
@@ -3520,6 +3692,11 @@ bool InstallDirectWriteHooks() {
                     HookFactoryVTableOnce(probeCore);
                     probeCore->Release();
                 }
+                IUnknown* probeCoreIso = nullptr;
+                if (SUCCEEDED(g_origDWriteCoreCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), &probeCoreIso)) && probeCoreIso) {
+                    HookFactoryVTableOnce(probeCoreIso);
+                    probeCoreIso->Release();
+                }
                 anyOk = true;
             } else {
                 g_targetDWriteCoreCreateFactory = nullptr;
@@ -3537,6 +3714,7 @@ void UninstallDirectWriteHooks() {
         std::lock_guard<std::mutex> lock(g_vtableHookMutex);
         // Phase 1: Batch-disable ALL DirectWrite hooks atomically in ONE MH_ApplyQueued() call
         // while keeping orig pointers valid so any concurrent thread mid-thunk completes safely!
+        TblFontResourceCreateFace::QueueDisableAllLocked();
         TblFontFaceRefCreateSim::QueueDisableAllLocked();
         TblFontFaceRefCreate::QueueDisableAllLocked();
         TblFontCreateFontFace::QueueDisableAllLocked();
@@ -3577,6 +3755,7 @@ void UninstallDirectWriteHooks() {
         MH_ApplyQueued();
 
         // Phase 2: Remove hooks and clear tracking tables
+        TblFontResourceCreateFace::RemoveAllLocked();
         TblFontFaceRefCreateSim::RemoveAllLocked();
         TblFontFaceRefCreate::RemoveAllLocked();
         TblFontCreateFontFace::RemoveAllLocked();

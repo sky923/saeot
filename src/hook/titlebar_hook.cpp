@@ -1267,6 +1267,13 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
     if (!g_pDwmGetWindowAttribute) return false;
     if (IsWindowCloaked(hwnd)) return false;
 
+    // Never attach a titlebar overlay to layered / click-through overlay or transparent chrome windows
+    // (e.g. GPU overlays, WPF AllowsTransparency=True popups, custom CEF transparent surfaces).
+    const LONG winExStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+    if ((winExStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) != 0) {
+        return false;
+    }
+
     RECT extRc{};
     if (FAILED(g_pDwmGetWindowAttribute(hwnd, kDwmwaExtendedFrameBounds, &extRc, sizeof(extRc)))) {
         return false;
@@ -1642,6 +1649,10 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
 
     LONG style = GetWindowLongW(hwnd, GWL_STYLE);
     if ((style & WS_CHILD) != 0 || (style & WS_CAPTION) != WS_CAPTION) {
+        return;
+    }
+    const LONG exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
+    if ((exStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) != 0) {
         return;
     }
 

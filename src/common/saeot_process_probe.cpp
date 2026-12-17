@@ -33,8 +33,9 @@ bool Contains(const std::wstring& s, const wchar_t* sub) noexcept {
 std::mutex g_peCacheMutex;
 std::unordered_map<std::wstring, PeExecInfo> g_peInfoCache;
 
-std::atomic<int> g_skiaRuntimeState{ -1 }; // -1 = unknown, 0 = not detected yet, 1 = confirmed Chromium/Skia
-std::atomic<int> g_wpfRuntimeState{ -1 };  // -1 = unknown, 0 = not detected yet, 1 = confirmed WPF runtime
+std::atomic<int> g_skiaRuntimeState{ -1 };     // -1 = unknown, 0 = not detected yet, 1 = confirmed Chromium/Skia
+std::atomic<int> g_wpfRuntimeState{ -1 };      // -1 = unknown, 0 = not detected yet, 1 = confirmed WPF runtime
+std::atomic<int> g_safeFontOnlyState{ -1 };    // -1 = unknown, 0 = normal, 1 = Safe Font-Only Mode (GPU overlay / CEF)
 
 bool ProbePeHeadersFromFile(const std::wstring& exePath, PeExecInfo& outInfo) {
     outInfo = {};
@@ -570,11 +571,13 @@ std::wstring FormatRenderingModulesSummary(uint32_t flags) {
 }
 
 void InvalidateRuntimeEngineCache() noexcept {
-    // Only invalidate if not yet confirmed true (once Chromium/Skia or WPF is loaded, it stays loaded)
+    // Only invalidate if not yet confirmed true (once Chromium/Skia, WPF, or GPU/CEF Safe Font-Only is loaded, it stays loaded)
     int expectedSkia = 0;
     g_skiaRuntimeState.compare_exchange_strong(expectedSkia, -1, std::memory_order_release);
     int expectedWpf = 0;
     g_wpfRuntimeState.compare_exchange_strong(expectedWpf, -1, std::memory_order_release);
+    int expectedSafeFont = 0;
+    g_safeFontOnlyState.compare_exchange_strong(expectedSafeFont, -1, std::memory_order_release);
 }
 
 bool IsCurrentProcessWpfRuntime() noexcept {
@@ -681,15 +684,15 @@ bool IsCurrentProcessSkiaChromiumRuntime() noexcept {
 }
 
 bool IsCurrentProcessChromiumBrowserForEbdtRedirect() noexcept {
-    // CRITICAL SAFETY: NEVER redirect IDWriteLocalFontFileLoader paths inside sandboxed processes
-    // (Low-IL / AppContainer content renderers cannot open files outside C:\Windows\Fonts!),
-    // NEVER redirect inside Firefox/Gecko (which already uses FreeType hooks directly in-process!),
-    // and NEVER redirect inside WPF host processes (e.g. WPF + WebView2 / CefSharp / SkiaSharp),
-    // where PresentationCore/DirectWriteForwarder strictly validates IDWriteLocalFontFileLoader keys!
-    if (IsCurrentProcessSandboxed() || IsGeckoFirefoxRuntime() || IsCurrentProcessWpfRuntime()) {
-        return false;
-    }
-    return HasChromiumCoreModuleLoaded() || HasElectronOrSingleBinaryChromiumMarkers();
+    // CRITICAL SAFETY: Restrict IDWriteLocalFontFileLoader EBDT/unhint mirror path redirection
+    // strictly to non-sandboxed CIG Chromium browsers (chrome.dll / chrome_elf.dll / msedge.dll /
+    // msedge_elf.dll — Chrome, Edge, Brave, Vivaldi, Opera, Whale, msedgewebview2.exe) whose
+    // web renderers enforce CIG and therefore rely on browser-side font proxy paths.
+    // Non-CIG CEF (libcef.dll: NVIDIA App, Steam, Spotify), Electron, QtWebEngine, Firefox/Gecko,
+    // and WPF hosts (RaiDrive) have their renderers hooked directly by saeot_hook*.dll (FreeType
+    // SaeotGlyphRunAnalysis + TagTryGetFontTable('EBDT')), so they NEVER need LocalFontFileLoader
+    // path hijacking (which breaks CEF sandbox / WPF font URI validation!).
+    return IsCurrentProcessCigChromiumBrowser();
 }
 
 bool IsCurrentProcessCigChromiumBrowser() noexcept {
@@ -714,6 +717,149 @@ bool IsCurrentProcessCigChromiumBrowser() noexcept {
         }
     }
     return false;
+}
+
+bool IsCurrentProcessSafeFontOnlyUi() noexcept {
+    int st = g_safeFontOnlyState.load(std::memory_order_acquire);
+    if (st >= 0) {
+        return st != 0;
+    }
+
+    bool safeOnly = false;
+    std::wstring procLower = GetCurrentProcessNameLower();
+    if (IsGpuOverlayOrCefUiProcessName(procLower)) {
+        safeOnly = true;
+    }
+    if (!safeOnly) {
+        wchar_t exeBuf[MAX_PATH * 2]{};
+        DWORD len = GetModuleFileNameW(nullptr, exeBuf, _countof(exeBuf));
+        if (len > 0 && len < _countof(exeBuf) &&
+            IsGpuOverlayOrCefUiImagePath(std::wstring(exeBuf, len))) {
+            safeOnly = true;
+        }
+    }
+    if (!safeOnly) {
+        // Generalized module-based detection: CEF (NVIDIA App, Steam, Spotify, etc.) and injected
+        // DXGI/Vulkan frame overlays (ShadowPlay/NVIDIA Overlay, RTSS, Steam Overlay).
+        // Keeping GDI + DirectWrite + GDI+ hooks ACTIVE while skipping D2D/CreateProcess/Titlebar
+        // hooks delivers full macOS FreeType font rendering with zero DXGI/CEF/overlay conflict!
+        static const wchar_t* kSafeFontOnlyMods[] = {
+            L"libcef.dll",
+            L"nvspcap64.dll",
+            L"nvspcap.dll",
+            L"rtsshooks64.dll",
+            L"rtsshooks.dll",
+            L"gameoverlayrenderer64.dll",
+            L"gameoverlayrenderer.dll"
+        };
+        for (const wchar_t* mod : kSafeFontOnlyMods) {
+            if (GetModuleHandleW(mod) != nullptr) {
+                safeOnly = true;
+                break;
+            }
+        }
+    }
+    g_safeFontOnlyState.store(safeOnly ? 1 : 0, std::memory_order_release);
+    return safeOnly;
+}
+
+bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) noexcept {
+    if (cmdLine.empty()) return false;
+
+    std::wstring lower = ToLowerW(cmdLine);
+    const wchar_t* kFlag = L"--type=";
+    constexpr size_t kFlagLen = 7;
+
+    static const wchar_t* kNonRenderingTypes[] = {
+        L"gpu-process",
+        L"utility",
+        L"crashpad-handler",
+        L"broker",
+        L"ppapi",
+        L"zygote",
+        L"storage-service",
+        L"audio",
+        L"network"
+    };
+
+    size_t pos = 0;
+    while ((pos = lower.find(kFlag, pos)) != std::wstring::npos) {
+        // Require start-of-string or whitespace/quote boundary immediately before "--type="
+        if (pos > 0) {
+            wchar_t prev = lower[pos - 1];
+            if (prev != L' ' && prev != L'\t' && prev != L'"' && prev != L'\'') {
+                pos += kFlagLen;
+                continue;
+            }
+        }
+        const size_t valStart = pos + kFlagLen;
+        size_t valEnd = valStart;
+        while (valEnd < lower.size() &&
+               lower[valEnd] != L' ' && lower[valEnd] != L'\t' &&
+               lower[valEnd] != L'"' && lower[valEnd] != L'\'') {
+            ++valEnd;
+        }
+        const size_t valLen = valEnd - valStart;
+        for (const wchar_t* skipType : kNonRenderingTypes) {
+            if (valLen == wcslen(skipType) && lower.compare(valStart, valLen, skipType) == 0) {
+                return true;
+            }
+        }
+        pos = valEnd;
+    }
+    return false;
+}
+
+bool IsNonRenderingChromiumSubprocessPid(DWORD pid) {
+    if (pid <= 4) return false;
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hProc) return false;
+
+    using FnNtQueryInfoProc = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+    if (!g_ntQueryInfoResolved.load(std::memory_order_acquire)) {
+        HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
+        void* fn = hNt ? reinterpret_cast<void*>(GetProcAddress(hNt, "NtQueryInformationProcess")) : nullptr;
+        g_pNtQueryInfoProc.store(fn, std::memory_order_relaxed);
+        g_ntQueryInfoResolved.store(true, std::memory_order_release);
+    }
+    auto pNtQuery = reinterpret_cast<FnNtQueryInfoProc>(g_pNtQueryInfoProc.load(std::memory_order_relaxed));
+
+    bool isNonRendering = false;
+    if (pNtQuery) {
+        constexpr ULONG kProcessCommandLineInformation = 60u; // Win8.1+ (requires only PROCESS_QUERY_LIMITED_INFORMATION)
+        constexpr LONG kStatusInfoLengthMismatch = static_cast<LONG>(0xC0000004L);
+        constexpr LONG kStatusBufferTooSmall     = static_cast<LONG>(0xC0000023L);
+        constexpr LONG kStatusBufferOverflow     = static_cast<LONG>(0x80000005L);
+
+        ULONG bufBytes = 2048u;
+        std::vector<uint8_t> buf;
+        LONG status = kStatusInfoLengthMismatch;
+        for (int tries = 0; tries < 4 && bufBytes <= 65536u; ++tries) {
+            buf.resize(bufBytes);
+            ULONG retLen = 0;
+            status = pNtQuery(hProc, kProcessCommandLineInformation, buf.data(), bufBytes, &retLen);
+            if (status >= 0) break;
+            if (status == kStatusInfoLengthMismatch || status == kStatusBufferTooSmall || status == kStatusBufferOverflow) {
+                bufBytes = (retLen > bufBytes) ? (retLen + 256u) : (bufBytes * 2u);
+            } else {
+                break;
+            }
+        }
+        if (status >= 0 && buf.size() >= sizeof(UNICODE_STRING)) {
+            const auto* us = reinterpret_cast<const UNICODE_STRING*>(buf.data());
+            if (us->Buffer && us->Length > 0) {
+                const uintptr_t baseAddr = reinterpret_cast<uintptr_t>(buf.data());
+                const uintptr_t ptrAddr  = reinterpret_cast<uintptr_t>(us->Buffer);
+                if (ptrAddr >= baseAddr && ptrAddr + us->Length <= baseAddr + buf.size()) {
+                    std::wstring cmdLine(us->Buffer, us->Length / sizeof(wchar_t));
+                    isNonRendering = IsNonRenderingChromiumSubprocessCommandLine(cmdLine);
+                }
+            }
+        }
+    }
+
+    CloseHandle(hProc);
+    return isNonRendering;
 }
 
 namespace {

@@ -113,12 +113,13 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath) {
     size_t sl = exePath.find_last_of(L"\\/");
     std::wstring baseLower = ToLowerW(sl == std::wstring::npos ? exePath : exePath.substr(sl + 1));
 
-    // Check mandatory + cached user exclusions, anti-cheat-protected game directories, AND
-    // GPU companion/overlay directories (NVIDIA App/Overlay, AMD Adrenalin, RTSS/Afterburner).
+    // Check mandatory + cached user exclusions and anti-cheat-protected game directories.
+    // Interactive GPU companion/overlay apps (NVIDIA App/Overlay, AMD Adrenalin, RTSS/Afterburner)
+    // are NOT excluded; they run safely in Safe Font-Only Mode.
     if (IsConsoleHostProcessName(baseLower)) {
         return false;
     }
-    if (IsAntiCheatProtectedImagePath(exePath) || IsGpuOverlayProtectedImagePath(exePath)) {
+    if (IsAntiCheatProtectedImagePath(exePath)) {
         return false;
     }
     {
@@ -314,7 +315,10 @@ BOOL WINAPI Hook_CreateProcessW(
         LastErrorGuard preErr;
         ReentrancyGuard guard;
         std::wstring targetExe;
-        if (ExtractTargetExecutablePathW(lpApplicationName, lpCommandLine, targetExe) &&
+        const bool nonRenderingSub = (lpCommandLine && lpCommandLine[0]) &&
+            IsNonRenderingChromiumSubprocessCommandLine(lpCommandLine);
+        if (!nonRenderingSub &&
+            ExtractTargetExecutablePathW(lpApplicationName, lpCommandLine, targetExe) &&
             ShouldEarlyInjectTargetExe(targetExe)) {
             std::lock_guard<std::mutex> lock(g_procHookMutex);
             if (!g_selfDllPath.empty()) {
@@ -388,7 +392,8 @@ BOOL WINAPI Hook_CreateProcessA(
         std::wstring appW = toWide(lpApplicationName);
         std::wstring cmdW = toWide(lpCommandLine);
         std::wstring targetExe;
-        if (ExtractTargetExecutablePathW(appW.empty() ? nullptr : appW.c_str(),
+        if (!IsNonRenderingChromiumSubprocessCommandLine(cmdW) &&
+            ExtractTargetExecutablePathW(appW.empty() ? nullptr : appW.c_str(),
                                          cmdW.empty() ? nullptr : cmdW.c_str(),
                                          targetExe) &&
             ShouldEarlyInjectTargetExe(targetExe)) {

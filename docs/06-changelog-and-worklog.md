@@ -1447,3 +1447,34 @@ flowchart LR
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 89/89 PASS · x86 89/89 PASS** — `NVIDIA App`/GPU 오버레이 프로세스·경로 제외, `ValidateSfntBufferWithDirectWrite` 유효/손상 게이트, 서드파티 아이콘 폰트 필터, `ActivateSaeotSymbolsFont` 후 `HKLM` 100% 순정 유지 및 `HKCU` 언훅 `FontCache` ON/OFF 교차 검증 모두 통과 |
 | **실제 WPF (.NET 4.8 & .NET 8.0 + `pack://` + `EmbeddedBrowserWebView.dll`) 라이브 실증** | 신규 `saeot_hook64.dll` 주입 상태에서 `.NET 4.8`(dwrite-first & hook-first) 및 `.NET 8.0` WPF 창 렌더링과 `EmbeddedBrowserWebView.dll` 동시 로드 테스트 모두 `GlyphTypeface.FontUri` 무변조(`C:/WINDOWS/FONTS/...`), `EXIT=0`, `saeot_errors.jsonl` 오류 0건 확인 |
+
+---
+
+## 61. v1.7.0 전 Windows 11 시스템 UI 타 OS 전용 기호 완전 지원 및 `RaiDrive`/`NVIDIA App`/GPU 오버레이 활성 렌더링(Safe Font-Only Mode) (`2026-12-18`)
+
+### 61.1 원인 분석
+1. **불특정 Windows 11 시스템 UI에서 타 OS 전용 기호(``·`⌘⌥⌃⇧`·닌텐도 버튼·리눅스 펭귄) 누락 (5중 원인 규명)**:
+   - **Win32 GDI / Uniscribe `ScriptShape` 101~103개 `.notdef`(GID=0) 손실**: 탐색기·메뉴·대화상자·ListView·TreeView·ComCtl32·RichEdit·WinForms(`DrawTextW`/`DrawThemeTextEx`)는 GDI `C:\Windows\Fonts`를 직접 조회하는 Uniscribe `ScriptShape`/`ScriptShapeOpenType` 단계에서 누락된 103개 기호를 즉시 `GID=0`(네모 박스)으로 변환하여, `ScriptTextOut`/`ExtTextOutW` 훅에 도달하기 전에 코드포인트 정보가 소실되었습니다. 또한 Windows 기본 `FontLink` 대상인 `Segoe UI Symbol`(`seguisym.ttf`)은 103개 중 88개(애플 키보드 28 + 닌텐도 PUA 60)와 코드포인트가 겹쳐 닌텐도 버튼 자리에 엉뚱한 Metro 아이콘을 출력했습니다.
+   - **WinUI 3 / `DWriteCore.dll` 커스텀 `IDWriteFontFallback` 비가상 내부 디스패치**: WinUI 3 XAML·메모장·터미널 등이 `IDWriteFontFallbackBuilder::CreateFontFallback()`으로 생성한 커스텀 폴백은 `DWriteCore.dll` 내부에서 공용 COM `MapCharacters` 가상 테이블을 거치지 않고 직접 호출되어 75개 PUA 기호가 네모 박스로 남았습니다.
+   - **가변 폰트(`SegUIVar.ttf`, `Bahnschrift`, `CascadiaMono/Code`) 실시간 치환 누락**: `CreateSymbolAugmentedReplacementFace()`가 `HasVariations() == TRUE`인 폰트를 무조건 우회하여, 로그인 시점부터 실행 중이던 셸 UI 프로세스가 `SegUIVar.ttf` 원본을 유지하는 경우 기호가 누락되었습니다.
+   - **시스템 UI 기본 폰트 섀도우 목록 미포함**: `Microsoft Sans Serif`(`micross.ttf`), `Bahnschrift`(`bahnschrift.ttf`), `SansSerifCollection.ttf`, `SitkaVF`, `Segoe UI` 전체 웨이트(`Black`/`Light Italic`/`Semilight Italic`/`Semibold Italic`) 등 주요 시스템 UI 폰트가 `kCoreShadowSpecs`에서 빠져 언훅 시스템 UI(`SystemSettings`, `Taskmgr`, Store 앱 등)에서 75개 PUA가 누락되었습니다.
+   - **모노크롬 폴백 패밀리 보정 범위 부족**: `Segoe UI Emoji`(비-`FE0F` 텍스트 시퀀스) 및 `Malgun Gothic` 폴백(비-기본 패밀리 시) 화살표/키보드 기호(`↖↘⌨⏏`)가 업그레이드되지 않았습니다.
+2. **`RaiDrive`, `NVIDIA App`, GPU 오버레이에서 새옷 폰트 렌더링을 끄지 않고 안정화**:
+   - 기존 `v1.6.6`에서는 충돌 방지를 위해 `NVIDIA App`/`NVIDIA Overlay`/`AMD Adrenalin`/`Intel Arc`/`RTSS`/`MSI Afterburner` 전체를 주입 제외했으나, 실제 충돌 원인은 폰트 렌더링(GDI/DirectWrite) 자체가 아니라 (a) 비렌더링 Chromium/CEF 서브프로세스(`--type=gpu-process`, `--type=utility`, `--type=crashpad-handler`) 주입, (b) DXGI/Vulkan 프레젠트 중 `d2d1.dll` 훅 충돌, (c) `CreateProcessW` 조기 APC가 CEF 샌드박스 브로커/게임 런처를 간섭, (d) 투명/프레임리스 오버레이 창(`WS_EX_LAYERED`/`WS_EX_TRANSPARENT`) 타이틀바 훅 간섭, (e) 비-CIG CEF(`libcef.dll`) 내부의 불필요한 `IDWriteLocalFontFileLoader` 경로 리다이렉트 및 샌드박스 렌더러 내 win32k/GDI 프로브였습니다.
+
+### 61.2 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **GPU/오버레이/CEF/WPF 활성 렌더링 (Safe Font-Only Mode)** | `NVIDIA App`/`NVIDIA Overlay`/`NVIDIA Share`/`NVIDIA Web Helper`/`NVIDIA Broadcast`/`nvcplui.exe`/`AMD Adrenalin`/`Intel Arc Control`/`RTSS`/`MSI Afterburner`를 필수 제외 목록에서 **제거**하고, UI 텍스트가 전혀 없는 순수 드라이버 데몬(`IsHeadlessGpuDriverDaemonName`)만 제외. `IsCurrentProcessSafeFontOnlyUi()`를 도입해 GPU/오버레이/CEF(`libcef.dll`, `nvspcap*`, `rtsshooks*`, `gameoverlayrenderer*`)에서는 **GDI + DirectWrite + GDI+ macOS FreeType 폰트 렌더링을 100% 활성 유지**하고 충돌 원인인 D2D/CreateProcess/Titlebar 훅만 선택적으로 생략. `IsNonRenderingChromiumSubprocessCommandLine`/`Pid`로 `--type=gpu-process`/`utility`/`crashpad-handler`만 제외하고 `--type=renderer`와 메인 UI는 정상 렌더링. `IsCurrentProcessChromiumBrowserForEbdtRedirect()`를 CIG 브라우저(`chrome.dll`/`msedge.dll`)로 엄격 한정하고, 샌드박스 렌더러 내 GDI/디스크 프로브를 생략하며 `titlebar_hook.cpp`에서 `WS_EX_LAYERED`/`WS_EX_TRANSPARENT` 창을 제외 | `src/common/saeot_config.h`, `src/common/saeot_config.cpp`, `src/common/saeot_process_probe.h`, `src/common/saeot_process_probe.cpp`, `src/service/injector.cpp`, `src/hook/process_hook.cpp`, `src/hook/dllmain.cpp`, `src/hook/d2d_gdiplus_hook.cpp`, `src/hook/titlebar_hook.cpp` |
+| **GDI / Uniscribe 전 시스템 UI 센티널 파이프라인** | `gdi32full.dll`/`usp10.dll`의 `ScriptShape`, `ScriptShapeOpenType`, `ScriptPlace`, `ScriptPlaceOpenType`, `ScriptFreeCache` 훅 추가. 누락된 103개 타 OS 기호 및 `Segoe UI Symbol` 폴백(닌텐도 PUA 60 + 애플 키보드 28)을 센티널 글리프(`0xFD00..0xFDFD`, 서로게이트 꼬리 `0xFDFE`)로 전달해 `ScriptPlace*`에서 정확한 `Saeot Symbols` 폭과 `pABC`를 계산하고 `ScriptTextOut`/`ExtTextOutW`에서 macOS FreeType 벡터로 렌더링(OFF 전환·폴백 시 자동 `0` 정화). `MacOSFreeTypeEngine::LookupSaeotSymbolCodepointForGlyph()` 추가 | `src/hook/gdi_hook.cpp`, `src/engine/macos_freetype_engine.h`, `src/engine/macos_freetype_engine.cpp` |
+| **`DWriteCore.dll`/WinUI 3 커스텀 폴백 3단계 체이닝 & 가변 폰트 실시간 치환** | `TagFallbackBuilderCreate`에서 모든 앱 커스텀 `IDWriteFontFallback`을 `[28 애플 키보드 → Saeot Symbols] → [원본 커스텀 폴백(Segoe Fluent Icons 등 보존)] → [75 PUA → Saeot Symbols]` 3단계로 체이닝하고 `DWriteCore.dll` `ISOLATED` 팩터리 프로브 추가. `CreateSymbolAugmentedReplacementFace()` 및 신규 `IDWriteFontResource::CreateFontFace`(슬롯 13) 훅으로 `SegUIVar.ttf`/`Bahnschrift`/`CascadiaMono` 등 가변 폰트의 실시간 `wght`/`opsz` 축 값을 100% 보존하며 심볼 치환 | `src/hook/dwrite_hook.cpp` |
+| **Windows 11 시스템 UI 섀도우 대폭 확장 (`kCoreShadowSpecs`)** | `Segoe UI` 전 웨이트(Black/Italic/Light/Semilight/Semibold), `SansSerifCollection.ttf`, `Microsoft Sans Serif`(`micross.ttf`), `Bahnschrift`, `SitkaVF`, `Lucida Console`, `Lucida Sans Unicode`, `Cascadia*Italic`, `Consolas` 전 웨이트, CJK Light/ExtB 및 Office/Win32 UI 폰트(총 90여 종)를 `HKCU` 안전 섀도우에 포함(모두 `ValidateSfntBufferWithDirectWrite` 사전 검증, `HKLM` 100% 순정 유지) | `src/common/saeot_symbols_font.cpp` |
+
+### 61.3 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 92/92 PASS · x86 92/92 PASS** — GPU/오버레이/`NVIDIA App`/`RaiDrive` 활성 렌더링(Safe Font-Only Mode) 및 `--type=gpu-process`/`utility`/`crashpad` 필터, 가변 폰트 실시간 `wght=700` 축 보존 치환, 커스텀 `IDWriteFontFallbackBuilder` 3단계 체이닝(Fluent Icons PUA 보존 + 0 TOFU), GDI Uniscribe `ScriptShape`/`ScriptPlace`/`DrawTextW` 0 TOFU 및 OFF 정화, `HKCU` 언훅 `FontCache` ON/OFF 검증 모두 통과 |
+| **실시간 시스템 UI 103기호 전수 감사 (`sysui_symbol_audit.exe`)** | **`DWrite.dll`(훅/언훅)·`DWriteCore.dll`(훅/언훅, 기본 & WinUI 커스텀 폴백)·GDI/Uniscribe `ScriptShape`** 전 파이프라인(16개 Windows 11 시스템 UI 폰트 × 103기호) **TOFU 0개(100% 출력)** 실증 |
+| **WPF(`RaiDrive`) · WebView2 호환성 재검증** | 신규 `saeot_hook64.dll` 주입 상태에서 `.NET 4.8`, `.NET 8.0`, `pack://` + `EmbeddedBrowserWebView.dll` 동시 로드 모두 `CONTENT_RENDERED_OK` · `EXIT=0` · `HKCU` 잔여 0개 확인 |

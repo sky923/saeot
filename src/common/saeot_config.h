@@ -71,8 +71,13 @@ SaeotConfig ResetConfigToDefaults(bool saveToDisk = true);
 // Returns true if the process name (case-insensitive, basename like "dwm.exe") must never be hooked/injected.
 bool IsAntiCheatProcessName(const std::wstring& procNameLower);
 bool IsAntiCheatProtectedImagePath(const std::wstring& fullExePath);
-bool IsGpuOverlayProcessName(const std::wstring& procNameLower);
-bool IsGpuOverlayProtectedImagePath(const std::wstring& fullExePath);
+// Pure headless GPU driver containers/telemetry/hook-loaders with ZERO UI text (excluded from injection).
+bool IsHeadlessGpuDriverDaemonName(const std::wstring& procNameLower);
+// Interactive GPU companion/overlay/CEF GUI apps (NVIDIA App, NVIDIA Overlay, AMD Adrenalin,
+// Intel Arc Control, RTSS, MSI Afterburner): NOT excluded — injected in Safe Font-Only Mode
+// (GDI + DirectWrite + GDI+ active; D2D/CreateProcess/Titlebar hooks skipped to prevent DXGI/CEF conflicts).
+bool IsGpuOverlayOrCefUiProcessName(const std::wstring& procNameLower);
+bool IsGpuOverlayOrCefUiImagePath(const std::wstring& fullExePath);
 bool IsMandatoryExcludedProcess(const std::wstring& procNameLower);
 bool IsProcessExcluded(const std::wstring& procNameLower, const std::vector<std::wstring>& userExclusions);
 

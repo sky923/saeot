@@ -23,27 +23,47 @@ using FnPolyTextOutW = BOOL(WINAPI*)(HDC, const POLYTEXTW*, int);
 using FnScriptTextOut = HRESULT(WINAPI*)(
     const HDC, SCRIPT_CACHE*, int, int, UINT, const RECT*, const SCRIPT_ANALYSIS*,
     const WCHAR*, int, const WORD*, int, const int*, const int*, const GOFFSET*);
+using FnScriptShape = HRESULT(WINAPI*)(
+    HDC, SCRIPT_CACHE*, const WCHAR*, int, int, SCRIPT_ANALYSIS*,
+    WORD*, WORD*, SCRIPT_VISATTR*, int*);
+using FnScriptShapeOpenType = HRESULT(WINAPI*)(
+    HDC, SCRIPT_CACHE*, SCRIPT_ANALYSIS*, OPENTYPE_TAG, OPENTYPE_TAG,
+    int*, TEXTRANGE_PROPERTIES**, int, const WCHAR*, int, int,
+    WORD*, SCRIPT_CHARPROP*, WORD*, SCRIPT_GLYPHPROP*, int*);
+using FnScriptPlace = HRESULT(WINAPI*)(
+    HDC, SCRIPT_CACHE*, const WORD*, int, const SCRIPT_VISATTR*, SCRIPT_ANALYSIS*,
+    int*, GOFFSET*, ABC*);
+using FnScriptPlaceOpenType = HRESULT(WINAPI*)(
+    HDC, SCRIPT_CACHE*, SCRIPT_ANALYSIS*, OPENTYPE_TAG, OPENTYPE_TAG,
+    int*, TEXTRANGE_PROPERTIES**, int, const WCHAR*, WORD*, SCRIPT_CHARPROP*, int,
+    const WORD*, const SCRIPT_GLYPHPROP*, int, int*, GOFFSET*, ABC*);
+using FnScriptFreeCache = HRESULT(WINAPI*)(SCRIPT_CACHE*);
 using FnGetGlyphOutlineW = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
 using FnGetGlyphOutlineA = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
 using FnGetFontData      = DWORD(WINAPI*)(HDC, DWORD, DWORD, PVOID, DWORD);
 
-static FnExtTextOutW      g_origExtTextOutW_Full     = nullptr;
-static FnExtTextOutA      g_origExtTextOutA_Full     = nullptr;
-static FnExtTextOutW      g_origExtTextOutW_Gdi      = nullptr;
-static FnExtTextOutA      g_origExtTextOutA_Gdi      = nullptr;
-static FnTextOutW         g_origTextOutW_Full        = nullptr;
-static FnTextOutA         g_origTextOutA_Full        = nullptr;
-static FnTextOutW         g_origTextOutW_Gdi         = nullptr;
-static FnTextOutA         g_origTextOutA_Gdi         = nullptr;
-static FnPolyTextOutW     g_origPolyTextOutW_Full    = nullptr;
-static FnPolyTextOutW     g_origPolyTextOutW_Gdi     = nullptr;
-static FnScriptTextOut    g_origScriptTextOut        = nullptr;
-static FnGetGlyphOutlineW g_origGetGlyphOutlineW_Full = nullptr;
-static FnGetGlyphOutlineA g_origGetGlyphOutlineA_Full = nullptr;
-static FnGetGlyphOutlineW g_origGetGlyphOutlineW_Gdi  = nullptr;
-static FnGetGlyphOutlineA g_origGetGlyphOutlineA_Gdi  = nullptr;
-static FnGetFontData      g_origGetFontData_Full      = nullptr;
-static FnGetFontData      g_origGetFontData_Gdi       = nullptr;
+static FnExtTextOutW         g_origExtTextOutW_Full      = nullptr;
+static FnExtTextOutA         g_origExtTextOutA_Full      = nullptr;
+static FnExtTextOutW         g_origExtTextOutW_Gdi       = nullptr;
+static FnExtTextOutA         g_origExtTextOutA_Gdi       = nullptr;
+static FnTextOutW            g_origTextOutW_Full         = nullptr;
+static FnTextOutA            g_origTextOutA_Full         = nullptr;
+static FnTextOutW            g_origTextOutW_Gdi          = nullptr;
+static FnTextOutA            g_origTextOutA_Gdi          = nullptr;
+static FnPolyTextOutW        g_origPolyTextOutW_Full     = nullptr;
+static FnPolyTextOutW        g_origPolyTextOutW_Gdi      = nullptr;
+static FnScriptTextOut       g_origScriptTextOut         = nullptr;
+static FnScriptShape         g_origScriptShape           = nullptr;
+static FnScriptShapeOpenType g_origScriptShapeOpenType   = nullptr;
+static FnScriptPlace         g_origScriptPlace           = nullptr;
+static FnScriptPlaceOpenType g_origScriptPlaceOpenType   = nullptr;
+static FnScriptFreeCache     g_origScriptFreeCache       = nullptr;
+static FnGetGlyphOutlineW    g_origGetGlyphOutlineW_Full = nullptr;
+static FnGetGlyphOutlineA    g_origGetGlyphOutlineA_Full = nullptr;
+static FnGetGlyphOutlineW    g_origGetGlyphOutlineW_Gdi  = nullptr;
+static FnGetGlyphOutlineA    g_origGetGlyphOutlineA_Gdi  = nullptr;
+static FnGetFontData         g_origGetFontData_Full      = nullptr;
+static FnGetFontData         g_origGetFontData_Gdi       = nullptr;
 
 static void* g_targetExtTextOutW_Full      = nullptr;
 static void* g_targetExtTextOutA_Full      = nullptr;
@@ -56,6 +76,11 @@ static void* g_targetTextOutA_Gdi          = nullptr;
 static void* g_targetPolyTextOutW_Full     = nullptr;
 static void* g_targetPolyTextOutW_Gdi      = nullptr;
 static void* g_targetScriptTextOut         = nullptr;
+static void* g_targetScriptShape           = nullptr;
+static void* g_targetScriptShapeOpenType   = nullptr;
+static void* g_targetScriptPlace           = nullptr;
+static void* g_targetScriptPlaceOpenType   = nullptr;
+static void* g_targetScriptFreeCache       = nullptr;
 static void* g_targetGetGlyphOutlineW_Full = nullptr;
 static void* g_targetGetGlyphOutlineA_Full = nullptr;
 static void* g_targetGetGlyphOutlineW_Gdi  = nullptr;
@@ -200,13 +225,84 @@ struct CachedGdiFontInfo {
     bool     isSymbolCharset = false;
     bool     isRasterFont = false;
     bool     isSaeotSymbolsFace = false;
+    bool     isSegoeUiSymbol = false;
     bool     isKbdFallbackFont = false;
+    bool     isIconFont = false;
     bool     supported = false;
+};
+
+// ============================================================================
+// Uniscribe Sentinel Glyph Codec for Cross-OS Saeot Symbols
+// Win32 System UIs (DrawTextW, DrawThemeTextEx, Explorer, ComCtl32, Menus,
+// MessageBox, RichEdit, WinForms) shape text via Uniscribe ScriptShape* ->
+// ScriptPlace* -> ScriptTextOut -> ExtTextOutW(ETO_GLYPH_INDEX). Because GDI
+// reads stock C:\Windows\Fonts directly (without HKLM\FontLink modification),
+// missing PUA/Apple/Nintendo/Linux symbols become GID=0 (.notdef) BEFORE draw!
+// Encoding missing/ugly-fallback Saeot Symbols as deterministic sentinel GIDs
+// [0xFD00..0xFDFD] (+ 0xFDFE zero-width surrogate tail) carries exact symbol
+// identity & advance widths seamlessly across ScriptShape -> ScriptPlace ->
+// ScriptTextOut/ExtTextOutW, while sanitizing back to 0 if saeot is disabled!
+// ============================================================================
+static constexpr uint16_t kSaeotSentinelBase = 0xFD00u;
+static constexpr uint16_t kSaeotSentinelMax  = 0xFDFDu;
+static constexpr uint16_t kSaeotSentinelZero = 0xFDFEu;
+
+struct SaeotSentinelCodec {
+    std::vector<uint32_t> codepoints;
+    std::unordered_map<uint32_t, uint16_t> cpToSentinel;
+
+    SaeotSentinelCodec() {
+        codepoints = GetAllSaeotSymbolCodepoints();
+        const size_t limit = std::min<size_t>(codepoints.size(), static_cast<size_t>(kSaeotSentinelMax - kSaeotSentinelBase + 1u));
+        codepoints.resize(limit);
+        cpToSentinel.reserve(limit * 2u);
+        for (size_t i = 0; i < limit; ++i) {
+            cpToSentinel.emplace(codepoints[i], static_cast<uint16_t>(kSaeotSentinelBase + i));
+        }
+    }
+};
+
+static const SaeotSentinelCodec& GetSaeotSentinelCodec() {
+    static const SaeotSentinelCodec s_codec;
+    return s_codec;
+}
+
+static inline bool IsSaeotSentinelGlyph(uint32_t gidx) noexcept {
+    return gidx >= kSaeotSentinelBase && gidx <= kSaeotSentinelZero;
+}
+
+static inline uint16_t EncodeSaeotSentinelGlyph(uint32_t cp) {
+    const auto& codec = GetSaeotSentinelCodec();
+    auto it = codec.cpToSentinel.find(cp);
+    return (it != codec.cpToSentinel.end()) ? it->second : 0u;
+}
+
+static inline uint32_t DecodeSaeotSentinelGlyph(uint32_t gidx) noexcept {
+    if (gidx < kSaeotSentinelBase || gidx > kSaeotSentinelMax) return 0u;
+    const auto& codec = GetSaeotSentinelCodec();
+    const size_t idx = static_cast<size_t>(gidx - kSaeotSentinelBase);
+    return (idx < codec.codepoints.size()) ? codec.codepoints[idx] : 0u;
+}
+
+static inline bool HasAnySaeotSentinel(const WORD* glyphs, int count) noexcept {
+    if (!glyphs || count <= 0) return false;
+    for (int i = 0; i < count; ++i) {
+        if (IsSaeotSentinelGlyph(glyphs[i])) return true;
+    }
+    return false;
+}
+
+struct CachedScriptFontMeta {
+    CachedGdiFontInfo fontInfo{};
+    float             scaleX   = 1.0f;
+    float             effPpemX = 0.0f;
+    float             effPpemY = 0.0f;
 };
 
 static std::mutex g_gdiFontCacheMutex;
 static std::unordered_map<HFONT, CachedGdiFontInfo> g_gdiFontCache;
 static std::unordered_map<uint64_t, uint64_t> g_gdiFaceKeyByMeta;
+static std::unordered_map<SCRIPT_CACHE, CachedScriptFontMeta> g_scriptCacheFontMeta;
 
 static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& outTm) {
     HFONT hFont = static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT));
@@ -302,11 +398,27 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
         effectiveFaceName = realizedFace;
     }
     info.isSaeotSymbolsFace = (_wcsicmp(effectiveFaceName, kSaeotSymbolsFamilyName) == 0);
+    info.isSegoeUiSymbol = (_wcsicmp(effectiveFaceName, L"Segoe UI Symbol") == 0);
     info.isKbdFallbackFont =
-        (_wcsicmp(effectiveFaceName, L"Segoe UI Symbol") == 0) ||
+        info.isSegoeUiSymbol ||
+        (_wcsicmp(effectiveFaceName, L"Segoe UI Emoji") == 0) ||
         (_wcsicmp(effectiveFaceName, L"Cambria Math") == 0) ||
         (_wcsicmp(effectiveFaceName, L"MS Gothic") == 0) ||
-        (_wcsicmp(effectiveFaceName, L"MS UI Gothic") == 0);
+        (_wcsicmp(effectiveFaceName, L"MS UI Gothic") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Yu Gothic") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Yu Gothic UI") == 0);
+    info.isIconFont =
+        info.isSymbolCharset ||
+        (_wcsicmp(effectiveFaceName, L"Segoe Fluent Icons") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Segoe MDL2 Assets") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Segoe Boot Semilight") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Hololens MDL2 Assets") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Marlett") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Webdings") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Wingdings") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Wingdings 2") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Wingdings 3") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Symbol") == 0);
 
     // Read GDI's exact 54-byte 'head' table (~200ns, zero alloc) so TTC sub-faces (Gulim/Dotum/Batang)
     // and transient Uniscribe fallback HFONTs (e.g. Segoe UI Emoji 12.9MB / Malgun Gothic 11MB in conhost.exe)
@@ -620,12 +732,39 @@ static bool RenderGdiTextCore_Impl(
         if (isGlyphIndex) {
             gidx = static_cast<uint32_t>(lpString[i]);
 
-            // CRITICAL LEGACY WIN32 UI FIX:
+            // 1. Decode Saeot Symbols sentinels emitted by Hook_ScriptShape* (zero-width tail skips cleanly!)
+            if (gidx == kSaeotSentinelZero) {
+                if (lpDx) {
+                    if (isPdy) {
+                        penX += static_cast<float>(lpDx[i * 2]) * scaleX + static_cast<float>(lpDx[i * 2 + 1]) * shearM21;
+                        penY += static_cast<float>(lpDx[i * 2 + 1]) * scaleY;
+                    } else {
+                        penX += static_cast<float>(lpDx[i]) * scaleX;
+                    }
+                }
+                continue;
+            }
+            if (uint32_t sentinelCp = DecodeSaeotSentinelGlyph(gidx)) {
+                uint64_t symFace = engine.EnsureSaeotSymbolsFallbackFace();
+                if (symFace != 0) {
+                    uint32_t symGidx = engine.GetGlyphIndex(symFace, sentinelCp);
+                    if (symGidx != 0) {
+                        activeFace = symFace;
+                        gidx = symGidx;
+                    } else {
+                        gidx = 0;
+                    }
+                } else {
+                    gidx = 0;
+                }
+            }
+
+            // 2. CRITICAL LEGACY WIN32 UI FIX:
             // When DrawTextW / ScriptTextOut / ComCtl32 / User32 shapes emojis via Uniscribe,
             // Windows GDI FontLink often routes emojis to monochrome 'Segoe UI Symbol' or monochrome
             // glyphs in 'Segoe UI'/'Malgun Gothic'! Reverse-map emoji glyph indices and upgrade
             // them to full-color Apple Color Emoji / Windows 11 COLRv1 seguiemj.ttf!
-            if (allowColor && !faceIsColor && !isSingleGlyphAlphaMask && gidx != 0) {
+            if (activeFace == fontInfo.faceKey && allowColor && !faceIsColor && !isSingleGlyphAlphaMask && gidx != 0) {
                 uint32_t emojiCp = engine.LookupEmojiCodepointForGlyph(fontInfo.faceKey, gidx);
                 if (emojiCp != 0) {
                     uint64_t emFace = getSystemEmojiFace();
@@ -639,15 +778,18 @@ static bool RenderGdiTextCore_Impl(
                 }
             }
 
-            // Upgrade ugly Uniscribe/DrawTextW monochrome fallback glyphs for Apple Keyboard symbols
-            // (e.g. Segoe UI Symbol ⌘⌥⌃⇧⌫⌦⎋⏻) to crisp macOS-style "Saeot Symbols" vectors!
-            if (activeFace == fontInfo.faceKey && fontInfo.isKbdFallbackFont &&
-                !fontInfo.isSymbolCharset && !fontInfo.isSaeotSymbolsFace && !isSingleGlyphAlphaMask && gidx != 0) {
-                uint32_t kbdCp = engine.LookupSaeotKeyboardCodepointForGlyph(fontInfo.faceKey, gidx);
-                if (kbdCp != 0) {
+            // 3. Upgrade pre-shaped Uniscribe/DrawTextW monochrome fallback glyphs:
+            //    - Segoe UI Symbol: overlaps 60 Nintendo PUA + 28 Apple Keyboard codepoints -> upgrade ALL!
+            //    - Cambria Math / MS Gothic / Yu Gothic / Segoe UI Emoji: upgrade the 28 Apple Keyboard symbols!
+            if (activeFace == fontInfo.faceKey && (fontInfo.isSegoeUiSymbol || fontInfo.isKbdFallbackFont) &&
+                !fontInfo.isIconFont && !fontInfo.isSaeotSymbolsFace && !isSingleGlyphAlphaMask && gidx != 0) {
+                uint32_t symCp = fontInfo.isSegoeUiSymbol
+                    ? engine.LookupSaeotSymbolCodepointForGlyph(fontInfo.faceKey, gidx)
+                    : engine.LookupSaeotKeyboardCodepointForGlyph(fontInfo.faceKey, gidx);
+                if (symCp != 0) {
                     uint64_t symFace = engine.EnsureSaeotSymbolsFallbackFace();
                     if (symFace != 0) {
-                        uint32_t symGidx = engine.GetGlyphIndex(symFace, kbdCp);
+                        uint32_t symGidx = engine.GetGlyphIndex(symFace, symCp);
                         if (symGidx != 0) {
                             activeFace = symFace;
                             gidx = symGidx;
@@ -783,7 +925,23 @@ static bool RenderGdiTextCore_Impl(
                         }
                     }
                 } else {
-                    const bool preferSaeotSymbol = !nextIsEmojiVS && IsSaeotSymbolCodepoint(cp);
+                    const SaeotSymbolCategory symCat = ClassifySaeotSymbol(cp);
+                    const bool preferSaeotSymbol = !nextIsEmojiVS && (symCat != SaeotSymbolCategory::None);
+                    // Upgrade ugly/overlapping Segoe UI Symbol (Nintendo PUA + Apple Keyboard) and
+                    // monochrome keyboard fallback fonts directly to Saeot Symbols on non-glyph-index calls too!
+                    if (preferSaeotSymbol && !fontInfo.isIconFont && !fontInfo.isSaeotSymbolsFace &&
+                        (gidx == 0 ||
+                         fontInfo.isSegoeUiSymbol ||
+                         (fontInfo.isKbdFallbackFont && symCat == SaeotSymbolCategory::AppleKeyboard))) {
+                        uint64_t symFace = engine.EnsureSaeotSymbolsFallbackFace();
+                        if (symFace != 0) {
+                            uint32_t symGidx = engine.GetGlyphIndex(symFace, cp);
+                            if (symGidx != 0) {
+                                activeFace = symFace;
+                                gidx = symGidx;
+                            }
+                        }
+                    }
                     if (!preferSaeotSymbol && allowColor && !faceIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
                         // macOS-style automatic color emoji fallback cascade for legacy GDI apps
                         uint64_t emFace = getSystemEmojiFace();
@@ -1313,6 +1471,17 @@ static BOOL WINAPI Dispatch_ExtTextOutW(
             state.RecordFaultAndTripBreaker(L"GDI::ExtTextOutW", exCode);
         }
     }
+    // Never pass Saeot sentinel GIDs [0xFD00..0xFDFE] to native GDI if saeot was toggled OFF
+    // or RenderGdiTextCore_Impl fell back (e.g. metafile/printer/rotated DC)!
+    if ((options & ETO_GLYPH_INDEX) && lpString && c > 0 && c <= 8192 &&
+        HasAnySaeotSentinel(reinterpret_cast<const WORD*>(lpString), static_cast<int>(c))) {
+        std::vector<WORD> sanitized(c);
+        const WORD* raw = reinterpret_cast<const WORD*>(lpString);
+        for (UINT i = 0; i < c; ++i) {
+            sanitized[i] = IsSaeotSentinelGlyph(raw[i]) ? 0u : raw[i];
+        }
+        return origFn(hdc, x, y, options, lprect, reinterpret_cast<LPCWSTR>(sanitized.data()), c, lpDx);
+    }
     return origFn(hdc, x, y, options, lprect, lpString, c, lpDx);
 }
 
@@ -1445,6 +1614,343 @@ static BOOL WINAPI Hook_PolyTextOutW_Gdi(HDC hdc, const POLYTEXTW* ppt, int nstr
 }
 
 // ============================================================================
+// Uniscribe ScriptShape / ScriptShapeOpenType / ScriptPlace / ScriptPlaceOpenType
+// / ScriptFreeCache Hooks (gdi32full.dll / usp10.dll)
+// Carries cross-OS Saeot Symbols cleanly through DrawTextW, DrawThemeTextEx,
+// Explorer, Menus, Dialogs, ListView, TreeView, ComCtl32, RichEdit, WinForms!
+// ============================================================================
+static bool RunContainsAnySaeotSymbol(const WCHAR* chars, int cChars) noexcept {
+    if (!chars || cChars <= 0) return false;
+    for (int i = 0; i < cChars; ++i) {
+        uint32_t cp = static_cast<uint32_t>(chars[i]);
+        if (cp >= 0xD800u && cp <= 0xDBFFu && (i + 1) < cChars) {
+            uint32_t lo = static_cast<uint32_t>(chars[i + 1]);
+            if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                ++i;
+            }
+        }
+        if (IsSaeotSymbolCodepoint(cp)) return true;
+    }
+    return false;
+}
+
+static bool ResolveScriptFontMeta(HDC hdc, SCRIPT_CACHE* psc, CachedScriptFontMeta& outMeta) {
+    if (hdc) {
+        CachedGdiFontInfo fi{};
+        TEXTMETRICW tm{};
+        if (ResolveGdiFont(hdc, fi, tm)) {
+            float sx = 1.0f, sy = 1.0f;
+            if (GetGraphicsMode(hdc) == GM_ADVANCED) {
+                XFORM xf{};
+                if (GetWorldTransform(hdc, &xf) && xf.eM11 > 0.001f && xf.eM22 > 0.001f) {
+                    sx = xf.eM11;
+                    sy = xf.eM22;
+                }
+            }
+            outMeta.fontInfo = fi;
+            outMeta.scaleX   = sx;
+            outMeta.effPpemX = fi.ppemX * sx;
+            outMeta.effPpemY = fi.ppem  * sy;
+            if (psc && *psc) {
+                std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
+                if (g_scriptCacheFontMeta.size() > 512) {
+                    g_scriptCacheFontMeta.clear();
+                }
+                g_scriptCacheFontMeta[*psc] = outMeta;
+            }
+            return true;
+        }
+    }
+    if (psc && *psc) {
+        std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
+        auto it = g_scriptCacheFontMeta.find(*psc);
+        if (it != g_scriptCacheFontMeta.end() &&
+            (!it->second.fontInfo.supported || it->second.fontInfo.isRasterFont ||
+             GetGlobalEngine().HasFace(it->second.fontInfo.faceKey))) {
+            outMeta = it->second;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void PatchScriptShapeForSaeotSymbols_Impl(
+    HDC hdc,
+    SCRIPT_CACHE* psc,
+    const WCHAR* pwcChars,
+    int cChars,
+    const SCRIPT_ANALYSIS* psa,
+    WORD* pwOutGlyphs,
+    const WORD* pwLogClust,
+    SCRIPT_VISATTR* psva,
+    SCRIPT_GLYPHPROP* pGlyphProps,
+    int cGlyphs)
+{
+    if (!pwcChars || cChars <= 0 || !psa || psa->fNoGlyphIndex != 0 ||
+        !pwOutGlyphs || !pwLogClust || cGlyphs <= 0 || cGlyphs > 8192) {
+        return;
+    }
+
+    CachedScriptFontMeta meta{};
+    if (!ResolveScriptFontMeta(hdc, psc, meta)) {
+        return;
+    }
+    const auto& fi = meta.fontInfo;
+    if (!fi.supported || fi.isRasterFont || fi.isIconFont || fi.isSaeotSymbolsFace) {
+        return;
+    }
+
+    auto& engine = GetGlobalEngine();
+    if (engine.GetFaceGlyphCount(fi.faceKey) >= kSaeotSentinelBase) {
+        return;
+    }
+
+    for (int i = 0; i < cChars; ++i) {
+        uint32_t cp = static_cast<uint32_t>(pwcChars[i]);
+        int unitLen = 1;
+        if (cp >= 0xD800u && cp <= 0xDBFFu && (i + 1) < cChars) {
+            uint32_t lo = static_cast<uint32_t>(pwcChars[i + 1]);
+            if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                unitLen = 2;
+            }
+        }
+
+        const SaeotSymbolCategory cat = ClassifySaeotSymbol(cp);
+        if (cat == SaeotSymbolCategory::None) {
+            if (unitLen == 2) ++i;
+            continue;
+        }
+        // Respect explicit color emoji variation selector U+FE0F on non-PUA keyboard symbols (⌨️, ⏏️)
+        if (cat == SaeotSymbolCategory::AppleKeyboard && (i + unitLen) < cChars && pwcChars[i + unitLen] == 0xFE0Fu) {
+            if (unitLen == 2) ++i;
+            continue;
+        }
+
+        const WORD g0 = pwLogClust[i];
+        if (g0 >= static_cast<WORD>(cGlyphs)) {
+            if (unitLen == 2) ++i;
+            continue;
+        }
+
+        const bool missingInFace = (pwOutGlyphs[g0] == 0u) || (engine.GetGlyphIndex(fi.faceKey, cp) == 0u);
+        const bool shouldUpgrade =
+            missingInFace ||
+            fi.isSegoeUiSymbol ||
+            (fi.isKbdFallbackFont && cat == SaeotSymbolCategory::AppleKeyboard);
+
+        if (shouldUpgrade) {
+            const uint16_t sentinel = EncodeSaeotSentinelGlyph(cp);
+            if (sentinel != 0u) {
+                pwOutGlyphs[g0] = sentinel;
+                if (psva)        psva[g0].fZeroWidth = 0;
+                if (pGlyphProps) pGlyphProps[g0].sva.fZeroWidth = 0;
+
+                // If Uniscribe emitted a 2nd missing glyph for the low surrogate of a supplementary
+                // PUA symbol (U+F0035 Apple Logo / U+F033D Linux Tux), silence it with zero-width tail!
+                if (unitLen == 2) {
+                    const WORD g1 = pwLogClust[i + 1];
+                    if (g1 != g0 && g1 < static_cast<WORD>(cGlyphs) && pwOutGlyphs[g1] == 0u) {
+                        pwOutGlyphs[g1] = kSaeotSentinelZero;
+                        if (psva)        psva[g1].fZeroWidth = 1;
+                        if (pGlyphProps) pGlyphProps[g1].sva.fZeroWidth = 1;
+                    }
+                }
+            }
+        }
+
+        if (unitLen == 2) ++i;
+    }
+}
+
+static void SafePatchScriptShape(
+    HDC hdc, SCRIPT_CACHE* psc, const WCHAR* pwcChars, int cChars,
+    const SCRIPT_ANALYSIS* psa, WORD* pwOutGlyphs, const WORD* pwLogClust,
+    SCRIPT_VISATTR* psva, SCRIPT_GLYPHPROP* pGlyphProps, int cGlyphs) noexcept
+{
+    __try {
+        PatchScriptShapeForSaeotSymbols_Impl(
+            hdc, psc, pwcChars, cChars, psa, pwOutGlyphs, pwLogClust, psva, pGlyphProps, cGlyphs);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        // Never allow shaping hook faults to disturb Win32 layout
+    }
+}
+
+static void PatchScriptPlaceForSaeotSymbols_Impl(
+    HDC hdc,
+    SCRIPT_CACHE* psc,
+    const WORD* pwGlyphs,
+    int cGlyphs,
+    int* piAdvance,
+    GOFFSET* pGoffset,
+    ABC* pABC)
+{
+    if (!pwGlyphs || cGlyphs <= 0 || !piAdvance) return;
+
+    CachedScriptFontMeta meta{};
+    const bool hasMeta = ResolveScriptFontMeta(hdc, psc, meta);
+    auto& engine = GetGlobalEngine();
+    uint64_t symFace = hasMeta ? engine.EnsureSaeotSymbolsFallbackFace() : 0u;
+    const float scaleX = (hasMeta && meta.scaleX > 0.001f) ? meta.scaleX : 1.0f;
+
+    int deltaTotal = 0;
+    for (int i = 0; i < cGlyphs; ++i) {
+        const WORD g = pwGlyphs[i];
+        if (g == kSaeotSentinelZero) {
+            deltaTotal += (0 - piAdvance[i]);
+            piAdvance[i] = 0;
+            if (pGoffset) {
+                pGoffset[i].du = 0;
+                pGoffset[i].dv = 0;
+            }
+        } else if (uint32_t cp = DecodeSaeotSentinelGlyph(g)) {
+            if (hasMeta && symFace != 0u && meta.effPpemX > 0.5f && meta.effPpemY > 0.5f) {
+                uint32_t symGidx = engine.GetGlyphIndex(symFace, cp);
+                if (symGidx != 0u) {
+                    if (auto cg = engine.RasterizeGlyph(symFace, symGidx, meta.effPpemX, meta.effPpemY,
+                                                        0.0f, kSynthNone, false)) {
+                        int newAdv = std::max(1, static_cast<int>(std::lround(
+                            (static_cast<float>(cg->advanceX26_6) / 64.0f) / scaleX)));
+                        deltaTotal += (newAdv - piAdvance[i]);
+                        piAdvance[i] = newAdv;
+                        if (pGoffset) {
+                            pGoffset[i].du = 0;
+                            pGoffset[i].dv = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (pABC && deltaTotal != 0) {
+        int newB = static_cast<int>(pABC->abcB) + deltaTotal;
+        pABC->abcB = static_cast<UINT>(std::max(0, newB));
+    }
+}
+
+static void SafePatchScriptPlace(
+    HDC hdc, SCRIPT_CACHE* psc, const WORD* pwGlyphs, int cGlyphs,
+    int* piAdvance, GOFFSET* pGoffset, ABC* pABC) noexcept
+{
+    __try {
+        PatchScriptPlaceForSaeotSymbols_Impl(hdc, psc, pwGlyphs, cGlyphs, piAdvance, pGoffset, pABC);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+static HRESULT WINAPI Hook_ScriptShape(
+    HDC hdc, SCRIPT_CACHE* psc, const WCHAR* pwcChars, int cChars, int cMaxGlyphs,
+    SCRIPT_ANALYSIS* psa, WORD* pwOutGlyphs, WORD* pwLogClust, SCRIPT_VISATTR* psva, int* pcGlyphs)
+{
+    HRESULT hr = g_origScriptShape(hdc, psc, pwcChars, cChars, cMaxGlyphs, psa, pwOutGlyphs, pwLogClust, psva, pcGlyphs);
+    if (SUCCEEDED(hr) && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive() &&
+        pcGlyphs && *pcGlyphs > 0 && RunContainsAnySaeotSymbol(pwcChars, cChars)) {
+        ReentrancyGuard guard;
+        SafePatchScriptShape(hdc, psc, pwcChars, cChars, psa, pwOutGlyphs, pwLogClust, psva, nullptr, *pcGlyphs);
+    } else if (SUCCEEDED(hr) && hdc && psc && *psc && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
+        // Warm SCRIPT_CACHE -> font metadata lazily only if hdc was provided and not yet mapped
+        bool known = false;
+        {
+            std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
+            known = (g_scriptCacheFontMeta.find(*psc) != g_scriptCacheFontMeta.end());
+        }
+        if (!known) {
+            ReentrancyGuard guard;
+            CachedScriptFontMeta dummy{};
+            ResolveScriptFontMeta(hdc, psc, dummy);
+        }
+    }
+    return hr;
+}
+
+static HRESULT WINAPI Hook_ScriptShapeOpenType(
+    HDC hdc, SCRIPT_CACHE* psc, SCRIPT_ANALYSIS* psa, OPENTYPE_TAG tagScript, OPENTYPE_TAG tagLangSys,
+    int* rcRangeChars, TEXTRANGE_PROPERTIES** rpRangeProperties, int cRanges,
+    const WCHAR* pwcChars, int cChars, int cMaxGlyphs,
+    WORD* pwLogClust, SCRIPT_CHARPROP* pCharProps, WORD* pwOutGlyphs, SCRIPT_GLYPHPROP* pOutGlyphProps, int* pcGlyphs)
+{
+    HRESULT hr = g_origScriptShapeOpenType(
+        hdc, psc, psa, tagScript, tagLangSys, rcRangeChars, rpRangeProperties, cRanges,
+        pwcChars, cChars, cMaxGlyphs, pwLogClust, pCharProps, pwOutGlyphs, pOutGlyphProps, pcGlyphs);
+    if (SUCCEEDED(hr) && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive() &&
+        pcGlyphs && *pcGlyphs > 0 && RunContainsAnySaeotSymbol(pwcChars, cChars)) {
+        ReentrancyGuard guard;
+        SafePatchScriptShape(hdc, psc, pwcChars, cChars, psa, pwOutGlyphs, pwLogClust, nullptr, pOutGlyphProps, *pcGlyphs);
+    } else if (SUCCEEDED(hr) && hdc && psc && *psc && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
+        bool known = false;
+        {
+            std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
+            known = (g_scriptCacheFontMeta.find(*psc) != g_scriptCacheFontMeta.end());
+        }
+        if (!known) {
+            ReentrancyGuard guard;
+            CachedScriptFontMeta dummy{};
+            ResolveScriptFontMeta(hdc, psc, dummy);
+        }
+    }
+    return hr;
+}
+
+static HRESULT WINAPI Hook_ScriptPlace(
+    HDC hdc, SCRIPT_CACHE* psc, const WORD* pwGlyphs, int cGlyphs,
+    const SCRIPT_VISATTR* psva, SCRIPT_ANALYSIS* psa, int* piAdvance, GOFFSET* pGoffset, ABC* pABC)
+{
+    if (!ReentrancyGuard::IsInsideHook() && pwGlyphs && cGlyphs > 0 && cGlyphs <= 8192 &&
+        HasAnySaeotSentinel(pwGlyphs, cGlyphs)) {
+        std::vector<WORD> clean(static_cast<size_t>(cGlyphs));
+        for (int i = 0; i < cGlyphs; ++i) {
+            clean[i] = IsSaeotSentinelGlyph(pwGlyphs[i]) ? 0u : pwGlyphs[i];
+        }
+        HRESULT hr = g_origScriptPlace(hdc, psc, clean.data(), cGlyphs, psva, psa, piAdvance, pGoffset, pABC);
+        if (SUCCEEDED(hr) && GetHookState().IsGdiActive()) {
+            ReentrancyGuard guard;
+            SafePatchScriptPlace(hdc, psc, pwGlyphs, cGlyphs, piAdvance, pGoffset, pABC);
+        }
+        return hr;
+    }
+    return g_origScriptPlace(hdc, psc, pwGlyphs, cGlyphs, psva, psa, piAdvance, pGoffset, pABC);
+}
+
+static HRESULT WINAPI Hook_ScriptPlaceOpenType(
+    HDC hdc, SCRIPT_CACHE* psc, SCRIPT_ANALYSIS* psa, OPENTYPE_TAG tagScript, OPENTYPE_TAG tagLangSys,
+    int* rcRangeChars, TEXTRANGE_PROPERTIES** rpRangeProperties, int cRanges,
+    const WCHAR* pwcChars, WORD* pwLogClust, SCRIPT_CHARPROP* pCharProps, int cChars,
+    const WORD* pwGlyphs, const SCRIPT_GLYPHPROP* pGlyphProps, int cGlyphs,
+    int* piAdvance, GOFFSET* pGoffset, ABC* pABC)
+{
+    if (!ReentrancyGuard::IsInsideHook() && pwGlyphs && cGlyphs > 0 && cGlyphs <= 8192 &&
+        HasAnySaeotSentinel(pwGlyphs, cGlyphs)) {
+        std::vector<WORD> clean(static_cast<size_t>(cGlyphs));
+        for (int i = 0; i < cGlyphs; ++i) {
+            clean[i] = IsSaeotSentinelGlyph(pwGlyphs[i]) ? 0u : pwGlyphs[i];
+        }
+        HRESULT hr = g_origScriptPlaceOpenType(
+            hdc, psc, psa, tagScript, tagLangSys, rcRangeChars, rpRangeProperties, cRanges,
+            pwcChars, pwLogClust, pCharProps, cChars, clean.data(), pGlyphProps, cGlyphs,
+            piAdvance, pGoffset, pABC);
+        if (SUCCEEDED(hr) && GetHookState().IsGdiActive()) {
+            ReentrancyGuard guard;
+            SafePatchScriptPlace(hdc, psc, pwGlyphs, cGlyphs, piAdvance, pGoffset, pABC);
+        }
+        return hr;
+    }
+    return g_origScriptPlaceOpenType(
+        hdc, psc, psa, tagScript, tagLangSys, rcRangeChars, rpRangeProperties, cRanges,
+        pwcChars, pwLogClust, pCharProps, cChars, pwGlyphs, pGlyphProps, cGlyphs,
+        piAdvance, pGoffset, pABC);
+}
+
+static HRESULT WINAPI Hook_ScriptFreeCache(SCRIPT_CACHE* psc) {
+    if (psc && *psc) {
+        std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
+        g_scriptCacheFontMeta.erase(*psc);
+    }
+    return g_origScriptFreeCache(psc);
+}
+
+// ============================================================================
 // Uniscribe ScriptTextOut Hook (gdi32full.dll / usp10.dll)
 // Intercepts DrawTextW, DrawTextExW, DrawThemeTextEx, Button, Static, Edit,
 // ListView, TreeView, Menu, MessageBox, and all legacy Win32 native UIs!
@@ -1468,6 +1974,7 @@ static HRESULT WINAPI Hook_ScriptTextOut(
     auto& state = GetHookState();
     // Skip logical-order RTL runs (let Uniscribe reorder them safely); handle all visual/LTR/CJK/Emoji runs!
     bool isLogicalRtl = (psa && psa->fRTL && psa->fLogicalOrder);
+    const bool noGlyphIndex = (psa && psa->fNoGlyphIndex != 0);
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive() &&
         hdc && psa && pwGlyphs && cGlyphs > 0 && cGlyphs <= 8192 && !isLogicalRtl)
     {
@@ -1477,7 +1984,6 @@ static HRESULT WINAPI Hook_ScriptTextOut(
         // CRITICAL: When psa->fNoGlyphIndex is set (e.g. Batang/Dotum/Gulim/legacy CJK fonts and
         // SCRIPT_UNDEFINED runs in ChooseFont / SQL Server Profiler / MFC / Win32 controls),
         // pwGlyphs holds RAW UTF-16 character codes rather than glyph indices! Never set ETO_GLYPH_INDEX then.
-        const bool noGlyphIndex = (psa->fNoGlyphIndex != 0);
         UINT opts = (fuOptions & ~(ETO_PDY | ETO_GLYPH_INDEX)) | (noGlyphIndex ? 0u : ETO_GLYPH_INDEX);
         if (SafeInvokeGdiRender(hdc, x, y, opts, lprc,
                                 reinterpret_cast<LPCWSTR>(pwGlyphs),
@@ -1488,6 +1994,14 @@ static HRESULT WINAPI Hook_ScriptTextOut(
         if (exCode != 0) {
             state.RecordFaultAndTripBreaker(L"Uniscribe::ScriptTextOut", exCode);
         }
+    }
+    if (!noGlyphIndex && pwGlyphs && cGlyphs > 0 && cGlyphs <= 8192 && HasAnySaeotSentinel(pwGlyphs, cGlyphs)) {
+        std::vector<WORD> sanitized(static_cast<size_t>(cGlyphs));
+        for (int i = 0; i < cGlyphs; ++i) {
+            sanitized[i] = IsSaeotSentinelGlyph(pwGlyphs[i]) ? 0u : pwGlyphs[i];
+        }
+        return g_origScriptTextOut(hdc, psc, x, y, fuOptions, lprc, psa, pwcReserved,
+                                   iReserved, sanitized.data(), cGlyphs, piAdvance, piJustify, pGoffset);
     }
     return g_origScriptTextOut(hdc, psc, x, y, fuOptions, lprc, psa, pwcReserved,
                                iReserved, pwGlyphs, cGlyphs, piAdvance, piJustify, pGoffset);
@@ -1882,9 +2396,20 @@ bool InstallGdiHooks() {
         CreateAndEnableHook(GetProcAddress(hFull, "GetFontData"), &Hook_GetFontData_Full,
                             reinterpret_cast<void**>(&g_origGetFontData_Full), g_targetGetFontData_Full);
 
-        // Hook Uniscribe ScriptTextOut inside gdi32full.dll (shared with usp10.dll on Windows 11!)
+        // Hook Uniscribe ScriptTextOut / ScriptShape* / ScriptPlace* / ScriptFreeCache inside gdi32full.dll
+        // (shared with usp10.dll on Windows 11!)
         ok |= CreateAndEnableHook(GetProcAddress(hFull, "ScriptTextOut"), &Hook_ScriptTextOut,
                                   reinterpret_cast<void**>(&g_origScriptTextOut), g_targetScriptTextOut);
+        CreateAndEnableHook(GetProcAddress(hFull, "ScriptShape"), &Hook_ScriptShape,
+                            reinterpret_cast<void**>(&g_origScriptShape), g_targetScriptShape);
+        CreateAndEnableHook(GetProcAddress(hFull, "ScriptShapeOpenType"), &Hook_ScriptShapeOpenType,
+                            reinterpret_cast<void**>(&g_origScriptShapeOpenType), g_targetScriptShapeOpenType);
+        CreateAndEnableHook(GetProcAddress(hFull, "ScriptPlace"), &Hook_ScriptPlace,
+                            reinterpret_cast<void**>(&g_origScriptPlace), g_targetScriptPlace);
+        CreateAndEnableHook(GetProcAddress(hFull, "ScriptPlaceOpenType"), &Hook_ScriptPlaceOpenType,
+                            reinterpret_cast<void**>(&g_origScriptPlaceOpenType), g_targetScriptPlaceOpenType);
+        CreateAndEnableHook(GetProcAddress(hFull, "ScriptFreeCache"), &Hook_ScriptFreeCache,
+                            reinterpret_cast<void**>(&g_origScriptFreeCache), g_targetScriptFreeCache);
     }
 
     if (hGdi) {
@@ -1906,12 +2431,31 @@ bool InstallGdiHooks() {
         hookIfDistinct      ("GetFontData",      g_targetGetFontData_Full,      &Hook_GetFontData_Gdi,      reinterpret_cast<void**>(&g_origGetFontData_Gdi),      g_targetGetFontData_Gdi);
     }
 
-    // Fallback: if usp10.dll is loaded separately and ScriptTextOut wasn't found in gdi32full
-    if (!g_targetScriptTextOut) {
-        HMODULE hUsp = GetModuleHandleW(L"usp10.dll");
-        if (hUsp) {
+    // Fallback: if usp10.dll is loaded separately and Uniscribe exports weren't found in gdi32full
+    if (HMODULE hUsp = GetModuleHandleW(L"usp10.dll")) {
+        if (!g_targetScriptTextOut) {
             ok |= CreateAndEnableHook(GetProcAddress(hUsp, "ScriptTextOut"), &Hook_ScriptTextOut,
                                       reinterpret_cast<void**>(&g_origScriptTextOut), g_targetScriptTextOut);
+        }
+        if (!g_targetScriptShape) {
+            CreateAndEnableHook(GetProcAddress(hUsp, "ScriptShape"), &Hook_ScriptShape,
+                                reinterpret_cast<void**>(&g_origScriptShape), g_targetScriptShape);
+        }
+        if (!g_targetScriptShapeOpenType) {
+            CreateAndEnableHook(GetProcAddress(hUsp, "ScriptShapeOpenType"), &Hook_ScriptShapeOpenType,
+                                reinterpret_cast<void**>(&g_origScriptShapeOpenType), g_targetScriptShapeOpenType);
+        }
+        if (!g_targetScriptPlace) {
+            CreateAndEnableHook(GetProcAddress(hUsp, "ScriptPlace"), &Hook_ScriptPlace,
+                                reinterpret_cast<void**>(&g_origScriptPlace), g_targetScriptPlace);
+        }
+        if (!g_targetScriptPlaceOpenType) {
+            CreateAndEnableHook(GetProcAddress(hUsp, "ScriptPlaceOpenType"), &Hook_ScriptPlaceOpenType,
+                                reinterpret_cast<void**>(&g_origScriptPlaceOpenType), g_targetScriptPlaceOpenType);
+        }
+        if (!g_targetScriptFreeCache) {
+            CreateAndEnableHook(GetProcAddress(hUsp, "ScriptFreeCache"), &Hook_ScriptFreeCache,
+                                reinterpret_cast<void**>(&g_origScriptFreeCache), g_targetScriptFreeCache);
         }
     }
 
@@ -1926,6 +2470,11 @@ void UninstallGdiHooks() {
             t = nullptr;
         }
     };
+    rem(g_targetScriptFreeCache);
+    rem(g_targetScriptPlaceOpenType);
+    rem(g_targetScriptPlace);
+    rem(g_targetScriptShapeOpenType);
+    rem(g_targetScriptShape);
     rem(g_targetScriptTextOut);
     rem(g_targetGetFontData_Gdi);
     rem(g_targetGetFontData_Full);
@@ -1949,6 +2498,7 @@ void UninstallGdiHooks() {
     std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
     g_gdiFontCache.clear();
     g_gdiFaceKeyByMeta.clear();
+    g_scriptCacheFontMeta.clear();
 }
 
 } // namespace saeot::hook

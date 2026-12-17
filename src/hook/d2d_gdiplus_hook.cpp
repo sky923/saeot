@@ -211,10 +211,14 @@ static HRESULT STDMETHODCALLTYPE Hook_CreateDcRT(
 static void HookD2DFactoryOnce(IUnknown* unk) {
     if (!unk || g_d2dFactoryHooked.exchange(true)) return;
 
-    auto hookOne = [](void* target, void* detour, void** orig, void*& slot) {
+    bool queuedAny = false;
+    auto queueOne = [&](void* target, void* detour, void** orig, void*& slot) {
         if (!target || slot != nullptr) return;
         if (MH_CreateHook(target, detour, orig) == MH_OK) {
-            if (MH_EnableHook(target) == MH_OK) slot = target;
+            if (MH_QueueEnableHook(target) == MH_OK) {
+                slot = target;
+                queuedAny = true;
+            }
         }
     };
 
@@ -223,9 +227,9 @@ static void HookD2DFactoryOnce(IUnknown* unk) {
         void** vtbl = *reinterpret_cast<void***>(fac);
         // Verified Windows 11 SDK d2d1.h vtable slots:
         // 14 CreateHwndRenderTarget, 15 CreateDxgiSurfaceRenderTarget, 16 CreateDCRenderTarget
-        hookOne(vtbl[14], reinterpret_cast<void*>(&Hook_CreateHwndRT), reinterpret_cast<void**>(&g_origCreateHwndRT), g_targetCreateHwndRT);
-        hookOne(vtbl[15], reinterpret_cast<void*>(&Hook_CreateDxgiRT), reinterpret_cast<void**>(&g_origCreateDxgiRT), g_targetCreateDxgiRT);
-        hookOne(vtbl[16], reinterpret_cast<void*>(&Hook_CreateDcRT),   reinterpret_cast<void**>(&g_origCreateDcRT),   g_targetCreateDcRT);
+        queueOne(vtbl[14], reinterpret_cast<void*>(&Hook_CreateHwndRT), reinterpret_cast<void**>(&g_origCreateHwndRT), g_targetCreateHwndRT);
+        queueOne(vtbl[15], reinterpret_cast<void*>(&Hook_CreateDxgiRT), reinterpret_cast<void**>(&g_origCreateDxgiRT), g_targetCreateDxgiRT);
+        queueOne(vtbl[16], reinterpret_cast<void*>(&Hook_CreateDcRT),   reinterpret_cast<void**>(&g_origCreateDcRT),   g_targetCreateDcRT);
         fac->Release();
     }
 
@@ -233,8 +237,12 @@ static void HookD2DFactoryOnce(IUnknown* unk) {
     if (SUCCEEDED(unk->QueryInterface(__uuidof(ID2D1Factory1), reinterpret_cast<void**>(&fac1))) && fac1) {
         void** vtbl = *reinterpret_cast<void***>(fac1);
         // Verified Windows 11 SDK d2d1_1.h: slot 17 = ID2D1Factory1::CreateDevice
-        hookOne(vtbl[17], reinterpret_cast<void*>(&Hook_Fac1CreateDevice), reinterpret_cast<void**>(&g_origFac1CreateDevice), g_targetFac1CreateDevice);
+        queueOne(vtbl[17], reinterpret_cast<void*>(&Hook_Fac1CreateDevice), reinterpret_cast<void**>(&g_origFac1CreateDevice), g_targetFac1CreateDevice);
         fac1->Release();
+    }
+
+    if (queuedAny) {
+        MH_ApplyQueued();
     }
 }
 

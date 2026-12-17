@@ -65,10 +65,11 @@ static void WaitForLoaderLockDrain() noexcept {
 static void QueueDeferredLazyHookWorker() noexcept;
 
 static bool AnyLazyFontModuleNeedsHook() noexcept {
+    const bool allowD2D = !IsCurrentProcessSafeFontOnlyUi();
     return
         (!IsDirectWriteHookInstalled()     && GetModuleHandleW(L"dwrite.dll")     != nullptr) ||
         (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll") != nullptr) ||
-        (!IsDirect2DHookInstalled()        && GetModuleHandleW(L"d2d1.dll")       != nullptr) ||
+        (allowD2D && !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")  != nullptr) ||
         (!IsGdiPlusHookInstalled()         && GetModuleHandleW(L"gdiplus.dll")    != nullptr) ||
         (!IsScriptTextOutHookInstalled()   && GetModuleHandleW(L"usp10.dll")      != nullptr);
 }
@@ -107,7 +108,7 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
         InstallDirectWriteHooks();
         queuedAny = true;
     }
-    if (!IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
+    if (!IsCurrentProcessSafeFontOnlyUi() && !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
         InstallDirect2DHooks();
         queuedAny = true;
     }
@@ -176,13 +177,16 @@ static VOID CALLBACK OnLdrDllNotification(
         return chars == n && _wcsnicmp(buf, lit, n) == 0;
     };
 
-    // Invalidate cached Chromium/Skia and WPF runtime detection if a web/Skia/WPF module just loaded lazily
+    // Invalidate cached Chromium/Skia, WPF, and Safe Font-Only (CEF/GPU overlay) runtime detection
     if (eqI(L"chrome.dll") || eqI(L"msedge.dll") || eqI(L"libcef.dll") ||
         eqI(L"qt6webenginecore.dll") || eqI(L"qt5webenginecore.dll") ||
         eqI(L"nw.dll") || eqI(L"skia.dll") ||
         eqI(L"wpfgfx_cor3.dll") || eqI(L"wpfgfx_v0400.dll") || eqI(L"wpfgfx_v0300.dll") ||
         eqI(L"presentationnative_cor3.dll") || eqI(L"presentationnative_v0400.dll") ||
-        eqI(L"directwriteforwarder.dll")) {
+        eqI(L"directwriteforwarder.dll") ||
+        eqI(L"nvspcap64.dll") || eqI(L"nvspcap.dll") ||
+        eqI(L"rtsshooks64.dll") || eqI(L"rtsshooks.dll") ||
+        eqI(L"gameoverlayrenderer64.dll") || eqI(L"gameoverlayrenderer.dll")) {
         InvalidateRuntimeEngineCache();
     }
 
@@ -306,9 +310,10 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
             DWORD exeLen = GetModuleFileNameW(nullptr, selfExeBuf, _countof(selfExeBuf));
             std::wstring selfExePath = (exeLen > 0 && exeLen < _countof(selfExeBuf))
                 ? std::wstring(selfExeBuf, exeLen) : std::wstring{};
+            const wchar_t* selfCmd = GetCommandLineW();
             if (IsProcessExcluded(procName, userExclusions) ||
                 IsAntiCheatProtectedImagePath(selfExePath) ||
-                IsGpuOverlayProtectedImagePath(selfExePath)) {
+                (selfCmd && IsNonRenderingChromiumSubprocessCommandLine(selfCmd))) {
                 state.initialized.store(false);
                 return false;
             }
@@ -349,14 +354,21 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         return false;
     }
 
+    // Safe Font-Only Mode for GPU companion/overlay & CEF hosts (NVIDIA App/Overlay/Web Helper,
+    // AMD Adrenalin, Intel Arc, RTSS, MSI Afterburner, libcef.dll):
+    // Keeps GDI + DirectWrite + GDI+ macOS FreeType font rendering 100% ACTIVE while skipping ONLY
+    // the 3 non-font hook layers (Direct2D DXGI surface hooks, CreateProcessW APC, Titlebar overlay)
+    // that race with DXGI/Vulkan present chains, CEF sandbox brokers, or frameless overlay windows!
+    const bool safeFontOnly = !standaloneMode && IsCurrentProcessSafeFontOnlyUi();
+
     // Batch-queue all initial hooks across GDI, DirectWrite, Direct2D, GDI+, Titlebar,
     // Child-Process Early Injection, and LoadLibraryExW, then activate in ONE single thread freeze (~1-2ms)!
     bool gdiOk = InstallGdiHooks();
     bool dwOk  = InstallDirectWriteHooks();
-    bool d2dOk = InstallDirect2DHooks();
+    bool d2dOk = safeFontOnly ? false : InstallDirect2DHooks();
     bool gpOk  = InstallGdiPlusHooks();
-    bool tbOk  = InstallTitlebarHooks();
-    bool prOk  = isSelfTray ? false : InstallProcessHooks(userExclusions);
+    bool tbOk  = safeFontOnly ? false : InstallTitlebarHooks();
+    bool prOk  = (isSelfTray || safeFontOnly) ? false : InstallProcessHooks(userExclusions);
 
     // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/dwritecore/d2d1/gdiplus
     HMODULE hKernelBase = GetModuleHandleW(L"kernelbase.dll");
@@ -387,7 +399,8 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
                         L", d2d=" + (d2dOk ? L"1" : L"0") +
                         L", gdiplus=" + (gpOk ? L"1" : L"0") +
                         L", titlebar=" + (tbOk ? L"1" : L"0") +
-                        L", proc=" + (prOk ? L"1" : L"0");
+                        L", proc=" + (prOk ? L"1" : L"0") +
+                        L", safeFontOnly=" + (safeFontOnly ? L"1" : L"0");
         LogDiagEvent(okEv, state.shared.IsValid() ? &state.shared : nullptr);
     }
 
@@ -411,7 +424,9 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
 
     state.SyncEngineConfig();
     if (!standaloneMode) {
-        RefreshCurrentProcessTitlebars();
+        if (!safeFontOnly) {
+            RefreshCurrentProcessTitlebars();
+        }
         RefreshCurrentProcessFontCachesIfNeeded();
     }
     return true;
@@ -532,13 +547,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
                 return TRUE;
             }
 
-            // Fast path-level exclusion for NVIDIA App / GPU overlay subdirectories before spawning init thread
-            wchar_t hostExeBuf[MAX_PATH * 2]{};
-            DWORD hostLen = GetModuleFileNameW(nullptr, hostExeBuf, _countof(hostExeBuf));
-            if (hostLen > 0 && hostLen < _countof(hostExeBuf)) {
-                if (saeot::IsGpuOverlayProtectedImagePath(std::wstring(hostExeBuf, hostLen))) {
-                    return TRUE;
-                }
+            // Fast command-line gate for non-rendering Chromium/CEF subprocesses (--type=gpu-process,
+            // --type=utility, --type=crashpad-handler) so they never spawn an init thread!
+            // Renderer (--type=renderer) and main GPU/CEF UI processes DO proceed and render in Safe Font-Only Mode.
+            const wchar_t* cmdLine = GetCommandLineW();
+            if (cmdLine && saeot::IsNonRenderingChromiumSubprocessCommandLine(cmdLine)) {
+                return TRUE;
             }
 
             HANDLE hThread = CreateThread(nullptr, 0, saeot::hook::DeferredInitThread, nullptr, 0, nullptr);

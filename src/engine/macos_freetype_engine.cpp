@@ -924,6 +924,29 @@ uint32_t MacOSFreeTypeEngine::LookupSaeotKeyboardCodepointForGlyph(uint64_t face
     return (found != entry.glyphToSaeotKbdCp.end()) ? found->second : 0u;
 }
 
+uint32_t MacOSFreeTypeEngine::LookupSaeotSymbolCodepointForGlyph(uint64_t faceKey, uint32_t glyphIndex) {
+    if (glyphIndex == 0) return 0;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    if (it == m_faces.end() || !it->second || !it->second->ftFace) return 0;
+
+    FontFaceEntry& entry = *it->second;
+    if (!entry.saeotSymReverseMapBuilt) {
+        entry.saeotSymReverseMapBuilt = true;
+        // O(103) direct cmap lookup for Segoe UI Symbol (which Windows FontLink routes onto
+        // 60 Nintendo PUA codepoints + 28 Apple Keyboard codepoints!)
+        for (uint32_t cp : GetAllSaeotSymbolCodepoints()) {
+            FT_UInt gidx = FT_Get_Char_Index(entry.ftFace, cp);
+            if (gidx != 0) {
+                entry.glyphToSaeotSymCp.emplace(static_cast<uint32_t>(gidx), cp);
+            }
+        }
+    }
+
+    auto found = entry.glyphToSaeotSymCp.find(glyphIndex);
+    return (found != entry.glyphToSaeotSymCp.end()) ? found->second : 0u;
+}
+
 uint64_t MacOSFreeTypeEngine::EnsureSaeotSymbolsFallbackFace() {
     return EnsureFallbackSlotFace(kFbSaeotSymbols);
 }

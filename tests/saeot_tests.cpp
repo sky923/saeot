@@ -518,43 +518,69 @@ static void TestGeneralizedProcessAndEngineClassifier() {
     RemoveDirectoryW(acBase.c_str());
     CHECK(acOk, "Anti-cheat launcher/service/path protection (BattlEye *_be.exe, PUBG, EAC, Vanguard, dir markers)");
 
-    // GPU companion/overlay exclusion protection (NVIDIA App / Overlay / GeForce Experience / Broadcast /
-    // Container, AMD Adrenalin, Intel Arc Control, RTSS / MSI Afterburner) — exact names AND image paths
+    // GPU companion/overlay & CEF Safe Font-Only Mode (NVIDIA App / Overlay / Web Helper / Broadcast /
+    // Control Panel, AMD Adrenalin, Intel Arc Control, RTSS / MSI Afterburner, RaiDrive):
+    // - Interactive GUI apps are NEVER excluded by IsMandatoryExcludedProcess() -> saeot stays ACTIVE!
+    // - Pure headless GPU driver containers/loaders with ZERO UI text stay excluded.
+    // - Non-rendering Chromium/CEF subprocesses (--type=gpu-process/utility/crashpad-handler) are skipped
+    //   while --type=renderer and main UI processes stay hooked!
     const bool gpuOverlayOk =
-        IsGpuOverlayProcessName(L"nvidia app.exe") &&
-        IsGpuOverlayProcessName(L"nvidia overlay.exe") &&
-        IsGpuOverlayProcessName(L"nvidia share.exe") &&
-        IsGpuOverlayProcessName(L"nvidia web helper.exe") &&
-        IsGpuOverlayProcessName(L"nvidia geforce experience.exe") &&
-        IsGpuOverlayProcessName(L"nvcontainer.exe") &&
-        IsGpuOverlayProcessName(L"nvsphelper64.exe") &&
-        IsGpuOverlayProcessName(L"nvcplui.exe") &&
-        IsGpuOverlayProcessName(L"nvidia broadcast.exe") &&
-        IsGpuOverlayProcessName(L"radeonsoftware.exe") &&
-        IsGpuOverlayProcessName(L"amdow.exe") &&
-        IsGpuOverlayProcessName(L"arc control.exe") &&
-        IsGpuOverlayProcessName(L"rtss.exe") &&
-        IsGpuOverlayProcessName(L"msiafterburner.exe") &&
-        IsMandatoryExcludedProcess(L"nvidia app.exe") &&
-        IsMandatoryExcludedProcess(L"nvidia overlay.exe") &&
-        IsMandatoryExcludedProcess(L"nvidia web helper.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"nvidia app.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"nvidia overlay.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"nvidia share.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"nvidia web helper.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"nvidia geforce experience.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"nvsphelper64.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"nvcplui.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"nvidia broadcast.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"radeonsoftware.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"amdow.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"arc control.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"rtss.exe") &&
+        IsGpuOverlayOrCefUiProcessName(L"msiafterburner.exe") &&
+        // Interactive GPU/CEF/WPF GUI apps MUST NOT be excluded — font rendering stays ENABLED!
+        !IsMandatoryExcludedProcess(L"nvidia app.exe") &&
+        !IsMandatoryExcludedProcess(L"nvidia overlay.exe") &&
+        !IsMandatoryExcludedProcess(L"nvidia share.exe") &&
+        !IsMandatoryExcludedProcess(L"nvidia web helper.exe") &&
+        !IsMandatoryExcludedProcess(L"nvcplui.exe") &&
+        !IsMandatoryExcludedProcess(L"nvidia broadcast.exe") &&
+        !IsMandatoryExcludedProcess(L"radeonsoftware.exe") &&
+        !IsMandatoryExcludedProcess(L"arc control.exe") &&
+        !IsMandatoryExcludedProcess(L"rtss.exe") &&
+        !IsMandatoryExcludedProcess(L"msiafterburner.exe") &&
+        !IsMandatoryExcludedProcess(L"raidrive.exe") &&
+        // Pure headless driver daemons (zero UI text) stay excluded
+        IsHeadlessGpuDriverDaemonName(L"nvcontainer.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"nvdisplay.container.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"nvtelemetrycontainer.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"atieclxx.exe") &&
+        IsHeadlessGpuDriverDaemonName(L"rtsshooksloader64.exe") &&
         IsMandatoryExcludedProcess(L"nvcontainer.exe") &&
-        IsMandatoryExcludedProcess(L"radeonsoftware.exe") &&
-        IsMandatoryExcludedProcess(L"rtss.exe") &&
-        IsGpuOverlayProtectedImagePath(L"C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\CEF\\CustomChild.exe") &&
-        IsGpuOverlayProtectedImagePath(L"C:\\Program Files\\NVIDIA Corporation\\NvContainer\\NvContainerHelper.exe") &&
-        IsGpuOverlayProtectedImagePath(L"C:\\Program Files\\NVIDIA Corporation\\NVIDIA Broadcast\\UI.exe") &&
-        IsGpuOverlayProtectedImagePath(L"C:\\Program Files\\AMD\\CNext\\CNext\\AMDRSSrcExt.exe") &&
-        IsGpuOverlayProtectedImagePath(L"C:\\Program Files (x86)\\RivaTuner Statistics Server\\Helper.exe") &&
-        !IsGpuOverlayProcessName(L"notepad.exe") &&
-        !IsGpuOverlayProcessName(L"raidrive.exe") &&
-        !IsGpuOverlayProcessName(L"chrome.exe") &&
-        !IsGpuOverlayProtectedImagePath(L"C:\\Program Files\\OpenBoxLab\\RaiDrive\\RaiDrive.exe") &&
-        !IsGpuOverlayProtectedImagePath(L"C:\\Windows\\notepad.exe") &&
+        IsMandatoryExcludedProcess(L"nvdisplay.container.exe") &&
+        IsMandatoryExcludedProcess(L"rtsshooksloader64.exe") &&
+        // Safe Font-Only image path classification
+        IsGpuOverlayOrCefUiImagePath(L"C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\CEF\\NVIDIA Overlay.exe") &&
+        IsGpuOverlayOrCefUiImagePath(L"C:\\Program Files\\NVIDIA Corporation\\NVIDIA Broadcast\\UI.exe") &&
+        IsGpuOverlayOrCefUiImagePath(L"C:\\Program Files\\AMD\\CNext\\CNext\\AMDRSSrcExt.exe") &&
+        IsGpuOverlayOrCefUiImagePath(L"C:\\Program Files (x86)\\RivaTuner Statistics Server\\Helper.exe") &&
+        !IsGpuOverlayOrCefUiProcessName(L"notepad.exe") &&
+        !IsGpuOverlayOrCefUiProcessName(L"raidrive.exe") &&
+        !IsGpuOverlayOrCefUiProcessName(L"chrome.exe") &&
+        !IsGpuOverlayOrCefUiImagePath(L"C:\\Program Files\\OpenBoxLab\\RaiDrive\\RaiDrive.exe") &&
+        !IsGpuOverlayOrCefUiImagePath(L"C:\\Windows\\notepad.exe") &&
+        // Chromium/CEF non-rendering subprocess filter (skip gpu-process/utility/crashpad; keep renderer & UI!)
+        IsNonRenderingChromiumSubprocessCommandLine(L"\"C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\CEF\\NVIDIA Web Helper.exe\" --type=gpu-process --no-sandbox") &&
+        IsNonRenderingChromiumSubprocessCommandLine(L"\"NVIDIA Web Helper.exe\" --type=utility --utility-sub-type=network.mojom.NetworkService") &&
+        IsNonRenderingChromiumSubprocessCommandLine(L"chrome.exe --type=crashpad-handler /prefetch:7") &&
+        !IsNonRenderingChromiumSubprocessCommandLine(L"\"NVIDIA Web Helper.exe\" --type=renderer --lang=ko") &&
+        !IsNonRenderingChromiumSubprocessCommandLine(L"\"NVIDIA App.exe\"") &&
+        !IsNonRenderingChromiumSubprocessCommandLine(L"\"RaiDrive.exe\"") &&
+        !IsCurrentProcessSafeFontOnlyUi() &&
         !IsCurrentProcessWpfRuntime() &&
         !IsCurrentProcessChromiumBrowserForEbdtRedirect() &&
         !IsCurrentProcessCigChromiumBrowser();
-    CHECK(gpuOverlayOk, "GPU overlay/NVIDIA App exclusion (process names & image directories) & WPF/WebView2 runtime guard");
+    CHECK(gpuOverlayOk, "GPU overlay/NVIDIA App/RaiDrive stay enabled (Safe Font-Only Mode) & non-rendering CEF subprocess filter");
 
     // Suspended / uninitialized process detection (prevents loader_lock_timeout on CREATE_SUSPENDED / Fondue stubs)
     bool suspOk =
@@ -4106,6 +4132,8 @@ static void TestSaeotSymbolsFontAndFallback() {
 
                     // (d) ON: IDWriteFontFallback1::MapCharacters (Windows 11 WinUI 3 / variable-font path)
                     // AND custom IDWriteFontFallbackBuilder::CreateFontFallback (XAML / RichEdit / Terminal)
+                    bool fb1DirectOk = false;
+                    bool fb1CustomOk = false;
                     IDWriteFontFallback1* fb1 = nullptr;
                     if (SUCCEEDED(fb0->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&fb1))) && fb1) {
                         auto* src = new SimpleTextAnalysisSource(L"\uF8FF\uE0E0\U000F033D");
@@ -4113,7 +4141,7 @@ static void TestSaeotSymbolsFontAndFallback() {
                         HRESULT hr1 = fb1->MapCharacters(src, 0, 4, sysCol, fbBaseFam, nullptr, 0, &len1, &sc1, &ff5);
                         src->Release();
                         if (SUCCEEDED(hr1) && ff5) {
-                            fb1OnOk = (len1 == 4 && ReadDWriteFontFace5FamilyName(ff5) == L"Saeot Symbols");
+                            fb1DirectOk = (len1 == 4 && ReadDWriteFontFace5FamilyName(ff5) == L"Saeot Symbols");
                             ff5->Release();
                         }
                         fb1->Release();
@@ -4124,20 +4152,29 @@ static void TestSaeotSymbolsFontAndFallback() {
                         if (SUCCEEDED(fac3->CreateFontFallbackBuilder(&fbB)) && fbB) {
                             if (SUCCEEDED(fbB->AddMappings(fb0)) && SUCCEEDED(fbB->CreateFontFallback(&customFb)) && customFb) {
                                 auto* cSrc = new SimpleTextAnalysisSource(L"\uF8FF\uE0E0\uF17C");
-                                UINT32 cLen = 0; IDWriteFont* cFont = nullptr; FLOAT cSc = 1.0f;
-                                HRESULT cHr = customFb->MapCharacters(cSrc, 0, 3, sysCol, fbBaseFam,
-                                    DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                                    &cLen, &cFont, &cSc);
-                                cSrc->Release();
-                                if (FAILED(cHr) || !cFont || cLen != 3 || ReadDWriteFontFamilyName(cFont) != L"Saeot Symbols") {
-                                    fb1OnOk = false;
+                                UINT32 pos = 0;
+                                bool allMapped = true;
+                                while (pos < 3u) {
+                                    UINT32 cLen = 0; IDWriteFont* cFont = nullptr; FLOAT cSc = 1.0f;
+                                    HRESULT cHr = customFb->MapCharacters(cSrc, pos, 3u - pos, sysCol, fbBaseFam,
+                                        DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                        &cLen, &cFont, &cSc);
+                                    if (FAILED(cHr) || !cFont || cLen == 0 || ReadDWriteFontFamilyName(cFont) != L"Saeot Symbols") {
+                                        allMapped = false;
+                                        if (cFont) cFont->Release();
+                                        break;
+                                    }
+                                    cFont->Release();
+                                    pos += cLen;
                                 }
-                                if (cFont) cFont->Release();
+                                cSrc->Release();
+                                fb1CustomOk = allMapped && (pos == 3u);
                                 customFb->Release();
                             }
                             fbB->Release();
                         }
                     }
+                    fb1OnOk = fb1DirectOk && fb1CustomOk;
 
                     // (e) ON: End-to-end IDWriteTextLayout::Draw produces real "Saeot Symbols" glyph runs!
                     auto countLayoutSaeotGlyphs = [&]() -> std::pair<int, int> {
@@ -4195,6 +4232,226 @@ static void TestSaeotSymbolsFontAndFallback() {
                     };
                     faceAppleOnOk = (probeSegoeAppleGid() != 0);
 
+                    // (e3) ON: OpenType Variable Font live axis-preserving substitution (SegUIVar.ttf / Bahnschrift)
+                    bool varFontSubOk = true;
+                    {
+                        const wchar_t* vfPath = L"C:\\Windows\\Fonts\\SegUIVar.ttf";
+                        if (GetFileAttributesW(vfPath) == INVALID_FILE_ATTRIBUTES) {
+                            vfPath = L"C:\\Windows\\Fonts\\bahnschrift.ttf";
+                        }
+                        if (GetFileAttributesW(vfPath) != INVALID_FILE_ATTRIBUTES) {
+                            varFontSubOk = false;
+                            IDWriteFactory6* isoF6 = nullptr;
+                            if (SUCCEEDED(pDwCreate(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory6), reinterpret_cast<IUnknown**>(&isoF6))) && isoF6) {
+                                IDWriteFontFile* vfFile = nullptr;
+                                if (SUCCEEDED(isoF6->CreateFontFileReference(vfPath, nullptr, &vfFile)) && vfFile) {
+                                    IDWriteFontResource* vfRes = nullptr;
+                                    if (SUCCEEDED(isoF6->CreateFontResource(vfFile, 0, &vfRes)) && vfRes && vfRes->HasVariations()) {
+                                        DWRITE_FONT_AXIS_VALUE reqAxes[1] = { { DWRITE_FONT_AXIS_TAG_WEIGHT, 700.0f } };
+                                        IDWriteFontFace5* vfFace5 = nullptr;
+                                        if (SUCCEEDED(vfRes->CreateFontFace(DWRITE_FONT_SIMULATIONS_NONE, reqAxes, 1, &vfFace5)) && vfFace5) {
+                                            const BOOL stillVar = vfFace5->HasVariations();
+                                            const UINT32 ac = vfFace5->GetFontAxisValueCount();
+                                            bool wghtPreserved = false;
+                                            if (ac > 0 && ac <= 64) {
+                                                std::vector<DWRITE_FONT_AXIS_VALUE> got(ac);
+                                                if (SUCCEEDED(vfFace5->GetFontAxisValues(got.data(), ac))) {
+                                                    for (const auto& av : got) {
+                                                        if (av.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT && std::fabs(av.value - 700.0f) < 1.0f) {
+                                                            wghtPreserved = true;
+                                                            break;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            const UINT32 vfCps[3] = { 0xF8FFu, 0xE0E0u, 0xF17Cu };
+                                            UINT16 vfGids[3]{};
+                                            if (stillVar && wghtPreserved &&
+                                                SUCCEEDED(vfFace5->GetGlyphIndicesW(vfCps, 3, vfGids)) &&
+                                                vfGids[0] != 0 && vfGids[1] != 0 && vfGids[2] != 0) {
+                                                varFontSubOk = true;
+                                            }
+                                            vfFace5->Release();
+                                        }
+                                        vfRes->Release();
+                                    }
+                                    vfFile->Release();
+                                }
+                                isoF6->Release();
+                            }
+                        }
+                    }
+
+                    // (e4) ON: WinUI 3 / XAML custom IDWriteFontFallbackBuilder::CreateFontFallback chaining
+                    //          must resolve ALL 6 symbols with 0 TOFU boxes on BOTH a pure-fallback family AND
+                    //          Bahnschrift, while preserving custom PUA icon mappings (e.g. U+E700 -> Segoe Fluent Icons)!
+                    bool customFbChainOk = false;
+                    {
+                        IDWriteFontFallbackBuilder* cBuilder = nullptr;
+                        if (SUCCEEDED(fac3->CreateFontFallbackBuilder(&cBuilder)) && cBuilder) {
+                            const bool hasFluentIcons =
+                                (GetFileAttributesW(L"C:\\Windows\\Fonts\\SegoeIcons.ttf") != INVALID_FILE_ATTRIBUTES);
+                            if (hasFluentIcons) {
+                                DWRITE_UNICODE_RANGE fluentRange{ 0xE700u, 0xE700u }; // GlobalNav icon (non-Saeot PUA)
+                                const WCHAR* flFam[1] = { L"Segoe Fluent Icons" };
+                                cBuilder->AddMapping(&fluentRange, 1, flFam, 1, nullptr, nullptr, nullptr, 1.0f);
+                            }
+                            cBuilder->AddMappings(fb0);
+                            IDWriteFontFallback* cFb = nullptr;
+                            if (SUCCEEDED(cBuilder->CreateFontFallback(&cFb)) && cFb) {
+                                auto testCustomLayout = [&](const wchar_t* famName, bool requireSaeotRun, bool checkFluent) -> bool {
+                                    IDWriteTextFormat* cFmt = nullptr;
+                                    if (FAILED(fac3->CreateTextFormat(famName, sysCol, DWRITE_FONT_WEIGHT_REGULAR,
+                                            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 18.0f, L"en-US", &cFmt)) || !cFmt) {
+                                        return false;
+                                    }
+                                    IDWriteTextFormat1* cFmt1 = nullptr;
+                                    if (SUCCEEDED(cFmt->QueryInterface(__uuidof(IDWriteTextFormat1), reinterpret_cast<void**>(&cFmt1))) && cFmt1) {
+                                        cFmt1->SetFontFallback(cFb);
+                                        cFmt1->Release();
+                                    }
+                                    const std::wstring cStr = L"\uF8FF \u2318 \uE0E0 \uF17C \U000F0035 \U000F033D" +
+                                        std::wstring((checkFluent && hasFluentIcons) ? L" \uE700" : L"");
+                                    IDWriteTextLayout* cLayout = nullptr;
+                                    bool ok = false;
+                                    if (SUCCEEDED(fac3->CreateTextLayout(cStr.c_str(), static_cast<UINT32>(cStr.size()),
+                                            cFmt, 800.0f, 100.0f, &cLayout)) && cLayout) {
+                                        auto* rend = new CapturingTextRenderer();
+                                        cLayout->Draw(nullptr, rend, 0.0f, 0.0f);
+                                        int tofuCount = 0;
+                                        int nzGlyphs = 0;
+                                        int saeotGlyphs = 0;
+                                        bool fluentKept = !(checkFluent && hasFluentIcons);
+                                        for (const auto& run : rend->runs) {
+                                            if (run.familyName == L"Segoe Fluent Icons") fluentKept = true;
+                                            for (UINT16 g : run.glyphIndices) {
+                                                if (g == 0) ++tofuCount;
+                                                else {
+                                                    ++nzGlyphs;
+                                                    if (run.familyName == L"Saeot Symbols") ++saeotGlyphs;
+                                                }
+                                            }
+                                        }
+                                        ok = (tofuCount == 0 && nzGlyphs >= 6 && fluentKept &&
+                                              (!requireSaeotRun || saeotGlyphs >= 6));
+                                        rend->Release();
+                                        cLayout->Release();
+                                    }
+                                    cFmt->Release();
+                                    return ok;
+                                };
+
+                                const wchar_t* sysTestFam =
+                                    (GetFileAttributesW(L"C:\\Windows\\Fonts\\bahnschrift.ttf") != INVALID_FILE_ATTRIBUTES)
+                                    ? L"Bahnschrift" : L"Microsoft Sans Serif";
+                                customFbChainOk =
+                                    testCustomLayout(fbBaseFam, true, true) &&
+                                    testCustomLayout(sysTestFam, false, true);
+                                cFb->Release();
+                            }
+                            cBuilder->Release();
+                        }
+                    }
+
+                    // (e5) ON: Win32 GDI Uniscribe ScriptShape + ScriptPlace + DrawTextW System UI pipeline
+                    //          renders Apple Logo / Apple Keyboard / Nintendo / Linux Tux with 0 TOFU boxes
+                    //          and valid positive advance widths!
+                    bool uniscribeSysUiOk = false;
+                    std::vector<WORD> savedSentinelGlyphs;
+                    SCRIPT_ANALYSIS savedSentinelSa{};
+                    {
+                        HDC memDc = CreateCompatibleDC(nullptr);
+                        BITMAPINFO bmi{};
+                        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                        bmi.bmiHeader.biWidth = 360;
+                        bmi.bmiHeader.biHeight = -64;
+                        bmi.bmiHeader.biPlanes = 1;
+                        bmi.bmiHeader.biBitCount = 32;
+                        bmi.bmiHeader.biCompression = BI_RGB;
+                        uint32_t* dibPx = nullptr;
+                        HBITMAP bmp = CreateDIBSection(memDc, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&dibPx), nullptr, 0);
+                        HFONT hUiFont = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                            DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+                        if (memDc && bmp && dibPx && hUiFont) {
+                            HGDIOBJ oldBmp = SelectObject(memDc, bmp);
+                            HGDIOBJ oldFnt = SelectObject(memDc, hUiFont);
+                            std::fill(dibPx, dibPx + 360 * 64, 0xFFFFFFFFu);
+                            SetTextColor(memDc, RGB(0, 0, 0));
+                            SetBkMode(memDc, TRANSPARENT);
+
+                            const std::wstring symRun = L"\uF8FF\u2318\uE0E0\uF17C\U000F0035\U000F033D";
+                            SCRIPT_ITEM items[16]{};
+                            int nItems = 0;
+                            SCRIPT_CACHE sc = nullptr;
+                            int shapedGlyphCount = 0;
+                            int nonZeroShaped = 0;
+                            int positiveAdvCount = 0;
+                            if (SUCCEEDED(ScriptItemize(symRun.c_str(), static_cast<int>(symRun.size()), 15, nullptr, nullptr, items, &nItems)) && nItems > 0) {
+                                for (int it = 0; it < nItems; ++it) {
+                                    const int iStart = items[it].iCharPos;
+                                    const int iLen   = items[it + 1].iCharPos - iStart;
+                                    if (iLen <= 0) continue;
+                                    SCRIPT_ANALYSIS sa = items[it].a;
+                                    std::vector<WORD> glyphs(static_cast<size_t>(iLen * 2 + 16), 0);
+                                    std::vector<WORD> logClust(static_cast<size_t>(iLen), 0);
+                                    std::vector<SCRIPT_VISATTR> sva(glyphs.size());
+                                    int cGlyphs = 0;
+                                    HRESULT hrSh = ScriptShape(memDc, &sc, symRun.c_str() + iStart, iLen,
+                                        static_cast<int>(glyphs.size()), &sa, glyphs.data(), logClust.data(), sva.data(), &cGlyphs);
+                                    if (SUCCEEDED(hrSh) && cGlyphs > 0) {
+                                        std::vector<int> adv(static_cast<size_t>(cGlyphs), 0);
+                                        std::vector<GOFFSET> goff(static_cast<size_t>(cGlyphs));
+                                        ABC abc{};
+                                        if (SUCCEEDED(ScriptPlace(memDc, &sc, glyphs.data(), cGlyphs, sva.data(), &sa, adv.data(), goff.data(), &abc))) {
+                                            for (int gi = 0; gi < cGlyphs; ++gi) {
+                                                if (glyphs[gi] == 0xFDFEu) continue; // zero-width surrogate tail
+                                                ++shapedGlyphCount;
+                                                if (glyphs[gi] != 0) ++nonZeroShaped;
+                                                if (adv[gi] > 0) ++positiveAdvCount;
+                                            }
+                                            if (savedSentinelGlyphs.empty()) {
+                                                savedSentinelGlyphs.assign(glyphs.begin(), glyphs.begin() + cGlyphs);
+                                                savedSentinelSa = sa;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Also verify DrawTextW paints real non-white ink pixels onto the DIB
+                            RECT dtRc{ 8, 8, 352, 56 };
+                            DrawTextW(memDc, symRun.c_str(), static_cast<int>(symRun.size()), &dtRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                            GdiFlush();
+                            int inkPixels = 0;
+                            for (int p = 0; p < 360 * 64; ++p) {
+                                if ((dibPx[p] & 0x00FFFFFFu) != 0x00FFFFFFu) ++inkPixels;
+                            }
+
+                            uniscribeSysUiOk = (shapedGlyphCount == 6 && nonZeroShaped == 6 &&
+                                                positiveAdvCount == 6 && inkPixels >= 200);
+
+                            // Cleanly verify sentinel sanitization when saeot is OFF (must not crash!)
+                            if (!savedSentinelGlyphs.empty()) {
+                                pSetProc(FALSE);
+                                pSetAct(FALSE);
+                                std::vector<int> offAdv(savedSentinelGlyphs.size(), 12);
+                                ScriptTextOut(memDc, &sc, 8, 24, 0, nullptr, &savedSentinelSa, nullptr, 0,
+                                    savedSentinelGlyphs.data(), static_cast<int>(savedSentinelGlyphs.size()),
+                                    offAdv.data(), nullptr, nullptr);
+                                pSetProc(TRUE);
+                                pSetAct(TRUE);
+                            }
+
+                            if (sc) ScriptFreeCache(&sc);
+                            SelectObject(memDc, oldFnt);
+                            SelectObject(memDc, oldBmp);
+                        }
+                        if (hUiFont) DeleteObject(hUiFont);
+                        if (bmp)     DeleteObject(bmp);
+                        if (memDc)   DeleteDC(memDc);
+                    }
+
                     // (f) OFF: Instant revert to native Windows behavior (nullptr for PUA & 0 Saeot layout runs & gid==0 on Segoe UI!)
                     pSetProc(FALSE);
                     pSetAct(FALSE);
@@ -4208,17 +4465,24 @@ static void TestSaeotSymbolsFontAndFallback() {
                     offRevertOk = fOffA.empty() && fOffN.empty() && fOffL.empty() &&
                                   offSymRuns == 0 && offSymGlyphs == 0 && faceAppleOnOk && faceAppleOffOk;
 
-                    if (!(fb0OnOk && fb1OnOk && splitOnOk && primaryPreservedOk && layoutOnOk && offRevertOk)) {
+                    if (!(fb0OnOk && fb1OnOk && splitOnOk && primaryPreservedOk && layoutOnOk &&
+                          varFontSubOk && customFbChainOk && uniscribeSysUiOk && offRevertOk)) {
                         UINT32 dbgL = 0; std::wstring dbgF;
                         pSetProc(TRUE); pSetAct(TRUE);
                         map0(L"\uF8FF", fbBaseFam, dbgL, dbgF);
                         pSetProc(FALSE); pSetAct(FALSE);
-                        printf("    [DIAG] fb0=%d fb1=%d split=%d primary=%d layout=%d(runs=%d,nz=%d) faceAppleOn=%d faceAppleOff=%d off=%d(offRuns=%d) base=%ls onF8=%ls(len=%u) offA=%ls offN=%ls offL=%ls\n",
-                            fb0OnOk ? 1 : 0, fb1OnOk ? 1 : 0, splitOnOk ? 1 : 0, primaryPreservedOk ? 1 : 0,
+                        printf("    [DIAG] fb0=%d fb1=%d(dir=%d,cust=%d) split=%d primary=%d layout=%d(runs=%d,nz=%d) faceAppleOn=%d faceAppleOff=%d vf=%d customFb=%d usp=%d off=%d(offRuns=%d) base=%ls onF8=%ls(len=%u) offA=%ls offN=%ls offL=%ls\n",
+                            fb0OnOk ? 1 : 0, fb1OnOk ? 1 : 0, fb1DirectOk ? 1 : 0, fb1CustomOk ? 1 : 0,
+                            splitOnOk ? 1 : 0, primaryPreservedOk ? 1 : 0,
                             layoutOnOk ? 1 : 0, symRuns, nonZeroSymGlyphs, faceAppleOnOk ? 1 : 0, faceAppleOffOk ? 1 : 0,
+                            varFontSubOk ? 1 : 0, customFbChainOk ? 1 : 0, uniscribeSysUiOk ? 1 : 0,
                             offRevertOk ? 1 : 0, offSymRuns, fbBaseFam, dbgF.c_str(), dbgL,
                             fOffA.c_str(), fOffN.c_str(), fOffL.c_str());
                     }
+
+                    CHECK(varFontSubOk, "OpenType Variable Font (SegUIVar/Bahnschrift) preserves live wght axis & maps Apple/Nintendo/Tux");
+                    CHECK(customFbChainOk, "Custom IDWriteFontFallbackBuilder chains Saeot Symbols (0 TOFU) while preserving Fluent Icons PUA");
+                    CHECK(uniscribeSysUiOk, "GDI Uniscribe ScriptShape/ScriptPlace/DrawTextW renders Apple/Keyboard/Nintendo/Tux with 0 TOFU");
 
                     fb0->Release();
                 }
@@ -4455,9 +4719,12 @@ int main(int argc, char** argv) {
             // 2. Core anchor families must each contain an exact (Regular/Normal/Normal, sim=NONE)
             //    HKCU shadow face under \saeot\sym_fonts\ mapping all 4 symbol families!
             //    (Note: Windows 11 DWrite sorts HKLM at [0] and HKCU at [1] in GetMatchingFonts.)
-            const wchar_t* anchorFams[] = { L"Segoe UI", L"Segoe UI Variable Text", L"Malgun Gothic", L"Arial" };
+            const wchar_t* anchorFams[] = {
+                L"Segoe UI", L"Segoe UI Variable Text", L"Microsoft Sans Serif",
+                L"Bahnschrift", L"Malgun Gothic", L"Arial"
+            };
             int checkedAnchors = 0;
-            for (int ai = 0; ai < 4 && allOk; ++ai) {
+            for (int ai = 0; ai < static_cast<int>(_countof(anchorFams)) && allOk; ++ai) {
                 UINT32 fi = 0; BOOL ex = FALSE;
                 if (FAILED(col->FindFamilyName(anchorFams[ai], &fi, &ex)) || !ex) {
                     continue; // Skip optional CJK/OS fonts if not installed on runner
