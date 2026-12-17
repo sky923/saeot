@@ -691,6 +691,7 @@ static constexpr size_t kMaxSeenFaceVtables = 8;
 static std::atomic<void*> g_seenFactoryVtables[kMaxSeenFaceVtables]{};
 static std::atomic<void*> g_seenFaceVtables[kMaxSeenFaceVtables]{};
 static std::atomic<void*> g_seenLocalLoaderVtables[kMaxSeenFaceVtables]{};
+static std::atomic<void*> g_seenFallbackVtables[kMaxSeenFaceVtables]{};
 static std::atomic<uint32_t> g_dwriteQueueEpoch{0};
 static std::mutex g_ebdtRedirectMutex;
 static std::unordered_map<std::wstring, std::wstring> g_ebdtRedirectCache;
@@ -1118,10 +1119,14 @@ static bool ResolveEbdtStrippedPathForLocalKey(
         return static_cast<wchar_t>(std::towlower(c));
     });
 
-    // If this IDWriteFontFace was already substituted by our IDWriteFont::CreateFontFace symbol-mirror hook,
-    // unwrap it back to the true system font path so EBDT-strip / unhint-gasp / Hanja-boost mirrors still apply!
+    // If this IDWriteFontFace was already substituted by our IDWriteFont::CreateFontFace symbol-mirror hook
+    // OR comes from an HKCU per-user symbol shadow (\saeot\sym_fonts\), unwrap it back to the true system
+    // font path so EBDT-strip / unhint-gasp / Hanja-boost mirrors still apply cleanly!
+    bool wasAlreadySymMirror = false;
     std::wstring unwrapped;
-    if (UnwrapSymbolMirrorOrigPath(keyLower, unwrapped)) {
+    if (UnwrapSymbolMirrorOrigPath(keyLower, unwrapped) ||
+        ResolveOriginalPathForSymbolMirror(origPath, unwrapped)) {
+        wasAlreadySymMirror = true;
         origPath = std::move(unwrapped);
         keyLower = origPath;
         std::transform(keyLower.begin(), keyLower.end(), keyLower.begin(), [](wchar_t c) {
@@ -1160,7 +1165,7 @@ static bool ResolveEbdtStrippedPathForLocalKey(
     if (!hasStripped && (wantUnhint || hanjaTier > 0u)) {
         hasStripped = EnsureUnhintedGaspFontCopy(origPath, stripped, false, hanjaTier, wantUnhint);
     }
-    if (!hasStripped && IsFontPathEligibleForSaeotSymbols(origPath)) {
+    if (!hasStripped && !wasAlreadySymMirror && IsFontPathEligibleForSaeotSymbols(origPath)) {
         hasStripped = EnsureSymbolAugmentedFontCopy(origPath, stripped, IsCurrentProcessSandboxed());
     }
 
@@ -2063,35 +2068,89 @@ static bool ReadLocalizedFamilyName(IDWriteLocalizedStrings* names, wchar_t* buf
     return SUCCEEDED(names->GetString(idx, buf, cap)) && buf[0] != L'\0';
 }
 
-static bool IsFontFamilyNameEqual(IDWriteFont* font, const wchar_t* expected) noexcept {
-    if (!font || !expected) return false;
+static bool IsUglyAppleKbdFallbackFamily(const wchar_t* familyName) noexcept {
+    if (!familyName || !familyName[0]) return false;
+    return _wcsicmp(familyName, L"Segoe UI Symbol") == 0 ||
+           _wcsicmp(familyName, L"Yu Gothic") == 0 ||
+           _wcsicmp(familyName, L"Yu Gothic UI") == 0 ||
+           _wcsicmp(familyName, L"MS Gothic") == 0 ||
+           _wcsicmp(familyName, L"MS UI Gothic") == 0 ||
+           _wcsicmp(familyName, L"Cambria Math") == 0;
+}
+
+static bool IsFontUglyAppleKbdFallback(IDWriteFont* font, const wchar_t* baseFamilyName) noexcept {
+    if (!font) return false;
     IDWriteFontFamily* fam = nullptr;
     if (FAILED(font->GetFontFamily(&fam)) || !fam) return false;
     IDWriteLocalizedStrings* names = nullptr;
-    bool eq = false;
+    bool match = false;
     if (SUCCEEDED(fam->GetFamilyNames(&names)) && names) {
         wchar_t buf[96]{};
         if (ReadLocalizedFamilyName(names, buf, _countof(buf))) {
-            eq = (_wcsicmp(buf, expected) == 0);
+            match = IsUglyAppleKbdFallbackFamily(buf) &&
+                    (!baseFamilyName || _wcsicmp(baseFamilyName, buf) != 0);
         }
         names->Release();
     }
     fam->Release();
-    return eq;
+    return match;
 }
 
-static bool IsFontFace5FamilyNameEqual(IDWriteFontFace5* face5, const wchar_t* expected) noexcept {
-    if (!face5 || !expected) return false;
+static bool IsFontFace5UglyAppleKbdFallback(IDWriteFontFace5* face5, const wchar_t* baseFamilyName) noexcept {
+    if (!face5) return false;
     IDWriteLocalizedStrings* names = nullptr;
-    bool eq = false;
+    bool match = false;
     if (SUCCEEDED(face5->GetFamilyNames(&names)) && names) {
         wchar_t buf[96]{};
         if (ReadLocalizedFamilyName(names, buf, _countof(buf))) {
-            eq = (_wcsicmp(buf, expected) == 0);
+            match = IsUglyAppleKbdFallbackFamily(buf) &&
+                    (!baseFamilyName || _wcsicmp(baseFamilyName, buf) != 0);
         }
         names->Release();
     }
-    return eq;
+    return match;
+}
+
+static bool TryFindAugmentedFamilyInCollection(
+    IDWriteFontCollection* col,
+    const wchar_t* familyName,
+    IDWriteFont** outFont,
+    IDWriteFontFace5** outFace5) noexcept
+{
+    if (!col || !familyName) return false;
+    UINT32 idx = 0;
+    BOOL exists = FALSE;
+    if (FAILED(col->FindFamilyName(familyName, &idx, &exists)) || !exists) {
+        return false;
+    }
+    IDWriteFontFamily* fam = nullptr;
+    if (FAILED(col->GetFontFamily(idx, &fam)) || !fam) return false;
+
+    IDWriteFont* font = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(fam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &font)) && font) {
+        BOOL hasApple = FALSE;
+        if (SUCCEEDED(font->HasCharacter(0xF8FFu, &hasApple)) && hasApple) {
+            if (outFont) {
+                *outFont = font;
+                ok = true;
+                font = nullptr;
+            } else if (outFace5) {
+                IDWriteFontFace* ff = nullptr;
+                if (SUCCEEDED(font->CreateFontFace(&ff)) && ff) {
+                    IDWriteFontFace5* ff5 = nullptr;
+                    if (SUCCEEDED(ff->QueryInterface(__uuidof(IDWriteFontFace5), reinterpret_cast<void**>(&ff5))) && ff5) {
+                        *outFace5 = ff5;
+                        ok = true;
+                    }
+                    ff->Release();
+                }
+            }
+        }
+        if (font) font->Release();
+    }
+    fam->Release();
+    return ok;
 }
 
 static bool TryFindSaeotSymbolsInCollection(
@@ -2143,8 +2202,14 @@ static bool ResolveSaeotSymbolsFallbackFont(
 
     // 1. Prefer resolving directly from caller's baseFontCollection so Chromium/Edge
     //    DWriteFontProxyImpl finds a real system family_index for CIG renderer processes!
-    if (baseFontCollection && TryFindSaeotSymbolsInCollection(baseFontCollection, outFont, outFace5)) {
-        return true;
+    if (baseFontCollection) {
+        if (TryFindSaeotSymbolsInCollection(baseFontCollection, outFont, outFace5)) {
+            return true;
+        }
+        if (IsCurrentProcessChromiumBrowserForEbdtRedirect() &&
+            TryFindAugmentedFamilyInCollection(baseFontCollection, L"Segoe UI", outFont, outFace5)) {
+            return true;
+        }
     }
 
     std::lock_guard<std::mutex> lock(g_symFallbackMutex);
@@ -2504,12 +2569,10 @@ struct TagFallbackMapChars0 {
         }
 
         const bool unmapped = (*mappedFont == nullptr);
-        const bool isFallbackSegoeSym =
-            !unmapped &&
-            (!baseFamilyName || _wcsicmp(baseFamilyName, L"Segoe UI Symbol") != 0) &&
-            IsFontFamilyNameEqual(*mappedFont, L"Segoe UI Symbol");
+        const bool isUglyKbdFallback =
+            !unmapped && IsFontUglyAppleKbdFallback(*mappedFont, baseFamilyName);
 
-        if (!unmapped && !isFallbackSegoeSym) {
+        if (!unmapped && !isUglyKbdFallback) {
             return hr;
         }
 
@@ -2571,12 +2634,10 @@ struct TagFallbackMapChars1 {
         }
 
         const bool unmapped = (*mappedFontFace == nullptr);
-        const bool isFallbackSegoeSym =
-            !unmapped &&
-            (!baseFamilyName || _wcsicmp(baseFamilyName, L"Segoe UI Symbol") != 0) &&
-            IsFontFace5FamilyNameEqual(*mappedFontFace, L"Segoe UI Symbol");
+        const bool isUglyKbdFallback =
+            !unmapped && IsFontFace5UglyAppleKbdFallback(*mappedFontFace, baseFamilyName);
 
-        if (!unmapped && !isFallbackSegoeSym) {
+        if (!unmapped && !isUglyKbdFallback) {
             return hr;
         }
 
@@ -2612,6 +2673,60 @@ using TblFallbackMapChars1 = VTableSlotTable<
     IDWriteFontCollection*, WCHAR const*,
     DWRITE_FONT_AXIS_VALUE const*, UINT32,
     UINT32*, FLOAT*, IDWriteFontFace5**>;
+
+static void HookFontFallbackVTableIfNew(IDWriteFontFallback* fb) {
+    if (!fb) return;
+    void* vtblPtr = *reinterpret_cast<void**>(fb);
+    if (!vtblPtr) return;
+
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenFallbackVtables[i].load(std::memory_order_acquire) == vtblPtr) {
+            return;
+        }
+    }
+
+    std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenFallbackVtables[i].load(std::memory_order_relaxed) == vtblPtr) {
+            return;
+        }
+    }
+
+    ScopedDWriteBatchApply batch;
+    void** fbVtbl = reinterpret_cast<void**>(vtblPtr);
+    // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: slot 3 = IDWriteFontFallback::MapCharacters
+    TblFallbackMapChars0::HookLocked(fbVtbl[3]);
+
+    IDWriteFontFallback1* fb1 = nullptr;
+    if (SUCCEEDED(fb->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&fb1))) && fb1) {
+        void** fb1Vtbl = *reinterpret_cast<void***>(fb1);
+        // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h: slot 4 = IDWriteFontFallback1::MapCharacters
+        if (fb1Vtbl) TblFallbackMapChars1::HookLocked(fb1Vtbl[4]);
+        fb1->Release();
+    }
+    batch.Commit();
+
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenFallbackVtables[i].load(std::memory_order_relaxed) == nullptr) {
+            g_seenFallbackVtables[i].store(vtblPtr, std::memory_order_release);
+            break;
+        }
+    }
+}
+
+struct TagFallbackBuilderCreate {
+    template <typename OrigFn>
+    static HRESULT Call(OrigFn orig, IDWriteFontFallbackBuilder* self, IDWriteFontFallback** fontFallback) {
+        HRESULT hr = orig(self, fontFallback);
+        if (SUCCEEDED(hr) && fontFallback && *fontFallback &&
+            !GetHookTlsFlag(HookTlsFlag::InFontFallbackHook)) {
+            HookFontFallbackVTableIfNew(*fontFallback);
+        }
+        return hr;
+    }
+};
+using TblFallbackBuilderCreate = VTableSlotTable<
+    TagFallbackBuilderCreate, HRESULT, IDWriteFontFallbackBuilder*, IDWriteFontFallback**>;
 
 struct TagCreateTextFormat0 {
     template <typename OrigFn>
@@ -2766,8 +2881,22 @@ static bool ResolveCachedSymbolMirrorPath(const std::wstring& origPath, std::wst
 
 static IDWriteFontFace* CreateSymbolAugmentedReplacementFace(IDWriteFontFace* origFace, bool isCore) {
     if (!origFace) return nullptr;
-    if (origFace->GetType() != DWRITE_FONT_FACE_TYPE_TRUETYPE || origFace->GetIndex() != 0u) {
+    const DWRITE_FONT_FACE_TYPE origType = origFace->GetType();
+    if (origType != DWRITE_FONT_FACE_TYPE_TRUETYPE &&
+        origType != DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION) {
         return nullptr;
+    }
+
+    // Never replace OpenType Variable Fonts via CreateFontFace (which drops live variation axis values!);
+    // core Windows 11 Variable Fonts (SegUIVar, CascadiaMono, CascadiaCode) are already shadowed via HKCU
+    // with full gvar/HVAR variation tables preserved intact.
+    IDWriteFontFace5* origFace5 = nullptr;
+    if (SUCCEEDED(origFace->QueryInterface(__uuidof(IDWriteFontFace5), reinterpret_cast<void**>(&origFace5))) && origFace5) {
+        const bool hasVars = (origFace5->HasVariations() != FALSE);
+        origFace5->Release();
+        if (hasVars) {
+            return nullptr;
+        }
     }
 
     UINT32 fileCount = 0;
@@ -2816,7 +2945,8 @@ static IDWriteFontFace* CreateSymbolAugmentedReplacementFace(IDWriteFontFace* or
     IDWriteFontFile* mirrorFile = nullptr;
     if (SUCCEEDED(fac->CreateFontFileReference(mirrorPath.c_str(), nullptr, &mirrorFile)) && mirrorFile) {
         const DWRITE_FONT_SIMULATIONS sims = origFace->GetSimulations();
-        if (FAILED(fac->CreateFontFace(DWRITE_FONT_FACE_TYPE_TRUETYPE, 1u, &mirrorFile, 0u, sims, &newFace))) {
+        const UINT32 faceIdx = origFace->GetIndex();
+        if (FAILED(fac->CreateFontFace(origType, 1u, &mirrorFile, faceIdx, sims, &newFace))) {
             newFace = nullptr;
         }
         mirrorFile->Release();
@@ -3193,24 +3323,22 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
         }
 
         // Hook system IDWriteFontFallback / IDWriteFontFallback1 on both dwrite.dll & DWriteCore.dll
-        // so Apple Logo, Apple Keyboard, Nintendo Buttons, and Linux Tux resolve while saeot is active!
+        // AND IDWriteFontFallbackBuilder::CreateFontFallback so custom fallbacks created by
+        // WinUI 3 / XAML / RichEdit / Windows Terminal also resolve Saeot Symbols cleanly!
         IDWriteFontFallback* sysFallback = nullptr;
         if (SUCCEEDED(fac2->GetSystemFontFallback(&sysFallback)) && sysFallback) {
+            HookFontFallbackVTableIfNew(sysFallback);
+            sysFallback->Release();
+        }
+        IDWriteFontFallbackBuilder* probeFbBuilder = nullptr;
+        if (SUCCEEDED(fac2->CreateFontFallbackBuilder(&probeFbBuilder)) && probeFbBuilder) {
             {
                 std::lock_guard<std::mutex> lock(g_vtableHookMutex);
-                void** fbVtbl = *reinterpret_cast<void***>(sysFallback);
-                // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: slot 3 = IDWriteFontFallback::MapCharacters
-                if (fbVtbl) TblFallbackMapChars0::HookLocked(fbVtbl[3]);
-
-                IDWriteFontFallback1* fb1 = nullptr;
-                if (SUCCEEDED(sysFallback->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&fb1))) && fb1) {
-                    void** fb1Vtbl = *reinterpret_cast<void***>(fb1);
-                    // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h: slot 4 = IDWriteFontFallback1::MapCharacters
-                    if (fb1Vtbl) TblFallbackMapChars1::HookLocked(fb1Vtbl[4]);
-                    fb1->Release();
-                }
+                void** bVtbl = *reinterpret_cast<void***>(probeFbBuilder);
+                // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: slot 5 = IDWriteFontFallbackBuilder::CreateFontFallback
+                if (bVtbl) TblFallbackBuilderCreate::HookLocked(bVtbl[5]);
             }
-            sysFallback->Release();
+            probeFbBuilder->Release();
         }
         fac2->Release();
     }
@@ -3373,6 +3501,7 @@ void UninstallDirectWriteHooks() {
         TblCreateGdiTextLayout0::QueueDisableAllLocked();
         TblCreateTextLayout0::QueueDisableAllLocked();
         TblCreateTextFormat0::QueueDisableAllLocked();
+        TblFallbackBuilderCreate::QueueDisableAllLocked();
         TblFallbackMapChars1::QueueDisableAllLocked();
         TblFallbackMapChars0::QueueDisableAllLocked();
         TblBitmapSetTextAA::QueueDisableAllLocked();
@@ -3412,6 +3541,7 @@ void UninstallDirectWriteHooks() {
         TblCreateGdiTextLayout0::RemoveAllLocked();
         TblCreateTextLayout0::RemoveAllLocked();
         TblCreateTextFormat0::RemoveAllLocked();
+        TblFallbackBuilderCreate::RemoveAllLocked();
         TblFallbackMapChars1::RemoveAllLocked();
         TblFallbackMapChars0::RemoveAllLocked();
         TblBitmapSetTextAA::RemoveAllLocked();
@@ -3440,6 +3570,7 @@ void UninstallDirectWriteHooks() {
             g_seenFactoryVtables[i].store(nullptr, std::memory_order_release);
             g_seenFaceVtables[i].store(nullptr, std::memory_order_release);
             g_seenLocalLoaderVtables[i].store(nullptr, std::memory_order_release);
+            g_seenFallbackVtables[i].store(nullptr, std::memory_order_release);
         }
 
         if (g_targetDWriteCoreCreateFactory) {

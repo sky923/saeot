@@ -1391,3 +1391,30 @@ flowchart LR
 |---|---|
 | **비캐시 `Checking → Available` 라이브 UIA·스크린샷 실증** | 재현 조건(비캐시 Beta & Release 채널에서 `PageUpdates` 최초 `Collapsed → Visible` 전환)에서 수정 전 `BtnUpgradeNow Rect=(∞,∞,-∞x-∞)` → 수정 후 `Rect=(1509,692,201x52) Off=False En=True`로 정상 표시 시각 검증 완료 |
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 83/83 PASS · x86 83/83 PASS** |
+
+---
+
+## 59. v1.6.5 전 환경 플랫폼 기호 일관 렌더링 근본 해결 — OpenType 가변 폰트(`gvar`/`HVAR`) · `.ttc` 컬렉션 · HKCU 섀도우 미러 · FontCache 동기 플러시 (`2026-12-17`)
+
+### 59.1 원인 분석
+- **개발 PC vs 클린 Windows 11 PC 환경 불일치**: 개발 환경에 설치된 Nerd Font(`Jetendard` 등)가 일부 기호를 우연히 커버했던 반면, 일반 클린 Windows 11 PC에서는 다음 5가지 구조적 공백으로 인해 브라우저(Firefox·Chrome·Edge) 및 시스템 전반에서 `v1.6.2`~`v1.6.3` 플랫폼 기호가 두부(`□`)로 표시되었습니다:
+  1. **OpenType 가변 폰트(`SegUIVar.ttf`, `CascadiaMono.ttf`, `CascadiaCode.ttf`) 및 TrueType 컬렉션(`.ttc`: `gulim.ttc`, `YuGothR.ttc`, `meiryo.ttc`, `msyh.ttc`, `cambria.ttc` 등) 미보강**: 기존 `AugmentTrueTypeBufferWithSaeotSymbols()`가 단일 정적 `.ttf`만 지원하여 Windows 11 기본 UI/CJK/터미널 핵심 폰트가 통째로 제외되었습니다.
+  2. **언훅 브라우저 샌드박스(Firefox Win32k Lockdown Level 9 / Chromium·Edge CIG) 접근 공백**: 기존 `ebdt_cache`/`unhint_cache` 경로 리다이렉트는 훅이 적용된 프로세스에만 작동하여, 언훅 상태의 Firefox 콘텐츠 프로세스 및 사전 기동된 Chromium/Edge 렌더러는 원본 `C:\Windows\Fonts\*`만 읽었습니다.
+  3. **커스텀 `IDWriteFontFallbackBuilder` 및 GDI `DrawTextW`/Uniscribe 키보드 업그레이드 누락**: WinUI 3/XAML/RichEdit/Windows Terminal의 커스텀 폴백 객체와 GDI `DrawTextW`(`ETO_GLYPH_INDEX`)가 `Segoe UI Symbol`의 구형 단색 키보드 기호를 그대로 출력했습니다.
+  4. **Windows 11 `FontCache` 교차 프로세스 동기 플러시 및 비관리자 디렉터리 ACL 미비**: `HKCU\...\Fonts` 변경 후 `FontCache` 공유 섹션(`checkForUpdates=FALSE`)이 즉시 갱신되지 않거나, 비관리자 `saeot_tray.exe`가 `%ProgramData%\saeot\sym_fonts`에 미러를 생성하지 못했습니다.
+
+### 59.2 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **전 포맷 SFNT 심볼 보강 (`TTF` + 가변 폰트 `gvar`/`HVAR` + `.ttc` 컬렉션)** | `RebuildGvarForAppendedGlyphs()`(32-bit 오프셋 안전 업그레이드 + 추가 정적 심볼 0-델타 패딩), `RebuildHvarForAppendedGlyphs()`(암시적 1:1 및 명시적 `DeltaSetIndexMap` 모두 지원), `AugmentTrueTypeCollectionWithSaeotSymbols()`(공유 `glyf`/`loca` 테이블 중복 제거 포함)를 구현하여 `SegUIVar`, `CascadiaMono/Code`, `gulim/batang/YuGoth*/meiryo/msyh/msjh/simsun/cambria.ttc` 등 Windows 11 핵심 전 포맷을 축·기존 글리프 100% 보존 상태로 안전 보강 | `src/common/saeot_symbols_font.h`, `src/common/saeot_symbols_font.cpp`, `src/common/saeot_config.cpp` |
+| **읽기 전용 `%ProgramData%\saeot\sym_fonts\` HKCU 섀도우 미러 & 동적 CJK 감지** | `C:\Windows\Fonts`를 전혀 수정하지 않고 Windows 11 핵심 48종 폰트 및 `HKLM\...\Fonts`에 등록된 대체 CJK/웹 폰트(`Gulim/Batang/Dotum`, `Noto Serif KR`, `NanumGothic`, `Pretendard` 등)의 읽기 전용 심볼 보강 미러를 `HKCU\...\Fonts`에 `(saeot)` 라벨로 등록·관리(매니페스트 기반 원본 경로 역추적 `ResolveOriginalPathForSymbolMirror()`로 Chromium/Edge `unhint_cache`/`ebdt_cache` 파이프라인과 완전 호환) | `src/common/saeot_symbols_font.cpp`, `src/hook/dwrite_hook.cpp` |
+| **Windows 11 `FontCache` 교차 프로세스 동기 플러시 & 전원/재부팅 상태 보존** | `ActivateSaeotSymbolsFont()`/`DeactivateSaeotSymbolsFont()`에서 `AddFontResourceW`/`RemoveFontResourceW` win32k 세대 펄스 + 실제 `\saeot\sym_fonts\` 경로 기반 `FontCache` 교차 프로세스 검증으로 ON 즉시 반영·OFF 즉시 100% 순정 원복 보장. `saeot_svc`(`SERVICE_CONTROL_SHUTDOWN` + `WM_QUERYENDSESSION`/`WM_ENDSESSION`) 및 `TrayBackend`에서 OS 정상 재부팅/로그오프 시 활성 상태 유지(명시적 끄기/중지/제거 시에는 무조건 완전 원복). `EnsureSaeotDataDirectoryAcls()`로 `(OI)(CI)` 상속 ACL 일괄 적용 및 `scripts/restore-native.ps1`의 `.NET RegistryKey.DeleteValue` 전환 | `src/common/saeot_safety.h`, `src/common/saeot_safety.cpp`, `src/common/saeot_symbols_font.cpp`, `src/service/main.cpp`, `src/ui/TrayBackend.h`, `src/ui/TrayBackend.cpp`, `src/setup/setup_core.cpp`, `scripts/restore-native.ps1` |
+| **DirectWrite 커스텀 폴백 · `.ttc` 대체 페이스 · GDI `DrawTextW` 키보드 업그레이드** | `IDWriteFontFallbackBuilder::CreateFontFallback` 훅 추가로 WinUI 3/XAML/RichEdit/Terminal 커버, `CreateSymbolAugmentedReplacementFace()` `.ttc` 컬렉션 인덱스 지원, `Segoe UI Symbol`/`Yu Gothic`/`MS Gothic`/`Cambria Math`의 구형 애플 키보드 기호를 DirectWrite 및 GDI `DrawTextW`(`LookupSaeotKeyboardCodepointForGlyph`) 모두에서 깔끔한 `Saeot Symbols` 벡터로 자동 업그레이드 | `src/hook/dwrite_hook.cpp`, `src/hook/gdi_hook.cpp`, `src/engine/macos_freetype_engine.h`, `src/engine/macos_freetype_engine.cpp` |
+
+### 59.3 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 86/86 PASS (3회 연속 확정) · x86 86/86 PASS** — Static TTF + Variable Font(`SegUIVar`/`CascadiaMono` 가변 축 보존) + `.ttc`(`gulim`/`YuGothR`/`cambria` 전 서브페이스) + `IDWriteFontFallbackBuilder` + 언훅 `FontCache` ON & 외부 자식 프로세스(`--check-fontcache-clean`) OFF 교차 검증 100% 통과 |
+| **실제 멀티 브라우저 · 네이티브 · OFF 원복 시각 실증** | **Chrome 159 (CIG)** 16/16 행 100% 완벽(`@font-face`, 기본 폰트, `Segoe UI Variable`, CJK `.ttc`, 순수 폴백 포함) · **Edge 159 (CIG)** 16/16 행 100% 완벽 · **언훅 Firefox 162 (Win32k Lockdown Lv.9)** 명시적/`system-ui` 전 스택 100% 완벽 · **GDI `ExtTextOutW`/`DrawTextW` + DirectWrite OS + WinUI 3 `DWriteCore.dll`** 전 행 정상 출력 · **OFF 즉시 원복**(언훅 Firefox hexbox 복귀, `HKCU` 잔여 0개, 외부 `checkForUpdates=FALSE` `withF8FF=0`, `C:\Windows\Fonts` 무수정) 시각 확인 완료 |

@@ -30,18 +30,18 @@ const std::vector<uint32_t>& GetAllSaeotSymbolCodepoints();
 // Builds the complete, valid TrueType SFNT (.ttf) binary for "Saeot Symbols" in memory.
 std::vector<uint8_t> BuildSaeotSymbolsTtfBuffer();
 
-// Returns true if a local font path is eligible for read-only mirrored symbol augmentation
-// (skips Windows icon fonts, symbol-charset fonts, emoji fonts, and saeot_symbols.ttf itself).
+// Returns true if a local font path (.ttf or .ttc) is eligible for read-only mirrored symbol
+// augmentation (skips Windows icon fonts, symbol-charset fonts, emoji fonts, and our own caches).
 bool IsFontPathEligibleForSaeotSymbols(const std::wstring& fontPath) noexcept;
 
-// Safely augments a single-face TrueType SFNT (.ttf) buffer in-place by appending ONLY the
-// Saeot Symbol glyphs that are MISSING from the host font's existing cmap (never overwriting
-// any existing glyph, never modifying C:\Windows\Fonts, skipping CFF/Variable/Color/Symbol fonts).
-// Returns true if at least one missing symbol glyph was appended and the SFNT was cleanly rebuilt.
+// Safely augments a TrueType (.ttf), OpenType Variable (.ttf with gvar/HVAR), or TrueType Collection
+// (.ttc) buffer in-place by appending ONLY the Saeot Symbol glyphs that are MISSING from each host
+// face's existing cmap (never overwriting any existing glyph, never modifying C:\Windows\Fonts,
+// skipping CFF/OTF/Color/Symbol fonts). Returns true if at least one missing symbol glyph was appended.
 bool AugmentTrueTypeBufferWithSaeotSymbols(std::vector<uint8_t>& sfntBytes, uint32_t* outAddedCodepoints = nullptr);
 
-// Ensures a cached symbol-augmented mirror exists under %ProgramData%\saeot\unhint_cache
-// (or %LOCALAPPDATA%\saeot\unhint_cache) for a local TrueType font file.
+// Ensures a cached symbol-augmented mirror exists under %ProgramData%\saeot\sym_fonts
+// (or %LOCALAPPDATA%\saeot\sym_fonts) for a local TrueType / Variable / TTC font file.
 // If readOnlyProbe is true (used inside sandboxed content processes), only returns an existing
 // cached mirror without attempting disk writes.
 bool EnsureSymbolAugmentedFontCopy(
@@ -49,9 +49,14 @@ bool EnsureSymbolAugmentedFontCopy(
     std::wstring& outMirrorPath,
     bool readOnlyProbe = false);
 
-// Proactively builds symbol-augmented mirrors for core Windows UI/web fonts (Segoe UI, Malgun Gothic,
-// Arial, Consolas, Calibri, Tahoma, Verdana, Times New Roman, Segoe UI Symbol) so browsers and
-// sandboxed renderers get instant cache hits on startup.
+// Resolves a mirror path inside \saeot\sym_fonts\ back to its original host font path
+// (e.g. C:\Windows\Fonts\segoeui.ttf) so Chromium/Edge unhint/EBDT redirection can unwrap it cleanly.
+bool ResolveOriginalPathForSymbolMirror(const std::wstring& mirrorPath, std::wstring& outOrigPath);
+
+// Proactively builds symbol-augmented mirrors for core Windows UI/web/CJK fonts (Segoe UI Variable,
+// Segoe UI, Malgun Gothic, Arial, Consolas, Cascadia Mono/Code, Calibri, Tahoma, Verdana, Times,
+// Yu Gothic, Meiryo, MS Gothic, Microsoft YaHei/JhengHei, SimSun, Gulim, Batang, Cambria, etc.)
+// so all apps and sandboxed browsers get instant cache hits on startup.
 void WarmCoreSymbolAugmentedFontCache();
 
 // Returns the preferred on-disk path (%ProgramData%\saeot\fonts\saeot_symbols.ttf,

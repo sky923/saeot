@@ -199,6 +199,8 @@ struct CachedGdiFontInfo {
     uint32_t synthFlags = 0;
     bool     isSymbolCharset = false;
     bool     isRasterFont = false;
+    bool     isSaeotSymbolsFace = false;
+    bool     isKbdFallbackFont = false;
     bool     supported = false;
 };
 
@@ -299,6 +301,12 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
         if (realizedFace[0] == L'@') return false;
         effectiveFaceName = realizedFace;
     }
+    info.isSaeotSymbolsFace = (_wcsicmp(effectiveFaceName, kSaeotSymbolsFamilyName) == 0);
+    info.isKbdFallbackFont =
+        (_wcsicmp(effectiveFaceName, L"Segoe UI Symbol") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Cambria Math") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"MS Gothic") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"MS UI Gothic") == 0);
 
     // Read GDI's exact 54-byte 'head' table (~200ns, zero alloc) so TTC sub-faces (Gulim/Dotum/Batang)
     // and transient Uniscribe fallback HFONTs (e.g. Segoe UI Emoji 12.9MB / Malgun Gothic 11MB in conhost.exe)
@@ -626,6 +634,23 @@ static bool RenderGdiTextCore_Impl(
                         if (emGidx != 0 && engine.HasColorGlyph(emFace, emGidx)) {
                             activeFace = emFace;
                             gidx = emGidx;
+                        }
+                    }
+                }
+            }
+
+            // Upgrade ugly Uniscribe/DrawTextW monochrome fallback glyphs for Apple Keyboard symbols
+            // (e.g. Segoe UI Symbol ⌘⌥⌃⇧⌫⌦⎋⏻) to crisp macOS-style "Saeot Symbols" vectors!
+            if (activeFace == fontInfo.faceKey && fontInfo.isKbdFallbackFont &&
+                !fontInfo.isSymbolCharset && !fontInfo.isSaeotSymbolsFace && !isSingleGlyphAlphaMask && gidx != 0) {
+                uint32_t kbdCp = engine.LookupSaeotKeyboardCodepointForGlyph(fontInfo.faceKey, gidx);
+                if (kbdCp != 0) {
+                    uint64_t symFace = engine.EnsureSaeotSymbolsFallbackFace();
+                    if (symFace != 0) {
+                        uint32_t symGidx = engine.GetGlyphIndex(symFace, kbdCp);
+                        if (symGidx != 0) {
+                            activeFace = symFace;
+                            gidx = symGidx;
                         }
                     }
                 }

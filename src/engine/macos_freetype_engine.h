@@ -46,6 +46,8 @@ struct FontFaceEntry {
     bool     hasEmbeddedBitmaps = false; // True when non-color font has EBDT/bdat bitmap strikes
     bool     emojiReverseMapBuilt = false;
     std::unordered_map<uint32_t, uint32_t> glyphToEmojiCp; // glyphIndex -> Unicode emoji codepoint
+    bool     saeotKbdReverseMapBuilt = false;
+    std::unordered_map<uint32_t, uint32_t> glyphToSaeotKbdCp; // glyphIndex -> standard Apple Keyboard symbol codepoint
 
     // Zero-copy shared OS file mapping (0 private RAM across all processes!)
     HANDLE         hFile      = INVALID_HANDLE_VALUE;
@@ -171,6 +173,14 @@ public:
     // Reverse-maps a glyph index from a monochrome font (e.g. Segoe UI Symbol / Malgun Gothic
     // selected by Uniscribe/GDI FontLink) back to an Emoji Unicode codepoint (or 0 if not an emoji).
     uint32_t LookupEmojiCodepointForGlyph(uint64_t faceKey, uint32_t glyphIndex);
+
+    // Reverse-maps a glyph index from a fallback monochrome font (e.g. Segoe UI Symbol selected by
+    // Uniscribe/DrawTextW) back to one of the 28 standard Unicode Apple Keyboard symbol codepoints
+    // (never touches PUA icons), or returns 0 if not an Apple Keyboard symbol glyph.
+    uint32_t LookupSaeotKeyboardCodepointForGlyph(uint64_t faceKey, uint32_t glyphIndex);
+
+    // Auto-loads the built-in "Saeot Symbols" TrueType face (zero-copy file mapped or embedded memory).
+    uint64_t EnsureSaeotSymbolsFallbackFace();
 
     // Auto-loads the best installed system color emoji font (Apple Color Emoji -> Segoe UI Emoji -> Noto Color Emoji).
     // Returns 0 if no color emoji font is available on the system.

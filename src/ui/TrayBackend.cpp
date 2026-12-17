@@ -347,6 +347,7 @@ void TriggerInstantRevertInternal(RevertNotifyMode mode) {
         else             g_be.shared.SetEnabled(false);
     }
     NativeRegistryGuard::RestoreNativeWindowsSettings();
+    g_be.lastSymbolSyncState = 0;
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
 
@@ -377,7 +378,10 @@ void EnableMacOSRenderingInternal() {
     }
     if (g_be.editingCfg.forceDisableClearType) {
         NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
+    } else {
+        ActivateSaeotSymbolsFont();
     }
+    g_be.lastSymbolSyncState = 1;
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
 
@@ -507,6 +511,20 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     g_be.lastHookedProcs = curProcs;
                     g_be.lastEbdtCached  = curEbdtCached;
                     g_be.lastEbdtHits    = curEbdtHits;
+
+                    // Keep the logged-in interactive desktop user's HKCU symbol shadows synced
+                    // even when saeot_svc.exe runs under a separate elevated admin account (over-the-shoulder UAC).
+                    if (!g_be.shuttingDownTray && !g_be.osSessionEnding && !IsTrayUpgradeRecentlyLaunched()) {
+                        if (curSt == kVisualActive && g_be.lastSymbolSyncState != 1) {
+                            ActivateSaeotSymbolsFont();
+                            BroadcastSystemFontRefresh();
+                            g_be.lastSymbolSyncState = 1;
+                        } else if (curSt != kVisualActive && g_be.lastSymbolSyncState == 1) {
+                            DeactivateSaeotSymbolsFont();
+                            BroadcastSystemFontRefresh();
+                            g_be.lastSymbolSyncState = 0;
+                        }
+                    }
 
                     if (g_be.shared.IsValid()) {
                         const uint32_t oldTier = ComputeHanjaBoostTier(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
@@ -648,6 +666,15 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 case kCmdStopAll:
                     ActionStopAllAndExit();
                     break;
+            }
+            return 0;
+        case WM_QUERYENDSESSION:
+            g_be.osSessionEnding = true;
+            return TRUE;
+        case WM_ENDSESSION:
+            if (wParam != 0) {
+                g_be.osSessionEnding = true;
+                g_be.shuttingDownTray = true;
             }
             return 0;
         case WM_CLOSE:
@@ -873,6 +900,10 @@ bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUi
         UpdateTrayIconAndTitle();
         if (QueryVisualState() == kVisualActive) {
             ActivateSaeotSymbolsFont();
+            BroadcastSystemFontRefresh();
+            g_be.lastSymbolSyncState = 1;
+        } else {
+            g_be.lastSymbolSyncState = 0;
         }
     }
     RefreshDiagFailureStatus(false);
@@ -1356,7 +1387,10 @@ bool ActionApplySettings() {
     }
     if (g_be.editingCfg.forceDisableClearType) {
         NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
+    } else {
+        ActivateSaeotSymbolsFont();
     }
+    g_be.lastSymbolSyncState = 1;
     BroadcastSystemFontRefresh();
     UpdateTrayIconAndTitle();
     ShowTrayBalloon(i18n::Tr("balloon.saved.title"), i18n::Tr("balloon.saved.msg"), NIIF_INFO);

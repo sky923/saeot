@@ -102,9 +102,23 @@ Set-ItemProperty -Path $DesktopKey -Name "FontSmoothingType" -Value $FontSmoothi
 Set-ItemProperty -Path $DesktopKey -Name "FontSmoothingGamma" -Value $FontSmoothingGamma -Type DWord
 Set-ItemProperty -Path $DesktopKey -Name "FontSmoothingOrientation" -Value $FontSmoothingOrientation -Type DWord
 
-# 3b. "Saeot Symbols" 임시 심볼 폰트 등록 및 FontLink 항목 정리
+# 3b. "Saeot Symbols" 임시 심볼 폰트 및 HKCU 섀도우 미러 / FontLink 항목 정리
 Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts" -Name "Saeot Symbols (TrueType)" -ErrorAction SilentlyContinue
-Remove-ItemProperty -Path "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts" -Name "Saeot Symbols (TrueType)" -ErrorAction SilentlyContinue
+try {
+    $cuFontsKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts", $true)
+    if ($cuFontsKey) {
+        foreach ($vName in @($cuFontsKey.GetValueNames())) {
+            $valStr = [string]$cuFontsKey.GetValue($vName, "")
+            if ($vName -eq "Saeot Symbols (TrueType)" -or
+                $vName -match "[\(\[]saeot[\)\]]" -or
+                $valStr -match "\\saeot\\(sym_fonts|fonts)\\" -or
+                $valStr -match "saeot_symbols\.ttf") {
+                $cuFontsKey.DeleteValue($vName, $false)
+            }
+        }
+        $cuFontsKey.Close()
+    }
+} catch {}
 $FontLinkPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink"
 if (Test-Path $FontLinkPath) {
     $flProps = Get-ItemProperty -Path $FontLinkPath -ErrorAction SilentlyContinue
@@ -128,6 +142,8 @@ using System.Runtime.InteropServices;
 public static class SaeotNativeRestore {
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
     public static void Apply(bool smooth, int type, int gamma, int orient) {
         const uint SPI_SETFONTSMOOTHING = 0x004B;
         const uint SPI_SETFONTSMOOTHINGTYPE = 0x200B;
@@ -135,6 +151,8 @@ public static class SaeotNativeRestore {
         const uint SPI_SETFONTSMOOTHINGORIENTATION = 0x2013;
         const uint SPIF_UPDATEINIFILE = 0x01;
         const uint SPIF_SENDCHANGE = 0x02;
+        const uint WM_FONTCHANGE = 0x001D;
+        const uint SMTO_ABORTIFHUNG = 0x0002;
         if (type != 1 && type != 2) type = 2;
         if (gamma < 1000 || gamma > 2200) gamma = 1200;
         if (orient != 0 && orient != 1) orient = 1;
@@ -142,6 +160,8 @@ public static class SaeotNativeRestore {
         SystemParametersInfo(SPI_SETFONTSMOOTHINGORIENTATION, 0, new IntPtr(orient), SPIF_UPDATEINIFILE);
         SystemParametersInfo(SPI_SETFONTSMOOTHINGTYPE, 0, new IntPtr(type), SPIF_UPDATEINIFILE);
         SystemParametersInfo(SPI_SETFONTSMOOTHING, smooth ? 1u : 0u, IntPtr.Zero, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+        UIntPtr res;
+        SendMessageTimeout(new IntPtr(-1), WM_FONTCHANGE, UIntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 500, out res);
     }
 }
 "@

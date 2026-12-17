@@ -1119,8 +1119,8 @@ uint32_t ComputeOpenTypeChecksum(const uint8_t* data, size_t len) noexcept {
     return sum;
 }
 
-constexpr uint64_t kEbdtMirrorHashSalt   = 0xEBD7CACE00000003ULL; // v3: EBDT stripped + gasp 0x000A + Saeot Symbols
-constexpr uint64_t kUnhintMirrorHashSalt = 0x04117CA5E0000002ULL; // v2: gasp 0x000A + Saeot Symbols (unhinted symmetric TrueType)
+constexpr uint64_t kEbdtMirrorHashSalt   = 0xEBD7CACE00000004ULL; // v4: EBDT stripped + gasp 0x000A + Saeot Symbols (TTF/Var/TTC)
+constexpr uint64_t kUnhintMirrorHashSalt = 0x04117CA5E0000003ULL; // v3: gasp 0x000A + Saeot Symbols (TTF/Var/TTC unhinted symmetric)
 
 uint64_t HashWideStringAndMeta(const std::wstring& pathLower, uint64_t fileSize, uint32_t ftLow, uint32_t ftHigh, uint64_t salt) noexcept {
     uint64_t h = 14695981039346656037ULL ^ salt;
@@ -1140,7 +1140,8 @@ uint64_t HashWideStringAndMeta(const std::wstring& pathLower, uint64_t fileSize,
 
 bool IsPathInsideMirrorCache(const std::wstring& pathLower) {
     return pathLower.find(L"\\saeot\\ebdt_cache\\") != std::wstring::npos ||
-           pathLower.find(L"\\saeot\\unhint_cache\\") != std::wstring::npos;
+           pathLower.find(L"\\saeot\\unhint_cache\\") != std::wstring::npos ||
+           pathLower.find(L"\\saeot\\sym_fonts\\") != std::wstring::npos;
 }
 
 bool TryWriteFontMirrorAtomic(const std::wstring& dir, const std::wstring& fileName,
@@ -2472,7 +2473,7 @@ bool EnsureEbdtStrippedFontCopy(
         }
     }
     // Append missing Saeot Symbol glyphs (Apple Logo U+F8FF, Apple Keyboard, Nintendo, Linux Tux)
-    // to eligible single-face TrueType mirrors so CIG browser renderers render them natively!
+    // to eligible TrueType / Variable / TTC mirrors so CIG browser renderers render them natively!
     if (IsFontPathEligibleForSaeotSymbols(srcFontPath)) {
         AugmentTrueTypeBufferWithSaeotSymbols(bytes, nullptr);
     }
@@ -2739,7 +2740,7 @@ bool EnsureUnhintedGaspFontCopy(
         return false;
     }
     // Append missing Saeot Symbol glyphs (Apple Logo U+F8FF, Apple Keyboard, Nintendo, Linux Tux)
-    // to eligible single-face TrueType mirrors so CIG browser renderers render them natively!
+    // to eligible TrueType / Variable / TTC mirrors so CIG browser renderers render them natively!
     if (IsFontPathEligibleForSaeotSymbols(srcFontPath)) {
         AugmentTrueTypeBufferWithSaeotSymbols(bytes, nullptr);
     }

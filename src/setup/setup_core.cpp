@@ -699,6 +699,7 @@ bool PerformSystemInstall(
     RegisterSystemInstallMetadata(installDir, totalBytes);
     UpdateMachinePath(installDir, true);
     CreateStartMenuShortcut(installDir);
+    EnsureSaeotDataDirectoryAcls();
 
     if (upgradeReport.valid && !opts.upgradeCli) {
         SavePendingUpgradeReport(upgradeReport);

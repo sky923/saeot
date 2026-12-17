@@ -723,13 +723,17 @@ bool GrantAppContainerReadExecuteAcl(const std::wstring& filePath) {
         filePath.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
         nullptr, nullptr, &oldDacl, nullptr, &sd);
 
+    const DWORD attr = GetFileAttributesW(filePath.c_str());
+    const bool isDir = (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
+    const DWORD inheritFlags = isDir ? (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE) : NO_INHERITANCE;
+
     bool ok = false;
     if (res == ERROR_SUCCESS) {
         EXPLICIT_ACCESSW eas[4]{};
         for (ULONG i = 0; i < count; ++i) {
             eas[i].grfAccessPermissions = GENERIC_READ | GENERIC_EXECUTE;
             eas[i].grfAccessMode        = GRANT_ACCESS;
-            eas[i].grfInheritance       = NO_INHERITANCE;
+            eas[i].grfInheritance       = inheritFlags;
             eas[i].Trustee.TrusteeForm  = TRUSTEE_IS_SID;
             eas[i].Trustee.TrusteeType  = TRUSTEE_IS_WELL_KNOWN_GROUP;
             eas[i].Trustee.ptstrName    = static_cast<LPWSTR>(sids[i]);
@@ -753,6 +757,58 @@ bool GrantAppContainerReadExecuteAcl(const std::wstring& filePath) {
         LocalFree(sids[i]);
     }
     return ok;
+}
+
+static void GrantUsersModifyOnDirBestEffort(const std::wstring& dirPath) {
+    PSID usersSid = nullptr;
+    if (!ConvertStringSidToSidW(L"S-1-5-32-545", &usersSid) || !usersSid) {
+        return;
+    }
+    PACL oldDacl = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (GetNamedSecurityInfoW(dirPath.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+            nullptr, nullptr, &oldDacl, nullptr, &sd) == ERROR_SUCCESS) {
+        EXPLICIT_ACCESSW ea{};
+        ea.grfAccessPermissions = FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE;
+        ea.grfAccessMode        = GRANT_ACCESS;
+        ea.grfInheritance       = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+        ea.Trustee.TrusteeForm  = TRUSTEE_IS_SID;
+        ea.Trustee.TrusteeType  = TRUSTEE_IS_WELL_KNOWN_GROUP;
+        ea.Trustee.ptstrName    = static_cast<LPWSTR>(usersSid);
+        PACL newDacl = nullptr;
+        if (SetEntriesInAclW(1, &ea, oldDacl, &newDacl) == ERROR_SUCCESS) {
+            SetNamedSecurityInfoW(const_cast<LPWSTR>(dirPath.c_str()), SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION, nullptr, nullptr, newDacl, nullptr);
+            LocalFree(newDacl);
+        }
+        LocalFree(sd);
+    }
+    LocalFree(usersSid);
+}
+
+void EnsureSaeotDataDirectoryAcls() {
+    const std::wstring root = GetSaeotDataDir();
+    if (root.empty()) return;
+    CreateDirectoryW(root.c_str(), nullptr);
+    GrantAppContainerReadExecuteAcl(root);
+    if (IsCurrentProcessElevated()) {
+        GrantUsersModifyOnDirBestEffort(root);
+    }
+    static constexpr const wchar_t* kSubDirs[] = {
+        L"\\fonts",
+        L"\\sym_fonts",
+        L"\\unhint_cache",
+        L"\\ebdt_cache",
+        L"\\logs"
+    };
+    for (const wchar_t* sub : kSubDirs) {
+        const std::wstring full = root + sub;
+        CreateDirectoryW(full.c_str(), nullptr);
+        GrantAppContainerReadExecuteAcl(full);
+        if (IsCurrentProcessElevated()) {
+            GrantUsersModifyOnDirBestEffort(full);
+        }
+    }
 }
 
 std::wstring NormalizeDirectoryPathW(const std::wstring& path) {

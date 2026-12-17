@@ -17,8 +17,23 @@ using namespace saeot;
 namespace {
 
 std::atomic<bool> g_stopRequested{false};
+std::atomic<bool> g_osShutdownDetected{false};
 SERVICE_STATUS_HANDLE g_svcStatusHandle = nullptr;
 SERVICE_STATUS g_svcStatus{};
+
+LRESULT CALLBACK ServiceShutdownWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_QUERYENDSESSION) {
+        return TRUE;
+    }
+    if (msg == WM_ENDSESSION) {
+        if (wParam != 0) {
+            g_osShutdownDetected.store(true);
+            g_stopRequested.store(true);
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
 
 // Active context for out-of-context WinEvent callback (zero hook overhead in target apps!)
 struct WinEventContext {
@@ -115,7 +130,11 @@ void ReportServiceStatus(DWORD currentState, DWORD win32ExitCode = NO_ERROR, DWO
 }
 
 void WINAPI ServiceCtrlHandler(DWORD ctrlCode) {
-    if (ctrlCode == SERVICE_CONTROL_STOP || ctrlCode == SERVICE_CONTROL_SHUTDOWN) {
+    if (ctrlCode == SERVICE_CONTROL_SHUTDOWN) {
+        g_osShutdownDetected.store(true);
+        ReportServiceStatus(SERVICE_STOP_PENDING, NO_ERROR, 3000);
+        g_stopRequested.store(true);
+    } else if (ctrlCode == SERVICE_CONTROL_STOP) {
         ReportServiceStatus(SERVICE_STOP_PENDING, NO_ERROR, 3000);
         g_stopRequested.store(true);
     }
@@ -124,6 +143,7 @@ void WINAPI ServiceCtrlHandler(DWORD ctrlCode) {
 int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     // Safety Check 1: Safe Mode Auto-Disable
     if (IsWindowsSafeMode()) {
+        DeactivateSaeotSymbolsFont();
         LogMessage(L"Service", L"Windows Safe Mode detected. Saeot will remain completely inactive.");
         return 0;
     }
@@ -150,6 +170,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
 
     const bool elevated = IsCurrentProcessElevated();
     EnsureDiagLogDirectoryAcl();
+    EnsureSaeotDataDirectoryAcls();
     shared.UpdateConfig(cfg);
     shared.SetTraceLogEnabled(genSettings.enableTraceLog);
     shared.SetChromiumBoostMode(genSettings.chromiumBoostMode);
@@ -174,6 +195,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
 
     if (!healthy || bypassKeyHeld || !genSettings.enabled) {
         shared.SetEnabled(false);
+        DeactivateSaeotSymbolsFont();
         LogMessage(L"Service", L"Starting in %s (healthy=%d, bootBypassKey=%d, savedEnabled=%d).",
             (!healthy || bypassKeyHeld) ? L"SAFE BYPASS MODE" : L"PAUSED MODE (saved user preference)",
             healthy ? 1 : 0, bypassKeyHeld ? 1 : 0, genSettings.enabled ? 1 : 0);
@@ -307,6 +329,21 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     };
     HANDLE hStopEvent = createStopEvent();
 
+    // Hidden top-level window (never HWND_MESSAGE!) so interactive daemon receives WM_QUERYENDSESSION
+    // and WM_ENDSESSION on Windows logoff/reboot, allowing HKCU symbol shadows to stay ready at next logon
+    // while explicit stop/pause/uninstall still reverts 100% cleanly.
+    HWND hShutdownWnd = nullptr;
+    if (interactiveDesktopMode) {
+        WNDCLASSEXW swc{ sizeof(swc) };
+        swc.lpfnWndProc   = ServiceShutdownWndProc;
+        swc.hInstance     = GetModuleHandleW(nullptr);
+        swc.lpszClassName = L"SaeotSvcShutdownWatcher";
+        RegisterClassExW(&swc);
+        hShutdownWnd = CreateWindowExW(
+            0, swc.lpszClassName, L"saeot Service", 0,
+            0, 0, 0, 0, nullptr, nullptr, swc.hInstance, nullptr);
+    }
+
     ULONGLONG lastReconcileTick = GetTickCount64();
     ULONGLONG lastDeltaTick     = lastReconcileTick;
     bool wasActive = shared.IsRenderingActive();
@@ -400,15 +437,25 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     }
 
     removeEventHooks();
+    if (hShutdownWnd) {
+        DestroyWindow(hShutdownWnd);
+        hShutdownWnd = nullptr;
+    }
+    const bool keepForOsReboot =
+        g_osShutdownDetected.load() && wasActive && (shared.Get()->emergencyKill == 0);
     shared.SetEnabled(false);
     InterlockedExchange(&shared.Get()->servicePid, 0);
     InterlockedExchange(&shared.Get()->serviceElevated, 0);
     InterlockedExchange(&shared.Get()->cigProtectedProcesses, 0);
-    if (interactiveDesktopMode) {
-        NativeRegistryGuard::RestoreNativeWindowsSettings();
-        BroadcastSystemFontRefresh();
+    if (!keepForOsReboot) {
+        if (interactiveDesktopMode) {
+            NativeRegistryGuard::RestoreNativeWindowsSettings();
+            BroadcastSystemFontRefresh();
+        } else {
+            DeactivateSaeotSymbolsFont();
+        }
     } else {
-        DeactivateSaeotSymbolsFont();
+        LogMessage(L"Service", L"OS logoff/shutdown while active: preserving HKCU symbol shadows for zero-lag next logon.");
     }
     if (hStopEvent) CloseHandle(hStopEvent);
 

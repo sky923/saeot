@@ -25,6 +25,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
+#include FT_MULTIPLE_MASTERS_H
 
 #include <algorithm>
 #include <cmath>
@@ -3736,25 +3737,45 @@ static void TestSaeotSymbolsFontAndFallback() {
             GetFileAttributesW(fontPath.c_str()) != INVALID_FILE_ATTRIBUTES;
         CHECK(outsideWinFonts, "EnsureSaeotSymbolsFontFile writes safely under saeot\\fonts (never touches C:\\Windows\\Fonts)");
 
-        // Eligibility filter rejects icon/emoji/symbol fonts while accepting core text TTFs
+        // Eligibility filter rejects icon/emoji/symbol/cache fonts while accepting TTF, Variable TTF, and TTC
         const bool filterOk =
             IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\segoeui.ttf") &&
             IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\malgun.ttf") &&
+            IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\SegUIVar.ttf") &&
+            IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\gulim.ttc") &&
+            IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\YuGothR.ttc") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\SegoeIcons.ttf") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\segmdl2.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\seguisym.ttf") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\seguiemj.ttf") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\wingding.ttf") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\symbol.ttf") &&
-            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\gulim.ttc") &&
-            !IsFontPathEligibleForSaeotSymbols(L"C:\\ProgramData\\saeot\\fonts\\saeot_symbols.ttf");
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\ProgramData\\saeot\\fonts\\saeot_symbols.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\ProgramData\\saeot\\sym_fonts\\segoeui_sym_0123456789abcdef.ttf");
 
-        // Verify SFNT augmentation on BOTH Segoe UI (5K glyphs) AND Malgun Gothic (28K+ CJK glyphs + vmtx/vhea!)
-        // in BOTH FreeType AND unhooked DirectWrite, confirming U+F8FF/U+E711/U+F0035/U+E0E0/U+F17C/U+F033D
-        // map cleanly with crisp ink while existing Latin & Hangul glyphs remain 100% intact!
-        bool augmentOk = filterOk;
-        const wchar_t* testFonts[] = {
-            L"C:\\Windows\\Fonts\\segoeui.ttf",
-            L"C:\\Windows\\Fonts\\malgun.ttf"
+        // Verify SFNT augmentation on:
+        //  1) Static TTF: Segoe UI (5K glyphs), Malgun Gothic (28K+ CJK glyphs + vmtx/vhea)
+        //  2) OpenType Variable TTF (gvar + HVAR): SegUIVar.ttf, CascadiaMono.ttf
+        //  3) TrueType Collection (.ttc): gulim.ttc, YuGothR.ttc, cambria.ttc (ALL sub-faces!)
+        // in BOTH FreeType AND unhooked DirectWrite, plus ResolveOriginalPathForSymbolMirror() round-trip!
+        bool staticAugOk = filterOk;
+        bool varAugOk    = true;
+        bool ttcAugOk    = true;
+        bool unwrapOk    = true;
+
+        struct AugCase {
+            const wchar_t* path;
+            bool isVar;
+            bool isTtc;
+        };
+        const AugCase augCases[] = {
+            { L"C:\\Windows\\Fonts\\segoeui.ttf",      false, false },
+            { L"C:\\Windows\\Fonts\\malgun.ttf",       false, false },
+            { L"C:\\Windows\\Fonts\\SegUIVar.ttf",     true,  false },
+            { L"C:\\Windows\\Fonts\\CascadiaMono.ttf", true,  false },
+            { L"C:\\Windows\\Fonts\\gulim.ttc",        false, true  },
+            { L"C:\\Windows\\Fonts\\YuGothR.ttc",      false, true  },
+            { L"C:\\Windows\\Fonts\\cambria.ttc",      false, true  }
         };
         const uint32_t probeSymCps[] = { 0xF8FFu, 0xF302u, 0xF179u, 0xE711u, 0xF0035u, 0x2318u, 0xE0E0u, 0xF17Cu, 0xF033Du };
         IDWriteFactory* rawAugFac = nullptr;
@@ -3762,88 +3783,157 @@ static void TestSaeotSymbolsFontAndFallback() {
         FT_Library augFt = nullptr;
         FT_Init_FreeType(&augFt);
 
-        for (const wchar_t* srcPath : testFonts) {
-            if (GetFileAttributesW(srcPath) == INVALID_FILE_ATTRIBUTES) continue;
+        for (const auto& ac : augCases) {
+            if (GetFileAttributesW(ac.path) == INVALID_FILE_ATTRIBUTES) continue;
+            bool caseOk = true;
             std::wstring mirrorPath;
-            if (!EnsureSymbolAugmentedFontCopy(srcPath, mirrorPath, false) || mirrorPath.empty()) {
-                augmentOk = false;
-                break;
-            }
-            // FreeType verification
-            if (augFt) {
-                FT_Face ftOrig = nullptr, ftMir = nullptr;
-                auto loadPath = [&](const std::wstring& p, FT_Face& outF) {
-                    std::ifstream ifs(p, std::ios::binary | std::ios::ate);
-                    if (!ifs.is_open()) return false;
-                    auto sz = ifs.tellg();
-                    if (sz <= 0) return false;
-                    ifs.seekg(0, std::ios::beg);
-                    std::vector<uint8_t> buf(static_cast<size_t>(sz));
-                    if (!ifs.read(reinterpret_cast<char*>(buf.data()), sz)) return false;
-                    // Use FT_New_Face on UTF-8 path for persistent memory? Better: check in-memory with owned vector
-                    return false;
-                };
-                (void)loadPath;
-                std::ifstream ifsO(srcPath, std::ios::binary | std::ios::ate);
-                std::ifstream ifsM(mirrorPath, std::ios::binary | std::ios::ate);
-                if (ifsO.is_open() && ifsM.is_open()) {
-                    const size_t szO = static_cast<size_t>(ifsO.tellg());
-                    const size_t szM = static_cast<size_t>(ifsM.tellg());
-                    ifsO.seekg(0, std::ios::beg);
-                    ifsM.seekg(0, std::ios::beg);
-                    std::vector<uint8_t> bO(szO), bM(szM);
-                    if (ifsO.read(reinterpret_cast<char*>(bO.data()), static_cast<std::streamsize>(szO)) &&
-                        ifsM.read(reinterpret_cast<char*>(bM.data()), static_cast<std::streamsize>(szM)) &&
-                        FT_New_Memory_Face(augFt, bO.data(), static_cast<FT_Long>(bO.size()), 0, &ftOrig) == 0 &&
-                        FT_New_Memory_Face(augFt, bM.data(), static_cast<FT_Long>(bM.size()), 0, &ftMir) == 0) {
-                        if (ftMir->num_glyphs <= ftOrig->num_glyphs) augmentOk = false;
-                        // Original Latin 'A' & Hangul '한' (on malgun) keep exact same GID!
-                        if (FT_Get_Char_Index(ftOrig, 'A') != FT_Get_Char_Index(ftMir, 'A')) augmentOk = false;
-                        if (FT_Get_Char_Index(ftOrig, 0xD55Cu) != 0 &&
-                            FT_Get_Char_Index(ftOrig, 0xD55Cu) != FT_Get_Char_Index(ftMir, 0xD55Cu)) {
-                            augmentOk = false;
+            if (!EnsureSymbolAugmentedFontCopy(ac.path, mirrorPath, false) || mirrorPath.empty()) {
+                caseOk = false;
+            } else {
+                // Verify mirror path lives in \saeot\sym_fonts\ and unwraps cleanly back to original path
+                std::wstring mLow = mirrorPath;
+                for (auto& ch : mLow) ch = static_cast<wchar_t>(towlower(ch));
+                std::wstring unwrapped;
+                if (mLow.find(L"\\saeot\\sym_fonts\\") == std::wstring::npos ||
+                    !ResolveOriginalPathForSymbolMirror(mirrorPath, unwrapped) ||
+                    _wcsicmp(unwrapped.c_str(), ac.path) != 0) {
+                    unwrapOk = false;
+                }
+
+                // Read original + mirror buffers once for FreeType multi-face checks
+                std::vector<uint8_t> bO, bM;
+                {
+                    std::ifstream ifsO(ac.path, std::ios::binary | std::ios::ate);
+                    std::ifstream ifsM(mirrorPath, std::ios::binary | std::ios::ate);
+                    if (ifsO.is_open() && ifsM.is_open()) {
+                        const size_t szO = static_cast<size_t>(ifsO.tellg());
+                        const size_t szM = static_cast<size_t>(ifsM.tellg());
+                        ifsO.seekg(0, std::ios::beg);
+                        ifsM.seekg(0, std::ios::beg);
+                        bO.resize(szO);
+                        bM.resize(szM);
+                        if (!ifsO.read(reinterpret_cast<char*>(bO.data()), static_cast<std::streamsize>(szO)) ||
+                            !ifsM.read(reinterpret_cast<char*>(bM.data()), static_cast<std::streamsize>(szM))) {
+                            bO.clear();
+                            bM.clear();
                         }
-                        FT_Set_Pixel_Sizes(ftMir, 0, 24);
-                        for (uint32_t cp : probeSymCps) {
-                            FT_UInt g = FT_Get_Char_Index(ftMir, cp);
-                            if (g == 0 || FT_Load_Glyph(ftMir, g, FT_LOAD_DEFAULT | FT_LOAD_RENDER) != 0 ||
-                                ftMir->glyph->bitmap.width == 0 || ftMir->glyph->bitmap.rows == 0) {
-                                augmentOk = false;
+                    }
+                }
+
+                FT_Long numFaces = 1;
+                if (augFt && !bO.empty() && !bM.empty()) {
+                    FT_Face probeF = nullptr;
+                    if (FT_New_Memory_Face(augFt, bM.data(), static_cast<FT_Long>(bM.size()), -1, &probeF) == 0 && probeF) {
+                        numFaces = std::max<FT_Long>(1, probeF->num_faces);
+                        FT_Done_Face(probeF);
+                    } else {
+                        caseOk = false;
+                    }
+
+                    for (FT_Long fi = 0; fi < numFaces && caseOk; ++fi) {
+                        FT_Face ftOrig = nullptr, ftMir = nullptr;
+                        if (FT_New_Memory_Face(augFt, bO.data(), static_cast<FT_Long>(bO.size()), fi, &ftOrig) == 0 &&
+                            FT_New_Memory_Face(augFt, bM.data(), static_cast<FT_Long>(bM.size()), fi, &ftMir) == 0) {
+                            if (ftMir->num_glyphs <= ftOrig->num_glyphs) caseOk = false;
+                            if (FT_Get_Char_Index(ftOrig, 'A') != FT_Get_Char_Index(ftMir, 'A')) caseOk = false;
+                            if (FT_Get_Char_Index(ftOrig, 0xD55Cu) != 0 &&
+                                FT_Get_Char_Index(ftOrig, 0xD55Cu) != FT_Get_Char_Index(ftMir, 0xD55Cu)) {
+                                caseOk = false;
                             }
+                            if (ac.isVar) {
+                                FT_MM_Var* mmVar = nullptr;
+                                if (FT_Get_MM_Var(ftMir, &mmVar) == 0 && mmVar && mmVar->num_axis > 0) {
+                                    std::vector<FT_Fixed> coords(mmVar->num_axis);
+                                    for (FT_UInt a = 0; a < mmVar->num_axis; ++a) {
+                                        coords[a] = mmVar->axis[a].def;
+                                        if (mmVar->axis[a].tag == FT_MAKE_TAG('w', 'g', 'h', 't')) {
+                                            coords[a] = std::clamp<FT_Fixed>(700 << 16, mmVar->axis[a].minimum, mmVar->axis[a].maximum);
+                                        }
+                                    }
+                                    if (FT_Set_Var_Design_Coordinates(ftMir, mmVar->num_axis, coords.data()) != 0) {
+                                        caseOk = false;
+                                    }
+                                    FT_Done_MM_Var(augFt, mmVar);
+                                } else {
+                                    if (mmVar) FT_Done_MM_Var(augFt, mmVar);
+                                    caseOk = false;
+                                }
+                            }
+                            FT_Set_Pixel_Sizes(ftMir, 0, 24);
+                            for (uint32_t cp : probeSymCps) {
+                                FT_UInt g = FT_Get_Char_Index(ftMir, cp);
+                                if (g == 0 || FT_Load_Glyph(ftMir, g, FT_LOAD_DEFAULT | FT_LOAD_RENDER) != 0 ||
+                                    ftMir->glyph->bitmap.width == 0 || ftMir->glyph->bitmap.rows == 0) {
+                                    caseOk = false;
+                                }
+                            }
+                        } else {
+                            caseOk = false;
                         }
-                    } else {
-                        augmentOk = false;
+                        if (ftMir) FT_Done_Face(ftMir);
+                        if (ftOrig) FT_Done_Face(ftOrig);
                     }
-                    if (ftMir) FT_Done_Face(ftMir);
-                    if (ftOrig) FT_Done_Face(ftOrig);
                 } else {
-                    augmentOk = false;
+                    caseOk = false;
+                }
+
+                // Unhooked DirectWrite verification across ALL sub-faces (including Variable Font & TTC!)
+                if (rawAugFac && caseOk) {
+                    const DWRITE_FONT_FACE_TYPE faceType = ac.isTtc
+                        ? DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION
+                        : DWRITE_FONT_FACE_TYPE_TRUETYPE;
+                    for (UINT32 fi = 0; fi < static_cast<UINT32>(numFaces) && caseOk; ++fi) {
+                        IDWriteFontFile* mf = nullptr;
+                        IDWriteFontFace* mfc = nullptr;
+                        if (SUCCEEDED(rawAugFac->CreateFontFileReference(mirrorPath.c_str(), nullptr, &mf)) && mf &&
+                            SUCCEEDED(rawAugFac->CreateFontFace(faceType, 1, &mf, fi, DWRITE_FONT_SIMULATIONS_NONE, &mfc)) && mfc) {
+                            if (ac.isVar) {
+                                IDWriteFontFace5* ff5 = nullptr;
+                                bool hasVar = false;
+                                if (SUCCEEDED(mfc->QueryInterface(__uuidof(IDWriteFontFace5), reinterpret_cast<void**>(&ff5))) && ff5) {
+                                    hasVar = (ff5->HasVariations() != FALSE);
+                                    ff5->Release();
+                                }
+                                if (!hasVar) caseOk = false;
+                            }
+                            UINT16 gids[_countof(probeSymCps)]{};
+                            DWRITE_GLYPH_METRICS metrics[_countof(probeSymCps)]{};
+                            if (FAILED(mfc->GetGlyphIndicesW(probeSymCps, _countof(probeSymCps), gids)) ||
+                                FAILED(mfc->GetDesignGlyphMetrics(gids, _countof(probeSymCps), metrics, FALSE))) {
+                                caseOk = false;
+                            } else {
+                                for (size_t k = 0; k < _countof(probeSymCps); ++k) {
+                                    if (gids[k] == 0 || metrics[k].advanceWidth == 0) caseOk = false;
+                                }
+                            }
+                        } else {
+                            caseOk = false;
+                        }
+                        if (mfc) mfc->Release();
+                        if (mf) mf->Release();
+                    }
                 }
             }
-            // Unhooked DirectWrite verification (confirms Windows dwrite.dll parses compact Format 4 + Format 12!)
-            if (rawAugFac) {
-                IDWriteFontFile* mf = nullptr;
-                IDWriteFontFace* mfc = nullptr;
-                if (SUCCEEDED(rawAugFac->CreateFontFileReference(mirrorPath.c_str(), nullptr, &mf)) && mf &&
-                    SUCCEEDED(rawAugFac->CreateFontFace(DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &mf, 0, DWRITE_FONT_SIMULATIONS_NONE, &mfc)) && mfc) {
-                    UINT16 gids[_countof(probeSymCps)]{};
-                    if (FAILED(mfc->GetGlyphIndicesW(probeSymCps, _countof(probeSymCps), gids))) {
-                        augmentOk = false;
-                    } else {
-                        for (UINT16 g : gids) if (g == 0) augmentOk = false;
-                    }
-                } else {
-                    augmentOk = false;
-                }
-                if (mfc) mfc->Release();
-                if (mf) mf->Release();
+
+            if (!caseOk) {
+                printf("    [DIAG] SFNT augmentation failed for %ls\n", ac.path);
+                if (ac.isVar)      varAugOk = false;
+                else if (ac.isTtc) ttcAugOk = false;
+                else               staticAugOk = false;
             }
         }
         if (augFt) FT_Done_FreeType(augFt);
         if (rawAugFac) rawAugFac->Release();
 
-        CHECK(augmentOk, "TrueType SFNT symbol augmentation (Segoe UI & Malgun Gothic CJK) valid in FreeType & unhooked DirectWrite");
+        CHECK(staticAugOk && unwrapOk, "Static TrueType SFNT symbol augmentation & manifest path unwrap valid in FreeType & DirectWrite");
+        CHECK(varAugOk, "OpenType Variable Font (gvar/HVAR: SegUIVar, CascadiaMono) symbol augmentation preserves live axes in FreeType & DirectWrite");
+        CHECK(ttcAugOk, "TrueType Collection (.ttc: Gulim, Yu Gothic, Cambria) symbol augmentation valid across ALL sub-faces");
     }
+
+    // Save whether Saeot Symbols were already registered before Parts 4 & 5 so Part 4 always
+    // tests pure DirectWrite hooks on clean stock Windows fonts even if saeot is currently ON!
+    const bool hadSymBeforeParts45 = IsSaeotSymbolsFontRegistered();
+    DeactivateSaeotSymbolsFont();
 
     // 4. Live DirectWrite IDWriteFontFallback / IDWriteFontFallback1 / IDWriteTextLayout hook verification
     {
@@ -3910,17 +4000,12 @@ static void TestSaeotSymbolsFontAndFallback() {
                         }
                     };
 
-                    // Use a Variable Font ("Segoe UI Variable Text", intentionally untouched by SFNT mirror
-                    // augmentation) when available so we rigorously verify BOTH:
-                    //   1) Pure IDWriteFontFallback / IDWriteFontFallback1 / IDWriteTextLayout fallback -> "Saeot Symbols"
-                    //   2) Direct SFNT mirror augmentation on static "Segoe UI" via IDWriteFont::CreateFontFace!
-                    const wchar_t* fbBaseFam = L"Segoe UI";
-                    if (sysCol) {
-                        UINT32 vIdx = 0; BOOL vEx = FALSE;
-                        if (SUCCEEDED(sysCol->FindFamilyName(L"Segoe UI Variable Text", &vIdx, &vEx)) && vEx) {
-                            fbBaseFam = L"Segoe UI Variable Text";
-                        }
-                    }
+                    // Use a guaranteed non-existent base family name so DirectWrite ALWAYS exercises the pure
+                    // IDWriteFontFallback / IDWriteFontFallback1 / IDWriteFontFallbackBuilder / IDWriteTextLayout
+                    // fallback chain -> "Saeot Symbols" (since v1.6.5 also augments Variable Fonts like
+                    // "Segoe UI Variable Text" directly in unhint_cache/sym_fonts!). Direct SFNT augmentation
+                    // on "Segoe UI" via IDWriteFont::CreateFontFace is verified separately in (e2) below.
+                    const wchar_t* fbBaseFam = L"SaeotPureFallbackProbeFamily";
 
                     // (a) ON: IDWriteFontFallback::MapCharacters maps every codepoint in all 4 families
                     // to "Saeot Symbols" (or, for non-PUA keyboard symbols on Windows 11 fallback chain,
@@ -3968,6 +4053,7 @@ static void TestSaeotSymbolsFontAndFallback() {
                     }
 
                     // (d) ON: IDWriteFontFallback1::MapCharacters (Windows 11 WinUI 3 / variable-font path)
+                    // AND custom IDWriteFontFallbackBuilder::CreateFontFallback (XAML / RichEdit / Terminal)
                     IDWriteFontFallback1* fb1 = nullptr;
                     if (SUCCEEDED(fb0->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&fb1))) && fb1) {
                         auto* src = new SimpleTextAnalysisSource(L"\uF8FF\uE0E0\U000F033D");
@@ -3979,6 +4065,26 @@ static void TestSaeotSymbolsFontAndFallback() {
                             ff5->Release();
                         }
                         fb1->Release();
+                    }
+                    {
+                        IDWriteFontFallbackBuilder* fbB = nullptr;
+                        IDWriteFontFallback* customFb = nullptr;
+                        if (SUCCEEDED(fac3->CreateFontFallbackBuilder(&fbB)) && fbB) {
+                            if (SUCCEEDED(fbB->AddMappings(fb0)) && SUCCEEDED(fbB->CreateFontFallback(&customFb)) && customFb) {
+                                auto* cSrc = new SimpleTextAnalysisSource(L"\uF8FF\uE0E0\uF17C");
+                                UINT32 cLen = 0; IDWriteFont* cFont = nullptr; FLOAT cSc = 1.0f;
+                                HRESULT cHr = customFb->MapCharacters(cSrc, 0, 3, sysCol, fbBaseFam,
+                                    DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                    &cLen, &cFont, &cSc);
+                                cSrc->Release();
+                                if (FAILED(cHr) || !cFont || cLen != 3 || ReadDWriteFontFamilyName(cFont) != L"Saeot Symbols") {
+                                    fb1OnOk = false;
+                                }
+                                if (cFont) cFont->Release();
+                                customFb->Release();
+                            }
+                            fbB->Release();
+                        }
                     }
 
                     // (e) ON: End-to-end IDWriteTextLayout::Draw produces real "Saeot Symbols" glyph runs!
@@ -4051,10 +4157,15 @@ static void TestSaeotSymbolsFontAndFallback() {
                                   offSymRuns == 0 && offSymGlyphs == 0 && faceAppleOnOk && faceAppleOffOk;
 
                     if (!(fb0OnOk && fb1OnOk && splitOnOk && primaryPreservedOk && layoutOnOk && offRevertOk)) {
-                        printf("    [DIAG] fb0=%d fb1=%d split=%d primary=%d layout=%d(runs=%d,nz=%d) faceAppleOn=%d faceAppleOff=%d off=%d(offRuns=%d)\n",
+                        UINT32 dbgL = 0; std::wstring dbgF;
+                        pSetProc(TRUE); pSetAct(TRUE);
+                        map0(L"\uF8FF", fbBaseFam, dbgL, dbgF);
+                        pSetProc(FALSE); pSetAct(FALSE);
+                        printf("    [DIAG] fb0=%d fb1=%d split=%d primary=%d layout=%d(runs=%d,nz=%d) faceAppleOn=%d faceAppleOff=%d off=%d(offRuns=%d) base=%ls onF8=%ls(len=%u) offA=%ls offN=%ls offL=%ls\n",
                             fb0OnOk ? 1 : 0, fb1OnOk ? 1 : 0, splitOnOk ? 1 : 0, primaryPreservedOk ? 1 : 0,
                             layoutOnOk ? 1 : 0, symRuns, nonZeroSymGlyphs, faceAppleOnOk ? 1 : 0, faceAppleOffOk ? 1 : 0,
-                            offRevertOk ? 1 : 0, offSymRuns);
+                            offRevertOk ? 1 : 0, offSymRuns, fbBaseFam, dbgF.c_str(), dbgL,
+                            fOffA.c_str(), fOffN.c_str(), fOffL.c_str());
                     }
 
                     fb0->Release();
@@ -4078,6 +4189,124 @@ static void TestSaeotSymbolsFontAndFallback() {
         CHECK(primaryPreservedOk && layoutOnOk && offRevertOk,
               "DirectWrite TextLayout resolves Saeot Symbols, preserves primary icon fonts, & reverts cleanly when OFF");
     }
+
+    // 5. End-to-end HKCU Per-User Shadow Registration & Clean Revert (UNHOOKED DirectWrite FontCache!)
+    {
+        bool activateOk = ActivateSaeotSymbolsFont();
+
+        IDWriteFactory* rawFac = nullptr;
+        bool unhookedShadowOk = false;
+        if (activateOk && SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&rawFac))) && rawFac) {
+            IDWriteFontCollection* col = nullptr;
+            // Verify unhooked checkForUpdates=FALSE immediately sees our HKCU shadows!
+            if (SUCCEEDED(rawFac->GetSystemFontCollection(&col, FALSE)) && col) {
+                const wchar_t* checkFams[] = { L"Saeot Symbols", L"Segoe UI", L"Segoe UI Variable Text", L"Malgun Gothic", L"Arial" };
+                const UINT32 checkCps[] = { 0xF8FFu, 0x2318u, 0xE0E0u, 0xF17Cu };
+                unhookedShadowOk = true;
+                for (const wchar_t* famName : checkFams) {
+                    UINT32 fi = 0; BOOL ex = FALSE;
+                    IDWriteFontFamily* fam = nullptr; IDWriteFont* fnt = nullptr; IDWriteFontFace* face = nullptr;
+                    if (SUCCEEDED(col->FindFamilyName(famName, &fi, &ex)) && ex &&
+                        SUCCEEDED(col->GetFontFamily(fi, &fam)) && fam &&
+                        SUCCEEDED(fam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &fnt)) && fnt &&
+                        SUCCEEDED(fnt->CreateFontFace(&face)) && face) {
+                        UINT16 gids[4]{};
+                        if (FAILED(face->GetGlyphIndicesW(checkCps, 4, gids)) ||
+                            gids[0] == 0 || gids[1] == 0 || gids[2] == 0 || gids[3] == 0) {
+                            UINT32 totalFaces = fam->GetFontCount();
+                            UINT32 f8Faces = 0;
+                            for (UINT32 k = 0; k < totalFaces; ++k) {
+                                IDWriteFont* tf = nullptr;
+                                if (SUCCEEDED(fam->GetFont(k, &tf)) && tf) {
+                                    BOOL ha = FALSE;
+                                    if (SUCCEEDED(tf->HasCharacter(0xF8FFu, &ha)) && ha) ++f8Faces;
+                                    tf->Release();
+                                }
+                            }
+                            printf("    [DIAG] Unhooked HKCU shadow missing glyph in %ls: gids=%u,%u,%u,%u (totalFaces=%u f8Faces=%u)\n",
+                                famName, gids[0], gids[1], gids[2], gids[3], totalFaces, f8Faces);
+                            unhookedShadowOk = false;
+                        }
+                    } else {
+                        printf("    [DIAG] Unhooked HKCU shadow family missing: %ls\n", famName);
+                        unhookedShadowOk = false;
+                    }
+                    if (face) face->Release();
+                    if (fnt)  fnt->Release();
+                    if (fam)  fam->Release();
+                }
+                col->Release();
+            }
+            rawFac->Release();
+            rawFac = nullptr;
+        }
+
+        // Clean revert: DeactivateSaeotSymbolsFont must erase EVERY (saeot)/[saeot]/sym_fonts HKCU entry and revert FontCache to stock!
+        bool deactivateOk = DeactivateSaeotSymbolsFont();
+
+        bool hkcuClean = true;
+        {
+            HKEY hCu = nullptr;
+            if (RegOpenKeyExW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts", 0, KEY_READ, &hCu) == ERROR_SUCCESS) {
+                DWORD cnt = 0, maxN = 0, maxD = 0;
+                if (RegQueryInfoKeyW(hCu, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &cnt, &maxN, &maxD, nullptr, nullptr) == ERROR_SUCCESS) {
+                    std::vector<wchar_t> nBuf(maxN + 2u, L'\0');
+                    std::vector<wchar_t> dBuf(maxD / sizeof(wchar_t) + 4u, L'\0');
+                    for (DWORD i = 0; i < cnt; ++i) {
+                        DWORD nLen = maxN + 1u, dLen = maxD, tp = 0;
+                        if (RegEnumValueW(hCu, i, nBuf.data(), &nLen, nullptr, &tp, reinterpret_cast<LPBYTE>(dBuf.data()), &dLen) == ERROR_SUCCESS) {
+                            std::wstring vn(nBuf.data(), nLen);
+                            std::wstring vd(dBuf.data(), dLen / sizeof(wchar_t));
+                            for (auto& ch : vn) ch = static_cast<wchar_t>(towlower(ch));
+                            for (auto& ch : vd) ch = static_cast<wchar_t>(towlower(ch));
+                            if (vn.find(L"(saeot)") != std::wstring::npos ||
+                                vn.find(L"[saeot]") != std::wstring::npos ||
+                                vn.find(L"saeot symbols") != std::wstring::npos ||
+                                vd.find(L"\\saeot\\sym_fonts\\") != std::wstring::npos ||
+                                vd.find(L"saeot_symbols.ttf") != std::wstring::npos) {
+                                hkcuClean = false;
+                            }
+                        }
+                    }
+                }
+                RegCloseKey(hCu);
+            }
+        }
+
+        // Spawn a brand-new UNHOOKED child process (zero prior DWrite in-process cmap cache from Test 6!)
+        // calling GetSystemFontCollection(checkForUpdates=FALSE) to prove DeactivateSaeotSymbolsFont()
+        // flushed Windows 11 FontCache's cross-process shared section 100% cleanly!
+        bool revertedToStock = false;
+        DWORD childExit = 99;
+        {
+            wchar_t selfExe[MAX_PATH * 2]{};
+            GetModuleFileNameW(nullptr, selfExe, _countof(selfExe));
+            std::wstring cmdLine = std::wstring(L"\"") + selfExe + L"\" --check-fontcache-clean";
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            PROCESS_INFORMATION pi{};
+            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+                WaitForSingleObject(pi.hProcess, 10000);
+                GetExitCodeProcess(pi.hProcess, &childExit);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                revertedToStock = (childExit == 0);
+            }
+        }
+
+        if (!(activateOk && unhookedShadowOk && deactivateOk && hkcuClean && revertedToStock)) {
+            printf("    [DIAG] Part 5: activate=%d unhooked=%d deactivate=%d hkcuClean=%d reverted=%d (childExit=%lu)\n",
+                activateOk ? 1 : 0, unhookedShadowOk ? 1 : 0, deactivateOk ? 1 : 0,
+                hkcuClean ? 1 : 0, revertedToStock ? 1 : 0, childExit);
+        }
+
+        if (hadSymBeforeParts45) {
+            ActivateSaeotSymbolsFont();
+        }
+
+        CHECK(activateOk && unhookedShadowOk && deactivateOk && hkcuClean && revertedToStock,
+              "HKCU per-user symbol shadows work in unhooked DirectWrite FontCache & revert 100% cleanly to stock");
+    }
 }
 
 int main(int argc, char** argv) {
@@ -4091,6 +4320,46 @@ int main(int argc, char** argv) {
         const wchar_t* dllName = L"saeot_hook32.dll";
 #endif
         return (GetModuleHandleW(dllName) != nullptr) ? 42 : 1;
+    }
+
+    // Clean external-process probe for Test 11 Part 5: verifies Windows 11 FontCache's cross-process
+    // shared section (checkForUpdates=FALSE) has zero "Saeot Symbols" and zero U+F8FF shadow faces!
+    if (argc >= 2 && std::strcmp(argv[1], "--check-fontcache-clean") == 0) {
+        IDWriteFactory* fac = nullptr;
+        if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&fac))) || !fac) {
+            return 2;
+        }
+        int rc = 3;
+        IDWriteFontCollection* col = nullptr;
+        if (SUCCEEDED(fac->GetSystemFontCollection(&col, FALSE)) && col) {
+            UINT32 si = 0; BOOL sEx = FALSE;
+            bool symGone = SUCCEEDED(col->FindFamilyName(L"Saeot Symbols", &si, &sEx)) && !sEx;
+            bool shadowsGone = true;
+            const wchar_t* checkFams[] = { L"Segoe UI", L"Arial", L"Segoe UI Variable Text", L"Malgun Gothic" };
+            for (const wchar_t* famName : checkFams) {
+                UINT32 fi = 0; BOOL ex = FALSE;
+                IDWriteFontFamily* fam = nullptr;
+                if (SUCCEEDED(col->FindFamilyName(famName, &fi, &ex)) && ex &&
+                    SUCCEEDED(col->GetFontFamily(fi, &fam)) && fam) {
+                    const UINT32 n = fam->GetFontCount();
+                    for (UINT32 k = 0; k < n; ++k) {
+                        IDWriteFont* fnt = nullptr;
+                        if (SUCCEEDED(fam->GetFont(k, &fnt)) && fnt) {
+                            BOOL hasA = FALSE;
+                            if (SUCCEEDED(fnt->HasCharacter(0xF8FFu, &hasA)) && hasA) {
+                                shadowsGone = false;
+                            }
+                            fnt->Release();
+                        }
+                    }
+                    fam->Release();
+                }
+            }
+            rc = (symGone && shadowsGone) ? 0 : (symGone ? 11 : 10);
+            col->Release();
+        }
+        fac->Release();
+        return rc;
     }
 
     // Optional helper mode to dump a visual contact sheet of all Saeot Symbols glyphs for inspection

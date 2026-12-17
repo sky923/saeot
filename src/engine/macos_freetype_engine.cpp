@@ -901,6 +901,33 @@ uint32_t MacOSFreeTypeEngine::LookupEmojiCodepointForGlyph(uint64_t faceKey, uin
     return (found != entry.glyphToEmojiCp.end()) ? found->second : 0u;
 }
 
+uint32_t MacOSFreeTypeEngine::LookupSaeotKeyboardCodepointForGlyph(uint64_t faceKey, uint32_t glyphIndex) {
+    if (glyphIndex == 0) return 0;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    if (it == m_faces.end() || !it->second || !it->second->ftFace) return 0;
+
+    FontFaceEntry& entry = *it->second;
+    if (!entry.saeotKbdReverseMapBuilt) {
+        entry.saeotKbdReverseMapBuilt = true;
+        // O(28) direct cmap lookup for the 28 standard Unicode Apple Keyboard symbols (never PUA!)
+        for (uint32_t cp : GetAllSaeotSymbolCodepoints()) {
+            if (ClassifySaeotSymbol(cp) != SaeotSymbolCategory::AppleKeyboard) continue;
+            FT_UInt gidx = FT_Get_Char_Index(entry.ftFace, cp);
+            if (gidx != 0) {
+                entry.glyphToSaeotKbdCp.emplace(static_cast<uint32_t>(gidx), cp);
+            }
+        }
+    }
+
+    auto found = entry.glyphToSaeotKbdCp.find(glyphIndex);
+    return (found != entry.glyphToSaeotKbdCp.end()) ? found->second : 0u;
+}
+
+uint64_t MacOSFreeTypeEngine::EnsureSaeotSymbolsFallbackFace() {
+    return EnsureFallbackSlotFace(kFbSaeotSymbols);
+}
+
 uint64_t MacOSFreeTypeEngine::EnsureSystemEmojiFace() {
     {
         std::lock_guard<std::mutex> lock(m_mutex);

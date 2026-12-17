@@ -137,8 +137,14 @@ bool IsCurrentProcessElevated();
 // Returns true if a process with the given PID is currently alive.
 bool IsProcessAlive(DWORD pid);
 
-// Grants ALL APPLICATION PACKAGES (S-1-15-2-1) Read & Execute ACL to hook DLLs for Windows 11 AppContainer/WinUI3 apps.
+// Grants AppContainer (S-1-15-2-1), LPAC (S-1-15-2-2), LOCAL SERVICE / FontCache (S-1-5-19),
+// and Everyone (S-1-1-0) Read & Execute ACL (inheritable on directories) to hook DLLs & font caches.
 bool GrantAppContainerReadExecuteAcl(const std::wstring& filePath);
+
+// Ensures %ProgramData%\saeot and its cache/font subdirectories carry BUILTIN\Users:(OI)(CI)M
+// plus AppContainer/LPAC/LOCAL SERVICE/Everyone:(OI)(CI)RX so Medium-IL browsers and FontCache
+// never hit ACCESS_DENIED even on portable/non-setup runs.
+void EnsureSaeotDataDirectoryAcls();
 
 // Official system installation verification metadata (HKLM\SOFTWARE\saeot).
 struct SaeotInstallStatus {

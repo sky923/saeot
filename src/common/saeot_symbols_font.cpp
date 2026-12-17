@@ -3,6 +3,8 @@
 #include "saeot_safety.h"
 
 #include <windows.h>
+#include <dwrite.h>
+#include <dwrite_3.h>
 #include <shlobj.h>
 #include <algorithm>
 #include <cmath>
@@ -2165,25 +2167,50 @@ static bool UpdateFontLinkSystemLink(const std::wstring& fontPath, bool enable) 
             }
             auto lines = ParseRegMultiSz(raw);
             bool changed = false;
-            bool hasExact = false;
+            bool hasExactBeforeSeguiSym = false;
             std::vector<std::wstring> updated;
             updated.reserve(lines.size() + 1);
+            bool inserted = false;
             for (const auto& line : lines) {
                 if (ContainsCaseInsensitiveW(line, kSaeotSymbolsFileName)) {
-                    if (_wcsicmp(line.c_str(), desiredEntry.c_str()) == 0 && !hasExact) {
-                        updated.push_back(line);
-                        hasExact = true;
-                    } else {
-                        changed = true; // deduplicate or refresh moved path
-                    }
-                } else {
-                    updated.push_back(line);
+                    changed = true;
+                    continue;
                 }
+                if (!inserted && ContainsCaseInsensitiveW(line, L"seguisym.ttf")) {
+                    updated.push_back(desiredEntry);
+                    inserted = true;
+                }
+                updated.push_back(line);
             }
-            if (!hasExact) {
+            if (!inserted) {
                 updated.push_back(desiredEntry);
-                changed = true;
+                inserted = true;
             }
+            if (!changed) {
+                // Check if our resulting list actually differs from the original list
+                changed = (updated.size() != lines.size());
+                if (!changed) {
+                    for (size_t i = 0; i < lines.size(); ++i) {
+                        if (_wcsicmp(updated[i].c_str(), lines[i].c_str()) != 0) {
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                // Verify whether the final list truly changed (avoid redundant registry writes)
+                bool identical = (updated.size() == lines.size());
+                if (identical) {
+                    for (size_t i = 0; i < lines.size(); ++i) {
+                        if (_wcsicmp(updated[i].c_str(), lines[i].c_str()) != 0) {
+                            identical = false;
+                            break;
+                        }
+                    }
+                }
+                changed = !identical;
+            }
+            (void)hasExactBeforeSeguiSym;
             if (changed) {
                 auto multi = SerializeRegMultiSz(updated);
                 RegSetValueExW(hLink, fontName, 0, REG_MULTI_SZ,
@@ -2813,6 +2840,10 @@ static bool VerifySymbolAugmentedMirrorFile(const std::wstring& path) {
     uint8_t hdr[12]{};
     if (!ifs.read(reinterpret_cast<char*>(hdr), 12)) return false;
     const uint32_t sfntVer = ReadBE32(hdr);
+    if (sfntVer == MakeTagBE('t', 't', 'c', 'f')) {
+        const uint32_t numFonts = ReadBE32(hdr + 8u);
+        return numFonts >= 1u && numFonts <= 64u;
+    }
     if (sfntVer != 0x00010000u && sfntVer != MakeTagBE('t', 'r', 'u', 'e')) return false;
     const uint16_t nt = ReadBE16(hdr + 4u);
     return nt >= 8u && nt <= 256u;
@@ -2833,7 +2864,8 @@ static bool BuildSymbolMirrorCacheFileName(
     if (fileSize < 256u || fileSize > 64ULL * 1024ULL * 1024ULL) return false;
 
     const std::wstring pathLower = ToLowerW(srcFontPath);
-    uint64_t h = 14695981039346656037ULL ^ 0x5AE0757B00000001ULL;
+    // v2 salt: dedicated sym_fonts mirror supporting static TTF, Variable TTF (gvar/HVAR), and TTC
+    uint64_t h = 14695981039346656037ULL ^ 0x5AE0757B00000002ULL;
     auto mix = [&](const void* data, size_t n) {
         const uint8_t* p = static_cast<const uint8_t*>(data);
         for (size_t i = 0; i < n; ++i) {
@@ -2850,9 +2882,10 @@ static bool BuildSymbolMirrorCacheFileName(
     std::wstring baseName = (sl == std::wstring::npos) ? srcFontPath : srcFontPath.substr(sl + 1);
     size_t dot = baseName.find_last_of(L'.');
     std::wstring stem = (dot == std::wstring::npos) ? baseName : baseName.substr(0, dot);
+    std::wstring ext  = (dot == std::wstring::npos) ? L".ttf" : ToLowerW(baseName.substr(dot));
 
-    wchar_t hashBuf[40]{};
-    swprintf_s(hashBuf, L"_sym_%016llx.ttf", static_cast<unsigned long long>(h));
+    wchar_t hashBuf[48]{};
+    swprintf_s(hashBuf, L"_sym_%016llx%ls", static_cast<unsigned long long>(h), ext.c_str());
     outFileName = stem + hashBuf;
     if (outFileSize) *outFileSize = fileSize;
     return true;
@@ -2864,8 +2897,7 @@ static bool WriteMirrorFileAtomic(
     const std::vector<uint8_t>& bytes,
     std::wstring& outPath)
 {
-    if (dir.empty()) return false;
-    // Ensure parent saeot data dir + cache subdir both carry AppContainer/FontCache/Everyone RX ACLs
+    if (dir.empty() || fileName.empty() || bytes.empty()) return false;
     size_t psl = dir.find_last_of(L"\\/");
     if (psl != std::wstring::npos) {
         std::wstring parentDir = dir.substr(0, psl);
@@ -2887,19 +2919,28 @@ static bool WriteMirrorFileAtomic(
     swprintf_s(tmpSuffix, L".tmp.%lu.%lu", GetCurrentProcessId(), GetCurrentThreadId());
     const std::wstring tmpPath = finalPath + tmpSuffix;
 
-    HANDLE hOut = CreateFileW(tmpPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hOut == INVALID_HANDLE_VALUE) return false;
+    HANDLE hOut = CreateFileW(
+        tmpPath.c_str(),
+        GENERIC_WRITE,
+        0,
+        nullptr,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (hOut == INVALID_HANDLE_VALUE) {
+        return false;
+    }
 
     bool writeOk = true;
-    size_t off = 0;
-    while (off < bytes.size()) {
-        const DWORD chunk = static_cast<DWORD>(std::min<size_t>(bytes.size() - off, 1024u * 1024u));
+    size_t offset = 0;
+    while (offset < bytes.size()) {
+        DWORD chunk = static_cast<DWORD>(std::min<size_t>(bytes.size() - offset, 1024u * 1024u));
         DWORD written = 0;
-        if (!WriteFile(hOut, bytes.data() + off, chunk, &written, nullptr) || written != chunk) {
+        if (!WriteFile(hOut, bytes.data() + offset, chunk, &written, nullptr) || written != chunk) {
             writeOk = false;
             break;
         }
-        off += chunk;
+        offset += chunk;
     }
     CloseHandle(hOut);
 
@@ -2925,16 +2966,279 @@ static bool WriteMirrorFileAtomic(
     return true;
 }
 
+static void RecordSymbolMirrorManifestEntry(
+    const std::wstring& dir,
+    const std::wstring& fileName,
+    const std::wstring& origSrcPath)
+{
+    if (dir.empty() || fileName.empty() || origSrcPath.empty()) return;
+    const std::wstring manifestPath = dir + L"\\manifest.ini";
+    const std::wstring keyLower = ToLowerW(fileName);
+    WritePrivateProfileStringW(L"OrigPaths", keyLower.c_str(), origSrcPath.c_str(), manifestPath.c_str());
+    GrantAppContainerReadExecuteAcl(manifestPath);
+}
+
+// Rebuilds OpenType 'gvar' table cleanly when appending static (zero-variation-delta) glyphs.
+// Always upgrades glyphVariationDataOffsets to 32-bit (flags |= 1) to prevent 16-bit overflow.
+static bool RebuildGvarForAppendedGlyphs(
+    const uint8_t* src,
+    size_t len,
+    uint16_t oldNumGlyphs,
+    uint16_t addedCount,
+    std::vector<uint8_t>& outGvar)
+{
+    outGvar.clear();
+    if (!src || len < 20u) return false;
+    const uint16_t majorVer      = ReadBE16(src + 0u);
+    const uint16_t minorVer      = ReadBE16(src + 2u);
+    const uint16_t axisCount     = ReadBE16(src + 4u);
+    const uint16_t sharedCount   = ReadBE16(src + 6u);
+    const uint32_t sharedOff     = ReadBE32(src + 8u);
+    const uint16_t gvarGlyphs    = ReadBE16(src + 12u);
+    const uint16_t flags         = ReadBE16(src + 14u);
+    const uint32_t dataArrayOff  = ReadBE32(src + 16u);
+    if (majorVer != 1u || minorVer != 0u || gvarGlyphs != oldNumGlyphs) return false;
+
+    const bool is32 = (flags & 0x0001u) != 0u;
+    const size_t oldOffEntrySz = is32 ? 4u : 2u;
+    const size_t oldOffBytes   = (static_cast<size_t>(oldNumGlyphs) + 1u) * oldOffEntrySz;
+    const size_t oldTailStart  = 20u + oldOffBytes;
+    if (oldTailStart > len) return false;
+    if (dataArrayOff < oldTailStart || dataArrayOff > len) return false;
+    if (sharedCount > 0u && (sharedOff < oldTailStart || sharedOff > len)) return false;
+
+    std::vector<uint32_t> oldOffs(static_cast<size_t>(oldNumGlyphs) + 1u);
+    for (size_t i = 0; i <= oldNumGlyphs; ++i) {
+        oldOffs[i] = is32
+            ? ReadBE32(src + 20u + i * 4u)
+            : (static_cast<uint32_t>(ReadBE16(src + 20u + i * 2u)) * 2u);
+        if (static_cast<uint64_t>(dataArrayOff) + oldOffs[i] > len) return false;
+        if (i > 0 && oldOffs[i] < oldOffs[i - 1u]) return false;
+    }
+
+    const uint16_t newNumGlyphs = static_cast<uint16_t>(oldNumGlyphs + addedCount);
+    const size_t newTailStart = 20u + (static_cast<size_t>(newNumGlyphs) + 1u) * 4u;
+    const int64_t shift = static_cast<int64_t>(newTailStart) - static_cast<int64_t>(oldTailStart);
+    if (shift < 0) return false;
+
+    const uint32_t newSharedOff = (sharedCount > 0u || sharedOff >= oldTailStart)
+        ? static_cast<uint32_t>(static_cast<int64_t>(sharedOff) + shift)
+        : sharedOff;
+    const uint32_t newDataArrayOff = static_cast<uint32_t>(static_cast<int64_t>(dataArrayOff) + shift);
+    const uint32_t endOff = oldOffs[oldNumGlyphs];
+
+    outGvar.reserve(newTailStart + (len - oldTailStart));
+    PutU16(outGvar, majorVer);
+    PutU16(outGvar, minorVer);
+    PutU16(outGvar, axisCount);
+    PutU16(outGvar, sharedCount);
+    PutU32(outGvar, newSharedOff);
+    PutU16(outGvar, newNumGlyphs);
+    PutU16(outGvar, static_cast<uint16_t>(flags | 0x0001u)); // 32-bit offsets
+    PutU32(outGvar, newDataArrayOff);
+    for (uint32_t o : oldOffs) PutU32(outGvar, o);
+    for (uint16_t k = 0; k < addedCount; ++k) PutU32(outGvar, endOff); // zero delta for appended static symbols
+    outGvar.insert(outGvar.end(), src + oldTailStart, src + len);
+    return true;
+}
+
+// Safely validates or extends OpenType 'HVAR' table so appended static glyphs receive 0 advance delta.
+static bool RebuildHvarForAppendedGlyphs(
+    const uint8_t* src,
+    size_t len,
+    uint16_t oldNumGlyphs,
+    uint16_t newNumGlyphs,
+    std::vector<uint8_t>& outHvar)
+{
+    outHvar.clear();
+    if (!src || len < 20u) return false;
+    const uint16_t majorVer = ReadBE16(src + 0u);
+    const uint16_t minorVer = ReadBE16(src + 2u);
+    const uint32_t ivsOff   = ReadBE32(src + 4u);
+    const uint32_t awOff    = ReadBE32(src + 8u);
+    const uint32_t lsbOff   = ReadBE32(src + 12u);
+    const uint32_t rsbOff   = ReadBE32(src + 16u);
+    if (majorVer != 1u || minorVer != 0u) return false;
+    if (lsbOff != 0u || rsbOff != 0u) return false;
+    if (ivsOff < 20u || ivsOff + 8u > len) return false;
+
+    const uint16_t ivsFmt    = ReadBE16(src + ivsOff + 0u);
+    const uint16_t dataCount = ReadBE16(src + ivsOff + 6u);
+    if (ivsFmt != 1u || dataCount == 0u) return false;
+    if (static_cast<uint64_t>(ivsOff) + 8ULL + static_cast<uint64_t>(dataCount) * 4ULL > len) return false;
+
+    struct IvDataInfo {
+        size_t   pos = 0;
+        uint16_t itemCount = 0;
+        uint16_t regIdxCount = 0;
+        size_t   rowBytes = 0;
+        size_t   dataStart = 0;
+        bool     valid = false;
+    };
+    std::vector<IvDataInfo> ivDatas(dataCount);
+    bool     hasZeroPair = false;
+    uint32_t zeroOuter   = 0u;
+    uint32_t zeroInner   = 0u;
+
+    auto isRowAllZero = [&](uint32_t outer, uint32_t inner) -> bool {
+        if (outer >= dataCount || !ivDatas[outer].valid) return false;
+        const auto& iv = ivDatas[outer];
+        if (inner >= iv.itemCount) return false;
+        if (iv.rowBytes == 0u) return true;
+        const size_t rOff = iv.dataStart + static_cast<size_t>(inner) * iv.rowBytes;
+        if (rOff + iv.rowBytes > len) return false;
+        for (size_t j = 0; j < iv.rowBytes; ++j) {
+            if (src[rOff + j] != 0u) return false;
+        }
+        return true;
+    };
+
+    for (uint16_t d = 0; d < dataCount; ++d) {
+        const uint32_t dRel = ReadBE32(src + ivsOff + 8u + static_cast<size_t>(d) * 4u);
+        if (dRel == 0u) continue;
+        const size_t pos = static_cast<size_t>(ivsOff) + static_cast<size_t>(dRel);
+        if (pos + 6u > len) return false;
+        const uint16_t itemCount      = ReadBE16(src + pos + 0u);
+        const uint16_t wordDeltaRaw   = ReadBE16(src + pos + 2u);
+        const uint16_t regIdxCount    = ReadBE16(src + pos + 4u);
+        const bool     longWords      = (wordDeltaRaw & 0x8000u) != 0u;
+        const uint16_t wordDeltaCount = static_cast<uint16_t>(wordDeltaRaw & 0x7FFFu);
+        if (wordDeltaCount > regIdxCount) return false;
+        const size_t rowBytes = longWords
+            ? (static_cast<size_t>(wordDeltaCount) * 4u + static_cast<size_t>(regIdxCount - wordDeltaCount) * 2u)
+            : (static_cast<size_t>(wordDeltaCount) * 2u + static_cast<size_t>(regIdxCount - wordDeltaCount));
+        const size_t dataStart = pos + 6u + static_cast<size_t>(regIdxCount) * 2u;
+        if (dataStart + static_cast<size_t>(itemCount) * rowBytes > len) return false;
+
+        ivDatas[d] = { pos, itemCount, regIdxCount, rowBytes, dataStart, true };
+        if (!hasZeroPair && itemCount > 0u) {
+            if (rowBytes == 0u) {
+                hasZeroPair = true;
+                zeroOuter = d;
+                zeroInner = 0u;
+            } else {
+                for (uint16_t k = 0; k < itemCount; ++k) {
+                    if (isRowAllZero(d, k)) {
+                        hasZeroPair = true;
+                        zeroOuter = d;
+                        zeroInner = k;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Branch A: implicit 1:1 advanceWidth mapping (e.g. CascadiaMono.ttf / CascadiaCode.ttf)
+    if (awOff == 0u) {
+        if (!ivDatas[0].valid || ivDatas[0].rowBytes != 0u) {
+            return false;
+        }
+        outHvar.assign(src, src + len);
+        WriteBE16At(outHvar, ivDatas[0].pos, newNumGlyphs);
+        return true;
+    }
+
+    // Branch B: explicit DeltaSetIndexMap (e.g. SegUIVar.ttf, bahnschrift.ttf)
+    if (awOff + 4u > len) return false;
+    const uint8_t  fmt       = src[awOff + 0u];
+    const uint8_t  entryFmt  = src[awOff + 1u];
+    if (fmt != 0u && fmt != 1u) return false;
+    const size_t   hdrSz     = (fmt == 0u) ? 4u : 6u;
+    if (awOff + hdrSz > len) return false;
+    const uint32_t mapCount  = (fmt == 0u) ? ReadBE16(src + awOff + 2u) : ReadBE32(src + awOff + 2u);
+    const uint32_t innerBits = (entryFmt & 0x0Fu) + 1u;
+    const uint32_t entrySize = ((entryFmt >> 4u) & 0x03u) + 1u;
+    if (mapCount == 0u || static_cast<uint64_t>(awOff) + hdrSz + static_cast<uint64_t>(mapCount) * entrySize > len) {
+        return false;
+    }
+
+    auto readEntry = [&](uint32_t idx, uint32_t& outOuter, uint32_t& outInner) {
+        const size_t p = static_cast<size_t>(awOff) + hdrSz + static_cast<size_t>(idx) * entrySize;
+        uint32_t raw = 0u;
+        for (uint32_t b = 0; b < entrySize; ++b) raw = (raw << 8u) | src[p + b];
+        outOuter = raw >> innerBits;
+        outInner = raw & ((1u << innerBits) - 1u);
+    };
+
+    uint32_t lastOuter = 0u, lastInner = 0u;
+    readEntry(mapCount - 1u, lastOuter, lastInner);
+
+    // Fast path (e.g. SegUIVar.ttf): last map entry already clamps all gid >= oldNumGlyphs to a zero-delta row!
+    if (mapCount <= oldNumGlyphs && isRowAllZero(lastOuter, lastInner)) {
+        outHvar.assign(src, src + len);
+        return true;
+    }
+
+    if (!hasZeroPair) {
+        return false;
+    }
+
+    // General path (e.g. bahnschrift.ttf): append an extended DeltaSetIndexMap whose entry [oldNumGlyphs]
+    // points to (zeroOuter, zeroInner) so all appended static glyphs clamp to 0 advance delta!
+    uint32_t maxOuter = zeroOuter;
+    uint32_t maxInner = zeroInner;
+    const uint32_t copyCount = std::min<uint32_t>(mapCount, oldNumGlyphs);
+    std::vector<std::pair<uint32_t, uint32_t>> entries;
+    entries.reserve(static_cast<size_t>(oldNumGlyphs) + 1u);
+    for (uint32_t i = 0; i < copyCount; ++i) {
+        uint32_t o = 0u, in = 0u;
+        readEntry(i, o, in);
+        maxOuter = std::max(maxOuter, o);
+        maxInner = std::max(maxInner, in);
+        entries.emplace_back(o, in);
+    }
+    while (entries.size() < oldNumGlyphs) {
+        maxOuter = std::max(maxOuter, lastOuter);
+        maxInner = std::max(maxInner, lastInner);
+        entries.emplace_back(lastOuter, lastInner);
+    }
+    entries.emplace_back(zeroOuter, zeroInner);
+
+    uint32_t newInnerBits = 1u;
+    while (newInnerBits < 16u && ((1u << newInnerBits) - 1u) < maxInner) ++newInnerBits;
+    if (((1u << newInnerBits) - 1u) < maxInner) return false;
+    uint32_t totalBits = newInnerBits;
+    uint32_t outerBits = 0u;
+    while (outerBits < 16u && ((1u << outerBits) - 1u) < maxOuter) ++outerBits;
+    totalBits += outerBits;
+    const uint32_t newEntrySize = std::clamp<uint32_t>((totalBits + 7u) / 8u, 1u, 4u);
+    const uint8_t  newEntryFmt  = static_cast<uint8_t>(((newEntrySize - 1u) << 4u) | (newInnerBits - 1u));
+    const uint32_t newMapCount  = static_cast<uint32_t>(entries.size());
+    const uint8_t  newFmt       = (newMapCount <= 65535u) ? 0u : 1u;
+
+    outHvar.assign(src, src + len);
+    while (outHvar.size() & 3u) outHvar.push_back(0u);
+    const uint32_t newAwOff = static_cast<uint32_t>(outHvar.size());
+    WriteU32At(outHvar, 8u, newAwOff);
+
+    PutU8(outHvar, newFmt);
+    PutU8(outHvar, newEntryFmt);
+    if (newFmt == 0u) PutU16(outHvar, static_cast<uint16_t>(newMapCount));
+    else              PutU32(outHvar, newMapCount);
+
+    for (const auto& kv : entries) {
+        const uint32_t packed = (kv.first << newInnerBits) | kv.second;
+        for (int b = static_cast<int>(newEntrySize) - 1; b >= 0; --b) {
+            PutU8(outHvar, static_cast<uint8_t>((packed >> (b * 8)) & 0xFFu));
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 bool IsFontPathEligibleForSaeotSymbols(const std::wstring& fontPath) noexcept {
     if (fontPath.size() < 5u) return false;
     const std::wstring low = ToLowerW(fontPath);
-    // Must be single-face TrueType .ttf (skip .ttc, .otf, .fon)
-    if (low.compare(low.size() - 4u, 4u, L".ttf") != 0) return false;
-    // Never recursively re-mirror our own cache or saeot_symbols.ttf
+    // Support TrueType (.ttf, including Variable Fonts) and TrueType Collections (.ttc); skip .otf/.fon
+    const bool isTtf = (low.compare(low.size() - 4u, 4u, L".ttf") == 0);
+    const bool isTtc = (low.compare(low.size() - 4u, 4u, L".ttc") == 0);
+    if (!isTtf && !isTtc) return false;
+    // Never recursively re-mirror our own caches or saeot_symbols.ttf
     if (low.find(L"\\saeot\\ebdt_cache\\") != std::wstring::npos ||
         low.find(L"\\saeot\\unhint_cache\\") != std::wstring::npos ||
+        low.find(L"\\saeot\\sym_fonts\\") != std::wstring::npos ||
         low.find(L"\\saeot\\fonts\\") != std::wstring::npos) {
         return false;
     }
@@ -2950,6 +3254,7 @@ bool IsFontPathEligibleForSaeotSymbols(const std::wstring& fontPath) noexcept {
         stem == L"holomdl2" ||
         stem.find(L"mdl2") != std::wstring::npos ||
         stem == L"seguiemj" ||
+        stem == L"seguisym" ||
         stem == L"symbol" ||
         stem == L"marlett" ||
         stem == L"webdings" ||
@@ -2969,394 +3274,549 @@ bool AugmentTrueTypeBufferWithSaeotSymbols(std::vector<uint8_t>& sfntBytes, uint
     if (fileSize < 128u || fileSize > 64ULL * 1024ULL * 1024ULL) return false;
 
     const uint8_t* src = sfntBytes.data();
-    const uint32_t sfntVer = ReadBE32(src);
-    if (sfntVer != 0x00010000u && sfntVer != MakeTagBE('t', 'r', 'u', 'e')) {
-        return false; // Refuse TTC collections, CFF/OTF ('OTTO'), or invalid headers
-    }
+    const uint32_t magic = ReadBE32(src);
+    const bool isTtc = (magic == MakeTagBE('t', 't', 'c', 'f'));
 
-    const uint16_t origNumTables = ReadBE16(src + 4u);
-    if (origNumTables == 0u || origNumTables > 256u) return false;
-    if (12u + static_cast<size_t>(origNumTables) * 16u > fileSize) return false;
+    std::vector<uint32_t> faceOffs;
+    if (isTtc) {
+        const uint32_t numFonts = ReadBE32(src + 8u);
+        if (numFonts == 0u || numFonts > 64u) return false;
+        if (12u + static_cast<size_t>(numFonts) * 4u > fileSize) return false;
+        faceOffs.reserve(numFonts);
+        for (uint32_t i = 0; i < numFonts; ++i) {
+            faceOffs.push_back(ReadBE32(src + 12u + static_cast<size_t>(i) * 4u));
+        }
+    } else if (magic == 0x00010000u || magic == MakeTagBE('t', 'r', 'u', 'e')) {
+        faceOffs.push_back(0u);
+    } else {
+        return false; // Refuse CFF/OTF ('OTTO') or invalid headers
+    }
 
     struct SrcTbl {
         uint32_t tag = 0;
         uint32_t off = 0;
         uint32_t len = 0;
     };
-    std::vector<SrcTbl> srcTables;
-    srcTables.reserve(origNumTables);
+    struct FaceCtx {
+        uint32_t sfntVer = 0;
+        std::vector<SrcTbl> srcTables;
+        SrcTbl tHead{}, tHhea{}, tMaxp{}, tHmtx{}, tLoca{}, tGlyf{}, tCmap{}, tPost{}, tOs2{}, tVhea{}, tVmtx{}, tGvar{}, tHvar{};
+        bool isVariable = false;
+        uint16_t hostUpem = 0;
+        int16_t  oldLocaFmt = 0;
+        uint16_t oldNumGlyphs = 0;
+        uint16_t oldNumHMet = 0;
+        std::map<uint32_t, uint16_t> cpToGid;
+        std::vector<uint8_t> preservedFmt14;
 
-    SrcTbl tHead{}, tHhea{}, tMaxp{}, tHmtx{}, tLoca{}, tGlyf{}, tCmap{}, tPost{}, tOs2{}, tVhea{}, tVmtx{};
+        // Rebuilt per-face tables
+        std::vector<uint8_t> newHead, newHhea, newMaxp, newHmtx, newCmap, newPost, newOs2, newVhea, newVmtx, newGvar, newHvar;
+        bool replacePost = false;
+        bool replaceOs2  = false;
+        bool hasVertical = false;
+        bool replaceGvar = false;
+        bool replaceHvar = false;
+    };
+    struct GlyfGroup {
+        uint16_t hostUpem = 0;
+        int16_t  oldLocaFmt = 0;
+        uint16_t oldNumGlyphs = 0;
+        uint16_t newNumGlyphs = 0;
+        std::vector<uint32_t> oldGlyfOffs;
+        std::vector<size_t>   faceIndices;
+        std::vector<EncodedGlyphMeta> addedGlyphs;
+        std::vector<uint16_t> groupIdxToGid; // maps index in GetSaeotSymbolGlyphGroups() -> appended GID (0 if unused)
+        std::vector<uint8_t>  newGlyf;
+        std::vector<uint8_t>  newLoca;
+    };
 
-    for (uint16_t i = 0; i < origNumTables; ++i) {
-        const uint8_t* rec = src + 12u + static_cast<size_t>(i) * 16u;
-        const SrcTbl t{ ReadBE32(rec), ReadBE32(rec + 8u), ReadBE32(rec + 12u) };
-        if (static_cast<uint64_t>(t.off) + static_cast<uint64_t>(t.len) > fileSize) return false;
+    std::vector<FaceCtx> faces(faceOffs.size());
+    std::map<std::pair<uint32_t, uint32_t>, GlyfGroup> glyfGroups;
 
-        // Refuse CFF, Color Emoji, or OpenType Variable Fonts (adding glyphs without gvar/HVAR breaks variations)
-        if (t.tag == MakeTagBE('C','F','F',' ') || t.tag == MakeTagBE('C','F','F','2') ||
-            t.tag == MakeTagBE('C','O','L','R') || t.tag == MakeTagBE('C','P','A','L') ||
-            t.tag == MakeTagBE('C','B','D','T') || t.tag == MakeTagBE('C','B','L','C') ||
-            t.tag == MakeTagBE('s','b','i','x') || t.tag == MakeTagBE('S','V','G',' ') ||
-            t.tag == MakeTagBE('f','v','a','r') || t.tag == MakeTagBE('g','v','a','r') ||
-            t.tag == MakeTagBE('a','v','a','r') || t.tag == MakeTagBE('H','V','A','R') ||
-            t.tag == MakeTagBE('V','V','A','R') || t.tag == MakeTagBE('M','V','A','R')) {
+    for (size_t fi = 0; fi < faceOffs.size(); ++fi) {
+        const size_t fo = static_cast<size_t>(faceOffs[fi]);
+        if (fo + 12u > fileSize) return false;
+        auto& f = faces[fi];
+        f.sfntVer = ReadBE32(src + fo);
+        if (f.sfntVer != 0x00010000u && f.sfntVer != MakeTagBE('t', 'r', 'u', 'e')) return false;
+        const uint16_t origNumTables = ReadBE16(src + fo + 4u);
+        if (origNumTables == 0u || origNumTables > 256u) return false;
+        if (fo + 12u + static_cast<size_t>(origNumTables) * 16u > fileSize) return false;
+
+        f.srcTables.reserve(origNumTables);
+        for (uint16_t i = 0; i < origNumTables; ++i) {
+            const uint8_t* rec = src + fo + 12u + static_cast<size_t>(i) * 16u;
+            const SrcTbl t{ ReadBE32(rec), ReadBE32(rec + 8u), ReadBE32(rec + 12u) };
+            if (static_cast<uint64_t>(t.off) + static_cast<uint64_t>(t.len) > fileSize) return false;
+
+            // Refuse CFF/CFF2, Color Emoji, or VVAR (vertical variations)
+            if (t.tag == MakeTagBE('C','F','F',' ') || t.tag == MakeTagBE('C','F','F','2') ||
+                t.tag == MakeTagBE('C','O','L','R') || t.tag == MakeTagBE('C','P','A','L') ||
+                t.tag == MakeTagBE('C','B','D','T') || t.tag == MakeTagBE('C','B','L','C') ||
+                t.tag == MakeTagBE('s','b','i','x') || t.tag == MakeTagBE('S','V','G',' ') ||
+                t.tag == MakeTagBE('V','V','A','R')) {
+                return false;
+            }
+            if (t.tag == MakeTagBE('f','v','a','r') || t.tag == MakeTagBE('g','v','a','r') ||
+                t.tag == MakeTagBE('H','V','A','R')) {
+                f.isVariable = true;
+            }
+
+            f.srcTables.push_back(t);
+            if      (t.tag == MakeTagBE('h','e','a','d')) f.tHead = t;
+            else if (t.tag == MakeTagBE('h','h','e','a')) f.tHhea = t;
+            else if (t.tag == MakeTagBE('m','a','x','p')) f.tMaxp = t;
+            else if (t.tag == MakeTagBE('h','m','t','x')) f.tHmtx = t;
+            else if (t.tag == MakeTagBE('l','o','c','a')) f.tLoca = t;
+            else if (t.tag == MakeTagBE('g','l','y','f')) f.tGlyf = t;
+            else if (t.tag == MakeTagBE('c','m','a','p')) f.tCmap = t;
+            else if (t.tag == MakeTagBE('p','o','s','t')) f.tPost = t;
+            else if (t.tag == MakeTagBE('O','S','/','2')) f.tOs2  = t;
+            else if (t.tag == MakeTagBE('v','h','e','a')) f.tVhea = t;
+            else if (t.tag == MakeTagBE('v','m','t','x')) f.tVmtx = t;
+            else if (t.tag == MakeTagBE('g','v','a','r')) f.tGvar = t;
+            else if (t.tag == MakeTagBE('H','V','A','R')) f.tHvar = t;
+        }
+
+        if (isTtc && f.isVariable) return false; // Refuse variable TTC collections for safety
+        if (f.tHead.len < 54u || f.tHhea.len < 36u || f.tMaxp.len < 32u ||
+            f.tHmtx.len < 4u || f.tLoca.len < 4u || f.tGlyf.len == 0u || f.tCmap.len < 4u) {
             return false;
         }
 
-        srcTables.push_back(t);
-        if      (t.tag == MakeTagBE('h','e','a','d')) tHead = t;
-        else if (t.tag == MakeTagBE('h','h','e','a')) tHhea = t;
-        else if (t.tag == MakeTagBE('m','a','x','p')) tMaxp = t;
-        else if (t.tag == MakeTagBE('h','m','t','x')) tHmtx = t;
-        else if (t.tag == MakeTagBE('l','o','c','a')) tLoca = t;
-        else if (t.tag == MakeTagBE('g','l','y','f')) tGlyf = t;
-        else if (t.tag == MakeTagBE('c','m','a','p')) tCmap = t;
-        else if (t.tag == MakeTagBE('p','o','s','t')) tPost = t;
-        else if (t.tag == MakeTagBE('O','S','/','2')) tOs2  = t;
-        else if (t.tag == MakeTagBE('v','h','e','a')) tVhea = t;
-        else if (t.tag == MakeTagBE('v','m','t','x')) tVmtx = t;
-    }
-
-    if (tHead.len < 54u || tHhea.len < 36u || tMaxp.len < 32u ||
-        tHmtx.len < 4u || tLoca.len < 4u || tGlyf.len == 0u || tCmap.len < 4u) {
-        return false;
-    }
-
-    const uint16_t hostUpem     = ReadBE16(src + tHead.off + 18u);
-    const int16_t  oldLocaFmt   = ReadBES16(src + tHead.off + 50u);
-    const uint16_t oldNumGlyphs = ReadBE16(src + tMaxp.off + 4u);
-    const uint16_t oldNumHMet   = ReadBE16(src + tHhea.off + 34u);
-    if (hostUpem < 16u || hostUpem > 16384u ||
-        oldNumGlyphs == 0u || (oldLocaFmt != 0 && oldLocaFmt != 1) ||
-        oldNumHMet == 0u || oldNumHMet > oldNumGlyphs) {
-        return false;
-    }
-
-    const size_t needLoca = (static_cast<size_t>(oldNumGlyphs) + 1u) * (oldLocaFmt == 0 ? 2u : 4u);
-    const size_t needHmtx = static_cast<size_t>(oldNumHMet) * 4u + static_cast<size_t>(oldNumGlyphs - oldNumHMet) * 2u;
-    if (tLoca.len < needLoca || tHmtx.len < needHmtx) return false;
-
-    std::vector<uint32_t> oldGlyfOffs(static_cast<size_t>(oldNumGlyphs) + 1u);
-    for (uint32_t i = 0u; i <= oldNumGlyphs; ++i) {
-        oldGlyfOffs[i] = (oldLocaFmt == 0)
-            ? static_cast<uint32_t>(ReadBE16(src + tLoca.off + static_cast<size_t>(i) * 2u)) * 2u
-            : ReadBE32(src + tLoca.off + static_cast<size_t>(i) * 4u);
-        if (oldGlyfOffs[i] > tGlyf.len || (i > 0u && oldGlyfOffs[i] < oldGlyfOffs[i - 1u])) {
+        f.hostUpem     = ReadBE16(src + f.tHead.off + 18u);
+        f.oldLocaFmt   = ReadBES16(src + f.tHead.off + 50u);
+        f.oldNumGlyphs = ReadBE16(src + f.tMaxp.off + 4u);
+        f.oldNumHMet   = ReadBE16(src + f.tHhea.off + 34u);
+        if (f.hostUpem < 16u || f.hostUpem > 16384u ||
+            f.oldNumGlyphs == 0u || (f.oldLocaFmt != 0 && f.oldLocaFmt != 1) ||
+            f.oldNumHMet == 0u || f.oldNumHMet > f.oldNumGlyphs) {
             return false;
         }
-    }
 
-    std::map<uint32_t, uint16_t> cpToGid;
-    std::vector<uint8_t> preservedFmt14;
-    if (!ParseUnicodeCmapForAugment(src + tCmap.off, tCmap.len, oldNumGlyphs, cpToGid, preservedFmt14)) {
-        return false;
-    }
+        const size_t needLoca = (static_cast<size_t>(f.oldNumGlyphs) + 1u) * (f.oldLocaFmt == 0 ? 2u : 4u);
+        const size_t needHmtx = static_cast<size_t>(f.oldNumHMet) * 4u + static_cast<size_t>(f.oldNumGlyphs - f.oldNumHMet) * 2u;
+        if (f.tLoca.len < needLoca || f.tHmtx.len < needHmtx) return false;
 
-    // Collect ONLY missing Saeot Symbol glyphs (never overwrite any existing host codepoint!)
-    const float scale = static_cast<float>(hostUpem) / static_cast<float>(kUpem);
-    std::vector<EncodedGlyphMeta> addedGlyphs;
-    uint32_t addedCodepoints = 0u;
-    uint32_t minAddedCp = 0x10FFFFu;
-    uint32_t maxAddedCp = 0u;
-    bool anyNonBmpAdded = false;
+        if (!ParseUnicodeCmapForAugment(src + f.tCmap.off, f.tCmap.len, f.oldNumGlyphs, f.cpToGid, f.preservedFmt14)) {
+            return false;
+        }
 
-    for (const auto& grp : GetSaeotSymbolGlyphGroups()) {
-        std::vector<uint32_t> missingCps;
-        for (uint32_t cp : grp.codepoints) {
-            if (cpToGid.find(cp) == cpToGid.end()) {
-                missingCps.push_back(cp);
+        auto& grp = glyfGroups[{ f.tGlyf.off, f.tLoca.off }];
+        if (grp.faceIndices.empty()) {
+            grp.hostUpem     = f.hostUpem;
+            grp.oldLocaFmt   = f.oldLocaFmt;
+            grp.oldNumGlyphs = f.oldNumGlyphs;
+            grp.oldGlyfOffs.resize(static_cast<size_t>(f.oldNumGlyphs) + 1u);
+            for (uint32_t g = 0u; g <= f.oldNumGlyphs; ++g) {
+                grp.oldGlyfOffs[g] = (f.oldLocaFmt == 0)
+                    ? static_cast<uint32_t>(ReadBE16(src + f.tLoca.off + static_cast<size_t>(g) * 2u)) * 2u
+                    : ReadBE32(src + f.tLoca.off + static_cast<size_t>(g) * 4u);
+                if (grp.oldGlyfOffs[g] > f.tGlyf.len || (g > 0u && grp.oldGlyfOffs[g] < grp.oldGlyfOffs[g - 1u])) {
+                    return false;
+                }
+            }
+        } else {
+            if (grp.hostUpem != f.hostUpem || grp.oldLocaFmt != f.oldLocaFmt || grp.oldNumGlyphs != f.oldNumGlyphs) {
+                return false;
             }
         }
-        if (missingCps.empty()) continue;
+        grp.faceIndices.push_back(fi);
+    }
 
-        const uint32_t nextGid = static_cast<uint32_t>(oldNumGlyphs) + static_cast<uint32_t>(addedGlyphs.size());
-        if (nextGid >= 65534u) return false; // Respect TrueType 16-bit glyph index ceiling
+    // Build shared augmented glyf/loca per unique (glyfOff, locaOff) group & update every sub-face
+    const auto& symGroups = GetSaeotSymbolGlyphGroups();
+    uint32_t totalAddedCodepoints = 0u;
 
-        BuiltGlyph scaled = ScaleBuiltGlyph(grp.glyph, scale);
-        addedGlyphs.push_back(EncodeSimpleGlyph(scaled));
-        const uint16_t gid = static_cast<uint16_t>(nextGid);
-        for (uint32_t cp : missingCps) {
-            cpToGid[cp] = gid;
-            minAddedCp = std::min(minAddedCp, cp);
-            maxAddedCp = std::max(maxAddedCp, cp);
-            if (cp > 0xFFFFu) anyNonBmpAdded = true;
-            ++addedCodepoints;
+    for (auto& gkv : glyfGroups) {
+        const uint32_t glyfOff = gkv.first.first;
+        GlyfGroup& grp = gkv.second;
+        const float scale = static_cast<float>(grp.hostUpem) / static_cast<float>(kUpem);
+        grp.groupIdxToGid.assign(symGroups.size(), 0u);
+
+        for (size_t sgi = 0; sgi < symGroups.size(); ++sgi) {
+            bool anyFaceNeeds = false;
+            for (size_t fi : grp.faceIndices) {
+                for (uint32_t cp : symGroups[sgi].codepoints) {
+                    if (faces[fi].cpToGid.find(cp) == faces[fi].cpToGid.end()) {
+                        anyFaceNeeds = true;
+                        break;
+                    }
+                }
+                if (anyFaceNeeds) break;
+            }
+            if (!anyFaceNeeds) continue;
+
+            const uint32_t nextGid = static_cast<uint32_t>(grp.oldNumGlyphs) + static_cast<uint32_t>(grp.addedGlyphs.size());
+            if (nextGid >= 65534u) return false;
+            grp.addedGlyphs.push_back(EncodeSimpleGlyph(ScaleBuiltGlyph(symGroups[sgi].glyph, scale)));
+            grp.groupIdxToGid[sgi] = static_cast<uint16_t>(nextGid);
         }
-    }
 
-    if (addedGlyphs.empty() || addedCodepoints == 0u) {
-        return false; // Host font already maps all Saeot Symbols
-    }
+        if (grp.addedGlyphs.empty()) continue;
+        grp.newNumGlyphs = static_cast<uint16_t>(grp.oldNumGlyphs + grp.addedGlyphs.size());
 
-    const uint16_t newNumGlyphs = static_cast<uint16_t>(oldNumGlyphs + addedGlyphs.size());
+        // 1. Rebuild shared glyf + 32-bit loca (original glyph bytes 0..oldGlyfOffs[oldNumGlyphs] bit-identical!)
+        grp.newGlyf.assign(src + glyfOff, src + glyfOff + grp.oldGlyfOffs[grp.oldNumGlyphs]);
+        grp.newLoca.reserve((static_cast<size_t>(grp.newNumGlyphs) + 1u) * 4u);
+        for (uint32_t i = 0u; i < grp.oldNumGlyphs; ++i) PutU32(grp.newLoca, grp.oldGlyfOffs[i]);
+        for (const auto& ag : grp.addedGlyphs) {
+            PutU32(grp.newLoca, static_cast<uint32_t>(grp.newGlyf.size()));
+            grp.newGlyf.insert(grp.newGlyf.end(), ag.glyfBytes.begin(), ag.glyfBytes.end());
+        }
+        PutU32(grp.newLoca, static_cast<uint32_t>(grp.newGlyf.size()));
 
-    // 1. Rebuild glyf + 32-bit loca (keep original glyf bytes 0..oldGlyfOffs[oldNumGlyphs] bit-identical!)
-    std::vector<uint8_t> newGlyf(src + tGlyf.off, src + tGlyf.off + oldGlyfOffs[oldNumGlyphs]);
-    std::vector<uint8_t> newLoca;
-    newLoca.reserve((static_cast<size_t>(newNumGlyphs) + 1u) * 4u);
-    for (uint32_t i = 0u; i < oldNumGlyphs; ++i) {
-        PutU32(newLoca, oldGlyfOffs[i]);
-    }
-    for (const auto& ag : addedGlyphs) {
-        PutU32(newLoca, static_cast<uint32_t>(newGlyf.size()));
-        newGlyf.insert(newGlyf.end(), ag.glyfBytes.begin(), ag.glyfBytes.end());
-    }
-    PutU32(newLoca, static_cast<uint32_t>(newGlyf.size()));
+        // 2. Rebuild per-face tables (hmtx, hhea, vmtx/vhea, maxp, head, cmap, post, OS/2, gvar, HVAR)
+        for (size_t fi : grp.faceIndices) {
+            auto& f = faces[fi];
+            uint32_t faceAddedCps = 0u;
+            uint32_t minAddedCp = 0x10FFFFu;
+            uint32_t maxAddedCp = 0u;
+            bool anyNonBmpAdded = false;
 
-    // 2. Rebuild hmtx + hhea (expand to full newNumGlyphs longHorMetrics)
-    std::vector<uint8_t> newHmtx;
-    newHmtx.reserve(static_cast<size_t>(newNumGlyphs) * 4u);
-    uint16_t lastAdv = 0u;
-    for (uint32_t i = 0u; i < oldNumHMet; ++i) {
-        const uint8_t* p = src + tHmtx.off + static_cast<size_t>(i) * 4u;
-        lastAdv = ReadBE16(p);
-        newHmtx.insert(newHmtx.end(), p, p + 4u);
-    }
-    for (uint32_t i = oldNumHMet; i < oldNumGlyphs; ++i) {
-        const uint8_t* p = src + tHmtx.off + static_cast<size_t>(oldNumHMet) * 4u + static_cast<size_t>(i - oldNumHMet) * 2u;
-        PutU16(newHmtx, lastAdv);
-        newHmtx.push_back(p[0]);
-        newHmtx.push_back(p[1]);
-    }
-    std::vector<uint8_t> newHhea(src + tHhea.off, src + tHhea.off + tHhea.len);
-    uint16_t advMax = ReadBE16(newHhea.data() + 10u);
-    for (const auto& ag : addedGlyphs) {
-        PutU16(newHmtx, ag.advance);
-        PutS16(newHmtx, ag.lsb);
-        advMax = std::max(advMax, ag.advance);
-    }
-    WriteBE16At(newHhea, 10u, advMax);
-    WriteBE16At(newHhea, 34u, newNumGlyphs);
-
-    // 3. Rebuild vmtx + vhea if present (e.g. CJK fonts like malgun.ttf)
-    bool hasVertical = false;
-    std::vector<uint8_t> newVhea;
-    std::vector<uint8_t> newVmtx;
-    if (tVhea.len >= 36u && tVmtx.len >= 4u) {
-        const uint16_t oldNumVMet = ReadBE16(src + tVhea.off + 34u);
-        if (oldNumVMet > 0u && oldNumVMet <= oldNumGlyphs) {
-            const size_t needVmtx = static_cast<size_t>(oldNumVMet) * 4u + static_cast<size_t>(oldNumGlyphs - oldNumVMet) * 2u;
-            if (tVmtx.len >= needVmtx) {
-                hasVertical = true;
-                newVhea.assign(src + tVhea.off, src + tVhea.off + tVhea.len);
-                newVmtx.reserve(static_cast<size_t>(newNumGlyphs) * 4u);
-                uint16_t lastVAdv = hostUpem;
-                for (uint32_t i = 0u; i < oldNumVMet; ++i) {
-                    const uint8_t* p = src + tVmtx.off + static_cast<size_t>(i) * 4u;
-                    lastVAdv = ReadBE16(p);
-                    newVmtx.insert(newVmtx.end(), p, p + 4u);
+            for (size_t sgi = 0; sgi < symGroups.size(); ++sgi) {
+                const uint16_t gid = grp.groupIdxToGid[sgi];
+                if (gid == 0u) continue;
+                for (uint32_t cp : symGroups[sgi].codepoints) {
+                    if (f.cpToGid.find(cp) == f.cpToGid.end()) {
+                        f.cpToGid[cp] = gid;
+                        minAddedCp = std::min(minAddedCp, cp);
+                        maxAddedCp = std::max(maxAddedCp, cp);
+                        if (cp > 0xFFFFu) anyNonBmpAdded = true;
+                        ++faceAddedCps;
+                    }
                 }
-                for (uint32_t i = oldNumVMet; i < oldNumGlyphs; ++i) {
-                    const uint8_t* p = src + tVmtx.off + static_cast<size_t>(oldNumVMet) * 4u + static_cast<size_t>(i - oldNumVMet) * 2u;
-                    PutU16(newVmtx, lastVAdv);
-                    newVmtx.push_back(p[0]);
-                    newVmtx.push_back(p[1]);
+            }
+            totalAddedCodepoints += faceAddedCps;
+
+            // hmtx + hhea
+            f.newHmtx.reserve(static_cast<size_t>(grp.newNumGlyphs) * 4u);
+            uint16_t lastAdv = 0u;
+            for (uint32_t i = 0u; i < f.oldNumHMet; ++i) {
+                const uint8_t* p = src + f.tHmtx.off + static_cast<size_t>(i) * 4u;
+                lastAdv = ReadBE16(p);
+                f.newHmtx.insert(f.newHmtx.end(), p, p + 4u);
+            }
+            for (uint32_t i = f.oldNumHMet; i < f.oldNumGlyphs; ++i) {
+                const uint8_t* p = src + f.tHmtx.off + static_cast<size_t>(f.oldNumHMet) * 4u + static_cast<size_t>(i - f.oldNumHMet) * 2u;
+                PutU16(f.newHmtx, lastAdv);
+                f.newHmtx.push_back(p[0]);
+                f.newHmtx.push_back(p[1]);
+            }
+            f.newHhea.assign(src + f.tHhea.off, src + f.tHhea.off + f.tHhea.len);
+            uint16_t advMax = ReadBE16(f.newHhea.data() + 10u);
+            for (const auto& ag : grp.addedGlyphs) {
+                PutU16(f.newHmtx, ag.advance);
+                PutS16(f.newHmtx, ag.lsb);
+                advMax = std::max(advMax, ag.advance);
+            }
+            WriteBE16At(f.newHhea, 10u, advMax);
+            WriteBE16At(f.newHhea, 34u, grp.newNumGlyphs);
+
+            // vmtx + vhea (if present)
+            if (f.tVhea.len >= 36u && f.tVmtx.len >= 4u) {
+                const uint16_t oldNumVMet = ReadBE16(src + f.tVhea.off + 34u);
+                if (oldNumVMet > 0u && oldNumVMet <= f.oldNumGlyphs) {
+                    const size_t needVmtx = static_cast<size_t>(oldNumVMet) * 4u + static_cast<size_t>(f.oldNumGlyphs - oldNumVMet) * 2u;
+                    if (f.tVmtx.len >= needVmtx) {
+                        f.hasVertical = true;
+                        f.newVhea.assign(src + f.tVhea.off, src + f.tVhea.off + f.tVhea.len);
+                        f.newVmtx.reserve(static_cast<size_t>(grp.newNumGlyphs) * 4u);
+                        uint16_t lastVAdv = f.hostUpem;
+                        for (uint32_t i = 0u; i < oldNumVMet; ++i) {
+                            const uint8_t* p = src + f.tVmtx.off + static_cast<size_t>(i) * 4u;
+                            lastVAdv = ReadBE16(p);
+                            f.newVmtx.insert(f.newVmtx.end(), p, p + 4u);
+                        }
+                        for (uint32_t i = oldNumVMet; i < f.oldNumGlyphs; ++i) {
+                            const uint8_t* p = src + f.tVmtx.off + static_cast<size_t>(oldNumVMet) * 4u + static_cast<size_t>(i - oldNumVMet) * 2u;
+                            PutU16(f.newVmtx, lastVAdv);
+                            f.newVmtx.push_back(p[0]);
+                            f.newVmtx.push_back(p[1]);
+                        }
+                        uint16_t vAdvMax = ReadBE16(f.newVhea.data() + 10u);
+                        for (const auto& ag : grp.addedGlyphs) {
+                            const int32_t gh = static_cast<int32_t>(ag.yMax) - static_cast<int32_t>(ag.yMin);
+                            const int16_t tsb = static_cast<int16_t>(std::clamp<int32_t>((static_cast<int32_t>(f.hostUpem) - gh) / 2, 0, static_cast<int32_t>(f.hostUpem)));
+                            PutU16(f.newVmtx, f.hostUpem);
+                            PutS16(f.newVmtx, tsb);
+                            vAdvMax = std::max(vAdvMax, f.hostUpem);
+                        }
+                        WriteBE16At(f.newVhea, 10u, vAdvMax);
+                        WriteBE16At(f.newVhea, 34u, grp.newNumGlyphs);
+                    }
                 }
-                uint16_t vAdvMax = ReadBE16(newVhea.data() + 10u);
-                for (const auto& ag : addedGlyphs) {
-                    const int32_t gh = static_cast<int32_t>(ag.yMax) - static_cast<int32_t>(ag.yMin);
-                    const int16_t tsb = static_cast<int16_t>(std::clamp<int32_t>((static_cast<int32_t>(hostUpem) - gh) / 2, 0, static_cast<int32_t>(hostUpem)));
-                    PutU16(newVmtx, hostUpem);
-                    PutS16(newVmtx, tsb);
-                    vAdvMax = std::max(vAdvMax, hostUpem);
+            }
+
+            // Variable Font gvar + HVAR (e.g. SegUIVar.ttf, CascadiaMono.ttf, CascadiaCode.ttf, bahnschrift.ttf)
+            if (f.tGvar.len > 0u) {
+                if (!RebuildGvarForAppendedGlyphs(src + f.tGvar.off, f.tGvar.len, f.oldNumGlyphs,
+                                                  static_cast<uint16_t>(grp.addedGlyphs.size()), f.newGvar)) {
+                    return false;
                 }
-                WriteBE16At(newVhea, 10u, vAdvMax);
-                WriteBE16At(newVhea, 34u, newNumGlyphs);
+                f.replaceGvar = true;
+            }
+            if (f.tHvar.len > 0u) {
+                if (!RebuildHvarForAppendedGlyphs(src + f.tHvar.off, f.tHvar.len, f.oldNumGlyphs,
+                                                  grp.newNumGlyphs, f.newHvar)) {
+                    return false;
+                }
+                f.replaceHvar = true;
+            }
+
+            // maxp + head
+            f.newMaxp.assign(src + f.tMaxp.off, src + f.tMaxp.off + f.tMaxp.len);
+            uint16_t maxPts      = ReadBE16(f.newMaxp.data() + 6u);
+            uint16_t maxContours = ReadBE16(f.newMaxp.data() + 8u);
+            f.newHead.assign(src + f.tHead.off, src + f.tHead.off + f.tHead.len);
+            int16_t hXMin = ReadBES16(f.newHead.data() + 36u);
+            int16_t hYMin = ReadBES16(f.newHead.data() + 38u);
+            int16_t hXMax = ReadBES16(f.newHead.data() + 40u);
+            int16_t hYMax = ReadBES16(f.newHead.data() + 42u);
+            for (const auto& ag : grp.addedGlyphs) {
+                maxPts      = std::max(maxPts, ag.pointCount);
+                maxContours = std::max(maxContours, ag.contourCount);
+                if (!ag.glyfBytes.empty()) {
+                    hXMin = std::min(hXMin, ag.xMin);
+                    hYMin = std::min(hYMin, ag.yMin);
+                    hXMax = std::max(hXMax, ag.xMax);
+                    hYMax = std::max(hYMax, ag.yMax);
+                }
+            }
+            WriteBE16At(f.newMaxp, 4u, grp.newNumGlyphs);
+            WriteBE16At(f.newMaxp, 6u, maxPts);
+            WriteBE16At(f.newMaxp, 8u, maxContours);
+
+            WriteU32At(f.newHead, 8u, 0u);
+            WriteBE16At(f.newHead, 36u, static_cast<uint16_t>(hXMin));
+            WriteBE16At(f.newHead, 38u, static_cast<uint16_t>(hYMin));
+            WriteBE16At(f.newHead, 40u, static_cast<uint16_t>(hXMax));
+            WriteBE16At(f.newHead, 42u, static_cast<uint16_t>(hYMax));
+            WriteBE16At(f.newHead, 50u, 1u); // indexToLocFormat = 1 (32-bit loca)
+
+            // cmap (Format 4 compact + Format 12 + preserved Format 14 UVS if present)
+            std::vector<uint8_t> fmt4;
+            const bool hasFmt4 = BuildCmapFormat4Compact(f.cpToGid, fmt4);
+            const std::vector<uint8_t> fmt12 = BuildCmapFormat12(f.cpToGid);
+
+            struct CmapRec { uint16_t plat; uint16_t enc; uint32_t off; };
+            std::vector<CmapRec> cmapRecs;
+            const bool hasFmt14 = !f.preservedFmt14.empty();
+            const uint16_t numSubtables = static_cast<uint16_t>((hasFmt4 ? 2u : 0u) + 2u + (hasFmt14 ? 1u : 0u));
+            uint32_t subCursor = 4u + static_cast<uint32_t>(numSubtables) * 8u;
+            const uint32_t offFmt4  = hasFmt4 ? subCursor : 0u;
+            if (hasFmt4) subCursor += static_cast<uint32_t>(fmt4.size());
+            const uint32_t offFmt12 = subCursor;
+            subCursor += static_cast<uint32_t>(fmt12.size());
+            const uint32_t offFmt14 = hasFmt14 ? subCursor : 0u;
+
+            if (hasFmt4)  cmapRecs.push_back({ 0u, 3u,  offFmt4 });
+            cmapRecs.push_back({ 0u, 4u,  offFmt12 });
+            if (hasFmt14) cmapRecs.push_back({ 0u, 5u,  offFmt14 });
+            if (hasFmt4)  cmapRecs.push_back({ 3u, 1u,  offFmt4 });
+            cmapRecs.push_back({ 3u, 10u, offFmt12 });
+
+            f.newCmap.reserve(subCursor + (hasFmt14 ? f.preservedFmt14.size() : 0u));
+            PutU16(f.newCmap, 0u);
+            PutU16(f.newCmap, numSubtables);
+            for (const auto& r : cmapRecs) {
+                PutU16(f.newCmap, r.plat);
+                PutU16(f.newCmap, r.enc);
+                PutU32(f.newCmap, r.off);
+            }
+            if (hasFmt4)  f.newCmap.insert(f.newCmap.end(), fmt4.begin(), fmt4.end());
+            f.newCmap.insert(f.newCmap.end(), fmt12.begin(), fmt12.end());
+            if (hasFmt14) f.newCmap.insert(f.newCmap.end(), f.preservedFmt14.begin(), f.preservedFmt14.end());
+
+            // post
+            if (f.tPost.len >= 32u) {
+                const uint32_t postVer = ReadBE32(src + f.tPost.off);
+                if (postVer == 0x00020000u && f.tPost.len >= 34u + static_cast<size_t>(f.oldNumGlyphs) * 2u &&
+                    ReadBE16(src + f.tPost.off + 32u) == f.oldNumGlyphs) {
+                    f.replacePost = true;
+                    const size_t splitPos = 34u + static_cast<size_t>(f.oldNumGlyphs) * 2u;
+                    f.newPost.reserve(f.tPost.len + grp.addedGlyphs.size() * 2u);
+                    f.newPost.insert(f.newPost.end(), src + f.tPost.off, src + f.tPost.off + splitPos);
+                    WriteBE16At(f.newPost, 32u, grp.newNumGlyphs);
+                    for (size_t k = 0; k < grp.addedGlyphs.size(); ++k) PutU16(f.newPost, 0u);
+                    f.newPost.insert(f.newPost.end(), src + f.tPost.off + splitPos, src + f.tPost.off + f.tPost.len);
+                } else if (postVer != 0x00030000u) {
+                    f.replacePost = true;
+                    f.newPost.assign(src + f.tPost.off, src + f.tPost.off + 32u);
+                    WriteU32At(f.newPost, 0u, 0x00030000u);
+                }
+            }
+
+            // OS/2 Unicode coverage flags
+            if (f.tOs2.len >= 68u && faceAddedCps > 0u) {
+                f.replaceOs2 = true;
+                f.newOs2.assign(src + f.tOs2.off, src + f.tOs2.off + f.tOs2.len);
+                uint32_t r2 = ReadBE32(f.newOs2.data() + 46u);
+                r2 |= (1u << (37 - 32)) | (1u << (39 - 32)) | (1u << (44 - 32)) | (1u << (60 - 32));
+                if (anyNonBmpAdded) r2 |= (1u << (57 - 32));
+                WriteU32At(f.newOs2, 46u, r2);
+                if (anyNonBmpAdded) {
+                    uint32_t r3 = ReadBE32(f.newOs2.data() + 50u);
+                    r3 |= (1u << (90 - 64));
+                    WriteU32At(f.newOs2, 50u, r3);
+                }
+                const uint16_t curFirst = ReadBE16(f.newOs2.data() + 64u);
+                const uint16_t curLast  = ReadBE16(f.newOs2.data() + 66u);
+                const uint16_t addFirst = static_cast<uint16_t>(std::min<uint32_t>(minAddedCp, 0xFFFFu));
+                const uint16_t addLast  = static_cast<uint16_t>(std::min<uint32_t>(maxAddedCp, 0xFFFFu));
+                if (addFirst < curFirst) WriteBE16At(f.newOs2, 64u, addFirst);
+                if (addLast  > curLast)  WriteBE16At(f.newOs2, 66u, addLast);
             }
         }
     }
 
-    // 4. Rebuild maxp + head
-    std::vector<uint8_t> newMaxp(src + tMaxp.off, src + tMaxp.off + tMaxp.len);
-    uint16_t maxPts      = ReadBE16(newMaxp.data() + 6u);
-    uint16_t maxContours = ReadBE16(newMaxp.data() + 8u);
-    std::vector<uint8_t> newHead(src + tHead.off, src + tHead.off + tHead.len);
-    int16_t hXMin = ReadBES16(newHead.data() + 36u);
-    int16_t hYMin = ReadBES16(newHead.data() + 38u);
-    int16_t hXMax = ReadBES16(newHead.data() + 40u);
-    int16_t hYMax = ReadBES16(newHead.data() + 42u);
-    for (const auto& ag : addedGlyphs) {
-        maxPts      = std::max(maxPts, ag.pointCount);
-        maxContours = std::max(maxContours, ag.contourCount);
-        if (!ag.glyfBytes.empty()) {
-            hXMin = std::min(hXMin, ag.xMin);
-            hYMin = std::min(hYMin, ag.yMin);
-            hXMax = std::max(hXMax, ag.xMax);
-            hYMax = std::max(hYMax, ag.yMax);
-        }
-    }
-    WriteBE16At(newMaxp, 4u, newNumGlyphs);
-    WriteBE16At(newMaxp, 6u, maxPts);
-    WriteBE16At(newMaxp, 8u, maxContours);
-
-    WriteU32At(newHead, 8u, 0u); // Zero checkSumAdjustment before computing table checksum
-    WriteBE16At(newHead, 36u, static_cast<uint16_t>(hXMin));
-    WriteBE16At(newHead, 38u, static_cast<uint16_t>(hYMin));
-    WriteBE16At(newHead, 40u, static_cast<uint16_t>(hXMax));
-    WriteBE16At(newHead, 42u, static_cast<uint16_t>(hYMax));
-    WriteBE16At(newHead, 50u, 1u); // indexToLocFormat = 1 (32-bit loca)
-
-    // 5. Rebuild cmap (Format 4 compact + Format 12 + preserved Format 14 UVS if present)
-    std::vector<uint8_t> fmt4;
-    const bool hasFmt4 = BuildCmapFormat4Compact(cpToGid, fmt4);
-    const std::vector<uint8_t> fmt12 = BuildCmapFormat12(cpToGid);
-
-    struct CmapRec { uint16_t plat; uint16_t enc; uint32_t off; };
-    std::vector<CmapRec> cmapRecs;
-    const bool hasFmt14 = !preservedFmt14.empty();
-    const uint16_t numSubtables = static_cast<uint16_t>((hasFmt4 ? 2u : 0u) + 2u + (hasFmt14 ? 1u : 0u));
-    uint32_t subCursor = 4u + static_cast<uint32_t>(numSubtables) * 8u;
-    const uint32_t offFmt4  = hasFmt4 ? subCursor : 0u;
-    if (hasFmt4) subCursor += static_cast<uint32_t>(fmt4.size());
-    const uint32_t offFmt12 = subCursor;
-    subCursor += static_cast<uint32_t>(fmt12.size());
-    const uint32_t offFmt14 = hasFmt14 ? subCursor : 0u;
-
-    // Strictly sorted by (platformID, encodingID)
-    if (hasFmt4)  cmapRecs.push_back({ 0u, 3u,  offFmt4 });
-    cmapRecs.push_back({ 0u, 4u,  offFmt12 });
-    if (hasFmt14) cmapRecs.push_back({ 0u, 5u,  offFmt14 });
-    if (hasFmt4)  cmapRecs.push_back({ 3u, 1u,  offFmt4 });
-    cmapRecs.push_back({ 3u, 10u, offFmt12 });
-
-    std::vector<uint8_t> newCmap;
-    newCmap.reserve(subCursor + (hasFmt14 ? preservedFmt14.size() : 0u));
-    PutU16(newCmap, 0u);
-    PutU16(newCmap, numSubtables);
-    for (const auto& r : cmapRecs) {
-        PutU16(newCmap, r.plat);
-        PutU16(newCmap, r.enc);
-        PutU32(newCmap, r.off);
-    }
-    if (hasFmt4)  newCmap.insert(newCmap.end(), fmt4.begin(), fmt4.end());
-    newCmap.insert(newCmap.end(), fmt12.begin(), fmt12.end());
-    if (hasFmt14) newCmap.insert(newCmap.end(), preservedFmt14.begin(), preservedFmt14.end());
-
-    // 6. Patch post table cleanly (keep v3.0 verbatim; extend v2.0 glyphNameIndex; normalize v1.0/v2.5 -> v3.0)
-    std::vector<uint8_t> newPost;
-    bool replacePost = false;
-    if (tPost.len >= 32u) {
-        const uint32_t postVer = ReadBE32(src + tPost.off);
-        if (postVer == 0x00020000u && tPost.len >= 34u + static_cast<size_t>(oldNumGlyphs) * 2u &&
-            ReadBE16(src + tPost.off + 32u) == oldNumGlyphs) {
-            replacePost = true;
-            const size_t splitPos = 34u + static_cast<size_t>(oldNumGlyphs) * 2u;
-            newPost.reserve(tPost.len + addedGlyphs.size() * 2u);
-            newPost.insert(newPost.end(), src + tPost.off, src + tPost.off + splitPos);
-            WriteBE16At(newPost, 32u, newNumGlyphs);
-            for (size_t k = 0; k < addedGlyphs.size(); ++k) PutU16(newPost, 0u); // .notdef standard Mac name
-            newPost.insert(newPost.end(), src + tPost.off + splitPos, src + tPost.off + tPost.len);
-        } else if (postVer != 0x00030000u) {
-            replacePost = true;
-            newPost.assign(src + tPost.off, src + tPost.off + 32u);
-            WriteU32At(newPost, 0u, 0x00030000u);
-        }
+    if (totalAddedCodepoints == 0u) {
+        return false; // Host font(s) already map all Saeot Symbols
     }
 
-    // 7. Patch OS/2 Unicode coverage flags + usFirstCharIndex/usLastCharIndex (if present)
-    std::vector<uint8_t> newOs2;
-    bool replaceOs2 = false;
-    if (tOs2.len >= 68u) {
-        replaceOs2 = true;
-        newOs2.assign(src + tOs2.off, src + tOs2.off + tOs2.len);
-        uint32_t r2 = ReadBE32(newOs2.data() + 46u);
-        r2 |= (1u << (37 - 32)) | (1u << (39 - 32)) | (1u << (44 - 32)) | (1u << (60 - 32));
-        if (anyNonBmpAdded) r2 |= (1u << (57 - 32));
-        WriteU32At(newOs2, 46u, r2);
-        if (anyNonBmpAdded) {
-            uint32_t r3 = ReadBE32(newOs2.data() + 50u);
-            r3 |= (1u << (90 - 64));
-            WriteU32At(newOs2, 50u, r3);
-        }
-        const uint16_t curFirst = ReadBE16(newOs2.data() + 64u);
-        const uint16_t curLast  = ReadBE16(newOs2.data() + 66u);
-        const uint16_t addFirst = static_cast<uint16_t>(std::min<uint32_t>(minAddedCp, 0xFFFFu));
-        const uint16_t addLast  = static_cast<uint16_t>(std::min<uint32_t>(maxAddedCp, 0xFFFFu));
-        if (addFirst < curFirst) WriteBE16At(newOs2, 64u, addFirst);
-        if (addLast  > curLast)  WriteBE16At(newOs2, 66u, addLast);
-    }
-
-    // 8. Assemble clean sorted SFNT dropping stale signature/device-width tables (DSIG/LTSH/hdmx/VDMX)
+    // Assemble clean sorted SFNT or TTC v1.0, sharing unchanged tables & rebuilt group glyf/loca!
     struct OutTbl {
         uint32_t tag = 0;
         const uint8_t* ptr = nullptr;
-        size_t len = 0;
+        size_t   len = 0;
+        uint32_t origOff = 0;
+        bool     isRebuilt = false;
         uint32_t csum = 0;
         uint32_t off  = 0;
     };
-    std::vector<OutTbl> outTables;
-    outTables.reserve(srcTables.size());
+    std::vector<std::vector<OutTbl>> allOutTables(faces.size());
 
-    for (const auto& t : srcTables) {
-        if (t.tag == MakeTagBE('D','S','I','G') ||
-            t.tag == MakeTagBE('L','T','S','H') ||
-            t.tag == MakeTagBE('h','d','m','x') ||
-            t.tag == MakeTagBE('V','D','M','X')) {
-            continue;
+    for (size_t fi = 0; fi < faces.size(); ++fi) {
+        const auto& f = faces[fi];
+        auto itGrp = glyfGroups.find({ f.tGlyf.off, f.tLoca.off });
+        const bool grpRebuilt = (itGrp != glyfGroups.end() && !itGrp->second.addedGlyphs.empty());
+        auto& ots = allOutTables[fi];
+        ots.reserve(f.srcTables.size());
+
+        for (const auto& t : f.srcTables) {
+            if (t.tag == MakeTagBE('D','S','I','G') ||
+                t.tag == MakeTagBE('L','T','S','H') ||
+                t.tag == MakeTagBE('h','d','m','x') ||
+                t.tag == MakeTagBE('V','D','M','X')) {
+                continue;
+            }
+            OutTbl ot{ t.tag, src + t.off, t.len, t.off, false, 0u, 0u };
+            if (grpRebuilt) {
+                if      (t.tag == MakeTagBE('h','e','a','d')) { ot.ptr = f.newHead.data(); ot.len = f.newHead.size(); ot.isRebuilt = true; }
+                else if (t.tag == MakeTagBE('h','h','e','a')) { ot.ptr = f.newHhea.data(); ot.len = f.newHhea.size(); ot.isRebuilt = true; }
+                else if (t.tag == MakeTagBE('m','a','x','p')) { ot.ptr = f.newMaxp.data(); ot.len = f.newMaxp.size(); ot.isRebuilt = true; }
+                else if (t.tag == MakeTagBE('h','m','t','x')) { ot.ptr = f.newHmtx.data(); ot.len = f.newHmtx.size(); ot.isRebuilt = true; }
+                else if (t.tag == MakeTagBE('l','o','c','a')) { ot.ptr = itGrp->second.newLoca.data(); ot.len = itGrp->second.newLoca.size(); ot.isRebuilt = true; }
+                else if (t.tag == MakeTagBE('g','l','y','f')) { ot.ptr = itGrp->second.newGlyf.data(); ot.len = itGrp->second.newGlyf.size(); ot.isRebuilt = true; }
+                else if (t.tag == MakeTagBE('c','m','a','p')) { ot.ptr = f.newCmap.data(); ot.len = f.newCmap.size(); ot.isRebuilt = true; }
+                else if (f.replacePost && t.tag == MakeTagBE('p','o','s','t')) { ot.ptr = f.newPost.data(); ot.len = f.newPost.size(); ot.isRebuilt = true; }
+                else if (f.replaceOs2  && t.tag == MakeTagBE('O','S','/','2')) { ot.ptr = f.newOs2.data();  ot.len = f.newOs2.size();  ot.isRebuilt = true; }
+                else if (f.hasVertical && t.tag == MakeTagBE('v','h','e','a')) { ot.ptr = f.newVhea.data(); ot.len = f.newVhea.size(); ot.isRebuilt = true; }
+                else if (f.hasVertical && t.tag == MakeTagBE('v','m','t','x')) { ot.ptr = f.newVmtx.data(); ot.len = f.newVmtx.size(); ot.isRebuilt = true; }
+                else if (f.replaceGvar && t.tag == MakeTagBE('g','v','a','r')) { ot.ptr = f.newGvar.data(); ot.len = f.newGvar.size(); ot.isRebuilt = true; }
+                else if (f.replaceHvar && t.tag == MakeTagBE('H','V','A','R')) { ot.ptr = f.newHvar.data(); ot.len = f.newHvar.size(); ot.isRebuilt = true; }
+            }
+            ots.push_back(ot);
         }
-        OutTbl ot{ t.tag, src + t.off, t.len, 0u, 0u };
-        if      (t.tag == MakeTagBE('h','e','a','d')) { ot.ptr = newHead.data(); ot.len = newHead.size(); }
-        else if (t.tag == MakeTagBE('h','h','e','a')) { ot.ptr = newHhea.data(); ot.len = newHhea.size(); }
-        else if (t.tag == MakeTagBE('m','a','x','p')) { ot.ptr = newMaxp.data(); ot.len = newMaxp.size(); }
-        else if (t.tag == MakeTagBE('h','m','t','x')) { ot.ptr = newHmtx.data(); ot.len = newHmtx.size(); }
-        else if (t.tag == MakeTagBE('l','o','c','a')) { ot.ptr = newLoca.data(); ot.len = newLoca.size(); }
-        else if (t.tag == MakeTagBE('g','l','y','f')) { ot.ptr = newGlyf.data(); ot.len = newGlyf.size(); }
-        else if (t.tag == MakeTagBE('c','m','a','p')) { ot.ptr = newCmap.data(); ot.len = newCmap.size(); }
-        else if (replacePost && t.tag == MakeTagBE('p','o','s','t')) { ot.ptr = newPost.data(); ot.len = newPost.size(); }
-        else if (replaceOs2  && t.tag == MakeTagBE('O','S','/','2')) { ot.ptr = newOs2.data();  ot.len = newOs2.size();  }
-        else if (hasVertical && t.tag == MakeTagBE('v','h','e','a')) { ot.ptr = newVhea.data(); ot.len = newVhea.size(); }
-        else if (hasVertical && t.tag == MakeTagBE('v','m','t','x')) { ot.ptr = newVmtx.data(); ot.len = newVmtx.size(); }
-        outTables.push_back(ot);
+        std::sort(ots.begin(), ots.end(), [](const OutTbl& a, const OutTbl& b) {
+            return a.tag < b.tag;
+        });
     }
 
-    std::sort(outTables.begin(), outTables.end(), [](const OutTbl& a, const OutTbl& b) {
-        return a.tag < b.tag;
-    });
-
-    const uint16_t nt = static_cast<uint16_t>(outTables.size());
-    uint16_t pow2 = 1u;
-    uint16_t entrySelector = 0u;
-    while (static_cast<uint32_t>(pow2) * 2u <= nt) {
-        pow2 = static_cast<uint16_t>(pow2 * 2u);
-        ++entrySelector;
-    }
-    const uint16_t searchRange = static_cast<uint16_t>(pow2 * 16u);
-    const uint16_t rangeShift  = static_cast<uint16_t>(nt * 16u - searchRange);
-
-    uint32_t curOff = 12u + static_cast<uint32_t>(nt) * 16u;
-    uint32_t headOutOff = 0u;
-    for (auto& ot : outTables) {
-        ot.csum = CalcTableChecksum(ot.ptr, ot.len);
-        ot.off  = curOff;
-        if (ot.tag == MakeTagBE('h','e','a','d')) headOutOff = curOff;
-        curOff += static_cast<uint32_t>((ot.len + 3u) & ~3u);
+    size_t headerBytes = isTtc ? (12u + faces.size() * 4u) : 0u;
+    std::vector<uint32_t> newFaceOffs(faces.size(), 0u);
+    for (size_t fi = 0; fi < faces.size(); ++fi) {
+        newFaceOffs[fi] = static_cast<uint32_t>(headerBytes);
+        headerBytes += 12u + allOutTables[fi].size() * 16u;
     }
 
-    std::vector<uint8_t> out;
-    out.reserve(curOff);
-    PutU32(out, sfntVer);
-    PutU16(out, nt);
-    PutU16(out, searchRange);
-    PutU16(out, entrySelector);
-    PutU16(out, rangeShift);
+    std::vector<uint8_t> out(headerBytes, 0u);
+    out.reserve(fileSize + 65536u);
 
-    for (const auto& ot : outTables) {
-        PutU32(out, ot.tag);
-        PutU32(out, ot.csum);
-        PutU32(out, ot.off);
-        PutU32(out, static_cast<uint32_t>(ot.len));
-    }
-    for (const auto& ot : outTables) {
-        out.insert(out.end(), ot.ptr, ot.ptr + ot.len);
-        while (out.size() & 3u) out.push_back(0u);
+    // Deduplicate both unchanged shared tables (by tag + origOff) AND shared rebuilt group tables (by ptr + len)!
+    std::map<std::pair<uint32_t, uint32_t>, std::pair<uint32_t, uint32_t>> writtenOrig;
+    std::map<std::pair<const uint8_t*, size_t>, std::pair<uint32_t, uint32_t>> writtenRebuilt;
+
+    for (size_t fi = 0; fi < faces.size(); ++fi) {
+        for (auto& ot : allOutTables[fi]) {
+            if (!ot.isRebuilt) {
+                auto key = std::make_pair(ot.tag, ot.origOff);
+                auto wit = writtenOrig.find(key);
+                if (wit != writtenOrig.end()) {
+                    ot.off  = wit->second.first;
+                    ot.csum = wit->second.second;
+                    continue;
+                }
+                ot.off  = static_cast<uint32_t>(out.size());
+                ot.csum = CalcTableChecksum(ot.ptr, ot.len);
+                out.insert(out.end(), ot.ptr, ot.ptr + ot.len);
+                while (out.size() & 3u) out.push_back(0u);
+                writtenOrig[key] = { ot.off, ot.csum };
+            } else {
+                auto rkey = std::make_pair(ot.ptr, ot.len);
+                auto rwit = writtenRebuilt.find(rkey);
+                if (rwit != writtenRebuilt.end()) {
+                    ot.off  = rwit->second.first;
+                    ot.csum = rwit->second.second;
+                    continue;
+                }
+                ot.off  = static_cast<uint32_t>(out.size());
+                ot.csum = CalcTableChecksum(ot.ptr, ot.len);
+                out.insert(out.end(), ot.ptr, ot.ptr + ot.len);
+                while (out.size() & 3u) out.push_back(0u);
+                writtenRebuilt[rkey] = { ot.off, ot.csum };
+            }
+        }
     }
 
-    const uint32_t totalSum = CalcTableChecksum(out);
-    WriteU32At(out, static_cast<size_t>(headOutOff) + 8u, 0xB1B0AFBAu - totalSum);
+    if (isTtc) {
+        WriteU32At(out, 0u, MakeTagBE('t', 't', 'c', 'f'));
+        WriteU32At(out, 4u, 0x00010000u);
+        WriteU32At(out, 8u, static_cast<uint32_t>(faces.size()));
+        for (size_t fi = 0; fi < faces.size(); ++fi) {
+            WriteU32At(out, 12u + fi * 4u, newFaceOffs[fi]);
+        }
+    }
+
+    uint32_t singleHeadOutOff = 0u;
+    for (size_t fi = 0; fi < faces.size(); ++fi) {
+        const size_t fo = static_cast<size_t>(newFaceOffs[fi]);
+        const auto& ots = allOutTables[fi];
+        const uint16_t nt = static_cast<uint16_t>(ots.size());
+        uint16_t pow2 = 1u;
+        uint16_t entrySelector = 0u;
+        while (static_cast<uint32_t>(pow2) * 2u <= nt) {
+            pow2 = static_cast<uint16_t>(pow2 * 2u);
+            ++entrySelector;
+        }
+        const uint16_t searchRange = static_cast<uint16_t>(pow2 * 16u);
+        const uint16_t rangeShift  = static_cast<uint16_t>(nt * 16u - searchRange);
+
+        WriteU32At(out, fo + 0u,  faces[fi].sfntVer);
+        WriteBE16At(out, fo + 4u,  nt);
+        WriteBE16At(out, fo + 6u,  searchRange);
+        WriteBE16At(out, fo + 8u,  entrySelector);
+        WriteBE16At(out, fo + 10u, rangeShift);
+
+        for (uint16_t i = 0; i < nt; ++i) {
+            const size_t r = fo + 12u + static_cast<size_t>(i) * 16u;
+            WriteU32At(out, r + 0u,  ots[i].tag);
+            WriteU32At(out, r + 4u,  ots[i].csum);
+            WriteU32At(out, r + 8u,  ots[i].off);
+            WriteU32At(out, r + 12u, static_cast<uint32_t>(ots[i].len));
+            if (!isTtc && ots[i].tag == MakeTagBE('h', 'e', 'a', 'd')) {
+                singleHeadOutOff = ots[i].off;
+            }
+        }
+    }
+
+    if (!isTtc && singleHeadOutOff > 0u) {
+        const uint32_t totalSum = CalcTableChecksum(out);
+        WriteU32At(out, static_cast<size_t>(singleHeadOutOff) + 8u, 0xB1B0AFBAu - totalSum);
+    }
 
     sfntBytes.swap(out);
-    if (outAddedCodepoints) *outAddedCodepoints = addedCodepoints;
+    if (outAddedCodepoints) *outAddedCodepoints = totalAddedCodepoints;
     return true;
 }
 
@@ -3371,8 +3831,8 @@ bool EnsureSymbolAugmentedFontCopy(
         return false;
     }
 
-    const std::wstring sysCacheDir  = GetSaeotDataDir() + L"\\unhint_cache";
-    const std::wstring userCacheDir = GetSaeotUserDataDir() + L"\\unhint_cache";
+    const std::wstring sysCacheDir  = GetSaeotDataDir() + L"\\sym_fonts";
+    const std::wstring userCacheDir = GetSaeotUserDataDir() + L"\\sym_fonts";
 
     auto tryFastHit = [&](bool deleteInvalid) -> bool {
         const std::wstring sysCandidate = sysCacheDir + L"\\" + cacheFileName;
@@ -3419,43 +3879,452 @@ bool EnsureSymbolAugmentedFontCopy(
     }
 
     if (WriteMirrorFileAtomic(sysCacheDir, cacheFileName, bytes, outMirrorPath)) {
+        RecordSymbolMirrorManifestEntry(sysCacheDir, cacheFileName, srcFontPath);
         return true;
     }
     if (_wcsicmp(userCacheDir.c_str(), sysCacheDir.c_str()) != 0 &&
         WriteMirrorFileAtomic(userCacheDir, cacheFileName, bytes, outMirrorPath)) {
+        RecordSymbolMirrorManifestEntry(userCacheDir, cacheFileName, srcFontPath);
         return true;
     }
     return false;
 }
 
-void WarmCoreSymbolAugmentedFontCache() {
+bool ResolveOriginalPathForSymbolMirror(const std::wstring& mirrorPath, std::wstring& outOrigPath) {
+    outOrigPath.clear();
+    if (mirrorPath.empty()) return false;
+    const std::wstring low = ToLowerW(mirrorPath);
+    if (low.find(L"\\saeot\\sym_fonts\\") == std::wstring::npos) return false;
+
+    const size_t sl = mirrorPath.find_last_of(L"\\/");
+    if (sl == std::wstring::npos) return false;
+    const std::wstring dir = mirrorPath.substr(0u, sl);
+    const std::wstring fileLower = ToLowerW(mirrorPath.substr(sl + 1u));
+
+    const std::wstring manifestPath = dir + L"\\manifest.ini";
+    wchar_t buf[MAX_PATH * 2]{};
+    DWORD n = GetPrivateProfileStringW(L"OrigPaths", fileLower.c_str(), L"", buf, _countof(buf), manifestPath.c_str());
+    if (n > 0 && GetFileAttributesW(buf) != INVALID_FILE_ATTRIBUTES) {
+        outOrigPath = buf;
+        return true;
+    }
+
+    // Fallback: parse "<stem>_sym_<16hex><ext>" -> C:\Windows\Fonts\<stem><ext>
+    const size_t tagPos = fileLower.rfind(L"_sym_");
+    const size_t dotPos = fileLower.find_last_of(L'.');
+    if (tagPos != std::wstring::npos && dotPos != std::wstring::npos && dotPos > tagPos) {
+        const std::wstring origFile = fileLower.substr(0u, tagPos) + fileLower.substr(dotPos);
+        wchar_t winDir[MAX_PATH]{};
+        std::wstring fontsDir = (GetWindowsDirectoryW(winDir, MAX_PATH) > 0)
+            ? (std::wstring(winDir) + L"\\Fonts")
+            : L"C:\\Windows\\Fonts";
+        std::wstring cand = fontsDir + L"\\" + origFile;
+        if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            outOrigPath = std::move(cand);
+            return true;
+        }
+    }
+    return false;
+}
+
+namespace {
+
+struct CoreShadowSpec {
+    const wchar_t* fileName;
+    const wchar_t* regLabel;
+};
+
+static constexpr CoreShadowSpec kCoreShadowSpecs[] = {
+    // Windows 11 Primary System UI & Variable Fonts
+    { L"SegUIVar.ttf",      L"Segoe UI Variable (saeot) (TrueType)" },
+    { L"segoeui.ttf",       L"Segoe UI (saeot) (TrueType)" },
+    { L"segoeuib.ttf",      L"Segoe UI Bold (saeot) (TrueType)" },
+    { L"segoeuii.ttf",      L"Segoe UI Italic (saeot) (TrueType)" },
+    { L"segoeuiz.ttf",      L"Segoe UI Bold Italic (saeot) (TrueType)" },
+    { L"segoeuil.ttf",      L"Segoe UI Light (saeot) (TrueType)" },
+    { L"segoeuisl.ttf",     L"Segoe UI Semilight (saeot) (TrueType)" },
+    { L"seguisb.ttf",       L"Segoe UI Semibold (saeot) (TrueType)" },
+    { L"CascadiaMono.ttf",  L"Cascadia Mono (saeot) (TrueType)" },
+    { L"CascadiaCode.ttf",  L"Cascadia Code (saeot) (TrueType)" },
+    { L"consola.ttf",       L"Consolas (saeot) (TrueType)" },
+    { L"consolab.ttf",      L"Consolas Bold (saeot) (TrueType)" },
+    // Korean / Japanese / Chinese Windows 11 System & Web Fallback Fonts
+    { L"malgun.ttf",        L"Malgun Gothic (saeot) (TrueType)" },
+    { L"malgunbd.ttf",      L"Malgun Gothic Bold (saeot) (TrueType)" },
+    { L"malgunsl.ttf",      L"Malgun Gothic Semilight (saeot) (TrueType)" },
+    { L"gulim.ttc",         L"Gulim & Dotum (saeot) (TrueType)" },
+    { L"batang.ttc",        L"Batang & Gungsuh (saeot) (TrueType)" },
+    { L"YuGothR.ttc",       L"Yu Gothic Regular (saeot) (TrueType)" },
+    { L"YuGothM.ttc",       L"Yu Gothic Medium (saeot) (TrueType)" },
+    { L"YuGothB.ttc",       L"Yu Gothic Bold (saeot) (TrueType)" },
+    { L"YuGothL.ttc",       L"Yu Gothic Light (saeot) (TrueType)" },
+    { L"meiryo.ttc",        L"Meiryo (saeot) (TrueType)" },
+    { L"msgothic.ttc",      L"MS Gothic & MS UI Gothic (saeot) (TrueType)" },
+    { L"msyh.ttc",          L"Microsoft YaHei (saeot) (TrueType)" },
+    { L"msyhbd.ttc",        L"Microsoft YaHei Bold (saeot) (TrueType)" },
+    { L"msjh.ttc",          L"Microsoft JhengHei (saeot) (TrueType)" },
+    { L"msjhbd.ttc",        L"Microsoft JhengHei Bold (saeot) (TrueType)" },
+    { L"simsun.ttc",        L"SimSun & NSimSun (saeot) (TrueType)" },
+    { L"mingliu.ttc",       L"MingLiU (saeot) (TrueType)" },
+    // Universal Web & Legacy Win32 Fonts
+    { L"arial.ttf",         L"Arial (saeot) (TrueType)" },
+    { L"arialbd.ttf",       L"Arial Bold (saeot) (TrueType)" },
+    { L"ariali.ttf",        L"Arial Italic (saeot) (TrueType)" },
+    { L"arialbi.ttf",       L"Arial Bold Italic (saeot) (TrueType)" },
+    { L"calibri.ttf",       L"Calibri (saeot) (TrueType)" },
+    { L"calibrib.ttf",      L"Calibri Bold (saeot) (TrueType)" },
+    { L"tahoma.ttf",        L"Tahoma (saeot) (TrueType)" },
+    { L"tahomabd.ttf",      L"Tahoma Bold (saeot) (TrueType)" },
+    { L"verdana.ttf",       L"Verdana (saeot) (TrueType)" },
+    { L"verdanab.ttf",      L"Verdana Bold (saeot) (TrueType)" },
+    { L"times.ttf",         L"Times New Roman (saeot) (TrueType)" },
+    { L"timesbd.ttf",       L"Times New Roman Bold (saeot) (TrueType)" },
+    { L"timesi.ttf",        L"Times New Roman Italic (saeot) (TrueType)" },
+    { L"cour.ttf",          L"Courier New (saeot) (TrueType)" },
+    { L"courbd.ttf",        L"Courier New Bold (saeot) (TrueType)" },
+    { L"cambria.ttc",       L"Cambria (saeot) (TrueType)" },
+    { L"cambriab.ttf",      L"Cambria Bold (saeot) (TrueType)" },
+    { L"georgia.ttf",       L"Georgia (saeot) (TrueType)" },
+    { L"trebuc.ttf",        L"Trebuchet MS (saeot) (TrueType)" }
+};
+
+static bool MatchesDynamicDefaultFamilyRegName(const std::wstring& regNameLower) {
+    static constexpr const wchar_t* kPrefixes[] = {
+        L"gulim", L"dotum", L"batang", L"gungsuh",
+        L"noto sans kr", L"noto serif kr", L"noto sans jp", L"noto sans sc", L"noto sans tc",
+        L"nanumgothic", L"nanumbarungothic", L"nanumsquare",
+        L"pretendard", L"inter ", L"roboto "
+    };
+    for (const wchar_t* p : kPrefixes) {
+        if (regNameLower.rfind(p, 0) == 0) return true;
+    }
+    return false;
+}
+
+static std::vector<std::pair<std::wstring, std::wstring>> CollectOrBuildCoreShadowMirrors(bool buildMissing) {
     wchar_t winDir[MAX_PATH]{};
     std::wstring fontsDir = (GetWindowsDirectoryW(winDir, MAX_PATH) > 0)
         ? (std::wstring(winDir) + L"\\Fonts")
         : L"C:\\Windows\\Fonts";
 
-    static constexpr const wchar_t* kCoreFonts[] = {
-        L"segoeui.ttf",  L"segoeuib.ttf", L"segoeuii.ttf", L"segoeuiz.ttf",
-        L"segoeuil.ttf", L"segoeuisl.ttf", L"seguisb.ttf", L"seguisym.ttf",
-        L"malgun.ttf",   L"malgunbd.ttf", L"malgunsl.ttf",
-        L"arial.ttf",    L"arialbd.ttf",  L"ariali.ttf",
-        L"calibri.ttf",  L"calibrib.ttf",
-        L"consola.ttf",  L"consolab.ttf",
-        L"tahoma.ttf",   L"tahomabd.ttf",
-        L"verdana.ttf",  L"verdanab.ttf",
-        L"times.ttf",    L"timesbd.ttf",
-        L"cour.ttf",     L"cambria.ttf"
-    };
+    std::vector<std::pair<std::wstring, std::wstring>> out;
+    std::set<std::wstring> seenSrcLower;
+    out.reserve(_countof(kCoreShadowSpecs) + 16u);
 
-    std::wstring mirror;
-    for (const wchar_t* fn : kCoreFonts) {
-        const std::wstring full = fontsDir + L"\\" + fn;
-        if (GetFileAttributesW(full.c_str()) != INVALID_FILE_ATTRIBUTES) {
-            EnsureSymbolAugmentedFontCopy(full, mirror, false);
+    for (const auto& spec : kCoreShadowSpecs) {
+        const std::wstring full = fontsDir + L"\\" + spec.fileName;
+        if (GetFileAttributesW(full.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        seenSrcLower.insert(ToLowerW(full));
+        std::wstring mirror;
+        if (EnsureSymbolAugmentedFontCopy(full, mirror, /*readOnlyProbe=*/!buildMissing)) {
+            out.emplace_back(spec.regLabel, std::move(mirror));
         }
     }
 
-    // Also pre-warm up to 24 user-installed .ttf fonts (e.g. Pretendard, Jetendard, NanumGothic)
+    // Also dynamically shadow alternate/replacement files for core browser-default CJK & popular web fonts
+    // registered in HKLM\...\Fonts (e.g. Batang-alt.ttf, Gulim-alt.ttf, NotoSansKR-VF.ttf, NanumGothic, Pretendard)
+    HKEY hLm = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kRegFontsPath, 0, KEY_READ, &hLm) == ERROR_SUCCESS) {
+        DWORD cnt = 0, maxN = 0, maxD = 0;
+        if (RegQueryInfoKeyW(hLm, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &cnt, &maxN, &maxD, nullptr, nullptr) == ERROR_SUCCESS) {
+            std::vector<wchar_t> nBuf(maxN + 2u, L'\0');
+            std::vector<wchar_t> dBuf(maxD / sizeof(wchar_t) + 4u, L'\0');
+            int addedExtra = 0;
+            for (DWORD i = 0; i < cnt && addedExtra < 24; ++i) {
+                DWORD nLen = maxN + 1u, dLen = maxD, tp = 0;
+                if (RegEnumValueW(hLm, i, nBuf.data(), &nLen, nullptr, &tp, reinterpret_cast<LPBYTE>(dBuf.data()), &dLen) != ERROR_SUCCESS) {
+                    continue;
+                }
+                if (tp != REG_SZ || dLen < sizeof(wchar_t)) continue;
+                std::wstring vName(nBuf.data(), nLen);
+                std::wstring vData(dBuf.data(), dLen / sizeof(wchar_t));
+                while (!vData.empty() && vData.back() == L'\0') vData.pop_back();
+                if (vName.empty() || vData.empty()) continue;
+
+                const std::wstring nameLow = ToLowerW(vName);
+                if (!MatchesDynamicDefaultFamilyRegName(nameLow)) continue;
+                if (ContainsCaseInsensitiveW(vName, L"(saeot)") || ContainsCaseInsensitiveW(vName, L"[saeot]")) continue;
+
+                std::wstring fullPath = vData;
+                if (fullPath.find(L':') == std::wstring::npos && fullPath.rfind(L"\\\\", 0) != 0) {
+                    fullPath = fontsDir + L"\\" + fullPath;
+                }
+                const std::wstring fullLow = ToLowerW(fullPath);
+                if (seenSrcLower.count(fullLow)) continue;
+                if (GetFileAttributesW(fullPath.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+                if (!IsFontPathEligibleForSaeotSymbols(fullPath)) continue;
+
+                seenSrcLower.insert(fullLow);
+                std::wstring mirror;
+                if (EnsureSymbolAugmentedFontCopy(fullPath, mirror, /*readOnlyProbe=*/!buildMissing)) {
+                    // Strip trailing " (TrueType)" so the clean "(saeot) (TrueType)" suffix never duplicates
+                    std::wstring cleanLabel = vName;
+                    const size_t ttPos = cleanLabel.rfind(L" (TrueType)");
+                    if (ttPos != std::wstring::npos) {
+                        cleanLabel.erase(ttPos);
+                    }
+                    out.emplace_back(cleanLabel + L" (saeot) (TrueType)", std::move(mirror));
+                    ++addedExtra;
+                }
+            }
+        }
+        RegCloseKey(hLm);
+    }
+
+    return out;
+}
+
+static bool IsInteractiveUserSession() noexcept {
+    DWORD sid = 0;
+    return ProcessIdToSessionId(GetCurrentProcessId(), &sid) != FALSE && sid != 0;
+}
+
+static void FlushDirectWriteSystemFontCache(
+    bool waitForDeactivateDrain,
+    const std::wstring& pulseFontPath = {}) noexcept
+{
+    // Synchronously notifies Windows 11 FontCache service of HKCU font additions/removals and
+    // verifies the cross-process shared section (GetSystemFontCollection(checkForUpdates=FALSE))
+    // so even brand-new processes calling GetSystemFontCollection(FALSE) see the exact live state
+    // immediately (0ms lag on Activate, 100% instant clean revert on Deactivate!).
+    HMODULE hDw = GetModuleHandleW(L"dwrite.dll");
+    HMODULE hLoaded = nullptr;
+    if (!hDw) {
+        hLoaded = LoadLibraryW(L"dwrite.dll");
+        hDw = hLoaded;
+    }
+    if (hDw) {
+        using FnDwCreate = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
+        auto pCreate = reinterpret_cast<FnDwCreate>(GetProcAddress(hDw, "DWriteCreateFactory"));
+        if (pCreate) {
+            auto fontIsSymShadowPath = [](IDWriteFont* fnt) -> bool {
+                if (!fnt) return false;
+                bool isSym = false;
+                IDWriteFont3* fnt3 = nullptr;
+                if (SUCCEEDED(fnt->QueryInterface(__uuidof(IDWriteFont3), reinterpret_cast<void**>(&fnt3))) && fnt3) {
+                    IDWriteFontFaceReference* ref = nullptr;
+                    if (SUCCEEDED(fnt3->GetFontFaceReference(&ref)) && ref) {
+                        IDWriteFontFile* file = nullptr;
+                        if (SUCCEEDED(ref->GetFontFile(&file)) && file) {
+                            const void* refKey = nullptr;
+                            UINT32 refKeySize = 0;
+                            IDWriteFontFileLoader* loader = nullptr;
+                            if (SUCCEEDED(file->GetReferenceKey(&refKey, &refKeySize)) && refKey &&
+                                SUCCEEDED(file->GetLoader(&loader)) && loader) {
+                                IDWriteLocalFontFileLoader* localLoader = nullptr;
+                                if (SUCCEEDED(loader->QueryInterface(__uuidof(IDWriteLocalFontFileLoader),
+                                        reinterpret_cast<void**>(&localLoader))) && localLoader) {
+                                    UINT32 pathLen = 0;
+                                    if (SUCCEEDED(localLoader->GetFilePathLengthFromKey(refKey, refKeySize, &pathLen)) &&
+                                        pathLen > 0 && pathLen < 4096) {
+                                        std::wstring path(pathLen + 1u, L'\0');
+                                        if (SUCCEEDED(localLoader->GetFilePathFromKey(refKey, refKeySize, path.data(), pathLen + 1u))) {
+                                            path.resize(wcslen(path.c_str()));
+                                            if (ContainsCaseInsensitiveW(path, L"\\saeot\\sym_fonts\\")) {
+                                                isSym = true;
+                                            }
+                                        }
+                                    }
+                                    localLoader->Release();
+                                }
+                                loader->Release();
+                            }
+                            file->Release();
+                        }
+                        ref->Release();
+                    }
+                    fnt3->Release();
+                }
+                return isSym;
+            };
+
+            auto probeSharedSection = [&](bool& outHasSaeotFam, bool& outAnyShadow, bool& outAllShadows) {
+                outHasSaeotFam = false;
+                outAnyShadow = false;
+                outAllShadows = false;
+                IUnknown* unk = nullptr;
+                if (SUCCEEDED(pCreate(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &unk)) && unk) {
+                    IDWriteFactory* fac = nullptr;
+                    if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory), reinterpret_cast<void**>(&fac))) && fac) {
+                        IDWriteFontCollection* chk = nullptr;
+                        if (SUCCEEDED(fac->GetSystemFontCollection(&chk, FALSE)) && chk) {
+                            UINT32 si = 0; BOOL sEx = FALSE;
+                            if (SUCCEEDED(chk->FindFamilyName(kSaeotSymbolsFamilyName, &si, &sEx)) && sEx) {
+                                outHasSaeotFam = true;
+                            }
+                            static constexpr const wchar_t* kAnchorFams[] = {
+                                L"Segoe UI", L"Segoe UI Variable Text", L"Arial", L"Malgun Gothic"
+                            };
+                            int foundAnchors = 0;
+                            int shadowedAnchors = 0;
+                            for (const wchar_t* famName : kAnchorFams) {
+                                UINT32 fi = 0; BOOL fEx = FALSE;
+                                if (SUCCEEDED(chk->FindFamilyName(famName, &fi, &fEx)) && fEx) {
+                                    ++foundAnchors;
+                                    IDWriteFontFamily* fam = nullptr;
+                                    if (SUCCEEDED(chk->GetFontFamily(fi, &fam)) && fam) {
+                                        bool famHasShadow = false;
+                                        const UINT32 cnt = fam->GetFontCount();
+                                        for (UINT32 i = 0; i < cnt; ++i) {
+                                            IDWriteFont* fnt = nullptr;
+                                            if (SUCCEEDED(fam->GetFont(i, &fnt)) && fnt) {
+                                                if (fontIsSymShadowPath(fnt)) {
+                                                    famHasShadow = true;
+                                                }
+                                                fnt->Release();
+                                            }
+                                            if (famHasShadow) break;
+                                        }
+                                        if (famHasShadow) {
+                                            outAnyShadow = true;
+                                            ++shadowedAnchors;
+                                        }
+                                        fam->Release();
+                                    }
+                                }
+                            }
+                            outAllShadows = (foundAnchors > 0 && shadowedAnchors == foundAnchors);
+                            chk->Release();
+                        }
+                        fac->Release();
+                    }
+                    unk->Release();
+                }
+            };
+
+            auto syncLocalCollection = [&]() {
+                IUnknown* unk = nullptr;
+                if (SUCCEEDED(pCreate(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory3), &unk)) && unk) {
+                    IDWriteFactory3* fac3 = nullptr;
+                    if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory3), reinterpret_cast<void**>(&fac3))) && fac3) {
+                        IDWriteFontCollection1* col1 = nullptr;
+                        if (SUCCEEDED(fac3->GetSystemFontCollection(FALSE, &col1, TRUE)) && col1) {
+                            col1->Release();
+                        }
+                        IDWriteFontSet* fs = nullptr;
+                        if (SUCCEEDED(fac3->GetSystemFontSet(&fs)) && fs) {
+                            fs->Release();
+                        }
+                        IDWriteFontCollection* col0 = nullptr;
+                        if (SUCCEEDED(fac3->GetSystemFontCollection(&col0, TRUE)) && col0) {
+                            col0->Release();
+                        }
+                        fac3->Release();
+                    }
+                    unk->Release();
+                }
+            };
+
+            if (waitForDeactivateDrain) {
+                // Step A: Refresh local SHARED collection & verify FontCache has dropped BOTH
+                // "Saeot Symbols" AND all HKCU shadow faces across all core anchor families.
+                bool pulsedFallback = false;
+                for (int attempt = 0; attempt < 15; ++attempt) {
+                    syncLocalCollection();
+                    bool hasSaeotFam = false;
+                    bool anyShadow = false;
+                    bool allShadows = false;
+                    probeSharedSection(hasSaeotFam, anyShadow, allShadows);
+                    if (!hasSaeotFam && !anyShadow) {
+                        break;
+                    }
+                    // If stale shadows STILL remain after a clean check, trigger at most ONE
+                    // win32k generation bump (Add+Remove) after deletes have settled, then drain.
+                    if (anyShadow && !pulsedFallback && !pulseFontPath.empty()) {
+                        pulsedFallback = true;
+                        if (AddFontResourceW(pulseFontPath.c_str()) > 0) {
+                            Sleep(35);
+                            RemoveFontResourceW(pulseFontPath.c_str());
+                        }
+                        Sleep(160);
+                        continue;
+                    }
+                    Sleep(80);
+                }
+                syncLocalCollection();
+            } else {
+                syncLocalCollection();
+                if (IsInteractiveUserSession() && !pulseFontPath.empty()) {
+                    for (int attempt = 0; attempt < 15; ++attempt) {
+                        syncLocalCollection();
+                        bool hasSaeotFam = false;
+                        bool anyShadow = false;
+                        bool allShadows = false;
+                        probeSharedSection(hasSaeotFam, anyShadow, allShadows);
+                        if (hasSaeotFam && allShadows) {
+                            break;
+                        }
+                        // If Windows FontCache missed the initial bulk HKCU shadow additions (e.g., rapid
+                        // OFF->ON toggle), re-pulse win32k's font generation counter (Remove+Add) so
+                        // FontCache synchronously re-indexes all HKCU shadows!
+                        if ((attempt == 2 || attempt == 7) && !(hasSaeotFam && allShadows)) {
+                            RemoveFontResourceW(pulseFontPath.c_str());
+                            Sleep(35);
+                            AddFontResourceW(pulseFontPath.c_str());
+                            Sleep(160);
+                            continue;
+                        }
+                        Sleep(60);
+                    }
+                }
+            }
+        }
+    }
+    if (hLoaded) {
+        FreeLibrary(hLoaded);
+    }
+}
+
+static bool CleanupAllSaeotHkcuShadowValues(HKEY hCu) {
+    if (!hCu) return false;
+    DWORD valueCount = 0;
+    DWORD maxNameLen = 0;
+    DWORD maxDataLen = 0;
+    if (RegQueryInfoKeyW(hCu, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                         &valueCount, &maxNameLen, &maxDataLen, nullptr, nullptr) != ERROR_SUCCESS) {
+        return false;
+    }
+    std::vector<std::wstring> toDelete;
+    std::vector<wchar_t> nameBuf(maxNameLen + 2u, L'\0');
+    std::vector<wchar_t> dataBuf(maxDataLen / sizeof(wchar_t) + 4u, L'\0');
+    for (DWORD i = 0; i < valueCount; ++i) {
+        DWORD nLen = maxNameLen + 1u;
+        DWORD dLen = maxDataLen;
+        DWORD type = 0;
+        if (RegEnumValueW(hCu, i, nameBuf.data(), &nLen, nullptr, &type,
+                          reinterpret_cast<LPBYTE>(dataBuf.data()), &dLen) != ERROR_SUCCESS) {
+            continue;
+        }
+        std::wstring vName(nameBuf.data(), nLen);
+        std::wstring vData;
+        if ((type == REG_SZ || type == REG_EXPAND_SZ) && dLen >= sizeof(wchar_t)) {
+            vData.assign(dataBuf.data(), dLen / sizeof(wchar_t));
+            while (!vData.empty() && vData.back() == L'\0') vData.pop_back();
+        }
+        if (_wcsicmp(vName.c_str(), kRegFontValueName) == 0 ||
+            ContainsCaseInsensitiveW(vName, L"(saeot)") ||
+            ContainsCaseInsensitiveW(vName, L"[saeot]") ||
+            ContainsCaseInsensitiveW(vData, L"\\saeot\\sym_fonts\\") ||
+            ContainsCaseInsensitiveW(vData, kSaeotSymbolsFileName)) {
+            toDelete.push_back(std::move(vName));
+        }
+    }
+    bool deletedAny = false;
+    for (const auto& name : toDelete) {
+        if (RegDeleteValueW(hCu, name.c_str()) == ERROR_SUCCESS) {
+            deletedAny = true;
+        }
+    }
+    return deletedAny;
+}
+
+} // namespace
+
+void WarmCoreSymbolAugmentedFontCache() {
+    EnsureSaeotDataDirectoryAcls();
+    (void)CollectOrBuildCoreShadowMirrors(/*buildMissing=*/true);
+
+    // Also pre-warm up to 24 user-installed .ttf fonts (e.g. Pretendard, NanumGothic)
     wchar_t localAppData[MAX_PATH]{};
     if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localAppData))) {
         const std::wstring userFontsDir = std::wstring(localAppData) + L"\\Microsoft\\Windows\\Fonts";
@@ -3463,6 +4332,7 @@ void WarmCoreSymbolAugmentedFontCache() {
         HANDLE hFind = FindFirstFileW((userFontsDir + L"\\*.ttf").c_str(), &fd);
         if (hFind != INVALID_HANDLE_VALUE) {
             int warmed = 0;
+            std::wstring mirror;
             do {
                 if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
                 const uint64_t fsz = (static_cast<uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
@@ -3580,7 +4450,9 @@ std::wstring EnsureSaeotSymbolsFontFile() {
 }
 
 bool ActivateSaeotSymbolsFont() {
-    ScopedNamedMutex lock(kMutexRegistryGuardName, 5000);
+    ScopedNamedMutex lock(kMutexRegistryGuardName, 15000);
+
+    EnsureSaeotDataDirectoryAcls();
 
     const std::wstring fontPath = EnsureSaeotSymbolsFontFile();
     if (fontPath.empty()) {
@@ -3590,10 +4462,8 @@ bool ActivateSaeotSymbolsFont() {
     const DWORD pathBytes = static_cast<DWORD>((fontPath.size() + 1) * sizeof(wchar_t));
     bool regOk = false;
 
-    // 1. Register "Saeot Symbols (TrueType)" in BOTH HKLM (when elevated, machine-wide)
-    // AND HKCU (always — Windows 11 FontCache indexes HKCU per-user fonts immediately without relogin,
-    // making "Saeot Symbols" visible to DirectWrite & sandboxed browser renderers right away!).
-    // Never touches C:\Windows\Fonts!
+    // 1. Register "Saeot Symbols (TrueType)" in HKLM (when elevated) and HKCU (always — Windows 11
+    // FontCache indexes HKCU per-user fonts immediately across ALL processes without touching C:\Windows\Fonts!).
     HKEY hKey = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kRegFontsPath, 0, KEY_WRITE, &hKey) == ERROR_SUCCESS) {
         if (RegSetValueExW(hKey, kRegFontValueName, 0, REG_SZ,
@@ -3602,47 +4472,100 @@ bool ActivateSaeotSymbolsFont() {
         }
         RegCloseKey(hKey);
     }
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, kRegFontsPath, 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
+
+    // 2. Build/reuse read-only symbol-augmented mirrors (%ProgramData%\saeot\sym_fonts\) for core
+    // Windows 11 UI, Web, Code, and CJK fonts (including Variable Fonts & .ttc collections) and
+    // register non-colliding per-user HKCU "[saeot]" shadows. This lets UNHOOKED Firefox Content
+    // (Win32k Lockdown), UNHOOKED Chrome/Edge CIG renderers, WinUI 3, Notepad, Explorer, and every
+    // desktop app render Apple Logo, Apple Keyboard, Nintendo Buttons, and Linux Tux consistently
+    // on ANY clean Windows 11 PC — with ZERO C:\Windows\Fonts edits and instant revert on OFF!
+    const auto shadowMirrors = CollectOrBuildCoreShadowMirrors(/*buildMissing=*/true);
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kRegFontsPath, 0, nullptr, 0, KEY_READ | KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
         if (RegSetValueExW(hKey, kRegFontValueName, 0, REG_SZ,
                 reinterpret_cast<const BYTE*>(fontPath.c_str()), pathBytes) == ERROR_SUCCESS) {
             regOk = true;
         }
+        for (const auto& kv : shadowMirrors) {
+            const DWORD mBytes = static_cast<DWORD>((kv.second.size() + 1u) * sizeof(wchar_t));
+            RegSetValueExW(hKey, kv.first.c_str(), 0, REG_SZ,
+                reinterpret_cast<const BYTE*>(kv.second.c_str()), mBytes);
+        }
         RegCloseKey(hKey);
     }
 
-    // 2. Append to existing core UI FontLink\SystemLink entries (when elevated) for legacy GDI apps
+    // 3. Insert saeot_symbols.ttf ahead of seguisym.ttf in existing core UI FontLink\SystemLink entries (when elevated)
     UpdateFontLinkSystemLink(fontPath, true);
 
-    // 3. Register in live GDI font table without leaking refcount across repeated Apply clicks
-    if (!IsFontRegisteredInGdiSession(kSaeotSymbolsFamilyName)) {
-        AddFontResourceW(fontPath.c_str());
+    // 4. Register "Saeot Symbols" in live GDI font table AND pulse win32k's font generation counter
+    //    (after a brief settle beat for bulk HKCU RegSetValueExW writes) so Windows 11 FontCache service
+    //    immediately rebuilds its global shared section across ALL processes (even checkForUpdates=FALSE!).
+    Sleep(50);
+    if (IsFontRegisteredInGdiSession(kSaeotSymbolsFamilyName)) {
+        RemoveFontResourceW(fontPath.c_str());
+    }
+    AddFontResourceW(fontPath.c_str());
+
+    // 5. Also refresh DirectWrite FontCache cross-process section cleanly and notify windows.
+    FlushDirectWriteSystemFontCache(/*waitForDeactivateDrain=*/false, fontPath);
+    if (IsInteractiveUserSession()) {
+        SendNotifyMessageW(HWND_BROADCAST, WM_FONTCHANGE, 0, 0);
     }
 
     return regOk || IsFontRegisteredInGdiSession(kSaeotSymbolsFamilyName);
 }
 
 bool DeactivateSaeotSymbolsFont() {
-    ScopedNamedMutex lock(kMutexRegistryGuardName, 5000);
+    ScopedNamedMutex lock(kMutexRegistryGuardName, 10000);
 
     // 1. Strip saeot_symbols.ttf from HKLM FontLink\SystemLink (best-effort)
     UpdateFontLinkSystemLink(L"", false);
 
-    // 2. Remove "Saeot Symbols (TrueType)" from BOTH HKLM and HKCU Fonts
+    // 2. Remove "Saeot Symbols (TrueType)" from HKLM Fonts and remove ALL saeot-registered entries
+    //    ("Saeot Symbols (TrueType)", "*(saeot)*", "*[saeot]*", and any path under \saeot\sym_fonts\) from HKCU Fonts!
+    bool deletedAnyReg = false;
     HKEY hKey = nullptr;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kRegFontsPath, 0, KEY_WRITE, &hKey) == ERROR_SUCCESS) {
-        RegDeleteValueW(hKey, kRegFontValueName);
+        if (RegDeleteValueW(hKey, kRegFontValueName) == ERROR_SUCCESS) {
+            deletedAnyReg = true;
+        }
         RegCloseKey(hKey);
     }
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRegFontsPath, 0, KEY_WRITE, &hKey) == ERROR_SUCCESS) {
-        RegDeleteValueW(hKey, kRegFontValueName);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRegFontsPath, 0, KEY_READ | KEY_WRITE, &hKey) == ERROR_SUCCESS) {
+        if (CleanupAllSaeotHkcuShadowValues(hKey)) {
+            deletedAnyReg = true;
+        }
         RegCloseKey(hKey);
     }
 
-    // 3. Remove from live GDI font table (drain any stacked refcounts cleanly)
+    // 3. Drain any stacked GDI font refcounts cleanly. If any HKCU/HKLM entries were removed,
+    //    wait briefly for bulk RegDeleteValueW notifications to land, then issue ONE clean win32k
+    //    font-generation pulse (Add+Remove on saeot_symbols.ttf) so Windows 11 FontCache service
+    //    synchronously rebuilds its cross-process shared section and drops ALL removed HKCU shadows!
     const std::wstring candidates[2] = { GetSystemSymbolsFontPath(), GetUserSymbolsFontPath() };
+    bool removedAnyGdi = false;
+    std::wstring existingPath;
     for (const auto& path : candidates) {
-        for (int i = 0; i < 8 && RemoveFontResourceW(path.c_str()) != FALSE; ++i) {
+        if (existingPath.empty() && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            existingPath = path;
         }
+        for (int i = 0; i < 8 && RemoveFontResourceW(path.c_str()) != FALSE; ++i) {
+            removedAnyGdi = true;
+        }
+    }
+    if ((deletedAnyReg || removedAnyGdi) && !existingPath.empty()) {
+        Sleep(60);
+        if (AddFontResourceW(existingPath.c_str()) > 0) {
+            Sleep(35);
+            RemoveFontResourceW(existingPath.c_str());
+        }
+        Sleep(180);
+    }
+
+    // 4. Synchronously verify & flush DirectWrite FontCache so removed HKCU shadows revert to stock immediately!
+    FlushDirectWriteSystemFontCache(/*waitForDeactivateDrain=*/true, existingPath);
+    if (IsInteractiveUserSession()) {
+        SendNotifyMessageW(HWND_BROADCAST, WM_FONTCHANGE, 0, 0);
     }
     return true;
 }

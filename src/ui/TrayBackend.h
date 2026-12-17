@@ -111,6 +111,8 @@ struct TrayBackendState {
 
     bool              uiActionBusy     = false;
     bool              shuttingDownTray = false;
+    bool              osSessionEnding  = false;
+    int               lastSymbolSyncState = -1; // -1=unknown, 0=inactive, 1=active
     int               lastActionId     = 0;
     ULONGLONG         lastActionTick   = 0;
     ULONGLONG         lastDisplayChangeTick = 0;
