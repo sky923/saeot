@@ -1311,3 +1311,20 @@ flowchart LR
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 77/77 PASS · x86 77/77 PASS** (WinUI 3 UI `i18n` 키 351개 0건 누락 자동 검증, 광학 미세 조정 카드·반응형 리사이즈(`1060dp`/`580dp`/`480dp`) 라이브 캡처 검증 완료) |
+
+---
+
+## 55. v1.6.1 설정 창 업데이트 탭 및 스크롤 뷰 반응형 레이아웃 정렬 수정 (`2026-12-17`)
+
+### 55.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **WinUI 3 `ScrollViewer` 우측 밀림·잘림 버그 수정** | `ScrollViewer`에 직접 `Padding`과 내부 `StackPanel MaxWidth`를 함께 지정할 때 발생하는 `ScrollContentPresenter` 가로 오프셋 밀림 현상을 해소하기 위해 `ScrollViewer` 내부에 좌측 정렬 반응형 `Grid`(`ColumnDefinition Width="*" MaxWidth="980"` + `Auto`) 컨테이너를 도입(**업데이트 · 렌더링 · 일반 · 하단 액션 바** 전체 통일) | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp` |
+| **업데이트 탭 Windows 11 설정 스타일 재구성** | 중앙에 떠 있던 `ComboUpdateChannel`을 반응형 2열→1열 설정 카드(`GridUpdChannelRow`)로 재배치하고, 상태별 아이콘 배지·진행률·액션 버튼(`지금 업그레이드`·`다시 확인`·`릴리스 페이지 열기`)을 상단 상태 히어로 카드에 통합. 중복 오류 문구와 원시 URL 노출을 정리하고 채널 안내 설명(`gui.upd.channel_desc`) 추가 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang`, `tests/saeot_tests.cpp` |
+
+### 55.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 77/77 PASS · x86 77/77 PASS** (`1060×840`, `1420×860`, `680×720`, `480×640` 4개 창 크기 라이브 스크린샷 교차 검증 완료) |

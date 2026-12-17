@@ -34,7 +34,7 @@
                     Background="{ThemeResource SaeotSubtleSurface}"
                     BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <TextBlock x:Name="TitleVersionText" Text="v1.6.0 · Release" FontSize="11"
+                <TextBlock x:Name="TitleVersionText" Text="v1.6.1 · Release" FontSize="11"
                            Foreground="{ThemeResource SaeotMutedText}" />
             </Border>
             <Border x:Name="TitleStatusPill" Grid.Column="3" CornerRadius="10" Padding="8,2"
@@ -111,9 +111,14 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <ScrollViewer x:Name="ScrollRendering" Grid.Row="0" Padding="24,16,24,16"
+                    <ScrollViewer x:Name="ScrollRendering" Grid.Row="0"
                                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Spacing="14" MaxWidth="980">
+                        <Grid x:Name="RenderingContainer" Padding="24,16,24,16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MaxWidth="980" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="14" HorizontalAlignment="Stretch">
                             <!-- Live Status Hero Card -->
                             <Border x:Name="HeroStatusCard" CornerRadius="10" Padding="16,14" BorderThickness="1"
                                     Background="{ThemeResource SaeotBrandSoftBg}"
@@ -400,23 +405,30 @@
                                 </StackPanel>
                             </Border>
                         </StackPanel>
+                        </Grid>
                     </ScrollViewer>
 
                     <!-- Sticky Bottom Action Bar (WrapPanel guarantees zero clipping across all languages & widths) -->
                     <Border x:Name="BottomActionBar" Grid.Row="1" Padding="24,12" BorderThickness="0,1,0,0"
                             BorderBrush="{ThemeResource SaeotCardBorder}"
                             Background="{ThemeResource SaeotCardBackground}">
-                        <StackPanel Spacing="8" MaxWidth="980">
-                            <local:WrapPanel x:Name="ActionButtonsWrap" HorizontalSpacing="8" VerticalSpacing="8">
-                                <Button x:Name="BtnToggleActive" Padding="14,7"
-                                        Style="{StaticResource AccentButtonStyle}" Click="OnToggleActiveClick" />
-                                <Button x:Name="BtnApply" Padding="14,7" Click="OnApplyClick" />
-                                <Button x:Name="BtnReset" Padding="14,7" Click="OnResetClick" />
-                                <Button x:Name="BtnEmergency" Padding="14,7" Click="OnEmergencyClick" />
-                            </local:WrapPanel>
-                            <TextBlock x:Name="LblFooterNote" FontSize="11.5"
-                                       Foreground="{ThemeResource SaeotMutedText}" TextWrapping="Wrap" />
-                        </StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MaxWidth="980" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="8" HorizontalAlignment="Stretch">
+                                <local:WrapPanel x:Name="ActionButtonsWrap" HorizontalSpacing="8" VerticalSpacing="8">
+                                    <Button x:Name="BtnToggleActive" Padding="14,7"
+                                            Style="{StaticResource AccentButtonStyle}" Click="OnToggleActiveClick" />
+                                    <Button x:Name="BtnApply" Padding="14,7" Click="OnApplyClick" />
+                                    <Button x:Name="BtnReset" Padding="14,7" Click="OnResetClick" />
+                                    <Button x:Name="BtnEmergency" Padding="14,7" Click="OnEmergencyClick" />
+                                </local:WrapPanel>
+                                <TextBlock x:Name="LblFooterNote" FontSize="11.5"
+                                           Foreground="{ThemeResource SaeotMutedText}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
                     </Border>
                 </Grid>
 
@@ -575,50 +587,91 @@
                 <!-- ================================================================ -->
                 <!-- PAGE 4: Update Check, Channel & One-Click Upgrade                -->
                 <!-- ================================================================ -->
-                <ScrollViewer x:Name="PageUpdates" Visibility="Collapsed" Padding="24,16,24,24"
+                <ScrollViewer x:Name="PageUpdates" Visibility="Collapsed"
                               VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Spacing="14" MaxWidth="760">
-                        <Border x:Name="UpdateHeroCard" CornerRadius="10" Padding="18,16" BorderThickness="1"
-                                Background="{ThemeResource SaeotInfoSoftBg}"
-                                BorderBrush="{ThemeResource SaeotInfoSoftBorder}">
-                            <StackPanel Spacing="6">
-                                <TextBlock x:Name="LblUpdHeroTitle" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"
-                                           Foreground="{ThemeResource SaeotInfoTitle}" />
-                                <TextBlock x:Name="LblUpdHeroSub" FontSize="12.5" TextWrapping="Wrap"
-                                           Foreground="{ThemeResource SaeotMutedText}" />
-                            </StackPanel>
-                        </Border>
+                    <Grid x:Name="UpdatesContainer" Padding="24,16,24,24">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" MaxWidth="980" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="14" HorizontalAlignment="Stretch">
+                            <!-- Update Status Hero Card + Progress + Action Bar -->
+                            <Border x:Name="UpdateHeroCard" CornerRadius="10" Padding="18,16" BorderThickness="1"
+                                    Background="{ThemeResource SaeotInfoSoftBg}"
+                                    BorderBrush="{ThemeResource SaeotInfoSoftBorder}">
+                                <StackPanel Spacing="12">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border x:Name="UpdHeroIconBadge" Grid.Column="0" Width="36" Height="36"
+                                                CornerRadius="8" VerticalAlignment="Top"
+                                                Background="{ThemeResource SaeotCardBackground}"
+                                                BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1">
+                                            <FontIcon x:Name="UpdHeroIcon" Glyph="&#xE895;" FontSize="16"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock x:Name="LblUpdHeroTitle" FontSize="16" FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" Foreground="{ThemeResource SaeotInfoTitle}" />
+                                            <TextBlock x:Name="LblUpdHeroSub" FontSize="12.5" TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                        </StackPanel>
+                                    </Grid>
 
-                        <Border Style="{StaticResource SaeotCardStyle}">
-                            <StackPanel Spacing="12">
-                                <TextBlock x:Name="LblUpdChannelHdr" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                <ComboBox x:Name="ComboUpdateChannel" HorizontalAlignment="Stretch" MaxWidth="360"
-                                          SelectionChanged="OnUpdateChannelChanged" />
+                                    <TextBlock x:Name="LblUpdDetail" FontSize="12" TextWrapping="Wrap"
+                                               Visibility="Collapsed" Foreground="{ThemeResource SaeotMutedText}" />
+                                    <ProgressBar x:Name="UpdProgressBar" Minimum="0" Maximum="100" Value="0"
+                                                 Height="8" Visibility="Collapsed" />
 
-                                <TextBlock x:Name="LblUpdDetail" FontSize="12.5" TextWrapping="Wrap"
-                                           Foreground="{ThemeResource SaeotMutedText}" />
-                                <ProgressBar x:Name="UpdProgressBar" Minimum="0" Maximum="100" Value="0"
-                                             Height="8" Visibility="Collapsed" />
+                                    <local:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                        <!-- Collapsed & disabled unless EvaluateUpdateDialogPolicy().showUpgradeBtn == true -->
+                                        <Button x:Name="BtnUpgradeNow" Padding="14,7" Visibility="Collapsed" IsEnabled="False"
+                                                Style="{StaticResource AccentButtonStyle}"
+                                                Click="OnUpgradeNowClick" />
+                                        <Button x:Name="BtnRecheckUpdates" Padding="14,7" Click="OnRecheckUpdatesClick" />
+                                        <Button x:Name="BtnOpenReleasePage" Padding="14,7" IsEnabled="False" Click="OnOpenReleasePageClick" />
+                                    </local:WrapPanel>
+                                </StackPanel>
+                            </Border>
 
-                                <local:WrapPanel HorizontalSpacing="8" VerticalSpacing="8" Margin="0,4,0,0">
-                                    <!-- Collapsed & disabled unless EvaluateUpdateDialogPolicy().showUpgradeBtn == true -->
-                                    <Button x:Name="BtnUpgradeNow" Padding="14,7" Visibility="Collapsed" IsEnabled="False"
-                                            Style="{StaticResource AccentButtonStyle}"
-                                            Click="OnUpgradeNowClick" />
-                                    <Button x:Name="BtnRecheckUpdates" Padding="14,7" Click="OnRecheckUpdatesClick" />
-                                    <Button x:Name="BtnOpenReleasePage" Padding="14,7" IsEnabled="False" Click="OnOpenReleasePageClick" />
-                                </local:WrapPanel>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
+                            <!-- Update Channel Card (Windows 11 Settings adaptive 2-col -> 1-col row) -->
+                            <Border Style="{StaticResource SaeotCardStyle}">
+                                <Grid x:Name="GridUpdChannelRow" ColumnSpacing="16" RowSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition x:Name="ColUpdChannelRight" Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock x:Name="LblUpdChannelHdr" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="LblUpdChannelDesc" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="ComboUpdateChannel" Grid.Row="0" Grid.Column="1"
+                                              MinWidth="240" VerticalAlignment="Center" HorizontalAlignment="Stretch"
+                                              SelectionChanged="OnUpdateChannelChanged" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
                 </ScrollViewer>
 
                 <!-- ================================================================ -->
                 <!-- PAGE 5: General, Appearance, System Info & User Terms            -->
                 <!-- ================================================================ -->
-                <ScrollViewer x:Name="PageGeneral" Visibility="Collapsed" Padding="24,16,24,24"
+                <ScrollViewer x:Name="PageGeneral" Visibility="Collapsed"
                               VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Spacing="14" MaxWidth="860">
+                    <Grid x:Name="GeneralContainer" Padding="24,16,24,24">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" MaxWidth="980" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="14" HorizontalAlignment="Stretch">
                         <!-- Language, Theme & Self-Hook Card -->
                         <Border Style="{StaticResource SaeotCardStyle}">
                             <StackPanel Spacing="14">
@@ -690,6 +743,7 @@
                             </StackPanel>
                         </Border>
                     </StackPanel>
+                    </Grid>
                 </ScrollViewer>
             </Grid>
         </NavigationView>

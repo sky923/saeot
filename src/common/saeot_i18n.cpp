@@ -199,7 +199,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.lbl.language"]       = L"언어 (Language):";
     m["gui.lbl.theme"]          = L"UI 테마:";
     m["gui.lbl.chromium_boost"] = L"크로미움 보강:";
-    m["gui.lbl.update_channel"] = L"업데이트 채널:";
+    m["gui.lbl.update_channel"] = L"업데이트 채널";
+    m["gui.upd.channel_desc"]   = L"안정 버전(Release)은 검증된 정식 릴리스만 안내하며, 베타 버전(Beta)은 최신 테스트 빌드를 먼저 받아볼 수 있습니다.";
     m["gui.chk.color_emoji"]    = L"컬러 이모지 적용";
     m["gui.chk.titlebar_emoji"] = L"레거시 타이틀바 컬러 이모지";
     m["gui.chk.ignore_ebdt"]    = L"EBDT 내장 비트맵 무시 (윤곽선)";
@@ -642,7 +643,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.lbl.language"]       = L"Language:";
     m["gui.lbl.theme"]          = L"UI Theme:";
     m["gui.lbl.chromium_boost"] = L"Chromium Boost:";
-    m["gui.lbl.update_channel"] = L"Update Channel:";
+    m["gui.lbl.update_channel"] = L"Update Channel";
+    m["gui.upd.channel_desc"]   = L"Release notifies you of stabilized official releases only. Beta provides early access to the latest pre-release test builds.";
     m["gui.chk.color_emoji"]    = L"Enable Color Emoji";
     m["gui.chk.titlebar_emoji"] = L"Legacy Titlebar Color Emoji";
     m["gui.chk.ignore_ebdt"]    = L"Ignore EBDT Bitmaps (Outlines)";

@@ -261,18 +261,18 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
     m_lastCompactTier = tier;
 
     const double padX = (tier == 2) ? 24.0 : (tier == 1 ? 18.0 : 14.0);
-    if (ScrollRendering()) ScrollRendering().Padding({ padX, 16, padX, 16 });
-    if (BottomActionBar()) BottomActionBar().Padding({ padX, 12, padX, 12 });
-    if (PageEbdt())        PageEbdt().Padding({ padX, 16, padX, 18 });
-    if (PageDiag())        PageDiag().Padding({ padX, 16, padX, 18 });
-    if (PageUpdates())     PageUpdates().Padding({ padX, 16, padX, 24 });
-    if (PageGeneral())     PageGeneral().Padding({ padX, 16, padX, 24 });
+    if (RenderingContainer()) RenderingContainer().Padding({ padX, 16, padX, 16 });
+    if (BottomActionBar())    BottomActionBar().Padding({ padX, 12, padX, 12 });
+    if (PageEbdt())           PageEbdt().Padding({ padX, 16, padX, 18 });
+    if (PageDiag())           PageDiag().Padding({ padX, 16, padX, 18 });
+    if (UpdatesContainer())   UpdatesContainer().Padding({ padX, 16, padX, 24 });
+    if (GeneralContainer())   GeneralContainer().Padding({ padX, 16, padX, 24 });
 
     const GridLength starLen{ 1.0, GridUnitType::Star };
     const GridLength zeroLen{ 0.0, GridUnitType::Pixel };
     const GridLength autoLen{ 1.0, GridUnitType::Auto };
 
-    // 1. Hero status shortcut button & preview header metadata & General StopAll button
+    // 1. Hero status shortcut button, preview header metadata, Updates channel row & General StopAll button
     if (tier == 0) {
         HeroColRight().Width(zeroLen);
         Grid::SetRow(BtnHeroUpdateShortcut(), 1);
@@ -281,6 +281,11 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         PreviewMetaCol().Width(zeroLen);
         Grid::SetRow(LblPreviewMeta(), 1);
         Grid::SetColumn(LblPreviewMeta(), 0);
+
+        ColUpdChannelRight().Width(zeroLen);
+        GridUpdChannelRow().ColumnSpacing(0);
+        Grid::SetRow(ComboUpdateChannel(), 1);
+        Grid::SetColumn(ComboUpdateChannel(), 0);
 
         ColAboutRight().Width(zeroLen);
         Grid::SetRow(BtnStopAll(), 1);
@@ -293,6 +298,11 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         PreviewMetaCol().Width(autoLen);
         Grid::SetRow(LblPreviewMeta(), 0);
         Grid::SetColumn(LblPreviewMeta(), 1);
+
+        ColUpdChannelRight().Width(autoLen);
+        GridUpdChannelRow().ColumnSpacing(16);
+        Grid::SetRow(ComboUpdateChannel(), 0);
+        Grid::SetColumn(ComboUpdateChannel(), 1);
 
         ColAboutRight().Width(autoLen);
         Grid::SetRow(BtnStopAll(), 0);
@@ -622,6 +632,7 @@ void MainWindow::RefreshLocalization() {
 
     // Page 4 Updates labels
     LblUpdChannelHdr().Text(W2H(i18n::Tr("gui.lbl.update_channel")));
+    LblUpdChannelDesc().Text(W2H(i18n::Tr("gui.upd.channel_desc")));
     SetButtonLabel(BtnUpgradeNow(),      i18n::Tr("gui.upd.btn_upgrade"));
     SetButtonLabel(BtnRecheckUpdates(),  i18n::Tr("gui.upd.btn_recheck"));
     SetButtonLabel(BtnOpenReleasePage(), i18n::Tr("gui.upd.btn_release"));
@@ -1356,33 +1367,48 @@ void MainWindow::SyncUpdatePageUi() {
         ? i18n::Tr("channel.short.beta")
         : i18n::Tr("channel.short.release");
 
-    const wchar_t* tone = L"Blue";
+    const wchar_t* tone  = L"Blue";
+    const wchar_t* glyph = L"\uE895"; // Sync
     std::wstring hdr = i18n::Tr("gui.upd.checking");
     std::wstring sub = std::wstring(L"v") + kAppVersionW + L" (" + GetUpdaterArchTagW() + L")";
+    std::wstring detailLine;
 
     if (m_updPhase == UpdateDialogPhase::UpToDate) {
-        tone = L"Emerald";
+        tone  = L"Emerald";
+        glyph = L"\uE73E"; // CheckMark
         hdr = i18n::TrFmt("gui.upd.uptodate_hdr", chShort.c_str());
         sub = m_updResult.latestTag.empty()
             ? i18n::TrFmt("gui.upd.uptodate_none_sub", kAppVersionW)
             : i18n::TrFmt("gui.upd.uptodate_sub", kAppVersionW, m_updResult.latestTag.c_str(), m_updResult.publishedAt.c_str());
+        if (!m_updStatusDetail.empty() && m_updStatusDetail != m_updResult.releaseUrl) {
+            detailLine = m_updStatusDetail;
+        }
     } else if (m_updPhase == UpdateDialogPhase::Available ||
                m_updPhase == UpdateDialogPhase::Downloading ||
                m_updPhase == UpdateDialogPhase::Launching) {
-        tone = L"Amber";
+        tone  = L"Amber";
+        glyph = L"\uE896"; // Download
         hdr = i18n::TrFmt("gui.upd.avail_hdr", chShort.c_str(), m_updResult.latestTag.c_str());
         double mb = static_cast<double>(m_updResult.setupSizeBytes) / (1024.0 * 1024.0);
         sub = i18n::TrFmt("gui.upd.avail_sub", kAppVersionW, m_updResult.latestTag.c_str(), m_updResult.publishedAt.c_str(), mb);
+        detailLine = m_updStatusDetail;
     } else if (m_updPhase == UpdateDialogPhase::Error) {
-        tone = L"Red";
+        tone  = L"Red";
+        glyph = L"\uE783"; // ErrorBadge
         hdr = i18n::Tr("gui.upd.err_hdr");
         sub = m_updStatusDetail;
+    } else {
+        detailLine = m_updStatusDetail;
     }
 
+    ToneBrushes tb = GetToneBrushes(tone, Backend().uiDarkMode);
     ApplySemanticCardStyle(UpdateHeroCard(), LblUpdHeroTitle(), tone);
+    UpdHeroIcon().Glyph(glyph);
+    UpdHeroIcon().Foreground(tb.title);
     LblUpdHeroTitle().Text(W2H(hdr));
     LblUpdHeroSub().Text(W2H(sub));
-    LblUpdDetail().Text(W2H(m_updStatusDetail));
+    LblUpdDetail().Text(W2H(detailLine));
+    LblUpdDetail().Visibility(detailLine.empty() ? Visibility::Collapsed : Visibility::Visible);
 
     // Strictly hide "Upgrade Now" unless a downloadable newer release exists!
     BtnUpgradeNow().Visibility(pol.showUpgradeBtn ? Visibility::Visible : Visibility::Collapsed);

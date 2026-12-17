@@ -3337,6 +3337,7 @@ static void TestConcurrencyAndReentrancyHardening() {
             "gui.tuning.dark_contrast.title", "gui.tuning.dark_contrast.desc",
             "gui.ebdt.dlg_hdr_empty", "gui.ebdt.ver_ok", "gui.ebdt.ver_fail", "gui.ebdt.detail_fmt", "gui.ebdt.detail_empty",
             "gui.diag.col_event", "gui.diag.detail_empty",
+            "gui.upd.channel_desc",
             "balloon.upd_done.msg_none", "balloon.upd_done.msg_restart"
         };
         const std::wstring prevPref = i18n::GetLanguagePreference();
