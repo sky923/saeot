@@ -1346,3 +1346,27 @@ flowchart LR
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 82/82 PASS · x86 82/82 PASS** (전체 101개 코드포인트 FreeType 16px/48px 래스터·시각 컨택트 시트 검수 + DirectWrite `MapCharacters`/`IDWriteFontFallback1`/`IDWriteTextLayout` ON/OFF 및 기본 아이콘 폰트 보존 실증) |
+
+---
+
+## 57. v1.6.3 애플 로고(`U+F8FF` ``) 렌더링 근본 해결 — 읽기 전용 SFNT 심볼 보강 미러 · `CreateFontFace` 훅 · FontCache ACL (`2026-12-17`)
+
+### 57.1 원인 분석
+- **PUA(`U+F8FF` ``) 크로스-폰트 폴백 차단**: Chromium/Edge/Electron(CIG 샌드박스 렌더러) 및 DirectWrite 기본 폴백 경로는 `U+E000–F8FF` 사설 영역(PUA) 코드포인트에 대해 일반 폰트(`Segoe UI`, `Malgun Gothic`, `Arial`, `Jetendard` 등)에서 별도 폰트로 자동 폴백하지 않아, Windows 내 어떤 기본 폰트에도 매핑되지 않은 애플 로고 `U+F8FF`(``)가 두부(`□`)로 표시되던 문제.
+- **Windows `FontCache` 서비스 권한 및 세션 등록 누락**: `saeot_symbols.ttf` 및 상위 데이터 폴더에 `NT AUTHORITY\LOCAL SERVICE`(`S-1-5-19`)와 `Everyone`(`S-1-1-0`) 읽기 권한이 빠져 있었고, 관리자 활성화 시 `HKCU\...\Fonts` 키를 삭제해 재로그인 없이 현재 세션의 Windows 11 `FontCache`가 `"Saeot Symbols"`를 즉시 인덱싱하지 못하던 문제.
+
+### 57.2 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **Windows `FontCache` · 샌드박스 ACL & 이중 등록** | `GrantAppContainerReadExecuteAcl()`에 `S-1-5-19`(`LOCAL SERVICE`) 및 `S-1-1-0`(`Everyone`) 읽기/실행 권한 추가, 상위 데이터 디렉터리까지 일관 적용. `ActivateSaeotSymbolsFont()`에서 `HKLM`+`HKCU` 이중 등록 유지 및 트레이 초기화 시 사용자 세션 폰트 리소스 동기화 | `src/common/saeot_safety.cpp`, `src/common/saeot_symbols_font.cpp`, `src/ui/TrayBackend.cpp` |
+| **읽기 전용 SFNT 심볼 보강 미러 (`AugmentTrueTypeBufferWithSaeotSymbols`)** | `C:\Windows\Fonts`를 전혀 수정하지 않고 `%ProgramData%\saeot\ebdt_cache\`·`unhint_cache\`에 생성하는 읽기 전용 단일 TrueType 미러에 **호스트 폰트에 누락된 Saeot Symbols 글리프만** 업엠(UPEM) 스케일 정규화하여 안전하게 추가(`BuildCmapFormat4Compact()`로 28K+ 글리프 CJK 폰트 `malgun.ttf`도 Format 4 64KB 한도 준수, 기존 글리프·`cmap` Format 14 UVS·`vmtx`/`vhea` 100% 보존, 아이콘/이모지/가변/심볼 폰트 자동 제외). 애플 로고 코드포인트 `U+E711`/`U+F0035` 추가 지원 | `src/common/saeot_symbols_font.h`, `src/common/saeot_symbols_font.cpp`, `src/common/saeot_config.cpp`, `src/service/main.cpp` |
+| **DirectWrite `CreateFontFace` & Chromium 미러 리다이렉트** | `IDWriteFont::CreateFontFace`, `IDWriteFontFaceReference::CreateFontFace`/`CreateFontFaceWithSimulations` 훅 연동으로 데스크톱 DirectWrite·WinUI·Firefox UI에서 즉시 `U+F8FF`(``) 표시 및 비활성 시 즉각 원복. Chromium/Edge/Electron 브라우저 프록시(`IDWriteLocalFontFileLoader`)가 `EnsureSymbolAugmentedFontCopy()` 미러를 CIG 렌더러에 안전하게 전달하도록 확장 | `src/hook/dwrite_hook.cpp` |
+| **자동화 테스트 & 브라우저 실증 강화** | `Test 11`에 `segoeui.ttf` + `malgun.ttf`(28K+ CJK) SFNT 보강 FreeType/DirectWrite 교차 검증, `IDWriteFont::CreateFontFace` ON(`gid!=0`)/OFF(`gid==0`) 원복, `U+E711`/`U+F0035` 및 아이콘 폰트 보호 검증 추가 | `tests/saeot_tests.cpp` |
+
+### 57.3 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 83/83 PASS · x86 83/83 PASS** (실제 `segoeui.ttf`/`malgun.ttf` SFNT 보강 OTS·FreeType·DirectWrite 교차 검증 통과) |
+| **실제 브라우저(CIG 샌드박스 Chrome) 렌더링 실증** | `"Segoe UI", "Malgun Gothic", sans-serif` 및 `"Jetendard", "Segoe UI", sans-serif` 환경에서 별도 `"Saeot Symbols"` CSS 지정 없이 ``(U+F8FF/U+F302/U+F179/U+E711/U+F0035), `⌘⌥⌃⇧⎋`, `ⒶⒷⓍⓎ🏠📷`, `🐧` 정상 렌더링 시각 검증 완료 (Firefox Level-9 콘텐츠 샌드박스는 OS Win32k Lockdown 정책을 존중하며 UI/주소창 및 CSS `"Saeot Symbols"`·비-PUA 기호 자동 폴백 지원) |

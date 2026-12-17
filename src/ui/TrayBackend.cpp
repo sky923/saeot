@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "TrayBackend.h"
+#include "../common/saeot_symbols_font.h"
 
 #include <dwmapi.h>
 #include <shobjidl.h>
@@ -870,6 +871,9 @@ bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUi
         SetTimer(g_be.hwndTray, kBgUpdateTimerId, 4000, nullptr);
         EnsureTrayIconAdded();
         UpdateTrayIconAndTitle();
+        if (QueryVisualState() == kVisualActive) {
+            ActivateSaeotSymbolsFont();
+        }
     }
     RefreshDiagFailureStatus(false);
     SyncSelfTrayHook(g_be.generalSettings.applyToTray);

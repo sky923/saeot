@@ -694,15 +694,28 @@ bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
 }
 
 bool GrantAppContainerReadExecuteAcl(const std::wstring& filePath) {
-    // Grant Read & Execute to BOTH:
+    // Grant Read & Execute to:
     //  - S-1-15-2-1: ALL APPLICATION PACKAGES (UWP / WinUI 3 / AppContainer)
-    //  - S-1-15-2-2: ALL RESTRICTED APPLICATION PACKAGES (Chrome / Edge / WebView2 LPAC sandbox!)
-    PSID appPackagesSid = nullptr;
-    PSID restrictedAppPackagesSid = nullptr;
-    if (!ConvertStringSidToSidW(L"S-1-15-2-1", &appPackagesSid)) {
+    //  - S-1-15-2-2: ALL RESTRICTED APPLICATION PACKAGES (Chrome / Edge / WebView2 LPAC sandbox)
+    //  - S-1-5-19:   NT AUTHORITY\LOCAL SERVICE (Windows FontCache service for GetSystemFontCollection)
+    //  - S-1-1-0:    Everyone (Firefox Content Sandbox Level 9 Restricted Token & all desktop users)
+    static constexpr const wchar_t* kReadSids[] = {
+        L"S-1-15-2-1",
+        L"S-1-15-2-2",
+        L"S-1-5-19",
+        L"S-1-1-0"
+    };
+    PSID sids[4]{};
+    ULONG count = 0;
+    for (const wchar_t* sidStr : kReadSids) {
+        PSID s = nullptr;
+        if (ConvertStringSidToSidW(sidStr, &s) && s) {
+            sids[count++] = s;
+        }
+    }
+    if (count == 0) {
         return false;
     }
-    ConvertStringSidToSidW(L"S-1-15-2-2", &restrictedAppPackagesSid);
 
     PACL oldDacl = nullptr;
     PSECURITY_DESCRIPTOR sd = nullptr;
@@ -712,19 +725,14 @@ bool GrantAppContainerReadExecuteAcl(const std::wstring& filePath) {
 
     bool ok = false;
     if (res == ERROR_SUCCESS) {
-        EXPLICIT_ACCESSW eas[2]{};
-        ULONG count = 1;
-        eas[0].grfAccessPermissions = GENERIC_READ | GENERIC_EXECUTE;
-        eas[0].grfAccessMode        = GRANT_ACCESS;
-        eas[0].grfInheritance       = NO_INHERITANCE;
-        eas[0].Trustee.TrusteeForm  = TRUSTEE_IS_SID;
-        eas[0].Trustee.TrusteeType  = TRUSTEE_IS_WELL_KNOWN_GROUP;
-        eas[0].Trustee.ptstrName    = static_cast<LPWSTR>(appPackagesSid);
-
-        if (restrictedAppPackagesSid) {
-            eas[1] = eas[0];
-            eas[1].Trustee.ptstrName = static_cast<LPWSTR>(restrictedAppPackagesSid);
-            count = 2;
+        EXPLICIT_ACCESSW eas[4]{};
+        for (ULONG i = 0; i < count; ++i) {
+            eas[i].grfAccessPermissions = GENERIC_READ | GENERIC_EXECUTE;
+            eas[i].grfAccessMode        = GRANT_ACCESS;
+            eas[i].grfInheritance       = NO_INHERITANCE;
+            eas[i].Trustee.TrusteeForm  = TRUSTEE_IS_SID;
+            eas[i].Trustee.TrusteeType  = TRUSTEE_IS_WELL_KNOWN_GROUP;
+            eas[i].Trustee.ptstrName    = static_cast<LPWSTR>(sids[i]);
         }
 
         PACL newDacl = nullptr;
@@ -741,8 +749,9 @@ bool GrantAppContainerReadExecuteAcl(const std::wstring& filePath) {
         LocalFree(sd);
     }
 
-    if (restrictedAppPackagesSid) LocalFree(restrictedAppPackagesSid);
-    LocalFree(appPackagesSid);
+    for (ULONG i = 0; i < count; ++i) {
+        LocalFree(sids[i]);
+    }
     return ok;
 }
 

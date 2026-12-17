@@ -51,7 +51,7 @@ flowchart LR
 |---|---|
 | **전 아키텍처 네이티브** | Windows 11 `x64` · `x86`(MinHook) · `ARM64`(자체 인라인 트램펄린) `/MT` 정적 빌드, 외부 DLL 의존성 **0개** |
 | **전 계층 렌더링** | GDI(`ExtTextOut`/`GetGlyphOutline`/`XFORM`, 8K `16384×2048` 와이드 행 지원), Uniscribe(`ScriptTextOut` `fNoGlyphIndex` 준수), DirectWrite(`dwrite`/`DWriteCore`/`BitmapRenderTarget`), Direct2D 1.1+, GDI+, 가시 `conhost.exe`(`cmd`/`pwsh`), 레거시 Win32 타이틀바(100%~600% DPI · 11종 창 스타일 0px 정렬), 설정 창·트레이 자체 렌더링(`ApplyToTray`) |
-| **플랫폼 기호 · 심볼 · 래스터 · 컬러 이모지** | **내장 `"Saeot Symbols"` 벡터 TrueType 폴백(애플 로고 ``/`U+F8FF`/`U+F302`/`U+F179`, 애플 키보드 기호 28종 `⌘⌥⌃⇧⇪⌫⌦⎋⏎⏻…`, 닌텐도 Switch/DS/3DS 버튼 66종 `U+E000–E124`, 리눅스 턱스 펭귄 `U+F17C`/`U+F31A`/`U+E712`/`U+F033D` — 새옷 활성화 중에만 표시되며 `C:\Windows\Fonts` 무수정·비활성 시 즉시 원복)**, `SYMBOL_CHARSET`(`Webdings`/`Wingdings`/`Symbol`/`Marlett`) FreeType 렌더링, **`Raster Fonts`(`Terminal`) 하이브리드 비영어권·이모지 렌더링**, 문자셋별 다국어 폴백, `COLRv1`/`COLRv0`/`sbix`/`CBDT` 풀컬러 이모지 |
+| **플랫폼 기호 · 심볼 · 래스터 · 컬러 이모지** | **내장 `"Saeot Symbols"` 벡터 TrueType 폴백(애플 로고 ``/`U+F8FF`/`U+F302`/`U+F179`/`U+E711`/`U+F0035`, 애플 키보드 기호 28종 `⌘⌥⌃⇧⇪⌫⌦⎋⏎⏻…`, 닌텐도 Switch/DS/3DS 버튼 66종 `U+E000–E124`, 리눅스 턱스 펭귄 `U+F17C`/`U+F31A`/`U+E712`/`U+F033D` — 새옷 활성화 중에만 표시되며 `C:\Windows\Fonts` 무수정·비활성 시 즉시 원복)**, `SYMBOL_CHARSET`(`Webdings`/`Wingdings`/`Symbol`/`Marlett`) FreeType 렌더링, **`Raster Fonts`(`Terminal`) 하이브리드 비영어권·이모지 렌더링**, 문자셋별 다국어 폴백, `COLRv1`/`COLRv0`/`sbix`/`CBDT` 풀컬러 이모지 |
 | **픽셀 · EBDT · 한자 보강 · 다크모드 · 업데이트 채널** | 그레이스케일·LCD(RGB/BGR)·Aliased 1-bit, 힌팅(`없음`/`약하게`/`표준`), 서브픽셀(`1`/`2`/`4`/`8`), EBDT 내장 비트맵 무시 및 Chrome·Edge CIG용 온디맨드 `gasp` 무힌팅 + 선택적 **한자 전용 `glyf` 광학 획 보강** 미러(`chromium-boost <off\|hanja\|all>`, 기본 `off`), 시스템 다크모드(`auto`/`light`/`dark`), 저해상도/고배율 작업영역 자동 피팅, **채널별 GitHub 릴리즈 업데이터(`release` 안정 전용 기본 / `beta` 최신 통합)** · 트레이 조건부 메뉴 · 설정/CLI 업데이트 알림 |
 | **진단 · 안전장치** | `LastErrorGuard` 전역 `GetLastError()` 보존, 커널 샌드박스(`CIG`/`Win32kLockdown`/`Untrusted`/PPL) · 안티치트(BattlEye/EAC/Vanguard 런처·폴더·부모 계보) 3중 격리 및 일시 정지 프로세스 가드, SEH 서킷 브레이커, 분리형 오류 로그(`saeot_errors.jsonl`) + 전용 EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` 0.001초 복구 |
 
@@ -61,7 +61,7 @@ flowchart LR
 
 ### 1) 관리자 시스템 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.6.2-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.6.3-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
 
 | 설치 방식 | 명령 / 동작 | 특징 |
 |---|---|---|

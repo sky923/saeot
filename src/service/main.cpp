@@ -260,6 +260,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         EbdtMirrorSummary ebdtSummary = InspectSystemEbdtMirrorStatus(true, curTier);
         InterlockedExchange(&shared.Get()->ebdtTotalFonts, static_cast<LONG>(ebdtSummary.totalFonts));
         InterlockedExchange(&shared.Get()->ebdtCachedMirrors, static_cast<LONG>(ebdtSummary.validCount));
+        WarmCoreSymbolAugmentedFontCache();
         LogMessage(L"Service", L"System EBDT font mirror cache ready: %zu/%zu verified valid (hanjaTier=%u).",
             ebdtSummary.validCount, ebdtSummary.totalFonts, curTier);
     };

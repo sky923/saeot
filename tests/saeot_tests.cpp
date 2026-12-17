@@ -2562,7 +2562,10 @@ static void TestUnhookedCigEbdtMirrors() {
                         rf3->Release();
                     }
                 }
-                const bool okFace = !hasE && sfc->GetGlyphCount() == ofc->GetGlyphCount() && smoothPx > 5;
+                const bool glyphCountOk = (ef.subFaceCount > 1)
+                    ? (sfc->GetGlyphCount() == ofc->GetGlyphCount())
+                    : (sfc->GetGlyphCount() >= ofc->GetGlyphCount());
+                const bool okFace = !hasE && glyphCountOk && smoothPx > 5;
                 if (ef.subFaceCount > 1) verifiedTtc = verifiedTtc || okFace;
                 else verifiedSingle = verifiedSingle || okFace;
             }
@@ -2601,7 +2604,7 @@ static void TestUnhookedCigEbdtMirrors() {
                 SUCCEEDED(rawUnhintFac->CreateFontFileReference(umPath.c_str(), nullptr, &uf)) &&
                 SUCCEEDED(rawUnhintFac->CreateFontFace(DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &of, 0, DWRITE_FONT_SIMULATIONS_NONE, &ofc)) &&
                 SUCCEEDED(rawUnhintFac->CreateFontFace(DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &uf, 0, DWRITE_FONT_SIMULATIONS_NONE, &ufc)) &&
-                ufc->GetGlyphCount() == ofc->GetGlyphCount()) {
+                ufc->GetGlyphCount() >= ofc->GetGlyphCount()) {
                 auto renderAlpha = [&](IDWriteFontFace* fc, RECT& outBounds) -> std::vector<BYTE> {
                     UINT32 cp = L'e'; UINT16 gid = 0; FLOAT adv = 10.0f;
                     if (FAILED(fc->GetGlyphIndices(&cp, 1, &gid)) || gid == 0) return {};
@@ -3722,7 +3725,7 @@ static void TestSaeotSymbolsFontAndFallback() {
               "MacOSFreeTypeEngine resolves & renders Apple/Keyboard/Nintendo/Linux symbols (opaque & premul)");
     }
 
-    // 3. On-disk file hygiene (writes only under ProgramData/LOCALAPPDATA saeot\fonts, NEVER C:\Windows\Fonts)
+    // 3. On-disk file hygiene + TrueType SFNT Mirror Symbol Augmentation (Segoe UI & Malgun Gothic CJK!)
     {
         const std::wstring fontPath = EnsureSaeotSymbolsFontFile();
         std::wstring low = fontPath;
@@ -3732,6 +3735,114 @@ static void TestSaeotSymbolsFontAndFallback() {
             low.find(L"\\saeot\\fonts\\saeot_symbols.ttf") != std::wstring::npos &&
             GetFileAttributesW(fontPath.c_str()) != INVALID_FILE_ATTRIBUTES;
         CHECK(outsideWinFonts, "EnsureSaeotSymbolsFontFile writes safely under saeot\\fonts (never touches C:\\Windows\\Fonts)");
+
+        // Eligibility filter rejects icon/emoji/symbol fonts while accepting core text TTFs
+        const bool filterOk =
+            IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\segoeui.ttf") &&
+            IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\malgun.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\SegoeIcons.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\segmdl2.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\seguiemj.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\wingding.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\symbol.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\gulim.ttc") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\ProgramData\\saeot\\fonts\\saeot_symbols.ttf");
+
+        // Verify SFNT augmentation on BOTH Segoe UI (5K glyphs) AND Malgun Gothic (28K+ CJK glyphs + vmtx/vhea!)
+        // in BOTH FreeType AND unhooked DirectWrite, confirming U+F8FF/U+E711/U+F0035/U+E0E0/U+F17C/U+F033D
+        // map cleanly with crisp ink while existing Latin & Hangul glyphs remain 100% intact!
+        bool augmentOk = filterOk;
+        const wchar_t* testFonts[] = {
+            L"C:\\Windows\\Fonts\\segoeui.ttf",
+            L"C:\\Windows\\Fonts\\malgun.ttf"
+        };
+        const uint32_t probeSymCps[] = { 0xF8FFu, 0xF302u, 0xF179u, 0xE711u, 0xF0035u, 0x2318u, 0xE0E0u, 0xF17Cu, 0xF033Du };
+        IDWriteFactory* rawAugFac = nullptr;
+        DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&rawAugFac));
+        FT_Library augFt = nullptr;
+        FT_Init_FreeType(&augFt);
+
+        for (const wchar_t* srcPath : testFonts) {
+            if (GetFileAttributesW(srcPath) == INVALID_FILE_ATTRIBUTES) continue;
+            std::wstring mirrorPath;
+            if (!EnsureSymbolAugmentedFontCopy(srcPath, mirrorPath, false) || mirrorPath.empty()) {
+                augmentOk = false;
+                break;
+            }
+            // FreeType verification
+            if (augFt) {
+                FT_Face ftOrig = nullptr, ftMir = nullptr;
+                auto loadPath = [&](const std::wstring& p, FT_Face& outF) {
+                    std::ifstream ifs(p, std::ios::binary | std::ios::ate);
+                    if (!ifs.is_open()) return false;
+                    auto sz = ifs.tellg();
+                    if (sz <= 0) return false;
+                    ifs.seekg(0, std::ios::beg);
+                    std::vector<uint8_t> buf(static_cast<size_t>(sz));
+                    if (!ifs.read(reinterpret_cast<char*>(buf.data()), sz)) return false;
+                    // Use FT_New_Face on UTF-8 path for persistent memory? Better: check in-memory with owned vector
+                    return false;
+                };
+                (void)loadPath;
+                std::ifstream ifsO(srcPath, std::ios::binary | std::ios::ate);
+                std::ifstream ifsM(mirrorPath, std::ios::binary | std::ios::ate);
+                if (ifsO.is_open() && ifsM.is_open()) {
+                    const size_t szO = static_cast<size_t>(ifsO.tellg());
+                    const size_t szM = static_cast<size_t>(ifsM.tellg());
+                    ifsO.seekg(0, std::ios::beg);
+                    ifsM.seekg(0, std::ios::beg);
+                    std::vector<uint8_t> bO(szO), bM(szM);
+                    if (ifsO.read(reinterpret_cast<char*>(bO.data()), static_cast<std::streamsize>(szO)) &&
+                        ifsM.read(reinterpret_cast<char*>(bM.data()), static_cast<std::streamsize>(szM)) &&
+                        FT_New_Memory_Face(augFt, bO.data(), static_cast<FT_Long>(bO.size()), 0, &ftOrig) == 0 &&
+                        FT_New_Memory_Face(augFt, bM.data(), static_cast<FT_Long>(bM.size()), 0, &ftMir) == 0) {
+                        if (ftMir->num_glyphs <= ftOrig->num_glyphs) augmentOk = false;
+                        // Original Latin 'A' & Hangul '한' (on malgun) keep exact same GID!
+                        if (FT_Get_Char_Index(ftOrig, 'A') != FT_Get_Char_Index(ftMir, 'A')) augmentOk = false;
+                        if (FT_Get_Char_Index(ftOrig, 0xD55Cu) != 0 &&
+                            FT_Get_Char_Index(ftOrig, 0xD55Cu) != FT_Get_Char_Index(ftMir, 0xD55Cu)) {
+                            augmentOk = false;
+                        }
+                        FT_Set_Pixel_Sizes(ftMir, 0, 24);
+                        for (uint32_t cp : probeSymCps) {
+                            FT_UInt g = FT_Get_Char_Index(ftMir, cp);
+                            if (g == 0 || FT_Load_Glyph(ftMir, g, FT_LOAD_DEFAULT | FT_LOAD_RENDER) != 0 ||
+                                ftMir->glyph->bitmap.width == 0 || ftMir->glyph->bitmap.rows == 0) {
+                                augmentOk = false;
+                            }
+                        }
+                    } else {
+                        augmentOk = false;
+                    }
+                    if (ftMir) FT_Done_Face(ftMir);
+                    if (ftOrig) FT_Done_Face(ftOrig);
+                } else {
+                    augmentOk = false;
+                }
+            }
+            // Unhooked DirectWrite verification (confirms Windows dwrite.dll parses compact Format 4 + Format 12!)
+            if (rawAugFac) {
+                IDWriteFontFile* mf = nullptr;
+                IDWriteFontFace* mfc = nullptr;
+                if (SUCCEEDED(rawAugFac->CreateFontFileReference(mirrorPath.c_str(), nullptr, &mf)) && mf &&
+                    SUCCEEDED(rawAugFac->CreateFontFace(DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &mf, 0, DWRITE_FONT_SIMULATIONS_NONE, &mfc)) && mfc) {
+                    UINT16 gids[_countof(probeSymCps)]{};
+                    if (FAILED(mfc->GetGlyphIndicesW(probeSymCps, _countof(probeSymCps), gids))) {
+                        augmentOk = false;
+                    } else {
+                        for (UINT16 g : gids) if (g == 0) augmentOk = false;
+                    }
+                } else {
+                    augmentOk = false;
+                }
+                if (mfc) mfc->Release();
+                if (mf) mf->Release();
+            }
+        }
+        if (augFt) FT_Done_FreeType(augFt);
+        if (rawAugFac) rawAugFac->Release();
+
+        CHECK(augmentOk, "TrueType SFNT symbol augmentation (Segoe UI & Malgun Gothic CJK) valid in FreeType & unhooked DirectWrite");
     }
 
     // 4. Live DirectWrite IDWriteFontFallback / IDWriteFontFallback1 / IDWriteTextLayout hook verification
@@ -3778,7 +3889,8 @@ static void TestSaeotSymbolsFontAndFallback() {
             pSetProc(TRUE);
 
             IDWriteFactory3* fac3 = nullptr;
-            if (SUCCEEDED(pDwCreate(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory3), reinterpret_cast<IUnknown**>(&fac3))) && fac3) {
+            // Use ISOLATED factory so Test 6's cached SHARED Segoe UI font face does not bleed into Test 11!
+            if (SUCCEEDED(pDwCreate(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory3), reinterpret_cast<IUnknown**>(&fac3))) && fac3) {
                 IDWriteFontFallback* fb0 = nullptr;
                 IDWriteFontCollection* sysCol = nullptr;
                 fac3->GetSystemFontCollection(&sysCol, FALSE);
@@ -3798,8 +3910,22 @@ static void TestSaeotSymbolsFontAndFallback() {
                         }
                     };
 
-                    // (a) ON: IDWriteFontFallback::MapCharacters maps every codepoint in all 4 families to "Saeot Symbols"
-                    auto mapAllToSaeot = [&](const std::wstring& txt, const wchar_t* baseFam) -> bool {
+                    // Use a Variable Font ("Segoe UI Variable Text", intentionally untouched by SFNT mirror
+                    // augmentation) when available so we rigorously verify BOTH:
+                    //   1) Pure IDWriteFontFallback / IDWriteFontFallback1 / IDWriteTextLayout fallback -> "Saeot Symbols"
+                    //   2) Direct SFNT mirror augmentation on static "Segoe UI" via IDWriteFont::CreateFontFace!
+                    const wchar_t* fbBaseFam = L"Segoe UI";
+                    if (sysCol) {
+                        UINT32 vIdx = 0; BOOL vEx = FALSE;
+                        if (SUCCEEDED(sysCol->FindFamilyName(L"Segoe UI Variable Text", &vIdx, &vEx)) && vEx) {
+                            fbBaseFam = L"Segoe UI Variable Text";
+                        }
+                    }
+
+                    // (a) ON: IDWriteFontFallback::MapCharacters maps every codepoint in all 4 families
+                    // to "Saeot Symbols" (or, for non-PUA keyboard symbols on Windows 11 fallback chain,
+                    // to our symbol-augmented "Segoe UI" mirror which embeds the exact Saeot Symbols glyph!)
+                    auto mapAllToSaeot = [&](const std::wstring& txt, const wchar_t* baseFam, bool allowAugmentedSegoe) -> bool {
                         UINT32 pos = 0;
                         auto* src = new SimpleTextAnalysisSource(txt);
                         bool ok = !txt.empty();
@@ -3809,22 +3935,23 @@ static void TestSaeotSymbolsFontAndFallback() {
                                 DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
                                 &len, &mf, &sc);
                             std::wstring fam = (SUCCEEDED(hr) && mf) ? ReadDWriteFontFamilyName(mf) : L"";
+                            bool famOk = (fam == L"Saeot Symbols") || (allowAugmentedSegoe && fam == L"Segoe UI");
                             if (mf) mf->Release();
-                            if (FAILED(hr) || len == 0 || fam != L"Saeot Symbols") { ok = false; break; }
+                            if (FAILED(hr) || len == 0 || !famOk) { ok = false; break; }
                             pos += len;
                         }
                         src->Release();
                         return ok;
                     };
 
-                    fb0OnOk = mapAllToSaeot(L"\uF8FF\uF302\uF179", L"Segoe UI") && // Apple Logo
-                              mapAllToSaeot(L"\u2318\u2325\u2303\u21E7\u238B", L"Segoe UI") && // Apple Keyboard
-                              mapAllToSaeot(L"\uE0E0\uE0E6\uE0F4\uE0A0\uE000\uE077", L"Segoe UI") && // Nintendo Switch/DS/3DS
-                              mapAllToSaeot(L"\uF17C\uF31A\uE712\U000F033D", L"Segoe UI"); // Linux Tux (BMP + U+F033D)
+                    fb0OnOk = mapAllToSaeot(L"\uF8FF\uF302\uF179\uE711\U000F0035", fbBaseFam, false) && // Apple Logo (all 5)
+                              mapAllToSaeot(L"\u2318\u2325\u2303\u21E7\u238B", fbBaseFam, true) &&      // Apple Keyboard
+                              mapAllToSaeot(L"\uE0E0\uE0E6\uE0F4\uE0A0\uE000\uE077", fbBaseFam, false) && // Nintendo Switch/DS/3DS
+                              mapAllToSaeot(L"\uF17C\uF31A\uE712\U000F033D", fbBaseFam, false);         // Linux Tux (BMP + U+F033D)
 
                     // (b) ON: Mid-span split when unmapped PUA precedes a Saeot Symbol (e.g. U+E500 + U+F8FF)
                     UINT32 lSplit = 0; std::wstring fSplit;
-                    map0(L"\uE500\uF8FF", L"Segoe UI", lSplit, fSplit);
+                    map0(L"\uE500\uF8FF", fbBaseFam, lSplit, fSplit);
                     splitOnOk = (lSplit == 1 && fSplit.empty());
 
                     // (c) ON: Explicit primary fonts (Segoe Fluent Icons / Segoe UI Symbol) are NEVER overridden!
@@ -3845,7 +3972,7 @@ static void TestSaeotSymbolsFontAndFallback() {
                     if (SUCCEEDED(fb0->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&fb1))) && fb1) {
                         auto* src = new SimpleTextAnalysisSource(L"\uF8FF\uE0E0\U000F033D");
                         UINT32 len1 = 0; FLOAT sc1 = 1.0f; IDWriteFontFace5* ff5 = nullptr;
-                        HRESULT hr1 = fb1->MapCharacters(src, 0, 4, sysCol, L"Segoe UI", nullptr, 0, &len1, &sc1, &ff5);
+                        HRESULT hr1 = fb1->MapCharacters(src, 0, 4, sysCol, fbBaseFam, nullptr, 0, &len1, &sc1, &ff5);
                         src->Release();
                         if (SUCCEEDED(hr1) && ff5) {
                             fb1OnOk = (len1 == 4 && ReadDWriteFontFace5FamilyName(ff5) == L"Saeot Symbols");
@@ -3858,7 +3985,7 @@ static void TestSaeotSymbolsFontAndFallback() {
                     auto countLayoutSaeotGlyphs = [&]() -> std::pair<int, int> {
                         int runs = 0, nzGlyphs = 0;
                         IDWriteTextFormat* fmt = nullptr;
-                        if (SUCCEEDED(fac3->CreateTextFormat(L"Segoe UI", sysCol, DWRITE_FONT_WEIGHT_REGULAR,
+                        if (SUCCEEDED(fac3->CreateTextFormat(fbBaseFam, sysCol, DWRITE_FONT_WEIGHT_REGULAR,
                                 DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 18.0f, L"en-US", &fmt)) && fmt) {
                             const std::wstring layoutStr = L"Mac \uF8FF \u2318 Switch \uE0E0 Linux \uF17C \U000F033D";
                             IDWriteTextLayout* layout = nullptr;
@@ -3884,21 +4011,50 @@ static void TestSaeotSymbolsFontAndFallback() {
                     auto [symRuns, nonZeroSymGlyphs] = countLayoutSaeotGlyphs();
                     layoutOnOk = (symRuns >= 4 && nonZeroSymGlyphs >= 5);
 
-                    // (f) OFF: Instant revert to native Windows behavior (nullptr for PUA & 0 Saeot layout runs!)
+                    // (e2) ON: IDWriteFont::CreateFontFace hook maps U+F8FF (Apple Logo) directly on Segoe UI!
+                    bool faceAppleOnOk = false, faceAppleOffOk = false;
+                    auto probeSegoeAppleGid = [&]() -> UINT16 {
+                        UINT16 appleGid = 0;
+                        IDWriteFactory* isoF = nullptr;
+                        IDWriteFontCollection* isoC = nullptr;
+                        UINT32 sIdx = 0; BOOL sEx = FALSE;
+                        IDWriteFontFamily* sFam = nullptr; IDWriteFont* sFont = nullptr; IDWriteFontFace* sFace = nullptr;
+                        if (SUCCEEDED(pDwCreate(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&isoF))) && isoF &&
+                            SUCCEEDED(isoF->GetSystemFontCollection(&isoC, FALSE)) && isoC &&
+                            SUCCEEDED(isoC->FindFamilyName(L"Segoe UI", &sIdx, &sEx)) && sEx &&
+                            SUCCEEDED(isoC->GetFontFamily(sIdx, &sFam)) && sFam &&
+                            SUCCEEDED(sFam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &sFont)) && sFont &&
+                            SUCCEEDED(sFont->CreateFontFace(&sFace)) && sFace) {
+                            UINT32 cpApple = 0xF8FFu;
+                            sFace->GetGlyphIndicesW(&cpApple, 1, &appleGid);
+                        }
+                        if (sFace) sFace->Release();
+                        if (sFont) sFont->Release();
+                        if (sFam)  sFam->Release();
+                        if (isoC)  isoC->Release();
+                        if (isoF)  isoF->Release();
+                        return appleGid;
+                    };
+                    faceAppleOnOk = (probeSegoeAppleGid() != 0);
+
+                    // (f) OFF: Instant revert to native Windows behavior (nullptr for PUA & 0 Saeot layout runs & gid==0 on Segoe UI!)
                     pSetProc(FALSE);
                     pSetAct(FALSE);
                     UINT32 lOffA = 0, lOffN = 0, lOffL = 0;
                     std::wstring fOffA, fOffN, fOffL;
-                    map0(L"\uF8FF", L"Segoe UI", lOffA, fOffA);
-                    map0(L"\uE0E0", L"Segoe UI", lOffN, fOffN);
-                    map0(L"\uF17C", L"Segoe UI", lOffL, fOffL);
+                    map0(L"\uF8FF", fbBaseFam, lOffA, fOffA);
+                    map0(L"\uE0E0", fbBaseFam, lOffN, fOffN);
+                    map0(L"\uF17C", fbBaseFam, lOffL, fOffL);
                     auto [offSymRuns, offSymGlyphs] = countLayoutSaeotGlyphs();
-                    offRevertOk = fOffA.empty() && fOffN.empty() && fOffL.empty() && offSymRuns == 0 && offSymGlyphs == 0;
+                    faceAppleOffOk = (probeSegoeAppleGid() == 0);
+                    offRevertOk = fOffA.empty() && fOffN.empty() && fOffL.empty() &&
+                                  offSymRuns == 0 && offSymGlyphs == 0 && faceAppleOnOk && faceAppleOffOk;
 
                     if (!(fb0OnOk && fb1OnOk && splitOnOk && primaryPreservedOk && layoutOnOk && offRevertOk)) {
-                        printf("    [DIAG] fb0=%d fb1=%d split=%d primary=%d layout=%d(runs=%d,nz=%d) off=%d(offRuns=%d)\n",
+                        printf("    [DIAG] fb0=%d fb1=%d split=%d primary=%d layout=%d(runs=%d,nz=%d) faceAppleOn=%d faceAppleOff=%d off=%d(offRuns=%d)\n",
                             fb0OnOk ? 1 : 0, fb1OnOk ? 1 : 0, splitOnOk ? 1 : 0, primaryPreservedOk ? 1 : 0,
-                            layoutOnOk ? 1 : 0, symRuns, nonZeroSymGlyphs, offRevertOk ? 1 : 0, offSymRuns);
+                            layoutOnOk ? 1 : 0, symRuns, nonZeroSymGlyphs, faceAppleOnOk ? 1 : 0, faceAppleOffOk ? 1 : 0,
+                            offRevertOk ? 1 : 0, offSymRuns);
                     }
 
                     fb0->Release();

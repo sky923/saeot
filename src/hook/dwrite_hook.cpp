@@ -149,6 +149,8 @@ static uint64_t ComputeFontFaceFingerprint(
     return h;
 }
 
+static bool ResolveCachedSymbolMirrorPath(const std::wstring& origPath, std::wstring& outMirrorPath);
+
 static bool ExtractFontFaceToFreeType(IDWriteFontFace* fontFace, uint64_t& outFaceKey) {
     if (!fontFace) return false;
 
@@ -214,9 +216,21 @@ static bool ExtractFontFaceToFreeType(IDWriteFontFace* fontFace, uint64_t& outFa
                     filePath.resize(pathLen);
                     uint64_t key = ComputeFontKeyHash(filePath.c_str(), filePath.size() * sizeof(wchar_t),
                         (static_cast<uint64_t>(faceIndex) + 0xD717E100ULL) ^ axesHash);
-                    if (engine.RegisterOrGetFaceFromFile(key, filePath, static_cast<int32_t>(faceIndex))) {
+                    if (engine.RegisterOrGetFaceFromFile(key, filePath, static_cast<int32_t>(faceIndex)) &&
+                        (expectedGlyphCount == 0 || engine.GetFaceGlyphCount(key) == expectedGlyphCount)) {
                         outFaceKey = key;
                         ok = true;
+                    } else if (expectedGlyphCount > 0 && faceIndex == 0) {
+                        std::wstring symMirror;
+                        if (ResolveCachedSymbolMirrorPath(filePath, symMirror)) {
+                            uint64_t symKey = ComputeFontKeyHash(symMirror.c_str(), symMirror.size() * sizeof(wchar_t),
+                                (static_cast<uint64_t>(faceIndex) + 0xD717E100ULL) ^ axesHash);
+                            if (engine.RegisterOrGetFaceFromFile(symKey, symMirror, 0) &&
+                                engine.GetFaceGlyphCount(symKey) == expectedGlyphCount) {
+                                outFaceKey = symKey;
+                                ok = true;
+                            }
+                        }
                     }
                 }
             }
@@ -225,7 +239,6 @@ static bool ExtractFontFaceToFreeType(IDWriteFontFace* fontFace, uint64_t& outFa
 
         // Fallback for non-local / embedded / web / Chromium DWriteFontProxy fonts: read from IDWriteFontFileStream
         if (!ok) {
-            LocalLoaderBypassGuard bypass;
             if (SUCCEEDED(loader->CreateStreamFromKey(refKey, refKeySize, &stream)) && stream) {
             UINT64 fileSize = 0;
             if (SUCCEEDED(stream->GetFileSize(&fileSize)) && fileSize >= 16 && fileSize <= 64ULL * 1024ULL * 1024ULL) {
@@ -681,7 +694,10 @@ static std::atomic<void*> g_seenLocalLoaderVtables[kMaxSeenFaceVtables]{};
 static std::atomic<uint32_t> g_dwriteQueueEpoch{0};
 static std::mutex g_ebdtRedirectMutex;
 static std::unordered_map<std::wstring, std::wstring> g_ebdtRedirectCache;
+static std::unordered_map<std::wstring, std::wstring> g_symMirrorToOrigPath;
+static std::unordered_map<std::wstring, std::wstring> g_symFaceMirrorCache;
 static uint64_t g_ebdtRedirectCacheTag = UINT64_MAX;
+static LONG g_symFaceMirrorCacheGen = -1;
 static IDWriteFactory* g_redirectIsolatedFactory = nullptr;
 
 // Batches multiple MinHook enable calls inside lazy vtable discovery into ONE atomic
@@ -1046,6 +1062,29 @@ static SaeotChromiumBoostMode GetActiveChromiumBoostMode() noexcept {
         : kChromiumBoostOff;
 }
 
+static void RecordSymbolMirrorOrigPath(const std::wstring& mirrorPath, const std::wstring& origPath) {
+    if (mirrorPath.empty() || origPath.empty()) return;
+    std::wstring mLow = mirrorPath;
+    std::transform(mLow.begin(), mLow.end(), mLow.begin(), [](wchar_t c) {
+        return static_cast<wchar_t>(std::towlower(c));
+    });
+    std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
+    if (g_symMirrorToOrigPath.size() > 512) {
+        g_symMirrorToOrigPath.clear();
+    }
+    g_symMirrorToOrigPath[std::move(mLow)] = origPath;
+}
+
+static bool UnwrapSymbolMirrorOrigPath(const std::wstring& pathLower, std::wstring& outOrigPath) {
+    std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
+    auto it = g_symMirrorToOrigPath.find(pathLower);
+    if (it != g_symMirrorToOrigPath.end() && !it->second.empty()) {
+        outOrigPath = it->second;
+        return true;
+    }
+    return false;
+}
+
 static bool ResolveEbdtStrippedPathForLocalKey(
     IDWriteLocalFontFileLoader* self,
     const void* refKey,
@@ -1061,7 +1100,6 @@ static bool ResolveEbdtStrippedPathForLocalKey(
     const uint32_t hanjaTier = ComputeHanjaBoostTier(cfg, boostMode);
     const bool wantEbdt   = (cfg.ignoreEmbeddedBitmaps != 0);
     const bool wantUnhint = (cfg.hintingMode == kHintingNone && cfg.renderMode != kRenderModeAliasedMono);
-    if (!wantEbdt && !wantUnhint && hanjaTier == 0u) return false;
 
     LocalLoaderBypassGuard bypass;
     UINT32 origLen = 0;
@@ -1079,6 +1117,17 @@ static bool ResolveEbdtStrippedPathForLocalKey(
     std::transform(keyLower.begin(), keyLower.end(), keyLower.begin(), [](wchar_t c) {
         return static_cast<wchar_t>(std::towlower(c));
     });
+
+    // If this IDWriteFontFace was already substituted by our IDWriteFont::CreateFontFace symbol-mirror hook,
+    // unwrap it back to the true system font path so EBDT-strip / unhint-gasp / Hanja-boost mirrors still apply!
+    std::wstring unwrapped;
+    if (UnwrapSymbolMirrorOrigPath(keyLower, unwrapped)) {
+        origPath = std::move(unwrapped);
+        keyLower = origPath;
+        std::transform(keyLower.begin(), keyLower.end(), keyLower.begin(), [](wchar_t c) {
+            return static_cast<wchar_t>(std::towlower(c));
+        });
+    }
 
     const LONG curGen = GetHookState().shared.IsValid() ? GetHookState().shared.Get()->generation : 0;
     const uint64_t curTag =
@@ -1110,6 +1159,9 @@ static bool ResolveEbdtStrippedPathForLocalKey(
     }
     if (!hasStripped && (wantUnhint || hanjaTier > 0u)) {
         hasStripped = EnsureUnhintedGaspFontCopy(origPath, stripped, false, hanjaTier, wantUnhint);
+    }
+    if (!hasStripped && IsFontPathEligibleForSaeotSymbols(origPath)) {
+        hasStripped = EnsureSymbolAugmentedFontCopy(origPath, stripped, IsCurrentProcessSandboxed());
     }
 
     {
@@ -2643,6 +2695,213 @@ using TblCreateTextFormat6 = VTableSlotTable<
     DWRITE_FONT_AXIS_VALUE const*, UINT32,
     FLOAT, WCHAR const*, IDWriteTextFormat3**>;
 
+// ============================================================================
+// IDWriteFont::CreateFontFace & IDWriteFontFaceReference::CreateFontFace* Hooks
+// Substitutes eligible local single-face TrueType fonts with their read-only
+// symbol-augmented mirrors (%ProgramData%\saeot\unhint_cache\*_sym_*.ttf) while
+// saeot is active so browsers & DirectWrite apps whose PUA fallback refuses
+// external fallback (Firefox Gecko, Chromium UI, Electron/Skia) map U+F8FF
+// (Apple Logo) & all Saeot Symbols natively in Segoe UI, Malgun Gothic, Arial,
+// Consolas, Jetendard, etc. — without ever touching C:\Windows\Fonts!
+// ============================================================================
+static IDWriteFactory5* GetSharedFactoryForSymbolFace(bool isCore) {
+    std::lock_guard<std::mutex> lock(g_symFallbackMutex);
+    SaeotSymbolsDWriteCache& cache = isCore ? g_symFallbackCore : g_symFallbackOs;
+    if (!cache.factory) {
+        FnDWriteCreateFactory createFn = isCore ? g_origDWriteCoreCreateFactory : g_origDWriteCreateFactory;
+        if (!createFn) return nullptr;
+        IUnknown* unk = nullptr;
+        if (SUCCEEDED(createFn(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5), &unk)) && unk) {
+            unk->QueryInterface(__uuidof(IDWriteFactory5), reinterpret_cast<void**>(&cache.factory));
+            unk->Release();
+        }
+    }
+    if (cache.factory) {
+        cache.factory->AddRef();
+    }
+    return cache.factory;
+}
+
+static bool ResolveCachedSymbolMirrorPath(const std::wstring& origPath, std::wstring& outMirrorPath) {
+    if (!IsFontPathEligibleForSaeotSymbols(origPath)) return false;
+
+    std::wstring keyLower = origPath;
+    std::transform(keyLower.begin(), keyLower.end(), keyLower.begin(), [](wchar_t c) {
+        return static_cast<wchar_t>(std::towlower(c));
+    });
+
+    const LONG curGen = GetHookState().shared.IsValid() ? GetHookState().shared.Get()->generation : 0;
+    {
+        std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
+        if (curGen != g_symFaceMirrorCacheGen) {
+            g_symFaceMirrorCache.clear();
+            g_symFaceMirrorCacheGen = curGen;
+        }
+        auto it = g_symFaceMirrorCache.find(keyLower);
+        if (it != g_symFaceMirrorCache.end()) {
+            if (it->second.empty()) return false;
+            if (GetFileAttributesW(it->second.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                outMirrorPath = it->second;
+                return true;
+            }
+            g_symFaceMirrorCache.erase(it);
+        }
+    }
+
+    std::wstring mirrorPath;
+    const bool ok = EnsureSymbolAugmentedFontCopy(origPath, mirrorPath, IsCurrentProcessSandboxed());
+    {
+        std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
+        if (g_symFaceMirrorCache.size() > 512) {
+            g_symFaceMirrorCache.clear();
+        }
+        g_symFaceMirrorCache[keyLower] = ok ? mirrorPath : std::wstring{};
+    }
+    if (ok) {
+        RecordSymbolMirrorOrigPath(mirrorPath, origPath);
+        outMirrorPath = std::move(mirrorPath);
+    }
+    return ok;
+}
+
+static IDWriteFontFace* CreateSymbolAugmentedReplacementFace(IDWriteFontFace* origFace, bool isCore) {
+    if (!origFace) return nullptr;
+    if (origFace->GetType() != DWRITE_FONT_FACE_TYPE_TRUETYPE || origFace->GetIndex() != 0u) {
+        return nullptr;
+    }
+
+    UINT32 fileCount = 0;
+    if (FAILED(origFace->GetFiles(&fileCount, nullptr)) || fileCount != 1u) {
+        return nullptr;
+    }
+    IDWriteFontFile* origFile = nullptr;
+    if (FAILED(origFace->GetFiles(&fileCount, &origFile)) || !origFile) {
+        return nullptr;
+    }
+
+    std::wstring origPath;
+    const void* refKey = nullptr;
+    UINT32 refKeySize = 0;
+    IDWriteFontFileLoader* loader = nullptr;
+    if (SUCCEEDED(origFile->GetReferenceKey(&refKey, &refKeySize)) &&
+        SUCCEEDED(origFile->GetLoader(&loader)) && loader) {
+        IDWriteLocalFontFileLoader* localLoader = nullptr;
+        if (SUCCEEDED(loader->QueryInterface(__uuidof(IDWriteLocalFontFileLoader),
+                reinterpret_cast<void**>(&localLoader))) && localLoader) {
+            UINT32 pathLen = 0;
+            if (SUCCEEDED(localLoader->GetFilePathLengthFromKey(refKey, refKeySize, &pathLen)) &&
+                pathLen > 0 && pathLen < 2048) {
+                origPath.resize(pathLen + 1u, L'\0');
+                if (SUCCEEDED(localLoader->GetFilePathFromKey(refKey, refKeySize, origPath.data(), pathLen + 1u))) {
+                    origPath.resize(pathLen);
+                } else {
+                    origPath.clear();
+                }
+            }
+            localLoader->Release();
+        }
+        loader->Release();
+    }
+    origFile->Release();
+
+    std::wstring mirrorPath;
+    if (origPath.empty() || !ResolveCachedSymbolMirrorPath(origPath, mirrorPath)) {
+        return nullptr;
+    }
+
+    IDWriteFactory5* fac = GetSharedFactoryForSymbolFace(isCore);
+    if (!fac) return nullptr;
+
+    IDWriteFontFace* newFace = nullptr;
+    IDWriteFontFile* mirrorFile = nullptr;
+    if (SUCCEEDED(fac->CreateFontFileReference(mirrorPath.c_str(), nullptr, &mirrorFile)) && mirrorFile) {
+        const DWRITE_FONT_SIMULATIONS sims = origFace->GetSimulations();
+        if (FAILED(fac->CreateFontFace(DWRITE_FONT_FACE_TYPE_TRUETYPE, 1u, &mirrorFile, 0u, sims, &newFace))) {
+            newFace = nullptr;
+        }
+        mirrorFile->Release();
+    }
+    fac->Release();
+    return newFace;
+}
+
+static void TrySubstituteSymbolAugmentedFontFace(IDWriteFontFace*& inOutFace, const void* ownerObj) noexcept {
+    if (!inOutFace || !GetHookState().IsDWriteActive() || GetHookTlsFlag(HookTlsFlag::InFontFallbackHook)) {
+        return;
+    }
+    FontFallbackTlsGuard fbGuard;
+    LocalLoaderBypassGuard bypass;
+    const bool isCore = IsFallbackObjectDWriteCore(ownerObj);
+    if (IDWriteFontFace* repl = CreateSymbolAugmentedReplacementFace(inOutFace, isCore)) {
+        HookFontFaceVTableIfNew(repl);
+        inOutFace->Release();
+        inOutFace = repl;
+    }
+}
+
+static void TrySubstituteSymbolAugmentedFontFace3(IDWriteFontFace3*& inOutFace3, const void* ownerObj) noexcept {
+    if (!inOutFace3 || !GetHookState().IsDWriteActive() || GetHookTlsFlag(HookTlsFlag::InFontFallbackHook)) {
+        return;
+    }
+    FontFallbackTlsGuard fbGuard;
+    LocalLoaderBypassGuard bypass;
+    const bool isCore = IsFallbackObjectDWriteCore(ownerObj);
+    if (IDWriteFontFace* repl = CreateSymbolAugmentedReplacementFace(inOutFace3, isCore)) {
+        IDWriteFontFace3* repl3 = nullptr;
+        if (SUCCEEDED(repl->QueryInterface(__uuidof(IDWriteFontFace3), reinterpret_cast<void**>(&repl3))) && repl3) {
+            HookFontFaceVTableIfNew(repl3);
+            inOutFace3->Release();
+            inOutFace3 = repl3;
+        }
+        repl->Release();
+    }
+}
+
+struct TagFontCreateFontFace {
+    template <typename OrigFn>
+    static HRESULT Call(OrigFn orig, IDWriteFont* self, IDWriteFontFace** fontFace) {
+        HRESULT hr = orig(self, fontFace);
+        if (SUCCEEDED(hr) && fontFace && *fontFace) {
+            HookFontFaceVTableIfNew(*fontFace);
+            TrySubstituteSymbolAugmentedFontFace(*fontFace, self);
+        }
+        return hr;
+    }
+};
+using TblFontCreateFontFace = VTableSlotTable<
+    TagFontCreateFontFace, HRESULT, IDWriteFont*, IDWriteFontFace**>;
+
+struct TagFontFaceRefCreate {
+    template <typename OrigFn>
+    static HRESULT Call(OrigFn orig, IDWriteFontFaceReference* self, IDWriteFontFace3** fontFace) {
+        HRESULT hr = orig(self, fontFace);
+        if (SUCCEEDED(hr) && fontFace && *fontFace) {
+            HookFontFaceVTableIfNew(*fontFace);
+            TrySubstituteSymbolAugmentedFontFace3(*fontFace, self);
+        }
+        return hr;
+    }
+};
+using TblFontFaceRefCreate = VTableSlotTable<
+    TagFontFaceRefCreate, HRESULT, IDWriteFontFaceReference*, IDWriteFontFace3**>;
+
+struct TagFontFaceRefCreateSim {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontFaceReference* self,
+        DWRITE_FONT_SIMULATIONS fontFaceSimulationFlags, IDWriteFontFace3** fontFace)
+    {
+        HRESULT hr = orig(self, fontFaceSimulationFlags, fontFace);
+        if (SUCCEEDED(hr) && fontFace && *fontFace) {
+            HookFontFaceVTableIfNew(*fontFace);
+            TrySubstituteSymbolAugmentedFontFace3(*fontFace, self);
+        }
+        return hr;
+    }
+};
+using TblFontFaceRefCreateSim = VTableSlotTable<
+    TagFontFaceRefCreateSim, HRESULT, IDWriteFontFaceReference*, DWRITE_FONT_SIMULATIONS, IDWriteFontFace3**>;
+
 static void HookLocalFontFileLoaderIfNew(IDWriteLocalFontFileLoader* localLoader) {
     if (!localLoader) return;
     void* vtblPtr = *reinterpret_cast<void**>(localLoader);
@@ -2795,9 +3054,11 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
     }
 
     // Probe one system IDWriteFontFace on EVERY newly seen factory (dwrite.dll & DWriteCore.dll)
-    // so TryGetFontTable, ReleaseFontTable, GetRecommendedRenderingMode, and LocalFontFileLoader
-    // are hooked immediately before the app's first font query or draw call!
+    // so TryGetFontTable, ReleaseFontTable, GetRecommendedRenderingMode, LocalFontFileLoader,
+    // IDWriteFont::CreateFontFace, and IDWriteFontFaceReference::CreateFontFace* are hooked
+    // immediately before the app's first font query or draw call!
     {
+        FontFallbackTlsGuard probeGuard;
         IDWriteFontCollection* sysCol = nullptr;
         if (SUCCEEDED(fac0->GetSystemFontCollection(&sysCol, FALSE)) && sysCol) {
             UINT32 famCount = sysCol->GetFontFamilyCount();
@@ -2806,6 +3067,29 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
                 if (SUCCEEDED(sysCol->GetFontFamily(i, &fam)) && fam) {
                     IDWriteFont* font = nullptr;
                     if (SUCCEEDED(fam->GetFont(0, &font)) && font) {
+                        {
+                            std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                            // Verified Windows 11 SDK 10.0.26100.0 dwrite.h: slot 13 = IDWriteFont::CreateFontFace
+                            void** fontVtbl = *reinterpret_cast<void***>(font);
+                            if (fontVtbl) TblFontCreateFontFace::HookLocked(fontVtbl[13]);
+
+                            IDWriteFont3* font3 = nullptr;
+                            if (SUCCEEDED(font->QueryInterface(__uuidof(IDWriteFont3), reinterpret_cast<void**>(&font3))) && font3) {
+                                IDWriteFontFaceReference* ffRef = nullptr;
+                                if (SUCCEEDED(font3->GetFontFaceReference(&ffRef)) && ffRef) {
+                                    void** refVtbl = *reinterpret_cast<void***>(ffRef);
+                                    // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h:
+                                    // slot 3 = IDWriteFontFaceReference::CreateFontFace
+                                    // slot 4 = IDWriteFontFaceReference::CreateFontFaceWithSimulations
+                                    if (refVtbl) {
+                                        TblFontFaceRefCreate::HookLocked(refVtbl[3]);
+                                        TblFontFaceRefCreateSim::HookLocked(refVtbl[4]);
+                                    }
+                                    ffRef->Release();
+                                }
+                                font3->Release();
+                            }
+                        }
                         IDWriteFontFace* face = nullptr;
                         if (SUCCEEDED(font->CreateFontFace(&face)) && face) {
                             HookFontFaceVTableIfNew(face);
@@ -3082,6 +3366,9 @@ void UninstallDirectWriteHooks() {
         std::lock_guard<std::mutex> lock(g_vtableHookMutex);
         // Phase 1: Batch-disable ALL DirectWrite hooks atomically in ONE MH_ApplyQueued() call
         // while keeping orig pointers valid so any concurrent thread mid-thunk completes safely!
+        TblFontFaceRefCreateSim::QueueDisableAllLocked();
+        TblFontFaceRefCreate::QueueDisableAllLocked();
+        TblFontCreateFontFace::QueueDisableAllLocked();
         TblCreateTextFormat6::QueueDisableAllLocked();
         TblCreateGdiTextLayout0::QueueDisableAllLocked();
         TblCreateTextLayout0::QueueDisableAllLocked();
@@ -3118,6 +3405,9 @@ void UninstallDirectWriteHooks() {
         MH_ApplyQueued();
 
         // Phase 2: Remove hooks and clear tracking tables
+        TblFontFaceRefCreateSim::RemoveAllLocked();
+        TblFontFaceRefCreate::RemoveAllLocked();
+        TblFontCreateFontFace::RemoveAllLocked();
         TblCreateTextFormat6::RemoveAllLocked();
         TblCreateGdiTextLayout0::RemoveAllLocked();
         TblCreateTextLayout0::RemoveAllLocked();
@@ -3173,7 +3463,10 @@ void UninstallDirectWriteHooks() {
     {
         std::lock_guard<std::mutex> lock(g_ebdtRedirectMutex);
         g_ebdtRedirectCache.clear();
+        g_symMirrorToOrigPath.clear();
+        g_symFaceMirrorCache.clear();
         g_ebdtRedirectCacheTag = UINT64_MAX;
+        g_symFaceMirrorCacheGen = -1;
         if (g_redirectIsolatedFactory) {
             g_redirectIsolatedFactory->Release();
             g_redirectIsolatedFactory = nullptr;

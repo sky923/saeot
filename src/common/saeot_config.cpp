@@ -1,6 +1,7 @@
 #include "saeot_config.h"
 #include "saeot_i18n.h"
 #include "saeot_safety.h"
+#include "saeot_symbols_font.h"
 #include <shlobj.h>
 #include <algorithm>
 #include <cmath>
@@ -1118,8 +1119,8 @@ uint32_t ComputeOpenTypeChecksum(const uint8_t* data, size_t len) noexcept {
     return sum;
 }
 
-constexpr uint64_t kEbdtMirrorHashSalt   = 0xEBD7CACE00000002ULL; // v2: EBDT stripped + gasp 0x000A (unhinted symmetric)
-constexpr uint64_t kUnhintMirrorHashSalt = 0x04117CA5E0000001ULL; // v1: gasp 0x000A (unhinted symmetric TrueType)
+constexpr uint64_t kEbdtMirrorHashSalt   = 0xEBD7CACE00000003ULL; // v3: EBDT stripped + gasp 0x000A + Saeot Symbols
+constexpr uint64_t kUnhintMirrorHashSalt = 0x04117CA5E0000002ULL; // v2: gasp 0x000A + Saeot Symbols (unhinted symmetric TrueType)
 
 uint64_t HashWideStringAndMeta(const std::wstring& pathLower, uint64_t fileSize, uint32_t ftLow, uint32_t ftHigh, uint64_t salt) noexcept {
     uint64_t h = 14695981039346656037ULL ^ salt;
@@ -1147,6 +1148,12 @@ bool TryWriteFontMirrorAtomic(const std::wstring& dir, const std::wstring& fileN
                               bool (*verifyFn)(const std::wstring&),
                               bool forceOverwrite = false) {
     if (dir.empty()) return false;
+    size_t psl = dir.find_last_of(L"\\/");
+    if (psl != std::wstring::npos) {
+        std::wstring parentDir = dir.substr(0, psl);
+        CreateDirectoryW(parentDir.c_str(), nullptr);
+        GrantAppContainerReadExecuteAcl(parentDir);
+    }
     CreateDirectoryW(dir.c_str(), nullptr);
     GrantAppContainerReadExecuteAcl(dir);
 
@@ -2464,6 +2471,11 @@ bool EnsureEbdtStrippedFontCopy(
             return false;
         }
     }
+    // Append missing Saeot Symbol glyphs (Apple Logo U+F8FF, Apple Keyboard, Nintendo, Linux Tux)
+    // to eligible single-face TrueType mirrors so CIG browser renderers render them natively!
+    if (IsFontPathEligibleForSaeotSymbols(srcFontPath)) {
+        AugmentTrueTypeBufferWithSaeotSymbols(bytes, nullptr);
+    }
 
     // Prefer shared %ProgramData%\saeot\ebdt_cache (accessible to all users & services),
     // falling back cleanly to %LOCALAPPDATA%\saeot\ebdt_cache for non-elevated processes.
@@ -2725,6 +2737,11 @@ bool EnsureUnhintedGaspFontCopy(
     }
     if (!transformed) {
         return false;
+    }
+    // Append missing Saeot Symbol glyphs (Apple Logo U+F8FF, Apple Keyboard, Nintendo, Linux Tux)
+    // to eligible single-face TrueType mirrors so CIG browser renderers render them natively!
+    if (IsFontPathEligibleForSaeotSymbols(srcFontPath)) {
+        AugmentTrueTypeBufferWithSaeotSymbols(bytes, nullptr);
     }
 
     if (TryWriteFontMirrorAtomic(sysCacheDir, cacheFileName, bytes, outMirrorPath, verifyFn, forceRebuild)) {
