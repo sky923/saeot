@@ -135,10 +135,18 @@ MainWindow::MainWindow() {
 
     ConfigureWindowChrome();
 
-    // Setup update cooldown timer (250ms tick while any update/recheck cooldown is active)
+    // Setup update cooldown timer (250ms tick while any update/recheck cooldown or installer launch watch is active)
     m_updateCooldownTimer = DispatcherTimer();
     m_updateCooldownTimer.Interval(std::chrono::milliseconds(250));
     m_updateCooldownTimer.Tick([this](auto&&, auto&&) {
+        if (m_updPhase == UpdateDialogPhase::Launching &&
+            !m_updWorkerRunning.load() &&
+            !IsTrayUpgradeRecentlyLaunched() &&
+            !IsSaeotUpgradeOrSetupActive() &&
+            !Backend().upgradeOpInFlight.load()) {
+            m_updPhase = UpdateDialogPhase::Available;
+            m_updStatusDetail = !m_updResult.setupAssetName.empty() ? m_updResult.setupAssetName : m_updResult.releaseUrl;
+        }
         SyncUpdatePageUi();
     });
 
@@ -381,11 +389,26 @@ void MainWindow::ShowAndNavigate(UiNavPage page) {
     const bool chChanged = (diskCh != Backend().generalSettings.updateChannel);
     if (chChanged) {
         Backend().generalSettings.updateChannel = diskCh;
+        if (m_updPhase != UpdateDialogPhase::Downloading && m_updPhase != UpdateDialogPhase::Launching) {
+            m_updPhase = UpdateDialogPhase::Idle;
+            m_updResult = {};
+        }
     }
 
     // Always kick off a non-blocking background update check when Settings opens;
     // when a newer release exists, NavUpdateBadge + Updates tab notify automatically!
-    TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, chChanged);
+    // Avoid firing a duplicate concurrent GitHub API call when opening straight onto
+    // an uncached Updates page (SelectPage(Updates) will run StartUpdateCheck immediately).
+    bool hasChannelCache = false;
+    {
+        std::lock_guard<std::mutex> lock(Backend().updateMutex);
+        hasChannelCache = Backend().hasCachedUpdate &&
+                          Backend().cachedUpdate.channel == Backend().generalSettings.updateChannel;
+    }
+    const bool willRunPageCheck = (page == UiNavPage::Updates && m_updPhase == UpdateDialogPhase::Idle && !hasChannelCache);
+    if (!willRunPageCheck) {
+        TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, chChanged);
+    }
 
     SelectPage(page);
     RefreshFromBackend();
@@ -1411,14 +1434,21 @@ void MainWindow::SyncUpdatePageUi() {
     LblUpdDetail().Visibility(detailLine.empty() ? Visibility::Collapsed : Visibility::Visible);
 
     // Strictly hide "Upgrade Now" unless a downloadable newer release exists!
-    BtnUpgradeNow().Visibility(pol.showUpgradeBtn ? Visibility::Visible : Visibility::Collapsed);
+    const Visibility wantUpgradeVis = pol.showUpgradeBtn ? Visibility::Visible : Visibility::Collapsed;
+    const bool visChanged = (BtnUpgradeNow().Visibility() != wantUpgradeVis);
+    BtnUpgradeNow().Visibility(wantUpgradeVis);
     BtnUpgradeNow().IsEnabled(pol.enableUpgradeBtn);
+    if (visChanged && UpdActionWrap()) {
+        UpdActionWrap().InvalidateMeasure();
+        UpdActionWrap().InvalidateArrange();
+    }
     BtnRecheckUpdates().IsEnabled(pol.enableRecheckBtn);
     BtnOpenReleasePage().IsEnabled(pol.enableReleaseBtn);
     ComboUpdateChannel().IsEnabled(!pol.busy);
     UpdProgressBar().Visibility(pol.showProgress ? Visibility::Visible : Visibility::Collapsed);
 
-    if (pol.needCooldownTimer) {
+    const bool watchLaunching = (m_updPhase == UpdateDialogPhase::Launching && !m_updWorkerRunning.load());
+    if (pol.needCooldownTimer || watchLaunching) {
         if (!m_updateCooldownTimer.IsEnabled()) m_updateCooldownTimer.Start();
     } else {
         if (m_updateCooldownTimer.IsEnabled()) m_updateCooldownTimer.Stop();
@@ -1540,7 +1570,11 @@ void MainWindow::StartUpgradeFlow() {
                 if (!ok) {
                     ReleaseUpgradeOpSlot();
                     m_updLastUpgradeFailTick = GetTickCount64();
-                    m_updPhase = UpdateDialogPhase::Error;
+                    // Keep the Upgrade button available for retry (after 2s cooldown) while
+                    // showing the exact download/verification failure reason in detail text.
+                    m_updPhase = (m_updResult.ok && m_updResult.updateAvailable && !m_updResult.setupDownloadUrl.empty())
+                        ? UpdateDialogPhase::Available
+                        : UpdateDialogPhase::Error;
                     m_updStatusDetail = dlErr;
                     SyncUpdatePageUi();
                     return;

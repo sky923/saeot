@@ -1370,3 +1370,24 @@ flowchart LR
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 83/83 PASS · x86 83/83 PASS** (실제 `segoeui.ttf`/`malgun.ttf` SFNT 보강 OTS·FreeType·DirectWrite 교차 검증 통과) |
 | **실제 브라우저(CIG 샌드박스 Chrome) 렌더링 실증** | `"Segoe UI", "Malgun Gothic", sans-serif` 및 `"Jetendard", "Segoe UI", sans-serif` 환경에서 별도 `"Saeot Symbols"` CSS 지정 없이 ``(U+F8FF/U+F302/U+F179/U+E711/U+F0035), `⌘⌥⌃⇧⎋`, `ⒶⒷⓍⓎ🏠📷`, `🐧` 정상 렌더링 시각 검증 완료 (Firefox Level-9 콘텐츠 샌드박스는 OS Win32k Lockdown 정책을 존중하며 UI/주소창 및 CSS `"Saeot Symbols"`·비-PUA 기호 자동 폴백 지원) |
+
+---
+
+## 58. v1.6.4 업데이트 페이지 `지금 업그레이드` 버튼 미표시(`WrapPanel` 레이아웃 무효화 버그) 해결 및 상태 전환 보강 (`2026-12-17`)
+
+### 58.1 원인 분석
+- **WinUI 3 커스텀 `WrapPanel`의 `Collapsed` 자식 `Measure()` 생략 버그**: `WrapPanel::MeasureOverride()`가 `Visibility::Collapsed`인 자식(`BtnUpgradeNow`)에 대해 `child.Measure()` 호출을 건너뛰면서 XAML 내부 `IsMeasureDirty` 플래그가 최초 레이아웃 이후에도 계속 `true`로 남아 있었습니다. 이후 업데이트 페이지가 열린 상태에서 비동기 업데이트 조회가 완료되어 `BtnUpgradeNow`가 `Collapsed → Visible`로 전환될 때, WinUI 3 `CUIElement::InvalidateMeasure()`가 이미 `IsMeasureDirty == true`인 자식을 보고 부모 `WrapPanel`로 무효화를 전파하지 않고 조기 반환해 버튼이 화면 밖 `(∞, ∞)` 상태로 사라지는 문제가 발생했습니다.
+
+### 58.2 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **`WrapPanel::MeasureOverride` 레이아웃 불변식 수정** | 모든 자식에 대해 항상 `child.Measure(childConstraint)`를 먼저 호출한 뒤 `Collapsed` 여부를 분기하도록 수정하여 `IsMeasureDirty` 체인이 끊어지지 않도록 근본 해결(전체 설정 창·설치 마법사의 모든 `WrapPanel`에 일괄 적용) | `src/ui/WrapPanel.cpp` |
+| **업데이트 페이지 액션 바 & 상태 복구 보강** | ① `UpdActionWrap` 명명 및 `BtnUpgradeNow` 가시성 전환 시 방어적 `InvalidateMeasure()`/`InvalidateArrange()` 연동 ② 다운로드 실패 시 `지금 업그레이드` 버튼을 유지해 2초 쿨다운 후 즉시 재시도 가능하도록 개선 ③ 설치기 실행 후 사용자가 취소·종료하면 `Launching` 상태에서 자동으로 `Available` 상태로 복구되도록 타이머 감시 추가 ④ 비캐시 상태로 업데이트 페이지 직행 시 중복 GitHub API 요청 방지 및 외부 채널 변경 동기화 보강 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp` |
+
+### 58.3 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **비캐시 `Checking → Available` 라이브 UIA·스크린샷 실증** | 재현 조건(비캐시 Beta & Release 채널에서 `PageUpdates` 최초 `Collapsed → Visible` 전환)에서 수정 전 `BtnUpgradeNow Rect=(∞,∞,-∞x-∞)` → 수정 후 `Rect=(1509,692,201x52) Off=False En=True`로 정상 표시 시각 검증 완료 |
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 83/83 PASS · x86 83/83 PASS** |

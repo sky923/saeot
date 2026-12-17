@@ -29,9 +29,15 @@ Size WrapPanel::MeasureOverride(Size availableSize) {
     bool hasRow = false;
 
     for (UIElement const& child : Children()) {
+        // CRITICAL (WinUI 3 layout invariant): Always Measure() every child—even when
+        // Visibility::Collapsed! XAML's UIElement::Measure() immediately returns (0,0)
+        // for collapsed elements while clearing their internal IsMeasureDirty flag.
+        // Skipping Measure() leaves a child permanently MeasureDirty, causing future
+        // Collapsed -> Visible transitions to short-circuit InvalidateMeasure() before
+        // reaching WrapPanel (leaving newly revealed buttons like BtnUpgradeNow at 0x0).
+        child.Measure(childConstraint);
         if (child.Visibility() == Visibility::Collapsed) continue;
 
-        child.Measure(childConstraint);
         Size ds = child.DesiredSize();
         const float cw = finiteW ? std::min(ds.Width, maxW) : ds.Width;
         const float ch = ds.Height;
