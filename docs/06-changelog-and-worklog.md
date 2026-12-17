@@ -1478,3 +1478,32 @@ flowchart LR
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 92/92 PASS · x86 92/92 PASS** — GPU/오버레이/`NVIDIA App`/`RaiDrive` 활성 렌더링(Safe Font-Only Mode) 및 `--type=gpu-process`/`utility`/`crashpad` 필터, 가변 폰트 실시간 `wght=700` 축 보존 치환, 커스텀 `IDWriteFontFallbackBuilder` 3단계 체이닝(Fluent Icons PUA 보존 + 0 TOFU), GDI Uniscribe `ScriptShape`/`ScriptPlace`/`DrawTextW` 0 TOFU 및 OFF 정화, `HKCU` 언훅 `FontCache` ON/OFF 검증 모두 통과 |
 | **실시간 시스템 UI 103기호 전수 감사 (`sysui_symbol_audit.exe`)** | **`DWrite.dll`(훅/언훅)·`DWriteCore.dll`(훅/언훅, 기본 & WinUI 커스텀 폴백)·GDI/Uniscribe `ScriptShape`** 전 파이프라인(16개 Windows 11 시스템 UI 폰트 × 103기호) **TOFU 0개(100% 출력)** 실증 |
 | **WPF(`RaiDrive`) · WebView2 호환성 재검증** | 신규 `saeot_hook64.dll` 주입 상태에서 `.NET 4.8`, `.NET 8.0`, `pack://` + `EmbeddedBrowserWebView.dll` 동시 로드 모두 `CONTENT_RENDERED_OK` · `EXIT=0` · `HKCU` 잔여 0개 확인 |
+
+---
+
+## 62. v1.7.1 임의 설치 폰트·Google 가변 폰트·Qt/사전캐시·래스터 폰트 전면 타 OS 전용 기호 지원 및 바이너리 아이콘 팩 호환성 방패 (`2026-12-18`)
+
+### 62.1 배경 및 원인 분석
+- `C:\Windows\Fonts` 전체 179개 `.ttf`/`.ttc` 파일을 전수 감사한 결과 다음 5가지 사각지대가 확인되었습니다:
+  1. **Google Fonts / fonttools 가변 폰트(`NotoSansKR-VF.ttf`, `Inter VF`, `Roboto VF`, `Pretendard VF` 등) `HVAR` 확장 거부**: `RebuildHvarForAppendedGlyphs()`가 `advanceWidthMappingOffset == 0`인 암묵적 1:1 매핑에서 `rowBytes > 0`인 `ItemVariationData`를 거부하고 `lsbMappingOffset`/`rsbMappingOffset`을 미지원하여 `NotoSansKR-VF.ttf` 등 현대적 가변 폰트가 증강 대상에서 누락되었습니다.
+  2. **사용자 개별 설치 폰트(`HKCU\...\Fonts`) 및 비핵심 `HKLM` 폰트 미포함**: 기존 `CollectOrBuildCoreShadowMirrors()`는 `kCoreShadowSpecs` + 일부 접두어 24개만 섀도우하여 `Intel One Mono`, `Comic Sans MS`, `Impact`, `Nirmala UI`, `Gadugi`, `Palatino Linotype`, `Noto Sans/Serif KR` 및 `%LOCALAPPDATA%\Microsoft\Windows\Fonts`에 설치된 사용자 전용 폰트가 언훅 브라우저(Firefox Win32k Lockdown / Chrome·Edge CIG)에서 누락되었습니다.
+  3. **이름 없는 아이콘/바코드/악보/Nerd 폰트 바이너리 보호 필요**: 전체 설치 폰트로 섀도우를 확장할 때 파일명 필터만으로는 비정형 파일명의 사설 아이콘 팩이나 바코드·악보·Nerd 폰트가 앱 UI 아이콘과 충돌할 위험을 100% 막을 수 없었습니다.
+  4. **Qt GDI(`P4V`/`P4Merge`/`OBS`/`VLC`) `GetGlyphOutlineW`, 실행 중 Win32 앱의 사전 예열 `SCRIPT_CACHE`(`hdc == NULL`), 레거시 `Raster Fonts`(`Terminal`/`MS Sans Serif`), `Lucida Sans Unicode`·`Segoe UI Symbol` 폴백 누락**: `GetGlyphOutlineW`가 Uniscribe 센티널 글리프(`0xFD00..0xFDFE`)와 `Saeot Symbols` 폭 계산을 미지원했고, `PatchScriptShapeForSaeotSymbols_Impl`이 `hdc == NULL` 사전 예열 캐시를 조기 반환했으며, `Raster Fonts` 경로가 `IsEmojiCodepoint`를 `IsSaeotSymbolCodepoint`보다 먼저 검사했습니다.
+  5. **구버전 `sym_fonts\` 캐시 누적**: 과거 버전(v1/v2 솔트)에서 생성된 고아 미러 파일이 정리되지 않아 디스크를 중복 점유했습니다.
+
+### 62.2 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **Google/fonttools 가변 폰트 `HVAR` 완전 지원** | `RebuildHvarForAppendedGlyphs()`의 Branch A(`awOff == 0`)에서 `rowBytes > 0`인 `ItemVariationData`에 제로 델타 행을 제자리(테이블 끝) 또는 안전한 끝단 재배치(`itemVariationDataOffsets[0]` 갱신)로 확장하고, 선택적 `lsbMappingOffset`/`rsbMappingOffset` `DeltaSetIndexMap`도 공통 헬퍼로 0-델타 클램핑 지원. 모든 결과 버퍼는 `ValidateSfntBufferWithDirectWrite()`로 사전 검증 | `src/common/saeot_symbols_font.cpp` |
+| **바이너리 `cmap` 아이콘 팩 호환성 방패** | `AugmentTrueTypeBufferWithSaeotSymbols()`에 바이너리 수준 2중 가드 추가: (1) ASCII 대/소문자 또는 주요 문자(한글·한자·가나·키릴·그리스·아랍·히브리·데바나가리)가 20자 미만인 이름 없는 아이콘/바코드/악보/장식 폰트 자동 거부, (2) `U+E000..U+F8FF` PUA가 500개 이상이면서 Saeot PUA와 40개 이상 충돌하는 이름 없는 대형 Nerd/아이콘 팩 자동 거부. 파일명 차단 목록에도 `barcode`/`qrcode`/`powerline`/`braille`/`bravura`/`petaluma`/`mscore`/`symbola`/`glyphicons`/`webicon` 추가 | `src/common/saeot_symbols_font.cpp` |
+| **전 설치 폰트 3단계 안전 `HKCU` 섀도우 & 고아 캐시 자동 정리** | `CollectOrBuildCoreShadowMirrors()`를 **Tier 1(Windows 11 핵심 90여 종) → Tier 2(`HKCU\...\Fonts` 사용자 설치 폰트 전체, 원본 레지스트리 값 무수정·비활성화 시 완벽 보존) → Tier 3(`HKLM\...\Fonts` 나머지 적격 폰트 전체, 용량 오름차순 최대 300개 / 40MB 상한)**로 확장. `PruneStaleSymbolMirrors()`를 추가해 60초 이상 경과한 구버전/고아 `*_sym_*.ttf/ttc` 및 `.tmp.*` 파일을 자동 정리(`C:\Windows\Fonts`·`HKLM\...\Fonts`·`HKLM\...\FontLink\SystemLink` 100% 무수정 유지) | `src/common/saeot_symbols_font.cpp` |
+| **GDI `GetGlyphOutlineW` · 사전 예열 `ScriptShape(NULL)` · 래스터 폰트 · 폴백 정교화** | `RenderGdiGlyphOutline_Impl`에서 `kSaeotSentinelZero`·`DecodeSaeotSentinelGlyph` 및 직접 BMP 심볼 폴백(`U+F8FF`/`U+E0E0`/`U+2318`/`U+F17C`)과 FreeType `gmCellIncX` 계산을 지원하고, OFF 폴스루 시 센티널을 `0`으로 정화. `PatchScriptShapeForSaeotSymbols_Impl`에서 `hdc == NULL` 사전 예열 `SCRIPT_CACHE`의 확정 `.notdef(GID=0)` 심볼을 안전하게 센티널로 치환. `Raster Fonts` 경로에 `preferSaeotSymbol` 우선순위 적용. `Lucida Sans Unicode`를 GDI/DirectWrite 키보드 폴백 업그레이드 대상에 추가하고, DirectWrite `TagFallbackMapChars0/1`에서 `Segoe UI Symbol` 폴백 히트 시 닌텐도 PUA 포함 전체 Saeot 심볼 업그레이드(명시적 기본 폰트 지정 시 보존) | `src/hook/gdi_hook.cpp`, `src/hook/dwrite_hook.cpp` |
+
+### 62.3 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 96/96 PASS · x86 96/96 PASS** — `NotoSansKR-VF.ttf` 가변 `HVAR` 증강·축 보존, 바이너리 아이콘 팩 가드(`SegoeIcons`/`segmdl2`/`marlett`/`SaeotSymbols`), `GetGlyphOutlineW`(직접 BMP + 센티널 GID) 및 사전 예열 `ScriptShape(NULL)`, 사용자 `HKCU` 폰트 섀도우 및 비활성화 시 원본 완벽 보존 포함 전 항목 통과 |
+| **시스템 전체 179개 `.ttf`/`.ttc` 전수 감사 (`audit_all_fonts.exe`)** | **적격 171/171 (100.0%) 증강 성공 · DirectWrite 검증 통과 (`augFail=0`, `dwFail=0`, 1.12초)**, 고아 캐시 정리로 `sym_fonts\` 897.6MB(338개) → 459.5MB(172개) 경량화 |
+| **언훅 비핵심 13개 폰트 & 시스템 UI · WPF(`RaiDrive`) 라이브 검증** | `Noto Sans KR`·`Noto Serif KR`·`Intel One Mono`·`Comic Sans MS`·`Impact`·`Nirmala UI`·`Gadugi`·`Palatino Linotype`·`Gabriola`·`Segoe Print`·`Jetendard`·`Leelawadee UI`·`Ebrima` **언훅 DirectWrite 103/103 매핑(TOFU 0)**, `sysui_symbol_audit.exe` 0 TOFU, 172개 섀도우 활성 상태에서 **WPF `.NET 4.8` / `.NET 8.0` / Pack-URI + WebView2 모두 `EXIT=0`** |

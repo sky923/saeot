@@ -2088,6 +2088,12 @@ static bool ReadLocalizedFamilyName(IDWriteLocalizedStrings* names, wchar_t* buf
     return SUCCEEDED(names->GetString(idx, buf, cap)) && buf[0] != L'\0';
 }
 
+enum class FallbackSaeotUpgrade : uint8_t {
+    None = 0,
+    AppleKbdOnly = 1,
+    AllSaeot = 2,
+};
+
 static bool IsUglyAppleKbdFallbackFamily(const wchar_t* familyName) noexcept {
     if (!familyName || !familyName[0]) return false;
     return _wcsicmp(familyName, L"Segoe UI Symbol") == 0 ||
@@ -2097,40 +2103,57 @@ static bool IsUglyAppleKbdFallbackFamily(const wchar_t* familyName) noexcept {
            _wcsicmp(familyName, L"Yu Gothic UI") == 0 ||
            _wcsicmp(familyName, L"MS Gothic") == 0 ||
            _wcsicmp(familyName, L"MS UI Gothic") == 0 ||
-           _wcsicmp(familyName, L"Cambria Math") == 0;
+           _wcsicmp(familyName, L"Cambria Math") == 0 ||
+           _wcsicmp(familyName, L"Lucida Sans Unicode") == 0;
 }
 
-static bool IsFontUglyAppleKbdFallback(IDWriteFont* font, const wchar_t* baseFamilyName) noexcept {
-    if (!font) return false;
+static FallbackSaeotUpgrade ClassifyFallbackFamilyUpgrade(
+    const wchar_t* mappedFamilyName,
+    const wchar_t* baseFamilyName) noexcept
+{
+    if (!mappedFamilyName || !mappedFamilyName[0]) return FallbackSaeotUpgrade::None;
+    // Never override when the caller explicitly requested this family as the primary font
+    if (baseFamilyName && _wcsicmp(baseFamilyName, mappedFamilyName) == 0) {
+        return FallbackSaeotUpgrade::None;
+    }
+    if (_wcsicmp(mappedFamilyName, L"Segoe UI Symbol") == 0) {
+        return FallbackSaeotUpgrade::AllSaeot;
+    }
+    if (IsUglyAppleKbdFallbackFamily(mappedFamilyName)) {
+        return FallbackSaeotUpgrade::AppleKbdOnly;
+    }
+    return FallbackSaeotUpgrade::None;
+}
+
+static FallbackSaeotUpgrade ClassifyFontFallbackUpgrade(IDWriteFont* font, const wchar_t* baseFamilyName) noexcept {
+    if (!font) return FallbackSaeotUpgrade::None;
     IDWriteFontFamily* fam = nullptr;
-    if (FAILED(font->GetFontFamily(&fam)) || !fam) return false;
+    if (FAILED(font->GetFontFamily(&fam)) || !fam) return FallbackSaeotUpgrade::None;
     IDWriteLocalizedStrings* names = nullptr;
-    bool match = false;
+    FallbackSaeotUpgrade res = FallbackSaeotUpgrade::None;
     if (SUCCEEDED(fam->GetFamilyNames(&names)) && names) {
         wchar_t buf[96]{};
         if (ReadLocalizedFamilyName(names, buf, _countof(buf))) {
-            match = IsUglyAppleKbdFallbackFamily(buf) &&
-                    (!baseFamilyName || _wcsicmp(baseFamilyName, buf) != 0);
+            res = ClassifyFallbackFamilyUpgrade(buf, baseFamilyName);
         }
         names->Release();
     }
     fam->Release();
-    return match;
+    return res;
 }
 
-static bool IsFontFace5UglyAppleKbdFallback(IDWriteFontFace5* face5, const wchar_t* baseFamilyName) noexcept {
-    if (!face5) return false;
+static FallbackSaeotUpgrade ClassifyFontFace5FallbackUpgrade(IDWriteFontFace5* face5, const wchar_t* baseFamilyName) noexcept {
+    if (!face5) return FallbackSaeotUpgrade::None;
     IDWriteLocalizedStrings* names = nullptr;
-    bool match = false;
+    FallbackSaeotUpgrade res = FallbackSaeotUpgrade::None;
     if (SUCCEEDED(face5->GetFamilyNames(&names)) && names) {
         wchar_t buf[96]{};
         if (ReadLocalizedFamilyName(names, buf, _countof(buf))) {
-            match = IsUglyAppleKbdFallbackFamily(buf) &&
-                    (!baseFamilyName || _wcsicmp(baseFamilyName, buf) != 0);
+            res = ClassifyFallbackFamilyUpgrade(buf, baseFamilyName);
         }
         names->Release();
     }
-    return match;
+    return res;
 }
 
 static bool TryFindAugmentedFamilyInCollection(
@@ -2660,10 +2683,10 @@ struct TagFallbackMapChars0 {
         }
 
         const bool unmapped = (*mappedFont == nullptr);
-        const bool isUglyKbdFallback =
-            !unmapped && IsFontUglyAppleKbdFallback(*mappedFont, baseFamilyName);
+        const FallbackSaeotUpgrade fbUpgrade =
+            unmapped ? FallbackSaeotUpgrade::AllSaeot : ClassifyFontFallbackUpgrade(*mappedFont, baseFamilyName);
 
-        if (!unmapped && !isUglyKbdFallback) {
+        if (fbUpgrade == FallbackSaeotUpgrade::None) {
             return hr;
         }
 
@@ -2676,7 +2699,7 @@ struct TagFallbackMapChars0 {
 
         UINT32 replaceLen = 0;
         UINT32 splitLen   = 0;
-        AnalyzeFallbackSpanForSaeotSymbols(slice, unmapped, replaceLen, splitLen);
+        AnalyzeFallbackSpanForSaeotSymbols(slice, fbUpgrade == FallbackSaeotUpgrade::AllSaeot, replaceLen, splitLen);
 
         if (replaceLen > 0) {
             IDWriteFont* symFont = nullptr;
@@ -2725,10 +2748,10 @@ struct TagFallbackMapChars1 {
         }
 
         const bool unmapped = (*mappedFontFace == nullptr);
-        const bool isUglyKbdFallback =
-            !unmapped && IsFontFace5UglyAppleKbdFallback(*mappedFontFace, baseFamilyName);
+        const FallbackSaeotUpgrade fbUpgrade =
+            unmapped ? FallbackSaeotUpgrade::AllSaeot : ClassifyFontFace5FallbackUpgrade(*mappedFontFace, baseFamilyName);
 
-        if (!unmapped && !isUglyKbdFallback) {
+        if (fbUpgrade == FallbackSaeotUpgrade::None) {
             return hr;
         }
 
@@ -2741,7 +2764,7 @@ struct TagFallbackMapChars1 {
 
         UINT32 replaceLen = 0;
         UINT32 splitLen   = 0;
-        AnalyzeFallbackSpanForSaeotSymbols(slice, unmapped, replaceLen, splitLen);
+        AnalyzeFallbackSpanForSaeotSymbols(slice, fbUpgrade == FallbackSaeotUpgrade::AllSaeot, replaceLen, splitLen);
 
         if (replaceLen > 0) {
             IDWriteFontFace5* symFace5 = nullptr;

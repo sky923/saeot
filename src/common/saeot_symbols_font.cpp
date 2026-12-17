@@ -2039,9 +2039,9 @@ static std::vector<uint8_t> BuildNameTable() {
         { 0,  L"Copyright (c) saeot Contributors. Original vector outlines." },
         { 1,  L"Saeot Symbols" },
         { 2,  L"Regular" },
-        { 3,  L"SaeotSymbols-Regular-1.70" },
+        { 3,  L"SaeotSymbols-Regular-1.71" },
         { 4,  L"Saeot Symbols" },
-        { 5,  L"Version 1.70" },
+        { 5,  L"Version 1.71" },
         { 6,  L"SaeotSymbols-Regular" },
         { 16, L"Saeot Symbols" },
         { 17, L"Regular" },
@@ -2492,7 +2492,7 @@ std::vector<uint8_t> BuildSaeotSymbolsTtfBuffer() {
     // 4. head (54 bytes; checkSumAdjustment patched after assembly)
     std::vector<uint8_t> headTable;
     PutU32(headTable, 0x00010000u); // major=1, minor=0
-    PutU32(headTable, 0x0001B333u); // fontRevision 1.70
+    PutU32(headTable, 0x0001B5C3u); // fontRevision 1.71
     PutU32(headTable, 0u);          // checkSumAdjustment (placeholder)
     PutU32(headTable, 0x5F0F3CF5u); // magicNumber
     PutU16(headTable, 0x000Bu);     // flags: baseline at y=0, lsb at x=0, integer ppem
@@ -3069,7 +3069,7 @@ static bool RebuildGvarForAppendedGlyphs(
     return true;
 }
 
-// Safely validates or extends OpenType 'HVAR' table so appended static glyphs receive 0 advance delta.
+// Safely validates or extends OpenType 'HVAR' table so appended static glyphs receive 0 advance/sidebearing delta.
 static bool RebuildHvarForAppendedGlyphs(
     const uint8_t* src,
     size_t len,
@@ -3078,7 +3078,7 @@ static bool RebuildHvarForAppendedGlyphs(
     std::vector<uint8_t>& outHvar)
 {
     outHvar.clear();
-    if (!src || len < 20u) return false;
+    if (!src || len < 20u || newNumGlyphs <= oldNumGlyphs) return false;
     const uint16_t majorVer = ReadBE16(src + 0u);
     const uint16_t minorVer = ReadBE16(src + 2u);
     const uint32_t ivsOff   = ReadBE32(src + 4u);
@@ -3086,7 +3086,6 @@ static bool RebuildHvarForAppendedGlyphs(
     const uint32_t lsbOff   = ReadBE32(src + 12u);
     const uint32_t rsbOff   = ReadBE32(src + 16u);
     if (majorVer != 1u || minorVer != 0u) return false;
-    if (lsbOff != 0u || rsbOff != 0u) return false;
     if (ivsOff < 20u || ivsOff + 8u > len) return false;
 
     const uint16_t ivsFmt    = ReadBE16(src + ivsOff + 0u);
@@ -3156,100 +3155,142 @@ static bool RebuildHvarForAppendedGlyphs(
         }
     }
 
-    // Branch A: implicit 1:1 advanceWidth mapping (e.g. CascadiaMono.ttf / CascadiaCode.ttf)
-    if (awOff == 0u) {
-        if (!ivDatas[0].valid || ivDatas[0].rowBytes != 0u) {
+    outHvar.assign(src, src + len);
+
+    auto extendDeltaSetIndexMap = [&](uint32_t mapOff, size_t headerFieldOff) -> bool {
+        if (mapOff == 0u) return true;
+        if (mapOff + 4u > len) return false;
+        const uint8_t  fmt       = src[mapOff + 0u];
+        const uint8_t  entryFmt  = src[mapOff + 1u];
+        if (fmt != 0u && fmt != 1u) return false;
+        const size_t   hdrSz     = (fmt == 0u) ? 4u : 6u;
+        if (mapOff + hdrSz > len) return false;
+        const uint32_t mapCount  = (fmt == 0u) ? ReadBE16(src + mapOff + 2u) : ReadBE32(src + mapOff + 2u);
+        const uint32_t innerBits = (entryFmt & 0x0Fu) + 1u;
+        const uint32_t entrySize = ((entryFmt >> 4u) & 0x03u) + 1u;
+        if (mapCount == 0u || static_cast<uint64_t>(mapOff) + hdrSz + static_cast<uint64_t>(mapCount) * entrySize > len) {
             return false;
         }
-        outHvar.assign(src, src + len);
-        WriteBE16At(outHvar, ivDatas[0].pos, newNumGlyphs);
+
+        auto readEntry = [&](uint32_t idx, uint32_t& outOuter, uint32_t& outInner) {
+            const size_t p = static_cast<size_t>(mapOff) + hdrSz + static_cast<size_t>(idx) * entrySize;
+            uint32_t raw = 0u;
+            for (uint32_t b = 0; b < entrySize; ++b) raw = (raw << 8u) | src[p + b];
+            outOuter = raw >> innerBits;
+            outInner = raw & ((1u << innerBits) - 1u);
+        };
+
+        uint32_t lastOuter = 0u, lastInner = 0u;
+        readEntry(mapCount - 1u, lastOuter, lastInner);
+
+        // Fast path (e.g. SegUIVar.ttf): last map entry already clamps all gid >= oldNumGlyphs to a zero-delta row!
+        if (mapCount <= oldNumGlyphs && isRowAllZero(lastOuter, lastInner)) {
+            return true;
+        }
+
+        if (!hasZeroPair) {
+            return false;
+        }
+
+        // General path (e.g. bahnschrift.ttf, SitkaVF.ttf): append an extended DeltaSetIndexMap whose entry
+        // [oldNumGlyphs] points to (zeroOuter, zeroInner) so all appended static glyphs clamp to 0 delta!
+        uint32_t maxOuter = zeroOuter;
+        uint32_t maxInner = zeroInner;
+        const uint32_t copyCount = std::min<uint32_t>(mapCount, oldNumGlyphs);
+        std::vector<std::pair<uint32_t, uint32_t>> entries;
+        entries.reserve(static_cast<size_t>(oldNumGlyphs) + 1u);
+        for (uint32_t i = 0; i < copyCount; ++i) {
+            uint32_t o = 0u, in = 0u;
+            readEntry(i, o, in);
+            maxOuter = std::max(maxOuter, o);
+            maxInner = std::max(maxInner, in);
+            entries.emplace_back(o, in);
+        }
+        while (entries.size() < oldNumGlyphs) {
+            maxOuter = std::max(maxOuter, lastOuter);
+            maxInner = std::max(maxInner, lastInner);
+            entries.emplace_back(lastOuter, lastInner);
+        }
+        entries.emplace_back(zeroOuter, zeroInner);
+
+        uint32_t newInnerBits = 1u;
+        while (newInnerBits < 16u && ((1u << newInnerBits) - 1u) < maxInner) ++newInnerBits;
+        if (((1u << newInnerBits) - 1u) < maxInner) return false;
+        uint32_t outerBits = 0u;
+        while (outerBits < 16u && ((1u << outerBits) - 1u) < maxOuter) ++outerBits;
+        const uint32_t totalBits    = newInnerBits + outerBits;
+        const uint32_t newEntrySize = std::clamp<uint32_t>((totalBits + 7u) / 8u, 1u, 4u);
+        const uint8_t  newEntryFmt  = static_cast<uint8_t>(((newEntrySize - 1u) << 4u) | (newInnerBits - 1u));
+        const uint32_t newMapCount  = static_cast<uint32_t>(entries.size());
+        const uint8_t  newFmt       = (newMapCount <= 65535u) ? 0u : 1u;
+
+        while (outHvar.size() & 3u) outHvar.push_back(0u);
+        if (outHvar.size() > 0xFFFFFFFFu) return false;
+        WriteU32At(outHvar, headerFieldOff, static_cast<uint32_t>(outHvar.size()));
+
+        PutU8(outHvar, newFmt);
+        PutU8(outHvar, newEntryFmt);
+        if (newFmt == 0u) PutU16(outHvar, static_cast<uint16_t>(newMapCount));
+        else              PutU32(outHvar, newMapCount);
+
+        for (const auto& kv : entries) {
+            const uint32_t packed = (kv.first << newInnerBits) | kv.second;
+            for (int b = static_cast<int>(newEntrySize) - 1; b >= 0; --b) {
+                PutU8(outHvar, static_cast<uint8_t>((packed >> (b * 8)) & 0xFFu));
+            }
+        }
         return true;
-    }
-
-    // Branch B: explicit DeltaSetIndexMap (e.g. SegUIVar.ttf, bahnschrift.ttf)
-    if (awOff + 4u > len) return false;
-    const uint8_t  fmt       = src[awOff + 0u];
-    const uint8_t  entryFmt  = src[awOff + 1u];
-    if (fmt != 0u && fmt != 1u) return false;
-    const size_t   hdrSz     = (fmt == 0u) ? 4u : 6u;
-    if (awOff + hdrSz > len) return false;
-    const uint32_t mapCount  = (fmt == 0u) ? ReadBE16(src + awOff + 2u) : ReadBE32(src + awOff + 2u);
-    const uint32_t innerBits = (entryFmt & 0x0Fu) + 1u;
-    const uint32_t entrySize = ((entryFmt >> 4u) & 0x03u) + 1u;
-    if (mapCount == 0u || static_cast<uint64_t>(awOff) + hdrSz + static_cast<uint64_t>(mapCount) * entrySize > len) {
-        return false;
-    }
-
-    auto readEntry = [&](uint32_t idx, uint32_t& outOuter, uint32_t& outInner) {
-        const size_t p = static_cast<size_t>(awOff) + hdrSz + static_cast<size_t>(idx) * entrySize;
-        uint32_t raw = 0u;
-        for (uint32_t b = 0; b < entrySize; ++b) raw = (raw << 8u) | src[p + b];
-        outOuter = raw >> innerBits;
-        outInner = raw & ((1u << innerBits) - 1u);
     };
 
-    uint32_t lastOuter = 0u, lastInner = 0u;
-    readEntry(mapCount - 1u, lastOuter, lastInner);
-
-    // Fast path (e.g. SegUIVar.ttf): last map entry already clamps all gid >= oldNumGlyphs to a zero-delta row!
-    if (mapCount <= oldNumGlyphs && isRowAllZero(lastOuter, lastInner)) {
-        outHvar.assign(src, src + len);
-        return true;
+    // Branch A: implicit 1:1 advanceWidth mapping (CascadiaMono/Code with rowBytes==0, AND Google Fonts /
+    // fonttools Variable Fonts like NotoSansKR-VF, Inter VF, Roboto VF, Pretendard VF with rowBytes > 0!)
+    if (awOff == 0u) {
+        if (!ivDatas[0].valid || ivDatas[0].itemCount > oldNumGlyphs) {
+            return false;
+        }
+        if (ivDatas[0].rowBytes == 0u) {
+            WriteBE16At(outHvar, ivDatas[0].pos, newNumGlyphs);
+        } else {
+            const uint32_t extraItems = static_cast<uint32_t>(newNumGlyphs) - static_cast<uint32_t>(ivDatas[0].itemCount);
+            const uint64_t addBytes   = static_cast<uint64_t>(extraItems) * static_cast<uint64_t>(ivDatas[0].rowBytes);
+            if (addBytes > 16ULL * 1024ULL * 1024ULL) {
+                return false;
+            }
+            const size_t data0End = ivDatas[0].dataStart + static_cast<size_t>(ivDatas[0].itemCount) * ivDatas[0].rowBytes;
+            if (data0End == len) {
+                // Fast in-place extension: data[0] sits at the very end of HVAR (e.g. NotoSansKR-VF.ttf)
+                WriteBE16At(outHvar, ivDatas[0].pos, newNumGlyphs);
+                outHvar.insert(outHvar.end(), static_cast<size_t>(addBytes), 0u);
+            } else {
+                // Relocate data[0] to the end of outHvar and repoint itemVariationDataOffsets[0] cleanly
+                while (outHvar.size() & 3u) outHvar.push_back(0u);
+                const size_t newDataPos = outHvar.size();
+                if (newDataPos < ivsOff || (newDataPos - ivsOff) > 0xFFFFFFFFu) {
+                    return false;
+                }
+                WriteU32At(outHvar, ivsOff + 8u, static_cast<uint32_t>(newDataPos - ivsOff));
+                outHvar.insert(outHvar.end(), src + ivDatas[0].pos, src + data0End);
+                WriteBE16At(outHvar, newDataPos, newNumGlyphs);
+                outHvar.insert(outHvar.end(), static_cast<size_t>(addBytes), 0u);
+            }
+            if (!hasZeroPair && extraItems > 0u) {
+                hasZeroPair = true;
+                zeroOuter   = 0u;
+                zeroInner   = ivDatas[0].itemCount;
+            }
+        }
+    } else {
+        // Branch B: explicit advanceWidth DeltaSetIndexMap (e.g. SegUIVar.ttf, bahnschrift.ttf, SitkaVF.ttf)
+        if (!extendDeltaSetIndexMap(awOff, 8u)) {
+            return false;
+        }
     }
 
-    if (!hasZeroPair) {
+    // Optional LSB / RSB DeltaSetIndexMaps (clamped cleanly to a zero-delta row for appended static glyphs)
+    if (!extendDeltaSetIndexMap(lsbOff, 12u) || !extendDeltaSetIndexMap(rsbOff, 16u)) {
         return false;
     }
 
-    // General path (e.g. bahnschrift.ttf): append an extended DeltaSetIndexMap whose entry [oldNumGlyphs]
-    // points to (zeroOuter, zeroInner) so all appended static glyphs clamp to 0 advance delta!
-    uint32_t maxOuter = zeroOuter;
-    uint32_t maxInner = zeroInner;
-    const uint32_t copyCount = std::min<uint32_t>(mapCount, oldNumGlyphs);
-    std::vector<std::pair<uint32_t, uint32_t>> entries;
-    entries.reserve(static_cast<size_t>(oldNumGlyphs) + 1u);
-    for (uint32_t i = 0; i < copyCount; ++i) {
-        uint32_t o = 0u, in = 0u;
-        readEntry(i, o, in);
-        maxOuter = std::max(maxOuter, o);
-        maxInner = std::max(maxInner, in);
-        entries.emplace_back(o, in);
-    }
-    while (entries.size() < oldNumGlyphs) {
-        maxOuter = std::max(maxOuter, lastOuter);
-        maxInner = std::max(maxInner, lastInner);
-        entries.emplace_back(lastOuter, lastInner);
-    }
-    entries.emplace_back(zeroOuter, zeroInner);
-
-    uint32_t newInnerBits = 1u;
-    while (newInnerBits < 16u && ((1u << newInnerBits) - 1u) < maxInner) ++newInnerBits;
-    if (((1u << newInnerBits) - 1u) < maxInner) return false;
-    uint32_t totalBits = newInnerBits;
-    uint32_t outerBits = 0u;
-    while (outerBits < 16u && ((1u << outerBits) - 1u) < maxOuter) ++outerBits;
-    totalBits += outerBits;
-    const uint32_t newEntrySize = std::clamp<uint32_t>((totalBits + 7u) / 8u, 1u, 4u);
-    const uint8_t  newEntryFmt  = static_cast<uint8_t>(((newEntrySize - 1u) << 4u) | (newInnerBits - 1u));
-    const uint32_t newMapCount  = static_cast<uint32_t>(entries.size());
-    const uint8_t  newFmt       = (newMapCount <= 65535u) ? 0u : 1u;
-
-    outHvar.assign(src, src + len);
-    while (outHvar.size() & 3u) outHvar.push_back(0u);
-    const uint32_t newAwOff = static_cast<uint32_t>(outHvar.size());
-    WriteU32At(outHvar, 8u, newAwOff);
-
-    PutU8(outHvar, newFmt);
-    PutU8(outHvar, newEntryFmt);
-    if (newFmt == 0u) PutU16(outHvar, static_cast<uint16_t>(newMapCount));
-    else              PutU32(outHvar, newMapCount);
-
-    for (const auto& kv : entries) {
-        const uint32_t packed = (kv.first << newInnerBits) | kv.second;
-        for (int b = static_cast<int>(newEntrySize) - 1; b >= 0; --b) {
-            PutU8(outHvar, static_cast<uint8_t>((packed >> (b * 8)) & 0xFFu));
-        }
-    }
     return true;
 }
 
@@ -3322,7 +3363,17 @@ bool IsFontPathEligibleForSaeotSymbols(const std::wstring& fontPath) noexcept {
         stem.find(L"lucide") != std::wstring::npos ||
         stem.find(L"phosphor") != std::wstring::npos ||
         stem.find(L"heroicons") != std::wstring::npos ||
-        stem.find(L"boxicon") != std::wstring::npos) {
+        stem.find(L"boxicon") != std::wstring::npos ||
+        stem.find(L"barcode") != std::wstring::npos ||
+        stem.find(L"qrcode") != std::wstring::npos ||
+        stem.find(L"powerline") != std::wstring::npos ||
+        stem.find(L"braille") != std::wstring::npos ||
+        stem.find(L"bravura") != std::wstring::npos ||
+        stem.find(L"petaluma") != std::wstring::npos ||
+        stem.find(L"mscore") != std::wstring::npos ||
+        stem.find(L"symbola") != std::wstring::npos ||
+        stem.find(L"glyphicons") != std::wstring::npos ||
+        stem.find(L"webicon") != std::wstring::npos) {
         return false;
     }
     return true;
@@ -3538,6 +3589,40 @@ bool AugmentTrueTypeBufferWithSaeotSymbols(std::vector<uint8_t>& sfntBytes, uint
         if (f.tLoca.len < needLoca || f.tHmtx.len < needHmtx) return false;
 
         if (!ParseUnicodeCmapForAugment(src + f.tCmap.off, f.tCmap.len, f.oldNumGlyphs, f.cpToGid, f.preservedFmt14)) {
+            return false;
+        }
+
+        // Binary-level compatibility shield:
+        // 1) Refuse unnamed icon/symbol/barcode/music/ornament fonts that lack a normal text alphabet.
+        // 2) Refuse unnamed Nerd Fonts / giant PUA icon packs whose custom PUA maps heavily overlap our symbols.
+        uint32_t asciiUpper = 0u, asciiLower = 0u, nonLatinText = 0u;
+        uint32_t totalPua = 0u, saeotPuaOverlap = 0u;
+        for (const auto& kv : f.cpToGid) {
+            const uint32_t cp = kv.first;
+            if (cp >= 0x0041u && cp <= 0x005Au) {
+                ++asciiUpper;
+            } else if (cp >= 0x0061u && cp <= 0x007Au) {
+                ++asciiLower;
+            } else if ((cp >= 0xAC00u && cp <= 0xD7A3u) || // Hangul Syllables
+                       (cp >= 0x4E00u && cp <= 0x9FFFu) || // CJK Unified Ideographs
+                       (cp >= 0x3040u && cp <= 0x30FFu) || // Hiragana & Katakana
+                       (cp >= 0x0410u && cp <= 0x044Fu) || // Cyrillic
+                       (cp >= 0x0391u && cp <= 0x03C9u) || // Greek
+                       (cp >= 0x0621u && cp <= 0x064Au) || // Arabic
+                       (cp >= 0x05D0u && cp <= 0x05EAu) || // Hebrew
+                       (cp >= 0x0904u && cp <= 0x0939u)) { // Devanagari
+                ++nonLatinText;
+            } else if (cp >= 0xE000u && cp <= 0xF8FFu) {
+                ++totalPua;
+                if (IsSaeotSymbolCodepoint(cp)) {
+                    ++saeotPuaOverlap;
+                }
+            }
+        }
+        if (asciiUpper < 20u && asciiLower < 20u && nonLatinText < 20u) {
+            return false;
+        }
+        if (totalPua >= 500u && saeotPuaOverlap >= 40u) {
             return false;
         }
 
@@ -4198,90 +4283,212 @@ static constexpr CoreShadowSpec kCoreShadowSpecs[] = {
     { L"framd.ttf",              L"Franklin Gothic Medium (saeot) (TrueType)" }
 };
 
-static bool MatchesDynamicDefaultFamilyRegName(const std::wstring& regNameLower) {
-    static constexpr const wchar_t* kPrefixes[] = {
-        L"gulim", L"dotum", L"batang", L"gungsuh",
-        L"noto sans kr", L"noto serif kr", L"noto sans jp", L"noto sans sc", L"noto sans tc",
-        L"nanumgothic", L"nanumbarungothic", L"nanumsquare",
-        L"pretendard", L"jetendard", L"inter ", L"roboto ", L"spoqa", L"suit "
-    };
-    for (const wchar_t* p : kPrefixes) {
-        if (regNameLower.rfind(p, 0) == 0) return true;
+static std::wstring MakeCleanSaeotShadowLabel(const std::wstring& regValueName) {
+    std::wstring cleanLabel = regValueName;
+    const std::wstring low = ToLowerW(cleanLabel);
+    static constexpr const wchar_t* kTypeSuffixes[] = { L" (truetype)", L" (opentype)" };
+    for (const wchar_t* sfx : kTypeSuffixes) {
+        const size_t sfxLen = wcslen(sfx);
+        if (low.size() > sfxLen && low.compare(low.size() - sfxLen, sfxLen, sfx) == 0) {
+            cleanLabel.erase(cleanLabel.size() - sfxLen);
+            break;
+        }
     }
-    return false;
+    while (!cleanLabel.empty() && cleanLabel.back() == L' ') {
+        cleanLabel.pop_back();
+    }
+    return cleanLabel + L" (saeot) (TrueType)";
+}
+
+struct RegistryShadowCandidate {
+    std::wstring cleanLabel;
+    std::wstring fullPath;
+    std::wstring fullLow;
+    uint64_t     fileSize = 0;
+};
+
+static void EnumRegistryShadowCandidates(
+    HKEY rootKey,
+    const std::wstring& defaultDir,
+    uint64_t maxFileBytes,
+    std::vector<RegistryShadowCandidate>& outCandidates)
+{
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(rootKey, kRegFontsPath, 0, KEY_READ, &hKey) != ERROR_SUCCESS) {
+        return;
+    }
+    DWORD cnt = 0, maxN = 0, maxD = 0;
+    if (RegQueryInfoKeyW(hKey, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                         &cnt, &maxN, &maxD, nullptr, nullptr) == ERROR_SUCCESS) {
+        std::vector<wchar_t> nBuf(maxN + 2u, L'\0');
+        std::vector<wchar_t> dBuf(maxD / sizeof(wchar_t) + 4u, L'\0');
+        for (DWORD i = 0; i < cnt; ++i) {
+            DWORD nLen = maxN + 1u, dLen = maxD, tp = 0;
+            if (RegEnumValueW(hKey, i, nBuf.data(), &nLen, nullptr, &tp,
+                              reinterpret_cast<LPBYTE>(dBuf.data()), &dLen) != ERROR_SUCCESS) {
+                continue;
+            }
+            if ((tp != REG_SZ && tp != REG_EXPAND_SZ) || dLen < sizeof(wchar_t)) continue;
+            std::wstring vName(nBuf.data(), nLen);
+            std::wstring vData(dBuf.data(), dLen / sizeof(wchar_t));
+            while (!vData.empty() && vData.back() == L'\0') vData.pop_back();
+            if (vName.empty() || vData.empty()) continue;
+
+            // Never recursively shadow our own saeot entries or mirrors
+            if (_wcsicmp(vName.c_str(), kRegFontValueName) == 0 ||
+                ContainsCaseInsensitiveW(vName, L"(saeot)") ||
+                ContainsCaseInsensitiveW(vName, L"[saeot]") ||
+                ContainsCaseInsensitiveW(vData, L"\\saeot\\sym_fonts\\") ||
+                ContainsCaseInsensitiveW(vData, kSaeotSymbolsFileName)) {
+                continue;
+            }
+
+            std::wstring fullPath = vData;
+            if (fullPath.find(L':') == std::wstring::npos && fullPath.rfind(L"\\\\", 0) != 0) {
+                fullPath = defaultDir + L"\\" + fullPath;
+            }
+            if (!IsFontPathEligibleForSaeotSymbols(fullPath)) continue;
+
+            WIN32_FILE_ATTRIBUTE_DATA fad{};
+            if (!GetFileAttributesExW(fullPath.c_str(), GetFileExInfoStandard, &fad) ||
+                (fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                continue;
+            }
+            const uint64_t fsz = (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+            if (fsz < 256u || fsz > maxFileBytes) continue;
+
+            RegistryShadowCandidate cand;
+            cand.cleanLabel = MakeCleanSaeotShadowLabel(vName);
+            cand.fullPath   = std::move(fullPath);
+            cand.fullLow    = ToLowerW(cand.fullPath);
+            cand.fileSize   = fsz;
+            outCandidates.push_back(std::move(cand));
+        }
+    }
+    RegCloseKey(hKey);
 }
 
 static std::vector<std::pair<std::wstring, std::wstring>> CollectOrBuildCoreShadowMirrors(bool buildMissing) {
+    constexpr size_t   kMaxTotalShadows      = 300u;
+    constexpr uint64_t kMaxShadowSourceBytes = 40ULL * 1024ULL * 1024ULL;
+
     wchar_t winDir[MAX_PATH]{};
-    std::wstring fontsDir = (GetWindowsDirectoryW(winDir, MAX_PATH) > 0)
+    const std::wstring sysFontsDir = (GetWindowsDirectoryW(winDir, MAX_PATH) > 0)
         ? (std::wstring(winDir) + L"\\Fonts")
         : L"C:\\Windows\\Fonts";
 
+    wchar_t localAppData[MAX_PATH]{};
+    const std::wstring userFontsDir = SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localAppData))
+        ? (std::wstring(localAppData) + L"\\Microsoft\\Windows\\Fonts")
+        : L"";
+
     std::vector<std::pair<std::wstring, std::wstring>> out;
     std::set<std::wstring> seenSrcLower;
-    out.reserve(_countof(kCoreShadowSpecs) + 16u);
+    std::set<std::wstring> seenLabelsLower;
+    out.reserve(std::min<size_t>(kMaxTotalShadows, _countof(kCoreShadowSpecs) + 128u));
 
-    for (const auto& spec : kCoreShadowSpecs) {
-        const std::wstring full = fontsDir + L"\\" + spec.fileName;
-        if (GetFileAttributesW(full.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-        seenSrcLower.insert(ToLowerW(full));
+    auto tryAddShadow = [&](const std::wstring& label, const std::wstring& srcPath) {
+        if (out.size() >= kMaxTotalShadows) return;
+        const std::wstring srcLow = ToLowerW(srcPath);
+        if (seenSrcLower.count(srcLow)) return;
+        const std::wstring lblLow = ToLowerW(label);
+        if (seenLabelsLower.count(lblLow)) return;
+        seenSrcLower.insert(srcLow);
+
         std::wstring mirror;
-        if (EnsureSymbolAugmentedFontCopy(full, mirror, /*readOnlyProbe=*/!buildMissing)) {
-            out.emplace_back(spec.regLabel, std::move(mirror));
+        if (EnsureSymbolAugmentedFontCopy(srcPath, mirror, /*readOnlyProbe=*/!buildMissing)) {
+            seenLabelsLower.insert(lblLow);
+            out.emplace_back(label, std::move(mirror));
+        }
+    };
+
+    // Tier 1: Windows 11 Core System UI, CJK, Web & Code fonts (highest priority)
+    for (const auto& spec : kCoreShadowSpecs) {
+        const std::wstring full = sysFontsDir + L"\\" + spec.fileName;
+        if (GetFileAttributesW(full.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        tryAddShadow(spec.regLabel, full);
+    }
+
+    // Tier 2: ALL non-saeot per-user installed .ttf/.ttc fonts in HKCU\...\Fonts
+    // (Original user HKCU entries are NEVER modified or deleted; our "(saeot)" mirrors sit alongside them.)
+    if (!userFontsDir.empty()) {
+        std::vector<RegistryShadowCandidate> userCands;
+        EnumRegistryShadowCandidates(HKEY_CURRENT_USER, userFontsDir, kMaxShadowSourceBytes, userCands);
+        std::sort(userCands.begin(), userCands.end(), [](const auto& a, const auto& b) {
+            return a.fileSize < b.fileSize;
+        });
+        for (const auto& c : userCands) {
+            if (out.size() >= kMaxTotalShadows) break;
+            tryAddShadow(c.cleanLabel, c.fullPath);
         }
     }
 
-    // Also dynamically shadow alternate/replacement files for core browser-default CJK & popular web fonts
-    // registered in HKLM\...\Fonts (e.g. Batang-alt.ttf, Gulim-alt.ttf, NotoSansKR-VF.ttf, NanumGothic, Pretendard)
-    HKEY hLm = nullptr;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kRegFontsPath, 0, KEY_READ, &hLm) == ERROR_SUCCESS) {
-        DWORD cnt = 0, maxN = 0, maxD = 0;
-        if (RegQueryInfoKeyW(hLm, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &cnt, &maxN, &maxD, nullptr, nullptr) == ERROR_SUCCESS) {
-            std::vector<wchar_t> nBuf(maxN + 2u, L'\0');
-            std::vector<wchar_t> dBuf(maxD / sizeof(wchar_t) + 4u, L'\0');
-            int addedExtra = 0;
-            for (DWORD i = 0; i < cnt && addedExtra < 24; ++i) {
-                DWORD nLen = maxN + 1u, dLen = maxD, tp = 0;
-                if (RegEnumValueW(hLm, i, nBuf.data(), &nLen, nullptr, &tp, reinterpret_cast<LPBYTE>(dBuf.data()), &dLen) != ERROR_SUCCESS) {
-                    continue;
-                }
-                if (tp != REG_SZ || dLen < sizeof(wchar_t)) continue;
-                std::wstring vName(nBuf.data(), nLen);
-                std::wstring vData(dBuf.data(), dLen / sizeof(wchar_t));
-                while (!vData.empty() && vData.back() == L'\0') vData.pop_back();
-                if (vName.empty() || vData.empty()) continue;
-
-                const std::wstring nameLow = ToLowerW(vName);
-                if (!MatchesDynamicDefaultFamilyRegName(nameLow)) continue;
-                if (ContainsCaseInsensitiveW(vName, L"(saeot)") || ContainsCaseInsensitiveW(vName, L"[saeot]")) continue;
-
-                std::wstring fullPath = vData;
-                if (fullPath.find(L':') == std::wstring::npos && fullPath.rfind(L"\\\\", 0) != 0) {
-                    fullPath = fontsDir + L"\\" + fullPath;
-                }
-                const std::wstring fullLow = ToLowerW(fullPath);
-                if (seenSrcLower.count(fullLow)) continue;
-                if (GetFileAttributesW(fullPath.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-                if (!IsFontPathEligibleForSaeotSymbols(fullPath)) continue;
-
-                seenSrcLower.insert(fullLow);
-                std::wstring mirror;
-                if (EnsureSymbolAugmentedFontCopy(fullPath, mirror, /*readOnlyProbe=*/!buildMissing)) {
-                    // Strip trailing " (TrueType)" so the clean "(saeot) (TrueType)" suffix never duplicates
-                    std::wstring cleanLabel = vName;
-                    const size_t ttPos = cleanLabel.rfind(L" (TrueType)");
-                    if (ttPos != std::wstring::npos) {
-                        cleanLabel.erase(ttPos);
-                    }
-                    out.emplace_back(cleanLabel + L" (saeot) (TrueType)", std::move(mirror));
-                    ++addedExtra;
-                }
-            }
+    // Tier 3: ALL remaining eligible installed .ttf/.ttc fonts in HKLM\...\Fonts
+    // Sorted smaller-first so every compact Latin/Code/UI/Variable/Third-party font (e.g. IntelOneMono,
+    // JetBrains Mono, Fira Code, Pretendard, NotoSansKR-VF, Comic Sans, Impact, Nirmala UI) is guaranteed
+    // inclusion within the cap even on designer systems with 1,000+ installed fonts!
+    {
+        std::vector<RegistryShadowCandidate> lmCands;
+        EnumRegistryShadowCandidates(HKEY_LOCAL_MACHINE, sysFontsDir, kMaxShadowSourceBytes, lmCands);
+        std::sort(lmCands.begin(), lmCands.end(), [](const auto& a, const auto& b) {
+            return a.fileSize < b.fileSize;
+        });
+        for (const auto& c : lmCands) {
+            if (out.size() >= kMaxTotalShadows) break;
+            tryAddShadow(c.cleanLabel, c.fullPath);
         }
-        RegCloseKey(hLm);
     }
 
     return out;
+}
+
+static void PruneStaleSymbolMirrors(const std::vector<std::pair<std::wstring, std::wstring>>& activeMirrors) {
+    if (activeMirrors.empty()) return;
+
+    std::set<std::wstring> activeFilesLower;
+    for (const auto& kv : activeMirrors) {
+        const size_t sl = kv.second.find_last_of(L"\\/");
+        const std::wstring fn = (sl == std::wstring::npos) ? kv.second : kv.second.substr(sl + 1u);
+        activeFilesLower.insert(ToLowerW(fn));
+    }
+
+    FILETIME nowFt{};
+    GetSystemTimeAsFileTime(&nowFt);
+    const uint64_t now100ns = (static_cast<uint64_t>(nowFt.dwHighDateTime) << 32) | nowFt.dwLowDateTime;
+    constexpr uint64_t kGrace100ns = 60ULL * 10000000ULL; // Protect freshly-created on-demand mirrors (<60s)
+
+    auto pruneDir = [&](const std::wstring& dir) {
+        if (dir.empty()) return;
+        WIN32_FIND_DATAW fd{};
+        HANDLE hFind = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+        if (hFind == INVALID_HANDLE_VALUE) return;
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            const std::wstring nameLow = ToLowerW(fd.cFileName);
+            const bool isSymMirror =
+                (nameLow.find(L"_sym_") != std::wstring::npos) &&
+                ((nameLow.size() > 4u && nameLow.compare(nameLow.size() - 4u, 4u, L".ttf") == 0) ||
+                 (nameLow.size() > 4u && nameLow.compare(nameLow.size() - 4u, 4u, L".ttc") == 0));
+            const bool isOrphanTmp = (nameLow.find(L".tmp.") != std::wstring::npos);
+            if (!isSymMirror && !isOrphanTmp) continue;
+            if (isSymMirror && activeFilesLower.count(nameLow)) continue;
+
+            const uint64_t mtime100ns =
+                (static_cast<uint64_t>(fd.ftLastWriteTime.dwHighDateTime) << 32) | fd.ftLastWriteTime.dwLowDateTime;
+            if (now100ns >= mtime100ns && (now100ns - mtime100ns) < kGrace100ns) {
+                continue;
+            }
+            DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+        } while (FindNextFileW(hFind, &fd));
+        FindClose(hFind);
+    };
+
+    const std::wstring sysCacheDir  = GetSaeotDataDir() + L"\\sym_fonts";
+    const std::wstring userCacheDir = GetSaeotUserDataDir() + L"\\sym_fonts";
+    pruneDir(sysCacheDir);
+    if (_wcsicmp(userCacheDir.c_str(), sysCacheDir.c_str()) != 0) {
+        pruneDir(userCacheDir);
+    }
 }
 
 static bool IsInteractiveUserSession() noexcept {
@@ -4532,29 +4739,8 @@ static bool CleanupAllSaeotHkcuShadowValues(HKEY hCu) {
 
 void WarmCoreSymbolAugmentedFontCache() {
     EnsureSaeotDataDirectoryAcls();
-    (void)CollectOrBuildCoreShadowMirrors(/*buildMissing=*/true);
-
-    // Also pre-warm up to 24 user-installed .ttf fonts (e.g. Pretendard, NanumGothic)
-    wchar_t localAppData[MAX_PATH]{};
-    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localAppData))) {
-        const std::wstring userFontsDir = std::wstring(localAppData) + L"\\Microsoft\\Windows\\Fonts";
-        WIN32_FIND_DATAW fd{};
-        HANDLE hFind = FindFirstFileW((userFontsDir + L"\\*.ttf").c_str(), &fd);
-        if (hFind != INVALID_HANDLE_VALUE) {
-            int warmed = 0;
-            std::wstring mirror;
-            do {
-                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-                const uint64_t fsz = (static_cast<uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
-                if (fsz < 1024u || fsz > 16ULL * 1024ULL * 1024ULL) continue;
-                const std::wstring full = userFontsDir + L"\\" + fd.cFileName;
-                if (EnsureSymbolAugmentedFontCopy(full, mirror, false)) {
-                    if (++warmed >= 24) break;
-                }
-            } while (FindNextFileW(hFind, &fd));
-            FindClose(hFind);
-        }
-    }
+    const auto activeMirrors = CollectOrBuildCoreShadowMirrors(/*buildMissing=*/true);
+    PruneStaleSymbolMirrors(activeMirrors);
 }
 
 static std::wstring GetSystemSymbolsFontPath() {
@@ -4696,6 +4882,7 @@ bool ActivateSaeotSymbolsFont() {
     //    processes — including unhooked Firefox Win32k Lockdown, Chrome/Edge CIG, WinUI 3, WPF, & Win32 —
     //    with ZERO C:\Windows\Fonts edits and instant clean revert on OFF!).
     const auto shadowMirrors = CollectOrBuildCoreShadowMirrors(/*buildMissing=*/true);
+    PruneStaleSymbolMirrors(shadowMirrors);
 
     if (RegCreateKeyExW(HKEY_CURRENT_USER, kRegFontsPath, 0, nullptr, 0, KEY_READ | KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
         // Prune any stale saeot-owned HKCU entries (e.g., pre-v1.6.6 mirrors or removed user fonts)

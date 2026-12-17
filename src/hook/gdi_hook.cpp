@@ -406,7 +406,8 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
         (_wcsicmp(effectiveFaceName, L"MS Gothic") == 0) ||
         (_wcsicmp(effectiveFaceName, L"MS UI Gothic") == 0) ||
         (_wcsicmp(effectiveFaceName, L"Yu Gothic") == 0) ||
-        (_wcsicmp(effectiveFaceName, L"Yu Gothic UI") == 0);
+        (_wcsicmp(effectiveFaceName, L"Yu Gothic UI") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Lucida Sans Unicode") == 0);
     info.isIconFont =
         info.isSymbolCharset ||
         (_wcsicmp(effectiveFaceName, L"Segoe Fluent Icons") == 0) ||
@@ -862,10 +863,23 @@ static bool RenderGdiTextCore_Impl(
                     continue;
                 }
 
-                // Non-ASCII character inside a Raster Font (Korean/Japanese/Chinese/Cyrillic/Greek/Latin-Ext/Box/Emoji):
-                // resolve via full-color emoji or multi-script FreeType fallback cascade!
+                // Non-ASCII character inside a Raster Font (Korean/Japanese/Chinese/Cyrillic/Greek/Latin-Ext/Box/Emoji/Symbols):
+                // resolve Saeot Symbols (unless explicit U+FE0F emoji presentation), full-color emoji, or multi-script FreeType fallback!
                 bool resolved = false;
-                if (allowColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
+                const SaeotSymbolCategory symCat = ClassifySaeotSymbol(cp);
+                const bool preferSaeotSymbol = !nextIsEmojiVS && (symCat != SaeotSymbolCategory::None);
+                if (preferSaeotSymbol) {
+                    uint64_t symFace = engine.EnsureSaeotSymbolsFallbackFace();
+                    if (symFace != 0) {
+                        uint32_t symGidx = engine.GetGlyphIndex(symFace, cp);
+                        if (symGidx != 0) {
+                            activeFace = symFace;
+                            gidx = symGidx;
+                            resolved = true;
+                        }
+                    }
+                }
+                if (!resolved && allowColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
                     uint64_t emFace = getSystemEmojiFace();
                     if (emFace != 0) {
                         uint32_t emGidx = engine.GetGlyphIndex(emFace, cp);
@@ -1693,17 +1707,29 @@ static void PatchScriptShapeForSaeotSymbols_Impl(
     }
 
     CachedScriptFontMeta meta{};
-    if (!ResolveScriptFontMeta(hdc, psc, meta)) {
-        return;
-    }
-    const auto& fi = meta.fontInfo;
-    if (!fi.supported || fi.isRasterFont || fi.isIconFont || fi.isSaeotSymbolsFace) {
+    const bool hasMeta = ResolveScriptFontMeta(hdc, psc, meta);
+    if (!hasMeta && hdc != nullptr) {
+        // hdc was supplied and ResolveGdiFont rejected the font (e.g. rotated/vertical) -> do not touch
         return;
     }
 
     auto& engine = GetGlobalEngine();
-    if (engine.GetFaceGlyphCount(fi.faceKey) >= kSaeotSentinelBase) {
-        return;
+    if (hasMeta) {
+        const auto& fi = meta.fontInfo;
+        if (!fi.supported || fi.isRasterFont || fi.isIconFont || fi.isSaeotSymbolsFace) {
+            return;
+        }
+        if (engine.GetFaceGlyphCount(fi.faceKey) >= kSaeotSentinelBase) {
+            return;
+        }
+    } else {
+        // Already-running Win32 app with pre-warmed SCRIPT_CACHE (hdc == NULL):
+        // Guard against 65K-glyph fonts colliding with our private sentinel range.
+        for (int k = 0; k < cGlyphs; ++k) {
+            if (pwOutGlyphs[k] >= kSaeotSentinelBase) {
+                return;
+            }
+        }
     }
 
     for (int i = 0; i < cChars; ++i) {
@@ -1734,11 +1760,19 @@ static void PatchScriptShapeForSaeotSymbols_Impl(
             continue;
         }
 
-        const bool missingInFace = (pwOutGlyphs[g0] == 0u) || (engine.GetGlyphIndex(fi.faceKey, cp) == 0u);
-        const bool shouldUpgrade =
-            missingInFace ||
-            fi.isSegoeUiSymbol ||
-            (fi.isKbdFallbackFont && cat == SaeotSymbolCategory::AppleKeyboard);
+        bool shouldUpgrade = false;
+        if (hasMeta) {
+            const auto& fi = meta.fontInfo;
+            const bool missingInFace = (pwOutGlyphs[g0] == 0u) || (engine.GetGlyphIndex(fi.faceKey, cp) == 0u);
+            shouldUpgrade =
+                missingInFace ||
+                fi.isSegoeUiSymbol ||
+                (fi.isKbdFallbackFont && cat == SaeotSymbolCategory::AppleKeyboard);
+        } else {
+            // When font metadata isn't cached yet (pre-warmed SCRIPT_CACHE with hdc==NULL), ONLY patch
+            // confirmed missing (.notdef == 0) tofu glyphs so icon/custom fonts are 100% preserved!
+            shouldUpgrade = (pwOutGlyphs[g0] == 0u);
+        }
 
         if (shouldUpgrade) {
             const uint16_t sentinel = EncodeSaeotSentinelGlyph(cp);
@@ -2106,6 +2140,45 @@ static bool RenderGdiGlyphOutline_Impl(
     uint32_t gidx = 0;
     if (fuFormat & GGO_GLYPH_INDEX) {
         gidx = static_cast<uint32_t>(uChar);
+        if (gidx == kSaeotSentinelZero) {
+            lpgm->gmBlackBoxX       = 0;
+            lpgm->gmBlackBoxY       = 0;
+            lpgm->gmptGlyphOrigin.x = 0;
+            lpgm->gmptGlyphOrigin.y = 0;
+            lpgm->gmCellIncX        = 0;
+            lpgm->gmCellIncY        = 0;
+            *outResult = 0;
+            return true;
+        }
+        if (uint32_t sentinelCp = DecodeSaeotSentinelGlyph(gidx)) {
+            uint64_t symFace = engine.EnsureSaeotSymbolsFallbackFace();
+            if (symFace != 0) {
+                uint32_t symGidx = engine.GetGlyphIndex(symFace, sentinelCp);
+                if (symGidx != 0) {
+                    activeFace = symFace;
+                    gidx = symGidx;
+                } else {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        } else if ((fontInfo.isSegoeUiSymbol || fontInfo.isKbdFallbackFont) &&
+                   !fontInfo.isIconFont && !fontInfo.isSaeotSymbolsFace && gidx != 0) {
+            uint32_t symCp = fontInfo.isSegoeUiSymbol
+                ? engine.LookupSaeotSymbolCodepointForGlyph(fontInfo.faceKey, gidx)
+                : engine.LookupSaeotKeyboardCodepointForGlyph(fontInfo.faceKey, gidx);
+            if (symCp != 0) {
+                uint64_t symFace = engine.EnsureSaeotSymbolsFallbackFace();
+                if (symFace != 0) {
+                    uint32_t symGidx = engine.GetGlyphIndex(symFace, symCp);
+                    if (symGidx != 0) {
+                        activeFace = symFace;
+                        gidx = symGidx;
+                    }
+                }
+            }
+        }
     } else {
         gidx = engine.GetGlyphIndex(fontInfo.faceKey, static_cast<uint32_t>(uChar));
         if (gidx == 0 && fontInfo.isSymbolCharset && uChar <= 0xFFFFu) {
@@ -2114,6 +2187,22 @@ static bool RenderGdiGlyphOutline_Impl(
             if (GetGlyphIndicesW(hdc, &wch, 1, &gdiGid, GGI_MARK_NONEXISTING_GLYPHS) == 1 &&
                 gdiGid != 0xFFFFu && gdiGid != 0u) {
                 gidx = static_cast<uint32_t>(gdiGid);
+            }
+        }
+        if (!fontInfo.isSymbolCharset && !fontInfo.isIconFont && !fontInfo.isSaeotSymbolsFace) {
+            const SaeotSymbolCategory symCat = ClassifySaeotSymbol(static_cast<uint32_t>(uChar));
+            if (symCat != SaeotSymbolCategory::None &&
+                (gidx == 0 ||
+                 fontInfo.isSegoeUiSymbol ||
+                 (fontInfo.isKbdFallbackFont && symCat == SaeotSymbolCategory::AppleKeyboard))) {
+                uint64_t symFace = engine.EnsureSaeotSymbolsFallbackFace();
+                if (symFace != 0) {
+                    uint32_t symGidx = engine.GetGlyphIndex(symFace, static_cast<uint32_t>(uChar));
+                    if (symGidx != 0) {
+                        activeFace = symFace;
+                        gidx = symGidx;
+                    }
+                }
             }
         }
         if (gidx == 0 && !fontInfo.isSymbolCharset && uChar >= 0x80u) {
@@ -2130,12 +2219,21 @@ static bool RenderGdiGlyphOutline_Impl(
         }
     }
 
-    // Preserve exact native cell increments (gmCellIncX/Y) so Qt/app layout spacing never drifts!
-    GLYPHMETRICS nativeGm{};
-    const UINT metricsFmt = (fuFormat & (GGO_GLYPH_INDEX | GGO_UNHINTED)) | GGO_METRICS;
-    const DWORD nativeRes = origFn(hdc, uChar, metricsFmt, &nativeGm, 0, nullptr, lpmat2);
-    if (nativeRes == GDI_ERROR) {
-        return false;
+    // Preserve exact native cell increments (gmCellIncX/Y) for primary face glyphs so Qt/app layout spacing
+    // never drifts; for fallback / Saeot Symbols glyphs (including sentinels where origFn would return GDI_ERROR),
+    // compute accurate cell increments directly from FreeType's rasterized glyph advance!
+    short cellIncX = 0;
+    short cellIncY = 0;
+    DWORD nativeMetricsRes = 0;
+    if (activeFace == fontInfo.faceKey) {
+        GLYPHMETRICS nativeGm{};
+        const UINT metricsFmt = (fuFormat & (GGO_GLYPH_INDEX | GGO_UNHINTED)) | GGO_METRICS;
+        nativeMetricsRes = origFn(hdc, uChar, metricsFmt, &nativeGm, 0, nullptr, lpmat2);
+        if (nativeMetricsRes == GDI_ERROR) {
+            return false;
+        }
+        cellIncX = nativeGm.gmCellIncX;
+        cellIncY = nativeGm.gmCellIncY;
     }
 
     const uint32_t effSynth = (activeFace != fontInfo.faceKey) ? kSynthNone : fontInfo.synthFlags;
@@ -2147,14 +2245,20 @@ static bool RenderGdiGlyphOutline_Impl(
         return false;
     }
 
+    if (activeFace != fontInfo.faceKey) {
+        cellIncX = static_cast<short>(std::clamp<long>(
+            std::lround(static_cast<float>(cg->advanceX26_6) / 64.0f), 1L, 32000L));
+        cellIncY = 0;
+    }
+
     if (cg->width <= 0 || cg->height <= 0 || cg->pixels.empty()) {
         lpgm->gmBlackBoxX       = 0;
         lpgm->gmBlackBoxY       = 0;
         lpgm->gmptGlyphOrigin.x = 0;
         lpgm->gmptGlyphOrigin.y = 0;
-        lpgm->gmCellIncX        = nativeGm.gmCellIncX;
-        lpgm->gmCellIncY        = nativeGm.gmCellIncY;
-        *outResult = isMetricsOnly ? nativeRes : 0;
+        lpgm->gmCellIncX        = cellIncX;
+        lpgm->gmCellIncY        = cellIncY;
+        *outResult = isMetricsOnly ? nativeMetricsRes : 0;
         return true;
     }
 
@@ -2162,11 +2266,11 @@ static bool RenderGdiGlyphOutline_Impl(
     lpgm->gmBlackBoxY       = static_cast<UINT>(cg->height);
     lpgm->gmptGlyphOrigin.x = cg->bearingX;
     lpgm->gmptGlyphOrigin.y = cg->bearingY;
-    lpgm->gmCellIncX        = nativeGm.gmCellIncX;
-    lpgm->gmCellIncY        = nativeGm.gmCellIncY;
+    lpgm->gmCellIncX        = cellIncX;
+    lpgm->gmCellIncY        = cellIncY;
 
     if (isMetricsOnly) {
-        *outResult = nativeRes;
+        *outResult = nativeMetricsRes;
         return true;
     }
 
@@ -2255,6 +2359,9 @@ static DWORD WINAPI Dispatch_GetGlyphOutlineW(
             state.RecordFaultAndTripBreaker(L"GDI::GetGlyphOutlineW", exCode);
         }
     }
+    if ((fuFormat & GGO_GLYPH_INDEX) && IsSaeotSentinelGlyph(uChar)) {
+        uChar = 0u;
+    }
     return origFn(hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
 }
 
@@ -2307,6 +2414,9 @@ static DWORD WINAPI Dispatch_GetGlyphOutlineA(
                 state.RecordFaultAndTripBreaker(L"GDI::GetGlyphOutlineA", exCode);
             }
         }
+    }
+    if ((fuFormat & GGO_GLYPH_INDEX) && IsSaeotSentinelGlyph(uChar)) {
+        uChar = 0u;
     }
     return origFnA(hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
 }

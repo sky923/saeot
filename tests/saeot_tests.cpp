@@ -3820,8 +3820,39 @@ static void TestSaeotSymbolsFontAndFallback() {
             !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\FluentSystemIcons-Regular.ttf") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\MahApps.Metro.IconPacks.ttf") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\JetBrainsMonoNerdFont-Regular.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\LibreBarcode39-Regular.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\Bravura.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\glyphicons-halflings-regular.ttf") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\ProgramData\\saeot\\fonts\\saeot_symbols.ttf") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\ProgramData\\saeot\\sym_fonts\\segoeui_sym_0123456789abcdef.ttf");
+
+        // Binary-level icon-pack compatibility shield must reject icon-only / non-text TTFs regardless of filename!
+        bool binaryIconGuardOk = true;
+        {
+            std::vector<uint8_t> symOnlyBuf = ttf;
+            if (AugmentTrueTypeBufferWithSaeotSymbols(symOnlyBuf, nullptr)) {
+                binaryIconGuardOk = false;
+            }
+            const wchar_t* iconFonts[] = {
+                L"C:\\Windows\\Fonts\\SegoeIcons.ttf",
+                L"C:\\Windows\\Fonts\\segmdl2.ttf",
+                L"C:\\Windows\\Fonts\\marlett.ttf"
+            };
+            for (const wchar_t* ip : iconFonts) {
+                if (GetFileAttributesW(ip) == INVALID_FILE_ATTRIBUTES) continue;
+                std::ifstream ifs(ip, std::ios::binary | std::ios::ate);
+                if (!ifs.is_open()) continue;
+                const size_t sz = static_cast<size_t>(ifs.tellg());
+                ifs.seekg(0, std::ios::beg);
+                std::vector<uint8_t> ib(sz);
+                if (ifs.read(reinterpret_cast<char*>(ib.data()), static_cast<std::streamsize>(sz))) {
+                    if (AugmentTrueTypeBufferWithSaeotSymbols(ib, nullptr)) {
+                        binaryIconGuardOk = false;
+                    }
+                }
+            }
+        }
+        CHECK(binaryIconGuardOk, "Binary cmap guard rejects unnamed icon/symbol TTFs (SegoeIcons/MDL2/Marlett/SaeotSymbols)");
 
         // DirectWrite isolated SFNT validation gate must accept valid built/augmented fonts and reject corrupt buffers
         std::vector<uint8_t> corruptBuf(512u, 0xAAu);
@@ -3851,6 +3882,7 @@ static void TestSaeotSymbolsFontAndFallback() {
             { L"C:\\Windows\\Fonts\\malgun.ttf",       false, false },
             { L"C:\\Windows\\Fonts\\SegUIVar.ttf",     true,  false },
             { L"C:\\Windows\\Fonts\\CascadiaMono.ttf", true,  false },
+            { L"C:\\Windows\\Fonts\\NotoSansKR-VF.ttf",true,  false },
             { L"C:\\Windows\\Fonts\\gulim.ttc",        false, true  },
             { L"C:\\Windows\\Fonts\\YuGothR.ttc",      false, true  },
             { L"C:\\Windows\\Fonts\\cambria.ttc",      false, true  }
@@ -4431,6 +4463,88 @@ static void TestSaeotSymbolsFontAndFallback() {
                             uniscribeSysUiOk = (shapedGlyphCount == 6 && nonZeroShaped == 6 &&
                                                 positiveAdvCount == 6 && inkPixels >= 200);
 
+                            // (e6) ON: GetGlyphOutlineW (Qt GDI / Java / OpenGL) supports BOTH direct BMP symbol
+                            // codepoints AND Uniscribe sentinel GIDs (GGO_GLYPH_INDEX), AND pre-warmed SCRIPT_CACHE
+                            // (hdc == NULL) still emits valid Saeot Symbols sentinels instead of 0 TOFU!
+                            bool ggoAndPrewarmedOk = false;
+                            {
+                                MAT2 ident{};
+                                ident.eM11.value = 1;
+                                ident.eM22.value = 1;
+
+                                auto checkGgo = [&](UINT ch, UINT fmt) -> bool {
+                                    GLYPHMETRICS gm{};
+                                    DWORD sz = GetGlyphOutlineW(memDc, ch, fmt, &gm, 0, nullptr, &ident);
+                                    if (sz == GDI_ERROR || sz == 0 || gm.gmBlackBoxX == 0 || gm.gmBlackBoxY == 0 || gm.gmCellIncX <= 0) {
+                                        return false;
+                                    }
+                                    std::vector<uint8_t> buf(sz, 0);
+                                    DWORD got = GetGlyphOutlineW(memDc, ch, fmt, &gm, sz, buf.data(), &ident);
+                                    if (got == GDI_ERROR || got == 0) return false;
+                                    for (uint8_t b : buf) {
+                                        if (b != 0) return true;
+                                    }
+                                    return false;
+                                };
+
+                                const bool ggoDirectOk =
+                                    checkGgo(0xF8FFu, GGO_GRAY8_BITMAP) &&
+                                    checkGgo(0xE0E0u, GGO_GRAY8_BITMAP) &&
+                                    checkGgo(0x2318u, GGO_GRAY8_BITMAP) &&
+                                    checkGgo(0xF17Cu, GGO_GRAY8_BITMAP);
+
+                                bool ggoSentinelOk = !savedSentinelGlyphs.empty() &&
+                                    checkGgo(savedSentinelGlyphs[0], GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX);
+                                {
+                                    GLYPHMETRICS gmZero{};
+                                    DWORD zRes = GetGlyphOutlineW(memDc, 0xFDFEu, GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX, &gmZero, 0, nullptr, &ident);
+                                    if (zRes != 0 || gmZero.gmCellIncX != 0) {
+                                        ggoSentinelOk = false;
+                                    }
+                                }
+
+                                // Pre-warm a fresh SCRIPT_CACHE while hooks are OFF, then shape with hdc==NULL while ON!
+                                bool prewarmedOk = false;
+                                SCRIPT_CACHE preSc = nullptr;
+                                {
+                                    pSetProc(FALSE);
+                                    pSetAct(FALSE);
+                                    SCRIPT_ITEM pItems[8]{};
+                                    int pN = 0;
+                                    if (SUCCEEDED(ScriptItemize(L"A", 1, 7, nullptr, nullptr, pItems, &pN)) && pN > 0) {
+                                        WORD gTmp[4]{}; WORD lcTmp[4]{}; SCRIPT_VISATTR svaTmp[4]{}; int cTmp = 0;
+                                        ScriptShape(memDc, &preSc, L"A", 1, 4, &pItems[0].a, gTmp, lcTmp, svaTmp, &cTmp);
+                                    }
+                                    pSetProc(TRUE);
+                                    pSetAct(TRUE);
+
+                                    if (preSc) {
+                                        const std::wstring pwStr = L"\uF8FF\uE0E0\uF17C";
+                                        SCRIPT_ITEM sItems[8]{};
+                                        int sN = 0;
+                                        if (SUCCEEDED(ScriptItemize(pwStr.c_str(), 3, 7, nullptr, nullptr, sItems, &sN)) && sN > 0) {
+                                            int nz = 0;
+                                            for (int it = 0; it < sN; ++it) {
+                                                const int st = sItems[it].iCharPos;
+                                                const int ln = sItems[it + 1].iCharPos - st;
+                                                WORD gOut[16]{}; WORD lcOut[16]{}; SCRIPT_VISATTR svaOut[16]{}; int cOut = 0;
+                                                if (SUCCEEDED(ScriptShape(nullptr, &preSc, pwStr.c_str() + st, ln, 16,
+                                                        &sItems[it].a, gOut, lcOut, svaOut, &cOut))) {
+                                                    for (int k = 0; k < cOut; ++k) {
+                                                        if (gOut[k] != 0) ++nz;
+                                                    }
+                                                }
+                                            }
+                                            prewarmedOk = (nz == 3);
+                                        }
+                                        ScriptFreeCache(&preSc);
+                                    }
+                                }
+
+                                ggoAndPrewarmedOk = ggoDirectOk && ggoSentinelOk && prewarmedOk;
+                            }
+                            CHECK(ggoAndPrewarmedOk, "GetGlyphOutlineW (direct + sentinel GID) & pre-warmed ScriptShape(NULL) resolve Saeot Symbols");
+
                             // Cleanly verify sentinel sanitization when saeot is OFF (must not crash!)
                             if (!savedSentinelGlyphs.empty()) {
                                 pSetProc(FALSE);
@@ -4506,9 +4620,58 @@ static void TestSaeotSymbolsFontAndFallback() {
               "DirectWrite TextLayout resolves Saeot Symbols, preserves primary icon fonts, & reverts cleanly when OFF");
     }
 
-    // 5. End-to-end HKCU Per-User Shadow Registration & Clean Revert (UNHOOKED DirectWrite FontCache!)
+    // 5. End-to-end HKCU Per-User Shadow Registration (including user-installed HKCU fonts) & Clean Revert
     {
+        // Stage a temporary per-user HKCU font entry to prove ActivateSaeotSymbolsFont shadows per-user
+        // fonts without modifying them AND DeactivateSaeotSymbolsFont preserves the user's own entry!
+        const wchar_t* kTestUserRegName   = L"SaeotTestUserFont (TrueType)";
+        const wchar_t* kTestUserShadowReg = L"SaeotTestUserFont (saeot) (TrueType)";
+        std::wstring testUserFontPath;
+        bool stagedUserFont = false;
+        {
+            wchar_t tmpDir[MAX_PATH]{};
+            if (GetTempPathW(MAX_PATH, tmpDir) > 0 &&
+                GetFileAttributesW(L"C:\\Windows\\Fonts\\arial.ttf") != INVALID_FILE_ATTRIBUTES) {
+                testUserFontPath = std::wstring(tmpDir) + L"saeot_hkcu_user_test.ttf";
+                if (CopyFileW(L"C:\\Windows\\Fonts\\arial.ttf", testUserFontPath.c_str(), FALSE)) {
+                    HKEY hCuStage = nullptr;
+                    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
+                            0, nullptr, 0, KEY_WRITE, nullptr, &hCuStage, nullptr) == ERROR_SUCCESS) {
+                        const DWORD bytes = static_cast<DWORD>((testUserFontPath.size() + 1u) * sizeof(wchar_t));
+                        if (RegSetValueExW(hCuStage, kTestUserRegName, 0, REG_SZ,
+                                reinterpret_cast<const BYTE*>(testUserFontPath.c_str()), bytes) == ERROR_SUCCESS) {
+                            stagedUserFont = true;
+                        }
+                        RegCloseKey(hCuStage);
+                    }
+                }
+            }
+        }
+
         bool activateOk = ActivateSaeotSymbolsFont();
+
+        bool hkcuUserShadowedAndPreserved = !stagedUserFont;
+        std::wstring testUserMirrorPath;
+        if (stagedUserFont) {
+            HKEY hCuChk = nullptr;
+            if (RegOpenKeyExW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts", 0, KEY_READ, &hCuChk) == ERROR_SUCCESS) {
+                wchar_t origVal[MAX_PATH * 2]{};
+                DWORD origBytes = sizeof(origVal), origTp = 0;
+                wchar_t shadVal[MAX_PATH * 2]{};
+                DWORD shadBytes = sizeof(shadVal), shadTp = 0;
+                const bool origIntact =
+                    RegQueryValueExW(hCuChk, kTestUserRegName, nullptr, &origTp, reinterpret_cast<LPBYTE>(origVal), &origBytes) == ERROR_SUCCESS &&
+                    origTp == REG_SZ && _wcsicmp(origVal, testUserFontPath.c_str()) == 0;
+                const bool shadCreated =
+                    RegQueryValueExW(hCuChk, kTestUserShadowReg, nullptr, &shadTp, reinterpret_cast<LPBYTE>(shadVal), &shadBytes) == ERROR_SUCCESS &&
+                    shadTp == REG_SZ && wcsstr(shadVal, L"\\saeot\\sym_fonts\\") != nullptr &&
+                    GetFileAttributesW(shadVal) != INVALID_FILE_ATTRIBUTES;
+                if (shadCreated) testUserMirrorPath = shadVal;
+                hkcuUserShadowedAndPreserved = origIntact && shadCreated;
+                RegCloseKey(hCuChk);
+            }
+        }
+        CHECK(hkcuUserShadowedAndPreserved, "Per-user HKCU font gets (saeot) shadow while original user HKCU entry stays untouched");
 
         // WPF / RaiDrive regression guard: ActivateSaeotSymbolsFont() must NEVER write absolute paths
         // into HKLM\...\Fonts or HKLM\...\FontLink\SystemLink!
@@ -4570,6 +4733,28 @@ static void TestSaeotSymbolsFontAndFallback() {
 
         // Clean revert: DeactivateSaeotSymbolsFont must erase EVERY (saeot)/[saeot]/sym_fonts HKCU entry and revert FontCache to stock!
         bool deactivateOk = DeactivateSaeotSymbolsFont();
+
+        bool hkcuUserEntrySurvivedDeactivate = !stagedUserFont;
+        if (stagedUserFont) {
+            HKEY hCuPost = nullptr;
+            if (RegOpenKeyExW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts", 0, KEY_READ | KEY_WRITE, &hCuPost) == ERROR_SUCCESS) {
+                wchar_t origVal[MAX_PATH * 2]{};
+                DWORD origBytes = sizeof(origVal), origTp = 0;
+                DWORD shadBytes = 0, shadTp = 0;
+                const bool origStillThere =
+                    RegQueryValueExW(hCuPost, kTestUserRegName, nullptr, &origTp, reinterpret_cast<LPBYTE>(origVal), &origBytes) == ERROR_SUCCESS &&
+                    origTp == REG_SZ && _wcsicmp(origVal, testUserFontPath.c_str()) == 0;
+                const bool shadGone =
+                    RegQueryValueExW(hCuPost, kTestUserShadowReg, nullptr, &shadTp, nullptr, &shadBytes) != ERROR_SUCCESS;
+                hkcuUserEntrySurvivedDeactivate = origStillThere && shadGone;
+                // Clean up our temporary staged user test entry now
+                RegDeleteValueW(hCuPost, kTestUserRegName);
+                RegCloseKey(hCuPost);
+            }
+            if (!testUserFontPath.empty()) DeleteFileW(testUserFontPath.c_str());
+            if (!testUserMirrorPath.empty()) DeleteFileW(testUserMirrorPath.c_str());
+        }
+        CHECK(hkcuUserEntrySurvivedDeactivate, "DeactivateSaeotSymbolsFont removes (saeot) shadow & preserves user-owned HKCU font entry");
 
         bool hkcuClean = true;
         {
