@@ -553,6 +553,8 @@ void RemoveSystemInstallMetadata(const std::wstring& installDir) {
     RegDeleteKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\saeot_cli.exe", KEY_WOW64_64KEY, 0);
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\saeot");
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\saeot");
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\saeot\\ChromiumRvaCache");
+    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\saeot");
 
     std::wstring lnk = GetStartMenuShortcutPath();
     if (!lnk.empty()) DeleteFileW(lnk.c_str());

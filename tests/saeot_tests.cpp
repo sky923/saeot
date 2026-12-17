@@ -4937,6 +4937,210 @@ static void TestSaeotSymbolsFontAndFallback() {
             }
         }
         CHECK(geckoBridgeOk, "Firefox/Gecko webfont PUA bridge (userContent.css + user.js) preserves user rules, skips local fonts & cleans up");
+
+        // 7. Chromium Omnibox / Views RenderText::ReplaceControlCharacter PUA Hook & Structural Scanner:
+        //    - Pure structural bytecode scanner finds unique call site and rejects ambiguous/malformed buffers
+        //    - Live near-trampoline call-site patch preserves Apple Logo / Nintendo / Tux PUA when ON,
+        //      still replaces control chars & non-Saeot PUA with U+FFFD, reverts instantly when OFF,
+        //      and restores the original 5-byte `call rel32` byte-for-byte on uninstall!
+        bool chromiumPuaOk = false;
+        {
+#if defined(_M_ARM64) || defined(__aarch64__)
+            chromiumPuaOk = true;
+#else
+            wchar_t selfDir[MAX_PATH * 2]{};
+            GetModuleFileNameW(nullptr, selfDir, _countof(selfDir));
+            std::wstring hookPath = selfDir;
+            size_t sl = hookPath.find_last_of(L"\\/");
+            if (sl != std::wstring::npos) hookPath.resize(sl + 1);
+#if defined(_WIN64)
+            hookPath += L"saeot_hook64.dll";
+#else
+            hookPath += L"saeot_hook32.dll";
+#endif
+            HMODULE hHookMod = LoadLibraryW(hookPath.c_str());
+            if (hHookMod) {
+                using FnInit     = BOOL(WINAPI*)(BOOL);
+                using FnShut     = void(WINAPI*)();
+                using FnSetAct   = void(WINAPI*)(BOOL);
+                using FnSetProc  = void(WINAPI*)(BOOL);
+                using FnScanCode = BOOL(WINAPI*)(const BYTE*, UINT32, UINT32, UINT32*, UINT32*, UINT32*);
+                using FnInstallSite = BOOL(WINAPI*)(BYTE*, void*);
+                using FnUninstSite  = void(WINAPI*)();
+
+                auto pInit    = reinterpret_cast<FnInit>(GetProcAddress(hHookMod, "SaeotHookInit"));
+                auto pShut    = reinterpret_cast<FnShut>(GetProcAddress(hHookMod, "SaeotHookShutdown"));
+                auto pAct     = reinterpret_cast<FnSetAct>(GetProcAddress(hHookMod, "SaeotSetStandaloneActive"));
+                auto pSetProc = reinterpret_cast<FnSetProc>(GetProcAddress(hHookMod, "SaeotSetProcessEnabled"));
+                auto pScan    = reinterpret_cast<FnScanCode>(GetProcAddress(hHookMod, "SaeotTestChromiumPuaScanCode"));
+                auto pInst    = reinterpret_cast<FnInstallSite>(GetProcAddress(hHookMod, "SaeotTestChromiumPuaInstallSite"));
+                auto pUnin    = reinterpret_cast<FnUninstSite>(GetProcAddress(hHookMod, "SaeotTestChromiumPuaUninstall"));
+
+                if (pInit && pShut && pAct && pSetProc && pScan && pInst && pUnin) {
+                    // 7A. Synthetic .text buffer structural scanner checks (unique match, ambiguous reject, negative reject)
+                    constexpr uint32_t kTextRva = 0x1000u;
+                    std::vector<uint8_t> synth(0x400, 0x90);
+                    auto put32 = [&](size_t off, uint32_t v) { std::memcpy(synth.data() + off, &v, 4); };
+                    // Mock ICU u_charType prologue at offset 0x20 (RVA 0x1020)
+                    synth[0x20] = 0x81; synth[0x21] = 0xF9; put32(0x22, 0x0000D7FFu);
+                    synth[0x26] = 0x24; synth[0x27] = 0x1Fu; synth[0x28] = 0xC3;
+                    // Mock ReplaceControlCharacter block at offset 0x100
+                    synth[0x100] = 0x81; synth[0x101] = 0xFB; put32(0x102, 0x0000F092u);
+                    synth[0x108] = 0x81; synth[0x109] = 0xFB; put32(0x10A, 0x0000EDE3u);
+                    synth[0x114] = 0x81; synth[0x115] = 0xFB; put32(0x116, 0x0000EECAu);
+                    const size_t callOff = 0x130;
+                    synth[callOff] = 0xE8;
+                    const int32_t rel = static_cast<int32_t>(0x20) - static_cast<int32_t>(callOff + 5);
+                    put32(callOff + 1, static_cast<uint32_t>(rel));
+                    synth[callOff + 5] = 0xB9; put32(callOff + 6, 0x0000FFFDu);
+                    synth[callOff + 10] = 0x3C; synth[callOff + 11] = 0x0Fu;
+                    synth[callOff + 14] = 0x83; synth[callOff + 15] = 0xF8; synth[callOff + 16] = 0x11u;
+
+                    UINT32 cRva = 0, tRva = 0, mCnt = 0;
+                    const bool singleOk =
+                        pScan(synth.data(), static_cast<UINT32>(synth.size()), kTextRva, &cRva, &tRva, &mCnt) != FALSE &&
+                        cRva == (kTextRva + static_cast<UINT32>(callOff)) &&
+                        tRva == (kTextRva + 0x20u) && mCnt == 1u;
+
+                    // Duplicate the ReplaceControlCharacter block at 0x260 -> must refuse ambiguous >1 match
+                    std::vector<uint8_t> dup = synth;
+                    const size_t callOff2 = 0x290;
+                    std::memcpy(dup.data() + 0x260, synth.data() + 0x100, 0x50);
+                    const int32_t rel2 = static_cast<int32_t>(0x20) - static_cast<int32_t>(callOff2 + 5);
+                    std::memcpy(dup.data() + callOff2 + 1, &rel2, 4);
+                    UINT32 cRva2 = 0, tRva2 = 0, mCnt2 = 0;
+                    const bool dupRejected =
+                        pScan(dup.data(), static_cast<UINT32>(dup.size()), kTextRva, &cRva2, &tRva2, &mCnt2) == FALSE &&
+                        mCnt2 >= 2u;
+
+                    // Corrupt 0xEDE3 -> must not match
+                    std::vector<uint8_t> bad = synth;
+                    bad[0x10A] = 0x00;
+                    UINT32 cRva3 = 0, tRva3 = 0, mCnt3 = 0;
+                    const bool badRejected =
+                        pScan(bad.data(), static_cast<UINT32>(bad.size()), kTextRva, &cRva3, &tRva3, &mCnt3) == FALSE &&
+                        mCnt3 == 0u;
+
+                    // 7B. Live call-site patch, fast-path, slow-path, ON/OFF toggle & byte-exact unpatch
+                    static auto mockCharType = [](int32_t cp) -> int8_t {
+                        if (cp >= 'A' && cp <= 'Z') return 1;
+                        if (cp >= 'a' && cp <= 'z') return 2;
+                        if (cp >= '0' && cp <= '9') return 9;
+                        if ((cp >= 0 && cp <= 0x1F) || (cp >= 0x7F && cp <= 0x9F)) return 15;
+                        if (cp == 0x2318) return 27;
+                        if (cp >= 0xAC00 && cp <= 0xD7A3) return 5;
+                        if ((cp >= 0xE000 && cp <= 0xF8FF) || (cp >= 0xF0000 && cp <= 0xFFFFD)) return 17;
+                        return 27;
+                    };
+                    using FnMockCharType = int8_t(__cdecl*)(int32_t);
+                    FnMockCharType rawCharType = mockCharType;
+
+                    // Allocate executable caller thunk near rawCharType containing `E8 <rel32>`
+                    // Signature: int8_t __cdecl CallSiteThunk(int32_t cp)
+                    uint8_t* thunk = nullptr;
+                    {
+                        SYSTEM_INFO si{};
+                        GetSystemInfo(&si);
+                        const uintptr_t gran = si.dwAllocationGranularity ? si.dwAllocationGranularity : 0x10000u;
+                        const uintptr_t base = reinterpret_cast<uintptr_t>(rawCharType);
+                        for (uintptr_t delta = gran; delta < 0x10000000ULL && !thunk; delta += gran) {
+                            uintptr_t candUp = (base + delta) & ~(gran - 1u);
+                            thunk = static_cast<uint8_t*>(VirtualAlloc(reinterpret_cast<void*>(candUp), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+                            if (!thunk && base > delta) {
+                                uintptr_t candDn = (base - delta) & ~(gran - 1u);
+                                thunk = static_cast<uint8_t*>(VirtualAlloc(reinterpret_cast<void*>(candDn), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+                            }
+                        }
+                        if (!thunk) {
+                            thunk = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+                        }
+                    }
+
+                    bool livePatchOk = false;
+                    if (thunk) {
+                        size_t callSiteOff = 0;
+#if defined(_WIN64)
+                        // sub rsp, 0x28; call rel32 rawCharType; add rsp, 0x28; ret
+                        thunk[0] = 0x48; thunk[1] = 0x83; thunk[2] = 0xEC; thunk[3] = 0x28;
+                        callSiteOff = 4;
+                        thunk[4] = 0xE8;
+                        const int32_t initRel = static_cast<int32_t>(
+                            reinterpret_cast<intptr_t>(rawCharType) - reinterpret_cast<intptr_t>(thunk + 9));
+                        std::memcpy(thunk + 5, &initRel, 4);
+                        thunk[9]  = 0x48; thunk[10] = 0x83; thunk[11] = 0xC4; thunk[12] = 0x28;
+                        thunk[13] = 0xC3;
+#else
+                        // push dword ptr [esp+4]; call rel32 rawCharType; add esp, 4; ret
+                        thunk[0] = 0xFF; thunk[1] = 0x74; thunk[2] = 0x24; thunk[3] = 0x04;
+                        callSiteOff = 4;
+                        thunk[4] = 0xE8;
+                        const int32_t initRel = static_cast<int32_t>(
+                            reinterpret_cast<intptr_t>(rawCharType) - reinterpret_cast<intptr_t>(thunk + 9));
+                        std::memcpy(thunk + 5, &initRel, 4);
+                        thunk[9]  = 0x83; thunk[10] = 0xC4; thunk[11] = 0x04;
+                        thunk[12] = 0xC3;
+#endif
+                        FlushInstructionCache(GetCurrentProcess(), thunk, 32);
+                        uint8_t orig5[5]{};
+                        std::memcpy(orig5, thunk + callSiteOff, 5);
+
+                        auto evalReplace = [&](uint32_t cp) -> uint32_t {
+                            auto fn = reinterpret_cast<FnMockCharType>(thunk);
+                            int8_t cat = fn(static_cast<int32_t>(cp));
+                            return (cat == 15 || cat == 17) ? 0xFFFDu : cp;
+                        };
+
+                        const bool preOk =
+                            evalReplace(0xF8FFu) == 0xFFFDu &&
+                            evalReplace(0xE0E0u) == 0xFFFDu &&
+                            evalReplace(0xF17Cu) == 0xFFFDu &&
+                            evalReplace(0xF033Du) == 0xFFFDu &&
+                            evalReplace(0x2318u) == 0x2318u &&
+                            evalReplace(static_cast<uint32_t>('A')) == static_cast<uint32_t>('A');
+
+                        const bool initOk = pInit(TRUE) != FALSE;
+                        pAct(TRUE);
+                        pSetProc(TRUE);
+                        const bool instOk = pInst(thunk + callSiteOff, reinterpret_cast<void*>(rawCharType)) != FALSE;
+
+                        const bool onOk = instOk &&
+                            evalReplace(0xF8FFu)  == 0xF8FFu &&
+                            evalReplace(0xE0E0u)  == 0xE0E0u &&
+                            evalReplace(0xF17Cu)  == 0xF17Cu &&
+                            evalReplace(0xF033Du) == 0xF033Du &&
+                            evalReplace(0x2318u)  == 0x2318u &&
+                            evalReplace(0xAC00u)  == 0xAC00u &&
+                            evalReplace(static_cast<uint32_t>('A')) == static_cast<uint32_t>('A') &&
+                            evalReplace(0x0000u)  == 0xFFFDu &&
+                            evalReplace(0x001Fu)  == 0xFFFDu &&
+                            evalReplace(0xE999u)  == 0xFFFDu &&
+                            evalReplace(0xF8FEu)  == 0xFFFDu;
+
+                        pAct(FALSE);
+                        pSetProc(FALSE);
+                        const bool offOk = instOk &&
+                            evalReplace(0xF8FFu)  == 0xFFFDu &&
+                            evalReplace(0xE0E0u)  == 0xFFFDu &&
+                            evalReplace(0xF17Cu)  == 0xFFFDu &&
+                            evalReplace(0xF033Du) == 0xFFFDu;
+
+                        pSetProc(TRUE);
+                        pUnin();
+                        const bool restoredBytes = (std::memcmp(orig5, thunk + callSiteOff, 5) == 0);
+                        const bool postOk = restoredBytes && evalReplace(0xF8FFu) == 0xFFFDu;
+
+                        pShut();
+                        VirtualFree(thunk, 0, MEM_RELEASE);
+                        livePatchOk = preOk && initOk && instOk && onOk && offOk && postOk;
+                    }
+
+                    chromiumPuaOk = singleOk && dupRejected && badRejected && livePatchOk;
+                }
+                FreeLibrary(hHookMod);
+            }
+#endif
+        }
+        CHECK(chromiumPuaOk, "Chromium Omnibox/Views RenderText PUA call-site hook preserves Saeot symbols when ON, blocks non-Saeot PUA/ctrl & reverts cleanly");
     }
 }
 

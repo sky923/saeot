@@ -1531,3 +1531,28 @@ Firefox에서 `https://meeco.kr`(본문 및 상단 검색창 `.in_global_search`
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 96/96 PASS · x86 96/96 PASS** (Gecko PUA 브리지 보존/제외/정리 및 `SharedFontList` 포함 전 항목 통과) |
 | **실제 Firefox 162 `https://meeco.kr` 상단 검색창(`.in_global_search`) 전/후 비교** | 수정 전 `Apple [F8FF] Mac ⌘ Linux [F17C]` → 수정 후 **`Apple  Mac ⌘ Linux 🐧`** 정상 출력(`Pretendard` 본문 및 `XEIcon` 아이콘 100% 보존, 게시글 작성/제출 없이 읽기 전용 검증) |
+
+---
+
+## 64. v1.7.3 크로미움 계열 브라우저 주소표시줄(Omnibox) · 탭 제목 · Views UI 타 OS PUA 기호(``·닌텐도·리눅스 펭귄) 렌더링 해결 (`2026-12-18`)
+
+### 64.1 원인 분석
+Chrome 159·Edge 159 등 크로미움 계열 브라우저의 웹 본문에서는 ``(`U+F8FF`)·닌텐도 버튼(`U+E000..E124`)·리눅스 펭귄(`U+F17C`, `U+F033D`)이 정상 출력되지만, **주소 입력 표시줄(Omnibox)·탭 제목·북마크 바 등 Chromium Views UI**에서는 표준 유니코드 키보드 기호(`⌘⌥⌃⇧`)만 정상 출력되고 PUA 기호 전부가 깨진 물음표 다이아몬드(`◆?`, `U+FFFD` Replacement Character)로 표시되는 현상을 Chromium 소스(`ui/gfx/render_text.cc`) 및 실제 바이너리 분석으로 규명했습니다:
+- **Chromium `ui/gfx/render_text.cc::ReplaceControlCharacter()`의 Windows PUA 일괄 `U+FFFD` 치환**: Chromium Views의 모든 텍스트 렌더링 경로(`RenderText::UpdateLayoutText()`)는 텍스트가 HarfBuzz·Skia·DirectWrite에 도달하기 **이전** 단계에서 각 코드포인트에 대해 `ReplaceControlCharacter()`를 실행합니다. macOS 빌드(`#if BUILDFLAG(IS_MAC)`)에서는 `0xF8FF`(Apple 로고)를 명시 예외로 통과시키지만, Windows 빌드(`#if BUILDFLAG(IS_WIN)`)에서는 Xbox 컨트롤러 PUA 13개(`0xF093..0xF096`, `0xF108..0xF10E`, `0xEECA`, `0xEDE3`)만 예외로 통과시키고, 나머지 `u_charType(cp) == U_PRIVATE_USE_CHAR(17)` 전부를 `0xFFFD`로 강제 치환해 버렸습니다.
+- **현대 Skia `SkFontMgr_DirectWrite::onMatch()` 경로(`IDWriteFontSet1::CreateFontFace`) 보강**: 최신 Skia는 `IDWriteFontSet4::GetMatchingFonts()` → `IDWriteFontSet1::CreateFontFace()`(슬롯 24)로 기본 UI 폰트를 인스턴스화하므로 해당 슬롯에도 심볼 증강 페이스 치환을 연결해야 합니다.
+
+### 64.2 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **Chromium `RenderText::ReplaceControlCharacter` 전용 호출지점 훅 (`chromium_pua_hook`)** | ICU `u_charType`를 전역 수정하지 않고, 비샌드박스 크로미움 브라우저 코어 모듈(`chrome.dll`·`msedge.dll`·`vivaldi.dll`·`opera_browser.dll`·`whale.dll`·`brave.dll`·`chromium.dll`) 내 `ReplaceControlCharacter()`의 단일 `call u_charType` 호출 지점만 구조적 바이트코드 스캔(유일성 `matchCount==1` 게이트) + 11개 유니코드 상수 SEH 수학적 자가검증 후 W^X(`PAGE_EXECUTE_READ`) 근거리 트램펄린으로 안전 패치. `codepoint < 0xE000`은 2명령어 직행 패스트패스, `>= 0xE000`은 새옷 활성 중 명시적 Saeot PUA 기호 75종에 한해 `U_OTHER_SYMBOL(27)`을 반환하고 모든 제어 문자·비-Saeot PUA는 100% 순정 `u_charType`에 위임. `HKCU\Software\saeot\ChromiumRvaCache`에 빌드별 RVA를 캐시해 재실행 시 `<0.1ms`(2페이지 접근), 최초 신버전 실행 시에도 1MB 순차 파일 스캔 백그라운드 워커로 브라우저 워킹셋 오염 0. 새옷 OFF 시 즉시 순정 복귀 및 언로드/제거 시 원본 4바이트 `rel32` 원자적 복원·캐시 정리 | `src/hook/chromium_pua_hook.h`, `src/hook/chromium_pua_hook.cpp`, `src/hook/dllmain.cpp`, `src/common/saeot_process_probe.cpp`, `src/setup/setup_core.cpp`, `CMakeLists.txt` |
+| **`IDWriteFontSet1::CreateFontFace` 훅 추가** | `HookFactoryVTableOnce`에 `IDWriteFontSet1::CreateFontFace`(슬롯 24) 후킹을 추가해 Skia `onMatch()` 경로에서도 기본 UI/Omnibox 폰트가 심볼 보강 미러를 즉시 사용하도록 보강(WPF/Gecko/샌드박스 안전 제외 유지) | `src/hook/dwrite_hook.cpp` |
+| **자동화 회귀 테스트 추가** | `tests/saeot_tests.cpp`에 구조적 스캐너(유일 매칭·중복 거부·손상 거부) 및 실시간 호출 지점 패치/패스트패스/슬로우패스/비-Saeot PUA·제어문자 보존/ON·OFF 전환/바이트 단위 언패치 복원 테스트 추가 | `tests/saeot_tests.cpp` |
+
+### 64.3 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 98/98 PASS · x86 98/98 PASS** — Chromium `RenderText` PUA 호출지점 스캐너·패치·ON/OFF·언패치 포함 전 항목 100% 통과 |
+| **실제 Chrome 159 & Edge 159 주소표시줄(Omnibox) · 탭 제목 시각 실증** | Chrome 159(`chrome.dll` 63ms 최초 스캔 → `HKCU` 캐시 히트) & Edge 159(`msedge.dll` 40ms) **모두** 탭 제목(`Apple  Mac ⌘ Nin Ⓐ Tux 🐧`) 및 주소표시줄(`Apple  Mac ⌘⌥⌃⇧ Nin ⒶⒷⓍⓎ Tux 🐧 🐧 NonSaeot:◆?`)에서 Saeot 기호 전종 선명 출력 + 비-Saeot PUA(`U+E999`) 순정 `◆?` 유지 실증 |
+| **WPF(`RaiDrive`) 호환성 재검증** | 신규 `saeot_hook64.dll` 주입 상태에서 `.NET 4.8` & `.NET 8.0` WPF `FontUri` 순정 유지 · `EXIT=0` 재확인 |

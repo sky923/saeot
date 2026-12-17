@@ -3194,6 +3194,24 @@ static void TrySubstituteSymbolAugmentedFontFace5(IDWriteFontFace5*& inOutFace5,
     }
 }
 
+struct TagFontSet1CreateFace {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontSet1* self,
+        UINT32 listIndex,
+        IDWriteFontFace5** fontFace)
+    {
+        HRESULT hr = orig(self, listIndex, fontFace);
+        if (SUCCEEDED(hr) && fontFace && *fontFace) {
+            HookFontFaceVTableIfNew(*fontFace);
+            TrySubstituteSymbolAugmentedFontFace5(*fontFace, self);
+        }
+        return hr;
+    }
+};
+using TblFontSet1CreateFace = VTableSlotTable<
+    TagFontSet1CreateFace, HRESULT, IDWriteFontSet1*, UINT32, IDWriteFontFace5**>;
+
 struct TagFontResourceCreateFace {
     template <typename OrigFn>
     static HRESULT Call(
@@ -3591,12 +3609,33 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
 
     IDWriteFactory3* fac3 = nullptr;
     if (SUCCEEDED(fac0->QueryInterface(__uuidof(IDWriteFactory3), reinterpret_cast<void**>(&fac3))) && fac3) {
-        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
-        void** vtbl = *reinterpret_cast<void***>(fac3);
-        // slot 31 = IDWriteFactory3::CreateGlyphRunAnalysis
-        // slot 32 = IDWriteFactory3::CreateCustomRenderingParams
-        TblCreateAnalysis3::HookLocked(vtbl[31]);
-        TblCreateCustomParams3::HookLocked(vtbl[32]);
+        {
+            std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+            void** vtbl = *reinterpret_cast<void***>(fac3);
+            // slot 31 = IDWriteFactory3::CreateGlyphRunAnalysis
+            // slot 32 = IDWriteFactory3::CreateCustomRenderingParams
+            TblCreateAnalysis3::HookLocked(vtbl[31]);
+            TblCreateCustomParams3::HookLocked(vtbl[32]);
+        }
+        // Also probe & hook IDWriteFontSet1::CreateFontFace (slot 24) so Skia's modern
+        // SkFontMgr_DirectWrite::onMatch (IDWriteFontSet4::GetMatchingFonts -> CreateFontFace)
+        // receives symbol-augmented mirrors for primary UI/Omnibox fonts immediately!
+        {
+            FontFallbackTlsGuard fsGuard;
+            IDWriteFontSet* sysFs = nullptr;
+            if (SUCCEEDED(fac3->GetSystemFontSet(&sysFs)) && sysFs) {
+                IDWriteFontSet1* sysFs1 = nullptr;
+                if (SUCCEEDED(sysFs->QueryInterface(__uuidof(IDWriteFontSet1), reinterpret_cast<void**>(&sysFs1))) && sysFs1) {
+                    std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                    void** fs1Vtbl = *reinterpret_cast<void***>(sysFs1);
+                    // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h:
+                    // IUnknown(3) + IDWriteFontSet(10) + 11 = slot 24 = IDWriteFontSet1::CreateFontFace
+                    if (fs1Vtbl) TblFontSet1CreateFace::HookLocked(fs1Vtbl[24]);
+                    sysFs1->Release();
+                }
+                sysFs->Release();
+            }
+        }
         fac3->Release();
     }
 
@@ -3745,6 +3784,7 @@ void UninstallDirectWriteHooks() {
         std::lock_guard<std::mutex> lock(g_vtableHookMutex);
         // Phase 1: Batch-disable ALL DirectWrite hooks atomically in ONE MH_ApplyQueued() call
         // while keeping orig pointers valid so any concurrent thread mid-thunk completes safely!
+        TblFontSet1CreateFace::QueueDisableAllLocked();
         TblFontResourceCreateFace::QueueDisableAllLocked();
         TblFontFaceRefCreateSim::QueueDisableAllLocked();
         TblFontFaceRefCreate::QueueDisableAllLocked();
@@ -3786,6 +3826,7 @@ void UninstallDirectWriteHooks() {
         MH_ApplyQueued();
 
         // Phase 2: Remove hooks and clear tracking tables
+        TblFontSet1CreateFace::RemoveAllLocked();
         TblFontResourceCreateFace::RemoveAllLocked();
         TblFontFaceRefCreateSim::RemoveAllLocked();
         TblFontFaceRefCreate::RemoveAllLocked();

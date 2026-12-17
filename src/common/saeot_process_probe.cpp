@@ -497,9 +497,12 @@ uint32_t ClassifyModuleName(const std::wstring& modLower) noexcept {
         f |= kFontModQt;
     }
 
-    // Chromium / Edge / Electron / CEF / WebView2 / QtWebEngine / NW.js / Skia
+    // Chromium / Edge / Brave / Vivaldi / Opera / Whale / Electron / CEF / WebView2 / QtWebEngine / NW.js / Skia
     if (modLower == L"chrome.dll" || modLower == L"chrome_elf.dll" ||
         modLower == L"msedge.dll" || modLower == L"msedge_elf.dll" ||
+        modLower == L"vivaldi.dll" || modLower == L"opera_browser.dll" || modLower == L"opera_elf.dll" ||
+        modLower == L"whale.dll" || modLower == L"whale_elf.dll" ||
+        modLower == L"brave.dll" || modLower == L"chromium.dll" ||
         modLower == L"libcef.dll" || modLower == L"nw.dll" ||
         modLower == L"webview2loader.dll" || modLower == L"embeddedbrowserwebview.dll" ||
         StartsWith(modLower, L"qt5webenginecore") || StartsWith(modLower, L"qt6webenginecore") ||
@@ -643,6 +646,13 @@ static bool HasChromiumCoreModuleLoaded() noexcept {
         L"chrome_elf.dll",
         L"msedge.dll",
         L"msedge_elf.dll",
+        L"vivaldi.dll",
+        L"opera_browser.dll",
+        L"opera_elf.dll",
+        L"whale.dll",
+        L"whale_elf.dll",
+        L"brave.dll",
+        L"chromium.dll",
         L"libcef.dll",
         L"qt6webenginecore.dll",
         L"qt5webenginecore.dll",
@@ -730,7 +740,14 @@ bool IsCurrentProcessCigChromiumBrowser() noexcept {
         L"chrome.dll",
         L"chrome_elf.dll",
         L"msedge.dll",
-        L"msedge_elf.dll"
+        L"msedge_elf.dll",
+        L"vivaldi.dll",
+        L"opera_browser.dll",
+        L"opera_elf.dll",
+        L"whale.dll",
+        L"whale_elf.dll",
+        L"brave.dll",
+        L"chromium.dll"
     };
     for (const wchar_t* mod : kCigBrowserMods) {
         if (GetModuleHandleW(mod) != nullptr) {

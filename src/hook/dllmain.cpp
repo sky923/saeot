@@ -1,6 +1,7 @@
 #include "hook_state.h"
 #include "gdi_hook.h"
 #include "dwrite_hook.h"
+#include "chromium_pua_hook.h"
 #include "d2d_gdiplus_hook.h"
 #include "titlebar_hook.h"
 #include "process_hook.h"
@@ -71,7 +72,8 @@ static bool AnyLazyFontModuleNeedsHook() noexcept {
         (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll") != nullptr) ||
         (allowD2D && !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")  != nullptr) ||
         (!IsGdiPlusHookInstalled()         && GetModuleHandleW(L"gdiplus.dll")    != nullptr) ||
-        (!IsScriptTextOutHookInstalled()   && GetModuleHandleW(L"usp10.dll")      != nullptr);
+        (!IsScriptTextOutHookInstalled()   && GetModuleHandleW(L"usp10.dll")      != nullptr) ||
+        (!IsChromiumRenderTextPuaHookInstalled() && IsChromiumRenderTextHostModuleLoaded());
 }
 
 static void TryInstallLazyModuleHooks(bool nonBlocking) {
@@ -118,6 +120,9 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
     }
     if (queuedAny) {
         MH_ApplyQueued();
+    }
+    if (!IsChromiumRenderTextPuaHookInstalled() && IsChromiumRenderTextHostModuleLoaded()) {
+        InstallChromiumRenderTextPuaHook();
     }
     InvalidateRuntimeEngineCache();
     SetHookTlsFlag(HookTlsFlag::InLazyModuleHook, false);
@@ -178,7 +183,11 @@ static VOID CALLBACK OnLdrDllNotification(
     };
 
     // Invalidate cached Chromium/Skia, WPF, and Safe Font-Only (CEF/GPU overlay) runtime detection
-    if (eqI(L"chrome.dll") || eqI(L"msedge.dll") || eqI(L"libcef.dll") ||
+    const bool isChromiumBrowserDll =
+        eqI(L"chrome.dll") || eqI(L"msedge.dll") || eqI(L"vivaldi.dll") ||
+        eqI(L"opera_browser.dll") || eqI(L"whale.dll") || eqI(L"brave.dll") ||
+        eqI(L"chromium.dll");
+    if (isChromiumBrowserDll || eqI(L"libcef.dll") ||
         eqI(L"qt6webenginecore.dll") || eqI(L"qt5webenginecore.dll") ||
         eqI(L"nw.dll") || eqI(L"skia.dll") ||
         eqI(L"wpfgfx_cor3.dll") || eqI(L"wpfgfx_v0400.dll") || eqI(L"wpfgfx_v0300.dll") ||
@@ -190,7 +199,7 @@ static VOID CALLBACK OnLdrDllNotification(
         InvalidateRuntimeEngineCache();
     }
 
-    if (eqI(L"dwrite.dll") || eqI(L"dwritecore.dll") ||
+    if (isChromiumBrowserDll || eqI(L"dwrite.dll") || eqI(L"dwritecore.dll") ||
         eqI(L"d2d1.dll") || eqI(L"gdiplus.dll") || eqI(L"usp10.dll")) {
         // If the current thread is already inside Hook_LoadLibraryExW, the outermost LoadLibraryExW
         // call will install hooks synchronously the instant LdrLoadDll releases the loader lock —
@@ -421,6 +430,9 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     if (AnyLazyFontModuleNeedsHook()) {
         TryInstallLazyModuleHooks(/*nonBlocking=*/false);
     }
+    if (!standaloneMode) {
+        InstallChromiumRenderTextPuaHook();
+    }
 
     state.SyncEngineConfig();
     if (!standaloneMode) {
@@ -454,6 +466,7 @@ static void ShutdownAllHooksInternal() {
     UninstallProcessHooks();
     UninstallTitlebarHooks();
     UninstallGdiPlusHooks();
+    UninstallChromiumRenderTextPuaHook();
     UninstallDirect2DHooks();
     UninstallDirectWriteHooks();
     UninstallGdiHooks();
@@ -487,6 +500,10 @@ extern "C" {
 #pragma comment(linker, "/export:SaeotSetStandaloneActive=_SaeotSetStandaloneActive@4")
 #pragma comment(linker, "/export:SaeotSetProcessEnabled=_SaeotSetProcessEnabled@4")
 #pragma comment(linker, "/export:SaeotIsCircuitBroken=_SaeotIsCircuitBroken@0")
+#pragma comment(linker, "/export:SaeotTestChromiumPuaScanCode=_SaeotTestChromiumPuaScanCode@24")
+#pragma comment(linker, "/export:SaeotTestChromiumPuaScanPe=_SaeotTestChromiumPuaScanPe@16")
+#pragma comment(linker, "/export:SaeotTestChromiumPuaInstallSite=_SaeotTestChromiumPuaInstallSite@8")
+#pragma comment(linker, "/export:SaeotTestChromiumPuaUninstall=_SaeotTestChromiumPuaUninstall@0")
 #endif
 
 __declspec(dllexport) BOOL WINAPI SaeotHookInit(BOOL standaloneMode) {
@@ -508,6 +525,36 @@ __declspec(dllexport) void WINAPI SaeotSetProcessEnabled(BOOL enabled) {
 
 __declspec(dllexport) BOOL WINAPI SaeotIsCircuitBroken() {
     return saeot::hook::GetHookState().processCircuitBroken.load(std::memory_order_acquire) ? TRUE : FALSE;
+}
+
+__declspec(dllexport) BOOL WINAPI SaeotTestChromiumPuaScanCode(
+    const BYTE* textBytes, UINT32 textSize, UINT32 textRva,
+    UINT32* outCallRva, UINT32* outTargetRva, UINT32* outMatches)
+{
+    auto res = saeot::hook::FindChromiumRenderTextCharTypeCallSiteInCode(textBytes, textSize, textRva);
+    if (outCallRva)   *outCallRva   = res.callSiteRva;
+    if (outTargetRva) *outTargetRva = res.targetRva;
+    if (outMatches)   *outMatches   = res.matchCount;
+    return res.found ? TRUE : FALSE;
+}
+
+__declspec(dllexport) BOOL WINAPI SaeotTestChromiumPuaScanPe(
+    LPCWSTR pePath, UINT32* outCallRva, UINT32* outTargetRva, UINT32* outMatches)
+{
+    if (!pePath) return FALSE;
+    auto res = saeot::hook::FindChromiumRenderTextCharTypeCallSiteInPeFile(pePath);
+    if (outCallRva)   *outCallRva   = res.callSiteRva;
+    if (outTargetRva) *outTargetRva = res.targetRva;
+    if (outMatches)   *outMatches   = res.matchCount;
+    return res.found ? TRUE : FALSE;
+}
+
+__declspec(dllexport) BOOL WINAPI SaeotTestChromiumPuaInstallSite(BYTE* callSite, void* origCharType) {
+    return saeot::hook::InstallChromiumRenderTextPuaHookForTestSite(callSite, origCharType) ? TRUE : FALSE;
+}
+
+__declspec(dllexport) void WINAPI SaeotTestChromiumPuaUninstall() {
+    saeot::hook::UninstallChromiumRenderTextPuaHook();
 }
 
 // Exported CBT hook callback for clean desktop GUI injection via SetWindowsHookExW(WH_CBT, ...)
