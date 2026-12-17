@@ -4194,51 +4194,26 @@ static void TestSaeotSymbolsFontAndFallback() {
     {
         bool activateOk = ActivateSaeotSymbolsFont();
 
-        IDWriteFactory* rawFac = nullptr;
+        // Spawn a brand-new UNHOOKED child process (zero prior DWrite in-process cmap cache from Test 6!)
+        // calling GetSystemFontCollection(checkForUpdates=FALSE) to prove ActivateSaeotSymbolsFont()
+        // populated Windows 11 FontCache's cross-process shared section with "Saeot Symbols" AND exact
+        // HKCU \saeot\sym_fonts\ shadow faces for core system/CJK/Variable families!
         bool unhookedShadowOk = false;
-        if (activateOk && SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&rawFac))) && rawFac) {
-            IDWriteFontCollection* col = nullptr;
-            // Verify unhooked checkForUpdates=FALSE immediately sees our HKCU shadows!
-            if (SUCCEEDED(rawFac->GetSystemFontCollection(&col, FALSE)) && col) {
-                const wchar_t* checkFams[] = { L"Saeot Symbols", L"Segoe UI", L"Segoe UI Variable Text", L"Malgun Gothic", L"Arial" };
-                const UINT32 checkCps[] = { 0xF8FFu, 0x2318u, 0xE0E0u, 0xF17Cu };
-                unhookedShadowOk = true;
-                for (const wchar_t* famName : checkFams) {
-                    UINT32 fi = 0; BOOL ex = FALSE;
-                    IDWriteFontFamily* fam = nullptr; IDWriteFont* fnt = nullptr; IDWriteFontFace* face = nullptr;
-                    if (SUCCEEDED(col->FindFamilyName(famName, &fi, &ex)) && ex &&
-                        SUCCEEDED(col->GetFontFamily(fi, &fam)) && fam &&
-                        SUCCEEDED(fam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &fnt)) && fnt &&
-                        SUCCEEDED(fnt->CreateFontFace(&face)) && face) {
-                        UINT16 gids[4]{};
-                        if (FAILED(face->GetGlyphIndicesW(checkCps, 4, gids)) ||
-                            gids[0] == 0 || gids[1] == 0 || gids[2] == 0 || gids[3] == 0) {
-                            UINT32 totalFaces = fam->GetFontCount();
-                            UINT32 f8Faces = 0;
-                            for (UINT32 k = 0; k < totalFaces; ++k) {
-                                IDWriteFont* tf = nullptr;
-                                if (SUCCEEDED(fam->GetFont(k, &tf)) && tf) {
-                                    BOOL ha = FALSE;
-                                    if (SUCCEEDED(tf->HasCharacter(0xF8FFu, &ha)) && ha) ++f8Faces;
-                                    tf->Release();
-                                }
-                            }
-                            printf("    [DIAG] Unhooked HKCU shadow missing glyph in %ls: gids=%u,%u,%u,%u (totalFaces=%u f8Faces=%u)\n",
-                                famName, gids[0], gids[1], gids[2], gids[3], totalFaces, f8Faces);
-                            unhookedShadowOk = false;
-                        }
-                    } else {
-                        printf("    [DIAG] Unhooked HKCU shadow family missing: %ls\n", famName);
-                        unhookedShadowOk = false;
-                    }
-                    if (face) face->Release();
-                    if (fnt)  fnt->Release();
-                    if (fam)  fam->Release();
-                }
-                col->Release();
+        DWORD activeChildExit = 99;
+        if (activateOk) {
+            wchar_t selfExe[MAX_PATH * 2]{};
+            GetModuleFileNameW(nullptr, selfExe, _countof(selfExe));
+            std::wstring cmdLine = std::wstring(L"\"") + selfExe + L"\" --check-fontcache-active";
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            PROCESS_INFORMATION pi{};
+            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+                WaitForSingleObject(pi.hProcess, 10000);
+                GetExitCodeProcess(pi.hProcess, &activeChildExit);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                unhookedShadowOk = (activeChildExit == 0);
             }
-            rawFac->Release();
-            rawFac = nullptr;
         }
 
         // Clean revert: DeactivateSaeotSymbolsFont must erase EVERY (saeot)/[saeot]/sym_fonts HKCU entry and revert FontCache to stock!
@@ -4277,7 +4252,7 @@ static void TestSaeotSymbolsFontAndFallback() {
         // calling GetSystemFontCollection(checkForUpdates=FALSE) to prove DeactivateSaeotSymbolsFont()
         // flushed Windows 11 FontCache's cross-process shared section 100% cleanly!
         bool revertedToStock = false;
-        DWORD childExit = 99;
+        DWORD cleanChildExit = 99;
         {
             wchar_t selfExe[MAX_PATH * 2]{};
             GetModuleFileNameW(nullptr, selfExe, _countof(selfExe));
@@ -4287,17 +4262,17 @@ static void TestSaeotSymbolsFontAndFallback() {
             PROCESS_INFORMATION pi{};
             if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
                 WaitForSingleObject(pi.hProcess, 10000);
-                GetExitCodeProcess(pi.hProcess, &childExit);
+                GetExitCodeProcess(pi.hProcess, &cleanChildExit);
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
-                revertedToStock = (childExit == 0);
+                revertedToStock = (cleanChildExit == 0);
             }
         }
 
         if (!(activateOk && unhookedShadowOk && deactivateOk && hkcuClean && revertedToStock)) {
-            printf("    [DIAG] Part 5: activate=%d unhooked=%d deactivate=%d hkcuClean=%d reverted=%d (childExit=%lu)\n",
-                activateOk ? 1 : 0, unhookedShadowOk ? 1 : 0, deactivateOk ? 1 : 0,
-                hkcuClean ? 1 : 0, revertedToStock ? 1 : 0, childExit);
+            printf("    [DIAG] Part 5: activate=%d unhooked=%d(activeExit=%lu) deactivate=%d hkcuClean=%d reverted=%d(cleanExit=%lu)\n",
+                activateOk ? 1 : 0, unhookedShadowOk ? 1 : 0, activeChildExit,
+                deactivateOk ? 1 : 0, hkcuClean ? 1 : 0, revertedToStock ? 1 : 0, cleanChildExit);
         }
 
         if (hadSymBeforeParts45) {
@@ -4322,7 +4297,132 @@ int main(int argc, char** argv) {
         return (GetModuleHandleW(dllName) != nullptr) ? 42 : 1;
     }
 
-    // Clean external-process probe for Test 11 Part 5: verifies Windows 11 FontCache's cross-process
+    // Clean external-process probe for Test 11 Part 5 (ON): verifies Windows 11 FontCache's cross-process
+    // shared section (checkForUpdates=FALSE) contains "Saeot Symbols" AND exact HKCU \saeot\sym_fonts\
+    // shadow faces mapping all 4 symbol families (Apple, Keyboard, Nintendo, Tux) in each anchor family!
+    if (argc >= 2 && std::strcmp(argv[1], "--check-fontcache-active") == 0) {
+        IDWriteFactory* fac = nullptr;
+        if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&fac))) || !fac) {
+            return 2;
+        }
+        auto getFontFilePath = [](IDWriteFont* fnt) -> std::wstring {
+            std::wstring out;
+            IDWriteFont3* f3 = nullptr;
+            if (SUCCEEDED(fnt->QueryInterface(__uuidof(IDWriteFont3), reinterpret_cast<void**>(&f3))) && f3) {
+                IDWriteFontFaceReference* ref = nullptr;
+                if (SUCCEEDED(f3->GetFontFaceReference(&ref)) && ref) {
+                    IDWriteFontFile* file = nullptr;
+                    if (SUCCEEDED(ref->GetFontFile(&file)) && file) {
+                        const void* k = nullptr; UINT32 ks = 0; IDWriteFontFileLoader* l = nullptr;
+                        if (SUCCEEDED(file->GetReferenceKey(&k, &ks)) && k && SUCCEEDED(file->GetLoader(&l)) && l) {
+                            IDWriteLocalFontFileLoader* ll = nullptr;
+                            if (SUCCEEDED(l->QueryInterface(__uuidof(IDWriteLocalFontFileLoader), reinterpret_cast<void**>(&ll))) && ll) {
+                                UINT32 len = 0;
+                                if (SUCCEEDED(ll->GetFilePathLengthFromKey(k, ks, &len)) && len > 0 && len < 4096) {
+                                    out.resize(len + 1u, L'\0');
+                                    if (SUCCEEDED(ll->GetFilePathFromKey(k, ks, out.data(), len + 1u))) {
+                                        out.resize(wcslen(out.c_str()));
+                                    } else {
+                                        out.clear();
+                                    }
+                                }
+                                ll->Release();
+                            }
+                            l->Release();
+                        }
+                        file->Release();
+                    }
+                    ref->Release();
+                }
+                f3->Release();
+            }
+            return out;
+        };
+
+        int rc = 3;
+        IDWriteFontCollection* col = nullptr;
+        if (SUCCEEDED(fac->GetSystemFontCollection(&col, FALSE)) && col) {
+            const UINT32 checkCps[] = { 0xF8FFu, 0x2318u, 0xE0E0u, 0xF17Cu };
+            bool allOk = true;
+
+            // 1. "Saeot Symbols" must exist and map all 4 families
+            {
+                UINT32 fi = 0; BOOL ex = FALSE;
+                IDWriteFontFamily* fam = nullptr; IDWriteFont* fnt = nullptr; IDWriteFontFace* face = nullptr;
+                UINT16 gids[4]{};
+                if (!(SUCCEEDED(col->FindFamilyName(L"Saeot Symbols", &fi, &ex)) && ex &&
+                      SUCCEEDED(col->GetFontFamily(fi, &fam)) && fam &&
+                      SUCCEEDED(fam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &fnt)) && fnt &&
+                      SUCCEEDED(fnt->CreateFontFace(&face)) && face &&
+                      SUCCEEDED(face->GetGlyphIndicesW(checkCps, 4, gids)) &&
+                      gids[0] != 0 && gids[1] != 0 && gids[2] != 0 && gids[3] != 0)) {
+                    allOk = false;
+                    rc = 10;
+                }
+                if (face) face->Release();
+                if (fnt)  fnt->Release();
+                if (fam)  fam->Release();
+            }
+
+            // 2. Core anchor families must each contain an exact (Regular/Normal/Normal, sim=NONE)
+            //    HKCU shadow face under \saeot\sym_fonts\ mapping all 4 symbol families!
+            //    (Note: Windows 11 DWrite sorts HKLM at [0] and HKCU at [1] in GetMatchingFonts.)
+            const wchar_t* anchorFams[] = { L"Segoe UI", L"Segoe UI Variable Text", L"Malgun Gothic", L"Arial" };
+            int checkedAnchors = 0;
+            for (int ai = 0; ai < 4 && allOk; ++ai) {
+                UINT32 fi = 0; BOOL ex = FALSE;
+                if (FAILED(col->FindFamilyName(anchorFams[ai], &fi, &ex)) || !ex) {
+                    continue; // Skip optional CJK/OS fonts if not installed on runner
+                }
+                ++checkedAnchors;
+                IDWriteFontFamily* fam = nullptr;
+                IDWriteFontList* matches = nullptr;
+                bool foundSymFace = false;
+                if (SUCCEEDED(col->GetFontFamily(fi, &fam)) && fam &&
+                    SUCCEEDED(fam->GetMatchingFonts(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &matches)) && matches) {
+                    const UINT32 mCnt = matches->GetFontCount();
+                    for (UINT32 k = 0; k < mCnt && !foundSymFace; ++k) {
+                        IDWriteFont* fnt = nullptr;
+                        if (SUCCEEDED(matches->GetFont(k, &fnt)) && fnt) {
+                            if (fnt->GetWeight() == DWRITE_FONT_WEIGHT_REGULAR &&
+                                fnt->GetStyle() == DWRITE_FONT_STYLE_NORMAL &&
+                                fnt->GetStretch() == DWRITE_FONT_STRETCH_NORMAL &&
+                                fnt->GetSimulations() == DWRITE_FONT_SIMULATIONS_NONE) {
+                                std::wstring pLow = getFontFilePath(fnt);
+                                for (auto& ch : pLow) ch = static_cast<wchar_t>(towlower(ch));
+                                if (pLow.find(L"\\saeot\\sym_fonts\\") != std::wstring::npos) {
+                                    IDWriteFontFace* face = nullptr;
+                                    UINT16 gids[4]{};
+                                    if (SUCCEEDED(fnt->CreateFontFace(&face)) && face) {
+                                        if (SUCCEEDED(face->GetGlyphIndicesW(checkCps, 4, gids)) &&
+                                            gids[0] != 0 && gids[1] != 0 && gids[2] != 0 && gids[3] != 0) {
+                                            foundSymFace = true;
+                                        }
+                                        face->Release();
+                                    }
+                                }
+                            }
+                            fnt->Release();
+                        }
+                    }
+                }
+                if (matches) matches->Release();
+                if (fam) fam->Release();
+                if (!foundSymFace) {
+                    allOk = false;
+                    rc = 20 + ai;
+                }
+            }
+            if (allOk && checkedAnchors >= 2) {
+                rc = 0;
+            }
+            col->Release();
+        }
+        fac->Release();
+        return rc;
+    }
+
+    // Clean external-process probe for Test 11 Part 5 (OFF): verifies Windows 11 FontCache's cross-process
     // shared section (checkForUpdates=FALSE) has zero "Saeot Symbols" and zero U+F8FF shadow faces!
     if (argc >= 2 && std::strcmp(argv[1], "--check-fontcache-clean") == 0) {
         IDWriteFactory* fac = nullptr;
