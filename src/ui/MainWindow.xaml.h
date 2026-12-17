@@ -19,7 +19,11 @@ struct MainWindow : MainWindowT<MainWindow> {
     void ShowPostUpgradeReport(const saeot::PendingUpgradeReport& report);
     void AllowRealClose() noexcept { m_allowRealClose = true; }
 
-    // Navigation & Rendering events
+    // Responsive resize & Navigation events
+    void OnRootGridSizeChanged(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
+    void OnContentHostSizeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
     void OnNavSelectionChanged(winrt::Microsoft::UI::Xaml::Controls::NavigationView const&,
                                winrt::Microsoft::UI::Xaml::Controls::NavigationViewSelectionChangedEventArgs const& args);
     void OnPreviewFrameSizeChanged(winrt::Windows::Foundation::IInspectable const&,
@@ -109,6 +113,7 @@ struct MainWindow : MainWindowT<MainWindow> {
 private:
     HWND GetHwnd() const noexcept;
     void ConfigureWindowChrome();
+    void ApplyResponsiveLayout(double contentWidth);
     void SelectPage(saeot::ui::UiNavPage page);
     void SyncControlsFromEditingConfig();
     void RefreshHeroAndBadges();
@@ -119,6 +124,7 @@ private:
 
     // Update page state machine (single-source-of-truth via EvaluateUpdateDialogPolicy)
     saeot::UpdateDialogPolicy BuildUpdatePolicy() const;
+    void SyncCachedUpdateFromBackend();
     void SyncUpdatePageUi();
     void StartUpdateCheck(bool isInitial);
     void StartUpgradeFlow();
@@ -140,6 +146,9 @@ private:
     bool m_allowRealClose = false;
     bool m_syncingUi = true; // Stay true during InitializeComponent() so early Slider/Combo events never read unconstructed siblings!
     saeot::ui::UiNavPage m_currentPage = saeot::ui::UiNavPage::Rendering;
+
+    // Responsive layout breakpoint tracking
+    int m_lastCompactTier = -1;
 
     // Live preview cache
     int   m_lastPrevW = 0;

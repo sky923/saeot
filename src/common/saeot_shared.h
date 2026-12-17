@@ -19,13 +19,13 @@ constexpr wchar_t kServiceDisplayName[]  = L"saeot (새옷) macOS Font Rendering
 constexpr wchar_t kTrayWindowClass[]     = L"SaeotTrayControllerClass";
 constexpr wchar_t kDataDirSubpath[]      = L"saeot";
 #ifndef SAEOT_FULL_VERSION_W
-#define SAEOT_FULL_VERSION_W L"1.6.0-beta.1"
+#define SAEOT_FULL_VERSION_W L"1.6.0"
 #endif
 #ifndef SAEOT_BUILD_CHANNEL_W
-#define SAEOT_BUILD_CHANNEL_W L"beta"
+#define SAEOT_BUILD_CHANNEL_W L"release"
 #endif
 #ifndef SAEOT_IS_BETA_BUILD
-#define SAEOT_IS_BETA_BUILD 1
+#define SAEOT_IS_BETA_BUILD 0
 #endif
 constexpr wchar_t kAppVersionW[]         = SAEOT_FULL_VERSION_W;
 constexpr wchar_t kAppBuildChannelW[]    = SAEOT_BUILD_CHANNEL_W;

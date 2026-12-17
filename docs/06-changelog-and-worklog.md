@@ -1291,3 +1291,23 @@ flowchart LR
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 76/76 PASS · x86 76/76 PASS** (WinUI 3 `asInvoker` + `Microsoft.UI.Xaml` SxS 매니페스트 검증, `setup_core` CLI/경로 안전성 검증, `x64`/`x86` `MainWindow`·`SetupWindow` 실구동 및 Per-Monitor V2 DPI 스크린샷 검증 완료) |
+
+---
+
+## 54. v1.6.0 정식 릴리즈 — WinUI 3 반응형 UI·다국어 버튼 줄바꿈·광학 미세 조정 가이드·트레이 메뉴 간소화 및 백그라운드 업데이트 알림 (`2026-12-17`)
+
+### 54.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **다국어 버튼·텍스트 잘림 완전 해소 (`WrapPanel` + 자동 줄바꿈)** | 커스텀 WinUI 3 `SaeotWinUI.WrapPanel` 컨트롤(`MeasureOverride`/`ArrangeOverride`)을 도입하고 모든 설정창·설치 마법사·업그레이드 완료 대화상자의 버튼에 `TextWrapping="Wrap"` 래퍼(`SetButtonLabel`)와 토글 헤더 래퍼(`SetToggleHeader`)를 적용해 언어별 문장 길이 차이로 버튼 문자열이 잘리지 않도록 개선 | `src/ui/WrapPanel.idl`, `src/ui/WrapPanel.h`, `src/ui/WrapPanel.cpp`, `src/ui/MainWindow.xaml*`, `src/ui/SetupWindow.xaml*`, `src/ui/SaeotWinUI.vcxproj` |
+| **반응형 설정창 리사이즈 대응 (`Auto` 네비게이션 + 3단계 그리드 리플로우)** | `NavigationView`를 `PaneDisplayMode="Auto"`(`Expanded` ≥ 820dp / `Compact` 아이콘 레일 460~819dp)로 전환하고 창 너비에 따라 2열 ↔ 1열 자동 전환, `EBDT`·`진단` 테이블 가로 스크롤 보호, `진단` 툴바·추적 로그 토글 행 분리 및 최소 창 크기(`PreferredMinimumWidth/Height`) 적용 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp` |
+| **광학 미세 조정 알기 쉬운 항목명 및 상세 부연설명 카드화** | 기존 키 누락(`gui.lbl.stem` 등)을 해소하고 4개 광학 항목(**획 굵기 보강**, **감마 곡선**, **라이트 모드 글자 대비**, **다크 모드 글자 대비**)을 각각 알기 쉬운 제목·실시간 수치 배지·슬라이더·상세 동작 설명이 포함된 카드로 구성(한/영 `saeot_i18n.cpp` 및 `lang/*.lang` 완비) | `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang`, `src/ui/MainWindow.xaml*` |
+| **트레이 메뉴 간소화 및 설정창 오픈 시 백그라운드 업데이트 탭 알림** | 시스템 트레이 메뉴의 `설정 및 미리보기...`를 `설정`으로 변경하고 진단·약관·긴급복구·일시중지 메뉴를 제거(상태 헤더 · `설정` · 업데이트 시 `업데이트(vX.Y.Z)...` · `새옷 완전히 끄기`로 정돈, `Ctrl+Alt+Shift+F12` 단축키 유지). 설정창 오픈 시 비차단 백그라운드 업데이트 체크를 자동 수행하고 새 버전 존재 시 좌측 **업데이트** 탭에 `AttentionValueInfoBadgeStyle` 배지와 툴팁을 즉시 표시하며 탭 진입 시 대기 없이 바로 결과 반영 | `src/ui/TrayBackend.cpp`, `src/ui/MainWindow.xaml*`, `src/common/saeot_i18n.cpp` |
+| **WinUI 3 정식 릴리즈 (`v1.6.0`) 통합 배포 및 i18n 회귀 검증** | `v1.6.0-beta.1` WinUI 3 전면 개편과 반응형·사용성 개선을 `master` 정식 릴리즈(`v1.6.0`)로 승격하고, WinUI 3 UI 전체 `i18n` 키 누락을 원천 차단하는 자동화 테스트(77개) 및 README·보안·GitHub Pages 안정판 링크 갱신 | `CMakeLists.txt`, `src/common/saeot_shared.h`, `scripts/build.ps1`, `tests/saeot_tests.cpp`, `README*.md`, `SECURITY.md`, `docs-site/*` |
+
+### 54.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 77/77 PASS · x86 77/77 PASS** (WinUI 3 UI `i18n` 키 351개 0건 누락 자동 검증, 광학 미세 조정 카드·반응형 리사이즈(`1060dp`/`580dp`/`480dp`) 라이브 캡처 검증 완료) |

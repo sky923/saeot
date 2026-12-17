@@ -29,6 +29,25 @@ inline hstring W2H(const std::wstring& s) {
     return hstring(s);
 }
 
+void SetSetupButtonLabel(Button const& btn, const std::wstring& text) {
+    if (!btn) return;
+    TextBlock tb;
+    tb.Text(W2H(text));
+    tb.TextWrapping(TextWrapping::Wrap);
+    tb.TextAlignment(TextAlignment::Center);
+    tb.HorizontalAlignment(HorizontalAlignment::Center);
+    tb.VerticalAlignment(VerticalAlignment::Center);
+    btn.Content(tb);
+}
+
+void SetCheckBoxLabel(CheckBox const& cb, const std::wstring& text) {
+    if (!cb) return;
+    TextBlock tb;
+    tb.Text(W2H(text));
+    tb.TextWrapping(TextWrapping::Wrap);
+    cb.Content(tb);
+}
+
 } // namespace
 
 namespace winrt::SaeotWinUI::implementation {
@@ -96,8 +115,8 @@ void SetupWindow::ConfigureChrome() {
         }
     }
 
-    const int logicalW = 700;
-    const int logicalH = m_opts.silent ? 500 : 540;
+    const int logicalW = 720;
+    const int logicalH = m_opts.silent ? 520 : 560;
     UINT dpi = m_hwnd ? GetDpiForWindow(m_hwnd) : GetDpiForSystem();
     if (dpi == 0) dpi = 96;
     const int physW = MulDiv(logicalW, static_cast<int>(dpi), 96);
@@ -105,8 +124,10 @@ void SetupWindow::ConfigureChrome() {
 
     appWin.Resize({ physW, physH });
     if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
-        presenter.IsResizable(false);
+        presenter.IsResizable(true);
         presenter.IsMaximizable(false);
+        presenter.PreferredMinimumWidth(MulDiv(520, static_cast<int>(dpi), 96));
+        presenter.PreferredMinimumHeight(MulDiv(440, static_cast<int>(dpi), 96));
     }
 
     HMONITOR mon = m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST)
@@ -143,7 +164,7 @@ void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void
                                   (kAppIsBetaBuild ? L" · Beta" : L" · Release")));
 
     TxtSetupTerms().Text(W2H(i18n::Tr("terms.body")));
-    ChkAgreeTerms().Content(box_value(W2H(
+    SetCheckBoxLabel(ChkAgreeTerms(),
         m_opts.silent
             ? (m_korean ? L"[조용한 설치] 위 사용자 약관에 자동 동의하여 설치를 진행합니다."
                         : L"[Silent Install] User Terms automatically accepted.")
@@ -151,11 +172,11 @@ void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void
                 ? (m_korean ? L"위 베타 버전 사용자 약관을 모두 읽었으며 이에 동의합니다."
                             : L"I have read and agree to the Beta Version User Terms above.")
                 : (m_korean ? L"위 정식 버전 사용자 약관을 모두 읽었으며 이에 동의합니다."
-                            : L"I have read and agree to the Release Version User Terms above.")))));
+                            : L"I have read and agree to the Release Version User Terms above.")));
 
     LblPathHeading().Text(W2H(m_korean ? L"설치 위치 (기본 경로 권장):" : L"Install Location (default recommended):"));
     TxtInstallDir().Text(W2H(m_opts.installDir));
-    BtnBrowseDir().Content(box_value(W2H(m_korean ? L"찾아보기..." : L"Browse...")));
+    SetSetupButtonLabel(BtnBrowseDir(), m_korean ? L"찾아보기..." : L"Browse...");
     LblPathNote().Text(W2H(m_korean
         ? L"• 관리자 권한으로 시스템 폴더에 설치하며 AppContainer/LPAC 읽기·실행 권한(ACL)을 자동 구성합니다.\n"
           L"• 시스템 PATH, 시작 메뉴 바로가기, Windows 설정 > 설치된 앱 제거 항목을 자동 등록합니다.\n"
@@ -173,8 +194,8 @@ void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void
            L"Uninstalling stops the background engine, restores native Windows 11 ClearType/font settings, "
            L"and removes installed files, PATH entry, shortcuts, and registry metadata.")));
 
-    BtnBack().Content  (box_value(W2H(m_korean ? L"< 이전" : L"< Back")));
-    BtnCancel().Content(box_value(W2H(m_korean ? L"취소" : L"Cancel")));
+    SetSetupButtonLabel(BtnBack(),   m_korean ? L"< 이전" : L"< Back");
+    SetSetupButtonLabel(BtnCancel(), m_korean ? L"취소" : L"Cancel");
 
     if (m_opts.silent) {
         m_silentStartTick = GetTickCount64();
@@ -224,7 +245,7 @@ void SetupWindow::UpdateStepUi() {
     if (m_step == 0) {
         LblHeaderSub().Text(W2H(m_korean ? L"1 / 3 단계 — 사용자 약관 동의" : L"Step 1 of 3 — User Terms Agreement"));
         BtnBack().Visibility(Visibility::Collapsed);
-        BtnNext().Content(box_value(W2H(m_korean ? L"다음 >" : L"Next >")));
+        SetSetupButtonLabel(BtnNext(), m_korean ? L"다음 >" : L"Next >");
         bool agreed = ChkAgreeTerms().IsChecked() && ChkAgreeTerms().IsChecked().GetBoolean();
         BtnNext().IsEnabled(agreed);
         BtnCancel().Visibility(Visibility::Visible);
@@ -233,14 +254,14 @@ void SetupWindow::UpdateStepUi() {
         LblHeaderSub().Text(W2H(m_korean ? L"2 / 3 단계 — 설치 위치 선택" : L"Step 2 of 3 — Choose Install Location"));
         BtnBack().Visibility(Visibility::Visible);
         BtnBack().IsEnabled(true);
-        BtnNext().Content(box_value(W2H(m_korean ? L"설치" : L"Install")));
+        SetSetupButtonLabel(BtnNext(), m_korean ? L"설치" : L"Install");
         BtnNext().IsEnabled(true);
         BtnCancel().Visibility(Visibility::Visible);
         BtnCancel().IsEnabled(true);
     } else if (m_step == 3) {
         LblHeaderSub().Text(W2H(m_korean ? L"시스템 제거 확인" : L"Confirm System Uninstall"));
         BtnBack().Visibility(Visibility::Collapsed);
-        BtnNext().Content(box_value(W2H(m_korean ? L"제거" : L"Uninstall")));
+        SetSetupButtonLabel(BtnNext(), m_korean ? L"제거" : L"Uninstall");
         BtnNext().IsEnabled(true);
         BtnCancel().Visibility(Visibility::Visible);
         BtnCancel().IsEnabled(true);
@@ -249,7 +270,7 @@ void SetupWindow::UpdateStepUi() {
             ? (m_korean ? L"제거 진행 중..." : L"Uninstalling saeot...")
             : (m_korean ? L"3 / 3 단계 — 설치 진행" : L"Step 3 of 3 — Installing")));
         BtnBack().Visibility(Visibility::Collapsed);
-        BtnNext().Content(box_value(W2H(m_korean ? L"완료" : L"Finish")));
+        SetSetupButtonLabel(BtnNext(), m_korean ? L"완료" : L"Finish");
         BtnNext().IsEnabled(m_completed);
         BtnCancel().Visibility(m_completed ? Visibility::Collapsed : Visibility::Visible);
         BtnCancel().IsEnabled(!m_working);

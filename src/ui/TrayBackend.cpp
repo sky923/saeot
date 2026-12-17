@@ -31,13 +31,9 @@ constexpr int      kHotkeyEmergency  = 9001;
 constexpr wchar_t  kAppUserModelId[] = L"saeot.Desktop";
 
 enum MenuCmd : UINT {
-    kCmdToggleActive  = 1001,
-    kCmdOpenPreview   = 1002,
-    kCmdEmergencyStop = 1020,
-    kCmdStopAll       = 1021,
-    kCmdShowDiagLog   = 1045,
-    kCmdShowTerms     = 1046,
-    kCmdCheckUpdate   = 1047
+    kCmdOpenPreview = 1002,
+    kCmdStopAll     = 1021,
+    kCmdCheckUpdate = 1047
 };
 
 enum class PreferredAppMode : int {
@@ -420,25 +416,18 @@ void ShowContextMenu(HWND hwnd) {
     AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, statusHdr.c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
-    std::wstring toggleStr = (st == kVisualActive) ? i18n::Tr("menu.toggle.off") : i18n::Tr("menu.toggle.on");
-    AppendMenuW(menu, MF_STRING, kCmdToggleActive, toggleStr.c_str());
     AppendMenuW(menu, MF_STRING, kCmdOpenPreview, i18n::Tr("menu.open_settings").c_str());
     {
         std::lock_guard<std::mutex> lock(g_be.updateMutex);
-        if (g_be.hasCachedUpdate && g_be.cachedUpdate.ok && g_be.cachedUpdate.updateAvailable) {
+        if (g_be.hasCachedUpdate && g_be.cachedUpdate.ok &&
+            g_be.cachedUpdate.channel == g_be.generalSettings.updateChannel &&
+            g_be.cachedUpdate.updateAvailable) {
             std::wstring updMenuStr = i18n::TrFmt("menu.update_avail", g_be.cachedUpdate.latestVersion.c_str());
             AppendMenuW(menu, MF_STRING, kCmdCheckUpdate, updMenuStr.c_str());
         }
     }
-    RefreshDiagFailureStatus(false);
-    std::wstring diagMenuStr = (g_be.diagFailureCount > 0)
-        ? i18n::TrFmt("menu.diag_alert", g_be.diagFailureCount)
-        : i18n::Tr("menu.diag");
-    AppendMenuW(menu, MF_STRING, kCmdShowDiagLog, diagMenuStr.c_str());
-    AppendMenuW(menu, MF_STRING, kCmdShowTerms, i18n::Tr("menu.terms").c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kCmdEmergencyStop, i18n::Tr("menu.emergency").c_str());
-    AppendMenuW(menu, MF_STRING, kCmdStopAll,       i18n::Tr("menu.stop_all").c_str());
+    AppendMenuW(menu, MF_STRING, kCmdStopAll, i18n::Tr("menu.stop_all").c_str());
 
     POINT pt{};
     GetCursorPos(&pt);
@@ -649,23 +638,11 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         case WM_COMMAND:
             if (g_be.shuttingDownTray) return 0;
             switch (LOWORD(wParam)) {
-                case kCmdToggleActive:
-                    ActionToggleActive();
-                    break;
                 case kCmdOpenPreview:
                     if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Rendering);
                     break;
                 case kCmdCheckUpdate:
                     if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Updates);
-                    break;
-                case kCmdShowDiagLog:
-                    if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Diagnostics);
-                    break;
-                case kCmdShowTerms:
-                    if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::General);
-                    break;
-                case kCmdEmergencyStop:
-                    ActionEmergencyRevert();
                     break;
                 case kCmdStopAll:
                     ActionStopAllAndExit();
@@ -1312,7 +1289,9 @@ void TriggerAsyncUpdateCheck(bool notifyBalloon, bool forceCheck) {
         if (!forceCheck) {
             if (g_be.hasCachedUpdate && g_be.cachedUpdate.ok &&
                 g_be.cachedUpdate.channel == ch &&
-                (now - g_be.lastUpdateCheckTick) < 30000ULL) {
+                g_be.lastUpdateCheckTick != 0 &&
+                now >= g_be.lastUpdateCheckTick &&
+                (now - g_be.lastUpdateCheckTick) < 15000ULL) {
                 return;
             }
         }

@@ -142,9 +142,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.svc_fail.title"] = L"백그라운드 엔진을 시작할 수 없음";
     m["balloon.svc_fail.msg"]   = L"saeot_svc.exe 실행을 확인하지 못했습니다. 설치 폴더와 권한 상태를 확인해 주세요.";
     m["balloon.off.title"]      = L"일시 중지됨 (Windows 기본)";
-    m["balloon.off.msg"]        = L"Windows 기본 폰트로 전환되었습니다. 트레이에서 언제든 다시 켤 수 있습니다.";
+    m["balloon.off.msg"]        = L"Windows 기본 폰트로 전환되었습니다. 설정 창에서 언제든 다시 켤 수 있습니다.";
     m["balloon.kill.title"]     = L"긴급 복구 완료";
-    m["balloon.kill.msg"]       = L"즉시 Windows 기본 폰트로 복귀했습니다. 트레이에서 언제든 다시 켤 수 있습니다.";
+    m["balloon.kill.msg"]       = L"즉시 Windows 기본 폰트로 복귀했습니다. 설정 창에서 언제든 다시 켤 수 있습니다.";
     m["balloon.stop_all.title"] = L"완전 종료됨";
     m["balloon.stop_all.msg"]   = L"엔진과 트레이를 모두 종료하고 Windows 기본 폰트로 복원했습니다. 다시 사용하려면 새옷을 실행해 주세요.";
     m["balloon.exit_tray.title"]= L"트레이 아이콘 닫힘";
@@ -156,7 +156,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.ebdt_refreshed.title"] = L"EBDT 미러 캐시 갱신 완료";
     m["balloon.ebdt_refreshed.msg"]   = L"설치된 시스템 EBDT 폰트 미러 %zu/%zu개가 최신 상태로 갱신·검증되었습니다.";
     m["balloon.diag.title"]           = L"호환성 문제 감지됨";
-    m["balloon.diag.msg"]             = L"'%s'에서 렌더링/훅 실패(%s)가 기록되었습니다. 트레이 메뉴 또는 설정 창의 [진단 로그]에서 확인하세요.";
+    m["balloon.diag.msg"]             = L"'%s'에서 렌더링/훅 실패(%s)가 기록되었습니다. 설정 창의 [진단 · 오류 로그] 탭에서 확인하세요.";
 
     // Tray Menu (kept intentionally compact so popup menu stays narrow and sleek)
     m["menu.status.active"]     = L"● 활성: %s";
@@ -164,7 +164,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["menu.status.stopped"]    = L"⚠ 엔진 미실행";
     m["menu.toggle.off"]        = L"새옷 일시 중지";
     m["menu.toggle.on"]         = L"새옷 켜기 (macOS)";
-    m["menu.open_settings"]     = L"설정 및 미리보기...";
+    m["menu.open_settings"]     = L"설정";
     m["menu.update"]            = L"업데이트 확인...";
     m["menu.update_avail"]      = L"업데이트 (v%s)...";
     m["menu.diag"]              = L"진단 로그...";
@@ -216,6 +216,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.ebdt.dlg_hdr_active"]   = L"EBDT 미러 유효 · 활성 (폰트별 윤곽선 미러 적용 중)";
     m["gui.ebdt.dlg_hdr_standby"]  = L"EBDT 미러 대기 (EBDT 무시 꺼짐 — 원본 폰트 사용 중)";
     m["gui.ebdt.dlg_hdr_warn"]     = L"EBDT 미러 점검 필요 (일부 미러 누락 또는 오류)";
+    m["gui.ebdt.dlg_hdr_empty"]    = L"시스템에 설치된 EBDT 내장 비트맵 폰트가 없습니다";
+    m["gui.ebdt.detail_fmt"]       = L"원본 폰트: %s\nEBDT 미러: %s";
     m["gui.ebdt.dlg_meta"]         = L"설치된 EBDT 폰트: %zu개   |   검증된 미러: %zu/%zu개   |   Edge/Chrome 미러 선택: %lld회";
     m["gui.ebdt.dlg_subnote"]      = L"원본 C:\\Windows\\Fonts 파일은 수정하지 않으며, 비트맵이 제거된 미러 캐시를 별도 폴더에 보관합니다.";
     m["gui.ebdt.col_status"]       = L"상태";
@@ -289,6 +291,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.upd_avail.msg"]     = L"새 버전 %s이(가) 출시되었습니다. 트레이 메뉴 또는 설정 창에서 바로 업그레이드할 수 있습니다.";
     m["balloon.upd_done.title"]    = L"새옷 (saeot) 업그레이드 완료";
     m["balloon.upd_done.msg"]      = L"v%s 업그레이드가 완료되었습니다. (재시작 필요 프로세스: %zu개)";
+    m["balloon.upd_done.msg_none"]    = L"v%s 업그레이드가 완료되었습니다. 재시작이 필요한 실행 중 앱이 없습니다.";
+    m["balloon.upd_done.msg_restart"] = L"v%s 업그레이드가 완료되었습니다. (재시작 필요 프로세스: %zu개)";
     m["gui.diag.dlg_title"]        = L"새옷 (saeot) — 호환성 진단 및 오류 로그";
     m["gui.diag.dlg_banner_ok"]    = L"감지된 렌더링·호환성 문제 없음";
     m["gui.diag.dlg_banner_alert"] = L"렌더링·호환성 문제 %zu건 감지됨 (최근 %zu건 표시)";
@@ -358,6 +362,31 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.sld.gamma"]          = L"감마 (Gamma): %.2f";
     m["gui.sld.contrast"]       = L"라이트 대비: %.2f";
     m["gui.sld.dark_contrast"]  = L"다크 대비: %.2f";
+    m["gui.nav.rendering"]      = L"렌더링 · 미리보기";
+    m["gui.nav.ebdt"]           = L"EBDT 미러 캐시";
+    m["gui.nav.diag"]           = L"진단 · 오류 로그";
+    m["gui.nav.updates"]        = L"업데이트";
+    m["gui.nav.updates_tip_avail"] = L"새 버전 %s 사용 가능 — 클릭하여 확인 및 업그레이드";
+    m["gui.nav.general"]        = L"일반 · 약관";
+    m["gui.sec.preview"]        = L"실시간 FreeType 미리보기 (라이트 / 다크)";
+    m["gui.sec.rendering"]      = L"렌더링 프로파일 및 출력 엔진";
+    m["gui.sec.tuning"]         = L"광학 미세 조정";
+    m["gui.sec.features"]       = L"이모지 · 비트맵 폰트 옵션";
+    m["gui.sec.appearance"]     = L"언어 · 테마 · 자체 UI 적용";
+    m["gui.status.active_short"]  = L"동작 중";
+    m["gui.status.paused_short"]  = L"일시 중지";
+    m["gui.status.stopped_short"] = L"중지됨";
+    m["gui.toggle.on"]            = L"켜짐";
+    m["gui.toggle.off"]           = L"꺼짐";
+    m["gui.tuning.subtitle"]            = L"슬라이더를 움직이면 상단 미리보기에 즉시 반영됩니다. 마음에 드는 설정이 완성되면 하단의 [설정 저장 및 적용]을 눌러 적용하세요.";
+    m["gui.tuning.stem.title"]          = L"획 굵기 보강 (글자 두께)";
+    m["gui.tuning.stem.desc"]           = L"작은 글씨의 얇은 획을 광학적으로 살짝 두껍게 보정해 macOS처럼 또렷한 무게감을 만듭니다. 값을 높일수록 글자가 진하고 두툼해지며, 0으로 내리면 원본 윤곽선 두께 그대로 렌더링됩니다. (권장: 0.30 ~ 0.60)";
+    m["gui.tuning.gamma.title"]         = L"감마 곡선 (외곽선 부드러움)";
+    m["gui.tuning.gamma.desc"]          = L"글자 외곽 픽셀의 밝기 혼합(알파 블렌딩) 곡선을 조절합니다. 값을 높이면 macOS 특유의 부드럽고 꽉 찬 획이 강조되며, 낮추면 경계가 가볍고 날카로워집니다. (macOS 표준: 1.80)";
+    m["gui.tuning.contrast.title"]      = L"라이트 모드 글자 대비 (밝은 배경)";
+    m["gui.tuning.contrast.desc"]       = L"흰색·밝은 배경 위 어두운 글자의 진하기와 외곽 선명도를 보정합니다. 밝은 화면에서 글자가 흐릿하거나 옅게 보일 때 값을 높이면 훨씬 또렷해집니다. (권장: 1.25 ~ 1.55)";
+    m["gui.tuning.dark_contrast.title"] = L"다크 모드 글자 대비 (어두운 배경)";
+    m["gui.tuning.dark_contrast.desc"]  = L"검정·어두운 배경 위 밝은 글자의 번짐을 억제하고 또렷함을 조절합니다. 다크 모드에서 글자가 지나치게 두꺼워 보이거나 눈부실 때 값을 낮춰 균형을 맞출 수 있습니다. (권장: 1.00 ~ 1.20)";
     m["gui.btn.turn_off"]       = L"새옷 끄기 (Windows 기본)";
     m["gui.btn.turn_on"]        = L"새옷 켜기 (macOS 폰트)";
     m["gui.btn.start_on"]       = L"엔진 시작 및 새옷 켜기";
@@ -556,9 +585,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.svc_fail.title"] = L"Background Engine Could Not Start";
     m["balloon.svc_fail.msg"]   = L"Could not start saeot_svc.exe. Please check the install folder and permissions.";
     m["balloon.off.title"]      = L"Paused (Windows Native)";
-    m["balloon.off.msg"]        = L"Switched to Windows native fonts. Re-enable anytime from the tray.";
+    m["balloon.off.msg"]        = L"Switched to Windows native fonts. Re-enable anytime from Settings.";
     m["balloon.kill.title"]     = L"Emergency Recovery Complete";
-    m["balloon.kill.msg"]       = L"Restored Windows native fonts immediately. Re-enable anytime from the tray.";
+    m["balloon.kill.msg"]       = L"Restored Windows native fonts immediately. Re-enable anytime from Settings.";
     m["balloon.stop_all.title"] = L"Exited Completely";
     m["balloon.stop_all.msg"]   = L"Stopped the background engine and tray, and restored Windows native fonts. Launch saeot again to re-enable.";
     m["balloon.exit_tray.title"]= L"Tray Icon Closed";
@@ -570,7 +599,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.ebdt_refreshed.title"] = L"EBDT Mirror Cache Refreshed";
     m["balloon.ebdt_refreshed.msg"]   = L"Rebuilt and verified %zu/%zu installed EBDT font mirrors cleanly.";
     m["balloon.diag.title"]           = L"Compatibility Issue Detected";
-    m["balloon.diag.msg"]             = L"'%s' recorded a rendering/hook failure (%s). Open [Diag Log] from the tray menu or Settings.";
+    m["balloon.diag.msg"]             = L"'%s' recorded a rendering/hook failure (%s). Open [Diagnostics & Logs] in Settings to inspect.";
 
     // Tray Menu (kept intentionally compact so popup menu stays narrow and sleek)
     m["menu.status.active"]     = L"● Active: %s";
@@ -578,7 +607,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["menu.status.stopped"]    = L"⚠ Engine Stopped";
     m["menu.toggle.off"]        = L"Pause saeot";
     m["menu.toggle.on"]         = L"Enable saeot (macOS)";
-    m["menu.open_settings"]     = L"Settings & Preview...";
+    m["menu.open_settings"]     = L"Settings";
     m["menu.update"]            = L"Check for Updates...";
     m["menu.update_avail"]      = L"Upgrade (v%s)...";
     m["menu.diag"]              = L"Diagnostic Log...";
@@ -630,6 +659,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.ebdt.dlg_hdr_active"]   = L"EBDT Mirrors Valid · Active (Per-font outline mirrors in use)";
     m["gui.ebdt.dlg_hdr_standby"]  = L"EBDT Mirrors Standby (Ignore EBDT OFF — using original fonts)";
     m["gui.ebdt.dlg_hdr_warn"]     = L"EBDT Mirrors Need Attention (Some mirrors missing or invalid)";
+    m["gui.ebdt.dlg_hdr_empty"]    = L"No Installed EBDT Embedded Bitmap Fonts Detected";
+    m["gui.ebdt.detail_fmt"]       = L"Original Font: %s\nEBDT Mirror: %s";
     m["gui.ebdt.dlg_meta"]         = L"Installed EBDT fonts: %zu   |   Verified mirrors: %zu/%zu   |   Edge/Chrome mirror hits: %lld";
     m["gui.ebdt.dlg_subnote"]      = L"Original C:\\Windows\\Fonts files are never modified; bitmap-stripped mirrors are stored separately.";
     m["gui.ebdt.col_status"]       = L"Status";
@@ -703,6 +734,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.upd_avail.msg"]     = L"New version %s is available. Open the tray menu or Settings to upgrade.";
     m["balloon.upd_done.title"]    = L"saeot Upgrade Complete";
     m["balloon.upd_done.msg"]      = L"Upgraded to v%s. (Processes requiring restart: %zu)";
+    m["balloon.upd_done.msg_none"]    = L"Upgraded to v%s. No running applications require a restart.";
+    m["balloon.upd_done.msg_restart"] = L"Upgraded to v%s. (%zu running process(es) need restart)";
     m["gui.diag.dlg_title"]        = L"saeot — Compatibility & Error Diagnostic Log";
     m["gui.diag.dlg_banner_ok"]    = L"No Rendering or Compatibility Problems Detected";
     m["gui.diag.dlg_banner_alert"] = L"%zu Compatibility / Rendering Problem(s) Detected (showing latest %zu)";
@@ -772,6 +805,31 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.sld.gamma"]          = L"Gamma: %.2f";
     m["gui.sld.contrast"]       = L"Light Contrast: %.2f";
     m["gui.sld.dark_contrast"]  = L"Dark Contrast: %.2f";
+    m["gui.nav.rendering"]      = L"Rendering & Preview";
+    m["gui.nav.ebdt"]           = L"EBDT Mirror Cache";
+    m["gui.nav.diag"]           = L"Diagnostics & Logs";
+    m["gui.nav.updates"]        = L"Updates";
+    m["gui.nav.updates_tip_avail"] = L"New version %s available — click to review and upgrade";
+    m["gui.nav.general"]        = L"General & Terms";
+    m["gui.sec.preview"]        = L"Live FreeType Preview (Light / Dark)";
+    m["gui.sec.rendering"]      = L"Rendering Profile & Output Engine";
+    m["gui.sec.tuning"]         = L"Optical Fine-Tuning";
+    m["gui.sec.features"]       = L"Emoji & Embedded Bitmap Options";
+    m["gui.sec.appearance"]     = L"Language, Theme & Self-Rendering";
+    m["gui.status.active_short"]  = L"Active";
+    m["gui.status.paused_short"]  = L"Paused";
+    m["gui.status.stopped_short"] = L"Stopped";
+    m["gui.toggle.on"]            = L"On";
+    m["gui.toggle.off"]           = L"Off";
+    m["gui.tuning.subtitle"]            = L"Moving sliders updates the live preview right away. Click [Save & Apply] below to apply your changes across Windows.";
+    m["gui.tuning.stem.title"]          = L"Stroke Thickness (Stem Darkening)";
+    m["gui.tuning.stem.desc"]           = L"Optically thickens thin strokes on small text for macOS-like weight and legibility. Higher values make text fuller and bolder; 0 preserves the raw outline weight. (Recommended: 0.30–0.60)";
+    m["gui.tuning.gamma.title"]         = L"Gamma Curve (Edge Smoothness)";
+    m["gui.tuning.gamma.desc"]          = L"Controls the alpha-blending curve along glyph edges. Higher values produce smoother, fuller macOS-style strokes; lower values appear lighter and crisper. (macOS standard: 1.80)";
+    m["gui.tuning.contrast.title"]      = L"Light-Mode Text Contrast (Dark Text)";
+    m["gui.tuning.contrast.desc"]       = L"Boosts ink density and edge clarity of dark text on light backgrounds. Raise this if text looks faint or washed out in Light mode. (Recommended: 1.25–1.55)";
+    m["gui.tuning.dark_contrast.title"] = L"Dark-Mode Text Contrast (Light Text)";
+    m["gui.tuning.dark_contrast.desc"]  = L"Balances brightness and prevents blooming on light text over dark backgrounds. Lower slightly if dark-mode text looks overly thick or harsh. (Recommended: 1.00–1.20)";
     m["gui.btn.turn_off"]       = L"Pause saeot (Windows Native)";
     m["gui.btn.turn_on"]        = L"Enable saeot (macOS Fonts)";
     m["gui.btn.start_on"]       = L"Start Engine & Enable saeot";

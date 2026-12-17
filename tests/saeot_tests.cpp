@@ -3322,6 +3322,39 @@ static void TestConcurrencyAndReentrancyHardening() {
             setup::IsSafeRelativePath(L"Microsoft.UI.Xaml\\Assets\\NoiseAsset_256X256_PNG.png");
         CHECK(parseOk, "WinUI 3 setup_core CLI parser (/S, /DIR, --stage-dir, --setup-exe, /UPGRADE-UI) & path safety");
     }
+
+    // 7. WinUI 3 UI i18n key completeness (Optical Fine-Tuning, Nav, Simplified Tray Menu & Dialogs)
+    {
+        static const char* kRequiredUiKeys[] = {
+            "menu.open_settings",
+            "gui.nav.rendering", "gui.nav.ebdt", "gui.nav.diag", "gui.nav.updates", "gui.nav.updates_tip_avail", "gui.nav.general",
+            "gui.sec.preview", "gui.sec.rendering", "gui.sec.tuning", "gui.sec.features", "gui.sec.appearance",
+            "gui.status.active_short", "gui.status.paused_short", "gui.status.stopped_short",
+            "gui.tuning.subtitle",
+            "gui.tuning.stem.title", "gui.tuning.stem.desc",
+            "gui.tuning.gamma.title", "gui.tuning.gamma.desc",
+            "gui.tuning.contrast.title", "gui.tuning.contrast.desc",
+            "gui.tuning.dark_contrast.title", "gui.tuning.dark_contrast.desc",
+            "gui.ebdt.dlg_hdr_empty", "gui.ebdt.ver_ok", "gui.ebdt.ver_fail", "gui.ebdt.detail_fmt", "gui.ebdt.detail_empty",
+            "gui.diag.col_event", "gui.diag.detail_empty",
+            "balloon.upd_done.msg_none", "balloon.upd_done.msg_restart"
+        };
+        const std::wstring prevPref = i18n::GetLanguagePreference();
+        auto verifyLang = [&](const wchar_t* code, const wchar_t* expectedMenuSettings) {
+            i18n::SetLanguage(code);
+            if (i18n::Tr("menu.open_settings") != expectedMenuSettings) return false;
+            for (const char* k : kRequiredUiKeys) {
+                std::wstring v = i18n::Tr(k);
+                std::wstring rawKey(k, k + std::strlen(k));
+                if (v.empty() || v == rawKey) return false;
+            }
+            return true;
+        };
+        const bool koOk = verifyLang(L"ko", L"설정");
+        const bool enOk = verifyLang(L"en", L"Settings");
+        i18n::SetLanguage(prevPref);
+        CHECK(koOk && enOk, "WinUI 3 i18n key completeness (Optical Tuning descriptions, Nav, & simplified Settings tray label)");
+    }
 }
 
 int main(int argc, char** argv) {

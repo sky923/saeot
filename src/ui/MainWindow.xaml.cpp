@@ -33,6 +33,42 @@ inline SolidColorBrush MakeBrush(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 25
     return SolidColorBrush(Color{ a, r, g, b });
 }
 
+// Wrap-safe button label helper: guarantees button strings NEVER clip in any language or window width.
+void SetButtonLabel(Button const& btn, const std::wstring& text) {
+    if (!btn) return;
+    TextBlock tb;
+    tb.Text(W2H(text));
+    tb.TextWrapping(TextWrapping::Wrap);
+    tb.TextAlignment(TextAlignment::Center);
+    tb.HorizontalAlignment(HorizontalAlignment::Center);
+    tb.VerticalAlignment(VerticalAlignment::Center);
+    btn.Content(tb);
+}
+
+void SetHyperlinkLabel(HyperlinkButton const& btn, const std::wstring& text) {
+    if (!btn) return;
+    TextBlock tb;
+    tb.Text(W2H(text));
+    tb.TextWrapping(TextWrapping::Wrap);
+    btn.Content(tb);
+}
+
+void SetToggleHeader(ToggleSwitch const& ts, const std::wstring& text) {
+    if (!ts) return;
+    TextBlock tb;
+    tb.Text(W2H(text));
+    tb.TextWrapping(TextWrapping::Wrap);
+    ts.Header(tb);
+    ts.OnContent(box_value(W2H(i18n::Tr("gui.toggle.on"))));
+    ts.OffContent(box_value(W2H(i18n::Tr("gui.toggle.off"))));
+}
+
+std::wstring FormatTwoDecimals(float v) {
+    wchar_t buf[32]{};
+    swprintf_s(buf, L"%.2f", static_cast<double>(v));
+    return buf;
+}
+
 struct ToneBrushes {
     SolidColorBrush bg;
     SolidColorBrush border;
@@ -114,7 +150,7 @@ MainWindow::MainWindow() {
         if (m_flashedBtn && !m_flashedRestoreKey.empty()) {
             std::string keyUtf8;
             for (wchar_t c : m_flashedRestoreKey) keyUtf8.push_back(static_cast<char>(c));
-            m_flashedBtn.Content(box_value(W2H(i18n::Tr(keyUtf8.c_str()))));
+            SetButtonLabel(m_flashedBtn, i18n::Tr(keyUtf8.c_str()));
         }
         m_flashedBtn = nullptr;
         m_flashedRestoreKey.clear();
@@ -166,12 +202,17 @@ void MainWindow::ConfigureWindowChrome() {
     }
 
     // Responsive initial size clamped cleanly to current monitor work area
-    int targetW = 1040;
-    int targetH = 820;
+    int targetW = 1060;
+    int targetH = 840;
     UINT dpi = m_hwnd ? GetDpiForWindow(m_hwnd) : GetDpiForSystem();
     if (dpi == 0) dpi = 96;
     int physW = MulDiv(targetW, static_cast<int>(dpi), 96);
     int physH = MulDiv(targetH, static_cast<int>(dpi), 96);
+
+    if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
+        presenter.PreferredMinimumWidth(MulDiv(460, static_cast<int>(dpi), 96));
+        presenter.PreferredMinimumHeight(MulDiv(420, static_cast<int>(dpi), 96));
+    }
 
     HMONITOR mon = m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST)
                           : MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
@@ -179,8 +220,8 @@ void MainWindow::ConfigureWindowChrome() {
     if (GetMonitorInfoW(mon, &mi)) {
         const int workW = (mi.rcWork.right - mi.rcWork.left) - 48;
         const int workH = (mi.rcWork.bottom - mi.rcWork.top) - 48;
-        physW = std::min(physW, std::max(720, workW));
-        physH = std::min(physH, std::max(560, workH));
+        physW = std::min(physW, std::max(560, workW));
+        physH = std::min(physH, std::max(460, workH));
         appWin.Resize({ physW, physH });
         int cx = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - physW) / 2;
         int cy = mi.rcWork.top  + ((mi.rcWork.bottom - mi.rcWork.top) - physH) / 2;
@@ -197,6 +238,133 @@ void MainWindow::ConfigureWindowChrome() {
     }
 }
 
+void MainWindow::OnRootGridSizeChanged(IInspectable const&, SizeChangedEventArgs const& args) {
+    const double winW = args.NewSize().Width;
+    if (TitleVersionPill()) {
+        TitleVersionPill().Visibility(winW >= 540.0 ? Visibility::Visible : Visibility::Collapsed);
+    }
+}
+
+void MainWindow::OnContentHostSizeChanged(IInspectable const&, SizeChangedEventArgs const& args) {
+    ApplyResponsiveLayout(args.NewSize().Width);
+}
+
+void MainWindow::ApplyResponsiveLayout(double contentWidth) {
+    if (contentWidth <= 1.0) return;
+
+    // 3 adaptive tiers:
+    //   tier 2 (>= 680dp): 2-col optical tuning cards, 2-col options/toggles/lang, side-by-side headers, 24dp padding
+    //   tier 1 (560..679dp): 1-col optical tuning cards (comfortable description width), 2-col options/toggles, 18dp padding
+    //   tier 0 (< 560dp): 1-col everywhere, stacked hero/preview/about action buttons, 14dp padding
+    const int tier = (contentWidth >= 680.0) ? 2 : (contentWidth >= 560.0 ? 1 : 0);
+    if (tier == m_lastCompactTier) return;
+    m_lastCompactTier = tier;
+
+    const double padX = (tier == 2) ? 24.0 : (tier == 1 ? 18.0 : 14.0);
+    if (ScrollRendering()) ScrollRendering().Padding({ padX, 16, padX, 16 });
+    if (BottomActionBar()) BottomActionBar().Padding({ padX, 12, padX, 12 });
+    if (PageEbdt())        PageEbdt().Padding({ padX, 16, padX, 18 });
+    if (PageDiag())        PageDiag().Padding({ padX, 16, padX, 18 });
+    if (PageUpdates())     PageUpdates().Padding({ padX, 16, padX, 24 });
+    if (PageGeneral())     PageGeneral().Padding({ padX, 16, padX, 24 });
+
+    const GridLength starLen{ 1.0, GridUnitType::Star };
+    const GridLength zeroLen{ 0.0, GridUnitType::Pixel };
+    const GridLength autoLen{ 1.0, GridUnitType::Auto };
+
+    // 1. Hero status shortcut button & preview header metadata & General StopAll button
+    if (tier == 0) {
+        HeroColRight().Width(zeroLen);
+        Grid::SetRow(BtnHeroUpdateShortcut(), 1);
+        Grid::SetColumn(BtnHeroUpdateShortcut(), 0);
+
+        PreviewMetaCol().Width(zeroLen);
+        Grid::SetRow(LblPreviewMeta(), 1);
+        Grid::SetColumn(LblPreviewMeta(), 0);
+
+        ColAboutRight().Width(zeroLen);
+        Grid::SetRow(BtnStopAll(), 1);
+        Grid::SetColumn(BtnStopAll(), 0);
+    } else {
+        HeroColRight().Width(autoLen);
+        Grid::SetRow(BtnHeroUpdateShortcut(), 0);
+        Grid::SetColumn(BtnHeroUpdateShortcut(), 1);
+
+        PreviewMetaCol().Width(autoLen);
+        Grid::SetRow(LblPreviewMeta(), 0);
+        Grid::SetColumn(LblPreviewMeta(), 1);
+
+        ColAboutRight().Width(autoLen);
+        Grid::SetRow(BtnStopAll(), 0);
+        Grid::SetColumn(BtnStopAll(), 1);
+    }
+
+    // 2. Rendering 6 ComboBoxes (2x3 vs 1x6)
+    if (tier == 0) {
+        ColRendRight().Width(zeroLen);
+        GridRenderingOptions().ColumnSpacing(0);
+        Grid::SetRow(FieldPreset(), 0);        Grid::SetColumn(FieldPreset(), 0);
+        Grid::SetRow(FieldPixelMode(), 1);     Grid::SetColumn(FieldPixelMode(), 0);
+        Grid::SetRow(FieldHinting(), 2);       Grid::SetColumn(FieldHinting(), 0);
+        Grid::SetRow(FieldSubpixel(), 3);      Grid::SetColumn(FieldSubpixel(), 0);
+        Grid::SetRow(FieldLcdFilter(), 4);     Grid::SetColumn(FieldLcdFilter(), 0);
+        Grid::SetRow(FieldChromiumBoost(), 5); Grid::SetColumn(FieldChromiumBoost(), 0);
+    } else {
+        ColRendRight().Width(starLen);
+        GridRenderingOptions().ColumnSpacing(20);
+        Grid::SetRow(FieldPreset(), 0);        Grid::SetColumn(FieldPreset(), 0);
+        Grid::SetRow(FieldPixelMode(), 0);     Grid::SetColumn(FieldPixelMode(), 1);
+        Grid::SetRow(FieldHinting(), 1);       Grid::SetColumn(FieldHinting(), 0);
+        Grid::SetRow(FieldSubpixel(), 1);      Grid::SetColumn(FieldSubpixel(), 1);
+        Grid::SetRow(FieldLcdFilter(), 2);     Grid::SetColumn(FieldLcdFilter(), 0);
+        Grid::SetRow(FieldChromiumBoost(), 2); Grid::SetColumn(FieldChromiumBoost(), 1);
+    }
+
+    // 3. Optical Fine-Tuning 4 Cards (2x2 when >= 680dp, 1x4 below 680dp for generous description readability)
+    if (tier < 2) {
+        ColTuningRight().Width(zeroLen);
+        GridTuningSliders().ColumnSpacing(0);
+        Grid::SetRow(CardTuningStem(), 0);         Grid::SetColumn(CardTuningStem(), 0);
+        Grid::SetRow(CardTuningGamma(), 1);        Grid::SetColumn(CardTuningGamma(), 0);
+        Grid::SetRow(CardTuningContrast(), 2);     Grid::SetColumn(CardTuningContrast(), 0);
+        Grid::SetRow(CardTuningDarkContrast(), 3); Grid::SetColumn(CardTuningDarkContrast(), 0);
+    } else {
+        ColTuningRight().Width(starLen);
+        GridTuningSliders().ColumnSpacing(14);
+        Grid::SetRow(CardTuningStem(), 0);         Grid::SetColumn(CardTuningStem(), 0);
+        Grid::SetRow(CardTuningGamma(), 0);        Grid::SetColumn(CardTuningGamma(), 1);
+        Grid::SetRow(CardTuningContrast(), 1);     Grid::SetColumn(CardTuningContrast(), 0);
+        Grid::SetRow(CardTuningDarkContrast(), 1); Grid::SetColumn(CardTuningDarkContrast(), 1);
+    }
+
+    // 4. Feature Toggles (2x2 vs 1x4) & General Lang/Theme (2x1 vs 1x2)
+    if (tier == 0) {
+        ColFeatRight().Width(zeroLen);
+        GridFeatureToggles().ColumnSpacing(0);
+        Grid::SetRow(ToggleColorEmoji(), 0);    Grid::SetColumn(ToggleColorEmoji(), 0);
+        Grid::SetRow(ToggleTitlebarEmoji(), 1); Grid::SetColumn(ToggleTitlebarEmoji(), 0);
+        Grid::SetRow(ToggleIgnoreEbdt(), 2);    Grid::SetColumn(ToggleIgnoreEbdt(), 0);
+        Grid::SetRow(PanelQuickEbdt(), 3);      Grid::SetColumn(PanelQuickEbdt(), 0);
+
+        ColGenRight().Width(zeroLen);
+        GridGenLangTheme().ColumnSpacing(0);
+        Grid::SetRow(FieldLang(), 0);  Grid::SetColumn(FieldLang(), 0);
+        Grid::SetRow(FieldTheme(), 1); Grid::SetColumn(FieldTheme(), 0);
+    } else {
+        ColFeatRight().Width(starLen);
+        GridFeatureToggles().ColumnSpacing(16);
+        Grid::SetRow(ToggleColorEmoji(), 0);    Grid::SetColumn(ToggleColorEmoji(), 0);
+        Grid::SetRow(ToggleTitlebarEmoji(), 0); Grid::SetColumn(ToggleTitlebarEmoji(), 1);
+        Grid::SetRow(ToggleIgnoreEbdt(), 1);    Grid::SetColumn(ToggleIgnoreEbdt(), 0);
+        Grid::SetRow(PanelQuickEbdt(), 1);      Grid::SetColumn(PanelQuickEbdt(), 1);
+
+        ColGenRight().Width(starLen);
+        GridGenLangTheme().ColumnSpacing(20);
+        Grid::SetRow(FieldLang(), 0);  Grid::SetColumn(FieldLang(), 0);
+        Grid::SetRow(FieldTheme(), 0); Grid::SetColumn(FieldTheme(), 1);
+    }
+}
+
 void MainWindow::ShowAndNavigate(UiNavPage page) {
     RefreshDiagFailureStatus(false);
     const SaeotUpdateChannel diskCh = LoadUpdateChannelFromIni();
@@ -204,6 +372,9 @@ void MainWindow::ShowAndNavigate(UiNavPage page) {
     if (chChanged) {
         Backend().generalSettings.updateChannel = diskCh;
     }
+
+    // Always kick off a non-blocking background update check when Settings opens;
+    // when a newer release exists, NavUpdateBadge + Updates tab notify automatically!
     TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, chChanged);
 
     SelectPage(page);
@@ -252,6 +423,7 @@ void MainWindow::SelectPage(UiNavPage page) {
         RefreshDiagFailureStatus(false);
         PopulateDiagList();
     } else if (page == UiNavPage::Updates) {
+        SyncCachedUpdateFromBackend();
         SyncUpdatePageUi();
         if (m_updPhase == UpdateDialogPhase::Idle) {
             StartUpdateCheck(/*isInitial=*/true);
@@ -315,7 +487,6 @@ void MainWindow::ApplySemanticCardStyle(Border const& card, TextBlock const& tit
 
 void MainWindow::RefreshLocalization() {
     m_syncingUi = true;
-    const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
 
     Title(W2H(BuildMainWindowTitle()));
     TitleBarAppName().Text(W2H(i18n::Tr("app.toast.brand")));
@@ -325,17 +496,18 @@ void MainWindow::RefreshLocalization() {
     TitleVersionText().Text(W2H(verPill));
 
     // Nav items
-    NavItemRendering().Content(box_value(W2H(ko ? L"렌더링 · 미리보기" : L"Rendering & Preview")));
-    NavItemEbdt().Content     (box_value(W2H(ko ? L"EBDT 미러 캐시"   : L"EBDT Mirror Cache")));
-    NavItemDiag().Content     (box_value(W2H(ko ? L"진단 · 오류 로그"  : L"Diagnostics & Logs")));
-    NavItemUpdates().Content  (box_value(W2H(ko ? L"업데이트"         : L"Updates")));
-    NavItemGeneral().Content  (box_value(W2H(ko ? L"일반 · 약관"      : L"General & Terms")));
+    NavItemRendering().Content(box_value(W2H(i18n::Tr("gui.nav.rendering"))));
+    NavItemEbdt().Content     (box_value(W2H(i18n::Tr("gui.nav.ebdt"))));
+    NavItemDiag().Content     (box_value(W2H(i18n::Tr("gui.nav.diag"))));
+    NavItemUpdates().Content  (box_value(W2H(i18n::Tr("gui.nav.updates"))));
+    NavItemGeneral().Content  (box_value(W2H(i18n::Tr("gui.nav.general"))));
 
     // Page 1 labels
-    LblPreviewHeading().Text  (W2H(ko ? L"실시간 FreeType 미리보기 (라이트 / 다크)" : L"Live FreeType Preview (Light / Dark)"));
-    LblSectionRendering().Text(W2H(ko ? L"렌더링 프로파일 및 출력 엔진" : L"Rendering Profile & Output Engine"));
-    LblSectionTuning().Text   (W2H(ko ? L"광학 미세 조정" : L"Optical Fine-Tuning"));
-    LblSectionFeatures().Text (W2H(ko ? L"이모지 · 비트맵 폰트 옵션" : L"Emoji & Embedded Bitmap Options"));
+    LblPreviewHeading().Text  (W2H(i18n::Tr("gui.sec.preview")));
+    LblSectionRendering().Text(W2H(i18n::Tr("gui.sec.rendering")));
+    LblSectionTuning().Text   (W2H(i18n::Tr("gui.sec.tuning")));
+    LblTuningSubtitle().Text  (W2H(i18n::Tr("gui.tuning.subtitle")));
+    LblSectionFeatures().Text (W2H(i18n::Tr("gui.sec.features")));
 
     LblPreset().Text       (W2H(i18n::Tr("gui.lbl.style")));
     LblPixelMode().Text    (W2H(i18n::Tr("gui.lbl.pixel")));
@@ -344,15 +516,25 @@ void MainWindow::RefreshLocalization() {
     LblLcdFilter().Text    (W2H(i18n::Tr("gui.lbl.lcdfilter")));
     LblChromiumBoost().Text(W2H(i18n::Tr("gui.lbl.chromium_boost")));
 
-    ToggleColorEmoji().Header   (box_value(W2H(i18n::Tr("gui.chk.color_emoji"))));
-    ToggleTitlebarEmoji().Header(box_value(W2H(i18n::Tr("gui.chk.titlebar_emoji"))));
-    ToggleIgnoreEbdt().Header   (box_value(W2H(i18n::Tr("gui.chk.ignore_ebdt"))));
-    LinkOpenEbdt().Content      (box_value(W2H(i18n::Tr("gui.ebdt.btn_status"))));
+    // Optical Fine-Tuning user-friendly titles & detailed descriptions
+    LblStemTitle().Text        (W2H(i18n::Tr("gui.tuning.stem.title")));
+    LblStemDesc().Text         (W2H(i18n::Tr("gui.tuning.stem.desc")));
+    LblGammaTitle().Text       (W2H(i18n::Tr("gui.tuning.gamma.title")));
+    LblGammaDesc().Text        (W2H(i18n::Tr("gui.tuning.gamma.desc")));
+    LblContrastTitle().Text    (W2H(i18n::Tr("gui.tuning.contrast.title")));
+    LblContrastDesc().Text     (W2H(i18n::Tr("gui.tuning.contrast.desc")));
+    LblDarkContrastTitle().Text(W2H(i18n::Tr("gui.tuning.dark_contrast.title")));
+    LblDarkContrastDesc().Text (W2H(i18n::Tr("gui.tuning.dark_contrast.desc")));
 
-    BtnApply().Content    (box_value(W2H(i18n::Tr("gui.btn.apply"))));
-    BtnReset().Content    (box_value(W2H(i18n::Tr("gui.btn.reset"))));
-    BtnEmergency().Content(box_value(W2H(i18n::Tr("gui.btn.revert"))));
-    LblFooterNote().Text  (W2H(i18n::Tr("gui.footer")));
+    SetToggleHeader(ToggleColorEmoji(),    i18n::Tr("gui.chk.color_emoji"));
+    SetToggleHeader(ToggleTitlebarEmoji(), i18n::Tr("gui.chk.titlebar_emoji"));
+    SetToggleHeader(ToggleIgnoreEbdt(),    i18n::Tr("gui.chk.ignore_ebdt"));
+    SetHyperlinkLabel(LinkOpenEbdt(),      i18n::Tr("gui.ebdt.btn_status"));
+
+    SetButtonLabel(BtnApply(),     i18n::Tr("gui.btn.apply"));
+    SetButtonLabel(BtnReset(),     i18n::Tr("gui.btn.reset"));
+    SetButtonLabel(BtnEmergency(), i18n::Tr("gui.btn.revert"));
+    LblFooterNote().Text(W2H(i18n::Tr("gui.footer")));
 
     // Refill ComboBoxes cleanly
     auto refillCombo = [](ComboBox const& cb, const std::vector<std::wstring>& items) {
@@ -413,8 +595,8 @@ void MainWindow::RefreshLocalization() {
     });
 
     // Page 2 EBDT labels
-    BtnEbdtRebuild().Content(box_value(W2H(i18n::Tr("gui.ebdt.btn_refresh"))));
-    BtnEbdtOpenDir().Content(box_value(W2H(i18n::Tr("gui.ebdt.btn_open_dir"))));
+    SetButtonLabel(BtnEbdtRebuild(), i18n::Tr("gui.ebdt.btn_refresh"));
+    SetButtonLabel(BtnEbdtOpenDir(), i18n::Tr("gui.ebdt.btn_open_dir"));
     ColEbdtStatus().Text    (W2H(i18n::Tr("gui.ebdt.col_status")));
     ColEbdtFont().Text      (W2H(i18n::Tr("gui.ebdt.col_font")));
     ColEbdtFaces().Text     (W2H(i18n::Tr("gui.ebdt.col_faces")));
@@ -424,37 +606,38 @@ void MainWindow::RefreshLocalization() {
     LblEbdtDetailHdr().Text (W2H(i18n::Tr("gui.ebdt.detail_hdr")));
 
     // Page 3 Diag labels
-    BtnDiagOpenErr().Content(box_value(W2H(i18n::Tr("gui.diag.btn_open_err"))));
-    BtnDiagOpenDir().Content(box_value(W2H(i18n::Tr("gui.diag.btn_open_dir"))));
-    BtnDiagCopy().Content   (box_value(W2H(i18n::Tr("gui.diag.btn_copy"))));
-    BtnDiagRefresh().Content(box_value(W2H(i18n::Tr("gui.diag.btn_refresh"))));
-    BtnDiagClear().Content  (box_value(W2H(i18n::Tr("gui.diag.btn_clear"))));
-    ToggleTraceLog().Header (box_value(W2H(i18n::Tr("gui.chk.trace_log"))));
+    SetButtonLabel(BtnDiagOpenErr(), i18n::Tr("gui.diag.btn_open_err"));
+    SetButtonLabel(BtnDiagOpenDir(), i18n::Tr("gui.diag.btn_open_dir"));
+    SetButtonLabel(BtnDiagCopy(),    i18n::Tr("gui.diag.btn_copy"));
+    SetButtonLabel(BtnDiagRefresh(), i18n::Tr("gui.diag.btn_refresh"));
+    SetButtonLabel(BtnDiagClear(),   i18n::Tr("gui.diag.btn_clear"));
+    SetToggleHeader(ToggleTraceLog(), i18n::Tr("gui.chk.trace_log"));
     ColDiagTime().Text      (W2H(i18n::Tr("gui.diag.col_time")));
     ColDiagLevel().Text     (W2H(i18n::Tr("gui.diag.col_level")));
     ColDiagProc().Text      (W2H(i18n::Tr("gui.diag.col_proc")));
-    ColDiagStage().Text     (W2H(i18n::Tr("gui.diag.col_stage")));
+    ColDiagStage().Text     (W2H(i18n::Tr("gui.diag.col_event")));
     ColDiagCode().Text      (W2H(i18n::Tr("gui.diag.col_code")));
     ColDiagSummary().Text   (W2H(i18n::Tr("gui.diag.col_summary")));
     LblDiagDetailHdr().Text (W2H(i18n::Tr("gui.diag.detail_hdr")));
 
     // Page 4 Updates labels
-    LblUpdChannelHdr().Text   (W2H(i18n::Tr("gui.lbl.update_channel")));
-    BtnUpgradeNow().Content   (box_value(W2H(i18n::Tr("gui.upd.btn_upgrade"))));
-    BtnRecheckUpdates().Content(box_value(W2H(i18n::Tr("gui.upd.btn_recheck"))));
-    BtnOpenReleasePage().Content(box_value(W2H(i18n::Tr("gui.upd.btn_release"))));
+    LblUpdChannelHdr().Text(W2H(i18n::Tr("gui.lbl.update_channel")));
+    SetButtonLabel(BtnUpgradeNow(),      i18n::Tr("gui.upd.btn_upgrade"));
+    SetButtonLabel(BtnRecheckUpdates(),  i18n::Tr("gui.upd.btn_recheck"));
+    SetButtonLabel(BtnOpenReleasePage(), i18n::Tr("gui.upd.btn_release"));
 
     // Page 5 General & Terms labels
-    LblGenAppearanceHdr().Text(W2H(ko ? L"언어 · 테마 · 자체 UI 적용" : L"Language, Theme & Self-Rendering"));
+    LblGenAppearanceHdr().Text(W2H(i18n::Tr("gui.sec.appearance")));
     LblLang().Text            (W2H(i18n::Tr("gui.lbl.language")));
     LblTheme().Text           (W2H(i18n::Tr("gui.lbl.theme")));
-    ToggleApplyToTray().Header(box_value(W2H(i18n::Tr("gui.chk.apply_to_tray"))));
-    BtnStopAll().Content      (box_value(W2H(i18n::Tr("menu.stop_all"))));
-    BtnCopyTerms().Content    (box_value(W2H(i18n::Tr("gui.terms.btn_copy"))));
+    SetToggleHeader(ToggleApplyToTray(), i18n::Tr("gui.chk.apply_to_tray"));
+    SetButtonLabel(BtnStopAll(),   i18n::Tr("menu.stop_all"));
+    SetButtonLabel(BtnCopyTerms(), i18n::Tr("gui.terms.btn_copy"));
 
     m_syncingUi = false;
 
     SyncControlsFromEditingConfig();
+    SyncCachedUpdateFromBackend();
     RefreshHeroAndBadges();
     RefreshLivePreviewBitmap(true);
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
@@ -466,6 +649,7 @@ void MainWindow::RefreshLocalization() {
 void MainWindow::RefreshFromBackend() {
     Title(W2H(BuildMainWindowTitle()));
     SyncControlsFromEditingConfig();
+    SyncCachedUpdateFromBackend();
     RefreshHeroAndBadges();
     RefreshLivePreviewBitmap(true);
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
@@ -492,6 +676,7 @@ void MainWindow::SyncControlsFromEditingConfig() {
     ComboLcdFilter().IsEnabled(isLcd);
     ComboSubpixel().IsEnabled(!isAliased);
     SliderStem().IsEnabled(!isAliased);
+    CardTuningStem().Opacity(isAliased ? 0.55 : 1.0);
 
     const int stemInt  = std::clamp(static_cast<int>(std::lround(cfg.stemDarkeningStrength * 100.0f)), 0, 150);
     const int gammaInt = std::clamp(static_cast<int>(std::lround(cfg.gamma * 100.0f)), 120, 240);
@@ -503,10 +688,10 @@ void MainWindow::SyncControlsFromEditingConfig() {
     SliderContrast().Value(darkInt);
     SliderDarkContrast().Value(lightInt);
 
-    LblStem().Text        (W2H(i18n::TrFmt("gui.lbl.stem",          cfg.stemDarkeningStrength)));
-    LblGamma().Text       (W2H(i18n::TrFmt("gui.lbl.gamma",         cfg.gamma)));
-    LblContrast().Text    (W2H(i18n::TrFmt("gui.lbl.contrast",      cfg.darkTextContrast)));
-    LblDarkContrast().Text(W2H(i18n::TrFmt("gui.lbl.dark_contrast", cfg.lightTextContrast)));
+    LblStemVal().Text        (W2H(FormatTwoDecimals(cfg.stemDarkeningStrength)));
+    LblGammaVal().Text       (W2H(FormatTwoDecimals(cfg.gamma)));
+    LblContrastVal().Text    (W2H(FormatTwoDecimals(cfg.darkTextContrast)));
+    LblDarkContrastVal().Text(W2H(FormatTwoDecimals(cfg.lightTextContrast)));
 
     ToggleColorEmoji().IsOn(cfg.enableColorEmoji != 0);
     ToggleTitlebarEmoji().IsOn(cfg.enableTitlebarEmoji != 0);
@@ -526,17 +711,50 @@ void MainWindow::SyncControlsFromEditingConfig() {
     ComboLang().SelectedIndex(langSel);
     ComboTheme().SelectedIndex(ThemeKeyToComboIndex(gen.uiTheme));
 
-    // Dynamic Toggle button text
+    // Dynamic Toggle button text (wrap-safe)
     TrayVisualState st = QueryVisualState();
-    if (st == kVisualActive)        BtnToggleActive().Content(box_value(W2H(i18n::Tr("gui.btn.turn_off"))));
-    else if (st == kVisualInactive) BtnToggleActive().Content(box_value(W2H(i18n::Tr("gui.btn.turn_on"))));
-    else                            BtnToggleActive().Content(box_value(W2H(i18n::Tr("gui.btn.start_on"))));
+    if (st == kVisualActive)        SetButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.turn_off"));
+    else if (st == kVisualInactive) SetButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.turn_on"));
+    else                            SetButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.start_on"));
 
     // Preview metadata pill
     LblPreviewMeta().Text(W2H(RenderModeToName(static_cast<SaeotRenderMode>(cfg.renderMode)) +
                               L" · " + HintingModeToName(static_cast<SaeotHintingMode>(cfg.hintingMode))));
 
     m_syncingUi = false;
+}
+
+void MainWindow::SyncCachedUpdateFromBackend() {
+    // Do not clobber an active user-initiated check, download, or installer launch.
+    if (m_updPhase == UpdateDialogPhase::Checking ||
+        m_updPhase == UpdateDialogPhase::Downloading ||
+        m_updPhase == UpdateDialogPhase::Launching) {
+        return;
+    }
+
+    bool hasCached = false;
+    UpdateCheckResult cached{};
+    {
+        std::lock_guard<std::mutex> lock(Backend().updateMutex);
+        if (Backend().hasCachedUpdate &&
+            Backend().cachedUpdate.channel == Backend().generalSettings.updateChannel) {
+            hasCached = true;
+            cached = Backend().cachedUpdate;
+        }
+    }
+    if (!hasCached) return;
+
+    m_updResult = cached;
+    if (!cached.ok) {
+        m_updPhase = UpdateDialogPhase::Error;
+        m_updStatusDetail = cached.errorMessage;
+    } else if (cached.updateAvailable) {
+        m_updPhase = UpdateDialogPhase::Available;
+        m_updStatusDetail = !cached.setupAssetName.empty() ? cached.setupAssetName : cached.releaseUrl;
+    } else {
+        m_updPhase = UpdateDialogPhase::UpToDate;
+        m_updStatusDetail = cached.releaseUrl;
+    }
 }
 
 void MainWindow::RefreshHeroAndBadges() {
@@ -575,10 +793,9 @@ void MainWindow::RefreshHeroAndBadges() {
     TitleStatusPill().BorderBrush(tb.border);
     TitleStatusDot().Fill(tb.dot);
     TitleStatusText().Foreground(tb.title);
-    const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
-    TitleStatusText().Text(W2H(st == kVisualActive ? (ko ? L"동작 중" : L"Active")
-                             : (st == kVisualInactive ? (ko ? L"일시 중지" : L"Paused")
-                                                      : (ko ? L"중지됨" : L"Stopped"))));
+    TitleStatusText().Text(W2H(st == kVisualActive   ? i18n::Tr("gui.status.active_short")
+                             : (st == kVisualInactive ? i18n::Tr("gui.status.paused_short")
+                                                      : i18n::Tr("gui.status.stopped_short"))));
 
     // Official install status line
     DWORD svcPid = (Backend().shared.IsValid() && Backend().shared.Get()->servicePid > 0)
@@ -588,7 +805,9 @@ void MainWindow::RefreshHeroAndBadges() {
     if (instSt.runningFromInstalledPath && instSt.serviceFromInstalledPath) {
         instLine = i18n::TrFmt("gui.install.verified", instSt.registeredInstallDir.c_str());
     } else if (instSt.runningFromInstalledPath && !instSt.serviceFromInstalledPath) {
-        instLine = i18n::TrFmt("gui.install.svc_mismatch", instSt.registeredInstallDir.c_str());
+        instLine = i18n::TrFmt("gui.install.svc_mismatch",
+            instSt.serviceExecDir.empty() ? instSt.currentExecDir.c_str() : instSt.serviceExecDir.c_str(),
+            instSt.registeredInstallDir.c_str());
     } else if (instSt.hasOfficialInstallRecord) {
         instLine = i18n::TrFmt("gui.install.mismatch", instSt.currentExecDir.c_str(), instSt.registeredInstallDir.c_str());
     } else {
@@ -604,14 +823,14 @@ void MainWindow::RefreshHeroAndBadges() {
     const bool ebdtActive = (st == kVisualActive && Backend().editingCfg.ignoreEmbeddedBitmaps != 0);
     const LONG64 ebdtHits = Backend().shared.IsValid() ? Backend().shared.Get()->totalEbdtMirrorRedirects : 0;
     std::wstring ebLine;
-    if (eb.totalFonts == 0)       ebLine = i18n::Tr("gui.ebdt.ind_empty");
+    if (eb.totalFonts == 0)                 ebLine = i18n::Tr("gui.ebdt.ind_empty");
     else if (eb.validCount < eb.totalFonts) ebLine = i18n::TrFmt("gui.ebdt.ind_warn", eb.validCount, eb.totalFonts);
     else if (ebdtActive && ebdtHits > 0)    ebLine = i18n::TrFmt("gui.ebdt.ind_valid_hits", eb.validCount, eb.totalFonts, static_cast<long long>(ebdtHits));
     else if (ebdtActive)                    ebLine = i18n::TrFmt("gui.ebdt.ind_valid_active", eb.validCount, eb.totalFonts);
     else                                    ebLine = i18n::TrFmt("gui.ebdt.ind_standby", eb.validCount, eb.totalFonts);
     LblQuickEbdtStatus().Text(W2H(ebLine));
 
-    // Nav InfoBadges (Diagnostic failure count & Update available dot)
+    // Nav InfoBadges (Diagnostic failure count & Update available notification)
     if (Backend().diagFailureCount > 0) {
         NavDiagBadge().Value(static_cast<int>(std::min<size_t>(Backend().diagFailureCount, 99)));
         NavDiagBadge().Visibility(Visibility::Visible);
@@ -620,19 +839,27 @@ void MainWindow::RefreshHeroAndBadges() {
     }
 
     bool updAvail = false;
-    std::wstring updVer;
+    std::wstring updVer, updTag;
     {
         std::lock_guard<std::mutex> lock(Backend().updateMutex);
-        if (Backend().hasCachedUpdate && Backend().cachedUpdate.ok && Backend().cachedUpdate.updateAvailable) {
+        if (Backend().hasCachedUpdate && Backend().cachedUpdate.ok &&
+            Backend().cachedUpdate.channel == Backend().generalSettings.updateChannel &&
+            Backend().cachedUpdate.updateAvailable) {
             updAvail = true;
             updVer = Backend().cachedUpdate.latestVersion;
+            updTag = Backend().cachedUpdate.latestTag;
         }
     }
-    NavUpdateBadge().Visibility(updAvail ? Visibility::Visible : Visibility::Collapsed);
     if (updAvail) {
-        BtnHeroUpdateShortcut().Content(box_value(W2H(i18n::TrFmt("gui.upd.btn_avail", updVer.c_str()))));
+        NavUpdateBadge().Value(1);
+        NavUpdateBadge().Visibility(Visibility::Visible);
+        const std::wstring tipTag = !updTag.empty() ? updTag : (L"v" + updVer);
+        ToolTipService::SetToolTip(NavItemUpdates(), box_value(W2H(i18n::TrFmt("gui.nav.updates_tip_avail", tipTag.c_str()))));
+        SetButtonLabel(BtnHeroUpdateShortcut(), i18n::TrFmt("gui.upd.btn_avail", updVer.c_str()));
         BtnHeroUpdateShortcut().Visibility(Visibility::Visible);
     } else {
+        NavUpdateBadge().Visibility(Visibility::Collapsed);
+        ToolTipService::SetToolTip(NavItemUpdates(), nullptr);
         BtnHeroUpdateShortcut().Visibility(Visibility::Collapsed);
     }
 }
@@ -763,10 +990,10 @@ void MainWindow::OnSliderValueChanged(IInspectable const&, RangeBaseValueChanged
 
     m_syncingUi = true;
     ComboPreset().SelectedIndex(PresetToComboIndex(kPresetCustom));
-    LblStem().Text        (W2H(i18n::TrFmt("gui.lbl.stem",          Backend().editingCfg.stemDarkeningStrength)));
-    LblGamma().Text       (W2H(i18n::TrFmt("gui.lbl.gamma",         Backend().editingCfg.gamma)));
-    LblContrast().Text    (W2H(i18n::TrFmt("gui.lbl.contrast",      Backend().editingCfg.darkTextContrast)));
-    LblDarkContrast().Text(W2H(i18n::TrFmt("gui.lbl.dark_contrast", Backend().editingCfg.lightTextContrast)));
+    LblStemVal().Text        (W2H(FormatTwoDecimals(Backend().editingCfg.stemDarkeningStrength)));
+    LblGammaVal().Text       (W2H(FormatTwoDecimals(Backend().editingCfg.gamma)));
+    LblContrastVal().Text    (W2H(FormatTwoDecimals(Backend().editingCfg.darkTextContrast)));
+    LblDarkContrastVal().Text(W2H(FormatTwoDecimals(Backend().editingCfg.lightTextContrast)));
     m_syncingUi = false;
 
     RefreshLivePreviewBitmap(true);
@@ -835,7 +1062,8 @@ void MainWindow::PopulateEbdtList() {
     }
     ApplySemanticCardStyle(EbdtBannerCard(), LblEbdtBannerTitle(), tone);
     LblEbdtBannerTitle().Text(W2H(hdr));
-    LblEbdtBannerMeta().Text(W2H(i18n::TrFmt("gui.ebdt.dlg_meta", eb.totalFonts, eb.validCount, static_cast<long long>(ebdtHits))));
+    LblEbdtBannerMeta().Text(W2H(i18n::TrFmt("gui.ebdt.dlg_meta",
+        eb.totalFonts, eb.validCount, eb.totalFonts, static_cast<long long>(ebdtHits))));
     LblEbdtBannerSubnote().Text(W2H(i18n::Tr("gui.ebdt.dlg_subnote")));
 
     m_ebdtRows = eb.fonts;
@@ -863,15 +1091,15 @@ void MainWindow::PopulateEbdtList() {
         SolidColorBrush stBrush = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
         if (!f.mirrorCached || !f.mirrorValid) {
             stTxt     = i18n::Tr("gui.ebdt.st_invalid");
-            verifyTxt = i18n::Tr("gui.ebdt.verify_fail");
+            verifyTxt = i18n::Tr("gui.ebdt.ver_fail");
             stBrush   = dark ? MakeBrush(251, 191, 36) : MakeBrush(217, 119, 6);
         } else if (ebdtActive) {
             stTxt     = i18n::Tr("gui.ebdt.st_active");
-            verifyTxt = i18n::Tr("gui.ebdt.verify_ok");
+            verifyTxt = i18n::Tr("gui.ebdt.ver_ok");
             stBrush   = dark ? MakeBrush(52, 211, 153) : MakeBrush(5, 150, 105);
         } else {
             stTxt     = i18n::Tr("gui.ebdt.st_standby");
-            verifyTxt = i18n::Tr("gui.ebdt.verify_ok");
+            verifyTxt = i18n::Tr("gui.ebdt.ver_ok");
         }
 
         std::wstring tables = (f.hasEbdt && f.hasEblc) ? L"EBDT + EBLC"
@@ -907,14 +1135,14 @@ void MainWindow::PopulateEbdtList() {
     if (!m_ebdtRows.empty()) {
         ListEbdt().SelectedIndex(0);
     } else {
-        TxtEbdtDetail().Text(L"");
+        TxtEbdtDetail().Text(W2H(i18n::Tr("gui.ebdt.detail_empty")));
     }
 }
 
 void MainWindow::OnEbdtSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) {
     int idx = ListEbdt().SelectedIndex();
     if (idx < 0 || static_cast<size_t>(idx) >= m_ebdtRows.size()) {
-        TxtEbdtDetail().Text(L"");
+        TxtEbdtDetail().Text(W2H(i18n::Tr("gui.ebdt.detail_empty")));
         return;
     }
     const auto& f = m_ebdtRows[static_cast<size_t>(idx)];
@@ -960,7 +1188,7 @@ void MainWindow::PopulateDiagList() {
 
     if (!m_diagRows.empty()) {
         ApplySemanticCardStyle(DiagBannerCard(), LblDiagBannerTitle(), L"Red");
-        LblDiagBannerTitle().Text(W2H(i18n::TrFmt("gui.diag.dlg_banner_alert", m_diagRows.size())));
+        LblDiagBannerTitle().Text(W2H(i18n::TrFmt("gui.diag.dlg_banner_alert", m_diagRows.size(), m_diagRows.size())));
         LblDiagBannerSub().Text  (W2H(i18n::TrFmt("gui.diag.dlg_sub_alert", errPath.c_str())));
     } else {
         ApplySemanticCardStyle(DiagBannerCard(), LblDiagBannerTitle(), L"Emerald");
@@ -1030,7 +1258,7 @@ void MainWindow::PopulateDiagList() {
         ListDiag().SelectedIndex(0);
     } else {
         m_currentDiagDetail.clear();
-        TxtDiagDetail().Text(W2H(i18n::Tr("gui.diag.empty_detail")));
+        TxtDiagDetail().Text(W2H(i18n::Tr("gui.diag.detail_empty")));
         BtnDiagCopy().IsEnabled(false);
     }
 }
@@ -1039,7 +1267,7 @@ void MainWindow::OnDiagSelectionChanged(IInspectable const&, SelectionChangedEve
     int idx = ListDiag().SelectedIndex();
     if (idx < 0 || static_cast<size_t>(idx) >= m_diagRows.size()) {
         m_currentDiagDetail.clear();
-        TxtDiagDetail().Text(W2H(i18n::Tr("gui.diag.empty_detail")));
+        TxtDiagDetail().Text(W2H(i18n::Tr("gui.diag.detail_empty")));
         BtnDiagCopy().IsEnabled(false);
         return;
     }
@@ -1061,11 +1289,11 @@ void MainWindow::FlashButtonCopied(Button const& btn, const std::wstring& restor
     if (m_flashedBtn && !m_flashedRestoreKey.empty()) {
         std::string prevKey;
         for (wchar_t c : m_flashedRestoreKey) prevKey.push_back(static_cast<char>(c));
-        m_flashedBtn.Content(box_value(W2H(i18n::Tr(prevKey.c_str()))));
+        SetButtonLabel(m_flashedBtn, i18n::Tr(prevKey.c_str()));
     }
     m_flashedBtn = btn;
     m_flashedRestoreKey = restoreKey;
-    btn.Content(box_value(W2H(i18n::Tr("gui.diag.btn_copied"))));
+    SetButtonLabel(btn, i18n::Tr("gui.diag.btn_copied"));
     m_copyFlashTimer.Start();
 }
 
@@ -1351,7 +1579,8 @@ void MainWindow::OnUpdateChannelChanged(IInspectable const&, SelectionChangedEve
     if (ch == Backend().generalSettings.updateChannel) return;
 
     ActionChangeUpdateChannel(ch);
-    // Reset cooldown & immediately recheck on the newly selected channel
+    // Reset phase/cooldown & immediately recheck on the newly selected channel
+    m_updPhase = UpdateDialogPhase::Idle;
     m_updLastCheckDoneTick = 0;
     StartUpdateCheck(/*isInitial=*/true);
 }
@@ -1395,11 +1624,11 @@ void MainWindow::RefreshTermsAndAbout() {
 
     if (kAppIsBetaBuild) {
         ApplySemanticCardStyle(TermsBadgeCard(), LblTermsBadge(), L"Amber");
-        LblTermsBadge().Text(W2H(i18n::Tr("gui.terms.badge_beta")));
+        LblTermsBadge().Text(W2H(i18n::TrFmt("gui.terms.badge_beta", kAppVersionW)));
         LblTermsSub().Text  (W2H(i18n::Tr("gui.terms.sub_beta")));
     } else {
         ApplySemanticCardStyle(TermsBadgeCard(), LblTermsBadge(), L"Emerald");
-        LblTermsBadge().Text(W2H(i18n::Tr("gui.terms.badge_release")));
+        LblTermsBadge().Text(W2H(i18n::TrFmt("gui.terms.badge_release", kAppVersionW)));
         LblTermsSub().Text  (W2H(i18n::Tr("gui.terms.sub_release")));
     }
     TxtTermsBody().Text(W2H(i18n::Tr("terms.body")));
@@ -1462,7 +1691,7 @@ void MainWindow::ShowPostUpgradeReport(const PendingUpgradeReport& report) {
 
     StackPanel root;
     root.Spacing(12);
-    root.MinWidth(520);
+    root.HorizontalAlignment(HorizontalAlignment::Stretch);
 
     Border banner;
     banner.CornerRadius({ 8, 8, 8, 8 });
@@ -1472,6 +1701,7 @@ void MainWindow::ShowPostUpgradeReport(const PendingUpgradeReport& report) {
     bannerSp.Spacing(4);
     TextBlock hdrTb;
     hdrTb.FontSize(14);
+    hdrTb.TextWrapping(TextWrapping::Wrap);
     hdrTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
     TextBlock subTb;
     subTb.FontSize(12);
@@ -1486,13 +1716,15 @@ void MainWindow::ShowPostUpgradeReport(const PendingUpgradeReport& report) {
     lv.SelectionMode(ListViewSelectionMode::None);
     root.Children().Append(lv);
 
-    StackPanel btnRow;
-    btnRow.Orientation(Orientation::Horizontal);
-    btnRow.Spacing(8);
+    winrt::SaeotWinUI::WrapPanel btnRow;
+    btnRow.HorizontalSpacing(8);
+    btnRow.VerticalSpacing(8);
     Button btnRefresh;
-    btnRefresh.Content(box_value(W2H(i18n::Tr("gui.rst.btn_refresh"))));
+    btnRefresh.Padding({ 12, 6, 12, 6 });
+    SetButtonLabel(btnRefresh, i18n::Tr("gui.rst.btn_refresh"));
     Button btnCopy;
-    btnCopy.Content(box_value(W2H(i18n::Tr("gui.rst.btn_copy"))));
+    btnCopy.Padding({ 12, 6, 12, 6 });
+    SetButtonLabel(btnCopy, i18n::Tr("gui.rst.btn_copy"));
     btnRow.Children().Append(btnRefresh);
     btnRow.Children().Append(btnCopy);
     root.Children().Append(btnRow);
@@ -1517,7 +1749,7 @@ void MainWindow::ShowPostUpgradeReport(const PendingUpgradeReport& report) {
             lv.Items().Append(tb);
         }
         btnCopy.IsEnabled(need);
-        btnCopy.Content(box_value(W2H(i18n::Tr("gui.rst.btn_copy"))));
+        SetButtonLabel(btnCopy, i18n::Tr("gui.rst.btn_copy"));
     };
     populate();
 
@@ -1530,7 +1762,7 @@ void MainWindow::ShowPostUpgradeReport(const PendingUpgradeReport& report) {
             text += L"\r\n";
         }
         if (!text.empty() && CopyWideTextToClipboard(m_hwnd, text)) {
-            btnCopy.Content(box_value(W2H(i18n::Tr("gui.diag.btn_copied"))));
+            SetButtonLabel(btnCopy, i18n::Tr("gui.diag.btn_copied"));
         }
     });
 
