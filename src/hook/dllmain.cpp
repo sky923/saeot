@@ -176,10 +176,13 @@ static VOID CALLBACK OnLdrDllNotification(
         return chars == n && _wcsnicmp(buf, lit, n) == 0;
     };
 
-    // Invalidate cached Chromium/Skia runtime detection if a web/Skia module just loaded lazily
+    // Invalidate cached Chromium/Skia and WPF runtime detection if a web/Skia/WPF module just loaded lazily
     if (eqI(L"chrome.dll") || eqI(L"msedge.dll") || eqI(L"libcef.dll") ||
         eqI(L"qt6webenginecore.dll") || eqI(L"qt5webenginecore.dll") ||
-        eqI(L"nw.dll") || eqI(L"skia.dll")) {
+        eqI(L"nw.dll") || eqI(L"skia.dll") ||
+        eqI(L"wpfgfx_cor3.dll") || eqI(L"wpfgfx_v0400.dll") || eqI(L"wpfgfx_v0300.dll") ||
+        eqI(L"presentationnative_cor3.dll") || eqI(L"presentationnative_v0400.dll") ||
+        eqI(L"directwriteforwarder.dll")) {
         InvalidateRuntimeEngineCache();
     }
 
@@ -304,7 +307,8 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
             std::wstring selfExePath = (exeLen > 0 && exeLen < _countof(selfExeBuf))
                 ? std::wstring(selfExeBuf, exeLen) : std::wstring{};
             if (IsProcessExcluded(procName, userExclusions) ||
-                IsAntiCheatProtectedImagePath(selfExePath)) {
+                IsAntiCheatProtectedImagePath(selfExePath) ||
+                IsGpuOverlayProtectedImagePath(selfExePath)) {
                 state.initialized.store(false);
                 return false;
             }
@@ -526,6 +530,15 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 
             if (saeot::IsMandatoryExcludedProcess(proc)) {
                 return TRUE;
+            }
+
+            // Fast path-level exclusion for NVIDIA App / GPU overlay subdirectories before spawning init thread
+            wchar_t hostExeBuf[MAX_PATH * 2]{};
+            DWORD hostLen = GetModuleFileNameW(nullptr, hostExeBuf, _countof(hostExeBuf));
+            if (hostLen > 0 && hostLen < _countof(hostExeBuf)) {
+                if (saeot::IsGpuOverlayProtectedImagePath(std::wstring(hostExeBuf, hostLen))) {
+                    return TRUE;
+                }
             }
 
             HANDLE hThread = CreateThread(nullptr, 0, saeot::hook::DeferredInitThread, nullptr, 0, nullptr);

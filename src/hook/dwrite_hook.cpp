@@ -785,6 +785,14 @@ struct VTableSlotTable {
         return nullptr;
     }
 
+    static Fn OrigForTarget(void* target) noexcept {
+        if (!target) return nullptr;
+        for (size_t i = 0; i < kMaxSlots; ++i) {
+            if (targets[i] == target && origs[i]) return origs[i];
+        }
+        return nullptr;
+    }
+
     static void QueueDisableAllLocked() {
         for (size_t i = 0; i < kMaxSlots; ++i) {
             if (targets[i]) {
@@ -815,7 +823,7 @@ static bool TryWrapGlyphRunAnalysis_Impl(
     bool prefer1x1,
     IDWriteGlyphRunAnalysis** ppAnalysis)
 {
-    if (!glyphRun || !glyphRun->fontFace || glyphRun->glyphCount == 0 || !ppAnalysis || !*ppAnalysis) {
+    if (!glyphRun || !glyphRun->fontFace || !glyphRun->glyphIndices || glyphRun->glyphCount == 0 || !ppAnalysis || !*ppAnalysis) {
         return false;
     }
 
@@ -1668,25 +1676,37 @@ static HRESULT CreateSaeotRenderingParamsFromFactory0(IDWriteFactory* self, cons
 
     // Prefer IDWriteFactory3::CreateCustomRenderingParams so GridFitMode (e.g. DISABLED for macOS unhinted)
     // and GrayscaleEnhancedContrast are preserved across monitor/DPI transitions and Chrome Browser->Renderer IPC!
-    if (auto orig3 = TblCreateCustomParams3::FirstOrig()) {
+    // Always match the exact vtable slot of `fac3`/`self` (never dispatch across dwrite.dll vs DWriteCore.dll!).
+    {
         IDWriteFactory3* fac3 = nullptr;
         if (SUCCEEDED(self->QueryInterface(__uuidof(IDWriteFactory3), reinterpret_cast<void**>(&fac3))) && fac3) {
-            IDWriteRenderingParams3* rp3 = nullptr;
-            DWRITE_RENDERING_MODE1 rm1 = (cfg.renderMode == kRenderModeAliasedMono)
-                ? DWRITE_RENDERING_MODE1_ALIASED : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
-            HRESULT hr = orig3(fac3, dwCal.gamma, dwCal.enhancedContrast, dwCal.grayscaleContrast, ctLevel, geom, rm1, gridFit, &rp3);
-            fac3->Release();
-            if (SUCCEEDED(hr) && rp3) {
-                *renderingParams = rp3; // IDWriteRenderingParams3 inherits IDWriteRenderingParams
-                return S_OK;
+            void** vtbl3 = *reinterpret_cast<void***>(fac3);
+            auto orig3 = vtbl3 ? TblCreateCustomParams3::OrigForTarget(vtbl3[32]) : nullptr;
+            if (orig3) {
+                IDWriteRenderingParams3* rp3 = nullptr;
+                DWRITE_RENDERING_MODE1 rm1 = (cfg.renderMode == kRenderModeAliasedMono)
+                    ? DWRITE_RENDERING_MODE1_ALIASED : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+                HRESULT hr = orig3(fac3, dwCal.gamma, dwCal.enhancedContrast, dwCal.grayscaleContrast, ctLevel, geom, rm1, gridFit, &rp3);
+                fac3->Release();
+                if (SUCCEEDED(hr) && rp3) {
+                    *renderingParams = rp3; // IDWriteRenderingParams3 inherits IDWriteRenderingParams
+                    return S_OK;
+                }
+            } else {
+                fac3->Release();
             }
         }
     }
 
-    if (auto orig0 = TblCreateCustomParams0::FirstOrig()) {
-        DWRITE_RENDERING_MODE rm0 = (cfg.renderMode == kRenderModeAliasedMono)
-            ? DWRITE_RENDERING_MODE_ALIASED : DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
-        return orig0(self, dwCal.gamma, dwCal.enhancedContrast, ctLevel, geom, rm0, renderingParams);
+    {
+        void** vtbl0 = *reinterpret_cast<void***>(self);
+        auto orig0 = vtbl0 ? TblCreateCustomParams0::OrigForTarget(vtbl0[12]) : nullptr;
+        if (!orig0) orig0 = TblCreateCustomParams0::FirstOrig();
+        if (orig0) {
+            DWRITE_RENDERING_MODE rm0 = (cfg.renderMode == kRenderModeAliasedMono)
+                ? DWRITE_RENDERING_MODE_ALIASED : DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+            return orig0(self, dwCal.gamma, dwCal.enhancedContrast, ctLevel, geom, rm0, renderingParams);
+        }
     }
     return E_FAIL;
 }
@@ -1736,7 +1756,7 @@ static bool TryDrawBitmapGlyphRun_Impl(
     COLORREF textColor,
     RECT* blackBoxRect)
 {
-    if (!self || !glyphRun || !glyphRun->fontFace || glyphRun->glyphCount == 0 || glyphRun->isSideways) {
+    if (!self || !glyphRun || !glyphRun->fontFace || !glyphRun->glyphIndices || glyphRun->glyphCount == 0 || glyphRun->isSideways) {
         return false;
     }
 
@@ -2933,8 +2953,23 @@ static IDWriteFontFace* CreateSymbolAugmentedReplacementFace(IDWriteFontFace* or
     }
     origFile->Release();
 
+    // Never rewrite or substitute app-private / bundled fonts (e.g., MahApps.Metro, icon packs,
+    // or local game/app TTFs under Program Files / temp folders) — only substitute installed
+    // Windows system or per-user fonts!
+    auto isInstalledSystemOrUserFontPath = [](const std::wstring& p) -> bool {
+        if (p.empty()) return false;
+        std::wstring low = p;
+        for (wchar_t& ch : low) {
+            ch = (ch == L'/') ? L'\\' : static_cast<wchar_t>(std::towlower(ch));
+        }
+        return low.find(L"\\windows\\fonts\\") != std::wstring::npos ||
+               low.find(L"\\microsoft\\windows\\fonts\\") != std::wstring::npos;
+    };
+
     std::wstring mirrorPath;
-    if (origPath.empty() || !ResolveCachedSymbolMirrorPath(origPath, mirrorPath)) {
+    if (origPath.empty() ||
+        !isInstalledSystemOrUserFontPath(origPath) ||
+        !ResolveCachedSymbolMirrorPath(origPath, mirrorPath)) {
         return nullptr;
     }
 
@@ -2956,7 +2991,13 @@ static IDWriteFontFace* CreateSymbolAugmentedReplacementFace(IDWriteFontFace* or
 }
 
 static void TrySubstituteSymbolAugmentedFontFace(IDWriteFontFace*& inOutFace, const void* ownerObj) noexcept {
-    if (!inOutFace || !GetHookState().IsDWriteActive() || GetHookTlsFlag(HookTlsFlag::InFontFallbackHook)) {
+    // CRITICAL WPF COMPATIBILITY (RaiDrive / PresentationCore / DirectWriteForwarder):
+    // WPF maintains strict invariants between IDWriteFont, IDWriteFontFace (FontUri, GlyphCount),
+    // and ISOLATED vs SHARED factories (especially for custom/embedded icon fonts). Never swap
+    // IDWriteFontFace* underneath WPF — WPF still renders Saeot Symbols cleanly via HKCU FontCache!
+    if (!inOutFace || !GetHookState().IsDWriteActive() ||
+        GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
+        IsCurrentProcessWpfRuntime()) {
         return;
     }
     FontFallbackTlsGuard fbGuard;
@@ -2970,7 +3011,9 @@ static void TrySubstituteSymbolAugmentedFontFace(IDWriteFontFace*& inOutFace, co
 }
 
 static void TrySubstituteSymbolAugmentedFontFace3(IDWriteFontFace3*& inOutFace3, const void* ownerObj) noexcept {
-    if (!inOutFace3 || !GetHookState().IsDWriteActive() || GetHookTlsFlag(HookTlsFlag::InFontFallbackHook)) {
+    if (!inOutFace3 || !GetHookState().IsDWriteActive() ||
+        GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
+        IsCurrentProcessWpfRuntime()) {
         return;
     }
     FontFallbackTlsGuard fbGuard;

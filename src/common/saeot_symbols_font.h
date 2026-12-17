@@ -40,6 +40,11 @@ bool IsFontPathEligibleForSaeotSymbols(const std::wstring& fontPath) noexcept;
 // skipping CFF/OTF/Color/Symbol fonts). Returns true if at least one missing symbol glyph was appended.
 bool AugmentTrueTypeBufferWithSaeotSymbols(std::vector<uint8_t>& sfntBytes, uint32_t* outAddedCodepoints = nullptr);
 
+// Validates an in-memory SFNT (.ttf / .otf / .ttc) buffer through an isolated DirectWrite
+// IDWriteInMemoryFontFileLoader (Analyze + CreateFontFace + GetGlyphCount > 0 for every face)
+// so no malformed or WPF/DirectWrite-rejected mirror can ever be cached or registered.
+bool ValidateSfntBufferWithDirectWrite(const std::vector<uint8_t>& sfntBytes) noexcept;
+
 // Ensures a cached symbol-augmented mirror exists under %ProgramData%\saeot\sym_fonts
 // (or %LOCALAPPDATA%\saeot\sym_fonts) for a local TrueType / Variable / TTC font file.
 // If readOnlyProbe is true (used inside sandboxed content processes), only returns an existing
@@ -72,9 +77,10 @@ std::wstring EnsureSaeotSymbolsFontFile();
 
 // Activates "Saeot Symbols" for the active saeot session:
 // - Materializes saeot_symbols.ttf in %ProgramData%\saeot\fonts (or %LOCALAPPDATA%\saeot\fonts)
-// - Registers "Saeot Symbols (TrueType)" in HKLM (elevated) or HKCU (standard user) Fonts
-// - Registers GDI font resource for immediate visibility without relogin
-// - Appends saeot_symbols.ttf to existing core UI FontLink\SystemLink entries (when elevated)
+// - Auto-cleans any legacy v1.6.2-v1.6.5 absolute-path entries in HKLM Fonts & FontLink\SystemLink
+//   (protecting WPF apps such as RaiDrive from HKLM absolute-path font parser crashes!)
+// - Registers "Saeot Symbols (TrueType)" and DWrite-validated core shadow mirrors strictly in
+//   Windows 10/11's official per-user HKCU Fonts key + live GDI font table
 bool ActivateSaeotSymbolsFont();
 
 // Cleanly deactivates "Saeot Symbols" when saeot is paused, stopped, emergency-reverted, or uninstalled:

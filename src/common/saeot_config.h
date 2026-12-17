@@ -71,6 +71,8 @@ SaeotConfig ResetConfigToDefaults(bool saveToDisk = true);
 // Returns true if the process name (case-insensitive, basename like "dwm.exe") must never be hooked/injected.
 bool IsAntiCheatProcessName(const std::wstring& procNameLower);
 bool IsAntiCheatProtectedImagePath(const std::wstring& fullExePath);
+bool IsGpuOverlayProcessName(const std::wstring& procNameLower);
+bool IsGpuOverlayProtectedImagePath(const std::wstring& fullExePath);
 bool IsMandatoryExcludedProcess(const std::wstring& procNameLower);
 bool IsProcessExcluded(const std::wstring& procNameLower, const std::vector<std::wstring>& userExclusions);
 

@@ -518,6 +518,44 @@ static void TestGeneralizedProcessAndEngineClassifier() {
     RemoveDirectoryW(acBase.c_str());
     CHECK(acOk, "Anti-cheat launcher/service/path protection (BattlEye *_be.exe, PUBG, EAC, Vanguard, dir markers)");
 
+    // GPU companion/overlay exclusion protection (NVIDIA App / Overlay / GeForce Experience / Broadcast /
+    // Container, AMD Adrenalin, Intel Arc Control, RTSS / MSI Afterburner) — exact names AND image paths
+    const bool gpuOverlayOk =
+        IsGpuOverlayProcessName(L"nvidia app.exe") &&
+        IsGpuOverlayProcessName(L"nvidia overlay.exe") &&
+        IsGpuOverlayProcessName(L"nvidia share.exe") &&
+        IsGpuOverlayProcessName(L"nvidia web helper.exe") &&
+        IsGpuOverlayProcessName(L"nvidia geforce experience.exe") &&
+        IsGpuOverlayProcessName(L"nvcontainer.exe") &&
+        IsGpuOverlayProcessName(L"nvsphelper64.exe") &&
+        IsGpuOverlayProcessName(L"nvcplui.exe") &&
+        IsGpuOverlayProcessName(L"nvidia broadcast.exe") &&
+        IsGpuOverlayProcessName(L"radeonsoftware.exe") &&
+        IsGpuOverlayProcessName(L"amdow.exe") &&
+        IsGpuOverlayProcessName(L"arc control.exe") &&
+        IsGpuOverlayProcessName(L"rtss.exe") &&
+        IsGpuOverlayProcessName(L"msiafterburner.exe") &&
+        IsMandatoryExcludedProcess(L"nvidia app.exe") &&
+        IsMandatoryExcludedProcess(L"nvidia overlay.exe") &&
+        IsMandatoryExcludedProcess(L"nvidia web helper.exe") &&
+        IsMandatoryExcludedProcess(L"nvcontainer.exe") &&
+        IsMandatoryExcludedProcess(L"radeonsoftware.exe") &&
+        IsMandatoryExcludedProcess(L"rtss.exe") &&
+        IsGpuOverlayProtectedImagePath(L"C:\\Program Files\\NVIDIA Corporation\\NVIDIA App\\CEF\\CustomChild.exe") &&
+        IsGpuOverlayProtectedImagePath(L"C:\\Program Files\\NVIDIA Corporation\\NvContainer\\NvContainerHelper.exe") &&
+        IsGpuOverlayProtectedImagePath(L"C:\\Program Files\\NVIDIA Corporation\\NVIDIA Broadcast\\UI.exe") &&
+        IsGpuOverlayProtectedImagePath(L"C:\\Program Files\\AMD\\CNext\\CNext\\AMDRSSrcExt.exe") &&
+        IsGpuOverlayProtectedImagePath(L"C:\\Program Files (x86)\\RivaTuner Statistics Server\\Helper.exe") &&
+        !IsGpuOverlayProcessName(L"notepad.exe") &&
+        !IsGpuOverlayProcessName(L"raidrive.exe") &&
+        !IsGpuOverlayProcessName(L"chrome.exe") &&
+        !IsGpuOverlayProtectedImagePath(L"C:\\Program Files\\OpenBoxLab\\RaiDrive\\RaiDrive.exe") &&
+        !IsGpuOverlayProtectedImagePath(L"C:\\Windows\\notepad.exe") &&
+        !IsCurrentProcessWpfRuntime() &&
+        !IsCurrentProcessChromiumBrowserForEbdtRedirect() &&
+        !IsCurrentProcessCigChromiumBrowser();
+    CHECK(gpuOverlayOk, "GPU overlay/NVIDIA App exclusion (process names & image directories) & WPF/WebView2 runtime guard");
+
     // Suspended / uninitialized process detection (prevents loader_lock_timeout on CREATE_SUSPENDED / Fondue stubs)
     bool suspOk =
         !IsProcessSuspendedOrUninitialized(GetCurrentProcessId()) &&
@@ -3750,8 +3788,22 @@ static void TestSaeotSymbolsFontAndFallback() {
             !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\seguiemj.ttf") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\wingding.ttf") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\symbol.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\fontawesome-webfont.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\fa-solid-900.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\MaterialDesignIcons.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\FluentSystemIcons-Regular.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\MahApps.Metro.IconPacks.ttf") &&
+            !IsFontPathEligibleForSaeotSymbols(L"C:\\Windows\\Fonts\\JetBrainsMonoNerdFont-Regular.ttf") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\ProgramData\\saeot\\fonts\\saeot_symbols.ttf") &&
             !IsFontPathEligibleForSaeotSymbols(L"C:\\ProgramData\\saeot\\sym_fonts\\segoeui_sym_0123456789abcdef.ttf");
+
+        // DirectWrite isolated SFNT validation gate must accept valid built/augmented fonts and reject corrupt buffers
+        std::vector<uint8_t> corruptBuf(512u, 0xAAu);
+        const bool dwriteGateOk =
+            ValidateSfntBufferWithDirectWrite(ttf) &&
+            !ValidateSfntBufferWithDirectWrite(std::vector<uint8_t>{ 0, 1, 2, 3 }) &&
+            !ValidateSfntBufferWithDirectWrite(corruptBuf);
+        CHECK(dwriteGateOk, "ValidateSfntBufferWithDirectWrite accepts valid SFNT & rejects corrupt buffers");
 
         // Verify SFNT augmentation on:
         //  1) Static TTF: Segoe UI (5K glyphs), Malgun Gothic (28K+ CJK glyphs + vmtx/vhea)
@@ -4193,6 +4245,42 @@ static void TestSaeotSymbolsFontAndFallback() {
     // 5. End-to-end HKCU Per-User Shadow Registration & Clean Revert (UNHOOKED DirectWrite FontCache!)
     {
         bool activateOk = ActivateSaeotSymbolsFont();
+
+        // WPF / RaiDrive regression guard: ActivateSaeotSymbolsFont() must NEVER write absolute paths
+        // into HKLM\...\Fonts or HKLM\...\FontLink\SystemLink!
+        bool hklmCleanAfterActivate = true;
+        {
+            HKEY hLmFonts = nullptr;
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts", 0, KEY_READ, &hLmFonts) == ERROR_SUCCESS) {
+                DWORD tp = 0, sz = 0;
+                if (RegQueryValueExW(hLmFonts, L"Saeot Symbols (TrueType)", nullptr, &tp, nullptr, &sz) == ERROR_SUCCESS) {
+                    hklmCleanAfterActivate = false;
+                }
+                RegCloseKey(hLmFonts);
+            }
+            HKEY hLmLink = nullptr;
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink", 0, KEY_READ, &hLmLink) == ERROR_SUCCESS) {
+                DWORD cnt = 0, maxN = 0, maxD = 0;
+                if (RegQueryInfoKeyW(hLmLink, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &cnt, &maxN, &maxD, nullptr, nullptr) == ERROR_SUCCESS) {
+                    std::vector<wchar_t> nBuf(maxN + 2u, L'\0');
+                    std::vector<wchar_t> dBuf(maxD / sizeof(wchar_t) + 4u, L'\0');
+                    for (DWORD i = 0; i < cnt; ++i) {
+                        DWORD nLen = maxN + 1u, dLen = maxD, tp = 0;
+                        if (RegEnumValueW(hLmLink, i, nBuf.data(), &nLen, nullptr, &tp, reinterpret_cast<LPBYTE>(dBuf.data()), &dLen) == ERROR_SUCCESS &&
+                            tp == REG_MULTI_SZ && dLen >= sizeof(wchar_t)) {
+                            std::wstring flat(dBuf.data(), dLen / sizeof(wchar_t));
+                            for (auto& ch : flat) ch = static_cast<wchar_t>(towlower(ch));
+                            if (flat.find(L"saeot_symbols.ttf") != std::wstring::npos) {
+                                hklmCleanAfterActivate = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                RegCloseKey(hLmLink);
+            }
+        }
+        CHECK(hklmCleanAfterActivate, "ActivateSaeotSymbolsFont keeps HKLM Fonts & FontLink\\SystemLink 100% stock (WPF/RaiDrive safe)");
 
         // Spawn a brand-new UNHOOKED child process (zero prior DWrite in-process cmap cache from Test 6!)
         // calling GetSystemFontCollection(checkForUpdates=FALSE) to prove ActivateSaeotSymbolsFont()

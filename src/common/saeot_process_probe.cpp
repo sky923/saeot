@@ -34,6 +34,7 @@ std::mutex g_peCacheMutex;
 std::unordered_map<std::wstring, PeExecInfo> g_peInfoCache;
 
 std::atomic<int> g_skiaRuntimeState{ -1 }; // -1 = unknown, 0 = not detected yet, 1 = confirmed Chromium/Skia
+std::atomic<int> g_wpfRuntimeState{ -1 };  // -1 = unknown, 0 = not detected yet, 1 = confirmed WPF runtime
 
 bool ProbePeHeadersFromFile(const std::wstring& exePath, PeExecInfo& outInfo) {
     outInfo = {};
@@ -569,9 +570,37 @@ std::wstring FormatRenderingModulesSummary(uint32_t flags) {
 }
 
 void InvalidateRuntimeEngineCache() noexcept {
-    // Only invalidate if not yet confirmed true (once Chromium/Skia is loaded, it stays loaded)
-    int expected = 0;
-    g_skiaRuntimeState.compare_exchange_strong(expected, -1, std::memory_order_release);
+    // Only invalidate if not yet confirmed true (once Chromium/Skia or WPF is loaded, it stays loaded)
+    int expectedSkia = 0;
+    g_skiaRuntimeState.compare_exchange_strong(expectedSkia, -1, std::memory_order_release);
+    int expectedWpf = 0;
+    g_wpfRuntimeState.compare_exchange_strong(expectedWpf, -1, std::memory_order_release);
+}
+
+bool IsCurrentProcessWpfRuntime() noexcept {
+    int st = g_wpfRuntimeState.load(std::memory_order_acquire);
+    if (st >= 0) {
+        return st != 0;
+    }
+
+    static const wchar_t* kWpfMods[] = {
+        L"wpfgfx_cor3.dll",
+        L"wpfgfx_v0400.dll",
+        L"wpfgfx_v0300.dll",
+        L"PresentationNative_cor3.dll",
+        L"PresentationNative_v0400.dll",
+        L"DirectWriteForwarder.dll",
+        L"PresentationCore.ni.dll"
+    };
+    bool detected = false;
+    for (const wchar_t* mod : kWpfMods) {
+        if (GetModuleHandleW(mod) != nullptr) {
+            detected = true;
+            break;
+        }
+    }
+    g_wpfRuntimeState.store(detected ? 1 : 0, std::memory_order_release);
+    return detected;
 }
 
 static bool IsGeckoFirefoxRuntime() noexcept {
@@ -582,6 +611,9 @@ static bool IsGeckoFirefoxRuntime() noexcept {
 }
 
 static bool HasChromiumCoreModuleLoaded() noexcept {
+    // NOTE: Deliberately excludes EmbeddedBrowserWebView.dll (the WebView2 COM host shim loaded
+    // inside WPF / WinUI / WinForms apps such as RaiDrive). WebView2's actual Chromium browser &
+    // renderer processes run inside msedgewebview2.exe (msedge.dll / msedge_elf.dll)!
     static const wchar_t* kChromiumMods[] = {
         L"chrome.dll",
         L"chrome_elf.dll",
@@ -591,7 +623,6 @@ static bool HasChromiumCoreModuleLoaded() noexcept {
         L"qt6webenginecore.dll",
         L"qt5webenginecore.dll",
         L"nw.dll",
-        L"embeddedbrowserwebview.dll",
         L"skia.dll",
         L"libskia.dll"
     };
@@ -651,9 +682,11 @@ bool IsCurrentProcessSkiaChromiumRuntime() noexcept {
 
 bool IsCurrentProcessChromiumBrowserForEbdtRedirect() noexcept {
     // CRITICAL SAFETY: NEVER redirect IDWriteLocalFontFileLoader paths inside sandboxed processes
-    // (Low-IL / AppContainer content renderers cannot open files outside C:\Windows\Fonts!)
-    // and NEVER redirect inside Firefox/Gecko (which already uses FreeType hooks directly in-process!).
-    if (IsCurrentProcessSandboxed() || IsGeckoFirefoxRuntime()) {
+    // (Low-IL / AppContainer content renderers cannot open files outside C:\Windows\Fonts!),
+    // NEVER redirect inside Firefox/Gecko (which already uses FreeType hooks directly in-process!),
+    // and NEVER redirect inside WPF host processes (e.g. WPF + WebView2 / CefSharp / SkiaSharp),
+    // where PresentationCore/DirectWriteForwarder strictly validates IDWriteLocalFontFileLoader keys!
+    if (IsCurrentProcessSandboxed() || IsGeckoFirefoxRuntime() || IsCurrentProcessWpfRuntime()) {
         return false;
     }
     return HasChromiumCoreModuleLoaded() || HasElectronOrSingleBinaryChromiumMarkers();
@@ -665,15 +698,15 @@ bool IsCurrentProcessCigChromiumBrowser() noexcept {
     // ui/gfx/font_util_win.cc -> IDWriteFactory::CreateRenderingParams().
     // Single-binary Electron apps (VS Code, Discord, etc.) do NOT ship chrome_elf/msedge_elf
     // and their renderers ARE hooked by FreeType directly, so exclude them here.
-    if (IsCurrentProcessSandboxed() || IsGeckoFirefoxRuntime()) {
+    // WPF host processes embedding WebView2 are NOT Chromium browser processes (msedgewebview2.exe is!).
+    if (IsCurrentProcessSandboxed() || IsGeckoFirefoxRuntime() || IsCurrentProcessWpfRuntime()) {
         return false;
     }
     static const wchar_t* kCigBrowserMods[] = {
         L"chrome.dll",
         L"chrome_elf.dll",
         L"msedge.dll",
-        L"msedge_elf.dll",
-        L"embeddedbrowserwebview.dll"
+        L"msedge_elf.dll"
     };
     for (const wchar_t* mod : kCigBrowserMods) {
         if (GetModuleHandleW(mod) != nullptr) {

@@ -113,12 +113,12 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath) {
     size_t sl = exePath.find_last_of(L"\\/");
     std::wstring baseLower = ToLowerW(sl == std::wstring::npos ? exePath : exePath.substr(sl + 1));
 
-    // Check mandatory + cached user exclusions AND anti-cheat-protected game directories
-    // (never force CREATE_SUSPENDED or QueueUserAPC on BattlEye / EAC / Vanguard / anti-cheat launchers or games!).
+    // Check mandatory + cached user exclusions, anti-cheat-protected game directories, AND
+    // GPU companion/overlay directories (NVIDIA App/Overlay, AMD Adrenalin, RTSS/Afterburner).
     if (IsConsoleHostProcessName(baseLower)) {
         return false;
     }
-    if (IsAntiCheatProtectedImagePath(exePath)) {
+    if (IsAntiCheatProtectedImagePath(exePath) || IsGpuOverlayProtectedImagePath(exePath)) {
         return false;
     }
     {

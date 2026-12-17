@@ -1418,3 +1418,32 @@ flowchart LR
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 86/86 PASS (3회 연속 확정) · x86 86/86 PASS** — Static TTF + Variable Font(`SegUIVar`/`CascadiaMono` 가변 축 보존) + `.ttc`(`gulim`/`YuGothR`/`cambria` 전 서브페이스) + `IDWriteFontFallbackBuilder` + 언훅 `FontCache` ON & 외부 자식 프로세스(`--check-fontcache-clean`) OFF 교차 검증 100% 통과 |
 | **실제 멀티 브라우저 · 네이티브 · OFF 원복 시각 실증** | **Chrome 159 (CIG)** 16/16 행 100% 완벽(`@font-face`, 기본 폰트, `Segoe UI Variable`, CJK `.ttc`, 순수 폴백 포함) · **Edge 159 (CIG)** 16/16 행 100% 완벽 · **언훅 Firefox 162 (Win32k Lockdown Lv.9)** 명시적/`system-ui` 전 스택 100% 완벽 · **GDI `ExtTextOutW`/`DrawTextW` + DirectWrite OS + WinUI 3 `DWriteCore.dll`** 전 행 정상 출력 · **OFF 즉시 원복**(언훅 Firefox hexbox 복귀, `HKCU` 잔여 0개, 외부 `checkForUpdates=FALSE` `withF8FF=0`, `C:\Windows\Fonts` 무수정) 시각 확인 완료 |
+
+---
+
+## 60. v1.6.6 WPF(`RaiDrive`) 글꼴 처리 충돌 및 `NVIDIA App` / GPU 오버레이 호환성 근본 해결 (`2026-12-17`)
+
+### 60.1 원인 분석
+1. **WPF(`RaiDrive`) 첫 텍스트 렌더링 직후 강제 종료 (4중 원인 규명)**:
+   - **`HKLM\...\Fonts` 및 `HKLM\...\FontLink\SystemLink` 절대 경로 오염**: `v1.6.2`~`v1.6.5`의 관리자 `saeot_svc.exe`가 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`와 `HKLM\...\FontLink\SystemLink` 17개 기본 폰트 항목에 절대 경로(`C:\ProgramData\saeot\fonts\saeot_symbols.ttf`)를 기록했습니다. Windows 순정 `HKLM` 글꼴/FontLink 키는 상대 파일명만 허용하며, WPF(`PresentationCore` / `MS.Internal.FontCache`)는 `HKLM` 절대 경로를 만나는 순간 첫 글자 렌더링 시점에 `ArgumentException` / 치명적 예외로 즉시 종료될 수 있습니다.
+   - **WPF `IDWriteFontFace` 무단 교체(`TagFontCreateFontFace`)**: `dwrite_hook.cpp`가 WPF의 `IDWriteFont::CreateFontFace` 반환값까지 `DWRITE_FACTORY_TYPE_SHARED` 기반 `sym_fonts\` 페이스로 바꿔치기하여, WPF의 `IDWriteFont` ↔ `IDWriteFontFace`(`FontUri`/`GlyphCount`) 불변식과 `ISOLATED` 커스텀 글꼴 컬렉션(`MahApps.Metro`/앱 번들 아이콘 폰트)을 깨뜨리고 앱 전용 `.ttf` 파일까지 런타임 재작성했습니다.
+   - **WPF + WebView2 호스트 오분류(`EmbeddedBrowserWebView.dll`)**: `RaiDrive`처럼 WebView2를 임베딩한 WPF 앱이 로드하는 COM 호스트 DLL(`EmbeddedBrowserWebView.dll`)이 `HasChromiumCoreModuleLoaded()` / `IsCurrentProcessCigChromiumBrowser()`에 포함되어 있어, WPF 호스트 프로세스가 CIG Chromium 브라우저로 오인되고 `IDWriteLocalFontFileLoader` 스트림/경로 리다이렉트가 WPF 내부에서 작동했습니다(실제 WebView2 Chromium 프로세스는 `msedgewebview2.exe`).
+   - **SFNT 미러 구조·검증·`Zone.Identifier` 방어 보강**: 대용량 CJK 폰트에서 Format 4 `cmap` 생략 가능성, `glyf` 4바이트 정렬·`hhea` `minLSB`/`minRSB`/`xMaxExtent` 미갱신, DirectWrite 실파서 사전 검증 부재, NTFS `:Zone.Identifier`(Mark-of-the-Web) ADS 정리 미비를 모두 보완했습니다.
+2. **`NVIDIA App` / GPU 오버레이 충돌**:
+   - 필수 제외 목록이 구형 `nvdisplay.container.exe`/`atieclxx.exe`만 포함하여, CEF + DXGI/Vulkan 오버레이를 사용하는 `NVIDIA App.exe`, `NVIDIA Overlay.exe`, `NVIDIA Share.exe`, `NVIDIA Web Helper.exe`, `nvcontainer.exe`, `nvcplui.exe`, `NVIDIA Broadcast.exe`, `AMD Adrenalin`, `Intel Arc Control`, `RTSS`/`MSI Afterburner` 및 하위 프로세스에 훅 DLL이 주입되어 충돌이 발생했습니다.
+
+### 60.2 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **`HKLM` 순정 보존 & 업그레이드 자동 치유** | `ActivateSaeotSymbolsFont()`에서 `HKLM\...\Fonts` 및 `HKLM\...\FontLink\SystemLink` 절대 경로 기록을 완전히 제거하고 기존 `v1.6.2`~`v1.6.5` 잔여 항목을 자동 삭제. 플랫폼 기호 등록·섀도우는 Windows 10/11 공식 절대경로 키인 `HKCU\...\Fonts`로 일원화하고 구버전 잔여 `(saeot)` 항목 자동 정리 | `src/common/saeot_symbols_font.h`, `src/common/saeot_symbols_font.cpp` |
+| **WPF 런타임 감지 & WebView2 호스트 분리** | `IsCurrentProcessWpfRuntime()`(`wpfgfx_*`/`PresentationNative_*`/`DirectWriteForwarder.dll`) 추가 및 `LdrRegisterDllNotification` 무효화 연동. `EmbeddedBrowserWebView.dll`을 Chromium/CIG 브라우저 판별에서 제거하고 WPF 프로세스에서는 `IDWriteLocalFontFileLoader` 리다이렉트 및 `TrySubstituteSymbolAugmentedFontFace` 페이스 교체를 완전 우회. 비-WPF 페이스 대체도 시스템/사용자 폰트 디렉터리(`\windows\fonts\`, `\microsoft\windows\fonts\`)로 엄격 제한 | `src/common/saeot_process_probe.h`, `src/common/saeot_process_probe.cpp`, `src/hook/dwrite_hook.cpp`, `src/hook/dllmain.cpp` |
+| **SFNT 강화 · DirectWrite 사전 검증 게이트 · `Zone.Identifier` 제거** | `ValidateSfntBufferWithDirectWrite()`(`DWRITE_FACTORY_TYPE_ISOLATED` + `IDWriteInMemoryFontFileLoader` 전 페이스 `Analyze`+`CreateFontFace`+`GetGlyphCount>0` 검증) 추가 및 `sym_fonts`/`ebdt_cache`/`unhint_cache` 저장 전 게이트 적용. `sym_fonts` 캐시 솔트 v3 상향, `glyf` 4바이트 패딩, `hhea` 메트릭 갱신, 단계적 갭 압축 Format 4 `cmap` 필수화, 서드파티 아이콘 팩(`FontAwesome`/`MaterialDesign`/`FluentIcons`/`MahApps`/`Nerd` 등) 제외, `:Zone.Identifier` ADS 자동 제거. `CreateSaeotRenderingParamsFromFactory0`의 `OrigForTarget` 매칭 및 `glyphIndices` 널 가드 보강 | `src/common/saeot_symbols_font.cpp`, `src/common/saeot_config.cpp`, `src/hook/dwrite_hook.cpp` |
+| **`NVIDIA App` / GPU 오버레이 전 경계 원천 차단** | `IsGpuOverlayProcessName()`(NVIDIA App/Overlay/Share/Web Helper/Broadcast/Control Panel/Container, AMD Adrenalin, Intel Arc, RTSS/Afterburner 38종) 및 `IsGpuOverlayProtectedImagePath()`(설치 경로 세그먼트 14종) 추가. `IsMandatoryExcludedProcess`, `injector.cpp`(단일 주입·BFS·전체 스캔·부모 트리 `IsDescendantOfGpuOverlayProcess`), `process_hook.cpp`(조기 APC), `dllmain.cpp`(`DllMain`·초기화) 전 구간에 일괄 적용 | `src/common/saeot_config.h`, `src/common/saeot_config.cpp`, `src/service/injector.cpp`, `src/hook/process_hook.cpp`, `src/hook/dllmain.cpp` |
+
+### 60.3 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 89/89 PASS · x86 89/89 PASS** — `NVIDIA App`/GPU 오버레이 프로세스·경로 제외, `ValidateSfntBufferWithDirectWrite` 유효/손상 게이트, 서드파티 아이콘 폰트 필터, `ActivateSaeotSymbolsFont` 후 `HKLM` 100% 순정 유지 및 `HKCU` 언훅 `FontCache` ON/OFF 교차 검증 모두 통과 |
+| **실제 WPF (.NET 4.8 & .NET 8.0 + `pack://` + `EmbeddedBrowserWebView.dll`) 라이브 실증** | 신규 `saeot_hook64.dll` 주입 상태에서 `.NET 4.8`(dwrite-first & hook-first) 및 `.NET 8.0` WPF 창 렌더링과 `EmbeddedBrowserWebView.dll` 동시 로드 테스트 모두 `GlyphTypeface.FontUri` 무변조(`C:/WINDOWS/FONTS/...`), `EXIT=0`, `saeot_errors.jsonl` 오류 0건 확인 |

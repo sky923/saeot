@@ -214,9 +214,26 @@ bool IsDescendantOfAntiCheatProcess(DWORD pid) {
     return false;
 }
 
+bool IsDescendantOfGpuOverlayProcess(DWORD pid) {
+    DWORD cur = pid;
+    for (int depth = 0; depth < 3; ++depth) {
+        DWORD parentPid = GetParentProcessId(cur);
+        if (parentPid <= 4 || parentPid == cur) break;
+        std::wstring parentPath, parentNameLower;
+        if (GetProcessFullImagePath(parentPid, parentPath, &parentNameLower)) {
+            if (IsGpuOverlayProcessName(parentNameLower) ||
+                IsGpuOverlayProtectedImagePath(parentPath)) {
+                return true;
+            }
+        }
+        cur = parentPid;
+    }
+    return false;
+}
+
 bool IsGeneralizedGuiOrFontProcess(DWORD pid, const std::wstring& fullPath, bool allowModuleScan) {
-    // Never touch anti-cheat launchers or games protected by BattlEye / EAC / Vanguard / etc.
-    if (IsAntiCheatProtectedImagePath(fullPath)) {
+    // Never touch anti-cheat launchers/games or GPU companion/overlay apps (NVIDIA App, Overlay, etc.)
+    if (IsAntiCheatProtectedImagePath(fullPath) || IsGpuOverlayProtectedImagePath(fullPath)) {
         return false;
     }
 
@@ -324,6 +341,22 @@ void TryInjectSinglePid(
         acEv.detail   = L"Skipped anti-cheat launcher or anti-cheat-protected game process cleanly (zero VM/thread probe)";
         acEv.target   = &acInfo;
         LogDiagEventOnce(acEv);
+        markSettled(false);
+        return;
+    }
+    if (IsGpuOverlayProtectedImagePath(targetPath) || IsDescendantOfGpuOverlayProcess(pid)) {
+        DiagProcessInfo gpuInfo{};
+        gpuInfo.pid  = pid;
+        gpuInfo.proc = nameLower;
+        gpuInfo.path = targetPath;
+        DiagEvent gpuEv{};
+        gpuEv.level    = DiagLevel::Info;
+        gpuEv.category = L"INJECT";
+        gpuEv.event    = L"inject_skipped_gpu_overlay";
+        gpuEv.site     = L"TryInjectSinglePid";
+        gpuEv.detail   = L"Skipped GPU companion/overlay process cleanly (NVIDIA App/Overlay, AMD Adrenalin, Intel Arc, RTSS)";
+        gpuEv.target   = &gpuInfo;
+        LogDiagEventOnce(gpuEv);
         markSettled(false);
         return;
     }
@@ -623,7 +656,9 @@ bool InjectDllSameArch(
 
     std::wstring fullPath, nameLower;
     GetProcessFullImagePath(pid, fullPath, &nameLower);
-    if (IsMandatoryExcludedProcess(nameLower) || IsAntiCheatProtectedImagePath(fullPath)) {
+    if (IsMandatoryExcludedProcess(nameLower) ||
+        IsAntiCheatProtectedImagePath(fullPath) ||
+        IsGpuOverlayProtectedImagePath(fullPath)) {
         if (outOutcome) *outOutcome = InjectOutcome::SandboxProtected;
         return false;
     }
@@ -931,7 +966,9 @@ void InjectGuiProcessByPid(
 
     if (IsProcessExcluded(nameLower, userExclusions) ||
         IsAntiCheatProtectedImagePath(fullPath) ||
-        IsDescendantOfAntiCheatProcess(pid)) {
+        IsDescendantOfAntiCheatProcess(pid) ||
+        IsGpuOverlayProtectedImagePath(fullPath) ||
+        IsDescendantOfGpuOverlayProcess(pid)) {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         g_pidStates[pid].settled = true;
         return;
@@ -981,8 +1018,9 @@ void InjectGuiProcessByPid(
         if (it == childrenMap.end()) continue;
         for (DWORD child : it->second) {
             auto cnIt = pidToName.find(child);
-            if (cnIt != pidToName.end() && IsAntiCheatProcessName(cnIt->second)) {
-                // Never include an anti-cheat launcher or recurse into its protected game children!
+            if (cnIt != pidToName.end() &&
+                (IsAntiCheatProcessName(cnIt->second) || IsGpuOverlayProcessName(cnIt->second))) {
+                // Never include an anti-cheat launcher or GPU overlay process, or recurse into its children!
                 continue;
             }
             if (child != pid && targets.insert(child).second) {
@@ -1071,7 +1109,7 @@ void ScanAndInjectNewGuiProcesses(
         if (!GetProcessFullImagePath(c.first, fullPath)) {
             continue; // Protected/system/exiting process
         }
-        if (IsAntiCheatProtectedImagePath(fullPath)) {
+        if (IsAntiCheatProtectedImagePath(fullPath) || IsGpuOverlayProtectedImagePath(fullPath)) {
             std::lock_guard<std::mutex> lock(g_injCacheMutex);
             g_pidStates[c.first].settled = true;
             continue;
@@ -1164,7 +1202,7 @@ void ScanAndInjectDesktopProcesses(
         if (!GetProcessFullImagePath(c.first, fullPath)) {
             continue;
         }
-        if (IsAntiCheatProtectedImagePath(fullPath)) {
+        if (IsAntiCheatProtectedImagePath(fullPath) || IsGpuOverlayProtectedImagePath(fullPath)) {
             std::lock_guard<std::mutex> lock(g_injCacheMutex);
             g_pidStates[c.first].settled = true;
             continue;

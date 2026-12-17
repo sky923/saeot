@@ -783,8 +783,103 @@ bool IsAntiCheatProtectedImagePath(const std::wstring& fullExePath) {
     return false;
 }
 
+bool IsGpuOverlayProcessName(const std::wstring& procNameLower) {
+    if (procNameLower.empty()) return false;
+
+    // GPU companion suites, in-game overlays, and display/telemetry containers (NVIDIA App,
+    // NVIDIA Overlay/ShadowPlay, GeForce Experience, NVIDIA Broadcast, AMD Adrenalin/Overlay,
+    // Intel Arc Control/Graphics Software, RivaTuner/MSI Afterburner) use CEF + DXGI/Vulkan
+    // overlay hooks that crash or deadlock when third-party font-hooking DLLs inject.
+    static const wchar_t* kGpuOverlayExact[] = {
+        // NVIDIA App / Overlay / GeForce Experience / Broadcast / Control Panel / Containers
+        L"nvidia app.exe",
+        L"nvidia overlay.exe",
+        L"nvidia share.exe",
+        L"nvidia web helper.exe",
+        L"nvidia geforce experience.exe",
+        L"geforce experience.exe",
+        L"nvidia broadcast.exe",
+        L"nvidia broadcast ui.exe",
+        L"nvidia notification.exe",
+        L"nvcplui.exe",
+        L"nvcontainer.exe",
+        L"nvdisplay.container.exe",
+        L"nvtelemetrycontainer.exe",
+        L"nvsphelper64.exe",
+        L"nvspcaps64.exe",
+        L"nvbackend.exe",
+        L"nvtray.exe",
+        L"nvprofileupdater64.exe",
+        L"nvoawrappercache.exe",
+        L"nvsmartmaxapp.exe",
+        L"nvsmartmaxapp64.exe",
+        L"frameviewsdk.exe",
+        L"presentmon_x64.exe",
+        // AMD Adrenalin / Overlay / Container
+        L"radeonsoftware.exe",
+        L"amdow.exe",
+        L"amddvr.exe",
+        L"amdrsserv.exe",
+        L"cncmd.exe",
+        L"atieclxx.exe",
+        // Intel Graphics / Arc Control
+        L"igcc.exe",
+        L"igcctray.exe",
+        L"arc control.exe",
+        L"intelgraphicssoftware.exe",
+        // Third-party DXGI/Vulkan frame overlays
+        L"rtss.exe",
+        L"rtsshooksloader.exe",
+        L"rtsshooksloader64.exe",
+        L"msiafterburner.exe"
+    };
+    for (const wchar_t* name : kGpuOverlayExact) {
+        if (procNameLower == name) return true;
+    }
+    return false;
+}
+
+bool IsGpuOverlayProtectedImagePath(const std::wstring& fullExePath) {
+    if (fullExePath.empty()) return false;
+
+    std::wstring pathLower = ToLower(fullExePath);
+    for (wchar_t& ch : pathLower) {
+        if (ch == L'/') ch = L'\\';
+    }
+
+    size_t lastSlash = pathLower.find_last_of(L'\\');
+    std::wstring baseLower = (lastSlash == std::wstring::npos) ? pathLower : pathLower.substr(lastSlash + 1);
+    if (IsGpuOverlayProcessName(baseLower)) {
+        return true;
+    }
+
+    static const wchar_t* kGpuOverlayPathSegments[] = {
+        L"\\nvidia corporation\\nvidia app\\",
+        L"\\nvidia corporation\\nvidia geforce experience\\",
+        L"\\nvidia corporation\\nvcontainer\\",
+        L"\\nvidia corporation\\display.nvcontainer\\",
+        L"\\nvidia corporation\\nvidia broadcast\\",
+        L"\\nvidia corporation\\shadowplay\\",
+        L"\\nvidia corporation\\nvcpl\\",
+        L"\\nvidia corporation\\control panel client\\",
+        L"\\nvidia corporation\\frameview",
+        L"\\nvidia corporation\\rtx",
+        L"\\amd\\cnext\\",
+        L"\\amd\\cnex\\",
+        L"\\rivatuner statistics server\\",
+        L"\\msi afterburner\\"
+    };
+    for (const wchar_t* seg : kGpuOverlayPathSegments) {
+        if (pathLower.find(seg) != std::wstring::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
     if (IsAntiCheatProcessName(procNameLower)) return true;
+    if (IsGpuOverlayProcessName(procNameLower)) return true;
 
     static const wchar_t* kMandatoryExcludes[] = {
         L"system",
@@ -1199,12 +1294,14 @@ bool TryWriteFontMirrorAtomic(const std::wstring& dir, const std::wstring& fileN
     }
 
     GrantAppContainerReadExecuteAcl(tmpPath);
+    DeleteFileW((tmpPath + L":Zone.Identifier").c_str());
     if (!MoveFileExW(tmpPath.c_str(), finalPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         DeleteFileW(tmpPath.c_str());
         // Another process (e.g. Chromium renderer) may have finalPath mapped read-only right now;
         // re-apply ACLs and reuse it if it is already verified valid.
         if (GetFileAttributesW(finalPath.c_str()) != INVALID_FILE_ATTRIBUTES &&
             (!verifyFn || verifyFn(finalPath))) {
+            DeleteFileW((finalPath + L":Zone.Identifier").c_str());
             GrantAppContainerReadExecuteAcl(finalPath);
             outPath = finalPath;
             return true;
@@ -1212,6 +1309,7 @@ bool TryWriteFontMirrorAtomic(const std::wstring& dir, const std::wstring& fileN
         return false;
     }
 
+    DeleteFileW((finalPath + L":Zone.Identifier").c_str());
     GrantAppContainerReadExecuteAcl(finalPath);
     outPath = finalPath;
     return true;
@@ -2475,7 +2573,14 @@ bool EnsureEbdtStrippedFontCopy(
     // Append missing Saeot Symbol glyphs (Apple Logo U+F8FF, Apple Keyboard, Nintendo, Linux Tux)
     // to eligible TrueType / Variable / TTC mirrors so CIG browser renderers render them natively!
     if (IsFontPathEligibleForSaeotSymbols(srcFontPath)) {
-        AugmentTrueTypeBufferWithSaeotSymbols(bytes, nullptr);
+        std::vector<uint8_t> augBytes = bytes;
+        if (AugmentTrueTypeBufferWithSaeotSymbols(augBytes, nullptr) &&
+            ValidateSfntBufferWithDirectWrite(augBytes)) {
+            bytes.swap(augBytes);
+        }
+    }
+    if (!ValidateSfntBufferWithDirectWrite(bytes)) {
+        return false;
     }
 
     // Prefer shared %ProgramData%\saeot\ebdt_cache (accessible to all users & services),
@@ -2742,7 +2847,14 @@ bool EnsureUnhintedGaspFontCopy(
     // Append missing Saeot Symbol glyphs (Apple Logo U+F8FF, Apple Keyboard, Nintendo, Linux Tux)
     // to eligible TrueType / Variable / TTC mirrors so CIG browser renderers render them natively!
     if (IsFontPathEligibleForSaeotSymbols(srcFontPath)) {
-        AugmentTrueTypeBufferWithSaeotSymbols(bytes, nullptr);
+        std::vector<uint8_t> augBytes = bytes;
+        if (AugmentTrueTypeBufferWithSaeotSymbols(augBytes, nullptr) &&
+            ValidateSfntBufferWithDirectWrite(augBytes)) {
+            bytes.swap(augBytes);
+        }
+    }
+    if (!ValidateSfntBufferWithDirectWrite(bytes)) {
+        return false;
     }
 
     if (TryWriteFontMirrorAtomic(sysCacheDir, cacheFileName, bytes, outMirrorPath, verifyFn, forceRebuild)) {
