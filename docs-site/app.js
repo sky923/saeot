@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v1.6.1";
+  const FALLBACK_TAG = "v1.6.2";
   const CACHE_KEY = "saeot_gh_cache_v3";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -83,8 +83,8 @@
       "feat.core.title": "최신 Windows 11을 위해 처음부터 설계한 6가지 강점",
       "feat.1.t": "정밀 픽셀 & EBDT 내장 비트맵 무시",
       "feat.1.d": "그레이스케일(OLED/HiDPI 권장), LCD RGB/BGR, 1비트 선명 모드, 힌팅·서브픽셀 단계와 굴림/돋움 EBDT 제거 미러를 지원합니다.",
-      "feat.2.t": "콘솔 · 레거시 타이틀바까지 풀컬러 이모지",
-      "feat.2.d": "최신 앱뿐 아니라 conhost.exe(cmd/pwsh)와 오래된 Win32 창 제목 표시줄에서도 COLRv1·sbix·CBDT 컬러 이모지를 출력합니다.",
+      "feat.2.t": "컬러 이모지 & 애플·닌텐도·리눅스 전용 기호",
+      "feat.2.d": "콘솔·타이틀바 풀컬러 이모지는 물론 새옷 활성화 중 애플 로고()·키보드(⌘⌥⌃⇧)·닌텐도 버튼·리눅스 펭귄 기호까지 자동 표시합니다.",
       "feat.3.t": "멀티모니터 · Per-Monitor DPI v2 완벽 대응",
       "feat.3.d": "125%·150%·200% 배율과 서로 다른 해상도 모니터를 오가도 글자 위치, 굵기, 타이틀바 오버레이가 흐트러지지 않습니다.",
       "feat.4.t": "초경량 제로카피 & 이벤트 기반 아키텍처",
@@ -384,8 +384,8 @@
       "feat.core.title": "Six Pillars Built for Modern Windows 11",
       "feat.1.t": "Precision Pixel & EBDT Bitmap Bypass",
       "feat.1.d": "Switch Grayscale (OLED/HiDPI), LCD RGB/BGR, 1-bit Aliased, hinting, subpixel phases, and EBDT-free mirror caches live.",
-      "feat.2.t": "Color Emoji Even in Consoles & Legacy Titlebars",
-      "feat.2.d": "Renders COLRv1, sbix, and CBDT full-color emoji across modern apps, conhost.exe (cmd/pwsh), and classic Win32 title bars.",
+      "feat.2.t": "Color Emoji + Apple, Nintendo & Linux Symbols",
+      "feat.2.d": "Renders COLRv1/sbix/CBDT color emoji across consoles & titlebars, plus built-in Apple logo/keyboard, Nintendo buttons & Linux Tux while active.",
       "feat.3.t": "Per-Monitor DPI v2 & Multi-Monitor Precision",
       "feat.3.d": "Stays pixel-aligned across 125%, 150%, and 200% scaling transitions and mixed-DPI multi-monitor setups.",
       "feat.4.t": "Zero-Copy Memory & Event-Driven Engine",

@@ -13,6 +13,7 @@
 #include "../src/common/saeot_config.h"
 #include "../src/common/saeot_process_probe.h"
 #include "../src/common/saeot_safety.h"
+#include "../src/common/saeot_symbols_font.h"
 #include "../src/common/saeot_i18n.h"
 #include "../src/common/saeot_diag.h"
 #include "../src/common/saeot_updater.h"
@@ -3358,6 +3359,571 @@ static void TestConcurrencyAndReentrancyHardening() {
     }
 }
 
+namespace {
+
+// Minimal IDWriteTextAnalysisSource for verifying live IDWriteFontFallback / IDWriteFontFallback1 hooks
+class SimpleTextAnalysisSource final : public IDWriteTextAnalysisSource {
+public:
+    explicit SimpleTextAnalysisSource(std::wstring text) : m_text(std::move(text)) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IDWriteTextAnalysisSource)) {
+            *ppv = static_cast<IDWriteTextAnalysisSource*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(InterlockedIncrement(&m_ref)); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = static_cast<ULONG>(InterlockedDecrement(&m_ref));
+        if (r == 0) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE GetTextAtPosition(UINT32 textPosition, WCHAR const** textString, UINT32* textLength) override {
+        if (textPosition >= m_text.size()) {
+            *textString = nullptr;
+            *textLength = 0;
+        } else {
+            *textString = m_text.c_str() + textPosition;
+            *textLength = static_cast<UINT32>(m_text.size() - textPosition);
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetTextBeforePosition(UINT32 textPosition, WCHAR const** textString, UINT32* textLength) override {
+        if (textPosition == 0 || textPosition > m_text.size()) {
+            *textString = nullptr;
+            *textLength = 0;
+        } else {
+            *textString = m_text.c_str();
+            *textLength = textPosition;
+        }
+        return S_OK;
+    }
+    DWRITE_READING_DIRECTION STDMETHODCALLTYPE GetParagraphReadingDirection() override {
+        return DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
+    }
+    HRESULT STDMETHODCALLTYPE GetLocaleName(UINT32 textPosition, UINT32* textLength, WCHAR const** localeName) override {
+        *localeName = L"en-US";
+        *textLength = (textPosition < m_text.size()) ? static_cast<UINT32>(m_text.size() - textPosition) : 0;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetNumberSubstitution(UINT32 textPosition, UINT32* textLength, IDWriteNumberSubstitution** numSub) override {
+        *numSub = nullptr;
+        *textLength = (textPosition < m_text.size()) ? static_cast<UINT32>(m_text.size() - textPosition) : 0;
+        return S_OK;
+    }
+
+private:
+    LONG m_ref = 1;
+    std::wstring m_text;
+};
+
+// Minimal IDWriteTextRenderer that records every font family & glyph index produced by IDWriteTextLayout::Draw
+class CapturingTextRenderer final : public IDWriteTextRenderer {
+public:
+    struct RunInfo {
+        std::wstring familyName;
+        std::vector<UINT16> glyphIndices;
+    };
+    std::vector<RunInfo> runs;
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(IDWritePixelSnapping) || riid == __uuidof(IDWriteTextRenderer)) {
+            *ppv = static_cast<IDWriteTextRenderer*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(InterlockedIncrement(&m_ref)); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = static_cast<ULONG>(InterlockedDecrement(&m_ref));
+        if (r == 0) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void*, BOOL* isDisabled) override { *isDisabled = FALSE; return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetCurrentTransform(void*, DWRITE_MATRIX* m) override {
+        *m = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void*, FLOAT* ppd) override { *ppd = 1.0f; return S_OK; }
+    HRESULT STDMETHODCALLTYPE DrawGlyphRun(
+        void*, FLOAT, FLOAT, DWRITE_MEASURING_MODE,
+        DWRITE_GLYPH_RUN const* glyphRun, DWRITE_GLYPH_RUN_DESCRIPTION const*, IUnknown*) override
+    {
+        if (!glyphRun || !glyphRun->fontFace) return S_OK;
+        RunInfo info{};
+        IDWriteFontFace3* ff3 = nullptr;
+        if (SUCCEEDED(glyphRun->fontFace->QueryInterface(__uuidof(IDWriteFontFace3), reinterpret_cast<void**>(&ff3))) && ff3) {
+            IDWriteLocalizedStrings* names = nullptr;
+            if (SUCCEEDED(ff3->GetFamilyNames(&names)) && names) {
+                wchar_t buf[96]{};
+                UINT32 idx = 0; BOOL exists = FALSE;
+                if (FAILED(names->FindLocaleName(L"en-us", &idx, &exists)) || !exists) idx = 0;
+                if (SUCCEEDED(names->GetString(idx, buf, _countof(buf)))) info.familyName = buf;
+                names->Release();
+            }
+            ff3->Release();
+        }
+        for (UINT32 i = 0; i < glyphRun->glyphCount; ++i) {
+            info.glyphIndices.push_back(glyphRun->glyphIndices[i]);
+        }
+        runs.push_back(std::move(info));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DrawUnderline(void*, FLOAT, FLOAT, DWRITE_UNDERLINE const*, IUnknown*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE DrawStrikethrough(void*, FLOAT, FLOAT, DWRITE_STRIKETHROUGH const*, IUnknown*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE DrawInlineObject(void*, FLOAT, FLOAT, IDWriteInlineObject*, BOOL, BOOL, IUnknown*) override { return S_OK; }
+
+private:
+    LONG m_ref = 1;
+};
+
+static std::wstring ReadDWriteFontFamilyName(IDWriteFont* font) {
+    if (!font) return {};
+    IDWriteFontFamily* fam = nullptr;
+    if (FAILED(font->GetFontFamily(&fam)) || !fam) return {};
+    IDWriteLocalizedStrings* names = nullptr;
+    std::wstring res;
+    if (SUCCEEDED(fam->GetFamilyNames(&names)) && names) {
+        wchar_t buf[96]{};
+        UINT32 idx = 0; BOOL exists = FALSE;
+        if (FAILED(names->FindLocaleName(L"en-us", &idx, &exists)) || !exists) idx = 0;
+        if (SUCCEEDED(names->GetString(idx, buf, _countof(buf)))) res = buf;
+        names->Release();
+    }
+    fam->Release();
+    return res;
+}
+
+static std::wstring ReadDWriteFontFace5FamilyName(IDWriteFontFace5* face5) {
+    if (!face5) return {};
+    IDWriteLocalizedStrings* names = nullptr;
+    std::wstring res;
+    if (SUCCEEDED(face5->GetFamilyNames(&names)) && names) {
+        wchar_t buf[96]{};
+        UINT32 idx = 0; BOOL exists = FALSE;
+        if (FAILED(names->FindLocaleName(L"en-us", &idx, &exists)) || !exists) idx = 0;
+        if (SUCCEEDED(names->GetString(idx, buf, _countof(buf)))) res = buf;
+        names->Release();
+    }
+    return res;
+}
+
+static bool RenderSymbolsContactSheetBmp(const wchar_t* outBmpPath) {
+    MacOSFreeTypeEngine engine;
+    if (!engine.Initialize()) return false;
+    SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
+    cfg.renderMode = kRenderModeMacOSGrayscale;
+    engine.UpdateConfig(cfg, 1);
+
+    const std::vector<uint8_t> ttf = BuildSaeotSymbolsTtfBuffer();
+    const uint64_t symKey = 0x5AE0757B00001234ULL;
+    if (!engine.RegisterOrGetFaceFromMemory(symKey, ttf.data(), ttf.size(), 0)) return false;
+
+    uint64_t labelKey = 0;
+    const wchar_t* labelPath = L"C:\\Windows\\Fonts\\segoeui.ttf";
+    if (GetFileAttributesW(labelPath) != INVALID_FILE_ATTRIBUTES) {
+        labelKey = 0x5AE0757B00005678ULL;
+        engine.RegisterOrGetFaceFromFile(labelKey, labelPath, 0);
+    }
+
+    const auto& allCps = GetAllSaeotSymbolCodepoints();
+    constexpr int cols = 12;
+    const int rows = static_cast<int>((allCps.size() + cols - 1) / cols);
+    constexpr int cellW = 112;
+    constexpr int cellH = 118;
+    constexpr int pad   = 18;
+    constexpr int headerH = 54;
+    const int W = pad * 2 + cols * cellW;
+    const int H = pad * 2 + headerH + rows * cellH;
+    std::vector<uint8_t> bgra(static_cast<size_t>(W) * static_cast<size_t>(H) * 4u, 255u);
+    const int stride = W * 4;
+
+    if (labelKey != 0) {
+        const wchar_t* hdr = L"Saeot Symbols (Apple Logo, Apple Keyboard, Nintendo Switch/3DS, Linux Tux) - 48px + 18px";
+        engine.RenderStringToBGRA(labelKey, hdr, wcslen(hdr), 20.0f, kSynthBold,
+            static_cast<float>(pad), static_cast<float>(pad + 28), 20, 20, 24, bgra.data(), W, H, stride);
+    }
+
+    for (size_t i = 0; i < allCps.size(); ++i) {
+        const int r = static_cast<int>(i / cols);
+        const int c = static_cast<int>(i % cols);
+        const int x0 = pad + c * cellW;
+        const int y0 = pad + headerH + r * cellH;
+
+        // Subtle cell border
+        for (int x = x0; x < x0 + cellW - 4; ++x) {
+            uint8_t* top = bgra.data() + (static_cast<size_t>(y0) * W + x) * 4;
+            uint8_t* bot = bgra.data() + (static_cast<size_t>(y0 + cellH - 5) * W + x) * 4;
+            top[0] = top[1] = top[2] = 228;
+            bot[0] = bot[1] = bot[2] = 228;
+        }
+        for (int y = y0; y < y0 + cellH - 4; ++y) {
+            uint8_t* lft = bgra.data() + (static_cast<size_t>(y) * W + x0) * 4;
+            uint8_t* rgt = bgra.data() + (static_cast<size_t>(y) * W + x0 + cellW - 5) * 4;
+            lft[0] = lft[1] = lft[2] = 228;
+            rgt[0] = rgt[1] = rgt[2] = 228;
+        }
+
+        // Encode single codepoint to UTF-16
+        uint32_t cp = allCps[i];
+        wchar_t u16[3]{};
+        size_t u16Len = 0;
+        if (cp <= 0xFFFFu) {
+            u16[0] = static_cast<wchar_t>(cp);
+            u16Len = 1;
+        } else {
+            uint32_t v = cp - 0x10000u;
+            u16[0] = static_cast<wchar_t>(0xD800u | (v >> 10));
+            u16[1] = static_cast<wchar_t>(0xDC00u | (v & 0x3FFu));
+            u16Len = 2;
+        }
+
+        // Large 48px render on left of cell + crisp 18px UI render on right of cell
+        engine.RenderStringToBGRA(symKey, u16, u16Len, 48.0f, kSynthNone,
+            static_cast<float>(x0 + 10), static_cast<float>(y0 + 66), 18, 18, 22, bgra.data(), W, H, stride);
+        engine.RenderStringToBGRA(symKey, u16, u16Len, 18.0f, kSynthNone,
+            static_cast<float>(x0 + 74), static_cast<float>(y0 + 56), 18, 18, 22, bgra.data(), W, H, stride);
+
+        if (labelKey != 0) {
+            wchar_t codeBuf[16]{};
+            swprintf_s(codeBuf, L"U+%04X", cp);
+            engine.RenderStringToBGRA(labelKey, codeBuf, wcslen(codeBuf), 11.5f, kSynthNone,
+                static_cast<float>(x0 + 10), static_cast<float>(y0 + cellH - 14), 100, 100, 112, bgra.data(), W, H, stride);
+        }
+    }
+
+    // Write uncompressed 32-bit top-down BMP
+    BITMAPFILEHEADER bfh{};
+    BITMAPINFOHEADER bih{};
+    const uint32_t imgBytes = static_cast<uint32_t>(bgra.size());
+    bfh.bfType    = 0x4D42u;
+    bfh.bfOffBits = sizeof(bfh) + sizeof(bih);
+    bfh.bfSize    = bfh.bfOffBits + imgBytes;
+    bih.biSize    = sizeof(bih);
+    bih.biWidth   = W;
+    bih.biHeight  = -H; // top-down
+    bih.biPlanes  = 1;
+    bih.biBitCount = 32;
+    bih.biCompression = BI_RGB;
+    bih.biSizeImage = imgBytes;
+
+    std::ofstream ofs(outBmpPath, std::ios::binary | std::ios::trunc);
+    if (!ofs.is_open()) return false;
+    ofs.write(reinterpret_cast<const char*>(&bfh), sizeof(bfh));
+    ofs.write(reinterpret_cast<const char*>(&bih), sizeof(bih));
+    ofs.write(reinterpret_cast<const char*>(bgra.data()), static_cast<std::streamsize>(bgra.size()));
+    return ofs.good();
+}
+
+} // namespace
+
+static void TestSaeotSymbolsFontAndFallback() {
+    printf("\n[Test 11] Built-in Saeot Symbols Font (Apple Logo, Apple Keyboard, Nintendo, Linux Tux)\n");
+
+    // 1. Validate generated SFNT binary in FreeType across EVERY supported codepoint (including non-BMP U+F033D)
+    const std::vector<uint8_t> ttf = BuildSaeotSymbolsTtfBuffer();
+    const auto& allCps = GetAllSaeotSymbolCodepoints();
+    bool sfntOk = ttf.size() > 4096 && allCps.size() >= 95;
+    size_t mappedCount = 0;
+    size_t raster16Ok  = 0;
+    size_t raster48Ok  = 0;
+    bool familyNameOk  = false;
+
+    FT_Library ft = nullptr;
+    if (sfntOk && FT_Init_FreeType(&ft) == 0 && ft) {
+        FT_Face face = nullptr;
+        if (FT_New_Memory_Face(ft, ttf.data(), static_cast<FT_Long>(ttf.size()), 0, &face) == 0 && face) {
+            familyNameOk = (face->family_name && std::strcmp(face->family_name, "Saeot Symbols") == 0);
+            for (uint32_t cp : allCps) {
+                FT_UInt gid = FT_Get_Char_Index(face, cp);
+                if (gid == 0) continue;
+                ++mappedCount;
+
+                auto hasInk = [&](FT_UInt px) -> bool {
+                    if (FT_Set_Pixel_Sizes(face, 0, px) != 0) return false;
+                    if (FT_Load_Glyph(face, gid, FT_LOAD_DEFAULT | FT_LOAD_RENDER) != 0) return false;
+                    const FT_Bitmap& bm = face->glyph->bitmap;
+                    if (bm.width == 0 || bm.rows == 0 || !bm.buffer) return false;
+                    uint64_t sum = 0;
+                    for (unsigned r = 0; r < bm.rows; ++r) {
+                        const uint8_t* row = bm.buffer + r * static_cast<unsigned>(std::abs(bm.pitch));
+                        for (unsigned c = 0; c < bm.width; ++c) sum += row[c];
+                    }
+                    return sum > 0;
+                };
+                if (hasInk(16)) ++raster16Ok;
+                if (hasInk(48)) ++raster48Ok;
+            }
+            FT_Done_Face(face);
+        }
+        FT_Done_FreeType(ft);
+    }
+    CHECK(sfntOk && familyNameOk &&
+          mappedCount == allCps.size() &&
+          raster16Ok == allCps.size() &&
+          raster48Ok == allCps.size(),
+          "Saeot Symbols TTF SFNT valid in FreeType: 100% codepoints mapped (incl. U+F033D) & crisp ink at 16px/48px");
+
+    // 2. MacOSFreeTypeEngine fallback resolution & BGRA/PremulBGRA rendering across all 4 symbol families
+    {
+        MacOSFreeTypeEngine engine;
+        engine.Initialize();
+        SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
+        engine.UpdateConfig(cfg, 1);
+
+        uint64_t baseKey = 0;
+        if (GetFileAttributesW(L"C:\\Windows\\Fonts\\malgun.ttf") != INVALID_FILE_ATTRIBUTES) {
+            baseKey = 0x5AE07BA5E001ULL;
+            engine.RegisterOrGetFaceFromFile(baseKey, L"C:\\Windows\\Fonts\\malgun.ttf", 0);
+        }
+
+        const uint32_t sampleCps[] = {
+            0xF8FFu, 0xF302u, 0xF179u,             // Apple Logo
+            0x2318u, 0x2325u, 0x2303u, 0x21E7u,    // Apple Keyboard
+            0x238Bu, 0x232Bu, 0x23FBu, 0x23FEu,
+            0xE0E0u, 0xE0E6u, 0xE0F4u, 0xE0F5u,    // Nintendo Switch Filled
+            0xE101u, 0xE121u, 0xE124u,
+            0xE0A0u, 0xE0A6u, 0xE0AAu,             // Nintendo Switch Outlined
+            0xE000u, 0xE073u, 0xE077u,             // Nintendo DS / 3DS
+            0xF17Cu, 0xF31Au, 0xE712u, 0xF033Du    // Linux Tux Penguin
+        };
+        bool allResolved = true;
+        for (uint32_t cp : sampleCps) {
+            uint64_t fbFace = 0;
+            uint32_t fbGid  = 0;
+            if (!engine.ResolveSystemFallbackGlyph(cp, DEFAULT_CHARSET, baseKey, fbFace, fbGid) || fbFace == 0 || fbGid == 0) {
+                allResolved = false;
+                break;
+            }
+        }
+
+        // Render full mixed string with RenderStringToBGRA & RenderStringToPremulBGRA
+        const wchar_t mixStr[] = L"A \uF8FF \u2318\u2325\u2303\u21E7\u238B \uE0E0\uE0E1\uE0A0\uE000 \uF17C\U000F033D";
+        constexpr int W = 420, H = 48;
+        std::vector<uint8_t> bufOpaque(static_cast<size_t>(W) * H * 4u, 255u);
+        std::vector<uint8_t> bufPremul(static_cast<size_t>(W) * H * 4u, 0u);
+        bool drewOpaque = (baseKey != 0) && engine.RenderStringToBGRA(baseKey, mixStr, wcslen(mixStr), 20.0f, kSynthNone,
+            8.0f, 34.0f, 0, 0, 0, bufOpaque.data(), W, H, W * 4);
+        bool drewPremul = (baseKey != 0) && engine.RenderStringToPremulBGRA(baseKey, mixStr, wcslen(mixStr), 20.0f, kSynthNone,
+            8.0f, 34.0f, 400.0f, 255, 255, 255, bufPremul.data(), W, H, W * 4);
+        int inkOpaque = 0, inkPremul = 0;
+        for (int i = 0; i < W * H; ++i) {
+            if (bufOpaque[i * 4] < 220) ++inkOpaque;
+            if (bufPremul[i * 4 + 3] > 20) ++inkPremul;
+        }
+        CHECK(allResolved && drewOpaque && drewPremul && inkOpaque > 400 && inkPremul > 400,
+              "MacOSFreeTypeEngine resolves & renders Apple/Keyboard/Nintendo/Linux symbols (opaque & premul)");
+    }
+
+    // 3. On-disk file hygiene (writes only under ProgramData/LOCALAPPDATA saeot\fonts, NEVER C:\Windows\Fonts)
+    {
+        const std::wstring fontPath = EnsureSaeotSymbolsFontFile();
+        std::wstring low = fontPath;
+        for (auto& ch : low) ch = static_cast<wchar_t>(towlower(ch));
+        const bool outsideWinFonts = !fontPath.empty() &&
+            low.find(L"\\windows\\fonts") == std::wstring::npos &&
+            low.find(L"\\saeot\\fonts\\saeot_symbols.ttf") != std::wstring::npos &&
+            GetFileAttributesW(fontPath.c_str()) != INVALID_FILE_ATTRIBUTES;
+        CHECK(outsideWinFonts, "EnsureSaeotSymbolsFontFile writes safely under saeot\\fonts (never touches C:\\Windows\\Fonts)");
+    }
+
+    // 4. Live DirectWrite IDWriteFontFallback / IDWriteFontFallback1 / IDWriteTextLayout hook verification
+    {
+        wchar_t exePath[MAX_PATH * 2]{};
+        GetModuleFileNameW(nullptr, exePath, _countof(exePath));
+        std::wstring dir(exePath);
+        size_t sl = dir.find_last_of(L"\\/");
+        dir = (sl != std::wstring::npos) ? dir.substr(0, sl) : L".";
+#if defined(_M_ARM64) || defined(__aarch64__)
+        std::wstring hookPath = dir + L"\\saeot_hookarm64.dll";
+#elif defined(_WIN64)
+        std::wstring hookPath = dir + L"\\saeot_hook64.dll";
+#else
+        std::wstring hookPath = dir + L"\\saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(hookPath.c_str());
+        using FnHookInit = BOOL(WINAPI*)(BOOL);
+        using FnHookShut = void(WINAPI*)();
+        using FnSetBool  = void(WINAPI*)(BOOL);
+        auto pInit    = hHook ? reinterpret_cast<FnHookInit>(GetProcAddress(hHook, "SaeotHookInit")) : nullptr;
+        auto pShut    = hHook ? reinterpret_cast<FnHookShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
+        auto pSetAct  = hHook ? reinterpret_cast<FnSetBool>(GetProcAddress(hHook, "SaeotSetStandaloneActive")) : nullptr;
+        auto pSetProc = hHook ? reinterpret_cast<FnSetBool>(GetProcAddress(hHook, "SaeotSetProcessEnabled")) : nullptr;
+
+        HMODULE hDw = LoadLibraryW(L"dwrite.dll");
+        using FnDwCreate = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
+        auto pDwCreate = hDw ? reinterpret_cast<FnDwCreate>(GetProcAddress(hDw, "DWriteCreateFactory")) : nullptr;
+
+        SharedControlHandle sh;
+        sh.CreateOrOpen(false);
+        const LONG origEnabled = sh.IsValid() ? sh.Get()->enabled : 0;
+        const LONG origKill    = sh.IsValid() ? sh.Get()->emergencyKill : 0;
+        const SaeotConfig origConfig = sh.IsValid() ? sh.Get()->config : MakePresetConfig(kDefaultPreset);
+        if (sh.IsValid() && !sh.IsReadOnly()) {
+            sh.UpdateConfig(MakePresetConfig(kDefaultPreset));
+            sh.SetEnabled(true);
+        }
+
+        bool fb0OnOk = false, fb1OnOk = false, splitOnOk = false, primaryPreservedOk = true, layoutOnOk = false, offRevertOk = false;
+
+        if (hHook && pInit && pShut && pSetAct && pSetProc && pDwCreate && pInit(TRUE) != FALSE) {
+            pSetAct(TRUE);
+            pSetProc(TRUE);
+
+            IDWriteFactory3* fac3 = nullptr;
+            if (SUCCEEDED(pDwCreate(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory3), reinterpret_cast<IUnknown**>(&fac3))) && fac3) {
+                IDWriteFontFallback* fb0 = nullptr;
+                IDWriteFontCollection* sysCol = nullptr;
+                fac3->GetSystemFontCollection(&sysCol, FALSE);
+
+                if (SUCCEEDED(fac3->GetSystemFontFallback(&fb0)) && fb0) {
+                    auto map0 = [&](const std::wstring& txt, const wchar_t* baseFam, UINT32& outLen, std::wstring& outFam) {
+                        outLen = 0; outFam.clear();
+                        auto* src = new SimpleTextAnalysisSource(txt);
+                        IDWriteFont* mf = nullptr; FLOAT sc = 1.0f;
+                        HRESULT hr = fb0->MapCharacters(src, 0, static_cast<UINT32>(txt.size()), sysCol, baseFam,
+                            DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                            &outLen, &mf, &sc);
+                        src->Release();
+                        if (SUCCEEDED(hr) && mf) {
+                            outFam = ReadDWriteFontFamilyName(mf);
+                            mf->Release();
+                        }
+                    };
+
+                    // (a) ON: IDWriteFontFallback::MapCharacters maps every codepoint in all 4 families to "Saeot Symbols"
+                    auto mapAllToSaeot = [&](const std::wstring& txt, const wchar_t* baseFam) -> bool {
+                        UINT32 pos = 0;
+                        auto* src = new SimpleTextAnalysisSource(txt);
+                        bool ok = !txt.empty();
+                        while (pos < txt.size()) {
+                            UINT32 len = 0; IDWriteFont* mf = nullptr; FLOAT sc = 1.0f;
+                            HRESULT hr = fb0->MapCharacters(src, pos, static_cast<UINT32>(txt.size() - pos), sysCol, baseFam,
+                                DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                &len, &mf, &sc);
+                            std::wstring fam = (SUCCEEDED(hr) && mf) ? ReadDWriteFontFamilyName(mf) : L"";
+                            if (mf) mf->Release();
+                            if (FAILED(hr) || len == 0 || fam != L"Saeot Symbols") { ok = false; break; }
+                            pos += len;
+                        }
+                        src->Release();
+                        return ok;
+                    };
+
+                    fb0OnOk = mapAllToSaeot(L"\uF8FF\uF302\uF179", L"Segoe UI") && // Apple Logo
+                              mapAllToSaeot(L"\u2318\u2325\u2303\u21E7\u238B", L"Segoe UI") && // Apple Keyboard
+                              mapAllToSaeot(L"\uE0E0\uE0E6\uE0F4\uE0A0\uE000\uE077", L"Segoe UI") && // Nintendo Switch/DS/3DS
+                              mapAllToSaeot(L"\uF17C\uF31A\uE712\U000F033D", L"Segoe UI"); // Linux Tux (BMP + U+F033D)
+
+                    // (b) ON: Mid-span split when unmapped PUA precedes a Saeot Symbol (e.g. U+E500 + U+F8FF)
+                    UINT32 lSplit = 0; std::wstring fSplit;
+                    map0(L"\uE500\uF8FF", L"Segoe UI", lSplit, fSplit);
+                    splitOnOk = (lSplit == 1 && fSplit.empty());
+
+                    // (c) ON: Explicit primary fonts (Segoe Fluent Icons / Segoe UI Symbol) are NEVER overridden!
+                    if (sysCol) {
+                        UINT32 idx = 0; BOOL hasFluent = FALSE;
+                        if (SUCCEEDED(sysCol->FindFamilyName(L"Segoe Fluent Icons", &idx, &hasFluent)) && hasFluent) {
+                            UINT32 lFl = 0; std::wstring fFl;
+                            map0(L"\uE712", L"Segoe Fluent Icons", lFl, fFl);
+                            if (fFl != L"Segoe Fluent Icons") primaryPreservedOk = false;
+                        }
+                        UINT32 lSym = 0; std::wstring fSym;
+                        map0(L"\u2318", L"Segoe UI Symbol", lSym, fSym);
+                        if (fSym != L"Segoe UI Symbol") primaryPreservedOk = false;
+                    }
+
+                    // (d) ON: IDWriteFontFallback1::MapCharacters (Windows 11 WinUI 3 / variable-font path)
+                    IDWriteFontFallback1* fb1 = nullptr;
+                    if (SUCCEEDED(fb0->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&fb1))) && fb1) {
+                        auto* src = new SimpleTextAnalysisSource(L"\uF8FF\uE0E0\U000F033D");
+                        UINT32 len1 = 0; FLOAT sc1 = 1.0f; IDWriteFontFace5* ff5 = nullptr;
+                        HRESULT hr1 = fb1->MapCharacters(src, 0, 4, sysCol, L"Segoe UI", nullptr, 0, &len1, &sc1, &ff5);
+                        src->Release();
+                        if (SUCCEEDED(hr1) && ff5) {
+                            fb1OnOk = (len1 == 4 && ReadDWriteFontFace5FamilyName(ff5) == L"Saeot Symbols");
+                            ff5->Release();
+                        }
+                        fb1->Release();
+                    }
+
+                    // (e) ON: End-to-end IDWriteTextLayout::Draw produces real "Saeot Symbols" glyph runs!
+                    auto countLayoutSaeotGlyphs = [&]() -> std::pair<int, int> {
+                        int runs = 0, nzGlyphs = 0;
+                        IDWriteTextFormat* fmt = nullptr;
+                        if (SUCCEEDED(fac3->CreateTextFormat(L"Segoe UI", sysCol, DWRITE_FONT_WEIGHT_REGULAR,
+                                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 18.0f, L"en-US", &fmt)) && fmt) {
+                            const std::wstring layoutStr = L"Mac \uF8FF \u2318 Switch \uE0E0 Linux \uF17C \U000F033D";
+                            IDWriteTextLayout* layout = nullptr;
+                            if (SUCCEEDED(fac3->CreateTextLayout(layoutStr.c_str(), static_cast<UINT32>(layoutStr.size()),
+                                    fmt, 800.0f, 100.0f, &layout)) && layout) {
+                                auto* renderer = new CapturingTextRenderer();
+                                layout->Draw(nullptr, renderer, 0.0f, 0.0f);
+                                for (const auto& run : renderer->runs) {
+                                    if (run.familyName == L"Saeot Symbols") {
+                                        ++runs;
+                                        for (UINT16 g : run.glyphIndices) {
+                                            if (g != 0) ++nzGlyphs;
+                                        }
+                                    }
+                                }
+                                renderer->Release();
+                                layout->Release();
+                            }
+                            fmt->Release();
+                        }
+                        return { runs, nzGlyphs };
+                    };
+                    auto [symRuns, nonZeroSymGlyphs] = countLayoutSaeotGlyphs();
+                    layoutOnOk = (symRuns >= 4 && nonZeroSymGlyphs >= 5);
+
+                    // (f) OFF: Instant revert to native Windows behavior (nullptr for PUA & 0 Saeot layout runs!)
+                    pSetProc(FALSE);
+                    pSetAct(FALSE);
+                    UINT32 lOffA = 0, lOffN = 0, lOffL = 0;
+                    std::wstring fOffA, fOffN, fOffL;
+                    map0(L"\uF8FF", L"Segoe UI", lOffA, fOffA);
+                    map0(L"\uE0E0", L"Segoe UI", lOffN, fOffN);
+                    map0(L"\uF17C", L"Segoe UI", lOffL, fOffL);
+                    auto [offSymRuns, offSymGlyphs] = countLayoutSaeotGlyphs();
+                    offRevertOk = fOffA.empty() && fOffN.empty() && fOffL.empty() && offSymRuns == 0 && offSymGlyphs == 0;
+
+                    if (!(fb0OnOk && fb1OnOk && splitOnOk && primaryPreservedOk && layoutOnOk && offRevertOk)) {
+                        printf("    [DIAG] fb0=%d fb1=%d split=%d primary=%d layout=%d(runs=%d,nz=%d) off=%d(offRuns=%d)\n",
+                            fb0OnOk ? 1 : 0, fb1OnOk ? 1 : 0, splitOnOk ? 1 : 0, primaryPreservedOk ? 1 : 0,
+                            layoutOnOk ? 1 : 0, symRuns, nonZeroSymGlyphs, offRevertOk ? 1 : 0, offSymRuns);
+                    }
+
+                    fb0->Release();
+                }
+                if (sysCol) sysCol->Release();
+                fac3->Release();
+            }
+            pSetProc(TRUE);
+            pSetAct(FALSE);
+            pShut();
+        }
+        if (sh.IsValid() && !sh.IsReadOnly()) {
+            sh.UpdateConfig(origConfig);
+            sh.SetEnabled(origEnabled != 0);
+            InterlockedExchange(&sh.Get()->emergencyKill, origKill);
+        }
+        if (hHook) FreeLibrary(hHook);
+
+        CHECK(fb0OnOk && fb1OnOk && splitOnOk,
+              "DirectWrite IDWriteFontFallback & IDWriteFontFallback1 hooks map Apple/Keyboard/Nintendo/Linux to Saeot Symbols");
+        CHECK(primaryPreservedOk && layoutOnOk && offRevertOk,
+              "DirectWrite TextLayout resolves Saeot Symbols, preserves primary icon fonts, & reverts cleanly when OFF");
+    }
+}
+
 int main(int argc, char** argv) {
     // Fast child-probe mode used by Test 6 Part D to prove early QueueUserAPC injection happened BEFORE main()!
     if (argc >= 2 && std::strcmp(argv[1], "--check-early-hook") == 0) {
@@ -3369,6 +3935,15 @@ int main(int argc, char** argv) {
         const wchar_t* dllName = L"saeot_hook32.dll";
 #endif
         return (GetModuleHandleW(dllName) != nullptr) ? 42 : 1;
+    }
+
+    // Optional helper mode to dump a visual contact sheet of all Saeot Symbols glyphs for inspection
+    if (argc >= 3 && std::strcmp(argv[1], "--render-symbols-sheet") == 0) {
+        int n = MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, nullptr, 0);
+        std::wstring outPath(static_cast<size_t>(std::max(1, n)), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, outPath.data(), n);
+        if (!outPath.empty() && outPath.back() == L'\0') outPath.pop_back();
+        return RenderSymbolsContactSheetBmp(outPath.c_str()) ? 0 : 2;
     }
 
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -3386,6 +3961,7 @@ int main(int argc, char** argv) {
     TestDiagnosticLogging();
     TestUpdaterAndRestartProcessTracking();
     TestConcurrencyAndReentrancyHardening();
+    TestSaeotSymbolsFontAndFallback();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

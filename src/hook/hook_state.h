@@ -52,6 +52,7 @@ enum class HookTlsFlag : uint32_t {
     InLazyModuleHook         = 1u << 16,
     BypassLocalLoaderRedirect = 1u << 17,
     BatchDWriteHooks         = 1u << 18,
+    InFontFallbackHook       = 1u << 19,
 };
 
 void InitHookTlsSlot() noexcept;

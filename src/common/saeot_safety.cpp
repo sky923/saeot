@@ -1,5 +1,6 @@
 #include "saeot_safety.h"
 #include "saeot_config.h"
+#include "saeot_symbols_font.h"
 #include <aclapi.h>
 #include <sddl.h>
 #include <algorithm>
@@ -593,6 +594,8 @@ bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(
 
     // Apply matching Win32 SystemParametersInfo font smoothing parameters atomically
     ApplyDesktopFontSmoothingAtomically(p.enableFontSmoothing, p.fontSmoothingType, p.gammaLevel, p.fontSmoothingOrientation);
+    // Activate built-in "Saeot Symbols" font (Apple Logo, Apple Keyboard, Nintendo Buttons, Linux Tux)
+    ActivateSaeotSymbolsFont();
     return true;
 }
 
@@ -685,6 +688,8 @@ bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
 
     BOOL enableSmooth = (smoothing[0] != L'0');
     ApplyDesktopFontSmoothingAtomically(enableSmooth, smoothingType, smoothingGamma, smoothingOrient);
+    // Cleanly remove "Saeot Symbols" registration & FontLink entries when saeot is deactivated/restored
+    DeactivateSaeotSymbolsFont();
     return true;
 }
 

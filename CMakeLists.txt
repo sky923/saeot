@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 1.6.1 LANGUAGES C CXX)
+project(saeot VERSION 1.6.2 LANGUAGES C CXX)
 
 set(SAEOT_FULL_VERSION "${PROJECT_VERSION}" CACHE STRING "Full SemVer version string (e.g. 1.5.0 or 1.5.1-beta.1)")
 set(SAEOT_BUILD_CHANNEL "" CACHE STRING "Build channel: release (master/stable) or beta (develop/unstable)")
@@ -85,6 +85,8 @@ add_library(saeot_common STATIC
     src/common/saeot_i18n.cpp
     src/common/saeot_process_probe.h
     src/common/saeot_process_probe.cpp
+    src/common/saeot_symbols_font.h
+    src/common/saeot_symbols_font.cpp
 )
 target_include_directories(saeot_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(saeot_common PUBLIC

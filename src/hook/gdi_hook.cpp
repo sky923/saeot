@@ -1,6 +1,7 @@
 #include "gdi_hook.h"
 #include "hook_state.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_symbols_font.h"
 #include "../engine/macos_color_emoji.h"
 
 #include <usp10.h>
@@ -756,29 +757,30 @@ static bool RenderGdiTextCore_Impl(
                             gidx = static_cast<uint32_t>(gdiGid);
                         }
                     }
-                } else if (allowColor && !faceIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
-                    // macOS-style automatic color emoji fallback cascade for legacy GDI apps
-                    uint64_t emFace = getSystemEmojiFace();
-                    if (emFace != 0) {
-                        uint32_t emGidx = engine.GetGlyphIndex(emFace, cp);
-                        if (emGidx != 0 && (gidx == 0 || engine.HasColorGlyph(emFace, emGidx))) {
-                            activeFace = emFace;
-                            gidx = emGidx;
+                } else {
+                    const bool preferSaeotSymbol = !nextIsEmojiVS && IsSaeotSymbolCodepoint(cp);
+                    if (!preferSaeotSymbol && allowColor && !faceIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
+                        // macOS-style automatic color emoji fallback cascade for legacy GDI apps
+                        uint64_t emFace = getSystemEmojiFace();
+                        if (emFace != 0) {
+                            uint32_t emGidx = engine.GetGlyphIndex(emFace, cp);
+                            if (emGidx != 0 && (gidx == 0 || engine.HasColorGlyph(emFace, emGidx))) {
+                                activeFace = emFace;
+                                gidx = emGidx;
+                            }
                         }
                     }
-                } else if (gidx == 0 && cp >= 0x80) {
-                    // Multi-script GDI FontLink fallback cascade (ordered by GDI charset: GB2312 -> YaHei/SimSun,
-                    // Big5 -> JhengHei, Shift-JIS -> Yu Gothic, Hangul/Default -> Malgun -> YaHei -> JhengHei ->
-                    // Yu Gothic -> SimSun -> Segoe UI -> Nirmala -> Leelawadee) so Simplified/Traditional Chinese,
-                    // Japanese, Arabic, Thai, etc. all receive smooth macOS FreeType rendering!
-                    uint64_t fbFace = 0;
-                    uint32_t fbGidx = 0;
-                    if (engine.ResolveSystemFallbackGlyph(cp, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx)) {
-                        activeFace = fbFace;
-                        gidx = fbGidx;
-                    } else if (cp != 0x00A0u && cp != 0x3000u) {
-                        // Only if no installed system fallback covers this codepoint, let native GDI handle it cleanly
-                        return false;
+                    if (gidx == 0 && cp >= 0x80) {
+                        // Multi-script GDI FontLink fallback cascade (+ Saeot Symbols for Apple/Nintendo/Linux icons)
+                        uint64_t fbFace = 0;
+                        uint32_t fbGidx = 0;
+                        if (engine.ResolveSystemFallbackGlyph(cp, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx)) {
+                            activeFace = fbFace;
+                            gidx = fbGidx;
+                        } else if (cp != 0x00A0u && cp != 0x3000u) {
+                            // Only if no installed system fallback covers this codepoint, let native GDI handle it cleanly
+                            return false;
+                        }
                     }
                 }
             }

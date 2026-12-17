@@ -261,12 +261,14 @@ private:
     static constexpr size_t kMaxCachedFaces  = 256;
 
     enum FallbackSlot : int {
-        kFbMalgun = 0,
+        kFbSaeotSymbols = 0,
+        kFbMalgun,
         kFbYaHei,
         kFbJhengHei,
         kFbYuGothic,
         kFbSimSun,
         kFbSegoeUI,
+        kFbSegoeUISymbol,
         kFbNirmala,
         kFbLeelawadee,
         kFbCount

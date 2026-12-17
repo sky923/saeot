@@ -1520,7 +1520,7 @@ void RenderSplitPreviewBGRA(int panelW, int panelH, float dpiScale, std::vector<
 
         std::wstring title = i18n::Tr("gui.preview.title");
         const wchar_t* line1 = L"새옷 (saeot) 다람쥐 헌 쳇바퀴에 타고파 \U0001F600\U0001F680\U0001F34E\u2728\u2764\uFE0F";
-        const wchar_t* line2 = L"The quick brown fox jumps over the lazy dog 0123456789";
+        const wchar_t* line2 = L"The quick brown fox 0123456789  \uF8FF \u2318\u2325\u2303\u21E7\u238B \uE0E0\uE0E1\uE0E2\uE0E3 \uF17C";
         const wchar_t* line3 = L"const auto font = saeot::macOS(FreeType, /*ClearType=*/false); \U0001F389";
 
         // Fit typography cleanly inside each half so nothing ever clips or crosses the Light/Dark seam

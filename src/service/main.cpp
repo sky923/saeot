@@ -4,6 +4,7 @@
 #include "../common/saeot_diag.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_safety.h"
+#include "../common/saeot_symbols_font.h"
 #include "../common/saeot_i18n.h"
 
 #include <atomic>
@@ -181,6 +182,8 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         NativeRegistryGuard::BackupNativeSettingsIfNeeded();
         if (interactiveDesktopMode && cfg.forceDisableClearType) {
             NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfg, shared.GetChromiumBoostMode());
+        } else {
+            ActivateSaeotSymbolsFont();
         }
         LogMessage(L"Service", L"saeot activated (%s, elevated=%d, globalIPC=%d).",
             RenderModeToName(static_cast<SaeotRenderMode>(cfg.renderMode)).c_str(),
@@ -334,6 +337,8 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             if (interactiveDesktopMode) {
                 NativeRegistryGuard::RestoreNativeWindowsSettings();
                 BroadcastSystemFontRefresh();
+            } else {
+                DeactivateSaeotSymbolsFont();
             }
             wasActive = false;
         } else if (isActive && !wasActive) {
@@ -342,6 +347,8 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             installEventHooks();
             if (interactiveDesktopMode && shared.Get()->config.forceDisableClearType) {
                 NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(shared.Get()->config, shared.GetChromiumBoostMode());
+            } else {
+                ActivateSaeotSymbolsFont();
             }
             lastSyncedGen = shared.Get()->generation;
             svc::ScanAndInjectDesktopProcesses(
@@ -368,6 +375,8 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             if (interactiveDesktopMode) {
                 NativeRegistryGuard::RestoreNativeWindowsSettings();
                 BroadcastSystemFontRefresh();
+            } else {
+                DeactivateSaeotSymbolsFont();
             }
             wasActive = false;
         }
@@ -397,6 +406,8 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     if (interactiveDesktopMode) {
         NativeRegistryGuard::RestoreNativeWindowsSettings();
         BroadcastSystemFontRefresh();
+    } else {
+        DeactivateSaeotSymbolsFont();
     }
     if (hStopEvent) CloseHandle(hStopEvent);
 

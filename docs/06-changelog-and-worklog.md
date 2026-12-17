@@ -1328,3 +1328,21 @@ flowchart LR
 | 항목 | 결과 |
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 77/77 PASS · x86 77/77 PASS** (`1060×840`, `1420×860`, `680×720`, `480×640` 4개 창 크기 라이브 스크린샷 교차 검증 완료) |
+
+---
+
+## 56. v1.6.2 내장 플랫폼 심볼 폰트("Saeot Symbols") — 애플 로고 · 애플 키보드 · 닌텐도 버튼 · 리눅스 턱스 펭귄 (`2026-12-17`)
+
+### 56.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **자체 생성 벡터 TrueType 폰트 (`saeot_symbols.ttf`)** | 외부 저작권 폰트 없이 C++로 표준 TrueType SFNT(`OS/2`, `cmap` Format 4+12, `gasp=0x000A`, `glyf` 2차 베지어 외곽선 + CW/CCW 자동 와인딩 정규화)를 생성해 `%ProgramData%\saeot\fonts\saeot_symbols.ttf`(비관리자 폴백 `%LOCALAPPDATA%\saeot\fonts`)에 AppContainer/LPAC RX ACL로 배치(`C:\Windows\Fonts` 무수정). 지원 기호: **애플 로고**(`U+F8FF`/`U+F302`/`U+F179`), **애플 키보드 28종**(`⌘ ⌥ ⌃ ⇧ ⇪ ⌫ ⌦ ⎋ ⏎ ↩ ⌅ ⌤ ⇥ ⇤ ⇞ ⇟ ↖ ↘ ⌧ ⏏ ⏻ ⏼ ⏽ ⏾ ⭘ ␣ ⎈ ⌨`), **닌텐도 Switch 채움/외곽선 & DS/3DS 66종**(`A/B/X/Y/L/R/ZL/ZR/SL/SR/D-Pad/+/-/Home/Capture/Stick/L3/R3/Circle Pad/Joy-Con/Pro`), **리눅스 턱스 펭귄 4종**(`U+F17C`/`U+F31A`/`U+E712`/`U+F033D`) | `src/common/saeot_symbols_font.h`, `src/common/saeot_symbols_font.cpp`, `CMakeLists.txt` |
+| **전 계층 폴백 연동 (DirectWrite · DWriteCore · FreeType · GDI)** | ① `dwrite.dll` & `DWriteCore.dll`의 `IDWriteFontFallback::MapCharacters`/`IDWriteFontFallback1::MapCharacters` 훅으로 Chrome/Edge(브라우저 프록시 → CIG 렌더러)·Firefox·Skia·Qt 지원 ② `IDWriteFontFallbackBuilder` + `CreateTextFormat`/`CreateTextLayout`/`CreateGdiCompatibleTextLayout`/`IDWriteFactory6::CreateTextFormat` 연동으로 Notepad·WinUI 3·Windows Terminal·Office·D2D 완벽 지원(기본 아이콘 폰트 `Segoe Fluent Icons`/`Segoe UI Symbol` 원본 100% 보존) ③ `MacOSFreeTypeEngine` `kFbSaeotSymbols` 슬롯 및 GDI `ExtTextOutW`/타이틀바/실시간 미리보기 통합 | `src/hook/dwrite_hook.cpp`, `src/hook/hook_state.h`, `src/hook/gdi_hook.cpp`, `src/engine/macos_freetype_engine.h`, `src/engine/macos_freetype_engine.cpp`, `src/ui/TrayBackend.cpp` |
+| **활성화 연동 생명주기 & 완전 원복** | 새옷 활성화(`ApplyMacOSFriendlyDesktopSmoothing` / `saeot_svc` 시작·재개) 시에만 등록·활성화되며, 일시 중지·긴급 복구·종료·제거(`RestoreNativeWindowsSettings` / `scripts/restore-native.ps1`) 시 레지스트리(`Fonts` 및 `FontLink\SystemLink`)·GDI 폰트 리소스·DirectWrite 폴백 훅이 즉시 순정으로 원복 | `src/common/saeot_safety.cpp`, `src/service/main.cpp`, `scripts/restore-native.ps1` |
+
+### 56.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 82/82 PASS · x86 82/82 PASS** (전체 101개 코드포인트 FreeType 16px/48px 래스터·시각 컨택트 시트 검수 + DirectWrite `MapCharacters`/`IDWriteFontFallback1`/`IDWriteTextLayout` ON/OFF 및 기본 아이콘 폰트 보존 실증) |

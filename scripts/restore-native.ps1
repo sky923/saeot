@@ -102,6 +102,25 @@ Set-ItemProperty -Path $DesktopKey -Name "FontSmoothingType" -Value $FontSmoothi
 Set-ItemProperty -Path $DesktopKey -Name "FontSmoothingGamma" -Value $FontSmoothingGamma -Type DWord
 Set-ItemProperty -Path $DesktopKey -Name "FontSmoothingOrientation" -Value $FontSmoothingOrientation -Type DWord
 
+# 3b. "Saeot Symbols" 임시 심볼 폰트 등록 및 FontLink 항목 정리
+Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts" -Name "Saeot Symbols (TrueType)" -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path "HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts" -Name "Saeot Symbols (TrueType)" -ErrorAction SilentlyContinue
+$FontLinkPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontLink\SystemLink"
+if (Test-Path $FontLinkPath) {
+    $flProps = Get-ItemProperty -Path $FontLinkPath -ErrorAction SilentlyContinue
+    if ($flProps) {
+        foreach ($p in $flProps.PSObject.Properties) {
+            if ($p.Name -like "PS*") { continue }
+            if ($p.Value -is [string[]]) {
+                $filtered = @($p.Value | Where-Object { $_ -notmatch "saeot_symbols\.ttf" })
+                if ($filtered.Count -ne $p.Value.Count) {
+                    Set-ItemProperty -Path $FontLinkPath -Name $p.Name -Value $filtered -Type MultiString -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+}
+
 # 4. Win32 SystemParametersInfo 즉시 적용
 Add-Type @"
 using System;

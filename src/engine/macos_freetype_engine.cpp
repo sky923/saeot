@@ -1,5 +1,6 @@
 #include "macos_freetype_engine.h"
 #include "macos_color_emoji.h"
+#include "../common/saeot_symbols_font.h"
 
 #include <shlobj.h>
 #include <ft2build.h>
@@ -950,18 +951,38 @@ uint64_t MacOSFreeTypeEngine::EnsureFallbackSlotFace(FallbackSlot slot) {
         m_fallbackProbed[slot] = true;
     }
 
+    if (slot == kFbSaeotSymbols) {
+        const uint64_t symKey = 0x5AE0757B015F0001ULL;
+        const std::wstring symPath = ResolveExistingSaeotSymbolsFontPath();
+        if (!symPath.empty() && RegisterOrGetFaceFromFile(symKey, symPath, 0)) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_fallbackFaceKeys[slot] = symKey;
+            return symKey;
+        }
+        // Always works even inside sandboxed processes or standalone tests before disk materialization!
+        static const std::vector<uint8_t> kEmbeddedSymbolsTtf = BuildSaeotSymbolsTtfBuffer();
+        if (!kEmbeddedSymbolsTtf.empty() &&
+            RegisterOrGetFaceFromMemory(symKey, kEmbeddedSymbolsTtf.data(), kEmbeddedSymbolsTtf.size(), 0)) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_fallbackFaceKeys[slot] = symKey;
+            return symKey;
+        }
+        return 0;
+    }
+
     const wchar_t* primaryPath = nullptr;
     const wchar_t* altPath     = nullptr;
     switch (slot) {
-        case kFbMalgun:     primaryPath = L"C:\\Windows\\Fonts\\malgun.ttf";   break;
-        case kFbYaHei:      primaryPath = L"C:\\Windows\\Fonts\\msyh.ttc";     break;
-        case kFbJhengHei:   primaryPath = L"C:\\Windows\\Fonts\\msjh.ttc";     break;
-        case kFbYuGothic:   primaryPath = L"C:\\Windows\\Fonts\\YuGothR.ttc";  altPath = L"C:\\Windows\\Fonts\\meiryo.ttc"; break;
-        case kFbSimSun:     primaryPath = L"C:\\Windows\\Fonts\\simsun.ttc";   altPath = L"C:\\Windows\\Fonts\\msgothic.ttc"; break;
-        case kFbSegoeUI:    primaryPath = L"C:\\Windows\\Fonts\\segoeui.ttf";  break;
-        case kFbNirmala:    primaryPath = L"C:\\Windows\\Fonts\\Nirmala.ttf";  break;
-        case kFbLeelawadee: primaryPath = L"C:\\Windows\\Fonts\\LeelawUI.ttf"; break;
-        default:            return 0;
+        case kFbMalgun:        primaryPath = L"C:\\Windows\\Fonts\\malgun.ttf";   break;
+        case kFbYaHei:         primaryPath = L"C:\\Windows\\Fonts\\msyh.ttc";     break;
+        case kFbJhengHei:      primaryPath = L"C:\\Windows\\Fonts\\msjh.ttc";     break;
+        case kFbYuGothic:      primaryPath = L"C:\\Windows\\Fonts\\YuGothR.ttc";  altPath = L"C:\\Windows\\Fonts\\meiryo.ttc"; break;
+        case kFbSimSun:        primaryPath = L"C:\\Windows\\Fonts\\simsun.ttc";   altPath = L"C:\\Windows\\Fonts\\msgothic.ttc"; break;
+        case kFbSegoeUI:       primaryPath = L"C:\\Windows\\Fonts\\segoeui.ttf";  break;
+        case kFbSegoeUISymbol: primaryPath = L"C:\\Windows\\Fonts\\seguisym.ttf"; break;
+        case kFbNirmala:       primaryPath = L"C:\\Windows\\Fonts\\Nirmala.ttf";  break;
+        case kFbLeelawadee:    primaryPath = L"C:\\Windows\\Fonts\\LeelawUI.ttf"; break;
+        default:               return 0;
     }
 
     const wchar_t* paths[2] = { primaryPath, altPath };
@@ -994,18 +1015,24 @@ bool MacOSFreeTypeEngine::ResolveSystemFallbackGlyph(
         if (count < kFbCount) order[count++] = s;
     };
 
+    // Prioritize built-in "Saeot Symbols" (Apple Logo, Apple Keyboard, Nintendo Buttons, Linux Tux)
+    // whenever the primary font lacks a supported symbol codepoint!
+    if (IsSaeotSymbolCodepoint(codepoint)) {
+        push(kFbSaeotSymbols);
+    }
+
     switch (charsetHint) {
         case GB2312_CHARSET: // Simplified Chinese (134)
-            push(kFbYaHei); push(kFbSimSun); push(kFbJhengHei); push(kFbMalgun); push(kFbYuGothic); push(kFbSegoeUI);
+            push(kFbYaHei); push(kFbSimSun); push(kFbJhengHei); push(kFbMalgun); push(kFbYuGothic); push(kFbSegoeUI); push(kFbSegoeUISymbol);
             break;
         case CHINESEBIG5_CHARSET: // Traditional Chinese (136)
-            push(kFbJhengHei); push(kFbYaHei); push(kFbSimSun); push(kFbMalgun); push(kFbYuGothic); push(kFbSegoeUI);
+            push(kFbJhengHei); push(kFbYaHei); push(kFbSimSun); push(kFbMalgun); push(kFbYuGothic); push(kFbSegoeUI); push(kFbSegoeUISymbol);
             break;
         case SHIFTJIS_CHARSET: // Japanese (128)
-            push(kFbYuGothic); push(kFbMalgun); push(kFbYaHei); push(kFbJhengHei); push(kFbSimSun); push(kFbSegoeUI);
+            push(kFbYuGothic); push(kFbMalgun); push(kFbYaHei); push(kFbJhengHei); push(kFbSimSun); push(kFbSegoeUI); push(kFbSegoeUISymbol);
             break;
         case THAI_CHARSET: // Thai (222)
-            push(kFbLeelawadee); push(kFbSegoeUI); push(kFbNirmala);
+            push(kFbLeelawadee); push(kFbSegoeUI); push(kFbNirmala); push(kFbSegoeUISymbol);
             break;
         case ARABIC_CHARSET:
         case HEBREW_CHARSET:
@@ -1015,11 +1042,11 @@ bool MacOSFreeTypeEngine::ResolveSystemFallbackGlyph(
         case VIETNAMESE_CHARSET:
         case EASTEUROPE_CHARSET:
         case BALTIC_CHARSET:
-            push(kFbSegoeUI); push(kFbNirmala); push(kFbMalgun); push(kFbYaHei);
+            push(kFbSegoeUI); push(kFbNirmala); push(kFbMalgun); push(kFbYaHei); push(kFbSegoeUISymbol);
             break;
         default: // HANGEUL_CHARSET / DEFAULT_CHARSET / ANSI_CHARSET
             push(kFbMalgun); push(kFbYaHei); push(kFbJhengHei); push(kFbYuGothic);
-            push(kFbSimSun); push(kFbSegoeUI); push(kFbNirmala); push(kFbLeelawadee);
+            push(kFbSimSun); push(kFbSegoeUI); push(kFbSegoeUISymbol); push(kFbNirmala); push(kFbLeelawadee);
             break;
     }
 
@@ -1514,7 +1541,8 @@ bool MacOSFreeTypeEngine::RenderStringToBGRA(
         uint64_t activeFace = faceKey;
         uint32_t gidx = GetGlyphIndex(faceKey, cp);
 
-        if (colorEmojiEnabled && !primaryIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
+        const bool preferSaeotSymbol = !nextIsEmojiVS && IsSaeotSymbolCodepoint(cp);
+        if (!preferSaeotSymbol && colorEmojiEnabled && !primaryIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
             if (emojiFallbackKey == 0) {
                 emojiFallbackKey = EnsureSystemEmojiFace();
             }
@@ -1525,7 +1553,8 @@ bool MacOSFreeTypeEngine::RenderStringToBGRA(
                     gidx = emojiGidx;
                 }
             }
-        } else if (gidx == 0 && cp >= 0x80) {
+        }
+        if (gidx == 0 && cp >= 0x80) {
             uint64_t fbFace = 0;
             uint32_t fbGidx = 0;
             if (ResolveSystemFallbackGlyph(cp, DEFAULT_CHARSET, faceKey, fbFace, fbGidx)) {
@@ -1662,7 +1691,8 @@ bool MacOSFreeTypeEngine::RenderStringToPremulBGRA(
         uint64_t activeFace = faceKey;
         uint32_t gidx = GetGlyphIndex(faceKey, cp);
 
-        if (colorEmojiEnabled && !primaryIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
+        const bool preferSaeotSymbol = !nextIsEmojiVS && IsSaeotSymbolCodepoint(cp);
+        if (!preferSaeotSymbol && colorEmojiEnabled && !primaryIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
             if (emojiFallbackKey == 0) emojiFallbackKey = EnsureSystemEmojiFace();
             if (emojiFallbackKey != 0) {
                 uint32_t emGidx = GetGlyphIndex(emojiFallbackKey, cp);
@@ -1671,7 +1701,8 @@ bool MacOSFreeTypeEngine::RenderStringToPremulBGRA(
                     gidx = emGidx;
                 }
             }
-        } else if (gidx == 0 && cp >= 0x80) {
+        }
+        if (gidx == 0 && cp >= 0x80) {
             uint64_t fbFace = 0;
             uint32_t fbGidx = 0;
             if (ResolveSystemFallbackGlyph(cp, DEFAULT_CHARSET, faceKey, fbFace, fbGidx)) {
