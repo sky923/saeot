@@ -3247,6 +3247,20 @@ struct TagFontCreateFontFace {
 using TblFontCreateFontFace = VTableSlotTable<
     TagFontCreateFontFace, HRESULT, IDWriteFont*, IDWriteFontFace**>;
 
+struct TagGdiInteropCreateFaceFromHdc {
+    template <typename OrigFn>
+    static HRESULT Call(OrigFn orig, IDWriteGdiInterop* self, HDC hdc, IDWriteFontFace** fontFace) {
+        HRESULT hr = orig(self, hdc, fontFace);
+        if (SUCCEEDED(hr) && fontFace && *fontFace) {
+            HookFontFaceVTableIfNew(*fontFace);
+            TrySubstituteSymbolAugmentedFontFace(*fontFace, self);
+        }
+        return hr;
+    }
+};
+using TblGdiInteropCreateFaceFromHdc = VTableSlotTable<
+    TagGdiInteropCreateFaceFromHdc, HRESULT, IDWriteGdiInterop*, HDC, IDWriteFontFace**>;
+
 struct TagFontFaceRefCreate {
     template <typename OrigFn>
     static HRESULT Call(OrigFn orig, IDWriteFontFaceReference* self, IDWriteFontFace3** fontFace) {
@@ -3526,6 +3540,35 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
     if (!IsCurrentProcessSandboxed()) {
         IDWriteGdiInterop* gdiInterop = nullptr;
         if (SUCCEEDED(fac0->GetGdiInterop(&gdiInterop)) && gdiInterop) {
+            {
+                std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                void** gdiVtbl = *reinterpret_cast<void***>(gdiInterop);
+                // Verified Windows 11 SDK 10.0.26100.0 dwrite.h:
+                // IUnknown(3) + CreateFontFromLOGFONT(3) + ConvertFontToLOGFONT(4) +
+                // ConvertFontFaceToLOGFONT(5) -> slot 6 = IDWriteGdiInterop::CreateFontFaceFromHdc
+                if (gdiVtbl) TblGdiInteropCreateFaceFromHdc::HookLocked(gdiVtbl[6]);
+            }
+
+            // Probe CreateFontFromLOGFONT once so any distinct IDWriteFont vtable returned by
+            // GDI-interop (used by Qt QWindowsFontDatabase / P4V / Office) has CreateFontFace hooked.
+            {
+                FontFallbackTlsGuard probeGuard;
+                LOGFONTW probeLf{};
+                probeLf.lfHeight = -16;
+                probeLf.lfWeight = FW_NORMAL;
+                probeLf.lfCharSet = DEFAULT_CHARSET;
+                wcscpy_s(probeLf.lfFaceName, L"Segoe UI");
+                IDWriteFont* lfFont = nullptr;
+                if (SUCCEEDED(gdiInterop->CreateFontFromLOGFONT(&probeLf, &lfFont)) && lfFont) {
+                    {
+                        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                        void** lfFontVtbl = *reinterpret_cast<void***>(lfFont);
+                        if (lfFontVtbl) TblFontCreateFontFace::HookLocked(lfFontVtbl[13]);
+                    }
+                    lfFont->Release();
+                }
+            }
+
             IDWriteBitmapRenderTarget* probeRt = nullptr;
             if (SUCCEEDED(gdiInterop->CreateBitmapRenderTarget(nullptr, 1, 1, &probeRt)) && probeRt) {
                 {
@@ -3545,6 +3588,7 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
 
                 // Also probe CreateFontFaceFromHdc (used by Qt QWindowsFontEngineDirectWrite!)
                 if (HDC memDc = probeRt->GetMemoryDC()) {
+                    FontFallbackTlsGuard probeGuard;
                     HFONT probeFont = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                         DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
                         DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
@@ -3797,6 +3841,7 @@ void UninstallDirectWriteHooks() {
         // while keeping orig pointers valid so any concurrent thread mid-thunk completes safely!
         TblFontSet1CreateFace::QueueDisableAllLocked();
         TblFontResourceCreateFace::QueueDisableAllLocked();
+        TblGdiInteropCreateFaceFromHdc::QueueDisableAllLocked();
         TblFontFaceRefCreateSim::QueueDisableAllLocked();
         TblFontFaceRefCreate::QueueDisableAllLocked();
         TblFontCreateFontFace::QueueDisableAllLocked();
@@ -3839,6 +3884,7 @@ void UninstallDirectWriteHooks() {
         // Phase 2: Remove hooks and clear tracking tables
         TblFontSet1CreateFace::RemoveAllLocked();
         TblFontResourceCreateFace::RemoveAllLocked();
+        TblGdiInteropCreateFaceFromHdc::RemoveAllLocked();
         TblFontFaceRefCreateSim::RemoveAllLocked();
         TblFontFaceRefCreate::RemoveAllLocked();
         TblFontCreateFontFace::RemoveAllLocked();

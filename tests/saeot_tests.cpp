@@ -4580,6 +4580,230 @@ static void TestSaeotSymbolsFontAndFallback() {
                         if (memDc)   DeleteDC(memDc);
                     }
 
+                    // (e7) Qt 5/6 & P4V DirectWrite (IDWriteGdiInterop::CreateFontFaceFromHdc) +
+                    //      GDI QWindowsFontEngine (GetFontData / GetGlyphIndicesW / GetCharWidthI /
+                    //      GetCharABCWidthsI / GetGlyphOutlineW / ExtTextOutW(ETO_GLYPH_INDEX))!
+                    bool qtGdiInteropDWriteOk = false;
+                    bool qtGdiGetFontDataOk   = false;
+                    bool qtGdiMetricsDrawOk   = false;
+                    {
+                        HDC qtDc = CreateCompatibleDC(nullptr);
+                        BITMAPINFO qtBmi{};
+                        qtBmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+                        qtBmi.bmiHeader.biWidth       = 256;
+                        qtBmi.bmiHeader.biHeight      = -64;
+                        qtBmi.bmiHeader.biPlanes      = 1;
+                        qtBmi.bmiHeader.biBitCount    = 32;
+                        qtBmi.bmiHeader.biCompression = BI_RGB;
+                        uint32_t* qtPx = nullptr;
+                        HBITMAP qtBmp = qtDc ? CreateDIBSection(qtDc, &qtBmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&qtPx), nullptr, 0) : nullptr;
+                        HFONT hConsolas = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                            FIXED_PITCH | FF_MODERN, L"Consolas");
+                        HFONT hYuGothic = CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            SHIFTJIS_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                            DEFAULT_PITCH | FF_DONTCARE, L"Yu Gothic");
+                        HFONT hMarlett = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            SYMBOL_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                            DEFAULT_PITCH | FF_DONTCARE, L"Marlett");
+                        HFONT hMdl2 = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                            DEFAULT_PITCH | FF_DONTCARE, L"Segoe MDL2 Assets");
+
+                        if (qtDc && qtBmp && qtPx && hConsolas) {
+                            HGDIOBJ oldB = SelectObject(qtDc, qtBmp);
+                            HGDIOBJ oldF = SelectObject(qtDc, hConsolas);
+
+                            // Read stock Consolas & icon-font 'maxp' numGlyphs while OFF
+                            auto readMaxpGlyphCount = [&](HDC dc) -> uint16_t {
+                                constexpr DWORD kTagMaxp = 0x7078616Du; // 'maxp'
+                                uint8_t buf[6]{};
+                                if (GetFontData(dc, kTagMaxp, 0, buf, sizeof(buf)) == sizeof(buf)) {
+                                    return static_cast<uint16_t>((static_cast<uint16_t>(buf[4]) << 8) | buf[5]);
+                                }
+                                return 0u;
+                            };
+
+                            pSetProc(FALSE);
+                            pSetAct(FALSE);
+                            const uint16_t stockConsolasGlyphs = readMaxpGlyphCount(qtDc);
+                            uint16_t stockMarlettGlyphs = 0u, stockMdl2Glyphs = 0u;
+                            if (hMarlett) { SelectObject(qtDc, hMarlett); stockMarlettGlyphs = readMaxpGlyphCount(qtDc); }
+                            if (hMdl2)    { SelectObject(qtDc, hMdl2);    stockMdl2Glyphs    = readMaxpGlyphCount(qtDc); }
+                            SelectObject(qtDc, hConsolas);
+
+                            // Check IDWriteGdiInterop::CreateFontFaceFromHdc OFF vs ON
+                            IDWriteGdiInterop* gdiInterop = nullptr;
+                            bool dwGdiOnOk = false, dwGdiOffOk = false;
+                            if (SUCCEEDED(fac3->GetGdiInterop(&gdiInterop)) && gdiInterop) {
+                                auto probeHdcFaceSymbols = [&](bool expectMapped) -> bool {
+                                    IDWriteFontFace* hf = nullptr;
+                                    if (FAILED(gdiInterop->CreateFontFaceFromHdc(qtDc, &hf)) || !hf) return false;
+                                    const UINT32 cps[5] = { 0xF8FFu, 0x2318u, 0xE0E0u, 0xF17Cu, 0xF0035u };
+                                    UINT16 gids[5]{};
+                                    bool ok = SUCCEEDED(hf->GetGlyphIndices(cps, 5, gids));
+                                    hf->Release();
+                                    if (!ok) return false;
+                                    if (expectMapped) {
+                                        return gids[0] != 0 && gids[1] != 0 && gids[2] != 0 && gids[3] != 0 && gids[4] != 0;
+                                    }
+                                    return gids[0] == 0 && gids[2] == 0 && gids[3] == 0;
+                                };
+                                dwGdiOffOk = probeHdcFaceSymbols(false);
+                                pSetProc(TRUE);
+                                pSetAct(TRUE);
+                                dwGdiOnOk = probeHdcFaceSymbols(true);
+                                gdiInterop->Release();
+                            } else {
+                                pSetProc(TRUE);
+                                pSetAct(TRUE);
+                            }
+                            qtGdiInteropDWriteOk = dwGdiOnOk && dwGdiOffOk;
+
+                            // Check GDI GetFontData on Consolas (TTF) + Yu Gothic (TTC) + untouched icon fonts
+                            const uint16_t onConsolasGlyphs = readMaxpGlyphCount(qtDc);
+                            const DWORD consolasSize = GetFontData(qtDc, 0, 0, nullptr, 0);
+                            bool consolasSfntOk = false;
+                            if (consolasSize != GDI_ERROR && consolasSize > 1024u && onConsolasGlyphs > stockConsolasGlyphs) {
+                                std::vector<uint8_t> augTtf(consolasSize);
+                                if (GetFontData(qtDc, 0, 0, augTtf.data(), consolasSize) == consolasSize) {
+                                    MacOSFreeTypeEngine ftVerify;
+                                    if (ftVerify.Initialize() &&
+                                        ftVerify.RegisterOrGetFaceFromMemory(0xC07501A5ULL, augTtf.data(), augTtf.size(), 0)) {
+                                        const uint32_t gApple = ftVerify.GetGlyphIndex(0xC07501A5ULL, 0xF8FFu);
+                                        const uint32_t gCmd   = ftVerify.GetGlyphIndex(0xC07501A5ULL, 0x2318u);
+                                        const uint32_t gNin   = ftVerify.GetGlyphIndex(0xC07501A5ULL, 0xE0E0u);
+                                        const uint32_t gTux   = ftVerify.GetGlyphIndex(0xC07501A5ULL, 0xF17Cu);
+                                        const uint32_t gSmpA  = ftVerify.GetGlyphIndex(0xC07501A5ULL, 0xF0035u);
+                                        const uint32_t gSmpT  = ftVerify.GetGlyphIndex(0xC07501A5ULL, 0xF033Du);
+                                        consolasSfntOk = (ftVerify.GetFaceGlyphCount(0xC07501A5ULL) == onConsolasGlyphs) &&
+                                                         gApple >= stockConsolasGlyphs && gCmd >= stockConsolasGlyphs &&
+                                                         gNin >= stockConsolasGlyphs && gTux >= stockConsolasGlyphs &&
+                                                         gSmpA >= stockConsolasGlyphs && gSmpT >= stockConsolasGlyphs;
+                                    }
+                                    ftVerify.Shutdown();
+                                }
+                            }
+
+                            bool ttcOk = true;
+                            if (hYuGothic) {
+                                SelectObject(qtDc, hYuGothic);
+                                constexpr DWORD kTagTtcf = 0x66637474u;
+                                const DWORD szTtcf = GetFontData(qtDc, kTagTtcf, 0, nullptr, 0);
+                                const DWORD sz0    = GetFontData(qtDc, 0, 0, nullptr, 0);
+                                if (szTtcf != GDI_ERROR && szTtcf > 1024u) {
+                                    uint8_t hdr0[4]{};
+                                    ttcOk = (sz0 != GDI_ERROR && sz0 <= szTtcf &&
+                                             GetFontData(qtDc, 0, 0, hdr0, 4) == 4 &&
+                                             hdr0[0] == 0x00 && hdr0[1] == 0x01 && hdr0[2] == 0x00 && hdr0[3] == 0x00);
+                                    if (ttcOk) {
+                                        std::vector<uint8_t> ttcBuf(szTtcf);
+                                        if (GetFontData(qtDc, kTagTtcf, 0, ttcBuf.data(), szTtcf) == szTtcf) {
+                                            MacOSFreeTypeEngine ftTtc;
+                                            ttcOk = ftTtc.Initialize() &&
+                                                    ftTtc.RegisterOrGetFaceFromMemory(0x70607C11ULL, ttcBuf.data(), ttcBuf.size(), 0) &&
+                                                    ftTtc.GetGlyphIndex(0x70607C11ULL, 0xF8FFu) != 0u &&
+                                                    ftTtc.GetGlyphIndex(0x70607C11ULL, 0xE0E0u) != 0u &&
+                                                    ftTtc.GetGlyphIndex(0x70607C11ULL, 0xF17Cu) != 0u;
+                                            ftTtc.Shutdown();
+                                        } else {
+                                            ttcOk = false;
+                                        }
+                                    }
+                                }
+                            }
+
+                            bool iconUntouchedOk = true;
+                            if (hMarlett && stockMarlettGlyphs > 0u) {
+                                SelectObject(qtDc, hMarlett);
+                                iconUntouchedOk &= (readMaxpGlyphCount(qtDc) == stockMarlettGlyphs);
+                            }
+                            if (hMdl2 && stockMdl2Glyphs > 0u) {
+                                SelectObject(qtDc, hMdl2);
+                                iconUntouchedOk &= (readMaxpGlyphCount(qtDc) == stockMdl2Glyphs);
+                            }
+                            qtGdiGetFontDataOk = consolasSfntOk && ttcOk && iconUntouchedOk;
+
+                            // Check full Qt QWindowsFontEngine GDI pipeline on appended Consolas GIDs
+                            SelectObject(qtDc, hConsolas);
+                            const wchar_t qtSyms[4] = { 0xF8FFu, 0x2318u, 0xE0E0u, 0xF17Cu };
+                            WORD qtGids[4]{ 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu };
+                            DWORD giRes = GetGlyphIndicesW(qtDc, qtSyms, 4, qtGids, GGI_MARK_NONEXISTING_GLYPHS);
+                            bool gidsOk = (giRes == 4u);
+                            for (int k = 0; k < 4; ++k) {
+                                if (qtGids[k] == 0xFFFFu || qtGids[k] < stockConsolasGlyphs || qtGids[k] >= onConsolasGlyphs) {
+                                    gidsOk = false;
+                                }
+                            }
+
+                            INT widths[4]{};
+                            ABC abcs[4]{};
+                            bool widthsOk = gidsOk && GetCharWidthI(qtDc, 0, 4, qtGids, widths) &&
+                                            GetCharABCWidthsI(qtDc, 0, 4, qtGids, abcs);
+                            if (widthsOk) {
+                                for (int k = 0; k < 4; ++k) {
+                                    const int abcSum = abcs[k].abcA + static_cast<int>(abcs[k].abcB) + abcs[k].abcC;
+                                    if (widths[k] <= 0 || abcs[k].abcB == 0u || abcSum != widths[k]) {
+                                        widthsOk = false;
+                                    }
+                                }
+                            }
+
+                            MAT2 ident{};
+                            ident.eM11.value = 1;
+                            ident.eM22.value = 1;
+                            GLYPHMETRICS gmApp{};
+                            bool ggoAppOk = gidsOk &&
+                                (GetGlyphOutlineW(qtDc, qtGids[0], GGO_METRICS | GGO_GLYPH_INDEX, &gmApp, 0, nullptr, &ident) != GDI_ERROR) &&
+                                gmApp.gmBlackBoxX > 0u && gmApp.gmBlackBoxY > 0u && gmApp.gmCellIncX > 0;
+
+                            // Render all 4 appended GIDs with ExtTextOutW(ETO_GLYPH_INDEX) on clean white DIB
+                            for (int p = 0; p < 256 * 64; ++p) qtPx[p] = 0xFFFFFFFFu;
+                            SetBkMode(qtDc, TRANSPARENT);
+                            SetTextColor(qtDc, RGB(0, 0, 0));
+                            SetTextAlign(qtDc, TA_LEFT | TA_BASELINE | TA_NOUPDATECP);
+                            bool etoAppOk = gidsOk && (ExtTextOutW(qtDc, 10, 40, ETO_GLYPH_INDEX, nullptr,
+                                reinterpret_cast<LPCWSTR>(qtGids), 4, nullptr) != FALSE);
+                            GdiFlush();
+                            int qtInk = 0;
+                            for (int p = 0; p < 256 * 64; ++p) {
+                                if ((qtPx[p] & 0x00FFFFFFu) != 0x00FFFFFFu) ++qtInk;
+                            }
+
+                            // Verify clean OFF-state sanitization on appended GIDs (zero GDI_ERROR / crash)
+                            bool offSanitizeOk = false;
+                            if (gidsOk) {
+                                pSetProc(FALSE);
+                                pSetAct(FALSE);
+                                INT offW[4]{};
+                                ABC offAbc[4]{};
+                                GLYPHMETRICS offGm{};
+                                BOOL wOff = GetCharWidthI(qtDc, 0, 4, qtGids, offW);
+                                BOOL aOff = GetCharABCWidthsI(qtDc, 0, 4, qtGids, offAbc);
+                                DWORD gOff = GetGlyphOutlineW(qtDc, qtGids[0], GGO_METRICS | GGO_GLYPH_INDEX, &offGm, 0, nullptr, &ident);
+                                BOOL eOff = ExtTextOutW(qtDc, 10, 40, ETO_GLYPH_INDEX, nullptr,
+                                    reinterpret_cast<LPCWSTR>(qtGids), 4, nullptr);
+                                offSanitizeOk = (wOff != FALSE) && (aOff != FALSE) && (gOff != GDI_ERROR) && (eOff != FALSE);
+                                pSetProc(TRUE);
+                                pSetAct(TRUE);
+                            }
+
+                            qtGdiMetricsDrawOk = gidsOk && widthsOk && ggoAppOk && etoAppOk && (qtInk >= 80) && offSanitizeOk;
+
+                            SelectObject(qtDc, oldF);
+                            SelectObject(qtDc, oldB);
+                        }
+                        if (hMdl2)     DeleteObject(hMdl2);
+                        if (hMarlett)  DeleteObject(hMarlett);
+                        if (hYuGothic) DeleteObject(hYuGothic);
+                        if (hConsolas) DeleteObject(hConsolas);
+                        if (qtBmp)     DeleteObject(qtBmp);
+                        if (qtDc)      DeleteDC(qtDc);
+                    }
+                    CHECK(qtGdiInteropDWriteOk, "DirectWrite IDWriteGdiInterop::CreateFontFaceFromHdc maps Apple/Keys/Nintendo/Tux & reverts when OFF");
+                    CHECK(qtGdiGetFontDataOk, "GDI GetFontData serves augmented TTF/TTC SFNT for Qt/P4V while leaving Marlett/MDL2 icon fonts untouched");
+                    CHECK(qtGdiMetricsDrawOk, "Qt/P4V GDI pipeline (GetGlyphIndicesW -> GetCharWidthI/ABC -> GetGlyphOutlineW -> ExtTextOutW) + OFF sanitize");
+
                     // (f) OFF: Instant revert to native Windows behavior (nullptr for PUA & 0 Saeot layout runs & gid==0 on Segoe UI!)
                     pSetProc(FALSE);
                     pSetAct(FALSE);

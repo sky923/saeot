@@ -1584,3 +1584,30 @@ Windows 11 ARM64 환경에서 제보된 `saeot_errors.jsonl` 7건(4개 프로세
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 103/103 PASS · x86 103/103 PASS** — `[Test 12]` ARM64/x64 Prism/ARM64EC/x86 교차 아키텍처 매트릭스, 실제 OS 커널 ACG(`SetProcessMitigationPolicy(ProcessDynamicCodePolicy)`) 자식 프로세스 실증, 헤드리스 브로커 필터, 디렉터리+DLL `S-1-15-2-1`/`S-1-15-2-2` DACL 실검증, AArch64 스텁 추적 및 전체 명령어 재배치 검증 통과 |
 | **GitHub Actions CI 3아키텍처(`x64`/`x86`/`arm64`) 엄격 빌드 (`-StrictArch`)** | ARM64 네이티브 컴파일(`saeot_hookarm64.dll`·`saeot_svc.exe`·`saeot_tray.exe`·`saeot_cli.exe`·`saeot_setup.exe`) 포함 3아키텍처 100% 성공 및 7개 릴리즈 아티팩트 배포 확인 |
+
+---
+
+## 66. v1.7.5 P4V·P4Merge·Qt 5/6 앱 타 OS 전용 기호(Apple 로고·Apple 키보드·Nintendo·Linux Tux) 완전 지원 (`2026-12-18`)
+
+### 66.1 원인 분석
+P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% 배율 및 GDI/DirectWrite 혼용 경로)에서 애플 로고(`` `U+F8FF`/`U+F302`/`U+F179`/`U+E711`/`U+F0035`)·애플 키보드(`⌘⌥⌃⇧⎋` 등)·닌텐도 버튼(`ⒶⒷⓍⓎ` 등)·리눅스 펭귄(`🐧` `U+F17C`/`U+F31A`/`U+E712`/`U+F033D`)이 출력되지 않거나 `Segoe UI Symbol`의 잘못된 아이콘(`🗑 × < >`)으로 치환되던 근본 원인을 규명했습니다:
+1. **Qt GDI(`QWindowsFontEngine`)의 `GetFontData` 직접 SFNT 파싱**: `Qt6Gui.dll` / `Qt5Gui.dll`은 Uniscribe(`usp10.dll`)를 사용하지 않고 GDI `GetFontData()`로 `'cmap'`·`'maxp'`·`'hhea'`·`'hmtx'`·`'head'`·`'loca'`·`'glyf'` 테이블을 직접 읽어 내장 HarfBuzz로 셰이핑합니다. Windows GDI `CreateFontW`는 `HKCU` 섀도우가 아닌 순정 `C:\Windows\Fonts\*.ttf`를 열므로 기본 폰트(`Segoe UI`·`Consolas`·`Malgun Gothic` 등) `'cmap'`에 Saeot 기호가 0개였고, 그 결과 Qt 5/96 DPI에서는 PUA가 토부(`□`)로 빠지거나 `Segoe UI Symbol` 폴백(`🗑 × < >`)으로 왜곡되었습니다.
+2. **DirectWrite `IDWriteGdiInterop::CreateFontFaceFromHdc` 미후킹**: Qt의 `QWindowsFontEngineDirectWrite` / `QWindowsFontDatabase`가 `HDC`로부터 DirectWrite `IDWriteFontFace`를 생성할 때 호출하는 `IDWriteGdiInterop::CreateFontFaceFromHdc`(vtable 슬롯 6)가 기호 보강 치환 대상에서 빠져 있어 순정 시스템 폰트 페이스가 그대로 반환되었습니다.
+3. **추가 GID 메트릭/윤곽 API 미대응**: `'cmap'`에 추가된 글리프 인덱스(`origGlyphCount <= gid < augGlyphCount`)를 Qt가 `GetCharWidthI`·`GetCharABCWidthsI`·`GetGlyphOutlineW(GGO_METRICS|GGO_GLYPH_INDEX)`로 조회할 때 순정 GDI는 범위 초과로 `GDI_ERROR`를 반환하므로 일관된 FreeType 메트릭 공급 및 OFF 전환 시 안전 정화가 필요했습니다.
+
+### 66.2 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **DirectWrite `IDWriteGdiInterop::CreateFontFaceFromHdc` 후킹** | `IDWriteGdiInterop` vtable 슬롯 6(`CreateFontFaceFromHdc`)에 `TblGdiInteropCreateFaceFromHdc` 훅을 설치해 반환 페이스에 `HookFontFaceVTableIfNew` 및 `TrySubstituteSymbolAugmentedFontFace` 적용. `CreateFontFromLOGFONT`도 1회 프로빙해 `IDWriteFont::CreateFontFace` vtable을 확실히 후킹(`UninstallDirectWriteHooks` 대칭 해제 포함) | `src/hook/dwrite_hook.cpp` |
+| **GDI 인메모리 SFNT 기호 보강 파이프라인 (`GetFontData` ↔ `ResolveGdiFont` 공유)** | `C:\Windows\Fonts`·`HKLM` 수정 없이(WPF/`RaiDrive`·Gecko·샌드박스·아이콘/심볼/래스터 폰트 완전 제외) 단일 TTF·Variable Font(`gvar`/`HVAR`)·TTC(`Yu Gothic`/`Gulim` 등 원본 54바이트 `'head'`+`'name'` 서브페이스 선매칭)를 최대 16개/48 MB LRU 캐시로 1회 보강해 `GetFontData`(`'ttcf'`·`0`·개별 테이블)와 `ResolveGdiFont`가 동일한 GID 체계 공유 | `src/hook/gdi_hook.cpp` |
+| **GDI 글리프 메트릭·조회·윤곽·OFF 정화 일체화** | `GetCharWidthI`·`GetCharABCWidthsI`·`GetGlyphIndicesW`(`gdi32full.dll` + `gdi32.dll`) 훅 추가 및 `RenderGdiGlyphOutline_Impl`에서 추가 GID(`origGlyphCount..augGlyphCount`)의 FreeType 정확한 `gmBlackBox`/`gmptGlyphOrigin`/`gmCellIncX` 직접 산출. 단일 글리프 알파 마스크(`drawGDIGlyph`)에서도 모노크롬 Saeot 기호 업그레이드 일치화 및 Saeot OFF 시 추가 GID→`0` 안전 정화 적용 | `src/hook/gdi_hook.cpp` |
+| **자동화 회귀 테스트 추가 (`[Test 11]`)** | `IDWriteGdiInterop::CreateFontFaceFromHdc` ON/OFF, GDI `GetFontData`(단일 TTF `Consolas` + TTC `Yu Gothic` + `Marlett`/`Segoe MDL2 Assets` 무변경), Qt GDI 전체 파이프라인(`GetGlyphIndicesW` → `GetCharWidthI`/`GetCharABCWidthsI` → `GetGlyphOutlineW` → `ExtTextOutW(ETO_GLYPH_INDEX)` + OFF 정화) 3종 회귀 테스트 추가 | `tests/saeot_tests.cpp` |
+
+### 66.3 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 106/106 PASS · x86 106/106 PASS** — `IDWriteGdiInterop::CreateFontFaceFromHdc`, GDI `GetFontData` TTF/TTC 보강 및 아이콘 폰트 보호, Qt GDI 메트릭·드로우·OFF 정화 포함 전 항목 100% 통과 |
+| **실제 Perforce `p4merge.exe` (Qt 6.8.6) 실시간 시각 검증** | `windows:fontengine=gdi`(Qt 5/6 96 DPI 기본 경로), `windows:fontengine=directwrite`, 기본 96 DPI(`QT_ENABLE_HIGHDPI_SCALING=0`) 모두 파일 경로바(`Segoe UI`)와 에디터(`Consolas`)에서 Apple 로고 5종(`U+F8FF`/`U+F302`/`U+F179`/`U+E711`/`U+F0035`)·Apple 키보드 18종(`⌘⌥⌃⇧⎋` 등)·Nintendo 버튼(`ⒶⒷⓍⓎ` 등, `🗑 × < >` 완전 제거)·Linux Tux 4종(`U+F17C`/`U+F31A`/`U+E712`/`U+F033D`)·한글 선명 출력 및 `saeot_errors.jsonl` 오류 0건 실증 |
+| **WPF(`RaiDrive`) 호환성 재검증** | 신규 `saeot_hook64.dll` 로드 상태에서 `.NET 4.8` WPF `PresentationFramework` 창 렌더링 및 종료 `EXIT=0` 재확인 |

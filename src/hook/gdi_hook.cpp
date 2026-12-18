@@ -1,6 +1,7 @@
 #include "gdi_hook.h"
 #include "hook_state.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_process_probe.h"
 #include "../common/saeot_symbols_font.h"
 #include "../engine/macos_color_emoji.h"
 
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cwctype>
 #include <unordered_map>
 #include <vector>
 
@@ -38,9 +40,12 @@ using FnScriptPlaceOpenType = HRESULT(WINAPI*)(
     int*, TEXTRANGE_PROPERTIES**, int, const WCHAR*, WORD*, SCRIPT_CHARPROP*, int,
     const WORD*, const SCRIPT_GLYPHPROP*, int, int*, GOFFSET*, ABC*);
 using FnScriptFreeCache = HRESULT(WINAPI*)(SCRIPT_CACHE*);
-using FnGetGlyphOutlineW = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
-using FnGetGlyphOutlineA = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
-using FnGetFontData      = DWORD(WINAPI*)(HDC, DWORD, DWORD, PVOID, DWORD);
+using FnGetGlyphOutlineW  = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
+using FnGetGlyphOutlineA  = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
+using FnGetFontData       = DWORD(WINAPI*)(HDC, DWORD, DWORD, PVOID, DWORD);
+using FnGetCharWidthI     = BOOL(WINAPI*)(HDC, UINT, UINT, LPWORD, LPINT);
+using FnGetCharABCWidthsI = BOOL(WINAPI*)(HDC, UINT, UINT, LPWORD, LPABC);
+using FnGetGlyphIndicesW  = DWORD(WINAPI*)(HDC, LPCWSTR, int, LPWORD, DWORD);
 
 static FnExtTextOutW         g_origExtTextOutW_Full      = nullptr;
 static FnExtTextOutA         g_origExtTextOutA_Full      = nullptr;
@@ -64,6 +69,12 @@ static FnGetGlyphOutlineW    g_origGetGlyphOutlineW_Gdi  = nullptr;
 static FnGetGlyphOutlineA    g_origGetGlyphOutlineA_Gdi  = nullptr;
 static FnGetFontData         g_origGetFontData_Full      = nullptr;
 static FnGetFontData         g_origGetFontData_Gdi       = nullptr;
+static FnGetCharWidthI       g_origGetCharWidthI_Full    = nullptr;
+static FnGetCharWidthI       g_origGetCharWidthI_Gdi     = nullptr;
+static FnGetCharABCWidthsI   g_origGetCharABCWidthsI_Full = nullptr;
+static FnGetCharABCWidthsI   g_origGetCharABCWidthsI_Gdi  = nullptr;
+static FnGetGlyphIndicesW    g_origGetGlyphIndicesW_Full = nullptr;
+static FnGetGlyphIndicesW    g_origGetGlyphIndicesW_Gdi  = nullptr;
 
 static void* g_targetExtTextOutW_Full      = nullptr;
 static void* g_targetExtTextOutA_Full      = nullptr;
@@ -87,6 +98,12 @@ static void* g_targetGetGlyphOutlineW_Gdi  = nullptr;
 static void* g_targetGetGlyphOutlineA_Gdi  = nullptr;
 static void* g_targetGetFontData_Full      = nullptr;
 static void* g_targetGetFontData_Gdi       = nullptr;
+static void* g_targetGetCharWidthI_Full    = nullptr;
+static void* g_targetGetCharWidthI_Gdi     = nullptr;
+static void* g_targetGetCharABCWidthsI_Full = nullptr;
+static void* g_targetGetCharABCWidthsI_Gdi  = nullptr;
+static void* g_targetGetGlyphIndicesW_Full = nullptr;
+static void* g_targetGetGlyphIndicesW_Gdi  = nullptr;
 
 // Lock-free reusable 32-bit top-down DIBSection scratch pool (ZERO implicit PE .tls / gs:[0x58]!)
 struct ThreadDibScratch {
@@ -222,6 +239,9 @@ struct CachedGdiFontInfo {
     BYTE     lfItalic = 0;
     BYTE     charset = DEFAULT_CHARSET;
     uint32_t synthFlags = 0;
+    uint32_t origGlyphCount = 0;
+    uint32_t augGlyphCount = 0;
+    bool     hasAugmentedSfnt = false;
     bool     isSymbolCharset = false;
     bool     isRasterFont = false;
     bool     isSaeotSymbolsFace = false;
@@ -230,6 +250,17 @@ struct CachedGdiFontInfo {
     bool     isIconFont = false;
     bool     supported = false;
 };
+
+struct CachedGdiFaceMeta {
+    uint64_t faceKey = 0;
+    uint32_t origGlyphCount = 0;
+    uint32_t augGlyphCount = 0;
+    bool     hasAugmentedSfnt = false;
+};
+
+static inline bool IsAppendedAugmentedGlyph(const CachedGdiFontInfo& fi, uint32_t gidx) noexcept {
+    return fi.hasAugmentedSfnt && gidx >= fi.origGlyphCount && gidx < fi.augGlyphCount;
+}
 
 // ============================================================================
 // Uniscribe Sentinel Glyph Codec for Cross-OS Saeot Symbols
@@ -301,8 +332,488 @@ struct CachedScriptFontMeta {
 
 static std::mutex g_gdiFontCacheMutex;
 static std::unordered_map<HFONT, CachedGdiFontInfo> g_gdiFontCache;
-static std::unordered_map<uint64_t, uint64_t> g_gdiFaceKeyByMeta;
+static std::unordered_map<uint64_t, CachedGdiFaceMeta> g_gdiFaceKeyByMeta;
 static std::unordered_map<SCRIPT_CACHE, CachedScriptFontMeta> g_scriptCacheFontMeta;
+
+// ============================================================================
+// GDI In-Memory SFNT Symbol Augmentation Cache (P4V / P4Merge / Qt 5 & Qt 6
+// QWindowsFontEngine GDI + QWindowsFontDatabaseFT + HarfBuzz + Pure-GDI Apps)
+// Because GDI CreateFontW always resolves system fonts to stock C:\Windows\Fonts
+// (never HKCU per-user shadows), Qt's HarfBuzz / QWindowsFontEngine::getSfntTableData
+// and QWindowsFontDatabaseFT read raw SFNT tables via GetFontData(). Serving a
+// consistent, bounded, per-face symbol-augmented TrueType/Variable/TTC buffer
+// from BOTH GetFontData() and ResolveGdiFont() makes Apple Logo, Apple Keyboard,
+// Nintendo Buttons, and Linux Tux render natively across every Qt/GDI font engine
+// without touching C:\Windows\Fonts or HKLM\FontLink!
+// ============================================================================
+struct SfntTableSlice {
+    uint32_t offset = 0;
+    uint32_t length = 0;
+};
+
+struct AugmentedGdiSfnt {
+    std::vector<uint8_t> bytes;
+    std::unordered_map<uint32_t, SfntTableSlice> tables; // big-endian SFNT tag -> slice in bytes
+    int32_t  matchedFaceIndex = 0;
+    uint32_t faceOffset       = 0;
+    uint32_t origGlyphCount   = 0;
+    uint32_t augGlyphCount    = 0;
+    bool     isTtc            = false;
+};
+
+struct CachedAugSfntHfont {
+    uint64_t lfHash   = 0;
+    LONG     lfWeight = 0;
+    BYTE     lfItalic = 0;
+    std::shared_ptr<const AugmentedGdiSfnt> sfnt;
+};
+
+struct CachedAugSfntMeta {
+    uint64_t lastUse = 0;
+    std::shared_ptr<const AugmentedGdiSfnt> sfnt;
+};
+
+static constexpr size_t kMaxAugSfntEntries   = 16;
+static constexpr size_t kMaxAugSfntTotalBytes = 48u * 1024u * 1024u;
+
+static std::mutex g_gdiAugSfntMutex;
+static std::unordered_map<HFONT, CachedAugSfntHfont> g_gdiAugSfntByHfont;
+static std::unordered_map<uint64_t, CachedAugSfntMeta> g_gdiAugSfntByMeta;
+static size_t   g_gdiAugSfntTotalBytes = 0;
+static uint64_t g_gdiAugSfntUseSerial  = 0;
+static std::atomic<bool> g_anyAugmentedGdiSfntCreated{false};
+
+static inline uint16_t GdiReadBE16(const uint8_t* p) noexcept {
+    return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) | static_cast<uint16_t>(p[1]));
+}
+
+static inline uint32_t GdiReadBE32(const uint8_t* p) noexcept {
+    return (static_cast<uint32_t>(p[0]) << 24) |
+           (static_cast<uint32_t>(p[1]) << 16) |
+           (static_cast<uint32_t>(p[2]) << 8)  |
+           static_cast<uint32_t>(p[3]);
+}
+
+static inline uint32_t GdiSwapTagToBE(DWORD leTag) noexcept {
+    return ((leTag & 0x000000FFu) << 24) |
+           ((leTag & 0x0000FF00u) << 8)  |
+           ((leTag & 0x00FF0000u) >> 8)  |
+           ((leTag & 0xFF000000u) >> 24);
+}
+
+static inline constexpr uint32_t GdiTagBE(char a, char b, char c, char d) noexcept {
+    return (static_cast<uint32_t>(static_cast<uint8_t>(a)) << 24) |
+           (static_cast<uint32_t>(static_cast<uint8_t>(b)) << 16) |
+           (static_cast<uint32_t>(static_cast<uint8_t>(c)) << 8)  |
+           static_cast<uint32_t>(static_cast<uint8_t>(d));
+}
+
+static inline bool IsGdiProcessEligibleForSymbolAugment() noexcept {
+    return !IsCurrentProcessWpfRuntime() &&
+           !IsCurrentProcessGeckoBrowser() &&
+           !IsCurrentProcessSandboxed();
+}
+
+static bool IsGdiFaceEligibleForSymbolAugment(
+    const wchar_t* faceName,
+    bool isSymbolCharset,
+    bool isIconFont,
+    bool isSaeotSymbolsFace,
+    bool isSegoeUiSymbol,
+    bool isRasterFont) noexcept
+{
+    if (!IsGdiProcessEligibleForSymbolAugment()) return false;
+    if (isRasterFont || isSymbolCharset || isIconFont || isSaeotSymbolsFace || isSegoeUiSymbol) return false;
+    if (!faceName || faceName[0] == L'\0' || faceName[0] == L'@') return false;
+
+    std::wstring low(faceName);
+    for (wchar_t& ch : low) {
+        ch = static_cast<wchar_t>(std::towlower(ch));
+    }
+    static constexpr const wchar_t* kExcludedSubstrings[] = {
+        L"emoji", L"icon", L"mdl2", L"fontawesome", L"font awesome",
+        L"codicon", L"icomoon", L"nerd font", L"powerline", L"dingbat",
+        L"wingding", L"webding", L"barcode", L"marlett", L"material symbols",
+        L"saeot symbols", L"segoe ui symbol", L"segoe boot"
+    };
+    for (const wchar_t* sub : kExcludedSubstrings) {
+        if (low.find(sub) != std::wstring::npos) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool ParseSfntDirectoryAt(
+    const uint8_t* data,
+    size_t size,
+    size_t faceOff,
+    std::unordered_map<uint32_t, SfntTableSlice>& outTables,
+    uint32_t& outNumGlyphs)
+{
+    outTables.clear();
+    outNumGlyphs = 0u;
+    if (!data || faceOff + 12u > size) return false;
+    const uint32_t sfntVer = GdiReadBE32(data + faceOff);
+    if (sfntVer != 0x00010000u && sfntVer != GdiTagBE('t', 'r', 'u', 'e')) return false;
+    const uint16_t numTables = GdiReadBE16(data + faceOff + 4u);
+    if (numTables == 0u || numTables > 256u) return false;
+    if (faceOff + 12u + static_cast<size_t>(numTables) * 16u > size) return false;
+
+    outTables.reserve(numTables * 2u);
+    for (uint16_t i = 0; i < numTables; ++i) {
+        const uint8_t* rec = data + faceOff + 12u + static_cast<size_t>(i) * 16u;
+        const uint32_t tag = GdiReadBE32(rec);
+        const uint32_t off = GdiReadBE32(rec + 8u);
+        const uint32_t len = GdiReadBE32(rec + 12u);
+        if (static_cast<uint64_t>(off) + static_cast<uint64_t>(len) > size) return false;
+        outTables[tag] = { off, len };
+        if (tag == GdiTagBE('m', 'a', 'x', 'p') && len >= 6u) {
+            outNumGlyphs = GdiReadBE16(data + off + 4u);
+        }
+    }
+    return outNumGlyphs > 0u;
+}
+
+static int ScoreSfntNameTableForFace(
+    const uint8_t* nameData,
+    size_t nameLen,
+    const std::wstring& targetLower)
+{
+    if (!nameData || nameLen < 6u || targetLower.empty()) return 0;
+    const uint16_t count  = GdiReadBE16(nameData + 2u);
+    const uint16_t strOff = GdiReadBE16(nameData + 4u);
+    if (strOff >= nameLen) return 0;
+    const size_t maxRecs = std::min<size_t>(count, (nameLen - 6u) / 12u);
+
+    int best = 0;
+    std::wstring decoded;
+    for (size_t i = 0; i < maxRecs; ++i) {
+        const uint8_t* r = nameData + 6u + i * 12u;
+        const uint16_t platId = GdiReadBE16(r + 0u);
+        const uint16_t encId  = GdiReadBE16(r + 2u);
+        const uint16_t nameId = GdiReadBE16(r + 6u);
+        const uint16_t len    = GdiReadBE16(r + 8u);
+        const uint16_t off    = GdiReadBE16(r + 10u);
+        if (platId != 3u || (encId != 1u && encId != 10u)) continue;
+        if (nameId != 1u && nameId != 4u && nameId != 16u) continue;
+        if (len < 2u || (len & 1u) != 0u) continue;
+        if (static_cast<size_t>(strOff) + static_cast<size_t>(off) + static_cast<size_t>(len) > nameLen) continue;
+
+        const size_t wlen = len / 2u;
+        decoded.resize(wlen);
+        const uint8_t* s = nameData + strOff + off;
+        for (size_t k = 0; k < wlen; ++k) {
+            decoded[k] = static_cast<wchar_t>(std::towlower(static_cast<wchar_t>(GdiReadBE16(s + k * 2u))));
+        }
+        if (decoded == targetLower) {
+            best = std::max(best, 500);
+        } else if (decoded.find(targetLower) != std::wstring::npos || targetLower.find(decoded) != std::wstring::npos) {
+            best = std::max(best, 100);
+        }
+    }
+    return best;
+}
+
+static bool MatchRawSfntSubFaceIndex(
+    const uint8_t* data,
+    size_t size,
+    const uint8_t* gdiHead54,
+    bool hasGdiHead,
+    const wchar_t* effectiveFaceName,
+    bool wantBold,
+    bool wantItalic,
+    bool& outIsTtc,
+    int32_t& outFaceIndex,
+    uint32_t& outOrigGlyphCount)
+{
+    outIsTtc = false;
+    outFaceIndex = 0;
+    outOrigGlyphCount = 0u;
+    if (!data || size < 16u) return false;
+
+    const uint32_t magic = GdiReadBE32(data);
+    if (magic != GdiTagBE('t', 't', 'c', 'f')) {
+        std::unordered_map<uint32_t, SfntTableSlice> tbls;
+        return ParseSfntDirectoryAt(data, size, 0u, tbls, outOrigGlyphCount);
+    }
+
+    outIsTtc = true;
+    const uint32_t numFonts = GdiReadBE32(data + 8u);
+    if (numFonts == 0u || numFonts > 64u) return false;
+    if (12u + static_cast<size_t>(numFonts) * 4u > size) return false;
+
+    std::wstring targetLower = effectiveFaceName ? std::wstring(effectiveFaceName) : std::wstring{};
+    for (wchar_t& ch : targetLower) {
+        ch = static_cast<wchar_t>(std::towlower(ch));
+    }
+
+    int bestScore = -1;
+    int32_t bestIdx = -1;
+    uint32_t bestNumGlyphs = 0u;
+
+    for (uint32_t fi = 0; fi < numFonts; ++fi) {
+        const uint32_t fo = GdiReadBE32(data + 12u + static_cast<size_t>(fi) * 4u);
+        std::unordered_map<uint32_t, SfntTableSlice> tbls;
+        uint32_t ng = 0u;
+        if (!ParseSfntDirectoryAt(data, size, fo, tbls, ng)) continue;
+
+        int score = 0;
+        auto itHead = tbls.find(GdiTagBE('h', 'e', 'a', 'd'));
+        if (itHead != tbls.end() && itHead->second.length >= 54u) {
+            const uint8_t* h = data + itHead->second.offset;
+            if (hasGdiHead && gdiHead54 && std::memcmp(h, gdiHead54, 54u) == 0) {
+                score += 1000;
+            }
+            const uint16_t macStyle = GdiReadBE16(h + 44u);
+            if (((macStyle & 1u) != 0u) == wantBold)   score += 20;
+            if (((macStyle & 2u) != 0u) == wantItalic) score += 10;
+        }
+        auto itName = tbls.find(GdiTagBE('n', 'a', 'm', 'e'));
+        if (itName != tbls.end() && itName->second.length >= 6u) {
+            score += ScoreSfntNameTableForFace(data + itName->second.offset, itName->second.length, targetLower);
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            bestIdx = static_cast<int32_t>(fi);
+            bestNumGlyphs = ng;
+        }
+    }
+
+    if (bestIdx < 0 || bestNumGlyphs == 0u) return false;
+    outFaceIndex = bestIdx;
+    outOrigGlyphCount = bestNumGlyphs;
+    return true;
+}
+
+static inline FnGetFontData GetNativeGetFontDataFn() noexcept {
+    return g_origGetFontData_Full ? g_origGetFontData_Full
+         : (g_origGetFontData_Gdi ? g_origGetFontData_Gdi : &GetFontData);
+}
+
+static void EvictAugmentedSfntMetaIfNeededLocked() {
+    while (g_gdiAugSfntByMeta.size() > 256u) {
+        // Drop oldest negative entries first
+        auto negVictim = g_gdiAugSfntByMeta.end();
+        uint64_t oldestNeg = UINT64_MAX;
+        for (auto it = g_gdiAugSfntByMeta.begin(); it != g_gdiAugSfntByMeta.end(); ++it) {
+            if (!it->second.sfnt && it->second.lastUse < oldestNeg) {
+                oldestNeg = it->second.lastUse;
+                negVictim = it;
+            }
+        }
+        if (negVictim != g_gdiAugSfntByMeta.end()) {
+            g_gdiAugSfntByMeta.erase(negVictim);
+        } else {
+            break;
+        }
+    }
+
+    auto countPositive = [&]() -> size_t {
+        size_t n = 0;
+        for (const auto& kv : g_gdiAugSfntByMeta) {
+            if (kv.second.sfnt) ++n;
+        }
+        return n;
+    };
+
+    while (countPositive() > kMaxAugSfntEntries || g_gdiAugSfntTotalBytes > kMaxAugSfntTotalBytes) {
+        auto victim = g_gdiAugSfntByMeta.end();
+        uint64_t oldest = UINT64_MAX;
+        for (auto it = g_gdiAugSfntByMeta.begin(); it != g_gdiAugSfntByMeta.end(); ++it) {
+            if (it->second.sfnt && it->second.lastUse < oldest) {
+                oldest = it->second.lastUse;
+                victim = it;
+            }
+        }
+        if (victim == g_gdiAugSfntByMeta.end()) break;
+        const size_t sz = victim->second.sfnt->bytes.size();
+        g_gdiAugSfntTotalBytes = (g_gdiAugSfntTotalBytes >= sz) ? (g_gdiAugSfntTotalBytes - sz) : 0u;
+        g_gdiAugSfntByMeta.erase(victim);
+    }
+}
+
+static std::shared_ptr<const AugmentedGdiSfnt> ResolveOrBuildAugmentedGdiSfnt(
+    HDC hdc,
+    FnGetFontData origGetFontData)
+{
+    if (!hdc || !origGetFontData || !IsGdiProcessEligibleForSymbolAugment()) return nullptr;
+
+    HFONT hFont = static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT));
+    if (!hFont) return nullptr;
+
+    TEXTMETRICW tm{};
+    if (!GetTextMetricsW(hdc, &tm)) return nullptr;
+    if ((tm.tmPitchAndFamily & TMPF_TRUETYPE) == 0) return nullptr;
+
+    LOGFONTW lf{};
+    if (GetObjectW(hFont, sizeof(LOGFONTW), &lf) != sizeof(LOGFONTW)) return nullptr;
+    if (lf.lfFaceName[0] == L'@') return nullptr;
+
+    const bool isSymbolCharset = (lf.lfCharSet == SYMBOL_CHARSET || tm.tmCharSet == SYMBOL_CHARSET);
+    if (isSymbolCharset) return nullptr;
+
+    const uint64_t lfHash = ComputeFontKeyHash(lf.lfFaceName, wcsnlen(lf.lfFaceName, LF_FACESIZE) * sizeof(wchar_t),
+        static_cast<uint64_t>(lf.lfWeight) ^ (static_cast<uint64_t>(lf.lfItalic) << 32) ^
+        (static_cast<uint64_t>(lf.lfCharSet) << 40) ^ (static_cast<uint64_t>(lf.lfPitchAndFamily) << 48));
+
+    {
+        std::lock_guard<std::mutex> lock(g_gdiAugSfntMutex);
+        auto hit = g_gdiAugSfntByHfont.find(hFont);
+        if (hit != g_gdiAugSfntByHfont.end() &&
+            hit->second.lfHash == lfHash &&
+            hit->second.lfWeight == lf.lfWeight &&
+            hit->second.lfItalic == lf.lfItalic) {
+            return hit->second.sfnt;
+        }
+    }
+
+    wchar_t realizedFace[LF_FACESIZE]{};
+    const wchar_t* effectiveFaceName = lf.lfFaceName;
+    if (GetTextFaceW(hdc, LF_FACESIZE, realizedFace) > 0 && realizedFace[0] != L'\0') {
+        if (realizedFace[0] == L'@') return nullptr;
+        effectiveFaceName = realizedFace;
+    }
+
+    const bool isSaeotSym = (_wcsicmp(effectiveFaceName, kSaeotSymbolsFamilyName) == 0);
+    const bool isSegUiSym = (_wcsicmp(effectiveFaceName, L"Segoe UI Symbol") == 0);
+    const bool isIconFont =
+        (_wcsicmp(effectiveFaceName, L"Segoe Fluent Icons") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Segoe MDL2 Assets") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Segoe Boot Semilight") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Hololens MDL2 Assets") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Marlett") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Webdings") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Wingdings") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Wingdings 2") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Wingdings 3") == 0) ||
+        (_wcsicmp(effectiveFaceName, L"Symbol") == 0);
+
+    if (!IsGdiFaceEligibleForSymbolAugment(effectiveFaceName, isSymbolCharset, isIconFont, isSaeotSym, isSegUiSym, false)) {
+        std::lock_guard<std::mutex> lock(g_gdiAugSfntMutex);
+        if (g_gdiAugSfntByHfont.size() > 512u) g_gdiAugSfntByHfont.clear();
+        g_gdiAugSfntByHfont[hFont] = { lfHash, lf.lfWeight, lf.lfItalic, nullptr };
+        return nullptr;
+    }
+
+    constexpr DWORD kTagHead = 0x64616568u;
+    uint8_t gdiHead[54]{};
+    const bool hasGdiHead = (origGetFontData(hdc, kTagHead, 0, gdiHead, sizeof(gdiHead)) == sizeof(gdiHead));
+    const bool wantBold   = (lf.lfWeight >= FW_SEMIBOLD);
+    const bool wantItalic = (lf.lfItalic != 0);
+    const LONG effWeight  = (tm.tmWeight > 0) ? tm.tmWeight : lf.lfWeight;
+
+    uint64_t metaSalt = ComputeFontKeyHash(effectiveFaceName, wcslen(effectiveFaceName) * sizeof(wchar_t),
+        (wantBold ? 1ULL : 0ULL) | (wantItalic ? 2ULL : 0ULL) | (static_cast<uint64_t>(effWeight) << 16));
+    if (hasGdiHead) {
+        metaSalt = ComputeFontKeyHash(gdiHead, sizeof(gdiHead), metaSalt);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_gdiAugSfntMutex);
+        auto mit = g_gdiAugSfntByMeta.find(metaSalt);
+        if (mit != g_gdiAugSfntByMeta.end()) {
+            mit->second.lastUse = ++g_gdiAugSfntUseSerial;
+            if (g_gdiAugSfntByHfont.size() > 512u) g_gdiAugSfntByHfont.clear();
+            g_gdiAugSfntByHfont[hFont] = { lfHash, lf.lfWeight, lf.lfItalic, mit->second.sfnt };
+            return mit->second.sfnt;
+        }
+    }
+
+    // Slow path (once per unique physical font in the process): extract raw SFNT & augment missing Saeot Symbols
+    constexpr DWORD kTagTtcf = 0x66637474u;
+    DWORD tableTag = kTagTtcf;
+    DWORD byteSize = origGetFontData(hdc, tableTag, 0, nullptr, 0);
+    if (byteSize == GDI_ERROR || byteSize < 16u) {
+        tableTag = 0u;
+        byteSize = origGetFontData(hdc, 0u, 0u, nullptr, 0u);
+    }
+
+    std::shared_ptr<const AugmentedGdiSfnt> built;
+    if (byteSize != GDI_ERROR && byteSize >= 128u && byteSize <= 64u * 1024u * 1024u) {
+        std::vector<uint8_t> buf(byteSize);
+        if (origGetFontData(hdc, tableTag, 0u, buf.data(), byteSize) == byteSize) {
+            bool isTtc = false;
+            int32_t matchedFaceIdx = 0;
+            uint32_t origNumGlyphs = 0u;
+            if (MatchRawSfntSubFaceIndex(buf.data(), buf.size(), gdiHead, hasGdiHead,
+                                         effectiveFaceName, wantBold, wantItalic,
+                                         isTtc, matchedFaceIdx, origNumGlyphs)) {
+                uint32_t addedCps = 0u;
+                if (AugmentTrueTypeBufferWithSaeotSymbols(buf, &addedCps) && addedCps > 0u) {
+                    auto aug = std::make_shared<AugmentedGdiSfnt>();
+                    aug->isTtc            = isTtc;
+                    aug->matchedFaceIndex = matchedFaceIdx;
+                    aug->origGlyphCount   = origNumGlyphs;
+
+                    bool parsedOk = false;
+                    if (isTtc) {
+                        if (buf.size() >= 12u + (static_cast<size_t>(matchedFaceIdx) + 1u) * 4u &&
+                            GdiReadBE32(buf.data()) == GdiTagBE('t', 't', 'c', 'f')) {
+                            aug->faceOffset = GdiReadBE32(buf.data() + 12u + static_cast<size_t>(matchedFaceIdx) * 4u);
+                            parsedOk = (aug->faceOffset < buf.size()) &&
+                                ParseSfntDirectoryAt(buf.data(), buf.size(), aug->faceOffset, aug->tables, aug->augGlyphCount);
+                        }
+                    } else {
+                        aug->faceOffset = 0u;
+                        parsedOk = ParseSfntDirectoryAt(buf.data(), buf.size(), 0u, aug->tables, aug->augGlyphCount);
+                    }
+
+                    if (parsedOk &&
+                        aug->augGlyphCount > aug->origGlyphCount &&
+                        aug->augGlyphCount < kSaeotSentinelBase) {
+                        aug->bytes = std::move(buf);
+                        built = std::move(aug);
+                        g_anyAugmentedGdiSfntCreated.store(true, std::memory_order_release);
+                    }
+                }
+            }
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_gdiAugSfntMutex);
+        auto existing = g_gdiAugSfntByMeta.find(metaSalt);
+        if (existing != g_gdiAugSfntByMeta.end()) {
+            existing->second.lastUse = ++g_gdiAugSfntUseSerial;
+            built = existing->second.sfnt;
+        } else {
+            if (built) {
+                g_gdiAugSfntTotalBytes += built->bytes.size();
+            }
+            g_gdiAugSfntByMeta[metaSalt] = { ++g_gdiAugSfntUseSerial, built };
+            EvictAugmentedSfntMetaIfNeededLocked();
+        }
+        if (g_gdiAugSfntByHfont.size() > 512u) g_gdiAugSfntByHfont.clear();
+        g_gdiAugSfntByHfont[hFont] = { lfHash, lf.lfWeight, lf.lfItalic, built };
+    }
+    return built;
+}
+
+static bool LookupCachedGdiAugRange(HDC hdc, uint32_t& outOrigCount, uint32_t& outAugCount) noexcept {
+    if (!hdc || !g_anyAugmentedGdiSfntCreated.load(std::memory_order_relaxed)) return false;
+    HFONT hFont = static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT));
+    if (!hFont) return false;
+    {
+        std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
+        auto it = g_gdiFontCache.find(hFont);
+        if (it != g_gdiFontCache.end() && it->second.hasAugmentedSfnt) {
+            outOrigCount = it->second.origGlyphCount;
+            outAugCount  = it->second.augGlyphCount;
+            return true;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_gdiAugSfntMutex);
+        auto it = g_gdiAugSfntByHfont.find(hFont);
+        if (it != g_gdiAugSfntByHfont.end() && it->second.sfnt) {
+            outOrigCount = it->second.sfnt->origGlyphCount;
+            outAugCount  = it->second.sfnt->augGlyphCount;
+            return true;
+        }
+    }
+    return false;
+}
 
 static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& outTm) {
     HFONT hFont = static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT));
@@ -424,9 +935,10 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     // Read GDI's exact 54-byte 'head' table (~200ns, zero alloc) so TTC sub-faces (Gulim/Dotum/Batang)
     // and transient Uniscribe fallback HFONTs (e.g. Segoe UI Emoji 12.9MB / Malgun Gothic 11MB in conhost.exe)
     // match 100% deterministically without re-copying multi-megabyte font binaries!
+    FnGetFontData nativeGetFontData = GetNativeGetFontDataFn();
     constexpr DWORD kTagHead = 0x64616568u; // 'head' in little-endian GDI tag format
     uint8_t gdiHead[54]{};
-    const bool hasGdiHead = (GetFontData(hdc, kTagHead, 0, gdiHead, sizeof(gdiHead)) == sizeof(gdiHead));
+    const bool hasGdiHead = (nativeGetFontData(hdc, kTagHead, 0, gdiHead, sizeof(gdiHead)) == sizeof(gdiHead));
 
     const LONG effWeight = (outTm.tmWeight > 0) ? outTm.tmWeight : lf.lfWeight;
     uint64_t metaSalt = ComputeFontKeyHash(effectiveFaceName, wcslen(effectiveFaceName) * sizeof(wchar_t),
@@ -442,8 +954,11 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     if (hasGdiHead) {
         std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
         auto mit = g_gdiFaceKeyByMeta.find(metaSalt);
-        if (mit != g_gdiFaceKeyByMeta.end() && engine.HasFace(mit->second)) {
-            resolvedFaceKey = mit->second;
+        if (mit != g_gdiFaceKeyByMeta.end() && engine.HasFace(mit->second.faceKey)) {
+            resolvedFaceKey       = mit->second.faceKey;
+            info.origGlyphCount   = mit->second.origGlyphCount;
+            info.augGlyphCount    = mit->second.augGlyphCount;
+            info.hasAugmentedSfnt = mit->second.hasAugmentedSfnt;
         }
     }
 
@@ -459,19 +974,43 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
         }
     }
 
-    // Slow path: Extract font file binary from GDI. Try 'ttcf' (0x66637474) first for TrueType Collections (.ttc).
+    // Fast path 3: Symbol-augmented SFNT shared with Hook_GetFontData so Qt 5/6 (P4V/P4Merge)
+    // QWindowsFontEngine GDI + HarfBuzz and ExtTextOutW/GetGlyphOutlineW share 100% identical GIDs!
+    if (resolvedFaceKey == 0 &&
+        IsGdiFaceEligibleForSymbolAugment(effectiveFaceName, info.isSymbolCharset, info.isIconFont,
+                                          info.isSaeotSymbolsFace, info.isSegoeUiSymbol, false)) {
+        if (auto aug = ResolveOrBuildAugmentedGdiSfnt(hdc, nativeGetFontData)) {
+            uint64_t faceKey = ComputeFontKeyHash(aug->bytes.data(), aug->bytes.size(), metaSalt ^ 0x5AE07A06ULL);
+            if (engine.RegisterOrGetFaceFromMemory(
+                    faceKey, aug->bytes.data(), aug->bytes.size(), aug->matchedFaceIndex,
+                    effectiveFaceName, wantBold, wantItalic, nullptr)) {
+                if (effWeight >= 100 && effWeight <= 1000) {
+                    constexpr uint32_t kWghtTagBE =
+                        (static_cast<uint32_t>('w') << 24) | (static_cast<uint32_t>('g') << 16) |
+                        (static_cast<uint32_t>('h') << 8)  | static_cast<uint32_t>('t');
+                    engine.ApplyVariableFontAxes(faceKey, { { kWghtTagBE, static_cast<float>(effWeight) } });
+                }
+                resolvedFaceKey       = faceKey;
+                info.origGlyphCount   = aug->origGlyphCount;
+                info.augGlyphCount    = aug->augGlyphCount;
+                info.hasAugmentedSfnt = true;
+            }
+        }
+    }
+
+    // Slow path: Extract raw font file binary from GDI. Try 'ttcf' (0x66637474) first for TrueType Collections (.ttc).
     if (resolvedFaceKey == 0) {
         constexpr DWORD kTagTtcf = 0x66637474u;
         DWORD tableTag = kTagTtcf;
-        DWORD byteSize = GetFontData(hdc, tableTag, 0, nullptr, 0);
+        DWORD byteSize = nativeGetFontData(hdc, tableTag, 0, nullptr, 0);
         if (byteSize == GDI_ERROR || byteSize < 16) {
             tableTag = 0;
-            byteSize = GetFontData(hdc, 0, 0, nullptr, 0);
+            byteSize = nativeGetFontData(hdc, 0, 0, nullptr, 0);
         }
 
         if (byteSize != GDI_ERROR && byteSize >= 16 && byteSize <= 64 * 1024 * 1024) {
             std::vector<uint8_t> fontBytes(byteSize);
-            if (GetFontData(hdc, tableTag, 0, fontBytes.data(), byteSize) == byteSize) {
+            if (nativeGetFontData(hdc, tableTag, 0, fontBytes.data(), byteSize) == byteSize) {
                 uint64_t faceKey = ComputeFontKeyHash(fontBytes.data(), fontBytes.size(), metaSalt);
                 int32_t faceIdx = (tableTag == kTagTtcf) ? -1 : 0;
                 if (engine.RegisterOrGetFaceFromMemory(
@@ -530,7 +1069,9 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
             if (g_gdiFaceKeyByMeta.size() > 256) {
                 g_gdiFaceKeyByMeta.clear();
             }
-            g_gdiFaceKeyByMeta[metaSalt] = resolvedFaceKey;
+            g_gdiFaceKeyByMeta[metaSalt] = {
+                resolvedFaceKey, info.origGlyphCount, info.augGlyphCount, info.hasAugmentedSfnt
+            };
         }
     }
 
@@ -779,11 +1320,12 @@ static bool RenderGdiTextCore_Impl(
                 }
             }
 
-            // 3. Upgrade pre-shaped Uniscribe/DrawTextW monochrome fallback glyphs:
+            // 3. Upgrade pre-shaped Uniscribe/DrawTextW/Qt monochrome fallback glyphs:
             //    - Segoe UI Symbol: overlaps 60 Nintendo PUA + 28 Apple Keyboard codepoints -> upgrade ALL!
             //    - Cambria Math / MS Gothic / Yu Gothic / Segoe UI Emoji: upgrade the 28 Apple Keyboard symbols!
+            //    (Monochrome Saeot Symbols matches GetGlyphOutlineW metrics 1:1 even in single-glyph alpha masks!)
             if (activeFace == fontInfo.faceKey && (fontInfo.isSegoeUiSymbol || fontInfo.isKbdFallbackFont) &&
-                !fontInfo.isIconFont && !fontInfo.isSaeotSymbolsFace && !isSingleGlyphAlphaMask && gidx != 0) {
+                !fontInfo.isIconFont && !fontInfo.isSaeotSymbolsFace && gidx != 0) {
                 uint32_t symCp = fontInfo.isSegoeUiSymbol
                     ? engine.LookupSaeotSymbolCodepointForGlyph(fontInfo.faceKey, gidx)
                     : engine.LookupSaeotKeyboardCodepointForGlyph(fontInfo.faceKey, gidx);
@@ -1485,16 +2027,28 @@ static BOOL WINAPI Dispatch_ExtTextOutW(
             state.RecordFaultAndTripBreaker(L"GDI::ExtTextOutW", exCode);
         }
     }
-    // Never pass Saeot sentinel GIDs [0xFD00..0xFDFE] to native GDI if saeot was toggled OFF
-    // or RenderGdiTextCore_Impl fell back (e.g. metafile/printer/rotated DC)!
-    if ((options & ETO_GLYPH_INDEX) && lpString && c > 0 && c <= 8192 &&
-        HasAnySaeotSentinel(reinterpret_cast<const WORD*>(lpString), static_cast<int>(c))) {
-        std::vector<WORD> sanitized(c);
+    // Never pass Saeot sentinel GIDs [0xFD00..0xFDFE] OR appended augmented SFNT GIDs [orig..aug)
+    // to native GDI if saeot was toggled OFF or RenderGdiTextCore_Impl fell back (e.g. metafile/printer/rotated DC)!
+    if ((options & ETO_GLYPH_INDEX) && lpString && c > 0 && c <= 8192) {
         const WORD* raw = reinterpret_cast<const WORD*>(lpString);
+        uint32_t augOrig = 0u, augTotal = 0u;
+        const bool hasAug = LookupCachedGdiAugRange(hdc, augOrig, augTotal);
+        bool needSanitize = false;
         for (UINT i = 0; i < c; ++i) {
-            sanitized[i] = IsSaeotSentinelGlyph(raw[i]) ? 0u : raw[i];
+            const WORD g = raw[i];
+            if (IsSaeotSentinelGlyph(g) || (hasAug && g >= augOrig && g < augTotal)) {
+                needSanitize = true;
+                break;
+            }
         }
-        return origFn(hdc, x, y, options, lprect, reinterpret_cast<LPCWSTR>(sanitized.data()), c, lpDx);
+        if (needSanitize) {
+            std::vector<WORD> sanitized(c);
+            for (UINT i = 0; i < c; ++i) {
+                const WORD g = raw[i];
+                sanitized[i] = (IsSaeotSentinelGlyph(g) || (hasAug && g >= augOrig && g < augTotal)) ? 0u : g;
+            }
+            return origFn(hdc, x, y, options, lprect, reinterpret_cast<LPCWSTR>(sanitized.data()), c, lpDx);
+        }
     }
     return origFn(hdc, x, y, options, lprect, lpString, c, lpDx);
 }
@@ -2029,13 +2583,26 @@ static HRESULT WINAPI Hook_ScriptTextOut(
             state.RecordFaultAndTripBreaker(L"Uniscribe::ScriptTextOut", exCode);
         }
     }
-    if (!noGlyphIndex && pwGlyphs && cGlyphs > 0 && cGlyphs <= 8192 && HasAnySaeotSentinel(pwGlyphs, cGlyphs)) {
-        std::vector<WORD> sanitized(static_cast<size_t>(cGlyphs));
+    if (!noGlyphIndex && pwGlyphs && cGlyphs > 0 && cGlyphs <= 8192) {
+        uint32_t augOrig = 0u, augTotal = 0u;
+        const bool hasAug = LookupCachedGdiAugRange(hdc, augOrig, augTotal);
+        bool needSanitize = false;
         for (int i = 0; i < cGlyphs; ++i) {
-            sanitized[i] = IsSaeotSentinelGlyph(pwGlyphs[i]) ? 0u : pwGlyphs[i];
+            const WORD g = pwGlyphs[i];
+            if (IsSaeotSentinelGlyph(g) || (hasAug && g >= augOrig && g < augTotal)) {
+                needSanitize = true;
+                break;
+            }
         }
-        return g_origScriptTextOut(hdc, psc, x, y, fuOptions, lprc, psa, pwcReserved,
-                                   iReserved, sanitized.data(), cGlyphs, piAdvance, piJustify, pGoffset);
+        if (needSanitize) {
+            std::vector<WORD> sanitized(static_cast<size_t>(cGlyphs));
+            for (int i = 0; i < cGlyphs; ++i) {
+                const WORD g = pwGlyphs[i];
+                sanitized[i] = (IsSaeotSentinelGlyph(g) || (hasAug && g >= augOrig && g < augTotal)) ? 0u : g;
+            }
+            return g_origScriptTextOut(hdc, psc, x, y, fuOptions, lprc, psa, pwcReserved,
+                                       iReserved, sanitized.data(), cGlyphs, piAdvance, piJustify, pGoffset);
+        }
     }
     return g_origScriptTextOut(hdc, psc, x, y, fuOptions, lprc, psa, pwcReserved,
                                iReserved, pwGlyphs, cGlyphs, piAdvance, piJustify, pGoffset);
@@ -2219,13 +2786,20 @@ static bool RenderGdiGlyphOutline_Impl(
         }
     }
 
-    // Preserve exact native cell increments (gmCellIncX/Y) for primary face glyphs so Qt/app layout spacing
-    // never drifts; for fallback / Saeot Symbols glyphs (including sentinels where origFn would return GDI_ERROR),
-    // compute accurate cell increments directly from FreeType's rasterized glyph advance!
+    // Preserve exact native cell increments (gmCellIncX/Y) for original host glyphs so Qt/app layout
+    // spacing never drifts; for fallback / Saeot Symbols glyphs (including sentinels AND appended
+    // augmented-SFNT GIDs where native Windows GDI would return GDI_ERROR), compute accurate cell
+    // increments directly from FreeType's rasterized glyph advance!
+    const bool isAppendedAugGid =
+        ((fuFormat & GGO_GLYPH_INDEX) != 0) &&
+        activeFace == fontInfo.faceKey &&
+        IsAppendedAugmentedGlyph(fontInfo, gidx);
+    const bool useFtAdvance = (activeFace != fontInfo.faceKey) || isAppendedAugGid;
+
     short cellIncX = 0;
     short cellIncY = 0;
     DWORD nativeMetricsRes = 0;
-    if (activeFace == fontInfo.faceKey) {
+    if (!useFtAdvance) {
         GLYPHMETRICS nativeGm{};
         const UINT metricsFmt = (fuFormat & (GGO_GLYPH_INDEX | GGO_UNHINTED)) | GGO_METRICS;
         nativeMetricsRes = origFn(hdc, uChar, metricsFmt, &nativeGm, 0, nullptr, lpmat2);
@@ -2236,7 +2810,7 @@ static bool RenderGdiGlyphOutline_Impl(
         cellIncY = nativeGm.gmCellIncY;
     }
 
-    const uint32_t effSynth = (activeFace != fontInfo.faceKey) ? kSynthNone : fontInfo.synthFlags;
+    const uint32_t effSynth = useFtAdvance ? kSynthNone : fontInfo.synthFlags;
     const float skewArg = (std::fabs(totalSkew) > 0.001f) ? totalSkew : 0.0f;
     auto cg = engine.RasterizeGlyph(
         activeFace, gidx, effPpemX, effPpemY,
@@ -2245,7 +2819,7 @@ static bool RenderGdiGlyphOutline_Impl(
         return false;
     }
 
-    if (activeFace != fontInfo.faceKey) {
+    if (useFtAdvance) {
         cellIncX = static_cast<short>(std::clamp<long>(
             std::lround(static_cast<float>(cg->advanceX26_6) / 64.0f), 1L, 32000L));
         cellIncY = 0;
@@ -2359,8 +2933,15 @@ static DWORD WINAPI Dispatch_GetGlyphOutlineW(
             state.RecordFaultAndTripBreaker(L"GDI::GetGlyphOutlineW", exCode);
         }
     }
-    if ((fuFormat & GGO_GLYPH_INDEX) && IsSaeotSentinelGlyph(uChar)) {
-        uChar = 0u;
+    if (fuFormat & GGO_GLYPH_INDEX) {
+        if (IsSaeotSentinelGlyph(uChar)) {
+            uChar = 0u;
+        } else {
+            uint32_t augOrig = 0u, augTotal = 0u;
+            if (LookupCachedGdiAugRange(hdc, augOrig, augTotal) && uChar >= augOrig && uChar < augTotal) {
+                uChar = 0u;
+            }
+        }
     }
     return origFn(hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
 }
@@ -2415,8 +2996,15 @@ static DWORD WINAPI Dispatch_GetGlyphOutlineA(
             }
         }
     }
-    if ((fuFormat & GGO_GLYPH_INDEX) && IsSaeotSentinelGlyph(uChar)) {
-        uChar = 0u;
+    if (fuFormat & GGO_GLYPH_INDEX) {
+        if (IsSaeotSentinelGlyph(uChar)) {
+            uChar = 0u;
+        } else {
+            uint32_t augOrig = 0u, augTotal = 0u;
+            if (LookupCachedGdiAugRange(hdc, augOrig, augTotal) && uChar >= augOrig && uChar < augTotal) {
+                uChar = 0u;
+            }
+        }
     }
     return origFnA(hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2);
 }
@@ -2448,13 +3036,103 @@ static inline bool IsGdiEbdtTableTag(DWORD tag) noexcept {
     return tag == kTagEbdt || tag == kTagEblc || tag == kTagEbsc || tag == kTagBdat || tag == kTagBloc;
 }
 
+static bool ServeAugmentedGetFontData_Impl(
+    FnGetFontData origFn, HDC hdc, DWORD dwTable, DWORD dwOffset, PVOID pvBuffer, DWORD cjBuffer,
+    DWORD* outResult)
+{
+    if (!hdc || !origFn || !outResult) return false;
+    DWORD objType = GetObjectType(hdc);
+    if (objType != OBJ_DC && objType != OBJ_MEMDC) return false;
+    if (GetDeviceCaps(hdc, TECHNOLOGY) != DT_RASDISPLAY) return false;
+
+    auto aug = ResolveOrBuildAugmentedGdiSfnt(hdc, origFn);
+    if (!aug) return false;
+
+    constexpr DWORD kTagTtcf = 0x66637474u;
+    const uint8_t* slicePtr = nullptr;
+    size_t sliceLen = 0u;
+
+    if (dwTable == kTagTtcf) {
+        if (!aug->isTtc) {
+            *outResult = GDI_ERROR;
+            return true;
+        }
+        slicePtr = aug->bytes.data();
+        sliceLen = aug->bytes.size();
+    } else if (dwTable == 0u) {
+        if (aug->isTtc) {
+            if (aug->faceOffset >= aug->bytes.size()) {
+                *outResult = GDI_ERROR;
+                return true;
+            }
+            slicePtr = aug->bytes.data() + aug->faceOffset;
+            sliceLen = aug->bytes.size() - aug->faceOffset;
+        } else {
+            slicePtr = aug->bytes.data();
+            sliceLen = aug->bytes.size();
+        }
+    } else {
+        const uint32_t tagBE = GdiSwapTagToBE(dwTable);
+        auto it = aug->tables.find(tagBE);
+        if (it == aug->tables.end() ||
+            static_cast<size_t>(it->second.offset) + static_cast<size_t>(it->second.length) > aug->bytes.size()) {
+            *outResult = GDI_ERROR;
+            return true;
+        }
+        slicePtr = aug->bytes.data() + it->second.offset;
+        sliceLen = it->second.length;
+    }
+
+    if (dwOffset > sliceLen) {
+        *outResult = GDI_ERROR;
+        return true;
+    }
+    const DWORD avail = static_cast<DWORD>(sliceLen - dwOffset);
+    if (!pvBuffer || cjBuffer == 0u) {
+        *outResult = avail;
+        return true;
+    }
+    const DWORD toCopy = std::min<DWORD>(cjBuffer, avail);
+    if (toCopy > 0u) {
+        std::memcpy(pvBuffer, slicePtr + dwOffset, toCopy);
+    }
+    *outResult = toCopy;
+    return true;
+}
+
+static bool SafeServeAugmentedGetFontData(
+    FnGetFontData origFn, HDC hdc, DWORD dwTable, DWORD dwOffset, PVOID pvBuffer, DWORD cjBuffer,
+    DWORD* outResult, DWORD* outCode)
+{
+    __try {
+        return ServeAugmentedGetFontData_Impl(origFn, hdc, dwTable, dwOffset, pvBuffer, cjBuffer, outResult);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (outCode) *outCode = GetExceptionCode();
+        return false;
+    }
+}
+
 static DWORD WINAPI Dispatch_GetFontData(
     FnGetFontData origFn, HDC hdc, DWORD dwTable, DWORD dwOffset, PVOID pvBuffer, DWORD cjBuffer)
 {
-    if (IsGdiEbdtTableTag(dwTable) && !ReentrancyGuard::IsInsideHook()) {
+    if (!ReentrancyGuard::IsInsideHook()) {
         auto& state = GetHookState();
-        if (state.IsGdiActive() && state.GetEffectiveConfig().ignoreEmbeddedBitmaps != 0) {
-            return GDI_ERROR;
+        if (state.IsGdiActive()) {
+            if (IsGdiEbdtTableTag(dwTable) && state.GetEffectiveConfig().ignoreEmbeddedBitmaps != 0) {
+                return GDI_ERROR;
+            }
+            if (hdc && IsGdiProcessEligibleForSymbolAugment()) {
+                LastErrorGuard leGuard;
+                ReentrancyGuard guard;
+                DWORD result = GDI_ERROR;
+                DWORD exCode = 0;
+                if (SafeServeAugmentedGetFontData(origFn, hdc, dwTable, dwOffset, pvBuffer, cjBuffer, &result, &exCode)) {
+                    return result;
+                }
+                if (exCode != 0) {
+                    state.RecordFaultAndTripBreaker(L"GDI::GetFontData", exCode);
+                }
+            }
         }
     }
     return origFn(hdc, dwTable, dwOffset, pvBuffer, cjBuffer);
@@ -2466,6 +3144,314 @@ static DWORD WINAPI Hook_GetFontData_Full(HDC hdc, DWORD dwTable, DWORD dwOffset
 
 static DWORD WINAPI Hook_GetFontData_Gdi(HDC hdc, DWORD dwTable, DWORD dwOffset, PVOID pvBuffer, DWORD cjBuffer) {
     return Dispatch_GetFontData(g_origGetFontData_Gdi, hdc, dwTable, dwOffset, pvBuffer, cjBuffer);
+}
+
+// ============================================================================
+// GetCharWidthI / GetCharABCWidthsI / GetGlyphIndicesW Hooks (gdi32 + gdi32full)
+// Supplies exact FreeType logical advance widths, ABC sidebearings, and glyph
+// indices for appended Saeot Symbol GIDs [origGlyphCount..augGlyphCount) and
+// Uniscribe sentinels so Qt 5/6 QWindowsFontEngine (P4V/P4Merge) and pure-GDI
+// apps lay out Apple Logo / Apple Keyboard / Nintendo / Linux Tux seamlessly!
+// ============================================================================
+static bool PatchGetCharWidthI_Impl(
+    FnGetCharWidthI origFn, HDC hdc, UINT giFirst, UINT cgi, LPWORD pgi, LPINT piWidths, BOOL* outResult)
+{
+    if (!hdc || !origFn || !piWidths || !outResult || cgi == 0u || cgi > 8192u) return false;
+    auto& state = GetHookState();
+    const bool gdiActive = state.IsGdiActive();
+
+    CachedGdiFontInfo fontInfo{};
+    bool hasFontInfo = false;
+    if (gdiActive) {
+        TEXTMETRICW tm{};
+        hasFontInfo = ResolveGdiFont(hdc, fontInfo, tm);
+    } else {
+        uint32_t origCnt = 0u, augCnt = 0u;
+        if (LookupCachedGdiAugRange(hdc, origCnt, augCnt)) {
+            fontInfo.hasAugmentedSfnt = true;
+            fontInfo.origGlyphCount   = origCnt;
+            fontInfo.augGlyphCount    = augCnt;
+            hasFontInfo = true;
+        }
+    }
+
+    auto glyphAt = [&](UINT k) noexcept -> WORD {
+        return pgi ? pgi[k] : static_cast<WORD>(giFirst + k);
+    };
+
+    bool anySpecial = false;
+    for (UINT k = 0; k < cgi; ++k) {
+        const WORD g = glyphAt(k);
+        if (IsSaeotSentinelGlyph(g) || (hasFontInfo && IsAppendedAugmentedGlyph(fontInfo, g))) {
+            anySpecial = true;
+            break;
+        }
+    }
+    if (!anySpecial) return false;
+
+    std::vector<WORD> cleanPgi(cgi);
+    for (UINT k = 0; k < cgi; ++k) {
+        const WORD g = glyphAt(k);
+        cleanPgi[k] = (IsSaeotSentinelGlyph(g) || (hasFontInfo && IsAppendedAugmentedGlyph(fontInfo, g))) ? 0u : g;
+    }
+
+    const BOOL ok = origFn(hdc, 0u, cgi, cleanPgi.data(), piWidths);
+    *outResult = ok;
+    if (!ok || !gdiActive || !hasFontInfo || !fontInfo.supported || fontInfo.isRasterFont ||
+        fontInfo.ppemX < 1.0f || fontInfo.ppem < 1.0f) {
+        return true;
+    }
+
+    state.SyncEngineConfig();
+    auto& engine = GetGlobalEngine();
+    uint64_t symFace = 0u;
+
+    for (UINT k = 0; k < cgi; ++k) {
+        const WORD g = glyphAt(k);
+        if (g == kSaeotSentinelZero) {
+            piWidths[k] = 0;
+            continue;
+        }
+        uint64_t activeFace = 0u;
+        uint32_t gidx = 0u;
+        if (uint32_t cp = DecodeSaeotSentinelGlyph(g)) {
+            if (symFace == 0u) symFace = engine.EnsureSaeotSymbolsFallbackFace();
+            if (symFace != 0u) {
+                gidx = engine.GetGlyphIndex(symFace, cp);
+                activeFace = symFace;
+            }
+        } else if (IsAppendedAugmentedGlyph(fontInfo, g)) {
+            activeFace = fontInfo.faceKey;
+            gidx = g;
+        }
+        if (activeFace != 0u && gidx != 0u) {
+            if (auto cg = engine.RasterizeGlyph(activeFace, gidx, fontInfo.ppemX, fontInfo.ppem,
+                                                0.0f, kSynthNone, false)) {
+                piWidths[k] = std::max(1, static_cast<int>(std::lround(static_cast<float>(cg->advanceX26_6) / 64.0f)));
+            }
+        }
+    }
+    return true;
+}
+
+static bool SafePatchGetCharWidthI(
+    FnGetCharWidthI origFn, HDC hdc, UINT giFirst, UINT cgi, LPWORD pgi, LPINT piWidths,
+    BOOL* outResult, DWORD* outCode)
+{
+    __try {
+        return PatchGetCharWidthI_Impl(origFn, hdc, giFirst, cgi, pgi, piWidths, outResult);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (outCode) *outCode = GetExceptionCode();
+        return false;
+    }
+}
+
+static BOOL WINAPI Dispatch_GetCharWidthI(
+    FnGetCharWidthI origFn, HDC hdc, UINT giFirst, UINT cgi, LPWORD pgi, LPINT piWidths)
+{
+    if (!ReentrancyGuard::IsInsideHook() && hdc && piWidths && cgi > 0u && cgi <= 8192u &&
+        (g_anyAugmentedGdiSfntCreated.load(std::memory_order_relaxed) ||
+         (pgi && HasAnySaeotSentinel(pgi, static_cast<int>(cgi))) ||
+         (!pgi && giFirst <= kSaeotSentinelZero && (giFirst + cgi) > kSaeotSentinelBase))) {
+        ReentrancyGuard guard;
+        BOOL res = FALSE;
+        DWORD exCode = 0;
+        if (SafePatchGetCharWidthI(origFn, hdc, giFirst, cgi, pgi, piWidths, &res, &exCode)) {
+            return res;
+        }
+        if (exCode != 0) {
+            GetHookState().RecordFaultAndTripBreaker(L"GDI::GetCharWidthI", exCode);
+        }
+    }
+    return origFn(hdc, giFirst, cgi, pgi, piWidths);
+}
+
+static BOOL WINAPI Hook_GetCharWidthI_Full(HDC hdc, UINT giFirst, UINT cgi, LPWORD pgi, LPINT piWidths) {
+    return Dispatch_GetCharWidthI(g_origGetCharWidthI_Full, hdc, giFirst, cgi, pgi, piWidths);
+}
+
+static BOOL WINAPI Hook_GetCharWidthI_Gdi(HDC hdc, UINT giFirst, UINT cgi, LPWORD pgi, LPINT piWidths) {
+    return Dispatch_GetCharWidthI(g_origGetCharWidthI_Gdi, hdc, giFirst, cgi, pgi, piWidths);
+}
+
+static bool PatchGetCharABCWidthsI_Impl(
+    FnGetCharABCWidthsI origFn, HDC hdc, UINT giFirst, UINT cgi, LPWORD pgi, LPABC pabc, BOOL* outResult)
+{
+    if (!hdc || !origFn || !pabc || !outResult || cgi == 0u || cgi > 8192u) return false;
+    auto& state = GetHookState();
+    const bool gdiActive = state.IsGdiActive();
+
+    CachedGdiFontInfo fontInfo{};
+    bool hasFontInfo = false;
+    if (gdiActive) {
+        TEXTMETRICW tm{};
+        hasFontInfo = ResolveGdiFont(hdc, fontInfo, tm);
+    } else {
+        uint32_t origCnt = 0u, augCnt = 0u;
+        if (LookupCachedGdiAugRange(hdc, origCnt, augCnt)) {
+            fontInfo.hasAugmentedSfnt = true;
+            fontInfo.origGlyphCount   = origCnt;
+            fontInfo.augGlyphCount    = augCnt;
+            hasFontInfo = true;
+        }
+    }
+
+    auto glyphAt = [&](UINT k) noexcept -> WORD {
+        return pgi ? pgi[k] : static_cast<WORD>(giFirst + k);
+    };
+
+    bool anySpecial = false;
+    for (UINT k = 0; k < cgi; ++k) {
+        const WORD g = glyphAt(k);
+        if (IsSaeotSentinelGlyph(g) || (hasFontInfo && IsAppendedAugmentedGlyph(fontInfo, g))) {
+            anySpecial = true;
+            break;
+        }
+    }
+    if (!anySpecial) return false;
+
+    std::vector<WORD> cleanPgi(cgi);
+    for (UINT k = 0; k < cgi; ++k) {
+        const WORD g = glyphAt(k);
+        cleanPgi[k] = (IsSaeotSentinelGlyph(g) || (hasFontInfo && IsAppendedAugmentedGlyph(fontInfo, g))) ? 0u : g;
+    }
+
+    const BOOL ok = origFn(hdc, 0u, cgi, cleanPgi.data(), pabc);
+    *outResult = ok;
+    if (!ok || !gdiActive || !hasFontInfo || !fontInfo.supported || fontInfo.isRasterFont ||
+        fontInfo.ppemX < 1.0f || fontInfo.ppem < 1.0f) {
+        return true;
+    }
+
+    state.SyncEngineConfig();
+    auto& engine = GetGlobalEngine();
+    uint64_t symFace = 0u;
+
+    for (UINT k = 0; k < cgi; ++k) {
+        const WORD g = glyphAt(k);
+        if (g == kSaeotSentinelZero) {
+            pabc[k] = { 0, 0u, 0 };
+            continue;
+        }
+        uint64_t activeFace = 0u;
+        uint32_t gidx = 0u;
+        if (uint32_t cp = DecodeSaeotSentinelGlyph(g)) {
+            if (symFace == 0u) symFace = engine.EnsureSaeotSymbolsFallbackFace();
+            if (symFace != 0u) {
+                gidx = engine.GetGlyphIndex(symFace, cp);
+                activeFace = symFace;
+            }
+        } else if (IsAppendedAugmentedGlyph(fontInfo, g)) {
+            activeFace = fontInfo.faceKey;
+            gidx = g;
+        }
+        if (activeFace != 0u && gidx != 0u) {
+            if (auto cg = engine.RasterizeGlyph(activeFace, gidx, fontInfo.ppemX, fontInfo.ppem,
+                                                0.0f, kSynthNone, false)) {
+                const int adv = std::max(1, static_cast<int>(std::lround(static_cast<float>(cg->advanceX26_6) / 64.0f)));
+                const int a   = cg->bearingX;
+                const UINT b  = static_cast<UINT>(std::max<int32_t>(0, cg->width));
+                const int c   = adv - a - static_cast<int>(b);
+                pabc[k] = { a, b, c };
+            }
+        }
+    }
+    return true;
+}
+
+static bool SafePatchGetCharABCWidthsI(
+    FnGetCharABCWidthsI origFn, HDC hdc, UINT giFirst, UINT cgi, LPWORD pgi, LPABC pabc,
+    BOOL* outResult, DWORD* outCode)
+{
+    __try {
+        return PatchGetCharABCWidthsI_Impl(origFn, hdc, giFirst, cgi, pgi, pabc, outResult);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (outCode) *outCode = GetExceptionCode();
+        return false;
+    }
+}
+
+static BOOL WINAPI Dispatch_GetCharABCWidthsI(
+    FnGetCharABCWidthsI origFn, HDC hdc, UINT giFirst, UINT cgi, LPWORD pgi, LPABC pabc)
+{
+    if (!ReentrancyGuard::IsInsideHook() && hdc && pabc && cgi > 0u && cgi <= 8192u &&
+        (g_anyAugmentedGdiSfntCreated.load(std::memory_order_relaxed) ||
+         (pgi && HasAnySaeotSentinel(pgi, static_cast<int>(cgi))) ||
+         (!pgi && giFirst <= kSaeotSentinelZero && (giFirst + cgi) > kSaeotSentinelBase))) {
+        ReentrancyGuard guard;
+        BOOL res = FALSE;
+        DWORD exCode = 0;
+        if (SafePatchGetCharABCWidthsI(origFn, hdc, giFirst, cgi, pgi, pabc, &res, &exCode)) {
+            return res;
+        }
+        if (exCode != 0) {
+            GetHookState().RecordFaultAndTripBreaker(L"GDI::GetCharABCWidthsI", exCode);
+        }
+    }
+    return origFn(hdc, giFirst, cgi, pgi, pabc);
+}
+
+static BOOL WINAPI Hook_GetCharABCWidthsI_Full(HDC hdc, UINT giFirst, UINT cgi, LPWORD pgi, LPABC pabc) {
+    return Dispatch_GetCharABCWidthsI(g_origGetCharABCWidthsI_Full, hdc, giFirst, cgi, pgi, pabc);
+}
+
+static BOOL WINAPI Hook_GetCharABCWidthsI_Gdi(HDC hdc, UINT giFirst, UINT cgi, LPWORD pgi, LPABC pabc) {
+    return Dispatch_GetCharABCWidthsI(g_origGetCharABCWidthsI_Gdi, hdc, giFirst, cgi, pgi, pabc);
+}
+
+static void PatchGetGlyphIndicesW_Impl(HDC hdc, LPCWSTR lpstr, int c, LPWORD pgi) {
+    CachedGdiFontInfo fontInfo{};
+    TEXTMETRICW tm{};
+    if (!ResolveGdiFont(hdc, fontInfo, tm) || !fontInfo.hasAugmentedSfnt || fontInfo.faceKey == 0u) {
+        return;
+    }
+    auto& engine = GetGlobalEngine();
+    for (int i = 0; i < c; ++i) {
+        if (pgi[i] != 0xFFFFu && pgi[i] != 0u) continue;
+        const uint32_t cp = static_cast<uint32_t>(lpstr[i]);
+        if (!IsSaeotSymbolCodepoint(cp)) continue;
+        const uint32_t gid = engine.GetGlyphIndex(fontInfo.faceKey, cp);
+        if (gid != 0u && gid < fontInfo.augGlyphCount && gid < 0xFFFFu) {
+            pgi[i] = static_cast<WORD>(gid);
+        }
+    }
+}
+
+static void SafePatchGetGlyphIndicesW(HDC hdc, LPCWSTR lpstr, int c, LPWORD pgi) noexcept {
+    __try {
+        PatchGetGlyphIndicesW_Impl(hdc, lpstr, c, pgi);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+static DWORD WINAPI Dispatch_GetGlyphIndicesW(
+    FnGetGlyphIndicesW origFn, HDC hdc, LPCWSTR lpstr, int c, LPWORD pgi, DWORD fl)
+{
+    DWORD res = origFn(hdc, lpstr, c, pgi, fl);
+    if (res != GDI_ERROR && !ReentrancyGuard::IsInsideHook() && hdc && lpstr && pgi && c > 0 && c <= 8192 &&
+        GetHookState().IsGdiActive() && IsGdiProcessEligibleForSymbolAugment()) {
+        bool anyMissingSym = false;
+        for (int i = 0; i < c; ++i) {
+            if ((pgi[i] == 0xFFFFu || pgi[i] == 0u) && IsSaeotSymbolCodepoint(static_cast<uint32_t>(lpstr[i]))) {
+                anyMissingSym = true;
+                break;
+            }
+        }
+        if (anyMissingSym) {
+            LastErrorGuard leGuard;
+            ReentrancyGuard guard;
+            SafePatchGetGlyphIndicesW(hdc, lpstr, c, pgi);
+        }
+    }
+    return res;
+}
+
+static DWORD WINAPI Hook_GetGlyphIndicesW_Full(HDC hdc, LPCWSTR lpstr, int c, LPWORD pgi, DWORD fl) {
+    return Dispatch_GetGlyphIndicesW(g_origGetGlyphIndicesW_Full, hdc, lpstr, c, pgi, fl);
+}
+
+static DWORD WINAPI Hook_GetGlyphIndicesW_Gdi(HDC hdc, LPCWSTR lpstr, int c, LPWORD pgi, DWORD fl) {
+    return Dispatch_GetGlyphIndicesW(g_origGetGlyphIndicesW_Gdi, hdc, lpstr, c, pgi, fl);
 }
 
 static bool CreateAndEnableHook(void* target, void* detour, void** orig, void*& slot) {
@@ -2505,6 +3491,12 @@ bool InstallGdiHooks() {
                             reinterpret_cast<void**>(&g_origGetGlyphOutlineA_Full), g_targetGetGlyphOutlineA_Full);
         CreateAndEnableHook(GetProcAddress(hFull, "GetFontData"), &Hook_GetFontData_Full,
                             reinterpret_cast<void**>(&g_origGetFontData_Full), g_targetGetFontData_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "GetCharWidthI"), &Hook_GetCharWidthI_Full,
+                            reinterpret_cast<void**>(&g_origGetCharWidthI_Full), g_targetGetCharWidthI_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "GetCharABCWidthsI"), &Hook_GetCharABCWidthsI_Full,
+                            reinterpret_cast<void**>(&g_origGetCharABCWidthsI_Full), g_targetGetCharABCWidthsI_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "GetGlyphIndicesW"), &Hook_GetGlyphIndicesW_Full,
+                            reinterpret_cast<void**>(&g_origGetGlyphIndicesW_Full), g_targetGetGlyphIndicesW_Full);
 
         // Hook Uniscribe ScriptTextOut / ScriptShape* / ScriptPlace* / ScriptFreeCache inside gdi32full.dll
         // (shared with usp10.dll on Windows 11!)
@@ -2539,6 +3531,9 @@ bool InstallGdiHooks() {
         ok |= hookIfDistinct("GetGlyphOutlineW", g_targetGetGlyphOutlineW_Full, &Hook_GetGlyphOutlineW_Gdi, reinterpret_cast<void**>(&g_origGetGlyphOutlineW_Gdi), g_targetGetGlyphOutlineW_Gdi);
         hookIfDistinct      ("GetGlyphOutlineA", g_targetGetGlyphOutlineA_Full, &Hook_GetGlyphOutlineA_Gdi, reinterpret_cast<void**>(&g_origGetGlyphOutlineA_Gdi), g_targetGetGlyphOutlineA_Gdi);
         hookIfDistinct      ("GetFontData",      g_targetGetFontData_Full,      &Hook_GetFontData_Gdi,      reinterpret_cast<void**>(&g_origGetFontData_Gdi),      g_targetGetFontData_Gdi);
+        hookIfDistinct      ("GetCharWidthI",    g_targetGetCharWidthI_Full,    &Hook_GetCharWidthI_Gdi,    reinterpret_cast<void**>(&g_origGetCharWidthI_Gdi),    g_targetGetCharWidthI_Gdi);
+        hookIfDistinct      ("GetCharABCWidthsI", g_targetGetCharABCWidthsI_Full, &Hook_GetCharABCWidthsI_Gdi, reinterpret_cast<void**>(&g_origGetCharABCWidthsI_Gdi), g_targetGetCharABCWidthsI_Gdi);
+        hookIfDistinct      ("GetGlyphIndicesW", g_targetGetGlyphIndicesW_Full, &Hook_GetGlyphIndicesW_Gdi, reinterpret_cast<void**>(&g_origGetGlyphIndicesW_Gdi), g_targetGetGlyphIndicesW_Gdi);
     }
 
     // Fallback: if usp10.dll is loaded separately and Uniscribe exports weren't found in gdi32full
@@ -2586,6 +3581,12 @@ void UninstallGdiHooks() {
     rem(g_targetScriptShapeOpenType);
     rem(g_targetScriptShape);
     rem(g_targetScriptTextOut);
+    rem(g_targetGetGlyphIndicesW_Gdi);
+    rem(g_targetGetGlyphIndicesW_Full);
+    rem(g_targetGetCharABCWidthsI_Gdi);
+    rem(g_targetGetCharABCWidthsI_Full);
+    rem(g_targetGetCharWidthI_Gdi);
+    rem(g_targetGetCharWidthI_Full);
     rem(g_targetGetFontData_Gdi);
     rem(g_targetGetFontData_Full);
     rem(g_targetGetGlyphOutlineA_Gdi);
@@ -2604,6 +3605,15 @@ void UninstallGdiHooks() {
     rem(g_targetExtTextOutW_Full);
 
     ReleaseDibScratchPool();
+
+    {
+        std::lock_guard<std::mutex> lock(g_gdiAugSfntMutex);
+        g_gdiAugSfntByHfont.clear();
+        g_gdiAugSfntByMeta.clear();
+        g_gdiAugSfntTotalBytes = 0;
+        g_gdiAugSfntUseSerial  = 0;
+        g_anyAugmentedGdiSfntCreated.store(false, std::memory_order_release);
+    }
 
     std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);
     g_gdiFontCache.clear();
