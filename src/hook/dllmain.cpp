@@ -300,6 +300,21 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         return false;
     }
 
+    // Safety Check 1b: Respect OS Arbitrary Code Guard (ProcessDynamicCodePolicy::ProhibitDynamicCode).
+    // Processes enforcing ACG (e.g. Windows 11 AIXHost.exe / hardened SystemApps) block executable
+    // trampolines in the kernel (ERROR_DYNAMIC_CODE_BLOCKED / MH_ERROR_MEMORY_ALLOC). Skip cleanly!
+    if (!standaloneMode && HasDynamicCodeProhibition(GetCurrentProcess())) {
+        DiagEvent acgEv{};
+        acgEv.level    = DiagLevel::Info;
+        acgEv.category = L"HOOK_INIT";
+        acgEv.event    = L"hook_init_skipped_acg";
+        acgEv.site     = L"InitializeAllHooksInternal";
+        acgEv.detail   = L"Process enforces Arbitrary Code Guard (ACG / ProhibitDynamicCode); skipping dynamic hook trampolines cleanly";
+        LogDiagEventOnce(acgEv);
+        state.initialized.store(false);
+        return false;
+    }
+
     // Safety Check 2: Never hook mandatory excluded processes (unless explicitly called in standalone test mode,
     // or saeot_tray.exe explicitly opting into self-rendering via General.ApplyToTray)
     std::vector<std::wstring> userExclusions;

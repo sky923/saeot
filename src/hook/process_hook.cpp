@@ -145,29 +145,18 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath) {
     return true;
 }
 
-bool IsSameRuntimeArchAsCurrentProcess(HANDLE hChildProcess) noexcept {
+bool IsSameRuntimeArchAsCurrentProcess(HANDLE hChildProcess, const wchar_t* childExePath) noexcept {
     if (!hChildProcess) return false;
-    using FnIsWow64Process2 = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
-    HMODULE hK32 = GetModuleHandleW(L"kernel32.dll");
-    auto pIsWow64Process2 = hK32
-        ? reinterpret_cast<FnIsWow64Process2>(GetProcAddress(hK32, "IsWow64Process2"))
-        : nullptr;
+    uint16_t selfMachine = GetCurrentBinaryMachine();
+    QueryProcessRuntimeMachine(GetCurrentProcess(), L"", selfMachine);
 
-    if (pIsWow64Process2) {
-        USHORT selfProc = IMAGE_FILE_MACHINE_UNKNOWN, selfNative = IMAGE_FILE_MACHINE_UNKNOWN;
-        USHORT childProc = IMAGE_FILE_MACHINE_UNKNOWN, childNative = IMAGE_FILE_MACHINE_UNKNOWN;
-        if (pIsWow64Process2(GetCurrentProcess(), &selfProc, &selfNative) &&
-            pIsWow64Process2(hChildProcess, &childProc, &childNative)) {
-            return selfProc == childProc;
-        }
+    uint16_t childMachine = IMAGE_FILE_MACHINE_UNKNOWN;
+    std::wstring childPath = childExePath ? std::wstring(childExePath) : std::wstring{};
+    if (!QueryProcessRuntimeMachine(hChildProcess, childPath, childMachine) ||
+        childMachine == IMAGE_FILE_MACHINE_UNKNOWN) {
+        return false;
     }
-
-    BOOL selfWow = FALSE, childWow = FALSE;
-    if (IsWow64Process(GetCurrentProcess(), &selfWow) &&
-        IsWow64Process(hChildProcess, &childWow)) {
-        return (selfWow != FALSE) == (childWow != FALSE);
-    }
-    return false;
+    return selfMachine == childMachine;
 }
 
 bool QueueEarlyApcLoadLibrary_Impl(
@@ -180,7 +169,7 @@ bool QueueEarlyApcLoadLibrary_Impl(
     // .NET AnyCPU executables carry a PE32 (IMAGE_FILE_MACHINE_I386) header on disk,
     // yet Windows promotes them to native x64 at CreateProcess time — queueing a 32-bit
     // WoW64 APC into an x64 child fails with ERROR_INVALID_HANDLE (6); let saeot_svc inject x64 cleanly.
-    if (!IsSameRuntimeArchAsCurrentProcess(hProcess)) {
+    if (!IsSameRuntimeArchAsCurrentProcess(hProcess, childExePath)) {
         DiagProcessInfo skipInfo{};
         skipInfo.pid  = childPid;
         skipInfo.path = childExePath ? childExePath : L"";

@@ -685,6 +685,7 @@ bool PerformSystemInstall(
     }
 
     emit(74, korean ? L"AppContainer / LPAC 및 프로그램 데이터 권한 설정 중..." : L"Configuring AppContainer/LPAC and data ACLs...");
+    GrantAppContainerReadExecuteAcl(installDir);
     for (const wchar_t* dll : { L"\\saeot_hook64.dll", L"\\saeot_hook32.dll", L"\\saeot_hookarm64.dll" }) {
         std::wstring p = installDir + dll;
         if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) {

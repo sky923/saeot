@@ -45,24 +45,54 @@ struct PeExecInfo {
 // Returns the IMAGE_FILE_MACHINE_* constant for the current compiled binary.
 uint16_t GetCurrentBinaryMachine() noexcept;
 
+// Maps an IMAGE_FILE_MACHINE_* constant to a lowercase diagnostic label ("x64", "x86", "arm64", "arm32", "unknown").
+const wchar_t* MachineTypeToArchName(uint16_t machine) noexcept;
+
+// Queries the LIVE runtime CPU machine architecture of `hProcess` using Windows 11
+// GetProcessInformation(ProcessMachineTypeInfo) with fallback to IsWow64Process2 + PE headers.
+// Unlike IsWow64Process2 alone (which reports IMAGE_FILE_MACHINE_UNKNOWN for x64 Prism & ARM64EC
+// processes on Windows 11 ARM64!), this accurately distinguishes native ARM64 (0xAA64),
+// x64/ARM64EC (0x8664), and 32-bit x86 WoW64 (0x014C).
+bool QueryProcessRuntimeMachine(HANDLE hProcess, const std::wstring& exePath, uint16_t& outMachine) noexcept;
+
+// Injection strategy selected for a (hostMachine, targetMachine) pair.
+enum class TargetHookStrategy : uint32_t {
+    SameArch             = 0, // Target matches current binary machine -> direct same-arch DLL injection
+    Wow64Helper32        = 1, // Target is 32-bit x86 WoW64 on 64-bit host (x64 or ARM64) -> saeot_helper32.exe
+    UnsupportedCrossArch = 2, // Incompatible cross-arch (e.g. x64 Prism / ARM64EC on ARM64 host) -> skip cleanly
+};
+
+TargetHookStrategy ClassifyTargetHookStrategy(uint16_t hostMachine, uint16_t targetMachine) noexcept;
+
 // Reads DOS/PE headers (cached by lowercase path) to identify CPU architecture and Windows GUI vs CUI subsystem.
 bool QueryExecutablePeInfo(const std::wstring& exePath, PeExecInfo& outInfo);
 
 // Retrieves a process's full image path (and optional lowercase base filename).
 bool GetProcessFullImagePath(DWORD pid, std::wstring& outFullPath, std::wstring* outBaseNameLower = nullptr);
 
-// Returns true if the process enforces Code Integrity Guard (MicrosoftSignedOnly / StoreSignedOnly).
+// Returns true if the process enforces Code Integrity Guard (MicrosoftSignedOnly / StoreSignedOnly / MitigationOptIn).
 bool HasCodeIntegrityGuard(HANDLE hProcess) noexcept;
 
+// Returns true if the process enforces Arbitrary Code Guard (ProcessDynamicCodePolicy::ProhibitDynamicCode),
+// which blocks VirtualAlloc/VirtualProtect executable trampolines in the OS kernel (ERROR_DYNAMIC_CODE_BLOCKED).
+bool HasDynamicCodeProhibition(HANDLE hProcess) noexcept;
+
+// Queries whether `hProcess` runs inside an AppContainer or Less Privileged AppContainer (LPAC).
+bool QueryProcessTokenContainerFlags(HANDLE hProcess, bool& outIsAppContainer, bool& outIsLpac) noexcept;
+
+// Builds a compact diagnostic summary of a process's mitigation & container flags for failure logs.
+std::wstring FormatProcessMitigationDiagSummary(HANDLE hProcess, uint16_t targetMachine);
+
 // Kernel-enforced sandbox / security protection policies that make remote unsigned DLL injection
-// or user32+gdi32 initialization impossible by OS/driver design (zero hardcoded app names).
+// or executable trampoline creation impossible by OS/driver design (zero hardcoded app names).
 enum class KernelSandboxBlockReason : uint32_t {
     None                   = 0,
-    CodeIntegrity          = 1, // ProcessSignaturePolicy (MicrosoftSignedOnly / StoreSignedOnly)
+    CodeIntegrity          = 1, // ProcessSignaturePolicy (MicrosoftSignedOnly / StoreSignedOnly / MitigationOptIn)
     Win32kLockdown         = 2, // ProcessSystemCallDisablePolicy (DisallowWin32kSystemCalls)
     UntrustedToken         = 3, // TokenIntegrityLevel == SECURITY_MANDATORY_UNTRUSTED_RID (0x0 / USER_LOCKDOWN)
     ProtectedProcess       = 4, // PS_PROTECTION != 0 (PPL / Protected Process)
     KernelHandleProtection = 5, // ObRegisterCallbacks handle-access stripping or kernel anti-cheat/EDR memory block
+    DynamicCodeProhibited  = 6, // ProcessDynamicCodePolicy (ACG / ProhibitDynamicCode — blocks executable trampolines)
 };
 
 KernelSandboxBlockReason QueryProcessKernelSandboxBlock(HANDLE hProcess) noexcept;

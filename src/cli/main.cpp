@@ -1266,18 +1266,25 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     continue;
                 }
 
-                const wchar_t* archStr = L"?";
-                if (peInfo.machine == IMAGE_FILE_MACHINE_AMD64) archStr = L"x64";
-                else if (peInfo.machine == IMAGE_FILE_MACHINE_I386) archStr = L"x86";
-                else if (peInfo.machine == IMAGE_FILE_MACHINE_ARM64) archStr = L"ARM64";
-
-                const wchar_t* subStr = peInfo.IsGuiSubsystem() ? L"GUI" : (peInfo.IsConsoleSubsystem() ? L"CUI" : L"-");
-
+                uint16_t runtimeMachine = peInfo.machine;
                 KernelSandboxBlockReason sbReason = KernelSandboxBlockReason::None;
                 if (HANDLE hQ = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+                    uint16_t queriedMachine = IMAGE_FILE_MACHINE_UNKNOWN;
+                    if (QueryProcessRuntimeMachine(hQ, fullPath, queriedMachine) && queriedMachine != IMAGE_FILE_MACHINE_UNKNOWN) {
+                        runtimeMachine = queriedMachine;
+                    }
                     sbReason = QueryProcessKernelSandboxBlock(hQ);
                     CloseHandle(hQ);
                 }
+
+                const wchar_t* archStr = L"?";
+                if (runtimeMachine == IMAGE_FILE_MACHINE_AMD64) archStr = L"x64";
+                else if (runtimeMachine == IMAGE_FILE_MACHINE_I386) archStr = L"x86";
+                else if (runtimeMachine == IMAGE_FILE_MACHINE_ARM64) archStr = L"ARM64";
+                else if (runtimeMachine == 0xA641u) archStr = L"ARM64EC";
+
+                const wchar_t* subStr = peInfo.IsGuiSubsystem() ? L"GUI" : (peInfo.IsConsoleSubsystem() ? L"CUI" : L"-");
+                const TargetHookStrategy strat = ClassifyTargetHookStrategy(GetCurrentBinaryMachine(), runtimeMachine);
 
                 const wchar_t* statusStr = L"UNHOOKED";
                 if ((mods & kFontModSaeotHook) != 0) {
@@ -1286,8 +1293,13 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                 } else if (sbReason == KernelSandboxBlockReason::CodeIntegrity) {
                     statusStr = L"CIG (Avalon)";
                     ++cigCount;
+                } else if (sbReason == KernelSandboxBlockReason::DynamicCodeProhibited) {
+                    statusStr = L"ACG (Avalon)";
+                    ++cigCount;
                 } else if (sbReason != KernelSandboxBlockReason::None) {
                     statusStr = L"SANDBOX (Lock)";
+                } else if (strat == TargetHookStrategy::UnsupportedCrossArch) {
+                    statusStr = L"CROSS-ARCH";
                 } else if (IsProcessExcluded(nameLow, userExclusions)) {
                     statusStr = L"EXCLUDED";
                 } else if (IsConsoleHostProcessName(nameLow) && !HasVisibleConsoleWindow(pid)) {

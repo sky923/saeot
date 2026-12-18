@@ -954,7 +954,12 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"msiexec.exe",
         L"spoolsv.exe",
         L"werfault.exe",
-        L"wermgr.exe"
+        L"wermgr.exe",
+        // Headless Windows input/hardware/headset pairing brokers (zero visible text/font rendering)
+        L"gameinputrawinputproxy.exe",
+        L"gameinputredistservice.exe",
+        L"gameinputsvc.exe",
+        L"mixedrealitypairinghelper.exe"
     };
 
     for (const wchar_t* name : kMandatoryExcludes) {

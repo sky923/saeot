@@ -2039,9 +2039,9 @@ static std::vector<uint8_t> BuildNameTable() {
         { 0,  L"Copyright (c) saeot Contributors. Original vector outlines." },
         { 1,  L"Saeot Symbols" },
         { 2,  L"Regular" },
-        { 3,  L"SaeotSymbols-Regular-1.73" },
+        { 3,  L"SaeotSymbols-Regular-1.74" },
         { 4,  L"Saeot Symbols" },
-        { 5,  L"Version 1.73" },
+        { 5,  L"Version 1.74" },
         { 6,  L"SaeotSymbols-Regular" },
         { 16, L"Saeot Symbols" },
         { 17, L"Regular" },
@@ -2492,7 +2492,7 @@ std::vector<uint8_t> BuildSaeotSymbolsTtfBuffer() {
     // 4. head (54 bytes; checkSumAdjustment patched after assembly)
     std::vector<uint8_t> headTable;
     PutU32(headTable, 0x00010000u); // major=1, minor=0
-    PutU32(headTable, 0x0001BAE1u); // fontRevision 1.73
+    PutU32(headTable, 0x0001BD71u); // fontRevision 1.74
     PutU32(headTable, 0u);          // checkSumAdjustment (placeholder)
     PutU32(headTable, 0x5F0F3CF5u); // magicNumber
     PutU16(headTable, 0x000Bu);     // flags: baseline at y=0, lsb at x=0, integer ppem

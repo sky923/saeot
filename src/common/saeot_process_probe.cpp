@@ -5,6 +5,8 @@
 #include <winternl.h>
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
+#include <cstring>
 #include <cwctype>
 #include <mutex>
 #include <unordered_map>
@@ -118,6 +120,103 @@ uint16_t GetCurrentBinaryMachine() noexcept {
 #endif
 }
 
+const wchar_t* MachineTypeToArchName(uint16_t machine) noexcept {
+    switch (machine) {
+        case IMAGE_FILE_MACHINE_AMD64:   return L"x64";
+        case IMAGE_FILE_MACHINE_I386:    return L"x86";
+        case IMAGE_FILE_MACHINE_ARM64:   return L"arm64";
+        case 0xA641u: /* IMAGE_FILE_MACHINE_ARM64EC */ return L"arm64ec";
+        case IMAGE_FILE_MACHINE_ARMNT:   return L"arm32";
+        default:                         return L"unknown";
+    }
+}
+
+TargetHookStrategy ClassifyTargetHookStrategy(uint16_t hostMachine, uint16_t targetMachine) noexcept {
+    if (targetMachine == IMAGE_FILE_MACHINE_UNKNOWN) {
+        return TargetHookStrategy::UnsupportedCrossArch;
+    }
+    if (targetMachine == hostMachine) {
+        return TargetHookStrategy::SameArch;
+    }
+    if (targetMachine == IMAGE_FILE_MACHINE_I386 &&
+        (hostMachine == IMAGE_FILE_MACHINE_AMD64 || hostMachine == IMAGE_FILE_MACHINE_ARM64)) {
+        return TargetHookStrategy::Wow64Helper32;
+    }
+    return TargetHookStrategy::UnsupportedCrossArch;
+}
+
+bool QueryProcessRuntimeMachine(HANDLE hProcess, const std::wstring& exePath, uint16_t& outMachine) noexcept {
+    outMachine = IMAGE_FILE_MACHINE_UNKNOWN;
+    if (!hProcess) return false;
+
+    // 1. Preferred Windows 11 API: GetProcessInformation(ProcessMachineTypeInfo = 9).
+    //    Accurately distinguishes native ARM64 (0xAA64) from x64 Prism & ARM64EC (0x8664)
+    //    and 32-bit x86 WoW64 (0x014C) where IsWow64Process2 returns UNKNOWN for all 64-bit processes!
+    static std::atomic<void*> s_pGetProcessInfo{ nullptr };
+    static std::atomic<bool>  s_getProcessInfoResolved{ false };
+    using FnGetProcessInformation = BOOL(WINAPI*)(HANDLE, PROCESS_INFORMATION_CLASS, LPVOID, DWORD);
+    if (!s_getProcessInfoResolved.load(std::memory_order_acquire)) {
+        HMODULE hK32 = GetModuleHandleW(L"kernel32.dll");
+        void* fn = hK32 ? reinterpret_cast<void*>(GetProcAddress(hK32, "GetProcessInformation")) : nullptr;
+        s_pGetProcessInfo.store(fn, std::memory_order_relaxed);
+        s_getProcessInfoResolved.store(true, std::memory_order_release);
+    }
+    if (auto pGetProcessInfo = reinterpret_cast<FnGetProcessInformation>(s_pGetProcessInfo.load(std::memory_order_relaxed))) {
+        struct SaeotProcessMachineInfo {
+            USHORT ProcessMachine;
+            USHORT Res0;
+            DWORD  MachineAttributes;
+        } pmi{};
+        constexpr PROCESS_INFORMATION_CLASS kProcessMachineTypeInfo = static_cast<PROCESS_INFORMATION_CLASS>(9);
+        if (pGetProcessInfo(hProcess, kProcessMachineTypeInfo, &pmi, sizeof(pmi)) &&
+            pmi.ProcessMachine != IMAGE_FILE_MACHINE_UNKNOWN) {
+            outMachine = pmi.ProcessMachine;
+            return true;
+        }
+    }
+
+    // 2. Fallback: IsWow64Process2 + PE header disambiguation for x64-on-ARM64
+    static std::atomic<void*> s_pIsWow64Process2{ nullptr };
+    static std::atomic<bool>  s_isWow64Process2Resolved{ false };
+    using FnIsWow64Process2 = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
+    if (!s_isWow64Process2Resolved.load(std::memory_order_acquire)) {
+        HMODULE hK32 = GetModuleHandleW(L"kernel32.dll");
+        void* fn = hK32 ? reinterpret_cast<void*>(GetProcAddress(hK32, "IsWow64Process2")) : nullptr;
+        s_pIsWow64Process2.store(fn, std::memory_order_relaxed);
+        s_isWow64Process2Resolved.store(true, std::memory_order_release);
+    }
+    if (auto pIsWow64Process2 = reinterpret_cast<FnIsWow64Process2>(s_pIsWow64Process2.load(std::memory_order_relaxed))) {
+        USHORT procMachine = IMAGE_FILE_MACHINE_UNKNOWN;
+        USHORT nativeMachine = IMAGE_FILE_MACHINE_UNKNOWN;
+        if (pIsWow64Process2(hProcess, &procMachine, &nativeMachine)) {
+            if (procMachine != IMAGE_FILE_MACHINE_UNKNOWN) {
+                outMachine = procMachine;
+                return true;
+            }
+            if (nativeMachine == IMAGE_FILE_MACHINE_ARM64 && !exePath.empty()) {
+                PeExecInfo pe{};
+                if (QueryExecutablePeInfo(exePath, pe) &&
+                    (pe.machine == IMAGE_FILE_MACHINE_AMD64 || pe.machine == 0xA641u)) {
+                    outMachine = IMAGE_FILE_MACHINE_AMD64;
+                    return true;
+                }
+            }
+            if (nativeMachine != IMAGE_FILE_MACHINE_UNKNOWN) {
+                outMachine = nativeMachine;
+                return true;
+            }
+        }
+    }
+
+    // 3. Legacy fallback: IsWow64Process
+    BOOL wow64 = FALSE;
+    if (IsWow64Process(hProcess, &wow64)) {
+        outMachine = (wow64 != FALSE) ? IMAGE_FILE_MACHINE_I386 : GetCurrentBinaryMachine();
+        return true;
+    }
+    return false;
+}
+
 bool QueryExecutablePeInfo(const std::wstring& exePath, PeExecInfo& outInfo) {
     outInfo = {};
     if (exePath.empty()) return false;
@@ -190,9 +289,94 @@ bool HasCodeIntegrityGuard(HANDLE hProcess) noexcept {
 
     PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY sig{};
     if (pGetPolicy(hProcess, ProcessSignaturePolicy, &sig, sizeof(sig))) {
-        return (sig.MicrosoftSignedOnly != 0) || (sig.StoreSignedOnly != 0);
+        return (sig.MicrosoftSignedOnly != 0) ||
+               (sig.StoreSignedOnly != 0) ||
+               (sig.MitigationOptIn != 0);
     }
     return false;
+}
+
+bool HasDynamicCodeProhibition(HANDLE hProcess) noexcept {
+    if (!hProcess) return false;
+    using FnGetProcessMitigationPolicy = BOOL(WINAPI*)(HANDLE, PROCESS_MITIGATION_POLICY, PVOID, SIZE_T);
+    if (!g_pGetProcessMitigationPolicyResolved.load(std::memory_order_acquire)) {
+        void* fn = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetProcessMitigationPolicy"));
+        g_pGetProcessMitigationPolicy.store(fn, std::memory_order_relaxed);
+        g_pGetProcessMitigationPolicyResolved.store(true, std::memory_order_release);
+    }
+    auto pGetPolicy = reinterpret_cast<FnGetProcessMitigationPolicy>(g_pGetProcessMitigationPolicy.load(std::memory_order_relaxed));
+    if (!pGetPolicy) return false;
+
+    PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dynPol{};
+    if (pGetPolicy(hProcess, ProcessDynamicCodePolicy, &dynPol, sizeof(dynPol))) {
+        return dynPol.ProhibitDynamicCode != 0;
+    }
+    return false;
+}
+
+bool QueryProcessTokenContainerFlags(HANDLE hProcess, bool& outIsAppContainer, bool& outIsLpac) noexcept {
+    outIsAppContainer = false;
+    outIsLpac = false;
+    if (!hProcess) return false;
+
+    HANDLE hTok = nullptr;
+    if (!OpenProcessToken(hProcess, TOKEN_QUERY, &hTok)) {
+        return false;
+    }
+
+    DWORD val = 0;
+    DWORD retLen = 0;
+    if (GetTokenInformation(hTok, TokenIsAppContainer, &val, sizeof(val), &retLen)) {
+        outIsAppContainer = (val != 0);
+    }
+
+    // TokenIsLessPrivilegedAppContainer = 46 (Windows 10 RS1+ / Windows 11)
+    DWORD lpacVal = 0;
+    retLen = 0;
+    constexpr TOKEN_INFORMATION_CLASS kTokenIsLpac = static_cast<TOKEN_INFORMATION_CLASS>(46);
+    if (GetTokenInformation(hTok, kTokenIsLpac, &lpacVal, sizeof(lpacVal), &retLen)) {
+        outIsLpac = (lpacVal != 0);
+    }
+
+    CloseHandle(hTok);
+    return true;
+}
+
+std::wstring FormatProcessMitigationDiagSummary(HANDLE hProcess, uint16_t targetMachine) {
+    DWORD sigFlags = 0, dynFlags = 0, imgFlags = 0, sysFlags = 0;
+    bool isAc = false, isLpac = false;
+
+    if (hProcess) {
+        using FnGetProcessMitigationPolicy = BOOL(WINAPI*)(HANDLE, PROCESS_MITIGATION_POLICY, PVOID, SIZE_T);
+        if (!g_pGetProcessMitigationPolicyResolved.load(std::memory_order_acquire)) {
+            void* fn = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetProcessMitigationPolicy"));
+            g_pGetProcessMitigationPolicy.store(fn, std::memory_order_relaxed);
+            g_pGetProcessMitigationPolicyResolved.store(true, std::memory_order_release);
+        }
+        if (auto pGetPolicy = reinterpret_cast<FnGetProcessMitigationPolicy>(g_pGetProcessMitigationPolicy.load(std::memory_order_relaxed))) {
+            PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY sig{};
+            if (pGetPolicy(hProcess, ProcessSignaturePolicy, &sig, sizeof(sig))) sigFlags = sig.Flags;
+            PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dyn{};
+            if (pGetPolicy(hProcess, ProcessDynamicCodePolicy, &dyn, sizeof(dyn))) dynFlags = dyn.Flags;
+            PROCESS_MITIGATION_IMAGE_LOAD_POLICY img{};
+            if (pGetPolicy(hProcess, ProcessImageLoadPolicy, &img, sizeof(img))) imgFlags = img.Flags;
+            PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY sys{};
+            if (pGetPolicy(hProcess, ProcessSystemCallDisablePolicy, &sys, sizeof(sys))) sysFlags = sys.Flags;
+        }
+        QueryProcessTokenContainerFlags(hProcess, isAc, isLpac);
+    }
+
+    wchar_t buf[160]{};
+    swprintf_s(buf, L"mach=0x%04X(%s),ac=%d,lpac=%d,sig=0x%lX,dyn=0x%lX,img=0x%lX,sys=0x%lX",
+        static_cast<unsigned int>(targetMachine),
+        MachineTypeToArchName(targetMachine),
+        isAc ? 1 : 0,
+        isLpac ? 1 : 0,
+        static_cast<unsigned long>(sigFlags),
+        static_cast<unsigned long>(dynFlags),
+        static_cast<unsigned long>(imgFlags),
+        static_cast<unsigned long>(sysFlags));
+    return buf;
 }
 
 KernelSandboxBlockReason QueryProcessKernelSandboxBlock(HANDLE hProcess) noexcept {
@@ -210,6 +394,11 @@ KernelSandboxBlockReason QueryProcessKernelSandboxBlock(HANDLE hProcess) noexcep
         if (pGetPolicy(hProcess, ProcessSystemCallDisablePolicy, &sysPol, sizeof(sysPol)) &&
             sysPol.DisallowWin32kSystemCalls != 0) {
             return KernelSandboxBlockReason::Win32kLockdown;
+        }
+        PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dynPol{};
+        if (pGetPolicy(hProcess, ProcessDynamicCodePolicy, &dynPol, sizeof(dynPol)) &&
+            dynPol.ProhibitDynamicCode != 0) {
+            return KernelSandboxBlockReason::DynamicCodeProhibited;
         }
     }
 
@@ -422,6 +611,7 @@ const wchar_t* KernelSandboxBlockReasonName(KernelSandboxBlockReason reason) noe
         case KernelSandboxBlockReason::UntrustedToken:         return L"UntrustedLockdown";
         case KernelSandboxBlockReason::ProtectedProcess:       return L"ProtectedProcess/PPL";
         case KernelSandboxBlockReason::KernelHandleProtection: return L"KernelHandleProtection/AntiCheatOrEDR";
+        case KernelSandboxBlockReason::DynamicCodeProhibited:  return L"ACG/ProhibitDynamicCode";
         default:                                               return L"None";
     }
 }

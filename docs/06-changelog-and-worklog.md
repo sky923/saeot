@@ -1556,3 +1556,31 @@ Chrome 159·Edge 159 등 크로미움 계열 브라우저의 웹 본문에서는
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 98/98 PASS · x86 98/98 PASS** — Chromium `RenderText` PUA 호출지점 스캐너·패치·ON/OFF·언패치 포함 전 항목 100% 통과 |
 | **실제 Chrome 159 & Edge 159 주소표시줄(Omnibox) · 탭 제목 시각 실증** | Chrome 159(`chrome.dll` 63ms 최초 스캔 → `HKCU` 캐시 히트) & Edge 159(`msedge.dll` 40ms) **모두** 탭 제목(`Apple  Mac ⌘ Nin Ⓐ Tux 🐧`) 및 주소표시줄(`Apple  Mac ⌘⌥⌃⇧ Nin ⒶⒷⓍⓎ Tux 🐧 🐧 NonSaeot:◆?`)에서 Saeot 기호 전종 선명 출력 + 비-Saeot PUA(`U+E999`) 순정 `◆?` 유지 실증 |
 | **WPF(`RaiDrive`) 호환성 재검증** | 신규 `saeot_hook64.dll` 주입 상태에서 `.NET 4.8` & `.NET 8.0` WPF `FontUri` 순정 유지 · `EXIT=0` 재확인 |
+
+
+---
+
+## 65. v1.7.4 Windows 11 ARM64 실행 오류(`KakaoTalk` x64 Prism · `AIXHost` ACG · `GameInputRawInputProxy` · `MixedRealityPairingHelper`) 근본 해결 및 ARM64 훅 엔진 W^X 하드닝 (`2026-12-18`)
+
+### 65.1 원인 분석
+Windows 11 ARM64 환경에서 제보된 `saeot_errors.jsonl` 7건(4개 프로세스)의 근본 원인을 분석한 결과 다음 4가지 구조적 원인을 규명했습니다:
+1. **`kakaotalk.exe` (`load_library_returned_null` → `inject_retries_exhausted`) — Windows 11 ARM64 `IsWow64Process2` 64-on-64 에뮬레이션 오판**: Windows 11 ARM64에서 `IsWow64Process2()`는 32비트 WoW64가 아닌 x64 Prism 에뮬레이션 및 ARM64EC 프로세스에도 `procMachine = IMAGE_FILE_MACHINE_UNKNOWN(0)`을 반환합니다. 그 결과 ARM64 `saeot_svc.exe`가 x64 Prism으로 실행 중인 `KakaoTalk.exe`를 네이티브 `"arm64"`로 오분류해 `saeot_hookarm64.dll`을 주입 시도하면서 `LoadLibraryW`가 `NULL`을 반환하고 5회 재시도 오류를 기록했습니다.
+2. **`AIXHost.exe` (`dwrite_hook_install_failed`, `MH_CreateHook(DWriteCreateFactory) status 9` = `MH_ERROR_MEMORY_ALLOC`) — ACG(`ProcessDynamicCodePolicy::ProhibitDynamicCode`) 미감지**: Windows 11 Copilot+ / ARM64의 `AIXHost.exe` 등은 커널 **임의 코드 가드(ACG, `ProhibitDynamicCode = 1`)**를 활성화해 동적 실행 페이지(`VirtualAlloc(..., PAGE_EXECUTE_*)` / `VirtualProtect(..., PAGE_EXECUTE_*)`)를 `ERROR_DYNAMIC_CODE_BLOCKED`로 차단합니다. 기존 `QueryProcessKernelSandboxBlock()`은 CIG·Win32kLockdown·Untrusted·PPL만 검사하고 ACG를 검사하지 않았으며, `arm64_hook.cpp`는 훅마다 `PAGE_EXECUTE_READWRITE` 페이지를 할당했습니다.
+3. **`GameInputRawInputProxy.exe` · `MixedRealityPairingHelper.exe` (`modules: ""`, `load_library_returned_null` → `inject_retries_exhausted`) — 비가시 헤드리스 프록시 · `MitigationOptIn` · LPAC 폴더 탐색 ACL**: 두 프로세스는 가시 창과 폰트 프레임워크(`dwrite`/`d2d`/`gdi+`/`qt`/`chromium`/`wpf`)가 전혀 없는 헤드리스 입력/페어링 브로커였으나, `IsGeneralizedGuiOrFontProcess()`의 느슨한 `kFontModShellUi` 분기와 `postMods == kFontModNone` 검사(전이 로드된 `gdi32.dll` 때문에 거짓)로 인해 주입·5회 재시도가 발생했고, 설치 폴더(`installDir`) 자체의 `S-1-15-2-1`/`S-1-15-2-2`(LPAC) ACL 및 `ProcessSignaturePolicy::MitigationOptIn` 검사가 빠져 있었습니다.
+4. **ARM64 네이티브 훅 엔진(`arm64_hook.cpp`) 안정성 보강 필요**: `PAGE_EXECUTE_READWRITE` 페이지 제거(W^X), 4B `B` / 12B `ADRP+LDR+BR` IAT 스텁 추적, 프롤로그 내부 분기 재매핑, `LDRSW`/SIMD 리터럴 재배치 및 형제 스레드 일시 정지(`CONTEXT::Pc` 보정) 필요.
+
+### 65.2 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **Windows 11 정확한 런타임 머신 판별 & 교차 아키텍처 전략** | `GetProcessInformation(ProcessMachineTypeInfo)` 우선 조회 + `IsWow64Process2`/PE 헤더 폴백 기반 `QueryProcessRuntimeMachine()` 및 `ClassifyTargetHookStrategy()` 도입. ARM64 호스트에서 네이티브 ARM64(`0xAA64`)·x86 WoW64(`0x014C`)·x64 Prism/ARM64EC(`0x8664`)을 정확히 구분하고, x64/ARM64EC 에뮬레이션 프로세스는 호환되지 않는 `saeot_hookarm64.dll` 주입이나 ARM64X COM vtable 크래시 없이 `Info` 로그(`inject_skipped_cross_arch`)로 즉시 정착(시스템 `Avalon.Graphics` 보정 유지). `process_hook.cpp` 조기 APC 및 `saeot_cli diagnose`에도 동일 적용 | `src/common/saeot_process_probe.h`, `src/common/saeot_process_probe.cpp`, `src/service/injector.cpp`, `src/hook/process_hook.cpp`, `src/cli/main.cpp` |
+| **커널 ACG(`ProhibitDynamicCode`) & `MitigationOptIn` 감지** | `HasDynamicCodeProhibition()` 및 `KernelSandboxBlockReason::DynamicCodeProhibited`(`ACG/ProhibitDynamicCode`) 추가, `HasCodeIntegrityGuard()`에 `sig.MitigationOptIn` 포함. 주입 전(`saeot_svc`)·훅 초기화 직전(`dllmain.cpp`)·`dwrite_hook.cpp` 3단계에서 ACG 프로세스(`AIXHost.exe` 등)를 오류 없이 깔끔하게 건너뛰고 `saeot_cli diagnose`에 `ACG (Avalon)` 표시 | `src/common/saeot_process_probe.h`, `src/common/saeot_process_probe.cpp`, `src/hook/dllmain.cpp`, `src/hook/dwrite_hook.cpp`, `src/cli/main.cpp` |
+| **LPAC/AppContainer 디렉터리 ACL & 헤드리스 프록시 정제** | `saeot_setup`·`saeot_svc`·자가 복구 경로에서 훅 DLL뿐 아니라 상위 설치 디렉터리에도 `S-1-15-2-1`/`S-1-15-2-2`(LPAC) RX ACL 부여. `IsGeneralizedGuiOrFontProcess()`에서 비가시 헤드리스 `kFontModShellUi` 오탐 분기를 제거하고, `gameinputrawinputproxy.exe`/`gameinputredistservice.exe`/`gameinputsvc.exe`/`mixedrealitypairinghelper.exe`를 헤드리스 브로커 제외 목록에 추가. `LoadLibraryW == NULL` 시 LPAC 토큰·무가시창/무폰트프레임워크 프로세스를 `Info`로 정착하고, 예기치 않은 오류에는 `FormatProcessMitigationDiagSummary()` 상세 메타데이터 기록 | `src/service/injector.cpp`, `src/service/main.cpp`, `src/setup/setup_core.cpp`, `src/common/saeot_config.cpp`, `src/common/saeot_process_probe.cpp` |
+| **네이티브 ARM64 훅 엔진 W^X 및 안전 패치 전면 보강 (`arm64_reloc.h` · `arm64_hook.cpp`)** | 크로스플랫폼 테스트 가능한 `arm64_reloc.h` 분리(`ADRP`/`ADR`/`B`/`BL`/`CBZ`/`B.cond`/`B.AL`/`TBZ`/`LDR`/`LDRSW`/`LDR SIMD S·D·Q`/`PRFM` 재배치, 2패스 프롤로그 내부 분기 재매핑, 4B `B` 및 12B `ADRP+LDR+BR` IAT 스텁 추적). `arm64_hook.cpp`에 엄격한 W^X 트램펄린(`PAGE_READWRITE` → 1회 `PAGE_EXECUTE_READ` 봉인, 영구 RWX 0) 및 힙 할당 없는 형제 스레드 일시 정지 + `CONTEXT::Pc` 보정 적용 | `src/hook/arm64_reloc.h`, `src/hook/arm64_hook.cpp`, `CMakeLists.txt` |
+
+### 65.3 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 103/103 PASS · x86 103/103 PASS** — `[Test 12]` ARM64/x64 Prism/ARM64EC/x86 교차 아키텍처 매트릭스, 실제 OS 커널 ACG(`SetProcessMitigationPolicy(ProcessDynamicCodePolicy)`) 자식 프로세스 실증, 헤드리스 브로커 필터, 디렉터리+DLL `S-1-15-2-1`/`S-1-15-2-2` DACL 실검증, AArch64 스텁 추적 및 전체 명령어 재배치 검증 통과 |
+| **GitHub Actions CI 3아키텍처(`x64`/`x86`/`arm64`) 엄격 빌드 (`-StrictArch`)** | ARM64 네이티브 컴파일(`saeot_hookarm64.dll`·`saeot_svc.exe`·`saeot_tray.exe`·`saeot_cli.exe`·`saeot_setup.exe`) 포함 3아키텍처 100% 성공 및 7개 릴리즈 아티팩트 배포 확인 |

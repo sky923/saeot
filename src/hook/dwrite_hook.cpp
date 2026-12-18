@@ -3739,9 +3739,20 @@ bool InstallDirectWriteHooks() {
                 }
                 anyOk = true;
             } else {
-                LogRenderFailure(DiagLevel::Error, L"DWRITE", L"dwrite_hook_install_failed", L"InstallDirectWriteHooks",
-                    L"MH_CreateHook(DWriteCreateFactory) failed with status " + std::to_wstring(static_cast<int>(mhDw)),
-                    static_cast<DWORD>(mhDw), 0, 0, nullptr, GetHookState().shared.IsValid() ? &GetHookState().shared : nullptr, true);
+                if (mhDw == MH_ERROR_MEMORY_ALLOC && HasDynamicCodeProhibition(GetCurrentProcess())) {
+                    DiagEvent acgEv{};
+                    acgEv.level      = DiagLevel::Info;
+                    acgEv.category   = L"DWRITE";
+                    acgEv.event      = L"dwrite_hook_skipped_acg";
+                    acgEv.site       = L"InstallDirectWriteHooks";
+                    acgEv.win32Error = static_cast<DWORD>(mhDw);
+                    acgEv.detail     = L"Skipped DWriteCreateFactory hook because process enforces ACG (ProhibitDynamicCode)";
+                    LogDiagEventOnce(acgEv, GetHookState().shared.IsValid() ? &GetHookState().shared : nullptr);
+                } else {
+                    LogRenderFailure(DiagLevel::Error, L"DWRITE", L"dwrite_hook_install_failed", L"InstallDirectWriteHooks",
+                        L"MH_CreateHook(DWriteCreateFactory) failed with status " + std::to_wstring(static_cast<int>(mhDw)),
+                        static_cast<DWORD>(mhDw), 0, 0, nullptr, GetHookState().shared.IsValid() ? &GetHookState().shared : nullptr, true);
+                }
                 g_targetDWriteCreateFactory = nullptr;
             }
         }

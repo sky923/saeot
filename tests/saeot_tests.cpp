@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <aclapi.h>
 #include <dwrite.h>
 #include <dwrite_3.h>
 #include <sddl.h>
@@ -21,6 +22,7 @@
 #include "../src/setup/setup_core.h"
 #include "../src/engine/macos_freetype_engine.h"
 #include "../src/engine/macos_color_emoji.h"
+#include "../src/hook/arm64_reloc.h"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -5144,7 +5146,260 @@ static void TestSaeotSymbolsFontAndFallback() {
     }
 }
 
+static void TestArm64AndKernelMitigationHardening() {
+    printf("\n[Test 12] ARM64 Runtime Arch, Kernel ACG/LPAC Mitigations & AArch64 Relocation\n");
+
+    // 1. Target architecture & cross-arch strategy matrix (x64 Prism / ARM64EC on ARM64 host!)
+    {
+        const bool matrixOk =
+            ClassifyTargetHookStrategy(IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_ARM64) == TargetHookStrategy::SameArch &&
+            ClassifyTargetHookStrategy(IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386)  == TargetHookStrategy::Wow64Helper32 &&
+            ClassifyTargetHookStrategy(IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_AMD64) == TargetHookStrategy::UnsupportedCrossArch &&
+            ClassifyTargetHookStrategy(IMAGE_FILE_MACHINE_ARM64, 0xA641u /* ARM64EC */)    == TargetHookStrategy::UnsupportedCrossArch &&
+            ClassifyTargetHookStrategy(IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_ARMNT) == TargetHookStrategy::UnsupportedCrossArch &&
+            ClassifyTargetHookStrategy(IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_AMD64) == TargetHookStrategy::SameArch &&
+            ClassifyTargetHookStrategy(IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386)  == TargetHookStrategy::Wow64Helper32 &&
+            ClassifyTargetHookStrategy(IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64) == TargetHookStrategy::UnsupportedCrossArch &&
+            ClassifyTargetHookStrategy(IMAGE_FILE_MACHINE_I386,  IMAGE_FILE_MACHINE_I386)  == TargetHookStrategy::SameArch &&
+            ClassifyTargetHookStrategy(IMAGE_FILE_MACHINE_I386,  IMAGE_FILE_MACHINE_AMD64) == TargetHookStrategy::UnsupportedCrossArch &&
+            std::wcscmp(MachineTypeToArchName(IMAGE_FILE_MACHINE_ARM64), L"arm64") == 0 &&
+            std::wcscmp(MachineTypeToArchName(IMAGE_FILE_MACHINE_AMD64), L"x64") == 0 &&
+            std::wcscmp(MachineTypeToArchName(IMAGE_FILE_MACHINE_I386),  L"x86") == 0 &&
+            std::wcscmp(MachineTypeToArchName(0xA641u), L"arm64ec") == 0;
+
+        uint16_t selfMach = IMAGE_FILE_MACHINE_UNKNOWN;
+        const bool selfMachOk = QueryProcessRuntimeMachine(GetCurrentProcess(), L"", selfMach) &&
+                                selfMach == GetCurrentBinaryMachine();
+
+        CHECK(matrixOk && selfMachOk,
+              "QueryProcessRuntimeMachine & ClassifyTargetHookStrategy prevent ARM64->x64 Prism/ARM64EC mismatch");
+    }
+
+    // 2. Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) enforcement probe
+    {
+        const bool normalNotAcg = !HasDynamicCodeProhibition(GetCurrentProcess()) &&
+                                  QueryProcessKernelSandboxBlock(GetCurrentProcess()) == KernelSandboxBlockReason::None &&
+                                  std::wcsstr(KernelSandboxBlockReasonName(KernelSandboxBlockReason::DynamicCodeProhibited), L"ACG") != nullptr;
+
+        // Spawn a child instance of saeot_tests.exe that activates real kernel ACG on itself and verifies
+        // both QueryProcessKernelSandboxBlock() AND safe non-standalone SaeotHookInit(FALSE) bailout!
+        wchar_t selfPath[MAX_PATH * 2]{};
+        GetModuleFileNameW(nullptr, selfPath, _countof(selfPath));
+        std::wstring cmd = std::wstring(L"\"") + selfPath + L"\" --test-acg-child";
+        STARTUPINFOW si{ sizeof(si) };
+        PROCESS_INFORMATION pi{};
+        DWORD childExit = 999;
+        bool launched = (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi) != FALSE);
+        if (launched) {
+            WaitForSingleObject(pi.hProcess, 10000);
+            GetExitCodeProcess(pi.hProcess, &childExit);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        CHECK(normalNotAcg && launched && childExit == 0,
+              "Live OS ACG (ProhibitDynamicCode) detected by QueryProcessKernelSandboxBlock & skipped cleanly in SaeotHookInit");
+    }
+
+    // 3. Headless input/pairing broker exclusions + real UI apps remain eligible
+    {
+        const bool exclOk =
+            IsMandatoryExcludedProcess(L"gameinputrawinputproxy.exe") &&
+            IsMandatoryExcludedProcess(L"gameinputredistservice.exe") &&
+            IsMandatoryExcludedProcess(L"gameinputsvc.exe") &&
+            IsMandatoryExcludedProcess(L"mixedrealitypairinghelper.exe") &&
+            !IsMandatoryExcludedProcess(L"kakaotalk.exe") &&
+            !IsMandatoryExcludedProcess(L"notepad.exe") &&
+            !IsMandatoryExcludedProcess(L"firefox.exe") &&
+            !IsMandatoryExcludedProcess(L"chrome.exe");
+        CHECK(exclOk, "Headless GameInput/MixedReality brokers excluded while real desktop UI apps stay eligible");
+    }
+
+    // 4. AppContainer (S-1-15-2-1) & LPAC (S-1-15-2-2) Read+Execute ACL on BOTH directory and DLL file
+    {
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(_countof(tmpDir), tmpDir);
+        const std::wstring testDir  = std::wstring(tmpDir) + L"saeot_acl_test_" + std::to_wstring(GetCurrentProcessId());
+        const std::wstring testFile = testDir + L"\\dummy_hook.dll";
+        CreateDirectoryW(testDir.c_str(), nullptr);
+        {
+            std::ofstream ofs(testFile, std::ios::binary | std::ios::trunc);
+            ofs << "MZ";
+        }
+
+        const bool aclDirOk  = GrantAppContainerReadExecuteAcl(testDir);
+        const bool aclFileOk = GrantAppContainerReadExecuteAcl(testFile);
+
+        auto hasSidAce = [](const std::wstring& path, const wchar_t* targetSid) -> bool {
+            PACL dacl = nullptr;
+            PSECURITY_DESCRIPTOR sd = nullptr;
+            if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                    nullptr, nullptr, &dacl, nullptr, &sd) != ERROR_SUCCESS || !dacl) {
+                if (sd) LocalFree(sd);
+                return false;
+            }
+            bool found = false;
+            ACL_SIZE_INFORMATION info{};
+            if (GetAclInformation(dacl, &info, sizeof(info), AclSizeInformation)) {
+                for (DWORD i = 0; i < info.AceCount; ++i) {
+                    LPVOID acePtr = nullptr;
+                    if (!GetAce(dacl, i, &acePtr) || !acePtr) continue;
+                    auto* hdr = static_cast<PACE_HEADER>(acePtr);
+                    if (hdr->AceType != ACCESS_ALLOWED_ACE_TYPE) continue;
+                    auto* allowAce = static_cast<PACCESS_ALLOWED_ACE>(acePtr);
+                    LPWSTR sidStr = nullptr;
+                    if (ConvertSidToStringSidW(reinterpret_cast<PSID>(&allowAce->SidStart), &sidStr) && sidStr) {
+                        if (_wcsicmp(sidStr, targetSid) == 0 &&
+                            (allowAce->Mask & (FILE_READ_DATA | FILE_EXECUTE)) == (FILE_READ_DATA | FILE_EXECUTE)) {
+                            found = true;
+                        }
+                        LocalFree(sidStr);
+                    }
+                    if (found) break;
+                }
+            }
+            if (sd) LocalFree(sd);
+            return found;
+        };
+
+        const bool verifiedAcls =
+            aclDirOk && aclFileOk &&
+            hasSidAce(testDir,  L"S-1-15-2-1") && hasSidAce(testDir,  L"S-1-15-2-2") &&
+            hasSidAce(testFile, L"S-1-15-2-1") && hasSidAce(testFile, L"S-1-15-2-2");
+
+        DeleteFileW(testFile.c_str());
+        RemoveDirectoryW(testDir.c_str());
+        CHECK(verifiedAcls, "GrantAppContainerReadExecuteAcl grants S-1-15-2-1 & S-1-15-2-2 (LPAC) RX on both dir and DLL");
+    }
+
+    // 5. Cross-platform AArch64 instruction relocation & leading stub decoding (arm64_reloc.h)
+    {
+        using namespace saeot::arm64;
+
+        // 5a. Unconditional B stub decoding (positive + negative offsets) and BL rejection
+        uint64_t bDest = 0;
+        const bool bFwdOk = DecodeUnconditionalBranchTarget(0x14000010u, 0x100000ULL, bDest) && (bDest == 0x100040ULL);
+        const bool bNegOk = DecodeUnconditionalBranchTarget(0x17FFFFFCu, 0x100000ULL, bDest) && (bDest == 0x0FFFF0ULL);
+        const bool blRej  = !DecodeUnconditionalBranchTarget(0x94000010u, 0x100000ULL, bDest);
+
+        // 5b. 12-byte MSVC/Windows ARM64 IAT jump thunk: ADRP X16, +0x2000; LDR X16, [X16, #0x40]; BR X16
+        // ADRP X16, +2 pages -> immlo=2 (bits 30:29), immhi=0, rd=16 -> 0xD0000010
+        // LDR X16, [X16, #0x40] -> uimm12 = 0x40/8 = 8 -> 0xF9400000 | (8<<10) | (16<<5) | 16 = 0xF9402210
+        // BR X16 -> 0xD61F0200
+        uint64_t iatSlot = 0;
+        const bool iatOk = DecodeAdrpLdrBrIatStub(0xD0000010u, 0xF9402210u, 0xD61F0200u, 0x7FF800001234ULL, iatSlot) &&
+                           (iatSlot == 0x7FF800003040ULL);
+        const bool iatBadRegRej = !DecodeAdrpLdrBrIatStub(0xD0000010u, 0xF9402211u, 0xD61F0200u, 0x7FF800001234ULL, iatSlot);
+
+        // 5c. Prologue relocation with intra-prologue CBZ + ADRP + LDRSW literal + LDR Q2 literal
+        uint8_t orig[kPatchBytes]{};
+        const uint32_t p0 = 0xB4000042u; // CBZ X2, +8 (jumps from insn 0 -> insn 2 inside overwritten 16B prologue!)
+        const uint32_t p1 = 0xD0000000u; // ADRP X0, +2 pages (immlo=2, rd=0)
+        const uint32_t p2 = 0x98000106u; // LDRSW X6, +0x20 (imm19=8 -> 8<<5=0x100, rt=6)
+        const uint32_t p3 = 0x9C000082u; // LDR Q2, +0x10 (SIMD 128-bit literal, imm19=4 -> 4<<5=0x80, rt=2)
+        std::memcpy(orig + 0,  &p0, 4);
+        std::memcpy(orig + 4,  &p1, 4);
+        std::memcpy(orig + 8,  &p2, 4);
+        std::memcpy(orig + 12, &p3, 4);
+
+        uint8_t tramp[kTrampolineSlot]{};
+        const uint64_t srcBase   = 0x7FF812345000ULL;
+        const uint64_t trampBase = 0x000002000000ULL;
+        RelocatePrologueResult rel = RelocatePrologue(orig, srcBase, tramp, trampBase, sizeof(tramp));
+
+        // Verify CBZ X2 intra-prologue branch was remapped to trampBase + rel.insnTrampOffsets[2] (NOT srcBase + 8!)
+        uint32_t cbzInv = 0;
+        uint64_t cbzDest = 0;
+        uint64_t adrpVal = 0;
+        uint32_t ldrswLoad = 0;
+        uint32_t simdQ2Load = 0;
+        uint64_t tailBack = 0;
+        if (rel.ok) {
+            std::memcpy(&cbzInv, tramp + 0, 4);
+            std::memcpy(&cbzDest, tramp + 12, 8);
+            std::memcpy(&adrpVal, tramp + rel.insnTrampOffsets[1] + 8, 8);
+            std::memcpy(&ldrswLoad, tramp + rel.insnTrampOffsets[2] + 16, 4);
+            std::memcpy(&simdQ2Load, tramp + rel.insnTrampOffsets[3] + 16, 4);
+            std::memcpy(&tailBack, tramp + rel.trampolineBytes - 8, 8);
+        }
+
+        // 5d. B.AL (always) + PRFM (NOP) + BL
+        uint8_t orig2[kPatchBytes]{};
+        const uint32_t q0 = 0x5400008Eu; // B.AL +0x10 (cond=0xE -> unconditional 16B abs jump)
+        const uint32_t q1 = 0xD8000040u; // PRFM -> NOP (4B)
+        const uint32_t q2 = 0x94000040u; // BL +0x100 (20B)
+        const uint32_t q3 = 0xD503201Fu; // NOP (4B)
+        std::memcpy(orig2 + 0,  &q0, 4);
+        std::memcpy(orig2 + 4,  &q1, 4);
+        std::memcpy(orig2 + 8,  &q2, 4);
+        std::memcpy(orig2 + 12, &q3, 4);
+        uint8_t tramp2[kTrampolineSlot]{};
+        RelocatePrologueResult rel2 = RelocatePrologue(orig2, srcBase, tramp2, trampBase, sizeof(tramp2));
+        uint32_t q1Out = 0;
+        uint64_t blDestOut = 0;
+        if (rel2.ok) {
+            std::memcpy(&q1Out, tramp2 + rel2.insnTrampOffsets[1], 4);
+            std::memcpy(&blDestOut, tramp2 + rel2.insnTrampOffsets[2] + 12, 8);
+        }
+
+        const bool relocOk =
+            bFwdOk && bNegOk && blRej && iatOk && iatBadRegRej &&
+            rel.ok &&
+            rel.insnTrampOffsets[0] == 0u &&
+            rel.insnTrampOffsets[1] == 20u &&
+            rel.insnTrampOffsets[2] == 36u &&
+            rel.insnTrampOffsets[3] == 56u &&
+            rel.trampolineBytes == 92u &&
+            cbzInv == 0xB50000A2u &&
+            cbzDest == (trampBase + 36u) &&
+            adrpVal == (srcBase + 0x2000ULL) &&
+            ldrswLoad == (0xB9800000u | (6u << 5) | 6u) &&
+            simdQ2Load == (0x3DC00200u | 2u) &&
+            tailBack == (srcBase + 16ULL) &&
+            rel2.ok &&
+            rel2.insnTrampOffsets[1] == 16u &&
+            q1Out == kNop &&
+            blDestOut == (srcBase + 8ULL + 0x100ULL);
+
+        CHECK(relocOk,
+              "AArch64 relocator handles B/ADRP+LDR+BR stubs, intra-prologue CBZ remap, ADRP, LDRSW, SIMD Q-literal, B.AL, PRFM & BL");
+    }
+}
+
 int main(int argc, char** argv) {
+    // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
+    if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
+        using FnSetProcessMitigationPolicy = BOOL(WINAPI*)(PROCESS_MITIGATION_POLICY, PVOID, SIZE_T);
+        auto pSetPol = reinterpret_cast<FnSetProcessMitigationPolicy>(
+            GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessMitigationPolicy"));
+        if (!pSetPol) return 10;
+
+        PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dynPol{};
+        dynPol.ProhibitDynamicCode = 1;
+        if (!pSetPol(ProcessDynamicCodePolicy, &dynPol, sizeof(dynPol))) {
+            return 11;
+        }
+        if (!HasDynamicCodeProhibition(GetCurrentProcess())) return 12;
+        if (QueryProcessKernelSandboxBlock(GetCurrentProcess()) != KernelSandboxBlockReason::DynamicCodeProhibited) return 13;
+
+        // Verify loading saeot_hook*.dll and calling SaeotHookInit(FALSE) bails out cleanly under ACG with zero fault!
+        std::wstring dllPath = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(dllPath.c_str());
+        if (!hHook) return 14;
+        using FnHookInit = BOOL(WINAPI*)(BOOL);
+        auto pInit = reinterpret_cast<FnHookInit>(GetProcAddress(hHook, "SaeotHookInit"));
+        if (!pInit) return 15;
+        // Must return FALSE cleanly without throwing or logging MH_ERROR_MEMORY_ALLOC!
+        BOOL initRes = pInit(FALSE);
+        FreeLibrary(hHook);
+        return (initRes == FALSE) ? 0 : 16;
+    }
     // Fast child-probe mode used by Test 6 Part D to prove early QueueUserAPC injection happened BEFORE main()!
     if (argc >= 2 && std::strcmp(argv[1], "--check-early-hook") == 0) {
 #if defined(_M_ARM64) || defined(__aarch64__)
@@ -5350,6 +5605,7 @@ int main(int argc, char** argv) {
     TestUpdaterAndRestartProcessTracking();
     TestConcurrencyAndReentrancyHardening();
     TestSaeotSymbolsFontAndFallback();
+    TestArm64AndKernelMitigationHardening();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

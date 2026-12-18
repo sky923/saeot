@@ -226,7 +226,10 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     g_eventCtx.userExclusions = userExclusions;
     g_eventCtx.shared         = &shared;
 
-    // Grant Windows 11 AppContainer (UWP/WinUI3) Read+Execute ACL on hook DLLs
+    // Grant Windows 11 AppContainer (UWP/WinUI3) & LPAC Read+Execute ACL on install dir and hook DLLs
+    if (!exeDir.empty() && exeDir != L".") {
+        GrantAppContainerReadExecuteAcl(exeDir);
+    }
     if (GetFileAttributesW(g_eventCtx.hook64Path.c_str()) != INVALID_FILE_ATTRIBUTES) {
         GrantAppContainerReadExecuteAcl(g_eventCtx.hook64Path);
     }

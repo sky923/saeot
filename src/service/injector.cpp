@@ -150,12 +150,14 @@ InjectOutcome InvokeHelper32Inject(
     return InjectOutcome::Failed;
 }
 
-DiagProcessInfo BuildTargetDiagInfo(DWORD pid, const std::wstring& nameLower, const std::wstring& fullPath, bool isWow64) {
+DiagProcessInfo BuildTargetDiagInfo(DWORD pid, const std::wstring& nameLower, const std::wstring& fullPath, uint16_t targetMachine) {
     DiagProcessInfo info{};
     info.pid  = pid;
     info.proc = nameLower;
     info.path = fullPath;
-    info.arch = isWow64 ? L"x86" : GetCurrentBuildArchName();
+    info.arch = (targetMachine != IMAGE_FILE_MACHINE_UNKNOWN)
+        ? MachineTypeToArchName(targetMachine)
+        : GetCurrentBuildArchName();
     info.cig  = 0;
     if (!fullPath.empty()) {
         PeExecInfo pe{};
@@ -167,6 +169,30 @@ DiagProcessInfo BuildTargetDiagInfo(DWORD pid, const std::wstring& nameLower, co
     }
     info.modules = ClassifyProcessRenderingModules(pid);
     return info;
+}
+
+struct VisibleWinProbeCtx {
+    DWORD targetPid = 0;
+    bool  foundVisible = false;
+};
+
+BOOL CALLBACK CheckAnyVisibleWindowForPidProc(HWND hwnd, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<VisibleWinProbeCtx*>(lParam);
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == ctx->targetPid) {
+        ctx->foundVisible = true;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+bool HasAnyVisibleWindowForPid(DWORD pid) noexcept {
+    if (pid <= 4) return false;
+    VisibleWinProbeCtx ctx{ pid, false };
+    EnumWindows(CheckAnyVisibleWindowForPidProc, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.foundVisible;
 }
 
 // Returns true if the process was created very recently (< maxAgeMs), indicating a freshly launched
@@ -248,9 +274,6 @@ bool IsGeneralizedGuiOrFontProcess(DWORD pid, const std::wstring& fullPath, bool
     if (allowModuleScan) {
         uint32_t mods = ClassifyProcessRenderingModules(pid);
         if (HasGuiOrFontFrameworkFlags(mods)) {
-            return true;
-        }
-        if (isGuiSub && (mods & kFontModShellUi) != 0) {
             return true;
         }
     }
@@ -421,21 +444,39 @@ void TryInjectSinglePid(
         return;
     }
 
-    bool isWow64 = false;
-    bool archOk = IsProcessWow64(hQuery, isWow64);
+    uint16_t targetMachine = IMAGE_FILE_MACHINE_UNKNOWN;
+    const bool archOk = QueryProcessRuntimeMachine(hQuery, targetPath, targetMachine);
     CloseHandle(hQuery);
-    if (!archOk) {
+    if (!archOk || targetMachine == IMAGE_FILE_MACHINE_UNKNOWN) {
         markRetry(false);
         return;
     }
 
-    DiagProcessInfo targetInfo = BuildTargetDiagInfo(pid, nameLower, targetPath, isWow64);
+    DiagProcessInfo targetInfo = BuildTargetDiagInfo(pid, nameLower, targetPath, targetMachine);
+    const uint16_t hostMachine = GetCurrentBinaryMachine();
+    const TargetHookStrategy strategy = ClassifyTargetHookStrategy(hostMachine, targetMachine);
+
+    if (strategy == TargetHookStrategy::UnsupportedCrossArch) {
+        DiagEvent skipEv{};
+        skipEv.level    = DiagLevel::Info;
+        skipEv.category = L"INJECT";
+        skipEv.event    = L"inject_skipped_cross_arch";
+        skipEv.site     = L"TryInjectSinglePid";
+        skipEv.detail   = std::wstring(L"Skipped cross-architecture target (host=") +
+                          MachineTypeToArchName(hostMachine) + L", target=" +
+                          MachineTypeToArchName(targetMachine) +
+                          L"); uses system Avalon.Graphics calibration without incompatible DLL injection";
+        skipEv.target   = &targetInfo;
+        LogDiagEventOnce(skipEv);
+        markSettled(false);
+        return;
+    }
 
     bool injectedOrLoaded = false;
     bool alreadyLoaded = false;
     bool timedOutLoaderLock = alreadyQueuedRemoteLoad;
     InjectOutcome outcome = alreadyQueuedRemoteLoad ? InjectOutcome::LoaderLockTimeout : InjectOutcome::Failed;
-    if (isWow64) {
+    if (strategy == TargetHookStrategy::Wow64Helper32) {
         if (IsModuleLoadedInProcess(pid, L"saeot_hook32.dll")) {
             injectedOrLoaded = true;
             alreadyLoaded = !alreadyQueuedRemoteLoad;
@@ -506,17 +547,18 @@ void TryInjectSinglePid(
                 }
             }
             // If the target stayed suspended, uninitialized, or never loaded any GUI/font rendering
-            // module (e.g. a stalled SFX/bootstrapper like dotnetfx35.exe held by Windows AppCompat),
+            // framework and has no visible window (e.g. a stalled SFX/bootstrapper or headless broker),
             // settle cleanly as Info rather than alarming the user with a false ERROR notification.
             const uint32_t postMods = ClassifyProcessRenderingModules(pid);
-            if (timedOutLoaderLock || IsProcessSuspendedOrUninitialized(pid) || postMods == kFontModNone) {
+            const bool headlessNoFontFramework = !HasGuiOrFontFrameworkFlags(postMods) && !HasAnyVisibleWindowForPid(pid);
+            if (timedOutLoaderLock || IsProcessSuspendedOrUninitialized(pid) || postMods == kFontModNone || headlessNoFontFramework) {
                 DiagEvent stallEv{};
                 stallEv.level      = DiagLevel::Info;
                 stallEv.category   = L"INJECT";
                 stallEv.event      = L"inject_deferred_stalled";
                 stallEv.site       = L"TryInjectSinglePid";
                 stallEv.win32Error = timedOutLoaderLock ? WAIT_TIMEOUT : 0;
-                stallEv.detail     = L"Target remained stalled/suspended or loaded no GUI font modules across polling window; settling without error";
+                stallEv.detail     = L"Target remained stalled/suspended or headless without GUI font frameworks across polling window; settling without error";
                 stallEv.target     = &targetInfo;
                 LogDiagEventOnce(stallEv);
                 markSettled(false);
@@ -580,25 +622,12 @@ void PruneExitedPids(const std::unordered_set<DWORD>& alivePids) {
 
 bool IsProcessWow64(HANDLE hProcess, bool& outIsWow64) {
     outIsWow64 = false;
-    using FnIsWow64Process2 = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
-    static auto pIsWow64Process2 = reinterpret_cast<FnIsWow64Process2>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2"));
-
-    if (pIsWow64Process2) {
-        USHORT procMachine = IMAGE_FILE_MACHINE_UNKNOWN;
-        USHORT nativeMachine = IMAGE_FILE_MACHINE_UNKNOWN;
-        if (pIsWow64Process2(hProcess, &procMachine, &nativeMachine)) {
-            outIsWow64 = (procMachine != IMAGE_FILE_MACHINE_UNKNOWN);
-            return true;
-        }
+    uint16_t machine = IMAGE_FILE_MACHINE_UNKNOWN;
+    if (!QueryProcessRuntimeMachine(hProcess, L"", machine)) {
+        return false;
     }
-
-    BOOL wow64 = FALSE;
-    if (IsWow64Process(hProcess, &wow64)) {
-        outIsWow64 = (wow64 != FALSE);
-        return true;
-    }
-    return false;
+    outIsWow64 = (machine == IMAGE_FILE_MACHINE_I386);
+    return true;
 }
 
 bool IsModuleLoadedInProcess(DWORD pid, const wchar_t* moduleFileName) {
@@ -653,7 +682,8 @@ bool InjectDllSameArch(
         if (outOutcome) *outOutcome = InjectOutcome::Deferred;
         return false;
     }
-    DiagProcessInfo targetInfo = BuildTargetDiagInfo(pid, nameLower.empty() ? L"unknown" : nameLower, fullPath, false);
+    uint16_t targetMachine = GetCurrentBinaryMachine();
+    DiagProcessInfo targetInfo = BuildTargetDiagInfo(pid, nameLower.empty() ? L"unknown" : nameLower, fullPath, targetMachine);
 
     if (GetFileAttributesW(dllFullPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
         LogRenderFailure(DiagLevel::Error, L"INJECT", L"hook_dll_missing", L"InjectDllSameArch",
@@ -742,6 +772,28 @@ bool InjectDllSameArch(
         CloseHandle(hProc);
         return false;
     }
+
+    // Defense-in-depth runtime architecture verification: never inject a mismatched-arch DLL
+    // (e.g. ARM64 DLL into x64 Prism / ARM64EC process on Windows 11 ARM64!).
+    if (QueryProcessRuntimeMachine(hProc, fullPath, targetMachine) && targetMachine != IMAGE_FILE_MACHINE_UNKNOWN) {
+        targetInfo.arch = MachineTypeToArchName(targetMachine);
+        if (targetMachine != GetCurrentBinaryMachine()) {
+            DiagEvent archEv{};
+            archEv.level    = DiagLevel::Info;
+            archEv.category = L"INJECT";
+            archEv.event    = L"inject_skipped_cross_arch";
+            archEv.site     = L"InjectDllSameArch";
+            archEv.detail   = std::wstring(L"Skipped mismatched-architecture process (host=") +
+                              MachineTypeToArchName(GetCurrentBinaryMachine()) + L", target=" +
+                              MachineTypeToArchName(targetMachine) + L")";
+            archEv.target   = &targetInfo;
+            LogDiagEventOnce(archEv);
+            if (outOutcome) *outOutcome = InjectOutcome::SandboxProtected;
+            CloseHandle(hProc);
+            return false;
+        }
+    }
+
     if (KernelSandboxBlockReason sb = QueryProcessKernelSandboxBlock(hProc);
         sb != KernelSandboxBlockReason::None) {
         logSkippedSandbox(sb);
@@ -823,12 +875,41 @@ bool InjectDllSameArch(
                         // Untrusted / Win32kLockdown activated milliseconds before LoadLibraryW executed.
                         logSkippedSandbox(sb);
                     } else {
-                        // Self-heal AppContainer/LPAC ACL (e.g. after hot-swap rebuild) so next retry succeeds cleanly.
+                        // Self-heal AppContainer/LPAC ACL on both parent directory and hook DLL
+                        size_t dirSlash = dllFullPath.find_last_of(L"\\/");
+                        if (dirSlash != std::wstring::npos && dirSlash > 2) {
+                            GrantAppContainerReadExecuteAcl(dllFullPath.substr(0, dirSlash));
+                        }
                         GrantAppContainerReadExecuteAcl(dllFullPath);
-                        LogRenderFailure(DiagLevel::Error, L"INJECT", L"load_library_returned_null", L"InjectDllSameArch",
-                            L"Remote LoadLibraryW returned NULL for " + dllName +
-                            L"; check AppContainer/LPAC ACL, mitigation policy (CIG/ACG), or antivirus/EDR blocking",
-                            0, 0, 0, &targetInfo, nullptr, true);
+
+                        bool isAc = false, isLpac = false;
+                        QueryProcessTokenContainerFlags(hProc, isAc, isLpac);
+                        const uint32_t postMods = ClassifyProcessRenderingModules(pid);
+                        const bool hasVisWin = HasAnyVisibleWindowForPid(pid);
+                        const bool hasFontFw = HasGuiOrFontFrameworkFlags(postMods);
+                        const std::wstring mitSummary = FormatProcessMitigationDiagSummary(hProc, targetMachine);
+
+                        // LPAC sandboxes restrict parent directory traversal (e.g. C:\Program Files lacks S-1-15-2-2),
+                        // and headless system proxies with zero visible windows & zero font frameworks never render text.
+                        // Settle both cleanly as Info instead of retrying 5x and alarming the user with false ERRORs!
+                        if (isLpac || (!hasVisWin && !hasFontFw)) {
+                            DiagEvent skipEv{};
+                            skipEv.level    = DiagLevel::Info;
+                            skipEv.category = L"INJECT";
+                            skipEv.event    = isLpac ? L"inject_skipped_lpac_policy" : L"inject_skipped_headless_restricted";
+                            skipEv.site     = L"InjectDllSameArch";
+                            skipEv.detail   = L"Remote LoadLibraryW declined in " +
+                                              std::wstring(isLpac ? L"LPAC sandbox" : L"headless non-rendering process") +
+                                              L" (" + mitSummary + L"); settling cleanly";
+                            skipEv.target   = &targetInfo;
+                            LogDiagEventOnce(skipEv);
+                            if (outOutcome) *outOutcome = InjectOutcome::SandboxProtected;
+                        } else {
+                            LogRenderFailure(DiagLevel::Error, L"INJECT", L"load_library_returned_null", L"InjectDllSameArch",
+                                L"Remote LoadLibraryW returned NULL for " + dllName +
+                                L" (" + mitSummary + L"); check AppContainer/LPAC ACL, mitigation policy (CIG/ACG), or antivirus/EDR blocking",
+                                0, 0, 0, &targetInfo, nullptr, true);
+                        }
                     }
                 } else {
                     safeToFreeRemote = false;
