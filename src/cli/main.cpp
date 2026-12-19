@@ -68,8 +68,15 @@ void PrintCliUpdateBannerIfAvailable(bool forceLive = false) {
     if (res.ok && res.updateAvailable && !res.latestTag.empty()) {
         std::wstring chShort = i18n::Tr(ch == kUpdateChannelBeta ? "channel.short.beta" : "channel.short.release");
         std::wstring relKind = i18n::Tr(res.latestIsPreRelease ? "channel.kind.beta" : "channel.kind.release");
-        PrintRawW(i18n::TrFmt("cli.msg.update_banner",
-            chShort.c_str(), res.latestTag.c_str(), relKind.c_str(), kAppVersionW));
+        if (res.isChannelSwitch) {
+            const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+            PrintW(ko ? L"  ★ [%s 채널] 최신 정식 버전 %s (%s)로 전환 가능 (현재 베타 v%s) — 'saeot_cli upgrade'로 설치\n"
+                      : L"  ★ [%s] Switch to latest Release %s (%s) available (installed Beta v%s) — run 'saeot_cli upgrade'\n",
+                   chShort.c_str(), res.latestTag.c_str(), relKind.c_str(), kAppVersionW);
+        } else {
+            PrintRawW(i18n::TrFmt("cli.msg.update_banner",
+                chShort.c_str(), res.latestTag.c_str(), relKind.c_str(), kAppVersionW));
+        }
     }
 }
 
@@ -462,8 +469,14 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                    info.setupAssetName.c_str(), mb);
         }
         if (info.updateAvailable) {
-            PrintRawW(ko ? L"\n  ★ 새 버전이 있습니다! 'saeot_cli upgrade' 명령으로 바로 업그레이드할 수 있습니다.\n"
-                         : L"\n  ★ A newer version is available! Run 'saeot_cli upgrade' to upgrade now.\n");
+            if (info.isChannelSwitch) {
+                PrintW(ko ? L"\n  ★ 현재 베타 버전(v%s)을 사용 중입니다. 'saeot_cli upgrade' 명령으로 릴리스 채널의 최신 정식 버전(%s)으로 전환 설치할 수 있습니다.\n"
+                          : L"\n  ★ You are running a Beta build (v%s). Run 'saeot_cli upgrade' to install the latest Release (%s).\n",
+                       info.currentVersion.c_str(), info.latestTag.c_str());
+            } else {
+                PrintRawW(ko ? L"\n  ★ 새 버전이 있습니다! 'saeot_cli upgrade' 명령으로 바로 업그레이드할 수 있습니다.\n"
+                             : L"\n  ★ A newer version is available! Run 'saeot_cli upgrade' to upgrade now.\n");
+            }
             if (!info.releaseUrl.empty()) {
                 PrintW(L"  URL: %s\n", info.releaseUrl.c_str());
             }
@@ -547,7 +560,11 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         }
 
         if (!autoYes) {
-            if (info.latestIsPreRelease) {
+            if (info.isChannelSwitch) {
+                PrintW(ko ? L"\n  현재 베타 버전(v%s)에서 최신 정식 버전(%s)으로 전환 설치하시겠습니까? (정식 버전 사용자 약관 자동 동의) [Y/n]: "
+                          : L"\n  Switch from Beta (v%s) to the latest Release (%s)? (Release Version User Terms auto-accepted) [Y/n]: ",
+                       info.currentVersion.c_str(), info.latestTag.c_str());
+            } else if (info.latestIsPreRelease) {
                 PrintRawW(ko ? L"\n  업그레이드를 진행하시겠습니까? (베타 버전 사용자 약관 자동 동의) [Y/n]: "
                              : L"\n  Proceed with upgrade? (Beta Version User Terms auto-accepted) [Y/n]: ");
             } else {

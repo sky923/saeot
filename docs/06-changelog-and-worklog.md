@@ -1708,3 +1708,22 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 113/113 PASS · x86 113/113 PASS** (`[Test 10]` 신규 재시작 안내 i18n 키 검증 포함 전 항목 0 실패) |
 | **타이틀바 `WM_NCHITTEST` & 실화면 시각 검증** | `DPI=144` 실창 스캔에서 타이틀바 좌측(`40..320dp`)·우측(`520..760dp`)은 `HTCAPTION(2)`, `BtnToggleActive`(`360..480dp`)는 `HTCLIENT(1)` 확인. 렌더링 탭·폰트 교체 탭 실화면 캡처로 인포 배너·초록/붉은색 폰트 구분·타이틀바 버튼 정렬 및 포커스 링 부재 최종 확인 |
+
+---
+
+## 71. v1.8.1 릴리스/베타 채널 전환 업그레이드 정책 강화 · 라이트 모드 배너/캡션 보정 · 공식 `.io` 페이지 WinUI 3 스크린샷 전면 최신화 (`2026-12-20`)
+
+### 71.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **릴리스/베타 채널 업데이터 정책 완성** | `ParseGitHubReleasesJson`을 개선해 **Release 채널**에서는 현재 베타 빌드가 설치되어 있더라도(최신 정식 릴리스보다 숫자가 높은 베타 포함, `isChannelSwitch=true`) 항상 릴리스 채널의 가장 최신 정식 버전으로 설치·전환할 수 있게 하고, **Beta 채널**에서는 릴리스·베타 채널 통틀어 가장 높은 SemVer 버전으로 설치하도록 보장. GitHub API 조회 상한도 `per_page=100`으로 확대하고 `update_cache.ini`에 `IsChannelSwitch`를 영속화 | `src/common/saeot_updater.h`, `src/common/saeot_updater.cpp`, `src/ui/MainWindow.xaml.cpp`, `src/ui/TrayBackend.cpp`, `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang` |
+| **WinUI 3 라이트 모드 테마 동기화 수정** | 초기화 직후 지연 실행된 `onThemeChanged` 콜백이 라이트 모드 전환 후 인포 배너와 타이틀바 캡션 버튼 색상을 다크 값으로 덮어쓰던 경쟁 상태를 제거(`Backend().uiDarkMode` 실시간 참조 + `ApplyTheme` 강제 동기화) | `src/ui/App.xaml.cpp`, `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp` |
+| **공식 GitHub Pages(`.io`) 스크린샷 전면 최신화** | 기존 레거시 Win32 설정 창 스크린샷을 최신 **v1.8.1 WinUI 3 설정 창(`렌더링 · 미리보기` + `폰트 교체`, 한국어/English × 라이트/다크 8종)**으로 전면 교체. `features.html`에 4방향 탭(`렌더링`/`폰트 교체` × `한국어`/`English`)과 사이트 다크/라이트 테마 자동 연동을 추가하고 `index.html` 2×2 쇼케이스에도 반영 | `docs-site/assets/*.png`, `docs-site/app.js`, `docs-site/features.html`, `docs-site/index.html`, `docs-site/styles.css`, `docs-site/*.html` |
+
+### 71.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 113/113 PASS · x86 113/113 PASS** (`[Test 9]` Release 채널 베타→정식 전환·Beta 채널 전 채널 최고 버전 선정·`IsChannelSwitch` 캐시 왕복 및 `[Test 10]` 신규 i18n 키 검증 포함 전 항목 통과) |
+| **`.io` 페이지 스크린샷 & i18n 키 정합성 검증** | 라이트/다크 × KO/EN 8종 WinUI 3 캡처 전수 시각 검수 및 `docs-site/app.js` KO/EN I18N 키 100% 일치 검증 통과 |

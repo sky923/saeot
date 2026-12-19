@@ -170,6 +170,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["menu.open_settings"]     = L"설정";
     m["menu.update"]            = L"업데이트 확인...";
     m["menu.update_avail"]      = L"업데이트 (v%s)...";
+    m["menu.install_release"]   = L"정식 버전 설치 (v%s)...";
     m["menu.diag"]              = L"진단 로그...";
     m["menu.diag_alert"]        = L"▲ 진단 오류 (%zu건)...";
     m["menu.terms"]             = L"사용자 약관...";
@@ -203,7 +204,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.lbl.theme"]          = L"UI 테마:";
     m["gui.lbl.chromium_boost"] = L"크로미움 보강:";
     m["gui.lbl.update_channel"] = L"업데이트 채널";
-    m["gui.upd.channel_desc"]   = L"안정 버전(Release)은 검증된 정식 릴리스만 안내하며, 베타 버전(Beta)은 최신 테스트 빌드를 먼저 받아볼 수 있습니다.";
+    m["gui.upd.channel_desc"]   = L"안정 버전(Release)은 최신 정식 릴리스만 설치하며(베타에서 정식 최신 전환 포함), 베타 버전(Beta)은 정식·베타를 통틀어 가장 높은 버전으로 업데이트합니다.";
     m["gui.chk.color_emoji"]    = L"컬러 이모지 적용";
     m["gui.chk.titlebar_emoji"] = L"레거시 타이틀바 컬러 이모지";
     m["gui.chk.ignore_ebdt"]    = L"EBDT 내장 비트맵 무시 (윤곽선)";
@@ -257,7 +258,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.terms.btn_ok"]          = L"확인";
     m["gui.upd.btn_check"]         = L"업데이트 확인...";
     m["gui.upd.btn_avail"]         = L"업데이트 (v%s)";
+    m["gui.upd.btn_switch_short"]  = L"정식 설치 (v%s)";
     m["gui.upd.ind_avail"]         = L"★ [%s 채널] 새 업데이트: %s (%s) · 현재 v%s";
+    m["gui.upd.ind_switch"]        = L"★ [%s 채널] 정식 버전 전환 가능: %s (%s) · 현재 v%s";
     m["gui.upd.ind_uptodate"]      = L"[%s 채널] 최신 버전 사용 중 (v%s · 최신 %s)";
     m["gui.upd.ind_none"]          = L"[%s 채널] 상위 배포 버전 없음 (현재 v%s)";
     m["gui.upd.ind_checking"]      = L"[%s 채널] 업데이트 확인 중... (현재 v%s)";
@@ -269,6 +272,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.upd.uptodate_none_sub"] = L"현재 설치 버전: v%s  |  선택한 채널에 더 높은 릴리스가 없습니다";
     m["gui.upd.avail_hdr"]         = L"새 버전이 있습니다 (%s 채널): %s";
     m["gui.upd.avail_sub"]         = L"현재 버전: v%s  →  새 버전: %s (%s)  |  패키지: %.2f MB";
+    m["gui.upd.switch_hdr"]        = L"최신 정식 버전으로 전환할 수 있습니다 (%s 채널): %s";
+    m["gui.upd.switch_sub"]        = L"현재 베타 버전: v%s  →  최신 정식 버전: %s (%s)  |  패키지: %.2f MB";
     m["gui.upd.err_hdr"]           = L"업데이트 확인에 실패했습니다";
     m["gui.upd.downloading"]       = L"설치 패키지 다운로드 중... (%d%%)";
     m["gui.upd.verifying"]         = L"SHA-256 무결성 검증 및 업그레이드 시작 중...";
@@ -276,6 +281,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.upd.already_running"]   = L"이미 다른 새옷 설치 또는 업그레이드가 진행 중입니다. 완료 후 다시 시도해 주세요.";
     m["gui.upd.cooldown"]          = L"방금 업데이트를 확인했습니다. 잠시 후 다시 시도해 주세요.";
     m["gui.upd.btn_upgrade"]       = L"지금 업그레이드";
+    m["gui.upd.btn_install_release"] = L"정식 버전 설치";
     m["gui.upd.btn_recheck"]       = L"다시 확인";
     m["gui.upd.btn_release"]       = L"릴리스 페이지 열기";
     m["gui.upd.btn_close"]         = L"닫기";
@@ -695,6 +701,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["menu.open_settings"]     = L"Settings";
     m["menu.update"]            = L"Check for Updates...";
     m["menu.update_avail"]      = L"Upgrade (v%s)...";
+    m["menu.install_release"]   = L"Install Release (v%s)...";
     m["menu.diag"]              = L"Diagnostic Log...";
     m["menu.diag_alert"]        = L"▲ Diag Issues (%zu)...";
     m["menu.terms"]             = L"User Terms...";
@@ -728,7 +735,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.lbl.theme"]          = L"UI Theme:";
     m["gui.lbl.chromium_boost"] = L"Chromium Boost:";
     m["gui.lbl.update_channel"] = L"Update Channel";
-    m["gui.upd.channel_desc"]   = L"Release notifies you of stabilized official releases only. Beta provides early access to the latest pre-release test builds.";
+    m["gui.upd.channel_desc"]   = L"Release installs only the latest stable Release (including switching back from Beta). Beta installs the highest version across both Release and Beta channels.";
     m["gui.chk.color_emoji"]    = L"Enable Color Emoji";
     m["gui.chk.titlebar_emoji"] = L"Legacy Titlebar Color Emoji";
     m["gui.chk.ignore_ebdt"]    = L"Ignore EBDT Bitmaps (Outlines)";
@@ -782,7 +789,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.terms.btn_ok"]          = L"OK";
     m["gui.upd.btn_check"]         = L"Check Updates...";
     m["gui.upd.btn_avail"]         = L"Upgrade (v%s)";
+    m["gui.upd.btn_switch_short"]  = L"Install Release (v%s)";
     m["gui.upd.ind_avail"]         = L"★ [%s] Update available: %s (%s) · v%s";
+    m["gui.upd.ind_switch"]        = L"★ [%s] Switch to Release %s (%s) · v%s";
     m["gui.upd.ind_uptodate"]      = L"[%s] Up to date (v%s · Latest %s)";
     m["gui.upd.ind_none"]          = L"[%s] No newer release yet (v%s)";
     m["gui.upd.ind_checking"]      = L"[%s] Checking for updates... (v%s)";
@@ -794,6 +803,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.upd.uptodate_none_sub"] = L"Installed: v%s  |  No newer release published on this channel yet";
     m["gui.upd.avail_hdr"]         = L"New version available (%s channel): %s";
     m["gui.upd.avail_sub"]         = L"Installed: v%s  →  Latest: %s (%s)  |  Size: %.2f MB";
+    m["gui.upd.switch_hdr"]        = L"Switch to latest stable Release (%s channel): %s";
+    m["gui.upd.switch_sub"]        = L"Installed Beta: v%s  →  Latest Release: %s (%s)  |  Size: %.2f MB";
     m["gui.upd.err_hdr"]           = L"Failed to check for updates";
     m["gui.upd.downloading"]       = L"Downloading installer package... (%d%%)";
     m["gui.upd.verifying"]         = L"Verifying SHA-256 checksum & launching upgrade...";
@@ -801,6 +812,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.upd.already_running"]   = L"Another saeot installation or upgrade is already in progress. Please wait for it to finish.";
     m["gui.upd.cooldown"]          = L"Just checked for updates. Please wait a moment before checking again.";
     m["gui.upd.btn_upgrade"]       = L"Upgrade Now";
+    m["gui.upd.btn_install_release"] = L"Install Release";
     m["gui.upd.btn_recheck"]       = L"Check Again";
     m["gui.upd.btn_release"]       = L"Open Release Page";
     m["gui.upd.btn_close"]         = L"Close";

@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "App.xaml.h"
 #if __has_include("MainWindow.g.cpp")
 #include "MainWindow.g.cpp"
 #endif
@@ -567,6 +568,7 @@ void MainWindow::ShowAndNavigate(UiNavPage page) {
     }
     appWin.Show();
     Activate();
+    ApplyTheme(Backend().uiDarkMode);
     if (m_hwnd && IsWindow(m_hwnd)) {
         SetForegroundWindow(m_hwnd);
     }
@@ -593,10 +595,26 @@ void MainWindow::SelectPage(UiNavPage page) {
     PageGeneral().Visibility  (page == UiNavPage::General          ? Visibility::Visible : Visibility::Collapsed);
 
     if (page == UiNavPage::Rendering) {
+        ToneBrushes infoTb = GetToneBrushes(L"Blue", Backend().uiDarkMode);
+        if (RenderingRestartNotice() && LblRenderingRestartNotice()) {
+            RenderingRestartNotice().Background(infoTb.bg);
+            RenderingRestartNotice().BorderBrush(infoTb.border);
+            LblRenderingRestartNotice().Foreground(infoTb.title);
+            if (IconRenderingRestartNotice()) IconRenderingRestartNotice().Foreground(infoTb.title);
+        }
         RefreshLivePreviewBitmap(false);
     } else if (page == UiNavPage::FontSubstitution) {
-        ReloadFontSubstitutionFromDisk(false);
-        SyncFontSubFromBackend(false);
+        ToneBrushes infoTb = GetToneBrushes(L"Blue", Backend().uiDarkMode);
+        if (FontSubRestartNotice() && LblFontSubRestartNotice()) {
+            FontSubRestartNotice().Background(infoTb.bg);
+            FontSubRestartNotice().BorderBrush(infoTb.border);
+            LblFontSubRestartNotice().Foreground(infoTb.title);
+            if (IconFontSubRestartNotice()) IconFontSubRestartNotice().Foreground(infoTb.title);
+        }
+        if (!GetLaunchConfig().demoShowcase) {
+            ReloadFontSubstitutionFromDisk(false);
+        }
+        SyncFontSubFromBackend(GetLaunchConfig().demoShowcase);
         RebuildFontSubRuleList();
     } else if (page == UiNavPage::EbdtMirrors) {
         if (!Backend().ebdtSummaryLoaded) {
@@ -634,23 +652,32 @@ void MainWindow::OnNavSelectionChanged(NavigationView const&, NavigationViewSele
 void MainWindow::ApplyTheme(bool isDark) {
     auto themeKey = Backend().generalSettings.uiTheme;
     ElementTheme elemTheme = ElementTheme::Default;
-    if (_wcsicmp(themeKey.c_str(), L"light") == 0) elemTheme = ElementTheme::Light;
-    else if (_wcsicmp(themeKey.c_str(), L"dark") == 0) elemTheme = ElementTheme::Dark;
+    if (_wcsicmp(themeKey.c_str(), L"light") == 0) {
+        elemTheme = ElementTheme::Light;
+        isDark = false;
+    } else if (_wcsicmp(themeKey.c_str(), L"dark") == 0) {
+        elemTheme = ElementTheme::Dark;
+        isDark = true;
+    }
 
     RootGrid().RequestedTheme(elemTheme);
     ApplyTitlebarDarkMode(m_hwnd, isDark);
 
     if (AppWindowTitleBar::IsCustomizationSupported()) {
         auto tb = AppWindow().TitleBar();
+        tb.ButtonBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
+        tb.ButtonInactiveBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
         if (isDark) {
             tb.ButtonForegroundColor(Color{ 255, 240, 242, 245 });
             tb.ButtonHoverForegroundColor(winrt::Microsoft::UI::Colors::White());
+            tb.ButtonPressedForegroundColor(winrt::Microsoft::UI::Colors::White());
             tb.ButtonHoverBackgroundColor(Color{ 30, 255, 255, 255 });
             tb.ButtonPressedBackgroundColor(Color{ 50, 255, 255, 255 });
             tb.ButtonInactiveForegroundColor(Color{ 255, 148, 163, 184 });
         } else {
             tb.ButtonForegroundColor(Color{ 255, 24, 24, 27 });
             tb.ButtonHoverForegroundColor(winrt::Microsoft::UI::Colors::Black());
+            tb.ButtonPressedForegroundColor(winrt::Microsoft::UI::Colors::Black());
             tb.ButtonHoverBackgroundColor(Color{ 18, 0, 0, 0 });
             tb.ButtonPressedBackgroundColor(Color{ 32, 0, 0, 0 });
             tb.ButtonInactiveForegroundColor(Color{ 255, 100, 116, 139 });
@@ -1047,7 +1074,9 @@ void MainWindow::RefreshHeroAndBadges() {
         ? static_cast<DWORD>(Backend().shared.Get()->servicePid) : 0;
     const SaeotInstallStatus instSt = QuerySaeotInstallStatus(svcPid);
     std::wstring instLine;
-    if (instSt.runningFromInstalledPath && instSt.serviceFromInstalledPath) {
+    if (GetLaunchConfig().demoShowcase) {
+        instLine = i18n::TrFmt("gui.install.verified", GetDefaultOfficialInstallDir().c_str());
+    } else if (instSt.runningFromInstalledPath && instSt.serviceFromInstalledPath) {
         instLine = i18n::TrFmt("gui.install.verified", instSt.registeredInstallDir.c_str());
     } else if (instSt.runningFromInstalledPath && !instSt.serviceFromInstalledPath) {
         instLine = i18n::TrFmt("gui.install.svc_mismatch",
@@ -1084,6 +1113,7 @@ void MainWindow::RefreshHeroAndBadges() {
     }
 
     bool updAvail = false;
+    bool updSwitch = false;
     std::wstring updVer, updTag;
     {
         std::lock_guard<std::mutex> lock(Backend().updateMutex);
@@ -1091,6 +1121,7 @@ void MainWindow::RefreshHeroAndBadges() {
             Backend().cachedUpdate.channel == Backend().generalSettings.updateChannel &&
             Backend().cachedUpdate.updateAvailable) {
             updAvail = true;
+            updSwitch = Backend().cachedUpdate.isChannelSwitch;
             updVer = Backend().cachedUpdate.latestVersion;
             updTag = Backend().cachedUpdate.latestTag;
         }
@@ -1100,7 +1131,7 @@ void MainWindow::RefreshHeroAndBadges() {
         NavUpdateBadge().Visibility(Visibility::Visible);
         const std::wstring tipTag = !updTag.empty() ? updTag : (L"v" + updVer);
         ToolTipService::SetToolTip(NavItemUpdates(), box_value(W2H(i18n::TrFmt("gui.nav.updates_tip_avail", tipTag.c_str()))));
-        SetButtonLabel(BtnHeroUpdateShortcut(), i18n::TrFmt("gui.upd.btn_avail", updVer.c_str()));
+        SetButtonLabel(BtnHeroUpdateShortcut(), i18n::TrFmt(updSwitch ? "gui.upd.btn_switch_short" : "gui.upd.btn_avail", updVer.c_str()));
         BtnHeroUpdateShortcut().Visibility(Visibility::Visible);
     } else {
         NavUpdateBadge().Visibility(Visibility::Collapsed);
@@ -1622,9 +1653,11 @@ void MainWindow::SyncUpdatePageUi() {
                m_updPhase == UpdateDialogPhase::Launching) {
         tone  = L"Amber";
         glyph = L"\uE896"; // Download
-        hdr = i18n::TrFmt("gui.upd.avail_hdr", chShort.c_str(), m_updResult.latestTag.c_str());
+        hdr = i18n::TrFmt(m_updResult.isChannelSwitch ? "gui.upd.switch_hdr" : "gui.upd.avail_hdr",
+                          chShort.c_str(), m_updResult.latestTag.c_str());
         double mb = static_cast<double>(m_updResult.setupSizeBytes) / (1024.0 * 1024.0);
-        sub = i18n::TrFmt("gui.upd.avail_sub", kAppVersionW, m_updResult.latestTag.c_str(), m_updResult.publishedAt.c_str(), mb);
+        sub = i18n::TrFmt(m_updResult.isChannelSwitch ? "gui.upd.switch_sub" : "gui.upd.avail_sub",
+                          kAppVersionW, m_updResult.latestTag.c_str(), m_updResult.publishedAt.c_str(), mb);
         detailLine = m_updStatusDetail;
     } else if (m_updPhase == UpdateDialogPhase::Error) {
         tone  = L"Red";
@@ -1644,9 +1677,10 @@ void MainWindow::SyncUpdatePageUi() {
     LblUpdDetail().Text(W2H(detailLine));
     LblUpdDetail().Visibility(detailLine.empty() ? Visibility::Collapsed : Visibility::Visible);
 
-    // Strictly hide "Upgrade Now" unless a downloadable newer release exists!
+    // Strictly hide "Upgrade Now" unless a downloadable release exists on the active channel!
     const Visibility wantUpgradeVis = pol.showUpgradeBtn ? Visibility::Visible : Visibility::Collapsed;
     const bool visChanged = (BtnUpgradeNow().Visibility() != wantUpgradeVis);
+    SetButtonLabel(BtnUpgradeNow(), i18n::Tr(m_updResult.isChannelSwitch ? "gui.upd.btn_install_release" : "gui.upd.btn_upgrade"));
     BtnUpgradeNow().Visibility(wantUpgradeVis);
     BtnUpgradeNow().IsEnabled(pol.enableUpgradeBtn);
     if (visChanged && UpdActionWrap()) {

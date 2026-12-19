@@ -427,7 +427,9 @@ void ShowContextMenu(HWND hwnd) {
         if (g_be.hasCachedUpdate && g_be.cachedUpdate.ok &&
             g_be.cachedUpdate.channel == g_be.generalSettings.updateChannel &&
             g_be.cachedUpdate.updateAvailable) {
-            std::wstring updMenuStr = i18n::TrFmt("menu.update_avail", g_be.cachedUpdate.latestVersion.c_str());
+            std::wstring updMenuStr = i18n::TrFmt(
+                g_be.cachedUpdate.isChannelSwitch ? "menu.install_release" : "menu.update_avail",
+                g_be.cachedUpdate.latestVersion.c_str());
             AppendMenuW(menu, MF_STRING, kCmdCheckUpdate, updMenuStr.c_str());
         }
     }

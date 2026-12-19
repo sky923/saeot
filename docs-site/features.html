@@ -45,7 +45,7 @@
       <div class="container">
         <div class="page-hero-top">
           <span class="badge badge-green">FEATURES &amp; LIVE UI</span>
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v1.8.0</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v1.8.1</span>
         </div>
         <h1 data-i18n="feat.hero.t">일상에서 바로 체감되는 핵심 기능과 실시간 설정</h1>
         <p data-i18n="feat.hero.d">복잡한 설정 파일 편집 없이 라이트·다크 배경을 나란히 보며 프리셋, 픽셀 모드, EBDT 미러와 진단 상태를 한눈에 제어합니다.</p>
@@ -63,11 +63,17 @@
 
         <div class="showcase-shell">
           <div class="showcase-toolbar">
-            <div class="showcase-tabs" role="tablist" aria-label="Settings UI Language">
-              <button id="shotTabKo" class="tab-btn active" type="button" role="tab" aria-selected="true" data-i18n="feat.ui.ko">한국어 UI</button>
-              <button id="shotTabEn" class="tab-btn" type="button" role="tab" aria-selected="false" data-i18n="feat.ui.en">English UI</button>
+            <div class="showcase-tab-groups">
+              <div class="showcase-tabs" role="tablist" aria-label="Settings UI Section">
+                <button id="shotViewRendering" class="tab-btn active" type="button" role="tab" aria-selected="true" data-i18n="feat.ui.viewRendering">렌더링 · 미리보기</button>
+                <button id="shotViewFontSub" class="tab-btn" type="button" role="tab" aria-selected="false" data-i18n="feat.ui.viewFontSub">폰트 교체</button>
+              </div>
+              <div class="showcase-tabs" role="tablist" aria-label="Settings UI Language">
+                <button id="shotTabKo" class="tab-btn active" type="button" role="tab" aria-selected="true" data-i18n="feat.ui.ko">한국어 UI</button>
+                <button id="shotTabEn" class="tab-btn" type="button" role="tab" aria-selected="false" data-i18n="feat.ui.en">English UI</button>
+              </div>
             </div>
-            <span class="zoom-hint" data-i18n="feat.ui.zoom">🔍 이미지를 클릭하면 1:1 픽셀로 확대됩니다</span>
+            <span class="zoom-hint" data-i18n="feat.ui.zoom">🔍 이미지를 클릭하면 1:1 픽셀로 확대됩니다 (사이트 다크/라이트 테마 연동)</span>
           </div>
 
           <figure class="shot-frame">
@@ -75,12 +81,12 @@
               id="settingsShotImg"
               class="zoomable-img"
               src="./assets/settings-ko.png"
-              alt="새옷 Windows 11 실시간 설정 창 스크린샷"
-              width="886"
-              height="579"
+              alt="새옷 Windows 11 WinUI 3 실시간 설정 창 스크린샷"
+              width="1632"
+              height="1281"
             />
             <figcaption id="settingsShotCaption" data-i18n="feat.ui.capKo">
-              한국어 UI — 라이트·다크 동시 미리보기, 프리셋·픽셀·EBDT 미러 제어, 실시간 호환성 알림 및 전용 검사 창
+              한국어 UI · 렌더링 &amp; 미리보기 — 타이틀바 즉시 토글, 라이트·다크 동시 FreeType 미리보기(전용 기호·컬러 이모지), 기본 프리셋 및 앱 재시작 안내
             </figcaption>
           </figure>
 

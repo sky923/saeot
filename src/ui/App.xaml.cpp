@@ -54,11 +54,11 @@ void App::OnLaunched(LaunchActivatedEventArgs const&) {
             m_mainWindow->RefreshFromBackend();
         });
     };
-    cbs.onThemeChanged = [this](bool isDark) {
+    cbs.onThemeChanged = [this](bool /*isDark*/) {
         if (!m_dispatcher) return;
-        m_dispatcher.TryEnqueue([this, isDark]() {
+        m_dispatcher.TryEnqueue([this]() {
             if (m_exiting || !m_mainWindow) return;
-            m_mainWindow->ApplyTheme(isDark);
+            m_mainWindow->ApplyTheme(Backend().uiDarkMode);
         });
     };
     cbs.onLanguageChanged = [this]() {
@@ -95,11 +95,50 @@ void App::OnLaunched(LaunchActivatedEventArgs const&) {
         return;
     }
 
+    // Standalone preview-only in-memory overrides (never persisted to INI or live service)
+    if (cfg.standalonePreview) {
+        if (!cfg.previewLang.empty()) {
+            saeot::i18n::SetLanguage(cfg.previewLang);
+        }
+        if (cfg.previewTheme == 0 || cfg.previewTheme == 1) {
+            Backend().uiDarkMode = (cfg.previewTheme == 1);
+            Backend().generalSettings.uiTheme = (cfg.previewTheme == 1) ? L"dark" : L"light";
+        }
+        if (cfg.demoShowcase) {
+            Backend().editingCfg = saeot::MakePresetConfig(saeot::kPresetMacOSClassicGrayscale);
+            Backend().editingCfg.ignoreEmbeddedBitmaps = 1;
+            Backend().editingCfg.enableColorEmoji = 1;
+            Backend().editingCfg.enableTitlebarEmoji = 1;
+            Backend().generalSettings.chromiumBoostMode = saeot::kChromiumBoostOff;
+            Backend().generalSettings.updateChannel = saeot::kUpdateChannelRelease;
+
+            saeot::FontSubstitutionSettings demoFs{};
+            demoFs.enabled = true;
+            demoFs.commonStyleEnabled = true;
+            demoFs.sansSerifFont = L"Malgun Gothic";
+            demoFs.serifFont = L"Batang";
+            demoFs.fixedWidthFont = L"Cascadia Code";
+            saeot::FontSubstitutionRule rule1{};
+            rule1.sources = { L"Helvetica", L"Arial" };
+            rule1.target = L"Segoe UI";
+            demoFs.rules.push_back(std::move(rule1));
+            Backend().fontSubSettings = std::move(demoFs);
+            ++Backend().fontSubRevision;
+        }
+    }
+
     // Create MainWindow up front (hidden until --preview or user opens Settings)
     // so WinUI 3's DispatcherQueue stays live in the background tray cleanly.
     EnsureMainWindowCreated();
     if (cfg.standalonePreview && m_mainWindow) {
         m_mainWindow->AllowRealClose();
+        if (cfg.previewTheme == 0 || cfg.previewTheme == 1) {
+            m_mainWindow->ApplyTheme(cfg.previewTheme == 1);
+        }
+        if (!cfg.previewLang.empty() || cfg.demoShowcase) {
+            m_mainWindow->RefreshLocalization();
+            m_mainWindow->RefreshFromBackend();
+        }
     }
     if (cfg.openPreview) {
         ShowMainWindowOnPage(cfg.initialPage);

@@ -3146,45 +3146,60 @@ static void TestUpdaterAndRestartProcessTracking() {
     const std::string prereleaseOnlyJson =
         "[{\"tag_name\":\"v1.5.0-beta.1\",\"draft\":false,\"prerelease\":true,\"html_url\":\"https://example.invalid/b1\",\"published_at\":\"2026-12-15T00:00:00Z\",\"assets\":[]}]";
 
-    // Release channel: strictly updates ONLY from stable (non-prerelease) releases!
-    UpdateCheckResult relFromOld{}, relOnLatest{}, relNoStable{};
+    // Release channel: strictly selects ONLY stable (non-prerelease) releases.
+    //  - Stable installed -> update only when latest Release > current.
+    //  - Beta installed   -> ALWAYS offer latest Release (even when latest Release < installed Beta,
+    //                        e.g. 1.5.1-beta.1 or 1.5.1-beta.2 -> v1.5.0, setting isChannelSwitch=true).
+    UpdateCheckResult relFromOld{}, relOnLatest{}, relNoStable{}, relSwitchFromLowerBeta{}, relSwitchFromTopBeta{};
     const bool releaseChannelOk =
         ParseGitHubReleasesJson(sampleJson, L"1.4.32-experimental", L"x64", relFromOld, kUpdateChannelRelease) &&
-        relFromOld.ok && relFromOld.updateAvailable && !relFromOld.latestIsPreRelease &&
+        relFromOld.ok && relFromOld.updateAvailable && !relFromOld.isChannelSwitch && !relFromOld.latestIsPreRelease &&
         relFromOld.latestTag == L"v1.5.0" && relFromOld.latestVersion == L"1.5.0" &&
         relFromOld.publishedAt == L"2026-12-15" &&
         relFromOld.setupAssetName == L"saeot-v1.5.0-win11-x64-setup.exe" &&
         relFromOld.setupSizeBytes == 2960000ULL && !relFromOld.sha256SumsUrl.empty() &&
         ParseGitHubReleasesJson(sampleJson, L"1.5.0", L"arm64", relOnLatest, kUpdateChannelRelease) &&
-        relOnLatest.ok && !relOnLatest.updateAvailable && !relOnLatest.latestIsPreRelease &&
+        relOnLatest.ok && !relOnLatest.updateAvailable && !relOnLatest.isChannelSwitch && !relOnLatest.latestIsPreRelease &&
         relOnLatest.latestTag == L"v1.5.0" &&
         relOnLatest.setupAssetName == L"saeot-v1.5.0-win11-arm64-setup.exe" &&
+        ParseGitHubReleasesJson(sampleJson, L"1.5.1-beta.1", L"x64", relSwitchFromLowerBeta, kUpdateChannelRelease) &&
+        relSwitchFromLowerBeta.ok && relSwitchFromLowerBeta.updateAvailable && relSwitchFromLowerBeta.isChannelSwitch &&
+        !relSwitchFromLowerBeta.latestIsPreRelease && relSwitchFromLowerBeta.latestTag == L"v1.5.0" &&
+        relSwitchFromLowerBeta.setupAssetName == L"saeot-v1.5.0-win11-x64-setup.exe" &&
+        ParseGitHubReleasesJson(sampleJson, L"1.5.1-beta.2", L"x64", relSwitchFromTopBeta, kUpdateChannelRelease) &&
+        relSwitchFromTopBeta.ok && relSwitchFromTopBeta.updateAvailable && relSwitchFromTopBeta.isChannelSwitch &&
+        !relSwitchFromTopBeta.latestIsPreRelease && relSwitchFromTopBeta.latestTag == L"v1.5.0" &&
         ParseGitHubReleasesJson(prereleaseOnlyJson, L"1.4.32-experimental", L"x64", relNoStable, kUpdateChannelRelease) &&
-        relNoStable.ok && !relNoStable.updateAvailable && relNoStable.latestTag.empty();
+        relNoStable.ok && !relNoStable.updateAvailable && !relNoStable.isChannelSwitch && relNoStable.latestTag.empty();
 
     // Beta channel: picks strictly highest SemVer across BOTH release (stable) AND beta (prerelease)!
-    UpdateCheckResult betaFromStable{}, betaFromOlderBeta{}, betaPicksNewerStable{};
+    UpdateCheckResult betaFromStable{}, betaFromOlderBeta{}, betaPicksNewerStable{}, betaOnHighestStable{}, betaOnHighestBeta{};
     const bool betaChannelOk =
         ParseGitHubReleasesJson(sampleJson, L"1.5.0", L"x64", betaFromStable, kUpdateChannelBeta) &&
-        betaFromStable.ok && betaFromStable.updateAvailable && betaFromStable.latestIsPreRelease &&
+        betaFromStable.ok && betaFromStable.updateAvailable && !betaFromStable.isChannelSwitch && betaFromStable.latestIsPreRelease &&
         betaFromStable.latestTag == L"v1.5.1-beta.2" && betaFromStable.latestVersion == L"1.5.1-beta.2" &&
         betaFromStable.setupAssetName == L"saeot-v1.5.1-beta.2-win11-x64-setup.exe" &&
         ParseGitHubReleasesJson(sampleJson, L"1.5.1-beta.1", L"x64", betaFromOlderBeta, kUpdateChannelBeta) &&
         betaFromOlderBeta.ok && betaFromOlderBeta.updateAvailable && betaFromOlderBeta.latestTag == L"v1.5.1-beta.2" &&
+        ParseGitHubReleasesJson(sampleJson, L"1.5.1-beta.2", L"x64", betaOnHighestBeta, kUpdateChannelBeta) &&
+        betaOnHighestBeta.ok && !betaOnHighestBeta.updateAvailable && betaOnHighestBeta.latestTag == L"v1.5.1-beta.2" &&
         ParseGitHubReleasesJson(betaWithNewerStableJson, L"1.5.1-beta.2", L"x64", betaPicksNewerStable, kUpdateChannelBeta) &&
         betaPicksNewerStable.ok && betaPicksNewerStable.updateAvailable && !betaPicksNewerStable.latestIsPreRelease &&
-        betaPicksNewerStable.latestTag == L"v1.5.1";
+        betaPicksNewerStable.latestTag == L"v1.5.1" &&
+        ParseGitHubReleasesJson(betaWithNewerStableJson, L"1.5.1", L"x64", betaOnHighestStable, kUpdateChannelBeta) &&
+        betaOnHighestStable.ok && !betaOnHighestStable.updateAvailable && !betaOnHighestStable.latestIsPreRelease &&
+        betaOnHighestStable.latestTag == L"v1.5.1";
 
-    // Per-channel local update cache round-trip & channel isolation
+    // Per-channel local update cache round-trip (including isChannelSwitch) & channel isolation
     ClearCachedUpdateCheck();
-    UpdateCheckResult cachedRel = relFromOld;
+    UpdateCheckResult cachedRel = relSwitchFromLowerBeta;
     cachedRel.currentVersion = kAppVersionW;
     cachedRel.channel = kUpdateChannelRelease;
     SaveCachedUpdateCheck(cachedRel);
     UpdateCheckResult loadedRel{}, loadedWrongCh{};
     const bool cacheOk =
         LoadCachedUpdateCheck(kUpdateChannelRelease, 900, loadedRel) &&
-        loadedRel.ok && loadedRel.updateAvailable && loadedRel.latestTag == L"v1.5.0" &&
+        loadedRel.ok && loadedRel.updateAvailable && loadedRel.isChannelSwitch && loadedRel.latestTag == L"v1.5.0" &&
         !LoadCachedUpdateCheck(kUpdateChannelBeta, 900, loadedWrongCh);
     ClearCachedUpdateCheck();
 
@@ -3552,7 +3567,8 @@ static void TestConcurrencyAndReentrancyHardening() {
             "gui.tuning.dark_contrast.title", "gui.tuning.dark_contrast.desc",
             "gui.ebdt.dlg_hdr_empty", "gui.ebdt.ver_ok", "gui.ebdt.ver_fail", "gui.ebdt.detail_fmt", "gui.ebdt.detail_empty",
             "gui.diag.col_event", "gui.diag.detail_empty",
-            "gui.upd.channel_desc",
+            "gui.upd.channel_desc", "gui.upd.switch_hdr", "gui.upd.switch_sub",
+            "gui.upd.btn_install_release", "gui.upd.btn_switch_short", "gui.upd.ind_switch", "menu.install_release",
             "balloon.upd_done.msg_none", "balloon.upd_done.msg_restart"
         };
         const std::wstring prevPref = i18n::GetLanguagePreference();

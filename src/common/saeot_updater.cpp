@@ -26,7 +26,7 @@ namespace saeot {
 namespace {
 
 constexpr wchar_t kGitHubApiHost[]     = L"api.github.com";
-constexpr wchar_t kGitHubReleasesUri[] = L"/repos/sky923/saeot/releases?per_page=30";
+constexpr wchar_t kGitHubReleasesUri[] = L"/repos/sky923/saeot/releases?per_page=100";
 
 std::wstring ToLowerW(std::wstring s) {
     std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) {
@@ -648,7 +648,8 @@ bool ParseGitHubReleasesJson(
     const std::wstring& currentVersion,
     const std::wstring& archTag,
     UpdateCheckResult& outResult,
-    SaeotUpdateChannel channel)
+    SaeotUpdateChannel channel,
+    bool currentIsPreReleaseOverride)
 {
     outResult = {};
     outResult.channel = channel;
@@ -762,7 +763,27 @@ bool ParseGitHubReleasesJson(
 
     SaeotSemVer curVer = ParseSemVer(currentVersion);
     if (curVer.valid) {
-        outResult.updateAvailable = (CompareSemVer(bestVer, curVer) > 0);
+        if (currentIsPreReleaseOverride) {
+            curVer.isPreRelease = true;
+        }
+        const int cmp = CompareSemVer(bestVer, curVer);
+        if (channel == kUpdateChannelRelease) {
+            // Release channel: strictly targets the latest stable Release.
+            // If currently running a Beta/pre-release build, ALWAYS allow installing
+            // the latest stable Release — even when the latest Release has a lower
+            // numeric version than the installed Beta (e.g., 1.8.1-beta.1 -> v1.8.0).
+            if (curVer.isPreRelease) {
+                outResult.updateAvailable = true;
+                outResult.isChannelSwitch = (cmp < 0);
+            } else {
+                outResult.updateAvailable = (cmp > 0);
+                outResult.isChannelSwitch = false;
+            }
+        } else {
+            // Beta channel: targets the single highest SemVer across BOTH Release & Beta.
+            outResult.updateAvailable = (cmp > 0);
+            outResult.isChannelSwitch = false;
+        }
     }
 
     return true;
@@ -789,6 +810,7 @@ void SaveCachedUpdateCheck(const UpdateCheckResult& result) {
         WritePrivateProfileStringW(sec.c_str(), L"CheckedUtcSec", numBuf, target.c_str());
         WritePrivateProfileStringW(sec.c_str(), L"CurrentVersion", result.currentVersion.c_str(), target.c_str());
         WritePrivateProfileStringW(sec.c_str(), L"UpdateAvailable", result.updateAvailable ? L"1" : L"0", target.c_str());
+        WritePrivateProfileStringW(sec.c_str(), L"IsChannelSwitch", result.isChannelSwitch ? L"1" : L"0", target.c_str());
         WritePrivateProfileStringW(sec.c_str(), L"LatestIsPreRelease", result.latestIsPreRelease ? L"1" : L"0", target.c_str());
         WritePrivateProfileStringW(sec.c_str(), L"LatestTag", result.latestTag.c_str(), target.c_str());
         WritePrivateProfileStringW(sec.c_str(), L"LatestVersion", result.latestVersion.c_str(), target.c_str());
@@ -848,6 +870,7 @@ bool LoadCachedUpdateCheck(
 
     outResult.ok                 = true;
     outResult.updateAvailable    = (GetPrivateProfileIntW(sec.c_str(), L"UpdateAvailable", 0, path.c_str()) != 0);
+    outResult.isChannelSwitch    = (GetPrivateProfileIntW(sec.c_str(), L"IsChannelSwitch", 0, path.c_str()) != 0);
     outResult.latestIsPreRelease = (GetPrivateProfileIntW(sec.c_str(), L"LatestIsPreRelease", 0, path.c_str()) != 0);
     outResult.latestTag          = readStr(L"LatestTag");
     outResult.latestVersion      = readStr(L"LatestVersion");
@@ -882,7 +905,7 @@ UpdateCheckResult CheckForLatestRelease(SaeotUpdateChannel channel, DWORD timeou
         return res;
     }
 
-    if (ParseGitHubReleasesJson(body, kAppVersionW, GetUpdaterArchTagW(), res, channel) && res.ok) {
+    if (ParseGitHubReleasesJson(body, kAppVersionW, GetUpdaterArchTagW(), res, channel, kAppIsBetaBuild) && res.ok) {
         SaveCachedUpdateCheck(res);
     }
     return res;

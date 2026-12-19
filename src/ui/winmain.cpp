@@ -41,6 +41,29 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         } else if (_wcsicmp(argv[i], L"--fontsub") == 0 || _wcsicmp(argv[i], L"--page=fontsub") == 0) {
             g_launchCfg.openPreview = true;
             g_launchCfg.initialPage = UiNavPage::FontSubstitution;
+        } else if (_wcsicmp(argv[i], L"--page=rendering") == 0) {
+            g_launchCfg.openPreview = true;
+            g_launchCfg.initialPage = UiNavPage::Rendering;
+        } else if (_wcsicmp(argv[i], L"--page=ebdt") == 0) {
+            g_launchCfg.openPreview = true;
+            g_launchCfg.initialPage = UiNavPage::EbdtMirrors;
+        } else if (_wcsicmp(argv[i], L"--page=diagnostics") == 0) {
+            g_launchCfg.openPreview = true;
+            g_launchCfg.initialPage = UiNavPage::Diagnostics;
+        } else if (_wcsicmp(argv[i], L"--page=updates") == 0) {
+            g_launchCfg.openPreview = true;
+            g_launchCfg.initialPage = UiNavPage::Updates;
+        } else if (_wcsicmp(argv[i], L"--page=general") == 0) {
+            g_launchCfg.openPreview = true;
+            g_launchCfg.initialPage = UiNavPage::General;
+        } else if (_wcsnicmp(argv[i], L"--lang=", 7) == 0) {
+            g_launchCfg.previewLang = argv[i] + 7;
+        } else if (_wcsicmp(argv[i], L"--theme=light") == 0) {
+            g_launchCfg.previewTheme = 0;
+        } else if (_wcsicmp(argv[i], L"--theme=dark") == 0) {
+            g_launchCfg.previewTheme = 1;
+        } else if (_wcsicmp(argv[i], L"--demo-showcase") == 0) {
+            g_launchCfg.demoShowcase = true;
         } else if (_wcsicmp(argv[i], L"--start-svc") == 0) {
             g_launchCfg.forceStartSvc = true;
         }

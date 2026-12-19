@@ -47,7 +47,7 @@
                     Background="{ThemeResource SaeotSubtleSurface}"
                     BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <TextBlock x:Name="TitleVersionText" Text="v1.8.0 · Release" FontSize="11"
+                <TextBlock x:Name="TitleVersionText" Text="v1.8.1 · Release" FontSize="11"
                            Foreground="{ThemeResource SaeotMutedText}" />
             </Border>
             <Border x:Name="TitleStatusPill" Grid.Column="3" CornerRadius="10" Padding="8,2"
@@ -255,18 +255,15 @@
                                             <ComboBox x:Name="ComboChromiumBoost" HorizontalAlignment="Stretch" SelectionChanged="OnChromiumBoostChanged" />
                                         </StackPanel>
                                     </Grid>
-                                    <Border x:Name="RenderingRestartNotice" CornerRadius="8" Padding="12,9" BorderThickness="1"
-                                            Background="{ThemeResource SaeotInfoSoftBg}"
-                                            BorderBrush="{ThemeResource SaeotInfoSoftBorder}">
+                                    <Border x:Name="RenderingRestartNotice" CornerRadius="8" Padding="12,9" BorderThickness="1">
                                         <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
                                             <FontIcon x:Name="IconRenderingRestartNotice" Grid.Column="0" Glyph="&#xE946;" FontSize="14"
-                                                      Foreground="{ThemeResource SaeotInfoTitle}" VerticalAlignment="Top" Margin="0,2,0,0" />
-                                            <TextBlock x:Name="LblRenderingRestartNotice" Grid.Column="1" FontSize="12" TextWrapping="Wrap"
-                                                       Foreground="{ThemeResource SaeotInfoTitle}" />
+                                                      VerticalAlignment="Top" Margin="0,2,0,0" />
+                                            <TextBlock x:Name="LblRenderingRestartNotice" Grid.Column="1" FontSize="12" TextWrapping="Wrap" />
                                         </Grid>
                                     </Border>
                                 </StackPanel>
@@ -488,18 +485,15 @@
                             <StackPanel Grid.Column="0" Spacing="14" HorizontalAlignment="Stretch">
 
                                 <!-- Restart / Reboot Notice Banner for Font Substitution -->
-                                <Border x:Name="FontSubRestartNotice" CornerRadius="10" Padding="14,10" BorderThickness="1"
-                                        Background="{ThemeResource SaeotInfoSoftBg}"
-                                        BorderBrush="{ThemeResource SaeotInfoSoftBorder}">
+                                <Border x:Name="FontSubRestartNotice" CornerRadius="10" Padding="14,10" BorderThickness="1">
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <FontIcon x:Name="IconFontSubRestartNotice" Grid.Column="0" Glyph="&#xE946;" FontSize="14"
-                                                  Foreground="{ThemeResource SaeotInfoTitle}" VerticalAlignment="Top" Margin="0,2,0,0" />
-                                        <TextBlock x:Name="LblFontSubRestartNotice" Grid.Column="1" FontSize="12" TextWrapping="Wrap"
-                                                   Foreground="{ThemeResource SaeotInfoTitle}" />
+                                                  VerticalAlignment="Top" Margin="0,2,0,0" />
+                                        <TextBlock x:Name="LblFontSubRestartNotice" Grid.Column="1" FontSize="12" TextWrapping="Wrap" />
                                     </Grid>
                                 </Border>
 

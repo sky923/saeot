@@ -11,6 +11,9 @@ struct LaunchModeConfig {
     bool                openPreview       = false;
     bool                standalonePreview = false;
     bool                forceStartSvc     = false;
+    bool                demoShowcase      = false;
+    std::wstring        previewLang;       // Optional standalone-preview-only override ("ko" | "en")
+    int                 previewTheme      = -1; // Optional standalone-preview-only override (0=light, 1=dark)
     UiNavPage           initialPage       = UiNavPage::Rendering;
     HINSTANCE           hInst             = nullptr;
     setup::SetupOptions setupOpts{};

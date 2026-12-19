@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v1.8.0";
+  const FALLBACK_TAG = "v1.8.1";
   const CACHE_KEY = "saeot_gh_cache_v3";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -41,6 +41,14 @@
       "home.proof.c2.t": "cmd · pwsh에서도 macOS 폰트와 풀컬러 이모지",
       "home.proof.c2.d": "화면에 표시된 콘솔 창만 선별 감지해 헤드리스 ConPTY에 부담 없이 가변 굵기와 컬러 이모지를 적용합니다.",
       "home.proof.c2.cap": "왼쪽: Windows 기본 conhost.exe / 오른쪽: 새옷 적용 (Cascadia Mono 가변 굵기 + 풀컬러 이모지)",
+      "home.proof.c3.b": "WinUI 3 네이티브 설정 창",
+      "home.proof.c3.t": "라이트 · 다크 모드 & 실시간 FreeType 미리보기",
+      "home.proof.c3.d": "타이틀바 상태 표시·즉시 토글, 라이트/다크 동시 미리보기(애플·닌텐도·리눅스 전용 기호 포함), 프리셋과 업데이트 채널을 한곳에서 제어합니다.",
+      "home.proof.c3.cap": "Windows 11 WinUI 3 설정 창 — 실시간 FreeType 미리보기 · macOS Classic Grayscale 기본 프리셋 · 다크/라이트 자동 전환",
+      "home.proof.c4.b": "시스템 전역 폰트 교체",
+      "home.proof.c4.t": "공통 스타일 대표 폰트 & 다중 원본(N:1) 치환 규칙",
+      "home.proof.c4.d": "시스템 파일이나 레지스트리 수정 없이 Sans-serif·Serif·Fixed-width와 특정 폰트를 런타임 교체하며, 등록(초록)·미등록(붉은색) 상태를 실시간으로 표시합니다.",
+      "home.proof.c4.cap": "WinUI 3 폰트 교체 탭 — 시스템 설치 폰트 자체 서체 미리보기 및 등록(초록)·미등록(붉은색) 시각 구분",
 
       "home.hub.eyebrow": "EXPLORE SAEOT",
       "home.hub.title": "필요한 정보를 페이지별로 빠르게 살펴보세요",
@@ -62,22 +70,26 @@
       // Features Page
       "feat.hero.t": "일상에서 바로 체감되는 핵심 기능과 실시간 설정",
       "feat.hero.d": "복잡한 설정 파일 편집 없이 라이트·다크 배경을 나란히 보며 프리셋, 픽셀 모드, EBDT 미러와 진단 상태를 한눈에 제어합니다.",
-      "feat.ui.eyebrow": "LIVE SETTINGS WINDOW",
-      "feat.ui.title": "직접 보면서 클릭 한 번으로 맞추는 설정 창",
-      "feat.ui.sub": "슬라이더와 픽셀 옵션을 바꾸는 즉시 실제 FreeType 엔진으로 미리보기가 갱신되며, 재부팅 후에도 설정이 유지됩니다.",
+      "feat.ui.eyebrow": "LIVE SETTINGS WINDOW · WINUI 3",
+      "feat.ui.title": "직접 보면서 클릭 한 번으로 맞추는 WinUI 3 설정 창",
+      "feat.ui.sub": "라이트·다크 시스템 테마를 자동 추적하며, 렌더링 설정·실시간 미리보기·폰트 교체·EBDT 미러·진단·업데이트를 한 창에서 제어합니다.",
+      "feat.ui.viewRendering": "렌더링 · 미리보기",
+      "feat.ui.viewFontSub": "폰트 교체",
       "feat.ui.ko": "한국어 UI",
       "feat.ui.en": "English UI",
-      "feat.ui.zoom": "🔍 이미지를 클릭하면 1:1 픽셀로 확대됩니다",
-      "feat.ui.capKo": "한국어 UI — 라이트·다크 동시 미리보기, 프리셋·픽셀·EBDT 미러 제어, 실시간 호환성 알림 및 전용 검사 창",
-      "feat.ui.capEn": "English UI — 설정 창 언어 메뉴에서 재시작 없이 즉시 전환됩니다",
-      "feat.c1.t": "한눈에 보이는 상태 배너 & 실패 감지",
-      "feat.c1.d": "활성 픽셀 모드, 권한 상태, 정상 설치 경로 실행 여부, 적용 앱 수는 물론 호환성 문제 감지 시 즉시 경고 배너와 트레이 알림을 표시합니다.",
-      "feat.c2.t": "라이트 · 다크 동시 실시간 미리보기",
-      "feat.c2.d": "한글·영문·코드·컬러 이모지를 밝은 배경과 어두운 배경에 동시에 그려 모니터별 최적 농도를 바로 찾습니다.",
-      "feat.c3.t": "전용 EBDT 미러 & 진단 로그 검사 창",
-      "feat.c3.d": "단순 팝업이 아닌 Windows 11 스타일 모달 창으로 폰트별 EBDT 미러 상태와 쉬운 오류 코드 해설을 확인합니다.",
-      "feat.c4.t": "자동 저장과 0.001초 원상 복구",
-      "feat.c4.d": "모든 옵션은 %LOCALAPPDATA%\\saeot\\saeot.ini에 자동 저장되며, Ctrl+Alt+Shift+F12로 즉시 순정 복귀합니다.",
+      "feat.ui.zoom": "🔍 이미지를 클릭하면 1:1 픽셀로 확대됩니다 (사이트 다크/라이트 테마 연동)",
+      "feat.ui.capKo": "한국어 UI · 렌더링 & 미리보기 — 타이틀바 즉시 토글, 라이트·다크 동시 FreeType 미리보기(전용 기호·컬러 이모지), 기본 프리셋 및 앱 재시작 안내",
+      "feat.ui.capEn": "English UI · Rendering & Preview — 설정 창에서 재시작 없이 즉시 언어를 전환하며 모든 옵션을 실시간 미리봅니다",
+      "feat.ui.capFontSubKo": "한국어 UI · 폰트 교체 — 공통 스타일(Sans-serif·Serif·Fixed-width)과 N:1 대체 규칙, 등록 폰트(초록) / 미등록 폰트(붉은색) 즉각 구분",
+      "feat.ui.capFontSubEn": "English UI · Font Substitution — 공통 스타일 대표 글꼴 및 다중 원본→단일 대상 규칙의 실시간 등록(초록)/미등록(붉은색) 미리보기",
+      "feat.c1.t": "타이틀바 즉시 토글 & 한눈에 보이는 상태 배너",
+      "feat.c1.d": "상단 타이틀바에서 동작 상태와 새옷 끄기/켜기를 바로 전환하고, 활성 픽셀 모드·권한·정상 설치 경로·적용 앱 수를 한눈에 확인합니다.",
+      "feat.c2.t": "라이트 · 다크 동시 실시간 FreeType 미리보기",
+      "feat.c2.d": "한글·영문·코드·컬러 이모지·타 OS 전용 기호( ⌘ ⌥ ⌃ ⇧ · 닌텐도 · 펭귄)를 밝은 배경과 어두운 배경에 동시에 그려 최적 농도를 찾습니다.",
+      "feat.c3.t": "시스템 전역 폰트 교체 & 등록/미등록 색상 구분",
+      "feat.c3.d": "시스템 파일 무수정 런타임 훅으로 공통 스타일과 특정 폰트(N:1)를 교체하며, 설치 폰트는 초록·미설치 폰트는 붉은색 배경으로 즉시 안내합니다.",
+      "feat.c4.t": "채널별 원클릭 업데이트 & 0.001초 원상 복구",
+      "feat.c4.d": "Release(정식 최신 전용·베타 복귀 포함) / Beta(전 채널 최고 버전) 채널 업그레이드와 Ctrl+Alt+Shift+F12 즉시 순정 복귀를 지원합니다.",
 
       "feat.core.eyebrow": "CORE CAPABILITIES",
       "feat.core.title": "최신 Windows 11을 위해 처음부터 설계한 6가지 강점",
@@ -365,6 +377,14 @@
       "home.proof.c2.t": "macOS Fonts & Full-Color Emoji in cmd / pwsh",
       "home.proof.c2.d": "Targets only visible interactive console windows while keeping headless ConPTY hosts untouched.",
       "home.proof.c2.cap": "Left: Windows default conhost.exe / Right: saeot (variable Cascadia Mono + cell-fitted color emoji)",
+      "home.proof.c3.b": "Native WinUI 3 Settings",
+      "home.proof.c3.t": "Light & Dark Theme + Live FreeType Preview",
+      "home.proof.c3.d": "Control live status & titlebar pause toggle, dual Light/Dark previews (incl. Apple/Nintendo/Linux symbols), presets, diagnostics, and update channels in one modern window.",
+      "home.proof.c3.cap": "Windows 11 WinUI 3 Settings — Live FreeType preview, macOS Classic Grayscale default preset & automatic Light/Dark theme",
+      "home.proof.c4.b": "System-Wide Font Substitution",
+      "home.proof.c4.t": "Common Styles & Multi-Source (N:1) Replacement Rules",
+      "home.proof.c4.d": "Replace Sans-serif, Serif, Fixed-width, and specific fonts at runtime without editing Windows files — with green (installed) and red (missing) visual indicators.",
+      "home.proof.c4.cap": "WinUI 3 Font Substitution tab — live typeface preview with green (installed) vs. red (missing) visual highlights",
 
       "home.hub.eyebrow": "EXPLORE SAEOT",
       "home.hub.title": "Focused Pages — Dive Straight Into What You Need",
@@ -386,22 +406,26 @@
       // Features Page
       "feat.hero.t": "Everyday Typography Craft & Live Settings Control",
       "feat.hero.d": "Tune presets, pixel modes, EBDT bitmap bypass, and live diagnostics while watching real Light & Dark previews side by side.",
-      "feat.ui.eyebrow": "LIVE SETTINGS WINDOW",
-      "feat.ui.title": "Real-Time Visual Settings — No Manual Config Editing",
-      "feat.ui.sub": "Every slider and pixel option renders live through the FreeType engine and persists automatically across reboots.",
+      "feat.ui.eyebrow": "LIVE SETTINGS WINDOW · WINUI 3",
+      "feat.ui.title": "Modern WinUI 3 Settings — Zero Manual Config Editing",
+      "feat.ui.sub": "Automatically follows Windows 11 Light/Dark theme and brings live rendering previews, Font Substitution, EBDT mirrors, diagnostics, and updates into one native window.",
+      "feat.ui.viewRendering": "Rendering & Preview",
+      "feat.ui.viewFontSub": "Font Substitution",
       "feat.ui.ko": "Korean UI",
       "feat.ui.en": "English UI",
-      "feat.ui.zoom": "🔍 Click image to zoom to 1:1 native pixels",
-      "feat.ui.capKo": "Korean UI — live Light/Dark preview, presets, pixel & EBDT mirror controls, diagnostic alerts",
-      "feat.ui.capEn": "English UI — switch languages instantly inside Settings with zero restart",
-      "feat.c1.t": "At-a-Glance Status & Failure Alerts",
-      "feat.c1.d": "Track active pixel mode, privilege level, verified install path status, hooked app count, and live compatibility alerts in the top banner and tray.",
-      "feat.c2.t": "Simultaneous Light & Dark Preview",
-      "feat.c2.d": "Preview Hangul, Latin, monospace code, and color emoji on both light and dark surfaces in real time.",
-      "feat.c3.t": "Dedicated EBDT & Diagnostic Inspectors",
-      "feat.c3.d": "Windows 11-styled modal inspector windows show per-font EBDT mirror status and plain-language OS error explanations.",
-      "feat.c4.t": "Auto-Save & 0.001s Native Rollback",
-      "feat.c4.d": "Settings save to %LOCALAPPDATA%\\saeot\\saeot.ini automatically, with one-click reset and Ctrl+Alt+Shift+F12 rollback.",
+      "feat.ui.zoom": "🔍 Click image to zoom to 1:1 native pixels (syncs with site Light/Dark mode)",
+      "feat.ui.capKo": "Korean UI · Rendering & Preview — titlebar toggle, live Light/Dark FreeType preview (color emoji & cross-OS symbols), presets & restart notice",
+      "feat.ui.capEn": "English UI · Rendering & Preview — switch languages live inside Settings with zero restart and preview every option in real time",
+      "feat.ui.capFontSubKo": "Korean UI · Font Substitution — Common Style representative fonts & N:1 rules with green (installed) vs. red (missing) visual feedback",
+      "feat.ui.capFontSubEn": "English UI · Font Substitution — Common Styles and multi-source N:1 replacement rules with instant green (installed) / red (missing) status",
+      "feat.c1.t": "Titlebar Instant Toggle & Live Status Banner",
+      "feat.c1.d": "Pause or re-enable saeot right next to the live status pill in the titlebar while monitoring pixel mode, privileges, install status, and hooked app count.",
+      "feat.c2.t": "Simultaneous Light & Dark FreeType Preview",
+      "feat.c2.d": "Preview Hangul, Latin, monospace code, color emoji, and cross-OS symbols ( ⌘ ⌥ ⌃ ⇧, Nintendo, Linux Tux) side by side on Light & Dark surfaces.",
+      "feat.c3.t": "System-Wide Font Substitution (Green/Red Status)",
+      "feat.c3.d": "Replace Sans-serif/Serif/Fixed-width and custom N:1 font rules at runtime with zero OS edits — installed fonts show green backgrounds and missing fonts show red.",
+      "feat.c4.t": "Channel-Aware Updates & 0.001s Native Rollback",
+      "feat.c4.d": "Upgrade on Release (latest stable only, incl. switching back from Beta) or Beta (highest version across both channels), or press Ctrl+Alt+Shift+F12 to revert instantly.",
 
       "feat.core.eyebrow": "CORE CAPABILITIES",
       "feat.core.title": "Six Pillars Built for Modern Windows 11",
@@ -666,6 +690,7 @@
 
   let currentLang = getSaved("saeot_lang") || ((navigator.language || "").toLowerCase().startsWith("ko") ? "ko" : "en");
   let currentShotLang = currentLang;
+  let currentShotView = "rendering";
   let currentTheme = getSaved("saeot_theme") ||
     (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   let latestRelease = null;
@@ -703,22 +728,38 @@
     }
   }
 
-  function updateSettingsScreenshot(shotLang) {
-    currentShotLang = shotLang === "en" ? "en" : "ko";
+  function updateSettingsScreenshot(shotLang, shotView) {
+    if (shotLang === "en" || shotLang === "ko") currentShotLang = shotLang;
+    if (shotView === "rendering" || shotView === "fontsub") currentShotView = shotView;
+
+    const themeSuffix = currentTheme === "dark" ? "-dark" : "";
     const img = document.getElementById("settingsShotImg");
     const cap = document.getElementById("settingsShotCaption");
     const tabKo = document.getElementById("shotTabKo");
     const tabEn = document.getElementById("shotTabEn");
+    const viewRen = document.getElementById("shotViewRendering");
+    const viewFs = document.getElementById("shotViewFontSub");
     const dict = I18N[currentLang] || I18N.en;
 
+    const prefix = currentShotView === "fontsub" ? "fontsub" : "settings";
     if (img) {
-      img.src = currentShotLang === "en" ? "./assets/settings-en.png" : "./assets/settings-ko.png";
-      img.alt = currentShotLang === "en"
-        ? "saeot Windows 11 settings window (English UI)"
-        : "새옷 Windows 11 설정 창 (한국어 UI)";
+      img.src = `./assets/${prefix}-${currentShotLang}${themeSuffix}.png`;
+      img.width = 1632;
+      img.height = currentShotView === "fontsub" ? 1671 : 1281;
+      if (currentShotView === "fontsub") {
+        img.alt = currentShotLang === "en"
+          ? "saeot Windows 11 WinUI 3 Font Substitution tab (English UI)"
+          : "새옷 Windows 11 WinUI 3 폰트 교체 탭 (한국어 UI)";
+      } else {
+        img.alt = currentShotLang === "en"
+          ? "saeot Windows 11 WinUI 3 Rendering settings window (English UI)"
+          : "새옷 Windows 11 WinUI 3 렌더링 설정 창 (한국어 UI)";
+      }
     }
     if (cap) {
-      const capKey = currentShotLang === "en" ? "feat.ui.capEn" : "feat.ui.capKo";
+      const capKey = currentShotView === "fontsub"
+        ? (currentShotLang === "en" ? "feat.ui.capFontSubEn" : "feat.ui.capFontSubKo")
+        : (currentShotLang === "en" ? "feat.ui.capEn" : "feat.ui.capKo");
       cap.setAttribute("data-i18n", capKey);
       if (dict[capKey]) cap.innerHTML = dict[capKey];
     }
@@ -729,6 +770,24 @@
     if (tabEn) {
       tabEn.classList.toggle("active", currentShotLang === "en");
       tabEn.setAttribute("aria-selected", currentShotLang === "en" ? "true" : "false");
+    }
+    if (viewRen) {
+      viewRen.classList.toggle("active", currentShotView === "rendering");
+      viewRen.setAttribute("aria-selected", currentShotView === "rendering" ? "true" : "false");
+    }
+    if (viewFs) {
+      viewFs.classList.toggle("active", currentShotView === "fontsub");
+      viewFs.setAttribute("aria-selected", currentShotView === "fontsub" ? "true" : "false");
+    }
+
+    // Also sync WinUI 3 preview cards on index.html with current language & theme!
+    const homeSettingsImg = document.getElementById("homeSettingsImg");
+    if (homeSettingsImg) {
+      homeSettingsImg.src = `./assets/settings-${currentLang}${themeSuffix}.png`;
+    }
+    const homeFontSubImg = document.getElementById("homeFontSubImg");
+    if (homeFontSubImg) {
+      homeFontSubImg.src = `./assets/fontsub-${currentLang}${themeSuffix}.png`;
     }
   }
 
@@ -789,6 +848,7 @@
         ? "https://api.star-history.com/svg?repos=sky923/saeot&type=Date&theme=dark"
         : "https://api.star-history.com/svg?repos=sky923/saeot&type=Date";
     }
+    updateSettingsScreenshot();
   }
 
   function applyGitHubPayload(data) {
@@ -949,8 +1009,12 @@
 
     const tabKo = document.getElementById("shotTabKo");
     const tabEn = document.getElementById("shotTabEn");
-    if (tabKo) tabKo.addEventListener("click", () => updateSettingsScreenshot("ko"));
-    if (tabEn) tabEn.addEventListener("click", () => updateSettingsScreenshot("en"));
+    const viewRen = document.getElementById("shotViewRendering");
+    const viewFs = document.getElementById("shotViewFontSub");
+    if (tabKo) tabKo.addEventListener("click", () => updateSettingsScreenshot("ko", currentShotView));
+    if (tabEn) tabEn.addEventListener("click", () => updateSettingsScreenshot("en", currentShotView));
+    if (viewRen) viewRen.addEventListener("click", () => updateSettingsScreenshot(currentShotLang, "rendering"));
+    if (viewFs) viewFs.addEventListener("click", () => updateSettingsScreenshot(currentShotLang, "fontsub"));
 
     loadGitHubData();
   });

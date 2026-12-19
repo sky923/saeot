@@ -24,6 +24,7 @@ struct SaeotSemVer {
 struct UpdateCheckResult {
     bool               ok                 = false;
     bool               updateAvailable    = false;
+    bool               isChannelSwitch    = false; // True when on Release channel switching from a higher Beta build back to latest Release
     SaeotUpdateChannel channel            = kUpdateChannelRelease;
     bool               latestIsPreRelease = false;
     std::wstring       currentVersion;
@@ -68,15 +69,22 @@ SaeotSemVer ParseSemVer(const std::wstring& verStr) noexcept;
 int CompareSemVer(const SaeotSemVer& a, const SaeotSemVer& b) noexcept;
 
 // Pure offline parser for GitHub `/repos/sky923/saeot/releases` JSON array.
-// Channel filtering rules:
-//  - kUpdateChannelRelease: ONLY non-draft, stable (non-prerelease) releases.
-//  - kUpdateChannelBeta:    ALL non-draft releases (both stable & beta/prerelease), picking highest SemVer.
+// Channel filtering & comparison rules:
+//  - kUpdateChannelRelease: ONLY non-draft, stable (non-prerelease) releases are candidates.
+//      * If `currentVersion` is a stable release, `updateAvailable = (latest > current)`.
+//      * If `currentVersion` is a Beta/pre-release build (`isPreRelease` or `currentIsPreReleaseOverride`),
+//        ALWAYS sets `updateAvailable = true` whenever any stable release exists — even if the latest
+//        stable Release has a lower numeric version than the installed Beta (sets `isChannelSwitch = true`),
+//        so Beta users switching to the Release channel can always install the latest stable Release.
+//  - kUpdateChannelBeta:    ALL non-draft releases (both Release & Beta combined), picking the single
+//        highest SemVer across both channels; sets `updateAvailable = (latest > current)`.
 bool ParseGitHubReleasesJson(
     const std::string& jsonUtf8,
     const std::wstring& currentVersion,
     const std::wstring& archTag,
     UpdateCheckResult& outResult,
-    SaeotUpdateChannel channel = kUpdateChannelRelease);
+    SaeotUpdateChannel channel = kUpdateChannelRelease,
+    bool currentIsPreReleaseOverride = false);
 
 // Queries GitHub Releases over HTTPS (WinHTTP, system proxy aware) for a newer saeot release
 // on the specified update channel and persists the result to the local per-channel cache.

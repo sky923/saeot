@@ -632,6 +632,13 @@ code {
   margin-bottom: 18px;
 }
 
+.showcase-tab-groups {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .showcase-tabs {
   display: inline-flex;
   background: var(--bg-alt);
