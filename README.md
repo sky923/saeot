@@ -71,6 +71,7 @@ Download the installer for your architecture (`saeot-v1.7.5-win11-<arch>-setup.e
 | **Custom Path Silent** | `saeot-*-setup.exe /S /DIR="D:\Apps\saeot"` | Installs to custom folder and registers verified install path (`HKLM\SOFTWARE\saeot`) |
 | **CLI Control & Upgrade** | `saeot_cli status` / `channel <release\|beta>` / `upgrade` / `theme <auto\|light\|dark>` / `chromium-boost <off\|hanja\|all>` | Check live status, switch update channel (`release` stable-only default / `beta` latest revision), upgrade from GitHub Releases (SHA-256 verified), toggle theme or Chromium Hanja boost, or `install` / `uninstall` |
 | **Instant Native Rollback** | `Ctrl + Alt + Shift + F12` | Immediately reverts all processes to Windows 11 native ClearType in 0.001s |
+| **Manual Uninstall (No Uninstaller)** | [Step-by-Step Guide](docs/04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-한-땀-한-땀-수동-언인스톨-가이드) · [Web Guide ↗](https://sky923.github.io/saeot/download.html#manual-uninstall) | Remove every process, scheduled task, font shadow, ClearType/Avalon entry, and folder manually using only built-in Windows tools |
 
 ### 2) Build from Source (Developers)
 
@@ -129,7 +130,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | [docs/01-architecture.md](docs/01-architecture.md) | System architecture, Mermaid runtime sequence, and module breakdown *(KO)* |
 | [docs/02-macos-rendering-spec.md](docs/02-macos-rendering-spec.md) | 6-stage macOS rendering pipeline, symbol/multi-script fallback, and presets *(KO)* |
 | [docs/03-windows-font-apis.md](docs/03-windows-font-apis.md) | GDI / Uniscribe / DirectWrite / D2D / GDI+ hook map & Chrome/Edge CIG dual calibration *(KO)* |
-| [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md) | 7-layer safety architecture, mandatory exclusions, and 4 recovery paths *(KO)* |
+| [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md) | 7-layer safety architecture, mandatory exclusions, recovery paths & step-by-step manual uninstall guide *(KO)* |
 | [docs/05-build-and-deployment.md](docs/05-build-and-deployment.md) | Build & packaging pipeline, CLI reference, and troubleshooting *(KO)* |
 | [docs/06-changelog-and-worklog.md](docs/06-changelog-and-worklog.md) | Full release changelog & verification history *(KO)* |
 | [docs/07-color-emoji-rendering.md](docs/07-color-emoji-rendering.md) | Color emoji formats, `conhost.exe` hybrid rendering, and Win32 titlebar overlay spec *(KO)* |

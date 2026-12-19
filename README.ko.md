@@ -70,6 +70,7 @@ flowchart LR
 | **경로 지정 + 조용한 설치** | `saeot-*-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 경로에 설치 후 `HKLM\SOFTWARE\saeot` 공식 설치 경로 등록(설정 창에서 정상 설치 여부 표시) |
 | **CLI 제어 · 업그레이드** | `saeot_cli install` / `uninstall` / `channel <release\|beta>` / `upgrade` / `theme <auto\|light\|dark>` / `chromium-boost <off\|hanja\|all>` | 자동 시작 등록·제거, 업데이트 채널(`release` 안정 전용 / `beta` 최신 리비전) 선택 및 SHA-256 검증 자동 업그레이드, UI 다크/라이트 테마 및 크로미움 한자 보강 모드 전환 |
 | **긴급 순정 복구** | `Ctrl + Alt + Shift + F12` | 언제든 0.001초 내 Windows 11 기본 폰트 렌더링으로 즉시 복원 |
+| **언인스톨러 없이 수동 완전 제거** | [7단계 수동 제거 가이드](docs/04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-한-땀-한-땀-수동-언인스톨-가이드) · [웹 가이드 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall) | 언인스톨러나 `saeot_cli`를 전혀 쓰지 않고 Windows 기본 도구만으로 한 땀 한 땀 100% 수동 제거 |
 
 ### 2) 소스 빌드 (개발자용)
 
@@ -115,7 +116,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | [docs/01-architecture.md](docs/01-architecture.md) | 시스템 아키텍처, 런타임 시퀀스(Mermaid) 및 모듈 구성표 |
 | [docs/02-macos-rendering-spec.md](docs/02-macos-rendering-spec.md) | 6단계 macOS 렌더링 파이프라인, 심볼·다국어 글리프 해석 흐름 및 프리셋표 |
 | [docs/03-windows-font-apis.md](docs/03-windows-font-apis.md) | GDI·Uniscribe·DirectWrite·D2D·GDI+ 후킹 맵 및 Chrome/Edge CIG 이중 보정 흐름 |
-| [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md) | 7단계 안전 장치 흐름도, 제외 프로세스 및 4가지 순정 복구 경로 |
+| [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md) | 7단계 안전 장치 흐름도, 제외 프로세스, 순정 복구 경로 및 언인스톨러 없는 7단계 수동 완전 제거 가이드 |
 | [docs/05-build-and-deployment.md](docs/05-build-and-deployment.md) | 빌드·배포 파이프라인, 권한·CLI 레퍼런스, 브라우저 가이드 및 트러블슈팅 |
 | [docs/06-changelog-and-worklog.md](docs/06-changelog-and-worklog.md) | 버전별 전체 개발·버그 수정 이력 및 자동화 검증 결과 |
 | [docs/07-color-emoji-rendering.md](docs/07-color-emoji-rendering.md) | 4대 컬러 이모지 포맷, `conhost.exe` 및 레거시 Win32 타이틀바 오버레이 명세 |

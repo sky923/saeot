@@ -1085,6 +1085,15 @@ code {
   align-items: flex-start;
 }
 
+.term-card > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.term-card code {
+  overflow-wrap: anywhere;
+}
+
 .term-card.highlight {
   border-color: var(--amber-border);
   background: linear-gradient(180deg, var(--amber-soft), var(--card) 55%);

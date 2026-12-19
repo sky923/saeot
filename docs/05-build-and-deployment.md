@@ -67,6 +67,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | **시스템 패키지 제거** | `saeot_setup.exe /UNINSTALL` *(또는 Windows 설정 → 앱 제거)* | `saeot_cli uninstall` 실행 후 설치 파일·레지스트리·PATH·시작 메뉴 정리 |
 | **CLI 자동 시작 설치** | `saeot_cli install` | Task Scheduler(`/RL HIGHEST`) 자동 시작 등록 및 엔진·트레이 시작 |
 | **CLI 완전 제거 · 순정 복구** | `saeot_cli uninstall` | 자동 시작 해제, 프로세스 중지 및 Windows 11 순정 폰트 설정 복원 |
+| **언인스톨러 없이 수동 제거** | [7단계 수동 완전 제거 가이드](04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-한-땀-한-땀-수동-언인스톨-가이드) | 언인스톨러·`saeot_cli` 없이 Windows 기본 도구만으로 100% 수동 제거 |
 
 ---
 
@@ -92,4 +93,4 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | **업데이트 후 기존 실행 앱 미반영** | 업그레이드 완료 직후 표시되는 **재시작 필요 프로세스 목록**의 앱을 재시작하면 최신 훅 DLL이 즉시 적용됨 (`saeot_setup.exe`가 잠긴 DLL을 `.old.*`로 안전 핫스왑) |
 | **특정 앱 텍스트 이상 또는 제외 필요** | `%ProgramData%\saeot\saeot.ini` `[ExcludeProcesses]`에 `app.exe=1` 추가 |
 | **오류 원인 확인 및 로그 정리** | 설정 창 **[진단 로그...]** 전용 창에서 쉬운 오류 코드 해설 확인 및 초기화 (`%ProgramData%\saeot\logs\saeot_errors.jsonl`) |
-| **즉시 Windows 순정 복구** | `Ctrl + Alt + Shift + F12`, `saeot_cli uninstall`, 부팅 시 `Left Ctrl + Left Shift`, 또는 Windows 설정 → 앱 제거 |
+| **즉시 Windows 순정 복구 / 수동 제거** | `Ctrl + Alt + Shift + F12`, `saeot_cli uninstall`, Windows 설정 → 앱 제거, 또는 [언인스톨러 없는 7단계 수동 제거 가이드](04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-한-땀-한-땀-수동-언인스톨-가이드) |

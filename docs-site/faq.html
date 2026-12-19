@@ -144,7 +144,12 @@
 
           <details class="faq-item">
             <summary data-i18n="faq.q12.q">즉시 끄거나 흔적 없이 완전히 제거하려면 어떻게 하나요?</summary>
-            <div class="faq-body" data-i18n="faq.q12.a">언제든 <strong><code>Ctrl + Alt + Shift + F12</code></strong>로 0.001초 만에 Windows 11 순정 상태로 되돌릴 수 있습니다. 완전 제거는 관리자 PowerShell에서 <code>saeot_cli uninstall</code> 실행, Windows 설정 <strong>[앱 → 설치된 앱 → 새옷 제거]</strong>, 또는 설치 파일 <code>/UNINSTALL</code>로 자동 시작·<code>ebdt_cache</code>·ClearType 백업 레지스트리까지 깨끗하게 원복됩니다.</div>
+            <div class="faq-body" data-i18n="faq.q12.a">언제든 <strong><code>Ctrl + Alt + Shift + F12</code></strong>로 0.001초 만에 Windows 11 순정 상태로 되돌릴 수 있습니다. 완전 제거는 관리자 PowerShell에서 <code>saeot_cli uninstall</code> 실행, Windows 설정 <strong>[앱 → 설치된 앱 → 새옷 제거]</strong>, 또는 설치 파일 <code>/UNINSTALL</code>로 자동 시작·<code>ebdt_cache</code>·<code>unhint_cache</code>·ClearType 백업 레지스트리까지 깨끗하게 원복됩니다.</div>
+          </details>
+
+          <details class="faq-item">
+            <summary data-i18n="faq.q13.q">언인스톨러나 saeot_cli 없이 직접 한 땀 한 땀 수동으로 제거하려면 어떻게 하나요?</summary>
+            <div class="faq-body" data-i18n="faq.q13.a">새옷은 <code>C:\Windows\Fonts</code>·<code>gdi32.dll</code>·<code>dwrite.dll</code> 등 Windows 시스템 파일을 수정하지 않으며 커널 드라이버나 Windows SCM 서비스도 설치하지 않습니다. 언인스톨러 없이 직접 지우려면 ① <code>Ctrl+Alt+Shift+F12</code> 후 <code>saeot_svc.exe</code>·<code>saeot_tray.exe</code>·<code>saeot_helper32.exe</code> 종료 → ② 작업 스케줄러(<code>\saeot\SaeotService</code>·<code>SaeotTray</code>) 및 <code>HKCU\...\Run</code> 삭제 → ③ <code>HKCU\...\Fonts</code>의 <code>Saeot Symbols</code>/<code>(saeot)</code>/<code>\saeot\sym_fonts\</code> 항목 정리 및 <code>FontCache</code> 재시작 → ④ <code>cttune</code> 실행(또는 <code>native_registry_backup.ini</code> 기준 ClearType·<code>Avalon.Graphics</code> 복원) → ⑤ Firefox 사용 시 프로필의 <code>SAEOT-SYMBOLS-BEGIN</code>~<code>END</code> 블록 삭제 → ⑥ <code>HKLM\SOFTWARE\saeot</code>·<code>Uninstall\saeot</code>·<code>App Paths</code>·<code>HKCU\Software\saeot</code>·<code>AppUserModelId\saeot.Desktop</code>·시스템 <code>Path</code>·시작 메뉴 바로가기 삭제 → ⑦ <code>C:\Program Files\saeot</code>·<code>%ProgramData%\saeot</code>·<code>%LOCALAPPDATA%\saeot</code> 삭제 후 재부팅 순서로 100% 정리할 수 있습니다. 단계별 GUI 안내와 복사용 PowerShell 명령어는 <a href="./download.html#manual-uninstall">다운로드 페이지 7단계 수동 제거 가이드</a>에서 확인하세요.</div>
           </details>
         </div>
 

@@ -98,8 +98,20 @@ Yes! `saeot` selectively attaches only to visible `ConsoleWindowClass` windows (
 4. Please open a **Compatibility Report** on GitHub Issues with the relevant lines from `saeot_errors.jsonl`!
 
 #### 13. How do I pause or completely uninstall `saeot`?
-- **0.001s instant rollback**: Press **`Ctrl + Alt + Shift + F12`** at any time (or Tray → *Emergency Revert*).
-- **Complete clean uninstall**: Run `saeot_cli uninstall` (as Administrator), or uninstall via **Windows Settings → Apps → Installed apps → saeot**, or run `saeot-*-setup.exe /UNINSTALL`. This removes startup tasks, cleans `ebdt_cache` and `unhint_cache`, restores your backed-up native ClearType registry values, and leaves zero system changes behind.
+- **0.001s instant rollback**: Press **`Ctrl + Alt + Shift + F12`** at any time (or Tray → *Quit saeot completely*).
+- **Complete clean uninstall**: Run `saeot_cli uninstall` (as Administrator), or uninstall via **Windows Settings → Apps → Installed apps → saeot**, or run `saeot-*-setup.exe /UNINSTALL`. This removes startup tasks, cleans `ebdt_cache`, `unhint_cache`, and `sym_fonts`, restores your backed-up native ClearType registry values, and leaves zero system changes behind.
+
+#### 14. How do I manually uninstall `saeot` step-by-step without using the uninstaller or `saeot_cli`?
+`saeot` **never modifies Windows system files** (`C:\Windows\Fonts`, `gdi32.dll`, `dwrite.dll`) and installs **no kernel drivers or Windows SCM services**. You can remove every single piece manually with built-in Windows tools in 7 steps:
+1. **Stop processes** (Task Manager → Details): press `Ctrl+Alt+Shift+F12` if running, then terminate `saeot_svc.exe`, `saeot_tray.exe`, and `saeot_helper32.exe`.
+2. **Remove auto-start**: delete `\saeot\SaeotService` & `\saeot\SaeotTray` (and the `\saeot` folder) in Task Scheduler (`taskschd.msc`), plus `SaeotService` / `SaeotTray` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` if present.
+3. **Clean per-user symbol font shadows**: in `HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`, delete `"Saeot Symbols (TrueType)"` and any value referencing `(saeot)`, `[saeot]`, `\saeot\sym_fonts\`, or `saeot_symbols.ttf` (also check legacy `HKLM\...\Fonts` & `FontLink\SystemLink` if upgrading from v1.6.2–v1.6.5), then restart the **Windows Font Cache Service** (`FontCache`).
+4. **Restore native ClearType & `Avalon.Graphics`**: run Windows' built-in ClearType Text Tuner (`Win + R` → `cttune`), or restore your pre-install values from `%LOCALAPPDATA%\saeot\native_registry_backup.ini` into `HKCU\Control Panel\Desktop` and `HKCU\Software\Microsoft\Avalon.Graphics\DISPLAY*` (or delete the 6 saeot values under `Avalon.Graphics\DISPLAY*`).
+5. **Clean Firefox / Gecko profiles *(if used)***: remove only the `SAEOT-SYMBOLS-BEGIN` … `SAEOT-SYMBOLS-END` comment blocks from `chrome\userContent.css` and `user.js` inside `%APPDATA%\Mozilla\Firefox\Profiles\<profile>` (and Waterfox/LibreWolf/Floorp/Zen/Thunderbird if applicable).
+6. **Remove install metadata, `PATH` & Start Menu shortcut**: delete `HKLM\SOFTWARE\saeot`, `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\saeot`, `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\saeot_cli.exe`, `HKCU\Software\saeot`, and `HKCU\Software\Classes\AppUserModelId\saeot.Desktop`; remove `C:\Program Files\saeot` from Machine `Path`; delete `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk`.
+7. **Delete folders & reboot**: delete `C:\Program Files\saeot` (reboot first if any open app still holds `saeot_hook*.dll`), `%ProgramData%\saeot`, `%LOCALAPPDATA%\saeot`, and any `%TEMP%\saeot-*` staging folders, then reboot.
+
+See the complete step-by-step guide + copyable PowerShell commands in [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-한-땀-한-땀-수동-언인스톨-가이드) or on the [Website Manual Uninstall Guide ↗](https://sky923.github.io/saeot/download.html#manual-uninstall).
 
 ---
 
@@ -184,5 +196,17 @@ Chrome과 Edge의 웹 페이지 렌더러 프로세스는 Windows 커널의 **CI
 4. `saeot_errors.jsonl`의 관련 항목을 GitHub Issues에 제보해 주시면 빠르게 호환성을 개선합니다.
 
 #### 13. 즉시 끄거나 흔적 없이 완전히 제거하려면 어떻게 하나요?
-- **0.001초 즉시 복구**: 언제든 **`Ctrl + Alt + Shift + F12`**를 누르거나 트레이 → **긴급 순정 복구**를 클릭하세요.
-- **완전 제거**: 관리자 PowerShell에서 `saeot_cli uninstall` 실행, **Windows 설정 → 앱 → 설치된 앱 → 새옷(saeot) 제거**, 또는 설치 파일 `/UNINSTALL` 실행으로 자동 시작·`ebdt_cache`·`unhint_cache`·레지스트리를 원래 Windows 11 순정 상태로 깔끔하게 복원합니다.
+- **0.001초 즉시 복구**: 언제든 **`Ctrl + Alt + Shift + F12`**를 누르거나 트레이 → **새옷 완전히 끄기**를 클릭하세요.
+- **완전 제거**: 관리자 PowerShell에서 `saeot_cli uninstall` 실행, **Windows 설정 → 앱 → 설치된 앱 → 새옷(saeot) 제거**, 또는 설치 파일 `/UNINSTALL` 실행으로 자동 시작·`ebdt_cache`·`unhint_cache`·`sym_fonts`·레지스트리를 원래 Windows 11 순정 상태로 깔끔하게 복원합니다.
+
+#### 14. 언인스톨러나 `saeot_cli` 없이 직접 한 땀 한 땀 수동으로 제거하려면 어떻게 하나요?
+새옷은 **`C:\Windows\Fonts`, `gdi32.dll`, `dwrite.dll` 등 Windows 시스템 파일을 수정하지 않으며** 커널 드라이버나 Windows SCM 서비스도 설치하지 않습니다. 언인스톨러 없이 Windows 기본 도구만으로 아래 7단계를 순서대로 진행하면 100% 수동 제거할 수 있습니다.
+1. **프로세스 종료**: `Ctrl+Alt+Shift+F12` 입력 후 작업 관리자(세부 정보)에서 `saeot_svc.exe`, `saeot_tray.exe`, `saeot_helper32.exe` 종료.
+2. **자동 시작 제거**: 작업 스케줄러(`taskschd.msc`)에서 `\saeot\SaeotService`·`\saeot\SaeotTray` 작업 및 `\saeot` 폴더 삭제 + `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`의 `SaeotService`/`SaeotTray` 값 삭제.
+3. **사용자 폰트 섀도우 정리**: `HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`에서 `Saeot Symbols (TrueType)` 및 `(saeot)`/`[saeot]`/`\saeot\sym_fonts\`/`saeot_symbols.ttf` 항목 삭제(구버전 사용 시 `HKLM\...\Fonts`·`FontLink\SystemLink`도 확인) 후 **Windows Font Cache Service(`FontCache`)** 재시작.
+4. **ClearType · `Avalon.Graphics` 순정 복원**: `Win + R` → **`cttune`**(ClearType 텍스트 튜너) 실행 또는 `%LOCALAPPDATA%\saeot\native_registry_backup.ini`의 백업 값을 참고해 `HKCU\Control Panel\Desktop`과 `HKCU\Software\Microsoft\Avalon.Graphics\DISPLAY*` 복원/정리.
+5. **Firefox / Gecko 프로필 정리 *(사용 시)***: `%APPDATA%\Mozilla\Firefox\Profiles\<프로필>` 등의 `chrome\userContent.css`와 `user.js`에서 `SAEOT-SYMBOLS-BEGIN` ~ `SAEOT-SYMBOLS-END` 마커 구간만 삭제.
+6. **설치 레지스트리 · `PATH` · 바로가기 삭제**: `HKLM\SOFTWARE\saeot`, `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\saeot`, `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\saeot_cli.exe`, `HKCU\Software\saeot`, `HKCU\Software\Classes\AppUserModelId\saeot.Desktop` 삭제, 시스템 `Path`에서 `C:\Program Files\saeot` 제거, `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk` 삭제.
+7. **폴더 삭제 및 재부팅**: `C:\Program Files\saeot`*(DLL 잠금 시 재부팅 후 삭제)*, `%ProgramData%\saeot`, `%LOCALAPPDATA%\saeot`, `%TEMP%\saeot-*` 삭제 후 재부팅.
+
+각 단계의 상세 GUI 절차와 복사용 PowerShell 명령어는 [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-한-땀-한-땀-수동-언인스톨-가이드) 또는 [공식 사이트 수동 제거 가이드 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall)에서 확인할 수 있습니다.
