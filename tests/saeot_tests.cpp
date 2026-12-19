@@ -978,6 +978,22 @@ static void TestLiveHooksIntegration() {
     auto pSetAct  = hHook ? reinterpret_cast<FnSetStand>(GetProcAddress(hHook, "SaeotSetStandaloneActive")) : nullptr;
     auto pSetProc = hHook ? reinterpret_cast<FnSetStand>(GetProcAddress(hHook, "SaeotSetProcessEnabled")) : nullptr;
     auto pBroken  = hHook ? reinterpret_cast<FnIsBroken>(GetProcAddress(hHook, "SaeotIsCircuitBroken")) : nullptr;
+    using FnLoadFs = BOOL(WINAPI*)(LPCWSTR);
+    using FnClearFs = void(WINAPI*)();
+    auto pLoadFs  = hHook ? reinterpret_cast<FnLoadFs>(GetProcAddress(hHook, "SaeotTestLoadFontSubFile")) : nullptr;
+    auto pClearFs = hHook ? reinterpret_cast<FnClearFs>(GetProcAddress(hHook, "SaeotTestClearFontSubOverride")) : nullptr;
+
+    // Isolate Test 6 core rendering assertions from any active user font_sub.ini on this host!
+    std::wstring t6BlankFsIni;
+    if (pLoadFs) {
+        wchar_t td[MAX_PATH]{};
+        GetTempPathW(_countof(td), td);
+        t6BlankFsIni = std::wstring(td) + L"saeot_t6_blank_fs_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
+        FontSubstitutionSettings disabledFs{};
+        disabledFs.enabled = false;
+        SaveFontSubstitutionSettings(disabledFs, &t6BlankFsIni);
+        pLoadFs(t6BlankFsIni.c_str());
+    }
 
     IDWriteFactory* dwFac = nullptr;
     HRESULT hrDw = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&dwFac));
@@ -2563,6 +2579,8 @@ static void TestLiveHooksIntegration() {
         CHECK(pBroken() == FALSE, "SaeotSetProcessEnabled live toggle & SEH Circuit Breaker untouched (0 faults)");
     }
 
+    if (pClearFs) pClearFs();
+    if (!t6BlankFsIni.empty()) DeleteFileW(t6BlankFsIni.c_str());
     pShut();
     FreeLibrary(hHook);
 
@@ -4082,6 +4100,21 @@ static void TestSaeotSymbolsFontAndFallback() {
         auto pShut    = hHook ? reinterpret_cast<FnHookShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
         auto pSetAct  = hHook ? reinterpret_cast<FnSetBool>(GetProcAddress(hHook, "SaeotSetStandaloneActive")) : nullptr;
         auto pSetProc = hHook ? reinterpret_cast<FnSetBool>(GetProcAddress(hHook, "SaeotSetProcessEnabled")) : nullptr;
+        using FnLoadFs  = BOOL(WINAPI*)(LPCWSTR);
+        using FnClearFs = void(WINAPI*)();
+        auto pLoadFs  = hHook ? reinterpret_cast<FnLoadFs>(GetProcAddress(hHook, "SaeotTestLoadFontSubFile")) : nullptr;
+        auto pClearFs = hHook ? reinterpret_cast<FnClearFs>(GetProcAddress(hHook, "SaeotTestClearFontSubOverride")) : nullptr;
+
+        std::wstring t11BlankFsIni;
+        if (pLoadFs) {
+            wchar_t td[MAX_PATH]{};
+            GetTempPathW(_countof(td), td);
+            t11BlankFsIni = std::wstring(td) + L"saeot_t11_blank_fs_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
+            FontSubstitutionSettings disabledFs{};
+            disabledFs.enabled = false;
+            SaveFontSubstitutionSettings(disabledFs, &t11BlankFsIni);
+            pLoadFs(t11BlankFsIni.c_str());
+        }
 
         HMODULE hDw = LoadLibraryW(L"dwrite.dll");
         using FnDwCreate = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
@@ -4844,6 +4877,8 @@ static void TestSaeotSymbolsFontAndFallback() {
             }
             pSetProc(TRUE);
             pSetAct(FALSE);
+            if (pClearFs) pClearFs();
+            if (!t11BlankFsIni.empty()) DeleteFileW(t11BlankFsIni.c_str());
             pShut();
         }
         if (sh.IsValid() && !sh.IsReadOnly()) {
@@ -5633,6 +5668,8 @@ static void TestFontSubstitution() {
         bool hasCons    = IsFontInstalledOnSystem(L"Consolas");
         bool hasFake    = IsFontInstalledOnSystem(L"DefinitelyNotInstalledFont99999");
         auto hits       = SearchInstalledSystemFonts(L"Consol", 15);
+        auto allEmpty   = SearchInstalledSystemFonts(L"", 0);
+        bool allMatch   = (allEmpty.size() == allFonts.size());
         bool hitCons    = false;
         for (const auto& h : hits) {
             if (_wcsicmp(h.c_str(), L"Consolas") == 0) { hitCons = true; break; }
@@ -5652,8 +5689,8 @@ static void TestFontSubstitution() {
             ClassifyFontGenericStyle(L"Consolas", 0) == SaeotFontGenericStyle::FixedWidth &&
             ClassifyFontGenericStyle(L"UnknownCustomMono", FIXED_PITCH | FF_MODERN) == SaeotFontGenericStyle::FixedWidth;
 
-        CHECK(cleanList && hasArial && hasCons && !hasFake && hitCons && exclOk && classOk,
-              "Installed font catalog, autocomplete search, icon/emoji exclusion shield & generic style classifier");
+        CHECK(cleanList && allMatch && hasArial && hasCons && !hasFake && hitCons && exclOk && classOk,
+              "Installed font catalog (full empty-query list), autocomplete search, icon/emoji exclusion shield & generic style classifier");
     }
 
     // 3. Deterministic policy resolver (master toggle, common style toggle, rule priority, empty/uninstalled targets)
@@ -5786,6 +5823,7 @@ static void TestFontSubstitution() {
             const std::wstring gCalibri = queryGdiFaceW(L"Calibri");
             const std::wstring gCambria = queryGdiFaceW(L"Cambria");
             const std::wstring gMarlett = queryGdiFaceW(L"Marlett", SYMBOL_CHARSET);
+            const std::wstring gTermOem = queryGdiFaceW(L"Terminal", OEM_CHARSET);
 
             const bool gdiOk = loadedOverride &&
                 _wcsicmp(gArial.c_str(), L"Consolas") == 0 &&
@@ -5795,8 +5833,9 @@ static void TestFontSubstitution() {
                 _wcsicmp(gTimes.c_str(), L"Georgia") == 0 &&
                 _wcsicmp(gCalibri.c_str(), L"Calibri") == 0 &&
                 _wcsicmp(gCambria.c_str(), L"Cambria") == 0 &&
-                _wcsicmp(gMarlett.c_str(), L"Marlett") == 0;
-            CHECK(gdiOk, "Live GDI hooks substitute custom/uninstalled/ANSI/common fonts & preserve empty-target/uninstalled-target/SYMBOL defaults");
+                _wcsicmp(gMarlett.c_str(), L"Marlett") == 0 &&
+                _wcsicmp(gTermOem.c_str(), L"Terminal") == 0;
+            CHECK(gdiOk, "Live GDI hooks substitute custom/uninstalled/ANSI/common fonts & preserve empty/uninstalled/SYMBOL/OEM-Raster defaults");
 
             // DirectWrite live checks
             bool dwOk = false;

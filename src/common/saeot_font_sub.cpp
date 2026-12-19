@@ -750,7 +750,7 @@ std::vector<std::wstring> SearchInstalledSystemFonts(const std::wstring& query, 
     std::vector<std::wstring> names = EnumerateInstalledSystemFonts(false);
     std::wstring q = ToLowerW(TrimFontName(query));
     if (q.empty()) {
-        if (names.size() > maxResults) names.resize(maxResults);
+        if (maxResults > 0 && names.size() > maxResults) names.resize(maxResults);
         return names;
     }
 
@@ -770,10 +770,12 @@ std::vector<std::wstring> SearchInstalledSystemFonts(const std::wstring& query, 
     }
 
     std::vector<std::wstring> out;
-    out.reserve(std::min(maxResults, exact.size() + prefix.size() + contains.size()));
+    const size_t total = exact.size() + prefix.size() + contains.size();
+    const size_t limit = (maxResults > 0) ? std::min(maxResults, total) : total;
+    out.reserve(limit);
     auto appendUpTo = [&](const std::vector<std::wstring>& src) {
         for (const auto& s : src) {
-            if (out.size() >= maxResults) return;
+            if (out.size() >= limit) return;
             out.push_back(s);
         }
     };
@@ -842,7 +844,7 @@ SaeotFontGenericStyle ClassifyFontGenericStyle(const std::wstring& fontName, uin
 
     // 1. Exact & well-known Fixed-width / Monospace families
     static constexpr const wchar_t* kFixedExact[] = {
-        L"monospace", L"fixed", L"fixedsys", L"terminal", L"courier", L"courier new",
+        L"monospace", L"fixed", L"courier", L"courier new",
         L"consolas", L"cascadia mono", L"cascadia code", L"lucida console",
         L"jetbrains mono", L"fira code", L"fira mono", L"source code pro", L"hack",
         L"inconsolata", L"ubuntu mono", L"roboto mono", L"sf mono", L"menlo", L"monaco",
@@ -857,7 +859,7 @@ SaeotFontGenericStyle ClassifyFontGenericStyle(const std::wstring& fontName, uin
         if (low == f) return SaeotFontGenericStyle::FixedWidth;
     }
     static constexpr const wchar_t* kFixedSub[] = {
-        L"mono", L"code", L"console", L"terminal", L"courier", L"fixed",
+        L"mono", L"code", L"console", L"courier", L"fixed",
         L"typewriter", L"coding", L"고딕코딩", L"d2coding"
     };
     for (const wchar_t* sub : kFixedSub) {

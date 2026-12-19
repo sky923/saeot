@@ -1,0 +1,11 @@
+namespace SaeotWinUI
+{
+    [bindable]
+    [default_interface]
+    runtimeclass FontSuggestionItem : Windows.Foundation.IStringable
+    {
+        FontSuggestionItem(String name, String previewFontName);
+        String Name { get; };
+        Microsoft.UI.Xaml.Media.FontFamily PreviewFont { get; };
+    }
+}

@@ -3490,7 +3490,7 @@ static inline bool TryResolveGdiFontSub(
     const wchar_t* faceName, BYTE charSet, BYTE pitchAndFamily, std::wstring& outTarget)
 {
     if (!faceName || faceName[0] == L'\0' || faceName[0] == L'@') return false;
-    if (charSet == SYMBOL_CHARSET) return false;
+    if (charSet == SYMBOL_CHARSET || charSet == OEM_CHARSET) return false;
     auto& state = GetHookState();
     if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return false;
     const LONG gen = state.GetCurrentGeneration();

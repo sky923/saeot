@@ -1,9 +1,11 @@
 #pragma once
 #include "MainWindow.g.h"
+#include "FontSuggestionItem.h"
 #include "TrayBackend.h"
 
 #include <atomic>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace winrt::SaeotWinUI::implementation {
@@ -185,8 +187,11 @@ private:
                                   const std::wstring& fontName,
                                   bool isMono);
     void UpdateAllCommonStylePreviews();
+    void EnsureFontSuggestionCache();
     void PopulateAutoSuggestItems(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& box,
-                                  const std::wstring& query);
+                                  const std::wstring& query,
+                                  bool openWhenEmpty = false);
+    void AttachAutoSuggestOpenOnPointer(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& box);
     void HandleCommonStyleCommit(int which, const std::wstring& value);
     void RebuildFontSubRuleList();
     void ScheduleRebuildFontSubRuleList();
@@ -264,6 +269,9 @@ private:
     bool     m_fontSubRebuildQueued = false;
     ActiveFontChipEditor m_activeFontEditor{};
     winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox m_activeInlineEditorBox{ nullptr };
+    std::vector<winrt::SaeotWinUI::FontSuggestionItem> m_allFontSuggestionItems;
+    std::unordered_map<std::wstring, size_t> m_fontSuggestionIndexByLower;
+    size_t m_cachedSystemFontCount = 0;
 };
 
 } // namespace winrt::SaeotWinUI::implementation

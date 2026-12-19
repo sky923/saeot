@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cwctype>
+#include <unordered_map>
 
 using namespace winrt;
 using namespace winrt::Microsoft::UI;
@@ -69,6 +71,22 @@ std::wstring FormatTwoDecimals(float v) {
     wchar_t buf[32]{};
     swprintf_s(buf, L"%.2f", static_cast<double>(v));
     return buf;
+}
+
+std::wstring ToLowerFontKey(const std::wstring& s) {
+    std::wstring out = s;
+    std::transform(out.begin(), out.end(), out.begin(), [](wchar_t c) {
+        return static_cast<wchar_t>(std::towlower(c));
+    });
+    return out;
+}
+
+std::wstring ExtractSuggestionFontName(winrt::Windows::Foundation::IInspectable const& obj) {
+    if (!obj) return {};
+    if (auto item = obj.try_as<winrt::SaeotWinUI::FontSuggestionItem>()) {
+        return item.Name().c_str();
+    }
+    return winrt::unbox_value_or<winrt::hstring>(obj, L"").c_str();
 }
 
 struct ToneBrushes {
@@ -181,6 +199,12 @@ MainWindow::MainWindow() {
 
     // Wire backend window handle
     SetMainWindowHwnd(m_hwnd);
+
+    // Allow clicking Common Style font AutoSuggestBoxes (even when empty or already focused)
+    // to immediately reveal all registered system fonts rendered in their own typefaces.
+    AttachAutoSuggestOpenOnPointer(AsbCommonSans());
+    AttachAutoSuggestOpenOnPointer(AsbCommonSerif());
+    AttachAutoSuggestOpenOnPointer(AsbCommonMono());
 
     // Populate localized strings, theme, controls, and initial state
     RefreshLocalization();
@@ -1975,14 +1999,80 @@ void MainWindow::UpdateFontSubSaveStatusLine() {
     }
 }
 
-void MainWindow::PopulateAutoSuggestItems(AutoSuggestBox const& box, const std::wstring& query) {
-    if (!box) return;
-    auto matches = SearchInstalledSystemFonts(query, 25);
-    auto vec = winrt::single_threaded_observable_vector<IInspectable>();
-    for (const auto& name : matches) {
-        vec.Append(box_value(W2H(name)));
+void MainWindow::EnsureFontSuggestionCache() {
+    auto allFonts = EnumerateInstalledSystemFonts(false);
+    if (!m_allFontSuggestionItems.empty() && allFonts.size() == m_cachedSystemFontCount) {
+        return;
     }
+    m_allFontSuggestionItems.clear();
+    m_fontSuggestionIndexByLower.clear();
+    m_allFontSuggestionItems.reserve(allFonts.size());
+    m_fontSuggestionIndexByLower.reserve(allFonts.size());
+
+    for (const auto& name : allFonts) {
+        std::wstring previewName = ResolveCanonicalInstalledFontName(name);
+        if (previewName.empty()) previewName = name;
+        const size_t idx = m_allFontSuggestionItems.size();
+        m_allFontSuggestionItems.emplace_back(W2H(name), W2H(previewName));
+        m_fontSuggestionIndexByLower.emplace(ToLowerFontKey(name), idx);
+    }
+    m_cachedSystemFontCount = allFonts.size();
+}
+
+void MainWindow::PopulateAutoSuggestItems(AutoSuggestBox const& box, const std::wstring& query, bool openWhenEmpty) {
+    if (!box) return;
+    EnsureFontSuggestionCache();
+
+    const std::wstring trimmed = TrimFontName(query);
+    auto vec = winrt::single_threaded_observable_vector<IInspectable>();
+
+    if (trimmed.empty()) {
+        // When nothing is typed, show ALL fonts registered on the system!
+        for (const auto& item : m_allFontSuggestionItems) {
+            vec.Append(item);
+        }
+    } else {
+        auto matches = SearchInstalledSystemFonts(trimmed, 0);
+        for (const auto& name : matches) {
+            auto it = m_fontSuggestionIndexByLower.find(ToLowerFontKey(name));
+            if (it != m_fontSuggestionIndexByLower.end() && it->second < m_allFontSuggestionItems.size()) {
+                vec.Append(m_allFontSuggestionItems[it->second]);
+            } else {
+                std::wstring previewName = ResolveCanonicalInstalledFontName(name);
+                if (previewName.empty()) previewName = name;
+                vec.Append(winrt::SaeotWinUI::FontSuggestionItem(W2H(name), W2H(previewName)));
+            }
+        }
+    }
+
     box.ItemsSource(vec);
+    if (openWhenEmpty && trimmed.empty() && vec.Size() > 0) {
+        box.IsSuggestionListOpen(true);
+    }
+}
+
+void MainWindow::AttachAutoSuggestOpenOnPointer(AutoSuggestBox const& box) {
+    if (!box) return;
+    box.AddHandler(
+        UIElement::PointerPressedEvent(),
+        box_value(PointerEventHandler([this, box](IInspectable const&, PointerRoutedEventArgs const&) {
+            if (box.IsSuggestionListOpen()) return;
+            auto disp = m_dispatcher;
+            if (!disp) return;
+            disp.TryEnqueue([this, box]() {
+                try {
+                    if (box && !box.IsSuggestionListOpen()) {
+                        PopulateAutoSuggestItems(box, box.Text().c_str(), false);
+                        if (auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
+                            if (src.Size() > 0) {
+                                box.IsSuggestionListOpen(true);
+                            }
+                        }
+                    }
+                } catch (...) {}
+            });
+        })),
+        true);
 }
 
 void MainWindow::UpdateCommonStylePreview(
@@ -2056,24 +2146,24 @@ void MainWindow::OnCommonSansTextChanged(AutoSuggestBox const& sender, AutoSugge
     if (m_syncingUi) return;
     const std::wstring txt = sender.Text().c_str();
     if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
-        PopulateAutoSuggestItems(sender, txt);
+        PopulateAutoSuggestItems(sender, txt, /*openWhenEmpty=*/true);
     }
     HandleCommonStyleCommit(0, txt);
 }
 void MainWindow::OnCommonSansSuggestionChosen(AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
     if (m_syncingUi) return;
-    const std::wstring chosen = unbox_value_or<hstring>(args.SelectedItem(), L"").c_str();
+    const std::wstring chosen = ExtractSuggestionFontName(args.SelectedItem());
     HandleCommonStyleCommit(0, chosen);
 }
 void MainWindow::OnCommonSansQuerySubmitted(AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
     if (m_syncingUi) return;
     const std::wstring txt = args.ChosenSuggestion()
-        ? std::wstring(unbox_value_or<hstring>(args.ChosenSuggestion(), L"").c_str())
+        ? ExtractSuggestionFontName(args.ChosenSuggestion())
         : std::wstring(args.QueryText().c_str());
     HandleCommonStyleCommit(0, txt);
 }
 void MainWindow::OnCommonSansGotFocus(IInspectable const&, RoutedEventArgs const&) {
-    PopulateAutoSuggestItems(AsbCommonSans(), AsbCommonSans().Text().c_str());
+    PopulateAutoSuggestItems(AsbCommonSans(), AsbCommonSans().Text().c_str(), /*openWhenEmpty=*/true);
 }
 void MainWindow::OnCommonSansLostFocus(IInspectable const&, RoutedEventArgs const&) {
     if (m_syncingUi) return;
@@ -2091,24 +2181,24 @@ void MainWindow::OnCommonSerifTextChanged(AutoSuggestBox const& sender, AutoSugg
     if (m_syncingUi) return;
     const std::wstring txt = sender.Text().c_str();
     if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
-        PopulateAutoSuggestItems(sender, txt);
+        PopulateAutoSuggestItems(sender, txt, /*openWhenEmpty=*/true);
     }
     HandleCommonStyleCommit(1, txt);
 }
 void MainWindow::OnCommonSerifSuggestionChosen(AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
     if (m_syncingUi) return;
-    const std::wstring chosen = unbox_value_or<hstring>(args.SelectedItem(), L"").c_str();
+    const std::wstring chosen = ExtractSuggestionFontName(args.SelectedItem());
     HandleCommonStyleCommit(1, chosen);
 }
 void MainWindow::OnCommonSerifQuerySubmitted(AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
     if (m_syncingUi) return;
     const std::wstring txt = args.ChosenSuggestion()
-        ? std::wstring(unbox_value_or<hstring>(args.ChosenSuggestion(), L"").c_str())
+        ? ExtractSuggestionFontName(args.ChosenSuggestion())
         : std::wstring(args.QueryText().c_str());
     HandleCommonStyleCommit(1, txt);
 }
 void MainWindow::OnCommonSerifGotFocus(IInspectable const&, RoutedEventArgs const&) {
-    PopulateAutoSuggestItems(AsbCommonSerif(), AsbCommonSerif().Text().c_str());
+    PopulateAutoSuggestItems(AsbCommonSerif(), AsbCommonSerif().Text().c_str(), /*openWhenEmpty=*/true);
 }
 void MainWindow::OnCommonSerifLostFocus(IInspectable const&, RoutedEventArgs const&) {
     if (m_syncingUi) return;
@@ -2126,24 +2216,24 @@ void MainWindow::OnCommonMonoTextChanged(AutoSuggestBox const& sender, AutoSugge
     if (m_syncingUi) return;
     const std::wstring txt = sender.Text().c_str();
     if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
-        PopulateAutoSuggestItems(sender, txt);
+        PopulateAutoSuggestItems(sender, txt, /*openWhenEmpty=*/true);
     }
     HandleCommonStyleCommit(2, txt);
 }
 void MainWindow::OnCommonMonoSuggestionChosen(AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
     if (m_syncingUi) return;
-    const std::wstring chosen = unbox_value_or<hstring>(args.SelectedItem(), L"").c_str();
+    const std::wstring chosen = ExtractSuggestionFontName(args.SelectedItem());
     HandleCommonStyleCommit(2, chosen);
 }
 void MainWindow::OnCommonMonoQuerySubmitted(AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
     if (m_syncingUi) return;
     const std::wstring txt = args.ChosenSuggestion()
-        ? std::wstring(unbox_value_or<hstring>(args.ChosenSuggestion(), L"").c_str())
+        ? ExtractSuggestionFontName(args.ChosenSuggestion())
         : std::wstring(args.QueryText().c_str());
     HandleCommonStyleCommit(2, txt);
 }
 void MainWindow::OnCommonMonoGotFocus(IInspectable const&, RoutedEventArgs const&) {
-    PopulateAutoSuggestItems(AsbCommonMono(), AsbCommonMono().Text().c_str());
+    PopulateAutoSuggestItems(AsbCommonMono(), AsbCommonMono().Text().c_str(), /*openWhenEmpty=*/true);
 }
 void MainWindow::OnCommonMonoLostFocus(IInspectable const&, RoutedEventArgs const&) {
     if (m_syncingUi) return;
@@ -2355,8 +2445,13 @@ UIElement MainWindow::BuildInlineFontEditorControl(
     const std::wstring& initialText)
 {
     AutoSuggestBox box;
-    box.MinWidth(190);
-    box.MaxWidth(280);
+    box.MinWidth(210);
+    box.MaxWidth(300);
+    box.TextMemberPath(L"Name");
+    box.MaxSuggestionListHeight(320);
+    if (auto tmpl = RootGrid().Resources().TryLookup(box_value(L"FontSuggestionItemTemplate")).try_as<DataTemplate>()) {
+        box.ItemTemplate(tmpl);
+    }
     box.PlaceholderText(W2H(i18n::Tr("gui.fontsub.input_placeholder")));
     box.Text(W2H(initialText));
     box.VerticalAlignment(VerticalAlignment::Center);
@@ -2365,14 +2460,16 @@ UIElement MainWindow::BuildInlineFontEditorControl(
 
     struct InlineState {
         bool committed = false;
+        bool lostFocusTimerRunning = false;
     };
     auto st = std::make_shared<InlineState>();
 
-    PopulateAutoSuggestItems(box, initialText);
+    PopulateAutoSuggestItems(box, initialText, false);
+    AttachAutoSuggestOpenOnPointer(box);
 
     box.TextChanged([this](AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
         if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
-            PopulateAutoSuggestItems(sender, sender.Text().c_str());
+            PopulateAutoSuggestItems(sender, sender.Text().c_str(), /*openWhenEmpty=*/true);
         }
     });
 
@@ -2380,7 +2477,7 @@ UIElement MainWindow::BuildInlineFontEditorControl(
         if (st->committed) return;
         st->committed = true;
         const std::wstring txt = args.ChosenSuggestion()
-            ? std::wstring(unbox_value_or<hstring>(args.ChosenSuggestion(), L"").c_str())
+            ? ExtractSuggestionFontName(args.ChosenSuggestion())
             : std::wstring(args.QueryText().c_str());
         CommitActiveChipEditorValue(ed, txt);
         ScheduleRebuildFontSubRuleList();
@@ -2397,14 +2494,28 @@ UIElement MainWindow::BuildInlineFontEditorControl(
     });
 
     box.LostFocus([this, box, ed, st](IInspectable const&, RoutedEventArgs const&) {
-        if (st->committed) return;
-        // Brief deferral so clicking a suggestion item inside the popup delivers QuerySubmitted first.
+        if (st->committed || st->lostFocusTimerRunning) return;
+        st->lostFocusTimerRunning = true;
+        // Wait while the suggestion list popup is open (e.g. user dragging scrollbar thumb
+        // across all installed fonts or clicking an item so QuerySubmitted runs first).
         DispatcherTimer t;
-        t.Interval(std::chrono::milliseconds(110));
+        t.Interval(std::chrono::milliseconds(115));
         t.Tick([this, t, box, ed, st](auto&&, auto&&) {
+            if (st->committed || m_activeInlineEditorBox != box) {
+                t.Stop();
+                st->lostFocusTimerRunning = false;
+                return;
+            }
+            if (box.FocusState() != FocusState::Unfocused) {
+                t.Stop();
+                st->lostFocusTimerRunning = false;
+                return;
+            }
+            if (box.IsSuggestionListOpen()) {
+                return; // Keep waiting while user interacts with the open dropdown popup!
+            }
             t.Stop();
-            if (st->committed) return;
-            if (box.FocusState() != FocusState::Unfocused) return;
+            st->lostFocusTimerRunning = false;
             st->committed = true;
             CommitActiveChipEditorValue(ed, box.Text().c_str());
             ScheduleRebuildFontSubRuleList();
@@ -2412,11 +2523,15 @@ UIElement MainWindow::BuildInlineFontEditorControl(
         t.Start();
     });
 
+    const bool openInitially = TrimFontName(initialText).empty();
     auto disp = m_dispatcher;
     if (disp) {
-        disp.TryEnqueue([box]() {
+        disp.TryEnqueue([box, openInitially]() {
             try {
                 box.Focus(FocusState::Programmatic);
+                if (openInitially) {
+                    box.IsSuggestionListOpen(true);
+                }
             } catch (...) {}
         });
     }

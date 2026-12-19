@@ -9,6 +9,17 @@
     </Window.SystemBackdrop>
 
     <Grid x:Name="RootGrid" SizeChanged="OnRootGridSizeChanged">
+        <Grid.Resources>
+            <DataTemplate x:Key="FontSuggestionItemTemplate" x:DataType="local:FontSuggestionItem">
+                <TextBlock Text="{x:Bind Name}"
+                           FontFamily="{x:Bind PreviewFont}"
+                           FontSize="15"
+                           TextTrimming="CharacterEllipsis"
+                           Padding="0,3"
+                           VerticalAlignment="Center"
+                           ToolTipService.ToolTip="{x:Bind Name}" />
+            </DataTemplate>
+        </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="44" />
             <RowDefinition Height="*" />
@@ -496,6 +507,9 @@
                                                             Click="OnClearCommonSansClick" Visibility="Collapsed" />
                                                 </Grid>
                                                 <AutoSuggestBox x:Name="AsbCommonSans" HorizontalAlignment="Stretch"
+                                                                TextMemberPath="Name"
+                                                                MaxSuggestionListHeight="320"
+                                                                ItemTemplate="{StaticResource FontSuggestionItemTemplate}"
                                                                 TextChanged="OnCommonSansTextChanged"
                                                                 SuggestionChosen="OnCommonSansSuggestionChosen"
                                                                 QuerySubmitted="OnCommonSansQuerySubmitted"
@@ -526,6 +540,9 @@
                                                             Click="OnClearCommonSerifClick" Visibility="Collapsed" />
                                                 </Grid>
                                                 <AutoSuggestBox x:Name="AsbCommonSerif" HorizontalAlignment="Stretch"
+                                                                TextMemberPath="Name"
+                                                                MaxSuggestionListHeight="320"
+                                                                ItemTemplate="{StaticResource FontSuggestionItemTemplate}"
                                                                 TextChanged="OnCommonSerifTextChanged"
                                                                 SuggestionChosen="OnCommonSerifSuggestionChosen"
                                                                 QuerySubmitted="OnCommonSerifQuerySubmitted"
@@ -556,6 +573,9 @@
                                                             Click="OnClearCommonMonoClick" Visibility="Collapsed" />
                                                 </Grid>
                                                 <AutoSuggestBox x:Name="AsbCommonMono" HorizontalAlignment="Stretch"
+                                                                TextMemberPath="Name"
+                                                                MaxSuggestionListHeight="320"
+                                                                ItemTemplate="{StaticResource FontSuggestionItemTemplate}"
                                                                 TextChanged="OnCommonMonoTextChanged"
                                                                 SuggestionChosen="OnCommonMonoSuggestionChosen"
                                                                 QuerySubmitted="OnCommonMonoQuerySubmitted"

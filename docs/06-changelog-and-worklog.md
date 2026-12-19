@@ -1649,3 +1649,22 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 112/112 PASS · x86 112/112 PASS** — `[Test 13]` Font Substitution 6개 통합 시나리오(실제 GDI + DirectWrite `FindFamilyName`/`CreateTextFormat`/`FontSet`/`FontSet1`/`GdiInterop` + 즉시 복귀) 포함 전 항목 통과 |
 | **WinUI 3 `'폰트 교체'` 탭 실화면 시각 검증** | `--standalone-preview --page=fontsub` 실실행 캡처에서 공통 스타일 3종 실시간 미리보기, 다중 원본 인덱스(`[0]`/`[1]`/`[2]`) 칩·우측상단 `×`·`+`·세로 미리보기, 미설치 폰트 안내, 빈 대상 기본값 안내, 하단 고정 바 정상 표시 확인 |
 | **CLI `fontsub` & WPF(`.NET 4.8`) 호환성 검증** | `saeot_cli fontsub` 전 명령 왕복 저장/조회 성공 및 신규 `saeot_hook64.dll` 로드 상태에서 `.NET 4.8` WPF 창 렌더링 `WPF_COMPAT_OK=1` 확인 |
+
+---
+
+## 68. v1.8.0-beta.2 `'폰트 교체'` 전체 시스템 폰트 드롭다운 · 각 폰트 서체 직접 미리보기 및 OEM 래스터 폰트 보호 (`2026-12-19`)
+
+### 68.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **빈 입력 시 전체 시스템 폰트 표시** | `SearchInstalledSystemFonts(query, 0)`에서 `maxResults == 0`을 무제한으로 지원하고, `'폰트 교체'` 탭의 공통 스타일 입력창(3종) 및 특정 폰트 대체 규칙 인라인 입력창 모두 아무것도 입력하지 않은 상태(포커스·클릭·`+` 버튼·텍스트 전체 삭제)에서 시스템에 등록된 모든 폰트를 스크롤 가능한 드롭다운(`MaxSuggestionListHeight=320`)으로 즉시 제시 | `src/common/saeot_font_sub.cpp`, `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp` |
+| **드롭다운 목록 각 항목에 해당 폰트 서체 적용** | WinRT `FontSuggestionItem`(`IStringable`, 지연 `FontFamily` 생성 + 캐시)과 컴파일된 `{x:Bind}` `DataTemplate`(`FontSuggestionItemTemplate`)을 도입해 UI 가상화를 유지하면서 드롭다운의 모든 폰트 이름을 해당 폰트 자체의 서체(`FontFamily`)로 렌더링. 인라인 칩 편집기에서 170+개 폰트 목록 스크롤바 드래그 중 조기 포커스 이탈 커밋이 발생하지 않도록 `IsSuggestionListOpen()` 보호 보강 | `src/ui/FontSuggestionItem.idl`, `src/ui/FontSuggestionItem.h`, `src/ui/FontSuggestionItem.cpp`, `src/ui/SaeotWinUI.vcxproj`, `src/ui/App.xaml.h`, `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp` |
+| **`OEM_CHARSET` 래스터 폰트 보호 & 테스트 격리** | 공통 스타일 `Fixed-width` 활성 상태에서도 `conhost.exe`의 비트맵 래스터 폰트(`Terminal`/`Fixedsys`, `OEM_CHARSET`)가 의도치 않게 치환되지 않도록 `gdi_hook.cpp` 및 분류기 보호 추가. `[Test 6]`/`[Test 11]`이 호스트의 활성 `font_sub.ini`에 영향받지 않도록 격리하고 `[Test 13]`에 빈 쿼리 전체 카탈로그·`OEM_CHARSET` 회귀 검증 추가 | `src/hook/gdi_hook.cpp`, `src/common/saeot_font_sub.cpp`, `tests/saeot_tests.cpp` |
+
+### 68.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 112/112 PASS · x86 112/112 PASS** (실제 호스트에 `Fixed-width = Cascadia Code` 활성 상태 포함 전 항목 통과) |
+| **WinUI 3 `'폰트 교체'` 드롭다운 실화면 검증** | 빈 입력창 클릭 시 전체 등록 폰트(173종, `Arial Black`, `Bahnschrift` 웨이트별, `Jetendard`, `Lucida Console`, `Malgun Gothic` 등)가 각 항목 자체 서체로 즉시 렌더링·스크롤됨을 실화면 캡처로 확인 |
