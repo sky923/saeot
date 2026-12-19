@@ -3544,6 +3544,7 @@ static void TestConcurrencyAndReentrancyHardening() {
             "gui.nav.rendering", "gui.nav.ebdt", "gui.nav.diag", "gui.nav.updates", "gui.nav.updates_tip_avail", "gui.nav.general",
             "gui.sec.preview", "gui.sec.rendering", "gui.sec.tuning", "gui.sec.features", "gui.sec.appearance",
             "gui.status.active_short", "gui.status.paused_short", "gui.status.stopped_short",
+            "gui.rendering.restart_notice", "gui.fontsub.restart_notice",
             "gui.tuning.subtitle",
             "gui.tuning.stem.title", "gui.tuning.stem.desc",
             "gui.tuning.gamma.title", "gui.tuning.gamma.desc",

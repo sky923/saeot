@@ -1687,3 +1687,24 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 113/113 PASS · x86 113/113 PASS** (실제 Windows `fontext.dll` 다이얼로그 `#1004` 렌더링·타이틀바 오버레이·SEH 오류 0건 포함) |
 | **헤드리스 `dllhost.exe` 무간섭 확인** | `saeot_cli diagnose dllhost`에서 실행 중인 백그라운드 4개 인스턴스 모두 `HEADLESS` / `0 hooked` 유지 확인 |
+
+---
+
+## 70. v1.8.0 정식 릴리스 — 앱 재시작/재부팅 안내 · 폰트 교체 등록/미등록 색상 표시 · 타이틀바 토글 배치 및 `master` 안정 승격 (`2026-12-20`)
+
+### 70.1 핵심 변경 요약
+`v1.8.0-beta.1~beta.3`에서 검증된 **시스템 전역 폰트 교체(Font Substitution)** · **전체 시스템 폰트 서체 직접 미리보기 드롭다운** · **시스템 폰트 설치 프로그레스 창(`dllhost.exe` 선별 지원)** · **언인스톨러 없는 7단계 수동 제거 가이드**에 더해 아래 3가지 WinUI 3 UX 개선을 반영하고 `master` 브랜치 정식 릴리스(`v1.8.0`)로 승격했습니다:
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **재시작·재부팅 필요 안내 명시** | **렌더링 설정** 탭의 렌더링 프로파일 카드 하단과 **폰트 교체** 탭 상단에 라이트/다크 테마 대응 인포 배너를 추가하고, 설정 저장·폰트 교체 저장 트레이 알림에도 *"이미 실행 중인 일부 앱(브라우저·WinUI·탐색기 등)은 변경 효과를 완전히 반영하기 위해 앱을 다시 시작하거나 시스템 재부팅이 필요할 수 있습니다"* 안내를 명시 (`KO`/`EN` 동시 지원) | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang`, `tests/saeot_tests.cpp` |
+| **폰트 교체 등록(초록) / 미등록(붉은색) 색상 구분** | 공통 스타일 대표 폰트 카드·미리보기 박스, 특정 폰트 대체 규칙의 원본/대상 폰트 칩 및 각 미리보기 행 모두 시스템 설치 여부를 실시간 판정해 등록된 폰트는 **초록색 계열(`Emerald`) 배경·테두리**, 미등록 폰트는 **붉은색 계열(`Red`) 배경·테두리**로 즉각 구분(비어 있을 때는 중립 배경 유지) | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp` |
+| **`새옷 끄기` 버튼을 `동작 중` 배지 옆 타이틀바로 이동** | 하단 액션 바에 있던 `BtnToggleActive`(`새옷 끄기` / `엔진 시작 및 새옷 켜기`)를 상단 타이틀바 `TitleStatusPill`(`● 동작 중`) 바로 오른쪽으로 이동해 언제든 한눈에 상태 확인과 즉각 전환이 가능하도록 개편. `AppWindow().TitleBar().ExtendsContentIntoTitleBar(true)` + `SetDragRectangles`로 버튼 영역은 100% 클릭 가능(`HTCLIENT`)하면서 좌우 타이틀바는 정상 드래그(`HTCAPTION`) 유지, 초기 포커스 링 제거(`TabIndex="99"`) 및 하단 `설정 저장 및 적용` 버튼을 Accent 스타일로 승격 | `src/ui/pch.h`, `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp` |
+| **정식 `v1.8.0` 버전 승격 및 문서·웹페이지 갱신** | `SAEOT_FULL_VERSION_W`/`SaeotWinUI.vcxproj`/`build.ps1`을 안정 채널 `1.8.0`(`release`)으로 승격하고 `README.md`, `README.ko.md`, `docs/05-build-and-deployment.md`, `docs-site/` 전체 폴백 버전 표기 갱신 | `src/common/saeot_shared.h`, `src/ui/SaeotWinUI.vcxproj`, `scripts/build.ps1`, `README.md`, `README.ko.md`, `docs/05-build-and-deployment.md`, `docs-site/*` |
+
+### 70.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 113/113 PASS · x86 113/113 PASS** (`[Test 10]` 신규 재시작 안내 i18n 키 검증 포함 전 항목 0 실패) |
+| **타이틀바 `WM_NCHITTEST` & 실화면 시각 검증** | `DPI=144` 실창 스캔에서 타이틀바 좌측(`40..320dp`)·우측(`520..760dp`)은 `HTCAPTION(2)`, `BtnToggleActive`(`360..480dp`)는 `HTCLIENT(1)` 확인. 렌더링 탭·폰트 교체 탭 실화면 캡처로 인포 배너·초록/붉은색 폰트 구분·타이틀바 버튼 정렬 및 포커스 링 부재 최종 확인 |

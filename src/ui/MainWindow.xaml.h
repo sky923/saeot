@@ -24,6 +24,8 @@ struct MainWindow : MainWindowT<MainWindow> {
     // Responsive resize & Navigation events
     void OnRootGridSizeChanged(winrt::Windows::Foundation::IInspectable const&,
                                winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
+    void OnTitleBarInteractiveSizeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                          winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
     void OnContentHostSizeChanged(winrt::Windows::Foundation::IInspectable const&,
                                   winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
     void OnNavSelectionChanged(winrt::Microsoft::UI::Xaml::Controls::NavigationView const&,
@@ -164,6 +166,8 @@ struct MainWindow : MainWindowT<MainWindow> {
 private:
     HWND GetHwnd() const noexcept;
     void ConfigureWindowChrome();
+    void UpdateTitleBarPassthroughRegions();
+    void ScheduleTitleBarPassthroughUpdate();
     void ApplyResponsiveLayout(double contentWidth);
     void SelectPage(saeot::ui::UiNavPage page);
     void SyncControlsFromEditingConfig();
@@ -182,7 +186,9 @@ private:
         size_t srcIdx   = 0;
     };
     void SyncFontSubFromBackend(bool forceResetDraft);
-    void UpdateCommonStylePreview(winrt::Microsoft::UI::Xaml::Controls::TextBlock const& previewTb,
+    void UpdateCommonStylePreview(winrt::Microsoft::UI::Xaml::Controls::Border const& cardBorder,
+                                  winrt::Microsoft::UI::Xaml::Controls::Border const& previewBorder,
+                                  winrt::Microsoft::UI::Xaml::Controls::TextBlock const& previewTb,
                                   winrt::Microsoft::UI::Xaml::Controls::Button const& clearBtn,
                                   const std::wstring& fontName,
                                   bool isMono);

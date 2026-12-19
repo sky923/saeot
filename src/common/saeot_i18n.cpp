@@ -152,10 +152,10 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.reset.title"]    = L"기본값으로 초기화 완료";
     m["balloon.reset.msg"]      = L"모든 폰트·픽셀 렌더링 설정이 기본값(macOS Classic Grayscale)으로 복원되었습니다.";
     m["balloon.saved.title"]    = L"설정 저장 및 적용 완료";
-    m["balloon.saved.msg"]      = L"현재 폰트 설정이 저장되어 다시 실행해도 그대로 유지됩니다.";
+    m["balloon.saved.msg"]      = L"렌더링 스타일 설정이 저장되어 적용되었습니다. 이미 실행 중인 앱은 다시 시작하거나 시스템 리부팅 후 완전히 반영될 수 있습니다.";
     m["balloon.fontsub_saved.title"]   = L"폰트 교체 설정 저장 및 적용 완료";
-    m["balloon.fontsub_saved.msg_on"]  = L"폰트 교체 설정이 저장되어 시스템 전반에 즉시 적용되었습니다. (공통 스타일: %s, 규칙: %zu개)";
-    m["balloon.fontsub_saved.msg_off"] = L"폰트 교체 설정이 저장되었습니다. (현재 비활성화 상태 — 시스템 기본 폰트 유지)";
+    m["balloon.fontsub_saved.msg_on"]  = L"폰트 교체 설정이 적용되었습니다 (공통 스타일: %s, 규칙: %zu개). 교체 효과를 위해 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
+    m["balloon.fontsub_saved.msg_off"] = L"폰트 교체 설정이 저장되었습니다(비활성화). 이미 실행 중인 앱은 다시 시작하거나 시스템 리부팅 후 기본 폰트로 완전히 돌아갈 수 있습니다.";
     m["balloon.ebdt_refreshed.title"] = L"EBDT 미러 캐시 갱신 완료";
     m["balloon.ebdt_refreshed.msg"]   = L"설치된 시스템 EBDT 폰트 미러 %zu/%zu개가 최신 상태로 갱신·검증되었습니다.";
     m["balloon.diag.title"]           = L"호환성 문제 감지됨";
@@ -185,7 +185,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.banner.version"]     = L"v%s · Release";
     m["gui.banner.version_beta"]= L"v%s · Beta";
     m["gui.banner.inactive"]    = L"비활성 — Windows 기본 폰트 사용 중";
-    m["gui.banner.stopped"]     = L"백그라운드 엔진 미실행 — 아래 버튼을 눌러 시작하세요";
+    m["gui.banner.stopped"]     = L"백그라운드 엔진 미실행 — 상단 [엔진 시작 및 새옷 켜기] 버튼을 눌러 시작하세요";
     m["gui.sub.active"]         = L"픽셀: %s   |   권한: %s   |   적용 앱: %ld개";
     m["gui.sub.inactive"]       = L"엔진 대기 중 (%s)   |   언제든 0.001초 즉시 전환 가능";
     m["gui.sub.stopped"]        = L"전체 UI(작업 표시줄·WinUI·관리자 앱) 적용을 위해 시스템 설치 패키지 또는 'saeot_cli install'을 권장합니다.";
@@ -399,8 +399,10 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.btn.reset"]          = L"기본값 복원";
     m["gui.btn.revert"]         = L"긴급 복구";
     m["gui.footer"]             = L"긴급 복구: Ctrl+Alt+Shift+F12  |  트레이 색상: 초록(활성)·회색(비활성)·주황(중지)  |  설정 자동 저장";
+    m["gui.rendering.restart_notice"]    = L"렌더링 스타일 변경 효과를 완전히 적용하려면 이미 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
 
     // Font Substitution Page
+    m["gui.fontsub.restart_notice"]      = L"폰트 교체 효과를 완전히 적용하려면 이미 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
     m["gui.fontsub.common.title"]        = L"공통 스타일 대표 폰트";
     m["gui.fontsub.common.desc"]         = L"웹브라우저처럼 Sans-serif, Serif, Fixed-width 대표 글꼴을 지정하면 시스템 전반에 해당 규칙이 적용됩니다. 비워두거나 설치되지 않은 폰트인 경우 시스템 기본 설정을 따릅니다.";
     m["gui.fontsub.common.enable"]       = L"공통 스타일 폰트 교체 활성화";
@@ -675,10 +677,10 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.reset.title"]    = L"Settings Reset to Defaults";
     m["balloon.reset.msg"]      = L"All font & pixel rendering options have been restored to factory defaults (macOS Classic Grayscale).";
     m["balloon.saved.title"]    = L"Settings Saved & Applied";
-    m["balloon.saved.msg"]      = L"Your font settings have been saved and will persist across restarts.";
+    m["balloon.saved.msg"]      = L"Rendering style settings saved. You may need to restart running apps or reboot your system for the change to take full effect.";
     m["balloon.fontsub_saved.title"]   = L"Font Substitution Saved & Applied";
-    m["balloon.fontsub_saved.msg_on"]  = L"Font substitution settings saved and applied system-wide. (Common styles: %s, Rules: %zu)";
-    m["balloon.fontsub_saved.msg_off"] = L"Font substitution settings saved. (Currently disabled — system default fonts retained)";
+    m["balloon.fontsub_saved.msg_on"]  = L"Font substitution applied (Common styles: %s, Rules: %zu). Restart running apps or reboot your system for full effect.";
+    m["balloon.fontsub_saved.msg_off"] = L"Font substitution disabled. Restart running apps or reboot your system for all apps to return to default fonts.";
     m["balloon.ebdt_refreshed.title"] = L"EBDT Mirror Cache Refreshed";
     m["balloon.ebdt_refreshed.msg"]   = L"Rebuilt and verified %zu/%zu installed EBDT font mirrors cleanly.";
     m["balloon.diag.title"]           = L"Compatibility Issue Detected";
@@ -708,7 +710,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.banner.version"]     = L"v%s · Release";
     m["gui.banner.version_beta"]= L"v%s · Beta";
     m["gui.banner.inactive"]    = L"Paused — Using Windows Native Fonts";
-    m["gui.banner.stopped"]     = L"Background Engine Stopped — Click below to start";
+    m["gui.banner.stopped"]     = L"Background Engine Stopped — Click [Start Engine & Enable saeot] at the top to start";
     m["gui.sub.active"]         = L"Pixel: %s   |   Privilege: %s   |   Apps: %ld";
     m["gui.sub.inactive"]       = L"Engine Standby (%s)   |   Instant 0.001s switch anytime";
     m["gui.sub.stopped"]        = L"System installer package or 'saeot_cli install' (Admin) is recommended for full Windows 11 UI coverage.";
@@ -922,8 +924,10 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.btn.reset"]          = L"Reset Defaults";
     m["gui.btn.revert"]         = L"Emergency Revert";
     m["gui.footer"]             = L"Emergency Revert: Ctrl+Alt+Shift+F12  |  Tray: Green(Active)·Gray(Paused)·Amber(Stopped)  |  Auto-Saved";
+    m["gui.rendering.restart_notice"]    = L"After changing the rendering style, you may need to restart already-running apps or reboot your system for the change to take full effect.";
 
     // Font Substitution Page
+    m["gui.fontsub.restart_notice"]      = L"After applying font substitution, you may need to restart already-running apps or reboot your system for the replacement to take full effect.";
     m["gui.fontsub.common.title"]        = L"Common Style Representative Fonts";
     m["gui.fontsub.common.desc"]         = L"Like a web browser, set representative fonts for Sans-serif, Serif, and Fixed-width to apply system-wide. Unset or uninstalled fonts automatically fall back to system defaults.";
     m["gui.fontsub.common.enable"]       = L"Enable Common Style Font Substitution";

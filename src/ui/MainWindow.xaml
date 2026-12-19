@@ -26,8 +26,10 @@
         </Grid.RowDefinitions>
 
         <!-- Custom Extended Windows 11 Title Bar -->
-        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="14,0,148,0" ColumnSpacing="8" Background="Transparent">
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="14,0,148,0" ColumnSpacing="8" Background="Transparent"
+              SizeChanged="OnTitleBarInteractiveSizeChanged">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -45,7 +47,7 @@
                     Background="{ThemeResource SaeotSubtleSurface}"
                     BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <TextBlock x:Name="TitleVersionText" Text="v1.7.3 · Release" FontSize="11"
+                <TextBlock x:Name="TitleVersionText" Text="v1.8.0 · Release" FontSize="11"
                            Foreground="{ThemeResource SaeotMutedText}" />
             </Border>
             <Border x:Name="TitleStatusPill" Grid.Column="3" CornerRadius="10" Padding="8,2"
@@ -58,10 +60,16 @@
                                Foreground="{ThemeResource SaeotBrandTitle}" />
                 </StackPanel>
             </Border>
+            <Button x:Name="BtnToggleActive" Grid.Column="4" TabIndex="99"
+                    Padding="10,3" MinHeight="26" CornerRadius="6" FontSize="11.5"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource AccentButtonStyle}"
+                    Click="OnToggleActiveClick"
+                    SizeChanged="OnTitleBarInteractiveSizeChanged" />
         </Grid>
 
         <!-- Main Fluent 2 NavigationView (adaptive Expanded / Compact / Minimal with toggle button) -->
-        <NavigationView x:Name="NavView" Grid.Row="1"
+        <NavigationView x:Name="NavView" Grid.Row="1" TabIndex="0"
                         PaneDisplayMode="Auto"
                         OpenPaneLength="228"
                         CompactModeThresholdWidth="420"
@@ -247,6 +255,20 @@
                                             <ComboBox x:Name="ComboChromiumBoost" HorizontalAlignment="Stretch" SelectionChanged="OnChromiumBoostChanged" />
                                         </StackPanel>
                                     </Grid>
+                                    <Border x:Name="RenderingRestartNotice" CornerRadius="8" Padding="12,9" BorderThickness="1"
+                                            Background="{ThemeResource SaeotInfoSoftBg}"
+                                            BorderBrush="{ThemeResource SaeotInfoSoftBorder}">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon x:Name="IconRenderingRestartNotice" Grid.Column="0" Glyph="&#xE946;" FontSize="14"
+                                                      Foreground="{ThemeResource SaeotInfoTitle}" VerticalAlignment="Top" Margin="0,2,0,0" />
+                                            <TextBlock x:Name="LblRenderingRestartNotice" Grid.Column="1" FontSize="12" TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource SaeotInfoTitle}" />
+                                        </Grid>
+                                    </Border>
                                 </StackPanel>
                             </Border>
 
@@ -435,9 +457,8 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Spacing="8" HorizontalAlignment="Stretch">
                                 <local:WrapPanel x:Name="ActionButtonsWrap" HorizontalSpacing="8" VerticalSpacing="8">
-                                    <Button x:Name="BtnToggleActive" Padding="14,7"
-                                            Style="{StaticResource AccentButtonStyle}" Click="OnToggleActiveClick" />
-                                    <Button x:Name="BtnApply" Padding="14,7" Click="OnApplyClick" />
+                                    <Button x:Name="BtnApply" Padding="14,7"
+                                            Style="{StaticResource AccentButtonStyle}" Click="OnApplyClick" />
                                     <Button x:Name="BtnReset" Padding="14,7" Click="OnResetClick" />
                                     <Button x:Name="BtnEmergency" Padding="14,7" Click="OnEmergencyClick" />
                                 </local:WrapPanel>
@@ -466,6 +487,22 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Spacing="14" HorizontalAlignment="Stretch">
 
+                                <!-- Restart / Reboot Notice Banner for Font Substitution -->
+                                <Border x:Name="FontSubRestartNotice" CornerRadius="10" Padding="14,10" BorderThickness="1"
+                                        Background="{ThemeResource SaeotInfoSoftBg}"
+                                        BorderBrush="{ThemeResource SaeotInfoSoftBorder}">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon x:Name="IconFontSubRestartNotice" Grid.Column="0" Glyph="&#xE946;" FontSize="14"
+                                                  Foreground="{ThemeResource SaeotInfoTitle}" VerticalAlignment="Top" Margin="0,2,0,0" />
+                                        <TextBlock x:Name="LblFontSubRestartNotice" Grid.Column="1" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotInfoTitle}" />
+                                    </Grid>
+                                </Border>
+
                                 <!-- Section 1: Common Style Representative Fonts (Sans-serif / Serif / Fixed-width) -->
                                 <Border Style="{StaticResource SaeotCardStyle}">
                                     <StackPanel Spacing="12">
@@ -491,7 +528,7 @@
                                         </Grid>
 
                                         <!-- Sans-serif -->
-                                        <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                        <Border x:Name="CardCommonSans" CornerRadius="8" Padding="14,12" BorderThickness="1"
                                                 Background="{ThemeResource SaeotSubtleSurface}"
                                                 BorderBrush="{ThemeResource SaeotCardBorder}">
                                             <StackPanel Spacing="8">
@@ -515,7 +552,7 @@
                                                                 QuerySubmitted="OnCommonSansQuerySubmitted"
                                                                 GotFocus="OnCommonSansGotFocus"
                                                                 LostFocus="OnCommonSansLostFocus" />
-                                                <Border CornerRadius="6" Padding="12,8" BorderThickness="1"
+                                                <Border x:Name="BorderPreviewCommonSans" CornerRadius="6" Padding="12,8" BorderThickness="1"
                                                         Background="{ThemeResource SaeotCardBackground}"
                                                         BorderBrush="{ThemeResource SaeotCardBorder}">
                                                     <TextBlock x:Name="LblPreviewCommonSans" FontSize="14" TextWrapping="Wrap" />
@@ -524,7 +561,7 @@
                                         </Border>
 
                                         <!-- Serif -->
-                                        <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                        <Border x:Name="CardCommonSerif" CornerRadius="8" Padding="14,12" BorderThickness="1"
                                                 Background="{ThemeResource SaeotSubtleSurface}"
                                                 BorderBrush="{ThemeResource SaeotCardBorder}">
                                             <StackPanel Spacing="8">
@@ -548,7 +585,7 @@
                                                                 QuerySubmitted="OnCommonSerifQuerySubmitted"
                                                                 GotFocus="OnCommonSerifGotFocus"
                                                                 LostFocus="OnCommonSerifLostFocus" />
-                                                <Border CornerRadius="6" Padding="12,8" BorderThickness="1"
+                                                <Border x:Name="BorderPreviewCommonSerif" CornerRadius="6" Padding="12,8" BorderThickness="1"
                                                         Background="{ThemeResource SaeotCardBackground}"
                                                         BorderBrush="{ThemeResource SaeotCardBorder}">
                                                     <TextBlock x:Name="LblPreviewCommonSerif" FontSize="14" TextWrapping="Wrap" />
@@ -557,7 +594,7 @@
                                         </Border>
 
                                         <!-- Fixed-width -->
-                                        <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                        <Border x:Name="CardCommonMono" CornerRadius="8" Padding="14,12" BorderThickness="1"
                                                 Background="{ThemeResource SaeotSubtleSurface}"
                                                 BorderBrush="{ThemeResource SaeotCardBorder}">
                                             <StackPanel Spacing="8">
@@ -581,7 +618,7 @@
                                                                 QuerySubmitted="OnCommonMonoQuerySubmitted"
                                                                 GotFocus="OnCommonMonoGotFocus"
                                                                 LostFocus="OnCommonMonoLostFocus" />
-                                                <Border CornerRadius="6" Padding="12,8" BorderThickness="1"
+                                                <Border x:Name="BorderPreviewCommonMono" CornerRadius="6" Padding="12,8" BorderThickness="1"
                                                         Background="{ThemeResource SaeotCardBackground}"
                                                         BorderBrush="{ThemeResource SaeotCardBorder}">
                                                     <TextBlock x:Name="LblPreviewCommonMono" FontSize="13.5" TextWrapping="Wrap" />
