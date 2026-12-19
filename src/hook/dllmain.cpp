@@ -6,6 +6,7 @@
 #include "titlebar_hook.h"
 #include "process_hook.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_font_sub.h"
 #include "../common/saeot_process_probe.h"
 
 #include "saeot_hook_api.h"
@@ -519,6 +520,9 @@ extern "C" {
 #pragma comment(linker, "/export:SaeotTestChromiumPuaScanPe=_SaeotTestChromiumPuaScanPe@16")
 #pragma comment(linker, "/export:SaeotTestChromiumPuaInstallSite=_SaeotTestChromiumPuaInstallSite@8")
 #pragma comment(linker, "/export:SaeotTestChromiumPuaUninstall=_SaeotTestChromiumPuaUninstall@0")
+#pragma comment(linker, "/export:SaeotReloadFontSubstitution=_SaeotReloadFontSubstitution@0")
+#pragma comment(linker, "/export:SaeotTestLoadFontSubFile=_SaeotTestLoadFontSubFile@4")
+#pragma comment(linker, "/export:SaeotTestClearFontSubOverride=_SaeotTestClearFontSubOverride@0")
 #endif
 
 __declspec(dllexport) BOOL WINAPI SaeotHookInit(BOOL standaloneMode) {
@@ -570,6 +574,29 @@ __declspec(dllexport) BOOL WINAPI SaeotTestChromiumPuaInstallSite(BYTE* callSite
 
 __declspec(dllexport) void WINAPI SaeotTestChromiumPuaUninstall() {
     saeot::hook::UninstallChromiumRenderTextPuaHook();
+}
+
+__declspec(dllexport) void WINAPI SaeotReloadFontSubstitution() {
+    saeot::InvalidateInstalledFontCatalog();
+    saeot::InvalidateRuntimeFontSubstitutionCache();
+    saeot::hook::GetHookState().standaloneGen.fetch_add(1, std::memory_order_acq_rel);
+}
+
+__declspec(dllexport) BOOL WINAPI SaeotTestLoadFontSubFile(LPCWSTR iniPath) {
+    if (!iniPath || iniPath[0] == L'\0') return FALSE;
+    saeot::FontSubstitutionSettings settings;
+    std::wstring path(iniPath);
+    if (!saeot::LoadFontSubstitutionSettings(settings, &path)) {
+        return FALSE;
+    }
+    saeot::SetRuntimeFontSubstitutionOverride(&settings);
+    saeot::hook::GetHookState().standaloneGen.fetch_add(1, std::memory_order_acq_rel);
+    return TRUE;
+}
+
+__declspec(dllexport) void WINAPI SaeotTestClearFontSubOverride() {
+    saeot::SetRuntimeFontSubstitutionOverride(nullptr);
+    saeot::hook::GetHookState().standaloneGen.fetch_add(1, std::memory_order_acq_rel);
 }
 
 // Exported CBT hook callback for clean desktop GUI injection via SetWindowsHookExW(WH_CBT, ...)

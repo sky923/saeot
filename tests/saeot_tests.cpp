@@ -12,6 +12,7 @@
 
 #include "../src/common/saeot_shared.h"
 #include "../src/common/saeot_config.h"
+#include "../src/common/saeot_font_sub.h"
 #include "../src/common/saeot_process_probe.h"
 #include "../src/common/saeot_safety.h"
 #include "../src/common/saeot_symbols_font.h"
@@ -5589,6 +5590,366 @@ static void TestArm64AndKernelMitigationHardening() {
     }
 }
 
+static void TestFontSubstitution() {
+    printf("\n[Test 13] Font Substitution (Common Styles, Custom Rules, Persistence & Live Hooks)\n");
+
+    wchar_t tmpDir[MAX_PATH]{};
+    GetTempPathW(_countof(tmpDir), tmpDir);
+    const DWORD pid = GetCurrentProcessId();
+    const std::wstring tmpIni = std::wstring(tmpDir) + L"saeot_font_sub_test_" + std::to_wstring(pid) + L".ini";
+
+    // 1. UTF-8 persistence round-trip (Korean/English/uninstalled fonts, multi-source & empty-target rules)
+    {
+        FontSubstitutionSettings orig{};
+        orig.enabled            = true;
+        orig.commonStyleEnabled = true;
+        orig.sansSerifFont      = L"\xB9D1\xC740 \xACE0\xB515"; // 맑은 고딕
+        orig.serifFont          = L"Georgia";
+        orig.fixedWidthFont     = L"Consolas";
+        orig.rules.push_back({ { L"Arial", L"Apple SD Gothic Neo", L"\xAD74\xB9BC" }, L"Consolas" });
+        orig.rules.push_back({ { L"Times New Roman" }, L"NonExistentTestFontXYZ" });
+        orig.rules.push_back({ { L"Calibri" }, L"" });
+
+        bool saved  = SaveFontSubstitutionSettings(orig, &tmpIni);
+        FontSubstitutionSettings loaded{};
+        bool okLoad = LoadFontSubstitutionSettings(loaded, &tmpIni);
+        DeleteFileW(tmpIni.c_str());
+
+        CHECK(saved && okLoad && loaded == orig,
+              "Font substitution UTF-8 INI persistence round-trips Korean/English/uninstalled fonts & multi-source rules");
+    }
+
+    // 2. Installed font catalog, search, exclusions & generic style classifier
+    {
+        auto allFonts = EnumerateInstalledSystemFonts(true);
+        bool cleanList = !allFonts.empty();
+        for (const auto& f : allFonts) {
+            if (f.empty() || f[0] == L'@' || _wcsicmp(f.c_str(), L"Saeot Symbols") == 0) {
+                cleanList = false;
+                break;
+            }
+        }
+        bool hasArial   = IsFontInstalledOnSystem(L"Arial");
+        bool hasCons    = IsFontInstalledOnSystem(L"Consolas");
+        bool hasFake    = IsFontInstalledOnSystem(L"DefinitelyNotInstalledFont99999");
+        auto hits       = SearchInstalledSystemFonts(L"Consol", 15);
+        bool hitCons    = false;
+        for (const auto& h : hits) {
+            if (_wcsicmp(h.c_str(), L"Consolas") == 0) { hitCons = true; break; }
+        }
+        bool exclOk =
+            IsFontExcludedFromSubstitution(L"Segoe UI Emoji") &&
+            IsFontExcludedFromSubstitution(L"Segoe MDL2 Assets") &&
+            IsFontExcludedFromSubstitution(L"Saeot Symbols") &&
+            IsFontExcludedFromSubstitution(L"Marlett") &&
+            !IsFontExcludedFromSubstitution(L"Arial") &&
+            !IsFontExcludedFromSubstitution(L"Consolas");
+        bool classOk =
+            ClassifyFontGenericStyle(L"Arial", 0) == SaeotFontGenericStyle::SansSerif &&
+            ClassifyFontGenericStyle(L"Malgun Gothic", 0) == SaeotFontGenericStyle::SansSerif &&
+            ClassifyFontGenericStyle(L"Times New Roman", 0) == SaeotFontGenericStyle::Serif &&
+            ClassifyFontGenericStyle(L"Georgia", 0) == SaeotFontGenericStyle::Serif &&
+            ClassifyFontGenericStyle(L"Consolas", 0) == SaeotFontGenericStyle::FixedWidth &&
+            ClassifyFontGenericStyle(L"UnknownCustomMono", FIXED_PITCH | FF_MODERN) == SaeotFontGenericStyle::FixedWidth;
+
+        CHECK(cleanList && hasArial && hasCons && !hasFake && hitCons && exclOk && classOk,
+              "Installed font catalog, autocomplete search, icon/emoji exclusion shield & generic style classifier");
+    }
+
+    // 3. Deterministic policy resolver (master toggle, common style toggle, rule priority, empty/uninstalled targets)
+    {
+        FontSubstitutionSettings s{};
+        s.enabled            = false;
+        s.commonStyleEnabled = true;
+        s.sansSerifFont      = L"Tahoma";
+        s.serifFont          = L"Georgia";
+        s.fixedWidthFont     = L"Consolas";
+        s.rules.push_back({ { L"Arial", L"Apple SD Gothic Neo" }, L"Consolas" });
+        s.rules.push_back({ { L"Segoe UI" }, L"" });
+        s.rules.push_back({ { L"Calibri" }, L"NoSuchTargetFont99999" });
+
+        std::wstring out;
+        const bool offBlocksAll =
+            !ResolveFontSubstitutionFromSettings(s, L"Arial", 0, out) &&
+            !ResolveFontSubstitutionFromSettings(s, L"Verdana", 0, out) &&
+            !ResolveFontSubstitutionFromSettings(s, L"Times New Roman", 0, out);
+
+        s.enabled = true;
+        s.commonStyleEnabled = false;
+        std::wstring rArial, rApple, rVerdana;
+        const bool commonOffOk =
+            ResolveFontSubstitutionFromSettings(s, L"Arial", 0, rArial) && _wcsicmp(rArial.c_str(), L"Consolas") == 0 &&
+            ResolveFontSubstitutionFromSettings(s, L"Apple SD Gothic Neo", 0, rApple) && _wcsicmp(rApple.c_str(), L"Consolas") == 0 &&
+            !ResolveFontSubstitutionFromSettings(s, L"Verdana", 0, rVerdana);
+
+        s.commonStyleEnabled = true;
+        std::wstring rArial2, rVerdana2, rTimes, rCour, rDummy;
+        const bool commonOnOk =
+            ResolveFontSubstitutionFromSettings(s, L"Arial", 0, rArial2) && _wcsicmp(rArial2.c_str(), L"Consolas") == 0 &&
+            ResolveFontSubstitutionFromSettings(s, L"Verdana", 0, rVerdana2) && _wcsicmp(rVerdana2.c_str(), L"Tahoma") == 0 &&
+            ResolveFontSubstitutionFromSettings(s, L"Times New Roman", 0, rTimes) && _wcsicmp(rTimes.c_str(), L"Georgia") == 0 &&
+            ResolveFontSubstitutionFromSettings(s, L"Courier New", 0, rCour) && _wcsicmp(rCour.c_str(), L"Consolas") == 0;
+
+        // Empty or uninstalled target MUST keep system default even when commonStyleEnabled=true!
+        const bool fallbackToDefaultOk =
+            !ResolveFontSubstitutionFromSettings(s, L"Segoe UI", 0, rDummy) &&
+            !ResolveFontSubstitutionFromSettings(s, L"Calibri", 0, rDummy) &&
+            !ResolveFontSubstitutionFromSettings(s, L"Consolas", 0, rDummy) &&
+            !ResolveFontSubstitutionFromSettings(s, L"Segoe UI Emoji", 0, rDummy);
+
+        CHECK(offBlocksAll && commonOffOk && commonOnOk && fallbackToDefaultOk,
+              "Substitution policy enforces master/common toggles, custom>common priority & empty/uninstalled system-default fallback");
+    }
+
+    // 4. Live Hook DLL Integration (GDI CreateFontW/IndirectW/A + DirectWrite FindFamilyName/CreateTextFormat/FontSet/GdiInterop)
+    {
+        std::wstring dllPath = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(dllPath.c_str());
+        using FnHookInit   = BOOL(WINAPI*)(BOOL);
+        using FnHookShut   = void(WINAPI*)();
+        using FnLoadFsFile = BOOL(WINAPI*)(LPCWSTR);
+        using FnClearFs    = void(WINAPI*)();
+
+        auto pInit  = hHook ? reinterpret_cast<FnHookInit>(GetProcAddress(hHook, "SaeotHookInit")) : nullptr;
+        auto pShut  = hHook ? reinterpret_cast<FnHookShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
+        auto pLoad  = hHook ? reinterpret_cast<FnLoadFsFile>(GetProcAddress(hHook, "SaeotTestLoadFontSubFile")) : nullptr;
+        auto pClear = hHook ? reinterpret_cast<FnClearFs>(GetProcAddress(hHook, "SaeotTestClearFontSubOverride")) : nullptr;
+
+        SharedControlHandle sh;
+        sh.CreateOrOpen(false);
+        const LONG origEnabled = sh.IsValid() ? sh.Get()->enabled : 0;
+        const LONG origKill    = sh.IsValid() ? sh.Get()->emergencyKill : 0;
+        const SaeotConfig origCfg = sh.IsValid() ? sh.Get()->config : MakePresetConfig(kDefaultPreset);
+        sh.UpdateConfig(MakePresetConfig(kDefaultPreset));
+        sh.SetEnabled(true);
+
+        const bool hookReady = (hHook && pInit && pShut && pLoad && pClear && pInit(TRUE) != FALSE);
+        CHECK(hookReady, "Loaded saeot_hook DLL & resolved Font Substitution test control exports");
+
+        if (hookReady) {
+            FontSubstitutionSettings live{};
+            live.enabled            = true;
+            live.commonStyleEnabled = true;
+            live.sansSerifFont      = L"Tahoma";
+            live.serifFont          = L"Georgia";
+            live.fixedWidthFont     = L"Consolas";
+            live.rules.push_back({ { L"Arial", L"Apple SD Gothic Neo" }, L"Consolas" });
+            live.rules.push_back({ { L"Calibri" }, L"" });
+            live.rules.push_back({ { L"Cambria" }, L"DefinitelyNotInstalledFont99999" });
+
+            SaveFontSubstitutionSettings(live, &tmpIni);
+            const bool loadedOverride = (pLoad(tmpIni.c_str()) != FALSE);
+
+            auto queryGdiFaceW = [](const wchar_t* face, BYTE charset = DEFAULT_CHARSET) -> std::wstring {
+                HDC dc = CreateCompatibleDC(nullptr);
+                HFONT hf = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                    charset, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
+                std::wstring out;
+                if (dc && hf) {
+                    HGDIOBJ old = SelectObject(dc, hf);
+                    wchar_t buf[LF_FACESIZE]{};
+                    if (GetTextFaceW(dc, LF_FACESIZE, buf) > 0) out = buf;
+                    SelectObject(dc, old);
+                }
+                if (hf) DeleteObject(hf);
+                if (dc) DeleteDC(dc);
+                return out;
+            };
+            auto queryGdiFaceA = [](const char* face) -> std::wstring {
+                HDC dc = CreateCompatibleDC(nullptr);
+                HFONT hf = CreateFontA(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                    DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
+                std::wstring out;
+                if (dc && hf) {
+                    HGDIOBJ old = SelectObject(dc, hf);
+                    wchar_t buf[LF_FACESIZE]{};
+                    if (GetTextFaceW(dc, LF_FACESIZE, buf) > 0) out = buf;
+                    SelectObject(dc, old);
+                }
+                if (hf) DeleteObject(hf);
+                if (dc) DeleteDC(dc);
+                return out;
+            };
+
+            const std::wstring gArial   = queryGdiFaceW(L"Arial");
+            const std::wstring gApple   = queryGdiFaceW(L"Apple SD Gothic Neo");
+            const std::wstring gArialA  = queryGdiFaceA("Arial");
+            const std::wstring gVerdana = queryGdiFaceW(L"Verdana");
+            const std::wstring gTimes   = queryGdiFaceW(L"Times New Roman");
+            const std::wstring gCalibri = queryGdiFaceW(L"Calibri");
+            const std::wstring gCambria = queryGdiFaceW(L"Cambria");
+            const std::wstring gMarlett = queryGdiFaceW(L"Marlett", SYMBOL_CHARSET);
+
+            const bool gdiOk = loadedOverride &&
+                _wcsicmp(gArial.c_str(), L"Consolas") == 0 &&
+                _wcsicmp(gApple.c_str(), L"Consolas") == 0 &&
+                _wcsicmp(gArialA.c_str(), L"Consolas") == 0 &&
+                _wcsicmp(gVerdana.c_str(), L"Tahoma") == 0 &&
+                _wcsicmp(gTimes.c_str(), L"Georgia") == 0 &&
+                _wcsicmp(gCalibri.c_str(), L"Calibri") == 0 &&
+                _wcsicmp(gCambria.c_str(), L"Cambria") == 0 &&
+                _wcsicmp(gMarlett.c_str(), L"Marlett") == 0;
+            CHECK(gdiOk, "Live GDI hooks substitute custom/uninstalled/ANSI/common fonts & preserve empty-target/uninstalled-target/SYMBOL defaults");
+
+            // DirectWrite live checks
+            bool dwOk = false;
+            IDWriteFactory3* dwFac3 = nullptr;
+            if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory3), reinterpret_cast<IUnknown**>(&dwFac3))) && dwFac3) {
+                auto getFamilyNameAt = [](IDWriteFontCollection* col, UINT32 idx) -> std::wstring {
+                    IDWriteFontFamily* fam = nullptr;
+                    std::wstring out;
+                    if (SUCCEEDED(col->GetFontFamily(idx, &fam)) && fam) {
+                        IDWriteLocalizedStrings* names = nullptr;
+                        if (SUCCEEDED(fam->GetFamilyNames(&names)) && names) {
+                            UINT32 ni = 0; BOOL ex = FALSE;
+                            if (FAILED(names->FindLocaleName(L"en-us", &ni, &ex)) || !ex) ni = 0;
+                            UINT32 len = 0;
+                            if (SUCCEEDED(names->GetStringLength(ni, &len)) && len > 0) {
+                                out.resize(len + 1u);
+                                if (SUCCEEDED(names->GetString(ni, out.data(), len + 1u))) {
+                                    out.resize(len);
+                                } else out.clear();
+                            }
+                            names->Release();
+                        }
+                        fam->Release();
+                    }
+                    return out;
+                };
+
+                IDWriteFontCollection* col = nullptr;
+                bool findOk = false;
+                if (SUCCEEDED(dwFac3->GetSystemFontCollection(&col)) && col) {
+                    UINT32 iA = 0, iAp = 0, iV = 0, iCal = 0;
+                    BOOL eA = FALSE, eAp = FALSE, eV = FALSE, eCal = FALSE;
+                    col->FindFamilyName(L"Arial", &iA, &eA);
+                    col->FindFamilyName(L"Apple SD Gothic Neo", &iAp, &eAp);
+                    col->FindFamilyName(L"Verdana", &iV, &eV);
+                    col->FindFamilyName(L"Calibri", &iCal, &eCal);
+                    findOk = eA && eAp && eV && eCal &&
+                        _wcsicmp(getFamilyNameAt(col, iA).c_str(), L"Consolas") == 0 &&
+                        _wcsicmp(getFamilyNameAt(col, iAp).c_str(), L"Consolas") == 0 &&
+                        _wcsicmp(getFamilyNameAt(col, iV).c_str(), L"Tahoma") == 0 &&
+                        _wcsicmp(getFamilyNameAt(col, iCal).c_str(), L"Calibri") == 0;
+                    col->Release();
+                }
+
+                bool tfOk = false;
+                IDWriteTextFormat* tf1 = nullptr;
+                IDWriteTextFormat* tf2 = nullptr;
+                if (SUCCEEDED(dwFac3->CreateTextFormat(L"Arial", nullptr, DWRITE_FONT_WEIGHT_REGULAR,
+                        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &tf1)) && tf1 &&
+                    SUCCEEDED(dwFac3->CreateTextFormat(L"Apple SD Gothic Neo", nullptr, DWRITE_FONT_WEIGHT_REGULAR,
+                        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &tf2)) && tf2) {
+                    wchar_t n1[64]{}, n2[64]{};
+                    tf1->GetFontFamilyName(n1, _countof(n1));
+                    tf2->GetFontFamilyName(n2, _countof(n2));
+                    tfOk = (_wcsicmp(n1, L"Consolas") == 0 && _wcsicmp(n2, L"Consolas") == 0);
+                }
+                if (tf1) tf1->Release();
+                if (tf2) tf2->Release();
+
+                bool setOk = false;
+                IDWriteFontSet* fset = nullptr;
+                if (SUCCEEDED(dwFac3->GetSystemFontSet(&fset)) && fset) {
+                    IDWriteFontSet* matched = nullptr;
+                    if (SUCCEEDED(fset->GetMatchingFonts(L"Apple SD Gothic Neo",
+                            DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &matched)) && matched) {
+                        setOk = (matched->GetFontCount() > 0);
+                        matched->Release();
+                    }
+                    IDWriteFontSet1* fset1 = nullptr;
+                    if (setOk && SUCCEEDED(fset->QueryInterface(__uuidof(IDWriteFontSet1), reinterpret_cast<void**>(&fset1))) && fset1) {
+                        DWRITE_FONT_PROPERTY prop{};
+                        prop.propertyId = DWRITE_FONT_PROPERTY_ID_FAMILY_NAME;
+                        prop.propertyValue = L"Apple SD Gothic Neo";
+                        prop.localeName = L"en-us";
+                        IDWriteFontSet1* matched1 = nullptr;
+                        if (SUCCEEDED(fset1->GetMatchingFonts(&prop, nullptr, 0, &matched1)) && matched1) {
+                            setOk = (matched1->GetFontCount() > 0);
+                            matched1->Release();
+                        } else {
+                            setOk = false;
+                        }
+                        fset1->Release();
+                    }
+                    fset->Release();
+                }
+
+                bool interopOk = false;
+                IDWriteGdiInterop* interop = nullptr;
+                if (SUCCEEDED(dwFac3->GetGdiInterop(&interop)) && interop) {
+                    LOGFONTW lf{};
+                    lf.lfHeight = -16;
+                    lf.lfWeight = FW_NORMAL;
+                    lf.lfCharSet = DEFAULT_CHARSET;
+                    wcsncpy_s(lf.lfFaceName, L"Arial", _TRUNCATE);
+                    IDWriteFont* dwF = nullptr;
+                    if (SUCCEEDED(interop->CreateFontFromLOGFONT(&lf, &dwF)) && dwF) {
+                        IDWriteFontFamily* fam = nullptr;
+                        if (SUCCEEDED(dwF->GetFontFamily(&fam)) && fam) {
+                            IDWriteLocalizedStrings* names = nullptr;
+                            if (SUCCEEDED(fam->GetFamilyNames(&names)) && names) {
+                                UINT32 ni = 0; BOOL ex = FALSE;
+                                if (FAILED(names->FindLocaleName(L"en-us", &ni, &ex)) || !ex) ni = 0;
+                                wchar_t nm[64]{};
+                                if (SUCCEEDED(names->GetString(ni, nm, _countof(nm)))) {
+                                    interopOk = (_wcsicmp(nm, L"Consolas") == 0);
+                                }
+                                names->Release();
+                            }
+                            fam->Release();
+                        }
+                        dwF->Release();
+                    }
+                    interop->Release();
+                }
+
+                dwOk = findOk && tfOk && setOk && interopOk;
+
+                // Instant disable revert check (both GDI & DirectWrite revert cleanly!)
+                live.enabled = false;
+                SaveFontSubstitutionSettings(live, &tmpIni);
+                pLoad(tmpIni.c_str());
+
+                const std::wstring gArialOff = queryGdiFaceW(L"Arial");
+                bool dwOffOk = false;
+                IDWriteFontCollection* col2 = nullptr;
+                if (SUCCEEDED(dwFac3->GetSystemFontCollection(&col2)) && col2) {
+                    UINT32 iA = 0, iAp = 0; BOOL eA = FALSE, eAp = FALSE;
+                    col2->FindFamilyName(L"Arial", &iA, &eA);
+                    col2->FindFamilyName(L"Apple SD Gothic Neo", &iAp, &eAp);
+                    dwOffOk = eA && !eAp && _wcsicmp(getFamilyNameAt(col2, iA).c_str(), L"Arial") == 0;
+                    col2->Release();
+                }
+                CHECK(dwOk && _wcsicmp(gArialOff.c_str(), L"Arial") == 0 && dwOffOk,
+                      "Live DirectWrite hooks (FindFamilyName/CreateTextFormat/FontSet/GdiInterop) substitute cleanly & revert when disabled");
+                dwFac3->Release();
+            } else {
+                CHECK(false, "Live DirectWrite hooks (FindFamilyName/CreateTextFormat/FontSet/GdiInterop) substitute cleanly & revert when disabled");
+            }
+
+            pClear();
+            pShut();
+            DeleteFileW(tmpIni.c_str());
+        }
+
+        if (sh.IsValid()) {
+            sh.UpdateConfig(origCfg);
+            if (origKill != 0) sh.TriggerEmergencyKill();
+            else sh.SetEnabled(origEnabled != 0);
+        }
+        if (hHook) FreeLibrary(hHook);
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -5830,6 +6191,7 @@ int main(int argc, char** argv) {
     TestConcurrencyAndReentrancyHardening();
     TestSaeotSymbolsFontAndFallback();
     TestArm64AndKernelMitigationHardening();
+    TestFontSubstitution();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

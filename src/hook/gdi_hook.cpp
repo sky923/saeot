@@ -1,6 +1,7 @@
 #include "gdi_hook.h"
 #include "hook_state.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_font_sub.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_symbols_font.h"
 #include "../engine/macos_color_emoji.h"
@@ -44,8 +45,13 @@ using FnGetGlyphOutlineW  = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWOR
 using FnGetGlyphOutlineA  = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
 using FnGetFontData       = DWORD(WINAPI*)(HDC, DWORD, DWORD, PVOID, DWORD);
 using FnGetCharWidthI     = BOOL(WINAPI*)(HDC, UINT, UINT, LPWORD, LPINT);
-using FnGetCharABCWidthsI = BOOL(WINAPI*)(HDC, UINT, UINT, LPWORD, LPABC);
-using FnGetGlyphIndicesW  = DWORD(WINAPI*)(HDC, LPCWSTR, int, LPWORD, DWORD);
+using FnGetCharABCWidthsI   = BOOL(WINAPI*)(HDC, UINT, UINT, LPWORD, LPABC);
+using FnGetGlyphIndicesW    = DWORD(WINAPI*)(HDC, LPCWSTR, int, LPWORD, DWORD);
+using FnCreateFontIndirectW   = HFONT(WINAPI*)(const LOGFONTW*);
+using FnCreateFontIndirectA   = HFONT(WINAPI*)(const LOGFONTA*);
+using FnCreateFontIndirectExW = HFONT(WINAPI*)(const ENUMLOGFONTEXDVW*);
+using FnCreateFontW = HFONT(WINAPI*)(int, int, int, int, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, LPCWSTR);
+using FnCreateFontA = HFONT(WINAPI*)(int, int, int, int, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, LPCSTR);
 
 static FnExtTextOutW         g_origExtTextOutW_Full      = nullptr;
 static FnExtTextOutA         g_origExtTextOutA_Full      = nullptr;
@@ -73,8 +79,18 @@ static FnGetCharWidthI       g_origGetCharWidthI_Full    = nullptr;
 static FnGetCharWidthI       g_origGetCharWidthI_Gdi     = nullptr;
 static FnGetCharABCWidthsI   g_origGetCharABCWidthsI_Full = nullptr;
 static FnGetCharABCWidthsI   g_origGetCharABCWidthsI_Gdi  = nullptr;
-static FnGetGlyphIndicesW    g_origGetGlyphIndicesW_Full = nullptr;
-static FnGetGlyphIndicesW    g_origGetGlyphIndicesW_Gdi  = nullptr;
+static FnGetGlyphIndicesW      g_origGetGlyphIndicesW_Full      = nullptr;
+static FnGetGlyphIndicesW      g_origGetGlyphIndicesW_Gdi       = nullptr;
+static FnCreateFontIndirectW   g_origCreateFontIndirectW_Full   = nullptr;
+static FnCreateFontIndirectW   g_origCreateFontIndirectW_Gdi    = nullptr;
+static FnCreateFontIndirectA   g_origCreateFontIndirectA_Full   = nullptr;
+static FnCreateFontIndirectA   g_origCreateFontIndirectA_Gdi    = nullptr;
+static FnCreateFontIndirectExW g_origCreateFontIndirectExW_Full = nullptr;
+static FnCreateFontIndirectExW g_origCreateFontIndirectExW_Gdi  = nullptr;
+static FnCreateFontW           g_origCreateFontW_Full           = nullptr;
+static FnCreateFontW           g_origCreateFontW_Gdi            = nullptr;
+static FnCreateFontA           g_origCreateFontA_Full           = nullptr;
+static FnCreateFontA           g_origCreateFontA_Gdi            = nullptr;
 
 static void* g_targetExtTextOutW_Full      = nullptr;
 static void* g_targetExtTextOutA_Full      = nullptr;
@@ -102,8 +118,18 @@ static void* g_targetGetCharWidthI_Full    = nullptr;
 static void* g_targetGetCharWidthI_Gdi     = nullptr;
 static void* g_targetGetCharABCWidthsI_Full = nullptr;
 static void* g_targetGetCharABCWidthsI_Gdi  = nullptr;
-static void* g_targetGetGlyphIndicesW_Full = nullptr;
-static void* g_targetGetGlyphIndicesW_Gdi  = nullptr;
+static void* g_targetGetGlyphIndicesW_Full      = nullptr;
+static void* g_targetGetGlyphIndicesW_Gdi       = nullptr;
+static void* g_targetCreateFontIndirectW_Full   = nullptr;
+static void* g_targetCreateFontIndirectW_Gdi    = nullptr;
+static void* g_targetCreateFontIndirectA_Full   = nullptr;
+static void* g_targetCreateFontIndirectA_Gdi    = nullptr;
+static void* g_targetCreateFontIndirectExW_Full = nullptr;
+static void* g_targetCreateFontIndirectExW_Gdi  = nullptr;
+static void* g_targetCreateFontW_Full           = nullptr;
+static void* g_targetCreateFontW_Gdi            = nullptr;
+static void* g_targetCreateFontA_Full           = nullptr;
+static void* g_targetCreateFontA_Gdi            = nullptr;
 
 // Lock-free reusable 32-bit top-down DIBSection scratch pool (ZERO implicit PE .tls / gs:[0x58]!)
 struct ThreadDibScratch {
@@ -3454,6 +3480,184 @@ static DWORD WINAPI Hook_GetGlyphIndicesW_Gdi(HDC hdc, LPCWSTR lpstr, int c, LPW
     return Dispatch_GetGlyphIndicesW(g_origGetGlyphIndicesW_Gdi, hdc, lpstr, c, pgi, fl);
 }
 
+// ============================================================================
+// GDI Font Substitution Hooks (CreateFontIndirectW/A/ExW & CreateFontW/A)
+// Substitutes requested GDI fonts at HFONT creation time so layout metrics,
+// Uniscribe shaping, Qt GetFontData, and FreeType glyph indices stay 100%
+// consistent with zero clipping or drift!
+// ============================================================================
+static inline bool TryResolveGdiFontSub(
+    const wchar_t* faceName, BYTE charSet, BYTE pitchAndFamily, std::wstring& outTarget)
+{
+    if (!faceName || faceName[0] == L'\0' || faceName[0] == L'@') return false;
+    if (charSet == SYMBOL_CHARSET) return false;
+    auto& state = GetHookState();
+    if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return false;
+    const LONG gen = state.GetCurrentGeneration();
+    if (!HasActiveRuntimeFontSubstitution(gen)) return false;
+    LastErrorGuard leGuard;
+    ReentrancyGuard guard;
+    if (ResolveRuntimeFontSubstitution(faceName, pitchAndFamily, gen, outTarget) &&
+        !outTarget.empty() && outTarget.size() < LF_FACESIZE) {
+        return true;
+    }
+    return false;
+}
+
+static HFONT WINAPI Dispatch_CreateFontIndirectW(FnCreateFontIndirectW origFn, const LOGFONTW* lplf) {
+    if (!ReentrancyGuard::IsInsideHook() && lplf) {
+        std::wstring target;
+        if (TryResolveGdiFontSub(lplf->lfFaceName, lplf->lfCharSet, lplf->lfPitchAndFamily, target)) {
+            LOGFONTW sub = *lplf;
+            wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
+            sub.lfCharSet = DEFAULT_CHARSET;
+            return origFn(&sub);
+        }
+    }
+    return origFn(lplf);
+}
+
+static HFONT WINAPI Hook_CreateFontIndirectW_Full(const LOGFONTW* lplf) {
+    return Dispatch_CreateFontIndirectW(g_origCreateFontIndirectW_Full, lplf);
+}
+
+static HFONT WINAPI Hook_CreateFontIndirectW_Gdi(const LOGFONTW* lplf) {
+    return Dispatch_CreateFontIndirectW(g_origCreateFontIndirectW_Gdi, lplf);
+}
+
+static HFONT WINAPI Dispatch_CreateFontIndirectExW(FnCreateFontIndirectExW origFn, const ENUMLOGFONTEXDVW* penumlfex) {
+    if (!ReentrancyGuard::IsInsideHook() && penumlfex) {
+        const LOGFONTW& lf = penumlfex->elfEnumLogfontEx.elfLogFont;
+        std::wstring target;
+        if (TryResolveGdiFontSub(lf.lfFaceName, lf.lfCharSet, lf.lfPitchAndFamily, target)) {
+            ENUMLOGFONTEXDVW sub = *penumlfex;
+            wcsncpy_s(sub.elfEnumLogfontEx.elfLogFont.lfFaceName, target.c_str(), _TRUNCATE);
+            sub.elfEnumLogfontEx.elfLogFont.lfCharSet = DEFAULT_CHARSET;
+            wcsncpy_s(sub.elfEnumLogfontEx.elfFullName, target.c_str(), _TRUNCATE);
+            return origFn(&sub);
+        }
+    }
+    return origFn(penumlfex);
+}
+
+static HFONT WINAPI Hook_CreateFontIndirectExW_Full(const ENUMLOGFONTEXDVW* penumlfex) {
+    return Dispatch_CreateFontIndirectExW(g_origCreateFontIndirectExW_Full, penumlfex);
+}
+
+static HFONT WINAPI Hook_CreateFontIndirectExW_Gdi(const ENUMLOGFONTEXDVW* penumlfex) {
+    return Dispatch_CreateFontIndirectExW(g_origCreateFontIndirectExW_Gdi, penumlfex);
+}
+
+static HFONT WINAPI Dispatch_CreateFontW(
+    FnCreateFontW origFn,
+    int cHeight, int cWidth, int cEscapement, int cOrientation, int cWeight,
+    DWORD bItalic, DWORD bUnderline, DWORD bStrikeOut, DWORD iCharSet,
+    DWORD iOutPrecision, DWORD iClipPrecision, DWORD iQuality, DWORD iPitchAndFamily,
+    LPCWSTR pszFaceName)
+{
+    if (!ReentrancyGuard::IsInsideHook() && pszFaceName) {
+        std::wstring target;
+        if (TryResolveGdiFontSub(pszFaceName, static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily), target)) {
+            return origFn(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+                          bItalic, bUnderline, bStrikeOut, DEFAULT_CHARSET,
+                          iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
+        }
+    }
+    return origFn(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+                  bItalic, bUnderline, bStrikeOut, iCharSet,
+                  iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, pszFaceName);
+}
+
+static HFONT WINAPI Hook_CreateFontW_Full(
+    int h, int w, int e, int o, int wt, DWORD it, DWORD ul, DWORD so,
+    DWORD cs, DWORD op, DWORD cp, DWORD q, DWORD pf, LPCWSTR face) {
+    return Dispatch_CreateFontW(g_origCreateFontW_Full, h, w, e, o, wt, it, ul, so, cs, op, cp, q, pf, face);
+}
+
+static HFONT WINAPI Hook_CreateFontW_Gdi(
+    int h, int w, int e, int o, int wt, DWORD it, DWORD ul, DWORD so,
+    DWORD cs, DWORD op, DWORD cp, DWORD q, DWORD pf, LPCWSTR face) {
+    return Dispatch_CreateFontW(g_origCreateFontW_Gdi, h, w, e, o, wt, it, ul, so, cs, op, cp, q, pf, face);
+}
+
+static HFONT WINAPI Dispatch_CreateFontIndirectA(FnCreateFontIndirectA origFn, const LOGFONTA* lplf) {
+    if (!ReentrancyGuard::IsInsideHook() && lplf && lplf->lfFaceName[0] != '\0' && lplf->lfCharSet != SYMBOL_CHARSET) {
+        wchar_t wFace[LF_FACESIZE]{};
+        if (MultiByteToWideChar(CP_ACP, 0, lplf->lfFaceName, -1, wFace, LF_FACESIZE) > 0) {
+            std::wstring target;
+            if (TryResolveGdiFontSub(wFace, lplf->lfCharSet, lplf->lfPitchAndFamily, target)) {
+                FnCreateFontIndirectW createW = g_origCreateFontIndirectW_Full
+                    ? g_origCreateFontIndirectW_Full : g_origCreateFontIndirectW_Gdi;
+                if (createW) {
+                    LOGFONTW sub{};
+                    sub.lfHeight         = lplf->lfHeight;
+                    sub.lfWidth          = lplf->lfWidth;
+                    sub.lfEscapement     = lplf->lfEscapement;
+                    sub.lfOrientation    = lplf->lfOrientation;
+                    sub.lfWeight         = lplf->lfWeight;
+                    sub.lfItalic         = lplf->lfItalic;
+                    sub.lfUnderline      = lplf->lfUnderline;
+                    sub.lfStrikeOut      = lplf->lfStrikeOut;
+                    sub.lfCharSet        = DEFAULT_CHARSET;
+                    sub.lfOutPrecision   = lplf->lfOutPrecision;
+                    sub.lfClipPrecision  = lplf->lfClipPrecision;
+                    sub.lfQuality        = lplf->lfQuality;
+                    sub.lfPitchAndFamily = lplf->lfPitchAndFamily;
+                    wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
+                    return createW(&sub);
+                }
+            }
+        }
+    }
+    return origFn(lplf);
+}
+
+static HFONT WINAPI Hook_CreateFontIndirectA_Full(const LOGFONTA* lplf) {
+    return Dispatch_CreateFontIndirectA(g_origCreateFontIndirectA_Full, lplf);
+}
+
+static HFONT WINAPI Hook_CreateFontIndirectA_Gdi(const LOGFONTA* lplf) {
+    return Dispatch_CreateFontIndirectA(g_origCreateFontIndirectA_Gdi, lplf);
+}
+
+static HFONT WINAPI Dispatch_CreateFontA(
+    FnCreateFontA origFn,
+    int cHeight, int cWidth, int cEscapement, int cOrientation, int cWeight,
+    DWORD bItalic, DWORD bUnderline, DWORD bStrikeOut, DWORD iCharSet,
+    DWORD iOutPrecision, DWORD iClipPrecision, DWORD iQuality, DWORD iPitchAndFamily,
+    LPCSTR pszFaceName)
+{
+    if (!ReentrancyGuard::IsInsideHook() && pszFaceName && pszFaceName[0] != '\0' && iCharSet != SYMBOL_CHARSET) {
+        wchar_t wFace[LF_FACESIZE]{};
+        if (MultiByteToWideChar(CP_ACP, 0, pszFaceName, -1, wFace, LF_FACESIZE) > 0) {
+            std::wstring target;
+            if (TryResolveGdiFontSub(wFace, static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily), target)) {
+                FnCreateFontW createW = g_origCreateFontW_Full ? g_origCreateFontW_Full : g_origCreateFontW_Gdi;
+                if (createW) {
+                    return createW(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+                                   bItalic, bUnderline, bStrikeOut, DEFAULT_CHARSET,
+                                   iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
+                }
+            }
+        }
+    }
+    return origFn(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+                  bItalic, bUnderline, bStrikeOut, iCharSet,
+                  iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, pszFaceName);
+}
+
+static HFONT WINAPI Hook_CreateFontA_Full(
+    int h, int w, int e, int o, int wt, DWORD it, DWORD ul, DWORD so,
+    DWORD cs, DWORD op, DWORD cp, DWORD q, DWORD pf, LPCSTR face) {
+    return Dispatch_CreateFontA(g_origCreateFontA_Full, h, w, e, o, wt, it, ul, so, cs, op, cp, q, pf, face);
+}
+
+static HFONT WINAPI Hook_CreateFontA_Gdi(
+    int h, int w, int e, int o, int wt, DWORD it, DWORD ul, DWORD so,
+    DWORD cs, DWORD op, DWORD cp, DWORD q, DWORD pf, LPCSTR face) {
+    return Dispatch_CreateFontA(g_origCreateFontA_Gdi, h, w, e, o, wt, it, ul, so, cs, op, cp, q, pf, face);
+}
+
 static bool CreateAndEnableHook(void* target, void* detour, void** orig, void*& slot) {
     if (!target || slot != nullptr) return false;
     if (MH_CreateHook(target, detour, orig) == MH_OK) {
@@ -3497,6 +3701,16 @@ bool InstallGdiHooks() {
                             reinterpret_cast<void**>(&g_origGetCharABCWidthsI_Full), g_targetGetCharABCWidthsI_Full);
         CreateAndEnableHook(GetProcAddress(hFull, "GetGlyphIndicesW"), &Hook_GetGlyphIndicesW_Full,
                             reinterpret_cast<void**>(&g_origGetGlyphIndicesW_Full), g_targetGetGlyphIndicesW_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "CreateFontIndirectW"), &Hook_CreateFontIndirectW_Full,
+                            reinterpret_cast<void**>(&g_origCreateFontIndirectW_Full), g_targetCreateFontIndirectW_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "CreateFontIndirectA"), &Hook_CreateFontIndirectA_Full,
+                            reinterpret_cast<void**>(&g_origCreateFontIndirectA_Full), g_targetCreateFontIndirectA_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "CreateFontIndirectExW"), &Hook_CreateFontIndirectExW_Full,
+                            reinterpret_cast<void**>(&g_origCreateFontIndirectExW_Full), g_targetCreateFontIndirectExW_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "CreateFontW"), &Hook_CreateFontW_Full,
+                            reinterpret_cast<void**>(&g_origCreateFontW_Full), g_targetCreateFontW_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "CreateFontA"), &Hook_CreateFontA_Full,
+                            reinterpret_cast<void**>(&g_origCreateFontA_Full), g_targetCreateFontA_Full);
 
         // Hook Uniscribe ScriptTextOut / ScriptShape* / ScriptPlace* / ScriptFreeCache inside gdi32full.dll
         // (shared with usp10.dll on Windows 11!)
@@ -3534,6 +3748,11 @@ bool InstallGdiHooks() {
         hookIfDistinct      ("GetCharWidthI",    g_targetGetCharWidthI_Full,    &Hook_GetCharWidthI_Gdi,    reinterpret_cast<void**>(&g_origGetCharWidthI_Gdi),    g_targetGetCharWidthI_Gdi);
         hookIfDistinct      ("GetCharABCWidthsI", g_targetGetCharABCWidthsI_Full, &Hook_GetCharABCWidthsI_Gdi, reinterpret_cast<void**>(&g_origGetCharABCWidthsI_Gdi), g_targetGetCharABCWidthsI_Gdi);
         hookIfDistinct      ("GetGlyphIndicesW", g_targetGetGlyphIndicesW_Full, &Hook_GetGlyphIndicesW_Gdi, reinterpret_cast<void**>(&g_origGetGlyphIndicesW_Gdi), g_targetGetGlyphIndicesW_Gdi);
+        hookIfDistinct      ("CreateFontIndirectW", g_targetCreateFontIndirectW_Full, &Hook_CreateFontIndirectW_Gdi, reinterpret_cast<void**>(&g_origCreateFontIndirectW_Gdi), g_targetCreateFontIndirectW_Gdi);
+        hookIfDistinct      ("CreateFontIndirectA", g_targetCreateFontIndirectA_Full, &Hook_CreateFontIndirectA_Gdi, reinterpret_cast<void**>(&g_origCreateFontIndirectA_Gdi), g_targetCreateFontIndirectA_Gdi);
+        hookIfDistinct      ("CreateFontIndirectExW", g_targetCreateFontIndirectExW_Full, &Hook_CreateFontIndirectExW_Gdi, reinterpret_cast<void**>(&g_origCreateFontIndirectExW_Gdi), g_targetCreateFontIndirectExW_Gdi);
+        hookIfDistinct      ("CreateFontW", g_targetCreateFontW_Full, &Hook_CreateFontW_Gdi, reinterpret_cast<void**>(&g_origCreateFontW_Gdi), g_targetCreateFontW_Gdi);
+        hookIfDistinct      ("CreateFontA", g_targetCreateFontA_Full, &Hook_CreateFontA_Gdi, reinterpret_cast<void**>(&g_origCreateFontA_Gdi), g_targetCreateFontA_Gdi);
     }
 
     // Fallback: if usp10.dll is loaded separately and Uniscribe exports weren't found in gdi32full
@@ -3581,6 +3800,16 @@ void UninstallGdiHooks() {
     rem(g_targetScriptShapeOpenType);
     rem(g_targetScriptShape);
     rem(g_targetScriptTextOut);
+    rem(g_targetCreateFontA_Gdi);
+    rem(g_targetCreateFontA_Full);
+    rem(g_targetCreateFontW_Gdi);
+    rem(g_targetCreateFontW_Full);
+    rem(g_targetCreateFontIndirectExW_Gdi);
+    rem(g_targetCreateFontIndirectExW_Full);
+    rem(g_targetCreateFontIndirectA_Gdi);
+    rem(g_targetCreateFontIndirectA_Full);
+    rem(g_targetCreateFontIndirectW_Gdi);
+    rem(g_targetCreateFontIndirectW_Full);
     rem(g_targetGetGlyphIndicesW_Gdi);
     rem(g_targetGetGlyphIndicesW_Full);
     rem(g_targetGetCharABCWidthsI_Gdi);

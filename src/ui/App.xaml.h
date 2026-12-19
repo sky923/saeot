@@ -10,6 +10,7 @@ struct LaunchModeConfig {
     bool                openPreview       = false;
     bool                standalonePreview = false;
     bool                forceStartSvc     = false;
+    UiNavPage           initialPage       = UiNavPage::Rendering;
     HINSTANCE           hInst             = nullptr;
     setup::SetupOptions setupOpts{};
     int                 exitCode          = 0;

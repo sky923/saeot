@@ -8,6 +8,7 @@
 
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
+#include "../common/saeot_font_sub.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
 #include "../common/saeot_diag.h"
@@ -26,10 +27,11 @@ namespace saeot::ui {
 
 enum class UiNavPage : int {
     Rendering = 0,
-    EbdtMirrors = 1,
-    Diagnostics = 2,
-    Updates = 3,
-    General = 4
+    FontSubstitution = 1,
+    EbdtMirrors = 2,
+    Diagnostics = 3,
+    Updates = 4,
+    General = 5
 };
 
 enum TrayVisualState {
@@ -70,6 +72,8 @@ struct TrayBackendState {
     SaeotConfig              editingCfg{};
     std::vector<std::wstring> userExclusions;
     SaeotGeneralSettings     generalSettings{};
+    FontSubstitutionSettings fontSubSettings{};
+    uint64_t                 fontSubRevision = 0;
     std::vector<i18n::LanguageDescriptor> langList;
 
     MacOSFreeTypeEngine previewEngine;
@@ -175,6 +179,8 @@ bool ActionEmergencyRevert();
 void ActionStopAllAndExit();
 bool ActionRefreshEbdtMirrors(bool forceRebuild, bool showBalloon);
 bool ActionClearDiagLogs();
+bool ActionSaveFontSubstitution(const FontSubstitutionSettings& settings);
+void ReloadFontSubstitutionFromDisk(bool notifyUi = false);
 
 void ActionChangeLanguage(const std::wstring& langCode);
 void ActionChangeUiTheme(const std::wstring& themeKey);

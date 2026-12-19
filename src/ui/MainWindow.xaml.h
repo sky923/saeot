@@ -64,6 +64,55 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnEmergencyClick(winrt::Windows::Foundation::IInspectable const&,
                           winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
+    // Font Substitution Page events
+    void OnCommonStyleEnableChanged(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCommonSansTextChanged(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
+                                 winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxTextChangedEventArgs const&);
+    void OnCommonSansSuggestionChosen(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
+                                      winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxSuggestionChosenEventArgs const&);
+    void OnCommonSansQuerySubmitted(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
+                                    winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxQuerySubmittedEventArgs const&);
+    void OnCommonSansGotFocus(winrt::Windows::Foundation::IInspectable const&,
+                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCommonSansLostFocus(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnClearCommonSansClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+
+    void OnCommonSerifTextChanged(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
+                                  winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxTextChangedEventArgs const&);
+    void OnCommonSerifSuggestionChosen(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
+                                       winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxSuggestionChosenEventArgs const&);
+    void OnCommonSerifQuerySubmitted(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
+                                     winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxQuerySubmittedEventArgs const&);
+    void OnCommonSerifGotFocus(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCommonSerifLostFocus(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnClearCommonSerifClick(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+
+    void OnCommonMonoTextChanged(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
+                                 winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxTextChangedEventArgs const&);
+    void OnCommonMonoSuggestionChosen(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
+                                      winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxSuggestionChosenEventArgs const&);
+    void OnCommonMonoQuerySubmitted(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
+                                    winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxQuerySubmittedEventArgs const&);
+    void OnCommonMonoGotFocus(winrt::Windows::Foundation::IInspectable const&,
+                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCommonMonoLostFocus(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnClearCommonMonoClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+
+    void OnAddFontSubRuleClick(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnFontSubMasterEnableChanged(winrt::Windows::Foundation::IInspectable const&,
+                                      winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnFontSubSaveApplyClick(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+
     // EBDT Page events
     void OnEbdtRebuildClick(winrt::Windows::Foundation::IInspectable const&,
                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -122,6 +171,37 @@ private:
     void PopulateDiagList();
     void RefreshTermsAndAbout();
 
+    // Font Substitution page helpers
+    struct ActiveFontChipEditor {
+        bool   active   = false;
+        size_t ruleIdx  = 0;
+        bool   isTarget = false;
+        bool   isAdd    = false;
+        size_t srcIdx   = 0;
+    };
+    void SyncFontSubFromBackend(bool forceResetDraft);
+    void UpdateCommonStylePreview(winrt::Microsoft::UI::Xaml::Controls::TextBlock const& previewTb,
+                                  winrt::Microsoft::UI::Xaml::Controls::Button const& clearBtn,
+                                  const std::wstring& fontName,
+                                  bool isMono);
+    void UpdateAllCommonStylePreviews();
+    void PopulateAutoSuggestItems(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& box,
+                                  const std::wstring& query);
+    void HandleCommonStyleCommit(int which, const std::wstring& value);
+    void RebuildFontSubRuleList();
+    void ScheduleRebuildFontSubRuleList();
+    void UpdateFontSubSaveStatusLine();
+    void CommitActiveChipEditorValue(const ActiveFontChipEditor& ed, const std::wstring& rawText);
+    winrt::Microsoft::UI::Xaml::UIElement BuildFontChipControl(
+        const std::wstring& fontName,
+        const std::wstring& displayLabel,
+        size_t ruleIdx,
+        bool isTarget,
+        size_t srcIdx);
+    winrt::Microsoft::UI::Xaml::UIElement BuildInlineFontEditorControl(
+        const ActiveFontChipEditor& ed,
+        const std::wstring& initialText);
+
     // Update page state machine (single-source-of-truth via EvaluateUpdateDialogPolicy)
     saeot::UpdateDialogPolicy BuildUpdatePolicy() const;
     void SyncCachedUpdateFromBackend();
@@ -176,6 +256,14 @@ private:
 
     // Post-upgrade dialog guard
     bool m_postUpgradeDialogOpen = false;
+
+    // Font Substitution page state
+    saeot::FontSubstitutionSettings m_fontSubDraft{};
+    uint64_t m_fontSubSyncedRev = 0;
+    bool     m_fontSubDirty = false;
+    bool     m_fontSubRebuildQueued = false;
+    ActiveFontChipEditor m_activeFontEditor{};
+    winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox m_activeInlineEditorBox{ nullptr };
 };
 
 } // namespace winrt::SaeotWinUI::implementation

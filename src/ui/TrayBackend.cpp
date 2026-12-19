@@ -546,6 +546,11 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         g_be.generalSettings.uiTheme = diskTheme;
                         SyncUiThemeState(true);
                     }
+                    FontSubstitutionSettings diskSub{};
+                    if (LoadFontSubstitutionSettings(diskSub) && !(diskSub == g_be.fontSubSettings)) {
+                        g_be.fontSubSettings = std::move(diskSub);
+                        ++g_be.fontSubRevision;
+                    }
                     UpdateTrayIconAndTitle();
                     notifyUi = true;
                 } else if (countersChanged) {
@@ -601,9 +606,18 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             }
             return 0;
         }
-        case WM_OPEN_PREVIEW_FROM_CLI:
-            if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Rendering);
+        case WM_FONTCHANGE:
+            InvalidateInstalledFontCatalog();
             return 0;
+        case WM_OPEN_PREVIEW_FROM_CLI: {
+            UiNavPage targetPage = UiNavPage::Rendering;
+            if (wParam >= static_cast<WPARAM>(UiNavPage::Rendering) &&
+                wParam <= static_cast<WPARAM>(UiNavPage::General)) {
+                targetPage = static_cast<UiNavPage>(wParam);
+            }
+            if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(targetPage);
+            return 0;
+        }
         case WM_SHOW_POST_UPGRADE_RPT: {
             if (g_be.pendingUpgradeReport.valid) {
                 PendingUpgradeReport rpt = g_be.pendingUpgradeReport;
@@ -836,6 +850,8 @@ bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUi
 
     g_be.editingCfg = MakePresetConfig(kDefaultPreset);
     LoadConfigFromIni(GetDefaultConfigPath(), g_be.editingCfg, &g_be.userExclusions, &g_be.generalSettings);
+    LoadFontSubstitutionSettings(g_be.fontSubSettings);
+    ++g_be.fontSubRevision;
     g_be.langList = i18n::GetAvailableLanguages();
     i18n::SetLanguage(g_be.generalSettings.language);
     RegisterProductNotificationIdentity(true);
@@ -1471,6 +1487,54 @@ bool ActionClearDiagLogs() {
     }
     g_be.diagStatusLoaded = false;
     RefreshDiagFailureStatus(false);
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+    return true;
+}
+
+void ReloadFontSubstitutionFromDisk(bool notifyUi) {
+    FontSubstitutionSettings diskSub{};
+    if (LoadFontSubstitutionSettings(diskSub) && !(diskSub == g_be.fontSubSettings)) {
+        g_be.fontSubSettings = std::move(diskSub);
+        ++g_be.fontSubRevision;
+        if (notifyUi && g_be.callbacks.onStateChanged) {
+            g_be.callbacks.onStateChanged();
+        }
+    }
+}
+
+bool ActionSaveFontSubstitution(const FontSubstitutionSettings& settings) {
+    ScopedBackendActionGuard guard(108, 300, true);
+    if (!guard.IsEntered()) return false;
+
+    if (!SaveFontSubstitutionSettings(settings)) {
+        return false;
+    }
+    g_be.fontSubSettings = settings;
+    ++g_be.fontSubRevision;
+
+    if (!g_be.shared.IsValid()) {
+        g_be.shared.OpenExisting(false);
+    }
+    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
+        InterlockedIncrement(&g_be.shared.Get()->generation);
+    }
+    InvalidateRuntimeFontSubstitutionCache();
+    BroadcastSystemFontRefresh();
+
+    if (settings.enabled) {
+        const std::wstring commonStr = settings.commonStyleEnabled
+            ? i18n::Tr("gui.toggle.on")
+            : i18n::Tr("gui.toggle.off");
+        ShowTrayBalloon(
+            i18n::Tr("balloon.fontsub_saved.title"),
+            i18n::TrFmt("balloon.fontsub_saved.msg_on", commonStr.c_str(), settings.rules.size()),
+            NIIF_INFO);
+    } else {
+        ShowTrayBalloon(
+            i18n::Tr("balloon.fontsub_saved.title"),
+            i18n::Tr("balloon.fontsub_saved.msg_off"),
+            NIIF_INFO);
+    }
     if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
     return true;
 }

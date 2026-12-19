@@ -102,7 +102,7 @@ void App::OnLaunched(LaunchActivatedEventArgs const&) {
         m_mainWindow->AllowRealClose();
     }
     if (cfg.openPreview) {
-        ShowMainWindowOnPage(UiNavPage::Rendering);
+        ShowMainWindowOnPage(cfg.initialPage);
     }
 
     if (!cfg.standalonePreview) {
