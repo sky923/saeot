@@ -85,6 +85,12 @@ bool IsProcessExcluded(const std::wstring& procNameLower, const std::vector<std:
 // which should only be injected when hosting a visible ConsoleWindowClass window (never headless ConPTY).
 bool IsConsoleHostProcessName(const std::wstring& procNameLower) noexcept;
 
+// Returns true for Windows COM Surrogate hosts ("dllhost.exe"), which should only be injected
+// when hosting a visible GUI dialog (e.g. font installation progress dialog, elevated file operation
+// progress dialog, Photo Viewer, shell property/security dialogs) or a known interactive UI AppID —
+// never headless background COM surrogates!
+bool IsComSurrogateProcessName(const std::wstring& procNameLower) noexcept;
+
 // Localized display names (powered by saeot::i18n)
 std::wstring PresetToName(SaeotPreset preset);
 std::wstring RenderModeToName(SaeotRenderMode mode);

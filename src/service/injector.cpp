@@ -171,28 +171,8 @@ DiagProcessInfo BuildTargetDiagInfo(DWORD pid, const std::wstring& nameLower, co
     return info;
 }
 
-struct VisibleWinProbeCtx {
-    DWORD targetPid = 0;
-    bool  foundVisible = false;
-};
-
-BOOL CALLBACK CheckAnyVisibleWindowForPidProc(HWND hwnd, LPARAM lParam) {
-    auto* ctx = reinterpret_cast<VisibleWinProbeCtx*>(lParam);
-    if (!IsWindowVisible(hwnd)) return TRUE;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(hwnd, &pid);
-    if (pid == ctx->targetPid) {
-        ctx->foundVisible = true;
-        return FALSE;
-    }
-    return TRUE;
-}
-
 bool HasAnyVisibleWindowForPid(DWORD pid) noexcept {
-    if (pid <= 4) return false;
-    VisibleWinProbeCtx ctx{ pid, false };
-    EnumWindows(CheckAnyVisibleWindowForPidProc, reinterpret_cast<LPARAM>(&ctx));
-    return ctx.foundVisible;
+    return HasVisibleTopLevelWindowForPid(pid);
 }
 
 // Returns true if the process was created very recently (< maxAgeMs), indicating a freshly launched
@@ -250,13 +230,19 @@ bool IsGeneralizedGuiOrFontProcess(DWORD pid, const std::wstring& fullPath, bool
         return false;
     }
 
-    // Console hosts (conhost.exe / OpenConsole.exe) have PE subsystem GUI even when running headless
-    // for ConPTY or hidden background services; ONLY inject them when they own a visible ConsoleWindowClass!
+    // Console hosts (conhost.exe / OpenConsole.exe) and COM surrogates (dllhost.exe) have PE subsystem GUI
+    // even when running headless for ConPTY or background COM services:
+    // - conhost/OpenConsole: ONLY inject when owning a visible ConsoleWindowClass window!
+    // - dllhost.exe: ONLY inject when matching an interactive shell UI COM Surrogate AppID (e.g. font
+    //   installation progress dialog, elevated file operation progress, Photo Viewer) or owning a visible UI window!
     if (!fullPath.empty()) {
         size_t sl = fullPath.find_last_of(L"\\/");
         std::wstring baseLower = ToLower(sl == std::wstring::npos ? fullPath : fullPath.substr(sl + 1));
         if (IsConsoleHostProcessName(baseLower)) {
             return false;
+        }
+        if (IsComSurrogateProcessName(baseLower)) {
+            return IsInteractiveUiComSurrogatePid(pid) || HasVisibleTopLevelWindowForPid(pid);
         }
     }
 
@@ -586,6 +572,10 @@ BOOL CALLBACK CollectChildUwpPids(HWND hwnd, LPARAM lParam) {
 
 BOOL CALLBACK CollectTopGuiPids(HWND hwnd, LPARAM lParam) {
     if (!IsWindowVisible(hwnd)) return TRUE;
+    RECT rc{};
+    const bool hasArea = GetWindowRect(hwnd, &rc) && (rc.right > rc.left) && (rc.bottom > rc.top);
+    const bool hasCaption = (GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
+    if (!hasArea && !hasCaption) return TRUE;
     auto* col = reinterpret_cast<WindowPidCollector*>(lParam);
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
@@ -1095,8 +1085,8 @@ void InjectGuiProcessByPid(
         }
     }
 
-    // Also include same-image multi-process GUI siblings (never fan out across headless sibling conhosts!)
-    if (!IsConsoleHostProcessName(nameLower)) {
+    // Also include same-image multi-process GUI siblings (never fan out across headless sibling conhosts or COM surrogates!)
+    if (!IsConsoleHostProcessName(nameLower) && !IsComSurrogateProcessName(nameLower)) {
         for (const auto& r : rows) {
             if (r.pid != pid && r.nameLower == nameLower) {
                 targets.insert(r.pid);
@@ -1166,6 +1156,17 @@ void ScanAndInjectNewGuiProcesses(
         // inject immediately while leaving headless ConPTY / hidden background conhost processes untouched!
         if (IsConsoleHostProcessName(c.second)) {
             if (visConHosts.count(c.first)) {
+                TryInjectSinglePid(c.first, c.second, hook64Path, helper32Path, hook32Path, userExclusions);
+            }
+            continue;
+        }
+
+        // Interactive COM Surrogate host (dllhost.exe — e.g. system Font Installation progress dialog,
+        // elevated File Operation progress, Photo Viewer, shell property/security dialogs):
+        // inject ONLY when hosting a known interactive UI AppID or visible UI window, leaving all headless
+        // background COM surrogates untouched with zero backoff penalty!
+        if (IsComSurrogateProcessName(c.second)) {
+            if (HasVisibleTopLevelWindowForPid(c.first) || IsInteractiveUiComSurrogatePid(c.first)) {
                 TryInjectSinglePid(c.first, c.second, hook64Path, helper32Path, hook32Path, userExclusions);
             }
             continue;

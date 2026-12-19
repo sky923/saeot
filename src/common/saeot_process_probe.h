@@ -150,6 +150,16 @@ bool IsCurrentProcessSafeFontOnlyUi() noexcept;
 // Returns false for --type=renderer and main browser UI processes so their text stays hooked!
 bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) noexcept;
 bool IsNonRenderingChromiumSubprocessPid(DWORD pid);
+// Queries the full command line of another process via NtQueryInformationProcess(ProcessCommandLineInformation)
+// requiring only PROCESS_QUERY_LIMITED_INFORMATION (zero VM read).
+bool QueryProcessCommandLineW(DWORD pid, std::wstring& outCmdLine);
+// Returns true for COM Surrogate (dllhost.exe) command lines hosting known interactive Windows shell UI
+// dialogs (e.g. Font Installer progress dialog {642ef9d6-...}, Font Folder {50d69d24-...}, elevated
+// File Operation progress {3ad05575-...}, Shell Security/Chkdsk/Property sheets, Photo Viewer).
+bool IsInteractiveUiComSurrogateCommandLine(const std::wstring& cmdLine) noexcept;
+bool IsInteractiveUiComSurrogatePid(DWORD pid);
+// Returns true if `pid` owns at least one visible top-level window with non-zero bounds or WS_CAPTION.
+bool HasVisibleTopLevelWindowForPid(DWORD pid) noexcept;
 void InvalidateRuntimeEngineCache() noexcept;
 
 // Console Host (conhost.exe / OpenConsole.exe) visible-window discovery.

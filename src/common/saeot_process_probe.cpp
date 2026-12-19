@@ -1038,7 +1038,8 @@ bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) no
     return false;
 }
 
-bool IsNonRenderingChromiumSubprocessPid(DWORD pid) {
+bool QueryProcessCommandLineW(DWORD pid, std::wstring& outCmdLine) {
+    outCmdLine.clear();
     if (pid <= 4) return false;
     HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!hProc) return false;
@@ -1052,7 +1053,7 @@ bool IsNonRenderingChromiumSubprocessPid(DWORD pid) {
     }
     auto pNtQuery = reinterpret_cast<FnNtQueryInfoProc>(g_pNtQueryInfoProc.load(std::memory_order_relaxed));
 
-    bool isNonRendering = false;
+    bool ok = false;
     if (pNtQuery) {
         constexpr ULONG kProcessCommandLineInformation = 60u; // Win8.1+ (requires only PROCESS_QUERY_LIMITED_INFORMATION)
         constexpr LONG kStatusInfoLengthMismatch = static_cast<LONG>(0xC0000004L);
@@ -1079,15 +1080,86 @@ bool IsNonRenderingChromiumSubprocessPid(DWORD pid) {
                 const uintptr_t baseAddr = reinterpret_cast<uintptr_t>(buf.data());
                 const uintptr_t ptrAddr  = reinterpret_cast<uintptr_t>(us->Buffer);
                 if (ptrAddr >= baseAddr && ptrAddr + us->Length <= baseAddr + buf.size()) {
-                    std::wstring cmdLine(us->Buffer, us->Length / sizeof(wchar_t));
-                    isNonRendering = IsNonRenderingChromiumSubprocessCommandLine(cmdLine);
+                    outCmdLine.assign(us->Buffer, us->Length / sizeof(wchar_t));
+                    ok = !outCmdLine.empty();
                 }
             }
         }
     }
 
     CloseHandle(hProc);
-    return isNonRendering;
+    return ok;
+}
+
+bool IsNonRenderingChromiumSubprocessPid(DWORD pid) {
+    std::wstring cmdLine;
+    if (!QueryProcessCommandLineW(pid, cmdLine)) return false;
+    return IsNonRenderingChromiumSubprocessCommandLine(cmdLine);
+}
+
+bool IsInteractiveUiComSurrogateCommandLine(const std::wstring& cmdLine) noexcept {
+    if (cmdLine.empty()) return false;
+    std::wstring lower = ToLowerW(cmdLine);
+    if (lower.find(L"/processid:") == std::wstring::npos &&
+        lower.find(L"-processid:") == std::wstring::npos) {
+        return false;
+    }
+
+    // Well-known interactive Windows 11 shell UI COM Surrogate AppIDs hosted in dllhost.exe:
+    static const wchar_t* kInteractiveUiAppIds[] = {
+        L"{642ef9d6-48a5-476b-919a-a507cfd02c0f}", // Elevated Font Installer (fontext.dll — "Installing Fonts" progress dialog)
+        L"{50d69d24-961d-4828-9d1c-5f4717f226d1}", // Microsoft Windows Font Folder (fontext.dll)
+        L"{3ad05575-8857-4850-9277-11b85bdb8e09}", // Elevated Shell File Operation (OperationStatusWindow progress dialog)
+        L"{4d111e08-cbf7-4f12-a926-2c7920af52fc}", // Shell Security Editor
+        L"{a4c31131-ff70-4984-afd6-0609ced53ad6}", // Shell ChkdskEx Dialog
+        L"{e96767e0-7eaa-45e1-8e7d-64414aff281a}", // File Prop Sheet Page Helper
+        L"{76d0cb12-7604-4048-b83c-1005c7ddc503}"  // Windows Photo Viewer
+    };
+    for (const wchar_t* appId : kInteractiveUiAppIds) {
+        if (lower.find(appId) != std::wstring::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IsInteractiveUiComSurrogatePid(DWORD pid) {
+    std::wstring cmdLine;
+    if (!QueryProcessCommandLineW(pid, cmdLine)) return false;
+    return IsInteractiveUiComSurrogateCommandLine(cmdLine);
+}
+
+namespace {
+
+struct VisibleTopWinCtx {
+    DWORD targetPid = 0;
+    bool  foundVisible = false;
+};
+
+BOOL CALLBACK CheckVisibleTopWinForPidProc(HWND hwnd, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<VisibleTopWinCtx*>(lParam);
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != ctx->targetPid) return TRUE;
+
+    RECT rc{};
+    const bool hasArea = GetWindowRect(hwnd, &rc) && (rc.right > rc.left) && (rc.bottom > rc.top);
+    const bool hasCaption = (GetWindowLongW(hwnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
+    if (hasArea || hasCaption) {
+        ctx->foundVisible = true;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+} // namespace
+
+bool HasVisibleTopLevelWindowForPid(DWORD pid) noexcept {
+    if (pid <= 4) return false;
+    VisibleTopWinCtx ctx{ pid, false };
+    EnumWindows(CheckVisibleTopWinForPidProc, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.foundVisible;
 }
 
 namespace {

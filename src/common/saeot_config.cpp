@@ -946,7 +946,6 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"runtimebroker.exe",
         L"backgroundtaskhost.exe",
         L"wmiprvse.exe",
-        L"dllhost.exe",
         L"tiworker.exe",
         L"trustedinstaller.exe",
         L"mousocoreworker.exe",
@@ -978,6 +977,10 @@ bool IsProcessExcluded(const std::wstring& procNameLower, const std::vector<std:
 
 bool IsConsoleHostProcessName(const std::wstring& procNameLower) noexcept {
     return procNameLower == L"conhost.exe" || procNameLower == L"openconsole.exe";
+}
+
+bool IsComSurrogateProcessName(const std::wstring& procNameLower) noexcept {
+    return procNameLower == L"dllhost.exe";
 }
 
 std::wstring PresetToName(SaeotPreset preset) {

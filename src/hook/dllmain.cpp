@@ -250,7 +250,7 @@ static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam)
         PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE, 0);
         PostMessageW(hwnd, WM_FONTCHANGE, 0, 0);
         if (IsWindowVisible(hwnd)) {
-            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME);
+            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
         }
     }
     return TRUE;

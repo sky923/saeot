@@ -1668,3 +1668,22 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 112/112 PASS · x86 112/112 PASS** (실제 호스트에 `Fixed-width = Cascadia Code` 활성 상태 포함 전 항목 통과) |
 | **WinUI 3 `'폰트 교체'` 드롭다운 실화면 검증** | 빈 입력창 클릭 시 전체 등록 폰트(173종, `Arial Black`, `Bahnschrift` 웨이트별, `Jetendard`, `Lucida Console`, `Malgun Gothic` 등)가 각 항목 자체 서체로 즉시 렌더링·스크롤됨을 실화면 캡처로 확인 |
+
+---
+
+## 69. v1.8.0-beta.3 시스템 폰트 설치 프로그레스 창(`dllhost.exe` 선별 COM Surrogate) 지원 (`2026-12-19`)
+
+### 69.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **선별적 COM Surrogate(`dllhost.exe`) 분류** | `dllhost.exe`를 일괄 제외(`kMandatoryExcludes`)에서 분리하고 `IsComSurrogateProcessName()`, `QueryProcessCommandLineW()`, `IsInteractiveUiComSurrogateCommandLine()`, `HasVisibleTopLevelWindowForPid()`를 도입. 폰트 설치(`{642ef9d6-48a5-476b-919a-a507cfd02c0f}` · `{50d69d24-961d-4828-9d1c-5f4717f226d1}`), 관리자 파일 작업(`{3ad05575-8857-4850-9277-11b85bdb8e09}`), 보안/속성/사진 뷰어 등 가시 UI COM Surrogate와 실제 가시 창 호스트만 선별 허용하고 백그라운드 헤드리스 `dllhost.exe`는 미주입(`HEADLESS`) 유지 | `src/common/saeot_config.h`, `src/common/saeot_config.cpp`, `src/common/saeot_process_probe.h`, `src/common/saeot_process_probe.cpp`, `src/cli/main.cpp` |
+| **첫 페인트 전 즉시 주입 & 형제 격리 · 즉시 재그리기** | `OnDesktopWindowEvent`에서 `#32770`·`OperationStatusWindow` 다이얼로그 생성 시점(`EVENT_OBJECT_CREATE`) 및 인터랙티브 COM Surrogate 감지 시 첫 페인트 전에 즉시 주입. 형제 `dllhost.exe` 팬아웃 차단 및 500ms 스윕 무백오프 유지, `NotifyOwnProcessWindowFontRefresh`에 `RDW_ERASE` 추가로 잔여 ClearType 픽셀 제거 | `src/service/main.cpp`, `src/service/injector.cpp`, `src/hook/process_hook.cpp`, `src/hook/dllmain.cpp` |
+| **실제 `fontext.dll` 다이얼로그 `#1004` 회귀 검증 & 문서화** | `[Test 1]`에 COM Surrogate 분류 검증, `[Test 6]`에 실제 Windows `C:\Windows\System32\fontext.dll` 다이얼로그 `#1004`(*"Installing Fonts"*) 무색번짐 FreeType 본문·타이틀바 오버레이 통합 검증 추가 및 `docs/04-safety-and-recovery.md` 제외 정책 표 갱신 | `tests/saeot_tests.cpp`, `docs/04-safety-and-recovery.md` |
+
+### 69.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 113/113 PASS · x86 113/113 PASS** (실제 Windows `fontext.dll` 다이얼로그 `#1004` 렌더링·타이틀바 오버레이·SEH 오류 0건 포함) |
+| **헤드리스 `dllhost.exe` 무간섭 확인** | `saeot_cli diagnose dllhost`에서 실행 중인 백그라운드 4개 인스턴스 모두 `HEADLESS` / `0 hooked` 유지 확인 |

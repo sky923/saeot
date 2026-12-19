@@ -123,10 +123,21 @@ static void TestSharedControlAndSafety() {
         !IsMandatoryExcludedProcess(L"p4v.exe") &&
         !IsMandatoryExcludedProcess(L"conhost.exe") &&
         !IsMandatoryExcludedProcess(L"openconsole.exe") &&
+        !IsMandatoryExcludedProcess(L"dllhost.exe") &&
         IsConsoleHostProcessName(L"conhost.exe") &&
         IsConsoleHostProcessName(L"openconsole.exe") &&
-        !IsConsoleHostProcessName(L"cmd.exe");
-    CHECK(exclOk, "Mandatory exclusion & console-host classification (system/CLI blocked, GUI/console hosts allowed)");
+        !IsConsoleHostProcessName(L"cmd.exe") &&
+        IsComSurrogateProcessName(L"dllhost.exe") &&
+        !IsComSurrogateProcessName(L"svchost.exe") &&
+        IsProcessExcluded(L"dllhost.exe", { L"dllhost.exe" }) &&
+        IsInteractiveUiComSurrogateCommandLine(L"\"C:\\WINDOWS\\system32\\DllHost.exe\" /Processid:{642EF9D6-48A5-476B-919A-A507CFD02C0F}") &&
+        IsInteractiveUiComSurrogateCommandLine(L"C:\\Windows\\System32\\dllhost.exe /Processid:{50d69d24-961d-4828-9d1c-5f4717f226d1}") &&
+        IsInteractiveUiComSurrogateCommandLine(L"\"C:\\WINDOWS\\system32\\DllHost.exe\" /Processid:{3ad05575-8857-4850-9277-11b85bdb8e09}") &&
+        IsInteractiveUiComSurrogateCommandLine(L"C:\\Windows\\System32\\dllhost.exe /Processid:{76D0CB12-7604-4048-B83C-1005C7DDC503}") &&
+        !IsInteractiveUiComSurrogateCommandLine(L"\"C:\\WINDOWS\\system32\\DllHost.exe\" /Processid:{0001DEAD-9BF7-4CFA-8A5C-DE8679340001}") &&
+        !IsInteractiveUiComSurrogateCommandLine(L"\"C:\\WINDOWS\\system32\\DllHost.exe\" /Processid:{CA6CC9F1-867A-481E-951E-A28C5E4F01EA}") &&
+        !IsInteractiveUiComSurrogateCommandLine(L"");
+    CHECK(exclOk, "Mandatory exclusion, console-host & selective COM surrogate (dllhost font-install) classification");
 
     const SaeotConfig cfgLight  = MakePresetConfig(kPresetMacOSLight);
     const SaeotConfig cfgSeq    = MakePresetConfig(kPresetMacOSSequoia);
@@ -2347,6 +2358,107 @@ static void TestLiveHooksIntegration() {
             }
             if (savedCtx) SetThreadDpiAwarenessContext(savedCtx);
             UnregisterClassW(mwc.lpszClassName, mwc.hInstance);
+        }
+
+        // 1d. Real Windows fontext.dll Dialog 1004 ("Installing Fonts" system font-install progress dialog)
+        if (procSession != 0) {
+            HMODULE hComCtl = LoadLibraryW(L"comctl32.dll");
+            if (hComCtl) {
+                struct SaeotInitCC { DWORD dwSize; DWORD dwICC; };
+                using FnInitCCEx = BOOL(WINAPI*)(const SaeotInitCC*);
+                auto pInitCC = reinterpret_cast<FnInitCCEx>(GetProcAddress(hComCtl, "InitCommonControlsEx"));
+                if (pInitCC) {
+                    SaeotInitCC icc{ sizeof(icc), 0x00000020u /* ICC_PROGRESS_CLASS */ | 0x00004000u /* ICC_STANDARD_CLASSES */ };
+                    pInitCC(&icc);
+                }
+            }
+            HMODULE hFontExt = LoadLibraryExW(L"C:\\Windows\\System32\\fontext.dll", nullptr, LOAD_LIBRARY_AS_DATAFILE);
+            if (hFontExt) {
+                auto fontDlgProc = [](HWND, UINT msg, WPARAM, LPARAM) -> INT_PTR {
+                    return (msg == WM_INITDIALOG) ? TRUE : FALSE;
+                };
+                HWND fDlg = CreateDialogParamW(hFontExt, MAKEINTRESOURCEW(1004), nullptr, fontDlgProc, 0);
+                bool fontDlgOk = false;
+                if (fDlg) {
+                    for (HWND ch = GetWindow(fDlg, GW_CHILD); ch; ch = GetWindow(ch, GW_HWNDNEXT)) {
+                        wchar_t cCls[64]{};
+                        if (GetClassNameW(ch, cCls, _countof(cCls)) > 0 && _wcsicmp(cCls, L"Static") == 0) {
+                            SetWindowTextW(ch, L"Pretendard Regular 설치 중 (10개 글꼴 중 1번째)");
+                        }
+                    }
+                    ShowWindow(fDlg, SW_SHOWNOACTIVATE);
+                    UpdateWindow(fDlg);
+                    pumpMsgs(4, 20);
+
+                    HWND ov = findOwnedOverlay(fDlg);
+                    const bool ovOk = (ov != nullptr && IsWindowVisible(ov));
+
+                    RECT crc{};
+                    GetClientRect(fDlg, &crc);
+                    const int cw = std::max<int>(1, crc.right - crc.left);
+                    const int ch = std::max<int>(1, crc.bottom - crc.top);
+
+                    auto captureDlgClient = [&]() -> std::vector<uint32_t> {
+                        std::vector<uint32_t> pixels(static_cast<size_t>(cw) * static_cast<size_t>(ch), 0u);
+                        HDC sdc = GetDC(nullptr);
+                        HDC mdc = CreateCompatibleDC(sdc);
+                        BITMAPINFO bi{};
+                        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                        bi.bmiHeader.biWidth = cw;
+                        bi.bmiHeader.biHeight = -ch;
+                        bi.bmiHeader.biPlanes = 1;
+                        bi.bmiHeader.biBitCount = 32;
+                        void* bits = nullptr;
+                        HBITMAP hbm = CreateDIBSection(mdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+                        HGDIOBJ old = SelectObject(mdc, hbm);
+                        PrintWindow(fDlg, mdc, PW_CLIENTONLY);
+                        if (bits) std::memcpy(pixels.data(), bits, pixels.size() * sizeof(uint32_t));
+                        SelectObject(mdc, old);
+                        DeleteObject(hbm);
+                        DeleteDC(mdc);
+                        ReleaseDC(nullptr, sdc);
+                        return pixels;
+                    };
+
+                    pSetProc(FALSE);
+                    RedrawWindow(fDlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                    auto offPx = captureDlgClient();
+
+                    pSetProc(TRUE);
+                    RedrawWindow(fDlg, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                    auto onPx = captureDlgClient();
+
+                    // Inspect top text region (Static label "Pretendard Regular 설치 중...")
+                    int onDark = 0, onFringe = 0, diffPx = 0;
+                    const int maxY = std::min<int>(ch, std::max<int>(36, ch / 2));
+                    for (int y = 0; y < maxY; ++y) {
+                        for (int x = 0; x < cw; ++x) {
+                            const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(cw) + static_cast<size_t>(x);
+                            const uint32_t pOn = onPx[idx];
+                            const uint32_t pOff = offPx[idx];
+                            const int b = static_cast<int>(pOn & 0xFFu);
+                            const int g = static_cast<int>((pOn >> 8) & 0xFFu);
+                            const int r = static_cast<int>((pOn >> 16) & 0xFFu);
+                            const int lum = (r + g + b) / 3;
+                            if (lum < 220) ++onDark;
+                            const int spread = std::max({ r, g, b }) - std::min({ r, g, b });
+                            if (spread >= 4 && lum < 238) ++onFringe;
+                            if ((pOn & 0x00FFFFFFu) != (pOff & 0x00FFFFFFu)) ++diffPx;
+                        }
+                    }
+
+                    fontDlgOk = ovOk && onDark >= 80 && onFringe == 0 && diffPx >= 20 && (!pBroken || !pBroken());
+                    if (!fontDlgOk) {
+                        printf("    [DIAG] fontext Dialog 1004: ov=%d size=%dx%d onDark=%d onFringe=%d diffPx=%d broken=%d\n",
+                            ovOk ? 1 : 0, cw, ch, onDark, onFringe, diffPx, (pBroken && pBroken()) ? 1 : 0);
+                    }
+                    DestroyWindow(fDlg);
+                    pumpMsgs();
+                }
+                FreeLibrary(hFontExt);
+                CHECK(fontDlgOk, "Windows fontext.dll Dialog 1004 (Installing Fonts) renders zero-fringe FreeType text & titlebar");
+            }
+            if (hComCtl) FreeLibrary(hComCtl);
         }
 
         // 2. Custom conhost.exe-style WndProc (bypasses DefWindowProcW on move/size messages)

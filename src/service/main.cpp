@@ -94,9 +94,22 @@ void CALLBACK OnDesktopWindowEvent(
             // Fast ~5ns exit for already-injected or backoff-throttled processes creating child/popup/tooltip windows!
             return;
         }
-        const bool visible = (IsWindowVisible(top) != FALSE);
-        if (event == EVENT_OBJECT_CREATE && !visible && !svc::ShouldInjectWindowEventPid(pid, false)) {
-            // Skip invisible COM/IME/ole32 message windows owned by short-lived CUI CLI tools (e.g. vswhere.exe)
+        bool visible = (IsWindowVisible(top) != FALSE);
+        if (visible) {
+            RECT rc{};
+            const bool hasArea = GetWindowRect(top, &rc) && (rc.right > rc.left) && (rc.bottom > rc.top);
+            const bool hasCaption = (GetWindowLongW(top, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
+            if (!hasArea && !hasCaption) {
+                visible = false;
+            }
+        }
+        // Catch Win32 system dialogs & progress windows (e.g. fontext.dll "Installing Fonts" #32770
+        // and Windows OperationStatusWindow inside dllhost.exe) at creation time BEFORE first paint!
+        const bool isUiDialogWin = hasCls &&
+            (wcscmp(cls, L"#32770") == 0 || wcscmp(cls, L"OperationStatusWindow") == 0);
+        if ((event == EVENT_OBJECT_CREATE || event == EVENT_OBJECT_SHOW) &&
+            !visible && !isUiDialogWin && !svc::ShouldInjectWindowEventPid(pid, false)) {
+            // Skip invisible COM/IME/ole32 message windows owned by headless COM surrogates or short-lived CLI tools
             return;
         }
         if (event == EVENT_OBJECT_NAMECHANGE) {

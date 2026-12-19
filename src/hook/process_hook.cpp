@@ -107,7 +107,7 @@ bool ExtractTargetExecutablePathW(LPCWSTR lpAppName, LPCWSTR lpCmdLine, std::wst
     return false;
 }
 
-bool ShouldEarlyInjectTargetExe(const std::wstring& exePath) {
+bool ShouldEarlyInjectTargetExe(const std::wstring& exePath, const std::wstring& cmdLine = {}) {
     if (exePath.empty()) return false;
 
     size_t sl = exePath.find_last_of(L"\\/");
@@ -117,6 +117,9 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath) {
     // Interactive GPU companion/overlay apps (NVIDIA App/Overlay, AMD Adrenalin, RTSS/Afterburner)
     // are NOT excluded; they run safely in Safe Font-Only Mode.
     if (IsConsoleHostProcessName(baseLower)) {
+        return false;
+    }
+    if (IsComSurrogateProcessName(baseLower) && !IsInteractiveUiComSurrogateCommandLine(cmdLine)) {
         return false;
     }
     if (IsAntiCheatProtectedImagePath(exePath)) {
@@ -304,11 +307,12 @@ BOOL WINAPI Hook_CreateProcessW(
         LastErrorGuard preErr;
         ReentrancyGuard guard;
         std::wstring targetExe;
-        const bool nonRenderingSub = (lpCommandLine && lpCommandLine[0]) &&
-            IsNonRenderingChromiumSubprocessCommandLine(lpCommandLine);
+        const std::wstring cmdW = (lpCommandLine && lpCommandLine[0]) ? std::wstring(lpCommandLine) : std::wstring{};
+        const bool nonRenderingSub = !cmdW.empty() &&
+            IsNonRenderingChromiumSubprocessCommandLine(cmdW);
         if (!nonRenderingSub &&
             ExtractTargetExecutablePathW(lpApplicationName, lpCommandLine, targetExe) &&
-            ShouldEarlyInjectTargetExe(targetExe)) {
+            ShouldEarlyInjectTargetExe(targetExe, cmdW)) {
             std::lock_guard<std::mutex> lock(g_procHookMutex);
             if (!g_selfDllPath.empty()) {
                 dllPathCopy = g_selfDllPath;
@@ -385,7 +389,7 @@ BOOL WINAPI Hook_CreateProcessA(
             ExtractTargetExecutablePathW(appW.empty() ? nullptr : appW.c_str(),
                                          cmdW.empty() ? nullptr : cmdW.c_str(),
                                          targetExe) &&
-            ShouldEarlyInjectTargetExe(targetExe)) {
+            ShouldEarlyInjectTargetExe(targetExe, cmdW)) {
             std::lock_guard<std::mutex> lock(g_procHookMutex);
             if (!g_selfDllPath.empty()) {
                 dllPathCopy = g_selfDllPath;

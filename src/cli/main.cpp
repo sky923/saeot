@@ -1686,6 +1686,10 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     statusStr = L"EXCLUDED";
                 } else if (IsConsoleHostProcessName(nameLow) && !HasVisibleConsoleWindow(pid)) {
                     statusStr = L"HEADLESS";
+                } else if (IsComSurrogateProcessName(nameLow) &&
+                           !HasVisibleTopLevelWindowForPid(pid) &&
+                           !IsInteractiveUiComSurrogatePid(pid)) {
+                    statusStr = L"HEADLESS";
                 }
 
                 std::wstring engSummary = FormatRenderingModulesSummary(mods);

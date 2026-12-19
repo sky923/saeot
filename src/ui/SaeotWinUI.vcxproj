@@ -22,7 +22,7 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
     <ResolveNuGetPackages>false</ResolveNuGetPackages>
-    <SaeotFullVersion Condition="'$(SaeotFullVersion)' == ''">1.8.0-beta.2</SaeotFullVersion>
+    <SaeotFullVersion Condition="'$(SaeotFullVersion)' == ''">1.8.0-beta.3</SaeotFullVersion>
     <SaeotBuildChannel Condition="'$(SaeotBuildChannel)' == ''">beta</SaeotBuildChannel>
     <SaeotIsBetaBuild Condition="'$(SaeotIsBetaBuild)' == ''">1</SaeotIsBetaBuild>
   </PropertyGroup>

@@ -54,8 +54,8 @@ flowchart TD
 |---|---|---|
 | **핵심 OS · 커널** | `System`, `Registry`, `smss`, `csrss`, `wininit`, `winlogon`, `services`, `lsass`, `lsaiso`, `svchost`, `dwm`, `fontdrvhost`, `sihost`, `ctfmon`, `LogonUI`, `LockApp`, `Taskmgr`, `audiodg` | 시스템 안정성 및 PPL 보호 |
 | **보안 · 안티치트** | `MsMpEng`, `NisSrv`, `SecurityHealthService`, `SgrmBroker`, `EasyAntiCheat*`, `start_protected_game`, `BEService*`, `BEClient*`, `BELauncher`, **`*_be.exe`/`*_eac.exe`/`*_zk.exe`/`*_uc.exe`**, `ExecPubg`/`TslGame*`, `vgtray`/`vgc`/`vgm`, `EAAntiCheat*`, `SGuard64`, `faceit*`, `gamemon*`, `xhunter1`, `xxd-0.xem` + **게임 폴더 내 `BattlEye\`/`EasyAntiCheat\`/`BEClient_x64.dll`/형제 `*_BE.exe` 자동 감지 & 부모 계보 격리** | 보안 제품, 안티치트 런처 및 보호 게임 프로세스를 `CreateProcess` 조기 APC·`saeot_svc`·`DllMain` 3중 경로에서 원천 제외 (추가로 `ObRegisterCallbacks` 핸들 권한 박탈 감지 유지) |
-| **콘솔 호스트 (선별)** | `conhost.exe`, `OpenConsole.exe` | 헤드리스 ConPTY 제외, 화면에 표시된 `ConsoleWindowClass`만 선별 주입 |
-| **CLI · 빌드 · 백그라운드** | `cmd`, `pwsh`, `powershell`, `git`, `p4`, `node`, `python`, `cl`, `link`, `ninja`, `cmake`, `msbuild`, `SearchIndexer`, `RuntimeBroker`, `backgroundTaskHost`, `WmiPrvSE`, `dllhost`, `TiWorker`, `TrustedInstaller`, `WerFault` + 비가시 CUI 창 자동 필터 | 불필요한 주입 방지 및 유휴 CPU 0% 유지 |
+| **콘솔 · COM Surrogate (선별)** | `conhost.exe`, `OpenConsole.exe`, `dllhost.exe` | 헤드리스 ConPTY 및 백그라운드 COM Surrogate는 미주입 유지하고, 화면에 표시된 `ConsoleWindowClass`와 시스템 폰트 설치 프로그레스(`fontext.dll`)·관리자 파일 작업 등 가시 UI 다이얼로그 호스트만 선별 주입 |
+| **CLI · 빌드 · 백그라운드** | `cmd`, `pwsh`, `powershell`, `git`, `p4`, `node`, `python`, `cl`, `link`, `ninja`, `cmake`, `msbuild`, `SearchIndexer`, `RuntimeBroker`, `backgroundTaskHost`, `WmiPrvSE`, `TiWorker`, `TrustedInstaller`, `WerFault` + 비가시 CUI 창 자동 필터 | 불필요한 주입 방지 및 유휴 CPU 0% 유지 |
 | **사용자 지정** | `%ProgramData%\saeot\saeot.ini`의 `[ExcludeProcesses]` | 사용자가 원하는 특정 앱 개별 제외 |
 
 ---
