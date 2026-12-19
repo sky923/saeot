@@ -157,6 +157,13 @@ SaeotConfig HookRuntimeState::GetEffectiveConfig() noexcept {
     return standaloneConfig;
 }
 
+LONG HookRuntimeState::GetCurrentGeneration() noexcept {
+    if (shared.IsValid()) {
+        return shared.Get()->generation;
+    }
+    return standaloneGen.load(std::memory_order_acquire);
+}
+
 void HookRuntimeState::SyncEngineConfig() noexcept {
     if (shared.IsValid()) {
         SaeotSharedControl* ctrl = shared.Get();

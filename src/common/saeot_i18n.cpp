@@ -153,6 +153,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.reset.msg"]      = L"모든 폰트·픽셀 렌더링 설정이 기본값(macOS Classic Grayscale)으로 복원되었습니다.";
     m["balloon.saved.title"]    = L"설정 저장 및 적용 완료";
     m["balloon.saved.msg"]      = L"현재 폰트 설정이 저장되어 다시 실행해도 그대로 유지됩니다.";
+    m["balloon.fontsub_saved.title"]   = L"폰트 교체 설정 저장 및 적용 완료";
+    m["balloon.fontsub_saved.msg_on"]  = L"폰트 교체 설정이 저장되어 시스템 전반에 즉시 적용되었습니다. (공통 스타일: %s, 규칙: %zu개)";
+    m["balloon.fontsub_saved.msg_off"] = L"폰트 교체 설정이 저장되었습니다. (현재 비활성화 상태 — 시스템 기본 폰트 유지)";
     m["balloon.ebdt_refreshed.title"] = L"EBDT 미러 캐시 갱신 완료";
     m["balloon.ebdt_refreshed.msg"]   = L"설치된 시스템 EBDT 폰트 미러 %zu/%zu개가 최신 상태로 갱신·검증되었습니다.";
     m["balloon.diag.title"]           = L"호환성 문제 감지됨";
@@ -364,6 +367,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.sld.contrast"]       = L"라이트 대비: %.2f";
     m["gui.sld.dark_contrast"]  = L"다크 대비: %.2f";
     m["gui.nav.rendering"]      = L"렌더링 · 미리보기";
+    m["gui.nav.fontsub"]        = L"폰트 교체";
     m["gui.nav.ebdt"]           = L"EBDT 미러 캐시";
     m["gui.nav.diag"]           = L"진단 · 오류 로그";
     m["gui.nav.updates"]        = L"업데이트";
@@ -396,6 +400,38 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.btn.revert"]         = L"긴급 복구";
     m["gui.footer"]             = L"긴급 복구: Ctrl+Alt+Shift+F12  |  트레이 색상: 초록(활성)·회색(비활성)·주황(중지)  |  설정 자동 저장";
 
+    // Font Substitution Page
+    m["gui.fontsub.common.title"]        = L"공통 스타일 대표 폰트";
+    m["gui.fontsub.common.desc"]         = L"웹브라우저처럼 Sans-serif, Serif, Fixed-width 대표 글꼴을 지정하면 시스템 전반에 해당 규칙이 적용됩니다. 비워두거나 설치되지 않은 폰트인 경우 시스템 기본 설정을 따릅니다.";
+    m["gui.fontsub.common.enable"]       = L"공통 스타일 폰트 교체 활성화";
+    m["gui.fontsub.common.sans"]         = L"Sans-serif (고딕 / 산세리프)";
+    m["gui.fontsub.common.serif"]        = L"Serif (명조 / 세리프)";
+    m["gui.fontsub.common.mono"]         = L"Fixed-width (고정폭 / 코딩)";
+    m["gui.fontsub.rules.title"]         = L"특정 폰트 대체 규칙";
+    m["gui.fontsub.rules.desc"]          = L"여러 원본 폰트를 하나의 대상 폰트로 교체합니다. 대상 폰트가 비어 있거나 시스템에 없는 폰트인 경우 해당 원본 폰트는 시스템 기본값을 사용합니다.";
+    m["gui.fontsub.rules.add_row"]       = L"+ 규칙 추가";
+    m["gui.fontsub.rules.empty"]         = L"등록된 특정 폰트 대체 규칙이 없습니다. 우측 상단의 [+ 규칙 추가] 버튼을 눌러 규칙을 추가해 보세요.";
+    m["gui.fontsub.row.sources"]         = L"원본 폰트군";
+    m["gui.fontsub.row.target"]          = L"대체 대상 폰트";
+    m["gui.fontsub.row.sources_empty"]   = L"+ 버튼을 눌러 교체할 원본 폰트를 추가하세요.";
+    m["gui.fontsub.row.target_empty"]    = L"+ 버튼을 눌러 대체 대상 폰트를 지정하세요.";
+    m["gui.fontsub.row.delete_tip"]      = L"이 규칙 행 삭제";
+    m["gui.fontsub.chip.add_tip"]        = L"폰트 추가";
+    m["gui.fontsub.chip.edit_tip"]       = L"클릭 또는 Enter로 편집 · × 또는 Delete로 제거";
+    m["gui.fontsub.chip.remove_tip"]     = L"제거 (Delete)";
+    m["gui.fontsub.input_placeholder"]   = L"폰트 이름 입력 또는 선택...";
+    m["gui.fontsub.system_default"]      = L"미지정 — 시스템 기본 폰트 사용";
+    m["gui.fontsub.preview_sample"]      = L"다람쥐 헌 쳇바퀴에 타고파 · The quick brown fox 0123456789";
+    m["gui.fontsub.preview_sample_mono"] = L"const saeot = \"고정폭 0O1lI {}[]\"; // 0123456789";
+    m["gui.fontsub.preview_missing"]     = L"현재 시스템에 없는 폰트여서 미리볼 수 없습니다.";
+    m["gui.fontsub.target_empty_hint"]   = L"대체 대상 폰트가 비어 있어 원본 폰트들의 시스템 기본값을 사용합니다.";
+    m["gui.fontsub.target_missing_hint"] = L"현재 시스템에 없는 폰트여서 미리볼 수 없습니다. (적용 시 원본 폰트의 시스템 기본값 사용)";
+    m["gui.fontsub.master_enable"]       = L"폰트 대체 기능 활성화";
+    m["gui.fontsub.btn_save_apply"]      = L"저장 및 적용";
+    m["gui.fontsub.dirty_hint"]          = L"변경 사항이 있습니다 — [저장 및 적용]을 눌러 반영하세요.";
+    m["gui.fontsub.saved_active"]        = L"적용 중 · 공통 스타일 %s · 규칙 %zu개";
+    m["gui.fontsub.saved_off"]           = L"비활성화됨 — 활성화 체크박스를 켜고 [저장 및 적용]을 누르면 적용됩니다.";
+
     // CLI
     m["cli.banner"]             = L"  새옷 (saeot) v%s [%s] — Windows 11용 macOS 폰트 & 컬러 이모지 컨트롤러";
     m["cli.priv.admin"]         = L"[관리자 권한] — 전체 Windows 11 UI 적용 및 최고 권한 설치 가능";
@@ -412,6 +448,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli subpixel <단계>   서브픽셀 위치: 1|2|4|8                   [일반 권한]\n"
         L"  saeot_cli lcdfilter <모드>  LCD 필터: light|default|none             [일반 권한]\n"
         L"  saeot_cli ebdt <옵션>       EBDT 무시: on|off|list|cache|refresh     [일반 권한]\n"
+        L"  saeot_cli fontsub [명령]    폰트 교체 설정 확인 및 편집              [일반 권한]\n"
         L"  saeot_cli chromium-boost <m> 크로미움 보강: off|hanja|all            [일반 권한]\n"
         L"  saeot_cli channel <채널>    업데이트 채널: release|beta              [일반 권한]\n"
         L"  saeot_cli diagnose [필터]   실행 중 앱별 서브시스템·엔진·훅 상태 진단 [일반 권한]\n"
@@ -455,6 +492,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.status.ebdt"]        = L"  EBDT 무시:      %s\n";
     m["cli.status.chromium_boost"] = L"  크로미움 보강:  %s (%s)\n";
     m["cli.status.channel"]     = L"  업데이트 채널:  %s (%s)\n";
+    m["cli.status.fontsub_on"]  = L"  폰트 교체:      ● 활성 (공통 스타일: %s | 규칙: %zu개)\n";
+    m["cli.status.fontsub_off"] = L"  폰트 교체:      ○ 꺼짐 (규칙: %zu개 등록됨)\n";
     m["cli.status.ebdt_on"]     = L"켜짐 (내장 비트맵 무시 · 부드러운 윤곽선 렌더링)";
     m["cli.status.ebdt_off"]    = L"꺼짐 (폰트 내장 비트맵 스트라이크 사용)";
     m["cli.status.ebdt_mirror_valid"]   = L"  EBDT 미러:      ● 유효 · 폰트별 미러 선택 활성 (%zu/%zu 캐시 검증됨 | Edge/Chrome 선택 %lld회)\n";
@@ -511,6 +550,46 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.msg.busy"]           = L"[안내] 다른 새옷 작업이 진행 중이어서 대기 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.\n";
     m["cli.msg.upgrade_busy"]   = L"[안내] 이미 다른 새옷 업그레이드 또는 설치가 진행 중입니다. 완료 후 다시 시도해 주세요.\n";
     m["cli.msg.unknown_cmd"]    = L"[오류] 알 수 없는 명령어 '%s'. 'saeot_cli help'로 사용법을 확인하세요.\n";
+
+    // CLI Font Substitution
+    m["cli.fontsub.hdr"]            = L"\n[새옷 (saeot) 폰트 교체 설정]\n";
+    m["cli.fontsub.config_path"]    = L"  설정 파일:         %s\n";
+    m["cli.fontsub.master_state"]   = L"  폰트 대체 활성화:  %s\n";
+    m["cli.fontsub.common_state"]   = L"  공통 스타일 교체:  %s\n";
+    m["cli.fontsub.on_label"]       = L"● 켜짐";
+    m["cli.fontsub.off_label"]      = L"○ 꺼짐";
+    m["cli.fontsub.sys_default"]    = L"(미지정 — 시스템 기본)";
+    m["cli.fontsub.not_installed"]  = L" [미설치 — 시스템 기본 사용]";
+    m["cli.fontsub.not_inst_src"]   = L" [미설치]";
+    m["cli.fontsub.rules_hdr"]      = L"\n  [특정 폰트 대체 규칙: %zu개]\n";
+    m["cli.fontsub.rules_empty"]    = L"    (등록된 규칙이 없습니다. 'saeot_cli fontsub add \"원본1,원본2\" \"대상폰트\"'로 추가하세요.)\n";
+    m["cli.fontsub.saved_on"]       = L"[saeot] ● 폰트 교체 기능이 활성화되어 저장 및 적용되었습니다.\n";
+    m["cli.fontsub.saved_off"]      = L"[saeot] ○ 폰트 교체 기능이 비활성화되어 저장 및 적용되었습니다.\n";
+    m["cli.fontsub.common_toggled"] = L"[saeot] 공통 스타일 폰트 교체가 저장 및 적용되었습니다: %s\n";
+    m["cli.fontsub.common_set"]     = L"[saeot] 공통 스타일 [%s] 대표 폰트 저장 및 적용 완료: %s\n";
+    m["cli.fontsub.common_warn_missing"] = L"  [안내] '%s'은(는) 현재 시스템에 설치되어 있지 않아 적용 시 시스템 기본값이 사용됩니다.\n";
+    m["cli.fontsub.rule_added"]     = L"[saeot] 규칙 #%zu 추가 및 적용 완료.\n";
+    m["cli.fontsub.rule_updated"]   = L"[saeot] 규칙 #%zu 수정 및 적용 완료.\n";
+    m["cli.fontsub.rule_removed"]   = L"[saeot] 규칙 #%zu 삭제 및 적용 완료.\n";
+    m["cli.fontsub.rules_cleared"]  = L"[saeot] 모든 특정 폰트 대체 규칙(%zu개)이 삭제 및 적용되었습니다.\n";
+    m["cli.fontsub.err_index"]      = L"[오류] 잘못된 규칙 번호 '%s' (유효 범위: 0 ~ %zu)\n";
+    m["cli.fontsub.err_src_index"]  = L"[오류] 규칙 #%zu에서 원본 폰트 '%s'을(를) 찾을 수 없습니다.\n";
+    m["cli.fontsub.err_args"]       = L"[오류] 인자가 부족하거나 잘못되었습니다. 'saeot_cli fontsub help'로 사용법을 확인하세요.\n";
+    m["cli.fontsub.installed_hdr"]  = L"\n[시스템 설치 폰트 목록: %zu개]\n";
+    m["cli.fontsub.usage"]          =
+        L"\n[saeot_cli fontsub 사용법]\n"
+        L"  saeot_cli fontsub [status|list]                     현재 폰트 교체 설정 및 규칙 목록 확인\n"
+        L"  saeot_cli fontsub on | off                          폰트 대체 기능 전체 활성화 / 비활성화\n"
+        L"  saeot_cli fontsub common on | off                   공통 스타일 폰트 교체 활성화 / 비활성화\n"
+        L"  saeot_cli fontsub common sans|serif|mono <폰트|clear> 대표 폰트 지정 (clear로 시스템 기본 복원)\n"
+        L"  saeot_cli fontsub add <원본1,원본2,...> <대상폰트>    특정 폰트 대체 규칙 행 추가\n"
+        L"  saeot_cli fontsub edit <행번호> <원본1,...> <대상>   기존 규칙 행 전체 수정 (0부터 시작)\n"
+        L"  saeot_cli fontsub add-source <행번호> <원본폰트>     규칙에 원본 폰트 추가\n"
+        L"  saeot_cli fontsub remove-source <행번호> <인덱스|이름> 규칙에서 특정 원본 폰트 제거\n"
+        L"  saeot_cli fontsub set-target <행번호> <대상|clear>   규칙의 대체 대상 폰트 변경 또는 비우기\n"
+        L"  saeot_cli fontsub remove <행번호>                   특정 규칙 행 삭제\n"
+        L"  saeot_cli fontsub clear                             모든 특정 폰트 대체 규칙 삭제\n"
+        L"  saeot_cli fontsub installed [검색어]                 시스템에 설치된 폰트 이름 검색/목록\n\n";
 }
 
 void PopulateBuiltInEnglish(StringMap& m) {
@@ -597,6 +676,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.reset.msg"]      = L"All font & pixel rendering options have been restored to factory defaults (macOS Classic Grayscale).";
     m["balloon.saved.title"]    = L"Settings Saved & Applied";
     m["balloon.saved.msg"]      = L"Your font settings have been saved and will persist across restarts.";
+    m["balloon.fontsub_saved.title"]   = L"Font Substitution Saved & Applied";
+    m["balloon.fontsub_saved.msg_on"]  = L"Font substitution settings saved and applied system-wide. (Common styles: %s, Rules: %zu)";
+    m["balloon.fontsub_saved.msg_off"] = L"Font substitution settings saved. (Currently disabled — system default fonts retained)";
     m["balloon.ebdt_refreshed.title"] = L"EBDT Mirror Cache Refreshed";
     m["balloon.ebdt_refreshed.msg"]   = L"Rebuilt and verified %zu/%zu installed EBDT font mirrors cleanly.";
     m["balloon.diag.title"]           = L"Compatibility Issue Detected";
@@ -808,6 +890,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.sld.contrast"]       = L"Light Contrast: %.2f";
     m["gui.sld.dark_contrast"]  = L"Dark Contrast: %.2f";
     m["gui.nav.rendering"]      = L"Rendering & Preview";
+    m["gui.nav.fontsub"]        = L"Font Substitution";
     m["gui.nav.ebdt"]           = L"EBDT Mirror Cache";
     m["gui.nav.diag"]           = L"Diagnostics & Logs";
     m["gui.nav.updates"]        = L"Updates";
@@ -840,6 +923,38 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.btn.revert"]         = L"Emergency Revert";
     m["gui.footer"]             = L"Emergency Revert: Ctrl+Alt+Shift+F12  |  Tray: Green(Active)·Gray(Paused)·Amber(Stopped)  |  Auto-Saved";
 
+    // Font Substitution Page
+    m["gui.fontsub.common.title"]        = L"Common Style Representative Fonts";
+    m["gui.fontsub.common.desc"]         = L"Like a web browser, set representative fonts for Sans-serif, Serif, and Fixed-width to apply system-wide. Unset or uninstalled fonts automatically fall back to system defaults.";
+    m["gui.fontsub.common.enable"]       = L"Enable Common Style Font Substitution";
+    m["gui.fontsub.common.sans"]         = L"Sans-serif (Gothic / UI)";
+    m["gui.fontsub.common.serif"]        = L"Serif (Roman / Editorial)";
+    m["gui.fontsub.common.mono"]         = L"Fixed-width (Monospace / Code)";
+    m["gui.fontsub.rules.title"]         = L"Custom Font Replacement Rules";
+    m["gui.fontsub.rules.desc"]          = L"Map one or more source fonts to a single replacement target font. If the target font is empty or not installed on this system, the source fonts keep their system defaults.";
+    m["gui.fontsub.rules.add_row"]       = L"+ Add Rule";
+    m["gui.fontsub.rules.empty"]         = L"No custom font replacement rules yet. Click [+ Add Rule] in the top corner to create one.";
+    m["gui.fontsub.row.sources"]         = L"Source Fonts";
+    m["gui.fontsub.row.target"]          = L"Target Font";
+    m["gui.fontsub.row.sources_empty"]   = L"Click + to add source fonts to replace.";
+    m["gui.fontsub.row.target_empty"]    = L"Click + to pick a replacement target font.";
+    m["gui.fontsub.row.delete_tip"]      = L"Delete this rule row";
+    m["gui.fontsub.chip.add_tip"]        = L"Add font";
+    m["gui.fontsub.chip.edit_tip"]       = L"Click or press Enter to edit · Click × or press Delete to remove";
+    m["gui.fontsub.chip.remove_tip"]     = L"Remove (Delete)";
+    m["gui.fontsub.input_placeholder"]   = L"Type or pick a font name...";
+    m["gui.fontsub.system_default"]      = L"Not set — follows system default";
+    m["gui.fontsub.preview_sample"]      = L"The quick brown fox jumps over 0123456789 · 다람쥐 헌 쳇바퀴";
+    m["gui.fontsub.preview_sample_mono"] = L"const saeot = \"Mono 0O1lI {}[]\"; // 0123456789";
+    m["gui.fontsub.preview_missing"]     = L"Not installed on this system — preview unavailable.";
+    m["gui.fontsub.target_empty_hint"]   = L"Target font is empty — source fonts will use system defaults.";
+    m["gui.fontsub.target_missing_hint"] = L"Not installed on this system — preview unavailable. (System default will be used.)";
+    m["gui.fontsub.master_enable"]       = L"Enable Font Substitution";
+    m["gui.fontsub.btn_save_apply"]      = L"Save & Apply";
+    m["gui.fontsub.dirty_hint"]          = L"Unsaved changes — click [Save & Apply] to take effect.";
+    m["gui.fontsub.saved_active"]        = L"Active · Common styles %s · %zu rule(s)";
+    m["gui.fontsub.saved_off"]           = L"Disabled — check the enable box and click [Save & Apply] to activate.";
+
     // CLI
     m["cli.banner"]             = L"  saeot (새옷) v%s [%s] — macOS Font Rendering & Color Emoji Controller for Windows 11";
     m["cli.priv.admin"]         = L"[Administrator] — Full Windows 11 UI coverage & elevated startup install available";
@@ -856,6 +971,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli subpixel <n>      Subpixel positioning: 1|2|4|8            [Standard User]\n"
         L"  saeot_cli lcdfilter <mode>  LCD filter: light|default|none           [Standard User]\n"
         L"  saeot_cli ebdt <opt>        Ignore EBDT: on|off|list|cache|refresh   [Standard User]\n"
+        L"  saeot_cli fontsub [cmd]     View and edit font substitution rules    [Standard User]\n"
         L"  saeot_cli chromium-boost <m> Chromium boost: off|hanja|all           [Standard User]\n"
         L"  saeot_cli channel <ch>      Update channel: release|beta             [Standard User]\n"
         L"  saeot_cli diagnose [filter] Inspect app subsystem, engines & hook    [Standard User]\n"
@@ -899,6 +1015,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.status.ebdt"]        = L"  Ignore EBDT:    %s\n";
     m["cli.status.chromium_boost"] = L"  Chromium Boost: %s (%s)\n";
     m["cli.status.channel"]     = L"  Update Channel: %s (%s)\n";
+    m["cli.status.fontsub_on"]  = L"  Font Replace:   ● Active (Common styles: %s | Rules: %zu)\n";
+    m["cli.status.fontsub_off"] = L"  Font Replace:   ○ Off (%zu rule(s) configured)\n";
     m["cli.status.ebdt_on"]     = L"Enabled (Ignore embedded bitmaps · smooth vector outlines)";
     m["cli.status.ebdt_off"]    = L"Disabled (Use embedded bitmap strikes when present)";
     m["cli.status.ebdt_mirror_valid"]   = L"  EBDT Mirrors:   ● Valid · Per-font mirror active (%zu/%zu cached & verified | Edge/Chrome hits: %lld)\n";
@@ -955,6 +1073,46 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.msg.busy"]           = L"[Busy] Another saeot operation is currently in progress. Please try again in a moment.\n";
     m["cli.msg.upgrade_busy"]   = L"[Busy] Another saeot upgrade or installation is already in progress. Please wait for it to finish.\n";
     m["cli.msg.unknown_cmd"]    = L"[Error] Unknown command '%s'. Run 'saeot_cli help' for usage.\n";
+
+    // CLI Font Substitution
+    m["cli.fontsub.hdr"]            = L"\n[saeot Font Substitution Settings]\n";
+    m["cli.fontsub.config_path"]    = L"  Config File:       %s\n";
+    m["cli.fontsub.master_state"]   = L"  Font Substitution: %s\n";
+    m["cli.fontsub.common_state"]   = L"  Common Styles:     %s\n";
+    m["cli.fontsub.on_label"]       = L"● Enabled";
+    m["cli.fontsub.off_label"]      = L"○ Disabled";
+    m["cli.fontsub.sys_default"]    = L"(Not set — System Default)";
+    m["cli.fontsub.not_installed"]  = L" [Not installed — falls back to system default]";
+    m["cli.fontsub.not_inst_src"]   = L" [Not installed]";
+    m["cli.fontsub.rules_hdr"]      = L"\n  [Custom Font Replacement Rules: %zu]\n";
+    m["cli.fontsub.rules_empty"]    = L"    (No rules configured. Run 'saeot_cli fontsub add \"Src1,Src2\" \"TargetFont\"' to add one.)\n";
+    m["cli.fontsub.saved_on"]       = L"[saeot] ● Font substitution enabled, saved, and applied.\n";
+    m["cli.fontsub.saved_off"]      = L"[saeot] ○ Font substitution disabled, saved, and applied.\n";
+    m["cli.fontsub.common_toggled"] = L"[saeot] Common style font substitution saved & applied: %s\n";
+    m["cli.fontsub.common_set"]     = L"[saeot] Common style [%s] font saved & applied: %s\n";
+    m["cli.fontsub.common_warn_missing"] = L"  [Note] '%s' is not currently installed on this system, so system defaults will be used.\n";
+    m["cli.fontsub.rule_added"]     = L"[saeot] Added & applied rule #%zu.\n";
+    m["cli.fontsub.rule_updated"]   = L"[saeot] Updated & applied rule #%zu.\n";
+    m["cli.fontsub.rule_removed"]   = L"[saeot] Removed & applied rule #%zu.\n";
+    m["cli.fontsub.rules_cleared"]  = L"[saeot] Cleared all %zu custom font substitution rule(s) and applied.\n";
+    m["cli.fontsub.err_index"]      = L"[Error] Invalid rule index '%s' (valid range: 0 .. %zu)\n";
+    m["cli.fontsub.err_src_index"]  = L"[Error] Could not find source font '%s' in rule #%zu.\n";
+    m["cli.fontsub.err_args"]       = L"[Error] Missing or invalid arguments. Run 'saeot_cli fontsub help' for usage.\n";
+    m["cli.fontsub.installed_hdr"]  = L"\n[Installed System Fonts: %zu]\n";
+    m["cli.fontsub.usage"]          =
+        L"\n[saeot_cli fontsub Usage]\n"
+        L"  saeot_cli fontsub [status|list]                        Show font substitution settings & rules\n"
+        L"  saeot_cli fontsub on | off                             Enable or disable font substitution\n"
+        L"  saeot_cli fontsub common on | off                      Enable or disable common style fonts\n"
+        L"  saeot_cli fontsub common sans|serif|mono <font|clear>  Set representative font (or clear)\n"
+        L"  saeot_cli fontsub add <src1,src2,...> <target>         Add a custom font replacement rule\n"
+        L"  saeot_cli fontsub edit <idx> <src1,...> <target>       Replace an existing rule (0-based)\n"
+        L"  saeot_cli fontsub add-source <idx> <font>              Append a source font to a rule\n"
+        L"  saeot_cli fontsub remove-source <idx> <srcIdx|name>    Remove a source font from a rule\n"
+        L"  saeot_cli fontsub set-target <idx> <target|clear>      Change or clear a rule's target font\n"
+        L"  saeot_cli fontsub remove <idx>                         Delete a rule row\n"
+        L"  saeot_cli fontsub clear                                Remove all custom replacement rules\n"
+        L"  saeot_cli fontsub installed [filter]                   List/search installed system fonts\n\n";
 }
 
 bool LoadLanguageFileLocked(const std::wstring& filePath) {

@@ -1,6 +1,7 @@
 #include "dwrite_hook.h"
 #include "hook_state.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_font_sub.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_symbols_font.h"
 
@@ -2854,6 +2855,111 @@ struct TagFallbackBuilderCreate {
 using TblFallbackBuilderCreate = VTableSlotTable<
     TagFallbackBuilderCreate, HRESULT, IDWriteFontFallbackBuilder*, IDWriteFontFallback**>;
 
+static bool TryResolveDWriteFontSub(WCHAR const* familyName, uint8_t gdiPitchAndFamily, std::wstring& outTarget) noexcept {
+    if (!familyName || familyName[0] == L'\0') return false;
+    auto& state = GetHookState();
+    if (!state.IsDWriteActive() ||
+        GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
+        IsCurrentProcessWpfRuntime()) {
+        return false;
+    }
+    const LONG gen = state.GetCurrentGeneration();
+    if (!HasActiveRuntimeFontSubstitution(gen)) return false;
+    FontFallbackTlsGuard fbGuard;
+    return ResolveRuntimeFontSubstitution(familyName, gdiPitchAndFamily, gen, outTarget) && !outTarget.empty();
+}
+
+struct TagFontCollectionFindFamilyName {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontCollection* self,
+        WCHAR const* familyName, UINT32* index, BOOL* exists)
+    {
+        if (familyName && index && exists) {
+            std::wstring target;
+            if (TryResolveDWriteFontSub(familyName, 0u, target)) {
+                FontFallbackTlsGuard fbGuard;
+                UINT32 subIdx = UINT32_MAX;
+                BOOL subExists = FALSE;
+                HRESULT hrSub = orig(self, target.c_str(), &subIdx, &subExists);
+                if (SUCCEEDED(hrSub) && subExists) {
+                    *index  = subIdx;
+                    *exists = TRUE;
+                    return hrSub;
+                }
+            }
+        }
+        return orig(self, familyName, index, exists);
+    }
+};
+using TblFontCollectionFindFamilyName = VTableSlotTable<
+    TagFontCollectionFindFamilyName, HRESULT, IDWriteFontCollection*, WCHAR const*, UINT32*, BOOL*>;
+
+struct TagFontSetGetMatchingFonts {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontSet* self,
+        WCHAR const* familyName, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STRETCH stretch,
+        DWRITE_FONT_STYLE style, IDWriteFontSet** filteredSet)
+    {
+        if (familyName && filteredSet) {
+            std::wstring target;
+            if (TryResolveDWriteFontSub(familyName, 0u, target)) {
+                FontFallbackTlsGuard fbGuard;
+                IDWriteFontSet* subSet = nullptr;
+                HRESULT hrSub = orig(self, target.c_str(), weight, stretch, style, &subSet);
+                if (SUCCEEDED(hrSub) && subSet) {
+                    if (subSet->GetFontCount() > 0u) {
+                        *filteredSet = subSet;
+                        return hrSub;
+                    }
+                    subSet->Release();
+                }
+            }
+        }
+        return orig(self, familyName, weight, stretch, style, filteredSet);
+    }
+};
+using TblFontSetGetMatchingFonts = VTableSlotTable<
+    TagFontSetGetMatchingFonts, HRESULT, IDWriteFontSet*,
+    WCHAR const*, DWRITE_FONT_WEIGHT, DWRITE_FONT_STRETCH, DWRITE_FONT_STYLE, IDWriteFontSet**>;
+
+struct TagFontSet1GetMatchingFonts {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontSet1* self,
+        DWRITE_FONT_PROPERTY const* fontProperty,
+        DWRITE_FONT_AXIS_VALUE const* fontAxisValues, UINT32 fontAxisValueCount,
+        IDWriteFontSet1** matchingFonts)
+    {
+        if (fontProperty && fontProperty->propertyValue && matchingFonts &&
+            (fontProperty->propertyId == DWRITE_FONT_PROPERTY_ID_FAMILY_NAME ||
+             fontProperty->propertyId == DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME ||
+             fontProperty->propertyId == DWRITE_FONT_PROPERTY_ID_PREFERRED_FAMILY_NAME ||
+             fontProperty->propertyId == DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME)) {
+            std::wstring target;
+            if (TryResolveDWriteFontSub(fontProperty->propertyValue, 0u, target)) {
+                FontFallbackTlsGuard fbGuard;
+                DWRITE_FONT_PROPERTY subProp = *fontProperty;
+                subProp.propertyValue = target.c_str();
+                IDWriteFontSet1* subSet = nullptr;
+                HRESULT hrSub = orig(self, &subProp, fontAxisValues, fontAxisValueCount, &subSet);
+                if (SUCCEEDED(hrSub) && subSet) {
+                    if (subSet->GetFontCount() > 0u) {
+                        *matchingFonts = subSet;
+                        return hrSub;
+                    }
+                    subSet->Release();
+                }
+            }
+        }
+        return orig(self, fontProperty, fontAxisValues, fontAxisValueCount, matchingFonts);
+    }
+};
+using TblFontSet1GetMatchingFonts = VTableSlotTable<
+    TagFontSet1GetMatchingFonts, HRESULT, IDWriteFontSet1*,
+    DWRITE_FONT_PROPERTY const*, DWRITE_FONT_AXIS_VALUE const*, UINT32, IDWriteFontSet1**>;
+
 struct TagCreateTextFormat0 {
     template <typename OrigFn>
     static HRESULT Call(
@@ -2862,7 +2968,12 @@ struct TagCreateTextFormat0 {
         DWRITE_FONT_WEIGHT fontWeight, DWRITE_FONT_STYLE fontStyle, DWRITE_FONT_STRETCH fontStretch,
         FLOAT fontSize, WCHAR const* localeName, IDWriteTextFormat** textFormat)
     {
-        HRESULT hr = orig(self, fontFamilyName, fontCollection, fontWeight, fontStyle, fontStretch, fontSize, localeName, textFormat);
+        std::wstring subTarget;
+        WCHAR const* effFamily = fontFamilyName;
+        if (!fontCollection && TryResolveDWriteFontSub(fontFamilyName, 0u, subTarget)) {
+            effFamily = subTarget.c_str();
+        }
+        HRESULT hr = orig(self, effFamily, fontCollection, fontWeight, fontStyle, fontStretch, fontSize, localeName, textFormat);
         if (SUCCEEDED(hr) && textFormat && *textFormat) {
             AttachSaeotFallbackToTextFormat(self, *textFormat);
         }
@@ -2922,7 +3033,12 @@ struct TagCreateTextFormat6 {
         DWRITE_FONT_AXIS_VALUE const* fontAxisValues, UINT32 fontAxisValueCount,
         FLOAT fontSize, WCHAR const* localeName, IDWriteTextFormat3** textFormat)
     {
-        HRESULT hr = orig(self, fontFamilyName, fontCollection, fontAxisValues, fontAxisValueCount,
+        std::wstring subTarget;
+        WCHAR const* effFamily = fontFamilyName;
+        if (!fontCollection && TryResolveDWriteFontSub(fontFamilyName, 0u, subTarget)) {
+            effFamily = subTarget.c_str();
+        }
+        HRESULT hr = orig(self, effFamily, fontCollection, fontAxisValues, fontAxisValueCount,
                           fontSize, localeName, textFormat);
         if (SUCCEEDED(hr) && textFormat && *textFormat) {
             AttachSaeotFallbackToTextFormat(self, *textFormat);
@@ -3247,6 +3363,29 @@ struct TagFontCreateFontFace {
 using TblFontCreateFontFace = VTableSlotTable<
     TagFontCreateFontFace, HRESULT, IDWriteFont*, IDWriteFontFace**>;
 
+struct TagGdiInteropCreateFontFromLogFont {
+    template <typename OrigFn>
+    static HRESULT Call(OrigFn orig, IDWriteGdiInterop* self, LOGFONTW const* logFont, IDWriteFont** font) {
+        if (logFont && logFont->lfCharSet != SYMBOL_CHARSET && logFont->lfFaceName[0] != L'@') {
+            std::wstring target;
+            if (TryResolveDWriteFontSub(logFont->lfFaceName, logFont->lfPitchAndFamily, target) &&
+                target.size() < LF_FACESIZE) {
+                FontFallbackTlsGuard fbGuard;
+                LOGFONTW subLf = *logFont;
+                wcsncpy_s(subLf.lfFaceName, target.c_str(), _TRUNCATE);
+                subLf.lfCharSet = DEFAULT_CHARSET;
+                HRESULT hrSub = orig(self, &subLf, font);
+                if (SUCCEEDED(hrSub) && font && *font) {
+                    return hrSub;
+                }
+            }
+        }
+        return orig(self, logFont, font);
+    }
+};
+using TblGdiInteropCreateFontFromLogFont = VTableSlotTable<
+    TagGdiInteropCreateFontFromLogFont, HRESULT, IDWriteGdiInterop*, LOGFONTW const*, IDWriteFont**>;
+
 struct TagGdiInteropCreateFaceFromHdc {
     template <typename OrigFn>
     static HRESULT Call(OrigFn orig, IDWriteGdiInterop* self, HDC hdc, IDWriteFontFace** fontFace) {
@@ -3451,6 +3590,13 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
         FontFallbackTlsGuard probeGuard;
         IDWriteFontCollection* sysCol = nullptr;
         if (SUCCEEDED(fac0->GetSystemFontCollection(&sysCol, FALSE)) && sysCol) {
+            {
+                std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                void** colVtbl = *reinterpret_cast<void***>(sysCol);
+                // Verified Windows 11 SDK 10.0.26100.0 dwrite.h:
+                // IUnknown(3) + GetFontFamilyCount(3) + GetFontFamily(4) -> slot 5 = IDWriteFontCollection::FindFamilyName
+                if (colVtbl) TblFontCollectionFindFamilyName::HookLocked(colVtbl[5]);
+            }
             UINT32 famCount = sysCol->GetFontFamilyCount();
             for (UINT32 i = 0; i < famCount && i < 8; ++i) {
                 IDWriteFontFamily* fam = nullptr;
@@ -3544,9 +3690,11 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
                 std::lock_guard<std::mutex> lock(g_vtableHookMutex);
                 void** gdiVtbl = *reinterpret_cast<void***>(gdiInterop);
                 // Verified Windows 11 SDK 10.0.26100.0 dwrite.h:
-                // IUnknown(3) + CreateFontFromLOGFONT(3) + ConvertFontToLOGFONT(4) +
-                // ConvertFontFaceToLOGFONT(5) -> slot 6 = IDWriteGdiInterop::CreateFontFaceFromHdc
-                if (gdiVtbl) TblGdiInteropCreateFaceFromHdc::HookLocked(gdiVtbl[6]);
+                // IUnknown(3) -> slot 3 = CreateFontFromLOGFONT, slot 6 = CreateFontFaceFromHdc
+                if (gdiVtbl) {
+                    TblGdiInteropCreateFontFromLogFont::HookLocked(gdiVtbl[3]);
+                    TblGdiInteropCreateFaceFromHdc::HookLocked(gdiVtbl[6]);
+                }
             }
 
             // Probe CreateFontFromLOGFONT once so any distinct IDWriteFont vtable returned by
@@ -3668,13 +3816,25 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
             FontFallbackTlsGuard fsGuard;
             IDWriteFontSet* sysFs = nullptr;
             if (SUCCEEDED(fac3->GetSystemFontSet(&sysFs)) && sysFs) {
+                {
+                    std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                    void** fsVtbl = *reinterpret_cast<void***>(sysFs);
+                    // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h (MSVC reverses overloaded vtable slots):
+                    // IUnknown(3) + 8 = slot 11 = IDWriteFontSet::GetMatchingFonts(familyName, weight, stretch, style, filteredSet)
+                    // (slot 12 = GetMatchingFonts(properties, propertyCount, filteredSet))
+                    if (fsVtbl) TblFontSetGetMatchingFonts::HookLocked(fsVtbl[11]);
+                }
                 IDWriteFontSet1* sysFs1 = nullptr;
                 if (SUCCEEDED(sysFs->QueryInterface(__uuidof(IDWriteFontSet1), reinterpret_cast<void**>(&sysFs1))) && sysFs1) {
                     std::lock_guard<std::mutex> lock(g_vtableHookMutex);
                     void** fs1Vtbl = *reinterpret_cast<void***>(sysFs1);
                     // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h:
+                    // IUnknown(3) + IDWriteFontSet(10) + 0  = slot 13 = IDWriteFontSet1::GetMatchingFonts
                     // IUnknown(3) + IDWriteFontSet(10) + 11 = slot 24 = IDWriteFontSet1::CreateFontFace
-                    if (fs1Vtbl) TblFontSet1CreateFace::HookLocked(fs1Vtbl[24]);
+                    if (fs1Vtbl) {
+                        TblFontSet1GetMatchingFonts::HookLocked(fs1Vtbl[13]);
+                        TblFontSet1CreateFace::HookLocked(fs1Vtbl[24]);
+                    }
                     sysFs1->Release();
                 }
                 sysFs->Release();
@@ -3841,6 +4001,10 @@ void UninstallDirectWriteHooks() {
         // while keeping orig pointers valid so any concurrent thread mid-thunk completes safely!
         TblFontSet1CreateFace::QueueDisableAllLocked();
         TblFontResourceCreateFace::QueueDisableAllLocked();
+        TblFontSet1GetMatchingFonts::QueueDisableAllLocked();
+        TblFontSetGetMatchingFonts::QueueDisableAllLocked();
+        TblFontCollectionFindFamilyName::QueueDisableAllLocked();
+        TblGdiInteropCreateFontFromLogFont::QueueDisableAllLocked();
         TblGdiInteropCreateFaceFromHdc::QueueDisableAllLocked();
         TblFontFaceRefCreateSim::QueueDisableAllLocked();
         TblFontFaceRefCreate::QueueDisableAllLocked();
@@ -3884,6 +4048,10 @@ void UninstallDirectWriteHooks() {
         // Phase 2: Remove hooks and clear tracking tables
         TblFontSet1CreateFace::RemoveAllLocked();
         TblFontResourceCreateFace::RemoveAllLocked();
+        TblFontSet1GetMatchingFonts::RemoveAllLocked();
+        TblFontSetGetMatchingFonts::RemoveAllLocked();
+        TblFontCollectionFindFamilyName::RemoveAllLocked();
+        TblGdiInteropCreateFontFromLogFont::RemoveAllLocked();
         TblGdiInteropCreateFaceFromHdc::RemoveAllLocked();
         TblFontFaceRefCreateSim::RemoveAllLocked();
         TblFontFaceRefCreate::RemoveAllLocked();

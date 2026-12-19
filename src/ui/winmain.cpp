@@ -38,6 +38,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         } else if (_wcsicmp(argv[i], L"--standalone-preview") == 0) {
             g_launchCfg.openPreview = true;
             g_launchCfg.standalonePreview = true;
+        } else if (_wcsicmp(argv[i], L"--fontsub") == 0 || _wcsicmp(argv[i], L"--page=fontsub") == 0) {
+            g_launchCfg.openPreview = true;
+            g_launchCfg.initialPage = UiNavPage::FontSubstitution;
         } else if (_wcsicmp(argv[i], L"--start-svc") == 0) {
             g_launchCfg.forceStartSvc = true;
         }
@@ -77,7 +80,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
                 HWND existing = FindWindowW(kTrayWindowClass, nullptr);
                 if (existing) {
                     constexpr UINT kWmOpenPreviewFromCli = WM_APP + 117;
-                    PostMessageW(existing, kWmOpenPreviewFromCli, 0, 0);
+                    PostMessageW(existing, kWmOpenPreviewFromCli, static_cast<WPARAM>(g_launchCfg.initialPage), 0);
                 }
             }
             CloseHandle(hSingle);

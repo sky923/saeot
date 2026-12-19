@@ -1611,3 +1611,41 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 106/106 PASS · x86 106/106 PASS** — `IDWriteGdiInterop::CreateFontFaceFromHdc`, GDI `GetFontData` TTF/TTC 보강 및 아이콘 폰트 보호, Qt GDI 메트릭·드로우·OFF 정화 포함 전 항목 100% 통과 |
 | **실제 Perforce `p4merge.exe` (Qt 6.8.6) 실시간 시각 검증** | `windows:fontengine=gdi`(Qt 5/6 96 DPI 기본 경로), `windows:fontengine=directwrite`, 기본 96 DPI(`QT_ENABLE_HIGHDPI_SCALING=0`) 모두 파일 경로바(`Segoe UI`)와 에디터(`Consolas`)에서 Apple 로고 5종(`U+F8FF`/`U+F302`/`U+F179`/`U+E711`/`U+F0035`)·Apple 키보드 18종(`⌘⌥⌃⇧⎋` 등)·Nintendo 버튼(`ⒶⒷⓍⓎ` 등, `🗑 × < >` 완전 제거)·Linux Tux 4종(`U+F17C`/`U+F31A`/`U+E712`/`U+F033D`)·한글 선명 출력 및 `saeot_errors.jsonl` 오류 0건 실증 |
 | **WPF(`RaiDrive`) 호환성 재검증** | 신규 `saeot_hook64.dll` 로드 상태에서 `.NET 4.8` WPF `PresentationFramework` 창 렌더링 및 종료 `EXIT=0` 재확인 |
+
+---
+
+## 67. v1.8.0-beta.1 시스템 전역 폰트 교체(Font Substitution) 기능 추가 — WinUI 3 `'폰트 교체'` 탭 · CLI · GDI/DirectWrite/GDI+ 훅 (`2026-12-19`)
+
+### 67.1 기능 요약
+`develop`에서 파생한 기능 브랜치 `feature/font-substitution`에서 시스템 전반의 폰트를 비파괴 런타임 방식으로 교체할 수 있는 **폰트 교체(Font Substitution)** 기능을 구현하고 `develop` 병합 후 `beta` 채널로 배포했습니다:
+1. **공통 스타일 대표 폰트 설정 (`Sans-serif` · `Serif` · `Fixed-width`)**:
+   - 웹브라우저 글꼴 설정처럼 `Sans-serif`, `Serif`, `Fixed-width` 대표 폰트를 지정하면 시스템 전반의 일치 폰트군에 자동 적용되며, 미지정 또는 미설치 폰트일 경우 시스템 기본 설정을 따릅니다.
+   - 각 대표 폰트 바로 아래에 실시간 미리보기 텍스트 블록을 제공하고, 별도의 **공통 스타일 폰트 교체 활성화** 체크박스로 독립 제어합니다.
+2. **특정 폰트 대체 규칙 리스트 뷰 (N:1 매핑 · 인라인 자동완성 칩 UX)**:
+   - 리스트 뷰 상단 우측의 **`+ 규칙 추가`** 버튼으로 규칙 행을 추가하며, 각 행은 **다수의 원본 폰트군 → 단일 대체 대상 폰트**로 매핑됩니다.
+   - 폰트군 끝의 작은 **`+`** 버튼 클릭 시 인라인 자동완성 입력(`AutoSuggestBox`)이 열려 시스템 설치 폰트를 한글/영문 부분 일치로 제안하며, 미설치 폰트도 직접 입력할 수 있습니다(`Enter` 또는 포커스 이탈로 확정, `Esc` 취소).
+   - 확정된 폰트 칩 클릭 또는 포커스 상태에서 `Enter`로 즉시 재편집하고, 칩 우측 상단 작은 **`×`** 버튼 클릭 또는 포커스 상태에서 `Delete` 키로 제거합니다. 대체 대상 폰트도 동일한 UX로 최대 1개까지 지정할 수 있습니다.
+   - 원본 폰트가 2개 이상이면 칩 앞에 배열 인덱스(`[0]`, `[1]`, ...)를 표시하고 아래 미리보기 문장을 동일 인덱스와 함께 세로로 나열합니다. 시스템에 없는 폰트는 미리보기 자리에 미설치 안내 문구를 명시합니다.
+   - 최하단 고정 바에 **폰트 대체 기능 활성화** 체크박스와 **`저장 및 적용`** 버튼을 배치했으며, 활성화 상태일 때만 동작하고 대체 대상 폰트가 비어 있거나 미설치 상태인 경우 해당 원본 폰트군은 시스템 기본값을 유지합니다.
+3. **시스템 전역 비파괴 런타임 훅 & CLI 제어**:
+   - `C:\Windows\Fonts`나 레지스트리를 수정하지 않고 UTF-8 설정 파일(`%ProgramData%\saeot\font_sub.ini` / `%LOCALAPPDATA%\saeot\font_sub.ini`)과 공유 메모리 세대(`generation`) 기반 핫 리로드로 **GDI**(`CreateFontW/A`, `CreateFontIndirectW/A/ExW`), **DirectWrite**(`IDWriteFontCollection::FindFamilyName`, `IDWriteFactory/6::CreateTextFormat`, `IDWriteFontSet::GetMatchingFonts`(slot 11), `IDWriteFontSet1::GetMatchingFonts`(slot 13), `IDWriteGdiInterop::CreateFontFromLOGFONT`), **GDI+**(`GdipCreateFontFamilyFromName`) 전 계층에서 교체합니다.
+   - 아이콘/이모지/심볼 폰트(`Segoe UI Emoji`, `Segoe MDL2 Assets`, `Marlett`, `Saeot Symbols` 등), WPF 앱, 그리고 설정 UI 자체(`saeot_tray.exe`, 미리보기 왜곡 방지)는 자동 우회 보호합니다.
+   - `saeot_cli fontsub [status|on|off|common|add|edit|add-source|remove-source|set-target|remove|clear|installed]` 명령으로 CLI에서도 전체 조회 및 편집·즉시 적용이 가능합니다.
+
+### 67.2 핵심 변경 파일
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **공통 엔진 & UTF-8 영속화** | `FontSubstitutionSettings`·`FontSubstitutionRule` 모델, 원자적 UTF-8 듀얼 경로 `font_sub.ini` I/O(AppContainer/LPAC ACL), 시스템 설치 폰트 카탈로그/한영 별칭 검색, 아이콘·심볼 제외 보호막, 공통 스타일 분류기, 규칙 우선·빈/미설치 대상 시스템 기본값 보장 리졸버 | `src/common/saeot_font_sub.h`, `src/common/saeot_font_sub.cpp`, `CMakeLists.txt` |
+| **GDI · DirectWrite · GDI+ 훅** | HFONT 생성 시점 치환(ANSI→Unicode 승격 포함), DirectWrite `FindFamilyName`/`CreateTextFormat`/`FontSet`/`FontSet1`/`CreateFontFromLOGFONT` 후킹 및 대칭 언훅, GDI+ `GdipCreateFontFamilyFromName` 후킹, 테스트/핫 리로드 익스포트 추가 | `src/hook/gdi_hook.cpp`, `src/hook/dwrite_hook.cpp`, `src/hook/d2d_gdiplus_hook.cpp`, `src/hook/dllmain.cpp`, `src/hook/hook_state.h`, `src/hook/hook_state.cpp` |
+| **WinUI 3 `'폰트 교체'` 탭 & 백엔드** | `NavItemFontSub` · `PageFontSub`(공통 스타일 대표 폰트 + 실시간 미리보기 + 특정 폰트 대체 리스트 뷰 + 인라인 자동완성 칩/키보드 편집·삭제 + 고정 하단 바), `TrayBackend` 저장·핫 리로드·`WM_FONTCHANGE` 동기화, `--page=fontsub` 진입 지원 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/ui/TrayBackend.h`, `src/ui/TrayBackend.cpp`, `src/ui/App.xaml.h`, `src/ui/App.xaml.cpp`, `src/ui/winmain.cpp`, `src/ui/pch.h` |
+| **CLI & 다국어(KO/EN)** | `saeot_cli fontsub` 전체 서브커맨드 + `saeot_cli status` 폰트 교체 요약 출력, 한국어/영어 i18n 키 추가 | `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang` |
+| **자동화 테스트 (`[Test 13]`)** | UTF-8 영속화 왕복, 설치 폰트 카탈로그/검색/제외 보호막, 마스터·공통 토글/우선순위/빈·미설치 대상 시스템 기본값 보장, 실제 `saeot_hook64/32.dll` GDI + DirectWrite 전 경로 치환 및 즉시 비활성화 복귀 검증 | `tests/saeot_tests.cpp` |
+
+### 67.3 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 112/112 PASS · x86 112/112 PASS** — `[Test 13]` Font Substitution 6개 통합 시나리오(실제 GDI + DirectWrite `FindFamilyName`/`CreateTextFormat`/`FontSet`/`FontSet1`/`GdiInterop` + 즉시 복귀) 포함 전 항목 통과 |
+| **WinUI 3 `'폰트 교체'` 탭 실화면 시각 검증** | `--standalone-preview --page=fontsub` 실실행 캡처에서 공통 스타일 3종 실시간 미리보기, 다중 원본 인덱스(`[0]`/`[1]`/`[2]`) 칩·우측상단 `×`·`+`·세로 미리보기, 미설치 폰트 안내, 빈 대상 기본값 안내, 하단 고정 바 정상 표시 확인 |
+| **CLI `fontsub` & WPF(`.NET 4.8`) 호환성 검증** | `saeot_cli fontsub` 전 명령 왕복 저장/조회 성공 및 신규 `saeot_hook64.dll` 로드 상태에서 `.NET 4.8` WPF 창 렌더링 `WPF_COMPAT_OK=1` 확인 |

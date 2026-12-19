@@ -1,6 +1,7 @@
 // saeot (새옷) Command-Line Controller & Emergency Recovery Utility
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
+#include "../common/saeot_font_sub.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
@@ -149,7 +150,7 @@ void StopRunningDaemons() {
     }
 }
 
-void StartDaemons(bool openPreview = false) {
+void StartDaemons(bool openPreview = false, int openPageIdx = 0) {
     std::wstring dir = GetExecutableDirectory();
     std::wstring svcPath  = dir + L"\\saeot_svc.exe";
     std::wstring trayPath = dir + L"\\saeot_tray.exe";
@@ -211,13 +212,17 @@ void StartDaemons(bool openPreview = false) {
         if (existingTray) {
             if (openPreview) {
                 constexpr UINT kWmOpenPreviewFromCli = WM_APP + 117;
-                PostMessageW(existingTray, kWmOpenPreviewFromCli, 0, 0);
+                PostMessageW(existingTray, kWmOpenPreviewFromCli, static_cast<WPARAM>(openPageIdx), 0);
             }
         } else if (!IsNamedMutexPresent(kMutexTrayInstanceName)) {
             if (IsCurrentProcessElevated() && !openPreview && StartRegisteredSaeotTrayTask(trayPath)) {
                 // Launched cleanly at Medium IL via \saeot\SaeotTray right after elevated install/upgrade!
             } else {
-                launchDetached(trayPath, openPreview ? L"--preview" : L"", SW_SHOWNORMAL);
+                std::wstring params;
+                if (openPreview) {
+                    params = (openPageIdx == 1) ? L"--preview --page=fontsub" : L"--preview";
+                }
+                launchDetached(trayPath, params, SW_SHOWNORMAL);
             }
         }
     }
@@ -252,8 +257,121 @@ bool IsMutatingCliCommand(const std::wstring& cmd, int argc, wchar_t** argv) {
             (_wcsicmp(argv[2], L"clear") == 0 || _wcsicmp(argv[2], L"reset") == 0)) {
             return true;
         }
+        if (cmd == L"fontsub" || cmd == L"font-sub" || cmd == L"font-replace" || cmd == L"replace") {
+            const wchar_t* sub = argv[2];
+            if (_wcsicmp(sub, L"status") == 0 || _wcsicmp(sub, L"list") == 0 || _wcsicmp(sub, L"show") == 0 ||
+                _wcsicmp(sub, L"help") == 0 || _wcsicmp(sub, L"-h") == 0 || _wcsicmp(sub, L"--help") == 0 ||
+                _wcsicmp(sub, L"installed") == 0 || _wcsicmp(sub, L"fonts") == 0) {
+                return false;
+            }
+            if (_wcsicmp(sub, L"common") == 0 && argc < 4) {
+                return false;
+            }
+            return true;
+        }
     }
     return false;
+}
+
+std::vector<std::wstring> SplitFontListArg(const std::wstring& raw) {
+    std::vector<std::wstring> out;
+    size_t start = 0;
+    while (start <= raw.size()) {
+        size_t pos = raw.find_first_of(L",;|", start);
+        std::wstring tok = (pos == std::wstring::npos)
+            ? raw.substr(start)
+            : raw.substr(start, pos - start);
+        tok = TrimFontName(tok);
+        if (!tok.empty()) {
+            bool dup = false;
+            for (const auto& existing : out) {
+                if (_wcsicmp(existing.c_str(), tok.c_str()) == 0) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) out.push_back(std::move(tok));
+        }
+        if (pos == std::wstring::npos) break;
+        start = pos + 1;
+    }
+    return out;
+}
+
+bool ParseStrictIndex(const wchar_t* s, size_t& outIdx) {
+    if (!s || !*s) return false;
+    size_t val = 0;
+    for (const wchar_t* p = s; *p; ++p) {
+        if (*p < L'0' || *p > L'9') return false;
+        val = val * 10u + static_cast<size_t>(*p - L'0');
+        if (val > 100000u) return false;
+    }
+    outIdx = val;
+    return true;
+}
+
+bool IsClearToken(const wchar_t* s) {
+    if (!s || !*s) return true;
+    return _wcsicmp(s, L"clear") == 0 || _wcsicmp(s, L"none") == 0 ||
+           _wcsicmp(s, L"default") == 0 || _wcsicmp(s, L"reset") == 0 ||
+           _wcsicmp(s, L"-") == 0;
+}
+
+bool ApplyAndBroadcastFontSub(const FontSubstitutionSettings& fs) {
+    if (!SaveFontSubstitutionSettings(fs)) return false;
+    SharedControlHandle sh;
+    if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
+        InterlockedIncrement(&sh.Get()->generation);
+    }
+    BroadcastSystemFontRefresh();
+    return true;
+}
+
+void PrintFontSubStatusReport(const FontSubstitutionSettings& fs) {
+    const std::wstring onLbl  = i18n::Tr("cli.fontsub.on_label");
+    const std::wstring offLbl = i18n::Tr("cli.fontsub.off_label");
+    const std::wstring sysDef = i18n::Tr("cli.fontsub.sys_default");
+    const std::wstring notInstTarget = i18n::Tr("cli.fontsub.not_installed");
+    const std::wstring notInstSrc    = i18n::Tr("cli.fontsub.not_inst_src");
+
+    auto fmtCommonFont = [&](const std::wstring& f) -> std::wstring {
+        if (f.empty()) return sysDef;
+        return IsFontInstalledOnSystem(f) ? f : (f + notInstTarget);
+    };
+
+    PrintRawW(i18n::Tr("cli.fontsub.hdr"));
+    PrintRawW(i18n::TrFmt("cli.fontsub.config_path", GetFontSubConfigPath().c_str()));
+    PrintRawW(i18n::TrFmt("cli.fontsub.master_state", fs.enabled ? onLbl.c_str() : offLbl.c_str()));
+    PrintRawW(i18n::TrFmt("cli.fontsub.common_state", fs.commonStyleEnabled ? onLbl.c_str() : offLbl.c_str()));
+    PrintW(L"    Sans-serif  : %s\n", fmtCommonFont(fs.sansSerifFont).c_str());
+    PrintW(L"    Serif       : %s\n", fmtCommonFont(fs.serifFont).c_str());
+    PrintW(L"    Fixed-width : %s\n", fmtCommonFont(fs.fixedWidthFont).c_str());
+
+    PrintRawW(i18n::TrFmt("cli.fontsub.rules_hdr", fs.rules.size()));
+    if (fs.rules.empty()) {
+        PrintRawW(i18n::Tr("cli.fontsub.rules_empty"));
+    } else {
+        for (size_t i = 0; i < fs.rules.size(); ++i) {
+            const auto& r = fs.rules[i];
+            std::wstring srcStr;
+            if (r.sources.empty()) {
+                srcStr = L"(empty)";
+            } else {
+                const bool multi = (r.sources.size() > 1);
+                for (size_t j = 0; j < r.sources.size(); ++j) {
+                    if (j > 0) srcStr += L", ";
+                    if (multi) srcStr += L"[" + std::to_wstring(j) + L"] ";
+                    srcStr += r.sources[j];
+                    if (!IsFontInstalledOnSystem(r.sources[j])) srcStr += notInstSrc;
+                }
+            }
+            std::wstring tgtStr = r.target.empty()
+                ? sysDef
+                : (IsFontInstalledOnSystem(r.target) ? r.target : (r.target + notInstTarget));
+            PrintW(L"    #%zu:  %s  ->  %s\n", i, srcStr.c_str(), tgtStr.c_str());
+        }
+    }
+    PrintRawW(L"\n");
 }
 
 } // namespace
@@ -612,6 +730,16 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     UpdateChannelToKey(savedCh).c_str()));
             }
             {
+                FontSubstitutionSettings fs{};
+                LoadFontSubstitutionSettings(fs);
+                if (fs.enabled) {
+                    const std::wstring cStr = fs.commonStyleEnabled ? i18n::Tr("gui.toggle.on") : i18n::Tr("gui.toggle.off");
+                    PrintRawW(i18n::TrFmt("cli.status.fontsub_on", cStr.c_str(), fs.rules.size()));
+                } else {
+                    PrintRawW(i18n::TrFmt("cli.status.fontsub_off", fs.rules.size()));
+                }
+            }
+            {
                 std::vector<DiagFailureRecord> recs;
                 size_t totalFail = 0;
                 ReadRecentDiagFailures(1, recs, &totalFail);
@@ -662,6 +790,16 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             PrintRawW(i18n::TrFmt("cli.status.channel",
                 UpdateChannelToName(curCh).c_str(),
                 UpdateChannelToKey(curCh).c_str()));
+            {
+                FontSubstitutionSettings fs{};
+                LoadFontSubstitutionSettings(fs);
+                if (fs.enabled) {
+                    const std::wstring cStr = fs.commonStyleEnabled ? i18n::Tr("gui.toggle.on") : i18n::Tr("gui.toggle.off");
+                    PrintRawW(i18n::TrFmt("cli.status.fontsub_on", cStr.c_str(), fs.rules.size()));
+                } else {
+                    PrintRawW(i18n::TrFmt("cli.status.fontsub_off", fs.rules.size()));
+                }
+            }
             const uint32_t curTier = ComputeHanjaBoostTier(s->config, curBoost);
             EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(false, curTier);
             if (ms.totalFonts == 0) {
@@ -970,6 +1108,16 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             PrintRawW(i18n::TrFmt("cli.status.channel",
                 UpdateChannelToName(curCh).c_str(),
                 UpdateChannelToKey(curCh).c_str()));
+            {
+                FontSubstitutionSettings fs{};
+                LoadFontSubstitutionSettings(fs);
+                if (fs.enabled) {
+                    const std::wstring cStr = fs.commonStyleEnabled ? i18n::Tr("gui.toggle.on") : i18n::Tr("gui.toggle.off");
+                    PrintRawW(i18n::TrFmt("cli.status.fontsub_on", cStr.c_str(), fs.rules.size()));
+                } else {
+                    PrintRawW(i18n::TrFmt("cli.status.fontsub_off", fs.rules.size()));
+                }
+            }
             PrintW(L"  Available: release (stable only, default) | beta (latest across release & beta)\n");
             return 0;
         }
@@ -1136,8 +1284,242 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         return 0;
     }
 
+    if (cmd == L"fontsub" || cmd == L"font-sub" || cmd == L"font-replace" || cmd == L"replace") {
+        FontSubstitutionSettings fs{};
+        LoadFontSubstitutionSettings(fs);
+
+        if (argc < 3) {
+            PrintFontSubStatusReport(fs);
+            return 0;
+        }
+        std::wstring sub = argv[2];
+        std::transform(sub.begin(), sub.end(), sub.begin(), [](wchar_t c) {
+            return static_cast<wchar_t>(std::towlower(c));
+        });
+
+        if (sub == L"status" || sub == L"list" || sub == L"show") {
+            PrintFontSubStatusReport(fs);
+            return 0;
+        }
+        if (sub == L"help" || sub == L"-h" || sub == L"--help") {
+            PrintRawW(i18n::Tr("cli.fontsub.usage"));
+            outSkipUpdateBanner = true;
+            return 0;
+        }
+        if (sub == L"installed" || sub == L"fonts") {
+            std::wstring filter = (argc >= 4) ? TrimFontName(argv[3]) : L"";
+            auto list = filter.empty()
+                ? EnumerateInstalledSystemFonts(false)
+                : SearchInstalledSystemFonts(filter, 500);
+            PrintRawW(i18n::TrFmt("cli.fontsub.installed_hdr", list.size()));
+            for (const auto& name : list) {
+                PrintW(L"  %s\n", name.c_str());
+            }
+            PrintRawW(L"\n");
+            return 0;
+        }
+        if (sub == L"on" || sub == L"enable" || sub == L"1" || sub == L"true") {
+            fs.enabled = true;
+            ApplyAndBroadcastFontSub(fs);
+            PrintRawW(i18n::Tr("cli.fontsub.saved_on"));
+            return 0;
+        }
+        if (sub == L"off" || sub == L"disable" || sub == L"0" || sub == L"false") {
+            fs.enabled = false;
+            ApplyAndBroadcastFontSub(fs);
+            PrintRawW(i18n::Tr("cli.fontsub.saved_off"));
+            return 0;
+        }
+        if (sub == L"common") {
+            if (argc < 4) {
+                PrintFontSubStatusReport(fs);
+                return 0;
+            }
+            std::wstring csub = argv[3];
+            std::transform(csub.begin(), csub.end(), csub.begin(), [](wchar_t c) {
+                return static_cast<wchar_t>(std::towlower(c));
+            });
+            if (csub == L"on" || csub == L"enable" || csub == L"1" || csub == L"true") {
+                fs.commonStyleEnabled = true;
+                ApplyAndBroadcastFontSub(fs);
+                PrintRawW(i18n::TrFmt("cli.fontsub.common_toggled", i18n::Tr("cli.fontsub.on_label").c_str()));
+                return 0;
+            }
+            if (csub == L"off" || csub == L"disable" || csub == L"0" || csub == L"false") {
+                fs.commonStyleEnabled = false;
+                ApplyAndBroadcastFontSub(fs);
+                PrintRawW(i18n::TrFmt("cli.fontsub.common_toggled", i18n::Tr("cli.fontsub.off_label").c_str()));
+                return 0;
+            }
+            std::wstring* slot = nullptr;
+            const wchar_t* label = nullptr;
+            if (csub == L"sans" || csub == L"sans-serif" || csub == L"sansserif") {
+                slot = &fs.sansSerifFont;
+                label = L"Sans-serif";
+            } else if (csub == L"serif") {
+                slot = &fs.serifFont;
+                label = L"Serif";
+            } else if (csub == L"mono" || csub == L"fixed" || csub == L"fixed-width" || csub == L"monospace") {
+                slot = &fs.fixedWidthFont;
+                label = L"Fixed-width";
+            }
+            if (!slot || argc < 5) {
+                PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                return 1;
+            }
+            const std::wstring val = IsClearToken(argv[4]) ? L"" : TrimFontName(argv[4]);
+            *slot = val;
+            ApplyAndBroadcastFontSub(fs);
+            const std::wstring disp = val.empty() ? i18n::Tr("cli.fontsub.sys_default") : val;
+            PrintRawW(i18n::TrFmt("cli.fontsub.common_set", label, disp.c_str()));
+            if (!val.empty() && !IsFontInstalledOnSystem(val)) {
+                PrintRawW(i18n::TrFmt("cli.fontsub.common_warn_missing", val.c_str()));
+            }
+            return 0;
+        }
+        if (sub == L"add") {
+            if (argc < 4) {
+                PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                return 1;
+            }
+            FontSubstitutionRule r{};
+            r.sources = SplitFontListArg(argv[3]);
+            r.target  = (argc >= 5 && !IsClearToken(argv[4])) ? TrimFontName(argv[4]) : L"";
+            if (r.sources.empty()) {
+                PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                return 1;
+            }
+            const size_t newIdx = fs.rules.size();
+            fs.rules.push_back(std::move(r));
+            ApplyAndBroadcastFontSub(fs);
+            PrintRawW(i18n::TrFmt("cli.fontsub.rule_added", newIdx));
+            if (!fs.rules[newIdx].target.empty() && !IsFontInstalledOnSystem(fs.rules[newIdx].target)) {
+                PrintRawW(i18n::TrFmt("cli.fontsub.common_warn_missing", fs.rules[newIdx].target.c_str()));
+            }
+            return 0;
+        }
+        if (sub == L"edit") {
+            size_t idx = 0;
+            if (argc < 5 || !ParseStrictIndex(argv[3], idx) || idx >= fs.rules.size()) {
+                if (fs.rules.empty()) PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                else PrintRawW(i18n::TrFmt("cli.fontsub.err_index", (argc >= 4 ? argv[3] : L""), fs.rules.size() - 1));
+                return 1;
+            }
+            auto srcs = SplitFontListArg(argv[4]);
+            std::wstring tgt = (argc >= 6 && !IsClearToken(argv[5])) ? TrimFontName(argv[5]) : L"";
+            if (srcs.empty()) {
+                PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                return 1;
+            }
+            fs.rules[idx].sources = std::move(srcs);
+            fs.rules[idx].target  = std::move(tgt);
+            ApplyAndBroadcastFontSub(fs);
+            PrintRawW(i18n::TrFmt("cli.fontsub.rule_updated", idx));
+            if (!fs.rules[idx].target.empty() && !IsFontInstalledOnSystem(fs.rules[idx].target)) {
+                PrintRawW(i18n::TrFmt("cli.fontsub.common_warn_missing", fs.rules[idx].target.c_str()));
+            }
+            return 0;
+        }
+        if (sub == L"add-source") {
+            size_t idx = 0;
+            if (argc < 5 || !ParseStrictIndex(argv[3], idx) || idx >= fs.rules.size()) {
+                if (fs.rules.empty()) PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                else PrintRawW(i18n::TrFmt("cli.fontsub.err_index", (argc >= 4 ? argv[3] : L""), fs.rules.size() - 1));
+                return 1;
+            }
+            auto addList = SplitFontListArg(argv[4]);
+            if (addList.empty()) {
+                PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                return 1;
+            }
+            for (const auto& f : addList) {
+                bool dup = false;
+                for (const auto& s : fs.rules[idx].sources) {
+                    if (_wcsicmp(s.c_str(), f.c_str()) == 0) { dup = true; break; }
+                }
+                if (!dup) fs.rules[idx].sources.push_back(f);
+            }
+            ApplyAndBroadcastFontSub(fs);
+            PrintRawW(i18n::TrFmt("cli.fontsub.rule_updated", idx));
+            return 0;
+        }
+        if (sub == L"remove-source" || sub == L"rm-source" || sub == L"del-source") {
+            size_t idx = 0;
+            if (argc < 5 || !ParseStrictIndex(argv[3], idx) || idx >= fs.rules.size()) {
+                if (fs.rules.empty()) PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                else PrintRawW(i18n::TrFmt("cli.fontsub.err_index", (argc >= 4 ? argv[3] : L""), fs.rules.size() - 1));
+                return 1;
+            }
+            auto& srcs = fs.rules[idx].sources;
+            size_t sIdx = 0;
+            bool removed = false;
+            if (ParseStrictIndex(argv[4], sIdx) && sIdx < srcs.size()) {
+                srcs.erase(srcs.begin() + static_cast<ptrdiff_t>(sIdx));
+                removed = true;
+            } else {
+                const std::wstring targetName = TrimFontName(argv[4]);
+                for (auto it = srcs.begin(); it != srcs.end(); ++it) {
+                    if (_wcsicmp(it->c_str(), targetName.c_str()) == 0) {
+                        srcs.erase(it);
+                        removed = true;
+                        break;
+                    }
+                }
+            }
+            if (!removed) {
+                PrintRawW(i18n::TrFmt("cli.fontsub.err_src_index", argv[4], idx));
+                return 1;
+            }
+            ApplyAndBroadcastFontSub(fs);
+            PrintRawW(i18n::TrFmt("cli.fontsub.rule_updated", idx));
+            return 0;
+        }
+        if (sub == L"set-target") {
+            size_t idx = 0;
+            if (argc < 5 || !ParseStrictIndex(argv[3], idx) || idx >= fs.rules.size()) {
+                if (fs.rules.empty()) PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                else PrintRawW(i18n::TrFmt("cli.fontsub.err_index", (argc >= 4 ? argv[3] : L""), fs.rules.size() - 1));
+                return 1;
+            }
+            const std::wstring val = IsClearToken(argv[4]) ? L"" : TrimFontName(argv[4]);
+            fs.rules[idx].target = val;
+            ApplyAndBroadcastFontSub(fs);
+            PrintRawW(i18n::TrFmt("cli.fontsub.rule_updated", idx));
+            if (!val.empty() && !IsFontInstalledOnSystem(val)) {
+                PrintRawW(i18n::TrFmt("cli.fontsub.common_warn_missing", val.c_str()));
+            }
+            return 0;
+        }
+        if (sub == L"remove" || sub == L"rm" || sub == L"del" || sub == L"delete") {
+            size_t idx = 0;
+            if (argc < 4 || !ParseStrictIndex(argv[3], idx) || idx >= fs.rules.size()) {
+                if (fs.rules.empty()) PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                else PrintRawW(i18n::TrFmt("cli.fontsub.err_index", (argc >= 4 ? argv[3] : L""), fs.rules.size() - 1));
+                return 1;
+            }
+            fs.rules.erase(fs.rules.begin() + static_cast<ptrdiff_t>(idx));
+            ApplyAndBroadcastFontSub(fs);
+            PrintRawW(i18n::TrFmt("cli.fontsub.rule_removed", idx));
+            return 0;
+        }
+        if (sub == L"clear") {
+            const size_t n = fs.rules.size();
+            fs.rules.clear();
+            ApplyAndBroadcastFontSub(fs);
+            PrintRawW(i18n::TrFmt("cli.fontsub.rules_cleared", n));
+            return 0;
+        }
+
+        PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+        return 1;
+    }
+
     if (cmd == L"gui" || cmd == L"preview") {
-        StartDaemons(true);
+        int pageIdx = 0;
+        if (argc >= 3 && (_wcsicmp(argv[2], L"fontsub") == 0 || _wcsicmp(argv[2], L"font-sub") == 0)) {
+            pageIdx = 1;
+        }
+        StartDaemons(true, pageIdx);
         return 0;
     }
 

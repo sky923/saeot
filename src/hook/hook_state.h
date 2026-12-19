@@ -17,6 +17,7 @@ struct HookRuntimeState {
     std::atomic<bool> processCircuitBroken{false};
     std::atomic<uint32_t> faultCount{0};
     std::atomic<bool> standaloneEnabled{false}; // Used in unit tests without service
+    std::atomic<LONG> standaloneGen{1};
     SaeotConfig standaloneConfig{};
 
     // Batched local telemetry counters (flushed every 64 calls -> eliminates cross-core cache-line bouncing!)
@@ -34,6 +35,7 @@ struct HookRuntimeState {
     bool IsTitlebarOverlayActive() noexcept;
 
     SaeotConfig GetEffectiveConfig() noexcept;
+    LONG GetCurrentGeneration() noexcept;
     void SyncEngineConfig() noexcept;
     void TryReconnectSharedIfNeeded() noexcept;
     void FlushTelemetryNow() noexcept;

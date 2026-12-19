@@ -1,6 +1,8 @@
 #include "d2d_gdiplus_hook.h"
 #include "hook_state.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_font_sub.h"
+#include "../common/saeot_process_probe.h"
 #include "../engine/macos_color_emoji.h"
 
 #include <d2d1.h>
@@ -360,8 +362,9 @@ struct GpRectF {
     float X, Y, Width, Height;
 };
 
-using FnGdipSetTextRenderingHint = int(WINAPI*)(void* graphics, int mode);
-using FnGdipDrawString           = int(WINAPI*)(void* graphics, const WCHAR* str, INT len, const void* font, const GpRectF* layoutRect, const void* fmt, const void* brush);
+using FnGdipSetTextRenderingHint    = int(WINAPI*)(void* graphics, int mode);
+using FnGdipDrawString              = int(WINAPI*)(void* graphics, const WCHAR* str, INT len, const void* font, const GpRectF* layoutRect, const void* fmt, const void* brush);
+using FnGdipCreateFontFamilyFromName = int(WINAPI*)(const WCHAR* name, void* fontCollection, void** fontFamily);
 using FnGdipGetDC                = int(WINAPI*)(void* graphics, HDC* hdc);
 using FnGdipReleaseDC            = int(WINAPI*)(void* graphics, HDC hdc);
 using FnGdipGetLogFontW          = int(WINAPI*)(const void* font, void* graphics, LOGFONTW* logfontW);
@@ -378,8 +381,9 @@ using FnGdipGetStringFormatLineAlign = int(WINAPI*)(const void* format, INT* ali
 using FnGdipGetStringFormatTrimming  = int(WINAPI*)(const void* format, INT* trimming);
 using FnGdipGetStringFormatHotkeyPrefix = int(WINAPI*)(const void* format, INT* hotkeyPrefix);
 
-static FnGdipSetTextRenderingHint g_origGdipSetTextRenderingHint = nullptr;
-static FnGdipDrawString           g_origGdipDrawString           = nullptr;
+static FnGdipSetTextRenderingHint     g_origGdipSetTextRenderingHint     = nullptr;
+static FnGdipDrawString               g_origGdipDrawString               = nullptr;
+static FnGdipCreateFontFamilyFromName g_origGdipCreateFontFamilyFromName = nullptr;
 static FnGdipGetDC                g_pGdipGetDC                   = nullptr;
 static FnGdipReleaseDC            g_pGdipReleaseDC               = nullptr;
 static FnGdipGetLogFontW          g_pGdipGetLogFontW             = nullptr;
@@ -396,8 +400,9 @@ static FnGdipGetStringFormatLineAlign g_pGdipGetStringFormatLineAlign = nullptr;
 static FnGdipGetStringFormatTrimming  g_pGdipGetStringFormatTrimming  = nullptr;
 static FnGdipGetStringFormatHotkeyPrefix g_pGdipGetStringFormatHotkeyPrefix = nullptr;
 
-static void* g_targetGdipSetTextRenderingHint = nullptr;
-static void* g_targetGdipDrawString           = nullptr;
+static void* g_targetGdipSetTextRenderingHint     = nullptr;
+static void* g_targetGdipDrawString               = nullptr;
+static void* g_targetGdipCreateFontFamilyFromName = nullptr;
 
 static bool StringContainsEmoji(const WCHAR* str, int len) noexcept {
     for (int i = 0; i < len; ++i) {
@@ -567,6 +572,28 @@ static int WINAPI Hook_GdipDrawString(
     return g_origGdipDrawString(graphics, str, len, font, layoutRect, fmt, brush);
 }
 
+static int WINAPI Hook_GdipCreateFontFamilyFromName(
+    const WCHAR* name, void* fontCollection, void** fontFamily)
+{
+    auto& state = GetHookState();
+    if (!ReentrancyGuard::IsInsideHook() && state.IsGdiPlusActive() &&
+        !fontCollection && name && name[0] != L'\0' && !IsCurrentProcessWpfRuntime()) {
+        std::wstring target;
+        {
+            LastErrorGuard leGuard;
+            ReentrancyGuard guard;
+            ResolveRuntimeFontSubstitution(name, 0u, state.GetCurrentGeneration(), target);
+        }
+        if (!target.empty()) {
+            int st = g_origGdipCreateFontFamilyFromName(target.c_str(), nullptr, fontFamily);
+            if (st == 0) {
+                return 0;
+            }
+        }
+    }
+    return g_origGdipCreateFontFamilyFromName(name, fontCollection, fontFamily);
+}
+
 static int WINAPI Hook_GdipSetTextRenderingHint(void* graphics, int mode) {
     if (GetHookState().IsGdiPlusActive()) {
         SaeotConfig cfg = GetHookState().GetEffectiveConfig();
@@ -633,10 +660,25 @@ bool InstallGdiPlusHooks() {
             g_targetGdipDrawString = nullptr;
         }
     }
+    g_targetGdipCreateFontFamilyFromName = reinterpret_cast<void*>(GetProcAddress(hGdip, "GdipCreateFontFamilyFromName"));
+    if (g_targetGdipCreateFontFamilyFromName) {
+        if (MH_CreateHook(g_targetGdipCreateFontFamilyFromName, reinterpret_cast<void*>(&Hook_GdipCreateFontFamilyFromName),
+                          reinterpret_cast<void**>(&g_origGdipCreateFontFamilyFromName)) == MH_OK) {
+            MH_QueueEnableHook(g_targetGdipCreateFontFamilyFromName);
+            ok = true;
+        } else {
+            g_targetGdipCreateFontFamilyFromName = nullptr;
+        }
+    }
     return ok;
 }
 
 void UninstallGdiPlusHooks() {
+    if (g_targetGdipCreateFontFamilyFromName) {
+        MH_DisableHook(g_targetGdipCreateFontFamilyFromName);
+        MH_RemoveHook(g_targetGdipCreateFontFamilyFromName);
+        g_targetGdipCreateFontFamilyFromName = nullptr;
+    }
     if (g_targetGdipDrawString) {
         MH_DisableHook(g_targetGdipDrawString);
         MH_RemoveHook(g_targetGdipDrawString);

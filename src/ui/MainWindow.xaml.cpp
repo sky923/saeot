@@ -17,8 +17,10 @@ using namespace winrt::Microsoft::UI::Windowing;
 using namespace winrt::Microsoft::UI::Xaml;
 using namespace winrt::Microsoft::UI::Xaml::Controls;
 using namespace winrt::Microsoft::UI::Xaml::Controls::Primitives;
+using namespace winrt::Microsoft::UI::Xaml::Input;
 using namespace winrt::Microsoft::UI::Xaml::Media;
 using namespace winrt::Microsoft::UI::Xaml::Media::Imaging;
+using winrt::Windows::System::VirtualKey;
 using namespace winrt::Windows::UI;
 using namespace saeot;
 using namespace saeot::ui;
@@ -271,6 +273,8 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
     const double padX = (tier == 2) ? 24.0 : (tier == 1 ? 18.0 : 14.0);
     if (RenderingContainer()) RenderingContainer().Padding({ padX, 16, padX, 16 });
     if (BottomActionBar())    BottomActionBar().Padding({ padX, 12, padX, 12 });
+    if (FontSubContainer())   FontSubContainer().Padding({ padX, 16, padX, 16 });
+    if (FontSubBottomBar())   FontSubBottomBar().Padding({ padX, 12, padX, 12 });
     if (PageEbdt())           PageEbdt().Padding({ padX, 16, padX, 18 });
     if (PageDiag())           PageDiag().Padding({ padX, 16, padX, 18 });
     if (UpdatesContainer())   UpdatesContainer().Padding({ padX, 16, padX, 24 });
@@ -298,6 +302,21 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         ColAboutRight().Width(zeroLen);
         Grid::SetRow(BtnStopAll(), 1);
         Grid::SetColumn(BtnStopAll(), 0);
+
+        ColCommonStyleHdrRight().Width(zeroLen);
+        GridCommonStyleHdr().ColumnSpacing(0);
+        Grid::SetRow(ChkCommonStyleEnable(), 1);
+        Grid::SetColumn(ChkCommonStyleEnable(), 0);
+
+        ColFontSubRulesHdrRight().Width(zeroLen);
+        GridFontSubRulesHdr().ColumnSpacing(0);
+        Grid::SetRow(BtnAddFontSubRule(), 1);
+        Grid::SetColumn(BtnAddFontSubRule(), 0);
+
+        ColFontSubBottomRight().Width(zeroLen);
+        GridFontSubBottomActions().ColumnSpacing(0);
+        Grid::SetRow(BtnFontSubSaveApply(), 1);
+        Grid::SetColumn(BtnFontSubSaveApply(), 0);
     } else {
         HeroColRight().Width(autoLen);
         Grid::SetRow(BtnHeroUpdateShortcut(), 0);
@@ -315,6 +334,21 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         ColAboutRight().Width(autoLen);
         Grid::SetRow(BtnStopAll(), 0);
         Grid::SetColumn(BtnStopAll(), 1);
+
+        ColCommonStyleHdrRight().Width(autoLen);
+        GridCommonStyleHdr().ColumnSpacing(16);
+        Grid::SetRow(ChkCommonStyleEnable(), 0);
+        Grid::SetColumn(ChkCommonStyleEnable(), 1);
+
+        ColFontSubRulesHdrRight().Width(autoLen);
+        GridFontSubRulesHdr().ColumnSpacing(12);
+        Grid::SetRow(BtnAddFontSubRule(), 0);
+        Grid::SetColumn(BtnAddFontSubRule(), 1);
+
+        ColFontSubBottomRight().Width(autoLen);
+        GridFontSubBottomActions().ColumnSpacing(14);
+        Grid::SetRow(BtnFontSubSaveApply(), 0);
+        Grid::SetColumn(BtnFontSubSaveApply(), 1);
     }
 
     // 2. Rendering 6 ComboBoxes (2x3 vs 1x6)
@@ -381,6 +415,10 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetRow(FieldLang(), 0);  Grid::SetColumn(FieldLang(), 0);
         Grid::SetRow(FieldTheme(), 0); Grid::SetColumn(FieldTheme(), 1);
     }
+
+    if (m_currentPage == UiNavPage::FontSubstitution) {
+        ScheduleRebuildFontSubRuleList();
+    }
 }
 
 void MainWindow::ShowAndNavigate(UiNavPage page) {
@@ -430,22 +468,28 @@ void MainWindow::SelectPage(UiNavPage page) {
     m_currentPage = page;
     m_syncingUi = true;
     switch (page) {
-        case UiNavPage::Rendering:   NavView().SelectedItem(NavItemRendering()); break;
-        case UiNavPage::EbdtMirrors: NavView().SelectedItem(NavItemEbdt());      break;
-        case UiNavPage::Diagnostics: NavView().SelectedItem(NavItemDiag());      break;
-        case UiNavPage::Updates:     NavView().SelectedItem(NavItemUpdates());   break;
-        case UiNavPage::General:     NavView().SelectedItem(NavItemGeneral());   break;
+        case UiNavPage::Rendering:        NavView().SelectedItem(NavItemRendering()); break;
+        case UiNavPage::FontSubstitution: NavView().SelectedItem(NavItemFontSub());   break;
+        case UiNavPage::EbdtMirrors:      NavView().SelectedItem(NavItemEbdt());      break;
+        case UiNavPage::Diagnostics:      NavView().SelectedItem(NavItemDiag());      break;
+        case UiNavPage::Updates:          NavView().SelectedItem(NavItemUpdates());   break;
+        case UiNavPage::General:          NavView().SelectedItem(NavItemGeneral());   break;
     }
     m_syncingUi = false;
 
-    PageRendering().Visibility(page == UiNavPage::Rendering   ? Visibility::Visible : Visibility::Collapsed);
-    PageEbdt().Visibility     (page == UiNavPage::EbdtMirrors ? Visibility::Visible : Visibility::Collapsed);
-    PageDiag().Visibility     (page == UiNavPage::Diagnostics ? Visibility::Visible : Visibility::Collapsed);
-    PageUpdates().Visibility  (page == UiNavPage::Updates     ? Visibility::Visible : Visibility::Collapsed);
-    PageGeneral().Visibility  (page == UiNavPage::General     ? Visibility::Visible : Visibility::Collapsed);
+    PageRendering().Visibility(page == UiNavPage::Rendering        ? Visibility::Visible : Visibility::Collapsed);
+    PageFontSub().Visibility  (page == UiNavPage::FontSubstitution ? Visibility::Visible : Visibility::Collapsed);
+    PageEbdt().Visibility     (page == UiNavPage::EbdtMirrors      ? Visibility::Visible : Visibility::Collapsed);
+    PageDiag().Visibility     (page == UiNavPage::Diagnostics      ? Visibility::Visible : Visibility::Collapsed);
+    PageUpdates().Visibility  (page == UiNavPage::Updates          ? Visibility::Visible : Visibility::Collapsed);
+    PageGeneral().Visibility  (page == UiNavPage::General          ? Visibility::Visible : Visibility::Collapsed);
 
     if (page == UiNavPage::Rendering) {
         RefreshLivePreviewBitmap(false);
+    } else if (page == UiNavPage::FontSubstitution) {
+        ReloadFontSubstitutionFromDisk(false);
+        SyncFontSubFromBackend(false);
+        RebuildFontSubRuleList();
     } else if (page == UiNavPage::EbdtMirrors) {
         if (!Backend().ebdtSummaryLoaded) {
             RefreshEbdtMirrorStatus(true, false);
@@ -472,6 +516,7 @@ void MainWindow::OnNavSelectionChanged(NavigationView const&, NavigationViewSele
     if (!item) return;
     auto tag = unbox_value_or<hstring>(item.Tag(), L"");
     if (tag == L"rendering")    SelectPage(UiNavPage::Rendering);
+    else if (tag == L"fontsub") SelectPage(UiNavPage::FontSubstitution);
     else if (tag == L"ebdt")    SelectPage(UiNavPage::EbdtMirrors);
     else if (tag == L"diag")    SelectPage(UiNavPage::Diagnostics);
     else if (tag == L"updates") SelectPage(UiNavPage::Updates);
@@ -505,6 +550,10 @@ void MainWindow::ApplyTheme(bool isDark) {
     }
 
     RefreshHeroAndBadges();
+    if (m_currentPage == UiNavPage::FontSubstitution) {
+        UpdateAllCommonStylePreviews();
+        RebuildFontSubRuleList();
+    }
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
     if (m_currentPage == UiNavPage::Diagnostics) PopulateDiagList();
     if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
@@ -530,6 +579,7 @@ void MainWindow::RefreshLocalization() {
 
     // Nav items
     NavItemRendering().Content(box_value(W2H(i18n::Tr("gui.nav.rendering"))));
+    NavItemFontSub().Content  (box_value(W2H(i18n::Tr("gui.nav.fontsub"))));
     NavItemEbdt().Content     (box_value(W2H(i18n::Tr("gui.nav.ebdt"))));
     NavItemDiag().Content     (box_value(W2H(i18n::Tr("gui.nav.diag"))));
     NavItemUpdates().Content  (box_value(W2H(i18n::Tr("gui.nav.updates"))));
@@ -627,6 +677,30 @@ void MainWindow::RefreshLocalization() {
         i18n::Tr("theme.dark")
     });
 
+    // Page 1B Font Substitution labels
+    LblCommonStyleTitle().Text(W2H(i18n::Tr("gui.fontsub.common.title")));
+    LblCommonStyleDesc().Text (W2H(i18n::Tr("gui.fontsub.common.desc")));
+    ChkCommonStyleEnable().Content(box_value(W2H(i18n::Tr("gui.fontsub.common.enable"))));
+    LblCommonSans().Text      (W2H(i18n::Tr("gui.fontsub.common.sans")));
+    LblCommonSerif().Text     (W2H(i18n::Tr("gui.fontsub.common.serif")));
+    LblCommonMono().Text      (W2H(i18n::Tr("gui.fontsub.common.mono")));
+    const std::wstring inputPh = i18n::Tr("gui.fontsub.input_placeholder");
+    AsbCommonSans().PlaceholderText (W2H(inputPh));
+    AsbCommonSerif().PlaceholderText(W2H(inputPh));
+    AsbCommonMono().PlaceholderText (W2H(inputPh));
+    const std::wstring rmTip = i18n::Tr("gui.fontsub.chip.remove_tip");
+    ToolTipService::SetToolTip(BtnClearCommonSans(),  box_value(W2H(rmTip)));
+    ToolTipService::SetToolTip(BtnClearCommonSerif(), box_value(W2H(rmTip)));
+    ToolTipService::SetToolTip(BtnClearCommonMono(),  box_value(W2H(rmTip)));
+
+    LblFontSubRulesTitle().Text(W2H(i18n::Tr("gui.fontsub.rules.title")));
+    LblFontSubRulesDesc().Text (W2H(i18n::Tr("gui.fontsub.rules.desc")));
+    SetButtonLabel(BtnAddFontSubRule(), i18n::Tr("gui.fontsub.rules.add_row"));
+    LblFontSubRulesEmpty().Text(W2H(i18n::Tr("gui.fontsub.rules.empty")));
+
+    ChkFontSubEnable().Content(box_value(W2H(i18n::Tr("gui.fontsub.master_enable"))));
+    SetButtonLabel(BtnFontSubSaveApply(), i18n::Tr("gui.fontsub.btn_save_apply"));
+
     // Page 2 EBDT labels
     SetButtonLabel(BtnEbdtRebuild(), i18n::Tr("gui.ebdt.btn_refresh"));
     SetButtonLabel(BtnEbdtOpenDir(), i18n::Tr("gui.ebdt.btn_open_dir"));
@@ -671,9 +745,14 @@ void MainWindow::RefreshLocalization() {
     m_syncingUi = false;
 
     SyncControlsFromEditingConfig();
+    SyncFontSubFromBackend(false);
     SyncCachedUpdateFromBackend();
     RefreshHeroAndBadges();
     RefreshLivePreviewBitmap(true);
+    if (m_currentPage == UiNavPage::FontSubstitution) {
+        UpdateAllCommonStylePreviews();
+        RebuildFontSubRuleList();
+    }
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
     if (m_currentPage == UiNavPage::Diagnostics) PopulateDiagList();
     if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
@@ -683,9 +762,14 @@ void MainWindow::RefreshLocalization() {
 void MainWindow::RefreshFromBackend() {
     Title(W2H(BuildMainWindowTitle()));
     SyncControlsFromEditingConfig();
+    SyncFontSubFromBackend(false);
     SyncCachedUpdateFromBackend();
     RefreshHeroAndBadges();
     RefreshLivePreviewBitmap(true);
+    if (m_currentPage == UiNavPage::FontSubstitution) {
+        UpdateAllCommonStylePreviews();
+        UpdateFontSubSaveStatusLine();
+    }
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
     if (m_currentPage == UiNavPage::Diagnostics) PopulateDiagList();
     if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
@@ -1834,6 +1918,871 @@ void MainWindow::ShowPostUpgradeReport(const PendingUpgradeReport& report) {
     dlg.DefaultButton(ContentDialogButton::Close);
     dlg.Closed([this](auto&&, auto&&) { m_postUpgradeDialogOpen = false; });
     dlg.ShowAsync();
+}
+
+// ============================================================================
+// Page 1B: Font Substitution (Common Styles + Custom Replacement ListView)
+// ============================================================================
+
+void MainWindow::SyncFontSubFromBackend(bool forceResetDraft) {
+    const uint64_t beRev = Backend().fontSubRevision;
+    if (!forceResetDraft && m_fontSubDirty && beRev == m_fontSubSyncedRev) {
+        UpdateFontSubSaveStatusLine();
+        return;
+    }
+    if (!forceResetDraft && m_fontSubSyncedRev != 0 && beRev == m_fontSubSyncedRev) {
+        UpdateFontSubSaveStatusLine();
+        return;
+    }
+
+    m_fontSubDraft      = Backend().fontSubSettings;
+    m_fontSubSyncedRev  = beRev;
+    m_fontSubDirty      = false;
+    m_activeFontEditor  = {};
+    m_activeInlineEditorBox = nullptr;
+
+    m_syncingUi = true;
+    ChkFontSubEnable().IsChecked(m_fontSubDraft.enabled);
+    ChkCommonStyleEnable().IsChecked(m_fontSubDraft.commonStyleEnabled);
+    AsbCommonSans().Text (W2H(m_fontSubDraft.sansSerifFont));
+    AsbCommonSerif().Text(W2H(m_fontSubDraft.serifFont));
+    AsbCommonMono().Text (W2H(m_fontSubDraft.fixedWidthFont));
+    m_syncingUi = false;
+
+    UpdateAllCommonStylePreviews();
+    UpdateFontSubSaveStatusLine();
+    if (m_currentPage == UiNavPage::FontSubstitution) {
+        RebuildFontSubRuleList();
+    }
+}
+
+void MainWindow::UpdateFontSubSaveStatusLine() {
+    if (!LblFontSubSaveStatus()) return;
+    const bool dark = Backend().uiDarkMode;
+    if (m_fontSubDirty) {
+        LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.dirty_hint")));
+        LblFontSubSaveStatus().Foreground(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
+    } else if (m_fontSubDraft.enabled) {
+        const std::wstring commonStr = m_fontSubDraft.commonStyleEnabled
+            ? i18n::Tr("gui.toggle.on")
+            : i18n::Tr("gui.toggle.off");
+        LblFontSubSaveStatus().Text(W2H(i18n::TrFmt("gui.fontsub.saved_active",
+            commonStr.c_str(), m_fontSubDraft.rules.size())));
+        LblFontSubSaveStatus().Foreground(dark ? MakeBrush(110, 231, 183) : MakeBrush(6, 95, 70));
+    } else {
+        LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.saved_off")));
+        LblFontSubSaveStatus().Foreground(dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139));
+    }
+}
+
+void MainWindow::PopulateAutoSuggestItems(AutoSuggestBox const& box, const std::wstring& query) {
+    if (!box) return;
+    auto matches = SearchInstalledSystemFonts(query, 25);
+    auto vec = winrt::single_threaded_observable_vector<IInspectable>();
+    for (const auto& name : matches) {
+        vec.Append(box_value(W2H(name)));
+    }
+    box.ItemsSource(vec);
+}
+
+void MainWindow::UpdateCommonStylePreview(
+    TextBlock const& previewTb,
+    Button const& clearBtn,
+    const std::wstring& fontName,
+    bool isMono)
+{
+    if (!previewTb || !clearBtn) return;
+    const std::wstring trimmed = TrimFontName(fontName);
+    clearBtn.Visibility(trimmed.empty() ? Visibility::Collapsed : Visibility::Visible);
+
+    const bool dark = Backend().uiDarkMode;
+    const SolidColorBrush mutedBrush  = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
+    const SolidColorBrush warnBrush   = dark ? MakeBrush(252, 211, 77)  : MakeBrush(180, 83, 9);
+    const SolidColorBrush normalBrush = dark ? MakeBrush(241, 245, 249) : MakeBrush(24, 24, 27);
+    const std::wstring sample = isMono
+        ? i18n::Tr("gui.fontsub.preview_sample_mono")
+        : i18n::Tr("gui.fontsub.preview_sample");
+
+    if (trimmed.empty()) {
+        previewTb.FontFamily(FontFamily::XamlAutoFontFamily());
+        previewTb.FontStyle(winrt::Windows::UI::Text::FontStyle::Normal);
+        previewTb.Foreground(mutedBrush);
+        previewTb.Text(W2H(i18n::Tr("gui.fontsub.system_default") + L"  —  " + sample));
+    } else if (!IsFontInstalledOnSystem(trimmed)) {
+        previewTb.FontFamily(FontFamily::XamlAutoFontFamily());
+        previewTb.FontStyle(winrt::Windows::UI::Text::FontStyle::Italic);
+        previewTb.Foreground(warnBrush);
+        previewTb.Text(W2H(i18n::Tr("gui.fontsub.preview_missing")));
+    } else {
+        const std::wstring canonical = ResolveCanonicalInstalledFontName(trimmed);
+        previewTb.FontFamily(FontFamily(W2H(canonical)));
+        previewTb.FontStyle(winrt::Windows::UI::Text::FontStyle::Normal);
+        previewTb.Foreground(normalBrush);
+        previewTb.Text(W2H(sample));
+    }
+}
+
+void MainWindow::UpdateAllCommonStylePreviews() {
+    UpdateCommonStylePreview(LblPreviewCommonSans(),  BtnClearCommonSans(),  m_fontSubDraft.sansSerifFont,  false);
+    UpdateCommonStylePreview(LblPreviewCommonSerif(), BtnClearCommonSerif(), m_fontSubDraft.serifFont,      false);
+    UpdateCommonStylePreview(LblPreviewCommonMono(),  BtnClearCommonMono(),  m_fontSubDraft.fixedWidthFont, true);
+}
+
+void MainWindow::HandleCommonStyleCommit(int which, const std::wstring& value) {
+    const std::wstring trimmed = TrimFontName(value);
+    std::wstring* slot = (which == 0) ? &m_fontSubDraft.sansSerifFont
+                       : (which == 1) ? &m_fontSubDraft.serifFont
+                                      : &m_fontSubDraft.fixedWidthFont;
+    if (*slot != trimmed) {
+        *slot = trimmed;
+        m_fontSubDirty = true;
+    }
+    UpdateAllCommonStylePreviews();
+    UpdateFontSubSaveStatusLine();
+}
+
+void MainWindow::OnCommonStyleEnableChanged(IInspectable const&, RoutedEventArgs const&) {
+    if (m_syncingUi) return;
+    const bool checked = ChkCommonStyleEnable().IsChecked().Value();
+    if (m_fontSubDraft.commonStyleEnabled != checked) {
+        m_fontSubDraft.commonStyleEnabled = checked;
+        m_fontSubDirty = true;
+        UpdateFontSubSaveStatusLine();
+    }
+}
+
+// Common Style 0: Sans-serif
+void MainWindow::OnCommonSansTextChanged(AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
+    if (m_syncingUi) return;
+    const std::wstring txt = sender.Text().c_str();
+    if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
+        PopulateAutoSuggestItems(sender, txt);
+    }
+    HandleCommonStyleCommit(0, txt);
+}
+void MainWindow::OnCommonSansSuggestionChosen(AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
+    if (m_syncingUi) return;
+    const std::wstring chosen = unbox_value_or<hstring>(args.SelectedItem(), L"").c_str();
+    HandleCommonStyleCommit(0, chosen);
+}
+void MainWindow::OnCommonSansQuerySubmitted(AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
+    if (m_syncingUi) return;
+    const std::wstring txt = args.ChosenSuggestion()
+        ? std::wstring(unbox_value_or<hstring>(args.ChosenSuggestion(), L"").c_str())
+        : std::wstring(args.QueryText().c_str());
+    HandleCommonStyleCommit(0, txt);
+}
+void MainWindow::OnCommonSansGotFocus(IInspectable const&, RoutedEventArgs const&) {
+    PopulateAutoSuggestItems(AsbCommonSans(), AsbCommonSans().Text().c_str());
+}
+void MainWindow::OnCommonSansLostFocus(IInspectable const&, RoutedEventArgs const&) {
+    if (m_syncingUi) return;
+    HandleCommonStyleCommit(0, AsbCommonSans().Text().c_str());
+}
+void MainWindow::OnClearCommonSansClick(IInspectable const&, RoutedEventArgs const&) {
+    m_syncingUi = true;
+    AsbCommonSans().Text(L"");
+    m_syncingUi = false;
+    HandleCommonStyleCommit(0, L"");
+}
+
+// Common Style 1: Serif
+void MainWindow::OnCommonSerifTextChanged(AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
+    if (m_syncingUi) return;
+    const std::wstring txt = sender.Text().c_str();
+    if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
+        PopulateAutoSuggestItems(sender, txt);
+    }
+    HandleCommonStyleCommit(1, txt);
+}
+void MainWindow::OnCommonSerifSuggestionChosen(AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
+    if (m_syncingUi) return;
+    const std::wstring chosen = unbox_value_or<hstring>(args.SelectedItem(), L"").c_str();
+    HandleCommonStyleCommit(1, chosen);
+}
+void MainWindow::OnCommonSerifQuerySubmitted(AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
+    if (m_syncingUi) return;
+    const std::wstring txt = args.ChosenSuggestion()
+        ? std::wstring(unbox_value_or<hstring>(args.ChosenSuggestion(), L"").c_str())
+        : std::wstring(args.QueryText().c_str());
+    HandleCommonStyleCommit(1, txt);
+}
+void MainWindow::OnCommonSerifGotFocus(IInspectable const&, RoutedEventArgs const&) {
+    PopulateAutoSuggestItems(AsbCommonSerif(), AsbCommonSerif().Text().c_str());
+}
+void MainWindow::OnCommonSerifLostFocus(IInspectable const&, RoutedEventArgs const&) {
+    if (m_syncingUi) return;
+    HandleCommonStyleCommit(1, AsbCommonSerif().Text().c_str());
+}
+void MainWindow::OnClearCommonSerifClick(IInspectable const&, RoutedEventArgs const&) {
+    m_syncingUi = true;
+    AsbCommonSerif().Text(L"");
+    m_syncingUi = false;
+    HandleCommonStyleCommit(1, L"");
+}
+
+// Common Style 2: Fixed-width
+void MainWindow::OnCommonMonoTextChanged(AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
+    if (m_syncingUi) return;
+    const std::wstring txt = sender.Text().c_str();
+    if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
+        PopulateAutoSuggestItems(sender, txt);
+    }
+    HandleCommonStyleCommit(2, txt);
+}
+void MainWindow::OnCommonMonoSuggestionChosen(AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
+    if (m_syncingUi) return;
+    const std::wstring chosen = unbox_value_or<hstring>(args.SelectedItem(), L"").c_str();
+    HandleCommonStyleCommit(2, chosen);
+}
+void MainWindow::OnCommonMonoQuerySubmitted(AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
+    if (m_syncingUi) return;
+    const std::wstring txt = args.ChosenSuggestion()
+        ? std::wstring(unbox_value_or<hstring>(args.ChosenSuggestion(), L"").c_str())
+        : std::wstring(args.QueryText().c_str());
+    HandleCommonStyleCommit(2, txt);
+}
+void MainWindow::OnCommonMonoGotFocus(IInspectable const&, RoutedEventArgs const&) {
+    PopulateAutoSuggestItems(AsbCommonMono(), AsbCommonMono().Text().c_str());
+}
+void MainWindow::OnCommonMonoLostFocus(IInspectable const&, RoutedEventArgs const&) {
+    if (m_syncingUi) return;
+    HandleCommonStyleCommit(2, AsbCommonMono().Text().c_str());
+}
+void MainWindow::OnClearCommonMonoClick(IInspectable const&, RoutedEventArgs const&) {
+    m_syncingUi = true;
+    AsbCommonMono().Text(L"");
+    m_syncingUi = false;
+    HandleCommonStyleCommit(2, L"");
+}
+
+void MainWindow::CommitActiveChipEditorValue(const ActiveFontChipEditor& ed, const std::wstring& rawText) {
+    m_activeFontEditor = {};
+    m_activeInlineEditorBox = nullptr;
+    if (!ed.active || ed.ruleIdx >= m_fontSubDraft.rules.size()) return;
+
+    const std::wstring trimmed = TrimFontName(rawText);
+    auto& rule = m_fontSubDraft.rules[ed.ruleIdx];
+
+    if (ed.isTarget) {
+        if (rule.target != trimmed) {
+            rule.target = trimmed;
+            m_fontSubDirty = true;
+        }
+    } else if (ed.isAdd) {
+        if (!trimmed.empty()) {
+            bool dup = false;
+            for (const auto& s : rule.sources) {
+                if (_wcsicmp(s.c_str(), trimmed.c_str()) == 0) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                rule.sources.push_back(trimmed);
+                m_fontSubDirty = true;
+            }
+        }
+    } else {
+        if (ed.srcIdx < rule.sources.size()) {
+            if (trimmed.empty()) {
+                rule.sources.erase(rule.sources.begin() + static_cast<ptrdiff_t>(ed.srcIdx));
+                m_fontSubDirty = true;
+            } else if (rule.sources[ed.srcIdx] != trimmed) {
+                // Remove any duplicate at another index if user renamed onto an existing entry
+                bool dupOther = false;
+                for (size_t i = 0; i < rule.sources.size(); ++i) {
+                    if (i != ed.srcIdx && _wcsicmp(rule.sources[i].c_str(), trimmed.c_str()) == 0) {
+                        dupOther = true;
+                        break;
+                    }
+                }
+                if (dupOther) {
+                    rule.sources.erase(rule.sources.begin() + static_cast<ptrdiff_t>(ed.srcIdx));
+                } else {
+                    rule.sources[ed.srcIdx] = trimmed;
+                }
+                m_fontSubDirty = true;
+            }
+        }
+    }
+    UpdateFontSubSaveStatusLine();
+}
+
+void MainWindow::ScheduleRebuildFontSubRuleList() {
+    if (m_fontSubRebuildQueued) return;
+    m_fontSubRebuildQueued = true;
+    auto disp = m_dispatcher;
+    if (disp) {
+        disp.TryEnqueue([this]() {
+            m_fontSubRebuildQueued = false;
+            RebuildFontSubRuleList();
+        });
+    } else {
+        m_fontSubRebuildQueued = false;
+        RebuildFontSubRuleList();
+    }
+}
+
+UIElement MainWindow::BuildFontChipControl(
+    const std::wstring& fontName,
+    const std::wstring& displayLabel,
+    size_t ruleIdx,
+    bool isTarget,
+    size_t srcIdx)
+{
+    const bool dark = Backend().uiDarkMode;
+    const bool installed = IsFontInstalledOnSystem(fontName);
+
+    SolidColorBrush chipBg, chipBorder, chipFg;
+    if (!installed) {
+        chipBg     = dark ? MakeBrush(46, 35, 18)  : MakeBrush(255, 251, 235);
+        chipBorder = dark ? MakeBrush(110, 78, 27) : MakeBrush(253, 230, 138);
+        chipFg     = dark ? MakeBrush(252, 211, 77): MakeBrush(146, 64, 14);
+    } else if (isTarget) {
+        chipBg     = dark ? MakeBrush(17, 42, 34)  : MakeBrush(236, 253, 245);
+        chipBorder = dark ? MakeBrush(31, 89, 71)  : MakeBrush(167, 243, 208);
+        chipFg     = dark ? MakeBrush(110, 231, 183): MakeBrush(6, 95, 70);
+    } else {
+        chipBg     = dark ? MakeBrush(30, 36, 48)  : MakeBrush(239, 246, 255);
+        chipBorder = dark ? MakeBrush(56, 72, 98)  : MakeBrush(191, 219, 254);
+        chipFg     = dark ? MakeBrush(226, 232, 240): MakeBrush(30, 58, 138);
+    }
+
+    Grid chipGrid;
+    chipGrid.CornerRadius({ 6, 6, 6, 6 });
+    chipGrid.BorderThickness({ 1, 1, 1, 1 });
+    chipGrid.Background(chipBg);
+    chipGrid.BorderBrush(chipBorder);
+    chipGrid.MinHeight(30);
+    chipGrid.VerticalAlignment(VerticalAlignment::Center);
+
+    TextBlock lbl;
+    lbl.Text(W2H(displayLabel));
+    lbl.FontSize(12.5);
+    lbl.Foreground(chipFg);
+    lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::Medium());
+    lbl.VerticalAlignment(VerticalAlignment::Center);
+
+    Button mainBtn;
+    mainBtn.Content(lbl);
+    mainBtn.Padding({ 10, 5, 24, 5 });
+    mainBtn.MinWidth(0);
+    mainBtn.MinHeight(28);
+    mainBtn.Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+    mainBtn.BorderThickness({ 0, 0, 0, 0 });
+    mainBtn.CornerRadius({ 5, 5, 5, 5 });
+    mainBtn.IsTabStop(true);
+    ToolTipService::SetToolTip(mainBtn, box_value(W2H(i18n::Tr("gui.fontsub.chip.edit_tip"))));
+
+    // Clicking chip OR pressing Enter while focused switches into inline edit mode!
+    mainBtn.Click([this, ruleIdx, isTarget, srcIdx](IInspectable const&, RoutedEventArgs const&) {
+        if (m_activeFontEditor.active && m_activeInlineEditorBox) {
+            CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
+        }
+        m_activeFontEditor = { true, ruleIdx, isTarget, /*isAdd=*/false, srcIdx };
+        ScheduleRebuildFontSubRuleList();
+    });
+
+    // Pressing Delete while chip is focused removes this font!
+    mainBtn.KeyDown([this, ruleIdx, isTarget, srcIdx](IInspectable const&, KeyRoutedEventArgs const& args) {
+        if (args.Key() == VirtualKey::Delete) {
+            args.Handled(true);
+            if (ruleIdx < m_fontSubDraft.rules.size()) {
+                auto& r = m_fontSubDraft.rules[ruleIdx];
+                if (isTarget) {
+                    if (!r.target.empty()) {
+                        r.target.clear();
+                        m_fontSubDirty = true;
+                    }
+                } else if (srcIdx < r.sources.size()) {
+                    r.sources.erase(r.sources.begin() + static_cast<ptrdiff_t>(srcIdx));
+                    m_fontSubDirty = true;
+                }
+                m_activeFontEditor = {};
+                m_activeInlineEditorBox = nullptr;
+                UpdateFontSubSaveStatusLine();
+                ScheduleRebuildFontSubRuleList();
+            }
+        }
+    });
+
+    // Small '×' button tucked cleanly in the top-right corner of the chip
+    Button removeBtn;
+    removeBtn.Content(box_value(L"×"));
+    removeBtn.HorizontalAlignment(HorizontalAlignment::Right);
+    removeBtn.VerticalAlignment(VerticalAlignment::Top);
+    removeBtn.Width(18);
+    removeBtn.Height(18);
+    removeBtn.MinWidth(18);
+    removeBtn.MinHeight(18);
+    removeBtn.Padding({ 0, 0, 0, 0 });
+    removeBtn.Margin({ 0, 1, 1, 0 });
+    removeBtn.FontSize(10.5);
+    removeBtn.Foreground(chipFg);
+    removeBtn.Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+    removeBtn.BorderThickness({ 0, 0, 0, 0 });
+    removeBtn.CornerRadius({ 4, 4, 4, 4 });
+    removeBtn.IsTabStop(false);
+    ToolTipService::SetToolTip(removeBtn, box_value(W2H(i18n::Tr("gui.fontsub.chip.remove_tip"))));
+
+    removeBtn.Click([this, ruleIdx, isTarget, srcIdx](IInspectable const&, RoutedEventArgs const&) {
+        if (ruleIdx < m_fontSubDraft.rules.size()) {
+            auto& r = m_fontSubDraft.rules[ruleIdx];
+            if (isTarget) {
+                if (!r.target.empty()) {
+                    r.target.clear();
+                    m_fontSubDirty = true;
+                }
+            } else if (srcIdx < r.sources.size()) {
+                r.sources.erase(r.sources.begin() + static_cast<ptrdiff_t>(srcIdx));
+                m_fontSubDirty = true;
+            }
+            m_activeFontEditor = {};
+            m_activeInlineEditorBox = nullptr;
+            UpdateFontSubSaveStatusLine();
+            ScheduleRebuildFontSubRuleList();
+        }
+    });
+
+    chipGrid.Children().Append(mainBtn);
+    chipGrid.Children().Append(removeBtn);
+    return chipGrid;
+}
+
+UIElement MainWindow::BuildInlineFontEditorControl(
+    const ActiveFontChipEditor& ed,
+    const std::wstring& initialText)
+{
+    AutoSuggestBox box;
+    box.MinWidth(190);
+    box.MaxWidth(280);
+    box.PlaceholderText(W2H(i18n::Tr("gui.fontsub.input_placeholder")));
+    box.Text(W2H(initialText));
+    box.VerticalAlignment(VerticalAlignment::Center);
+
+    m_activeInlineEditorBox = box;
+
+    struct InlineState {
+        bool committed = false;
+    };
+    auto st = std::make_shared<InlineState>();
+
+    PopulateAutoSuggestItems(box, initialText);
+
+    box.TextChanged([this](AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
+        if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
+            PopulateAutoSuggestItems(sender, sender.Text().c_str());
+        }
+    });
+
+    box.QuerySubmitted([this, ed, st](AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
+        if (st->committed) return;
+        st->committed = true;
+        const std::wstring txt = args.ChosenSuggestion()
+            ? std::wstring(unbox_value_or<hstring>(args.ChosenSuggestion(), L"").c_str())
+            : std::wstring(args.QueryText().c_str());
+        CommitActiveChipEditorValue(ed, txt);
+        ScheduleRebuildFontSubRuleList();
+    });
+
+    box.KeyDown([this, st](IInspectable const&, KeyRoutedEventArgs const& args) {
+        if (args.Key() == VirtualKey::Escape) {
+            st->committed = true;
+            args.Handled(true);
+            m_activeFontEditor = {};
+            m_activeInlineEditorBox = nullptr;
+            ScheduleRebuildFontSubRuleList();
+        }
+    });
+
+    box.LostFocus([this, box, ed, st](IInspectable const&, RoutedEventArgs const&) {
+        if (st->committed) return;
+        // Brief deferral so clicking a suggestion item inside the popup delivers QuerySubmitted first.
+        DispatcherTimer t;
+        t.Interval(std::chrono::milliseconds(110));
+        t.Tick([this, t, box, ed, st](auto&&, auto&&) {
+            t.Stop();
+            if (st->committed) return;
+            if (box.FocusState() != FocusState::Unfocused) return;
+            st->committed = true;
+            CommitActiveChipEditorValue(ed, box.Text().c_str());
+            ScheduleRebuildFontSubRuleList();
+        });
+        t.Start();
+    });
+
+    auto disp = m_dispatcher;
+    if (disp) {
+        disp.TryEnqueue([box]() {
+            try {
+                box.Focus(FocusState::Programmatic);
+            } catch (...) {}
+        });
+    }
+    return box;
+}
+
+void MainWindow::RebuildFontSubRuleList() {
+    if (!ListFontSubRules() || !FontSubEmptyBorder()) return;
+
+    m_activeInlineEditorBox = nullptr;
+    ListFontSubRules().Items().Clear();
+
+    const bool hasRules = !m_fontSubDraft.rules.empty();
+    FontSubEmptyBorder().Visibility(hasRules ? Visibility::Collapsed : Visibility::Visible);
+    ListFontSubRules().Visibility  (hasRules ? Visibility::Visible   : Visibility::Collapsed);
+    if (!hasRules) {
+        UpdateFontSubSaveStatusLine();
+        return;
+    }
+
+    const bool dark = Backend().uiDarkMode;
+    const bool stacked = (m_lastCompactTier == 0);
+    const SolidColorBrush rowBg       = dark ? MakeBrush(31, 33, 38)    : MakeBrush(241, 245, 249);
+    const SolidColorBrush rowBorder   = dark ? MakeBrush(58, 62, 71)    : MakeBrush(226, 232, 240);
+    const SolidColorBrush prevBg      = dark ? MakeBrush(38, 40, 46)    : MakeBrush(251, 251, 253);
+    const SolidColorBrush mutedBrush  = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
+    const SolidColorBrush warnBrush   = dark ? MakeBrush(252, 211, 77)  : MakeBrush(180, 83, 9);
+    const SolidColorBrush normalBrush = dark ? MakeBrush(241, 245, 249) : MakeBrush(24, 24, 27);
+    const std::wstring sampleText     = i18n::Tr("gui.fontsub.preview_sample");
+    const std::wstring missingText    = i18n::Tr("gui.fontsub.preview_missing");
+
+    auto makePlusBtn = [&](size_t ruleIdx, bool isTarget) -> Button {
+        Button b;
+        b.Content(box_value(L"+"));
+        b.Width(30);
+        b.Height(30);
+        b.MinWidth(30);
+        b.MinHeight(30);
+        b.Padding({ 0, 0, 0, 0 });
+        b.FontSize(14);
+        b.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        b.CornerRadius({ 6, 6, 6, 6 });
+        b.VerticalAlignment(VerticalAlignment::Center);
+        ToolTipService::SetToolTip(b, box_value(W2H(i18n::Tr("gui.fontsub.chip.add_tip"))));
+        b.Click([this, ruleIdx, isTarget](IInspectable const&, RoutedEventArgs const&) {
+            if (m_activeFontEditor.active && m_activeInlineEditorBox) {
+                CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
+            }
+            m_activeFontEditor = { true, ruleIdx, isTarget, /*isAdd=*/true, 0 };
+            ScheduleRebuildFontSubRuleList();
+        });
+        return b;
+    };
+
+    for (size_t rIdx = 0; rIdx < m_fontSubDraft.rules.size(); ++rIdx) {
+        const auto& rule = m_fontSubDraft.rules[rIdx];
+        const bool multiSrc = (rule.sources.size() > 1);
+
+        // --- Source Fonts column ---
+        StackPanel srcCol;
+        srcCol.Spacing(8);
+
+        TextBlock srcHdr;
+        srcHdr.Text(W2H(i18n::Tr("gui.fontsub.row.sources")));
+        srcHdr.FontSize(12);
+        srcHdr.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        srcHdr.Foreground(mutedBrush);
+        srcCol.Children().Append(srcHdr);
+
+        winrt::SaeotWinUI::WrapPanel srcChips;
+        srcChips.HorizontalSpacing(6);
+        srcChips.VerticalSpacing(6);
+
+        for (size_t sIdx = 0; sIdx < rule.sources.size(); ++sIdx) {
+            const bool editingThis = m_activeFontEditor.active &&
+                                     !m_activeFontEditor.isTarget &&
+                                     !m_activeFontEditor.isAdd &&
+                                     m_activeFontEditor.ruleIdx == rIdx &&
+                                     m_activeFontEditor.srcIdx == sIdx;
+            if (editingThis) {
+                srcChips.Children().Append(BuildInlineFontEditorControl(m_activeFontEditor, rule.sources[sIdx]));
+            } else {
+                std::wstring label = multiSrc
+                    ? (L"[" + std::to_wstring(sIdx) + L"] " + rule.sources[sIdx])
+                    : rule.sources[sIdx];
+                srcChips.Children().Append(BuildFontChipControl(rule.sources[sIdx], label, rIdx, false, sIdx));
+            }
+        }
+
+        const bool addingSrcHere = m_activeFontEditor.active &&
+                                   !m_activeFontEditor.isTarget &&
+                                   m_activeFontEditor.isAdd &&
+                                   m_activeFontEditor.ruleIdx == rIdx;
+        if (addingSrcHere) {
+            srcChips.Children().Append(BuildInlineFontEditorControl(m_activeFontEditor, L""));
+        } else {
+            srcChips.Children().Append(makePlusBtn(rIdx, false));
+        }
+        srcCol.Children().Append(srcChips);
+
+        // Source vertical preview block
+        Border srcPrevBorder;
+        srcPrevBorder.CornerRadius({ 6, 6, 6, 6 });
+        srcPrevBorder.Padding({ 10, 8, 10, 8 });
+        srcPrevBorder.BorderThickness({ 1, 1, 1, 1 });
+        srcPrevBorder.Background(prevBg);
+        srcPrevBorder.BorderBrush(rowBorder);
+
+        StackPanel srcPrevList;
+        srcPrevList.Spacing(6);
+        if (rule.sources.empty()) {
+            TextBlock hint;
+            hint.Text(W2H(i18n::Tr("gui.fontsub.row.sources_empty")));
+            hint.FontSize(12);
+            hint.Foreground(mutedBrush);
+            hint.TextWrapping(TextWrapping::Wrap);
+            srcPrevList.Children().Append(hint);
+        } else {
+            for (size_t sIdx = 0; sIdx < rule.sources.size(); ++sIdx) {
+                const auto& srcName = rule.sources[sIdx];
+                const bool inst = IsFontInstalledOnSystem(srcName);
+
+                Grid lineGrid;
+                lineGrid.ColumnSpacing(8);
+                ColumnDefinition c0; c0.Width(GridLength{ 1.0, GridUnitType::Auto });
+                ColumnDefinition c1; c1.Width(GridLength{ 1.0, GridUnitType::Star });
+                lineGrid.ColumnDefinitions().Append(c0);
+                lineGrid.ColumnDefinitions().Append(c1);
+
+                if (multiSrc) {
+                    TextBlock idxTb;
+                    idxTb.Text(W2H(L"[" + std::to_wstring(sIdx) + L"]"));
+                    idxTb.FontFamily(FontFamily(L"Consolas"));
+                    idxTb.FontSize(12);
+                    idxTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+                    idxTb.Foreground(mutedBrush);
+                    idxTb.VerticalAlignment(VerticalAlignment::Center);
+                    Grid::SetColumn(idxTb, 0);
+                    lineGrid.Children().Append(idxTb);
+                }
+
+                TextBlock prevTb;
+                prevTb.TextWrapping(TextWrapping::Wrap);
+                prevTb.VerticalAlignment(VerticalAlignment::Center);
+                if (inst) {
+                    const std::wstring canonical = ResolveCanonicalInstalledFontName(srcName);
+                    prevTb.FontFamily(FontFamily(W2H(canonical)));
+                    prevTb.FontSize(13.5);
+                    prevTb.Foreground(normalBrush);
+                    prevTb.Text(W2H(sampleText));
+                } else {
+                    prevTb.FontFamily(FontFamily::XamlAutoFontFamily());
+                    prevTb.FontSize(12);
+                    prevTb.FontStyle(winrt::Windows::UI::Text::FontStyle::Italic);
+                    prevTb.Foreground(warnBrush);
+                    prevTb.Text(W2H(missingText));
+                }
+                Grid::SetColumn(prevTb, 1);
+                lineGrid.Children().Append(prevTb);
+                srcPrevList.Children().Append(lineGrid);
+            }
+        }
+        srcPrevBorder.Child(srcPrevList);
+        srcCol.Children().Append(srcPrevBorder);
+
+        // --- Target Font column (max 1 font, no array index) ---
+        StackPanel tgtCol;
+        tgtCol.Spacing(8);
+
+        TextBlock tgtHdr;
+        tgtHdr.Text(W2H(i18n::Tr("gui.fontsub.row.target")));
+        tgtHdr.FontSize(12);
+        tgtHdr.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        tgtHdr.Foreground(mutedBrush);
+        tgtCol.Children().Append(tgtHdr);
+
+        winrt::SaeotWinUI::WrapPanel tgtChips;
+        tgtChips.HorizontalSpacing(6);
+        tgtChips.VerticalSpacing(6);
+
+        const bool editingTgtHere = m_activeFontEditor.active &&
+                                    m_activeFontEditor.isTarget &&
+                                    m_activeFontEditor.ruleIdx == rIdx;
+        if (editingTgtHere) {
+            tgtChips.Children().Append(BuildInlineFontEditorControl(m_activeFontEditor, rule.target));
+        } else if (!rule.target.empty()) {
+            tgtChips.Children().Append(BuildFontChipControl(rule.target, rule.target, rIdx, true, 0));
+        } else {
+            tgtChips.Children().Append(makePlusBtn(rIdx, true));
+            TextBlock addHint;
+            addHint.Text(W2H(i18n::Tr("gui.fontsub.row.target_empty")));
+            addHint.FontSize(12);
+            addHint.Foreground(mutedBrush);
+            addHint.VerticalAlignment(VerticalAlignment::Center);
+            addHint.TextWrapping(TextWrapping::Wrap);
+            tgtChips.Children().Append(addHint);
+        }
+        tgtCol.Children().Append(tgtChips);
+
+        // Target preview block
+        Border tgtPrevBorder;
+        tgtPrevBorder.CornerRadius({ 6, 6, 6, 6 });
+        tgtPrevBorder.Padding({ 10, 8, 10, 8 });
+        tgtPrevBorder.BorderThickness({ 1, 1, 1, 1 });
+        tgtPrevBorder.Background(prevBg);
+        tgtPrevBorder.BorderBrush(rowBorder);
+
+        TextBlock tgtPrevTb;
+        tgtPrevTb.TextWrapping(TextWrapping::Wrap);
+        if (rule.target.empty()) {
+            tgtPrevTb.FontFamily(FontFamily::XamlAutoFontFamily());
+            tgtPrevTb.FontSize(12);
+            tgtPrevTb.Foreground(mutedBrush);
+            tgtPrevTb.Text(W2H(i18n::Tr("gui.fontsub.target_empty_hint")));
+        } else if (!IsFontInstalledOnSystem(rule.target)) {
+            tgtPrevTb.FontFamily(FontFamily::XamlAutoFontFamily());
+            tgtPrevTb.FontSize(12);
+            tgtPrevTb.FontStyle(winrt::Windows::UI::Text::FontStyle::Italic);
+            tgtPrevTb.Foreground(warnBrush);
+            tgtPrevTb.Text(W2H(i18n::Tr("gui.fontsub.target_missing_hint")));
+        } else {
+            const std::wstring canonical = ResolveCanonicalInstalledFontName(rule.target);
+            tgtPrevTb.FontFamily(FontFamily(W2H(canonical)));
+            tgtPrevTb.FontSize(13.5);
+            tgtPrevTb.Foreground(normalBrush);
+            tgtPrevTb.Text(W2H(sampleText));
+        }
+        tgtPrevBorder.Child(tgtPrevTb);
+        tgtCol.Children().Append(tgtPrevBorder);
+
+        // Delete Row button
+        Button delRowBtn;
+        FontIcon trashIcon;
+        trashIcon.Glyph(L"\xE74D");
+        trashIcon.FontSize(13);
+        delRowBtn.Content(trashIcon);
+        delRowBtn.Width(32);
+        delRowBtn.Height(32);
+        delRowBtn.MinWidth(32);
+        delRowBtn.MinHeight(32);
+        delRowBtn.Padding({ 0, 0, 0, 0 });
+        delRowBtn.CornerRadius({ 6, 6, 6, 6 });
+        delRowBtn.VerticalAlignment(VerticalAlignment::Top);
+        delRowBtn.HorizontalAlignment(HorizontalAlignment::Right);
+        ToolTipService::SetToolTip(delRowBtn, box_value(W2H(i18n::Tr("gui.fontsub.row.delete_tip"))));
+        delRowBtn.Click([this, rIdx](IInspectable const&, RoutedEventArgs const&) {
+            if (rIdx < m_fontSubDraft.rules.size()) {
+                m_fontSubDraft.rules.erase(m_fontSubDraft.rules.begin() + static_cast<ptrdiff_t>(rIdx));
+                m_activeFontEditor = {};
+                m_activeInlineEditorBox = nullptr;
+                m_fontSubDirty = true;
+                UpdateFontSubSaveStatusLine();
+                ScheduleRebuildFontSubRuleList();
+            }
+        });
+
+        // Assemble responsive row card
+        Border rowCard;
+        rowCard.CornerRadius({ 8, 8, 8, 8 });
+        rowCard.Padding({ 14, 12, 14, 12 });
+        rowCard.BorderThickness({ 1, 1, 1, 1 });
+        rowCard.Background(rowBg);
+        rowCard.BorderBrush(rowBorder);
+
+        if (stacked) {
+            StackPanel sp;
+            sp.Spacing(10);
+
+            Grid topWrap;
+            ColumnDefinition tc0; tc0.Width(GridLength{ 1.0, GridUnitType::Star });
+            ColumnDefinition tc1; tc1.Width(GridLength{ 1.0, GridUnitType::Auto });
+            topWrap.ColumnDefinitions().Append(tc0);
+            topWrap.ColumnDefinitions().Append(tc1);
+            topWrap.ColumnSpacing(8);
+            Grid::SetColumn(srcCol, 0);
+            Grid::SetColumn(delRowBtn, 1);
+            topWrap.Children().Append(srcCol);
+            topWrap.Children().Append(delRowBtn);
+            sp.Children().Append(topWrap);
+
+            TextBlock arrowDown;
+            arrowDown.Text(L"↓");
+            arrowDown.FontSize(16);
+            arrowDown.FontWeight(winrt::Windows::UI::Text::FontWeights::Bold());
+            arrowDown.Foreground(mutedBrush);
+            arrowDown.HorizontalAlignment(HorizontalAlignment::Center);
+            sp.Children().Append(arrowDown);
+
+            sp.Children().Append(tgtCol);
+            rowCard.Child(sp);
+        } else {
+            Grid rowGrid;
+            rowGrid.ColumnSpacing(12);
+            ColumnDefinition c0; c0.Width(GridLength{ 1.15, GridUnitType::Star });
+            ColumnDefinition c1; c1.Width(GridLength{ 1.0,  GridUnitType::Auto });
+            ColumnDefinition c2; c2.Width(GridLength{ 1.0,  GridUnitType::Star });
+            ColumnDefinition c3; c3.Width(GridLength{ 1.0,  GridUnitType::Auto });
+            rowGrid.ColumnDefinitions().Append(c0);
+            rowGrid.ColumnDefinitions().Append(c1);
+            rowGrid.ColumnDefinitions().Append(c2);
+            rowGrid.ColumnDefinitions().Append(c3);
+
+            TextBlock arrowRight;
+            arrowRight.Text(L"→");
+            arrowRight.FontSize(18);
+            arrowRight.FontWeight(winrt::Windows::UI::Text::FontWeights::Bold());
+            arrowRight.Foreground(mutedBrush);
+            arrowRight.VerticalAlignment(VerticalAlignment::Top);
+            arrowRight.Margin({ 2, 26, 2, 0 });
+
+            Grid::SetColumn(srcCol, 0);
+            Grid::SetColumn(arrowRight, 1);
+            Grid::SetColumn(tgtCol, 2);
+            Grid::SetColumn(delRowBtn, 3);
+            rowGrid.Children().Append(srcCol);
+            rowGrid.Children().Append(arrowRight);
+            rowGrid.Children().Append(tgtCol);
+            rowGrid.Children().Append(delRowBtn);
+            rowCard.Child(rowGrid);
+        }
+
+        ListFontSubRules().Items().Append(rowCard);
+    }
+
+    UpdateFontSubSaveStatusLine();
+}
+
+void MainWindow::OnAddFontSubRuleClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_activeFontEditor.active && m_activeInlineEditorBox) {
+        CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
+    }
+    m_fontSubDraft.rules.emplace_back();
+    m_fontSubDirty = true;
+    m_activeFontEditor = {};
+    m_activeInlineEditorBox = nullptr;
+    RebuildFontSubRuleList();
+}
+
+void MainWindow::OnFontSubMasterEnableChanged(IInspectable const&, RoutedEventArgs const&) {
+    if (m_syncingUi) return;
+    const bool checked = ChkFontSubEnable().IsChecked().Value();
+    if (m_fontSubDraft.enabled != checked) {
+        m_fontSubDraft.enabled = checked;
+        m_fontSubDirty = true;
+        UpdateFontSubSaveStatusLine();
+    }
+}
+
+void MainWindow::OnFontSubSaveApplyClick(IInspectable const&, RoutedEventArgs const&) {
+    // Flush any active inline chip editor + common style boxes before saving!
+    if (m_activeFontEditor.active && m_activeInlineEditorBox) {
+        CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
+    }
+    m_fontSubDraft.sansSerifFont      = TrimFontName(AsbCommonSans().Text().c_str());
+    m_fontSubDraft.serifFont          = TrimFontName(AsbCommonSerif().Text().c_str());
+    m_fontSubDraft.fixedWidthFont     = TrimFontName(AsbCommonMono().Text().c_str());
+    m_fontSubDraft.commonStyleEnabled = ChkCommonStyleEnable().IsChecked().Value();
+    m_fontSubDraft.enabled            = ChkFontSubEnable().IsChecked().Value();
+
+    if (ActionSaveFontSubstitution(m_fontSubDraft)) {
+        m_fontSubDirty = false;
+        m_fontSubSyncedRev = Backend().fontSubRevision;
+        UpdateAllCommonStylePreviews();
+        RebuildFontSubRuleList();
+        UpdateFontSubSaveStatusLine();
+    }
 }
 
 } // namespace winrt::SaeotWinUI::implementation

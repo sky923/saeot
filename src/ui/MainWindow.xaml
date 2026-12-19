@@ -65,6 +65,11 @@
                         <FontIcon Glyph="&#xE8D2;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="NavItemFontSub" Tag="fontsub" Content="폰트 교체">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8AB;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="NavItemEbdt" Tag="ebdt" Content="EBDT 미러 캐시">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE74C;" />
@@ -100,7 +105,7 @@
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
 
-            <!-- Responsive Content Container for all 5 Views -->
+            <!-- Responsive Content Container for all 6 Views -->
             <Grid x:Name="PageHostGrid" SizeChanged="OnContentHostSizeChanged">
                 <!-- ================================================================ -->
                 <!-- PAGE 1: Rendering, Optical Fine-Tuning & Live Split Preview      -->
@@ -427,6 +432,225 @@
                                 </local:WrapPanel>
                                 <TextBlock x:Name="LblFooterNote" FontSize="11.5"
                                            Foreground="{ThemeResource SaeotMutedText}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- ================================================================ -->
+                <!-- PAGE 1B: Font Substitution (Common Styles + Custom Rule ListView) -->
+                <!-- ================================================================ -->
+                <Grid x:Name="PageFontSub" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <ScrollViewer x:Name="ScrollFontSub" Grid.Row="0"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <Grid x:Name="FontSubContainer" Padding="24,16,24,16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MaxWidth="980" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="14" HorizontalAlignment="Stretch">
+
+                                <!-- Section 1: Common Style Representative Fonts (Sans-serif / Serif / Fixed-width) -->
+                                <Border Style="{StaticResource SaeotCardStyle}">
+                                    <StackPanel Spacing="12">
+                                        <Grid x:Name="GridCommonStyleHdr" ColumnSpacing="16" RowSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition x:Name="ColCommonStyleHdrRight" Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3">
+                                                <TextBlock x:Name="LblCommonStyleTitle" Text="공통 스타일 대표 폰트"
+                                                           FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="LblCommonStyleDesc" FontSize="12" TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                            </StackPanel>
+                                            <CheckBox x:Name="ChkCommonStyleEnable" Grid.Row="0" Grid.Column="1"
+                                                      VerticalAlignment="Center" MinWidth="0"
+                                                      Checked="OnCommonStyleEnableChanged"
+                                                      Unchecked="OnCommonStyleEnableChanged" />
+                                        </Grid>
+
+                                        <!-- Sans-serif -->
+                                        <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                                Background="{ThemeResource SaeotSubtleSurface}"
+                                                BorderBrush="{ThemeResource SaeotCardBorder}">
+                                            <StackPanel Spacing="8">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="LblCommonSans" Grid.Column="0" FontSize="13" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                    <Button x:Name="BtnClearCommonSans" Grid.Column="1" Content="×"
+                                                            Padding="8,2" MinWidth="28" Height="28" FontSize="12"
+                                                            Click="OnClearCommonSansClick" Visibility="Collapsed" />
+                                                </Grid>
+                                                <AutoSuggestBox x:Name="AsbCommonSans" HorizontalAlignment="Stretch"
+                                                                TextChanged="OnCommonSansTextChanged"
+                                                                SuggestionChosen="OnCommonSansSuggestionChosen"
+                                                                QuerySubmitted="OnCommonSansQuerySubmitted"
+                                                                GotFocus="OnCommonSansGotFocus"
+                                                                LostFocus="OnCommonSansLostFocus" />
+                                                <Border CornerRadius="6" Padding="12,8" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotCardBackground}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <TextBlock x:Name="LblPreviewCommonSans" FontSize="14" TextWrapping="Wrap" />
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Serif -->
+                                        <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                                Background="{ThemeResource SaeotSubtleSurface}"
+                                                BorderBrush="{ThemeResource SaeotCardBorder}">
+                                            <StackPanel Spacing="8">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="LblCommonSerif" Grid.Column="0" FontSize="13" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                    <Button x:Name="BtnClearCommonSerif" Grid.Column="1" Content="×"
+                                                            Padding="8,2" MinWidth="28" Height="28" FontSize="12"
+                                                            Click="OnClearCommonSerifClick" Visibility="Collapsed" />
+                                                </Grid>
+                                                <AutoSuggestBox x:Name="AsbCommonSerif" HorizontalAlignment="Stretch"
+                                                                TextChanged="OnCommonSerifTextChanged"
+                                                                SuggestionChosen="OnCommonSerifSuggestionChosen"
+                                                                QuerySubmitted="OnCommonSerifQuerySubmitted"
+                                                                GotFocus="OnCommonSerifGotFocus"
+                                                                LostFocus="OnCommonSerifLostFocus" />
+                                                <Border CornerRadius="6" Padding="12,8" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotCardBackground}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <TextBlock x:Name="LblPreviewCommonSerif" FontSize="14" TextWrapping="Wrap" />
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Fixed-width -->
+                                        <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                                Background="{ThemeResource SaeotSubtleSurface}"
+                                                BorderBrush="{ThemeResource SaeotCardBorder}">
+                                            <StackPanel Spacing="8">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="LblCommonMono" Grid.Column="0" FontSize="13" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                    <Button x:Name="BtnClearCommonMono" Grid.Column="1" Content="×"
+                                                            Padding="8,2" MinWidth="28" Height="28" FontSize="12"
+                                                            Click="OnClearCommonMonoClick" Visibility="Collapsed" />
+                                                </Grid>
+                                                <AutoSuggestBox x:Name="AsbCommonMono" HorizontalAlignment="Stretch"
+                                                                TextChanged="OnCommonMonoTextChanged"
+                                                                SuggestionChosen="OnCommonMonoSuggestionChosen"
+                                                                QuerySubmitted="OnCommonMonoQuerySubmitted"
+                                                                GotFocus="OnCommonMonoGotFocus"
+                                                                LostFocus="OnCommonMonoLostFocus" />
+                                                <Border CornerRadius="6" Padding="12,8" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotCardBackground}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <TextBlock x:Name="LblPreviewCommonMono" FontSize="13.5" TextWrapping="Wrap" />
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Section 2: Specific Font Replacement Rules ListView -->
+                                <Border Style="{StaticResource SaeotCardStyle}">
+                                    <StackPanel Spacing="12">
+                                        <Grid x:Name="GridFontSubRulesHdr" ColumnSpacing="12" RowSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition x:Name="ColFontSubRulesHdrRight" Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3">
+                                                <TextBlock x:Name="LblFontSubRulesTitle" Text="특정 폰트 대체 규칙"
+                                                           FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="LblFontSubRulesDesc" FontSize="12" TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                            </StackPanel>
+                                            <Button x:Name="BtnAddFontSubRule" Grid.Row="0" Grid.Column="1"
+                                                    Padding="12,6" VerticalAlignment="Top" HorizontalAlignment="Left"
+                                                    Click="OnAddFontSubRuleClick" />
+                                        </Grid>
+
+                                        <Border x:Name="FontSubEmptyBorder" CornerRadius="8" Padding="16,20" BorderThickness="1"
+                                                Background="{ThemeResource SaeotSubtleSurface}"
+                                                BorderBrush="{ThemeResource SaeotCardBorder}">
+                                            <TextBlock x:Name="LblFontSubRulesEmpty" FontSize="12.5" TextWrapping="Wrap"
+                                                       HorizontalAlignment="Center" TextAlignment="Center"
+                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                        </Border>
+
+                                        <ListView x:Name="ListFontSubRules" SelectionMode="None"
+                                                  IsItemClickEnabled="False" Visibility="Collapsed">
+                                            <ListView.ItemContainerStyle>
+                                                <Style TargetType="ListViewItem">
+                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                    <Setter Property="Padding" Value="0,0,0,10" />
+                                                    <Setter Property="Margin" Value="0" />
+                                                    <Setter Property="MinHeight" Value="0" />
+                                                    <Setter Property="IsTabStop" Value="False" />
+                                                </Style>
+                                            </ListView.ItemContainerStyle>
+                                        </ListView>
+                                    </StackPanel>
+                                </Border>
+
+                            </StackPanel>
+                        </Grid>
+                    </ScrollViewer>
+
+                    <!-- Sticky Bottom Action Bar for Font Substitution -->
+                    <Border x:Name="FontSubBottomBar" Grid.Row="1" Padding="24,12" BorderThickness="0,1,0,0"
+                            BorderBrush="{ThemeResource SaeotCardBorder}"
+                            Background="{ThemeResource SaeotCardBackground}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MaxWidth="980" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="6" HorizontalAlignment="Stretch">
+                                <Grid x:Name="GridFontSubBottomActions" ColumnSpacing="14" RowSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition x:Name="ColFontSubBottomRight" Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <CheckBox x:Name="ChkFontSubEnable" Grid.Row="0" Grid.Column="0"
+                                              VerticalAlignment="Center" MinWidth="0"
+                                              Checked="OnFontSubMasterEnableChanged"
+                                              Unchecked="OnFontSubMasterEnableChanged" />
+                                    <Button x:Name="BtnFontSubSaveApply" Grid.Row="0" Grid.Column="1"
+                                            Padding="16,7" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            Click="OnFontSubSaveApplyClick" />
+                                </Grid>
+                                <TextBlock x:Name="LblFontSubSaveStatus" FontSize="11.5" TextWrapping="Wrap"
+                                           Foreground="{ThemeResource SaeotMutedText}" />
                             </StackPanel>
                         </Grid>
                     </Border>
