@@ -129,3 +129,7 @@ gui.fontsub.slot.fallback_sys_default=Render unassigned or unsupported character
 gui.fontsub.slot.missing_regions_hdr=Major character regions unsupported by this font (%zu)
 gui.fontsub.slot.missing_regions_none=✓ This font covers all major global & C/J/K character regions.
 gui.fontsub.slot.region_fallback_sys_hint=Empty — renders with system UI default font
+gui.fontsub.btn.cancel_edit=Cancel
+gui.fontsub.btn.cancel_edit_tip=Collapse the font list and keep the previously applied font (Esc)
+gui.fontsub.btn.no_replacement=No Replacement
+gui.fontsub.btn.no_replacement_tip=Collapse the font list and clear the replacement font to use system default

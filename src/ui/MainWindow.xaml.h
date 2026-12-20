@@ -4,6 +4,7 @@
 #include "TrayBackend.h"
 
 #include <atomic>
+#include <functional>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -73,44 +74,6 @@ struct MainWindow : MainWindowT<MainWindow> {
     // Font Substitution Page events
     void OnCommonStyleEnableChanged(winrt::Windows::Foundation::IInspectable const&,
                                     winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnCommonSansTextChanged(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
-                                 winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxTextChangedEventArgs const&);
-    void OnCommonSansSuggestionChosen(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
-                                      winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxSuggestionChosenEventArgs const&);
-    void OnCommonSansQuerySubmitted(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
-                                    winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxQuerySubmittedEventArgs const&);
-    void OnCommonSansGotFocus(winrt::Windows::Foundation::IInspectable const&,
-                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnCommonSansLostFocus(winrt::Windows::Foundation::IInspectable const&,
-                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnClearCommonSansClick(winrt::Windows::Foundation::IInspectable const&,
-                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-
-    void OnCommonSerifTextChanged(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
-                                  winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxTextChangedEventArgs const&);
-    void OnCommonSerifSuggestionChosen(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
-                                       winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxSuggestionChosenEventArgs const&);
-    void OnCommonSerifQuerySubmitted(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
-                                     winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxQuerySubmittedEventArgs const&);
-    void OnCommonSerifGotFocus(winrt::Windows::Foundation::IInspectable const&,
-                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnCommonSerifLostFocus(winrt::Windows::Foundation::IInspectable const&,
-                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnClearCommonSerifClick(winrt::Windows::Foundation::IInspectable const&,
-                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-
-    void OnCommonMonoTextChanged(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
-                                 winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxTextChangedEventArgs const&);
-    void OnCommonMonoSuggestionChosen(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
-                                      winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxSuggestionChosenEventArgs const&);
-    void OnCommonMonoQuerySubmitted(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const&,
-                                    winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBoxQuerySubmittedEventArgs const&);
-    void OnCommonMonoGotFocus(winrt::Windows::Foundation::IInspectable const&,
-                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnCommonMonoLostFocus(winrt::Windows::Foundation::IInspectable const&,
-                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnClearCommonMonoClick(winrt::Windows::Foundation::IInspectable const&,
-                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     void OnFontSubTabRulesClick(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -204,20 +167,38 @@ private:
         size_t                    srcIdx           = 0;
     };
     struct WinUiComponentCardUi {
-        winrt::Microsoft::UI::Xaml::Controls::Border         card{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::TextBlock      title{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::TextBlock      sub{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::Button         clearBtn{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox box{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::Border         previewBorder{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::TextBlock      previewText{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::Border         adjBorder{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::TextBlock      adjText{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::StackPanel     fallbackHost{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Border           card{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock        title{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock        sub{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Grid             inputGrid{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition actionsCol{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox   box{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::StackPanel       actionsPanel{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Button           cancelBtn{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Button           noneBtn{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Border           previewBorder{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock        previewText{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Border           adjBorder{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock        adjText{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::StackPanel       fallbackHost{ nullptr };
+        std::function<void()>                                  syncButtons;
     };
     void SelectFontSubSubTab(int tabIdx);
     void UpdateFontSubTabChrome();
     void InitializeWinUiFontCards();
+    void ParkFontSubFocusNeutrally();
+    void CloseAllFontSubSuggestionLists(
+        winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& except = nullptr);
+    void CancelOrFlushActiveInlineEditor(bool commitIfNewSource);
+    void RevertUncommittedPersistentFontBoxes();
+    void WirePersistentTargetFontPicker(
+        winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& box,
+        winrt::Microsoft::UI::Xaml::Controls::Button const& cancelBtn,
+        winrt::Microsoft::UI::Xaml::Controls::Button const& noneBtn,
+        std::function<std::wstring()> getCommitted,
+        std::function<void(const std::wstring&)> onCommit,
+        std::function<void()>& outSyncButtons);
+    void ApplyFontSubInputRowsResponsiveLayout(bool stacked);
     void HandleWinUiFontCommit(saeot::WinUiFontComponent comp, const std::wstring& value);
     void RefreshFontSubPriorityAndPreviews();
     void ScheduleRefreshFontSubPriorityAndPreviews();
@@ -227,7 +208,6 @@ private:
                                   winrt::Microsoft::UI::Xaml::Controls::Border const& cardBorder,
                                   winrt::Microsoft::UI::Xaml::Controls::Border const& previewBorder,
                                   winrt::Microsoft::UI::Xaml::Controls::TextBlock const& previewTb,
-                                  winrt::Microsoft::UI::Xaml::Controls::Button const& clearBtn,
                                   winrt::Microsoft::UI::Xaml::Controls::Border const& adjBorder,
                                   winrt::Microsoft::UI::Xaml::Controls::TextBlock const& adjTb,
                                   winrt::Microsoft::UI::Xaml::Controls::StackPanel const& fallbackHost,
@@ -343,11 +323,13 @@ private:
     saeot::FontSubstitutionSettings m_fontSubDraft{};
     int      m_fontSubActiveTab = 0; // 0 = Font Group Rules (1st), 1 = Windows UI System Fonts (2nd), 2 = Common Style Fonts (3rd)
     WinUiComponentCardUi m_winUiCards[saeot::kWinUiFontComponentCount];
+    std::function<void()> m_commonSyncButtons[3];
     bool     m_winUiCardsBuilt = false;
     uint64_t m_fontSubSyncedRev = 0;
     bool     m_fontSubDirty = false;
     bool     m_fontSubRebuildQueued = false;
     bool     m_fontSubSlotRefreshQueued = false;
+    ULONGLONG m_suppressFontAutoOpenUntilTick = 0;
     ActiveFontChipEditor m_activeFontEditor{};
     winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox m_activeInlineEditorBox{ nullptr };
     std::vector<winrt::SaeotWinUI::FontSuggestionItem> m_allFontSuggestionItems;

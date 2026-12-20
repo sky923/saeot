@@ -38,6 +38,24 @@ inline SolidColorBrush MakeBrush(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 25
     return SolidColorBrush(Color{ a, r, g, b });
 }
 
+// WinUI 3 AutoSuggestBox delegates keyboard focus to its internal template TextBox, so
+// AutoSuggestBox::FocusState() stays Unfocused even while the user is actively typing inside it.
+// Walk up VisualTreeHelper from FocusManager::GetFocusedElement(XamlRoot) for ground truth.
+bool IsElementOrDescendantFocused(FrameworkElement const& elem) {
+    if (!elem) return false;
+    try {
+        if (elem.FocusState() != FocusState::Unfocused) return true;
+        auto xr = elem.XamlRoot();
+        if (!xr) return false;
+        auto cur = FocusManager::GetFocusedElement(xr).try_as<DependencyObject>();
+        while (cur) {
+            if (cur == elem) return true;
+            cur = VisualTreeHelper::GetParent(cur);
+        }
+    } catch (...) {}
+    return false;
+}
+
 // Wrap-safe button label helper: guarantees button strings NEVER clip in any language or window width.
 void SetButtonLabel(Button const& btn, const std::wstring& text) {
     if (!btn) return;
@@ -210,6 +228,9 @@ MainWindow::MainWindow() {
         args.Cancel(true);
         // Always re-lock Optical Fine-Tuning when Settings closes so reopening requires clicking [Edit] again!
         SetOpticalTuningEditUnlocked(false);
+        CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+        CloseAllFontSubSuggestionLists();
+        RevertUncommittedPersistentFontBoxes();
         AppWindow().Hide();
     });
 
@@ -220,11 +241,23 @@ MainWindow::MainWindow() {
     InitializeWinUiFontCards();
     SelectFontSubSubTab(GetLaunchConfig().fontSubSubTab);
 
-    // Allow clicking Common Style font AutoSuggestBoxes (even when empty or already focused)
-    // to immediately reveal all registered system fonts rendered in their own typefaces.
-    AttachAutoSuggestOpenOnPointer(AsbCommonSans());
-    AttachAutoSuggestOpenOnPointer(AsbCommonSerif());
-    AttachAutoSuggestOpenOnPointer(AsbCommonMono());
+    // Wire all 3 Common Style replacement font pickers with Cancel ("입력 취소"),
+    // No Replacement ("대체 폰트 지정 안함"), and focus-safe original-value preservation.
+    WirePersistentTargetFontPicker(
+        AsbCommonSans(), BtnCancelCommonSans(), BtnNoneCommonSans(),
+        [this]() { return m_fontSubDraft.sansSerifFont; },
+        [this](const std::wstring& v) { HandleCommonStyleCommit(0, v); },
+        m_commonSyncButtons[0]);
+    WirePersistentTargetFontPicker(
+        AsbCommonSerif(), BtnCancelCommonSerif(), BtnNoneCommonSerif(),
+        [this]() { return m_fontSubDraft.serifFont; },
+        [this](const std::wstring& v) { HandleCommonStyleCommit(1, v); },
+        m_commonSyncButtons[1]);
+    WirePersistentTargetFontPicker(
+        AsbCommonMono(), BtnCancelCommonMono(), BtnNoneCommonMono(),
+        [this]() { return m_fontSubDraft.fixedWidthFont; },
+        [this](const std::wstring& v) { HandleCommonStyleCommit(2, v); },
+        m_commonSyncButtons[2]);
 
     // Populate localized strings, theme, controls, and initial state
     RootGrid().Loaded([this](IInspectable const&, RoutedEventArgs const&) {
@@ -494,6 +527,8 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetColumn(BtnFontSubSaveApply(), 1);
     }
 
+    ApplyFontSubInputRowsResponsiveLayout(tier == 0);
+
     // 2. Rendering 6 ComboBoxes (2x3 vs 1x6)
     if (tier == 0) {
         ColRendRight().Width(zeroLen);
@@ -626,6 +661,12 @@ void MainWindow::SelectPage(UiNavPage page) {
         case UiNavPage::General:          NavView().SelectedItem(NavItemGeneral());   break;
     }
     m_syncingUi = false;
+
+    if (page != UiNavPage::FontSubstitution) {
+        CancelOrFlushActiveInlineEditor(false);
+        CloseAllFontSubSuggestionLists();
+        RevertUncommittedPersistentFontBoxes();
+    }
 
     PageRendering().Visibility(page == UiNavPage::Rendering        ? Visibility::Visible : Visibility::Collapsed);
     PageFontSub().Visibility  (page == UiNavPage::FontSubstitution ? Visibility::Visible : Visibility::Collapsed);
@@ -925,8 +966,11 @@ void MainWindow::RefreshLocalization() {
     LblWinUiSectionDesc().Text (W2H(i18n::Tr("gui.fontsub.winui.desc")));
     ChkWinUiFontEnable().Content(box_value(W2H(i18n::Tr("gui.fontsub.winui.enable"))));
 
-    const std::wstring inputPh = i18n::Tr("gui.fontsub.input_placeholder");
-    const std::wstring rmTip   = i18n::Tr("gui.fontsub.chip.remove_tip");
+    const std::wstring inputPh   = i18n::Tr("gui.fontsub.input_placeholder");
+    const std::wstring cancelLbl = i18n::Tr("gui.fontsub.btn.cancel_edit");
+    const std::wstring cancelTip = i18n::Tr("gui.fontsub.btn.cancel_edit_tip");
+    const std::wstring noneLbl   = i18n::Tr("gui.fontsub.btn.no_replacement");
+    const std::wstring noneTip   = i18n::Tr("gui.fontsub.btn.no_replacement_tip");
     static constexpr const char* kWinUiTitleKeys[kWinUiFontComponentCount] = {
         "gui.fontsub.winui.comp.system",
         "gui.fontsub.winui.comp.caption",
@@ -947,10 +991,17 @@ void MainWindow::RefreshLocalization() {
     };
     if (m_winUiCardsBuilt) {
         for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
-            if (m_winUiCards[i].title)    m_winUiCards[i].title.Text(W2H(i18n::Tr(kWinUiTitleKeys[i])));
-            if (m_winUiCards[i].sub)      m_winUiCards[i].sub.Text(W2H(i18n::Tr(kWinUiSubKeys[i])));
-            if (m_winUiCards[i].box)      m_winUiCards[i].box.PlaceholderText(W2H(inputPh));
-            if (m_winUiCards[i].clearBtn) ToolTipService::SetToolTip(m_winUiCards[i].clearBtn, box_value(W2H(rmTip)));
+            if (m_winUiCards[i].title)     m_winUiCards[i].title.Text(W2H(i18n::Tr(kWinUiTitleKeys[i])));
+            if (m_winUiCards[i].sub)       m_winUiCards[i].sub.Text(W2H(i18n::Tr(kWinUiSubKeys[i])));
+            if (m_winUiCards[i].box)       m_winUiCards[i].box.PlaceholderText(W2H(inputPh));
+            if (m_winUiCards[i].cancelBtn) {
+                SetButtonLabel(m_winUiCards[i].cancelBtn, cancelLbl);
+                ToolTipService::SetToolTip(m_winUiCards[i].cancelBtn, box_value(W2H(cancelTip)));
+            }
+            if (m_winUiCards[i].noneBtn) {
+                SetButtonLabel(m_winUiCards[i].noneBtn, noneLbl);
+                ToolTipService::SetToolTip(m_winUiCards[i].noneBtn, box_value(W2H(noneTip)));
+            }
         }
     }
 
@@ -963,9 +1014,18 @@ void MainWindow::RefreshLocalization() {
     AsbCommonSans().PlaceholderText (W2H(inputPh));
     AsbCommonSerif().PlaceholderText(W2H(inputPh));
     AsbCommonMono().PlaceholderText (W2H(inputPh));
-    ToolTipService::SetToolTip(BtnClearCommonSans(),  box_value(W2H(rmTip)));
-    ToolTipService::SetToolTip(BtnClearCommonSerif(), box_value(W2H(rmTip)));
-    ToolTipService::SetToolTip(BtnClearCommonMono(),  box_value(W2H(rmTip)));
+    SetButtonLabel(BtnCancelCommonSans(),  cancelLbl);
+    SetButtonLabel(BtnCancelCommonSerif(), cancelLbl);
+    SetButtonLabel(BtnCancelCommonMono(),  cancelLbl);
+    ToolTipService::SetToolTip(BtnCancelCommonSans(),  box_value(W2H(cancelTip)));
+    ToolTipService::SetToolTip(BtnCancelCommonSerif(), box_value(W2H(cancelTip)));
+    ToolTipService::SetToolTip(BtnCancelCommonMono(),  box_value(W2H(cancelTip)));
+    SetButtonLabel(BtnNoneCommonSans(),  noneLbl);
+    SetButtonLabel(BtnNoneCommonSerif(), noneLbl);
+    SetButtonLabel(BtnNoneCommonMono(),  noneLbl);
+    ToolTipService::SetToolTip(BtnNoneCommonSans(),  box_value(W2H(noneTip)));
+    ToolTipService::SetToolTip(BtnNoneCommonSerif(), box_value(W2H(noneTip)));
+    ToolTipService::SetToolTip(BtnNoneCommonMono(),  box_value(W2H(noneTip)));
 
     LblFontSubRulesTitle().Text(W2H(i18n::Tr("gui.fontsub.rules.title")));
     LblFontSubRulesDesc().Text (W2H(i18n::Tr("gui.fontsub.rules.desc")));
@@ -2401,9 +2461,9 @@ static std::wstring FormatPriorityAdjustmentsText(const std::vector<FontPriority
 }
 
 void MainWindow::SelectFontSubSubTab(int tabIdx) {
-    if (m_activeFontEditor.active && m_activeInlineEditorBox) {
-        CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
-    }
+    CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+    CloseAllFontSubSuggestionLists();
+    RevertUncommittedPersistentFontBoxes();
     m_fontSubActiveTab = (tabIdx >= 0 && tabIdx <= 2) ? tabIdx : 0;
     if (PanelFontSubRulesTab())  PanelFontSubRulesTab().Visibility (m_fontSubActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
     if (PanelFontSubWinUiTab())  PanelFontSubWinUiTab().Visibility (m_fontSubActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
@@ -2483,6 +2543,346 @@ void MainWindow::OnWinUiFontEnableChanged(IInspectable const&, RoutedEventArgs c
     }
 }
 
+void MainWindow::ParkFontSubFocusNeutrally() {
+    try {
+        if (auto sink = FontSubFocusSink()) {
+            sink.IsTabStop(true);
+            sink.Focus(FocusState::Programmatic);
+            sink.IsTabStop(false);
+        }
+    } catch (...) {}
+}
+
+void MainWindow::CloseAllFontSubSuggestionLists(AutoSuggestBox const& except) {
+    try {
+        if (m_winUiCardsBuilt) {
+            for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+                if (m_winUiCards[i].box && m_winUiCards[i].box != except && m_winUiCards[i].box.IsSuggestionListOpen()) {
+                    m_winUiCards[i].box.IsSuggestionListOpen(false);
+                }
+            }
+        }
+        if (AsbCommonSans()  && AsbCommonSans()  != except && AsbCommonSans().IsSuggestionListOpen())  AsbCommonSans().IsSuggestionListOpen(false);
+        if (AsbCommonSerif() && AsbCommonSerif() != except && AsbCommonSerif().IsSuggestionListOpen()) AsbCommonSerif().IsSuggestionListOpen(false);
+        if (AsbCommonMono()  && AsbCommonMono()  != except && AsbCommonMono().IsSuggestionListOpen())  AsbCommonMono().IsSuggestionListOpen(false);
+        if (m_activeInlineEditorBox && m_activeInlineEditorBox != except && m_activeInlineEditorBox.IsSuggestionListOpen()) {
+            m_activeInlineEditorBox.IsSuggestionListOpen(false);
+        }
+    } catch (...) {}
+}
+
+void MainWindow::CancelOrFlushActiveInlineEditor(bool commitIfNewSource) {
+    if (!m_activeFontEditor.active) {
+        m_activeInlineEditorBox = nullptr;
+        return;
+    }
+    const ActiveFontChipEditor ed = m_activeFontEditor;
+    AutoSuggestBox box = m_activeInlineEditorBox;
+    if (box) {
+        try { box.IsSuggestionListOpen(false); } catch (...) {}
+    }
+    if (commitIfNewSource && box && !ed.isTarget && !ed.isRegionFallback && ed.isAdd) {
+        const std::wstring trimmed = TrimFontName(box.Text().c_str());
+        if (!trimmed.empty()) {
+            CommitActiveChipEditorValue(ed, trimmed);
+            return;
+        }
+    }
+    m_activeFontEditor = {};
+    m_activeInlineEditorBox = nullptr;
+}
+
+void MainWindow::RevertUncommittedPersistentFontBoxes() {
+    const bool prevSync = m_syncingUi;
+    m_syncingUi = true;
+    try {
+        if (m_winUiCardsBuilt) {
+            for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+                if (m_winUiCards[i].box) {
+                    m_winUiCards[i].box.Text(W2H(m_fontSubDraft.winUi.fonts[i]));
+                }
+            }
+        }
+        if (AsbCommonSans())  AsbCommonSans().Text (W2H(m_fontSubDraft.sansSerifFont));
+        if (AsbCommonSerif()) AsbCommonSerif().Text(W2H(m_fontSubDraft.serifFont));
+        if (AsbCommonMono())  AsbCommonMono().Text (W2H(m_fontSubDraft.fixedWidthFont));
+    } catch (...) {}
+    m_syncingUi = prevSync;
+
+    if (m_winUiCardsBuilt) {
+        for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+            if (m_winUiCards[i].syncButtons) m_winUiCards[i].syncButtons();
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (m_commonSyncButtons[i]) m_commonSyncButtons[i]();
+    }
+}
+
+void MainWindow::ApplyFontSubInputRowsResponsiveLayout(bool stacked) {
+    const GridLength autoLen{ 1.0, GridUnitType::Auto };
+    const GridLength zeroLen{ 0.0, GridUnitType::Pixel };
+    auto applyRow = [&](Grid const& g, ColumnDefinition const& actionsCol, StackPanel const& actionsPanel) {
+        if (!g || !actionsCol || !actionsPanel) return;
+        if (stacked) {
+            actionsCol.Width(zeroLen);
+            g.ColumnSpacing(0);
+            Grid::SetRow(actionsPanel, 1);
+            Grid::SetColumn(actionsPanel, 0);
+            actionsPanel.HorizontalAlignment(HorizontalAlignment::Right);
+        } else {
+            actionsCol.Width(autoLen);
+            g.ColumnSpacing(6);
+            Grid::SetRow(actionsPanel, 0);
+            Grid::SetColumn(actionsPanel, 1);
+            actionsPanel.HorizontalAlignment(HorizontalAlignment::Left);
+        }
+    };
+    if (m_winUiCardsBuilt) {
+        for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+            applyRow(m_winUiCards[i].inputGrid, m_winUiCards[i].actionsCol, m_winUiCards[i].actionsPanel);
+        }
+    }
+    applyRow(GridCommonSansInput(),  ColCommonSansActions(),  PanelCommonSansActions());
+    applyRow(GridCommonSerifInput(), ColCommonSerifActions(), PanelCommonSerifActions());
+    applyRow(GridCommonMonoInput(),  ColCommonMonoActions(),  PanelCommonMonoActions());
+}
+
+void MainWindow::WirePersistentTargetFontPicker(
+    AutoSuggestBox const& box,
+    Button const& cancelBtn,
+    Button const& noneBtn,
+    std::function<std::wstring()> getCommitted,
+    std::function<void(const std::wstring&)> onCommit,
+    std::function<void()>& outSyncButtons)
+{
+    if (!box || !cancelBtn || !noneBtn) return;
+
+    struct PickerState {
+        bool editing = false;
+        bool actionBtnPressed = false;
+        ULONGLONG actionBtnPressedTick = 0;
+        bool lostFocusTimerRunning = false;
+    };
+    auto st = std::make_shared<PickerState>();
+
+    cancelBtn.AllowFocusOnInteraction(false);
+    noneBtn.AllowFocusOnInteraction(false);
+
+    auto syncButtons = [box, cancelBtn, noneBtn, getCommitted, st]() {
+        const std::wstring committed = TrimFontName(getCommitted());
+        const std::wstring curText   = TrimFontName(box.Text().c_str());
+        const bool isFocused = IsElementOrDescendantFocused(box);
+        const bool isOpen    = box.IsSuggestionListOpen();
+        const bool textDiff  = (curText != committed);
+        cancelBtn.IsEnabled(st->editing || isFocused || isOpen || textDiff);
+        noneBtn.IsEnabled(!committed.empty() || !curText.empty() || isOpen || isFocused);
+    };
+    outSyncButtons = syncButtons;
+
+    auto openDropdownForPicker = [this, box, getCommitted, st, syncButtons](bool showAllIfUnchanged) {
+        if (GetTickCount64() < m_suppressFontAutoOpenUntilTick) return;
+        const std::wstring committed = TrimFontName(getCommitted());
+        const std::wstring curText   = TrimFontName(box.Text().c_str());
+        const std::wstring query     = (showAllIfUnchanged && curText == committed) ? std::wstring{} : curText;
+        PopulateAutoSuggestItems(box, query, false);
+        if (auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
+            if (src.Size() > 0) {
+                box.IsSuggestionListOpen(true);
+            }
+        }
+        st->editing = true;
+        syncButtons();
+    };
+
+    // Open suggestion list ONLY on explicit user click on this input box (NEVER on programmatic GotFocus!)
+    box.AddHandler(
+        UIElement::PointerPressedEvent(),
+        box_value(PointerEventHandler([this, box, openDropdownForPicker, st, syncButtons](IInspectable const&, PointerRoutedEventArgs const&) {
+            CloseAllFontSubSuggestionLists(box);
+            if (m_activeFontEditor.active) {
+                CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+                ScheduleRefreshFontSubPriorityAndPreviews();
+            }
+            st->editing = true;
+            syncButtons();
+            if (box.IsSuggestionListOpen()) return;
+            auto disp = m_dispatcher;
+            if (!disp) return;
+            disp.TryEnqueue([this, box, openDropdownForPicker]() {
+                try {
+                    if (box && !box.IsSuggestionListOpen() && IsElementOrDescendantFocused(box)) {
+                        openDropdownForPicker(/*showAllIfUnchanged=*/true);
+                    }
+                } catch (...) {}
+            });
+        })),
+        true);
+
+    // NEVER auto-open the suggestion list inside GotFocus so sibling boxes never pop open unexpectedly
+    // when another edit cancels, clears, or closes.
+    box.GotFocus([st, syncButtons](IInspectable const&, RoutedEventArgs const&) {
+        st->actionBtnPressed = false;
+        syncButtons();
+    });
+
+    // TextChanged ONLY filters suggestions and refreshes button states — never mutates m_fontSubDraft,
+    // so abandoning an edit always preserves the previously applied replacement font.
+    box.TextChanged([this, st, syncButtons](AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
+        if (m_syncingUi) {
+            syncButtons();
+            return;
+        }
+        if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
+            st->editing = true;
+            if (GetTickCount64() >= m_suppressFontAutoOpenUntilTick) {
+                const std::wstring txt = sender.Text().c_str();
+                PopulateAutoSuggestItems(sender, txt, false);
+                if (auto src = sender.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
+                    if (src.Size() > 0 && IsElementOrDescendantFocused(sender)) {
+                        sender.IsSuggestionListOpen(true);
+                    }
+                }
+            }
+        }
+        syncButtons();
+    });
+
+    // SuggestionChosen ONLY previews the highlighted item while navigating with arrow keys.
+    // Final confirmation occurs strictly in QuerySubmitted (suggestion click or Enter key).
+    box.SuggestionChosen([this, box, st, syncButtons](AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
+        if (m_syncingUi) return;
+        const std::wstring chosen = ExtractSuggestionFontName(args.SelectedItem());
+        if (!chosen.empty()) {
+            st->editing = true;
+            const bool prevSync = m_syncingUi;
+            m_syncingUi = true;
+            box.Text(W2H(chosen));
+            m_syncingUi = prevSync;
+        }
+        syncButtons();
+    });
+
+    box.QuerySubmitted([this, box, st, onCommit, syncButtons](AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
+        if (m_syncingUi) return;
+        const std::wstring raw = args.ChosenSuggestion()
+            ? ExtractSuggestionFontName(args.ChosenSuggestion())
+            : std::wstring(args.QueryText().c_str());
+        const std::wstring trimmed = TrimFontName(raw);
+        st->editing = false;
+        st->actionBtnPressed = false;
+        box.IsSuggestionListOpen(false);
+        const bool prevSync = m_syncingUi;
+        m_syncingUi = true;
+        box.Text(W2H(trimmed));
+        m_syncingUi = prevSync;
+        m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+        ParkFontSubFocusNeutrally();
+        onCommit(trimmed);
+        syncButtons();
+    });
+
+    auto doCancel = [this, box, getCommitted, st, syncButtons]() {
+        st->actionBtnPressed = false;
+        st->editing = false;
+        const std::wstring committed = TrimFontName(getCommitted());
+        box.IsSuggestionListOpen(false);
+        const bool prevSync = m_syncingUi;
+        m_syncingUi = true;
+        box.Text(W2H(committed));
+        m_syncingUi = prevSync;
+        m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+        ParkFontSubFocusNeutrally();
+        syncButtons();
+    };
+
+    auto doNoReplacement = [this, box, st, onCommit, syncButtons]() {
+        st->actionBtnPressed = false;
+        st->editing = false;
+        box.IsSuggestionListOpen(false);
+        const bool prevSync = m_syncingUi;
+        m_syncingUi = true;
+        box.Text(L"");
+        m_syncingUi = prevSync;
+        m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+        ParkFontSubFocusNeutrally();
+        onCommit(L"");
+        syncButtons();
+    };
+
+    // Intercept Escape in PreviewKeyDown BEFORE WinUI 3 AutoSuggestBox's internal TextBox handler
+    // swallows Escape and clears box.Text to empty!
+    box.PreviewKeyDown([box, doCancel, openDropdownForPicker](IInspectable const&, KeyRoutedEventArgs const& args) {
+        if (args.Key() == VirtualKey::Escape) {
+            args.Handled(true);
+            doCancel();
+        } else if (args.Key() == VirtualKey::Down && !box.IsSuggestionListOpen()) {
+            openDropdownForPicker(/*showAllIfUnchanged=*/true);
+        }
+    });
+
+    auto markBtnPress = [st](Button const& btn) {
+        btn.AddHandler(
+            UIElement::PointerPressedEvent(),
+            box_value(PointerEventHandler([st](IInspectable const&, PointerRoutedEventArgs const&) {
+                st->actionBtnPressed = true;
+                st->actionBtnPressedTick = GetTickCount64();
+            })),
+            true);
+        btn.PointerCaptureLost([st](IInspectable const&, PointerRoutedEventArgs const&) {
+            st->actionBtnPressed = false;
+        });
+    };
+    markBtnPress(cancelBtn);
+    markBtnPress(noneBtn);
+
+    cancelBtn.Click([doCancel](IInspectable const&, RoutedEventArgs const&) {
+        doCancel();
+    });
+    noneBtn.Click([doNoReplacement](IInspectable const&, RoutedEventArgs const&) {
+        doNoReplacement();
+    });
+
+    // Abandoning an edit via LostFocus preserves the original committed value without stealing focus
+    // from whatever element the user intentionally clicked next.
+    box.LostFocus([this, box, getCommitted, st, syncButtons](IInspectable const&, RoutedEventArgs const&) {
+        if (st->lostFocusTimerRunning) return;
+        st->lostFocusTimerRunning = true;
+        DispatcherTimer t;
+        t.Interval(std::chrono::milliseconds(115));
+        t.Tick([this, t, box, getCommitted, st, syncButtons](auto&&, auto&&) {
+            if (IsElementOrDescendantFocused(box)) {
+                t.Stop();
+                st->lostFocusTimerRunning = false;
+                syncButtons();
+                return;
+            }
+            if (st->actionBtnPressed && (GetTickCount64() - st->actionBtnPressedTick) < 350) {
+                return;
+            }
+            if (box.IsSuggestionListOpen()) {
+                return;
+            }
+            t.Stop();
+            st->lostFocusTimerRunning = false;
+            st->actionBtnPressed = false;
+            st->editing = false;
+            const std::wstring committed = TrimFontName(getCommitted());
+            const std::wstring curText   = TrimFontName(box.Text().c_str());
+            if (curText != committed) {
+                const bool prevSync = m_syncingUi;
+                m_syncingUi = true;
+                box.Text(W2H(committed));
+                m_syncingUi = prevSync;
+            }
+            syncButtons();
+        });
+        t.Start();
+    });
+
+    syncButtons();
+}
+
 void MainWindow::InitializeWinUiFontCards() {
     if (m_winUiCardsBuilt || !PanelWinUiComponentList()) return;
     PanelWinUiComponentList().Children().Clear();
@@ -2504,13 +2904,6 @@ void MainWindow::InitializeWinUiFontCards() {
         StackPanel sp;
         sp.Spacing(8);
 
-        Grid hdrGrid;
-        hdrGrid.ColumnSpacing(8);
-        ColumnDefinition hc0; hc0.Width(GridLength{ 1.0, GridUnitType::Star });
-        ColumnDefinition hc1; hc1.Width(GridLength{ 1.0, GridUnitType::Auto });
-        hdrGrid.ColumnDefinitions().Append(hc0);
-        hdrGrid.ColumnDefinitions().Append(hc1);
-
         StackPanel titleStack;
         titleStack.Spacing(2);
         TextBlock titleTb;
@@ -2522,61 +2915,57 @@ void MainWindow::InitializeWinUiFontCards() {
         subTb.TextWrapping(TextWrapping::Wrap);
         titleStack.Children().Append(titleTb);
         titleStack.Children().Append(subTb);
-        Grid::SetColumn(titleStack, 0);
-        hdrGrid.Children().Append(titleStack);
+        sp.Children().Append(titleStack);
 
-        Button clearBtn;
-        clearBtn.Content(box_value(L"×"));
-        clearBtn.Padding({ 8, 2, 8, 2 });
-        clearBtn.MinWidth(28);
-        clearBtn.Height(28);
-        clearBtn.FontSize(12);
-        clearBtn.VerticalAlignment(VerticalAlignment::Top);
-        clearBtn.Visibility(Visibility::Collapsed);
-        Grid::SetColumn(clearBtn, 1);
-        hdrGrid.Children().Append(clearBtn);
-        sp.Children().Append(hdrGrid);
+        Grid inputGrid;
+        inputGrid.ColumnSpacing(6);
+        inputGrid.RowSpacing(6);
+        ColumnDefinition ic0; ic0.Width(GridLength{ 1.0, GridUnitType::Star });
+        ColumnDefinition ic1; ic1.Width(GridLength{ 1.0, GridUnitType::Auto });
+        inputGrid.ColumnDefinitions().Append(ic0);
+        inputGrid.ColumnDefinitions().Append(ic1);
+        RowDefinition ir0; ir0.Height(GridLength{ 1.0, GridUnitType::Auto });
+        RowDefinition ir1; ir1.Height(GridLength{ 1.0, GridUnitType::Auto });
+        inputGrid.RowDefinitions().Append(ir0);
+        inputGrid.RowDefinitions().Append(ir1);
 
         AutoSuggestBox box;
         box.HorizontalAlignment(HorizontalAlignment::Stretch);
+        box.VerticalAlignment(VerticalAlignment::Center);
         box.TextMemberPath(L"Name");
         box.MaxSuggestionListHeight(320);
         if (itemTmpl) box.ItemTemplate(itemTmpl);
-        AttachAutoSuggestOpenOnPointer(box);
+        Grid::SetRow(box, 0);
+        Grid::SetColumn(box, 0);
+        inputGrid.Children().Append(box);
 
-        box.TextChanged([this, comp](AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
-            if (m_syncingUi) return;
-            const std::wstring txt = sender.Text().c_str();
-            if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
-                PopulateAutoSuggestItems(sender, txt, /*openWhenEmpty=*/true);
-            }
-            HandleWinUiFontCommit(comp, txt);
-        });
-        box.SuggestionChosen([this, comp](AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
-            if (m_syncingUi) return;
-            HandleWinUiFontCommit(comp, ExtractSuggestionFontName(args.SelectedItem()));
-        });
-        box.QuerySubmitted([this, comp](AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
-            if (m_syncingUi) return;
-            const std::wstring txt = args.ChosenSuggestion()
-                ? ExtractSuggestionFontName(args.ChosenSuggestion())
-                : std::wstring(args.QueryText().c_str());
-            HandleWinUiFontCommit(comp, txt);
-        });
-        box.GotFocus([this, box](IInspectable const&, RoutedEventArgs const&) {
-            PopulateAutoSuggestItems(box, box.Text().c_str(), /*openWhenEmpty=*/true);
-        });
-        box.LostFocus([this, comp, box](IInspectable const&, RoutedEventArgs const&) {
-            if (m_syncingUi) return;
-            HandleWinUiFontCommit(comp, box.Text().c_str());
-        });
-        clearBtn.Click([this, comp, box](IInspectable const&, RoutedEventArgs const&) {
-            m_syncingUi = true;
-            box.Text(L"");
-            m_syncingUi = false;
-            HandleWinUiFontCommit(comp, L"");
-        });
-        sp.Children().Append(box);
+        StackPanel actionsPanel;
+        actionsPanel.Orientation(Orientation::Horizontal);
+        actionsPanel.Spacing(6);
+        actionsPanel.VerticalAlignment(VerticalAlignment::Center);
+
+        Button cancelBtn;
+        cancelBtn.Padding({ 10, 4, 10, 4 });
+        cancelBtn.MinWidth(0);
+        cancelBtn.MinHeight(32);
+        cancelBtn.FontSize(12);
+        cancelBtn.IsTabStop(false);
+        cancelBtn.IsEnabled(false);
+
+        Button noneBtn;
+        noneBtn.Padding({ 10, 4, 10, 4 });
+        noneBtn.MinWidth(0);
+        noneBtn.MinHeight(32);
+        noneBtn.FontSize(12);
+        noneBtn.IsTabStop(false);
+        noneBtn.IsEnabled(false);
+
+        actionsPanel.Children().Append(cancelBtn);
+        actionsPanel.Children().Append(noneBtn);
+        Grid::SetRow(actionsPanel, 0);
+        Grid::SetColumn(actionsPanel, 1);
+        inputGrid.Children().Append(actionsPanel);
+        sp.Children().Append(inputGrid);
 
         Border prevBorder;
         prevBorder.CornerRadius({ 6, 6, 6, 6 });
@@ -2610,16 +2999,27 @@ void MainWindow::InitializeWinUiFontCards() {
         ui.card          = card;
         ui.title         = titleTb;
         ui.sub           = subTb;
-        ui.clearBtn      = clearBtn;
+        ui.inputGrid     = inputGrid;
+        ui.actionsCol    = ic1;
         ui.box           = box;
+        ui.actionsPanel  = actionsPanel;
+        ui.cancelBtn     = cancelBtn;
+        ui.noneBtn       = noneBtn;
         ui.previewBorder = prevBorder;
         ui.previewText   = prevTb;
         ui.adjBorder     = adjBorder;
         ui.adjText       = adjTb;
         ui.fallbackHost  = fallbackHost;
+
+        WirePersistentTargetFontPicker(
+            box, cancelBtn, noneBtn,
+            [this, comp]() { return m_fontSubDraft.winUi.At(comp); },
+            [this, comp](const std::wstring& v) { HandleWinUiFontCommit(comp, v); },
+            ui.syncButtons);
     }
 
     m_winUiCardsBuilt = true;
+    ApplyFontSubInputRowsResponsiveLayout(m_lastCompactTier == 0);
 }
 
 void MainWindow::HandleWinUiFontCommit(WinUiFontComponent comp, const std::wstring& value) {
@@ -2773,7 +3173,7 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
             auto& ui = m_winUiCards[i];
             const auto& r = report.winUi[i];
             if (ui.sub) ui.sub.Foreground(mutedBrush);
-            if (ui.clearBtn) ui.clearBtn.Visibility(r.configuredFont.empty() ? Visibility::Collapsed : Visibility::Visible);
+            if (ui.syncButtons) ui.syncButtons();
 
             if (r.configuredFont.empty()) {
                 if (ui.card)          { ui.card.Background(neutralCardBg); ui.card.BorderBrush(neutralBorder); }
@@ -2844,9 +3244,9 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
     }
 
     // 3. All 3 Common Style setting cards + explicit priority adjustment reason boxes + major-region fallbacks
-    UpdateCommonStylePreview(0, CardCommonSans(),  BorderPreviewCommonSans(),  LblPreviewCommonSans(),  BtnClearCommonSans(),  BorderAdjCommonSans(),  LblAdjCommonSans(),  PanelFallbackCommonSans(),  report.common[0], cycleReport, false);
-    UpdateCommonStylePreview(1, CardCommonSerif(), BorderPreviewCommonSerif(), LblPreviewCommonSerif(), BtnClearCommonSerif(), BorderAdjCommonSerif(), LblAdjCommonSerif(), PanelFallbackCommonSerif(), report.common[1], cycleReport, false);
-    UpdateCommonStylePreview(2, CardCommonMono(),  BorderPreviewCommonMono(),  LblPreviewCommonMono(),  BtnClearCommonMono(),  BorderAdjCommonMono(),  LblAdjCommonMono(),  PanelFallbackCommonMono(),  report.common[2], cycleReport, true);
+    UpdateCommonStylePreview(0, CardCommonSans(),  BorderPreviewCommonSans(),  LblPreviewCommonSans(),  BorderAdjCommonSans(),  LblAdjCommonSans(),  PanelFallbackCommonSans(),  report.common[0], cycleReport, false);
+    UpdateCommonStylePreview(1, CardCommonSerif(), BorderPreviewCommonSerif(), LblPreviewCommonSerif(), BorderAdjCommonSerif(), LblAdjCommonSerif(), PanelFallbackCommonSerif(), report.common[1], cycleReport, false);
+    UpdateCommonStylePreview(2, CardCommonMono(),  BorderPreviewCommonMono(),  LblPreviewCommonMono(),  BorderAdjCommonMono(),  LblAdjCommonMono(),  PanelFallbackCommonMono(),  report.common[2], cycleReport, true);
 }
 
 void MainWindow::ScheduleRefreshFontSubPriorityAndPreviews() {
@@ -2878,8 +3278,8 @@ void MainWindow::SyncFontSubFromBackend(bool forceResetDraft) {
     m_fontSubDraft      = Backend().fontSubSettings;
     m_fontSubSyncedRev  = beRev;
     m_fontSubDirty      = false;
-    m_activeFontEditor  = {};
-    m_activeInlineEditorBox = nullptr;
+    CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+    CloseAllFontSubSuggestionLists();
 
     m_syncingUi = true;
     ChkFontSubEnable().IsChecked(m_fontSubDraft.enabled);
@@ -3143,7 +3543,8 @@ void MainWindow::AttachAutoSuggestOpenOnPointer(AutoSuggestBox const& box) {
             if (!disp) return;
             disp.TryEnqueue([this, box]() {
                 try {
-                    if (box && !box.IsSuggestionListOpen()) {
+                    if (GetTickCount64() < m_suppressFontAutoOpenUntilTick) return;
+                    if (box && !box.IsSuggestionListOpen() && IsElementOrDescendantFocused(box)) {
                         PopulateAutoSuggestItems(box, box.Text().c_str(), false);
                         if (auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
                             if (src.Size() > 0) {
@@ -3167,7 +3568,8 @@ void MainWindow::AttachAutoSuggestOpenOnPointerForRegion(AutoSuggestBox const& b
             if (!disp) return;
             disp.TryEnqueue([this, box, region]() {
                 try {
-                    if (box && !box.IsSuggestionListOpen()) {
+                    if (GetTickCount64() < m_suppressFontAutoOpenUntilTick) return;
+                    if (box && !box.IsSuggestionListOpen() && IsElementOrDescendantFocused(box)) {
                         PopulateAutoSuggestItemsForRegion(box, region, box.Text().c_str(), false);
                         if (auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
                             if (src.Size() > 0) {
@@ -3186,7 +3588,6 @@ void MainWindow::UpdateCommonStylePreview(
     Border const& cardBorder,
     Border const& previewBorder,
     TextBlock const& previewTb,
-    Button const& clearBtn,
     Border const& adjBorder,
     TextBlock const& adjTb,
     StackPanel const& fallbackHost,
@@ -3194,9 +3595,11 @@ void MainWindow::UpdateCommonStylePreview(
     const FontSubCycleReport& cycleReport,
     bool isMono)
 {
-    if (!previewTb || !clearBtn) return;
+    if (!previewTb) return;
     const std::wstring& trimmed = res.configuredFont;
-    clearBtn.Visibility(trimmed.empty() ? Visibility::Collapsed : Visibility::Visible);
+    if (commonIdx >= 0 && commonIdx < 3 && m_commonSyncButtons[commonIdx]) {
+        m_commonSyncButtons[commonIdx]();
+    }
 
     const bool dark = Backend().uiDarkMode;
     const SolidColorBrush neutralCardBg = dark ? MakeBrush(31, 33, 38)    : MakeBrush(241, 245, 249);
@@ -3313,9 +3716,9 @@ UIElement MainWindow::BuildSlotRegionFallbackChipControl(
     ToolTipService::SetToolTip(mainBtn, box_value(W2H(i18n::Tr("gui.fontsub.chip.edit_tip"))));
 
     mainBtn.Click([this, ownerTier, winUiComp, commonIdx, region](IInspectable const&, RoutedEventArgs const&) {
-        if (m_activeFontEditor.active && m_activeInlineEditorBox) {
-            CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
-        }
+        CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+        CloseAllFontSubSuggestionLists();
+        RevertUncommittedPersistentFontBoxes();
         ActiveFontChipEditor ed{};
         ed.active           = true;
         ed.ownerTier        = ownerTier;
@@ -3334,8 +3737,9 @@ UIElement MainWindow::BuildSlotRegionFallbackChipControl(
             : m_fontSubDraft.CommonFallbackAt(commonIdx);
         slotFb.ClearRegionFallbackFont(region);
         m_fontSubDirty = true;
-        m_activeFontEditor = {};
-        m_activeInlineEditorBox = nullptr;
+        CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+        m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+        ParkFontSubFocusNeutrally();
         UpdateFontSubSaveStatusLine();
         ScheduleRefreshFontSubPriorityAndPreviews();
     };
@@ -3476,9 +3880,9 @@ void MainWindow::PopulateSlotFallbackPanel(
         b.VerticalAlignment(VerticalAlignment::Center);
         ToolTipService::SetToolTip(b, box_value(W2H(i18n::Tr("gui.fontsub.rule.region_fallback_add_tip"))));
         b.Click([this, ownerTier, winUiComp, commonIdx, reg](IInspectable const&, RoutedEventArgs const&) {
-            if (m_activeFontEditor.active && m_activeInlineEditorBox) {
-                CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
-            }
+            CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+            CloseAllFontSubSuggestionLists();
+            RevertUncommittedPersistentFontBoxes();
             ActiveFontChipEditor ed{};
             ed.active           = true;
             ed.ownerTier        = ownerTier;
@@ -3688,111 +4092,6 @@ void MainWindow::OnCommonStyleEnableChanged(IInspectable const&, RoutedEventArgs
     }
 }
 
-// Common Style 0: Sans-serif
-void MainWindow::OnCommonSansTextChanged(AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
-    if (m_syncingUi) return;
-    const std::wstring txt = sender.Text().c_str();
-    if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
-        PopulateAutoSuggestItems(sender, txt, /*openWhenEmpty=*/true);
-    }
-    HandleCommonStyleCommit(0, txt);
-}
-void MainWindow::OnCommonSansSuggestionChosen(AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
-    if (m_syncingUi) return;
-    const std::wstring chosen = ExtractSuggestionFontName(args.SelectedItem());
-    HandleCommonStyleCommit(0, chosen);
-}
-void MainWindow::OnCommonSansQuerySubmitted(AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
-    if (m_syncingUi) return;
-    const std::wstring txt = args.ChosenSuggestion()
-        ? ExtractSuggestionFontName(args.ChosenSuggestion())
-        : std::wstring(args.QueryText().c_str());
-    HandleCommonStyleCommit(0, txt);
-}
-void MainWindow::OnCommonSansGotFocus(IInspectable const&, RoutedEventArgs const&) {
-    PopulateAutoSuggestItems(AsbCommonSans(), AsbCommonSans().Text().c_str(), /*openWhenEmpty=*/true);
-}
-void MainWindow::OnCommonSansLostFocus(IInspectable const&, RoutedEventArgs const&) {
-    if (m_syncingUi) return;
-    HandleCommonStyleCommit(0, AsbCommonSans().Text().c_str());
-}
-void MainWindow::OnClearCommonSansClick(IInspectable const&, RoutedEventArgs const&) {
-    m_syncingUi = true;
-    AsbCommonSans().Text(L"");
-    m_syncingUi = false;
-    HandleCommonStyleCommit(0, L"");
-}
-
-// Common Style 1: Serif
-void MainWindow::OnCommonSerifTextChanged(AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
-    if (m_syncingUi) return;
-    const std::wstring txt = sender.Text().c_str();
-    if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
-        PopulateAutoSuggestItems(sender, txt, /*openWhenEmpty=*/true);
-    }
-    HandleCommonStyleCommit(1, txt);
-}
-void MainWindow::OnCommonSerifSuggestionChosen(AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
-    if (m_syncingUi) return;
-    const std::wstring chosen = ExtractSuggestionFontName(args.SelectedItem());
-    HandleCommonStyleCommit(1, chosen);
-}
-void MainWindow::OnCommonSerifQuerySubmitted(AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
-    if (m_syncingUi) return;
-    const std::wstring txt = args.ChosenSuggestion()
-        ? ExtractSuggestionFontName(args.ChosenSuggestion())
-        : std::wstring(args.QueryText().c_str());
-    HandleCommonStyleCommit(1, txt);
-}
-void MainWindow::OnCommonSerifGotFocus(IInspectable const&, RoutedEventArgs const&) {
-    PopulateAutoSuggestItems(AsbCommonSerif(), AsbCommonSerif().Text().c_str(), /*openWhenEmpty=*/true);
-}
-void MainWindow::OnCommonSerifLostFocus(IInspectable const&, RoutedEventArgs const&) {
-    if (m_syncingUi) return;
-    HandleCommonStyleCommit(1, AsbCommonSerif().Text().c_str());
-}
-void MainWindow::OnClearCommonSerifClick(IInspectable const&, RoutedEventArgs const&) {
-    m_syncingUi = true;
-    AsbCommonSerif().Text(L"");
-    m_syncingUi = false;
-    HandleCommonStyleCommit(1, L"");
-}
-
-// Common Style 2: Fixed-width
-void MainWindow::OnCommonMonoTextChanged(AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
-    if (m_syncingUi) return;
-    const std::wstring txt = sender.Text().c_str();
-    if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
-        PopulateAutoSuggestItems(sender, txt, /*openWhenEmpty=*/true);
-    }
-    HandleCommonStyleCommit(2, txt);
-}
-void MainWindow::OnCommonMonoSuggestionChosen(AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
-    if (m_syncingUi) return;
-    const std::wstring chosen = ExtractSuggestionFontName(args.SelectedItem());
-    HandleCommonStyleCommit(2, chosen);
-}
-void MainWindow::OnCommonMonoQuerySubmitted(AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
-    if (m_syncingUi) return;
-    const std::wstring txt = args.ChosenSuggestion()
-        ? ExtractSuggestionFontName(args.ChosenSuggestion())
-        : std::wstring(args.QueryText().c_str());
-    HandleCommonStyleCommit(2, txt);
-}
-void MainWindow::OnCommonMonoGotFocus(IInspectable const&, RoutedEventArgs const&) {
-    PopulateAutoSuggestItems(AsbCommonMono(), AsbCommonMono().Text().c_str(), /*openWhenEmpty=*/true);
-}
-void MainWindow::OnCommonMonoLostFocus(IInspectable const&, RoutedEventArgs const&) {
-    if (m_syncingUi) return;
-    HandleCommonStyleCommit(2, AsbCommonMono().Text().c_str());
-}
-void MainWindow::OnClearCommonMonoClick(IInspectable const&, RoutedEventArgs const&) {
-    m_syncingUi = true;
-    AsbCommonMono().Text(L"");
-    m_syncingUi = false;
-    HandleCommonStyleCommit(2, L"");
-}
-
 void MainWindow::CommitActiveChipEditorValue(const ActiveFontChipEditor& ed, const std::wstring& rawText) {
     m_activeFontEditor = {};
     m_activeInlineEditorBox = nullptr;
@@ -3935,9 +4234,7 @@ UIElement MainWindow::BuildFontChipControl(
 
     // Clicking chip OR pressing Enter while focused switches into inline edit mode!
     mainBtn.Click([this, ruleIdx, isTarget, srcIdx](IInspectable const&, RoutedEventArgs const&) {
-        if (m_activeFontEditor.active && m_activeInlineEditorBox) {
-            CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
-        }
+        CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
         ActiveFontChipEditor ed{};
         ed.active   = true;
         ed.ruleIdx  = ruleIdx;
@@ -3963,8 +4260,9 @@ UIElement MainWindow::BuildFontChipControl(
                     r.sources.erase(r.sources.begin() + static_cast<ptrdiff_t>(srcIdx));
                     m_fontSubDirty = true;
                 }
-                m_activeFontEditor = {};
-                m_activeInlineEditorBox = nullptr;
+                CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+                m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+                ParkFontSubFocusNeutrally();
                 RefreshFontSubPriorityAndPreviews();
                 UpdateFontSubSaveStatusLine();
                 ScheduleRebuildFontSubRuleList();
@@ -4003,8 +4301,9 @@ UIElement MainWindow::BuildFontChipControl(
                 r.sources.erase(r.sources.begin() + static_cast<ptrdiff_t>(srcIdx));
                 m_fontSubDirty = true;
             }
-            m_activeFontEditor = {};
-            m_activeInlineEditorBox = nullptr;
+            CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+            m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+            ParkFontSubFocusNeutrally();
             RefreshFontSubPriorityAndPreviews();
             UpdateFontSubSaveStatusLine();
             ScheduleRebuildFontSubRuleList();
@@ -4055,9 +4354,7 @@ UIElement MainWindow::BuildRegionFallbackChipControl(
     ToolTipService::SetToolTip(mainBtn, box_value(W2H(i18n::Tr("gui.fontsub.chip.edit_tip"))));
 
     mainBtn.Click([this, ruleIdx, region](IInspectable const&, RoutedEventArgs const&) {
-        if (m_activeFontEditor.active && m_activeInlineEditorBox) {
-            CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
-        }
+        CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
         ActiveFontChipEditor ed{};
         ed.active           = true;
         ed.ruleIdx          = ruleIdx;
@@ -4074,8 +4371,9 @@ UIElement MainWindow::BuildRegionFallbackChipControl(
             if (ruleIdx < m_fontSubDraft.rules.size()) {
                 m_fontSubDraft.rules[ruleIdx].ClearRegionFallbackFont(region);
                 m_fontSubDirty = true;
-                m_activeFontEditor = {};
-                m_activeInlineEditorBox = nullptr;
+                CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+                m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+                ParkFontSubFocusNeutrally();
                 RefreshFontSubPriorityAndPreviews();
                 UpdateFontSubSaveStatusLine();
                 ScheduleRebuildFontSubRuleList();
@@ -4105,8 +4403,9 @@ UIElement MainWindow::BuildRegionFallbackChipControl(
         if (ruleIdx < m_fontSubDraft.rules.size()) {
             m_fontSubDraft.rules[ruleIdx].ClearRegionFallbackFont(region);
             m_fontSubDirty = true;
-            m_activeFontEditor = {};
-            m_activeInlineEditorBox = nullptr;
+            CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+            m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+            ParkFontSubFocusNeutrally();
             RefreshFontSubPriorityAndPreviews();
             UpdateFontSubSaveStatusLine();
             ScheduleRebuildFontSubRuleList();
@@ -4122,9 +4421,16 @@ UIElement MainWindow::BuildInlineFontEditorControl(
     const ActiveFontChipEditor& ed,
     const std::wstring& initialText)
 {
+    const bool isReplacementTarget = (ed.isTarget || ed.isRegionFallback);
+
+    winrt::SaeotWinUI::WrapPanel editorWrap;
+    editorWrap.HorizontalSpacing(6);
+    editorWrap.VerticalSpacing(6);
+    editorWrap.VerticalAlignment(VerticalAlignment::Center);
+
     AutoSuggestBox box;
-    box.MinWidth(ed.isRegionFallback ? 190 : 210);
-    box.MaxWidth(300);
+    box.MinWidth(isReplacementTarget ? 160 : 190);
+    box.MaxWidth(isReplacementTarget ? 185 : 260);
     box.TextMemberPath(L"Name");
     box.MaxSuggestionListHeight(320);
     if (auto tmpl = RootGrid().Resources().TryLookup(box_value(L"FontSuggestionItemTemplate")).try_as<DataTemplate>()) {
@@ -4136,29 +4442,116 @@ UIElement MainWindow::BuildInlineFontEditorControl(
     box.Text(W2H(initialText));
     box.VerticalAlignment(VerticalAlignment::Center);
 
+    Button cancelBtn;
+    SetButtonLabel(cancelBtn, i18n::Tr("gui.fontsub.btn.cancel_edit"));
+    ToolTipService::SetToolTip(cancelBtn, box_value(W2H(i18n::Tr("gui.fontsub.btn.cancel_edit_tip"))));
+    cancelBtn.Padding({ 9, 4, 9, 4 });
+    cancelBtn.MinWidth(0);
+    cancelBtn.MinHeight(32);
+    cancelBtn.FontSize(12);
+    cancelBtn.VerticalAlignment(VerticalAlignment::Center);
+    cancelBtn.IsTabStop(false);
+    cancelBtn.AllowFocusOnInteraction(false);
+
+    Button noneBtn{ nullptr };
+    if (isReplacementTarget) {
+        noneBtn = Button();
+        SetButtonLabel(noneBtn, i18n::Tr("gui.fontsub.btn.no_replacement"));
+        ToolTipService::SetToolTip(noneBtn, box_value(W2H(i18n::Tr("gui.fontsub.btn.no_replacement_tip"))));
+        noneBtn.Padding({ 9, 4, 9, 4 });
+        noneBtn.MinWidth(0);
+        noneBtn.MinHeight(32);
+        noneBtn.FontSize(12);
+        noneBtn.VerticalAlignment(VerticalAlignment::Center);
+        noneBtn.IsTabStop(false);
+        noneBtn.AllowFocusOnInteraction(false);
+    }
+
+    StackPanel actionsPanel;
+    actionsPanel.Orientation(Orientation::Horizontal);
+    actionsPanel.Spacing(6);
+    actionsPanel.VerticalAlignment(VerticalAlignment::Center);
+    actionsPanel.Children().Append(cancelBtn);
+    if (noneBtn) {
+        actionsPanel.Children().Append(noneBtn);
+    }
+
+    editorWrap.Children().Append(box);
+    editorWrap.Children().Append(actionsPanel);
+
     m_activeInlineEditorBox = box;
 
     struct InlineState {
         bool committed = false;
         bool lostFocusTimerRunning = false;
+        bool actionBtnPressed = false;
+        ULONGLONG actionBtnPressedTick = 0;
     };
     auto st = std::make_shared<InlineState>();
+    const std::wstring originalTrimmed = TrimFontName(initialText);
 
+    // Populate ALL available (or region-covering) fonts initially so clicking an already-filled
+    // chip immediately lists every candidate font while preserving the original text in the box.
     if (ed.isRegionFallback) {
-        PopulateAutoSuggestItemsForRegion(box, ed.region, initialText, false);
-        AttachAutoSuggestOpenOnPointerForRegion(box, ed.region);
+        PopulateAutoSuggestItemsForRegion(box, ed.region, L"", false);
     } else {
-        PopulateAutoSuggestItems(box, initialText, false);
-        AttachAutoSuggestOpenOnPointer(box);
+        PopulateAutoSuggestItems(box, L"", false);
     }
 
-    box.TextChanged([this, ed](AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
+    // Re-open suggestion list when user explicitly clicks back into the inline input box
+    box.AddHandler(
+        UIElement::PointerPressedEvent(),
+        box_value(PointerEventHandler([this, box, ed, originalTrimmed, st](IInspectable const&, PointerRoutedEventArgs const&) {
+            if (st->committed || box.IsSuggestionListOpen()) return;
+            auto disp = m_dispatcher;
+            if (!disp) return;
+            disp.TryEnqueue([this, box, ed, originalTrimmed, st]() {
+                try {
+                    if (st->committed || m_activeInlineEditorBox != box) return;
+                    if (GetTickCount64() < m_suppressFontAutoOpenUntilTick) return;
+                    if (box && !box.IsSuggestionListOpen() && IsElementOrDescendantFocused(box)) {
+                        const std::wstring cur = TrimFontName(box.Text().c_str());
+                        const std::wstring q = (cur == originalTrimmed) ? std::wstring{} : cur;
+                        if (ed.isRegionFallback) {
+                            PopulateAutoSuggestItemsForRegion(box, ed.region, q, false);
+                        } else {
+                            PopulateAutoSuggestItems(box, q, false);
+                        }
+                        if (auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
+                            if (src.Size() > 0) box.IsSuggestionListOpen(true);
+                        }
+                    }
+                } catch (...) {}
+            });
+        })),
+        true);
+
+    box.TextChanged([this, ed, st](AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
+        if (st->committed) return;
         if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
             if (ed.isRegionFallback) {
-                PopulateAutoSuggestItemsForRegion(sender, ed.region, sender.Text().c_str(), /*openWhenEmpty=*/true);
+                PopulateAutoSuggestItemsForRegion(sender, ed.region, sender.Text().c_str(), false);
             } else {
-                PopulateAutoSuggestItems(sender, sender.Text().c_str(), /*openWhenEmpty=*/true);
+                PopulateAutoSuggestItems(sender, sender.Text().c_str(), false);
             }
+            if (auto src = sender.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
+                if (src.Size() > 0 && IsElementOrDescendantFocused(sender)) {
+                    sender.IsSuggestionListOpen(true);
+                }
+            }
+        }
+    });
+
+    // SuggestionChosen only updates the inline text preview during arrow-key browsing;
+    // final confirmation occurs strictly in QuerySubmitted (mouse click or Enter).
+    box.SuggestionChosen([this, box, st](AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
+        if (st->committed) return;
+        const std::wstring chosen = ExtractSuggestionFontName(args.SelectedItem());
+        if (!chosen.empty()) {
+            const bool prevSync = m_syncingUi;
+            m_syncingUi = true;
+            box.Text(W2H(chosen));
+            m_syncingUi = prevSync;
         }
     });
 
@@ -4170,69 +4563,134 @@ UIElement MainWindow::BuildInlineFontEditorControl(
         }
     };
 
-    box.QuerySubmitted([this, ed, st, triggerOwnerRefresh](AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
+    auto doCancelInline = [this, box, st, triggerOwnerRefresh](bool parkFocus) {
         if (st->committed) return;
         st->committed = true;
+        st->actionBtnPressed = false;
+        try { box.IsSuggestionListOpen(false); } catch (...) {}
+        m_activeFontEditor = {};
+        m_activeInlineEditorBox = nullptr;
+        if (parkFocus) {
+            m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+            ParkFontSubFocusNeutrally();
+        }
+        triggerOwnerRefresh();
+    };
+
+    auto doClearInline = [this, box, ed, st, triggerOwnerRefresh]() {
+        if (st->committed) return;
+        st->committed = true;
+        st->actionBtnPressed = false;
+        try { box.IsSuggestionListOpen(false); } catch (...) {}
+        m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+        ParkFontSubFocusNeutrally();
+        CommitActiveChipEditorValue(ed, L"");
+        triggerOwnerRefresh();
+    };
+
+    box.QuerySubmitted([this, box, ed, st, triggerOwnerRefresh](AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
+        if (st->committed) return;
+        st->committed = true;
+        st->actionBtnPressed = false;
         const std::wstring txt = args.ChosenSuggestion()
             ? ExtractSuggestionFontName(args.ChosenSuggestion())
             : std::wstring(args.QueryText().c_str());
+        try { box.IsSuggestionListOpen(false); } catch (...) {}
+        m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+        ParkFontSubFocusNeutrally();
         CommitActiveChipEditorValue(ed, txt);
         triggerOwnerRefresh();
     });
 
-    box.KeyDown([this, st, triggerOwnerRefresh](IInspectable const&, KeyRoutedEventArgs const& args) {
+    // Intercept Escape in PreviewKeyDown BEFORE AutoSuggestBox clears box.Text internally
+    box.PreviewKeyDown([doCancelInline](IInspectable const&, KeyRoutedEventArgs const& args) {
         if (args.Key() == VirtualKey::Escape) {
-            st->committed = true;
             args.Handled(true);
-            m_activeFontEditor = {};
-            m_activeInlineEditorBox = nullptr;
-            triggerOwnerRefresh();
+            doCancelInline(/*parkFocus=*/true);
         }
     });
 
-    box.LostFocus([this, box, ed, st, triggerOwnerRefresh](IInspectable const&, RoutedEventArgs const&) {
+    auto markBtnPress = [st](Button const& btn) {
+        btn.AddHandler(
+            UIElement::PointerPressedEvent(),
+            box_value(PointerEventHandler([st](IInspectable const&, PointerRoutedEventArgs const&) {
+                st->actionBtnPressed = true;
+                st->actionBtnPressedTick = GetTickCount64();
+            })),
+            true);
+        btn.PointerCaptureLost([st](IInspectable const&, PointerRoutedEventArgs const&) {
+            st->actionBtnPressed = false;
+        });
+    };
+    markBtnPress(cancelBtn);
+    cancelBtn.Click([doCancelInline](IInspectable const&, RoutedEventArgs const&) {
+        doCancelInline(/*parkFocus=*/true);
+    });
+    if (noneBtn) {
+        markBtnPress(noneBtn);
+        noneBtn.Click([doClearInline](IInspectable const&, RoutedEventArgs const&) {
+            doClearInline();
+        });
+    }
+
+    // Abandoning an inline edit preserves the original value on all target/fallback/existing items
+    // (only committing a brand-new non-empty source font added via '+').
+    box.LostFocus([this, box, ed, st, triggerOwnerRefresh, doCancelInline](IInspectable const&, RoutedEventArgs const&) {
         if (st->committed || st->lostFocusTimerRunning) return;
         st->lostFocusTimerRunning = true;
-        // Wait while the suggestion list popup is open (e.g. user dragging scrollbar thumb
-        // across all installed fonts or clicking an item so QuerySubmitted runs first).
         DispatcherTimer t;
         t.Interval(std::chrono::milliseconds(115));
-        t.Tick([this, t, box, ed, st, triggerOwnerRefresh](auto&&, auto&&) {
+        t.Tick([this, t, box, ed, st, triggerOwnerRefresh, doCancelInline](auto&&, auto&&) {
             if (st->committed || m_activeInlineEditorBox != box) {
                 t.Stop();
                 st->lostFocusTimerRunning = false;
                 return;
             }
-            if (box.FocusState() != FocusState::Unfocused) {
+            if (IsElementOrDescendantFocused(box)) {
                 t.Stop();
                 st->lostFocusTimerRunning = false;
                 return;
             }
+            if (st->actionBtnPressed && (GetTickCount64() - st->actionBtnPressedTick) < 350) {
+                return;
+            }
             if (box.IsSuggestionListOpen()) {
-                return; // Keep waiting while user interacts with the open dropdown popup!
+                return;
             }
             t.Stop();
             st->lostFocusTimerRunning = false;
-            st->committed = true;
-            CommitActiveChipEditorValue(ed, box.Text().c_str());
-            triggerOwnerRefresh();
+            if (!ed.isTarget && !ed.isRegionFallback && ed.isAdd) {
+                const std::wstring trimmed = TrimFontName(box.Text().c_str());
+                if (!trimmed.empty()) {
+                    st->committed = true;
+                    CommitActiveChipEditorValue(ed, trimmed);
+                    triggerOwnerRefresh();
+                    return;
+                }
+            }
+            doCancelInline(/*parkFocus=*/false);
         });
         t.Start();
     });
 
-    const bool openInitially = TrimFontName(initialText).empty();
-    auto disp = m_dispatcher;
-    if (disp) {
-        disp.TryEnqueue([box, openInitially]() {
+    // Wait for Loaded so ListView item realization & AutoSuggestBox::ApplyTemplate() finish
+    // before focusing the inner TextBox and opening the suggestion list popup!
+    box.Loaded([this, box, st](IInspectable const&, RoutedEventArgs const&) {
+        auto disp = m_dispatcher;
+        if (!disp) return;
+        disp.TryEnqueue(DispatcherQueuePriority::Low, [this, box, st]() {
             try {
+                if (st->committed || m_activeInlineEditorBox != box) return;
                 box.Focus(FocusState::Programmatic);
-                if (openInitially) {
-                    box.IsSuggestionListOpen(true);
+                if (auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
+                    if (src.Size() > 0) {
+                        box.IsSuggestionListOpen(true);
+                    }
                 }
             } catch (...) {}
         });
-    }
-    return box;
+    });
+    return editorWrap;
 }
 
 void MainWindow::RebuildFontSubRuleList() {
@@ -4314,9 +4772,7 @@ void MainWindow::RebuildFontSubRuleList() {
         b.VerticalAlignment(VerticalAlignment::Center);
         ToolTipService::SetToolTip(b, box_value(W2H(i18n::Tr("gui.fontsub.chip.add_tip"))));
         b.Click([this, ruleIdx, isTarget](IInspectable const&, RoutedEventArgs const&) {
-            if (m_activeFontEditor.active && m_activeInlineEditorBox) {
-                CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
-            }
+            CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
             ActiveFontChipEditor ed{};
             ed.active   = true;
             ed.ruleIdx  = ruleIdx;
@@ -4342,9 +4798,7 @@ void MainWindow::RebuildFontSubRuleList() {
         b.VerticalAlignment(VerticalAlignment::Center);
         ToolTipService::SetToolTip(b, box_value(W2H(i18n::Tr("gui.fontsub.rule.region_fallback_add_tip"))));
         b.Click([this, ruleIdx, region](IInspectable const&, RoutedEventArgs const&) {
-            if (m_activeFontEditor.active && m_activeInlineEditorBox) {
-                CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
-            }
+            CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
             ActiveFontChipEditor ed{};
             ed.active           = true;
             ed.ruleIdx          = ruleIdx;
@@ -4800,8 +5254,9 @@ void MainWindow::RebuildFontSubRuleList() {
         delRowBtn.Click([this, rIdx](IInspectable const&, RoutedEventArgs const&) {
             if (rIdx < m_fontSubDraft.rules.size()) {
                 m_fontSubDraft.rules.erase(m_fontSubDraft.rules.begin() + static_cast<ptrdiff_t>(rIdx));
-                m_activeFontEditor = {};
-                m_activeInlineEditorBox = nullptr;
+                CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+                m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+                ParkFontSubFocusNeutrally();
                 m_fontSubDirty = true;
                 RefreshFontSubPriorityAndPreviews();
                 UpdateFontSubSaveStatusLine();
@@ -4881,13 +5336,10 @@ void MainWindow::RebuildFontSubRuleList() {
 }
 
 void MainWindow::OnAddFontSubRuleClick(IInspectable const&, RoutedEventArgs const&) {
-    if (m_activeFontEditor.active && m_activeInlineEditorBox) {
-        CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
-    }
+    CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+    CloseAllFontSubSuggestionLists();
     m_fontSubDraft.rules.emplace_back();
     m_fontSubDirty = true;
-    m_activeFontEditor = {};
-    m_activeInlineEditorBox = nullptr;
     RebuildFontSubRuleList();
 }
 
@@ -4902,21 +5354,11 @@ void MainWindow::OnFontSubMasterEnableChanged(IInspectable const&, RoutedEventAr
 }
 
 void MainWindow::OnFontSubSaveApplyClick(IInspectable const&, RoutedEventArgs const&) {
-    // Flush any active inline chip editor + Windows UI + common style boxes before saving!
-    if (m_activeFontEditor.active && m_activeInlineEditorBox) {
-        CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
-    }
-    m_fontSubDraft.winUi.enabled = ChkWinUiFontEnable().IsChecked().Value();
-    if (m_winUiCardsBuilt) {
-        for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
-            if (m_winUiCards[i].box) {
-                m_fontSubDraft.winUi.fonts[i] = TrimFontName(m_winUiCards[i].box.Text().c_str());
-            }
-        }
-    }
-    m_fontSubDraft.sansSerifFont      = TrimFontName(AsbCommonSans().Text().c_str());
-    m_fontSubDraft.serifFont          = TrimFontName(AsbCommonSerif().Text().c_str());
-    m_fontSubDraft.fixedWidthFont     = TrimFontName(AsbCommonMono().Text().c_str());
+    // Discard any abandoned partial edits on target/fallback pickers while flushing new source entries
+    CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/true);
+    CloseAllFontSubSuggestionLists();
+    RevertUncommittedPersistentFontBoxes();
+    m_fontSubDraft.winUi.enabled      = ChkWinUiFontEnable().IsChecked().Value();
     m_fontSubDraft.commonStyleEnabled = ChkCommonStyleEnable().IsChecked().Value();
     m_fontSubDraft.enabled            = ChkFontSubEnable().IsChecked().Value();
 

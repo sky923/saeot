@@ -408,7 +408,11 @@ static void TestPersistenceResetAndI18n() {
         i18n::TrFmt("cli.fontsub.winui_region_cleared", L"system", L"cjk_jp").find(L"cjk_jp") != std::wstring::npos &&
         i18n::TrFmt("cli.fontsub.common_fallback_toggled", L"Sans-serif", L"OFF").find(L"Sans-serif") != std::wstring::npos &&
         i18n::TrFmt("cli.fontsub.common_region_set", L"Sans-serif", L"cjk_jp", L"Yu Gothic").find(L"Yu Gothic") != std::wstring::npos &&
-        i18n::TrFmt("cli.fontsub.common_region_cleared", L"Sans-serif", L"cjk_jp").find(L"cjk_jp") != std::wstring::npos;
+        i18n::TrFmt("cli.fontsub.common_region_cleared", L"Sans-serif", L"cjk_jp").find(L"cjk_jp") != std::wstring::npos &&
+        i18n::Tr("gui.fontsub.btn.cancel_edit") == L"입력 취소" &&
+        !i18n::Tr("gui.fontsub.btn.cancel_edit_tip").empty() &&
+        i18n::Tr("gui.fontsub.btn.no_replacement") == L"대체 폰트 지정 안함" &&
+        !i18n::Tr("gui.fontsub.btn.no_replacement_tip").empty();
     i18n::SetLanguage(L"en");
     const bool enOk =
         i18n::GetActiveLanguageCode() == L"en" &&
@@ -444,7 +448,11 @@ static void TestPersistenceResetAndI18n() {
         i18n::TrFmt("cli.fontsub.winui_region_cleared", L"system", L"cjk_jp").find(L"cjk_jp") != std::wstring::npos &&
         i18n::TrFmt("cli.fontsub.common_fallback_toggled", L"Sans-serif", L"OFF").find(L"Sans-serif") != std::wstring::npos &&
         i18n::TrFmt("cli.fontsub.common_region_set", L"Sans-serif", L"cjk_jp", L"Yu Gothic").find(L"Yu Gothic") != std::wstring::npos &&
-        i18n::TrFmt("cli.fontsub.common_region_cleared", L"Sans-serif", L"cjk_jp").find(L"cjk_jp") != std::wstring::npos;
+        i18n::TrFmt("cli.fontsub.common_region_cleared", L"Sans-serif", L"cjk_jp").find(L"cjk_jp") != std::wstring::npos &&
+        i18n::Tr("gui.fontsub.btn.cancel_edit") == L"Cancel" &&
+        !i18n::Tr("gui.fontsub.btn.cancel_edit_tip").empty() &&
+        i18n::Tr("gui.fontsub.btn.no_replacement") == L"No Replacement" &&
+        !i18n::Tr("gui.fontsub.btn.no_replacement_tip").empty();
     CHECK(koOk && enOk, "Built-in Korean/English localization (Channels, Hanja label, Release/Beta Terms & TrFmt parity)");
 
     std::wstring tmpLang = std::wstring(tmpDir) + L"saeot_test_ja.lang";
@@ -3837,6 +3845,8 @@ static void TestConcurrencyAndReentrancyHardening() {
             "gui.fontsub.adj.target_redirected", "gui.fontsub.adj.target_cleared", "gui.fontsub.adj.sys_source_override",
             "gui.fontsub.adj.style_partial_custom", "gui.fontsub.adj.style_overridden_winui",
             "gui.fontsub.saved_active_v2", "balloon.fontsub_saved.msg_on_v2",
+            "gui.fontsub.btn.cancel_edit", "gui.fontsub.btn.cancel_edit_tip",
+            "gui.fontsub.btn.no_replacement", "gui.fontsub.btn.no_replacement_tip",
             "gui.fontsub.rule.fallback_sys_default", "gui.fontsub.rule.fallback_sys_default_tip",
             "gui.fontsub.rule.missing_regions_hdr", "gui.fontsub.rule.missing_regions_desc",
             "gui.fontsub.rule.missing_regions_none", "gui.fontsub.rule.region_fallback_sys_hint",

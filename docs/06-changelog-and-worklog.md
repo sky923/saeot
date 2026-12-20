@@ -1886,3 +1886,23 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 144/144 PASS · x86 144/144 PASS** (`[Test 13]` Part 11 엔진/타이틀바/DirectWrite/GDI 4종 회귀 테스트 신규 통과, 0 실패) |
 | **레거시 타이틀바 시각 검증 (`RenderStringToPremulBGRA`)** | `Segoe UI`, `Noto Sans KR Medium`(`Sys=1`/`Sys=0+SymbolsPunct`), `Jetendard`(`Sys=1`), `Consolas`(`Sys=0+SymbolsPunct`) 5종 조건에서 `🚀 😀 ✨ ❤️ ⚠️ ⌨️ ◽` 풀컬러 이모지 및 ` ⌘⌥⌃⇧⌫⏎ ⒶⒷ 🐧` 4종 플랫폼 심볼 균일 렌더링 육안 검증 완료 |
+
+---
+
+## 80. v1.11.2 폰트 교체 대상 폰트 입력란 `입력 취소` · `대체 폰트 지정 안함` 버튼 추가 및 편집 중단 시 연쇄 드롭다운·기존 값 유실 수정 (`2026-12-20`)
+
+### 80.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **대체 대상 폰트 입력란 우측 `입력 취소` · `대체 폰트 지정 안함` 버튼 추가 (전체 3개 탭)** | `폰트군 별 대체 규칙`(1순위 대상 폰트·영역 보완 인라인 편집기), `윈도우 UI 시스템 폰트 교체`(2순위 7종 카드·영역 보완), `공통 스타일 대표 폰트 교체`(3순위 3종 카드·영역 보완)의 모든 대체 대상 폰트 입력란 우측 끝에 **`입력 취소` (`Cancel`)** 및 **`대체 폰트 지정 안함` (`No Replacement`)** 버튼을 배치. `입력 취소` 클릭 시 제안 목록을 접고 원래 적용되어 있던 값을 그대로 유지하며, `대체 폰트 지정 안함` 클릭 시 제안 목록을 접고 대체 폰트를 비워 시스템 기본값으로 복귀. 좁은 창(Compact Tier 0)에서는 버튼 쌍이 다음 줄로 깔끔하게 줄바꿈되어 잘림 0% 유지 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang` |
+| **편집 중단 시 다른 항목 드롭다운 연쇄 활성화 근본 해결 (`GotFocus` 자동 열림 제거 + 중립 포커스 파킹)** | 기존 `GotFocus` 핸들러가 `IsSuggestionListOpen(true)`를 호출해 인라인 편집기 닫기·버튼 숨김·칩 삭제 시 WinUI `FocusManager`가 인접 `AutoSuggestBox`로 포커스를 넘기며 다른 항목의 제안 목록이 자동 열리던 원인을 제거. 제안 목록은 사용자의 명시적 클릭(`PointerPressed`)·타이핑(`TextChanged(UserInput)`)·아래 화살표(`Down`)에서만 열도록 전환하고, `FontSubFocusSink` 중립 포커스 파킹 + `AllowFocusOnInteraction(false)` + 300ms 자동 열림 억제 가드(`m_suppressFontAutoOpenUntilTick`) 및 `IsElementOrDescendantFocused()`(내부 `TextBox` 포커스 판별)를 적용 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp` |
+| **이미 입력된 항목 편집 중단 시 기존 값 보존 (`WirePersistentTargetFontPicker` · `BuildInlineFontEditorControl`)** | `TextChanged`·`SuggestionChosen`·`LostFocus`·칩/탭 전환 시 임시 입력값을 `m_fontSubDraft`에 덮어쓰던 경로를 제거하고 최종 확정을 `QuerySubmitted`(목록 선택 또는 `Enter`) 및 `대체 폰트 지정 안함` 버튼으로 단일화. `PreviewKeyDown`에서 `Escape`를 WinUI `AutoSuggestBox` 내부 텍스트 삭제보다 먼저 가로채 원래 값을 보존하며, 다른 항목 클릭·포커스 이탈·탭 전환 시에도 원래 입력되어 있던 값을 그대로 복원. 인라인 편집기는 `Loaded` 시점에 전체 후보 목록을 열어 기존 값이 있는 칩을 눌러도 바로 전체 목록을 탐색 가능 | `src/ui/MainWindow.xaml.cpp` |
+| **버전 업(`v1.11.2`) · 다국어 검증 테스트 추가 · 문서/IO 최신화** | `CMakeLists.txt` 및 4종 `.rc` 버전 `1.11.2` 반영, `tests/saeot_tests.cpp`에 신규 4종 i18n 키(`gui.fontsub.btn.cancel_edit*`, `gui.fontsub.btn.no_replacement*`) 한/영 및 외부 `.lang` 팩 검증 추가, 문서·`.io` 버전 최신화 | `CMakeLists.txt`, `src/**/*.rc`, `tests/saeot_tests.cpp`, `README.md`, `README.ko.md`, `docs/05-build-and-deployment.md`, `docs/06-changelog-and-worklog.md`, `docs-site/*` |
+
+### 80.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 144/144 PASS · x86 144/144 PASS** (신규 KO/EN 및 `.lang` 4종 키 검증 포함, 0 실패) |
+| **WinUI 3 인터랙티브 자동화 & 시각 검증 (`--standalone-preview --demo-showcase`)** | Common Style 탭(`입력 취소` 원복 · `Serif→Mono` 편집 중단 원복 · `Escape` 원복 · `대체 폰트 지정 안함` 비우기 · 연쇄 드롭다운 0건), Tab 1 인라인 대상 폰트 편집기(클릭 즉시 제안 목록 오픈 · `입력 취소` 원복 · 다른 칩 클릭 중단 시 원복 · `대체 폰트 지정 안함` 비우기 · 연쇄 드롭다운 0건), KO/EN × 라이트/다크 × 와이드/좁은 창(Tier 0) 및 WinUI 탭 레이아웃 전수 육안 확인 완료 |

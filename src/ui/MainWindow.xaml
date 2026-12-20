@@ -953,26 +953,30 @@
                                                 Background="{ThemeResource SaeotSubtleSurface}"
                                                 BorderBrush="{ThemeResource SaeotCardBorder}">
                                             <StackPanel Spacing="8">
-                                                <Grid ColumnSpacing="8">
+                                                <TextBlock x:Name="LblCommonSans" FontSize="13" FontWeight="SemiBold"
+                                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <Grid x:Name="GridCommonSansInput" ColumnSpacing="6" RowSpacing="6">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition x:Name="ColCommonSansActions" Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock x:Name="LblCommonSans" Grid.Column="0" FontSize="13" FontWeight="SemiBold"
-                                                               TextWrapping="Wrap" VerticalAlignment="Center" />
-                                                    <Button x:Name="BtnClearCommonSans" Grid.Column="1" Content="×"
-                                                            Padding="8,2" MinWidth="28" Height="28" FontSize="12"
-                                                            Click="OnClearCommonSansClick" Visibility="Collapsed" />
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                    </Grid.RowDefinitions>
+                                                    <AutoSuggestBox x:Name="AsbCommonSans" Grid.Row="0" Grid.Column="0"
+                                                                    HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                                                    TextMemberPath="Name"
+                                                                    MaxSuggestionListHeight="320"
+                                                                    ItemTemplate="{StaticResource FontSuggestionItemTemplate}" />
+                                                    <StackPanel x:Name="PanelCommonSansActions" Grid.Row="0" Grid.Column="1"
+                                                                Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                        <Button x:Name="BtnCancelCommonSans" Padding="10,4" MinWidth="0" MinHeight="32"
+                                                                FontSize="12" IsTabStop="False" IsEnabled="False" />
+                                                        <Button x:Name="BtnNoneCommonSans" Padding="10,4" MinWidth="0" MinHeight="32"
+                                                                FontSize="12" IsTabStop="False" IsEnabled="False" />
+                                                    </StackPanel>
                                                 </Grid>
-                                                <AutoSuggestBox x:Name="AsbCommonSans" HorizontalAlignment="Stretch"
-                                                                TextMemberPath="Name"
-                                                                MaxSuggestionListHeight="320"
-                                                                ItemTemplate="{StaticResource FontSuggestionItemTemplate}"
-                                                                TextChanged="OnCommonSansTextChanged"
-                                                                SuggestionChosen="OnCommonSansSuggestionChosen"
-                                                                QuerySubmitted="OnCommonSansQuerySubmitted"
-                                                                GotFocus="OnCommonSansGotFocus"
-                                                                LostFocus="OnCommonSansLostFocus" />
                                                 <Border x:Name="BorderPreviewCommonSans" CornerRadius="6" Padding="12,8" BorderThickness="1"
                                                         Background="{ThemeResource SaeotCardBackground}"
                                                         BorderBrush="{ThemeResource SaeotCardBorder}">
@@ -991,26 +995,30 @@
                                                 Background="{ThemeResource SaeotSubtleSurface}"
                                                 BorderBrush="{ThemeResource SaeotCardBorder}">
                                             <StackPanel Spacing="8">
-                                                <Grid ColumnSpacing="8">
+                                                <TextBlock x:Name="LblCommonSerif" FontSize="13" FontWeight="SemiBold"
+                                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <Grid x:Name="GridCommonSerifInput" ColumnSpacing="6" RowSpacing="6">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition x:Name="ColCommonSerifActions" Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock x:Name="LblCommonSerif" Grid.Column="0" FontSize="13" FontWeight="SemiBold"
-                                                               TextWrapping="Wrap" VerticalAlignment="Center" />
-                                                    <Button x:Name="BtnClearCommonSerif" Grid.Column="1" Content="×"
-                                                            Padding="8,2" MinWidth="28" Height="28" FontSize="12"
-                                                            Click="OnClearCommonSerifClick" Visibility="Collapsed" />
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                    </Grid.RowDefinitions>
+                                                    <AutoSuggestBox x:Name="AsbCommonSerif" Grid.Row="0" Grid.Column="0"
+                                                                    HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                                                    TextMemberPath="Name"
+                                                                    MaxSuggestionListHeight="320"
+                                                                    ItemTemplate="{StaticResource FontSuggestionItemTemplate}" />
+                                                    <StackPanel x:Name="PanelCommonSerifActions" Grid.Row="0" Grid.Column="1"
+                                                                Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                        <Button x:Name="BtnCancelCommonSerif" Padding="10,4" MinWidth="0" MinHeight="32"
+                                                                FontSize="12" IsTabStop="False" IsEnabled="False" />
+                                                        <Button x:Name="BtnNoneCommonSerif" Padding="10,4" MinWidth="0" MinHeight="32"
+                                                                FontSize="12" IsTabStop="False" IsEnabled="False" />
+                                                    </StackPanel>
                                                 </Grid>
-                                                <AutoSuggestBox x:Name="AsbCommonSerif" HorizontalAlignment="Stretch"
-                                                                TextMemberPath="Name"
-                                                                MaxSuggestionListHeight="320"
-                                                                ItemTemplate="{StaticResource FontSuggestionItemTemplate}"
-                                                                TextChanged="OnCommonSerifTextChanged"
-                                                                SuggestionChosen="OnCommonSerifSuggestionChosen"
-                                                                QuerySubmitted="OnCommonSerifQuerySubmitted"
-                                                                GotFocus="OnCommonSerifGotFocus"
-                                                                LostFocus="OnCommonSerifLostFocus" />
                                                 <Border x:Name="BorderPreviewCommonSerif" CornerRadius="6" Padding="12,8" BorderThickness="1"
                                                         Background="{ThemeResource SaeotCardBackground}"
                                                         BorderBrush="{ThemeResource SaeotCardBorder}">
@@ -1029,26 +1037,30 @@
                                                 Background="{ThemeResource SaeotSubtleSurface}"
                                                 BorderBrush="{ThemeResource SaeotCardBorder}">
                                             <StackPanel Spacing="8">
-                                                <Grid ColumnSpacing="8">
+                                                <TextBlock x:Name="LblCommonMono" FontSize="13" FontWeight="SemiBold"
+                                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <Grid x:Name="GridCommonMonoInput" ColumnSpacing="6" RowSpacing="6">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition x:Name="ColCommonMonoActions" Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock x:Name="LblCommonMono" Grid.Column="0" FontSize="13" FontWeight="SemiBold"
-                                                               TextWrapping="Wrap" VerticalAlignment="Center" />
-                                                    <Button x:Name="BtnClearCommonMono" Grid.Column="1" Content="×"
-                                                            Padding="8,2" MinWidth="28" Height="28" FontSize="12"
-                                                            Click="OnClearCommonMonoClick" Visibility="Collapsed" />
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                    </Grid.RowDefinitions>
+                                                    <AutoSuggestBox x:Name="AsbCommonMono" Grid.Row="0" Grid.Column="0"
+                                                                    HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                                                    TextMemberPath="Name"
+                                                                    MaxSuggestionListHeight="320"
+                                                                    ItemTemplate="{StaticResource FontSuggestionItemTemplate}" />
+                                                    <StackPanel x:Name="PanelCommonMonoActions" Grid.Row="0" Grid.Column="1"
+                                                                Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                        <Button x:Name="BtnCancelCommonMono" Padding="10,4" MinWidth="0" MinHeight="32"
+                                                                FontSize="12" IsTabStop="False" IsEnabled="False" />
+                                                        <Button x:Name="BtnNoneCommonMono" Padding="10,4" MinWidth="0" MinHeight="32"
+                                                                FontSize="12" IsTabStop="False" IsEnabled="False" />
+                                                    </StackPanel>
                                                 </Grid>
-                                                <AutoSuggestBox x:Name="AsbCommonMono" HorizontalAlignment="Stretch"
-                                                                TextMemberPath="Name"
-                                                                MaxSuggestionListHeight="320"
-                                                                ItemTemplate="{StaticResource FontSuggestionItemTemplate}"
-                                                                TextChanged="OnCommonMonoTextChanged"
-                                                                SuggestionChosen="OnCommonMonoSuggestionChosen"
-                                                                QuerySubmitted="OnCommonMonoQuerySubmitted"
-                                                                GotFocus="OnCommonMonoGotFocus"
-                                                                LostFocus="OnCommonMonoLostFocus" />
                                                 <Border x:Name="BorderPreviewCommonMono" CornerRadius="6" Padding="12,8" BorderThickness="1"
                                                         Background="{ThemeResource SaeotCardBackground}"
                                                         BorderBrush="{ThemeResource SaeotCardBorder}">
@@ -1100,6 +1112,9 @@
                                 <TextBlock x:Name="LblFontSubSaveStatus" FontSize="11.5" TextWrapping="Wrap"
                                            Foreground="{ThemeResource SaeotMutedText}" />
                             </StackPanel>
+                            <!-- Zero-size neutral focus sink outside ScrollViewer so cancelling/clearing a font picker never scrolls or bounces focus into another AutoSuggestBox -->
+                            <ContentControl x:Name="FontSubFocusSink" Grid.Column="1" Width="0" Height="0"
+                                            IsTabStop="False" UseSystemFocusVisuals="False" />
                         </Grid>
                     </Border>
                 </Grid>

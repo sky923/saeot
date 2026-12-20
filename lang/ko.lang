@@ -129,3 +129,7 @@ gui.fontsub.slot.fallback_sys_default=미지정·미지원 문자 영역은 시�
 gui.fontsub.slot.missing_regions_hdr=이 폰트로 렌더링할 수 없는 주요 문자 영역 (%zu개)
 gui.fontsub.slot.missing_regions_none=✓ 이 폰트가 주요 문자 영역(영문·유럽어·한글·일본어·중국어·기호)을 모두 지원합니다.
 gui.fontsub.slot.region_fallback_sys_hint=비어 있음 — 시스템 UI 기본 폰트로 렌더링
+gui.fontsub.btn.cancel_edit=입력 취소
+gui.fontsub.btn.cancel_edit_tip=폰트 목록을 접고 원래 입력되어 적용되었던 폰트를 유지합니다 (Esc)
+gui.fontsub.btn.no_replacement=대체 폰트 지정 안함
+gui.fontsub.btn.no_replacement_tip=폰트 목록을 접고 입력 중인 대체 폰트를 비워 시스템 기본값을 사용합니다
