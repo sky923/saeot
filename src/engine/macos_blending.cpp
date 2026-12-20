@@ -138,4 +138,25 @@ void MacOSGammaBlender::BlendPremultipliedBGRA(uint8_t* dstBGRA, uint8_t srcB, u
     dstBGRA[3] = static_cast<uint8_t>(outA);
 }
 
+void MacOSGammaBlender::BlendPremultipliedBGRAOverOpaque(uint8_t* dstBGRA, uint8_t srcB, uint8_t srcG, uint8_t srcR, uint8_t srcA) const noexcept {
+    if (srcA == 0) return;
+    if (srcA == 255) {
+        dstBGRA[0] = srcB;
+        dstBGRA[1] = srcG;
+        dstBGRA[2] = srcR;
+        dstBGRA[3] = 255;
+        return;
+    }
+
+    const uint32_t invA = 255u - srcA;
+    uint32_t outB = srcB + ((static_cast<uint32_t>(dstBGRA[0]) * invA + 127u) / 255u);
+    uint32_t outG = srcG + ((static_cast<uint32_t>(dstBGRA[1]) * invA + 127u) / 255u);
+    uint32_t outR = srcR + ((static_cast<uint32_t>(dstBGRA[2]) * invA + 127u) / 255u);
+
+    dstBGRA[0] = static_cast<uint8_t>(outB > 255u ? 255u : outB);
+    dstBGRA[1] = static_cast<uint8_t>(outG > 255u ? 255u : outG);
+    dstBGRA[2] = static_cast<uint8_t>(outR > 255u ? 255u : outR);
+    dstBGRA[3] = 255;
+}
+
 } // namespace saeot

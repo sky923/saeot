@@ -27,6 +27,8 @@ using FnD2D1CreateFactory        = HRESULT(WINAPI*)(D2D1_FACTORY_TYPE, REFIID, c
 using FnD2D1CreateDevice         = HRESULT(WINAPI*)(IDXGIDevice*, const D2D1_CREATION_PROPERTIES*, ID2D1Device**);
 using FnD2D1CreateDeviceContext  = HRESULT(WINAPI*)(IDXGISurface*, const D2D1_CREATION_PROPERTIES*, ID2D1DeviceContext**);
 using FnSetTextAntialiasMode     = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, D2D1_TEXT_ANTIALIAS_MODE);
+using FnD2DDrawText              = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, const WCHAR*, UINT32, IDWriteTextFormat*, const D2D1_RECT_F*, ID2D1Brush*, D2D1_DRAW_TEXT_OPTIONS, DWRITE_MEASURING_MODE);
+using FnD2DDrawTextLayout        = void(STDMETHODCALLTYPE*)(ID2D1RenderTarget*, D2D1_POINT_2F, IDWriteTextLayout*, ID2D1Brush*, D2D1_DRAW_TEXT_OPTIONS);
 using FnCreateHwndRT             = HRESULT(STDMETHODCALLTYPE*)(ID2D1Factory*, const D2D1_RENDER_TARGET_PROPERTIES*, const D2D1_HWND_RENDER_TARGET_PROPERTIES*, ID2D1HwndRenderTarget**);
 using FnCreateDxgiRT             = HRESULT(STDMETHODCALLTYPE*)(ID2D1Factory*, IDXGISurface*, const D2D1_RENDER_TARGET_PROPERTIES*, ID2D1RenderTarget**);
 using FnCreateDcRT               = HRESULT(STDMETHODCALLTYPE*)(ID2D1Factory*, const D2D1_RENDER_TARGET_PROPERTIES*, ID2D1DCRenderTarget**);
@@ -54,12 +56,16 @@ static void* g_targetDevCreateDevCtx   = nullptr;
 static std::atomic<bool> g_d2dFactoryHooked{false};
 static std::atomic<bool> g_d2dDeviceHooked{false};
 
-// Support up to 4 distinct ID2D1RenderTarget::SetTextAntialiasMode vtable implementations
-// (e.g. DCRT, HwndRT, DeviceContext) cleanly without needing runtime codegen.
-static constexpr size_t kMaxSetTextAASlots = 4;
+// Support up to 8 distinct ID2D1RenderTarget vtable implementations
+// (DCRT, HwndRT, DxgiRT, BitmapRT, DeviceContext) for SetTextAntialiasMode, DrawText & DrawTextLayout.
+static constexpr size_t kMaxSetTextAASlots = 8;
 static std::mutex g_setTextAAMutex;
 static void* g_targetSetTextAA[kMaxSetTextAASlots]{};
 static FnSetTextAntialiasMode g_origSetTextAA[kMaxSetTextAASlots]{};
+static void* g_targetDrawText[kMaxSetTextAASlots]{};
+static FnD2DDrawText g_origDrawText[kMaxSetTextAASlots]{};
+static void* g_targetDrawTextLayout[kMaxSetTextAASlots]{};
+static FnD2DDrawTextLayout g_origDrawTextLayout[kMaxSetTextAASlots]{};
 
 static void Dispatch_SetTextAntialiasMode(size_t slot, ID2D1RenderTarget* self, D2D1_TEXT_ANTIALIAS_MODE mode) {
     if (GetHookState().IsD2DActive()) {
@@ -79,44 +85,112 @@ static void Dispatch_SetTextAntialiasMode(size_t slot, ID2D1RenderTarget* self, 
     }
 }
 
-static void STDMETHODCALLTYPE Hook_SetTextAA_0(ID2D1RenderTarget* s, D2D1_TEXT_ANTIALIAS_MODE m) { Dispatch_SetTextAntialiasMode(0, s, m); }
-static void STDMETHODCALLTYPE Hook_SetTextAA_1(ID2D1RenderTarget* s, D2D1_TEXT_ANTIALIAS_MODE m) { Dispatch_SetTextAntialiasMode(1, s, m); }
-static void STDMETHODCALLTYPE Hook_SetTextAA_2(ID2D1RenderTarget* s, D2D1_TEXT_ANTIALIAS_MODE m) { Dispatch_SetTextAntialiasMode(2, s, m); }
-static void STDMETHODCALLTYPE Hook_SetTextAA_3(ID2D1RenderTarget* s, D2D1_TEXT_ANTIALIAS_MODE m) { Dispatch_SetTextAntialiasMode(3, s, m); }
+static inline D2D1_DRAW_TEXT_OPTIONS EnableColorFontIfEligible(
+    ID2D1RenderTarget* self, D2D1_DRAW_TEXT_OPTIONS options) noexcept
+{
+    if (self && (options & D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) == 0 &&
+        GetHookState().IsD2DActive() &&
+        GetHookState().GetEffectiveConfig().enableColorEmoji != 0 &&
+        self->GetPixelFormat().format != DXGI_FORMAT_A8_UNORM) {
+        return static_cast<D2D1_DRAW_TEXT_OPTIONS>(options | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    }
+    return options;
+}
+
+static void Dispatch_D2DDrawText(
+    size_t slot, ID2D1RenderTarget* self,
+    const WCHAR* string, UINT32 stringLength, IDWriteTextFormat* textFormat,
+    const D2D1_RECT_F* layoutRect, ID2D1Brush* defaultFillBrush,
+    D2D1_DRAW_TEXT_OPTIONS options, DWRITE_MEASURING_MODE measuringMode)
+{
+    options = EnableColorFontIfEligible(self, options);
+    if (g_origDrawText[slot]) {
+        g_origDrawText[slot](self, string, stringLength, textFormat, layoutRect, defaultFillBrush, options, measuringMode);
+    }
+}
+
+static void Dispatch_D2DDrawTextLayout(
+    size_t slot, ID2D1RenderTarget* self,
+    D2D1_POINT_2F origin, IDWriteTextLayout* textLayout,
+    ID2D1Brush* defaultFillBrush, D2D1_DRAW_TEXT_OPTIONS options)
+{
+    options = EnableColorFontIfEligible(self, options);
+    if (g_origDrawTextLayout[slot]) {
+        g_origDrawTextLayout[slot](self, origin, textLayout, defaultFillBrush, options);
+    }
+}
+
+#define SAEOT_D2D_RT_THUNKS(N) \
+    static void STDMETHODCALLTYPE Hook_SetTextAA_##N(ID2D1RenderTarget* s, D2D1_TEXT_ANTIALIAS_MODE m) { Dispatch_SetTextAntialiasMode(N, s, m); } \
+    static void STDMETHODCALLTYPE Hook_D2DDrawText_##N(ID2D1RenderTarget* s, const WCHAR* st, UINT32 l, IDWriteTextFormat* tf, const D2D1_RECT_F* r, ID2D1Brush* b, D2D1_DRAW_TEXT_OPTIONS o, DWRITE_MEASURING_MODE mm) { Dispatch_D2DDrawText(N, s, st, l, tf, r, b, o, mm); } \
+    static void STDMETHODCALLTYPE Hook_D2DDrawTextLayout_##N(ID2D1RenderTarget* s, D2D1_POINT_2F pt, IDWriteTextLayout* tl, ID2D1Brush* b, D2D1_DRAW_TEXT_OPTIONS o) { Dispatch_D2DDrawTextLayout(N, s, pt, tl, b, o); }
+
+SAEOT_D2D_RT_THUNKS(0)
+SAEOT_D2D_RT_THUNKS(1)
+SAEOT_D2D_RT_THUNKS(2)
+SAEOT_D2D_RT_THUNKS(3)
+SAEOT_D2D_RT_THUNKS(4)
+SAEOT_D2D_RT_THUNKS(5)
+SAEOT_D2D_RT_THUNKS(6)
+SAEOT_D2D_RT_THUNKS(7)
+#undef SAEOT_D2D_RT_THUNKS
 
 static void* const kSetTextAADetours[kMaxSetTextAASlots] = {
-    reinterpret_cast<void*>(&Hook_SetTextAA_0),
-    reinterpret_cast<void*>(&Hook_SetTextAA_1),
-    reinterpret_cast<void*>(&Hook_SetTextAA_2),
-    reinterpret_cast<void*>(&Hook_SetTextAA_3),
+    reinterpret_cast<void*>(&Hook_SetTextAA_0), reinterpret_cast<void*>(&Hook_SetTextAA_1),
+    reinterpret_cast<void*>(&Hook_SetTextAA_2), reinterpret_cast<void*>(&Hook_SetTextAA_3),
+    reinterpret_cast<void*>(&Hook_SetTextAA_4), reinterpret_cast<void*>(&Hook_SetTextAA_5),
+    reinterpret_cast<void*>(&Hook_SetTextAA_6), reinterpret_cast<void*>(&Hook_SetTextAA_7),
 };
+static void* const kDrawTextDetours[kMaxSetTextAASlots] = {
+    reinterpret_cast<void*>(&Hook_D2DDrawText_0), reinterpret_cast<void*>(&Hook_D2DDrawText_1),
+    reinterpret_cast<void*>(&Hook_D2DDrawText_2), reinterpret_cast<void*>(&Hook_D2DDrawText_3),
+    reinterpret_cast<void*>(&Hook_D2DDrawText_4), reinterpret_cast<void*>(&Hook_D2DDrawText_5),
+    reinterpret_cast<void*>(&Hook_D2DDrawText_6), reinterpret_cast<void*>(&Hook_D2DDrawText_7),
+};
+static void* const kDrawTextLayoutDetours[kMaxSetTextAASlots] = {
+    reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_0), reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_1),
+    reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_2), reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_3),
+    reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_4), reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_5),
+    reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_6), reinterpret_cast<void*>(&Hook_D2DDrawTextLayout_7),
+};
+
+template <typename FnType>
+static bool QueueHookRtSlotLocked(
+    void* fnPtr,
+    void* (&targets)[kMaxSetTextAASlots],
+    FnType (&origs)[kMaxSetTextAASlots],
+    void* const (&detours)[kMaxSetTextAASlots])
+{
+    if (!fnPtr) return false;
+    size_t freeSlot = kMaxSetTextAASlots;
+    for (size_t i = 0; i < kMaxSetTextAASlots; ++i) {
+        if (targets[i] == fnPtr) return false;
+        if (!targets[i] && freeSlot == kMaxSetTextAASlots) freeSlot = i;
+    }
+    if (freeSlot >= kMaxSetTextAASlots) return false;
+    if (MH_CreateHook(fnPtr, detours[freeSlot], reinterpret_cast<void**>(&origs[freeSlot])) == MH_OK) {
+        if (MH_QueueEnableHook(fnPtr) == MH_OK) {
+            targets[freeSlot] = fnPtr;
+            return true;
+        }
+    }
+    return false;
+}
 
 static void ConfigureAndHookRenderTarget(ID2D1RenderTarget* rt) {
     if (!rt) return;
 
-    // Hook ID2D1RenderTarget::SetTextAntialiasMode (verified SDK slot 34) for this concrete vtable!
+    // Hook verified Windows 11 SDK 10.0.26100.0 d2d1.h ID2D1RenderTarget slots:
+    //   slot 27 = DrawText, slot 28 = DrawTextLayout, slot 34 = SetTextAntialiasMode
     void** vtbl = *reinterpret_cast<void***>(rt);
-    void* fnSetAA = vtbl ? vtbl[34] : nullptr;
-    if (fnSetAA) {
+    if (vtbl) {
         std::lock_guard<std::mutex> lock(g_setTextAAMutex);
-        bool already = false;
-        size_t freeSlot = kMaxSetTextAASlots;
-        for (size_t i = 0; i < kMaxSetTextAASlots; ++i) {
-            if (g_targetSetTextAA[i] == fnSetAA) {
-                already = true;
-                break;
-            }
-            if (!g_targetSetTextAA[i] && freeSlot == kMaxSetTextAASlots) {
-                freeSlot = i;
-            }
-        }
-        if (!already && freeSlot < kMaxSetTextAASlots) {
-            if (MH_CreateHook(fnSetAA, kSetTextAADetours[freeSlot],
-                              reinterpret_cast<void**>(&g_origSetTextAA[freeSlot])) == MH_OK) {
-                if (MH_EnableHook(fnSetAA) == MH_OK) {
-                    g_targetSetTextAA[freeSlot] = fnSetAA;
-                }
-            }
+        bool queuedAny = false;
+        queuedAny |= QueueHookRtSlotLocked(vtbl[34], g_targetSetTextAA,      g_origSetTextAA,      kSetTextAADetours);
+        queuedAny |= QueueHookRtSlotLocked(vtbl[27], g_targetDrawText,       g_origDrawText,       kDrawTextDetours);
+        queuedAny |= QueueHookRtSlotLocked(vtbl[28], g_targetDrawTextLayout, g_origDrawTextLayout, kDrawTextLayoutDetours);
+        if (queuedAny) {
+            MH_ApplyQueued();
         }
     }
 
@@ -336,6 +410,10 @@ void UninstallDirect2DHooks() {
     {
         std::lock_guard<std::mutex> lock(g_setTextAAMutex);
         for (size_t i = 0; i < kMaxSetTextAASlots; ++i) {
+            rem(g_targetDrawTextLayout[i]);
+            g_origDrawTextLayout[i] = nullptr;
+            rem(g_targetDrawText[i]);
+            g_origDrawText[i] = nullptr;
             rem(g_targetSetTextAA[i]);
             g_origSetTextAA[i] = nullptr;
         }

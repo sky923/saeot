@@ -7,6 +7,7 @@
 #include "../engine/macos_color_emoji.h"
 
 #include <usp10.h>
+#include <uxtheme.h>
 #include "saeot_hook_api.h"
 
 #include <algorithm>
@@ -59,6 +60,9 @@ using FnSystemParametersInfoA      = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT);
 using FnSystemParametersInfoForDpi = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
 using FnGetThemeSysFont            = HRESULT(WINAPI*)(HANDLE, int, LOGFONTW*);
 using FnGetThemeFont               = HRESULT(WINAPI*)(HANDLE, HDC, int, int, int, LOGFONTW*);
+using FnGetThemeColor              = HRESULT(WINAPI*)(HANDLE, int, int, int, COLORREF*);
+using FnDrawThemeTextEx            = HRESULT(WINAPI*)(HTHEME, HDC, int, int, LPCWSTR, int, DWORD, LPRECT, const DTTOPTS*);
+using FnDrawThemeText              = HRESULT(WINAPI*)(HTHEME, HDC, int, int, LPCWSTR, int, DWORD, DWORD, LPCRECT);
 
 static FnExtTextOutW         g_origExtTextOutW_Full      = nullptr;
 static FnExtTextOutA         g_origExtTextOutA_Full      = nullptr;
@@ -107,6 +111,11 @@ static FnSystemParametersInfoA      g_origSystemParametersInfoA      = nullptr;
 static FnSystemParametersInfoForDpi g_origSystemParametersInfoForDpi = nullptr;
 static FnGetThemeSysFont            g_origGetThemeSysFont            = nullptr;
 static FnGetThemeFont               g_origGetThemeFont               = nullptr;
+static FnGetThemeColor              g_pGetThemeColor                 = nullptr;
+static FnDrawThemeTextEx            g_origDrawThemeTextEx            = nullptr;
+static FnDrawThemeText              g_origDrawThemeText              = nullptr;
+static thread_local int             t_drawThemeTextDepth             = 0;
+static thread_local bool            t_inCompositedThemeText          = false;
 
 static void* g_targetExtTextOutW_Full      = nullptr;
 static void* g_targetExtTextOutA_Full      = nullptr;
@@ -155,6 +164,8 @@ static void* g_targetSystemParametersInfoA      = nullptr;
 static void* g_targetSystemParametersInfoForDpi = nullptr;
 static void* g_targetGetThemeSysFont            = nullptr;
 static void* g_targetGetThemeFont               = nullptr;
+static void* g_targetDrawThemeTextEx            = nullptr;
+static void* g_targetDrawThemeText              = nullptr;
 
 // Process-lifetime substituted stock HFONT cache (for GetStockObject(DEFAULT_GUI_FONT/SYSTEM_FONT/ANSI_*_FONT)).
 // Retired handles stay alive until UninstallGdiHooks() because Win32 callers treat stock objects as immortal!
@@ -2075,7 +2086,7 @@ static bool RenderGdiTextCore_Impl(
             isPremulArgbSurface = true;
         } else if (!hasOpaqueFill && anyNonZeroAlpha && (anyPartialAlpha || anyZeroAlpha)) {
             isPremulArgbSurface = true;
-        } else if (!anyNonZeroAlpha) {
+        } else if (!anyNonZeroAlpha && !t_inCompositedThemeText) {
             preserveZeroAlphaXrgb = true;
         }
     }
@@ -2153,12 +2164,22 @@ static bool RenderGdiTextCore_Impl(
                 uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 4;
                 if (g.isColorBgra) {
                     const uint8_t* bgra = srcRow + static_cast<size_t>(col) * 4;
-                    blender->BlendPremultipliedBGRA(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
+                    if (isPremulArgbSurface) {
+                        blender->BlendPremultipliedBGRA(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
+                    } else {
+                        blender->BlendPremultipliedBGRAOverOpaque(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
+                    }
+                } else if (isPremulArgbSurface) {
+                    if (g.isLcd) {
+                        const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
+                        const uint8_t avgCov = static_cast<uint8_t>((static_cast<uint32_t>(rgb[0]) + rgb[1] + rgb[2] + 1u) / 3u);
+                        blender->BlendGrayscalePremulBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, avgCov);
+                    } else {
+                        blender->BlendGrayscalePremulBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
+                    }
                 } else if (g.isLcd) {
                     const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
                     blender->BlendLcdBGRA(dstPx, fgR, fgG, fgB, rgb[0], rgb[1], rgb[2]);
-                } else if (isPremulArgbSurface) {
-                    blender->BlendGrayscalePremulBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
                 } else {
                     blender->BlendGrayscaleBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
                 }
@@ -4357,12 +4378,185 @@ static HRESULT WINAPI Hook_GetThemeFont(HANDLE hTheme, HDC hdc, int iPartId, int
     return hr;
 }
 
+// ============================================================================
+// UxTheme DrawThemeTextEx / DrawThemeText Color Emoji Preservation Hooks
+// Windows uxtheme.dll implements DTT_COMPOSITED (and CompositedWindow::Window)
+// text by drawing white text onto a temporary black mask DIB and re-tinting the
+// entire mask with solid crText — flattening full-color emojis in Explorer /
+// Common File Dialog Breadcrumb Bars (ToolbarWindow32), Search Boxes (DirectUI),
+// Ribbons, and Task Dialogs into monochrome silhouettes!
+// When the string contains color emojis (and has no glow/shadow/border/callback/
+// calcrect/modifystring flags), rendering directly via DrawTextExW preserves
+// 100% exact theme font, theme color, layout flags, premultiplied ARGB alpha,
+// AND vibrant full-color emojis + Saeot Symbols!
+// ============================================================================
+struct ScopedThemeTextGuards {
+    bool prevComposited = false;
+    ScopedThemeTextGuards(bool composited) noexcept : prevComposited(t_inCompositedThemeText) {
+        ++t_drawThemeTextDepth;
+        t_inCompositedThemeText = composited;
+    }
+    ~ScopedThemeTextGuards() noexcept {
+        t_inCompositedThemeText = prevComposited;
+        --t_drawThemeTextDepth;
+    }
+};
+
+static bool TryRenderThemeTextWithColorEmoji(
+    HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
+    LPCWSTR pszText, int cchText, DWORD dwTextFlags,
+    const RECT* pRect, const DTTOPTS* pOptions, DWORD legacyFlags2)
+{
+    if (t_drawThemeTextDepth > 0 || ReentrancyGuard::IsInsideHook()) return false;
+    if (!hTheme || !hdc || !pRect) return false;
+    if ((dwTextFlags & (DT_CALCRECT | DT_MODIFYSTRING)) != 0) return false;
+
+    auto& state = GetHookState();
+    if (!state.IsGdiActive()) return false;
+    const SaeotConfig cfg = state.GetEffectiveConfig();
+
+    DWORD optFlags = 0;
+    bool isCompositedCallback = false;
+    if (pOptions) {
+        if (pOptions->dwSize < offsetof(DTTOPTS, fApplyOverlay)) return false;
+        optFlags = pOptions->dwFlags;
+        if ((optFlags & DTT_CALCRECT) != 0) return false;
+        if ((optFlags & DTT_SHADOWTYPE) != 0 && pOptions->iTextShadowType != 0) return false;
+        if ((optFlags & DTT_BORDERSIZE) != 0 && pOptions->iBorderSize > 0) return false;
+        if ((optFlags & DTT_GLOWSIZE) != 0 &&
+            pOptions->dwSize >= offsetof(DTTOPTS, iGlowSize) + sizeof(pOptions->iGlowSize) &&
+            pOptions->iGlowSize > 0) {
+            return false;
+        }
+        if ((optFlags & DTT_CALLBACK) != 0) {
+            // Non-composited DTT_CALLBACK draws directly onto hdc (our GDI hooks already handle it).
+            // Composited DTT_CALLBACK (e.g. Explorer / Common File Dialog Search Box in explorerframe.dll!)
+            // routes the callback through uxtheme's monochrome black-on-white mask DIB, stripping color
+            // from emojis even when pszText is empty and the real text lives inside lParam!
+            if ((optFlags & DTT_COMPOSITED) == 0 ||
+                cfg.enableColorEmoji == 0 ||
+                pOptions->dwSize < sizeof(DTTOPTS) ||
+                pOptions->pfnDrawTextCallback == nullptr) {
+                return false;
+            }
+            isCompositedCallback = true;
+        }
+    }
+
+    int actualLen = 0;
+    if (!isCompositedCallback) {
+        if (!pszText) return false;
+        actualLen = (cchText < 0)
+            ? static_cast<int>(wcsnlen(pszText, 4096))
+            : std::min<int>(cchText, 4096);
+        if (actualLen <= 0) return false;
+        const bool hasEmoji = (cfg.enableColorEmoji != 0) && RunContainsAnyEmoji(pszText, actualLen);
+        const bool hasSaeot = RunContainsAnySaeotSymbol(pszText, actualLen);
+        if (!hasEmoji && !hasSaeot) {
+            return false;
+        }
+    }
+
+    const int effState = (pOptions && (optFlags & DTT_STATEID)) ? pOptions->iStateId : iStateId;
+    COLORREF crText = CLR_INVALID;
+    if (pOptions && (optFlags & DTT_TEXTCOLOR)) {
+        crText = pOptions->crText;
+    } else if (!pOptions && (legacyFlags2 & DTT_GRAYED) != 0) {
+        crText = GetSysColor(COLOR_GRAYTEXT);
+    } else if (g_pGetThemeColor) {
+        const int colorProp = (pOptions && (optFlags & DTT_COLORPROP)) ? pOptions->iColorPropId : 3803 /*TMT_TEXTCOLOR*/;
+        COLORREF themeCol = 0;
+        if (SUCCEEDED(g_pGetThemeColor(hTheme, iPartId, effState, colorProp, &themeCol))) {
+            crText = themeCol;
+        }
+    }
+    if (crText == CLR_INVALID) {
+        crText = GetTextColor(hdc);
+    }
+
+    HFONT tempFont = nullptr;
+    HGDIOBJ oldFont = nullptr;
+    if (pOptions && (optFlags & DTT_FONTPROP) && g_origGetThemeFont) {
+        LOGFONTW lf{};
+        if (SUCCEEDED(Hook_GetThemeFont(hTheme, hdc, iPartId, effState, pOptions->iFontPropId, &lf)) &&
+            lf.lfFaceName[0] != L'\0') {
+            tempFont = CreateFontIndirectW(&lf);
+            if (tempFont) {
+                oldFont = SelectObject(hdc, tempFont);
+            }
+        }
+    }
+
+    const bool isComposited = (pOptions && (optFlags & DTT_COMPOSITED) != 0);
+    RECT drawRc = *pRect;
+    bool handled = false;
+    if (isCompositedCallback) {
+        const int savedDc = SaveDC(hdc);
+        IntersectClipRect(hdc, pRect->left, pRect->top, pRect->right, pRect->bottom);
+        SetTextColor(hdc, crText);
+        SetBkMode(hdc, TRANSPARENT);
+        {
+            ScopedThemeTextGuards themeGuard(true);
+            pOptions->pfnDrawTextCallback(
+                hdc,
+                const_cast<LPWSTR>(pszText ? pszText : L""),
+                cchText,
+                &drawRc,
+                dwTextFlags,
+                pOptions->lParam);
+        }
+        if (savedDc != 0) {
+            RestoreDC(hdc, savedDc);
+        }
+        handled = true;
+    } else {
+        const COLORREF oldColor = SetTextColor(hdc, crText);
+        const int oldBk = SetBkMode(hdc, TRANSPARENT);
+        int drawnH = 0;
+        {
+            ScopedThemeTextGuards themeGuard(isComposited);
+            drawnH = DrawTextExW(hdc, const_cast<LPWSTR>(pszText), actualLen, &drawRc, dwTextFlags, nullptr);
+        }
+        SetBkMode(hdc, oldBk);
+        SetTextColor(hdc, oldColor);
+        handled = (drawnH != 0);
+    }
+
+    if (tempFont) {
+        SelectObject(hdc, oldFont);
+        DeleteObject(tempFont);
+    }
+    return handled;
+}
+
+static HRESULT WINAPI Hook_DrawThemeTextEx(
+    HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
+    LPCWSTR pszText, int cchText, DWORD dwTextFlags, LPRECT pRect, const DTTOPTS* pOptions)
+{
+    if (TryRenderThemeTextWithColorEmoji(hTheme, hdc, iPartId, iStateId, pszText, cchText, dwTextFlags, pRect, pOptions, 0u)) {
+        return S_OK;
+    }
+    return g_origDrawThemeTextEx(hTheme, hdc, iPartId, iStateId, pszText, cchText, dwTextFlags, pRect, pOptions);
+}
+
+static HRESULT WINAPI Hook_DrawThemeText(
+    HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
+    LPCWSTR pszText, int cchText, DWORD dwTextFlags, DWORD dwTextFlags2, LPCRECT pRect)
+{
+    if (TryRenderThemeTextWithColorEmoji(hTheme, hdc, iPartId, iStateId, pszText, cchText, dwTextFlags, pRect, nullptr, dwTextFlags2)) {
+        return S_OK;
+    }
+    return g_origDrawThemeText(hTheme, hdc, iPartId, iStateId, pszText, cchText, dwTextFlags, dwTextFlags2, pRect);
+}
+
 bool IsScriptTextOutHookInstalled() noexcept {
     return g_targetScriptTextOut != nullptr;
 }
 
 bool IsThemeSysFontHookInstalled() noexcept {
-    return g_targetGetThemeSysFont != nullptr && g_targetGetThemeFont != nullptr;
+    return g_targetGetThemeSysFont != nullptr &&
+           g_targetGetThemeFont != nullptr &&
+           g_targetDrawThemeTextEx != nullptr;
 }
 
 bool InstallGdiHooks() {
@@ -4497,6 +4691,9 @@ bool InstallGdiHooks() {
         }
     }
     if (HMODULE hUx = GetModuleHandleW(L"uxtheme.dll")) {
+        if (!g_pGetThemeColor) {
+            g_pGetThemeColor = reinterpret_cast<FnGetThemeColor>(GetProcAddress(hUx, "GetThemeColor"));
+        }
         if (!g_targetGetThemeSysFont) {
             CreateAndEnableHook(GetProcAddress(hUx, "GetThemeSysFont"), &Hook_GetThemeSysFont,
                                 reinterpret_cast<void**>(&g_origGetThemeSysFont), g_targetGetThemeSysFont);
@@ -4504,6 +4701,14 @@ bool InstallGdiHooks() {
         if (!g_targetGetThemeFont) {
             CreateAndEnableHook(GetProcAddress(hUx, "GetThemeFont"), &Hook_GetThemeFont,
                                 reinterpret_cast<void**>(&g_origGetThemeFont), g_targetGetThemeFont);
+        }
+        if (!g_targetDrawThemeTextEx) {
+            CreateAndEnableHook(GetProcAddress(hUx, "DrawThemeTextEx"), &Hook_DrawThemeTextEx,
+                                reinterpret_cast<void**>(&g_origDrawThemeTextEx), g_targetDrawThemeTextEx);
+        }
+        if (!g_targetDrawThemeText) {
+            CreateAndEnableHook(GetProcAddress(hUx, "DrawThemeText"), &Hook_DrawThemeText,
+                                reinterpret_cast<void**>(&g_origDrawThemeText), g_targetDrawThemeText);
         }
     }
 
@@ -4518,8 +4723,11 @@ void UninstallGdiHooks() {
             t = nullptr;
         }
     };
+    rem(g_targetDrawThemeText);
+    rem(g_targetDrawThemeTextEx);
     rem(g_targetGetThemeFont);
     rem(g_targetGetThemeSysFont);
+    g_pGetThemeColor = nullptr;
     rem(g_targetSystemParametersInfoForDpi);
     rem(g_targetSystemParametersInfoA);
     rem(g_targetSystemParametersInfoW);

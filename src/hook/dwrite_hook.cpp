@@ -1935,7 +1935,7 @@ static bool TryDrawBitmapGlyphRun_Impl(
                     uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 4;
                     if (cg->isColorBgra) {
                         const uint8_t* bgra = srcRow + static_cast<size_t>(col) * 4;
-                        blender->BlendPremultipliedBGRA(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
+                        blender->BlendPremultipliedBGRAOverOpaque(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
                     } else if (cg->isLcd) {
                         const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
                         blender->BlendLcdBGRA(dstPx, fgR, fgG, fgB, rgb[0], rgb[1], rgb[2]);

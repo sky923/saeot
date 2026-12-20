@@ -29,8 +29,12 @@ public:
     void BlendLcdBGRA(uint8_t* dstBGRA, uint8_t fgR, uint8_t fgG, uint8_t fgB,
                       uint8_t covR, uint8_t covG, uint8_t covB) const noexcept;
 
-    // Blends a single premultiplied 32-bit BGRA color emoji pixel onto a 32-bit BGRA destination pixel.
+    // Blends a single premultiplied 32-bit BGRA color emoji pixel onto a premultiplied ARGB destination pixel.
     void BlendPremultipliedBGRA(uint8_t* dstBGRA, uint8_t srcB, uint8_t srcG, uint8_t srcR, uint8_t srcA) const noexcept;
+
+    // Blends a single premultiplied 32-bit BGRA color emoji pixel onto an opaque XRGB/BGRA destination pixel
+    // (safe even when GDI FillRect/BitBlt left dstBGRA[3] == 0, preventing dark edge halos on light surfaces).
+    void BlendPremultipliedBGRAOverOpaque(uint8_t* dstBGRA, uint8_t srcB, uint8_t srcG, uint8_t srcR, uint8_t srcA) const noexcept;
 
     // Shapes raw FreeType grayscale coverage for DirectWrite alpha textures.
     inline uint8_t ShapeDirectWriteAlpha(uint8_t rawCoverage) const noexcept {

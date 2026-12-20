@@ -1927,3 +1927,24 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 148/148 PASS · x86 148/148 PASS** (`[Test 13]` Part 12 신규 4종 회귀 테스트 및 `FontSubstitutes` 한글 키 보호 검증 포함, 0 실패) |
 | **실환경 폰트 프로브 검증 (`Jetendard` · `Cascadia Code` · `NanumSquare` · `Consolas` · `Arial`)** | 3개 티어 전체에서 DirectWrite(`null`/`sysCol`/`SetFontFamilyName`/`SetFontFallback`), 브라우저 2단계 `MapCharacters → FindFamilyName`, GDI(`ExtTextOutW`/`DrawTextW`/`GetGlyphOutlineW`/`ScriptStringAnalyse`) 누락 0건 확인 |
+
+---
+
+## 82. v1.11.4 폰트 교체 활성 시 `conhost.exe` 타이틀바·탐색기/파일 대화상자 주소/검색창·Direct2D 컬러 이모지 및 타 OS 심볼 전면 수정 (`2026-12-21`)
+
+### 82.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **`conhost.exe` 등 `WS_EX_LAYERED` (`LWA_ALPHA`) 레거시 타이틀바 오버레이 지원 및 호환성 보존** | Windows 11 `conhost.exe`(`ConsoleWindowClass`)가 기본으로 `WS_EX_LAYERED` + `LWA_ALPHA=255`(`exStyle=0xC0110`)를 설정하고 win32k가 `GetWindowThreadProcessId`를 자식 `cmd.exe` PID/TID로 스푸핑해 타이틀바 오버레이가 생성되지 않던 근본 원인 해결. `IsUnsupportedLayeredWindow`를 도입하여 `LWA_ALPHA` 표준 `WS_CAPTION` 창은 소유자 불투명도(`SourceConstantAlpha`)와 함께 지원하되, GPU HUD·WPF `AllowsTransparency=True`·투명 CEF 크롬 등 퍼픽셀 `UpdateLayeredWindow` / `LWA_COLORKEY` / `WS_EX_TRANSPARENT` 창은 계속 엄격하게 제외. `IsWindowOwnedByCurrentThread` (`EnumThreadWindows` 폴백), `IsOverlayZOrderAlignedWithOwner`, `Hook_SetWindowTextW`/`Hook_ShowWindow`의 `ConsoleWindowClass` 크로스 스레드 동기화 보강 | `src/hook/titlebar_hook.cpp` |
+| **UxTheme `DrawThemeTextEx` (`DTT_COMPOSITED` / `DTT_CALLBACK`) · `DrawThemeText` 컬러 이모지 및 타 OS 심볼 보존** | Windows `uxtheme.dll`이 탐색기·공용 파일 열기 대화상자(`p4merge` 등) 주소 경로 표시줄(`ToolbarWindow32`)과 검색창(`SearchEditBoxWrapperClass` → `explorerframe.dll` `DTT_COMPOSITED \| DTT_CALLBACK`)을 흑백 마스크 DIB로 렌더링해 컬러 이모지를 단색 회색으로 뭉개던 현상 해결. `uxtheme.dll!DrawThemeTextEx` 및 `DrawThemeText`를 동적 후킹(`GetProcAddress`, 정적 링크 0)하여 `DT_CALCRECT`/`DTT_CALCRECT`/글로우/그림자/테두리 없는 일반·콜백 컴포지트 텍스트에서 테마 색상(`DTT_TEXTCOLOR`/`GetThemeColor`)과 프리멀티플라이드 알파(`BeginBufferedPaint(AC_SRC_ALPHA)`)를 그대로 보존하면서 컬러 이모지와 `Saeot Symbols`(` ⌘ ⌥ ⌃ ⇧ Ⓐ 🐧`)를 원본 색·모양으로 출력 | `src/hook/gdi_hook.cpp` |
+| **Direct2D 자동 컬러 폰트 활성화 (`DrawText` / `DrawTextLayout`)** | `ID2D1RenderTarget` / `ID2D1DeviceContext`의 `DrawText`(vtable slot 27) 및 `DrawTextLayout`(slot 28)에 `D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT`를 안전하게 자동 부여(`DXGI_FORMAT_A8_UNORM` 마스크 타겟 제외)해 `D2D1_DRAW_TEXT_OPTIONS_NONE`을 쓰는 Direct2D 앱에서도 컬러 이모지가 단색으로 떨어지지 않도록 개선 | `src/hook/d2d_gdiplus_hook.cpp` |
+| **불투명 XRGB(`alpha=0`) 이모지 블렌딩·LCD 프리멀티플라이드 표면 외곽선 보정** | `MacOSGammaBlender::BlendPremultipliedBGRAOverOpaque`를 추가하여 GDI `FillRect` / `IDWriteBitmapRenderTarget` 등 `alpha=0` 밝은 배경 위 컬러 이모지 안티앨리어싱 외곽선이 어둡게 클램핑되는 현상 제거. `isPremulArgbSurface` 투명 ARGB 표면 위 LCD 서브픽셀 모드도 평균 커버리지 프리멀티플라이드 블렌딩으로 전환해 라이트/다크 `BeginBufferedPaint` 검은 외곽선 원천 차단 | `src/engine/macos_blending.h`, `src/engine/macos_blending.cpp`, `src/engine/macos_freetype_engine.cpp`, `src/hook/gdi_hook.cpp`, `src/hook/dwrite_hook.cpp` |
+| **버전 업(`v1.11.4`) · `[Test 14]` x64 회귀 테스트 추가 · 문서/IO 최신화** | `CMakeLists.txt` 및 4종 `.rc` 버전 `1.11.4` 반영, `tests/saeot_tests.cpp`에 `[Test 14]` 7종 회귀 테스트(`BlendPremultipliedBGRAOverOpaque`, `conhost.exe` `WS_EX_LAYERED` `LWA_ALPHA=255` 타이틀바 및 퍼픽셀/`LWA_COLORKEY`/`WS_EX_TRANSPARENT` 제외 검증, Dark/Light `BeginBufferedPaint(AC_SRC_ALPHA)` + `DTT_COMPOSITED`, `explorerframe.dll` `DTT_COMPOSITED \| DTT_CALLBACK`, 레거시 `DrawThemeText`/`DT_CALCRECT`, Direct2D `DrawText`/`DrawTextLayout(NONE)`) 추가 | `CMakeLists.txt`, `src/**/*.rc`, `tests/saeot_tests.cpp`, `README.md`, `README.ko.md`, `docs/05-build-and-deployment.md`, `docs/06-changelog-and-worklog.md`, `docs-site/*` |
+
+### 82.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release 전체 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **x64 155/155 PASS** (`[Test 14]` 신규 7종 포함, 0 실패) |
+| **실제 Windows 11 `IFileOpenDialog` · `conhost` 패턴 `WS_EX_LAYERED` 타이틀바 육안 시각 검증** | 폰트 교체(`Noto Sans KR Medium`) 활성 상태에서 공용 파일 대화상자 주소 표시줄(`Dir_🤩_`)·검색창(`Search Dir_🤩_`), `WS_EX_LAYERED (LWA_ALPHA=255)` 타이틀바(`D:\Data\ 🤩 😍 ⌘ Ⓐ 🐧`), 다크/라이트 `BeginBufferedPaint` 및 Direct2D 전 경로 풀컬러·무결점 렌더링 확인 |

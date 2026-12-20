@@ -4,6 +4,7 @@
 #endif
 #include <windows.h>
 #include <aclapi.h>
+#include <d2d1.h>
 #include <dwrite.h>
 #include <dwrite_3.h>
 #include <sddl.h>
@@ -8585,6 +8586,375 @@ static void TestFontSubstitution() {
     }
 }
 
+// ============================================================================
+// Test 14: Color Emoji & Cross-OS Symbols Everywhere Under Font Substitution
+//   - Conhost-style WS_EX_LAYERED (LWA_ALPHA=255) titlebar overlay + SetWindowTextW
+//     plus strict compatibility rejection of per-pixel ULW / LWA_COLORKEY / WS_EX_TRANSPARENT
+//   - UxTheme DrawThemeTextEx (DTT_COMPOSITED + BeginBufferedPaint AC_SRC_ALPHA, Light XRGB a=0,
+//     and DTT_COMPOSITED | DTT_CALLBACK Explorer Search Box) + legacy DrawThemeText
+//   - Direct2D ID2D1RenderTarget::DrawText & DrawTextLayout (D2D1_DRAW_TEXT_OPTIONS_NONE)
+//   - MacOSGammaBlender::BlendPremultipliedBGRAOverOpaque (zero dark edge halo on alpha=0 XRGB)
+// ============================================================================
+struct TestDttCallbackCtx {
+    HFONT font = nullptr;
+    std::wstring text;
+};
+
+static int WINAPI TestExplorerSearchBoxDttCallback(HDC hdc, LPWSTR, int, LPRECT prc, UINT dwFlags, LPARAM lp) {
+    auto* ctx = reinterpret_cast<TestDttCallbackCtx*>(lp);
+    if (!ctx || !prc) return 0;
+    HGDIOBJ oldF = ctx->font ? SelectObject(hdc, ctx->font) : nullptr;
+    int r = DrawTextExW(hdc, const_cast<LPWSTR>(ctx->text.c_str()), static_cast<int>(ctx->text.size()),
+                        prc, dwFlags | DT_SINGLELINE | DT_VCENTER, nullptr);
+    if (oldF) SelectObject(hdc, oldF);
+    return r;
+}
+
+static void TestColorEmojiAndSymbolsEverywhereUnderFontSub() {
+    printf("\n[Test 14] Color Emoji & Cross-OS Symbols Everywhere Under Font Substitution\n");
+
+    // 14.1: BlendPremultipliedBGRAOverOpaque must NEVER clamp bright light-bg edge pixels to dstA=0!
+    {
+        MacOSGammaBlender blender;
+        blender.Configure(1.80f, 1.45f, 1.12f);
+        uint8_t lightXrgbPx[4] = { 243u, 243u, 243u, 0u }; // GDI FillRect #F3F3F3 leaves alpha=0!
+        // Semi-transparent warm-yellow emoji edge pixel (premultiplied: B=0, G=100, R=120, A=128)
+        blender.BlendPremultipliedBGRAOverOpaque(lightXrgbPx, 0u, 100u, 120u, 128u);
+        const bool noDarkHalo = (lightXrgbPx[2] >= 220u && lightXrgbPx[1] >= 200u &&
+                                 lightXrgbPx[0] >= 110u && lightXrgbPx[3] == 255u);
+        CHECK(noDarkHalo,
+              "BlendPremultipliedBGRAOverOpaque preserves bright emoji edges on alpha=0 Light Mode XRGB DIBs");
+    }
+
+    // Load saeot_hook DLL for live integration tests under active Font Substitution
+    std::wstring dllPath = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+        L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+        L"saeot_hook64.dll";
+#else
+        L"saeot_hook32.dll";
+#endif
+    HMODULE hHook = LoadLibraryW(dllPath.c_str());
+    using FnInit  = BOOL(WINAPI*)(BOOL);
+    using FnShut  = void(WINAPI*)();
+    using FnSetOv = BOOL(WINAPI*)(LPCWSTR);
+    using FnClrOv = void(WINAPI*)();
+    auto pInit  = hHook ? reinterpret_cast<FnInit>(GetProcAddress(hHook, "SaeotHookInit")) : nullptr;
+    auto pShut  = hHook ? reinterpret_cast<FnShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
+    auto pSetOv = hHook ? reinterpret_cast<FnSetOv>(GetProcAddress(hHook, "SaeotTestLoadFontSubFile")) : nullptr;
+    auto pClrOv = hHook ? reinterpret_cast<FnClrOv>(GetProcAddress(hHook, "SaeotTestClearFontSubOverride")) : nullptr;
+
+    SharedControlHandle sh;
+    SaeotConfig origCfg = MakePresetConfig(kDefaultPreset);
+    LONG origEnabled = 1, origKill = 0;
+    if (sh.CreateOrOpen(false) && sh.IsValid()) {
+        origCfg     = sh.Get()->config;
+        origEnabled = sh.Get()->enabled;
+        origKill    = sh.Get()->emergencyKill;
+        SaeotConfig tCfg = MakePresetConfig(kDefaultPreset);
+        tCfg.enableColorEmoji    = 1;
+        tCfg.enableTitlebarEmoji = 1;
+        sh.UpdateConfig(tCfg);
+        sh.SetEnabled(true);
+    }
+
+    const std::wstring tmpIni = GetExecutableDirectory() + L"\\saeot_test14_fontsub.ini";
+    {
+        FontSubstitutionSettings fsc{};
+        fsc.enabled = true;
+        fsc.commonStyleEnabled = true;
+        fsc.sansSerifFont = L"Georgia";
+        fsc.fixedWidthFont = L"Consolas";
+        fsc.winUi.enabled = true;
+        fsc.winUi.At(WinUiFontComponent::Caption) = L"Consolas";
+        fsc.winUi.At(WinUiFontComponent::Icon)    = L"Georgia";
+        SaveFontSubstitutionSettings(fsc, &tmpIni);
+    }
+
+    if (pInit && pShut && pSetOv && pClrOv) {
+        const BOOL inited = pInit(TRUE);
+        pSetOv(tmpIni.c_str());
+        Sleep(120);
+
+        // 14.2: Conhost-style WS_EX_LAYERED (LWA_ALPHA=255) titlebar overlay + SetWindowTextW
+        //       under active Font Substitution, while rejecting per-pixel ULW / LWA_COLORKEY / WS_EX_TRANSPARENT!
+        bool conhostLayeredOk = false;
+        bool incompatibleLayeredRejected = false;
+        if (inited) {
+            auto pumpMsgs = [](int iters, int sleepMs) {
+                for (int i = 0; i < iters; ++i) {
+                    MSG m{};
+                    while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                        TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                    Sleep(sleepMs);
+                }
+            };
+            auto findOvFor = [](HWND owner) -> HWND {
+                struct Ctx { HWND owner; HWND found; } ctx{ owner, nullptr };
+                EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+                    auto* c = reinterpret_cast<Ctx*>(lp);
+                    if (GetWindow(h, GW_OWNER) == c->owner) {
+                        wchar_t cls[64]{};
+                        if (GetClassNameW(h, cls, _countof(cls)) > 0 &&
+                            wcscmp(cls, L"SaeotTitlebarEmojiOverlay_v1") == 0) {
+                            c->found = h;
+                            return FALSE;
+                        }
+                    }
+                    return TRUE;
+                }, reinterpret_cast<LPARAM>(&ctx));
+                return ctx.found;
+            };
+
+            WNDCLASSEXW wc{};
+            wc.cbSize        = sizeof(wc);
+            wc.lpfnWndProc   = DefWindowProcW;
+            wc.hInstance     = GetModuleHandleW(nullptr);
+            wc.lpszClassName = L"SaeotTest14LayeredTitlebarClass";
+            RegisterClassExW(&wc);
+
+            // Exact conhost.exe exStyle (WS_EX_LAYERED | WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_ACCEPTFILES) + LWA_ALPHA=255
+            HWND hCon = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_ACCEPTFILES,
+                wc.lpszClassName, L"D:\\Data\\\xF8FF \xD83E\xDD29",
+                WS_OVERLAPPEDWINDOW, 120, 120, 480, 180, nullptr, nullptr, wc.hInstance, nullptr);
+            if (hCon) {
+                SetLayeredWindowAttributes(hCon, 0, 255, LWA_ALPHA);
+                ShowWindow(hCon, SW_SHOWNOACTIVATE);
+                UpdateWindow(hCon);
+                pumpMsgs(12, 15);
+                HWND ov1 = findOvFor(hCon);
+                const bool step1 = (ov1 != nullptr && IsWindowVisible(ov1) != FALSE);
+
+                SetWindowTextW(hCon, L"D:\\Data\\\xD83D\xDE0D \x2318");
+                pumpMsgs(8, 15);
+                HWND ov2 = findOvFor(hCon);
+                const bool step2 = (ov2 != nullptr && IsWindowVisible(ov2) != FALSE);
+                conhostLayeredOk = step1 && step2;
+                DestroyWindow(hCon);
+                pumpMsgs(4, 10);
+            }
+
+            // Incompatible layered windows MUST strictly be rejected (zero overlay):
+            HWND hPerPixel = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW, wc.lpszClassName, L"PerPixel \xD83E\xDD29",
+                WS_OVERLAPPEDWINDOW, 140, 140, 320, 160, nullptr, nullptr, wc.hInstance, nullptr);
+            HWND hColorKey = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW, wc.lpszClassName, L"ColorKey \xD83E\xDD29",
+                WS_OVERLAPPEDWINDOW, 160, 160, 320, 160, nullptr, nullptr, wc.hInstance, nullptr);
+            HWND hClickThru = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW, wc.lpszClassName, L"ClickThru \xD83E\xDD29",
+                WS_OVERLAPPEDWINDOW, 180, 180, 320, 160, nullptr, nullptr, wc.hInstance, nullptr);
+            if (hColorKey)  SetLayeredWindowAttributes(hColorKey, RGB(255, 0, 255), 255, LWA_COLORKEY);
+            if (hClickThru) SetLayeredWindowAttributes(hClickThru, 0, 255, LWA_ALPHA);
+            if (hPerPixel)  ShowWindow(hPerPixel, SW_SHOWNOACTIVATE);
+            if (hColorKey)  ShowWindow(hColorKey, SW_SHOWNOACTIVATE);
+            if (hClickThru) ShowWindow(hClickThru, SW_SHOWNOACTIVATE);
+            pumpMsgs(10, 15);
+            incompatibleLayeredRejected =
+                (findOvFor(hPerPixel)  == nullptr) &&
+                (findOvFor(hColorKey)  == nullptr) &&
+                (findOvFor(hClickThru) == nullptr);
+            if (hPerPixel)  DestroyWindow(hPerPixel);
+            if (hColorKey)  DestroyWindow(hColorKey);
+            if (hClickThru) DestroyWindow(hClickThru);
+            UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        }
+        CHECK(conhostLayeredOk,
+              "WS_EX_LAYERED (LWA_ALPHA=255, conhost.exe style) creates & updates titlebar overlay under FontSub");
+        CHECK(incompatibleLayeredRejected,
+              "Per-pixel UpdateLayeredWindow, LWA_COLORKEY & WS_EX_TRANSPARENT windows stay cleanly excluded");
+
+        // 14.3 & 14.4: UxTheme DrawThemeTextEx (BufferedPaint AC_SRC_ALPHA Dark/Light, XRGB a=0,
+        //              DTT_COMPOSITED | DTT_CALLBACK Explorer Search Box, legacy DrawThemeText, DT_CALCRECT)
+        //              + Direct2D DrawText(NONE) & DrawTextLayout(NONE) under active Font Substitution!
+        bool dttBufferedDarkLightOk = false;
+        bool dttCallbackSearchOk    = false;
+        bool dttLegacyAndCalcOk     = false;
+        bool d2dAutoColorEmojiOk    = false;
+
+        if (inited) {
+            BufferedPaintInit();
+            const int W = 560, H = 260;
+            HDC dc = CreateCompatibleDC(nullptr);
+            BITMAPINFO bmi{};
+            bmi.bmiHeader.biSize        = sizeof(bmi.bmiHeader);
+            bmi.bmiHeader.biWidth       = W;
+            bmi.bmiHeader.biHeight      = -H;
+            bmi.bmiHeader.biPlanes      = 1;
+            bmi.bmiHeader.biBitCount    = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            uint32_t* bits = nullptr;
+            HBITMAP bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
+            HGDIOBJ oldB = SelectObject(dc, bmp);
+
+            auto fillBand = [&](int y0, int y1, uint32_t argb) {
+                for (int y = y0; y < y1; ++y)
+                    for (int x = 0; x < W; ++x)
+                        bits[y * W + x] = argb;
+            };
+            auto countChrom = [&](int y0, int y1) -> int {
+                int chrom = 0;
+                for (int y = y0; y < y1; ++y) {
+                    for (int x = 0; x < W; ++x) {
+                        uint32_t px = bits[y * W + x];
+                        int r = (px >> 16) & 0xFF, g = (px >> 8) & 0xFF, b = px & 0xFF;
+                        int mx = (std::max)({ r, g, b }), mn = (std::min)({ r, g, b });
+                        if (mx - mn >= 30) ++chrom;
+                    }
+                }
+                return chrom;
+            };
+
+            fillBand(0, 44, 0xFF1F1F1Fu);   // Dark BufferedPaint AC_SRC_ALPHA
+            fillBand(44, 88, 0xFFF3F3F3u);  // Light BufferedPaint AC_SRC_ALPHA
+            fillBand(88, 132, 0xFF1F1F1Fu); // Dark DTT_COMPOSITED | DTT_CALLBACK (Search Box)
+            fillBand(132, 176, 0xFF1F1F1Fu);// Legacy DrawThemeText
+            fillBand(176, 260, 0xFF202020u);// Direct2D DrawText + DrawTextLayout
+
+            HFONT hf = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                   OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+            HGDIOBJ oldF = SelectObject(dc, hf);
+
+            HWND dummy = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, nullptr, nullptr);
+            HTHEME hTb = OpenThemeData(dummy, L"Toolbar");
+            HTHEME hEd = OpenThemeData(dummy, L"Edit");
+
+            if (hTb && hEd && bits) {
+                auto drawBufAlpha = [&](HTHEME th, RECT rc, const std::wstring& s, COLORREF col) {
+                    BLENDFUNCTION bf{ AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+                    BP_PAINTPARAMS bp{};
+                    bp.cbSize = sizeof(bp);
+                    bp.dwFlags = BPPF_ERASE;
+                    bp.pBlendFunction = &bf;
+                    HDC bufDc = nullptr;
+                    HPAINTBUFFER hbp = BeginBufferedPaint(dc, &rc, BPBF_TOPDOWNDIB, &bp, &bufDc);
+                    if (hbp && bufDc) {
+                        HGDIOBJ of2 = SelectObject(bufDc, hf);
+                        DTTOPTS opt{};
+                        opt.dwSize  = sizeof(opt);
+                        opt.dwFlags = DTT_COMPOSITED | DTT_TEXTCOLOR;
+                        opt.crText  = col;
+                        DrawThemeTextEx(th, bufDc, 1, 1, s.c_str(), static_cast<int>(s.size()),
+                                        DT_SINGLELINE | DT_VCENTER, &rc, &opt);
+                        SelectObject(bufDc, of2);
+                        EndBufferedPaint(hbp, TRUE);
+                    }
+                };
+
+                drawBufAlpha(hTb, { 10, 2, W - 10, 42 }, L"> Data > \xD83E\xDD29 \xD83D\xDE0D \xF8FF \x2318", RGB(240, 240, 240));
+                drawBufAlpha(hTb, { 10, 46, W - 10, 86 }, L"> Light > \xD83E\xDD29 \xD83D\xDE0D \xF8FF \x2318", RGB(24, 24, 24));
+                const uint32_t lightCorner = bits[48 * W + (W - 20)] & 0x00FFFFFFu;
+                dttBufferedDarkLightOk = (countChrom(0, 44) >= 120) &&
+                                         (countChrom(44, 88) >= 120) &&
+                                         (lightCorner == 0x00F3F3F3u);
+
+                // Explorer Search Box pattern: DTT_COMPOSITED | DTT_CALLBACK with empty pszText
+                {
+                    TestDttCallbackCtx cbCtx{ hf, L"Search Dir_\xD83E\xDD29_\xF8FF \x2318" };
+                    RECT rc{ 10, 90, W - 10, 130 };
+                    DTTOPTS opt{};
+                    opt.dwSize              = sizeof(opt);
+                    opt.dwFlags             = DTT_COMPOSITED | DTT_CALLBACK | DTT_TEXTCOLOR;
+                    opt.crText              = RGB(140, 140, 140);
+                    opt.pfnDrawTextCallback = TestExplorerSearchBoxDttCallback;
+                    opt.lParam              = reinterpret_cast<LPARAM>(&cbCtx);
+                    DrawThemeTextEx(hEd, dc, 1, 1, L"", 0, DT_NOPREFIX, &rc, &opt);
+                    dttCallbackSearchOk = (countChrom(88, 132) >= 80);
+                }
+
+                // Legacy DrawThemeText + DT_CALCRECT passthrough
+                {
+                    RECT legRc{ 10, 134, W - 10, 174 };
+                    const std::wstring legTxt = L"Legacy > \xD83E\xDD29 \xD83D\xDE0D \xF8FF";
+                    DrawThemeText(hTb, dc, 1, 1, legTxt.c_str(), static_cast<int>(legTxt.size()),
+                                  DT_SINGLELINE | DT_VCENTER, 0, &legRc);
+                    RECT calcRc{ 0, 0, 0, 0 };
+                    DTTOPTS calcOpt{};
+                    calcOpt.dwSize  = sizeof(calcOpt);
+                    calcOpt.dwFlags = DTT_COMPOSITED | DTT_CALCRECT;
+                    HRESULT hrCalc = DrawThemeTextEx(hTb, dc, 1, 1, legTxt.c_str(), static_cast<int>(legTxt.size()),
+                                                     DT_SINGLELINE | DT_CALCRECT, &calcRc, &calcOpt);
+                    dttLegacyAndCalcOk = (countChrom(132, 176) >= 120) &&
+                                         SUCCEEDED(hrCalc) &&
+                                         (calcRc.right > calcRc.left) && (calcRc.bottom > calcRc.top);
+                }
+            }
+
+            // Direct2D DrawText(NONE) & DrawTextLayout(NONE) auto-color emoji verification
+            ID2D1Factory* d2dFac = nullptr;
+            IDWriteFactory* dwFac = nullptr;
+            if (SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2dFac)) && d2dFac &&
+                SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&dwFac))) && dwFac) {
+                D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+                    D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+                ID2D1DCRenderTarget* rt = nullptr;
+                IDWriteTextFormat* tf = nullptr;
+                if (SUCCEEDED(d2dFac->CreateDCRenderTarget(&props, &rt)) && rt &&
+                    SUCCEEDED(dwFac->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                                      DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-US", &tf)) && tf) {
+                    ID2D1SolidColorBrush* br = nullptr;
+                    rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.95f, 0.95f, 1.0f), &br);
+                    RECT d2dRc{ 0, 176, W, 260 };
+                    rt->BindDC(dc, &d2dRc);
+                    rt->BeginDraw();
+                    rt->Clear(D2D1::ColorF(0.125f, 0.125f, 0.125f, 1.0f));
+                    const std::wstring s1 = L"D2D DT: \xD83E\xDD29 \xD83D\xDE0D \xF8FF";
+                    rt->DrawText(s1.c_str(), static_cast<UINT32>(s1.size()), tf,
+                                 D2D1::RectF(10.0f, 6.0f, static_cast<float>(W - 10), 38.0f), br, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    const std::wstring s2 = L"D2D TL: \xD83E\xDD29 \xD83D\xDE0D \xF8FF";
+                    IDWriteTextLayout* layout = nullptr;
+                    if (SUCCEEDED(dwFac->CreateTextLayout(s2.c_str(), static_cast<UINT32>(s2.size()), tf, static_cast<float>(W - 20), 36.0f, &layout)) && layout) {
+                        rt->DrawTextLayout(D2D1::Point2F(10.0f, 44.0f), layout, br, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                        layout->Release();
+                    }
+                    rt->EndDraw();
+                    if (br) br->Release();
+                    tf->Release();
+                    rt->Release();
+                    d2dAutoColorEmojiOk = (countChrom(176, 218) >= 100) && (countChrom(218, 260) >= 100);
+                }
+                if (dwFac) dwFac->Release();
+                if (d2dFac) d2dFac->Release();
+            }
+
+            if (hTb) CloseThemeData(hTb);
+            if (hEd) CloseThemeData(hEd);
+            if (dummy) DestroyWindow(dummy);
+            SelectObject(dc, oldF); DeleteObject(hf);
+            SelectObject(dc, oldB); DeleteObject(bmp);
+            DeleteDC(dc);
+            BufferedPaintUnInit();
+        }
+
+        CHECK(dttBufferedDarkLightOk,
+              "UxTheme BeginBufferedPaint(AC_SRC_ALPHA) + DrawThemeTextEx(DTT_COMPOSITED) renders full-color emojis on Dark & Light");
+        CHECK(dttCallbackSearchOk,
+              "UxTheme DrawThemeTextEx(DTT_COMPOSITED | DTT_CALLBACK) renders full-color emojis in Explorer Search Box pattern");
+        CHECK(dttLegacyAndCalcOk,
+              "Legacy UxTheme DrawThemeText renders full-color emojis while DT_CALCRECT passes through cleanly");
+        CHECK(d2dAutoColorEmojiOk,
+              "Direct2D ID2D1RenderTarget::DrawText & DrawTextLayout render full-color emojis even with D2D1_DRAW_TEXT_OPTIONS_NONE");
+
+        pClrOv();
+        pShut();
+    } else {
+        CHECK(false, "saeot_hook DLL loaded for Test 14 color emoji & layered titlebar verification");
+    }
+
+    DeleteFileW(tmpIni.c_str());
+    if (sh.IsValid()) {
+        sh.UpdateConfig(origCfg);
+        if (origKill != 0) sh.TriggerEmergencyKill();
+        else sh.SetEnabled(origEnabled != 0);
+    }
+    if (hHook) FreeLibrary(hHook);
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -8827,6 +9197,7 @@ int main(int argc, char** argv) {
     TestSaeotSymbolsFontAndFallback();
     TestArm64AndKernelMitigationHardening();
     TestFontSubstitution();
+    TestColorEmojiAndSymbolsEverywhereUnderFontSub();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

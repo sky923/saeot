@@ -206,6 +206,7 @@ struct TitlebarOverlayState {
     RECT         settleCheckRc   = {};
     UINT         lastDpi         = 96;    // Physical monitor DPI used to rasterize overlay
     COLORREF     lastFgColor     = 0;
+    BYTE         lastOwnerAlpha  = 255;
     uint32_t     lastConfigGen   = 0;
     ULONGLONG    settleUntilTick = 0;
     std::wstring lastTitle;
@@ -312,6 +313,66 @@ DPI_AWARENESS_CONTEXT ResolveOverlayTargetDpiContext(HWND hwnd) noexcept {
 
 // Verifies that overlayHwnd sits strictly immediately above owner in Win32 Z-order (same topmost
 // band, above owner, and with ZERO visible or cross-process windows between overlayHwnd and owner).
+// Distinguishes opaque/constant-alpha standard WS_CAPTION windows that set WS_EX_LAYERED solely for
+// optional user opacity (most notably Windows 11 conhost.exe ConsoleWindowClass with exStyle=0xC0110,
+// LWA_ALPHA=255, plus terminals/editors with a transparency slider) from click-through overlays,
+// color-key popups, and per-pixel UpdateLayeredWindow surfaces (WPF AllowsTransparency=True, GPU HUDs,
+// transparent CEF chrome), which MUST remain untouched!
+bool IsUnsupportedLayeredWindow(HWND hwnd, LONG exStyle, BYTE* outWindowAlpha = nullptr) noexcept {
+    if (outWindowAlpha) *outWindowAlpha = 255u;
+    if ((exStyle & WS_EX_TRANSPARENT) != 0) {
+        return true;
+    }
+    if ((exStyle & WS_EX_LAYERED) == 0) {
+        return false;
+    }
+    COLORREF crKey = 0;
+    BYTE alpha = 255u;
+    DWORD lwaFlags = 0;
+    if (!GetLayeredWindowAttributes(hwnd, &crKey, &alpha, &lwaFlags)) {
+        // Per-pixel UpdateLayeredWindow surface (no LWA_* attributes) -> never attach caption overlay
+        return true;
+    }
+    if ((lwaFlags & LWA_COLORKEY) != 0) {
+        return true;
+    }
+    if ((lwaFlags & LWA_ALPHA) != 0) {
+        if (alpha < 32u) {
+            return true;
+        }
+        if (outWindowAlpha) *outWindowAlpha = alpha;
+    }
+    return false;
+}
+
+bool IsConsoleWindowClassHwnd(HWND hwnd) noexcept {
+    wchar_t cls[48]{};
+    return hwnd && GetClassNameW(hwnd, cls, _countof(cls)) > 0 && wcscmp(cls, L"ConsoleWindowClass") == 0;
+}
+
+// Accurate current-thread window ownership check immune to Windows win32k's ConsoleWindowClass
+// GetWindowThreadProcessId() spoofing (which returns cmd.exe/pwsh.exe's PID/TID instead of conhost.exe's!).
+bool IsWindowOwnedByCurrentThread(HWND hwnd, DWORD curTid) noexcept {
+    if (!hwnd || curTid == 0) return false;
+    if (GetWindowThreadProcessId(hwnd, nullptr) == curTid) {
+        return true;
+    }
+    if (!IsConsoleWindowClassHwnd(hwnd)) {
+        return false;
+    }
+    struct ThreadFindCtx { HWND target; bool found; };
+    ThreadFindCtx ctx{ hwnd, false };
+    EnumThreadWindows(curTid, [](HWND h, LPARAM lp) -> BOOL {
+        auto* c = reinterpret_cast<ThreadFindCtx*>(lp);
+        if (h == c->target) {
+            c->found = true;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.found;
+}
+
 // Prevents background windows (such as HWiNFO64 Sensors owned by a hidden main frame) from ever
 // leaking their titlebar text overlay on top of foreground windows!
 bool IsOverlayZOrderAlignedWithOwner(HWND owner, HWND overlayHwnd) noexcept {
@@ -325,6 +386,7 @@ bool IsOverlayZOrderAlignedWithOwner(HWND owner, HWND overlayHwnd) noexcept {
 
     DWORD ownerPid = 0;
     GetWindowThreadProcessId(owner, &ownerPid);
+    const DWORD selfPid = GetCurrentProcessId();
 
     HWND walk = GetWindow(overlayHwnd, GW_HWNDNEXT);
     for (int hops = 0; hops < 16 && walk != nullptr; ++hops) {
@@ -338,7 +400,7 @@ bool IsOverlayZOrderAlignedWithOwner(HWND owner, HWND overlayHwnd) noexcept {
         }
         DWORD walkPid = 0;
         GetWindowThreadProcessId(walk, &walkPid);
-        if (walkPid != ownerPid) {
+        if (walkPid != ownerPid && walkPid != selfPid) {
             return false;
         }
         walk = GetWindow(walk, GW_HWNDNEXT);
@@ -1674,10 +1736,11 @@ bool ComputeCaptionTextRect(HWND hwnd, RECT& outRect, UINT& outDpi) {
     if (!g_pDwmGetWindowAttribute) return false;
     if (IsWindowCloaked(hwnd)) return false;
 
-    // Never attach a titlebar overlay to layered / click-through overlay or transparent chrome windows
-    // (e.g. GPU overlays, WPF AllowsTransparency=True popups, custom CEF transparent surfaces).
+    // Never attach a titlebar overlay to click-through, color-key, or per-pixel UpdateLayeredWindow
+    // surfaces (GPU overlays, WPF AllowsTransparency=True, custom CEF transparent chrome), while
+    // ALLOWING standard WS_CAPTION windows that use LWA_ALPHA opacity (e.g. Windows 11 conhost.exe!).
     const LONG winExStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
-    if ((winExStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) != 0) {
+    if (IsUnsupportedLayeredWindow(hwnd, winExStyle)) {
         return false;
     }
 
@@ -2109,7 +2172,7 @@ CachedCaptionFontMetrics GetNativeCaptionFontMetrics(UINT dpi, HDC memDC, bool i
     return out;
 }
 
-bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::wstring& title, COLORREF fgColor, bool isToolWindow) {
+bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::wstring& title, COLORREF fgColor, bool isToolWindow, BYTE ownerAlpha) {
     const int availW = rc.right - rc.left;
     const int h = rc.bottom - rc.top;
     if (availW <= 0 || h <= 0 || availW > 16384 || h > 384) return false;
@@ -2239,7 +2302,7 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         BLENDFUNCTION bf{};
         bf.BlendOp             = AC_SRC_OVER;
         bf.BlendFlags          = 0;
-        bf.SourceConstantAlpha = 255;
+        bf.SourceConstantAlpha = ownerAlpha;
         bf.AlphaFormat         = AC_SRC_ALPHA;
 
         updated = (UpdateLayeredWindow(overlayHwnd, screenDC, &ptDst, &szWnd, memDC, &ptSrc, 0, &bf, ULW_ALPHA) != FALSE);
@@ -2262,7 +2325,8 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
         return;
     }
     const LONG exStyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
-    if ((exStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) != 0) {
+    BYTE ownerAlpha = 255u;
+    if (IsUnsupportedLayeredWindow(hwnd, exStyle, &ownerAlpha)) {
         return;
     }
 
@@ -2557,6 +2621,7 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
                     st.lastH != h ||
                     st.lastDpi != dpi ||
                     st.lastFgColor != fgColor ||
+                    st.lastOwnerAlpha != ownerAlpha ||
                     st.lastConfigGen != cfgGen ||
                     st.lastTitle != title;
 
@@ -2591,6 +2656,7 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
                 st.relOffsetY    = capRc.top  - ownerWinRc.top;
                 st.lastDpi       = dpi;
                 st.lastFgColor   = fgColor;
+                st.lastOwnerAlpha = ownerAlpha;
                 st.lastConfigGen = cfgGen;
                 st.lastTitle     = title;
                 overlayHwnd      = st.overlayHwnd;
@@ -2621,7 +2687,7 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
 
     if (needRender) {
         const bool isToolWindow = ((exStyle & WS_EX_TOOLWINDOW) != 0);
-        if (!RenderOverlayBitmap(overlayHwnd, capRc, dpi, title, fgColor, isToolWindow)) {
+        if (!RenderOverlayBitmap(overlayHwnd, capRc, dpi, title, fgColor, isToolWindow, ownerAlpha)) {
             // Never hide the native DWM caption if layered surface rendering failed!
             {
                 std::lock_guard<std::mutex> lock(g_overlayMutex);
@@ -2824,7 +2890,12 @@ void UpdateOrDispatchFromExternalApi(HWND hwnd, UINT msg, WPARAM wParam, const w
         }
         return;
     }
-    if (!isSameThread && GetWindowThreadProcessId(hwnd, nullptr) != curTid) {
+    if (!isSameThread && !IsWindowOwnedByCurrentThread(hwnd, curTid)) {
+        // Console hosts (conhost.exe) may call SetWindowTextW from the console IO server thread
+        // before the GUI window thread has attached an overlay: nudge the GUI thread to repaint!
+        if (msg == WM_SETTEXT && IsConsoleWindowClassHwnd(hwnd) && IsWindowVisible(hwnd)) {
+            RedrawWindow(hwnd, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE);
+        }
         return;
     }
     DWORD ex = 0;
@@ -2836,7 +2907,7 @@ BOOL WINAPI Hook_ShowWindow(HWND hwnd, int nCmdShow) {
     const bool track = (GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook());
     if (track && hwnd && IsWindow(hwnd)) {
         LastErrorGuard preErr;
-        bool sameThread = (GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId());
+        bool sameThread = IsWindowOwnedByCurrentThread(hwnd, GetCurrentThreadId());
         if (!sameThread && g_activeOverlayCount.load(std::memory_order_acquire) > 0) {
             std::lock_guard<std::mutex> lock(g_overlayMutex);
             auto it = g_overlays.find(hwnd);
