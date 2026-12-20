@@ -119,6 +119,16 @@ struct InstalledFontCatalog {
 
 std::mutex g_catalogMutex;
 InstalledFontCatalog g_catalog;
+thread_local int t_catalogBuildDepth = 0;
+thread_local int t_runtimeCompileDepth = 0;
+
+struct ScopedTlsDepth {
+    int& depth;
+    explicit ScopedTlsDepth(int& d) noexcept : depth(d) { ++depth; }
+    ~ScopedTlsDepth() noexcept { --depth; }
+    ScopedTlsDepth(const ScopedTlsDepth&) = delete;
+    ScopedTlsDepth& operator=(const ScopedTlsDepth&) = delete;
+};
 
 bool IsInternalOrHiddenFontName(const std::wstring& name) {
     if (name.empty() || name[0] == L'@') return true;
@@ -255,9 +265,18 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
     }
 }
 
-void EnsureCatalogLoadedLocked(bool forceRefresh) {
-    if (g_catalog.loaded && !forceRefresh) return;
+// Builds the installed font catalog strictly OUTSIDE g_catalogMutex with a thread-local
+// reentrancy guard so GDI/DirectWrite hooks triggered by EnumFontFamiliesExW or DWriteCreateFactory
+// can NEVER re-enter or self-deadlock g_catalogMutex!
+void EnsureCatalogLoaded(bool forceRefresh) {
+    if (t_catalogBuildDepth > 0) return;
 
+    if (!forceRefresh) {
+        std::lock_guard<std::mutex> lock(g_catalogMutex);
+        if (g_catalog.loaded) return;
+    }
+
+    ScopedTlsDepth buildGuard(t_catalogBuildDepth);
     InstalledFontCatalog fresh;
     HDC hdc = CreateCompatibleDC(nullptr);
     if (hdc) {
@@ -298,7 +317,12 @@ void EnsureCatalogLoadedLocked(bool forceRefresh) {
         fresh.displayNames.end());
 
     fresh.loaded = true;
-    g_catalog = std::move(fresh);
+    {
+        std::lock_guard<std::mutex> lock(g_catalogMutex);
+        if (forceRefresh || !g_catalog.loaded) {
+            g_catalog = std::move(fresh);
+        }
+    }
 }
 
 bool GetFileLastWriteTime(const std::wstring& path, ULONGLONG& outFt) {
@@ -732,29 +756,58 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
 }
 
 std::shared_ptr<const CompiledRuntimeFontSub> GetOrReloadCompiledRuntime(LONG currentGeneration) {
-    const LONG cached = g_runtimeCachedGen.load(std::memory_order_acquire);
-    if (cached == currentGeneration && !g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
-        std::lock_guard<std::mutex> lock(g_runtimeMutex);
-        if (g_runtimeCompiled) return g_runtimeCompiled;
+    // Reentrancy guard: while compiling font substitution settings (which queries GDI/DirectWrite
+    // installed font catalogs and OS WindowMetrics), any hook re-entry on this thread MUST bail out
+    // immediately without re-entering CompileSettings or locking g_runtimeMutex recursively!
+    if (t_runtimeCompileDepth > 0 || t_catalogBuildDepth > 0) {
+        return nullptr;
     }
+
+    {
+        std::lock_guard<std::mutex> lock(g_runtimeMutex);
+        if (g_runtimeHasTestOverride.load(std::memory_order_acquire) && g_runtimeCompiled) {
+            return g_runtimeCompiled;
+        }
+        if (g_runtimeCachedGen.load(std::memory_order_acquire) == currentGeneration && g_runtimeCompiled) {
+            return g_runtimeCompiled;
+        }
+    }
+
+    // Perform disk I/O + GDI/DirectWrite catalog & WindowMetrics compilation COMPLETELY OUTSIDE g_runtimeMutex!
+    ScopedTlsDepth compileGuard(t_runtimeCompileDepth);
+    FontSubstitutionSettings loaded;
+    bool useOverride = false;
+    {
+        std::lock_guard<std::mutex> lock(g_runtimeMutex);
+        if (g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
+            if (g_runtimeCompiled) return g_runtimeCompiled;
+            loaded = g_runtimeTestOverride;
+            useOverride = true;
+        } else if (g_runtimeCachedGen.load(std::memory_order_relaxed) == currentGeneration && g_runtimeCompiled) {
+            return g_runtimeCompiled;
+        }
+    }
+    if (!useOverride) {
+        LoadFontSubstitutionSettings(loaded);
+    }
+    auto compiled = CompileSettings(loaded);
 
     std::lock_guard<std::mutex> lock(g_runtimeMutex);
-    if (g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
-        if (!g_runtimeCompiled) {
-            g_runtimeCompiled = CompileSettings(g_runtimeTestOverride);
-            g_runtimeHasEffective.store(g_runtimeCompiled->hasAnyEffectiveRule, std::memory_order_release);
-            g_runtimeHasWinUiEffective.store(g_runtimeCompiled->hasAnyEffectiveWinUiOrCustom, std::memory_order_release);
+    if (useOverride) {
+        if (!g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
+            return g_runtimeCompiled;
         }
+        g_runtimeCompiled = compiled;
+        g_runtimeHasEffective.store(compiled->hasAnyEffectiveRule, std::memory_order_release);
+        g_runtimeHasWinUiEffective.store(compiled->hasAnyEffectiveWinUiOrCustom, std::memory_order_release);
+        return compiled;
+    }
+    if (g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
         return g_runtimeCompiled;
     }
-
     if (g_runtimeCachedGen.load(std::memory_order_relaxed) == currentGeneration && g_runtimeCompiled) {
         return g_runtimeCompiled;
     }
-
-    FontSubstitutionSettings loaded;
-    LoadFontSubstitutionSettings(loaded);
-    auto compiled = CompileSettings(loaded);
     g_runtimeCompiled = compiled;
     g_runtimeHasEffective.store(compiled->hasAnyEffectiveRule, std::memory_order_release);
     g_runtimeHasWinUiEffective.store(compiled->hasAnyEffectiveWinUiOrCustom, std::memory_order_release);
@@ -1124,8 +1177,8 @@ bool SaveFontSubstitutionSettings(
 }
 
 std::vector<std::wstring> EnumerateInstalledSystemFonts(bool forceRefresh) {
+    EnsureCatalogLoaded(forceRefresh);
     std::lock_guard<std::mutex> lock(g_catalogMutex);
-    EnsureCatalogLoadedLocked(forceRefresh);
     return g_catalog.displayNames;
 }
 
@@ -1173,8 +1226,8 @@ std::wstring ResolveCanonicalInstalledFontName(const std::wstring& fontName) {
     if (trimmed.empty() || IsInternalOrHiddenFontName(trimmed)) return {};
 
     std::wstring low = ToLowerW(trimmed);
+    EnsureCatalogLoaded(false);
     std::lock_guard<std::mutex> lock(g_catalogMutex);
-    EnsureCatalogLoadedLocked(false);
     auto it = g_catalog.lowerToCanonical.find(low);
     if (it != g_catalog.lowerToCanonical.end()) {
         return it->second;
@@ -1192,6 +1245,7 @@ void InvalidateInstalledFontCatalog() {
 }
 
 bool IsFontExcludedFromSubstitution(const std::wstring& fontName) noexcept {
+    try {
     if (fontName.empty() || fontName[0] == L'@') return true;
     std::wstring low = ToLowerW(fontName);
     static constexpr const wchar_t* kExcludedExact[] = {
@@ -1215,9 +1269,13 @@ bool IsFontExcludedFromSubstitution(const std::wstring& fontName) noexcept {
         if (low.find(sub) != std::wstring::npos) return true;
     }
     return false;
+    } catch (...) {
+        return true;
+    }
 }
 
 SaeotFontGenericStyle ClassifyFontGenericStyle(const std::wstring& fontName, uint8_t gdiPitchAndFamily) noexcept {
+    try {
     std::wstring trimmed = TrimFontName(fontName);
     if (trimmed.empty() || IsFontExcludedFromSubstitution(trimmed)) {
         return SaeotFontGenericStyle::None;
@@ -1317,7 +1375,7 @@ SaeotFontGenericStyle ClassifyFontGenericStyle(const std::wstring& fontName, uin
 
     // 4. Fallback to GDI lfPitchAndFamily (passed directly or looked up from installed catalog!)
     uint8_t pf = gdiPitchAndFamily;
-    if (pf == 0) {
+    if (pf == 0 && t_catalogBuildDepth == 0) {
         std::lock_guard<std::mutex> lock(g_catalogMutex);
         if (g_catalog.loaded) {
             auto it = g_catalog.lowerToPitchFam.find(low);
@@ -1335,6 +1393,9 @@ SaeotFontGenericStyle ClassifyFontGenericStyle(const std::wstring& fontName, uin
     }
 
     return SaeotFontGenericStyle::None;
+    } catch (...) {
+        return SaeotFontGenericStyle::None;
+    }
 }
 
 bool ResolveFontSubstitutionFromSettings(
@@ -1553,14 +1614,18 @@ FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
 }
 
 bool IsFontSubstitutionBypassedForCurrentProcess() noexcept {
-    if (g_runtimeBypassOverride.load(std::memory_order_acquire)) return true;
-    if (!g_runtimeBypassInit.load(std::memory_order_acquire)) {
-        std::wstring proc = GetCurrentProcessNameLower();
-        bool isTray = (proc == L"saeot_tray.exe");
-        g_runtimeBypassSelfTray.store(isTray, std::memory_order_release);
-        g_runtimeBypassInit.store(true, std::memory_order_release);
+    try {
+        if (g_runtimeBypassOverride.load(std::memory_order_acquire)) return true;
+        if (!g_runtimeBypassInit.load(std::memory_order_acquire)) {
+            std::wstring proc = GetCurrentProcessNameLower();
+            bool isTray = (proc == L"saeot_tray.exe");
+            g_runtimeBypassSelfTray.store(isTray, std::memory_order_release);
+            g_runtimeBypassInit.store(true, std::memory_order_release);
+        }
+        return g_runtimeBypassSelfTray.load(std::memory_order_acquire);
+    } catch (...) {
+        return false;
     }
-    return g_runtimeBypassSelfTray.load(std::memory_order_acquire);
 }
 
 void SetRuntimeFontSubstitutionBypass(bool bypass) noexcept {
@@ -1568,14 +1633,20 @@ void SetRuntimeFontSubstitutionBypass(bool bypass) noexcept {
 }
 
 void SetRuntimeFontSubstitutionOverride(const FontSubstitutionSettings* settings) {
-    std::lock_guard<std::mutex> lock(g_runtimeMutex);
     if (settings) {
+        std::shared_ptr<const CompiledRuntimeFontSub> compiled;
+        {
+            ScopedTlsDepth compileGuard(t_runtimeCompileDepth);
+            compiled = CompileSettings(*settings);
+        }
+        std::lock_guard<std::mutex> lock(g_runtimeMutex);
         g_runtimeTestOverride = *settings;
         g_runtimeHasTestOverride.store(true, std::memory_order_release);
-        g_runtimeCompiled = CompileSettings(g_runtimeTestOverride);
+        g_runtimeCompiled = std::move(compiled);
         g_runtimeHasEffective.store(g_runtimeCompiled->hasAnyEffectiveRule, std::memory_order_release);
         g_runtimeHasWinUiEffective.store(g_runtimeCompiled->hasAnyEffectiveWinUiOrCustom, std::memory_order_release);
     } else {
+        std::lock_guard<std::mutex> lock(g_runtimeMutex);
         g_runtimeHasTestOverride.store(false, std::memory_order_release);
         g_runtimeCompiled.reset();
         g_runtimeCachedGen.store(-999999, std::memory_order_release);
@@ -1585,35 +1656,48 @@ void SetRuntimeFontSubstitutionOverride(const FontSubstitutionSettings* settings
 }
 
 void InvalidateRuntimeFontSubstitutionCache() noexcept {
-    std::lock_guard<std::mutex> lock(g_runtimeMutex);
-    if (!g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
-        g_runtimeCompiled.reset();
-        g_runtimeCachedGen.store(-999999, std::memory_order_release);
-    }
+    try {
+        if (t_runtimeCompileDepth > 0) return;
+        std::lock_guard<std::mutex> lock(g_runtimeMutex);
+        if (!g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
+            g_runtimeCompiled.reset();
+            g_runtimeCachedGen.store(-999999, std::memory_order_release);
+        }
+    } catch (...) {}
 }
 
 bool HasActiveRuntimeFontSubstitution(LONG currentGeneration) noexcept {
-    if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
-    if (g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
-        return g_runtimeHasEffective.load(std::memory_order_acquire);
+    try {
+        if (t_runtimeCompileDepth > 0 || t_catalogBuildDepth > 0) return false;
+        if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
+        if (g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
+            return g_runtimeHasEffective.load(std::memory_order_acquire);
+        }
+        if (g_runtimeCachedGen.load(std::memory_order_acquire) == currentGeneration) {
+            return g_runtimeHasEffective.load(std::memory_order_acquire);
+        }
+        auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
+        return compiled && compiled->hasAnyEffectiveRule;
+    } catch (...) {
+        return false;
     }
-    if (g_runtimeCachedGen.load(std::memory_order_acquire) == currentGeneration) {
-        return g_runtimeHasEffective.load(std::memory_order_acquire);
-    }
-    auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
-    return compiled && compiled->hasAnyEffectiveRule;
 }
 
 bool HasActiveRuntimeWinUiFontSubstitution(LONG currentGeneration) noexcept {
-    if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
-    if (g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
-        return g_runtimeHasEffective.load(std::memory_order_acquire);
+    try {
+        if (t_runtimeCompileDepth > 0 || t_catalogBuildDepth > 0) return false;
+        if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
+        if (g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
+            return g_runtimeHasEffective.load(std::memory_order_acquire);
+        }
+        if (g_runtimeCachedGen.load(std::memory_order_acquire) == currentGeneration) {
+            return g_runtimeHasEffective.load(std::memory_order_acquire);
+        }
+        auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
+        return compiled && compiled->hasAnyEffectiveRule;
+    } catch (...) {
+        return false;
     }
-    if (g_runtimeCachedGen.load(std::memory_order_acquire) == currentGeneration) {
-        return g_runtimeHasEffective.load(std::memory_order_acquire);
-    }
-    auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
-    return compiled && compiled->hasAnyEffectiveRule;
 }
 
 bool ResolveRuntimeFontSubstitution(

@@ -1806,3 +1806,22 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 124/124 PASS · x86 124/124 PASS** (`WinUI` 신규 i18n 키 완성도 검증, `UnregisterClassW` 재로드 안정성 3회 연속 통과, 라이브 타이틀바 드래그 0px 드리프트 검증 포함) |
 | **WinUI 3 시각 검증 (`--standalone-preview`)** | 3개 폰트 교체 우선순위 하위 탭(`rules`/`winui`/`common`) 및 `광학 미세 조정` 잠금/편집 해제 상태 전수 캡처·검수 완료 |
+
+---
+
+## 76. v1.9.3 `conhost`/DirectWrite 한글·이모지 입력 크래시(`0xc0000409`) 해결 · 드래그 중 타이틀바 크기/DPI 불일치 해결 · HWiNFO 등 배경 창 Z-순서 침투 해결 (`2026-12-20`)
+
+### 76.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **`conhost.exe` 한글/이모지 입력 및 DirectWrite 앱 강제 종료(`0xc0000409 / FAST_FAIL_FATAL_APP_EXIT`) 근본 해결** | 크래시 덤프 10종(`conhost.exe` 5건, `ApplicationFrameHost.exe`, `EpicGamesLauncher.exe`, `RiotClientCrashHandler.exe`, `GeminiAppLauncher.exe` 등) 분석 결과, `noexcept` 함수 `HasActiveRuntimeFontSubstitution` 내부에서 `g_runtimeMutex`를 잡은 채 `CompileSettings()` → `EnsureCatalogLoadedLocked()` → `DWriteCreateFactory`/`GetSystemFontCollection`/`SystemParametersInfoW`가 훅을 재진입하여 `std::mutex` 동일 스레드 데드락 예외(`resource_deadlock_would_occur`) → `std::terminate()` → `__fastfail(7)`로 즉시 종료되던 결함을 발견. 디스크 I/O·GDI/DirectWrite 카탈로그 열거·규칙 컴파일을 모두 `g_runtimeMutex`·`g_catalogMutex` 밖에서 수행하도록 분리하고, 스레드 로컬 재진입 가드(`t_runtimeCompileDepth`, `t_catalogBuildDepth`), 모든 `noexcept` 함수 `try/catch(...)` 방어, `dwrite_hook`/`gdi_hook`/`titlebar_hook`의 가드 선행 적용으로 재발을 원천 차단 | `src/common/saeot_font_sub.cpp`, `src/hook/dwrite_hook.cpp`, `src/hook/gdi_hook.cpp`, `src/hook/titlebar_hook.cpp` |
+| **레거시 윈도우 타이틀바 드래그 중 폰트 크기 변경·네이티브 전환 깜빡임 근본 해결** | Windows 11 24H2/26100+에서 드래그 시작과 동시에 항상 생성·표시되는 투명 `XamlExplorerHostIslandWindow`(3768×540) 때문에 화면 상단 260dp 드래그 및 모든 드래그 종료 시 오탐 핸드오프가 발생해 네이티브 DWM 폰트로 전환되던 `IsWin11TopSnapBarWindowExpanded` 오탐 휴리스틱을 제거하고 정밀 커서 기하 판정으로 교체. 또한 `ScopedOverlayDpiContext`로 DPI-Unaware/System-Aware 창의 오버레이도 항상 `PER_MONITOR_AWARE_V2` 물리 모니터 DPI(`shcore.dll` 동적 로드 포함)로 선명하게 렌더링하고, `WM_WINDOWPOSCHANGING` 논리→물리 앵커 보간·`WM_DPICHANGED` 드래그 상태 유지·양수 `LOGFONT.lfHeight` em 보정·우측 여백(3dp) 정렬을 적용 | `src/hook/titlebar_hook.cpp` |
+| **HWiNFO64 등 배경/소유 창 타이틀바 오버레이 Z-순서 전면 노출 해결** | 배경 창 오버레이 표시 시 `HWND_TOP`으로 끌어올리던 `ShowWindow(SW_SHOWNOACTIVATE)` 및 `HWND_NOTOPMOST` 호출을 제거하고, `SyncOverlayZOrderImmediatelyAboveOwner()`로 `GetWindow(owner, GW_HWNDPREV)` 바로 뒤에 원자적으로 배치·표시(`SWP_SHOWWINDOW` + UIPI 재시도 폴백)하도록 교체. 순수 Z-순서 변경 `WM_WINDOWPOSCHANGED`를 생략하지 않고 즉시 재정렬하며, 50ms 워치독에서도 `IsOverlayZOrderAlignedWithOwner()`로 외래 창 침투를 상시 차단 | `src/hook/titlebar_hook.cpp` |
+
+### 76.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 127/127 PASS · x86 127/127 PASS** (신규 v1.9.3 회귀 테스트 3종 포함: 콜드 DirectWrite+GDI 한글/이모지 폰트 대체 재로드 무데드락, HWiNFO64 2단 소유 배경 창 Z-순서 가림 유지, DPI-Unaware 창 `PER_MONITOR_AWARE_V2` 물리 DPI 렌더링) |
+| **라이브 데스크톱 실측 검증 (4K 150% / 144 DPI)** | UNAWARE·SYSTEM·PMV2 3종 모두 `REST`/`MID-DRAG`/`POST-DRAG` 전 구간 `ovDpi=144, ovAw=2, vis=True, drift=(0,0)px` 및 배경 HWiNFO 가림 스크린샷 0px 누출 확인 |

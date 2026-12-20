@@ -3531,9 +3531,9 @@ static inline bool TryResolveGdiFontSub(
     auto& state = GetHookState();
     if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return false;
     const LONG gen = state.GetCurrentGeneration();
-    if (!HasActiveRuntimeFontSubstitution(gen)) return false;
     LastErrorGuard leGuard;
     ReentrancyGuard guard;
+    if (!HasActiveRuntimeFontSubstitution(gen)) return false;
     if (ResolveRuntimeFontSubstitution(faceName, pitchAndFamily, gen, outTarget) &&
         !outTarget.empty() && outTarget.size() < LF_FACESIZE) {
         return true;
@@ -3891,10 +3891,10 @@ static void PatchSpiOutputW(UINT uiAction, PVOID pvParam) {
     auto& state = GetHookState();
     if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return;
     const LONG gen = state.GetCurrentGeneration();
-    if (!HasActiveRuntimeWinUiFontSubstitution(gen)) return;
-
     LastErrorGuard leGuard;
     ReentrancyGuard guard;
+    if (!HasActiveRuntimeWinUiFontSubstitution(gen)) return;
+
     if (uiAction == SPI_GETNONCLIENTMETRICS) {
         auto* ncm = reinterpret_cast<NONCLIENTMETRICSW*>(pvParam);
         constexpr size_t kMinNcmSize = offsetof(NONCLIENTMETRICSW, lfMessageFont) + sizeof(LOGFONTW);
@@ -3917,10 +3917,10 @@ static void PatchSpiOutputA(UINT uiAction, PVOID pvParam) {
     auto& state = GetHookState();
     if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return;
     const LONG gen = state.GetCurrentGeneration();
-    if (!HasActiveRuntimeWinUiFontSubstitution(gen)) return;
-
     LastErrorGuard leGuard;
     ReentrancyGuard guard;
+    if (!HasActiveRuntimeWinUiFontSubstitution(gen)) return;
+
     if (uiAction == SPI_GETNONCLIENTMETRICS) {
         auto* ncm = reinterpret_cast<NONCLIENTMETRICSA*>(pvParam);
         constexpr size_t kMinNcmSize = offsetof(NONCLIENTMETRICSA, lfMessageFont) + sizeof(LOGFONTA);
@@ -3979,9 +3979,9 @@ static HRESULT WINAPI Hook_GetThemeSysFont(HANDLE hTheme, int iFontId, LOGFONTW*
             auto& state = GetHookState();
             if (state.IsGdiActive() && !IsCurrentProcessWpfRuntime()) {
                 const LONG gen = state.GetCurrentGeneration();
+                LastErrorGuard leGuard;
+                ReentrancyGuard guard;
                 if (HasActiveRuntimeWinUiFontSubstitution(gen)) {
-                    LastErrorGuard leGuard;
-                    ReentrancyGuard guard;
                     PatchLogFontWForWinUiComponent(*plf, comp, gen);
                 }
             }
@@ -3997,9 +3997,9 @@ static HRESULT WINAPI Hook_GetThemeFont(HANDLE hTheme, HDC hdc, int iPartId, int
         auto& state = GetHookState();
         if (state.IsGdiActive() && !IsCurrentProcessWpfRuntime()) {
             const LONG gen = state.GetCurrentGeneration();
+            LastErrorGuard leGuard;
+            ReentrancyGuard guard;
             if (HasActiveRuntimeFontSubstitution(gen)) {
-                LastErrorGuard leGuard;
-                ReentrancyGuard guard;
                 WinUiFontComponent comp = WinUiFontComponent::SystemUi;
                 bool mappedSysProp = true;
                 switch (iPropId) {

@@ -2856,17 +2856,25 @@ using TblFallbackBuilderCreate = VTableSlotTable<
     TagFallbackBuilderCreate, HRESULT, IDWriteFontFallbackBuilder*, IDWriteFontFallback**>;
 
 static bool TryResolveDWriteFontSub(WCHAR const* familyName, uint8_t gdiPitchAndFamily, std::wstring& outTarget) noexcept {
-    if (!familyName || familyName[0] == L'\0') return false;
-    auto& state = GetHookState();
-    if (!state.IsDWriteActive() ||
-        GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
-        IsCurrentProcessWpfRuntime()) {
+    try {
+        if (!familyName || familyName[0] == L'\0') return false;
+        auto& state = GetHookState();
+        if (!state.IsDWriteActive() ||
+            ReentrancyGuard::IsInsideHook() ||
+            GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
+            IsCurrentProcessWpfRuntime()) {
+            return false;
+        }
+        // Hold BOTH FontFallbackTlsGuard & ReentrancyGuard BEFORE HasActiveRuntimeFontSubstitution
+        // because first-time compilation enumerates installed GDI/DirectWrite fonts!
+        FontFallbackTlsGuard fbGuard;
+        ReentrancyGuard gdiGuard;
+        const LONG gen = state.GetCurrentGeneration();
+        if (!HasActiveRuntimeFontSubstitution(gen)) return false;
+        return ResolveRuntimeFontSubstitution(familyName, gdiPitchAndFamily, gen, outTarget) && !outTarget.empty();
+    } catch (...) {
         return false;
     }
-    const LONG gen = state.GetCurrentGeneration();
-    if (!HasActiveRuntimeFontSubstitution(gen)) return false;
-    FontFallbackTlsGuard fbGuard;
-    return ResolveRuntimeFontSubstitution(familyName, gdiPitchAndFamily, gen, outTarget) && !outTarget.empty();
 }
 
 struct TagFontCollectionFindFamilyName {

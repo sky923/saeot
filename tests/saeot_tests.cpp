@@ -2350,7 +2350,7 @@ static void TestLiveHooksIntegration() {
                 const bool haveRects = (ov != nullptr && IsWindowVisible(ov) &&
                     GetWindowRect(mixedWnd, &winPm) && GetWindowRect(ov, &ovPm));
                 const bool ctxMatched = (ov != nullptr &&
-                    AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(ov), GetWindowDpiAwarenessContext(mixedWnd)));
+                    AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(ov), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2));
                 const int relX = ovPm.left - winPm.left;
                 const int relY = ovPm.top  - winPm.top;
                 const bool aligned = haveRects && ctxMatched &&
@@ -2548,16 +2548,22 @@ static void TestLiveHooksIntegration() {
                 ShowWindow(uWnd, SW_SHOWNOACTIVATE);
                 UpdateWindow(uWnd);
                 pumpMsgs(5, 20);
+                auto getPhysRects = [](HWND w1, HWND w2, RECT& r1, RECT& r2) -> bool {
+                    DPI_AWARENESS_CONTEXT saved = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                    bool ok = (GetWindowRect(w1, &r1) != FALSE) && (GetWindowRect(w2, &r2) != FALSE);
+                    if (saved) SetThreadDpiAwarenessContext(saved);
+                    return ok;
+                };
                 HWND ov = findOwnedOverlay(uWnd);
                 RECT wr0{}, or0{};
-                if (ov && IsWindowVisible(ov) && GetWindowRect(uWnd, &wr0) && GetWindowRect(ov, &or0)) {
+                if (ov && IsWindowVisible(ov) && getPhysRects(uWnd, ov, wr0, or0)) {
                     const int relX0 = or0.left - wr0.left;
                     const int relY0 = or0.top  - wr0.top;
                     const int ovW0  = or0.right - or0.left;
                     bool stepsOk = true;
 
                     // Rapid upward diagonal drag (8 steps without intermediate sleep):
-                    // Pure-move fast path must keep overlay continuously visible with 0px relX oscillation & 0 width shrink!
+                    // Pure-move fast path must keep crisp PMv2 overlay continuously visible with 0px physical drift & 0 width shrink!
                     SendMessageW(uWnd, WM_ENTERSIZEMOVE, 0, 0);
                     for (int s = 1; s <= 8; ++s) {
                         SetWindowPos(uWnd, nullptr, 240 + s * 15, 420 - s * 18, 0, 0,
@@ -2566,7 +2572,7 @@ static void TestLiveHooksIntegration() {
                             RECT wr{}, orr{};
                             HWND curOv = findOwnedOverlay(uWnd);
                             if (!curOv || !IsWindowVisible(curOv) ||
-                                !GetWindowRect(uWnd, &wr) || !GetWindowRect(curOv, &orr) ||
+                                !getPhysRects(uWnd, curOv, wr, orr) ||
                                 (orr.left - wr.left) != relX0 || (orr.top - wr.top) != relY0 ||
                                 (orr.right - orr.left) != ovW0)
                             {
@@ -2590,7 +2596,7 @@ static void TestLiveHooksIntegration() {
                     RECT wrPm{}, orPm{};
                     HWND pmOv = findOwnedOverlay(uWnd);
                     bool pureMoveAligned = (pmOv && IsWindowVisible(pmOv) &&
-                        GetWindowRect(uWnd, &wrPm) && GetWindowRect(pmOv, &orPm) &&
+                        getPhysRects(uWnd, pmOv, wrPm, orPm) &&
                         std::abs((orPm.left - wrPm.left) - relX0) <= 2 &&
                         std::abs((orPm.top  - wrPm.top)  - relY0) <= 2);
 
@@ -2614,7 +2620,7 @@ static void TestLiveHooksIntegration() {
                     RECT wrRest{}, orRest{};
                     HWND restOv = findOwnedOverlay(uWnd);
                     bool tearOffOk = (restOv && IsWindowVisible(restOv) &&
-                        GetWindowRect(uWnd, &wrRest) && GetWindowRect(restOv, &orRest) &&
+                        getPhysRects(uWnd, restOv, wrRest, orRest) &&
                         (orRest.right - orRest.left) >= 24 &&
                         orRest.right <= wrRest.right &&
                         std::abs(orRest.top - wrRest.top) <= 4);
@@ -6760,6 +6766,175 @@ static void TestFontSubstitution() {
                       !resNoop.rebootRequired && !resNoop.fontSubstitutesChanged &&
                       resRestore.rebootRequired && resRestore.restoredToNative && restoreRegOk,
                       "Isolated OS legacy FontSubstitutes 3-tier sync, exact Korean backup/restore & mandatory reboot detection");
+            }
+
+            // Part 7 (v1.9.3 regression): Cold DirectWrite/GDI font-sub reload zero-deadlock (conhost Korean/Emoji crash)
+            // + background owned-window Z-order occlusion (HWiNFO64) + crisp PMv2 overlay for DPI-Unaware windows!
+            {
+                // 7A: Cold DWrite + GDI font-sub reload with Korean/Emoji lookups (must NEVER self-deadlock g_runtimeMutex!)
+                bool dwriteColdNoDeadlock = false;
+                {
+                    pClear(); // Force cold reload from disk/override path through DWriteCreateFactory + FindFamilyName!
+                    FontSubstitutionSettings coldFs{};
+                    coldFs.enabled = true;
+                    coldFs.commonStyleEnabled = true;
+                    coldFs.sansSerifFont = L"Verdana";
+                    coldFs.winUi.enabled = true;
+                    coldFs.winUi.At(WinUiFontComponent::Caption) = L"Arial";
+                    SaveFontSubstitutionSettings(coldFs, &tmpIni);
+                    pLoad(tmpIni.c_str());
+
+                    IDWriteFactory* dwFac = nullptr;
+                    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&dwFac))) && dwFac) {
+                        IDWriteFontCollection* col = nullptr;
+                        if (SUCCEEDED(dwFac->GetSystemFontCollection(&col, FALSE)) && col) {
+                            UINT32 idx1 = 0, idx2 = 0;
+                            BOOL ex1 = FALSE, ex2 = FALSE;
+                            HRESULT hr1 = col->FindFamilyName(L"Malgun Gothic", &idx1, &ex1);
+                            HRESULT hr2 = col->FindFamilyName(L"Segoe UI Emoji", &idx2, &ex2);
+                            HDC memDc = CreateCompatibleDC(nullptr);
+                            if (memDc) {
+                                LOGFONTW lf{}; lf.lfHeight = -16; lf.lfCharSet = DEFAULT_CHARSET;
+                                wcsncpy_s(lf.lfFaceName, L"Malgun Gothic", _TRUNCATE);
+                                HFONT hf = CreateFontIndirectW(&lf);
+                                if (hf) {
+                                    HGDIOBJ oldF = SelectObject(memDc, hf);
+                                    const wchar_t* sample = L"한글 이모지 🍎";
+                                    ExtTextOutW(memDc, 0, 0, 0, nullptr, sample, static_cast<UINT>(wcslen(sample)), nullptr);
+                                    SelectObject(memDc, oldF);
+                                    DeleteObject(hf);
+                                }
+                                DeleteDC(memDc);
+                            }
+                            dwriteColdNoDeadlock = SUCCEEDED(hr1) && SUCCEEDED(hr2);
+                            col->Release();
+                        }
+                        dwFac->Release();
+                    }
+                    pClear();
+                }
+                CHECK(dwriteColdNoDeadlock,
+                      "Cold DirectWrite + GDI font-substitution reload (Korean/Emoji) completes with zero mutex self-deadlock");
+
+                // 7B: Background owned dialog (HWiNFO64 pattern: hidden owner -> owned dialog -> overlay) stays strictly
+                //     behind a foreground covering window on init, SetWindowTextW updates, and hide+reveal!
+                bool zOrderOcclusionOk = false;
+                bool unawarePmv2Ok = false;
+                {
+                    auto pumpMsgs = [](int iters, int sleepMs) {
+                        for (int i = 0; i < iters; ++i) {
+                            MSG m{};
+                            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                                TranslateMessage(&m);
+                                DispatchMessageW(&m);
+                            }
+                            Sleep(sleepMs);
+                        }
+                    };
+                    auto findOvFor = [](HWND owner) -> HWND {
+                        struct Ctx { HWND owner; HWND found; } ctx{ owner, nullptr };
+                        EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+                            auto* c = reinterpret_cast<Ctx*>(lp);
+                            if (GetWindow(h, GW_OWNER) == c->owner) {
+                                wchar_t cls[64]{};
+                                if (GetClassNameW(h, cls, _countof(cls)) > 0 &&
+                                    wcscmp(cls, L"SaeotTitlebarEmojiOverlay_v1") == 0) {
+                                    c->found = h;
+                                    return FALSE;
+                                }
+                            }
+                            return TRUE;
+                        }, reinterpret_cast<LPARAM>(&ctx));
+                        return ctx.found;
+                    };
+                    auto getZ = [](HWND target) -> int {
+                        struct ZCtx { HWND target; int cur; int found; } zc{ target, 0, -1 };
+                        EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+                            auto* c = reinterpret_cast<ZCtx*>(lp);
+                            ++c->cur;
+                            if (h == c->target) { c->found = c->cur; return FALSE; }
+                            return TRUE;
+                        }, reinterpret_cast<LPARAM>(&zc));
+                        return zc.found;
+                    };
+
+                    WNDCLASSEXW zwc{};
+                    zwc.cbSize        = sizeof(zwc);
+                    zwc.lpfnWndProc   = DefWindowProcW;
+                    zwc.hInstance     = GetModuleHandleW(nullptr);
+                    zwc.lpszClassName = L"SaeotZOrderOcclusionTestClass";
+                    RegisterClassExW(&zwc);
+
+                    HWND hHiddenMain = CreateWindowExW(0, zwc.lpszClassName, L"Hidden Main", WS_OVERLAPPEDWINDOW,
+                                                       100, 100, 320, 200, nullptr, nullptr, zwc.hInstance, nullptr);
+                    HWND hOwnedDlg   = CreateWindowExW(WS_EX_APPWINDOW, zwc.lpszClassName, L"HWiNFO Sensors {0.1%}", WS_OVERLAPPEDWINDOW,
+                                                       220, 220, 480, 260, hHiddenMain, nullptr, zwc.hInstance, nullptr);
+                    HWND hCover      = CreateWindowExW(0, zwc.lpszClassName, L"Foreground Cover", WS_OVERLAPPEDWINDOW,
+                                                       180, 180, 600, 360, nullptr, nullptr, zwc.hInstance, nullptr);
+
+                    if (hHiddenMain && hOwnedDlg && hCover) {
+                        ShowWindow(hOwnedDlg, SW_SHOWNOACTIVATE);
+                        pumpMsgs(10, 15);
+                        ShowWindow(hCover, SW_SHOW);
+                        SetForegroundWindow(hCover);
+                        pumpMsgs(10, 15);
+
+                        HWND ov = findOvFor(hOwnedDlg);
+                        const int zC1 = getZ(hCover), zO1 = getZ(ov), zS1 = getZ(hOwnedDlg);
+                        const bool step1 = (ov != nullptr && zC1 > 0 && zO1 > zC1 && zO1 < zS1);
+
+                        SetWindowTextW(hOwnedDlg, L"HWiNFO Sensors {1.5%}");
+                        pumpMsgs(8, 15);
+                        const int zC2 = getZ(hCover), zO2 = getZ(ov), zS2 = getZ(hOwnedDlg);
+                        const bool step2 = (ov != nullptr && zC2 > 0 && zO2 > zC2 && zO2 < zS2);
+
+                        if (ov) ShowWindow(ov, SW_HIDE);
+                        pumpMsgs(4, 15);
+                        SetWindowTextW(hOwnedDlg, L"HWiNFO Sensors {2.8%}");
+                        RedrawWindow(hOwnedDlg, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE);
+                        pumpMsgs(10, 15);
+                        const int zC3 = getZ(hCover), zO3 = getZ(ov), zS3 = getZ(hOwnedDlg);
+                        const bool step3 = (ov != nullptr && zC3 > 0 && zO3 > zC3 && zO3 < zS3);
+
+                        zOrderOcclusionOk = step1 && step2 && step3;
+                    }
+                    if (hCover)      DestroyWindow(hCover);
+                    if (hOwnedDlg)   DestroyWindow(hOwnedDlg);
+                    if (hHiddenMain) DestroyWindow(hHiddenMain);
+                    pumpMsgs(4, 10);
+
+                    // 7C: DPI-Unaware legacy window receives a crisp PER_MONITOR_AWARE_V2 overlay (never 96-DPI stretched!)
+                    using FnSetThrCtx = DPI_AWARENESS_CONTEXT(WINAPI*)(DPI_AWARENESS_CONTEXT);
+                    using FnGetWinCtx = DPI_AWARENESS_CONTEXT(WINAPI*)(HWND);
+                    using FnGetAw     = DPI_AWARENESS(WINAPI*)(DPI_AWARENESS_CONTEXT);
+                    HMODULE hU32 = GetModuleHandleW(L"user32.dll");
+                    auto pSetThr = hU32 ? reinterpret_cast<FnSetThrCtx>(GetProcAddress(hU32, "SetThreadDpiAwarenessContext")) : nullptr;
+                    auto pGetWin = hU32 ? reinterpret_cast<FnGetWinCtx>(GetProcAddress(hU32, "GetWindowDpiAwarenessContext")) : nullptr;
+                    auto pGetAw  = hU32 ? reinterpret_cast<FnGetAw>(GetProcAddress(hU32, "GetAwarenessFromDpiAwarenessContext")) : nullptr;
+                    if (pSetThr && pGetWin && pGetAw) {
+                        DPI_AWARENESS_CONTEXT prevCtx = pSetThr(reinterpret_cast<DPI_AWARENESS_CONTEXT>(-1) /*UNAWARE*/);
+                        HWND hUnaw = CreateWindowExW(0, zwc.lpszClassName, L"Unaware Titlebar 🍎", WS_OVERLAPPEDWINDOW,
+                                                     200, 200, 480, 200, nullptr, nullptr, zwc.hInstance, nullptr);
+                        if (hUnaw) {
+                            ShowWindow(hUnaw, SW_SHOWNOACTIVATE);
+                            pumpMsgs(12, 15);
+                            HWND ov = findOvFor(hUnaw);
+                            if (ov) {
+                                unawarePmv2Ok = (pGetAw(pGetWin(ov)) == DPI_AWARENESS_PER_MONITOR_AWARE);
+                            }
+                            DestroyWindow(hUnaw);
+                            pumpMsgs(4, 10);
+                        }
+                        if (prevCtx) pSetThr(prevCtx);
+                    } else {
+                        unawarePmv2Ok = true;
+                    }
+                    UnregisterClassW(zwc.lpszClassName, zwc.hInstance);
+                }
+                CHECK(zOrderOcclusionOk,
+                      "Owned background dialog overlay (HWiNFO pattern) stays strictly behind foreground window on init, SetWindowTextW & reveal");
+                CHECK(unawarePmv2Ok,
+                      "DPI-Unaware legacy window renders its titlebar overlay in crisp PER_MONITOR_AWARE_V2 native monitor DPI");
             }
 
             pClear();
