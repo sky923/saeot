@@ -204,6 +204,7 @@ struct RuntimeFontSubPolicy {
     bool         fromCustomRule = false;
     size_t       ruleIndex = 0;
     std::wstring targetFont;
+    std::wstring originalRequestedFont; // Canonical (or trimmed) pre-substitution font face requested by the caller
     bool         fallbackToSystemDefault = true;
     FontUnicodeRegionMask sourceUnionMask = 0u;
     FontUnicodeRegionMask targetMask = 0u;
@@ -215,6 +216,10 @@ struct RuntimeFontSubPolicy {
             if (!regionFallbackFont[i].empty()) return true;
         }
         return false;
+    }
+
+    bool HasAnyOriginalSource() const noexcept {
+        return !originalInstalledSources.empty();
     }
 };
 

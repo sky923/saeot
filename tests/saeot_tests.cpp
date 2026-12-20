@@ -6783,11 +6783,13 @@ static void TestFontSubstitution() {
                 winUiFs.rules.push_back({ { L"Consolas" }, L"Georgia" });
                 const LegacySystemFontSyncResult resApply = NativeRegistryGuard::SyncLegacyFontSubstitutesForTest(
                     winUiFs, true, HKEY_CURRENT_USER, testSubKey, tmpBkIni, koNative);
-                std::wstring vDlg1On, vDlg2On, vSegoeOn;
+                std::wstring vDlg1On, vDlg2On, vSegoeOn, vMalgunEnOn, vMalgunKoOn;
                 const bool applyRegOk =
                     readTestVal(L"MS Shell Dlg", vDlg1On) && _wcsicmp(vDlg1On.c_str(), L"Verdana") == 0 &&
                     readTestVal(L"MS Shell Dlg 2", vDlg2On) && _wcsicmp(vDlg2On.c_str(), L"Verdana") == 0 &&
-                    readTestVal(L"Segoe UI", vSegoeOn) && _wcsicmp(vSegoeOn.c_str(), L"Georgia") == 0;
+                    readTestVal(L"Segoe UI", vSegoeOn) && _wcsicmp(vSegoeOn.c_str(), L"Georgia") == 0 &&
+                    !readTestVal(L"Malgun Gothic", vMalgunEnOn) &&
+                    !readTestVal(L"\xB9D1\xC740 \xACE0\xB515", vMalgunKoOn);
 
                 // Case C: Re-applying identical settings -> no changes, rebootRequired MUST be FALSE!
                 const LegacySystemFontSyncResult resNoop = NativeRegistryGuard::SyncLegacyFontSubstitutesForTest(
@@ -8150,6 +8152,423 @@ static void TestFontSubstitution() {
                               "Live GDI Uniscribe renders full-color Emojis & Saeot Symbols (never monochrome seguisym/tofu) under all FontSub policies");
                     }
                 }
+            }
+
+            // Part 12 (v1.11.3 regression): End-to-end 3-Tier System-Default / Pre-Substitution Fallback!
+            // Verifies ALL 3 tiers (Tier 1 Custom Rules, Tier 2 WinUI System Fonts, Tier 3 Common Styles)
+            // when fallbackToSystemDefault == true with NO manual companion fallbacks:
+            //   12A. DirectWrite CreateTextFormat(nullptr & sysCol), IDWriteTextLayout::SetFontFamilyName,
+            //        and IDWriteTextLayout2::SetFontFallback(custom) preserve exact pre-sub font & 0 missing glyphs
+            //   12B. Chromium/Edge/Firefox/Skia two-step MapCharacters -> FindFamilyName & FontSet::GetMatchingFonts
+            //        never loops fallback back into target font (incl. Win32 weight sub-families)
+            //   12C. GDI ExtTextOutW, DrawTextW, GetGlyphOutlineW, GetStockObject(DEFAULT_GUI_FONT) & Uniscribe
+            //        USP_E_SCRIPT_NOT_IN_FONT (Arabic/Thai) render missing scripts across all 3 tiers
+            //   12D. Engine ResolvePolicyFallbackGlyph prioritizes pre-sub source, supports ASCII (< 0x80) fallback,
+            //        and loads Windows 11 Nirmala.ttc for Devanagari
+            {
+                struct RunCapture final : public IDWriteTextRenderer {
+                    struct Run { std::wstring fam; UINT32 glyphs = 0; UINT32 zeros = 0; };
+                    std::vector<Run> runs;
+                    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+                        if (riid == __uuidof(IUnknown) || riid == __uuidof(IDWritePixelSnapping) || riid == __uuidof(IDWriteTextRenderer)) {
+                            *ppv = this; return S_OK;
+                        }
+                        *ppv = nullptr; return E_NOINTERFACE;
+                    }
+                    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+                    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+                    HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void*, BOOL* d) override { *d = FALSE; return S_OK; }
+                    HRESULT STDMETHODCALLTYPE GetCurrentTransform(void*, DWRITE_MATRIX* m) override { *m = { 1,0,0,1,0,0 }; return S_OK; }
+                    HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void*, FLOAT* p) override { *p = 1.0f; return S_OK; }
+                    HRESULT STDMETHODCALLTYPE DrawGlyphRun(void*, FLOAT, FLOAT, DWRITE_MEASURING_MODE,
+                        DWRITE_GLYPH_RUN const* gr, DWRITE_GLYPH_RUN_DESCRIPTION const*, IUnknown*) override {
+                        Run r{};
+                        if (gr) {
+                            r.glyphs = gr->glyphCount;
+                            for (UINT32 i = 0; i < gr->glyphCount; ++i) {
+                                if (gr->glyphIndices[i] == 0) ++r.zeros;
+                            }
+                            if (gr->fontFace) {
+                                IDWriteFontFace3* f3 = nullptr;
+                                if (SUCCEEDED(gr->fontFace->QueryInterface(__uuidof(IDWriteFontFace3), reinterpret_cast<void**>(&f3))) && f3) {
+                                    IDWriteLocalizedStrings* nm = nullptr;
+                                    if (SUCCEEDED(f3->GetFamilyNames(&nm)) && nm) {
+                                        UINT32 idx = 0; BOOL ex = FALSE;
+                                        if (FAILED(nm->FindLocaleName(L"en-us", &idx, &ex)) || !ex) idx = 0;
+                                        UINT32 len = 0;
+                                        if (SUCCEEDED(nm->GetStringLength(idx, &len)) && len > 0) {
+                                            r.fam.resize(len + 1u, L'\0');
+                                            nm->GetString(idx, r.fam.data(), len + 1u);
+                                            r.fam.resize(len);
+                                        }
+                                        nm->Release();
+                                    }
+                                    f3->Release();
+                                }
+                            }
+                        }
+                        runs.push_back(std::move(r));
+                        return S_OK;
+                    }
+                    HRESULT STDMETHODCALLTYPE DrawUnderline(void*, FLOAT, FLOAT, DWRITE_UNDERLINE const*, IUnknown*) override { return S_OK; }
+                    HRESULT STDMETHODCALLTYPE DrawStrikethrough(void*, FLOAT, FLOAT, DWRITE_STRIKETHROUGH const*, IUnknown*) override { return S_OK; }
+                    HRESULT STDMETHODCALLTYPE DrawInlineObject(void*, FLOAT, FLOAT, IDWriteInlineObject*, BOOL, BOOL, IUnknown*) override { return S_OK; }
+                };
+
+                IDWriteFactory3* dw3 = nullptr;
+                IDWriteFontCollection* sysCol = nullptr;
+                IDWriteFontFallback* sysFb = nullptr;
+                const bool haveDw =
+                    SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory3), reinterpret_cast<IUnknown**>(&dw3))) && dw3 &&
+                    SUCCEEDED(dw3->GetSystemFontCollection(&sysCol, FALSE)) && sysCol &&
+                    SUCCEEDED(dw3->GetSystemFontFallback(&sysFb)) && sysFb;
+
+                auto drawLayoutRuns = [&](IDWriteFontCollection* col, const wchar_t* reqFam, const wchar_t* loc,
+                                          const std::wstring& txt, bool viaSetFam, bool viaCustomFb,
+                                          std::vector<RunCapture::Run>& outRuns) -> bool {
+                    outRuns.clear();
+                    if (!dw3) return false;
+                    IDWriteTextFormat* tf = nullptr;
+                    if (FAILED(dw3->CreateTextFormat(viaSetFam ? L"Times New Roman" : reqFam, col,
+                                                     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                                     DWRITE_FONT_STRETCH_NORMAL, 18.0f, loc, &tf)) || !tf) {
+                        return false;
+                    }
+                    IDWriteTextLayout* tl = nullptr;
+                    HRESULT hr = dw3->CreateTextLayout(txt.c_str(), static_cast<UINT32>(txt.size()), tf, 2000.0f, 100.0f, &tl);
+                    if (FAILED(hr) || !tl) { tf->Release(); return false; }
+                    if (viaSetFam) {
+                        DWRITE_TEXT_RANGE rng{ 0, static_cast<UINT32>(txt.size()) };
+                        tl->SetFontFamilyName(reqFam, rng);
+                    }
+                    if (viaCustomFb) {
+                        IDWriteFontFallbackBuilder* fbb = nullptr;
+                        if (SUCCEEDED(dw3->CreateFontFallbackBuilder(&fbb)) && fbb) {
+                            fbb->AddMappings(sysFb);
+                            IDWriteFontFallback* cfb = nullptr;
+                            if (SUCCEEDED(fbb->CreateFontFallback(&cfb)) && cfb) {
+                                IDWriteTextLayout2* tl2 = nullptr;
+                                if (SUCCEEDED(tl->QueryInterface(__uuidof(IDWriteTextLayout2), reinterpret_cast<void**>(&tl2))) && tl2) {
+                                    tl2->SetFontFallback(cfb);
+                                    tl2->Release();
+                                }
+                                cfb->Release();
+                            }
+                            fbb->Release();
+                        }
+                    }
+                    RunCapture cap;
+                    hr = tl->Draw(nullptr, &cap, 0.0f, 0.0f);
+                    outRuns = std::move(cap.runs);
+                    tl->Release();
+                    tf->Release();
+                    return SUCCEEDED(hr) && !outRuns.empty();
+                };
+
+                auto runsOkAndContain = [](const std::vector<RunCapture::Run>& runs, const wchar_t* mustHaveA, const wchar_t* mustHaveB) {
+                    bool hasA = false, hasB = false;
+                    for (const auto& r : runs) {
+                        if (r.zeros != 0) return false;
+                        if (mustHaveA && _wcsicmp(r.fam.c_str(), mustHaveA) == 0) hasA = true;
+                        if (mustHaveB && _wcsicmp(r.fam.c_str(), mustHaveB) == 0) hasB = true;
+                    }
+                    return (!mustHaveA || hasA) && (!mustHaveB || hasB);
+                };
+
+                auto readFamilyByFind = [&](const wchar_t* name) -> std::wstring {
+                    if (!sysCol) return {};
+                    UINT32 idx = 0; BOOL ex = FALSE;
+                    if (FAILED(sysCol->FindFamilyName(name, &idx, &ex)) || !ex) return {};
+                    IDWriteFontFamily* fam = nullptr;
+                    std::wstring out;
+                    if (SUCCEEDED(sysCol->GetFontFamily(idx, &fam)) && fam) {
+                        IDWriteLocalizedStrings* nm = nullptr;
+                        if (SUCCEEDED(fam->GetFamilyNames(&nm)) && nm) {
+                            UINT32 ni = 0; BOOL nex = FALSE;
+                            if (FAILED(nm->FindLocaleName(L"en-us", &ni, &nex)) || !nex) ni = 0;
+                            UINT32 len = 0;
+                            if (SUCCEEDED(nm->GetStringLength(ni, &len)) && len > 0) {
+                                out.resize(len + 1u, L'\0');
+                                nm->GetString(ni, out.data(), len + 1u);
+                                out.resize(len);
+                            }
+                            nm->Release();
+                        }
+                        fam->Release();
+                    }
+                    return out;
+                };
+
+                // 12A: DirectWrite 3-tier CreateTextFormat(null & sysCol), SetFontFamilyName & SetFontFallback(custom)
+                bool dw3TierPreSubOk = false;
+                if (haveDw && IsFontInstalledOnSystem(L"Malgun Gothic") && IsFontInstalledOnSystem(L"Consolas") &&
+                    IsFontInstalledOnSystem(L"Arial") && IsFontInstalledOnSystem(L"Yu Gothic")) {
+                    // Tier 1: Yu Gothic -> Malgun Gothic (fallbackToSystemDefault=true, NO companion fallbacks!)
+                    FontSubstitutionSettings t1{};
+                    t1.enabled = true;
+                    t1.rules.push_back({ { L"Yu Gothic", L"Malgun Gothic", L"Segoe UI" }, L"Malgun Gothic", true, {} });
+                    // Override just Yu Gothic -> Malgun Gothic so target != source
+                    t1.rules[0].sources = { L"Yu Gothic" };
+                    SaveFontSubstitutionSettings(t1, &tmpIni);
+                    pLoad(tmpIni.c_str());
+
+                    const std::wstring jpMix = L"Hello \xD55C\xAE00 \x8FBC\x50CD\x99C5 \x0645\x0631\x062D\x0628\x0627";
+                    std::vector<RunCapture::Run> rNull, rSys, rSet, rCfb;
+                    const bool t1Ok =
+                        drawLayoutRuns(nullptr, L"Yu Gothic", L"en-US", jpMix, false, false, rNull) &&
+                        runsOkAndContain(rNull, L"Malgun Gothic", L"Yu Gothic") &&
+                        drawLayoutRuns(sysCol,  L"Yu Gothic", L"en-US", jpMix, false, false, rSys) &&
+                        runsOkAndContain(rSys,  L"Malgun Gothic", L"Yu Gothic") &&
+                        drawLayoutRuns(sysCol,  L"Yu Gothic", L"en-US", jpMix, true,  false, rSet) &&
+                        runsOkAndContain(rSet,  L"Malgun Gothic", L"Yu Gothic") &&
+                        drawLayoutRuns(sysCol,  L"Yu Gothic", L"en-US", jpMix, false, true,  rCfb) &&
+                        runsOkAndContain(rCfb,  L"Malgun Gothic", L"Yu Gothic") &&
+                        // Arabic run must NOT fragment into 1-char runs on custom fallback!
+                        rCfb.size() <= rNull.size() + 1u;
+
+                    // Tier 2: WinUI SystemUi = Consolas (fallbackToSystemDefault=true, NO companion fallbacks!)
+                    FontSubstitutionSettings t2{};
+                    t2.enabled = true;
+                    t2.winUi.enabled = true;
+                    t2.winUi.At(WinUiFontComponent::SystemUi) = L"Consolas";
+                    t2.winUi.FallbackAt(WinUiFontComponent::SystemUi).fallbackToSystemDefault = true;
+                    SaveFontSubstitutionSettings(t2, &tmpIni);
+                    pLoad(tmpIni.c_str());
+
+                    const std::wstring koArMix = L"Hello \xD55C\xAE00 \x0645\x0631\x062D\x0628\x0627";
+                    std::vector<RunCapture::Run> rT2Null, rT2Sys;
+                    const bool t2Ok =
+                        drawLayoutRuns(nullptr, L"Segoe UI", L"ko-KR", koArMix, false, false, rT2Null) &&
+                        runsOkAndContain(rT2Null, L"Consolas", L"Malgun Gothic") &&
+                        drawLayoutRuns(sysCol,  L"Segoe UI", L"ko-KR", koArMix, false, false, rT2Sys) &&
+                        runsOkAndContain(rT2Sys,  L"Consolas", L"Malgun Gothic");
+
+                    // Tier 3: Common Style SansSerif = Arial (fallbackToSystemDefault=true, NO companion fallbacks!)
+                    FontSubstitutionSettings t3{};
+                    t3.enabled = true;
+                    t3.commonStyleEnabled = true;
+                    t3.sansSerifFont = L"Arial";
+                    t3.sansFallback.fallbackToSystemDefault = true;
+                    SaveFontSubstitutionSettings(t3, &tmpIni);
+                    pLoad(tmpIni.c_str());
+
+                    std::vector<RunCapture::Run> rT3Sys;
+                    const bool t3Ok =
+                        drawLayoutRuns(sysCol, L"Malgun Gothic", L"ko-KR", koArMix, false, false, rT3Sys) &&
+                        runsOkAndContain(rT3Sys, L"Arial", L"Malgun Gothic");
+
+                    dw3TierPreSubOk = t1Ok && t2Ok && t3Ok;
+                }
+                CHECK(dw3TierPreSubOk,
+                      "Live DirectWrite 3-tier system-default fallback preserves exact pre-sub fonts across CreateTextFormat(null/sysCol), SetFontFamilyName & SetFontFallback");
+
+                // 12B: Chromium/Edge/Firefox/Skia two-step MapCharacters -> FindFamilyName / GetMatchingFonts anti-loop
+                bool browserTwoStepOk = false;
+                if (haveDw && IsFontInstalledOnSystem(L"Malgun Gothic") && IsFontInstalledOnSystem(L"Consolas")) {
+                    FontSubstitutionSettings fsLoop{};
+                    fsLoop.enabled = true;
+                    fsLoop.rules.push_back({ { L"Malgun Gothic", L"Segoe UI" }, L"Consolas", true, {} });
+                    SaveFontSubstitutionSettings(fsLoop, &tmpIni);
+                    pLoad(tmpIni.c_str());
+
+                    auto checkTwoStep = [&](const wchar_t* baseFam) -> bool {
+                        auto* src = new SimpleTextAnalysisSource(L"\xD55C\xAE00");
+                        UINT32 mappedLen = 0;
+                        IDWriteFont* mf = nullptr;
+                        FLOAT sc = 1.0f;
+                        HRESULT hr = sysFb->MapCharacters(src, 0, 2, sysCol, baseFam,
+                            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                            &mappedLen, &mf, &sc);
+                        src->Release();
+                        if (FAILED(hr) || !mf || mappedLen < 2) {
+                            if (mf) mf->Release();
+                            return false;
+                        }
+                        std::wstring fbFam;
+                        IDWriteFontFamily* ff = nullptr;
+                        if (SUCCEEDED(mf->GetFontFamily(&ff)) && ff) {
+                            IDWriteLocalizedStrings* nm = nullptr;
+                            if (SUCCEEDED(ff->GetFamilyNames(&nm)) && nm) {
+                                UINT32 ni = 0; BOOL nex = FALSE;
+                                if (FAILED(nm->FindLocaleName(L"en-us", &ni, &nex)) || !nex) ni = 0;
+                                UINT32 len = 0;
+                                if (SUCCEEDED(nm->GetStringLength(ni, &len)) && len > 0) {
+                                    fbFam.resize(len + 1u, L'\0');
+                                    nm->GetString(ni, fbFam.data(), len + 1u);
+                                    fbFam.resize(len);
+                                }
+                                nm->Release();
+                            }
+                            ff->Release();
+                        }
+                        mf->Release();
+                        if (_wcsicmp(fbFam.c_str(), L"Malgun Gothic") != 0) return false;
+
+                        // Immediate FindFamilyName(fbFam) MUST return authentic "Malgun Gothic" (NOT loop to "Consolas"!)
+                        const std::wstring reloaded = readFamilyByFind(fbFam.c_str());
+                        if (_wcsicmp(reloaded.c_str(), L"Malgun Gothic") != 0) return false;
+
+                        // Immediate IDWriteFontSet::GetMatchingFonts(fbFam) MUST also return authentic "Malgun Gothic"!
+                        bool fontSetOk = true;
+                        IDWriteFontSet* sysSet = nullptr;
+                        if (SUCCEEDED(dw3->GetSystemFontSet(&sysSet)) && sysSet) {
+                            IDWriteFontSet* matched = nullptr;
+                            if (SUCCEEDED(sysSet->GetMatchingFonts(fbFam.c_str(),
+                                    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                    &matched)) && matched) {
+                                fontSetOk = (matched->GetFontCount() > 0u);
+                                if (fontSetOk) {
+                                    IDWriteLocalizedStrings* vals = nullptr;
+                                    BOOL ex = FALSE;
+                                    if (SUCCEEDED(matched->GetPropertyValues(0, DWRITE_FONT_PROPERTY_ID_FAMILY_NAME, &ex, &vals)) && ex && vals) {
+                                        UINT32 ni = 0; BOOL nex = FALSE;
+                                        if (FAILED(vals->FindLocaleName(L"en-us", &ni, &nex)) || !nex) ni = 0;
+                                        UINT32 len = 0;
+                                        if (SUCCEEDED(vals->GetStringLength(ni, &len)) && len > 0) {
+                                            std::wstring got(len + 1u, L'\0');
+                                            vals->GetString(ni, got.data(), len + 1u);
+                                            got.resize(len);
+                                            fontSetOk = (_wcsicmp(got.c_str(), L"Malgun Gothic") == 0);
+                                        }
+                                        vals->Release();
+                                    }
+                                }
+                                matched->Release();
+                            }
+                            sysSet->Release();
+                        }
+                        if (!fontSetOk) return false;
+
+                        // Subsequent primary CreateTextFormat("Malgun Gothic", sysCol) MUST STILL substitute to "Consolas"!
+                        std::vector<RunCapture::Run> afterRuns;
+                        return drawLayoutRuns(sysCol, L"Malgun Gothic", L"ko-KR", L"Hello \xD55C\xAE00", false, false, afterRuns) &&
+                               runsOkAndContain(afterRuns, L"Consolas", L"Malgun Gothic");
+                    };
+
+                    const bool exactOk    = checkTwoStep(L"Consolas");
+                    const bool subFamOk   = checkTwoStep(L"Consolas Bold");
+                    browserTwoStepOk = exactOk && subFamOk;
+                }
+                CHECK(browserTwoStepOk,
+                      "Chromium/Firefox/Skia two-step MapCharacters -> FindFamilyName/GetMatchingFonts never loops back to target font (incl. weight sub-families)");
+
+                // 12C: GDI ExtTextOutW, DrawTextW, GetGlyphOutlineW, GetStockObject & Uniscribe USP_E_SCRIPT_NOT_IN_FONT
+                bool gdi3TierFallbackOk = false;
+                if (IsFontInstalledOnSystem(L"Malgun Gothic") && IsFontInstalledOnSystem(L"Consolas")) {
+                    FontSubstitutionSettings gFs{};
+                    gFs.enabled = true;
+                    gFs.rules.push_back({ { L"Malgun Gothic", L"Segoe UI" }, L"Consolas", true, {} });
+                    SaveFontSubstitutionSettings(gFs, &tmpIni);
+                    pLoad(tmpIni.c_str());
+
+                    HDC dc = CreateCompatibleDC(nullptr);
+                    BITMAPINFO bmi{};
+                    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                    bmi.bmiHeader.biWidth = 256;
+                    bmi.bmiHeader.biHeight = -40;
+                    bmi.bmiHeader.biPlanes = 1;
+                    bmi.bmiHeader.biBitCount = 32;
+                    bmi.bmiHeader.biCompression = BI_RGB;
+                    uint32_t* bits = nullptr;
+                    HBITMAP bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
+                    if (dc && bmp && bits) {
+                        HGDIOBJ oldB = SelectObject(dc, bmp);
+                        HFONT hf = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                               OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Malgun Gothic");
+                        HGDIOBJ oldF = SelectObject(dc, hf);
+                        wchar_t realFace[64]{};
+                        GetTextFaceW(dc, 64, realFace);
+                        SetBkMode(dc, TRANSPARENT);
+                        SetTextColor(dc, RGB(0, 0, 0));
+
+                        auto countInk = [&]() {
+                            int n = 0;
+                            for (int i = 0; i < 256 * 40; ++i) {
+                                if ((bits[i] & 0xFFFFFFu) != 0xFFFFFFu) ++n;
+                            }
+                            return n;
+                        };
+                        auto testScript = [&](const std::wstring& s) {
+                            RECT rc{ 0, 0, 256, 40 };
+                            std::memset(bits, 0xFF, 256 * 40 * 4);
+                            ExtTextOutW(dc, 4, 8, 0, nullptr, s.c_str(), static_cast<UINT>(s.size()), nullptr);
+                            const int eInk = countInk();
+                            std::memset(bits, 0xFF, 256 * 40 * 4);
+                            DrawTextW(dc, s.c_str(), static_cast<int>(s.size()), &rc, DT_SINGLELINE | DT_VCENTER);
+                            const int dInk = countInk();
+                            return eInk > 25 && dInk > 25;
+                        };
+
+                        const bool subRealized = (_wcsicmp(realFace, L"Consolas") == 0);
+                        const bool koOk = testScript(L"\xD55C\xAE00");
+                        const bool arOk = testScript(L"\x0645\x0631\x062D\x0628\x0627");
+                        const bool thOk = testScript(L"\x0E2A\x0E27\x0E31\x0E2A\x0E14\x0E35");
+
+                        GLYPHMETRICS gm{};
+                        MAT2 mat{ {0,1},{0,0},{0,0},{0,1} };
+                        const DWORD ggoSz = GetGlyphOutlineW(dc, 0xD55Cu, GGO_GRAY8_BITMAP, &gm, 0, nullptr, &mat);
+                        const bool ggoOk = (ggoSz != GDI_ERROR && ggoSz > 0u);
+
+                        SelectObject(dc, oldF); DeleteObject(hf);
+
+                        // Verify GetStockObject(DEFAULT_GUI_FONT) also records policy & renders Hangul!
+                        bool stockOk = false;
+                        HFONT hStock = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+                        if (hStock) {
+                            HGDIOBJ oldS = SelectObject(dc, hStock);
+                            stockOk = testScript(L"\xD55C\xAE00");
+                            SelectObject(dc, oldS);
+                        }
+
+                        SelectObject(dc, oldB); DeleteObject(bmp);
+                        DeleteDC(dc);
+                        gdi3TierFallbackOk = subRealized && koOk && arOk && thOk && ggoOk && stockOk;
+                    }
+                }
+                CHECK(gdi3TierFallbackOk,
+                      "Live GDI ExtTextOutW, DrawTextW, GetGlyphOutlineW, GetStockObject & Uniscribe Arabic/Thai fallback render cleanly under FontSub");
+
+                // 12D: Engine ResolvePolicyFallbackGlyph pre-sub priority, ASCII (<0x80) fallback & Win11 Nirmala.ttc
+                bool enginePreSubAndAsciiOk = false;
+                {
+                    MacOSFreeTypeEngine eng;
+                    SaeotConfig engCfg = MakePresetConfig(kPresetMacOSClassicGrayscale);
+                    eng.UpdateConfig(engCfg, 1u);
+
+                    RuntimeFontSubPolicy pol{};
+                    pol.hasPolicy = true;
+                    pol.targetFont = L"Malgun Gothic";
+                    pol.fallbackToSystemDefault = true;
+                    pol.originalInstalledSources = { L"Yu Gothic" };
+
+                    // 1. Pre-sub Yu Gothic MUST be chosen for JP Kanji U+8FBC ('込')
+                    uint64_t fbJp = 0, fbDeva = 0, fbAscii = 0;
+                    uint32_t gJp = 0, gDeva = 0, gAscii = 0;
+                    bool supJp = false, supDeva = false, supAscii = false;
+                    const bool jpOk = eng.ResolvePolicyFallbackGlyph(pol, 0x8FBCu, L"en-US", DEFAULT_CHARSET, 0, fbJp, gJp, supJp) &&
+                                      fbJp != 0 && gJp != 0 && !supJp;
+
+                    // 2. Windows 11 Nirmala.ttc Devanagari fallback (U+0928 'न')
+                    const bool devaOk = eng.ResolvePolicyFallbackGlyph(pol, 0x0928u, nullptr, DEFAULT_CHARSET, 0, fbDeva, gDeva, supDeva) &&
+                                        fbDeva != 0 && gDeva != 0 && !supDeva;
+
+                    // 3. ASCII (< 0x80) fallback works (previously rejected cp < 0x80u!)
+                    RuntimeFontSubPolicy polAscii{};
+                    polAscii.hasPolicy = true;
+                    polAscii.targetFont = L"Webdings";
+                    polAscii.fallbackToSystemDefault = true;
+                    polAscii.originalInstalledSources = { L"Segoe UI" };
+                    const bool asciiOk = eng.ResolvePolicyFallbackGlyph(polAscii, L'A', nullptr, DEFAULT_CHARSET, 0, fbAscii, gAscii, supAscii) &&
+                                         fbAscii != 0 && gAscii != 0 && !supAscii;
+
+                    enginePreSubAndAsciiOk = jpOk && devaOk && asciiOk;
+                }
+                CHECK(enginePreSubAndAsciiOk,
+                      "Engine ResolvePolicyFallbackGlyph prioritizes pre-sub source, supports ASCII (<0x80) fallback & Win11 Nirmala.ttc");
+
+                if (sysFb) sysFb->Release();
+                if (sysCol) sysCol->Release();
+                if (dw3) dw3->Release();
             }
 
             pClear();

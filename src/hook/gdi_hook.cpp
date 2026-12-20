@@ -389,7 +389,6 @@ static std::unordered_map<HFONT, SubHfontPolicyEntry> g_subHfontPolicies;
 
 static void RecordSubHfontPolicy(HFONT hf, LONG gen, const RuntimeFontSubPolicy& policy) {
     if (!hf || !policy.hasPolicy) return;
-    if (!policy.HasAnyRegionFallback() && policy.fallbackToSystemDefault && !policy.fromCustomRule) return;
     std::lock_guard<std::mutex> lock(g_subHfontPolicyMutex);
     if (g_subHfontPolicies.size() >= 512u) {
         g_subHfontPolicies.clear();
@@ -418,6 +417,49 @@ static bool LookupGdiFontSubPolicy(HFONT hf, const wchar_t* realizedFace, Runtim
             return true;
         }
     }
+    return false;
+}
+
+// Short-lived thread-local bypass armed when Uniscribe ScriptShape* returns USP_E_SCRIPT_NOT_IN_FONT
+// (0x80040200) on a substituted font whose policy allows system-default fallback: prevents our
+// CreateFontIndirectW hook from hijacking ScriptStringAnalyse / LpkDrawTextEx's immediate OS
+// fallback font creation (e.g. Segoe UI / Malgun Gothic / Tahoma / Leelawadee UI / Nirmala UI)
+// right back into the missing-script replacement font!
+static thread_local ULONGLONG t_uniscribeFallbackBypassUntil = 0;
+static thread_local int       t_uniscribeFallbackBypassHits  = 0;
+static thread_local LONG      t_uniscribeFallbackBypassGen   = -999999;
+
+static void ArmUniscribeFallbackCreateFontBypass(HDC hdc, SCRIPT_CACHE* psc) noexcept {
+    try {
+        auto& state = GetHookState();
+        if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return;
+        const LONG gen = state.GetCurrentGeneration();
+        if (!HasActiveRuntimeFontSubstitution(gen)) return;
+
+        // Respect explicit fallbackToSystemDefault == false (allow-missing) policies!
+        HFONT hf = hdc ? static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT)) : nullptr;
+        wchar_t realized[LF_FACESIZE]{};
+        if (hdc) {
+            GetTextFaceW(hdc, LF_FACESIZE, realized);
+        }
+        RuntimeFontSubPolicy pol{};
+        if (LookupGdiFontSubPolicy(hf, realized, pol) && pol.hasPolicy && !pol.fallbackToSystemDefault) {
+            return;
+        }
+        (void)psc;
+        t_uniscribeFallbackBypassUntil = GetTickCount64() + 25ULL;
+        t_uniscribeFallbackBypassHits  = 2;
+        t_uniscribeFallbackBypassGen   = gen;
+    } catch (...) {}
+}
+
+static bool ConsumeUniscribeFallbackCreateFontBypass(LONG gen) noexcept {
+    if (t_uniscribeFallbackBypassHits <= 0) return false;
+    if (gen == t_uniscribeFallbackBypassGen && GetTickCount64() <= t_uniscribeFallbackBypassUntil) {
+        --t_uniscribeFallbackBypassHits;
+        return true;
+    }
+    t_uniscribeFallbackBypassHits = 0;
     return false;
 }
 
@@ -1664,7 +1706,7 @@ static bool RenderGdiTextCore_Impl(
                     if (gidx == 0) {
                         RuntimeFontSubPolicy subPolicy{};
                         if (LookupGdiFontSubPolicy(fontInfo.hFont, fontInfo.realizedFace, subPolicy) &&
-                            (subPolicy.HasAnyRegionFallback() || !subPolicy.fallbackToSystemDefault)) {
+                            subPolicy.hasPolicy) {
                             uint64_t fbFace = 0;
                             uint32_t fbGidx = 0;
                             bool suppressed = false;
@@ -1677,14 +1719,14 @@ static bool RenderGdiTextCore_Impl(
                             }
                             // When suppressed == true (fallbackToSystemDefault == false & no companion font),
                             // intentionally keep gidx = 0 (.notdef) instead of letting Windows GDI FontLink rescue it!
-                        } else if (cp >= 0x80) {
+                        } else if (cp >= 0x20u) {
                             // Multi-script GDI FontLink fallback cascade (+ Saeot Symbols for Apple/Nintendo/Linux icons)
                             uint64_t fbFace = 0;
                             uint32_t fbGidx = 0;
                             if (engine.ResolveSystemFallbackGlyph(cp, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx)) {
                                 activeFace = fbFace;
                                 gidx = fbGidx;
-                            } else if (cp != 0x00A0u && cp != 0x3000u) {
+                            } else if (cp >= 0x80 && cp != 0x00A0u && cp != 0x3000u) {
                                 // Only if no installed system fallback covers this codepoint, let native GDI handle it cleanly
                                 return false;
                             }
@@ -2694,7 +2736,13 @@ static HRESULT WINAPI Hook_ScriptShape(
     SCRIPT_ANALYSIS* psa, WORD* pwOutGlyphs, WORD* pwLogClust, SCRIPT_VISATTR* psva, int* pcGlyphs)
 {
     HRESULT hr = g_origScriptShape(hdc, psc, pwcChars, cChars, cMaxGlyphs, psa, pwOutGlyphs, pwLogClust, psva, pcGlyphs);
-    if (SUCCEEDED(hr) && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive() &&
+    if (SUCCEEDED(hr)) {
+        t_uniscribeFallbackBypassHits = 0;
+    }
+    if (hr == USP_E_SCRIPT_NOT_IN_FONT && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
+        ReentrancyGuard guard;
+        ArmUniscribeFallbackCreateFontBypass(hdc, psc);
+    } else if (SUCCEEDED(hr) && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive() &&
         pcGlyphs && *pcGlyphs > 0 &&
         (RunContainsAnySaeotSymbol(pwcChars, cChars) ||
          (RunHasAnyMissingGlyph(pwOutGlyphs, *pcGlyphs) &&
@@ -2727,7 +2775,13 @@ static HRESULT WINAPI Hook_ScriptShapeOpenType(
     HRESULT hr = g_origScriptShapeOpenType(
         hdc, psc, psa, tagScript, tagLangSys, rcRangeChars, rpRangeProperties, cRanges,
         pwcChars, cChars, cMaxGlyphs, pwLogClust, pCharProps, pwOutGlyphs, pOutGlyphProps, pcGlyphs);
-    if (SUCCEEDED(hr) && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive() &&
+    if (SUCCEEDED(hr)) {
+        t_uniscribeFallbackBypassHits = 0;
+    }
+    if (hr == USP_E_SCRIPT_NOT_IN_FONT && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
+        ReentrancyGuard guard;
+        ArmUniscribeFallbackCreateFontBypass(hdc, psc);
+    } else if (SUCCEEDED(hr) && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive() &&
         pcGlyphs && *pcGlyphs > 0 &&
         (RunContainsAnySaeotSymbol(pwcChars, cChars) ||
          (RunHasAnyMissingGlyph(pwOutGlyphs, *pcGlyphs) &&
@@ -3041,12 +3095,28 @@ static bool RenderGdiGlyphOutline_Impl(
                 }
             }
         }
-        if (gidx == 0 && !fontInfo.isSymbolCharset && uChar >= 0x80u) {
-            uint64_t fbFace = 0;
-            uint32_t fbGidx = 0;
-            if (engine.ResolveSystemFallbackGlyph(static_cast<uint32_t>(uChar), fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx)) {
-                activeFace = fbFace;
-                gidx = fbGidx;
+        if (gidx == 0 && !fontInfo.isSymbolCharset && uChar >= 0x20u) {
+            RuntimeFontSubPolicy subPolicy{};
+            if (LookupGdiFontSubPolicy(fontInfo.hFont, fontInfo.realizedFace, subPolicy) &&
+                subPolicy.hasPolicy) {
+                uint64_t fbFace = 0;
+                uint32_t fbGidx = 0;
+                bool suppressed = false;
+                if (engine.ResolvePolicyFallbackGlyph(
+                        subPolicy, static_cast<uint32_t>(uChar), nullptr, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx, suppressed)) {
+                    activeFace = fbFace;
+                    gidx = fbGidx;
+                } else if (suppressed) {
+                    // Explicit fallbackToSystemDefault == false: render .notdef from target font
+                    return false;
+                }
+            } else {
+                uint64_t fbFace = 0;
+                uint32_t fbGidx = 0;
+                if (engine.ResolveSystemFallbackGlyph(static_cast<uint32_t>(uChar), fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx)) {
+                    activeFace = fbFace;
+                    gidx = fbGidx;
+                }
             }
         }
         if (gidx == 0 && uChar >= 0x20u) {
@@ -3735,7 +3805,8 @@ static DWORD WINAPI Hook_GetGlyphIndicesW_Gdi(HDC hdc, LPCWSTR lpstr, int c, LPW
 // ============================================================================
 static inline bool TryResolveGdiFontSubWithPolicy(
     const wchar_t* faceName, BYTE charSet, BYTE pitchAndFamily,
-    std::wstring& outTarget, RuntimeFontSubPolicy& outPolicy, LONG& outGen)
+    std::wstring& outTarget, RuntimeFontSubPolicy& outPolicy, LONG& outGen,
+    bool allowUniscribeBypass = false)
 {
     outTarget.clear();
     outPolicy = RuntimeFontSubPolicy{};
@@ -3745,6 +3816,7 @@ static inline bool TryResolveGdiFontSubWithPolicy(
     auto& state = GetHookState();
     if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return false;
     const LONG gen = state.GetCurrentGeneration();
+    if (allowUniscribeBypass && ConsumeUniscribeFallbackCreateFontBypass(gen)) return false;
     LastErrorGuard leGuard;
     ReentrancyGuard guard;
     if (!HasActiveRuntimeFontSubstitution(gen)) return false;
@@ -3762,7 +3834,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectW(FnCreateFontIndirectW origFn, c
         std::wstring target;
         RuntimeFontSubPolicy policy{};
         LONG gen = -999999;
-        if (TryResolveGdiFontSubWithPolicy(lplf->lfFaceName, lplf->lfCharSet, lplf->lfPitchAndFamily, target, policy, gen)) {
+        if (TryResolveGdiFontSubWithPolicy(lplf->lfFaceName, lplf->lfCharSet, lplf->lfPitchAndFamily, target, policy, gen, true)) {
             LOGFONTW sub = *lplf;
             wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
             sub.lfCharSet = DEFAULT_CHARSET;
@@ -3791,7 +3863,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExW(FnCreateFontIndirectExW origF
         std::wstring target;
         RuntimeFontSubPolicy policy{};
         LONG gen = -999999;
-        if (TryResolveGdiFontSubWithPolicy(lf.lfFaceName, lf.lfCharSet, lf.lfPitchAndFamily, target, policy, gen)) {
+        if (TryResolveGdiFontSubWithPolicy(lf.lfFaceName, lf.lfCharSet, lf.lfPitchAndFamily, target, policy, gen, true)) {
             ENUMLOGFONTEXDVW sub = *penumlfex;
             wcsncpy_s(sub.elfEnumLogfontEx.elfLogFont.lfFaceName, target.c_str(), _TRUNCATE);
             sub.elfEnumLogfontEx.elfLogFont.lfCharSet = DEFAULT_CHARSET;
@@ -3890,15 +3962,25 @@ static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
 
     std::wstring origFace(lf.lfFaceName, wcsnlen(lf.lfFaceName, LF_FACESIZE));
     std::wstring target;
+    RuntimeFontSubPolicy stockPolicy{};
     if (isGuiVarFont) {
         // DEFAULT_GUI_FONT ("MS Shell Dlg") & ANSI_VAR_FONT ("MS Sans Serif") -> Message (fallback SystemUi -> Common)
         // SYSTEM_FONT ("System") -> SystemUi -> Common
-        if (!ResolveRuntimeFontSubstitution(origFace.c_str(), lf.lfPitchAndFamily, gen, target) || target.empty()) {
+        if (ResolveRuntimeFontSubstitutionWithPolicy(origFace.c_str(), lf.lfPitchAndFamily, gen, stockPolicy) &&
+            !stockPolicy.targetFont.empty()) {
+            target = stockPolicy.targetFont;
+        } else {
             const WinUiFontComponent comp = (i == SYSTEM_FONT) ? WinUiFontComponent::SystemUi : WinUiFontComponent::Message;
-            ResolveRuntimeWinUiComponentFont(comp, origFace.c_str(), gen, target);
+            if (ResolveRuntimeWinUiComponentFontWithPolicy(comp, origFace.c_str(), gen, stockPolicy) &&
+                !stockPolicy.targetFont.empty()) {
+                target = stockPolicy.targetFont;
+            }
         }
     } else {
-        ResolveRuntimeFontSubstitution(origFace.c_str(), FIXED_PITCH | FF_MODERN, gen, target);
+        if (ResolveRuntimeFontSubstitutionWithPolicy(origFace.c_str(), FIXED_PITCH | FF_MODERN, gen, stockPolicy) &&
+            !stockPolicy.targetFont.empty()) {
+            target = stockPolicy.targetFont;
+        }
     }
 
     if (target.empty() || target.size() >= LF_FACESIZE || AreSameFontFamilyByAlias(target, origFace)) {
@@ -3924,6 +4006,9 @@ static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
             entry.hFont      = createW ? createW(&sub) : CreateFontIndirectW(&sub);
             entry.gen        = gen;
             entry.targetFace = target;
+            if (entry.hFont && stockPolicy.hasPolicy) {
+                RecordSubHfontPolicy(entry.hFont, gen, stockPolicy);
+            }
             return entry.hFont ? static_cast<HGDIOBJ>(entry.hFont) : origObj;
         }
     }
@@ -3935,6 +4020,9 @@ static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
         ? g_origCreateFontIndirectW_Full : g_origCreateFontIndirectW_Gdi;
     HFONT hf = createW ? createW(&sub) : CreateFontIndirectW(&sub);
     if (!hf) return origObj;
+    if (stockPolicy.hasPolicy) {
+        RecordSubHfontPolicy(hf, gen, stockPolicy);
+    }
     g_stockFontCache.push_back(CachedStockSubFont{ i, gen, target, hf });
     return hf;
 }

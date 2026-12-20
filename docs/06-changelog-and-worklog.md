@@ -1906,3 +1906,24 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 144/144 PASS · x86 144/144 PASS** (신규 KO/EN 및 `.lang` 4종 키 검증 포함, 0 실패) |
 | **WinUI 3 인터랙티브 자동화 & 시각 검증 (`--standalone-preview --demo-showcase`)** | Common Style 탭(`입력 취소` 원복 · `Serif→Mono` 편집 중단 원복 · `Escape` 원복 · `대체 폰트 지정 안함` 비우기 · 연쇄 드롭다운 0건), Tab 1 인라인 대상 폰트 편집기(클릭 즉시 제안 목록 오픈 · `입력 취소` 원복 · 다른 칩 클릭 중단 시 원복 · `대체 폰트 지정 안함` 비우기 · 연쇄 드롭다운 0건), KO/EN × 라이트/다크 × 와이드/좁은 창(Tier 0) 및 WinUI 탭 레이아웃 전수 육안 확인 완료 |
+
+---
+
+## 81. v1.11.3 3단계 폰트 교체 누락 문자 영역의 대체 전 본래·시스템 기본 폰트 폴백 전면 수정 (`2026-12-20`)
+
+### 81.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **3단계 정책 원폰트 추적 및 Win32 굵기 서브패밀리 매칭** | `RuntimeFontSubPolicy`에 `originalRequestedFont` 및 `HasAnyOriginalSource()`를 추가하고, 1티어(폰트군 별 규칙)·2티어(Windows UI 7종)·3티어(공통 스타일 3종) 모두 백업된 OS 원폰트와 실제 요청 폰트를 `originalInstalledSources` 맨 앞에 채우도록 개선. `"Jetendard Medium"`·`"Cascadia Code SemiBold"` 등 Win32 굵기/스타일 서브패밀리 이름도 접미사 정규화(`StripWeightStyleSuffixLower`)로 정책 조회가 누락되지 않도록 수정 | `src/common/saeot_font_sub.h`, `src/common/saeot_font_sub.cpp` |
+| **DirectWrite 정책 게이트 제거, `sysCol`·`SetFontFamilyName`·`SetFontFallback` 후킹 및 브라우저 2단계 폴백 루프 차단** | 기본값(`fallbackToSystemDefault == true`, 영역별 보조 폰트 미지정)에서 규칙 폴백 부착이 건너뛰어지던 게이트를 제거하고, `CreateTextFormat(..., sysCol, ...)`(WinUI 3/메모장/탐색기/D2D) 지원, `IDWriteTextLayout::SetFontFamilyName`(slot 31)·`IDWriteTextFormat1::SetFontFallback`(slot 34)·`IDWriteTextLayout2::SetFontFallback`(slot 78) vtable 훅 추가. `BuildRuleChainedFallbackLocked` Stage 2C 및 `EvaluatePolicyForDWriteMapChars`에서 대체 전 본래 요청 폰트(로케일·스크립트 우선)를 일반 OS 추측보다 최우선 체이닝. 또한 Chromium/Edge/Electron/Skia/Firefox의 `MapCharacters → FindFamilyName / FontSet::GetMatchingFonts` 2단계 폴백이 다시 대상 폰트로 되돌아가지 않도록 단기 TLS + 크로스-스레드 브라우저 IPC 바이패스 가드를 구현 | `src/hook/dwrite_hook.cpp` |
+| **GDI / Uniscribe / FreeType 엔진 / 타이틀바 폴백 수정** | `RecordSubHfontPolicy`의 2·3티어 누락 게이트를 제거하고 `GetStockObject(DEFAULT_GUI_FONT)`·`ExtTextOutW`·`GetGlyphOutlineW` 모두 정책 폴백(`ResolvePolicyFallbackGlyph`)을 적용. `ScriptShape*`가 `USP_E_SCRIPT_NOT_IN_FONT`를 반환할 때 Uniscribe의 즉시 OS 폴백 `CreateFontIndirectW`가 가로채지지 않도록 단기 바이패스를 추가. `MacOSFreeTypeEngine`의 원폰트 최우선 탐색, ASCII(`< 0x80`) 폴백 허용, `FindFamilyName` 리다이렉션 우회 및 Windows 11 `Nirmala.ttc` 경로 수정 | `src/hook/gdi_hook.cpp`, `src/engine/macos_freetype_engine.cpp` |
+| **레지스트리 `FontSubstitutes` 스크립트 호환성 보호** | `ComputeDesiredFontSubstitutesPlan`에서 `맑은 고딕`/`Malgun Gothic` 등 지역 OS 폴백 키가 해당 스크립트를 포함하지 않는 폰트(예: `Consolas`, `Georgia`)로 덮어씌워져 Windows 커널 GDI `FontLink`가 손상되는 현상을 방지 | `src/common/saeot_safety.cpp` |
+| **버전 업(`v1.11.3`) · 3단계 폴백 회귀 테스트 추가 · 문서/IO 최신화** | `CMakeLists.txt` 및 4종 `.rc` 버전 `1.11.3` 반영, `tests/saeot_tests.cpp`에 `[Test 13]` Part 12 4종 회귀 테스트(3티어 DirectWrite `null/sysCol/SetFontFamilyName/SetFontFallback`, 브라우저 2단계 루프 방지·서브패밀리, GDI/Uniscribe 아랍어·태국어/`GetGlyphOutlineW`/`GetStockObject`, FreeType 원폰트 우선·ASCII·`Nirmala.ttc`) 및 `FontSubstitutes` 한글 키 보호 검증 추가 | `CMakeLists.txt`, `src/**/*.rc`, `tests/saeot_tests.cpp`, `README.md`, `README.ko.md`, `docs/05-build-and-deployment.md`, `docs/06-changelog-and-worklog.md`, `docs-site/*` |
+
+### 81.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 148/148 PASS · x86 148/148 PASS** (`[Test 13]` Part 12 신규 4종 회귀 테스트 및 `FontSubstitutes` 한글 키 보호 검증 포함, 0 실패) |
+| **실환경 폰트 프로브 검증 (`Jetendard` · `Cascadia Code` · `NanumSquare` · `Consolas` · `Arial`)** | 3개 티어 전체에서 DirectWrite(`null`/`sysCol`/`SetFontFamilyName`/`SetFontFallback`), 브라우저 2단계 `MapCharacters → FindFamilyName`, GDI(`ExtTextOutW`/`DrawTextW`/`GetGlyphOutlineW`/`ScriptStringAnalyse`) 누락 0건 확인 |

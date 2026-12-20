@@ -1035,7 +1035,7 @@ uint64_t MacOSFreeTypeEngine::EnsureFallbackSlotFace(FallbackSlot slot) {
         case kFbSimSun:        primaryPath = L"C:\\Windows\\Fonts\\simsun.ttc";   altPath = L"C:\\Windows\\Fonts\\msgothic.ttc"; break;
         case kFbSegoeUI:       primaryPath = L"C:\\Windows\\Fonts\\segoeui.ttf";  break;
         case kFbSegoeUISymbol: primaryPath = L"C:\\Windows\\Fonts\\seguisym.ttf"; break;
-        case kFbNirmala:       primaryPath = L"C:\\Windows\\Fonts\\Nirmala.ttf";  break;
+        case kFbNirmala:       primaryPath = L"C:\\Windows\\Fonts\\Nirmala.ttc";  altPath = L"C:\\Windows\\Fonts\\Nirmala.ttf"; break;
         case kFbLeelawadee:    primaryPath = L"C:\\Windows\\Fonts\\LeelawUI.ttf"; break;
         default:               return 0;
     }
@@ -1062,13 +1062,30 @@ bool MacOSFreeTypeEngine::ResolveSystemFallbackGlyph(
 {
     outFaceKey = 0;
     outGlyphIndex = 0;
-    if (codepoint < 0x80u) return false;
+    if (codepoint < 0x20u) return false;
 
     FallbackSlot order[kFbCount]{};
     int count = 0;
     auto push = [&](FallbackSlot s) {
         if (count < kFbCount) order[count++] = s;
     };
+
+    if (codepoint < 0x80u) {
+        // Basic Latin / ASCII missing from a non-Latin or display replacement font:
+        // fall back cleanly to authentic Windows UI Latin defaults!
+        push(kFbSegoeUI); push(kFbMalgun); push(kFbYuGothic); push(kFbYaHei); push(kFbJhengHei); push(kFbSimSun);
+        for (int i = 0; i < count; ++i) {
+            uint64_t fk = EnsureFallbackSlotFace(order[i]);
+            if (fk == 0 || fk == excludeFaceKey) continue;
+            uint32_t gid = GetGlyphIndex(fk, codepoint);
+            if (gid != 0) {
+                outFaceKey = fk;
+                outGlyphIndex = gid;
+                return true;
+            }
+        }
+        return false;
+    }
 
     // Prioritize built-in "Saeot Symbols" (Apple Logo, Apple Keyboard, Nintendo Buttons, Linux Tux)
     // whenever the primary font lacks a supported symbol codepoint!
@@ -1212,59 +1229,103 @@ uint64_t MacOSFreeTypeEngine::EnsureNamedInstalledFace(const std::wstring& fontF
                 if (SUCCEEDED(unk->QueryInterface(__uuidof(IDWriteFactory), reinterpret_cast<void**>(&fac))) && fac) {
                     IDWriteFontCollection* sysCol = nullptr;
                     if (SUCCEEDED(fac->GetSystemFontCollection(&sysCol, FALSE)) && sysCol) {
+                        auto familyMatchesName = [&](IDWriteFontFamily* fam) -> bool {
+                            if (!fam) return false;
+                            IDWriteLocalizedStrings* names = nullptr;
+                            if (FAILED(fam->GetFamilyNames(&names)) || !names) return false;
+                            bool match = false;
+                            const UINT32 nc = names->GetCount();
+                            for (UINT32 ni = 0; ni < nc; ++ni) {
+                                UINT32 nlen = 0;
+                                if (SUCCEEDED(names->GetStringLength(ni, &nlen)) && nlen > 0 && nlen < 128u) {
+                                    std::wstring nm(nlen + 1u, L'\0');
+                                    if (SUCCEEDED(names->GetString(ni, nm.data(), nlen + 1u))) {
+                                        nm.resize(nlen);
+                                        if (AreSameFontFamilyByAlias(nm, trimmed)) {
+                                            match = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            names->Release();
+                            return match;
+                        };
+
+                        IDWriteFontFamily* fam = nullptr;
                         UINT32 idx = 0;
                         BOOL exists = FALSE;
                         if (SUCCEEDED(sysCol->FindFamilyName(trimmed.c_str(), &idx, &exists)) && exists) {
-                            IDWriteFontFamily* fam = nullptr;
                             if (SUCCEEDED(sysCol->GetFontFamily(idx, &fam)) && fam) {
-                                IDWriteFont* font = nullptr;
-                                if (FAILED(fam->GetFirstMatchingFont(
-                                        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &font)) || !font) {
-                                    if (fam->GetFontCount() > 0) fam->GetFont(0, &font);
+                                // Guard against any active FindFamilyName substitution hook redirecting
+                                // an original fallback font back into the substituted target font!
+                                if (!familyMatchesName(fam)) {
+                                    fam->Release();
+                                    fam = nullptr;
                                 }
-                                if (font) {
-                                    IDWriteFontFace* face = nullptr;
-                                    if (SUCCEEDED(font->CreateFontFace(&face)) && face) {
-                                        UINT32 fileCount = 0;
-                                        if (SUCCEEDED(face->GetFiles(&fileCount, nullptr)) && fileCount == 1u) {
-                                            IDWriteFontFile* file = nullptr;
-                                            if (SUCCEEDED(face->GetFiles(&fileCount, &file)) && file) {
-                                                const void* refKey = nullptr;
-                                                UINT32 refKeySize = 0;
-                                                IDWriteFontFileLoader* loader = nullptr;
-                                                if (SUCCEEDED(file->GetReferenceKey(&refKey, &refKeySize)) && refKey &&
-                                                    SUCCEEDED(file->GetLoader(&loader)) && loader) {
-                                                    IDWriteLocalFontFileLoader* local = nullptr;
-                                                    if (SUCCEEDED(loader->QueryInterface(__uuidof(IDWriteLocalFontFileLoader),
-                                                            reinterpret_cast<void**>(&local))) && local) {
-                                                        UINT32 pathLen = 0;
-                                                        if (SUCCEEDED(local->GetFilePathLengthFromKey(refKey, refKeySize, &pathLen)) &&
-                                                            pathLen > 0 && pathLen < 2048u) {
-                                                            std::wstring path(pathLen + 1u, L'\0');
-                                                            if (SUCCEEDED(local->GetFilePathFromKey(refKey, refKeySize, path.data(), pathLen + 1u))) {
-                                                                path.resize(wcslen(path.c_str()));
-                                                                const int32_t subIdx = static_cast<int32_t>(face->GetIndex());
-                                                                const uint64_t fKey = ComputeFontKeyHash(
-                                                                    path.c_str(), path.size() * sizeof(wchar_t),
-                                                                    0xFB001234ULL ^ static_cast<uint64_t>(subIdx));
-                                                                if (RegisterOrGetFaceFromFile(fKey, path, subIdx)) {
-                                                                    loadedKey = fKey;
-                                                                }
+                            }
+                        }
+                        if (!fam) {
+                            const UINT32 totalFams = sysCol->GetFontFamilyCount();
+                            for (UINT32 fi = 0; fi < totalFams; ++fi) {
+                                IDWriteFontFamily* candFam = nullptr;
+                                if (SUCCEEDED(sysCol->GetFontFamily(fi, &candFam)) && candFam) {
+                                    if (familyMatchesName(candFam)) {
+                                        fam = candFam;
+                                        break;
+                                    }
+                                    candFam->Release();
+                                }
+                            }
+                        }
+                        if (fam) {
+                            IDWriteFont* font = nullptr;
+                            if (FAILED(fam->GetFirstMatchingFont(
+                                    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &font)) || !font) {
+                                if (fam->GetFontCount() > 0) fam->GetFont(0, &font);
+                            }
+                            if (font) {
+                                IDWriteFontFace* face = nullptr;
+                                if (SUCCEEDED(font->CreateFontFace(&face)) && face) {
+                                    UINT32 fileCount = 0;
+                                    if (SUCCEEDED(face->GetFiles(&fileCount, nullptr)) && fileCount == 1u) {
+                                        IDWriteFontFile* file = nullptr;
+                                        if (SUCCEEDED(face->GetFiles(&fileCount, &file)) && file) {
+                                            const void* refKey = nullptr;
+                                            UINT32 refKeySize = 0;
+                                            IDWriteFontFileLoader* loader = nullptr;
+                                            if (SUCCEEDED(file->GetReferenceKey(&refKey, &refKeySize)) && refKey &&
+                                                SUCCEEDED(file->GetLoader(&loader)) && loader) {
+                                                IDWriteLocalFontFileLoader* local = nullptr;
+                                                if (SUCCEEDED(loader->QueryInterface(__uuidof(IDWriteLocalFontFileLoader),
+                                                        reinterpret_cast<void**>(&local))) && local) {
+                                                    UINT32 pathLen = 0;
+                                                    if (SUCCEEDED(local->GetFilePathLengthFromKey(refKey, refKeySize, &pathLen)) &&
+                                                        pathLen > 0 && pathLen < 2048u) {
+                                                        std::wstring path(pathLen + 1u, L'\0');
+                                                        if (SUCCEEDED(local->GetFilePathFromKey(refKey, refKeySize, path.data(), pathLen + 1u))) {
+                                                            path.resize(wcslen(path.c_str()));
+                                                            const int32_t subIdx = static_cast<int32_t>(face->GetIndex());
+                                                            const uint64_t fKey = ComputeFontKeyHash(
+                                                                path.c_str(), path.size() * sizeof(wchar_t),
+                                                                0xFB001234ULL ^ static_cast<uint64_t>(subIdx));
+                                                            if (RegisterOrGetFaceFromFile(fKey, path, subIdx)) {
+                                                                loadedKey = fKey;
                                                             }
                                                         }
-                                                        local->Release();
                                                     }
-                                                    loader->Release();
+                                                    local->Release();
                                                 }
-                                                file->Release();
+                                                loader->Release();
                                             }
+                                            file->Release();
                                         }
-                                        face->Release();
                                     }
-                                    font->Release();
+                                    face->Release();
                                 }
-                                fam->Release();
+                                font->Release();
                             }
+                            fam->Release();
                         }
                         sysCol->Release();
                     }
@@ -1410,14 +1471,17 @@ bool MacOSFreeTypeEngine::ResolvePolicyFallbackGlyph(
         return false;
     }
 
-    // 3. System-default fallback enabled: use authentic OS system fallback (and original installed sources if needed)
-    if (codepoint >= 0x80u && ResolveSystemFallbackGlyph(codepoint, charsetHint, excludeFaceKey, outFaceKey, outGlyphIndex)) {
-        return true;
-    }
+    // 3. System-default fallback enabled:
+    //    3A. ALWAYS try the exact pre-substitution original installed source font(s) FIRST
+    //        (works for both ASCII and non-ASCII!) so missing ranges render in the original font!
+    //    3B. Then fall back to authentic script-aware Windows OS system fallback fonts!
     for (const auto& srcFont : policy.originalInstalledSources) {
         if (ResolveNamedFallbackGlyph(srcFont, codepoint, excludeFaceKey, outFaceKey, outGlyphIndex)) {
             return true;
         }
+    }
+    if (codepoint >= 0x20u && ResolveSystemFallbackGlyph(codepoint, charsetHint, excludeFaceKey, outFaceKey, outGlyphIndex)) {
+        return true;
     }
     return false;
 }
@@ -2102,7 +2166,7 @@ bool MacOSFreeTypeEngine::RenderStringToPremulBGRA(
                     activeFace = fbFace;
                     gidx = fbGidx;
                 }
-            } else if (cp >= 0x80) {
+            } else if (cp >= 0x20u) {
                 if (ResolveSystemFallbackGlyph(cp, DEFAULT_CHARSET, faceKey, fbFace, fbGidx)) {
                     activeFace = fbFace;
                     gidx = fbGidx;

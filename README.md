@@ -63,7 +63,7 @@ flowchart LR
 
 ### 1) System Installer Package (Recommended)
 
-Download the installer for your architecture (`saeot-v1.11.2-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download the installer for your architecture (`saeot-v1.11.3-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 | Mode | Command / Action | Details |
 |---|---|---|

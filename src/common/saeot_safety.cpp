@@ -675,6 +675,29 @@ struct DesiredSubEntry {
     std::wstring desiredVal;
 };
 
+static FontUnicodeRegionMask RequiredScriptMaskForFontSubstituteKey(const std::wstring& keyName) noexcept {
+    std::wstring low = keyName;
+    for (wchar_t& c : low) c = static_cast<wchar_t>(std::towlower(c));
+    if (low == L"맑은 고딕" || low == L"malgun gothic") {
+        return FontRegionBit(FontUnicodeRegion::Hangul);
+    }
+    if (low == L"yu gothic ui" || low == L"meiryo ui" || low == L"ms ui gothic") {
+        return FontRegionBit(FontUnicodeRegion::JapaneseKana) |
+               FontRegionBit(FontUnicodeRegion::CjkKanjiJp);
+    }
+    if (low == L"microsoft yahei ui" || low == L"微软雅黑") {
+        return FontRegionBit(FontUnicodeRegion::CjkHanziSc);
+    }
+    if (low == L"microsoft jhenghei ui" || low == L"微軟正黑體") {
+        return FontRegionBit(FontUnicodeRegion::CjkHanjaTc);
+    }
+    if (low == L"segoe ui" || low == L"ms shell dlg" || low == L"ms shell dlg 2" ||
+        low == L"ms sans serif" || low == L"microsoft sans serif") {
+        return FontRegionBit(FontUnicodeRegion::LatinBasic);
+    }
+    return 0u;
+}
+
 static std::vector<DesiredSubEntry> ComputeDesiredFontSubstitutesPlan(
     const FontSubstitutionSettings& settings,
     bool isSaeotEnabled,
@@ -695,8 +718,16 @@ static std::vector<DesiredSubEntry> ComputeDesiredFontSubstitutesPlan(
             if (ResolveFontSubstitutionFromSettings(settings, b.keyName, 0u, target) &&
                 !target.empty() && target.size() < LF_FACESIZE &&
                 !AreSameFontFamilyByAlias(b.keyName, target)) {
-                d.shouldExist = true;
-                d.desiredVal  = target;
+                // Protect Windows kernel GDI FontLink chains (e.g. Segoe UI -> MALGUN.TTF,Malgun Gothic):
+                // never remap a localized OS fallback key in HKLM\...\FontSubstitutes to a target font
+                // that lacks that key's native script (hooked apps still substitute at runtime with full
+                // per-glyph fallback back to the pre-substitution OS font!).
+                const FontUnicodeRegionMask reqMask = RequiredScriptMaskForFontSubstituteKey(b.keyName);
+                const FontUnicodeRegionMask targetRegions = (reqMask != 0u) ? GetInstalledFontUnicodeRegions(target) : 0u;
+                if (reqMask == 0u || targetRegions == 0u || (targetRegions & reqMask) == reqMask) {
+                    d.shouldExist = true;
+                    d.desiredVal  = target;
+                }
             }
         }
         plan.push_back(std::move(d));

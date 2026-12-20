@@ -694,6 +694,8 @@ static std::atomic<void*> g_seenFactoryVtables[kMaxSeenFaceVtables]{};
 static std::atomic<void*> g_seenFaceVtables[kMaxSeenFaceVtables]{};
 static std::atomic<void*> g_seenLocalLoaderVtables[kMaxSeenFaceVtables]{};
 static std::atomic<void*> g_seenFallbackVtables[kMaxSeenFaceVtables]{};
+static std::atomic<void*> g_seenTextFormatVtables[kMaxSeenFaceVtables]{};
+static std::atomic<void*> g_seenTextLayoutVtables[kMaxSeenFaceVtables]{};
 static std::atomic<uint32_t> g_dwriteQueueEpoch{0};
 static std::mutex g_ebdtRedirectMutex;
 static std::unordered_map<std::wstring, std::wstring> g_ebdtRedirectCache;
@@ -2556,6 +2558,14 @@ static uint64_t ComputePolicyCacheKey(const RuntimeFontSubPolicy& policy) noexce
                 h);
         }
     }
+    if (policy.fallbackToSystemDefault) {
+        h ^= 0xA5A5A5A55A5A5A5AULL;
+        for (const auto& src : policy.originalInstalledSources) {
+            if (!src.empty()) {
+                h = ComputeFontKeyHash(src.data(), src.size() * sizeof(wchar_t), h);
+            }
+        }
+    }
     return h;
 }
 
@@ -2698,6 +2708,64 @@ static IDWriteFontFallback* BuildRuleChainedFallbackLocked(
                                    cjkChain, chainCount, nullptr, nullptr, nullptr, 1.0f);
     }
 
+    // Stage 2C: When `fallbackToSystemDefault == true`, prioritize the exact pre-substitution
+    // original installed source font(s) (e.g. Yu Gothic, Malgun Gothic, Segoe UI, Consolas) BEFORE
+    // generic Windows OS fallback so missing glyphs render in the authentic pre-substitution font
+    // instead of a locale-mismatched system font (excludes PUA so Stage 3/4 icons & Saeot Symbols stay intact).
+    if (SUCCEEDED(hr) && policy.fallbackToSystemDefault && !policy.originalInstalledSources.empty()) {
+        static constexpr DWRITE_UNICODE_RANGE kOrigSourceRanges[] = {
+            { 0x0020u, 0xD7FFu },
+            { 0xF900u, 0xFFEFu },
+            { 0x10000u, 0x1EFFFu },
+            { 0x20000u, 0x2FA1Fu },
+        };
+        std::vector<const WCHAR*> origFams;
+        origFams.reserve(policy.originalInstalledSources.size());
+        for (const auto& s : policy.originalInstalledSources) {
+            if (!s.empty()) origFams.push_back(s.c_str());
+        }
+        if (!origFams.empty()) {
+            // When multiple original sources exist (e.g. Malgun Gothic + Segoe UI + Yu Gothic),
+            // emit locale-scoped mappings first for script-matched sources so Japanese/SC text
+            // prefers the authentic JP/SC original source (e.g. Yu Gothic) even when a Korean
+            // original source (Malgun Gothic) appears earlier in the rule!
+            if (origFams.size() > 1u) {
+                std::vector<const WCHAR*> jpOrigs, scOrigs, koOrigs;
+                for (const auto& s : policy.originalInstalledSources) {
+                    if (s.empty()) continue;
+                    const FontUnicodeRegionMask sm = GetInstalledFontUnicodeRegions(s);
+                    if (sm & FontRegionBit(FontUnicodeRegion::CjkKanjiJp)) jpOrigs.push_back(s.c_str());
+                    if (sm & FontRegionBit(FontUnicodeRegion::CjkHanziSc)) scOrigs.push_back(s.c_str());
+                    if (sm & FontRegionBit(FontUnicodeRegion::Hangul))     koOrigs.push_back(s.c_str());
+                }
+                if (SUCCEEDED(hr) && !jpOrigs.empty()) {
+                    hr = fbBuilder->AddMapping(
+                        kOrigSourceRanges, static_cast<UINT32>(std::size(kOrigSourceRanges)),
+                        jpOrigs.data(), static_cast<UINT32>(jpOrigs.size()),
+                        nullptr, L"ja", nullptr, 1.0f);
+                }
+                if (SUCCEEDED(hr) && !scOrigs.empty()) {
+                    hr = fbBuilder->AddMapping(
+                        kOrigSourceRanges, static_cast<UINT32>(std::size(kOrigSourceRanges)),
+                        scOrigs.data(), static_cast<UINT32>(scOrigs.size()),
+                        nullptr, L"zh-Hans", nullptr, 1.0f);
+                }
+                if (SUCCEEDED(hr) && !koOrigs.empty()) {
+                    hr = fbBuilder->AddMapping(
+                        kOrigSourceRanges, static_cast<UINT32>(std::size(kOrigSourceRanges)),
+                        koOrigs.data(), static_cast<UINT32>(koOrigs.size()),
+                        nullptr, L"ko", nullptr, 1.0f);
+                }
+            }
+            if (SUCCEEDED(hr)) {
+                hr = fbBuilder->AddMapping(
+                    kOrigSourceRanges, static_cast<UINT32>(std::size(kOrigSourceRanges)),
+                    origFams.data(), static_cast<UINT32>(origFams.size()),
+                    nullptr, nullptr, nullptr, 1.0f);
+            }
+        }
+    }
+
     // Stage 3: Chain authentic Windows OS system fallback ONLY when fallbackToSystemDefault == true!
     if (SUCCEEDED(hr) && policy.fallbackToSystemDefault && sysFb) {
         hr = fbBuilder->AddMappings(sysFb);
@@ -2754,6 +2822,84 @@ static IDWriteFontFallback* GetOrBuildRuleTextFallback(bool isCore, const Runtim
     return built;
 }
 
+static IDWriteFontFallback* WrapCustomFallbackWithRulePolicy(
+    IDWriteFontFallback* origFb,
+    const RuntimeFontSubPolicy& policy,
+    bool isCore)
+{
+    if (!origFb || !policy.hasPolicy) return nullptr;
+    std::lock_guard<std::mutex> lock(g_symFallbackMutex);
+    SaeotSymbolsDWriteCache& cache = isCore ? g_symFallbackCore : g_symFallbackOs;
+    if (!EnsureSaeotSymbolsCollectionLocked(cache, isCore)) return nullptr;
+    return BuildRuleChainedFallbackLocked(cache, policy, policy.fallbackToSystemDefault ? origFb : nullptr);
+}
+
+static bool IsCachedSaeotRuleFallback(IDWriteFontFallback* fb, bool isCore) noexcept {
+    if (!fb) return false;
+    try {
+        std::lock_guard<std::mutex> lock(g_symFallbackMutex);
+        const SaeotSymbolsDWriteCache& cache = isCore ? g_symFallbackCore : g_symFallbackOs;
+        for (const auto& kv : cache.ruleFallbacks) {
+            if (kv.second == fb) return true;
+        }
+    } catch (...) {}
+    return false;
+}
+
+static bool IsCachedSaeotFallback(IDWriteFontFallback* fb, bool isCore) noexcept {
+    if (!fb) return false;
+    try {
+        std::lock_guard<std::mutex> lock(g_symFallbackMutex);
+        const SaeotSymbolsDWriteCache& cache = isCore ? g_symFallbackCore : g_symFallbackOs;
+        if (cache.builtFallback == fb) return true;
+        for (const auto& kv : cache.ruleFallbacks) {
+            if (kv.second == fb) return true;
+        }
+    } catch (...) {}
+    return false;
+}
+
+static bool TryLookupDWriteFontSubPolicyForBase(WCHAR const* baseFamilyName, RuntimeFontSubPolicy& outPolicy) noexcept;
+static void HookTextFormatVTableIfNew(IDWriteTextFormat* tf);
+static void HookTextLayoutVTableIfNew(IDWriteTextLayout* tl);
+
+static bool ReadTextFormatFamilyName(IDWriteTextFormat* tf, std::wstring& outName) noexcept {
+    outName.clear();
+    if (!tf) return false;
+    const UINT32 len = tf->GetFontFamilyNameLength();
+    if (len == 0 || len >= 256u) return false;
+    outName.resize(len + 1u, L'\0');
+    if (FAILED(tf->GetFontFamilyName(outName.data(), len + 1u))) {
+        outName.clear();
+        return false;
+    }
+    outName.resize(wcsnlen(outName.c_str(), len));
+    return !outName.empty();
+}
+
+static bool IsSystemOrNullFontCollection(IDWriteFactory* factory, IDWriteFontCollection* col) noexcept {
+    if (!col) return true;
+    if (!factory) return false;
+    FontFallbackTlsGuard guard;
+    IDWriteFontCollection* sysCol = nullptr;
+    if (FAILED(factory->GetSystemFontCollection(&sysCol, FALSE)) || !sysCol) {
+        return false;
+    }
+    bool same = (col == sysCol);
+    if (!same) {
+        IUnknown* u1 = nullptr;
+        IUnknown* u2 = nullptr;
+        if (SUCCEEDED(col->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&u1))) && u1 &&
+            SUCCEEDED(sysCol->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&u2))) && u2) {
+            same = (u1 == u2);
+        }
+        if (u1) u1->Release();
+        if (u2) u2->Release();
+    }
+    sysCol->Release();
+    return same;
+}
+
 static void AttachSaeotFallbackToTextFormat(
     IDWriteFactory* factory,
     IDWriteTextFormat* tf,
@@ -2761,12 +2907,12 @@ static void AttachSaeotFallbackToTextFormat(
 {
     if (!tf || !GetHookState().IsDWriteActive() || GetHookTlsFlag(HookTlsFlag::InFontFallbackHook)) return;
     FontFallbackTlsGuard guard;
+    HookTextFormatVTableIfNew(tf);
     IDWriteTextFormat1* tf1 = nullptr;
     if (SUCCEEDED(tf->QueryInterface(__uuidof(IDWriteTextFormat1), reinterpret_cast<void**>(&tf1))) && tf1) {
         const bool isCore = IsFallbackObjectDWriteCore(factory ? static_cast<const void*>(factory) : static_cast<const void*>(tf));
         IDWriteFontFallback* fb = nullptr;
-        if (policy && policy->hasPolicy &&
-            (policy->HasAnyRegionFallback() || !policy->fallbackToSystemDefault)) {
+        if (policy && policy->hasPolicy) {
             fb = GetOrBuildRuleTextFallback(isCore, *policy);
         }
         if (!fb) {
@@ -2783,6 +2929,7 @@ static void AttachSaeotFallbackToTextFormat(
 static void AttachSaeotFallbackToTextLayoutIfDefault(IDWriteFactory* factory, IDWriteTextLayout* tl) noexcept {
     if (!tl || !GetHookState().IsDWriteActive() || GetHookTlsFlag(HookTlsFlag::InFontFallbackHook)) return;
     FontFallbackTlsGuard guard;
+    HookTextLayoutVTableIfNew(tl);
     IDWriteTextLayout2* tl2 = nullptr;
     if (SUCCEEDED(tl->QueryInterface(__uuidof(IDWriteTextLayout2), reinterpret_cast<void**>(&tl2))) && tl2) {
         IDWriteFontFallback* curFb = nullptr;
@@ -2790,7 +2937,18 @@ static void AttachSaeotFallbackToTextLayoutIfDefault(IDWriteFactory* factory, ID
         if (curFb) curFb->Release();
         if (!hasCustom) {
             const bool isCore = IsFallbackObjectDWriteCore(factory ? static_cast<const void*>(factory) : static_cast<const void*>(tl));
-            if (IDWriteFontFallback* fb = GetOrBuildSaeotTextFallback(isCore)) {
+            IDWriteFontFallback* fb = nullptr;
+            std::wstring famName;
+            RuntimeFontSubPolicy pol{};
+            if (ReadTextFormatFamilyName(tl, famName) &&
+                TryLookupDWriteFontSubPolicyForBase(famName.c_str(), pol) &&
+                pol.hasPolicy) {
+                fb = GetOrBuildRuleTextFallback(isCore, pol);
+            }
+            if (!fb) {
+                fb = GetOrBuildSaeotTextFallback(isCore);
+            }
+            if (fb) {
                 tl2->SetFontFallback(fb);
                 fb->Release();
             }
@@ -2895,10 +3053,121 @@ static bool TryLookupDWriteFontSubPolicyForBase(WCHAR const* baseFamilyName, Run
         const LONG gen = state.GetCurrentGeneration();
         if (!HasActiveRuntimeFontSubstitution(gen)) return false;
         return LookupRuntimeFontSubPolicyForBaseFamily(baseFamilyName, gen, outPolicy) &&
-               outPolicy.hasPolicy &&
-               (outPolicy.HasAnyRegionFallback() || !outPolicy.fallbackToSystemDefault);
+               outPolicy.hasPolicy;
     } catch (...) {
         return false;
+    }
+}
+
+// ============================================================================
+// Short-Lived Fallback Lookup Bypass (Chromium DWriteFontProxy / FontDataService /
+// Skia onMatchFamilyStyleCharacter / Firefox / WinUI 3)
+// After IDWriteFontFallback::MapCharacters returns a fallback family F (e.g.
+// "Malgun Gothic", "Yu Gothic", "Segoe UI"), callers immediately call
+// IDWriteFontCollection::FindFamilyName(F) or IDWriteFontSet::GetMatchingFonts(F)
+// to obtain the family index or font face for F. Without this guard, our
+// FindFamilyName/GetMatchingFonts hooks would re-substitute F right back into the
+// replacement target font (which lacks the missing glyph), producing tofu boxes!
+// ============================================================================
+struct ThreadFallbackBypassSlot {
+    wchar_t   family[128]{};
+    ULONGLONG expireTick = 0;
+    int       remainingHits = 0;
+};
+static thread_local ThreadFallbackBypassSlot t_recentFallbackBypass{};
+
+struct IpcFallbackBypassSlot {
+    wchar_t   family[128]{};
+    ULONGLONG expireTick = 0;
+    int       remainingHits = 0;
+};
+static constexpr size_t kIpcFallbackBypassCap = 8;
+static std::mutex g_ipcFallbackBypassMutex;
+static IpcFallbackBypassSlot g_ipcFallbackBypass[kIpcFallbackBypassCap]{};
+static size_t g_ipcFallbackBypassCursor = 0;
+static std::atomic<ULONGLONG> g_ipcFallbackBypassActiveUntil{ 0 };
+
+static void RecordRecentFallbackFamilyBypass(const std::wstring& familyName) noexcept {
+    try {
+        if (familyName.empty() || familyName.size() >= 127u) return;
+        const ULONGLONG now = GetTickCount64();
+        wcsncpy_s(t_recentFallbackBypass.family, familyName.c_str(), _TRUNCATE);
+        t_recentFallbackBypass.expireTick    = now + 40ULL;
+        t_recentFallbackBypass.remainingHits = 4;
+
+        // In Chromium/Edge/WebView2/Electron/Firefox browser processes, a renderer IPC
+        // FindFamily/MatchFamilyName call following MapCharacters may land on a sibling thread.
+        if (IsCurrentProcessChromiumBrowserForEbdtRedirect() || IsCurrentProcessGeckoBrowser()) {
+            const ULONGLONG ipcExp = now + 200ULL;
+            std::lock_guard<std::mutex> lock(g_ipcFallbackBypassMutex);
+            bool updated = false;
+            for (size_t i = 0; i < kIpcFallbackBypassCap; ++i) {
+                if (g_ipcFallbackBypass[i].remainingHits > 0 &&
+                    g_ipcFallbackBypass[i].expireTick >= now &&
+                    AreSameFontFamilyByAlias(g_ipcFallbackBypass[i].family, familyName)) {
+                    g_ipcFallbackBypass[i].expireTick = ipcExp;
+                    g_ipcFallbackBypass[i].remainingHits = 2;
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                auto& slot = g_ipcFallbackBypass[g_ipcFallbackBypassCursor++ % kIpcFallbackBypassCap];
+                wcsncpy_s(slot.family, familyName.c_str(), _TRUNCATE);
+                slot.expireTick    = ipcExp;
+                slot.remainingHits = 2;
+            }
+            ULONGLONG prevUntil = g_ipcFallbackBypassActiveUntil.load(std::memory_order_relaxed);
+            if (ipcExp > prevUntil) {
+                g_ipcFallbackBypassActiveUntil.store(ipcExp, std::memory_order_release);
+            }
+        }
+    } catch (...) {}
+}
+
+static bool ShouldBypassSubForRecentFallback(const wchar_t* familyName) noexcept {
+    try {
+        if (!familyName || familyName[0] == L'\0') return false;
+        const ULONGLONG now = GetTickCount64();
+
+        // 1. Zero-lock thread-local fast path (same-thread MapCharacters -> FindFamilyName / GetMatchingFonts)
+        if (t_recentFallbackBypass.remainingHits > 0) {
+            if (now <= t_recentFallbackBypass.expireTick) {
+                if (AreSameFontFamilyByAlias(familyName, t_recentFallbackBypass.family)) {
+                    --t_recentFallbackBypass.remainingHits;
+                    return true;
+                }
+                // Thread moved on to a different family -> clear immediately so primary lookups never stall
+                t_recentFallbackBypass.remainingHits = 0;
+            } else {
+                t_recentFallbackBypass.remainingHits = 0;
+            }
+        }
+
+        // 2. Cross-thread browser IPC fast path (1 atomic load when idle)
+        if (g_ipcFallbackBypassActiveUntil.load(std::memory_order_acquire) >= now) {
+            std::lock_guard<std::mutex> lock(g_ipcFallbackBypassMutex);
+            for (size_t i = 0; i < kIpcFallbackBypassCap; ++i) {
+                auto& slot = g_ipcFallbackBypass[i];
+                if (slot.remainingHits > 0 && now <= slot.expireTick &&
+                    AreSameFontFamilyByAlias(familyName, slot.family)) {
+                    --slot.remainingHits;
+                    return true;
+                }
+            }
+        }
+    } catch (...) {}
+    return false;
+}
+
+static void ClearRecentFallbackBypassAll() noexcept {
+    t_recentFallbackBypass.remainingHits = 0;
+    g_ipcFallbackBypassActiveUntil.store(0ULL, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(g_ipcFallbackBypassMutex);
+    for (size_t i = 0; i < kIpcFallbackBypassCap; ++i) {
+        g_ipcFallbackBypass[i].remainingHits = 0;
+        g_ipcFallbackBypass[i].expireTick = 0;
+        g_ipcFallbackBypass[i].family[0] = L'\0';
     }
 }
 
@@ -3002,6 +3271,7 @@ static int EvaluatePolicyForDWriteMapChars(
     DWRITE_FONT_STRETCH stretch,
     UINT32 origMappedLen,
     bool origUnmapped,
+    const std::wstring& origMappedFamily,
     IDWriteFont** outFont,
     IDWriteFontFace5** outFace5,
     UINT32& outLen)
@@ -3198,44 +3468,181 @@ static int EvaluatePolicyForDWriteMapChars(
     }
 
     // 3. `fallbackToSystemDefault == true`:
-    //    If OS fallback missed cp0, try original installed source fonts as bonus rescue;
-    //    otherwise keep OS fallback, truncating before any later character that has a configured region fallback!
-    if (origUnmapped) {
+    //    3A. ALWAYS try the exact pre-substitution original installed source font(s) FIRST
+    //        (e.g. Yu Gothic, Malgun Gothic, Segoe UI, Consolas) so missing character ranges render
+    //        in the authentic pre-substitution font rather than a locale-mismatched OS guess!
+    //    3B. Otherwise keep authentic OS fallback (if orig mapped to a non-target font), truncating
+    //        before any later character that matches a configured region fallback or original source!
+    //    3C. If orig was unmapped (or looped back to targetFont), probe authentic OS system fonts directly.
+    auto tryOriginalSourcesForCp = [&](uint32_t cp) -> IDWriteFont* {
+        // When multiple original sources exist (e.g. Malgun Gothic + Segoe UI + Yu Gothic -> Jetendard),
+        // prefer a source whose native script coverage matches the codepoint/locale (e.g. Yu Gothic for
+        // Japanese Kana/Kanji instead of Malgun Gothic which only happens to contain Kana).
+        FontUnicodeRegionMask prefMask = 0u;
+        if (policy.originalInstalledSources.size() > 1u) {
+            FontUnicodeRegion regs[3]{};
+            const size_t nReg = GetCandidateRegionsForCodepoint(cp, localeName, regs);
+            if (nReg > 0) {
+                if (regs[0] == FontUnicodeRegion::JapaneseKana || regs[0] == FontUnicodeRegion::CjkKanjiJp) {
+                    prefMask = FontRegionBit(FontUnicodeRegion::CjkKanjiJp);
+                } else if (regs[0] == FontUnicodeRegion::CjkHanziSc) {
+                    prefMask = FontRegionBit(FontUnicodeRegion::CjkHanziSc);
+                } else if (regs[0] == FontUnicodeRegion::Hangul) {
+                    prefMask = FontRegionBit(FontUnicodeRegion::Hangul);
+                }
+            }
+        }
+        if (prefMask != 0u) {
+            for (const auto& srcName : policy.originalInstalledSources) {
+                if (srcName.empty()) continue;
+                const FontUnicodeRegionMask sm = GetInstalledFontUnicodeRegions(srcName);
+                if (sm != 0u && (sm & prefMask) != prefMask) continue;
+                if (IDWriteFont* cand = FindMatchingFontInCollection(col, srcName.c_str(), weight, style, stretch)) {
+                    BOOL has = FALSE;
+                    if (SUCCEEDED(cand->HasCharacter(cp, &has)) && has) {
+                        return cand;
+                    }
+                    cand->Release();
+                }
+            }
+        }
         for (const auto& srcName : policy.originalInstalledSources) {
-            if (IDWriteFont* srcFont = FindMatchingFontInCollection(col, srcName.c_str(), weight, style, stretch)) {
+            if (srcName.empty()) continue;
+            if (IDWriteFont* cand = FindMatchingFontInCollection(col, srcName.c_str(), weight, style, stretch)) {
                 BOOL has = FALSE;
-                if (SUCCEEDED(srcFont->HasCharacter(cp0, &has)) && has) {
+                if (SUCCEEDED(cand->HasCharacter(cp, &has)) && has) {
+                    return cand;
+                }
+                cand->Release();
+            }
+        }
+        return nullptr;
+    };
+
+    bool origAlreadyOriginalSource = false;
+    if (!origUnmapped && !origMappedFamily.empty()) {
+        for (const auto& srcName : policy.originalInstalledSources) {
+            if (!srcName.empty() && AreSameFontFamilyByAlias(origMappedFamily, srcName)) {
+                origAlreadyOriginalSource = true;
+                break;
+            }
+        }
+    }
+
+    if (!origAlreadyOriginalSource) {
+        if (IDWriteFont* srcFont = tryOriginalSourcesForCp(cp0)) {
+            size_t pos = u0;
+            while (pos < slice.size()) {
+                size_t ul = 0;
+                uint32_t cp = DecodeUtf16At(slice, pos, ul);
+                if (isProtectedAt(pos, cp, ul) || targetHasChar(cp)) break;
+                if (IDWriteFont* nextReg = resolveRegionFontForCp(cp)) {
+                    nextReg->Release();
+                    break;
+                }
+                BOOL h2 = FALSE;
+                if (FAILED(srcFont->HasCharacter(cp, &h2)) || !h2) break;
+                pos += ul;
+            }
+            int rc = exportFont(srcFont) ? 1 : 0;
+            outLen = static_cast<UINT32>(pos);
+            if (targetFont) targetFont->Release();
+            col->Release();
+            return rc;
+        }
+    }
+
+    if (origUnmapped) {
+        // Direct script-authentic Windows OS system fallback rescue when orig returned nullptr
+        FontUnicodeRegion regs[3]{};
+        const size_t nReg = GetCandidateRegionsForCodepoint(cp0, localeName, regs);
+        const wchar_t* osOrder[10]{};
+        size_t osCount = 0;
+        auto pushOs = [&](const wchar_t* nm) {
+            if (osCount < std::size(osOrder)) osOrder[osCount++] = nm;
+        };
+        if (nReg > 0) {
+            switch (regs[0]) {
+                case FontUnicodeRegion::JapaneseKana:
+                case FontUnicodeRegion::CjkKanjiJp:
+                    pushOs(L"Yu Gothic UI"); pushOs(L"Yu Gothic"); pushOs(L"Meiryo UI"); pushOs(L"Malgun Gothic");
+                    pushOs(L"Microsoft JhengHei UI"); pushOs(L"Microsoft YaHei UI"); pushOs(L"Segoe UI");
+                    break;
+                case FontUnicodeRegion::CjkHanziSc:
+                    pushOs(L"Microsoft YaHei UI"); pushOs(L"SimSun"); pushOs(L"Microsoft JhengHei UI");
+                    pushOs(L"Malgun Gothic"); pushOs(L"Yu Gothic UI"); pushOs(L"Segoe UI");
+                    break;
+                case FontUnicodeRegion::CjkHanjaTc:
+                    pushOs(L"Malgun Gothic"); pushOs(L"Microsoft JhengHei UI"); pushOs(L"Yu Gothic UI");
+                    pushOs(L"Microsoft YaHei UI"); pushOs(L"Segoe UI");
+                    break;
+                case FontUnicodeRegion::Thai:
+                    pushOs(L"Leelawadee UI"); pushOs(L"Segoe UI"); pushOs(L"Nirmala UI");
+                    break;
+                case FontUnicodeRegion::Devanagari:
+                    pushOs(L"Nirmala UI"); pushOs(L"Segoe UI");
+                    break;
+                case FontUnicodeRegion::Hangul:
+                    pushOs(L"Malgun Gothic"); pushOs(L"Gulim"); pushOs(L"Segoe UI");
+                    break;
+                default:
+                    pushOs(L"Segoe UI"); pushOs(L"Malgun Gothic"); pushOs(L"Yu Gothic UI");
+                    pushOs(L"Microsoft YaHei UI"); pushOs(L"Microsoft JhengHei UI");
+                    pushOs(L"Nirmala UI"); pushOs(L"Leelawadee UI"); pushOs(L"Segoe UI Symbol");
+                    break;
+            }
+        } else {
+            pushOs(L"Segoe UI"); pushOs(L"Malgun Gothic"); pushOs(L"Yu Gothic UI");
+            pushOs(L"Microsoft YaHei UI"); pushOs(L"Microsoft JhengHei UI");
+            pushOs(L"Nirmala UI"); pushOs(L"Leelawadee UI"); pushOs(L"Segoe UI Symbol");
+        }
+        for (size_t oi = 0; oi < osCount; ++oi) {
+            if (AreSameFontFamilyByAlias(osOrder[oi], policy.targetFont)) continue;
+            if (IDWriteFont* osFont = FindMatchingFontInCollection(col, osOrder[oi], weight, style, stretch)) {
+                BOOL has = FALSE;
+                if (SUCCEEDED(osFont->HasCharacter(cp0, &has)) && has) {
                     size_t pos = u0;
                     while (pos < slice.size()) {
                         size_t ul = 0;
                         uint32_t cp = DecodeUtf16At(slice, pos, ul);
                         if (isProtectedAt(pos, cp, ul) || targetHasChar(cp)) break;
+                        if (IDWriteFont* nextReg = resolveRegionFontForCp(cp)) { nextReg->Release(); break; }
+                        if (IDWriteFont* nextSrc = tryOriginalSourcesForCp(cp)) { nextSrc->Release(); break; }
                         BOOL h2 = FALSE;
-                        if (FAILED(srcFont->HasCharacter(cp, &h2)) || !h2) break;
+                        if (FAILED(osFont->HasCharacter(cp, &h2)) || !h2) break;
                         pos += ul;
                     }
-                    int rc = exportFont(srcFont) ? 1 : 0;
+                    int rc = exportFont(osFont) ? 1 : 0;
                     outLen = static_cast<UINT32>(pos);
                     if (targetFont) targetFont->Release();
                     col->Release();
                     return rc;
                 }
-                srcFont->Release();
+                osFont->Release();
             }
         }
-    } else if (policy.HasAnyRegionFallback()) {
+    } else if (policy.HasAnyRegionFallback() || (!origAlreadyOriginalSource && !policy.originalInstalledSources.empty())) {
         const size_t limit = std::min<size_t>(slice.size(), origMappedLen);
         size_t pos = u0;
         while (pos < limit) {
             size_t ul = 0;
             uint32_t cp = DecodeUtf16At(slice, pos, ul);
             if (!isProtectedAt(pos, cp, ul) && !targetHasChar(cp)) {
+                bool shouldSplit = false;
                 if (IDWriteFont* nextReg = resolveRegionFontForCp(cp)) {
                     nextReg->Release();
+                    shouldSplit = true;
+                } else if (!origAlreadyOriginalSource) {
+                    if (IDWriteFont* nextSrc = tryOriginalSourcesForCp(cp)) {
+                        nextSrc->Release();
+                        shouldSplit = true;
+                    }
+                }
+                if (shouldSplit) {
                     outLen = static_cast<UINT32>(pos);
                     if (targetFont) targetFont->Release();
                     col->Release();
-                    return 3; // Truncate before region-fallback char
+                    return 3; // Truncate before region-fallback or original-source char
                 }
             }
             pos += ul;
@@ -3308,49 +3715,65 @@ struct TagFallbackMapChars0 {
             }
         }
 
-        if (!appliedSaeot && baseFamilyName && baseFamilyName[0] != L'\0') {
-            RuntimeFontSubPolicy policy{};
-            if (TryLookupDWriteFontSubPolicyForBase(baseFamilyName, policy) &&
-                (policy.HasAnyRegionFallback() || !policy.fallbackToSystemDefault)) {
-                // Only apply fallback policy when orig did NOT map to the primary target font itself
-                bool mappedToPrimary = false;
-                if (*mappedFont) {
-                    std::wstring mappedFam;
-                    if (ReadFontPrimaryFamilyName(*mappedFont, mappedFam) &&
-                        (AreSameFontFamilyByAlias(mappedFam, policy.targetFont) ||
-                         AreSameFontFamilyByAlias(mappedFam, baseFamilyName))) {
-                        mappedToPrimary = true;
-                    }
+        const bool isCore = IsFallbackObjectDWriteCore(self);
+        const bool isOwnRuleFb = IsCachedSaeotRuleFallback(self, isCore);
+        RuntimeFontSubPolicy policy{};
+        const bool hasPolicy = !appliedSaeot && !isOwnRuleFb && baseFamilyName && baseFamilyName[0] != L'\0' &&
+                               TryLookupDWriteFontSubPolicyForBase(baseFamilyName, policy);
+        if (hasPolicy) {
+            // Only treat as mapped-to-primary when orig mapped to the SUBSTITUTED target font itself
+            // (not when baseFamilyName was an un-substituted source name that orig matched directly!)
+            bool mappedToPrimary = false;
+            std::wstring mappedFam;
+            if (*mappedFont && ReadFontPrimaryFamilyName(*mappedFont, mappedFam)) {
+                if (AreSameFontFamilyByAlias(mappedFam, policy.targetFont)) {
+                    mappedToPrimary = true;
                 }
-                if (!mappedToPrimary) {
-                    const UINT32 wantLen = std::max(*mappedLength, std::min<UINT32>(textLength, 256u));
-                    if (slice.size() < wantLen) {
-                        ReadTextSourceSlice(analysisSource, textPosition, wantLen, slice);
-                    }
-                    const wchar_t* locName = nullptr;
-                    UINT32 locLen = 0;
-                    analysisSource->GetLocaleName(textPosition, &locLen, &locName);
+            }
+            if (!mappedToPrimary) {
+                const UINT32 wantLen = std::max(*mappedLength, std::min<UINT32>(textLength, 256u));
+                if (slice.size() < wantLen) {
+                    ReadTextSourceSlice(analysisSource, textPosition, wantLen, slice);
+                }
+                const wchar_t* locName = nullptr;
+                UINT32 locLen = 0;
+                analysisSource->GetLocaleName(textPosition, &locLen, &locName);
 
-                    IDWriteFont* polFont = nullptr;
-                    UINT32 polLen = 0;
-                    const bool isCore = IsFallbackObjectDWriteCore(self);
-                    const int action = EvaluatePolicyForDWriteMapChars(
-                        isCore, policy, baseFontCollection, slice, locName,
-                        baseWeight, baseStyle, baseStretch, *mappedLength, unmapped,
-                        &polFont, nullptr, polLen);
-                    if (action == 1 && polFont && polLen > 0) {
-                        if (*mappedFont) (*mappedFont)->Release();
-                        *mappedFont   = polFont;
-                        *mappedLength = std::min(polLen, textLength);
-                        if (scale) *scale = 1.0f;
-                    } else if (action == 2 && polLen > 0) {
-                        if (*mappedFont) (*mappedFont)->Release();
-                        *mappedFont   = nullptr;
-                        *mappedLength = std::min(polLen, textLength);
-                        if (scale) *scale = 1.0f;
-                    } else if (action == 3 && polLen > 0 && polLen < *mappedLength) {
-                        *mappedLength = polLen;
-                    }
+                IDWriteFont* polFont = nullptr;
+                UINT32 polLen = 0;
+                const int action = EvaluatePolicyForDWriteMapChars(
+                    isCore, policy, baseFontCollection, slice, locName,
+                    baseWeight, baseStyle, baseStretch, *mappedLength, unmapped,
+                    mappedFam, &polFont, nullptr, polLen);
+                if (action == 1 && polFont && polLen > 0) {
+                    if (*mappedFont) (*mappedFont)->Release();
+                    *mappedFont   = polFont;
+                    *mappedLength = std::min(polLen, textLength);
+                    if (scale) *scale = 1.0f;
+                } else if (action == 2 && polLen > 0) {
+                    if (*mappedFont) (*mappedFont)->Release();
+                    *mappedFont   = nullptr;
+                    *mappedLength = std::min(polLen, textLength);
+                    if (scale) *scale = 1.0f;
+                } else if (action == 3 && polLen > 0 && polLen < *mappedLength) {
+                    *mappedLength = polLen;
+                }
+            }
+        }
+
+        // CRITICAL (Chromium / Edge / Electron / Skia / Firefox / WinUI 3 fallback loop fix):
+        // When MapCharacters resolved a fallback font family F different from the primary substituted
+        // font, record F in our short-lived fallback bypass so the caller's immediate
+        // FindFamilyName(F) / GetMatchingFonts(F) returns the AUTHENTIC fallback font F instead of
+        // re-substituting F back into the missing-glyph target font!
+        if (*mappedFont) {
+            std::wstring finalFam;
+            if (ReadFontPrimaryFamilyName(*mappedFont, finalFam) && !finalFam.empty()) {
+                const bool isDifferentFromPrimary = hasPolicy
+                    ? !AreSameFontFamilyByAlias(finalFam, policy.targetFont)
+                    : (!baseFamilyName || baseFamilyName[0] == L'\0' || !AreSameFontFamilyByAlias(finalFam, baseFamilyName));
+                if (isDifferentFromPrimary) {
+                    RecordRecentFallbackFamilyBypass(finalFam);
                 }
             }
         }
@@ -3422,61 +3845,71 @@ struct TagFallbackMapChars1 {
             }
         }
 
-        if (!appliedSaeot && baseFamilyName && baseFamilyName[0] != L'\0') {
-            RuntimeFontSubPolicy policy{};
-            if (TryLookupDWriteFontSubPolicyForBase(baseFamilyName, policy) &&
-                (policy.HasAnyRegionFallback() || !policy.fallbackToSystemDefault)) {
-                bool mappedToPrimary = false;
-                if (*mappedFontFace) {
-                    std::wstring mappedFam;
-                    if (ReadFontFace5PrimaryFamilyName(*mappedFontFace, mappedFam) &&
-                        (AreSameFontFamilyByAlias(mappedFam, policy.targetFont) ||
-                         AreSameFontFamilyByAlias(mappedFam, baseFamilyName))) {
-                        mappedToPrimary = true;
-                    }
+        const bool isCore = IsFallbackObjectDWriteCore(self);
+        const bool isOwnRuleFb = IsCachedSaeotRuleFallback(self, isCore);
+        RuntimeFontSubPolicy policy{};
+        const bool hasPolicy = !appliedSaeot && !isOwnRuleFb && baseFamilyName && baseFamilyName[0] != L'\0' &&
+                               TryLookupDWriteFontSubPolicyForBase(baseFamilyName, policy);
+        if (hasPolicy) {
+            bool mappedToPrimary = false;
+            std::wstring mappedFam;
+            if (*mappedFontFace && ReadFontFace5PrimaryFamilyName(*mappedFontFace, mappedFam)) {
+                if (AreSameFontFamilyByAlias(mappedFam, policy.targetFont)) {
+                    mappedToPrimary = true;
                 }
-                if (!mappedToPrimary) {
-                    const UINT32 wantLen = std::max(*mappedLength, std::min<UINT32>(textLength, 256u));
-                    if (slice.size() < wantLen) {
-                        ReadTextSourceSlice(analysisSource, textPosition, wantLen, slice);
-                    }
-                    const wchar_t* locName = nullptr;
-                    UINT32 locLen = 0;
-                    analysisSource->GetLocaleName(textPosition, &locLen, &locName);
+            }
+            if (!mappedToPrimary) {
+                const UINT32 wantLen = std::max(*mappedLength, std::min<UINT32>(textLength, 256u));
+                if (slice.size() < wantLen) {
+                    ReadTextSourceSlice(analysisSource, textPosition, wantLen, slice);
+                }
+                const wchar_t* locName = nullptr;
+                UINT32 locLen = 0;
+                analysisSource->GetLocaleName(textPosition, &locLen, &locName);
 
-                    DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_NORMAL;
-                    DWRITE_FONT_STYLE  s = DWRITE_FONT_STYLE_NORMAL;
-                    DWRITE_FONT_STRETCH st = DWRITE_FONT_STRETCH_NORMAL;
-                    if (fontAxisValues) {
-                        for (UINT32 ai = 0; ai < fontAxisValueCount; ++ai) {
-                            if (fontAxisValues[ai].axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT) {
-                                w = static_cast<DWRITE_FONT_WEIGHT>(std::clamp<int>(static_cast<int>(fontAxisValues[ai].value), 1, 999));
-                            } else if (fontAxisValues[ai].axisTag == DWRITE_FONT_AXIS_TAG_ITALIC && fontAxisValues[ai].value >= 0.5f) {
-                                s = DWRITE_FONT_STYLE_ITALIC;
-                            }
+                DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_NORMAL;
+                DWRITE_FONT_STYLE  s = DWRITE_FONT_STYLE_NORMAL;
+                DWRITE_FONT_STRETCH st = DWRITE_FONT_STRETCH_NORMAL;
+                if (fontAxisValues) {
+                    for (UINT32 ai = 0; ai < fontAxisValueCount; ++ai) {
+                        if (fontAxisValues[ai].axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT) {
+                            w = static_cast<DWRITE_FONT_WEIGHT>(std::clamp<int>(static_cast<int>(fontAxisValues[ai].value), 1, 999));
+                        } else if (fontAxisValues[ai].axisTag == DWRITE_FONT_AXIS_TAG_ITALIC && fontAxisValues[ai].value >= 0.5f) {
+                            s = DWRITE_FONT_STYLE_ITALIC;
                         }
                     }
+                }
 
-                    IDWriteFontFace5* polFace5 = nullptr;
-                    UINT32 polLen = 0;
-                    const bool isCore = IsFallbackObjectDWriteCore(self);
-                    const int action = EvaluatePolicyForDWriteMapChars(
-                        isCore, policy, baseFontCollection, slice, locName,
-                        w, s, st, *mappedLength, unmapped,
-                        nullptr, &polFace5, polLen);
-                    if (action == 1 && polFace5 && polLen > 0) {
-                        if (*mappedFontFace) (*mappedFontFace)->Release();
-                        *mappedFontFace = polFace5;
-                        *mappedLength   = std::min(polLen, textLength);
-                        if (scale) *scale = 1.0f;
-                    } else if (action == 2 && polLen > 0) {
-                        if (*mappedFontFace) (*mappedFontFace)->Release();
-                        *mappedFontFace = nullptr;
-                        *mappedLength   = std::min(polLen, textLength);
-                        if (scale) *scale = 1.0f;
-                    } else if (action == 3 && polLen > 0 && polLen < *mappedLength) {
-                        *mappedLength = polLen;
-                    }
+                IDWriteFontFace5* polFace5 = nullptr;
+                UINT32 polLen = 0;
+                const int action = EvaluatePolicyForDWriteMapChars(
+                    isCore, policy, baseFontCollection, slice, locName,
+                    w, s, st, *mappedLength, unmapped,
+                    mappedFam, nullptr, &polFace5, polLen);
+                if (action == 1 && polFace5 && polLen > 0) {
+                    if (*mappedFontFace) (*mappedFontFace)->Release();
+                    *mappedFontFace = polFace5;
+                    *mappedLength   = std::min(polLen, textLength);
+                    if (scale) *scale = 1.0f;
+                } else if (action == 2 && polLen > 0) {
+                    if (*mappedFontFace) (*mappedFontFace)->Release();
+                    *mappedFontFace = nullptr;
+                    *mappedLength   = std::min(polLen, textLength);
+                    if (scale) *scale = 1.0f;
+                } else if (action == 3 && polLen > 0 && polLen < *mappedLength) {
+                    *mappedLength = polLen;
+                }
+            }
+        }
+
+        if (*mappedFontFace) {
+            std::wstring finalFam;
+            if (ReadFontFace5PrimaryFamilyName(*mappedFontFace, finalFam) && !finalFam.empty()) {
+                const bool isDifferentFromPrimary = hasPolicy
+                    ? !AreSameFontFamilyByAlias(finalFam, policy.targetFont)
+                    : (!baseFamilyName || baseFamilyName[0] == L'\0' || !AreSameFontFamilyByAlias(finalFam, baseFamilyName));
+                if (isDifferentFromPrimary) {
+                    RecordRecentFallbackFamilyBypass(finalFam);
                 }
             }
         }
@@ -3566,6 +3999,9 @@ static bool TryResolveDWriteFontSub(WCHAR const* familyName, uint8_t gdiPitchAnd
             IsCurrentProcessWpfRuntime()) {
             return false;
         }
+        if (ShouldBypassSubForRecentFallback(familyName)) {
+            return false;
+        }
         // Hold BOTH FontFallbackTlsGuard & ReentrancyGuard BEFORE HasActiveRuntimeFontSubstitution
         // because first-time compilation enumerates installed GDI/DirectWrite fonts!
         FontFallbackTlsGuard fbGuard;
@@ -3593,6 +4029,10 @@ static bool TryResolveDWriteFontSubWithPolicy(
             IsCurrentProcessWpfRuntime()) {
             return false;
         }
+        // NOTE: Do NOT check ShouldBypassSubForRecentFallback here!
+        // TryResolveDWriteFontSubWithPolicy is ONLY called by primary text formatting APIs
+        // (CreateTextFormat / IDWriteTextLayout::SetFontFamilyName), NEVER by post-MapCharacters
+        // fallback family lookups (FindFamilyName / GetMatchingFonts).
         FontFallbackTlsGuard fbGuard;
         ReentrancyGuard gdiGuard;
         const LONG gen = state.GetCurrentGeneration();
@@ -3695,6 +4135,220 @@ using TblFontSet1GetMatchingFonts = VTableSlotTable<
     TagFontSet1GetMatchingFonts, HRESULT, IDWriteFontSet1*,
     DWRITE_FONT_PROPERTY const*, DWRITE_FONT_AXIS_VALUE const*, UINT32, IDWriteFontSet1**>;
 
+struct TagTextFormat1SetFontFallback {
+    template <typename OrigFn>
+    static HRESULT Call(OrigFn orig, IDWriteTextFormat1* self, IDWriteFontFallback* fontFallback) {
+        if (!GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) &&
+            GetHookState().IsDWriteActive() && !IsCurrentProcessWpfRuntime()) {
+            FontFallbackTlsGuard guard;
+            const bool isCore = IsFallbackObjectDWriteCore(self);
+            if (!fontFallback) {
+                std::wstring curFam;
+                RuntimeFontSubPolicy pol{};
+                IDWriteFontFallback* fb = nullptr;
+                if (ReadTextFormatFamilyName(self, curFam) &&
+                    TryLookupDWriteFontSubPolicyForBase(curFam.c_str(), pol) &&
+                    pol.hasPolicy) {
+                    fb = GetOrBuildRuleTextFallback(isCore, pol);
+                }
+                if (!fb) {
+                    fb = GetOrBuildSaeotTextFallback(isCore);
+                }
+                if (fb) {
+                    HRESULT hr = orig(self, fb);
+                    fb->Release();
+                    return hr;
+                }
+            } else if (!IsCachedSaeotFallback(fontFallback, isCore)) {
+                HookFontFallbackVTableIfNew(fontFallback);
+                std::wstring curFam;
+                RuntimeFontSubPolicy pol{};
+                if (ReadTextFormatFamilyName(self, curFam) &&
+                    TryLookupDWriteFontSubPolicyForBase(curFam.c_str(), pol) &&
+                    pol.hasPolicy) {
+                    if (IDWriteFontFallback* wrapped = WrapCustomFallbackWithRulePolicy(fontFallback, pol, isCore)) {
+                        HookFontFallbackVTableIfNew(wrapped);
+                        HRESULT hr = orig(self, wrapped);
+                        wrapped->Release();
+                        return hr;
+                    }
+                }
+            }
+        }
+        return orig(self, fontFallback);
+    }
+};
+using TblTextFormat1SetFontFallback = VTableSlotTable<
+    TagTextFormat1SetFontFallback, HRESULT, IDWriteTextFormat1*, IDWriteFontFallback*>;
+
+struct TagTextLayoutSetFontFamilyName {
+    template <typename OrigFn>
+    static HRESULT Call(OrigFn orig, IDWriteTextLayout* self, WCHAR const* fontFamilyName, DWRITE_TEXT_RANGE textRange) {
+        t_recentFallbackBypass.remainingHits = 0;
+        if (fontFamilyName && fontFamilyName[0] != L'\0' &&
+            !GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) &&
+            GetHookState().IsDWriteActive() && !IsCurrentProcessWpfRuntime()) {
+            bool isSysOrNull = true;
+            IDWriteFontCollection* col = nullptr;
+            {
+                FontFallbackTlsGuard probeGuard;
+                if (SUCCEEDED(self->GetFontCollection(textRange.startPosition, &col)) && col) {
+                    const bool isCore = IsFallbackObjectDWriteCore(self);
+                    IDWriteFactory5* fac = nullptr;
+                    {
+                        std::lock_guard<std::mutex> lock(g_symFallbackMutex);
+                        SaeotSymbolsDWriteCache& cache = isCore ? g_symFallbackCore : g_symFallbackOs;
+                        if (EnsureSaeotSymbolsCollectionLocked(cache, isCore) && cache.factory) {
+                            fac = cache.factory;
+                            fac->AddRef();
+                        }
+                    }
+                    isSysOrNull = fac ? IsSystemOrNullFontCollection(fac, col) : false;
+                    if (fac) fac->Release();
+                    col->Release();
+                }
+            }
+            if (isSysOrNull) {
+                RuntimeFontSubPolicy subPolicy{};
+                if (TryResolveDWriteFontSubWithPolicy(fontFamilyName, 0u, subPolicy)) {
+                    HRESULT hr = orig(self, subPolicy.targetFont.c_str(), textRange);
+                    if (SUCCEEDED(hr) && subPolicy.hasPolicy) {
+                        FontFallbackTlsGuard fbGuard;
+                        IDWriteTextLayout2* tl2 = nullptr;
+                        if (SUCCEEDED(self->QueryInterface(__uuidof(IDWriteTextLayout2), reinterpret_cast<void**>(&tl2))) && tl2) {
+                            const bool isCore = IsFallbackObjectDWriteCore(self);
+                            IDWriteFontFallback* curFb = nullptr;
+                            const bool hasCur = (SUCCEEDED(tl2->GetFontFallback(&curFb)) && curFb != nullptr);
+                            IDWriteFontFallback* fb = nullptr;
+                            if (hasCur && !IsCachedSaeotFallback(curFb, isCore)) {
+                                fb = WrapCustomFallbackWithRulePolicy(curFb, subPolicy, isCore);
+                            }
+                            if (curFb) curFb->Release();
+                            if (!fb) {
+                                fb = GetOrBuildRuleTextFallback(isCore, subPolicy);
+                            }
+                            if (fb) {
+                                tl2->SetFontFallback(fb);
+                                fb->Release();
+                            }
+                            tl2->Release();
+                        }
+                    }
+                    return hr;
+                }
+            }
+        }
+        return orig(self, fontFamilyName, textRange);
+    }
+};
+using TblTextLayoutSetFontFamilyName = VTableSlotTable<
+    TagTextLayoutSetFontFamilyName, HRESULT, IDWriteTextLayout*, WCHAR const*, DWRITE_TEXT_RANGE>;
+
+struct TagTextLayout2SetFontFallback {
+    template <typename OrigFn>
+    static HRESULT Call(OrigFn orig, IDWriteTextLayout2* self, IDWriteFontFallback* fontFallback) {
+        if (!GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) &&
+            GetHookState().IsDWriteActive() && !IsCurrentProcessWpfRuntime()) {
+            FontFallbackTlsGuard guard;
+            const bool isCore = IsFallbackObjectDWriteCore(self);
+            if (!fontFallback) {
+                std::wstring curFam;
+                RuntimeFontSubPolicy pol{};
+                IDWriteFontFallback* fb = nullptr;
+                if (ReadTextFormatFamilyName(self, curFam) &&
+                    TryLookupDWriteFontSubPolicyForBase(curFam.c_str(), pol) &&
+                    pol.hasPolicy) {
+                    fb = GetOrBuildRuleTextFallback(isCore, pol);
+                }
+                if (!fb) {
+                    fb = GetOrBuildSaeotTextFallback(isCore);
+                }
+                if (fb) {
+                    HRESULT hr = orig(self, fb);
+                    fb->Release();
+                    return hr;
+                }
+            } else if (!IsCachedSaeotFallback(fontFallback, isCore)) {
+                HookFontFallbackVTableIfNew(fontFallback);
+                std::wstring curFam;
+                RuntimeFontSubPolicy pol{};
+                if (ReadTextFormatFamilyName(self, curFam) &&
+                    TryLookupDWriteFontSubPolicyForBase(curFam.c_str(), pol) &&
+                    pol.hasPolicy) {
+                    if (IDWriteFontFallback* wrapped = WrapCustomFallbackWithRulePolicy(fontFallback, pol, isCore)) {
+                        HookFontFallbackVTableIfNew(wrapped);
+                        HRESULT hr = orig(self, wrapped);
+                        wrapped->Release();
+                        return hr;
+                    }
+                }
+            }
+        }
+        return orig(self, fontFallback);
+    }
+};
+using TblTextLayout2SetFontFallback = VTableSlotTable<
+    TagTextLayout2SetFontFallback, HRESULT, IDWriteTextLayout2*, IDWriteFontFallback*>;
+
+static void HookTextFormatVTableIfNew(IDWriteTextFormat* tf) {
+    if (!tf) return;
+    void* vtblPtr = *reinterpret_cast<void**>(tf);
+    if (!vtblPtr) return;
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenTextFormatVtables[i].load(std::memory_order_acquire) == vtblPtr) return;
+    }
+    std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenTextFormatVtables[i].load(std::memory_order_relaxed) == vtblPtr) return;
+    }
+    ScopedDWriteBatchApply batch;
+    IDWriteTextFormat1* tf1 = nullptr;
+    if (SUCCEEDED(tf->QueryInterface(__uuidof(IDWriteTextFormat1), reinterpret_cast<void**>(&tf1))) && tf1) {
+        void** tf1Vtbl = *reinterpret_cast<void***>(tf1);
+        // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: IUnknown(3)+IDWriteTextFormat(25)+6 = slot 34
+        if (tf1Vtbl) TblTextFormat1SetFontFallback::HookLocked(tf1Vtbl[34]);
+        tf1->Release();
+    }
+    batch.Commit();
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenTextFormatVtables[i].load(std::memory_order_relaxed) == nullptr) {
+            g_seenTextFormatVtables[i].store(vtblPtr, std::memory_order_release);
+            break;
+        }
+    }
+}
+
+static void HookTextLayoutVTableIfNew(IDWriteTextLayout* tl) {
+    if (!tl) return;
+    void* vtblPtr = *reinterpret_cast<void**>(tl);
+    if (!vtblPtr) return;
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenTextLayoutVtables[i].load(std::memory_order_acquire) == vtblPtr) return;
+    }
+    std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenTextLayoutVtables[i].load(std::memory_order_relaxed) == vtblPtr) return;
+    }
+    ScopedDWriteBatchApply batch;
+    void** tlVtbl = reinterpret_cast<void**>(vtblPtr);
+    // Verified Windows 11 SDK 10.0.26100.0 dwrite.h: IUnknown(3)+IDWriteTextFormat(25)+3 = slot 31
+    TblTextLayoutSetFontFamilyName::HookLocked(tlVtbl[31]);
+    IDWriteTextLayout2* tl2 = nullptr;
+    if (SUCCEEDED(tl->QueryInterface(__uuidof(IDWriteTextLayout2), reinterpret_cast<void**>(&tl2))) && tl2) {
+        void** tl2Vtbl = *reinterpret_cast<void***>(tl2);
+        // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: IUnknown(3)+TF(25)+TL(39)+TL1(4)+7 = slot 78
+        if (tl2Vtbl) TblTextLayout2SetFontFallback::HookLocked(tl2Vtbl[78]);
+        tl2->Release();
+    }
+    batch.Commit();
+    for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+        if (g_seenTextLayoutVtables[i].load(std::memory_order_relaxed) == nullptr) {
+            g_seenTextLayoutVtables[i].store(vtblPtr, std::memory_order_release);
+            break;
+        }
+    }
+}
+
 struct TagCreateTextFormat0 {
     template <typename OrigFn>
     static HRESULT Call(
@@ -3703,9 +4357,10 @@ struct TagCreateTextFormat0 {
         DWRITE_FONT_WEIGHT fontWeight, DWRITE_FONT_STYLE fontStyle, DWRITE_FONT_STRETCH fontStretch,
         FLOAT fontSize, WCHAR const* localeName, IDWriteTextFormat** textFormat)
     {
+        t_recentFallbackBypass.remainingHits = 0;
         RuntimeFontSubPolicy subPolicy{};
         WCHAR const* effFamily = fontFamilyName;
-        if (!fontCollection) {
+        if (IsSystemOrNullFontCollection(self, fontCollection)) {
             if (TryResolveDWriteFontSubWithPolicy(fontFamilyName, 0u, subPolicy)) {
                 effFamily = subPolicy.targetFont.c_str();
             } else {
@@ -3772,9 +4427,10 @@ struct TagCreateTextFormat6 {
         DWRITE_FONT_AXIS_VALUE const* fontAxisValues, UINT32 fontAxisValueCount,
         FLOAT fontSize, WCHAR const* localeName, IDWriteTextFormat3** textFormat)
     {
+        t_recentFallbackBypass.remainingHits = 0;
         RuntimeFontSubPolicy subPolicy{};
         WCHAR const* effFamily = fontFamilyName;
-        if (!fontCollection) {
+        if (IsSystemOrNullFontCollection(self, fontCollection)) {
             if (TryResolveDWriteFontSubWithPolicy(fontFamilyName, 0u, subPolicy)) {
                 effFamily = subPolicy.targetFont.c_str();
             } else {
@@ -4753,6 +5409,9 @@ void UninstallDirectWriteHooks() {
         TblFontFaceRefCreate::QueueDisableAllLocked();
         TblFontCreateFontFace::QueueDisableAllLocked();
         TblCreateTextFormat6::QueueDisableAllLocked();
+        TblTextLayout2SetFontFallback::QueueDisableAllLocked();
+        TblTextLayoutSetFontFamilyName::QueueDisableAllLocked();
+        TblTextFormat1SetFontFallback::QueueDisableAllLocked();
         TblCreateGdiTextLayout0::QueueDisableAllLocked();
         TblCreateTextLayout0::QueueDisableAllLocked();
         TblCreateTextFormat0::QueueDisableAllLocked();
@@ -4800,6 +5459,9 @@ void UninstallDirectWriteHooks() {
         TblFontFaceRefCreate::RemoveAllLocked();
         TblFontCreateFontFace::RemoveAllLocked();
         TblCreateTextFormat6::RemoveAllLocked();
+        TblTextLayout2SetFontFallback::RemoveAllLocked();
+        TblTextLayoutSetFontFamilyName::RemoveAllLocked();
+        TblTextFormat1SetFontFallback::RemoveAllLocked();
         TblCreateGdiTextLayout0::RemoveAllLocked();
         TblCreateTextLayout0::RemoveAllLocked();
         TblCreateTextFormat0::RemoveAllLocked();
@@ -4833,7 +5495,10 @@ void UninstallDirectWriteHooks() {
             g_seenFaceVtables[i].store(nullptr, std::memory_order_release);
             g_seenLocalLoaderVtables[i].store(nullptr, std::memory_order_release);
             g_seenFallbackVtables[i].store(nullptr, std::memory_order_release);
+            g_seenTextFormatVtables[i].store(nullptr, std::memory_order_release);
+            g_seenTextLayoutVtables[i].store(nullptr, std::memory_order_release);
         }
+        ClearRecentFallbackBypassAll();
 
         if (g_targetDWriteCoreCreateFactory) {
             MH_RemoveHook(g_targetDWriteCoreCreateFactory);

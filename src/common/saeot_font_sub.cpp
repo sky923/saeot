@@ -1850,6 +1850,70 @@ std::atomic<bool> g_runtimeBypassSelfTray{ false };
 std::atomic<bool> g_runtimeHasTestOverride{ false };
 FontSubstitutionSettings g_runtimeTestOverride;
 
+// Strips up to two trailing Win32 weight/style suffixes (e.g. "jetendard medium" -> "jetendard",
+// "nanumsquare bold italic" -> "nanumsquare", "malgun gothic semilight" -> "malgun gothic")
+// so GDI/DirectWrite realized sub-family names still resolve their parent family's substitution policy.
+std::wstring StripWeightStyleSuffixLower(const std::wstring& low) {
+    static constexpr const wchar_t* kSuffixes[] = {
+        L" extra bold", L" extra light", L" ultra bold", L" ultra light",
+        L" semi bold", L" semi light", L" demi bold",
+        L" extrabold", L" extralight", L" ultrabold", L" ultralight",
+        L" semibold", L" semilight", L" demibold",
+        L" regular", L" normal", L" medium", L" bold", L" light",
+        L" thin", L" hairline", L" black", L" heavy",
+        L" italic", L" oblique", L" condensed", L" narrow", L" extended"
+    };
+    std::wstring cur = TrimFontName(low);
+    for (int pass = 0; pass < 2; ++pass) {
+        bool stripped = false;
+        for (const wchar_t* suf : kSuffixes) {
+            const size_t slen = wcslen(suf);
+            if (cur.size() > slen + 1u &&
+                cur.compare(cur.size() - slen, slen, suf) == 0) {
+                cur.resize(cur.size() - slen);
+                cur = TrimFontName(cur);
+                stripped = true;
+                break;
+            }
+        }
+        if (!stripped) break;
+    }
+    return cur;
+}
+
+void AppendUniqueInstalledFallback(
+    std::vector<std::wstring>& dst,
+    const std::wstring& candidate,
+    const std::wstring& excludeTarget)
+{
+    std::wstring tr = TrimFontName(candidate);
+    if (tr.empty() || IsFontExcludedFromSubstitution(tr)) return;
+    std::wstring canon = ResolveCanonicalInstalledFontName(tr);
+    if (canon.empty() || IsFontExcludedFromSubstitution(canon)) return;
+    if (!excludeTarget.empty() && AreSameFontFamilyByAlias(canon, excludeTarget)) return;
+    for (const auto& existing : dst) {
+        if (AreSameFontFamilyByAlias(existing, canon)) return;
+    }
+    dst.push_back(std::move(canon));
+}
+
+void PrependUniqueInstalledFallback(
+    std::vector<std::wstring>& dst,
+    const std::wstring& candidate,
+    const std::wstring& excludeTarget)
+{
+    std::wstring tr = TrimFontName(candidate);
+    if (tr.empty() || IsFontExcludedFromSubstitution(tr)) return;
+    std::wstring canon = ResolveCanonicalInstalledFontName(tr);
+    if (canon.empty() || IsFontExcludedFromSubstitution(canon)) return;
+    if (!excludeTarget.empty() && AreSameFontFamilyByAlias(canon, excludeTarget)) return;
+    dst.erase(
+        std::remove_if(dst.begin(), dst.end(),
+            [&](const std::wstring& existing) { return AreSameFontFamilyByAlias(existing, canon); }),
+        dst.end());
+    dst.insert(dst.begin(), std::move(canon));
+}
+
 // Looks up a font name (or any bilingual alias / canonical name) inside the compiled 1st-priority Custom Rule map.
 const CompiledCustomMatch* LookupCustomRuleForFont(
     const std::unordered_map<std::wstring, CompiledCustomMatch>& customMap,
@@ -2090,6 +2154,27 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
         }
     };
 
+    // Load authentic pre-saeot OS native UI & Legacy Dialog fonts unconditionally whenever Font Substitution
+    // is enabled so ALL tiers (1, 2, and 3) know the authentic pre-substitution system default fonts!
+    std::wstring nativeFonts[kWinUiFontComponentCount];
+    std::wstring origShellDlg, origShellDlg2;
+    if (!NativeRegistryGuard::TryLoadBackedUpNativeWinUiFonts(nativeFonts, &origShellDlg, &origShellDlg2)) {
+        QueryNativeWinUiComponentFonts(nativeFonts);
+        HKEY hSub = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes", 0, KEY_READ, &hSub) == ERROR_SUCCESS) {
+            auto readSub = [&](const wchar_t* vn, std::wstring& out) {
+                wchar_t buf[LF_FACESIZE * 2]{};
+                DWORD type = 0, sz = sizeof(buf);
+                if (RegQueryValueExW(hSub, vn, nullptr, &type, reinterpret_cast<LPBYTE>(buf), &sz) == ERROR_SUCCESS && type == REG_SZ) {
+                    out = TrimFontName(buf);
+                }
+            };
+            readSub(L"MS Shell Dlg", origShellDlg);
+            readSub(L"MS Shell Dlg 2", origShellDlg2);
+            RegCloseKey(hSub);
+        }
+    }
+
     // 2. Compile 2nd-priority Windows UI System Font slots (respecting 1st-priority Custom Rules!)
     bool hasActiveWinUi = false;
     if (compiled->winUiEnabled) {
@@ -2100,6 +2185,16 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
                 settings.winUi.fallbacks[i], compiled->cycleReport,
                 FontSubOwnerTier::WinUiComponent, comp, 0);
             if (!compiled->winUiSlots[i].effectiveTarget.empty()) {
+                auto& origs = compiled->winUiSlots[i].policy.originalInstalledSources;
+                const std::wstring& tgt = compiled->winUiSlots[i].effectiveTarget;
+                AppendUniqueInstalledFallback(origs, nativeFonts[i], tgt);
+                AppendUniqueInstalledFallback(origs, nativeFonts[static_cast<size_t>(WinUiFontComponent::SystemUi)], tgt);
+                AppendUniqueInstalledFallback(origs, nativeFonts[static_cast<size_t>(WinUiFontComponent::Message)], tgt);
+                if (comp == WinUiFontComponent::Message) {
+                    AppendUniqueInstalledFallback(origs, origShellDlg2, tgt);
+                    AppendUniqueInstalledFallback(origs, origShellDlg, tgt);
+                }
+                AppendUniqueInstalledFallback(origs, L"Segoe UI", tgt);
                 hasActiveWinUi = true;
                 registerSlotTargetPolicy(compiled->winUiSlots[i]);
             }
@@ -2136,24 +2231,6 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
             addFaceWithAliases(compiled->nativeDialogFacesLower, f);
         }
 
-        std::wstring nativeFonts[kWinUiFontComponentCount];
-        std::wstring origShellDlg, origShellDlg2;
-        if (!NativeRegistryGuard::TryLoadBackedUpNativeWinUiFonts(nativeFonts, &origShellDlg, &origShellDlg2)) {
-            QueryNativeWinUiComponentFonts(nativeFonts);
-            HKEY hSub = nullptr;
-            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes", 0, KEY_READ, &hSub) == ERROR_SUCCESS) {
-                auto readSub = [&](const wchar_t* vn, std::wstring& out) {
-                    wchar_t buf[LF_FACESIZE * 2]{};
-                    DWORD type = 0, sz = sizeof(buf);
-                    if (RegQueryValueExW(hSub, vn, nullptr, &type, reinterpret_cast<LPBYTE>(buf), &sz) == ERROR_SUCCESS && type == REG_SZ) {
-                        out = TrimFontName(buf);
-                    }
-                };
-                readSub(L"MS Shell Dlg", origShellDlg);
-                readSub(L"MS Shell Dlg 2", origShellDlg2);
-                RegCloseKey(hSub);
-            }
-        }
         addFaceWithAliases(compiled->nativeSystemFacesLower, nativeFonts[static_cast<size_t>(WinUiFontComponent::SystemUi)]);
         addFaceWithAliases(compiled->nativeSystemFacesLower, nativeFonts[static_cast<size_t>(WinUiFontComponent::Message)]);
         if (!origShellDlg.empty())  addFaceWithAliases(compiled->nativeDialogFacesLower, origShellDlg);
@@ -2174,6 +2251,24 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
             settings.fixedWidthFont, compiled->customSourceToTarget,
             settings.fixedFallback, compiled->cycleReport,
             FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 2);
+
+        if (!compiled->sansSlot.effectiveTarget.empty()) {
+            const std::wstring& tgt = compiled->sansSlot.effectiveTarget;
+            AppendUniqueInstalledFallback(compiled->sansSlot.policy.originalInstalledSources,
+                                          nativeFonts[static_cast<size_t>(WinUiFontComponent::SystemUi)], tgt);
+            AppendUniqueInstalledFallback(compiled->sansSlot.policy.originalInstalledSources, L"Segoe UI", tgt);
+        }
+        if (!compiled->serifSlot.effectiveTarget.empty()) {
+            const std::wstring& tgt = compiled->serifSlot.effectiveTarget;
+            AppendUniqueInstalledFallback(compiled->serifSlot.policy.originalInstalledSources, L"Times New Roman", tgt);
+            AppendUniqueInstalledFallback(compiled->serifSlot.policy.originalInstalledSources, L"Cambria", tgt);
+        }
+        if (!compiled->fixedSlot.effectiveTarget.empty()) {
+            const std::wstring& tgt = compiled->fixedSlot.effectiveTarget;
+            AppendUniqueInstalledFallback(compiled->fixedSlot.policy.originalInstalledSources, L"Consolas", tgt);
+            AppendUniqueInstalledFallback(compiled->fixedSlot.policy.originalInstalledSources, L"Courier New", tgt);
+        }
+
         registerSlotTargetPolicy(compiled->sansSlot);
         registerSlotTargetPolicy(compiled->serifSlot);
         registerSlotTargetPolicy(compiled->fixedSlot);
@@ -2301,18 +2396,37 @@ bool ResolveFromCompiled(
     if (req.empty() || IsFontExcludedFromSubstitution(req)) return false;
 
     std::wstring reqLow = ToLowerW(req);
+    std::wstring strippedLow = StripWeightStyleSuffixLower(reqLow);
+    const bool hasStripped = (!strippedLow.empty() && strippedLow != reqLow);
 
-    // 1. 1st Priority (Highest): Custom Font Group Rules (exact/alias match)
+    auto attachOriginalRequested = [&](RuntimeFontSubPolicy* pol, const std::wstring& tgt) {
+        if (!pol) return;
+        std::wstring canonReq = ResolveCanonicalInstalledFontName(req);
+        if (canonReq.empty() && hasStripped) {
+            canonReq = ResolveCanonicalInstalledFontName(strippedLow);
+        }
+        pol->originalRequestedFont = canonReq.empty() ? req : canonReq;
+        if (!canonReq.empty()) {
+            PrependUniqueInstalledFallback(pol->originalInstalledSources, canonReq, tgt);
+        }
+    };
+
+    // 1. 1st Priority (Highest): Custom Font Group Rules (exact/alias match, plus weight sub-family fallback)
     if (!c.customSourceToTarget.empty()) {
         auto it = c.customSourceToTarget.find(reqLow);
+        if (it == c.customSourceToTarget.end() && hasStripped) {
+            it = c.customSourceToTarget.find(strippedLow);
+        }
         if (it != c.customSourceToTarget.end()) {
             // Empty target means rule had an empty or uninstalled target -> keep system default!
-            if (it->second.target.empty() || AreSameFontFamilyByAlias(it->second.target, req)) {
+            if (it->second.target.empty() || AreSameFontFamilyByAlias(it->second.target, req) ||
+                (hasStripped && AreSameFontFamilyByAlias(it->second.target, strippedLow))) {
                 return false;
             }
             outTargetFont = it->second.target;
             if (outPolicy && it->second.ruleIndex < c.customRulePolicies.size()) {
                 *outPolicy = c.customRulePolicies[it->second.ruleIndex];
+                attachOriginalRequested(outPolicy, outTargetFont);
             }
             return true;
         }
@@ -2321,13 +2435,16 @@ bool ResolveFromCompiled(
     // 2. 2nd Priority (Middle): Windows UI System Font Replacement (strictly above Common Style!)
     if (c.winUiEnabled) {
         const CompiledSlotTarget* winSlot = nullptr;
-        if (TryResolveWinUiDirectFace(c, reqLow, winSlot) && winSlot) {
-            if (winSlot->effectiveTarget.empty() || AreSameFontFamilyByAlias(winSlot->effectiveTarget, req)) {
+        if ((TryResolveWinUiDirectFace(c, reqLow, winSlot) ||
+             (hasStripped && TryResolveWinUiDirectFace(c, strippedLow, winSlot))) && winSlot) {
+            if (winSlot->effectiveTarget.empty() || AreSameFontFamilyByAlias(winSlot->effectiveTarget, req) ||
+                (hasStripped && AreSameFontFamilyByAlias(winSlot->effectiveTarget, strippedLow))) {
                 return false;
             }
             outTargetFont = winSlot->effectiveTarget;
             if (outPolicy) {
                 *outPolicy = winSlot->policy;
+                attachOriginalRequested(outPolicy, outTargetFont);
             }
             return true;
         }
@@ -2344,7 +2461,8 @@ bool ResolveFromCompiled(
             default: break;
         }
         if (slot && !slot->effectiveTarget.empty()) {
-            if (AreSameFontFamilyByAlias(slot->effectiveTarget, req)) {
+            if (AreSameFontFamilyByAlias(slot->effectiveTarget, req) ||
+                (hasStripped && AreSameFontFamilyByAlias(slot->effectiveTarget, strippedLow))) {
                 return false;
             }
             // Script-compatibility guard for Tier 3 Common Style:
@@ -2360,6 +2478,7 @@ bool ResolveFromCompiled(
             outTargetFont = slot->effectiveTarget;
             if (outPolicy) {
                 *outPolicy = slot->policy;
+                attachOriginalRequested(outPolicy, outTargetFont);
             }
             return true;
         }
@@ -2378,41 +2497,72 @@ bool LookupPolicyForBaseFamilyFromCompiled(
     std::wstring req = TrimFontName(baseFamilyName);
     if (req.empty()) return false;
     std::wstring reqLow = ToLowerW(req);
+    std::wstring strippedLow = StripWeightStyleSuffixLower(reqLow);
+    const bool hasStripped = (!strippedLow.empty() && strippedLow != reqLow);
 
-    // 1. Direct match on a 1st-priority Custom Rule source font
-    if (!c.customSourceToTarget.empty()) {
-        auto it = c.customSourceToTarget.find(reqLow);
-        if (it != c.customSourceToTarget.end() &&
-            !it->second.target.empty() &&
-            it->second.ruleIndex < c.customRulePolicies.size()) {
-            outPolicy = c.customRulePolicies[it->second.ruleIndex];
-            return outPolicy.hasPolicy;
+    auto tryKey = [&](const std::wstring& keyLow) -> bool {
+        // 1. Direct match on a 1st-priority Custom Rule source font
+        if (!c.customSourceToTarget.empty()) {
+            auto it = c.customSourceToTarget.find(keyLow);
+            if (it != c.customSourceToTarget.end() &&
+                !it->second.target.empty() &&
+                it->second.ruleIndex < c.customRulePolicies.size()) {
+                outPolicy = c.customRulePolicies[it->second.ruleIndex];
+                if (outPolicy.hasPolicy) {
+                    std::wstring canonReq = ResolveCanonicalInstalledFontName(req);
+                    if (canonReq.empty() && keyLow != reqLow) canonReq = ResolveCanonicalInstalledFontName(keyLow);
+                    if (!canonReq.empty()) {
+                        outPolicy.originalRequestedFont = canonReq;
+                        PrependUniqueInstalledFallback(outPolicy.originalInstalledSources, canonReq, outPolicy.targetFont);
+                    }
+                    return true;
+                }
+            }
         }
-    }
 
-    // 2. Reverse match on a 1st-priority Custom Rule target font (when baseFamilyName was already substituted!)
-    if (!c.customTargetToRuleIdx.empty()) {
-        auto it = c.customTargetToRuleIdx.find(reqLow);
-        if (it != c.customTargetToRuleIdx.end() && it->second < c.customRulePolicies.size()) {
-            outPolicy = c.customRulePolicies[it->second];
-            return outPolicy.hasPolicy;
+        // 2. Reverse match on a 1st-priority Custom Rule target font (when baseFamilyName was already substituted!)
+        if (!c.customTargetToRuleIdx.empty()) {
+            auto it = c.customTargetToRuleIdx.find(keyLow);
+            if (it != c.customTargetToRuleIdx.end() && it->second < c.customRulePolicies.size()) {
+                outPolicy = c.customRulePolicies[it->second];
+                return outPolicy.hasPolicy;
+            }
         }
-    }
 
-    // 3. Direct match on a 2nd-priority Windows UI direct face
-    if (c.winUiEnabled) {
-        const CompiledSlotTarget* winSlot = nullptr;
-        if (TryResolveWinUiDirectFace(c, reqLow, winSlot) && winSlot && winSlot->policy.hasPolicy) {
-            outPolicy = winSlot->policy;
-            return true;
+        // 3. Direct match on a 2nd-priority Windows UI direct face
+        if (c.winUiEnabled) {
+            const CompiledSlotTarget* winSlot = nullptr;
+            if (TryResolveWinUiDirectFace(c, keyLow, winSlot) && winSlot && winSlot->policy.hasPolicy) {
+                outPolicy = winSlot->policy;
+                std::wstring canonReq = ResolveCanonicalInstalledFontName(req);
+                if (canonReq.empty() && keyLow != reqLow) canonReq = ResolveCanonicalInstalledFontName(keyLow);
+                if (!canonReq.empty()) {
+                    outPolicy.originalRequestedFont = canonReq;
+                    PrependUniqueInstalledFallback(outPolicy.originalInstalledSources, canonReq, outPolicy.targetFont);
+                }
+                return true;
+            }
         }
-    }
 
-    // 4. Reverse match on a 2nd-priority Windows UI or 3rd-priority Common Style target font
-    if (!c.slotTargetToPolicy.empty()) {
-        auto it = c.slotTargetToPolicy.find(reqLow);
-        if (it != c.slotTargetToPolicy.end() && it->second.hasPolicy) {
-            outPolicy = it->second;
+        // 4. Reverse match on a 2nd-priority Windows UI or 3rd-priority Common Style target font
+        if (!c.slotTargetToPolicy.empty()) {
+            auto it = c.slotTargetToPolicy.find(keyLow);
+            if (it != c.slotTargetToPolicy.end() && it->second.hasPolicy) {
+                outPolicy = it->second;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (tryKey(reqLow)) return true;
+    if (hasStripped && tryKey(strippedLow)) return true;
+
+    // 5. Direct match on a 3rd-priority Common Style source family (when baseFamilyName is an un-substituted
+    //    source name like "Arial" / "Times New Roman" / "Courier New" passed directly to MapCharacters!)
+    if (c.commonStyleEnabled && !IsFontExcludedFromSubstitution(req)) {
+        std::wstring tmpTarget;
+        if (ResolveFromCompiled(c, req, 0u, tmpTarget, &outPolicy) && outPolicy.hasPolicy) {
             return true;
         }
     }
@@ -2434,6 +2584,15 @@ bool ResolveWinUiComponentFromCompiled(
 
     std::wstring orig = TrimFontName(originalOsFont);
 
+    auto attachOrigOs = [&](RuntimeFontSubPolicy* pol, const std::wstring& tgt) {
+        if (!pol || orig.empty()) return;
+        std::wstring canonOrig = ResolveCanonicalInstalledFontName(orig);
+        pol->originalRequestedFont = canonOrig.empty() ? orig : canonOrig;
+        if (!canonOrig.empty()) {
+            PrependUniqueInstalledFallback(pol->originalInstalledSources, canonOrig, tgt);
+        }
+    };
+
     // 1. 1st Priority (Highest): Custom Font Group Rule matching the underlying OS font directly!
     if (!orig.empty() && !IsFontExcludedFromSubstitution(orig) && !c.customSourceToTarget.empty()) {
         if (const CompiledCustomMatch* m = LookupCustomRuleForFont(c.customSourceToTarget, orig)) {
@@ -2443,6 +2602,7 @@ bool ResolveWinUiComponentFromCompiled(
             outTargetFont = m->target;
             if (outPolicy && m->ruleIndex < c.customRulePolicies.size()) {
                 *outPolicy = c.customRulePolicies[m->ruleIndex];
+                attachOrigOs(outPolicy, outTargetFont);
             }
             return true;
         }
@@ -2458,7 +2618,10 @@ bool ResolveWinUiComponentFromCompiled(
                 return false;
             }
             outTargetFont = slot.effectiveTarget;
-            if (outPolicy) *outPolicy = slot.policy;
+            if (outPolicy) {
+                *outPolicy = slot.policy;
+                attachOrigOs(outPolicy, outTargetFont);
+            }
             return true;
         }
     }
@@ -2478,7 +2641,10 @@ bool ResolveWinUiComponentFromCompiled(
                 return false;
             }
             outTargetFont = slot->effectiveTarget;
-            if (outPolicy) *outPolicy = slot->policy;
+            if (outPolicy) {
+                *outPolicy = slot->policy;
+                attachOrigOs(outPolicy, outTargetFont);
+            }
             return true;
         }
     }
