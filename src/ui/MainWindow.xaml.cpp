@@ -208,6 +208,8 @@ MainWindow::MainWindow() {
             return;
         }
         args.Cancel(true);
+        // Always re-lock Optical Fine-Tuning when Settings closes so reopening requires clicking [Edit] again!
+        SetOpticalTuningEditUnlocked(false);
         AppWindow().Hide();
     });
 
@@ -235,6 +237,9 @@ MainWindow::MainWindow() {
     });
     RefreshLocalization();
     ApplyTheme(Backend().uiDarkMode);
+    if (GetLaunchConfig().demoUnlockTuning) {
+        m_tuningEditUnlocked = true;
+    }
     SelectPage(UiNavPage::Rendering);
     RefreshFromBackend();
 }
@@ -560,6 +565,11 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
 }
 
 void MainWindow::ShowAndNavigate(UiNavPage page) {
+    // Re-lock Optical Fine-Tuning whenever the Settings window is freshly opened/re-shown!
+    if (!AppWindow().IsVisible() && !GetLaunchConfig().demoUnlockTuning) {
+        SetOpticalTuningEditUnlocked(false);
+    }
+
     RefreshDiagFailureStatus(false);
     const SaeotUpdateChannel diskCh = LoadUpdateChannelFromIni();
     const bool chChanged = (diskCh != Backend().generalSettings.updateChannel);
@@ -631,6 +641,7 @@ void MainWindow::SelectPage(UiNavPage page) {
             LblRenderingRestartNotice().Foreground(infoTb.title);
             if (IconRenderingRestartNotice()) IconRenderingRestartNotice().Foreground(infoTb.title);
         }
+        UpdateOpticalTuningLockUi();
         RefreshLivePreviewBitmap(false);
     } else if (page == UiNavPage::FontSubstitution) {
         ToneBrushes infoTb = GetToneBrushes(L"Blue", Backend().uiDarkMode);
@@ -743,6 +754,7 @@ void MainWindow::ApplyTheme(bool isDark) {
             if (IconFontSubRestartNotice()) IconFontSubRestartNotice().Foreground(infoTb.title);
         }
     }
+    UpdateOpticalTuningLockUi();
     if (m_currentPage == UiNavPage::FontSubstitution) {
         UpdateFontSubTabChrome();
         UpdateFontSubRebootBanner();
@@ -880,8 +892,9 @@ void MainWindow::RefreshLocalization() {
     LblPriorityTier2().Text       (W2H(i18n::Tr("gui.fontsub.priority.tier2")));
     LblPriorityTier3().Text       (W2H(i18n::Tr("gui.fontsub.priority.tier3")));
     LblFontSubPriorityDesc().Text (W2H(i18n::Tr("gui.fontsub.priority.desc")));
-    SetButtonLabel(BtnFontSubTabWinUi(), i18n::Tr("gui.fontsub.tab.winui"));
-    SetButtonLabel(BtnFontSubTabOther(), i18n::Tr("gui.fontsub.tab.other"));
+    SetButtonLabel(BtnFontSubTabRules(),  i18n::Tr("gui.fontsub.tab.rules"));
+    SetButtonLabel(BtnFontSubTabWinUi(),  i18n::Tr("gui.fontsub.tab.winui"));
+    SetButtonLabel(BtnFontSubTabCommon(), i18n::Tr("gui.fontsub.tab.common"));
 
     // Live Windows UI component preview labels
     LblWinUiPreviewTitle().Text(W2H(i18n::Tr("gui.fontsub.winui.preview.title")));
@@ -1058,8 +1071,6 @@ void MainWindow::SyncControlsFromEditingConfig() {
     const bool isAliased = (cfg.renderMode == kRenderModeAliasedMono);
     ComboLcdFilter().IsEnabled(isLcd);
     ComboSubpixel().IsEnabled(!isAliased);
-    SliderStem().IsEnabled(!isAliased);
-    CardTuningStem().Opacity(isAliased ? 0.55 : 1.0);
 
     const int stemInt  = std::clamp(static_cast<int>(std::lround(cfg.stemDarkeningStrength * 100.0f)), 0, 150);
     const int gammaInt = std::clamp(static_cast<int>(std::lround(cfg.gamma * 100.0f)), 120, 240);
@@ -1075,6 +1086,8 @@ void MainWindow::SyncControlsFromEditingConfig() {
     LblGammaVal().Text       (W2H(FormatTwoDecimals(cfg.gamma)));
     LblContrastVal().Text    (W2H(FormatTwoDecimals(cfg.darkTextContrast)));
     LblDarkContrastVal().Text(W2H(FormatTwoDecimals(cfg.lightTextContrast)));
+
+    UpdateOpticalTuningLockUi();
 
     ToggleColorEmoji().IsOn(cfg.enableColorEmoji != 0);
     ToggleTitlebarEmoji().IsOn(cfg.enableTitlebarEmoji != 0);
@@ -1369,8 +1382,55 @@ void MainWindow::OnChromiumBoostChanged(IInspectable const&, SelectionChangedEve
     ActionChangeChromiumBoost(static_cast<SaeotChromiumBoostMode>(idx));
 }
 
+void MainWindow::SetOpticalTuningEditUnlocked(bool unlocked) {
+    m_tuningEditUnlocked = unlocked;
+    UpdateOpticalTuningLockUi();
+}
+
+void MainWindow::UpdateOpticalTuningLockUi() {
+    if (!SliderStem() || !SliderGamma() || !SliderContrast() || !SliderDarkContrast()) return;
+
+    const bool unlocked  = m_tuningEditUnlocked;
+    const bool isAliased = (Backend().editingCfg.renderMode == kRenderModeAliasedMono);
+    const bool dark      = Backend().uiDarkMode;
+
+    SliderStem().IsEnabled(unlocked && !isAliased);
+    SliderGamma().IsEnabled(unlocked);
+    SliderContrast().IsEnabled(unlocked);
+    SliderDarkContrast().IsEnabled(unlocked);
+
+    if (CardTuningStem())         CardTuningStem().Opacity((unlocked && !isAliased) ? 1.0 : 0.60);
+    if (CardTuningGamma())        CardTuningGamma().Opacity(unlocked ? 1.0 : 0.60);
+    if (CardTuningContrast())     CardTuningContrast().Opacity(unlocked ? 1.0 : 0.60);
+    if (CardTuningDarkContrast()) CardTuningDarkContrast().Opacity(unlocked ? 1.0 : 0.60);
+
+    const ToneBrushes noticeTb = GetToneBrushes(unlocked ? L"Emerald" : L"Amber", dark);
+    if (BorderTuningLockNotice() && LblTuningLockNotice()) {
+        BorderTuningLockNotice().Background(noticeTb.bg);
+        BorderTuningLockNotice().BorderBrush(noticeTb.border);
+        LblTuningLockNotice().Foreground(noticeTb.title);
+        LblTuningLockNotice().Text(W2H(i18n::Tr(
+            unlocked ? "gui.tuning.lock_notice_unlocked" : "gui.tuning.lock_notice_locked")));
+    }
+    if (IconTuningLockNotice()) {
+        IconTuningLockNotice().Glyph(unlocked ? L"\xE785" : L"\xE72E");
+        IconTuningLockNotice().Foreground(noticeTb.title);
+    }
+    if (BtnTuningEdit()) {
+        SetButtonLabel(BtnTuningEdit(), i18n::Tr(unlocked ? "gui.tuning.btn_lock" : "gui.tuning.btn_edit"));
+        const ToneBrushes btnTb = GetToneBrushes(unlocked ? L"Slate" : L"Blue", dark);
+        BtnTuningEdit().Background(btnTb.bg);
+        BtnTuningEdit().BorderBrush(btnTb.border);
+        BtnTuningEdit().Foreground(btnTb.title);
+    }
+}
+
+void MainWindow::OnTuningEditClick(IInspectable const&, RoutedEventArgs const&) {
+    SetOpticalTuningEditUnlocked(!m_tuningEditUnlocked);
+}
+
 void MainWindow::OnSliderValueChanged(IInspectable const&, RangeBaseValueChangedEventArgs const&) {
-    if (m_syncingUi || !SliderStem() || !SliderGamma() || !SliderContrast() || !SliderDarkContrast()) return;
+    if (m_syncingUi || !m_tuningEditUnlocked || !SliderStem() || !SliderGamma() || !SliderContrast() || !SliderDarkContrast()) return;
     Backend().editingCfg.stemDarkeningStrength = static_cast<float>(SliderStem().Value()) / 100.0f;
     Backend().editingCfg.gamma                 = static_cast<float>(SliderGamma().Value()) / 100.0f;
     Backend().editingCfg.darkTextContrast      = static_cast<float>(SliderContrast().Value()) / 100.0f;
@@ -2299,9 +2359,10 @@ static std::wstring FormatPriorityAdjustmentsText(const std::vector<FontPriority
 }
 
 void MainWindow::SelectFontSubSubTab(int tabIdx) {
-    m_fontSubActiveTab = (tabIdx == 1) ? 1 : 0;
-    if (PanelFontSubWinUiTab()) PanelFontSubWinUiTab().Visibility(m_fontSubActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
-    if (PanelFontSubOtherTab()) PanelFontSubOtherTab().Visibility(m_fontSubActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+    m_fontSubActiveTab = (tabIdx >= 0 && tabIdx <= 2) ? tabIdx : 0;
+    if (PanelFontSubRulesTab())  PanelFontSubRulesTab().Visibility (m_fontSubActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
+    if (PanelFontSubWinUiTab())  PanelFontSubWinUiTab().Visibility (m_fontSubActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+    if (PanelFontSubCommonTab()) PanelFontSubCommonTab().Visibility(m_fontSubActiveTab == 2 ? Visibility::Visible : Visibility::Collapsed);
     UpdateFontSubTabChrome();
 }
 
@@ -2310,12 +2371,7 @@ void MainWindow::UpdateFontSubTabChrome() {
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
     const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
-    const SolidColorBrush mutedFg     = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
-    const SolidColorBrush neutralBg   = dark ? MakeBrush(31, 33, 38)    : MakeBrush(241, 245, 249);
-    const SolidColorBrush neutralBdr  = dark ? MakeBrush(58, 62, 71)    : MakeBrush(226, 232, 240);
-    const SolidColorBrush activeBg    = emeraldTb.bg;
-    const SolidColorBrush activeBdr   = emeraldTb.border;
-    const SolidColorBrush activeFg    = emeraldTb.title;
+    const SolidColorBrush mutedFg = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
 
     if (PillPriorityTier1() && LblPriorityTier1()) {
         PillPriorityTier1().Background(emeraldTb.bg);
@@ -2336,12 +2392,12 @@ void MainWindow::UpdateFontSubTabChrome() {
         IconFontSubPriority().Foreground(emeraldTb.dot);
     }
 
-    auto styleTabBtn = [&](Button const& btn, bool active) {
+    auto styleTabBtn = [&](Button const& btn, bool active, const ToneBrushes& activeTone) {
         if (!btn) return;
         if (active) {
-            btn.Background(activeBg);
-            btn.BorderBrush(activeBdr);
-            btn.Foreground(activeFg);
+            btn.Background(activeTone.bg);
+            btn.BorderBrush(activeTone.border);
+            btn.Foreground(activeTone.title);
             btn.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
         } else {
             btn.Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
@@ -2350,21 +2406,25 @@ void MainWindow::UpdateFontSubTabChrome() {
             btn.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
         }
     };
-    styleTabBtn(BtnFontSubTabWinUi(), m_fontSubActiveTab == 0);
-    styleTabBtn(BtnFontSubTabOther(), m_fontSubActiveTab == 1);
-    (void)neutralBg;
-    (void)neutralBdr;
+    styleTabBtn(BtnFontSubTabRules(),  m_fontSubActiveTab == 0, emeraldTb);
+    styleTabBtn(BtnFontSubTabWinUi(),  m_fontSubActiveTab == 1, blueTb);
+    styleTabBtn(BtnFontSubTabCommon(), m_fontSubActiveTab == 2, amberTb);
+}
+
+void MainWindow::OnFontSubTabRulesClick(IInspectable const&, RoutedEventArgs const&) {
+    SelectFontSubSubTab(0);
+    RefreshFontSubPriorityAndPreviews();
+    RebuildFontSubRuleList();
 }
 
 void MainWindow::OnFontSubTabWinUiClick(IInspectable const&, RoutedEventArgs const&) {
-    SelectFontSubSubTab(0);
+    SelectFontSubSubTab(1);
     RefreshFontSubPriorityAndPreviews();
 }
 
-void MainWindow::OnFontSubTabOtherClick(IInspectable const&, RoutedEventArgs const&) {
-    SelectFontSubSubTab(1);
+void MainWindow::OnFontSubTabCommonClick(IInspectable const&, RoutedEventArgs const&) {
+    SelectFontSubSubTab(2);
     RefreshFontSubPriorityAndPreviews();
-    RebuildFontSubRuleList();
 }
 
 void MainWindow::OnWinUiFontEnableChanged(IInspectable const&, RoutedEventArgs const&) {

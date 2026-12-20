@@ -1787,3 +1787,22 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 122/122 PASS · x86 122/122 PASS** (라이브 `GetStockObject(DEFAULT_GUI_FONT)`·`UxTheme!GetThemeFont`·`CreateFontIndirectExA` 훅 적용/복원, 격리 `HKCU` 기반 `FontSubstitutes` 3단계 동기화·한국어(`굴림`) 원본 백업/복원·리부트 필수 판별, KO/EN `TrFmt` 일치 검증 포함 0 실패) |
 | **WinUI 3 시각 검증 & 복구 스크립트 검증** | `--standalone-preview --demo-reboot` 라이트(KO)/다크(EN) `ContentDialog`·지속 경고 배너 시각 검수 완료, `scripts/restore-native.ps1` AST 구문 오류 0건 |
+
+---
+
+## 75. v1.9.2 레거시 타이틀바 드래그 중 폰트 풀림 해결 · 폰트 교체 우선순위 3탭 분리 · 광학 미세 조정 기본 잠금 (`2026-12-20`)
+
+### 75.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **레거시 Win32 타이틀바 드래그 중 대체 폰트 풀림·떨림 해결** | `EnsureCustomCaptionFontFace()` / `GetNativeCaptionFontMetrics()`의 `ReentrancyGuard` 적용으로 이중 치환을 차단하고 Variable Font `wght` 축을 반영. 순수 이동(`Pure-Move`) 드래그 고속 경로, `ComputeCaptionTextRect` 좌우 대칭 지연 보정 및 `capBtnRc` 재고정, 상단 스냅바·언맥시마이즈 가드·워치독 동기화, `DefDlgProcA` 후킹, `UninstallTitlebarHooks()`의 `UnregisterClassW` 해제 안전성, `WindowMetrics` NUL 패딩 정규화를 적용해 드래그 전 과정에서 대체 폰트가 풀리거나 어긋나지 않도록 수정 | `src/hook/titlebar_hook.h`, `src/hook/titlebar_hook.cpp`, `src/hook/hook_state.cpp`, `src/hook/dllmain.cpp`, `src/common/saeot_safety.cpp` |
+| **`폰트 교체` 적용 우선순위 순 3탭 분리 및 명칭 정리** | 기존 2탭 구조를 폰트 교체 적용 우선순위 순서대로 3개 독립 하위 탭과 페이지로 분리: **1순위 `폰트군 별 대체 규칙`**(기본 탭, 에메랄드) › **2순위 `윈도우 UI 시스템 폰트 교체`**(블루) › **3순위 `공통 스타일 대표 폰트 교체`**(앰버, 기존 `그밖의 폰트 교체`에서 개명). 항목별 우선순위 조정 안내(`gui.fontsub.adj.*`) 및 CLI 우선순위 표기도 새 탭 명칭에 맞춰 통일 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/ui/App.xaml.h`, `src/ui/winmain.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang` |
+| **`광학 미세 조정` 기본 편집 잠금 및 창 닫기 시 자동 재잠금** | `렌더링 · 미리보기` 탭의 `광학 미세 조정` 4개 슬라이더를 기본적으로 비활성화(`IsEnabled=false`, 카드 `Opacity=0.60`, `OnSliderValueChanged` 이중 방어)하고 카테고리 제목 바로 옆에 `편집`/`잠금` 토글 버튼(`BtnTuningEdit`)을 배치. 환경설정 창을 닫을 때(`AppWindow().Closing`)와 다시 열 때(`ShowAndNavigate()`) 자동으로 재잠금되도록 구현하고, 의도하지 않은 부적절한 값 설정을 방지하기 위한 절차임을 안내 배너(`BorderTuningLockNotice`)에 명시 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang`, `tests/saeot_tests.cpp` |
+
+### 75.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 124/124 PASS · x86 124/124 PASS** (`WinUI` 신규 i18n 키 완성도 검증, `UnregisterClassW` 재로드 안정성 3회 연속 통과, 라이브 타이틀바 드래그 0px 드리프트 검증 포함) |
+| **WinUI 3 시각 검증 (`--standalone-preview`)** | 3개 폰트 교체 우선순위 하위 탭(`rules`/`winui`/`common`) 및 `광학 미세 조정` 잠금/편집 해제 상태 전수 캡처·검수 완료 |

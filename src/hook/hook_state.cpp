@@ -158,10 +158,11 @@ SaeotConfig HookRuntimeState::GetEffectiveConfig() noexcept {
 }
 
 LONG HookRuntimeState::GetCurrentGeneration() noexcept {
+    const LONG localGen = standaloneGen.load(std::memory_order_acquire);
     if (shared.IsValid()) {
-        return shared.Get()->generation;
+        return shared.Get()->generation + localGen;
     }
-    return standaloneGen.load(std::memory_order_acquire);
+    return localGen;
 }
 
 void HookRuntimeState::SyncEngineConfig() noexcept {

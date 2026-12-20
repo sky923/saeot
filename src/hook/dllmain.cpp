@@ -525,6 +525,7 @@ extern "C" {
 #pragma comment(linker, "/export:SaeotReloadFontSubstitution=_SaeotReloadFontSubstitution@0")
 #pragma comment(linker, "/export:SaeotTestLoadFontSubFile=_SaeotTestLoadFontSubFile@4")
 #pragma comment(linker, "/export:SaeotTestClearFontSubOverride=_SaeotTestClearFontSubOverride@0")
+#pragma comment(linker, "/export:SaeotTestGetLastCaptionFace=_SaeotTestGetLastCaptionFace@12")
 #endif
 
 __declspec(dllexport) BOOL WINAPI SaeotHookInit(BOOL standaloneMode) {
@@ -599,6 +600,10 @@ __declspec(dllexport) BOOL WINAPI SaeotTestLoadFontSubFile(LPCWSTR iniPath) {
 __declspec(dllexport) void WINAPI SaeotTestClearFontSubOverride() {
     saeot::SetRuntimeFontSubstitutionOverride(nullptr);
     saeot::hook::GetHookState().standaloneGen.fetch_add(1, std::memory_order_acq_rel);
+}
+
+__declspec(dllexport) BOOL WINAPI SaeotTestGetLastCaptionFace(LPWSTR outFace, UINT32 cap, int* outWeight) {
+    return saeot::hook::GetLastLoadedCaptionFaceForTest(outFace, static_cast<size_t>(cap), outWeight) ? TRUE : FALSE;
 }
 
 // Exported CBT hook callback for clean desktop GUI injection via SetWindowsHookExW(WH_CBT, ...)

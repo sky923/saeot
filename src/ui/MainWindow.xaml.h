@@ -51,6 +51,8 @@ struct MainWindow : MainWindowT<MainWindow> {
                                 winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnSliderValueChanged(winrt::Windows::Foundation::IInspectable const&,
                               winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
+    void OnTuningEditClick(winrt::Windows::Foundation::IInspectable const&,
+                           winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     void OnColorEmojiToggled(winrt::Windows::Foundation::IInspectable const&,
                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -110,10 +112,12 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnClearCommonMonoClick(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
+    void OnFontSubTabRulesClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnFontSubTabWinUiClick(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnFontSubTabOtherClick(winrt::Windows::Foundation::IInspectable const&,
-                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnFontSubTabCommonClick(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnWinUiFontEnableChanged(winrt::Windows::Foundation::IInspectable const&,
                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
@@ -178,6 +182,8 @@ private:
     void ApplyResponsiveLayout(double contentWidth);
     void SelectPage(saeot::ui::UiNavPage page);
     void SyncControlsFromEditingConfig();
+    void SetOpticalTuningEditUnlocked(bool unlocked);
+    void UpdateOpticalTuningLockUi();
     void RefreshHeroAndBadges();
     void RefreshLivePreviewBitmap(bool forceRedraw);
     void PopulateEbdtList();
@@ -265,6 +271,7 @@ private:
     HWND m_hwnd = nullptr;
     bool m_allowRealClose = false;
     bool m_syncingUi = true; // Stay true during InitializeComponent() so early Slider/Combo events never read unconstructed siblings!
+    bool m_tuningEditUnlocked = false; // Locked by default every time Settings opens; unlocks only when user clicks Edit
     saeot::ui::UiNavPage m_currentPage = saeot::ui::UiNavPage::Rendering;
 
     // Responsive layout breakpoint tracking
@@ -299,7 +306,7 @@ private:
 
     // Font Substitution page state
     saeot::FontSubstitutionSettings m_fontSubDraft{};
-    int      m_fontSubActiveTab = 0; // 0 = Windows UI System Fonts, 1 = Other Font Replacement
+    int      m_fontSubActiveTab = 0; // 0 = Font Group Rules (1st), 1 = Windows UI System Fonts (2nd), 2 = Common Style Fonts (3rd)
     WinUiComponentCardUi m_winUiCards[saeot::kWinUiFontComponentCount];
     bool     m_winUiCardsBuilt = false;
     uint64_t m_fontSubSyncedRev = 0;

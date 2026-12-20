@@ -13,9 +13,10 @@ struct LaunchModeConfig {
     bool                forceStartSvc     = false;
     bool                demoShowcase      = false;
     bool                demoRebootNotice  = false;
+    bool                demoUnlockTuning  = false;
     std::wstring        previewLang;       // Optional standalone-preview-only override ("ko" | "en")
     int                 previewTheme      = -1; // Optional standalone-preview-only override (0=light, 1=dark)
-    int                 fontSubSubTab     = 0;  // 0=Windows UI System Fonts, 1=Other Font Replacement
+    int                 fontSubSubTab     = 0;  // 0=Font Group Rules (1st), 1=Windows UI (2nd), 2=Common Style (3rd)
     UiNavPage           initialPage       = UiNavPage::Rendering;
     HINSTANCE           hInst             = nullptr;
     setup::SetupOptions setupOpts{};

@@ -778,6 +778,7 @@ static LegacySystemFontSyncResult SyncLegacySystemFontsCoreLocked(
 
             std::wstring curFace = TrimFontName(std::wstring(lf.lfFaceName, wcsnlen(lf.lfFaceName, LF_FACESIZE)));
             if (_wcsicmp(curFace.c_str(), desiredFace.c_str()) != 0) {
+                std::memset(lf.lfFaceName, 0, sizeof(lf.lfFaceName));
                 wcsncpy_s(lf.lfFaceName, desiredFace.c_str(), _TRUNCATE);
                 lf.lfCharSet = desiredCs;
                 flagChanged = true;

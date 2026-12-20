@@ -25,4 +25,7 @@ void UninstallTitlebarHooks();
 // Refreshes all existing top-level legacy windows in the current process (called on init & toggle).
 void RefreshCurrentProcessTitlebars();
 
+// Diagnostic/test helper: returns the actual GDI face name & resolved weight last loaded for a custom caption overlay.
+bool GetLastLoadedCaptionFaceForTest(wchar_t* outFace, size_t cap, int* outWeight) noexcept;
+
 } // namespace saeot::hook

@@ -2529,6 +2529,109 @@ static void TestLiveHooksIntegration() {
             }
             UnregisterClassW(cwc.lpszClassName, cwc.hInstance);
         }
+
+        // 3. DPI-Unaware rapid multi-step upward drag (0px oscillation), tear-off unmaximize,
+        //    and non-WM_ENTERSIZEMOVE pure-move Watchdog retention (never drops substituted titlebar!)
+        if (procSession != 0) {
+            WNDCLASSEXW uwc{ sizeof(uwc) };
+            uwc.lpfnWndProc = DefWindowProcW;
+            uwc.hInstance = GetModuleHandleW(nullptr);
+            uwc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+            uwc.lpszClassName = L"SaeotUnawareDragLockstepTestWnd_v1";
+            RegisterClassExW(&uwc);
+
+            DPI_AWARENESS_CONTEXT prevCtx = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
+            HWND uWnd = CreateWindowExW(0, uwc.lpszClassName, L"레거시 드래그 타이틀바 테스트 Legacy Drag",
+                WS_OVERLAPPEDWINDOW, 240, 420, 520, 240, nullptr, nullptr, uwc.hInstance, nullptr);
+            bool dragLockOk = false;
+            if (uWnd) {
+                ShowWindow(uWnd, SW_SHOWNOACTIVATE);
+                UpdateWindow(uWnd);
+                pumpMsgs(5, 20);
+                HWND ov = findOwnedOverlay(uWnd);
+                RECT wr0{}, or0{};
+                if (ov && IsWindowVisible(ov) && GetWindowRect(uWnd, &wr0) && GetWindowRect(ov, &or0)) {
+                    const int relX0 = or0.left - wr0.left;
+                    const int relY0 = or0.top  - wr0.top;
+                    const int ovW0  = or0.right - or0.left;
+                    bool stepsOk = true;
+
+                    // Rapid upward diagonal drag (8 steps without intermediate sleep):
+                    // Pure-move fast path must keep overlay continuously visible with 0px relX oscillation & 0 width shrink!
+                    SendMessageW(uWnd, WM_ENTERSIZEMOVE, 0, 0);
+                    for (int s = 1; s <= 8; ++s) {
+                        SetWindowPos(uWnd, nullptr, 240 + s * 15, 420 - s * 18, 0, 0,
+                                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                        if (!cursorAtSnapEdge) {
+                            RECT wr{}, orr{};
+                            HWND curOv = findOwnedOverlay(uWnd);
+                            if (!curOv || !IsWindowVisible(curOv) ||
+                                !GetWindowRect(uWnd, &wr) || !GetWindowRect(curOv, &orr) ||
+                                (orr.left - wr.left) != relX0 || (orr.top - wr.top) != relY0 ||
+                                (orr.right - orr.left) != ovW0)
+                            {
+                                stepsOk = false;
+                            }
+                        }
+                    }
+                    SendMessageW(uWnd, WM_EXITSIZEMOVE, 0, 0);
+                    pumpMsgs(4, 15);
+
+                    // Non-WM_ENTERSIZEMOVE pure move: 50ms Watchdog must sync smoothly WITHOUT hiding overlay!
+                    SetWindowPos(uWnd, nullptr, 300, 310, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    bool pureMoveStayedVis = true;
+                    for (int tick = 0; tick < 4; ++tick) {
+                        pumpMsgs(1, 25);
+                        HWND curOv = findOwnedOverlay(uWnd);
+                        if (!curOv || !IsWindowVisible(curOv)) {
+                            pureMoveStayedVis = false;
+                        }
+                    }
+                    RECT wrPm{}, orPm{};
+                    HWND pmOv = findOwnedOverlay(uWnd);
+                    bool pureMoveAligned = (pmOv && IsWindowVisible(pmOv) &&
+                        GetWindowRect(uWnd, &wrPm) && GetWindowRect(pmOv, &orPm) &&
+                        std::abs((orPm.left - wrPm.left) - relX0) <= 2 &&
+                        std::abs((orPm.top  - wrPm.top)  - relY0) <= 2);
+
+                    // Tear-off unmaximize drag: maximize -> settle -> enter drag -> restore + move -> exit drag
+                    ShowWindow(uWnd, SW_MAXIMIZE);
+                    for (int w = 0; w < 22; ++w) {
+                        pumpMsgs(1, 25);
+                        HWND chk = findOwnedOverlay(uWnd);
+                        if (chk && IsWindowVisible(chk)) break;
+                    }
+                    SendMessageW(uWnd, WM_ENTERSIZEMOVE, 0, 0);
+                    ShowWindow(uWnd, SW_RESTORE);
+                    SetWindowPos(uWnd, nullptr, 260, 280, 520, 240, SWP_NOZORDER | SWP_NOACTIVATE);
+                    pumpMsgs(3, 15);
+                    SendMessageW(uWnd, WM_EXITSIZEMOVE, 0, 0);
+                    for (int w = 0; w < 18; ++w) {
+                        pumpMsgs(1, 25);
+                        HWND chk = findOwnedOverlay(uWnd);
+                        if (chk && IsWindowVisible(chk)) break;
+                    }
+                    RECT wrRest{}, orRest{};
+                    HWND restOv = findOwnedOverlay(uWnd);
+                    bool tearOffOk = (restOv && IsWindowVisible(restOv) &&
+                        GetWindowRect(uWnd, &wrRest) && GetWindowRect(restOv, &orRest) &&
+                        (orRest.right - orRest.left) >= 24 &&
+                        orRest.right <= wrRest.right &&
+                        std::abs(orRest.top - wrRest.top) <= 4);
+
+                    dragLockOk = stepsOk && pureMoveStayedVis && pureMoveAligned && tearOffOk;
+                    if (!dragLockOk) {
+                        printf("    [DIAG] UnawareDrag: stepsOk=%d pmVis=%d pmAlign=%d tearOff=%d\n",
+                            stepsOk ? 1 : 0, pureMoveStayedVis ? 1 : 0, pureMoveAligned ? 1 : 0, tearOffOk ? 1 : 0);
+                    }
+                }
+                DestroyWindow(uWnd);
+                pumpMsgs();
+            }
+            if (prevCtx) SetThreadDpiAwarenessContext(prevCtx);
+            UnregisterClassW(uwc.lpszClassName, uwc.hInstance);
+            CHECK(dragLockOk, "DPI-Unaware rapid drag stays 0-drift/visible, Watchdog pure-move never flashes, and tear-off unmaximize resizes cleanly");
+        }
     }
 
     // --- Part D: Early Child-Process APC Injection (CUI skipped vs GUI injected before main()) ---
@@ -3703,7 +3806,7 @@ static void TestConcurrencyAndReentrancyHardening() {
             "gui.sec.preview", "gui.sec.rendering", "gui.sec.tuning", "gui.sec.features", "gui.sec.appearance",
             "gui.status.active_short", "gui.status.paused_short", "gui.status.stopped_short",
             "gui.rendering.restart_notice", "gui.fontsub.restart_notice",
-            "gui.fontsub.tab.winui", "gui.fontsub.tab.other",
+            "gui.fontsub.tab.rules", "gui.fontsub.tab.winui", "gui.fontsub.tab.common",
             "gui.fontsub.priority.title", "gui.fontsub.priority.tier1", "gui.fontsub.priority.tier2", "gui.fontsub.priority.tier3", "gui.fontsub.priority.desc",
             "gui.fontsub.winui.preview.title", "gui.fontsub.winui.preview.desc",
             "gui.fontsub.winui.title", "gui.fontsub.winui.enable",
@@ -3714,6 +3817,8 @@ static void TestConcurrencyAndReentrancyHardening() {
             "gui.fontsub.saved_active_v2", "balloon.fontsub_saved.msg_on_v2",
             "cli.fontsub.priority_line", "cli.fontsub.winui_state", "cli.fontsub.winui_toggled", "cli.fontsub.winui_set",
             "gui.tuning.subtitle",
+            "gui.tuning.btn_edit", "gui.tuning.btn_lock",
+            "gui.tuning.lock_notice_locked", "gui.tuning.lock_notice_unlocked",
             "gui.tuning.stem.title", "gui.tuning.stem.desc",
             "gui.tuning.gamma.title", "gui.tuning.gamma.desc",
             "gui.tuning.contrast.title", "gui.tuning.contrast.desc",
@@ -6441,10 +6546,120 @@ static void TestFontSubstitution() {
                     _wcsicmp(stockLfOff.lfFaceName, L"Verdana") != 0 &&
                     _wcsicmp(lfExA.lfFaceName,      L"Georgia") == 0;
                 if (!legacyHooksOk) {
-                    wprintf(L"  [DBG] legacyHooksOk: themeFontOk=%d stockOn='%s' stockOff='%s' exA='%s' (hfExA=%p)\n",
+                    printf("  [DBG] legacyHooksOk: themeFontOk=%d stockOn='%ls' stockOff='%ls' exA='%ls' (hfExA=%p)\n",
                             themeFontOk ? 1 : 0, stockLfOn.lfFaceName, stockLfOff.lfFaceName, lfExA.lfFaceName, hfExA);
                 }
                 CHECK(legacyHooksOk, "Live legacy GetStockObject(DEFAULT_GUI_FONT), UxTheme GetThemeFont & CreateFontIndirectExA hooks apply & revert");
+
+                // Verify legacy titlebar overlay resolves Tier-2 WinUI Caption font in a SINGLE hop (zero double-sub
+                // into Tier-3 Common Style!), applies Variable Font wght, and retains the overlay continuously across drag!
+                DWORD tbProcSession = 0;
+                ProcessIdToSessionId(GetCurrentProcessId(), &tbProcSession);
+                using FnGetLastCapFace = BOOL(WINAPI*)(LPWSTR, UINT32, int*);
+                auto pGetLastCap = hHook ? reinterpret_cast<FnGetLastCapFace>(GetProcAddress(hHook, "SaeotTestGetLastCaptionFace")) : nullptr;
+                if (tbProcSession != 0 && pGetLastCap) {
+                    FontSubstitutionSettings tbFs{};
+                    tbFs.enabled = true;
+                    tbFs.commonStyleEnabled = true;
+                    tbFs.sansSerifFont = L"Courier New"; // Tier-3 Common Style SansSerif (would hijack Arial if double-subbed!)
+                    tbFs.serifFont     = L"Georgia";
+                    tbFs.winUi.enabled = true;
+                    tbFs.winUi.At(WinUiFontComponent::Caption) = L"Arial"; // Tier-2 WinUI Caption (Sans-Serif!)
+                    SaveFontSubstitutionSettings(tbFs, &tmpIni);
+                    pLoad(tmpIni.c_str());
+
+                    auto pumpTb = [](int rounds = 5, int sleepMs = 20) {
+                        MSG m{};
+                        for (int i = 0; i < rounds; ++i) {
+                            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+                            if (sleepMs > 0) Sleep(sleepMs);
+                        }
+                    };
+                    auto findTbOv = [](HWND owner) -> HWND {
+                        struct Ctx { HWND owner; HWND found; } ctx{ owner, nullptr };
+                        EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM lp) -> BOOL {
+                            auto* c = reinterpret_cast<Ctx*>(lp);
+                            wchar_t cls[64]{};
+                            if (GetWindow(w, GW_OWNER) == c->owner && GetClassNameW(w, cls, _countof(cls)) > 0 &&
+                                wcscmp(cls, L"SaeotTitlebarEmojiOverlay_v1") == 0) {
+                                c->found = w; return FALSE;
+                            }
+                            return TRUE;
+                        }, reinterpret_cast<LPARAM>(&ctx));
+                        return ctx.found;
+                    };
+
+                    WNDCLASSEXW twc{ sizeof(twc) };
+                    twc.lpfnWndProc = DefWindowProcW;
+                    twc.hInstance = GetModuleHandleW(nullptr);
+                    twc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+                    twc.lpszClassName = L"SaeotCaptionFontSubDragTestWnd_v1";
+                    RegisterClassExW(&twc);
+
+                    HWND tbWnd = CreateWindowExW(0, twc.lpszClassName, L"Substituted Caption Drag Test 타이틀",
+                        WS_OVERLAPPEDWINDOW, 220, 360, 540, 220, nullptr, nullptr, twc.hInstance, nullptr);
+                    bool capSingleHopOk = false;
+                    if (tbWnd) {
+                        ShowWindow(tbWnd, SW_SHOWNOACTIVATE);
+                        UpdateWindow(tbWnd);
+                        pumpTb(6, 20);
+
+                        HWND ov = findTbOv(tbWnd);
+                        wchar_t loadedFace[LF_FACESIZE]{};
+                        int loadedWeight = 0;
+                        const bool gotFace = (pGetLastCap(loadedFace, _countof(loadedFace), &loadedWeight) != FALSE);
+                        const bool singleHopArial = gotFace && (_wcsicmp(loadedFace, L"Arial") == 0);
+
+                        // Drag continuously and verify overlay stays visible + font never reverts
+                        POINT curPt{}; GetCursorPos(&curPt);
+                        HMONITOR hCurMon = MonitorFromPoint(curPt, MONITOR_DEFAULTTONEAREST);
+                        MONITORINFO mi{ sizeof(mi) };
+                        const bool atEdge = (hCurMon && GetMonitorInfoW(hCurMon, &mi) &&
+                            (curPt.y <= mi.rcMonitor.top + 32 || curPt.x <= mi.rcMonitor.left + 16 || curPt.x >= mi.rcMonitor.right - 16));
+                        bool dragKeptOv = (ov != nullptr && IsWindowVisible(ov));
+                        SendMessageW(tbWnd, WM_ENTERSIZEMOVE, 0, 0);
+                        for (int s = 1; s <= 6; ++s) {
+                            SetWindowPos(tbWnd, nullptr, 220 + s * 18, 360 - s * 14, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                            if (!atEdge) {
+                                HWND curOv = findTbOv(tbWnd);
+                                if (!curOv || !IsWindowVisible(curOv)) dragKeptOv = false;
+                            }
+                        }
+                        SendMessageW(tbWnd, WM_EXITSIZEMOVE, 0, 0);
+                        pumpTb(4, 15);
+
+                        // Also test live hot-switch to a Variable Font named instance if installed (e.g. "Noto Sans KR Medium" -> weight 500)
+                        bool vfWeightOk = true;
+                        if (IsFontInstalledOnSystem(L"Noto Sans KR Medium")) {
+                            tbFs.winUi.At(WinUiFontComponent::Caption) = L"Noto Sans KR Medium";
+                            SaveFontSubstitutionSettings(tbFs, &tmpIni);
+                            pLoad(tmpIni.c_str());
+                            SendMessageW(tbWnd, WM_SETTINGCHANGE, 0, 0);
+                            pumpTb(5, 20);
+                            wchar_t vfFace[LF_FACESIZE]{};
+                            int vfWeight = 0;
+                            const bool gotVf = (pGetLastCap(vfFace, _countof(vfFace), &vfWeight) != FALSE);
+                            vfWeightOk = gotVf && (_wcsicmp(vfFace, L"Noto Sans KR Medium") == 0) && (vfWeight == 500);
+                            if (!vfWeightOk) {
+                                printf("  [DBG] Caption VF check failed: got=%d face='%ls' weight=%d\n",
+                                        gotVf ? 1 : 0, vfFace, vfWeight);
+                            }
+                        }
+
+                        capSingleHopOk = singleHopArial && dragKeptOv && vfWeightOk;
+                        if (!capSingleHopOk) {
+                            printf("  [DBG] Caption single-hop check: gotFace=%d face='%ls' weight=%d dragKeptOv=%d vfOk=%d\n",
+                                    gotFace ? 1 : 0, loadedFace, loadedWeight, dragKeptOv ? 1 : 0, vfWeightOk ? 1 : 0);
+                        }
+                        DestroyWindow(tbWnd);
+                        pumpTb(3, 15);
+                    }
+                    UnregisterClassW(twc.lpszClassName, twc.hInstance);
+                    tbFs.enabled = false;
+                    SaveFontSubstitutionSettings(tbFs, &tmpIni);
+                    pLoad(tmpIni.c_str());
+                    CHECK(capSingleHopOk, "Legacy titlebar overlay loads Tier-2 Caption in 1 hop (no Common Style double-sub), preserves VF weight & stays locked across drag");
+                }
             }
 
             // Part 6: Locale-aware legacy UI alias guard + isolated OS FontSubstitutes sync/restore & mandatory reboot detection

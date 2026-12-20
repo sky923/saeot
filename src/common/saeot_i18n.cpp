@@ -393,7 +393,11 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.status.stopped_short"] = L"중지됨";
     m["gui.toggle.on"]            = L"켜짐";
     m["gui.toggle.off"]           = L"꺼짐";
-    m["gui.tuning.subtitle"]            = L"슬라이더를 움직이면 상단 미리보기에 즉시 반영됩니다. 마음에 드는 설정이 완성되면 하단의 [설정 저장 및 적용]을 눌러 적용하세요.";
+    m["gui.tuning.subtitle"]            = L"편집 모드에서 슬라이더를 조절한 뒤 하단의 [설정 저장 및 적용]을 눌러 적용하세요. 일반 사용자는 상단의 '렌더링 스타일' 프리셋 사용을 권장합니다.";
+    m["gui.tuning.btn_edit"]            = L"편집";
+    m["gui.tuning.btn_lock"]            = L"잠금";
+    m["gui.tuning.lock_notice_locked"]  = L"의도하지 않게 적절하지 않은 값으로 설정되는 것을 방지하기 위해 광학 미세 조정 편집이 기본적으로 잠겨 있습니다. 직접 편집하려면 위의 [편집] 버튼을 누르세요. (창을 닫으면 다시 잠깁니다.)";
+    m["gui.tuning.lock_notice_unlocked"]= L"광학 미세 조정 편집이 활성화되었습니다. 슬라이더를 움직이면 상단 미리보기에 즉시 반영되며, 의도하지 않은 값 변경 방지를 위해 창을 닫으면 자동으로 다시 잠깁니다.";
     m["gui.tuning.stem.title"]          = L"획 굵기 보강 (글자 두께)";
     m["gui.tuning.stem.desc"]           = L"작은 글씨의 얇은 획을 광학적으로 살짝 두껍게 보정해 macOS처럼 또렷한 무게감을 만듭니다. 값을 높일수록 글자가 진하고 두툼해지며, 0으로 내리면 원본 윤곽선 두께 그대로 렌더링됩니다. (권장: 0.30 ~ 0.60)";
     m["gui.tuning.gamma.title"]         = L"감마 곡선 (외곽선 부드러움)";
@@ -413,13 +417,14 @@ void PopulateBuiltInKorean(StringMap& m) {
 
     // Font Substitution Page
     m["gui.fontsub.restart_notice"]      = L"폰트 교체 효과를 완전히 적용하려면 이미 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
+    m["gui.fontsub.tab.rules"]           = L"폰트군 별 대체 규칙";
     m["gui.fontsub.tab.winui"]           = L"윈도우 UI 시스템 폰트 교체";
-    m["gui.fontsub.tab.other"]           = L"그밖의 폰트 교체";
+    m["gui.fontsub.tab.common"]          = L"공통 스타일 대표 폰트 교체";
     m["gui.fontsub.priority.title"]      = L"폰트 교체 적용 우선순위";
-    m["gui.fontsub.priority.tier1"]      = L"1순위 (최우선) 특정 폰트군별 교체";
+    m["gui.fontsub.priority.tier1"]      = L"1순위 (최우선) 폰트군 별 대체 규칙";
     m["gui.fontsub.priority.tier2"]      = L"2순위 윈도우 UI 시스템 폰트 교체";
-    m["gui.fontsub.priority.tier3"]      = L"3순위 공통 스타일별 폰트 교체";
-    m["gui.fontsub.priority.desc"]       = L"특정 폰트군별 폰트 교체가 항상 최우선이며, 윈도우 UI 시스템 폰트 교체는 공통 스타일별 폰트 교체보다 우선합니다. 하위 순위에 지정한 폰트가 상위 규칙에서 재지정되거나 충돌하면 상위 우선순위를 따르며 각 항목 아래에 조정 사유가 표시됩니다.";
+    m["gui.fontsub.priority.tier3"]      = L"3순위 공통 스타일 대표 폰트 교체";
+    m["gui.fontsub.priority.desc"]       = L"아래 탭은 폰트 교체 적용 우선순위 순으로 배치되어 있습니다. 폰트군 별 대체 규칙이 항상 최우선이며, 윈도우 UI 시스템 폰트 교체는 공통 스타일 대표 폰트 교체보다 우선합니다. 하위 순위에 지정한 폰트가 상위 규칙에서 재지정되거나 충돌하면 상위 우선순위를 따르며 각 항목 아래에 조정 사유가 표시됩니다.";
     m["gui.fontsub.winui.preview.title"] = L"윈도우 UI 컴포넌트별 실시간 미리보기";
     m["gui.fontsub.winui.preview.desc"]  = L"아래에서 각 Windows UI 컴포넌트의 폰트를 지정하면 창 타이틀바·도구 창·메뉴·대화상자·상태 표시줄·바탕 화면 아이콘의 모양새와 우선순위가 반영된 최종 폰트가 즉시 표시됩니다.";
     m["gui.fontsub.winui.preview.caption"]     = L"새옷 (saeot) — 문서.txt";
@@ -463,18 +468,18 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.winui.comp.status.sub"]   = L"NONCLIENTMETRICS.lfStatusFont · TMT_STATUSFONT · Segoe UI Variable Small";
     m["gui.fontsub.winui.comp.icon"]         = L"바탕 화면 · 탐색기 아이콘 (Icon Title)";
     m["gui.fontsub.winui.comp.icon.sub"]     = L"SPI_GETICONTITLELOGFONT · TMT_ICONTITLEFONT · 아이콘 이름";
-    m["gui.fontsub.adj.target_redirected"]      = L"우선순위 조정: 지정한 '%s'이(가) 1순위 [특정 폰트군별 교체 규칙 #%zu]에 의해 '%s'(으)로 재지정되어 최종적으로 '%s'이(가) 적용됩니다.";
-    m["gui.fontsub.adj.target_cleared"]         = L"우선순위 조정: 지정한 '%s'이(가) 1순위 [특정 폰트군별 교체 규칙 #%zu]에 의해 시스템 기본값(대상 미지정/미등록)으로 지정되어 시스템 기본 폰트가 유지됩니다.";
-    m["gui.fontsub.adj.sys_source_override"]    = L"우선순위 조정: 이 컴포넌트의 기본 시스템 폰트 '%s'이(가) 1순위 [특정 폰트군별 교체 규칙 #%zu]('%s')에 직접 지정되어 지정한 '%s' 대신 1순위 규칙이 우선 적용됩니다.";
-    m["gui.fontsub.adj.style_partial_custom"]   = L"우선순위 조정: 이 스타일에 속한 '%s'은(는) 1순위 [특정 폰트군별 교체 규칙 #%zu]('%s')이(가) 우선 적용되며, 나머지 폰트에 현재 대표 폰트가 적용됩니다.";
-    m["gui.fontsub.adj.style_overridden_winui"] = L"우선순위 조정: Windows UI 영역(%s)에는 2순위 [윈도우 UI 시스템 폰트 교체]가 3순위 [공통 스타일별 교체]보다 우선 적용됩니다.";
-    m["gui.fontsub.common.title"]        = L"공통 스타일 대표 폰트 (3순위)";
+    m["gui.fontsub.adj.target_redirected"]      = L"우선순위 조정: 지정한 '%s'이(가) 1순위 [폰트군 별 대체 규칙 #%zu]에 의해 '%s'(으)로 재지정되어 최종적으로 '%s'이(가) 적용됩니다.";
+    m["gui.fontsub.adj.target_cleared"]         = L"우선순위 조정: 지정한 '%s'이(가) 1순위 [폰트군 별 대체 규칙 #%zu]에 의해 시스템 기본값(대상 미지정/미등록)으로 지정되어 시스템 기본 폰트가 유지됩니다.";
+    m["gui.fontsub.adj.sys_source_override"]    = L"우선순위 조정: 이 컴포넌트의 기본 시스템 폰트 '%s'이(가) 1순위 [폰트군 별 대체 규칙 #%zu]('%s')에 직접 지정되어 지정한 '%s' 대신 1순위 규칙이 우선 적용됩니다.";
+    m["gui.fontsub.adj.style_partial_custom"]   = L"우선순위 조정: 이 스타일에 속한 '%s'은(는) 1순위 [폰트군 별 대체 규칙 #%zu]('%s')이(가) 우선 적용되며, 나머지 폰트에 현재 대표 폰트가 적용됩니다.";
+    m["gui.fontsub.adj.style_overridden_winui"] = L"우선순위 조정: Windows UI 영역(%s)에는 2순위 [윈도우 UI 시스템 폰트 교체]가 3순위 [공통 스타일 대표 폰트 교체]보다 우선 적용됩니다.";
+    m["gui.fontsub.common.title"]        = L"공통 스타일 대표 폰트 교체 (3순위)";
     m["gui.fontsub.common.desc"]         = L"웹브라우저처럼 Sans-serif, Serif, Fixed-width 대표 글꼴을 지정하면 시스템 전반에 해당 규칙이 적용됩니다. 비워 두거나 현재 시스템에 등록되지 않은 폰트인 경우 시스템 기본 설정을 따릅니다.";
     m["gui.fontsub.common.enable"]       = L"공통 스타일 폰트 교체 활성화";
     m["gui.fontsub.common.sans"]         = L"Sans-serif (고딕 / 산세리프)";
     m["gui.fontsub.common.serif"]        = L"Serif (명조 / 세리프)";
     m["gui.fontsub.common.mono"]         = L"Fixed-width (고정폭 / 코딩)";
-    m["gui.fontsub.rules.title"]         = L"특정 폰트군별 대체 규칙 (1순위 · 최우선)";
+    m["gui.fontsub.rules.title"]         = L"폰트군 별 대체 규칙 (1순위 · 최우선)";
     m["gui.fontsub.rules.desc"]          = L"여러 원본 폰트를 하나의 대상 폰트로 교체합니다. 모든 교체 방식 중 최우선 순위를 가지며, 대상 폰트가 비어 있거나 미등록인 경우 해당 원본 폰트는 시스템 기본값을 사용합니다.";
     m["gui.fontsub.rules.add_row"]       = L"+ 규칙 추가";
     m["gui.fontsub.rules.empty"]         = L"등록된 특정 폰트 대체 규칙이 없습니다. 우측 상단의 [+ 규칙 추가] 버튼을 눌러 규칙을 추가해 보세요.";
@@ -635,7 +640,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     // CLI Font Substitution
     m["cli.fontsub.hdr"]            = L"\n[새옷 (saeot) 폰트 교체 설정]\n";
     m["cli.fontsub.config_path"]    = L"  설정 파일:         %s\n";
-    m["cli.fontsub.priority_line"]  = L"  적용 우선순위:     1순위 특정 폰트군별 교체  >  2순위 윈도우 UI 시스템 폰트  >  3순위 공통 스타일\n";
+    m["cli.fontsub.priority_line"]  = L"  적용 우선순위:     1순위 폰트군 별 대체 규칙  >  2순위 윈도우 UI 시스템 폰트 교체  >  3순위 공통 스타일 대표 폰트 교체\n";
     m["cli.fontsub.master_state"]   = L"  폰트 대체 활성화:  %s\n";
     m["cli.fontsub.winui_state"]    = L"  윈도우 UI 교체:    %s\n";
     m["cli.fontsub.common_state"]   = L"  공통 스타일 교체:  %s\n";
@@ -1008,7 +1013,11 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.status.stopped_short"] = L"Stopped";
     m["gui.toggle.on"]            = L"On";
     m["gui.toggle.off"]           = L"Off";
-    m["gui.tuning.subtitle"]            = L"Moving sliders updates the live preview right away. Click [Save & Apply] below to apply your changes across Windows.";
+    m["gui.tuning.subtitle"]            = L"After unlocking Edit mode and adjusting sliders, click [Save & Apply] below to apply. Most users should stick to the Rendering Style presets above.";
+    m["gui.tuning.btn_edit"]            = L"Edit";
+    m["gui.tuning.btn_lock"]            = L"Lock";
+    m["gui.tuning.lock_notice_locked"]  = L"Optical fine-tuning is locked by default to prevent unintentionally setting unsuitable values. Click [Edit] above to enable manual adjustments (automatically re-locks when you close Settings).";
+    m["gui.tuning.lock_notice_unlocked"]= L"Optical fine-tuning editing is unlocked. Moving sliders updates the live preview immediately, and editing will automatically re-lock when you close Settings to prevent accidental changes.";
     m["gui.tuning.stem.title"]          = L"Stroke Thickness (Stem Darkening)";
     m["gui.tuning.stem.desc"]           = L"Optically thickens thin strokes on small text for macOS-like weight and legibility. Higher values make text fuller and bolder; 0 preserves the raw outline weight. (Recommended: 0.30–0.60)";
     m["gui.tuning.gamma.title"]         = L"Gamma Curve (Edge Smoothness)";
@@ -1028,13 +1037,14 @@ void PopulateBuiltInEnglish(StringMap& m) {
 
     // Font Substitution Page
     m["gui.fontsub.restart_notice"]      = L"After applying font substitution, you may need to restart already-running apps or reboot your system for the replacement to take full effect.";
+    m["gui.fontsub.tab.rules"]           = L"Font Group Rules";
     m["gui.fontsub.tab.winui"]           = L"Windows UI System Fonts";
-    m["gui.fontsub.tab.other"]           = L"Other Font Replacement";
+    m["gui.fontsub.tab.common"]          = L"Common Style Fonts";
     m["gui.fontsub.priority.title"]      = L"Font Replacement Priority Order";
-    m["gui.fontsub.priority.tier1"]      = L"1st (Highest): Custom Font Group Rules";
+    m["gui.fontsub.priority.tier1"]      = L"1st (Highest): Font Group Rules";
     m["gui.fontsub.priority.tier2"]      = L"2nd: Windows UI System Fonts";
     m["gui.fontsub.priority.tier3"]      = L"3rd: Common Style Fonts";
-    m["gui.fontsub.priority.desc"]       = L"Custom Font Group Rules always take highest priority, and Windows UI System Fonts take precedence over Common Style Fonts. Whenever a lower-priority font conflicts with or is redirected by a higher rule, the higher rule wins and the reason is displayed beneath that item.";
+    m["gui.fontsub.priority.desc"]       = L"Tabs below are ordered by replacement priority. Font Group Rules always take highest priority, followed by Windows UI System Fonts, then Common Style Fonts. Whenever a lower-priority font conflicts with or is redirected by a higher rule, the higher rule wins and the reason is displayed beneath that item.";
     m["gui.fontsub.winui.preview.title"] = L"Live Windows UI Component Preview";
     m["gui.fontsub.winui.preview.desc"]  = L"Pick fonts for each Microsoft Windows UI component below to preview titlebars, tool windows, menus, dialogs, status bars, tooltips, and desktop icons with priority-resolved effective fonts.";
     m["gui.fontsub.winui.preview.caption"]     = L"saeot — Document.txt";
@@ -1078,18 +1088,18 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.winui.comp.status.sub"]   = L"NONCLIENTMETRICS.lfStatusFont · TMT_STATUSFONT · Segoe UI Variable Small";
     m["gui.fontsub.winui.comp.icon"]         = L"Desktop & Explorer Icons (Icon Title)";
     m["gui.fontsub.winui.comp.icon.sub"]     = L"SPI_GETICONTITLELOGFONT · TMT_ICONTITLEFONT · Icon Labels";
-    m["gui.fontsub.adj.target_redirected"]      = L"Priority Adjusted: Selected '%s' matches 1st-priority [Custom Font Group Rule #%zu] (→ '%s'), so '%s' will be applied.";
-    m["gui.fontsub.adj.target_cleared"]         = L"Priority Adjusted: Selected '%s' matches 1st-priority [Custom Font Group Rule #%zu] (empty/unregistered target), so the system default font is kept.";
-    m["gui.fontsub.adj.sys_source_override"]    = L"Priority Adjusted: Native system font '%s' for this component is directly matched by 1st-priority [Custom Font Group Rule #%zu] ('%s'), taking precedence over '%s'.";
-    m["gui.fontsub.adj.style_partial_custom"]   = L"Priority Adjusted: '%s' in this style follows 1st-priority [Custom Font Group Rule #%zu] ('%s'); other fonts in this style use this representative font.";
-    m["gui.fontsub.adj.style_overridden_winui"] = L"Priority Adjusted: 2nd-priority [Windows UI System Fonts] (%s) take precedence over this 3rd-priority [Common Style] across Windows UI.";
+    m["gui.fontsub.adj.target_redirected"]      = L"Priority Adjusted: Selected '%s' matches 1st-priority [Font Group Rule #%zu] (→ '%s'), so '%s' will be applied.";
+    m["gui.fontsub.adj.target_cleared"]         = L"Priority Adjusted: Selected '%s' matches 1st-priority [Font Group Rule #%zu] (empty/unregistered target), so the system default font is kept.";
+    m["gui.fontsub.adj.sys_source_override"]    = L"Priority Adjusted: Native system font '%s' for this component is directly matched by 1st-priority [Font Group Rule #%zu] ('%s'), taking precedence over '%s'.";
+    m["gui.fontsub.adj.style_partial_custom"]   = L"Priority Adjusted: '%s' in this style follows 1st-priority [Font Group Rule #%zu] ('%s'); other fonts in this style use this representative font.";
+    m["gui.fontsub.adj.style_overridden_winui"] = L"Priority Adjusted: 2nd-priority [Windows UI System Fonts] (%s) take precedence over this 3rd-priority [Common Style Fonts] across Windows UI.";
     m["gui.fontsub.common.title"]        = L"Common Style Representative Fonts (3rd Priority)";
     m["gui.fontsub.common.desc"]         = L"Like a web browser, set representative fonts for Sans-serif, Serif, and Fixed-width to apply system-wide. Unset or unregistered fonts fall back to system defaults.";
     m["gui.fontsub.common.enable"]       = L"Enable Common Style Font Substitution";
     m["gui.fontsub.common.sans"]         = L"Sans-serif (Gothic / UI)";
     m["gui.fontsub.common.serif"]        = L"Serif (Roman / Editorial)";
     m["gui.fontsub.common.mono"]         = L"Fixed-width (Monospace / Code)";
-    m["gui.fontsub.rules.title"]         = L"Custom Font Group Replacement Rules (1st Priority · Highest)";
+    m["gui.fontsub.rules.title"]         = L"Font Group Replacement Rules (1st Priority · Highest)";
     m["gui.fontsub.rules.desc"]          = L"Map one or more source fonts to a single replacement target font. Always takes highest priority; if the target font is empty or unregistered, those source fonts keep system defaults.";
     m["gui.fontsub.rules.add_row"]       = L"+ Add Rule";
     m["gui.fontsub.rules.empty"]         = L"No custom font replacement rules yet. Click [+ Add Rule] in the top corner to create one.";

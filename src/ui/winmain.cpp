@@ -66,10 +66,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
             g_launchCfg.demoShowcase = true;
         } else if (_wcsicmp(argv[i], L"--demo-reboot") == 0) {
             g_launchCfg.demoRebootNotice = true;
-        } else if (_wcsicmp(argv[i], L"--subtab=winui") == 0) {
+        } else if (_wcsicmp(argv[i], L"--demo-unlock-tuning") == 0) {
+            g_launchCfg.demoUnlockTuning = true;
+        } else if (_wcsicmp(argv[i], L"--subtab=rules") == 0) {
             g_launchCfg.fontSubSubTab = 0;
-        } else if (_wcsicmp(argv[i], L"--subtab=other") == 0) {
+        } else if (_wcsicmp(argv[i], L"--subtab=winui") == 0) {
             g_launchCfg.fontSubSubTab = 1;
+        } else if (_wcsicmp(argv[i], L"--subtab=common") == 0 || _wcsicmp(argv[i], L"--subtab=other") == 0) {
+            g_launchCfg.fontSubSubTab = 2;
         } else if (_wcsicmp(argv[i], L"--start-svc") == 0) {
             g_launchCfg.forceStartSvc = true;
         }

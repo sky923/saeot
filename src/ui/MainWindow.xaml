@@ -47,7 +47,7 @@
                     Background="{ThemeResource SaeotSubtleSurface}"
                     BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <TextBlock x:Name="TitleVersionText" Text="v1.9.1 · Release" FontSize="11"
+                <TextBlock x:Name="TitleVersionText" Text="v1.9.2 · Release" FontSize="11"
                            Foreground="{ThemeResource SaeotMutedText}" />
             </Border>
             <Border x:Name="TitleStatusPill" Grid.Column="3" CornerRadius="10" Padding="8,2"
@@ -269,12 +269,29 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Optical Fine-Tuning Card (User-Friendly Titles + Detailed Descriptions) -->
+                            <!-- Optical Fine-Tuning Card (Locked by default to prevent accidental misconfiguration) -->
                             <Border Style="{StaticResource SaeotCardStyle}">
                                 <StackPanel Spacing="12">
-                                    <StackPanel Spacing="3">
-                                        <TextBlock x:Name="LblSectionTuning" Text="광학 미세 조정"
-                                                   FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
+                                    <StackPanel Spacing="8">
+                                        <local:WrapPanel HorizontalSpacing="10" VerticalSpacing="6">
+                                            <TextBlock x:Name="LblSectionTuning" Text="광학 미세 조정"
+                                                       FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"
+                                                       VerticalAlignment="Center" />
+                                            <Button x:Name="BtnTuningEdit" Padding="12,4" MinHeight="28"
+                                                    CornerRadius="6" FontSize="12" VerticalAlignment="Center"
+                                                    Click="OnTuningEditClick" />
+                                        </local:WrapPanel>
+                                        <Border x:Name="BorderTuningLockNotice" CornerRadius="8" Padding="12,9" BorderThickness="1">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon x:Name="IconTuningLockNotice" Grid.Column="0" Glyph="&#xE72E;" FontSize="14"
+                                                          VerticalAlignment="Top" Margin="0,2,0,0" />
+                                                <TextBlock x:Name="LblTuningLockNotice" Grid.Column="1" FontSize="12" TextWrapping="Wrap" />
+                                            </Grid>
+                                        </Border>
                                         <TextBlock x:Name="LblTuningSubtitle" FontSize="12" TextWrapping="Wrap"
                                                    Foreground="{ThemeResource SaeotMutedText}" />
                                     </StackPanel>
@@ -545,7 +562,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <!-- Two-Tab Segmented Switcher: Windows UI System Fonts | Other Font Replacement -->
+                                <!-- Three-Tab Segmented Switcher in Priority Order: 1st Rules | 2nd Windows UI | 3rd Common Style -->
                                 <Border x:Name="FontSubTabBar" CornerRadius="10" Padding="5" BorderThickness="1"
                                         Background="{ThemeResource SaeotCardBackground}"
                                         BorderBrush="{ThemeResource SaeotCardBorder}">
@@ -553,20 +570,74 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <Button x:Name="BtnFontSubTabWinUi" Grid.Column="0" HorizontalAlignment="Stretch"
-                                                Padding="12,8" CornerRadius="7" BorderThickness="1"
+                                        <Button x:Name="BtnFontSubTabRules" Grid.Column="0" HorizontalAlignment="Stretch"
+                                                Padding="10,8" CornerRadius="7" BorderThickness="1"
+                                                Click="OnFontSubTabRulesClick" />
+                                        <Button x:Name="BtnFontSubTabWinUi" Grid.Column="1" HorizontalAlignment="Stretch"
+                                                Padding="10,8" CornerRadius="7" BorderThickness="1"
                                                 Click="OnFontSubTabWinUiClick" />
-                                        <Button x:Name="BtnFontSubTabOther" Grid.Column="1" HorizontalAlignment="Stretch"
-                                                Padding="12,8" CornerRadius="7" BorderThickness="1"
-                                                Click="OnFontSubTabOtherClick" />
+                                        <Button x:Name="BtnFontSubTabCommon" Grid.Column="2" HorizontalAlignment="Stretch"
+                                                Padding="10,8" CornerRadius="7" BorderThickness="1"
+                                                Click="OnFontSubTabCommonClick" />
                                     </Grid>
                                 </Border>
 
                                 <!-- ============================================================ -->
-                                <!-- SUB-TAB 1: Windows UI System Font Replacement                -->
+                                <!-- SUB-TAB 1 (1st Priority): Font Group Replacement Rules       -->
                                 <!-- ============================================================ -->
-                                <StackPanel x:Name="PanelFontSubWinUiTab" Spacing="14" Visibility="Visible">
+                                <StackPanel x:Name="PanelFontSubRulesTab" Spacing="14" Visibility="Visible">
+                                    <Border Style="{StaticResource SaeotCardStyle}">
+                                        <StackPanel Spacing="12">
+                                            <Grid x:Name="GridFontSubRulesHdr" ColumnSpacing="12" RowSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition x:Name="ColFontSubRulesHdrRight" Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3">
+                                                    <TextBlock x:Name="LblFontSubRulesTitle" Text="폰트군 별 대체 규칙 (1순위 · 최우선)"
+                                                               FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="LblFontSubRulesDesc" FontSize="12" TextWrapping="Wrap"
+                                                               Foreground="{ThemeResource SaeotMutedText}" />
+                                                </StackPanel>
+                                                <Button x:Name="BtnAddFontSubRule" Grid.Row="0" Grid.Column="1"
+                                                        Padding="12,6" VerticalAlignment="Top" HorizontalAlignment="Left"
+                                                        Click="OnAddFontSubRuleClick" />
+                                            </Grid>
+
+                                            <Border x:Name="FontSubEmptyBorder" CornerRadius="8" Padding="16,20" BorderThickness="1"
+                                                    Background="{ThemeResource SaeotSubtleSurface}"
+                                                    BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                <TextBlock x:Name="LblFontSubRulesEmpty" FontSize="12.5" TextWrapping="Wrap"
+                                                           HorizontalAlignment="Center" TextAlignment="Center"
+                                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                            </Border>
+
+                                            <ListView x:Name="ListFontSubRules" SelectionMode="None"
+                                                      IsItemClickEnabled="False" Visibility="Collapsed">
+                                                <ListView.ItemContainerStyle>
+                                                    <Style TargetType="ListViewItem">
+                                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                        <Setter Property="Padding" Value="0,0,0,10" />
+                                                        <Setter Property="Margin" Value="0" />
+                                                        <Setter Property="MinHeight" Value="0" />
+                                                        <Setter Property="IsTabStop" Value="False" />
+                                                    </Style>
+                                                </ListView.ItemContainerStyle>
+                                            </ListView>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- ============================================================ -->
+                                <!-- SUB-TAB 2 (2nd Priority): Windows UI System Font Replacement -->
+                                <!-- ============================================================ -->
+                                <StackPanel x:Name="PanelFontSubWinUiTab" Spacing="14" Visibility="Collapsed">
 
                                     <!-- Live Interactive Windows UI Component Preview (top of WinUI tab) -->
                                     <Border Style="{StaticResource SaeotCardStyle}">
@@ -849,11 +920,11 @@
                                 </StackPanel>
 
                                 <!-- ============================================================ -->
-                                <!-- SUB-TAB 2: Other Font Replacement (Common Styles + Rules)    -->
+                                <!-- SUB-TAB 3 (3rd Priority): Common Style Representative Fonts  -->
                                 <!-- ============================================================ -->
-                                <StackPanel x:Name="PanelFontSubOtherTab" Spacing="14" Visibility="Collapsed">
+                                <StackPanel x:Name="PanelFontSubCommonTab" Spacing="14" Visibility="Collapsed">
 
-                                <!-- Section 1: Common Style Representative Fonts (Sans-serif / Serif / Fixed-width) -->
+                                <!-- Common Style Representative Fonts (Sans-serif / Serif / Fixed-width) -->
                                 <Border Style="{StaticResource SaeotCardStyle}">
                                     <StackPanel Spacing="12">
                                         <Grid x:Name="GridCommonStyleHdr" ColumnSpacing="16" RowSpacing="8">
@@ -987,52 +1058,6 @@
                                                 </Border>
                                             </StackPanel>
                                         </Border>
-                                    </StackPanel>
-                                </Border>
-
-                                <!-- Section 2: Specific Font Replacement Rules ListView -->
-                                <Border Style="{StaticResource SaeotCardStyle}">
-                                    <StackPanel Spacing="12">
-                                        <Grid x:Name="GridFontSubRulesHdr" ColumnSpacing="12" RowSpacing="8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition x:Name="ColFontSubRulesHdrRight" Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3">
-                                                <TextBlock x:Name="LblFontSubRulesTitle" Text="특정 폰트군별 대체 규칙 (1순위 · 최우선)"
-                                                           FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                <TextBlock x:Name="LblFontSubRulesDesc" FontSize="12" TextWrapping="Wrap"
-                                                           Foreground="{ThemeResource SaeotMutedText}" />
-                                            </StackPanel>
-                                            <Button x:Name="BtnAddFontSubRule" Grid.Row="0" Grid.Column="1"
-                                                    Padding="12,6" VerticalAlignment="Top" HorizontalAlignment="Left"
-                                                    Click="OnAddFontSubRuleClick" />
-                                        </Grid>
-
-                                        <Border x:Name="FontSubEmptyBorder" CornerRadius="8" Padding="16,20" BorderThickness="1"
-                                                Background="{ThemeResource SaeotSubtleSurface}"
-                                                BorderBrush="{ThemeResource SaeotCardBorder}">
-                                            <TextBlock x:Name="LblFontSubRulesEmpty" FontSize="12.5" TextWrapping="Wrap"
-                                                       HorizontalAlignment="Center" TextAlignment="Center"
-                                                       Foreground="{ThemeResource SaeotMutedText}" />
-                                        </Border>
-
-                                        <ListView x:Name="ListFontSubRules" SelectionMode="None"
-                                                  IsItemClickEnabled="False" Visibility="Collapsed">
-                                            <ListView.ItemContainerStyle>
-                                                <Style TargetType="ListViewItem">
-                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                                    <Setter Property="Padding" Value="0,0,0,10" />
-                                                    <Setter Property="Margin" Value="0" />
-                                                    <Setter Property="MinHeight" Value="0" />
-                                                    <Setter Property="IsTabStop" Value="False" />
-                                                </Style>
-                                            </ListView.ItemContainerStyle>
-                                        </ListView>
                                     </StackPanel>
                                 </Border>
                                 </StackPanel>
