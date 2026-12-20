@@ -1727,3 +1727,23 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 113/113 PASS · x86 113/113 PASS** (`[Test 9]` Release 채널 베타→정식 전환·Beta 채널 전 채널 최고 버전 선정·`IsChannelSwitch` 캐시 왕복 및 `[Test 10]` 신규 i18n 키 검증 포함 전 항목 통과) |
 | **`.io` 페이지 스크린샷 & i18n 키 정합성 검증** | 라이트/다크 × KO/EN 8종 WinUI 3 캡처 전수 시각 검수 및 `docs-site/app.js` KO/EN I18N 키 100% 일치 검증 통과 |
+
+---
+
+## 72. v1.8.2 언인스톨러 잔여물 완전 제거 · 사용자 설정 삭제 선택/질문 생략 파라미터 · Windows 10 (1809+/22H2) 공식 호환성 수정 (`2026-12-20`)
+
+### 72.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **언인스톨러 잔여물 0% 완전 정리** | ① 부모 `saeot_setup.exe` 실행 중 자식이 `ping -n 4 & rmdir`을 조기 실행해 `saeot_setup.exe`와 `C:\Program Files\saeot`가 영구 잔류하던 경쟁 상태 제거 → 부모 종료 직전 `CWD=%TEMP%` 분리 워커(`SchedulePostExitUninstallCleanup`)로 `saeot_setup.exe` 및 빈 설치 폴더 즉시 삭제 + 잠긴 파일/폴더 FIFO `MOVEFILE_DELAY_UNTIL_REBOOT` 안전망 등록. ② `RestoreNativeWindowsSettings()` 실행 직후 `CleanupSaeotUserDataDirectories()`로 `%ProgramData%\saeot`, `%LOCALAPPDATA%\saeot`, `%TEMP%\saeot-upgrade`까지 누락 없이 정리. ③ `HKCU\Software\Classes\AppUserModelId\saeot.Desktop` 및 `WOW6432Node`(32비트 뷰) 레지스트리·사용자 시작 메뉴 바로가기까지 완전 삭제 | `src/setup/setup_core.h`, `src/setup/setup_core.cpp`, `src/setup/main.cpp`, `src/cli/main.cpp`, `CMakeLists.txt` |
+| **사용자 설정 삭제 여부 확인 & 질문 생략 파라미터** | 대화형 제거(`SetupWindow` `PanelUninstallConfirm` 및 `saeot_cli uninstall`)에 **사용자 설정·로그(`saeot.ini`, `font_sub.ini`, `logs`) 동시 삭제 여부** 선택 단계를 추가(기본 삭제; 체크 해제 시 `.ini` 설정 파일만 보존하고 캐시·로그·빈 폴더 정리). `saeot_setup.exe /UNINSTALL` 및 `saeot_cli uninstall`에 `/DELETE-SETTINGS`(`--delete-settings`·`/PURGE`) / `/KEEP-SETTINGS`(`--keep-settings`·`/KEEP-DATA`) 파라미터를 추가해 전달 시 확인 질문 화면/프롬프트를 생략하고 즉시 결정·실행(`scripts/uninstall.ps1`도 `-DeleteSettings`/`-KeepSettings` 지원) | `src/setup/setup_core.h`, `src/setup/setup_core.cpp`, `src/setup/main.cpp`, `src/ui/SetupWindow.xaml`, `src/ui/SetupWindow.xaml.cpp`, `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`, `scripts/uninstall.ps1` |
+| **Windows 10 (1809+ / 22H2) 공식 호환성 수정** | ① `SaeotWinUI.vcxproj`의 `WindowsTargetPlatformMinVersion`을 `10.0.22000.0`에서 `10.0.17763.0`(Windows 10 1809+)으로 하향. ② `MainWindow`·`SetupWindow`에서 `AppWindowTitleBar::IsCustomizationSupported() == false`(Windows 10)일 때 깨진 확장 타이틀바를 호출하지 않고 네이티브 Windows 10 타이틀바 + 전폭 헤더/콘텐츠 레이아웃으로 자동 폴백. ③ `titlebar_hook.cpp`에 `RtlGetVersion` 기반 `IsWindows11OrNewer()` 가드를 추가해 Windows 10에서 Windows 11 전용 Top Snap Bar 핸드오프 및 `DWMWA_WINDOW_CORNER_PREFERENCE` 호출 방지. ④ `setup-build-env.ps1` 빌드 버전 기준을 Build 17763+로 완화 | `src/ui/SaeotWinUI.vcxproj`, `src/ui/MainWindow.xaml.cpp`, `src/ui/SetupWindow.xaml`, `src/ui/SetupWindow.xaml.cpp`, `src/hook/titlebar_hook.cpp`, `scripts/setup-build-env.ps1` |
+| **문서 · 수동 제거 가이드 · `.io` 사이트 갱신** | 설치 패키지 및 직접 소스 빌드 환경의 **언인스톨러 없는 100% 수동 완전 제거 가이드**(태스크 스케줄러·`native_registry_backup.ini` 원본 복원·레지스트리·설치/빌드/소스 삭제), 신규 `/DELETE-SETTINGS`·`/KEEP-SETTINGS` 플래그, Windows 10/11 지원 사양을 문서와 공식 `.io` 페이지에 반영 | `README.md`, `README.ko.md`, `FAQ.md`, `docs/04-safety-and-recovery.md`, `docs/05-build-and-deployment.md`, `docs-site/*` |
+
+### 72.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 116/116 PASS · x86 116/116 PASS** (`[Test 10]` `/DELETE-SETTINGS`·`/PURGE`·`/KEEP-SETTINGS`·`/S` 질문 생략 정책 + 격리 `%TEMP%` `CleanupSaeotUserDataDirectories` 삭제/보존 무결성 검증 포함 전 항목 0 실패) |
+| **`.io` 페이지 I18N · 스크립트 구문 검증** | `docs-site/app.js` KO/EN 키 100% 일치 및 수동 제거 PowerShell 스크립트 구문 오류 0건 검증 |

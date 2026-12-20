@@ -18,17 +18,44 @@ struct PayloadFile {
     std::vector<uint8_t> data;
 };
 
-struct SetupOptions {
-    bool         silent            = false;
-    bool         uninstall         = false;
-    bool         noStart           = false;
-    bool         testVerifyPayload = false;
-    bool         upgradeUi         = false;
-    bool         upgradeCli        = false;
-    std::wstring installDir;
-    std::wstring stageDir;      // Pre-extracted staging directory passed from saeot_setup.exe bootstrapper
-    std::wstring setupExePath;  // Path to the original elevated saeot_setup.exe to copy into installDir
+enum class UninstallUserDataPolicy : uint8_t {
+    Ask    = 0, // Interactive GUI/CLI prompts user whether to delete settings & logs
+    Delete = 1, // Immediately delete user settings & logs (saeot.ini, font_sub.ini, logs) and skip prompt
+    Keep   = 2, // Immediately keep user settings (saeot.ini, font_sub.ini) and skip prompt
 };
+
+struct SetupOptions {
+    bool                    silent            = false;
+    bool                    uninstall         = false;
+    bool                    noStart           = false;
+    bool                    testVerifyPayload = false;
+    bool                    upgradeUi         = false;
+    bool                    upgradeCli        = false;
+    UninstallUserDataPolicy userDataPolicy    = UninstallUserDataPolicy::Ask;
+    std::wstring            installDir;
+    std::wstring            stageDir;      // Pre-extracted staging directory passed from saeot_setup.exe bootstrapper
+    std::wstring            setupExePath;  // Path to the original elevated saeot_setup.exe to copy into installDir
+};
+
+struct UninstallCleanupReport {
+    bool deletedUserSettings = true;
+    bool anyFileLocked       = false;
+    bool rebootRecommended   = false;
+};
+
+// Returns true when an uninstall invocation should bypass the interactive confirmation prompt
+// (silent mode OR explicit /DELETE-SETTINGS / /KEEP-SETTINGS CLI flag).
+inline bool ShouldSkipUninstallConfirmPrompt(const SetupOptions& opts) noexcept {
+    return opts.silent || opts.userDataPolicy != UninstallUserDataPolicy::Ask;
+}
+
+// Resolves whether user settings & logs (saeot.ini, font_sub.ini, logs) should be deleted.
+// Silent uninstall defaults to full zero-leftover deletion unless /KEEP-SETTINGS was passed.
+inline bool ResolveDeleteUserSettingsOnUninstall(const SetupOptions& opts) noexcept {
+    if (opts.userDataPolicy == UninstallUserDataPolicy::Keep)   return false;
+    if (opts.userDataPolicy == UninstallUserDataPolicy::Delete) return true;
+    return true;
+}
 
 using SetupProgressCallback = std::function<void(int pct, const std::wstring& message)>;
 
@@ -41,6 +68,20 @@ bool WriteFileHotSwapSafe(const std::wstring& dstPath, const uint8_t* data, size
 bool CopyFileHotSwapSafe(const std::wstring& srcPath, const std::wstring& dstPath);
 bool CopyDirectoryRecursive(const std::wstring& srcDir, const std::wstring& dstDir, std::wstring& outErr);
 void DeleteDirectoryRecursiveBestEffort(const std::wstring& dirPath);
+
+// Cleans saeot caches, temp upgrade directory, and (when deleteUserSettings=true) entire data directories.
+// When deleteUserSettings=false, preserves ONLY saeot.ini and font_sub.ini while removing all caches, logs,
+// symbol font mirrors, and runtime state files (and removes now-empty data directories cleanly).
+void CleanupSaeotUserDataDirectories(
+    const std::wstring& progDataDir,
+    const std::wstring& localDataDir,
+    const std::wstring& tempUpgradeDir,
+    bool deleteUserSettings,
+    bool* outAnyLocked = nullptr);
+
+// Spawns a detached cmd.exe self-cleanup worker running with CWD=%TEMP% right before saeot_setup.exe exits,
+// removing saeot_setup.exe (only if inside installDir) and empty installDir without handle lock races.
+void SchedulePostExitUninstallCleanup(const std::wstring& selfExePath, const std::wstring& installDir);
 
 // Parses setup CLI arguments (supporting both direct saeot_setup.exe and forwarded --setup-wizard flags).
 SetupOptions ParseSetupCommandLine(int argc, wchar_t** argv);
@@ -68,12 +109,13 @@ bool PerformSystemInstall(
     const SetupProgressCallback& onProgress,
     std::wstring& outErr);
 
-// Full System Uninstall (runs saeot_cli uninstall, removes metadata/PATH/shortcuts, removes installDir).
+// Full System Uninstall (runs saeot_cli uninstall, removes metadata/PATH/shortcuts, cleans data dirs & installDir).
 bool PerformSystemUninstall(
     const SetupOptions& opts,
     bool korean,
     const SetupProgressCallback& onProgress,
-    std::wstring& outErr);
+    std::wstring& outErr,
+    UninstallCleanupReport* outReport = nullptr);
 
 // Modern Windows 11 folder picker (IFileOpenDialog, FOS_PICKFOLDERS).
 std::wstring BrowseForFolder(HWND owner, const std::wstring& initialDir);

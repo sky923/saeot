@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 1.8.1 LANGUAGES C CXX)
+project(saeot VERSION 1.8.2 LANGUAGES C CXX)
 
 set(SAEOT_FULL_VERSION "${PROJECT_VERSION}" CACHE STRING "Full SemVer version string (e.g. 1.5.0 or 1.5.1-beta.1)")
 set(SAEOT_BUILD_CHANNEL "" CACHE STRING "Build channel: release (master/stable) or beta (develop/unstable)")
@@ -195,7 +195,7 @@ endif()
 add_executable(saeot_cli
     src/cli/main.cpp
 )
-target_link_libraries(saeot_cli PRIVATE saeot_updater saeot_common user32 advapi32)
+target_link_libraries(saeot_cli PRIVATE saeot_setup_core saeot_updater saeot_common user32 advapi32)
 
 add_executable(saeot_setup WIN32
     src/setup/main.cpp

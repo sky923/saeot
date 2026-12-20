@@ -441,8 +441,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.saved_off"]           = L"비활성화됨 — 활성화 체크박스를 켜고 [저장 및 적용]을 누르면 적용됩니다.";
 
     // CLI
-    m["cli.banner"]             = L"  새옷 (saeot) v%s [%s] — Windows 11용 macOS 폰트 & 컬러 이모지 컨트롤러";
-    m["cli.priv.admin"]         = L"[관리자 권한] — 전체 Windows 11 UI 적용 및 최고 권한 설치 가능";
+    m["cli.banner"]             = L"  새옷 (saeot) v%s [%s] — Windows 10/11용 macOS 폰트 & 컬러 이모지 컨트롤러";
+    m["cli.priv.admin"]         = L"[관리자 권한] — 전체 Windows UI 적용 및 최고 권한 설치 가능";
     m["cli.priv.user"]          = L"[일반 사용자 권한] — 일반 앱 제어 가능 (전체 UI/자동 시작 등록은 관리자 권한 권장)";
     m["cli.priv.line"]          = L"  현재 터미널 권한: %s\n";
     m["cli.usage.cmds"]         =
@@ -471,7 +471,8 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli stop              새옷 완전 중지 및 Windows 기본 복구      [일반 / 관리자 앱 중지 시 관리자]\n"
         L"\n[설치 / 제거 (부팅 시 자동 실행)]\n"
         L"  saeot_cli install           부팅 시 자동 실행 등록 + 즉시 시작       [★ 관리자 권한 권장]\n"
-        L"  saeot_cli uninstall         자동 실행 해제 + 완전 중지 + 순정 복구   [★ 관리자 권한 권장]\n"
+        L"  saeot_cli uninstall [--delete-settings|--keep-settings]\n"
+        L"                              자동 실행 해제 + 중지 + 순정 복구        [★ 관리자 권한 권장]\n"
         L"\n[사용자 약관 및 긴급 복구 안내]\n"
         L"  • 본 프로그램을 설치·실행·사용하는 경우 현재 채널(정식/베타)의 사용자 약관\n"
         L"    ('saeot_cli terms')에 암묵적으로 동의한 것으로 간주됩니다.\n"
@@ -554,7 +555,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.msg.install_hkcu"]   = L"[saeot] 일반 권한 자동 실행 등록 완료 (HKCU\\Run).\n";
     m["cli.msg.install_done"]   = L"[saeot] ● 설치 및 시작 완료! 트레이 아이콘이 초록색이면 활성화 상태입니다. (긴급 복구: Ctrl+Alt+Shift+F12)\n";
     m["cli.msg.uninstall_user"] = L"[권한 안내] 일반 권한으로 제거 중입니다. 관리자 자동 실행 작업 삭제는 관리자 PowerShell 실행을 권장합니다.\n";
-    m["cli.msg.uninstall_done"] = L"[saeot] ✓ 완전 제거 및 Windows 11 기본 폰트 복원 완료.\n";
+    m["cli.msg.uninstall_done"] = L"[saeot] ✓ 완전 제거 및 Windows 순정 폰트 복원 완료.\n";
     m["cli.msg.busy"]           = L"[안내] 다른 새옷 작업이 진행 중이어서 대기 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.\n";
     m["cli.msg.upgrade_busy"]   = L"[안내] 이미 다른 새옷 업그레이드 또는 설치가 진행 중입니다. 완료 후 다시 시도해 주세요.\n";
     m["cli.msg.unknown_cmd"]    = L"[오류] 알 수 없는 명령어 '%s'. 'saeot_cli help'로 사용법을 확인하세요.\n";
@@ -972,8 +973,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.saved_off"]           = L"Disabled — check the enable box and click [Save & Apply] to activate.";
 
     // CLI
-    m["cli.banner"]             = L"  saeot (새옷) v%s [%s] — macOS Font Rendering & Color Emoji Controller for Windows 11";
-    m["cli.priv.admin"]         = L"[Administrator] — Full Windows 11 UI coverage & elevated startup install available";
+    m["cli.banner"]             = L"  saeot (새옷) v%s [%s] — macOS Font Rendering & Color Emoji Controller for Windows 10/11";
+    m["cli.priv.admin"]         = L"[Administrator] — Full Windows UI coverage & elevated startup install available";
     m["cli.priv.user"]          = L"[Standard User] — Desktop app control ready (Admin recommended for WinUI/UWP & install)";
     m["cli.priv.line"]          = L"  Terminal Privilege: %s\n";
     m["cli.usage.cmds"]         =
@@ -1002,7 +1003,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli stop              Stop saeot completely & restore native   [User / Admin if elevated]\n"
         L"\n[Install / Uninstall (Auto-Start)]\n"
         L"  saeot_cli install           Register startup task & start            [★ Admin Recommended]\n"
-        L"  saeot_cli uninstall         Remove startup task & restore native     [★ Admin Recommended]\n"
+        L"  saeot_cli uninstall [--delete-settings|--keep-settings]\n"
+        L"                              Remove startup task & restore native     [★ Admin Recommended]\n"
         L"\n[User Terms & Recovery]\n"
         L"  • Installing, running, or using saeot implies acceptance of the User Terms for\n"
         L"    your build channel (Release/Beta) — run 'saeot_cli terms' to read.\n"
@@ -1085,7 +1087,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.msg.install_hkcu"]   = L"[saeot] Registered user startup entry (HKCU\\Run).\n";
     m["cli.msg.install_done"]   = L"[saeot] ● Installed & started! Green tray icon means active. (Emergency Revert: Ctrl+Alt+Shift+F12)\n";
     m["cli.msg.uninstall_user"] = L"[Privilege Note] Uninstalling as Standard User. Run as Admin to remove elevated scheduled tasks.\n";
-    m["cli.msg.uninstall_done"] = L"[saeot] ✓ Uninstalled completely and restored Windows 11 native fonts.\n";
+    m["cli.msg.uninstall_done"] = L"[saeot] ✓ Uninstalled completely and restored native Windows fonts.\n";
     m["cli.msg.busy"]           = L"[Busy] Another saeot operation is currently in progress. Please try again in a moment.\n";
     m["cli.msg.upgrade_busy"]   = L"[Busy] Another saeot upgrade or installation is already in progress. Please wait for it to finish.\n";
     m["cli.msg.unknown_cmd"]    = L"[Error] Unknown command '%s'. Run 'saeot_cli help' for usage.\n";

@@ -1,8 +1,8 @@
 ﻿<#
 .SYNOPSIS
-    새옷 (saeot) Windows 11 빌드 환경 자동 점검 및 구성 스크립트 (x86 / x64 / ARM64)
+    새옷 (saeot) Windows 10/11 빌드 환경 자동 점검 및 구성 스크립트 (x86 / x64 / ARM64)
 .DESCRIPTION
-    소스코드를 clone한 사용자가 Windows 11 이상 환경에서 x86, x64, ARM64 전체 아키텍처를
+    소스코드를 clone한 사용자가 Windows 10 (1809+) / Windows 11 환경에서 x86, x64, ARM64 전체 아키텍처를
     바로 빌드할 수 있도록 필수 도구(Visual Studio MSVC x64/x86/ARM64, Windows 11 SDK,
     CMake, Ninja, Git)를 점검하고 누락된 항목 설치를 안내하거나 자동 설치합니다.
 .PARAMETER InstallMissing
@@ -17,14 +17,14 @@ param(
 $ErrorActionPreference = "Stop"
 
 Write-Host "========================================================================" -ForegroundColor Cyan
-Write-Host "  새옷 (saeot) — Windows 11 빌드 환경 점검 (x86 / x64 / ARM64)" -ForegroundColor Cyan
+Write-Host "  새옷 (saeot) — Windows 10/11 빌드 환경 점검 (x86 / x64 / ARM64)" -ForegroundColor Cyan
 Write-Host "========================================================================" -ForegroundColor Cyan
 
-# 1. Windows 11 OS Check
+# 1. Windows 10 (1809+) / Windows 11 OS Check
 $osVer = [System.Environment]::OSVersion.Version
 Write-Host "[OS] Windows $($osVer.Major).$($osVer.Minor) Build $($osVer.Build)" -ForegroundColor White
-if ($osVer.Build -lt 22000) {
-    Write-Host "  [경고] Windows 11 (Build 22000+) 환경이 권장됩니다." -ForegroundColor Yellow
+if ($osVer.Build -lt 17763) {
+    Write-Host "  [경고] Windows 10 1809 (Build 17763+) 또는 Windows 11 환경이 필요합니다." -ForegroundColor Yellow
 }
 
 # 2. Check Git, CMake, Ninja

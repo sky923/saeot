@@ -85,10 +85,20 @@ SetupWindow::~SetupWindow() {
 }
 
 void SetupWindow::ConfigureChrome() {
-    ExtendsContentIntoTitleBar(true);
-    SetTitleBar(SetupTitleBar());
-
     auto appWin = AppWindow();
+    const bool customTitleBarSupported = AppWindowTitleBar::IsCustomizationSupported();
+    if (customTitleBarSupported) {
+        ExtendsContentIntoTitleBar(true);
+        SetTitleBar(SetupTitleBar());
+    } else {
+        // Windows 10 (1809-22H2): keep native Windows 10 titlebar & collapse custom bar row
+        SetupTitleBar().Visibility(Visibility::Collapsed);
+        if (SetupRootGrid().RowDefinitions().Size() > 0) {
+            SetupRootGrid().RowDefinitions().GetAt(0).Height(GridLength{ 0.0, GridUnitType::Pixel });
+        }
+        BrandHeaderBanner().Margin(Thickness{ 20.0, 14.0, 20.0, 0.0 });
+    }
+
     const std::wstring icoPath = EnsureCachedBrandIconFile();
     if (!icoPath.empty()) {
         appWin.SetIcon(W2H(icoPath));
@@ -96,7 +106,7 @@ void SetupWindow::ConfigureChrome() {
 
     const bool dark = QuerySystemAppsDarkMode();
     ApplyTitlebarDarkMode(m_hwnd, dark);
-    if (AppWindowTitleBar::IsCustomizationSupported()) {
+    if (customTitleBarSupported) {
         auto tb = appWin.TitleBar();
         tb.ButtonBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
         tb.ButtonInactiveBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
@@ -156,7 +166,7 @@ void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void
     LblWindowTitle().Text(W2H(winTitle));
 
     LblHeaderTitle().Text(W2H(m_opts.uninstall
-        ? (m_korean ? L"새옷 (saeot) 시스템 제거" : L"Uninstall saeot from Windows 11")
+        ? (m_korean ? L"새옷 (saeot) 시스템 제거" : L"Uninstall saeot from Windows")
         : (m_korean ? (std::wstring(L"새옷 (saeot) v") + kAppVersionW + L" 설치")
                     : (std::wstring(L"Install saeot v") + kAppVersionW))));
 
@@ -188,11 +198,17 @@ void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void
     LblUninstTitle().Text(W2H(m_korean ? L"새옷 (saeot)을 시스템에서 제거하시겠습니까?" : L"Uninstall saeot from this PC?"));
     LblUninstBody().Text(W2H(m_korean
         ? (L"설치 위치: " + m_opts.installDir + L"\n\n"
-           L"제거를 진행하면 백그라운드 엔진을 종료하고 Windows 11 순정 ClearType/폰트 설정으로 완전히 복원한 뒤 "
-           L"프로그램 파일, PATH, 시작 메뉴 바로가기 및 등록 정보를 정리합니다.")
+           L"제거를 진행하면 백그라운드 엔진을 종료하고 Windows 순정 ClearType/폰트 설정으로 완전히 복원한 뒤 "
+           L"프로그램 파일, 캐시, PATH, 시작 메뉴 바로가기 및 등록 정보를 정리합니다.")
         : (L"Install Location: " + m_opts.installDir + L"\n\n"
-           L"Uninstalling stops the background engine, restores native Windows 11 ClearType/font settings, "
-           L"and removes installed files, PATH entry, shortcuts, and registry metadata.")));
+           L"Uninstalling stops the background engine, restores native Windows ClearType/font settings, "
+           L"and removes installed files, caches, PATH entry, shortcuts, and registry metadata.")));
+    SetCheckBoxLabel(ChkUninstallDeleteSettings(), m_korean
+        ? L"사용자 설정 및 로그 파일도 함께 삭제 (saeot.ini, font_sub.ini, logs)"
+        : L"Also delete user settings and logs (saeot.ini, font_sub.ini, logs)");
+    LblUninstDataNote().Text(W2H(m_korean
+        ? L"체크 해제 시 개인 설정 파일(saeot.ini, font_sub.ini)만 남겨두고 프로그램·캐시·레지스트리는 모두 삭제합니다."
+        : L"Uncheck to keep your settings (saeot.ini, font_sub.ini) for future reinstall while removing all program files, caches, and registry entries."));
 
     SetSetupButtonLabel(BtnBack(),   m_korean ? L"< 이전" : L"< Back");
     SetSetupButtonLabel(BtnCancel(), m_korean ? L"취소" : L"Cancel");
@@ -208,8 +224,16 @@ void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void
         UpdateStepUi();
         StartSetupWorker();
     } else if (m_opts.uninstall) {
-        m_step = 3;
-        UpdateStepUi();
+        if (ShouldSkipUninstallConfirmPrompt(m_opts)) {
+            // /DELETE-SETTINGS or /KEEP-SETTINGS decided policy upfront -> bypass confirmation step immediately!
+            m_step = 2;
+            UpdateStepUi();
+            StartSetupWorker();
+        } else {
+            ChkUninstallDeleteSettings().IsChecked(true);
+            m_step = 3;
+            UpdateStepUi();
+        }
     } else {
         m_step = 0;
         ChkAgreeTerms().IsChecked(false);
@@ -344,6 +368,11 @@ void SetupWindow::OnNextClick(IInspectable const&, RoutedEventArgs const&) {
     }
 
     if (m_step == 3) {
+        const bool deleteSettings = ChkUninstallDeleteSettings().IsChecked() &&
+                                    ChkUninstallDeleteSettings().IsChecked().GetBoolean();
+        m_opts.userDataPolicy = deleteSettings
+            ? UninstallUserDataPolicy::Delete
+            : UninstallUserDataPolicy::Keep;
         m_step = 2;
         UpdateStepUi();
         StartSetupWorker();
@@ -389,12 +418,13 @@ void SetupWindow::StartSetupWorker() {
         };
 
         std::wstring err;
+        UninstallCleanupReport cleanupRpt{};
         bool ok = optsCopy.uninstall
-            ? PerformSystemUninstall(optsCopy, korean, onProgress, err)
+            ? PerformSystemUninstall(optsCopy, korean, onProgress, err, &cleanupRpt)
             : PerformSystemInstall(optsCopy, korean, onProgress, err);
 
         if (!m_closing.load() && disp) {
-            disp.TryEnqueue([this, ok, err = std::move(err)]() {
+            disp.TryEnqueue([this, ok, err = std::move(err), cleanupRpt]() {
                 if (m_closing.load()) return;
                 m_working   = false;
                 m_completed = true;
@@ -417,11 +447,25 @@ void SetupWindow::StartSetupWorker() {
                     SetupResultBar().Title(W2H(m_opts.uninstall
                         ? (m_korean ? L"제거 완료" : L"Uninstall Complete")
                         : (m_korean ? L"설치 완료" : L"Installation Complete")));
-                    SetupResultBar().Message(W2H(m_opts.uninstall
-                        ? (m_korean ? L"새옷 (saeot)이 깔끔하게 제거되었으며 Windows 11 순정 폰트 설정으로 복원되었습니다."
-                                    : L"saeot was uninstalled cleanly and native Windows 11 rendering has been restored.")
-                        : (m_korean ? (L"새옷 (saeot)이 성공적으로 설치되었습니다: " + m_opts.installDir)
-                                    : (L"saeot has been installed cleanly to: " + m_opts.installDir))));
+                    if (m_opts.uninstall) {
+                        std::wstring doneMsg = m_korean
+                            ? (cleanupRpt.deletedUserSettings
+                                ? L"새옷 (saeot)과 사용자 설정·로그가 모두 깔끔하게 제거되었으며 Windows 순정 폰트 설정으로 복원되었습니다."
+                                : L"새옷 (saeot)이 깔끔하게 제거되었으며 Windows 순정 폰트 설정으로 복원되었습니다. (사용자 설정 파일 saeot.ini / font_sub.ini 보존)")
+                            : (cleanupRpt.deletedUserSettings
+                                ? L"saeot and all user settings/logs were uninstalled cleanly and native Windows rendering has been restored."
+                                : L"saeot was uninstalled cleanly and native Windows rendering has been restored. (User settings saeot.ini / font_sub.ini kept)");
+                        if (cleanupRpt.rebootRecommended) {
+                            doneMsg += m_korean
+                                ? L"\n일부 실행 중인 앱이 사용하던 훅 파일은 다음 Windows 재부팅 시 자동으로 완전 삭제됩니다."
+                                : L"\nSome hook files in use by open apps are scheduled for automatic removal on the next Windows reboot.";
+                        }
+                        SetupResultBar().Message(W2H(doneMsg));
+                    } else {
+                        SetupResultBar().Message(W2H(m_korean
+                            ? (L"새옷 (saeot)이 성공적으로 설치되었습니다: " + m_opts.installDir)
+                            : (L"saeot has been installed cleanly to: " + m_opts.installDir)));
+                    }
                 } else {
                     SetupResultBar().Severity(InfoBarSeverity::Error);
                     SetupResultBar().Title(W2H(m_korean ? L"오류가 발생했습니다" : L"Setup Failed"));

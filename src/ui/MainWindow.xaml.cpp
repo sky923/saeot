@@ -252,7 +252,12 @@ void MainWindow::ConfigureWindowChrome() {
     if (AppWindowTitleBar::IsCustomizationSupported()) {
         appWin.TitleBar().ExtendsContentIntoTitleBar(true);
     } else {
-        ExtendsContentIntoTitleBar(true);
+        // Windows 10 (1809-22H2): AppWindowTitleBar customization is not supported.
+        // Keep native Windows 10 titlebar for reliable window dragging & caption buttons,
+        // and let AppTitleBar act as a clean full-width status/action header strip.
+        if (auto bar = AppTitleBar()) {
+            bar.Padding(Thickness{ 14.0, 0.0, 14.0, 0.0 });
+        }
     }
     const std::wstring icoPath = EnsureCachedBrandIconFile();
     if (!icoPath.empty()) {

@@ -58,17 +58,18 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 방식 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 관리자 설치** | `saeot-v1.8.1-win11-x64-setup.exe` | UAC 관리자 승격 → **사용자 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 |
-| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.8.1-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 사용자 약관 및 자동 동의 상태를 화면에 표시 |
-| **설치 경로 지정** | `saeot-v1.8.1-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
+| **대화형 관리자 설치** | `saeot-v1.8.2-win11-x64-setup.exe` | UAC 관리자 승격 → **사용자 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 (Windows 10 1809+/22H2 · Windows 11 지원) |
+| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.8.2-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 사용자 약관 및 자동 동의 상태를 화면에 표시 |
+| **설치 경로 지정** | `saeot-v1.8.2-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
 | **폰트 교체 (Font Substitution)** | 설정 창 **폰트 교체** 탭 / `saeot_cli fontsub` | 공통 스타일(`Sans-serif`/`Serif`/`Fixed-width`) 및 다중 원본→단일 대상(N:1) 런타임 치환 조회·편집(`%ProgramData%\saeot\font_sub.ini` UTF-8) |
 | **업데이트 채널 & 자동 업그레이드** | 설정 창 **업데이트 채널** / `saeot_cli channel <release\|beta>` · `update` · `upgrade` | `release`(기본: `master` 안정 버전만 업데이트) / `beta`(`release`+`beta` 중 최고 SemVer 리비전 업데이트). 트레이 메뉴는 실제 업데이트 존재 시에만 표시, 설정 창 오픈·CLI 실행 시 현재 채널의 업데이트 자동 안내 |
 | **UI 다크모드 · 테마 설정** | 설정 창 **UI 테마** / `saeot_cli theme <auto\|light\|dark>` | 환경설정 패널·서브 다이얼로그·트레이 메뉴 시스템 다크모드 자동 추적(`auto`/`system`) 또는 `light`·`dark` 즉시 전환 |
 | **크로미움 보강 모드** | 설정 창 **크로미움 보강** / `saeot_cli chromium-boost <off\|hanja\|all>` | `off`(기본: 라이트/다크 균형 + 순수 무힌팅 미러), `hanja`(한자 글리프만 광학 획 보강, 한글·가나·영문 순정 균형), `all`(전역 감마/대비 보강) 선택 |
-| **시스템 패키지 제거** | `saeot_setup.exe /UNINSTALL` *(또는 Windows 설정 → 앱 제거)* | `saeot_cli uninstall` 실행 후 설치 파일·레지스트리·PATH·시작 메뉴 정리 |
+| **시스템 패키지 제거 (대화형)** | `saeot_setup.exe /UNINSTALL` *(또는 Windows 설정 → 앱 제거)* | 확인 화면에서 **사용자 설정·로그(`saeot.ini`, `font_sub.ini`, `logs`) 동시 삭제 여부**를 선택 후 엔진·작업·캐시·레지스트리(`AppUserModelId` 포함)·`saeot_setup.exe`·설치 폴더까지 잔여물 없이 정리 |
+| **시스템 패키지 제거 (질문 생략 · 자동화)** | `saeot_setup.exe /UNINSTALL /DELETE-SETTINGS` · `/KEEP-SETTINGS` *(또는 `/S` 병용)* | `/DELETE-SETTINGS`(`/PURGE`) 또는 `/KEEP-SETTINGS`(`/KEEP-DATA`) 지정 시 확인 질문 단계를 건너뛰고 즉시 선택한 정책대로 제거 수행 (`/S` 기본은 설정 포함 전체 삭제) |
 | **CLI 자동 시작 설치** | `saeot_cli install` | Task Scheduler(`/RL HIGHEST`) 자동 시작 등록 및 엔진·트레이 시작 |
-| **CLI 완전 제거 · 순정 복구** | `saeot_cli uninstall` | 자동 시작 해제, 프로세스 중지 및 Windows 11 순정 폰트 설정 복원 |
-| **언인스톨러 없이 수동 제거** | [7단계 수동 완전 제거 가이드](04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-한-땀-한-땀-수동-언인스톨-가이드) | 언인스톨러·`saeot_cli` 없이 Windows 기본 도구만으로 100% 수동 제거 |
+| **CLI 완전 제거 · 순정 복구** | `saeot_cli uninstall` *(`--delete-settings` \| `--keep-settings` \| `-y`)* | 자동 시작 해제, 프로세스 중지, Windows 순정 폰트 복원 및 캐시·데이터 정리(플래그 지정 시 설정 삭제 질문 생략) |
+| **언인스톨러 없이 수동 제거** | [수동 완전 제거 가이드 (설치 · 직접 빌드 공통)](04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-설치-패키지--직접-빌드-등록-공통) | 언인스톨러·`saeot_cli` 없이 태스크 스케줄러·레지스트리 원본 복원 및 설치 폴더·빌드 산출물(`build/`·`dist/`)·소스코드 완전 삭제 |
 
 ---
 
@@ -94,4 +95,4 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | **업데이트 후 기존 실행 앱 미반영** | 업그레이드 완료 직후 표시되는 **재시작 필요 프로세스 목록**의 앱을 재시작하면 최신 훅 DLL이 즉시 적용됨 (`saeot_setup.exe`가 잠긴 DLL을 `.old.*`로 안전 핫스왑) |
 | **특정 앱 텍스트 이상 또는 제외 필요** | `%ProgramData%\saeot\saeot.ini` `[ExcludeProcesses]`에 `app.exe=1` 추가 |
 | **오류 원인 확인 및 로그 정리** | 설정 창 **[진단 로그...]** 전용 창에서 쉬운 오류 코드 해설 확인 및 초기화 (`%ProgramData%\saeot\logs\saeot_errors.jsonl`) |
-| **즉시 Windows 순정 복구 / 수동 제거** | `Ctrl + Alt + Shift + F12`, `saeot_cli uninstall`, Windows 설정 → 앱 제거, 또는 [언인스톨러 없는 7단계 수동 제거 가이드](04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-한-땀-한-땀-수동-언인스톨-가이드) |
+| **즉시 Windows 순정 복구 / 수동 제거** | `Ctrl + Alt + Shift + F12`, `saeot_cli uninstall`, Windows 설정 → 앱 제거, 또는 [언인스톨러 없는 수동 완전 제거 가이드 (설치 · 직접 빌드 공통)](04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-설치-패키지--직접-빌드-등록-공통) |

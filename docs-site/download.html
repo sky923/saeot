@@ -44,7 +44,7 @@
     <section class="page-hero">
       <div class="container">
         <div class="page-hero-top">
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v1.8.1</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v1.8.2</span>
           <a class="badge badge-green" id="heroStarPill" href="https://github.com/sky923/saeot/stargazers" target="_blank" rel="noopener">★ — Stars</a>
         </div>
         <h1 data-i18n="dl.hero.t">관리자 설치 패키지 및 소스 빌드</h1>
@@ -68,7 +68,7 @@
             </div>
             <h3>saeot (x64 + WoW64 x86)</h3>
             <p data-i18n="dl.x64.d">일반 Intel/AMD 64비트 Windows 11 PC용 통합 패키지입니다. 32비트 앱 지원 헬퍼(WoW64)가 포함됩니다.</p>
-            <div class="dl-meta" id="meta-x64">saeot-v1.8.1-win11-x64-setup.exe</div>
+            <div class="dl-meta" id="meta-x64">saeot-v1.8.2-win11-x64-setup.exe</div>
             <a id="link-x64" class="btn btn-primary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
           </article>
 
@@ -76,7 +76,7 @@
             <div class="dl-arch"><span>Windows 11 · ARM64</span></div>
             <h3>saeot (ARM64 Native)</h3>
             <p data-i18n="dl.arm64.d">Snapdragon X, Surface Pro 등 Windows 11 on ARM 기기용 네이티브 인라인 훅 패키지입니다.</p>
-            <div class="dl-meta" id="meta-arm64">saeot-v1.8.1-win11-arm64-setup.exe</div>
+            <div class="dl-meta" id="meta-arm64">saeot-v1.8.2-win11-arm64-setup.exe</div>
             <a id="link-arm64" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
           </article>
 
@@ -84,7 +84,7 @@
             <div class="dl-arch"><span>Windows 11 · x86</span></div>
             <h3>saeot (32-bit x86)</h3>
             <p data-i18n="dl.x86.d">32비트 전용 테스트나 특수 레거시 환경 검증을 위한 단독 x86 바이너리 패키지입니다.</p>
-            <div class="dl-meta" id="meta-x86">saeot-v1.8.1-win11-x86-setup.exe</div>
+            <div class="dl-meta" id="meta-x86">saeot-v1.8.2-win11-x86-setup.exe</div>
             <a id="link-x86" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
           </article>
         </div>
@@ -115,18 +115,23 @@
               <span>PowerShell — Installer &amp; saeot_cli Install / Uninstall</span>
               <button class="copy-btn" type="button" data-copy-target="codeCli" data-i18n="dl.copy">복사</button>
             </div>
-            <pre><code id="codeCli"># 1. 관리자 설치 패키지 (약관 동의 · 경로 지정 · 기본: C:\Program Files\saeot)
-.\saeot-v1.8.1-win11-x64-setup.exe
+            <pre><code id="codeCli"># 1. 관리자 설치 패키지 (Windows 10 1809+ / Windows 11 · 기본: C:\Program Files\saeot)
+.\saeot-v1.8.2-win11-x64-setup.exe
 
 # 2. 조용한 설치 (약관 자동 동의 + 화면 표시)
-.\saeot-v1.8.1-win11-x64-setup.exe /S
-.\saeot-v1.8.1-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"
+.\saeot-v1.8.2-win11-x64-setup.exe /S
+.\saeot-v1.8.2-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"
 
-# 3. CLI로 업데이트 채널(release|beta) · 업그레이드 · 설치/제거
+# 3. 제거 (확인 창에서 설정 삭제 선택 / 파라미터로 질문 생략 즉시 제거)
+&amp; "C:\Program Files\saeot\saeot_setup.exe" /UNINSTALL
+&amp; "C:\Program Files\saeot\saeot_setup.exe" /UNINSTALL /DELETE-SETTINGS
+&amp; "C:\Program Files\saeot\saeot_setup.exe" /UNINSTALL /KEEP-SETTINGS
+
+# 4. CLI로 업데이트 채널(release|beta) · 업그레이드 · 설치/제거
 saeot_cli channel release
 saeot_cli upgrade
 saeot_cli install
-saeot_cli uninstall</code></pre>
+saeot_cli uninstall --delete-settings   # 또는 --keep-settings</code></pre>
           </div>
 
           <div class="code-shell">
@@ -138,14 +143,14 @@ saeot_cli uninstall</code></pre>
 git clone --recursive https://github.com/sky923/saeot.git
 cd saeot
 
-# 2. Windows 11 빌드 환경 점검
+# 2. Windows 10/11 빌드 환경 점검
 pwsh -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 
 # 3. 전체 아키텍처 Release 빌드 &amp; 관리자 설치 패키지 생성
 pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
   -Config Release -Arch all -Package
 
-# 4. 65항목 핵심 자동화 검증 스위트 실행
+# 4. 핵심 자동화 검증 스위트 실행
 .\dist\saeot_tests.exe</code></pre>
           </div>
         </div>
@@ -180,18 +185,48 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
       </div>
     </section>
 
-    <!-- Manual Uninstall (No Uninstaller) -->
+    <!-- Manual Uninstall (No Uninstaller — Installed & Source-Built) -->
     <section class="section" id="manual-uninstall">
       <div class="container-narrow">
         <div class="section-head">
-          <span class="eyebrow" data-i18n="dl.manual.eyebrow">MANUAL UNINSTALL (NO UNINSTALLER)</span>
-          <h2 data-i18n="dl.manual.title">언인스톨러 없이 직접 한 땀 한 땀 제거하는 방법</h2>
-          <p data-i18n="dl.manual.sub">언인스톨러나 <code>saeot_cli</code>를 전혀 실행하지 않고 Windows 기본 도구(작업 관리자 · 작업 스케줄러 · 레지스트리 편집기 · 탐색기)만으로 100% 수동 제거할 수 있습니다.</p>
+          <span class="eyebrow" data-i18n="dl.manual.eyebrow">MANUAL UNINSTALL (NO UNINSTALLER · INSTALLED OR SOURCE-BUILT)</span>
+          <h2 data-i18n="dl.manual.title">언인스톨러 · CLI 없이 수동으로 완전 제거하는 방법 (설치 · 직접 빌드 공통)</h2>
+          <p data-i18n="dl.manual.sub">설치 패키지로 설치했든 소스코드를 직접 빌드해 <code>saeot_cli install</code>로 등록했든, 언인스톨러나 <code>saeot_cli</code>를 전혀 실행하지 않고 Windows 기본 도구만으로 태스크 스케줄러·레지스트리 원본 복원 및 설치·빌드·소스 폴더까지 100% 삭제할 수 있습니다.</p>
         </div>
 
-        <div class="exp-banner" style="margin-bottom: 24px;">
+        <div class="exp-banner" style="margin-bottom: 20px;">
           <span class="exp-banner-icon" aria-hidden="true">✓</span>
-          <p data-i18n="dl.manual.safe"><strong>안심하고 진행하세요:</strong> 새옷은 <code>C:\Windows\Fonts</code>, <code>gdi32.dll</code>, <code>dwrite.dll</code> 등 Windows 시스템 파일을 단 1바이트도 수정하지 않으며, 커널 드라이버나 Windows SCM 서비스(<code>services.msc</code>)도 설치하지 않습니다.</p>
+          <p data-i18n="dl.manual.safe"><strong>안심하고 진행하세요:</strong> 새옷은 설치 패키지든 직접 빌드든 <code>C:\Windows\Fonts</code>, <code>gdi32.dll</code>, <code>dwrite.dll</code> 등 Windows 시스템 파일을 단 1바이트도 수정하지 않으며, 커널 드라이버나 Windows SCM 서비스(<code>services.msc</code>)도 설치하지 않습니다.</p>
+        </div>
+
+        <!-- Installed vs Source-Built Footprint Table -->
+        <div class="table-wrap" style="margin-bottom: 24px;">
+          <table class="cmp-table">
+            <thead>
+              <tr>
+                <th data-i18n="dl.manual.tbl.h0">변경 / 생성 영역</th>
+                <th data-i18n="dl.manual.tbl.h1">설치 패키지 (setup.exe) 설치</th>
+                <th data-i18n="dl.manual.tbl.h2">직접 소스 빌드 (build.ps1) + 등록</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-i18n="dl.manual.tbl.r1.k"><strong>작업 스케줄러 &amp; Run</strong></td>
+                <td data-i18n="dl.manual.tbl.r1.a"><code>\saeot\SaeotService</code>·<code>SaeotTray</code> → <code>C:\Program Files\saeot\</code></td>
+                <td data-i18n="dl.manual.tbl.r1.b"><code>\saeot\SaeotService</code>·<code>SaeotTray</code>(또는 <code>HKCU\...\Run</code>) → <code>&lt;소스 폴더&gt;\dist\</code></td>
+              </tr>
+              <tr>
+                <td data-i18n="dl.manual.tbl.r2.k"><strong>레지스트리 변경 · 폰트 섀도우</strong></td>
+                <td data-i18n="dl.manual.tbl.r2.a">ClearType·<code>Avalon.Graphics</code>, <code>HKCU\...\Fonts</code>, <code>HKCU\Software\saeot</code>, <code>AppUserModelId</code>, <code>HKLM</code> 설치 메타·<code>Path</code>·시작 메뉴</td>
+                <td data-i18n="dl.manual.tbl.r2.b">ClearType·<code>Avalon.Graphics</code>, <code>HKCU\...\Fonts</code>, <code>HKCU\Software\saeot</code>, <code>AppUserModelId</code> <em>(<code>HKLM</code> 설치 메타는 미생성)</em></td>
+              </tr>
+              <tr>
+                <td data-i18n="dl.manual.tbl.r3.k"><strong>삭제할 폴더 · 산출물</strong></td>
+                <td data-i18n="dl.manual.tbl.r3.a"><code>C:\Program Files\saeot</code> + <code>%ProgramData%\saeot</code> + <code>%LOCALAPPDATA%\saeot</code> + <code>%TEMP%\saeot-*</code></td>
+                <td data-i18n="dl.manual.tbl.r3.b"><code>&lt;소스&gt;\build</code>·<code>dist</code>(또는 <code>&lt;소스&gt;</code> 전체) + <code>%ProgramData%\saeot</code> + <code>%LOCALAPPDATA%\saeot</code> + 선택 NuGet 캐시</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
 
         <div class="terms-stack">
@@ -199,31 +234,31 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
             <span class="term-num">01</span>
             <div>
               <h3 data-i18n="dl.manual.1.t">실행 중인 새옷 프로세스 종료</h3>
-              <p data-i18n="dl.manual.1.d">먼저 <code>Ctrl + Alt + Shift + F12</code>를 눌러 모든 훅을 즉시 패스스루로 전환한 뒤, <strong>작업 관리자</strong>(<code>Ctrl + Shift + Esc</code> → 세부 정보)에서 <code>saeot_svc.exe</code>, <code>saeot_tray.exe</code>, <code>saeot_helper32.exe</code>를 종료합니다. <em>(구버전 흔적이 있으면 <code>winfont_svc.exe</code> · <code>winfont_tray.exe</code> · <code>winfont_helper32.exe</code>도 종료)</em></p>
+              <p data-i18n="dl.manual.1.d">먼저 <code>Ctrl + Alt + Shift + F12</code>를 눌러 모든 훅을 즉시 패스스루로 전환한 뒤, <strong>작업 관리자</strong>(<code>Ctrl + Shift + Esc</code> → 세부 정보)에서 <code>saeot_svc.exe</code>, <code>saeot_tray.exe</code>, <code>saeot_helper32.exe</code>, <code>saeot_setup.exe</code>를 종료합니다. <em>(구버전 흔적이 있으면 <code>winfont_svc.exe</code> · <code>winfont_tray.exe</code> · <code>winfont_helper32.exe</code>도 종료)</em></p>
             </div>
           </article>
 
           <article class="term-card">
             <span class="term-num">02</span>
             <div>
-              <h3 data-i18n="dl.manual.2.t">작업 스케줄러 및 시작 프로그램(자동 실행) 제거</h3>
-              <p data-i18n="dl.manual.2.d"><strong>작업 스케줄러</strong>(<code>Win + R</code> → <code>taskschd.msc</code>)에서 <code>작업 스케줄러 라이브러리 → saeot</code> 폴더의 <code>SaeotService</code>, <code>SaeotTray</code> 작업과 빈 <code>saeot</code> 폴더를 삭제합니다<em>(구버전 <code>WinFont</code> 폴더가 있으면 함께 삭제)</em>. 표준 사용자 모드로 등록했다면 <code>regedit</code>의 <code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>에서도 <code>SaeotService</code> · <code>SaeotTray</code> 값을 삭제하세요.</p>
+              <h3 data-i18n="dl.manual.2.t">태스크 스케줄러 및 시작 프로그램(자동 실행) 제거</h3>
+              <p data-i18n="dl.manual.2.d"><strong>작업 스케줄러</strong>(<code>Win + R</code> → <code>taskschd.msc</code>)에서 <code>작업 스케줄러 라이브러리 → saeot</code> 폴더를 열어 <code>SaeotService</code>(관리자 권한 <code>HIGHEST</code>)와 <code>SaeotTray</code>(표준 권한 <code>LUA</code>) 작업 및 빈 <code>saeot</code> 폴더를 삭제합니다<em>(동작 탭에서 설치 경로인지 <code>&lt;소스 폴더&gt;\dist\</code>인지 확인 가능 · 구버전 <code>WinFont</code> 폴더도 있으면 삭제)</em>. 표준 사용자 권한으로 <code>saeot_cli install</code>을 등록했다면 <code>regedit</code>의 <code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>에서도 <code>SaeotService</code> · <code>SaeotTray</code> 값을 삭제하세요.</p>
             </div>
           </article>
 
           <article class="term-card">
             <span class="term-num">03</span>
             <div>
-              <h3 data-i18n="dl.manual.3.t">사용자 폰트 섀도우 · Saeot Symbols · FontLink 정리</h3>
-              <p data-i18n="dl.manual.3.d"><code>regedit</code>에서 <code>HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts</code>를 열고 <code>Saeot Symbols (TrueType)</code>와 이름에 <code>(saeot)</code>/<code>[saeot]</code> 또는 경로에 <code>\saeot\sym_fonts\</code>·<code>saeot_symbols.ttf</code>가 들어간 값만 삭제합니다<em>(본인이 설치한 일반 폰트는 유지)</em>. 구버전(v1.6.2~v1.6.5) 사용 이력이 있다면 <code>HKLM\...\Fonts</code>의 <code>Saeot Symbols (TrueType)</code>와 <code>HKLM\...\FontLink\SystemLink</code> 내 <code>saeot_symbols.ttf</code> 줄만 제거한 뒤, <code>services.msc</code>에서 <strong>Windows Font Cache Service</strong>(<code>FontCache</code>)를 다시 시작합니다.</p>
+              <h3 data-i18n="dl.manual.3.t">사용자 폰트 섀도우 · Saeot Symbols · FontLink 레지스트리 정리</h3>
+              <p data-i18n="dl.manual.3.d"><code>regedit</code>에서 <code>HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts</code>를 열고 <code>Saeot Symbols (TrueType)</code>와 이름에 <code>(saeot)</code>/<code>[saeot]</code> 또는 경로에 <code>\saeot\sym_fonts\</code>·<code>\saeot\fonts\</code>·<code>saeot_symbols.ttf</code>가 들어간 값만 삭제합니다<em>(본인이 설치한 일반 폰트는 유지)</em>. 구버전(v1.6.2~v1.6.5) 사용 이력이 있다면 <code>HKLM\...\Fonts</code>의 <code>Saeot Symbols (TrueType)</code>와 <code>HKLM\...\FontLink\SystemLink</code> 내 <code>saeot_symbols.ttf</code> 줄만 제거한 뒤, <code>services.msc</code>에서 <strong>Windows Font Cache Service</strong>(<code>FontCache</code>)를 다시 시작합니다.</p>
             </div>
           </article>
 
           <article class="term-card">
             <span class="term-num">04</span>
             <div>
-              <h3 data-i18n="dl.manual.4.t">ClearType 및 DirectWrite (Avalon.Graphics) 순정 복원</h3>
-              <p data-i18n="dl.manual.4.d"><strong>가장 간단한 방법:</strong> <code>Win + R</code> → <code>cttune</code>(ClearType 텍스트 튜너)을 실행해 마법사를 완료하면 Windows가 기본값을 자동 복원합니다. 직접 복원하려면 삭제 전 <code>%LOCALAPPDATA%\saeot\native_registry_backup.ini</code>의 원본 백업 값을 확인해 <code>HKCU\Control Panel\Desktop</code>(<code>FontSmoothing="2"</code>, <code>FontSmoothingType=2</code>, <code>FontSmoothingGamma=1200</code>, <code>FontSmoothingOrientation=1</code>)과 <code>HKCU\Software\Microsoft\Avalon.Graphics\DISPLAY*</code>의 6개 값(<code>GammaLevel</code>, <code>EnhancedContrastLevel</code>, <code>GrayscaleEnhancedContrastLevel</code>, <code>ClearTypeLevel</code>, <code>PixelStructure</code>, <code>TextContrastLevel</code>)을 복원하거나 삭제하세요.</p>
+              <h3 data-i18n="dl.manual.4.t">ClearType 및 DirectWrite (Avalon.Graphics) 원본 레지스트리 복원</h3>
+              <p data-i18n="dl.manual.4.d"><strong>가장 간단한 방법:</strong> <code>Win + R</code> → <code>cttune</code>(ClearType 텍스트 튜너)을 실행해 마법사를 완료하면 Windows가 기본값을 자동 복원합니다. <strong>정확한 원본 백업 복원:</strong> 7단계에서 폴더를 삭제하기 전에 <code>%LOCALAPPDATA%\saeot\native_registry_backup.ini</code>(또는 <code>%ProgramData%\saeot\</code>)의 <code>[Desktop]</code>과 <code>[Avalon_DISPLAY*]</code>를 확인해 <code>HKCU\Control Panel\Desktop</code>(<code>FontSmoothing="2"</code>, <code>FontSmoothingType=2</code>, <code>FontSmoothingGamma=1200</code> — 반드시 <code>1000~2200</code> 유지, <code>FontSmoothingOrientation=1</code>)을 복원하고, <code>HKCU\Software\Microsoft\Avalon.Graphics\DISPLAY*</code>의 6개 값(<code>GammaLevel</code>, <code>EnhancedContrastLevel</code>, <code>GrayscaleEnhancedContrastLevel</code>, <code>ClearTypeLevel</code>, <code>PixelStructure</code>, <code>TextContrastLevel</code>)을 <code>Existed=1</code>이면 원본으로 복원, <code>Existed=0</code>이면 삭제하세요.</p>
             </div>
           </article>
 
@@ -238,33 +273,35 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
           <article class="term-card">
             <span class="term-num">06</span>
             <div>
-              <h3 data-i18n="dl.manual.6.t">설치 레지스트리 · 알림 ID · 시스템 PATH · 시작 메뉴 바로가기 삭제</h3>
-              <p data-i18n="dl.manual.6.d"><code>regedit</code>에서 <code>HKLM\SOFTWARE\saeot</code>, <code>HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\saeot</code>, <code>HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\saeot_cli.exe</code>, <code>HKCU\Software\saeot</code>, <code>HKCU\Software\Classes\AppUserModelId\saeot.Desktop</code> 키를 삭제합니다. 이어 <code>sysdm.cpl</code> → 고급 → 환경 변수의 시스템 <code>Path</code>에서 <code>C:\Program Files\saeot</code> 항목을 제거하고, 시작 메뉴 바로가기 <code>C:\ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk</code>를 삭제합니다.</p>
+              <h3 data-i18n="dl.manual.6.t">설치 · 런타임 레지스트리 · 알림 ID · PATH · 시작 메뉴 바로가기 삭제</h3>
+              <p data-i18n="dl.manual.6.d"><code>regedit</code>에서 <strong>공통 런타임 키</strong>(<code>HKCU\Software\saeot</code> — 하위 <code>ChromiumRvaCache</code> 포함, <code>HKCU\Software\Classes\AppUserModelId\saeot.Desktop</code>)와 <strong>설치 패키지 키</strong>(<code>HKLM\SOFTWARE\saeot</code>, <code>HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\saeot</code>, <code>HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\saeot_cli.exe</code> — <code>WOW6432Node</code> 포함)를 삭제합니다. 이어 <code>sysdm.cpl</code> → 고급 → 환경 변수에서 시스템 <code>Path</code>의 <code>C:\Program Files\saeot</code>(및 수동 추가한 <code>&lt;소스 폴더&gt;\dist</code>)를 제거하고, <code>C:\ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk</code>를 삭제합니다.</p>
             </div>
           </article>
 
           <article class="term-card highlight">
             <span class="term-num">07</span>
             <div>
-              <h3 data-i18n="dl.manual.7.t">프로그램 · 데이터/캐시 · 임시 폴더 삭제 및 재부팅</h3>
-              <p data-i18n="dl.manual.7.d">아래 폴더를 삭제한 뒤 PC를 한 번 <strong>재부팅</strong>하면 수동 완전 제거가 끝납니다. 이미 켜진 앱이 <code>saeot_hook*.dll</code>을 잡고 있어 <code>C:\Program Files\saeot</code> 삭제가 거부된다면, 1~6단계를 마친 상태에서 <strong>먼저 재부팅</strong>한 뒤 삭제하면 100% 깔끔하게 지워집니다.<br />• 설치 폴더: <code>C:\Program Files\saeot</code> <em>(또는 사용자 지정 경로)</em><br />• 시스템 데이터·캐시: <code>C:\ProgramData\saeot</code> <em>(ebdt_cache · unhint_cache · sym_fonts · logs 포함)</em><br />• 사용자 설정·로그: <code>%LOCALAPPDATA%\saeot</code><br />• 임시 폴더(있을 경우): <code>%TEMP%\saeot-upgrade</code>, <code>%TEMP%\saeot-*-ui-*</code></p>
+              <h3 data-i18n="dl.manual.7.t">설치 폴더 · 데이터/캐시 · 빌드 산출물 · 소스코드 삭제 및 재부팅</h3>
+              <p data-i18n="dl.manual.7.d">아래 폴더를 삭제한 뒤 PC를 한 번 <strong>재부팅</strong>하면 수동 완전 제거가 끝납니다. 이미 켜진 앱이 <code>saeot_hook*.dll</code>(또는 핫스왑 <code>*.old.*</code>)을 잡고 있어 <code>C:\Program Files\saeot</code>이나 <code>&lt;소스 폴더&gt;\dist</code> 삭제가 거부된다면, 1~6단계를 마친 상태에서 <strong>먼저 재부팅</strong>한 뒤 삭제하면 100% 깔끔하게 지워집니다.<br />• <strong>공통 데이터·캐시·임시</strong>: <code>C:\ProgramData\saeot</code>, <code>%LOCALAPPDATA%\saeot</code>, <code>%TEMP%\saeot-upgrade</code>, <code>%TEMP%\saeot-*-ui-*</code><br />• <strong>설치 패키지 사용 시</strong>: <code>C:\Program Files\saeot</code> <em>(또는 <code>/DIR</code>로 지정했던 경로)</em><br />• <strong>직접 소스 빌드 — 빌드 산출물만 삭제(소스 유지)</strong>: <code>&lt;소스 폴더&gt;\build</code>, <code>&lt;소스 폴더&gt;\dist</code>, <code>&lt;소스 폴더&gt;\src\ui\packages|obj|bin</code><br />• <strong>직접 소스 빌드 — 소스코드까지 완전 삭제</strong>: <code>&lt;소스 폴더&gt;</code> 전체 <em>(<code>third_party\</code> 서브모듈 포함; 선택적으로 다른 프로젝트에서 쓰지 않는 <code>%USERPROFILE%\.nuget\packages\microsoft.windowsappsdk</code> 등 WinUI 3 캐시 정리 가능)</em></p>
             </div>
           </article>
         </div>
 
         <details class="faq-item" style="margin-top: 20px;">
-          <summary data-i18n="dl.manual.ps.summary">(선택) 관리자 PowerShell로 1~7단계를 직접 확인·실행하는 명령어 보기</summary>
+          <summary data-i18n="dl.manual.ps.summary">(선택) 관리자 PowerShell로 1~7단계 일괄 수행 + 원본 백업 복원 · 잔여 흔적 검증 명령어 보기</summary>
           <div class="faq-body">
-            <p style="margin: 0 0 14px;" data-i18n="dl.manual.ps.note">언인스톨러 없이 Windows 기본 PowerShell 명령만으로 위 7단계를 직접 수행하려면 <strong>관리자 권한 PowerShell</strong>에서 아래 명령을 실행하세요. 기본 경로와 다른 곳에 설치했다면 첫 줄 <code>$InstallDir</code>만 수정하면 됩니다.</p>
+            <p style="margin: 0 0 14px;" data-i18n="dl.manual.ps.note">언인스톨러나 <code>saeot_cli</code> 없이 Windows 기본 PowerShell 명령만으로 위 7단계(원본 <code>native_registry_backup.ini</code> 복원 + <code>SystemParametersInfo</code> 즉시 반영 + 잔여 항목 점검 포함)를 직접 수행하려면 <strong>관리자 권한 PowerShell</strong>에서 상단 3개 변수(<code>$InstallDir</code>, <code>$SourceDir</code>, <code>$DeleteWholeSourceRepo</code>)만 맞춰 실행하세요.</p>
             <div class="code-shell">
               <div class="code-head">
-                <span data-i18n="dl.manual.ps.head">PowerShell (Administrator) — Step-by-Step Manual Uninstall</span>
+                <span data-i18n="dl.manual.ps.head">PowerShell (Administrator) — Full Manual Uninstall &amp; Source/Build Cleanup</span>
                 <button class="copy-btn" type="button" data-copy-target="codeManualUninstall" data-i18n="dl.copy">복사</button>
               </div>
-              <pre><code id="codeManualUninstall">$InstallDir = 'C:\Program Files\saeot'
+              <pre><code id="codeManualUninstall">$InstallDir            = 'C:\Program Files\saeot'
+$SourceDir             = ''       # e.g. 'C:\Projects\saeot' (leave '' if installed from setup.exe only)
+$DeleteWholeSourceRepo = $false   # $true = delete entire source repo / $false = delete build &amp; dist artifacts only
 
 # 1. Stop saeot processes
-'saeot_svc','saeot_tray','saeot_helper32','winfont_svc','winfont_tray','winfont_helper32' |
+'saeot_svc','saeot_tray','saeot_helper32','saeot_setup','winfont_svc','winfont_tray','winfont_helper32' |
   ForEach-Object { Get-Process -Name $_ -ErrorAction SilentlyContinue | Stop-Process -Force }
 
 # 2. Remove scheduled tasks &amp; Run startup entries
@@ -285,7 +322,7 @@ if (Test-Path $hkcuFonts) {
   $item = Get-ItemProperty $hkcuFonts
   foreach ($p in (Get-Item $hkcuFonts).Property) {
     $val = [string]$item.$p
-    if ($p -eq 'Saeot Symbols (TrueType)' -or $p -match '\(saeot\)|\[saeot\]' -or $val -match '\\saeot\\sym_fonts\\|saeot_symbols\.ttf') {
+    if ($p -eq 'Saeot Symbols (TrueType)' -or $p -match '\(saeot\)|\[saeot\]' -or $val -match '\\saeot\\(sym_fonts|fonts)\\|saeot_symbols\.ttf') {
       Remove-ItemProperty $hkcuFonts -Name $p -ErrorAction SilentlyContinue
     }
   }
@@ -303,16 +340,53 @@ if (Test-Path $flKey) {
 }
 Restart-Service FontCache -Force -ErrorAction SilentlyContinue
 
-# 4. Restore native ClearType &amp; clean Avalon.Graphics overrides (run `cttune` afterwards if desired)
-Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name 'FontSmoothing' -Value '2' -Type String
-Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name 'FontSmoothingType' -Value 2 -Type DWord
-Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name 'FontSmoothingGamma' -Value 1200 -Type DWord
-Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name 'FontSmoothingOrientation' -Value 1 -Type DWord
-Get-ChildItem 'HKCU:\Software\Microsoft\Avalon.Graphics' -ErrorAction SilentlyContinue | ForEach-Object {
-  foreach ($v in 'GammaLevel','EnhancedContrastLevel','GrayscaleEnhancedContrastLevel','ClearTypeLevel','PixelStructure','TextContrastLevel') {
-    Remove-ItemProperty $_.PSPath -Name $v -ErrorAction SilentlyContinue
+# 4. Restore ClearType &amp; Avalon.Graphics from native_registry_backup.ini (or Win11 defaults) + broadcast live
+$backupIni = @("$env:LOCALAPPDATA\saeot\native_registry_backup.ini", "$env:ProgramData\saeot\native_registry_backup.ini") |
+  Where-Object { Test-Path $_ } | Select-Object -First 1
+$ini = @{}
+if ($backupIni) {
+  $sec = ''
+  foreach ($line in (Get-Content $backupIni -ErrorAction SilentlyContinue)) {
+    $t = $line.Trim()
+    if ($t -match '^\[(.+)\]$') { $sec = $Matches[1]; if (-not $ini.ContainsKey($sec)) { $ini[$sec] = @{} } }
+    elseif ($sec -and $t -match '^([^=]+)=(.*)$') { $ini[$sec][$Matches[1].Trim()] = $Matches[2].Trim() }
   }
 }
+$fsSmooth = if ($ini['Desktop'] -and $ini['Desktop']['FontSmoothing']) { $ini['Desktop']['FontSmoothing'] } else { '2' }
+$fsType   = if ($ini['Desktop'] -and $ini['Desktop']['FontSmoothingType']) { [int]$ini['Desktop']['FontSmoothingType'] } else { 2 }
+$fsGamma  = if ($ini['Desktop'] -and $ini['Desktop']['FontSmoothingGamma']) { [int]$ini['Desktop']['FontSmoothingGamma'] } else { 1200 }
+$fsOrient = if ($ini['Desktop'] -and $ini['Desktop']['FontSmoothingOrientation']) { [int]$ini['Desktop']['FontSmoothingOrientation'] } else { 1 }
+if ($fsType -notin 1,2) { $fsType = 2 }
+if ($fsGamma -lt 1000 -or $fsGamma -gt 2200) { $fsGamma = 1200 }
+if ($fsOrient -notin 0,1) { $fsOrient = 1 }
+
+$deskKey = 'HKCU:\Control Panel\Desktop'
+Set-ItemProperty $deskKey -Name 'FontSmoothing'            -Value $fsSmooth -Type String
+Set-ItemProperty $deskKey -Name 'FontSmoothingType'        -Value $fsType   -Type DWord
+Set-ItemProperty $deskKey -Name 'FontSmoothingGamma'       -Value $fsGamma  -Type DWord
+Set-ItemProperty $deskKey -Name 'FontSmoothingOrientation' -Value $fsOrient -Type DWord
+
+$avalonVals = 'GammaLevel','EnhancedContrastLevel','GrayscaleEnhancedContrastLevel','ClearTypeLevel','PixelStructure','TextContrastLevel'
+Get-ChildItem 'HKCU:\Software\Microsoft\Avalon.Graphics' -ErrorAction SilentlyContinue | ForEach-Object {
+  $bSec = $ini["Avalon_$($_.PSChildName)"]
+  if ($bSec -and $bSec['Existed'] -eq '1') {
+    foreach ($v in $avalonVals) {
+      if ($bSec["Has_$v"] -eq '1' -and $bSec[$v]) { Set-ItemProperty $_.PSPath -Name $v -Value ([int]$bSec[$v]) -Type DWord -ErrorAction SilentlyContinue }
+      else { Remove-ItemProperty $_.PSPath -Name $v -ErrorAction SilentlyContinue }
+    }
+  } else {
+    foreach ($v in $avalonVals) { Remove-ItemProperty $_.PSPath -Name $v -ErrorAction SilentlyContinue }
+    if ($bSec -and $bSec['Existed'] -eq '0' -and ((Get-Item $_.PSPath).Property.Count -eq 0)) { Remove-Item $_.PSPath -ErrorAction SilentlyContinue }
+  }
+}
+Add-Type -Namespace SaeotManual -Name NativeSpi -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true)]
+public static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, System.IntPtr pvParam, uint fWinIni);
+'@ -ErrorAction SilentlyContinue
+[void][SaeotManual.NativeSpi]::SystemParametersInfoW(0x200D, 0, [IntPtr]$fsGamma,  1)
+[void][SaeotManual.NativeSpi]::SystemParametersInfoW(0x2013, 0, [IntPtr]$fsOrient, 1)
+[void][SaeotManual.NativeSpi]::SystemParametersInfoW(0x200B, 0, [IntPtr]$fsType,   1)
+[void][SaeotManual.NativeSpi]::SystemParametersInfoW(0x004B, ([uint32]($fsSmooth -ne '0')), [IntPtr]::Zero, 3)
 
 # 5. Strip only saeot marker blocks from Firefox / Gecko profiles
 @('Mozilla\Firefox','Waterfox','LibreWolf','Floorp','zen','Thunderbird') |
@@ -336,7 +410,7 @@ Get-ChildItem 'HKCU:\Software\Microsoft\Avalon.Graphics' -ErrorAction SilentlyCo
     }
   }
 
-# 6. Remove install metadata, notification ID, Machine PATH &amp; Start Menu shortcut
+# 6. Remove install &amp; runtime registry keys, notification ID, System/User PATH &amp; Start Menu shortcut
 @(
   'HKLM:\SOFTWARE\saeot',
   'HKLM:\SOFTWARE\WOW6432Node\saeot',
@@ -347,16 +421,41 @@ Get-ChildItem 'HKCU:\Software\Microsoft\Avalon.Graphics' -ErrorAction SilentlyCo
   'HKCU:\Software\Classes\AppUserModelId\saeot.Desktop'
 ) | ForEach-Object { Remove-Item $_ -Recurse -Force -ErrorAction SilentlyContinue }
 
-$envKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
-$normInstall = $InstallDir.TrimEnd('\').ToLowerInvariant()
-$curPath = (Get-Item $envKey).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
-$newParts = ($curPath -split ';') | Where-Object { $_ -and ($_.Trim().TrimEnd('\').ToLowerInvariant() -ne $normInstall) }
-Set-ItemProperty $envKey -Name 'Path' -Value ($newParts -join ';') -Type ExpandString
+$pathsToStrip = @($InstallDir)
+if ($SourceDir) { $pathsToStrip += (Join-Path $SourceDir 'dist') }
+$normStrip = $pathsToStrip | Where-Object { $_ } | ForEach-Object { $_.Trim().TrimEnd('\').ToLowerInvariant() }
+foreach ($envKey in 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment','HKCU:\Environment') {
+  if (-not (Test-Path $envKey)) { continue }
+  $curPath = (Get-Item $envKey).GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+  if ($null -eq $curPath) { continue }
+  $parts = ($curPath -split ';') | Where-Object { $_ -and ($normStrip -notcontains $_.Trim().TrimEnd('\').ToLowerInvariant()) }
+  $joined = $parts -join ';'
+  if ($joined -ne $curPath) { Set-ItemProperty $envKey -Name 'Path' -Value $joined -Type ExpandString }
+}
 Remove-Item "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk" -Force -ErrorAction SilentlyContinue
 
-# 7. Delete program, cache/data &amp; temp folders (reboot first if any open app locks saeot_hook*.dll)
-Remove-Item $InstallDir, "$env:ProgramData\saeot", "$env:LOCALAPPDATA\saeot", "$env:TEMP\saeot-upgrade" -Recurse -Force -ErrorAction SilentlyContinue
-Get-ChildItem $env:TEMP -Directory -Filter 'saeot-*-ui-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue</code></pre>
+# 7. Delete install, data/cache, temp &amp; optional build/source folders (reboot first if saeot_hook*.dll is locked)
+$dirsToDelete = @($InstallDir, "$env:ProgramData\saeot", "$env:LOCALAPPDATA\saeot", "$env:TEMP\saeot-upgrade")
+if ($SourceDir -and (Test-Path $SourceDir)) {
+  if ($DeleteWholeSourceRepo) { $dirsToDelete += $SourceDir }
+  else {
+    $dirsToDelete += @(
+      (Join-Path $SourceDir 'build'),
+      (Join-Path $SourceDir 'dist'),
+      (Join-Path $SourceDir 'src\ui\packages'),
+      (Join-Path $SourceDir 'src\ui\obj'),
+      (Join-Path $SourceDir 'src\ui\bin')
+    )
+  }
+}
+$dirsToDelete | Where-Object { $_ -and (Test-Path $_) } | ForEach-Object { Remove-Item $_ -Recurse -Force -ErrorAction SilentlyContinue }
+Get-ChildItem $env:TEMP -Directory -Filter 'saeot-*-ui-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+# 8. Verify zero leftovers
+Write-Host "Task exists:     $((schtasks /Query /TN '\saeot\SaeotService' 2&gt;$null) -ne $null)"
+Write-Host "Reg keys exist:  $((Test-Path 'HKLM:\SOFTWARE\saeot') -or (Test-Path 'HKCU:\Software\saeot'))"
+Write-Host "ClearType:       Smooth=$((Get-ItemProperty $deskKey).FontSmoothing), Type=$((Get-ItemProperty $deskKey).FontSmoothingType), Gamma=$((Get-ItemProperty $deskKey).FontSmoothingGamma)"
+Write-Host "Remaining dirs:  $(@($dirsToDelete | Where-Object { $_ -and (Test-Path $_) }) -join ', ')"</code></pre>
             </div>
           </div>
         </details>

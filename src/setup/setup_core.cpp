@@ -3,6 +3,7 @@
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
 #include "../common/saeot_safety.h"
+#include "../common/saeot_task_broker.h"
 #include "../common/saeot_updater.h"
 
 #include <compressapi.h>
@@ -180,28 +181,184 @@ bool CopyDirectoryRecursive(const std::wstring& srcDir, const std::wstring& dstD
     return true;
 }
 
-void DeleteDirectoryRecursiveBestEffort(const std::wstring& dirPath) {
+void DeleteDirectoryRecursiveTracked(const std::wstring& dirPath, bool& outAnyLocked) {
     const std::wstring norm = NormalizeDirectoryPathW(dirPath);
     if (norm.size() < 4) return;
+    DWORD attr = GetFileAttributesW(norm.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES) return;
+
+    // Never recurse into symlinks/junctions; just unlink the reparse point itself.
+    if ((attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        if (!RemoveDirectoryW(norm.c_str()) && !DeleteFileW(norm.c_str())) {
+            DWORD err = GetLastError();
+            if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+                MoveFileExW(norm.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+                outAnyLocked = true;
+            }
+        }
+        return;
+    }
+
     WIN32_FIND_DATAW fd{};
     HANDLE hFind = FindFirstFileW((norm + L"\\*").c_str(), &fd);
     if (hFind != INVALID_HANDLE_VALUE) {
         do {
             if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
             std::wstring p = norm + L"\\" + fd.cFileName;
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-                DeleteDirectoryRecursiveBestEffort(p);
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+                DeleteDirectoryRecursiveTracked(p, outAnyLocked);
             } else {
                 SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
                 if (!DeleteFileW(p.c_str())) {
-                    MoveFileExW(p.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+                    DWORD err = GetLastError();
+                    if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+                        MoveFileExW(p.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+                        outAnyLocked = true;
+                    }
                 }
             }
         } while (FindNextFileW(hFind, &fd));
         FindClose(hFind);
     }
+
+    SetFileAttributesW(norm.c_str(), FILE_ATTRIBUTE_NORMAL);
     if (!RemoveDirectoryW(norm.c_str())) {
-        MoveFileExW(norm.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        DWORD err = GetLastError();
+        if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+            MoveFileExW(norm.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+            outAnyLocked = true;
+        }
+    }
+}
+
+void DeleteRegistrySubtreeView(HKEY root, const wchar_t* subKey, REGSAM wowFlag) {
+    HKEY hSub = nullptr;
+    if (RegOpenKeyExW(root, subKey, 0, KEY_ALL_ACCESS | wowFlag, &hSub) == ERROR_SUCCESS) {
+        RegDeleteTreeW(hSub, nullptr);
+        RegCloseKey(hSub);
+    }
+    RegDeleteKeyExW(root, subKey, wowFlag, 0);
+}
+
+bool IsPreservedUserSettingsFileName(const wchar_t* fileName) noexcept {
+    if (!fileName) return false;
+    return _wcsicmp(fileName, L"saeot.ini") == 0 ||
+           _wcsicmp(fileName, L"font_sub.ini") == 0;
+}
+
+bool IsPathInsideDirectory(const std::wstring& filePath, const std::wstring& dirPath) {
+    std::wstring normDir = NormalizeDirectoryPathW(dirPath);
+    if (normDir.size() < 4 || filePath.size() <= normDir.size()) return false;
+    std::wstring prefix = normDir + L"\\";
+    return _wcsnicmp(filePath.c_str(), prefix.c_str(), prefix.size()) == 0;
+}
+
+void DeleteDirectoryRecursiveBestEffort(const std::wstring& dirPath) {
+    bool dummyLocked = false;
+    DeleteDirectoryRecursiveTracked(dirPath, dummyLocked);
+}
+
+void CleanupSaeotUserDataDirectories(
+    const std::wstring& progDataDir,
+    const std::wstring& localDataDir,
+    const std::wstring& tempUpgradeDir,
+    bool deleteUserSettings,
+    bool* outAnyLocked)
+{
+    bool anyLocked = false;
+
+    // 1. Always clean temporary upgrade staging folder (%TEMP%\saeot-upgrade)
+    if (!tempUpgradeDir.empty()) {
+        DeleteDirectoryRecursiveTracked(tempUpgradeDir, anyLocked);
+    }
+
+    // 2. Deduplicate data directories (in case fallback mapped both to the same location)
+    std::vector<std::wstring> dataDirs;
+    auto pushUniqueDir = [&](const std::wstring& raw) {
+        std::wstring norm = NormalizeDirectoryPathW(raw);
+        if (norm.size() < 4) return;
+        for (const auto& existing : dataDirs) {
+            if (_wcsicmp(existing.c_str(), norm.c_str()) == 0) return;
+        }
+        dataDirs.push_back(std::move(norm));
+    };
+    pushUniqueDir(progDataDir);
+    pushUniqueDir(localDataDir);
+
+    for (const auto& dir : dataDirs) {
+        DWORD attr = GetFileAttributesW(dir.c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY) == 0) continue;
+
+        if (deleteUserSettings) {
+            DeleteDirectoryRecursiveTracked(dir, anyLocked);
+        } else {
+            // Keep ONLY user configuration files (saeot.ini, font_sub.ini); remove all caches, logs,
+            // symbol fonts, and runtime artifacts, then remove the folder itself if nothing remained.
+            bool preservedAny = false;
+            WIN32_FIND_DATAW fd{};
+            HANDLE hFind = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+            if (hFind != INVALID_HANDLE_VALUE) {
+                do {
+                    if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+                    std::wstring p = dir + L"\\" + fd.cFileName;
+                    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+                        DeleteDirectoryRecursiveTracked(p, anyLocked);
+                    } else if (IsPreservedUserSettingsFileName(fd.cFileName)) {
+                        preservedAny = true;
+                    } else {
+                        SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+                        if (!DeleteFileW(p.c_str())) {
+                            DWORD err = GetLastError();
+                            if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+                                MoveFileExW(p.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+                                anyLocked = true;
+                            }
+                        }
+                    }
+                } while (FindNextFileW(hFind, &fd));
+                FindClose(hFind);
+            }
+            if (!preservedAny) {
+                // Nothing was preserved in this dir (e.g., %LOCALAPPDATA%\saeot held only icon/cache) -> remove empty dir
+                RemoveDirectoryW(dir.c_str());
+            }
+        }
+    }
+
+    if (outAnyLocked) *outAnyLocked = anyLocked;
+}
+
+void SchedulePostExitUninstallCleanup(const std::wstring& selfExePath, const std::wstring& installDir) {
+    const std::wstring normDir = NormalizeDirectoryPathW(installDir);
+    if (normDir.size() < 4) return;
+
+    wchar_t tmpDir[MAX_PATH]{};
+    DWORD n = GetTempPathW(_countof(tmpDir), tmpDir);
+    std::wstring workDir = (n > 0 && n < _countof(tmpDir)) ? std::wstring(tmpDir) : L"C:\\Windows\\Temp";
+
+    // Release any current working directory handle on installDir before spawning detached cleanup!
+    SetCurrentDirectoryW(workDir.c_str());
+
+    const std::wstring installedSetupExe = normDir + L"\\saeot_setup.exe";
+    std::wstring targetSetup = IsPathInsideDirectory(selfExePath, normDir) ? selfExePath : installedSetupExe;
+
+    // Wait ~1.5s for saeot_setup.exe to finish exiting, delete saeot_setup.exe inside installDir,
+    // then remove installDir cleanly (if any DLL is still mapped in an open app, PendingFileRenameOperations
+    // already registered by PerformSystemUninstall removes it cleanly on next reboot).
+    std::wstring cmd =
+        L"cmd.exe /c ping -n 3 127.0.0.1 >nul & "
+        L"del /f /q \"" + targetSetup + L"\" >nul 2>&1 & "
+        L"rmdir /s /q \"" + normDir + L"\" >nul 2>&1";
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+            CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, workDir.c_str(), &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
     }
 }
 
@@ -236,6 +393,15 @@ SetupOptions ParseSetupCommandLine(int argc, wchar_t** argv) {
             opts.upgradeUi = true;
         } else if (low == L"/upgrade-cli" || low == L"--upgrade-cli") {
             opts.upgradeCli = true;
+        } else if (low == L"/delete-settings" || low == L"--delete-settings" ||
+                   low == L"/purge" || low == L"--purge" ||
+                   low == L"/purge-data" || low == L"--purge-data" ||
+                   low == L"/delsettings") {
+            opts.userDataPolicy = UninstallUserDataPolicy::Delete;
+        } else if (low == L"/keep-settings" || low == L"--keep-settings" ||
+                   low == L"/keep-data" || low == L"--keep-data" ||
+                   low == L"/keepsettings") {
+            opts.userDataPolicy = UninstallUserDataPolicy::Keep;
         } else if (low.rfind(L"/dir=", 0) == 0 || low.rfind(L"--dir=", 0) == 0) {
             size_t eq = a.find(L'=');
             std::wstring val = stripQuotes(a.substr(eq + 1));
@@ -548,16 +714,36 @@ void RegisterSystemInstallMetadata(const std::wstring& installDir, uint64_t tota
 }
 
 void RemoveSystemInstallMetadata(const std::wstring& installDir) {
-    RegDeleteKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\saeot", KEY_WOW64_64KEY, 0);
-    RegDeleteKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\saeot", KEY_WOW64_64KEY, 0);
-    RegDeleteKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\saeot_cli.exe", KEY_WOW64_64KEY, 0);
-    RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\saeot");
-    RegDeleteKeyW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\saeot");
-    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\saeot\\ChromiumRvaCache");
-    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\saeot");
+    // Delete both 64-bit and 32-bit (WOW6432Node) HKLM install/uninstall/AppPaths keys
+    DeleteRegistrySubtreeView(HKEY_LOCAL_MACHINE, L"SOFTWARE\\saeot", KEY_WOW64_64KEY);
+    DeleteRegistrySubtreeView(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\saeot", KEY_WOW64_64KEY);
+    DeleteRegistrySubtreeView(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\saeot_cli.exe", KEY_WOW64_64KEY);
+    DeleteRegistrySubtreeView(HKEY_LOCAL_MACHINE, L"SOFTWARE\\saeot", KEY_WOW64_32KEY);
+    DeleteRegistrySubtreeView(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\saeot", KEY_WOW64_32KEY);
+    DeleteRegistrySubtreeView(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\saeot_cli.exe", KEY_WOW64_32KEY);
 
+    // Delete per-user saeot registry metadata, toast AppUserModelId, and HKCU Run entries
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\saeot");
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\AppUserModelId\\saeot.Desktop");
+    HKEY hRun = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_WRITE, &hRun) == ERROR_SUCCESS) {
+        RegDeleteValueW(hRun, L"SaeotService");
+        RegDeleteValueW(hRun, L"SaeotTray");
+        RegDeleteValueW(hRun, L"WinFontService");
+        RegDeleteValueW(hRun, L"WinFontTray");
+        RegCloseKey(hRun);
+    }
+
+    // Delete All-Users and Current-User Start Menu shortcuts
     std::wstring lnk = GetStartMenuShortcutPath();
     if (!lnk.empty()) DeleteFileW(lnk.c_str());
+    PWSTR userPrograms = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &userPrograms)) && userPrograms) {
+        std::wstring userLnk = std::wstring(userPrograms) + L"\\새옷 (saeot).lnk";
+        DeleteFileW(userLnk.c_str());
+        CoTaskMemFree(userPrograms);
+    }
+
     UpdateMachinePath(installDir, false);
 }
 
@@ -727,64 +913,121 @@ bool PerformSystemUninstall(
     const SetupOptions& opts,
     bool korean,
     const SetupProgressCallback& onProgress,
-    std::wstring& outErr)
+    std::wstring& outErr,
+    UninstallCleanupReport* outReport)
 {
     auto emit = [&](int pct, const std::wstring& msg) {
         if (onProgress) onProgress(pct, msg);
     };
 
+    const bool deleteUserSettings = ResolveDeleteUserSettingsOnUninstall(opts);
     const SaeotInstallStatus inst = QuerySaeotInstallStatus(0);
     std::wstring installDir = !opts.installDir.empty()
         ? opts.installDir
         : (inst.hasOfficialInstallRecord ? inst.registeredInstallDir : GetExecutableDirectory());
     installDir = NormalizeDirectoryPathW(installDir);
 
-    emit(20, korean ? L"saeot_cli uninstall 실행 중 (엔진 중지 및 순정 복원)..." : L"Running saeot_cli uninstall & restoring native fonts...");
+    emit(15, korean ? L"엔진 중지, 예약 작업 삭제 및 Windows 순정 복원 중..."
+                    : L"Stopping engine, removing tasks & restoring native Windows fonts...");
     std::wstring cliPath = installDir + L"\\saeot_cli.exe";
     if (GetFileAttributesW(cliPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        RunHiddenProcess(L"\"" + cliPath + L"\" uninstall", 20000);
-    } else {
-        StopExistingSaeotProcessesExceptSelf();
-        NativeRegistryGuard::RestoreNativeWindowsSettings();
-        BroadcastSystemFontRefresh();
+        // --from-setup ensures saeot_cli never prompts on stdin; PerformSystemUninstall owns data cleanup
+        RunHiddenProcess(L"\"" + cliPath + L"\" uninstall --from-setup", 20000);
     }
+    // Always enforce full stop + scheduled-task cleanup + native font/symbol restore in-process as safety net
+    StopExistingSaeotProcessesExceptSelf();
+    UnregisterSaeotScheduledTasks();
+    NativeRegistryGuard::RestoreNativeWindowsSettings();
+    BroadcastSystemFontRefresh();
 
-    emit(60, korean ? L"레지스트리, PATH 및 시작 메뉴 항목 정리 중..." : L"Removing registry entries, PATH & Start Menu shortcut...");
+    emit(48, korean ? L"레지스트리, PATH 및 시작 메뉴 항목 정리 중..."
+                    : L"Removing registry entries, PATH & Start Menu shortcuts...");
     RemoveSystemInstallMetadata(installDir);
 
-    emit(85, korean ? L"설치된 프로그램 파일 제거 중..." : L"Removing installed files...");
-    WIN32_FIND_DATAW fd{};
-    HANDLE hFind = FindFirstFileW((installDir + L"\\*").c_str(), &fd);
-    if (hFind != INVALID_HANDLE_VALUE) {
-        do {
-            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
-            if (_wcsicmp(fd.cFileName, L"saeot_setup.exe") == 0) continue;
-            std::wstring p = installDir + L"\\" + fd.cFileName;
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-                DeleteDirectoryRecursiveBestEffort(p);
-            } else {
-                SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
-                if (!DeleteFileW(p.c_str())) {
-                    MoveFileExW(p.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    emit(66, deleteUserSettings
+        ? (korean ? L"캐시, 로그 및 사용자 설정 폴더 정리 중..."
+                  : L"Removing caches, logs & user settings folders...")
+        : (korean ? L"캐시 및 임시 파일 정리 중 (사용자 설정 파일 보존)..."
+                  : L"Removing caches & temp files (preserving user settings)..."));
+    bool dataLocked = false;
+    {
+        wchar_t tmpBuf[MAX_PATH]{};
+        DWORD tn = GetTempPathW(_countof(tmpBuf), tmpBuf);
+        std::wstring tempUpgradeDir = (tn > 0 && tn < _countof(tmpBuf))
+            ? (NormalizeDirectoryPathW(tmpBuf) + L"\\saeot-upgrade")
+            : L"";
+        CleanupSaeotUserDataDirectories(
+            GetSaeotDataDir(),
+            GetSaeotUserDataDir(),
+            tempUpgradeDir,
+            deleteUserSettings,
+            &dataLocked);
+    }
+
+    emit(84, korean ? L"설치된 프로그램 파일 제거 중..." : L"Removing installed program files...");
+    bool installLocked = false;
+    bool hasSetupExeInInstallDir = false;
+    if (installDir.size() >= 4) {
+        WIN32_FIND_DATAW fd{};
+        HANDLE hFind = FindFirstFileW((installDir + L"\\*").c_str(), &fd);
+        if (hFind != INVALID_HANDLE_VALUE) {
+            do {
+                if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+                std::wstring p = installDir + L"\\" + fd.cFileName;
+                if (_wcsicmp(fd.cFileName, L"saeot_setup.exe") == 0) {
+                    // May be locked by the parent bootstrapper waiting for this wizard to close.
+                    // Try immediate delete (succeeds when uninstalled from an external setup EXE);
+                    // otherwise parent saeot_setup.exe deletes it right after exit, plus reboot safety net!
+                    SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+                    if (!DeleteFileW(p.c_str())) {
+                        hasSetupExeInInstallDir = true;
+                        MoveFileExW(p.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+                    }
+                    continue;
+                }
+                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+                    DeleteDirectoryRecursiveTracked(p, installLocked);
+                } else {
+                    SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+                    if (!DeleteFileW(p.c_str())) {
+                        DWORD err = GetLastError();
+                        if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+                            MoveFileExW(p.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+                            installLocked = true;
+                        }
+                    }
+                }
+            } while (FindNextFileW(hFind, &fd));
+            FindClose(hFind);
+        }
+
+        // Remove installDir immediately if empty; otherwise schedule FIFO reboot removal AFTER locked files!
+        if (!RemoveDirectoryW(installDir.c_str())) {
+            DWORD err = GetLastError();
+            if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND) {
+                MoveFileExW(installDir.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+                // Only flag rebootRecommended if something OTHER than saeot_setup.exe was locked
+                // (saeot_setup.exe itself is removed ~1.5s after exit by parent SchedulePostExitUninstallCleanup).
+                if (!hasSetupExeInInstallDir) {
+                    installLocked = true;
                 }
             }
-        } while (FindNextFileW(hFind, &fd));
-        FindClose(hFind);
+        }
     }
 
-    // Spawn delayed self-cleanup for saeot_setup.exe & empty installDir once bootstrapper exits
-    std::wstring cleanupCmd = L"cmd.exe /c ping -n 4 127.0.0.1 >nul & rmdir /s /q \"" + installDir + L"\"";
-    STARTUPINFOW si{ sizeof(si) };
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    PROCESS_INFORMATION pi{};
-    if (CreateProcessW(nullptr, cleanupCmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
+    if (outReport) {
+        outReport->deletedUserSettings = deleteUserSettings;
+        outReport->anyFileLocked       = dataLocked || installLocked;
+        outReport->rebootRecommended   = dataLocked || installLocked;
     }
 
-    emit(100, korean ? L"새옷 (saeot) 제거 및 Windows 11 순정 복원이 완료되었습니다."
-                     : L"saeot has been uninstalled and native Windows 11 rendering restored.");
+    emit(100, korean
+        ? (deleteUserSettings
+            ? L"새옷 (saeot) 및 사용자 설정 제거와 Windows 순정 복원이 완료되었습니다."
+            : L"새옷 (saeot) 제거 및 Windows 순정 복원이 완료되었습니다 (사용자 설정 보존).")
+        : (deleteUserSettings
+            ? L"saeot and user settings have been removed and native Windows rendering restored."
+            : L"saeot has been removed and native Windows rendering restored (user settings kept)."));
     (void)outErr;
     return true;
 }

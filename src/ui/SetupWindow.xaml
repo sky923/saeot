@@ -32,7 +32,7 @@
         </Grid>
 
         <!-- Emerald Brand Header Banner -->
-        <Border Grid.Row="1" Margin="20,4,20,0" CornerRadius="10" Padding="18,14" BorderThickness="1"
+        <Border x:Name="BrandHeaderBanner" Grid.Row="1" Margin="20,4,20,0" CornerRadius="10" Padding="18,14" BorderThickness="1"
                 Background="{ThemeResource SaeotBrandSoftBg}"
                 BorderBrush="{ThemeResource SaeotBrandSoftBorder}">
             <Grid ColumnSpacing="14">
@@ -100,10 +100,20 @@
             <ScrollViewer x:Name="PanelUninstallConfirm" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <StackPanel Spacing="14" VerticalAlignment="Center">
                     <Border Style="{StaticResource SaeotCardStyle}" Padding="18">
-                        <StackPanel Spacing="10">
+                        <StackPanel Spacing="12">
                             <TextBlock x:Name="LblUninstTitle" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="LblUninstBody" FontSize="12.5" TextWrapping="Wrap"
                                        Foreground="{ThemeResource SaeotMutedText}" />
+                            <Border CornerRadius="8" Padding="12,10" BorderThickness="1"
+                                    Background="{ThemeResource SaeotSubtleSurface}"
+                                    BorderBrush="{ThemeResource SaeotCardBorder}">
+                                <StackPanel Spacing="4">
+                                    <CheckBox x:Name="ChkUninstallDeleteSettings" IsChecked="True" />
+                                    <TextBlock x:Name="LblUninstDataNote" FontSize="11.5" Margin="28,0,0,0"
+                                               TextWrapping="Wrap"
+                                               Foreground="{ThemeResource SaeotMutedText}" />
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Border>
                 </StackPanel>

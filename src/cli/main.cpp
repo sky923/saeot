@@ -8,6 +8,7 @@
 #include "../common/saeot_diag.h"
 #include "../common/saeot_updater.h"
 #include "../common/saeot_task_broker.h"
+#include "../setup/setup_core.h"
 
 #include <windows.h>
 #include <shellapi.h>
@@ -1724,8 +1725,58 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
 
     if (cmd == L"uninstall") {
         outSkipUpdateBanner = true;
+        bool fromSetup = false;
+        bool autoYes = false;
+        setup::UninstallUserDataPolicy dataPolicy = setup::UninstallUserDataPolicy::Ask;
+
+        for (int i = 2; i < argc; ++i) {
+            std::wstring a = argv[i] ? argv[i] : L"";
+            std::transform(a.begin(), a.end(), a.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+            if (a == L"--from-setup") {
+                fromSetup = true;
+            } else if (a == L"-y" || a == L"--yes" || a == L"/y" || a == L"/s" || a == L"/silent" || a == L"--silent") {
+                autoYes = true;
+            } else if (a == L"--delete-settings" || a == L"/delete-settings" ||
+                       a == L"--purge" || a == L"/purge" ||
+                       a == L"--purge-data" || a == L"/purge-data" ||
+                       a == L"/delsettings") {
+                dataPolicy = setup::UninstallUserDataPolicy::Delete;
+            } else if (a == L"--keep-settings" || a == L"/keep-settings" ||
+                       a == L"--keep-data" || a == L"/keep-data" ||
+                       a == L"/keepsettings") {
+                dataPolicy = setup::UninstallUserDataPolicy::Keep;
+            }
+        }
+
         if (!elevated) {
             PrintRawW(i18n::Tr("cli.msg.uninstall_user"));
+        }
+
+        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+        bool deleteUserSettings = true;
+        if (!fromSetup) {
+            if (dataPolicy == setup::UninstallUserDataPolicy::Delete) {
+                deleteUserSettings = true;
+            } else if (dataPolicy == setup::UninstallUserDataPolicy::Keep) {
+                deleteUserSettings = false;
+            } else if (autoYes) {
+                deleteUserSettings = true;
+            } else {
+                DWORD inMode = 0;
+                HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
+                if (hIn && hIn != INVALID_HANDLE_VALUE && GetConsoleMode(hIn, &inMode)) {
+                    PrintRawW(ko
+                        ? L"  사용자 설정 및 로그 파일(saeot.ini, font_sub.ini, logs)도 함께 삭제하시겠습니까? [Y/n]: "
+                        : L"  Also delete user settings and logs (saeot.ini, font_sub.ini, logs)? [Y/n]: ");
+                    wchar_t ansBuf[16]{};
+                    if (fgetws(ansBuf, _countof(ansBuf), stdin)) {
+                        wchar_t c = static_cast<wchar_t>(std::towlower(ansBuf[0]));
+                        if (c == L'n') {
+                            deleteUserSettings = false;
+                        }
+                    }
+                }
+            }
         }
 
         SharedControlHandle sh;
@@ -1748,11 +1799,37 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             RegDeleteValueW(hRun, L"WinFontTray");
             RegCloseKey(hRun);
         }
+        RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\saeot");
+        RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\AppUserModelId\\saeot.Desktop");
 
         ClearEbdtMirrorCache();
         ClearUnhintedGaspCache();
         NativeRegistryGuard::RestoreNativeWindowsSettings();
         BroadcastSystemFontRefresh();
+
+        if (!fromSetup) {
+            wchar_t tmpBuf[MAX_PATH]{};
+            DWORD tn = GetTempPathW(_countof(tmpBuf), tmpBuf);
+            std::wstring tempUpgradeDir = (tn > 0 && tn < _countof(tmpBuf))
+                ? (NormalizeDirectoryPathW(tmpBuf) + L"\\saeot-upgrade")
+                : L"";
+            setup::CleanupSaeotUserDataDirectories(
+                GetSaeotDataDir(),
+                GetSaeotUserDataDir(),
+                tempUpgradeDir,
+                deleteUserSettings,
+                nullptr);
+            if (deleteUserSettings) {
+                PrintRawW(ko
+                    ? L"[saeot] ✓ 사용자 설정·로그 및 캐시 폴더까지 모두 삭제되었습니다.\n"
+                    : L"[saeot] ✓ Removed all caches, logs, and user settings folders.\n");
+            } else {
+                PrintRawW(ko
+                    ? L"[saeot] ✓ 캐시·임시 파일을 정리했습니다. (사용자 설정 saeot.ini / font_sub.ini 보존)\n"
+                    : L"[saeot] ✓ Cleaned caches and temp files. (Preserved saeot.ini / font_sub.ini)\n");
+            }
+        }
+
         PrintRawW(i18n::Tr("cli.msg.uninstall_done"));
         return 0;
     }

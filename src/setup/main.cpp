@@ -90,6 +90,8 @@ bool LaunchAndWaitStagedWinUiWizard(
     if (opts.noStart)    cmd += L" --no-start";
     if (opts.upgradeUi)  cmd += L" --upgrade-ui";
     if (opts.upgradeCli) cmd += L" --upgrade-cli";
+    if (opts.userDataPolicy == UninstallUserDataPolicy::Delete) cmd += L" --delete-settings";
+    else if (opts.userDataPolicy == UninstallUserDataPolicy::Keep) cmd += L" --keep-settings";
 
     STARTUPINFOW si{ sizeof(si) };
     PROCESS_INFORMATION pi{};
@@ -175,6 +177,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         PrintConsoleW(L"  [" + std::to_wstring(pct) + L"%] " + msg + L"\n");
     };
 
+    wchar_t selfPathBuf[MAX_PATH * 2]{};
+    std::wstring selfExePath;
+    if (GetModuleFileNameW(nullptr, selfPathBuf, _countof(selfPathBuf)) > 0) {
+        selfExePath = selfPathBuf;
+    }
+
     // 3. Session 0 headless silent execution (no interactive desktop available for WinUI 3)
     DWORD sessionId = 0;
     ProcessIdToSessionId(GetCurrentProcessId(), &sessionId);
@@ -186,13 +194,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if (!ok && !err.empty()) PrintConsoleW(L"  [ERROR] " + err + L"\n");
         if (hSetupMutex) CloseHandle(hSetupMutex);
         if (SUCCEEDED(hrCom)) CoUninitialize();
+        if (opts.uninstall && ok) {
+            SchedulePostExitUninstallCleanup(selfExePath, opts.installDir);
+        }
         return ok ? 0 : 1;
-    }
-
-    wchar_t selfPathBuf[MAX_PATH * 2]{};
-    std::wstring selfExePath;
-    if (GetModuleFileNameW(nullptr, selfPathBuf, _countof(selfPathBuf)) > 0) {
-        selfExePath = selfPathBuf;
     }
 
     // 4. Stage WinUI 3 self-contained runtime + payload to %TEMP% and launch WinUI 3 Setup Wizard
@@ -250,5 +255,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
 
     if (hSetupMutex) CloseHandle(hSetupMutex);
     if (SUCCEEDED(hrCom)) CoUninitialize();
+
+    // After the WinUI 3 uninstall wizard closes and %TEMP% stageDir is removed, spawn detached
+    // self-cleanup right before parent saeot_setup.exe terminates so saeot_setup.exe and empty
+    // installDir are removed cleanly within ~1.5s without handle locks!
+    if (opts.uninstall && exitCode == 0) {
+        SchedulePostExitUninstallCleanup(selfExePath, opts.installDir);
+    }
     return static_cast<int>(exitCode);
 }

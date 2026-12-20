@@ -15,14 +15,14 @@
     <ApplicationType>Windows Store</ApplicationType>
     <ApplicationTypeRevision>10.0</ApplicationTypeRevision>
     <WindowsTargetPlatformVersion Condition="'$(WindowsTargetPlatformVersion)' == ''">10.0.26100.0</WindowsTargetPlatformVersion>
-    <WindowsTargetPlatformMinVersion>10.0.22000.0</WindowsTargetPlatformMinVersion>
+    <WindowsTargetPlatformMinVersion>10.0.17763.0</WindowsTargetPlatformMinVersion>
     <UseWinUI>true</UseWinUI>
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
     <ResolveNuGetPackages>false</ResolveNuGetPackages>
-    <SaeotFullVersion Condition="'$(SaeotFullVersion)' == ''">1.8.1</SaeotFullVersion>
+    <SaeotFullVersion Condition="'$(SaeotFullVersion)' == ''">1.8.2</SaeotFullVersion>
     <SaeotBuildChannel Condition="'$(SaeotBuildChannel)' == ''">release</SaeotBuildChannel>
     <SaeotIsBetaBuild Condition="'$(SaeotIsBetaBuild)' == ''">0</SaeotIsBetaBuild>
   </PropertyGroup>

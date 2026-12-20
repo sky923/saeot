@@ -49,7 +49,7 @@ flowchart LR
 
 | 영역 | 핵심 기능 |
 |---|---|
-| **전 아키텍처 네이티브** | Windows 11 `x64` · `x86`(MinHook) · `ARM64`(자체 인라인 트램펄린) `/MT` 정적 빌드, 외부 DLL 의존성 **0개** |
+| **전 아키텍처 네이티브** | **Windows 10 (1809+ / 22H2) · Windows 11** `x64` · `x86`(MinHook) · `ARM64`(자체 인라인 트램펄린) `/MT` 정적 빌드, 외부 DLL 의존성 **0개** |
 | **전 계층 렌더링** | GDI(`ExtTextOut`/`GetGlyphOutline`/`XFORM`, 8K `16384×2048` 와이드 행 지원), Uniscribe(`ScriptTextOut` `fNoGlyphIndex` 준수), DirectWrite(`dwrite`/`DWriteCore`/`BitmapRenderTarget`), Direct2D 1.1+, GDI+, 가시 `conhost.exe`(`cmd`/`pwsh`), 시스템 폰트 설치 프로그레스 창(선별 `dllhost.exe`), 레거시 Win32 타이틀바(100%~600% DPI · 11종 창 스타일 0px 정렬), 설정 창·트레이 자체 렌더링(`ApplyToTray`) |
 | **시스템 전역 폰트 교체** | `C:\Windows\Fonts`나 레지스트리 수정 없이 WinUI 3 **폰트 교체** 탭·`saeot_cli fontsub`으로 공통 스타일(`Sans-serif`/`Serif`/`Fixed-width`) 및 다중 원본→단일 대상(N:1) 폰트 치환(GDI·DirectWrite·GDI+ 전 계층). 전체 설치 폰트 자체 서체 미리보기 드롭다운 및 등록(초록)/미등록(붉은색) 색상 구분 지원 |
 | **플랫폼 기호 · 심볼 · 래스터 · 컬러 이모지** | **내장 `"Saeot Symbols"` 벡터 TrueType 폴백(애플 로고 ``/`U+F8FF`/`U+F302`/`U+F179`/`U+E711`/`U+F0035`, 애플 키보드 기호 28종 `⌘⌥⌃⇧⇪⌫⌦⎋⏎⏻…`, 닌텐도 Switch/DS/3DS 버튼 66종 `U+E000–E124`, 리눅스 턱스 펭귄 `U+F17C`/`U+F31A`/`U+E712`/`U+F033D` — 새옷 활성화 중에만 표시되며 `C:\Windows\Fonts` 무수정·비활성 시 즉시 원복)**, `SYMBOL_CHARSET`(`Webdings`/`Wingdings`/`Symbol`/`Marlett`) FreeType 렌더링, **`Raster Fonts`(`Terminal`) 하이브리드 비영어권·이모지 렌더링**, 문자셋별 다국어 폴백, `COLRv1`/`COLRv0`/`sbix`/`CBDT` 풀컬러 이모지 |
@@ -58,20 +58,21 @@ flowchart LR
 
 ---
 
-## 설치 및 소스 빌드 (Windows 11 x64 / ARM64 / x86)
+## 설치 및 소스 빌드 (Windows 10 1809+ / Windows 11 · x64 / ARM64 / x86)
 
 ### 1) 관리자 시스템 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.8.1-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.8.2-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
 
 | 설치 방식 | 명령 / 동작 | 특징 |
 |---|---|---|
-| **대화형 설치** | `saeot-*-setup.exe` 실행 | 관리자 권한(UAC) 자동 요청 · **실험적 버전 약관 동의 페이지** · 설치 경로 지정(기본 `C:\Program Files\saeot`) · 자동 시작 등록 |
-| **조용한 설치** | `saeot-*-setup.exe /S` | 클릭 없이 자동 설치 진행 (**실험적 버전 약관 자동 동의 + 화면 표시**) |
+| **대화형 설치** | `saeot-*-setup.exe` 실행 | 관리자 권한(UAC) 자동 요청 · **사용자 약관 동의 페이지** · 설치 경로 지정(기본 `C:\Program Files\saeot`) · 자동 시작 등록 |
+| **조용한 설치** | `saeot-*-setup.exe /S` | 클릭 없이 자동 설치 진행 (**사용자 약관 자동 동의 + 화면 표시**) |
 | **경로 지정 + 조용한 설치** | `saeot-*-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 경로에 설치 후 `HKLM\SOFTWARE\saeot` 공식 설치 경로 등록(설정 창에서 정상 설치 여부 표시) |
+| **완전 제거 (설정 삭제 여부 선택 / 생략)** | `saeot_setup.exe /UNINSTALL` *(`/DELETE-SETTINGS` \| `/KEEP-SETTINGS`)* · `saeot_cli uninstall` *(`--delete-settings` \| `--keep-settings`)* | 대화형 제거 시 **사용자 설정·로그(`saeot.ini`, `font_sub.ini`, `logs`) 동시 삭제 여부**를 선택하며, `/DELETE-SETTINGS`(`/PURGE`) 또는 `/KEEP-SETTINGS` 파라미터를 주면 질문 단계를 건너뛰고 즉시 제거 수행 (프로그램·캐시·레지스트리·`AppUserModelId`·`saeot_setup.exe`·설치 폴더 잔여물 0%) |
 | **CLI 제어 · 업그레이드** | `saeot_cli install` / `uninstall` / `fontsub` / `channel <release\|beta>` / `upgrade` / `theme <auto\|light\|dark>` / `chromium-boost <off\|hanja\|all>` | 자동 시작 등록·제거, 폰트 교체 조회·편집, 업데이트 채널(`release` 안정 전용 / `beta` 최신 리비전) 선택 및 SHA-256 검증 자동 업그레이드, UI 다크/라이트 테마 및 크로미움 한자 보강 모드 전환 |
-| **긴급 순정 복구** | `Ctrl + Alt + Shift + F12` | 언제든 0.001초 내 Windows 11 기본 폰트 렌더링으로 즉시 복원 |
-| **언인스톨러 없이 수동 완전 제거** | [7단계 수동 제거 가이드](docs/04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-한-땀-한-땀-수동-언인스톨-가이드) · [웹 가이드 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall) | 언인스톨러나 `saeot_cli`를 전혀 쓰지 않고 Windows 기본 도구만으로 한 땀 한 땀 100% 수동 제거 |
+| **긴급 순정 복구** | `Ctrl + Alt + Shift + F12` | 언제든 0.001초 내 Windows 기본 폰트 렌더링으로 즉시 복원 |
+| **언인스톨러 없이 수동 완전 제거 (설치 · 직접 빌드 공통)** | [수동 제거 가이드](docs/04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-설치-패키지--직접-빌드-등록-공통) · [웹 가이드 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall) | 언인스톨러·`saeot_cli` 없이 태스크 스케줄러·레지스트리 원본 복원 및 설치 폴더·빌드 산출물·소스코드까지 100% 수동 완전 삭제 |
 
 ### 2) 소스 빌드 (개발자용)
 
@@ -86,7 +87,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. 전체 아키텍처 Release 빌드 + 관리자 설치 패키지(*-setup.exe) 생성 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 113항목 핵심 자동화 검증 스위트 실행 [일반 권한]
+# 4. 116항목 핵심 자동화 검증 스위트 실행 [일반 권한]
 .\dist\saeot_tests.exe
 
 # 5. CLI로 자동 시작 등록·시작 / 제거 [★ 관리자 권한 권장]

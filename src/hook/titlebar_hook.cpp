@@ -76,6 +76,24 @@ using FnGetWindowDpiAwarenessContext     = DPI_AWARENESS_CONTEXT(WINAPI*)(HWND);
 using FnSetThreadDpiAwarenessContext     = DPI_AWARENESS_CONTEXT(WINAPI*)(DPI_AWARENESS_CONTEXT);
 using FnAreDpiAwarenessContextsEqual     = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT);
 using FnGetAwarenessFromDpiAwarenessCtx  = DPI_AWARENESS(WINAPI*)(DPI_AWARENESS_CONTEXT);
+using FnRtlGetVersion                    = LONG(WINAPI*)(OSVERSIONINFOEXW*);
+
+// True on Windows 11+ (Build >= 22000); false on Windows 10 (1809-22H2) so Win11-only DWM
+// features (Top Snap Bar handoff, DWMWA_WINDOW_CORNER_PREFERENCE) degrade cleanly on Win10.
+bool IsWindows11OrNewer() noexcept {
+    static const bool s_isWin11 = []() noexcept -> bool {
+        HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll");
+        if (!hNtdll) return true;
+        auto pRtlGetVersion = reinterpret_cast<FnRtlGetVersion>(GetProcAddress(hNtdll, "RtlGetVersion"));
+        if (!pRtlGetVersion) return true;
+        OSVERSIONINFOEXW osv{};
+        osv.dwOSVersionInfoSize = sizeof(osv);
+        if (pRtlGetVersion(&osv) != 0) return true;
+        return (osv.dwMajorVersion > 10u) ||
+               (osv.dwMajorVersion == 10u && osv.dwBuildNumber >= 22000u);
+    }();
+    return s_isWin11;
+}
 
 using FnDefWindowProcW = LRESULT(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
 using FnDefWindowProcA = LRESULT(WINAPI*)(HWND, UINT, WPARAM, LPARAM);
@@ -311,6 +329,7 @@ bool IsShellMultitaskingOrSnapActive() noexcept {
 // Detects an actively EXPANDED (uncloaked, non-dormant) Windows 11 Top Snap Bar XAML island
 // on the target monitor without false-triggering on dormant 0x0/cloaked/full-screen Task Switching islands.
 bool IsWin11TopSnapBarWindowExpanded(const RECT& monRc, int effDpi) noexcept {
+    if (!IsWindows11OrNewer()) return false;
     const int monH = monRc.bottom - monRc.top;
     const int minW = MulDiv(180, effDpi, 96);
     const int minH = MulDiv(48, effDpi, 96);
@@ -369,6 +388,9 @@ bool IsTopSnapBarActiveForDrag(
     int winTopY = 0) noexcept
 {
     if (IsShellMultitaskingOrSnapActive()) return true;
+    // Windows 10 has no Top Snap Bar that shrinks the window mid-drag; keep color emoji
+    // continuously active throughout normal desktop drags on Windows 10!
+    if (!IsWindows11OrNewer()) return false;
 
     POINT pt{};
     if (!GetCursorPos(&pt)) return false;
@@ -1799,8 +1821,10 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
             if (g_pDwmSetWindowAttribute) {
                 DWORD ncrp = kDwmNcrpDisabled;
                 g_pDwmSetWindowAttribute(st.overlayHwnd, kDwmwaNcRenderingPolicy, &ncrp, sizeof(ncrp));
-                DWORD corner = kDwmWcpDoNotRound;
-                g_pDwmSetWindowAttribute(st.overlayHwnd, kDwmwaWindowCornerPreference, &corner, sizeof(corner));
+                if (IsWindows11OrNewer()) {
+                    DWORD corner = kDwmWcpDoNotRound;
+                    g_pDwmSetWindowAttribute(st.overlayHwnd, kDwmwaWindowCornerPreference, &corner, sizeof(corner));
+                }
             }
             st.visible = false;
             needRender = true;

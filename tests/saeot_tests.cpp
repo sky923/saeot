@@ -3529,7 +3529,7 @@ static void TestConcurrencyAndReentrancyHardening() {
               "Update dialog policy: initial check, hide Upgrade Now when up-to-date/error, & anti-duplicate Upgrade/Recheck guards");
     }
 
-    // 6. WinUI 3 Setup core CLI parser & path safety
+    // 6. WinUI 3 Setup core CLI parser, uninstall user-data flags & isolated cleanup verification
     {
         wchar_t a0[] = L"saeot_tray.exe";
         wchar_t a1[] = L"--setup-wizard";
@@ -3543,6 +3543,7 @@ static void TestConcurrencyAndReentrancyHardening() {
         const setup::SetupOptions parsed = setup::ParseSetupCommandLine(8, argv);
         const bool parseOk =
             parsed.silent && !parsed.uninstall && parsed.upgradeUi && !parsed.upgradeCli && parsed.noStart &&
+            parsed.userDataPolicy == setup::UninstallUserDataPolicy::Ask &&
             _wcsicmp(parsed.installDir.c_str(), L"D:\\Custom\\saeot") == 0 &&
             _wcsicmp(parsed.stageDir.c_str(), L"C:\\Temp\\stage1") == 0 &&
             _wcsicmp(parsed.setupExePath.c_str(), L"C:\\Temp\\saeot_setup.exe") == 0 &&
@@ -3550,6 +3551,135 @@ static void TestConcurrencyAndReentrancyHardening() {
             !setup::IsSafeRelativePath(L"C:\\abs.dll") &&
             setup::IsSafeRelativePath(L"Microsoft.UI.Xaml\\Assets\\NoiseAsset_256X256_PNG.png");
         CHECK(parseOk, "WinUI 3 setup_core CLI parser (/S, /DIR, --stage-dir, --setup-exe, /UPGRADE-UI) & path safety");
+
+        // Uninstall user-data policy parsing & skip-prompt resolution
+        wchar_t u0[] = L"saeot_setup.exe";
+        wchar_t u1[] = L"/UNINSTALL";
+        wchar_t uDel[] = L"/DELETE-SETTINGS";
+        wchar_t uPurge[] = L"--purge";
+        wchar_t uKeep[] = L"/KEEP-SETTINGS";
+        wchar_t uKeepData[] = L"--keep-data";
+        wchar_t uSilent[] = L"/S";
+
+        wchar_t* argvAsk[]        = { u0, u1 };
+        wchar_t* argvDel[]        = { u0, u1, uDel };
+        wchar_t* argvPurge[]      = { u0, u1, uPurge };
+        wchar_t* argvKeep[]       = { u0, u1, uKeep };
+        wchar_t* argvSilent[]     = { u0, u1, uSilent };
+        wchar_t* argvSilentKeep[] = { u0, u1, uSilent, uKeepData };
+
+        const auto pAsk        = setup::ParseSetupCommandLine(2, argvAsk);
+        const auto pDel        = setup::ParseSetupCommandLine(3, argvDel);
+        const auto pPurge      = setup::ParseSetupCommandLine(3, argvPurge);
+        const auto pKeep       = setup::ParseSetupCommandLine(3, argvKeep);
+        const auto pSilent     = setup::ParseSetupCommandLine(3, argvSilent);
+        const auto pSilentKeep = setup::ParseSetupCommandLine(4, argvSilentKeep);
+
+        const bool policyOk =
+            pAsk.uninstall && !pAsk.silent &&
+            pAsk.userDataPolicy == setup::UninstallUserDataPolicy::Ask &&
+            !setup::ShouldSkipUninstallConfirmPrompt(pAsk) &&
+
+            pDel.uninstall && !pDel.silent &&
+            pDel.userDataPolicy == setup::UninstallUserDataPolicy::Delete &&
+            setup::ShouldSkipUninstallConfirmPrompt(pDel) &&
+            setup::ResolveDeleteUserSettingsOnUninstall(pDel) &&
+
+            pPurge.uninstall &&
+            pPurge.userDataPolicy == setup::UninstallUserDataPolicy::Delete &&
+            setup::ShouldSkipUninstallConfirmPrompt(pPurge) &&
+
+            pKeep.uninstall && !pKeep.silent &&
+            pKeep.userDataPolicy == setup::UninstallUserDataPolicy::Keep &&
+            setup::ShouldSkipUninstallConfirmPrompt(pKeep) &&
+            !setup::ResolveDeleteUserSettingsOnUninstall(pKeep) &&
+
+            pSilent.uninstall && pSilent.silent &&
+            setup::ShouldSkipUninstallConfirmPrompt(pSilent) &&
+            setup::ResolveDeleteUserSettingsOnUninstall(pSilent) &&
+
+            pSilentKeep.uninstall && pSilentKeep.silent &&
+            setup::ShouldSkipUninstallConfirmPrompt(pSilentKeep) &&
+            !setup::ResolveDeleteUserSettingsOnUninstall(pSilentKeep);
+        CHECK(policyOk, "Uninstall /DELETE-SETTINGS, /PURGE, /KEEP-SETTINGS & /S skip-prompt policy resolution");
+
+        // Isolated %TEMP% verification of CleanupSaeotUserDataDirectories (never touches live host data!)
+        wchar_t tmpRootBuf[MAX_PATH]{};
+        DWORD tn = GetTempPathW(_countof(tmpRootBuf), tmpRootBuf);
+        if (tn > 0 && tn < _countof(tmpRootBuf)) {
+            const std::wstring base = NormalizeDirectoryPathW(tmpRootBuf) +
+                L"\\saeot_test_uninst_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
+                std::to_wstring(GetTickCount64());
+
+            auto writeStub = [](const std::wstring& path) {
+                size_t sl = path.find_last_of(L"\\/");
+                if (sl != std::wstring::npos) setup::CreateDirectoriesRecursive(path.substr(0, sl));
+                HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (h != INVALID_HANDLE_VALUE) {
+                    const char payload[] = "stub";
+                    DWORD wr = 0;
+                    WriteFile(h, payload, 4, &wr, nullptr);
+                    CloseHandle(h);
+                }
+            };
+            auto existsPath = [](const std::wstring& path) -> bool {
+                return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+            };
+
+            // Case A: deleteUserSettings = true -> zero leftovers across progData, localData, tempUpgrade
+            const std::wstring pdA = base + L"\\A_progdata\\saeot";
+            const std::wstring ldA = base + L"\\A_local\\saeot";
+            const std::wstring tuA = base + L"\\A_temp\\saeot-upgrade";
+            writeStub(pdA + L"\\saeot.ini");
+            writeStub(pdA + L"\\font_sub.ini");
+            writeStub(pdA + L"\\watchdog.state");
+            writeStub(pdA + L"\\native_registry_backup.ini");
+            writeStub(pdA + L"\\logs\\saeot_errors.jsonl");
+            writeStub(pdA + L"\\ebdt_cache\\malgun.ttf");
+            writeStub(pdA + L"\\unhint_cache\\arial.ttf");
+            writeStub(pdA + L"\\sym_fonts\\saeot_symbols.ttf");
+            writeStub(ldA + L"\\saeot.ico");
+            writeStub(ldA + L"\\update_cache.ini");
+            writeStub(ldA + L"\\saeot.ini");
+            writeStub(tuA + L"\\saeot_setup.exe");
+
+            bool lockedA = true;
+            setup::CleanupSaeotUserDataDirectories(pdA, ldA, tuA, true, &lockedA);
+            const bool cleanDeleteOk = !lockedA && !existsPath(pdA) && !existsPath(ldA) && !existsPath(tuA);
+            CHECK(cleanDeleteOk, "Uninstall CleanupSaeotUserDataDirectories(deleteUserSettings=true) leaves zero leftovers");
+
+            // Case B: deleteUserSettings = false -> preserves ONLY saeot.ini & font_sub.ini, removes caches/logs/empty localData
+            const std::wstring pdB = base + L"\\B_progdata\\saeot";
+            const std::wstring ldB = base + L"\\B_local\\saeot";
+            const std::wstring tuB = base + L"\\B_temp\\saeot-upgrade";
+            writeStub(pdB + L"\\saeot.ini");
+            writeStub(pdB + L"\\font_sub.ini");
+            writeStub(pdB + L"\\watchdog.state");
+            writeStub(pdB + L"\\native_registry_backup.ini");
+            writeStub(pdB + L"\\logs\\saeot_errors.jsonl");
+            writeStub(pdB + L"\\ebdt_cache\\malgun.ttf");
+            writeStub(pdB + L"\\sym_fonts\\saeot_symbols.ttf");
+            writeStub(ldB + L"\\saeot.ico");
+            writeStub(ldB + L"\\update_cache.ini");
+            writeStub(tuB + L"\\saeot_setup.exe");
+
+            bool lockedB = true;
+            setup::CleanupSaeotUserDataDirectories(pdB, ldB, tuB, false, &lockedB);
+            const bool cleanKeepOk =
+                !lockedB &&
+                existsPath(pdB + L"\\saeot.ini") &&
+                existsPath(pdB + L"\\font_sub.ini") &&
+                !existsPath(pdB + L"\\watchdog.state") &&
+                !existsPath(pdB + L"\\native_registry_backup.ini") &&
+                !existsPath(pdB + L"\\logs") &&
+                !existsPath(pdB + L"\\ebdt_cache") &&
+                !existsPath(pdB + L"\\sym_fonts") &&
+                !existsPath(ldB) &&
+                !existsPath(tuB);
+            CHECK(cleanKeepOk, "Uninstall CleanupSaeotUserDataDirectories(deleteUserSettings=false) preserves settings & purges caches/logs");
+
+            setup::DeleteDirectoryRecursiveBestEffort(base);
+        }
     }
 
     // 7. WinUI 3 UI i18n key completeness (Optical Fine-Tuning, Nav, Simplified Tray Menu & Dialogs)
