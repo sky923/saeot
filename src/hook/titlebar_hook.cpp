@@ -167,6 +167,7 @@ std::mutex     g_themeMutex;
 CachedDwmTheme g_dwmTheme;
 std::unordered_map<std::wstring, CachedCaptionFontMetrics> g_captionMetricsCache;
 std::unordered_map<std::wstring, CachedCustomCaptionFace>  g_customCaptionFaceCache;
+LONG         g_lastCaptionCacheGen     = -999999;
 std::wstring g_lastLoadedCaptionFace;
 int          g_lastLoadedCaptionWeight = 0;
 
@@ -2138,6 +2139,14 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         ReentrancyGuard subGuard;
         auto& hookSt = GetHookState();
         const LONG gen = hookSt.GetCurrentGeneration();
+        {
+            std::lock_guard<std::mutex> lock(g_themeMutex);
+            if (g_lastCaptionCacheGen != gen) {
+                g_lastCaptionCacheGen = gen;
+                g_captionMetricsCache.clear();
+                g_customCaptionFaceCache.clear();
+            }
+        }
         if (HasActiveRuntimeWinUiFontSubstitution(gen)) {
             const WinUiFontComponent comp = isToolWindow
                 ? WinUiFontComponent::SmallCaption
@@ -2153,6 +2162,8 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
                 if (!LookupRuntimeFontSubPolicyForBaseFamily(nativeFace.c_str(), gen, captionSubPolicy)) {
                     LookupRuntimeFontSubPolicyForBaseFamily(subCaptionFace.c_str(), gen, captionSubPolicy);
                 }
+            } else {
+                LookupRuntimeFontSubPolicyForBaseFamily(nativeFace.c_str(), gen, captionSubPolicy);
             }
         }
     }

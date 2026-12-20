@@ -58,9 +58,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 방식 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 관리자 설치** | `saeot-v1.11.0-win11-x64-setup.exe` | UAC 관리자 승격 → **사용자 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 (Windows 10 1809+/22H2 · Windows 11 지원) |
-| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.11.0-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 사용자 약관 및 자동 동의 상태를 화면에 표시 |
-| **설치 경로 지정** | `saeot-v1.11.0-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
+| **대화형 관리자 설치** | `saeot-v1.11.1-win11-x64-setup.exe` | UAC 관리자 승격 → **사용자 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 (Windows 10 1809+/22H2 · Windows 11 지원) |
+| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.11.1-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 사용자 약관 및 자동 동의 상태를 화면에 표시 |
+| **설치 경로 지정** | `saeot-v1.11.1-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
 | **종합 폰트 렌더링 상태 확인 (`status`)** | `saeot_cli status` · `--brief` · `--font "<폰트명>"` | 6개 섹션(엔진·권한·설치 / 파이프라인·광학·ClearType·Avalon·레거시 리부트 대기 / EBDT·무힌팅 미러·플랫폼 심볼 / 3단계 폰트 교체·누락 영역·무한 순환 검사 / 세션 앱 후킹 분포·글리프 통계 / 진단 로그) 통합 리포트 및 개별 폰트 실시간 치환·영역 추적 |
 | **폰트 교체 (Font Substitution)** | 설정 창 **폰트 교체** 3탭 / `saeot_cli fontsub` (`fallback`, `region`, `regions`) | 3단계 우선순위(**1순위 폰트군 별 규칙 > 2순위 윈도우 UI 시스템 폰트 > 3순위 공통 스타일 대표 폰트**), 규칙별 시스템 기본 폰트 폴백(기본 ON), 누락 문자 영역별 지원 폰트 자동완성 보완 지정, **무한 순환 자동 경고 및 렌더링 시 차단** (`%ProgramData%\saeot\font_sub.ini` UTF-8) |
 | **업데이트 채널 & 자동 업그레이드** | 설정 창 **업데이트 채널** / `saeot_cli channel <release\|beta>` · `update` · `upgrade` | `release`(기본: `master` 안정 버전만 업데이트) / `beta`(`release`+`beta` 중 최고 SemVer 리비전 업데이트). 트레이 메뉴는 실제 업데이트 존재 시에만 표시, 설정 창 오픈·CLI 실행 시 현재 채널의 업데이트 자동 안내 |

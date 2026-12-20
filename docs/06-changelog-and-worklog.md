@@ -1865,3 +1865,24 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 140/140 PASS · x86 140/140 PASS** (`[Test 13]` Part 10 Tier 2/3 주요 문자 영역 누락 분석·INI 하위호환 기본 `true`·순환 차단·라이브 DirectWrite/GDI 훅 강제 검증 4종 신규 추가, 0 실패) |
 | **WinUI 3 시각 검증 (`--standalone-preview --demo-showcase`) & CLI 확인** | `--subtab=winui` · `--subtab=common` 라이트/다크 × KO/EN 누락 주요 영역 카드·보완 폰트 칩·시스템 UI 기본 폴백(기본 `true`) 육안 검수 완료, `saeot_cli fontsub help` 및 `status --font "Segoe UI"` 검증 완료 |
+
+---
+
+## 79. v1.11.1 폰트 교체 활성화 시 레거시 타이틀바·GDI/Uniscribe·DirectWrite 컬러 이모지 및 타 플랫폼 전용 심볼 렌더링 보장 (`2026-12-20`)
+
+### 79.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **레거시 타이틀바 오버레이(`RenderStringToPremulBGRA`) · 미리보기(`RenderStringToBGRA`) 플랫폼 심볼 & 컬러 이모지 최우선 라우팅** | `Noto Sans KR`·`Jetendard`·`NanumSquare`·`Malgun Gothic` 등 교체된 캡션 폰트가 자체 `cmap`에 애플 키보드 기호(`⌘⌥⌃⇧⌫⏎…`)나 PUA(``·닌텐도·턱스)를 매핑해 `"Saeot Symbols"`로 넘어가지 않고 가느다란 와이어프레임/어긋난 글리프로 출력되던 문제를 해결. `preferSaeotSymbol`(`!nextIsEmojiVS && IsSaeotSymbolCodepoint`)을 `EnsureSaeotSymbolsFallbackFace()`로 최우선 라우팅하고, 컬러 이모지 전환 시 `HasColorGlyph` 확인 및 `Saeot Symbols`/컬러 폰트 합성 플래그(`kSynthNone`) 제거를 적용. `IsEmojiCodepoint`에 UTS #51 기본 이모지(`U+25FD..25FE` `◽◾`)를 추가하고 `LookupEmojiCodepointForGlyph`에서 `Saeot Symbols` 구간을 제외해 `⌨`/`⏏`(비 `U+FE0F`) 오분류를 차단 | `src/engine/macos_color_emoji.cpp`, `src/engine/macos_freetype_engine.cpp` |
+| **엔진 폴백 코어(`ResolveSystemFallbackGlyph` · `ResolvePolicyFallbackGlyph`) 컬러 이모지 상시 보호** | `ResolveSystemFallbackGlyph()`가 `EnsureSystemEmojiFace()`를 포함하지 않아 누락 영역의 시스템 기본 폴백 경로에서 컬러 이모지가 단색 `Segoe UI Symbol`로 강등되거나 SMP 이모지가 누락되던 결함과, `ResolvePolicyFallbackGlyph()`가 단색 `SymbolsPunct` 보완 폰트나 `fallbackToSystemDefault = false` 설정 시 컬러 이모지를 가로채거나 `□`로 숨기던 결함을 수정. `IsSaeotSymbolCodepoint` 직후 `IsEmojiCodepoint`를 최우선으로 `EnsureSystemEmojiFace()`에 연결해 누락 영역 정책과 무관하게 컬러 이모지와 타 플랫폼 전용 문자가 반드시 정상 출력되도록 보장 | `src/engine/macos_freetype_engine.cpp` |
+| **레거시 타이틀바 훅(`titlebar_hook.cpp`) 세대 캐시 무효화 & 동일 패밀리 정책 조회 보완** | 설정 세대(`gen`) 변경 시 `g_captionMetricsCache`/`g_customCaptionFaceCache`를 즉시 갱신(`g_lastCaptionCacheGen`)하고, OS 기본 캡션 패밀리와 동일한 폰트를 지정하면서 누락 영역 정책을 설정한 경우에도 `LookupRuntimeFontSubPolicyForBaseFamily()`로 정책이 누락 없이 전달되도록 보강 | `src/hook/titlebar_hook.cpp` |
+| **GDI/Uniscribe(`gdi_hook.cpp`) & DirectWrite(`dwrite_hook.cpp`) 컬러 이모지/플랫폼 심볼 보호 (앱 호환성 유지)** | `PatchScriptShapeForSaeotSymbols_Impl`에서 누락된 컬러 이모지(명시적 `⌨️`/`⏏️` + `U+FE0F` 포함)를 `ResolvePolicyFallbackGlyph`보다 먼저 `EnsureSystemEmojiFace()` 동적 센티널로 구출하고 `PatchScriptPlaceForSaeotSymbols_Impl`에서 컬러 폰트(`allowColor=true`, `kSynthNone`) 폭을 정확히 측정(아이콘/심볼 폰트 `isIconFont`는 100% 보존). DirectWrite `BuildRuleChainedFallbackLocked()`에 **Stage 1B (`Segoe UI Emoji`)**를 `SymbolsPunct` 보완 폰트 및 `fallbackToSystemDefault` 분기 앞에 무조건 추가하고 `EvaluatePolicyForDWriteMapChars()`에서도 보호 이모지·플랫폼 심볼의 억제/가로채기를 차단하고 미매핑 이모지를 `Segoe UI Emoji`로 직접 구출 | `src/hook/gdi_hook.cpp`, `src/hook/dwrite_hook.cpp` |
+| **버전 업(`v1.11.1`) · 자동화 회귀 테스트 4종 추가 · 문서/IO 최신화** | `CMakeLists.txt` 및 4종 `.rc` 버전 `1.11.1` 반영, `tests/saeot_tests.cpp` `[Test 13]` Part 11(엔진 `ResolveSystemFallbackGlyph`/`ResolvePolicyFallbackGlyph` · 레거시 타이틀바 `RenderStringToPremulBGRA` · 라이브 DirectWrite `MapCharacters`/규칙 `Stage 1B` · 라이브 GDI/Uniscribe `ScriptShape`+`ExtTextOutW` 32비트 DIB 컬러 픽셀 검증) 4종 추가 및 문서·`.io` 버전 갱신 | `CMakeLists.txt`, `src/**/*.rc`, `tests/saeot_tests.cpp`, `README.md`, `README.ko.md`, `docs/05-build-and-deployment.md`, `docs/06-changelog-and-worklog.md`, `docs-site/*` |
+
+### 79.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 144/144 PASS · x86 144/144 PASS** (`[Test 13]` Part 11 엔진/타이틀바/DirectWrite/GDI 4종 회귀 테스트 신규 통과, 0 실패) |
+| **레거시 타이틀바 시각 검증 (`RenderStringToPremulBGRA`)** | `Segoe UI`, `Noto Sans KR Medium`(`Sys=1`/`Sys=0+SymbolsPunct`), `Jetendard`(`Sys=1`), `Consolas`(`Sys=0+SymbolsPunct`) 5종 조건에서 `🚀 😀 ✨ ❤️ ⚠️ ⌨️ ◽` 풀컬러 이모지 및 ` ⌘⌥⌃⇧⌫⏎ ⒶⒷ 🐧` 4종 플랫폼 심볼 균일 렌더링 육안 검증 완료 |

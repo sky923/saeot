@@ -7784,6 +7784,361 @@ static void TestFontSubstitution() {
                     pClear();
                     CHECK(dwTier23Ok && gdiTier3Ok,
                           "Live DirectWrite & GDI hooks enforce Tier 2 (WinUI) & Tier 3 (Common Style) companion/system fallbacks");
+
+                    // ------------------------------------------------------------------
+                    // Part 11: Color Emojis & Cross-OS Platform Symbols Under Font Substitution
+                    //   Guarantees color emojis (🚀 😀 ✨ ❤️ ⚠️ ⌨️ ◽) and all 4 Saeot Symbol families
+                    //   ( ⌘⌥⌃⇧  ) ALWAYS render cleanly on legacy titlebars, GDI/Uniscribe,
+                    //   and DirectWrite — even when Font Substitution is ON with
+                    //   fallbackToSystemDefault=true (missing-region OS default),
+                    //   fallbackToSystemDefault=false, or a monochrome SymbolsPunct companion font!
+                    // ------------------------------------------------------------------
+                    {
+                        MacOSFreeTypeEngine tbEng;
+                        SaeotConfig engCfg = MakePresetConfig(kPresetMacOSClassicGrayscale);
+                        engCfg.enableColorEmoji = 1;
+                        engCfg.enableTitlebarEmoji = 1;
+                        tbEng.UpdateConfig(engCfg, 1u);
+
+                        const uint64_t consKey = 0x5AE07C0501A50001ULL;
+                        const bool consLoaded = tbEng.RegisterOrGetFaceFromFile(consKey, L"C:\\Windows\\Fonts\\consola.ttf", 0);
+                        const uint64_t malgKey = 0x5AE073A160400002ULL;
+                        const bool malgLoaded = (GetFileAttributesW(L"C:\\Windows\\Fonts\\malgun.ttf") != INVALID_FILE_ATTRIBUTES) &&
+                                                tbEng.RegisterOrGetFaceFromFile(malgKey, L"C:\\Windows\\Fonts\\malgun.ttf", 0);
+                        const uint64_t symFaceKey = tbEng.EnsureSaeotSymbolsFallbackFace();
+                        const uint64_t emFaceKey  = tbEng.EnsureSystemEmojiFace();
+
+                        // 11A. Engine ResolveSystemFallbackGlyph & ResolvePolicyFallbackGlyph protection
+                        bool engPolicyEmojiSymOk = false;
+                        if (consLoaded && symFaceKey != 0 && emFaceKey != 0) {
+                            auto checkSysFb = [&](uint32_t cp, uint64_t expectedFace) -> bool {
+                                uint64_t fk = 0; uint32_t gid = 0;
+                                return tbEng.ResolveSystemFallbackGlyph(cp, DEFAULT_CHARSET, consKey, fk, gid) &&
+                                       fk == expectedFace && gid != 0;
+                            };
+                            const bool sysFbOk =
+                                checkSysFb(0x1F680u, emFaceKey) &&  // 🚀 -> color emoji (NOT seguisym!)
+                                checkSysFb(0x2728u,  emFaceKey) &&  // ✨ -> color emoji (NOT seguisym!)
+                                checkSysFb(0x2764u,  emFaceKey) &&  // ❤ -> color emoji
+                                checkSysFb(0x25FDu,  emFaceKey) &&  // ◽ -> color emoji
+                                checkSysFb(0xF8FFu,  symFaceKey) && //  -> Saeot Symbols
+                                checkSysFb(0x2318u,  symFaceKey) && // ⌘ -> Saeot Symbols
+                                checkSysFb(0xE0E0u,  symFaceKey) && // Ⓐ -> Saeot Symbols
+                                checkSysFb(0xF17Cu,  symFaceKey);   // 🐧 -> Saeot Symbols
+
+                            RuntimeFontSubPolicy polSys{};
+                            polSys.hasPolicy = true;
+                            polSys.targetFont = L"Consolas";
+                            polSys.fallbackToSystemDefault = true;
+
+                            RuntimeFontSubPolicy polNoSys{};
+                            polNoSys.hasPolicy = true;
+                            polNoSys.targetFont = L"Consolas";
+                            polNoSys.fallbackToSystemDefault = false;
+
+                            RuntimeFontSubPolicy polMonoSym = polNoSys;
+                            polMonoSym.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::SymbolsPunct)] = L"Segoe UI Symbol";
+
+                            auto checkPolAll = [&](const RuntimeFontSubPolicy& pol) -> bool {
+                                const uint32_t emCps[]  = { 0x1F680u, 0x1F600u, 0x2728u, 0x2764u, 0x25FDu };
+                                const uint32_t symCps[] = { 0xF8FFu, 0x2318u, 0x2325u, 0xE0E0u, 0xF17Cu };
+                                for (uint32_t cp : emCps) {
+                                    uint64_t fk = 0; uint32_t gid = 0; bool sup = true;
+                                    if (!tbEng.ResolvePolicyFallbackGlyph(pol, cp, nullptr, DEFAULT_CHARSET, consKey, fk, gid, sup) ||
+                                        sup || fk != emFaceKey || gid == 0) {
+                                        return false;
+                                    }
+                                }
+                                for (uint32_t cp : symCps) {
+                                    uint64_t fk = 0; uint32_t gid = 0; bool sup = true;
+                                    if (!tbEng.ResolvePolicyFallbackGlyph(pol, cp, nullptr, DEFAULT_CHARSET, consKey, fk, gid, sup) ||
+                                        sup || fk != symFaceKey || gid == 0) {
+                                        return false;
+                                    }
+                                }
+                                return true;
+                            };
+
+                            // Regular missing Hangul must STILL be suppressed when fallbackToSystemDefault=false!
+                            uint64_t krFk = 0; uint32_t krGid = 0; bool krSup = false;
+                            const bool krSuppressedOk =
+                                !tbEng.ResolvePolicyFallbackGlyph(polNoSys, 0xD55Cu /*한*/, nullptr, DEFAULT_CHARSET, consKey, krFk, krGid, krSup) &&
+                                krSup;
+
+                            engPolicyEmojiSymOk = sysFbOk && checkPolAll(polSys) && checkPolAll(polNoSys) &&
+                                                  checkPolAll(polMonoSym) && krSuppressedOk;
+                        }
+                        CHECK(engPolicyEmojiSymOk,
+                              "Engine ResolveSystemFallbackGlyph & ResolvePolicyFallbackGlyph always rescue Color Emojis & Saeot Symbols across all FontSub policies");
+
+                        // 11B. Legacy Titlebar Overlay RenderStringToPremulBGRA with substituted caption fonts
+                        bool tbOverlayEmojiSymOk = false;
+                        if (consLoaded && symFaceKey != 0 && emFaceKey != 0) {
+                            auto renderPremulStats = [&](uint64_t fk, const std::wstring& txt, const RuntimeFontSubPolicy* pol,
+                                                         int& outColorPx, int& outAlphaPx, int& outInvalidPremul,
+                                                         std::vector<uint8_t>* outBuf = nullptr) -> bool {
+                                constexpr int W = 384, H = 40;
+                                std::vector<uint8_t> buf(static_cast<size_t>(W) * H * 4u, 0u);
+                                if (!tbEng.RenderStringToPremulBGRA(fk, txt.c_str(), txt.size(), 18.0f, kSynthNone,
+                                        4.0f, 28.0f, static_cast<float>(W - 8), 255, 255, 255,
+                                        buf.data(), W, H, W * 4, pol)) {
+                                    return false;
+                                }
+                                outColorPx = 0; outAlphaPx = 0; outInvalidPremul = 0;
+                                for (size_t idx = 0; idx < buf.size(); idx += 4u) {
+                                    const uint8_t b = buf[idx + 0], g = buf[idx + 1], r = buf[idx + 2], a = buf[idx + 3];
+                                    if (a > 12u) ++outAlphaPx;
+                                    if (b > a || g > a || r > a) ++outInvalidPremul;
+                                    const uint8_t mx = std::max({ r, g, b });
+                                    const uint8_t mn = std::min({ r, g, b });
+                                    if (a >= 80u && static_cast<int>(mx) - static_cast<int>(mn) > 35) ++outColorPx;
+                                }
+                                if (outBuf) *outBuf = std::move(buf);
+                                return true;
+                            };
+
+                            RuntimeFontSubPolicy polSys{};
+                            polSys.hasPolicy = true;
+                            polSys.targetFont = L"Consolas";
+                            polSys.fallbackToSystemDefault = true;
+
+                            RuntimeFontSubPolicy polHostile{};
+                            polHostile.hasPolicy = true;
+                            polHostile.targetFont = L"Consolas";
+                            polHostile.fallbackToSystemDefault = false;
+                            polHostile.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::SymbolsPunct)] = L"Segoe UI Symbol";
+
+                            const std::wstring emojiStr = L"\xD83D\xDE80 \xD83D\xDE00 \x2728 \x2764\xFE0F \x26A0\xFE0F \x2328\xFE0F";
+                            const std::wstring symStr   = L"\xF8FF \x2318\x2325\x2303\x21E7 \xE0E0\xE0E1 \xF17C";
+
+                            int c1 = 0, a1 = 0, inv1 = 0, c2 = 0, a2 = 0, inv2 = 0;
+                            int sc1 = 0, sa1 = 0, sinv1 = 0, sc2 = 0, sa2 = 0, sinv2 = 0;
+                            const bool emOk =
+                                renderPremulStats(consKey, emojiStr, &polSys,     c1, a1, inv1) && c1 >= 80 && inv1 == 0 &&
+                                renderPremulStats(consKey, emojiStr, &polHostile, c2, a2, inv2) && c2 >= 80 && inv2 == 0;
+                            const bool symOk =
+                                renderPremulStats(consKey, symStr, &polSys,     sc1, sa1, sinv1) && sa1 >= 80 && sinv1 == 0 &&
+                                renderPremulStats(consKey, symStr, &polHostile, sc2, sa2, sinv2) && sa2 >= 80 && sinv2 == 0;
+
+                            // Verify a substituted caption font that maps Apple Keyboard symbols (e.g. Malgun Gothic U+21E7 ⇧ / U+23CE ⏎)
+                            // STILL routes to built-in "Saeot Symbols" identically instead of drawing thin mismatched glyphs!
+                            bool kbdNoHijackOk = true;
+                            if (malgLoaded) {
+                                std::vector<uint8_t> malgBuf, pureSymBuf;
+                                int mc = 0, ma = 0, minv = 0, pc = 0, pa = 0, pinv = 0;
+                                const std::wstring kbdSample = L"\x2318\x2325\x2303\x21E7\x23CE";
+                                kbdNoHijackOk =
+                                    renderPremulStats(malgKey,    kbdSample, &polSys,  mc, ma, minv, &malgBuf) &&
+                                    renderPremulStats(symFaceKey, kbdSample, nullptr,  pc, pa, pinv, &pureSymBuf) &&
+                                    ma >= 40 && minv == 0 && malgBuf == pureSymBuf;
+                            }
+                            tbOverlayEmojiSymOk = emOk && symOk && kbdNoHijackOk;
+                        }
+                        CHECK(tbOverlayEmojiSymOk,
+                              "Legacy titlebar RenderStringToPremulBGRA renders vibrant Color Emojis & exact Saeot Symbols under all FontSub policies");
+
+                        // 11C. Live DirectWrite fallback (both MapCharacters & TextFormat Rule Fallback Stage 1B)
+                        //      Uses Georgia (non-anchor serif lacking Hangul, emojis, and Saeot Symbols) so we test
+                        //      genuine DirectWrite fallback resolution into "Segoe UI Emoji" & "Saeot Symbols"
+                        //      even with fallbackToSystemDefault=false & a monochrome SymbolsPunct companion font!
+                        bool dwEmojiSymProtectedOk = false;
+                        if (IsFontInstalledOnSystem(L"Georgia")) {
+                            FontSubstitutionSettings fsHostile{};
+                            fsHostile.enabled = true;
+                            fsHostile.commonStyleEnabled = true;
+                            fsHostile.serifFont = L"Georgia";
+                            fsHostile.serifFallback.fallbackToSystemDefault = false;
+                            fsHostile.serifFallback.SetRegionFallbackFont(FontUnicodeRegion::SymbolsPunct, L"Segoe UI Symbol");
+                            SaveFontSubstitutionSettings(fsHostile, &tmpIni);
+                            pLoad(tmpIni.c_str());
+
+                            IDWriteFactory3* dw3 = nullptr;
+                            IDWriteFontFallback* sysFb = nullptr;
+                            IDWriteFontCollection* sysCol = nullptr;
+                            if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory3),
+                                                              reinterpret_cast<IUnknown**>(&dw3))) && dw3 &&
+                                SUCCEEDED(dw3->GetSystemFontFallback(&sysFb)) && sysFb &&
+                                SUCCEEDED(dw3->GetSystemFontCollection(&sysCol, FALSE)) && sysCol)
+                            {
+                                auto mapWith = [&](IDWriteFontFallback* fb, const std::wstring& txt, const wchar_t* baseFam,
+                                                   std::wstring& outFam, UINT32& outLen, bool& outHasChar0) {
+                                    outFam.clear();
+                                    outLen = 0;
+                                    outHasChar0 = false;
+                                    auto* src = new SimpleTextAnalysisSource(txt);
+                                    IDWriteFont* mf = nullptr;
+                                    FLOAT sc = 1.0f;
+                                    if (SUCCEEDED(fb->MapCharacters(src, 0, static_cast<UINT32>(txt.size()), sysCol, baseFam,
+                                            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                            &outLen, &mf, &sc)) && mf) {
+                                        outFam = ReadDWriteFontFamilyName(mf);
+                                        uint32_t cp0 = static_cast<uint32_t>(txt[0]);
+                                        if (cp0 >= 0xD800u && cp0 <= 0xDBFFu && txt.size() >= 2u) {
+                                            cp0 = 0x10000u + (((cp0 - 0xD800u) << 10) | (static_cast<uint32_t>(txt[1]) - 0xDC00u));
+                                        }
+                                        BOOL has = FALSE;
+                                        if (SUCCEEDED(mf->HasCharacter(cp0, &has)) && has) outHasChar0 = true;
+                                        mf->Release();
+                                    }
+                                    src->Release();
+                                };
+
+                                std::wstring fRocket, fSparkle, fApple, fKbd, fKr;
+                                UINT32 lRocket = 0, lSparkle = 0, lApple = 0, lKbd = 0, lKr = 0;
+                                bool hRocket = false, hSparkle = false, hApple = false, hKbd = false, hKr = false;
+                                mapWith(sysFb, L"\xD83D\xDE80", L"Georgia", fRocket,  lRocket,  hRocket);
+                                mapWith(sysFb, L"\x2728",       L"Georgia", fSparkle, lSparkle, hSparkle);
+                                mapWith(sysFb, L"\xF8FF",       L"Georgia", fApple,   lApple,   hApple);
+                                mapWith(sysFb, L"\x2318",       L"Georgia", fKbd,     lKbd,     hKbd);
+                                mapWith(sysFb, L"\xD55C",       L"Georgia", fKr,      lKr,      hKr);
+
+                                // Also test the chained rule IDWriteFontFallback attached to IDWriteTextFormat (Stage 1B + Stage 4)
+                                bool tfStage1BOk = false;
+                                IDWriteTextFormat* tf = nullptr;
+                                if (SUCCEEDED(dw3->CreateTextFormat(L"Times New Roman", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                                        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 16.0f, L"en-us", &tf)) && tf) {
+                                    IDWriteTextFormat1* tf1 = nullptr;
+                                    if (SUCCEEDED(tf->QueryInterface(__uuidof(IDWriteTextFormat1), reinterpret_cast<void**>(&tf1))) && tf1) {
+                                        IDWriteFontFallback* ruleFb = nullptr;
+                                        if (SUCCEEDED(tf1->GetFontFallback(&ruleFb)) && ruleFb) {
+                                            std::wstring rfRocket, rfSparkle, rfApple, rfKr;
+                                            UINT32 rl1 = 0, rl2 = 0, rl3 = 0, rl4 = 0;
+                                            bool rh1 = false, rh2 = false, rh3 = false, rh4 = false;
+                                            mapWith(ruleFb, L"\xD83D\xDE80", L"Georgia", rfRocket,  rl1, rh1);
+                                            mapWith(ruleFb, L"\x2728",       L"Georgia", rfSparkle, rl2, rh2);
+                                            mapWith(ruleFb, L"\xF8FF",       L"Georgia", rfApple,   rl3, rh3);
+                                            mapWith(ruleFb, L"\xD55C",       L"Georgia", rfKr,      rl4, rh4);
+                                            tfStage1BOk =
+                                                AreSameFontFamilyByAlias(rfRocket,  L"Segoe UI Emoji") && rh1 &&
+                                                AreSameFontFamilyByAlias(rfSparkle, L"Segoe UI Emoji") && rh2 &&
+                                                (AreSameFontFamilyByAlias(rfApple,  L"Saeot Symbols") || rh3) &&
+                                                rfKr.empty();
+                                            if (!tfStage1BOk) {
+                                                printf("  [DBG] DW Part11 ruleFb: rocket='%ls' sparkle='%ls' apple='%ls'(has=%d) kr='%ls'\n",
+                                                       rfRocket.c_str(), rfSparkle.c_str(), rfApple.c_str(), rh3 ? 1 : 0, rfKr.c_str());
+                                            }
+                                            ruleFb->Release();
+                                        }
+                                        tf1->Release();
+                                    }
+                                    tf->Release();
+                                }
+
+                                dwEmojiSymProtectedOk =
+                                    AreSameFontFamilyByAlias(fRocket,  L"Segoe UI Emoji") && hRocket &&
+                                    AreSameFontFamilyByAlias(fSparkle, L"Segoe UI Emoji") && hSparkle &&
+                                    (AreSameFontFamilyByAlias(fApple,  L"Saeot Symbols") || hApple) &&
+                                    (AreSameFontFamilyByAlias(fKbd,    L"Saeot Symbols") || hKbd) &&
+                                    fKr.empty() &&
+                                    tfStage1BOk;
+                                if (!dwEmojiSymProtectedOk) {
+                                    printf("  [DBG] DW Part11 sysFb: rocket='%ls' sparkle='%ls' apple='%ls'(has=%d) kbd='%ls'(has=%d) kr='%ls' tf1B=%d\n",
+                                           fRocket.c_str(), fSparkle.c_str(), fApple.c_str(), hApple ? 1 : 0, fKbd.c_str(), hKbd ? 1 : 0, fKr.c_str(), tfStage1BOk ? 1 : 0);
+                                }
+                            }
+                            if (sysCol) sysCol->Release();
+                            if (sysFb)  sysFb->Release();
+                            if (dw3)    dw3->Release();
+                        }
+                        CHECK(dwEmojiSymProtectedOk,
+                              "Live DirectWrite protects Color Emojis (Segoe UI Emoji) & Saeot Symbols even with fallbackToSystemDefault=false & SymbolsPunct companion");
+
+                        // 11D. Live GDI / Uniscribe ScriptShape + ExtTextOutW color emoji & Saeot Symbols under Font Substitution
+                        bool gdiEmojiSymProtectedOk = false;
+                        {
+                            auto testGdiShapeAndDraw = [&](const FontSubstitutionSettings& fs, const std::wstring& str,
+                                                           WORD& outG0, int& outColorPx, int& outInkPx) -> bool {
+                                outG0 = 0xFFFFu; outColorPx = 0; outInkPx = 0;
+                                SaveFontSubstitutionSettings(fs, &tmpIni);
+                                pLoad(tmpIni.c_str());
+
+                                HDC dc = CreateCompatibleDC(nullptr);
+                                if (!dc) return false;
+                                constexpr int W = 128, H = 48;
+                                BITMAPINFO bmi{};
+                                bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                                bmi.bmiHeader.biWidth = W;
+                                bmi.bmiHeader.biHeight = -H;
+                                bmi.bmiHeader.biPlanes = 1;
+                                bmi.bmiHeader.biBitCount = 32;
+                                bmi.bmiHeader.biCompression = BI_RGB;
+                                uint8_t* bits = nullptr;
+                                HBITMAP bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
+                                bool ok = false;
+                                if (bmp && bits) {
+                                    HGDIOBJ oldBmp = SelectObject(dc, bmp);
+                                    std::memset(bits, 0xFF, static_cast<size_t>(W) * H * 4u);
+                                    HFONT hf = CreateFontW(-24, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                        DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                                        FIXED_PITCH | FF_MODERN, L"Courier New");
+                                    if (hf) {
+                                        HGDIOBJ oldF = SelectObject(dc, hf);
+                                        SetBkMode(dc, TRANSPARENT);
+                                        SetTextColor(dc, RGB(0, 0, 0));
+                                        SCRIPT_CACHE sc = nullptr;
+                                        SCRIPT_ITEM items[8]{};
+                                        int nItems = 0;
+                                        if (SUCCEEDED(ScriptItemize(str.c_str(), static_cast<int>(str.size()), 6, nullptr, nullptr, items, &nItems)) && nItems > 0) {
+                                            WORD glyphs[16]{};
+                                            WORD logClust[16]{};
+                                            SCRIPT_VISATTR sva[16]{};
+                                            int nGlyphs = 0;
+                                            if (SUCCEEDED(ScriptShape(dc, &sc, str.c_str(), static_cast<int>(str.size()), 16,
+                                                    &items[0].a, glyphs, logClust, sva, &nGlyphs)) && nGlyphs > 0) {
+                                                outG0 = glyphs[0];
+                                                ExtTextOutW(dc, 8, 8, ETO_GLYPH_INDEX, nullptr,
+                                                            reinterpret_cast<LPCWSTR>(glyphs), static_cast<UINT>(nGlyphs), nullptr);
+                                                GdiFlush();
+                                                for (size_t idx = 0; idx < static_cast<size_t>(W) * H * 4u; idx += 4u) {
+                                                    const uint8_t b = bits[idx + 0], g = bits[idx + 1], r = bits[idx + 2];
+                                                    if (r < 245 || g < 245 || b < 245) ++outInkPx;
+                                                    const uint8_t mx = std::max({ r, g, b });
+                                                    const uint8_t mn = std::min({ r, g, b });
+                                                    if (static_cast<int>(mx) - static_cast<int>(mn) > 35) ++outColorPx;
+                                                }
+                                                ok = true;
+                                            }
+                                        }
+                                        if (sc) ScriptFreeCache(&sc);
+                                        SelectObject(dc, oldF);
+                                        DeleteObject(hf);
+                                    }
+                                    SelectObject(dc, oldBmp);
+                                    DeleteObject(bmp);
+                                }
+                                DeleteDC(dc);
+                                return ok;
+                            };
+
+                            FontSubstitutionSettings gSys{};
+                            gSys.enabled = true;
+                            gSys.commonStyleEnabled = true;
+                            gSys.fixedWidthFont = L"Consolas";
+                            gSys.fixedFallback.fallbackToSystemDefault = true;
+
+                            FontSubstitutionSettings gHostile = gSys;
+                            gHostile.fixedFallback.fallbackToSystemDefault = false;
+                            gHostile.fixedFallback.SetRegionFallbackFont(FontUnicodeRegion::SymbolsPunct, L"Segoe UI Symbol");
+
+                            WORD gEmSys = 0, gEmHost = 0, gSpHost = 0, gSymHost = 0;
+                            int cEmSys = 0, iEmSys = 0, cEmHost = 0, iEmHost = 0, cSpHost = 0, iSpHost = 0, cSym = 0, iSym = 0;
+                            const bool emSysOk   = testGdiShapeAndDraw(gSys,     L"\xD83D\xDE80", gEmSys,   cEmSys,  iEmSys)  && (gEmSys  >= 0xFE00u && gEmSys  <= 0xFEFFu) && cEmSys  >= 25;
+                            const bool emHostOk  = testGdiShapeAndDraw(gHostile, L"\xD83D\xDE80", gEmHost,  cEmHost, iEmHost) && (gEmHost >= 0xFE00u && gEmHost <= 0xFEFFu) && cEmHost >= 25;
+                            const bool spHostOk  = testGdiShapeAndDraw(gHostile, L"\x2728",       gSpHost,  cSpHost, iSpHost) && (gSpHost >= 0xFE00u && gSpHost <= 0xFEFFu) && cSpHost >= 20;
+                            // Note: saeot_tests.exe may serve U+F8FF either via augmented SFNT (non-zero GID) or via
+                            // SaeotSymbol sentinel (>= 0xFF00); both render crisp Saeot Symbols ink (>= 15px)!
+                            const bool symHostOk = testGdiShapeAndDraw(gHostile, L"\xF8FF",       gSymHost, cSym,    iSym)    && (gSymHost != 0u) && iSym >= 15;
+
+                            gdiEmojiSymProtectedOk = emSysOk && emHostOk && spHostOk && symHostOk;
+                            if (!gdiEmojiSymProtectedOk) {
+                                printf("  [DBG] GDI Part11: emSys(g=0x%04X,c=%d) emHost(g=0x%04X,c=%d) spHost(g=0x%04X,c=%d) sym(g=0x%04X,i=%d)\n",
+                                       gEmSys, cEmSys, gEmHost, cEmHost, gSpHost, cSpHost, gSymHost, iSym);
+                            }
+                        }
+                        pClear();
+                        CHECK(gdiEmojiSymProtectedOk,
+                              "Live GDI Uniscribe renders full-color Emojis & Saeot Symbols (never monochrome seguisym/tofu) under all FontSub policies");
+                    }
                 }
             }
 

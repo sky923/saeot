@@ -891,8 +891,9 @@ uint32_t MacOSFreeTypeEngine::LookupEmojiCodepointForGlyph(uint64_t faceKey, uin
             FT_UInt gidx = 0;
             FT_ULong cp = FT_Get_Next_Char(entry.ftFace, startAfter, &gidx);
             while (gidx != 0 && cp <= maxCp) {
-                if (IsEmojiCodepoint(static_cast<uint32_t>(cp))) {
-                    entry.glyphToEmojiCp.emplace(static_cast<uint32_t>(gidx), static_cast<uint32_t>(cp));
+                const uint32_t ucp = static_cast<uint32_t>(cp);
+                if (IsEmojiCodepoint(ucp) && !IsSaeotSymbolCodepoint(ucp)) {
+                    entry.glyphToEmojiCp.emplace(static_cast<uint32_t>(gidx), ucp);
                 }
                 cp = FT_Get_Next_Char(entry.ftFace, cp, &gidx);
             }
@@ -1073,6 +1074,19 @@ bool MacOSFreeTypeEngine::ResolveSystemFallbackGlyph(
     // whenever the primary font lacks a supported symbol codepoint!
     if (IsSaeotSymbolCodepoint(codepoint)) {
         push(kFbSaeotSymbols);
+    } else if (IsEmojiCodepoint(codepoint) && GetConfig().enableColorEmoji != 0) {
+        // Always prefer full-color system emoji font (Apple Color Emoji / Segoe UI Emoji) BEFORE
+        // monochrome Segoe UI Symbol / CJK fallbacks so missing-region system-default fallback
+        // never downgrades color emojis to monochrome outlines or tofu boxes!
+        uint64_t emFace = EnsureSystemEmojiFace();
+        if (emFace != 0 && emFace != excludeFaceKey) {
+            uint32_t emGid = GetGlyphIndex(emFace, codepoint);
+            if (emGid != 0 && HasColorGlyph(emFace, emGid)) {
+                outFaceKey = emFace;
+                outGlyphIndex = emGid;
+                return true;
+            }
+        }
     }
 
     switch (charsetHint) {
@@ -1145,6 +1159,17 @@ bool MacOSFreeTypeEngine::ResolveSystemFallbackGlyph(
             outFaceKey = fk;
             outGlyphIndex = gid;
             return true;
+        }
+    }
+    if (!IsSaeotSymbolCodepoint(codepoint) && IsEmojiCodepoint(codepoint)) {
+        uint64_t emFace = EnsureSystemEmojiFace();
+        if (emFace != 0 && emFace != excludeFaceKey) {
+            uint32_t emGid = GetGlyphIndex(emFace, codepoint);
+            if (emGid != 0) {
+                outFaceKey = emFace;
+                outGlyphIndex = emGid;
+                return true;
+            }
         }
     }
     return false;
@@ -1349,6 +1374,19 @@ bool MacOSFreeTypeEngine::ResolvePolicyFallbackGlyph(
             if (sg != 0) {
                 outFaceKey = symFace;
                 outGlyphIndex = sg;
+                return true;
+            }
+        }
+    } else if (IsEmojiCodepoint(codepoint)) {
+        // Always honor Color Emojis (independent global feature, just like Saeot Symbols):
+        // even when a substitution rule pairs a monochrome SymbolsPunct companion font or sets
+        // `fallbackToSystemDefault == false`, color emojis MUST always resolve to the system emoji font!
+        uint64_t emFace = EnsureSystemEmojiFace();
+        if (emFace != 0 && emFace != excludeFaceKey) {
+            uint32_t emGid = GetGlyphIndex(emFace, codepoint);
+            if (emGid != 0 && (HasColorGlyph(emFace, emGid) || codepoint >= 0x1F000u)) {
+                outFaceKey = emFace;
+                outGlyphIndex = emGid;
                 return true;
             }
         }
@@ -1838,6 +1876,7 @@ bool MacOSFreeTypeEngine::RenderStringToBGRA(
     const bool colorEmojiEnabled = (GetConfig().enableColorEmoji != 0);
     const bool primaryIsColor    = IsColorFont(faceKey);
     uint64_t emojiFallbackKey    = 0;
+    uint64_t saeotSymbolsKey     = 0;
 
     float penX = baselineX;
     uint32_t prevGlyph = 0;
@@ -1863,13 +1902,25 @@ bool MacOSFreeTypeEngine::RenderStringToBGRA(
         uint32_t gidx = GetGlyphIndex(faceKey, cp);
 
         const bool preferSaeotSymbol = !nextIsEmojiVS && IsSaeotSymbolCodepoint(cp);
+        if (preferSaeotSymbol && !primaryIsColor) {
+            if (saeotSymbolsKey == 0) {
+                saeotSymbolsKey = EnsureSaeotSymbolsFallbackFace();
+            }
+            if (saeotSymbolsKey != 0) {
+                uint32_t symGidx = GetGlyphIndex(saeotSymbolsKey, cp);
+                if (symGidx != 0) {
+                    activeFace = saeotSymbolsKey;
+                    gidx = symGidx;
+                }
+            }
+        }
         if (!preferSaeotSymbol && colorEmojiEnabled && !primaryIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
             if (emojiFallbackKey == 0) {
                 emojiFallbackKey = EnsureSystemEmojiFace();
             }
             if (emojiFallbackKey != 0) {
                 uint32_t emojiGidx = GetGlyphIndex(emojiFallbackKey, cp);
-                if (emojiGidx != 0) {
+                if (emojiGidx != 0 && (gidx == 0 || HasColorGlyph(emojiFallbackKey, emojiGidx))) {
                     activeFace = emojiFallbackKey;
                     gidx = emojiGidx;
                 }
@@ -1892,7 +1943,11 @@ bool MacOSFreeTypeEngine::RenderStringToBGRA(
             penX += static_cast<float>(kern26_6) / 64.0f;
         }
 
-        uint32_t effSynth = (activeFace == emojiFallbackKey && emojiFallbackKey != 0) ? kSynthNone : synthFlags;
+        const bool noSynthFace =
+            (activeFace == emojiFallbackKey && emojiFallbackKey != 0) ||
+            (activeFace == saeotSymbolsKey  && saeotSymbolsKey  != 0) ||
+            IsColorFont(activeFace);
+        const uint32_t effSynth = noSynthFace ? kSynthNone : synthFlags;
         auto glyph = RasterizeGlyph(activeFace, gidx, ppem, ppem, penX, effSynth, colorEmojiEnabled, fgR, fgG, fgB);
         if (glyph) {
             const int32_t baseX = static_cast<int32_t>(std::floor(penX)) + glyph->bearingX;
@@ -1955,6 +2010,7 @@ bool MacOSFreeTypeEngine::RenderStringToPremulBGRA(
     const bool colorEmojiEnabled = (GetConfig().enableColorEmoji != 0);
     const bool primaryIsColor    = IsColorFont(faceKey);
     uint64_t emojiFallbackKey    = 0;
+    uint64_t saeotSymbolsKey     = 0;
 
     // Reserve room for ellipsis "…" if maxWidthPx is bounded
     float ellipsisWidth = 0.0f;
@@ -2014,11 +2070,24 @@ bool MacOSFreeTypeEngine::RenderStringToPremulBGRA(
         uint32_t gidx = GetGlyphIndex(faceKey, cp);
 
         const bool preferSaeotSymbol = !nextIsEmojiVS && IsSaeotSymbolCodepoint(cp);
+        if (preferSaeotSymbol && !primaryIsColor) {
+            // Always route cross-OS platform symbols (Apple Logo, Apple Keyboard, Nintendo Buttons,
+            // Linux Tux) to built-in "Saeot Symbols" in legacy titlebar overlays even when a
+            // substituted caption font (e.g. Noto Sans KR, Jetendard, NanumSquare) maps thin/incompatible glyphs!
+            if (saeotSymbolsKey == 0) saeotSymbolsKey = EnsureSaeotSymbolsFallbackFace();
+            if (saeotSymbolsKey != 0) {
+                uint32_t symGidx = GetGlyphIndex(saeotSymbolsKey, cp);
+                if (symGidx != 0) {
+                    activeFace = saeotSymbolsKey;
+                    gidx = symGidx;
+                }
+            }
+        }
         if (!preferSaeotSymbol && colorEmojiEnabled && !primaryIsColor && !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
             if (emojiFallbackKey == 0) emojiFallbackKey = EnsureSystemEmojiFace();
             if (emojiFallbackKey != 0) {
                 uint32_t emGidx = GetGlyphIndex(emojiFallbackKey, cp);
-                if (emGidx != 0) {
+                if (emGidx != 0 && (gidx == 0 || HasColorGlyph(emojiFallbackKey, emGidx))) {
                     activeFace = emojiFallbackKey;
                     gidx = emGidx;
                 }
@@ -2048,7 +2117,11 @@ bool MacOSFreeTypeEngine::RenderStringToPremulBGRA(
             penX += static_cast<float>(GetKerning26_6(activeFace, prevGlyph, gidx, ppem, ppem)) / 64.0f;
         }
 
-        uint32_t effSynth = (activeFace == emojiFallbackKey && emojiFallbackKey != 0) ? kSynthNone : synthFlags;
+        const bool noSynthFace =
+            (activeFace == emojiFallbackKey && emojiFallbackKey != 0) ||
+            (activeFace == saeotSymbolsKey  && saeotSymbolsKey  != 0) ||
+            IsColorFont(activeFace);
+        const uint32_t effSynth = noSynthFace ? kSynthNone : synthFlags;
         auto glyph = RasterizeGlyph(activeFace, gidx, ppem, ppem, penX, effSynth, colorEmojiEnabled, fgR, fgG, fgB);
         if (glyph) {
             float adv = static_cast<float>(glyph->advanceX26_6) / 64.0f;

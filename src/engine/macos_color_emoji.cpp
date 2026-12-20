@@ -1098,6 +1098,7 @@ bool IsEmojiCodepoint(uint32_t cp) noexcept {
     if (cp >= 0x1F3FBu && cp <= 0x1F3FFu) return false; // Never treat standalone skin-tone modifier as standalone square emoji
     if (cp >= 0x1F000 && cp <= 0x1FAFF) return true; // Mahjong, Domino, Playing Cards, Pictographs, Emoticons, Transport, Alchemical, Geometric, Supplemental, Chess, Extended-A
     if (cp >= 0x2600  && cp <= 0x27BF)  return true; // Miscellaneous Symbols & Dingbats (☀❤✨✅⚡ etc.)
+    if (cp >= 0x25FD  && cp <= 0x25FE)  return true; // UTS #51 default-emoji medium small squares (◽◾)
     if (cp >= 0x2300  && cp <= 0x23FF)  return true; // Misc Technical (⌚⌛⏩⏳)
     if (cp >= 0x2B00  && cp <= 0x2BFF)  return true; // Misc Symbols & Arrows (⭐⭕)
     if (cp == 0x203C  || cp == 0x2049 || cp == 0x2122 || cp == 0x2139 ||

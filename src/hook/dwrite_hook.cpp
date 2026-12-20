@@ -4,6 +4,7 @@
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_symbols_font.h"
+#include "../engine/macos_color_emoji.h"
 
 #include <dwrite.h>
 #include <dwrite_1.h>
@@ -2588,6 +2589,28 @@ static IDWriteFontFallback* BuildRuleChainedFallbackLocked(
             symNames, 1, cache.customCol, nullptr, nullptr, 1.0f);
     }
 
+    // Stage 1B: Always guarantee full-color Emoji fallback ("Segoe UI Emoji") BEFORE any
+    // monochrome SymbolsPunct companion font and EVEN WHEN `fallbackToSystemDefault == false`!
+    // Primary substituted font still wins for glyphs it maps; missing emojis never disappear to tofu.
+    if (SUCCEEDED(hr)) {
+        static constexpr DWRITE_UNICODE_RANGE kColorEmojiRanges[] = {
+            { 0x231Au, 0x231Bu }, // ⌚⌛
+            { 0x23E9u, 0x23F3u }, // ⏩..⏳
+            { 0x23F8u, 0x23FAu }, // ⏸..⏺
+            { 0x25FDu, 0x25FEu }, // ◽◾
+            { 0x2600u, 0x26FFu }, // Miscellaneous Symbols (☀☁⚠⚡⚪⚫⚽ etc.)
+            { 0x2700u, 0x27BFu }, // Dingbats (✅✈✨❌❓❤ etc.)
+            { 0x2B1Bu, 0x2B1Cu }, // ⬛⬜
+            { 0x2B50u, 0x2B50u }, // ⭐
+            { 0x2B55u, 0x2B55u }, // ⭕
+            { 0x1F000u, 0x1FAFFu }, // Full SMP Emoji & Pictographs (🚀😀🔥🎉🇰🇷 etc.)
+        };
+        const WCHAR* emojiNames[1] = { L"Segoe UI Emoji" };
+        hr = fbBuilder->AddMapping(
+            kColorEmojiRanges, static_cast<UINT32>(std::size(kColorEmojiRanges)),
+            emojiNames, 1, nullptr, nullptr, nullptr, 1.0f);
+    }
+
     // Stage 2A: Non-CJK per-region companion fallback mappings
     for (size_t i = 0; SUCCEEDED(hr) && i < kFontUnicodeRegionCount; ++i) {
         const auto reg = static_cast<FontUnicodeRegion>(i);
@@ -3040,10 +3063,82 @@ static int EvaluatePolicyForDWriteMapChars(
         return false;
     };
 
+    auto isProtectedSaeotSymbolAt = [&](size_t pos, uint32_t cp, size_t unitLen) -> bool {
+        const SaeotSymbolCategory cat = ClassifySaeotSymbol(cp);
+        if (cat == SaeotSymbolCategory::None) return false;
+        if (cat == SaeotSymbolCategory::AppleKeyboard && (pos + unitLen) < slice.size() && slice[pos + unitLen] == 0xFE0Fu) {
+            return false; // explicit U+FE0F emoji presentation (⌨️, ⏏️) -> treat as protected emoji
+        }
+        return true;
+    };
+    auto isProtectedEmojiAt = [&](size_t pos, uint32_t cp, size_t unitLen) -> bool {
+        if (isProtectedSaeotSymbolAt(pos, cp, unitLen)) return false;
+        const size_t nxt = pos + unitLen;
+        const bool nextIsEmojiVS = (nxt < slice.size() && slice[nxt] == 0xFE0Fu);
+        const bool nextIsTextVS  = (nxt < slice.size() && slice[nxt] == 0xFE0Eu);
+        if (nextIsTextVS) return false;
+        return IsEmojiCodepoint(cp) || nextIsEmojiVS;
+    };
+    auto isProtectedAt = [&](size_t pos, uint32_t cp, size_t unitLen) -> bool {
+        return isProtectedSaeotSymbolAt(pos, cp, unitLen) || isProtectedEmojiAt(pos, cp, unitLen);
+    };
+
     size_t u0 = 0;
     const uint32_t cp0 = DecodeUtf16At(slice, 0, u0);
     // Never intercept Saeot Symbols (handled separately) or characters already present in targetFont
-    if (IsSaeotSymbolCodepoint(cp0) || targetHasChar(cp0)) {
+    if (isProtectedSaeotSymbolAt(0, cp0, u0) || targetHasChar(cp0)) {
+        if (targetFont) targetFont->Release();
+        col->Release();
+        return 0;
+    }
+
+    // Never suppress or hijack Color Emojis to monochrome companion fonts — even when
+    // `fallbackToSystemDefault == false`! Rescue unmapped emojis directly via "Segoe UI Emoji".
+    if (isProtectedEmojiAt(0, cp0, u0)) {
+        if (origUnmapped) {
+            if (IDWriteFont* emFont = FindMatchingFontInCollection(col, L"Segoe UI Emoji", weight, style, stretch)) {
+                BOOL has0 = FALSE;
+                if (SUCCEEDED(emFont->HasCharacter(cp0, &has0)) && has0) {
+                    size_t pos = u0;
+                    while (pos < slice.size()) {
+                        size_t ul = 0;
+                        uint32_t cp = DecodeUtf16At(slice, pos, ul);
+                        const bool isJoinerOrMod =
+                            (cp == 0xFE0Fu || cp == 0x200Du || cp == 0x20E3u ||
+                             (cp >= 0x1F3FBu && cp <= 0x1F3FFu) ||
+                             (cp >= 0xE0020u && cp <= 0xE007Fu));
+                        if (!isJoinerOrMod && !isProtectedEmojiAt(pos, cp, ul)) break;
+                        BOOL h2 = FALSE;
+                        if (!isJoinerOrMod && (FAILED(emFont->HasCharacter(cp, &h2)) || !h2)) break;
+                        pos += ul;
+                    }
+                    int rc = exportFont(emFont) ? 1 : 0;
+                    outLen = static_cast<UINT32>(pos);
+                    if (targetFont) targetFont->Release();
+                    col->Release();
+                    return rc;
+                }
+                emFont->Release();
+            }
+        } else if (!policy.fallbackToSystemDefault || policy.HasAnyRegionFallback()) {
+            const size_t limit = std::min<size_t>(slice.size(), origMappedLen);
+            size_t pos = u0;
+            while (pos < limit) {
+                size_t ul = 0;
+                uint32_t cp = DecodeUtf16At(slice, pos, ul);
+                const bool isJoinerOrMod =
+                    (cp == 0xFE0Fu || cp == 0x200Du || cp == 0x20E3u ||
+                     (cp >= 0x1F3FBu && cp <= 0x1F3FFu) ||
+                     (cp >= 0xE0020u && cp <= 0xE007Fu));
+                if (!isJoinerOrMod && !isProtectedEmojiAt(pos, cp, ul)) {
+                    outLen = static_cast<UINT32>(pos);
+                    if (targetFont) targetFont->Release();
+                    col->Release();
+                    return 3; // Keep emoji in OS emoji font; evaluate following non-emoji char cleanly
+                }
+                pos += ul;
+            }
+        }
         if (targetFont) targetFont->Release();
         col->Release();
         return 0;
@@ -3055,7 +3150,7 @@ static int EvaluatePolicyForDWriteMapChars(
         while (pos < slice.size()) {
             size_t ul = 0;
             uint32_t cp = DecodeUtf16At(slice, pos, ul);
-            if (IsSaeotSymbolCodepoint(cp) || targetHasChar(cp)) break;
+            if (isProtectedAt(pos, cp, ul) || targetHasChar(cp)) break;
             BOOL has = FALSE;
             if (FAILED(regFont->HasCharacter(cp, &has)) || !has) break;
             // Also break if a subsequent char explicitly maps to a DIFFERENT region fallback font
@@ -3089,7 +3184,7 @@ static int EvaluatePolicyForDWriteMapChars(
         while (pos < slice.size()) {
             size_t ul = 0;
             uint32_t cp = DecodeUtf16At(slice, pos, ul);
-            if (IsSaeotSymbolCodepoint(cp) || targetHasChar(cp)) break;
+            if (isProtectedAt(pos, cp, ul) || targetHasChar(cp)) break;
             if (IDWriteFont* nextReg = resolveRegionFontForCp(cp)) {
                 nextReg->Release();
                 break;
@@ -3114,7 +3209,7 @@ static int EvaluatePolicyForDWriteMapChars(
                     while (pos < slice.size()) {
                         size_t ul = 0;
                         uint32_t cp = DecodeUtf16At(slice, pos, ul);
-                        if (IsSaeotSymbolCodepoint(cp) || targetHasChar(cp)) break;
+                        if (isProtectedAt(pos, cp, ul) || targetHasChar(cp)) break;
                         BOOL h2 = FALSE;
                         if (FAILED(srcFont->HasCharacter(cp, &h2)) || !h2) break;
                         pos += ul;
@@ -3134,7 +3229,7 @@ static int EvaluatePolicyForDWriteMapChars(
         while (pos < limit) {
             size_t ul = 0;
             uint32_t cp = DecodeUtf16At(slice, pos, ul);
-            if (!IsSaeotSymbolCodepoint(cp) && !targetHasChar(cp)) {
+            if (!isProtectedAt(pos, cp, ul) && !targetHasChar(cp)) {
                 if (IDWriteFont* nextReg = resolveRegionFontForCp(cp)) {
                     nextReg->Release();
                     outLen = static_cast<UINT32>(pos);

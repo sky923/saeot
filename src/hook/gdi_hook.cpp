@@ -1717,7 +1717,7 @@ static bool RenderGdiTextCore_Impl(
         }
 
         uint32_t effSynth = (fontInfo.isRasterFont || activeFace != fontInfo.faceKey)
-            ? ((fontInfo.isRasterFont && activeFace != emojiFallbackKey) ? fontInfo.synthFlags : kSynthNone)
+            ? ((fontInfo.isRasterFont && activeFace != emojiFallbackKey && !engine.IsColorFont(activeFace)) ? fontInfo.synthFlags : kSynthNone)
             : fontInfo.synthFlags;
         auto cg = engine.RasterizeGlyph(activeFace, gidx, effPpemX, effPpemY,
                                         pageOriginX + drawX, effSynth, allowColor, fgR, fgG, fgB,
@@ -2372,6 +2372,22 @@ static bool RunContainsAnySaeotSymbol(const WCHAR* chars, int cChars) noexcept {
     return false;
 }
 
+static bool RunContainsAnyEmoji(const WCHAR* chars, int cChars) noexcept {
+    if (!chars || cChars <= 0) return false;
+    for (int i = 0; i < cChars; ++i) {
+        uint32_t cp = static_cast<uint32_t>(chars[i]);
+        if (cp >= 0xD800u && cp <= 0xDBFFu && (i + 1) < cChars) {
+            uint32_t lo = static_cast<uint32_t>(chars[i + 1]);
+            if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                ++i;
+            }
+        }
+        if (cp == 0xFE0Fu || (!IsSaeotSymbolCodepoint(cp) && IsEmojiCodepoint(cp))) return true;
+    }
+    return false;
+}
+
 static bool ResolveScriptFontMeta(HDC hdc, SCRIPT_CACHE* psc, CachedScriptFontMeta& outMeta) {
     if (hdc) {
         CachedGdiFontInfo fi{};
@@ -2477,37 +2493,57 @@ static void PatchScriptShapeForSaeotSymbols_Impl(
             continue;
         }
 
-        const SaeotSymbolCategory cat = ClassifySaeotSymbol(cp);
-        if (cat == SaeotSymbolCategory::None) {
-            // Per-region companion fallback & system-default rescue for missing glyphs on substituted HFONTs!
-            if (hasCustomPolicy && pwOutGlyphs[g0] == 0u) {
-                uint64_t fbFace = 0;
-                uint32_t fbGidx = 0;
-                bool suppressed = false;
-                if (engine.ResolvePolicyFallbackGlyph(
-                        activeSubPolicy, cp, nullptr, meta.fontInfo.charset, meta.fontInfo.faceKey,
-                        fbFace, fbGidx, suppressed)) {
-                    const uint16_t dynSent = EncodeDynFallbackSentinel(fbFace, fbGidx);
-                    if (dynSent != 0u) {
-                        pwOutGlyphs[g0] = dynSent;
-                        if (psva)        psva[g0].fZeroWidth = 0;
-                        if (pGlyphProps) pGlyphProps[g0].sva.fZeroWidth = 0;
-                        if (unitLen == 2) {
-                            const WORD g1 = pwLogClust[i + 1];
-                            if (g1 != g0 && g1 < static_cast<WORD>(cGlyphs) && pwOutGlyphs[g1] == 0u) {
-                                pwOutGlyphs[g1] = kSaeotSentinelZero;
-                                if (psva)        psva[g1].fZeroWidth = 1;
-                                if (pGlyphProps) pGlyphProps[g1].sva.fZeroWidth = 1;
-                            }
-                        }
+        const bool nextIsEmojiVS = ((i + unitLen) < cChars && pwcChars[i + unitLen] == 0xFE0Fu);
+        const bool nextIsTextVS  = ((i + unitLen) < cChars && pwcChars[i + unitLen] == 0xFE0Eu);
+
+        auto patchMissingGlyphWithDynFace = [&](uint64_t fbFace, uint32_t fbGidx) {
+            const uint16_t dynSent = EncodeDynFallbackSentinel(fbFace, fbGidx);
+            if (dynSent != 0u) {
+                pwOutGlyphs[g0] = dynSent;
+                if (psva)        psva[g0].fZeroWidth = 0;
+                if (pGlyphProps) pGlyphProps[g0].sva.fZeroWidth = 0;
+                if (unitLen == 2) {
+                    const WORD g1 = pwLogClust[i + 1];
+                    if (g1 != g0 && g1 < static_cast<WORD>(cGlyphs) && pwOutGlyphs[g1] == 0u) {
+                        pwOutGlyphs[g1] = kSaeotSentinelZero;
+                        if (psva)        psva[g1].fZeroWidth = 1;
+                        if (pGlyphProps) pGlyphProps[g1].sva.fZeroWidth = 1;
                     }
                 }
             }
-            if (unitLen == 2) ++i;
-            continue;
-        }
-        // Respect explicit color emoji variation selector U+FE0F on non-PUA keyboard symbols (⌨️, ⏏️)
-        if (cat == SaeotSymbolCategory::AppleKeyboard && (i + unitLen) < cChars && pwcChars[i + unitLen] == 0xFE0Fu) {
+        };
+
+        const SaeotSymbolCategory cat = ClassifySaeotSymbol(cp);
+        const bool isExplicitEmojiKeyboard = (cat == SaeotSymbolCategory::AppleKeyboard && nextIsEmojiVS);
+        if (cat == SaeotSymbolCategory::None || isExplicitEmojiKeyboard) {
+            if (hasMeta && pwOutGlyphs[g0] == 0u) {
+                // Always rescue missing color emojis via the system color emoji font FIRST —
+                // even when a substitution rule pairs a monochrome SymbolsPunct companion font
+                // or disables system-default fallback!
+                bool rescued = false;
+                if (!engine.IsColorFont(meta.fontInfo.faceKey) && !nextIsTextVS &&
+                    (isExplicitEmojiKeyboard || IsEmojiCodepoint(cp) || nextIsEmojiVS)) {
+                    uint64_t emFace = engine.EnsureSystemEmojiFace();
+                    if (emFace != 0u && emFace != meta.fontInfo.faceKey) {
+                        uint32_t emGidx = engine.GetGlyphIndex(emFace, cp);
+                        if (emGidx != 0u && (engine.HasColorGlyph(emFace, emGidx) || cp >= 0x1F000u || nextIsEmojiVS)) {
+                            patchMissingGlyphWithDynFace(emFace, emGidx);
+                            rescued = true;
+                        }
+                    }
+                }
+                // Per-region companion fallback & system-default rescue for missing glyphs on substituted HFONTs!
+                if (!rescued && hasCustomPolicy) {
+                    uint64_t fbFace = 0;
+                    uint32_t fbGidx = 0;
+                    bool suppressed = false;
+                    if (engine.ResolvePolicyFallbackGlyph(
+                            activeSubPolicy, cp, nullptr, meta.fontInfo.charset, meta.fontInfo.faceKey,
+                            fbFace, fbGidx, suppressed)) {
+                        patchMissingGlyphWithDynFace(fbFace, fbGidx);
+                    }
+                }
+            }
             if (unitLen == 2) ++i;
             continue;
         }
@@ -2612,8 +2648,10 @@ static void PatchScriptPlaceForSaeotSymbols_Impl(
             uint32_t dynGidx = 0;
             if (hasMeta && meta.effPpemX > 0.5f && meta.effPpemY > 0.5f &&
                 DecodeDynFallbackSentinel(g, dynFace, dynGidx)) {
+                const bool dynIsColor = engine.IsColorFont(dynFace);
+                const uint32_t dynSynth = (dynIsColor || dynFace == symFace) ? kSynthNone : meta.fontInfo.synthFlags;
                 if (auto cg = engine.RasterizeGlyph(dynFace, dynGidx, meta.effPpemX, meta.effPpemY,
-                                                    0.0f, meta.fontInfo.synthFlags, false)) {
+                                                    0.0f, dynSynth, dynIsColor)) {
                     int newAdv = std::max(1, static_cast<int>(std::lround(
                         (static_cast<float>(cg->advanceX26_6) / 64.0f) / scaleX)));
                     deltaTotal += (newAdv - piAdvance[i]);
@@ -2660,7 +2698,8 @@ static HRESULT WINAPI Hook_ScriptShape(
         pcGlyphs && *pcGlyphs > 0 &&
         (RunContainsAnySaeotSymbol(pwcChars, cChars) ||
          (RunHasAnyMissingGlyph(pwOutGlyphs, *pcGlyphs) &&
-          HasActiveRuntimeFontSubstitution(GetHookState().GetCurrentGeneration())))) {
+          (HasActiveRuntimeFontSubstitution(GetHookState().GetCurrentGeneration()) ||
+           RunContainsAnyEmoji(pwcChars, cChars))))) {
         ReentrancyGuard guard;
         SafePatchScriptShape(hdc, psc, pwcChars, cChars, psa, pwOutGlyphs, pwLogClust, psva, nullptr, *pcGlyphs);
     } else if (SUCCEEDED(hr) && hdc && psc && *psc && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
@@ -2692,7 +2731,8 @@ static HRESULT WINAPI Hook_ScriptShapeOpenType(
         pcGlyphs && *pcGlyphs > 0 &&
         (RunContainsAnySaeotSymbol(pwcChars, cChars) ||
          (RunHasAnyMissingGlyph(pwOutGlyphs, *pcGlyphs) &&
-          HasActiveRuntimeFontSubstitution(GetHookState().GetCurrentGeneration())))) {
+          (HasActiveRuntimeFontSubstitution(GetHookState().GetCurrentGeneration()) ||
+           RunContainsAnyEmoji(pwcChars, cChars))))) {
         ReentrancyGuard guard;
         SafePatchScriptShape(hdc, psc, pwcChars, cChars, psa, pwOutGlyphs, pwLogClust, nullptr, pOutGlyphProps, *pcGlyphs);
     } else if (SUCCEEDED(hr) && hdc && psc && *psc && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
