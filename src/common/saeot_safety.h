@@ -3,8 +3,11 @@
 #include "saeot_shared.h"
 #include <windows.h>
 #include <string>
+#include <vector>
 
 namespace saeot {
+
+struct FontSubstitutionSettings;
 
 // Well-known session-scoped named mutexes shared cleanly across elevated (saeot_svc/saeot_setup/admin CLI)
 // and standard-user (saeot_tray/user CLI) processes in strict lock order (Control -> Subsystem -> Broadcast).
@@ -19,10 +22,16 @@ inline constexpr const wchar_t* kMutexSetupInstanceName = L"Local\\SaeotSetupSin
 inline constexpr const wchar_t* kMutexBroadcastName     = L"Local\\SaeotBroadcastMutex";
 inline constexpr const wchar_t* kMutexSvcInstanceName   = L"Local\\SaeotServiceSingleInstance";
 inline constexpr const wchar_t* kMutexTrayInstanceName  = L"Local\\SaeotTraySingleInstance";
+inline constexpr const wchar_t* kEventConfigSyncName    = L"Local\\SaeotConfigSyncEvent";
 
 // Creates or opens a named mutex with a Medium-IL compatible SDDL so elevated and non-elevated
 // processes in the same user session can synchronize safely without ACCESS_DENIED.
 HANDLE CreateMediumIlMutex(const wchar_t* name, BOOL initialOwner, bool* outAlreadyExisted = nullptr);
+
+// Creates or opens a named auto-reset event with a Medium-IL compatible SDDL so non-elevated tray/CLI
+// can immediately wake elevated saeot_svc to sync HKLM legacy font substitutes without UAC.
+HANDLE CreateMediumIlEvent(const wchar_t* name, BOOL manualReset, BOOL initialState);
+void   SignalConfigSyncEvent() noexcept;
 
 // Returns true if a named mutex currently exists (even if owned by an elevated process).
 bool IsNamedMutexPresent(const wchar_t* name);
@@ -92,7 +101,25 @@ struct AvalonDisplayParams {
     DWORD fontSmoothingOrientation = 1;         // FE_FONTSMOOTHINGORIENTATIONRGB (1) or BGR (0)
 };
 
-// Safely backs up and restores Windows native ClearType / FontSmoothing / Avalon.Graphics registry settings.
+// Result of synchronizing OS-level Legacy Windows UI font settings (WindowMetrics + HKLM FontSubstitutes).
+struct LegacySystemFontSyncResult {
+    bool windowMetricsChanged     = false; // HKCU\Control Panel\Desktop\WindowMetrics (SPI_SETNONCLIENTMETRICS / SPI_SETICONTITLELOGFONT)
+    bool fontSubstitutesChanged   = false; // HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes
+    bool needsAdminForSubstitutes = false; // HKLM FontSubstitutes requires elevation (e.g. non-admin portable run without elevated service)
+    bool rebootRequired           = false; // True whenever a Windows reboot is strictly required for full legacy UI effect/revert
+    bool restoredToNative         = false; // True when the change reverted OS legacy fonts back to backed-up native Windows defaults
+    std::vector<std::wstring> changedAreas; // Concise summary items (e.g. "FontSubstitutes: MS Shell Dlg, Segoe UI", "WindowMetrics: Caption, Menu")
+};
+
+// Returns the exact 64-bit Windows boot timestamp (constant within a boot session, changes on every reboot).
+uint64_t GetCurrentOsBootId() noexcept;
+
+// Persists/queries a boot-session-scoped reboot-pending notice (auto-clears after an actual Windows reboot).
+void MarkLegacyRebootPendingForCurrentBoot(const std::wstring& reasonSummary, bool restoredToNative = false);
+bool IsLegacyRebootPendingInCurrentBoot(std::wstring* outReasonSummary = nullptr, bool* outRestoredToNative = nullptr);
+void ClearLegacyRebootPendingMarker();
+
+// Safely backs up and restores Windows native ClearType / FontSmoothing / Avalon.Graphics / Legacy UI Font settings.
 class NativeRegistryGuard {
 public:
     static constexpr DWORD kMinFontSmoothingContrast     = 1000u;
@@ -111,9 +138,19 @@ public:
         const SaeotConfig& cfg,
         SaeotChromiumBoostMode boostMode = kChromiumBoostOff) noexcept;
 
-    // Saves current Windows ClearType & Avalon.Graphics settings if no backup exists yet
+    // Saves current Windows ClearType, Avalon.Graphics, WindowMetrics, & FontSubstitutes settings if no backup exists yet
     // (and self-heals any previously backed-up invalid FontSmoothingGamma such as 0).
     static bool BackupNativeSettingsIfNeeded();
+
+    // Backs up original Windows native WindowMetrics & HKLM FontSubstitutes (only once; never overwrites valid backup).
+    static bool BackupNativeLegacyFontsIfNeeded();
+
+    // Reads true original backed-up OS native font face names for the 7 WinUiFontComponent slots (if backed up).
+    // Also optionally returns the backed-up original MS Shell Dlg / MS Shell Dlg 2 face names.
+    static bool TryLoadBackedUpNativeWinUiFonts(
+        std::wstring outNativeFonts[7],
+        std::wstring* outShellDlg = nullptr,
+        std::wstring* outShellDlg2 = nullptr);
 
     // Checks live SPI_GETFONTSMOOTHINGCONTRAST & HKCU\Control Panel\Desktop\FontSmoothingGamma;
     // if either is invalid (e.g. 0 on fresh Windows 11), repairs it to 1200 so Java/JetBrains apps never crash.
@@ -127,7 +164,34 @@ public:
         SaeotChromiumBoostMode boostMode = kChromiumBoostOff);
     static bool ApplyMacOSFriendlyDesktopSmoothing();
 
-    // Restores the exact backed-up Windows native ClearType & Avalon.Graphics settings cleanly.
+    // Applies (or restores when disabled) OS-level Legacy Windows UI font substitution:
+    //   1. HKCU\Control Panel\Desktop\WindowMetrics via SPI_SETNONCLIENTMETRICS / SPI_SETICONTITLELOGFONT
+    //   2. HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes (MS Shell Dlg, MS Shell Dlg 2, Segoe UI, etc.)
+    // Strictly honors the 3-tier priority chain (1st Custom Rules > 2nd Windows UI > 3rd Common Styles) and never modifies HKLM\Fonts.
+    static LegacySystemFontSyncResult ApplyLegacySystemFontSubstitution(
+        const FontSubstitutionSettings& settings,
+        bool isSaeotEnabled);
+    static LegacySystemFontSyncResult ApplyLegacySystemFontSubstitutionFromDisk(bool isSaeotEnabled);
+
+    // Restores backed-up native WindowMetrics & HKLM FontSubstitutes cleanly.
+    static LegacySystemFontSyncResult RestoreNativeLegacySystemFonts();
+
+    // Read-only probe: returns true if HKLM\...\FontSubstitutes still differs from the desired plan (needs elevated sync).
+    static bool CheckLegacyFontSubstitutesPendingAdmin(
+        const FontSubstitutionSettings& settings,
+        bool isSaeotEnabled,
+        std::vector<std::wstring>* outPendingKeys = nullptr);
+
+    // Isolated test entrypoint (operates strictly on caller-provided HKEY/subKey + temp backup INI; never touches OS state).
+    static LegacySystemFontSyncResult SyncLegacyFontSubstitutesForTest(
+        const FontSubstitutionSettings& settings,
+        bool isSaeotEnabled,
+        HKEY testRootKey,
+        const wchar_t* testSubstitutesSubKey,
+        const std::wstring& testBackupIniPath,
+        const std::wstring nativeFontsOverride[7]);
+
+    // Restores the exact backed-up Windows native ClearType, Avalon.Graphics, WindowMetrics & FontSubstitutes settings cleanly.
     static bool RestoreNativeWindowsSettings();
 };
 

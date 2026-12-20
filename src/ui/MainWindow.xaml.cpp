@@ -641,12 +641,24 @@ void MainWindow::SelectPage(UiNavPage page) {
             if (IconFontSubRestartNotice()) IconFontSubRestartNotice().Foreground(infoTb.title);
         }
         UpdateFontSubTabChrome();
+        UpdateFontSubRebootBanner();
         if (!GetLaunchConfig().demoShowcase) {
             ReloadFontSubstitutionFromDisk(false);
         }
         SyncFontSubFromBackend(GetLaunchConfig().demoShowcase);
         RefreshFontSubPriorityAndPreviews();
         RebuildFontSubRuleList();
+        if (GetLaunchConfig().demoRebootNotice) {
+            LegacySystemFontSyncResult demoRes{};
+            demoRes.windowMetricsChanged   = true;
+            demoRes.fontSubstitutesChanged = true;
+            demoRes.rebootRequired         = true;
+            demoRes.changedAreas = {
+                L"WindowMetrics (Caption, SmallCaption, Menu, Status, Icon)",
+                L"FontSubstitutes (MS Shell Dlg, MS Shell Dlg 2, Segoe UI)"
+            };
+            ShowFontSubRebootRequiredDialog(demoRes);
+        }
     } else if (page == UiNavPage::EbdtMirrors) {
         if (!Backend().ebdtSummaryLoaded) {
             RefreshEbdtMirrorStatus(true, false);
@@ -733,6 +745,7 @@ void MainWindow::ApplyTheme(bool isDark) {
     }
     if (m_currentPage == UiNavPage::FontSubstitution) {
         UpdateFontSubTabChrome();
+        UpdateFontSubRebootBanner();
         RefreshFontSubPriorityAndPreviews();
         RebuildFontSubRuleList();
     }
@@ -1000,6 +1013,7 @@ void MainWindow::RefreshLocalization() {
     RefreshLivePreviewBitmap(true);
     if (m_currentPage == UiNavPage::FontSubstitution) {
         UpdateFontSubTabChrome();
+        UpdateFontSubRebootBanner();
         RefreshFontSubPriorityAndPreviews();
         RebuildFontSubRuleList();
     }
@@ -1017,6 +1031,7 @@ void MainWindow::RefreshFromBackend() {
     RefreshHeroAndBadges();
     RefreshLivePreviewBitmap(true);
     if (m_currentPage == UiNavPage::FontSubstitution) {
+        UpdateFontSubRebootBanner();
         UpdateAllCommonStylePreviews();
         UpdateFontSubSaveStatusLine();
     }
@@ -2171,6 +2186,7 @@ void MainWindow::ShowPostUpgradeReport(const PendingUpgradeReport& report) {
 
     ContentDialog dlg;
     dlg.XamlRoot(xr);
+    dlg.RequestedTheme(Backend().uiDarkMode ? ElementTheme::Dark : ElementTheme::Light);
     dlg.Title(box_value(W2H(i18n::Tr("gui.rst.dlg_title"))));
     dlg.Content(root);
     dlg.CloseButtonText(W2H(i18n::Tr("gui.rst.btn_close")));
@@ -2743,11 +2759,134 @@ void MainWindow::SyncFontSubFromBackend(bool forceResetDraft) {
     }
 }
 
+void MainWindow::UpdateFontSubRebootBanner() {
+    if (!BannerFontSubReboot() || !LblFontSubRebootTitle() || !LblFontSubRebootDesc()) return;
+    std::wstring summary;
+    bool restored = false;
+    bool pending = IsLegacyRebootPendingInCurrentBoot(&summary, &restored);
+    if (GetLaunchConfig().demoRebootNotice) {
+        pending = true;
+        restored = false;
+        summary = L"WindowMetrics (Caption, Menu, Status, Icon) · FontSubstitutes (MS Shell Dlg, MS Shell Dlg 2, Segoe UI)";
+    }
+    if (!pending) {
+        BannerFontSubReboot().Visibility(Visibility::Collapsed);
+        return;
+    }
+
+    const ToneBrushes amberTb = GetToneBrushes(L"Amber", Backend().uiDarkMode);
+    BannerFontSubReboot().Background(amberTb.bg);
+    BannerFontSubReboot().BorderBrush(amberTb.border);
+    LblFontSubRebootTitle().Foreground(amberTb.title);
+    LblFontSubRebootDesc().Foreground(amberTb.title);
+    if (IconFontSubReboot()) IconFontSubReboot().Foreground(amberTb.dot);
+
+    const std::wstring areaText = summary.empty() ? L"WindowMetrics / FontSubstitutes" : summary;
+    LblFontSubRebootTitle().Text(W2H(i18n::Tr("gui.fontsub.reboot.banner_title")));
+    LblFontSubRebootDesc().Text(W2H(i18n::TrFmt(
+        restored ? "gui.fontsub.reboot.banner_desc_restore" : "gui.fontsub.reboot.banner_desc",
+        areaText.c_str())));
+    BannerFontSubReboot().Visibility(Visibility::Visible);
+}
+
+void MainWindow::ShowFontSubRebootRequiredDialog(const LegacySystemFontSyncResult& syncRes) {
+    if (m_fontSubRebootDialogOpen) return;
+    auto xr = RootGrid().XamlRoot();
+    if (!xr) {
+        auto disp = m_dispatcher;
+        if (disp) {
+            disp.TryEnqueue(DispatcherQueuePriority::Low, [this, syncRes]() {
+                if (RootGrid().XamlRoot()) ShowFontSubRebootRequiredDialog(syncRes);
+            });
+        }
+        return;
+    }
+    m_fontSubRebootDialogOpen = true;
+
+    const bool dark = Backend().uiDarkMode;
+    const ToneBrushes amberTb = GetToneBrushes(L"Amber", dark);
+    const ToneBrushes redTb   = GetToneBrushes(L"Red", dark);
+
+    StackPanel root;
+    root.Spacing(12);
+    root.HorizontalAlignment(HorizontalAlignment::Stretch);
+
+    Border hdrBanner;
+    hdrBanner.CornerRadius({ 8, 8, 8, 8 });
+    hdrBanner.Padding({ 14, 10, 14, 10 });
+    hdrBanner.BorderThickness({ 1, 1, 1, 1 });
+    hdrBanner.Background(amberTb.bg);
+    hdrBanner.BorderBrush(amberTb.border);
+
+    StackPanel hdrSp;
+    hdrSp.Spacing(6);
+    TextBlock hdrTb;
+    hdrTb.FontSize(13.5);
+    hdrTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+    hdrTb.TextWrapping(TextWrapping::Wrap);
+    hdrTb.Foreground(amberTb.title);
+    hdrTb.Text(W2H(i18n::Tr(syncRes.restoredToNative
+        ? "gui.fontsub.reboot.dlg_hdr_restore"
+        : "gui.fontsub.reboot.dlg_hdr_apply")));
+    hdrSp.Children().Append(hdrTb);
+
+    std::wstring joinedAreas;
+    for (const auto& a : syncRes.changedAreas) {
+        if (!joinedAreas.empty()) joinedAreas += L" · ";
+        joinedAreas += a;
+    }
+    if (!joinedAreas.empty()) {
+        TextBlock areasTb;
+        areasTb.FontSize(12);
+        areasTb.TextWrapping(TextWrapping::Wrap);
+        areasTb.Foreground(amberTb.title);
+        areasTb.Text(W2H(i18n::TrFmt("gui.fontsub.reboot.dlg_areas_lbl", joinedAreas.c_str())));
+        hdrSp.Children().Append(areasTb);
+    }
+    hdrBanner.Child(hdrSp);
+    root.Children().Append(hdrBanner);
+
+    TextBlock bodyTb;
+    bodyTb.FontSize(12.5);
+    bodyTb.TextWrapping(TextWrapping::Wrap);
+    bodyTb.Text(W2H(i18n::Tr("gui.fontsub.reboot.dlg_body")));
+    root.Children().Append(bodyTb);
+
+    if (syncRes.needsAdminForSubstitutes) {
+        Border adminBanner;
+        adminBanner.CornerRadius({ 8, 8, 8, 8 });
+        adminBanner.Padding({ 12, 9, 12, 9 });
+        adminBanner.BorderThickness({ 1, 1, 1, 1 });
+        adminBanner.Background(redTb.bg);
+        adminBanner.BorderBrush(redTb.border);
+        TextBlock adminTb;
+        adminTb.FontSize(12);
+        adminTb.TextWrapping(TextWrapping::Wrap);
+        adminTb.Foreground(redTb.title);
+        adminTb.Text(W2H(i18n::Tr("gui.fontsub.reboot.dlg_admin_note")));
+        adminBanner.Child(adminTb);
+        root.Children().Append(adminBanner);
+    }
+
+    ContentDialog dlg;
+    dlg.XamlRoot(xr);
+    dlg.RequestedTheme(dark ? ElementTheme::Dark : ElementTheme::Light);
+    dlg.Title(box_value(W2H(i18n::Tr("gui.fontsub.reboot.dlg_title"))));
+    dlg.Content(root);
+    dlg.CloseButtonText(W2H(i18n::Tr("gui.fontsub.reboot.dlg_close")));
+    dlg.DefaultButton(ContentDialogButton::Close);
+    dlg.Closed([this](auto&&, auto&&) { m_fontSubRebootDialogOpen = false; });
+    dlg.ShowAsync();
+}
+
 void MainWindow::UpdateFontSubSaveStatusLine() {
     if (!LblFontSubSaveStatus()) return;
     const bool dark = Backend().uiDarkMode;
     if (m_fontSubDirty) {
         LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.dirty_hint")));
+        LblFontSubSaveStatus().Foreground(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
+    } else if (IsLegacyRebootPendingInCurrentBoot() || GetLaunchConfig().demoRebootNotice) {
+        LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.saved_reboot_needed")));
         LblFontSubSaveStatus().Foreground(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
     } else if (m_fontSubDraft.enabled) {
         const std::wstring winUiStr = m_fontSubDraft.winUi.enabled
@@ -3706,12 +3845,17 @@ void MainWindow::OnFontSubSaveApplyClick(IInspectable const&, RoutedEventArgs co
     m_fontSubDraft.commonStyleEnabled = ChkCommonStyleEnable().IsChecked().Value();
     m_fontSubDraft.enabled            = ChkFontSubEnable().IsChecked().Value();
 
-    if (ActionSaveFontSubstitution(m_fontSubDraft)) {
+    LegacySystemFontSyncResult syncRes{};
+    if (ActionSaveFontSubstitution(m_fontSubDraft, &syncRes)) {
         m_fontSubDirty = false;
         m_fontSubSyncedRev = Backend().fontSubRevision;
+        UpdateFontSubRebootBanner();
         RefreshFontSubPriorityAndPreviews();
         RebuildFontSubRuleList();
         UpdateFontSubSaveStatusLine();
+        if (syncRes.rebootRequired || syncRes.needsAdminForSubstitutes) {
+            ShowFontSubRebootRequiredDialog(syncRes);
+        }
     }
 }
 

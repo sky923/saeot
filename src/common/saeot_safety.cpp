@@ -1,5 +1,6 @@
 #include "saeot_safety.h"
 #include "saeot_config.h"
+#include "saeot_font_sub.h"
 #include "saeot_symbols_font.h"
 #include <aclapi.h>
 #include <sddl.h>
@@ -8,6 +9,8 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cwctype>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -63,6 +66,79 @@ HANDLE CreateMediumIlMutex(const wchar_t* name, BOOL initialOwner, bool* outAlre
         }
     }
     return nullptr;
+}
+
+HANDLE CreateMediumIlEvent(const wchar_t* name, BOOL manualReset, BOOL initialState) {
+    if (!name || !name[0]) return nullptr;
+    // Grant SYSTEM/Admins full access and Authenticated Users EVENT_ALL_ACCESS (0x001F0003) at Medium IL
+    static constexpr const wchar_t* kSddls[] = {
+        L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x001F0003;;;AU)S:(ML;;NW;;;ME)",
+        L"D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x001F0003;;;AU)"
+    };
+    for (const wchar_t* sddl : kSddls) {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr) && sd) {
+            SECURITY_ATTRIBUTES sa{};
+            sa.nLength              = sizeof(sa);
+            sa.lpSecurityDescriptor = sd;
+            sa.bInheritHandle       = FALSE;
+            SetLastError(ERROR_SUCCESS);
+            HANDLE h = CreateEventW(&sa, manualReset, initialState, name);
+            DWORD err = GetLastError();
+            LocalFree(sd);
+            if (h) return h;
+            if (err == ERROR_ACCESS_DENIED) {
+                HANDLE hOpen = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, name);
+                if (hOpen) return hOpen;
+            }
+        }
+    }
+    HANDLE h = CreateEventW(nullptr, manualReset, initialState, name);
+    if (h) return h;
+    return OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, FALSE, name);
+}
+
+void SignalConfigSyncEvent() noexcept {
+    HANDLE h = OpenEventW(EVENT_MODIFY_STATE, FALSE, kEventConfigSyncName);
+    if (h) {
+        SetEvent(h);
+        CloseHandle(h);
+    }
+}
+
+uint64_t GetCurrentOsBootId() noexcept {
+    // ntdll!NtQuerySystemInformation(SystemTimeOfDayInformation=3) returns exact 64-bit BootTime
+    // (100ns ticks, constant for the entire OS boot session and guaranteed to change on reboot).
+    using FnNtQuerySystemInformation = LONG(NTAPI*)(ULONG, PVOID, ULONG, PULONG);
+    struct SaeotTimeOfDayInfo {
+        LARGE_INTEGER BootTime;
+        LARGE_INTEGER CurrentTime;
+        LARGE_INTEGER TimeZoneBias;
+        ULONG         TimeZoneId;
+        ULONG         Reserved;
+        ULONGLONG     BootTimeBias;
+        ULONGLONG     SleepTimeBias;
+    };
+    if (HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll")) {
+        auto pQuery = reinterpret_cast<FnNtQuerySystemInformation>(GetProcAddress(hNtdll, "NtQuerySystemInformation"));
+        if (pQuery) {
+            SaeotTimeOfDayInfo info{};
+            ULONG retLen = 0;
+            if (pQuery(3u /*SystemTimeOfDayInformation*/, &info, sizeof(info), &retLen) == 0 &&
+                info.BootTime.QuadPart > 0) {
+                return static_cast<uint64_t>(info.BootTime.QuadPart);
+            }
+        }
+    }
+    // Fallback: approximate boot minute from wall-clock minus uptime
+    FILETIME ft{};
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER uli{};
+    uli.LowPart  = ft.dwLowDateTime;
+    uli.HighPart = ft.dwHighDateTime;
+    const uint64_t up100ns = GetTickCount64() * 10000ULL;
+    const uint64_t boot100ns = (uli.QuadPart > up100ns) ? (uli.QuadPart - up100ns) : 1ULL;
+    return boot100ns / 600000000ULL;
 }
 
 bool IsNamedMutexPresent(const wchar_t* name) {
@@ -254,6 +330,536 @@ static std::wstring GetRegistryBackupPath() {
 }
 
 static constexpr const wchar_t* kAvalonRootPath = L"Software\\Microsoft\\Avalon.Graphics";
+static constexpr const wchar_t* kFontSubstitutesSubKey = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes";
+
+static std::wstring EncodeIniUnicode(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size() + 8);
+    for (wchar_t ch : s) {
+        if (ch == L'\\' || static_cast<uint16_t>(ch) >= 0x80u || ch < 0x20) {
+            wchar_t hex[8]{};
+            swprintf_s(hex, L"\\u%04X", static_cast<unsigned int>(static_cast<uint16_t>(ch)));
+            out += hex;
+        } else {
+            out.push_back(ch);
+        }
+    }
+    return out;
+}
+
+static std::wstring DecodeIniUnicode(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == L'\\' && i + 5 < s.size() && (s[i + 1] == L'u' || s[i + 1] == L'U')) {
+            unsigned int code = 0;
+            bool ok = true;
+            for (size_t k = 0; k < 4; ++k) {
+                wchar_t h = s[i + 2 + k];
+                code <<= 4;
+                if (h >= L'0' && h <= L'9')      code |= static_cast<unsigned int>(h - L'0');
+                else if (h >= L'a' && h <= L'f') code |= static_cast<unsigned int>(h - L'a' + 10);
+                else if (h >= L'A' && h <= L'F') code |= static_cast<unsigned int>(h - L'A' + 10);
+                else { ok = false; break; }
+            }
+            if (ok) {
+                out.push_back(static_cast<wchar_t>(code));
+                i += 5;
+                continue;
+            }
+        }
+        out.push_back(s[i]);
+    }
+    return out;
+}
+
+static std::wstring GetRebootPendingMarkerPath(bool systemDir) {
+    return (systemDir ? GetSaeotDataDir() : GetSaeotUserDataDir()) + L"\\reboot_pending.ini";
+}
+
+void MarkLegacyRebootPendingForCurrentBoot(const std::wstring& reasonSummary, bool restoredToNative) {
+    const uint64_t bootId = GetCurrentOsBootId();
+    wchar_t idBuf[32]{};
+    swprintf_s(idBuf, L"%llu", static_cast<unsigned long long>(bootId));
+    const std::wstring encSummary = EncodeIniUnicode(reasonSummary);
+
+    const std::wstring userPath = GetRebootPendingMarkerPath(false);
+    const std::wstring sysPath  = GetRebootPendingMarkerPath(true);
+    auto writeOne = [&](const std::wstring& p) {
+        WritePrivateProfileStringW(L"Reboot", L"BootId", idBuf, p.c_str());
+        WritePrivateProfileStringW(L"Reboot", L"Restored", restoredToNative ? L"1" : L"0", p.c_str());
+        WritePrivateProfileStringW(L"Reboot", L"Summary", encSummary.c_str(), p.c_str());
+    };
+    writeOne(userPath);
+    if (_wcsicmp(userPath.c_str(), sysPath.c_str()) != 0) {
+        writeOne(sysPath);
+    }
+}
+
+bool IsLegacyRebootPendingInCurrentBoot(std::wstring* outReasonSummary, bool* outRestoredToNative) {
+    if (outReasonSummary) outReasonSummary->clear();
+    if (outRestoredToNative) *outRestoredToNative = false;
+
+    const uint64_t curBootId = GetCurrentOsBootId();
+    const std::wstring paths[2] = { GetRebootPendingMarkerPath(false), GetRebootPendingMarkerPath(true) };
+    bool found = false;
+    bool staleDetected = false;
+
+    for (const auto& p : paths) {
+        if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        wchar_t idBuf[64]{};
+        GetPrivateProfileStringW(L"Reboot", L"BootId", L"", idBuf, _countof(idBuf), p.c_str());
+        uint64_t savedId = _wcstoui64(idBuf, nullptr, 10);
+        if (savedId != 0 && savedId == curBootId) {
+            if (!found) {
+                found = true;
+                if (outRestoredToNative) {
+                    *outRestoredToNative = (GetPrivateProfileIntW(L"Reboot", L"Restored", 0, p.c_str()) != 0);
+                }
+                if (outReasonSummary) {
+                    wchar_t sumBuf[1024]{};
+                    GetPrivateProfileStringW(L"Reboot", L"Summary", L"", sumBuf, _countof(sumBuf), p.c_str());
+                    *outReasonSummary = DecodeIniUnicode(sumBuf);
+                }
+            }
+        } else {
+            staleDetected = true;
+        }
+    }
+    if (!found && staleDetected) {
+        ClearLegacyRebootPendingMarker();
+    }
+    return found;
+}
+
+void ClearLegacyRebootPendingMarker() {
+    DeleteFileW(GetRebootPendingMarkerPath(false).c_str());
+    DeleteFileW(GetRebootPendingMarkerPath(true).c_str());
+}
+
+struct LegacyWinUiMetricBackup {
+    std::wstring face[7];
+    BYTE         charSet[7]{};
+    bool         valid = false;
+};
+
+static constexpr const wchar_t* kWmIniFaceKeys[6] = {
+    L"CaptionFace", L"SmCaptionFace", L"MenuFace", L"MessageFace", L"StatusFace", L"IconFace"
+};
+static constexpr const wchar_t* kWmIniCsKeys[6] = {
+    L"CaptionCharSet", L"SmCaptionCharSet", L"MenuCharSet", L"MessageCharSet", L"StatusCharSet", L"IconCharSet"
+};
+static constexpr WinUiFontComponent kWmComponents[6] = {
+    WinUiFontComponent::Caption,
+    WinUiFontComponent::SmallCaption,
+    WinUiFontComponent::Menu,
+    WinUiFontComponent::Message,
+    WinUiFontComponent::Status,
+    WinUiFontComponent::Icon
+};
+static constexpr const wchar_t* kWmShortLabels[6] = {
+    L"Caption", L"SmallCaption", L"Menu", L"Message", L"Status", L"Icon"
+};
+
+static bool IsSafeLocalizedOsUiFace(const std::wstring& face) {
+    if (face.empty()) return false;
+    std::wstring low = face;
+    for (wchar_t& c : low) c = static_cast<wchar_t>(std::towlower(c));
+    return low == L"맑은 고딕" || low == L"malgun gothic" ||
+           low == L"yu gothic ui" || low == L"meiryo ui" || low == L"ms ui gothic" ||
+           low == L"microsoft yahei ui" || low == L"微软雅黑" ||
+           low == L"microsoft jhenghei ui" || low == L"微軟正黑體";
+}
+
+static std::vector<std::wstring> BuildManagedFontSubstituteKeys(const std::wstring nativeFonts[7]) {
+    std::vector<std::wstring> keys = {
+        L"MS Shell Dlg",
+        L"MS Shell Dlg 2",
+        L"MS Sans Serif",
+        L"Microsoft Sans Serif",
+        L"Segoe UI"
+    };
+    auto addUnique = [&](const std::wstring& k) {
+        std::wstring t = TrimFontName(k);
+        if (t.empty()) return;
+        for (const auto& ex : keys) {
+            if (_wcsicmp(ex.c_str(), t.c_str()) == 0) return;
+        }
+        keys.push_back(std::move(t));
+    };
+    // Also include the OS's authentic localized UI font (e.g. "맑은 고딕" / "Malgun Gothic" on Korean Windows)
+    for (size_t i = 0; i < 7; ++i) {
+        if (IsSafeLocalizedOsUiFace(nativeFonts[i])) {
+            addUnique(nativeFonts[i]);
+            if (_wcsicmp(nativeFonts[i].c_str(), L"맑은 고딕") == 0) {
+                addUnique(L"Malgun Gothic");
+            } else if (_wcsicmp(nativeFonts[i].c_str(), L"Malgun Gothic") == 0) {
+                addUnique(L"맑은 고딕");
+            }
+        }
+    }
+    return keys;
+}
+
+static bool ReadRegSzValue(HKEY rootKey, const wchar_t* subKey, const wchar_t* valName, std::wstring& outVal) {
+    outVal.clear();
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(rootKey, subKey, 0, KEY_READ, &hKey) != ERROR_SUCCESS) return false;
+    DWORD type = 0;
+    DWORD bytes = 0;
+    bool ok = false;
+    if (RegQueryValueExW(hKey, valName, nullptr, &type, nullptr, &bytes) == ERROR_SUCCESS &&
+        (type == REG_SZ || type == REG_EXPAND_SZ) && bytes >= sizeof(wchar_t) && bytes <= 1024u) {
+        std::wstring buf(bytes / sizeof(wchar_t) + 1u, L'\0');
+        DWORD sz = static_cast<DWORD>(buf.size() * sizeof(wchar_t));
+        if (RegQueryValueExW(hKey, valName, nullptr, &type, reinterpret_cast<LPBYTE>(buf.data()), &sz) == ERROR_SUCCESS) {
+            outVal = TrimFontName(std::wstring(buf.c_str()));
+            ok = true;
+        }
+    }
+    RegCloseKey(hKey);
+    return ok;
+}
+
+struct FontSubKeyBackupEntry {
+    std::wstring keyName;
+    bool         existed = false;
+    std::wstring origValue;
+};
+
+static std::vector<FontSubKeyBackupEntry> LoadFontSubstitutesBackup(const std::wstring& backupPath) {
+    std::vector<FontSubKeyBackupEntry> out;
+    if (GetPrivateProfileIntW(L"FontSubstitutes", L"BackedUp", 0, backupPath.c_str()) == 0) {
+        return out;
+    }
+    const int count = GetPrivateProfileIntW(L"FontSubstitutes", L"Count", 0, backupPath.c_str());
+    if (count <= 0 || count > 64) return out;
+    out.reserve(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        wchar_t kName[32]{}, hName[32]{}, vName[32]{};
+        swprintf_s(kName, L"Key_%d", i);
+        swprintf_s(hName, L"Has_%d", i);
+        swprintf_s(vName, L"Val_%d", i);
+        wchar_t kBuf[256]{}, vBuf[256]{};
+        GetPrivateProfileStringW(L"FontSubstitutes", kName, L"", kBuf, _countof(kBuf), backupPath.c_str());
+        std::wstring key = DecodeIniUnicode(kBuf);
+        if (key.empty()) continue;
+        FontSubKeyBackupEntry e{};
+        e.keyName = std::move(key);
+        e.existed = (GetPrivateProfileIntW(L"FontSubstitutes", hName, 0, backupPath.c_str()) != 0);
+        if (e.existed) {
+            GetPrivateProfileStringW(L"FontSubstitutes", vName, L"", vBuf, _countof(vBuf), backupPath.c_str());
+            e.origValue = DecodeIniUnicode(vBuf);
+        }
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
+static void EnsureFontSubstitutesBackedUpLocked(
+    const std::wstring& backupPath,
+    HKEY subsRootKey,
+    const wchar_t* subsSubKey,
+    const std::vector<std::wstring>& managedKeys)
+{
+    auto existing = LoadFontSubstitutesBackup(backupPath);
+    bool changed = (GetPrivateProfileIntW(L"FontSubstitutes", L"BackedUp", 0, backupPath.c_str()) == 0);
+
+    for (const auto& mk : managedKeys) {
+        bool already = false;
+        for (const auto& ex : existing) {
+            if (_wcsicmp(ex.keyName.c_str(), mk.c_str()) == 0) {
+                already = true;
+                break;
+            }
+        }
+        if (already) continue;
+
+        FontSubKeyBackupEntry e{};
+        e.keyName = mk;
+        e.existed = ReadRegSzValue(subsRootKey, subsSubKey, mk.c_str(), e.origValue);
+        existing.push_back(std::move(e));
+        changed = true;
+    }
+
+    if (!changed) return;
+    WritePrivateProfileStringW(L"FontSubstitutes", L"BackedUp", L"1", backupPath.c_str());
+    wchar_t cntBuf[32]{};
+    swprintf_s(cntBuf, L"%zu", existing.size());
+    WritePrivateProfileStringW(L"FontSubstitutes", L"Count", cntBuf, backupPath.c_str());
+    for (size_t i = 0; i < existing.size(); ++i) {
+        wchar_t kName[32]{}, hName[32]{}, vName[32]{};
+        swprintf_s(kName, L"Key_%zu", i);
+        swprintf_s(hName, L"Has_%zu", i);
+        swprintf_s(vName, L"Val_%zu", i);
+        const std::wstring encK = EncodeIniUnicode(existing[i].keyName);
+        WritePrivateProfileStringW(L"FontSubstitutes", kName, encK.c_str(), backupPath.c_str());
+        WritePrivateProfileStringW(L"FontSubstitutes", hName, existing[i].existed ? L"1" : L"0", backupPath.c_str());
+        if (existing[i].existed) {
+            const std::wstring encV = EncodeIniUnicode(existing[i].origValue);
+            WritePrivateProfileStringW(L"FontSubstitutes", vName, encV.c_str(), backupPath.c_str());
+        }
+    }
+}
+
+static LegacyWinUiMetricBackup LoadWindowMetricsBackupLocked(const std::wstring& backupPath) {
+    LegacyWinUiMetricBackup out{};
+    if (GetPrivateProfileIntW(L"WindowMetrics", L"BackedUp", 0, backupPath.c_str()) == 0) {
+        return out;
+    }
+    for (int i = 0; i < 6; ++i) {
+        wchar_t fBuf[256]{};
+        GetPrivateProfileStringW(L"WindowMetrics", kWmIniFaceKeys[i], L"", fBuf, _countof(fBuf), backupPath.c_str());
+        const size_t slotIdx = static_cast<size_t>(kWmComponents[i]);
+        out.face[slotIdx] = DecodeIniUnicode(fBuf);
+        out.charSet[slotIdx] = static_cast<BYTE>(GetPrivateProfileIntW(L"WindowMetrics", kWmIniCsKeys[i], DEFAULT_CHARSET, backupPath.c_str()));
+    }
+    // SystemUi defaults to the OS's authentic Message/Caption font (e.g. "맑은 고딕" on KO Windows, "Segoe UI" on EN)
+    out.face[static_cast<size_t>(WinUiFontComponent::SystemUi)] =
+        !out.face[static_cast<size_t>(WinUiFontComponent::Message)].empty()
+            ? out.face[static_cast<size_t>(WinUiFontComponent::Message)]
+            : L"Segoe UI";
+    out.charSet[static_cast<size_t>(WinUiFontComponent::SystemUi)] =
+        out.charSet[static_cast<size_t>(WinUiFontComponent::Message)];
+    out.valid = !out.face[static_cast<size_t>(WinUiFontComponent::Message)].empty() ||
+                !out.face[static_cast<size_t>(WinUiFontComponent::Caption)].empty();
+    return out;
+}
+
+static void EnsureWindowMetricsBackedUpLocked(const std::wstring& backupPath) {
+    if (GetPrivateProfileIntW(L"WindowMetrics", L"BackedUp", 0, backupPath.c_str()) != 0) {
+        return; // Never overwrite original native WindowMetrics backup!
+    }
+    NONCLIENTMETRICSW ncm{};
+    ncm.cbSize = sizeof(ncm);
+    const bool haveNcm = (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0) != FALSE);
+    LOGFONTW iconLf{};
+    const bool haveIcon = (SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(iconLf), &iconLf, 0) != FALSE);
+    if (!haveNcm && !haveIcon) return;
+
+    const LOGFONTW* lfs[6] = {
+        haveNcm ? &ncm.lfCaptionFont : nullptr,
+        haveNcm ? &ncm.lfSmCaptionFont : nullptr,
+        haveNcm ? &ncm.lfMenuFont : nullptr,
+        haveNcm ? &ncm.lfMessageFont : nullptr,
+        haveNcm ? &ncm.lfStatusFont : nullptr,
+        haveIcon ? &iconLf : nullptr
+    };
+    WritePrivateProfileStringW(L"WindowMetrics", L"BackedUp", L"1", backupPath.c_str());
+    for (int i = 0; i < 6; ++i) {
+        std::wstring face = L"Segoe UI";
+        BYTE cs = DEFAULT_CHARSET;
+        if (lfs[i]) {
+            std::wstring f = TrimFontName(std::wstring(lfs[i]->lfFaceName, wcsnlen(lfs[i]->lfFaceName, LF_FACESIZE)));
+            if (!f.empty()) face = std::move(f);
+            cs = lfs[i]->lfCharSet;
+        }
+        const std::wstring enc = EncodeIniUnicode(face);
+        WritePrivateProfileStringW(L"WindowMetrics", kWmIniFaceKeys[i], enc.c_str(), backupPath.c_str());
+        wchar_t csBuf[16]{};
+        swprintf_s(csBuf, L"%u", static_cast<unsigned int>(cs));
+        WritePrivateProfileStringW(L"WindowMetrics", kWmIniCsKeys[i], csBuf, backupPath.c_str());
+    }
+}
+
+static void MirrorBackupToSystemPathLocked(const std::wstring& backupPath) {
+    std::wstring sysPath = GetSystemRegistryBackupPath();
+    if (_wcsicmp(backupPath.c_str(), sysPath.c_str()) != 0) {
+        CopyFileW(backupPath.c_str(), sysPath.c_str(), FALSE);
+    }
+}
+
+struct DesiredSubEntry {
+    std::wstring keyName;
+    bool         shouldExist = false;
+    std::wstring desiredVal;
+};
+
+static std::vector<DesiredSubEntry> ComputeDesiredFontSubstitutesPlan(
+    const FontSubstitutionSettings& settings,
+    bool isSaeotEnabled,
+    const std::vector<FontSubKeyBackupEntry>& backups)
+{
+    std::vector<DesiredSubEntry> plan;
+    plan.reserve(backups.size());
+
+    for (const auto& b : backups) {
+        DesiredSubEntry d{};
+        d.keyName = b.keyName;
+        // Start with exact original native Windows state
+        d.shouldExist = b.existed;
+        d.desiredVal  = b.origValue;
+
+        if (isSaeotEnabled && settings.enabled) {
+            std::wstring target;
+            if (ResolveFontSubstitutionFromSettings(settings, b.keyName, 0u, target) &&
+                !target.empty() && target.size() < LF_FACESIZE &&
+                !AreSameFontFamilyByAlias(b.keyName, target)) {
+                d.shouldExist = true;
+                d.desiredVal  = target;
+            }
+        }
+        plan.push_back(std::move(d));
+    }
+    return plan;
+}
+
+static LegacySystemFontSyncResult SyncLegacySystemFontsCoreLocked(
+    const FontSubstitutionSettings& settings,
+    bool isSaeotEnabled,
+    HKEY subsRootKey,
+    const wchar_t* subsSubKey,
+    const std::wstring& backupPath,
+    bool applyLiveSpi,
+    const std::wstring* nativeFontsOverride)
+{
+    LegacySystemFontSyncResult res{};
+    res.restoredToNative = (!isSaeotEnabled || !settings.enabled);
+
+    // 1. Ensure original WindowMetrics + FontSubstitutes are backed up ONCE before touching anything!
+    if (applyLiveSpi) {
+        EnsureWindowMetricsBackedUpLocked(backupPath);
+    }
+
+    std::wstring nativeFonts[7];
+    LegacyWinUiMetricBackup wmBackup{};
+    if (nativeFontsOverride) {
+        for (size_t i = 0; i < 7; ++i) {
+            nativeFonts[i] = nativeFontsOverride[i].empty() ? L"Segoe UI" : nativeFontsOverride[i];
+            wmBackup.face[i] = nativeFonts[i];
+            wmBackup.charSet[i] = DEFAULT_CHARSET;
+        }
+        wmBackup.valid = true;
+    } else {
+        wmBackup = LoadWindowMetricsBackupLocked(backupPath);
+        if (wmBackup.valid) {
+            for (size_t i = 0; i < 7; ++i) {
+                nativeFonts[i] = wmBackup.face[i].empty() ? L"Segoe UI" : wmBackup.face[i];
+            }
+        } else {
+            QueryNativeWinUiComponentFonts(nativeFonts);
+        }
+    }
+
+    const auto managedKeys = BuildManagedFontSubstituteKeys(nativeFonts);
+    EnsureFontSubstitutesBackedUpLocked(backupPath, subsRootKey, subsSubKey, managedKeys);
+    const auto subBackups = LoadFontSubstitutesBackup(backupPath);
+    if (applyLiveSpi) {
+        MirrorBackupToSystemPathLocked(backupPath);
+    }
+
+    // 2. Sync HKCU\Control Panel\Desktop\WindowMetrics via SystemParametersInfoW
+    if (applyLiveSpi && wmBackup.valid) {
+        NONCLIENTMETRICSW ncm{};
+        ncm.cbSize = sizeof(ncm);
+        const bool haveNcm = (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0) != FALSE);
+        LOGFONTW iconLf{};
+        const bool haveIcon = (SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(iconLf), &iconLf, 0) != FALSE);
+
+        bool ncmChanged = false;
+        bool iconChanged = false;
+        std::wstring changedWmList;
+
+        auto applyOneLf = [&](LOGFONTW& lf, int idx, bool& flagChanged) {
+            const WinUiFontComponent comp = kWmComponents[idx];
+            const size_t slotIdx = static_cast<size_t>(comp);
+            const std::wstring& origFace = nativeFonts[slotIdx];
+            std::wstring desiredFace = origFace;
+            BYTE desiredCs = wmBackup.charSet[slotIdx];
+
+            if (isSaeotEnabled && settings.enabled) {
+                std::wstring resolved;
+                if (ResolveWinUiComponentFontFromSettings(settings, comp, origFace, resolved) &&
+                    !resolved.empty() && resolved.size() < LF_FACESIZE) {
+                    desiredFace = resolved;
+                    desiredCs = DEFAULT_CHARSET;
+                }
+            }
+
+            std::wstring curFace = TrimFontName(std::wstring(lf.lfFaceName, wcsnlen(lf.lfFaceName, LF_FACESIZE)));
+            if (_wcsicmp(curFace.c_str(), desiredFace.c_str()) != 0) {
+                wcsncpy_s(lf.lfFaceName, desiredFace.c_str(), _TRUNCATE);
+                lf.lfCharSet = desiredCs;
+                flagChanged = true;
+                if (!changedWmList.empty()) changedWmList += L", ";
+                changedWmList += kWmShortLabels[idx];
+            }
+        };
+
+        if (haveNcm) {
+            applyOneLf(ncm.lfCaptionFont,   0, ncmChanged);
+            applyOneLf(ncm.lfSmCaptionFont, 1, ncmChanged);
+            applyOneLf(ncm.lfMenuFont,      2, ncmChanged);
+            applyOneLf(ncm.lfMessageFont,   3, ncmChanged);
+            applyOneLf(ncm.lfStatusFont,    4, ncmChanged);
+        }
+        if (haveIcon) {
+            applyOneLf(iconLf, 5, iconChanged);
+        }
+
+        if (ncmChanged) {
+            if (SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(ncm), &ncm, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)) {
+                res.windowMetricsChanged = true;
+            }
+        }
+        if (iconChanged) {
+            if (SystemParametersInfoW(SPI_SETICONTITLELOGFONT, sizeof(iconLf), &iconLf, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)) {
+                res.windowMetricsChanged = true;
+            }
+        }
+        if (res.windowMetricsChanged && !changedWmList.empty()) {
+            res.changedAreas.push_back(L"WindowMetrics (" + changedWmList + L")");
+        }
+    }
+
+    // 3. Sync HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes (NEVER touches HKLM\Fonts!)
+    const auto plan = ComputeDesiredFontSubstitutesPlan(settings, isSaeotEnabled, subBackups);
+    std::vector<DesiredSubEntry> diffs;
+    for (const auto& d : plan) {
+        std::wstring curVal;
+        const bool curExists = ReadRegSzValue(subsRootKey, subsSubKey, d.keyName.c_str(), curVal);
+        const bool differs = (curExists != d.shouldExist) ||
+                             (curExists && d.shouldExist && _wcsicmp(curVal.c_str(), d.desiredVal.c_str()) != 0);
+        if (differs) {
+            diffs.push_back(d);
+        }
+    }
+
+    if (!diffs.empty()) {
+        HKEY hSub = nullptr;
+        LONG openRc = RegCreateKeyExW(subsRootKey, subsSubKey, 0, nullptr, 0, KEY_WRITE, nullptr, &hSub, nullptr);
+        if (openRc == ERROR_SUCCESS && hSub) {
+            std::wstring changedSubList;
+            for (const auto& d : diffs) {
+                LONG wrRc = ERROR_SUCCESS;
+                if (d.shouldExist) {
+                    wrRc = RegSetValueExW(
+                        hSub, d.keyName.c_str(), 0, REG_SZ,
+                        reinterpret_cast<const BYTE*>(d.desiredVal.c_str()),
+                        static_cast<DWORD>((d.desiredVal.size() + 1u) * sizeof(wchar_t)));
+                } else {
+                    wrRc = RegDeleteValueW(hSub, d.keyName.c_str());
+                    if (wrRc == ERROR_FILE_NOT_FOUND) wrRc = ERROR_SUCCESS;
+                }
+                if (wrRc == ERROR_SUCCESS) {
+                    res.fontSubstitutesChanged = true;
+                    if (!changedSubList.empty()) changedSubList += L", ";
+                    changedSubList += d.keyName;
+                }
+            }
+            RegCloseKey(hSub);
+            if (res.fontSubstitutesChanged && !changedSubList.empty()) {
+                res.changedAreas.push_back(L"FontSubstitutes (" + changedSubList + L")");
+            }
+        } else {
+            res.needsAdminForSubstitutes = true;
+        }
+    }
+
+    // A Windows reboot is strictly required whenever kernel-loaded FontSubstitutes or WindowMetrics changed!
+    res.rebootRequired = res.fontSubstitutesChanged || res.windowMetricsChanged;
+    return res;
+}
 static constexpr const wchar_t* kAvalonValueNames[] = {
     L"GammaLevel",
     L"EnhancedContrastLevel",
@@ -508,12 +1114,152 @@ bool NativeRegistryGuard::BackupNativeSettingsIfNeeded() {
         BackupSingleAvalonDisplay(disp, backupPath);
     }
 
+    // 3. Back up native Windows WindowMetrics & HKLM FontSubstitutes (only once)
+    EnsureWindowMetricsBackedUpLocked(backupPath);
+    std::wstring nativeFonts[7];
+    LegacyWinUiMetricBackup wmB = LoadWindowMetricsBackupLocked(backupPath);
+    if (wmB.valid) {
+        for (size_t i = 0; i < 7; ++i) nativeFonts[i] = wmB.face[i].empty() ? L"Segoe UI" : wmB.face[i];
+    } else {
+        for (size_t i = 0; i < 7; ++i) nativeFonts[i] = L"Segoe UI";
+    }
+    EnsureFontSubstitutesBackedUpLocked(backupPath, HKEY_LOCAL_MACHINE, kFontSubstitutesSubKey,
+                                        BuildManagedFontSubstituteKeys(nativeFonts));
+
     // Best-effort mirror to ProgramData so scripts\restore-native.ps1 always sees the latest backup
-    std::wstring sysPath = GetSystemRegistryBackupPath();
-    if (_wcsicmp(backupPath.c_str(), sysPath.c_str()) != 0) {
-        CopyFileW(backupPath.c_str(), sysPath.c_str(), FALSE);
+    MirrorBackupToSystemPathLocked(backupPath);
+    return true;
+}
+
+bool NativeRegistryGuard::BackupNativeLegacyFontsIfNeeded() {
+    ScopedNamedMutex lock(kMutexRegistryGuardName, 5000);
+    std::wstring backupPath = GetRegistryBackupPath();
+    EnsureWindowMetricsBackedUpLocked(backupPath);
+    std::wstring nativeFonts[7];
+    LegacyWinUiMetricBackup wmB = LoadWindowMetricsBackupLocked(backupPath);
+    if (wmB.valid) {
+        for (size_t i = 0; i < 7; ++i) nativeFonts[i] = wmB.face[i].empty() ? L"Segoe UI" : wmB.face[i];
+    } else {
+        for (size_t i = 0; i < 7; ++i) nativeFonts[i] = L"Segoe UI";
+    }
+    EnsureFontSubstitutesBackedUpLocked(backupPath, HKEY_LOCAL_MACHINE, kFontSubstitutesSubKey,
+                                        BuildManagedFontSubstituteKeys(nativeFonts));
+    MirrorBackupToSystemPathLocked(backupPath);
+    return true;
+}
+
+bool NativeRegistryGuard::TryLoadBackedUpNativeWinUiFonts(
+    std::wstring outNativeFonts[7],
+    std::wstring* outShellDlg,
+    std::wstring* outShellDlg2)
+{
+    const std::wstring backupPath = GetRegistryBackupPath();
+    if (GetFileAttributesW(backupPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+    LegacyWinUiMetricBackup wm = LoadWindowMetricsBackupLocked(backupPath);
+    if (outShellDlg || outShellDlg2) {
+        const auto subs = LoadFontSubstitutesBackup(backupPath);
+        for (const auto& s : subs) {
+            if (outShellDlg && _wcsicmp(s.keyName.c_str(), L"MS Shell Dlg") == 0 && s.existed) {
+                *outShellDlg = s.origValue;
+            } else if (outShellDlg2 && _wcsicmp(s.keyName.c_str(), L"MS Shell Dlg 2") == 0 && s.existed) {
+                *outShellDlg2 = s.origValue;
+            }
+        }
+    }
+    if (!wm.valid) return false;
+    for (size_t i = 0; i < 7; ++i) {
+        outNativeFonts[i] = wm.face[i].empty() ? L"Segoe UI" : wm.face[i];
     }
     return true;
+}
+
+LegacySystemFontSyncResult NativeRegistryGuard::ApplyLegacySystemFontSubstitution(
+    const FontSubstitutionSettings& settings,
+    bool isSaeotEnabled)
+{
+    ScopedNamedMutex lock(kMutexRegistryGuardName, 5000);
+    const std::wstring backupPath = GetRegistryBackupPath();
+    return SyncLegacySystemFontsCoreLocked(
+        settings, isSaeotEnabled,
+        HKEY_LOCAL_MACHINE, kFontSubstitutesSubKey,
+        backupPath, /*applyLiveSpi=*/true, nullptr);
+}
+
+LegacySystemFontSyncResult NativeRegistryGuard::ApplyLegacySystemFontSubstitutionFromDisk(bool isSaeotEnabled) {
+    FontSubstitutionSettings settings{};
+    LoadFontSubstitutionSettings(settings);
+    return ApplyLegacySystemFontSubstitution(settings, isSaeotEnabled);
+}
+
+LegacySystemFontSyncResult NativeRegistryGuard::RestoreNativeLegacySystemFonts() {
+    ScopedNamedMutex lock(kMutexRegistryGuardName, 5000);
+    const std::wstring backupPath = GetRegistryBackupPath();
+    LegacySystemFontSyncResult res{};
+    if (GetFileAttributesW(backupPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return res;
+    }
+    // Only restore if we have a prior backup of WindowMetrics or FontSubstitutes
+    const bool hasWm  = (GetPrivateProfileIntW(L"WindowMetrics",   L"BackedUp", 0, backupPath.c_str()) != 0);
+    const bool hasSub = (GetPrivateProfileIntW(L"FontSubstitutes", L"BackedUp", 0, backupPath.c_str()) != 0);
+    if (!hasWm && !hasSub) {
+        return res;
+    }
+    FontSubstitutionSettings disabled{};
+    disabled.enabled = false;
+    return SyncLegacySystemFontsCoreLocked(
+        disabled, /*isSaeotEnabled=*/false,
+        HKEY_LOCAL_MACHINE, kFontSubstitutesSubKey,
+        backupPath, /*applyLiveSpi=*/hasWm, nullptr);
+}
+
+bool NativeRegistryGuard::CheckLegacyFontSubstitutesPendingAdmin(
+    const FontSubstitutionSettings& settings,
+    bool isSaeotEnabled,
+    std::vector<std::wstring>* outPendingKeys)
+{
+    if (outPendingKeys) outPendingKeys->clear();
+    ScopedNamedMutex lock(kMutexRegistryGuardName, 5000);
+    const std::wstring backupPath = GetRegistryBackupPath();
+    auto subBackups = LoadFontSubstitutesBackup(backupPath);
+    if (subBackups.empty()) {
+        std::wstring nativeFonts[7];
+        QueryNativeWinUiComponentFonts(nativeFonts);
+        for (const auto& k : BuildManagedFontSubstituteKeys(nativeFonts)) {
+            FontSubKeyBackupEntry e{};
+            e.keyName = k;
+            e.existed = ReadRegSzValue(HKEY_LOCAL_MACHINE, kFontSubstitutesSubKey, k.c_str(), e.origValue);
+            subBackups.push_back(std::move(e));
+        }
+    }
+    const auto plan = ComputeDesiredFontSubstitutesPlan(settings, isSaeotEnabled, subBackups);
+    bool anyPending = false;
+    for (const auto& d : plan) {
+        std::wstring curVal;
+        const bool curExists = ReadRegSzValue(HKEY_LOCAL_MACHINE, kFontSubstitutesSubKey, d.keyName.c_str(), curVal);
+        const bool differs = (curExists != d.shouldExist) ||
+                             (curExists && d.shouldExist && _wcsicmp(curVal.c_str(), d.desiredVal.c_str()) != 0);
+        if (differs) {
+            anyPending = true;
+            if (outPendingKeys) outPendingKeys->push_back(d.keyName);
+        }
+    }
+    return anyPending;
+}
+
+LegacySystemFontSyncResult NativeRegistryGuard::SyncLegacyFontSubstitutesForTest(
+    const FontSubstitutionSettings& settings,
+    bool isSaeotEnabled,
+    HKEY testRootKey,
+    const wchar_t* testSubstitutesSubKey,
+    const std::wstring& testBackupIniPath,
+    const std::wstring nativeFontsOverride[7])
+{
+    return SyncLegacySystemFontsCoreLocked(
+        settings, isSaeotEnabled,
+        testRootKey, testSubstitutesSubKey,
+        testBackupIniPath, /*applyLiveSpi=*/false, nativeFontsOverride);
 }
 
 bool NativeRegistryGuard::RepairInvalidSystemContrastIfNeeded() {
@@ -688,6 +1434,27 @@ bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
 
     BOOL enableSmooth = (smoothing[0] != L'0');
     ApplyDesktopFontSmoothingAtomically(enableSmooth, smoothingType, smoothingGamma, smoothingOrient);
+    // Cleanly restore backed-up Windows WindowMetrics & HKLM FontSubstitutes when saeot is deactivated/restored
+    {
+        const bool hasWm  = (GetPrivateProfileIntW(L"WindowMetrics",   L"BackedUp", 0, backupPath.c_str()) != 0);
+        const bool hasSub = (GetPrivateProfileIntW(L"FontSubstitutes", L"BackedUp", 0, backupPath.c_str()) != 0);
+        if (hasWm || hasSub) {
+            FontSubstitutionSettings disabled{};
+            disabled.enabled = false;
+            auto legacyRes = SyncLegacySystemFontsCoreLocked(
+                disabled, /*isSaeotEnabled=*/false,
+                HKEY_LOCAL_MACHINE, kFontSubstitutesSubKey,
+                backupPath, /*applyLiveSpi=*/hasWm, nullptr);
+            if (legacyRes.rebootRequired) {
+                std::wstring joined;
+                for (const auto& a : legacyRes.changedAreas) {
+                    if (!joined.empty()) joined += L" · ";
+                    joined += a;
+                }
+                MarkLegacyRebootPendingForCurrentBoot(joined, /*restoredToNative=*/true);
+            }
+        }
+    }
     // Cleanly remove "Saeot Symbols" registration & FontLink entries when saeot is deactivated/restored
     DeactivateSaeotSymbolsFont();
     return true;

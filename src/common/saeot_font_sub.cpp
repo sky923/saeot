@@ -534,6 +534,8 @@ struct CompiledRuntimeFontSub {
     CompiledSlotTarget serifSlot;
     CompiledSlotTarget fixedSlot;
     std::unordered_map<std::wstring, CompiledCustomMatch> customSourceToTarget;
+    std::unordered_set<std::wstring> nativeSystemFacesLower; // OS native UI faces (e.g. Segoe UI, 맑은 고딕/Malgun Gothic, Yu Gothic UI)
+    std::unordered_set<std::wstring> nativeDialogFacesLower; // Legacy Win32 dialog faces (MS Shell Dlg/2, Tahoma, MS Sans Serif, OS ShellDlg e.g. 굴림)
     bool hasAnyEffectiveRule = false;
     bool hasAnyEffectiveWinUiOrCustom = false;
 };
@@ -657,6 +659,60 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
                 hasActiveWinUi = true;
             }
         }
+
+        // Populate locale-aware OS native System UI & Legacy Dialog face sets so Korean/CJK/Legacy Windows UI
+        // (e.g. "맑은 고딕", "Malgun Gothic", "굴림", "MS Shell Dlg", "MS Shell Dlg 2", "Tahoma", "Yu Gothic UI")
+        // resolves cleanly alongside "Segoe UI"!
+        auto addFaceWithAliases = [](std::unordered_set<std::wstring>& dst, const std::wstring& face) {
+            std::wstring t = TrimFontName(face);
+            if (t.empty()) return;
+            std::vector<std::wstring> aliases;
+            CollectAliasesForLower(ToLowerW(t), aliases);
+            for (const auto& al : aliases) {
+                dst.insert(al);
+            }
+        };
+
+        static constexpr const wchar_t* kBuiltInSystemFaces[] = {
+            L"segoe ui", L"segoe ui variable", L"segoe ui variable text",
+            L"segoe ui light", L"segoe ui semilight", L"segoe ui semibold",
+            L"system", L"yu gothic ui", L"meiryo ui", L"ms ui gothic",
+            L"microsoft yahei ui", L"microsoft jhenghei ui"
+        };
+        for (const wchar_t* f : kBuiltInSystemFaces) {
+            addFaceWithAliases(compiled->nativeSystemFacesLower, f);
+        }
+
+        static constexpr const wchar_t* kBuiltInDialogFaces[] = {
+            L"ms shell dlg", L"ms shell dlg 2", L"ms sans serif",
+            L"microsoft sans serif", L"tahoma", L"helv"
+        };
+        for (const wchar_t* f : kBuiltInDialogFaces) {
+            addFaceWithAliases(compiled->nativeDialogFacesLower, f);
+        }
+
+        std::wstring nativeFonts[kWinUiFontComponentCount];
+        std::wstring origShellDlg, origShellDlg2;
+        if (!NativeRegistryGuard::TryLoadBackedUpNativeWinUiFonts(nativeFonts, &origShellDlg, &origShellDlg2)) {
+            QueryNativeWinUiComponentFonts(nativeFonts);
+            HKEY hSub = nullptr;
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes", 0, KEY_READ, &hSub) == ERROR_SUCCESS) {
+                auto readSub = [&](const wchar_t* vn, std::wstring& out) {
+                    wchar_t buf[LF_FACESIZE * 2]{};
+                    DWORD type = 0, sz = sizeof(buf);
+                    if (RegQueryValueExW(hSub, vn, nullptr, &type, reinterpret_cast<LPBYTE>(buf), &sz) == ERROR_SUCCESS && type == REG_SZ) {
+                        out = TrimFontName(buf);
+                    }
+                };
+                readSub(L"MS Shell Dlg", origShellDlg);
+                readSub(L"MS Shell Dlg 2", origShellDlg2);
+                RegCloseKey(hSub);
+            }
+        }
+        addFaceWithAliases(compiled->nativeSystemFacesLower, nativeFonts[static_cast<size_t>(WinUiFontComponent::SystemUi)]);
+        addFaceWithAliases(compiled->nativeSystemFacesLower, nativeFonts[static_cast<size_t>(WinUiFontComponent::Message)]);
+        if (!origShellDlg.empty())  addFaceWithAliases(compiled->nativeDialogFacesLower, origShellDlg);
+        if (!origShellDlg2.empty()) addFaceWithAliases(compiled->nativeDialogFacesLower, origShellDlg2);
     }
 
     // 3. Compile 3rd-priority Common Style slots (respecting 1st-priority Custom Rules!)
@@ -706,7 +762,7 @@ std::shared_ptr<const CompiledRuntimeFontSub> GetOrReloadCompiledRuntime(LONG cu
     return compiled;
 }
 
-// Classifies direct GDI/DirectWrite requests for official Microsoft Windows UI system font faces.
+// Classifies direct GDI/DirectWrite requests for official Microsoft Windows UI & Legacy Win32 system font faces.
 bool TryResolveWinUiDirectFace(
     const CompiledRuntimeFontSub& c,
     const std::wstring& reqLow,
@@ -731,15 +787,11 @@ bool TryResolveWinUiDirectFace(
         outSlot = pickFirstConfigured(WinUiFontComponent::Status, WinUiFontComponent::SystemUi);
         return outSlot != nullptr;
     }
-    if (reqLow == L"ms shell dlg" || reqLow == L"ms shell dlg 2" ||
-        reqLow == L"ms sans serif" || reqLow == L"microsoft sans serif") {
+    if (c.nativeDialogFacesLower.find(reqLow) != c.nativeDialogFacesLower.end()) {
         outSlot = pickFirstConfigured(WinUiFontComponent::Message, WinUiFontComponent::SystemUi);
         return outSlot != nullptr;
     }
-    if (reqLow == L"segoe ui" || reqLow == L"segoe ui variable" ||
-        reqLow == L"segoe ui variable text" || reqLow == L"segoe ui light" ||
-        reqLow == L"segoe ui semilight" || reqLow == L"segoe ui semibold" ||
-        reqLow == L"system") {
+    if (c.nativeSystemFacesLower.find(reqLow) != c.nativeSystemFacesLower.end()) {
         const auto& s = c.winUiSlots[static_cast<size_t>(WinUiFontComponent::SystemUi)];
         if (s.configuredAndInstalled) {
             outSlot = &s;
@@ -767,7 +819,7 @@ bool ResolveFromCompiled(
         auto it = c.customSourceToTarget.find(reqLow);
         if (it != c.customSourceToTarget.end()) {
             // Empty target means rule had an empty or uninstalled target -> keep system default!
-            if (it->second.target.empty() || _wcsicmp(it->second.target.c_str(), req.c_str()) == 0) {
+            if (it->second.target.empty() || AreSameFontFamilyByAlias(it->second.target, req)) {
                 return false;
             }
             outTargetFont = it->second.target;
@@ -779,7 +831,7 @@ bool ResolveFromCompiled(
     if (c.winUiEnabled) {
         const CompiledSlotTarget* winSlot = nullptr;
         if (TryResolveWinUiDirectFace(c, reqLow, winSlot) && winSlot) {
-            if (winSlot->effectiveTarget.empty() || _wcsicmp(winSlot->effectiveTarget.c_str(), req.c_str()) == 0) {
+            if (winSlot->effectiveTarget.empty() || AreSameFontFamilyByAlias(winSlot->effectiveTarget, req)) {
                 return false;
             }
             outTargetFont = winSlot->effectiveTarget;
@@ -798,7 +850,7 @@ bool ResolveFromCompiled(
             default: break;
         }
         if (slot && !slot->effectiveTarget.empty()) {
-            if (_wcsicmp(slot->effectiveTarget.c_str(), req.c_str()) == 0) {
+            if (AreSameFontFamilyByAlias(slot->effectiveTarget, req)) {
                 return false;
             }
             outTargetFont = slot->effectiveTarget;
@@ -824,7 +876,7 @@ bool ResolveWinUiComponentFromCompiled(
     // 1. 1st Priority (Highest): Custom Font Group Rule matching the underlying OS font directly!
     if (!orig.empty() && !IsFontExcludedFromSubstitution(orig) && !c.customSourceToTarget.empty()) {
         if (const CompiledCustomMatch* m = LookupCustomRuleForFont(c.customSourceToTarget, orig)) {
-            if (m->target.empty() || _wcsicmp(m->target.c_str(), orig.c_str()) == 0) {
+            if (m->target.empty() || AreSameFontFamilyByAlias(m->target, orig)) {
                 return false;
             }
             outTargetFont = m->target;
@@ -838,7 +890,7 @@ bool ResolveWinUiComponentFromCompiled(
         const auto& slot = c.winUiSlots[idx];
         if (slot.configuredAndInstalled) {
             if (slot.effectiveTarget.empty() ||
-                (!orig.empty() && _wcsicmp(slot.effectiveTarget.c_str(), orig.c_str()) == 0)) {
+                (!orig.empty() && AreSameFontFamilyByAlias(slot.effectiveTarget, orig))) {
                 return false;
             }
             outTargetFont = slot.effectiveTarget;
@@ -857,7 +909,7 @@ bool ResolveWinUiComponentFromCompiled(
             default: break;
         }
         if (slot && !slot->effectiveTarget.empty()) {
-            if (_wcsicmp(slot->effectiveTarget.c_str(), orig.c_str()) == 0) {
+            if (AreSameFontFamilyByAlias(slot->effectiveTarget, orig)) {
                 return false;
             }
             outTargetFont = slot->effectiveTarget;
@@ -876,6 +928,21 @@ std::wstring TrimFontName(const std::wstring& s) {
     size_t e = s.size();
     while (e > b && std::iswspace(s[e - 1])) --e;
     return s.substr(b, e - b);
+}
+
+bool AreSameFontFamilyByAlias(const std::wstring& a, const std::wstring& b) {
+    std::wstring ta = TrimFontName(a);
+    std::wstring tb = TrimFontName(b);
+    if (ta.empty() || tb.empty()) return false;
+    if (_wcsicmp(ta.c_str(), tb.c_str()) == 0) return true;
+    std::wstring la = ToLowerW(ta);
+    std::wstring lb = ToLowerW(tb);
+    std::vector<std::wstring> aliasesA;
+    CollectAliasesForLower(la, aliasesA);
+    for (const auto& al : aliasesA) {
+        if (al == lb) return true;
+    }
+    return false;
 }
 
 const wchar_t* WinUiComponentToIniKey(WinUiFontComponent c) noexcept {
@@ -938,6 +1005,12 @@ bool ParseWinUiComponentKey(const std::wstring& raw, WinUiFontComponent& outComp
 }
 
 void QueryNativeWinUiComponentFonts(std::wstring outNativeFonts[kWinUiFontComponentCount]) {
+    // Prefer the backed-up true pre-saeot OS native WindowMetrics font names whenever available so
+    // OS-level SPI_SETNONCLIENTMETRICS / SPI_SETICONTITLELOGFONT updates never obscure native faces!
+    if (NativeRegistryGuard::TryLoadBackedUpNativeWinUiFonts(outNativeFonts)) {
+        return;
+    }
+
     outNativeFonts[static_cast<size_t>(WinUiFontComponent::SystemUi)]     = L"Segoe UI";
     outNativeFonts[static_cast<size_t>(WinUiFontComponent::Caption)]      = L"Segoe UI";
     outNativeFonts[static_cast<size_t>(WinUiFontComponent::SmallCaption)] = L"Segoe UI";
@@ -958,6 +1031,11 @@ void QueryNativeWinUiComponentFonts(std::wstring outNativeFonts[kWinUiFontCompon
         readFace(ncm.lfMenuFont,      outNativeFonts[static_cast<size_t>(WinUiFontComponent::Menu)]);
         readFace(ncm.lfMessageFont,   outNativeFonts[static_cast<size_t>(WinUiFontComponent::Message)]);
         readFace(ncm.lfStatusFont,    outNativeFonts[static_cast<size_t>(WinUiFontComponent::Status)]);
+        // On non-English Windows (e.g. Korean "맑은 고딕", Japanese "Yu Gothic UI"), MessageFont is the authentic System UI face.
+        if (!outNativeFonts[static_cast<size_t>(WinUiFontComponent::Message)].empty()) {
+            outNativeFonts[static_cast<size_t>(WinUiFontComponent::SystemUi)] =
+                outNativeFonts[static_cast<size_t>(WinUiFontComponent::Message)];
+        }
     }
     LOGFONTW iconLf{};
     if (SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(iconLf), &iconLf, 0)) {

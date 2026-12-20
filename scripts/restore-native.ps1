@@ -39,6 +39,12 @@ $FontSmoothingOrientation = 1
 
 $AvalonSections = @{}
 $AvalonDisplays = @()
+$WindowMetricsSec = @{}
+$FontSubstitutesSec = @{}
+function Decode-IniUnicode([string]$s) {
+    if ([string]::IsNullOrEmpty($s)) { return $s }
+    return [regex]::Replace($s, '\\u([0-9A-Fa-f]{4})', { param($m) [string][char][convert]::ToInt32($m.Groups[1].Value, 16) })
+}
 if (Test-Path $BackupIni) {
     $curSec = ""
     Get-Content $BackupIni | ForEach-Object {
@@ -58,6 +64,10 @@ if (Test-Path $BackupIni) {
                 $AvalonDisplays = $v.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" }
             } elseif ($curSec.StartsWith("Avalon_")) {
                 $AvalonSections[$curSec][$k] = $v
+            } elseif ($curSec -eq "WindowMetrics") {
+                $WindowMetricsSec[$k] = Decode-IniUnicode $v
+            } elseif ($curSec -eq "FontSubstitutes") {
+                $FontSubstitutesSec[$k] = Decode-IniUnicode $v
             }
         }
     }
@@ -135,15 +145,82 @@ if (Test-Path $FontLinkPath) {
     }
 }
 
-# 4. Win32 SystemParametersInfo 즉시 적용
+# 3c. 백업된 레거시 Windows UI 폰트 매핑(HKLM FontSubstitutes) 복원
+$LegacyRebootHint = $false
+if ($FontSubstitutesSec["BackedUp"] -eq "1") {
+    $subCount = [int]($FontSubstitutesSec["Count"])
+    $subPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes"
+    for ($i = 0; $i -lt $subCount; $i++) {
+        $kName = $FontSubstitutesSec["Key_$i"]
+        if ([string]::IsNullOrWhiteSpace($kName)) { continue }
+        $hadVal = ($FontSubstitutesSec["Has_$i"] -eq "1")
+        if ($hadVal) {
+            Set-ItemProperty -Path $subPath -Name $kName -Value $FontSubstitutesSec["Val_$i"] -Type String -ErrorAction SilentlyContinue
+        } else {
+            Remove-ItemProperty -Path $subPath -Name $kName -ErrorAction SilentlyContinue
+        }
+        $LegacyRebootHint = $true
+    }
+}
+
+# 4. Win32 SystemParametersInfo 즉시 적용 (ClearType + 백업된 WindowMetrics 폰트)
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public static class SaeotNativeRestore {
-    [DllImport("user32.dll", SetLastError = true)]
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct LOGFONTW {
+        public int lfHeight, lfWidth, lfEscapement, lfOrientation, lfWeight;
+        public byte lfItalic, lfUnderline, lfStrikeOut, lfCharSet, lfOutPrecision, lfClipPrecision, lfQuality, lfPitchAndFamily;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string lfFaceName;
+    }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct NONCLIENTMETRICSW {
+        public uint cbSize;
+        public int iBorderWidth, iScrollWidth, iScrollHeight, iCaptionWidth, iCaptionHeight;
+        public LOGFONTW lfCaptionFont;
+        public int iSmCaptionWidth, iSmCaptionHeight;
+        public LOGFONTW lfSmCaptionFont;
+        public int iMenuWidth, iMenuHeight;
+        public LOGFONTW lfMenuFont;
+        public LOGFONTW lfStatusFont;
+        public LOGFONTW lfMessageFont;
+        public int iPaddedBorderWidth;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref NONCLIENTMETRICSW pvParam, uint fWinIni);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref LOGFONTW pvParam, uint fWinIni);
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+    public static void RestoreWindowMetrics(string cap, byte capCs, string smCap, byte smCapCs, string menu, byte menuCs, string status, byte statusCs, string msg, byte msgCs, string icon, byte iconCs) {
+        const uint SPI_GETNONCLIENTMETRICS = 0x0029;
+        const uint SPI_SETNONCLIENTMETRICS = 0x002A;
+        const uint SPI_GETICONTITLELOGFONT = 0x001F;
+        const uint SPI_SETICONTITLELOGFONT = 0x0022;
+        const uint SPIF_UPDATEINIFILE = 0x01;
+        const uint SPIF_SENDCHANGE = 0x02;
+        var ncm = new NONCLIENTMETRICSW();
+        ncm.cbSize = (uint)Marshal.SizeOf(typeof(NONCLIENTMETRICSW));
+        if (SystemParametersInfo(SPI_GETNONCLIENTMETRICS, ncm.cbSize, ref ncm, 0)) {
+            if (!string.IsNullOrEmpty(cap))    { ncm.lfCaptionFont.lfFaceName = cap;       ncm.lfCaptionFont.lfCharSet = capCs; }
+            if (!string.IsNullOrEmpty(smCap))  { ncm.lfSmCaptionFont.lfFaceName = smCap;   ncm.lfSmCaptionFont.lfCharSet = smCapCs; }
+            if (!string.IsNullOrEmpty(menu))   { ncm.lfMenuFont.lfFaceName = menu;         ncm.lfMenuFont.lfCharSet = menuCs; }
+            if (!string.IsNullOrEmpty(status)) { ncm.lfStatusFont.lfFaceName = status;     ncm.lfStatusFont.lfCharSet = statusCs; }
+            if (!string.IsNullOrEmpty(msg))    { ncm.lfMessageFont.lfFaceName = msg;       ncm.lfMessageFont.lfCharSet = msgCs; }
+            SystemParametersInfo(SPI_SETNONCLIENTMETRICS, ncm.cbSize, ref ncm, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+        }
+        var ilf = new LOGFONTW();
+        uint ilfSize = (uint)Marshal.SizeOf(typeof(LOGFONTW));
+        if (!string.IsNullOrEmpty(icon) && SystemParametersInfo(SPI_GETICONTITLELOGFONT, ilfSize, ref ilf, 0)) {
+            ilf.lfFaceName = icon;
+            ilf.lfCharSet = iconCs;
+            SystemParametersInfo(SPI_SETICONTITLELOGFONT, ilfSize, ref ilf, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+        }
+    }
     public static void Apply(bool smooth, int type, int gamma, int orient) {
         const uint SPI_SETFONTSMOOTHING = 0x004B;
         const uint SPI_SETFONTSMOOTHINGTYPE = 0x200B;
@@ -166,7 +243,22 @@ public static class SaeotNativeRestore {
 }
 "@
 
+if ($WindowMetricsSec["BackedUp"] -eq "1") {
+    [SaeotNativeRestore]::RestoreWindowMetrics(
+        $WindowMetricsSec["CaptionFace"],   [byte]([int]($WindowMetricsSec["CaptionCharSet"])),
+        $WindowMetricsSec["SmCaptionFace"], [byte]([int]($WindowMetricsSec["SmCaptionCharSet"])),
+        $WindowMetricsSec["MenuFace"],      [byte]([int]($WindowMetricsSec["MenuCharSet"])),
+        $WindowMetricsSec["StatusFace"],    [byte]([int]($WindowMetricsSec["StatusCharSet"])),
+        $WindowMetricsSec["MessageFace"],   [byte]([int]($WindowMetricsSec["MessageCharSet"])),
+        $WindowMetricsSec["IconFace"],      [byte]([int]($WindowMetricsSec["IconCharSet"]))
+    )
+    $LegacyRebootHint = $true
+}
 [SaeotNativeRestore]::Apply($FontSmoothing -ne "0", $FontSmoothingType, $FontSmoothingGamma, $FontSmoothingOrientation)
 
-Write-Host "[OK] Windows 11 순정 폰트 렌더링 복구 완료!" -ForegroundColor Green
-Write-Host "이미 열려 있던 일부 앱은 창을 새로고침하거나 재실행하면 100% 순정으로 표시됩니다." -ForegroundColor Cyan
+Write-Host "[OK] Windows 순정 폰트 렌더링 복구 완료!" -ForegroundColor Green
+if ($LegacyRebootHint) {
+    Write-Host "[!] 레거시 Windows UI 시스템 폰트(WindowMetrics / FontSubstitutes)가 원복되었습니다. 완전한 복원을 위해 PC를 다시 시작해 주세요." -ForegroundColor Yellow
+} else {
+    Write-Host "이미 열려 있던 일부 앱은 창을 새로고침하거나 재실행하면 100% 순정으로 표시됩니다." -ForegroundColor Cyan
+}

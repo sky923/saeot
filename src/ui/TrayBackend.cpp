@@ -1504,7 +1504,10 @@ void ReloadFontSubstitutionFromDisk(bool notifyUi) {
     }
 }
 
-bool ActionSaveFontSubstitution(const FontSubstitutionSettings& settings) {
+bool ActionSaveFontSubstitution(
+    const FontSubstitutionSettings& settings,
+    LegacySystemFontSyncResult* outSyncResult)
+{
     ScopedBackendActionGuard guard(108, 300, true);
     if (!guard.IsEntered()) return false;
 
@@ -1517,13 +1520,65 @@ bool ActionSaveFontSubstitution(const FontSubstitutionSettings& settings) {
     if (!g_be.shared.IsValid()) {
         g_be.shared.OpenExisting(false);
     }
+    const bool isSaeotActive =
+        (g_be.shared.IsValid() && g_be.shared.IsRenderingActive()) ||
+        g_be.generalSettings.enabled;
+
+    // 1. Sync HKCU\WindowMetrics directly (and HKLM\FontSubstitutes if elevated).
+    LegacySystemFontSyncResult syncRes =
+        NativeRegistryGuard::ApplyLegacySystemFontSubstitution(settings, isSaeotActive);
+
+    std::vector<std::wstring> pendingHklmKeys;
+    const bool needElevatedHklmSync =
+        syncRes.needsAdminForSubstitutes &&
+        NativeRegistryGuard::CheckLegacyFontSubstitutesPendingAdmin(settings, isSaeotActive, &pendingHklmKeys);
+
+    // 2. Increment shared generation & immediately wake elevated saeot_svc.exe (<5ms) to sync HKLM\FontSubstitutes!
     if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
         InterlockedIncrement(&g_be.shared.Get()->generation);
     }
+    SignalConfigSyncEvent();
     InvalidateRuntimeFontSubstitutionCache();
+
+    // 3. If elevated saeot_svc is running, wait briefly (up to 1.5s) for it to apply HKLM\FontSubstitutes
+    //    so we report exact ground-truth rebootRequired & changedAreas synchronously to the user!
+    if (needElevatedHklmSync && g_be.shared.IsValid() && g_be.shared.Get()->serviceElevated != 0) {
+        for (int attempt = 0; attempt < 35; ++attempt) {
+            Sleep(40);
+            if (!NativeRegistryGuard::CheckLegacyFontSubstitutesPendingAdmin(settings, isSaeotActive, nullptr)) {
+                syncRes.fontSubstitutesChanged   = true;
+                syncRes.needsAdminForSubstitutes = false;
+                syncRes.rebootRequired           = true;
+                std::wstring keyList;
+                for (const auto& k : pendingHklmKeys) {
+                    if (!keyList.empty()) keyList += L", ";
+                    keyList += k;
+                }
+                if (!keyList.empty()) {
+                    syncRes.changedAreas.push_back(L"FontSubstitutes (" + keyList + L")");
+                }
+                break;
+            }
+        }
+    }
+
     BroadcastSystemFontRefresh();
 
-    if (settings.enabled) {
+    std::wstring joinedAreas;
+    for (const auto& a : syncRes.changedAreas) {
+        if (!joinedAreas.empty()) joinedAreas += L" · ";
+        joinedAreas += a;
+    }
+
+    if (syncRes.rebootRequired) {
+        MarkLegacyRebootPendingForCurrentBoot(joinedAreas, syncRes.restoredToNative);
+        const std::wstring areaText = joinedAreas.empty() ? L"WindowMetrics / FontSubstitutes" : joinedAreas;
+        ShowTrayBalloon(
+            i18n::Tr("balloon.fontsub_reboot.title"),
+            i18n::TrFmt(syncRes.restoredToNative ? "balloon.fontsub_reboot.msg_restore" : "balloon.fontsub_reboot.msg",
+                        areaText.c_str()),
+            NIIF_WARNING);
+    } else if (settings.enabled) {
         const std::wstring winUiStr = settings.winUi.enabled
             ? i18n::Tr("gui.toggle.on")
             : i18n::Tr("gui.toggle.off");
@@ -1539,6 +1594,9 @@ bool ActionSaveFontSubstitution(const FontSubstitutionSettings& settings) {
             i18n::Tr("balloon.fontsub_saved.title"),
             i18n::Tr("balloon.fontsub_saved.msg_off"),
             NIIF_INFO);
+    }
+    if (outSyncResult) {
+        *outSyncResult = syncRes;
     }
     if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
     return true;

@@ -228,6 +228,9 @@ private:
     void RebuildFontSubRuleList();
     void ScheduleRebuildFontSubRuleList();
     void UpdateFontSubSaveStatusLine();
+    void UpdateFontSubRebootBanner();
+    void ShowFontSubRebootRequiredDialog(const saeot::LegacySystemFontSyncResult& syncRes);
+    bool m_fontSubRebootDialogOpen = false;
     void CommitActiveChipEditorValue(const ActiveFontChipEditor& ed, const std::wstring& rawText);
     winrt::Microsoft::UI::Xaml::UIElement BuildFontChipControl(
         const std::wstring& fontName,

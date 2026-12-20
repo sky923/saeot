@@ -309,6 +309,9 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
 
     if (shared.IsRenderingActive()) {
         installEventHooks();
+        if (interactiveDesktopMode) {
+            NativeRegistryGuard::ApplyLegacySystemFontSubstitutionFromDisk(true);
+        }
         // Immediate targeted sweep of currently visible GUI apps + Windows 11 shell UI
         svc::ScanAndInjectDesktopProcesses(
             g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
@@ -344,6 +347,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         return h;
     };
     HANDLE hStopEvent = createStopEvent();
+    HANDLE hSyncEvent = CreateMediumIlEvent(kEventConfigSyncName, FALSE, FALSE);
 
     // Hidden top-level window (never HWND_MESSAGE!) so interactive daemon receives WM_QUERYENDSESSION
     // and WM_ENDSESSION on Windows logoff/reboot, allowing HKCU symbol shadows to stay ready at next logon
@@ -366,14 +370,20 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     LONG lastSyncedGen = shared.Get()->generation;
 
     while (!g_stopRequested.load()) {
-        // True zero-CPU idle wait: wakes instantly on WinEvents, Windows messages, or stop event!
-        DWORD waitRes = hStopEvent
-            ? MsgWaitForMultipleObjects(1, &hStopEvent, FALSE, 500, QS_ALLINPUT)
+        // True zero-CPU idle wait: wakes instantly on WinEvents, Windows messages, stop event, or config-sync event!
+        HANDLE waitHandles[2]{};
+        DWORD  waitCount = 0;
+        if (hStopEvent) waitHandles[waitCount++] = hStopEvent;
+        if (hSyncEvent) waitHandles[waitCount++] = hSyncEvent;
+
+        DWORD waitRes = (waitCount > 0)
+            ? MsgWaitForMultipleObjects(waitCount, waitHandles, FALSE, 500, QS_ALLINPUT)
             : MsgWaitForMultipleObjects(0, nullptr, FALSE, 500, QS_ALLINPUT);
 
         if (hStopEvent && waitRes == WAIT_OBJECT_0) {
             break;
         }
+        const bool syncEventSignaled = (hSyncEvent && waitRes == (WAIT_OBJECT_0 + (hStopEvent ? 1u : 0u)));
 
         MSG msg{};
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -404,6 +414,9 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             } else {
                 ActivateSaeotSymbolsFont();
             }
+            if (interactiveDesktopMode) {
+                NativeRegistryGuard::ApplyLegacySystemFontSubstitutionFromDisk(true);
+            }
             lastSyncedGen = shared.Get()->generation;
             svc::ScanAndInjectDesktopProcesses(
                 g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
@@ -412,7 +425,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             lastReconcileTick = GetTickCount64();
             lastDeltaTick     = lastReconcileTick;
             wasActive = true;
-        } else if (isActive && wasActive && shared.Get()->generation != lastSyncedGen) {
+        } else if (isActive && wasActive && (shared.Get()->generation != lastSyncedGen || syncEventSignaled)) {
             lastSyncedGen = shared.Get()->generation;
             const uint32_t curTier = ComputeHanjaBoostTier(shared.Get()->config, shared.GetChromiumBoostMode());
             if (curTier != lastSyncedHanjaTier ||
@@ -422,6 +435,9 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             }
             if (interactiveDesktopMode && shared.Get()->config.forceDisableClearType) {
                 NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(shared.Get()->config, shared.GetChromiumBoostMode());
+            }
+            if (interactiveDesktopMode) {
+                NativeRegistryGuard::ApplyLegacySystemFontSubstitutionFromDisk(true);
             }
         } else if (!isActive && wasActive) {
             removeEventHooks();
@@ -473,6 +489,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     } else {
         LogMessage(L"Service", L"OS logoff/shutdown while active: preserving HKCU symbol shadows for zero-lag next logon.");
     }
+    if (hSyncEvent) CloseHandle(hSyncEvent);
     if (hStopEvent) CloseHandle(hStopEvent);
 
     watchdog.RecordCleanShutdown();

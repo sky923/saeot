@@ -1767,3 +1767,23 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 120/120 PASS · x86 120/120 PASS** (`[Test 2]` KO/EN `TrFmt` 포맷 지정자 일치 검증 + `[Test 13]` `[WindowsUI]` INI 왕복·3단계 연쇄 우선순위·충돌 분석·라이브 `SystemParametersInfoW`/`GetThemeSysFont` 훅 적용 및 OFF 복원 포함 0 실패) |
 | **WinUI 3 시각 검증 (`--standalone-preview`)** | 라이트/다크 × KO/EN 2탭 화면 및 스크롤 구간 9종 전수 캡처·검수 완료 (실시간 컴포넌트 목업 폰트 반영, `조정 → ...` / `미등록 (기본값)` 배지, 호박색 충돌 사유 박스, 텍스트 잘림 0건) |
+
+---
+
+## 74. v1.9.1 레거시 Windows UI 폰트 대체 완전 지원 · 가역적 OS 시스템 폰트 동기화 · 리부트 필수 시 저장·적용 안내 (`2026-12-20`)
+
+### 74.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **로케일별 OS 기본 UI 폰트 인식 & 이중 치환 차단** | 한국어/CJK/레거시 Windows의 실제 기본 UI 폰트(`맑은 고딕`/`Malgun Gothic`, `굴림`/`Gulim`, `MS Shell Dlg`, `MS Shell Dlg 2`, `Tahoma`, `MS Sans Serif`, `Yu Gothic UI`, `Microsoft YaHei UI` 등) 자동 인식 및 `AreSameFontFamilyByAlias()` 자기 참조 치환 루프 방지 추가. 모든 `CreateFont*`·`GetStockObject`·`GdipCreateFont*` 훅에 `ReentrancyGuard`를 적용해 내부 GDI 연쇄 호출 시 이중 치환(1순위 규칙 결과가 3순위 스타일로 재치환되는 문제)을 원천 차단 | `src/common/saeot_font_sub.h`, `src/common/saeot_font_sub.cpp`, `src/hook/gdi_hook.cpp`, `src/hook/d2d_gdiplus_hook.cpp`, `src/hook/titlebar_hook.cpp` |
+| **레거시 Win32 / UxTheme / GDI+ API 훅 확장** | `uxtheme!GetThemeFont`(탐색기·제어판·ComCtl32 v6 테마 폰트, `TMT_GLYPHFONT` 아이콘 안전 제외), `gdi32/gdi32full!GetStockObject`(`DEFAULT_GUI_FONT`, `ANSI_VAR_FONT`, `SYSTEM_FONT`, `ANSI_FIXED_FONT`, `SYSTEM_FIXED_FONT` — `OEM_FIXED_FONT` 제외), `CreateFontIndirectExA`, `gdiplus!GdipCreateFontFromLogfontW/A`(.NET WinForms/GDI+) 후킹 추가 | `src/hook/gdi_hook.cpp`, `src/hook/d2d_gdiplus_hook.cpp` |
+| **OS 수준 가역적 `WindowMetrics` & `FontSubstitutes` 동기화** | `NativeRegistryGuard`에 최초 1회 유니코드 무손실(`\uXXXX`) `[WindowMetrics]` 및 `[FontSubstitutes]` 원본 백업, 3단계 우선순위 기반 동기화(`Local\SaeotConfigSyncEvent`로 관리자 `saeot_svc.exe` 즉시 기동하여 UAC 팝업 없이 `HKLM\FontSubstitutes` 적용, `HKLM\Fonts` 무수정), 그리고 비활성화·중지·긴급복구·언인스톨 및 `scripts/restore-native.ps1` 100% 원복 경로 구현 | `src/common/saeot_safety.h`, `src/common/saeot_safety.cpp`, `src/service/main.cpp`, `scripts/restore-native.ps1` |
+| **리부트 필수 판별 및 저장·적용 시 명시적 안내** | `FontSubstitutes` / `WindowMetrics` 변경·복원 시에만 `rebootRequired = true`를 판별하고 `NtQuerySystemInformation(SystemTimeOfDayInformation)` 64비트 부팅 ID로 현재 부팅 세션의 리부트 대기 상태를 추적(재부팅 후 자동 해제). `저장 및 적용` 직후 라이트/다크 `RequestedTheme` 일치 WinUI 3 `ContentDialog`, 폰트 교체 상단 지속 경고 배너(`BannerFontSubReboot`), 하단 상태 표시줄, 트레이 경고 토스트(`NIIF_WARNING`), CLI 경고를 일관 제공 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/ui/TrayBackend.h`, `src/ui/TrayBackend.cpp`, `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`, `lang/*.lang` |
+
+### 74.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 122/122 PASS · x86 122/122 PASS** (라이브 `GetStockObject(DEFAULT_GUI_FONT)`·`UxTheme!GetThemeFont`·`CreateFontIndirectExA` 훅 적용/복원, 격리 `HKCU` 기반 `FontSubstitutes` 3단계 동기화·한국어(`굴림`) 원본 백업/복원·리부트 필수 판별, KO/EN `TrFmt` 일치 검증 포함 0 실패) |
+| **WinUI 3 시각 검증 & 복구 스크립트 검증** | `--standalone-preview --demo-reboot` 라이트(KO)/다크(EN) `ContentDialog`·지속 경고 배너 시각 검수 완료, `scripts/restore-native.ps1` AST 구문 오류 0건 |

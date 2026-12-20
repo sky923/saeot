@@ -422,7 +422,13 @@ static void TestPersistenceResetAndI18n() {
         i18n::TrFmt("gui.fontsub.adj.sys_source_override", L"Segoe UI", static_cast<size_t>(3), L"Georgia", L"Arial").find(L"#3") != std::wstring::npos &&
         i18n::TrFmt("gui.fontsub.adj.style_partial_custom", L"Arial", static_cast<size_t>(1), L"Segoe UI").find(L"#1") != std::wstring::npos &&
         i18n::TrFmt("gui.fontsub.adj.style_overridden_winui", L"Caption -> Segoe UI").find(L"Caption") != std::wstring::npos &&
-        i18n::TrFmt("gui.fontsub.saved_active_v2", L"On", L"On", static_cast<size_t>(2)).find(L"2") != std::wstring::npos;
+        i18n::TrFmt("gui.fontsub.saved_active_v2", L"On", L"On", static_cast<size_t>(2)).find(L"2") != std::wstring::npos &&
+        i18n::TrFmt("gui.fontsub.reboot.dlg_areas_lbl", L"FontSubstitutes").find(L"FontSubstitutes") != std::wstring::npos &&
+        i18n::TrFmt("gui.fontsub.reboot.banner_desc", L"WindowMetrics").find(L"WindowMetrics") != std::wstring::npos &&
+        i18n::TrFmt("gui.fontsub.reboot.banner_desc_restore", L"WindowMetrics").find(L"WindowMetrics") != std::wstring::npos &&
+        i18n::TrFmt("balloon.fontsub_reboot.msg", L"FontSubstitutes").find(L"FontSubstitutes") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.reboot_required", L"FontSubstitutes").find(L"FontSubstitutes") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.reboot_restore", L"FontSubstitutes").find(L"FontSubstitutes") != std::wstring::npos;
     CHECK(koOk && enOk, "Built-in Korean/English localization (Channels, Hanja label, Release/Beta Terms & TrFmt parity)");
 
     std::wstring tmpLang = std::wstring(tmpDir) + L"saeot_test_ja.lang";
@@ -6353,12 +6359,19 @@ static void TestFontSubstitution() {
                 LOGFONTW iconOn{};
                 const BOOL spiIconOk = SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(iconOn), &iconOn, 0);
 
-                // Also test GetThemeSysFont(TMT_MENUFONT=803, TMT_CAPTIONFONT=801) when uxtheme.dll is loaded
+                // Also test GetThemeSysFont(TMT_MENUFONT=803, TMT_CAPTIONFONT=801) & GetThemeFont(TMT_FONT/TMT_GLYPHFONT)
                 bool uxOk = true;
+                bool themeFontOk = true;
                 HMODULE hUx = LoadLibraryW(L"uxtheme.dll");
                 if (hUx) {
                     using FnGetThemeSysFontT = HRESULT(WINAPI*)(HANDLE, int, LOGFONTW*);
-                    auto pGtsf = reinterpret_cast<FnGetThemeSysFontT>(GetProcAddress(hUx, "GetThemeSysFont"));
+                    using FnOpenThemeDataT   = HANDLE(WINAPI*)(HWND, LPCWSTR);
+                    using FnCloseThemeDataT  = HRESULT(WINAPI*)(HANDLE);
+                    using FnGetThemeFontT    = HRESULT(WINAPI*)(HANDLE, HDC, int, int, int, LOGFONTW*);
+                    auto pGtsf  = reinterpret_cast<FnGetThemeSysFontT>(GetProcAddress(hUx, "GetThemeSysFont"));
+                    auto pOpen  = reinterpret_cast<FnOpenThemeDataT>(GetProcAddress(hUx, "OpenThemeData"));
+                    auto pClose = reinterpret_cast<FnCloseThemeDataT>(GetProcAddress(hUx, "CloseThemeData"));
+                    auto pGtf   = reinterpret_cast<FnGetThemeFontT>(GetProcAddress(hUx, "GetThemeFont"));
                     if (pGtsf) {
                         LOGFONTW tCap{}, tMenu{};
                         if (SUCCEEDED(pGtsf(nullptr, 801, &tCap)) && SUCCEEDED(pGtsf(nullptr, 803, &tMenu))) {
@@ -6366,6 +6379,39 @@ static void TestFontSubstitution() {
                                     _wcsicmp(tMenu.lfFaceName, L"Georgia") == 0);
                         }
                     }
+                    if (pOpen && pClose && pGtf) {
+                        if (HANDLE hTh = pOpen(nullptr, L"Window")) {
+                            LOGFONTW capLf{};
+                            if (SUCCEEDED(pGtf(hTh, nullptr, 1, 1, 801 /*TMT_CAPTIONFONT*/, &capLf))) {
+                                if (_wcsicmp(capLf.lfFaceName, L"Georgia") != 0) themeFontOk = false;
+                            }
+                            LOGFONTW glyphLf{};
+                            if (SUCCEEDED(pGtf(hTh, nullptr, 1, 1, 2600 /*TMT_GLYPHFONT*/, &glyphLf))) {
+                                // TMT_GLYPHFONT (icon/arrow font) must NEVER be replaced with Georgia/Verdana!
+                                if (_wcsicmp(glyphLf.lfFaceName, L"Georgia") == 0 ||
+                                    _wcsicmp(glyphLf.lfFaceName, L"Verdana") == 0) {
+                                    themeFontOk = false;
+                                }
+                            }
+                            pClose(hTh);
+                        }
+                    }
+                }
+
+                // Test live legacy GetStockObject(DEFAULT_GUI_FONT) & CreateFontIndirectExA hooks while ON!
+                HGDIOBJ stockOn = GetStockObject(DEFAULT_GUI_FONT);
+                LOGFONTW stockLfOn{};
+                GetObjectW(stockOn, sizeof(stockLfOn), &stockLfOn);
+
+                ENUMLOGFONTEXDVA exA{};
+                exA.elfEnumLogfontEx.elfLogFont.lfHeight  = -14;
+                exA.elfEnumLogfontEx.elfLogFont.lfCharSet = ANSI_CHARSET;
+                strcpy_s(exA.elfEnumLogfontEx.elfLogFont.lfFaceName, "Arial");
+                HFONT hfExA = CreateFontIndirectExA(&exA);
+                LOGFONTW lfExA{};
+                if (hfExA) {
+                    GetObjectW(hfExA, sizeof(lfExA), &lfExA);
+                    DeleteObject(hfExA);
                 }
 
                 // Revert cleanly when disabled!
@@ -6375,6 +6421,9 @@ static void TestFontSubstitution() {
                 NONCLIENTMETRICSW ncmOff{};
                 ncmOff.cbSize = sizeof(ncmOff);
                 SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncmOff), &ncmOff, 0);
+                HGDIOBJ stockOff = GetStockObject(DEFAULT_GUI_FONT);
+                LOGFONTW stockLfOff{};
+                GetObjectW(stockOff, sizeof(stockLfOff), &stockLfOff);
 
                 const bool spiLiveOk = spiNcmOk && spiIconOk && uxOk &&
                     _wcsicmp(ncmOn.lfCaptionFont.lfFaceName,   L"Georgia")     == 0 &&
@@ -6385,6 +6434,117 @@ static void TestFontSubstitution() {
                     _wcsicmp(iconOn.lfFaceName,                L"Calibri")     == 0 &&
                     _wcsicmp(ncmOff.lfCaptionFont.lfFaceName,  L"Georgia")     != 0;
                 CHECK(spiLiveOk, "Live SystemParametersInfoW & UxTheme GetThemeSysFont hooks apply 3-tier WinUI fonts & revert when OFF");
+
+                const bool legacyHooksOk =
+                    themeFontOk &&
+                    _wcsicmp(stockLfOn.lfFaceName,  L"Verdana") == 0 &&
+                    _wcsicmp(stockLfOff.lfFaceName, L"Verdana") != 0 &&
+                    _wcsicmp(lfExA.lfFaceName,      L"Georgia") == 0;
+                if (!legacyHooksOk) {
+                    wprintf(L"  [DBG] legacyHooksOk: themeFontOk=%d stockOn='%s' stockOff='%s' exA='%s' (hfExA=%p)\n",
+                            themeFontOk ? 1 : 0, stockLfOn.lfFaceName, stockLfOff.lfFaceName, lfExA.lfFaceName, hfExA);
+                }
+                CHECK(legacyHooksOk, "Live legacy GetStockObject(DEFAULT_GUI_FONT), UxTheme GetThemeFont & CreateFontIndirectExA hooks apply & revert");
+            }
+
+            // Part 6: Locale-aware legacy UI alias guard + isolated OS FontSubstitutes sync/restore & mandatory reboot detection
+            {
+                const bool aliasOk =
+                    AreSameFontFamilyByAlias(L"맑은 고딕", L"Malgun Gothic") &&
+                    AreSameFontFamilyByAlias(L"굴림", L"Gulim") &&
+                    !AreSameFontFamilyByAlias(L"맑은 고딕", L"Georgia") &&
+                    (GetCurrentOsBootId() != 0 && GetCurrentOsBootId() == GetCurrentOsBootId());
+
+                // Locale-aware legacy UI direct resolution ("MS Shell Dlg", "MS Shell Dlg 2", "Tahoma", "맑은 고딕")
+                FontSubstitutionSettings locFs{};
+                locFs.enabled = true;
+                locFs.winUi.enabled = true;
+                locFs.winUi.At(WinUiFontComponent::SystemUi) = L"Georgia";
+                locFs.winUi.At(WinUiFontComponent::Message)  = L"Verdana";
+                std::wstring tShell1, tShell2, tTahoma, tSegoe;
+                const bool locResolveOk =
+                    ResolveFontSubstitutionFromSettings(locFs, L"MS Shell Dlg", 0u, tShell1) && _wcsicmp(tShell1.c_str(), L"Verdana") == 0 &&
+                    ResolveFontSubstitutionFromSettings(locFs, L"MS Shell Dlg 2", 0u, tShell2) && _wcsicmp(tShell2.c_str(), L"Verdana") == 0 &&
+                    ResolveFontSubstitutionFromSettings(locFs, L"Tahoma", 0u, tTahoma) && _wcsicmp(tTahoma.c_str(), L"Verdana") == 0 &&
+                    ResolveFontSubstitutionFromSettings(locFs, L"Segoe UI", 0u, tSegoe) && _wcsicmp(tSegoe.c_str(), L"Georgia") == 0;
+
+                // Isolated HKCU test registry key + temp backup INI (NEVER modifies host OS registry or WindowMetrics!)
+                const wchar_t* testSubKey = L"Software\\saeot_test_legacy_fontsub";
+                RegDeleteTreeW(HKEY_CURRENT_USER, testSubKey);
+                HKEY hTest = nullptr;
+                bool setupRegOk = (RegCreateKeyExW(HKEY_CURRENT_USER, testSubKey, 0, nullptr, 0, KEY_WRITE, nullptr, &hTest, nullptr) == ERROR_SUCCESS && hTest);
+                if (setupRegOk) {
+                    const wchar_t* origDlg1 = L"굴림";
+                    const wchar_t* origDlg2 = L"Tahoma";
+                    RegSetValueExW(hTest, L"MS Shell Dlg",   0, REG_SZ, reinterpret_cast<const BYTE*>(origDlg1), static_cast<DWORD>((wcslen(origDlg1) + 1) * sizeof(wchar_t)));
+                    RegSetValueExW(hTest, L"MS Shell Dlg 2", 0, REG_SZ, reinterpret_cast<const BYTE*>(origDlg2), static_cast<DWORD>((wcslen(origDlg2) + 1) * sizeof(wchar_t)));
+                    RegCloseKey(hTest);
+                }
+
+                wchar_t tmpDir2[MAX_PATH]{};
+                GetTempPathW(MAX_PATH, tmpDir2);
+                const std::wstring tmpBkIni = std::wstring(tmpDir2) + L"saeot_test_legacy_backup.ini";
+                DeleteFileW(tmpBkIni.c_str());
+
+                std::wstring koNative[kWinUiFontComponentCount];
+                for (size_t i = 0; i < kWinUiFontComponentCount; ++i) koNative[i] = L"맑은 고딕";
+
+                auto readTestVal = [&](const wchar_t* vn, std::wstring& out) -> bool {
+                    out.clear();
+                    HKEY hk = nullptr;
+                    if (RegOpenKeyExW(HKEY_CURRENT_USER, testSubKey, 0, KEY_READ, &hk) != ERROR_SUCCESS) return false;
+                    wchar_t buf[128]{}; DWORD type = 0, sz = sizeof(buf);
+                    bool ok = (RegQueryValueExW(hk, vn, nullptr, &type, reinterpret_cast<LPBYTE>(buf), &sz) == ERROR_SUCCESS && type == REG_SZ);
+                    if (ok) out = buf;
+                    RegCloseKey(hk);
+                    return ok;
+                };
+
+                // Case A: Only non-system custom rule (Helvetica -> Georgia) -> rebootRequired MUST be FALSE!
+                FontSubstitutionSettings nonSysFs{};
+                nonSysFs.enabled = true;
+                nonSysFs.rules.push_back({ { L"Helvetica" }, L"Georgia" });
+                const LegacySystemFontSyncResult resNonSys = NativeRegistryGuard::SyncLegacyFontSubstitutesForTest(
+                    nonSysFs, true, HKEY_CURRENT_USER, testSubKey, tmpBkIni, koNative);
+
+                // Case B: WinUI Message=Verdana + SystemUi=Consolas with 1st-priority redirect Consolas->Georgia -> rebootRequired MUST be TRUE!
+                FontSubstitutionSettings winUiFs{};
+                winUiFs.enabled = true;
+                winUiFs.winUi.enabled = true;
+                winUiFs.winUi.At(WinUiFontComponent::SystemUi) = L"Consolas";
+                winUiFs.winUi.At(WinUiFontComponent::Message)  = L"Verdana";
+                winUiFs.rules.push_back({ { L"Consolas" }, L"Georgia" });
+                const LegacySystemFontSyncResult resApply = NativeRegistryGuard::SyncLegacyFontSubstitutesForTest(
+                    winUiFs, true, HKEY_CURRENT_USER, testSubKey, tmpBkIni, koNative);
+                std::wstring vDlg1On, vDlg2On, vSegoeOn;
+                const bool applyRegOk =
+                    readTestVal(L"MS Shell Dlg", vDlg1On) && _wcsicmp(vDlg1On.c_str(), L"Verdana") == 0 &&
+                    readTestVal(L"MS Shell Dlg 2", vDlg2On) && _wcsicmp(vDlg2On.c_str(), L"Verdana") == 0 &&
+                    readTestVal(L"Segoe UI", vSegoeOn) && _wcsicmp(vSegoeOn.c_str(), L"Georgia") == 0;
+
+                // Case C: Re-applying identical settings -> no changes, rebootRequired MUST be FALSE!
+                const LegacySystemFontSyncResult resNoop = NativeRegistryGuard::SyncLegacyFontSubstitutesForTest(
+                    winUiFs, true, HKEY_CURRENT_USER, testSubKey, tmpBkIni, koNative);
+
+                // Case D: Disabling Font Substitution -> restores exact backed-up Korean "굴림"/"Tahoma", deletes added "Segoe UI", sets rebootRequired=TRUE!
+                winUiFs.enabled = false;
+                const LegacySystemFontSyncResult resRestore = NativeRegistryGuard::SyncLegacyFontSubstitutesForTest(
+                    winUiFs, false, HKEY_CURRENT_USER, testSubKey, tmpBkIni, koNative);
+                std::wstring vDlg1Off, vDlg2Off, vSegoeOff;
+                const bool restoreRegOk =
+                    readTestVal(L"MS Shell Dlg", vDlg1Off) && vDlg1Off == L"굴림" &&
+                    readTestVal(L"MS Shell Dlg 2", vDlg2Off) && vDlg2Off == L"Tahoma" &&
+                    !readTestVal(L"Segoe UI", vSegoeOff);
+
+                RegDeleteTreeW(HKEY_CURRENT_USER, testSubKey);
+                DeleteFileW(tmpBkIni.c_str());
+
+                CHECK(aliasOk && locResolveOk && setupRegOk &&
+                      !resNonSys.rebootRequired && !resNonSys.fontSubstitutesChanged &&
+                      resApply.rebootRequired && resApply.fontSubstitutesChanged && applyRegOk &&
+                      !resNoop.rebootRequired && !resNoop.fontSubstitutesChanged &&
+                      resRestore.rebootRequired && resRestore.restoredToNative && restoreRegOk,
+                      "Isolated OS legacy FontSubstitutes 3-tier sync, exact Korean backup/restore & mandatory reboot detection");
             }
 
             pClear();

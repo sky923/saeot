@@ -179,7 +179,9 @@ bool ActionEmergencyRevert();
 void ActionStopAllAndExit();
 bool ActionRefreshEbdtMirrors(bool forceRebuild, bool showBalloon);
 bool ActionClearDiagLogs();
-bool ActionSaveFontSubstitution(const FontSubstitutionSettings& settings);
+bool ActionSaveFontSubstitution(
+    const FontSubstitutionSettings& settings,
+    LegacySystemFontSyncResult* outSyncResult = nullptr);
 void ReloadFontSubstitutionFromDisk(bool notifyUi = false);
 
 void ActionChangeLanguage(const std::wstring& langCode);

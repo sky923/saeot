@@ -64,6 +64,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
             g_launchCfg.previewTheme = 1;
         } else if (_wcsicmp(argv[i], L"--demo-showcase") == 0) {
             g_launchCfg.demoShowcase = true;
+        } else if (_wcsicmp(argv[i], L"--demo-reboot") == 0) {
+            g_launchCfg.demoRebootNotice = true;
         } else if (_wcsicmp(argv[i], L"--subtab=winui") == 0) {
             g_launchCfg.fontSubSubTab = 0;
         } else if (_wcsicmp(argv[i], L"--subtab=other") == 0) {

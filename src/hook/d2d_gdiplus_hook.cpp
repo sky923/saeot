@@ -365,6 +365,8 @@ struct GpRectF {
 using FnGdipSetTextRenderingHint    = int(WINAPI*)(void* graphics, int mode);
 using FnGdipDrawString              = int(WINAPI*)(void* graphics, const WCHAR* str, INT len, const void* font, const GpRectF* layoutRect, const void* fmt, const void* brush);
 using FnGdipCreateFontFamilyFromName = int(WINAPI*)(const WCHAR* name, void* fontCollection, void** fontFamily);
+using FnGdipCreateFontFromLogfontW   = int(WINAPI*)(HDC hdc, const LOGFONTW* logfont, void** font);
+using FnGdipCreateFontFromLogfontA   = int(WINAPI*)(HDC hdc, const LOGFONTA* logfont, void** font);
 using FnGdipGetDC                = int(WINAPI*)(void* graphics, HDC* hdc);
 using FnGdipReleaseDC            = int(WINAPI*)(void* graphics, HDC hdc);
 using FnGdipGetLogFontW          = int(WINAPI*)(const void* font, void* graphics, LOGFONTW* logfontW);
@@ -384,6 +386,8 @@ using FnGdipGetStringFormatHotkeyPrefix = int(WINAPI*)(const void* format, INT* 
 static FnGdipSetTextRenderingHint     g_origGdipSetTextRenderingHint     = nullptr;
 static FnGdipDrawString               g_origGdipDrawString               = nullptr;
 static FnGdipCreateFontFamilyFromName g_origGdipCreateFontFamilyFromName = nullptr;
+static FnGdipCreateFontFromLogfontW   g_origGdipCreateFontFromLogfontW   = nullptr;
+static FnGdipCreateFontFromLogfontA   g_origGdipCreateFontFromLogfontA   = nullptr;
 static FnGdipGetDC                g_pGdipGetDC                   = nullptr;
 static FnGdipReleaseDC            g_pGdipReleaseDC               = nullptr;
 static FnGdipGetLogFontW          g_pGdipGetLogFontW             = nullptr;
@@ -403,6 +407,8 @@ static FnGdipGetStringFormatHotkeyPrefix g_pGdipGetStringFormatHotkeyPrefix = nu
 static void* g_targetGdipSetTextRenderingHint     = nullptr;
 static void* g_targetGdipDrawString               = nullptr;
 static void* g_targetGdipCreateFontFamilyFromName = nullptr;
+static void* g_targetGdipCreateFontFromLogfontW   = nullptr;
+static void* g_targetGdipCreateFontFromLogfontA   = nullptr;
 
 static bool StringContainsEmoji(const WCHAR* str, int len) noexcept {
     for (int i = 0; i < len; ++i) {
@@ -585,6 +591,7 @@ static int WINAPI Hook_GdipCreateFontFamilyFromName(
             ResolveRuntimeFontSubstitution(name, 0u, state.GetCurrentGeneration(), target);
         }
         if (!target.empty()) {
+            ReentrancyGuard guard;
             int st = g_origGdipCreateFontFamilyFromName(target.c_str(), nullptr, fontFamily);
             if (st == 0) {
                 return 0;
@@ -592,6 +599,71 @@ static int WINAPI Hook_GdipCreateFontFamilyFromName(
         }
     }
     return g_origGdipCreateFontFamilyFromName(name, fontCollection, fontFamily);
+}
+
+static int WINAPI Hook_GdipCreateFontFromLogfontW(HDC hdc, const LOGFONTW* logfont, void** font) {
+    auto& state = GetHookState();
+    if (!ReentrancyGuard::IsInsideHook() && state.IsGdiPlusActive() &&
+        logfont && logfont->lfFaceName[0] != L'\0' &&
+        logfont->lfCharSet != SYMBOL_CHARSET && logfont->lfCharSet != OEM_CHARSET &&
+        !IsCurrentProcessWpfRuntime()) {
+        std::wstring target;
+        {
+            LastErrorGuard leGuard;
+            ReentrancyGuard guard;
+            ResolveRuntimeFontSubstitution(logfont->lfFaceName, logfont->lfPitchAndFamily,
+                                           state.GetCurrentGeneration(), target);
+        }
+        if (!target.empty() && target.size() < LF_FACESIZE) {
+            LOGFONTW sub = *logfont;
+            wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
+            sub.lfCharSet = DEFAULT_CHARSET;
+            ReentrancyGuard guard;
+            int st = g_origGdipCreateFontFromLogfontW(hdc, &sub, font);
+            if (st == 0) return 0;
+        }
+    }
+    return g_origGdipCreateFontFromLogfontW(hdc, logfont, font);
+}
+
+static int WINAPI Hook_GdipCreateFontFromLogfontA(HDC hdc, const LOGFONTA* logfont, void** font) {
+    auto& state = GetHookState();
+    if (!ReentrancyGuard::IsInsideHook() && state.IsGdiPlusActive() &&
+        logfont && logfont->lfFaceName[0] != '\0' &&
+        logfont->lfCharSet != SYMBOL_CHARSET && logfont->lfCharSet != OEM_CHARSET &&
+        !IsCurrentProcessWpfRuntime()) {
+        wchar_t wFace[LF_FACESIZE]{};
+        if (MultiByteToWideChar(CP_ACP, 0, logfont->lfFaceName, -1, wFace, LF_FACESIZE) > 0) {
+            std::wstring target;
+            {
+                LastErrorGuard leGuard;
+                ReentrancyGuard guard;
+                ResolveRuntimeFontSubstitution(wFace, logfont->lfPitchAndFamily,
+                                               state.GetCurrentGeneration(), target);
+            }
+            if (!target.empty() && target.size() < LF_FACESIZE && g_origGdipCreateFontFromLogfontW) {
+                LOGFONTW sub{};
+                sub.lfHeight         = logfont->lfHeight;
+                sub.lfWidth          = logfont->lfWidth;
+                sub.lfEscapement     = logfont->lfEscapement;
+                sub.lfOrientation    = logfont->lfOrientation;
+                sub.lfWeight         = logfont->lfWeight;
+                sub.lfItalic         = logfont->lfItalic;
+                sub.lfUnderline      = logfont->lfUnderline;
+                sub.lfStrikeOut      = logfont->lfStrikeOut;
+                sub.lfCharSet        = DEFAULT_CHARSET;
+                sub.lfOutPrecision   = logfont->lfOutPrecision;
+                sub.lfClipPrecision  = logfont->lfClipPrecision;
+                sub.lfQuality        = logfont->lfQuality;
+                sub.lfPitchAndFamily = logfont->lfPitchAndFamily;
+                wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
+                ReentrancyGuard guard;
+                int st = g_origGdipCreateFontFromLogfontW(hdc, &sub, font);
+                if (st == 0) return 0;
+            }
+        }
+    }
+    return g_origGdipCreateFontFromLogfontA(hdc, logfont, font);
 }
 
 static int WINAPI Hook_GdipSetTextRenderingHint(void* graphics, int mode) {
@@ -670,10 +742,40 @@ bool InstallGdiPlusHooks() {
             g_targetGdipCreateFontFamilyFromName = nullptr;
         }
     }
+    g_targetGdipCreateFontFromLogfontW = reinterpret_cast<void*>(GetProcAddress(hGdip, "GdipCreateFontFromLogfontW"));
+    if (g_targetGdipCreateFontFromLogfontW) {
+        if (MH_CreateHook(g_targetGdipCreateFontFromLogfontW, reinterpret_cast<void*>(&Hook_GdipCreateFontFromLogfontW),
+                          reinterpret_cast<void**>(&g_origGdipCreateFontFromLogfontW)) == MH_OK) {
+            MH_QueueEnableHook(g_targetGdipCreateFontFromLogfontW);
+            ok = true;
+        } else {
+            g_targetGdipCreateFontFromLogfontW = nullptr;
+        }
+    }
+    g_targetGdipCreateFontFromLogfontA = reinterpret_cast<void*>(GetProcAddress(hGdip, "GdipCreateFontFromLogfontA"));
+    if (g_targetGdipCreateFontFromLogfontA) {
+        if (MH_CreateHook(g_targetGdipCreateFontFromLogfontA, reinterpret_cast<void*>(&Hook_GdipCreateFontFromLogfontA),
+                          reinterpret_cast<void**>(&g_origGdipCreateFontFromLogfontA)) == MH_OK) {
+            MH_QueueEnableHook(g_targetGdipCreateFontFromLogfontA);
+            ok = true;
+        } else {
+            g_targetGdipCreateFontFromLogfontA = nullptr;
+        }
+    }
     return ok;
 }
 
 void UninstallGdiPlusHooks() {
+    if (g_targetGdipCreateFontFromLogfontA) {
+        MH_DisableHook(g_targetGdipCreateFontFromLogfontA);
+        MH_RemoveHook(g_targetGdipCreateFontFromLogfontA);
+        g_targetGdipCreateFontFromLogfontA = nullptr;
+    }
+    if (g_targetGdipCreateFontFromLogfontW) {
+        MH_DisableHook(g_targetGdipCreateFontFromLogfontW);
+        MH_RemoveHook(g_targetGdipCreateFontFromLogfontW);
+        g_targetGdipCreateFontFromLogfontW = nullptr;
+    }
     if (g_targetGdipCreateFontFamilyFromName) {
         MH_DisableHook(g_targetGdipCreateFontFamilyFromName);
         MH_RemoveHook(g_targetGdipCreateFontFamilyFromName);

@@ -47,7 +47,7 @@
                     Background="{ThemeResource SaeotSubtleSurface}"
                     BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <TextBlock x:Name="TitleVersionText" Text="v1.9.0 · Release" FontSize="11"
+                <TextBlock x:Name="TitleVersionText" Text="v1.9.1 · Release" FontSize="11"
                            Foreground="{ThemeResource SaeotMutedText}" />
             </Border>
             <Border x:Name="TitleStatusPill" Grid.Column="3" CornerRadius="10" Padding="8,2"
@@ -494,6 +494,24 @@
                                         <FontIcon x:Name="IconFontSubRestartNotice" Grid.Column="0" Glyph="&#xE946;" FontSize="14"
                                                   VerticalAlignment="Top" Margin="0,2,0,0" />
                                         <TextBlock x:Name="LblFontSubRestartNotice" Grid.Column="1" FontSize="12" TextWrapping="Wrap" />
+                                    </Grid>
+                                </Border>
+
+                                <!-- Mandatory Reboot-Pending Alert Banner (shown whenever boot-time legacy OS font settings changed) -->
+                                <Border x:Name="BannerFontSubReboot" CornerRadius="10" Padding="14,11" BorderThickness="1"
+                                        Visibility="Collapsed">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon x:Name="IconFontSubReboot" Grid.Column="0" Glyph="&#xE7BA;" FontSize="16"
+                                                  VerticalAlignment="Top" Margin="0,2,0,0" />
+                                        <StackPanel Grid.Column="1" Spacing="3">
+                                            <TextBlock x:Name="LblFontSubRebootTitle" FontSize="13" FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" />
+                                            <TextBlock x:Name="LblFontSubRebootDesc" FontSize="12" TextWrapping="Wrap" />
+                                        </StackPanel>
                                     </Grid>
                                 </Border>
 

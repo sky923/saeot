@@ -125,6 +125,9 @@ struct FontSubPriorityReport {
 // Trims leading/trailing whitespace from a font name.
 std::wstring TrimFontName(const std::wstring& s);
 
+// Returns true if two font names refer to the same font family (case-insensitive or bilingual alias, e.g. "맑은 고딕" == "Malgun Gothic").
+bool AreSameFontFamilyByAlias(const std::wstring& a, const std::wstring& b);
+
 // Parses/formats canonical CLI/INI key names for WinUiFontComponent.
 const wchar_t* WinUiComponentToIniKey(WinUiFontComponent c) noexcept;
 const wchar_t* WinUiComponentToCliKey(WinUiFontComponent c) noexcept;

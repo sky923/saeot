@@ -102,3 +102,6 @@ gui.fontsub.preview_missing=현재 시스템에 등록되지 않은 폰트입니
 gui.fontsub.source_missing=현재 시스템에 등록되지 않은 폰트입니다. (미리보기 불가 · 앱이 해당 폰트를 요청하면 정상 교체됨)
 gui.fontsub.master_enable=폰트 대체 기능 활성화
 gui.fontsub.btn_save_apply=저장 및 적용
+gui.fontsub.saved_reboot_needed=⚠ 저장됨 · 레거시 Windows UI 완전 적용을 위해 시스템 리부트가 필요합니다
+gui.fontsub.reboot.dlg_title=시스템 재시작(리부트) 필요
+gui.fontsub.reboot.banner_title=시스템 리부트 필요 — 레거시 Windows UI 폰트 변경 대기 중

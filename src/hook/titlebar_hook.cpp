@@ -1673,20 +1673,15 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         auto& hookSt = GetHookState();
         const LONG gen = hookSt.GetCurrentGeneration();
         if (HasActiveRuntimeWinUiFontSubstitution(gen)) {
-            NONCLIENTMETRICSW ncm{};
-            ncm.cbSize = sizeof(ncm);
-            std::wstring nativeFace = L"Segoe UI";
-            {
-                ReentrancyGuard spiGuard;
-                if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0)) {
-                    const LOGFONTW& nlf = isToolWindow ? ncm.lfSmCaptionFont : ncm.lfCaptionFont;
-                    std::wstring f(nlf.lfFaceName, wcsnlen(nlf.lfFaceName, LF_FACESIZE));
-                    if (!f.empty()) nativeFace = std::move(f);
-                }
-            }
             const WinUiFontComponent comp = isToolWindow
                 ? WinUiFontComponent::SmallCaption
                 : WinUiFontComponent::Caption;
+            std::wstring nativeFonts[kWinUiFontComponentCount];
+            {
+                ReentrancyGuard spiGuard;
+                QueryNativeWinUiComponentFonts(nativeFonts);
+            }
+            const std::wstring& nativeFace = nativeFonts[static_cast<size_t>(comp)];
             ResolveRuntimeWinUiComponentFont(comp, nativeFace.c_str(), gen, subCaptionFace);
         }
     }

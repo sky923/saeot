@@ -327,11 +327,65 @@ bool IsClearToken(const wchar_t* s) {
 
 bool ApplyAndBroadcastFontSub(const FontSubstitutionSettings& fs) {
     if (!SaveFontSubstitutionSettings(fs)) return false;
+
     SharedControlHandle sh;
-    if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
+    const bool haveShared = sh.OpenExisting(false);
+    SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
+    SaeotGeneralSettings gen{};
+    LoadConfigFromIni(GetDefaultConfigPath(), cfg, nullptr, &gen);
+    const bool isSaeotActive = (haveShared && sh.IsRenderingActive()) || gen.enabled;
+
+    LegacySystemFontSyncResult syncRes =
+        NativeRegistryGuard::ApplyLegacySystemFontSubstitution(fs, isSaeotActive);
+
+    std::vector<std::wstring> pendingHklmKeys;
+    const bool needElevatedHklmSync =
+        syncRes.needsAdminForSubstitutes &&
+        NativeRegistryGuard::CheckLegacyFontSubstitutesPendingAdmin(fs, isSaeotActive, &pendingHklmKeys);
+
+    if (haveShared && !sh.IsReadOnly()) {
         InterlockedIncrement(&sh.Get()->generation);
     }
+    SignalConfigSyncEvent();
+    InvalidateRuntimeFontSubstitutionCache();
+
+    if (needElevatedHklmSync && haveShared && sh.Get()->serviceElevated != 0) {
+        for (int attempt = 0; attempt < 35; ++attempt) {
+            Sleep(40);
+            if (!NativeRegistryGuard::CheckLegacyFontSubstitutesPendingAdmin(fs, isSaeotActive, nullptr)) {
+                syncRes.fontSubstitutesChanged   = true;
+                syncRes.needsAdminForSubstitutes = false;
+                syncRes.rebootRequired           = true;
+                std::wstring keyList;
+                for (const auto& k : pendingHklmKeys) {
+                    if (!keyList.empty()) keyList += L", ";
+                    keyList += k;
+                }
+                if (!keyList.empty()) {
+                    syncRes.changedAreas.push_back(L"FontSubstitutes (" + keyList + L")");
+                }
+                break;
+            }
+        }
+    }
+
     BroadcastSystemFontRefresh();
+
+    std::wstring joinedAreas;
+    for (const auto& a : syncRes.changedAreas) {
+        if (!joinedAreas.empty()) joinedAreas += L" · ";
+        joinedAreas += a;
+    }
+    if (syncRes.rebootRequired) {
+        MarkLegacyRebootPendingForCurrentBoot(joinedAreas, syncRes.restoredToNative);
+        const std::wstring areaText = joinedAreas.empty() ? L"WindowMetrics / FontSubstitutes" : joinedAreas;
+        wprintf(L"%s", i18n::TrFmt(
+            syncRes.restoredToNative ? "cli.fontsub.reboot_restore" : "cli.fontsub.reboot_required",
+            areaText.c_str()).c_str());
+    }
+    if (syncRes.needsAdminForSubstitutes) {
+        wprintf(L"%s", i18n::Tr("cli.fontsub.reboot_admin_note").c_str());
+    }
     return true;
 }
 
