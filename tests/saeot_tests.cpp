@@ -415,8 +415,15 @@ static void TestPersistenceResetAndI18n() {
         i18n::Tr("terms.beta.title").find(L"Beta Version") != std::wstring::npos &&
         i18n::Tr("terms.beta.body").find(L"pre-release") != std::wstring::npos &&
         i18n::Tr("terms.title") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.title" : "terms.release.title") &&
-        i18n::Tr("terms.body") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.body" : "terms.release.body");
-    CHECK(koOk && enOk, "Built-in Korean/English localization (Channels, Hanja label & Release/Beta User Terms)");
+        i18n::Tr("terms.body") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.body" : "terms.release.body") &&
+        // Exercise TrFmt format-specifier parity for all priority adjustment templates in EN (catches %s/%zu order bugs!)
+        i18n::TrFmt("gui.fontsub.adj.target_redirected", L"Arial", static_cast<size_t>(1), L"Segoe UI", L"Segoe UI").find(L"#1") != std::wstring::npos &&
+        i18n::TrFmt("gui.fontsub.adj.target_cleared", L"Arial", static_cast<size_t>(2)).find(L"#2") != std::wstring::npos &&
+        i18n::TrFmt("gui.fontsub.adj.sys_source_override", L"Segoe UI", static_cast<size_t>(3), L"Georgia", L"Arial").find(L"#3") != std::wstring::npos &&
+        i18n::TrFmt("gui.fontsub.adj.style_partial_custom", L"Arial", static_cast<size_t>(1), L"Segoe UI").find(L"#1") != std::wstring::npos &&
+        i18n::TrFmt("gui.fontsub.adj.style_overridden_winui", L"Caption -> Segoe UI").find(L"Caption") != std::wstring::npos &&
+        i18n::TrFmt("gui.fontsub.saved_active_v2", L"On", L"On", static_cast<size_t>(2)).find(L"2") != std::wstring::npos;
+    CHECK(koOk && enOk, "Built-in Korean/English localization (Channels, Hanja label, Release/Beta Terms & TrFmt parity)");
 
     std::wstring tmpLang = std::wstring(tmpDir) + L"saeot_test_ja.lang";
     {
@@ -3690,6 +3697,16 @@ static void TestConcurrencyAndReentrancyHardening() {
             "gui.sec.preview", "gui.sec.rendering", "gui.sec.tuning", "gui.sec.features", "gui.sec.appearance",
             "gui.status.active_short", "gui.status.paused_short", "gui.status.stopped_short",
             "gui.rendering.restart_notice", "gui.fontsub.restart_notice",
+            "gui.fontsub.tab.winui", "gui.fontsub.tab.other",
+            "gui.fontsub.priority.title", "gui.fontsub.priority.tier1", "gui.fontsub.priority.tier2", "gui.fontsub.priority.tier3", "gui.fontsub.priority.desc",
+            "gui.fontsub.winui.preview.title", "gui.fontsub.winui.preview.desc",
+            "gui.fontsub.winui.title", "gui.fontsub.winui.enable",
+            "gui.fontsub.winui.comp.system", "gui.fontsub.winui.comp.caption", "gui.fontsub.winui.comp.smcaption",
+            "gui.fontsub.winui.comp.menu", "gui.fontsub.winui.comp.message", "gui.fontsub.winui.comp.status", "gui.fontsub.winui.comp.icon",
+            "gui.fontsub.adj.target_redirected", "gui.fontsub.adj.target_cleared", "gui.fontsub.adj.sys_source_override",
+            "gui.fontsub.adj.style_partial_custom", "gui.fontsub.adj.style_overridden_winui",
+            "gui.fontsub.saved_active_v2", "balloon.fontsub_saved.msg_on_v2",
+            "cli.fontsub.priority_line", "cli.fontsub.winui_state", "cli.fontsub.winui_toggled", "cli.fontsub.winui_set",
             "gui.tuning.subtitle",
             "gui.tuning.stem.title", "gui.tuning.stem.desc",
             "gui.tuning.gamma.title", "gui.tuning.gamma.desc",
@@ -6232,6 +6249,142 @@ static void TestFontSubstitution() {
                 dwFac3->Release();
             } else {
                 CHECK(false, "Live DirectWrite hooks (FindFamilyName/CreateTextFormat/FontSet/GdiInterop) substitute cleanly & revert when disabled");
+            }
+
+            // 5. Windows UI System Fonts: UTF-8 INI persistence, 3-tier priority (Custom > WinUI > Common),
+            //    conflict/adjustment analysis, and live SystemParametersInfoW + GetThemeSysFont hooks!
+            {
+                FontSubstitutionSettings p3{};
+                p3.enabled = true;
+                p3.winUi.enabled = true;
+                p3.winUi.At(WinUiFontComponent::SystemUi)     = L"Tahoma";
+                p3.winUi.At(WinUiFontComponent::Caption)      = L"Arial";     // Will be redirected to Georgia by Rule #0!
+                p3.winUi.At(WinUiFontComponent::SmallCaption) = L"Consolas";
+                p3.winUi.At(WinUiFontComponent::Menu)         = L"Georgia";
+                p3.winUi.At(WinUiFontComponent::Message)      = L"Verdana";
+                p3.winUi.At(WinUiFontComponent::Status)       = L"Courier New";
+                p3.winUi.At(WinUiFontComponent::Icon)         = L"MissingWinUiFont99999"; // Unregistered -> fallback
+                p3.commonStyleEnabled = true;
+                p3.sansSerifFont      = L"Calibri";
+                p3.serifFont          = L"Times New Roman";
+                p3.fixedWidthFont     = L"Consolas";
+                p3.rules.push_back({ { L"Arial" }, L"Georgia" }); // 1st priority redirects WinUI Caption's Arial -> Georgia!
+
+                const std::wstring tmpWinUiIni = GetExecutableDirectory() + L"\\saeot_test_winui_fontsub.ini";
+                FontSubstitutionSettings loadedP3{};
+                const bool rtOk = SaveFontSubstitutionSettings(p3, &tmpWinUiIni) &&
+                                  LoadFontSubstitutionSettings(loadedP3, &tmpWinUiIni) &&
+                                  (loadedP3 == p3);
+                DeleteFileW(tmpWinUiIni.c_str());
+                CHECK(rtOk, "Windows UI System Font [WindowsUI] UTF-8 INI persistence round-trips all 7 components cleanly");
+
+                // Verify strict 3-tier priority resolution:
+                // 1) Custom Rule (Arial -> Georgia) overrides WinUI Caption (Caption=Arial -> effective Georgia!)
+                // 2) WinUI SystemUi (Tahoma) overrides Common Style Sans-serif (Calibri) for "Segoe UI"
+                // 3) WinUI Message (Verdana) overrides Common Style Sans-serif (Calibri) for "MS Shell Dlg 2"
+                // 4) Non-WinUI Sans-serif ("Helvetica") still follows 3rd-priority Common Style (Calibri)
+                // 5) Unregistered WinUI Icon ("MissingWinUiFont99999") falls back to OS/Common cleanly
+                std::wstring tCaption, tSysUi, tMsg, tHelv, tIcon;
+                const bool rCaption = ResolveWinUiComponentFontFromSettings(p3, WinUiFontComponent::Caption, L"Malgun Gothic", tCaption);
+                const bool rSysUi   = ResolveFontSubstitutionFromSettings(p3, L"Segoe UI", 0, tSysUi);
+                const bool rMsg     = ResolveFontSubstitutionFromSettings(p3, L"MS Shell Dlg 2", 0, tMsg);
+                const bool rHelv    = ResolveFontSubstitutionFromSettings(p3, L"Helvetica", 0, tHelv);
+                // When Common Style is disabled, unregistered WinUI Icon must return false (system default)
+                FontSubstitutionSettings p3NoCommon = p3;
+                p3NoCommon.commonStyleEnabled = false;
+                const bool rIcon = ResolveWinUiComponentFontFromSettings(p3NoCommon, WinUiFontComponent::Icon, L"Segoe UI", tIcon);
+
+                // Also verify 1st-priority Custom Rule directly overriding "Segoe UI" beats 2nd-priority WinUI SystemUi!
+                FontSubstitutionSettings p3Direct = p3;
+                p3Direct.rules.push_back({ { L"Segoe UI" }, L"Consolas" });
+                std::wstring tSysUiDirect;
+                const bool rSysUiDirect = ResolveFontSubstitutionFromSettings(p3Direct, L"Segoe UI", 0, tSysUiDirect);
+
+                const bool prioOk =
+                    rCaption && _wcsicmp(tCaption.c_str(), L"Georgia") == 0 &&
+                    rSysUi   && _wcsicmp(tSysUi.c_str(),   L"Tahoma")  == 0 &&
+                    rMsg     && _wcsicmp(tMsg.c_str(),     L"Verdana") == 0 &&
+                    rHelv    && _wcsicmp(tHelv.c_str(),    L"Calibri") == 0 &&
+                    !rIcon &&
+                    rSysUiDirect && _wcsicmp(tSysUiDirect.c_str(), L"Consolas") == 0;
+                CHECK(prioOk, "3-tier priority engine (1st Custom > 2nd Windows UI > 3rd Common Style) & chained target redirection");
+
+                // Verify priority conflict/adjustment analyzer reports explicit reasons under WinUI & Common Style!
+                std::wstring fakeNative[kWinUiFontComponentCount] = {
+                    L"Segoe UI", L"Segoe UI", L"Segoe UI", L"Segoe UI", L"Segoe UI", L"Segoe UI", L"Segoe UI"
+                };
+                const FontSubPriorityReport rpt = AnalyzeFontSubstitutionPriorities(p3, fakeNative);
+                const auto& capRes  = rpt.winUi[static_cast<size_t>(WinUiFontComponent::Caption)];
+                const auto& iconRes = rpt.winUi[static_cast<size_t>(WinUiFontComponent::Icon)];
+                const auto& sansRes = rpt.common[0];
+                bool hasCapRedirect = false;
+                for (const auto& a : capRes.adjustments) {
+                    if (a.kind == PriorityAdjustmentKind::TargetRedirectedByCustomRule &&
+                        a.ruleIndex == 0 && _wcsicmp(a.effectiveFont.c_str(), L"Georgia") == 0) {
+                        hasCapRedirect = true;
+                    }
+                }
+                bool hasSansCustom = false, hasSansWinUi = false;
+                for (const auto& a : sansRes.adjustments) {
+                    if (a.kind == PriorityAdjustmentKind::StylePartiallyOverriddenByCustom) hasSansCustom = true;
+                    if (a.kind == PriorityAdjustmentKind::StyleOverriddenByWinUi)           hasSansWinUi = true;
+                }
+                const FontSubPriorityReport rptDirect = AnalyzeFontSubstitutionPriorities(p3Direct, fakeNative);
+                bool hasDirectSysOverride = false;
+                for (const auto& a : rptDirect.winUi[static_cast<size_t>(WinUiFontComponent::SystemUi)].adjustments) {
+                    if (a.kind == PriorityAdjustmentKind::SystemSourceOverriddenByCustom &&
+                        _wcsicmp(a.effectiveFont.c_str(), L"Consolas") == 0) {
+                        hasDirectSysOverride = true;
+                    }
+                }
+                CHECK(hasCapRedirect && _wcsicmp(capRes.effectiveFont.c_str(), L"Georgia") == 0 &&
+                      iconRes.isUninstalled && iconRes.effectiveFont.empty() &&
+                      hasSansCustom && hasSansWinUi && hasDirectSysOverride,
+                      "Priority conflict analyzer reports WinUI redirect, OS-source override, unregistered font & Common Style conflicts");
+
+                // Live SystemParametersInfoW(SPI_GETNONCLIENTMETRICS / SPI_GETICONTITLELOGFONT) hook verification!
+                SaveFontSubstitutionSettings(p3, &tmpIni);
+                pLoad(tmpIni.c_str());
+
+                NONCLIENTMETRICSW ncmOn{};
+                ncmOn.cbSize = sizeof(ncmOn);
+                const BOOL spiNcmOk = SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncmOn), &ncmOn, 0);
+                // Icon is unregistered -> should stay on Common Style (Calibri) here, while Caption=Arial redirected->Georgia!
+                LOGFONTW iconOn{};
+                const BOOL spiIconOk = SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(iconOn), &iconOn, 0);
+
+                // Also test GetThemeSysFont(TMT_MENUFONT=803, TMT_CAPTIONFONT=801) when uxtheme.dll is loaded
+                bool uxOk = true;
+                HMODULE hUx = LoadLibraryW(L"uxtheme.dll");
+                if (hUx) {
+                    using FnGetThemeSysFontT = HRESULT(WINAPI*)(HANDLE, int, LOGFONTW*);
+                    auto pGtsf = reinterpret_cast<FnGetThemeSysFontT>(GetProcAddress(hUx, "GetThemeSysFont"));
+                    if (pGtsf) {
+                        LOGFONTW tCap{}, tMenu{};
+                        if (SUCCEEDED(pGtsf(nullptr, 801, &tCap)) && SUCCEEDED(pGtsf(nullptr, 803, &tMenu))) {
+                            uxOk = (_wcsicmp(tCap.lfFaceName, L"Georgia") == 0 &&
+                                    _wcsicmp(tMenu.lfFaceName, L"Georgia") == 0);
+                        }
+                    }
+                }
+
+                // Revert cleanly when disabled!
+                p3.enabled = false;
+                SaveFontSubstitutionSettings(p3, &tmpIni);
+                pLoad(tmpIni.c_str());
+                NONCLIENTMETRICSW ncmOff{};
+                ncmOff.cbSize = sizeof(ncmOff);
+                SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncmOff), &ncmOff, 0);
+
+                const bool spiLiveOk = spiNcmOk && spiIconOk && uxOk &&
+                    _wcsicmp(ncmOn.lfCaptionFont.lfFaceName,   L"Georgia")     == 0 &&
+                    _wcsicmp(ncmOn.lfSmCaptionFont.lfFaceName, L"Consolas")    == 0 &&
+                    _wcsicmp(ncmOn.lfMenuFont.lfFaceName,      L"Georgia")     == 0 &&
+                    _wcsicmp(ncmOn.lfMessageFont.lfFaceName,   L"Verdana")     == 0 &&
+                    _wcsicmp(ncmOn.lfStatusFont.lfFaceName,    L"Courier New") == 0 &&
+                    _wcsicmp(iconOn.lfFaceName,                L"Calibri")     == 0 &&
+                    _wcsicmp(ncmOff.lfCaptionFont.lfFaceName,  L"Georgia")     != 0;
+                CHECK(spiLiveOk, "Live SystemParametersInfoW & UxTheme GetThemeSysFont hooks apply 3-tier WinUI fonts & revert when OFF");
             }
 
             pClear();

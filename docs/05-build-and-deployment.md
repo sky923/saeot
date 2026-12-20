@@ -58,9 +58,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 방식 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 관리자 설치** | `saeot-v1.8.2-win11-x64-setup.exe` | UAC 관리자 승격 → **사용자 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 (Windows 10 1809+/22H2 · Windows 11 지원) |
-| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.8.2-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 사용자 약관 및 자동 동의 상태를 화면에 표시 |
-| **설치 경로 지정** | `saeot-v1.8.2-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
+| **대화형 관리자 설치** | `saeot-v1.9.0-win11-x64-setup.exe` | UAC 관리자 승격 → **사용자 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 (Windows 10 1809+/22H2 · Windows 11 지원) |
+| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.9.0-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 사용자 약관 및 자동 동의 상태를 화면에 표시 |
+| **설치 경로 지정** | `saeot-v1.9.0-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
 | **폰트 교체 (Font Substitution)** | 설정 창 **폰트 교체** 탭 / `saeot_cli fontsub` | 공통 스타일(`Sans-serif`/`Serif`/`Fixed-width`) 및 다중 원본→단일 대상(N:1) 런타임 치환 조회·편집(`%ProgramData%\saeot\font_sub.ini` UTF-8) |
 | **업데이트 채널 & 자동 업그레이드** | 설정 창 **업데이트 채널** / `saeot_cli channel <release\|beta>` · `update` · `upgrade` | `release`(기본: `master` 안정 버전만 업데이트) / `beta`(`release`+`beta` 중 최고 SemVer 리비전 업데이트). 트레이 메뉴는 실제 업데이트 존재 시에만 표시, 설정 창 오픈·CLI 실행 시 현재 채널의 업데이트 자동 안내 |
 | **UI 다크모드 · 테마 설정** | 설정 창 **UI 테마** / `saeot_cli theme <auto\|light\|dark>` | 환경설정 패널·서브 다이얼로그·트레이 메뉴 시스템 다크모드 자동 추적(`auto`/`system`) 또는 `light`·`dark` 즉시 전환 |

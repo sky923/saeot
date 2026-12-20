@@ -377,7 +377,7 @@ bool ReadUtf8FileAll(const std::wstring& path, std::string& out) {
 
 std::string SerializeFontSubSettingsUtf8(const FontSubstitutionSettings& s) {
     std::wstring buf;
-    buf.reserve(512 + s.rules.size() * 128);
+    buf.reserve(768 + s.rules.size() * 128);
     buf += L"[General]\r\n";
     buf += L"Enabled=" + std::wstring(s.enabled ? L"1" : L"0") + L"\r\n";
     buf += L"CommonStyleEnabled=" + std::wstring(s.commonStyleEnabled ? L"1" : L"0") + L"\r\n";
@@ -385,6 +385,13 @@ std::string SerializeFontSubSettingsUtf8(const FontSubstitutionSettings& s) {
     buf += L"Serif=" + EscapeIniValue(s.serifFont) + L"\r\n";
     buf += L"FixedWidth=" + EscapeIniValue(s.fixedWidthFont) + L"\r\n";
     buf += L"RuleCount=" + std::to_wstring(s.rules.size()) + L"\r\n";
+
+    buf += L"\r\n[WindowsUI]\r\n";
+    buf += L"Enabled=" + std::wstring(s.winUi.enabled ? L"1" : L"0") + L"\r\n";
+    for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+        const auto c = static_cast<WinUiFontComponent>(i);
+        buf += std::wstring(WinUiComponentToIniKey(c)) + L"=" + EscapeIniValue(s.winUi.fonts[i]) + L"\r\n";
+    }
 
     for (size_t i = 0; i < s.rules.size(); ++i) {
         const auto& r = s.rules[i];
@@ -456,6 +463,15 @@ bool ParseFontSubSettingsUtf8(const std::string& raw, FontSubstitutionSettings& 
                     if (out.rules.size() < declaredRules) out.rules.resize(declaredRules);
                 }
             }
+        } else if (_wcsicmp(curSection.c_str(), L"WindowsUI") == 0) {
+            if (_wcsicmp(key.c_str(), L"Enabled") == 0) {
+                out.winUi.enabled = (val == L"1" || _wcsicmp(val.c_str(), L"true") == 0);
+            } else {
+                WinUiFontComponent comp = WinUiFontComponent::SystemUi;
+                if (ParseWinUiComponentKey(key, comp)) {
+                    out.winUi.At(comp) = val;
+                }
+            }
         } else if (curSection.size() > 4 && _wcsnicmp(curSection.c_str(), L"Rule", 4) == 0) {
             wchar_t* endPtr = nullptr;
             long rIdx = wcstol(curSection.c_str() + 4, &endPtr, 10);
@@ -494,53 +510,119 @@ bool ParseFontSubSettingsUtf8(const std::string& raw, FontSubstitutionSettings& 
 
 // ============================================================================
 // Runtime Compiled Substitution Table (Lock-free generation fast path for hooks)
+// Priority Order (Strict):
+//   1. Custom Font Group Rules (highest)
+//   2. Windows UI System Font Replacement (middle)
+//   3. Common Style Font Replacement (lowest)
 // ============================================================================
+struct CompiledCustomMatch {
+    std::wstring target;    // Canonical installed target (empty = explicit system default)
+    size_t       ruleIndex = 0;
+};
+
+struct CompiledSlotTarget {
+    bool         configuredAndInstalled = false; // True if user set an installed font (even if custom rule cleared it!)
+    std::wstring effectiveTarget;                // Final canonical target after 1st-priority Custom Rule override
+};
+
 struct CompiledRuntimeFontSub {
     bool enabled = false;
+    bool winUiEnabled = false;
     bool commonStyleEnabled = false;
-    std::wstring sansTarget;
-    std::wstring serifTarget;
-    std::wstring fixedTarget;
-    std::unordered_map<std::wstring, std::wstring> customSourceToTarget; // lower(source) -> canonical installed target
+    CompiledSlotTarget winUiSlots[kWinUiFontComponentCount];
+    CompiledSlotTarget sansSlot;
+    CompiledSlotTarget serifSlot;
+    CompiledSlotTarget fixedSlot;
+    std::unordered_map<std::wstring, CompiledCustomMatch> customSourceToTarget;
     bool hasAnyEffectiveRule = false;
+    bool hasAnyEffectiveWinUiOrCustom = false;
 };
 
 std::mutex g_runtimeMutex;
 std::shared_ptr<const CompiledRuntimeFontSub> g_runtimeCompiled;
 std::atomic<LONG> g_runtimeCachedGen{ -999999 };
 std::atomic<bool> g_runtimeHasEffective{ false };
+std::atomic<bool> g_runtimeHasWinUiEffective{ false };
 std::atomic<bool> g_runtimeBypassOverride{ false };
 std::atomic<bool> g_runtimeBypassInit{ false };
 std::atomic<bool> g_runtimeBypassSelfTray{ false };
 std::atomic<bool> g_runtimeHasTestOverride{ false };
 FontSubstitutionSettings g_runtimeTestOverride;
 
+// Looks up a font name (or any bilingual alias / canonical name) inside the compiled 1st-priority Custom Rule map.
+const CompiledCustomMatch* LookupCustomRuleForFont(
+    const std::unordered_map<std::wstring, CompiledCustomMatch>& customMap,
+    const std::wstring& fontName,
+    const std::wstring& canonicalName = {})
+{
+    if (customMap.empty()) return nullptr;
+    std::vector<std::wstring> probes;
+    auto addProbes = [&](const std::wstring& raw) {
+        std::wstring tr = TrimFontName(raw);
+        if (tr.empty()) return;
+        CollectAliasesForLower(ToLowerW(tr), probes);
+    };
+    addProbes(fontName);
+    if (!canonicalName.empty() && _wcsicmp(canonicalName.c_str(), fontName.c_str()) != 0) {
+        addProbes(canonicalName);
+    }
+    for (const auto& p : probes) {
+        auto it = customMap.find(p);
+        if (it != customMap.end()) {
+            return &it->second;
+        }
+    }
+    return nullptr;
+}
+
+CompiledSlotTarget CompileTierSlotTarget(
+    const std::wstring& configuredFont,
+    const std::unordered_map<std::wstring, CompiledCustomMatch>& customMap)
+{
+    CompiledSlotTarget slot{};
+    std::wstring trimmed = TrimFontName(configuredFont);
+    if (trimmed.empty()) return slot;
+
+    std::wstring canonical = ResolveCanonicalInstalledFontName(trimmed);
+    if (canonical.empty() || IsFontExcludedFromSubstitution(canonical)) {
+        // Uninstalled or excluded font -> inactive (falls back to system default).
+        // Exception: if a 1st-priority Custom Rule explicitly maps this uninstalled font name
+        // to an installed target, follow the 1st-priority Custom Rule!
+        if (const CompiledCustomMatch* m = LookupCustomRuleForFont(customMap, trimmed)) {
+            if (!m->target.empty()) {
+                slot.configuredAndInstalled = true;
+                slot.effectiveTarget = m->target;
+            }
+        }
+        return slot;
+    }
+
+    slot.configuredAndInstalled = true;
+    // 1st-priority Custom Font Group Rule ALWAYS overrides a Tier 2/3 configured target!
+    if (const CompiledCustomMatch* m = LookupCustomRuleForFont(customMap, trimmed, canonical)) {
+        slot.effectiveTarget = m->target; // May be redirected target OR empty (system default)
+    } else {
+        slot.effectiveTarget = canonical;
+    }
+    return slot;
+}
+
 std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitutionSettings& settings) {
     auto compiled = std::make_shared<CompiledRuntimeFontSub>();
-    compiled->enabled = settings.enabled;
+    compiled->enabled            = settings.enabled;
+    compiled->winUiEnabled       = settings.enabled && settings.winUi.enabled;
     compiled->commonStyleEnabled = settings.enabled && settings.commonStyleEnabled;
     if (!settings.enabled) {
         return compiled;
     }
 
-    if (compiled->commonStyleEnabled) {
-        if (!settings.sansSerifFont.empty()) {
-            compiled->sansTarget = ResolveCanonicalInstalledFontName(settings.sansSerifFont);
-        }
-        if (!settings.serifFont.empty()) {
-            compiled->serifTarget = ResolveCanonicalInstalledFontName(settings.serifFont);
-        }
-        if (!settings.fixedWidthFont.empty()) {
-            compiled->fixedTarget = ResolveCanonicalInstalledFontName(settings.fixedWidthFont);
-        }
-    }
-
+    // 1. Compile 1st-priority Custom Font Group Rules FIRST so Tier 2 & Tier 3 can resolve chained overrides!
     bool hasActiveCustomRule = false;
-    for (const auto& rule : settings.rules) {
+    for (size_t rIdx = 0; rIdx < settings.rules.size(); ++rIdx) {
+        const auto& rule = settings.rules[rIdx];
         if (rule.sources.empty()) continue;
-        // CRITICAL RULE: If target font is empty or NOT installed on this system, record an explicit
-        // empty override for its source fonts so they ALWAYS use their system default (and never
-        // fall through to Common Style overrides either)!
+        // If target font is empty or NOT installed on this system, record an explicit empty
+        // override for its source fonts so they ALWAYS keep their system default!
         std::wstring canonicalTarget;
         if (!rule.target.empty()) {
             canonicalTarget = ResolveCanonicalInstalledFontName(rule.target);
@@ -560,17 +642,36 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
             CollectAliasesForLower(srcLow, aliases);
             for (const auto& al : aliases) {
                 if (compiled->customSourceToTarget.find(al) == compiled->customSourceToTarget.end()) {
-                    compiled->customSourceToTarget.emplace(al, canonicalTarget);
+                    compiled->customSourceToTarget.emplace(al, CompiledCustomMatch{ canonicalTarget, rIdx });
                 }
             }
         }
     }
 
+    // 2. Compile 2nd-priority Windows UI System Font slots (respecting 1st-priority Custom Rules!)
+    bool hasActiveWinUi = false;
+    if (compiled->winUiEnabled) {
+        for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+            compiled->winUiSlots[i] = CompileTierSlotTarget(settings.winUi.fonts[i], compiled->customSourceToTarget);
+            if (!compiled->winUiSlots[i].effectiveTarget.empty()) {
+                hasActiveWinUi = true;
+            }
+        }
+    }
+
+    // 3. Compile 3rd-priority Common Style slots (respecting 1st-priority Custom Rules!)
+    if (compiled->commonStyleEnabled) {
+        compiled->sansSlot  = CompileTierSlotTarget(settings.sansSerifFont,  compiled->customSourceToTarget);
+        compiled->serifSlot = CompileTierSlotTarget(settings.serifFont,      compiled->customSourceToTarget);
+        compiled->fixedSlot = CompileTierSlotTarget(settings.fixedWidthFont, compiled->customSourceToTarget);
+    }
+
+    compiled->hasAnyEffectiveWinUiOrCustom = hasActiveCustomRule || hasActiveWinUi;
     compiled->hasAnyEffectiveRule =
-        hasActiveCustomRule ||
-        !compiled->sansTarget.empty() ||
-        !compiled->serifTarget.empty() ||
-        !compiled->fixedTarget.empty();
+        compiled->hasAnyEffectiveWinUiOrCustom ||
+        !compiled->sansSlot.effectiveTarget.empty() ||
+        !compiled->serifSlot.effectiveTarget.empty() ||
+        !compiled->fixedSlot.effectiveTarget.empty();
     return compiled;
 }
 
@@ -586,6 +687,7 @@ std::shared_ptr<const CompiledRuntimeFontSub> GetOrReloadCompiledRuntime(LONG cu
         if (!g_runtimeCompiled) {
             g_runtimeCompiled = CompileSettings(g_runtimeTestOverride);
             g_runtimeHasEffective.store(g_runtimeCompiled->hasAnyEffectiveRule, std::memory_order_release);
+            g_runtimeHasWinUiEffective.store(g_runtimeCompiled->hasAnyEffectiveWinUiOrCustom, std::memory_order_release);
         }
         return g_runtimeCompiled;
     }
@@ -599,8 +701,52 @@ std::shared_ptr<const CompiledRuntimeFontSub> GetOrReloadCompiledRuntime(LONG cu
     auto compiled = CompileSettings(loaded);
     g_runtimeCompiled = compiled;
     g_runtimeHasEffective.store(compiled->hasAnyEffectiveRule, std::memory_order_release);
+    g_runtimeHasWinUiEffective.store(compiled->hasAnyEffectiveWinUiOrCustom, std::memory_order_release);
     g_runtimeCachedGen.store(currentGeneration, std::memory_order_release);
     return compiled;
+}
+
+// Classifies direct GDI/DirectWrite requests for official Microsoft Windows UI system font faces.
+bool TryResolveWinUiDirectFace(
+    const CompiledRuntimeFontSub& c,
+    const std::wstring& reqLow,
+    const CompiledSlotTarget*& outSlot)
+{
+    outSlot = nullptr;
+    if (!c.winUiEnabled) return false;
+
+    auto pickFirstConfigured = [&](WinUiFontComponent primary, WinUiFontComponent fallback) -> const CompiledSlotTarget* {
+        const auto& p = c.winUiSlots[static_cast<size_t>(primary)];
+        if (p.configuredAndInstalled) return &p;
+        const auto& f = c.winUiSlots[static_cast<size_t>(fallback)];
+        if (f.configuredAndInstalled) return &f;
+        return nullptr;
+    };
+
+    if (reqLow == L"segoe ui variable display") {
+        outSlot = pickFirstConfigured(WinUiFontComponent::Caption, WinUiFontComponent::SystemUi);
+        return outSlot != nullptr;
+    }
+    if (reqLow == L"segoe ui variable small") {
+        outSlot = pickFirstConfigured(WinUiFontComponent::Status, WinUiFontComponent::SystemUi);
+        return outSlot != nullptr;
+    }
+    if (reqLow == L"ms shell dlg" || reqLow == L"ms shell dlg 2" ||
+        reqLow == L"ms sans serif" || reqLow == L"microsoft sans serif") {
+        outSlot = pickFirstConfigured(WinUiFontComponent::Message, WinUiFontComponent::SystemUi);
+        return outSlot != nullptr;
+    }
+    if (reqLow == L"segoe ui" || reqLow == L"segoe ui variable" ||
+        reqLow == L"segoe ui variable text" || reqLow == L"segoe ui light" ||
+        reqLow == L"segoe ui semilight" || reqLow == L"segoe ui semibold" ||
+        reqLow == L"system") {
+        const auto& s = c.winUiSlots[static_cast<size_t>(WinUiFontComponent::SystemUi)];
+        if (s.configuredAndInstalled) {
+            outSlot = &s;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool ResolveFromCompiled(
@@ -616,34 +762,105 @@ bool ResolveFromCompiled(
 
     std::wstring reqLow = ToLowerW(req);
 
-    // 1. Custom Rules (highest priority — exact/alias match, single-hop only)
+    // 1. 1st Priority (Highest): Custom Font Group Rules (exact/alias match)
     if (!c.customSourceToTarget.empty()) {
         auto it = c.customSourceToTarget.find(reqLow);
         if (it != c.customSourceToTarget.end()) {
             // Empty target means rule had an empty or uninstalled target -> keep system default!
-            if (it->second.empty() || _wcsicmp(it->second.c_str(), req.c_str()) == 0) {
+            if (it->second.target.empty() || _wcsicmp(it->second.target.c_str(), req.c_str()) == 0) {
                 return false;
             }
-            outTargetFont = it->second;
+            outTargetFont = it->second.target;
             return true;
         }
     }
 
-    // 2. Common Style Rules (Sans-serif / Serif / Fixed-width)
-    if (c.commonStyleEnabled) {
-        SaeotFontGenericStyle style = ClassifyFontGenericStyle(req, gdiPitchAndFamily);
-        const std::wstring* target = nullptr;
-        switch (style) {
-            case SaeotFontGenericStyle::SansSerif:  target = &c.sansTarget;  break;
-            case SaeotFontGenericStyle::Serif:      target = &c.serifTarget; break;
-            case SaeotFontGenericStyle::FixedWidth: target = &c.fixedTarget; break;
-            default: break;
-        }
-        if (target && !target->empty()) {
-            if (_wcsicmp(target->c_str(), req.c_str()) == 0) {
+    // 2. 2nd Priority (Middle): Windows UI System Font Replacement (strictly above Common Style!)
+    if (c.winUiEnabled) {
+        const CompiledSlotTarget* winSlot = nullptr;
+        if (TryResolveWinUiDirectFace(c, reqLow, winSlot) && winSlot) {
+            if (winSlot->effectiveTarget.empty() || _wcsicmp(winSlot->effectiveTarget.c_str(), req.c_str()) == 0) {
                 return false;
             }
-            outTargetFont = *target;
+            outTargetFont = winSlot->effectiveTarget;
+            return true;
+        }
+    }
+
+    // 3. 3rd Priority (Lowest): Common Style Rules (Sans-serif / Serif / Fixed-width)
+    if (c.commonStyleEnabled) {
+        SaeotFontGenericStyle style = ClassifyFontGenericStyle(req, gdiPitchAndFamily);
+        const CompiledSlotTarget* slot = nullptr;
+        switch (style) {
+            case SaeotFontGenericStyle::SansSerif:  slot = &c.sansSlot;  break;
+            case SaeotFontGenericStyle::Serif:      slot = &c.serifSlot; break;
+            case SaeotFontGenericStyle::FixedWidth: slot = &c.fixedSlot; break;
+            default: break;
+        }
+        if (slot && !slot->effectiveTarget.empty()) {
+            if (_wcsicmp(slot->effectiveTarget.c_str(), req.c_str()) == 0) {
+                return false;
+            }
+            outTargetFont = slot->effectiveTarget;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool ResolveWinUiComponentFromCompiled(
+    const CompiledRuntimeFontSub& c,
+    WinUiFontComponent component,
+    const std::wstring& originalOsFont,
+    std::wstring& outTargetFont)
+{
+    if (!c.enabled || !c.hasAnyEffectiveRule) return false;
+    const size_t idx = static_cast<size_t>(component);
+    if (idx >= kWinUiFontComponentCount) return false;
+
+    std::wstring orig = TrimFontName(originalOsFont);
+
+    // 1. 1st Priority (Highest): Custom Font Group Rule matching the underlying OS font directly!
+    if (!orig.empty() && !IsFontExcludedFromSubstitution(orig) && !c.customSourceToTarget.empty()) {
+        if (const CompiledCustomMatch* m = LookupCustomRuleForFont(c.customSourceToTarget, orig)) {
+            if (m->target.empty() || _wcsicmp(m->target.c_str(), orig.c_str()) == 0) {
+                return false;
+            }
+            outTargetFont = m->target;
+            return true;
+        }
+    }
+
+    // 2. 2nd Priority (Middle): Windows UI System Font configured for this component
+    //    (effectiveTarget already reflects any 1st-priority Custom Rule override on the chosen target!)
+    if (c.winUiEnabled) {
+        const auto& slot = c.winUiSlots[idx];
+        if (slot.configuredAndInstalled) {
+            if (slot.effectiveTarget.empty() ||
+                (!orig.empty() && _wcsicmp(slot.effectiveTarget.c_str(), orig.c_str()) == 0)) {
+                return false;
+            }
+            outTargetFont = slot.effectiveTarget;
+            return true;
+        }
+    }
+
+    // 3. 3rd Priority (Lowest): Common Style fallback on the OS font (only when Tier 1 & Tier 2 didn't claim it)
+    if (c.commonStyleEnabled && !orig.empty() && !IsFontExcludedFromSubstitution(orig)) {
+        SaeotFontGenericStyle style = ClassifyFontGenericStyle(orig, 0u);
+        const CompiledSlotTarget* slot = nullptr;
+        switch (style) {
+            case SaeotFontGenericStyle::SansSerif:  slot = &c.sansSlot;  break;
+            case SaeotFontGenericStyle::Serif:      slot = &c.serifSlot; break;
+            case SaeotFontGenericStyle::FixedWidth: slot = &c.fixedSlot; break;
+            default: break;
+        }
+        if (slot && !slot->effectiveTarget.empty()) {
+            if (_wcsicmp(slot->effectiveTarget.c_str(), orig.c_str()) == 0) {
+                return false;
+            }
+            outTargetFont = slot->effectiveTarget;
             return true;
         }
     }
@@ -659,6 +876,94 @@ std::wstring TrimFontName(const std::wstring& s) {
     size_t e = s.size();
     while (e > b && std::iswspace(s[e - 1])) --e;
     return s.substr(b, e - b);
+}
+
+const wchar_t* WinUiComponentToIniKey(WinUiFontComponent c) noexcept {
+    switch (c) {
+        case WinUiFontComponent::SystemUi:     return L"SystemUi";
+        case WinUiFontComponent::Caption:      return L"Caption";
+        case WinUiFontComponent::SmallCaption: return L"SmallCaption";
+        case WinUiFontComponent::Menu:         return L"Menu";
+        case WinUiFontComponent::Message:      return L"Message";
+        case WinUiFontComponent::Status:       return L"Status";
+        case WinUiFontComponent::Icon:         return L"Icon";
+        default:                               return L"SystemUi";
+    }
+}
+
+const wchar_t* WinUiComponentToCliKey(WinUiFontComponent c) noexcept {
+    switch (c) {
+        case WinUiFontComponent::SystemUi:     return L"system";
+        case WinUiFontComponent::Caption:      return L"caption";
+        case WinUiFontComponent::SmallCaption: return L"smcaption";
+        case WinUiFontComponent::Menu:         return L"menu";
+        case WinUiFontComponent::Message:      return L"message";
+        case WinUiFontComponent::Status:       return L"status";
+        case WinUiFontComponent::Icon:         return L"icon";
+        default:                               return L"system";
+    }
+}
+
+bool ParseWinUiComponentKey(const std::wstring& raw, WinUiFontComponent& outComp) noexcept {
+    std::wstring k = ToLowerW(TrimFontName(raw));
+    if (k == L"systemui" || k == L"system-ui" || k == L"system" || k == L"ui" || k == L"default") {
+        outComp = WinUiFontComponent::SystemUi;
+        return true;
+    }
+    if (k == L"caption" || k == L"titlebar" || k == L"title") {
+        outComp = WinUiFontComponent::Caption;
+        return true;
+    }
+    if (k == L"smallcaption" || k == L"small-caption" || k == L"smcaption" || k == L"tool" || k == L"toolwindow") {
+        outComp = WinUiFontComponent::SmallCaption;
+        return true;
+    }
+    if (k == L"menu" || k == L"menubar" || k == L"contextmenu") {
+        outComp = WinUiFontComponent::Menu;
+        return true;
+    }
+    if (k == L"message" || k == L"msgbox" || k == L"messagebox" || k == L"dialog") {
+        outComp = WinUiFontComponent::Message;
+        return true;
+    }
+    if (k == L"status" || k == L"statusbar" || k == L"tooltip") {
+        outComp = WinUiFontComponent::Status;
+        return true;
+    }
+    if (k == L"icon" || k == L"icontitle" || k == L"desktop" || k == L"explorer") {
+        outComp = WinUiFontComponent::Icon;
+        return true;
+    }
+    return false;
+}
+
+void QueryNativeWinUiComponentFonts(std::wstring outNativeFonts[kWinUiFontComponentCount]) {
+    outNativeFonts[static_cast<size_t>(WinUiFontComponent::SystemUi)]     = L"Segoe UI";
+    outNativeFonts[static_cast<size_t>(WinUiFontComponent::Caption)]      = L"Segoe UI";
+    outNativeFonts[static_cast<size_t>(WinUiFontComponent::SmallCaption)] = L"Segoe UI";
+    outNativeFonts[static_cast<size_t>(WinUiFontComponent::Menu)]         = L"Segoe UI";
+    outNativeFonts[static_cast<size_t>(WinUiFontComponent::Message)]      = L"Segoe UI";
+    outNativeFonts[static_cast<size_t>(WinUiFontComponent::Status)]       = L"Segoe UI";
+    outNativeFonts[static_cast<size_t>(WinUiFontComponent::Icon)]         = L"Segoe UI";
+
+    NONCLIENTMETRICSW ncm{};
+    ncm.cbSize = sizeof(ncm);
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0)) {
+        auto readFace = [](const LOGFONTW& lf, std::wstring& dst) {
+            std::wstring f = TrimFontName(std::wstring(lf.lfFaceName, wcsnlen(lf.lfFaceName, LF_FACESIZE)));
+            if (!f.empty()) dst = std::move(f);
+        };
+        readFace(ncm.lfCaptionFont,   outNativeFonts[static_cast<size_t>(WinUiFontComponent::Caption)]);
+        readFace(ncm.lfSmCaptionFont, outNativeFonts[static_cast<size_t>(WinUiFontComponent::SmallCaption)]);
+        readFace(ncm.lfMenuFont,      outNativeFonts[static_cast<size_t>(WinUiFontComponent::Menu)]);
+        readFace(ncm.lfMessageFont,   outNativeFonts[static_cast<size_t>(WinUiFontComponent::Message)]);
+        readFace(ncm.lfStatusFont,    outNativeFonts[static_cast<size_t>(WinUiFontComponent::Status)]);
+    }
+    LOGFONTW iconLf{};
+    if (SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(iconLf), &iconLf, 0)) {
+        std::wstring f = TrimFontName(std::wstring(iconLf.lfFaceName, wcsnlen(iconLf.lfFaceName, LF_FACESIZE)));
+        if (!f.empty()) outNativeFonts[static_cast<size_t>(WinUiFontComponent::Icon)] = std::move(f);
+    }
 }
 
 std::wstring GetFontSubConfigPath() {
@@ -964,6 +1269,211 @@ bool ResolveFontSubstitutionFromSettings(
     return ResolveFromCompiled(*compiled, requestedFont, gdiPitchAndFamily, outTargetFont);
 }
 
+bool ResolveWinUiComponentFontFromSettings(
+    const FontSubstitutionSettings& settings,
+    WinUiFontComponent component,
+    const std::wstring& originalOsFont,
+    std::wstring& outTargetFont)
+{
+    auto compiled = CompileSettings(settings);
+    return ResolveWinUiComponentFromCompiled(*compiled, component, originalOsFont, outTargetFont);
+}
+
+FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
+    const FontSubstitutionSettings& settings,
+    const std::wstring* nativeFontsOverride)
+{
+    FontSubPriorityReport report{};
+
+    std::wstring nativeFonts[kWinUiFontComponentCount];
+    if (nativeFontsOverride) {
+        for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+            nativeFonts[i] = TrimFontName(nativeFontsOverride[i]);
+            if (nativeFonts[i].empty()) nativeFonts[i] = L"Segoe UI";
+        }
+    } else {
+        QueryNativeWinUiComponentFonts(nativeFonts);
+    }
+
+    // Build custom-rule lookup regardless of master enabled toggle so the Settings UI
+    // shows exact priority conflict/adjustment explanations live while editing!
+    FontSubstitutionSettings analysisCopy = settings;
+    analysisCopy.enabled = true;
+    auto compiled = CompileSettings(analysisCopy);
+
+    // 1. Analyze all 7 Windows UI System Font components (2nd priority vs 1st-priority Custom Rules)
+    for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+        const auto comp = static_cast<WinUiFontComponent>(i);
+        auto& res = report.winUi[i];
+        res.component = comp;
+        res.configuredFont = TrimFontName(settings.winUi.fonts[i]);
+
+        const std::wstring canonicalCfg = res.configuredFont.empty()
+            ? std::wstring{}
+            : ResolveCanonicalInstalledFontName(res.configuredFont);
+        res.isUninstalled = !res.configuredFont.empty() && canonicalCfg.empty();
+
+        // Check 1A: Does a 1st-priority Custom Rule override the component's underlying OS font directly?
+        std::vector<std::wstring> osProbes;
+        osProbes.push_back(nativeFonts[i]);
+        if (comp == WinUiFontComponent::SystemUi) {
+            osProbes.push_back(L"Segoe UI");
+            osProbes.push_back(L"Segoe UI Variable");
+            osProbes.push_back(L"Segoe UI Variable Text");
+        } else if (comp == WinUiFontComponent::Message) {
+            osProbes.push_back(L"MS Shell Dlg");
+            osProbes.push_back(L"MS Shell Dlg 2");
+        }
+
+        const CompiledCustomMatch* directOsMatch = nullptr;
+        std::wstring matchedOsFont;
+        for (const auto& probe : osProbes) {
+            if (const CompiledCustomMatch* m = LookupCustomRuleForFont(compiled->customSourceToTarget, probe)) {
+                directOsMatch = m;
+                matchedOsFont = probe;
+                break;
+            }
+        }
+
+        // Check 1B: Does a 1st-priority Custom Rule redirect/clear the configured target font itself?
+        const CompiledCustomMatch* targetMatch = nullptr;
+        if (!res.configuredFont.empty()) {
+            targetMatch = LookupCustomRuleForFont(compiled->customSourceToTarget, res.configuredFont, canonicalCfg);
+        }
+
+        if (directOsMatch) {
+            res.effectiveFont = directOsMatch->target;
+            // Emit priority-adjustment reason when the user configured a font for this component
+            // that is superseded by a 1st-priority Custom Rule directly matching the OS font.
+            if (!res.configuredFont.empty()) {
+                FontPriorityAdjustment adj{};
+                adj.kind              = PriorityAdjustmentKind::SystemSourceOverriddenByCustom;
+                adj.ruleIndex         = directOsMatch->ruleIndex;
+                adj.configuredFont    = res.configuredFont;
+                adj.effectiveFont     = directOsMatch->target;
+                adj.conflictingSource = matchedOsFont;
+                adj.ruleTargetFont    = directOsMatch->target;
+                res.adjustments.push_back(std::move(adj));
+            }
+        } else if (!res.configuredFont.empty()) {
+            if (targetMatch) {
+                res.effectiveFont = targetMatch->target;
+                FontPriorityAdjustment adj{};
+                adj.kind = targetMatch->target.empty()
+                    ? PriorityAdjustmentKind::TargetClearedByCustomRule
+                    : PriorityAdjustmentKind::TargetRedirectedByCustomRule;
+                adj.ruleIndex         = targetMatch->ruleIndex;
+                adj.configuredFont    = res.configuredFont;
+                adj.effectiveFont     = targetMatch->target;
+                adj.conflictingSource = res.configuredFont;
+                adj.ruleTargetFont    = targetMatch->target;
+                res.adjustments.push_back(std::move(adj));
+            } else if (!res.isUninstalled && !IsFontExcludedFromSubstitution(canonicalCfg)) {
+                res.effectiveFont = canonicalCfg;
+            }
+        }
+    }
+
+    // 2. Analyze all 3 Common Styles (3rd priority vs 1st-priority Custom Rules & 2nd-priority Windows UI)
+    const SaeotFontGenericStyle styles[3] = {
+        SaeotFontGenericStyle::SansSerif,
+        SaeotFontGenericStyle::Serif,
+        SaeotFontGenericStyle::FixedWidth
+    };
+    const std::wstring* commonSlots[3] = {
+        &settings.sansSerifFont,
+        &settings.serifFont,
+        &settings.fixedWidthFont
+    };
+
+    for (size_t s = 0; s < 3; ++s) {
+        auto& res = report.common[s];
+        res.style          = styles[s];
+        res.configuredFont = TrimFontName(*commonSlots[s]);
+
+        const std::wstring canonicalCfg = res.configuredFont.empty()
+            ? std::wstring{}
+            : ResolveCanonicalInstalledFontName(res.configuredFont);
+        res.isUninstalled = !res.configuredFont.empty() && canonicalCfg.empty();
+
+        // 2A: Configured Common Style representative font is itself redirected/cleared by a 1st-priority Custom Rule!
+        if (!res.configuredFont.empty()) {
+            if (const CompiledCustomMatch* m = LookupCustomRuleForFont(compiled->customSourceToTarget, res.configuredFont, canonicalCfg)) {
+                res.effectiveFont = m->target;
+                FontPriorityAdjustment adj{};
+                adj.kind = m->target.empty()
+                    ? PriorityAdjustmentKind::TargetClearedByCustomRule
+                    : PriorityAdjustmentKind::TargetRedirectedByCustomRule;
+                adj.ruleIndex         = m->ruleIndex;
+                adj.configuredFont    = res.configuredFont;
+                adj.effectiveFont     = m->target;
+                adj.conflictingSource = res.configuredFont;
+                adj.ruleTargetFont    = m->target;
+                res.adjustments.push_back(std::move(adj));
+            } else if (!res.isUninstalled && !IsFontExcludedFromSubstitution(canonicalCfg)) {
+                res.effectiveFont = canonicalCfg;
+            }
+        }
+
+        // Only report partial/tier overrides when this Common Style slot actually has a configured font
+        if (!res.configuredFont.empty()) {
+            // 2B: Individual source fonts of this generic style claimed by 1st-priority Custom Rules
+            for (size_t rIdx = 0; rIdx < settings.rules.size(); ++rIdx) {
+                const auto& rule = settings.rules[rIdx];
+                if (rule.sources.empty()) continue;
+                std::wstring matchedSrcs;
+                for (const auto& srcRaw : rule.sources) {
+                    std::wstring src = TrimFontName(srcRaw);
+                    if (src.empty()) continue;
+                    // Skip if this is already covered by 2A (same font as configuredFont)
+                    if (_wcsicmp(src.c_str(), res.configuredFont.c_str()) == 0) continue;
+                    if (ClassifyFontGenericStyle(src, 0u) == styles[s]) {
+                        if (!matchedSrcs.empty()) matchedSrcs += L", ";
+                        matchedSrcs += src;
+                    }
+                }
+                if (!matchedSrcs.empty()) {
+                    std::wstring effRuleTgt = rule.target.empty()
+                        ? std::wstring{}
+                        : ResolveCanonicalInstalledFontName(rule.target);
+                    FontPriorityAdjustment adj{};
+                    adj.kind              = PriorityAdjustmentKind::StylePartiallyOverriddenByCustom;
+                    adj.ruleIndex         = rIdx;
+                    adj.configuredFont    = res.configuredFont;
+                    adj.effectiveFont     = res.effectiveFont;
+                    adj.conflictingSource = matchedSrcs;
+                    adj.ruleTargetFont    = effRuleTgt;
+                    res.adjustments.push_back(std::move(adj));
+                }
+            }
+
+            // 2C: 2nd-priority Windows UI System Font(s) overriding this 3rd-priority Common Style
+            if (settings.winUi.enabled) {
+                std::wstring winUiList;
+                for (size_t wi = 0; wi < kWinUiFontComponentCount; ++wi) {
+                    const auto& wRes = report.winUi[wi];
+                    if (wRes.configuredFont.empty() || wRes.effectiveFont.empty()) continue;
+                    if (ClassifyFontGenericStyle(nativeFonts[wi], 0u) == styles[s]) {
+                        if (!winUiList.empty()) winUiList += L", ";
+                        winUiList += std::wstring(WinUiComponentToIniKey(static_cast<WinUiFontComponent>(wi))) +
+                                     L":" + wRes.effectiveFont;
+                    }
+                }
+                if (!winUiList.empty()) {
+                    FontPriorityAdjustment adj{};
+                    adj.kind              = PriorityAdjustmentKind::StyleOverriddenByWinUi;
+                    adj.configuredFont    = res.configuredFont;
+                    adj.effectiveFont     = res.effectiveFont;
+                    adj.conflictingSource = winUiList;
+                    res.adjustments.push_back(std::move(adj));
+                }
+            }
+        }
+    }
+
+    return report;
+}
+
 bool IsFontSubstitutionBypassedForCurrentProcess() noexcept {
     if (g_runtimeBypassOverride.load(std::memory_order_acquire)) return true;
     if (!g_runtimeBypassInit.load(std::memory_order_acquire)) {
@@ -986,11 +1496,13 @@ void SetRuntimeFontSubstitutionOverride(const FontSubstitutionSettings* settings
         g_runtimeHasTestOverride.store(true, std::memory_order_release);
         g_runtimeCompiled = CompileSettings(g_runtimeTestOverride);
         g_runtimeHasEffective.store(g_runtimeCompiled->hasAnyEffectiveRule, std::memory_order_release);
+        g_runtimeHasWinUiEffective.store(g_runtimeCompiled->hasAnyEffectiveWinUiOrCustom, std::memory_order_release);
     } else {
         g_runtimeHasTestOverride.store(false, std::memory_order_release);
         g_runtimeCompiled.reset();
         g_runtimeCachedGen.store(-999999, std::memory_order_release);
         g_runtimeHasEffective.store(false, std::memory_order_release);
+        g_runtimeHasWinUiEffective.store(false, std::memory_order_release);
     }
 }
 
@@ -1003,6 +1515,18 @@ void InvalidateRuntimeFontSubstitutionCache() noexcept {
 }
 
 bool HasActiveRuntimeFontSubstitution(LONG currentGeneration) noexcept {
+    if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
+    if (g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
+        return g_runtimeHasEffective.load(std::memory_order_acquire);
+    }
+    if (g_runtimeCachedGen.load(std::memory_order_acquire) == currentGeneration) {
+        return g_runtimeHasEffective.load(std::memory_order_acquire);
+    }
+    auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
+    return compiled && compiled->hasAnyEffectiveRule;
+}
+
+bool HasActiveRuntimeWinUiFontSubstitution(LONG currentGeneration) noexcept {
     if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
     if (g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
         return g_runtimeHasEffective.load(std::memory_order_acquire);
@@ -1027,6 +1551,21 @@ bool ResolveRuntimeFontSubstitution(
     auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
     if (!compiled || !compiled->hasAnyEffectiveRule) return false;
     return ResolveFromCompiled(*compiled, std::wstring(requestedFont), gdiPitchAndFamily, outTargetFont);
+}
+
+bool ResolveRuntimeWinUiComponentFont(
+    WinUiFontComponent component,
+    const wchar_t* originalOsFont,
+    LONG currentGeneration,
+    std::wstring& outTargetFont)
+{
+    if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
+    if (!HasActiveRuntimeWinUiFontSubstitution(currentGeneration)) return false;
+
+    auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
+    if (!compiled || !compiled->hasAnyEffectiveRule) return false;
+    std::wstring orig = originalOsFont ? std::wstring(originalOsFont) : std::wstring{};
+    return ResolveWinUiComponentFromCompiled(*compiled, component, orig, outTargetFont);
 }
 
 } // namespace saeot

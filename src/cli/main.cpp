@@ -335,25 +335,77 @@ bool ApplyAndBroadcastFontSub(const FontSubstitutionSettings& fs) {
     return true;
 }
 
+void PrintCliPriorityAdjustments(const std::vector<FontPriorityAdjustment>& adjustments) {
+    const std::wstring sysDefLabel = i18n::Tr("gui.fontsub.winui.preview.badge_default");
+    for (const auto& adj : adjustments) {
+        const size_t ruleNo = adj.ruleIndex + 1u;
+        std::wstring line;
+        switch (adj.kind) {
+            case PriorityAdjustmentKind::TargetRedirectedByCustomRule:
+                line = i18n::TrFmt("gui.fontsub.adj.target_redirected",
+                    adj.configuredFont.c_str(), ruleNo, adj.effectiveFont.c_str(), adj.effectiveFont.c_str());
+                break;
+            case PriorityAdjustmentKind::TargetClearedByCustomRule:
+                line = i18n::TrFmt("gui.fontsub.adj.target_cleared",
+                    adj.configuredFont.c_str(), ruleNo);
+                break;
+            case PriorityAdjustmentKind::SystemSourceOverriddenByCustom: {
+                const std::wstring rt = adj.ruleTargetFont.empty() ? sysDefLabel : adj.ruleTargetFont;
+                line = i18n::TrFmt("gui.fontsub.adj.sys_source_override",
+                    adj.conflictingSource.c_str(), ruleNo, rt.c_str(), adj.configuredFont.c_str());
+                break;
+            }
+            case PriorityAdjustmentKind::StylePartiallyOverriddenByCustom: {
+                const std::wstring rt = adj.ruleTargetFont.empty() ? sysDefLabel : adj.ruleTargetFont;
+                line = i18n::TrFmt("gui.fontsub.adj.style_partial_custom",
+                    adj.conflictingSource.c_str(), ruleNo, rt.c_str());
+                break;
+            }
+            case PriorityAdjustmentKind::StyleOverriddenByWinUi:
+                line = i18n::TrFmt("gui.fontsub.adj.style_overridden_winui",
+                    adj.conflictingSource.c_str());
+                break;
+            default:
+                break;
+        }
+        if (!line.empty()) {
+            PrintW(L"      [!] %s\n", line.c_str());
+        }
+    }
+}
+
 void PrintFontSubStatusReport(const FontSubstitutionSettings& fs) {
     const std::wstring onLbl  = i18n::Tr("cli.fontsub.on_label");
     const std::wstring offLbl = i18n::Tr("cli.fontsub.off_label");
     const std::wstring sysDef = i18n::Tr("cli.fontsub.sys_default");
     const std::wstring notInstTarget = i18n::Tr("cli.fontsub.not_installed");
     const std::wstring notInstSrc    = i18n::Tr("cli.fontsub.not_inst_src");
+    const FontSubPriorityReport pr   = AnalyzeFontSubstitutionPriorities(fs);
 
-    auto fmtCommonFont = [&](const std::wstring& f) -> std::wstring {
+    auto fmtSlotFont = [&](const std::wstring& f) -> std::wstring {
         if (f.empty()) return sysDef;
         return IsFontInstalledOnSystem(f) ? f : (f + notInstTarget);
     };
 
     PrintRawW(i18n::Tr("cli.fontsub.hdr"));
     PrintRawW(i18n::TrFmt("cli.fontsub.config_path", GetFontSubConfigPath().c_str()));
+    PrintRawW(i18n::Tr("cli.fontsub.priority_line"));
     PrintRawW(i18n::TrFmt("cli.fontsub.master_state", fs.enabled ? onLbl.c_str() : offLbl.c_str()));
+
+    PrintRawW(i18n::TrFmt("cli.fontsub.winui_state", fs.winUi.enabled ? onLbl.c_str() : offLbl.c_str()));
+    for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+        const auto c = static_cast<WinUiFontComponent>(i);
+        PrintW(L"    %-12s: %s\n", WinUiComponentToCliKey(c), fmtSlotFont(fs.winUi.fonts[i]).c_str());
+        PrintCliPriorityAdjustments(pr.winUi[i].adjustments);
+    }
+
     PrintRawW(i18n::TrFmt("cli.fontsub.common_state", fs.commonStyleEnabled ? onLbl.c_str() : offLbl.c_str()));
-    PrintW(L"    Sans-serif  : %s\n", fmtCommonFont(fs.sansSerifFont).c_str());
-    PrintW(L"    Serif       : %s\n", fmtCommonFont(fs.serifFont).c_str());
-    PrintW(L"    Fixed-width : %s\n", fmtCommonFont(fs.fixedWidthFont).c_str());
+    PrintW(L"    %-12s: %s\n", L"Sans-serif",  fmtSlotFont(fs.sansSerifFont).c_str());
+    PrintCliPriorityAdjustments(pr.common[0].adjustments);
+    PrintW(L"    %-12s: %s\n", L"Serif",       fmtSlotFont(fs.serifFont).c_str());
+    PrintCliPriorityAdjustments(pr.common[1].adjustments);
+    PrintW(L"    %-12s: %s\n", L"Fixed-width", fmtSlotFont(fs.fixedWidthFont).c_str());
+    PrintCliPriorityAdjustments(pr.common[2].adjustments);
 
     PrintRawW(i18n::TrFmt("cli.fontsub.rules_hdr", fs.rules.size()));
     if (fs.rules.empty()) {
@@ -1346,6 +1398,44 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             fs.enabled = false;
             ApplyAndBroadcastFontSub(fs);
             PrintRawW(i18n::Tr("cli.fontsub.saved_off"));
+            return 0;
+        }
+        if (sub == L"winui" || sub == L"windows-ui" || sub == L"sysui" || sub == L"system-ui") {
+            if (argc < 4) {
+                PrintFontSubStatusReport(fs);
+                return 0;
+            }
+            std::wstring wsub = argv[3];
+            std::transform(wsub.begin(), wsub.end(), wsub.begin(), [](wchar_t c) {
+                return static_cast<wchar_t>(std::towlower(c));
+            });
+            if (wsub == L"on" || wsub == L"enable" || wsub == L"1" || wsub == L"true") {
+                fs.winUi.enabled = true;
+                ApplyAndBroadcastFontSub(fs);
+                PrintRawW(i18n::TrFmt("cli.fontsub.winui_toggled", i18n::Tr("cli.fontsub.on_label").c_str()));
+                return 0;
+            }
+            if (wsub == L"off" || wsub == L"disable" || wsub == L"0" || wsub == L"false") {
+                fs.winUi.enabled = false;
+                ApplyAndBroadcastFontSub(fs);
+                PrintRawW(i18n::TrFmt("cli.fontsub.winui_toggled", i18n::Tr("cli.fontsub.off_label").c_str()));
+                return 0;
+            }
+            WinUiFontComponent comp = WinUiFontComponent::SystemUi;
+            if (!ParseWinUiComponentKey(wsub, comp) || argc < 5) {
+                PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                return 1;
+            }
+            const std::wstring val = IsClearToken(argv[4]) ? L"" : TrimFontName(argv[4]);
+            fs.winUi.At(comp) = val;
+            ApplyAndBroadcastFontSub(fs);
+            const std::wstring disp = val.empty() ? i18n::Tr("cli.fontsub.sys_default") : val;
+            PrintRawW(i18n::TrFmt("cli.fontsub.winui_set", WinUiComponentToCliKey(comp), disp.c_str()));
+            if (!val.empty() && !IsFontInstalledOnSystem(val)) {
+                PrintRawW(i18n::TrFmt("cli.fontsub.common_warn_missing", val.c_str()));
+            }
+            const auto pr = AnalyzeFontSubstitutionPriorities(fs);
+            PrintCliPriorityAdjustments(pr.winUi[static_cast<size_t>(comp)].adjustments);
             return 0;
         }
         if (sub == L"common") {

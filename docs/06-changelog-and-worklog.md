@@ -1747,3 +1747,23 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 116/116 PASS · x86 116/116 PASS** (`[Test 10]` `/DELETE-SETTINGS`·`/PURGE`·`/KEEP-SETTINGS`·`/S` 질문 생략 정책 + 격리 `%TEMP%` `CleanupSaeotUserDataDirectories` 삭제/보존 무결성 검증 포함 전 항목 0 실패) |
 | **`.io` 페이지 I18N · 스크립트 구문 검증** | `docs-site/app.js` KO/EN 키 100% 일치 및 수동 제거 PowerShell 스크립트 구문 오류 0건 검증 |
+
+---
+
+## 73. v1.9.0 윈도우 UI 시스템 폰트 교체 · 2탭 폰트 교체 UI · 3단계 우선순위 엔진 및 실시간 컴포넌트 미리보기 (`2026-12-20`)
+
+### 73.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **3단계 우선순위 엔진 & 충돌 분석기** | 폰트 교체 우선순위를 **1순위(최우선) 특정 폰트군별 교체 > 2순위 윈도우 UI 시스템 폰트 교체 > 3순위 공통 스타일별 폰트 교체**로 체계화하고, 2·3순위에 지정한 폰트가 1순위 규칙의 원본에 해당하면 연쇄 재지정해 1순위를 따르도록 구현. `AnalyzeFontSubstitutionPriorities()`로 항목별 충돌/조정 사유(재지정·기본값 복원·OS 원본 직접 덮어쓰기·윈도우 UI 우선 적용)를 구조화 산출하고 `[WindowsUI]` UTF-8 INI 영구 저장 추가 | `src/common/saeot_font_sub.h`, `src/common/saeot_font_sub.cpp` |
+| **Windows UI 7개 공식 컴포넌트 런타임 훅** | Microsoft Windows UI 설계 기준 7개 컴포넌트(`SystemUi` · `Caption` · `SmallCaption` · `Menu` · `Message` · `Status` · `Icon`)에 대해 `user32!SystemParametersInfoW/A/ForDpi`(`SPI_GETNONCLIENTMETRICS`, `SPI_GETICONTITLELOGFONT`), `uxtheme!GetThemeSysFont`(`TMT_CAPTIONFONT`~`TMT_ICONTITLEFONT`, `uxtheme.dll` 지연 로드 포함), 레거시 타이틀바/도구 창 FreeType 오버레이 커스텀 캡션 폰트 로더까지 일관 적용 | `src/hook/gdi_hook.h`, `src/hook/gdi_hook.cpp`, `src/hook/dllmain.cpp`, `src/hook/titlebar_hook.cpp` |
+| **WinUI 3 2탭 `폰트 교체` UI & 실시간 컴포넌트 미리보기** | `폰트 교체` 페이지를 **`윈도우 UI 시스템 폰트 교체`** 탭과 **`그밖의 폰트 교체`** 탭(공통 스타일 + 특정 폰트군별 대체 규칙)으로 분리하고 상단에 3단계 우선순위 안내 배너를 배치. `윈도우 UI 시스템 폰트 교체` 탭 상단에 창 타이틀바·도구 창·메뉴·시스템 기본 UI·메시지 박스·상태 표시줄/툴팁·바탕 화면 아이콘 **실시간 컴포넌트 미리보기**를 제공하고, 각 컴포넌트 및 공통 스타일 카드 바로 아래에 **호박색 우선순위 조정 사유 박스**와 등록(초록)/미등록(붉은색 + 미등록 안내) 상태를 실시간 표시 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/ui/App.xaml.h`, `src/ui/App.xaml.cpp`, `src/ui/winmain.cpp`, `src/ui/TrayBackend.cpp` |
+| **CLI · 다국어(KO/EN) · `.io` 사이트 갱신** | `saeot_cli fontsub winui on\|off` 및 `saeot_cli fontsub winui <system\|caption\|smcaption\|menu\|message\|status\|icon> <폰트\|clear>` 명령 추가, `fontsub status` 우선순위·조정 사유 출력, 내장 KO/EN 문자열 및 `lang/ko.lang`·`lang/en.lang` 동기화, 영문 `TrFmt` 포맷 순서 검증 테스트 추가 및 `.io` 폰트 교체 스크린샷 4종 최신화 | `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang`, `tests/saeot_tests.cpp`, `docs-site/*` |
+
+### 73.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 120/120 PASS · x86 120/120 PASS** (`[Test 2]` KO/EN `TrFmt` 포맷 지정자 일치 검증 + `[Test 13]` `[WindowsUI]` INI 왕복·3단계 연쇄 우선순위·충돌 분석·라이브 `SystemParametersInfoW`/`GetThemeSysFont` 훅 적용 및 OFF 복원 포함 0 실패) |
+| **WinUI 3 시각 검증 (`--standalone-preview`)** | 라이트/다크 × KO/EN 2탭 화면 및 스크롤 구간 9종 전수 캡처·검수 완료 (실시간 컴포넌트 목업 폰트 반영, `조정 → ...` / `미등록 (기본값)` 배지, 호박색 충돌 사유 박스, 텍스트 잘림 0건) |

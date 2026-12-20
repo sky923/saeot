@@ -47,7 +47,7 @@
                     Background="{ThemeResource SaeotSubtleSurface}"
                     BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <TextBlock x:Name="TitleVersionText" Text="v1.8.2 · Release" FontSize="11"
+                <TextBlock x:Name="TitleVersionText" Text="v1.9.0 · Release" FontSize="11"
                            Foreground="{ThemeResource SaeotMutedText}" />
             </Border>
             <Border x:Name="TitleStatusPill" Grid.Column="3" CornerRadius="10" Padding="8,2"
@@ -497,6 +497,344 @@
                                     </Grid>
                                 </Border>
 
+                                <!-- Font Replacement Priority Order Banner (always visible across both sub-tabs) -->
+                                <Border x:Name="FontSubPriorityBanner" CornerRadius="10" Padding="14,12" BorderThickness="1"
+                                        Background="{ThemeResource SaeotCardBackground}"
+                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                    <StackPanel Spacing="8">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <FontIcon x:Name="IconFontSubPriority" Glyph="&#xE8CB;" FontSize="13.5" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="LblFontSubPriorityTitle" Text="폰트 교체 적용 우선순위"
+                                                       FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <local:WrapPanel HorizontalSpacing="6" VerticalSpacing="6">
+                                            <Border x:Name="PillPriorityTier1" CornerRadius="6" Padding="9,4" BorderThickness="1">
+                                                <TextBlock x:Name="LblPriorityTier1" FontSize="11.5" FontWeight="SemiBold" />
+                                            </Border>
+                                            <TextBlock Text="›" FontSize="14" FontWeight="Bold" VerticalAlignment="Center"
+                                                       Foreground="{ThemeResource SaeotMutedText}" Margin="2,0" />
+                                            <Border x:Name="PillPriorityTier2" CornerRadius="6" Padding="9,4" BorderThickness="1">
+                                                <TextBlock x:Name="LblPriorityTier2" FontSize="11.5" FontWeight="SemiBold" />
+                                            </Border>
+                                            <TextBlock Text="›" FontSize="14" FontWeight="Bold" VerticalAlignment="Center"
+                                                       Foreground="{ThemeResource SaeotMutedText}" Margin="2,0" />
+                                            <Border x:Name="PillPriorityTier3" CornerRadius="6" Padding="9,4" BorderThickness="1">
+                                                <TextBlock x:Name="LblPriorityTier3" FontSize="11.5" FontWeight="SemiBold" />
+                                            </Border>
+                                        </local:WrapPanel>
+                                        <TextBlock x:Name="LblFontSubPriorityDesc" FontSize="11.5" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Two-Tab Segmented Switcher: Windows UI System Fonts | Other Font Replacement -->
+                                <Border x:Name="FontSubTabBar" CornerRadius="10" Padding="5" BorderThickness="1"
+                                        Background="{ThemeResource SaeotCardBackground}"
+                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button x:Name="BtnFontSubTabWinUi" Grid.Column="0" HorizontalAlignment="Stretch"
+                                                Padding="12,8" CornerRadius="7" BorderThickness="1"
+                                                Click="OnFontSubTabWinUiClick" />
+                                        <Button x:Name="BtnFontSubTabOther" Grid.Column="1" HorizontalAlignment="Stretch"
+                                                Padding="12,8" CornerRadius="7" BorderThickness="1"
+                                                Click="OnFontSubTabOtherClick" />
+                                    </Grid>
+                                </Border>
+
+                                <!-- ============================================================ -->
+                                <!-- SUB-TAB 1: Windows UI System Font Replacement                -->
+                                <!-- ============================================================ -->
+                                <StackPanel x:Name="PanelFontSubWinUiTab" Spacing="14" Visibility="Visible">
+
+                                    <!-- Live Interactive Windows UI Component Preview (top of WinUI tab) -->
+                                    <Border Style="{StaticResource SaeotCardStyle}">
+                                        <StackPanel Spacing="12">
+                                            <StackPanel Spacing="3">
+                                                <TextBlock x:Name="LblWinUiPreviewTitle" Text="윈도우 UI 컴포넌트별 실시간 미리보기"
+                                                           FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="LblWinUiPreviewDesc" FontSize="12" TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                            </StackPanel>
+
+                                            <!-- Miniature Windows Desktop & UI Component Scene -->
+                                            <Border x:Name="MockDesktopSurface" CornerRadius="10" Padding="14" BorderThickness="1">
+                                                <Grid x:Name="GridWinUiMockup" ColumnSpacing="14" RowSpacing="12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="2.1*" />
+                                                        <ColumnDefinition x:Name="ColWinUiMockRight" Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                    </Grid.RowDefinitions>
+
+                                                    <!-- Miniature Main Application Window -->
+                                                    <Border x:Name="MockMainWindow" Grid.Row="0" Grid.Column="0"
+                                                            CornerRadius="8" BorderThickness="1" Padding="0">
+                                                        <StackPanel Spacing="0">
+                                                            <!-- 1. Window Title Bar (Caption) -->
+                                                            <Border x:Name="MockTitleBar" CornerRadius="7,7,0,0" Padding="10,7"
+                                                                    BorderThickness="0,0,0,1">
+                                                                <Grid ColumnSpacing="8">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <Border Grid.Column="0" Width="16" Height="16" CornerRadius="4"
+                                                                            Background="{ThemeResource SaeotBrandBrush}" VerticalAlignment="Center">
+                                                                        <TextBlock Text="옷" Foreground="White" FontWeight="Bold" FontSize="9.5"
+                                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                    </Border>
+                                                                    <TextBlock x:Name="PreviewWinUiCaption" Grid.Column="1" FontSize="12.5"
+                                                                               FontWeight="SemiBold" VerticalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis" />
+                                                                    <Border x:Name="BadgePrevCaption" Grid.Column="2" CornerRadius="4"
+                                                                            Padding="6,1" VerticalAlignment="Center" BorderThickness="1">
+                                                                        <TextBlock x:Name="LblPrevCaptionBadge" FontSize="10" />
+                                                                    </Border>
+                                                                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8"
+                                                                                VerticalAlignment="Center" Opacity="0.65">
+                                                                        <TextBlock Text="─" FontSize="10" />
+                                                                        <TextBlock Text="□" FontSize="10" />
+                                                                        <TextBlock Text="×" FontSize="11.5" />
+                                                                    </StackPanel>
+                                                                </Grid>
+                                                            </Border>
+
+                                                            <!-- 2. Menu Bar (Menu) -->
+                                                            <Border x:Name="MockMenuBar" Padding="10,5" BorderThickness="0,0,0,1">
+                                                                <Grid ColumnSpacing="8">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <TextBlock x:Name="PreviewWinUiMenuBar" Grid.Column="0" FontSize="12"
+                                                                               VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                                    <Border x:Name="BadgePrevMenu" Grid.Column="1" CornerRadius="4"
+                                                                            Padding="6,1" VerticalAlignment="Center" BorderThickness="1">
+                                                                        <TextBlock x:Name="LblPrevMenuBadge" FontSize="10" />
+                                                                    </Border>
+                                                                </Grid>
+                                                            </Border>
+
+                                                            <!-- Window Content Area: Menu Popup + System UI + Tool Window + Message Box -->
+                                                            <Grid Padding="10,10" ColumnSpacing="10" RowSpacing="10">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <Grid.RowDefinitions>
+                                                                    <RowDefinition Height="Auto" />
+                                                                    <RowDefinition Height="Auto" />
+                                                                </Grid.RowDefinitions>
+
+                                                                <!-- Left Top: Miniature Open Dropdown Menu -->
+                                                                <Border x:Name="MockMenuPopup" Grid.Row="0" Grid.Column="0"
+                                                                        CornerRadius="6" Padding="8,6" BorderThickness="1">
+                                                                    <StackPanel Spacing="4">
+                                                                        <TextBlock x:Name="PreviewWinUiMenuItem1" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                                                                        <TextBlock x:Name="PreviewWinUiMenuItem2" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                                                                        <Border Height="1" Background="{ThemeResource SaeotCardBorder}" Margin="0,1" />
+                                                                        <TextBlock x:Name="PreviewWinUiMenuItem3" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                                                                    </StackPanel>
+                                                                </Border>
+
+                                                                <!-- Right Top: Floating Small Caption Tool Window -->
+                                                                <Border x:Name="MockToolWindow" Grid.Row="0" Grid.Column="1"
+                                                                        CornerRadius="6" BorderThickness="1" VerticalAlignment="Top">
+                                                                    <StackPanel Spacing="0">
+                                                                        <Border x:Name="MockToolHeader" CornerRadius="5,5,0,0" Padding="8,4"
+                                                                                BorderThickness="0,0,0,1">
+                                                                            <Grid ColumnSpacing="6">
+                                                                                <Grid.ColumnDefinitions>
+                                                                                    <ColumnDefinition Width="*" />
+                                                                                    <ColumnDefinition Width="Auto" />
+                                                                                    <ColumnDefinition Width="Auto" />
+                                                                                </Grid.ColumnDefinitions>
+                                                                                <TextBlock x:Name="PreviewWinUiSmCap" Grid.Column="0" FontSize="11"
+                                                                                           FontWeight="SemiBold" VerticalAlignment="Center"
+                                                                                           TextTrimming="CharacterEllipsis" />
+                                                                                <Border x:Name="BadgePrevSmCap" Grid.Column="1" CornerRadius="4"
+                                                                                        Padding="5,1" VerticalAlignment="Center" BorderThickness="1">
+                                                                                    <TextBlock x:Name="LblPrevSmCapBadge" FontSize="9.5" />
+                                                                                </Border>
+                                                                                <TextBlock Grid.Column="2" Text="×" FontSize="10.5" Opacity="0.65"
+                                                                                           VerticalAlignment="Center" />
+                                                                            </Grid>
+                                                                        </Border>
+                                                                        <TextBlock x:Name="PreviewWinUiSmCapBody" FontSize="11" Margin="8,6"
+                                                                                   TextWrapping="Wrap" Foreground="{ThemeResource SaeotMutedText}" />
+                                                                    </StackPanel>
+                                                                </Border>
+
+                                                                <!-- Left Bottom: Modern System Default UI (Segoe UI / WinUI) -->
+                                                                <Border x:Name="MockSysUiPane" Grid.Row="1" Grid.Column="0"
+                                                                        CornerRadius="6" Padding="10,8" BorderThickness="1">
+                                                                    <StackPanel Spacing="5">
+                                                                        <Grid ColumnSpacing="6">
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="*" />
+                                                                                <ColumnDefinition Width="Auto" />
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <TextBlock x:Name="PreviewWinUiSysUiHdr" Grid.Column="0" FontSize="12.5"
+                                                                                       FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                                            <Border x:Name="BadgePrevSysUi" Grid.Column="1" CornerRadius="4"
+                                                                                    Padding="5,1" VerticalAlignment="Top" BorderThickness="1">
+                                                                                <TextBlock x:Name="LblPrevSysUiBadge" FontSize="9.5" />
+                                                                            </Border>
+                                                                        </Grid>
+                                                                        <TextBlock x:Name="PreviewWinUiSysUiBody" FontSize="11.5" TextWrapping="Wrap" />
+                                                                        <Border CornerRadius="5" Padding="10,4" HorizontalAlignment="Left"
+                                                                                Background="{ThemeResource SaeotBrandBrush}" Margin="0,2,0,0">
+                                                                            <TextBlock x:Name="PreviewWinUiSysUiBtn" FontSize="11.5"
+                                                                                       Foreground="White" FontWeight="SemiBold" />
+                                                                        </Border>
+                                                                    </StackPanel>
+                                                                </Border>
+
+                                                                <!-- Right Bottom: Message Box / Dialog -->
+                                                                <Border x:Name="MockMessageBox" Grid.Row="1" Grid.Column="1"
+                                                                        CornerRadius="6" Padding="10,8" BorderThickness="1">
+                                                                    <StackPanel Spacing="6">
+                                                                        <Grid ColumnSpacing="6">
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="*" />
+                                                                                <ColumnDefinition Width="Auto" />
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <TextBlock x:Name="PreviewWinUiMsgTitle" Grid.Column="0" FontSize="11.5"
+                                                                                       FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                                            <Border x:Name="BadgePrevMsg" Grid.Column="1" CornerRadius="4"
+                                                                                    Padding="5,1" VerticalAlignment="Center" BorderThickness="1">
+                                                                                <TextBlock x:Name="LblPrevMsgBadge" FontSize="9.5" />
+                                                                            </Border>
+                                                                        </Grid>
+                                                                        <TextBlock x:Name="PreviewWinUiMsgBody" FontSize="12" TextWrapping="Wrap" />
+                                                                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                                                                            <Border x:Name="MockMsgOkBtn" CornerRadius="4" Padding="10,3" BorderThickness="1">
+                                                                                <TextBlock x:Name="PreviewWinUiMsgOk" FontSize="11" FontWeight="SemiBold" />
+                                                                            </Border>
+                                                                            <Border x:Name="MockMsgCancelBtn" CornerRadius="4" Padding="10,3" BorderThickness="1">
+                                                                                <TextBlock x:Name="PreviewWinUiMsgCancel" FontSize="11" />
+                                                                            </Border>
+                                                                        </StackPanel>
+                                                                    </StackPanel>
+                                                                </Border>
+                                                            </Grid>
+
+                                                            <!-- 6. Status Bar & Tooltip -->
+                                                            <Border x:Name="MockStatusBar" CornerRadius="0,0,7,7" Padding="10,6"
+                                                                    BorderThickness="0,1,0,0">
+                                                                <StackPanel Spacing="5">
+                                                                    <Grid ColumnSpacing="8">
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="*" />
+                                                                            <ColumnDefinition Width="Auto" />
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <TextBlock x:Name="PreviewWinUiStatus" Grid.Column="0" FontSize="11"
+                                                                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                                        <Border x:Name="BadgePrevStatus" Grid.Column="1" CornerRadius="4"
+                                                                                Padding="6,1" VerticalAlignment="Center" BorderThickness="1">
+                                                                            <TextBlock x:Name="LblPrevStatusBadge" FontSize="9.5" />
+                                                                        </Border>
+                                                                    </Grid>
+                                                                    <Border x:Name="MockTooltipPill" CornerRadius="4" Padding="8,3"
+                                                                            BorderThickness="1" HorizontalAlignment="Left">
+                                                                        <TextBlock x:Name="PreviewWinUiTooltip" FontSize="11" TextWrapping="Wrap" />
+                                                                    </Border>
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </StackPanel>
+                                                    </Border>
+
+                                                    <!-- Miniature Desktop / Explorer Icon Strip -->
+                                                    <Border x:Name="MockDesktopIconsPanel" Grid.Row="0" Grid.Column="1"
+                                                            CornerRadius="8" Padding="12" BorderThickness="1">
+                                                        <StackPanel Spacing="10">
+                                                            <Grid ColumnSpacing="6">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock x:Name="PreviewWinUiDesktopHdr" Grid.Column="0" FontSize="11.5"
+                                                                           FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                                <Border x:Name="BadgePrevIcon" Grid.Column="1" CornerRadius="4"
+                                                                        Padding="5,1" VerticalAlignment="Center" BorderThickness="1">
+                                                                    <TextBlock x:Name="LblPrevIconBadge" FontSize="9.5" />
+                                                                </Border>
+                                                            </Grid>
+                                                            <StackPanel Spacing="10">
+                                                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                                                    <Border Width="32" Height="32" CornerRadius="6" Background="#28F59E0B">
+                                                                        <FontIcon Glyph="&#xE8B7;" FontSize="16" Foreground="#D97706" />
+                                                                    </Border>
+                                                                    <TextBlock x:Name="PreviewWinUiIcon1" FontSize="12" VerticalAlignment="Center"
+                                                                               TextWrapping="Wrap" />
+                                                                </StackPanel>
+                                                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                                                    <Border Width="32" Height="32" CornerRadius="6" Background="#283B82F6">
+                                                                        <FontIcon Glyph="&#xE8A5;" FontSize="16" Foreground="#2563EB" />
+                                                                    </Border>
+                                                                    <TextBlock x:Name="PreviewWinUiIcon2" FontSize="12" VerticalAlignment="Center"
+                                                                               TextWrapping="Wrap" />
+                                                                </StackPanel>
+                                                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                                                    <Border Width="32" Height="32" CornerRadius="6"
+                                                                            Background="{ThemeResource SaeotBrandBrush}">
+                                                                        <TextBlock Text="옷" Foreground="White" FontWeight="Bold" FontSize="15"
+                                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                    </Border>
+                                                                    <TextBlock x:Name="PreviewWinUiIcon3" FontSize="12" VerticalAlignment="Center"
+                                                                               TextWrapping="Wrap" />
+                                                                </StackPanel>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Windows UI System Font Settings Card (7 Microsoft UI Components) -->
+                                    <Border Style="{StaticResource SaeotCardStyle}">
+                                        <StackPanel Spacing="12">
+                                            <Grid x:Name="GridWinUiHdr" ColumnSpacing="16" RowSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition x:Name="ColWinUiHdrRight" Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3">
+                                                    <TextBlock x:Name="LblWinUiSectionTitle" Text="윈도우 UI 시스템 폰트 설정 (2순위)"
+                                                               FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="LblWinUiSectionDesc" FontSize="12" TextWrapping="Wrap"
+                                                               Foreground="{ThemeResource SaeotMutedText}" />
+                                                </StackPanel>
+                                                <CheckBox x:Name="ChkWinUiFontEnable" Grid.Row="0" Grid.Column="1"
+                                                          VerticalAlignment="Center" MinWidth="0"
+                                                          Checked="OnWinUiFontEnableChanged"
+                                                          Unchecked="OnWinUiFontEnableChanged" />
+                                            </Grid>
+
+                                            <!-- Populated programmatically with all 7 official Windows UI components -->
+                                            <StackPanel x:Name="PanelWinUiComponentList" Spacing="10" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- ============================================================ -->
+                                <!-- SUB-TAB 2: Other Font Replacement (Common Styles + Rules)    -->
+                                <!-- ============================================================ -->
+                                <StackPanel x:Name="PanelFontSubOtherTab" Spacing="14" Visibility="Collapsed">
+
                                 <!-- Section 1: Common Style Representative Fonts (Sans-serif / Serif / Fixed-width) -->
                                 <Border Style="{StaticResource SaeotCardStyle}">
                                     <StackPanel Spacing="12">
@@ -510,7 +848,7 @@
                                                 <RowDefinition Height="Auto" />
                                             </Grid.RowDefinitions>
                                             <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3">
-                                                <TextBlock x:Name="LblCommonStyleTitle" Text="공통 스타일 대표 폰트"
+                                                <TextBlock x:Name="LblCommonStyleTitle" Text="공통 스타일 대표 폰트 (3순위)"
                                                            FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                                 <TextBlock x:Name="LblCommonStyleDesc" FontSize="12" TextWrapping="Wrap"
                                                            Foreground="{ThemeResource SaeotMutedText}" />
@@ -551,6 +889,10 @@
                                                         BorderBrush="{ThemeResource SaeotCardBorder}">
                                                     <TextBlock x:Name="LblPreviewCommonSans" FontSize="14" TextWrapping="Wrap" />
                                                 </Border>
+                                                <Border x:Name="BorderAdjCommonSans" CornerRadius="6" Padding="10,7" BorderThickness="1"
+                                                        Visibility="Collapsed">
+                                                    <TextBlock x:Name="LblAdjCommonSans" FontSize="11.5" TextWrapping="Wrap" />
+                                                </Border>
                                             </StackPanel>
                                         </Border>
 
@@ -583,6 +925,10 @@
                                                         Background="{ThemeResource SaeotCardBackground}"
                                                         BorderBrush="{ThemeResource SaeotCardBorder}">
                                                     <TextBlock x:Name="LblPreviewCommonSerif" FontSize="14" TextWrapping="Wrap" />
+                                                </Border>
+                                                <Border x:Name="BorderAdjCommonSerif" CornerRadius="6" Padding="10,7" BorderThickness="1"
+                                                        Visibility="Collapsed">
+                                                    <TextBlock x:Name="LblAdjCommonSerif" FontSize="11.5" TextWrapping="Wrap" />
                                                 </Border>
                                             </StackPanel>
                                         </Border>
@@ -617,6 +963,10 @@
                                                         BorderBrush="{ThemeResource SaeotCardBorder}">
                                                     <TextBlock x:Name="LblPreviewCommonMono" FontSize="13.5" TextWrapping="Wrap" />
                                                 </Border>
+                                                <Border x:Name="BorderAdjCommonMono" CornerRadius="6" Padding="10,7" BorderThickness="1"
+                                                        Visibility="Collapsed">
+                                                    <TextBlock x:Name="LblAdjCommonMono" FontSize="11.5" TextWrapping="Wrap" />
+                                                </Border>
                                             </StackPanel>
                                         </Border>
                                     </StackPanel>
@@ -635,7 +985,7 @@
                                                 <RowDefinition Height="Auto" />
                                             </Grid.RowDefinitions>
                                             <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3">
-                                                <TextBlock x:Name="LblFontSubRulesTitle" Text="특정 폰트 대체 규칙"
+                                                <TextBlock x:Name="LblFontSubRulesTitle" Text="특정 폰트군별 대체 규칙 (1순위 · 최우선)"
                                                            FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                                 <TextBlock x:Name="LblFontSubRulesDesc" FontSize="12" TextWrapping="Wrap"
                                                            Foreground="{ThemeResource SaeotMutedText}" />
@@ -667,6 +1017,7 @@
                                         </ListView>
                                     </StackPanel>
                                 </Border>
+                                </StackPanel>
 
                             </StackPanel>
                         </Grid>

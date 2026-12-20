@@ -155,6 +155,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.saved.msg"]      = L"렌더링 스타일 설정이 저장되어 적용되었습니다. 이미 실행 중인 앱은 다시 시작하거나 시스템 리부팅 후 완전히 반영될 수 있습니다.";
     m["balloon.fontsub_saved.title"]   = L"폰트 교체 설정 저장 및 적용 완료";
     m["balloon.fontsub_saved.msg_on"]  = L"폰트 교체 설정이 적용되었습니다 (공통 스타일: %s, 규칙: %zu개). 교체 효과를 위해 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
+    m["balloon.fontsub_saved.msg_on_v2"] = L"폰트 교체 설정이 적용되었습니다 (윈도우 UI: %s, 공통 스타일: %s, 폰트군 규칙: %zu개). 교체 효과를 위해 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
     m["balloon.fontsub_saved.msg_off"] = L"폰트 교체 설정이 저장되었습니다(비활성화). 이미 실행 중인 앱은 다시 시작하거나 시스템 리부팅 후 기본 폰트로 완전히 돌아갈 수 있습니다.";
     m["balloon.ebdt_refreshed.title"] = L"EBDT 미러 캐시 갱신 완료";
     m["balloon.ebdt_refreshed.msg"]   = L"설치된 시스템 EBDT 폰트 미러 %zu/%zu개가 최신 상태로 갱신·검증되었습니다.";
@@ -409,14 +410,69 @@ void PopulateBuiltInKorean(StringMap& m) {
 
     // Font Substitution Page
     m["gui.fontsub.restart_notice"]      = L"폰트 교체 효과를 완전히 적용하려면 이미 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
-    m["gui.fontsub.common.title"]        = L"공통 스타일 대표 폰트";
-    m["gui.fontsub.common.desc"]         = L"웹브라우저처럼 Sans-serif, Serif, Fixed-width 대표 글꼴을 지정하면 시스템 전반에 해당 규칙이 적용됩니다. 비워두거나 설치되지 않은 폰트인 경우 시스템 기본 설정을 따릅니다.";
+    m["gui.fontsub.tab.winui"]           = L"윈도우 UI 시스템 폰트 교체";
+    m["gui.fontsub.tab.other"]           = L"그밖의 폰트 교체";
+    m["gui.fontsub.priority.title"]      = L"폰트 교체 적용 우선순위";
+    m["gui.fontsub.priority.tier1"]      = L"1순위 (최우선) 특정 폰트군별 교체";
+    m["gui.fontsub.priority.tier2"]      = L"2순위 윈도우 UI 시스템 폰트 교체";
+    m["gui.fontsub.priority.tier3"]      = L"3순위 공통 스타일별 폰트 교체";
+    m["gui.fontsub.priority.desc"]       = L"특정 폰트군별 폰트 교체가 항상 최우선이며, 윈도우 UI 시스템 폰트 교체는 공통 스타일별 폰트 교체보다 우선합니다. 하위 순위에 지정한 폰트가 상위 규칙에서 재지정되거나 충돌하면 상위 우선순위를 따르며 각 항목 아래에 조정 사유가 표시됩니다.";
+    m["gui.fontsub.winui.preview.title"] = L"윈도우 UI 컴포넌트별 실시간 미리보기";
+    m["gui.fontsub.winui.preview.desc"]  = L"아래에서 각 Windows UI 컴포넌트의 폰트를 지정하면 창 타이틀바·도구 창·메뉴·대화상자·상태 표시줄·바탕 화면 아이콘의 모양새와 우선순위가 반영된 최종 폰트가 즉시 표시됩니다.";
+    m["gui.fontsub.winui.preview.caption"]     = L"새옷 (saeot) — 문서.txt";
+    m["gui.fontsub.winui.preview.menu_bar"]    = L"파일(F)    편집(E)    보기(V)    도움말(H)";
+    m["gui.fontsub.winui.preview.menu_item1"]  = L"새로 만들기   Ctrl+N";
+    m["gui.fontsub.winui.preview.menu_item2"]  = L"저장(S)       Ctrl+S";
+    m["gui.fontsub.winui.preview.menu_item3"]  = L"끝내기(X)";
+    m["gui.fontsub.winui.preview.sysui_hdr"]   = L"Windows 시스템 기본 UI · 현대 앱";
+    m["gui.fontsub.winui.preview.sysui_body"]  = L"탐색기·설정·WinUI 앱의 본문과 버튼에 표시되는 기본 UI 글꼴입니다.";
+    m["gui.fontsub.winui.preview.sysui_btn"]   = L"설정 적용";
+    m["gui.fontsub.winui.preview.smcap"]       = L"도구 창 · 속성";
+    m["gui.fontsub.winui.preview.smcap_body"]  = L"작은 캡션 팔레트 패널";
+    m["gui.fontsub.winui.preview.msg_title"]   = L"메시지 박스 · 대화상자";
+    m["gui.fontsub.winui.preview.msg_body"]    = L"변경 내용을 저장하시겠습니까?";
+    m["gui.fontsub.winui.preview.msg_ok"]      = L"확인";
+    m["gui.fontsub.winui.preview.msg_cancel"]  = L"취소";
+    m["gui.fontsub.winui.preview.status"]      = L"준비 · 줄 12, 열 8 · UTF-8";
+    m["gui.fontsub.winui.preview.tooltip"]     = L"툴팁: 마우스 오버 도움말 미리보기";
+    m["gui.fontsub.winui.preview.desktop_hdr"] = L"바탕 화면 · 탐색기 아이콘";
+    m["gui.fontsub.winui.preview.icon1"]       = L"내 문서";
+    m["gui.fontsub.winui.preview.icon2"]       = L"보고서.pdf";
+    m["gui.fontsub.winui.preview.icon3"]       = L"새옷 (saeot)";
+    m["gui.fontsub.winui.preview.badge_default"]      = L"시스템 기본";
+    m["gui.fontsub.winui.preview.badge_uninstalled"]  = L"미등록 (기본값)";
+    m["gui.fontsub.winui.preview.badge_adjusted"]     = L"조정 → %s";
+    m["gui.fontsub.winui.preview.badge_common"]       = L"공통: %s";
+    m["gui.fontsub.winui.title"]         = L"윈도우 UI 시스템 폰트 설정 (2순위)";
+    m["gui.fontsub.winui.desc"]          = L"Microsoft Windows UI 설계 기준의 각 컴포넌트별로 폰트를 지정합니다. 비워 두거나 현재 시스템에 등록되지 않은 폰트인 경우 시스템 기본값을 사용합니다.";
+    m["gui.fontsub.winui.enable"]        = L"윈도우 UI 시스템 폰트 교체 활성화";
+    m["gui.fontsub.winui.comp.system"]       = L"시스템 기본 UI · 현대 앱 (System UI)";
+    m["gui.fontsub.winui.comp.system.sub"]   = L"Segoe UI · Segoe UI Variable — WinUI·탐색기·설정·일반 UI";
+    m["gui.fontsub.winui.comp.caption"]      = L"창 타이틀바 (Window Caption)";
+    m["gui.fontsub.winui.comp.caption.sub"]  = L"NONCLIENTMETRICS.lfCaptionFont · TMT_CAPTIONFONT · 레거시 창 제목";
+    m["gui.fontsub.winui.comp.smcaption"]    = L"작은 타이틀바 · 도구 창 (Small Caption)";
+    m["gui.fontsub.winui.comp.smcaption.sub"]= L"NONCLIENTMETRICS.lfSmCaptionFont · TMT_SMALLCAPTIONFONT · 팔레트 창";
+    m["gui.fontsub.winui.comp.menu"]         = L"메뉴 · 컨텍스트 메뉴 (Menu)";
+    m["gui.fontsub.winui.comp.menu.sub"]     = L"NONCLIENTMETRICS.lfMenuFont · TMT_MENUFONT · 메뉴 막대 및 우클릭 메뉴";
+    m["gui.fontsub.winui.comp.message"]      = L"메시지 박스 · 대화상자 (Message Box)";
+    m["gui.fontsub.winui.comp.message.sub"]  = L"NONCLIENTMETRICS.lfMessageFont · TMT_MSGBOXFONT · MS Shell Dlg";
+    m["gui.fontsub.winui.comp.status"]       = L"상태 표시줄 · 툴팁 (Status & Tooltip)";
+    m["gui.fontsub.winui.comp.status.sub"]   = L"NONCLIENTMETRICS.lfStatusFont · TMT_STATUSFONT · Segoe UI Variable Small";
+    m["gui.fontsub.winui.comp.icon"]         = L"바탕 화면 · 탐색기 아이콘 (Icon Title)";
+    m["gui.fontsub.winui.comp.icon.sub"]     = L"SPI_GETICONTITLELOGFONT · TMT_ICONTITLEFONT · 아이콘 이름";
+    m["gui.fontsub.adj.target_redirected"]      = L"우선순위 조정: 지정한 '%s'이(가) 1순위 [특정 폰트군별 교체 규칙 #%zu]에 의해 '%s'(으)로 재지정되어 최종적으로 '%s'이(가) 적용됩니다.";
+    m["gui.fontsub.adj.target_cleared"]         = L"우선순위 조정: 지정한 '%s'이(가) 1순위 [특정 폰트군별 교체 규칙 #%zu]에 의해 시스템 기본값(대상 미지정/미등록)으로 지정되어 시스템 기본 폰트가 유지됩니다.";
+    m["gui.fontsub.adj.sys_source_override"]    = L"우선순위 조정: 이 컴포넌트의 기본 시스템 폰트 '%s'이(가) 1순위 [특정 폰트군별 교체 규칙 #%zu]('%s')에 직접 지정되어 지정한 '%s' 대신 1순위 규칙이 우선 적용됩니다.";
+    m["gui.fontsub.adj.style_partial_custom"]   = L"우선순위 조정: 이 스타일에 속한 '%s'은(는) 1순위 [특정 폰트군별 교체 규칙 #%zu]('%s')이(가) 우선 적용되며, 나머지 폰트에 현재 대표 폰트가 적용됩니다.";
+    m["gui.fontsub.adj.style_overridden_winui"] = L"우선순위 조정: Windows UI 영역(%s)에는 2순위 [윈도우 UI 시스템 폰트 교체]가 3순위 [공통 스타일별 교체]보다 우선 적용됩니다.";
+    m["gui.fontsub.common.title"]        = L"공통 스타일 대표 폰트 (3순위)";
+    m["gui.fontsub.common.desc"]         = L"웹브라우저처럼 Sans-serif, Serif, Fixed-width 대표 글꼴을 지정하면 시스템 전반에 해당 규칙이 적용됩니다. 비워 두거나 현재 시스템에 등록되지 않은 폰트인 경우 시스템 기본 설정을 따릅니다.";
     m["gui.fontsub.common.enable"]       = L"공통 스타일 폰트 교체 활성화";
     m["gui.fontsub.common.sans"]         = L"Sans-serif (고딕 / 산세리프)";
     m["gui.fontsub.common.serif"]        = L"Serif (명조 / 세리프)";
     m["gui.fontsub.common.mono"]         = L"Fixed-width (고정폭 / 코딩)";
-    m["gui.fontsub.rules.title"]         = L"특정 폰트 대체 규칙";
-    m["gui.fontsub.rules.desc"]          = L"여러 원본 폰트를 하나의 대상 폰트로 교체합니다. 대상 폰트가 비어 있거나 시스템에 없는 폰트인 경우 해당 원본 폰트는 시스템 기본값을 사용합니다.";
+    m["gui.fontsub.rules.title"]         = L"특정 폰트군별 대체 규칙 (1순위 · 최우선)";
+    m["gui.fontsub.rules.desc"]          = L"여러 원본 폰트를 하나의 대상 폰트로 교체합니다. 모든 교체 방식 중 최우선 순위를 가지며, 대상 폰트가 비어 있거나 미등록인 경우 해당 원본 폰트는 시스템 기본값을 사용합니다.";
     m["gui.fontsub.rules.add_row"]       = L"+ 규칙 추가";
     m["gui.fontsub.rules.empty"]         = L"등록된 특정 폰트 대체 규칙이 없습니다. 우측 상단의 [+ 규칙 추가] 버튼을 눌러 규칙을 추가해 보세요.";
     m["gui.fontsub.row.sources"]         = L"원본 폰트군";
@@ -431,13 +487,15 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.system_default"]      = L"미지정 — 시스템 기본 폰트 사용";
     m["gui.fontsub.preview_sample"]      = L"다람쥐 헌 쳇바퀴에 타고파 · The quick brown fox 0123456789";
     m["gui.fontsub.preview_sample_mono"] = L"const saeot = \"고정폭 0O1lI {}[]\"; // 0123456789";
-    m["gui.fontsub.preview_missing"]     = L"현재 시스템에 없는 폰트여서 미리볼 수 없습니다.";
+    m["gui.fontsub.preview_missing"]     = L"현재 시스템에 등록되지 않은 폰트입니다. (미리보기 불가 · 적용 시 시스템 기본값 사용)";
+    m["gui.fontsub.source_missing"]      = L"현재 시스템에 등록되지 않은 폰트입니다. (미리보기 불가 · 앱이 해당 폰트를 요청하면 정상 교체됨)";
     m["gui.fontsub.target_empty_hint"]   = L"대체 대상 폰트가 비어 있어 원본 폰트들의 시스템 기본값을 사용합니다.";
-    m["gui.fontsub.target_missing_hint"] = L"현재 시스템에 없는 폰트여서 미리볼 수 없습니다. (적용 시 원본 폰트의 시스템 기본값 사용)";
+    m["gui.fontsub.target_missing_hint"] = L"현재 시스템에 등록되지 않은 폰트입니다. (미리보기 불가 · 적용 시 원본 폰트의 시스템 기본값 사용)";
     m["gui.fontsub.master_enable"]       = L"폰트 대체 기능 활성화";
     m["gui.fontsub.btn_save_apply"]      = L"저장 및 적용";
     m["gui.fontsub.dirty_hint"]          = L"변경 사항이 있습니다 — [저장 및 적용]을 눌러 반영하세요.";
     m["gui.fontsub.saved_active"]        = L"적용 중 · 공통 스타일 %s · 규칙 %zu개";
+    m["gui.fontsub.saved_active_v2"]     = L"적용 중 · 윈도우 UI %s · 공통 스타일 %s · 폰트군 규칙 %zu개";
     m["gui.fontsub.saved_off"]           = L"비활성화됨 — 활성화 체크박스를 켜고 [저장 및 적용]을 누르면 적용됩니다.";
 
     // CLI
@@ -563,8 +621,12 @@ void PopulateBuiltInKorean(StringMap& m) {
     // CLI Font Substitution
     m["cli.fontsub.hdr"]            = L"\n[새옷 (saeot) 폰트 교체 설정]\n";
     m["cli.fontsub.config_path"]    = L"  설정 파일:         %s\n";
+    m["cli.fontsub.priority_line"]  = L"  적용 우선순위:     1순위 특정 폰트군별 교체  >  2순위 윈도우 UI 시스템 폰트  >  3순위 공통 스타일\n";
     m["cli.fontsub.master_state"]   = L"  폰트 대체 활성화:  %s\n";
+    m["cli.fontsub.winui_state"]    = L"  윈도우 UI 교체:    %s\n";
     m["cli.fontsub.common_state"]   = L"  공통 스타일 교체:  %s\n";
+    m["cli.fontsub.winui_toggled"]  = L"[saeot] 윈도우 UI 시스템 폰트 교체가 저장 및 적용되었습니다: %s\n";
+    m["cli.fontsub.winui_set"]      = L"[saeot] 윈도우 UI [%s] 폰트 저장 및 적용 완료: %s\n";
     m["cli.fontsub.on_label"]       = L"● 켜짐";
     m["cli.fontsub.off_label"]      = L"○ 꺼짐";
     m["cli.fontsub.sys_default"]    = L"(미지정 — 시스템 기본)";
@@ -587,18 +649,22 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.fontsub.installed_hdr"]  = L"\n[시스템 설치 폰트 목록: %zu개]\n";
     m["cli.fontsub.usage"]          =
         L"\n[saeot_cli fontsub 사용법]\n"
-        L"  saeot_cli fontsub [status|list]                     현재 폰트 교체 설정 및 규칙 목록 확인\n"
-        L"  saeot_cli fontsub on | off                          폰트 대체 기능 전체 활성화 / 비활성화\n"
-        L"  saeot_cli fontsub common on | off                   공통 스타일 폰트 교체 활성화 / 비활성화\n"
-        L"  saeot_cli fontsub common sans|serif|mono <폰트|clear> 대표 폰트 지정 (clear로 시스템 기본 복원)\n"
-        L"  saeot_cli fontsub add <원본1,원본2,...> <대상폰트>    특정 폰트 대체 규칙 행 추가\n"
-        L"  saeot_cli fontsub edit <행번호> <원본1,...> <대상>   기존 규칙 행 전체 수정 (0부터 시작)\n"
-        L"  saeot_cli fontsub add-source <행번호> <원본폰트>     규칙에 원본 폰트 추가\n"
-        L"  saeot_cli fontsub remove-source <행번호> <인덱스|이름> 규칙에서 특정 원본 폰트 제거\n"
-        L"  saeot_cli fontsub set-target <행번호> <대상|clear>   규칙의 대체 대상 폰트 변경 또는 비우기\n"
-        L"  saeot_cli fontsub remove <행번호>                   특정 규칙 행 삭제\n"
-        L"  saeot_cli fontsub clear                             모든 특정 폰트 대체 규칙 삭제\n"
-        L"  saeot_cli fontsub installed [검색어]                 시스템에 설치된 폰트 이름 검색/목록\n\n";
+        L"  우선순위: 1순위 특정 폰트군별 교체  >  2순위 윈도우 UI 시스템 폰트  >  3순위 공통 스타일\n\n"
+        L"  saeot_cli fontsub [status|list]                         현재 폰트 교체 설정·우선순위 조정 확인\n"
+        L"  saeot_cli fontsub on | off                              폰트 대체 기능 전체 활성화 / 비활성화\n"
+        L"  saeot_cli fontsub winui on | off                        윈도우 UI 시스템 폰트 교체 활성화 / 비활성화\n"
+        L"  saeot_cli fontsub winui <컴포넌트> <폰트|clear>          윈도우 UI 컴포넌트별 폰트 지정\n"
+        L"      컴포넌트: system | caption | smcaption | menu | message | status | icon\n"
+        L"  saeot_cli fontsub common on | off                       공통 스타일 폰트 교체 활성화 / 비활성화\n"
+        L"  saeot_cli fontsub common sans|serif|mono <폰트|clear>   대표 폰트 지정 (clear로 시스템 기본 복원)\n"
+        L"  saeot_cli fontsub add <원본1,원본2,...> <대상폰트>       특정 폰트군별 대체 규칙 행 추가 (1순위)\n"
+        L"  saeot_cli fontsub edit <행번호> <원본1,...> <대상>      기존 규칙 행 전체 수정 (0부터 시작)\n"
+        L"  saeot_cli fontsub add-source <행번호> <원본폰트>        규칙에 원본 폰트 추가\n"
+        L"  saeot_cli fontsub remove-source <행번호> <인덱스|이름>   규칙에서 특정 원본 폰트 제거\n"
+        L"  saeot_cli fontsub set-target <행번호> <대상|clear>      규칙의 대체 대상 폰트 변경 또는 비우기\n"
+        L"  saeot_cli fontsub remove <행번호>                       특정 규칙 행 삭제\n"
+        L"  saeot_cli fontsub clear                                 모든 특정 폰트 대체 규칙 삭제\n"
+        L"  saeot_cli fontsub installed [검색어]                     시스템에 등록된 폰트 이름 검색/목록\n\n";
 }
 
 void PopulateBuiltInEnglish(StringMap& m) {
@@ -687,6 +753,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.saved.msg"]      = L"Rendering style settings saved. You may need to restart running apps or reboot your system for the change to take full effect.";
     m["balloon.fontsub_saved.title"]   = L"Font Substitution Saved & Applied";
     m["balloon.fontsub_saved.msg_on"]  = L"Font substitution applied (Common styles: %s, Rules: %zu). Restart running apps or reboot your system for full effect.";
+    m["balloon.fontsub_saved.msg_on_v2"] = L"Font substitution applied (Windows UI: %s, Common Styles: %s, Group Rules: %zu). Restart running apps or reboot your system for full effect.";
     m["balloon.fontsub_saved.msg_off"] = L"Font substitution disabled. Restart running apps or reboot your system for all apps to return to default fonts.";
     m["balloon.ebdt_refreshed.title"] = L"EBDT Mirror Cache Refreshed";
     m["balloon.ebdt_refreshed.msg"]   = L"Rebuilt and verified %zu/%zu installed EBDT font mirrors cleanly.";
@@ -941,14 +1008,69 @@ void PopulateBuiltInEnglish(StringMap& m) {
 
     // Font Substitution Page
     m["gui.fontsub.restart_notice"]      = L"After applying font substitution, you may need to restart already-running apps or reboot your system for the replacement to take full effect.";
-    m["gui.fontsub.common.title"]        = L"Common Style Representative Fonts";
-    m["gui.fontsub.common.desc"]         = L"Like a web browser, set representative fonts for Sans-serif, Serif, and Fixed-width to apply system-wide. Unset or uninstalled fonts automatically fall back to system defaults.";
+    m["gui.fontsub.tab.winui"]           = L"Windows UI System Fonts";
+    m["gui.fontsub.tab.other"]           = L"Other Font Replacement";
+    m["gui.fontsub.priority.title"]      = L"Font Replacement Priority Order";
+    m["gui.fontsub.priority.tier1"]      = L"1st (Highest): Custom Font Group Rules";
+    m["gui.fontsub.priority.tier2"]      = L"2nd: Windows UI System Fonts";
+    m["gui.fontsub.priority.tier3"]      = L"3rd: Common Style Fonts";
+    m["gui.fontsub.priority.desc"]       = L"Custom Font Group Rules always take highest priority, and Windows UI System Fonts take precedence over Common Style Fonts. Whenever a lower-priority font conflicts with or is redirected by a higher rule, the higher rule wins and the reason is displayed beneath that item.";
+    m["gui.fontsub.winui.preview.title"] = L"Live Windows UI Component Preview";
+    m["gui.fontsub.winui.preview.desc"]  = L"Pick fonts for each Microsoft Windows UI component below to preview titlebars, tool windows, menus, dialogs, status bars, tooltips, and desktop icons with priority-resolved effective fonts.";
+    m["gui.fontsub.winui.preview.caption"]     = L"saeot — Document.txt";
+    m["gui.fontsub.winui.preview.menu_bar"]    = L"File    Edit    View    Help";
+    m["gui.fontsub.winui.preview.menu_item1"]  = L"New File      Ctrl+N";
+    m["gui.fontsub.winui.preview.menu_item2"]  = L"Save          Ctrl+S";
+    m["gui.fontsub.winui.preview.menu_item3"]  = L"Exit";
+    m["gui.fontsub.winui.preview.sysui_hdr"]   = L"Windows System UI & Modern Apps";
+    m["gui.fontsub.winui.preview.sysui_body"]  = L"Default system UI font used across Explorer, Settings, and WinUI apps.";
+    m["gui.fontsub.winui.preview.sysui_btn"]   = L"Apply Settings";
+    m["gui.fontsub.winui.preview.smcap"]       = L"Tool Window";
+    m["gui.fontsub.winui.preview.smcap_body"]  = L"Floating tool palette";
+    m["gui.fontsub.winui.preview.msg_title"]   = L"Message Box";
+    m["gui.fontsub.winui.preview.msg_body"]    = L"Do you want to save your changes?";
+    m["gui.fontsub.winui.preview.msg_ok"]      = L"OK";
+    m["gui.fontsub.winui.preview.msg_cancel"]  = L"Cancel";
+    m["gui.fontsub.winui.preview.status"]      = L"Ready · Ln 12, Col 8 · UTF-8";
+    m["gui.fontsub.winui.preview.tooltip"]     = L"Tooltip: Hover hint preview";
+    m["gui.fontsub.winui.preview.desktop_hdr"] = L"Desktop & Explorer Icons";
+    m["gui.fontsub.winui.preview.icon1"]       = L"Documents";
+    m["gui.fontsub.winui.preview.icon2"]       = L"Report.pdf";
+    m["gui.fontsub.winui.preview.icon3"]       = L"saeot";
+    m["gui.fontsub.winui.preview.badge_default"]      = L"System Default";
+    m["gui.fontsub.winui.preview.badge_uninstalled"]  = L"Unregistered (Default)";
+    m["gui.fontsub.winui.preview.badge_adjusted"]     = L"Adjusted → %s";
+    m["gui.fontsub.winui.preview.badge_common"]       = L"Common: %s";
+    m["gui.fontsub.winui.title"]         = L"Windows UI System Font Settings (2nd Priority)";
+    m["gui.fontsub.winui.desc"]          = L"Assign fonts per Microsoft Windows UI design component. Unset or unregistered font names fall back to the Windows system default.";
+    m["gui.fontsub.winui.enable"]        = L"Enable Windows UI System Font Replacement";
+    m["gui.fontsub.winui.comp.system"]       = L"System Default UI & Modern Apps (System UI)";
+    m["gui.fontsub.winui.comp.system.sub"]   = L"Segoe UI · Segoe UI Variable — WinUI, Explorer, Settings & General UI";
+    m["gui.fontsub.winui.comp.caption"]      = L"Window Title Bar (Caption)";
+    m["gui.fontsub.winui.comp.caption.sub"]  = L"NONCLIENTMETRICS.lfCaptionFont · TMT_CAPTIONFONT · Legacy Titlebars";
+    m["gui.fontsub.winui.comp.smcaption"]    = L"Small Title Bar · Tool Window (Small Caption)";
+    m["gui.fontsub.winui.comp.smcaption.sub"]= L"NONCLIENTMETRICS.lfSmCaptionFont · TMT_SMALLCAPTIONFONT · Palette Windows";
+    m["gui.fontsub.winui.comp.menu"]         = L"Menu Bar & Context Menu (Menu)";
+    m["gui.fontsub.winui.comp.menu.sub"]     = L"NONCLIENTMETRICS.lfMenuFont · TMT_MENUFONT · Menu Bars & Popups";
+    m["gui.fontsub.winui.comp.message"]      = L"Message Box & Dialog Body (Message Box)";
+    m["gui.fontsub.winui.comp.message.sub"]  = L"NONCLIENTMETRICS.lfMessageFont · TMT_MSGBOXFONT · MS Shell Dlg";
+    m["gui.fontsub.winui.comp.status"]       = L"Status Bar & Tooltip (Status)";
+    m["gui.fontsub.winui.comp.status.sub"]   = L"NONCLIENTMETRICS.lfStatusFont · TMT_STATUSFONT · Segoe UI Variable Small";
+    m["gui.fontsub.winui.comp.icon"]         = L"Desktop & Explorer Icons (Icon Title)";
+    m["gui.fontsub.winui.comp.icon.sub"]     = L"SPI_GETICONTITLELOGFONT · TMT_ICONTITLEFONT · Icon Labels";
+    m["gui.fontsub.adj.target_redirected"]      = L"Priority Adjusted: Selected '%s' matches 1st-priority [Custom Font Group Rule #%zu] (→ '%s'), so '%s' will be applied.";
+    m["gui.fontsub.adj.target_cleared"]         = L"Priority Adjusted: Selected '%s' matches 1st-priority [Custom Font Group Rule #%zu] (empty/unregistered target), so the system default font is kept.";
+    m["gui.fontsub.adj.sys_source_override"]    = L"Priority Adjusted: Native system font '%s' for this component is directly matched by 1st-priority [Custom Font Group Rule #%zu] ('%s'), taking precedence over '%s'.";
+    m["gui.fontsub.adj.style_partial_custom"]   = L"Priority Adjusted: '%s' in this style follows 1st-priority [Custom Font Group Rule #%zu] ('%s'); other fonts in this style use this representative font.";
+    m["gui.fontsub.adj.style_overridden_winui"] = L"Priority Adjusted: 2nd-priority [Windows UI System Fonts] (%s) take precedence over this 3rd-priority [Common Style] across Windows UI.";
+    m["gui.fontsub.common.title"]        = L"Common Style Representative Fonts (3rd Priority)";
+    m["gui.fontsub.common.desc"]         = L"Like a web browser, set representative fonts for Sans-serif, Serif, and Fixed-width to apply system-wide. Unset or unregistered fonts fall back to system defaults.";
     m["gui.fontsub.common.enable"]       = L"Enable Common Style Font Substitution";
     m["gui.fontsub.common.sans"]         = L"Sans-serif (Gothic / UI)";
     m["gui.fontsub.common.serif"]        = L"Serif (Roman / Editorial)";
     m["gui.fontsub.common.mono"]         = L"Fixed-width (Monospace / Code)";
-    m["gui.fontsub.rules.title"]         = L"Custom Font Replacement Rules";
-    m["gui.fontsub.rules.desc"]          = L"Map one or more source fonts to a single replacement target font. If the target font is empty or not installed on this system, the source fonts keep their system defaults.";
+    m["gui.fontsub.rules.title"]         = L"Custom Font Group Replacement Rules (1st Priority · Highest)";
+    m["gui.fontsub.rules.desc"]          = L"Map one or more source fonts to a single replacement target font. Always takes highest priority; if the target font is empty or unregistered, those source fonts keep system defaults.";
     m["gui.fontsub.rules.add_row"]       = L"+ Add Rule";
     m["gui.fontsub.rules.empty"]         = L"No custom font replacement rules yet. Click [+ Add Rule] in the top corner to create one.";
     m["gui.fontsub.row.sources"]         = L"Source Fonts";
@@ -963,13 +1085,15 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.system_default"]      = L"Not set — follows system default";
     m["gui.fontsub.preview_sample"]      = L"The quick brown fox jumps over 0123456789 · 다람쥐 헌 쳇바퀴";
     m["gui.fontsub.preview_sample_mono"] = L"const saeot = \"Mono 0O1lI {}[]\"; // 0123456789";
-    m["gui.fontsub.preview_missing"]     = L"Not installed on this system — preview unavailable.";
+    m["gui.fontsub.preview_missing"]     = L"Not registered on this system. (Preview unavailable · System default will be used.)";
+    m["gui.fontsub.source_missing"]      = L"Not registered on this system. (Preview unavailable · Still replaced when requested by apps.)";
     m["gui.fontsub.target_empty_hint"]   = L"Target font is empty — source fonts will use system defaults.";
-    m["gui.fontsub.target_missing_hint"] = L"Not installed on this system — preview unavailable. (System default will be used.)";
+    m["gui.fontsub.target_missing_hint"] = L"Not registered on this system. (Preview unavailable · Source fonts will use system defaults.)";
     m["gui.fontsub.master_enable"]       = L"Enable Font Substitution";
     m["gui.fontsub.btn_save_apply"]      = L"Save & Apply";
     m["gui.fontsub.dirty_hint"]          = L"Unsaved changes — click [Save & Apply] to take effect.";
     m["gui.fontsub.saved_active"]        = L"Active · Common styles %s · %zu rule(s)";
+    m["gui.fontsub.saved_active_v2"]     = L"Active · Windows UI %s · Common Styles %s · %zu Group Rule(s)";
     m["gui.fontsub.saved_off"]           = L"Disabled — check the enable box and click [Save & Apply] to activate.";
 
     // CLI
@@ -1095,8 +1219,12 @@ void PopulateBuiltInEnglish(StringMap& m) {
     // CLI Font Substitution
     m["cli.fontsub.hdr"]            = L"\n[saeot Font Substitution Settings]\n";
     m["cli.fontsub.config_path"]    = L"  Config File:       %s\n";
+    m["cli.fontsub.priority_line"]  = L"  Priority Order:    1st Custom Font Group Rules  >  2nd Windows UI System Fonts  >  3rd Common Styles\n";
     m["cli.fontsub.master_state"]   = L"  Font Substitution: %s\n";
+    m["cli.fontsub.winui_state"]    = L"  Windows UI Fonts:  %s\n";
     m["cli.fontsub.common_state"]   = L"  Common Styles:     %s\n";
+    m["cli.fontsub.winui_toggled"]  = L"[saeot] Windows UI System Font replacement saved & applied: %s\n";
+    m["cli.fontsub.winui_set"]      = L"[saeot] Windows UI [%s] font saved & applied: %s\n";
     m["cli.fontsub.on_label"]       = L"● Enabled";
     m["cli.fontsub.off_label"]      = L"○ Disabled";
     m["cli.fontsub.sys_default"]    = L"(Not set — System Default)";
@@ -1119,18 +1247,22 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.fontsub.installed_hdr"]  = L"\n[Installed System Fonts: %zu]\n";
     m["cli.fontsub.usage"]          =
         L"\n[saeot_cli fontsub Usage]\n"
-        L"  saeot_cli fontsub [status|list]                        Show font substitution settings & rules\n"
-        L"  saeot_cli fontsub on | off                             Enable or disable font substitution\n"
-        L"  saeot_cli fontsub common on | off                      Enable or disable common style fonts\n"
-        L"  saeot_cli fontsub common sans|serif|mono <font|clear>  Set representative font (or clear)\n"
-        L"  saeot_cli fontsub add <src1,src2,...> <target>         Add a custom font replacement rule\n"
-        L"  saeot_cli fontsub edit <idx> <src1,...> <target>       Replace an existing rule (0-based)\n"
-        L"  saeot_cli fontsub add-source <idx> <font>              Append a source font to a rule\n"
-        L"  saeot_cli fontsub remove-source <idx> <srcIdx|name>    Remove a source font from a rule\n"
-        L"  saeot_cli fontsub set-target <idx> <target|clear>      Change or clear a rule's target font\n"
-        L"  saeot_cli fontsub remove <idx>                         Delete a rule row\n"
-        L"  saeot_cli fontsub clear                                Remove all custom replacement rules\n"
-        L"  saeot_cli fontsub installed [filter]                   List/search installed system fonts\n\n";
+        L"  Priority: 1st Custom Font Group Rules  >  2nd Windows UI System Fonts  >  3rd Common Styles\n\n"
+        L"  saeot_cli fontsub [status|list]                            Show font substitution settings & priority adjustments\n"
+        L"  saeot_cli fontsub on | off                                 Enable or disable font substitution\n"
+        L"  saeot_cli fontsub winui on | off                           Enable or disable Windows UI System Font replacement\n"
+        L"  saeot_cli fontsub winui <component> <font|clear>           Set a Windows UI component font\n"
+        L"      Components: system | caption | smcaption | menu | message | status | icon\n"
+        L"  saeot_cli fontsub common on | off                          Enable or disable common style fonts\n"
+        L"  saeot_cli fontsub common sans|serif|mono <font|clear>      Set representative font (or clear)\n"
+        L"  saeot_cli fontsub add <src1,src2,...> <target>             Add a 1st-priority custom font group rule\n"
+        L"  saeot_cli fontsub edit <idx> <src1,...> <target>           Replace an existing rule (0-based)\n"
+        L"  saeot_cli fontsub add-source <idx> <font>                  Append a source font to a rule\n"
+        L"  saeot_cli fontsub remove-source <idx> <srcIdx|name>        Remove a source font from a rule\n"
+        L"  saeot_cli fontsub set-target <idx> <target|clear>          Change or clear a rule's target font\n"
+        L"  saeot_cli fontsub remove <idx>                             Delete a rule row\n"
+        L"  saeot_cli fontsub clear                                    Remove all custom replacement rules\n"
+        L"  saeot_cli fontsub installed [filter]                       List/search registered system fonts\n\n";
 }
 
 bool LoadLanguageFileLocked(const std::wstring& filePath) {

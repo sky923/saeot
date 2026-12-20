@@ -114,6 +114,14 @@ void App::OnLaunched(LaunchActivatedEventArgs const&) {
 
             saeot::FontSubstitutionSettings demoFs{};
             demoFs.enabled = true;
+            demoFs.winUi.enabled = true;
+            demoFs.winUi.At(saeot::WinUiFontComponent::SystemUi)     = L"Malgun Gothic";
+            demoFs.winUi.At(saeot::WinUiFontComponent::Caption)      = L"Arial"; // Demonstrates priority redirect by Rule #1 (Arial -> Segoe UI)!
+            demoFs.winUi.At(saeot::WinUiFontComponent::SmallCaption) = L"Cascadia Mono";
+            demoFs.winUi.At(saeot::WinUiFontComponent::Menu)         = L"Georgia";
+            demoFs.winUi.At(saeot::WinUiFontComponent::Message)      = L"UnregisteredDemoFont";
+            demoFs.winUi.At(saeot::WinUiFontComponent::Status)       = L"Consolas";
+            demoFs.winUi.At(saeot::WinUiFontComponent::Icon)         = L"Batang";
             demoFs.commonStyleEnabled = true;
             demoFs.sansSerifFont = L"Malgun Gothic";
             demoFs.serifFont = L"Batang";

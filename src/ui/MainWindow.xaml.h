@@ -110,6 +110,13 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnClearCommonMonoClick(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
+    void OnFontSubTabWinUiClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnFontSubTabOtherClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnWinUiFontEnableChanged(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+
     void OnAddFontSubRuleClick(winrt::Windows::Foundation::IInspectable const&,
                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnFontSubMasterEnableChanged(winrt::Windows::Foundation::IInspectable const&,
@@ -185,12 +192,31 @@ private:
         bool   isAdd    = false;
         size_t srcIdx   = 0;
     };
+    struct WinUiComponentCardUi {
+        winrt::Microsoft::UI::Xaml::Controls::Border         card{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock      title{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock      sub{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Button         clearBtn{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox box{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Border         previewBorder{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock      previewText{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Border         adjBorder{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock      adjText{ nullptr };
+    };
+    void SelectFontSubSubTab(int tabIdx);
+    void UpdateFontSubTabChrome();
+    void InitializeWinUiFontCards();
+    void HandleWinUiFontCommit(saeot::WinUiFontComponent comp, const std::wstring& value);
+    void RefreshFontSubPriorityAndPreviews();
+    void UpdateWinUiLivePreview(const saeot::FontSubPriorityReport& report);
     void SyncFontSubFromBackend(bool forceResetDraft);
     void UpdateCommonStylePreview(winrt::Microsoft::UI::Xaml::Controls::Border const& cardBorder,
                                   winrt::Microsoft::UI::Xaml::Controls::Border const& previewBorder,
                                   winrt::Microsoft::UI::Xaml::Controls::TextBlock const& previewTb,
                                   winrt::Microsoft::UI::Xaml::Controls::Button const& clearBtn,
-                                  const std::wstring& fontName,
+                                  winrt::Microsoft::UI::Xaml::Controls::Border const& adjBorder,
+                                  winrt::Microsoft::UI::Xaml::Controls::TextBlock const& adjTb,
+                                  const saeot::CommonStyleResolution& res,
                                   bool isMono);
     void UpdateAllCommonStylePreviews();
     void EnsureFontSuggestionCache();
@@ -270,6 +296,9 @@ private:
 
     // Font Substitution page state
     saeot::FontSubstitutionSettings m_fontSubDraft{};
+    int      m_fontSubActiveTab = 0; // 0 = Windows UI System Fonts, 1 = Other Font Replacement
+    WinUiComponentCardUi m_winUiCards[saeot::kWinUiFontComponentCount];
+    bool     m_winUiCardsBuilt = false;
     uint64_t m_fontSubSyncedRev = 0;
     bool     m_fontSubDirty = false;
     bool     m_fontSubRebuildQueued = false;

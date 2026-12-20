@@ -1524,12 +1524,15 @@ bool ActionSaveFontSubstitution(const FontSubstitutionSettings& settings) {
     BroadcastSystemFontRefresh();
 
     if (settings.enabled) {
+        const std::wstring winUiStr = settings.winUi.enabled
+            ? i18n::Tr("gui.toggle.on")
+            : i18n::Tr("gui.toggle.off");
         const std::wstring commonStr = settings.commonStyleEnabled
             ? i18n::Tr("gui.toggle.on")
             : i18n::Tr("gui.toggle.off");
         ShowTrayBalloon(
             i18n::Tr("balloon.fontsub_saved.title"),
-            i18n::TrFmt("balloon.fontsub_saved.msg_on", commonStr.c_str(), settings.rules.size()),
+            i18n::TrFmt("balloon.fontsub_saved.msg_on_v2", winUiStr.c_str(), commonStr.c_str(), settings.rules.size()),
             NIIF_INFO);
     } else {
         ShowTrayBalloon(

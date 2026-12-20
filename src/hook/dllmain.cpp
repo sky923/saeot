@@ -74,6 +74,7 @@ static bool AnyLazyFontModuleNeedsHook() noexcept {
         (allowD2D && !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")  != nullptr) ||
         (!IsGdiPlusHookInstalled()         && GetModuleHandleW(L"gdiplus.dll")    != nullptr) ||
         (!IsScriptTextOutHookInstalled()   && GetModuleHandleW(L"usp10.dll")      != nullptr) ||
+        (!IsThemeSysFontHookInstalled()    && GetModuleHandleW(L"uxtheme.dll")    != nullptr) ||
         (!IsChromiumRenderTextPuaHookInstalled() && IsChromiumRenderTextHostModuleLoaded());
 }
 
@@ -102,7 +103,8 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
 
     SetHookTlsFlag(HookTlsFlag::InLazyModuleHook, true);
     bool queuedAny = false;
-    if (!IsScriptTextOutHookInstalled() && GetModuleHandleW(L"usp10.dll")) {
+    if ((!IsScriptTextOutHookInstalled() && GetModuleHandleW(L"usp10.dll")) ||
+        (!IsThemeSysFontHookInstalled()  && GetModuleHandleW(L"uxtheme.dll"))) {
         InstallGdiHooks();
         queuedAny = true;
     }
@@ -201,7 +203,7 @@ static VOID CALLBACK OnLdrDllNotification(
     }
 
     if (isChromiumBrowserDll || eqI(L"dwrite.dll") || eqI(L"dwritecore.dll") ||
-        eqI(L"d2d1.dll") || eqI(L"gdiplus.dll") || eqI(L"usp10.dll")) {
+        eqI(L"d2d1.dll") || eqI(L"gdiplus.dll") || eqI(L"usp10.dll") || eqI(L"uxtheme.dll")) {
         // If the current thread is already inside Hook_LoadLibraryExW, the outermost LoadLibraryExW
         // call will install hooks synchronously the instant LdrLoadDll releases the loader lock —
         // skip spawning a racing worker thread! Only defer when loaded via direct LdrLoadDll/delay-load.

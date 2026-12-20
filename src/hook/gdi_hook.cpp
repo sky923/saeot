@@ -52,6 +52,10 @@ using FnCreateFontIndirectA   = HFONT(WINAPI*)(const LOGFONTA*);
 using FnCreateFontIndirectExW = HFONT(WINAPI*)(const ENUMLOGFONTEXDVW*);
 using FnCreateFontW = HFONT(WINAPI*)(int, int, int, int, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, LPCWSTR);
 using FnCreateFontA = HFONT(WINAPI*)(int, int, int, int, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, LPCSTR);
+using FnSystemParametersInfoW      = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT);
+using FnSystemParametersInfoA      = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT);
+using FnSystemParametersInfoForDpi = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
+using FnGetThemeSysFont            = HRESULT(WINAPI*)(HANDLE, int, LOGFONTW*);
 
 static FnExtTextOutW         g_origExtTextOutW_Full      = nullptr;
 static FnExtTextOutA         g_origExtTextOutA_Full      = nullptr;
@@ -91,6 +95,10 @@ static FnCreateFontW           g_origCreateFontW_Full           = nullptr;
 static FnCreateFontW           g_origCreateFontW_Gdi            = nullptr;
 static FnCreateFontA           g_origCreateFontA_Full           = nullptr;
 static FnCreateFontA           g_origCreateFontA_Gdi            = nullptr;
+static FnSystemParametersInfoW      g_origSystemParametersInfoW      = nullptr;
+static FnSystemParametersInfoA      g_origSystemParametersInfoA      = nullptr;
+static FnSystemParametersInfoForDpi g_origSystemParametersInfoForDpi = nullptr;
+static FnGetThemeSysFont            g_origGetThemeSysFont            = nullptr;
 
 static void* g_targetExtTextOutW_Full      = nullptr;
 static void* g_targetExtTextOutA_Full      = nullptr;
@@ -130,6 +138,10 @@ static void* g_targetCreateFontW_Full           = nullptr;
 static void* g_targetCreateFontW_Gdi            = nullptr;
 static void* g_targetCreateFontA_Full           = nullptr;
 static void* g_targetCreateFontA_Gdi            = nullptr;
+static void* g_targetSystemParametersInfoW      = nullptr;
+static void* g_targetSystemParametersInfoA      = nullptr;
+static void* g_targetSystemParametersInfoForDpi = nullptr;
+static void* g_targetGetThemeSysFont            = nullptr;
 
 // Lock-free reusable 32-bit top-down DIBSection scratch pool (ZERO implicit PE .tls / gs:[0x58]!)
 struct ThreadDibScratch {
@@ -3669,8 +3681,149 @@ static bool CreateAndEnableHook(void* target, void* detour, void** orig, void*& 
     return false;
 }
 
+static bool PatchLogFontWForWinUiComponent(LOGFONTW& lf, WinUiFontComponent comp, LONG gen) {
+    std::wstring origFace(lf.lfFaceName, wcsnlen(lf.lfFaceName, LF_FACESIZE));
+    std::wstring target;
+    if (ResolveRuntimeWinUiComponentFont(comp, origFace.c_str(), gen, target) &&
+        !target.empty() && target.size() < LF_FACESIZE) {
+        wcsncpy_s(lf.lfFaceName, target.c_str(), _TRUNCATE);
+        lf.lfCharSet = DEFAULT_CHARSET;
+        return true;
+    }
+    return false;
+}
+
+static bool PatchLogFontAForWinUiComponent(LOGFONTA& lf, WinUiFontComponent comp, LONG gen) {
+    int wlen = MultiByteToWideChar(CP_ACP, 0, lf.lfFaceName, static_cast<int>(strnlen(lf.lfFaceName, LF_FACESIZE)), nullptr, 0);
+    std::wstring origFace;
+    if (wlen > 0 && wlen < LF_FACESIZE) {
+        origFace.resize(static_cast<size_t>(wlen), L'\0');
+        MultiByteToWideChar(CP_ACP, 0, lf.lfFaceName, static_cast<int>(strnlen(lf.lfFaceName, LF_FACESIZE)), origFace.data(), wlen);
+    }
+    std::wstring target;
+    if (ResolveRuntimeWinUiComponentFont(comp, origFace.c_str(), gen, target) && !target.empty()) {
+        char ansiBuf[LF_FACESIZE]{};
+        int alen = WideCharToMultiByte(CP_ACP, 0, target.c_str(), -1, ansiBuf, LF_FACESIZE, nullptr, nullptr);
+        if (alen > 1) {
+            strncpy_s(lf.lfFaceName, ansiBuf, _TRUNCATE);
+            lf.lfCharSet = DEFAULT_CHARSET;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void PatchSpiOutputW(UINT uiAction, PVOID pvParam) {
+    if (!pvParam || ReentrancyGuard::IsInsideHook()) return;
+    if (uiAction != SPI_GETNONCLIENTMETRICS && uiAction != SPI_GETICONTITLELOGFONT) return;
+    auto& state = GetHookState();
+    if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return;
+    const LONG gen = state.GetCurrentGeneration();
+    if (!HasActiveRuntimeWinUiFontSubstitution(gen)) return;
+
+    LastErrorGuard leGuard;
+    ReentrancyGuard guard;
+    if (uiAction == SPI_GETNONCLIENTMETRICS) {
+        auto* ncm = reinterpret_cast<NONCLIENTMETRICSW*>(pvParam);
+        constexpr size_t kMinNcmSize = offsetof(NONCLIENTMETRICSW, lfMessageFont) + sizeof(LOGFONTW);
+        if (ncm->cbSize >= kMinNcmSize) {
+            PatchLogFontWForWinUiComponent(ncm->lfCaptionFont,   WinUiFontComponent::Caption,      gen);
+            PatchLogFontWForWinUiComponent(ncm->lfSmCaptionFont, WinUiFontComponent::SmallCaption, gen);
+            PatchLogFontWForWinUiComponent(ncm->lfMenuFont,      WinUiFontComponent::Menu,         gen);
+            PatchLogFontWForWinUiComponent(ncm->lfStatusFont,    WinUiFontComponent::Status,       gen);
+            PatchLogFontWForWinUiComponent(ncm->lfMessageFont,   WinUiFontComponent::Message,      gen);
+        }
+    } else if (uiAction == SPI_GETICONTITLELOGFONT) {
+        auto* lf = reinterpret_cast<LOGFONTW*>(pvParam);
+        PatchLogFontWForWinUiComponent(*lf, WinUiFontComponent::Icon, gen);
+    }
+}
+
+static void PatchSpiOutputA(UINT uiAction, PVOID pvParam) {
+    if (!pvParam || ReentrancyGuard::IsInsideHook()) return;
+    if (uiAction != SPI_GETNONCLIENTMETRICS && uiAction != SPI_GETICONTITLELOGFONT) return;
+    auto& state = GetHookState();
+    if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return;
+    const LONG gen = state.GetCurrentGeneration();
+    if (!HasActiveRuntimeWinUiFontSubstitution(gen)) return;
+
+    LastErrorGuard leGuard;
+    ReentrancyGuard guard;
+    if (uiAction == SPI_GETNONCLIENTMETRICS) {
+        auto* ncm = reinterpret_cast<NONCLIENTMETRICSA*>(pvParam);
+        constexpr size_t kMinNcmSize = offsetof(NONCLIENTMETRICSA, lfMessageFont) + sizeof(LOGFONTA);
+        if (ncm->cbSize >= kMinNcmSize) {
+            PatchLogFontAForWinUiComponent(ncm->lfCaptionFont,   WinUiFontComponent::Caption,      gen);
+            PatchLogFontAForWinUiComponent(ncm->lfSmCaptionFont, WinUiFontComponent::SmallCaption, gen);
+            PatchLogFontAForWinUiComponent(ncm->lfMenuFont,      WinUiFontComponent::Menu,         gen);
+            PatchLogFontAForWinUiComponent(ncm->lfStatusFont,    WinUiFontComponent::Status,       gen);
+            PatchLogFontAForWinUiComponent(ncm->lfMessageFont,   WinUiFontComponent::Message,      gen);
+        }
+    } else if (uiAction == SPI_GETICONTITLELOGFONT) {
+        auto* lf = reinterpret_cast<LOGFONTA*>(pvParam);
+        PatchLogFontAForWinUiComponent(*lf, WinUiFontComponent::Icon, gen);
+    }
+}
+
+static BOOL WINAPI Hook_SystemParametersInfoW(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni) {
+    BOOL ok = g_origSystemParametersInfoW(uiAction, uiParam, pvParam, fWinIni);
+    if (ok) {
+        PatchSpiOutputW(uiAction, pvParam);
+    }
+    return ok;
+}
+
+static BOOL WINAPI Hook_SystemParametersInfoA(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni) {
+    BOOL ok = g_origSystemParametersInfoA(uiAction, uiParam, pvParam, fWinIni);
+    if (ok) {
+        PatchSpiOutputA(uiAction, pvParam);
+    }
+    return ok;
+}
+
+static BOOL WINAPI Hook_SystemParametersInfoForDpi(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni, UINT dpi) {
+    BOOL ok = g_origSystemParametersInfoForDpi(uiAction, uiParam, pvParam, fWinIni, dpi);
+    if (ok) {
+        PatchSpiOutputW(uiAction, pvParam);
+    }
+    return ok;
+}
+
+static HRESULT WINAPI Hook_GetThemeSysFont(HANDLE hTheme, int iFontId, LOGFONTW* plf) {
+    HRESULT hr = g_origGetThemeSysFont(hTheme, iFontId, plf);
+    if (SUCCEEDED(hr) && plf && !ReentrancyGuard::IsInsideHook()) {
+        WinUiFontComponent comp = WinUiFontComponent::Message;
+        bool mapped = true;
+        switch (iFontId) {
+            case 801 /*TMT_CAPTIONFONT*/:      comp = WinUiFontComponent::Caption;      break;
+            case 802 /*TMT_SMALLCAPTIONFONT*/: comp = WinUiFontComponent::SmallCaption; break;
+            case 803 /*TMT_MENUFONT*/:         comp = WinUiFontComponent::Menu;         break;
+            case 804 /*TMT_STATUSFONT*/:       comp = WinUiFontComponent::Status;       break;
+            case 805 /*TMT_MSGBOXFONT*/:       comp = WinUiFontComponent::Message;      break;
+            case 806 /*TMT_ICONTITLEFONT*/:    comp = WinUiFontComponent::Icon;         break;
+            default:                           mapped = false;                          break;
+        }
+        if (mapped) {
+            auto& state = GetHookState();
+            if (state.IsGdiActive() && !IsCurrentProcessWpfRuntime()) {
+                const LONG gen = state.GetCurrentGeneration();
+                if (HasActiveRuntimeWinUiFontSubstitution(gen)) {
+                    LastErrorGuard leGuard;
+                    ReentrancyGuard guard;
+                    PatchLogFontWForWinUiComponent(*plf, comp, gen);
+                }
+            }
+        }
+    }
+    return hr;
+}
+
 bool IsScriptTextOutHookInstalled() noexcept {
     return g_targetScriptTextOut != nullptr;
+}
+
+bool IsThemeSysFontHookInstalled() noexcept {
+    return g_targetGetThemeSysFont != nullptr;
 }
 
 bool InstallGdiHooks() {
@@ -3783,6 +3936,28 @@ bool InstallGdiHooks() {
         }
     }
 
+    // Hook Windows UI system font metric queries (NONCLIENTMETRICSW / ICONMETRICS / UxTheme TMT_*FONT)
+    if (HMODULE hUser = GetModuleHandleW(L"user32.dll")) {
+        if (!g_targetSystemParametersInfoW) {
+            CreateAndEnableHook(GetProcAddress(hUser, "SystemParametersInfoW"), &Hook_SystemParametersInfoW,
+                                reinterpret_cast<void**>(&g_origSystemParametersInfoW), g_targetSystemParametersInfoW);
+        }
+        if (!g_targetSystemParametersInfoA) {
+            CreateAndEnableHook(GetProcAddress(hUser, "SystemParametersInfoA"), &Hook_SystemParametersInfoA,
+                                reinterpret_cast<void**>(&g_origSystemParametersInfoA), g_targetSystemParametersInfoA);
+        }
+        if (!g_targetSystemParametersInfoForDpi) {
+            CreateAndEnableHook(GetProcAddress(hUser, "SystemParametersInfoForDpi"), &Hook_SystemParametersInfoForDpi,
+                                reinterpret_cast<void**>(&g_origSystemParametersInfoForDpi), g_targetSystemParametersInfoForDpi);
+        }
+    }
+    if (HMODULE hUx = GetModuleHandleW(L"uxtheme.dll")) {
+        if (!g_targetGetThemeSysFont) {
+            CreateAndEnableHook(GetProcAddress(hUx, "GetThemeSysFont"), &Hook_GetThemeSysFont,
+                                reinterpret_cast<void**>(&g_origGetThemeSysFont), g_targetGetThemeSysFont);
+        }
+    }
+
     return ok;
 }
 
@@ -3794,6 +3969,10 @@ void UninstallGdiHooks() {
             t = nullptr;
         }
     };
+    rem(g_targetGetThemeSysFont);
+    rem(g_targetSystemParametersInfoForDpi);
+    rem(g_targetSystemParametersInfoA);
+    rem(g_targetSystemParametersInfoW);
     rem(g_targetScriptFreeCache);
     rem(g_targetScriptPlaceOpenType);
     rem(g_targetScriptPlace);

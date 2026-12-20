@@ -1,6 +1,7 @@
 #include "titlebar_hook.h"
 #include "hook_state.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_font_sub.h"
 #include "../common/saeot_process_probe.h"
 #include "../engine/macos_color_emoji.h"
 
@@ -152,7 +153,8 @@ struct CachedCaptionFontMetrics {
 };
 std::mutex     g_themeMutex;
 CachedDwmTheme g_dwmTheme;
-std::unordered_map<UINT, CachedCaptionFontMetrics> g_captionMetricsCache;
+std::unordered_map<std::wstring, CachedCaptionFontMetrics> g_captionMetricsCache;
+std::unordered_map<std::wstring, uint64_t>                 g_customCaptionFaceCache;
 
 struct TitlebarOverlayState {
     HWND         overlayHwnd     = nullptr;
@@ -1524,10 +1526,66 @@ void DetachWindowAndCleanup(HWND hwnd) {
     UnhookThreadPair(unhookPair);
 }
 
-CachedCaptionFontMetrics GetNativeCaptionFontMetrics(UINT dpi, HDC memDC) {
+uint64_t EnsureCustomCaptionFontFace(HDC memDC, const std::wstring& faceName, bool isToolWindow) {
+    if (faceName.empty() || !memDC) return 0;
     {
         std::lock_guard<std::mutex> lock(g_themeMutex);
-        auto it = g_captionMetricsCache.find(dpi);
+        auto it = g_customCaptionFaceCache.find(faceName);
+        if (it != g_customCaptionFaceCache.end() && it->second != 0 && GetGlobalEngine().HasFace(it->second)) {
+            return it->second;
+        }
+    }
+
+    LOGFONTW lf{};
+    lf.lfHeight  = -16;
+    lf.lfWeight  = FW_NORMAL;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    lf.lfQuality = CLEARTYPE_QUALITY;
+    wcsncpy_s(lf.lfFaceName, faceName.c_str(), _TRUNCATE);
+    (void)isToolWindow;
+
+    HFONT hf = CreateFontIndirectW(&lf);
+    if (!hf) return 0;
+    HGDIOBJ oldF = SelectObject(memDC, hf);
+
+    uint64_t resolvedKey = 0;
+    // Try TTC collection tag ('ttcf') first so TrueType Collections load cleanly, else whole SFNT (0).
+    constexpr DWORD kTagTtcf = 0x66637474u;
+    DWORD tableTag = kTagTtcf;
+    DWORD byteCount = GetFontData(memDC, tableTag, 0, nullptr, 0);
+    if (byteCount == GDI_ERROR || byteCount == 0 || byteCount > 64u * 1024u * 1024u) {
+        tableTag = 0;
+        byteCount = GetFontData(memDC, 0, 0, nullptr, 0);
+    }
+    if (byteCount != GDI_ERROR && byteCount >= 128u && byteCount <= 64u * 1024u * 1024u) {
+        std::vector<uint8_t> bytes(byteCount);
+        if (GetFontData(memDC, tableTag, 0, bytes.data(), byteCount) == byteCount) {
+            uint8_t head54[54]{};
+            bool hasHead = (GetFontData(memDC, 0x64616568u /*'head'*/, 0, head54, sizeof(head54)) == sizeof(head54));
+            uint64_t key = ComputeFontKeyHash(faceName.c_str(), faceName.size() * sizeof(wchar_t), 0xCA971055ULL);
+            if (GetGlobalEngine().RegisterOrGetFaceFromMemory(
+                    key, bytes.data(), bytes.size(), (tableTag == kTagTtcf) ? -1 : 0,
+                    faceName.c_str(), false, false, hasHead ? head54 : nullptr)) {
+                resolvedKey = key;
+            }
+        }
+    }
+
+    SelectObject(memDC, oldF);
+    DeleteObject(hf);
+
+    if (resolvedKey != 0) {
+        std::lock_guard<std::mutex> lock(g_themeMutex);
+        g_customCaptionFaceCache[faceName] = resolvedKey;
+    }
+    return resolvedKey;
+}
+
+CachedCaptionFontMetrics GetNativeCaptionFontMetrics(UINT dpi, HDC memDC, bool isToolWindow, const std::wstring& overrideFace) {
+    const std::wstring cacheKey = std::to_wstring(dpi) + (isToolWindow ? L"|S|" : L"|N|") + overrideFace;
+    {
+        std::lock_guard<std::mutex> lock(g_themeMutex);
+        auto it = g_captionMetricsCache.find(cacheKey);
         if (it != g_captionMetricsCache.end()) {
             return it->second;
         }
@@ -1542,21 +1600,30 @@ CachedCaptionFontMetrics GetNativeCaptionFontMetrics(UINT dpi, HDC memDC) {
     NONCLIENTMETRICSW ncm{};
     ncm.cbSize = sizeof(ncm);
     bool haveNcm = false;
-    if (g_pSystemParametersInfoForDpi) {
-        haveNcm = (g_pSystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi) != FALSE);
-    }
-    if (!haveNcm) {
-        if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0) != FALSE) {
-            ncm.lfCaptionFont.lfHeight = -MulDiv(12, static_cast<int>(dpi), 96);
-            haveNcm = true;
+    {
+        ReentrancyGuard spiGuard;
+        if (g_pSystemParametersInfoForDpi) {
+            haveNcm = (g_pSystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi) != FALSE);
+        }
+        if (!haveNcm) {
+            if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0) != FALSE) {
+                ncm.lfCaptionFont.lfHeight   = -MulDiv(12, static_cast<int>(dpi), 96);
+                ncm.lfSmCaptionFont.lfHeight = -MulDiv(12, static_cast<int>(dpi), 96);
+                haveNcm = true;
+            }
         }
     }
 
     if (haveNcm && memDC) {
-        if (ncm.lfCaptionFont.lfHeight != 0) {
-            out.ppem = std::clamp(static_cast<float>(std::abs(ncm.lfCaptionFont.lfHeight)), 10.0f, 128.0f);
+        LOGFONTW capLf = isToolWindow ? ncm.lfSmCaptionFont : ncm.lfCaptionFont;
+        if (!overrideFace.empty() && overrideFace.size() < LF_FACESIZE) {
+            wcsncpy_s(capLf.lfFaceName, overrideFace.c_str(), _TRUNCATE);
+            capLf.lfCharSet = DEFAULT_CHARSET;
         }
-        HFONT hf = CreateFontIndirectW(&ncm.lfCaptionFont);
+        if (capLf.lfHeight != 0) {
+            out.ppem = std::clamp(static_cast<float>(std::abs(capLf.lfHeight)), 10.0f, 128.0f);
+        }
+        HFONT hf = CreateFontIndirectW(&capLf);
         if (hf) {
             HGDIOBJ oldF = SelectObject(memDC, hf);
             TEXTMETRICW tm{};
@@ -1572,12 +1639,12 @@ CachedCaptionFontMetrics GetNativeCaptionFontMetrics(UINT dpi, HDC memDC) {
 
     {
         std::lock_guard<std::mutex> lock(g_themeMutex);
-        g_captionMetricsCache[dpi] = out;
+        g_captionMetricsCache[cacheKey] = out;
     }
     return out;
 }
 
-bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::wstring& title, COLORREF fgColor) {
+bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::wstring& title, COLORREF fgColor, bool isToolWindow) {
     const int availW = rc.right - rc.left;
     const int h = rc.bottom - rc.top;
     if (availW <= 0 || h <= 0 || availW > 16384 || h > 384) return false;
@@ -1592,12 +1659,48 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         16384);
     const int w = std::max(1, std::min(availW, maxTextUpperW));
 
-    uint64_t faceKey = EnsureCaptionFontFace();
-    if (faceKey == 0) return false;
-
     HDC screenDC = GetDC(nullptr);
     HDC memDC = CreateCompatibleDC(screenDC);
     if (!memDC) {
+        if (screenDC) ReleaseDC(nullptr, screenDC);
+        return false;
+    }
+
+    // Resolve per-component Windows UI Titlebar font (Caption / SmallCaption) honoring the 3-tier priority chain:
+    //   1. Custom Font Group Rules > 2. Windows UI System Font Replacement > 3. Common Style
+    std::wstring subCaptionFace;
+    {
+        auto& hookSt = GetHookState();
+        const LONG gen = hookSt.GetCurrentGeneration();
+        if (HasActiveRuntimeWinUiFontSubstitution(gen)) {
+            NONCLIENTMETRICSW ncm{};
+            ncm.cbSize = sizeof(ncm);
+            std::wstring nativeFace = L"Segoe UI";
+            {
+                ReentrancyGuard spiGuard;
+                if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0)) {
+                    const LOGFONTW& nlf = isToolWindow ? ncm.lfSmCaptionFont : ncm.lfCaptionFont;
+                    std::wstring f(nlf.lfFaceName, wcsnlen(nlf.lfFaceName, LF_FACESIZE));
+                    if (!f.empty()) nativeFace = std::move(f);
+                }
+            }
+            const WinUiFontComponent comp = isToolWindow
+                ? WinUiFontComponent::SmallCaption
+                : WinUiFontComponent::Caption;
+            ResolveRuntimeWinUiComponentFont(comp, nativeFace.c_str(), gen, subCaptionFace);
+        }
+    }
+
+    uint64_t faceKey = 0;
+    if (!subCaptionFace.empty()) {
+        faceKey = EnsureCustomCaptionFontFace(memDC, subCaptionFace, isToolWindow);
+    }
+    if (faceKey == 0) {
+        faceKey = EnsureCaptionFontFace();
+        subCaptionFace.clear();
+    }
+    if (faceKey == 0) {
+        DeleteDC(memDC);
         if (screenDC) ReleaseDC(nullptr, screenDC);
         return false;
     }
@@ -1620,7 +1723,7 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         auto& engine = GetGlobalEngine();
         GetHookState().SyncEngineConfig();
 
-        const CachedCaptionFontMetrics capMet = GetNativeCaptionFontMetrics(static_cast<UINT>(effDpi), memDC);
+        const CachedCaptionFontMetrics capMet = GetNativeCaptionFontMetrics(static_cast<UINT>(effDpi), memDC, isToolWindow, subCaptionFace);
         const float ppem = capMet.ppem;
         // Match Windows 11 native DWM DrawThemeTextEx(DT_VCENTER) vertical centering to 0px across ALL DPIs:
         //   top = (h - tmHeight) / 2, baselineY = top + tmAscent
@@ -1972,7 +2075,8 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     }
 
     if (needRender) {
-        if (!RenderOverlayBitmap(overlayHwnd, capRc, dpi, title, fgColor)) {
+        const bool isToolWindow = ((exStyle & WS_EX_TOOLWINDOW) != 0);
+        if (!RenderOverlayBitmap(overlayHwnd, capRc, dpi, title, fgColor, isToolWindow)) {
             // Never hide the native DWM caption if layered surface rendering failed!
             {
                 std::lock_guard<std::mutex> lock(g_overlayMutex);
