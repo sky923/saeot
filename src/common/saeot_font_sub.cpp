@@ -108,12 +108,724 @@ void CollectAliasesForLower(const std::wstring& lower, std::vector<std::wstring>
 }
 
 // ============================================================================
-// Installed System Font Catalog (GDI EnumFontFamiliesExW + DirectWrite localized names)
+// Unicode Writing-System Region Taxonomy & Probe Tables
+// ============================================================================
+struct UnicodeRegionMeta {
+    FontUnicodeRegion region;
+    const wchar_t*    iniKey;
+    const wchar_t*    cliKey;
+    const char*       i18nKey;
+    const wchar_t*    sampleText;
+    const uint32_t*   probes;
+    size_t            probeCount;
+    size_t            minHits;
+};
+
+static constexpr uint32_t kProbeLatinBasic[] = {
+    'A','B','C','E','G','H','M','N','Q','R','W',
+    'a','b','c','e','g','h','m','n','q','r','w',
+    '0','1','2','3','4','5','6','7','8','9'
+};
+static constexpr uint32_t kProbeLatinExtended[] = {
+    0x00C0, 0x00C9, 0x00DC, 0x00D1, 0x00DF, 0x00C7, 0x00D8,
+    0x00E0, 0x00E9, 0x00FC, 0x00F1, 0x00E7, 0x00F8,
+    0x00C6, 0x00E6, 0x0152, 0x0153, 0x0141, 0x0142, 0x0160, 0x0161, 0x017D, 0x017E
+};
+static constexpr uint32_t kProbeVietnamese[] = {
+    0x0102, 0x0103, 0x0110, 0x0111, 0x01A0, 0x01A1, 0x01AF, 0x01B0,
+    0x1EA0, 0x1EA1, 0x1EA4, 0x1EA5, 0x1EC6, 0x1EC7, 0x1ECC, 0x1ECD,
+    0x1ED0, 0x1ED1, 0x1ED8, 0x1ED9, 0x1EDA, 0x1EDB, 0x1EE4, 0x1EE5,
+    0x1EE8, 0x1EE9, 0x1EF2, 0x1EF3
+};
+static constexpr uint32_t kProbeGreek[] = {
+    0x0391, 0x0392, 0x0393, 0x0394, 0x0395, 0x0398, 0x039B, 0x03A0, 0x03A3, 0x03A6, 0x03A8, 0x03A9,
+    0x03B1, 0x03B2, 0x03B3, 0x03B4, 0x03B5, 0x03B8, 0x03BB, 0x03BC, 0x03C0, 0x03C3, 0x03C6, 0x03C8, 0x03C9
+};
+static constexpr uint32_t kProbeCyrillic[] = {
+    0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417, 0x0418, 0x0419,
+    0x041A, 0x041C, 0x041F, 0x0424, 0x042F,
+    0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437, 0x0438, 0x0439,
+    0x043A, 0x043C, 0x043F, 0x0444, 0x044F
+};
+static constexpr uint32_t kProbeHebrew[] = {
+    0x05D0, 0x05D1, 0x05D2, 0x05D3, 0x05D4, 0x05D5, 0x05D6, 0x05D7, 0x05D8, 0x05D9, 0x05DB,
+    0x05DC, 0x05DE, 0x05E0, 0x05E1, 0x05E2, 0x05E4, 0x05E6, 0x05E7, 0x05E8, 0x05E9, 0x05EA
+};
+static constexpr uint32_t kProbeArabic[] = {
+    0x0627, 0x0628, 0x062A, 0x062B, 0x062C, 0x062D, 0x062E, 0x062F, 0x0630, 0x0631,
+    0x0632, 0x0633, 0x0634, 0x0635, 0x0636, 0x0637, 0x0638, 0x0639, 0x063A, 0x0641,
+    0x0642, 0x0643, 0x0644, 0x0645, 0x0646, 0x0647, 0x0648, 0x064A
+};
+static constexpr uint32_t kProbeThai[] = {
+    0x0E01, 0x0E02, 0x0E04, 0x0E07, 0x0E08, 0x0E0A, 0x0E0B, 0x0E14, 0x0E15, 0x0E16,
+    0x0E17, 0x0E19, 0x0E1A, 0x0E1B, 0x0E1C, 0x0E1E, 0x0E1F, 0x0E21, 0x0E22, 0x0E23,
+    0x0E25, 0x0E27, 0x0E2A, 0x0E2B, 0x0E2D, 0x0E2E, 0x0E30, 0x0E32, 0x0E40, 0x0E41
+};
+static constexpr uint32_t kProbeDevanagari[] = {
+    0x0905, 0x0906, 0x0907, 0x0908, 0x0909, 0x090A, 0x090F, 0x0915, 0x0916, 0x0917,
+    0x0918, 0x091A, 0x091C, 0x091F, 0x0921, 0x0924, 0x0925, 0x0926, 0x0928, 0x092A,
+    0x092C, 0x092E, 0x092F, 0x0930, 0x0932, 0x0935, 0x0936, 0x0938, 0x0939
+};
+static constexpr uint32_t kProbeHangul[] = {
+    0xAC00, 0xB098, 0xB2E4, 0xB77C, 0xB9C8, 0xBC14, 0xC0AC, 0xC544, 0xC790, 0xCC28,
+    0xCE74, 0xD0C0, 0xD30C, 0xD558, 0xD55C, 0xAE00, 0xB300, 0xBBFC, 0xAD6D, 0xC11C,
+    0xC6B8, 0xC815, 0xBCF4, 0xC2DC, 0xC2A4, 0xD15C
+};
+static constexpr uint32_t kProbeJapaneseKana[] = {
+    0x3042, 0x3044, 0x3046, 0x3048, 0x304A, 0x304B, 0x304D, 0x304F, 0x3051, 0x3053,
+    0x3055, 0x3057, 0x3059, 0x305B, 0x305D,
+    0x30A2, 0x30A4, 0x30A6, 0x30A8, 0x30AA, 0x30AB, 0x30AD, 0x30AF, 0x30B1, 0x30B3,
+    0x30B5, 0x30B7, 0x30B9, 0x30BB, 0x30BD
+};
+// Strictly Japanese Shinjitai / Kokuji (absent from Korean-only & SC-only fonts, present in JP fonts)
+static constexpr uint32_t kProbeCjkKanjiJp[] = {
+    0x8FBC, 0x50CD, 0x99C5, 0x685C, 0x5E83, 0x8AAD, 0x58F2, 0x6255,
+    0x5186, 0x697D, 0x89B3, 0x6C17, 0x9A13, 0x5263, 0x58F0, 0x9244
+};
+// Strictly Simplified Chinese Hanzi (absent from KR & JP fonts, present in SC fonts)
+static constexpr uint32_t kProbeCjkHanziSc[] = {
+    0x8FD9, 0x8BF4, 0x4E3A, 0x4EEC, 0x56FD, 0x53D1, 0x65F6, 0x6B22,
+    0x4F53, 0x4E66, 0x957F, 0x95E8, 0x95EE, 0x7535, 0x8F66, 0x9A6C
+};
+// Traditional Chinese & Korean Hanja
+static constexpr uint32_t kProbeCjkHanjaTc[] = {
+    0x570B, 0x5B78, 0x6F22, 0x8A9E, 0x9AD4, 0x9F8D, 0x66F8, 0x9577,
+    0x9580, 0x554F, 0x96FB, 0x8ECA, 0x99AC, 0x98A8, 0x96F2, 0x5C71
+};
+static constexpr uint32_t kProbeSymbolsPunct[] = {
+    0x2014, 0x2013, 0x2026, 0x2022, 0x00B7, 0x00B1, 0x00D7, 0x00F7,
+    0x00B0, 0x00A9, 0x00AE, 0x2122, 0x00A7, 0x00B6, 0x20AC, 0x00A3,
+    0x00A5, 0x2190, 0x2192, 0x2191, 0x2193
+};
+
+static constexpr UnicodeRegionMeta kUnicodeRegionMetas[kFontUnicodeRegionCount] = {
+    { FontUnicodeRegion::LatinBasic,    L"LatinBasic",    L"latin",      "gui.fontsub.region.latin_basic",    L"AaBb 123",                kProbeLatinBasic,    std::size(kProbeLatinBasic),    29 },
+    { FontUnicodeRegion::LatinExtended, L"LatinExtended", L"latin-ext",  "gui.fontsub.region.latin_ext",      L"\x00C0\x00C9\x00DC\x00D1\x00DF\x00E7\x00F8\x0142", kProbeLatinExtended, std::size(kProbeLatinExtended), 18 },
+    { FontUnicodeRegion::Vietnamese,    L"Vietnamese",    L"vietnamese", "gui.fontsub.region.vietnamese",     L"\x0102\x0110\x01A0\x01AF\x1EC7\x1ED9",             kProbeVietnamese,    std::size(kProbeVietnamese),    22 },
+    { FontUnicodeRegion::Greek,         L"Greek",         L"greek",      "gui.fontsub.region.greek",          L"\x0391\x0392\x0393\x0394\x03B1\x03B2\x03A9",       kProbeGreek,         std::size(kProbeGreek),         20 },
+    { FontUnicodeRegion::Cyrillic,      L"Cyrillic",      L"cyrillic",   "gui.fontsub.region.cyrillic",       L"\x0410\x0411\x0412\x0413\x0414\x044F",             kProbeCyrillic,      std::size(kProbeCyrillic),      24 },
+    { FontUnicodeRegion::Hebrew,        L"Hebrew",        L"hebrew",     "gui.fontsub.region.hebrew",         L"\x05D0\x05D1\x05D2\x05D3\x05D4",                   kProbeHebrew,        std::size(kProbeHebrew),        18 },
+    { FontUnicodeRegion::Arabic,        L"Arabic",        L"arabic",     "gui.fontsub.region.arabic",         L"\x0627\x0628\x062A\x062C\x062D",                   kProbeArabic,        std::size(kProbeArabic),        22 },
+    { FontUnicodeRegion::Thai,          L"Thai",          L"thai",       "gui.fontsub.region.thai",           L"\x0E01\x0E02\x0E04\x0E07\x0E08",                   kProbeThai,          std::size(kProbeThai),          24 },
+    { FontUnicodeRegion::Devanagari,    L"Devanagari",    L"devanagari", "gui.fontsub.region.devanagari",     L"\x0905\x0906\x0915\x0916\x0917",                   kProbeDevanagari,    std::size(kProbeDevanagari),    23 },
+    { FontUnicodeRegion::Hangul,        L"Hangul",        L"hangul",     "gui.fontsub.region.hangul",         L"\xAC00\xB098\xB2E4 \xD55C\xAE00",                  kProbeHangul,        std::size(kProbeHangul),        22 },
+    { FontUnicodeRegion::JapaneseKana,  L"JapaneseKana",  L"kana",       "gui.fontsub.region.jp_kana",        L"\x3042\x3044\x3046 \x30A2\x30A4\x30A6",            kProbeJapaneseKana,  std::size(kProbeJapaneseKana),  26 },
+    { FontUnicodeRegion::CjkKanjiJp,    L"CjkKanjiJp",    L"kanji-jp",   "gui.fontsub.region.cjk_jp",         L"\x8FBC\x50CD\x99C5\x685C\x5E83\x8AAD",             kProbeCjkKanjiJp,    std::size(kProbeCjkKanjiJp),    12 },
+    { FontUnicodeRegion::CjkHanziSc,    L"CjkHanziSc",    L"hanzi-sc",   "gui.fontsub.region.cjk_sc",         L"\x8FD9\x8BF4\x4E3A\x4EEC\x56FD\x53D1",             kProbeCjkHanziSc,    std::size(kProbeCjkHanziSc),    12 },
+    { FontUnicodeRegion::CjkHanjaTc,    L"CjkHanjaTc",    L"hanja-tc",   "gui.fontsub.region.cjk_tc",         L"\x570B\x5B78\x6F22\x8A9E\x9AD4\x9F8D",             kProbeCjkHanjaTc,    std::size(kProbeCjkHanjaTc),    12 },
+    { FontUnicodeRegion::SymbolsPunct,  L"SymbolsPunct",  L"symbols",    "gui.fontsub.region.symbols",        L"\x2014\x2026\x2022\x2192\x00B1\x00D7\x20AC",       kProbeSymbolsPunct,  std::size(kProbeSymbolsPunct),  15 },
+};
+
+// Strictly JP-only Shinjitai & Kokuji (sorted ascending for binary_search)
+static constexpr uint32_t kJpOnlyKanjiSorted[] = {
+    0x4E21, // 両
+    0x4E26, // 並
+    0x4E57, // 乗
+    0x4ECF, // 仏
+    0x4EEE, // 仮
+    0x4F1D, // 伝
+    0x4F75, // 併
+    0x4FA1, // 価
+    0x5024, // 値
+    0x50CD, // 働 (Kokuji)
+    0x5186, // 円
+    0x5263, // 剣
+    0x5302, // 匂 (Kokuji)
+    0x5358, // 単
+    0x54B2, // 咲
+    0x56E3, // 団
+    0x56F3, // 図
+    0x585A, // 塚
+    0x58F0, // 声
+    0x58F2, // 売
+    0x5909, // 変
+    0x5BFE, // 対
+    0x5C02, // 専
+    0x5C4A, // 届
+    0x5CE0, // 峠 (Kokuji)
+    0x5E2F, // 帯
+    0x5E81, // 庁
+    0x5E83, // 広
+    0x5EC3, // 廃
+    0x5F01, // 弁
+    0x5FB3, // 徳
+    0x60A9, // 悩
+    0x6226, // 戦
+    0x623B, // 戻
+    0x6255, // 払
+    0x629C, // 抜
+    0x629E, // 択
+    0x62DD, // 拝
+    0x633F, // 挿
+    0x635C, // 捜
+    0x63FA, // 揺
+    0x67A0, // 枠 (Kokuji)
+    0x685C, // 桜
+    0x697D, // 楽
+    0x69D8, // 様
+    0x6B8B, // 残
+    0x6BCE, // 毎
+    0x6C17, // 気
+    0x6CA2, // 沢
+    0x6D5C, // 浜
+    0x6D99, // 涙
+    0x6E7E, // 湾
+    0x6E80, // 満
+    0x6EDE, // 滞
+    0x6EDD, // 滝
+    0x702C, // 瀬
+    0x713C, // 焼
+    0x731F, // 猟
+    0x7551, // 畑 (Kokuji)
+    0x770C, // 県
+    0x7985, // 禅
+    0x7C8B, // 粋
+    0x7D75, // 絵
+    0x7DCF, // 総
+    0x7DD1, // 緑
+    0x7DF4, // 練
+    0x7E4A, // 繊
+    0x8074, // 聴
+    0x8133, // 脳
+    0x81D3, // 臓
+    0x8217, // 舗
+    0x8535, // 蔵
+    0x85AC, // 薬
+    0x89A7, // 覧
+    0x89B3, // 観
+    0x8A33, // 訳
+    0x8AAD, // 読
+    0x8B21, // 謡
+    0x8C4A, // 豊
+    0x8EE2, // 転
+    0x8FBA, // 辺
+    0x8FBB, // 辻 (Kokuji)
+    0x8FBC, // 込 (Kokuji)
+    0x9013, // 逓
+    0x9045, // 遅
+    0x9154, // 酔
+    0x9244, // 鉄
+    0x9332, // 録
+    0x93AE, // 鎮
+    0x95D8, // 闘
+    0x96A3, // 隣
+    0x96D1, // 雑
+    0x983C, // 頼
+    0x99C5, // 駅
+    0x9A12, // 騒
+    0x9A13, // 験
+    0x9AEA, // 髪
+    0x9ED9, // 黙
+    0x9F62, // 齢
+};
+
+// Standalone Simplified-Chinese-only Hanzi outside the 12 contiguous simplified radical blocks (sorted ascending)
+static constexpr uint32_t kScOnlyHanziSorted[] = {
+    0x4E1C, // 东
+    0x4E24, // 两
+    0x4E2A, // 个
+    0x4E3A, // 为
+    0x4E49, // 义
+    0x4E60, // 习
+    0x4E61, // 乡
+    0x4E66, // 书
+    0x4E70, // 买
+    0x4E8F, // 亏
+    0x4E9A, // 亚
+    0x4EA7, // 产
+    0x4EB2, // 亲
+    0x4EBF, // 亿
+    0x4EC5, // 仅
+    0x4ECE, // 从
+    0x4ED3, // 仓
+    0x4EEA, // 仪
+    0x4EEC, // 们
+    0x4F17, // 众
+    0x4F18, // 优
+    0x4F1A, // 会
+    0x4F1F, // 伟
+    0x4F20, // 传
+    0x4F24, // 伤
+    0x4F26, // 伦
+    0x4F2A, // 伪
+    0x4F53, // 体
+    0x4FA3, // 侣
+    0x4FA6, // 侦
+    0x4FA7, // 侧
+    0x4FA8, // 侨
+    0x4FE9, // 俩
+    0x4FED, // 俭
+    0x503A, // 债
+    0x50A8, // 储
+    0x5170, // 兰
+    0x5173, // 关
+    0x5174, // 兴
+    0x517B, // 养
+    0x519C, // 农
+    0x51AF, // 冯
+    0x51C0, // 净
+    0x51E0, // 几
+    0x51E4, // 凤
+    0x51ED, // 凭
+    0x51EF, // 凯
+    0x51FB, // 击
+    0x5212, // 划
+    0x5218, // 刘
+    0x5219, // 则
+    0x521A, // 刚
+    0x521B, // 创
+    0x5220, // 删
+    0x5251, // 剑
+    0x5267, // 剧
+    0x529D, // 劝
+    0x529E, // 办
+    0x52A8, // 动
+    0x534E, // 华
+    0x534F, // 协
+    0x5355, // 单
+    0x5356, // 卖
+    0x5362, // 卢
+    0x536B, // 卫
+    0x5382, // 厂
+    0x5385, // 厅
+    0x5386, // 历
+    0x5389, // 厉
+    0x538B, // 压
+    0x538C, // 厌
+    0x53BF, // 县
+    0x53D1, // 发
+    0x53D8, // 变
+    0x53E0, // 叠
+    0x542C, // 听
+    0x542F, // 启
+    0x5458, // 员
+    0x54CD, // 响
+    0x56FD, // 国
+    0x56FE, // 图
+    0x5706, // 圆
+    0x573A, // 场
+    0x574F, // 坏
+    0x5757, // 块
+    0x575A, // 坚
+    0x5904, // 处
+    0x5907, // 备
+    0x590D, // 复
+    0x5934, // 头
+    0x593A, // 夺
+    0x5956, // 奖
+    0x5986, // 妆
+    0x5987, // 妇
+    0x5988, // 妈
+    0x5B9E, // 实
+    0x5BA1, // 审
+    0x5BF9, // 对
+    0x5BFC, // 导
+    0x5C14, // 尔
+    0x5C18, // 尘
+    0x5C42, // 层
+    0x5C81, // 岁
+    0x5C9B, // 岛
+    0x5E01, // 币
+    0x5E08, // 师
+    0x5E10, // 帐
+    0x5E26, // 带
+    0x5E2E, // 帮
+    0x5E7F, // 广
+    0x5E86, // 庆
+    0x5E93, // 库
+    0x5E94, // 应
+    0x5F00, // 开
+    0x5F02, // 异
+    0x5F20, // 张
+    0x5F55, // 录
+    0x5FC6, // 忆
+    0x5FE7, // 忧
+    0x6000, // 怀
+    0x6001, // 态
+    0x603B, // 总
+    0x6218, // 战
+    0x6269, // 扩
+    0x626B, // 扫
+    0x626C, // 扬
+    0x6270, // 扰
+    0x62A4, // 护
+    0x62A5, // 报
+    0x6362, // 换
+    0x636E, // 据
+    0x65F6, // 时
+    0x673A, // 机
+    0x6743, // 权
+    0x6761, // 条
+    0x6784, // 构
+    0x6807, // 标
+    0x6811, // 树
+    0x6837, // 样
+    0x6B22, // 欢
+    0x6C49, // 汉
+    0x6C61, // 污
+    0x6C9F, // 沟
+    0x6D4E, // 济
+    0x70B9, // 点
+    0x70ED, // 热
+    0x7231, // 爱
+    0x7237, // 爷
+    0x727A, // 牺
+    0x73B0, // 现
+    0x7535, // 电
+    0x7545, // 畅
+    0x76D8, // 盘
+    0x786E, // 确
+    0x79BB, // 离
+    0x79CD, // 种
+    0x79EF, // 积
+    0x79F0, // 称
+    0x7A77, // 穷
+    0x7ADE, // 竞
+    0x7B14, // 笔
+    0x7B80, // 简
+    0x7C7B, // 类
+    0x7F51, // 网
+    0x8054, // 联
+    0x80DC, // 胜
+    0x8111, // 脑
+    0x827A, // 艺
+    0x8282, // 节
+    0x8303, // 范
+    0x836F, // 药
+    0x83B7, // 获
+    0x8425, // 营
+    0x84DD, // 蓝
+    0x867D, // 虽
+    0x8865, // 补
+    0x88C5, // 装
+    0x89C1, // 见
+    0x89C2, // 观
+    0x89C4, // 规
+    0x89C6, // 视
+    0x89C8, // 览
+    0x89C9, // 觉
+    0x8FB9, // 边
+    0x8FBE, // 达
+    0x8FC1, // 迁
+    0x8FC7, // 过
+    0x8FC8, // 迈
+    0x8FD0, // 运
+    0x8FD8, // 还
+    0x8FD9, // 这
+    0x8FDB, // 进
+    0x8FDC, // 远
+    0x8FDD, // 违
+    0x8FDE, // 连
+    0x8FDF, // 迟
+    0x9002, // 适
+    0x9009, // 选
+    0x900A, // 逊
+    0x9012, // 递
+    0x903B, // 逻
+    0x9057, // 遗
+    0x90AE, // 邮
+    0x90BB, // 邻
+    0x90D1, // 郑
+    0x961F, // 队
+    0x9633, // 阳
+    0x9634, // 阴
+    0x9635, // 阵
+    0x9636, // 阶
+    0x9645, // 际
+    0x9646, // 陆
+    0x9648, // 陈
+    0x9655, // 陕
+    0x9669, // 险
+    0x968F, // 随
+    0x9690, // 隐
+    0x96BE, // 难
+    0x97E6, // 韦
+    0x97E9, // 韩
+    0x98CE, // 风
+    0x98D8, // 飘
+    0x98DE, // 飞
+    0x9F50, // 齐
+    0x9F7F, // 齿
+    0x9F99, // 龙
+    0x9F9F, // 龟
+};
+
+bool IsJpSpecificKanjiCp(uint32_t cp) noexcept {
+    return std::binary_search(std::begin(kJpOnlyKanjiSorted), std::end(kJpOnlyKanjiSorted), cp);
+}
+
+bool IsScSpecificHanziCp(uint32_t cp) noexcept {
+    // 11 contiguous Unicode simplified-Chinese radical blocks (纟, 讠, 贝, 车, 钅, 门, 页, 饣, 马, 鱼, 鸟)
+    if ((cp >= 0x7EA0u && cp <= 0x7F35u) ||
+        (cp >= 0x8BA0u && cp <= 0x8C36u) ||
+        (cp >= 0x8D1Du && cp <= 0x8D63u) ||
+        (cp >= 0x8F66u && cp <= 0x8F9Bu) ||
+        (cp >= 0x9485u && cp <= 0x9577u) ||
+        (cp >= 0x95E8u && cp <= 0x961Au) ||
+        (cp >= 0x9875u && cp <= 0x98A7u) ||
+        (cp >= 0x9963u && cp <= 0x9995u) ||
+        (cp >= 0x9A6Cu && cp <= 0x9AA7u) ||
+        (cp >= 0x9C7Cu && cp <= 0x9CC7u) ||
+        (cp >= 0x9E1Fu && cp <= 0x9E73u) ||
+        cp == 0x957Fu) {
+        return true;
+    }
+    return std::binary_search(std::begin(kScOnlyHanziSorted), std::end(kScOnlyHanziSorted), cp);
+}
+
+FontUnicodeRegionMask ComputeDWriteFontRegionMask(IDWriteFont* font) {
+    if (!font) return 0u;
+    FontUnicodeRegionMask mask = 0u;
+    for (size_t i = 0; i < kFontUnicodeRegionCount; ++i) {
+        const auto& meta = kUnicodeRegionMetas[i];
+        size_t hits = 0;
+        const size_t maxMisses = meta.probeCount - meta.minHits;
+        size_t misses = 0;
+        for (size_t j = 0; j < meta.probeCount; ++j) {
+            BOOL exists = FALSE;
+            if (SUCCEEDED(font->HasCharacter(meta.probes[j], &exists)) && exists) {
+                ++hits;
+                if (hits >= meta.minHits) {
+                    mask |= FontRegionBit(meta.region);
+                    break;
+                }
+            } else {
+                ++misses;
+                if (misses > maxMisses) break;
+            }
+        }
+    }
+    return mask;
+}
+
+FontUnicodeRegionMask ComputeGdiFontRegionMask(HDC hdc, const std::wstring& faceName) {
+    if (!hdc || faceName.empty()) return 0u;
+    LOGFONTW lf{};
+    lf.lfHeight  = -16;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    lf.lfOutPrecision = OUT_TT_PRECIS;
+    wcsncpy_s(lf.lfFaceName, faceName.c_str(), _TRUNCATE);
+    HFONT hf = CreateFontIndirectW(&lf);
+    if (!hf) return 0u;
+
+    HGDIOBJ old = SelectObject(hdc, hf);
+    wchar_t actual[LF_FACESIZE]{};
+    FontUnicodeRegionMask mask = 0u;
+    if (GetTextFaceW(hdc, LF_FACESIZE, actual) > 0 && AreSameFontFamilyByAlias(actual, faceName)) {
+        for (size_t i = 0; i < kFontUnicodeRegionCount; ++i) {
+            const auto& meta = kUnicodeRegionMetas[i];
+            wchar_t buf[32]{};
+            WORD gids[32]{};
+            const size_t n = std::min<size_t>(meta.probeCount, 32u);
+            for (size_t j = 0; j < n; ++j) buf[j] = static_cast<wchar_t>(meta.probes[j]);
+            if (GetGlyphIndicesW(hdc, buf, static_cast<int>(n), gids, GGI_MARK_NONEXISTING_GLYPHS) != GDI_ERROR) {
+                size_t hits = 0;
+                for (size_t j = 0; j < n; ++j) {
+                    if (gids[j] != 0xFFFFu && gids[j] != 0u) ++hits;
+                }
+                if (hits >= meta.minHits) {
+                    mask |= FontRegionBit(meta.region);
+                }
+            }
+        }
+    }
+    SelectObject(hdc, old);
+    DeleteObject(hf);
+    return mask;
+}
+
+// Infers canonical Unicode coverage for well-known UNINSTALLED source fonts (e.g. Meiryo, Hiragino,
+// PingFang SC/TC, Apple SD Gothic Neo, Helvetica, SF Pro) so ComputeRuleMissingRegions still works
+// accurately even when the user specifies an uninstalled macOS/CJK font in a source font group!
+FontUnicodeRegionMask InferKnownUninstalledFontUnicodeRegions(const std::wstring& fontName) {
+    std::wstring low = ToLowerW(TrimFontName(fontName));
+    if (low.empty()) return 0u;
+
+    const FontUnicodeRegionMask baseLatin =
+        FontRegionBit(FontUnicodeRegion::LatinBasic) |
+        FontRegionBit(FontUnicodeRegion::LatinExtended) |
+        FontRegionBit(FontUnicodeRegion::SymbolsPunct);
+    const FontUnicodeRegionMask euroBase =
+        baseLatin |
+        FontRegionBit(FontUnicodeRegion::Greek) |
+        FontRegionBit(FontUnicodeRegion::Cyrillic);
+
+    // Japanese fonts
+    static constexpr const wchar_t* kJpSub[] = {
+        L"meiryo", L"メイリオ", L"메이리오", L"hiragino", L"yu gothic", L"yu mincho",
+        L"游ゴシック", L"游明朝", L"ms gothic", L"ms pgothic", L"ms ui gothic",
+        L"ms mincho", L"ms pmincho", L"ｍｓ ゴシック", L"ｍｓ ｐゴシック",
+        L"ｍｓ 明朝", L"ｍｓ ｐ明朝", L"biz ud", L"noto sans jp", L"noto serif jp",
+        L"noto sans cjk jp", L"source han sans jp", L"ipagothic", L"ipamincho",
+        L"osaka", L"tsukushi", L"kozuka", L"gen shin", L"ud digi kyokasho"
+    };
+    for (const wchar_t* s : kJpSub) {
+        if (low.find(s) != std::wstring::npos) {
+            return euroBase |
+                   FontRegionBit(FontUnicodeRegion::JapaneseKana) |
+                   FontRegionBit(FontUnicodeRegion::CjkKanjiJp) |
+                   FontRegionBit(FontUnicodeRegion::CjkHanjaTc);
+        }
+    }
+
+    // Simplified Chinese fonts
+    static constexpr const wchar_t* kScSub[] = {
+        L"pingfang sc", L"pingfang-sc", L"heiti sc", L"songti sc", L"kaiti sc",
+        L"microsoft yahei", L"微软雅黑", L"simsun", L"宋体", L"nsimsun", L"新宋体",
+        L"simhei", L"黑体", L"fangsong", L"kaiti", L"noto sans sc", L"noto serif sc",
+        L"noto sans cjk sc", L"source han sans sc", L"source han sans cn", L"dengxian"
+    };
+    for (const wchar_t* s : kScSub) {
+        if (low.find(s) != std::wstring::npos) {
+            return euroBase |
+                   FontRegionBit(FontUnicodeRegion::CjkHanziSc) |
+                   FontRegionBit(FontUnicodeRegion::CjkHanjaTc);
+        }
+    }
+
+    // Traditional Chinese fonts
+    static constexpr const wchar_t* kTcSub[] = {
+        L"pingfang tc", L"pingfang-tc", L"pingfang hk", L"heiti tc", L"songti tc",
+        L"microsoft jhenghei", L"微軟正黑體", L"mingliu", L"pmingliu", L"細明體", L"新細明體",
+        L"dfkai", L"biaukai", L"noto sans tc", L"noto serif tc", L"noto sans cjk tc",
+        L"source han sans tc", L"source han sans tw"
+    };
+    for (const wchar_t* s : kTcSub) {
+        if (low.find(s) != std::wstring::npos) {
+            return euroBase | FontRegionBit(FontUnicodeRegion::CjkHanjaTc);
+        }
+    }
+
+    // Korean fonts
+    static constexpr const wchar_t* kKrSub[] = {
+        L"apple sd gothic", L"애플산돌고딕", L"applemyungjo", L"애플명조",
+        L"pretendard", L"프리텐다드", L"malgun gothic", L"맑은 고딕",
+        L"nanum", L"나눔", L"gulim", L"굴림", L"dotum", L"돋움",
+        L"batang", L"바탕", L"gungsuh", L"궁서", L"noto sans kr", L"noto serif kr",
+        L"noto sans cjk kr", L"suit", L"spoqa", L"wanted sans", L"d2coding",
+        L"kopub", L"ridibatang", L"gowun", L"maruburi"
+    };
+    for (const wchar_t* s : kKrSub) {
+        if (low.find(s) != std::wstring::npos) {
+            return baseLatin |
+                   FontRegionBit(FontUnicodeRegion::Hangul) |
+                   FontRegionBit(FontUnicodeRegion::JapaneseKana) |
+                   FontRegionBit(FontUnicodeRegion::CjkHanjaTc);
+        }
+    }
+
+    // Script-specific non-CJK hints
+    FontUnicodeRegionMask extra = 0u;
+    if (low.find(L"hebrew") != std::wstring::npos || low.find(L"david") != std::wstring::npos ||
+        low.find(L"miriam") != std::wstring::npos || low.find(L"frank ruhl") != std::wstring::npos) {
+        extra |= FontRegionBit(FontUnicodeRegion::Hebrew);
+    }
+    if (low.find(L"arabic") != std::wstring::npos || low.find(L"naskh") != std::wstring::npos ||
+        low.find(L"amiri") != std::wstring::npos) {
+        extra |= FontRegionBit(FontUnicodeRegion::Arabic);
+    }
+    if (low.find(L"thai") != std::wstring::npos || low.find(L"leelawadee") != std::wstring::npos ||
+        low.find(L"angsana") != std::wstring::npos || low.find(L"sarabun") != std::wstring::npos) {
+        extra |= FontRegionBit(FontUnicodeRegion::Thai);
+    }
+    if (low.find(L"devanagari") != std::wstring::npos || low.find(L"nirmala") != std::wstring::npos ||
+        low.find(L"mangal") != std::wstring::npos) {
+        extra |= FontRegionBit(FontUnicodeRegion::Devanagari);
+    }
+    if (extra != 0u) {
+        return baseLatin | extra;
+    }
+
+    // Well-known Western/Apple/pan-European fonts
+    static constexpr const wchar_t* kWestSub[] = {
+        L"helvetica", L"sf pro", L"sf compact", L"sf mono", L"-apple-system", L"system-ui",
+        L"arial", L"segoe ui", L"roboto", L"inter", L"san francisco", L"lucida",
+        L"times", L"georgia", L"palatino", L"garamond", L"menlo", L"monaco", L"courier",
+        L"consolas", L"calibri", L"aptos", L"verdana", L"tahoma", L"open sans", L"lato",
+        L"source sans", L"ibm plex", L"ubuntu", L"dejavu", L"liberation", L"noto sans", L"noto serif",
+        L"sans-serif", L"serif", L"monospace"
+    };
+    for (const wchar_t* s : kWestSub) {
+        if (low.find(s) != std::wstring::npos) {
+            return euroBase;
+        }
+    }
+
+    return baseLatin;
+}
+
+// Returns the primary non-Latin script bit(s) for dedicated regional/foreign-script fonts
+// so Tier 3 Common Style never blindly hijacks e.g. Yu Gothic / Microsoft YaHei / Nirmala UI
+// into a replacement font that lacks that script (Tier 1 Custom Rules still allow explicit overrides).
+FontUnicodeRegionMask GetDedicatedNonLatinScriptRequirement(const std::wstring& fontName) {
+    std::wstring low = ToLowerW(TrimFontName(fontName));
+    if (low.empty()) return 0u;
+
+    static constexpr const wchar_t* kJpFaces[] = {
+        L"yu gothic", L"yu gothic ui", L"yu mincho", L"游ゴシック", L"游明朝",
+        L"meiryo", L"meiryo ui", L"メイリオ", L"메이리오",
+        L"ms gothic", L"ms pgothic", L"ms ui gothic", L"ms mincho", L"ms pmincho",
+        L"ｍｓ ゴシック", L"ｍｓ ｐゴシック", L"ｍｓ 明朝", L"ｍｓ ｐ明朝",
+        L"biz udgothic", L"biz udpgothic", L"biz udmincho", L"biz udpmincho",
+        L"ud digi kyokasho", L"hiragino", L"noto sans jp", L"noto serif jp",
+        L"noto sans cjk jp", L"source han sans jp", L"ipagothic", L"ipamincho"
+    };
+    for (const wchar_t* f : kJpFaces) {
+        if (low == f || low.rfind(std::wstring(f) + L" ", 0) == 0) {
+            return FontRegionBit(FontUnicodeRegion::JapaneseKana) | FontRegionBit(FontUnicodeRegion::CjkKanjiJp);
+        }
+    }
+
+    static constexpr const wchar_t* kScFaces[] = {
+        L"microsoft yahei", L"microsoft yahei ui", L"微软雅黑",
+        L"simsun", L"宋体", L"nsimsun", L"新宋体", L"simhei", L"黑体",
+        L"dengxian", L"fangsong", L"kaiti", L"pingfang sc", L"heiti sc", L"songti sc",
+        L"noto sans sc", L"noto serif sc", L"noto sans cjk sc", L"source han sans sc"
+    };
+    for (const wchar_t* f : kScFaces) {
+        if (low == f || low.rfind(std::wstring(f) + L" ", 0) == 0) {
+            return FontRegionBit(FontUnicodeRegion::CjkHanziSc);
+        }
+    }
+
+    static constexpr const wchar_t* kTcFaces[] = {
+        L"microsoft jhenghei", L"microsoft jhenghei ui", L"微軟正黑體",
+        L"mingliu", L"pmingliu", L"細明體", L"新細明體", L"dfkai-sb",
+        L"pingfang tc", L"heiti tc", L"songti tc",
+        L"noto sans tc", L"noto serif tc", L"noto sans cjk tc"
+    };
+    for (const wchar_t* f : kTcFaces) {
+        if (low == f || low.rfind(std::wstring(f) + L" ", 0) == 0) {
+            return FontRegionBit(FontUnicodeRegion::CjkHanjaTc);
+        }
+    }
+
+    if (low.find(L"leelawadee") != std::wstring::npos || low.find(L"angsana") != std::wstring::npos ||
+        low.find(L"cordia") != std::wstring::npos || low.find(L"browallia") != std::wstring::npos) {
+        return FontRegionBit(FontUnicodeRegion::Thai);
+    }
+    if (low.find(L"nirmala") != std::wstring::npos || low.find(L"mangal") != std::wstring::npos ||
+        low.find(L"aparajita") != std::wstring::npos || low.find(L"kokila") != std::wstring::npos) {
+        return FontRegionBit(FontUnicodeRegion::Devanagari);
+    }
+    if (low.find(L"arabic") != std::wstring::npos || low.find(L"sakkal") != std::wstring::npos) {
+        return FontRegionBit(FontUnicodeRegion::Arabic);
+    }
+    if (low.find(L"hebrew") != std::wstring::npos || low == L"david" || low == L"miriam" || low == L"frank ruhl") {
+        return FontRegionBit(FontUnicodeRegion::Hebrew);
+    }
+
+    return 0u;
+}
+
+// ============================================================================
+// Installed System Font Catalog (GDI EnumFontFamiliesExW + DirectWrite localized names & cmap regions)
 // ============================================================================
 struct InstalledFontCatalog {
     std::vector<std::wstring> displayNames;                  // Sorted deduplicated names for UI autocomplete
     std::unordered_map<std::wstring, std::wstring> lowerToCanonical; // lower(any localized/EN name) -> canonical name
     std::unordered_map<std::wstring, uint8_t>      lowerToPitchFam;  // lower -> GDI lfPitchAndFamily
+    std::unordered_map<std::wstring, FontUnicodeRegionMask> lowerToRegions; // lower -> cmap-verified Unicode region mask
     bool loaded = false;
 };
 
@@ -232,19 +944,87 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
                                             break;
                                         }
                                     }
+
+                                    // Compute live cmap-verified Unicode region coverage from the family's regular face
+                                    FontUnicodeRegionMask famMask = 0u;
+                                    IDWriteFont* repFont = nullptr;
+                                    if (FAILED(fam->GetFirstMatchingFont(
+                                            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &repFont)) || !repFont) {
+                                        if (fam->GetFontCount() > 0) {
+                                            fam->GetFont(0, &repFont);
+                                        }
+                                    }
+                                    if (repFont) {
+                                        famMask = ComputeDWriteFontRegionMask(repFont);
+                                        repFont->Release();
+                                    }
+
+                                    auto recordRegionMask = [&](const std::wstring& nameLower, FontUnicodeRegionMask m) {
+                                        if (nameLower.empty() || m == 0u) return;
+                                        auto it = cat.lowerToRegions.find(nameLower);
+                                        if (it == cat.lowerToRegions.end()) {
+                                            cat.lowerToRegions.emplace(nameLower, m);
+                                        } else {
+                                            it->second |= m;
+                                        }
+                                    };
+
                                     for (const auto& nm : allLocaleNames) {
                                         std::wstring low = ToLowerW(nm);
                                         if (cat.lowerToCanonical.find(low) == cat.lowerToCanonical.end()) {
                                             cat.lowerToCanonical.emplace(low, nm);
                                             cat.displayNames.push_back(nm);
                                         }
+                                        recordRegionMask(low, famMask);
                                     }
-                                    // Also ensure bilingual aliases resolve cleanly
+                                    // Also ensure bilingual aliases resolve cleanly and inherit famMask
                                     std::vector<std::wstring> extraAliases;
                                     CollectAliasesForLower(ToLowerW(canonical), extraAliases);
                                     for (const auto& al : extraAliases) {
                                         if (cat.lowerToCanonical.find(al) == cat.lowerToCanonical.end()) {
                                             cat.lowerToCanonical.emplace(al, canonical);
+                                        }
+                                        recordRegionMask(al, famMask);
+                                    }
+
+                                    // Propagate coverage to Win32 GDI sub-family face names (e.g. "Noto Sans KR Medium",
+                                    // "NanumSquare Bold", "Malgun Gothic Semilight", "Segoe UI Semibold")!
+                                    const UINT32 fontCount = fam->GetFontCount();
+                                    for (UINT32 fi = 0; fi < fontCount; ++fi) {
+                                        IDWriteFont* f = nullptr;
+                                        if (SUCCEEDED(fam->GetFont(fi, &f)) && f) {
+                                            IDWriteLocalizedStrings* win32Names = nullptr;
+                                            BOOL hasWin32 = FALSE;
+                                            if (SUCCEEDED(f->GetInformationalStrings(
+                                                    DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES, &win32Names, &hasWin32)) &&
+                                                hasWin32 && win32Names) {
+                                                FontUnicodeRegionMask subMask = famMask;
+                                                bool computedSub = false;
+                                                const UINT32 wc = win32Names->GetCount();
+                                                for (UINT32 wi = 0; wi < wc; ++wi) {
+                                                    UINT32 wlen = 0;
+                                                    if (SUCCEEDED(win32Names->GetStringLength(wi, &wlen)) && wlen > 0 && wlen < 128) {
+                                                        std::wstring wn(wlen + 1u, L'\0');
+                                                        if (SUCCEEDED(win32Names->GetString(wi, wn.data(), wlen + 1u))) {
+                                                            wn.resize(wlen);
+                                                            wn = TrimFontName(wn);
+                                                            if (!IsInternalOrHiddenFontName(wn)) {
+                                                                std::wstring wlow = ToLowerW(wn);
+                                                                if (cat.lowerToRegions.find(wlow) == cat.lowerToRegions.end()) {
+                                                                    if (!computedSub) {
+                                                                        FontUnicodeRegionMask m = ComputeDWriteFontRegionMask(f);
+                                                                        if (m != 0u) subMask = m;
+                                                                        computedSub = true;
+                                                                    }
+                                                                    recordRegionMask(wlow, subMask);
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                win32Names->Release();
+                                            }
+                                            f->Release();
                                         }
                                     }
                                 }
@@ -288,19 +1068,52 @@ void EnsureCatalogLoaded(bool forceRefresh) {
 
     AugmentCatalogWithDirectWriteLocalizedNames(fresh);
 
-    // Ensure every bilingual alias of any installed GDI font also maps in lowerToCanonical
+    // Ensure every bilingual alias of any installed GDI font also maps in lowerToCanonical & lowerToRegions
     std::vector<std::pair<std::wstring, std::wstring>> aliasAdds;
     for (const auto& kv : fresh.lowerToCanonical) {
         std::vector<std::wstring> als;
         CollectAliasesForLower(kv.first, als);
+        FontUnicodeRegionMask knownMask = 0u;
+        auto rit = fresh.lowerToRegions.find(kv.first);
+        if (rit != fresh.lowerToRegions.end()) knownMask = rit->second;
+        if (knownMask == 0u) {
+            auto cit = fresh.lowerToRegions.find(ToLowerW(kv.second));
+            if (cit != fresh.lowerToRegions.end()) knownMask = cit->second;
+        }
         for (const auto& a : als) {
             if (fresh.lowerToCanonical.find(a) == fresh.lowerToCanonical.end()) {
                 aliasAdds.emplace_back(a, kv.second);
+            }
+            if (knownMask != 0u && fresh.lowerToRegions.find(a) == fresh.lowerToRegions.end()) {
+                fresh.lowerToRegions.emplace(a, knownMask);
             }
         }
     }
     for (auto& p : aliasAdds) {
         fresh.lowerToCanonical.emplace(std::move(p.first), std::move(p.second));
+    }
+
+    // Fill any remaining GDI-only faces (e.g. non-DWrite or variant Win32 names) via verified GDI GetGlyphIndicesW
+    HDC gdiProbeDc = nullptr;
+    for (const auto& kv : fresh.lowerToCanonical) {
+        if (fresh.lowerToRegions.find(kv.first) != fresh.lowerToRegions.end()) continue;
+        std::wstring canonLow = ToLowerW(kv.second);
+        auto cit = fresh.lowerToRegions.find(canonLow);
+        if (cit != fresh.lowerToRegions.end()) {
+            fresh.lowerToRegions.emplace(kv.first, cit->second);
+            continue;
+        }
+        if (!gdiProbeDc) gdiProbeDc = CreateCompatibleDC(nullptr);
+        if (gdiProbeDc) {
+            FontUnicodeRegionMask m = ComputeGdiFontRegionMask(gdiProbeDc, kv.second);
+            if (m != 0u) {
+                fresh.lowerToRegions.emplace(kv.first, m);
+                fresh.lowerToRegions.emplace(canonLow, m);
+            }
+        }
+    }
+    if (gdiProbeDc) {
+        DeleteDC(gdiProbeDc);
     }
 
     // Deduplicate & sort displayNames case-insensitively
@@ -421,9 +1234,23 @@ std::string SerializeFontSubSettingsUtf8(const FontSubstitutionSettings& s) {
         const auto& r = s.rules[i];
         buf += L"\r\n[Rule" + std::to_wstring(i) + L"]\r\n";
         buf += L"Target=" + EscapeIniValue(r.target) + L"\r\n";
+        buf += L"FallbackToSystemDefault=" + std::wstring(r.fallbackToSystemDefault ? L"1" : L"0") + L"\r\n";
         buf += L"SourceCount=" + std::to_wstring(r.sources.size()) + L"\r\n";
         for (size_t j = 0; j < r.sources.size(); ++j) {
             buf += L"Source" + std::to_wstring(j) + L"=" + EscapeIniValue(r.sources[j]) + L"\r\n";
+        }
+        size_t rfOut = 0;
+        for (const auto& rf : r.regionFallbacks) {
+            const std::wstring cleanFont = EscapeIniValue(rf.font);
+            if (!cleanFont.empty()) ++rfOut;
+        }
+        buf += L"RegionFallbackCount=" + std::to_wstring(rfOut) + L"\r\n";
+        size_t rfIdx = 0;
+        for (const auto& rf : r.regionFallbacks) {
+            const std::wstring cleanFont = EscapeIniValue(rf.font);
+            if (cleanFont.empty()) continue;
+            buf += L"RegionFallback" + std::to_wstring(rfIdx++) + L"=" +
+                   std::wstring(FontUnicodeRegionToIniKey(rf.region)) + L"=" + cleanFont + L"\r\n";
         }
     }
     return WideToUtf8(buf);
@@ -504,6 +1331,19 @@ bool ParseFontSubSettingsUtf8(const std::string& raw, FontSubstitutionSettings& 
                 if (!rule) continue;
                 if (_wcsicmp(key.c_str(), L"Target") == 0) {
                     rule->target = val;
+                } else if (_wcsicmp(key.c_str(), L"FallbackToSystemDefault") == 0) {
+                    rule->fallbackToSystemDefault = !(val == L"0" || _wcsicmp(val.c_str(), L"false") == 0);
+                } else if (key.size() > 14 && _wcsnicmp(key.c_str(), L"RegionFallback", 14) == 0 &&
+                           _wcsicmp(key.c_str(), L"RegionFallbackCount") != 0) {
+                    const size_t sep = val.find(L'=');
+                    if (sep != std::wstring::npos) {
+                        std::wstring rKey = TrimFontName(val.substr(0, sep));
+                        std::wstring rFont = TrimFontName(val.substr(sep + 1));
+                        FontUnicodeRegion reg = FontUnicodeRegion::LatinBasic;
+                        if (!rFont.empty() && ParseFontUnicodeRegionKey(rKey, reg)) {
+                            rule->SetRegionFallbackFont(reg, rFont);
+                        }
+                    }
                 } else if (key.size() > 6 && _wcsnicmp(key.c_str(), L"Source", 6) == 0 &&
                            _wcsicmp(key.c_str(), L"SourceCount") != 0) {
                     wchar_t* sEnd = nullptr;
@@ -539,25 +1379,296 @@ bool ParseFontSubSettingsUtf8(const std::string& raw, FontSubstitutionSettings& 
 //   2. Windows UI System Font Replacement (middle)
 //   3. Common Style Font Replacement (lowest)
 // ============================================================================
+// Canonical equivalence-class key for circular-reference graph analysis (case-insensitive + bilingual alias aware,
+// e.g. "맑은 고딕" and "Malgun Gothic" always map to the exact same graph node, even for uninstalled names).
+std::wstring CanonicalGraphFontKey(const std::wstring& fontName) {
+    std::wstring trimmed = TrimFontName(fontName);
+    if (trimmed.empty() || IsFontExcludedFromSubstitution(trimmed)) return {};
+    std::wstring canon = ResolveCanonicalInstalledFontName(trimmed);
+    const std::wstring& base = canon.empty() ? trimmed : canon;
+    std::vector<std::wstring> aliases;
+    CollectAliasesForLower(ToLowerW(base), aliases);
+    if (aliases.empty()) return ToLowerW(base);
+    return *std::min_element(aliases.begin(), aliases.end());
+}
+
+FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSettings& settings) {
+    FontSubCycleReport report{};
+    const size_t n = settings.rules.size();
+    report.ruleTargetBlocked.assign(n, false);
+    if (n == 0) return report;
+
+    std::vector<std::wstring> ruleTargetDisp(n);
+    std::vector<std::wstring> ruleTargetKey(n);
+    for (size_t i = 0; i < n; ++i) {
+        ruleTargetDisp[i] = TrimFontName(settings.rules[i].target);
+        ruleTargetKey[i]  = CanonicalGraphFontKey(ruleTargetDisp[i]);
+    }
+
+    // First-rule-wins map from canonical source key -> owning rule index (matches CompileSettings semantics).
+    std::unordered_map<std::wstring, size_t> sourceKeyToRuleIdx;
+    sourceKeyToRuleIdx.reserve(n * 3u);
+
+    // Pass 1: Detect same-rule self-cycles (A -> A) and populate source ownership table.
+    for (size_t i = 0; i < n; ++i) {
+        const auto& r = settings.rules[i];
+        if (r.sources.empty()) continue;
+
+        size_t validSrcCount = 0;
+        size_t selfSrcCount  = 0;
+        std::wstring firstSelfDisp;
+
+        for (const auto& sRaw : r.sources) {
+            std::wstring sDisp = TrimFontName(sRaw);
+            std::wstring sKey  = CanonicalGraphFontKey(sDisp);
+            if (sKey.empty()) continue;
+            ++validSrcCount;
+
+            if (!ruleTargetKey[i].empty() && sKey == ruleTargetKey[i]) {
+                ++selfSrcCount;
+                if (firstSelfDisp.empty()) firstSelfDisp = sDisp;
+            }
+            if (sourceKeyToRuleIdx.find(sKey) == sourceKeyToRuleIdx.end()) {
+                sourceKeyToRuleIdx.emplace(sKey, i);
+            }
+        }
+
+        if (selfSrcCount > 0) {
+            FontSubCycleIssue iss{};
+            iss.kind            = FontSubCycleKind::SelfCycle;
+            iss.blocksAtRuntime = true;
+            iss.ruleIndex       = i;
+            iss.offendingFont   = ruleTargetDisp[i];
+            iss.cycleChainText  = firstSelfDisp + L" \u2192 " + ruleTargetDisp[i];
+            iss.involvedRuleIndices.push_back(i);
+            report.issues.push_back(std::move(iss));
+            if (validSrcCount > 0 && selfSrcCount == validSrcCount) {
+                report.ruleTargetBlocked[i] = true;
+            }
+        }
+    }
+
+    auto findMatchingSourceInRule = [&](size_t ruleIdx, const std::wstring& targetKey) -> std::wstring {
+        if (ruleIdx >= n) return {};
+        std::wstring firstNonEmpty;
+        for (const auto& sRaw : settings.rules[ruleIdx].sources) {
+            std::wstring sDisp = TrimFontName(sRaw);
+            if (sDisp.empty()) continue;
+            if (firstNonEmpty.empty()) firstNonEmpty = sDisp;
+            if (!targetKey.empty() && CanonicalGraphFontKey(sDisp) == targetKey) {
+                return sDisp;
+            }
+        }
+        return firstNonEmpty;
+    };
+
+    // Pass 2: Walk directed edges (rule[i].target -> rule[j] owning that font in sources) to detect:
+    //  - RuleCycle (cycle returns directly to rule i)
+    //  - LeadsIntoCycle (path enters a downstream cycle or pure self-cycle)
+    //  - ChainedTargetNotice (acyclic cross-rule chain A -> B -> C)
+    for (size_t i = 0; i < n; ++i) {
+        if (report.ruleTargetBlocked[i]) continue;
+        if (settings.rules[i].sources.empty() || ruleTargetKey[i].empty()) continue;
+
+        std::vector<size_t>       visitedRules;
+        std::vector<std::wstring> edgeTargets;
+        visitedRules.push_back(i);
+        edgeTargets.push_back(ruleTargetDisp[i]);
+
+        std::wstring curKey = ruleTargetKey[i];
+        bool foundCycle = false;
+        bool stoppedOnEmptyTarget = false;
+        size_t emptyTargetRuleIdx = 0;
+
+        for (size_t step = 0; step <= n + 1u; ++step) {
+            auto it = sourceKeyToRuleIdx.find(curKey);
+            if (it == sourceKeyToRuleIdx.end()) {
+                break;
+            }
+            const size_t nextIdx = it->second;
+
+            // If we hit rule i itself:
+            if (nextIdx == i) {
+                if (visitedRules.size() == 1u) {
+                    // Partial self-cycle (e.g. { Helvetica, Arial } -> Arial) was already reported in Pass 1.
+                    break;
+                }
+                const std::wstring entrySrc = findMatchingSourceInRule(i, curKey);
+                std::wstring chain = entrySrc;
+                for (const auto& e : edgeTargets) {
+                    chain += L" \u2192 " + e;
+                }
+                FontSubCycleIssue iss{};
+                iss.kind                = FontSubCycleKind::RuleCycle;
+                iss.blocksAtRuntime     = true;
+                iss.ruleIndex           = i;
+                iss.offendingFont       = ruleTargetDisp[i];
+                iss.cycleChainText      = std::move(chain);
+                iss.involvedRuleIndices = visitedRules;
+                report.issues.push_back(std::move(iss));
+                report.ruleTargetBlocked[i] = true;
+                foundCycle = true;
+                break;
+            }
+
+            // Did we re-enter an already visited downstream rule (lollipop / entry into cycle)?
+            auto visIt = std::find(visitedRules.begin(), visitedRules.end(), nextIdx);
+            if (visIt != visitedRules.end()) {
+                const std::wstring entrySrc = findMatchingSourceInRule(i, L"");
+                std::wstring chain = entrySrc;
+                for (const auto& e : edgeTargets) {
+                    chain += L" \u2192 " + e;
+                }
+                FontSubCycleIssue iss{};
+                iss.kind                = FontSubCycleKind::LeadsIntoCycle;
+                iss.blocksAtRuntime     = true;
+                iss.ruleIndex           = i;
+                iss.offendingFont       = ruleTargetDisp[i];
+                iss.cycleChainText      = std::move(chain);
+                iss.involvedRuleIndices = visitedRules;
+                report.issues.push_back(std::move(iss));
+                report.ruleTargetBlocked[i] = true;
+                foundCycle = true;
+                break;
+            }
+
+            // Downstream rule has an empty/excluded target (terminates at system default)
+            if (ruleTargetKey[nextIdx].empty()) {
+                stoppedOnEmptyTarget = true;
+                emptyTargetRuleIdx   = nextIdx;
+                visitedRules.push_back(nextIdx);
+                break;
+            }
+
+            visitedRules.push_back(nextIdx);
+            edgeTargets.push_back(ruleTargetDisp[nextIdx]);
+            curKey = ruleTargetKey[nextIdx];
+        }
+
+        if (!foundCycle && visitedRules.size() >= 2u) {
+            const std::wstring entrySrc = findMatchingSourceInRule(i, L"");
+            std::wstring chain = entrySrc;
+            for (const auto& e : edgeTargets) {
+                chain += L" \u2192 " + e;
+            }
+            if (stoppedOnEmptyTarget) {
+                chain += L" \u2192 (system default)";
+                (void)emptyTargetRuleIdx;
+            }
+            FontSubCycleIssue iss{};
+            iss.kind                = FontSubCycleKind::ChainedTargetNotice;
+            iss.blocksAtRuntime     = false;
+            iss.ruleIndex           = i;
+            iss.offendingFont       = ruleTargetDisp[i];
+            iss.cycleChainText      = std::move(chain);
+            iss.involvedRuleIndices = visitedRules;
+            report.issues.push_back(std::move(iss));
+        }
+    }
+
+    // Pass 3: Detect missing-region companion fallback self-loops and cross-rule cycles.
+    // Note: picking one of Rule i's OWN source fonts as a missing-region fallback for Rule i is intentional
+    // and safe (resolved under FontFallbackTlsGuard / ReentrancyGuard without re-substituting).
+    for (size_t i = 0; i < n; ++i) {
+        const auto& r = settings.rules[i];
+        if (r.regionFallbacks.empty()) continue;
+
+        for (const auto& rf : r.regionFallbacks) {
+            std::wstring fbDisp = TrimFontName(rf.font);
+            std::wstring fbKey  = CanonicalGraphFontKey(fbDisp);
+            if (fbKey.empty()) continue;
+
+            // 3A: Region fallback equals this rule's own target font (pointless self-loop)
+            if (!ruleTargetKey[i].empty() && fbKey == ruleTargetKey[i]) {
+                FontSubCycleIssue iss{};
+                iss.kind             = FontSubCycleKind::RegionFallbackSelf;
+                iss.blocksAtRuntime  = true;
+                iss.ruleIndex        = i;
+                iss.isRegionFallback = true;
+                iss.region           = rf.region;
+                iss.offendingFont    = fbDisp;
+                iss.cycleChainText   = ruleTargetDisp[i] + L" \u2192 " + fbDisp;
+                iss.involvedRuleIndices.push_back(i);
+                report.issues.push_back(std::move(iss));
+                continue;
+            }
+
+            // 3B: Region fallback matches another rule j != i that is cycle-blocked or loops back to rule i's target
+            auto it = sourceKeyToRuleIdx.find(fbKey);
+            if (it != sourceKeyToRuleIdx.end() && it->second != i) {
+                const size_t startJ = it->second;
+                bool cyclicFb = false;
+                std::vector<size_t> fbRules{ i };
+                std::wstring chain = (ruleTargetDisp[i].empty() ? fbDisp : (ruleTargetDisp[i] + L" [" + fbDisp + L"]"));
+
+                size_t curRule = startJ;
+                std::unordered_set<size_t> seen;
+                for (size_t step = 0; step <= n + 1u; ++step) {
+                    if (report.ruleTargetBlocked[curRule]) {
+                        fbRules.push_back(curRule);
+                        if (!ruleTargetDisp[curRule].empty()) chain += L" \u2192 " + ruleTargetDisp[curRule];
+                        cyclicFb = true;
+                        break;
+                    }
+                    if (!seen.insert(curRule).second) {
+                        cyclicFb = true;
+                        break;
+                    }
+                    fbRules.push_back(curRule);
+                    if (ruleTargetKey[curRule].empty()) break;
+                    chain += L" \u2192 " + ruleTargetDisp[curRule];
+                    if (!ruleTargetKey[i].empty() && ruleTargetKey[curRule] == ruleTargetKey[i]) {
+                        cyclicFb = true;
+                        break;
+                    }
+                    auto nxt = sourceKeyToRuleIdx.find(ruleTargetKey[curRule]);
+                    if (nxt == sourceKeyToRuleIdx.end()) break;
+                    curRule = nxt->second;
+                }
+
+                if (cyclicFb) {
+                    FontSubCycleIssue iss{};
+                    iss.kind                = FontSubCycleKind::RegionFallbackCycle;
+                    iss.blocksAtRuntime     = true;
+                    iss.ruleIndex           = i;
+                    iss.isRegionFallback    = true;
+                    iss.region              = rf.region;
+                    iss.offendingFont       = fbDisp;
+                    iss.cycleChainText      = std::move(chain);
+                    iss.involvedRuleIndices = std::move(fbRules);
+                    report.issues.push_back(std::move(iss));
+                }
+            }
+        }
+    }
+
+    return report;
+}
+
 struct CompiledCustomMatch {
-    std::wstring target;    // Canonical installed target (empty = explicit system default)
+    std::wstring target;         // Canonical installed target (empty = explicit system default / blocked)
     size_t       ruleIndex = 0;
+    bool         blockedByCycle = false;
 };
 
 struct CompiledSlotTarget {
-    bool         configuredAndInstalled = false; // True if user set an installed font (even if custom rule cleared it!)
-    std::wstring effectiveTarget;                // Final canonical target after 1st-priority Custom Rule override
+    bool                  configuredAndInstalled = false; // True if user set an installed font (even if custom rule cleared it!)
+    std::wstring          effectiveTarget;                // Final canonical target after 1st-priority Custom Rule override
+    FontUnicodeRegionMask effectiveTargetRegions = 0u;    // Live cmap-verified region mask of effectiveTarget
 };
 
 struct CompiledRuntimeFontSub {
     bool enabled = false;
     bool winUiEnabled = false;
     bool commonStyleEnabled = false;
+    FontSubCycleReport cycleReport;
     CompiledSlotTarget winUiSlots[kWinUiFontComponentCount];
     CompiledSlotTarget sansSlot;
     CompiledSlotTarget serifSlot;
     CompiledSlotTarget fixedSlot;
     std::unordered_map<std::wstring, CompiledCustomMatch> customSourceToTarget;
+    std::vector<RuntimeFontSubPolicy> customRulePolicies;       // Indexed by ruleIndex
+    std::unordered_map<std::wstring, size_t> customTargetToRuleIdx; // lower(target or alias) -> first active custom ruleIndex
     std::unordered_set<std::wstring> nativeSystemFacesLower; // OS native UI faces (e.g. Segoe UI, 맑은 고딕/Malgun Gothic, Yu Gothic UI)
     std::unordered_set<std::wstring> nativeDialogFacesLower; // Legacy Win32 dialog faces (MS Shell Dlg/2, Tahoma, MS Sans Serif, OS ShellDlg e.g. 굴림)
     bool hasAnyEffectiveRule = false;
@@ -618,6 +1729,7 @@ CompiledSlotTarget CompileTierSlotTarget(
             if (!m->target.empty()) {
                 slot.configuredAndInstalled = true;
                 slot.effectiveTarget = m->target;
+                slot.effectiveTargetRegions = GetInstalledFontUnicodeRegions(slot.effectiveTarget);
             }
         }
         return slot;
@@ -629,6 +1741,9 @@ CompiledSlotTarget CompileTierSlotTarget(
         slot.effectiveTarget = m->target; // May be redirected target OR empty (system default)
     } else {
         slot.effectiveTarget = canonical;
+    }
+    if (!slot.effectiveTarget.empty()) {
+        slot.effectiveTargetRegions = GetInstalledFontUnicodeRegions(slot.effectiveTarget);
     }
     return slot;
 }
@@ -642,34 +1757,130 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
         return compiled;
     }
 
-    // 1. Compile 1st-priority Custom Font Group Rules FIRST so Tier 2 & Tier 3 can resolve chained overrides!
+    // 1. Analyze circular references FIRST so any cyclic target / self-loop / cyclic region fallback
+    //    is strictly blocked and NEVER used during runtime rendering!
+    compiled->cycleReport = AnalyzeFontSubstitutionCyclesImpl(settings);
+
+    // Compile 1st-priority Custom Font Group Rules FIRST so Tier 2 & Tier 3 can resolve chained overrides!
     bool hasActiveCustomRule = false;
+    compiled->customRulePolicies.resize(settings.rules.size());
     for (size_t rIdx = 0; rIdx < settings.rules.size(); ++rIdx) {
         const auto& rule = settings.rules[rIdx];
         if (rule.sources.empty()) continue;
-        // If target font is empty or NOT installed on this system, record an explicit empty
-        // override for its source fonts so they ALWAYS keep their system default!
+
+        const bool ruleBlockedByCycle = compiled->cycleReport.IsRuleTargetBlocked(rIdx);
+
+        // If target font is empty, NOT installed on this system, or BLOCKED BY A CYCLE,
+        // record an explicit empty override for its source fonts so they ALWAYS keep system default!
         std::wstring canonicalTarget;
-        if (!rule.target.empty()) {
+        if (!ruleBlockedByCycle && !rule.target.empty()) {
             canonicalTarget = ResolveCanonicalInstalledFontName(rule.target);
             if (IsFontExcludedFromSubstitution(canonicalTarget)) {
                 canonicalTarget.clear();
             }
         }
+
+        RuntimeFontSubPolicy& pol = compiled->customRulePolicies[rIdx];
+        pol.hasPolicy               = !canonicalTarget.empty();
+        pol.fromCustomRule          = true;
+        pol.ruleIndex               = rIdx;
+        pol.targetFont              = canonicalTarget;
+        pol.fallbackToSystemDefault = rule.fallbackToSystemDefault;
+        pol.targetMask              = canonicalTarget.empty() ? 0u : GetInstalledFontUnicodeRegions(canonicalTarget);
+
         if (!canonicalTarget.empty()) {
             hasActiveCustomRule = true;
+
+            // Compile validated, cycle-free per-region companion fallback fonts
+            for (const auto& rf : rule.regionFallbacks) {
+                const size_t ri = static_cast<size_t>(rf.region);
+                if (ri >= kFontUnicodeRegionCount || rf.font.empty()) continue;
+                if (compiled->cycleReport.IsRegionFallbackBlocked(rIdx, rf.region)) {
+                    continue; // Strictly ignore self-loop / cyclic region fallback at runtime
+                }
+                std::wstring canonFb = ResolveCanonicalInstalledFontName(rf.font);
+                if (!canonFb.empty() && !IsFontExcludedFromSubstitution(canonFb)) {
+                    pol.regionFallbackFont[ri] = std::move(canonFb);
+                }
+            }
+
+            // Register reverse target lookup so DirectWrite MapCharacters can locate this rule
+            // even when baseFamilyName has already been substituted to canonicalTarget.
+            std::vector<std::wstring> tgtAliases;
+            CollectAliasesForLower(ToLowerW(canonicalTarget), tgtAliases);
+            for (const auto& al : tgtAliases) {
+                if (compiled->customTargetToRuleIdx.find(al) == compiled->customTargetToRuleIdx.end()) {
+                    compiled->customTargetToRuleIdx.emplace(al, rIdx);
+                }
+            }
         }
 
         for (const auto& srcRaw : rule.sources) {
             std::wstring src = TrimFontName(srcRaw);
             if (src.empty() || IsFontExcludedFromSubstitution(src)) continue;
+
+            const bool selfLoopSource = (!canonicalTarget.empty() && AreSameFontFamilyByAlias(src, canonicalTarget));
+            const std::wstring effectiveSrcTarget = selfLoopSource ? std::wstring{} : canonicalTarget;
+            const bool srcCycleBlocked = ruleBlockedByCycle || selfLoopSource;
+
+            pol.sourceUnionMask |= GetEffectiveSourceFontUnicodeRegions(src);
+            std::wstring canonSrc = ResolveCanonicalInstalledFontName(src);
+            if (!canonSrc.empty() && !AreSameFontFamilyByAlias(canonSrc, canonicalTarget)) {
+                bool dup = false;
+                for (const auto& existing : pol.originalInstalledSources) {
+                    if (AreSameFontFamilyByAlias(existing, canonSrc)) { dup = true; break; }
+                }
+                if (!dup) pol.originalInstalledSources.push_back(std::move(canonSrc));
+            }
+
             std::wstring srcLow = ToLowerW(src);
             std::vector<std::wstring> aliases;
             CollectAliasesForLower(srcLow, aliases);
             for (const auto& al : aliases) {
                 if (compiled->customSourceToTarget.find(al) == compiled->customSourceToTarget.end()) {
-                    compiled->customSourceToTarget.emplace(al, CompiledCustomMatch{ canonicalTarget, rIdx });
+                    compiled->customSourceToTarget.emplace(
+                        al, CompiledCustomMatch{ effectiveSrcTarget, rIdx, srcCycleBlocked });
                 }
+            }
+        }
+    }
+
+    // 1b. Deterministically flatten acyclic cross-rule chains (e.g. Rule #1 A -> B, Rule #2 B -> C => A -> C)
+    //     using a strict visited-set + bounded hop guard so GDI, DirectWrite & Titlebar all agree on the
+    //     final non-cyclic target and can never ping-pong or re-enter!
+    for (auto& kv : compiled->customSourceToTarget) {
+        if (kv.second.target.empty() || kv.second.blockedByCycle) continue;
+        std::unordered_set<size_t> visitedRuleIds;
+        visitedRuleIds.insert(kv.second.ruleIndex);
+        std::wstring curTarget = kv.second.target;
+        bool abortedCycle = false;
+
+        for (size_t hop = 0; hop < 16u; ++hop) {
+            const CompiledCustomMatch* nextM = LookupCustomRuleForFont(compiled->customSourceToTarget, curTarget);
+            if (!nextM) break;
+            if (nextM->blockedByCycle) {
+                abortedCycle = true;
+                break;
+            }
+            if (nextM->target.empty()) {
+                // Downstream rule explicitly holds this font at system default; stop cleanly at curTarget.
+                break;
+            }
+            if (!visitedRuleIds.insert(nextM->ruleIndex).second) {
+                abortedCycle = true;
+                break;
+            }
+            curTarget = nextM->target;
+        }
+        if (abortedCycle) {
+            kv.second.target.clear();
+            kv.second.blockedByCycle = true;
+        } else if (curTarget != kv.second.target) {
+            kv.second.target = curTarget;
+            if (kv.second.ruleIndex < compiled->customRulePolicies.size()) {
+                auto& pol = compiled->customRulePolicies[kv.second.ruleIndex];
+                pol.targetFont = curTarget;
+                pol.targetMask = GetInstalledFontUnicodeRegions(curTarget);
             }
         }
     }
@@ -858,8 +2069,10 @@ bool ResolveFromCompiled(
     const CompiledRuntimeFontSub& c,
     const std::wstring& requestedFont,
     uint8_t gdiPitchAndFamily,
-    std::wstring& outTargetFont)
+    std::wstring& outTargetFont,
+    RuntimeFontSubPolicy* outPolicy = nullptr)
 {
+    if (outPolicy) *outPolicy = RuntimeFontSubPolicy{};
     if (!c.enabled || !c.hasAnyEffectiveRule) return false;
 
     std::wstring req = TrimFontName(requestedFont);
@@ -876,6 +2089,9 @@ bool ResolveFromCompiled(
                 return false;
             }
             outTargetFont = it->second.target;
+            if (outPolicy && it->second.ruleIndex < c.customRulePolicies.size()) {
+                *outPolicy = c.customRulePolicies[it->second.ruleIndex];
+            }
             return true;
         }
     }
@@ -888,6 +2104,13 @@ bool ResolveFromCompiled(
                 return false;
             }
             outTargetFont = winSlot->effectiveTarget;
+            if (outPolicy) {
+                outPolicy->hasPolicy = true;
+                outPolicy->fromCustomRule = false;
+                outPolicy->targetFont = winSlot->effectiveTarget;
+                outPolicy->fallbackToSystemDefault = true;
+                outPolicy->targetMask = winSlot->effectiveTargetRegions;
+            }
             return true;
         }
     }
@@ -906,8 +2129,59 @@ bool ResolveFromCompiled(
             if (AreSameFontFamilyByAlias(slot->effectiveTarget, req)) {
                 return false;
             }
+            // Script-compatibility guard for Tier 3 Common Style:
+            // Never blindly hijack a dedicated regional script font (e.g. Yu Gothic / Meiryo / Microsoft YaHei /
+            // SimSun / Nirmala UI / Leelawadee UI) into a Common Style font that lacks that script!
+            // (Users who intentionally want to override a foreign script font can add a 1st-priority Custom Rule
+            // with full per-region companion fallback controls.)
+            const FontUnicodeRegionMask reqScript = GetDedicatedNonLatinScriptRequirement(req);
+            if (reqScript != 0u && slot->effectiveTargetRegions != 0u &&
+                (slot->effectiveTargetRegions & reqScript) != reqScript) {
+                return false;
+            }
             outTargetFont = slot->effectiveTarget;
+            if (outPolicy) {
+                outPolicy->hasPolicy = true;
+                outPolicy->fromCustomRule = false;
+                outPolicy->targetFont = slot->effectiveTarget;
+                outPolicy->fallbackToSystemDefault = true;
+                outPolicy->targetMask = slot->effectiveTargetRegions;
+            }
             return true;
+        }
+    }
+
+    return false;
+}
+
+bool LookupPolicyForBaseFamilyFromCompiled(
+    const CompiledRuntimeFontSub& c,
+    const std::wstring& baseFamilyName,
+    RuntimeFontSubPolicy& outPolicy)
+{
+    outPolicy = RuntimeFontSubPolicy{};
+    if (!c.enabled || !c.hasAnyEffectiveRule) return false;
+    std::wstring req = TrimFontName(baseFamilyName);
+    if (req.empty()) return false;
+    std::wstring reqLow = ToLowerW(req);
+
+    // 1. Direct match on a 1st-priority Custom Rule source font
+    if (!c.customSourceToTarget.empty()) {
+        auto it = c.customSourceToTarget.find(reqLow);
+        if (it != c.customSourceToTarget.end() &&
+            !it->second.target.empty() &&
+            it->second.ruleIndex < c.customRulePolicies.size()) {
+            outPolicy = c.customRulePolicies[it->second.ruleIndex];
+            return outPolicy.hasPolicy;
+        }
+    }
+
+    // 2. Reverse match on a 1st-priority Custom Rule target font (when baseFamilyName was already substituted!)
+    if (!c.customTargetToRuleIdx.empty()) {
+        auto it = c.customTargetToRuleIdx.find(reqLow);
+        if (it != c.customTargetToRuleIdx.end() && it->second < c.customRulePolicies.size()) {
+            outPolicy = c.customRulePolicies[it->second];
+            return outPolicy.hasPolicy;
         }
     }
 
@@ -1418,6 +2692,92 @@ bool ResolveWinUiComponentFontFromSettings(
     return ResolveWinUiComponentFromCompiled(*compiled, component, originalOsFont, outTargetFont);
 }
 
+FontSubCycleReport AnalyzeFontSubstitutionCycles(const FontSubstitutionSettings& settings) {
+    return AnalyzeFontSubstitutionCyclesImpl(settings);
+}
+
+FontSubTraceResult TraceFontSubstitutionFromSettings(
+    const FontSubstitutionSettings& settings,
+    const std::wstring& requestedFont,
+    uint8_t gdiPitchAndFamily)
+{
+    FontSubTraceResult res{};
+    res.requestedFont = TrimFontName(requestedFont);
+    if (res.requestedFont.empty()) return res;
+
+    res.isExcluded = IsFontExcludedFromSubstitution(res.requestedFont);
+    res.canonicalRequested = ResolveCanonicalInstalledFontName(res.requestedFont);
+    res.isInstalled = !res.canonicalRequested.empty();
+    res.genericStyle = ClassifyFontGenericStyle(res.requestedFont, gdiPitchAndFamily);
+    res.coveredRegions = res.isInstalled
+        ? GetInstalledFontUnicodeRegions(res.canonicalRequested)
+        : GetEffectiveSourceFontUnicodeRegions(res.requestedFont);
+    res.effectiveFont = res.isInstalled ? res.canonicalRequested : res.requestedFont;
+
+    auto compiled = CompileSettings(settings);
+    if (!compiled->enabled || res.isExcluded) return res;
+
+    const std::wstring reqLow = ToLowerW(res.requestedFont);
+
+    // Check Tier 1 first (including cycle-blocked custom matches!)
+    if (!compiled->customSourceToTarget.empty()) {
+        auto it = compiled->customSourceToTarget.find(reqLow);
+        if (it != compiled->customSourceToTarget.end()) {
+            res.matchedTier = 1;
+            res.matchedRuleIndex = it->second.ruleIndex;
+            if (it->second.blockedByCycle) {
+                res.blockedByCycle = true;
+                for (const auto& iss : compiled->cycleReport.issues) {
+                    if (iss.blocksAtRuntime && !iss.isRegionFallback && iss.ruleIndex == it->second.ruleIndex) {
+                        res.cycleChainText = iss.cycleChainText;
+                        break;
+                    }
+                }
+                return res;
+            }
+            if (!it->second.target.empty() && !AreSameFontFamilyByAlias(it->second.target, res.requestedFont)) {
+                res.substituted = true;
+                res.effectiveFont = it->second.target;
+                if (it->second.ruleIndex < compiled->customRulePolicies.size()) {
+                    res.policy = compiled->customRulePolicies[it->second.ruleIndex];
+                }
+            }
+            return res;
+        }
+    }
+
+    // Check Tier 2 (Windows UI direct faces)
+    if (compiled->winUiEnabled) {
+        const CompiledSlotTarget* winSlot = nullptr;
+        if (TryResolveWinUiDirectFace(*compiled, reqLow, winSlot) && winSlot) {
+            res.matchedTier = 2;
+            if (!winSlot->effectiveTarget.empty() && !AreSameFontFamilyByAlias(winSlot->effectiveTarget, res.requestedFont)) {
+                res.substituted = true;
+                res.effectiveFont = winSlot->effectiveTarget;
+                res.policy.hasPolicy = true;
+                res.policy.fromCustomRule = false;
+                res.policy.targetFont = winSlot->effectiveTarget;
+                res.policy.fallbackToSystemDefault = true;
+                res.policy.targetMask = winSlot->effectiveTargetRegions;
+            }
+            return res;
+        }
+    }
+
+    // Check Tier 3 (Common Style)
+    if (compiled->commonStyleEnabled) {
+        std::wstring outTgt;
+        RuntimeFontSubPolicy outPol{};
+        if (ResolveFromCompiled(*compiled, res.requestedFont, gdiPitchAndFamily, outTgt, &outPol)) {
+            res.matchedTier = 3;
+            res.substituted = true;
+            res.effectiveFont = outTgt;
+            res.policy = outPol;
+        }
+    }
+    return res;
+}
+
 FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
     const FontSubstitutionSettings& settings,
     const std::wstring* nativeFontsOverride)
@@ -1439,6 +2799,16 @@ FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
     FontSubstitutionSettings analysisCopy = settings;
     analysisCopy.enabled = true;
     auto compiled = CompileSettings(analysisCopy);
+    report.cycles = compiled->cycleReport;
+
+    auto findCycleChainForRule = [&](size_t ruleIdx) -> std::wstring {
+        for (const auto& iss : compiled->cycleReport.issues) {
+            if (iss.blocksAtRuntime && !iss.isRegionFallback && iss.ruleIndex == ruleIdx) {
+                return iss.cycleChainText;
+            }
+        }
+        return {};
+    };
 
     // 1. Analyze all 7 Windows UI System Font components (2nd priority vs 1st-priority Custom Rules)
     for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
@@ -1486,25 +2856,41 @@ FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
             // that is superseded by a 1st-priority Custom Rule directly matching the OS font.
             if (!res.configuredFont.empty()) {
                 FontPriorityAdjustment adj{};
-                adj.kind              = PriorityAdjustmentKind::SystemSourceOverriddenByCustom;
-                adj.ruleIndex         = directOsMatch->ruleIndex;
-                adj.configuredFont    = res.configuredFont;
-                adj.effectiveFont     = directOsMatch->target;
-                adj.conflictingSource = matchedOsFont;
-                adj.ruleTargetFont    = directOsMatch->target;
+                if (directOsMatch->blockedByCycle) {
+                    adj.kind              = PriorityAdjustmentKind::TargetBlockedByCycle;
+                    adj.ruleIndex         = directOsMatch->ruleIndex;
+                    adj.configuredFont    = res.configuredFont;
+                    adj.effectiveFont     = L"";
+                    adj.conflictingSource = findCycleChainForRule(directOsMatch->ruleIndex);
+                    if (adj.conflictingSource.empty()) adj.conflictingSource = matchedOsFont;
+                    adj.ruleTargetFont    = L"";
+                } else {
+                    adj.kind              = PriorityAdjustmentKind::SystemSourceOverriddenByCustom;
+                    adj.ruleIndex         = directOsMatch->ruleIndex;
+                    adj.configuredFont    = res.configuredFont;
+                    adj.effectiveFont     = directOsMatch->target;
+                    adj.conflictingSource = matchedOsFont;
+                    adj.ruleTargetFont    = directOsMatch->target;
+                }
                 res.adjustments.push_back(std::move(adj));
             }
         } else if (!res.configuredFont.empty()) {
             if (targetMatch) {
                 res.effectiveFont = targetMatch->target;
                 FontPriorityAdjustment adj{};
-                adj.kind = targetMatch->target.empty()
-                    ? PriorityAdjustmentKind::TargetClearedByCustomRule
-                    : PriorityAdjustmentKind::TargetRedirectedByCustomRule;
+                if (targetMatch->blockedByCycle) {
+                    adj.kind              = PriorityAdjustmentKind::TargetBlockedByCycle;
+                    adj.conflictingSource = findCycleChainForRule(targetMatch->ruleIndex);
+                    if (adj.conflictingSource.empty()) adj.conflictingSource = res.configuredFont;
+                } else {
+                    adj.kind = targetMatch->target.empty()
+                        ? PriorityAdjustmentKind::TargetClearedByCustomRule
+                        : PriorityAdjustmentKind::TargetRedirectedByCustomRule;
+                    adj.conflictingSource = res.configuredFont;
+                }
                 adj.ruleIndex         = targetMatch->ruleIndex;
                 adj.configuredFont    = res.configuredFont;
                 adj.effectiveFont     = targetMatch->target;
-                adj.conflictingSource = res.configuredFont;
                 adj.ruleTargetFont    = targetMatch->target;
                 res.adjustments.push_back(std::move(adj));
             } else if (!res.isUninstalled && !IsFontExcludedFromSubstitution(canonicalCfg)) {
@@ -1535,18 +2921,24 @@ FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
             : ResolveCanonicalInstalledFontName(res.configuredFont);
         res.isUninstalled = !res.configuredFont.empty() && canonicalCfg.empty();
 
-        // 2A: Configured Common Style representative font is itself redirected/cleared by a 1st-priority Custom Rule!
+        // 2A: Configured Common Style representative font is itself redirected/cleared/blocked by a 1st-priority Custom Rule!
         if (!res.configuredFont.empty()) {
             if (const CompiledCustomMatch* m = LookupCustomRuleForFont(compiled->customSourceToTarget, res.configuredFont, canonicalCfg)) {
                 res.effectiveFont = m->target;
                 FontPriorityAdjustment adj{};
-                adj.kind = m->target.empty()
-                    ? PriorityAdjustmentKind::TargetClearedByCustomRule
-                    : PriorityAdjustmentKind::TargetRedirectedByCustomRule;
+                if (m->blockedByCycle) {
+                    adj.kind              = PriorityAdjustmentKind::TargetBlockedByCycle;
+                    adj.conflictingSource = findCycleChainForRule(m->ruleIndex);
+                    if (adj.conflictingSource.empty()) adj.conflictingSource = res.configuredFont;
+                } else {
+                    adj.kind = m->target.empty()
+                        ? PriorityAdjustmentKind::TargetClearedByCustomRule
+                        : PriorityAdjustmentKind::TargetRedirectedByCustomRule;
+                    adj.conflictingSource = res.configuredFont;
+                }
                 adj.ruleIndex         = m->ruleIndex;
                 adj.configuredFont    = res.configuredFont;
                 adj.effectiveFont     = m->target;
-                adj.conflictingSource = res.configuredFont;
                 adj.ruleTargetFont    = m->target;
                 res.adjustments.push_back(std::move(adj));
             } else if (!res.isUninstalled && !IsFontExcludedFromSubstitution(canonicalCfg)) {
@@ -1700,6 +3092,333 @@ bool HasActiveRuntimeWinUiFontSubstitution(LONG currentGeneration) noexcept {
     }
 }
 
+const wchar_t* FontUnicodeRegionToIniKey(FontUnicodeRegion r) noexcept {
+    const size_t idx = static_cast<size_t>(r);
+    return (idx < kFontUnicodeRegionCount) ? kUnicodeRegionMetas[idx].iniKey : L"LatinBasic";
+}
+
+const wchar_t* FontUnicodeRegionToCliKey(FontUnicodeRegion r) noexcept {
+    const size_t idx = static_cast<size_t>(r);
+    return (idx < kFontUnicodeRegionCount) ? kUnicodeRegionMetas[idx].cliKey : L"latin";
+}
+
+bool ParseFontUnicodeRegionKey(const std::wstring& raw, FontUnicodeRegion& outRegion) noexcept {
+    try {
+        std::wstring k = ToLowerW(TrimFontName(raw));
+        if (k.empty()) return false;
+        for (size_t i = 0; i < kFontUnicodeRegionCount; ++i) {
+            const auto& m = kUnicodeRegionMetas[i];
+            if (_wcsicmp(k.c_str(), m.iniKey) == 0 || _wcsicmp(k.c_str(), m.cliKey) == 0) {
+                outRegion = m.region;
+                return true;
+            }
+        }
+        // Friendly shorthand aliases for CLI users
+        if (k == L"latinbasic" || k == L"ascii" || k == L"en") { outRegion = FontUnicodeRegion::LatinBasic; return true; }
+        if (k == L"latinextended" || k == L"latinext" || k == L"euro") { outRegion = FontUnicodeRegion::LatinExtended; return true; }
+        if (k == L"vi" || k == L"viet") { outRegion = FontUnicodeRegion::Vietnamese; return true; }
+        if (k == L"el" || k == L"gr") { outRegion = FontUnicodeRegion::Greek; return true; }
+        if (k == L"ru" || k == L"cyril") { outRegion = FontUnicodeRegion::Cyrillic; return true; }
+        if (k == L"he" || k == L"heb") { outRegion = FontUnicodeRegion::Hebrew; return true; }
+        if (k == L"ar" || k == L"arab") { outRegion = FontUnicodeRegion::Arabic; return true; }
+        if (k == L"th") { outRegion = FontUnicodeRegion::Thai; return true; }
+        if (k == L"hi" || k == L"deva" || k == L"hindi") { outRegion = FontUnicodeRegion::Devanagari; return true; }
+        if (k == L"ko" || k == L"kr" || k == L"korean") { outRegion = FontUnicodeRegion::Hangul; return true; }
+        if (k == L"jp-kana" || k == L"hiragana" || k == L"katakana") { outRegion = FontUnicodeRegion::JapaneseKana; return true; }
+        if (k == L"jp" || k == L"ja" || k == L"kanji" || k == L"cjk-jp" || k == L"jp-kanji") { outRegion = FontUnicodeRegion::CjkKanjiJp; return true; }
+        if (k == L"sc" || k == L"zh-cn" || k == L"zh-hans" || k == L"hanzi" || k == L"cjk-sc" || k == L"cn") { outRegion = FontUnicodeRegion::CjkHanziSc; return true; }
+        if (k == L"tc" || k == L"zh-tw" || k == L"zh-hant" || k == L"hanja" || k == L"cjk-tc" || k == L"tw") { outRegion = FontUnicodeRegion::CjkHanjaTc; return true; }
+        if (k == L"sym" || k == L"punct" || k == L"symbolspunct") { outRegion = FontUnicodeRegion::SymbolsPunct; return true; }
+        return false;
+    } catch (...) {
+        return false;
+    }
+}
+
+const wchar_t* GetFontUnicodeRegionSample(FontUnicodeRegion r) noexcept {
+    const size_t idx = static_cast<size_t>(r);
+    return (idx < kFontUnicodeRegionCount) ? kUnicodeRegionMetas[idx].sampleText : L"";
+}
+
+const char* GetFontUnicodeRegionI18nKey(FontUnicodeRegion r) noexcept {
+    const size_t idx = static_cast<size_t>(r);
+    return (idx < kFontUnicodeRegionCount) ? kUnicodeRegionMetas[idx].i18nKey : "gui.fontsub.region.latin_basic";
+}
+
+size_t GetCandidateRegionsForCodepoint(
+    uint32_t cp,
+    const wchar_t* localeName,
+    FontUnicodeRegion outRegions[3]) noexcept
+{
+    if (!outRegions) return 0;
+    // Ignore control / invisible format / variation selectors
+    if (cp < 0x20u || cp == 0x7Fu ||
+        (cp >= 0x200Bu && cp <= 0x200Fu) ||
+        (cp >= 0x202Au && cp <= 0x202Eu) ||
+        (cp >= 0x2060u && cp <= 0x2069u) ||
+        (cp >= 0xFE00u && cp <= 0xFE0Fu) ||
+        cp == 0xFEFFu) {
+        return 0;
+    }
+
+    if (cp >= 0x0020u && cp <= 0x007Eu) {
+        outRegions[0] = FontUnicodeRegion::LatinBasic;
+        return 1;
+    }
+    if ((cp >= 0x1EA0u && cp <= 0x1EF9u) ||
+        cp == 0x01A0u || cp == 0x01A1u || cp == 0x01AFu || cp == 0x01B0u) {
+        outRegions[0] = FontUnicodeRegion::Vietnamese;
+        return 1;
+    }
+    if (cp == 0x0102u || cp == 0x0103u || cp == 0x0110u || cp == 0x0111u) {
+        outRegions[0] = FontUnicodeRegion::Vietnamese;
+        outRegions[1] = FontUnicodeRegion::LatinExtended;
+        return 2;
+    }
+    if ((cp >= 0x00C0u && cp <= 0x00D6u) ||
+        (cp >= 0x00D8u && cp <= 0x00F6u) ||
+        (cp >= 0x00F8u && cp <= 0x024Fu) ||
+        (cp >= 0x1E00u && cp <= 0x1EFFu)) {
+        outRegions[0] = FontUnicodeRegion::LatinExtended;
+        return 1;
+    }
+    if ((cp >= 0x0370u && cp <= 0x03FFu) || (cp >= 0x1F00u && cp <= 0x1FFFu)) {
+        outRegions[0] = FontUnicodeRegion::Greek;
+        return 1;
+    }
+    if ((cp >= 0x0400u && cp <= 0x052Fu) ||
+        (cp >= 0x2DE0u && cp <= 0x2DFFu) ||
+        (cp >= 0xA640u && cp <= 0xA69Fu)) {
+        outRegions[0] = FontUnicodeRegion::Cyrillic;
+        return 1;
+    }
+    if ((cp >= 0x0590u && cp <= 0x05FFu) || (cp >= 0xFB1Du && cp <= 0xFB4Fu)) {
+        outRegions[0] = FontUnicodeRegion::Hebrew;
+        return 1;
+    }
+    if ((cp >= 0x0600u && cp <= 0x06FFu) ||
+        (cp >= 0x0750u && cp <= 0x077Fu) ||
+        (cp >= 0x08A0u && cp <= 0x08FFu) ||
+        (cp >= 0xFB50u && cp <= 0xFDFFu) ||
+        (cp >= 0xFE70u && cp <= 0xFEFFu)) {
+        outRegions[0] = FontUnicodeRegion::Arabic;
+        return 1;
+    }
+    if ((cp >= 0x0900u && cp <= 0x097Fu) || (cp >= 0xA8E0u && cp <= 0xA8FFu)) {
+        outRegions[0] = FontUnicodeRegion::Devanagari;
+        return 1;
+    }
+    if (cp >= 0x0E00u && cp <= 0x0E7Fu) {
+        outRegions[0] = FontUnicodeRegion::Thai;
+        return 1;
+    }
+    if ((cp >= 0x1100u && cp <= 0x11FFu) ||
+        (cp >= 0x3130u && cp <= 0x318Fu) ||
+        (cp >= 0xA960u && cp <= 0xA97Fu) ||
+        (cp >= 0xAC00u && cp <= 0xD7FFu)) {
+        outRegions[0] = FontUnicodeRegion::Hangul;
+        return 1;
+    }
+    if ((cp >= 0x3040u && cp <= 0x30FFu) ||
+        (cp >= 0x31F0u && cp <= 0x31FFu) ||
+        (cp >= 0xFF65u && cp <= 0xFF9Fu) ||
+        (cp >= 0x1B000u && cp <= 0x1B16Fu)) {
+        outRegions[0] = FontUnicodeRegion::JapaneseKana;
+        return 1;
+    }
+    if ((cp >= 0x3400u && cp <= 0x4DBFu) ||
+        (cp >= 0x4E00u && cp <= 0x9FFFu) ||
+        (cp >= 0xF900u && cp <= 0xFAFFu) ||
+        (cp >= 0x20000u && cp <= 0x2FA1Fu)) {
+        if (IsJpSpecificKanjiCp(cp)) {
+            outRegions[0] = FontUnicodeRegion::CjkKanjiJp;
+            return 1;
+        }
+        if (IsScSpecificHanziCp(cp)) {
+            outRegions[0] = FontUnicodeRegion::CjkHanziSc;
+            return 1;
+        }
+        if (localeName && localeName[0] != L'\0') {
+            if (_wcsnicmp(localeName, L"ja", 2) == 0) {
+                outRegions[0] = FontUnicodeRegion::CjkKanjiJp;
+                outRegions[1] = FontUnicodeRegion::CjkHanjaTc;
+                outRegions[2] = FontUnicodeRegion::CjkHanziSc;
+                return 3;
+            }
+            if (_wcsnicmp(localeName, L"zh-cn", 5) == 0 ||
+                _wcsnicmp(localeName, L"zh-sg", 5) == 0 ||
+                _wcsnicmp(localeName, L"zh-hans", 7) == 0) {
+                outRegions[0] = FontUnicodeRegion::CjkHanziSc;
+                outRegions[1] = FontUnicodeRegion::CjkHanjaTc;
+                outRegions[2] = FontUnicodeRegion::CjkKanjiJp;
+                return 3;
+            }
+        }
+        outRegions[0] = FontUnicodeRegion::CjkHanjaTc;
+        outRegions[1] = FontUnicodeRegion::CjkKanjiJp;
+        outRegions[2] = FontUnicodeRegion::CjkHanziSc;
+        return 3;
+    }
+    if ((cp >= 0x00A0u && cp <= 0x00BFu) || cp == 0x00D7u || cp == 0x00F7u ||
+        (cp >= 0x2000u && cp <= 0x20CFu) ||
+        (cp >= 0x2100u && cp <= 0x27BFu) ||
+        (cp >= 0x2900u && cp <= 0x2BFFu) ||
+        (cp >= 0x3000u && cp <= 0x303Fu) ||
+        (cp >= 0xFE10u && cp <= 0xFE6Fu) ||
+        (cp >= 0xFF01u && cp <= 0xFF64u) ||
+        (cp >= 0xFFE0u && cp <= 0xFFEEu)) {
+        outRegions[0] = FontUnicodeRegion::SymbolsPunct;
+        return 1;
+    }
+
+    return 0;
+}
+
+std::vector<FontUnicodeCodepointRange> GetFontUnicodeRegionRanges(FontUnicodeRegion r) {
+    switch (r) {
+        case FontUnicodeRegion::LatinBasic:
+            return { { 0x0020u, 0x007Eu } };
+        case FontUnicodeRegion::LatinExtended:
+            return { { 0x00C0u, 0x00D6u }, { 0x00D8u, 0x00F6u }, { 0x00F8u, 0x024Fu }, { 0x1E00u, 0x1E9Fu } };
+        case FontUnicodeRegion::Vietnamese:
+            return { { 0x0102u, 0x0103u }, { 0x0110u, 0x0111u }, { 0x01A0u, 0x01A1u }, { 0x01AFu, 0x01B0u }, { 0x1EA0u, 0x1EF9u } };
+        case FontUnicodeRegion::Greek:
+            return { { 0x0370u, 0x03FFu }, { 0x1F00u, 0x1FFFu } };
+        case FontUnicodeRegion::Cyrillic:
+            return { { 0x0400u, 0x052Fu }, { 0x2DE0u, 0x2DFFu }, { 0xA640u, 0xA69Fu } };
+        case FontUnicodeRegion::Hebrew:
+            return { { 0x0590u, 0x05FFu }, { 0xFB1Du, 0xFB4Fu } };
+        case FontUnicodeRegion::Arabic:
+            return { { 0x0600u, 0x06FFu }, { 0x0750u, 0x077Fu }, { 0x08A0u, 0x08FFu }, { 0xFB50u, 0xFDFFu }, { 0xFE70u, 0xFEFFu } };
+        case FontUnicodeRegion::Thai:
+            return { { 0x0E00u, 0x0E7Fu } };
+        case FontUnicodeRegion::Devanagari:
+            return { { 0x0900u, 0x097Fu }, { 0xA8E0u, 0xA8FFu } };
+        case FontUnicodeRegion::Hangul:
+            return { { 0x1100u, 0x11FFu }, { 0x3130u, 0x318Fu }, { 0xA960u, 0xA97Fu }, { 0xAC00u, 0xD7FFu } };
+        case FontUnicodeRegion::JapaneseKana:
+            return { { 0x3040u, 0x30FFu }, { 0x31F0u, 0x31FFu }, { 0xFF65u, 0xFF9Fu } };
+        case FontUnicodeRegion::CjkKanjiJp:
+        case FontUnicodeRegion::CjkHanziSc:
+        case FontUnicodeRegion::CjkHanjaTc:
+            return { { 0x3400u, 0x4DBFu }, { 0x4E00u, 0x9FFFu }, { 0xF900u, 0xFAFFu }, { 0x20000u, 0x2FA1Fu } };
+        case FontUnicodeRegion::SymbolsPunct:
+            return { { 0x00A0u, 0x00BFu }, { 0x00D7u, 0x00D7u }, { 0x00F7u, 0x00F7u },
+                     { 0x2000u, 0x20CFu }, { 0x2100u, 0x27BFu }, { 0x3000u, 0x303Fu },
+                     { 0xFF01u, 0xFF64u }, { 0xFFE0u, 0xFFEEu } };
+        default:
+            return {};
+    }
+}
+
+FontUnicodeRegionMask GetInstalledFontUnicodeRegions(const std::wstring& fontName) {
+    std::wstring trimmed = TrimFontName(fontName);
+    if (trimmed.empty() || IsInternalOrHiddenFontName(trimmed)) return 0u;
+    EnsureCatalogLoaded(false);
+    std::wstring low = ToLowerW(trimmed);
+    std::lock_guard<std::mutex> lock(g_catalogMutex);
+    auto it = g_catalog.lowerToRegions.find(low);
+    if (it != g_catalog.lowerToRegions.end()) return it->second;
+    auto cit = g_catalog.lowerToCanonical.find(low);
+    if (cit != g_catalog.lowerToCanonical.end()) {
+        auto rit = g_catalog.lowerToRegions.find(ToLowerW(cit->second));
+        if (rit != g_catalog.lowerToRegions.end()) return rit->second;
+    }
+    return 0u;
+}
+
+FontUnicodeRegionMask GetEffectiveSourceFontUnicodeRegions(const std::wstring& fontName) {
+    std::wstring trimmed = TrimFontName(fontName);
+    if (trimmed.empty()) return 0u;
+    FontUnicodeRegionMask installedMask = GetInstalledFontUnicodeRegions(trimmed);
+    if (installedMask != 0u) return installedMask;
+    return InferKnownUninstalledFontUnicodeRegions(trimmed);
+}
+
+FontUnicodeRegionMask ComputeRuleMissingRegions(const FontSubstitutionRule& rule) {
+    if (rule.sources.empty() || rule.target.empty()) return 0u;
+    std::wstring canonicalTarget = ResolveCanonicalInstalledFontName(rule.target);
+    if (canonicalTarget.empty() || IsFontExcludedFromSubstitution(canonicalTarget)) return 0u;
+
+    const FontUnicodeRegionMask targetMask = GetInstalledFontUnicodeRegions(canonicalTarget);
+    if (targetMask == 0u) return 0u;
+
+    FontUnicodeRegionMask sourceUnion = 0u;
+    for (const auto& src : rule.sources) {
+        std::wstring tr = TrimFontName(src);
+        if (tr.empty() || IsFontExcludedFromSubstitution(tr)) continue;
+        sourceUnion |= GetEffectiveSourceFontUnicodeRegions(tr);
+    }
+    return sourceUnion & ~targetMask;
+}
+
+bool DoesInstalledFontCoverRegion(const std::wstring& fontName, FontUnicodeRegion region) {
+    const FontUnicodeRegionMask bit = FontRegionBit(region);
+    if (bit == 0u) return false;
+    return (GetInstalledFontUnicodeRegions(fontName) & bit) != 0u;
+}
+
+std::vector<std::wstring> EnumerateInstalledSystemFontsForRegion(FontUnicodeRegion region, bool forceRefresh) {
+    EnsureCatalogLoaded(forceRefresh);
+    const FontUnicodeRegionMask bit = FontRegionBit(region);
+    if (bit == 0u) return {};
+
+    std::lock_guard<std::mutex> lock(g_catalogMutex);
+    std::vector<std::wstring> out;
+    out.reserve(64);
+    for (const auto& nm : g_catalog.displayNames) {
+        if (IsFontExcludedFromSubstitution(nm)) continue;
+        auto it = g_catalog.lowerToRegions.find(ToLowerW(nm));
+        if (it != g_catalog.lowerToRegions.end() && (it->second & bit) != 0u) {
+            out.push_back(nm);
+        }
+    }
+    return out;
+}
+
+std::vector<std::wstring> SearchInstalledSystemFontsForRegion(
+    FontUnicodeRegion region,
+    const std::wstring& query,
+    size_t maxResults)
+{
+    std::vector<std::wstring> names = EnumerateInstalledSystemFontsForRegion(region, false);
+    std::wstring q = ToLowerW(TrimFontName(query));
+    if (q.empty()) {
+        if (maxResults > 0 && names.size() > maxResults) names.resize(maxResults);
+        return names;
+    }
+
+    std::vector<std::wstring> exact;
+    std::vector<std::wstring> prefix;
+    std::vector<std::wstring> contains;
+
+    for (const auto& nm : names) {
+        std::wstring low = ToLowerW(nm);
+        if (low == q) {
+            exact.push_back(nm);
+        } else if (low.rfind(q, 0) == 0) {
+            prefix.push_back(nm);
+        } else if (low.find(q) != std::wstring::npos) {
+            contains.push_back(nm);
+        }
+    }
+
+    std::vector<std::wstring> out;
+    const size_t total = exact.size() + prefix.size() + contains.size();
+    const size_t limit = (maxResults > 0) ? std::min(maxResults, total) : total;
+    out.reserve(limit);
+    auto appendUpTo = [&](const std::vector<std::wstring>& src) {
+        for (const auto& s : src) {
+            if (out.size() >= limit) return;
+            out.push_back(s);
+        }
+    };
+    appendUpTo(exact);
+    appendUpTo(prefix);
+    appendUpTo(contains);
+    return out;
+}
+
 bool ResolveRuntimeFontSubstitution(
     const wchar_t* requestedFont,
     uint8_t gdiPitchAndFamily,
@@ -1713,6 +3432,38 @@ bool ResolveRuntimeFontSubstitution(
     auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
     if (!compiled || !compiled->hasAnyEffectiveRule) return false;
     return ResolveFromCompiled(*compiled, std::wstring(requestedFont), gdiPitchAndFamily, outTargetFont);
+}
+
+bool ResolveRuntimeFontSubstitutionWithPolicy(
+    const wchar_t* requestedFont,
+    uint8_t gdiPitchAndFamily,
+    LONG currentGeneration,
+    RuntimeFontSubPolicy& outPolicy)
+{
+    outPolicy = RuntimeFontSubPolicy{};
+    if (!requestedFont || requestedFont[0] == L'\0') return false;
+    if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
+    if (!HasActiveRuntimeFontSubstitution(currentGeneration)) return false;
+
+    auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
+    if (!compiled || !compiled->hasAnyEffectiveRule) return false;
+    std::wstring target;
+    return ResolveFromCompiled(*compiled, std::wstring(requestedFont), gdiPitchAndFamily, target, &outPolicy);
+}
+
+bool LookupRuntimeFontSubPolicyForBaseFamily(
+    const wchar_t* baseFamilyName,
+    LONG currentGeneration,
+    RuntimeFontSubPolicy& outPolicy)
+{
+    outPolicy = RuntimeFontSubPolicy{};
+    if (!baseFamilyName || baseFamilyName[0] == L'\0') return false;
+    if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
+    if (!HasActiveRuntimeFontSubstitution(currentGeneration)) return false;
+
+    auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
+    if (!compiled || !compiled->hasAnyEffectiveRule) return false;
+    return LookupPolicyForBaseFamilyFromCompiled(*compiled, std::wstring(baseFamilyName), outPolicy);
 }
 
 bool ResolveRuntimeWinUiComponentFont(

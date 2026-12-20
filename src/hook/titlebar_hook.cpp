@@ -2133,6 +2133,7 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
     // Resolve per-component Windows UI Titlebar font (Caption / SmallCaption) honoring the 3-tier priority chain:
     //   1. Custom Font Group Rules > 2. Windows UI System Font Replacement > 3. Common Style
     std::wstring subCaptionFace;
+    RuntimeFontSubPolicy captionSubPolicy{};
     {
         ReentrancyGuard subGuard;
         auto& hookSt = GetHookState();
@@ -2144,7 +2145,11 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
             std::wstring nativeFonts[kWinUiFontComponentCount];
             QueryNativeWinUiComponentFonts(nativeFonts);
             const std::wstring& nativeFace = nativeFonts[static_cast<size_t>(comp)];
-            ResolveRuntimeWinUiComponentFont(comp, nativeFace.c_str(), gen, subCaptionFace);
+            if (ResolveRuntimeWinUiComponentFont(comp, nativeFace.c_str(), gen, subCaptionFace) && !subCaptionFace.empty()) {
+                if (!LookupRuntimeFontSubPolicyForBaseFamily(nativeFace.c_str(), gen, captionSubPolicy)) {
+                    LookupRuntimeFontSubPolicyForBaseFamily(subCaptionFace.c_str(), gen, captionSubPolicy);
+                }
+            }
         }
     }
 
@@ -2192,22 +2197,26 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         //   168 DPI: Normal 52 -> 11+24=35, Max 40 -> 5+24=29)
         const float baselineY = static_cast<float>(((h - capMet.tmHeight) / 2) + capMet.tmAscent);
 
-        engine.RenderStringToPremulBGRA(
-            faceKey,
-            title.c_str(),
-            title.size(),
-            ppem,
-            kSynthNone,
-            0.0f,
-            baselineY,
-            static_cast<float>(w - 2),
-            GetRValue(fgColor),
-            GetGValue(fgColor),
-            GetBValue(fgColor),
-            bits,
-            w,
-            h,
-            w * 4);
+        {
+            ReentrancyGuard renderGuard;
+            engine.RenderStringToPremulBGRA(
+                faceKey,
+                title.c_str(),
+                title.size(),
+                ppem,
+                kSynthNone,
+                0.0f,
+                baselineY,
+                static_cast<float>(w - 2),
+                GetRValue(fgColor),
+                GetGValue(fgColor),
+                GetBValue(fgColor),
+                bits,
+                w,
+                h,
+                w * 4,
+                (captionSubPolicy.hasPolicy && captionSubPolicy.fromCustomRule) ? &captionSubPolicy : nullptr);
+        }
 
         POINT ptSrc{ 0, 0 };
         POINT ptDst{ rc.left, rc.top };

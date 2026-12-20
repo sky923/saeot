@@ -129,7 +129,24 @@ void App::OnLaunched(LaunchActivatedEventArgs const&) {
             saeot::FontSubstitutionRule rule1{};
             rule1.sources = { L"Helvetica", L"Arial" };
             rule1.target = L"Segoe UI";
+            rule1.fallbackToSystemDefault = true;
             demoFs.rules.push_back(std::move(rule1));
+
+            saeot::FontSubstitutionRule rule2{};
+            rule2.sources = { L"Yu Gothic", L"Microsoft YaHei" };
+            rule2.target = saeot::IsFontInstalledOnSystem(L"Noto Sans KR") ? L"Noto Sans KR" : L"Malgun Gothic";
+            rule2.fallbackToSystemDefault = true;
+            if (saeot::IsFontInstalledOnSystem(L"Yu Gothic")) {
+                rule2.SetRegionFallbackFont(saeot::FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");
+            }
+            demoFs.rules.push_back(std::move(rule2));
+            if (cfg.demoCycle) {
+                saeot::FontSubstitutionRule rule3{};
+                rule3.sources = { L"Segoe UI" };
+                rule3.target  = L"Arial"; // Loops with Rule #1 (Arial -> Segoe UI -> Arial)!
+                rule3.fallbackToSystemDefault = true;
+                demoFs.rules.push_back(std::move(rule3));
+            }
             Backend().fontSubSettings = std::move(demoFs);
             ++Backend().fontSubRevision;
         }

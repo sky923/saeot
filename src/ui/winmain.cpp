@@ -68,6 +68,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
             g_launchCfg.demoRebootNotice = true;
         } else if (_wcsicmp(argv[i], L"--demo-unlock-tuning") == 0) {
             g_launchCfg.demoUnlockTuning = true;
+        } else if (_wcsicmp(argv[i], L"--demo-cycle") == 0) {
+            g_launchCfg.demoCycle = true;
         } else if (_wcsicmp(argv[i], L"--subtab=rules") == 0) {
             g_launchCfg.fontSubSubTab = 0;
         } else if (_wcsicmp(argv[i], L"--subtab=winui") == 0) {

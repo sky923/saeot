@@ -192,11 +192,13 @@ private:
 
     // Font Substitution page helpers
     struct ActiveFontChipEditor {
-        bool   active   = false;
-        size_t ruleIdx  = 0;
-        bool   isTarget = false;
-        bool   isAdd    = false;
-        size_t srcIdx   = 0;
+        bool                     active           = false;
+        size_t                   ruleIdx          = 0;
+        bool                     isTarget         = false;
+        bool                     isRegionFallback = false;
+        saeot::FontUnicodeRegion region           = saeot::FontUnicodeRegion::LatinBasic;
+        bool                     isAdd            = false;
+        size_t                   srcIdx           = 0;
     };
     struct WinUiComponentCardUi {
         winrt::Microsoft::UI::Xaml::Controls::Border         card{ nullptr };
@@ -229,7 +231,13 @@ private:
     void PopulateAutoSuggestItems(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& box,
                                   const std::wstring& query,
                                   bool openWhenEmpty = false);
+    void PopulateAutoSuggestItemsForRegion(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& box,
+                                           saeot::FontUnicodeRegion region,
+                                           const std::wstring& query,
+                                           bool openWhenEmpty = false);
     void AttachAutoSuggestOpenOnPointer(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& box);
+    void AttachAutoSuggestOpenOnPointerForRegion(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& box,
+                                                 saeot::FontUnicodeRegion region);
     void HandleCommonStyleCommit(int which, const std::wstring& value);
     void RebuildFontSubRuleList();
     void ScheduleRebuildFontSubRuleList();
@@ -243,7 +251,13 @@ private:
         const std::wstring& displayLabel,
         size_t ruleIdx,
         bool isTarget,
-        size_t srcIdx);
+        size_t srcIdx,
+        bool cycleBlocked = false);
+    winrt::Microsoft::UI::Xaml::UIElement BuildRegionFallbackChipControl(
+        const std::wstring& fontName,
+        size_t ruleIdx,
+        saeot::FontUnicodeRegion region,
+        bool cycleBlocked = false);
     winrt::Microsoft::UI::Xaml::UIElement BuildInlineFontEditorControl(
         const ActiveFontChipEditor& ed,
         const std::wstring& initialText);

@@ -1825,3 +1825,23 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 127/127 PASS · x86 127/127 PASS** (신규 v1.9.3 회귀 테스트 3종 포함: 콜드 DirectWrite+GDI 한글/이모지 폰트 대체 재로드 무데드락, HWiNFO64 2단 소유 배경 창 Z-순서 가림 유지, DPI-Unaware 창 `PER_MONITOR_AWARE_V2` 물리 DPI 렌더링) |
 | **라이브 데스크톱 실측 검증 (4K 150% / 144 DPI)** | UNAWARE·SYSTEM·PMV2 3종 모두 `REST`/`MID-DRAG`/`POST-DRAG` 전 구간 `ovDpi=144, ovAw=2, vis=True, drift=(0,0)px` 및 배경 HWiNFO 가림 스크린샷 0px 누출 확인 |
+
+---
+
+## 77. v1.10.0 다국어 누락 영역 보완 폰트 · 규칙별 시스템 기본 폴백 · 무한 순환 자동 경고/차단 · CLI 통합 `status` 리포트 (`2026-12-20`)
+
+### 77.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **유니코드 15개 문자 영역 `cmap` 분석기 & DirectWrite/GDI/Uniscribe/Titlebar 다국어 폴백 수정** | 폰트 대체 시 다른 언어·확장 라틴 문자가 누락되는 근본 원인(① 대체 폰트의 유니코드 `cmap` 커버리지 격차, ② DirectWrite `MapCharacters` 내부 OS 폴백 조회가 `FindFamilyName` 훅에 재오염되던 문제, ③ 3순위 공통 스타일의 타 언어 전용 폰트 가로채기, ④ GDI/Uniscribe `ScriptShape` 누락 폴백 미처리)을 해결. 15개 문자 영역(`기본/확장 라틴`, `베트남어`, `그리스어`, `키릴`, `히브리어`, `아랍어`, `태국어`, `데바나가리`, `한글`, `일본어 가나`, `일본어 신자체·국자`, `중국어 간체`, `중국어 번체·정자`, `기호`)의 실측 `cmap` 커버리지 분석기, 규칙별 `fallbackToSystemDefault`(기본 `true`) 및 `regionFallbacks` INI 저장, 3순위 비라틴 스크립트 보호 가드, `IDWriteFontFallbackBuilder` + `FontFallbackTlsGuard` + GDI 256-슬롯 동적 폴백 센티널(`0xFE00..0xFEFF`) 구현 | `src/common/saeot_font_sub.h`, `src/common/saeot_font_sub.cpp`, `src/engine/macos_freetype_engine.h`, `src/engine/macos_freetype_engine.cpp`, `src/hook/dwrite_hook.cpp`, `src/hook/gdi_hook.cpp`, `src/hook/titlebar_hook.cpp` |
+| **규칙별 누락 영역 보완 폰트 지정 UI (지원 폰트 전용 자동완성)** | `폰트군 별 대체 규칙` 각 행의 대체 대상 폰트 아래에 **`원본 폰트군에 없는 영역은 시스템 기본 폰트로 렌더링`** 체크박스(기본 켜짐)와 실시간 누락 영역 카드를 배치. 각 누락 영역의 대표 문자 배지(`ÀÉÜÑßçøł`, `込働駅桜広読`, `这说为们国发` 등)와 짝지어진 보완 폰트 칩/`+`/인라인 자동완성은 **해당 영역을 실제로 지원하는 설치 폰트만 필터링**해 자체 서체로 표시하며, 비어 있으면 옵션 1 상태에 따라 시스템 기본 폴백 또는 누락(`□`) 허용 안내를 동적 표시 | `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/ui/App.xaml.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang` |
+| **폰트 교체 무한 순환(Circular Substitution) 감지 · 원인 경고 · 렌더링 시 자동 차단** | `AnalyzeFontSubstitutionCycles()`로 한/영 이중 별칭(`맑은 고딕`≡`Malgun Gothic`)까지 정규화한 방향 그래프 분석을 구현해 자기 참조(`A→A`), 교차 규칙 순환(`A→B→A`, 3단 이상 `A→B→C→A`), 순환 진입 규칙(`X→A→B→A`), 영역 보완 폰트 자기/교차 순환, 2·3순위 티어의 순환 규칙 충돌(`TargetBlockedByCycle`)을 모두 감지. WinUI 3 상단 붉은 경고 배너·규칙별 순환 경로 원인 박스·CLI 경고로 사유를 명확히 알리고, `CompileSettings()`에서 순환 대상·보완 값을 **실제 렌더링과 레거시 OS 레지스트리 동기화에서 완전히 제외**해 무한 순환을 원천 차단 (비순환 연쇄 규칙 `A→B→C`는 안내 메시지와 함께 안전 평탄화) | `src/common/saeot_font_sub.h`, `src/common/saeot_font_sub.cpp`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/ui/App.xaml.h`, `src/ui/App.xaml.cpp`, `src/ui/winmain.cpp`, `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang` |
+| **CLI 종합 폰트 렌더링 상태 명령어 `saeot_cli status` 강화 & 문서/IO 스크린샷 최신화** | `saeot_cli status`를 6개 섹션(① 엔진·서비스·권한·설치·채널, ② 렌더링 파이프라인·광학·Windows 평활화/`Avalon.Graphics`·레거시 리부트 대기, ③ EBDT/무힌팅 미러·플랫폼 심볼, ④ 3단계 폰트 교체·누락 영역·무한 순환 검사·우선순위 조정, ⑤ 후킹 프로세스·세션 앱 분포·글리프 통계, ⑥ 추적/오류 진단 로그) 통합 리포트로 전면 확장하고 `--brief` 요약 및 `--font "<폰트명>"` 개별 폰트 실시간 추적 추가. `fontsub fallback`/`region`/`regions` 지원 및 공식 `.io` 사이트 WinUI 3 스크린샷 8종(`v1.10.0` KO/EN × 라이트/다크)과 문서를 최신화 | `src/cli/main.cpp`, `CMakeLists.txt`, `src/**/*.rc`, `README.md`, `README.ko.md`, `docs/05-build-and-deployment.md`, `docs/06-changelog-and-worklog.md`, `docs-site/*` |
+
+### 77.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 136/136 PASS · x86 136/136 PASS** (`[Test 10]` 신규 한/영 i18n·`TrFmt` 정합성 + `[Test 13]` Part 8 유니코드 `cmap` 누락 분석·DirectWrite/GDI/Uniscribe 3종 폴백 정책 + Part 9 자기/2단/3단/진입/한영별칭/영역보완 순환 차단·비순환 연쇄·라이브 DirectWrite/GDI 훅 순환 무시 검증 포함 0 실패) |
+| **CLI `status` 및 WinUI 3 시각 검증 (`--standalone-preview`)** | `saeot_cli status` · `--brief` · `--font "Noto Sans KR"` 6개 섹션 출력 확인 및 라이트/다크 × KO/EN 누락 영역 보완·무한 순환 경고 배너·`.io` 공식 스크린샷 8종(`v1.10.0`) 전수 육안 검수 완료 |

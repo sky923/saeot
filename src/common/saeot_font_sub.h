@@ -53,12 +53,110 @@ struct WinUiSystemFontSettings {
     }
 };
 
+// Unicode writing-system / character-region taxonomy used to detect coverage gaps between
+// source font groups and replacement target fonts, filter companion fallback font pickers,
+// and drive runtime DirectWrite / GDI / Uniscribe / Titlebar fallback resolution.
+enum class FontUnicodeRegion : uint16_t {
+    LatinBasic    = 0,  // Basic Latin (English A-Z, a-z, 0-9)
+    LatinExtended = 1,  // Extended Latin (European accents: ÀÉÜÑßçøłş)
+    Vietnamese    = 2,  // Vietnamese Latin Extended Additional (ĂĐƠƯệộữ)
+    Greek         = 3,  // Greek & Coptic (ΑΒΓΔαβγδΩ)
+    Cyrillic      = 4,  // Cyrillic (АБВГДабвгдЯ)
+    Hebrew        = 5,  // Hebrew (אבגדהוזח)
+    Arabic        = 6,  // Arabic (ابتثجحخد)
+    Thai          = 7,  // Thai (กขคงจฉชซ)
+    Devanagari    = 8,  // Devanagari (अआइईकखगघ)
+    Hangul        = 9,  // Korean Hangul (가나다라마바사한글)
+    JapaneseKana  = 10, // Japanese Hiragana & Katakana (あいうえおアイウエオ)
+    CjkKanjiJp    = 11, // Japanese Kanji (Shinjitai / Kokuji: 込働駅桜広読売払円)
+    CjkHanziSc    = 12, // Simplified Chinese Hanzi (这说为们国发时欢体书)
+    CjkHanjaTc    = 13, // Traditional Chinese / Korean Hanja (國學漢語體龍書長門電)
+    SymbolsPunct  = 14, // General Punctuation, Currency, Arrows & Math Symbols (—…•→←±×÷€£¥)
+    Count         = 15
+};
+
+inline constexpr size_t kFontUnicodeRegionCount = static_cast<size_t>(FontUnicodeRegion::Count);
+using FontUnicodeRegionMask = uint32_t;
+
+inline constexpr FontUnicodeRegionMask FontRegionBit(FontUnicodeRegion r) noexcept {
+    return (static_cast<size_t>(r) < kFontUnicodeRegionCount)
+        ? (FontUnicodeRegionMask{ 1u } << static_cast<uint32_t>(r))
+        : 0u;
+}
+
+struct FontUnicodeCodepointRange {
+    uint32_t first = 0;
+    uint32_t last  = 0;
+};
+
+struct FontRegionFallback {
+    FontUnicodeRegion region = FontUnicodeRegion::LatinBasic;
+    std::wstring      font; // Installed companion fallback font for this missing region (empty = unset)
+
+    bool operator==(const FontRegionFallback& o) const noexcept {
+        return region == o.region && font == o.font;
+    }
+};
+
 struct FontSubstitutionRule {
-    std::vector<std::wstring> sources; // 0..N source font names (case-insensitive; may include uninstalled names)
-    std::wstring              target;  // 0 or 1 target font name (empty or not installed -> rule inactive, system default)
+    std::vector<std::wstring>       sources; // 0..N source font names (case-insensitive; may include uninstalled names)
+    std::wstring                    target;  // 0 or 1 target font name (empty or not installed -> rule inactive, system default)
+    bool                            fallbackToSystemDefault = true; // Default ON: render regions absent from sources (or unmapped missing regions) via system default font
+    std::vector<FontRegionFallback> regionFallbacks; // Optional companion fallback fonts paired with regions present in sources but missing in target
+
+    std::wstring GetRegionFallbackFont(FontUnicodeRegion r) const {
+        for (const auto& rf : regionFallbacks) {
+            if (rf.region == r) return rf.font;
+        }
+        return {};
+    }
+
+    void SetRegionFallbackFont(FontUnicodeRegion r, const std::wstring& fontName) {
+        for (auto it = regionFallbacks.begin(); it != regionFallbacks.end(); ++it) {
+            if (it->region == r) {
+                if (fontName.empty()) {
+                    regionFallbacks.erase(it);
+                } else {
+                    it->font = fontName;
+                }
+                return;
+            }
+        }
+        if (!fontName.empty()) {
+            regionFallbacks.push_back(FontRegionFallback{ r, fontName });
+        }
+    }
+
+    void ClearRegionFallbackFont(FontUnicodeRegion r) {
+        SetRegionFallbackFont(r, L"");
+    }
 
     bool operator==(const FontSubstitutionRule& o) const noexcept {
-        return sources == o.sources && target == o.target;
+        return sources == o.sources &&
+               target == o.target &&
+               fallbackToSystemDefault == o.fallbackToSystemDefault &&
+               regionFallbacks == o.regionFallbacks;
+    }
+};
+
+// Runtime fallback policy returned to DirectWrite, GDI, Uniscribe, and Titlebar hooks
+// when a font substitution rule is active for a source or substituted target family.
+struct RuntimeFontSubPolicy {
+    bool         hasPolicy = false;
+    bool         fromCustomRule = false;
+    size_t       ruleIndex = 0;
+    std::wstring targetFont;
+    bool         fallbackToSystemDefault = true;
+    FontUnicodeRegionMask sourceUnionMask = 0u;
+    FontUnicodeRegionMask targetMask = 0u;
+    std::wstring regionFallbackFont[kFontUnicodeRegionCount];
+    std::vector<std::wstring> originalInstalledSources;
+
+    bool HasAnyRegionFallback() const noexcept {
+        for (size_t i = 0; i < kFontUnicodeRegionCount; ++i) {
+            if (!regionFallbackFont[i].empty()) return true;
+        }
+        return false;
     }
 };
 
@@ -82,11 +180,77 @@ struct FontSubstitutionSettings {
     }
 };
 
+// Circular substitution detection (self-loop, cross-rule cycles, entry into cycle, region fallback cycles, acyclic chain notices).
+enum class FontSubCycleKind : uint8_t {
+    None = 0,
+    SelfCycle,           // Rule #i maps source A -> target A (same family / bilingual alias) -> blocked at runtime
+    RuleCycle,           // Rule #i's target participates in a cross-rule loop (e.g. A -> B -> A) -> blocked at runtime
+    LeadsIntoCycle,      // Rule #i's target enters a downstream cycle (e.g. X -> A -> B -> A) -> blocked at runtime
+    RegionFallbackSelf,  // Rule #i's missing-region fallback equals its own target font -> blocked at runtime
+    RegionFallbackCycle, // Rule #i's missing-region fallback enters a cycle or loops back via another rule -> blocked at runtime
+    ChainedTargetNotice, // Acyclic cross-rule chain (Rule #i target is a source in Rule #j: A -> B -> C) -> notice only
+};
+
+struct FontSubCycleIssue {
+    FontSubCycleKind    kind = FontSubCycleKind::None;
+    bool                blocksAtRuntime = false; // true = offending target/fallback ignored at runtime to prevent infinite loop
+    size_t              ruleIndex = 0;           // 0-based index into settings.rules
+    bool                isRegionFallback = false;
+    FontUnicodeRegion   region = FontUnicodeRegion::LatinBasic;
+    std::wstring        offendingFont;           // Target font or region fallback font triggering the warning
+    std::wstring        cycleChainText;          // Human-readable chain, e.g. L"Arial → Segoe UI → Arial"
+    std::vector<size_t> involvedRuleIndices;     // 0-based indices of all Custom Rules involved
+};
+
+struct FontSubCycleReport {
+    std::vector<FontSubCycleIssue> issues;
+    std::vector<bool>              ruleTargetBlocked; // Indexed by ruleIndex; true iff rule's target is blocked due to a cycle
+
+    bool HasAnyBlockingCycle() const noexcept {
+        for (const auto& iss : issues) {
+            if (iss.blocksAtRuntime) return true;
+        }
+        return false;
+    }
+    bool HasAnyIssue() const noexcept {
+        return !issues.empty();
+    }
+    bool IsRuleTargetBlocked(size_t ruleIdx) const noexcept {
+        return ruleIdx < ruleTargetBlocked.size() && ruleTargetBlocked[ruleIdx];
+    }
+    bool IsRegionFallbackBlocked(size_t ruleIdx, FontUnicodeRegion region) const noexcept {
+        for (const auto& iss : issues) {
+            if (iss.blocksAtRuntime && iss.isRegionFallback &&
+                iss.ruleIndex == ruleIdx && iss.region == region) {
+                return true;
+            }
+        }
+        return false;
+    }
+    std::vector<FontSubCycleIssue> IssuesForRule(size_t ruleIdx) const {
+        std::vector<FontSubCycleIssue> out;
+        for (const auto& iss : issues) {
+            if (iss.ruleIndex == ruleIdx) out.push_back(iss);
+        }
+        return out;
+    }
+    std::vector<FontSubCycleIssue> IssuesForRegionFallback(size_t ruleIdx, FontUnicodeRegion region) const {
+        std::vector<FontSubCycleIssue> out;
+        for (const auto& iss : issues) {
+            if (iss.isRegionFallback && iss.ruleIndex == ruleIdx && iss.region == region) {
+                out.push_back(iss);
+            }
+        }
+        return out;
+    }
+};
+
 // Priority conflict / adjustment reporting (Priority: 1. Custom Rules > 2. Windows UI System Fonts > 3. Common Styles)
 enum class PriorityAdjustmentKind : uint8_t {
     None = 0,
     TargetRedirectedByCustomRule,    // Configured target font F is matched by Custom Rule #N -> redirected to T
     TargetClearedByCustomRule,       // Configured target font F is matched by Custom Rule #N (empty/uninstalled target) -> system default
+    TargetBlockedByCycle,            // Configured font F hits a cyclic 1st-priority Custom Rule -> blocked to prevent infinite loop
     SystemSourceOverriddenByCustom,  // Underlying OS component font (e.g. Segoe UI / Malgun Gothic) is matched directly by Custom Rule #N
     StylePartiallyOverriddenByCustom,// One or more fonts in this Common Style are overridden by 1st-priority Custom Rule(s)
     StyleOverriddenByWinUi,          // 2nd-priority Windows UI System Font(s) take precedence over this 3rd-priority Common Style
@@ -120,6 +284,24 @@ struct CommonStyleResolution {
 struct FontSubPriorityReport {
     WinUiComponentResolution winUi[kWinUiFontComponentCount];
     CommonStyleResolution    common[3]; // 0=SansSerif, 1=Serif, 2=FixedWidth
+    FontSubCycleReport       cycles;    // All detected circular references & cross-rule chain warnings
+};
+
+// Detailed per-font resolution trace used by `saeot_cli status --font "<name>"` and tests.
+struct FontSubTraceResult {
+    std::wstring          requestedFont;
+    std::wstring          canonicalRequested;
+    bool                  isInstalled = false;
+    bool                  isExcluded = false;
+    SaeotFontGenericStyle genericStyle = SaeotFontGenericStyle::None;
+    FontUnicodeRegionMask coveredRegions = 0u;
+    bool                  substituted = false;
+    bool                  blockedByCycle = false;
+    std::wstring          cycleChainText;
+    int                   matchedTier = 0; // 0=none, 1=CustomRule, 2=WinUI, 3=CommonStyle
+    size_t                matchedRuleIndex = 0;
+    std::wstring          effectiveFont;
+    RuntimeFontSubPolicy  policy;
 };
 
 // Trims leading/trailing whitespace from a font name.
@@ -157,6 +339,37 @@ bool IsFontInstalledOnSystem(const std::wstring& fontName);
 std::wstring ResolveCanonicalInstalledFontName(const std::wstring& fontName);
 void InvalidateInstalledFontCatalog();
 
+// Unicode region key/label/sample helpers, cmap coverage analyzer & region-filtered autocomplete.
+const wchar_t* FontUnicodeRegionToIniKey(FontUnicodeRegion r) noexcept;
+const wchar_t* FontUnicodeRegionToCliKey(FontUnicodeRegion r) noexcept;
+bool ParseFontUnicodeRegionKey(const std::wstring& raw, FontUnicodeRegion& outRegion) noexcept;
+const wchar_t* GetFontUnicodeRegionSample(FontUnicodeRegion r) noexcept;
+const char* GetFontUnicodeRegionI18nKey(FontUnicodeRegion r) noexcept;
+
+// Classifies a Unicode codepoint into candidate FontUnicodeRegion(s) in priority order
+// (returns 0 for control/format/unclassified chars, 1 for unambiguous scripts, or up to 3 for shared CJK ideographs).
+size_t GetCandidateRegionsForCodepoint(
+    uint32_t codepoint,
+    const wchar_t* localeName,
+    FontUnicodeRegion outRegions[3]) noexcept;
+
+// Returns the Unicode codepoint ranges corresponding to a FontUnicodeRegion (for DirectWrite IDWriteFontFallbackBuilder).
+std::vector<FontUnicodeCodepointRange> GetFontUnicodeRegionRanges(FontUnicodeRegion r);
+
+// Queries live DirectWrite/GDI cmap region coverage for an installed font (0 if uninstalled).
+FontUnicodeRegionMask GetInstalledFontUnicodeRegions(const std::wstring& fontName);
+// Queries effective Unicode coverage for a source font (live cmap if installed, canonical known mask if uninstalled).
+FontUnicodeRegionMask GetEffectiveSourceFontUnicodeRegions(const std::wstring& fontName);
+// Computes regions covered by rule.sources that rule.target cannot cover (0 if target is empty/uninstalled or covers all).
+FontUnicodeRegionMask ComputeRuleMissingRegions(const FontSubstitutionRule& rule);
+
+bool DoesInstalledFontCoverRegion(const std::wstring& fontName, FontUnicodeRegion region);
+std::vector<std::wstring> EnumerateInstalledSystemFontsForRegion(FontUnicodeRegion region, bool forceRefresh = false);
+std::vector<std::wstring> SearchInstalledSystemFontsForRegion(
+    FontUnicodeRegion region,
+    const std::wstring& query,
+    size_t maxResults = 0);
+
 // Icon/emoji/symbol exclusion guard & generic style classifier (Sans-serif / Serif / Fixed-width).
 bool IsFontExcludedFromSubstitution(const std::wstring& fontName) noexcept;
 SaeotFontGenericStyle ClassifyFontGenericStyle(const std::wstring& fontName, uint8_t gdiPitchAndFamily = 0) noexcept;
@@ -176,6 +389,16 @@ bool ResolveWinUiComponentFontFromSettings(
     WinUiFontComponent component,
     const std::wstring& originalOsFont,
     std::wstring& outTargetFont);
+
+// Analyzes all circular substitution references (self-cycles, cross-rule cycles, entries into cycles,
+// region fallback cycles) and non-cyclic cross-rule chains across Custom Rules.
+FontSubCycleReport AnalyzeFontSubstitutionCycles(const FontSubstitutionSettings& settings);
+
+// Traces exact runtime resolution, tier, policy, cycle-block status & cmap regions for a single font name.
+FontSubTraceResult TraceFontSubstitutionFromSettings(
+    const FontSubstitutionSettings& settings,
+    const std::wstring& requestedFont,
+    uint8_t gdiPitchAndFamily = 0);
 
 // Analyzes effective resolutions and all priority conflicts/adjustments for UI banners and CLI status output.
 FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
@@ -197,6 +420,19 @@ bool ResolveRuntimeFontSubstitution(
     uint8_t gdiPitchAndFamily,
     LONG currentGeneration,
     std::wstring& outTargetFont);
+
+bool ResolveRuntimeFontSubstitutionWithPolicy(
+    const wchar_t* requestedFont,
+    uint8_t gdiPitchAndFamily,
+    LONG currentGeneration,
+    RuntimeFontSubPolicy& outPolicy);
+
+// Looks up an active runtime substitution policy by either a source family name OR a substituted target family name
+// (used by DirectWrite IDWriteFontFallback::MapCharacters where baseFamilyName may already be the substituted target).
+bool LookupRuntimeFontSubPolicyForBaseFamily(
+    const wchar_t* baseFamilyName,
+    LONG currentGeneration,
+    RuntimeFontSubPolicy& outPolicy);
 
 bool ResolveRuntimeWinUiComponentFont(
     WinUiFontComponent component,

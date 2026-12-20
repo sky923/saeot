@@ -3821,7 +3821,27 @@ static void TestConcurrencyAndReentrancyHardening() {
             "gui.fontsub.adj.target_redirected", "gui.fontsub.adj.target_cleared", "gui.fontsub.adj.sys_source_override",
             "gui.fontsub.adj.style_partial_custom", "gui.fontsub.adj.style_overridden_winui",
             "gui.fontsub.saved_active_v2", "balloon.fontsub_saved.msg_on_v2",
+            "gui.fontsub.rule.fallback_sys_default", "gui.fontsub.rule.fallback_sys_default_tip",
+            "gui.fontsub.rule.missing_regions_hdr", "gui.fontsub.rule.missing_regions_desc",
+            "gui.fontsub.rule.missing_regions_none", "gui.fontsub.rule.region_fallback_sys_hint",
+            "gui.fontsub.rule.region_fallback_allow_missing", "gui.fontsub.rule.region_fallback_add_tip",
+            "gui.fontsub.rule.region_fallback_placeholder", "gui.fontsub.rule.region_not_covered_warn",
+            "gui.fontsub.rule.region_no_installed_fonts",
+            "gui.fontsub.region.latin_basic", "gui.fontsub.region.latin_ext", "gui.fontsub.region.vietnamese",
+            "gui.fontsub.region.greek", "gui.fontsub.region.cyrillic", "gui.fontsub.region.hebrew",
+            "gui.fontsub.region.arabic", "gui.fontsub.region.thai", "gui.fontsub.region.devanagari",
+            "gui.fontsub.region.hangul", "gui.fontsub.region.jp_kana", "gui.fontsub.region.cjk_jp",
+            "gui.fontsub.region.cjk_sc", "gui.fontsub.region.cjk_tc", "gui.fontsub.region.symbols",
+            "gui.fontsub.adj.target_blocked_cycle",
+            "gui.fontsub.cycle.banner_title", "gui.fontsub.cycle.banner_desc",
+            "gui.fontsub.cycle.target_blocked_hint",
+            "gui.fontsub.cycle.self_warn", "gui.fontsub.cycle.rule_warn",
+            "gui.fontsub.cycle.leads_warn", "gui.fontsub.cycle.chain_notice",
+            "gui.fontsub.cycle.region_self_warn", "gui.fontsub.cycle.region_cycle_warn",
+            "cli.fontsub.cycle_blocked_tag", "cli.fontsub.cycle_ok", "cli.fontsub.cycle_found",
             "cli.fontsub.priority_line", "cli.fontsub.winui_state", "cli.fontsub.winui_toggled", "cli.fontsub.winui_set",
+            "cli.fontsub.fallback_toggled", "cli.fontsub.region_set", "cli.fontsub.region_cleared",
+            "cli.fontsub.regions_hdr", "cli.fontsub.rule_fallback_line", "cli.fontsub.rule_missing_line",
             "gui.tuning.subtitle",
             "gui.tuning.btn_edit", "gui.tuning.btn_lock",
             "gui.tuning.lock_notice_locked", "gui.tuning.lock_notice_unlocked",
@@ -6935,6 +6955,542 @@ static void TestFontSubstitution() {
                       "Owned background dialog overlay (HWiNFO pattern) stays strictly behind foreground window on init, SetWindowTextW & reveal");
                 CHECK(unawarePmv2Ok,
                       "DPI-Unaware legacy window renders its titlebar overlay in crisp PER_MONITOR_AWARE_V2 native monitor DPI");
+            }
+
+            // Part 8: Per-Rule Unicode Region Coverage, Region-Filtered Autocomplete, INI Persistence,
+            //         Tier-3 Script Compatibility Guard, and Live DirectWrite + GDI/Uniscribe Fallback Policies!
+            {
+                // 8A: Live cmap-verified Unicode region detection, missing-region diff & region-filtered autocomplete
+                const FontUnicodeRegionMask mArial  = GetInstalledFontUnicodeRegions(L"Arial");
+                const FontUnicodeRegionMask mMalgun = GetInstalledFontUnicodeRegions(L"Malgun Gothic");
+                const bool hasYu   = IsFontInstalledOnSystem(L"Yu Gothic");
+                const bool hasYh   = IsFontInstalledOnSystem(L"Microsoft YaHei");
+                const FontUnicodeRegionMask mYu     = hasYu ? GetInstalledFontUnicodeRegions(L"Yu Gothic") : 0u;
+                const FontUnicodeRegionMask mYh     = hasYh ? GetInstalledFontUnicodeRegions(L"Microsoft YaHei") : 0u;
+
+                bool covOk =
+                    (mArial  & FontRegionBit(FontUnicodeRegion::LatinBasic)) != 0u &&
+                    (mArial  & FontRegionBit(FontUnicodeRegion::Hangul))     == 0u &&
+                    (mMalgun & FontRegionBit(FontUnicodeRegion::Hangul))     != 0u &&
+                    (mMalgun & FontRegionBit(FontUnicodeRegion::CjkKanjiJp)) == 0u &&
+                    (mMalgun & FontRegionBit(FontUnicodeRegion::CjkHanziSc)) == 0u;
+                if (hasYu) covOk = covOk && ((mYu & FontRegionBit(FontUnicodeRegion::CjkKanjiJp)) != 0u);
+                if (hasYh) covOk = covOk && ((mYh & FontRegionBit(FontUnicodeRegion::CjkHanziSc)) != 0u);
+
+                // Missing regions on installed + uninstalled CJK sources replaced with Malgun Gothic
+                FontSubstitutionRule rMiss{};
+                rMiss.sources = { L"Meiryo", L"PingFang SC" };
+                rMiss.target  = L"Malgun Gothic";
+                const FontUnicodeRegionMask missMask = ComputeRuleMissingRegions(rMiss);
+                const bool missOk =
+                    (missMask & FontRegionBit(FontUnicodeRegion::CjkKanjiJp)) != 0u &&
+                    (missMask & FontRegionBit(FontUnicodeRegion::CjkHanziSc)) != 0u &&
+                    (missMask & FontRegionBit(FontUnicodeRegion::Hangul))     == 0u;
+
+                // Region-filtered autocomplete MUST ONLY return fonts that actually cover that region!
+                auto jpFonts = SearchInstalledSystemFontsForRegion(FontUnicodeRegion::CjkKanjiJp, L"", 0);
+                auto scFonts = SearchInstalledSystemFontsForRegion(FontUnicodeRegion::CjkHanziSc, L"", 0);
+                bool filterOk = true;
+                for (const auto& f : jpFonts) {
+                    if (!DoesInstalledFontCoverRegion(f, FontUnicodeRegion::CjkKanjiJp) ||
+                        _wcsicmp(f.c_str(), L"Arial") == 0 ||
+                        _wcsicmp(f.c_str(), L"Malgun Gothic") == 0) {
+                        filterOk = false;
+                        break;
+                    }
+                }
+                for (const auto& f : scFonts) {
+                    if (!DoesInstalledFontCoverRegion(f, FontUnicodeRegion::CjkHanziSc) ||
+                        _wcsicmp(f.c_str(), L"Arial") == 0 ||
+                        _wcsicmp(f.c_str(), L"Malgun Gothic") == 0) {
+                        filterOk = false;
+                        break;
+                    }
+                }
+                if (hasYu) filterOk = filterOk && !jpFonts.empty();
+                if (hasYh) filterOk = filterOk && !scFonts.empty();
+
+                CHECK(covOk && missOk && filterOk,
+                      "Unicode region cmap analyzer detects missing JP/SC/non-Latin regions & strictly filters autocomplete by region");
+
+                // 8B: UTF-8 INI persistence round-trip for FallbackToSystemDefault (default=true, explicit 0/1) & RegionFallbacks
+                {
+                    FontSubstitutionSettings rfCfg{};
+                    rfCfg.enabled = true;
+                    FontSubstitutionRule r0{};
+                    r0.sources = { L"Yu Gothic", L"Microsoft YaHei" };
+                    r0.target  = L"Malgun Gothic";
+                    r0.fallbackToSystemDefault = false;
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkHanziSc, L"Microsoft YaHei");
+                    FontSubstitutionRule r1{};
+                    r1.sources = { L"Arial" };
+                    r1.target  = L"Consolas";
+                    // Default fallbackToSystemDefault must be true!
+                    rfCfg.rules.push_back(r0);
+                    rfCfg.rules.push_back(r1);
+
+                    FontSubstitutionSettings rfLoaded{};
+                    const bool rtOk =
+                        r1.fallbackToSystemDefault &&
+                        SaveFontSubstitutionSettings(rfCfg, &tmpIni) &&
+                        LoadFontSubstitutionSettings(rfLoaded, &tmpIni) &&
+                        (rfLoaded == rfCfg);
+
+                    // Legacy INI without FallbackToSystemDefault key must default to true!
+                    const std::wstring legacyIni = std::wstring(tmpDir) + L"saeot_legacy_fb_" + std::to_wstring(pid) + L".ini";
+                    {
+                        std::ofstream ofs(legacyIni, std::ios::binary | std::ios::trunc);
+                        ofs << "[General]\r\nEnabled=1\r\nRuleCount=1\r\n\r\n[Rule0]\r\nTarget=Consolas\r\nSourceCount=1\r\nSource0=Arial\r\n";
+                    }
+                    FontSubstitutionSettings legLoaded{};
+                    const bool legOk = LoadFontSubstitutionSettings(legLoaded, &legacyIni) &&
+                                       legLoaded.rules.size() == 1 &&
+                                       legLoaded.rules[0].fallbackToSystemDefault;
+                    DeleteFileW(legacyIni.c_str());
+
+                    CHECK(rtOk && legOk,
+                          "INI persistence round-trips FallbackToSystemDefault & RegionFallbacks (legacy rules default to true)");
+                }
+
+                // 8C: Tier-3 Common Style script-compatibility guard prevents poisoning Japanese/Chinese fonts
+                {
+                    FontSubstitutionSettings t3{};
+                    t3.enabled = true;
+                    t3.commonStyleEnabled = true;
+                    t3.sansSerifFont = L"Malgun Gothic"; // Covers Latin & Hangul, lacks CjkKanjiJp & CjkHanziSc
+                    std::wstring oVerd, oYu, oYh;
+                    const bool verdSub = ResolveFontSubstitutionFromSettings(t3, L"Verdana", 0, oVerd) &&
+                                         AreSameFontFamilyByAlias(oVerd, L"Malgun Gothic");
+                    const bool yuSafe  = !ResolveFontSubstitutionFromSettings(t3, L"Yu Gothic", 0, oYu);
+                    const bool yhSafe  = !ResolveFontSubstitutionFromSettings(t3, L"Microsoft YaHei", 0, oYh);
+                    // Explicit Tier-1 Custom Rule STILL overrides Yu Gothic when user explicitly requests it!
+                    t3.rules.push_back({ { L"Yu Gothic" }, L"Malgun Gothic" });
+                    std::wstring oYuCustom;
+                    const bool yuCustom = ResolveFontSubstitutionFromSettings(t3, L"Yu Gothic", 0, oYuCustom) &&
+                                          AreSameFontFamilyByAlias(oYuCustom, L"Malgun Gothic");
+                    CHECK(verdSub && yuSafe && yhSafe && yuCustom,
+                          "Tier-3 Common Style preserves foreign script fonts (Yu Gothic/YaHei) while Tier-1 Custom Rules override explicitly");
+                }
+
+                // 8D: Live DirectWrite MapCharacters + TextLayout::Draw + GDI ScriptShape/ExtTextOutW across all 3 policy cases!
+                if (hasYu && hasYh) {
+                    const std::wstring jpFontName = L"Yu Gothic";
+                    const std::wstring scFontName = L"Microsoft YaHei";
+                    const std::wstring targetKr   = L"Malgun Gothic";
+                    const std::wstring jpStr      = L"\x8FBC\x50CD\x99C5"; // 込働駅 (JP-only Shinjitai/Kokuji, absent in Malgun Gothic!)
+                    const std::wstring scStr      = L"\x8FD9\x8BF4\x4E3A"; // 这说为 (SC-only Hanzi, absent in Malgun Gothic!)
+
+                    IDWriteFactory3* dw3 = nullptr;
+                    IDWriteFontFallback* sysFb = nullptr;
+                    IDWriteFontCollection* sysCol = nullptr;
+                    bool dwPolicyAllOk = false;
+                    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory3), reinterpret_cast<IUnknown**>(&dw3))) && dw3 &&
+                        SUCCEEDED(dw3->GetSystemFontFallback(&sysFb)) && sysFb &&
+                        SUCCEEDED(dw3->GetSystemFontCollection(&sysCol, FALSE)) && sysCol)
+                    {
+                        auto mapFam = [&](const std::wstring& txt, const wchar_t* baseFam, std::wstring& outFam) {
+                            outFam.clear();
+                            auto* src = new SimpleTextAnalysisSource(txt);
+                            UINT32 mLen = 0;
+                            IDWriteFont* mFont = nullptr;
+                            FLOAT sc = 1.0f;
+                            if (SUCCEEDED(sysFb->MapCharacters(src, 0, static_cast<UINT32>(txt.size()), sysCol, baseFam,
+                                    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                    &mLen, &mFont, &sc)) && mFont) {
+                                outFam = ReadDWriteFontFamilyName(mFont);
+                                mFont->Release();
+                            }
+                            src->Release();
+                        };
+
+                        auto layoutDrawRuns = [&](const wchar_t* reqFam, const std::wstring& txt) {
+                            std::vector<CapturingTextRenderer::RunInfo> out;
+                            IDWriteTextFormat* tf = nullptr;
+                            if (SUCCEEDED(dw3->CreateTextFormat(reqFam, nullptr, DWRITE_FONT_WEIGHT_REGULAR,
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 18.0f, L"en-us", &tf)) && tf) {
+                                IDWriteTextLayout* tl = nullptr;
+                                if (SUCCEEDED(dw3->CreateTextLayout(txt.c_str(), static_cast<UINT32>(txt.size()), tf, 600.0f, 100.0f, &tl)) && tl) {
+                                    auto* cap = new CapturingTextRenderer();
+                                    tl->Draw(nullptr, cap, 0.0f, 0.0f);
+                                    out = std::move(cap->runs);
+                                    cap->Release();
+                                    tl->Release();
+                                }
+                                tf->Release();
+                            }
+                            return out;
+                        };
+
+                        // Case A: Explicit companion fallbacks (CjkKanjiJp -> Yu Gothic, CjkHanziSc -> Microsoft YaHei, fallbackToSystemDefault = false)
+                        FontSubstitutionSettings fsA{};
+                        fsA.enabled = true;
+                        FontSubstitutionRule ruleA{};
+                        ruleA.sources = { jpFontName, scFontName };
+                        ruleA.target  = targetKr;
+                        ruleA.fallbackToSystemDefault = false;
+                        ruleA.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, jpFontName);
+                        ruleA.SetRegionFallbackFont(FontUnicodeRegion::CjkHanziSc, scFontName);
+                        fsA.rules.push_back(ruleA);
+                        SaveFontSubstitutionSettings(fsA, &tmpIni);
+                        pLoad(tmpIni.c_str());
+
+                        std::wstring famA_jp, famA_sc;
+                        mapFam(jpStr, targetKr.c_str(), famA_jp);
+                        mapFam(scStr, targetKr.c_str(), famA_sc);
+                        auto runsA = layoutDrawRuns(jpFontName.c_str(), L"\xD55C\xAE00 " + jpStr + L" " + scStr);
+                        bool layA_jp = false, layA_sc = false;
+                        for (const auto& r : runsA) {
+                            bool anyNz = false;
+                            for (UINT16 g : r.glyphIndices) if (g != 0) anyNz = true;
+                            if (anyNz && AreSameFontFamilyByAlias(r.familyName, jpFontName)) layA_jp = true;
+                            if (anyNz && AreSameFontFamilyByAlias(r.familyName, scFontName)) layA_sc = true;
+                        }
+                        const bool caseAOk =
+                            AreSameFontFamilyByAlias(famA_jp, jpFontName) &&
+                            AreSameFontFamilyByAlias(famA_sc, scFontName) &&
+                            layA_jp && layA_sc;
+
+                        // Case B: Empty companion fallbacks + fallbackToSystemDefault = true (default!) -> un-hijacked OS fallback!
+                        FontSubstitutionSettings fsB{};
+                        fsB.enabled = true;
+                        fsB.commonStyleEnabled = true;
+                        fsB.sansSerifFont = targetKr; // Stress-test that OS fallback is NEVER hijacked back to Malgun Gothic!
+                        FontSubstitutionRule ruleB{};
+                        ruleB.sources = { jpFontName, scFontName };
+                        ruleB.target  = targetKr;
+                        ruleB.fallbackToSystemDefault = true;
+                        fsB.rules.push_back(ruleB);
+                        SaveFontSubstitutionSettings(fsB, &tmpIni);
+                        pLoad(tmpIni.c_str());
+
+                        std::wstring famB_jp, famB_sc;
+                        mapFam(jpStr, targetKr.c_str(), famB_jp);
+                        mapFam(scStr, targetKr.c_str(), famB_sc);
+                        auto runsB = layoutDrawRuns(jpFontName.c_str(), jpStr + scStr);
+                        bool layB_allMapped = !runsB.empty();
+                        for (const auto& r : runsB) {
+                            for (UINT16 g : r.glyphIndices) {
+                                if (g == 0) layB_allMapped = false;
+                            }
+                        }
+                        const bool caseBOk =
+                            !famB_jp.empty() && !AreSameFontFamilyByAlias(famB_jp, targetKr) &&
+                            !famB_sc.empty() && !AreSameFontFamilyByAlias(famB_sc, targetKr) &&
+                            layB_allMapped;
+
+                        // Case C: Empty companion fallbacks + fallbackToSystemDefault = false -> allows missing (.notdef / nullptr)!
+                        FontSubstitutionSettings fsC{};
+                        fsC.enabled = true;
+                        FontSubstitutionRule ruleC{};
+                        ruleC.sources = { jpFontName, scFontName };
+                        ruleC.target  = targetKr;
+                        ruleC.fallbackToSystemDefault = false;
+                        fsC.rules.push_back(ruleC);
+                        SaveFontSubstitutionSettings(fsC, &tmpIni);
+                        pLoad(tmpIni.c_str());
+
+                        std::wstring famC_jp, famC_sc;
+                        mapFam(jpStr, targetKr.c_str(), famC_jp);
+                        mapFam(scStr, targetKr.c_str(), famC_sc);
+                        auto runsC = layoutDrawRuns(jpFontName.c_str(), jpStr);
+                        bool layC_missing = !runsC.empty();
+                        for (const auto& r : runsC) {
+                            for (UINT16 g : r.glyphIndices) {
+                                if (g != 0) layC_missing = false;
+                            }
+                        }
+                        const bool caseCOk = famC_jp.empty() && famC_sc.empty() && layC_missing;
+
+                        if (!(caseAOk && caseBOk && caseCOk)) {
+                            printf("  [DBG] DWrite Policy: A=%d(jp='%ls',sc='%ls',ljp=%d,lsc=%d) B=%d(jp='%ls',sc='%ls',all=%d) C=%d(jp='%ls',sc='%ls',miss=%d)\n",
+                                   caseAOk ? 1 : 0, famA_jp.c_str(), famA_sc.c_str(), layA_jp ? 1 : 0, layA_sc ? 1 : 0,
+                                   caseBOk ? 1 : 0, famB_jp.c_str(), famB_sc.c_str(), layB_allMapped ? 1 : 0,
+                                   caseCOk ? 1 : 0, famC_jp.c_str(), famC_sc.c_str(), layC_missing ? 1 : 0);
+                        }
+                        dwPolicyAllOk = caseAOk && caseBOk && caseCOk;
+                    }
+                    if (sysCol) sysCol->Release();
+                    if (sysFb)  sysFb->Release();
+                    if (dw3)    dw3->Release();
+                    CHECK(dwPolicyAllOk,
+                          "Live DirectWrite (MapCharacters & TextLayout::Draw) enforces companion fallbacks, un-hijacked system fallback & allow-missing");
+
+                    // 8E: Live GDI Uniscribe ScriptShape + ExtTextOutW verification of Cases A, B, and C!
+                    bool gdiPolicyAllOk = false;
+                    {
+                        auto probeGdiScriptShape = [&](const FontSubstitutionSettings& fs, WORD& outGid0) -> bool {
+                            outGid0 = 0xFFFFu;
+                            SaveFontSubstitutionSettings(fs, &tmpIni);
+                            pLoad(tmpIni.c_str());
+                            HDC dc = CreateCompatibleDC(nullptr);
+                            if (!dc) return false;
+                            HFONT hf = CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                                DEFAULT_PITCH | FF_DONTCARE, jpFontName.c_str());
+                            bool ok = false;
+                            if (hf) {
+                                HGDIOBJ oldF = SelectObject(dc, hf);
+                                SCRIPT_CACHE sc = nullptr;
+                                SCRIPT_ITEM items[8]{};
+                                int nItems = 0;
+                                if (SUCCEEDED(ScriptItemize(jpStr.c_str(), static_cast<int>(jpStr.size()), 6, nullptr, nullptr, items, &nItems)) && nItems > 0) {
+                                    WORD glyphs[16]{};
+                                    WORD logClust[16]{};
+                                    SCRIPT_VISATTR sva[16]{};
+                                    int nGlyphs = 0;
+                                    if (SUCCEEDED(ScriptShape(dc, &sc, jpStr.c_str(), static_cast<int>(jpStr.size()), 16,
+                                            &items[0].a, glyphs, logClust, sva, &nGlyphs)) && nGlyphs > 0) {
+                                        outGid0 = glyphs[0];
+                                        ok = true;
+                                    }
+                                }
+                                if (sc) ScriptFreeCache(&sc);
+                                SelectObject(dc, oldF);
+                                DeleteObject(hf);
+                            }
+                            DeleteDC(dc);
+                            return ok;
+                        };
+
+                        FontSubstitutionSettings gA{};
+                        gA.enabled = true;
+                        FontSubstitutionRule grA{};
+                        grA.sources = { jpFontName };
+                        grA.target  = targetKr;
+                        grA.fallbackToSystemDefault = false;
+                        grA.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, jpFontName);
+                        gA.rules.push_back(grA);
+
+                        FontSubstitutionSettings gB{};
+                        gB.enabled = true;
+                        FontSubstitutionRule grB{};
+                        grB.sources = { jpFontName };
+                        grB.target  = targetKr;
+                        grB.fallbackToSystemDefault = true;
+                        gB.rules.push_back(grB);
+
+                        FontSubstitutionSettings gC{};
+                        gC.enabled = true;
+                        FontSubstitutionRule grC{};
+                        grC.sources = { jpFontName };
+                        grC.target  = targetKr;
+                        grC.fallbackToSystemDefault = false;
+                        gC.rules.push_back(grC);
+
+                        WORD gidA = 0, gidB = 0, gidC = 0xFFFFu;
+                        const bool okA = probeGdiScriptShape(gA, gidA) && (gidA >= 0xFE00u && gidA <= 0xFEFFu);
+                        const bool okB = probeGdiScriptShape(gB, gidB) && (gidB >= 0xFE00u && gidB <= 0xFEFFu);
+                        const bool okC = probeGdiScriptShape(gC, gidC) && (gidC == 0u);
+                        if (!(okA && okB && okC)) {
+                            printf("  [DBG] GDI ScriptShape Policy: A=%d(0x%X) B=%d(0x%X) C=%d(0x%X)\n",
+                                   okA ? 1 : 0, gidA, okB ? 1 : 0, gidB, okC ? 1 : 0, gidC);
+                        }
+                        gdiPolicyAllOk = okA && okB && okC;
+                    }
+                    CHECK(gdiPolicyAllOk,
+                          "Live GDI Uniscribe ScriptShape enforces companion fallbacks, system-default rescue & allow-missing");
+                }
+            }
+
+            // Part 9: Circular Substitution Detection, Warnings, Trace & Strict Runtime Blocking!
+            {
+                // 9A: Self-cycle, 2-node cycle, 3-node cycle, bilingual alias cycle & entry-into-cycle lollipop
+                {
+                    // Self-cycle (Arial -> Arial)
+                    FontSubstitutionSettings sc{};
+                    sc.enabled = true;
+                    sc.rules.push_back({ { L"Arial" }, L"Arial" });
+                    const FontSubCycleReport repSc = AnalyzeFontSubstitutionCycles(sc);
+                    std::wstring outSc;
+                    const bool okSc = repSc.HasAnyBlockingCycle() &&
+                                      repSc.IsRuleTargetBlocked(0) &&
+                                      !ResolveFontSubstitutionFromSettings(sc, L"Arial", 0, outSc);
+
+                    // 2-node mutual cycle (Arial -> Segoe UI, Segoe UI -> Arial)
+                    FontSubstitutionSettings c2{};
+                    c2.enabled = true;
+                    c2.rules.push_back({ { L"Arial" }, L"Segoe UI" });
+                    c2.rules.push_back({ { L"Segoe UI" }, L"Arial" });
+                    const FontSubCycleReport repC2 = AnalyzeFontSubstitutionCycles(c2);
+                    std::wstring oA, oS;
+                    const FontSubTraceResult trA = TraceFontSubstitutionFromSettings(c2, L"Arial");
+                    const bool okC2 = repC2.HasAnyBlockingCycle() &&
+                                      repC2.IsRuleTargetBlocked(0) &&
+                                      repC2.IsRuleTargetBlocked(1) &&
+                                      !ResolveFontSubstitutionFromSettings(c2, L"Arial", 0, oA) &&
+                                      !ResolveFontSubstitutionFromSettings(c2, L"Segoe UI", 0, oS) &&
+                                      trA.blockedByCycle && !trA.substituted && !trA.cycleChainText.empty();
+
+                    // 3-node cycle + entry-into-cycle lollipop (Georgia -> Arial -> Segoe UI -> Consolas -> Arial)
+                    FontSubstitutionSettings c3{};
+                    c3.enabled = true;
+                    c3.rules.push_back({ { L"Georgia" },  L"Arial" });
+                    c3.rules.push_back({ { L"Arial" },    L"Segoe UI" });
+                    c3.rules.push_back({ { L"Segoe UI" }, L"Consolas" });
+                    c3.rules.push_back({ { L"Consolas" }, L"Arial" });
+                    const FontSubCycleReport repC3 = AnalyzeFontSubstitutionCycles(c3);
+                    std::wstring oG, oA3, oS3, oC3;
+                    const bool okC3 = repC3.IsRuleTargetBlocked(0) &&
+                                      repC3.IsRuleTargetBlocked(1) &&
+                                      repC3.IsRuleTargetBlocked(2) &&
+                                      repC3.IsRuleTargetBlocked(3) &&
+                                      !ResolveFontSubstitutionFromSettings(c3, L"Georgia",  0, oG) &&
+                                      !ResolveFontSubstitutionFromSettings(c3, L"Arial",    0, oA3) &&
+                                      !ResolveFontSubstitutionFromSettings(c3, L"Segoe UI", 0, oS3) &&
+                                      !ResolveFontSubstitutionFromSettings(c3, L"Consolas", 0, oC3);
+
+                    // Bilingual alias cycle (Arial -> Malgun Gothic, 맑은 고딕 -> Arial)
+                    FontSubstitutionSettings cBi{};
+                    cBi.enabled = true;
+                    cBi.rules.push_back({ { L"Arial" }, L"Malgun Gothic" });
+                    cBi.rules.push_back({ { L"\xB9D1\xC740 \xACE0\xB515" }, L"Arial" });
+                    const FontSubCycleReport repBi = AnalyzeFontSubstitutionCycles(cBi);
+                    std::wstring oBi1, oBi2;
+                    const bool okBi = repBi.IsRuleTargetBlocked(0) &&
+                                      repBi.IsRuleTargetBlocked(1) &&
+                                      !ResolveFontSubstitutionFromSettings(cBi, L"Arial", 0, oBi1) &&
+                                      !ResolveFontSubstitutionFromSettings(cBi, L"Malgun Gothic", 0, oBi2);
+
+                    CHECK(okSc && okC2 && okC3 && okBi,
+                          "Cycle detector catches self/2-node/3-node/lollipop/bilingual alias loops & blocks them at runtime");
+                }
+
+                // 9B: Region fallback self/cross-rule cycles blocked while same-rule source fallback remains valid
+                {
+                    FontSubstitutionSettings rf{};
+                    rf.enabled = true;
+                    FontSubstitutionRule r0{};
+                    r0.sources = { L"Yu Gothic", L"Microsoft YaHei" };
+                    r0.target  = L"Malgun Gothic";
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");      // Intentional own-source restore -> SAFE!
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkHanziSc, L"Malgun Gothic");  // Same as target -> BLOCKED!
+                    r0.SetRegionFallbackFont(FontUnicodeRegion::LatinExtended, L"Consolas");    // Loops via Rule #1 -> BLOCKED!
+                    rf.rules.push_back(r0);
+                    rf.rules.push_back({ { L"Consolas" }, L"Malgun Gothic" });
+
+                    const FontSubCycleReport repRf = AnalyzeFontSubstitutionCycles(rf);
+                    const FontSubTraceResult trYu  = TraceFontSubstitutionFromSettings(rf, L"Yu Gothic");
+                    const bool okRf =
+                        !repRf.IsRuleTargetBlocked(0) &&
+                        !repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::CjkKanjiJp) &&
+                        repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::CjkHanziSc) &&
+                        repRf.IsRegionFallbackBlocked(0, FontUnicodeRegion::LatinExtended) &&
+                        trYu.substituted &&
+                        !trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::CjkKanjiJp)].empty() &&
+                        trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::CjkHanziSc)].empty() &&
+                        trYu.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::LatinExtended)].empty();
+                    CHECK(okRf,
+                          "Region fallback cycle guard strips self/cross-rule cyclic fallbacks while keeping own-source fallbacks");
+                }
+
+                // 9C: Acyclic cross-rule chain flattens safely with notice & Tier 2 WinUI flags TargetBlockedByCycle
+                {
+                    FontSubstitutionSettings ac{};
+                    ac.enabled = true;
+                    ac.rules.push_back({ { L"Helvetica" }, L"Arial" });
+                    ac.rules.push_back({ { L"Arial" },     L"Consolas" });
+                    const FontSubCycleReport repAc = AnalyzeFontSubstitutionCycles(ac);
+                    std::wstring outHelv;
+                    bool hasChainNotice = false;
+                    for (const auto& iss : repAc.issues) {
+                        if (iss.kind == FontSubCycleKind::ChainedTargetNotice && !iss.blocksAtRuntime) {
+                            hasChainNotice = true;
+                        }
+                    }
+                    const bool okAcyclic = !repAc.HasAnyBlockingCycle() &&
+                                           hasChainNotice &&
+                                           ResolveFontSubstitutionFromSettings(ac, L"Helvetica", 0, outHelv) &&
+                                           AreSameFontFamilyByAlias(outHelv, L"Consolas");
+
+                    FontSubstitutionSettings t2c{};
+                    t2c.enabled = true;
+                    t2c.winUi.enabled = true;
+                    t2c.winUi.At(WinUiFontComponent::Caption) = L"Arial";
+                    t2c.rules.push_back({ { L"Arial" },    L"Segoe UI" });
+                    t2c.rules.push_back({ { L"Segoe UI" }, L"Arial" });
+                    const FontSubPriorityReport prT2c = AnalyzeFontSubstitutionPriorities(t2c);
+                    const auto& capRes = prT2c.winUi[static_cast<size_t>(WinUiFontComponent::Caption)];
+                    bool hasCycleAdj = false;
+                    for (const auto& a : capRes.adjustments) {
+                        if (a.kind == PriorityAdjustmentKind::TargetBlockedByCycle) hasCycleAdj = true;
+                    }
+                    const bool okTier2Cycle = prT2c.cycles.HasAnyBlockingCycle() &&
+                                              capRes.effectiveFont.empty() &&
+                                              hasCycleAdj;
+                    CHECK(okAcyclic && okTier2Cycle,
+                          "Acyclic cross-rule chain resolves safely with notice & Tier 2 WinUI reports TargetBlockedByCycle");
+                }
+
+                // 9D: Live hooked DirectWrite FindFamilyName + GDI CreateFontW never apply cyclic rules
+                {
+                    FontSubstitutionSettings liveCyc{};
+                    liveCyc.enabled = true;
+                    liveCyc.rules.push_back({ { L"Arial" },    L"Consolas" });
+                    liveCyc.rules.push_back({ { L"Consolas" }, L"Arial" });
+                    SaveFontSubstitutionSettings(liveCyc, &tmpIni);
+                    pLoad(tmpIni.c_str());
+
+                    bool liveCycDwOk = false;
+                    IDWriteFactory* facC = nullptr;
+                    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                                      reinterpret_cast<IUnknown**>(&facC))) && facC) {
+                        IDWriteFontCollection* colC = nullptr;
+                        if (SUCCEEDED(facC->GetSystemFontCollection(&colC, FALSE)) && colC) {
+                            UINT32 idxA = 0, idxC = 0; BOOL exA = FALSE, exC = FALSE;
+                            if (SUCCEEDED(colC->FindFamilyName(L"Arial", &idxA, &exA)) && exA &&
+                                SUCCEEDED(colC->FindFamilyName(L"Consolas", &idxC, &exC)) && exC) {
+                                IDWriteFontFamily* famA = nullptr; IDWriteFontFamily* famC = nullptr;
+                                if (SUCCEEDED(colC->GetFontFamily(idxA, &famA)) && famA &&
+                                    SUCCEEDED(colC->GetFontFamily(idxC, &famC)) && famC) {
+                                    auto getName = [](IDWriteFontFamily* ff) -> std::wstring {
+                                        IDWriteLocalizedStrings* nm = nullptr;
+                                        std::wstring r;
+                                        if (SUCCEEDED(ff->GetFamilyNames(&nm)) && nm) {
+                                            UINT32 li = 0; BOOL ex = FALSE;
+                                            if (FAILED(nm->FindLocaleName(L"en-us", &li, &ex)) || !ex) li = 0;
+                                            UINT32 len = 0;
+                                            if (SUCCEEDED(nm->GetStringLength(li, &len)) && len > 0) {
+                                                r.resize(len + 1u);
+                                                if (SUCCEEDED(nm->GetString(li, r.data(), len + 1u))) r.resize(len);
+                                            }
+                                            nm->Release();
+                                        }
+                                        return r;
+                                    };
+                                    liveCycDwOk = AreSameFontFamilyByAlias(getName(famA), L"Arial") &&
+                                                  AreSameFontFamilyByAlias(getName(famC), L"Consolas");
+                                }
+                                if (famA) famA->Release();
+                                if (famC) famC->Release();
+                            }
+                            colC->Release();
+                        }
+                        facC->Release();
+                    }
+
+                    HDC hdcC = CreateCompatibleDC(nullptr);
+                    HFONT hfA = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                        DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                        DEFAULT_PITCH | FF_DONTCARE, L"Arial");
+                    HFONT hfC = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                        DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                        DEFAULT_PITCH | FF_DONTCARE, L"Consolas");
+                    wchar_t faceA[LF_FACESIZE]{}, faceC[LF_FACESIZE]{};
+                    if (hdcC && hfA && hfC) {
+                        HGDIOBJ o = SelectObject(hdcC, hfA); GetTextFaceW(hdcC, LF_FACESIZE, faceA);
+                        SelectObject(hdcC, hfC); GetTextFaceW(hdcC, LF_FACESIZE, faceC);
+                        SelectObject(hdcC, o);
+                    }
+                    if (hfA) DeleteObject(hfA);
+                    if (hfC) DeleteObject(hfC);
+                    if (hdcC) DeleteDC(hdcC);
+                    const bool liveCycGdiOk = AreSameFontFamilyByAlias(faceA, L"Arial") &&
+                                              AreSameFontFamilyByAlias(faceC, L"Consolas");
+                    pClear();
+                    CHECK(liveCycDwOk && liveCycGdiOk,
+                          "Live DirectWrite & GDI hooks strictly ignore cyclic rules (zero infinite substitution loop)");
+                }
             }
 
             pClear();

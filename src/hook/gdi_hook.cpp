@@ -293,6 +293,8 @@ static void ReleaseDibScratchPool() {
 
 // Maps HFONT -> cached FreeType faceKey + metadata to avoid calling GetFontData on every draw call
 struct CachedGdiFontInfo {
+    HFONT    hFont = nullptr;
+    wchar_t  realizedFace[LF_FACESIZE]{};
     uint64_t faceKey = 0;
     uint64_t lfHash = 0;
     float    ppem = 0.0f;
@@ -340,6 +342,83 @@ static inline bool IsAppendedAugmentedGlyph(const CachedGdiFontInfo& fi, uint32_
 static constexpr uint16_t kSaeotSentinelBase = 0xFD00u;
 static constexpr uint16_t kSaeotSentinelMax  = 0xFDFDu;
 static constexpr uint16_t kSaeotSentinelZero = 0xFDFEu;
+static constexpr uint16_t kDynFbSentinelBase = 0xFE00u;
+static constexpr uint16_t kDynFbSentinelMax  = 0xFEFFu;
+static constexpr size_t   kDynFbSentinelCap  = 256u;
+
+struct DynFallbackSentinelEntry {
+    uint64_t faceKey    = 0;
+    uint32_t glyphIndex = 0;
+};
+
+static std::mutex g_dynFbSentinelMutex;
+static DynFallbackSentinelEntry g_dynFbSentinels[kDynFbSentinelCap]{};
+static size_t g_dynFbSentinelNext = 0;
+
+static uint16_t EncodeDynFallbackSentinel(uint64_t faceKey, uint32_t glyphIndex) {
+    if (faceKey == 0 || glyphIndex == 0) return 0u;
+    std::lock_guard<std::mutex> lock(g_dynFbSentinelMutex);
+    for (size_t i = 0; i < kDynFbSentinelCap; ++i) {
+        if (g_dynFbSentinels[i].faceKey == faceKey && g_dynFbSentinels[i].glyphIndex == glyphIndex) {
+            return static_cast<uint16_t>(kDynFbSentinelBase + i);
+        }
+    }
+    const size_t slot = g_dynFbSentinelNext % kDynFbSentinelCap;
+    g_dynFbSentinelNext = (slot + 1u) % kDynFbSentinelCap;
+    g_dynFbSentinels[slot] = { faceKey, glyphIndex };
+    return static_cast<uint16_t>(kDynFbSentinelBase + slot);
+}
+
+static bool DecodeDynFallbackSentinel(uint32_t gidx, uint64_t& outFaceKey, uint32_t& outGlyphIndex) noexcept {
+    if (gidx < kDynFbSentinelBase || gidx > kDynFbSentinelMax) return false;
+    std::lock_guard<std::mutex> lock(g_dynFbSentinelMutex);
+    const auto& e = g_dynFbSentinels[gidx - kDynFbSentinelBase];
+    if (e.faceKey == 0 || e.glyphIndex == 0) return false;
+    outFaceKey    = e.faceKey;
+    outGlyphIndex = e.glyphIndex;
+    return true;
+}
+
+struct SubHfontPolicyEntry {
+    LONG                 gen = -999999;
+    RuntimeFontSubPolicy policy;
+};
+
+static std::mutex g_subHfontPolicyMutex;
+static std::unordered_map<HFONT, SubHfontPolicyEntry> g_subHfontPolicies;
+
+static void RecordSubHfontPolicy(HFONT hf, LONG gen, const RuntimeFontSubPolicy& policy) {
+    if (!hf || !policy.hasPolicy || !policy.fromCustomRule) return;
+    std::lock_guard<std::mutex> lock(g_subHfontPolicyMutex);
+    if (g_subHfontPolicies.size() >= 512u) {
+        g_subHfontPolicies.clear();
+    }
+    g_subHfontPolicies[hf] = SubHfontPolicyEntry{ gen, policy };
+}
+
+static bool LookupGdiFontSubPolicy(HFONT hf, const wchar_t* realizedFace, RuntimeFontSubPolicy& outPolicy) {
+    outPolicy = RuntimeFontSubPolicy{};
+    auto& state = GetHookState();
+    if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return false;
+    const LONG gen = state.GetCurrentGeneration();
+    if (!HasActiveRuntimeFontSubstitution(gen)) return false;
+
+    if (hf) {
+        std::lock_guard<std::mutex> lock(g_subHfontPolicyMutex);
+        auto it = g_subHfontPolicies.find(hf);
+        if (it != g_subHfontPolicies.end() && it->second.gen == gen && it->second.policy.hasPolicy) {
+            outPolicy = it->second.policy;
+            return true;
+        }
+    }
+    if (realizedFace && realizedFace[0] != L'\0') {
+        if (LookupRuntimeFontSubPolicyForBaseFamily(realizedFace, gen, outPolicy) &&
+            outPolicy.hasPolicy && outPolicy.fromCustomRule) {
+            return true;
+        }
+    }
+    return false;
+}
 
 struct SaeotSentinelCodec {
     std::vector<uint32_t> codepoints;
@@ -362,7 +441,7 @@ static const SaeotSentinelCodec& GetSaeotSentinelCodec() {
 }
 
 static inline bool IsSaeotSentinelGlyph(uint32_t gidx) noexcept {
-    return gidx >= kSaeotSentinelBase && gidx <= kSaeotSentinelZero;
+    return gidx >= kSaeotSentinelBase && gidx <= kDynFbSentinelMax;
 }
 
 static inline uint16_t EncodeSaeotSentinelGlyph(uint32_t cp) {
@@ -926,6 +1005,7 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     }
 
     CachedGdiFontInfo info{};
+    info.hFont = hFont;
     info.ppem = ppem;
     info.ppemX = ppem;
     info.lfHash = lfHash;
@@ -971,6 +1051,7 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
         if (realizedFace[0] == L'@') return false;
         effectiveFaceName = realizedFace;
     }
+    wcsncpy_s(info.realizedFace, effectiveFaceName, _TRUNCATE);
     info.isSaeotSymbolsFace = (_wcsicmp(effectiveFaceName, kSaeotSymbolsFamilyName) == 0);
     info.isSegoeUiSymbol = (_wcsicmp(effectiveFaceName, L"Segoe UI Symbol") == 0);
     info.isKbdFallbackFont =
@@ -1362,6 +1443,13 @@ static bool RenderGdiTextCore_Impl(
                 } else {
                     gidx = 0;
                 }
+            } else {
+                uint64_t dynFace = 0;
+                uint32_t dynGidx = 0;
+                if (DecodeDynFallbackSentinel(gidx, dynFace, dynGidx)) {
+                    activeFace = dynFace;
+                    gidx = dynGidx;
+                }
             }
 
             // 2. CRITICAL LEGACY WIN32 UI FIX:
@@ -1572,16 +1660,33 @@ static bool RenderGdiTextCore_Impl(
                             }
                         }
                     }
-                    if (gidx == 0 && cp >= 0x80) {
-                        // Multi-script GDI FontLink fallback cascade (+ Saeot Symbols for Apple/Nintendo/Linux icons)
-                        uint64_t fbFace = 0;
-                        uint32_t fbGidx = 0;
-                        if (engine.ResolveSystemFallbackGlyph(cp, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx)) {
-                            activeFace = fbFace;
-                            gidx = fbGidx;
-                        } else if (cp != 0x00A0u && cp != 0x3000u) {
-                            // Only if no installed system fallback covers this codepoint, let native GDI handle it cleanly
-                            return false;
+                    if (gidx == 0) {
+                        RuntimeFontSubPolicy subPolicy{};
+                        if (LookupGdiFontSubPolicy(fontInfo.hFont, fontInfo.realizedFace, subPolicy) &&
+                            (subPolicy.HasAnyRegionFallback() || !subPolicy.fallbackToSystemDefault)) {
+                            uint64_t fbFace = 0;
+                            uint32_t fbGidx = 0;
+                            bool suppressed = false;
+                            if (engine.ResolvePolicyFallbackGlyph(
+                                    subPolicy, cp, nullptr, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx, suppressed)) {
+                                activeFace = fbFace;
+                                gidx = fbGidx;
+                            } else if (!suppressed && cp >= 0x80 && cp != 0x00A0u && cp != 0x3000u) {
+                                return false;
+                            }
+                            // When suppressed == true (fallbackToSystemDefault == false & no companion font),
+                            // intentionally keep gidx = 0 (.notdef) instead of letting Windows GDI FontLink rescue it!
+                        } else if (cp >= 0x80) {
+                            // Multi-script GDI FontLink fallback cascade (+ Saeot Symbols for Apple/Nintendo/Linux icons)
+                            uint64_t fbFace = 0;
+                            uint32_t fbGidx = 0;
+                            if (engine.ResolveSystemFallbackGlyph(cp, fontInfo.charset, fontInfo.faceKey, fbFace, fbGidx)) {
+                                activeFace = fbFace;
+                                gidx = fbGidx;
+                            } else if (cp != 0x00A0u && cp != 0x3000u) {
+                                // Only if no installed system fallback covers this codepoint, let native GDI handle it cleanly
+                                return false;
+                            }
                         }
                     }
                 }
@@ -2349,6 +2454,11 @@ static void PatchScriptShapeForSaeotSymbols_Impl(
         }
     }
 
+    RuntimeFontSubPolicy activeSubPolicy{};
+    const bool hasCustomPolicy = hasMeta &&
+        LookupGdiFontSubPolicy(meta.fontInfo.hFont, meta.fontInfo.realizedFace, activeSubPolicy) &&
+        activeSubPolicy.hasPolicy && activeSubPolicy.fromCustomRule;
+
     for (int i = 0; i < cChars; ++i) {
         uint32_t cp = static_cast<uint32_t>(pwcChars[i]);
         int unitLen = 1;
@@ -2360,19 +2470,43 @@ static void PatchScriptShapeForSaeotSymbols_Impl(
             }
         }
 
+        const WORD g0 = pwLogClust[i];
+        if (g0 >= static_cast<WORD>(cGlyphs)) {
+            if (unitLen == 2) ++i;
+            continue;
+        }
+
         const SaeotSymbolCategory cat = ClassifySaeotSymbol(cp);
         if (cat == SaeotSymbolCategory::None) {
+            // Per-region companion fallback & system-default rescue for missing glyphs on substituted HFONTs!
+            if (hasCustomPolicy && pwOutGlyphs[g0] == 0u) {
+                uint64_t fbFace = 0;
+                uint32_t fbGidx = 0;
+                bool suppressed = false;
+                if (engine.ResolvePolicyFallbackGlyph(
+                        activeSubPolicy, cp, nullptr, meta.fontInfo.charset, meta.fontInfo.faceKey,
+                        fbFace, fbGidx, suppressed)) {
+                    const uint16_t dynSent = EncodeDynFallbackSentinel(fbFace, fbGidx);
+                    if (dynSent != 0u) {
+                        pwOutGlyphs[g0] = dynSent;
+                        if (psva)        psva[g0].fZeroWidth = 0;
+                        if (pGlyphProps) pGlyphProps[g0].sva.fZeroWidth = 0;
+                        if (unitLen == 2) {
+                            const WORD g1 = pwLogClust[i + 1];
+                            if (g1 != g0 && g1 < static_cast<WORD>(cGlyphs) && pwOutGlyphs[g1] == 0u) {
+                                pwOutGlyphs[g1] = kSaeotSentinelZero;
+                                if (psva)        psva[g1].fZeroWidth = 1;
+                                if (pGlyphProps) pGlyphProps[g1].sva.fZeroWidth = 1;
+                            }
+                        }
+                    }
+                }
+            }
             if (unitLen == 2) ++i;
             continue;
         }
         // Respect explicit color emoji variation selector U+FE0F on non-PUA keyboard symbols (⌨️, ⏏️)
         if (cat == SaeotSymbolCategory::AppleKeyboard && (i + unitLen) < cChars && pwcChars[i + unitLen] == 0xFE0Fu) {
-            if (unitLen == 2) ++i;
-            continue;
-        }
-
-        const WORD g0 = pwLogClust[i];
-        if (g0 >= static_cast<WORD>(cGlyphs)) {
             if (unitLen == 2) ++i;
             continue;
         }
@@ -2472,6 +2606,23 @@ static void PatchScriptPlaceForSaeotSymbols_Impl(
                     }
                 }
             }
+        } else {
+            uint64_t dynFace = 0;
+            uint32_t dynGidx = 0;
+            if (hasMeta && meta.effPpemX > 0.5f && meta.effPpemY > 0.5f &&
+                DecodeDynFallbackSentinel(g, dynFace, dynGidx)) {
+                if (auto cg = engine.RasterizeGlyph(dynFace, dynGidx, meta.effPpemX, meta.effPpemY,
+                                                    0.0f, meta.fontInfo.synthFlags, false)) {
+                    int newAdv = std::max(1, static_cast<int>(std::lround(
+                        (static_cast<float>(cg->advanceX26_6) / 64.0f) / scaleX)));
+                    deltaTotal += (newAdv - piAdvance[i]);
+                    piAdvance[i] = newAdv;
+                    if (pGoffset) {
+                        pGoffset[i].du = 0;
+                        pGoffset[i].dv = 0;
+                    }
+                }
+            }
         }
     }
 
@@ -2491,13 +2642,24 @@ static void SafePatchScriptPlace(
     }
 }
 
+static bool RunHasAnyMissingGlyph(const WORD* glyphs, int cGlyphs) noexcept {
+    if (!glyphs || cGlyphs <= 0) return false;
+    for (int i = 0; i < cGlyphs; ++i) {
+        if (glyphs[i] == 0u) return true;
+    }
+    return false;
+}
+
 static HRESULT WINAPI Hook_ScriptShape(
     HDC hdc, SCRIPT_CACHE* psc, const WCHAR* pwcChars, int cChars, int cMaxGlyphs,
     SCRIPT_ANALYSIS* psa, WORD* pwOutGlyphs, WORD* pwLogClust, SCRIPT_VISATTR* psva, int* pcGlyphs)
 {
     HRESULT hr = g_origScriptShape(hdc, psc, pwcChars, cChars, cMaxGlyphs, psa, pwOutGlyphs, pwLogClust, psva, pcGlyphs);
     if (SUCCEEDED(hr) && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive() &&
-        pcGlyphs && *pcGlyphs > 0 && RunContainsAnySaeotSymbol(pwcChars, cChars)) {
+        pcGlyphs && *pcGlyphs > 0 &&
+        (RunContainsAnySaeotSymbol(pwcChars, cChars) ||
+         (RunHasAnyMissingGlyph(pwOutGlyphs, *pcGlyphs) &&
+          HasActiveRuntimeFontSubstitution(GetHookState().GetCurrentGeneration())))) {
         ReentrancyGuard guard;
         SafePatchScriptShape(hdc, psc, pwcChars, cChars, psa, pwOutGlyphs, pwLogClust, psva, nullptr, *pcGlyphs);
     } else if (SUCCEEDED(hr) && hdc && psc && *psc && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
@@ -2526,7 +2688,10 @@ static HRESULT WINAPI Hook_ScriptShapeOpenType(
         hdc, psc, psa, tagScript, tagLangSys, rcRangeChars, rpRangeProperties, cRanges,
         pwcChars, cChars, cMaxGlyphs, pwLogClust, pCharProps, pwOutGlyphs, pOutGlyphProps, pcGlyphs);
     if (SUCCEEDED(hr) && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive() &&
-        pcGlyphs && *pcGlyphs > 0 && RunContainsAnySaeotSymbol(pwcChars, cChars)) {
+        pcGlyphs && *pcGlyphs > 0 &&
+        (RunContainsAnySaeotSymbol(pwcChars, cChars) ||
+         (RunHasAnyMissingGlyph(pwOutGlyphs, *pcGlyphs) &&
+          HasActiveRuntimeFontSubstitution(GetHookState().GetCurrentGeneration())))) {
         ReentrancyGuard guard;
         SafePatchScriptShape(hdc, psc, pwcChars, cChars, psa, pwOutGlyphs, pwLogClust, nullptr, pOutGlyphProps, *pcGlyphs);
     } else if (SUCCEEDED(hr) && hdc && psc && *psc && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
@@ -3283,6 +3448,8 @@ static bool PatchGetCharWidthI_Impl(
                 gidx = engine.GetGlyphIndex(symFace, cp);
                 activeFace = symFace;
             }
+        } else if (DecodeDynFallbackSentinel(g, activeFace, gidx)) {
+            // Resolved dynamic policy fallback sentinel
         } else if (IsAppendedAugmentedGlyph(fontInfo, g)) {
             activeFace = fontInfo.faceKey;
             gidx = g;
@@ -3315,7 +3482,7 @@ static BOOL WINAPI Dispatch_GetCharWidthI(
     if (!ReentrancyGuard::IsInsideHook() && hdc && piWidths && cgi > 0u && cgi <= 8192u &&
         (g_anyAugmentedGdiSfntCreated.load(std::memory_order_relaxed) ||
          (pgi && HasAnySaeotSentinel(pgi, static_cast<int>(cgi))) ||
-         (!pgi && giFirst <= kSaeotSentinelZero && (giFirst + cgi) > kSaeotSentinelBase))) {
+         (!pgi && giFirst <= kDynFbSentinelMax && (giFirst + cgi) > kSaeotSentinelBase))) {
         ReentrancyGuard guard;
         BOOL res = FALSE;
         DWORD exCode = 0;
@@ -3404,6 +3571,8 @@ static bool PatchGetCharABCWidthsI_Impl(
                 gidx = engine.GetGlyphIndex(symFace, cp);
                 activeFace = symFace;
             }
+        } else if (DecodeDynFallbackSentinel(g, activeFace, gidx)) {
+            // Resolved dynamic policy fallback sentinel
         } else if (IsAppendedAugmentedGlyph(fontInfo, g)) {
             activeFace = fontInfo.faceKey;
             gidx = g;
@@ -3440,7 +3609,7 @@ static BOOL WINAPI Dispatch_GetCharABCWidthsI(
     if (!ReentrancyGuard::IsInsideHook() && hdc && pabc && cgi > 0u && cgi <= 8192u &&
         (g_anyAugmentedGdiSfntCreated.load(std::memory_order_relaxed) ||
          (pgi && HasAnySaeotSentinel(pgi, static_cast<int>(cgi))) ||
-         (!pgi && giFirst <= kSaeotSentinelZero && (giFirst + cgi) > kSaeotSentinelBase))) {
+         (!pgi && giFirst <= kDynFbSentinelMax && (giFirst + cgi) > kSaeotSentinelBase))) {
         ReentrancyGuard guard;
         BOOL res = FALSE;
         DWORD exCode = 0;
@@ -3523,9 +3692,13 @@ static DWORD WINAPI Hook_GetGlyphIndicesW_Gdi(HDC hdc, LPCWSTR lpstr, int c, LPW
 // Uniscribe shaping, Qt GetFontData, and FreeType glyph indices stay 100%
 // consistent with zero clipping or drift!
 // ============================================================================
-static inline bool TryResolveGdiFontSub(
-    const wchar_t* faceName, BYTE charSet, BYTE pitchAndFamily, std::wstring& outTarget)
+static inline bool TryResolveGdiFontSubWithPolicy(
+    const wchar_t* faceName, BYTE charSet, BYTE pitchAndFamily,
+    std::wstring& outTarget, RuntimeFontSubPolicy& outPolicy, LONG& outGen)
 {
+    outTarget.clear();
+    outPolicy = RuntimeFontSubPolicy{};
+    outGen = -999999;
     if (!faceName || faceName[0] == L'\0' || faceName[0] == L'@') return false;
     if (charSet == SYMBOL_CHARSET || charSet == OEM_CHARSET) return false;
     auto& state = GetHookState();
@@ -3534,8 +3707,10 @@ static inline bool TryResolveGdiFontSub(
     LastErrorGuard leGuard;
     ReentrancyGuard guard;
     if (!HasActiveRuntimeFontSubstitution(gen)) return false;
-    if (ResolveRuntimeFontSubstitution(faceName, pitchAndFamily, gen, outTarget) &&
-        !outTarget.empty() && outTarget.size() < LF_FACESIZE) {
+    if (ResolveRuntimeFontSubstitutionWithPolicy(faceName, pitchAndFamily, gen, outPolicy) &&
+        !outPolicy.targetFont.empty() && outPolicy.targetFont.size() < LF_FACESIZE) {
+        outTarget = outPolicy.targetFont;
+        outGen = gen;
         return true;
     }
     return false;
@@ -3544,12 +3719,16 @@ static inline bool TryResolveGdiFontSub(
 static HFONT WINAPI Dispatch_CreateFontIndirectW(FnCreateFontIndirectW origFn, const LOGFONTW* lplf) {
     if (!ReentrancyGuard::IsInsideHook() && lplf) {
         std::wstring target;
-        if (TryResolveGdiFontSub(lplf->lfFaceName, lplf->lfCharSet, lplf->lfPitchAndFamily, target)) {
+        RuntimeFontSubPolicy policy{};
+        LONG gen = -999999;
+        if (TryResolveGdiFontSubWithPolicy(lplf->lfFaceName, lplf->lfCharSet, lplf->lfPitchAndFamily, target, policy, gen)) {
             LOGFONTW sub = *lplf;
             wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
             sub.lfCharSet = DEFAULT_CHARSET;
             ReentrancyGuard guard;
-            return origFn(&sub);
+            HFONT hf = origFn(&sub);
+            if (hf && policy.fromCustomRule) RecordSubHfontPolicy(hf, gen, policy);
+            return hf;
         }
         ReentrancyGuard guard;
         return origFn(lplf);
@@ -3569,13 +3748,17 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExW(FnCreateFontIndirectExW origF
     if (!ReentrancyGuard::IsInsideHook() && penumlfex) {
         const LOGFONTW& lf = penumlfex->elfEnumLogfontEx.elfLogFont;
         std::wstring target;
-        if (TryResolveGdiFontSub(lf.lfFaceName, lf.lfCharSet, lf.lfPitchAndFamily, target)) {
+        RuntimeFontSubPolicy policy{};
+        LONG gen = -999999;
+        if (TryResolveGdiFontSubWithPolicy(lf.lfFaceName, lf.lfCharSet, lf.lfPitchAndFamily, target, policy, gen)) {
             ENUMLOGFONTEXDVW sub = *penumlfex;
             wcsncpy_s(sub.elfEnumLogfontEx.elfLogFont.lfFaceName, target.c_str(), _TRUNCATE);
             sub.elfEnumLogfontEx.elfLogFont.lfCharSet = DEFAULT_CHARSET;
             wcsncpy_s(sub.elfEnumLogfontEx.elfFullName, target.c_str(), _TRUNCATE);
             ReentrancyGuard guard;
-            return origFn(&sub);
+            HFONT hf = origFn(&sub);
+            if (hf && policy.fromCustomRule) RecordSubHfontPolicy(hf, gen, policy);
+            return hf;
         }
         ReentrancyGuard guard;
         return origFn(penumlfex);
@@ -3598,7 +3781,9 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExA(FnCreateFontIndirectExA origF
             wchar_t wFace[LF_FACESIZE]{};
             if (MultiByteToWideChar(CP_ACP, 0, lf.lfFaceName, -1, wFace, LF_FACESIZE) > 0) {
                 std::wstring target;
-                if (TryResolveGdiFontSub(wFace, lf.lfCharSet, lf.lfPitchAndFamily, target)) {
+                RuntimeFontSubPolicy policy{};
+                LONG gen = -999999;
+                if (TryResolveGdiFontSubWithPolicy(wFace, lf.lfCharSet, lf.lfPitchAndFamily, target, policy, gen)) {
                     FnCreateFontIndirectW createW = g_origCreateFontIndirectW_Full
                         ? g_origCreateFontIndirectW_Full : g_origCreateFontIndirectW_Gdi;
                     if (createW) {
@@ -3618,7 +3803,9 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExA(FnCreateFontIndirectExA origF
                         sub.lfPitchAndFamily = lf.lfPitchAndFamily;
                         wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
                         ReentrancyGuard guard;
-                        return createW(&sub);
+                        HFONT hf = createW(&sub);
+                        if (hf && policy.fromCustomRule) RecordSubHfontPolicy(hf, gen, policy);
+                        return hf;
                     }
                 }
             }
@@ -3728,11 +3915,15 @@ static HFONT WINAPI Dispatch_CreateFontW(
 {
     if (!ReentrancyGuard::IsInsideHook() && pszFaceName) {
         std::wstring target;
-        if (TryResolveGdiFontSub(pszFaceName, static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily), target)) {
+        RuntimeFontSubPolicy policy{};
+        LONG gen = -999999;
+        if (TryResolveGdiFontSubWithPolicy(pszFaceName, static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily), target, policy, gen)) {
             ReentrancyGuard guard;
-            return origFn(cHeight, cWidth, cEscapement, cOrientation, cWeight,
-                          bItalic, bUnderline, bStrikeOut, DEFAULT_CHARSET,
-                          iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
+            HFONT hf = origFn(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+                              bItalic, bUnderline, bStrikeOut, DEFAULT_CHARSET,
+                              iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
+            if (hf && policy.fromCustomRule) RecordSubHfontPolicy(hf, gen, policy);
+            return hf;
         }
         ReentrancyGuard guard;
         return origFn(cHeight, cWidth, cEscapement, cOrientation, cWeight,
@@ -3761,7 +3952,9 @@ static HFONT WINAPI Dispatch_CreateFontIndirectA(FnCreateFontIndirectA origFn, c
         wchar_t wFace[LF_FACESIZE]{};
         if (MultiByteToWideChar(CP_ACP, 0, lplf->lfFaceName, -1, wFace, LF_FACESIZE) > 0) {
             std::wstring target;
-            if (TryResolveGdiFontSub(wFace, lplf->lfCharSet, lplf->lfPitchAndFamily, target)) {
+            RuntimeFontSubPolicy policy{};
+            LONG gen = -999999;
+            if (TryResolveGdiFontSubWithPolicy(wFace, lplf->lfCharSet, lplf->lfPitchAndFamily, target, policy, gen)) {
                 FnCreateFontIndirectW createW = g_origCreateFontIndirectW_Full
                     ? g_origCreateFontIndirectW_Full : g_origCreateFontIndirectW_Gdi;
                 if (createW) {
@@ -3781,7 +3974,9 @@ static HFONT WINAPI Dispatch_CreateFontIndirectA(FnCreateFontIndirectA origFn, c
                     sub.lfPitchAndFamily = lplf->lfPitchAndFamily;
                     wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
                     ReentrancyGuard guard;
-                    return createW(&sub);
+                    HFONT hf = createW(&sub);
+                    if (hf && policy.fromCustomRule) RecordSubHfontPolicy(hf, gen, policy);
+                    return hf;
                 }
             }
         }
@@ -3810,13 +4005,17 @@ static HFONT WINAPI Dispatch_CreateFontA(
         wchar_t wFace[LF_FACESIZE]{};
         if (MultiByteToWideChar(CP_ACP, 0, pszFaceName, -1, wFace, LF_FACESIZE) > 0) {
             std::wstring target;
-            if (TryResolveGdiFontSub(wFace, static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily), target)) {
+            RuntimeFontSubPolicy policy{};
+            LONG gen = -999999;
+            if (TryResolveGdiFontSubWithPolicy(wFace, static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily), target, policy, gen)) {
                 FnCreateFontW createW = g_origCreateFontW_Full ? g_origCreateFontW_Full : g_origCreateFontW_Gdi;
                 if (createW) {
                     ReentrancyGuard guard;
-                    return createW(cHeight, cWidth, cEscapement, cOrientation, cWeight,
-                                   bItalic, bUnderline, bStrikeOut, DEFAULT_CHARSET,
-                                   iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
+                    HFONT hf = createW(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+                                       bItalic, bUnderline, bStrikeOut, DEFAULT_CHARSET,
+                                       iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
+                    if (hf && policy.fromCustomRule) RecordSubHfontPolicy(hf, gen, policy);
+                    return hf;
                 }
             }
         }
@@ -4259,6 +4458,16 @@ void UninstallGdiHooks() {
         g_gdiAugSfntTotalBytes = 0;
         g_gdiAugSfntUseSerial  = 0;
         g_anyAugmentedGdiSfntCreated.store(false, std::memory_order_release);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_subHfontPolicyMutex);
+        g_subHfontPolicies.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_dynFbSentinelMutex);
+        for (size_t i = 0; i < kDynFbSentinelCap; ++i) g_dynFbSentinels[i] = {};
+        g_dynFbSentinelNext = 0;
     }
 
     std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);

@@ -470,9 +470,19 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.winui.comp.icon.sub"]     = L"SPI_GETICONTITLELOGFONT · TMT_ICONTITLEFONT · 아이콘 이름";
     m["gui.fontsub.adj.target_redirected"]      = L"우선순위 조정: 지정한 '%s'이(가) 1순위 [폰트군 별 대체 규칙 #%zu]에 의해 '%s'(으)로 재지정되어 최종적으로 '%s'이(가) 적용됩니다.";
     m["gui.fontsub.adj.target_cleared"]         = L"우선순위 조정: 지정한 '%s'이(가) 1순위 [폰트군 별 대체 규칙 #%zu]에 의해 시스템 기본값(대상 미지정/미등록)으로 지정되어 시스템 기본 폰트가 유지됩니다.";
+    m["gui.fontsub.adj.target_blocked_cycle"]   = L"무한 순환 차단: 지정한 '%s'이(가) 순환 충돌 중인 1순위 [폰트군 별 대체 규칙 #%zu] (%s)에 해당하여 무한 순환 방지를 위해 렌더링 시 사용되지 않고 시스템 기본 폰트가 유지됩니다.";
     m["gui.fontsub.adj.sys_source_override"]    = L"우선순위 조정: 이 컴포넌트의 기본 시스템 폰트 '%s'이(가) 1순위 [폰트군 별 대체 규칙 #%zu]('%s')에 직접 지정되어 지정한 '%s' 대신 1순위 규칙이 우선 적용됩니다.";
     m["gui.fontsub.adj.style_partial_custom"]   = L"우선순위 조정: 이 스타일에 속한 '%s'은(는) 1순위 [폰트군 별 대체 규칙 #%zu]('%s')이(가) 우선 적용되며, 나머지 폰트에 현재 대표 폰트가 적용됩니다.";
     m["gui.fontsub.adj.style_overridden_winui"] = L"우선순위 조정: Windows UI 영역(%s)에는 2순위 [윈도우 UI 시스템 폰트 교체]가 3순위 [공통 스타일 대표 폰트 교체]보다 우선 적용됩니다.";
+    m["gui.fontsub.cycle.banner_title"]         = L"무한 순환 대체 규칙 %zu건 감지됨 — 해당 대체 대상은 렌더링 시 자동 미사용";
+    m["gui.fontsub.cycle.banner_desc"]          = L"대체 대상 폰트가 다른 대체 규칙의 원본 폰트군으로 이어져 무한 순환이 발생할 수 있는 규칙이 감지되었습니다. 렌더링 중 무한 순환을 방지하기 위해 해당 대체 값은 실제 렌더링에 사용되지 않으며 시스템 기본값으로 유지됩니다.";
+    m["gui.fontsub.cycle.target_blocked_hint"]  = L"무한 순환이 감지되어 렌더링 시 이 대체 대상 폰트는 사용되지 않습니다. (원본/시스템 기본 폰트 유지)";
+    m["gui.fontsub.cycle.self_warn"]            = L"무한 순환(자기 참조) 차단: 원본 폰트군과 대체 대상 '%s'이(가) 동일합니다 (%s). 무한 순환 방지를 위해 렌더링 시 해당 값은 사용되지 않습니다.";
+    m["gui.fontsub.cycle.rule_warn"]            = L"무한 순환 충돌 차단 (%s): 대체 대상 '%s'이(가) 다른 대체 규칙의 원본 폰트군으로 이어져 순환합니다 (%s). 무한 순환 방지를 위해 렌더링 시 해당 대체 폰트는 사용되지 않습니다.";
+    m["gui.fontsub.cycle.leads_warn"]           = L"순환 규칙 참조 차단 (%s): 대체 대상 '%s'이(가) 무한 순환 충돌 중인 규칙으로 연결됩니다 (%s). 무한 순환 방지를 위해 렌더링 시 해당 대체 폰트는 사용되지 않습니다.";
+    m["gui.fontsub.cycle.chain_notice"]         = L"연쇄 대체 안내 (%s): 대체 대상 '%s'이(가) 다른 규칙의 원본 폰트군에도 지정되어 있습니다 (%s). 현재는 순환 없이 최종 폰트로 일관 적용되지만, 원래 폰트로 되돌아가면 무한 순환으로 차단됩니다.";
+    m["gui.fontsub.cycle.region_self_warn"]     = L"무한 순환 차단: 보완 폰트 '%s'이(가) 대체 대상 폰트와 동일합니다 (%s). 렌더링 시 이 보완 값은 무시됩니다.";
+    m["gui.fontsub.cycle.region_cycle_warn"]    = L"무한 순환 차단 (%s): 보완 폰트 '%s'이(가) 다른 대체 규칙과 순환 충돌합니다 (%s). 렌더링 시 이 보완 값은 사용되지 않습니다.";
     m["gui.fontsub.common.title"]        = L"공통 스타일 대표 폰트 교체 (3순위)";
     m["gui.fontsub.common.desc"]         = L"웹브라우저처럼 Sans-serif, Serif, Fixed-width 대표 글꼴을 지정하면 시스템 전반에 해당 규칙이 적용됩니다. 비워 두거나 현재 시스템에 등록되지 않은 폰트인 경우 시스템 기본 설정을 따릅니다.";
     m["gui.fontsub.common.enable"]       = L"공통 스타일 폰트 교체 활성화";
@@ -499,6 +509,32 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.source_missing"]      = L"현재 시스템에 등록되지 않은 폰트입니다. (미리보기 불가 · 앱이 해당 폰트를 요청하면 정상 교체됨)";
     m["gui.fontsub.target_empty_hint"]   = L"대체 대상 폰트가 비어 있어 원본 폰트들의 시스템 기본값을 사용합니다.";
     m["gui.fontsub.target_missing_hint"] = L"현재 시스템에 등록되지 않은 폰트입니다. (미리보기 불가 · 적용 시 원본 폰트의 시스템 기본값 사용)";
+    m["gui.fontsub.rule.fallback_sys_default"]     = L"원본 폰트군에 없는 영역은 시스템 기본 폰트로 렌더링";
+    m["gui.fontsub.rule.fallback_sys_default_tip"] = L"켜면 원본 폰트군에 없는 문자 영역이나 아래에서 비워 둔 누락 영역을 Windows 시스템 기본 폰트로 렌더링합니다. 끄면 미지정 영역에서 누락(□) 표시가 나타날 수 있습니다.";
+    m["gui.fontsub.rule.missing_regions_hdr"]      = L"대체 폰트에 없는 원본 영역 (%zu개)";
+    m["gui.fontsub.rule.missing_regions_desc"]     = L"원본 폰트군에는 있으나 대체 폰트에 없는 영역입니다. 각 영역을 지원하는 설치 폰트만 자동완성됩니다.";
+    m["gui.fontsub.rule.missing_regions_none"]     = L"✓ 대체 폰트가 원본 폰트군의 모든 주요 문자 영역을 지원합니다.";
+    m["gui.fontsub.rule.region_fallback_sys_hint"] = L"비어 있음 — 시스템 기본 폰트로 렌더링";
+    m["gui.fontsub.rule.region_fallback_allow_missing"] = L"비어 있음 — 누락(□) 렌더링 가능성 허용";
+    m["gui.fontsub.rule.region_fallback_add_tip"]  = L"이 영역을 지원하는 보완 폰트 지정";
+    m["gui.fontsub.rule.region_fallback_placeholder"] = L"이 영역을 지원하는 폰트 입력 또는 선택...";
+    m["gui.fontsub.rule.region_not_covered_warn"]  = L"이 폰트는 해당 문자 영역을 충분히 지원하지 않습니다";
+    m["gui.fontsub.rule.region_no_installed_fonts"]= L"이 영역을 지원하는 설치 폰트가 없습니다";
+    m["gui.fontsub.region.latin_basic"]            = L"기본 라틴 (영문 · 숫자)";
+    m["gui.fontsub.region.latin_ext"]              = L"확장 라틴 (유럽어 발음기호)";
+    m["gui.fontsub.region.vietnamese"]             = L"베트남어";
+    m["gui.fontsub.region.greek"]                  = L"그리스어";
+    m["gui.fontsub.region.cyrillic"]               = L"키릴 문자 (러시아어 등)";
+    m["gui.fontsub.region.hebrew"]                 = L"히브리어";
+    m["gui.fontsub.region.arabic"]                 = L"아랍어";
+    m["gui.fontsub.region.thai"]                   = L"태국어";
+    m["gui.fontsub.region.devanagari"]             = L"데바나가리 (힌디어 등)";
+    m["gui.fontsub.region.hangul"]                 = L"한글 (한국어)";
+    m["gui.fontsub.region.jp_kana"]                = L"일본어 가나 (히라가나 · 가타카나)";
+    m["gui.fontsub.region.cjk_jp"]                 = L"일본어 한자 (신자체 · 국자)";
+    m["gui.fontsub.region.cjk_sc"]                 = L"중국어 간체 한자";
+    m["gui.fontsub.region.cjk_tc"]                 = L"중국어 번체 · 한국 한자";
+    m["gui.fontsub.region.symbols"]                = L"일반 기호 · 문장부호 · 통화";
     m["gui.fontsub.master_enable"]       = L"폰트 대체 기능 활성화";
     m["gui.fontsub.btn_save_apply"]      = L"저장 및 적용";
     m["gui.fontsub.dirty_hint"]          = L"변경 사항이 있습니다 — [저장 및 적용]을 눌러 반영하세요.";
@@ -526,7 +562,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"\n[주요 명령어]\n"
         L"  saeot_cli on                새옷 켜기 (엔진 자동 시작)               [일반 / 전체 UI는 관리자 권장]\n"
         L"  saeot_cli off               Windows 기본 폰트로 즉시 전환 (대기)     [일반 권한]\n"
-        L"  saeot_cli status            현재 활성 상태 · 권한 · 진단 상태 확인   [일반 권한]\n"
+        L"  saeot_cli status [--brief|--font <폰트>]  전체 렌더링·교체·순환·캐시·진단 통합 리포트 [일반 권한]\n"
         L"  saeot_cli style <이름>      스타일: classic-grayscale|sequoia|light|strong|classic\n"
         L"  saeot_cli pixel <모드>      픽셀 모드: grayscale|rgb|bgr|aliased     [일반 권한]\n"
         L"  saeot_cli hinting <모드>    힌팅 정렬: none|light|normal             [일반 권한]\n"
@@ -666,6 +702,18 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.fontsub.err_src_index"]  = L"[오류] 규칙 #%zu에서 원본 폰트 '%s'을(를) 찾을 수 없습니다.\n";
     m["cli.fontsub.err_args"]       = L"[오류] 인자가 부족하거나 잘못되었습니다. 'saeot_cli fontsub help'로 사용법을 확인하세요.\n";
     m["cli.fontsub.installed_hdr"]  = L"\n[시스템 설치 폰트 목록: %zu개]\n";
+    m["cli.fontsub.fallback_toggled"]     = L"[saeot] 규칙 #%zu 시스템 기본 폰트 폴백 저장 및 적용 완료: %s\n";
+    m["cli.fontsub.region_set"]           = L"[saeot] 규칙 #%zu [%s] 보완 폰트 저장 및 적용 완료: %s\n";
+    m["cli.fontsub.region_cleared"]       = L"[saeot] 규칙 #%zu [%s] 보완 폰트 해제 및 적용 완료.\n";
+    m["cli.fontsub.region_warn_uncovered"]= L"  [주의] '%s' 폰트는 [%s] 문자 영역을 충분히 지원하지 않습니다.\n";
+    m["cli.fontsub.err_region"]           = L"[오류] 알 수 없는 문자 영역 '%s'. 'saeot_cli fontsub regions'로 영역 목록을 확인하세요.\n";
+    m["cli.fontsub.regions_hdr"]          = L"\n[문자 영역 키 목록 (%zu개)]\n";
+    m["cli.fontsub.rule_fallback_line"]   = L"      원본 외 영역 시스템 기본 폰트: %s\n";
+    m["cli.fontsub.rule_missing_line"]    = L"      대체 폰트 누락 원본 영역:       %s\n";
+    m["cli.fontsub.rule_region_fb_line"]  = L"      영역별 보완 폰트:               %s\n";
+    m["cli.fontsub.cycle_blocked_tag"]    = L" [무한 순환 차단 — 렌더링 시 미사용]";
+    m["cli.fontsub.cycle_ok"]             = L"  순환 참조 검사:    ✓ 무한 순환 충돌 없음\n";
+    m["cli.fontsub.cycle_found"]          = L"  순환 참조 검사:    ⚠ 무한 순환 충돌 %zu건 감지됨 (렌더링 시 해당 대체값 자동 미사용)\n";
     m["cli.fontsub.reboot_required"]= L"\n[!] 시스템 재시작(리부트) 필요\n  레거시 Windows UI 시스템 폰트 영역(%s)이 변경되었습니다.\n  Windows가 부팅 시 로드하는 영역이므로 PC를 다시 시작해야 완전히 반영됩니다.\n";
     m["cli.fontsub.reboot_restore"] = L"\n[!] 시스템 재시작(리부트) 필요\n  레거시 Windows UI 시스템 폰트 영역(%s)이 원래 기본값으로 복원되었습니다.\n  PC를 다시 시작해야 완전히 원래 상태로 돌아갑니다.\n";
     m["cli.fontsub.reboot_admin_note"] = L"  [참고] 관리자 권한 엔진이 실행 중이지 않아 HKLM FontSubstitutes(MS Shell Dlg / Segoe UI)는 동기화되지 않았습니다.\n         관리자 권한 터미널에서 실행하거나 'saeot_cli install'로 백그라운드 엔진을 등록하세요.\n";
@@ -684,6 +732,9 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli fontsub add-source <행번호> <원본폰트>        규칙에 원본 폰트 추가\n"
         L"  saeot_cli fontsub remove-source <행번호> <인덱스|이름>   규칙에서 특정 원본 폰트 제거\n"
         L"  saeot_cli fontsub set-target <행번호> <대상|clear>      규칙의 대체 대상 폰트 변경 또는 비우기\n"
+        L"  saeot_cli fontsub fallback <행번호> on|off              원본 외/미지정 영역 시스템 기본 폰트 폴백\n"
+        L"  saeot_cli fontsub region <행번호> <영역> <폰트|clear>    누락 영역별 보완 폰트 지정 또는 해제\n"
+        L"  saeot_cli fontsub regions [행번호|영역]                  지원 문자 영역 목록 또는 지원 폰트 조회\n"
         L"  saeot_cli fontsub remove <행번호>                       특정 규칙 행 삭제\n"
         L"  saeot_cli fontsub clear                                 모든 특정 폰트 대체 규칙 삭제\n"
         L"  saeot_cli fontsub installed [검색어]                     시스템에 등록된 폰트 이름 검색/목록\n\n";
@@ -1090,9 +1141,19 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.winui.comp.icon.sub"]     = L"SPI_GETICONTITLELOGFONT · TMT_ICONTITLEFONT · Icon Labels";
     m["gui.fontsub.adj.target_redirected"]      = L"Priority Adjusted: Selected '%s' matches 1st-priority [Font Group Rule #%zu] (→ '%s'), so '%s' will be applied.";
     m["gui.fontsub.adj.target_cleared"]         = L"Priority Adjusted: Selected '%s' matches 1st-priority [Font Group Rule #%zu] (empty/unregistered target), so the system default font is kept.";
+    m["gui.fontsub.adj.target_blocked_cycle"]   = L"Circular Loop Blocked: Selected '%s' matches cyclic 1st-priority [Font Group Rule #%zu] (%s), so it is ignored during rendering to prevent an infinite loop and the system default font is kept.";
     m["gui.fontsub.adj.sys_source_override"]    = L"Priority Adjusted: Native system font '%s' for this component is directly matched by 1st-priority [Font Group Rule #%zu] ('%s'), taking precedence over '%s'.";
     m["gui.fontsub.adj.style_partial_custom"]   = L"Priority Adjusted: '%s' in this style follows 1st-priority [Font Group Rule #%zu] ('%s'); other fonts in this style use this representative font.";
     m["gui.fontsub.adj.style_overridden_winui"] = L"Priority Adjusted: 2nd-priority [Windows UI System Fonts] (%s) take precedence over this 3rd-priority [Common Style Fonts] across Windows UI.";
+    m["gui.fontsub.cycle.banner_title"]         = L"%zu Circular Font Substitution Conflict(s) Detected — Ignored During Rendering";
+    m["gui.fontsub.cycle.banner_desc"]          = L"One or more replacement targets appear in another rule's source font group in a circular loop. To prevent infinite substitution loops during rendering, offending targets are automatically ignored and system defaults are kept.";
+    m["gui.fontsub.cycle.target_blocked_hint"]  = L"Circular substitution detected — this target font is ignored during rendering (original/system default kept).";
+    m["gui.fontsub.cycle.self_warn"]            = L"Circular Self-Reference Blocked: Target '%s' matches a source in the same rule (%s). This value is ignored during rendering to prevent an infinite loop.";
+    m["gui.fontsub.cycle.rule_warn"]            = L"Circular Loop Blocked (%s): Target '%s' feeds into another rule's source font group and loops back (%s). This target value is ignored during rendering to prevent an infinite loop.";
+    m["gui.fontsub.cycle.leads_warn"]           = L"Blocked (Leads Into Cycle · %s): Target '%s' enters a circular rule chain (%s). This target value is ignored during rendering to prevent an infinite loop.";
+    m["gui.fontsub.cycle.chain_notice"]         = L"Chained Substitution Notice (%s): Target '%s' is also listed as a source in another rule (%s). It currently terminates cleanly, but looping back to an earlier font will trigger cycle blocking.";
+    m["gui.fontsub.cycle.region_self_warn"]     = L"Circular Fallback Blocked: Companion font '%s' is identical to this rule's target font (%s). Ignored during rendering.";
+    m["gui.fontsub.cycle.region_cycle_warn"]    = L"Circular Fallback Blocked (%s): Companion font '%s' loops through another rule (%s). Ignored during rendering.";
     m["gui.fontsub.common.title"]        = L"Common Style Representative Fonts (3rd Priority)";
     m["gui.fontsub.common.desc"]         = L"Like a web browser, set representative fonts for Sans-serif, Serif, and Fixed-width to apply system-wide. Unset or unregistered fonts fall back to system defaults.";
     m["gui.fontsub.common.enable"]       = L"Enable Common Style Font Substitution";
@@ -1119,6 +1180,32 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.source_missing"]      = L"Not registered on this system. (Preview unavailable · Still replaced when requested by apps.)";
     m["gui.fontsub.target_empty_hint"]   = L"Target font is empty — source fonts will use system defaults.";
     m["gui.fontsub.target_missing_hint"] = L"Not registered on this system. (Preview unavailable · Source fonts will use system defaults.)";
+    m["gui.fontsub.rule.fallback_sys_default"]     = L"Render regions absent from source fonts using system default font";
+    m["gui.fontsub.rule.fallback_sys_default_tip"] = L"When enabled, character regions absent from the source fonts (or unassigned missing regions below) fall back cleanly to Windows system default fonts. When disabled, unassigned regions may render missing glyphs.";
+    m["gui.fontsub.rule.missing_regions_hdr"]      = L"Source regions missing in target font (%zu)";
+    m["gui.fontsub.rule.missing_regions_desc"]     = L"Regions covered by the source fonts but absent from the target font. Autocomplete lists only installed fonts that cover each region.";
+    m["gui.fontsub.rule.missing_regions_none"]     = L"✓ The target font covers all major character regions of the source font group.";
+    m["gui.fontsub.rule.region_fallback_sys_hint"] = L"Empty — renders with system default font";
+    m["gui.fontsub.rule.region_fallback_allow_missing"] = L"Empty — missing glyphs allowed";
+    m["gui.fontsub.rule.region_fallback_add_tip"]  = L"Assign a companion font covering this region";
+    m["gui.fontsub.rule.region_fallback_placeholder"] = L"Type or pick a font covering this region...";
+    m["gui.fontsub.rule.region_not_covered_warn"]  = L"This font does not fully cover this character region";
+    m["gui.fontsub.rule.region_no_installed_fonts"]= L"No installed font on this system covers this region";
+    m["gui.fontsub.region.latin_basic"]            = L"Basic Latin (English · Digits)";
+    m["gui.fontsub.region.latin_ext"]              = L"Extended Latin (European Accents)";
+    m["gui.fontsub.region.vietnamese"]             = L"Vietnamese";
+    m["gui.fontsub.region.greek"]                  = L"Greek";
+    m["gui.fontsub.region.cyrillic"]               = L"Cyrillic (Russian, etc.)";
+    m["gui.fontsub.region.hebrew"]                 = L"Hebrew";
+    m["gui.fontsub.region.arabic"]                 = L"Arabic";
+    m["gui.fontsub.region.thai"]                   = L"Thai";
+    m["gui.fontsub.region.devanagari"]             = L"Devanagari (Hindi, etc.)";
+    m["gui.fontsub.region.hangul"]                 = L"Hangul (Korean)";
+    m["gui.fontsub.region.jp_kana"]                = L"Japanese Kana (Hiragana · Katakana)";
+    m["gui.fontsub.region.cjk_jp"]                 = L"Japanese Kanji (Shinjitai · Kokuji)";
+    m["gui.fontsub.region.cjk_sc"]                 = L"Simplified Chinese Hanzi";
+    m["gui.fontsub.region.cjk_tc"]                 = L"Traditional Chinese · Korean Hanja";
+    m["gui.fontsub.region.symbols"]                = L"General Symbols · Punctuation · Currency";
     m["gui.fontsub.master_enable"]       = L"Enable Font Substitution";
     m["gui.fontsub.btn_save_apply"]      = L"Save & Apply";
     m["gui.fontsub.dirty_hint"]          = L"Unsaved changes — click [Save & Apply] to take effect.";
@@ -1146,7 +1233,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"\n[Commands]\n"
         L"  saeot_cli on                Enable saeot (auto-starts engine)        [User / Admin recommended]\n"
         L"  saeot_cli off               Pause & switch to Windows native fonts   [Standard User]\n"
-        L"  saeot_cli status            Show status, privilege & diag alerts     [Standard User]\n"
+        L"  saeot_cli status [--brief|--font <font>]  Full rendering/substitution/cycle/diag report [Standard User]\n"
         L"  saeot_cli style <name>      Preset: classic-grayscale|sequoia|light|strong|classic\n"
         L"  saeot_cli pixel <mode>      Pixel: grayscale|rgb|bgr|aliased         [Standard User]\n"
         L"  saeot_cli hinting <mode>    Hinting: none|light|normal               [Standard User]\n"
@@ -1286,6 +1373,18 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.fontsub.err_src_index"]  = L"[Error] Could not find source font '%s' in rule #%zu.\n";
     m["cli.fontsub.err_args"]       = L"[Error] Missing or invalid arguments. Run 'saeot_cli fontsub help' for usage.\n";
     m["cli.fontsub.installed_hdr"]  = L"\n[Installed System Fonts: %zu]\n";
+    m["cli.fontsub.fallback_toggled"]     = L"[saeot] Saved & applied system-default fallback for rule #%zu: %s\n";
+    m["cli.fontsub.region_set"]           = L"[saeot] Saved & applied companion fallback for rule #%zu [%s]: %s\n";
+    m["cli.fontsub.region_cleared"]       = L"[saeot] Cleared & applied companion fallback for rule #%zu [%s].\n";
+    m["cli.fontsub.region_warn_uncovered"]= L"  [Warning] Font '%s' does not fully cover the [%s] character region.\n";
+    m["cli.fontsub.err_region"]           = L"[Error] Unknown character region '%s'. Run 'saeot_cli fontsub regions' to list valid keys.\n";
+    m["cli.fontsub.regions_hdr"]          = L"\n[Supported Character Region Keys (%zu)]\n";
+    m["cli.fontsub.rule_fallback_line"]   = L"      System-default fallback for uncovered regions: %s\n";
+    m["cli.fontsub.rule_missing_line"]    = L"      Source regions missing in target:              %s\n";
+    m["cli.fontsub.rule_region_fb_line"]  = L"      Per-region companion fallbacks:                %s\n";
+    m["cli.fontsub.cycle_blocked_tag"]    = L" [BLOCKED: Circular Loop — Unused at Runtime]";
+    m["cli.fontsub.cycle_ok"]             = L"  Cycle Check:       ✓ No circular substitution conflicts detected\n";
+    m["cli.fontsub.cycle_found"]          = L"  Cycle Check:       ⚠ %zu circular conflict(s) detected (offending targets ignored during rendering)\n";
     m["cli.fontsub.reboot_required"]= L"\n[!] System Restart (Reboot) Required\n  Legacy Windows UI system font area(s) changed: %s\n  Windows loads these tables at boot, so a PC restart is required for full effect.\n";
     m["cli.fontsub.reboot_restore"] = L"\n[!] System Restart (Reboot) Required\n  Legacy Windows UI system font area(s) restored to native defaults: %s\n  Please restart your PC to finish reverting to native Windows fonts.\n";
     m["cli.fontsub.reboot_admin_note"] = L"  [Note] Elevated background engine is not running, so HKLM FontSubstitutes (MS Shell Dlg / Segoe UI) were not synced.\n         Run in an elevated terminal or register the background service via 'saeot_cli install'.\n";
@@ -1304,6 +1403,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli fontsub add-source <idx> <font>                  Append a source font to a rule\n"
         L"  saeot_cli fontsub remove-source <idx> <srcIdx|name>        Remove a source font from a rule\n"
         L"  saeot_cli fontsub set-target <idx> <target|clear>          Change or clear a rule's target font\n"
+        L"  saeot_cli fontsub fallback <idx> on|off                    Toggle system-default fallback for uncovered regions\n"
+        L"  saeot_cli fontsub region <idx> <region> <font|clear>       Assign or clear a missing-region companion font\n"
+        L"  saeot_cli fontsub regions [idx|region]                     List region keys or installed fonts covering a region\n"
         L"  saeot_cli fontsub remove <idx>                             Delete a rule row\n"
         L"  saeot_cli fontsub clear                                    Remove all custom replacement rules\n"
         L"  saeot_cli fontsub installed [filter]                       List/search registered system fonts\n\n";

@@ -18,6 +18,8 @@ struct FT_Outline_;
 
 namespace saeot {
 
+struct RuntimeFontSubPolicy;
+
 enum SyntheticStyleFlags : uint32_t {
     kSynthNone    = 0,
     kSynthBold    = 1 << 0,
@@ -205,6 +207,29 @@ public:
         uint64_t& outFaceKey,
         uint32_t& outGlyphIndex);
 
+    // Zero-copy loads (and caches) a named installed system font family for per-region companion fallback.
+    uint64_t EnsureNamedInstalledFace(const std::wstring& fontFamilyName);
+
+    // Resolves a missing codepoint in a specific named installed fallback font family.
+    bool ResolveNamedFallbackGlyph(
+        const std::wstring& fontFamilyName,
+        uint32_t codepoint,
+        uint64_t excludeFaceKey,
+        uint64_t& outFaceKey,
+        uint32_t& outGlyphIndex);
+
+    // Resolves a missing codepoint honoring a Font Substitution Rule's per-region companion fallbacks
+    // and `fallbackToSystemDefault` setting (sets outSuppressedByPolicy=true when fallback is disallowed).
+    bool ResolvePolicyFallbackGlyph(
+        const RuntimeFontSubPolicy& policy,
+        uint32_t codepoint,
+        const wchar_t* localeName,
+        uint8_t charsetHint,
+        uint64_t excludeFaceKey,
+        uint64_t& outFaceKey,
+        uint32_t& outGlyphIndex,
+        bool& outSuppressedByPolicy);
+
     // Loads a font file from disk into the cache via zero-copy file mapping.
     bool LoadFaceFromFile(uint64_t faceKey, const std::wstring& filePath, int32_t faceIndex = 0);
 
@@ -265,7 +290,8 @@ public:
         uint8_t* dstBGRA,
         int32_t dstWidth,
         int32_t dstHeight,
-        int32_t dstStrideBytes);
+        int32_t dstStrideBytes,
+        const RuntimeFontSubPolicy* subPolicy = nullptr);
 
     std::shared_ptr<const MacOSGammaBlender> GetBlender() const;
     size_t GetCachedGlyphCount() const;
@@ -313,6 +339,7 @@ private:
     bool     m_systemCjkProbed    = false;
     uint64_t m_fallbackFaceKeys[kFbCount]{};
     bool     m_fallbackProbed[kFbCount]{};
+    std::unordered_map<std::wstring, uint64_t> m_namedFallbackFaces;
 
     // LRU glyph cache
     using LruList = std::list<std::pair<GlyphCacheKey, std::shared_ptr<const CachedGlyph>>>;

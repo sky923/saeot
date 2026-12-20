@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v1.9.3";
+  const FALLBACK_TAG = "v1.10.0";
   const CACHE_KEY = "saeot_gh_cache_v3";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -45,10 +45,10 @@
       "home.proof.c3.t": "라이트 · 다크 모드 & 실시간 FreeType 미리보기",
       "home.proof.c3.d": "타이틀바 상태 표시·즉시 토글, 라이트/다크 동시 미리보기(애플·닌텐도·리눅스 전용 기호 포함), 프리셋과 업데이트 채널을 한곳에서 제어합니다.",
       "home.proof.c3.cap": "Windows 11 WinUI 3 설정 창 — 실시간 FreeType 미리보기 · macOS Classic Grayscale 기본 프리셋 · 다크/라이트 자동 전환",
-      "home.proof.c4.b": "시스템 전역 폰트 교체",
-      "home.proof.c4.t": "공통 스타일 대표 폰트 & 다중 원본(N:1) 치환 규칙",
-      "home.proof.c4.d": "시스템 파일이나 레지스트리 수정 없이 Sans-serif·Serif·Fixed-width와 특정 폰트를 런타임 교체하며, 등록(초록)·미등록(붉은색) 상태를 실시간으로 표시합니다.",
-      "home.proof.c4.cap": "WinUI 3 폰트 교체 탭 — 시스템 설치 폰트 자체 서체 미리보기 및 등록(초록)·미등록(붉은색) 시각 구분",
+      "home.proof.c4.b": "시스템 전역 폰트 교체 (3단계 우선순위 · 다국어 보완 · 순환 차단)",
+      "home.proof.c4.t": "우선순위 3탭 · 누락 문자 영역 보완 & 무한 순환 자동 차단",
+      "home.proof.c4.d": "1순위 폰트군 별 규칙 › 2순위 윈도우 UI › 3순위 공통 스타일 순으로 교체하며, 대체 폰트에 없는 다국어 영역 보완 폰트 지정과 규칙 간 무한 순환 자동 경고·차단을 지원합니다.",
+      "home.proof.c4.cap": "WinUI 3 폰트 교체 — 우선순위 3탭 · 누락 원본 영역별 지원 폰트 자동완성 보완 및 등록(초록)/미등록·순환 차단(붉은색) 표시",
 
       "home.hub.eyebrow": "EXPLORE SAEOT",
       "home.hub.title": "필요한 정보를 페이지별로 빠르게 살펴보세요",
@@ -80,8 +80,8 @@
       "feat.ui.zoom": "🔍 이미지를 클릭하면 1:1 픽셀로 확대됩니다 (사이트 다크/라이트 테마 연동)",
       "feat.ui.capKo": "한국어 UI · 렌더링 & 미리보기 — 타이틀바 즉시 토글, 라이트·다크 동시 FreeType 미리보기(전용 기호·컬러 이모지), 기본 프리셋 및 앱 재시작 안내",
       "feat.ui.capEn": "English UI · Rendering & Preview — 설정 창에서 재시작 없이 즉시 언어를 전환하며 모든 옵션을 실시간 미리봅니다",
-      "feat.ui.capFontSubKo": "한국어 UI · 폰트 교체 — 공통 스타일(Sans-serif·Serif·Fixed-width)과 N:1 대체 규칙, 등록 폰트(초록) / 미등록 폰트(붉은색) 즉각 구분",
-      "feat.ui.capFontSubEn": "English UI · Font Substitution — 공통 스타일 대표 글꼴 및 다중 원본→단일 대상 규칙의 실시간 등록(초록)/미등록(붉은색) 미리보기",
+      "feat.ui.capFontSubKo": "한국어 UI · 폰트 교체 — 우선순위 3탭(폰트군 규칙 › 윈도우 UI › 공통 스타일), 대체 폰트 누락 영역별 보완 폰트 자동완성, 무한 순환 자동 경고·차단",
+      "feat.ui.capFontSubEn": "English UI · Font Substitution — 우선순위 3탭과 다국어 누락 영역 보완 폰트, 등록(초록)/미등록·순환 차단(붉은색) 실시간 표시",
       "feat.c1.t": "타이틀바 즉시 토글 & 한눈에 보이는 상태 배너",
       "feat.c1.d": "상단 타이틀바에서 동작 상태와 새옷 끄기/켜기를 바로 전환하고, 활성 픽셀 모드·권한·정상 설치 경로·적용 앱 수를 한눈에 확인합니다.",
       "feat.c2.t": "라이트 · 다크 동시 실시간 FreeType 미리보기",
@@ -393,10 +393,10 @@
       "home.proof.c3.t": "Light & Dark Theme + Live FreeType Preview",
       "home.proof.c3.d": "Control live status & titlebar pause toggle, dual Light/Dark previews (incl. Apple/Nintendo/Linux symbols), presets, diagnostics, and update channels in one modern window.",
       "home.proof.c3.cap": "Windows 11 WinUI 3 Settings — Live FreeType preview, macOS Classic Grayscale default preset & automatic Light/Dark theme",
-      "home.proof.c4.b": "System-Wide Font Substitution",
-      "home.proof.c4.t": "Common Styles & Multi-Source (N:1) Replacement Rules",
-      "home.proof.c4.d": "Replace Sans-serif, Serif, Fixed-width, and specific fonts at runtime without editing Windows files — with green (installed) and red (missing) visual indicators.",
-      "home.proof.c4.cap": "WinUI 3 Font Substitution tab — live typeface preview with green (installed) vs. red (missing) visual highlights",
+      "home.proof.c4.b": "System-Wide Font Substitution (3-Tier Priority · Fallback · Loop Guard)",
+      "home.proof.c4.t": "3-Tier Priority, Missing-Region Fallbacks & Circular-Loop Protection",
+      "home.proof.c4.d": "Replace fonts across 1st Font Group Rules › 2nd Windows UI › 3rd Common Styles with live Unicode missing-region companion font pickers and automatic circular-loop warning & blocking.",
+      "home.proof.c4.cap": "WinUI 3 Font Substitution — 3 priority tabs, missing source region companion fallbacks & green (installed) / red (missing or cycle-blocked) feedback",
 
       "home.hub.eyebrow": "EXPLORE SAEOT",
       "home.hub.title": "Focused Pages — Dive Straight Into What You Need",
@@ -428,8 +428,8 @@
       "feat.ui.zoom": "🔍 Click image to zoom to 1:1 native pixels (syncs with site Light/Dark mode)",
       "feat.ui.capKo": "Korean UI · Rendering & Preview — titlebar toggle, live Light/Dark FreeType preview (color emoji & cross-OS symbols), presets & restart notice",
       "feat.ui.capEn": "English UI · Rendering & Preview — switch languages live inside Settings with zero restart and preview every option in real time",
-      "feat.ui.capFontSubKo": "Korean UI · Font Substitution — Common Style representative fonts & N:1 rules with green (installed) vs. red (missing) visual feedback",
-      "feat.ui.capFontSubEn": "English UI · Font Substitution — Common Styles and multi-source N:1 replacement rules with instant green (installed) / red (missing) status",
+      "feat.ui.capFontSubKo": "Korean UI · Font Substitution — 3-tier priority tabs, Unicode missing-region companion fallbacks & circular-substitution protection",
+      "feat.ui.capFontSubEn": "English UI · Font Substitution — 3-tier priority tabs, region-filtered missing-glyph companion pickers & automatic circular-loop blocking",
       "feat.c1.t": "Titlebar Instant Toggle & Live Status Banner",
       "feat.c1.d": "Pause or re-enable saeot right next to the live status pill in the titlebar while monitoring pixel mode, privileges, install status, and hooked app count.",
       "feat.c2.t": "Simultaneous Light & Dark FreeType Preview",

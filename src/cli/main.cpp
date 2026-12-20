@@ -2,6 +2,7 @@
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
 #include "../common/saeot_font_sub.h"
+#include "../common/saeot_symbols_font.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
@@ -269,7 +270,8 @@ bool IsMutatingCliCommand(const std::wstring& cmd, int argc, wchar_t** argv) {
             const wchar_t* sub = argv[2];
             if (_wcsicmp(sub, L"status") == 0 || _wcsicmp(sub, L"list") == 0 || _wcsicmp(sub, L"show") == 0 ||
                 _wcsicmp(sub, L"help") == 0 || _wcsicmp(sub, L"-h") == 0 || _wcsicmp(sub, L"--help") == 0 ||
-                _wcsicmp(sub, L"installed") == 0 || _wcsicmp(sub, L"fonts") == 0) {
+                _wcsicmp(sub, L"installed") == 0 || _wcsicmp(sub, L"fonts") == 0 ||
+                _wcsicmp(sub, L"regions") == 0 || _wcsicmp(sub, L"missing-regions") == 0) {
                 return false;
             }
             if (_wcsicmp(sub, L"common") == 0 && argc < 4) {
@@ -389,6 +391,54 @@ bool ApplyAndBroadcastFontSub(const FontSubstitutionSettings& fs) {
     return true;
 }
 
+std::wstring FormatCliRuleIndexList(const std::vector<size_t>& indices) {
+    std::wstring out;
+    for (size_t i = 0; i < indices.size(); ++i) {
+        if (i > 0) out += L" -> ";
+        out += L"#" + std::to_wstring(indices[i] + 1u);
+    }
+    return out;
+}
+
+std::wstring FormatCliCycleIssue(const FontSubCycleIssue& iss) {
+    const std::wstring rulesStr = FormatCliRuleIndexList(iss.involvedRuleIndices);
+    switch (iss.kind) {
+        case FontSubCycleKind::SelfCycle:
+            return i18n::TrFmt("gui.fontsub.cycle.self_warn",
+                iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::RuleCycle:
+            return i18n::TrFmt("gui.fontsub.cycle.rule_warn",
+                rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::LeadsIntoCycle:
+            return i18n::TrFmt("gui.fontsub.cycle.leads_warn",
+                rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::ChainedTargetNotice:
+            return i18n::TrFmt("gui.fontsub.cycle.chain_notice",
+                rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::RegionFallbackSelf:
+            return i18n::TrFmt("gui.fontsub.cycle.region_self_warn",
+                iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::RegionFallbackCycle:
+            return i18n::TrFmt("gui.fontsub.cycle.region_cycle_warn",
+                rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        default:
+            return {};
+    }
+}
+
+void PrintCliCycleWarningsIfAny(const FontSubstitutionSettings& fs) {
+    const FontSubCycleReport rep = AnalyzeFontSubstitutionCycles(fs);
+    if (!rep.HasAnyIssue()) return;
+    for (const auto& iss : rep.issues) {
+        const std::wstring msg = FormatCliCycleIssue(iss);
+        if (msg.empty()) continue;
+        PrintW(L"  %s [Rule #%zu] %s\n",
+            iss.blocksAtRuntime ? L"[!]" : L"[i]",
+            iss.ruleIndex,
+            msg.c_str());
+    }
+}
+
 void PrintCliPriorityAdjustments(const std::vector<FontPriorityAdjustment>& adjustments) {
     const std::wstring sysDefLabel = i18n::Tr("gui.fontsub.winui.preview.badge_default");
     for (const auto& adj : adjustments) {
@@ -402,6 +452,10 @@ void PrintCliPriorityAdjustments(const std::vector<FontPriorityAdjustment>& adju
             case PriorityAdjustmentKind::TargetClearedByCustomRule:
                 line = i18n::TrFmt("gui.fontsub.adj.target_cleared",
                     adj.configuredFont.c_str(), ruleNo);
+                break;
+            case PriorityAdjustmentKind::TargetBlockedByCycle:
+                line = i18n::TrFmt("gui.fontsub.adj.target_blocked_cycle",
+                    adj.configuredFont.c_str(), ruleNo, adj.conflictingSource.c_str());
                 break;
             case PriorityAdjustmentKind::SystemSourceOverriddenByCustom: {
                 const std::wstring rt = adj.ruleTargetFont.empty() ? sysDefLabel : adj.ruleTargetFont;
@@ -428,12 +482,13 @@ void PrintCliPriorityAdjustments(const std::vector<FontPriorityAdjustment>& adju
     }
 }
 
-void PrintFontSubStatusReport(const FontSubstitutionSettings& fs) {
+void PrintFontSubStatusReport(const FontSubstitutionSettings& fs, bool includeHeader = true) {
     const std::wstring onLbl  = i18n::Tr("cli.fontsub.on_label");
     const std::wstring offLbl = i18n::Tr("cli.fontsub.off_label");
     const std::wstring sysDef = i18n::Tr("cli.fontsub.sys_default");
     const std::wstring notInstTarget = i18n::Tr("cli.fontsub.not_installed");
     const std::wstring notInstSrc    = i18n::Tr("cli.fontsub.not_inst_src");
+    const std::wstring cycleBlkTag   = i18n::Tr("cli.fontsub.cycle_blocked_tag");
     const FontSubPriorityReport pr   = AnalyzeFontSubstitutionPriorities(fs);
 
     auto fmtSlotFont = [&](const std::wstring& f) -> std::wstring {
@@ -441,11 +496,104 @@ void PrintFontSubStatusReport(const FontSubstitutionSettings& fs) {
         return IsFontInstalledOnSystem(f) ? f : (f + notInstTarget);
     };
 
-    PrintRawW(i18n::Tr("cli.fontsub.hdr"));
+    if (includeHeader) {
+        PrintRawW(i18n::Tr("cli.fontsub.hdr"));
+    }
     PrintRawW(i18n::TrFmt("cli.fontsub.config_path", GetFontSubConfigPath().c_str()));
     PrintRawW(i18n::Tr("cli.fontsub.priority_line"));
     PrintRawW(i18n::TrFmt("cli.fontsub.master_state", fs.enabled ? onLbl.c_str() : offLbl.c_str()));
 
+    size_t blockingCycles = 0;
+    for (const auto& iss : pr.cycles.issues) {
+        if (iss.blocksAtRuntime) ++blockingCycles;
+    }
+    if (blockingCycles > 0) {
+        PrintRawW(i18n::TrFmt("cli.fontsub.cycle_found", blockingCycles));
+    } else {
+        PrintRawW(i18n::Tr("cli.fontsub.cycle_ok"));
+    }
+
+    PrintRawW(i18n::TrFmt("cli.fontsub.rules_hdr", fs.rules.size()));
+    if (fs.rules.empty()) {
+        PrintRawW(i18n::Tr("cli.fontsub.rules_empty"));
+    } else {
+        for (size_t i = 0; i < fs.rules.size(); ++i) {
+            const auto& r = fs.rules[i];
+            const bool tgtBlocked = pr.cycles.IsRuleTargetBlocked(i);
+            std::wstring srcStr;
+            if (r.sources.empty()) {
+                srcStr = L"(empty)";
+            } else {
+                const bool multi = (r.sources.size() > 1);
+                for (size_t j = 0; j < r.sources.size(); ++j) {
+                    if (j > 0) srcStr += L", ";
+                    if (multi) srcStr += L"[" + std::to_wstring(j) + L"] ";
+                    srcStr += r.sources[j];
+                    if (!IsFontInstalledOnSystem(r.sources[j])) srcStr += notInstSrc;
+                }
+            }
+            std::wstring tgtStr;
+            if (r.target.empty()) {
+                tgtStr = sysDef;
+            } else if (tgtBlocked) {
+                tgtStr = r.target + cycleBlkTag;
+            } else {
+                tgtStr = IsFontInstalledOnSystem(r.target) ? r.target : (r.target + notInstTarget);
+            }
+            PrintW(L"    #%zu:  %s  ->  %s\n", i, srcStr.c_str(), tgtStr.c_str());
+
+            // Print rule-level cycle/chain warnings right under the rule
+            for (const auto& iss : pr.cycles.IssuesForRule(i)) {
+                if (iss.isRegionFallback) continue;
+                const std::wstring msg = FormatCliCycleIssue(iss);
+                if (!msg.empty()) {
+                    PrintW(L"      %s %s\n", iss.blocksAtRuntime ? L"[!]" : L"[i]", msg.c_str());
+                }
+            }
+
+            PrintRawW(i18n::TrFmt("cli.fontsub.rule_fallback_line",
+                (r.fallbackToSystemDefault ? onLbl : offLbl).c_str()));
+
+            const FontUnicodeRegionMask missMask = ComputeRuleMissingRegions(r);
+            if (missMask != 0u) {
+                std::wstring missList;
+                for (size_t ri = 0; ri < kFontUnicodeRegionCount; ++ri) {
+                    const auto reg = static_cast<FontUnicodeRegion>(ri);
+                    if ((missMask & FontRegionBit(reg)) != 0u) {
+                        if (!missList.empty()) missList += L", ";
+                        missList += std::wstring(FontUnicodeRegionToCliKey(reg)) + L" (" +
+                                    i18n::Tr(GetFontUnicodeRegionI18nKey(reg)) + L")";
+                    }
+                }
+                PrintRawW(i18n::TrFmt("cli.fontsub.rule_missing_line", missList.c_str()));
+            }
+            if (!r.regionFallbacks.empty()) {
+                std::wstring fbList;
+                for (const auto& rf : r.regionFallbacks) {
+                    if (rf.font.empty()) continue;
+                    if (!fbList.empty()) fbList += L", ";
+                    fbList += std::wstring(FontUnicodeRegionToCliKey(rf.region)) + L"=" + rf.font;
+                    if (pr.cycles.IsRegionFallbackBlocked(i, rf.region)) {
+                        fbList += cycleBlkTag;
+                    } else if (!IsFontInstalledOnSystem(rf.font)) {
+                        fbList += notInstSrc;
+                    }
+                }
+                if (!fbList.empty()) {
+                    PrintRawW(i18n::TrFmt("cli.fontsub.rule_region_fb_line", fbList.c_str()));
+                }
+                for (const auto& iss : pr.cycles.IssuesForRule(i)) {
+                    if (!iss.isRegionFallback) continue;
+                    const std::wstring msg = FormatCliCycleIssue(iss);
+                    if (!msg.empty()) {
+                        PrintW(L"      [!] [%s] %s\n", FontUnicodeRegionToCliKey(iss.region), msg.c_str());
+                    }
+                }
+            }
+        }
+    }
+
+    PrintRawW(L"\n");
     PrintRawW(i18n::TrFmt("cli.fontsub.winui_state", fs.winUi.enabled ? onLbl.c_str() : offLbl.c_str()));
     for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
         const auto c = static_cast<WinUiFontComponent>(i);
@@ -460,32 +608,220 @@ void PrintFontSubStatusReport(const FontSubstitutionSettings& fs) {
     PrintCliPriorityAdjustments(pr.common[1].adjustments);
     PrintW(L"    %-12s: %s\n", L"Fixed-width", fmtSlotFont(fs.fixedWidthFont).c_str());
     PrintCliPriorityAdjustments(pr.common[2].adjustments);
+    if (includeHeader) {
+        PrintRawW(L"\n");
+    }
+}
 
-    PrintRawW(i18n::TrFmt("cli.fontsub.rules_hdr", fs.rules.size()));
-    if (fs.rules.empty()) {
-        PrintRawW(i18n::Tr("cli.fontsub.rules_empty"));
-    } else {
-        for (size_t i = 0; i < fs.rules.size(); ++i) {
-            const auto& r = fs.rules[i];
-            std::wstring srcStr;
-            if (r.sources.empty()) {
-                srcStr = L"(empty)";
-            } else {
-                const bool multi = (r.sources.size() > 1);
-                for (size_t j = 0; j < r.sources.size(); ++j) {
-                    if (j > 0) srcStr += L", ";
-                    if (multi) srcStr += L"[" + std::to_wstring(j) + L"] ";
-                    srcStr += r.sources[j];
-                    if (!IsFontInstalledOnSystem(r.sources[j])) srcStr += notInstSrc;
-                }
+struct SessionProcessRollup {
+    int totalGuiOrFont = 0;
+    int hooked = 0;
+    int cigAvalon = 0;
+    int sandboxLocked = 0;
+    int excluded = 0;
+    int headless = 0;
+    int unhooked = 0;
+};
+
+SessionProcessRollup CollectSessionProcessRollup(const std::vector<std::wstring>& userExclusions) {
+    SessionProcessRollup r{};
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return r;
+
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            const DWORD pid = pe.th32ProcessID;
+            if (pid <= 4) continue;
+            DWORD sess = 0;
+            if (!ProcessIdToSessionId(pid, &sess) || sess == 0) continue;
+
+            std::wstring fullPath;
+            if (!GetProcessFullImagePath(pid, fullPath)) continue;
+
+            PeExecInfo peInfo{};
+            QueryExecutablePeInfo(fullPath, peInfo);
+            const uint32_t mods = ClassifyProcessRenderingModules(pid);
+            if (!peInfo.IsGuiSubsystem() && !HasGuiOrFontFrameworkFlags(mods) && (mods & kFontModSaeotHook) == 0) {
+                continue;
             }
-            std::wstring tgtStr = r.target.empty()
-                ? sysDef
-                : (IsFontInstalledOnSystem(r.target) ? r.target : (r.target + notInstTarget));
-            PrintW(L"    #%zu:  %s  ->  %s\n", i, srcStr.c_str(), tgtStr.c_str());
+            ++r.totalGuiOrFont;
+
+            std::wstring nameLow(pe.szExeFile);
+            std::transform(nameLow.begin(), nameLow.end(), nameLow.begin(), [](wchar_t c) {
+                return static_cast<wchar_t>(std::towlower(c));
+            });
+
+            if ((mods & kFontModSaeotHook) != 0) {
+                ++r.hooked;
+                continue;
+            }
+
+            KernelSandboxBlockReason sbReason = KernelSandboxBlockReason::None;
+            if (HANDLE hQ = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+                sbReason = QueryProcessKernelSandboxBlock(hQ);
+                CloseHandle(hQ);
+            }
+            if (sbReason == KernelSandboxBlockReason::CodeIntegrity ||
+                sbReason == KernelSandboxBlockReason::DynamicCodeProhibited) {
+                ++r.cigAvalon;
+            } else if (sbReason != KernelSandboxBlockReason::None) {
+                ++r.sandboxLocked;
+            } else if (IsProcessExcluded(nameLow, userExclusions)) {
+                ++r.excluded;
+            } else if ((IsConsoleHostProcessName(nameLow) && !HasVisibleConsoleWindow(pid)) ||
+                       (IsComSurrogateProcessName(nameLow) && !HasVisibleTopLevelWindowForPid(pid) && !IsInteractiveUiComSurrogatePid(pid))) {
+                ++r.headless;
+            } else {
+                ++r.unhooked;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return r;
+}
+
+size_t CountFontFilesInDir(const std::wstring& dirPath) {
+    size_t count = 0;
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW((dirPath + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+        std::wstring nm(fd.cFileName);
+        std::transform(nm.begin(), nm.end(), nm.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+        if (nm.size() >= 4) {
+            const std::wstring ext = nm.substr(nm.size() - 4);
+            if (ext == L".ttf" || ext == L".ttc" || ext == L".otf") ++count;
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return count;
+}
+
+void PrintLiveDesktopRegistrySummary(bool ko) {
+    BOOL smoothing = FALSE;
+    UINT smoothType = 0;
+    UINT smoothContrast = 0;
+    SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &smoothing, 0);
+    SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, &smoothType, 0);
+    SystemParametersInfoW(SPI_GETFONTSMOOTHINGCONTRAST, 0, &smoothContrast, 0);
+
+    const wchar_t* typeStr = (smoothType == FE_FONTSMOOTHINGCLEARTYPE)
+        ? L"ClearType (2)"
+        : (smoothType == FE_FONTSMOOTHINGSTANDARD ? L"Standard/Grayscale (1)" : L"Other");
+
+    DWORD avGamma = 0, avCt = 0, avEnh = 0, avGrayEnh = 0;
+    bool hasAvalon = false;
+    HKEY hAv = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Avalon.Graphics\\DISPLAY1", 0, KEY_READ, &hAv) == ERROR_SUCCESS) {
+        auto readDw = [&](const wchar_t* name, DWORD& dst) -> bool {
+            DWORD t = 0, sz = sizeof(DWORD);
+            return RegQueryValueExW(hAv, name, nullptr, &t, reinterpret_cast<LPBYTE>(&dst), &sz) == ERROR_SUCCESS && t == REG_DWORD;
+        };
+        hasAvalon = readDw(L"GammaLevel", avGamma) | readDw(L"ClearTypeLevel", avCt) |
+                    readDw(L"EnhancedContrastLevel", avEnh) | readDw(L"GrayscaleEnhancedContrastLevel", avGrayEnh);
+        RegCloseKey(hAv);
+    }
+
+    PrintW(ko ? L"  Windows 평활화: %s | 방식: %s | 대비 감마: %u\n"
+              : L"  Desktop Smooth: %s | Type: %s | Contrast Gamma: %u\n",
+           smoothing ? (ko ? L"켜짐" : L"Enabled") : (ko ? L"꺼짐" : L"Disabled"),
+           typeStr, smoothContrast);
+    if (hasAvalon) {
+        PrintW(ko ? L"  Avalon.Graphics: Gamma=%lu | ClearType=%lu | EnhContrast=%lu | GrayContrast=%lu\n"
+                  : L"  Avalon.Graphics: Gamma=%lu | ClearType=%lu | EnhContrast=%lu | GrayContrast=%lu\n",
+               avGamma, avCt, avEnh, avGrayEnh);
+    } else {
+        PrintW(ko ? L"  Avalon.Graphics: (DISPLAY1 사용자 지정 값 없음 — OS 기본값)\n"
+                  : L"  Avalon.Graphics: (No DISPLAY1 override — OS defaults)\n");
+    }
+}
+
+void PrintSingleFontTraceReport(const std::wstring& fontQuery, bool ko) {
+    FontSubstitutionSettings fs{};
+    LoadFontSubstitutionSettings(fs);
+    const FontSubTraceResult tr = TraceFontSubstitutionFromSettings(fs, fontQuery, 0);
+
+    PrintW(ko ? L"\n[새옷 (saeot) 개별 폰트 렌더링 추적: '%s']\n"
+              : L"\n[saeot Single-Font Rendering Trace: '%s']\n", tr.requestedFont.c_str());
+    PrintW(ko ? L"  시스템 설치 여부: %s\n" : L"  Installed:        %s\n",
+           tr.isInstalled
+               ? (std::wstring(ko ? L"● 등록됨 (" : L"● Registered (") + tr.canonicalRequested + L")").c_str()
+               : (ko ? L"○ 미설치 (시스템에 등록되지 않은 폰트 이름)" : L"○ Not installed on this system"));
+
+    const wchar_t* styleStr =
+        tr.genericStyle == SaeotFontGenericStyle::SansSerif  ? L"Sans-serif" :
+        tr.genericStyle == SaeotFontGenericStyle::Serif      ? L"Serif" :
+        tr.genericStyle == SaeotFontGenericStyle::FixedWidth ? L"Fixed-width" :
+        (ko ? L"미분류 / 전용" : L"Unclassified / Dedicated");
+    PrintW(ko ? L"  일반 스타일 분류: %s%s\n" : L"  Generic Style:    %s%s\n",
+           styleStr,
+           tr.isExcluded ? (ko ? L" [교체 제외: 아이콘/심볼/이모지 보호]" : L" [Excluded: icon/symbol/emoji guard]") : L"");
+
+    std::wstring regList;
+    for (size_t ri = 0; ri < kFontUnicodeRegionCount; ++ri) {
+        const auto reg = static_cast<FontUnicodeRegion>(ri);
+        if ((tr.coveredRegions & FontRegionBit(reg)) != 0u) {
+            if (!regList.empty()) regList += L", ";
+            regList += FontUnicodeRegionToCliKey(reg);
         }
     }
-    PrintRawW(L"\n");
+    PrintW(ko ? L"  지원 문자 영역:   %s\n" : L"  Unicode Regions:  %s\n",
+           regList.empty() ? (ko ? L"(없음 / 알 수 없음)" : L"(none / unknown)") : regList.c_str());
+
+    if (!fs.enabled) {
+        PrintW(ko ? L"  폰트 교체 결과:   ○ 폰트 교체 마스터 스위치 꺼짐 -> 원본 유지 (%s)\n\n"
+                  : L"  Substitution:     ○ Master switch OFF -> original kept (%s)\n\n",
+               tr.effectiveFont.c_str());
+        return;
+    }
+
+    if (tr.blockedByCycle) {
+        PrintW(ko ? L"  폰트 교체 결과:   ⚠ [무한 순환 차단] 1순위 규칙 #%zu (%s) -> 렌더링 시 미적용 (원본 '%s' 유지)\n\n"
+                  : L"  Substitution:     ⚠ [BLOCKED: Circular Loop] 1st-priority Rule #%zu (%s) -> ignored at runtime (keeps '%s')\n\n",
+               tr.matchedRuleIndex, tr.cycleChainText.c_str(), tr.effectiveFont.c_str());
+        return;
+    }
+
+    if (tr.substituted) {
+        const wchar_t* tierName =
+            tr.matchedTier == 1 ? (ko ? L"1순위 폰트군 별 대체 규칙" : L"1st-priority Custom Rule") :
+            tr.matchedTier == 2 ? (ko ? L"2순위 윈도우 UI 시스템 폰트" : L"2nd-priority Windows UI Font") :
+                                  (ko ? L"3순위 공통 스타일 대표 폰트" : L"3rd-priority Common Style");
+        if (tr.matchedTier == 1) {
+            PrintW(ko ? L"  폰트 교체 결과:   ● '%s' -> '%s' (%s #%zu)\n"
+                      : L"  Substitution:     ● '%s' -> '%s' (%s #%zu)\n",
+                   tr.requestedFont.c_str(), tr.effectiveFont.c_str(), tierName, tr.matchedRuleIndex);
+        } else {
+            PrintW(ko ? L"  폰트 교체 결과:   ● '%s' -> '%s' (%s)\n"
+                      : L"  Substitution:     ● '%s' -> '%s' (%s)\n",
+                   tr.requestedFont.c_str(), tr.effectiveFont.c_str(), tierName);
+        }
+        if (tr.policy.hasPolicy) {
+            PrintW(ko ? L"  미커버 영역 폴백: %s\n" : L"  System Fallback:  %s\n",
+                   tr.policy.fallbackToSystemDefault
+                       ? (ko ? L"● 켜짐 (시스템 기본 폰트로 안전 보완)" : L"● ON (falls back to system default font)")
+                       : (ko ? L"○ 꺼짐 (미지정 누락 영역은 □ 허용)" : L"○ OFF (missing glyphs allowed for unmapped regions)"));
+            std::wstring fbStr;
+            for (size_t ri = 0; ri < kFontUnicodeRegionCount; ++ri) {
+                if (!tr.policy.regionFallbackFont[ri].empty()) {
+                    if (!fbStr.empty()) fbStr += L", ";
+                    fbStr += std::wstring(FontUnicodeRegionToCliKey(static_cast<FontUnicodeRegion>(ri))) +
+                             L"=" + tr.policy.regionFallbackFont[ri];
+                }
+            }
+            if (!fbStr.empty()) {
+                PrintW(ko ? L"  영역별 보완 폰트: %s\n" : L"  Region Fallbacks: %s\n", fbStr.c_str());
+            }
+        }
+        PrintRawW(L"\n");
+    } else {
+        PrintW(ko ? L"  폰트 교체 결과:   — 교체 규칙 해당 없음 -> 원본 유지 (%s)\n\n"
+                  : L"  Substitution:     — No matching replacement rule -> original kept (%s)\n\n",
+               tr.effectiveFont.c_str());
+    }
 }
 
 } // namespace
@@ -817,80 +1153,72 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
     }
 
     if (cmd == L"status") {
+        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+        bool briefMode = false;
+        std::wstring traceFontQuery;
+        for (int i = 2; i < argc; ++i) {
+            std::wstring a = argv[i] ? argv[i] : L"";
+            std::wstring low = a;
+            std::transform(low.begin(), low.end(), low.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+            if (low == L"--brief" || low == L"-b" || low == L"brief" || low == L"short") {
+                briefMode = true;
+            } else if ((low == L"--font" || low == L"-f" || low == L"font" || low == L"trace") && i + 1 < argc) {
+                traceFontQuery = argv[++i];
+            } else if (low.rfind(L"--font=", 0) == 0) {
+                traceFontQuery = a.substr(7);
+            }
+        }
+
+        if (!traceFontQuery.empty()) {
+            PrintSingleFontTraceReport(traceFontQuery, ko);
+            return 0;
+        }
+
+        SaeotConfig savedCfg = MakePresetConfig(kDefaultPreset);
+        SaeotGeneralSettings savedGen{};
+        std::vector<std::wstring> userExclusions;
+        LoadConfigFromIni(GetDefaultConfigPath(), savedCfg, &userExclusions, &savedGen);
+
+        FontSubstitutionSettings fs{};
+        LoadFontSubstitutionSettings(fs);
+
         SharedControlHandle sh;
-        PrintRawW(i18n::Tr("cli.status.hdr"));
+        const bool daemonRunning = sh.OpenExisting(true) && IsDaemonAlive(sh);
+        auto* s = daemonRunning ? sh.Get() : nullptr;
+        const bool renderingActive = daemonRunning && sh.IsRenderingActive();
+        const SaeotConfig& effCfg = daemonRunning ? s->config : savedCfg;
+        const SaeotChromiumBoostMode effBoost = daemonRunning ? sh.GetChromiumBoostMode() : savedGen.chromiumBoostMode;
+
+        PrintRawW(L"\n========================================================================\n");
+        PrintW(ko ? L"  새옷 (saeot) v%s [%s · %s] — 종합 폰트 렌더링 상태 리포트\n"
+                  : L"  saeot (새옷) v%s [%s · %s] — Full Font Rendering Status Report\n",
+               kAppVersionW, kAppIsBetaBuild ? L"Beta" : L"Release", GetUpdaterArchTagW());
+        PrintRawW(L"========================================================================\n");
+
+        // --- [1/6] Engine, Service & Install State ---
+        PrintW(ko ? L"\n[1/6] 엔진 · 서비스 · 설치 상태\n" : L"\n[1/6] Engine, Service & Install State\n");
         PrintPrivilegeBanner();
         PrintRawW(i18n::TrFmt("cli.status.lang", i18n::GetLanguagePreference().c_str(), i18n::GetActiveLanguageCode().c_str()));
         {
-            std::wstring themePref = LoadUiThemeFromIni();
-            std::wstring themeName = UiThemeToName(themePref);
-            bool effDark = ResolveEffectiveUiDarkMode(themePref, false);
-            std::wstring activeLabel = effDark ? i18n::Tr("theme.short.dark") : i18n::Tr("theme.short.light");
+            const std::wstring themePref = LoadUiThemeFromIni();
+            const std::wstring themeName = UiThemeToName(themePref);
+            const bool effDark = ResolveEffectiveUiDarkMode(themePref, false);
+            const std::wstring activeLabel = effDark ? i18n::Tr("theme.short.dark") : i18n::Tr("theme.short.light");
             PrintRawW(i18n::TrFmt("cli.status.theme", themeName.c_str(), activeLabel.c_str()));
         }
-        if (!sh.OpenExisting(true) || !IsDaemonAlive(sh)) {
+        if (!daemonRunning) {
             PrintRawW(i18n::Tr("cli.status.stopped"));
-            {
-                const SaeotInstallStatus inst = QuerySaeotInstallStatus(0);
-                if (inst.hasOfficialInstallRecord && inst.runningFromInstalledPath) {
-                    PrintRawW(i18n::TrFmt("cli.status.install_verified", inst.registeredInstallDir.c_str()));
-                } else if (inst.hasOfficialInstallRecord) {
-                    PrintRawW(i18n::TrFmt("cli.status.install_mismatch", inst.currentExecDir.c_str(), inst.registeredInstallDir.c_str()));
-                } else {
-                    PrintRawW(i18n::TrFmt("cli.status.install_portable", inst.currentExecDir.c_str()));
-                }
-            }
-            PrintRawW(i18n::TrFmt("cli.status.cfg", GetDefaultConfigPath().c_str()));
-            {
-                const SaeotChromiumBoostMode savedBoost = LoadChromiumBoostModeFromIni();
-                PrintRawW(i18n::TrFmt("cli.status.chromium_boost",
-                    ChromiumBoostModeToName(savedBoost).c_str(),
-                    ChromiumBoostModeToKey(savedBoost).c_str()));
-            }
-            {
-                const SaeotUpdateChannel savedCh = LoadUpdateChannelFromIni();
-                PrintRawW(i18n::TrFmt("cli.status.channel",
-                    UpdateChannelToName(savedCh).c_str(),
-                    UpdateChannelToKey(savedCh).c_str()));
-            }
-            {
-                FontSubstitutionSettings fs{};
-                LoadFontSubstitutionSettings(fs);
-                if (fs.enabled) {
-                    const std::wstring cStr = fs.commonStyleEnabled ? i18n::Tr("gui.toggle.on") : i18n::Tr("gui.toggle.off");
-                    PrintRawW(i18n::TrFmt("cli.status.fontsub_on", cStr.c_str(), fs.rules.size()));
-                } else {
-                    PrintRawW(i18n::TrFmt("cli.status.fontsub_off", fs.rules.size()));
-                }
-            }
-            {
-                std::vector<DiagFailureRecord> recs;
-                size_t totalFail = 0;
-                ReadRecentDiagFailures(1, recs, &totalFail);
-                if (totalFail > 0 && !recs.empty()) {
-                    PrintRawW(i18n::TrFmt("cli.status.diag_alert", totalFail, recs.front().proc.c_str(), recs.front().event.c_str()));
-                } else {
-                    PrintRawW(i18n::TrFmt("cli.status.diag_ok", GetSaeotErrorLogPath().c_str()));
-                }
-            }
-            PrintRawW(i18n::Tr("cli.status.hint_on"));
-            return 0;
+        } else {
+            const std::wstring stateStr = renderingActive ? i18n::Tr("cli.status.active_val") : i18n::Tr("cli.status.inactive_val");
+            const std::wstring privStr  = s->serviceElevated ? i18n::Tr("cli.status.priv_admin") : i18n::Tr("cli.status.priv_user");
+            PrintRawW(i18n::TrFmt("cli.status.state", stateStr.c_str()));
+            PrintRawW(i18n::TrFmt("cli.status.priv", privStr.c_str(), sh.IsGlobalNamespace() ? L"Global" : L"Local"));
+            PrintW(ko ? L"  공유 IPC 세대:  gen=%ld (서비스 PID %ld / 트레이 PID %ld)\n"
+                      : L"  Shared IPC:     gen=%ld (Service PID %ld / Tray PID %ld)\n",
+                   s->generation, s->servicePid, s->trayPid);
         }
-        auto* s = sh.Get();
-        bool active = sh.IsRenderingActive();
-        std::wstring stateStr = active ? i18n::Tr("cli.status.active_val") : i18n::Tr("cli.status.inactive_val");
-        std::wstring privStr  = s->serviceElevated ? i18n::Tr("cli.status.priv_admin") : i18n::Tr("cli.status.priv_user");
-        std::wstring pName    = PresetToName(static_cast<SaeotPreset>(s->config.preset));
-        std::wstring mName    = RenderModeToName(static_cast<SaeotRenderMode>(s->config.renderMode));
-        std::wstring hName    = HintingModeToName(static_cast<SaeotHintingMode>(s->config.hintingMode));
-        std::wstring lName    = LcdFilterModeToName(static_cast<SaeotLcdFilterMode>(s->config.lcdFilterMode));
-        std::wstring tbStr    = s->config.enableTitlebarEmoji ? i18n::Tr("cli.status.tb_on") : i18n::Tr("cli.status.tb_off");
-        std::wstring ebdtStr  = s->config.ignoreEmbeddedBitmaps ? i18n::Tr("cli.status.ebdt_on") : i18n::Tr("cli.status.ebdt_off");
-
-        PrintRawW(i18n::TrFmt("cli.status.state", stateStr.c_str()));
-        PrintRawW(i18n::TrFmt("cli.status.priv", privStr.c_str(), sh.IsGlobalNamespace() ? L"Global" : L"Local"));
         {
-            const DWORD svcPid = (s->servicePid > 0) ? static_cast<DWORD>(s->servicePid) : 0u;
+            const DWORD svcPid = (s && s->servicePid > 0) ? static_cast<DWORD>(s->servicePid) : 0u;
             const SaeotInstallStatus inst = QuerySaeotInstallStatus(svcPid);
             if (inst.hasOfficialInstallRecord && inst.runningFromInstalledPath && (svcPid == 0 || inst.serviceFromInstalledPath)) {
                 PrintRawW(i18n::TrFmt("cli.status.install_verified", inst.registeredInstallDir.c_str()));
@@ -901,64 +1229,164 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             }
         }
         PrintRawW(i18n::TrFmt("cli.status.cfg", GetDefaultConfigPath().c_str()));
-        PrintRawW(i18n::TrFmt("cli.status.style", pName.c_str()));
-        PrintRawW(i18n::TrFmt("cli.status.pixel", mName.c_str(), hName.c_str(), s->config.subpixelPhases, lName.c_str()));
-        PrintRawW(i18n::TrFmt("cli.status.titlebar", tbStr.c_str()));
-        PrintRawW(i18n::TrFmt("cli.status.ebdt", ebdtStr.c_str()));
         {
-            const SaeotChromiumBoostMode curBoost = sh.GetChromiumBoostMode();
-            PrintRawW(i18n::TrFmt("cli.status.chromium_boost",
-                ChromiumBoostModeToName(curBoost).c_str(),
-                ChromiumBoostModeToKey(curBoost).c_str()));
             const SaeotUpdateChannel curCh = LoadUpdateChannelFromIni();
             PrintRawW(i18n::TrFmt("cli.status.channel",
                 UpdateChannelToName(curCh).c_str(),
                 UpdateChannelToKey(curCh).c_str()));
-            {
-                FontSubstitutionSettings fs{};
-                LoadFontSubstitutionSettings(fs);
-                if (fs.enabled) {
-                    const std::wstring cStr = fs.commonStyleEnabled ? i18n::Tr("gui.toggle.on") : i18n::Tr("gui.toggle.off");
-                    PrintRawW(i18n::TrFmt("cli.status.fontsub_on", cStr.c_str(), fs.rules.size()));
+        }
+
+        // --- [2/6] Rendering Pipeline, Optical Tuning & OS Registry Sync ---
+        PrintW(ko ? L"\n[2/6] 렌더링 파이프라인 · 광학 · OS 레지스트리\n"
+                  : L"\n[2/6] Rendering Pipeline, Optical Tuning & OS Registry\n");
+        {
+            const std::wstring pName   = PresetToName(static_cast<SaeotPreset>(effCfg.preset));
+            const std::wstring mName   = RenderModeToName(static_cast<SaeotRenderMode>(effCfg.renderMode));
+            const std::wstring hName   = HintingModeToName(static_cast<SaeotHintingMode>(effCfg.hintingMode));
+            const std::wstring lName   = LcdFilterModeToName(static_cast<SaeotLcdFilterMode>(effCfg.lcdFilterMode));
+            const std::wstring tbStr   = effCfg.enableTitlebarEmoji ? i18n::Tr("cli.status.tb_on") : i18n::Tr("cli.status.tb_off");
+            const std::wstring ebdtStr = effCfg.ignoreEmbeddedBitmaps ? i18n::Tr("cli.status.ebdt_on") : i18n::Tr("cli.status.ebdt_off");
+            PrintRawW(i18n::TrFmt("cli.status.style", pName.c_str()));
+            PrintRawW(i18n::TrFmt("cli.status.pixel", mName.c_str(), hName.c_str(), effCfg.subpixelPhases, lName.c_str()));
+            PrintRawW(i18n::TrFmt("cli.status.tuning", effCfg.stemDarkeningStrength, effCfg.gamma, effCfg.darkTextContrast, effCfg.lightTextContrast));
+            PrintW(ko ? L"  컬러 이모지:    %s\n" : L"  Color Emoji:    %s\n",
+                   effCfg.enableColorEmoji ? (ko ? L"● 켜짐 (COLRv1/COLRv0/sbix/CBDT)" : L"● Enabled (COLRv1/COLRv0/sbix/CBDT)")
+                                           : (ko ? L"○ 꺼짐" : L"○ Disabled"));
+            PrintRawW(i18n::TrFmt("cli.status.titlebar", tbStr.c_str()));
+            PrintRawW(i18n::TrFmt("cli.status.ebdt", ebdtStr.c_str()));
+            PrintRawW(i18n::TrFmt("cli.status.chromium_boost",
+                ChromiumBoostModeToName(effBoost).c_str(),
+                ChromiumBoostModeToKey(effBoost).c_str()));
+            if (!briefMode) {
+                PrintLiveDesktopRegistrySummary(ko);
+                std::wstring rebootReason;
+                bool rebootRestored = false;
+                if (IsLegacyRebootPendingInCurrentBoot(&rebootReason, &rebootRestored)) {
+                    PrintW(ko ? L"  레거시 UI 동기화: ⚠ 시스템 재시작 필요 (%s — %s)\n"
+                              : L"  Legacy UI Sync: ⚠ System reboot pending (%s — %s)\n",
+                           rebootRestored ? (ko ? L"기본값 복원 대기" : L"native restore pending")
+                                          : (ko ? L"변경 적용 대기" : L"changes pending"),
+                           rebootReason.empty() ? L"WindowMetrics / FontSubstitutes" : rebootReason.c_str());
                 } else {
-                    PrintRawW(i18n::TrFmt("cli.status.fontsub_off", fs.rules.size()));
+                    std::vector<std::wstring> pendingHklm;
+                    if (NativeRegistryGuard::CheckLegacyFontSubstitutesPendingAdmin(fs, renderingActive || savedGen.enabled, &pendingHklm)) {
+                        PrintW(ko ? L"  레거시 UI 동기화: ▲ HKLM FontSubstitutes 관리자 동기화 대기 중 (%zu개 키)\n"
+                                  : L"  Legacy UI Sync: ▲ HKLM FontSubstitutes awaiting elevated sync (%zu key(s))\n",
+                               pendingHklm.size());
+                    } else {
+                        PrintW(ko ? L"  레거시 UI 동기화: ✓ 정상 (재부팅 대기 없음)\n"
+                                  : L"  Legacy UI Sync: ✓ Synced (no reboot pending)\n");
+                    }
                 }
             }
-            const uint32_t curTier = ComputeHanjaBoostTier(s->config, curBoost);
-            EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(false, curTier);
+        }
+
+        // --- [3/6] Mirror Caches & Built-in Symbols Font ---
+        PrintW(ko ? L"\n[3/6] 미러 캐시 · 내장 심볼 폰트\n"
+                  : L"\n[3/6] Mirror Caches & Built-in Symbols Font\n");
+        {
+            const uint32_t curTier = ComputeHanjaBoostTier(effCfg, effBoost);
+            const EbdtMirrorSummary ms = InspectSystemEbdtMirrorStatus(false, curTier);
             if (ms.totalFonts == 0) {
                 PrintRawW(i18n::Tr("cli.status.ebdt_mirror_empty"));
-            } else if (active && s->config.ignoreEmbeddedBitmaps != 0) {
+            } else if (renderingActive && effCfg.ignoreEmbeddedBitmaps != 0) {
                 if (ms.AllValid()) {
-                    PrintRawW(i18n::TrFmt("cli.status.ebdt_mirror_valid", ms.validCount, ms.totalFonts, s->totalEbdtMirrorRedirects));
+                    PrintRawW(i18n::TrFmt("cli.status.ebdt_mirror_valid", ms.validCount, ms.totalFonts, s ? s->totalEbdtMirrorRedirects : 0LL));
                 } else {
                     PrintRawW(i18n::TrFmt("cli.status.ebdt_mirror_warn", ms.validCount, ms.totalFonts));
                 }
             } else {
                 PrintRawW(i18n::TrFmt("cli.status.ebdt_mirror_standby", ms.validCount, ms.totalFonts));
             }
+
+            if (!briefMode) {
+                const std::wstring unhintProg = GetSaeotDataDir() + L"\\unhint_cache";
+                const std::wstring unhintUser = GetSaeotUserDataDir() + L"\\unhint_cache";
+                const size_t unhintCount = std::max(CountFontFilesInDir(unhintProg), CountFontFilesInDir(unhintUser));
+                PrintW(ko ? L"  무힌팅 미러:    %zu개 폰트 캐시됨 (Chromium/Edge gasp 0x000A · 한자 보강 단계 %u)\n"
+                          : L"  Unhint Cache:   %zu mirrored font(s) cached (Chromium/Edge gasp 0x000A · Hanja tier %u)\n",
+                       unhintCount, curTier);
+
+                const bool symReg = IsSaeotSymbolsFontRegistered();
+                const std::wstring symPath = ResolveExistingSaeotSymbolsFontPath();
+                PrintW(ko ? L"  플랫폼 심볼:    %s (애플 로고/키보드 · 닌텐도 · 리눅스 펭귄%s%s)\n"
+                          : L"  Platform Syms:  %s (Apple Logo/Keys · Nintendo · Linux Tux%s%s)\n",
+                       symReg ? (ko ? L"● 등록·활성" : L"● Registered & Active") : (ko ? L"○ 비활성" : L"○ Inactive"),
+                       symPath.empty() ? L"" : L" | ",
+                       symPath.empty() ? L"" : symPath.c_str());
+            }
         }
-        PrintRawW(i18n::TrFmt("cli.status.procs", s->activeHookedProcesses, s->servicePid, s->trayPid));
-        if (s->cigProtectedProcesses > 0) {
-            PrintRawW(i18n::TrFmt("cli.status.cig", s->cigProtectedProcesses));
+
+        // --- [4/6] Font Substitution (3-Tier Priority, Missing Regions & Circular-Loop Diagnostics) ---
+        PrintW(ko ? L"\n[4/6] 폰트 교체 (3단계 우선순위 · 누락 영역 · 무한 순환 검사)\n"
+                  : L"\n[4/6] Font Substitution (3-Tier Priority · Missing Regions · Cycle Check)\n");
+        if (briefMode) {
+            const FontSubCycleReport cyc = AnalyzeFontSubstitutionCycles(fs);
+            size_t blkCnt = 0;
+            for (const auto& iss : cyc.issues) if (iss.blocksAtRuntime) ++blkCnt;
+            if (fs.enabled) {
+                const std::wstring cStr = fs.commonStyleEnabled ? i18n::Tr("gui.toggle.on") : i18n::Tr("gui.toggle.off");
+                PrintRawW(i18n::TrFmt("cli.status.fontsub_on", cStr.c_str(), fs.rules.size()));
+            } else {
+                PrintRawW(i18n::TrFmt("cli.status.fontsub_off", fs.rules.size()));
+            }
+            if (blkCnt > 0) PrintRawW(i18n::TrFmt("cli.fontsub.cycle_found", blkCnt));
+            else PrintRawW(i18n::Tr("cli.fontsub.cycle_ok"));
+        } else {
+            PrintFontSubStatusReport(fs, /*includeHeader=*/false);
         }
-        PrintRawW(i18n::TrFmt("cli.status.stats", s->totalGlyphsRendered, s->totalGdiCalls, s->totalDWriteCalls, s->totalFaultFallbacks));
-        PrintRawW(i18n::TrFmt("cli.status.tuning", s->config.stemDarkeningStrength, s->config.gamma, s->config.darkTextContrast, s->config.lightTextContrast));
+
+        // --- [5/6] Process Hooking & Rendering Telemetry ---
+        PrintW(ko ? L"\n[5/6] 프로세스 후킹 · 렌더링 통계\n"
+                  : L"\n[5/6] Process Hooking & Rendering Telemetry\n");
+        if (daemonRunning) {
+            PrintRawW(i18n::TrFmt("cli.status.procs", s->activeHookedProcesses, s->servicePid, s->trayPid));
+            if (s->cigProtectedProcesses > 0) {
+                PrintRawW(i18n::TrFmt("cli.status.cig", s->cigProtectedProcesses));
+            }
+            PrintRawW(i18n::TrFmt("cli.status.stats", s->totalGlyphsRendered, s->totalGdiCalls, s->totalDWriteCalls, s->totalFaultFallbacks));
+        } else {
+            PrintW(ko ? L"  실행 중인 엔진 없음 — 실시간 후킹·글리프 카운터가 비활성 상태입니다.\n"
+                      : L"  Engine not running — live hooking & glyph telemetry inactive.\n");
+        }
+        if (!briefMode) {
+            const SessionProcessRollup rollup = CollectSessionProcessRollup(userExclusions);
+            PrintW(ko ? L"  세션 앱 분포:   전체 GUI/폰트 앱 %d개 (후킹됨 %d | CIG/ACG %d | 샌드박스 %d | 제외 %d | 미후킹 %d)\n"
+                      : L"  Session Apps:   %d GUI/font app(s) (Hooked %d | CIG/ACG %d | Sandbox %d | Excluded %d | Unhooked %d)\n",
+                   rollup.totalGuiOrFont, rollup.hooked, rollup.cigAvalon,
+                   rollup.sandboxLocked, rollup.excluded, rollup.unhooked);
+            PrintW(ko ? L"  사용자 제외 앱: %zu개 ('saeot_cli diagnose'로 프로세스별 상세 확인)\n"
+                      : L"  User Exclusions: %zu app(s) (run 'saeot_cli diagnose' for per-process details)\n",
+                   userExclusions.size());
+        }
+
+        // --- [6/6] Compatibility Diagnostics & Error Logs ---
+        PrintW(ko ? L"\n[6/6] 호환성 진단 · 오류 로그\n"
+                  : L"\n[6/6] Compatibility Diagnostics & Error Logs\n");
         {
             std::vector<DiagFailureRecord> recs;
             size_t diskTotal = 0;
             ReadRecentDiagFailures(1, recs, &diskTotal);
-            size_t sharedTotal = (s->totalDiagFailures > 0) ? static_cast<size_t>(s->totalDiagFailures) : 0u;
-            size_t effectiveTotal = std::max(diskTotal, sharedTotal);
+            const size_t sharedTotal = (s && s->totalDiagFailures > 0) ? static_cast<size_t>(s->totalDiagFailures) : 0u;
+            const size_t effectiveTotal = std::max(diskTotal, sharedTotal);
+            PrintW(ko ? L"  추적 로그(전체): %s\n" : L"  Trace Log:      %s\n",
+                   savedGen.enableTraceLog ? (ko ? L"켜짐 (saeot_diag.jsonl)" : L"Enabled (saeot_diag.jsonl)")
+                                           : (ko ? L"꺼짐 (기본값 · 오류 전용 saeot_errors.jsonl만 기록)" : L"Off (default · errors-only saeot_errors.jsonl)"));
             if (effectiveTotal > 0) {
-                std::wstring dProc = !recs.empty() ? recs.front().proc : std::wstring(s->lastDiagProcess);
-                std::wstring dEvt  = !recs.empty() ? recs.front().event : std::wstring(s->lastDiagEvent);
+                const std::wstring dProc = !recs.empty() ? recs.front().proc : (s ? std::wstring(s->lastDiagProcess) : L"unknown");
+                const std::wstring dEvt  = !recs.empty() ? recs.front().event : (s ? std::wstring(s->lastDiagEvent) : L"failure");
                 PrintRawW(i18n::TrFmt("cli.status.diag_alert", effectiveTotal,
                     dProc.empty() ? L"unknown" : dProc.c_str(),
                     dEvt.empty() ? L"failure" : dEvt.c_str()));
             } else {
-                PrintRawW(i18n::TrFmt("cli.status.diag_ok", GetSaeotDiagLogPath().c_str()));
+                PrintRawW(i18n::TrFmt("cli.status.diag_ok", GetSaeotErrorLogPath().c_str()));
             }
+        }
+        if (!daemonRunning) {
+            PrintRawW(i18n::Tr("cli.status.hint_on"));
+        } else if (!briefMode) {
+            PrintW(ko ? L"  팁: 특정 폰트 적용 추적은 'saeot_cli status --font \"폰트명\"', 요약 보기는 'saeot_cli status --brief'\n\n"
+                      : L"  Tip: Trace a specific font via 'saeot_cli status --font \"Font Name\"' or run 'saeot_cli status --brief'\n\n");
         }
         return 0;
     }
@@ -1558,6 +1986,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             if (!fs.rules[newIdx].target.empty() && !IsFontInstalledOnSystem(fs.rules[newIdx].target)) {
                 PrintRawW(i18n::TrFmt("cli.fontsub.common_warn_missing", fs.rules[newIdx].target.c_str()));
             }
+            PrintCliCycleWarningsIfAny(fs);
             return 0;
         }
         if (sub == L"edit") {
@@ -1580,6 +2009,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             if (!fs.rules[idx].target.empty() && !IsFontInstalledOnSystem(fs.rules[idx].target)) {
                 PrintRawW(i18n::TrFmt("cli.fontsub.common_warn_missing", fs.rules[idx].target.c_str()));
             }
+            PrintCliCycleWarningsIfAny(fs);
             return 0;
         }
         if (sub == L"add-source") {
@@ -1603,6 +2033,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             }
             ApplyAndBroadcastFontSub(fs);
             PrintRawW(i18n::TrFmt("cli.fontsub.rule_updated", idx));
+            PrintCliCycleWarningsIfAny(fs);
             return 0;
         }
         if (sub == L"remove-source" || sub == L"rm-source" || sub == L"del-source") {
@@ -1650,6 +2081,117 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             if (!val.empty() && !IsFontInstalledOnSystem(val)) {
                 PrintRawW(i18n::TrFmt("cli.fontsub.common_warn_missing", val.c_str()));
             }
+            PrintCliCycleWarningsIfAny(fs);
+            return 0;
+        }
+        if (sub == L"fallback" || sub == L"sys-fallback" || sub == L"system-fallback") {
+            size_t idx = 0;
+            if (argc < 5 || !ParseStrictIndex(argv[3], idx) || idx >= fs.rules.size()) {
+                if (fs.rules.empty()) PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                else PrintRawW(i18n::TrFmt("cli.fontsub.err_index", (argc >= 4 ? argv[3] : L""), fs.rules.size() - 1));
+                return 1;
+            }
+            std::wstring v = argv[4];
+            std::transform(v.begin(), v.end(), v.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+            if (v == L"on" || v == L"1" || v == L"true" || v == L"enable") {
+                fs.rules[idx].fallbackToSystemDefault = true;
+            } else if (v == L"off" || v == L"0" || v == L"false" || v == L"disable") {
+                fs.rules[idx].fallbackToSystemDefault = false;
+            } else {
+                PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                return 1;
+            }
+            ApplyAndBroadcastFontSub(fs);
+            PrintRawW(i18n::TrFmt("cli.fontsub.fallback_toggled", idx,
+                i18n::Tr(fs.rules[idx].fallbackToSystemDefault ? "cli.fontsub.on_label" : "cli.fontsub.off_label").c_str()));
+            return 0;
+        }
+        if (sub == L"region" || sub == L"region-fallback") {
+            size_t idx = 0;
+            if (argc < 6 || !ParseStrictIndex(argv[3], idx) || idx >= fs.rules.size()) {
+                if (fs.rules.empty()) PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                else PrintRawW(i18n::TrFmt("cli.fontsub.err_index", (argc >= 4 ? argv[3] : L""), fs.rules.size() - 1));
+                return 1;
+            }
+            FontUnicodeRegion reg = FontUnicodeRegion::LatinBasic;
+            if (!ParseFontUnicodeRegionKey(argv[4], reg)) {
+                PrintRawW(i18n::TrFmt("cli.fontsub.err_region", argv[4]));
+                return 1;
+            }
+            const std::wstring val = IsClearToken(argv[5]) ? L"" : TrimFontName(argv[5]);
+            if (val.empty()) {
+                fs.rules[idx].ClearRegionFallbackFont(reg);
+                ApplyAndBroadcastFontSub(fs);
+                PrintRawW(i18n::TrFmt("cli.fontsub.region_cleared", idx, FontUnicodeRegionToCliKey(reg)));
+            } else {
+                fs.rules[idx].SetRegionFallbackFont(reg, val);
+                ApplyAndBroadcastFontSub(fs);
+                PrintRawW(i18n::TrFmt("cli.fontsub.region_set", idx, FontUnicodeRegionToCliKey(reg), val.c_str()));
+                if (!IsFontInstalledOnSystem(val)) {
+                    PrintRawW(i18n::TrFmt("cli.fontsub.common_warn_missing", val.c_str()));
+                } else if (!DoesInstalledFontCoverRegion(val, reg)) {
+                    PrintRawW(i18n::TrFmt("cli.fontsub.region_warn_uncovered", val.c_str(), FontUnicodeRegionToCliKey(reg)));
+                }
+                PrintCliCycleWarningsIfAny(fs);
+            }
+            return 0;
+        }
+        if (sub == L"regions" || sub == L"missing-regions") {
+            if (argc >= 4) {
+                FontUnicodeRegion reg = FontUnicodeRegion::LatinBasic;
+                size_t ruleIdx = 0;
+                if (ParseFontUnicodeRegionKey(argv[3], reg)) {
+                    auto fonts = EnumerateInstalledSystemFontsForRegion(reg, false);
+                    PrintW(L"\n[%s — %s (%s): %zu font(s)]\n",
+                        FontUnicodeRegionToCliKey(reg),
+                        i18n::Tr(GetFontUnicodeRegionI18nKey(reg)).c_str(),
+                        GetFontUnicodeRegionSample(reg),
+                        fonts.size());
+                    for (const auto& f : fonts) {
+                        PrintW(L"  %s\n", f.c_str());
+                    }
+                    PrintRawW(L"\n");
+                    return 0;
+                }
+                if (ParseStrictIndex(argv[3], ruleIdx) && ruleIdx < fs.rules.size()) {
+                    const auto& r = fs.rules[ruleIdx];
+                    const FontUnicodeRegionMask miss = ComputeRuleMissingRegions(r);
+                    PrintW(L"\n[Rule #%zu Missing Source Regions]\n", ruleIdx);
+                    if (miss == 0u) {
+                        PrintW(L"  %s\n\n", i18n::Tr("gui.fontsub.rule.missing_regions_none").c_str());
+                    } else {
+                        for (size_t ri = 0; ri < kFontUnicodeRegionCount; ++ri) {
+                            const auto rg = static_cast<FontUnicodeRegion>(ri);
+                            if ((miss & FontRegionBit(rg)) == 0u) continue;
+                            const std::wstring cur = r.GetRegionFallbackFont(rg);
+                            PrintW(L"  %-12s %-28s [%s]  ->  %s\n",
+                                FontUnicodeRegionToCliKey(rg),
+                                i18n::Tr(GetFontUnicodeRegionI18nKey(rg)).c_str(),
+                                GetFontUnicodeRegionSample(rg),
+                                cur.empty()
+                                    ? (r.fallbackToSystemDefault
+                                        ? i18n::Tr("gui.fontsub.rule.region_fallback_sys_hint").c_str()
+                                        : i18n::Tr("gui.fontsub.rule.region_fallback_allow_missing").c_str())
+                                    : cur.c_str());
+                        }
+                        PrintRawW(L"\n");
+                    }
+                    return 0;
+                }
+                PrintRawW(i18n::TrFmt("cli.fontsub.err_region", argv[3]));
+                return 1;
+            }
+            PrintRawW(i18n::TrFmt("cli.fontsub.regions_hdr", kFontUnicodeRegionCount));
+            for (size_t ri = 0; ri < kFontUnicodeRegionCount; ++ri) {
+                const auto rg = static_cast<FontUnicodeRegion>(ri);
+                auto fonts = EnumerateInstalledSystemFontsForRegion(rg, false);
+                PrintW(L"  %-12s  %-30s  %-18s  (%zu fonts)\n",
+                    FontUnicodeRegionToCliKey(rg),
+                    i18n::Tr(GetFontUnicodeRegionI18nKey(rg)).c_str(),
+                    GetFontUnicodeRegionSample(rg),
+                    fonts.size());
+            }
+            PrintRawW(L"\n");
             return 0;
         }
         if (sub == L"remove" || sub == L"rm" || sub == L"del" || sub == L"delete") {

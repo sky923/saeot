@@ -2305,6 +2305,41 @@ static std::wstring LocalizeWinUiConflictSummary(const std::wstring& rawSummary)
     return out;
 }
 
+static std::wstring FormatRuleIndexListHuman(const std::vector<size_t>& indices) {
+    std::wstring out;
+    for (size_t i = 0; i < indices.size(); ++i) {
+        if (i > 0) out += L" \u2192 ";
+        out += L"#" + std::to_wstring(indices[i] + 1u);
+    }
+    return out;
+}
+
+static std::wstring FormatCycleIssueText(const FontSubCycleIssue& iss) {
+    const std::wstring rulesStr = FormatRuleIndexListHuman(iss.involvedRuleIndices);
+    switch (iss.kind) {
+        case FontSubCycleKind::SelfCycle:
+            return i18n::TrFmt("gui.fontsub.cycle.self_warn",
+                iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::RuleCycle:
+            return i18n::TrFmt("gui.fontsub.cycle.rule_warn",
+                rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::LeadsIntoCycle:
+            return i18n::TrFmt("gui.fontsub.cycle.leads_warn",
+                rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::ChainedTargetNotice:
+            return i18n::TrFmt("gui.fontsub.cycle.chain_notice",
+                rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::RegionFallbackSelf:
+            return i18n::TrFmt("gui.fontsub.cycle.region_self_warn",
+                iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::RegionFallbackCycle:
+            return i18n::TrFmt("gui.fontsub.cycle.region_cycle_warn",
+                rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        default:
+            return {};
+    }
+}
+
 static std::wstring FormatPriorityAdjustmentsText(const std::vector<FontPriorityAdjustment>& adjustments) {
     std::wstring out;
     const std::wstring sysDefLabel = i18n::Tr("gui.fontsub.winui.preview.badge_default");
@@ -2323,6 +2358,12 @@ static std::wstring FormatPriorityAdjustmentsText(const std::vector<FontPriority
                 line = i18n::TrFmt("gui.fontsub.adj.target_cleared",
                     adj.configuredFont.c_str(),
                     ruleNo);
+                break;
+            case PriorityAdjustmentKind::TargetBlockedByCycle:
+                line = i18n::TrFmt("gui.fontsub.adj.target_blocked_cycle",
+                    adj.configuredFont.c_str(),
+                    ruleNo,
+                    adj.conflictingSource.c_str());
                 break;
             case PriorityAdjustmentKind::SystemSourceOverriddenByCustom: {
                 const std::wstring ruleTgt = adj.ruleTargetFont.empty() ? sysDefLabel : adj.ruleTargetFont;
@@ -2763,9 +2804,14 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
                 if (adjMsg.empty()) {
                     ui.adjBorder.Visibility(Visibility::Collapsed);
                 } else {
-                    ui.adjBorder.Background(amberTb.bg);
-                    ui.adjBorder.BorderBrush(amberTb.border);
-                    ui.adjText.Foreground(amberTb.title);
+                    bool hasCycleBlock = false;
+                    for (const auto& a : r.adjustments) {
+                        if (a.kind == PriorityAdjustmentKind::TargetBlockedByCycle) { hasCycleBlock = true; break; }
+                    }
+                    const ToneBrushes& aTone = hasCycleBlock ? redTb : amberTb;
+                    ui.adjBorder.Background(aTone.bg);
+                    ui.adjBorder.BorderBrush(aTone.border);
+                    ui.adjText.Foreground(aTone.title);
                     ui.adjText.Text(W2H(adjMsg));
                     ui.adjBorder.Visibility(Visibility::Visible);
                 }
@@ -2823,7 +2869,8 @@ void MainWindow::UpdateFontSubRebootBanner() {
     if (!BannerFontSubReboot() || !LblFontSubRebootTitle() || !LblFontSubRebootDesc()) return;
     std::wstring summary;
     bool restored = false;
-    bool pending = IsLegacyRebootPendingInCurrentBoot(&summary, &restored);
+    bool pending = !(GetLaunchConfig().standalonePreview && GetLaunchConfig().demoShowcase) &&
+                   IsLegacyRebootPendingInCurrentBoot(&summary, &restored);
     if (GetLaunchConfig().demoRebootNotice) {
         pending = true;
         restored = false;
@@ -2945,7 +2992,8 @@ void MainWindow::UpdateFontSubSaveStatusLine() {
     if (m_fontSubDirty) {
         LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.dirty_hint")));
         LblFontSubSaveStatus().Foreground(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
-    } else if (IsLegacyRebootPendingInCurrentBoot() || GetLaunchConfig().demoRebootNotice) {
+    } else if ((!(GetLaunchConfig().standalonePreview && GetLaunchConfig().demoShowcase) && IsLegacyRebootPendingInCurrentBoot()) ||
+               GetLaunchConfig().demoRebootNotice) {
         LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.saved_reboot_needed")));
         LblFontSubSaveStatus().Foreground(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
     } else if (m_fontSubDraft.enabled) {
@@ -3016,6 +3064,36 @@ void MainWindow::PopulateAutoSuggestItems(AutoSuggestBox const& box, const std::
     }
 }
 
+void MainWindow::PopulateAutoSuggestItemsForRegion(
+    AutoSuggestBox const& box,
+    FontUnicodeRegion region,
+    const std::wstring& query,
+    bool openWhenEmpty)
+{
+    if (!box) return;
+    EnsureFontSuggestionCache();
+
+    const std::wstring trimmed = TrimFontName(query);
+    auto matches = SearchInstalledSystemFontsForRegion(region, trimmed, 0);
+    auto vec = winrt::single_threaded_observable_vector<IInspectable>();
+
+    for (const auto& name : matches) {
+        auto it = m_fontSuggestionIndexByLower.find(ToLowerFontKey(name));
+        if (it != m_fontSuggestionIndexByLower.end() && it->second < m_allFontSuggestionItems.size()) {
+            vec.Append(m_allFontSuggestionItems[it->second]);
+        } else {
+            std::wstring previewName = ResolveCanonicalInstalledFontName(name);
+            if (previewName.empty()) previewName = name;
+            vec.Append(winrt::SaeotWinUI::FontSuggestionItem(W2H(name), W2H(previewName)));
+        }
+    }
+
+    box.ItemsSource(vec);
+    if (openWhenEmpty && trimmed.empty() && vec.Size() > 0) {
+        box.IsSuggestionListOpen(true);
+    }
+}
+
 void MainWindow::AttachAutoSuggestOpenOnPointer(AutoSuggestBox const& box) {
     if (!box) return;
     box.AddHandler(
@@ -3028,6 +3106,30 @@ void MainWindow::AttachAutoSuggestOpenOnPointer(AutoSuggestBox const& box) {
                 try {
                     if (box && !box.IsSuggestionListOpen()) {
                         PopulateAutoSuggestItems(box, box.Text().c_str(), false);
+                        if (auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
+                            if (src.Size() > 0) {
+                                box.IsSuggestionListOpen(true);
+                            }
+                        }
+                    }
+                } catch (...) {}
+            });
+        })),
+        true);
+}
+
+void MainWindow::AttachAutoSuggestOpenOnPointerForRegion(AutoSuggestBox const& box, FontUnicodeRegion region) {
+    if (!box) return;
+    box.AddHandler(
+        UIElement::PointerPressedEvent(),
+        box_value(PointerEventHandler([this, box, region](IInspectable const&, PointerRoutedEventArgs const&) {
+            if (box.IsSuggestionListOpen()) return;
+            auto disp = m_dispatcher;
+            if (!disp) return;
+            disp.TryEnqueue([this, box, region]() {
+                try {
+                    if (box && !box.IsSuggestionListOpen()) {
+                        PopulateAutoSuggestItemsForRegion(box, region, box.Text().c_str(), false);
                         if (auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
                             if (src.Size() > 0) {
                                 box.IsSuggestionListOpen(true);
@@ -3104,9 +3206,14 @@ void MainWindow::UpdateCommonStylePreview(
         if (adjMsg.empty()) {
             adjBorder.Visibility(Visibility::Collapsed);
         } else {
-            adjBorder.Background(amberTb.bg);
-            adjBorder.BorderBrush(amberTb.border);
-            adjTb.Foreground(amberTb.title);
+            bool hasCycleBlock = false;
+            for (const auto& a : res.adjustments) {
+                if (a.kind == PriorityAdjustmentKind::TargetBlockedByCycle) { hasCycleBlock = true; break; }
+            }
+            const ToneBrushes& aTone = hasCycleBlock ? redTb : amberTb;
+            adjBorder.Background(aTone.bg);
+            adjBorder.BorderBrush(aTone.border);
+            adjTb.Foreground(aTone.title);
             adjTb.Text(W2H(adjMsg));
             adjBorder.Visibility(Visibility::Visible);
         }
@@ -3254,7 +3361,17 @@ void MainWindow::CommitActiveChipEditorValue(const ActiveFontChipEditor& ed, con
     const std::wstring trimmed = TrimFontName(rawText);
     auto& rule = m_fontSubDraft.rules[ed.ruleIdx];
 
-    if (ed.isTarget) {
+    if (ed.isRegionFallback) {
+        const std::wstring prev = rule.GetRegionFallbackFont(ed.region);
+        if (prev != trimmed) {
+            if (trimmed.empty()) {
+                rule.ClearRegionFallbackFont(ed.region);
+            } else {
+                rule.SetRegionFallbackFont(ed.region, trimmed);
+            }
+            m_fontSubDirty = true;
+        }
+    } else if (ed.isTarget) {
         if (rule.target != trimmed) {
             rule.target = trimmed;
             m_fontSubDirty = true;
@@ -3320,11 +3437,12 @@ UIElement MainWindow::BuildFontChipControl(
     const std::wstring& displayLabel,
     size_t ruleIdx,
     bool isTarget,
-    size_t srcIdx)
+    size_t srcIdx,
+    bool cycleBlocked)
 {
     const bool dark = Backend().uiDarkMode;
     const bool installed = IsFontInstalledOnSystem(fontName);
-    const ToneBrushes chipTone = GetToneBrushes(installed ? L"Emerald" : L"Red", dark);
+    const ToneBrushes chipTone = GetToneBrushes((installed && !cycleBlocked) ? L"Emerald" : L"Red", dark);
     SolidColorBrush chipBg     = chipTone.bg;
     SolidColorBrush chipBorder = chipTone.border;
     SolidColorBrush chipFg     = chipTone.title;
@@ -3360,7 +3478,13 @@ UIElement MainWindow::BuildFontChipControl(
         if (m_activeFontEditor.active && m_activeInlineEditorBox) {
             CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
         }
-        m_activeFontEditor = { true, ruleIdx, isTarget, /*isAdd=*/false, srcIdx };
+        ActiveFontChipEditor ed{};
+        ed.active   = true;
+        ed.ruleIdx  = ruleIdx;
+        ed.isTarget = isTarget;
+        ed.isAdd    = false;
+        ed.srcIdx   = srcIdx;
+        m_activeFontEditor = ed;
         ScheduleRebuildFontSubRuleList();
     });
 
@@ -3432,19 +3556,123 @@ UIElement MainWindow::BuildFontChipControl(
     return chipGrid;
 }
 
+UIElement MainWindow::BuildRegionFallbackChipControl(
+    const std::wstring& fontName,
+    size_t ruleIdx,
+    FontUnicodeRegion region,
+    bool cycleBlocked)
+{
+    const bool dark = Backend().uiDarkMode;
+    const bool installed = IsFontInstalledOnSystem(fontName);
+    const bool covers    = installed && DoesInstalledFontCoverRegion(fontName, region);
+    const wchar_t* toneName = (!installed || cycleBlocked) ? L"Red" : (covers ? L"Emerald" : L"Amber");
+    const ToneBrushes chipTone = GetToneBrushes(toneName, dark);
+
+    Grid chipGrid;
+    chipGrid.CornerRadius({ 6, 6, 6, 6 });
+    chipGrid.BorderThickness({ 1, 1, 1, 1 });
+    chipGrid.Background(chipTone.bg);
+    chipGrid.BorderBrush(chipTone.border);
+    chipGrid.MinHeight(28);
+    chipGrid.VerticalAlignment(VerticalAlignment::Center);
+
+    TextBlock lbl;
+    lbl.Text(W2H(fontName));
+    lbl.FontSize(12);
+    lbl.Foreground(chipTone.title);
+    lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::Medium());
+    lbl.VerticalAlignment(VerticalAlignment::Center);
+
+    Button mainBtn;
+    mainBtn.Content(lbl);
+    mainBtn.Padding({ 9, 4, 22, 4 });
+    mainBtn.MinWidth(0);
+    mainBtn.MinHeight(26);
+    mainBtn.Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+    mainBtn.BorderThickness({ 0, 0, 0, 0 });
+    mainBtn.CornerRadius({ 5, 5, 5, 5 });
+    mainBtn.IsTabStop(true);
+    ToolTipService::SetToolTip(mainBtn, box_value(W2H(i18n::Tr("gui.fontsub.chip.edit_tip"))));
+
+    mainBtn.Click([this, ruleIdx, region](IInspectable const&, RoutedEventArgs const&) {
+        if (m_activeFontEditor.active && m_activeInlineEditorBox) {
+            CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
+        }
+        ActiveFontChipEditor ed{};
+        ed.active           = true;
+        ed.ruleIdx          = ruleIdx;
+        ed.isRegionFallback = true;
+        ed.region           = region;
+        ed.isAdd            = false;
+        m_activeFontEditor  = ed;
+        ScheduleRebuildFontSubRuleList();
+    });
+
+    mainBtn.KeyDown([this, ruleIdx, region](IInspectable const&, KeyRoutedEventArgs const& args) {
+        if (args.Key() == VirtualKey::Delete) {
+            args.Handled(true);
+            if (ruleIdx < m_fontSubDraft.rules.size()) {
+                m_fontSubDraft.rules[ruleIdx].ClearRegionFallbackFont(region);
+                m_fontSubDirty = true;
+                m_activeFontEditor = {};
+                m_activeInlineEditorBox = nullptr;
+                RefreshFontSubPriorityAndPreviews();
+                UpdateFontSubSaveStatusLine();
+                ScheduleRebuildFontSubRuleList();
+            }
+        }
+    });
+
+    Button removeBtn;
+    removeBtn.Content(box_value(L"×"));
+    removeBtn.HorizontalAlignment(HorizontalAlignment::Right);
+    removeBtn.VerticalAlignment(VerticalAlignment::Top);
+    removeBtn.Width(17);
+    removeBtn.Height(17);
+    removeBtn.MinWidth(17);
+    removeBtn.MinHeight(17);
+    removeBtn.Padding({ 0, 0, 0, 0 });
+    removeBtn.Margin({ 0, 1, 1, 0 });
+    removeBtn.FontSize(10);
+    removeBtn.Foreground(chipTone.title);
+    removeBtn.Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+    removeBtn.BorderThickness({ 0, 0, 0, 0 });
+    removeBtn.CornerRadius({ 4, 4, 4, 4 });
+    removeBtn.IsTabStop(false);
+    ToolTipService::SetToolTip(removeBtn, box_value(W2H(i18n::Tr("gui.fontsub.chip.remove_tip"))));
+
+    removeBtn.Click([this, ruleIdx, region](IInspectable const&, RoutedEventArgs const&) {
+        if (ruleIdx < m_fontSubDraft.rules.size()) {
+            m_fontSubDraft.rules[ruleIdx].ClearRegionFallbackFont(region);
+            m_fontSubDirty = true;
+            m_activeFontEditor = {};
+            m_activeInlineEditorBox = nullptr;
+            RefreshFontSubPriorityAndPreviews();
+            UpdateFontSubSaveStatusLine();
+            ScheduleRebuildFontSubRuleList();
+        }
+    });
+
+    chipGrid.Children().Append(mainBtn);
+    chipGrid.Children().Append(removeBtn);
+    return chipGrid;
+}
+
 UIElement MainWindow::BuildInlineFontEditorControl(
     const ActiveFontChipEditor& ed,
     const std::wstring& initialText)
 {
     AutoSuggestBox box;
-    box.MinWidth(210);
+    box.MinWidth(ed.isRegionFallback ? 190 : 210);
     box.MaxWidth(300);
     box.TextMemberPath(L"Name");
     box.MaxSuggestionListHeight(320);
     if (auto tmpl = RootGrid().Resources().TryLookup(box_value(L"FontSuggestionItemTemplate")).try_as<DataTemplate>()) {
         box.ItemTemplate(tmpl);
     }
-    box.PlaceholderText(W2H(i18n::Tr("gui.fontsub.input_placeholder")));
+    box.PlaceholderText(W2H(i18n::Tr(ed.isRegionFallback
+        ? "gui.fontsub.rule.region_fallback_placeholder"
+        : "gui.fontsub.input_placeholder")));
     box.Text(W2H(initialText));
     box.VerticalAlignment(VerticalAlignment::Center);
 
@@ -3456,12 +3684,21 @@ UIElement MainWindow::BuildInlineFontEditorControl(
     };
     auto st = std::make_shared<InlineState>();
 
-    PopulateAutoSuggestItems(box, initialText, false);
-    AttachAutoSuggestOpenOnPointer(box);
+    if (ed.isRegionFallback) {
+        PopulateAutoSuggestItemsForRegion(box, ed.region, initialText, false);
+        AttachAutoSuggestOpenOnPointerForRegion(box, ed.region);
+    } else {
+        PopulateAutoSuggestItems(box, initialText, false);
+        AttachAutoSuggestOpenOnPointer(box);
+    }
 
-    box.TextChanged([this](AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
+    box.TextChanged([this, ed](AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
         if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
-            PopulateAutoSuggestItems(sender, sender.Text().c_str(), /*openWhenEmpty=*/true);
+            if (ed.isRegionFallback) {
+                PopulateAutoSuggestItemsForRegion(sender, ed.region, sender.Text().c_str(), /*openWhenEmpty=*/true);
+            } else {
+                PopulateAutoSuggestItems(sender, sender.Text().c_str(), /*openWhenEmpty=*/true);
+            }
         }
     });
 
@@ -3553,8 +3790,45 @@ void MainWindow::RebuildFontSubRuleList() {
     const SolidColorBrush normalBrush = dark ? MakeBrush(241, 245, 249) : MakeBrush(24, 24, 27);
     const ToneBrushes greenTb         = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes redTb           = GetToneBrushes(L"Red", dark);
+    const ToneBrushes amberTb         = GetToneBrushes(L"Amber", dark);
     const std::wstring sampleText     = i18n::Tr("gui.fontsub.preview_sample");
     const std::wstring missingText    = i18n::Tr("gui.fontsub.source_missing");
+    const FontSubCycleReport cycleReport = AnalyzeFontSubstitutionCycles(m_fontSubDraft);
+
+    // Top-of-list circular substitution alert banner whenever any blocking cycle is detected
+    size_t blockingCycleCount = 0;
+    for (const auto& iss : cycleReport.issues) {
+        if (iss.blocksAtRuntime) ++blockingCycleCount;
+    }
+    if (blockingCycleCount > 0) {
+        Border cycBanner;
+        cycBanner.CornerRadius({ 8, 8, 8, 8 });
+        cycBanner.Padding({ 14, 10, 14, 10 });
+        cycBanner.BorderThickness({ 1, 1, 1, 1 });
+        cycBanner.Background(redTb.bg);
+        cycBanner.BorderBrush(redTb.border);
+        cycBanner.Margin({ 0, 0, 0, 4 });
+
+        StackPanel cycSp;
+        cycSp.Spacing(3);
+        TextBlock cycTitle;
+        cycTitle.Text(W2H(L"\u26A0 " + i18n::TrFmt("gui.fontsub.cycle.banner_title", blockingCycleCount)));
+        cycTitle.FontSize(13);
+        cycTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        cycTitle.Foreground(redTb.title);
+        cycTitle.TextWrapping(TextWrapping::Wrap);
+        cycSp.Children().Append(cycTitle);
+
+        TextBlock cycDesc;
+        cycDesc.Text(W2H(i18n::Tr("gui.fontsub.cycle.banner_desc")));
+        cycDesc.FontSize(12);
+        cycDesc.Foreground(redTb.title);
+        cycDesc.TextWrapping(TextWrapping::Wrap);
+        cycSp.Children().Append(cycDesc);
+
+        cycBanner.Child(cycSp);
+        ListFontSubRules().Items().Append(cycBanner);
+    }
 
     auto makePlusBtn = [&](size_t ruleIdx, bool isTarget) -> Button {
         Button b;
@@ -3573,7 +3847,41 @@ void MainWindow::RebuildFontSubRuleList() {
             if (m_activeFontEditor.active && m_activeInlineEditorBox) {
                 CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
             }
-            m_activeFontEditor = { true, ruleIdx, isTarget, /*isAdd=*/true, 0 };
+            ActiveFontChipEditor ed{};
+            ed.active   = true;
+            ed.ruleIdx  = ruleIdx;
+            ed.isTarget = isTarget;
+            ed.isAdd    = true;
+            m_activeFontEditor = ed;
+            ScheduleRebuildFontSubRuleList();
+        });
+        return b;
+    };
+
+    auto makeRegionPlusBtn = [&](size_t ruleIdx, FontUnicodeRegion region) -> Button {
+        Button b;
+        b.Content(box_value(L"+"));
+        b.Width(28);
+        b.Height(28);
+        b.MinWidth(28);
+        b.MinHeight(28);
+        b.Padding({ 0, 0, 0, 0 });
+        b.FontSize(13.5);
+        b.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        b.CornerRadius({ 6, 6, 6, 6 });
+        b.VerticalAlignment(VerticalAlignment::Center);
+        ToolTipService::SetToolTip(b, box_value(W2H(i18n::Tr("gui.fontsub.rule.region_fallback_add_tip"))));
+        b.Click([this, ruleIdx, region](IInspectable const&, RoutedEventArgs const&) {
+            if (m_activeFontEditor.active && m_activeInlineEditorBox) {
+                CommitActiveChipEditorValue(m_activeFontEditor, m_activeInlineEditorBox.Text().c_str());
+            }
+            ActiveFontChipEditor ed{};
+            ed.active           = true;
+            ed.ruleIdx          = ruleIdx;
+            ed.isRegionFallback = true;
+            ed.region           = region;
+            ed.isAdd            = true;
+            m_activeFontEditor  = ed;
             ScheduleRebuildFontSubRuleList();
         });
         return b;
@@ -3601,6 +3909,7 @@ void MainWindow::RebuildFontSubRuleList() {
         for (size_t sIdx = 0; sIdx < rule.sources.size(); ++sIdx) {
             const bool editingThis = m_activeFontEditor.active &&
                                      !m_activeFontEditor.isTarget &&
+                                     !m_activeFontEditor.isRegionFallback &&
                                      !m_activeFontEditor.isAdd &&
                                      m_activeFontEditor.ruleIdx == rIdx &&
                                      m_activeFontEditor.srcIdx == sIdx;
@@ -3616,6 +3925,7 @@ void MainWindow::RebuildFontSubRuleList() {
 
         const bool addingSrcHere = m_activeFontEditor.active &&
                                    !m_activeFontEditor.isTarget &&
+                                   !m_activeFontEditor.isRegionFallback &&
                                    m_activeFontEditor.isAdd &&
                                    m_activeFontEditor.ruleIdx == rIdx;
         if (addingSrcHere) {
@@ -3713,13 +4023,16 @@ void MainWindow::RebuildFontSubRuleList() {
         tgtChips.HorizontalSpacing(6);
         tgtChips.VerticalSpacing(6);
 
+        const bool ruleTargetCycleBlocked = cycleReport.IsRuleTargetBlocked(rIdx);
+        const auto ruleCycleIssues = cycleReport.IssuesForRule(rIdx);
         const bool editingTgtHere = m_activeFontEditor.active &&
                                     m_activeFontEditor.isTarget &&
+                                    !m_activeFontEditor.isRegionFallback &&
                                     m_activeFontEditor.ruleIdx == rIdx;
         if (editingTgtHere) {
             tgtChips.Children().Append(BuildInlineFontEditorControl(m_activeFontEditor, rule.target));
         } else if (!rule.target.empty()) {
-            tgtChips.Children().Append(BuildFontChipControl(rule.target, rule.target, rIdx, true, 0));
+            tgtChips.Children().Append(BuildFontChipControl(rule.target, rule.target, rIdx, true, 0, ruleTargetCycleBlocked));
         } else {
             tgtChips.Children().Append(makePlusBtn(rIdx, true));
             TextBlock addHint;
@@ -3747,6 +4060,14 @@ void MainWindow::RebuildFontSubRuleList() {
             tgtPrevTb.FontSize(12);
             tgtPrevTb.Foreground(mutedBrush);
             tgtPrevTb.Text(W2H(i18n::Tr("gui.fontsub.target_empty_hint")));
+        } else if (ruleTargetCycleBlocked) {
+            tgtPrevBorder.Background(redTb.bg);
+            tgtPrevBorder.BorderBrush(redTb.border);
+            tgtPrevTb.FontFamily(FontFamily::XamlAutoFontFamily());
+            tgtPrevTb.FontSize(12);
+            tgtPrevTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+            tgtPrevTb.Foreground(redTb.title);
+            tgtPrevTb.Text(W2H(L"\u26A0 " + i18n::Tr("gui.fontsub.cycle.target_blocked_hint")));
         } else if (!IsFontInstalledOnSystem(rule.target)) {
             tgtPrevBorder.Background(redTb.bg);
             tgtPrevBorder.BorderBrush(redTb.border);
@@ -3766,6 +4087,229 @@ void MainWindow::RebuildFontSubRuleList() {
         }
         tgtPrevBorder.Child(tgtPrevTb);
         tgtCol.Children().Append(tgtPrevBorder);
+
+        // Rule-level circular reference / chained substitution warnings directly beneath target preview
+        for (const auto& iss : ruleCycleIssues) {
+            if (iss.isRegionFallback) continue;
+            const std::wstring msg = FormatCycleIssueText(iss);
+            if (msg.empty()) continue;
+            const ToneBrushes& wTone = iss.blocksAtRuntime ? redTb : amberTb;
+            Border warnBox;
+            warnBox.CornerRadius({ 6, 6, 6, 6 });
+            warnBox.Padding({ 10, 7, 10, 7 });
+            warnBox.BorderThickness({ 1, 1, 1, 1 });
+            warnBox.Background(wTone.bg);
+            warnBox.BorderBrush(wTone.border);
+            TextBlock warnTb;
+            warnTb.Text(W2H(std::wstring(iss.blocksAtRuntime ? L"\u26A0 " : L"\u24D8 ") + msg));
+            warnTb.FontSize(11.5);
+            warnTb.Foreground(wTone.title);
+            warnTb.TextWrapping(TextWrapping::Wrap);
+            warnBox.Child(warnTb);
+            tgtCol.Children().Append(warnBox);
+        }
+
+        // Per-rule Option 1: Render regions absent from source fonts (and unassigned missing regions) using system default font
+        CheckBox chkFallbackSys;
+        chkFallbackSys.IsChecked(rule.fallbackToSystemDefault);
+        chkFallbackSys.MinWidth(0);
+        chkFallbackSys.VerticalContentAlignment(VerticalAlignment::Center);
+        chkFallbackSys.Padding({ 8, 4, 0, 4 });
+        TextBlock chkFbLabel;
+        chkFbLabel.Text(W2H(i18n::Tr("gui.fontsub.rule.fallback_sys_default")));
+        chkFbLabel.FontSize(12.5);
+        chkFbLabel.Foreground(normalBrush);
+        chkFbLabel.TextWrapping(TextWrapping::Wrap);
+        chkFbLabel.VerticalAlignment(VerticalAlignment::Center);
+        chkFallbackSys.Content(chkFbLabel);
+        ToolTipService::SetToolTip(chkFallbackSys, box_value(W2H(i18n::Tr("gui.fontsub.rule.fallback_sys_default_tip"))));
+        auto onFallbackToggle = [this, rIdx](bool checked) {
+            if (rIdx < m_fontSubDraft.rules.size() && m_fontSubDraft.rules[rIdx].fallbackToSystemDefault != checked) {
+                m_fontSubDraft.rules[rIdx].fallbackToSystemDefault = checked;
+                m_fontSubDirty = true;
+                UpdateFontSubSaveStatusLine();
+                ScheduleRebuildFontSubRuleList();
+            }
+        };
+        chkFallbackSys.Checked([onFallbackToggle](IInspectable const&, RoutedEventArgs const&) { onFallbackToggle(true); });
+        chkFallbackSys.Unchecked([onFallbackToggle](IInspectable const&, RoutedEventArgs const&) { onFallbackToggle(false); });
+        tgtCol.Children().Append(chkFallbackSys);
+
+        // Per-rule Option 2 & 2-1: Source character regions missing in the target font, paired with
+        // region-filtered companion fallback font pickers directly below the target font!
+        const bool targetInstalled = !rule.target.empty() && IsFontInstalledOnSystem(rule.target);
+        if (!rule.sources.empty() && targetInstalled) {
+            const FontUnicodeRegionMask missingMask = ComputeRuleMissingRegions(rule);
+            std::vector<FontUnicodeRegion> displayedRegions;
+            for (size_t ri = 0; ri < kFontUnicodeRegionCount; ++ri) {
+                const auto reg = static_cast<FontUnicodeRegion>(ri);
+                if ((missingMask & FontRegionBit(reg)) != 0u || !rule.GetRegionFallbackFont(reg).empty()) {
+                    displayedRegions.push_back(reg);
+                }
+            }
+
+            if (displayedRegions.empty()) {
+                Border okStrip;
+                okStrip.CornerRadius({ 6, 6, 6, 6 });
+                okStrip.Padding({ 10, 6, 10, 6 });
+                okStrip.BorderThickness({ 1, 1, 1, 1 });
+                okStrip.Background(greenTb.bg);
+                okStrip.BorderBrush(greenTb.border);
+                TextBlock okTb;
+                okTb.Text(W2H(i18n::Tr("gui.fontsub.rule.missing_regions_none")));
+                okTb.FontSize(11.5);
+                okTb.Foreground(greenTb.title);
+                okTb.TextWrapping(TextWrapping::Wrap);
+                okStrip.Child(okTb);
+                tgtCol.Children().Append(okStrip);
+            } else {
+                Border missBox;
+                missBox.CornerRadius({ 6, 6, 6, 6 });
+                missBox.Padding({ 10, 8, 10, 8 });
+                missBox.BorderThickness({ 1, 1, 1, 1 });
+                missBox.Background(prevBg);
+                missBox.BorderBrush(amberTb.border);
+
+                StackPanel missStack;
+                missStack.Spacing(8);
+
+                StackPanel missHdrStack;
+                missHdrStack.Spacing(2);
+
+                TextBlock missHdr;
+                missHdr.Text(W2H(i18n::TrFmt("gui.fontsub.rule.missing_regions_hdr", displayedRegions.size())));
+                missHdr.FontSize(12);
+                missHdr.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+                missHdr.Foreground(amberTb.title);
+                missHdr.TextWrapping(TextWrapping::Wrap);
+                missHdrStack.Children().Append(missHdr);
+
+                TextBlock missDesc;
+                missDesc.Text(W2H(i18n::Tr("gui.fontsub.rule.missing_regions_desc")));
+                missDesc.FontSize(11);
+                missDesc.Foreground(mutedBrush);
+                missDesc.TextWrapping(TextWrapping::Wrap);
+                missHdrStack.Children().Append(missDesc);
+                missStack.Children().Append(missHdrStack);
+
+                for (const FontUnicodeRegion reg : displayedRegions) {
+                    const std::wstring regName   = i18n::Tr(GetFontUnicodeRegionI18nKey(reg));
+                    const std::wstring regSample = GetFontUnicodeRegionSample(reg);
+                    const std::wstring curFb     = rule.GetRegionFallbackFont(reg);
+                    const bool editingRegHere = m_activeFontEditor.active &&
+                                                m_activeFontEditor.isRegionFallback &&
+                                                m_activeFontEditor.ruleIdx == rIdx &&
+                                                m_activeFontEditor.region == reg;
+
+                    Border regCard;
+                    regCard.CornerRadius({ 5, 5, 5, 5 });
+                    regCard.Padding({ 9, 6, 9, 6 });
+                    regCard.BorderThickness({ 1, 1, 1, 1 });
+                    regCard.Background(rowBg);
+                    regCard.BorderBrush(rowBorder);
+
+                    StackPanel regRowStack;
+                    regRowStack.Spacing(5);
+
+                    // Header line: Region display name + representative sample glyph badge
+                    winrt::SaeotWinUI::WrapPanel regTitleWrap;
+                    regTitleWrap.HorizontalSpacing(6);
+                    regTitleWrap.VerticalSpacing(3);
+
+                    TextBlock regNameTb;
+                    regNameTb.Text(W2H(regName));
+                    regNameTb.FontSize(12);
+                    regNameTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+                    regNameTb.Foreground(normalBrush);
+                    regNameTb.VerticalAlignment(VerticalAlignment::Center);
+                    regTitleWrap.Children().Append(regNameTb);
+
+                    if (!regSample.empty()) {
+                        Border sampBadge;
+                        sampBadge.CornerRadius({ 4, 4, 4, 4 });
+                        sampBadge.Padding({ 6, 1, 6, 1 });
+                        sampBadge.Background(prevBg);
+                        sampBadge.BorderThickness({ 1, 1, 1, 1 });
+                        sampBadge.BorderBrush(rowBorder);
+                        TextBlock sampTb;
+                        sampTb.Text(W2H(regSample));
+                        sampTb.FontSize(11.5);
+                        sampTb.Foreground(mutedBrush);
+                        sampBadge.Child(sampTb);
+                        regTitleWrap.Children().Append(sampBadge);
+                    }
+                    regRowStack.Children().Append(regTitleWrap);
+
+                    // Paired companion font picker line (same chip + '+' / inline AutoSuggestBox UX,
+                    // strictly filtered to installed fonts covering `reg`!)
+                    winrt::SaeotWinUI::WrapPanel regPickerWrap;
+                    regPickerWrap.HorizontalSpacing(6);
+                    regPickerWrap.VerticalSpacing(4);
+
+                    if (editingRegHere) {
+                        regPickerWrap.Children().Append(BuildInlineFontEditorControl(m_activeFontEditor, curFb));
+                    } else if (!curFb.empty()) {
+                        const bool regCycleBlocked = cycleReport.IsRegionFallbackBlocked(rIdx, reg);
+                        regPickerWrap.Children().Append(BuildRegionFallbackChipControl(curFb, rIdx, reg, regCycleBlocked));
+                        const bool fbInstalled = IsFontInstalledOnSystem(curFb);
+                        const bool fbCovers    = fbInstalled && DoesInstalledFontCoverRegion(curFb, reg);
+                        TextBlock fbStatusTb;
+                        fbStatusTb.VerticalAlignment(VerticalAlignment::Center);
+                        fbStatusTb.TextWrapping(TextWrapping::Wrap);
+                        if (regCycleBlocked) {
+                            fbStatusTb.FontSize(11);
+                            fbStatusTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+                            fbStatusTb.Foreground(redTb.title);
+                            const auto regIssues = cycleReport.IssuesForRegionFallback(rIdx, reg);
+                            fbStatusTb.Text(W2H(L"\u26A0 " + (regIssues.empty()
+                                ? i18n::Tr("gui.fontsub.cycle.target_blocked_hint")
+                                : FormatCycleIssueText(regIssues.front()))));
+                        } else if (fbCovers && !regSample.empty()) {
+                            const std::wstring canonFb = ResolveCanonicalInstalledFontName(curFb);
+                            fbStatusTb.FontFamily(FontFamily(W2H(canonFb)));
+                            fbStatusTb.FontSize(13);
+                            fbStatusTb.Foreground(normalBrush);
+                            fbStatusTb.Text(W2H(regSample));
+                        } else if (!fbInstalled) {
+                            fbStatusTb.FontSize(11);
+                            fbStatusTb.FontStyle(winrt::Windows::UI::Text::FontStyle::Italic);
+                            fbStatusTb.Foreground(redTb.title);
+                            fbStatusTb.Text(W2H(i18n::Tr("gui.fontsub.preview_missing")));
+                        } else {
+                            fbStatusTb.FontSize(11);
+                            fbStatusTb.Foreground(amberTb.title);
+                            fbStatusTb.Text(W2H(i18n::Tr("gui.fontsub.rule.region_not_covered_warn")));
+                        }
+                        regPickerWrap.Children().Append(fbStatusTb);
+                    } else {
+                        regPickerWrap.Children().Append(makeRegionPlusBtn(rIdx, reg));
+                        const auto avail = EnumerateInstalledSystemFontsForRegion(reg, false);
+                        TextBlock emptyHint;
+                        emptyHint.FontSize(11.5);
+                        emptyHint.VerticalAlignment(VerticalAlignment::Center);
+                        emptyHint.TextWrapping(TextWrapping::Wrap);
+                        if (avail.empty()) {
+                            emptyHint.Foreground(redTb.title);
+                            emptyHint.Text(W2H(i18n::Tr("gui.fontsub.rule.region_no_installed_fonts")));
+                        } else if (rule.fallbackToSystemDefault) {
+                            emptyHint.Foreground(mutedBrush);
+                            emptyHint.Text(W2H(i18n::Tr("gui.fontsub.rule.region_fallback_sys_hint")));
+                        } else {
+                            emptyHint.Foreground(amberTb.title);
+                            emptyHint.Text(W2H(i18n::Tr("gui.fontsub.rule.region_fallback_allow_missing")));
+                        }
+                        regPickerWrap.Children().Append(emptyHint);
+                    }
+
+                    regRowStack.Children().Append(regPickerWrap);
+                    regCard.Child(regRowStack);
+                    missStack.Children().Append(regCard);
+                }
+
+                missBox.Child(missStack);
+                tgtCol.Children().Append(missBox);
+            }
+        }
 
         // Delete Row button
         Button delRowBtn;
@@ -3800,7 +4344,7 @@ void MainWindow::RebuildFontSubRuleList() {
         rowCard.Padding({ 14, 12, 14, 12 });
         rowCard.BorderThickness({ 1, 1, 1, 1 });
         rowCard.Background(rowBg);
-        rowCard.BorderBrush(rowBorder);
+        rowCard.BorderBrush(ruleTargetCycleBlocked ? redTb.border : rowBorder);
 
         if (stacked) {
             StackPanel sp;
@@ -3831,9 +4375,9 @@ void MainWindow::RebuildFontSubRuleList() {
         } else {
             Grid rowGrid;
             rowGrid.ColumnSpacing(12);
-            ColumnDefinition c0; c0.Width(GridLength{ 1.15, GridUnitType::Star });
+            ColumnDefinition c0; c0.Width(GridLength{ 1.0,  GridUnitType::Star });
             ColumnDefinition c1; c1.Width(GridLength{ 1.0,  GridUnitType::Auto });
-            ColumnDefinition c2; c2.Width(GridLength{ 1.0,  GridUnitType::Star });
+            ColumnDefinition c2; c2.Width(GridLength{ 1.25, GridUnitType::Star });
             ColumnDefinition c3; c3.Width(GridLength{ 1.0,  GridUnitType::Auto });
             rowGrid.ColumnDefinitions().Append(c0);
             rowGrid.ColumnDefinitions().Append(c1);
