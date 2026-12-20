@@ -982,6 +982,7 @@
                                                         Visibility="Collapsed">
                                                     <TextBlock x:Name="LblAdjCommonSans" FontSize="11.5" TextWrapping="Wrap" />
                                                 </Border>
+                                                <StackPanel x:Name="PanelFallbackCommonSans" Spacing="8" Visibility="Collapsed" />
                                             </StackPanel>
                                         </Border>
 
@@ -1019,6 +1020,7 @@
                                                         Visibility="Collapsed">
                                                     <TextBlock x:Name="LblAdjCommonSerif" FontSize="11.5" TextWrapping="Wrap" />
                                                 </Border>
+                                                <StackPanel x:Name="PanelFallbackCommonSerif" Spacing="8" Visibility="Collapsed" />
                                             </StackPanel>
                                         </Border>
 
@@ -1056,6 +1058,7 @@
                                                         Visibility="Collapsed">
                                                     <TextBlock x:Name="LblAdjCommonMono" FontSize="11.5" TextWrapping="Wrap" />
                                                 </Border>
+                                                <StackPanel x:Name="PanelFallbackCommonMono" Spacing="8" Visibility="Collapsed" />
                                             </StackPanel>
                                         </Border>
                                     </StackPanel>

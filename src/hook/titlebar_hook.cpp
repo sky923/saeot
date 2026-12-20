@@ -2145,7 +2145,11 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
             std::wstring nativeFonts[kWinUiFontComponentCount];
             QueryNativeWinUiComponentFonts(nativeFonts);
             const std::wstring& nativeFace = nativeFonts[static_cast<size_t>(comp)];
-            if (ResolveRuntimeWinUiComponentFont(comp, nativeFace.c_str(), gen, subCaptionFace) && !subCaptionFace.empty()) {
+            if (ResolveRuntimeWinUiComponentFontWithPolicy(comp, nativeFace.c_str(), gen, captionSubPolicy) &&
+                !captionSubPolicy.targetFont.empty()) {
+                subCaptionFace = captionSubPolicy.targetFont;
+            } else if (ResolveRuntimeWinUiComponentFont(comp, nativeFace.c_str(), gen, subCaptionFace) &&
+                       !subCaptionFace.empty()) {
                 if (!LookupRuntimeFontSubPolicyForBaseFamily(nativeFace.c_str(), gen, captionSubPolicy)) {
                     LookupRuntimeFontSubPolicyForBaseFamily(subCaptionFace.c_str(), gen, captionSubPolicy);
                 }
@@ -2215,7 +2219,7 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
                 w,
                 h,
                 w * 4,
-                (captionSubPolicy.hasPolicy && captionSubPolicy.fromCustomRule) ? &captionSubPolicy : nullptr);
+                captionSubPolicy.hasPolicy ? &captionSubPolicy : nullptr);
         }
 
         POINT ptSrc{ 0, 0 };

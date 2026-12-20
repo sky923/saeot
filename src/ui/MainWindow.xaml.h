@@ -192,13 +192,16 @@ private:
 
     // Font Substitution page helpers
     struct ActiveFontChipEditor {
-        bool                     active           = false;
-        size_t                   ruleIdx          = 0;
-        bool                     isTarget         = false;
-        bool                     isRegionFallback = false;
-        saeot::FontUnicodeRegion region           = saeot::FontUnicodeRegion::LatinBasic;
-        bool                     isAdd            = false;
-        size_t                   srcIdx           = 0;
+        bool                      active           = false;
+        saeot::FontSubOwnerTier   ownerTier        = saeot::FontSubOwnerTier::CustomRule;
+        size_t                    ruleIdx          = 0;
+        saeot::WinUiFontComponent winUiComp        = saeot::WinUiFontComponent::SystemUi;
+        int                       commonIdx        = 0;
+        bool                      isTarget         = false;
+        bool                      isRegionFallback = false;
+        saeot::FontUnicodeRegion  region           = saeot::FontUnicodeRegion::LatinBasic;
+        bool                      isAdd            = false;
+        size_t                    srcIdx           = 0;
     };
     struct WinUiComponentCardUi {
         winrt::Microsoft::UI::Xaml::Controls::Border         card{ nullptr };
@@ -210,22 +213,40 @@ private:
         winrt::Microsoft::UI::Xaml::Controls::TextBlock      previewText{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Border         adjBorder{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock      adjText{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::StackPanel     fallbackHost{ nullptr };
     };
     void SelectFontSubSubTab(int tabIdx);
     void UpdateFontSubTabChrome();
     void InitializeWinUiFontCards();
     void HandleWinUiFontCommit(saeot::WinUiFontComponent comp, const std::wstring& value);
     void RefreshFontSubPriorityAndPreviews();
+    void ScheduleRefreshFontSubPriorityAndPreviews();
     void UpdateWinUiLivePreview(const saeot::FontSubPriorityReport& report);
     void SyncFontSubFromBackend(bool forceResetDraft);
-    void UpdateCommonStylePreview(winrt::Microsoft::UI::Xaml::Controls::Border const& cardBorder,
+    void UpdateCommonStylePreview(int commonIdx,
+                                  winrt::Microsoft::UI::Xaml::Controls::Border const& cardBorder,
                                   winrt::Microsoft::UI::Xaml::Controls::Border const& previewBorder,
                                   winrt::Microsoft::UI::Xaml::Controls::TextBlock const& previewTb,
                                   winrt::Microsoft::UI::Xaml::Controls::Button const& clearBtn,
                                   winrt::Microsoft::UI::Xaml::Controls::Border const& adjBorder,
                                   winrt::Microsoft::UI::Xaml::Controls::TextBlock const& adjTb,
+                                  winrt::Microsoft::UI::Xaml::Controls::StackPanel const& fallbackHost,
                                   const saeot::CommonStyleResolution& res,
+                                  const saeot::FontSubCycleReport& cycleReport,
                                   bool isMono);
+    void PopulateSlotFallbackPanel(winrt::Microsoft::UI::Xaml::Controls::StackPanel const& host,
+                                   saeot::FontSubOwnerTier ownerTier,
+                                   saeot::WinUiFontComponent winUiComp,
+                                   int commonIdx,
+                                   const std::wstring& effectiveFont,
+                                   const saeot::FontSubCycleReport& cycleReport);
+    winrt::Microsoft::UI::Xaml::UIElement BuildSlotRegionFallbackChipControl(
+        const std::wstring& fontName,
+        saeot::FontSubOwnerTier ownerTier,
+        saeot::WinUiFontComponent winUiComp,
+        int commonIdx,
+        saeot::FontUnicodeRegion region,
+        bool cycleBlocked = false);
     void UpdateAllCommonStylePreviews();
     void EnsureFontSuggestionCache();
     void PopulateAutoSuggestItems(winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& box,
@@ -326,6 +347,7 @@ private:
     uint64_t m_fontSubSyncedRev = 0;
     bool     m_fontSubDirty = false;
     bool     m_fontSubRebuildQueued = false;
+    bool     m_fontSubSlotRefreshQueued = false;
     ActiveFontChipEditor m_activeFontEditor{};
     winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox m_activeInlineEditorBox{ nullptr };
     std::vector<winrt::SaeotWinUI::FontSuggestionItem> m_allFontSuggestionItems;

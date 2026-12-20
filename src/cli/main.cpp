@@ -429,12 +429,22 @@ std::wstring FormatCliCycleIssue(const FontSubCycleIssue& iss) {
 void PrintCliCycleWarningsIfAny(const FontSubstitutionSettings& fs) {
     const FontSubCycleReport rep = AnalyzeFontSubstitutionCycles(fs);
     if (!rep.HasAnyIssue()) return;
+    static constexpr const wchar_t* kCommonLabels[3] = { L"Sans-serif", L"Serif", L"Fixed-width" };
     for (const auto& iss : rep.issues) {
         const std::wstring msg = FormatCliCycleIssue(iss);
         if (msg.empty()) continue;
-        PrintW(L"  %s [Rule #%zu] %s\n",
+        std::wstring ownerTag;
+        if (iss.ownerTier == FontSubOwnerTier::WinUiComponent) {
+            ownerTag = std::wstring(L"WinUI:") + WinUiComponentToCliKey(iss.winUiComponent);
+        } else if (iss.ownerTier == FontSubOwnerTier::CommonStyle) {
+            const int ci = (iss.commonStyleIndex >= 0 && iss.commonStyleIndex < 3) ? iss.commonStyleIndex : 0;
+            ownerTag = std::wstring(L"Common:") + kCommonLabels[ci];
+        } else {
+            ownerTag = L"Rule #" + std::to_wstring(iss.ruleIndex);
+        }
+        PrintW(L"  %s [%s] %s\n",
             iss.blocksAtRuntime ? L"[!]" : L"[i]",
-            iss.ruleIndex,
+            ownerTag.c_str(),
             msg.c_str());
     }
 }
@@ -593,21 +603,80 @@ void PrintFontSubStatusReport(const FontSubstitutionSettings& fs, bool includeHe
         }
     }
 
+    auto printSlotFallbackDetails = [&](const std::wstring& effFont,
+                                        const FontSlotFallbackPolicy& slotFb,
+                                        FontSubOwnerTier ownerTier,
+                                        WinUiFontComponent winUiComp,
+                                        int commonIdx)
+    {
+        if (effFont.empty() || !IsFontInstalledOnSystem(effFont)) return;
+        PrintRawW(i18n::TrFmt("cli.fontsub.slot_fallback_line",
+            (slotFb.fallbackToSystemDefault ? onLbl : offLbl).c_str()));
+        const FontUnicodeRegionMask missMask = ComputeMajorMissingRegionsForFont(effFont);
+        if (missMask != 0u) {
+            std::wstring missList;
+            for (size_t ri = 0; ri < kFontUnicodeRegionCount; ++ri) {
+                const auto reg = static_cast<FontUnicodeRegion>(ri);
+                if ((missMask & FontRegionBit(reg)) != 0u) {
+                    if (!missList.empty()) missList += L", ";
+                    missList += std::wstring(FontUnicodeRegionToCliKey(reg)) + L" (" +
+                                i18n::Tr(GetFontUnicodeRegionI18nKey(reg)) + L")";
+                }
+            }
+            PrintRawW(i18n::TrFmt("cli.fontsub.slot_missing_line", missList.c_str()));
+        }
+        if (!slotFb.regionFallbacks.empty()) {
+            std::wstring fbList;
+            for (const auto& rf : slotFb.regionFallbacks) {
+                if (rf.font.empty()) continue;
+                if (!fbList.empty()) fbList += L", ";
+                fbList += std::wstring(FontUnicodeRegionToCliKey(rf.region)) + L"=" + rf.font;
+                const bool blocked = (ownerTier == FontSubOwnerTier::WinUiComponent)
+                    ? pr.cycles.IsWinUiRegionFallbackBlocked(winUiComp, rf.region)
+                    : pr.cycles.IsCommonRegionFallbackBlocked(commonIdx, rf.region);
+                if (blocked) {
+                    fbList += cycleBlkTag;
+                } else if (!IsFontInstalledOnSystem(rf.font)) {
+                    fbList += notInstSrc;
+                }
+            }
+            if (!fbList.empty()) {
+                PrintRawW(i18n::TrFmt("cli.fontsub.slot_region_fb_line", fbList.c_str()));
+            }
+            for (const auto& rf : slotFb.regionFallbacks) {
+                if (rf.font.empty()) continue;
+                const auto issues = (ownerTier == FontSubOwnerTier::WinUiComponent)
+                    ? pr.cycles.IssuesForWinUiRegionFallback(winUiComp, rf.region)
+                    : pr.cycles.IssuesForCommonRegionFallback(commonIdx, rf.region);
+                for (const auto& iss : issues) {
+                    const std::wstring msg = FormatCliCycleIssue(iss);
+                    if (!msg.empty()) {
+                        PrintW(L"      [!] [%s] %s\n", FontUnicodeRegionToCliKey(iss.region), msg.c_str());
+                    }
+                }
+            }
+        }
+    };
+
     PrintRawW(L"\n");
     PrintRawW(i18n::TrFmt("cli.fontsub.winui_state", fs.winUi.enabled ? onLbl.c_str() : offLbl.c_str()));
     for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
         const auto c = static_cast<WinUiFontComponent>(i);
         PrintW(L"    %-12s: %s\n", WinUiComponentToCliKey(c), fmtSlotFont(fs.winUi.fonts[i]).c_str());
         PrintCliPriorityAdjustments(pr.winUi[i].adjustments);
+        printSlotFallbackDetails(pr.winUi[i].effectiveFont, fs.winUi.fallbacks[i], FontSubOwnerTier::WinUiComponent, c, 0);
     }
 
     PrintRawW(i18n::TrFmt("cli.fontsub.common_state", fs.commonStyleEnabled ? onLbl.c_str() : offLbl.c_str()));
     PrintW(L"    %-12s: %s\n", L"Sans-serif",  fmtSlotFont(fs.sansSerifFont).c_str());
     PrintCliPriorityAdjustments(pr.common[0].adjustments);
+    printSlotFallbackDetails(pr.common[0].effectiveFont, fs.sansFallback, FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 0);
     PrintW(L"    %-12s: %s\n", L"Serif",       fmtSlotFont(fs.serifFont).c_str());
     PrintCliPriorityAdjustments(pr.common[1].adjustments);
+    printSlotFallbackDetails(pr.common[1].effectiveFont, fs.serifFallback, FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 1);
     PrintW(L"    %-12s: %s\n", L"Fixed-width", fmtSlotFont(fs.fixedWidthFont).c_str());
     PrintCliPriorityAdjustments(pr.common[2].adjustments);
+    printSlotFallbackDetails(pr.common[2].effectiveFont, fs.fixedFallback, FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 2);
     if (includeHeader) {
         PrintRawW(L"\n");
     }
@@ -1903,6 +1972,59 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                 PrintRawW(i18n::TrFmt("cli.fontsub.winui_toggled", i18n::Tr("cli.fontsub.off_label").c_str()));
                 return 0;
             }
+            if (wsub == L"fallback" || wsub == L"sys-fallback" || wsub == L"system-fallback") {
+                WinUiFontComponent comp = WinUiFontComponent::SystemUi;
+                if (argc < 6 || !ParseWinUiComponentKey(argv[4], comp)) {
+                    PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                    return 1;
+                }
+                std::wstring v = argv[5];
+                std::transform(v.begin(), v.end(), v.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (v == L"on" || v == L"1" || v == L"true" || v == L"enable") {
+                    fs.winUi.FallbackAt(comp).fallbackToSystemDefault = true;
+                } else if (v == L"off" || v == L"0" || v == L"false" || v == L"disable") {
+                    fs.winUi.FallbackAt(comp).fallbackToSystemDefault = false;
+                } else {
+                    PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                    return 1;
+                }
+                ApplyAndBroadcastFontSub(fs);
+                PrintRawW(i18n::TrFmt("cli.fontsub.winui_fallback_toggled",
+                    WinUiComponentToCliKey(comp),
+                    i18n::Tr(fs.winUi.FallbackAt(comp).fallbackToSystemDefault ? "cli.fontsub.on_label" : "cli.fontsub.off_label").c_str()));
+                return 0;
+            }
+            if (wsub == L"region" || wsub == L"region-fallback") {
+                WinUiFontComponent comp = WinUiFontComponent::SystemUi;
+                if (argc < 7 || !ParseWinUiComponentKey(argv[4], comp)) {
+                    PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                    return 1;
+                }
+                FontUnicodeRegion reg = FontUnicodeRegion::LatinBasic;
+                if (!ParseFontUnicodeRegionKey(argv[5], reg)) {
+                    PrintRawW(i18n::TrFmt("cli.fontsub.err_region", argv[5]));
+                    return 1;
+                }
+                const std::wstring val = IsClearToken(argv[6]) ? L"" : TrimFontName(argv[6]);
+                if (val.empty()) {
+                    fs.winUi.FallbackAt(comp).ClearRegionFallbackFont(reg);
+                    ApplyAndBroadcastFontSub(fs);
+                    PrintRawW(i18n::TrFmt("cli.fontsub.winui_region_cleared",
+                        WinUiComponentToCliKey(comp), FontUnicodeRegionToCliKey(reg)));
+                } else {
+                    fs.winUi.FallbackAt(comp).SetRegionFallbackFont(reg, val);
+                    ApplyAndBroadcastFontSub(fs);
+                    PrintRawW(i18n::TrFmt("cli.fontsub.winui_region_set",
+                        WinUiComponentToCliKey(comp), FontUnicodeRegionToCliKey(reg), val.c_str()));
+                    if (!IsFontInstalledOnSystem(val)) {
+                        PrintRawW(i18n::TrFmt("cli.fontsub.common_warn_missing", val.c_str()));
+                    } else if (!DoesInstalledFontCoverRegion(val, reg)) {
+                        PrintRawW(i18n::TrFmt("cli.fontsub.region_warn_uncovered", val.c_str(), FontUnicodeRegionToCliKey(reg)));
+                    }
+                    PrintCliCycleWarningsIfAny(fs);
+                }
+                return 0;
+            }
             WinUiFontComponent comp = WinUiFontComponent::SystemUi;
             if (!ParseWinUiComponentKey(wsub, comp) || argc < 5) {
                 PrintRawW(i18n::Tr("cli.fontsub.err_args"));
@@ -1939,6 +2061,68 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                 fs.commonStyleEnabled = false;
                 ApplyAndBroadcastFontSub(fs);
                 PrintRawW(i18n::TrFmt("cli.fontsub.common_toggled", i18n::Tr("cli.fontsub.off_label").c_str()));
+                return 0;
+            }
+            auto parseCommonIdx = [](const wchar_t* raw, int& outIdx, const wchar_t*& outLabel) -> bool {
+                if (!raw) return false;
+                std::wstring k = raw;
+                std::transform(k.begin(), k.end(), k.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (k == L"sans" || k == L"sans-serif" || k == L"sansserif") { outIdx = 0; outLabel = L"Sans-serif"; return true; }
+                if (k == L"serif") { outIdx = 1; outLabel = L"Serif"; return true; }
+                if (k == L"mono" || k == L"fixed" || k == L"fixed-width" || k == L"monospace") { outIdx = 2; outLabel = L"Fixed-width"; return true; }
+                return false;
+            };
+            if (csub == L"fallback" || csub == L"sys-fallback" || csub == L"system-fallback") {
+                int cIdx = 0;
+                const wchar_t* cLbl = nullptr;
+                if (argc < 6 || !parseCommonIdx(argv[4], cIdx, cLbl)) {
+                    PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                    return 1;
+                }
+                std::wstring v = argv[5];
+                std::transform(v.begin(), v.end(), v.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (v == L"on" || v == L"1" || v == L"true" || v == L"enable") {
+                    fs.CommonFallbackAt(cIdx).fallbackToSystemDefault = true;
+                } else if (v == L"off" || v == L"0" || v == L"false" || v == L"disable") {
+                    fs.CommonFallbackAt(cIdx).fallbackToSystemDefault = false;
+                } else {
+                    PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                    return 1;
+                }
+                ApplyAndBroadcastFontSub(fs);
+                PrintRawW(i18n::TrFmt("cli.fontsub.common_fallback_toggled",
+                    cLbl,
+                    i18n::Tr(fs.CommonFallbackAt(cIdx).fallbackToSystemDefault ? "cli.fontsub.on_label" : "cli.fontsub.off_label").c_str()));
+                return 0;
+            }
+            if (csub == L"region" || csub == L"region-fallback") {
+                int cIdx = 0;
+                const wchar_t* cLbl = nullptr;
+                if (argc < 7 || !parseCommonIdx(argv[4], cIdx, cLbl)) {
+                    PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                    return 1;
+                }
+                FontUnicodeRegion reg = FontUnicodeRegion::LatinBasic;
+                if (!ParseFontUnicodeRegionKey(argv[5], reg)) {
+                    PrintRawW(i18n::TrFmt("cli.fontsub.err_region", argv[5]));
+                    return 1;
+                }
+                const std::wstring val = IsClearToken(argv[6]) ? L"" : TrimFontName(argv[6]);
+                if (val.empty()) {
+                    fs.CommonFallbackAt(cIdx).ClearRegionFallbackFont(reg);
+                    ApplyAndBroadcastFontSub(fs);
+                    PrintRawW(i18n::TrFmt("cli.fontsub.common_region_cleared", cLbl, FontUnicodeRegionToCliKey(reg)));
+                } else {
+                    fs.CommonFallbackAt(cIdx).SetRegionFallbackFont(reg, val);
+                    ApplyAndBroadcastFontSub(fs);
+                    PrintRawW(i18n::TrFmt("cli.fontsub.common_region_set", cLbl, FontUnicodeRegionToCliKey(reg), val.c_str()));
+                    if (!IsFontInstalledOnSystem(val)) {
+                        PrintRawW(i18n::TrFmt("cli.fontsub.common_warn_missing", val.c_str()));
+                    } else if (!DoesInstalledFontCoverRegion(val, reg)) {
+                        PrintRawW(i18n::TrFmt("cli.fontsub.region_warn_uncovered", val.c_str(), FontUnicodeRegionToCliKey(reg)));
+                    }
+                    PrintCliCycleWarningsIfAny(fs);
+                }
                 return 0;
             }
             std::wstring* slot = nullptr;

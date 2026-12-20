@@ -388,7 +388,8 @@ static std::mutex g_subHfontPolicyMutex;
 static std::unordered_map<HFONT, SubHfontPolicyEntry> g_subHfontPolicies;
 
 static void RecordSubHfontPolicy(HFONT hf, LONG gen, const RuntimeFontSubPolicy& policy) {
-    if (!hf || !policy.hasPolicy || !policy.fromCustomRule) return;
+    if (!hf || !policy.hasPolicy) return;
+    if (!policy.HasAnyRegionFallback() && policy.fallbackToSystemDefault && !policy.fromCustomRule) return;
     std::lock_guard<std::mutex> lock(g_subHfontPolicyMutex);
     if (g_subHfontPolicies.size() >= 512u) {
         g_subHfontPolicies.clear();
@@ -413,7 +414,7 @@ static bool LookupGdiFontSubPolicy(HFONT hf, const wchar_t* realizedFace, Runtim
     }
     if (realizedFace && realizedFace[0] != L'\0') {
         if (LookupRuntimeFontSubPolicyForBaseFamily(realizedFace, gen, outPolicy) &&
-            outPolicy.hasPolicy && outPolicy.fromCustomRule) {
+            outPolicy.hasPolicy) {
             return true;
         }
     }
@@ -2457,7 +2458,7 @@ static void PatchScriptShapeForSaeotSymbols_Impl(
     RuntimeFontSubPolicy activeSubPolicy{};
     const bool hasCustomPolicy = hasMeta &&
         LookupGdiFontSubPolicy(meta.fontInfo.hFont, meta.fontInfo.realizedFace, activeSubPolicy) &&
-        activeSubPolicy.hasPolicy && activeSubPolicy.fromCustomRule;
+        activeSubPolicy.hasPolicy;
 
     for (int i = 0; i < cChars; ++i) {
         uint32_t cp = static_cast<uint32_t>(pwcChars[i]);
@@ -3727,7 +3728,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectW(FnCreateFontIndirectW origFn, c
             sub.lfCharSet = DEFAULT_CHARSET;
             ReentrancyGuard guard;
             HFONT hf = origFn(&sub);
-            if (hf && policy.fromCustomRule) RecordSubHfontPolicy(hf, gen, policy);
+            if (hf && policy.hasPolicy) RecordSubHfontPolicy(hf, gen, policy);
             return hf;
         }
         ReentrancyGuard guard;
@@ -3757,7 +3758,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExW(FnCreateFontIndirectExW origF
             wcsncpy_s(sub.elfEnumLogfontEx.elfFullName, target.c_str(), _TRUNCATE);
             ReentrancyGuard guard;
             HFONT hf = origFn(&sub);
-            if (hf && policy.fromCustomRule) RecordSubHfontPolicy(hf, gen, policy);
+            if (hf && policy.hasPolicy) RecordSubHfontPolicy(hf, gen, policy);
             return hf;
         }
         ReentrancyGuard guard;
@@ -3804,7 +3805,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExA(FnCreateFontIndirectExA origF
                         wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
                         ReentrancyGuard guard;
                         HFONT hf = createW(&sub);
-                        if (hf && policy.fromCustomRule) RecordSubHfontPolicy(hf, gen, policy);
+                        if (hf && policy.hasPolicy) RecordSubHfontPolicy(hf, gen, policy);
                         return hf;
                     }
                 }
@@ -3922,7 +3923,7 @@ static HFONT WINAPI Dispatch_CreateFontW(
             HFONT hf = origFn(cHeight, cWidth, cEscapement, cOrientation, cWeight,
                               bItalic, bUnderline, bStrikeOut, DEFAULT_CHARSET,
                               iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
-            if (hf && policy.fromCustomRule) RecordSubHfontPolicy(hf, gen, policy);
+            if (hf && policy.hasPolicy) RecordSubHfontPolicy(hf, gen, policy);
             return hf;
         }
         ReentrancyGuard guard;
@@ -3975,7 +3976,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectA(FnCreateFontIndirectA origFn, c
                     wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
                     ReentrancyGuard guard;
                     HFONT hf = createW(&sub);
-                    if (hf && policy.fromCustomRule) RecordSubHfontPolicy(hf, gen, policy);
+                    if (hf && policy.hasPolicy) RecordSubHfontPolicy(hf, gen, policy);
                     return hf;
                 }
             }
@@ -4014,7 +4015,7 @@ static HFONT WINAPI Dispatch_CreateFontA(
                     HFONT hf = createW(cHeight, cWidth, cEscapement, cOrientation, cWeight,
                                        bItalic, bUnderline, bStrikeOut, DEFAULT_CHARSET,
                                        iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
-                    if (hf && policy.fromCustomRule) RecordSubHfontPolicy(hf, gen, policy);
+                    if (hf && policy.hasPolicy) RecordSubHfontPolicy(hf, gen, policy);
                     return hf;
                 }
             }

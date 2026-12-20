@@ -1845,3 +1845,23 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 136/136 PASS · x86 136/136 PASS** (`[Test 10]` 신규 한/영 i18n·`TrFmt` 정합성 + `[Test 13]` Part 8 유니코드 `cmap` 누락 분석·DirectWrite/GDI/Uniscribe 3종 폴백 정책 + Part 9 자기/2단/3단/진입/한영별칭/영역보완 순환 차단·비순환 연쇄·라이브 DirectWrite/GDI 훅 순환 무시 검증 포함 0 실패) |
 | **CLI `status` 및 WinUI 3 시각 검증 (`--standalone-preview`)** | `saeot_cli status` · `--brief` · `--font "Noto Sans KR"` 6개 섹션 출력 확인 및 라이트/다크 × KO/EN 누락 영역 보완·무한 순환 경고 배너·`.io` 공식 스크린샷 8종(`v1.10.0`) 전수 육안 검수 완료 |
+
+---
+
+## 78. v1.11.0 윈도우 UI 시스템 폰트 & 공통 스타일 대표 폰트 주요 문자 영역(C/J/K…) 누락 분석 · 보완 폰트 지정 · 시스템 UI 기본 폴백 (`2026-12-20`)
+
+### 78.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **Tier 2(윈도우 UI 7개) & Tier 3(공통 스타일 3개) 주요 문자 영역 분석 · INI 영속화 · 순환 차단** | 1순위 규칙에만 있던 누락 문자 영역 보완을 2순위(`윈도우 UI 시스템 폰트 교체` 7종) 및 3순위(`공통 스타일 대표 폰트 교체` `Sans-serif`/`Serif`/`Fixed-width`) 전체로 확장. `GetMajorFontUnicodeRegionsMask()`(기본/확장 라틴·한글·일본어 가나·일본어 신자체·중국어 간체·중국어 번체/한국 한자·기호)와 `ComputeMajorMissingRegionsForFont()`로 각 지정 폰트가 렌더링할 수 없는 주요 문자 영역을 실측 분석하고, 재사용 구조체 `FontSlotFallbackPolicy`(`fallbackToSystemDefault = true` 기본값 + `regionFallbacks`)를 `[WindowsUI]`/`[General]` INI 섹션에 하위 호환(레거시 설정은 기본 `true`) 직렬화. `AnalyzeFontSubstitutionCycles()` Pass 4에서 2·3순위 보완 폰트의 자기/교차 규칙 무한 순환을 감지·차단하며 `CompileSettings()`가 순환 차단 항목을 런타임에서 자동 제외 | `src/common/saeot_font_sub.h`, `src/common/saeot_font_sub.cpp` |
+| **DirectWrite · GDI · Uniscribe · Titlebar 전 런타임 훅의 2·3순위 보완 폰트 정책 연동** | `fromCustomRule` 전용 가드를 해제하고 `CompiledRuntimeFontSub::slotTargetToPolicy`(1순위 > 2순위 > 3순위) 역방향 매핑을 추가해 OS `SystemParametersInfoW`/`FontSubstitutes`를 거쳐 이미 교체된 폰트 이름(`Segoe UI`→`Malgun Gothic`, `Courier New`→`Consolas` 등)으로 호출되더라도 DirectWrite(`CreateTextFormat`/`MapCharacters`/`IDWriteFontFallbackBuilder`), GDI(`CreateFont*` + Uniscribe `ScriptShape` 동적 256-슬롯 폴백), 레거시 타이틀바(`ResolveRuntimeWinUiComponentFontWithPolicy`)가 모두 지정된 보완 폰트·시스템 UI 기본 폴백(`true`)·누락 허용(`false`) 정책을 동일하게 강제 | `src/hook/dwrite_hook.cpp`, `src/hook/gdi_hook.cpp`, `src/hook/titlebar_hook.cpp` |
+| **WinUI 3 2·3순위 카드 누락 영역 보완 UI & CLI 제어 확장** | 2순위 7개 윈도우 UI 카드와 3순위 3개 공통 스타일 카드 하단에 **`미지정·미지원 문자 영역은 시스템 UI 기본 폰트로 렌더링`** 체크박스(기본 켜짐)와 주요 문자 영역 누락 카드를 배치. 각 누락 영역의 대표 문자 배지와 짝지어진 보완 폰트 칩/`+`/인라인 자동완성(해당 영역 지원 설치 폰트만 필터링·라이브 미리보기·순환 차단 경고)을 1순위와 동일한 UX로 구현. CLI에 `fontsub winui fallback/region`, `fontsub common fallback/region` 및 `saeot_cli status` 2·3순위 누락 영역/보완 폰트 출력 추가 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/ui/App.xaml.cpp`, `src/cli/main.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang` |
+| **버전 업(`v1.11.0`) · 자동화 테스트 4종 추가 · 문서/IO 스크린샷 최신화** | 버전 `1.11.0` 반영, `tests/saeot_tests.cpp`에 `[Test 2]` 신규 한/영 `TrFmt` 검증 및 `[Test 13]` Part 10(주요 영역 누락 분석·2·3순위 INI 라운드트립/레거시 기본값 `true`·2·3순위 순환 차단·라이브 DirectWrite `MapCharacters` & GDI `ScriptShape` 2·3순위 정책 강제) 추가, 공식 `.io` 사이트 스크린샷 8종(`v1.11.0`) 및 문서 갱신 | `CMakeLists.txt`, `src/**/*.rc`, `tests/saeot_tests.cpp`, `README.md`, `README.ko.md`, `docs/05-build-and-deployment.md`, `docs/06-changelog-and-worklog.md`, `docs-site/*` |
+
+### 78.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **x64 140/140 PASS · x86 140/140 PASS** (`[Test 13]` Part 10 Tier 2/3 주요 문자 영역 누락 분석·INI 하위호환 기본 `true`·순환 차단·라이브 DirectWrite/GDI 훅 강제 검증 4종 신규 추가, 0 실패) |
+| **WinUI 3 시각 검증 (`--standalone-preview --demo-showcase`) & CLI 확인** | `--subtab=winui` · `--subtab=common` 라이트/다크 × KO/EN 누락 주요 영역 카드·보완 폰트 칩·시스템 UI 기본 폴백(기본 `true`) 육안 검수 완료, `saeot_cli fontsub help` 및 `status --font "Segoe UI"` 검증 완료 |

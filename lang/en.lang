@@ -125,3 +125,7 @@ gui.fontsub.cycle.leads_warn=Blocked (Leads Into Cycle · %s): Target '%s' enter
 gui.fontsub.cycle.chain_notice=Chained Substitution Notice (%s): Target '%s' is also listed as a source in another rule (%s). It currently terminates cleanly, but looping back to an earlier font will trigger cycle blocking.
 gui.fontsub.cycle.region_self_warn=Circular Fallback Blocked: Companion font '%s' is identical to this rule's target font (%s). Ignored during rendering.
 gui.fontsub.cycle.region_cycle_warn=Circular Fallback Blocked (%s): Companion font '%s' loops through another rule (%s). Ignored during rendering.
+gui.fontsub.slot.fallback_sys_default=Render unassigned or unsupported character regions using system UI default font
+gui.fontsub.slot.missing_regions_hdr=Major character regions unsupported by this font (%zu)
+gui.fontsub.slot.missing_regions_none=✓ This font covers all major global & C/J/K character regions.
+gui.fontsub.slot.region_fallback_sys_hint=Empty — renders with system UI default font

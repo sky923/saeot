@@ -2742,7 +2742,7 @@ static void AttachSaeotFallbackToTextFormat(
     if (SUCCEEDED(tf->QueryInterface(__uuidof(IDWriteTextFormat1), reinterpret_cast<void**>(&tf1))) && tf1) {
         const bool isCore = IsFallbackObjectDWriteCore(factory ? static_cast<const void*>(factory) : static_cast<const void*>(tf));
         IDWriteFontFallback* fb = nullptr;
-        if (policy && policy->hasPolicy && policy->fromCustomRule &&
+        if (policy && policy->hasPolicy &&
             (policy->HasAnyRegionFallback() || !policy->fallbackToSystemDefault)) {
             fb = GetOrBuildRuleTextFallback(isCore, *policy);
         }
@@ -2872,7 +2872,8 @@ static bool TryLookupDWriteFontSubPolicyForBase(WCHAR const* baseFamilyName, Run
         const LONG gen = state.GetCurrentGeneration();
         if (!HasActiveRuntimeFontSubstitution(gen)) return false;
         return LookupRuntimeFontSubPolicyForBaseFamily(baseFamilyName, gen, outPolicy) &&
-               outPolicy.hasPolicy && outPolicy.fromCustomRule;
+               outPolicy.hasPolicy &&
+               (outPolicy.HasAnyRegionFallback() || !outPolicy.fallbackToSystemDefault);
     } catch (...) {
         return false;
     }
@@ -3609,8 +3610,12 @@ struct TagCreateTextFormat0 {
     {
         RuntimeFontSubPolicy subPolicy{};
         WCHAR const* effFamily = fontFamilyName;
-        if (!fontCollection && TryResolveDWriteFontSubWithPolicy(fontFamilyName, 0u, subPolicy)) {
-            effFamily = subPolicy.targetFont.c_str();
+        if (!fontCollection) {
+            if (TryResolveDWriteFontSubWithPolicy(fontFamilyName, 0u, subPolicy)) {
+                effFamily = subPolicy.targetFont.c_str();
+            } else {
+                TryLookupDWriteFontSubPolicyForBase(fontFamilyName, subPolicy);
+            }
         }
         HRESULT hr = orig(self, effFamily, fontCollection, fontWeight, fontStyle, fontStretch, fontSize, localeName, textFormat);
         if (SUCCEEDED(hr) && textFormat && *textFormat) {
@@ -3674,8 +3679,12 @@ struct TagCreateTextFormat6 {
     {
         RuntimeFontSubPolicy subPolicy{};
         WCHAR const* effFamily = fontFamilyName;
-        if (!fontCollection && TryResolveDWriteFontSubWithPolicy(fontFamilyName, 0u, subPolicy)) {
-            effFamily = subPolicy.targetFont.c_str();
+        if (!fontCollection) {
+            if (TryResolveDWriteFontSubWithPolicy(fontFamilyName, 0u, subPolicy)) {
+                effFamily = subPolicy.targetFont.c_str();
+            } else {
+                TryLookupDWriteFontSubPolicyForBase(fontFamilyName, subPolicy);
+            }
         }
         HRESULT hr = orig(self, effFamily, fontCollection, fontAxisValues, fontAxisValueCount,
                           fontSize, localeName, textFormat);

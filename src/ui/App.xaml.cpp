@@ -122,10 +122,24 @@ void App::OnLaunched(LaunchActivatedEventArgs const&) {
             demoFs.winUi.At(saeot::WinUiFontComponent::Message)      = L"UnregisteredDemoFont";
             demoFs.winUi.At(saeot::WinUiFontComponent::Status)       = L"Consolas";
             demoFs.winUi.At(saeot::WinUiFontComponent::Icon)         = L"Batang";
+            if (saeot::IsFontInstalledOnSystem(L"Yu Gothic")) {
+                demoFs.winUi.FallbackAt(saeot::WinUiFontComponent::SystemUi)
+                    .SetRegionFallbackFont(saeot::FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");
+            }
+            if (saeot::IsFontInstalledOnSystem(L"Malgun Gothic")) {
+                demoFs.winUi.FallbackAt(saeot::WinUiFontComponent::Caption)
+                    .SetRegionFallbackFont(saeot::FontUnicodeRegion::Hangul, L"Malgun Gothic");
+            }
             demoFs.commonStyleEnabled = true;
             demoFs.sansSerifFont = L"Malgun Gothic";
             demoFs.serifFont = L"Batang";
             demoFs.fixedWidthFont = L"Cascadia Code";
+            if (saeot::IsFontInstalledOnSystem(L"Yu Gothic")) {
+                demoFs.sansFallback.SetRegionFallbackFont(saeot::FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");
+            }
+            if (saeot::IsFontInstalledOnSystem(L"Malgun Gothic")) {
+                demoFs.fixedFallback.SetRegionFallbackFont(saeot::FontUnicodeRegion::Hangul, L"Malgun Gothic");
+            }
             saeot::FontSubstitutionRule rule1{};
             rule1.sources = { L"Helvetica", L"Arial" };
             rule1.target = L"Segoe UI";

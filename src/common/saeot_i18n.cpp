@@ -520,6 +520,12 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.rule.region_fallback_placeholder"] = L"이 영역을 지원하는 폰트 입력 또는 선택...";
     m["gui.fontsub.rule.region_not_covered_warn"]  = L"이 폰트는 해당 문자 영역을 충분히 지원하지 않습니다";
     m["gui.fontsub.rule.region_no_installed_fonts"]= L"이 영역을 지원하는 설치 폰트가 없습니다";
+    m["gui.fontsub.slot.fallback_sys_default"]     = L"미지정·미지원 문자 영역은 시스템 UI 기본 폰트로 렌더링";
+    m["gui.fontsub.slot.fallback_sys_default_tip"] = L"켜면 아래에서 보완 폰트를 지정하지 않은 누락 영역이나 미지원 문자를 Windows 시스템 UI 기본 폰트로 렌더링합니다. 끄면 미지정 영역에서 누락(□) 표시가 나타날 수 있습니다.";
+    m["gui.fontsub.slot.missing_regions_hdr"]      = L"이 폰트로 렌더링할 수 없는 주요 문자 영역 (%zu개)";
+    m["gui.fontsub.slot.missing_regions_desc"]     = L"한·중·일(C·J·K) 및 주요 문자 영역 중 현재 폰트에 없는 영역입니다. 각 영역을 지원하는 설치 폰트만 자동완성됩니다.";
+    m["gui.fontsub.slot.missing_regions_none"]     = L"✓ 이 폰트가 주요 문자 영역(영문·유럽어·한글·일본어·중국어·기호)을 모두 지원합니다.";
+    m["gui.fontsub.slot.region_fallback_sys_hint"] = L"비어 있음 — 시스템 UI 기본 폰트로 렌더링";
     m["gui.fontsub.region.latin_basic"]            = L"기본 라틴 (영문 · 숫자)";
     m["gui.fontsub.region.latin_ext"]              = L"확장 라틴 (유럽어 발음기호)";
     m["gui.fontsub.region.vietnamese"]             = L"베트남어";
@@ -711,6 +717,15 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.fontsub.rule_fallback_line"]   = L"      원본 외 영역 시스템 기본 폰트: %s\n";
     m["cli.fontsub.rule_missing_line"]    = L"      대체 폰트 누락 원본 영역:       %s\n";
     m["cli.fontsub.rule_region_fb_line"]  = L"      영역별 보완 폰트:               %s\n";
+    m["cli.fontsub.winui_fallback_toggled"]  = L"[saeot] 윈도우 UI [%s] 미지정 영역 시스템 UI 기본 폰트 폴백 저장 및 적용 완료: %s\n";
+    m["cli.fontsub.winui_region_set"]        = L"[saeot] 윈도우 UI [%s] [%s] 보완 폰트 저장 및 적용 완료: %s\n";
+    m["cli.fontsub.winui_region_cleared"]    = L"[saeot] 윈도우 UI [%s] [%s] 보완 폰트 해제 및 적용 완료.\n";
+    m["cli.fontsub.common_fallback_toggled"] = L"[saeot] 공통 스타일 [%s] 미지정 영역 시스템 UI 기본 폰트 폴백 저장 및 적용 완료: %s\n";
+    m["cli.fontsub.common_region_set"]       = L"[saeot] 공통 스타일 [%s] [%s] 보완 폰트 저장 및 적용 완료: %s\n";
+    m["cli.fontsub.common_region_cleared"]   = L"[saeot] 공통 스타일 [%s] [%s] 보완 폰트 해제 및 적용 완료.\n";
+    m["cli.fontsub.slot_fallback_line"]      = L"      미지정 영역 시스템 UI 기본 폰트: %s\n";
+    m["cli.fontsub.slot_missing_line"]       = L"      렌더링 불가 주요 문자 영역:      %s\n";
+    m["cli.fontsub.slot_region_fb_line"]     = L"      영역별 보완 폰트:                %s\n";
     m["cli.fontsub.cycle_blocked_tag"]    = L" [무한 순환 차단 — 렌더링 시 미사용]";
     m["cli.fontsub.cycle_ok"]             = L"  순환 참조 검사:    ✓ 무한 순환 충돌 없음\n";
     m["cli.fontsub.cycle_found"]          = L"  순환 참조 검사:    ⚠ 무한 순환 충돌 %zu건 감지됨 (렌더링 시 해당 대체값 자동 미사용)\n";
@@ -724,9 +739,13 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli fontsub on | off                              폰트 대체 기능 전체 활성화 / 비활성화\n"
         L"  saeot_cli fontsub winui on | off                        윈도우 UI 시스템 폰트 교체 활성화 / 비활성화\n"
         L"  saeot_cli fontsub winui <컴포넌트> <폰트|clear>          윈도우 UI 컴포넌트별 폰트 지정\n"
+        L"  saeot_cli fontsub winui fallback <컴포넌트> on|off      윈도우 UI 미지정 영역 시스템 UI 기본 폰트 폴백\n"
+        L"  saeot_cli fontsub winui region <컴포넌트> <영역> <폰트|clear>  윈도우 UI 누락 영역 보완 폰트 지정/해제\n"
         L"      컴포넌트: system | caption | smcaption | menu | message | status | icon\n"
         L"  saeot_cli fontsub common on | off                       공통 스타일 폰트 교체 활성화 / 비활성화\n"
         L"  saeot_cli fontsub common sans|serif|mono <폰트|clear>   대표 폰트 지정 (clear로 시스템 기본 복원)\n"
+        L"  saeot_cli fontsub common fallback sans|serif|mono on|off       공통 스타일 미지정 영역 시스템 UI 기본 폰트 폴백\n"
+        L"  saeot_cli fontsub common region sans|serif|mono <영역> <폰트|clear>  공통 스타일 누락 영역 보완 폰트 지정/해제\n"
         L"  saeot_cli fontsub add <원본1,원본2,...> <대상폰트>       특정 폰트군별 대체 규칙 행 추가 (1순위)\n"
         L"  saeot_cli fontsub edit <행번호> <원본1,...> <대상>      기존 규칙 행 전체 수정 (0부터 시작)\n"
         L"  saeot_cli fontsub add-source <행번호> <원본폰트>        규칙에 원본 폰트 추가\n"
@@ -1191,6 +1210,12 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.rule.region_fallback_placeholder"] = L"Type or pick a font covering this region...";
     m["gui.fontsub.rule.region_not_covered_warn"]  = L"This font does not fully cover this character region";
     m["gui.fontsub.rule.region_no_installed_fonts"]= L"No installed font on this system covers this region";
+    m["gui.fontsub.slot.fallback_sys_default"]     = L"Render unassigned or unsupported character regions using system UI default font";
+    m["gui.fontsub.slot.fallback_sys_default_tip"] = L"When enabled, missing regions left unassigned below (or unsupported characters) fall back cleanly to Windows system UI default fonts. When disabled, unassigned regions may render missing glyphs.";
+    m["gui.fontsub.slot.missing_regions_hdr"]      = L"Major character regions unsupported by this font (%zu)";
+    m["gui.fontsub.slot.missing_regions_desc"]     = L"Major global & C/J/K regions absent from this font. Autocomplete lists only installed fonts that cover each region.";
+    m["gui.fontsub.slot.missing_regions_none"]     = L"✓ This font covers all major global & C/J/K character regions.";
+    m["gui.fontsub.slot.region_fallback_sys_hint"] = L"Empty — renders with system UI default font";
     m["gui.fontsub.region.latin_basic"]            = L"Basic Latin (English · Digits)";
     m["gui.fontsub.region.latin_ext"]              = L"Extended Latin (European Accents)";
     m["gui.fontsub.region.vietnamese"]             = L"Vietnamese";
@@ -1382,6 +1407,15 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.fontsub.rule_fallback_line"]   = L"      System-default fallback for uncovered regions: %s\n";
     m["cli.fontsub.rule_missing_line"]    = L"      Source regions missing in target:              %s\n";
     m["cli.fontsub.rule_region_fb_line"]  = L"      Per-region companion fallbacks:                %s\n";
+    m["cli.fontsub.winui_fallback_toggled"]  = L"[saeot] Saved & applied system UI default fallback for Windows UI [%s]: %s\n";
+    m["cli.fontsub.winui_region_set"]        = L"[saeot] Saved & applied companion fallback for Windows UI [%s] [%s]: %s\n";
+    m["cli.fontsub.winui_region_cleared"]    = L"[saeot] Cleared & applied companion fallback for Windows UI [%s] [%s].\n";
+    m["cli.fontsub.common_fallback_toggled"] = L"[saeot] Saved & applied system UI default fallback for Common Style [%s]: %s\n";
+    m["cli.fontsub.common_region_set"]       = L"[saeot] Saved & applied companion fallback for Common Style [%s] [%s]: %s\n";
+    m["cli.fontsub.common_region_cleared"]   = L"[saeot] Cleared & applied companion fallback for Common Style [%s] [%s].\n";
+    m["cli.fontsub.slot_fallback_line"]      = L"      System UI default fallback for unassigned regions: %s\n";
+    m["cli.fontsub.slot_missing_line"]       = L"      Unsupported major character regions:               %s\n";
+    m["cli.fontsub.slot_region_fb_line"]     = L"      Per-region companion fallbacks:                    %s\n";
     m["cli.fontsub.cycle_blocked_tag"]    = L" [BLOCKED: Circular Loop — Unused at Runtime]";
     m["cli.fontsub.cycle_ok"]             = L"  Cycle Check:       ✓ No circular substitution conflicts detected\n";
     m["cli.fontsub.cycle_found"]          = L"  Cycle Check:       ⚠ %zu circular conflict(s) detected (offending targets ignored during rendering)\n";
@@ -1395,9 +1429,13 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli fontsub on | off                                 Enable or disable font substitution\n"
         L"  saeot_cli fontsub winui on | off                           Enable or disable Windows UI System Font replacement\n"
         L"  saeot_cli fontsub winui <component> <font|clear>           Set a Windows UI component font\n"
+        L"  saeot_cli fontsub winui fallback <component> on|off        Toggle system UI default fallback for Windows UI\n"
+        L"  saeot_cli fontsub winui region <comp> <region> <font|clear> Assign or clear Windows UI companion font\n"
         L"      Components: system | caption | smcaption | menu | message | status | icon\n"
         L"  saeot_cli fontsub common on | off                          Enable or disable common style fonts\n"
         L"  saeot_cli fontsub common sans|serif|mono <font|clear>      Set representative font (or clear)\n"
+        L"  saeot_cli fontsub common fallback sans|serif|mono on|off   Toggle system UI default fallback for Common Style\n"
+        L"  saeot_cli fontsub common region <style> <region> <font|clear> Assign or clear Common Style companion font\n"
         L"  saeot_cli fontsub add <src1,src2,...> <target>             Add a 1st-priority custom font group rule\n"
         L"  saeot_cli fontsub edit <idx> <src1,...> <target>           Replace an existing rule (0-based)\n"
         L"  saeot_cli fontsub add-source <idx> <font>                  Append a source font to a rule\n"

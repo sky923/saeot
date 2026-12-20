@@ -400,7 +400,15 @@ static void TestPersistenceResetAndI18n() {
         i18n::Tr("terms.beta.title").find(L"베타 버전") != std::wstring::npos &&
         i18n::Tr("terms.beta.body").find(L"사전 배포") != std::wstring::npos &&
         i18n::Tr("terms.title") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.title" : "terms.release.title") &&
-        i18n::Tr("terms.body") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.body" : "terms.release.body");
+        i18n::Tr("terms.body") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.body" : "terms.release.body") &&
+        i18n::Tr("gui.fontsub.slot.fallback_sys_default").find(L"시스템 UI 기본") != std::wstring::npos &&
+        i18n::TrFmt("gui.fontsub.slot.missing_regions_hdr", static_cast<size_t>(3)).find(L"3") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.winui_fallback_toggled", L"system", L"ON").find(L"system") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.winui_region_set", L"system", L"cjk_jp", L"Yu Gothic").find(L"Yu Gothic") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.winui_region_cleared", L"system", L"cjk_jp").find(L"cjk_jp") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.common_fallback_toggled", L"Sans-serif", L"OFF").find(L"Sans-serif") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.common_region_set", L"Sans-serif", L"cjk_jp", L"Yu Gothic").find(L"Yu Gothic") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.common_region_cleared", L"Sans-serif", L"cjk_jp").find(L"cjk_jp") != std::wstring::npos;
     i18n::SetLanguage(L"en");
     const bool enOk =
         i18n::GetActiveLanguageCode() == L"en" &&
@@ -428,7 +436,15 @@ static void TestPersistenceResetAndI18n() {
         i18n::TrFmt("gui.fontsub.reboot.banner_desc_restore", L"WindowMetrics").find(L"WindowMetrics") != std::wstring::npos &&
         i18n::TrFmt("balloon.fontsub_reboot.msg", L"FontSubstitutes").find(L"FontSubstitutes") != std::wstring::npos &&
         i18n::TrFmt("cli.fontsub.reboot_required", L"FontSubstitutes").find(L"FontSubstitutes") != std::wstring::npos &&
-        i18n::TrFmt("cli.fontsub.reboot_restore", L"FontSubstitutes").find(L"FontSubstitutes") != std::wstring::npos;
+        i18n::TrFmt("cli.fontsub.reboot_restore", L"FontSubstitutes").find(L"FontSubstitutes") != std::wstring::npos &&
+        i18n::Tr("gui.fontsub.slot.fallback_sys_default").find(L"system UI default") != std::wstring::npos &&
+        i18n::TrFmt("gui.fontsub.slot.missing_regions_hdr", static_cast<size_t>(3)).find(L"3") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.winui_fallback_toggled", L"system", L"ON").find(L"system") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.winui_region_set", L"system", L"cjk_jp", L"Yu Gothic").find(L"Yu Gothic") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.winui_region_cleared", L"system", L"cjk_jp").find(L"cjk_jp") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.common_fallback_toggled", L"Sans-serif", L"OFF").find(L"Sans-serif") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.common_region_set", L"Sans-serif", L"cjk_jp", L"Yu Gothic").find(L"Yu Gothic") != std::wstring::npos &&
+        i18n::TrFmt("cli.fontsub.common_region_cleared", L"Sans-serif", L"cjk_jp").find(L"cjk_jp") != std::wstring::npos;
     CHECK(koOk && enOk, "Built-in Korean/English localization (Channels, Hanja label, Release/Beta Terms & TrFmt parity)");
 
     std::wstring tmpLang = std::wstring(tmpDir) + L"saeot_test_ja.lang";
@@ -7490,6 +7506,284 @@ static void TestFontSubstitution() {
                     pClear();
                     CHECK(liveCycDwOk && liveCycGdiOk,
                           "Live DirectWrite & GDI hooks strictly ignore cyclic rules (zero infinite substitution loop)");
+                }
+            }
+
+            // Part 10: Tier 2 (Windows UI System Fonts) & Tier 3 (Common Style Fonts) Major-Region
+            // Analysis, INI Persistence, Cycle Guard & Live DirectWrite + GDI Runtime Enforcement!
+            {
+                // 10A: ComputeMajorMissingRegionsForFont on stock Windows fonts (Segoe UI, Consolas, Malgun Gothic)
+                {
+                    const FontUnicodeRegionMask majMask = GetMajorFontUnicodeRegionsMask();
+                    const FontUnicodeRegionMask missSegoe = ComputeMajorMissingRegionsForFont(L"Segoe UI");
+                    const FontUnicodeRegionMask missCons  = ComputeMajorMissingRegionsForFont(L"Consolas");
+                    const bool segoeOk =
+                        (missSegoe & FontRegionBit(FontUnicodeRegion::LatinBasic)) == 0u &&
+                        (missSegoe & FontRegionBit(FontUnicodeRegion::Hangul)) != 0u &&
+                        (missSegoe & FontRegionBit(FontUnicodeRegion::JapaneseKana)) != 0u &&
+                        (missSegoe & FontRegionBit(FontUnicodeRegion::CjkKanjiJp)) != 0u &&
+                        (missSegoe & FontRegionBit(FontUnicodeRegion::CjkHanziSc)) != 0u &&
+                        (missSegoe & ~majMask) == 0u;
+                    const bool consOk =
+                        (missCons & FontRegionBit(FontUnicodeRegion::LatinBasic)) == 0u &&
+                        (missCons & FontRegionBit(FontUnicodeRegion::Hangul)) != 0u &&
+                        (missCons & FontRegionBit(FontUnicodeRegion::CjkKanjiJp)) != 0u;
+                    bool malgunOk = true;
+                    if (IsFontInstalledOnSystem(L"Malgun Gothic")) {
+                        const FontUnicodeRegionMask missMg = ComputeMajorMissingRegionsForFont(L"Malgun Gothic");
+                        malgunOk =
+                            (missMg & FontRegionBit(FontUnicodeRegion::Hangul)) == 0u &&
+                            (missMg & FontRegionBit(FontUnicodeRegion::LatinBasic)) == 0u &&
+                            (missMg & FontRegionBit(FontUnicodeRegion::CjkKanjiJp)) != 0u &&
+                            (missMg & FontRegionBit(FontUnicodeRegion::CjkHanziSc)) != 0u;
+                    }
+                    CHECK(segoeOk && consOk && malgunOk,
+                          "ComputeMajorMissingRegionsForFont identifies missing C/J/K & major regions for Tier 2/3 fonts");
+                }
+
+                // 10B: Tier 2 & Tier 3 INI serialization round-trip + legacy INI default (fallbackToSystemDefault == true)
+                {
+                    FontSubstitutionSettings orig{};
+                    orig.enabled = true;
+                    orig.winUi.enabled = true;
+                    orig.winUi.At(WinUiFontComponent::SystemUi) = L"Segoe UI";
+                    orig.winUi.FallbackAt(WinUiFontComponent::SystemUi).fallbackToSystemDefault = false;
+                    orig.winUi.FallbackAt(WinUiFontComponent::SystemUi).SetRegionFallbackFont(FontUnicodeRegion::Hangul, L"Malgun Gothic");
+                    orig.winUi.FallbackAt(WinUiFontComponent::SystemUi).SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");
+                    orig.winUi.At(WinUiFontComponent::Caption) = L"Georgia";
+                    // Caption keeps default fallbackToSystemDefault == true
+                    orig.commonStyleEnabled = true;
+                    orig.sansSerifFont = L"Malgun Gothic";
+                    orig.sansFallback.fallbackToSystemDefault = false;
+                    orig.sansFallback.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");
+                    orig.fixedWidthFont = L"Consolas";
+                    orig.fixedFallback.SetRegionFallbackFont(FontUnicodeRegion::Hangul, L"Malgun Gothic");
+
+                    FontSubstitutionSettings rt{};
+                    const bool rtOk =
+                        SaveFontSubstitutionSettings(orig, &tmpIni) &&
+                        LoadFontSubstitutionSettings(rt, &tmpIni) &&
+                        !rt.winUi.FallbackAt(WinUiFontComponent::SystemUi).fallbackToSystemDefault &&
+                        rt.winUi.FallbackAt(WinUiFontComponent::SystemUi).GetRegionFallbackFont(FontUnicodeRegion::Hangul) == L"Malgun Gothic" &&
+                        rt.winUi.FallbackAt(WinUiFontComponent::SystemUi).GetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp) == L"Yu Gothic" &&
+                        rt.winUi.FallbackAt(WinUiFontComponent::Caption).fallbackToSystemDefault &&
+                        !rt.sansFallback.fallbackToSystemDefault &&
+                        rt.sansFallback.GetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp) == L"Yu Gothic" &&
+                        rt.serifFallback.fallbackToSystemDefault &&
+                        rt.fixedFallback.fallbackToSystemDefault &&
+                        rt.fixedFallback.GetRegionFallbackFont(FontUnicodeRegion::Hangul) == L"Malgun Gothic";
+
+                    // Legacy INI without any Tier 2/3 fallback keys must default fallbackToSystemDefault to true!
+                    {
+                        std::ofstream ofs(tmpIni, std::ios::binary | std::ios::trunc);
+                        const char* legacyIni =
+                            "[General]\nEnabled=1\nCommonStyleEnabled=1\nSansSerif=Segoe UI\nFixedWidth=Consolas\n"
+                            "[WindowsUI]\nEnabled=1\nSystemUi=Georgia\n";
+                        ofs.write(legacyIni, static_cast<std::streamsize>(std::strlen(legacyIni)));
+                    }
+                    FontSubstitutionSettings leg{};
+                    const bool legOk =
+                        LoadFontSubstitutionSettings(leg, &tmpIni) &&
+                        leg.winUi.FallbackAt(WinUiFontComponent::SystemUi).fallbackToSystemDefault &&
+                        leg.sansFallback.fallbackToSystemDefault &&
+                        leg.serifFallback.fallbackToSystemDefault &&
+                        leg.fixedFallback.fallbackToSystemDefault;
+                    CHECK(rtOk && legOk,
+                          "Tier 2 & Tier 3 fallback policies round-trip cleanly in INI & default to true on legacy configs");
+                }
+
+                // 10C: Tier 2 & Tier 3 companion fallback cycle blocking (self & cross-rule loop stripped at compile time)
+                {
+                    FontSubstitutionSettings t23c{};
+                    t23c.enabled = true;
+                    t23c.winUi.enabled = true;
+                    t23c.winUi.At(WinUiFontComponent::SystemUi) = L"Segoe UI";
+                    t23c.winUi.FallbackAt(WinUiFontComponent::SystemUi).SetRegionFallbackFont(FontUnicodeRegion::Hangul, L"Segoe UI"); // Self -> BLOCKED!
+                    t23c.winUi.FallbackAt(WinUiFontComponent::SystemUi).SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Consolas"); // Loops via Rule #0 -> BLOCKED!
+                    t23c.commonStyleEnabled = true;
+                    t23c.sansSerifFont = L"Malgun Gothic";
+                    t23c.sansFallback.SetRegionFallbackFont(FontUnicodeRegion::CjkHanziSc, L"Malgun Gothic"); // Self -> BLOCKED!
+                    t23c.sansFallback.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");     // Clean -> KEPT!
+                    t23c.rules.push_back({ { L"Consolas" }, L"Segoe UI" });
+
+                    const FontSubCycleReport rep = AnalyzeFontSubstitutionCycles(t23c);
+                    const FontSubTraceResult trWin = TraceFontSubstitutionFromSettings(t23c, L"MS Shell Dlg 2");
+                    const FontSubTraceResult trCom = TraceFontSubstitutionFromSettings(t23c, L"Arial");
+                    const bool cycOk =
+                        rep.HasAnyBlockingCycle() &&
+                        rep.IsWinUiRegionFallbackBlocked(WinUiFontComponent::SystemUi, FontUnicodeRegion::Hangul) &&
+                        rep.IsWinUiRegionFallbackBlocked(WinUiFontComponent::SystemUi, FontUnicodeRegion::CjkKanjiJp) &&
+                        rep.IsCommonRegionFallbackBlocked(0, FontUnicodeRegion::CjkHanziSc) &&
+                        !rep.IsCommonRegionFallbackBlocked(0, FontUnicodeRegion::CjkKanjiJp) &&
+                        trWin.substituted && trWin.matchedTier == 2 &&
+                        trWin.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::Hangul)].empty() &&
+                        trWin.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::CjkKanjiJp)].empty() &&
+                        trCom.substituted && trCom.matchedTier == 3 &&
+                        trCom.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::CjkHanziSc)].empty() &&
+                        (!IsFontInstalledOnSystem(L"Yu Gothic") ||
+                         AreSameFontFamilyByAlias(trCom.policy.regionFallbackFont[static_cast<size_t>(FontUnicodeRegion::CjkKanjiJp)], L"Yu Gothic"));
+                    CHECK(cycOk,
+                          "Tier 2 & Tier 3 companion fallback cycle guard detects self/cross-rule loops & strips them at runtime");
+                }
+
+                // 10D: Live DirectWrite & GDI Uniscribe enforcement for BOTH Tier 2 (WinUI) and Tier 3 (Common Style)!
+                if (IsFontInstalledOnSystem(L"Malgun Gothic") && IsFontInstalledOnSystem(L"Yu Gothic") &&
+                    IsFontInstalledOnSystem(L"Consolas") && IsFontInstalledOnSystem(L"Arial"))
+                {
+                    const std::wstring jpOnlyStr = L"\x8FBC\x50CD"; // Japanese Shinjitai/Kokuji missing in Malgun Gothic
+                    const std::wstring krStr     = L"\xD55C\xAE00"; // Hangul missing in Consolas
+
+                    bool dwTier23Ok = false;
+                    IDWriteFactory3* dw3 = nullptr;
+                    IDWriteFontFallback* sysFb = nullptr;
+                    IDWriteFontCollection* sysCol = nullptr;
+                    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory3),
+                                                      reinterpret_cast<IUnknown**>(&dw3))) && dw3 &&
+                        SUCCEEDED(dw3->GetSystemFontFallback(&sysFb)) && sysFb &&
+                        SUCCEEDED(dw3->GetSystemFontCollection(&sysCol, FALSE)) && sysCol)
+                    {
+                        auto mapFam = [&](const std::wstring& txt, const wchar_t* baseFam, std::wstring& outFam) {
+                            outFam.clear();
+                            auto* src = new SimpleTextAnalysisSource(txt);
+                            UINT32 mLen = 0;
+                            IDWriteFont* mFont = nullptr;
+                            FLOAT sc = 1.0f;
+                            if (SUCCEEDED(sysFb->MapCharacters(src, 0, static_cast<UINT32>(txt.size()), sysCol, baseFam,
+                                    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                    &mLen, &mFont, &sc)) && mFont) {
+                                outFam = ReadDWriteFontFamilyName(mFont);
+                                mFont->Release();
+                            }
+                            src->Release();
+                        };
+
+                        // Tier 2 (WinUI SystemUi = Malgun Gothic, CjkKanjiJp -> Yu Gothic, fallbackToSystemDefault = false)
+                        FontSubstitutionSettings t2A{};
+                        t2A.enabled = true;
+                        t2A.winUi.enabled = true;
+                        t2A.winUi.At(WinUiFontComponent::SystemUi) = L"Malgun Gothic";
+                        t2A.winUi.FallbackAt(WinUiFontComponent::SystemUi).fallbackToSystemDefault = false;
+                        t2A.winUi.FallbackAt(WinUiFontComponent::SystemUi).SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");
+                        SaveFontSubstitutionSettings(t2A, &tmpIni);
+                        pLoad(tmpIni.c_str());
+                        std::wstring t2FamJp;
+                        mapFam(jpOnlyStr, L"Malgun Gothic", t2FamJp);
+
+                        // Tier 2 with fallbackToSystemDefault = false and NO companion fallback -> unmapped (nullptr)!
+                        FontSubstitutionSettings t2C{};
+                        t2C.enabled = true;
+                        t2C.winUi.enabled = true;
+                        t2C.winUi.At(WinUiFontComponent::SystemUi) = L"Malgun Gothic";
+                        t2C.winUi.FallbackAt(WinUiFontComponent::SystemUi).fallbackToSystemDefault = false;
+                        SaveFontSubstitutionSettings(t2C, &tmpIni);
+                        pLoad(tmpIni.c_str());
+                        std::wstring t2FamMiss;
+                        mapFam(jpOnlyStr, L"Malgun Gothic", t2FamMiss);
+
+                        // Tier 3 (Common Style Fixed-width = Consolas, Hangul -> Malgun Gothic; then system default ON vs OFF)
+                        FontSubstitutionSettings t3A{};
+                        t3A.enabled = true;
+                        t3A.commonStyleEnabled = true;
+                        t3A.fixedWidthFont = L"Consolas";
+                        t3A.fixedFallback.fallbackToSystemDefault = false;
+                        t3A.fixedFallback.SetRegionFallbackFont(FontUnicodeRegion::Hangul, L"Malgun Gothic");
+                        SaveFontSubstitutionSettings(t3A, &tmpIni);
+                        pLoad(tmpIni.c_str());
+                        std::wstring t3FamKr;
+                        mapFam(krStr, L"Consolas", t3FamKr);
+
+                        FontSubstitutionSettings t3B{};
+                        t3B.enabled = true;
+                        t3B.commonStyleEnabled = true;
+                        t3B.fixedWidthFont = L"Consolas";
+                        t3B.fixedFallback.fallbackToSystemDefault = true;
+                        SaveFontSubstitutionSettings(t3B, &tmpIni);
+                        pLoad(tmpIni.c_str());
+                        std::wstring t3FamSys;
+                        mapFam(krStr, L"Consolas", t3FamSys);
+
+                        FontSubstitutionSettings t3C{};
+                        t3C.enabled = true;
+                        t3C.commonStyleEnabled = true;
+                        t3C.fixedWidthFont = L"Consolas";
+                        t3C.fixedFallback.fallbackToSystemDefault = false;
+                        SaveFontSubstitutionSettings(t3C, &tmpIni);
+                        pLoad(tmpIni.c_str());
+                        std::wstring t3FamMiss;
+                        mapFam(krStr, L"Consolas", t3FamMiss);
+
+                        dwTier23Ok =
+                            AreSameFontFamilyByAlias(t2FamJp, L"Yu Gothic") &&
+                            t2FamMiss.empty() &&
+                            AreSameFontFamilyByAlias(t3FamKr, L"Malgun Gothic") &&
+                            !t3FamSys.empty() && !AreSameFontFamilyByAlias(t3FamSys, L"Consolas") &&
+                            t3FamMiss.empty();
+                        if (!dwTier23Ok) {
+                            printf("  [DBG] Tier2/3 DWrite: t2Jp='%ls' t2Miss='%ls' t3Kr='%ls' t3Sys='%ls' t3Miss='%ls'\n",
+                                   t2FamJp.c_str(), t2FamMiss.c_str(), t3FamKr.c_str(), t3FamSys.c_str(), t3FamMiss.c_str());
+                        }
+                    }
+                    if (sysCol) sysCol->Release();
+                    if (sysFb)  sysFb->Release();
+                    if (dw3)    dw3->Release();
+
+                    // Live GDI Uniscribe ScriptShape enforcement for Tier 3 (Courier New -> Consolas with Hangul fallback ON/OFF)
+                    bool gdiTier3Ok = false;
+                    {
+                        auto probeGdiTier3 = [&](const FontSubstitutionSettings& fs, WORD& outGid0) -> bool {
+                            outGid0 = 0xFFFFu;
+                            SaveFontSubstitutionSettings(fs, &tmpIni);
+                            pLoad(tmpIni.c_str());
+                            HDC dc = CreateCompatibleDC(nullptr);
+                            if (!dc) return false;
+                            HFONT hf = CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                                FIXED_PITCH | FF_MODERN, L"Courier New");
+                            bool ok = false;
+                            if (hf) {
+                                HGDIOBJ oldF = SelectObject(dc, hf);
+                                SCRIPT_CACHE sc = nullptr;
+                                SCRIPT_ITEM items[8]{};
+                                int nItems = 0;
+                                if (SUCCEEDED(ScriptItemize(krStr.c_str(), static_cast<int>(krStr.size()), 6, nullptr, nullptr, items, &nItems)) && nItems > 0) {
+                                    WORD glyphs[16]{};
+                                    WORD logClust[16]{};
+                                    SCRIPT_VISATTR sva[16]{};
+                                    int nGlyphs = 0;
+                                    if (SUCCEEDED(ScriptShape(dc, &sc, krStr.c_str(), static_cast<int>(krStr.size()), 16,
+                                            &items[0].a, glyphs, logClust, sva, &nGlyphs)) && nGlyphs > 0) {
+                                        outGid0 = glyphs[0];
+                                        ok = true;
+                                    }
+                                }
+                                if (sc) ScriptFreeCache(&sc);
+                                SelectObject(dc, oldF);
+                                DeleteObject(hf);
+                            }
+                            DeleteDC(dc);
+                            return ok;
+                        };
+
+                        FontSubstitutionSettings g3A{};
+                        g3A.enabled = true;
+                        g3A.commonStyleEnabled = true;
+                        g3A.fixedWidthFont = L"Consolas";
+                        g3A.fixedFallback.fallbackToSystemDefault = false;
+                        g3A.fixedFallback.SetRegionFallbackFont(FontUnicodeRegion::Hangul, L"Malgun Gothic");
+
+                        FontSubstitutionSettings g3C{};
+                        g3C.enabled = true;
+                        g3C.commonStyleEnabled = true;
+                        g3C.fixedWidthFont = L"Consolas";
+                        g3C.fixedFallback.fallbackToSystemDefault = false;
+
+                        WORD gA = 0, gC = 0xFFFFu;
+                        gdiTier3Ok = probeGdiTier3(g3A, gA) && (gA >= 0xFE00u && gA <= 0xFEFFu) &&
+                                     probeGdiTier3(g3C, gC) && (gC == 0u);
+                    }
+                    pClear();
+                    CHECK(dwTier23Ok && gdiTier3Ok,
+                          "Live DirectWrite & GDI hooks enforce Tier 2 (WinUI) & Tier 3 (Common Style) companion/system fallbacks");
                 }
             }
 

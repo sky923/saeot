@@ -51,7 +51,7 @@ flowchart LR
 |---|---|
 | **Zero-Dependency Native Builds** | **Windows 10 (1809+ / 22H2) & Windows 11** `x64`, `x86` (MinHook), and `ARM64` (custom inline trampolines) built with static `/MT` CRT — **0 external runtime DLLs** and **0 modified Windows system files** |
 | **Full-Stack Rendering** | GDI (`ExtTextOut`/`TextOut`/`PolyTextOut`/`GetGlyphOutline`/`XFORM` up to `16384×2048` 8K rows), Uniscribe (`ScriptTextOut` respecting `fNoGlyphIndex`), DirectWrite (`dwrite`/`DWriteCore`/`BitmapRenderTarget`), Direct2D 1.1+, GDI+, visible `conhost.exe` (`cmd`/`pwsh`), selective Windows font-install progress dialogs (`dllhost.exe` COM Surrogate), legacy Win32 titlebar overlays, and optional self-rendering (`ApplyToTray`) |
-| **System-Wide Font Substitution** | 3-tier priority WinUI 3 **Font Substitution** tabs (**1st Font Group Rules > 2nd Windows UI System Fonts > 3rd Common Style Fonts**) & `saeot_cli fontsub` across GDI, DirectWrite, GDI+, UxTheme & legacy Windows UI — with live Unicode `cmap` missing-region detection, per-rule system-default fallback (default ON), region-filtered companion font pickers, automatic **circular-substitution (infinite-loop) detection & runtime blocking**, and zero `C:\Windows\Fonts` modifications |
+| **System-Wide Font Substitution** | 3-tier priority WinUI 3 **Font Substitution** tabs (**1st Font Group Rules > 2nd Windows UI System Fonts > 3rd Common Style Fonts**) & `saeot_cli fontsub` across GDI, DirectWrite, GDI+, UxTheme & legacy Windows UI — with live Unicode `cmap` missing-region detection across **all 3 tiers** (major C/J/K & global regions for Windows UI & Common Styles plus source-vs-target gaps for Font Group Rules), per-slot system-default fallback (default ON), region-filtered companion font pickers, automatic **circular-substitution (infinite-loop) detection & runtime blocking**, and zero `C:\Windows\Fonts` modifications |
 | **Pixel-Locked HiDPI Titlebars** | 0px X/Y alignment with Windows 11 DWM across `100%–600%` DPI (`16384×384`, 6K/8K ready) and 11 Win32 window border styles (`Sizable`, `FixedDialog`, `FixedSingle`, `Fixed3D`, `ToolWindow`, `Maximized`), Smart 1:1 Lockstep drag & targeted native DWM handoff synced to OS animation settings |
 | **Multi-Script, Platform Symbols, Raster & Color Emoji** | `COLRv1`/`COLRv0`/`sbix`/`CBDT` full-color emojis, built-in **"Saeot Symbols"** vector TrueType fallback (**Apple Logo ``/`U+F8FF`/`U+F302`/`U+F179`/`U+E711`/`U+F0035`, 28 Apple Keyboard symbols `⌘⌥⌃⇧⇪⌫⌦⎋⏎⏻…`, Nintendo Switch/DS/3DS controller buttons `U+E000–E124`, and Linux Tux Penguin `U+F17C`/`U+F31A`/`U+E712`/`U+F033D`**, active ONLY while saeot is ON without modifying `C:\Windows\Fonts`), `SYMBOL_CHARSET` (`Webdings`/`Wingdings`/`Symbol`/`Marlett`), charset-ordered multi-script fallback, and **hybrid `Raster Fonts` (`Terminal`) rendering** |
 | **Fine-Grained Controls & Update Channels** | Grayscale / LCD (RGB/BGR) / Aliased 1-bit, Hinting (`None`/`Light`/`Standard`), Subpixel (`1`/`2`/`4`/`8`), EBDT embedded-bitmap bypass & on-demand `gasp` unhinted + optional **Hanja-only `glyf` optical stem darkening** mirrors (`ebdt_cache` + `unhint_cache`, `chromium-boost <off\|hanja\|all>`, default `off`), Windows 11 system Dark/Light mode (`auto`/`light`/`dark`), work-area auto-fit UI, and **channel-aware GitHub Releases updater (`release` stable-only default / `beta` latest across both)** with smart tray visibility, Settings/CLI update banners, and post-upgrade restart list |
@@ -63,7 +63,7 @@ flowchart LR
 
 ### 1) System Installer Package (Recommended)
 
-Download the installer for your architecture (`saeot-v1.10.0-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download the installer for your architecture (`saeot-v1.11.0-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 | Mode | Command / Action | Details |
 |---|---|---|
@@ -88,7 +88,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. Build Release for installed architectures + package installers & ZIPs [Standard user]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. Run the 136-item automated verification suite [Standard user]
+# 4. Run the 140-item automated verification suite [Standard user]
 .\dist\saeot_tests.exe
 
 # 5. Register auto-start & launch / full uninstall [Administrator recommended]

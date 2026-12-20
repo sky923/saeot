@@ -1214,20 +1214,42 @@ bool ReadUtf8FileAll(const std::wstring& path, std::string& out) {
 
 std::string SerializeFontSubSettingsUtf8(const FontSubstitutionSettings& s) {
     std::wstring buf;
-    buf.reserve(768 + s.rules.size() * 128);
+    buf.reserve(1024 + s.rules.size() * 128);
+
+    auto appendSlotFallbackIni = [&](const std::wstring& prefix, const FontSlotFallbackPolicy& fb) {
+        buf += prefix + L"FallbackToSystemDefault=" + std::wstring(fb.fallbackToSystemDefault ? L"1" : L"0") + L"\r\n";
+        size_t rfOut = 0;
+        for (const auto& rf : fb.regionFallbacks) {
+            if (!EscapeIniValue(rf.font).empty()) ++rfOut;
+        }
+        buf += prefix + L"RegionFallbackCount=" + std::to_wstring(rfOut) + L"\r\n";
+        size_t rfIdx = 0;
+        for (const auto& rf : fb.regionFallbacks) {
+            const std::wstring cleanFont = EscapeIniValue(rf.font);
+            if (cleanFont.empty()) continue;
+            buf += prefix + L"RegionFallback" + std::to_wstring(rfIdx++) + L"=" +
+                   std::wstring(FontUnicodeRegionToIniKey(rf.region)) + L"=" + cleanFont + L"\r\n";
+        }
+    };
+
     buf += L"[General]\r\n";
     buf += L"Enabled=" + std::wstring(s.enabled ? L"1" : L"0") + L"\r\n";
     buf += L"CommonStyleEnabled=" + std::wstring(s.commonStyleEnabled ? L"1" : L"0") + L"\r\n";
     buf += L"SansSerif=" + EscapeIniValue(s.sansSerifFont) + L"\r\n";
+    appendSlotFallbackIni(L"SansSerif", s.sansFallback);
     buf += L"Serif=" + EscapeIniValue(s.serifFont) + L"\r\n";
+    appendSlotFallbackIni(L"Serif", s.serifFallback);
     buf += L"FixedWidth=" + EscapeIniValue(s.fixedWidthFont) + L"\r\n";
+    appendSlotFallbackIni(L"FixedWidth", s.fixedFallback);
     buf += L"RuleCount=" + std::to_wstring(s.rules.size()) + L"\r\n";
 
     buf += L"\r\n[WindowsUI]\r\n";
     buf += L"Enabled=" + std::wstring(s.winUi.enabled ? L"1" : L"0") + L"\r\n";
     for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
         const auto c = static_cast<WinUiFontComponent>(i);
-        buf += std::wstring(WinUiComponentToIniKey(c)) + L"=" + EscapeIniValue(s.winUi.fonts[i]) + L"\r\n";
+        const std::wstring cKey = WinUiComponentToIniKey(c);
+        buf += cKey + L"=" + EscapeIniValue(s.winUi.fonts[i]) + L"\r\n";
+        appendSlotFallbackIni(cKey, s.winUi.fallbacks[i]);
     }
 
     for (size_t i = 0; i < s.rules.size(); ++i) {
@@ -1296,6 +1318,32 @@ bool ParseFontSubSettingsUtf8(const std::string& raw, FontSubstitutionSettings& 
         std::wstring key = TrimFontName(line.substr(0, eq));
         std::wstring val = TrimFontName(line.substr(eq + 1));
 
+        auto tryParseSlotFallbackKey = [&](const wchar_t* prefix, FontSlotFallbackPolicy& dst) -> bool {
+            const size_t pLen = wcslen(prefix);
+            if (key.size() <= pLen || _wcsnicmp(key.c_str(), prefix, pLen) != 0) return false;
+            const std::wstring suffix = key.substr(pLen);
+            if (_wcsicmp(suffix.c_str(), L"FallbackToSystemDefault") == 0) {
+                dst.fallbackToSystemDefault = !(val == L"0" || _wcsicmp(val.c_str(), L"false") == 0);
+                return true;
+            }
+            if (_wcsicmp(suffix.c_str(), L"RegionFallbackCount") == 0) {
+                return true;
+            }
+            if (suffix.size() > 14 && _wcsnicmp(suffix.c_str(), L"RegionFallback", 14) == 0) {
+                const size_t sep = val.find(L'=');
+                if (sep != std::wstring::npos) {
+                    std::wstring rKey = TrimFontName(val.substr(0, sep));
+                    std::wstring rFont = TrimFontName(val.substr(sep + 1));
+                    FontUnicodeRegion reg = FontUnicodeRegion::LatinBasic;
+                    if (!rFont.empty() && ParseFontUnicodeRegionKey(rKey, reg)) {
+                        dst.SetRegionFallbackFont(reg, rFont);
+                    }
+                }
+                return true;
+            }
+            return false;
+        };
+
         if (_wcsicmp(curSection.c_str(), L"General") == 0) {
             if (_wcsicmp(key.c_str(), L"Enabled") == 0) {
                 out.enabled = (val == L"1" || _wcsicmp(val.c_str(), L"true") == 0);
@@ -1307,6 +1355,10 @@ bool ParseFontSubSettingsUtf8(const std::string& raw, FontSubstitutionSettings& 
                 out.serifFont = val;
             } else if (_wcsicmp(key.c_str(), L"FixedWidth") == 0) {
                 out.fixedWidthFont = val;
+            } else if (tryParseSlotFallbackKey(L"SansSerif", out.sansFallback) ||
+                       tryParseSlotFallbackKey(L"Serif", out.serifFallback) ||
+                       tryParseSlotFallbackKey(L"FixedWidth", out.fixedFallback)) {
+                // Parsed common-style per-slot fallback policy
             } else if (_wcsicmp(key.c_str(), L"RuleCount") == 0) {
                 long n = wcstol(val.c_str(), nullptr, 10);
                 if (n > 0 && n <= 512) {
@@ -1318,9 +1370,19 @@ bool ParseFontSubSettingsUtf8(const std::string& raw, FontSubstitutionSettings& 
             if (_wcsicmp(key.c_str(), L"Enabled") == 0) {
                 out.winUi.enabled = (val == L"1" || _wcsicmp(val.c_str(), L"true") == 0);
             } else {
-                WinUiFontComponent comp = WinUiFontComponent::SystemUi;
-                if (ParseWinUiComponentKey(key, comp)) {
-                    out.winUi.At(comp) = val;
+                bool handledSlotFb = false;
+                for (size_t ci = 0; ci < kWinUiFontComponentCount; ++ci) {
+                    const auto comp = static_cast<WinUiFontComponent>(ci);
+                    if (tryParseSlotFallbackKey(WinUiComponentToIniKey(comp), out.winUi.fallbacks[ci])) {
+                        handledSlotFb = true;
+                        break;
+                    }
+                }
+                if (!handledSlotFb) {
+                    WinUiFontComponent comp = WinUiFontComponent::SystemUi;
+                    if (ParseWinUiComponentKey(key, comp)) {
+                        out.winUi.At(comp) = val;
+                    }
                 }
             }
         } else if (curSection.size() > 4 && _wcsnicmp(curSection.c_str(), L"Rule", 4) == 0) {
@@ -1629,6 +1691,7 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
                 if (cyclicFb) {
                     FontSubCycleIssue iss{};
                     iss.kind                = FontSubCycleKind::RegionFallbackCycle;
+                    iss.ownerTier           = FontSubOwnerTier::CustomRule;
                     iss.blocksAtRuntime     = true;
                     iss.ruleIndex           = i;
                     iss.isRegionFallback    = true;
@@ -1641,6 +1704,104 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
             }
         }
     }
+
+    // Pass 4: Detect self-loops and cross-rule cycles in Tier 2 (Windows UI) & Tier 3 (Common Style) region fallbacks.
+    auto checkSlotRegionFallbacks = [&](FontSubOwnerTier tier,
+                                        WinUiFontComponent comp,
+                                        int commonIdx,
+                                        const std::wstring& configuredSlotFont,
+                                        const FontSlotFallbackPolicy& fbPol) {
+        if (fbPol.regionFallbacks.empty()) return;
+        std::wstring slotDisp = TrimFontName(configuredSlotFont);
+        std::wstring slotKey  = CanonicalGraphFontKey(slotDisp);
+        // Resolve effective target if a non-blocked 1st-priority rule redirects this slot font
+        if (!slotKey.empty()) {
+            auto itSlot = sourceKeyToRuleIdx.find(slotKey);
+            if (itSlot != sourceKeyToRuleIdx.end() && !report.ruleTargetBlocked[itSlot->second] &&
+                !ruleTargetKey[itSlot->second].empty()) {
+                slotDisp = ruleTargetDisp[itSlot->second];
+                slotKey  = ruleTargetKey[itSlot->second];
+            }
+        }
+
+        for (const auto& rf : fbPol.regionFallbacks) {
+            std::wstring fbDisp = TrimFontName(rf.font);
+            std::wstring fbKey  = CanonicalGraphFontKey(fbDisp);
+            if (fbKey.empty()) continue;
+
+            if (!slotKey.empty() && fbKey == slotKey) {
+                FontSubCycleIssue iss{};
+                iss.kind             = FontSubCycleKind::RegionFallbackSelf;
+                iss.ownerTier        = tier;
+                iss.winUiComponent   = comp;
+                iss.commonStyleIndex = commonIdx;
+                iss.blocksAtRuntime  = true;
+                iss.isRegionFallback = true;
+                iss.region           = rf.region;
+                iss.offendingFont    = fbDisp;
+                iss.cycleChainText   = slotDisp + L" \u2192 " + fbDisp;
+                report.issues.push_back(std::move(iss));
+                continue;
+            }
+
+            auto it = sourceKeyToRuleIdx.find(fbKey);
+            if (it != sourceKeyToRuleIdx.end()) {
+                bool cyclicFb = false;
+                std::vector<size_t> fbRules;
+                std::wstring chain = slotDisp.empty() ? fbDisp : (slotDisp + L" [" + fbDisp + L"]");
+                size_t curRule = it->second;
+                std::unordered_set<size_t> seen;
+                for (size_t step = 0; step <= n + 1u; ++step) {
+                    if (report.ruleTargetBlocked[curRule]) {
+                        fbRules.push_back(curRule);
+                        if (!ruleTargetDisp[curRule].empty()) chain += L" \u2192 " + ruleTargetDisp[curRule];
+                        cyclicFb = true;
+                        break;
+                    }
+                    if (!seen.insert(curRule).second) {
+                        cyclicFb = true;
+                        break;
+                    }
+                    fbRules.push_back(curRule);
+                    if (ruleTargetKey[curRule].empty()) break;
+                    chain += L" \u2192 " + ruleTargetDisp[curRule];
+                    if (!slotKey.empty() && ruleTargetKey[curRule] == slotKey) {
+                        cyclicFb = true;
+                        break;
+                    }
+                    auto nxt = sourceKeyToRuleIdx.find(ruleTargetKey[curRule]);
+                    if (nxt == sourceKeyToRuleIdx.end()) break;
+                    curRule = nxt->second;
+                }
+                if (cyclicFb) {
+                    FontSubCycleIssue iss{};
+                    iss.kind                = FontSubCycleKind::RegionFallbackCycle;
+                    iss.ownerTier           = tier;
+                    iss.winUiComponent      = comp;
+                    iss.commonStyleIndex    = commonIdx;
+                    iss.blocksAtRuntime     = true;
+                    iss.isRegionFallback    = true;
+                    iss.region              = rf.region;
+                    iss.offendingFont       = fbDisp;
+                    iss.cycleChainText      = std::move(chain);
+                    iss.involvedRuleIndices = std::move(fbRules);
+                    report.issues.push_back(std::move(iss));
+                }
+            }
+        }
+    };
+
+    for (size_t ci = 0; ci < kWinUiFontComponentCount; ++ci) {
+        const auto comp = static_cast<WinUiFontComponent>(ci);
+        checkSlotRegionFallbacks(FontSubOwnerTier::WinUiComponent, comp, 0,
+            settings.winUi.fonts[ci], settings.winUi.fallbacks[ci]);
+    }
+    checkSlotRegionFallbacks(FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 0,
+        settings.sansSerifFont, settings.sansFallback);
+    checkSlotRegionFallbacks(FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 1,
+        settings.serifFont, settings.serifFallback);
+    checkSlotRegionFallbacks(FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 2,
+        settings.fixedWidthFont, settings.fixedFallback);
 
     return report;
 }
@@ -1655,6 +1816,8 @@ struct CompiledSlotTarget {
     bool                  configuredAndInstalled = false; // True if user set an installed font (even if custom rule cleared it!)
     std::wstring          effectiveTarget;                // Final canonical target after 1st-priority Custom Rule override
     FontUnicodeRegionMask effectiveTargetRegions = 0u;    // Live cmap-verified region mask of effectiveTarget
+    FontUnicodeRegionMask companionFallbackRegions = 0u;  // Regions covered by configured companion fallbacks
+    RuntimeFontSubPolicy  policy;                         // Per-slot fallback policy (system default toggle + per-region companion fonts)
 };
 
 struct CompiledRuntimeFontSub {
@@ -1669,6 +1832,7 @@ struct CompiledRuntimeFontSub {
     std::unordered_map<std::wstring, CompiledCustomMatch> customSourceToTarget;
     std::vector<RuntimeFontSubPolicy> customRulePolicies;       // Indexed by ruleIndex
     std::unordered_map<std::wstring, size_t> customTargetToRuleIdx; // lower(target or alias) -> first active custom ruleIndex
+    std::unordered_map<std::wstring, RuntimeFontSubPolicy> slotTargetToPolicy; // lower(target or alias) -> Tier 2/3 policy (strictly below Tier 1)
     std::unordered_set<std::wstring> nativeSystemFacesLower; // OS native UI faces (e.g. Segoe UI, 맑은 고딕/Malgun Gothic, Yu Gothic UI)
     std::unordered_set<std::wstring> nativeDialogFacesLower; // Legacy Win32 dialog faces (MS Shell Dlg/2, Tahoma, MS Sans Serif, OS ShellDlg e.g. 굴림)
     bool hasAnyEffectiveRule = false;
@@ -1714,11 +1878,41 @@ const CompiledCustomMatch* LookupCustomRuleForFont(
 
 CompiledSlotTarget CompileTierSlotTarget(
     const std::wstring& configuredFont,
-    const std::unordered_map<std::wstring, CompiledCustomMatch>& customMap)
+    const std::unordered_map<std::wstring, CompiledCustomMatch>& customMap,
+    const FontSlotFallbackPolicy& slotFb,
+    const FontSubCycleReport& cycleReport,
+    FontSubOwnerTier ownerTier,
+    WinUiFontComponent winUiComp,
+    int commonIdx)
 {
     CompiledSlotTarget slot{};
     std::wstring trimmed = TrimFontName(configuredFont);
     if (trimmed.empty()) return slot;
+
+    auto populateSlotPolicy = [&]() {
+        if (slot.effectiveTarget.empty()) return;
+        slot.effectiveTargetRegions = GetInstalledFontUnicodeRegions(slot.effectiveTarget);
+        slot.policy.hasPolicy               = true;
+        slot.policy.fromCustomRule          = false;
+        slot.policy.targetFont              = slot.effectiveTarget;
+        slot.policy.fallbackToSystemDefault = slotFb.fallbackToSystemDefault;
+        slot.policy.sourceUnionMask         = GetMajorFontUnicodeRegionsMask();
+        slot.policy.targetMask              = slot.effectiveTargetRegions;
+
+        for (const auto& rf : slotFb.regionFallbacks) {
+            const size_t ri = static_cast<size_t>(rf.region);
+            if (ri >= kFontUnicodeRegionCount || rf.font.empty()) continue;
+            const bool blocked = (ownerTier == FontSubOwnerTier::WinUiComponent)
+                ? cycleReport.IsWinUiRegionFallbackBlocked(winUiComp, rf.region)
+                : cycleReport.IsCommonRegionFallbackBlocked(commonIdx, rf.region);
+            if (blocked) continue;
+            std::wstring canonFb = ResolveCanonicalInstalledFontName(rf.font);
+            if (!canonFb.empty() && !IsFontExcludedFromSubstitution(canonFb)) {
+                slot.policy.regionFallbackFont[ri] = std::move(canonFb);
+                slot.companionFallbackRegions |= FontRegionBit(rf.region);
+            }
+        }
+    };
 
     std::wstring canonical = ResolveCanonicalInstalledFontName(trimmed);
     if (canonical.empty() || IsFontExcludedFromSubstitution(canonical)) {
@@ -1729,7 +1923,7 @@ CompiledSlotTarget CompileTierSlotTarget(
             if (!m->target.empty()) {
                 slot.configuredAndInstalled = true;
                 slot.effectiveTarget = m->target;
-                slot.effectiveTargetRegions = GetInstalledFontUnicodeRegions(slot.effectiveTarget);
+                populateSlotPolicy();
             }
         }
         return slot;
@@ -1742,9 +1936,7 @@ CompiledSlotTarget CompileTierSlotTarget(
     } else {
         slot.effectiveTarget = canonical;
     }
-    if (!slot.effectiveTarget.empty()) {
-        slot.effectiveTargetRegions = GetInstalledFontUnicodeRegions(slot.effectiveTarget);
-    }
+    populateSlotPolicy();
     return slot;
 }
 
@@ -1885,13 +2077,31 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
         }
     }
 
+    // Helper to register reverse target lookup for Tier 2/3 slot policies (used by DirectWrite MapCharacters
+    // & GDI CreateFont* when baseFamilyName is already the substituted Tier 2/3 target font).
+    auto registerSlotTargetPolicy = [&](const CompiledSlotTarget& slot) {
+        if (!slot.policy.hasPolicy || slot.effectiveTarget.empty()) return;
+        std::vector<std::wstring> aliases;
+        CollectAliasesForLower(ToLowerW(slot.effectiveTarget), aliases);
+        for (const auto& al : aliases) {
+            if (compiled->slotTargetToPolicy.find(al) == compiled->slotTargetToPolicy.end()) {
+                compiled->slotTargetToPolicy.emplace(al, slot.policy);
+            }
+        }
+    };
+
     // 2. Compile 2nd-priority Windows UI System Font slots (respecting 1st-priority Custom Rules!)
     bool hasActiveWinUi = false;
     if (compiled->winUiEnabled) {
         for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
-            compiled->winUiSlots[i] = CompileTierSlotTarget(settings.winUi.fonts[i], compiled->customSourceToTarget);
+            const auto comp = static_cast<WinUiFontComponent>(i);
+            compiled->winUiSlots[i] = CompileTierSlotTarget(
+                settings.winUi.fonts[i], compiled->customSourceToTarget,
+                settings.winUi.fallbacks[i], compiled->cycleReport,
+                FontSubOwnerTier::WinUiComponent, comp, 0);
             if (!compiled->winUiSlots[i].effectiveTarget.empty()) {
                 hasActiveWinUi = true;
+                registerSlotTargetPolicy(compiled->winUiSlots[i]);
             }
         }
 
@@ -1952,9 +2162,21 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
 
     // 3. Compile 3rd-priority Common Style slots (respecting 1st-priority Custom Rules!)
     if (compiled->commonStyleEnabled) {
-        compiled->sansSlot  = CompileTierSlotTarget(settings.sansSerifFont,  compiled->customSourceToTarget);
-        compiled->serifSlot = CompileTierSlotTarget(settings.serifFont,      compiled->customSourceToTarget);
-        compiled->fixedSlot = CompileTierSlotTarget(settings.fixedWidthFont, compiled->customSourceToTarget);
+        compiled->sansSlot  = CompileTierSlotTarget(
+            settings.sansSerifFont, compiled->customSourceToTarget,
+            settings.sansFallback, compiled->cycleReport,
+            FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 0);
+        compiled->serifSlot = CompileTierSlotTarget(
+            settings.serifFont, compiled->customSourceToTarget,
+            settings.serifFallback, compiled->cycleReport,
+            FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 1);
+        compiled->fixedSlot = CompileTierSlotTarget(
+            settings.fixedWidthFont, compiled->customSourceToTarget,
+            settings.fixedFallback, compiled->cycleReport,
+            FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 2);
+        registerSlotTargetPolicy(compiled->sansSlot);
+        registerSlotTargetPolicy(compiled->serifSlot);
+        registerSlotTargetPolicy(compiled->fixedSlot);
     }
 
     compiled->hasAnyEffectiveWinUiOrCustom = hasActiveCustomRule || hasActiveWinUi;
@@ -2105,11 +2327,7 @@ bool ResolveFromCompiled(
             }
             outTargetFont = winSlot->effectiveTarget;
             if (outPolicy) {
-                outPolicy->hasPolicy = true;
-                outPolicy->fromCustomRule = false;
-                outPolicy->targetFont = winSlot->effectiveTarget;
-                outPolicy->fallbackToSystemDefault = true;
-                outPolicy->targetMask = winSlot->effectiveTargetRegions;
+                *outPolicy = winSlot->policy;
             }
             return true;
         }
@@ -2131,21 +2349,17 @@ bool ResolveFromCompiled(
             }
             // Script-compatibility guard for Tier 3 Common Style:
             // Never blindly hijack a dedicated regional script font (e.g. Yu Gothic / Meiryo / Microsoft YaHei /
-            // SimSun / Nirmala UI / Leelawadee UI) into a Common Style font that lacks that script!
-            // (Users who intentionally want to override a foreign script font can add a 1st-priority Custom Rule
-            // with full per-region companion fallback controls.)
+            // SimSun / Nirmala UI / Leelawadee UI) into a Common Style font that lacks that script,
+            // UNLESS the user explicitly assigned companion fallback font(s) covering that script!
             const FontUnicodeRegionMask reqScript = GetDedicatedNonLatinScriptRequirement(req);
+            const FontUnicodeRegionMask covered = slot->effectiveTargetRegions | slot->companionFallbackRegions;
             if (reqScript != 0u && slot->effectiveTargetRegions != 0u &&
-                (slot->effectiveTargetRegions & reqScript) != reqScript) {
+                (covered & reqScript) != reqScript) {
                 return false;
             }
             outTargetFont = slot->effectiveTarget;
             if (outPolicy) {
-                outPolicy->hasPolicy = true;
-                outPolicy->fromCustomRule = false;
-                outPolicy->targetFont = slot->effectiveTarget;
-                outPolicy->fallbackToSystemDefault = true;
-                outPolicy->targetMask = slot->effectiveTargetRegions;
+                *outPolicy = slot->policy;
             }
             return true;
         }
@@ -2185,6 +2399,24 @@ bool LookupPolicyForBaseFamilyFromCompiled(
         }
     }
 
+    // 3. Direct match on a 2nd-priority Windows UI direct face
+    if (c.winUiEnabled) {
+        const CompiledSlotTarget* winSlot = nullptr;
+        if (TryResolveWinUiDirectFace(c, reqLow, winSlot) && winSlot && winSlot->policy.hasPolicy) {
+            outPolicy = winSlot->policy;
+            return true;
+        }
+    }
+
+    // 4. Reverse match on a 2nd-priority Windows UI or 3rd-priority Common Style target font
+    if (!c.slotTargetToPolicy.empty()) {
+        auto it = c.slotTargetToPolicy.find(reqLow);
+        if (it != c.slotTargetToPolicy.end() && it->second.hasPolicy) {
+            outPolicy = it->second;
+            return true;
+        }
+    }
+
     return false;
 }
 
@@ -2192,8 +2424,10 @@ bool ResolveWinUiComponentFromCompiled(
     const CompiledRuntimeFontSub& c,
     WinUiFontComponent component,
     const std::wstring& originalOsFont,
-    std::wstring& outTargetFont)
+    std::wstring& outTargetFont,
+    RuntimeFontSubPolicy* outPolicy = nullptr)
 {
+    if (outPolicy) *outPolicy = RuntimeFontSubPolicy{};
     if (!c.enabled || !c.hasAnyEffectiveRule) return false;
     const size_t idx = static_cast<size_t>(component);
     if (idx >= kWinUiFontComponentCount) return false;
@@ -2207,6 +2441,9 @@ bool ResolveWinUiComponentFromCompiled(
                 return false;
             }
             outTargetFont = m->target;
+            if (outPolicy && m->ruleIndex < c.customRulePolicies.size()) {
+                *outPolicy = c.customRulePolicies[m->ruleIndex];
+            }
             return true;
         }
     }
@@ -2221,6 +2458,7 @@ bool ResolveWinUiComponentFromCompiled(
                 return false;
             }
             outTargetFont = slot.effectiveTarget;
+            if (outPolicy) *outPolicy = slot.policy;
             return true;
         }
     }
@@ -2240,6 +2478,7 @@ bool ResolveWinUiComponentFromCompiled(
                 return false;
             }
             outTargetFont = slot->effectiveTarget;
+            if (outPolicy) *outPolicy = slot->policy;
             return true;
         }
     }
@@ -2754,11 +2993,7 @@ FontSubTraceResult TraceFontSubstitutionFromSettings(
             if (!winSlot->effectiveTarget.empty() && !AreSameFontFamilyByAlias(winSlot->effectiveTarget, res.requestedFont)) {
                 res.substituted = true;
                 res.effectiveFont = winSlot->effectiveTarget;
-                res.policy.hasPolicy = true;
-                res.policy.fromCustomRule = false;
-                res.policy.targetFont = winSlot->effectiveTarget;
-                res.policy.fallbackToSystemDefault = true;
-                res.policy.targetMask = winSlot->effectiveTargetRegions;
+                res.policy = winSlot->policy;
             }
             return res;
         }
@@ -3352,6 +3587,17 @@ FontUnicodeRegionMask ComputeRuleMissingRegions(const FontSubstitutionRule& rule
     return sourceUnion & ~targetMask;
 }
 
+FontUnicodeRegionMask ComputeMajorMissingRegionsForFont(const std::wstring& fontName) {
+    if (fontName.empty()) return 0u;
+    std::wstring canonicalTarget = ResolveCanonicalInstalledFontName(fontName);
+    if (canonicalTarget.empty() || IsFontExcludedFromSubstitution(canonicalTarget)) return 0u;
+
+    const FontUnicodeRegionMask targetMask = GetInstalledFontUnicodeRegions(canonicalTarget);
+    if (targetMask == 0u) return 0u;
+
+    return GetMajorFontUnicodeRegionsMask() & ~targetMask;
+}
+
 bool DoesInstalledFontCoverRegion(const std::wstring& fontName, FontUnicodeRegion region) {
     const FontUnicodeRegionMask bit = FontRegionBit(region);
     if (bit == 0u) return false;
@@ -3479,6 +3725,23 @@ bool ResolveRuntimeWinUiComponentFont(
     if (!compiled || !compiled->hasAnyEffectiveRule) return false;
     std::wstring orig = originalOsFont ? std::wstring(originalOsFont) : std::wstring{};
     return ResolveWinUiComponentFromCompiled(*compiled, component, orig, outTargetFont);
+}
+
+bool ResolveRuntimeWinUiComponentFontWithPolicy(
+    WinUiFontComponent component,
+    const wchar_t* originalOsFont,
+    LONG currentGeneration,
+    RuntimeFontSubPolicy& outPolicy)
+{
+    outPolicy = RuntimeFontSubPolicy{};
+    if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
+    if (!HasActiveRuntimeWinUiFontSubstitution(currentGeneration)) return false;
+
+    auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
+    if (!compiled || !compiled->hasAnyEffectiveRule) return false;
+    std::wstring orig = originalOsFont ? std::wstring(originalOsFont) : std::wstring{};
+    std::wstring target;
+    return ResolveWinUiComponentFromCompiled(*compiled, component, orig, target, &outPolicy);
 }
 
 } // namespace saeot
