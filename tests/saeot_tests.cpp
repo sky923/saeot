@@ -7,9 +7,11 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwrite_3.h>
+#include <ole2.h>
 #include <sddl.h>
 #include <usp10.h>
 #include <uxtheme.h>
+#include <wincodec.h>
 
 #include "../src/common/saeot_shared.h"
 #include "../src/common/saeot_config.h"
@@ -9166,19 +9168,25 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
           deadN && deadN->isDeadKeyDirect && deadN->codePoint == 0x02DCu,
           "94 macOS Option & Option+Shift shortcuts verified (47+47 unique, 5 dead keys 1-tap direct, Opt+Shift+K == U+F8FF)");
 
-    // 2. Default settings (both OFF by default) + Trigger key auto-resolution (Korean 103/106 -> LeftAlt, else BothAlt)
+    // 2. Default settings (both OFF by default, default trigger = CapsLock, default PNG size = 2048px)
+    //    + Trigger key resolution (CapsLock stays CapsLock; Auto -> LeftAlt on Korean 103/106, else BothAlt)
     MacInputSettings defCfg{};
+    MacInputTriggerKey parsedCaps = MacInputTriggerKey::Auto;
     CHECK(!defCfg.specialCharsEnabled && !defCfg.subwordNavEnabled &&
           !defCfg.IsAnyFeatureEnabled() &&
-          defCfg.specialCharsTrigger == MacInputTriggerKey::Auto &&
-          defCfg.subwordTrigger == MacInputTriggerKey::Auto &&
+          defCfg.specialCharsTrigger == MacInputTriggerKey::CapsLock &&
+          defCfg.subwordTrigger == MacInputTriggerKey::CapsLock &&
+          defCfg.googleDocsPngSize == 2048u &&
           defCfg.EnabledShortcutCount() == 94u &&
+          ParseMacInputTriggerKey(L"capslock", parsedCaps) && parsedCaps == MacInputTriggerKey::CapsLock &&
+          ResolveEffectiveTriggerKey(MacInputTriggerKey::CapsLock, true)  == MacInputTriggerKey::CapsLock &&
+          ResolveEffectiveTriggerKey(MacInputTriggerKey::CapsLock, false) == MacInputTriggerKey::CapsLock &&
           ResolveEffectiveTriggerKey(MacInputTriggerKey::Auto, true)  == MacInputTriggerKey::LeftAlt &&
           ResolveEffectiveTriggerKey(MacInputTriggerKey::Auto, false) == MacInputTriggerKey::BothAlt &&
           ResolveEffectiveTriggerKey(MacInputTriggerKey::RightAlt, true) == MacInputTriggerKey::RightAlt &&
           ResolveEffectiveTriggerKey(MacInputTriggerKey::RightCtrl, false) == MacInputTriggerKey::RightCtrl &&
           ResolveEffectiveTriggerKey(MacInputTriggerKey::CtrlAlt, true) == MacInputTriggerKey::CtrlAlt,
-          "Defaults are OFF and Auto trigger resolves to LeftAlt on Korean 103/106-key and BothAlt otherwise");
+          "Defaults are OFF with CapsLock trigger & 2048px PNG; Auto still resolves to LeftAlt (KR 103/106) / BothAlt");
 
     // 3. Per-shortcut toggle + Excluded app normalization + Isolated UTF-8 INI round-trip
     wchar_t tmpDir[MAX_PATH]{};
@@ -9263,6 +9271,7 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
     // 4b. Option symbol short labels & Subword Delete/Backspace range calculation
     {
         const bool optLblOk =
+            MacInputTriggerKeyShortLabel(MacInputTriggerKey::CapsLock)  == L"Caps" &&
             MacInputTriggerKeyShortLabel(MacInputTriggerKey::BothAlt)   == L"\u2325" &&
             MacInputTriggerKeyShortLabel(MacInputTriggerKey::LeftAlt)   == L"L\u2325" &&
             MacInputTriggerKeyShortLabel(MacInputTriggerKey::RightAlt)  == L"R\u2325" &&
@@ -9367,6 +9376,26 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
 
         CHECK(seqOk,
               "MacInputModifierTracker sustains 2nd/3rd/Nth consecutive inputs while trigger held & swallows auto-repeat/final keyup");
+
+        // 5b. Dual-role CapsLock hold/tap state machine (hold+chord never toggles LED; solitary tap toggles CapsLock!)
+        MacInputModifierTracker ct{};
+        ct.Reset(false, false, false, false, false, false, false, false);
+        bool swCaps = false, tapCaps = false;
+        // Inactive trigger -> pass straight through
+        bool capsOk = !ct.HandleCapsLockEvent(true, false, swCaps, tapCaps) && !swCaps && !tapCaps && !ct.capsLockDown;
+        // Solitary tap when active -> swallow down & up, emit synthetic CapsLock tap on release
+        capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, tapCaps) && swCaps && !tapCaps && ct.capsLockDown;
+        capsOk = capsOk && ct.MatchesTrigger(MacInputTriggerKey::CapsLock) && !ct.MatchesTrigger(MacInputTriggerKey::LeftAlt);
+        capsOk = capsOk && ct.HandleCapsLockEvent(false, true, swCaps, tapCaps) && swCaps && tapCaps && !ct.capsLockDown;
+        // Hold + auto-repeat + consecutive chords + SelfHeal -> NO synthetic tap on release!
+        capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, tapCaps) && swCaps && !tapCaps && ct.capsLockDown;
+        capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, tapCaps) && swCaps && !tapCaps; // hardware repeat swallowed
+        ct.capsLockUsedAsChord = true;
+        ct.SelfHealUnsuppressed(false, false, false, false, false, false, false, false);
+        capsOk = capsOk && ct.capsLockDown && ct.HasAnyTriggerModifierDown() && ct.MatchesTrigger(MacInputTriggerKey::CapsLock);
+        capsOk = capsOk && ct.HandleCapsLockEvent(false, true, swCaps, tapCaps) && swCaps && !tapCaps && !ct.capsLockDown;
+        CHECK(capsOk,
+              "Dual-role CapsLock trigger swallows hold/repeats without LED toggle, sustains chords & toggles CapsLock on solitary tap");
     }
 
     // 6. Anti-cheat & game safety guards
@@ -9398,7 +9427,8 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
               "Strict serialized ON/OFF toggle mutex rejects overlapping UI/CLI toggle requests until completion");
     }
 
-    // 8. Google Docs transparent PNG clipboard-paste fallback (256px BuildAppleLogoGlyph() -> 16px ISO PNG)
+    // 8. Google Docs high-res power-of-2 Deflate RGBA PNG (default 2048px, up to 4096px) +
+    //    caret document background-adaptive ink color + real Windows WIC lossless decode verification!
     {
         const bool gdocsTitleOk =
             IsGoogleDocsWindowTitleAndProc(L"chrome.exe", L"제목 없는 문서 - Google 문서 - Chrome") &&
@@ -9416,30 +9446,112 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
             !IsGoogleDocsPngFallbackCodepoint(0x20ACu) &&
             !IsGoogleDocsPngFallbackCodepoint(L'A');
 
-        std::vector<uint8_t> applePng, lozengePng;
-        uint32_t aw = 0, ah = 0, lw = 0, lh = 0;
-        const bool appleOk   = RenderMacSpecialCharToTransparentPng(0xF8FFu, 16u, 0x1F1F1Fu, applePng, &aw, &ah);
-        const bool lozengeOk = RenderMacSpecialCharToTransparentPng(0x25CAu, 16u, 0x1F1F1Fu, lozengePng, &lw, &lh);
-        auto validPngHeader = [](const std::vector<uint8_t>& b, uint32_t expW, uint32_t expH) -> bool {
-            if (b.size() < 48u) return false;
-            static constexpr uint8_t kSig[8] = { 0x89u, 'P', 'N', 'G', 0x0Du, 0x0Au, 0x1Au, 0x0Au };
-            if (std::memcmp(b.data(), kSig, 8) != 0) return false;
-            if (std::memcmp(b.data() + 12, "IHDR", 4) != 0) return false;
-            const uint32_t w = (uint32_t(b[16]) << 24) | (uint32_t(b[17]) << 16) | (uint32_t(b[18]) << 8) | uint32_t(b[19]);
-            const uint32_t h = (uint32_t(b[20]) << 24) | (uint32_t(b[21]) << 16) | (uint32_t(b[22]) << 8) | uint32_t(b[23]);
-            const uint8_t colorType = b[25];
-            return w == expW && h == expH && colorType == 6u &&
-                   std::memcmp(b.data() + b.size() - 8, "IEND", 4) == 0;
-        };
+        const bool normSizeOk =
+            NormalizeGoogleDocsPngSizePx(0u)     == 2048u &&
+            NormalizeGoogleDocsPngSizePx(16u)    == 32u &&
+            NormalizeGoogleDocsPngSizePx(32u)    == 32u &&
+            NormalizeGoogleDocsPngSizePx(200u)   == 256u &&
+            NormalizeGoogleDocsPngSizePx(2048u)  == 2048u &&
+            NormalizeGoogleDocsPngSizePx(4096u)  == 4096u &&
+            NormalizeGoogleDocsPngSizePx(10000u) == 4096u;
 
-        // Also verify INI persistence of new fields (googleDocsPngPaste, subwordVsCodeMode, subwordJetBrainsMode)
+        const bool adaptiveInkOk =
+            ComputeAdaptiveGlyphInkRgbForBackground(0xFFFFFFu) == 0x1F1F1Fu && // white A4 -> charcoal ink
+            ComputeAdaptiveGlyphInkRgbForBackground(0xE8EAEDu) == 0x1F1F1Fu && // light gray -> charcoal ink
+            ComputeAdaptiveGlyphInkRgbForBackground(0x202124u) == 0xF1F3F4u && // dark gray page -> soft white ink
+            ComputeAdaptiveGlyphInkRgbForBackground(0x000000u) == 0xFFFFFFu;   // pitch black -> pure white ink
+
+        std::vector<uint8_t> apple16Png, apple2048DarkBgPng, apple4096Png, lozenge2048Png;
+        uint32_t a16w = 0, a16h = 0, a2kw = 0, a2kh = 0, a4kw = 0, a4kh = 0, l2kw = 0, l2kh = 0;
+        const bool apple16Ok  = RenderMacSpecialCharToTransparentPng(0xF8FFu, 16u,   0x1F1F1Fu, apple16Png,         &a16w, &a16h);
+        const bool apple2kOk  = RenderMacSpecialCharToTransparentPng(0xF8FFu, 2048u, 0xF1F3F4u, apple2048DarkBgPng, &a2kw, &a2kh);
+        const bool apple4kOk  = RenderMacSpecialCharToTransparentPng(0xF8FFu, 4096u, 0x1F1F1Fu, apple4096Png,       &a4kw, &a4kh);
+        const bool loz2kOk    = RenderMacSpecialCharToTransparentPng(0x25CAu, 2048u, 0x1F1F1Fu, lozenge2048Png,     &l2kw, &l2kh);
+
+        // Verify RFC 1951 compression shrinks 2048px (16MB raw) to <180KB and 4096px (64MB raw) to <400KB!
+        const bool sizeCompactOk =
+            apple2048DarkBgPng.size() > 1024u && apple2048DarkBgPng.size() < 180u * 1024u &&
+            apple4096Png.size()       > 1024u && apple4096Png.size()       < 400u * 1024u &&
+            lozenge2048Png.size()     > 512u  && lozenge2048Png.size()     < 180u * 1024u;
+
+        // Decode with official Windows WIC PNG decoder to prove 100% RFC 1951 Deflate + PNG Sub filter validity!
+        bool wicDecodeOk = false;
+        HRESULT hrWicCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        IWICImagingFactory* wicFac = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wicFac))) && wicFac) {
+            auto verifyWithWic = [&](const std::vector<uint8_t>& png, uint32_t expW, uint32_t expH, uint32_t expInkRgb) -> bool {
+                IWICStream* stream = nullptr;
+                if (FAILED(wicFac->CreateStream(&stream)) || !stream) return false;
+                bool ok = false;
+                if (SUCCEEDED(stream->InitializeFromMemory(const_cast<BYTE*>(png.data()), static_cast<DWORD>(png.size())))) {
+                    IWICBitmapDecoder* dec = nullptr;
+                    if (SUCCEEDED(wicFac->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnLoad, &dec)) && dec) {
+                        IWICBitmapFrameDecode* frame = nullptr;
+                        if (SUCCEEDED(dec->GetFrame(0, &frame)) && frame) {
+                            UINT dw = 0, dh = 0;
+                            if (SUCCEEDED(frame->GetSize(&dw, &dh)) && dw == expW && dh == expH) {
+                                IWICFormatConverter* conv = nullptr;
+                                if (SUCCEEDED(wicFac->CreateFormatConverter(&conv)) && conv) {
+                                    if (SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppRGBA,
+                                            WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                                        std::vector<uint8_t> rgba(static_cast<size_t>(dw) * dh * 4u, 0u);
+                                        if (SUCCEEDED(conv->CopyPixels(nullptr, dw * 4u, static_cast<UINT>(rgba.size()), rgba.data()))) {
+                                            // Corner (0,0) must be fully transparent (alpha == 0)
+                                            const bool cornerClear = (rgba[3] == 0u);
+                                            // Interior must contain crisp opaque pixels matching exact expected ink RGB!
+                                            const uint8_t expR = static_cast<uint8_t>((expInkRgb >> 16) & 0xFFu);
+                                            const uint8_t expG = static_cast<uint8_t>((expInkRgb >> 8)  & 0xFFu);
+                                            const uint8_t expB = static_cast<uint8_t>(expInkRgb & 0xFFu);
+                                            size_t opaqueMatchCount = 0;
+                                            const UINT stepY = std::max<UINT>(1u, dh / 64u);
+                                            const UINT stepX = std::max<UINT>(1u, dw / 64u);
+                                            for (UINT y = 0; y < dh; y += stepY) {
+                                                for (UINT x = 0; x < dw; x += stepX) {
+                                                    const uint8_t* p = rgba.data() + (static_cast<size_t>(y) * dw + x) * 4u;
+                                                    if (p[3] == 255u && p[0] == expR && p[1] == expG && p[2] == expB) {
+                                                        ++opaqueMatchCount;
+                                                    }
+                                                }
+                                            }
+                                            ok = cornerClear && (opaqueMatchCount > 10u);
+                                            if (!ok) {
+                                                printf("  [DBG WIC] %ux%u corner=(%u,%u,%u,%u) opaqueMatch=%zu\n",
+                                                       dw, dh, rgba[0], rgba[1], rgba[2], rgba[3], opaqueMatchCount);
+                                            }
+                                        } else { printf("  [DBG WIC] CopyPixels failed %ux%u\n", dw, dh); }
+                                    } else { printf("  [DBG WIC] conv->Init failed %ux%u\n", dw, dh); }
+                                    conv->Release();
+                                }
+                            } else { printf("  [DBG WIC] GetSize mismatch got=%ux%u exp=%ux%u\n", dw, dh, expW, expH); }
+                            frame->Release();
+                        } else { printf("  [DBG WIC] GetFrame failed\n"); }
+                        dec->Release();
+                    } else { printf("  [DBG WIC] CreateDecoderFromStream failed exp=%ux%u\n", expW, expH); }
+                }
+                stream->Release();
+                return ok;
+            };
+
+            wicDecodeOk =
+                verifyWithWic(apple16Png,         a16w, a16h, 0x1F1F1Fu) &&
+                verifyWithWic(apple2048DarkBgPng, a2kw, a2kh, 0xF1F3F4u) &&
+                verifyWithWic(apple4096Png,       a4kw, a4kh, 0x1F1F1Fu) &&
+                verifyWithWic(lozenge2048Png,     l2kw, l2kh, 0x1F1F1Fu);
+            wicFac->Release();
+        }
+        if (SUCCEEDED(hrWicCo)) CoUninitialize();
+
+        // Also verify INI persistence of googleDocsPngSize + googleDocsPngPaste + IDE modes + CapsLock trigger
         wchar_t tmpDir[MAX_PATH]{};
         GetTempPathW(MAX_PATH, tmpDir);
-        const std::wstring iniTmp = std::wstring(tmpDir) + L"saeot_macinput_v203_test.ini";
+        const std::wstring iniTmp = std::wstring(tmpDir) + L"saeot_macinput_v220_test.ini";
         MacInputSettings msIn{}, msOut{};
         msIn.specialCharsEnabled  = true;
+        msIn.specialCharsTrigger  = MacInputTriggerKey::CapsLock;
         msIn.googleDocsPngPaste   = false;
+        msIn.googleDocsPngSize    = 512u;
         msIn.subwordNavEnabled    = true;
+        msIn.subwordTrigger       = MacInputTriggerKey::CapsLock;
         msIn.subwordVsCodeMode    = MacSubwordVsCodeMode::TsfInProcess;
         msIn.subwordJetBrainsMode = MacSubwordJetBrainsMode::None;
         const bool iniRtOk =
@@ -9447,91 +9559,154 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
             LoadMacInputSettingsFromPath(iniTmp, msOut) &&
             msOut == msIn &&
             !msOut.googleDocsPngPaste &&
+            msOut.googleDocsPngSize == 512u &&
+            msOut.specialCharsTrigger == MacInputTriggerKey::CapsLock &&
+            msOut.subwordTrigger == MacInputTriggerKey::CapsLock &&
             msOut.subwordVsCodeMode == MacSubwordVsCodeMode::TsfInProcess &&
             msOut.subwordJetBrainsMode == MacSubwordJetBrainsMode::None;
         DeleteFileW(iniTmp.c_str());
 
-        CHECK(gdocsTitleOk && gdocsCpOk && appleOk && lozengeOk &&
-              ah == 16u && aw >= 10u && aw <= 24u && lh == 16u &&
-              validPngHeader(applePng, aw, ah) && validPngHeader(lozengePng, lw, lh) && iniRtOk,
-              "Google Docs transparent PNG rasterizer (256px BuildAppleLogoGlyph->16px RGBA PNG) & new MacInputSettings INI round-trip");
+        if (!(gdocsTitleOk && gdocsCpOk && normSizeOk && adaptiveInkOk &&
+              apple16Ok && apple2kOk && apple4kOk && loz2kOk && sizeCompactOk && wicDecodeOk && iniRtOk)) {
+            printf("  [DBG] GoogleDocs PNG: title=%d cp=%d norm=%d ink=%d a16=%d a2k=%d(%zuB) a4k=%d(%zuB) l2k=%d(%zuB) compact=%d wic=%d ini=%d\n",
+                   gdocsTitleOk, gdocsCpOk, normSizeOk, adaptiveInkOk,
+                   apple16Ok, apple2kOk, apple2048DarkBgPng.size(), apple4kOk, apple4096Png.size(),
+                   loz2kOk, lozenge2048Png.size(), sizeCompactOk, wicDecodeOk, iniRtOk);
+        }
+        CHECK(gdocsTitleOk && gdocsCpOk && normSizeOk && adaptiveInkOk &&
+              apple16Ok && apple2kOk && apple4kOk && loz2kOk &&
+              a16h == 16u && a2kh == 2048u && a4kh == 4096u && l2kh == 2048u &&
+              sizeCompactOk && wicDecodeOk && iniRtOk,
+              "High-res 2^n Deflate RGBA PNG (2048/4096px WIC-decoded), background-adaptive ink & MacInputSettings INI round-trip");
     }
 
-    // 9. VS Code family keybindings.json 6-command bridge, JetBrains InDifferentHumpsMode keymap bridge & TSF Read IPC (sandboxed in %TEMP%)
+    // 9. VS Code family keybindings.json 6-command bridge, JetBrains InDifferentHumpsMode keymap bridge,
+    //    CapsLock F13..F16 zero-conflict bindings, automatic opt-in trigger-sync & TSF Read IPC (sandboxed in %TEMP%)
     {
         wchar_t tmpDir[MAX_PATH]{};
         GetTempPathW(MAX_PATH, tmpDir);
         const std::wstring sbRoot = std::wstring(tmpDir) + L"saeot_ide_bridge_test_" + std::to_wstring(GetCurrentProcessId());
-        const std::wstring codeUserDir = sbRoot + L"\\Code\\User";
-        const std::wstring codeKbPath  = codeUserDir + L"\\keybindings.json";
-        const std::wstring jbDir       = sbRoot + L"\\JetBrains\\Rider2026.1";
-        const std::wstring jbOptDir    = jbDir + L"\\options";
-        const std::wstring jbWinOptDir = jbOptDir + L"\\windows";
-        const std::wstring jbOptPath   = jbWinOptDir + L"\\keymap.xml";
+        const std::wstring codeUserDir   = sbRoot + L"\\Code\\User";
+        const std::wstring codeKbPath    = codeUserDir + L"\\keybindings.json";
+        const std::wstring cursorUserDir = sbRoot + L"\\Cursor\\User";
+        const std::wstring cursorKbPath  = cursorUserDir + L"\\keybindings.json";
+        const std::wstring jbDir         = sbRoot + L"\\JetBrains\\Rider2026.1";
+        const std::wstring jbOptDir      = jbDir + L"\\options";
+        const std::wstring jbWinOptDir   = jbOptDir + L"\\windows";
+        const std::wstring jbOptPath     = jbWinOptDir + L"\\keymap.xml";
+        const std::wstring pyDir         = sbRoot + L"\\JetBrains\\PyCharm2026.1";
+        const std::wstring pyOptDir      = pyDir + L"\\options";
+        const std::wstring pyWinOptDir   = pyOptDir + L"\\windows";
+        const std::wstring pyOptPath     = pyWinOptDir + L"\\keymap.xml";
 
         CreateDirectoryW(sbRoot.c_str(), nullptr);
         CreateDirectoryW((sbRoot + L"\\Code").c_str(), nullptr);
         CreateDirectoryW(codeUserDir.c_str(), nullptr);
+        CreateDirectoryW((sbRoot + L"\\Cursor").c_str(), nullptr);
+        CreateDirectoryW(cursorUserDir.c_str(), nullptr);
         CreateDirectoryW((sbRoot + L"\\JetBrains").c_str(), nullptr);
         CreateDirectoryW(jbDir.c_str(), nullptr);
         CreateDirectoryW(jbOptDir.c_str(), nullptr);
         CreateDirectoryW(jbWinOptDir.c_str(), nullptr);
+        CreateDirectoryW(pyDir.c_str(), nullptr);
+        CreateDirectoryW(pyOptDir.c_str(), nullptr);
+        CreateDirectoryW(pyWinOptDir.c_str(), nullptr);
 
         // Seed JSONC keybindings.json with comments AND trailing inline comment on last entry (no trailing comma)
         {
             std::ofstream ofs(codeKbPath, std::ios::binary);
             ofs << "// User custom comment\n[\n  { \"key\": \"ctrl+k\", \"command\": \"my.custom\" } // keep inline comment\n]\n";
         }
+        // Seed unlinked Cursor keybindings.json (must stay untouched by SyncRegisteredVsCodeBridgesForTrigger!)
+        {
+            std::ofstream ofs(cursorKbPath, std::ios::binary);
+            ofs << "[]\n";
+        }
         // Seed JetBrains options/windows/keymap.xml (Windows PER_OS keymap config) with Visual Studio 2022 keymap
         {
             std::ofstream ofs(jbOptPath, std::ios::binary);
             ofs << "<application>\n  <component name=\"KeymapManager\">\n    <active_keymap name=\"Visual Studio 2022\" />\n  </component>\n</application>\n";
         }
+        // Seed unlinked PyCharm keymap.xml (must stay untouched by SyncRegisteredJetBrainsBridgesForTrigger!)
+        {
+            std::ofstream ofs(pyOptPath, std::ios::binary);
+            ofs << "<application>\n  <component name=\"KeymapManager\">\n    <active_keymap name=\"$default\" />\n  </component>\n</application>\n";
+        }
 
-        const bool vscInstall1 = InstallVsCodeKeybindingsFile(codeKbPath, MacInputTriggerKey::LeftAlt);
-        std::string kbAfterInstall1;
+        const bool vscInstallCaps = InstallVsCodeKeybindingsFile(codeKbPath, MacInputTriggerKey::CapsLock);
+        std::string kbAfterInstallCaps;
         {
             std::ifstream ifs(codeKbPath, std::ios::binary);
-            kbAfterInstall1.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            kbAfterInstallCaps.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
         }
-        const bool commaBeforeInlineComment = (kbAfterInstall1.find("}, // keep inline comment") != std::string::npos);
-        const auto vscSt1 = InspectVsCodeKeybindingsFile(L"vscode", L"VS Code", L"code.exe", codeUserDir);
-        const bool vscLinked1 = IsVsCodeProcessBridgeRegistered(L"code.exe", sbRoot);
-        const bool vscInstall2 = InstallVsCodeKeybindingsFile(codeKbPath, MacInputTriggerKey::CtrlAlt);
-        const auto vscSt2 = InspectVsCodeKeybindingsFile(L"vscode", L"VS Code", L"code.exe", codeUserDir);
+        const bool commaBeforeInlineComment = (kbAfterInstallCaps.find("}, // keep inline comment") != std::string::npos);
+        const auto vscStCaps = InspectVsCodeKeybindingsFile(L"vscode", L"VS Code", L"code.exe", codeUserDir);
+        const bool vscLinked = IsVsCodeProcessBridgeRegistered(L"code.exe", sbRoot);
+
+        // Auto-sync trigger change CapsLock -> LeftAlt -> CtrlAlt -> CapsLock (must update ONLY registered VS Code, never unlinked Cursor!)
+        std::wstring syncVscSummary;
+        const int vscSync1 = SyncRegisteredVsCodeBridgesForTrigger(MacInputTriggerKey::LeftAlt, &syncVscSummary, sbRoot);
+        const auto vscStAlt = InspectVsCodeKeybindingsFile(L"vscode", L"VS Code", L"code.exe", codeUserDir);
+        const auto cursorStAfterSync = InspectVsCodeKeybindingsFile(L"cursor", L"Cursor", L"cursor.exe", cursorUserDir);
+        const int vscSyncNoop = SyncRegisteredVsCodeBridgesForTrigger(MacInputTriggerKey::LeftAlt, nullptr, sbRoot);
+        const int vscSync2 = SyncRegisteredVsCodeBridgesForTrigger(MacInputTriggerKey::CtrlAlt, nullptr, sbRoot);
+        const auto vscStCtrlAlt = InspectVsCodeKeybindingsFile(L"vscode", L"VS Code", L"code.exe", codeUserDir);
         const bool vscRemove = RemoveVsCodeKeybindingsFile(codeKbPath);
-        const auto vscSt3 = InspectVsCodeKeybindingsFile(L"vscode", L"VS Code", L"code.exe", codeUserDir);
+        const auto vscStRemoved = InspectVsCodeKeybindingsFile(L"vscode", L"VS Code", L"code.exe", codeUserDir);
         std::string kbAfterRemove;
         {
             std::ifstream ifs(codeKbPath, std::ios::binary);
             kbAfterRemove.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
         }
         const bool vscOk =
-            vscInstall1 && commaBeforeInlineComment && vscSt1.hasSaeotBlock && vscSt1.registeredCount == 6 && vscSt1.boundTriggerPrefix == L"alt" && vscLinked1 &&
-            vscInstall2 && vscSt2.hasSaeotBlock && vscSt2.registeredCount == 6 && vscSt2.boundTriggerPrefix == L"ctrl+alt" &&
-            vscRemove && !vscSt3.hasSaeotBlock && vscSt3.registeredCount == 0 &&
+            vscInstallCaps && commaBeforeInlineComment && vscStCaps.hasSaeotBlock && vscStCaps.registeredCount == 6 &&
+            vscStCaps.boundTriggerPrefix == L"f13..f16" && vscLinked &&
+            vscSync1 == 1 && vscStAlt.boundTriggerPrefix == L"alt" && !cursorStAfterSync.hasSaeotBlock &&
+            vscSyncNoop == 0 && vscSync2 == 1 && vscStCtrlAlt.boundTriggerPrefix == L"ctrl+alt" &&
+            vscRemove && !vscStRemoved.hasSaeotBlock && vscStRemoved.registeredCount == 0 &&
             kbAfterRemove.find("User custom comment") != std::string::npos &&
             kbAfterRemove.find("keep inline comment") != std::string::npos &&
             kbAfterRemove.find("\"my.custom\"") != std::string::npos;
 
-        const bool jbInstall = InstallJetBrainsConfigDir(jbDir, MacInputTriggerKey::LeftAlt);
-        const auto jbList1   = InspectJetBrainsKeymapBridgeStatuses(sbRoot);
-        std::string jbXmlContent;
+        // JetBrains: install with CapsLock (F13..F16 zero-conflict), then auto-sync to LeftAlt (conflict unbinds), then restore!
+        const bool jbInstallCaps = InstallJetBrainsConfigDir(jbDir, MacInputTriggerKey::CapsLock);
+        const auto jbStCaps = InspectJetBrainsConfigDir(L"Rider2026.1", jbDir);
+        const bool jbProcLinked = IsJetBrainsProcessBridgeRegistered(L"rider64.exe", sbRoot);
+        std::string jbXmlCaps;
         {
             std::ifstream ifs(jbDir + L"\\keymaps\\saeot macOS Subword.xml", std::ios::binary);
-            jbXmlContent.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            jbXmlCaps.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
         }
-        const bool jbConflictsCleared =
-            jbXmlContent.find("id=\"$Undo\"") != std::string::npos &&
-            jbXmlContent.find("id=\"CodeCompletion\"") != std::string::npos &&
-            jbXmlContent.find("id=\"EditorLeftWithSelection\"") != std::string::npos &&
-            jbXmlContent.find("id=\"SafeDelete\"") != std::string::npos;
-        const bool jbRemove  = RemoveJetBrainsConfigDir(jbDir);
-        const auto jbSt2     = InspectJetBrainsConfigDir(L"Rider2026.1", jbDir);
+        const bool jbCapsZeroConflict =
+            jbXmlCaps.find("first-keystroke=\"F13\"") != std::string::npos &&
+            jbXmlCaps.find("first-keystroke=\"shift F14\"") != std::string::npos &&
+            jbXmlCaps.find("id=\"$Undo\"") == std::string::npos &&
+            jbXmlCaps.find("id=\"CodeCompletion\"") == std::string::npos;
+
+        // Auto-sync registered Rider CapsLock -> LeftAlt (must leave unlinked PyCharm untouched!)
+        const int jbSync1    = SyncRegisteredJetBrainsBridgesForTrigger(MacInputTriggerKey::LeftAlt, nullptr, sbRoot);
+        const int jbSyncNoop = SyncRegisteredJetBrainsBridgesForTrigger(MacInputTriggerKey::LeftAlt, nullptr, sbRoot);
+        const auto jbStAlt   = InspectJetBrainsConfigDir(L"Rider2026.1", jbDir);
+        const auto pyStAfter = InspectJetBrainsConfigDir(L"PyCharm2026.1", pyDir);
+        std::string jbXmlAlt;
+        {
+            std::ifstream ifs(jbDir + L"\\keymaps\\saeot macOS Subword.xml", std::ios::binary);
+            jbXmlAlt.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        }
+        const bool jbAltConflictsCleared =
+            jbXmlAlt.find("id=\"$Undo\"") != std::string::npos &&
+            jbXmlAlt.find("id=\"CodeCompletion\"") != std::string::npos &&
+            jbXmlAlt.find("id=\"EditorLeftWithSelection\"") != std::string::npos &&
+            jbXmlAlt.find("id=\"SafeDelete\"") != std::string::npos;
+        const bool jbRemove = RemoveJetBrainsConfigDir(jbDir);
+        const auto jbSt2    = InspectJetBrainsConfigDir(L"Rider2026.1", jbDir);
         const bool jbOk =
-            jbInstall && jbConflictsCleared && jbList1.size() == 1 &&
-            jbList1[0].isActiveKeymap && jbList1[0].registeredActionCount == 6 &&
-            jbList1[0].originalParentKeymap == L"Visual Studio 2022" &&
+            jbInstallCaps && jbCapsZeroConflict && jbProcLinked &&
+            jbStCaps.isActiveKeymap && jbStCaps.registeredActionCount == 6 &&
+            jbStCaps.boundTriggerPrefix == L"F13..F16" &&
+            jbStCaps.originalParentKeymap == L"Visual Studio 2022" &&
+            jbSync1 == 1 && jbSyncNoop == 0 && jbStAlt.boundTriggerPrefix == L"alt" && jbAltConflictsCleared &&
+            !pyStAfter.keymapFileExists && !pyStAfter.isActiveKeymap &&
             jbRemove && !jbSt2.isActiveKeymap && !jbSt2.keymapFileExists &&
             jbSt2.activeKeymapName == L"Visual Studio 2022";
 
@@ -9554,22 +9729,32 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
 
         // Cleanup sandbox directory cleanly
         DeleteFileW(codeKbPath.c_str());
+        DeleteFileW(cursorKbPath.c_str());
         DeleteFileW((jbDir + L"\\keymaps\\saeot macOS Subword.xml").c_str());
         RemoveDirectoryW((jbDir + L"\\keymaps").c_str());
         DeleteFileW(jbOptPath.c_str());
         RemoveDirectoryW(jbWinOptDir.c_str());
         RemoveDirectoryW(jbOptDir.c_str());
         RemoveDirectoryW(jbDir.c_str());
+        DeleteFileW(pyOptPath.c_str());
+        RemoveDirectoryW(pyWinOptDir.c_str());
+        RemoveDirectoryW(pyOptDir.c_str());
+        RemoveDirectoryW(pyDir.c_str());
         RemoveDirectoryW((sbRoot + L"\\JetBrains").c_str());
         RemoveDirectoryW(codeUserDir.c_str());
         RemoveDirectoryW((sbRoot + L"\\Code").c_str());
+        RemoveDirectoryW(cursorUserDir.c_str());
+        RemoveDirectoryW((sbRoot + L"\\Cursor").c_str());
         RemoveDirectoryW(sbRoot.c_str());
 
         CHECK(vscOk && jbOk && tsfIpcOk &&
+              DoesIdeBridgeUseFunctionKeyTranslation(MacInputTriggerKey::CapsLock) &&
+              DoesIdeBridgeUseFunctionKeyTranslation(MacInputTriggerKey::RightCtrl) &&
+              !DoesIdeBridgeUseFunctionKeyTranslation(MacInputTriggerKey::LeftAlt) &&
               IsVsCodeFamilyProcessName(L"code.exe") && IsVsCodeFamilyProcessName(L"cursor.exe") &&
               IsElectronOrMonacoProcessName(L"notion.exe") && IsJetBrainsIdeProcessName(L"rider64.exe") &&
               IsJetBrainsIdeProcessName(L"studio64.exe"),
-              "VS Code keybindings.json 6-cmd bridge, JetBrains InDifferentHumpsMode keymap bridge & TSF Read IPC verified");
+              "VS Code & JetBrains CapsLock F13..F16 bridges, opt-in trigger auto-sync & TSF Read IPC verified");
     }
 }
 

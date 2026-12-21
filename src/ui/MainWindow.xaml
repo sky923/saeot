@@ -48,7 +48,7 @@
                     Background="{ThemeResource SaeotSubtleSurface}"
                     BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <TextBlock x:Name="TitleVersionText" Text="v2.1.1 · Release" FontSize="11"
+                <TextBlock x:Name="TitleVersionText" Text="v2.2.0 · Release" FontSize="11"
                            Foreground="{ThemeResource SaeotMutedText}" />
             </Border>
             <Border x:Name="TitlePrivPill" Grid.Column="3" CornerRadius="10" Padding="8,2"
@@ -1437,6 +1437,9 @@
                                                                 <TextBlock x:Name="LblMacCharsKbDetect" FontSize="11.5" TextWrapping="Wrap" />
                                                             </Border>
                                                         </Grid>
+                                                        <Border x:Name="BadgeMacCharsCapsAdvantage" CornerRadius="7" Padding="11,8" BorderThickness="1">
+                                                            <TextBlock x:Name="LblMacCharsCapsAdvantage" FontSize="11.5" TextWrapping="Wrap" />
+                                                        </Border>
                                                         <TextBlock x:Name="LblMacCharsDeadKeyNote" FontSize="11.5" TextWrapping="Wrap"
                                                                    Foreground="{ThemeResource SaeotMutedText}" />
                                                     </StackPanel>
@@ -1446,12 +1449,22 @@
                                                 <Border x:Name="CardMacGoogleDocsPng" CornerRadius="8" Padding="14,12" BorderThickness="1"
                                                         Background="{ThemeResource SaeotSubtleSurface}"
                                                         BorderBrush="{ThemeResource SaeotCardBorder}">
-                                                    <StackPanel Spacing="6">
+                                                    <StackPanel Spacing="8">
                                                         <TextBlock x:Name="LblMacGoogleDocsPngTitle" FontSize="13" FontWeight="SemiBold"
                                                                    TextWrapping="Wrap" />
                                                         <CheckBox x:Name="ChkMacGoogleDocsPng"
                                                                   Checked="OnMacGoogleDocsPngChanged"
                                                                   Unchecked="OnMacGoogleDocsPngChanged" />
+                                                        <Grid ColumnSpacing="10" RowSpacing="4">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" MaxWidth="340" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock x:Name="LblMacGoogleDocsPngSize" Grid.Column="0" FontSize="12" FontWeight="SemiBold"
+                                                                       VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                            <ComboBox x:Name="ComboMacGoogleDocsPngSize" Grid.Column="1" HorizontalAlignment="Stretch"
+                                                                      SelectionChanged="OnMacGoogleDocsPngSizeChanged" />
+                                                        </Grid>
                                                         <TextBlock x:Name="LblMacGoogleDocsPngDesc" FontSize="11.5" TextWrapping="Wrap"
                                                                    Foreground="{ThemeResource SaeotMutedText}" />
                                                     </StackPanel>
@@ -1585,6 +1598,11 @@
                                                                            Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,0" />
                                                             </StackPanel>
                                                         </Grid>
+                                                        <Border x:Name="BadgeMacSubwordCapsAdvantage" CornerRadius="7" Padding="11,8" BorderThickness="1">
+                                                            <TextBlock x:Name="LblMacSubwordCapsAdvantage" FontSize="11.5" TextWrapping="Wrap" />
+                                                        </Border>
+                                                        <TextBlock x:Name="LblMacSubwordIdeSyncNote" FontSize="11.5" TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource SaeotMutedText}" />
                                                     </StackPanel>
                                                 </Border>
 

@@ -5,6 +5,7 @@
 #include "MainWindow.g.cpp"
 #endif
 #include "../common/saeot_ide_bridge.h"
+#include "../common/saeot_symbols_font.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1152,9 +1153,11 @@ void MainWindow::RefreshLocalization() {
     LblMacCharsDesc().Text       (W2H(i18n::Tr("gui.macinput.chars.desc")));
     LblMacCharsTrigger().Text    (W2H(i18n::Tr("gui.macinput.chars.trigger_lbl")));
     LblMacCharsKbDetect().Text   (W2H(i18n::Tr(m_macIsKr103106 ? "gui.macinput.kb_badge_kr106" : "gui.macinput.kb_badge_std")));
+    if (LblMacCharsCapsAdvantage()) LblMacCharsCapsAdvantage().Text(W2H(i18n::Tr("gui.macinput.capslock_advantage")));
     LblMacCharsDeadKeyNote().Text(W2H(i18n::Tr("gui.macinput.deadkey_note")));
     LblMacGoogleDocsPngTitle().Text(W2H(i18n::Tr("gui.macinput.chars.gdocs_title")));
     ChkMacGoogleDocsPng().Content(box_value(W2H(i18n::Tr("gui.macinput.chars.gdocs_chk"))));
+    if (LblMacGoogleDocsPngSize()) LblMacGoogleDocsPngSize().Text(W2H(i18n::Tr("gui.macinput.chars.gdocs_size_lbl")));
     LblMacGoogleDocsPngDesc().Text (W2H(i18n::Tr("gui.macinput.chars.gdocs_desc")));
     LblMacCharsExclTitle().Text  (W2H(i18n::Tr("gui.macinput.excl.title")));
     LblMacCharsExclDesc().Text   (W2H(i18n::Tr("gui.macinput.excl.desc")));
@@ -1174,6 +1177,8 @@ void MainWindow::RefreshLocalization() {
     LblMacSubwordDesc().Text        (W2H(i18n::Tr("gui.macinput.subword.desc")));
     LblMacSubwordTrigger().Text     (W2H(i18n::Tr("gui.macinput.subword.trigger_lbl")));
     LblMacSubwordKbDetect().Text    (W2H(i18n::Tr(m_macIsKr103106 ? "gui.macinput.kb_badge_kr106" : "gui.macinput.kb_badge_std")));
+    if (LblMacSubwordCapsAdvantage()) LblMacSubwordCapsAdvantage().Text(W2H(i18n::Tr("gui.macinput.capslock_advantage")));
+    if (LblMacSubwordIdeSyncNote())   LblMacSubwordIdeSyncNote().Text(W2H(i18n::Tr("gui.macinput.subword.ide_sync_note")));
     LblMacSubwordFallback().Text    (W2H(i18n::Tr("gui.macinput.subword.fallback_lbl")));
     LblMacSubwordFallbackDesc().Text(W2H(i18n::Tr("gui.macinput.subword.fallback_desc")));
     LblMacSubwordVsCodeTitle().Text (W2H(i18n::Tr("gui.macinput.subword.vscode_title")));
@@ -1199,13 +1204,28 @@ void MainWindow::RefreshLocalization() {
     SetButtonLabel(BtnMacInputSaveApply(), i18n::Tr("gui.macinput.btn_save_apply"));
 
     refillCombo(ComboMacCharsTrigger(), {
+        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::CapsLock, m_macIsKr103106),
         MacInputTriggerKeyToDisplayName(MacInputTriggerKey::Auto, m_macIsKr103106),
         MacInputTriggerKeyToDisplayName(MacInputTriggerKey::LeftAlt, m_macIsKr103106),
         MacInputTriggerKeyToDisplayName(MacInputTriggerKey::RightAlt, m_macIsKr103106),
         MacInputTriggerKeyToDisplayName(MacInputTriggerKey::BothAlt, m_macIsKr103106),
         MacInputTriggerKeyToDisplayName(MacInputTriggerKey::RightCtrl, m_macIsKr103106),
     });
+    const bool isKoUi = (i18n::GetActiveLanguageCode() == L"ko");
+    if (ComboMacGoogleDocsPngSize()) {
+        refillCombo(ComboMacGoogleDocsPngSize(), {
+            L"32 px (2\u2075)",
+            L"64 px (2\u2076)",
+            L"128 px (2\u2077)",
+            L"256 px (2\u2078)",
+            L"512 px (2\u2079)",
+            L"1024 px (2\u00B9\u2070)",
+            isKoUi ? L"2048 px (2\u00B9\u00B9 \u00B7 \uAE30\uBCF8 \u00B7 A4 \uC804\uCCB4 \uD3ED \uC120\uBA85)" : L"2048 px (2\u00B9\u00B9 \u00B7 Default \u00B7 Full A4 Width)",
+            isKoUi ? L"4096 px (2\u00B9\u00B2 \u00B7 \uCD08\uACE0\uD574\uC0C1\uB3C4)" : L"4096 px (2\u00B9\u00B2 \u00B7 Ultra HD)",
+        });
+    }
     refillCombo(ComboMacSubwordTrigger(), {
+        MacInputTriggerKeyToDisplayName(MacInputTriggerKey::CapsLock, m_macIsKr103106),
         MacInputTriggerKeyToDisplayName(MacInputTriggerKey::Auto, m_macIsKr103106),
         MacInputTriggerKeyToDisplayName(MacInputTriggerKey::LeftAlt, m_macIsKr103106),
         MacInputTriggerKeyToDisplayName(MacInputTriggerKey::RightAlt, m_macIsKr103106),
@@ -5762,46 +5782,67 @@ void MainWindow::OnFontSubSaveApplyClick(IInspectable const&, RoutedEventArgs co
 // ============================================================================
 static int TriggerKeyToCharsComboIdx(MacInputTriggerKey k) noexcept {
     switch (k) {
-        case MacInputTriggerKey::Auto:      return 0;
-        case MacInputTriggerKey::LeftAlt:   return 1;
-        case MacInputTriggerKey::RightAlt:  return 2;
-        case MacInputTriggerKey::BothAlt:   return 3;
-        case MacInputTriggerKey::RightCtrl: return 4;
+        case MacInputTriggerKey::CapsLock:  return 0;
+        case MacInputTriggerKey::Auto:      return 1;
+        case MacInputTriggerKey::LeftAlt:   return 2;
+        case MacInputTriggerKey::RightAlt:  return 3;
+        case MacInputTriggerKey::BothAlt:   return 4;
+        case MacInputTriggerKey::RightCtrl: return 5;
         default:                            return 0;
     }
 }
 
 static MacInputTriggerKey CharsComboIdxToTriggerKey(int idx) noexcept {
     switch (idx) {
-        case 1: return MacInputTriggerKey::LeftAlt;
-        case 2: return MacInputTriggerKey::RightAlt;
-        case 3: return MacInputTriggerKey::BothAlt;
-        case 4: return MacInputTriggerKey::RightCtrl;
-        default: return MacInputTriggerKey::Auto;
+        case 0: return MacInputTriggerKey::CapsLock;
+        case 1: return MacInputTriggerKey::Auto;
+        case 2: return MacInputTriggerKey::LeftAlt;
+        case 3: return MacInputTriggerKey::RightAlt;
+        case 4: return MacInputTriggerKey::BothAlt;
+        case 5: return MacInputTriggerKey::RightCtrl;
+        default: return MacInputTriggerKey::CapsLock;
     }
 }
 
 static int TriggerKeyToSubwordComboIdx(MacInputTriggerKey k) noexcept {
     switch (k) {
-        case MacInputTriggerKey::Auto:      return 0;
-        case MacInputTriggerKey::LeftAlt:   return 1;
-        case MacInputTriggerKey::RightAlt:  return 2;
-        case MacInputTriggerKey::BothAlt:   return 3;
-        case MacInputTriggerKey::RightCtrl: return 4;
-        case MacInputTriggerKey::CtrlAlt:   return 5;
+        case MacInputTriggerKey::CapsLock:  return 0;
+        case MacInputTriggerKey::Auto:      return 1;
+        case MacInputTriggerKey::LeftAlt:   return 2;
+        case MacInputTriggerKey::RightAlt:  return 3;
+        case MacInputTriggerKey::BothAlt:   return 4;
+        case MacInputTriggerKey::RightCtrl: return 5;
+        case MacInputTriggerKey::CtrlAlt:   return 6;
         default:                            return 0;
     }
 }
 
 static MacInputTriggerKey SubwordComboIdxToTriggerKey(int idx) noexcept {
     switch (idx) {
-        case 1: return MacInputTriggerKey::LeftAlt;
-        case 2: return MacInputTriggerKey::RightAlt;
-        case 3: return MacInputTriggerKey::BothAlt;
-        case 4: return MacInputTriggerKey::RightCtrl;
-        case 5: return MacInputTriggerKey::CtrlAlt;
-        default: return MacInputTriggerKey::Auto;
+        case 0: return MacInputTriggerKey::CapsLock;
+        case 1: return MacInputTriggerKey::Auto;
+        case 2: return MacInputTriggerKey::LeftAlt;
+        case 3: return MacInputTriggerKey::RightAlt;
+        case 4: return MacInputTriggerKey::BothAlt;
+        case 5: return MacInputTriggerKey::RightCtrl;
+        case 6: return MacInputTriggerKey::CtrlAlt;
+        default: return MacInputTriggerKey::CapsLock;
     }
+}
+
+static constexpr uint32_t kGoogleDocsPngSizeChoices[8] = { 32u, 64u, 128u, 256u, 512u, 1024u, 2048u, 4096u };
+
+static int GoogleDocsPngSizeToComboIdx(uint32_t sizePx) noexcept {
+    const uint32_t norm = NormalizeGoogleDocsPngSizePx(sizePx);
+    for (int i = 0; i < 8; ++i) {
+        if (kGoogleDocsPngSizeChoices[i] == norm) return i;
+    }
+    return 6; // 2048px default
+}
+
+static uint32_t ComboIdxToGoogleDocsPngSize(int idx) noexcept {
+    if (idx >= 0 && idx < 8) return kGoogleDocsPngSizeChoices[idx];
+    return kDefaultGoogleDocsPngSizePx;
 }
 
 void MainWindow::SelectMacInputSubTab(int tabIdx) {
@@ -5850,10 +5891,20 @@ void MainWindow::UpdateMacInputTabChrome() {
         BadgeMacCharsKbDetect().BorderBrush(emeraldTb.border);
         LblMacCharsKbDetect().Foreground(emeraldTb.title);
     }
+    if (BadgeMacCharsCapsAdvantage() && LblMacCharsCapsAdvantage()) {
+        BadgeMacCharsCapsAdvantage().Background(emeraldTb.bg);
+        BadgeMacCharsCapsAdvantage().BorderBrush(emeraldTb.border);
+        LblMacCharsCapsAdvantage().Foreground(emeraldTb.title);
+    }
     if (BadgeMacSubwordKbDetect() && LblMacSubwordKbDetect()) {
         BadgeMacSubwordKbDetect().Background(blueTb.bg);
         BadgeMacSubwordKbDetect().BorderBrush(blueTb.border);
         LblMacSubwordKbDetect().Foreground(blueTb.title);
+    }
+    if (BadgeMacSubwordCapsAdvantage() && LblMacSubwordCapsAdvantage()) {
+        BadgeMacSubwordCapsAdvantage().Background(emeraldTb.bg);
+        BadgeMacSubwordCapsAdvantage().BorderBrush(emeraldTb.border);
+        LblMacSubwordCapsAdvantage().Foreground(emeraldTb.title);
     }
 
     if (MacInputTabStripBg()) {
@@ -6059,6 +6110,10 @@ void MainWindow::SyncMacInputFromBackend(bool forceResetDraft) {
     if (ChkMacCharsEnable())        ChkMacCharsEnable().IsChecked(m_macInputDraft.specialCharsEnabled);
     if (ChkMacSubwordEnable())      ChkMacSubwordEnable().IsChecked(m_macInputDraft.subwordNavEnabled);
     if (ChkMacGoogleDocsPng())      ChkMacGoogleDocsPng().IsChecked(m_macInputDraft.googleDocsPngPaste);
+    if (ComboMacGoogleDocsPngSize()) {
+        ComboMacGoogleDocsPngSize().SelectedIndex(GoogleDocsPngSizeToComboIdx(m_macInputDraft.googleDocsPngSize));
+        ComboMacGoogleDocsPngSize().IsEnabled(m_macInputDraft.googleDocsPngPaste);
+    }
     if (ComboMacCharsTrigger())     ComboMacCharsTrigger().SelectedIndex(TriggerKeyToCharsComboIdx(m_macInputDraft.specialCharsTrigger));
     if (ComboMacSubwordTrigger())   ComboMacSubwordTrigger().SelectedIndex(TriggerKeyToSubwordComboIdx(m_macInputDraft.subwordTrigger));
     if (ComboMacSubwordFallback())  ComboMacSubwordFallback().SelectedIndex(
@@ -6315,6 +6370,19 @@ void MainWindow::OnMacCharsTriggerChanged(IInspectable const&, SelectionChangedE
 void MainWindow::OnMacGoogleDocsPngChanged(IInspectable const&, RoutedEventArgs const&) {
     if (m_syncingUi) return;
     m_macInputDraft.googleDocsPngPaste = ChkMacGoogleDocsPng().IsChecked().Value();
+    if (ComboMacGoogleDocsPngSize()) {
+        ComboMacGoogleDocsPngSize().IsEnabled(m_macInputDraft.googleDocsPngPaste);
+    }
+    m_macInputDirty = true;
+    UpdateMacInputSaveStatusLine();
+}
+
+void MainWindow::OnMacGoogleDocsPngSizeChanged(IInspectable const&, SelectionChangedEventArgs const&) {
+    if (m_syncingUi) return;
+    if (!ComboMacGoogleDocsPngSize()) return;
+    const int idx = ComboMacGoogleDocsPngSize().SelectedIndex();
+    if (idx < 0) return;
+    m_macInputDraft.googleDocsPngSize = ComboIdxToGoogleDocsPngSize(idx);
     m_macInputDirty = true;
     UpdateMacInputSaveStatusLine();
 }
@@ -6450,14 +6518,15 @@ void MainWindow::RefreshMacIdeBridgeStatusPanels() {
                 sp.Spacing(2);
 
                 std::wstring badgeText;
+                const std::wstring trigTag = st.boundTriggerPrefix.empty() ? L"" : (L" [" + st.boundTriggerPrefix + L"]");
                 if (activeFull) {
                     badgeText = ko
-                        ? (st.ideName + L"  ·  등록 및 활성화됨 (6/6) · 원본 부모: " + st.originalParentKeymap)
-                        : (st.ideName + L"  ·  Registered & Active (6/6) · Parent: " + st.originalParentKeymap);
+                        ? (st.ideName + L"  ·  등록 및 활성화됨 (6/6)" + trigTag + L" · 원본 부모: " + st.originalParentKeymap)
+                        : (st.ideName + L"  ·  Registered & Active (6/6)" + trigTag + L" · Parent: " + st.originalParentKeymap);
                 } else if (st.keymapFileExists) {
                     badgeText = ko
-                        ? (st.ideName + L"  ·  키맵 파일 존재 (" + std::to_wstring(st.registeredActionCount) + L"/6) · 현재 활성 키맵: " + st.activeKeymapName)
-                        : (st.ideName + L"  ·  Keymap Present (" + std::to_wstring(st.registeredActionCount) + L"/6) · Active: " + st.activeKeymapName);
+                        ? (st.ideName + L"  ·  키맵 파일 존재 (" + std::to_wstring(st.registeredActionCount) + L"/6)" + trigTag + L" · 현재 활성 키맵: " + st.activeKeymapName)
+                        : (st.ideName + L"  ·  Keymap Present (" + std::to_wstring(st.registeredActionCount) + L"/6)" + trigTag + L" · Active: " + st.activeKeymapName);
                 } else {
                     badgeText = ko
                         ? (st.ideName + L"  ·  미등록 · 현재 활성 키맵: " + st.activeKeymapName)
@@ -6641,23 +6710,25 @@ void MainWindow::OnMacSubwordSandboxPreviewKeyDown(IInspectable const&, KeyRoute
     const bool isDelete = (key == VirtualKey::Back || key == VirtualKey::Delete);
     if (!isMove && !isDelete) return;
 
-    const bool lAlt  = (GetKeyState(VK_LMENU)    & 0x8000) != 0;
-    const bool rAlt  = (GetKeyState(VK_RMENU)    & 0x8000) != 0;
-    const bool lCtrl = (GetKeyState(VK_LCONTROL) & 0x8000) != 0;
-    const bool rCtrl = (GetKeyState(VK_RCONTROL) & 0x8000) != 0;
-    const bool win   = ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0;
-    const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    const bool lAlt     = (GetKeyState(VK_LMENU)    & 0x8000) != 0;
+    const bool rAlt     = (GetKeyState(VK_RMENU)    & 0x8000) != 0;
+    const bool lCtrl    = (GetKeyState(VK_LCONTROL) & 0x8000) != 0;
+    const bool rCtrl    = (GetKeyState(VK_RCONTROL) & 0x8000) != 0;
+    const bool capsDown = (GetKeyState(VK_CAPITAL)  & 0x8000) != 0;
+    const bool win      = ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0;
+    const bool shift    = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
     if (win) return;
 
     const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger, m_macIsKr103106);
     bool trigMatches = false;
     switch (effTrig) {
-        case MacInputTriggerKey::LeftAlt:   trigMatches = (lAlt && !rAlt && !lCtrl && !rCtrl); break;
-        case MacInputTriggerKey::BothAlt:   trigMatches = ((lAlt || rAlt) && !lCtrl && !rCtrl); break;
-        case MacInputTriggerKey::RightAlt:  trigMatches = (rAlt && !lAlt && !lCtrl && !rCtrl); break;
-        case MacInputTriggerKey::RightCtrl: trigMatches = (rCtrl && !lCtrl && !lAlt && !rAlt); break;
-        case MacInputTriggerKey::CtrlAlt:   trigMatches = ((lCtrl || rCtrl) && (lAlt || rAlt)); break;
-        default:                            trigMatches = ((lAlt || rAlt) && !lCtrl && !rCtrl); break;
+        case MacInputTriggerKey::CapsLock:  trigMatches = (capsDown && !lAlt && !rAlt && !lCtrl && !rCtrl); break;
+        case MacInputTriggerKey::LeftAlt:   trigMatches = (lAlt && !rAlt && !lCtrl && !rCtrl && !capsDown); break;
+        case MacInputTriggerKey::BothAlt:   trigMatches = ((lAlt || rAlt) && !lCtrl && !rCtrl && !capsDown); break;
+        case MacInputTriggerKey::RightAlt:  trigMatches = (rAlt && !lAlt && !lCtrl && !rCtrl && !capsDown); break;
+        case MacInputTriggerKey::RightCtrl: trigMatches = (rCtrl && !lCtrl && !lAlt && !rAlt && !capsDown); break;
+        case MacInputTriggerKey::CtrlAlt:   trigMatches = ((lCtrl || rCtrl) && (lAlt || rAlt) && !capsDown); break;
+        default:                            trigMatches = (capsDown && !lAlt && !rAlt && !lCtrl && !rCtrl); break;
     }
     if (!trigMatches) return;
     if (isDelete && (shift || (key == VirtualKey::Delete && effTrig == MacInputTriggerKey::CtrlAlt))) return;
@@ -6723,8 +6794,37 @@ void MainWindow::OnMacSubwordExclKeyDown(IInspectable const&, KeyRoutedEventArgs
 void MainWindow::OnMacInputSaveApplyClick(IInspectable const&, RoutedEventArgs const&) {
     m_macInputDraft.specialCharsEnabled = ChkMacCharsEnable().IsChecked().Value();
     m_macInputDraft.subwordNavEnabled   = ChkMacSubwordEnable().IsChecked().Value();
-    if (ChkMacGoogleDocsPng()) m_macInputDraft.googleDocsPngPaste = ChkMacGoogleDocsPng().IsChecked().Value();
+    if (ChkMacGoogleDocsPng())       m_macInputDraft.googleDocsPngPaste = ChkMacGoogleDocsPng().IsChecked().Value();
+    if (ComboMacGoogleDocsPngSize()) m_macInputDraft.googleDocsPngSize  = ComboIdxToGoogleDocsPngSize(ComboMacGoogleDocsPngSize().SelectedIndex());
     if (ActionSaveMacInput(m_macInputDraft, true)) {
+        // Automatically update already-registered VS Code & JetBrains IDE keybindings whenever trigger key changed!
+        const MacInputTriggerKey effSubTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger, m_macIsKr103106);
+        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+        int vscSynced = 0, jbSynced = 0;
+        std::wstring vscNames, jbNames;
+        if (m_macInputDraft.subwordVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
+            m_macInputDraft.subwordVsCodeMode == MacSubwordVsCodeMode::KeybindingsBridge) {
+            vscSynced = SyncRegisteredVsCodeBridgesForTrigger(effSubTrig, &vscNames);
+        }
+        if (m_macInputDraft.subwordJetBrainsMode == MacSubwordJetBrainsMode::KeymapBridge) {
+            jbSynced = SyncRegisteredJetBrainsBridgesForTrigger(effSubTrig, &jbNames);
+        }
+        if (vscSynced > 0 && LblMacVsCodeActionFeedback()) {
+            LblMacVsCodeActionFeedback().Text(W2H(ko
+                ? (L"✓ 트리거 키 변경에 맞춰 " + std::to_wstring(vscSynced) + L"개 편집기의 keybindings.json을 자동 동기화했습니다: " + vscNames)
+                : (L"✓ Auto-synced keybindings.json in " + std::to_wstring(vscSynced) + L" editor(s) for new trigger key: " + vscNames)));
+            LblMacVsCodeActionFeedback().Visibility(Visibility::Visible);
+        }
+        if (jbSynced > 0 && LblMacJetBrainsActionFeedback()) {
+            LblMacJetBrainsActionFeedback().Text(W2H(ko
+                ? (L"✓ 트리거 키 변경에 맞춰 " + std::to_wstring(jbSynced) + L"개 JetBrains IDE 키맵을 자동 동기화했습니다(IDE 재시작 필요): " + jbNames)
+                : (L"✓ Auto-synced keymap in " + std::to_wstring(jbSynced) + L" JetBrains IDE(s) for new trigger key (restart IDE): " + jbNames)));
+            LblMacJetBrainsActionFeedback().Visibility(Visibility::Visible);
+        }
+        if (vscSynced > 0 || jbSynced > 0) {
+            SignalConfigSyncEvent();
+        }
+
         m_macInputDirty = false;
         m_macInputSyncedRev = Backend().macInputRevision;
         UpdateMacInputTabChrome();

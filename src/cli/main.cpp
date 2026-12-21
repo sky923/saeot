@@ -2518,17 +2518,19 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     L"\n[saeot_cli macinput 사용법 · 실험적 기능]\n"
                     L"  saeot_cli macinput [status]                             현재 macOS 키 입력 설정 및 키보드 감지 상태 표시\n"
                     L"  saeot_cli macinput chars on | off                       macOS 특수문자 단축키 활성화 / 비활성화\n"
-                    L"  saeot_cli macinput chars trigger <auto|lalt|ralt|bothalt|rctrl>\n"
-                    L"                                                          특수문자 단축키 기본 트리거 키 선택\n"
-                    L"  saeot_cli macinput chars gdocs-png on | off             Google Docs 거부 문자 투명 PNG 붙여넣기 켜기/끄기\n"
+                    L"  saeot_cli macinput chars trigger <capslock|auto|lalt|ralt|bothalt|rctrl>\n"
+                    L"                                                          특수문자 단축키 기본 트리거 키 선택 (기본: capslock)\n"
+                    L"  saeot_cli macinput chars gdocs-png on | off             Google Docs 거부 문자 고해상도 투명 PNG 붙여넣기 켜기/끄기\n"
+                    L"  saeot_cli macinput chars gdocs-png-size <32|64|128|256|512|1024|2048|4096>\n"
+                    L"                                                          Google Docs PNG 출력 해상도(2^n px) 지정 (기본: 2048)\n"
                     L"  saeot_cli macinput chars exclude list|add|remove|clear [exe]\n"
                     L"                                                          특수문자 단축키 예외 프로그램 관리\n"
                     L"  saeot_cli macinput chars shortcut list [검색어]          94종 특수문자 단축키 목록 및 활성 상태 조회\n"
                     L"  saeot_cli macinput chars shortcut enable|disable <id>   개별 특수문자 단축키 활성화 / 비활성화\n"
                     L"  saeot_cli macinput chars shortcut enable-all|disable-all 모든 특수문자 단축키 일괄 활성화 / 비활성화\n"
                     L"  saeot_cli macinput subword on | off                     macOS식 서브워드(CamelCase+기호) 이동·삭제(←/→/BS/Del) 켜기/끄기\n"
-                    L"  saeot_cli macinput subword trigger <auto|lalt|ralt|bothalt|rctrl|ctrlalt>\n"
-                    L"                                                          서브워드 이동·삭제 트리거 키 변경\n"
+                    L"  saeot_cli macinput subword trigger <capslock|auto|lalt|ralt|bothalt|rctrl|ctrlalt>\n"
+                    L"                                                          서브워드 트리거 키 변경 (등록된 VS Code·JetBrains 키바인딩 자동 동기화)\n"
                     L"  saeot_cli macinput subword fallback <ctrl|passthrough>  UIA 조회 불가 시 폴백(Ctrl+←/→/BS/Del) 또는 원본 입력 수용\n"
                     L"  saeot_cli macinput subword vscode <auto|keybindings|tsf|none|status|install|remove>\n"
                     L"                                                          VS Code(Cursor·Windsurf·VSCodium) 지원 방식 및 keybindings.json 6명령 관리\n"
@@ -2541,17 +2543,19 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     L"\n[saeot_cli macinput Usage · Experimental]\n"
                     L"  saeot_cli macinput [status]                             Show macOS input settings & detected keyboard\n"
                     L"  saeot_cli macinput chars on | off                       Enable or disable macOS special character shortcuts\n"
-                    L"  saeot_cli macinput chars trigger <auto|lalt|ralt|bothalt|rctrl>\n"
-                    L"                                                          Set trigger key for special character shortcuts\n"
-                    L"  saeot_cli macinput chars gdocs-png on | off             Enable/disable Google Docs transparent PNG paste fallback\n"
+                    L"  saeot_cli macinput chars trigger <capslock|auto|lalt|ralt|bothalt|rctrl>\n"
+                    L"                                                          Set trigger key for special character shortcuts (default: capslock)\n"
+                    L"  saeot_cli macinput chars gdocs-png on | off             Enable/disable Google Docs high-res transparent PNG paste fallback\n"
+                    L"  saeot_cli macinput chars gdocs-png-size <32|64|128|256|512|1024|2048|4096>\n"
+                    L"                                                          Set Google Docs PNG resolution in power-of-2 px (default: 2048)\n"
                     L"  saeot_cli macinput chars exclude list|add|remove|clear [exe]\n"
                     L"                                                          Manage excluded programs for special characters\n"
                     L"  saeot_cli macinput chars shortcut list [filter]         List all 94 shortcuts and enabled states\n"
                     L"  saeot_cli macinput chars shortcut enable|disable <id>   Enable or disable a single shortcut (disabled = passthrough)\n"
                     L"  saeot_cli macinput chars shortcut enable-all|disable-all Enable or disable all 94 shortcuts\n"
                     L"  saeot_cli macinput subword on | off                     Enable or disable macOS subword (CamelCase+symbol) nav & delete\n"
-                    L"  saeot_cli macinput subword trigger <auto|lalt|ralt|bothalt|rctrl|ctrlalt>\n"
-                    L"                                                          Set trigger key for subword navigation & deletion\n"
+                    L"  saeot_cli macinput subword trigger <capslock|auto|lalt|ralt|bothalt|rctrl|ctrlalt>\n"
+                    L"                                                          Set subword trigger key (auto-syncs registered VS Code & JetBrains IDEs)\n"
                     L"  saeot_cli macinput subword fallback <ctrl|passthrough>  Set UIA-unavailable policy (Ctrl+Arrow/BS/Del fallback vs passthrough)\n"
                     L"  saeot_cli macinput subword vscode <auto|keybindings|tsf|none|status|install|remove>\n"
                     L"                                                          Configure VS Code/Electron subword mode & keybindings.json 6-cmd bridge\n"
@@ -2610,9 +2614,10 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             PrintW(ko ? L"      트리거 키:   %s (%s)\n" : L"      Trigger Key: %s (%s)\n",
                    MacInputTriggerKeyToDisplayName(mi.specialCharsTrigger, isKr106).c_str(),
                    MacInputTriggerKeyToIniKey(mi.specialCharsTrigger));
-            PrintW(ko ? L"      Google Docs: %s (256px→16px 투명 PNG 자동 붙여넣기 · Win11 클립보드 히스토리 제외)\n"
-                      : L"      Google Docs: %s (256px→16px transparent PNG auto-paste · Win11 history excluded)\n",
-                   mi.googleDocsPngPaste ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"));
+            PrintW(ko ? L"      Google Docs: %s (%upx · 캐럿 배경색 자동 맞춤 · Win11 클립보드 히스토리 제외)\n"
+                      : L"      Google Docs: %s (%upx · caret background-adaptive ink · Win11 history excluded)\n",
+                   mi.googleDocsPngPaste ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"),
+                   NormalizeGoogleDocsPngSizePx(mi.googleDocsPngSize));
             PrintW(ko ? L"      단축키 활성: %zu / %zu개 (비활성 항목은 원본 트리거 키 + 문자 유지)\n"
                       : L"      Shortcuts:   %zu / %zu enabled (disabled items pass through)\n",
                    mi.EnabledShortcutCount(), GetAllMacOptionShortcuts().size());
@@ -2640,11 +2645,12 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                                  : L"        └ keybindings.json: no VS Code family editors detected\n");
                 } else {
                     for (const auto& s : vscList) {
-                        PrintW(ko ? L"        └ %-16s %s (%d/6)  [%s]\n"
-                                  : L"        └ %-16s %s (%d/6)  [%s]\n",
+                        PrintW(L"        └ %-16s %s (%d/6%s)  [%s]\n",
                                s.displayName.c_str(),
                                s.registeredCount >= 6 ? (ko ? L"등록됨" : L"Registered") : (ko ? L"미등록" : L"Not registered"),
-                               s.registeredCount, s.keybindingsPath.c_str());
+                               s.registeredCount,
+                               s.boundTriggerPrefix.empty() ? L"" : (L" · " + s.boundTriggerPrefix).c_str(),
+                               s.keybindingsPath.c_str());
                     }
                 }
             }
@@ -2658,11 +2664,13 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                                  : L"        └ InDifferentHumpsMode: no JetBrains IDEs detected\n");
                 } else {
                     for (const auto& s : jbList) {
-                        PrintW(ko ? L"        └ %-20s %s (%d/6, 활성 키맵: %s)\n"
-                                  : L"        └ %-20s %s (%d/6, active keymap: %s)\n",
+                        PrintW(ko ? L"        └ %-20s %s (%d/6%s, 활성 키맵: %s)\n"
+                                  : L"        └ %-20s %s (%d/6%s, active keymap: %s)\n",
                                s.ideName.c_str(),
                                (s.isActiveKeymap && s.registeredActionCount >= 6) ? (ko ? L"등록·활성" : L"Active") : (ko ? L"미등록" : L"Not active"),
-                               s.registeredActionCount, s.activeKeymapName.c_str());
+                               s.registeredActionCount,
+                               s.boundTriggerPrefix.empty() ? L"" : (L" · " + s.boundTriggerPrefix).c_str(),
+                               s.activeKeymapName.c_str());
                     }
                 }
             }
@@ -2693,21 +2701,64 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                              : L"[saeot] ○ macOS special character shortcuts disabled and applied.\n");
                 return 0;
             }
+            if (act == L"gdocs-png-size" || act == L"png-size" || act == L"gdocs-size") {
+                if (argc < 5) {
+                    PrintW(ko ? L"  Google Docs PNG 출력 해상도: %upx (사용 가능: 32 | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096)\n"
+                              : L"  Google Docs PNG Resolution: %upx (available: 32 | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096)\n",
+                           NormalizeGoogleDocsPngSizePx(mi.googleDocsPngSize));
+                    return 0;
+                }
+                wchar_t* endp = nullptr;
+                const unsigned long reqSz = wcstoul(argv[4], &endp, 10);
+                const bool isExactPow2 =
+                    (endp && *endp == L'\0') &&
+                    (reqSz == 32ul || reqSz == 64ul || reqSz == 128ul || reqSz == 256ul ||
+                     reqSz == 512ul || reqSz == 1024ul || reqSz == 2048ul || reqSz == 4096ul);
+                if (!isExactPow2) {
+                    PrintW(ko ? L"[오류] 지원하지 않는 PNG 크기 '%s' (2^n 픽셀 지정: 32 | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096)\n"
+                              : L"[Error] Unsupported PNG size '%s' (specify power-of-2 px: 32 | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096)\n", argv[4]);
+                    return 1;
+                }
+                mi.googleDocsPngSize = static_cast<uint32_t>(reqSz);
+                saveAndSyncMacInput(mi);
+                PrintW(ko ? L"[saeot] Google Docs 투명 PNG 해상도 저장 및 적용 완료: %upx\n"
+                          : L"[saeot] Google Docs transparent PNG resolution saved & applied: %upx\n", mi.googleDocsPngSize);
+                return 0;
+            }
             if (act == L"gdocs-png" || act == L"gdocs" || act == L"googledocs" || act == L"png") {
                 if (argc < 5) {
-                    PrintW(ko ? L"  Google Docs 투명 PNG 자동 붙여넣기: %s\n"
-                              : L"  Google Docs Transparent PNG Auto-Paste: %s\n",
-                           mi.googleDocsPngPaste ? (ko ? L"켜짐 (on)" : L"enabled (on)") : (ko ? L"꺼짐 (off)" : L"disabled (off)"));
+                    PrintW(ko ? L"  Google Docs 투명 PNG 자동 붙여넣기: %s (%upx)\n"
+                              : L"  Google Docs Transparent PNG Auto-Paste: %s (%upx)\n",
+                           mi.googleDocsPngPaste ? (ko ? L"켜짐 (on)" : L"enabled (on)") : (ko ? L"꺼짐 (off)" : L"disabled (off)"),
+                           NormalizeGoogleDocsPngSizePx(mi.googleDocsPngSize));
                     return 0;
                 }
                 std::wstring v = argv[4];
                 std::transform(v.begin(), v.end(), v.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (v == L"size" && argc >= 6) {
+                    wchar_t* endp = nullptr;
+                    const unsigned long reqSz = wcstoul(argv[5], &endp, 10);
+                    const bool isExactPow2 =
+                        (endp && *endp == L'\0') &&
+                        (reqSz == 32ul || reqSz == 64ul || reqSz == 128ul || reqSz == 256ul ||
+                         reqSz == 512ul || reqSz == 1024ul || reqSz == 2048ul || reqSz == 4096ul);
+                    if (!isExactPow2) {
+                        PrintW(ko ? L"[오류] 지원하지 않는 PNG 크기 '%s' (32 | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096)\n"
+                                  : L"[Error] Unsupported PNG size '%s' (32 | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096)\n", argv[5]);
+                        return 1;
+                    }
+                    mi.googleDocsPngSize = static_cast<uint32_t>(reqSz);
+                    saveAndSyncMacInput(mi);
+                    PrintW(ko ? L"[saeot] Google Docs 투명 PNG 해상도 저장 및 적용 완료: %upx\n"
+                              : L"[saeot] Google Docs transparent PNG resolution saved & applied: %upx\n", mi.googleDocsPngSize);
+                    return 0;
+                }
                 if (v == L"on" || v == L"1" || v == L"true" || v == L"enable") {
                     mi.googleDocsPngPaste = true;
                 } else if (v == L"off" || v == L"0" || v == L"false" || v == L"disable") {
                     mi.googleDocsPngPaste = false;
                 } else {
-                    PrintRawW(ko ? L"[오류] on 또는 off를 지정하세요.\n" : L"[Error] Specify on or off.\n");
+                    PrintRawW(ko ? L"[오류] on, off 또는 size <32..4096>을 지정하세요.\n" : L"[Error] Specify on, off, or size <32..4096>.\n");
                     return 1;
                 }
                 saveAndSyncMacInput(mi);
@@ -2718,14 +2769,14 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             }
             if (act == L"trigger") {
                 if (argc < 5) {
-                    PrintRawW(ko ? L"[오류] 트리거 키를 지정하세요: auto | lalt | ralt | bothalt | rctrl\n"
-                                 : L"[Error] Specify trigger key: auto | lalt | ralt | bothalt | rctrl\n");
+                    PrintRawW(ko ? L"[오류] 트리거 키를 지정하세요: capslock | auto | lalt | ralt | bothalt | rctrl\n"
+                                 : L"[Error] Specify trigger key: capslock | auto | lalt | ralt | bothalt | rctrl\n");
                     return 1;
                 }
-                MacInputTriggerKey tk = MacInputTriggerKey::Auto;
+                MacInputTriggerKey tk = MacInputTriggerKey::CapsLock;
                 if (!ParseMacInputTriggerKey(argv[4], tk) || tk == MacInputTriggerKey::CtrlAlt) {
-                    PrintW(ko ? L"[오류] 지원하지 않는 트리거 키 '%s' (auto | lalt | ralt | bothalt | rctrl)\n"
-                              : L"[Error] Unsupported trigger key '%s' (auto | lalt | ralt | bothalt | rctrl)\n", argv[4]);
+                    PrintW(ko ? L"[오류] 지원하지 않는 트리거 키 '%s' (capslock | auto | lalt | ralt | bothalt | rctrl)\n"
+                              : L"[Error] Unsupported trigger key '%s' (capslock | auto | lalt | ralt | bothalt | rctrl)\n", argv[4]);
                     return 1;
                 }
                 mi.specialCharsTrigger = tk;
@@ -2993,14 +3044,14 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             }
             if (act == L"trigger") {
                 if (argc < 5) {
-                    PrintRawW(ko ? L"[오류] 트리거 키를 지정하세요: auto | lalt | ralt | bothalt | rctrl | ctrlalt\n"
-                                 : L"[Error] Specify trigger key: auto | lalt | ralt | bothalt | rctrl | ctrlalt\n");
+                    PrintRawW(ko ? L"[오류] 트리거 키를 지정하세요: capslock | auto | lalt | ralt | bothalt | rctrl | ctrlalt\n"
+                                 : L"[Error] Specify trigger key: capslock | auto | lalt | ralt | bothalt | rctrl | ctrlalt\n");
                     return 1;
                 }
-                MacInputTriggerKey tk = MacInputTriggerKey::Auto;
+                MacInputTriggerKey tk = MacInputTriggerKey::CapsLock;
                 if (!ParseMacInputTriggerKey(argv[4], tk)) {
-                    PrintW(ko ? L"[오류] 지원하지 않는 트리거 키 '%s' (auto | lalt | ralt | bothalt | rctrl | ctrlalt)\n"
-                              : L"[Error] Unsupported trigger key '%s' (auto | lalt | ralt | bothalt | rctrl | ctrlalt)\n", argv[4]);
+                    PrintW(ko ? L"[오류] 지원하지 않는 트리거 키 '%s' (capslock | auto | lalt | ralt | bothalt | rctrl | ctrlalt)\n"
+                              : L"[Error] Unsupported trigger key '%s' (capslock | auto | lalt | ralt | bothalt | rctrl | ctrlalt)\n", argv[4]);
                     return 1;
                 }
                 mi.subwordTrigger = tk;
@@ -3008,6 +3059,26 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                 PrintW(ko ? L"[saeot] 서브워드 이동 트리거 키 저장 및 적용 완료: %s\n"
                           : L"[saeot] Subword navigation trigger key saved & applied: %s\n",
                        MacInputTriggerKeyToDisplayName(tk, isKr106).c_str());
+
+                // Auto-sync already-registered VS Code & JetBrains IDE bridges to match the new trigger key!
+                const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(tk, isKr106);
+                std::wstring vscNames, jbNames;
+                const int nVsc = (mi.subwordVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
+                                  mi.subwordVsCodeMode == MacSubwordVsCodeMode::KeybindingsBridge)
+                    ? SyncRegisteredVsCodeBridgesForTrigger(eff, &vscNames) : 0;
+                const int nJb = (mi.subwordJetBrainsMode == MacSubwordJetBrainsMode::KeymapBridge)
+                    ? SyncRegisteredJetBrainsBridgesForTrigger(eff, &jbNames) : 0;
+                if (nVsc > 0) {
+                    PrintW(ko ? L"  └ VS Code 계열 keybindings.json %d개 자동 동기화됨: %s\n"
+                              : L"  └ Auto-synced keybindings.json in %d VS Code editor(s): %s\n", nVsc, vscNames.c_str());
+                }
+                if (nJb > 0) {
+                    PrintW(ko ? L"  └ JetBrains IDE 키맵 %d개 자동 동기화됨 (IDE 재시작 필요): %s\n"
+                              : L"  └ Auto-synced keymap in %d JetBrains IDE(s) (restart IDE): %s\n", nJb, jbNames.c_str());
+                }
+                if (nVsc > 0 || nJb > 0) {
+                    SignalConfigSyncEvent();
+                }
                 return 0;
             }
             if (act == L"fallback") {
