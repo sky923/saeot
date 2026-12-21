@@ -9,6 +9,7 @@
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
 #include "../common/saeot_font_sub.h"
+#include "../common/saeot_mac_input.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
 #include "../common/saeot_diag.h"
@@ -28,10 +29,11 @@ namespace saeot::ui {
 enum class UiNavPage : int {
     Rendering = 0,
     FontSubstitution = 1,
-    EbdtMirrors = 2,
-    Diagnostics = 3,
-    Updates = 4,
-    General = 5
+    MacInput = 2,
+    EbdtMirrors = 3,
+    Diagnostics = 4,
+    Updates = 5,
+    General = 6
 };
 
 enum TrayVisualState {
@@ -74,6 +76,8 @@ struct TrayBackendState {
     SaeotGeneralSettings     generalSettings{};
     FontSubstitutionSettings fontSubSettings{};
     uint64_t                 fontSubRevision = 0;
+    MacInputSettings         macInputSettings{};
+    uint64_t                 macInputRevision = 0;
     std::vector<i18n::LanguageDescriptor> langList;
 
     MacOSFreeTypeEngine previewEngine;
@@ -183,6 +187,11 @@ bool ActionSaveFontSubstitution(
     const FontSubstitutionSettings& settings,
     LegacySystemFontSyncResult* outSyncResult = nullptr);
 void ReloadFontSubstitutionFromDisk(bool notifyUi = false);
+
+bool ActionSaveMacInput(const MacInputSettings& settings, bool showBalloon = true);
+bool ActionToggleMacInputSpecialChars();
+bool ActionToggleMacInputSubword();
+void ReloadMacInputFromDisk(bool notifyUi = false);
 
 void ActionChangeLanguage(const std::wstring& langCode);
 void ActionChangeUiTheme(const std::wstring& themeKey);

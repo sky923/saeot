@@ -89,6 +89,11 @@
                         <FontIcon Glyph="&#xE8AB;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="NavItemMacInput" Tag="macinput" Content="맥 키 입력 방식 지원">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE765;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="NavItemEbdt" Tag="ebdt" Content="EBDT 미러 캐시">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE74C;" />
@@ -1208,6 +1213,405 @@
                             <!-- Zero-size neutral focus sink outside ScrollViewer so cancelling/clearing a font picker never scrolls or bounces focus into another AutoSuggestBox -->
                             <ContentControl x:Name="FontSubFocusSink" Grid.Column="1" Width="0" Height="0"
                                             IsTabStop="False" UseSystemFocusVisuals="False" />
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- ================================================================ -->
+                <!-- PAGE 1C: macOS Keyboard Input Support (Special Chars + Subword)  -->
+                <!-- ================================================================ -->
+                <Grid x:Name="PageMacInput" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <ScrollViewer x:Name="ScrollMacInput" Grid.Row="0"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <Grid x:Name="MacInputContainer" Padding="24,16,24,16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MaxWidth="980" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="14" HorizontalAlignment="Stretch">
+
+                                <!-- Anti-cheat & Game Safety Banner -->
+                                <Border x:Name="MacInputSafetyBanner" CornerRadius="10" Padding="14,10" BorderThickness="1">
+                                    <Grid ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon x:Name="IconMacInputSafety" Grid.Column="0" Glyph="&#xE83D;" FontSize="15"
+                                                  VerticalAlignment="Top" Margin="0,2,0,0" />
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock x:Name="LblMacInputSafetyTitle" FontSize="13" FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" />
+                                            <TextBlock x:Name="LblMacInputSafetyDesc" FontSize="12" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Chrome-Style Connected Two-Tab Shell (Special Chars | Subword Nav) -->
+                                <Grid x:Name="MacInputChromeTabShell" RowSpacing="0">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Row 0: Chrome-Style Recessed Tab Strip -->
+                                    <Border x:Name="MacInputTabStripBg" Grid.Row="0"
+                                            CornerRadius="10,10,0,0" Padding="0"
+                                            BorderThickness="1,1,1,0"
+                                            Background="{ThemeResource SaeotTabStripBg}"
+                                            BorderBrush="{ThemeResource SaeotCardBorder}">
+                                        <Grid>
+                                            <Border x:Name="MacInputTabStripHairline" Height="1" VerticalAlignment="Bottom"
+                                                    Canvas.ZIndex="1"
+                                                    Background="{ThemeResource SaeotCardBorder}" />
+                                            <Grid x:Name="GridMacInputChromeTabs" Margin="8,8,8,0" ColumnSpacing="0"
+                                                  Canvas.ZIndex="2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <!-- Tab 0: macOS Special Character Shortcuts + Enable CheckBox -->
+                                                <Border x:Name="TabMacInputChars" Grid.Column="0" Tag="0"
+                                                        CornerRadius="9,9,0,0" BorderThickness="1,1,1,0" Padding="0"
+                                                        Tapped="OnMacInputTabBorderTapped"
+                                                        PointerEntered="OnMacInputTabPointerEntered"
+                                                        PointerExited="OnMacInputTabPointerExited">
+                                                    <Grid RowSpacing="0">
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="3" />
+                                                            <RowDefinition Height="*" />
+                                                        </Grid.RowDefinitions>
+                                                        <Border x:Name="AccentTabMacChars" Grid.Row="0" Height="3"
+                                                                CornerRadius="2" Margin="10,0,10,0" VerticalAlignment="Top" />
+                                                        <Grid x:Name="InnerTabMacChars" Grid.Row="1" Padding="10,7,10,9" ColumnSpacing="7">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <CheckBox x:Name="ChkMacCharsEnable" Grid.Column="0"
+                                                                      MinWidth="20" MinHeight="22" Width="22" Padding="0" Margin="0"
+                                                                      VerticalAlignment="Center"
+                                                                      Checked="OnMacCharsEnableChanged"
+                                                                      Unchecked="OnMacCharsEnableChanged"
+                                                                      Tapped="OnMacInputTabCheckBoxTapped" />
+                                                            <Button x:Name="BtnMacInputTabChars" Grid.Column="1"
+                                                                    Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                                                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                                    Click="OnMacInputTabCharsClick">
+                                                                <TextBlock x:Name="LblMacInputTabChars" FontSize="12.5"
+                                                                           TextWrapping="Wrap" MaxLines="2"
+                                                                           VerticalAlignment="Center" />
+                                                            </Button>
+                                                        </Grid>
+                                                    </Grid>
+                                                </Border>
+
+                                                <!-- Subtle Divider between Tab 0 and Tab 1 -->
+                                                <Border x:Name="SepMacInputTab01" Grid.Column="1" Width="1" Height="18"
+                                                        VerticalAlignment="Center" Margin="2,2,2,2"
+                                                        Background="{ThemeResource SaeotCardBorder}" />
+
+                                                <!-- Tab 1: macOS Subword Cursor Navigation + Enable CheckBox -->
+                                                <Border x:Name="TabMacInputSubword" Grid.Column="2" Tag="1"
+                                                        CornerRadius="9,9,0,0" BorderThickness="1,1,1,0" Padding="0"
+                                                        Tapped="OnMacInputTabBorderTapped"
+                                                        PointerEntered="OnMacInputTabPointerEntered"
+                                                        PointerExited="OnMacInputTabPointerExited">
+                                                    <Grid RowSpacing="0">
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="3" />
+                                                            <RowDefinition Height="*" />
+                                                        </Grid.RowDefinitions>
+                                                        <Border x:Name="AccentTabMacSubword" Grid.Row="0" Height="3"
+                                                                CornerRadius="2" Margin="10,0,10,0" VerticalAlignment="Top" />
+                                                        <Grid x:Name="InnerTabMacSubword" Grid.Row="1" Padding="10,7,10,9" ColumnSpacing="7">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <CheckBox x:Name="ChkMacSubwordEnable" Grid.Column="0"
+                                                                      MinWidth="20" MinHeight="22" Width="22" Padding="0" Margin="0"
+                                                                      VerticalAlignment="Center"
+                                                                      Checked="OnMacSubwordEnableChanged"
+                                                                      Unchecked="OnMacSubwordEnableChanged"
+                                                                      Tapped="OnMacInputTabCheckBoxTapped" />
+                                                            <Button x:Name="BtnMacInputTabSubword" Grid.Column="1"
+                                                                    Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                                                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                                    Click="OnMacInputTabSubwordClick">
+                                                                <TextBlock x:Name="LblMacInputTabSubword" FontSize="12.5"
+                                                                           TextWrapping="Wrap" MaxLines="2"
+                                                                           VerticalAlignment="Center" />
+                                                            </Button>
+                                                        </Grid>
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Row 1: Connected Page Frame -->
+                                    <Border x:Name="MacInputConnectedPageFrame" Grid.Row="1"
+                                            CornerRadius="0,0,10,10" Padding="18,16,18,18"
+                                            BorderThickness="1,0,1,1"
+                                            Background="{ThemeResource SaeotCardBackground}"
+                                            BorderBrush="{ThemeResource SaeotCardBorder}">
+                                        <StackPanel Spacing="14">
+
+                                            <!-- ======================================================== -->
+                                            <!-- SUB-TAB 0: macOS Special Character Shortcuts (94 items)  -->
+                                            <!-- ======================================================== -->
+                                            <StackPanel x:Name="PanelMacInputCharsTab" Spacing="14" Visibility="Visible">
+                                                <StackPanel Spacing="4">
+                                                    <TextBlock x:Name="LblMacCharsTitle" FontSize="14.5" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="LblMacCharsDesc" FontSize="12" TextWrapping="Wrap"
+                                                               Foreground="{ThemeResource SaeotMutedText}" />
+                                                </StackPanel>
+
+                                                <!-- Trigger Key Selection & Keyboard Detection Card -->
+                                                <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotSubtleSurface}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <StackPanel Spacing="10">
+                                                        <Grid x:Name="GridMacCharsTriggerRow" ColumnSpacing="14" RowSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition x:Name="ColMacCharsTriggerRight" Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Grid.RowDefinitions>
+                                                                <RowDefinition Height="Auto" />
+                                                                <RowDefinition Height="Auto" />
+                                                            </Grid.RowDefinitions>
+                                                            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="5">
+                                                                <TextBlock x:Name="LblMacCharsTrigger" FontSize="12.5" FontWeight="SemiBold"
+                                                                           TextWrapping="Wrap" />
+                                                                <ComboBox x:Name="ComboMacCharsTrigger" HorizontalAlignment="Stretch"
+                                                                          SelectionChanged="OnMacCharsTriggerChanged" />
+                                                            </StackPanel>
+                                                            <Border x:Name="BadgeMacCharsKbDetect" Grid.Row="0" Grid.Column="1"
+                                                                    CornerRadius="7" Padding="11,8" BorderThickness="1"
+                                                                    VerticalAlignment="Bottom">
+                                                                <TextBlock x:Name="LblMacCharsKbDetect" FontSize="11.5" TextWrapping="Wrap" />
+                                                            </Border>
+                                                        </Grid>
+                                                        <TextBlock x:Name="LblMacCharsDeadKeyNote" FontSize="11.5" TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- Excluded Programs Card (Special Chars) -->
+                                                <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotSubtleSurface}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <StackPanel Spacing="8">
+                                                        <StackPanel Spacing="2">
+                                                            <TextBlock x:Name="LblMacCharsExclTitle" FontSize="13" FontWeight="SemiBold"
+                                                                       TextWrapping="Wrap" />
+                                                            <TextBlock x:Name="LblMacCharsExclDesc" FontSize="11.5" TextWrapping="Wrap"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </StackPanel>
+                                                        <Grid ColumnSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBox x:Name="TxtMacCharsExclAdd" Grid.Column="0"
+                                                                     KeyDown="OnMacCharsExclKeyDown" />
+                                                            <Button x:Name="BtnMacCharsExclAdd" Grid.Column="1"
+                                                                    Padding="14,6" Click="OnMacCharsExclAddClick" />
+                                                        </Grid>
+                                                        <local:WrapPanel x:Name="WrapMacCharsExclChips" HorizontalSpacing="6" VerticalSpacing="6" />
+                                                        <TextBlock x:Name="LblMacCharsExclEmpty" FontSize="11.5" TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- Complete 94 macOS Special Character Shortcut List -->
+                                                <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotSubtleSurface}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <StackPanel Spacing="10">
+                                                        <StackPanel Spacing="2">
+                                                            <TextBlock x:Name="LblMacShortcutListTitle" FontSize="13.5" FontWeight="SemiBold"
+                                                                       TextWrapping="Wrap" />
+                                                            <TextBlock x:Name="LblMacShortcutListCount" FontSize="11.5" TextWrapping="Wrap"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </StackPanel>
+
+                                                        <Grid x:Name="GridMacShortcutToolbar" ColumnSpacing="8" RowSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition x:Name="ColMacShortcutBtns" Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Grid.RowDefinitions>
+                                                                <RowDefinition Height="Auto" />
+                                                                <RowDefinition Height="Auto" />
+                                                            </Grid.RowDefinitions>
+                                                            <TextBox x:Name="TxtMacShortcutSearch" Grid.Row="0" Grid.Column="0"
+                                                                     TextChanged="OnMacShortcutSearchChanged" />
+                                                            <StackPanel x:Name="PanelMacShortcutBulkBtns" Grid.Row="0" Grid.Column="1"
+                                                                        Orientation="Horizontal" Spacing="6">
+                                                                <Button x:Name="BtnMacShortcutsEnableAll" Padding="11,6"
+                                                                        Click="OnMacShortcutsEnableAllClick" />
+                                                                <Button x:Name="BtnMacShortcutsDisableAll" Padding="11,6"
+                                                                        Click="OnMacShortcutsDisableAllClick" />
+                                                            </StackPanel>
+                                                        </Grid>
+
+                                                        <TextBlock x:Name="LblMacShortcutNoMatch" FontSize="12" TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource SaeotMutedText}"
+                                                                   Visibility="Collapsed" />
+
+                                                        <StackPanel x:Name="PanelMacLayer1" Spacing="8">
+                                                            <TextBlock x:Name="LblMacLayer1Hdr" FontSize="12.5" FontWeight="SemiBold"
+                                                                       TextWrapping="Wrap" />
+                                                            <local:WrapPanel x:Name="WrapMacShortcutsLayer1"
+                                                                             HorizontalSpacing="8" VerticalSpacing="8" />
+                                                        </StackPanel>
+
+                                                        <Border x:Name="SepMacLayers" Height="1" Background="{ThemeResource SaeotCardBorder}" />
+
+                                                        <StackPanel x:Name="PanelMacLayer2" Spacing="8">
+                                                            <TextBlock x:Name="LblMacLayer2Hdr" FontSize="12.5" FontWeight="SemiBold"
+                                                                       TextWrapping="Wrap" />
+                                                            <local:WrapPanel x:Name="WrapMacShortcutsLayer2"
+                                                                             HorizontalSpacing="8" VerticalSpacing="8" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                            </StackPanel>
+
+                                            <!-- ======================================================== -->
+                                            <!-- SUB-TAB 1: macOS Subword (CamelCase + Symbol) Navigation -->
+                                            <!-- ======================================================== -->
+                                            <StackPanel x:Name="PanelMacInputSubwordTab" Spacing="14" Visibility="Collapsed">
+                                                <StackPanel Spacing="4">
+                                                    <TextBlock x:Name="LblMacSubwordTitle" FontSize="14.5" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="LblMacSubwordDesc" FontSize="12" TextWrapping="Wrap"
+                                                               Foreground="{ThemeResource SaeotMutedText}" />
+                                                </StackPanel>
+
+                                                <!-- Trigger Key & UIA-Unavailable Fallback Policy Card -->
+                                                <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotSubtleSurface}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <StackPanel Spacing="12">
+                                                        <Grid x:Name="GridMacSubwordOptions" ColumnSpacing="16" RowSpacing="12">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition x:Name="ColMacSubwordRight" Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Grid.RowDefinitions>
+                                                                <RowDefinition Height="Auto" />
+                                                                <RowDefinition Height="Auto" />
+                                                            </Grid.RowDefinitions>
+
+                                                            <StackPanel x:Name="FieldMacSubwordTrigger" Grid.Row="0" Grid.Column="0" Spacing="5">
+                                                                <TextBlock x:Name="LblMacSubwordTrigger" FontSize="12.5" FontWeight="SemiBold"
+                                                                           TextWrapping="Wrap" />
+                                                                <ComboBox x:Name="ComboMacSubwordTrigger" HorizontalAlignment="Stretch"
+                                                                          SelectionChanged="OnMacSubwordTriggerChanged" />
+                                                                <Border x:Name="BadgeMacSubwordKbDetect" CornerRadius="7" Padding="10,6" BorderThickness="1"
+                                                                        Margin="0,3,0,0">
+                                                                    <TextBlock x:Name="LblMacSubwordKbDetect" FontSize="11.5" TextWrapping="Wrap" />
+                                                                </Border>
+                                                            </StackPanel>
+
+                                                            <StackPanel x:Name="FieldMacSubwordFallback" Grid.Row="0" Grid.Column="1" Spacing="5">
+                                                                <TextBlock x:Name="LblMacSubwordFallback" FontSize="12.5" FontWeight="SemiBold"
+                                                                           TextWrapping="Wrap" />
+                                                                <ComboBox x:Name="ComboMacSubwordFallback" HorizontalAlignment="Stretch"
+                                                                          SelectionChanged="OnMacSubwordFallbackChanged" />
+                                                                <TextBlock x:Name="LblMacSubwordFallbackDesc" FontSize="11.5" TextWrapping="Wrap"
+                                                                           Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,0" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- Interactive CamelCase + Symbol Boundary Test Card -->
+                                                <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotSubtleSurface}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <StackPanel Spacing="6">
+                                                        <TextBlock x:Name="LblMacSubwordExampleTitle" FontSize="13" FontWeight="SemiBold"
+                                                                   TextWrapping="Wrap" />
+                                                        <TextBlock x:Name="LblMacSubwordExampleStops" FontSize="11.5" FontFamily="Consolas"
+                                                                   TextWrapping="Wrap" Foreground="{ThemeResource SaeotMutedText}" />
+                                                        <TextBox x:Name="TxtMacSubwordSandbox" FontFamily="Consolas" FontSize="13.5" />
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- Excluded Programs Card (Subword Navigation) -->
+                                                <Border CornerRadius="8" Padding="14,12" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotSubtleSurface}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <StackPanel Spacing="8">
+                                                        <StackPanel Spacing="2">
+                                                            <TextBlock x:Name="LblMacSubwordExclTitle" FontSize="13" FontWeight="SemiBold"
+                                                                       TextWrapping="Wrap" />
+                                                            <TextBlock x:Name="LblMacSubwordExclDesc" FontSize="11.5" TextWrapping="Wrap"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </StackPanel>
+                                                        <Grid ColumnSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBox x:Name="TxtMacSubwordExclAdd" Grid.Column="0"
+                                                                     KeyDown="OnMacSubwordExclKeyDown" />
+                                                            <Button x:Name="BtnMacSubwordExclAdd" Grid.Column="1"
+                                                                    Padding="14,6" Click="OnMacSubwordExclAddClick" />
+                                                        </Grid>
+                                                        <local:WrapPanel x:Name="WrapMacSubwordExclChips" HorizontalSpacing="6" VerticalSpacing="6" />
+                                                        <TextBlock x:Name="LblMacSubwordExclEmpty" FontSize="11.5" TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </ScrollViewer>
+
+                    <!-- Sticky Bottom Action Bar for macOS Keyboard Input -->
+                    <Border x:Name="MacInputBottomBar" Grid.Row="1" Padding="24,12" BorderThickness="0,1,0,0"
+                            BorderBrush="{ThemeResource SaeotCardBorder}"
+                            Background="{ThemeResource SaeotCardBackground}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MaxWidth="980" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid x:Name="GridMacInputBottomActions" Grid.Column="0" ColumnSpacing="14" RowSpacing="8"
+                                  HorizontalAlignment="Stretch">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition x:Name="ColMacInputBottomRight" Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock x:Name="LblMacInputSaveStatus" Grid.Row="0" Grid.Column="0"
+                                           FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                <Button x:Name="BtnMacInputSaveApply" Grid.Row="0" Grid.Column="1"
+                                        Padding="16,7" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Click="OnMacInputSaveApplyClick" />
+                            </Grid>
                         </Grid>
                     </Border>
                 </Grid>
