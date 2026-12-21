@@ -523,7 +523,7 @@ void PrintFontSubStatusReport(const FontSubstitutionSettings& fs, bool includeHe
         PrintRawW(i18n::Tr("cli.fontsub.cycle_ok"));
     }
 
-    PrintRawW(i18n::TrFmt("cli.fontsub.rules_hdr", fs.rules.size()));
+    PrintRawW(i18n::TrFmt("cli.fontsub.rules_hdr", (fs.enabled && fs.rulesEnabled) ? onLbl.c_str() : offLbl.c_str(), fs.rules.size()));
     if (fs.rules.empty()) {
         PrintRawW(i18n::Tr("cli.fontsub.rules_empty"));
     } else {
@@ -1941,15 +1941,47 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         }
         if (sub == L"on" || sub == L"enable" || sub == L"1" || sub == L"true") {
             fs.enabled = true;
+            if (!fs.HasAnyCategoryEnabled()) {
+                fs.rulesEnabled = true;
+            }
             ApplyAndBroadcastFontSub(fs);
             PrintRawW(i18n::Tr("cli.fontsub.saved_on"));
             return 0;
         }
         if (sub == L"off" || sub == L"disable" || sub == L"0" || sub == L"false") {
             fs.enabled = false;
+            fs.rulesEnabled = false;
+            fs.winUi.enabled = false;
+            fs.commonStyleEnabled = false;
             ApplyAndBroadcastFontSub(fs);
             PrintRawW(i18n::Tr("cli.fontsub.saved_off"));
             return 0;
+        }
+        if (sub == L"rules" || sub == L"rule") {
+            if (argc < 4) {
+                PrintFontSubStatusReport(fs);
+                return 0;
+            }
+            std::wstring rsub = argv[3];
+            std::transform(rsub.begin(), rsub.end(), rsub.begin(), [](wchar_t c) {
+                return static_cast<wchar_t>(std::towlower(c));
+            });
+            if (rsub == L"on" || rsub == L"enable" || rsub == L"1" || rsub == L"true") {
+                fs.rulesEnabled = true;
+                fs.enabled = fs.HasAnyCategoryEnabled();
+                ApplyAndBroadcastFontSub(fs);
+                PrintRawW(i18n::TrFmt("cli.fontsub.rules_toggled", i18n::Tr("cli.fontsub.on_label").c_str()));
+                return 0;
+            }
+            if (rsub == L"off" || rsub == L"disable" || rsub == L"0" || rsub == L"false") {
+                fs.rulesEnabled = false;
+                fs.enabled = fs.HasAnyCategoryEnabled();
+                ApplyAndBroadcastFontSub(fs);
+                PrintRawW(i18n::TrFmt("cli.fontsub.rules_toggled", i18n::Tr("cli.fontsub.off_label").c_str()));
+                return 0;
+            }
+            PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+            return 1;
         }
         if (sub == L"winui" || sub == L"windows-ui" || sub == L"sysui" || sub == L"system-ui") {
             if (argc < 4) {
@@ -1962,12 +1994,14 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             });
             if (wsub == L"on" || wsub == L"enable" || wsub == L"1" || wsub == L"true") {
                 fs.winUi.enabled = true;
+                fs.enabled = fs.HasAnyCategoryEnabled();
                 ApplyAndBroadcastFontSub(fs);
                 PrintRawW(i18n::TrFmt("cli.fontsub.winui_toggled", i18n::Tr("cli.fontsub.on_label").c_str()));
                 return 0;
             }
             if (wsub == L"off" || wsub == L"disable" || wsub == L"0" || wsub == L"false") {
                 fs.winUi.enabled = false;
+                fs.enabled = fs.HasAnyCategoryEnabled();
                 ApplyAndBroadcastFontSub(fs);
                 PrintRawW(i18n::TrFmt("cli.fontsub.winui_toggled", i18n::Tr("cli.fontsub.off_label").c_str()));
                 return 0;
@@ -2053,12 +2087,14 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             });
             if (csub == L"on" || csub == L"enable" || csub == L"1" || csub == L"true") {
                 fs.commonStyleEnabled = true;
+                fs.enabled = fs.HasAnyCategoryEnabled();
                 ApplyAndBroadcastFontSub(fs);
                 PrintRawW(i18n::TrFmt("cli.fontsub.common_toggled", i18n::Tr("cli.fontsub.on_label").c_str()));
                 return 0;
             }
             if (csub == L"off" || csub == L"disable" || csub == L"0" || csub == L"false") {
                 fs.commonStyleEnabled = false;
+                fs.enabled = fs.HasAnyCategoryEnabled();
                 ApplyAndBroadcastFontSub(fs);
                 PrintRawW(i18n::TrFmt("cli.fontsub.common_toggled", i18n::Tr("cli.fontsub.off_label").c_str()));
                 return 0;

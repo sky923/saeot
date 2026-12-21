@@ -99,6 +99,7 @@ gui.fontsub.common.serif=Serif (Roman / Editorial)
 gui.fontsub.common.mono=Fixed-width (Monospace / Code)
 gui.fontsub.rules.title=Font Group Replacement Rules (1st Priority · Highest)
 gui.fontsub.rules.desc=Map one or more source fonts to a single replacement target font. Always takes highest priority; if the target font is empty or unregistered, those source fonts keep system defaults.
+gui.fontsub.rules.enable=Enable Font Group Replacement Rules
 gui.fontsub.rules.add_row=+ Add Rule
 gui.fontsub.rules.empty=No custom font replacement rules yet. Click [+ Add Rule] in the top corner to create one.
 gui.fontsub.row.sources=Source Fonts

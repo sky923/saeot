@@ -7080,6 +7080,67 @@ static void TestFontSubstitution() {
 
                     CHECK(rtOk && legOk,
                           "INI persistence round-trips FallbackToSystemDefault & RegionFallbacks (legacy rules default to true)");
+
+                    // 8B-2: Independent per-tab RulesEnabled toggle (INI round-trip, legacy migration, priority & runtime isolation)
+                    {
+                        FontSubstitutionSettings ind{};
+                        ind.enabled = true;
+                        ind.rulesEnabled = false;
+                        ind.winUi.enabled = true;
+                        ind.winUi.At(WinUiFontComponent::Caption) = L"Arial";
+                        ind.commonStyleEnabled = true;
+                        ind.sansSerifFont = L"Georgia";
+                        ind.rules.push_back({ { L"Arial" }, L"Consolas" });
+
+                        const std::wstring indIni = std::wstring(tmpDir) + L"saeot_ind_rules_" + std::to_wstring(pid) + L".ini";
+                        FontSubstitutionSettings indLoaded{};
+                        const bool indRt =
+                            SaveFontSubstitutionSettings(ind, &indIni) &&
+                            LoadFontSubstitutionSettings(indLoaded, &indIni) &&
+                            (indLoaded == ind) &&
+                            !indLoaded.rulesEnabled &&
+                            indLoaded.winUi.enabled &&
+                            indLoaded.commonStyleEnabled;
+                        DeleteFileW(indIni.c_str());
+
+                        // When rulesEnabled == false, Tier-1 rule (Arial -> Consolas) MUST NOT substitute Arial
+                        // and MUST NOT override Tier-2 WinUI Caption (Arial) in AnalyzeFontSubstitutionPriorities!
+                        std::wstring subArialOff, subCapOff;
+                        const bool resolvedArialOff = ResolveFontSubstitutionFromSettings(ind, L"Arial", 0u, subArialOff);
+                        const bool capResolvedOff   = ResolveWinUiComponentFontFromSettings(ind, WinUiFontComponent::Caption, L"Segoe UI", subCapOff);
+                        const auto prOff            = AnalyzeFontSubstitutionPriorities(ind);
+                        const bool noOverrideWhenOff =
+                            (!resolvedArialOff || AreSameFontFamilyByAlias(subArialOff, L"Georgia")) &&
+                            capResolvedOff && AreSameFontFamilyByAlias(subCapOff, L"Arial") &&
+                            prOff.winUi[static_cast<size_t>(WinUiFontComponent::Caption)].adjustments.empty();
+
+                        // When rulesEnabled == true, Tier-1 rule (Arial -> Consolas) MUST override Arial & WinUI Caption!
+                        ind.rulesEnabled = true;
+                        std::wstring subArialOn, subCapOn;
+                        const bool resolvedArialOn = ResolveFontSubstitutionFromSettings(ind, L"Arial", 0u, subArialOn);
+                        const bool capResolvedOn   = ResolveWinUiComponentFontFromSettings(ind, WinUiFontComponent::Caption, L"Segoe UI", subCapOn);
+                        const auto prOn            = AnalyzeFontSubstitutionPriorities(ind);
+                        const bool overridesWhenOn =
+                            resolvedArialOn && AreSameFontFamilyByAlias(subArialOn, L"Consolas") &&
+                            capResolvedOn && AreSameFontFamilyByAlias(subCapOn, L"Consolas") &&
+                            !prOn.winUi[static_cast<size_t>(WinUiFontComponent::Caption)].adjustments.empty();
+
+                        // Legacy INI without RulesEnabled= (Enabled=1, RuleCount=0 -> rulesEnabled=false; Enabled=1, RuleCount=1 -> true)
+                        const std::wstring legEmptyIni = std::wstring(tmpDir) + L"saeot_leg_empty_" + std::to_wstring(pid) + L".ini";
+                        {
+                            std::ofstream ofs(legEmptyIni, std::ios::binary | std::ios::trunc);
+                            ofs << "[General]\r\nEnabled=1\r\nCommonStyleEnabled=1\r\nRuleCount=0\r\n\r\n[WindowsUI]\r\nEnabled=1\r\n";
+                        }
+                        FontSubstitutionSettings legEmptyLoaded{};
+                        const bool legEmptyOk = LoadFontSubstitutionSettings(legEmptyLoaded, &legEmptyIni) &&
+                                                legEmptyLoaded.enabled && !legEmptyLoaded.rulesEnabled &&
+                                                legEmptyLoaded.winUi.enabled && legEmptyLoaded.commonStyleEnabled &&
+                                                legLoaded.rulesEnabled;
+                        DeleteFileW(legEmptyIni.c_str());
+
+                        CHECK(indRt && noOverrideWhenOff && overridesWhenOn && legEmptyOk,
+                              "Per-tab RulesEnabled toggles Tier-1 isolation, INI round-trip & legacy migration cleanly");
+                    }
                 }
 
                 // 8C: Tier-3 Common Style script-compatibility guard prevents poisoning Japanese/Chinese fonts

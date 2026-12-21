@@ -1579,6 +1579,9 @@ bool ActionSaveFontSubstitution(
                         areaText.c_str()),
             NIIF_WARNING);
     } else if (settings.enabled) {
+        const std::wstring rulesStr = settings.rulesEnabled
+            ? i18n::Tr("gui.toggle.on")
+            : i18n::Tr("gui.toggle.off");
         const std::wstring winUiStr = settings.winUi.enabled
             ? i18n::Tr("gui.toggle.on")
             : i18n::Tr("gui.toggle.off");
@@ -1587,7 +1590,8 @@ bool ActionSaveFontSubstitution(
             : i18n::Tr("gui.toggle.off");
         ShowTrayBalloon(
             i18n::Tr("balloon.fontsub_saved.title"),
-            i18n::TrFmt("balloon.fontsub_saved.msg_on_v2", winUiStr.c_str(), commonStr.c_str(), settings.rules.size()),
+            i18n::TrFmt("balloon.fontsub_saved.msg_on_v3",
+                        rulesStr.c_str(), settings.rules.size(), winUiStr.c_str(), commonStr.c_str()),
             NIIF_INFO);
     } else {
         ShowTrayBalloon(

@@ -562,94 +562,223 @@
                                     </StackPanel>
                                 </Border>
 
-                                <!-- Three-Tab Segmented Switcher in Priority Order: 1st Rules | 2nd Windows UI | 3rd Common Style -->
-                                <Border x:Name="FontSubTabBar" CornerRadius="10" Padding="5" BorderThickness="1"
-                                        Background="{ThemeResource SaeotCardBackground}"
-                                        BorderBrush="{ThemeResource SaeotCardBorder}">
-                                    <Grid ColumnSpacing="6">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button x:Name="BtnFontSubTabRules" Grid.Column="0" HorizontalAlignment="Stretch"
-                                                Padding="10,8" CornerRadius="7" BorderThickness="1"
-                                                Click="OnFontSubTabRulesClick" />
-                                        <Button x:Name="BtnFontSubTabWinUi" Grid.Column="1" HorizontalAlignment="Stretch"
-                                                Padding="10,8" CornerRadius="7" BorderThickness="1"
-                                                Click="OnFontSubTabWinUiClick" />
-                                        <Button x:Name="BtnFontSubTabCommon" Grid.Column="2" HorizontalAlignment="Stretch"
-                                                Padding="10,8" CornerRadius="7" BorderThickness="1"
-                                                Click="OnFontSubTabCommonClick" />
-                                    </Grid>
-                                </Border>
+                                <!-- Chrome-Style Connected Three-Tab Shell (1st Rules | 2nd Windows UI | 3rd Common Style) -->
+                                <Grid x:Name="FontSubChromeTabShell" RowSpacing="0">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
 
-                                <!-- ============================================================ -->
-                                <!-- SUB-TAB 1 (1st Priority): Font Group Replacement Rules       -->
-                                <!-- ============================================================ -->
-                                <StackPanel x:Name="PanelFontSubRulesTab" Spacing="14" Visibility="Visible">
-                                    <Border Style="{StaticResource SaeotCardStyle}">
-                                        <StackPanel Spacing="12">
-                                            <Grid x:Name="GridFontSubRulesHdr" ColumnSpacing="12" RowSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition x:Name="ColFontSubRulesHdrRight" Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <Grid.RowDefinitions>
-                                                    <RowDefinition Height="Auto" />
-                                                    <RowDefinition Height="Auto" />
-                                                </Grid.RowDefinitions>
-                                                <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3">
-                                                    <TextBlock x:Name="LblFontSubRulesTitle" Text="폰트군 별 대체 규칙 (1순위 · 최우선)"
-                                                               FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                    <TextBlock x:Name="LblFontSubRulesDesc" FontSize="12" TextWrapping="Wrap"
-                                                               Foreground="{ThemeResource SaeotMutedText}" />
-                                                </StackPanel>
-                                                <Button x:Name="BtnAddFontSubRule" Grid.Row="0" Grid.Column="1"
-                                                        Padding="12,6" VerticalAlignment="Top" HorizontalAlignment="Left"
-                                                        Click="OnAddFontSubRuleClick" />
-                                            </Grid>
+                                    <!-- Row 0: Chrome-Style Recessed Tab Strip (active tab sits over 1px bottom hairline for a true 0px Chrome weld!) -->
+                                    <Border x:Name="FontSubTabStripBg" Grid.Row="0"
+                                            CornerRadius="10,10,0,0" Padding="0"
+                                            BorderThickness="1,1,1,0"
+                                            Background="{ThemeResource SaeotTabStripBg}"
+                                            BorderBrush="{ThemeResource SaeotCardBorder}">
+                                        <Grid>
+                                            <Border x:Name="TabStripBottomHairline" Height="1" VerticalAlignment="Bottom"
+                                                    Canvas.ZIndex="1"
+                                                    Background="{ThemeResource SaeotCardBorder}" />
+                                            <Grid x:Name="GridFontSubChromeTabs" Margin="8,8,8,0" ColumnSpacing="0"
+                                                  Canvas.ZIndex="2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
 
-                                            <Border x:Name="FontSubEmptyBorder" CornerRadius="8" Padding="16,20" BorderThickness="1"
-                                                    Background="{ThemeResource SaeotSubtleSurface}"
-                                                    BorderBrush="{ThemeResource SaeotCardBorder}">
-                                                <TextBlock x:Name="LblFontSubRulesEmpty" FontSize="12.5" TextWrapping="Wrap"
-                                                           HorizontalAlignment="Center" TextAlignment="Center"
-                                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                            <!-- Tab 1 (1st Priority): Font Group Replacement Rules + Enable CheckBox -->
+                                            <Border x:Name="TabFontSubRules" Grid.Column="0" Tag="0"
+                                                    CornerRadius="9,9,0,0" BorderThickness="1,1,1,0" Padding="0"
+                                                    Tapped="OnFontSubTabBorderTapped"
+                                                    PointerEntered="OnFontSubTabPointerEntered"
+                                                    PointerExited="OnFontSubTabPointerExited">
+                                                <Grid RowSpacing="0">
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="3" />
+                                                        <RowDefinition Height="*" />
+                                                    </Grid.RowDefinitions>
+                                                    <Border x:Name="AccentTabRules" Grid.Row="0" Height="3"
+                                                            CornerRadius="2" Margin="10,0,10,0" VerticalAlignment="Top" />
+                                                    <Grid x:Name="InnerTabRules" Grid.Row="1" Padding="10,7,10,9" ColumnSpacing="7">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <CheckBox x:Name="ChkRulesFontEnable" Grid.Column="0"
+                                                                  MinWidth="20" MinHeight="22" Width="22" Padding="0" Margin="0"
+                                                                  VerticalAlignment="Center"
+                                                                  Checked="OnRulesFontEnableChanged"
+                                                                  Unchecked="OnRulesFontEnableChanged"
+                                                                  Tapped="OnFontSubTabCheckBoxTapped" />
+                                                        <Button x:Name="BtnFontSubTabRules" Grid.Column="1"
+                                                                Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                                Click="OnFontSubTabRulesClick">
+                                                            <TextBlock x:Name="LblFontSubTabRules" FontSize="12.5"
+                                                                       TextWrapping="Wrap" MaxLines="2"
+                                                                       VerticalAlignment="Center" />
+                                                        </Button>
+                                                    </Grid>
+                                                </Grid>
                                             </Border>
 
-                                            <ListView x:Name="ListFontSubRules" SelectionMode="None"
-                                                      IsItemClickEnabled="False" Visibility="Collapsed">
-                                                <ListView.ItemContainerStyle>
-                                                    <Style TargetType="ListViewItem">
-                                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                                        <Setter Property="Padding" Value="0,0,0,10" />
-                                                        <Setter Property="Margin" Value="0" />
-                                                        <Setter Property="MinHeight" Value="0" />
-                                                        <Setter Property="IsTabStop" Value="False" />
-                                                    </Style>
-                                                </ListView.ItemContainerStyle>
-                                            </ListView>
-                                        </StackPanel>
+                                            <!-- Chrome Divider 0-1 (visible only when neither Tab 0 nor Tab 1 is active) -->
+                                            <Border x:Name="SepFontSubTab01" Grid.Column="1" Width="1" Height="18"
+                                                    VerticalAlignment="Center" Margin="2,2,2,2"
+                                                    Background="{ThemeResource SaeotCardBorder}" />
+
+                                            <!-- Tab 2 (2nd Priority): Windows UI System Font Replacement + Enable CheckBox -->
+                                            <Border x:Name="TabFontSubWinUi" Grid.Column="2" Tag="1"
+                                                    CornerRadius="9,9,0,0" BorderThickness="1,1,1,0" Padding="0"
+                                                    Tapped="OnFontSubTabBorderTapped"
+                                                    PointerEntered="OnFontSubTabPointerEntered"
+                                                    PointerExited="OnFontSubTabPointerExited">
+                                                <Grid RowSpacing="0">
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="3" />
+                                                        <RowDefinition Height="*" />
+                                                    </Grid.RowDefinitions>
+                                                    <Border x:Name="AccentTabWinUi" Grid.Row="0" Height="3"
+                                                            CornerRadius="2" Margin="10,0,10,0" VerticalAlignment="Top" />
+                                                    <Grid x:Name="InnerTabWinUi" Grid.Row="1" Padding="10,7,10,9" ColumnSpacing="7">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <CheckBox x:Name="ChkWinUiFontEnable" Grid.Column="0"
+                                                                  MinWidth="20" MinHeight="22" Width="22" Padding="0" Margin="0"
+                                                                  VerticalAlignment="Center"
+                                                                  Checked="OnWinUiFontEnableChanged"
+                                                                  Unchecked="OnWinUiFontEnableChanged"
+                                                                  Tapped="OnFontSubTabCheckBoxTapped" />
+                                                        <Button x:Name="BtnFontSubTabWinUi" Grid.Column="1"
+                                                                Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                                Click="OnFontSubTabWinUiClick">
+                                                            <TextBlock x:Name="LblFontSubTabWinUi" FontSize="12.5"
+                                                                       TextWrapping="Wrap" MaxLines="2"
+                                                                       VerticalAlignment="Center" />
+                                                        </Button>
+                                                    </Grid>
+                                                </Grid>
+                                            </Border>
+
+                                            <!-- Chrome Divider 1-2 (visible only when neither Tab 1 nor Tab 2 is active) -->
+                                            <Border x:Name="SepFontSubTab12" Grid.Column="3" Width="1" Height="18"
+                                                    VerticalAlignment="Center" Margin="2,2,2,2"
+                                                    Background="{ThemeResource SaeotCardBorder}" />
+
+                                            <!-- Tab 3 (3rd Priority): Common Style Representative Fonts + Enable CheckBox -->
+                                            <Border x:Name="TabFontSubCommon" Grid.Column="4" Tag="2"
+                                                    CornerRadius="9,9,0,0" BorderThickness="1,1,1,0" Padding="0"
+                                                    Tapped="OnFontSubTabBorderTapped"
+                                                    PointerEntered="OnFontSubTabPointerEntered"
+                                                    PointerExited="OnFontSubTabPointerExited">
+                                                <Grid RowSpacing="0">
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="3" />
+                                                        <RowDefinition Height="*" />
+                                                    </Grid.RowDefinitions>
+                                                    <Border x:Name="AccentTabCommon" Grid.Row="0" Height="3"
+                                                            CornerRadius="2" Margin="10,0,10,0" VerticalAlignment="Top" />
+                                                    <Grid x:Name="InnerTabCommon" Grid.Row="1" Padding="10,7,10,9" ColumnSpacing="7">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <CheckBox x:Name="ChkCommonStyleEnable" Grid.Column="0"
+                                                                  MinWidth="20" MinHeight="22" Width="22" Padding="0" Margin="0"
+                                                                  VerticalAlignment="Center"
+                                                                  Checked="OnCommonStyleEnableChanged"
+                                                                  Unchecked="OnCommonStyleEnableChanged"
+                                                                  Tapped="OnFontSubTabCheckBoxTapped" />
+                                                        <Button x:Name="BtnFontSubTabCommon" Grid.Column="1"
+                                                                Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                                Click="OnFontSubTabCommonClick">
+                                                            <TextBlock x:Name="LblFontSubTabCommon" FontSize="12.5"
+                                                                       TextWrapping="Wrap" MaxLines="2"
+                                                                       VerticalAlignment="Center" />
+                                                        </Button>
+                                                    </Grid>
+                                                </Grid>
+                                            </Border>
+                                        </Grid>
+                                        </Grid>
                                     </Border>
-                                </StackPanel>
 
-                                <!-- ============================================================ -->
-                                <!-- SUB-TAB 2 (2nd Priority): Windows UI System Font Replacement -->
-                                <!-- ============================================================ -->
-                                <StackPanel x:Name="PanelFontSubWinUiTab" Spacing="14" Visibility="Collapsed">
+                                    <!-- Row 1: Connected Active Tab Page Container (0px top border — TabStripBottomHairline draws the border only under inactive tabs!) -->
+                                    <Border x:Name="FontSubConnectedPageFrame" Grid.Row="1"
+                                            Background="{ThemeResource SaeotCardBackground}"
+                                            BorderBrush="{ThemeResource SaeotCardBorder}"
+                                            BorderThickness="1,0,1,1"
+                                            CornerRadius="0,0,10,10"
+                                            Padding="18,16,18,18">
+                                        <Grid>
+                                            <!-- ============================================================ -->
+                                            <!-- SUB-TAB 1 (1st Priority): Font Group Replacement Rules       -->
+                                            <!-- ============================================================ -->
+                                            <StackPanel x:Name="PanelFontSubRulesTab" Spacing="12" Visibility="Visible">
+                                                <Grid x:Name="GridFontSubRulesHdr" ColumnSpacing="12" RowSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition x:Name="ColFontSubRulesHdrRight" Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto" />
+                                                        <RowDefinition Height="Auto" />
+                                                    </Grid.RowDefinitions>
+                                                    <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3">
+                                                        <TextBlock x:Name="LblFontSubRulesTitle" Text="폰트군 별 대체 규칙 (1순위 · 최우선)"
+                                                                   FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                        <TextBlock x:Name="LblFontSubRulesDesc" FontSize="12" TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+                                                    <Button x:Name="BtnAddFontSubRule" Grid.Row="0" Grid.Column="1"
+                                                            Padding="12,6" VerticalAlignment="Top" HorizontalAlignment="Left"
+                                                            Click="OnAddFontSubRuleClick" />
+                                                </Grid>
 
-                                    <!-- Live Interactive Windows UI Component Preview (top of WinUI tab) -->
-                                    <Border Style="{StaticResource SaeotCardStyle}">
-                                        <StackPanel Spacing="12">
-                                            <StackPanel Spacing="3">
-                                                <TextBlock x:Name="LblWinUiPreviewTitle" Text="윈도우 UI 컴포넌트별 실시간 미리보기"
-                                                           FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                <TextBlock x:Name="LblWinUiPreviewDesc" FontSize="12" TextWrapping="Wrap"
-                                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                                <Border x:Name="FontSubEmptyBorder" CornerRadius="8" Padding="16,20" BorderThickness="1"
+                                                        Background="{ThemeResource SaeotSubtleSurface}"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                    <TextBlock x:Name="LblFontSubRulesEmpty" FontSize="12.5" TextWrapping="Wrap"
+                                                               HorizontalAlignment="Center" TextAlignment="Center"
+                                                               Foreground="{ThemeResource SaeotMutedText}" />
+                                                </Border>
+
+                                                <ListView x:Name="ListFontSubRules" SelectionMode="None"
+                                                          IsItemClickEnabled="False" Visibility="Collapsed">
+                                                    <ListView.ItemContainerStyle>
+                                                        <Style TargetType="ListViewItem">
+                                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                            <Setter Property="Padding" Value="0,0,0,10" />
+                                                            <Setter Property="Margin" Value="0" />
+                                                            <Setter Property="MinHeight" Value="0" />
+                                                            <Setter Property="IsTabStop" Value="False" />
+                                                        </Style>
+                                                    </ListView.ItemContainerStyle>
+                                                </ListView>
                                             </StackPanel>
 
-                                            <!-- Miniature Windows Desktop & UI Component Scene -->
+                                            <!-- ============================================================ -->
+                                            <!-- SUB-TAB 2 (2nd Priority): Windows UI System Font Replacement -->
+                                            <!-- ============================================================ -->
+                                            <StackPanel x:Name="PanelFontSubWinUiTab" Spacing="16" Visibility="Collapsed">
+
+                                                <!-- Live Interactive Windows UI Component Preview (top of WinUI tab) -->
+                                                <StackPanel Spacing="12">
+                                                    <StackPanel Spacing="3">
+                                                        <TextBlock x:Name="LblWinUiPreviewTitle" Text="윈도우 UI 컴포넌트별 실시간 미리보기"
+                                                                   FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                        <TextBlock x:Name="LblWinUiPreviewDesc" FontSize="12" TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+
+                                                    <!-- Miniature Windows Desktop & UI Component Scene -->
                                             <Border x:Name="MockDesktopSurface" CornerRadius="10" Padding="14" BorderThickness="1">
                                                 <Grid x:Name="GridWinUiMockup" ColumnSpacing="14" RowSpacing="12">
                                                     <Grid.ColumnDefinitions>
@@ -886,67 +1015,34 @@
                                                     </Border>
                                                 </Grid>
                                             </Border>
-                                        </StackPanel>
-                                    </Border>
+                                                </StackPanel>
 
-                                    <!-- Windows UI System Font Settings Card (7 Microsoft UI Components) -->
-                                    <Border Style="{StaticResource SaeotCardStyle}">
-                                        <StackPanel Spacing="12">
-                                            <Grid x:Name="GridWinUiHdr" ColumnSpacing="16" RowSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition x:Name="ColWinUiHdrRight" Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <Grid.RowDefinitions>
-                                                    <RowDefinition Height="Auto" />
-                                                    <RowDefinition Height="Auto" />
-                                                </Grid.RowDefinitions>
-                                                <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3">
-                                                    <TextBlock x:Name="LblWinUiSectionTitle" Text="윈도우 UI 시스템 폰트 설정 (2순위)"
+                                                <Border Height="1" Background="{ThemeResource SaeotCardBorder}" />
+
+                                                <!-- Windows UI System Font Settings (7 Microsoft UI Components) -->
+                                                <StackPanel Spacing="12">
+                                                    <StackPanel Spacing="3">
+                                                        <TextBlock x:Name="LblWinUiSectionTitle" Text="윈도우 UI 시스템 폰트 설정 (2순위)"
+                                                                   FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                        <TextBlock x:Name="LblWinUiSectionDesc" FontSize="12" TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+
+                                                    <!-- Populated programmatically with all 7 official Windows UI components -->
+                                                    <StackPanel x:Name="PanelWinUiComponentList" Spacing="10" />
+                                                </StackPanel>
+                                            </StackPanel>
+
+                                            <!-- ============================================================ -->
+                                            <!-- SUB-TAB 3 (3rd Priority): Common Style Representative Fonts  -->
+                                            <!-- ============================================================ -->
+                                            <StackPanel x:Name="PanelFontSubCommonTab" Spacing="12" Visibility="Collapsed">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock x:Name="LblCommonStyleTitle" Text="공통 스타일 대표 폰트 교체 (3순위)"
                                                                FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                    <TextBlock x:Name="LblWinUiSectionDesc" FontSize="12" TextWrapping="Wrap"
+                                                    <TextBlock x:Name="LblCommonStyleDesc" FontSize="12" TextWrapping="Wrap"
                                                                Foreground="{ThemeResource SaeotMutedText}" />
                                                 </StackPanel>
-                                                <CheckBox x:Name="ChkWinUiFontEnable" Grid.Row="0" Grid.Column="1"
-                                                          VerticalAlignment="Center" MinWidth="0"
-                                                          Checked="OnWinUiFontEnableChanged"
-                                                          Unchecked="OnWinUiFontEnableChanged" />
-                                            </Grid>
-
-                                            <!-- Populated programmatically with all 7 official Windows UI components -->
-                                            <StackPanel x:Name="PanelWinUiComponentList" Spacing="10" />
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
-
-                                <!-- ============================================================ -->
-                                <!-- SUB-TAB 3 (3rd Priority): Common Style Representative Fonts  -->
-                                <!-- ============================================================ -->
-                                <StackPanel x:Name="PanelFontSubCommonTab" Spacing="14" Visibility="Collapsed">
-
-                                <!-- Common Style Representative Fonts (Sans-serif / Serif / Fixed-width) -->
-                                <Border Style="{StaticResource SaeotCardStyle}">
-                                    <StackPanel Spacing="12">
-                                        <Grid x:Name="GridCommonStyleHdr" ColumnSpacing="16" RowSpacing="8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition x:Name="ColCommonStyleHdrRight" Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="Auto" />
-                                            </Grid.RowDefinitions>
-                                            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3">
-                                                <TextBlock x:Name="LblCommonStyleTitle" Text="공통 스타일 대표 폰트 (3순위)"
-                                                           FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                <TextBlock x:Name="LblCommonStyleDesc" FontSize="12" TextWrapping="Wrap"
-                                                           Foreground="{ThemeResource SaeotMutedText}" />
-                                            </StackPanel>
-                                            <CheckBox x:Name="ChkCommonStyleEnable" Grid.Row="0" Grid.Column="1"
-                                                      VerticalAlignment="Center" MinWidth="0"
-                                                      Checked="OnCommonStyleEnableChanged"
-                                                      Unchecked="OnCommonStyleEnableChanged" />
-                                        </Grid>
 
                                         <!-- Sans-serif -->
                                         <Border x:Name="CardCommonSans" CornerRadius="8" Padding="14,12" BorderThickness="1"
@@ -1073,15 +1169,16 @@
                                                 <StackPanel x:Name="PanelFallbackCommonMono" Spacing="8" Visibility="Collapsed" />
                                             </StackPanel>
                                         </Border>
-                                    </StackPanel>
-                                </Border>
-                                </StackPanel>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
 
                             </StackPanel>
                         </Grid>
                     </ScrollViewer>
 
-                    <!-- Sticky Bottom Action Bar for Font Substitution -->
+                    <!-- Sticky Bottom Action Bar for Font Substitution (Master checkbox removed — controlled per-tab!) -->
                     <Border x:Name="FontSubBottomBar" Grid.Row="1" Padding="24,12" BorderThickness="0,1,0,0"
                             BorderBrush="{ThemeResource SaeotCardBorder}"
                             Background="{ThemeResource SaeotCardBackground}">
@@ -1090,28 +1187,24 @@
                                 <ColumnDefinition Width="*" MaxWidth="980" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Spacing="6" HorizontalAlignment="Stretch">
-                                <Grid x:Name="GridFontSubBottomActions" ColumnSpacing="14" RowSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition x:Name="ColFontSubBottomRight" Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <CheckBox x:Name="ChkFontSubEnable" Grid.Row="0" Grid.Column="0"
-                                              VerticalAlignment="Center" MinWidth="0"
-                                              Checked="OnFontSubMasterEnableChanged"
-                                              Unchecked="OnFontSubMasterEnableChanged" />
-                                    <Button x:Name="BtnFontSubSaveApply" Grid.Row="0" Grid.Column="1"
-                                            Padding="16,7" VerticalAlignment="Center" HorizontalAlignment="Left"
-                                            Style="{StaticResource AccentButtonStyle}"
-                                            Click="OnFontSubSaveApplyClick" />
-                                </Grid>
-                                <TextBlock x:Name="LblFontSubSaveStatus" FontSize="11.5" TextWrapping="Wrap"
+                            <Grid x:Name="GridFontSubBottomActions" Grid.Column="0" ColumnSpacing="14" RowSpacing="8"
+                                  HorizontalAlignment="Stretch">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition x:Name="ColFontSubBottomRight" Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock x:Name="LblFontSubSaveStatus" Grid.Row="0" Grid.Column="0"
+                                           FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
                                            Foreground="{ThemeResource SaeotMutedText}" />
-                            </StackPanel>
+                                <Button x:Name="BtnFontSubSaveApply" Grid.Row="0" Grid.Column="1"
+                                        Padding="16,7" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Click="OnFontSubSaveApplyClick" />
+                            </Grid>
                             <!-- Zero-size neutral focus sink outside ScrollViewer so cancelling/clearing a font picker never scrolls or bounces focus into another AutoSuggestBox -->
                             <ContentControl x:Name="FontSubFocusSink" Grid.Column="1" Width="0" Height="0"
                                             IsTabStop="False" UseSystemFocusVisuals="False" />

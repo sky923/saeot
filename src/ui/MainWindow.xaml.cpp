@@ -459,20 +459,10 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetRow(BtnStopAll(), 1);
         Grid::SetColumn(BtnStopAll(), 0);
 
-        ColWinUiHdrRight().Width(zeroLen);
-        GridWinUiHdr().ColumnSpacing(0);
-        Grid::SetRow(ChkWinUiFontEnable(), 1);
-        Grid::SetColumn(ChkWinUiFontEnable(), 0);
-
         ColWinUiMockRight().Width(zeroLen);
         GridWinUiMockup().ColumnSpacing(0);
         Grid::SetRow(MockDesktopIconsPanel(), 1);
         Grid::SetColumn(MockDesktopIconsPanel(), 0);
-
-        ColCommonStyleHdrRight().Width(zeroLen);
-        GridCommonStyleHdr().ColumnSpacing(0);
-        Grid::SetRow(ChkCommonStyleEnable(), 1);
-        Grid::SetColumn(ChkCommonStyleEnable(), 0);
 
         ColFontSubRulesHdrRight().Width(zeroLen);
         GridFontSubRulesHdr().ColumnSpacing(0);
@@ -483,6 +473,15 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         GridFontSubBottomActions().ColumnSpacing(0);
         Grid::SetRow(BtnFontSubSaveApply(), 1);
         Grid::SetColumn(BtnFontSubSaveApply(), 0);
+
+        if (GridFontSubChromeTabs()) GridFontSubChromeTabs().Margin({ 4, 6, 4, 0 });
+        if (FontSubConnectedPageFrame()) FontSubConnectedPageFrame().Padding({ 12, 14, 12, 14 });
+        for (auto const& inner : { InnerTabRules(), InnerTabWinUi(), InnerTabCommon() }) {
+            if (inner) { inner.Padding({ 5, 6, 5, 8 }); inner.ColumnSpacing(4); }
+        }
+        for (auto const& lbl : { LblFontSubTabRules(), LblFontSubTabWinUi(), LblFontSubTabCommon() }) {
+            if (lbl) lbl.FontSize(11.0);
+        }
     } else {
         HeroColRight().Width(autoLen);
         Grid::SetRow(BtnHeroUpdateShortcut(), 0);
@@ -501,20 +500,10 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetRow(BtnStopAll(), 0);
         Grid::SetColumn(BtnStopAll(), 1);
 
-        ColWinUiHdrRight().Width(autoLen);
-        GridWinUiHdr().ColumnSpacing(16);
-        Grid::SetRow(ChkWinUiFontEnable(), 0);
-        Grid::SetColumn(ChkWinUiFontEnable(), 1);
-
         ColWinUiMockRight().Width(starLen);
         GridWinUiMockup().ColumnSpacing(14);
         Grid::SetRow(MockDesktopIconsPanel(), 0);
         Grid::SetColumn(MockDesktopIconsPanel(), 1);
-
-        ColCommonStyleHdrRight().Width(autoLen);
-        GridCommonStyleHdr().ColumnSpacing(16);
-        Grid::SetRow(ChkCommonStyleEnable(), 0);
-        Grid::SetColumn(ChkCommonStyleEnable(), 1);
 
         ColFontSubRulesHdrRight().Width(autoLen);
         GridFontSubRulesHdr().ColumnSpacing(12);
@@ -525,6 +514,15 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         GridFontSubBottomActions().ColumnSpacing(14);
         Grid::SetRow(BtnFontSubSaveApply(), 0);
         Grid::SetColumn(BtnFontSubSaveApply(), 1);
+
+        if (GridFontSubChromeTabs()) GridFontSubChromeTabs().Margin({ 8, 8, 8, 0 });
+        if (FontSubConnectedPageFrame()) FontSubConnectedPageFrame().Padding({ 18, 16, 18, 18 });
+        for (auto const& inner : { InnerTabRules(), InnerTabWinUi(), InnerTabCommon() }) {
+            if (inner) { inner.Padding({ 10, 7, 10, 9 }); inner.ColumnSpacing(7); }
+        }
+        for (auto const& lbl : { LblFontSubTabRules(), LblFontSubTabWinUi(), LblFontSubTabCommon() }) {
+            if (lbl) lbl.FontSize(12.5);
+        }
     }
 
     ApplyFontSubInputRowsResponsiveLayout(tier == 0);
@@ -934,9 +932,15 @@ void MainWindow::RefreshLocalization() {
     LblPriorityTier2().Text       (W2H(i18n::Tr("gui.fontsub.priority.tier2")));
     LblPriorityTier3().Text       (W2H(i18n::Tr("gui.fontsub.priority.tier3")));
     LblFontSubPriorityDesc().Text (W2H(i18n::Tr("gui.fontsub.priority.desc")));
-    SetButtonLabel(BtnFontSubTabRules(),  i18n::Tr("gui.fontsub.tab.rules"));
-    SetButtonLabel(BtnFontSubTabWinUi(),  i18n::Tr("gui.fontsub.tab.winui"));
-    SetButtonLabel(BtnFontSubTabCommon(), i18n::Tr("gui.fontsub.tab.common"));
+    LblFontSubTabRules().Text     (W2H(i18n::Tr("gui.fontsub.tab.rules")));
+    LblFontSubTabWinUi().Text     (W2H(i18n::Tr("gui.fontsub.tab.winui")));
+    LblFontSubTabCommon().Text    (W2H(i18n::Tr("gui.fontsub.tab.common")));
+    ToolTipService::SetToolTip(ChkRulesFontEnable(),   box_value(W2H(i18n::Tr("gui.fontsub.rules.enable"))));
+    ToolTipService::SetToolTip(ChkWinUiFontEnable(),   box_value(W2H(i18n::Tr("gui.fontsub.winui.enable"))));
+    ToolTipService::SetToolTip(ChkCommonStyleEnable(), box_value(W2H(i18n::Tr("gui.fontsub.common.enable"))));
+    winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(ChkRulesFontEnable(),   W2H(i18n::Tr("gui.fontsub.rules.enable")));
+    winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(ChkWinUiFontEnable(),   W2H(i18n::Tr("gui.fontsub.winui.enable")));
+    winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(ChkCommonStyleEnable(), W2H(i18n::Tr("gui.fontsub.common.enable")));
 
     // Live Windows UI component preview labels
     LblWinUiPreviewTitle().Text(W2H(i18n::Tr("gui.fontsub.winui.preview.title")));
@@ -964,7 +968,6 @@ void MainWindow::RefreshLocalization() {
 
     LblWinUiSectionTitle().Text(W2H(i18n::Tr("gui.fontsub.winui.title")));
     LblWinUiSectionDesc().Text (W2H(i18n::Tr("gui.fontsub.winui.desc")));
-    ChkWinUiFontEnable().Content(box_value(W2H(i18n::Tr("gui.fontsub.winui.enable"))));
 
     const std::wstring inputPh   = i18n::Tr("gui.fontsub.input_placeholder");
     const std::wstring cancelLbl = i18n::Tr("gui.fontsub.btn.cancel_edit");
@@ -1007,7 +1010,6 @@ void MainWindow::RefreshLocalization() {
 
     LblCommonStyleTitle().Text(W2H(i18n::Tr("gui.fontsub.common.title")));
     LblCommonStyleDesc().Text (W2H(i18n::Tr("gui.fontsub.common.desc")));
-    ChkCommonStyleEnable().Content(box_value(W2H(i18n::Tr("gui.fontsub.common.enable"))));
     LblCommonSans().Text      (W2H(i18n::Tr("gui.fontsub.common.sans")));
     LblCommonSerif().Text     (W2H(i18n::Tr("gui.fontsub.common.serif")));
     LblCommonMono().Text      (W2H(i18n::Tr("gui.fontsub.common.mono")));
@@ -1032,7 +1034,6 @@ void MainWindow::RefreshLocalization() {
     SetButtonLabel(BtnAddFontSubRule(), i18n::Tr("gui.fontsub.rules.add_row"));
     LblFontSubRulesEmpty().Text(W2H(i18n::Tr("gui.fontsub.rules.empty")));
 
-    ChkFontSubEnable().Content(box_value(W2H(i18n::Tr("gui.fontsub.master_enable"))));
     SetButtonLabel(BtnFontSubSaveApply(), i18n::Tr("gui.fontsub.btn_save_apply"));
     UpdateFontSubTabChrome();
     RefreshFontSubPriorityAndPreviews();
@@ -2476,7 +2477,16 @@ void MainWindow::UpdateFontSubTabChrome() {
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
     const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
-    const SolidColorBrush mutedFg = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
+    const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
+    const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
+    const SolidColorBrush stripBg       = dark ? MakeBrush(24, 26, 31)     : MakeBrush(230, 236, 244);
+    const SolidColorBrush hoverBg       = dark ? MakeBrush(32, 35, 42)     : MakeBrush(240, 244, 250);
+    const SolidColorBrush activeFg      = dark ? MakeBrush(248, 250, 252)  : MakeBrush(15, 23, 42);
+    const SolidColorBrush hoverFg       = dark ? MakeBrush(226, 232, 240)  : MakeBrush(51, 65, 85);
+    const SolidColorBrush mutedFg       = dark ? MakeBrush(148, 163, 184)  : MakeBrush(100, 116, 139);
+    const SolidColorBrush offAccent     = dark ? MakeBrush(75, 85, 99)     : MakeBrush(148, 163, 184);
+    const SolidColorBrush sepBrush      = dark ? MakeBrush(58, 62, 71)     : MakeBrush(203, 213, 225);
+    const SolidColorBrush transparentBr = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
 
     if (PillPriorityTier1() && LblPriorityTier1()) {
         PillPriorityTier1().Background(emeraldTb.bg);
@@ -2497,47 +2507,166 @@ void MainWindow::UpdateFontSubTabChrome() {
         IconFontSubPriority().Foreground(emeraldTb.dot);
     }
 
-    auto styleTabBtn = [&](Button const& btn, bool active, const ToneBrushes& activeTone) {
-        if (!btn) return;
+    if (FontSubTabStripBg()) {
+        FontSubTabStripBg().Background(stripBg);
+        FontSubTabStripBg().BorderBrush(pageBorder);
+    }
+    if (TabStripBottomHairline()) {
+        TabStripBottomHairline().Background(pageBorder);
+    }
+    if (FontSubConnectedPageFrame()) {
+        FontSubConnectedPageFrame().Background(pageBg);
+        FontSubConnectedPageFrame().BorderBrush(pageBorder);
+    }
+
+    auto styleChromeTab = [&](Border const& tab, Border const& accent, TextBlock const& lbl,
+                              int idx, bool tierEnabled, const ToneBrushes& activeTone)
+    {
+        if (!tab) return;
+        const bool active  = (m_fontSubActiveTab == idx);
+        const bool hovered = (!active && m_fontSubHoveredTab == idx);
         if (active) {
-            btn.Background(activeTone.bg);
-            btn.BorderBrush(activeTone.border);
-            btn.Foreground(activeTone.title);
-            btn.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+            tab.Background(pageBg);
+            tab.BorderBrush(pageBorder);
+            tab.CornerRadius({ 9, 9, 0, 0 });
+            tab.Margin({ 0, 0, 0, 0 }); // Covers TabStripBottomHairline directly for a 0px seamless Chrome weld!
+            Canvas::SetZIndex(tab, 3);
+            if (accent) {
+                accent.Background(tierEnabled ? activeTone.dot : offAccent);
+                accent.Opacity(1.0);
+            }
+            if (lbl) {
+                lbl.Foreground(activeFg);
+                lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+            }
         } else {
-            btn.Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
-            btn.BorderBrush(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
-            btn.Foreground(mutedFg);
-            btn.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
+            tab.Background(hovered ? hoverBg : transparentBr);
+            tab.BorderBrush(transparentBr);
+            tab.CornerRadius({ 8, 8, 0, 0 });
+            tab.Margin({ 2, 3, 2, 1 });
+            Canvas::SetZIndex(tab, 0);
+            if (accent) {
+                accent.Background(transparentBr);
+                accent.Opacity(0.0);
+            }
+            if (lbl) {
+                lbl.Foreground(hovered ? hoverFg : mutedFg);
+                lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
+            }
         }
     };
-    styleTabBtn(BtnFontSubTabRules(),  m_fontSubActiveTab == 0, emeraldTb);
-    styleTabBtn(BtnFontSubTabWinUi(),  m_fontSubActiveTab == 1, blueTb);
-    styleTabBtn(BtnFontSubTabCommon(), m_fontSubActiveTab == 2, amberTb);
+
+    const bool rulesOn  = ChkRulesFontEnable()   ? ChkRulesFontEnable().IsChecked().Value()   : m_fontSubDraft.rulesEnabled;
+    const bool winUiOn  = ChkWinUiFontEnable()   ? ChkWinUiFontEnable().IsChecked().Value()   : m_fontSubDraft.winUi.enabled;
+    const bool commonOn = ChkCommonStyleEnable() ? ChkCommonStyleEnable().IsChecked().Value() : m_fontSubDraft.commonStyleEnabled;
+
+    styleChromeTab(TabFontSubRules(),  AccentTabRules(),  LblFontSubTabRules(),  0, rulesOn,  emeraldTb);
+    styleChromeTab(TabFontSubWinUi(),  AccentTabWinUi(),  LblFontSubTabWinUi(),  1, winUiOn,  blueTb);
+    styleChromeTab(TabFontSubCommon(), AccentTabCommon(), LblFontSubTabCommon(), 2, commonOn, amberTb);
+
+    // Chrome-style vertical dividers appear ONLY between two adjacent inactive & non-hovered tabs
+    if (SepFontSubTab01()) {
+        SepFontSubTab01().Background(sepBrush);
+        const bool show01 = (m_fontSubActiveTab == 2 && m_fontSubHoveredTab != 0 && m_fontSubHoveredTab != 1);
+        SepFontSubTab01().Opacity(show01 ? 1.0 : 0.0);
+    }
+    if (SepFontSubTab12()) {
+        SepFontSubTab12().Background(sepBrush);
+        const bool show12 = (m_fontSubActiveTab == 0 && m_fontSubHoveredTab != 1 && m_fontSubHoveredTab != 2);
+        SepFontSubTab12().Opacity(show12 ? 1.0 : 0.0);
+    }
 }
 
 void MainWindow::OnFontSubTabRulesClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_fontSubActiveTab == 0) return;
     SelectFontSubSubTab(0);
     RefreshFontSubPriorityAndPreviews();
     RebuildFontSubRuleList();
 }
 
 void MainWindow::OnFontSubTabWinUiClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_fontSubActiveTab == 1) return;
     SelectFontSubSubTab(1);
     RefreshFontSubPriorityAndPreviews();
 }
 
 void MainWindow::OnFontSubTabCommonClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_fontSubActiveTab == 2) return;
     SelectFontSubSubTab(2);
     RefreshFontSubPriorityAndPreviews();
+}
+
+void MainWindow::OnFontSubTabBorderTapped(IInspectable const& sender, TappedRoutedEventArgs const& e) {
+    if (e.Handled()) return;
+    if (auto b = sender.try_as<FrameworkElement>()) {
+        if (auto tag = b.Tag().try_as<hstring>()) {
+            const int idx = _wtoi(tag->c_str());
+            if (idx == m_fontSubActiveTab) return;
+            if (idx == 0) {
+                SelectFontSubSubTab(0);
+                RefreshFontSubPriorityAndPreviews();
+                RebuildFontSubRuleList();
+            } else if (idx == 1) {
+                SelectFontSubSubTab(1);
+                RefreshFontSubPriorityAndPreviews();
+            } else if (idx == 2) {
+                SelectFontSubSubTab(2);
+                RefreshFontSubPriorityAndPreviews();
+            }
+        }
+    }
+}
+
+void MainWindow::OnFontSubTabCheckBoxTapped(IInspectable const&, TappedRoutedEventArgs const& e) {
+    // Keep toggling a tab's enable checkbox independent from switching tabs
+    e.Handled(true);
+}
+
+void MainWindow::OnFontSubTabPointerEntered(IInspectable const& sender, PointerRoutedEventArgs const&) {
+    if (auto b = sender.try_as<FrameworkElement>()) {
+        if (auto tag = b.Tag().try_as<hstring>()) {
+            const int idx = _wtoi(tag->c_str());
+            if (m_fontSubHoveredTab != idx) {
+                m_fontSubHoveredTab = idx;
+                UpdateFontSubTabChrome();
+            }
+        }
+    }
+}
+
+void MainWindow::OnFontSubTabPointerExited(IInspectable const& sender, PointerRoutedEventArgs const&) {
+    if (auto b = sender.try_as<FrameworkElement>()) {
+        if (auto tag = b.Tag().try_as<hstring>()) {
+            const int idx = _wtoi(tag->c_str());
+            if (m_fontSubHoveredTab == idx) {
+                m_fontSubHoveredTab = -1;
+                UpdateFontSubTabChrome();
+            }
+        }
+    }
+}
+
+void MainWindow::OnRulesFontEnableChanged(IInspectable const&, RoutedEventArgs const&) {
+    if (m_syncingUi) return;
+    const bool checked = ChkRulesFontEnable().IsChecked().Value();
+    if (m_fontSubDraft.rulesEnabled != checked || m_fontSubDraft.enabled != (checked || m_fontSubDraft.winUi.enabled || m_fontSubDraft.commonStyleEnabled)) {
+        m_fontSubDraft.rulesEnabled = checked;
+        m_fontSubDraft.enabled = m_fontSubDraft.HasAnyCategoryEnabled();
+        m_fontSubDirty = true;
+        UpdateFontSubTabChrome();
+        RefreshFontSubPriorityAndPreviews();
+        UpdateFontSubSaveStatusLine();
+    }
 }
 
 void MainWindow::OnWinUiFontEnableChanged(IInspectable const&, RoutedEventArgs const&) {
     if (m_syncingUi) return;
     const bool checked = ChkWinUiFontEnable().IsChecked().Value();
-    if (m_fontSubDraft.winUi.enabled != checked) {
+    if (m_fontSubDraft.winUi.enabled != checked || m_fontSubDraft.enabled != (m_fontSubDraft.rulesEnabled || checked || m_fontSubDraft.commonStyleEnabled)) {
         m_fontSubDraft.winUi.enabled = checked;
+        m_fontSubDraft.enabled = m_fontSubDraft.HasAnyCategoryEnabled();
         m_fontSubDirty = true;
+        UpdateFontSubTabChrome();
         RefreshFontSubPriorityAndPreviews();
         UpdateFontSubSaveStatusLine();
     }
@@ -3281,9 +3410,18 @@ void MainWindow::SyncFontSubFromBackend(bool forceResetDraft) {
     CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
     CloseAllFontSubSuggestionLists();
 
+    // Sync effective per-tab enable flags cleanly (if legacy INI had master Enabled=0, all 3 tabs start unchecked)
+    const bool effRules  = m_fontSubDraft.IsRulesEffective();
+    const bool effWinUi  = m_fontSubDraft.IsWinUiEffective();
+    const bool effCommon = m_fontSubDraft.IsCommonStyleEffective();
+    m_fontSubDraft.rulesEnabled       = effRules;
+    m_fontSubDraft.winUi.enabled      = effWinUi;
+    m_fontSubDraft.commonStyleEnabled = effCommon;
+    m_fontSubDraft.enabled            = m_fontSubDraft.HasAnyCategoryEnabled();
+
     m_syncingUi = true;
-    ChkFontSubEnable().IsChecked(m_fontSubDraft.enabled);
-    ChkWinUiFontEnable().IsChecked(m_fontSubDraft.winUi.enabled);
+    ChkRulesFontEnable().IsChecked(effRules);
+    ChkWinUiFontEnable().IsChecked(effWinUi);
     if (m_winUiCardsBuilt) {
         for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
             if (m_winUiCards[i].box) {
@@ -3291,12 +3429,13 @@ void MainWindow::SyncFontSubFromBackend(bool forceResetDraft) {
             }
         }
     }
-    ChkCommonStyleEnable().IsChecked(m_fontSubDraft.commonStyleEnabled);
+    ChkCommonStyleEnable().IsChecked(effCommon);
     AsbCommonSans().Text (W2H(m_fontSubDraft.sansSerifFont));
     AsbCommonSerif().Text(W2H(m_fontSubDraft.serifFont));
     AsbCommonMono().Text (W2H(m_fontSubDraft.fixedWidthFont));
     m_syncingUi = false;
 
+    UpdateFontSubTabChrome();
     RefreshFontSubPriorityAndPreviews();
     UpdateFontSubSaveStatusLine();
     if (m_currentPage == UiNavPage::FontSubstitution) {
@@ -3436,14 +3575,17 @@ void MainWindow::UpdateFontSubSaveStatusLine() {
         LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.saved_reboot_needed")));
         LblFontSubSaveStatus().Foreground(dark ? MakeBrush(252, 211, 77) : MakeBrush(180, 83, 9));
     } else if (m_fontSubDraft.enabled) {
+        const std::wstring rulesStr = m_fontSubDraft.rulesEnabled
+            ? i18n::Tr("gui.toggle.on")
+            : i18n::Tr("gui.toggle.off");
         const std::wstring winUiStr = m_fontSubDraft.winUi.enabled
             ? i18n::Tr("gui.toggle.on")
             : i18n::Tr("gui.toggle.off");
         const std::wstring commonStr = m_fontSubDraft.commonStyleEnabled
             ? i18n::Tr("gui.toggle.on")
             : i18n::Tr("gui.toggle.off");
-        LblFontSubSaveStatus().Text(W2H(i18n::TrFmt("gui.fontsub.saved_active_v2",
-            winUiStr.c_str(), commonStr.c_str(), m_fontSubDraft.rules.size())));
+        LblFontSubSaveStatus().Text(W2H(i18n::TrFmt("gui.fontsub.saved_active_v3",
+            rulesStr.c_str(), m_fontSubDraft.rules.size(), winUiStr.c_str(), commonStr.c_str())));
         LblFontSubSaveStatus().Foreground(dark ? MakeBrush(110, 231, 183) : MakeBrush(6, 95, 70));
     } else {
         LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.saved_off")));
@@ -4084,9 +4226,11 @@ void MainWindow::HandleCommonStyleCommit(int which, const std::wstring& value) {
 void MainWindow::OnCommonStyleEnableChanged(IInspectable const&, RoutedEventArgs const&) {
     if (m_syncingUi) return;
     const bool checked = ChkCommonStyleEnable().IsChecked().Value();
-    if (m_fontSubDraft.commonStyleEnabled != checked) {
+    if (m_fontSubDraft.commonStyleEnabled != checked || m_fontSubDraft.enabled != (m_fontSubDraft.rulesEnabled || m_fontSubDraft.winUi.enabled || checked)) {
         m_fontSubDraft.commonStyleEnabled = checked;
+        m_fontSubDraft.enabled = m_fontSubDraft.HasAnyCategoryEnabled();
         m_fontSubDirty = true;
+        UpdateFontSubTabChrome();
         RefreshFontSubPriorityAndPreviews();
         UpdateFontSubSaveStatusLine();
     }
@@ -5343,24 +5487,15 @@ void MainWindow::OnAddFontSubRuleClick(IInspectable const&, RoutedEventArgs cons
     RebuildFontSubRuleList();
 }
 
-void MainWindow::OnFontSubMasterEnableChanged(IInspectable const&, RoutedEventArgs const&) {
-    if (m_syncingUi) return;
-    const bool checked = ChkFontSubEnable().IsChecked().Value();
-    if (m_fontSubDraft.enabled != checked) {
-        m_fontSubDraft.enabled = checked;
-        m_fontSubDirty = true;
-        UpdateFontSubSaveStatusLine();
-    }
-}
-
 void MainWindow::OnFontSubSaveApplyClick(IInspectable const&, RoutedEventArgs const&) {
     // Discard any abandoned partial edits on target/fallback pickers while flushing new source entries
     CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/true);
     CloseAllFontSubSuggestionLists();
     RevertUncommittedPersistentFontBoxes();
+    m_fontSubDraft.rulesEnabled       = ChkRulesFontEnable().IsChecked().Value();
     m_fontSubDraft.winUi.enabled      = ChkWinUiFontEnable().IsChecked().Value();
     m_fontSubDraft.commonStyleEnabled = ChkCommonStyleEnable().IsChecked().Value();
-    m_fontSubDraft.enabled            = ChkFontSubEnable().IsChecked().Value();
+    m_fontSubDraft.enabled            = m_fontSubDraft.HasAnyCategoryEnabled();
 
     LegacySystemFontSyncResult syncRes{};
     if (ActionSaveFontSubstitution(m_fontSubDraft, &syncRes)) {

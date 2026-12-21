@@ -1948,3 +1948,22 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release 전체 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **x64 155/155 PASS** (`[Test 14]` 신규 7종 포함, 0 실패) |
 | **실제 Windows 11 `IFileOpenDialog` · `conhost` 패턴 `WS_EX_LAYERED` 타이틀바 육안 시각 검증** | 폰트 교체(`Noto Sans KR Medium`) 활성 상태에서 공용 파일 대화상자 주소 표시줄(`Dir_🤩_`)·검색창(`Search Dir_🤩_`), `WS_EX_LAYERED (LWA_ALPHA=255)` 타이틀바(`D:\Data\ 🤩 😍 ⌘ Ⓐ 🐧`), 다크/라이트 `BeginBufferedPaint` 및 Direct2D 전 경로 풀컬러·무결점 렌더링 확인 |
+
+---
+
+## 83. v1.11.5 `폰트 교체` 크롬 스타일 연결형 탭 디자인 개편 및 탭별 독립 활성화 체크박스 배치 (`2026-12-21`)
+
+### 83.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **크롬 브라우저 스타일 연결형 탭 디자인 & 마스터 체크박스 제거** | `폰트 교체` 페이지 하단의 마스터 체크박스(`폰트 대체 기능 활성화`) 및 각 하위 페이지 내부의 활성화 체크박스를 제거하고, 3개 하위 탭(`폰트군 별 대체 규칙` · `윈도우 UI 시스템 폰트 교체` · `공통 스타일 대표 폰트 교체`)을 크롬 브라우저처럼 활성 탭과 아래 페이지 컨테이너(`FontSubConnectedPageFrame`)가 0px 이음새 없이 자연스럽게 연결되는 디자인으로 개편. 활성 탭 상단 티어별 강조 바, 비활성 탭 간 크롬 세로 구분선·호버 하이라이트, 반응형(좁은 창) 여백 최적화 적용 | `src/ui/App.xaml`, `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/ui/pch.h` |
+| **각 탭 타이틀 옆 독립 활성화 체크박스 & `rulesEnabled` 설정·CLI·다국어 동기화** | 3개 탭 타이틀 바로 옆에 독립 활성화 체크박스를 배치(클릭 시 탭 전환과 분리 동작, 툴팁·UI 자동화 이름 지원). `FontSubstitutionSettings::rulesEnabled` 및 `RulesEnabled=0/1` INI 저장/로드(구버전 INI 하위 호환 마이그레이션 포함), `saeot_cli fontsub rules on\|off` 명령, 3개 탭 상태 표시 문구(`gui.fontsub.saved_active_v3`, `balloon.fontsub_saved.msg_on_v3`) 추가 | `src/common/saeot_font_sub.h`, `src/common/saeot_font_sub.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang`, `src/cli/main.cpp`, `src/ui/TrayBackend.cpp`, `src/ui/App.xaml.cpp` |
+| **버전 업(`v1.11.5`) · 회귀 테스트 추가 · 문서/IO 최신화** | `CMakeLists.txt` 및 4종 `.rc` 버전 `1.11.5` 반영, `tests/saeot_tests.cpp`에 `RulesEnabled` 독립 격리·INI 왕복·구버전 마이그레이션 검증 추가, `README`·`docs`·`docs-site` 버전 최신화 | `CMakeLists.txt`, `src/**/*.rc`, `tests/saeot_tests.cpp`, `README.md`, `README.ko.md`, `docs/05-build-and-deployment.md`, `docs/06-changelog-and-worklog.md`, `docs-site/*` |
+
+### 83.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **x64 156/156 PASS** (`RulesEnabled` 독립 활성화·우선순위 격리·마이그레이션 회귀 테스트 포함, 0 실패) |
+| **WinUI 3 실화면 시각 검증 (`--standalone-preview --demo-showcase`)** | 라이트/다크 × KO/EN × 와이드(`1820px`)/좁은 창(`840px`)에서 3개 크롬 연결형 탭 0px 무이음새 연결, 탭 타이틀 옆 체크박스 정렬, 마스터 체크박스 제거 및 하단 저장 바 레이아웃 확인 |

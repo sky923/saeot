@@ -72,6 +72,8 @@ struct MainWindow : MainWindowT<MainWindow> {
                           winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     // Font Substitution Page events
+    void OnRulesFontEnableChanged(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnCommonStyleEnableChanged(winrt::Windows::Foundation::IInspectable const&,
                                     winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
@@ -81,13 +83,19 @@ struct MainWindow : MainWindowT<MainWindow> {
                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnFontSubTabCommonClick(winrt::Windows::Foundation::IInspectable const&,
                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnFontSubTabBorderTapped(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
+    void OnFontSubTabCheckBoxTapped(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
+    void OnFontSubTabPointerEntered(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnFontSubTabPointerExited(winrt::Windows::Foundation::IInspectable const&,
+                                   winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
     void OnWinUiFontEnableChanged(winrt::Windows::Foundation::IInspectable const&,
                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     void OnAddFontSubRuleClick(winrt::Windows::Foundation::IInspectable const&,
                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnFontSubMasterEnableChanged(winrt::Windows::Foundation::IInspectable const&,
-                                      winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnFontSubSaveApplyClick(winrt::Windows::Foundation::IInspectable const&,
                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
@@ -321,7 +329,8 @@ private:
 
     // Font Substitution page state
     saeot::FontSubstitutionSettings m_fontSubDraft{};
-    int      m_fontSubActiveTab = 0; // 0 = Font Group Rules (1st), 1 = Windows UI System Fonts (2nd), 2 = Common Style Fonts (3rd)
+    int      m_fontSubActiveTab = 0;  // 0 = Font Group Rules (1st), 1 = Windows UI System Fonts (2nd), 2 = Common Style Fonts (3rd)
+    int      m_fontSubHoveredTab = -1; // -1 = none, 0..2 = hovered Chrome tab index
     WinUiComponentCardUi m_winUiCards[saeot::kWinUiFontComponentCount];
     std::function<void()> m_commonSyncButtons[3];
     bool     m_winUiCardsBuilt = false;

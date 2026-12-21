@@ -156,6 +156,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.fontsub_saved.title"]   = L"폰트 교체 설정 저장 및 적용 완료";
     m["balloon.fontsub_saved.msg_on"]  = L"폰트 교체 설정이 적용되었습니다 (공통 스타일: %s, 규칙: %zu개). 교체 효과를 위해 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
     m["balloon.fontsub_saved.msg_on_v2"] = L"폰트 교체 설정이 적용되었습니다 (윈도우 UI: %s, 공통 스타일: %s, 폰트군 규칙: %zu개). 교체 효과를 위해 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
+    m["balloon.fontsub_saved.msg_on_v3"] = L"폰트 교체 설정이 적용되었습니다 (폰트군 규칙: %s %zu개, 윈도우 UI: %s, 공통 스타일: %s). 교체 효과를 위해 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
     m["balloon.fontsub_saved.msg_off"] = L"폰트 교체 설정이 저장되었습니다(비활성화). 이미 실행 중인 앱은 다시 시작하거나 시스템 리부팅 후 기본 폰트로 완전히 돌아갈 수 있습니다.";
     m["balloon.fontsub_reboot.title"]  = L"시스템 리부트 필요";
     m["balloon.fontsub_reboot.msg"]    = L"레거시 Windows UI 시스템 폰트 설정(%s)이 저장되었습니다. Windows 부팅 시 로드되는 영역이므로 PC를 다시 시작해야 완전히 반영됩니다.";
@@ -491,6 +492,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.common.mono"]         = L"Fixed-width (고정폭 / 코딩)";
     m["gui.fontsub.rules.title"]         = L"폰트군 별 대체 규칙 (1순위 · 최우선)";
     m["gui.fontsub.rules.desc"]          = L"여러 원본 폰트를 하나의 대상 폰트로 교체합니다. 모든 교체 방식 중 최우선 순위를 가지며, 대상 폰트가 비어 있거나 미등록인 경우 해당 원본 폰트는 시스템 기본값을 사용합니다.";
+    m["gui.fontsub.rules.enable"]        = L"폰트군 별 대체 규칙 활성화";
     m["gui.fontsub.rules.add_row"]       = L"+ 규칙 추가";
     m["gui.fontsub.rules.empty"]         = L"등록된 특정 폰트 대체 규칙이 없습니다. 우측 상단의 [+ 규칙 추가] 버튼을 눌러 규칙을 추가해 보세요.";
     m["gui.fontsub.row.sources"]         = L"원본 폰트군";
@@ -550,7 +552,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.dirty_hint"]          = L"변경 사항이 있습니다 — [저장 및 적용]을 눌러 반영하세요.";
     m["gui.fontsub.saved_active"]        = L"적용 중 · 공통 스타일 %s · 규칙 %zu개";
     m["gui.fontsub.saved_active_v2"]     = L"적용 중 · 윈도우 UI %s · 공통 스타일 %s · 폰트군 규칙 %zu개";
-    m["gui.fontsub.saved_off"]           = L"비활성화됨 — 활성화 체크박스를 켜고 [저장 및 적용]을 누르면 적용됩니다.";
+    m["gui.fontsub.saved_active_v3"]     = L"적용 중 · 폰트군 규칙 %s(%zu개) · 윈도우 UI %s · 공통 스타일 %s";
+    m["gui.fontsub.saved_off"]           = L"비활성화됨 — 각 탭 제목 옆 체크박스를 켜고 [저장 및 적용]을 누르면 적용됩니다.";
     m["gui.fontsub.saved_reboot_needed"] = L"⚠ 저장됨 · 레거시 Windows UI 완전 적용을 위해 시스템 리부트가 필요합니다";
     m["gui.fontsub.reboot.dlg_title"]    = L"시스템 재시작(리부트) 필요";
     m["gui.fontsub.reboot.dlg_hdr_apply"]   = L"레거시 Windows UI 폰트 교체를 완전히 적용하려면 PC를 다시 시작해야 합니다.";
@@ -697,7 +700,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.fontsub.sys_default"]    = L"(미지정 — 시스템 기본)";
     m["cli.fontsub.not_installed"]  = L" [미설치 — 시스템 기본 사용]";
     m["cli.fontsub.not_inst_src"]   = L" [미설치]";
-    m["cli.fontsub.rules_hdr"]      = L"\n  [특정 폰트 대체 규칙: %zu개]\n";
+    m["cli.fontsub.rules_hdr"]      = L"\n  [1순위 · 폰트군 별 대체 규칙: %s (%zu개)]\n";
+    m["cli.fontsub.rules_toggled"]  = L"[saeot] 폰트군 별 대체 규칙 교체가 저장 및 적용되었습니다: %s\n";
     m["cli.fontsub.rules_empty"]    = L"    (등록된 규칙이 없습니다. 'saeot_cli fontsub add \"원본1,원본2\" \"대상폰트\"'로 추가하세요.)\n";
     m["cli.fontsub.saved_on"]       = L"[saeot] ● 폰트 교체 기능이 활성화되어 저장 및 적용되었습니다.\n";
     m["cli.fontsub.saved_off"]      = L"[saeot] ○ 폰트 교체 기능이 비활성화되어 저장 및 적용되었습니다.\n";
@@ -741,6 +745,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  우선순위: 1순위 특정 폰트군별 교체  >  2순위 윈도우 UI 시스템 폰트  >  3순위 공통 스타일\n\n"
         L"  saeot_cli fontsub [status|list]                         현재 폰트 교체 설정·우선순위 조정 확인\n"
         L"  saeot_cli fontsub on | off                              폰트 대체 기능 전체 활성화 / 비활성화\n"
+        L"  saeot_cli fontsub rules on | off                        폰트군 별 대체 규칙 활성화 / 비활성화\n"
         L"  saeot_cli fontsub winui on | off                        윈도우 UI 시스템 폰트 교체 활성화 / 비활성화\n"
         L"  saeot_cli fontsub winui <컴포넌트> <폰트|clear>          윈도우 UI 컴포넌트별 폰트 지정\n"
         L"  saeot_cli fontsub winui fallback <컴포넌트> on|off      윈도우 UI 미지정 영역 시스템 UI 기본 폰트 폴백\n"
@@ -850,6 +855,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.fontsub_saved.title"]   = L"Font Substitution Saved & Applied";
     m["balloon.fontsub_saved.msg_on"]  = L"Font substitution applied (Common styles: %s, Rules: %zu). Restart running apps or reboot your system for full effect.";
     m["balloon.fontsub_saved.msg_on_v2"] = L"Font substitution applied (Windows UI: %s, Common Styles: %s, Group Rules: %zu). Restart running apps or reboot your system for full effect.";
+    m["balloon.fontsub_saved.msg_on_v3"] = L"Font substitution applied (Group Rules: %s %zu, Windows UI: %s, Common Styles: %s). Restart running apps or reboot your system for full effect.";
     m["balloon.fontsub_saved.msg_off"] = L"Font substitution disabled. Restart running apps or reboot your system for all apps to return to default fonts.";
     m["balloon.fontsub_reboot.title"]  = L"System Reboot Required";
     m["balloon.fontsub_reboot.msg"]    = L"Legacy Windows UI font settings (%s) were saved. Because Windows loads them at boot, please restart your PC for full effect.";
@@ -1185,6 +1191,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.common.mono"]         = L"Fixed-width (Monospace / Code)";
     m["gui.fontsub.rules.title"]         = L"Font Group Replacement Rules (1st Priority · Highest)";
     m["gui.fontsub.rules.desc"]          = L"Map one or more source fonts to a single replacement target font. Always takes highest priority; if the target font is empty or unregistered, those source fonts keep system defaults.";
+    m["gui.fontsub.rules.enable"]        = L"Enable Font Group Replacement Rules";
     m["gui.fontsub.rules.add_row"]       = L"+ Add Rule";
     m["gui.fontsub.rules.empty"]         = L"No custom font replacement rules yet. Click [+ Add Rule] in the top corner to create one.";
     m["gui.fontsub.row.sources"]         = L"Source Fonts";
@@ -1244,7 +1251,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.dirty_hint"]          = L"Unsaved changes — click [Save & Apply] to take effect.";
     m["gui.fontsub.saved_active"]        = L"Active · Common styles %s · %zu rule(s)";
     m["gui.fontsub.saved_active_v2"]     = L"Active · Windows UI %s · Common Styles %s · %zu Group Rule(s)";
-    m["gui.fontsub.saved_off"]           = L"Disabled — check the enable box and click [Save & Apply] to activate.";
+    m["gui.fontsub.saved_active_v3"]     = L"Active · Group Rules %s (%zu) · Windows UI %s · Common Styles %s";
+    m["gui.fontsub.saved_off"]           = L"Disabled — check any tab's enable box next to its title and click [Save & Apply] to activate.";
     m["gui.fontsub.saved_reboot_needed"] = L"⚠ Saved · System reboot is required for legacy Windows UI changes to take full effect";
     m["gui.fontsub.reboot.dlg_title"]    = L"System Restart (Reboot) Required";
     m["gui.fontsub.reboot.dlg_hdr_apply"]   = L"A PC restart (reboot) is required for the legacy Windows UI font changes to take full effect.";
@@ -1391,7 +1399,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.fontsub.sys_default"]    = L"(Not set — System Default)";
     m["cli.fontsub.not_installed"]  = L" [Not installed — falls back to system default]";
     m["cli.fontsub.not_inst_src"]   = L" [Not installed]";
-    m["cli.fontsub.rules_hdr"]      = L"\n  [Custom Font Replacement Rules: %zu]\n";
+    m["cli.fontsub.rules_hdr"]      = L"\n  [1st · Font Group Replacement Rules: %s (%zu)]\n";
+    m["cli.fontsub.rules_toggled"]  = L"[saeot] Saved & applied Font Group Rules replacement: %s\n";
     m["cli.fontsub.rules_empty"]    = L"    (No rules configured. Run 'saeot_cli fontsub add \"Src1,Src2\" \"TargetFont\"' to add one.)\n";
     m["cli.fontsub.saved_on"]       = L"[saeot] ● Font substitution enabled, saved, and applied.\n";
     m["cli.fontsub.saved_off"]      = L"[saeot] ○ Font substitution disabled, saved, and applied.\n";
@@ -1435,6 +1444,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  Priority: 1st Custom Font Group Rules  >  2nd Windows UI System Fonts  >  3rd Common Styles\n\n"
         L"  saeot_cli fontsub [status|list]                            Show font substitution settings & priority adjustments\n"
         L"  saeot_cli fontsub on | off                                 Enable or disable font substitution\n"
+        L"  saeot_cli fontsub rules on | off                           Enable or disable Font Group Replacement Rules\n"
         L"  saeot_cli fontsub winui on | off                           Enable or disable Windows UI System Font replacement\n"
         L"  saeot_cli fontsub winui <component> <font|clear>           Set a Windows UI component font\n"
         L"  saeot_cli fontsub winui fallback <component> on|off        Toggle system UI default fallback for Windows UI\n"

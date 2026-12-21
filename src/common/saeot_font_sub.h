@@ -224,7 +224,8 @@ struct RuntimeFontSubPolicy {
 };
 
 struct FontSubstitutionSettings {
-    bool                    enabled            = false; // Master switch (bottom checkbox next to Save & Apply)
+    bool                    enabled            = false; // Effective overall active flag (automatically synced to HasAnyCategoryEnabled() in UI)
+    bool                    rulesEnabled       = true;  // 1st priority (highest): Font Group Replacement Rules enable toggle (default true for legacy struct compat)
     WinUiSystemFontSettings winUi{};                    // 2nd priority: Windows UI System Font Replacement
     bool                    commonStyleEnabled = false; // 3rd priority: Common Style (Sans-serif / Serif / Fixed-width)
     std::wstring            sansSerifFont;              // Representative Sans-serif font (empty or not installed -> system default)
@@ -235,6 +236,11 @@ struct FontSubstitutionSettings {
     FontSlotFallbackPolicy  fixedFallback{};            // Per-slot fallback & missing major-region companion fonts for Fixed-width
     std::vector<FontSubstitutionRule> rules;            // 1st priority (highest): Custom Font Group Replacement Rules
 
+    bool IsRulesEffective() const noexcept { return enabled && rulesEnabled; }
+    bool IsWinUiEffective() const noexcept { return enabled && winUi.enabled; }
+    bool IsCommonStyleEffective() const noexcept { return enabled && commonStyleEnabled; }
+    bool HasAnyCategoryEnabled() const noexcept { return rulesEnabled || winUi.enabled || commonStyleEnabled; }
+
     FontSlotFallbackPolicy& CommonFallbackAt(int idx) noexcept {
         return (idx == 0) ? sansFallback : ((idx == 1) ? serifFallback : fixedFallback);
     }
@@ -244,6 +250,7 @@ struct FontSubstitutionSettings {
 
     bool operator==(const FontSubstitutionSettings& o) const noexcept {
         return enabled == o.enabled &&
+               rulesEnabled == o.rulesEnabled &&
                winUi == o.winUi &&
                commonStyleEnabled == o.commonStyleEnabled &&
                sansSerifFont == o.sansSerifFont &&

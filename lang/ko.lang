@@ -99,6 +99,7 @@ gui.fontsub.common.serif=Serif (명조 / 세리프)
 gui.fontsub.common.mono=Fixed-width (고정폭 / 코딩)
 gui.fontsub.rules.title=폰트군 별 대체 규칙 (1순위 · 최우선)
 gui.fontsub.rules.desc=여러 원본 폰트를 하나의 대상 폰트로 교체합니다. 모든 교체 방식 중 최우선 순위를 가지며, 대상 폰트가 비어 있거나 미등록인 경우 해당 원본 폰트는 시스템 기본값을 사용합니다.
+gui.fontsub.rules.enable=폰트군 별 대체 규칙 활성화
 gui.fontsub.rules.add_row=+ 규칙 추가
 gui.fontsub.rules.empty=등록된 특정 폰트 대체 규칙이 없습니다. 우측 상단의 [+ 규칙 추가] 버튼을 눌러 규칙을 추가해 보세요.
 gui.fontsub.row.sources=원본 폰트군

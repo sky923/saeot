@@ -1234,6 +1234,7 @@ std::string SerializeFontSubSettingsUtf8(const FontSubstitutionSettings& s) {
 
     buf += L"[General]\r\n";
     buf += L"Enabled=" + std::wstring(s.enabled ? L"1" : L"0") + L"\r\n";
+    buf += L"RulesEnabled=" + std::wstring(s.rulesEnabled ? L"1" : L"0") + L"\r\n";
     buf += L"CommonStyleEnabled=" + std::wstring(s.commonStyleEnabled ? L"1" : L"0") + L"\r\n";
     buf += L"SansSerif=" + EscapeIniValue(s.sansSerifFont) + L"\r\n";
     appendSlotFallbackIni(L"SansSerif", s.sansFallback);
@@ -1291,6 +1292,7 @@ bool ParseFontSubSettingsUtf8(const std::string& raw, FontSubstitutionSettings& 
     std::wstring text = Utf8ToWide(raw.substr(start));
     std::wstring curSection;
     size_t declaredRules = 0;
+    bool hasRulesEnabledKey = false;
 
     auto ensureRuleSlot = [&](size_t idx) -> FontSubstitutionRule* {
         if (idx >= 512u) return nullptr;
@@ -1347,6 +1349,9 @@ bool ParseFontSubSettingsUtf8(const std::string& raw, FontSubstitutionSettings& 
         if (_wcsicmp(curSection.c_str(), L"General") == 0) {
             if (_wcsicmp(key.c_str(), L"Enabled") == 0) {
                 out.enabled = (val == L"1" || _wcsicmp(val.c_str(), L"true") == 0);
+            } else if (_wcsicmp(key.c_str(), L"RulesEnabled") == 0) {
+                out.rulesEnabled = (val == L"1" || _wcsicmp(val.c_str(), L"true") == 0);
+                hasRulesEnabledKey = true;
             } else if (_wcsicmp(key.c_str(), L"CommonStyleEnabled") == 0) {
                 out.commonStyleEnabled = (val == L"1" || _wcsicmp(val.c_str(), L"true") == 0);
             } else if (_wcsicmp(key.c_str(), L"SansSerif") == 0) {
@@ -1430,6 +1435,11 @@ bool ParseFontSubSettingsUtf8(const std::string& raw, FontSubstitutionSettings& 
             std::remove_if(r.sources.begin(), r.sources.end(),
                 [](const std::wstring& s) { return TrimFontName(s).empty(); }),
             r.sources.end());
+    }
+    // Legacy INI migration (pre-v1.11.5 files without RulesEnabled=):
+    // Keep rules enabled when the legacy file was active and had rules; keep unchecked when empty or disabled.
+    if (!hasRulesEnabledKey) {
+        out.rulesEnabled = out.enabled && !out.rules.empty();
     }
     return true;
 }
@@ -1822,6 +1832,7 @@ struct CompiledSlotTarget {
 
 struct CompiledRuntimeFontSub {
     bool enabled = false;
+    bool rulesEnabled = false;
     bool winUiEnabled = false;
     bool commonStyleEnabled = false;
     FontSubCycleReport cycleReport;
@@ -2007,6 +2018,7 @@ CompiledSlotTarget CompileTierSlotTarget(
 std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitutionSettings& settings) {
     auto compiled = std::make_shared<CompiledRuntimeFontSub>();
     compiled->enabled            = settings.enabled;
+    compiled->rulesEnabled       = settings.enabled && settings.rulesEnabled;
     compiled->winUiEnabled       = settings.enabled && settings.winUi.enabled;
     compiled->commonStyleEnabled = settings.enabled && settings.commonStyleEnabled;
     if (!settings.enabled) {
@@ -2015,10 +2027,17 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
 
     // 1. Analyze circular references FIRST so any cyclic target / self-loop / cyclic region fallback
     //    is strictly blocked and NEVER used during runtime rendering!
-    compiled->cycleReport = AnalyzeFontSubstitutionCyclesImpl(settings);
+    if (compiled->rulesEnabled) {
+        compiled->cycleReport = AnalyzeFontSubstitutionCyclesImpl(settings);
+    } else {
+        FontSubstitutionSettings noRulesCopy = settings;
+        noRulesCopy.rules.clear();
+        compiled->cycleReport = AnalyzeFontSubstitutionCyclesImpl(noRulesCopy);
+    }
 
-    // Compile 1st-priority Custom Font Group Rules FIRST so Tier 2 & Tier 3 can resolve chained overrides!
+    // Compile 1st-priority Custom Font Group Rules FIRST (when enabled) so Tier 2 & Tier 3 can resolve chained overrides!
     bool hasActiveCustomRule = false;
+    if (compiled->rulesEnabled) {
     compiled->customRulePolicies.resize(settings.rules.size());
     for (size_t rIdx = 0; rIdx < settings.rules.size(); ++rIdx) {
         const auto& rule = settings.rules[rIdx];
@@ -2140,6 +2159,7 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
             }
         }
     }
+    } // end if (compiled->rulesEnabled)
 
     // Helper to register reverse target lookup for Tier 2/3 slot policies (used by DirectWrite MapCharacters
     // & GDI CreateFont* when baseFamilyName is already the substituted Tier 2/3 target font).
@@ -3195,12 +3215,13 @@ FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
         QueryNativeWinUiComponentFonts(nativeFonts);
     }
 
-    // Build custom-rule lookup regardless of master enabled toggle so the Settings UI
-    // shows exact priority conflict/adjustment explanations live while editing!
+    // Build custom-rule lookup honoring each category's enable switch so the Settings UI
+    // shows exact live priority conflict/adjustment explanations (while still reporting rule-tab
+    // circular reference issues on draft rules even before Rules tab is ticked ON!).
     FontSubstitutionSettings analysisCopy = settings;
     analysisCopy.enabled = true;
     auto compiled = CompileSettings(analysisCopy);
-    report.cycles = compiled->cycleReport;
+    report.cycles = AnalyzeFontSubstitutionCyclesImpl(settings);
 
     auto findCycleChainForRule = [&](size_t ruleIdx) -> std::wstring {
         for (const auto& iss : compiled->cycleReport.issues) {
@@ -3349,7 +3370,8 @@ FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
 
         // Only report partial/tier overrides when this Common Style slot actually has a configured font
         if (!res.configuredFont.empty()) {
-            // 2B: Individual source fonts of this generic style claimed by 1st-priority Custom Rules
+            // 2B: Individual source fonts of this generic style claimed by 1st-priority Custom Rules (when enabled)
+            if (settings.rulesEnabled)
             for (size_t rIdx = 0; rIdx < settings.rules.size(); ++rIdx) {
                 const auto& rule = settings.rules[rIdx];
                 if (rule.sources.empty()) continue;
