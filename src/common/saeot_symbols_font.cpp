@@ -5395,4 +5395,477 @@ bool IsSaeotSymbolsFontRegistered() {
     return hasInRoot(HKEY_LOCAL_MACHINE) || hasInRoot(HKEY_CURRENT_USER);
 }
 
+// ============================================================================
+// High-Resolution (256px -> Body Height) Transparent PNG Rasterizer
+// for Google Docs Clipboard-Paste Fallback (Pure C++20 ISO PNG, Zero COM Deps)
+// ============================================================================
+namespace {
+
+uint32_t ComputeCrc32(const uint8_t* data, size_t len) noexcept {
+    static uint32_t table[256]{};
+    static bool initialized = false;
+    if (!initialized) {
+        for (uint32_t n = 0; n < 256u; ++n) {
+            uint32_t c = n;
+            for (int k = 0; k < 8; ++k) {
+                c = (c & 1u) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+            }
+            table[n] = c;
+        }
+        initialized = true;
+    }
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; ++i) {
+        crc = table[(crc ^ data[i]) & 0xFFu] ^ (crc >> 8);
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+
+uint32_t ComputeAdler32(const uint8_t* data, size_t len) noexcept {
+    uint32_t s1 = 1u;
+    uint32_t s2 = 0u;
+    for (size_t i = 0; i < len; ++i) {
+        s1 = (s1 + data[i]) % 65521u;
+        s2 = (s2 + s1) % 65521u;
+    }
+    return (s2 << 16) | s1;
+}
+
+void AppendBE32(std::vector<uint8_t>& out, uint32_t v) {
+    out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 8)  & 0xFFu));
+    out.push_back(static_cast<uint8_t>(v & 0xFFu));
+}
+
+void AppendPngChunk(std::vector<uint8_t>& out, const char type[4], const uint8_t* data, size_t len) {
+    AppendBE32(out, static_cast<uint32_t>(len));
+    const size_t crcStart = out.size();
+    out.push_back(static_cast<uint8_t>(type[0]));
+    out.push_back(static_cast<uint8_t>(type[1]));
+    out.push_back(static_cast<uint8_t>(type[2]));
+    out.push_back(static_cast<uint8_t>(type[3]));
+    if (data && len > 0) {
+        out.insert(out.end(), data, data + len);
+    }
+    const uint32_t crc = ComputeCrc32(out.data() + crcStart, 4u + len);
+    AppendBE32(out, crc);
+}
+
+// Encodes straight-alpha RGBA [width x height] into a valid ISO/IEC 15948 32-bit transparent PNG.
+bool EncodeRgbaToPng(const uint8_t* rgba, uint32_t width, uint32_t height, std::vector<uint8_t>& outPng) {
+    outPng.clear();
+    if (!rgba || width == 0 || height == 0 || width > 1024u || height > 1024u) return false;
+
+    const size_t rowBytes = 1u + static_cast<size_t>(width) * 4u;
+    std::vector<uint8_t> raw;
+    raw.reserve(rowBytes * static_cast<size_t>(height));
+    for (uint32_t y = 0; y < height; ++y) {
+        raw.push_back(0x00u); // PNG Filter type 0 (None)
+        const uint8_t* srcRow = rgba + static_cast<size_t>(y) * static_cast<size_t>(width) * 4u;
+        raw.insert(raw.end(), srcRow, srcRow + static_cast<size_t>(width) * 4u);
+    }
+
+    // Wrap raw scanlines in valid RFC 1950 zlib stream using uncompressed DEFLATE blocks (max 65535B/block)
+    std::vector<uint8_t> zlib;
+    zlib.reserve(raw.size() + 32u);
+    zlib.push_back(0x78u); // CMF: Deflate, 32K window
+    zlib.push_back(0x01u); // FLG: Fastest, valid FCHECK ((0x78*256+0x01) % 31 == 0)
+
+    size_t offset = 0;
+    while (offset < raw.size()) {
+        const size_t chunk = std::min<size_t>(raw.size() - offset, 65535u);
+        const bool isFinal = (offset + chunk >= raw.size());
+        zlib.push_back(isFinal ? 0x01u : 0x00u); // BFINAL + BTYPE=00 (stored)
+        const uint16_t len16  = static_cast<uint16_t>(chunk);
+        const uint16_t nlen16 = static_cast<uint16_t>(~len16);
+        zlib.push_back(static_cast<uint8_t>(len16 & 0xFFu));
+        zlib.push_back(static_cast<uint8_t>((len16 >> 8) & 0xFFu));
+        zlib.push_back(static_cast<uint8_t>(nlen16 & 0xFFu));
+        zlib.push_back(static_cast<uint8_t>((nlen16 >> 8) & 0xFFu));
+        zlib.insert(zlib.end(), raw.data() + offset, raw.data() + offset + chunk);
+        offset += chunk;
+    }
+    AppendBE32(zlib, ComputeAdler32(raw.data(), raw.size()));
+
+    static constexpr uint8_t kPngSig[8] = { 0x89u, 'P', 'N', 'G', 0x0Du, 0x0Au, 0x1Au, 0x0Au };
+    outPng.reserve(64u + zlib.size());
+    outPng.insert(outPng.end(), kPngSig, kPngSig + 8);
+
+    std::vector<uint8_t> ihdr;
+    ihdr.reserve(13u);
+    AppendBE32(ihdr, width);
+    AppendBE32(ihdr, height);
+    ihdr.push_back(8u); // Bit depth 8
+    ihdr.push_back(6u); // Color type 6 (Truecolor with alpha: RGBA)
+    ihdr.push_back(0u); // Compression method 0
+    ihdr.push_back(0u); // Filter method 0
+    ihdr.push_back(0u); // Interlace method 0 (none)
+    AppendPngChunk(outPng, "IHDR", ihdr.data(), ihdr.size());
+    AppendPngChunk(outPng, "IDAT", zlib.data(), zlib.size());
+    AppendPngChunk(outPng, "IEND", nullptr, 0);
+    return true;
+}
+
+struct PolyEdge2D {
+    float x0, y0, x1, y1;
+    int   dir; // +1 if y1 > y0, -1 if y1 < y0
+};
+
+// Flattens TrueType quadratic spline contours into dense polygon edges in pixel coordinates.
+void FlattenBuiltGlyphToEdges(
+    const BuiltGlyph& glyph,
+    float scaleX,
+    float scaleY,
+    float offsetX,
+    float baselineY,
+    std::vector<PolyEdge2D>& outEdges)
+{
+    auto mapPt = [&](float fx, float fy) -> std::pair<float, float> {
+        return { offsetX + fx * scaleX, baselineY - fy * scaleY };
+    };
+    auto addSeg = [&](std::pair<float, float> a, std::pair<float, float> b) {
+        const float dy = b.second - a.second;
+        if (std::fabs(dy) < 1e-5f) return;
+        outEdges.push_back(PolyEdge2D{ a.first, a.second, b.first, b.second, (dy > 0.0f) ? 1 : -1 });
+    };
+
+    for (const auto& contour : glyph.contours) {
+        if (contour.size() < 3) continue;
+
+        // Expand TrueType implied midpoints between consecutive off-curve points into explicit on-curve points.
+        std::vector<Pt> pts;
+        pts.reserve(contour.size() * 2u);
+        const size_t n = contour.size();
+        for (size_t i = 0; i < n; ++i) {
+            const Pt& cur = contour[i];
+            const Pt& nxt = contour[(i + 1u) % n];
+            pts.push_back(cur);
+            if (!cur.onCurve && !nxt.onCurve) {
+                pts.push_back(Pt{ 0.5f * (cur.x + nxt.x), 0.5f * (cur.y + nxt.y), true });
+            }
+        }
+        // Rotate so pts[0] is on-curve
+        size_t firstOn = 0;
+        while (firstOn < pts.size() && !pts[firstOn].onCurve) ++firstOn;
+        if (firstOn >= pts.size()) continue;
+        if (firstOn > 0) {
+            std::rotate(pts.begin(), pts.begin() + static_cast<ptrdiff_t>(firstOn), pts.end());
+        }
+
+        const size_t m = pts.size();
+        size_t idx = 0;
+        while (idx < m) {
+            const Pt& p0 = pts[idx];
+            const Pt& p1 = pts[(idx + 1u) % m];
+            if (p1.onCurve) {
+                addSeg(mapPt(p0.x, p0.y), mapPt(p1.x, p1.y));
+                idx += 1u;
+            } else {
+                const Pt& p2 = pts[(idx + 2u) % m];
+                const auto a0 = mapPt(p0.x, p0.y);
+                const auto a1 = mapPt(p1.x, p1.y);
+                const auto a2 = mapPt(p2.x, p2.y);
+                constexpr int kSubdiv = 14;
+                auto prev = a0;
+                for (int s = 1; s <= kSubdiv; ++s) {
+                    const float t = static_cast<float>(s) / static_cast<float>(kSubdiv);
+                    const float u = 1.0f - t;
+                    const float qx = u * u * a0.first  + 2.0f * u * t * a1.first  + t * t * a2.first;
+                    const float qy = u * u * a0.second + 2.0f * u * t * a1.second + t * t * a2.second;
+                    const std::pair<float, float> cur{ qx, qy };
+                    addSeg(prev, cur);
+                    prev = cur;
+                }
+                idx += 2u;
+            }
+        }
+    }
+}
+
+// 4x supersampled analytical non-zero winding scanline rasterizer for BuiltGlyph vectors (256px).
+bool RasterizeBuiltGlyphHighResAlpha(
+    const BuiltGlyph& glyph,
+    uint32_t hiHeight,
+    std::vector<uint8_t>& outAlpha,
+    uint32_t& outHiWidth)
+{
+    outAlpha.clear();
+    outHiWidth = 0;
+    if (glyph.contours.empty() || hiHeight < 32u) return false;
+
+    float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+    for (const auto& c : glyph.contours) {
+        for (const auto& p : c) {
+            minX = std::min(minX, p.x);
+            maxX = std::max(maxX, p.x);
+            minY = std::min(minY, p.y);
+            maxY = std::max(maxY, p.y);
+        }
+    }
+    if (maxX <= minX || maxY <= minY) return false;
+
+    // Fit glyph cleanly inside [padY .. hiHeight - padY] preserving exact aspect ratio
+    const float padY      = static_cast<float>(hiHeight) * 0.06f;
+    const float padX      = static_cast<float>(hiHeight) * 0.06f;
+    const float glyphH    = std::max(maxY - minY, 600.0f);
+    const float scale     = (static_cast<float>(hiHeight) - 2.0f * padY) / glyphH;
+    const float glyphWpx  = (maxX - minX) * scale;
+    const uint32_t hiW    = std::max<uint32_t>(32u, static_cast<uint32_t>(std::ceil(glyphWpx + 2.0f * padX)));
+    const float offsetX   = 0.5f * (static_cast<float>(hiW) - glyphWpx) - minX * scale;
+    const float baselineY = (static_cast<float>(hiHeight) - padY) + minY * scale;
+
+    std::vector<PolyEdge2D> edges;
+    edges.reserve(512u);
+    FlattenBuiltGlyphToEdges(glyph, scale, scale, offsetX, baselineY, edges);
+    if (edges.empty()) return false;
+
+    outHiWidth = hiW;
+    outAlpha.assign(static_cast<size_t>(hiW) * static_cast<size_t>(hiHeight), 0u);
+
+    constexpr int kSubY = 4;
+    struct Hit { float x; int dir; };
+    std::vector<Hit> hits;
+    hits.reserve(32u);
+    std::vector<float> rowCov(hiW, 0.0f);
+
+    for (uint32_t y = 0; y < hiHeight; ++y) {
+        std::fill(rowCov.begin(), rowCov.end(), 0.0f);
+        for (int sy = 0; sy < kSubY; ++sy) {
+            const float scanY = static_cast<float>(y) + (static_cast<float>(sy) + 0.5f) / static_cast<float>(kSubY);
+            hits.clear();
+            for (const auto& e : edges) {
+                const float yMin = (e.y0 < e.y1) ? e.y0 : e.y1;
+                const float yMax = (e.y0 < e.y1) ? e.y1 : e.y0;
+                if (scanY >= yMin && scanY < yMax) {
+                    const float t = (scanY - e.y0) / (e.y1 - e.y0);
+                    hits.push_back(Hit{ e.x0 + t * (e.x1 - e.x0), e.dir });
+                }
+            }
+            if (hits.size() < 2u) continue;
+            std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.x < b.x; });
+
+            int winding = 0;
+            for (size_t i = 0; i + 1u < hits.size(); ++i) {
+                winding += hits[i].dir;
+                if (winding != 0) {
+                    const float xStart = std::max(0.0f, hits[i].x);
+                    const float xEnd   = std::min(static_cast<float>(hiW), hits[i + 1u].x);
+                    if (xEnd <= xStart) continue;
+                    const uint32_t c0 = static_cast<uint32_t>(std::floor(xStart));
+                    const uint32_t c1 = std::min<uint32_t>(hiW - 1u, static_cast<uint32_t>(std::floor(xEnd)));
+                    for (uint32_t c = c0; c <= c1; ++c) {
+                        const float seg0 = std::max(xStart, static_cast<float>(c));
+                        const float seg1 = std::min(xEnd, static_cast<float>(c + 1u));
+                        if (seg1 > seg0) {
+                            rowCov[c] += (seg1 - seg0);
+                        }
+                    }
+                }
+            }
+        }
+        uint8_t* dstRow = outAlpha.data() + static_cast<size_t>(y) * static_cast<size_t>(hiW);
+        for (uint32_t x = 0; x < hiW; ++x) {
+            const float a = std::clamp(rowCov[x] / static_cast<float>(kSubY), 0.0f, 1.0f);
+            dstRow[x] = static_cast<uint8_t>(std::lround(a * 255.0f));
+        }
+    }
+    return true;
+}
+
+// High-res 256px GDI outline fallback for non-PUA Google-Docs-rejected glyphs (e.g. ◊, ﬁ, ﬂ, ˇ ˘ ˙ ˚ ˛ ˝).
+bool RasterizeGdiGlyphHighResAlpha(
+    uint32_t codePoint,
+    uint32_t hiHeight,
+    std::vector<uint8_t>& outAlpha,
+    uint32_t& outHiWidth)
+{
+    outAlpha.clear();
+    outHiWidth = 0;
+    if (codePoint == 0 || codePoint > 0xFFFFu || hiHeight < 32u) return false;
+
+    HDC hdc = CreateCompatibleDC(nullptr);
+    if (!hdc) return false;
+
+    static constexpr const wchar_t* kFonts[] = { L"Segoe UI", L"Arial", L"Cambria", L"Times New Roman" };
+    bool ok = false;
+
+    for (const wchar_t* face : kFonts) {
+        HFONT hFont = CreateFontW(
+            -static_cast<int>(hiHeight), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_TT_ONLY_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+            DEFAULT_PITCH | FF_DONTCARE, face);
+        if (!hFont) continue;
+
+        HGDIOBJ oldFont = SelectObject(hdc, hFont);
+        TEXTMETRICW tm{};
+        GetTextMetricsW(hdc, &tm);
+
+        MAT2 mat{};
+        mat.eM11.value = 1;
+        mat.eM22.value = 1;
+        GLYPHMETRICS gm{};
+        const DWORD bytes = GetGlyphOutlineW(hdc, codePoint, GGO_GRAY8_BITMAP, &gm, 0, nullptr, &mat);
+        if (bytes != GDI_ERROR && bytes > 0 && gm.gmBlackBoxX > 0 && gm.gmBlackBoxY > 0) {
+            std::vector<uint8_t> raw(bytes, 0u);
+            if (GetGlyphOutlineW(hdc, codePoint, GGO_GRAY8_BITMAP, &gm, bytes, raw.data(), &mat) != GDI_ERROR) {
+                const uint32_t stride = (gm.gmBlackBoxX + 3u) & ~3u;
+                const uint32_t padX   = std::max<uint32_t>(16u, hiHeight / 12u);
+                const uint32_t hiW    = std::max<uint32_t>(hiHeight / 2u, gm.gmBlackBoxX + padX * 2u);
+                outAlpha.assign(static_cast<size_t>(hiW) * static_cast<size_t>(hiHeight), 0u);
+
+                // Position vertically using font baseline so diacritics (˙, ˚, ˇ, ˘, ˛, ˝) keep exact typographic height!
+                const int emTotal  = std::max<int>(1, tm.tmAscent + tm.tmDescent);
+                const int baseline = static_cast<int>(std::lround(static_cast<double>(hiHeight) * tm.tmAscent / emTotal));
+                const int dstTop   = baseline - gm.gmptGlyphOrigin.y;
+                const int dstLeft  = static_cast<int>((hiW - gm.gmBlackBoxX) / 2u);
+
+                for (uint32_t gy = 0; gy < gm.gmBlackBoxY; ++gy) {
+                    const int dy = dstTop + static_cast<int>(gy);
+                    if (dy < 0 || dy >= static_cast<int>(hiHeight)) continue;
+                    const uint8_t* srcRow = raw.data() + static_cast<size_t>(gy) * stride;
+                    uint8_t* dstRow       = outAlpha.data() + static_cast<size_t>(dy) * hiW;
+                    for (uint32_t gx = 0; gx < gm.gmBlackBoxX; ++gx) {
+                        const int dx = dstLeft + static_cast<int>(gx);
+                        if (dx < 0 || dx >= static_cast<int>(hiW)) continue;
+                        const uint32_t g = std::min<uint32_t>(srcRow[gx], 64u);
+                        dstRow[dx] = static_cast<uint8_t>((g * 255u + 32u) / 64u);
+                    }
+                }
+                outHiWidth = hiW;
+                ok = true;
+            }
+        }
+        SelectObject(hdc, oldFont);
+        DeleteObject(hFont);
+        if (ok) break;
+    }
+
+    DeleteDC(hdc);
+    return ok;
+}
+
+} // namespace
+
+bool IsGoogleDocsPngFallbackCodepoint(uint32_t codePoint) noexcept {
+    // 1. Apple Logo (U+F8FF) & any Saeot PUA symbol (always rejected / rendered as tofu in Google Docs)
+    if (IsSaeotSymbolCodepoint(codePoint)) {
+        return true;
+    }
+    // 2. Other macOS Option special characters commonly stripped or corrupted by Google Docs canvas fonts:
+    //    - Lozenge (◊), Alphabetic Presentation Ligatures (ﬁ, ﬂ),
+    //    - Standalone spacing diacritics (ˇ, ˘, ˙, ˚, ˛, ˝)
+    switch (codePoint) {
+        case 0x25CAu: // ◊ Lozenge
+        case 0xFB01u: // ﬁ Latin Small Ligature fi
+        case 0xFB02u: // ﬂ Latin Small Ligature fl
+        case 0x02C7u: // ˇ Caron
+        case 0x02D8u: // ˘ Breve
+        case 0x02D9u: // ˙ Dot Above
+        case 0x02DAu: // ˚ Ring Above
+        case 0x02DBu: // ˛ Ogonek
+        case 0x02DDu: // ˝ Double Acute Accent
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool RenderMacSpecialCharToTransparentPng(
+    uint32_t codePoint,
+    uint32_t targetHeightPx,
+    uint32_t inkRgb,
+    std::vector<uint8_t>& outPngBytes,
+    uint32_t* outWidthPx,
+    uint32_t* outHeightPx)
+{
+    outPngBytes.clear();
+    if (outWidthPx)  *outWidthPx  = 0;
+    if (outHeightPx) *outHeightPx = 0;
+
+    const uint32_t dstH = std::clamp<uint32_t>(targetHeightPx ? targetHeightPx : 16u, 10u, 64u);
+    constexpr uint32_t kHiHeight = 256u;
+
+    std::vector<uint8_t> hiAlpha;
+    uint32_t hiW = 0;
+    bool rasterOk = false;
+
+    const SaeotSymbolCategory symCat = ClassifySaeotSymbol(codePoint);
+    if (symCat == SaeotSymbolCategory::AppleLogo) {
+        rasterOk = RasterizeBuiltGlyphHighResAlpha(BuildAppleLogoGlyph(), kHiHeight, hiAlpha, hiW);
+    } else if (symCat == SaeotSymbolCategory::LinuxPenguin) {
+        rasterOk = RasterizeBuiltGlyphHighResAlpha(BuildLinuxTuxGlyph(), kHiHeight, hiAlpha, hiW);
+    } else if (symCat == SaeotSymbolCategory::AppleKeyboard) {
+        rasterOk = RasterizeBuiltGlyphHighResAlpha(BuildAppleKeyboardGlyph(codePoint), kHiHeight, hiAlpha, hiW);
+    } else if (symCat == SaeotSymbolCategory::NintendoButton) {
+        rasterOk = RasterizeBuiltGlyphHighResAlpha(BuildNintendoGlyph(codePoint), kHiHeight, hiAlpha, hiW);
+    } else {
+        rasterOk = RasterizeGdiGlyphHighResAlpha(codePoint, kHiHeight, hiAlpha, hiW);
+    }
+    if (!rasterOk || hiW == 0 || hiAlpha.empty()) {
+        return false;
+    }
+
+    // Area-box downsample 256px -> targetHeightPx (e.g. 16px) with exact fractional pixel coverage
+    const uint32_t dstW = std::max<uint32_t>(
+        8u, static_cast<uint32_t>(std::lround(static_cast<double>(hiW) * dstH / kHiHeight)));
+    const uint8_t inkR = static_cast<uint8_t>((inkRgb >> 16) & 0xFFu);
+    const uint8_t inkG = static_cast<uint8_t>((inkRgb >> 8)  & 0xFFu);
+    const uint8_t inkB = static_cast<uint8_t>(inkRgb & 0xFFu);
+
+    std::vector<uint8_t> rgba(static_cast<size_t>(dstW) * static_cast<size_t>(dstH) * 4u, 0u);
+    const double scaleX = static_cast<double>(hiW) / static_cast<double>(dstW);
+    const double scaleY = static_cast<double>(kHiHeight) / static_cast<double>(dstH);
+
+    for (uint32_t dy = 0; dy < dstH; ++dy) {
+        const double sy0 = static_cast<double>(dy) * scaleY;
+        const double sy1 = static_cast<double>(dy + 1u) * scaleY;
+        const uint32_t iy0 = static_cast<uint32_t>(std::floor(sy0));
+        const uint32_t iy1 = std::min<uint32_t>(kHiHeight - 1u, static_cast<uint32_t>(std::ceil(sy1)) - 1u);
+
+        for (uint32_t dx = 0; dx < dstW; ++dx) {
+            const double sx0 = static_cast<double>(dx) * scaleX;
+            const double sx1 = static_cast<double>(dx + 1u) * scaleX;
+            const uint32_t ix0 = static_cast<uint32_t>(std::floor(sx0));
+            const uint32_t ix1 = std::min<uint32_t>(hiW - 1u, static_cast<uint32_t>(std::ceil(sx1)) - 1u);
+
+            double sumA = 0.0;
+            double sumW = 0.0;
+            for (uint32_t sy = iy0; sy <= iy1; ++sy) {
+                const double wy = std::min(sy1, static_cast<double>(sy + 1u)) - std::max(sy0, static_cast<double>(sy));
+                if (wy <= 0.0) continue;
+                const uint8_t* srcRow = hiAlpha.data() + static_cast<size_t>(sy) * hiW;
+                for (uint32_t sx = ix0; sx <= ix1; ++sx) {
+                    const double wx = std::min(sx1, static_cast<double>(sx + 1u)) - std::max(sx0, static_cast<double>(sx));
+                    if (wx <= 0.0) continue;
+                    const double w = wx * wy;
+                    sumA += (static_cast<double>(srcRow[sx]) / 255.0) * w;
+                    sumW += w;
+                }
+            }
+
+            double cov = (sumW > 0.0) ? std::clamp(sumA / sumW, 0.0, 1.0) : 0.0;
+            // Subtle optical contrast curve at 14-16px body size so thin strokes stay crisp on Google Docs
+            if (cov > 0.0 && cov < 1.0) {
+                cov = std::pow(cov, 0.88);
+            }
+            const uint8_t alpha = static_cast<uint8_t>(std::lround(cov * 255.0));
+            uint8_t* p = rgba.data() + (static_cast<size_t>(dy) * dstW + dx) * 4u;
+            if (alpha > 0) {
+                p[0] = inkR;
+                p[1] = inkG;
+                p[2] = inkB;
+                p[3] = alpha;
+            }
+        }
+    }
+
+    if (!EncodeRgbaToPng(rgba.data(), dstW, dstH, outPngBytes)) {
+        return false;
+    }
+    if (outWidthPx)  *outWidthPx  = dstW;
+    if (outHeightPx) *outHeightPx = dstH;
+    return true;
+}
+
 } // namespace saeot

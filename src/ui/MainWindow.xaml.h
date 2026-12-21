@@ -118,6 +118,8 @@ struct MainWindow : MainWindowT<MainWindow> {
                                     winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
     void OnMacCharsTriggerChanged(winrt::Windows::Foundation::IInspectable const&,
                                   winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnMacGoogleDocsPngChanged(winrt::Windows::Foundation::IInspectable const&,
+                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacCharsExclAddClick(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacCharsExclKeyDown(winrt::Windows::Foundation::IInspectable const&,
@@ -132,6 +134,22 @@ struct MainWindow : MainWindowT<MainWindow> {
                                     winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnMacSubwordFallbackChanged(winrt::Windows::Foundation::IInspectable const&,
                                      winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnMacSubwordVsCodeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                   winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnMacVsCodeInstallClick(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacVsCodeRemoveClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacVsCodeRefreshClick(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacSubwordJetBrainsChanged(winrt::Windows::Foundation::IInspectable const&,
+                                      winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnMacJetBrainsInstallClick(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacJetBrainsRemoveClick(winrt::Windows::Foundation::IInspectable const&,
+                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacJetBrainsRefreshClick(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacSubwordExclAddClick(winrt::Windows::Foundation::IInspectable const&,
                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacSubwordExclKeyDown(winrt::Windows::Foundation::IInspectable const&,
@@ -324,6 +342,7 @@ private:
     };
     void SelectMacInputSubTab(int tabIdx);
     void UpdateMacInputTabChrome();
+    void RefreshMacIdeBridgeStatusPanels();
     void EnsureMacShortcutTilesBuilt();
     void SyncMacInputFromBackend(bool forceResetDraft);
     void RefreshMacInputShortcutTilesUi();

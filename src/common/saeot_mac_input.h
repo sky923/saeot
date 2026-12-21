@@ -29,6 +29,20 @@ enum class MacSubwordFallbackMode : uint8_t {
     PassthroughOriginal = 1, // Pass original Trigger + Left/Right/BS/Del input through untouched
 };
 
+// VS Code family (VS Code / Insiders / Cursor / Windsurf / VSCodium) & Electron/Monaco subword strategy.
+enum class MacSubwordVsCodeMode : uint8_t {
+    AutoHybrid        = 0, // Linked VS Code -> native multi-cursor keybindings bridge; unlinked & Electron/Monaco -> TSF in-process read
+    KeybindingsBridge = 1, // Opt-in keybindings.json native 6-command bridge only
+    TsfInProcess      = 2, // saeot_hook64.dll in-process TSF (EditContext) read
+    None              = 3, // Do not intervene in VS Code family editors
+};
+
+// JetBrains IDE (Rider / IntelliJ IDEA / PyCharm / WebStorm / CLion / Android Studio, etc.) subword strategy.
+enum class MacSubwordJetBrainsMode : uint8_t {
+    KeymapBridge = 0, // Opt-in InDifferentHumpsMode keymap bridge
+    None         = 1, // Do not intervene in JetBrains IDEs
+};
+
 // One entry in the complete 94-shortcut macOS US Option / Option+Shift special character table.
 struct MacOptionShortcutDef {
     const char*    id;              // Stable ASCII key, e.g. "opt_2", "opt_shift_k"
@@ -45,15 +59,18 @@ struct MacOptionShortcutDef {
 // Persistent user settings stored in mac_input.ini (both features default to OFF).
 struct MacInputSettings {
     // 1. macOS Special Character Shortcuts (Option+Key / Option+Shift+Key, dead keys 1-tap direct)
-    bool                      specialCharsEnabled = false;
-    MacInputTriggerKey        specialCharsTrigger = MacInputTriggerKey::Auto;
+    bool                      specialCharsEnabled  = false;
+    MacInputTriggerKey        specialCharsTrigger  = MacInputTriggerKey::Auto;
+    bool                      googleDocsPngPaste   = true; // Transparent 256px->16px PNG clipboard paste fallback in Google Docs (Win11 history excluded + auto-restore)
     std::vector<std::wstring> specialCharsExcludedApps; // Lowercase process basenames (e.g. "code.exe")
     std::vector<std::string>  disabledShortcutIds;      // Sorted unique ASCII IDs; empty = all 94 enabled
 
-    // 2. macOS-style Subword (CamelCase + Symbol) Cursor Navigation (Option+Left/Right)
-    bool                      subwordNavEnabled   = false;
-    MacInputTriggerKey        subwordTrigger      = MacInputTriggerKey::Auto;
-    MacSubwordFallbackMode    subwordFallbackMode = MacSubwordFallbackMode::FallbackCtrlWord;
+    // 2. macOS-style Subword (CamelCase + Symbol) Cursor Navigation (Option+Left/Right/BS/Del)
+    bool                      subwordNavEnabled     = false;
+    MacInputTriggerKey        subwordTrigger        = MacInputTriggerKey::Auto;
+    MacSubwordFallbackMode    subwordFallbackMode   = MacSubwordFallbackMode::FallbackCtrlWord;
+    MacSubwordVsCodeMode      subwordVsCodeMode     = MacSubwordVsCodeMode::AutoHybrid;
+    MacSubwordJetBrainsMode   subwordJetBrainsMode  = MacSubwordJetBrainsMode::KeymapBridge;
     std::vector<std::wstring> subwordExcludedApps;      // Lowercase process basenames
 
     bool IsAnyFeatureEnabled() const noexcept {
@@ -73,11 +90,14 @@ struct MacInputSettings {
     bool operator==(const MacInputSettings& o) const noexcept {
         return specialCharsEnabled == o.specialCharsEnabled &&
                specialCharsTrigger == o.specialCharsTrigger &&
+               googleDocsPngPaste == o.googleDocsPngPaste &&
                specialCharsExcludedApps == o.specialCharsExcludedApps &&
                disabledShortcutIds == o.disabledShortcutIds &&
                subwordNavEnabled == o.subwordNavEnabled &&
                subwordTrigger == o.subwordTrigger &&
                subwordFallbackMode == o.subwordFallbackMode &&
+               subwordVsCodeMode == o.subwordVsCodeMode &&
+               subwordJetBrainsMode == o.subwordJetBrainsMode &&
                subwordExcludedApps == o.subwordExcludedApps;
     }
 };
@@ -103,6 +123,17 @@ std::wstring MacInputTriggerKeyShortLabel(MacInputTriggerKey effectiveKey);
 const wchar_t* MacSubwordFallbackModeToIniKey(MacSubwordFallbackMode mode) noexcept;
 bool ParseMacSubwordFallbackMode(const std::wstring& raw, MacSubwordFallbackMode& outMode) noexcept;
 std::wstring MacSubwordFallbackModeToDisplayName(MacSubwordFallbackMode mode);
+
+const wchar_t* MacSubwordVsCodeModeToIniKey(MacSubwordVsCodeMode mode) noexcept;
+bool ParseMacSubwordVsCodeMode(const std::wstring& raw, MacSubwordVsCodeMode& outMode) noexcept;
+std::wstring MacSubwordVsCodeModeToDisplayName(MacSubwordVsCodeMode mode);
+
+const wchar_t* MacSubwordJetBrainsModeToIniKey(MacSubwordJetBrainsMode mode) noexcept;
+bool ParseMacSubwordJetBrainsMode(const std::wstring& raw, MacSubwordJetBrainsMode& outMode) noexcept;
+std::wstring MacSubwordJetBrainsModeToDisplayName(MacSubwordJetBrainsMode mode);
+
+// Pure classifier: returns true when `procNameLower` is a browser and `windowTitle` is a Google Docs editor tab.
+bool IsGoogleDocsWindowTitleAndProc(const std::wstring& procNameLower, const std::wstring& windowTitle) noexcept;
 
 // Normalizes user-entered process basename (strips path/quotes, lowercases, appends ".exe" if no dot).
 std::wstring NormalizeExcludedAppName(const std::wstring& raw);

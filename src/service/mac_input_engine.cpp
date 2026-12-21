@@ -1,7 +1,9 @@
 #include "mac_input_engine.h"
 #include "../common/saeot_config.h"
+#include "../common/saeot_ide_bridge.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_safety.h"
+#include "../common/saeot_symbols_font.h"
 
 #include <ole2.h>
 #include <UIAutomation.h>
@@ -50,20 +52,24 @@ inline bool IsSubwordForwardAction(SubwordAction act) noexcept {
 }
 
 struct InputWorkItem {
-    WorkKind               kind                = WorkKind::SendUnicodeChar;
-    SubwordAction          subwordAction       = SubwordAction::MoveLeft;
-    wchar_t                unicodeChar         = 0;
-    bool                   shiftHeld           = false;
-    bool                   releaseLAlt         = false;
-    bool                   releaseRAlt         = false;
-    bool                   releaseRCtrl        = false;
-    bool                   releaseLCtrl        = false;
-    bool                   hadSuppressedLAlt   = false;
-    bool                   hadSuppressedRAlt   = false;
-    bool                   hadSuppressedLCtrl  = false;
-    bool                   hadSuppressedRCtrl  = false;
-    MacSubwordFallbackMode fallbackMode        = MacSubwordFallbackMode::FallbackCtrlWord;
-    MacInputTriggerKey     effectiveTrigger    = MacInputTriggerKey::LeftAlt;
+    WorkKind                kind                = WorkKind::SendUnicodeChar;
+    SubwordAction           subwordAction       = SubwordAction::MoveLeft;
+    wchar_t                 unicodeChar         = 0;
+    bool                    googleDocsPngPaste  = true;
+    bool                    allowTsfRead        = false;
+    bool                    shiftHeld           = false;
+    bool                    lShiftHeld          = false;
+    bool                    rShiftHeld          = false;
+    bool                    releaseLAlt         = false;
+    bool                    releaseRAlt         = false;
+    bool                    releaseRCtrl        = false;
+    bool                    releaseLCtrl        = false;
+    bool                    hadSuppressedLAlt   = false;
+    bool                    hadSuppressedRAlt   = false;
+    bool                    hadSuppressedLCtrl  = false;
+    bool                    hadSuppressedRCtrl  = false;
+    MacSubwordFallbackMode  fallbackMode        = MacSubwordFallbackMode::FallbackCtrlWord;
+    MacInputTriggerKey      effectiveTrigger    = MacInputTriggerKey::LeftAlt;
 };
 
 struct CachedFocusState {
@@ -73,17 +79,24 @@ struct CachedFocusState {
     bool         fgIsGameOrAntiCheat  = false;
     bool         fgExcludedChars      = false;
     bool         fgExcludedSubword    = false;
+    bool         fgIsVsCodeFamily     = false;
+    bool         fgVsCodeBridgeLinked = false;
+    bool         fgIsElectronMonaco   = false;
+    bool         fgIsJetBrainsIde     = false;
     bool         focusKnownNonEdit    = false;
     bool         focusSupportsSubword = false;
     bool         focusIsPassword      = false;
 };
 
 struct FastRuntimeConfig {
-    bool                   specialCharsEnabled = false;
-    MacInputTriggerKey     effCharsTrigger     = MacInputTriggerKey::LeftAlt;
-    bool                   subwordNavEnabled   = false;
-    MacInputTriggerKey     effSubwordTrigger   = MacInputTriggerKey::LeftAlt;
-    MacSubwordFallbackMode subwordFallbackMode = MacSubwordFallbackMode::FallbackCtrlWord;
+    bool                    specialCharsEnabled  = false;
+    MacInputTriggerKey      effCharsTrigger      = MacInputTriggerKey::LeftAlt;
+    bool                    googleDocsPngPaste   = true;
+    bool                    subwordNavEnabled    = false;
+    MacInputTriggerKey      effSubwordTrigger    = MacInputTriggerKey::LeftAlt;
+    MacSubwordFallbackMode  subwordFallbackMode  = MacSubwordFallbackMode::FallbackCtrlWord;
+    MacSubwordVsCodeMode    subwordVsCodeMode    = MacSubwordVsCodeMode::AutoHybrid;
+    MacSubwordJetBrainsMode subwordJetBrainsMode = MacSubwordJetBrainsMode::KeymapBridge;
     // Fast lookup tables indexed by scanCode [0..127] -> Unicode BMP char (0 = disabled/unmapped)
     std::array<wchar_t, 128> layerNormal{};
     std::array<wchar_t, 128> layerShift{};
@@ -93,13 +106,16 @@ struct FastRuntimeConfig {
 
 FastRuntimeConfig CompileRuntimeConfig(const MacInputSettings& s, bool isKr103106) {
     FastRuntimeConfig r{};
-    r.specialCharsEnabled = s.specialCharsEnabled;
-    r.effCharsTrigger     = ResolveEffectiveTriggerKey(s.specialCharsTrigger, isKr103106);
-    r.subwordNavEnabled   = s.subwordNavEnabled;
-    r.effSubwordTrigger   = ResolveEffectiveTriggerKey(s.subwordTrigger, isKr103106);
-    r.subwordFallbackMode = s.subwordFallbackMode;
-    r.charsExcluded       = s.specialCharsExcludedApps;
-    r.subwordExcluded     = s.subwordExcludedApps;
+    r.specialCharsEnabled  = s.specialCharsEnabled;
+    r.effCharsTrigger      = ResolveEffectiveTriggerKey(s.specialCharsTrigger, isKr103106);
+    r.googleDocsPngPaste   = s.googleDocsPngPaste;
+    r.subwordNavEnabled    = s.subwordNavEnabled;
+    r.effSubwordTrigger    = ResolveEffectiveTriggerKey(s.subwordTrigger, isKr103106);
+    r.subwordFallbackMode  = s.subwordFallbackMode;
+    r.subwordVsCodeMode    = s.subwordVsCodeMode;
+    r.subwordJetBrainsMode = s.subwordJetBrainsMode;
+    r.charsExcluded        = s.specialCharsExcludedApps;
+    r.subwordExcluded      = s.subwordExcludedApps;
 
     if (s.specialCharsEnabled) {
         for (const auto& def : GetAllMacOptionShortcuts()) {
@@ -179,6 +195,200 @@ void SendUnicodeCharWork(const InputWorkItem& item) {
     if (!inputs.empty()) {
         SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
     }
+}
+
+// ============================================================================
+// Google Docs Transparent PNG Paste Fallback
+// Rasterizes BuildAppleLogoGlyph() / special symbol at 256px -> 16px body-height
+// transparent PNG, loads into Windows clipboard WITH Windows 11 Clipboard History &
+// Cloud Clipboard exclusion formats, sends Ctrl+V, and restores the original clipboard!
+// ============================================================================
+struct SavedClipboardSlot {
+    UINT                 format = 0;
+    std::vector<uint8_t> bytes;
+};
+
+bool IsSafeHGlobalClipboardFormat(UINT fmt) noexcept {
+    // Skip GDI/handle-backed formats (HBITMAP/HPALETTE/HENHMETAFILE/HMETAFILEPICT) and owner-display formats
+    switch (fmt) {
+        case CF_BITMAP:
+        case CF_PALETTE:
+        case CF_METAFILEPICT:
+        case CF_ENHMETAFILE:
+        case CF_OWNERDISPLAY:
+        case CF_DSPBITMAP:
+        case CF_DSPMETAFILEPICT:
+        case CF_DSPENHMETAFILE:
+            return false;
+        default:
+            return true;
+    }
+}
+
+bool OpenClipboardWithRetry() noexcept {
+    for (int i = 0; i < 6; ++i) {
+        if (OpenClipboard(nullptr)) return true;
+        Sleep(12);
+    }
+    return false;
+}
+
+void SetClipboardDwordFormat(UINT fmt, DWORD val) noexcept {
+    if (fmt == 0) return;
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+    if (!hMem) return;
+    if (void* p = GlobalLock(hMem)) {
+        std::memcpy(p, &val, sizeof(DWORD));
+        GlobalUnlock(hMem);
+        if (!SetClipboardData(fmt, hMem)) {
+            GlobalFree(hMem);
+        }
+    } else {
+        GlobalFree(hMem);
+    }
+}
+
+void SetClipboardBytesFormat(UINT fmt, const uint8_t* data, size_t len) noexcept {
+    if (fmt == 0 || !data || len == 0) return;
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, len);
+    if (!hMem) return;
+    if (void* p = GlobalLock(hMem)) {
+        std::memcpy(p, data, len);
+        GlobalUnlock(hMem);
+        if (!SetClipboardData(fmt, hMem)) {
+            GlobalFree(hMem);
+        }
+    } else {
+        GlobalFree(hMem);
+    }
+}
+
+void ApplyWin11ClipboardHistoryExclusion() noexcept {
+    static const UINT cfExcludeMonitor = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+    static const UINT cfCanHistory     = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+    static const UINT cfCanCloud       = RegisterClipboardFormatW(L"CanUploadToCloudClipboard");
+    SetClipboardDwordFormat(cfExcludeMonitor, 1u);
+    SetClipboardDwordFormat(cfCanHistory,     0u);
+    SetClipboardDwordFormat(cfCanCloud,       0u);
+}
+
+bool TryPasteTransparentPngInGoogleDocs(
+    const InputWorkItem& item,
+    const std::wstring& fgProcLower,
+    const std::atomic<bool>& physLShiftDown,
+    const std::atomic<bool>& physRShiftDown)
+{
+    if (!item.googleDocsPngPaste || !IsGoogleDocsPngFallbackCodepoint(static_cast<uint32_t>(item.unicodeChar))) {
+        return false;
+    }
+
+    HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+    wchar_t titleBuf[512]{};
+    const int titleLen = GetWindowTextW(fg, titleBuf, _countof(titleBuf));
+    if (titleLen <= 0) return false;
+
+    std::wstring procLower = fgProcLower;
+    if (procLower.empty()) {
+        DWORD fgPid = 0;
+        GetWindowThreadProcessId(fg, &fgPid);
+        if (fgPid > 4) {
+            std::wstring fullPath;
+            GetProcessFullImagePath(fgPid, fullPath, &procLower);
+        }
+    }
+    if (!IsGoogleDocsWindowTitleAndProc(procLower, std::wstring(titleBuf, static_cast<size_t>(titleLen)))) {
+        return false;
+    }
+
+    // 1. Instant 256px vector/glyph rasterization -> 16px body-height transparent RGBA PNG
+    std::vector<uint8_t> pngBytes;
+    if (!RenderMacSpecialCharToTransparentPng(static_cast<uint32_t>(item.unicodeChar), 16u, 0x1F1F1Fu, pngBytes) ||
+        pngBytes.empty()) {
+        return false;
+    }
+
+    // 2. Snapshot current clipboard formats safely (excluding our own Win11 exclusion markers & GDI handles)
+    static const UINT cfPng            = RegisterClipboardFormatW(L"PNG");
+    static const UINT cfExcludeMonitor = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+    static const UINT cfCanHistory     = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+    static const UINT cfCanCloud       = RegisterClipboardFormatW(L"CanUploadToCloudClipboard");
+    if (cfPng == 0) return false;
+
+    std::vector<SavedClipboardSlot> saved;
+    if (!OpenClipboardWithRetry()) return false;
+
+    UINT fmt = 0;
+    size_t totalSavedBytes = 0;
+    constexpr size_t kMaxRestoreBudget = 8u * 1024u * 1024u;
+    while ((fmt = EnumClipboardFormats(fmt)) != 0) {
+        if (!IsSafeHGlobalClipboardFormat(fmt)) continue;
+        if (fmt == cfExcludeMonitor || fmt == cfCanHistory || fmt == cfCanCloud) continue;
+        // Skip private/registered delayed-render or overly large slots safely
+        HANDLE hData = GetClipboardData(fmt);
+        if (!hData) continue;
+        SIZE_T sz = GlobalSize(hData);
+        if (sz == 0 || sz > 4u * 1024u * 1024u || (totalSavedBytes + sz) > kMaxRestoreBudget) continue;
+        if (const void* ptr = GlobalLock(hData)) {
+            SavedClipboardSlot slot{};
+            slot.format = fmt;
+            slot.bytes.resize(sz);
+            std::memcpy(slot.bytes.data(), ptr, sz);
+            GlobalUnlock(hData);
+            totalSavedBytes += sz;
+            saved.push_back(std::move(slot));
+        }
+    }
+
+    // 3. Load transparent PNG + Windows 11 Clipboard History & Cloud Sync exclusion flags
+    EmptyClipboard();
+    SetClipboardBytesFormat(cfPng, pngBytes.data(), pngBytes.size());
+    ApplyWin11ClipboardHistoryExclusion();
+    CloseClipboard();
+
+    const DWORD seqAfterLoad = GetClipboardSequenceNumber();
+
+    // 4. Release held trigger modifier (and Shift if held so Ctrl+Shift+V plain-text paste isn't triggered!) -> Ctrl+V
+    std::vector<INPUT> inputs;
+    inputs.reserve(16);
+    AppendReleaseTriggerModifiers(inputs, item);
+    if (item.lShiftHeld) AppendKeyInput(inputs, VK_LSHIFT, true, false);
+    if (item.rShiftHeld) AppendKeyInput(inputs, VK_RSHIFT, true, true);
+    AppendKeyInput(inputs, VK_LCONTROL, false, false);
+    AppendKeyInput(inputs, static_cast<WORD>('V'), false, false);
+    AppendKeyInput(inputs, static_cast<WORD>('V'), true, false);
+    AppendKeyInput(inputs, VK_LCONTROL, true, false);
+    SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+
+    // Race-free Shift state restore for seamless consecutive Option+Shift+K () while user holds Shift!
+    auto restoreShiftIfStillHeld = [](bool wasHeld, const std::atomic<bool>& physDown, WORD vk, bool ext) {
+        if (!wasHeld || !physDown.load(std::memory_order_acquire)) return;
+        std::vector<INPUT> down;
+        AppendKeyInput(down, vk, false, ext);
+        SendInput(static_cast<UINT>(down.size()), down.data(), sizeof(INPUT));
+        if (!physDown.load(std::memory_order_acquire)) {
+            std::vector<INPUT> up;
+            AppendKeyInput(up, vk, true, ext);
+            SendInput(static_cast<UINT>(up.size()), up.data(), sizeof(INPUT));
+        }
+    };
+    restoreShiftIfStillHeld(item.lShiftHeld, physLShiftDown, VK_LSHIFT, false);
+    restoreShiftIfStillHeld(item.rShiftHeld, physRShiftDown, VK_RSHIFT, true);
+
+    // 5. Give browser ~160ms to consume the PNG DataTransfer item, then restore original clipboard!
+    Sleep(160);
+    if (GetClipboardSequenceNumber() == seqAfterLoad) {
+        if (OpenClipboardWithRetry()) {
+            EmptyClipboard();
+            for (const auto& slot : saved) {
+                SetClipboardBytesFormat(slot.format, slot.bytes.data(), slot.bytes.size());
+            }
+            // Mark restoration with Win11 history exclusion so restoring previous text never duplicates Win+V entries
+            ApplyWin11ClipboardHistoryExclusion();
+            CloseClipboard();
+        }
+    }
+    return true;
 }
 
 void GetSubwordKeyVk(SubwordAction act, WORD& outVk, bool& outExtended) noexcept {
@@ -420,6 +630,78 @@ bool TrySubwordViaWin32Edit(const InputWorkItem& item) {
     return true;
 }
 
+// In-process TSF (EditContext / ITfContext) reader path via saeot_hook64.dll for Electron/Monaco/Chromium.
+bool TrySubwordViaInProcessTsf(
+    SaeotTsfReadIpc* tsfIpc,
+    UINT wmTsfQuery,
+    const InputWorkItem& item,
+    bool& outWasPassword)
+{
+    outWasPassword = false;
+    if (!tsfIpc || wmTsfQuery == 0) return false;
+
+    HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+    DWORD fgPid = 0;
+    GetWindowThreadProcessId(fg, &fgPid);
+    if (fgPid <= 4) return false;
+
+    const LONG seq = InterlockedIncrement(&tsfIpc->requestSeq);
+    tsfIpc->targetPid  = static_cast<LONG>(fgPid);
+    tsfIpc->resultOk   = 0;
+    tsfIpc->isPassword = 0;
+
+    DWORD_PTR msgRes = 0;
+    if (!SendMessageTimeoutW(fg, wmTsfQuery, static_cast<WPARAM>(seq), 0,
+                             SMTO_ABORTIFHUNG | SMTO_BLOCK, 60u, &msgRes)) {
+        return false;
+    }
+
+    if (InterlockedCompareExchange(&tsfIpc->responseSeq, 0, 0) != seq) {
+        return false;
+    }
+    if (tsfIpc->isPassword != 0) {
+        outWasPassword = true;
+        return false;
+    }
+    if (tsfIpc->resultOk == 0) {
+        return false;
+    }
+
+    const size_t textLen  = std::min<size_t>(tsfIpc->textLen, _countof(tsfIpc->text) - 1u);
+    const std::wstring lineText(tsfIpc->text, textLen);
+    const size_t selStart = std::min<size_t>(tsfIpc->selStart, textLen);
+    const size_t selEnd   = std::min<size_t>(std::max<size_t>(tsfIpc->selEnd, selStart), textLen);
+
+    const bool isDelete  = IsSubwordDeleteAction(item.subwordAction);
+    const bool moveRight = IsSubwordForwardAction(item.subwordAction);
+
+    if (isDelete && selStart != selEnd) {
+        SendDirectDeleteKey(item);
+        return true;
+    }
+
+    const size_t caret = moveRight ? selEnd : selStart;
+    if (moveRight && caret >= lineText.size()) {
+        if (isDelete) SendDirectDeleteKey(item);
+        else          SendArrowSteps(item, 1);
+        return true;
+    }
+    if (!moveRight && caret == 0) {
+        if (isDelete) SendDirectDeleteKey(item);
+        else          SendArrowSteps(item, 1);
+        return true;
+    }
+
+    const size_t target = ComputeSubwordBoundary(lineText, caret, moveRight);
+    const size_t steps  = CountArrowStepsBetween(lineText, caret, target);
+    if (steps > 0) {
+        if (isDelete) SendSelectAndDeleteSubword(item, steps);
+        else          SendArrowSteps(item, steps);
+    }
+    return true;
+}
+
 // UI Automation STA path: works across Chrome, Edge, Firefox, Win11 Notepad, WinUI 3, WPF, Word, Electron, etc.
 bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWasPassword) {
     outWasPassword = false;
@@ -595,6 +877,8 @@ struct MacInputEngine::Impl {
     std::atomic<bool> running{ false };
     std::atomic<bool> hookActive{ false };
     std::atomic<bool> suspendedAntiCheat{ false };
+    std::atomic<bool> physLShiftDown{ false };
+    std::atomic<bool> physRShiftDown{ false };
     std::atomic<DWORD> hookThreadId{ 0 };
     std::atomic<DWORD> workerThreadId{ 0 };
 
@@ -619,6 +903,8 @@ struct MacInputEngine::Impl {
             (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0,
             (GetAsyncKeyState(VK_LWIN)     & 0x8000) != 0,
             (GetAsyncKeyState(VK_RWIN)     & 0x8000) != 0);
+        physLShiftDown.store(modTracker.lShiftDown, std::memory_order_release);
+        physRShiftDown.store(modTracker.rShiftDown, std::memory_order_release);
         swallowedScanNormal.fill(false);
         swallowedScanExt.fill(false);
     }
@@ -651,14 +937,23 @@ struct MacInputEngine::Impl {
             }
         }
 
+        MacSubwordVsCodeMode curVsCodeMode = MacSubwordVsCodeMode::AutoHybrid;
         {
             std::lock_guard<std::mutex> lock(cfgMutex);
             next.fgExcludedChars   = ContainsProcName(rtCfg.charsExcluded, next.fgProcLower);
             next.fgExcludedSubword = ContainsProcName(rtCfg.subwordExcluded, next.fgProcLower);
+            curVsCodeMode          = rtCfg.subwordVsCodeMode;
+        }
+
+        next.fgIsVsCodeFamily   = IsVsCodeFamilyProcessName(next.fgProcLower);
+        next.fgIsElectronMonaco = IsElectronOrMonacoProcessName(next.fgProcLower);
+        next.fgIsJetBrainsIde   = IsJetBrainsIdeProcessName(next.fgProcLower);
+        if (next.fgIsVsCodeFamily) {
+            next.fgVsCodeBridgeLinked = IsVsCodeProcessBridgeRegistered(next.fgProcLower);
         }
 
         // Probe editable / text-pattern capability for subword navigation
-        if (!next.fgIsGameOrAntiCheat && !next.fgExcludedSubword && fg) {
+        if (!next.fgIsGameOrAntiCheat && !next.fgExcludedSubword && !next.fgIsJetBrainsIde && fg) {
             DWORD fgTid = GetWindowThreadProcessId(fg, nullptr);
             GUITHREADINFO gti{};
             gti.cbSize = sizeof(gti);
@@ -718,8 +1013,20 @@ struct MacInputEngine::Impl {
                         } else if (!isEditType || isReadOnly) {
                             // Clearly non-editable UI (buttons, menus, browser page, Explorer file list):
                             // always pass through Alt+Left/Right so browser Back/Forward works naturally!
-                            next.focusSupportsSubword = false;
-                            next.focusKnownNonEdit    = true;
+                            // Exception: Electron/Monaco editors (VS Code/Cursor/Windsurf/Notion/Obsidian) often report
+                            // Document/Custom without UIA TextPattern even while Monaco's EditContext/TSF is editable.
+                            const bool tsfEligibleElectron =
+                                next.fgIsElectronMonaco &&
+                                (curVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
+                                 curVsCodeMode == MacSubwordVsCodeMode::TsfInProcess) &&
+                                (ctrlType == UIA_DocumentControlTypeId || ctrlType == UIA_CustomControlTypeId || ctrlType == UIA_EditControlTypeId);
+                            if (tsfEligibleElectron && !isReadOnly) {
+                                next.focusSupportsSubword = true;
+                                next.focusKnownNonEdit    = false;
+                            } else {
+                                next.focusSupportsSubword = false;
+                                next.focusKnownNonEdit    = true;
+                            }
                         } else {
                             // Edit control without TextPattern (e.g., custom owner-drawn input):
                             // honor user's UIA-unavailable fallback policy!
@@ -766,6 +1073,8 @@ struct MacInputEngine::Impl {
         const WORD sc        = static_cast<WORD>(kb->scanCode & 0xFFu);
 
         // 1. Update physical vs logically-suppressed modifier states
+        if (vk == VK_LSHIFT) self->physLShiftDown.store(isKeyDown, std::memory_order_release);
+        else if (vk == VK_RSHIFT) self->physRShiftDown.store(isKeyDown, std::memory_order_release);
         bool swallowMod = false;
         if (self->modTracker.HandlePhysicalModifierEvent(vk, isKeyDown, swallowMod)) {
             return swallowMod ? 1 : CallNextHookEx(nullptr, nCode, wParam, lParam);
@@ -828,22 +1137,28 @@ struct MacInputEngine::Impl {
         }
 
         // Snapshot compiled config (< 30ns)
-        bool                   charsOn   = false;
-        MacInputTriggerKey     charsTrig = MacInputTriggerKey::LeftAlt;
-        wchar_t                mappedCh  = 0;
-        bool                   subOn     = false;
-        MacInputTriggerKey     subTrig   = MacInputTriggerKey::LeftAlt;
-        MacSubwordFallbackMode subFb     = MacSubwordFallbackMode::FallbackCtrlWord;
+        bool                    charsOn       = false;
+        MacInputTriggerKey      charsTrig     = MacInputTriggerKey::LeftAlt;
+        bool                    gdocsPng      = true;
+        wchar_t                 mappedCh      = 0;
+        bool                    subOn         = false;
+        MacInputTriggerKey      subTrig       = MacInputTriggerKey::LeftAlt;
+        MacSubwordFallbackMode  subFb         = MacSubwordFallbackMode::FallbackCtrlWord;
+        MacSubwordVsCodeMode    subVsCodeMode = MacSubwordVsCodeMode::AutoHybrid;
+        MacSubwordJetBrainsMode subJbMode     = MacSubwordJetBrainsMode::KeymapBridge;
         {
             std::lock_guard<std::mutex> lock(self->cfgMutex);
             charsOn   = self->rtCfg.specialCharsEnabled;
             charsTrig = self->rtCfg.effCharsTrigger;
+            gdocsPng  = self->rtCfg.googleDocsPngPaste;
             if (charsOn && !isExt && sc < 128u) {
                 mappedCh = shiftHeld ? self->rtCfg.layerShift[sc] : self->rtCfg.layerNormal[sc];
             }
-            subOn   = self->rtCfg.subwordNavEnabled;
-            subTrig = self->rtCfg.effSubwordTrigger;
-            subFb   = self->rtCfg.subwordFallbackMode;
+            subOn         = self->rtCfg.subwordNavEnabled;
+            subTrig       = self->rtCfg.effSubwordTrigger;
+            subFb         = self->rtCfg.subwordFallbackMode;
+            subVsCodeMode = self->rtCfg.subwordVsCodeMode;
+            subJbMode     = self->rtCfg.subwordJetBrainsMode;
         }
 
         auto fillSuppressionIntoItem = [&](InputWorkItem& item) {
@@ -865,9 +1180,12 @@ struct MacInputEngine::Impl {
         {
             if (sc < 256u) swArr[sc] = true;
             InputWorkItem item{};
-            item.kind        = WorkKind::SendUnicodeChar;
-            item.unicodeChar = mappedCh;
-            item.shiftHeld   = shiftHeld;
+            item.kind               = WorkKind::SendUnicodeChar;
+            item.unicodeChar        = mappedCh;
+            item.googleDocsPngPaste = gdocsPng;
+            item.shiftHeld          = shiftHeld;
+            item.lShiftHeld         = self->modTracker.lShiftDown;
+            item.rShiftHeld         = self->modTracker.rShiftDown;
             fillSuppressionIntoItem(item);
             self->EnqueueWork(item);
             return 1;
@@ -881,8 +1199,39 @@ struct MacInputEngine::Impl {
         if (subOn && (isSubwordMove || isSubwordDelete) && !focus.fgExcludedSubword &&
             self->modTracker.MatchesTrigger(subTrig))
         {
+            // JetBrains IDE policy:
+            //   - KeymapBridge (Opt-in InDifferentHumpsMode) & None: pass raw key straight through so JetBrains
+            //     executes its native multi-caret InDifferentHumpsMode actions (or remains untouched in None mode).
+            if (focus.fgIsJetBrainsIde) {
+                (void)subJbMode;
+                return CallNextHookEx(nullptr, nCode, wParam, lParam);
+            }
+
+            // VS Code family & Electron/Monaco policy:
+            bool allowTsfRead = false;
+            if (focus.fgIsVsCodeFamily) {
+                if (subVsCodeMode == MacSubwordVsCodeMode::None) {
+                    return CallNextHookEx(nullptr, nCode, wParam, lParam);
+                }
+                if ((subVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
+                     subVsCodeMode == MacSubwordVsCodeMode::KeybindingsBridge) &&
+                    focus.fgVsCodeBridgeLinked) {
+                    // Linked VS Code family editor: pass straight through to native multi-cursor 6-command bridge!
+                    return CallNextHookEx(nullptr, nCode, wParam, lParam);
+                }
+                if (subVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
+                    subVsCodeMode == MacSubwordVsCodeMode::TsfInProcess) {
+                    allowTsfRead = true;
+                }
+            } else if (focus.fgIsElectronMonaco) {
+                if (subVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
+                    subVsCodeMode == MacSubwordVsCodeMode::TsfInProcess) {
+                    allowTsfRead = true;
+                }
+            }
+
             // Never hijack Alt+Left/Right/Backspace/Delete on clearly non-editable surfaces (browser Back/Forward, Explorer, etc.)!
-            if (focus.focusKnownNonEdit) {
+            if (focus.focusKnownNonEdit && !allowTsfRead) {
                 return CallNextHookEx(nullptr, nCode, wParam, lParam);
             }
 
@@ -891,10 +1240,10 @@ struct MacInputEngine::Impl {
             else if (vk == VK_BACK)   action = SubwordAction::DeleteBackward;
             else if (vk == VK_DELETE) action = SubwordAction::DeleteForward;
 
-            // If UIA cannot inspect the focused control (or it is a password box):
+            // If UIA cannot inspect the focused control (or it is a password box) AND TSF in-process read is not enabled:
             //   - PassthroughOriginal -> return CallNextHookEx immediately so original input arrives untouched!
             //   - FallbackCtrlWord    -> swallow and emit Windows native Ctrl + Left/Right/Backspace/Delete!
-            if (!focus.focusSupportsSubword || focus.focusIsPassword) {
+            if ((!focus.focusSupportsSubword && !allowTsfRead) || focus.focusIsPassword) {
                 if (subFb == MacSubwordFallbackMode::PassthroughOriginal) {
                     return CallNextHookEx(nullptr, nCode, wParam, lParam);
                 }
@@ -914,6 +1263,7 @@ struct MacInputEngine::Impl {
             InputWorkItem item{};
             item.kind             = WorkKind::SubwordNavigate;
             item.subwordAction    = action;
+            item.allowTsfRead     = allowTsfRead;
             item.shiftHeld        = shiftHeld;
             item.fallbackMode     = subFb;
             item.effectiveTrigger = subTrig;
@@ -947,6 +1297,10 @@ struct MacInputEngine::Impl {
             nullptr, OnFocusWinEvent, 0, 0,
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 
+        SaeotTsfReadIpc* tsfIpc = nullptr;
+        HANDLE hTsfMap = CreateOrOpenTsfReadIpcMapping(/*createIfMissing=*/true, &tsfIpc);
+        const UINT wmTsfQuery = RegisterWindowMessageW(kTsfReadQueryMessageName);
+
         // Populate initial focus cache immediately
         RefreshFocusCacheOnWorker(uia);
 
@@ -968,14 +1322,21 @@ struct MacInputEngine::Impl {
                     }
 
                     if (item.kind == WorkKind::SendUnicodeChar) {
-                        SendUnicodeCharWork(item);
+                        std::wstring curProc;
+                        {
+                            std::lock_guard<std::mutex> lock(focusMutex);
+                            curProc = focusCache.fgProcLower;
+                        }
+                        if (!TryPasteTransparentPngInGoogleDocs(item, curProc, physLShiftDown, physRShiftDown)) {
+                            SendUnicodeCharWork(item);
+                        }
                     } else if (item.kind == WorkKind::SubwordFallbackCtrl) {
                         SendCtrlWordFallback(item);
                         lastSyntheticArrowTick = GetTickCount64();
                     } else if (item.kind == WorkKind::SubwordNavigate) {
                         // On rapid consecutive subword presses / key-repeat, give the target app's
                         // message queue one frame (~18-22ms) to finish processing the previous synthetic
-                        // SendInput batch so UIA reads the updated caret & post-delete text!
+                        // SendInput batch so UIA/TSF reads the updated caret & post-delete text!
                         if (lastSyntheticArrowTick != 0) {
                             const ULONGLONG pacingMs = IsSubwordDeleteAction(item.subwordAction) ? 22ULL : 18ULL;
                             const ULONGLONG elapsed  = GetTickCount64() - lastSyntheticArrowTick;
@@ -988,7 +1349,12 @@ struct MacInputEngine::Impl {
                         if (done && item.shiftHeld) {
                             lastSyntheticArrowTick = GetTickCount64();
                         } else if (!done) {
-                            done = TrySubwordViaUia(uia, item, wasPassword);
+                            if (item.allowTsfRead && tsfIpc) {
+                                done = TrySubwordViaInProcessTsf(tsfIpc, wmTsfQuery, item, wasPassword);
+                            }
+                            if (!done && !wasPassword) {
+                                done = TrySubwordViaUia(uia, item, wasPassword);
+                            }
                             if (done) {
                                 lastSyntheticArrowTick = GetTickCount64();
                             }
@@ -1009,6 +1375,8 @@ struct MacInputEngine::Impl {
                 DispatchMessageW(&msg);
             }
         }
+
+        CloseTsfReadIpcMapping(hTsfMap, tsfIpc);
 
         if (hEvFocus) UnhookWinEvent(hEvFocus);
         if (hEvFg)    UnhookWinEvent(hEvFg);

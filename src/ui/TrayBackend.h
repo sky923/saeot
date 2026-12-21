@@ -117,6 +117,9 @@ struct TrayBackendState {
     std::atomic<bool> upgradeOpInFlight{ false };
     ULONGLONG         upgradeLaunchedTick = 0;
 
+    std::atomic<bool> toggleOpInFlight{ false };
+    std::atomic<int>  toggleTargetState{ 0 }; // 0 = idle, +1 = enabling, -1 = disabling
+
     bool              uiActionBusy     = false;
     bool              shuttingDownTray = false;
     bool              osSessionEnding  = false;
@@ -156,6 +159,8 @@ void ApplyTitlebarDarkMode(HWND hwnd, bool isDark) noexcept;
 // Visual state & service control
 bool IsServiceRunning();
 bool IsServiceElevated();
+bool IsToggleOpInFlight() noexcept;
+int  GetToggleTargetState() noexcept; // 0=idle, +1=enabling, -1=disabling
 TrayVisualState QueryVisualState();
 bool IsTrayUpgradeRecentlyLaunched() noexcept;
 void LaunchBackgroundServiceIfNeeded();

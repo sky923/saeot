@@ -23,6 +23,7 @@ constexpr UINT WM_SHOW_POST_UPGRADE_RPT = WM_APP + 114;
 constexpr UINT WM_SYNC_UI_THEME         = WM_APP + 115;
 constexpr UINT WM_SYNC_UPDATE_CHANNEL   = WM_APP + 116;
 constexpr UINT WM_OPEN_PREVIEW_FROM_CLI = WM_APP + 117;
+constexpr UINT WM_TOGGLE_OP_DONE        = WM_APP + 118;
 
 constexpr UINT     kTrayIconId       = 1;
 constexpr UINT_PTR kSyncTimerId      = 10;
@@ -52,6 +53,12 @@ struct BgUpdatePayload {
     UpdateCheckResult result{};
 };
 
+struct BgToggleDonePayload {
+    bool wantEnable    = false;
+    bool svcRunning    = false;
+    bool svcElevated   = false;
+};
+
 TrayBackendState g_be;
 UINT g_wmTaskbarCreated = 0;
 
@@ -73,7 +80,7 @@ public:
     ScopedBackendActionGuard(int actionId, ULONGLONG cooldownMs, bool acquireControlLock = true)
         : m_actionId(actionId)
     {
-        if (g_be.uiActionBusy || g_be.shuttingDownTray) return;
+        if (g_be.uiActionBusy || g_be.shuttingDownTray || g_be.toggleOpInFlight.load(std::memory_order_acquire)) return;
         const ULONGLONG now = GetTickCount64();
         if (actionId != 0 && cooldownMs > 0 &&
             g_be.lastActionId == actionId &&
@@ -608,6 +615,39 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         case WM_UPD_BG_RESULT:
             HandleAsyncUpdateResult(lParam);
             return 0;
+        case WM_TOGGLE_OP_DONE: {
+            auto* done = reinterpret_cast<BgToggleDonePayload*>(lParam);
+            g_be.toggleTargetState.store(0, std::memory_order_release);
+            g_be.toggleOpInFlight.store(false, std::memory_order_release);
+            if (done) {
+                g_be.generalSettings.enabled = done->wantEnable;
+                g_be.lastSymbolSyncState     = done->wantEnable ? 1 : 0;
+                if (!g_be.shared.IsValid()) {
+                    g_be.shared.OpenExisting(false);
+                }
+            }
+            UpdateTrayIconAndTitle();
+            if (done) {
+                if (done->wantEnable) {
+                    if (done->svcRunning) {
+                        ShowTrayBalloon(
+                            i18n::Tr("balloon.active.title"),
+                            done->svcElevated ? i18n::Tr("balloon.active.admin") : i18n::Tr("balloon.active.user"),
+                            NIIF_INFO);
+                    } else {
+                        ShowTrayBalloon(
+                            i18n::Tr("balloon.svc_fail.title"),
+                            i18n::Tr("balloon.svc_fail.msg"),
+                            NIIF_WARNING);
+                    }
+                } else {
+                    ShowTrayBalloon(i18n::Tr("balloon.off.title"), i18n::Tr("balloon.off.msg"), NIIF_INFO);
+                }
+                delete done;
+            }
+            if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+            return 0;
+        }
         case WM_SYNC_UI_THEME:
             g_be.generalSettings.uiTheme = LoadUiThemeFromIni();
             SyncUiThemeState(true);
@@ -1004,6 +1044,14 @@ bool IsServiceElevated() {
     return g_be.shared.Get()->serviceElevated != 0;
 }
 
+bool IsToggleOpInFlight() noexcept {
+    return g_be.toggleOpInFlight.load(std::memory_order_acquire) || IsSaeotToggleOpActive();
+}
+
+int GetToggleTargetState() noexcept {
+    return g_be.toggleTargetState.load(std::memory_order_acquire);
+}
+
 TrayVisualState QueryVisualState() {
     if (!IsServiceRunning()) return kVisualStopped;
     if (g_be.shared.Get()->emergencyKill != 0) return kVisualStopped;
@@ -1087,14 +1135,18 @@ void ShowTrayBalloon(const std::wstring& title, const std::wstring& msg, DWORD f
 
 std::wstring BuildMainWindowTitle() {
     TrayVisualState st = QueryVisualState();
+    std::wstring base;
     if (st == kVisualActive) {
         std::wstring pName = PresetToName(static_cast<SaeotPreset>(g_be.editingCfg.preset));
-        return i18n::TrFmt("app.title.active", pName.c_str());
+        base = i18n::TrFmt("app.title.active", pName.c_str());
+    } else if (st == kVisualInactive) {
+        base = i18n::Tr("app.title.inactive");
+    } else {
+        base = i18n::Tr("app.title.stopped");
     }
-    if (st == kVisualInactive) {
-        return i18n::Tr("app.title.inactive");
-    }
-    return i18n::Tr("app.title.stopped");
+    const bool elevated = IsCurrentProcessElevated();
+    const std::wstring privLabel = elevated ? i18n::Tr("tray.priv.admin") : i18n::Tr("tray.priv.user");
+    return base + L" [" + privLabel + L"]";
 }
 
 void UpdateTrayIconAndTitle() {
@@ -1402,13 +1454,101 @@ void TriggerAsyncUpdateCheck(bool notifyBalloon, bool forceCheck) {
 }
 
 bool ActionToggleActive() {
-    ScopedBackendActionGuard guard(101, 450, true);
-    if (!guard.IsEntered()) return false;
-    if (QueryVisualState() == kVisualActive) {
-        TriggerInstantRevertInternal(RevertNotifyMode::kPause);
-    } else {
-        EnableMacOSRenderingInternal();
+    if (g_be.shuttingDownTray || g_be.uiActionBusy) return false;
+    // Reject consecutive ON/OFF toggle requests strictly until the current transition completes!
+    if (g_be.toggleOpInFlight.exchange(true, std::memory_order_acq_rel)) {
+        return false;
     }
+    if (IsSaeotToggleOpActive()) {
+        g_be.toggleOpInFlight.store(false, std::memory_order_release);
+        return false;
+    }
+
+    const bool wantEnable = (QueryVisualState() != kVisualActive);
+    g_be.toggleTargetState.store(wantEnable ? 1 : -1, std::memory_order_release);
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+
+    const SaeotConfig cfgCopy = g_be.editingCfg;
+    const SaeotGeneralSettings genCopy = g_be.generalSettings;
+    const std::vector<std::wstring> exclCopy = g_be.userExclusions;
+    HWND notifyHwnd = g_be.hwndTray;
+
+    std::thread([wantEnable, cfgCopy, genCopy, exclCopy, notifyHwnd]() {
+        ScopedNamedMutex toggleLock;
+        if (!toggleLock.TryAcquire(kMutexToggleOpName)) {
+            g_be.toggleTargetState.store(0, std::memory_order_release);
+            g_be.toggleOpInFlight.store(false, std::memory_order_release);
+            if (notifyHwnd && IsWindow(notifyHwnd)) {
+                PostMessageW(notifyHwnd, WM_TOGGLE_OP_DONE, 0, 0);
+            }
+            return;
+        }
+        ScopedNamedMutex ctrlLock(kMutexControlName, 10000);
+        SharedControlHandle localShared;
+
+        bool svcRunning  = false;
+        bool svcElevated = IsCurrentProcessElevated();
+        if (!wantEnable) {
+            SaveEnabledStateToIni(false);
+            localShared.OpenExisting(false);
+            if (localShared.IsValid() && !localShared.IsReadOnly()) {
+                localShared.SetEnabled(false);
+            }
+            NativeRegistryGuard::RestoreNativeWindowsSettings();
+            BroadcastSystemFontRefresh();
+            // Confirm shared active flag is settled to 0 before completing transition
+            for (int i = 0; i < 20; ++i) {
+                if (!localShared.IsValid() || !localShared.IsRenderingActive()) break;
+                Sleep(25);
+            }
+        } else {
+            SaeotGeneralSettings genEnabled = genCopy;
+            genEnabled.enabled = true;
+            SaveConfigToIni(GetDefaultConfigPath(), cfgCopy, exclCopy, &genEnabled);
+            LaunchBackgroundServiceIfNeeded();
+            localShared.CreateOrOpen(false);
+            if (localShared.IsValid() && !localShared.IsReadOnly()) {
+                localShared.UpdateConfig(cfgCopy);
+                localShared.SetTraceLogEnabled(genEnabled.enableTraceLog);
+                localShared.SetChromiumBoostMode(genEnabled.chromiumBoostMode);
+                localShared.SetEnabled(true);
+            }
+            if (cfgCopy.forceDisableClearType) {
+                NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfgCopy, genEnabled.chromiumBoostMode);
+            } else {
+                ActivateSaeotSymbolsFont();
+            }
+            BroadcastSystemFontRefresh();
+            // Wait until service is confirmed alive and rendering active (up to 2.5s)
+            for (int i = 0; i < 40; ++i) {
+                if (!localShared.IsValid()) localShared.OpenExisting(false);
+                if (localShared.IsValid() && localShared.IsRenderingActive() &&
+                    localShared.Get()->servicePid > 0 &&
+                    IsProcessAlive(static_cast<DWORD>(localShared.Get()->servicePid))) {
+                    svcRunning  = true;
+                    svcElevated = (localShared.Get()->serviceElevated != 0);
+                    break;
+                }
+                Sleep(50);
+            }
+        }
+
+        auto* payload = new BgToggleDonePayload{};
+        payload->wantEnable  = wantEnable;
+        payload->svcRunning  = svcRunning;
+        payload->svcElevated = svcElevated;
+        if (notifyHwnd && IsWindow(notifyHwnd)) {
+            if (!PostMessageW(notifyHwnd, WM_TOGGLE_OP_DONE, 0, reinterpret_cast<LPARAM>(payload))) {
+                delete payload;
+                g_be.toggleTargetState.store(0, std::memory_order_release);
+                g_be.toggleOpInFlight.store(false, std::memory_order_release);
+            }
+        } else {
+            delete payload;
+            g_be.toggleTargetState.store(0, std::memory_order_release);
+            g_be.toggleOpInFlight.store(false, std::memory_order_release);
+        }
+    }).detach();
     return true;
 }
 
@@ -1470,7 +1610,7 @@ bool ActionEmergencyRevert() {
 }
 
 void ActionStopAllAndExit() {
-    if (g_be.shuttingDownTray || g_be.uiActionBusy || g_be.upgradeOpInFlight.load()) return;
+    if (g_be.shuttingDownTray || g_be.uiActionBusy || g_be.upgradeOpInFlight.load() || g_be.toggleOpInFlight.load()) return;
     g_be.shuttingDownTray = true;
     {
         ScopedNamedMutex ctrlLock(kMutexControlName, 5000);

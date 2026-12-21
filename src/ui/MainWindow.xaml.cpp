@@ -4,6 +4,7 @@
 #if __has_include("MainWindow.g.cpp")
 #include "MainWindow.g.cpp"
 #endif
+#include "../common/saeot_ide_bridge.h"
 
 #include <algorithm>
 #include <chrono>
@@ -408,7 +409,7 @@ void MainWindow::OnTitleBarInteractiveSizeChanged(IInspectable const&, SizeChang
 void MainWindow::OnRootGridSizeChanged(IInspectable const&, SizeChangedEventArgs const& args) {
     const double winW = args.NewSize().Width;
     if (TitleVersionPill()) {
-        TitleVersionPill().Visibility(winW >= 680.0 ? Visibility::Visible : Visibility::Collapsed);
+        TitleVersionPill().Visibility(winW >= 760.0 ? Visibility::Visible : Visibility::Collapsed);
     }
     ScheduleTitleBarPassthroughUpdate();
 }
@@ -775,6 +776,7 @@ void MainWindow::SelectPage(UiNavPage page) {
         EnsureMacShortcutTilesBuilt();
         SyncMacInputFromBackend(GetLaunchConfig().demoShowcase);
         UpdateMacInputTabChrome();
+        RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
         RebuildMacExcludedAppChips(false);
         RebuildMacExcludedAppChips(true);
@@ -885,6 +887,7 @@ void MainWindow::ApplyTheme(bool isDark) {
     }
     if (m_currentPage == UiNavPage::MacInput) {
         UpdateMacInputTabChrome();
+        RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
         RebuildMacExcludedAppChips(false);
         RebuildMacExcludedAppChips(true);
@@ -1150,6 +1153,9 @@ void MainWindow::RefreshLocalization() {
     LblMacCharsTrigger().Text    (W2H(i18n::Tr("gui.macinput.chars.trigger_lbl")));
     LblMacCharsKbDetect().Text   (W2H(i18n::Tr(m_macIsKr103106 ? "gui.macinput.kb_badge_kr106" : "gui.macinput.kb_badge_std")));
     LblMacCharsDeadKeyNote().Text(W2H(i18n::Tr("gui.macinput.deadkey_note")));
+    LblMacGoogleDocsPngTitle().Text(W2H(i18n::Tr("gui.macinput.chars.gdocs_title")));
+    ChkMacGoogleDocsPng().Content(box_value(W2H(i18n::Tr("gui.macinput.chars.gdocs_chk"))));
+    LblMacGoogleDocsPngDesc().Text (W2H(i18n::Tr("gui.macinput.chars.gdocs_desc")));
     LblMacCharsExclTitle().Text  (W2H(i18n::Tr("gui.macinput.excl.title")));
     LblMacCharsExclDesc().Text   (W2H(i18n::Tr("gui.macinput.excl.desc")));
     TxtMacCharsExclAdd().PlaceholderText(W2H(i18n::Tr("gui.macinput.excl.placeholder")));
@@ -1170,6 +1176,16 @@ void MainWindow::RefreshLocalization() {
     LblMacSubwordKbDetect().Text    (W2H(i18n::Tr(m_macIsKr103106 ? "gui.macinput.kb_badge_kr106" : "gui.macinput.kb_badge_std")));
     LblMacSubwordFallback().Text    (W2H(i18n::Tr("gui.macinput.subword.fallback_lbl")));
     LblMacSubwordFallbackDesc().Text(W2H(i18n::Tr("gui.macinput.subword.fallback_desc")));
+    LblMacSubwordVsCodeTitle().Text (W2H(i18n::Tr("gui.macinput.subword.vscode_title")));
+    LblMacVsCodeStatusHdr().Text    (W2H(i18n::Tr("gui.macinput.subword.vscode_status_hdr")));
+    SetButtonLabel(BtnMacVsCodeInstall(), i18n::Tr("gui.macinput.subword.vscode_btn_install"));
+    SetButtonLabel(BtnMacVsCodeRemove(),  i18n::Tr("gui.macinput.subword.vscode_btn_remove"));
+    SetButtonLabel(BtnMacVsCodeRefresh(), i18n::Tr("gui.macinput.subword.btn_refresh"));
+    LblMacSubwordJetBrainsTitle().Text(W2H(i18n::Tr("gui.macinput.subword.jb_title")));
+    LblMacJetBrainsStatusHdr().Text   (W2H(i18n::Tr("gui.macinput.subword.jb_status_hdr")));
+    SetButtonLabel(BtnMacJetBrainsInstall(), i18n::Tr("gui.macinput.subword.jb_btn_install"));
+    SetButtonLabel(BtnMacJetBrainsRemove(),  i18n::Tr("gui.macinput.subword.jb_btn_remove"));
+    SetButtonLabel(BtnMacJetBrainsRefresh(), i18n::Tr("gui.macinput.subword.btn_refresh"));
     LblMacSubwordExampleTitle().Text(W2H(i18n::Tr("gui.macinput.subword.example_title")));
     LblMacSubwordExampleStops().Text(W2H(i18n::Tr("gui.macinput.subword.example_stops")));
     if (TxtMacSubwordSandbox().Text().empty()) {
@@ -1200,6 +1216,16 @@ void MainWindow::RefreshLocalization() {
     refillCombo(ComboMacSubwordFallback(), {
         MacSubwordFallbackModeToDisplayName(MacSubwordFallbackMode::FallbackCtrlWord),
         MacSubwordFallbackModeToDisplayName(MacSubwordFallbackMode::PassthroughOriginal),
+    });
+    refillCombo(ComboMacSubwordVsCode(), {
+        MacSubwordVsCodeModeToDisplayName(MacSubwordVsCodeMode::AutoHybrid),
+        MacSubwordVsCodeModeToDisplayName(MacSubwordVsCodeMode::KeybindingsBridge),
+        MacSubwordVsCodeModeToDisplayName(MacSubwordVsCodeMode::TsfInProcess),
+        MacSubwordVsCodeModeToDisplayName(MacSubwordVsCodeMode::None),
+    });
+    refillCombo(ComboMacSubwordJetBrains(), {
+        MacSubwordJetBrainsModeToDisplayName(MacSubwordJetBrainsMode::KeymapBridge),
+        MacSubwordJetBrainsModeToDisplayName(MacSubwordJetBrainsMode::None),
     });
 
     // Page 2 EBDT labels
@@ -1259,6 +1285,7 @@ void MainWindow::RefreshLocalization() {
     }
     if (m_currentPage == UiNavPage::MacInput) {
         UpdateMacInputTabChrome();
+        RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
         RebuildMacExcludedAppChips(false);
         RebuildMacExcludedAppChips(true);
@@ -1285,6 +1312,7 @@ void MainWindow::RefreshFromBackend() {
     }
     if (m_currentPage == UiNavPage::MacInput) {
         UpdateMacInputTabChrome();
+        RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
         RebuildMacExcludedAppChips(false);
         RebuildMacExcludedAppChips(true);
@@ -1350,10 +1378,19 @@ void MainWindow::SyncControlsFromEditingConfig() {
     ComboTheme().SelectedIndex(ThemeKeyToComboIndex(gen.uiTheme));
 
     // Dynamic Toggle button text in TitleBar right next to the live status pill
+    // Strictly disabled while an ON/OFF transition is in flight across UI/Tray/CLI!
     TrayVisualState st = QueryVisualState();
-    if (st == kVisualActive)        SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.turn_off"));
-    else if (st == kVisualInactive) SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.turn_on"));
-    else                            SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.start_on"));
+    const bool toggleBusy = IsToggleOpInFlight();
+    if (toggleBusy) {
+        const int tgt = GetToggleTargetState();
+        SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr(tgt < 0 ? "gui.btn.turning_off" : "gui.btn.turning_on"));
+        BtnToggleActive().IsEnabled(false);
+    } else {
+        if (st == kVisualActive)        SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.turn_off"));
+        else if (st == kVisualInactive) SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.turn_on"));
+        else                            SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.start_on"));
+        BtnToggleActive().IsEnabled(true);
+    }
     ScheduleTitleBarPassthroughUpdate();
 
     // Preview metadata pill
@@ -1428,13 +1465,39 @@ void MainWindow::RefreshHeroAndBadges() {
     HeroStatusTitle().Text(W2H(hdr));
     HeroStatusSub().Text(W2H(sub));
 
-    TitleStatusPill().Background(tb.bg);
-    TitleStatusPill().BorderBrush(tb.border);
-    TitleStatusDot().Fill(tb.dot);
-    TitleStatusText().Foreground(tb.title);
-    TitleStatusText().Text(W2H(st == kVisualActive   ? i18n::Tr("gui.status.active_short")
-                             : (st == kVisualInactive ? i18n::Tr("gui.status.paused_short")
-                                                      : i18n::Tr("gui.status.stopped_short"))));
+    // Titlebar Administrator Privilege Pill (Admin vs Standard)
+    {
+        const bool isAdmin = IsCurrentProcessElevated();
+        ToneBrushes privTb = GetToneBrushes(isAdmin ? L"Blue" : L"Amber", dark);
+        TitlePrivPill().Background(privTb.bg);
+        TitlePrivPill().BorderBrush(privTb.border);
+        TitlePrivIcon().Glyph(isAdmin ? L"\uEA18" : L"\uE7BA");
+        TitlePrivIcon().Foreground(privTb.title);
+        TitlePrivText().Foreground(privTb.title);
+        TitlePrivText().Text(W2H(i18n::Tr(isAdmin ? "gui.priv.admin_badge" : "gui.priv.user_badge")));
+        ToolTipService::SetToolTip(TitlePrivPill(), box_value(W2H(i18n::Tr(isAdmin ? "gui.priv.admin_tip" : "gui.priv.user_tip"))));
+    }
+
+    const bool toggleBusy = IsToggleOpInFlight();
+    ToneBrushes statusTb = toggleBusy ? GetToneBrushes(L"Blue", dark) : tb;
+    TitleStatusPill().Background(statusTb.bg);
+    TitleStatusPill().BorderBrush(statusTb.border);
+    TitleStatusDot().Fill(statusTb.dot);
+    TitleStatusText().Foreground(statusTb.title);
+    TitleStatusText().Text(W2H(toggleBusy              ? i18n::Tr("gui.status.switching_short")
+                             : (st == kVisualActive    ? i18n::Tr("gui.status.active_short")
+                             : (st == kVisualInactive  ? i18n::Tr("gui.status.paused_short")
+                                                       : i18n::Tr("gui.status.stopped_short")))));
+    if (toggleBusy) {
+        const int tgt = GetToggleTargetState();
+        SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr(tgt < 0 ? "gui.btn.turning_off" : "gui.btn.turning_on"));
+        BtnToggleActive().IsEnabled(false);
+    } else {
+        if (st == kVisualActive)        SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.turn_off"));
+        else if (st == kVisualInactive) SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.turn_on"));
+        else                            SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.start_on"));
+        BtnToggleActive().IsEnabled(true);
+    }
     ScheduleTitleBarPassthroughUpdate();
 
     // Official install status line
@@ -1713,7 +1776,10 @@ void MainWindow::OnIgnoreEbdtToggled(IInspectable const&, RoutedEventArgs const&
 }
 
 void MainWindow::OnToggleActiveClick(IInspectable const&, RoutedEventArgs const&) {
+    if (IsToggleOpInFlight()) return;
+    BtnToggleActive().IsEnabled(false);
     ActionToggleActive();
+    RefreshHeroAndBadges();
 }
 
 void MainWindow::OnApplyClick(IInspectable const&, RoutedEventArgs const&) {
@@ -5992,13 +6058,18 @@ void MainWindow::SyncMacInputFromBackend(bool forceResetDraft) {
     m_syncingUi = true;
     if (ChkMacCharsEnable())        ChkMacCharsEnable().IsChecked(m_macInputDraft.specialCharsEnabled);
     if (ChkMacSubwordEnable())      ChkMacSubwordEnable().IsChecked(m_macInputDraft.subwordNavEnabled);
+    if (ChkMacGoogleDocsPng())      ChkMacGoogleDocsPng().IsChecked(m_macInputDraft.googleDocsPngPaste);
     if (ComboMacCharsTrigger())     ComboMacCharsTrigger().SelectedIndex(TriggerKeyToCharsComboIdx(m_macInputDraft.specialCharsTrigger));
     if (ComboMacSubwordTrigger())   ComboMacSubwordTrigger().SelectedIndex(TriggerKeyToSubwordComboIdx(m_macInputDraft.subwordTrigger));
     if (ComboMacSubwordFallback())  ComboMacSubwordFallback().SelectedIndex(
         m_macInputDraft.subwordFallbackMode == MacSubwordFallbackMode::PassthroughOriginal ? 1 : 0);
+    if (ComboMacSubwordVsCode())    ComboMacSubwordVsCode().SelectedIndex(static_cast<int>(m_macInputDraft.subwordVsCodeMode));
+    if (ComboMacSubwordJetBrains()) ComboMacSubwordJetBrains().SelectedIndex(
+        m_macInputDraft.subwordJetBrainsMode == MacSubwordJetBrainsMode::None ? 1 : 0);
     m_syncingUi = false;
 
     UpdateMacInputTabChrome();
+    RefreshMacIdeBridgeStatusPanels();
     RefreshMacInputShortcutTilesUi();
     RebuildMacExcludedAppChips(false);
     RebuildMacExcludedAppChips(true);
@@ -6241,6 +6312,183 @@ void MainWindow::OnMacCharsTriggerChanged(IInspectable const&, SelectionChangedE
     UpdateMacInputSaveStatusLine();
 }
 
+void MainWindow::OnMacGoogleDocsPngChanged(IInspectable const&, RoutedEventArgs const&) {
+    if (m_syncingUi) return;
+    m_macInputDraft.googleDocsPngPaste = ChkMacGoogleDocsPng().IsChecked().Value();
+    m_macInputDirty = true;
+    UpdateMacInputSaveStatusLine();
+}
+
+void MainWindow::RefreshMacIdeBridgeStatusPanels() {
+    const bool dark = Backend().uiDarkMode;
+    const bool ko   = (i18n::GetActiveLanguageCode() == L"ko");
+    const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
+    const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
+    const ToneBrushes slateTb   = GetToneBrushes(L"Slate", dark);
+    const SolidColorBrush mutedFg = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
+
+    // 1. VS Code family mode description & keybindings.json registration status
+    if (LblMacSubwordVsCodeDesc()) {
+        const char* descKey = "gui.macinput.subword.vscode_desc_auto";
+        switch (m_macInputDraft.subwordVsCodeMode) {
+            case MacSubwordVsCodeMode::AutoHybrid:        descKey = "gui.macinput.subword.vscode_desc_auto"; break;
+            case MacSubwordVsCodeMode::KeybindingsBridge: descKey = "gui.macinput.subword.vscode_desc_kb";   break;
+            case MacSubwordVsCodeMode::TsfInProcess:      descKey = "gui.macinput.subword.vscode_desc_tsf";  break;
+            case MacSubwordVsCodeMode::None:              descKey = "gui.macinput.subword.vscode_desc_none"; break;
+        }
+        LblMacSubwordVsCodeDesc().Text(W2H(i18n::Tr(descKey)));
+    }
+
+    const bool showVsCodeKbStatus =
+        (m_macInputDraft.subwordVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
+         m_macInputDraft.subwordVsCodeMode == MacSubwordVsCodeMode::KeybindingsBridge);
+    if (PanelMacVsCodeBridgeStatus()) {
+        PanelMacVsCodeBridgeStatus().Visibility(showVsCodeKbStatus ? Visibility::Visible : Visibility::Collapsed);
+    }
+    if (showVsCodeKbStatus && PanelMacVsCodeStatusRows()) {
+        PanelMacVsCodeStatusRows().Children().Clear();
+        const auto statuses = InspectVsCodeKeybindingsBridgeStatuses();
+        bool anyDetected = !statuses.empty();
+        bool anyHasBlock = false;
+        if (!anyDetected) {
+            TextBlock emptyTb;
+            emptyTb.Text(W2H(i18n::Tr("gui.macinput.subword.vscode_none_found")));
+            emptyTb.FontSize(11.5);
+            emptyTb.TextWrapping(TextWrapping::Wrap);
+            emptyTb.Foreground(mutedFg);
+            PanelMacVsCodeStatusRows().Children().Append(emptyTb);
+        } else {
+            for (const auto& st : statuses) {
+                if (st.hasSaeotBlock) anyHasBlock = true;
+                const bool full = (st.registeredCount >= 6);
+                const ToneBrushes& tb = full ? emeraldTb : (st.registeredCount > 0 ? amberTb : slateTb);
+
+                Border row;
+                row.CornerRadius({ 6, 6, 6, 6 });
+                row.Padding({ 9, 6, 9, 6 });
+                row.BorderThickness({ 1, 1, 1, 1 });
+                row.Background(tb.bg);
+                row.BorderBrush(tb.border);
+
+                StackPanel sp;
+                sp.Spacing(2);
+
+                std::wstring badgeText;
+                if (full) {
+                    badgeText = ko
+                        ? (st.displayName + L"  ·  등록됨 (6/6)" + (st.boundTriggerPrefix.empty() ? L"" : (L" [" + st.boundTriggerPrefix + L"]")))
+                        : (st.displayName + L"  ·  Registered (6/6)" + (st.boundTriggerPrefix.empty() ? L"" : (L" [" + st.boundTriggerPrefix + L"]")));
+                } else if (st.registeredCount > 0) {
+                    badgeText = ko
+                        ? (st.displayName + L"  ·  일부 등록 (" + std::to_wstring(st.registeredCount) + L"/6)")
+                        : (st.displayName + L"  ·  Partial (" + std::to_wstring(st.registeredCount) + L"/6)");
+                } else {
+                    badgeText = ko ? (st.displayName + L"  ·  미등록 (0/6)") : (st.displayName + L"  ·  Not Registered (0/6)");
+                }
+
+                TextBlock hdr;
+                hdr.Text(W2H(badgeText));
+                hdr.FontSize(12.0);
+                hdr.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+                hdr.Foreground(tb.title);
+                hdr.TextWrapping(TextWrapping::Wrap);
+
+                TextBlock pathTb;
+                pathTb.Text(W2H(st.keybindingsPath));
+                pathTb.FontSize(10.5);
+                pathTb.FontFamily(Media::FontFamily(L"Consolas"));
+                pathTb.Foreground(mutedFg);
+                pathTb.TextWrapping(TextWrapping::Wrap);
+
+                sp.Children().Append(hdr);
+                sp.Children().Append(pathTb);
+                row.Child(sp);
+                PanelMacVsCodeStatusRows().Children().Append(row);
+            }
+        }
+        if (BtnMacVsCodeInstall()) BtnMacVsCodeInstall().IsEnabled(anyDetected);
+        if (BtnMacVsCodeRemove())  BtnMacVsCodeRemove().IsEnabled(anyHasBlock);
+    }
+
+    // 2. JetBrains IDE mode description & InDifferentHumpsMode keymap registration status
+    if (LblMacSubwordJetBrainsDesc()) {
+        LblMacSubwordJetBrainsDesc().Text(W2H(i18n::Tr(
+            m_macInputDraft.subwordJetBrainsMode == MacSubwordJetBrainsMode::None
+                ? "gui.macinput.subword.jb_desc_none"
+                : "gui.macinput.subword.jb_desc_keymap")));
+    }
+    const bool jbOptIn = (m_macInputDraft.subwordJetBrainsMode == MacSubwordJetBrainsMode::KeymapBridge);
+    if (PanelMacJetBrainsActionBtns()) {
+        PanelMacJetBrainsActionBtns().Visibility(jbOptIn ? Visibility::Visible : Visibility::Collapsed);
+    }
+    if (PanelMacJetBrainsStatusRows()) {
+        PanelMacJetBrainsStatusRows().Children().Clear();
+        const auto jbStatuses = InspectJetBrainsKeymapBridgeStatuses();
+        bool anyJb = !jbStatuses.empty();
+        bool anyJbInstalled = false;
+        if (!anyJb) {
+            TextBlock emptyTb;
+            emptyTb.Text(W2H(i18n::Tr("gui.macinput.subword.jb_none_found")));
+            emptyTb.FontSize(11.5);
+            emptyTb.TextWrapping(TextWrapping::Wrap);
+            emptyTb.Foreground(mutedFg);
+            PanelMacJetBrainsStatusRows().Children().Append(emptyTb);
+        } else {
+            for (const auto& st : jbStatuses) {
+                if (st.keymapFileExists || st.isActiveKeymap) anyJbInstalled = true;
+                const bool activeFull = (st.isActiveKeymap && st.registeredActionCount >= 6);
+                const ToneBrushes& tb = activeFull ? emeraldTb : (st.keymapFileExists ? amberTb : slateTb);
+
+                Border row;
+                row.CornerRadius({ 6, 6, 6, 6 });
+                row.Padding({ 9, 6, 9, 6 });
+                row.BorderThickness({ 1, 1, 1, 1 });
+                row.Background(tb.bg);
+                row.BorderBrush(tb.border);
+
+                StackPanel sp;
+                sp.Spacing(2);
+
+                std::wstring badgeText;
+                if (activeFull) {
+                    badgeText = ko
+                        ? (st.ideName + L"  ·  등록 및 활성화됨 (6/6) · 원본 부모: " + st.originalParentKeymap)
+                        : (st.ideName + L"  ·  Registered & Active (6/6) · Parent: " + st.originalParentKeymap);
+                } else if (st.keymapFileExists) {
+                    badgeText = ko
+                        ? (st.ideName + L"  ·  키맵 파일 존재 (" + std::to_wstring(st.registeredActionCount) + L"/6) · 현재 활성 키맵: " + st.activeKeymapName)
+                        : (st.ideName + L"  ·  Keymap Present (" + std::to_wstring(st.registeredActionCount) + L"/6) · Active: " + st.activeKeymapName);
+                } else {
+                    badgeText = ko
+                        ? (st.ideName + L"  ·  미등록 · 현재 활성 키맵: " + st.activeKeymapName)
+                        : (st.ideName + L"  ·  Not Registered · Active Keymap: " + st.activeKeymapName);
+                }
+
+                TextBlock hdr;
+                hdr.Text(W2H(badgeText));
+                hdr.FontSize(12.0);
+                hdr.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+                hdr.Foreground(tb.title);
+                hdr.TextWrapping(TextWrapping::Wrap);
+
+                TextBlock pathTb;
+                pathTb.Text(W2H(st.configDir));
+                pathTb.FontSize(10.5);
+                pathTb.FontFamily(Media::FontFamily(L"Consolas"));
+                pathTb.Foreground(mutedFg);
+                pathTb.TextWrapping(TextWrapping::Wrap);
+
+                sp.Children().Append(hdr);
+                sp.Children().Append(pathTb);
+                row.Child(sp);
+                PanelMacJetBrainsStatusRows().Children().Append(row);
+            }
+        }
+        if (BtnMacJetBrainsInstall()) BtnMacJetBrainsInstall().IsEnabled(jbOptIn && anyJb);
+        if (BtnMacJetBrainsRemove())  BtnMacJetBrainsRemove().IsEnabled(jbOptIn && anyJbInstalled);
+    }
+}
+
 void MainWindow::OnMacCharsExclAddClick(IInspectable const&, RoutedEventArgs const&) {
     AddMacExcludedAppFromInput(false);
 }
@@ -6290,6 +6538,102 @@ void MainWindow::OnMacSubwordFallbackChanged(IInspectable const&, SelectionChang
     UpdateMacInputSaveStatusLine();
 }
 
+void MainWindow::OnMacSubwordVsCodeChanged(IInspectable const&, SelectionChangedEventArgs const&) {
+    if (m_syncingUi) return;
+    const int idx = ComboMacSubwordVsCode().SelectedIndex();
+    if (idx < 0 || idx > 3) return;
+    m_macInputDraft.subwordVsCodeMode = static_cast<MacSubwordVsCodeMode>(idx);
+    m_macInputDirty = true;
+    RefreshMacIdeBridgeStatusPanels();
+    UpdateMacInputSaveStatusLine();
+}
+
+void MainWindow::OnMacVsCodeInstallClick(IInspectable const&, RoutedEventArgs const&) {
+    const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger, m_macIsKr103106);
+    std::wstring summary;
+    const int n = InstallAllDetectedVsCodeBridges(effTrig, &summary);
+    const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+    if (LblMacVsCodeActionFeedback()) {
+        std::wstring msg = (n > 0)
+            ? (ko ? (L"✓ " + std::to_wstring(n) + L"개 편집기에 keybindings.json 6명령 브리지를 등록했습니다: " + summary)
+                  : (L"✓ Registered 6-command keybindings.json bridge in " + std::to_wstring(n) + L" editor(s): " + summary))
+            : (ko ? L"등록할 수 있는 VS Code 계열 편집기를 찾지 못했습니다." : L"No VS Code family editors found to register.");
+        LblMacVsCodeActionFeedback().Text(W2H(msg));
+        LblMacVsCodeActionFeedback().Visibility(Visibility::Visible);
+    }
+    SignalConfigSyncEvent();
+    RefreshMacIdeBridgeStatusPanels();
+}
+
+void MainWindow::OnMacVsCodeRemoveClick(IInspectable const&, RoutedEventArgs const&) {
+    std::wstring summary;
+    const int n = RemoveAllDetectedVsCodeBridges(&summary);
+    const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+    if (LblMacVsCodeActionFeedback()) {
+        std::wstring msg = (n > 0)
+            ? (ko ? (L"✓ " + std::to_wstring(n) + L"개 편집기에서 새옷 keybindings.json 블록을 해제했습니다: " + summary)
+                  : (L"✓ Removed saeot keybindings.json block from " + std::to_wstring(n) + L" editor(s): " + summary))
+            : (ko ? L"해제할 새옷 keybindings.json 블록이 없습니다." : L"No saeot keybindings.json block found to remove.");
+        LblMacVsCodeActionFeedback().Text(W2H(msg));
+        LblMacVsCodeActionFeedback().Visibility(Visibility::Visible);
+    }
+    SignalConfigSyncEvent();
+    RefreshMacIdeBridgeStatusPanels();
+}
+
+void MainWindow::OnMacVsCodeRefreshClick(IInspectable const&, RoutedEventArgs const&) {
+    if (LblMacVsCodeActionFeedback()) LblMacVsCodeActionFeedback().Visibility(Visibility::Collapsed);
+    RefreshMacIdeBridgeStatusPanels();
+}
+
+void MainWindow::OnMacSubwordJetBrainsChanged(IInspectable const&, SelectionChangedEventArgs const&) {
+    if (m_syncingUi) return;
+    const int idx = ComboMacSubwordJetBrains().SelectedIndex();
+    if (idx < 0 || idx > 1) return;
+    m_macInputDraft.subwordJetBrainsMode = (idx == 1)
+        ? MacSubwordJetBrainsMode::None
+        : MacSubwordJetBrainsMode::KeymapBridge;
+    m_macInputDirty = true;
+    RefreshMacIdeBridgeStatusPanels();
+    UpdateMacInputSaveStatusLine();
+}
+
+void MainWindow::OnMacJetBrainsInstallClick(IInspectable const&, RoutedEventArgs const&) {
+    const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger, m_macIsKr103106);
+    std::wstring summary;
+    const int n = InstallAllDetectedJetBrainsBridges(effTrig, &summary);
+    const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+    if (LblMacJetBrainsActionFeedback()) {
+        std::wstring msg = (n > 0)
+            ? (ko ? (L"✓ " + std::to_wstring(n) + L"개 JetBrains IDE에 InDifferentHumpsMode 키맵을 등록했습니다(IDE 재시작 필요): " + summary)
+                  : (L"✓ Registered InDifferentHumpsMode keymap in " + std::to_wstring(n) + L" IDE(s) (restart IDE to apply): " + summary))
+            : (ko ? L"등록할 수 있는 JetBrains IDE 설정 폴더를 찾지 못했습니다." : L"No JetBrains IDE config directories found.");
+        LblMacJetBrainsActionFeedback().Text(W2H(msg));
+        LblMacJetBrainsActionFeedback().Visibility(Visibility::Visible);
+    }
+    RefreshMacIdeBridgeStatusPanels();
+}
+
+void MainWindow::OnMacJetBrainsRemoveClick(IInspectable const&, RoutedEventArgs const&) {
+    std::wstring summary;
+    const int n = RemoveAllDetectedJetBrainsBridges(&summary);
+    const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+    if (LblMacJetBrainsActionFeedback()) {
+        std::wstring msg = (n > 0)
+            ? (ko ? (L"✓ " + std::to_wstring(n) + L"개 JetBrains IDE에서 새옷 키맵을 해제하고 원본 키맵을 복원했습니다: " + summary)
+                  : (L"✓ Removed saeot keymap & restored original keymap in " + std::to_wstring(n) + L" IDE(s): " + summary))
+            : (ko ? L"해제할 새옷 JetBrains 키맵이 없습니다." : L"No saeot JetBrains keymap found to remove.");
+        LblMacJetBrainsActionFeedback().Text(W2H(msg));
+        LblMacJetBrainsActionFeedback().Visibility(Visibility::Visible);
+    }
+    RefreshMacIdeBridgeStatusPanels();
+}
+
+void MainWindow::OnMacJetBrainsRefreshClick(IInspectable const&, RoutedEventArgs const&) {
+    if (LblMacJetBrainsActionFeedback()) LblMacJetBrainsActionFeedback().Visibility(Visibility::Collapsed);
+    RefreshMacIdeBridgeStatusPanels();
+}
+
 void MainWindow::OnMacSubwordExclAddClick(IInspectable const&, RoutedEventArgs const&) {
     AddMacExcludedAppFromInput(true);
 }
@@ -6304,10 +6648,12 @@ void MainWindow::OnMacSubwordExclKeyDown(IInspectable const&, KeyRoutedEventArgs
 void MainWindow::OnMacInputSaveApplyClick(IInspectable const&, RoutedEventArgs const&) {
     m_macInputDraft.specialCharsEnabled = ChkMacCharsEnable().IsChecked().Value();
     m_macInputDraft.subwordNavEnabled   = ChkMacSubwordEnable().IsChecked().Value();
+    if (ChkMacGoogleDocsPng()) m_macInputDraft.googleDocsPngPaste = ChkMacGoogleDocsPng().IsChecked().Value();
     if (ActionSaveMacInput(m_macInputDraft, true)) {
         m_macInputDirty = false;
         m_macInputSyncedRev = Backend().macInputRevision;
         UpdateMacInputTabChrome();
+        RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
         UpdateMacInputSaveStatusLine();
     }

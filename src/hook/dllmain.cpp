@@ -4,6 +4,7 @@
 #include "chromium_pua_hook.h"
 #include "d2d_gdiplus_hook.h"
 #include "titlebar_hook.h"
+#include "tsf_subword_hook.h"
 #include "process_hook.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
@@ -395,6 +396,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     bool d2dOk = safeFontOnly ? false : InstallDirect2DHooks();
     bool gpOk  = InstallGdiPlusHooks();
     bool tbOk  = safeFontOnly ? false : InstallTitlebarHooks();
+    bool tsfOk = standaloneMode ? false : InstallTsfSubwordHook(tbOk);
     bool prOk  = (isSelfTray || safeFontOnly) ? false : InstallProcessHooks(userExclusions);
 
     // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/dwritecore/d2d1/gdiplus
@@ -426,6 +428,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
                         L", d2d=" + (d2dOk ? L"1" : L"0") +
                         L", gdiplus=" + (gpOk ? L"1" : L"0") +
                         L", titlebar=" + (tbOk ? L"1" : L"0") +
+                        L", tsf=" + (tsfOk ? L"1" : L"0") +
                         L", proc=" + (prOk ? L"1" : L"0") +
                         L", safeFontOnly=" + (safeFontOnly ? L"1" : L"0");
         LogDiagEvent(okEv, state.shared.IsValid() ? &state.shared : nullptr);
@@ -482,6 +485,7 @@ static void ShutdownAllHooksInternal() {
     }
 
     UninstallProcessHooks();
+    UninstallTsfSubwordHook();
     UninstallTitlebarHooks();
     UninstallGdiPlusHooks();
     UninstallChromiumRenderTextPuaHook();

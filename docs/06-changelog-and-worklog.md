@@ -2032,3 +2032,26 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **164/164 PASS, 0 FAILED** (`v1.12 → v2.0` 메이저 업그레이드, JSON 서로게이트, URL 태그/`SHA256SUMS.txt` 파서, Atom XML + `/releases/latest` 웹 폴백 포함) |
 | **라이브 `saeot_cli.exe update` 실측 (`ETag` `304` + 웹 폴백)** | `ApiETag` 따옴표 보존으로 `If-None-Match` → `HTTP 304 Not Modified`(본문 0바이트) 정상 응답 확인 및 `api.github.com` 403/429 시 무제한 `github.com` 웹 폴백(`releases/latest`·`releases.atom`·`SHA256SUMS.txt`·`HEAD`) 엔드포인트 정상 검증 |
+
+---
+
+## 87. v2.1.0 기본 관리자 권한 승격 · 타이틀바 권한 표기 · 직렬 토글 가드 · Google Docs 투명 PNG 폴백 · VS Code / JetBrains 서브워드 브리지 (`2026-12-22`)
+
+### 87.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **기본 관리자 권한 매니페스트 & 태스크 승격** | `saeot_tray.exe`(+ WinUI SxS), `saeot_cli.exe`, `saeot_svc.exe`, `saeot_setup.exe` 모두 `requireAdministrator` 매니페스트 기본 내장 및 `\saeot\SaeotTray` 스케줄러 태스크 `TASK_RUNLEVEL_HIGHEST` 상향 | `src/tray/saeot_tray.manifest`, `CMakeLists.txt`, `src/common/saeot_task_broker.cpp` |
+| **타이틀바 권한 표기** | WinUI 3 확장 타이틀바(`AppTitleBar`)에 `관리자` / `일반 권한` 상태 배지 추가 및 Win32 창 제목(`BuildMainWindowTitle()`)에 `[관리자]`/`[일반 권한]` 병기 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp`, `src/ui/TrayBackend.cpp`, `src/common/saeot_i18n.cpp` |
+| **ON/OFF 직렬 토글 가드 (UI + CLI)** | `Local\SaeotToggleOpMutex` 비차단 단일 플라이트 가드 도입. UI `ActionToggleActive()`는 로컬 `SharedControlHandle` 백그라운드 완료(`WM_TOGGLE_OP_DONE`) 전까지 버튼 비활성화(`끄는 중...`/`켜는 중...`), CLI `on`/`off`/`stop`/`emergency-stop` 중복 호출 즉시 거부(종료 코드 `2`) | `src/common/saeot_safety.h/.cpp`, `src/ui/TrayBackend.h/.cpp`, `src/ui/MainWindow.xaml.cpp`, `src/cli/main.cpp` |
+| **Google Docs 거부 문자 투명 PNG 붙여넣기** | `BuildAppleLogoGlyph()`(`U+F8FF`) 등 내장 벡터 4× 슈퍼샘플링 및 `◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝` GDI 256px 래스터화 → 16px 본문 높이 투명 RGBA PNG 인코딩 → Windows 11 클립보드 히스토리·클라우드 제외 포맷과 함께 `Ctrl+V`(연속 `⌥+⇧+K` 시 레이스 없는 Shift 복원) 후 원본 클립보드 자동 복원. 설정 창 최상단 카드 및 CLI `macinput chars gdocs-png on\|off` 제공 | `src/common/saeot_symbols_font.h/.cpp`, `src/common/saeot_mac_input.h/.cpp`, `src/service/mac_input_engine.cpp`, `src/ui/MainWindow.xaml*`, `src/cli/main.cpp` |
+| **VS Code 계열 & Electron/Monaco 서브워드 4모드 + TSF 읽기** | `AutoHybrid`(연동 VS Code는 멀티커서 네이티브 브리지, 미연동·Electron/Monaco는 인프로세스 TSF 읽기), `KeybindingsBridge`(JSONC 인라인 주석 보존 6명령 등록/해제), `TsfInProcess`(`saeot_hook64.dll` 무정적 TLS·무정적 `msctf.dll` 임포트·공유 `DefWindowProcW`·읽기 전용 `TF_ES_SYNC\|TF_ES_READ`), `None` 4모드 및 편집기별 등록 현황 UI/CLI 구현 | `src/common/saeot_ide_bridge.h/.cpp`, `src/hook/tsf_subword_hook.h/.cpp`, `src/hook/titlebar_hook.cpp`, `src/hook/dllmain.cpp`, `src/service/mac_input_engine.cpp`, `src/ui/MainWindow.xaml*`, `src/cli/main.cpp` |
+| **JetBrains IDE `InDifferentHumpsMode` 키맵 브리지** | `%APPDATA%\JetBrains\*` 및 `Google\AndroidStudio*` 자동 탐지, 기존 활성 키맵을 `parent`로 상속하는 비파괴 자식 키맵(`saeot macOS Subword.xml`, 6명령) 등록 및 해제 시 원복, 2모드(`KeymapBridge`/`None`) 및 상태 UI/CLI 구현 | `src/common/saeot_ide_bridge.h/.cpp`, `src/service/mac_input_engine.cpp`, `src/ui/MainWindow.xaml*`, `src/cli/main.cpp` |
+
+### 87.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **전 아키텍처 Release 빌드 (`x64` / `x86` / `arm64`) & 패키징** | CMake + WinUI 3 전 아키텍처 오류 0건, 설치 파일·ZIP·`SHA256SUMS.txt` 생성 검증 |
+| **전체 자동화 검증 스위트 (`saeot_tests.exe`)** | **167/167 PASS, 0 FAILED** (`requireAdministrator` 매니페스트, 직렬 토글 뮤텍스 경합, 256px→16px 투명 PNG 래스터라이저, JSONC 인라인 주석 보존 VS Code 6명령 브리지, JetBrains 키맵 등록/원복, TSF Read IPC 라운드트립 포함) |
+| **훅 DLL 무결성 (`saeot_hook64.dll`)** | 정적 DLL 임포트 및 PE `Thread Storage Directory` 크기가 `v2.0.2`와 100% 동일 (`msctf.dll`/추가 DLL/정적 TLS 슬롯 증가 없음) |
