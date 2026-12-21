@@ -1987,3 +1987,23 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **162/162 PASS, 0 FAILED** (`[Test 15]` macOS 94종 단축키 · 자동 트리거 · `mac_input.ini` 왕복 · 서브워드 경계 · `MacInputModifierTracker` 연속 입력 · 안티치트 가드 포함) |
 | **WinUI 3 v2.0.0 16종 스크린샷 육안 검증 (`--standalone-preview --demo-showcase`)** | 렌더링 · 폰트 교체 · macOS 특수문자 · macOS 서브워드 × KO/EN × 라이트/다크 전수 육안 확인 (`v2.0.0 · Release`, 사이드바 `macOS 키 입력 방식 지원 [실험적]` 잘림 0%, 페이지 상단 `● 실험적 기능` 배지 및 크롬 연결형 탭 무결점 확인) |
+
+---
+
+## 85. v2.0.1 `macOS 키 입력 지원` 명칭 간결화, 특수문자 단축키 옵션 기호(`⌥`) 표기 및 서브워드 `Backspace`·`Delete` 삭제 구현 (`2026-12-21`)
+
+### 85.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **메뉴 · 헤더 · CLI 명칭 `macOS 키 입력 지원` 변경** | UI 내비게이션·페이지 헤더·툴팁·CLI·언어팩·문서·GitHub Pages 전반의 `macOS 키 입력 방식 지원`을 간결한 **`macOS 키 입력 지원`**으로 통일하고, 이에 맞춰 사이드바 폭(`OpenPaneLength="272"`)을 깔끔하게 조정 | `src/common/saeot_i18n.cpp`, `src/ui/MainWindow.xaml`, `src/cli/main.cpp`, `lang/ko.lang`, `README.ko.md`, `FAQ.md`, `docs/*`, `docs-site/*` |
+| **macOS 특수문자 단축키 `Alt` → 옵션 기호(`⌥`) 표기** | `MacInputTriggerKeyShortLabel`의 `Alt`/`LAlt`/`RAlt`/`Ctrl+Alt` 문자열을 **`⌥`/`L⌥`/`R⌥`/`Ctrl+⌥`**로 변경하여 94종 특수문자 타일과 `saeot_cli macinput chars shortcut list`에서 macOS 스타일 `⌥+`, `⌥+⇧+` 키캡으로 직관적으로 표시되도록 개선하고 키캡 폰트 폴백(`Segoe UI, SaeotSymbols, Segoe UI Symbol, Consolas`) 보강 | `src/common/saeot_mac_input.cpp`, `src/ui/MainWindow.xaml.cpp` |
+| **macOS식 서브워드 `Backspace` / `Delete` 삭제 기능 구현** | `macOS식 서브워드 커서 이동` 활성 시 `Trigger + Backspace`(이전 서브워드 경계까지 삭제) 및 `Trigger + Delete`(다음 서브워드 경계까지 삭제) 지원 추가. `ComputeSubwordDeleteRange` 순수 헬퍼를 도입해 기존 선택 영역이 있으면 해당 선택 영역만 삭제하고, 축소 커서에서는 CamelCase/약어/숫자/기호/UTF-16 서로게이트 경계까지 삭제. Win32 `Edit`는 `EM_SETSEL` + `EM_REPLACESEL(bCanUndo=TRUE)`로 즉시 삭제(읽기 전용 보호), UIA는 `Shift+Arrow` 선택 후 `VK_BACK` 원자적 삭제로 네이티브 Undo 보존 및 `Shift+Delete` 클립보드 잘라내기 부작용 차단, UIA 불가 시 `Ctrl+Backspace`/`Ctrl+Delete` 폴백 또는 원본 유지, `Ctrl+Alt+Delete` Windows SAS 절대 비간섭 보호, 트리거 홀드 연속 삭제(22ms UIA 페이싱) 지원 | `src/common/saeot_mac_input.h`, `src/common/saeot_mac_input.cpp`, `src/service/mac_input_engine.cpp`, `src/common/saeot_i18n.cpp`, `src/cli/main.cpp` |
+| **버전 업(`v2.0.1`) · 단위 테스트 확장 · 스크린샷/문서 최신화** | `CMakeLists.txt`·`saeot_shared.h`·`SaeotWinUI.vcxproj`·`build.ps1`·4종 `.rc` 버전 `2.0.1` 상향, `tests/saeot_tests.cpp` `[Test 15]`에 `⌥` 키캡 및 `ComputeSubwordDeleteRange`(연속 `Backspace`/`Delete`, 선택 영역, UTF-16 서로게이트) 검증 추가, 16종 HiDPI 스크린샷 및 IO 사이트 최신화 | `CMakeLists.txt`, `src/common/saeot_shared.h`, `src/ui/SaeotWinUI.vcxproj`, `scripts/build.ps1`, `src/**/*.rc`, `tests/saeot_tests.cpp`, `docs-site/*` |
+
+### 85.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **163/163 PASS, 0 FAILED** (`⌥` 단축키 라벨 및 `ComputeSubwordDeleteRange` Backspace/Delete 회귀 테스트 포함) |
+| **WinUI 3 v2.0.1 스크린샷 육안 검증 (`--standalone-preview --demo-showcase`)** | 좌측 사이드바 `macOS 키 입력 지원 [실험적]`, 94종 특수문자 타일 `⌥+\`` / `⌥+1` / `⌥+2` 기호 표시 및 서브워드 `Backspace / Delete` 안내 문구 무결점 확인 |

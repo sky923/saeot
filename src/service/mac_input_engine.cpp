@@ -34,10 +34,25 @@ enum class WorkKind : uint8_t {
     SubwordFallbackCtrl = 2,
 };
 
+enum class SubwordAction : uint8_t {
+    MoveLeft       = 0, // Trigger + (Shift?) + Left
+    MoveRight      = 1, // Trigger + (Shift?) + Right
+    DeleteBackward = 2, // Trigger + Backspace
+    DeleteForward  = 3, // Trigger + Delete
+};
+
+inline bool IsSubwordDeleteAction(SubwordAction act) noexcept {
+    return act == SubwordAction::DeleteBackward || act == SubwordAction::DeleteForward;
+}
+
+inline bool IsSubwordForwardAction(SubwordAction act) noexcept {
+    return act == SubwordAction::MoveRight || act == SubwordAction::DeleteForward;
+}
+
 struct InputWorkItem {
     WorkKind               kind                = WorkKind::SendUnicodeChar;
+    SubwordAction          subwordAction       = SubwordAction::MoveLeft;
     wchar_t                unicodeChar         = 0;
-    bool                   moveRight           = false;
     bool                   shiftHeld           = false;
     bool                   releaseLAlt         = false;
     bool                   releaseRAlt         = false;
@@ -166,15 +181,27 @@ void SendUnicodeCharWork(const InputWorkItem& item) {
     }
 }
 
+void GetSubwordKeyVk(SubwordAction act, WORD& outVk, bool& outExtended) noexcept {
+    switch (act) {
+        case SubwordAction::MoveLeft:       outVk = VK_LEFT;   outExtended = true;  break;
+        case SubwordAction::MoveRight:      outVk = VK_RIGHT;  outExtended = true;  break;
+        case SubwordAction::DeleteBackward: outVk = VK_BACK;   outExtended = false; break;
+        case SubwordAction::DeleteForward:  outVk = VK_DELETE; outExtended = true;  break;
+        default:                            outVk = VK_LEFT;   outExtended = true;  break;
+    }
+}
+
 void SendCtrlWordFallback(const InputWorkItem& item) {
     std::vector<INPUT> inputs;
     inputs.reserve(14);
     AppendReleaseTriggerModifiers(inputs, item);
 
-    const WORD arrowVk = item.moveRight ? VK_RIGHT : VK_LEFT;
+    WORD vk = VK_LEFT;
+    bool ext = true;
+    GetSubwordKeyVk(item.subwordAction, vk, ext);
     AppendKeyInput(inputs, VK_LCONTROL, false, false);
-    AppendKeyInput(inputs, arrowVk, false, true);
-    AppendKeyInput(inputs, arrowVk, true, true);
+    AppendKeyInput(inputs, vk, false, ext);
+    AppendKeyInput(inputs, vk, true, ext);
     AppendKeyInput(inputs, VK_LCONTROL, true, false);
 
     SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
@@ -183,7 +210,9 @@ void SendCtrlWordFallback(const InputWorkItem& item) {
 void SendOriginalPassthroughReplay(const InputWorkItem& item) {
     std::vector<INPUT> inputs;
     inputs.reserve(12);
-    const WORD arrowVk = item.moveRight ? VK_RIGHT : VK_LEFT;
+    WORD vk = VK_LEFT;
+    bool ext = true;
+    GetSubwordKeyVk(item.subwordAction, vk, ext);
     const bool rePressLAlt  = item.hadSuppressedLAlt  || item.releaseLAlt;
     const bool rePressRAlt  = item.hadSuppressedRAlt  || item.releaseRAlt;
     const bool rePressLCtrl = item.hadSuppressedLCtrl || item.releaseLCtrl;
@@ -194,8 +223,8 @@ void SendOriginalPassthroughReplay(const InputWorkItem& item) {
     if (rePressLCtrl) AppendKeyInput(inputs, VK_LCONTROL, false, false);
     if (rePressRCtrl) AppendKeyInput(inputs, VK_RCONTROL, false, true);
 
-    AppendKeyInput(inputs, arrowVk, false, true);
-    AppendKeyInput(inputs, arrowVk, true, true);
+    AppendKeyInput(inputs, vk, false, ext);
+    AppendKeyInput(inputs, vk, true, ext);
 
     if (rePressLAlt || rePressRAlt) {
         AppendKeyInput(inputs, kMenuMaskVk, false);
@@ -216,11 +245,44 @@ void SendArrowSteps(const InputWorkItem& item, size_t steps) {
     inputs.reserve(8 + steps * 2u);
     AppendReleaseTriggerModifiers(inputs, item);
 
-    const WORD arrowVk = item.moveRight ? VK_RIGHT : VK_LEFT;
+    const WORD arrowVk = IsSubwordForwardAction(item.subwordAction) ? VK_RIGHT : VK_LEFT;
     for (size_t i = 0; i < steps; ++i) {
         AppendKeyInput(inputs, arrowVk, false, true);
         AppendKeyInput(inputs, arrowVk, true, true);
     }
+    SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+}
+
+void SendDirectDeleteKey(const InputWorkItem& item) {
+    std::vector<INPUT> inputs;
+    inputs.reserve(10);
+    AppendReleaseTriggerModifiers(inputs, item);
+    const bool forward = (item.subwordAction == SubwordAction::DeleteForward);
+    const WORD delVk   = forward ? VK_DELETE : VK_BACK;
+    AppendKeyInput(inputs, delVk, false, forward);
+    AppendKeyInput(inputs, delVk, true, forward);
+    SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+}
+
+// Selects `steps` characters toward the subword boundary with Shift+Arrow, releases Shift,
+// and deletes the selection atomically with VK_BACK (preserves native Undo & never triggers Shift+Del Cut!).
+void SendSelectAndDeleteSubword(const InputWorkItem& item, size_t steps) {
+    if (steps == 0) return;
+    if (steps > 128u) steps = 128u;
+    std::vector<INPUT> inputs;
+    inputs.reserve(14 + steps * 2u);
+    AppendReleaseTriggerModifiers(inputs, item);
+
+    const WORD arrowVk = (item.subwordAction == SubwordAction::DeleteForward) ? VK_RIGHT : VK_LEFT;
+    AppendKeyInput(inputs, VK_LSHIFT, false, false);
+    for (size_t i = 0; i < steps; ++i) {
+        AppendKeyInput(inputs, arrowVk, false, true);
+        AppendKeyInput(inputs, arrowVk, true, true);
+    }
+    AppendKeyInput(inputs, VK_LSHIFT, true, false);
+    AppendKeyInput(inputs, VK_BACK, false, false);
+    AppendKeyInput(inputs, VK_BACK, true, false);
+
     SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
 }
 
@@ -309,10 +371,34 @@ bool TrySubwordViaWin32Edit(const InputWorkItem& item) {
         text.clear();
     }
 
-    const size_t caret = item.moveRight
+    const bool isDelete  = IsSubwordDeleteAction(item.subwordAction);
+    const bool moveRight = IsSubwordForwardAction(item.subwordAction);
+
+    if (isDelete) {
+        if ((GetWindowLongW(hwndEdit, GWL_STYLE) & ES_READONLY) != 0) {
+            return true;
+        }
+        if (item.releaseLAlt || item.releaseRAlt || item.releaseRCtrl || item.releaseLCtrl) {
+            std::vector<INPUT> mask;
+            AppendReleaseTriggerModifiers(mask, item);
+            if (!mask.empty()) {
+                SendInput(static_cast<UINT>(mask.size()), mask.data(), sizeof(INPUT));
+            }
+        }
+        const SubwordRange del = ComputeSubwordDeleteRange(text, selStart, selEnd, moveRight);
+        if (!del.empty()) {
+            SendMessageTimeoutW(hwndEdit, EM_SETSEL, del.start, del.end, SMTO_ABORTIFHUNG, kEditTimeoutMs, &res);
+            SendMessageTimeoutW(hwndEdit, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L""),
+                                SMTO_ABORTIFHUNG, kEditTimeoutMs, &res);
+            SendMessageTimeoutW(hwndEdit, EM_SCROLLCARET, 0, 0, SMTO_ABORTIFHUNG, kEditTimeoutMs, &res);
+        }
+        return true;
+    }
+
+    const size_t caret = moveRight
         ? std::min<size_t>(selEnd, text.size())
         : std::min<size_t>(selStart, text.size());
-    const size_t target = ComputeSubwordBoundary(text, caret, item.moveRight);
+    const size_t target = ComputeSubwordBoundary(text, caret, moveRight);
 
     if (!item.shiftHeld) {
         // Mask Alt so menu bar doesn't open, then move selection directly via EM_SETSEL
@@ -350,6 +436,42 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWa
         outWasPassword = true;
         elem->Release();
         return false;
+    }
+
+    const bool isDelete  = IsSubwordDeleteAction(item.subwordAction);
+    const bool moveRight = IsSubwordForwardAction(item.subwordAction);
+
+    // For Backspace / Delete: if the user currently has a non-empty text selection, delete that
+    // selection directly (matches native macOS Option+Backspace / Option+Delete behavior!).
+    if (isDelete) {
+        IUIAutomationTextPattern* tpSel = nullptr;
+        if (SUCCEEDED(elem->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&tpSel))) && tpSel) {
+            IUIAutomationTextRangeArray* selArr = nullptr;
+            if (SUCCEEDED(tpSel->GetSelection(&selArr)) && selArr) {
+                int len = 0;
+                if (SUCCEEDED(selArr->get_Length(&len)) && len > 0) {
+                    IUIAutomationTextRange* selR = nullptr;
+                    if (SUCCEEDED(selArr->GetElement(0, &selR)) && selR) {
+                        BSTR bSel = nullptr;
+                        if (SUCCEEDED(selR->GetText(2, &bSel)) && bSel) {
+                            const UINT selLen = SysStringLen(bSel);
+                            SysFreeString(bSel);
+                            if (selLen > 0) {
+                                selR->Release();
+                                selArr->Release();
+                                tpSel->Release();
+                                elem->Release();
+                                SendDirectDeleteKey(item);
+                                return true;
+                            }
+                        }
+                        selR->Release();
+                    }
+                }
+                selArr->Release();
+            }
+            tpSel->Release();
+        }
     }
 
     IUIAutomationTextRange* caretRange = nullptr;
@@ -403,7 +525,7 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWa
 
                 // Measure exact caret position inside `lineText` by aligning prefix start -> line start
                 // and collapsing prefix end to caret's active endpoint.
-                if (item.moveRight) {
+                if (moveRight) {
                     prefixRange->MoveEndpointByRange(TextPatternRangeEndpoint_Start, lineRange, TextPatternRangeEndpoint_Start);
                 } else {
                     prefixRange->MoveEndpointByRange(TextPatternRangeEndpoint_End, caretRange, TextPatternRangeEndpoint_Start);
@@ -424,19 +546,22 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWa
                     const std::wstring_view lineView(lineText.data(), visibleLineLen);
                     const size_t caretOffset = std::min(prefixText.size(), lineView.size());
 
-                    if (item.moveRight && caretOffset >= lineView.size()) {
-                        // Already at end of current line -> step 1 char right onto next line cleanly
-                        SendArrowSteps(item, 1);
+                    if (moveRight && caretOffset >= lineView.size()) {
+                        // Already at end of current line -> step 1 right or delete trailing line break cleanly
+                        if (isDelete) SendDirectDeleteKey(item);
+                        else          SendArrowSteps(item, 1);
                         handled = true;
-                    } else if (!item.moveRight && caretOffset == 0) {
-                        // Already at start of current line -> step 1 char left onto previous line cleanly
-                        SendArrowSteps(item, 1);
+                    } else if (!moveRight && caretOffset == 0) {
+                        // Already at start of current line -> step 1 left or delete preceding line break cleanly
+                        if (isDelete) SendDirectDeleteKey(item);
+                        else          SendArrowSteps(item, 1);
                         handled = true;
                     } else {
-                        const size_t targetOffset = ComputeSubwordBoundary(lineView, caretOffset, item.moveRight);
+                        const size_t targetOffset = ComputeSubwordBoundary(lineView, caretOffset, moveRight);
                         const size_t steps = CountArrowStepsBetween(lineView, caretOffset, targetOffset);
                         if (steps > 0) {
-                            SendArrowSteps(item, steps);
+                            if (isDelete) SendSelectAndDeleteSubword(item, steps);
+                            else          SendArrowSteps(item, steps);
                         }
                         handled = true;
                     }
@@ -662,7 +787,7 @@ struct MacInputEngine::Impl {
 
         // 3. Always pass through critical OS / Saeot system shortcuts untouched!
         if (vk == VK_TAB || vk == VK_F4 || vk == VK_ESCAPE || vk == VK_SPACE ||
-            vk == VK_RETURN || vk == VK_F12 || vk == VK_DELETE) {
+            vk == VK_RETURN || vk == VK_F12) {
             return CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
@@ -680,6 +805,13 @@ struct MacInputEngine::Impl {
 
         // Fast early exit when no relevant modifier is pressed
         if (!self->modTracker.HasAnyTriggerModifierDown()) {
+            return CallNextHookEx(nullptr, nCode, wParam, lParam);
+        }
+
+        // Never intercept Windows Secure Attention Sequence (Ctrl + Alt + Delete)!
+        if (vk == VK_DELETE &&
+            (self->modTracker.lCtrlDown || self->modTracker.rCtrlDown) &&
+            (self->modTracker.lAltDown  || self->modTracker.rAltDown)) {
             return CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
@@ -741,18 +873,27 @@ struct MacInputEngine::Impl {
             return 1;
         }
 
-        // 5. Feature B: macOS-Style Subword (CamelCase + Symbol) Cursor Navigation (Trigger + Left/Right)
-        if (subOn && (vk == VK_LEFT || vk == VK_RIGHT) && !focus.fgExcludedSubword &&
+        // 5. Feature B: macOS-Style Subword (CamelCase + Symbol) Cursor Navigation & Deletion
+        //    Trigger + (Shift?) + Left/Right moves/selects; Trigger + Backspace/Delete erases one subword!
+        const bool isSubwordMove   = (vk == VK_LEFT || vk == VK_RIGHT);
+        const bool isSubwordDelete = (vk == VK_BACK || vk == VK_DELETE) && !shiftHeld &&
+                                     !(vk == VK_DELETE && subTrig == MacInputTriggerKey::CtrlAlt);
+        if (subOn && (isSubwordMove || isSubwordDelete) && !focus.fgExcludedSubword &&
             self->modTracker.MatchesTrigger(subTrig))
         {
-            // Never hijack Alt+Left/Right on clearly non-editable surfaces (browser Back/Forward, Explorer, etc.)!
+            // Never hijack Alt+Left/Right/Backspace/Delete on clearly non-editable surfaces (browser Back/Forward, Explorer, etc.)!
             if (focus.focusKnownNonEdit) {
                 return CallNextHookEx(nullptr, nCode, wParam, lParam);
             }
 
+            SubwordAction action = SubwordAction::MoveLeft;
+            if (vk == VK_RIGHT)       action = SubwordAction::MoveRight;
+            else if (vk == VK_BACK)   action = SubwordAction::DeleteBackward;
+            else if (vk == VK_DELETE) action = SubwordAction::DeleteForward;
+
             // If UIA cannot inspect the focused control (or it is a password box):
             //   - PassthroughOriginal -> return CallNextHookEx immediately so original input arrives untouched!
-            //   - FallbackCtrlWord    -> swallow and emit Windows native Ctrl + (Shift?) + Left/Right!
+            //   - FallbackCtrlWord    -> swallow and emit Windows native Ctrl + Left/Right/Backspace/Delete!
             if (!focus.focusSupportsSubword || focus.focusIsPassword) {
                 if (subFb == MacSubwordFallbackMode::PassthroughOriginal) {
                     return CallNextHookEx(nullptr, nCode, wParam, lParam);
@@ -760,7 +901,7 @@ struct MacInputEngine::Impl {
                 if (sc < 256u) swArr[sc] = true;
                 InputWorkItem item{};
                 item.kind             = WorkKind::SubwordFallbackCtrl;
-                item.moveRight        = (vk == VK_RIGHT);
+                item.subwordAction    = action;
                 item.shiftHeld        = shiftHeld;
                 item.fallbackMode     = subFb;
                 item.effectiveTrigger = subTrig;
@@ -772,7 +913,7 @@ struct MacInputEngine::Impl {
             if (sc < 256u) swArr[sc] = true;
             InputWorkItem item{};
             item.kind             = WorkKind::SubwordNavigate;
-            item.moveRight        = (vk == VK_RIGHT);
+            item.subwordAction    = action;
             item.shiftHeld        = shiftHeld;
             item.fallbackMode     = subFb;
             item.effectiveTrigger = subTrig;
@@ -833,12 +974,13 @@ struct MacInputEngine::Impl {
                         lastSyntheticArrowTick = GetTickCount64();
                     } else if (item.kind == WorkKind::SubwordNavigate) {
                         // On rapid consecutive subword presses / key-repeat, give the target app's
-                        // message queue one frame (~16ms) to finish processing the previous synthetic
-                        // SendInput(VK_LEFT/RIGHT) batch so UIA reads the updated caret position!
+                        // message queue one frame (~18-22ms) to finish processing the previous synthetic
+                        // SendInput batch so UIA reads the updated caret & post-delete text!
                         if (lastSyntheticArrowTick != 0) {
-                            const ULONGLONG elapsed = GetTickCount64() - lastSyntheticArrowTick;
-                            if (elapsed < 18ULL) {
-                                Sleep(static_cast<DWORD>(18ULL - elapsed));
+                            const ULONGLONG pacingMs = IsSubwordDeleteAction(item.subwordAction) ? 22ULL : 18ULL;
+                            const ULONGLONG elapsed  = GetTickCount64() - lastSyntheticArrowTick;
+                            if (elapsed < pacingMs) {
+                                Sleep(static_cast<DWORD>(pacingMs - elapsed));
                             }
                         }
                         bool wasPassword = false;

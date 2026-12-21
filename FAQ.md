@@ -121,7 +121,7 @@ See the complete installed vs. source-build comparison, GUI steps, and copyable 
 #### 15. How does the experimental "macOS Keyboard Input" feature work, and is it safe with games / anti-cheat?
 - **Two independent features (both default OFF)**:
   1. **macOS Special Character Shortcuts (94 shortcuts)**: Uses physical scan codes (works identically in Korean or English IME) with 5 dead keys (`` ` ``, `e`, `u`, `i`, `n`) outputting immediately in 1 tap. Any disabled shortcut passes through as the original `Trigger + Key`.
-  2. **macOS-Style Subword (`CamelCase` + Symbol) Cursor Navigation**: Moves or selects across CamelCase boundaries, acronyms (`XMLHttp`), digits, whitespace, and punctuation via `Trigger + ←/→` (`+ Shift`), with selectable behavior when UI Automation cannot inspect a control (`Ctrl+←/→` fallback vs original passthrough).
+  2. **macOS-Style Subword (`CamelCase` + Symbol) Cursor Navigation & Deletion**: Moves or selects across CamelCase boundaries, acronyms (`XMLHttp`), digits, whitespace, and punctuation via `Trigger + ←/→` (`+ Shift`), and deletes one subword backward or forward via `Trigger + Backspace / Delete`, with selectable behavior when UI Automation cannot inspect a control (`Ctrl+←/→/BS/Del` fallback vs original passthrough).
 - **Smart Trigger Key**: Defaults to `Auto`, which automatically chooses **Left Alt** on Korean 103/106-key keyboards (preserving the right Han/Eng key) and **Both Alt** on standard keyboards.
 - **Zero-Footprint Anti-Cheat Protection**: Whenever both features are OFF — or whenever any anti-cheat or protected game process runs — `saeot_svc.exe` completely removes `WH_KEYBOARD_LL` via `UnhookWindowsHookEx`. You can also add per-feature excluded apps (e.g., `code.exe`, `windowsterminal.exe`) in Settings or via `saeot_cli macinput`.
 
@@ -228,9 +228,9 @@ Chrome과 Edge의 웹 페이지 렌더러 프로세스는 Windows 커널의 **CI
 
 설치 vs 직접 빌드 변경 범위 비교, 상세 GUI 절차, 원본 백업 복원+검증 포함 PowerShell 명령어는 [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-설치-패키지--직접-빌드-등록-공통) 또는 [공식 사이트 수동 제거 가이드 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall)에서 확인할 수 있습니다.
 
-#### 15. 실험적 기능인 'macOS 키 입력 방식 지원'은 어떻게 동작하며 게임·안티치트에서 안전한가요?
+#### 15. 실험적 기능인 'macOS 키 입력 지원'은 어떻게 동작하며 게임·안티치트에서 안전한가요?
 - **독립 제어 가능한 2가지 기능 (모두 기본값 꺼짐)**:
   1. **macOS 특수문자 단축키 (94종)**: 한/영 IME 상태와 무관하게 물리 스캔코드 기준으로 동작하며, 데드키 5종(`` ` ``, `e`, `u`, `i`, `n`)은 2타 대기 없이 1타로 즉시 출력됩니다. 체크를 해제한 항목은 원본 `트리거 키 + 문자`로 그대로 전달됩니다.
-  2. **macOS식 서브워드(`CamelCase` + 기호) 커서 이동**: `트리거 키 + ←/→`(`Shift` 병용 시 범위 선택)로 대소문자 구분(`get|User|ID`), 약어(`XML|Http`), 숫자·공백·특수문자 경계 단위로 커서를 이동합니다. UI Automation 조회가 불가능한 컨트롤에서는 `Ctrl+←/→` 폴백 또는 원본 입력 수용을 선택할 수 있습니다.
+  2. **macOS식 서브워드(`CamelCase` + 기호) 커서 이동·삭제**: `트리거 키 + ←/→`(`Shift` 병용 시 범위 선택)로 대소문자 구분(`get|User|ID`), 약어(`XML|Http`), 숫자·공백·특수문자 경계 단위로 이동하며, `트리거 키 + Backspace / Delete`로 이전·다음 서브워드 단위로 삭제합니다. UI Automation 조회가 불가능한 컨트롤에서는 `Ctrl+←/→/BS/Del` 폴백 또는 원본 입력 수용을 선택할 수 있습니다.
 - **키보드 자동 감지**: 기본 트리거 키 `자동`은 한국어 103/106키 키보드에서는 오른쪽 한/영 키를 보존하기 위해 **왼쪽 Alt**를, 표준 키보드에서는 **양쪽 Alt**를 자동 선택합니다.
 - **안티치트·게임 완전 보호**: 두 기능이 모두 꺼져 있거나 안티치트·보호 게임이 실행되면 `saeot_svc.exe`가 `WH_KEYBOARD_LL` 키보드 훅을 즉시 `UnhookWindowsHookEx`로 시스템에서 완전히 해제합니다. 또한 기능별 예외 프로그램(`code.exe`, `windowsterminal.exe` 등)을 설정 창이나 `saeot_cli macinput`으로 지정할 수 있습니다.

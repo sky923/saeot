@@ -139,6 +139,6 @@ gui.nav.macinput.exp_short=Exp
 gui.nav.macinput.tip=macOS Keyboard Input (Experimental)
 gui.macinput.page_title=macOS Keyboard Input
 gui.macinput.exp_badge=Experimental
-gui.macinput.exp_desc=Experimentally brings macOS Option special character shortcuts and CamelCase/symbol subword navigation to Windows. Behavior may evolve across app and IME environments.
+gui.macinput.exp_desc=Experimentally brings macOS Option special character shortcuts and CamelCase/symbol subword navigation & deletion to Windows. Behavior may evolve across app and IME environments.
 menu.macinput.chars=macOS Special Char Shortcuts (Experimental)
 menu.macinput.subword=macOS Subword Cursor Move (Experimental)
