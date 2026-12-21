@@ -120,6 +120,8 @@ struct MainWindow : MainWindowT<MainWindow> {
                                   winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnMacGoogleDocsPngChanged(winrt::Windows::Foundation::IInspectable const&,
                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacGoogleDocsPngSizeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                       winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnMacCharsExclAddClick(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacCharsExclKeyDown(winrt::Windows::Foundation::IInspectable const&,

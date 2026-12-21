@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cwctype>
 #include <mutex>
 #include <queue>
@@ -31,9 +32,11 @@ constexpr UINT WM_MACINPUT_WORK             = WM_APP + 201;
 constexpr UINT WM_MACINPUT_REFRESH_FOCUS    = WM_APP + 202;
 
 enum class WorkKind : uint8_t {
-    SendUnicodeChar = 0,
-    SubwordNavigate = 1,
+    SendUnicodeChar     = 0,
+    SubwordNavigate     = 1,
     SubwordFallbackCtrl = 2,
+    TapCapsLock         = 3,
+    SendIdeBridgeKey    = 4,
 };
 
 enum class SubwordAction : uint8_t {
@@ -56,6 +59,7 @@ struct InputWorkItem {
     SubwordAction           subwordAction       = SubwordAction::MoveLeft;
     wchar_t                 unicodeChar         = 0;
     bool                    googleDocsPngPaste  = true;
+    uint32_t                googleDocsPngSize   = kDefaultGoogleDocsPngSizePx;
     bool                    allowTsfRead        = false;
     bool                    shiftHeld           = false;
     bool                    lShiftHeld          = false;
@@ -79,21 +83,23 @@ struct CachedFocusState {
     bool         fgIsGameOrAntiCheat  = false;
     bool         fgExcludedChars      = false;
     bool         fgExcludedSubword    = false;
-    bool         fgIsVsCodeFamily     = false;
-    bool         fgVsCodeBridgeLinked = false;
-    bool         fgIsElectronMonaco   = false;
-    bool         fgIsJetBrainsIde     = false;
-    bool         focusKnownNonEdit    = false;
+    bool         fgIsVsCodeFamily        = false;
+    bool         fgVsCodeBridgeLinked    = false;
+    bool         fgIsElectronMonaco      = false;
+    bool         fgIsJetBrainsIde        = false;
+    bool         fgJetBrainsBridgeLinked = false;
+    bool         focusKnownNonEdit       = false;
     bool         focusSupportsSubword = false;
     bool         focusIsPassword      = false;
 };
 
 struct FastRuntimeConfig {
     bool                    specialCharsEnabled  = false;
-    MacInputTriggerKey      effCharsTrigger      = MacInputTriggerKey::LeftAlt;
+    MacInputTriggerKey      effCharsTrigger      = MacInputTriggerKey::CapsLock;
     bool                    googleDocsPngPaste   = true;
+    uint32_t                googleDocsPngSize    = kDefaultGoogleDocsPngSizePx;
     bool                    subwordNavEnabled    = false;
-    MacInputTriggerKey      effSubwordTrigger    = MacInputTriggerKey::LeftAlt;
+    MacInputTriggerKey      effSubwordTrigger    = MacInputTriggerKey::CapsLock;
     MacSubwordFallbackMode  subwordFallbackMode  = MacSubwordFallbackMode::FallbackCtrlWord;
     MacSubwordVsCodeMode    subwordVsCodeMode    = MacSubwordVsCodeMode::AutoHybrid;
     MacSubwordJetBrainsMode subwordJetBrainsMode = MacSubwordJetBrainsMode::KeymapBridge;
@@ -109,6 +115,7 @@ FastRuntimeConfig CompileRuntimeConfig(const MacInputSettings& s, bool isKr10310
     r.specialCharsEnabled  = s.specialCharsEnabled;
     r.effCharsTrigger      = ResolveEffectiveTriggerKey(s.specialCharsTrigger, isKr103106);
     r.googleDocsPngPaste   = s.googleDocsPngPaste;
+    r.googleDocsPngSize    = NormalizeGoogleDocsPngSizePx(s.googleDocsPngSize);
     r.subwordNavEnabled    = s.subwordNavEnabled;
     r.effSubwordTrigger    = ResolveEffectiveTriggerKey(s.subwordTrigger, isKr103106);
     r.subwordFallbackMode  = s.subwordFallbackMode;
@@ -197,6 +204,215 @@ void SendUnicodeCharWork(const InputWorkItem& item) {
     }
 }
 
+void SendTapCapsLockWork() {
+    std::vector<INPUT> inputs;
+    inputs.reserve(2);
+    AppendKeyInput(inputs, VK_CAPITAL, false, false);
+    AppendKeyInput(inputs, VK_CAPITAL, true, false);
+    SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+}
+
+// Translates CapsLock/RightCtrl + (Shift?) + Left/Right/BS/Del into zero-conflict F13..F16 for linked VS Code & JetBrains IDEs.
+// Physical Shift stays untouched so Shift+F13 / Shift+F14 natively drives multi-cursor selection!
+void SendIdeBridgeKeyWork(const InputWorkItem& item) {
+    std::vector<INPUT> inputs;
+    inputs.reserve(10);
+    AppendReleaseTriggerModifiers(inputs, item);
+
+    WORD fVk = VK_F13;
+    switch (item.subwordAction) {
+        case SubwordAction::MoveLeft:       fVk = VK_F13; break;
+        case SubwordAction::MoveRight:      fVk = VK_F14; break;
+        case SubwordAction::DeleteBackward: fVk = VK_F15; break;
+        case SubwordAction::DeleteForward:  fVk = VK_F16; break;
+        default:                            fVk = VK_F13; break;
+    }
+    AppendKeyInput(inputs, fVk, false, false);
+    AppendKeyInput(inputs, fVk, true, false);
+    SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+}
+
+// Samples the dominant page background RGB around the current caret (or Google Docs canvas center)
+// so inserted transparent PNG glyphs automatically match light, dark, or colored document backgrounds!
+uint32_t SampleDocumentBackgroundRgbAtCaret(IUIAutomation* uia, HWND fg) noexcept {
+    if (!fg || !IsWindow(fg)) return 0xFFFFFFu;
+
+    RECT fgRect{};
+    if (!GetWindowRect(fg, &fgRect) || fgRect.right <= fgRect.left || fgRect.bottom <= fgRect.top) {
+        return 0xFFFFFFu;
+    }
+
+    auto insideFg = [&](LONG x, LONG y) noexcept -> bool {
+        return x >= fgRect.left + 4 && x < fgRect.right - 4 &&
+               y >= fgRect.top + 4  && y < fgRect.bottom - 4;
+    };
+
+    POINT samplePt{ 0, 0 };
+    bool fromCaret = false;
+
+    // 1. Try exact UIA caret bounding rectangle
+    if (uia) {
+        IUIAutomationElement* elem = nullptr;
+        if (SUCCEEDED(uia->GetFocusedElement(&elem)) && elem) {
+            IUIAutomationTextRange* range = nullptr;
+            IUIAutomationTextPattern2* tp2 = nullptr;
+            if (SUCCEEDED(elem->GetCurrentPatternAs(UIA_TextPattern2Id, IID_PPV_ARGS(&tp2))) && tp2) {
+                BOOL isActive = FALSE;
+                tp2->GetCaretRange(&isActive, &range);
+                tp2->Release();
+            }
+            if (!range) {
+                IUIAutomationTextPattern* tp = nullptr;
+                if (SUCCEEDED(elem->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&tp))) && tp) {
+                    IUIAutomationTextRangeArray* arr = nullptr;
+                    if (SUCCEEDED(tp->GetSelection(&arr)) && arr) {
+                        int len = 0;
+                        if (SUCCEEDED(arr->get_Length(&len)) && len > 0) {
+                            arr->GetElement(0, &range);
+                        }
+                        arr->Release();
+                    }
+                    tp->Release();
+                }
+            }
+            if (range) {
+                SAFEARRAY* sa = nullptr;
+                if (SUCCEEDED(range->GetBoundingRectangles(&sa)) && sa) {
+                    LONG lb = 0, ub = -1;
+                    if (SUCCEEDED(SafeArrayGetLBound(sa, 1, &lb)) &&
+                        SUCCEEDED(SafeArrayGetUBound(sa, 1, &ub)) &&
+                        (ub - lb + 1) >= 4) {
+                        double* vals = nullptr;
+                        if (SUCCEEDED(SafeArrayAccessData(sa, reinterpret_cast<void**>(&vals))) && vals) {
+                            const LONG cx = static_cast<LONG>(std::lround(vals[0] + vals[2] * 0.5));
+                            const LONG cy = static_cast<LONG>(std::lround(vals[1] + vals[3] * 0.5));
+                            if ((vals[2] > 0.0 || vals[3] > 0.0) && insideFg(cx, cy)) {
+                                samplePt.x = cx;
+                                samplePt.y = cy;
+                                fromCaret  = true;
+                            }
+                            SafeArrayUnaccessData(sa);
+                        }
+                    }
+                    SafeArrayDestroy(sa);
+                }
+                range->Release();
+            }
+            elem->Release();
+        }
+    }
+
+    // 2. Fallback: Win32 GUITHREADINFO caret rect
+    if (!fromCaret) {
+        const DWORD fgTid = GetWindowThreadProcessId(fg, nullptr);
+        GUITHREADINFO gti{};
+        gti.cbSize = sizeof(gti);
+        if (fgTid && GetGUIThreadInfo(fgTid, &gti) && gti.hwndCaret && !IsRectEmpty(&gti.rcCaret)) {
+            POINT pt{
+                (gti.rcCaret.left + gti.rcCaret.right) / 2,
+                (gti.rcCaret.top  + gti.rcCaret.bottom) / 2
+            };
+            if (ClientToScreen(gti.hwndCaret, &pt) && insideFg(pt.x, pt.y)) {
+                samplePt  = pt;
+                fromCaret = true;
+            }
+        }
+    }
+
+    // 3. Fallback: Google Docs A4 document canvas center (avoids top toolbar & optional left outline sidebar)
+    if (!fromCaret) {
+        const LONG w = fgRect.right - fgRect.left;
+        const LONG h = fgRect.bottom - fgRect.top;
+        samplePt.x = fgRect.left + static_cast<LONG>(w * 0.62);
+        samplePt.y = fgRect.top  + static_cast<LONG>(h * 0.45);
+    }
+
+    constexpr int kPatch = 33;
+    constexpr int kHalf  = kPatch / 2;
+    const int vsX = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int vsY = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const int vsW = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int vsH = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (vsW < kPatch || vsH < kPatch) return 0xFFFFFFu;
+
+    const int srcX = std::clamp<int>(static_cast<int>(samplePt.x) - kHalf, vsX, vsX + vsW - kPatch);
+    const int srcY = std::clamp<int>(static_cast<int>(samplePt.y) - kHalf, vsY, vsY + vsH - kPatch);
+
+    HDC hdcScreen = GetDC(nullptr);
+    if (!hdcScreen) return 0xFFFFFFu;
+    HDC hdcMem = CreateCompatibleDC(hdcScreen);
+    if (!hdcMem) {
+        ReleaseDC(nullptr, hdcScreen);
+        return 0xFFFFFFu;
+    }
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = kPatch;
+    bmi.bmiHeader.biHeight      = -kPatch; // top-down
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    uint32_t* bits = nullptr;
+    HBITMAP hBmp = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
+    uint32_t resultRgb = 0xFFFFFFu;
+
+    if (hBmp && bits) {
+        HGDIOBJ oldBmp = SelectObject(hdcMem, hBmp);
+        if (BitBlt(hdcMem, 0, 0, kPatch, kPatch, hdcScreen, srcX, srcY, SRCCOPY)) {
+            // Find the dominant (mode) color quantized to 5 bits/channel so text strokes & borders are ignored!
+            struct ColorBin { uint16_t key; uint32_t count; uint32_t sumR, sumG, sumB; };
+            std::vector<ColorBin> bins;
+            bins.reserve(64u);
+
+            for (int y = 0; y < kPatch; ++y) {
+                for (int x = 0; x < kPatch; ++x) {
+                    // Exclude the 3px vertical blinking caret column when sampling directly at the caret
+                    if (fromCaret && std::abs(x - kHalf) <= 1) continue;
+                    const uint32_t px = bits[y * kPatch + x]; // 0x00RRGGBB
+                    const uint32_t r  = (px >> 16) & 0xFFu;
+                    const uint32_t g  = (px >> 8)  & 0xFFu;
+                    const uint32_t b  = px & 0xFFu;
+                    const uint16_t k  = static_cast<uint16_t>(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+
+                    bool found = false;
+                    for (auto& bin : bins) {
+                        if (bin.key == k) {
+                            ++bin.count;
+                            bin.sumR += r;
+                            bin.sumG += g;
+                            bin.sumB += b;
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        bins.push_back(ColorBin{ k, 1u, r, g, b });
+                    }
+                }
+            }
+
+            if (!bins.empty()) {
+                const auto best = std::max_element(bins.begin(), bins.end(),
+                    [](const ColorBin& a, const ColorBin& b) { return a.count < b.count; });
+                if (best != bins.end() && best->count > 0) {
+                    const uint32_t avgR = best->sumR / best->count;
+                    const uint32_t avgG = best->sumG / best->count;
+                    const uint32_t avgB = best->sumB / best->count;
+                    resultRgb = (avgR << 16) | (avgG << 8) | avgB;
+                }
+            }
+        }
+        SelectObject(hdcMem, oldBmp);
+        DeleteObject(hBmp);
+    }
+
+    DeleteDC(hdcMem);
+    ReleaseDC(nullptr, hdcScreen);
+    return resultRgb;
+}
+
 // ============================================================================
 // Google Docs Transparent PNG Paste Fallback
 // Rasterizes BuildAppleLogoGlyph() / special symbol at 256px -> 16px body-height
@@ -273,6 +489,7 @@ void ApplyWin11ClipboardHistoryExclusion() noexcept {
 }
 
 bool TryPasteTransparentPngInGoogleDocs(
+    IUIAutomation* uia,
     const InputWorkItem& item,
     const std::wstring& fgProcLower,
     const std::atomic<bool>& physLShiftDown,
@@ -301,9 +518,14 @@ bool TryPasteTransparentPngInGoogleDocs(
         return false;
     }
 
-    // 1. Instant 256px vector/glyph rasterization -> 16px body-height transparent RGBA PNG
+    // 1. Sample document background around current caret -> choose adaptive high-contrast ink color,
+    //    then rasterize a razor-sharp power-of-2 transparent RGBA PNG (default 2048px, RFC 1951 compressed!)
+    const uint32_t bgRgb     = SampleDocumentBackgroundRgbAtCaret(uia, fg);
+    const uint32_t inkRgb    = ComputeAdaptiveGlyphInkRgbForBackground(bgRgb);
+    const uint32_t pngSizePx = NormalizeGoogleDocsPngSizePx(item.googleDocsPngSize);
+
     std::vector<uint8_t> pngBytes;
-    if (!RenderMacSpecialCharToTransparentPng(static_cast<uint32_t>(item.unicodeChar), 16u, 0x1F1F1Fu, pngBytes) ||
+    if (!RenderMacSpecialCharToTransparentPng(static_cast<uint32_t>(item.unicodeChar), pngSizePx, inkRgb, pngBytes) ||
         pngBytes.empty()) {
         return false;
     }
@@ -375,8 +597,8 @@ bool TryPasteTransparentPngInGoogleDocs(
     restoreShiftIfStillHeld(item.lShiftHeld, physLShiftDown, VK_LSHIFT, false);
     restoreShiftIfStillHeld(item.rShiftHeld, physRShiftDown, VK_RSHIFT, true);
 
-    // 5. Give browser ~160ms to consume the PNG DataTransfer item, then restore original clipboard!
-    Sleep(160);
+    // 5. Give browser ~200ms to consume the PNG DataTransfer item, then restore original clipboard!
+    Sleep(200);
     if (GetClipboardSequenceNumber() == seqAfterLoad) {
         if (OpenClipboardWithRetry()) {
             EmptyClipboard();
@@ -1032,6 +1254,9 @@ struct MacInputEngine::Impl {
         if (next.fgIsVsCodeFamily) {
             next.fgVsCodeBridgeLinked = IsVsCodeProcessBridgeRegistered(next.fgProcLower);
         }
+        if (next.fgIsJetBrainsIde) {
+            next.fgJetBrainsBridgeLinked = IsJetBrainsProcessBridgeRegistered(next.fgProcLower);
+        }
 
         // Probe editable / text-pattern capability for subword navigation
         if (!next.fgIsGameOrAntiCheat && !next.fgExcludedSubword && !next.fgIsJetBrainsIde && fg) {
@@ -1161,6 +1386,35 @@ struct MacInputEngine::Impl {
             return swallowMod ? 1 : CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
+        // 1b. Dual-role CapsLock trigger handling (hold + chord never toggles LED; solitary tap toggles CapsLock!)
+        if (vk == VK_CAPITAL) {
+            bool capsTriggerActive = false;
+            {
+                CachedFocusState f{};
+                {
+                    std::lock_guard<std::mutex> lock(self->focusMutex);
+                    f = self->focusCache;
+                }
+                if (!f.fgIsGameOrAntiCheat) {
+                    std::lock_guard<std::mutex> lock(self->cfgMutex);
+                    const bool charsCaps = self->rtCfg.specialCharsEnabled && !f.fgExcludedChars &&
+                                           (self->rtCfg.effCharsTrigger == MacInputTriggerKey::CapsLock);
+                    const bool subCaps   = self->rtCfg.subwordNavEnabled && !f.fgExcludedSubword &&
+                                           (self->rtCfg.effSubwordTrigger == MacInputTriggerKey::CapsLock);
+                    capsTriggerActive = charsCaps || subCaps;
+                }
+            }
+            bool swallowCaps = false;
+            bool emitTapCaps = false;
+            self->modTracker.HandleCapsLockEvent(isKeyDown, capsTriggerActive, swallowCaps, emitTapCaps);
+            if (emitTapCaps) {
+                InputWorkItem tap{};
+                tap.kind = WorkKind::TapCapsLock;
+                self->EnqueueWork(tap);
+            }
+            return swallowCaps ? 1 : CallNextHookEx(nullptr, nCode, wParam, lParam);
+        }
+
         // 2. Swallow matching key-ups for any key-down we intercepted
         auto& swArr = isExt ? self->swallowedScanExt : self->swallowedScanNormal;
         if (isKeyUp) {
@@ -1219,19 +1473,21 @@ struct MacInputEngine::Impl {
 
         // Snapshot compiled config (< 30ns)
         bool                    charsOn       = false;
-        MacInputTriggerKey      charsTrig     = MacInputTriggerKey::LeftAlt;
+        MacInputTriggerKey      charsTrig     = MacInputTriggerKey::CapsLock;
         bool                    gdocsPng      = true;
+        uint32_t                gdocsPngSize  = kDefaultGoogleDocsPngSizePx;
         wchar_t                 mappedCh      = 0;
         bool                    subOn         = false;
-        MacInputTriggerKey      subTrig       = MacInputTriggerKey::LeftAlt;
+        MacInputTriggerKey      subTrig       = MacInputTriggerKey::CapsLock;
         MacSubwordFallbackMode  subFb         = MacSubwordFallbackMode::FallbackCtrlWord;
         MacSubwordVsCodeMode    subVsCodeMode = MacSubwordVsCodeMode::AutoHybrid;
         MacSubwordJetBrainsMode subJbMode     = MacSubwordJetBrainsMode::KeymapBridge;
         {
             std::lock_guard<std::mutex> lock(self->cfgMutex);
-            charsOn   = self->rtCfg.specialCharsEnabled;
-            charsTrig = self->rtCfg.effCharsTrigger;
-            gdocsPng  = self->rtCfg.googleDocsPngPaste;
+            charsOn      = self->rtCfg.specialCharsEnabled;
+            charsTrig    = self->rtCfg.effCharsTrigger;
+            gdocsPng     = self->rtCfg.googleDocsPngPaste;
+            gdocsPngSize = self->rtCfg.googleDocsPngSize;
             if (charsOn && !isExt && sc < 128u) {
                 mappedCh = shiftHeld ? self->rtCfg.layerShift[sc] : self->rtCfg.layerNormal[sc];
             }
@@ -1259,11 +1515,15 @@ struct MacInputEngine::Impl {
         if (charsOn && mappedCh != 0 && !focus.fgExcludedChars &&
             self->modTracker.MatchesTrigger(charsTrig))
         {
+            if (charsTrig == MacInputTriggerKey::CapsLock) {
+                self->modTracker.capsLockUsedAsChord = true;
+            }
             if (sc < 256u) swArr[sc] = true;
             InputWorkItem item{};
             item.kind               = WorkKind::SendUnicodeChar;
             item.unicodeChar        = mappedCh;
             item.googleDocsPngPaste = gdocsPng;
+            item.googleDocsPngSize  = gdocsPngSize;
             item.shiftHeld          = shiftHeld;
             item.lShiftHeld         = self->modTracker.lShiftDown;
             item.rShiftHeld         = self->modTracker.rShiftDown;
@@ -1280,11 +1540,35 @@ struct MacInputEngine::Impl {
         if (subOn && (isSubwordMove || isSubwordDelete) && !focus.fgExcludedSubword &&
             self->modTracker.MatchesTrigger(subTrig))
         {
+            if (subTrig == MacInputTriggerKey::CapsLock) {
+                self->modTracker.capsLockUsedAsChord = true;
+            }
+
+            SubwordAction action = SubwordAction::MoveLeft;
+            if (vk == VK_RIGHT)       action = SubwordAction::MoveRight;
+            else if (vk == VK_BACK)   action = SubwordAction::DeleteBackward;
+            else if (vk == VK_DELETE) action = SubwordAction::DeleteForward;
+
+            const bool useFKeyIdeBridge = DoesIdeBridgeUseFunctionKeyTranslation(subTrig);
+
             // JetBrains IDE policy:
-            //   - KeymapBridge (Opt-in InDifferentHumpsMode) & None: pass raw key straight through so JetBrains
-            //     executes its native multi-caret InDifferentHumpsMode actions (or remains untouched in None mode).
+            //   - KeymapBridge (Opt-in InDifferentHumpsMode):
+            //       * CapsLock/RightCtrl -> translate to zero-conflict F13..F16 when keymap is registered!
+            //       * Alt/CtrlAlt        -> pass raw key straight through to native keymap!
+            //   - None: always pass through untouched.
             if (focus.fgIsJetBrainsIde) {
-                (void)subJbMode;
+                if (subJbMode == MacSubwordJetBrainsMode::KeymapBridge &&
+                    useFKeyIdeBridge && focus.fgJetBrainsBridgeLinked) {
+                    if (sc < 256u) swArr[sc] = true;
+                    InputWorkItem item{};
+                    item.kind             = WorkKind::SendIdeBridgeKey;
+                    item.subwordAction    = action;
+                    item.shiftHeld        = shiftHeld;
+                    item.effectiveTrigger = subTrig;
+                    fillSuppressionIntoItem(item);
+                    self->EnqueueWork(item);
+                    return 1;
+                }
                 return CallNextHookEx(nullptr, nCode, wParam, lParam);
             }
 
@@ -1297,7 +1581,19 @@ struct MacInputEngine::Impl {
                 if ((subVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
                      subVsCodeMode == MacSubwordVsCodeMode::KeybindingsBridge) &&
                     focus.fgVsCodeBridgeLinked) {
-                    // Linked VS Code family editor: pass straight through to native multi-cursor 6-command bridge!
+                    if (useFKeyIdeBridge) {
+                        // Linked VS Code family editor under CapsLock/RightCtrl: translate to zero-conflict F13..F16!
+                        if (sc < 256u) swArr[sc] = true;
+                        InputWorkItem item{};
+                        item.kind             = WorkKind::SendIdeBridgeKey;
+                        item.subwordAction    = action;
+                        item.shiftHeld        = shiftHeld;
+                        item.effectiveTrigger = subTrig;
+                        fillSuppressionIntoItem(item);
+                        self->EnqueueWork(item);
+                        return 1;
+                    }
+                    // Linked VS Code family editor under Alt/CtrlAlt: pass straight through to native multi-cursor 6-command bridge!
                     return CallNextHookEx(nullptr, nCode, wParam, lParam);
                 }
                 if (subVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
@@ -1315,11 +1611,6 @@ struct MacInputEngine::Impl {
             if (focus.focusKnownNonEdit && !allowTsfRead) {
                 return CallNextHookEx(nullptr, nCode, wParam, lParam);
             }
-
-            SubwordAction action = SubwordAction::MoveLeft;
-            if (vk == VK_RIGHT)       action = SubwordAction::MoveRight;
-            else if (vk == VK_BACK)   action = SubwordAction::DeleteBackward;
-            else if (vk == VK_DELETE) action = SubwordAction::DeleteForward;
 
             // If UIA cannot inspect the focused control (or it is a password box) AND TSF in-process read is not enabled:
             //   - PassthroughOriginal -> return CallNextHookEx immediately so original input arrives untouched!
@@ -1409,13 +1700,17 @@ struct MacInputEngine::Impl {
                         workQueue.pop();
                     }
 
-                    if (item.kind == WorkKind::SendUnicodeChar) {
+                    if (item.kind == WorkKind::TapCapsLock) {
+                        SendTapCapsLockWork();
+                    } else if (item.kind == WorkKind::SendIdeBridgeKey) {
+                        SendIdeBridgeKeyWork(item);
+                    } else if (item.kind == WorkKind::SendUnicodeChar) {
                         std::wstring curProc;
                         {
                             std::lock_guard<std::mutex> lock(focusMutex);
                             curProc = focusCache.fgProcLower;
                         }
-                        if (!TryPasteTransparentPngInGoogleDocs(item, curProc, physLShiftDown, physRShiftDown)) {
+                        if (!TryPasteTransparentPngInGoogleDocs(uia, item, curProc, physLShiftDown, physRShiftDown)) {
                             SendUnicodeCharWork(item);
                         }
                     } else if (item.kind == WorkKind::SubwordFallbackCtrl) {

@@ -273,8 +273,20 @@ std::string StripSaeotVsCodeBlock(const std::string& raw, bool* outFound = nullp
 }
 
 std::string BuildVsCodeBridgeBlockUtf8(MacInputTriggerKey effectiveTrigger) {
-    const char* trig = (effectiveTrigger == MacInputTriggerKey::CtrlAlt) ? "ctrl+alt" : "alt";
     std::ostringstream oss;
+    if (DoesIdeBridgeUseFunctionKeyTranslation(effectiveTrigger)) {
+        // Zero-conflict F13..F16 bridge: MacInputEngine translates CapsLock/RightCtrl + (Shift?) + Arrow/BS/Del -> F13..F16
+        oss << "  " << kVsCodeBlockBegin << "\n"
+            << "  { \"key\": \"f13\", \"command\": \"cursorWordPartLeft\", \"when\": \"textInputFocus\" },\n"
+            << "  { \"key\": \"shift+f13\", \"command\": \"cursorWordPartLeftSelect\", \"when\": \"textInputFocus\" },\n"
+            << "  { \"key\": \"f14\", \"command\": \"cursorWordPartRight\", \"when\": \"textInputFocus\" },\n"
+            << "  { \"key\": \"shift+f14\", \"command\": \"cursorWordPartRightSelect\", \"when\": \"textInputFocus\" },\n"
+            << "  { \"key\": \"f15\", \"command\": \"deleteWordPartLeft\", \"when\": \"textInputFocus && !editorReadonly\" },\n"
+            << "  { \"key\": \"f16\", \"command\": \"deleteWordPartRight\", \"when\": \"textInputFocus && !editorReadonly\" }\n"
+            << "  " << kVsCodeBlockEnd << "\n";
+        return oss.str();
+    }
+    const char* trig = (effectiveTrigger == MacInputTriggerKey::CtrlAlt) ? "ctrl+alt" : "alt";
     oss << "  " << kVsCodeBlockBegin << "\n"
         << "  { \"key\": \"" << trig << "+left\", \"command\": \"cursorWordPartLeft\", \"when\": \"textInputFocus\" },\n"
         << "  { \"key\": \"" << trig << "+shift+left\", \"command\": \"cursorWordPartLeftSelect\", \"when\": \"textInputFocus\" },\n"
@@ -368,6 +380,33 @@ bool IsRecognizedJetBrainsDirName(const std::wstring& nameLower) noexcept {
 
 std::string BuildJetBrainsKeymapXmlUtf8(const std::string& parentKeymap, MacInputTriggerKey effectiveTrigger) {
     const std::string safeParent = parentKeymap.empty() ? "$default" : parentKeymap;
+    if (DoesIdeBridgeUseFunctionKeyTranslation(effectiveTrigger)) {
+        // CapsLock / RightCtrl: bind zero-conflict F13..F16 (100% preserves EVERY parent IDE shortcut!)
+        std::ostringstream oss;
+        oss << "<keymap version=\"1\" name=\"saeot macOS Subword\" parent=\"" << XmlEscapeAttrUtf8(safeParent) << "\">\n"
+            << "  <!-- Managed by saeot (Opt-in InDifferentHumpsMode macOS Subword Bridge · CapsLock/F13-F16 zero-conflict) -->\n"
+            << "  <action id=\"EditorPreviousWordInDifferentHumpsMode\">\n"
+            << "    <keyboard-shortcut first-keystroke=\"F13\" />\n"
+            << "  </action>\n"
+            << "  <action id=\"EditorPreviousWordInDifferentHumpsModeWithSelection\">\n"
+            << "    <keyboard-shortcut first-keystroke=\"shift F13\" />\n"
+            << "  </action>\n"
+            << "  <action id=\"EditorNextWordInDifferentHumpsMode\">\n"
+            << "    <keyboard-shortcut first-keystroke=\"F14\" />\n"
+            << "  </action>\n"
+            << "  <action id=\"EditorNextWordInDifferentHumpsModeWithSelection\">\n"
+            << "    <keyboard-shortcut first-keystroke=\"shift F14\" />\n"
+            << "  </action>\n"
+            << "  <action id=\"EditorDeleteToWordStartInDifferentHumpsMode\">\n"
+            << "    <keyboard-shortcut first-keystroke=\"F15\" />\n"
+            << "  </action>\n"
+            << "  <action id=\"EditorDeleteToWordEndInDifferentHumpsMode\">\n"
+            << "    <keyboard-shortcut first-keystroke=\"F16\" />\n"
+            << "  </action>\n"
+            << "</keymap>\n";
+        return oss.str();
+    }
+
     const bool isCtrlAlt = (effectiveTrigger == MacInputTriggerKey::CtrlAlt);
     const char* mod = isCtrlAlt ? "control alt" : "alt";
 
@@ -601,6 +640,11 @@ bool IsJetBrainsIdeProcessName(const std::wstring& procNameLower) noexcept {
     return false;
 }
 
+bool DoesIdeBridgeUseFunctionKeyTranslation(MacInputTriggerKey effectiveTrigger) noexcept {
+    return effectiveTrigger == MacInputTriggerKey::CapsLock ||
+           effectiveTrigger == MacInputTriggerKey::RightCtrl;
+}
+
 // ============================================================================
 // VS Code Family keybindings.json Bridge Implementation
 // ============================================================================
@@ -636,7 +680,9 @@ VsCodeBridgeEditorStatus InspectVsCodeKeybindingsFile(
         }
     }
     st.registeredCount = found;
-    if (clean.find("\"ctrl+alt+left\"") != std::string::npos) {
+    if (clean.find("\"f13\"") != std::string::npos) {
+        st.boundTriggerPrefix = L"f13..f16";
+    } else if (clean.find("\"ctrl+alt+left\"") != std::string::npos) {
         st.boundTriggerPrefix = L"ctrl+alt";
     } else if (clean.find("\"alt+left\"") != std::string::npos) {
         st.boundTriggerPrefix = L"alt";
@@ -805,6 +851,30 @@ int RemoveAllDetectedVsCodeBridges(
     return removed;
 }
 
+int SyncRegisteredVsCodeBridgesForTrigger(
+    MacInputTriggerKey effectiveTrigger,
+    std::wstring* outSummary,
+    const std::wstring& appDataOverride)
+{
+    const std::wstring expectedPrefix = DoesIdeBridgeUseFunctionKeyTranslation(effectiveTrigger)
+        ? L"f13..f16"
+        : ((effectiveTrigger == MacInputTriggerKey::CtrlAlt) ? L"ctrl+alt" : L"alt");
+    const auto statuses = InspectVsCodeKeybindingsBridgeStatuses(appDataOverride);
+    int updated = 0;
+    std::wstring names;
+    for (const auto& st : statuses) {
+        if (!st.hasSaeotBlock) continue;
+        if (st.registeredCount >= 6 && st.boundTriggerPrefix == expectedPrefix) continue;
+        if (InstallVsCodeKeybindingsFile(st.keybindingsPath, effectiveTrigger, nullptr)) {
+            ++updated;
+            if (!names.empty()) names += L", ";
+            names += st.displayName;
+        }
+    }
+    if (outSummary) *outSummary = names;
+    return updated;
+}
+
 bool IsVsCodeProcessBridgeRegistered(
     const std::wstring& procNameLower,
     const std::wstring& appDataOverride)
@@ -862,6 +932,13 @@ JetBrainsBridgeIdeStatus InspectJetBrainsConfigDir(
             if (kmXml.find(needle) != std::string::npos) ++count;
         }
         st.registeredActionCount = count;
+        if (kmXml.find("first-keystroke=\"F13\"") != std::string::npos) {
+            st.boundTriggerPrefix = L"F13..F16";
+        } else if (kmXml.find("first-keystroke=\"control alt LEFT\"") != std::string::npos) {
+            st.boundTriggerPrefix = L"control alt";
+        } else if (kmXml.find("first-keystroke=\"alt LEFT\"") != std::string::npos) {
+            st.boundTriggerPrefix = L"alt";
+        }
     }
     return st;
 }
@@ -1022,6 +1099,65 @@ int RemoveAllDetectedJetBrainsBridges(
     }
     if (outSummary) *outSummary = names;
     return removed;
+}
+
+int SyncRegisteredJetBrainsBridgesForTrigger(
+    MacInputTriggerKey effectiveTrigger,
+    std::wstring* outSummary,
+    const std::wstring& appDataOverride)
+{
+    const std::wstring expectedPrefix = DoesIdeBridgeUseFunctionKeyTranslation(effectiveTrigger)
+        ? L"F13..F16"
+        : ((effectiveTrigger == MacInputTriggerKey::CtrlAlt) ? L"control alt" : L"alt");
+    const auto statuses = InspectJetBrainsKeymapBridgeStatuses(appDataOverride);
+    int updated = 0;
+    std::wstring names;
+    for (const auto& st : statuses) {
+        if (!st.keymapFileExists && !st.isActiveKeymap) continue;
+        if (st.isActiveKeymap && st.registeredActionCount >= 6 && st.boundTriggerPrefix == expectedPrefix) continue;
+        if (InstallJetBrainsConfigDir(st.configDir, effectiveTrigger, nullptr)) {
+            ++updated;
+            if (!names.empty()) names += L", ";
+            names += st.ideName;
+        }
+    }
+    if (outSummary) *outSummary = names;
+    return updated;
+}
+
+bool IsJetBrainsProcessBridgeRegistered(
+    const std::wstring& procNameLower,
+    const std::wstring& appDataOverride)
+{
+    if (!IsJetBrainsIdeProcessName(procNameLower)) return false;
+
+    const auto statuses = InspectJetBrainsKeymapBridgeStatuses(appDataOverride);
+    if (statuses.empty()) return false;
+
+    auto matchesProc = [&](const std::wstring& ideName) -> bool {
+        const std::wstring idLow = ToLowerW(ideName);
+        if (procNameLower == L"rider64.exe" || procNameLower == L"rider.exe")         return idLow.rfind(L"rider", 0) == 0;
+        if (procNameLower == L"idea64.exe" || procNameLower == L"idea.exe")           return idLow.rfind(L"intellijidea", 0) == 0 || idLow.rfind(L"ideaic", 0) == 0;
+        if (procNameLower == L"pycharm64.exe" || procNameLower == L"pycharm.exe")     return idLow.rfind(L"pycharm", 0) == 0;
+        if (procNameLower == L"webstorm64.exe" || procNameLower == L"webstorm.exe")   return idLow.rfind(L"webstorm", 0) == 0;
+        if (procNameLower == L"clion64.exe" || procNameLower == L"clion.exe")         return idLow.rfind(L"clion", 0) == 0;
+        if (procNameLower == L"goland64.exe" || procNameLower == L"goland.exe")       return idLow.rfind(L"goland", 0) == 0;
+        if (procNameLower == L"phpstorm64.exe" || procNameLower == L"phpstorm.exe")   return idLow.rfind(L"phpstorm", 0) == 0;
+        if (procNameLower == L"rustrover64.exe" || procNameLower == L"rustrover.exe") return idLow.rfind(L"rustrover", 0) == 0;
+        if (procNameLower == L"datagrip64.exe" || procNameLower == L"datagrip.exe")   return idLow.rfind(L"datagrip", 0) == 0;
+        if (procNameLower == L"rubymine64.exe" || procNameLower == L"rubymine.exe")   return idLow.rfind(L"rubymine", 0) == 0;
+        if (procNameLower == L"aqua64.exe" || procNameLower == L"aqua.exe")           return idLow.rfind(L"aqua", 0) == 0;
+        if (procNameLower == L"dataspell64.exe" || procNameLower == L"dataspell.exe") return idLow.rfind(L"dataspell", 0) == 0;
+        if (procNameLower == L"studio64.exe" || procNameLower == L"studio.exe")       return idLow.rfind(L"androidstudio", 0) == 0;
+        return true; // jetbrains_client64.exe / fleet.exe
+    };
+
+    for (const auto& st : statuses) {
+        if (st.isActiveKeymap && st.registeredActionCount >= 6 && matchesProc(st.ideName)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace saeot

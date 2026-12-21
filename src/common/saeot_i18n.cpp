@@ -786,6 +786,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.macinput.page_title"]        = L"macOS 키 입력 지원";
     m["gui.macinput.exp_badge"]         = L"실험적 기능";
     m["gui.macinput.exp_desc"]          = L"macOS Option 특수문자 단축키와 CamelCase·기호 서브워드 커서 이동·삭제를 Windows에서 실험적으로 제공합니다. 일부 앱·IME 환경에 따라 동작이 개선되거나 변경될 수 있습니다.";
+    m["macinput.trigger.capslock"]      = L"CapsLock (기본 · 권장 · 짧게 누르면 원래 CapsLock 전환)";
     m["macinput.trigger.auto_kr106"]    = L"자동 (한국어 103/106키 감지 → 왼쪽 Alt)";
     m["macinput.trigger.auto_std"]      = L"자동 (표준 키보드 감지 → 양쪽 Alt)";
     m["macinput.trigger.lalt"]          = L"왼쪽 Alt (Left Alt)";
@@ -793,6 +794,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["macinput.trigger.bothalt"]       = L"양쪽 Alt (Left / Right Alt)";
     m["macinput.trigger.rctrl"]         = L"오른쪽 Ctrl (Right Ctrl)";
     m["macinput.trigger.ctrlalt"]       = L"Ctrl + Alt 조합";
+    m["gui.macinput.capslock_advantage"]= L"CapsLock을 트리거 키로 지정하면 왼손 홈 로우에서 바로 누를 수 있고 Windows·브라우저·IDE의 기존 Alt/Ctrl 단축키나 한/영 키와 전혀 충돌하지 않으며, 단독으로 짧게 누르면 원래 CapsLock 전환도 그대로 동작합니다.";
     m["macinput.fallback.ctrl"]         = L"Windows 단어 이동·삭제(Ctrl+←/→/BS/Del) 폴백";
     m["macinput.fallback.passthrough"]  = L"원본 입력(트리거 키 + ←/→/BS/Del) 그대로 수용";
     m["gui.macinput.safety_title"]      = L"안티치트·게임 자동 보호 및 훅 즉시 해제";
@@ -832,9 +834,11 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.macinput.status_summary"]    = L"특수문자 단축키: %s (%zu/94)   ·   서브워드 이동: %s";
 
     // Google Docs PNG fallback & VS Code / JetBrains IDE subword bridge localization
-    m["gui.macinput.chars.gdocs_title"] = L"Google Docs 거부 문자 투명 PNG 자동 붙여넣기";
-    m["gui.macinput.chars.gdocs_chk"]   = L"Google Docs에서 거부되는 특수문자 입력 시 투명 PNG로 자동 붙여넣기";
-    m["gui.macinput.chars.gdocs_desc"]  = L"Google Docs에서 차단·누락되는 문자( 내장 BuildAppleLogoGlyph() 벡터 및 ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝)를 256px 고해상도 투명 PNG로 즉석 래스터화 → 본문 높이(16px) 리사이즈 → Windows 11 클립보드 히스토리 제외 포맷과 함께 Ctrl+V 후 원본 클립보드를 자동 복원합니다.";
+    m["gui.macinput.chars.gdocs_title"]    = L"Google Docs 거부 문자 고해상도 투명 PNG 자동 붙여넣기";
+    m["gui.macinput.chars.gdocs_chk"]      = L"Google Docs에서 거부되는 특수문자 입력 시 투명 PNG로 자동 붙여넣기";
+    m["gui.macinput.chars.gdocs_size_lbl"] = L"PNG 출력 해상도 (2ⁿ px):";
+    m["gui.macinput.chars.gdocs_desc"]     = L"Google Docs에서 차단·누락되는 문자( 내장 BuildAppleLogoGlyph() 벡터 및 ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝)를 현재 캐럿 위치의 문서 배경색에 맞춰 고대비 색상으로 고해상도(기본 2048px · A4 가로폭 전체 확대 시에도 선명) 투명 PNG 래스터화 → Windows 11 클립보드 히스토리 제외 포맷과 함께 Ctrl+V 후 원본 클립보드를 자동 복원합니다.";
+    m["gui.macinput.subword.ide_sync_note"]= L"트리거 키 변경 후 [저장 및 적용]을 누르면 이미 등록된 VS Code 계열·JetBrains IDE 키 바인딩도 새 트리거 키에 맞춰 자동으로 함께 업데이트됩니다.";
 
     m["macinput.vscode.auto"]           = L"연동 켠 VS Code는 멀티커서 네이티브 브리지로, 미연동·Electron/Monaco 앱은 TSF 읽기로 자동 지원 (권장)";
     m["macinput.vscode.keybindings"]    = L"Opt-in keybindings.json 네이티브 6명령 브리지";
@@ -1579,6 +1583,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.macinput.page_title"]        = L"macOS Keyboard Input";
     m["gui.macinput.exp_badge"]         = L"Experimental";
     m["gui.macinput.exp_desc"]          = L"Experimentally brings macOS Option special character shortcuts and CamelCase/symbol subword navigation & deletion to Windows. Behavior may evolve across app and IME environments.";
+    m["macinput.trigger.capslock"]      = L"CapsLock (Default · Recommended · Single tap toggles CapsLock)";
     m["macinput.trigger.auto_kr106"]    = L"Auto (Korean 103/106 detected → Left Alt)";
     m["macinput.trigger.auto_std"]      = L"Auto (Standard keyboard → Both Alt)";
     m["macinput.trigger.lalt"]          = L"Left Alt";
@@ -1586,6 +1591,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["macinput.trigger.bothalt"]       = L"Both Alt (Left & Right Alt)";
     m["macinput.trigger.rctrl"]         = L"Right Ctrl";
     m["macinput.trigger.ctrlalt"]       = L"Ctrl + Alt Chord";
+    m["gui.macinput.capslock_advantage"]= L"Using CapsLock as the trigger key keeps your hand on the home row with zero conflicts against Windows, browser, or IDE Alt/Ctrl shortcuts while preserving normal CapsLock toggling on a single tap.";
     m["macinput.fallback.ctrl"]         = L"Windows word move/delete (Ctrl+←/→/BS/Del)";
     m["macinput.fallback.passthrough"]  = L"Accept original input as-is (Passthrough)";
     m["gui.macinput.safety_title"]      = L"Anti-Cheat & Game Auto-Protection";
@@ -1625,9 +1631,11 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.macinput.status_summary"]    = L"Special Chars: %s (%zu/94)   ·   Subword Nav: %s";
 
     // Google Docs PNG fallback & VS Code / JetBrains IDE subword bridge localization
-    m["gui.macinput.chars.gdocs_title"] = L"Google Docs Transparent PNG Auto-Paste Fallback";
-    m["gui.macinput.chars.gdocs_chk"]   = L"Auto-paste transparent PNG for characters rejected by Google Docs";
-    m["gui.macinput.chars.gdocs_desc"]  = L"For glyphs blocked/dropped by Google Docs ( built-in BuildAppleLogoGlyph() vector & ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝), rasterizes at 256px → resizes to body height (16px) → loads PNG with Win11 clipboard history exclusion → sends Ctrl+V → restores original clipboard.";
+    m["gui.macinput.chars.gdocs_title"]    = L"Google Docs High-Res Transparent PNG Auto-Paste Fallback";
+    m["gui.macinput.chars.gdocs_chk"]      = L"Auto-paste transparent PNG for characters rejected by Google Docs";
+    m["gui.macinput.chars.gdocs_size_lbl"] = L"PNG Resolution (2ⁿ px):";
+    m["gui.macinput.chars.gdocs_desc"]     = L"For glyphs blocked/dropped by Google Docs ( built-in BuildAppleLogoGlyph() vector & ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝), samples the document background at the current caret for adaptive high-contrast ink, rasterizes at high resolution (default 2048px — razor-sharp even across full A4 width), pastes with Win11 clipboard history exclusion, and restores your original clipboard.";
+    m["gui.macinput.subword.ide_sync_note"]= L"When you change the trigger key and click [Save & Apply], already-registered VS Code family & JetBrains IDE keybindings are automatically updated to match.";
 
     m["macinput.vscode.auto"]           = L"Auto Hybrid: Native multi-cursor bridge for linked VS Code, TSF read for unlinked & Electron/Monaco (Recommended)";
     m["macinput.vscode.keybindings"]    = L"Opt-in keybindings.json Native 6-Command Bridge";

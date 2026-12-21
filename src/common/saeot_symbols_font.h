@@ -100,16 +100,27 @@ bool SyncGeckoWebfontSymbolRulesForProfileDir(const std::wstring& profileDir, bo
 // Returns true if "Saeot Symbols (TrueType)" is currently registered in HKLM or HKCU Fonts.
 bool IsSaeotSymbolsFontRegistered();
 
+// Power-of-2 Google Docs transparent PNG resolution constants (default 2048px stays razor-sharp at full A4 width).
+inline constexpr uint32_t kDefaultGoogleDocsPngSizePx = 2048u;
+inline constexpr uint32_t kMinGoogleDocsPngSizePx     = 32u;
+inline constexpr uint32_t kMaxGoogleDocsPngSizePx     = 4096u;
+
+// Clamps and snaps `sizePx` to a valid power-of-2 resolution in [32, 4096] (0 -> default 2048px).
+uint32_t NormalizeGoogleDocsPngSizePx(uint32_t sizePx) noexcept;
+
+// Computes a high-contrast glyph ink color (0xRRGGBB) adapted to the sampled document background RGB
+// around the current caret (light ink #F1F3F4/#FFFFFF on dark pages, charcoal #1F1F1F on light pages).
+uint32_t ComputeAdaptiveGlyphInkRgbForBackground(uint32_t bgRgb) noexcept;
+
 // Returns true if `codePoint` is a macOS special character rejected or tofu-corrupted by
 // Google Docs' canvas editor (U+F8FF Apple Logo rendered via built-in BuildAppleLogoGlyph() vector,
 // plus Lozenge, Presentation Ligatures fi/fl, and standalone spacing diacritics).
 bool IsGoogleDocsPngFallbackCodepoint(uint32_t codePoint) noexcept;
 
-// Rasterizes `codePoint` at high resolution (256px) into an antialiased transparent RGBA buffer
-// (using Saeot's built-in BuildAppleLogoGlyph() / symbol vectors for U+F8FF & Saeot symbols, or
-// 256px GDI outline rasterization for other Google-Docs-rejected glyphs), downsamples cleanly to
-// `targetHeightPx` (e.g. 15-16px inline body height), and encodes a standards-compliant 32-bit
-// transparent RGBA PNG (pure C++, zero external/COM dependencies).
+// Rasterizes `codePoint` into an antialiased transparent RGBA buffer at `targetHeightPx` (10..4096px,
+// directly rasterized via 4x supersampled analytical vector coverage at >= 128px or 256px->downsampled
+// for small inline sizes) and encodes a standards-compliant compressed 32-bit RGBA PNG (pure C++20
+// RFC 1951 Fixed-Huffman Deflate + PNG Sub filter, zero external/COM dependencies).
 bool RenderMacSpecialCharToTransparentPng(
     uint32_t codePoint,
     uint32_t targetHeightPx,

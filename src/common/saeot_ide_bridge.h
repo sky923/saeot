@@ -48,6 +48,10 @@ bool IsVsCodeFamilyProcessName(const std::wstring& procNameLower) noexcept;
 bool IsElectronOrMonacoProcessName(const std::wstring& procNameLower) noexcept;
 bool IsJetBrainsIdeProcessName(const std::wstring& procNameLower) noexcept;
 
+// Returns true when VS Code / JetBrains bridges should bind zero-conflict F13..F16 keys
+// translated from the configured trigger key by MacInputEngine (true for CapsLock & RightCtrl).
+bool DoesIdeBridgeUseFunctionKeyTranslation(MacInputTriggerKey effectiveTrigger) noexcept;
+
 // ============================================================================
 // VS Code Family (VS Code / Insiders / Cursor / Windsurf / VSCodium / etc.)
 // Opt-In `keybindings.json` Native 6-Command Multi-Cursor Bridge
@@ -62,7 +66,7 @@ struct VsCodeBridgeEditorStatus {
     bool         keybindingsExists = false;
     bool         hasSaeotBlock     = false;
     int          registeredCount   = 0; // 0..6 native commands found
-    std::wstring boundTriggerPrefix; // L"alt" or L"ctrl+alt"
+    std::wstring boundTriggerPrefix; // L"f13..f16", L"alt", or L"ctrl+alt"
 };
 
 // Pure file-level helpers (unit-testable against sandbox paths)
@@ -94,6 +98,13 @@ int RemoveAllDetectedVsCodeBridges(
     std::wstring* outSummary = nullptr,
     const std::wstring& appDataOverride = L"");
 
+// Re-syncs ONLY VS Code-family editors that already have the saeot bridge block registered
+// whenever the user changes the subword trigger key (never touches unlinked editors).
+int SyncRegisteredVsCodeBridgesForTrigger(
+    MacInputTriggerKey effectiveTrigger,
+    std::wstring* outSummary = nullptr,
+    const std::wstring& appDataOverride = L"");
+
 // Fast check used by MacInputEngine: returns true if `procNameLower` is a VS Code-family editor
 // whose `keybindings.json` currently has all 6 native subword commands registered.
 bool IsVsCodeProcessBridgeRegistered(
@@ -108,9 +119,10 @@ struct JetBrainsBridgeIdeStatus {
     std::wstring ideName;               // e.g. L"Rider2025.3", L"IntelliJIdea2025.2", L"AndroidStudio2025.1"
     std::wstring configDir;             // %APPDATA%\JetBrains\Rider2025.3
     std::wstring keymapXmlPath;         // <configDir>\keymaps\saeot macOS Subword.xml
-    std::wstring optionsKeymapXmlPath;  // <configDir>\options\keymap.xml
-    std::wstring activeKeymapName;      // Active keymap name from options/keymap.xml (e.g. L"Windows" or L"saeot macOS Subword")
+    std::wstring optionsKeymapXmlPath;  // <configDir>\options\windows\keymap.xml
+    std::wstring activeKeymapName;      // Active keymap name from options/windows/keymap.xml (e.g. L"Windows" or L"saeot macOS Subword")
     std::wstring originalParentKeymap;  // Parent keymap preserved inside saeot keymap XML
+    std::wstring boundTriggerPrefix;    // L"F13..F16", L"alt", or L"control alt"
     bool         keymapFileExists      = false;
     bool         isActiveKeymap        = false;
     int          registeredActionCount = 0; // 0..6 InDifferentHumpsMode actions found
@@ -139,6 +151,19 @@ int InstallAllDetectedJetBrainsBridges(
 
 int RemoveAllDetectedJetBrainsBridges(
     std::wstring* outSummary = nullptr,
+    const std::wstring& appDataOverride = L"");
+
+// Re-syncs ONLY JetBrains IDEs that already have the saeot keymap registered/active
+// whenever the user changes the subword trigger key (never touches unlinked IDEs).
+int SyncRegisteredJetBrainsBridgesForTrigger(
+    MacInputTriggerKey effectiveTrigger,
+    std::wstring* outSummary = nullptr,
+    const std::wstring& appDataOverride = L"");
+
+// Fast check used by MacInputEngine: returns true if `procNameLower` is a JetBrains IDE
+// whose `saeot macOS Subword` keymap is currently active with all 6 actions registered.
+bool IsJetBrainsProcessBridgeRegistered(
+    const std::wstring& procNameLower,
     const std::wstring& appDataOverride = L"");
 
 } // namespace saeot

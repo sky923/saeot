@@ -3,6 +3,7 @@
 #include "saeot_i18n.h"
 #include "saeot_process_probe.h"
 #include "saeot_safety.h"
+#include "saeot_symbols_font.h"
 
 #include <tlhelp32.h>
 #include <algorithm>
@@ -581,13 +582,18 @@ const wchar_t* MacInputTriggerKeyToIniKey(MacInputTriggerKey key) noexcept {
         case MacInputTriggerKey::BothAlt:   return L"bothalt";
         case MacInputTriggerKey::RightCtrl: return L"rctrl";
         case MacInputTriggerKey::CtrlAlt:   return L"ctrlalt";
-        default:                            return L"auto";
+        case MacInputTriggerKey::CapsLock:  return L"capslock";
+        default:                            return L"capslock";
     }
 }
 
 bool ParseMacInputTriggerKey(const std::wstring& raw, MacInputTriggerKey& outKey) noexcept {
     const std::wstring v = ToLowerW(TrimW(raw));
-    if (v == L"auto" || v == L"default") {
+    if (v == L"capslock" || v == L"caps" || v == L"caps_lock" || v == L"caps-lock" || v == L"default") {
+        outKey = MacInputTriggerKey::CapsLock;
+        return true;
+    }
+    if (v == L"auto") {
         outKey = MacInputTriggerKey::Auto;
         return true;
     }
@@ -616,6 +622,7 @@ bool ParseMacInputTriggerKey(const std::wstring& raw, MacInputTriggerKey& outKey
 
 std::wstring MacInputTriggerKeyToDisplayName(MacInputTriggerKey key, bool isKorean103106) {
     switch (key) {
+        case MacInputTriggerKey::CapsLock:  return i18n::Tr("macinput.trigger.capslock");
         case MacInputTriggerKey::Auto:
             return i18n::Tr(isKorean103106 ? "macinput.trigger.auto_kr106" : "macinput.trigger.auto_std");
         case MacInputTriggerKey::LeftAlt:   return i18n::Tr("macinput.trigger.lalt");
@@ -623,18 +630,19 @@ std::wstring MacInputTriggerKeyToDisplayName(MacInputTriggerKey key, bool isKore
         case MacInputTriggerKey::BothAlt:   return i18n::Tr("macinput.trigger.bothalt");
         case MacInputTriggerKey::RightCtrl: return i18n::Tr("macinput.trigger.rctrl");
         case MacInputTriggerKey::CtrlAlt:   return i18n::Tr("macinput.trigger.ctrlalt");
-        default:                            return i18n::Tr("macinput.trigger.auto_std");
+        default:                            return i18n::Tr("macinput.trigger.capslock");
     }
 }
 
 std::wstring MacInputTriggerKeyShortLabel(MacInputTriggerKey effectiveKey) {
     switch (effectiveKey) {
+        case MacInputTriggerKey::CapsLock:  return L"Caps";
         case MacInputTriggerKey::LeftAlt:   return L"L\u2325";
         case MacInputTriggerKey::RightAlt:  return L"R\u2325";
         case MacInputTriggerKey::BothAlt:   return L"\u2325";
         case MacInputTriggerKey::RightCtrl: return L"RCtrl";
         case MacInputTriggerKey::CtrlAlt:   return L"Ctrl+\u2325";
-        default:                            return L"\u2325";
+        default:                            return L"Caps";
     }
 }
 
@@ -808,6 +816,7 @@ static std::string SerializeMacInputSettingsUtf8(const MacInputSettings& s) {
     buf += L"Enabled=" + std::wstring(s.specialCharsEnabled ? L"1" : L"0") + L"\r\n";
     buf += L"TriggerKey=" + std::wstring(MacInputTriggerKeyToIniKey(s.specialCharsTrigger)) + L"\r\n";
     buf += L"GoogleDocsPngPaste=" + std::wstring(s.googleDocsPngPaste ? L"1" : L"0") + L"\r\n";
+    buf += L"GoogleDocsPngSize=" + std::to_wstring(NormalizeGoogleDocsPngSizePx(s.googleDocsPngSize)) + L"\r\n";
     buf += L"ExcludedAppCount=" + std::to_wstring(s.specialCharsExcludedApps.size()) + L"\r\n";
     for (size_t i = 0; i < s.specialCharsExcludedApps.size(); ++i) {
         buf += L"ExcludedApp" + std::to_wstring(i) + L"=" + s.specialCharsExcludedApps[i] + L"\r\n";
@@ -874,6 +883,11 @@ static bool ParseMacInputSettingsUtf8(const std::string& raw, MacInputSettings& 
                 }
             } else if (_wcsicmp(key.c_str(), L"GoogleDocsPngPaste") == 0) {
                 out.googleDocsPngPaste = (val == L"1" || _wcsicmp(val.c_str(), L"true") == 0);
+            } else if (_wcsicmp(key.c_str(), L"GoogleDocsPngSize") == 0) {
+                const unsigned long parsedSz = wcstoul(val.c_str(), nullptr, 10);
+                if (parsedSz > 0) {
+                    out.googleDocsPngSize = NormalizeGoogleDocsPngSizePx(static_cast<uint32_t>(parsedSz));
+                }
             } else if (key.size() > 11 && _wcsnicmp(key.c_str(), L"ExcludedApp", 11) == 0 &&
                        _wcsicmp(key.c_str(), L"ExcludedAppCount") != 0) {
                 out.AddExcludedApp(false, val);
@@ -1035,10 +1049,42 @@ void MacInputModifierTracker::Reset(
     rCtrlDown       = osRCtrl;
     lWinDown        = osLWin;
     rWinDown        = osRWin;
-    lAltSuppressed  = false;
-    rAltSuppressed  = false;
-    lCtrlSuppressed = false;
-    rCtrlSuppressed = false;
+    lAltSuppressed      = false;
+    rAltSuppressed      = false;
+    lCtrlSuppressed     = false;
+    rCtrlSuppressed     = false;
+    capsLockDown        = false;
+    capsLockUsedAsChord = false;
+}
+
+bool MacInputModifierTracker::HandleCapsLockEvent(
+    bool isKeyDown, bool capsTriggerActive,
+    bool& outSwallow, bool& outEmitTapCapsLock) noexcept
+{
+    outSwallow = false;
+    outEmitTapCapsLock = false;
+    if (isKeyDown) {
+        if (!capsLockDown) {
+            if (!capsTriggerActive) {
+                return false; // CapsLock is not an active trigger -> normal OS behavior
+            }
+            capsLockDown        = true;
+            capsLockUsedAsChord = false;
+        }
+        // Swallow initial press and hardware auto-repeats so OS CapsLock LED never toggles while held
+        outSwallow = true;
+        return true;
+    } else {
+        if (!capsLockDown) {
+            return false;
+        }
+        const bool wasChord = capsLockUsedAsChord;
+        capsLockDown        = false;
+        capsLockUsedAsChord = false;
+        outSwallow          = true;      // OS never saw the DOWN, so swallow the raw UP
+        outEmitTapCapsLock  = !wasChord; // Single solitary tap -> emit synthetic CapsLock toggle!
+        return true;
+    }
 }
 
 bool MacInputModifierTracker::HandlePhysicalModifierEvent(
@@ -1100,18 +1146,20 @@ void MacInputModifierTracker::SelfHealUnsuppressed(
 bool MacInputModifierTracker::MatchesTrigger(MacInputTriggerKey effTrigger) const noexcept {
     if (lWinDown || rWinDown) return false;
     switch (effTrigger) {
+        case MacInputTriggerKey::CapsLock:
+            return capsLockDown && !lAltDown && !rAltDown && !lCtrlDown && !rCtrlDown;
         case MacInputTriggerKey::LeftAlt:
-            return lAltDown && !rAltDown && !lCtrlDown && !rCtrlDown;
+            return lAltDown && !rAltDown && !lCtrlDown && !rCtrlDown && !capsLockDown;
         case MacInputTriggerKey::RightAlt:
-            return rAltDown && !lAltDown && !lCtrlDown && !rCtrlDown;
+            return rAltDown && !lAltDown && !lCtrlDown && !rCtrlDown && !capsLockDown;
         case MacInputTriggerKey::BothAlt:
-            return (lAltDown || rAltDown) && !lCtrlDown && !rCtrlDown;
+            return (lAltDown || rAltDown) && !lCtrlDown && !rCtrlDown && !capsLockDown;
         case MacInputTriggerKey::RightCtrl:
-            return rCtrlDown && !lCtrlDown && !lAltDown && !rAltDown;
+            return rCtrlDown && !lCtrlDown && !lAltDown && !rAltDown && !capsLockDown;
         case MacInputTriggerKey::CtrlAlt:
-            return (lCtrlDown || rCtrlDown) && (lAltDown || rAltDown);
+            return (lCtrlDown || rCtrlDown) && (lAltDown || rAltDown) && !capsLockDown;
         default:
-            return lAltDown && !rAltDown && !lCtrlDown && !rCtrlDown;
+            return capsLockDown && !lAltDown && !rAltDown && !lCtrlDown && !rCtrlDown;
     }
 }
 

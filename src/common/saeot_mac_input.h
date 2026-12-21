@@ -20,6 +20,7 @@ enum class MacInputTriggerKey : uint8_t {
     BothAlt   = 3, // Either Left Alt or Right Alt
     RightCtrl = 4, // Right Ctrl (VK_RCONTROL) only
     CtrlAlt   = 5, // Ctrl + Alt chord (mainly for Subword navigation)
+    CapsLock  = 6, // CapsLock dual-role hold trigger (Default! Tap alone toggles CapsLock normally)
 };
 
 // Behavior when UI Automation / Win32 text inspection cannot query the focused edit control
@@ -56,18 +57,19 @@ struct MacOptionShortcutDef {
     int            rowGroup;        // 0 = Top/Number row, 1 = QWERTY, 2 = ASDF, 3 = ZXCV
 };
 
-// Persistent user settings stored in mac_input.ini (both features default to OFF).
+// Persistent user settings stored in mac_input.ini (both features default to OFF; default trigger = CapsLock).
 struct MacInputSettings {
-    // 1. macOS Special Character Shortcuts (Option+Key / Option+Shift+Key, dead keys 1-tap direct)
+    // 1. macOS Special Character Shortcuts (Trigger+Key / Trigger+Shift+Key, dead keys 1-tap direct)
     bool                      specialCharsEnabled  = false;
-    MacInputTriggerKey        specialCharsTrigger  = MacInputTriggerKey::Auto;
-    bool                      googleDocsPngPaste   = true; // Transparent 256px->16px PNG clipboard paste fallback in Google Docs (Win11 history excluded + auto-restore)
+    MacInputTriggerKey        specialCharsTrigger  = MacInputTriggerKey::CapsLock;
+    bool                      googleDocsPngPaste   = true;  // High-res transparent PNG clipboard paste fallback in Google Docs (adaptive bg ink + Win11 history excluded + auto-restore)
+    uint32_t                  googleDocsPngSize    = 2048u; // Power-of-2 PNG height in px (32..4096; default 2048px stays sharp across full A4 width)
     std::vector<std::wstring> specialCharsExcludedApps; // Lowercase process basenames (e.g. "code.exe")
     std::vector<std::string>  disabledShortcutIds;      // Sorted unique ASCII IDs; empty = all 94 enabled
 
-    // 2. macOS-style Subword (CamelCase + Symbol) Cursor Navigation (Option+Left/Right/BS/Del)
+    // 2. macOS-style Subword (CamelCase + Symbol) Cursor Navigation (Trigger+Left/Right/BS/Del)
     bool                      subwordNavEnabled     = false;
-    MacInputTriggerKey        subwordTrigger        = MacInputTriggerKey::Auto;
+    MacInputTriggerKey        subwordTrigger        = MacInputTriggerKey::CapsLock;
     MacSubwordFallbackMode    subwordFallbackMode   = MacSubwordFallbackMode::FallbackCtrlWord;
     MacSubwordVsCodeMode      subwordVsCodeMode     = MacSubwordVsCodeMode::AutoHybrid;
     MacSubwordJetBrainsMode   subwordJetBrainsMode  = MacSubwordJetBrainsMode::KeymapBridge;
@@ -91,6 +93,7 @@ struct MacInputSettings {
         return specialCharsEnabled == o.specialCharsEnabled &&
                specialCharsTrigger == o.specialCharsTrigger &&
                googleDocsPngPaste == o.googleDocsPngPaste &&
+               googleDocsPngSize == o.googleDocsPngSize &&
                specialCharsExcludedApps == o.specialCharsExcludedApps &&
                disabledShortcutIds == o.disabledShortcutIds &&
                subwordNavEnabled == o.subwordNavEnabled &&
@@ -180,6 +183,10 @@ struct MacInputModifierTracker {
     bool lCtrlSuppressed = false;
     bool rCtrlSuppressed = false;
 
+    // Dual-role CapsLock hold/tap tracking (swallowed from OS while held so LED never toggles mid-chord!)
+    bool capsLockDown        = false;
+    bool capsLockUsedAsChord = false;
+
     struct ModReleasePlan {
         bool releaseLAlt  = false;
         bool releaseRAlt  = false;
@@ -196,13 +203,19 @@ struct MacInputModifierTracker {
     // should swallow hardware auto-repeat or the redundant final keyup of a suppressed modifier.
     bool HandlePhysicalModifierEvent(WORD vk, bool isKeyDown, bool& outSwallow) noexcept;
 
+    // Dual-role VK_CAPITAL handler when CapsLock is active as a trigger (or already held).
+    // Swallows down/repeat/up from the OS while held; sets `outEmitTapCapsLock = true` on release
+    // ONLY when CapsLock was tapped alone with no chord key pressed in between.
+    bool HandleCapsLockEvent(bool isKeyDown, bool capsTriggerActive,
+                             bool& outSwallow, bool& outEmitTapCapsLock) noexcept;
+
     // Self-heals stuck modifier flags from OS async state ONLY for modifiers NOT currently
     // logically suppressed by our own synthetic SendInput KEYUP!
     void SelfHealUnsuppressed(bool osLAlt, bool osRAlt, bool osLShift, bool osRShift,
                               bool osLCtrl, bool osRCtrl, bool osLWin, bool osRWin) noexcept;
 
     bool HasAnyTriggerModifierDown() const noexcept {
-        return lAltDown || rAltDown || lCtrlDown || rCtrlDown;
+        return lAltDown || rAltDown || lCtrlDown || rCtrlDown || capsLockDown;
     }
 
     bool IsShiftHeld() const noexcept {

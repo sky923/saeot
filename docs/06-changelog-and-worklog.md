@@ -2065,3 +2065,21 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 | **JetBrains Windows Per-OS 키맵 경로 & 충돌 자동 해소** | Windows JetBrains IDE(`RoamingType.PER_OS`)가 실제 참조하는 `options\windows\keymap.xml`을 우선 조회·갱신·복원하도록 수정하고, `Visual Studio 2022` / `Visual Studio` / `$default` / `ReSharper` / `VSCode` 부모 키맵의 충돌 단축키(`$Undo` `alt BACK_SPACE`, `CodeCompletion` `alt Right`, `PreviousTab`/`NextTab` `alt LEFT`/`RIGHT`, `SafeDelete` `alt DELETE`, `EditorLeft/RightWithSelection` `shift alt LEFT`/`RIGHT` 등)만 비파괴적으로 해제(`Ctrl+Z`, `Ctrl+Space`, `Shift+Left/Right` 등 기존 단축키 100% 보존) | `src/common/saeot_ide_bridge.cpp`, `tests/saeot_tests.cpp` |
 | **WinUI 3 전역 서브워드 포커스 & 설정 창 테스트 입력란 수정** | Win32 `EVENT_OBJECT_FOCUS`를 발생시키지 않는 창 없는 WinUI 3/XAML 컨트롤을 위해 네이티브 `IUIAutomationFocusChangedEventHandler` 등록 + `TrySubwordViaUia` 단일 줄 `DocumentRange` 폴백 추가, 및 `TxtMacSubwordSandbox` 직접 `PreviewKeyDown` 지원으로 저장 전·후 모두 즉시 동작 | `src/service/mac_input_engine.cpp`, `src/ui/MainWindow.xaml*` |
 | **CI/세션 0 DirectWrite FontCache 안정화** | `FlushDirectWriteSystemFontCache` 활성화 루프의 `IsInteractiveUserSession()` 제한 제거, 6개 앵커 Regular 페이스 정확 검증, 및 `head.fontRevision`/`head.modified` +1 상향으로 HKCU 중복 경합 제거 | `src/common/saeot_symbols_font.cpp`, `tests/saeot_tests.cpp` |
+
+---
+
+## 89. v2.2.0 고해상도 2ⁿ Google Docs 배경 적응형 투명 PNG · `CapsLock` 기본 트리거 키 · IDE 키바인딩 자동 동기화 (`2026-12-22`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **고해상도 `2ⁿ` Google Docs 투명 PNG (기본 `2048px`) & RFC 1951 Deflate 압축** | 기존 16px 저해상도 PNG 대신 A4 용지 전체 가로폭으로 확대해도 선명한 **`2048px`(2¹¹) 기본값**과 `32 / 64 / 128 / 256 / 512 / 1024 / 2048 / 4096 px` `2ⁿ` 해상도 선택 옵션(UI/CLI/INI) 제공. 128px 이상은 4× 슈퍼샘플링 Active-Edge-List 분석 벡터(및 GDI `GGO_NATIVE` TrueType 외곽선)로 직접 래스터화하고, 외부 DLL/COM 의존성 없는 순수 C++20 **8-bit Indexed(`PLTE`+`tRNS`) + PNG Sub 필터 + RFC 1951 Fixed-Huffman Deflate** 인코더로 `2048px` ~45 KB / `4096px` ~135 KB 초경량 압축(WIC 무손실 디코드 100% 검증) | `src/common/saeot_symbols_font.h/.cpp`, `src/common/saeot_mac_input.h/.cpp`, `src/ui/MainWindow.xaml*`, `src/cli/main.cpp` |
+| **현재 캐럿 위치 문서 배경색 자동 적응 잉크** | 붙여넣기 직전 UIA `TextPattern2::GetCaretRange` → `GetGUIThreadInfo` 캐럿 → Google Docs 문서 캔버스 영역 순으로 `33×33` 픽셀 지배 배경색(5-bit/ch 히스토그램 최빈값, 깜빡이는 캐럿 열 제외)을 실시간 샘플링해 ITU-R BT.709 휘도 기준 어두운 배경에는 밝은 잉크(`#F1F3F4`/`#FFFFFF`), 밝은 A4 배경에는 짙은 잉크(`#1F1F1F`)를 자동 적용 | `src/service/mac_input_engine.cpp`, `src/common/saeot_symbols_font.h/.cpp` |
+| **`CapsLock` 듀얼-롤 기본 트리거 키 & 한 문장 장점 안내** | `macOS 특수문자 단축키` 및 `macOS식 서브워드 커서 이동` 모두에 `CapsLock` 트리거를 추가하고 기본값으로 지정. 누른 채 조합 입력 시 `CapsLock` LED가 전혀 켜지지 않으며, 단독으로 짧게 누르면 원래 `CapsLock` 전환이 그대로 동작. 양쪽 설정 탭에 `CapsLock` 트리거 키 지정 장점 한 문장 안내 명시 | `src/common/saeot_mac_input.h/.cpp`, `src/service/mac_input_engine.cpp`, `src/common/saeot_i18n.cpp`, `lang/*.lang`, `src/ui/MainWindow.xaml*`, `src/cli/main.cpp` |
+| **트리거 키 변경 시 VS Code · JetBrains IDE 키바인딩 자동 동기화** | `CapsLock`/`RightCtrl` 선택 시 VS Code(`keybindings.json`)와 JetBrains IDE(`saeot macOS Subword.xml`)에 부모 단축키 충돌이 전혀 없는 **`F13..F16` 네이티브 브리지**(`CapsLock+(Shift?)+←/→/BS/Del → F13..F16`)를 자동 구성하며, 설정 저장 및 적용 또는 CLI `macinput subword trigger`로 트리거 키 변경 시 이미 등록된(Opt-in) 편집기·IDE의 키바인딩을 자동으로 함께 갱신 | `src/common/saeot_ide_bridge.h/.cpp`, `src/service/mac_input_engine.cpp`, `src/ui/MainWindow.xaml.cpp`, `src/cli/main.cpp`, `tests/saeot_tests.cpp` |
+
+### 89.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **168/168 PASS, 0 FAILED** (`2048px`/`4096px` WIC 무손실 디코드, 배경색 적응 잉크, `CapsLock` 듀얼-롤 hold/tap, `F13..F16` VS Code·JetBrains 키바인딩 및 Opt-in 트리거 자동 동기화 포함) |
+| **훅 DLL 순수도 (`saeot_hook64.dll`)** | 추가 DLL 임포트(`windowscodecs.dll`/`msctf.dll`) 및 정적 `.tls` 섹션 0건 유지 |
