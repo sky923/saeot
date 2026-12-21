@@ -901,6 +901,122 @@ size_t ComputeSubwordBoundary(std::wstring_view text, size_t caretPos, bool move
 }
 
 // ============================================================================
+// Pure Physical vs Logically-Suppressed Modifier Tracker (Continuous Input Safe)
+// ============================================================================
+void MacInputModifierTracker::Reset(
+    bool osLAlt, bool osRAlt, bool osLShift, bool osRShift,
+    bool osLCtrl, bool osRCtrl, bool osLWin, bool osRWin) noexcept
+{
+    lAltDown        = osLAlt;
+    rAltDown        = osRAlt;
+    lShiftDown      = osLShift;
+    rShiftDown      = osRShift;
+    lCtrlDown       = osLCtrl;
+    rCtrlDown       = osRCtrl;
+    lWinDown        = osLWin;
+    rWinDown        = osRWin;
+    lAltSuppressed  = false;
+    rAltSuppressed  = false;
+    lCtrlSuppressed = false;
+    rCtrlSuppressed = false;
+}
+
+bool MacInputModifierTracker::HandlePhysicalModifierEvent(
+    WORD vk, bool isKeyDown, bool& outSwallow) noexcept
+{
+    outSwallow = false;
+
+    auto handleSuppressible = [&](bool& physDown, bool& suppressed) -> bool {
+        if (isKeyDown) {
+            if (physDown && suppressed) {
+                // Hardware keyboard auto-repeat while we already logically released this modifier:
+                // swallow it so OS does not re-press Alt/Ctrl mid-chord or activate menu bars!
+                outSwallow = true;
+            } else {
+                physDown   = true;
+                suppressed = false;
+            }
+        } else {
+            physDown = false;
+            if (suppressed) {
+                // We already emitted masked KEYUP earlier during the chord; swallow the redundant
+                // final physical keyup cleanly so target apps never see an orphan release.
+                suppressed = false;
+                outSwallow = true;
+            }
+        }
+        return true;
+    };
+
+    switch (vk) {
+        case VK_LMENU:    return handleSuppressible(lAltDown,  lAltSuppressed);
+        case VK_RMENU:    return handleSuppressible(rAltDown,  rAltSuppressed);
+        case VK_LCONTROL: return handleSuppressible(lCtrlDown, lCtrlSuppressed);
+        case VK_RCONTROL: return handleSuppressible(rCtrlDown, rCtrlSuppressed);
+        case VK_LSHIFT:   lShiftDown = isKeyDown; return true;
+        case VK_RSHIFT:   rShiftDown = isKeyDown; return true;
+        case VK_LWIN:     lWinDown   = isKeyDown; return true;
+        case VK_RWIN:     rWinDown   = isKeyDown; return true;
+        default:          return false;
+    }
+}
+
+void MacInputModifierTracker::SelfHealUnsuppressed(
+    bool osLAlt, bool osRAlt, bool osLShift, bool osRShift,
+    bool osLCtrl, bool osRCtrl, bool osLWin, bool osRWin) noexcept
+{
+    // CRITICAL: Never clear a modifier whose OS async state is 0 because WE synthetically
+    // released it during an active physical hold!
+    if (lAltDown   && !lAltSuppressed  && !osLAlt)   lAltDown   = false;
+    if (rAltDown   && !rAltSuppressed  && !osRAlt)   rAltDown   = false;
+    if (lCtrlDown  && !lCtrlSuppressed && !osLCtrl)  lCtrlDown  = false;
+    if (rCtrlDown  && !rCtrlSuppressed && !osRCtrl)  rCtrlDown  = false;
+    if (lShiftDown && !osLShift)                     lShiftDown = false;
+    if (rShiftDown && !osRShift)                     rShiftDown = false;
+    if (lWinDown   && !osLWin)                       lWinDown   = false;
+    if (rWinDown   && !osRWin)                       rWinDown   = false;
+}
+
+bool MacInputModifierTracker::MatchesTrigger(MacInputTriggerKey effTrigger) const noexcept {
+    if (lWinDown || rWinDown) return false;
+    switch (effTrigger) {
+        case MacInputTriggerKey::LeftAlt:
+            return lAltDown && !rAltDown && !lCtrlDown && !rCtrlDown;
+        case MacInputTriggerKey::RightAlt:
+            return rAltDown && !lAltDown && !lCtrlDown && !rCtrlDown;
+        case MacInputTriggerKey::BothAlt:
+            return (lAltDown || rAltDown) && !lCtrlDown && !rCtrlDown;
+        case MacInputTriggerKey::RightCtrl:
+            return rCtrlDown && !lCtrlDown && !lAltDown && !rAltDown;
+        case MacInputTriggerKey::CtrlAlt:
+            return (lCtrlDown || rCtrlDown) && (lAltDown || rAltDown);
+        default:
+            return lAltDown && !rAltDown && !lCtrlDown && !rCtrlDown;
+    }
+}
+
+MacInputModifierTracker::ModReleasePlan MacInputModifierTracker::BeginTriggerSuppression() noexcept {
+    ModReleasePlan plan{};
+    if (lAltDown && !lAltSuppressed) {
+        plan.releaseLAlt = true;
+        lAltSuppressed   = true;
+    }
+    if (rAltDown && !rAltSuppressed) {
+        plan.releaseRAlt = true;
+        rAltSuppressed   = true;
+    }
+    if (lCtrlDown && !lCtrlSuppressed) {
+        plan.releaseLCtrl = true;
+        lCtrlSuppressed   = true;
+    }
+    if (rCtrlDown && !rCtrlSuppressed) {
+        plan.releaseRCtrl = true;
+        rCtrlSuppressed   = true;
+    }
+    return plan;
+}
+
+// ============================================================================
 // Anti-Cheat & Protected Game Detection for WH_KEYBOARD_LL Safety
 // ============================================================================
 bool IsActiveAntiCheatRuntimeProcessName(const std::wstring& procNameLower) {

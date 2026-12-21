@@ -35,16 +35,20 @@ enum class WorkKind : uint8_t {
 };
 
 struct InputWorkItem {
-    WorkKind               kind             = WorkKind::SendUnicodeChar;
-    wchar_t                unicodeChar      = 0;
-    bool                   moveRight        = false;
-    bool                   shiftHeld        = false;
-    bool                   releaseLAlt      = false;
-    bool                   releaseRAlt      = false;
-    bool                   releaseRCtrl     = false;
-    bool                   releaseLCtrl     = false;
-    MacSubwordFallbackMode fallbackMode     = MacSubwordFallbackMode::FallbackCtrlWord;
-    MacInputTriggerKey     effectiveTrigger = MacInputTriggerKey::LeftAlt;
+    WorkKind               kind                = WorkKind::SendUnicodeChar;
+    wchar_t                unicodeChar         = 0;
+    bool                   moveRight           = false;
+    bool                   shiftHeld           = false;
+    bool                   releaseLAlt         = false;
+    bool                   releaseRAlt         = false;
+    bool                   releaseRCtrl        = false;
+    bool                   releaseLCtrl        = false;
+    bool                   hadSuppressedLAlt   = false;
+    bool                   hadSuppressedRAlt   = false;
+    bool                   hadSuppressedLCtrl  = false;
+    bool                   hadSuppressedRCtrl  = false;
+    MacSubwordFallbackMode fallbackMode        = MacSubwordFallbackMode::FallbackCtrlWord;
+    MacInputTriggerKey     effectiveTrigger    = MacInputTriggerKey::LeftAlt;
 };
 
 struct CachedFocusState {
@@ -115,29 +119,6 @@ bool IsFullscreenD3DGameActive() noexcept {
     return false;
 }
 
-bool MatchesTriggerKey(
-    MacInputTriggerKey effTrigger,
-    bool lAlt, bool rAlt,
-    bool lCtrl, bool rCtrl,
-    bool lWin, bool rWin) noexcept
-{
-    if (lWin || rWin) return false;
-    switch (effTrigger) {
-        case MacInputTriggerKey::LeftAlt:
-            return lAlt && !rAlt && !lCtrl && !rCtrl;
-        case MacInputTriggerKey::RightAlt:
-            return rAlt && !lAlt && !lCtrl && !rCtrl;
-        case MacInputTriggerKey::BothAlt:
-            return (lAlt || rAlt) && !lCtrl && !rCtrl;
-        case MacInputTriggerKey::RightCtrl:
-            return rCtrl && !lCtrl && !lAlt && !rAlt;
-        case MacInputTriggerKey::CtrlAlt:
-            return (lCtrl || rCtrl) && (lAlt || rAlt);
-        default:
-            return lAlt && !rAlt && !lCtrl && !rCtrl;
-    }
-}
-
 void AppendKeyInput(std::vector<INPUT>& inputs, WORD vk, bool keyUp, bool extended = false) {
     INPUT in{};
     in.type           = INPUT_KEYBOARD;
@@ -201,10 +182,30 @@ void SendCtrlWordFallback(const InputWorkItem& item) {
 
 void SendOriginalPassthroughReplay(const InputWorkItem& item) {
     std::vector<INPUT> inputs;
-    inputs.reserve(4);
+    inputs.reserve(12);
     const WORD arrowVk = item.moveRight ? VK_RIGHT : VK_LEFT;
+    const bool rePressLAlt  = item.hadSuppressedLAlt  || item.releaseLAlt;
+    const bool rePressRAlt  = item.hadSuppressedRAlt  || item.releaseRAlt;
+    const bool rePressLCtrl = item.hadSuppressedLCtrl || item.releaseLCtrl;
+    const bool rePressRCtrl = item.hadSuppressedRCtrl || item.releaseRCtrl;
+
+    if (rePressLAlt)  AppendKeyInput(inputs, VK_LMENU, false, false);
+    if (rePressRAlt)  AppendKeyInput(inputs, VK_RMENU, false, true);
+    if (rePressLCtrl) AppendKeyInput(inputs, VK_LCONTROL, false, false);
+    if (rePressRCtrl) AppendKeyInput(inputs, VK_RCONTROL, false, true);
+
     AppendKeyInput(inputs, arrowVk, false, true);
     AppendKeyInput(inputs, arrowVk, true, true);
+
+    if (rePressLAlt || rePressRAlt) {
+        AppendKeyInput(inputs, kMenuMaskVk, false);
+        AppendKeyInput(inputs, kMenuMaskVk, true);
+    }
+    if (rePressLAlt)  AppendKeyInput(inputs, VK_LMENU, true, false);
+    if (rePressRAlt)  AppendKeyInput(inputs, VK_RMENU, true, true);
+    if (rePressLCtrl) AppendKeyInput(inputs, VK_LCONTROL, true, false);
+    if (rePressRCtrl) AppendKeyInput(inputs, VK_RCONTROL, true, true);
+
     SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
 }
 
@@ -475,29 +476,24 @@ struct MacInputEngine::Impl {
     std::thread hookThread;
     std::thread workerThread;
 
-    // Physical modifier & swallowed-key tracking (accessed strictly on hookThread!)
-    bool lAltDown   = false;
-    bool rAltDown   = false;
-    bool lShiftDown = false;
-    bool rShiftDown = false;
-    bool lCtrlDown  = false;
-    bool rCtrlDown  = false;
-    bool lWinDown   = false;
-    bool rWinDown   = false;
+    // Physical vs logically-suppressed modifier & swallowed-key tracking (accessed strictly on hookThread!)
+    MacInputModifierTracker modTracker{};
     std::array<bool, 256> swallowedScanNormal{};
     std::array<bool, 256> swallowedScanExt{};
+    ULONGLONG lastSyntheticArrowTick = 0;
 
     static Impl* s_activeInstance;
 
     void ResetHookModifierState() noexcept {
-        lAltDown   = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0;
-        rAltDown   = (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
-        lShiftDown = (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0;
-        rShiftDown = (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0;
-        lCtrlDown  = (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0;
-        rCtrlDown  = (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0;
-        lWinDown   = (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0;
-        rWinDown   = (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
+        modTracker.Reset(
+            (GetAsyncKeyState(VK_LMENU)    & 0x8000) != 0,
+            (GetAsyncKeyState(VK_RMENU)    & 0x8000) != 0,
+            (GetAsyncKeyState(VK_LSHIFT)   & 0x8000) != 0,
+            (GetAsyncKeyState(VK_RSHIFT)   & 0x8000) != 0,
+            (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0,
+            (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0,
+            (GetAsyncKeyState(VK_LWIN)     & 0x8000) != 0,
+            (GetAsyncKeyState(VK_RWIN)     & 0x8000) != 0);
         swallowedScanNormal.fill(false);
         swallowedScanExt.fill(false);
     }
@@ -644,15 +640,11 @@ struct MacInputEngine::Impl {
         const WORD vk        = static_cast<WORD>(kb->vkCode);
         const WORD sc        = static_cast<WORD>(kb->scanCode & 0xFFu);
 
-        // 1. Update physical modifier states
-        if (vk == VK_LMENU)    { self->lAltDown   = isKeyDown; return CallNextHookEx(nullptr, nCode, wParam, lParam); }
-        if (vk == VK_RMENU)    { self->rAltDown   = isKeyDown; return CallNextHookEx(nullptr, nCode, wParam, lParam); }
-        if (vk == VK_LSHIFT)   { self->lShiftDown = isKeyDown; return CallNextHookEx(nullptr, nCode, wParam, lParam); }
-        if (vk == VK_RSHIFT)   { self->rShiftDown = isKeyDown; return CallNextHookEx(nullptr, nCode, wParam, lParam); }
-        if (vk == VK_LCONTROL) { self->lCtrlDown  = isKeyDown; return CallNextHookEx(nullptr, nCode, wParam, lParam); }
-        if (vk == VK_RCONTROL) { self->rCtrlDown  = isKeyDown; return CallNextHookEx(nullptr, nCode, wParam, lParam); }
-        if (vk == VK_LWIN)     { self->lWinDown   = isKeyDown; return CallNextHookEx(nullptr, nCode, wParam, lParam); }
-        if (vk == VK_RWIN)     { self->rWinDown   = isKeyDown; return CallNextHookEx(nullptr, nCode, wParam, lParam); }
+        // 1. Update physical vs logically-suppressed modifier states
+        bool swallowMod = false;
+        if (self->modTracker.HandlePhysicalModifierEvent(vk, isKeyDown, swallowMod)) {
+            return swallowMod ? 1 : CallNextHookEx(nullptr, nCode, wParam, lParam);
+        }
 
         // 2. Swallow matching key-ups for any key-down we intercepted
         auto& swArr = isExt ? self->swallowedScanExt : self->swallowedScanNormal;
@@ -674,22 +666,24 @@ struct MacInputEngine::Impl {
             return CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
-        // Self-heal physical modifier flags against OS async state if focus/UAC dropped a keyup
-        if (self->lAltDown   && (GetAsyncKeyState(VK_LMENU)    & 0x8000) == 0) self->lAltDown   = false;
-        if (self->rAltDown   && (GetAsyncKeyState(VK_RMENU)    & 0x8000) == 0) self->rAltDown   = false;
-        if (self->lCtrlDown  && (GetAsyncKeyState(VK_LCONTROL) & 0x8000) == 0) self->lCtrlDown  = false;
-        if (self->rCtrlDown  && (GetAsyncKeyState(VK_RCONTROL) & 0x8000) == 0) self->rCtrlDown  = false;
-        if (self->lShiftDown && (GetAsyncKeyState(VK_LSHIFT)   & 0x8000) == 0) self->lShiftDown = false;
-        if (self->rShiftDown && (GetAsyncKeyState(VK_RSHIFT)   & 0x8000) == 0) self->rShiftDown = false;
-        if (self->lWinDown   && (GetAsyncKeyState(VK_LWIN)     & 0x8000) == 0) self->lWinDown   = false;
-        if (self->rWinDown   && (GetAsyncKeyState(VK_RWIN)     & 0x8000) == 0) self->rWinDown   = false;
+        // Self-heal physical modifier flags ONLY for modifiers NOT logically suppressed by our own SendInput KEYUP!
+        // (Fixes continuous input where synthetic Alt/Ctrl KEYUP cleared GetAsyncKeyState on the 1st keypress!)
+        self->modTracker.SelfHealUnsuppressed(
+            (GetAsyncKeyState(VK_LMENU)    & 0x8000) != 0,
+            (GetAsyncKeyState(VK_RMENU)    & 0x8000) != 0,
+            (GetAsyncKeyState(VK_LSHIFT)   & 0x8000) != 0,
+            (GetAsyncKeyState(VK_RSHIFT)   & 0x8000) != 0,
+            (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0,
+            (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0,
+            (GetAsyncKeyState(VK_LWIN)     & 0x8000) != 0,
+            (GetAsyncKeyState(VK_RWIN)     & 0x8000) != 0);
 
         // Fast early exit when no relevant modifier is pressed
-        if (!self->lAltDown && !self->rAltDown && !self->rCtrlDown && !self->lCtrlDown) {
+        if (!self->modTracker.HasAnyTriggerModifierDown()) {
             return CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
-        const bool shiftHeld = self->lShiftDown || self->rShiftDown;
+        const bool shiftHeld = self->modTracker.IsShiftHeld();
 
         // Snapshot cached focus state (< 30ns, never blocks on UIA!)
         CachedFocusState focus{};
@@ -720,29 +714,36 @@ struct MacInputEngine::Impl {
             subFb   = self->rtCfg.subwordFallbackMode;
         }
 
+        auto fillSuppressionIntoItem = [&](InputWorkItem& item) {
+            item.hadSuppressedLAlt  = self->modTracker.lAltSuppressed;
+            item.hadSuppressedRAlt  = self->modTracker.rAltSuppressed;
+            item.hadSuppressedLCtrl = self->modTracker.lCtrlSuppressed;
+            item.hadSuppressedRCtrl = self->modTracker.rCtrlSuppressed;
+            const auto plan = self->modTracker.BeginTriggerSuppression();
+            item.releaseLAlt  = plan.releaseLAlt;
+            item.releaseRAlt  = plan.releaseRAlt;
+            item.releaseLCtrl = plan.releaseLCtrl;
+            item.releaseRCtrl = plan.releaseRCtrl;
+        };
+
         // 4. Feature A: macOS Special Character Shortcuts (physical scanCode, dead keys direct 1-tap)
         //    If a shortcut checkbox is disabled, mappedCh == 0 -> passes original Trigger + Key through untouched!
         if (charsOn && mappedCh != 0 && !focus.fgExcludedChars &&
-            MatchesTriggerKey(charsTrig, self->lAltDown, self->rAltDown,
-                              self->lCtrlDown, self->rCtrlDown, self->lWinDown, self->rWinDown))
+            self->modTracker.MatchesTrigger(charsTrig))
         {
             if (sc < 256u) swArr[sc] = true;
             InputWorkItem item{};
-            item.kind         = WorkKind::SendUnicodeChar;
-            item.unicodeChar  = mappedCh;
-            item.shiftHeld    = shiftHeld;
-            item.releaseLAlt  = self->lAltDown;
-            item.releaseRAlt  = self->rAltDown;
-            item.releaseLCtrl = self->lCtrlDown;
-            item.releaseRCtrl = self->rCtrlDown;
+            item.kind        = WorkKind::SendUnicodeChar;
+            item.unicodeChar = mappedCh;
+            item.shiftHeld   = shiftHeld;
+            fillSuppressionIntoItem(item);
             self->EnqueueWork(item);
             return 1;
         }
 
         // 5. Feature B: macOS-Style Subword (CamelCase + Symbol) Cursor Navigation (Trigger + Left/Right)
         if (subOn && (vk == VK_LEFT || vk == VK_RIGHT) && !focus.fgExcludedSubword &&
-            MatchesTriggerKey(subTrig, self->lAltDown, self->rAltDown,
-                              self->lCtrlDown, self->rCtrlDown, self->lWinDown, self->rWinDown))
+            self->modTracker.MatchesTrigger(subTrig))
         {
             // Never hijack Alt+Left/Right on clearly non-editable surfaces (browser Back/Forward, Explorer, etc.)!
             if (focus.focusKnownNonEdit) {
@@ -761,12 +762,9 @@ struct MacInputEngine::Impl {
                 item.kind             = WorkKind::SubwordFallbackCtrl;
                 item.moveRight        = (vk == VK_RIGHT);
                 item.shiftHeld        = shiftHeld;
-                item.releaseLAlt      = self->lAltDown;
-                item.releaseRAlt      = self->rAltDown;
-                item.releaseLCtrl     = self->lCtrlDown;
-                item.releaseRCtrl     = self->rCtrlDown;
                 item.fallbackMode     = subFb;
                 item.effectiveTrigger = subTrig;
+                fillSuppressionIntoItem(item);
                 self->EnqueueWork(item);
                 return 1;
             }
@@ -776,12 +774,9 @@ struct MacInputEngine::Impl {
             item.kind             = WorkKind::SubwordNavigate;
             item.moveRight        = (vk == VK_RIGHT);
             item.shiftHeld        = shiftHeld;
-            item.releaseLAlt      = self->lAltDown;
-            item.releaseRAlt      = self->rAltDown;
-            item.releaseLCtrl     = self->lCtrlDown;
-            item.releaseRCtrl     = self->rCtrlDown;
             item.fallbackMode     = subFb;
             item.effectiveTrigger = subTrig;
+            fillSuppressionIntoItem(item);
             self->EnqueueWork(item);
             return 1;
         }
@@ -835,17 +830,34 @@ struct MacInputEngine::Impl {
                         SendUnicodeCharWork(item);
                     } else if (item.kind == WorkKind::SubwordFallbackCtrl) {
                         SendCtrlWordFallback(item);
+                        lastSyntheticArrowTick = GetTickCount64();
                     } else if (item.kind == WorkKind::SubwordNavigate) {
+                        // On rapid consecutive subword presses / key-repeat, give the target app's
+                        // message queue one frame (~16ms) to finish processing the previous synthetic
+                        // SendInput(VK_LEFT/RIGHT) batch so UIA reads the updated caret position!
+                        if (lastSyntheticArrowTick != 0) {
+                            const ULONGLONG elapsed = GetTickCount64() - lastSyntheticArrowTick;
+                            if (elapsed < 18ULL) {
+                                Sleep(static_cast<DWORD>(18ULL - elapsed));
+                            }
+                        }
                         bool wasPassword = false;
                         bool done = TrySubwordViaWin32Edit(item);
-                        if (!done) {
+                        if (done && item.shiftHeld) {
+                            lastSyntheticArrowTick = GetTickCount64();
+                        } else if (!done) {
                             done = TrySubwordViaUia(uia, item, wasPassword);
+                            if (done) {
+                                lastSyntheticArrowTick = GetTickCount64();
+                            }
                         }
                         if (!done) {
                             if (item.fallbackMode == MacSubwordFallbackMode::FallbackCtrlWord) {
                                 SendCtrlWordFallback(item);
+                                lastSyntheticArrowTick = GetTickCount64();
                             } else {
                                 SendOriginalPassthroughReplay(item);
+                                lastSyntheticArrowTick = GetTickCount64();
                             }
                         }
                     }

@@ -9153,7 +9153,69 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
           surR1 == 1u && surR2 == 3u && surL1 == 1u && crlfR == expectedCrlfR,
           "ComputeSubwordBoundary handles CamelCase, acronyms, symbols, digits, Korean prose, UTF-16 surrogates & CRLF");
 
-    // 5. Anti-cheat & game safety guards
+    // 5. Continuous input / consecutive keypress modifier state machine (regression for 1st-only bug!)
+    //    Simulates holding Left Alt (and Right Alt / Right Ctrl / Ctrl+Alt) while pressing 3+ consecutive
+    //    shortcuts or arrows after our own synthetic SendInput(KEYUP) clears OS GetAsyncKeyState()!
+    {
+        MacInputModifierTracker mt{};
+        mt.Reset(false, false, false, false, false, false, false, false);
+
+        bool sw = false;
+        // User holds physical Left Alt -> passed through to OS
+        bool isMod = mt.HandlePhysicalModifierEvent(VK_LMENU, true, sw);
+        bool seqOk = isMod && !sw && mt.lAltDown && !mt.lAltSuppressed;
+
+        // 1st keypress (Alt + 2 -> ™): OS still has LAlt down; BeginTriggerSuppression requests releaseLAlt=true
+        mt.SelfHealUnsuppressed(true, false, false, false, false, false, false, false);
+        seqOk = seqOk && mt.MatchesTrigger(MacInputTriggerKey::LeftAlt) && mt.MatchesTrigger(MacInputTriggerKey::BothAlt);
+        auto p1 = mt.BeginTriggerSuppression();
+        seqOk = seqOk && p1.releaseLAlt && !p1.releaseRAlt && mt.lAltSuppressed;
+
+        // Hardware auto-repeat of VK_LMENU arrives while suppressed -> MUST be swallowed!
+        sw = false;
+        mt.HandlePhysicalModifierEvent(VK_LMENU, true, sw);
+        seqOk = seqOk && sw && mt.lAltDown && mt.lAltSuppressed;
+
+        // 2nd keypress (still holding physical LAlt, OS GetAsyncKeyState(VK_LMENU)==0 after our synthetic KEYUP!):
+        // SelfHealUnsuppressed MUST NOT clear lAltDown, MatchesTrigger MUST stay true, releaseLAlt MUST be false!
+        mt.SelfHealUnsuppressed(false, false, false, false, false, false, false, false);
+        seqOk = seqOk && mt.lAltDown && mt.MatchesTrigger(MacInputTriggerKey::LeftAlt);
+        auto p2 = mt.BeginTriggerSuppression();
+        seqOk = seqOk && !p2.releaseLAlt && mt.lAltSuppressed;
+
+        // 3rd keypress with Shift added mid-hold (Alt+Shift+2 -> €), then Shift released (Alt+2 -> ™)
+        mt.HandlePhysicalModifierEvent(VK_LSHIFT, true, sw);
+        mt.SelfHealUnsuppressed(false, false, true, false, false, false, false, false);
+        seqOk = seqOk && !sw && mt.IsShiftHeld() && mt.MatchesTrigger(MacInputTriggerKey::LeftAlt);
+        mt.HandlePhysicalModifierEvent(VK_LSHIFT, false, sw);
+        mt.SelfHealUnsuppressed(false, false, false, false, false, false, false, false);
+        seqOk = seqOk && !mt.IsShiftHeld() && mt.MatchesTrigger(MacInputTriggerKey::LeftAlt);
+
+        // Final physical Left Alt release -> swallowed cleanly & all flags cleared
+        sw = false;
+        mt.HandlePhysicalModifierEvent(VK_LMENU, false, sw);
+        seqOk = seqOk && sw && !mt.lAltDown && !mt.lAltSuppressed && !mt.HasAnyTriggerModifierDown();
+
+        // Consecutive Right Alt hold (BothAlt mode on 101-key keyboards) + Ctrl+Alt chord
+        mt.HandlePhysicalModifierEvent(VK_RMENU, true, sw);
+        auto pr1 = mt.BeginTriggerSuppression();
+        mt.SelfHealUnsuppressed(false, false, false, false, false, false, false, false);
+        auto pr2 = mt.BeginTriggerSuppression();
+        seqOk = seqOk && pr1.releaseRAlt && !pr2.releaseRAlt && mt.MatchesTrigger(MacInputTriggerKey::BothAlt);
+        mt.HandlePhysicalModifierEvent(VK_RMENU, false, sw);
+        seqOk = seqOk && sw && !mt.rAltDown && !mt.rAltSuppressed;
+
+        // Unsuppressed stuck modifier (e.g. UAC Secure Desktop dropped keyup) MUST still self-heal cleanly!
+        mt.HandlePhysicalModifierEvent(VK_LMENU, true, sw);
+        seqOk = seqOk && !sw && mt.lAltDown && !mt.lAltSuppressed;
+        mt.SelfHealUnsuppressed(false, false, false, false, false, false, false, false);
+        seqOk = seqOk && !mt.lAltDown;
+
+        CHECK(seqOk,
+              "MacInputModifierTracker sustains 2nd/3rd/Nth consecutive inputs while trigger held & swallows auto-repeat/final keyup");
+    }
+
+    // 6. Anti-cheat & game safety guards
     CHECK(IsActiveAntiCheatRuntimeProcessName(L"beservice_x64.exe") &&
           IsActiveAntiCheatRuntimeProcessName(L"easyanticheat_eos.exe") &&
           IsActiveAntiCheatRuntimeProcessName(L"vgc.exe") &&

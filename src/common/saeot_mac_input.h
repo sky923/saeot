@@ -118,6 +118,63 @@ bool SaveMacInputSettings(const MacInputSettings& settings);
 // Returns the next UTF-16 code-unit caret position (never splits UTF-16 surrogate pairs).
 size_t ComputeSubwordBoundary(std::wstring_view text, size_t caretPos, bool moveRight) noexcept;
 
+// Pure modifier state tracker for WH_KEYBOARD_LL that distinguishes physical hardware holds
+// from synthetically suppressed modifiers (sent via SendInput KEYUP before UNICODE/Arrow bursts).
+// Prevents GetAsyncKeyState() self-heal from falsely clearing held trigger keys on the 2nd+
+// consecutive keypress, suppresses hardware modifier auto-repeat while logically released,
+// and cleanly swallows the redundant final hardware key-up.
+struct MacInputModifierTracker {
+    bool lAltDown       = false;
+    bool rAltDown       = false;
+    bool lShiftDown     = false;
+    bool rShiftDown     = false;
+    bool lCtrlDown      = false;
+    bool rCtrlDown      = false;
+    bool lWinDown       = false;
+    bool rWinDown       = false;
+
+    bool lAltSuppressed  = false;
+    bool rAltSuppressed  = false;
+    bool lCtrlSuppressed = false;
+    bool rCtrlSuppressed = false;
+
+    struct ModReleasePlan {
+        bool releaseLAlt  = false;
+        bool releaseRAlt  = false;
+        bool releaseLCtrl = false;
+        bool releaseRCtrl = false;
+        bool anyAltWasSuppressed() const noexcept { return releaseLAlt || releaseRAlt; }
+    };
+
+    void Reset(bool osLAlt, bool osRAlt, bool osLShift, bool osRShift,
+               bool osLCtrl, bool osRCtrl, bool osLWin, bool osRWin) noexcept;
+
+    // Handles a physical (non-injected) modifier key event.
+    // Returns true if the event is a modifier key; sets `outSwallow = true` when the hook
+    // should swallow hardware auto-repeat or the redundant final keyup of a suppressed modifier.
+    bool HandlePhysicalModifierEvent(WORD vk, bool isKeyDown, bool& outSwallow) noexcept;
+
+    // Self-heals stuck modifier flags from OS async state ONLY for modifiers NOT currently
+    // logically suppressed by our own synthetic SendInput KEYUP!
+    void SelfHealUnsuppressed(bool osLAlt, bool osRAlt, bool osLShift, bool osRShift,
+                              bool osLCtrl, bool osRCtrl, bool osLWin, bool osRWin) noexcept;
+
+    bool HasAnyTriggerModifierDown() const noexcept {
+        return lAltDown || rAltDown || lCtrlDown || rCtrlDown;
+    }
+
+    bool IsShiftHeld() const noexcept {
+        return lShiftDown || rShiftDown;
+    }
+
+    bool MatchesTrigger(MacInputTriggerKey effTrigger) const noexcept;
+
+    // Computes which currently-held trigger modifiers still need a synthetic KEYUP emitted
+    // before SendInput (only those not already suppressed in this physical hold!) and marks
+    // them suppressed so 2nd/3rd/Nth consecutive presses keep working seamlessly.
+    ModReleasePlan BeginTriggerSuppression() noexcept;
+};
+
 // Anti-cheat & game safety classifiers for WH_KEYBOARD_LL protection.
 // Active anti-cheat runtime services or protected games trigger full hook removal (UnhookWindowsHookEx).
 bool IsActiveAntiCheatRuntimeProcessName(const std::wstring& procNameLower);
