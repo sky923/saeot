@@ -9770,20 +9770,21 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
         }();
         bool wicPhysOk = false;
         if (rend11 && hasPhysChunk && expectedPpm > 500000u) {
+            HRESULT hrWicCo2 = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
             IWICImagingFactory* wicFac = nullptr;
             if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wicFac))) && wicFac) {
                 IWICStream* st = nullptr;
                 if (SUCCEEDED(wicFac->CreateStream(&st)) && st) {
                     if (SUCCEEDED(st->InitializeFromMemory(png11pt.data(), static_cast<DWORD>(png11pt.size())))) {
                         IWICBitmapDecoder* dec = nullptr;
-                        if (SUCCEEDED(wicFac->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnDemand, &dec)) && dec) {
+                        if (SUCCEEDED(wicFac->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnLoad, &dec)) && dec) {
                             IWICBitmapFrameDecode* frm = nullptr;
                             if (SUCCEEDED(dec->GetFrame(0, &frm)) && frm) {
                                 UINT dw = 0, dh = 0;
                                 double dpiX = 0.0, dpiY = 0.0;
                                 if (SUCCEEDED(frm->GetSize(&dw, &dh)) && SUCCEEDED(frm->GetResolution(&dpiX, &dpiY))) {
                                     // 2048px / (11/72 in) = ~13405.1 DPI -> exact 11.0pt physical height!
-                                    const double physPt = (static_cast<double>(dh) / dpiY) * 72.0;
+                                    const double physPt = (dpiY > 0.0) ? ((static_cast<double>(dh) / dpiY) * 72.0) : 0.0;
                                     // Verify red #EA4335 tint survived Indexed+tRNS decode
                                     IWICFormatConverter* conv = nullptr;
                                     bool redPixelFound = false;
@@ -9817,6 +9818,7 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
                 }
                 wicFac->Release();
             }
+            if (SUCCEEDED(hrWicCo2)) CoUninitialize();
         }
 
         // 7b. Toolbar 'Text color' ('A') swatch bar extractor: Red, Blue, White on #EDF2FA, Boxed White on #FFFFFF, Dark Mode
@@ -9914,6 +9916,10 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
             FormatGoogleDocsTargetHeightValue(72.0, GoogleDocsSizeUnit::Inches, false) == L"1.00" &&
             FormatGoogleDocsTargetHeightValue(11.0, GoogleDocsSizeUnit::Centimeters, true) == L"0,39";
 
+        if (!(wicPhysOk && swatchOk && strokeOk && parseAndMatchOk && unitAndFormatOk)) {
+            printf("  [DBG] GoogleDocs v2.2.1: wicPhys=%d swatch=%d stroke=%d parse=%d unitFmt=%d\n",
+                   wicPhysOk, swatchOk, strokeOk, parseAndMatchOk, unitAndFormatOk);
+        }
         CHECK(wicPhysOk && swatchOk && strokeOk && parseAndMatchOk && unitAndFormatOk,
               "Google Docs exact text color swatch/stroke, 2048px pHYs DPI, UIA matchers & cm/in font-size sizing verified");
     }
