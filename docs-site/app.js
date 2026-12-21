@@ -2,8 +2,8 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v2.0.1";
-  const CACHE_KEY = "saeot_gh_cache_v5";
+  const FALLBACK_TAG = "v2.0.2";
+  const CACHE_KEY = "saeot_gh_cache_v6";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
   const I18N = {
@@ -994,7 +994,7 @@
     } catch (_) {}
 
     try {
-      const relRes = await fetch(`${REPO_API}/releases`);
+      const relRes = await fetch(`${REPO_API}/releases?per_page=10`);
       if (relRes.ok) {
         const releases = await relRes.json();
         const nonDraft = releases.filter((r) => !r.draft);

@@ -3354,6 +3354,105 @@ static void TestUpdaterAndRestartProcessTracking() {
     CHECK(svOk && releaseChannelOk && betaChannelOk && cacheOk,
           "SemVer 2.0, Release/Beta channel update filtering & per-channel cache isolation");
 
+    // 1b. v1.12.x -> v2.0.x major bump + JSON surrogate escapes + zero-rate-limit GitHub Web Fallback (Atom XML + /releases/latest + SHA256SUMS.txt)
+    const bool majorBumpSvOk =
+        CompareSemVer(ParseSemVer(L"v1.12.0-beta.1"), ParseSemVer(L"v1.12.0-beta.2")) < 0 &&
+        CompareSemVer(ParseSemVer(L"v1.12.0-beta.2"), ParseSemVer(L"v1.12.0")) < 0 &&
+        CompareSemVer(ParseSemVer(L"v1.12.0"), ParseSemVer(L"v2.0")) < 0 &&
+        CompareSemVer(ParseSemVer(L"v2.0"), ParseSemVer(L"v2.0.0")) == 0 &&
+        CompareSemVer(ParseSemVer(L"v2.0.0"), ParseSemVer(L"v2.0.1")) < 0 &&
+        CompareSemVer(ParseSemVer(L"v1.12.0-beta.2"), ParseSemVer(L"v2.0.1")) < 0;
+
+    const std::string v2JsonWithEmoji =
+        "["
+        "{\"tag_name\":\"v2.0.1\",\"draft\":false,\"prerelease\":false,\"body\":\"Release notes \\uD83D\\uDE80 \\u2325 macOS\",\"html_url\":\"https://github.com/sky923/saeot/releases/tag/v2.0.1\",\"published_at\":\"2026-12-21T15:06:52Z\",\"assets\":["
+        "{\"name\":\"saeot-v2.0.1-win11-x64-setup.exe\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v2.0.1/saeot-v2.0.1-win11-x64-setup.exe\",\"size\":25453056},"
+        "{\"name\":\"SHA256SUMS.txt\",\"browser_download_url\":\"https://github.com/sky923/saeot/releases/download/v2.0.1/SHA256SUMS.txt\",\"size\":650}"
+        "]},"
+        "{\"tag_name\":\"v1.12.0-beta.2\",\"draft\":false,\"prerelease\":true,\"html_url\":\"https://github.com/sky923/saeot/releases/tag/v1.12.0-beta.2\",\"published_at\":\"2026-12-21T13:55:45Z\",\"assets\":[]}"
+        "]";
+
+    UpdateCheckResult json112BetaToV2Rel{}, json112BetaToV2Beta{}, json112StableToV2{};
+    const bool jsonMajorOk =
+        ParseGitHubReleasesJson(v2JsonWithEmoji, L"1.12.0-beta.2", L"x64", json112BetaToV2Rel, kUpdateChannelRelease, true) &&
+        json112BetaToV2Rel.ok && json112BetaToV2Rel.updateAvailable && !json112BetaToV2Rel.isChannelSwitch &&
+        !json112BetaToV2Rel.latestIsPreRelease && json112BetaToV2Rel.latestTag == L"v2.0.1" &&
+        json112BetaToV2Rel.setupSizeBytes == 25453056ULL &&
+        ParseGitHubReleasesJson(v2JsonWithEmoji, L"1.12.0-beta.2", L"x64", json112BetaToV2Beta, kUpdateChannelBeta, true) &&
+        json112BetaToV2Beta.ok && json112BetaToV2Beta.updateAvailable && !json112BetaToV2Beta.latestIsPreRelease &&
+        json112BetaToV2Beta.latestTag == L"v2.0.1" &&
+        ParseGitHubReleasesJson(v2JsonWithEmoji, L"1.12.0", L"x64", json112StableToV2, kUpdateChannelRelease, false) &&
+        json112StableToV2.ok && json112StableToV2.updateAvailable && json112StableToV2.latestTag == L"v2.0.1";
+
+    const bool urlTagAndSumsOk =
+        ExtractReleaseTagFromUrl(L"https://github.com/sky923/saeot/releases/tag/v2.0.1") == L"v2.0.1" &&
+        ExtractReleaseTagFromUrl(L"https://github.com/sky923/saeot/releases/tag/v1.12.0-beta.2?foo=1#top") == L"v1.12.0-beta.2" &&
+        ExtractReleaseTagFromUrl(L"/sky923/saeot/releases/tag/v2.0.2/") == L"v2.0.2" &&
+        ExtractReleaseTagFromUrl(L"https://github.com/sky923/saeot/releases").empty() &&
+        FindSetupAssetInSha256Sums(
+            "f2af812889d33ec58bbe2ea3bf186ea61a659f19f90cfba960ed16c8f2bb5b01  saeot-v2.0.1-win11-x64-setup.exe\r\n"
+            "0246499b527401c81f1e00ea233eabfea3935dd59401d93a2b0906fd30003b10 *saeot-v2.0.1-win11-x86-setup.exe\r\n"
+            "c36d761d33397720b126fdccfdc5d3cbc00a904dcb65768fb4e84896a51c4163  saeot-v2.0.1-win11-arm64-setup.exe\r\n",
+            L"x64") == L"saeot-v2.0.1-win11-x64-setup.exe" &&
+        FindSetupAssetInSha256Sums(
+            "0246499b527401c81f1e00ea233eabfea3935dd59401d93a2b0906fd30003b10 *saeot-v2.0.1-win11-x86-setup.exe\r\n",
+            L"x86") == L"saeot-v2.0.1-win11-x86-setup.exe" &&
+        FindSetupAssetInSha256Sums(
+            "c36d761d33397720b126fdccfdc5d3cbc00a904dcb65768fb4e84896a51c4163  saeot-v2.0.1-win11-arm64-setup.exe\r\n",
+            L"arm64") == L"saeot-v2.0.1-win11-arm64-setup.exe";
+
+    const std::string sampleAtomXml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<feed xmlns=\"http://www.w3.org/2005/Atom\">\n"
+        "  <title>Release notes from saeot</title>\n"
+        "  <entry>\n"
+        "    <id>tag:github.com,2008:Repository/1488799051/v2.1.0-beta.1</id>\n"
+        "    <updated>2026-12-22T01:00:00Z</updated>\n"
+        "    <link rel=\"alternate\" type=\"text/html\" href=\"https://github.com/sky923/saeot/releases/tag/v2.1.0-beta.1\"/>\n"
+        "    <title>v2.1.0-beta.1</title>\n"
+        "  </entry>\n"
+        "  <entry>\n"
+        "    <id>tag:github.com,2008:Repository/1488799051/v2.0.1</id>\n"
+        "    <updated>2026-12-21T15:06:52Z</updated>\n"
+        "    <link rel=\"alternate\" type=\"text/html\" href=\"https://github.com/sky923/saeot/releases/tag/v2.0.1\"/>\n"
+        "    <title>v2.0.1</title>\n"
+        "  </entry>\n"
+        "  <entry>\n"
+        "    <id>tag:github.com,2008:Repository/1488799051/v1.12.0-beta.2</id>\n"
+        "    <updated>2026-12-21T13:55:50Z</updated>\n"
+        "    <link rel=\"alternate\" type=\"text/html\" href=\"https://github.com/sky923/saeot/releases/tag/v1.12.0-beta.2\"/>\n"
+        "    <title>v1.12.0-beta.2</title>\n"
+        "  </entry>\n"
+        "</feed>";
+
+    const std::string betaOnlyAtomXml =
+        "<feed><entry><updated>2026-12-22T02:00:00Z</updated>"
+        "<link rel=\"alternate\" href=\"https://github.com/sky923/saeot/releases/tag/v2.1.0-beta.2\"/>"
+        "<title>v2.1.0-beta.2</title></entry></feed>";
+
+    UpdateCheckResult atomRelFrom112{}, atomBetaFrom112{}, atomRelSwitchFrom21Beta{}, atomHintWhenAtomBetaOnly{}, atomHintOnly{};
+    const bool atomOk =
+        ParseGitHubReleasesAtomXml(sampleAtomXml, L"v2.0.1", L"1.12.0-beta.2", L"x64", atomRelFrom112, kUpdateChannelRelease, true) &&
+        atomRelFrom112.ok && atomRelFrom112.updateAvailable && !atomRelFrom112.isChannelSwitch &&
+        !atomRelFrom112.latestIsPreRelease && atomRelFrom112.latestTag == L"v2.0.1" &&
+        atomRelFrom112.publishedAt == L"2026-12-21" &&
+        atomRelFrom112.setupAssetName == L"saeot-v2.0.1-win11-x64-setup.exe" &&
+        ParseGitHubReleasesAtomXml(sampleAtomXml, L"v2.0.1", L"1.12.0-beta.2", L"x64", atomBetaFrom112, kUpdateChannelBeta, true) &&
+        atomBetaFrom112.ok && atomBetaFrom112.updateAvailable && atomBetaFrom112.latestIsPreRelease &&
+        atomBetaFrom112.latestTag == L"v2.1.0-beta.1" && atomBetaFrom112.publishedAt == L"2026-12-22" &&
+        ParseGitHubReleasesAtomXml(sampleAtomXml, L"v2.0.1", L"2.1.0-beta.1", L"x64", atomRelSwitchFrom21Beta, kUpdateChannelRelease, true) &&
+        atomRelSwitchFrom21Beta.ok && atomRelSwitchFrom21Beta.updateAvailable && atomRelSwitchFrom21Beta.isChannelSwitch &&
+        atomRelSwitchFrom21Beta.latestTag == L"v2.0.1" &&
+        ParseGitHubReleasesAtomXml(betaOnlyAtomXml, L"v2.0.1", L"1.12.0-beta.2", L"arm64", atomHintWhenAtomBetaOnly, kUpdateChannelRelease, true) &&
+        atomHintWhenAtomBetaOnly.ok && atomHintWhenAtomBetaOnly.updateAvailable &&
+        !atomHintWhenAtomBetaOnly.latestIsPreRelease && atomHintWhenAtomBetaOnly.latestTag == L"v2.0.1" &&
+        atomHintWhenAtomBetaOnly.setupAssetName == L"saeot-v2.0.1-win11-arm64-setup.exe" &&
+        ParseGitHubReleasesAtomXml("", L"v2.0.1", L"1.12.0", L"x64", atomHintOnly, kUpdateChannelRelease, false) &&
+        atomHintOnly.ok && atomHintOnly.updateAvailable && atomHintOnly.latestTag == L"v2.0.1";
+
+    CHECK(majorBumpSvOk && jsonMajorOk && urlTagAndSumsOk && atomOk,
+          "v1.12->v2.0 major upgrade, JSON surrogate escapes & zero-rate-limit GitHub Atom/Web fallback parser");
+
     // 2. BCrypt SHA-256 verification & SHA256SUMS.txt parser
     wchar_t tmpDir[MAX_PATH]{};
     GetTempPathW(MAX_PATH, tmpDir);

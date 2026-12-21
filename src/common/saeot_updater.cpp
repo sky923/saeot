@@ -25,8 +25,15 @@ namespace saeot {
 
 namespace {
 
-constexpr wchar_t kGitHubApiHost[]     = L"api.github.com";
-constexpr wchar_t kGitHubReleasesUri[] = L"/repos/sky923/saeot/releases?per_page=100";
+constexpr wchar_t kGitHubApiHost[]          = L"api.github.com";
+constexpr wchar_t kGitHubReleasesUri[]      = L"/repos/sky923/saeot/releases?per_page=25";
+constexpr wchar_t kGitHubWebRepoBaseUrl[]   = L"https://github.com/sky923/saeot";
+constexpr wchar_t kGitHubLatestWebUrl[]     = L"https://github.com/sky923/saeot/releases/latest";
+constexpr wchar_t kGitHubReleasesAtomUrl[]  = L"https://github.com/sky923/saeot/releases.atom";
+
+#ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+#define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3 0x00002000
+#endif
 
 std::wstring ToLowerW(std::wstring s) {
     std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) {
@@ -95,23 +102,44 @@ struct JsonScanner {
                     case 'r':  out.push_back('\r'); break;
                     case 't':  out.push_back('\t'); break;
                     case 'u': {
-                        if (pos + 4 <= s.size()) {
-                            unsigned int cp = 0;
+                        auto parseHex4 = [&](size_t offset, unsigned int& val) -> bool {
+                            if (offset + 4 > s.size()) return false;
+                            unsigned int v = 0;
                             for (int i = 0; i < 4; ++i) {
-                                char h = s[pos + i];
-                                cp <<= 4;
-                                if (h >= '0' && h <= '9') cp |= static_cast<unsigned int>(h - '0');
-                                else if (h >= 'a' && h <= 'f') cp |= static_cast<unsigned int>(h - 'a' + 10);
-                                else if (h >= 'A' && h <= 'F') cp |= static_cast<unsigned int>(h - 'A' + 10);
+                                char h = s[offset + i];
+                                v <<= 4;
+                                if (h >= '0' && h <= '9') v |= static_cast<unsigned int>(h - '0');
+                                else if (h >= 'a' && h <= 'f') v |= static_cast<unsigned int>(h - 'a' + 10);
+                                else if (h >= 'A' && h <= 'F') v |= static_cast<unsigned int>(h - 'A' + 10);
+                                else return false;
                             }
+                            val = v;
+                            return true;
+                        };
+                        unsigned int cp = 0;
+                        if (parseHex4(pos, cp)) {
                             pos += 4;
+                            // Decode UTF-16 surrogate pairs (e.g. emojis in release notes) into valid 4-byte UTF-8
+                            if (cp >= 0xD800u && cp <= 0xDBFFu &&
+                                pos + 6 <= s.size() && s[pos] == '\\' && s[pos + 1] == 'u') {
+                                unsigned int low = 0;
+                                if (parseHex4(pos + 2, low) && low >= 0xDC00u && low <= 0xDFFFu) {
+                                    pos += 6;
+                                    cp = 0x10000u + (((cp - 0xD800u) << 10) | (low - 0xDC00u));
+                                }
+                            }
                             if (cp < 0x80u) {
                                 out.push_back(static_cast<char>(cp));
                             } else if (cp < 0x800u) {
                                 out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
                                 out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-                            } else {
+                            } else if (cp < 0x10000u) {
                                 out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+                                out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+                                out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+                            } else {
+                                out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+                                out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
                                 out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
                                 out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
                             }
@@ -185,11 +213,12 @@ struct JsonScanner {
             return false;
         }
         // number, true, false, null
+        const size_t start = pos;
         while (pos < s.size() && s[pos] != ',' && s[pos] != '}' && s[pos] != ']' &&
                s[pos] != ' ' && s[pos] != '\t' && s[pos] != '\r' && s[pos] != '\n') {
             ++pos;
         }
-        return true;
+        return pos > start;
     }
 };
 
@@ -293,17 +322,62 @@ bool ParseReleaseObject(JsonScanner& js, ParsedRelease& out) {
 }
 
 // ============================================================================
-// WinHTTP HTTPS Fetch Helper (System Proxy + Redirects + Streaming)
+// WinHTTP HTTPS Fetch Helper (TLS 1.2/1.3 + System Proxy Fallback + Gzip + ETag + HEAD)
 // ============================================================================
-bool WinHttpGetInternal(
+struct HttpFetchOptions {
+    const wchar_t* method           = L"GET";
+    const wchar_t* acceptHeader     = nullptr;
+    std::wstring   extraHeaders;
+    bool           followRedirects  = true;
+    bool           enableDecompress = true;
+    DWORD          timeoutMs        = 10000;
+};
+
+struct HttpFetchResult {
+    bool         ok            = false;
+    DWORD        statusCode    = 0;
+    bool         notModified   = false;
+    uint64_t     contentLength = 0;
+    std::wstring etag;
+    std::wstring locationHeader;
+    std::wstring finalUrl;
+    std::wstring errorMessage;
+};
+
+std::wstring QueryWinHttpHeaderStr(HINTERNET hRequest, DWORD infoLevel) {
+    DWORD bytes = 0;
+    WinHttpQueryHeaders(hRequest, infoLevel, WINHTTP_HEADER_NAME_BY_INDEX, nullptr, &bytes, WINHTTP_NO_HEADER_INDEX);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || bytes < sizeof(wchar_t)) {
+        return {};
+    }
+    std::wstring out(bytes / sizeof(wchar_t), L'\0');
+    if (!WinHttpQueryHeaders(hRequest, infoLevel, WINHTTP_HEADER_NAME_BY_INDEX, out.data(), &bytes, WINHTTP_NO_HEADER_INDEX)) {
+        return {};
+    }
+    while (!out.empty() && out.back() == L'\0') out.pop_back();
+    return out;
+}
+
+bool IsWinHttpProxyFallbackError(DWORD err) noexcept {
+    return err == ERROR_WINHTTP_AUTODETECTION_FAILED ||
+           err == ERROR_WINHTTP_UNABLE_TO_DOWNLOAD_SCRIPT ||
+           err == ERROR_WINHTTP_BAD_AUTO_PROXY_SCRIPT ||
+           err == ERROR_WINHTTP_AUTO_PROXY_SERVICE_ERROR;
+}
+
+HttpFetchResult WinHttpRequestOnce(
     const std::wstring& fullUrl,
-    const wchar_t* acceptHeader,
+    const HttpFetchOptions& opts,
+    DWORD proxyAccessType,
     std::string* outMemoryBody,
     HANDLE hOutputFile,
-    std::wstring& outError,
-    const DownloadProgressCallback& onProgress = nullptr,
-    DWORD timeoutMs = 10000)
+    const DownloadProgressCallback& onProgress,
+    DWORD* outRawWin32Err)
 {
+    HttpFetchResult res{};
+    if (outRawWin32Err) *outRawWin32Err = 0;
+    if (outMemoryBody) outMemoryBody->clear();
+
     URL_COMPONENTS uc{};
     uc.dwStructSize = sizeof(uc);
     wchar_t hostBuf[256]{};
@@ -314,55 +388,84 @@ bool WinHttpGetInternal(
     uc.dwUrlPathLength  = _countof(pathBuf);
 
     if (!WinHttpCrackUrl(fullUrl.c_str(), static_cast<DWORD>(fullUrl.size()), 0, &uc)) {
-        outError = L"Invalid URL: " + fullUrl;
-        return false;
+        res.errorMessage = L"Invalid URL: " + fullUrl;
+        return res;
     }
     if (uc.nScheme != INTERNET_SCHEME_HTTPS) {
-        outError = L"Only HTTPS URLs are permitted for saeot updates.";
-        return false;
+        res.errorMessage = L"Only HTTPS URLs are permitted for saeot updates.";
+        return res;
     }
 
     std::wstring userAgent = std::wstring(L"saeot/") + kAppVersionW;
     HINTERNET hSession = WinHttpOpen(
         userAgent.c_str(),
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        proxyAccessType,
         WINHTTP_NO_PROXY_NAME,
         WINHTTP_NO_PROXY_BYPASS,
         0);
     if (!hSession) {
-        outError = L"WinHttpOpen failed (Win32 " + std::to_wstring(GetLastError()) + L")";
-        return false;
+        DWORD err = GetLastError();
+        if (outRawWin32Err) *outRawWin32Err = err;
+        res.errorMessage = L"WinHttpOpen failed (Win32 " + std::to_wstring(err) + L")";
+        return res;
     }
 
-    const DWORD effTimeout = (timeoutMs >= 500u) ? timeoutMs : 500u;
+    // Explicitly enable TLS 1.2 + TLS 1.3 (fallback to TLS 1.2 on older Windows 10 builds).
+    DWORD secProtos = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+    if (!WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &secProtos, sizeof(secProtos))) {
+        secProtos = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+        WinHttpSetOption(hSession, WINHTTP_OPTION_SECURE_PROTOCOLS, &secProtos, sizeof(secProtos));
+    }
+
+    const DWORD effTimeout = (opts.timeoutMs >= 500u) ? opts.timeoutMs : 500u;
     const DWORD recvTimeout = (hOutputFile != INVALID_HANDLE_VALUE) ? std::max<DWORD>(effTimeout, 30000u) : effTimeout;
     WinHttpSetTimeouts(hSession, static_cast<int>(effTimeout), static_cast<int>(effTimeout),
                        static_cast<int>(effTimeout), static_cast<int>(recvTimeout));
-    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    DWORD redirectPolicy = opts.followRedirects
+        ? WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS
+        : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     WinHttpSetOption(hSession, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
 
     HINTERNET hConnect = WinHttpConnect(hSession, hostBuf, uc.nPort, 0);
     if (!hConnect) {
         DWORD err = GetLastError();
+        if (outRawWin32Err) *outRawWin32Err = err;
         WinHttpCloseHandle(hSession);
-        outError = L"WinHttpConnect failed (Win32 " + std::to_wstring(err) + L")";
-        return false;
+        res.errorMessage = L"WinHttpConnect failed (Win32 " + std::to_wstring(err) + L")";
+        return res;
     }
 
+    const wchar_t* method = (opts.method && opts.method[0]) ? opts.method : L"GET";
+    const bool isHead = (_wcsicmp(method, L"HEAD") == 0);
     HINTERNET hRequest = WinHttpOpenRequest(
-        hConnect, L"GET", pathBuf, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+        hConnect, method, pathBuf, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     if (!hRequest) {
         DWORD err = GetLastError();
+        if (outRawWin32Err) *outRawWin32Err = err;
         WinHttpCloseHandle(hConnect);
         WinHttpCloseHandle(hSession);
-        outError = L"WinHttpOpenRequest failed (Win32 " + std::to_wstring(err) + L")";
-        return false;
+        res.errorMessage = L"WinHttpOpenRequest failed (Win32 " + std::to_wstring(err) + L")";
+        return res;
     }
 
-    std::wstring hdrs;
-    if (acceptHeader && acceptHeader[0]) {
-        hdrs = std::wstring(L"Accept: ") + acceptHeader + L"\r\n";
+#ifdef WINHTTP_OPTION_DECOMPRESSION
+    if (opts.enableDecompress && !isHead && hOutputFile == INVALID_HANDLE_VALUE) {
+        DWORD decompFlags = WINHTTP_DECOMPRESSION_FLAG_ALL;
+        WinHttpSetOption(hRequest, WINHTTP_OPTION_DECOMPRESSION, &decompFlags, sizeof(decompFlags));
     }
+#endif
+
+    std::wstring hdrs;
+    if (opts.acceptHeader && opts.acceptHeader[0]) {
+        hdrs += std::wstring(L"Accept: ") + opts.acceptHeader + L"\r\n";
+    }
+    if (!opts.extraHeaders.empty()) {
+        hdrs += opts.extraHeaders;
+        if (hdrs.size() < 2 || hdrs.compare(hdrs.size() - 2, 2, L"\r\n") != 0) {
+            hdrs += L"\r\n";
+        }
+    }
+
     BOOL sent = WinHttpSendRequest(
         hRequest,
         hdrs.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : hdrs.c_str(),
@@ -370,31 +473,69 @@ bool WinHttpGetInternal(
         WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
     if (!sent || !WinHttpReceiveResponse(hRequest, nullptr)) {
         DWORD err = GetLastError();
+        if (outRawWin32Err) *outRawWin32Err = err;
         WinHttpCloseHandle(hRequest);
         WinHttpCloseHandle(hConnect);
         WinHttpCloseHandle(hSession);
-        outError = L"Network request failed (Win32 " + std::to_wstring(err) + L")";
-        return false;
+        res.errorMessage = L"Network request failed (Win32 " + std::to_wstring(err) + L")";
+        return res;
     }
 
     DWORD statusCode = 0;
     DWORD statusSize = sizeof(statusCode);
     WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                         WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
-    if (statusCode < 200 || statusCode >= 300) {
-        WinHttpCloseHandle(hRequest);
-        WinHttpCloseHandle(hConnect);
-        WinHttpCloseHandle(hSession);
-        outError = L"HTTP " + std::to_wstring(statusCode);
-        return false;
+    res.statusCode     = statusCode;
+    res.etag           = QueryWinHttpHeaderStr(hRequest, WINHTTP_QUERY_ETAG);
+    res.locationHeader = QueryWinHttpHeaderStr(hRequest, WINHTTP_QUERY_LOCATION);
+
+    {
+        wchar_t finalBuf[2048]{};
+        DWORD finalBytes = sizeof(finalBuf);
+        if (WinHttpQueryOption(hRequest, WINHTTP_OPTION_URL, finalBuf, &finalBytes) && finalBytes >= sizeof(wchar_t)) {
+            res.finalUrl.assign(finalBuf, (finalBytes / sizeof(wchar_t)) - 1);
+            while (!res.finalUrl.empty() && res.finalUrl.back() == L'\0') res.finalUrl.pop_back();
+        }
     }
 
-    uint64_t totalLen = 0;
     wchar_t lenBuf[64]{};
     DWORD lenBufBytes = sizeof(lenBuf);
     if (WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_CONTENT_LENGTH,
                             WINHTTP_HEADER_NAME_BY_INDEX, lenBuf, &lenBufBytes, WINHTTP_NO_HEADER_INDEX)) {
-        totalLen = _wcstoui64(lenBuf, nullptr, 10);
+        res.contentLength = _wcstoui64(lenBuf, nullptr, 10);
+    }
+
+    if (statusCode == 304u) {
+        res.ok = true;
+        res.notModified = true;
+        WinHttpCloseHandle(hRequest);
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        return res;
+    }
+
+    if (!opts.followRedirects && statusCode >= 300u && statusCode < 400u) {
+        res.ok = true;
+        WinHttpCloseHandle(hRequest);
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        return res;
+    }
+
+    if (statusCode < 200u || statusCode >= 300u) {
+        WinHttpCloseHandle(hRequest);
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        res.errorMessage = L"HTTP " + std::to_wstring(statusCode);
+        return res;
+    }
+
+    if (isHead) {
+        res.ok = true;
+        WinHttpCloseHandle(hRequest);
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        return res;
     }
 
     uint64_t totalRead = 0;
@@ -403,7 +544,9 @@ bool WinHttpGetInternal(
     while (true) {
         DWORD avail = 0;
         if (!WinHttpQueryDataAvailable(hRequest, &avail)) {
-            outError = L"WinHttpQueryDataAvailable failed (Win32 " + std::to_wstring(GetLastError()) + L")";
+            DWORD err = GetLastError();
+            if (outRawWin32Err) *outRawWin32Err = err;
+            res.errorMessage = L"WinHttpQueryDataAvailable failed (Win32 " + std::to_wstring(err) + L")";
             readOk = false;
             break;
         }
@@ -412,7 +555,9 @@ bool WinHttpGetInternal(
         DWORD toRead = static_cast<DWORD>(std::min<DWORD>(avail, static_cast<DWORD>(buf.size())));
         DWORD bytesRead = 0;
         if (!WinHttpReadData(hRequest, buf.data(), toRead, &bytesRead)) {
-            outError = L"WinHttpReadData failed (Win32 " + std::to_wstring(GetLastError()) + L")";
+            DWORD err = GetLastError();
+            if (outRawWin32Err) *outRawWin32Err = err;
+            res.errorMessage = L"WinHttpReadData failed (Win32 " + std::to_wstring(err) + L")";
             readOk = false;
             break;
         }
@@ -420,7 +565,7 @@ bool WinHttpGetInternal(
 
         if (outMemoryBody) {
             if (outMemoryBody->size() + bytesRead > 8u * 1024u * 1024u) {
-                outError = L"API response exceeded 8 MB safety limit";
+                res.errorMessage = L"API response exceeded 8 MB safety limit";
                 readOk = false;
                 break;
             }
@@ -429,21 +574,302 @@ bool WinHttpGetInternal(
         if (hOutputFile != INVALID_HANDLE_VALUE) {
             DWORD written = 0;
             if (!WriteFile(hOutputFile, buf.data(), bytesRead, &written, nullptr) || written != bytesRead) {
-                outError = L"Failed writing downloaded installer to disk (Win32 " + std::to_wstring(GetLastError()) + L")";
+                res.errorMessage = L"Failed writing downloaded installer to disk (Win32 " + std::to_wstring(GetLastError()) + L")";
                 readOk = false;
                 break;
             }
         }
         totalRead += bytesRead;
         if (onProgress) {
-            onProgress(totalRead, totalLen);
+            onProgress(totalRead, res.contentLength);
         }
     }
 
     WinHttpCloseHandle(hRequest);
     WinHttpCloseHandle(hConnect);
     WinHttpCloseHandle(hSession);
-    return readOk;
+    res.ok = readOk;
+    return res;
+}
+
+HttpFetchResult WinHttpRequestInternal(
+    const std::wstring& fullUrl,
+    const HttpFetchOptions& opts,
+    std::string* outMemoryBody = nullptr,
+    HANDLE hOutputFile = INVALID_HANDLE_VALUE,
+    const DownloadProgressCallback& onProgress = nullptr)
+{
+    DWORD rawErr = 0;
+    HttpFetchResult res = WinHttpRequestOnce(
+        fullUrl, opts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, outMemoryBody, hOutputFile, onProgress, &rawErr);
+    if (!res.ok && hOutputFile == INVALID_HANDLE_VALUE && IsWinHttpProxyFallbackError(rawErr)) {
+        // Broken/unreachable WPAD/PAC auto-proxy script -> retry directly without proxy.
+        res = WinHttpRequestOnce(
+            fullUrl, opts, WINHTTP_ACCESS_TYPE_NO_PROXY, outMemoryBody, hOutputFile, onProgress, &rawErr);
+    }
+    return res;
+}
+
+bool WinHttpGetInternal(
+    const std::wstring& fullUrl,
+    const wchar_t* acceptHeader,
+    std::string* outMemoryBody,
+    HANDLE hOutputFile,
+    std::wstring& outError,
+    const DownloadProgressCallback& onProgress = nullptr,
+    DWORD timeoutMs = 10000)
+{
+    HttpFetchOptions opts{};
+    opts.method           = L"GET";
+    opts.acceptHeader     = acceptHeader;
+    opts.followRedirects  = true;
+    opts.enableDecompress = (hOutputFile == INVALID_HANDLE_VALUE);
+    opts.timeoutMs        = timeoutMs;
+    HttpFetchResult r = WinHttpRequestInternal(fullUrl, opts, outMemoryBody, hOutputFile, onProgress);
+    if (!r.ok) {
+        outError = r.errorMessage;
+        return false;
+    }
+    return true;
+}
+
+std::wstring TrimWhitespaceW(std::wstring s) {
+    size_t start = 0;
+    while (start < s.size() && std::iswspace(s[start])) ++start;
+    size_t end = s.size();
+    while (end > start && std::iswspace(s[end - 1])) --end;
+    return s.substr(start, end - start);
+}
+
+std::wstring DecodeBasicXmlEntities(const std::wstring& in) {
+    std::wstring out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == L'&') {
+            if (in.compare(i, 5, L"&amp;") == 0) { out.push_back(L'&'); i += 4; continue; }
+            if (in.compare(i, 4, L"&lt;") == 0) { out.push_back(L'<'); i += 3; continue; }
+            if (in.compare(i, 4, L"&gt;") == 0) { out.push_back(L'>'); i += 3; continue; }
+            if (in.compare(i, 6, L"&quot;") == 0) { out.push_back(L'"'); i += 5; continue; }
+            if (in.compare(i, 6, L"&apos;") == 0) { out.push_back(L'\''); i += 5; continue; }
+            if (in.compare(i, 5, L"&#39;") == 0) { out.push_back(L'\''); i += 4; continue; }
+        }
+        out.push_back(in[i]);
+    }
+    return out;
+}
+
+std::wstring FormatNormalizedSemVer(const SaeotSemVer& sv) {
+    std::wstring out = std::to_wstring(sv.major) + L"." +
+                       std::to_wstring(sv.minor) + L"." +
+                       std::to_wstring(sv.patch);
+    if (sv.isPreRelease && !sv.preRelease.empty()) {
+        out += L"-" + sv.preRelease;
+    }
+    return out;
+}
+
+void ApplyUpdateAvailability(
+    const SaeotSemVer& bestVer,
+    const std::wstring& currentVersion,
+    SaeotUpdateChannel channel,
+    bool currentIsPreReleaseOverride,
+    UpdateCheckResult& outResult)
+{
+    outResult.updateAvailable = false;
+    outResult.isChannelSwitch = false;
+    SaeotSemVer curVer = ParseSemVer(currentVersion);
+    if (!curVer.valid || !bestVer.valid) return;
+
+    if (currentIsPreReleaseOverride) {
+        curVer.isPreRelease = true;
+    }
+    const int cmp = CompareSemVer(bestVer, curVer);
+    if (channel == kUpdateChannelRelease) {
+        // Release channel: strictly targets the latest stable Release.
+        // If currently running a Beta/pre-release build, ALWAYS allow installing
+        // the latest stable Release — even when the latest Release has a lower
+        // numeric version than the installed Beta (e.g., 1.8.1-beta.1 -> v1.8.0).
+        if (curVer.isPreRelease) {
+            outResult.updateAvailable = true;
+            outResult.isChannelSwitch = (cmp < 0);
+        } else {
+            outResult.updateAvailable = (cmp > 0);
+            outResult.isChannelSwitch = false;
+        }
+    } else {
+        // Beta channel: targets the single highest SemVer across BOTH Release & Beta.
+        outResult.updateAvailable = (cmp > 0);
+        outResult.isChannelSwitch = false;
+    }
+}
+
+struct AtomReleaseCandidate {
+    std::wstring tagName;
+    std::wstring publishedAt;
+    std::wstring releaseUrl;
+    SaeotSemVer  semVer{};
+    bool         isPreRelease = false;
+    bool         fromLatestStableHint = false;
+};
+
+std::string ExtractXmlTagInnerUtf8(const std::string& block, const char* tagName) {
+    const std::string openPrefix = std::string("<") + tagName;
+    size_t openPos = block.find(openPrefix);
+    while (openPos != std::string::npos) {
+        const size_t afterName = openPos + openPrefix.size();
+        if (afterName < block.size() &&
+            (block[afterName] == '>' || block[afterName] == ' ' || block[afterName] == '\t' ||
+             block[afterName] == '\r' || block[afterName] == '\n' || block[afterName] == '/')) {
+            size_t gt = block.find('>', afterName);
+            if (gt == std::string::npos) return {};
+            if (gt > afterName && block[gt - 1] == '/') return {}; // self-closing empty element
+            const std::string closeTag = std::string("</") + tagName + ">";
+            size_t closePos = block.find(closeTag, gt + 1);
+            if (closePos == std::string::npos) return {};
+            return block.substr(gt + 1, closePos - (gt + 1));
+        }
+        openPos = block.find(openPrefix, afterName);
+    }
+    return {};
+}
+
+std::string ExtractAtomLinkHrefUtf8(const std::string& entryBlock) {
+    size_t pos = 0;
+    while (true) {
+        size_t linkPos = entryBlock.find("<link", pos);
+        if (linkPos == std::string::npos) break;
+        size_t gt = entryBlock.find('>', linkPos);
+        if (gt == std::string::npos) break;
+        std::string tag = entryBlock.substr(linkPos, gt - linkPos + 1);
+        size_t hrefPos = tag.find("href=");
+        if (hrefPos != std::string::npos && hrefPos + 6 < tag.size()) {
+            char quote = tag[hrefPos + 5];
+            if (quote == '"' || quote == '\'') {
+                size_t valStart = hrefPos + 6;
+                size_t valEnd = tag.find(quote, valStart);
+                if (valEnd != std::string::npos) {
+                    return tag.substr(valStart, valEnd - valStart);
+                }
+            }
+        }
+        pos = gt + 1;
+    }
+    return {};
+}
+
+std::vector<AtomReleaseCandidate> CollectAtomCandidates(
+    const std::string& atomXmlUtf8,
+    const std::wstring& latestStableTagHint,
+    SaeotUpdateChannel channel)
+{
+    std::vector<AtomReleaseCandidate> rawEntries;
+
+    size_t cursor = 0;
+    while (cursor < atomXmlUtf8.size()) {
+        size_t entryStart = atomXmlUtf8.find("<entry", cursor);
+        if (entryStart == std::string::npos) break;
+        size_t entryOpenEnd = atomXmlUtf8.find('>', entryStart);
+        if (entryOpenEnd == std::string::npos) break;
+        size_t entryEnd = atomXmlUtf8.find("</entry>", entryOpenEnd + 1);
+        if (entryEnd == std::string::npos) break;
+
+        std::string block = atomXmlUtf8.substr(entryOpenEnd + 1, entryEnd - (entryOpenEnd + 1));
+        cursor = entryEnd + 8;
+
+        std::wstring href = DecodeBasicXmlEntities(TrimWhitespaceW(Utf8ToWide(ExtractAtomLinkHrefUtf8(block))));
+        std::wstring tag  = ExtractReleaseTagFromUrl(href);
+        if (tag.empty()) {
+            std::wstring title = DecodeBasicXmlEntities(TrimWhitespaceW(Utf8ToWide(ExtractXmlTagInnerUtf8(block, "title"))));
+            if (ParseSemVer(title).valid) {
+                tag = title;
+            }
+        }
+        if (tag.empty()) {
+            std::wstring idVal = DecodeBasicXmlEntities(TrimWhitespaceW(Utf8ToWide(ExtractXmlTagInnerUtf8(block, "id"))));
+            size_t sl = idVal.find_last_of(L'/');
+            if (sl != std::wstring::npos && sl + 1 < idVal.size()) {
+                std::wstring tail = idVal.substr(sl + 1);
+                if (ParseSemVer(tail).valid) tag = tail;
+            }
+        }
+        if (tag.empty()) continue;
+
+        SaeotSemVer sv = ParseSemVer(tag);
+        if (!sv.valid) continue;
+
+        std::wstring updated = TrimWhitespaceW(Utf8ToWide(ExtractXmlTagInnerUtf8(block, "updated")));
+        if (updated.size() >= 10) updated = updated.substr(0, 10);
+
+        AtomReleaseCandidate c{};
+        c.tagName      = tag;
+        c.publishedAt  = updated;
+        c.releaseUrl   = !href.empty() ? href : (std::wstring(kGitHubWebRepoBaseUrl) + L"/releases/tag/" + tag);
+        c.semVer       = sv;
+        c.isPreRelease = sv.isPreRelease;
+        rawEntries.push_back(std::move(c));
+    }
+
+    // Merge optional authoritative latest stable release hint from `/releases/latest` redirect.
+    const std::wstring cleanHint = TrimWhitespaceW(latestStableTagHint);
+    if (!cleanHint.empty()) {
+        SaeotSemVer hintSv = ParseSemVer(cleanHint);
+        if (hintSv.valid && !hintSv.isPreRelease) {
+            bool merged = false;
+            for (auto& e : rawEntries) {
+                if (_wcsicmp(e.tagName.c_str(), cleanHint.c_str()) == 0) {
+                    e.fromLatestStableHint = true;
+                    e.isPreRelease = false;
+                    e.semVer.isPreRelease = false;
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged) {
+                AtomReleaseCandidate c{};
+                c.tagName              = cleanHint;
+                c.releaseUrl           = std::wstring(kGitHubWebRepoBaseUrl) + L"/releases/tag/" + cleanHint;
+                c.semVer               = hintSv;
+                c.isPreRelease         = false;
+                c.fromLatestStableHint = true;
+                rawEntries.push_back(std::move(c));
+            }
+        }
+    }
+
+    // Filter by channel and deduplicate by case-insensitive tag name.
+    std::vector<AtomReleaseCandidate> filtered;
+    for (auto& c : rawEntries) {
+        if (channel == kUpdateChannelRelease && c.isPreRelease) {
+            continue;
+        }
+        bool dup = false;
+        for (auto& existing : filtered) {
+            if (_wcsicmp(existing.tagName.c_str(), c.tagName.c_str()) == 0) {
+                if (existing.publishedAt.empty() && !c.publishedAt.empty()) existing.publishedAt = c.publishedAt;
+                existing.fromLatestStableHint = existing.fromLatestStableHint || c.fromLatestStableHint;
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            filtered.push_back(std::move(c));
+        }
+    }
+
+    // Sort candidates:
+    //  - On Release channel: if GitHub's `/releases/latest` hint is present, keep it first (authoritative
+    //    server-side non-prerelease release, protecting against prereleases without '-' in tag name), then
+    //    remaining stable releases in descending SemVer order as asset-readiness fallbacks.
+    //  - On Beta channel: strictly descending SemVer across both Release and Beta!
+    std::sort(filtered.begin(), filtered.end(), [channel](const AtomReleaseCandidate& a, const AtomReleaseCandidate& b) {
+        if (channel == kUpdateChannelRelease && a.fromLatestStableHint != b.fromLatestStableHint) {
+            return a.fromLatestStableHint;
+        }
+        const int cmp = CompareSemVer(a.semVer, b.semVer);
+        if (cmp != 0) return cmp > 0;
+        return a.publishedAt > b.publishedAt;
+    });
+    return filtered;
 }
 
 bool IsSelfOrSaeotProcessName(const std::wstring& lowerName) noexcept {
@@ -643,6 +1069,56 @@ int CompareSemVer(const SaeotSemVer& a, const SaeotSemVer& b) noexcept {
     return 0;
 }
 
+std::wstring ExtractReleaseTagFromUrl(const std::wstring& url) {
+    static constexpr wchar_t kMarker[] = L"/releases/tag/";
+    const std::wstring lower = ToLowerW(url);
+    size_t pos = lower.find(kMarker);
+    if (pos == std::wstring::npos) return {};
+    size_t start = pos + (sizeof(kMarker) / sizeof(wchar_t) - 1);
+    size_t end = start;
+    while (end < url.size() && url[end] != L'?' && url[end] != L'#' && url[end] != L'/') {
+        ++end;
+    }
+    return TrimWhitespaceW(url.substr(start, end - start));
+}
+
+std::wstring FindSetupAssetInSha256Sums(const std::string& shaSumsText, const std::wstring& archTag) {
+    const std::wstring suffixLower = L"-win11-" + ToLowerW(archTag) + L"-setup.exe";
+    std::istringstream iss(shaSumsText);
+    std::string line;
+    while (std::getline(iss, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ' || line.back() == '\t')) {
+            line.pop_back();
+        }
+        size_t i = 0;
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+        if (i + 64 > line.size()) continue;
+
+        bool hexOk = true;
+        for (size_t k = 0; k < 64; ++k) {
+            if (!std::isxdigit(static_cast<unsigned char>(line[i + k]))) {
+                hexOk = false;
+                break;
+            }
+        }
+        if (!hexOk) continue;
+
+        size_t p = i + 64;
+        while (p < line.size() && (line[p] == ' ' || line[p] == '\t' || line[p] == '*')) ++p;
+        if (p >= line.size()) continue;
+
+        std::wstring fname = Utf8ToWide(line.substr(p));
+        size_t sl = fname.find_last_of(L"\\/");
+        if (sl != std::wstring::npos) fname = fname.substr(sl + 1);
+        std::wstring lower = ToLowerW(fname);
+        if (lower.size() >= suffixLower.size() &&
+            lower.compare(lower.size() - suffixLower.size(), suffixLower.size(), suffixLower) == 0) {
+            return fname;
+        }
+    }
+    return {};
+}
+
 bool ParseGitHubReleasesJson(
     const std::string& jsonUtf8,
     const std::wstring& currentVersion,
@@ -742,16 +1218,11 @@ bool ParseGitHubReleasesJson(
     outResult.ok                 = true;
     outResult.latestIsPreRelease = bestIsPre;
     outResult.latestTag          = bestRel->tagName;
-    outResult.latestVersion      = std::to_wstring(bestVer.major) + L"." +
-                                   std::to_wstring(bestVer.minor) + L"." +
-                                   std::to_wstring(bestVer.patch);
-    if (bestVer.isPreRelease && !bestVer.preRelease.empty()) {
-        outResult.latestVersion += L"-" + bestVer.preRelease;
-    }
-    outResult.publishedAt    = (bestRel->publishedAt.size() >= 10)
+    outResult.latestVersion      = FormatNormalizedSemVer(bestVer);
+    outResult.publishedAt        = (bestRel->publishedAt.size() >= 10)
         ? bestRel->publishedAt.substr(0, 10)
         : bestRel->publishedAt;
-    outResult.releaseUrl     = bestRel->htmlUrl;
+    outResult.releaseUrl         = bestRel->htmlUrl;
     if (bestSetupAsset) {
         outResult.setupAssetName   = bestSetupAsset->name;
         outResult.setupDownloadUrl = bestSetupAsset->downloadUrl;
@@ -761,35 +1232,59 @@ bool ParseGitHubReleasesJson(
         outResult.sha256SumsUrl = bestShaAsset->downloadUrl;
     }
 
-    SaeotSemVer curVer = ParseSemVer(currentVersion);
-    if (curVer.valid) {
-        if (currentIsPreReleaseOverride) {
-            curVer.isPreRelease = true;
-        }
-        const int cmp = CompareSemVer(bestVer, curVer);
-        if (channel == kUpdateChannelRelease) {
-            // Release channel: strictly targets the latest stable Release.
-            // If currently running a Beta/pre-release build, ALWAYS allow installing
-            // the latest stable Release — even when the latest Release has a lower
-            // numeric version than the installed Beta (e.g., 1.8.1-beta.1 -> v1.8.0).
-            if (curVer.isPreRelease) {
-                outResult.updateAvailable = true;
-                outResult.isChannelSwitch = (cmp < 0);
-            } else {
-                outResult.updateAvailable = (cmp > 0);
-                outResult.isChannelSwitch = false;
-            }
-        } else {
-            // Beta channel: targets the single highest SemVer across BOTH Release & Beta.
-            outResult.updateAvailable = (cmp > 0);
-            outResult.isChannelSwitch = false;
-        }
-    }
-
+    ApplyUpdateAvailability(bestVer, currentVersion, channel, currentIsPreReleaseOverride, outResult);
     return true;
 }
 
-void SaveCachedUpdateCheck(const UpdateCheckResult& result) {
+bool ParseGitHubReleasesAtomXml(
+    const std::string& atomXmlUtf8,
+    const std::wstring& latestStableTagHint,
+    const std::wstring& currentVersion,
+    const std::wstring& archTag,
+    UpdateCheckResult& outResult,
+    SaeotUpdateChannel channel,
+    bool currentIsPreReleaseOverride)
+{
+    outResult = {};
+    outResult.channel = channel;
+    outResult.currentVersion = currentVersion;
+
+    const bool hasAtomFeed = (atomXmlUtf8.find("<feed") != std::string::npos);
+    const std::wstring cleanHint = TrimWhitespaceW(latestStableTagHint);
+    if (!hasAtomFeed && cleanHint.empty()) {
+        outResult.errorMessage = L"Unexpected GitHub Releases Atom feed format";
+        return false;
+    }
+
+    const auto candidates = CollectAtomCandidates(atomXmlUtf8, cleanHint, channel);
+    if (candidates.empty()) {
+        outResult.ok = true;
+        outResult.updateAvailable = false;
+        return true;
+    }
+
+    const auto& best = candidates.front();
+    const std::wstring archLower = ToLowerW(archTag);
+    const std::wstring assetName = L"saeot-" + best.tagName + L"-win11-" + archLower + L"-setup.exe";
+    const std::wstring dlBase    = std::wstring(kGitHubWebRepoBaseUrl) + L"/releases/download/" + best.tagName + L"/";
+
+    outResult.ok                 = true;
+    outResult.latestIsPreRelease = best.isPreRelease;
+    outResult.latestTag          = best.tagName;
+    outResult.latestVersion      = FormatNormalizedSemVer(best.semVer);
+    outResult.publishedAt        = best.publishedAt;
+    outResult.releaseUrl         = best.releaseUrl;
+    outResult.setupAssetName     = assetName;
+    outResult.setupDownloadUrl   = dlBase + assetName;
+    outResult.sha256SumsUrl      = dlBase + L"SHA256SUMS.txt";
+
+    ApplyUpdateAvailability(best.semVer, currentVersion, channel, currentIsPreReleaseOverride, outResult);
+    return true;
+}
+
+namespace {
+
+void SaveCachedUpdateCheckInternal(const UpdateCheckResult& result, const std::wstring& etag, bool writeEtag) {
     if (!result.ok) return;
     ScopedNamedMutex lock(kMutexUpdateCacheName, 5000);
     const std::wstring path = GetUpdateCacheIniPath();
@@ -809,6 +1304,12 @@ void SaveCachedUpdateCheck(const UpdateCheckResult& result) {
         swprintf_s(numBuf, L"%llu", static_cast<unsigned long long>(nowSec));
         WritePrivateProfileStringW(sec.c_str(), L"CheckedUtcSec", numBuf, target.c_str());
         WritePrivateProfileStringW(sec.c_str(), L"CurrentVersion", result.currentVersion.c_str(), target.c_str());
+        WritePrivateProfileStringW(sec.c_str(), L"ArchTag", GetUpdaterArchTagW(), target.c_str());
+        if (writeEtag) {
+            // Prefix with `v:` so Windows GetPrivateProfileStringW never strips outer quotes from strong ETags ("...").
+            const std::wstring encodedEtag = etag.empty() ? std::wstring{} : (L"v:" + etag);
+            WritePrivateProfileStringW(sec.c_str(), L"ApiETag", encodedEtag.c_str(), target.c_str());
+        }
         WritePrivateProfileStringW(sec.c_str(), L"UpdateAvailable", result.updateAvailable ? L"1" : L"0", target.c_str());
         WritePrivateProfileStringW(sec.c_str(), L"IsChannelSwitch", result.isChannelSwitch ? L"1" : L"0", target.c_str());
         WritePrivateProfileStringW(sec.c_str(), L"LatestIsPreRelease", result.latestIsPreRelease ? L"1" : L"0", target.c_str());
@@ -831,6 +1332,202 @@ void SaveCachedUpdateCheck(const UpdateCheckResult& result) {
         DeleteFileW(tmpPath.c_str());
         writeAll(path);
     }
+}
+
+bool LoadCachedReleaseSnapshot(
+    SaeotUpdateChannel channel,
+    UpdateCheckResult& outResult,
+    std::wstring& outEtag)
+{
+    ScopedNamedMutex lock(kMutexUpdateCacheName, 5000);
+    outResult = {};
+    outResult.channel = channel;
+    outResult.currentVersion = kAppVersionW;
+    outEtag.clear();
+
+    const std::wstring path = GetUpdateCacheIniPath();
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+
+    const std::wstring sec = (channel == kUpdateChannelBeta) ? L"Channel_beta" : L"Channel_release";
+    auto readStr = [&](const wchar_t* key) -> std::wstring {
+        wchar_t buf[1024]{};
+        DWORD n = GetPrivateProfileStringW(sec.c_str(), key, L"", buf, _countof(buf), path.c_str());
+        return std::wstring(buf, n);
+    };
+
+    const std::wstring cachedArch = readStr(L"ArchTag");
+    if (!cachedArch.empty() && _wcsicmp(cachedArch.c_str(), GetUpdaterArchTagW()) != 0) {
+        return false;
+    }
+
+    outEtag = readStr(L"ApiETag");
+    if (outEtag.empty()) return false;
+    if (outEtag.size() >= 2 && outEtag[0] == L'v' && outEtag[1] == L':') {
+        outEtag = outEtag.substr(2);
+    } else if (outEtag.find(L'"') == std::wstring::npos) {
+        // Backward compatibility if an older INI entry had its outer quotes stripped by GetPrivateProfileStringW
+        outEtag = L"\"" + outEtag + L"\"";
+    }
+    if (outEtag.empty()) return false;
+
+    outResult.ok                 = true;
+    outResult.latestIsPreRelease = (GetPrivateProfileIntW(sec.c_str(), L"LatestIsPreRelease", 0, path.c_str()) != 0);
+    outResult.latestTag          = readStr(L"LatestTag");
+    outResult.latestVersion      = readStr(L"LatestVersion");
+    outResult.publishedAt        = readStr(L"PublishedAt");
+    outResult.releaseUrl         = readStr(L"ReleaseUrl");
+    outResult.setupAssetName     = readStr(L"SetupAssetName");
+    outResult.setupDownloadUrl   = readStr(L"SetupDownloadUrl");
+    const std::wstring szStr     = readStr(L"SetupSizeBytes");
+    outResult.setupSizeBytes     = szStr.empty() ? 0ULL : _wcstoui64(szStr.c_str(), nullptr, 10);
+    outResult.sha256SumsUrl      = readStr(L"Sha256SumsUrl");
+    return true;
+}
+
+// Zero-rate-limit GitHub Web fallback using `github.com` endpoints (NEVER hits `api.github.com` 60/hr limit):
+//  1. HEAD https://github.com/sky923/saeot/releases/latest (no redirect -> authoritative latest stable tag)
+//  2. GET  https://github.com/sky923/saeot/releases.atom   (7.5 KB XML feed with both Release & Beta tags + dates)
+//  3. GET  https://github.com/sky923/saeot/releases/download/<tag>/SHA256SUMS.txt + HEAD on setup .exe for exact size
+bool CheckViaGitHubWebFallback(
+    SaeotUpdateChannel channel,
+    const std::wstring& archTag,
+    DWORD timeoutMs,
+    UpdateCheckResult& outResult,
+    std::wstring& outFallbackError)
+{
+    outResult = {};
+    outResult.channel = channel;
+    outResult.currentVersion = kAppVersionW;
+    outFallbackError.clear();
+
+    const DWORD subTimeout = std::max<DWORD>(2000u, std::min<DWORD>(timeoutMs, 10000u));
+
+    // 1. Authoritative latest stable Release tag via redirect Location (0 body bytes, zero rate limit).
+    std::wstring latestStableHint;
+    {
+        HttpFetchOptions headLatest{};
+        headLatest.method           = L"HEAD";
+        headLatest.acceptHeader     = L"*/*";
+        headLatest.followRedirects  = false;
+        headLatest.enableDecompress = false;
+        headLatest.timeoutMs        = subTimeout;
+        HttpFetchResult r = WinHttpRequestInternal(kGitHubLatestWebUrl, headLatest);
+        if (r.ok && !r.locationHeader.empty()) {
+            latestStableHint = ExtractReleaseTagFromUrl(r.locationHeader);
+        }
+    }
+
+    // 2. Fetch releases.atom feed (~7.5 KB uncompressed / ~2 KB gzip, zero rate limit).
+    std::string atomXml;
+    HttpFetchOptions atomOpts{};
+    atomOpts.method           = L"GET";
+    atomOpts.acceptHeader     = L"application/atom+xml, application/xml, text/xml";
+    atomOpts.followRedirects  = true;
+    atomOpts.enableDecompress = true;
+    atomOpts.timeoutMs        = subTimeout;
+    HttpFetchResult atomRes = WinHttpRequestInternal(kGitHubReleasesAtomUrl, atomOpts, &atomXml);
+
+    if (!atomRes.ok && latestStableHint.empty()) {
+        outFallbackError = atomRes.errorMessage;
+        return false;
+    }
+
+    const auto candidates = CollectAtomCandidates(atomRes.ok ? atomXml : std::string{}, latestStableHint, channel);
+    if (candidates.empty()) {
+        outResult.ok = true;
+        outResult.updateAvailable = false;
+        return true;
+    }
+
+    // 3. Resolve & verify the installer asset + exact Content-Length for the highest ready candidate
+    //    (checking up to top 3 candidates so a brand-new tag mid-CI-build gracefully falls back to the latest ready release).
+    const std::wstring archLower = ToLowerW(archTag);
+    const size_t maxProbe = std::min<size_t>(candidates.size(), 3u);
+    const AtomReleaseCandidate* chosen = &candidates.front();
+    std::wstring chosenAssetName;
+    std::wstring chosenDownloadUrl;
+    std::wstring chosenShaUrl;
+    uint64_t     chosenSizeBytes = 0;
+
+    for (size_t idx = 0; idx < maxProbe; ++idx) {
+        const auto& cand = candidates[idx];
+        const std::wstring dlBase = std::wstring(kGitHubWebRepoBaseUrl) + L"/releases/download/" + cand.tagName + L"/";
+        const std::wstring sumsUrl = dlBase + L"SHA256SUMS.txt";
+
+        std::string sumsText;
+        HttpFetchOptions sumsOpts{};
+        sumsOpts.method           = L"GET";
+        sumsOpts.acceptHeader     = L"text/plain, */*";
+        sumsOpts.followRedirects  = true;
+        sumsOpts.enableDecompress = true;
+        sumsOpts.timeoutMs        = subTimeout;
+        HttpFetchResult sumsRes = WinHttpRequestInternal(sumsUrl, sumsOpts, &sumsText);
+
+        std::wstring assetName;
+        std::wstring shaUrl;
+        bool confirmedBySums = false;
+        if (sumsRes.ok && !sumsText.empty()) {
+            assetName = FindSetupAssetInSha256Sums(sumsText, archTag);
+            if (!assetName.empty()) {
+                shaUrl = sumsUrl;
+                confirmedBySums = true;
+            }
+        }
+        if (assetName.empty()) {
+            assetName = L"saeot-" + cand.tagName + L"-win11-" + archLower + L"-setup.exe";
+        }
+        const std::wstring downloadUrl = dlBase + assetName;
+
+        // Lightweight HEAD to verify the setup asset is live (not 404) & read exact Content-Length.
+        HttpFetchOptions headSetup{};
+        headSetup.method           = L"HEAD";
+        headSetup.acceptHeader     = L"*/*";
+        headSetup.followRedirects  = true;
+        headSetup.enableDecompress = false;
+        headSetup.timeoutMs        = subTimeout;
+        HttpFetchResult headRes = WinHttpRequestInternal(downloadUrl, headSetup);
+
+        if (headRes.ok) {
+            chosen            = &cand;
+            chosenAssetName   = assetName;
+            chosenDownloadUrl = downloadUrl;
+            chosenShaUrl      = shaUrl;
+            chosenSizeBytes   = headRes.contentLength;
+            break;
+        }
+        if (confirmedBySums && headRes.statusCode != 404u) {
+            // SHA256SUMS.txt confirmed this asset exists on this release; HEAD failed transiently (not 404).
+            chosen            = &cand;
+            chosenAssetName   = assetName;
+            chosenDownloadUrl = downloadUrl;
+            chosenShaUrl      = shaUrl;
+            chosenSizeBytes   = 0;
+            break;
+        }
+        // Otherwise asset is 404 (still building in CI) -> probe next candidate!
+    }
+
+    outResult.ok                 = true;
+    outResult.latestIsPreRelease = chosen->isPreRelease;
+    outResult.latestTag          = chosen->tagName;
+    outResult.latestVersion      = FormatNormalizedSemVer(chosen->semVer);
+    outResult.publishedAt        = chosen->publishedAt;
+    outResult.releaseUrl         = chosen->releaseUrl;
+    outResult.setupAssetName     = chosenAssetName;
+    outResult.setupDownloadUrl   = chosenDownloadUrl;
+    outResult.setupSizeBytes     = chosenSizeBytes;
+    outResult.sha256SumsUrl      = chosenShaUrl;
+
+    ApplyUpdateAvailability(chosen->semVer, kAppVersionW, channel, kAppIsBetaBuild, outResult);
+    return true;
+}
+
+} // namespace
+
+void SaveCachedUpdateCheck(const UpdateCheckResult& result) {
+    SaveCachedUpdateCheckInternal(result, L"", /*writeEtag=*/false);
 }
 
 bool LoadCachedUpdateCheck(
@@ -868,6 +1565,11 @@ bool LoadCachedUpdateCheck(
         return false; // Installed version changed since cache was written
     }
 
+    const std::wstring cachedArch = readStr(L"ArchTag");
+    if (!cachedArch.empty() && _wcsicmp(cachedArch.c_str(), GetUpdaterArchTagW()) != 0) {
+        return false; // Architecture changed since cache was written
+    }
+
     outResult.ok                 = true;
     outResult.updateAvailable    = (GetPrivateProfileIntW(sec.c_str(), L"UpdateAvailable", 0, path.c_str()) != 0);
     outResult.isChannelSwitch    = (GetPrivateProfileIntW(sec.c_str(), L"IsChannelSwitch", 0, path.c_str()) != 0);
@@ -896,17 +1598,85 @@ UpdateCheckResult CheckForLatestRelease(SaeotUpdateChannel channel, DWORD timeou
     res.channel = channel;
     res.currentVersion = kAppVersionW;
 
+    const std::wstring archTag = GetUpdaterArchTagW();
+
+    // Load any persisted ETag + release snapshot for zero-quota conditional `304 Not Modified` requests.
+    UpdateCheckResult cachedSnap{};
+    std::wstring cachedEtag;
+    const bool hasCachedSnap = LoadCachedReleaseSnapshot(channel, cachedSnap, cachedEtag);
+
+    HttpFetchOptions apiOpts{};
+    apiOpts.method           = L"GET";
+    apiOpts.acceptHeader     = L"application/vnd.github+json";
+    apiOpts.extraHeaders     = L"X-GitHub-Api-Version: 2022-11-28\r\n";
+    if (hasCachedSnap && !cachedEtag.empty()) {
+        apiOpts.extraHeaders += L"If-None-Match: " + cachedEtag + L"\r\n";
+    }
+    apiOpts.followRedirects  = true;
+    apiOpts.enableDecompress = true;
+    apiOpts.timeoutMs        = timeoutMs;
+
     std::string body;
-    std::wstring err;
-    std::wstring url = std::wstring(L"https://") + kGitHubApiHost + kGitHubReleasesUri;
-    if (!WinHttpGetInternal(url, L"application/vnd.github+json", &body, INVALID_HANDLE_VALUE, err, nullptr, timeoutMs)) {
-        res.ok = false;
-        res.errorMessage = err;
-        return res;
+    const std::wstring apiUrl = std::wstring(L"https://") + kGitHubApiHost + kGitHubReleasesUri;
+    HttpFetchResult apiHttp = WinHttpRequestInternal(apiUrl, apiOpts, &body);
+
+    // 1. Fast zero-rate-limit path: GitHub REST API returned HTTP 304 Not Modified!
+    if (apiHttp.ok && apiHttp.notModified && hasCachedSnap) {
+        cachedSnap.currentVersion = kAppVersionW;
+        if (!cachedSnap.latestTag.empty()) {
+            SaeotSemVer bestSv = ParseSemVer(cachedSnap.latestTag);
+            bestSv.isPreRelease = cachedSnap.latestIsPreRelease || bestSv.isPreRelease;
+            ApplyUpdateAvailability(bestSv, kAppVersionW, channel, kAppIsBetaBuild, cachedSnap);
+        } else {
+            cachedSnap.updateAvailable = false;
+            cachedSnap.isChannelSwitch = false;
+        }
+        SaveCachedUpdateCheckInternal(cachedSnap, apiHttp.etag.empty() ? cachedEtag : apiHttp.etag, /*writeEtag=*/true);
+        return cachedSnap;
     }
 
-    if (ParseGitHubReleasesJson(body, kAppVersionW, GetUpdaterArchTagW(), res, channel, kAppIsBetaBuild) && res.ok) {
-        SaveCachedUpdateCheck(res);
+    // 2. Primary GitHub REST API JSON path.
+    std::wstring apiErr = apiHttp.errorMessage;
+    if (apiHttp.ok) {
+        if (ParseGitHubReleasesJson(body, kAppVersionW, archTag, res, channel, kAppIsBetaBuild) && res.ok) {
+            // Guard against pagination gap: if Release channel saw 25+ consecutive betas with no stable release
+            // on page 1, check the authoritative `/releases/latest` web fallback before concluding none exists.
+            if (channel == kUpdateChannelRelease && res.latestTag.empty()) {
+                UpdateCheckResult webRes{};
+                std::wstring webErr;
+                if (CheckViaGitHubWebFallback(channel, archTag, timeoutMs, webRes, webErr) &&
+                    webRes.ok && !webRes.latestTag.empty()) {
+                    SaveCachedUpdateCheckInternal(webRes, apiHttp.etag, /*writeEtag=*/!apiHttp.etag.empty());
+                    return webRes;
+                }
+            }
+            SaveCachedUpdateCheckInternal(res, apiHttp.etag, /*writeEtag=*/!apiHttp.etag.empty());
+            return res;
+        }
+        apiErr = res.errorMessage.empty() ? L"Failed parsing GitHub API response" : res.errorMessage;
+    }
+
+    // 3. Automatic zero-rate-limit GitHub Web Fallback (`releases/latest` + `releases.atom` + `SHA256SUMS.txt` + `HEAD`).
+    //    Guarantees update checks succeed even under `HTTP 403`/`429` unauthenticated IP rate limits,
+    //    API outages, or oversized JSON timeouts.
+    UpdateCheckResult webRes{};
+    std::wstring webErr;
+    if (CheckViaGitHubWebFallback(channel, archTag, timeoutMs, webRes, webErr) && webRes.ok) {
+        SaveCachedUpdateCheckInternal(webRes, L"", /*writeEtag=*/false);
+        return webRes;
+    }
+
+    res = {};
+    res.ok = false;
+    res.channel = channel;
+    res.currentVersion = kAppVersionW;
+    if (apiHttp.statusCode == 403u || apiHttp.statusCode == 429u) {
+        res.errorMessage = L"GitHub API rate limit (HTTP " + std::to_wstring(apiHttp.statusCode) +
+                           L"); web fallback also failed: " + (webErr.empty() ? apiErr : webErr);
+    } else if (!webErr.empty() && webErr != apiErr) {
+        res.errorMessage = apiErr + L" (fallback: " + webErr + L")";
+    } else {
+        res.errorMessage = apiErr.empty() ? webErr : apiErr;
     }
     return res;
 }

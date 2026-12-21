@@ -2007,3 +2007,28 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **163/163 PASS, 0 FAILED** (`⌥` 단축키 라벨 및 `ComputeSubwordDeleteRange` Backspace/Delete 회귀 테스트 포함) |
 | **WinUI 3 v2.0.1 스크린샷 육안 검증 (`--standalone-preview --demo-showcase`)** | 좌측 사이드바 `macOS 키 입력 지원 [실험적]`, 94종 특수문자 타일 `⌥+\`` / `⌥+1` / `⌥+2` 기호 표시 및 서브워드 `Backspace / Delete` 안내 문구 무결점 확인 |
+
+---
+
+## 86. v2.0.2 업데이트 확인 실패(`HTTP 403` 레이트 리밋 · 대용량 페이로드 · 중복 호출) 근본 해결 (`2026-12-22`)
+
+### 86.1 원인 분석
+- **GitHub REST API 비인증 IP 제한 (`HTTP 403`)**: `api.github.com`은 동일 공인 IP 기준 시간당 60회 제한이 있으며, 트레이 자동 확인·설정 창·CLI·공유 NAT/회사망에서 소진되면 즉시 `HTTP 403`으로 업데이트 확인이 실패함.
+- **비압축 대용량 페이로드 (`per_page=100`, ~1 MB) + 짧은 타임아웃**: 76개 릴리스가 누적되며 응답이 ~963 KB까지 커졌으나 WinHTTP 압축(`gzip`)과 조건부 캐시(`ETag` / `304 Not Modified`)가 미적용되어 전송 지연·타임아웃 및 쿼터 소모가 가중됨.
+- **UI 채널 변경 시 중복 동시 호출**: `MainWindow::OnUpdateChannelChanged`가 `ActionChangeUpdateChannel`과 `StartUpdateCheck`를 연속 호출하며 캐시까지 삭제해 동일 시점에 API를 2회씩 소모함.
+
+### 86.2 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **무제한 GitHub 웹 폴백 (`releases/latest` + `releases.atom` + `SHA256SUMS.txt` + `HEAD`)** | `api.github.com`이 `HTTP 403`/`429`·타임아웃·네트워크 오류 등으로 실패하거나 `per_page=25` 내 정식 릴리스가 밀린 경우, 레이트 리밋이 없는 `github.com/sky923/saeot/releases/latest`(`HEAD` 302 리다이렉트)·`releases.atom`(~7.5 KB XML)·`SHA256SUMS.txt`·설치 파일 `HEAD`(`Content-Length`) 경로로 자동 폴백하여 정식/베타 채널 모두 100% 동일하게 조회 (`v1.12.x → v2.0.x` 포함) | `src/common/saeot_updater.h`, `src/common/saeot_updater.cpp` |
+| **ETag 조건부 캐시(`304 Not Modified`, 본문 0바이트) · gzip 압축 · TLS 1.2/1.3 & 프록시 폴백** | `per_page=25` 축소 + `WINHTTP_DECOMPRESSION_FLAG_ALL` 적용으로 트래픽 ~40배 절감, `update_cache.ini`에 채널·아키텍처별 `ApiETag`(`v:` 접두사로 INI 따옴표 보존) 저장 및 `If-None-Match` 전송으로 변경 없을 시 `304 Not Modified` 즉시 응답, Windows 10/11 TLS 1.2/1.3 명시 활성화 및 WPAD/PAC 자동 프록시 실패 시 직결 재시도, JSON UTF-16 서로게이트 이스케이프 디코딩 보강 | `src/common/saeot_updater.cpp`, `src/cli/main.cpp` |
+| **UI 채널 전환 중복 API 호출 제거** | `ActionChangeUpdateChannel(ch, triggerAsyncCheck)` 옵션 추가 및 채널별 ETag 캐시 보존으로 `OnUpdateChannelChanged`에서 중복 요청 차단 | `src/ui/TrayBackend.h`, `src/ui/TrayBackend.cpp`, `src/ui/MainWindow.xaml.cpp` |
+| **단위 테스트 확장 및 버전 업 (`v2.0.2`)** | `v1.12.0-beta.2 → v2.0.x` 메이저 버전 업, JSON 서로게이트, URL 태그 추출, `SHA256SUMS.txt` 아키텍처 매칭, Atom XML + `/releases/latest` 힌트(베타 10건 초과 윈도우 포함) 회귀 테스트 추가 및 `v2.0.2` 문서·IO 갱신 | `tests/saeot_tests.cpp`, `CMakeLists.txt`, `src/common/saeot_shared.h`, `src/ui/SaeotWinUI.vcxproj`, `scripts/build.ps1`, `src/**/*.rc`, `docs-site/*` |
+
+### 86.3 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **164/164 PASS, 0 FAILED** (`v1.12 → v2.0` 메이저 업그레이드, JSON 서로게이트, URL 태그/`SHA256SUMS.txt` 파서, Atom XML + `/releases/latest` 웹 폴백 포함) |
+| **라이브 `saeot_cli.exe update` 실측 (`ETag` `304` + 웹 폴백)** | `ApiETag` 따옴표 보존으로 `If-None-Match` → `HTTP 304 Not Modified`(본문 0바이트) 정상 응답 확인 및 `api.github.com` 403/429 시 무제한 `github.com` 웹 폴백(`releases/latest`·`releases.atom`·`SHA256SUMS.txt`·`HEAD`) 엔드포인트 정상 검증 |
