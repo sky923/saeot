@@ -68,6 +68,13 @@ SaeotSemVer ParseSemVer(const std::wstring& verStr) noexcept;
 // For identical (major, minor, patch), stable release > prerelease.
 int CompareSemVer(const SaeotSemVer& a, const SaeotSemVer& b) noexcept;
 
+// Pure helper: extracts release tag from a GitHub release URL or redirect Location
+// (e.g. "https://github.com/sky923/saeot/releases/tag/v2.0.1" -> "v2.0.1").
+std::wstring ExtractReleaseTagFromUrl(const std::wstring& url);
+
+// Pure helper: finds the installer asset filename matching "-win11-<arch>-setup.exe" in SHA256SUMS.txt.
+std::wstring FindSetupAssetInSha256Sums(const std::string& shaSumsText, const std::wstring& archTag);
+
 // Pure offline parser for GitHub `/repos/sky923/saeot/releases` JSON array.
 // Channel filtering & comparison rules:
 //  - kUpdateChannelRelease: ONLY non-draft, stable (non-prerelease) releases are candidates.
@@ -80,6 +87,17 @@ int CompareSemVer(const SaeotSemVer& a, const SaeotSemVer& b) noexcept;
 //        highest SemVer across both channels; sets `updateAvailable = (latest > current)`.
 bool ParseGitHubReleasesJson(
     const std::string& jsonUtf8,
+    const std::wstring& currentVersion,
+    const std::wstring& archTag,
+    UpdateCheckResult& outResult,
+    SaeotUpdateChannel channel = kUpdateChannelRelease,
+    bool currentIsPreReleaseOverride = false);
+
+// Pure offline parser for GitHub's zero-rate-limit Atom feed (`https://github.com/sky923/saeot/releases.atom`)
+// combined with an optional authoritative stable tag hint from `https://github.com/sky923/saeot/releases/latest`.
+bool ParseGitHubReleasesAtomXml(
+    const std::string& atomXmlUtf8,
+    const std::wstring& latestStableTagHint,
     const std::wstring& currentVersion,
     const std::wstring& archTag,
     UpdateCheckResult& outResult,
@@ -106,7 +124,7 @@ void ClearCachedUpdateCheck();
 UpdateCheckResult CheckForUpdateCachedOrQuick(
     SaeotUpdateChannel channel,
     uint64_t maxAgeSeconds = 900,
-    DWORD quickTimeoutMs = 1500);
+    DWORD quickTimeoutMs = 3000);
 
 // Pure helper: extracts lowercase 64-hex SHA-256 digest for `assetFileName` from SHA256SUMS.txt text.
 std::wstring ExtractSha256ForAsset(const std::string& shaSumsText, const std::wstring& assetFileName);

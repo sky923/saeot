@@ -198,7 +198,7 @@ void ActionChangeUiTheme(const std::wstring& themeKey);
 void ActionChangeChromiumBoost(SaeotChromiumBoostMode mode);
 void ActionChangeApplyToTray(bool enabled);
 void ActionChangeTraceLog(bool enabled);
-void ActionChangeUpdateChannel(SaeotUpdateChannel channel);
+void ActionChangeUpdateChannel(SaeotUpdateChannel channel, bool triggerAsyncCheck = true);
 
 // Data queries & utilities
 void RefreshEbdtMirrorStatus(bool ensureCached, bool forceRebuild = false);

@@ -66,8 +66,8 @@ void PrintPrivilegeBanner() {
 void PrintCliUpdateBannerIfAvailable(bool forceLive = false) {
     const SaeotUpdateChannel ch = LoadUpdateChannelFromIni();
     UpdateCheckResult res = forceLive
-        ? CheckForLatestRelease(ch, 2500)
-        : CheckForUpdateCachedOrQuick(ch, 900, 1500);
+        ? CheckForLatestRelease(ch, 4000)
+        : CheckForUpdateCachedOrQuick(ch, 900, 3000);
     if (res.ok && res.updateAvailable && !res.latestTag.empty()) {
         std::wstring chShort = i18n::Tr(ch == kUpdateChannelBeta ? "channel.short.beta" : "channel.short.release");
         std::wstring relKind = i18n::Tr(res.latestIsPreRelease ? "channel.kind.beta" : "channel.kind.release");

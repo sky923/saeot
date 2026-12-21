@@ -2298,8 +2298,8 @@ void MainWindow::OnUpdateChannelChanged(IInspectable const&, SelectionChangedEve
     const SaeotUpdateChannel ch = (idx == 1) ? kUpdateChannelBeta : kUpdateChannelRelease;
     if (ch == Backend().generalSettings.updateChannel) return;
 
-    ActionChangeUpdateChannel(ch);
-    // Reset phase/cooldown & immediately recheck on the newly selected channel
+    ActionChangeUpdateChannel(ch, /*triggerAsyncCheck=*/false);
+    // Reset phase/cooldown & immediately recheck ONCE on the newly selected channel
     m_updPhase = UpdateDialogPhase::Idle;
     m_updLastCheckDoneTick = 0;
     StartUpdateCheck(/*isInitial=*/true);

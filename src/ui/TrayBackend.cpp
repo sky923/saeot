@@ -1735,14 +1735,19 @@ void ActionChangeTraceLog(bool enabled) {
     }
 }
 
-void ActionChangeUpdateChannel(SaeotUpdateChannel channel) {
+void ActionChangeUpdateChannel(SaeotUpdateChannel channel, bool triggerAsyncCheck) {
     g_be.generalSettings.updateChannel = channel;
     SaveUpdateChannelToIni(channel);
-    ClearCachedUpdateCheck();
+    {
+        std::lock_guard<std::mutex> lock(g_be.updateMutex);
+        g_be.hasCachedUpdate = false;
+    }
     if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
         InterlockedIncrement(&g_be.shared.Get()->generation);
     }
-    TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, /*forceCheck=*/true);
+    if (triggerAsyncCheck) {
+        TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, /*forceCheck=*/true);
+    }
     if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
 }
 
