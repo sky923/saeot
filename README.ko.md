@@ -51,10 +51,20 @@ flowchart LR
 |---|---|
 | **전 아키텍처 네이티브** | **Windows 10 (1809+ / 22H2) · Windows 11** `x64` · `x86`(MinHook) · `ARM64`(자체 인라인 트램펄린) `/MT` 정적 빌드, 외부 DLL 의존성 **0개** |
 | **전 계층 렌더링** | GDI(`ExtTextOut`/`GetGlyphOutline`/`XFORM`, 8K `16384×2048` 와이드 행 지원), Uniscribe(`ScriptTextOut` `fNoGlyphIndex` 준수), DirectWrite(`dwrite`/`DWriteCore`/`BitmapRenderTarget`), Direct2D 1.1+, GDI+, 가시 `conhost.exe`(`cmd`/`pwsh`), 시스템 폰트 설치 프로그레스 창(선별 `dllhost.exe`), 레거시 Win32 타이틀바(100%~600% DPI · 11종 창 스타일 0px 정렬), 설정 창·트레이 자체 렌더링(`ApplyToTray`) |
-| **시스템 전역 폰트 교체** | `C:\Windows\Fonts` 무수정으로 WinUI 3 **폰트 교체** 우선순위 3탭(**1순위 폰트군 별 대체 규칙 > 2순위 윈도우 UI 시스템 폰트 교체 > 3순위 공통 스타일 대표 폰트 교체**)·`saeot_cli fontsub` 제공. **3개 티어 전체**의 실시간 유니코드 `cmap` 누락 문자 영역(한·중·일 C/J/K 및 주요 영역) 분석, 항목별 시스템 UI 기본 폰트 폴백(기본 켜짐) 및 누락 영역별 지원 폰트 필터링 보완 지정, **규칙·영역 폴백 간 무한 순환 자동 경고 및 렌더링 시 차단**, 등록(초록)/미등록·순환 차단(붉은색) 시각 구분 지원 |
+| **시스템 전역 폰트 교체** | `C:\Windows\Fonts` 무수정으로 WinUI 3 **폰트 교체** 크롬 스타일 연결형 3탭(탭별 독립 활성화 체크박스 · **1순위 폰트군 별 대체 규칙 > 2순위 윈도우 UI 시스템 폰트 교체 > 3순위 공통 스타일 대표 폰트 교체**)·`saeot_cli fontsub` 제공. **3개 티어 전체**의 실시간 유니코드 `cmap` 누락 문자 영역(한·중·일 C/J/K 및 주요 영역) 분석, 항목별 시스템 UI 기본 폰트 폴백(기본 켜짐) 및 누락 영역별 지원 폰트 필터링 보완 지정, **규칙·영역 폴백 간 무한 순환 자동 경고 및 렌더링 시 차단**, 등록(초록)/미등록·순환 차단(붉은색) 시각 구분 지원 |
+| **macOS 키 입력 방식 지원 *(실험적 기능)*** | WinUI 3 **macOS 키 입력 방식 지원** 크롬 스타일 2탭·트레이 토글·`saeot_cli macinput`으로 ① **macOS Option/Option+Shift 94종 특수문자 단축키**(한/영 무관 물리 스캔코드 · 데드키 5종 1타 즉시 출력 · 항목별 비활성화 시 원본 키 유지 · 예외 앱 관리) 및 ② **macOS식 서브워드(`CamelCase`+약어+숫자+공백+기호) 커서 이동**(기본 꺼짐 · UIA 불가 시 `Ctrl+←/→` 폴백 또는 원본 입력 수용 선택 · 예외 앱 관리) 제공. 한국어 103/106키 자동 감지(`왼쪽 Alt`) / 표준 키보드(`양쪽 Alt`), 트리거 홀드 연속 입력 지원, 비활성 또는 안티치트·보호 게임 실행 시 `WH_KEYBOARD_LL` 즉시 완전 해제 |
 | **플랫폼 기호 · 심볼 · 래스터 · 컬러 이모지** | **내장 `"Saeot Symbols"` 벡터 TrueType 폴백(애플 로고 ``/`U+F8FF`/`U+F302`/`U+F179`/`U+E711`/`U+F0035`, 애플 키보드 기호 28종 `⌘⌥⌃⇧⇪⌫⌦⎋⏎⏻…`, 닌텐도 Switch/DS/3DS 버튼 66종 `U+E000–E124`, 리눅스 턱스 펭귄 `U+F17C`/`U+F31A`/`U+E712`/`U+F033D` — 새옷 활성화 중에만 표시되며 `C:\Windows\Fonts` 무수정·비활성 시 즉시 원복)** 및 `COLRv1`/`COLRv0`/`sbix`/`CBDT` 풀컬러 이모지(**폰트 교체 활성화·누락 영역 시스템 기본 폴백/미허용·보완 폰트 지정 상태에서도 레거시 타이틀바·GDI/Uniscribe·DirectWrite 전반에서 항상 정상 표시 보장**), `SYMBOL_CHARSET`(`Webdings`/`Wingdings`/`Symbol`/`Marlett`) FreeType 렌더링, **`Raster Fonts`(`Terminal`) 하이브리드 비영어권·이모지 렌더링**, 문자셋별 다국어 폴백 |
 | **픽셀 · EBDT · 한자 보강 · 다크모드 · 업데이트 채널** | 그레이스케일·LCD(RGB/BGR)·Aliased 1-bit, 힌팅(`없음`/`약하게`/`표준`), 서브픽셀(`1`/`2`/`4`/`8`), EBDT 내장 비트맵 무시 및 Chrome·Edge CIG용 온디맨드 `gasp` 무힌팅 + 선택적 **한자 전용 `glyf` 광학 획 보강** 미러(`chromium-boost <off\|hanja\|all>`, 기본 `off`), 시스템 다크모드(`auto`/`light`/`dark`), 저해상도/고배율 작업영역 자동 피팅, **채널별 GitHub 릴리즈 업데이터(`release` 안정 전용 기본 / `beta` 최신 통합)** · 트레이 조건부 메뉴 · 설정/CLI 업데이트 알림 |
 | **진단 · 안전장치** | `LastErrorGuard` 전역 `GetLastError()` 보존, 커널 샌드박스(`CIG`/`Win32kLockdown`/`Untrusted`/PPL) · 안티치트(BattlEye/EAC/Vanguard 런처·폴더·부모 계보) 3중 격리 및 일시 정지 프로세스 가드, SEH 서킷 브레이커, 분리형 오류 로그(`saeot_errors.jsonl`) + 전용 EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` 0.001초 복구 |
+
+### WinUI 3 실시간 설정 창 (v2.0.0)
+
+<p align="center">
+  <img src="docs-site/assets/settings-ko.png" alt="새옷 v2.0.0 WinUI 3 설정 창 — 렌더링 및 실시간 미리보기" width="840" />
+</p>
+<p align="center">
+  <img src="docs-site/assets/macinput-ko.png" alt="새옷 v2.0.0 WinUI 3 — macOS 키 입력 방식 지원 (실험적 기능)" width="840" />
+</p>
 
 ---
 
@@ -62,15 +72,15 @@ flowchart LR
 
 ### 1) 관리자 시스템 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v1.11.5-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v2.0.0-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
 
 | 설치 방식 | 명령 / 동작 | 특징 |
 |---|---|---|
 | **대화형 설치** | `saeot-*-setup.exe` 실행 | 관리자 권한(UAC) 자동 요청 · **사용자 약관 동의 페이지** · 설치 경로 지정(기본 `C:\Program Files\saeot`) · 자동 시작 등록 |
 | **조용한 설치** | `saeot-*-setup.exe /S` | 클릭 없이 자동 설치 진행 (**사용자 약관 자동 동의 + 화면 표시**) |
 | **경로 지정 + 조용한 설치** | `saeot-*-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 경로에 설치 후 `HKLM\SOFTWARE\saeot` 공식 설치 경로 등록(설정 창에서 정상 설치 여부 표시) |
-| **완전 제거 (설정 삭제 여부 선택 / 생략)** | `saeot_setup.exe /UNINSTALL` *(`/DELETE-SETTINGS` \| `/KEEP-SETTINGS`)* · `saeot_cli uninstall` *(`--delete-settings` \| `--keep-settings`)* | 대화형 제거 시 **사용자 설정·로그(`saeot.ini`, `font_sub.ini`, `logs`) 동시 삭제 여부**를 선택하며, `/DELETE-SETTINGS`(`/PURGE`) 또는 `/KEEP-SETTINGS` 파라미터를 주면 질문 단계를 건너뛰고 즉시 제거 수행 (프로그램·캐시·레지스트리·`AppUserModelId`·`saeot_setup.exe`·설치 폴더 잔여물 0%) |
-| **CLI 통합 상태 · 제어 · 업그레이드** | `saeot_cli status [--brief\|--font <폰트>]` / `fontsub` / `channel <release\|beta>` / `upgrade` / `theme <auto\|light\|dark>` / `chromium-boost <off\|hanja\|all>` | 6개 섹션 통합 폰트 렌더링 상태(엔진·광학/OS 레지스트리·미러 캐시/심볼·3단계 폰트 교체·누락 영역·무한 순환 검사·세션 프로세스 분포·진단 로그) 및 개별 폰트 추적, 폰트 교체/영역 폴백 편집, 채널 전환·SHA-256 업그레이드 |
+| **완전 제거 (설정 삭제 여부 선택 / 생략)** | `saeot_setup.exe /UNINSTALL` *(`/DELETE-SETTINGS` \| `/KEEP-SETTINGS`)* · `saeot_cli uninstall` *(`--delete-settings` \| `--keep-settings`)* | 대화형 제거 시 **사용자 설정·로그(`saeot.ini`, `font_sub.ini`, `mac_input.ini`, `logs`) 동시 삭제 여부**를 선택하며, `/DELETE-SETTINGS`(`/PURGE`) 또는 `/KEEP-SETTINGS` 파라미터를 주면 질문 단계를 건너뛰고 즉시 제거 수행 (프로그램·캐시·레지스트리·`AppUserModelId`·`saeot_setup.exe`·설치 폴더 잔여물 0%) |
+| **CLI 통합 상태 · 제어 · 업그레이드** | `saeot_cli status [--brief\|--font <폰트>]` / `fontsub` / `macinput` / `channel <release\|beta>` / `upgrade` / `theme <auto\|light\|dark>` / `chromium-boost <off\|hanja\|all>` | 통합 폰트 렌더링 상태(엔진·광학/OS 레지스트리·미러 캐시/심볼·3단계 폰트 교체·순환 검사·macOS 키 입력(실험적)·세션 앱 분포·진단 로그) 및 개별 폰트 추적, 폰트 교체·macOS 키 입력 편집, 채널 전환·SHA-256 업그레이드 |
 | **긴급 순정 복구** | `Ctrl + Alt + Shift + F12` | 언제든 0.001초 내 Windows 기본 폰트 렌더링으로 즉시 복원 |
 | **언인스톨러 없이 수동 완전 제거 (설치 · 직접 빌드 공통)** | [수동 제거 가이드](docs/04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-설치-패키지--직접-빌드-등록-공통) · [웹 가이드 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall) | 언인스톨러·`saeot_cli` 없이 태스크 스케줄러·레지스트리 원본 복원 및 설치 폴더·빌드 산출물·소스코드까지 100% 수동 완전 삭제 |
 
@@ -87,7 +97,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. 전체 아키텍처 Release 빌드 + 관리자 설치 패키지(*-setup.exe) 생성 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 144항목 핵심 자동화 검증 스위트 실행 [일반 권한]
+# 4. 162항목 핵심 자동화 검증 스위트 실행 [일반 권한]
 .\dist\saeot_tests.exe
 
 # 5. CLI로 자동 시작 등록·시작 / 제거 [★ 관리자 권한 권장]

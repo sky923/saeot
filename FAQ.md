@@ -101,7 +101,7 @@ Yes! `saeot` selectively attaches only to visible `ConsoleWindowClass` windows (
 - **0.001s instant rollback**: Press **`Ctrl + Alt + Shift + F12`** at any time (or Tray → *Quit saeot completely*).
 - **Complete zero-leftover uninstall (with settings delete/keep option)**:
   - Run **Windows Settings → Apps → Installed apps → saeot → Uninstall** (or `saeot_setup.exe /UNINSTALL`) or elevated `saeot_cli uninstall`.
-  - Interactive uninstall asks whether to **also delete user settings & logs (`saeot.ini`, `font_sub.ini`, `logs`)** (checked by default for zero leftovers; uncheck to keep only your `.ini` settings).
+  - Interactive uninstall asks whether to **also delete user settings & logs (`saeot.ini`, `font_sub.ini`, `mac_input.ini`, `logs`)** (checked by default for zero leftovers; uncheck to keep only your `.ini` settings).
   - Pass **`/DELETE-SETTINGS`** (aliases: `/PURGE`, `--delete-settings`) or **`/KEEP-SETTINGS`** (aliases: `/KEEP-DATA`, `--keep-settings`) to decide immediately and **skip the confirmation prompt** (works both with and without `/S`; `/UNINSTALL /S` defaults to full zero-leftover deletion unless `/KEEP-SETTINGS` is passed).
   - Restores backed-up native ClearType/`Avalon.Graphics` registry values, removes startup tasks, caches (`ebdt_cache`, `unhint_cache`, `sym_fonts`, `%TEMP%\saeot-upgrade`), `AppUserModelId\saeot.Desktop`, registry metadata, and the install folder (`saeot_setup.exe` self-cleans cleanly after exit; any hook DLL held open by running apps auto-removes on next reboot).
 - **Windows 10 compatibility**: Supported on **Windows 10 1809+ / 22H2** and **Windows 11** (`x64` / `x86` / `ARM64`). On Windows 10, WinUI 3 Settings & Setup windows automatically keep the native Windows 10 titlebar (with dark-mode support and full-width header controls), and legacy titlebar overlays skip Windows 11-only Top Snap Bar / rounded-corner calls.
@@ -117,6 +117,13 @@ Yes! `saeot` selectively attaches only to visible `ConsoleWindowClass` windows (
 7. **Delete install folder, data/caches, build outputs & source repo, then reboot**: delete `%ProgramData%\saeot`, `%LOCALAPPDATA%\saeot`, `%TEMP%\saeot-*`, `C:\Program Files\saeot` *(if installed)*, and for source builds delete `<repo>\build`, `<repo>\dist` *(incl. hot-swap `*.old.*`)*, `<repo>\src\ui\packages|obj|bin` — or delete the entire `<repo>` folder (and optionally unused WinUI 3 packages under `%USERPROFILE%\.nuget\packages\`). If an open app locks `saeot_hook*.dll`, reboot first after Steps 1–6 and then delete the remaining folder.
 
 See the complete installed vs. source-build comparison, GUI steps, and copyable PowerShell script (with automatic `native_registry_backup.ini` restore + verification) in [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-설치-패키지--직접-빌드-등록-공통) or on the [Website Manual Uninstall Guide ↗](https://sky923.github.io/saeot/download.html#manual-uninstall).
+
+#### 15. How does the experimental "macOS Keyboard Input" feature work, and is it safe with games / anti-cheat?
+- **Two independent features (both default OFF)**:
+  1. **macOS Special Character Shortcuts (94 shortcuts)**: Uses physical scan codes (works identically in Korean or English IME) with 5 dead keys (`` ` ``, `e`, `u`, `i`, `n`) outputting immediately in 1 tap. Any disabled shortcut passes through as the original `Trigger + Key`.
+  2. **macOS-Style Subword (`CamelCase` + Symbol) Cursor Navigation**: Moves or selects across CamelCase boundaries, acronyms (`XMLHttp`), digits, whitespace, and punctuation via `Trigger + ←/→` (`+ Shift`), with selectable behavior when UI Automation cannot inspect a control (`Ctrl+←/→` fallback vs original passthrough).
+- **Smart Trigger Key**: Defaults to `Auto`, which automatically chooses **Left Alt** on Korean 103/106-key keyboards (preserving the right Han/Eng key) and **Both Alt** on standard keyboards.
+- **Zero-Footprint Anti-Cheat Protection**: Whenever both features are OFF — or whenever any anti-cheat or protected game process runs — `saeot_svc.exe` completely removes `WH_KEYBOARD_LL` via `UnhookWindowsHookEx`. You can also add per-feature excluded apps (e.g., `code.exe`, `windowsterminal.exe`) in Settings or via `saeot_cli macinput`.
 
 ---
 
@@ -204,7 +211,7 @@ Chrome과 Edge의 웹 페이지 렌더러 프로세스는 Windows 커널의 **CI
 - **0.001초 즉시 복구**: 언제든 **`Ctrl + Alt + Shift + F12`**를 누르거나 트레이 → **새옷 완전히 끄기**를 클릭하세요.
 - **잔여물 없는 완전 제거 (사용자 설정 삭제 여부 선택 / 파라미터 생략)**:
   - **Windows 설정 → 앱 → 설치된 앱 → 새옷(saeot) 제거**(`saeot_setup.exe /UNINSTALL`) 또는 관리자 PowerShell `saeot_cli uninstall`을 실행하세요.
-  - 대화형 제거 화면에서 **사용자 설정 및 로그(`saeot.ini`, `font_sub.ini`, `logs`) 동시 삭제 여부**를 선택할 수 있습니다(기본 체크됨 — 체크 해제 시 `.ini` 설정만 보존하고 나머지 캐시·로그·프로그램·레지스트리는 모두 삭제).
+  - 대화형 제거 화면에서 **사용자 설정 및 로그(`saeot.ini`, `font_sub.ini`, `mac_input.ini`, `logs`) 동시 삭제 여부**를 선택할 수 있습니다(기본 체크됨 — 체크 해제 시 `.ini` 설정만 보존하고 나머지 캐시·로그·프로그램·레지스트리는 모두 삭제).
   - **`/DELETE-SETTINGS`**(별칭: `/PURGE`, `--delete-settings`) 또는 **`/KEEP-SETTINGS`**(별칭: `/KEEP-DATA`, `--keep-settings`) 파라미터를 전달하면 **묻는 과정을 생략하고 즉시 선택한 정책대로 제거를 진행**합니다(`/S` 조용한 제거는 기본 전체 삭제, `/S /KEEP-SETTINGS`는 설정 보존).
   - 자동 시작 작업, ClearType/`Avalon.Graphics` 백업 원복, `ebdt_cache`·`unhint_cache`·`sym_fonts`·`%TEMP%\saeot-upgrade`, `AppUserModelId\saeot.Desktop` 및 `saeot_setup.exe`·설치 폴더까지 잔여물 없이 정리합니다(열린 앱이 훅 DLL을 사용 중이면 다음 재부팅 시 자동 삭제 예약).
 - **Windows 10 지원**: **Windows 10 1809+ / 22H2** 및 **Windows 11**(`x64` / `x86` / `ARM64`)을 모두 지원합니다. Windows 10에서는 WinUI 3 설정/설치 창이 네이티브 Windows 10 타이틀바로 자동 전환되어 드래그·닫기 버튼이 정상 동작하며, 레거시 타이틀바 훅도 Windows 11 전용 DWM 호출을 자동 우회합니다.
@@ -220,3 +227,10 @@ Chrome과 Edge의 웹 페이지 렌더러 프로세스는 Windows 커널의 **CI
 7. **설치 폴더 · 데이터/캐시 · 빌드 산출물 · 소스코드 삭제 및 재부팅**: `%ProgramData%\saeot`, `%LOCALAPPDATA%\saeot`, `%TEMP%\saeot-*`, `C:\Program Files\saeot`*(설치 시)* 삭제. 직접 빌드했다면 `<소스 폴더>\build`, `<소스 폴더>\dist`*(핫스왑 `*.old.*` 포함)*, `<소스 폴더>\src\ui\packages|obj|bin` 또는 `<소스 폴더>` 전체(선택: `%USERPROFILE%\.nuget\packages\` 내 WinUI 3 캐시) 삭제. 훅 DLL이 잠겨 있으면 1~6단계 완료 후 **먼저 재부팅**한 뒤 삭제하세요.
 
 설치 vs 직접 빌드 변경 범위 비교, 상세 GUI 절차, 원본 백업 복원+검증 포함 PowerShell 명령어는 [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-설치-패키지--직접-빌드-등록-공통) 또는 [공식 사이트 수동 제거 가이드 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall)에서 확인할 수 있습니다.
+
+#### 15. 실험적 기능인 'macOS 키 입력 방식 지원'은 어떻게 동작하며 게임·안티치트에서 안전한가요?
+- **독립 제어 가능한 2가지 기능 (모두 기본값 꺼짐)**:
+  1. **macOS 특수문자 단축키 (94종)**: 한/영 IME 상태와 무관하게 물리 스캔코드 기준으로 동작하며, 데드키 5종(`` ` ``, `e`, `u`, `i`, `n`)은 2타 대기 없이 1타로 즉시 출력됩니다. 체크를 해제한 항목은 원본 `트리거 키 + 문자`로 그대로 전달됩니다.
+  2. **macOS식 서브워드(`CamelCase` + 기호) 커서 이동**: `트리거 키 + ←/→`(`Shift` 병용 시 범위 선택)로 대소문자 구분(`get|User|ID`), 약어(`XML|Http`), 숫자·공백·특수문자 경계 단위로 커서를 이동합니다. UI Automation 조회가 불가능한 컨트롤에서는 `Ctrl+←/→` 폴백 또는 원본 입력 수용을 선택할 수 있습니다.
+- **키보드 자동 감지**: 기본 트리거 키 `자동`은 한국어 103/106키 키보드에서는 오른쪽 한/영 키를 보존하기 위해 **왼쪽 Alt**를, 표준 키보드에서는 **양쪽 Alt**를 자동 선택합니다.
+- **안티치트·게임 완전 보호**: 두 기능이 모두 꺼져 있거나 안티치트·보호 게임이 실행되면 `saeot_svc.exe`가 `WH_KEYBOARD_LL` 키보드 훅을 즉시 `UnhookWindowsHookEx`로 시스템에서 완전히 해제합니다. 또한 기능별 예외 프로그램(`code.exe`, `windowsterminal.exe` 등)을 설정 창이나 `saeot_cli macinput`으로 지정할 수 있습니다.

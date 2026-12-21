@@ -1451,7 +1451,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             const std::wstring charsTrig = MacInputTriggerKeyToDisplayName(mi.specialCharsTrigger, isKr106);
             const std::wstring subTrig   = MacInputTriggerKeyToDisplayName(mi.subwordTrigger, isKr106);
             const std::wstring subFb     = MacSubwordFallbackModeToDisplayName(mi.subwordFallbackMode);
-            PrintW(ko ? L"\n[맥 키 입력 방식 지원]\n" : L"\n[macOS Keyboard Input]\n");
+            PrintW(ko ? L"\n[macOS 키 입력 방식 지원 · 실험적 기능]\n" : L"\n[macOS Keyboard Input · Experimental]\n");
             PrintW(ko ? L"  특수문자 단축키: %s | 트리거: %s | 활성 단축키: %zu/94 | 예외 앱: %zu개\n"
                       : L"  Special Chars:  %s | Trigger: %s | Enabled: %zu/94 | Excluded: %zu\n",
                    mi.specialCharsEnabled ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"),
@@ -2478,8 +2478,8 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         auto printMacInputUsage = [&]() {
             if (ko) {
                 PrintRawW(
-                    L"\n[saeot_cli macinput 사용법]\n"
-                    L"  saeot_cli macinput [status]                             현재 맥 키 입력 설정 및 키보드 감지 상태 표시\n"
+                    L"\n[saeot_cli macinput 사용법 · 실험적 기능]\n"
+                    L"  saeot_cli macinput [status]                             현재 macOS 키 입력 설정 및 키보드 감지 상태 표시\n"
                     L"  saeot_cli macinput chars on | off                       macOS 특수문자 단축키 활성화 / 비활성화\n"
                     L"  saeot_cli macinput chars trigger <auto|lalt|ralt|bothalt|rctrl>\n"
                     L"                                                          특수문자 단축키 기본 트리거 키 선택\n"
@@ -2496,7 +2496,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     L"                                                          서브워드 이동 예외 프로그램 관리\n\n");
             } else {
                 PrintRawW(
-                    L"\n[saeot_cli macinput Usage]\n"
+                    L"\n[saeot_cli macinput Usage · Experimental]\n"
                     L"  saeot_cli macinput [status]                             Show macOS input settings & detected keyboard\n"
                     L"  saeot_cli macinput chars on | off                       Enable or disable macOS special character shortcuts\n"
                     L"  saeot_cli macinput chars trigger <auto|lalt|ralt|bothalt|rctrl>\n"
@@ -2547,7 +2547,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         if (sub == L"status" || sub == L"show" || sub == L"list") {
             std::wstring acProc;
             const bool acRunning = IsAnyActiveAntiCheatOrGameRunning(&acProc);
-            PrintW(ko ? L"\n[새옷 (saeot) 맥 키 입력 방식 지원]\n" : L"\n[saeot macOS Keyboard Input Settings]\n");
+            PrintW(ko ? L"\n[새옷 (saeot) macOS 키 입력 방식 지원 (실험적 기능)]\n" : L"\n[saeot macOS Keyboard Input Settings (Experimental)]\n");
             PrintW(ko ? L"  설정 파일:       %s\n" : L"  Config File:     %s\n", GetDefaultMacInputConfigPath().c_str());
             PrintW(ko ? L"  감지된 키보드:   %s\n" : L"  Keyboard Type:   %s\n",
                    isKr106 ? (ko ? L"한국어 103/106키 (자동 기본값: 왼쪽 Alt)" : L"Korean 103/106-key (Auto default: Left Alt)")

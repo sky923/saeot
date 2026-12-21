@@ -379,7 +379,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.sld.dark_contrast"]  = L"다크 대비: %.2f";
     m["gui.nav.rendering"]      = L"렌더링 · 미리보기";
     m["gui.nav.fontsub"]        = L"폰트 교체";
-    m["gui.nav.macinput"]       = L"맥 키 입력 방식 지원";
+    m["gui.nav.macinput"]       = L"macOS 키 입력 방식 지원";
+    m["gui.nav.macinput.exp_short"] = L"실험적";
+    m["gui.nav.macinput.tip"]   = L"macOS 키 입력 방식 지원 (실험적 기능)";
     m["gui.nav.ebdt"]           = L"EBDT 미러 캐시";
     m["gui.nav.diag"]           = L"진단 · 오류 로그";
     m["gui.nav.updates"]        = L"업데이트";
@@ -584,7 +586,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli lcdfilter <모드>  LCD 필터: light|default|none             [일반 권한]\n"
         L"  saeot_cli ebdt <옵션>       EBDT 무시: on|off|list|cache|refresh     [일반 권한]\n"
         L"  saeot_cli fontsub [명령]    폰트 교체 설정 확인 및 편집              [일반 권한]\n"
-        L"  saeot_cli macinput [명령]   맥 키 입력(특수문자·서브워드) 설정/제어  [일반 권한]\n"
+        L"  saeot_cli macinput [명령]   macOS 키 입력(실험적: 특수문자·서브워드) 설정/제어 [일반 권한]\n"
         L"  saeot_cli chromium-boost <m> 크로미움 보강: off|hanja|all            [일반 권한]\n"
         L"  saeot_cli channel <채널>    업데이트 채널: release|beta              [일반 권한]\n"
         L"  saeot_cli diagnose [필터]   실행 중 앱별 서브시스템·엔진·훅 상태 진단 [일반 권한]\n"
@@ -769,11 +771,14 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli fontsub clear                                 모든 특정 폰트 대체 규칙 삭제\n"
         L"  saeot_cli fontsub installed [검색어]                     시스템에 등록된 폰트 이름 검색/목록\n\n";
 
-    // macOS Keyboard Input (Special Characters + Subword Navigation)
-    m["menu.macinput.chars"]            = L"macOS 특수문자 단축키";
-    m["menu.macinput.subword"]          = L"macOS식 서브워드 커서 이동";
-    m["balloon.macinput_saved.title"]   = L"맥 키 입력 설정 적용 완료";
+    // macOS Keyboard Input (Special Characters + Subword Navigation · Experimental)
+    m["menu.macinput.chars"]            = L"macOS 특수문자 단축키 (실험적)";
+    m["menu.macinput.subword"]          = L"macOS식 서브워드 커서 이동 (실험적)";
+    m["balloon.macinput_saved.title"]   = L"macOS 키 입력 설정 적용 완료";
     m["balloon.macinput_saved.msg"]     = L"특수문자 단축키: %s · 서브워드 이동: %s";
+    m["gui.macinput.page_title"]        = L"macOS 키 입력 방식 지원";
+    m["gui.macinput.exp_badge"]         = L"실험적 기능";
+    m["gui.macinput.exp_desc"]          = L"macOS Option 특수문자 단축키와 CamelCase·기호 서브워드 커서 이동을 Windows에서 실험적으로 제공합니다. 일부 앱·IME 환경에 따라 동작이 개선되거나 변경될 수 있습니다.";
     m["macinput.trigger.auto_kr106"]    = L"자동 (한국어 103/106키 감지 → 왼쪽 Alt)";
     m["macinput.trigger.auto_std"]      = L"자동 (표준 키보드 감지 → 양쪽 Alt)";
     m["macinput.trigger.lalt"]          = L"왼쪽 Alt (Left Alt)";
@@ -1131,6 +1136,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.nav.rendering"]      = L"Rendering & Preview";
     m["gui.nav.fontsub"]        = L"Font Substitution";
     m["gui.nav.macinput"]       = L"macOS Keyboard Input";
+    m["gui.nav.macinput.exp_short"] = L"Exp";
+    m["gui.nav.macinput.tip"]   = L"macOS Keyboard Input (Experimental)";
     m["gui.nav.ebdt"]           = L"EBDT Mirror Cache";
     m["gui.nav.diag"]           = L"Diagnostics & Logs";
     m["gui.nav.updates"]        = L"Updates";
@@ -1335,7 +1342,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli lcdfilter <mode>  LCD filter: light|default|none           [Standard User]\n"
         L"  saeot_cli ebdt <opt>        Ignore EBDT: on|off|list|cache|refresh   [Standard User]\n"
         L"  saeot_cli fontsub [cmd]     View and edit font substitution rules    [Standard User]\n"
-        L"  saeot_cli macinput [cmd]    Configure macOS shortcuts & subword nav  [Standard User]\n"
+        L"  saeot_cli macinput [cmd]    macOS input (Experimental: chars & subword) [Standard User]\n"
         L"  saeot_cli chromium-boost <m> Chromium boost: off|hanja|all           [Standard User]\n"
         L"  saeot_cli channel <ch>      Update channel: release|beta             [Standard User]\n"
         L"  saeot_cli diagnose [filter] Inspect app subsystem, engines & hook    [Standard User]\n"
@@ -1520,11 +1527,14 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli fontsub clear                                    Remove all custom replacement rules\n"
         L"  saeot_cli fontsub installed [filter]                       List/search registered system fonts\n\n";
 
-    // macOS Keyboard Input (Special Characters + Subword Navigation)
-    m["menu.macinput.chars"]            = L"macOS Special Char Shortcuts";
-    m["menu.macinput.subword"]          = L"macOS Subword Cursor Move";
+    // macOS Keyboard Input (Special Characters + Subword Navigation · Experimental)
+    m["menu.macinput.chars"]            = L"macOS Special Char Shortcuts (Experimental)";
+    m["menu.macinput.subword"]          = L"macOS Subword Cursor Move (Experimental)";
     m["balloon.macinput_saved.title"]   = L"macOS Keyboard Input Applied";
     m["balloon.macinput_saved.msg"]     = L"Special Chars: %s · Subword Nav: %s";
+    m["gui.macinput.page_title"]        = L"macOS Keyboard Input";
+    m["gui.macinput.exp_badge"]         = L"Experimental";
+    m["gui.macinput.exp_desc"]          = L"Experimentally brings macOS Option special character shortcuts and CamelCase/symbol subword navigation to Windows. Behavior may evolve across app and IME environments.";
     m["macinput.trigger.auto_kr106"]    = L"Auto (Korean 103/106 detected → Left Alt)";
     m["macinput.trigger.auto_std"]      = L"Auto (Standard keyboard → Both Alt)";
     m["macinput.trigger.lalt"]          = L"Left Alt";

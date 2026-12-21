@@ -47,7 +47,7 @@
                     Background="{ThemeResource SaeotSubtleSurface}"
                     BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <TextBlock x:Name="TitleVersionText" Text="v1.9.3 · Release" FontSize="11"
+                <TextBlock x:Name="TitleVersionText" Text="v2.0.0 · Release" FontSize="11"
                            Foreground="{ThemeResource SaeotMutedText}" />
             </Border>
             <Border x:Name="TitleStatusPill" Grid.Column="3" CornerRadius="10" Padding="8,2"
@@ -71,7 +71,7 @@
         <!-- Main Fluent 2 NavigationView (adaptive Expanded / Compact / Minimal with toggle button) -->
         <NavigationView x:Name="NavView" Grid.Row="1" TabIndex="0"
                         PaneDisplayMode="Auto"
-                        OpenPaneLength="228"
+                        OpenPaneLength="296"
                         CompactModeThresholdWidth="420"
                         ExpandedModeThresholdWidth="820"
                         IsBackButtonVisible="Collapsed"
@@ -89,10 +89,18 @@
                         <FontIcon Glyph="&#xE8AB;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavItemMacInput" Tag="macinput" Content="맥 키 입력 방식 지원">
+                <NavigationViewItem x:Name="NavItemMacInput" Tag="macinput">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE765;" />
                     </NavigationViewItem.Icon>
+                    <NavigationViewItem.Content>
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <TextBlock x:Name="LblNavMacInput" Text="macOS 키 입력 방식 지원" VerticalAlignment="Center" />
+                            <Border x:Name="BadgeNavMacInputExp" CornerRadius="4" Padding="4,1" BorderThickness="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="LblNavMacInputExp" Text="실험적" FontSize="10" FontWeight="SemiBold" />
+                            </Border>
+                        </StackPanel>
+                    </NavigationViewItem.Content>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavItemEbdt" Tag="ebdt" Content="EBDT 미러 캐시">
                     <NavigationViewItem.Icon>
@@ -1234,6 +1242,24 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Spacing="14" HorizontalAlignment="Stretch">
+
+                                <!-- Page Header + Experimental Feature Pill Badge -->
+                                <StackPanel Spacing="4">
+                                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                        <TextBlock x:Name="LblMacInputPageTitle" Text="macOS 키 입력 방식 지원"
+                                                   FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <Border x:Name="BadgeMacInputExp" CornerRadius="10" Padding="9,3" BorderThickness="1"
+                                                VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <Ellipse x:Name="DotMacInputExp" Width="7" Height="7" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblMacInputExpBadge" Text="실험적 기능"
+                                                           FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock x:Name="LblMacInputExpDesc" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource SaeotMutedText}" />
+                                </StackPanel>
 
                                 <!-- Anti-cheat & Game Safety Banner -->
                                 <Border x:Name="MacInputSafetyBanner" CornerRadius="10" Padding="14,10" BorderThickness="1">

@@ -863,6 +863,18 @@ void MainWindow::ApplyTheme(bool isDark) {
             LblFontSubRestartNotice().Foreground(infoTb.title);
             if (IconFontSubRestartNotice()) IconFontSubRestartNotice().Foreground(infoTb.title);
         }
+        ToneBrushes amberTb = GetToneBrushes(L"Amber", isDark);
+        if (BadgeNavMacInputExp() && LblNavMacInputExp()) {
+            BadgeNavMacInputExp().Background(amberTb.bg);
+            BadgeNavMacInputExp().BorderBrush(amberTb.border);
+            LblNavMacInputExp().Foreground(amberTb.title);
+        }
+        if (BadgeMacInputExp() && LblMacInputExpBadge()) {
+            BadgeMacInputExp().Background(amberTb.bg);
+            BadgeMacInputExp().BorderBrush(amberTb.border);
+            LblMacInputExpBadge().Foreground(amberTb.title);
+            if (DotMacInputExp()) DotMacInputExp().Fill(amberTb.dot);
+        }
     }
     UpdateOpticalTuningLockUi();
     if (m_currentPage == UiNavPage::FontSubstitution) {
@@ -903,7 +915,11 @@ void MainWindow::RefreshLocalization() {
     // Nav items
     NavItemRendering().Content(box_value(W2H(i18n::Tr("gui.nav.rendering"))));
     NavItemFontSub().Content  (box_value(W2H(i18n::Tr("gui.nav.fontsub"))));
-    NavItemMacInput().Content (box_value(W2H(i18n::Tr("gui.nav.macinput"))));
+    if (LblNavMacInput())    LblNavMacInput().Text(W2H(i18n::Tr("gui.nav.macinput")));
+    if (LblNavMacInputExp()) LblNavMacInputExp().Text(W2H(i18n::Tr("gui.nav.macinput.exp_short")));
+    ToolTipService::SetToolTip(NavItemMacInput(), box_value(W2H(i18n::Tr("gui.nav.macinput.tip"))));
+    winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(
+        NavItemMacInput(), W2H(i18n::Tr("gui.nav.macinput.tip")));
     NavItemEbdt().Content     (box_value(W2H(i18n::Tr("gui.nav.ebdt"))));
     NavItemDiag().Content     (box_value(W2H(i18n::Tr("gui.nav.diag"))));
     NavItemUpdates().Content  (box_value(W2H(i18n::Tr("gui.nav.updates"))));
@@ -1117,6 +1133,9 @@ void MainWindow::RefreshLocalization() {
 
     // Page 1C macOS Keyboard Input labels
     m_macIsKr103106 = IsKorean103106Keyboard();
+    if (LblMacInputPageTitle()) LblMacInputPageTitle().Text(W2H(i18n::Tr("gui.macinput.page_title")));
+    if (LblMacInputExpBadge())  LblMacInputExpBadge().Text(W2H(i18n::Tr("gui.macinput.exp_badge")));
+    if (LblMacInputExpDesc())   LblMacInputExpDesc().Text(W2H(i18n::Tr("gui.macinput.exp_desc")));
     LblMacInputSafetyTitle().Text(W2H(i18n::Tr("gui.macinput.safety_title")));
     LblMacInputSafetyDesc().Text (W2H(i18n::Tr("gui.macinput.safety_desc")));
     LblMacInputTabChars().Text   (W2H(i18n::Tr("gui.macinput.tab.chars")));
@@ -5730,6 +5749,7 @@ void MainWindow::UpdateMacInputTabChrome() {
     const bool dark = Backend().uiDarkMode;
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
+    const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
     const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
     const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
     const SolidColorBrush stripBg       = dark ? MakeBrush(24, 26, 31)     : MakeBrush(230, 236, 244);
@@ -5741,6 +5761,17 @@ void MainWindow::UpdateMacInputTabChrome() {
     const SolidColorBrush sepBrush      = dark ? MakeBrush(58, 62, 71)     : MakeBrush(203, 213, 225);
     const SolidColorBrush transparentBr = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
 
+    if (BadgeNavMacInputExp() && LblNavMacInputExp()) {
+        BadgeNavMacInputExp().Background(amberTb.bg);
+        BadgeNavMacInputExp().BorderBrush(amberTb.border);
+        LblNavMacInputExp().Foreground(amberTb.title);
+    }
+    if (BadgeMacInputExp() && LblMacInputExpBadge()) {
+        BadgeMacInputExp().Background(amberTb.bg);
+        BadgeMacInputExp().BorderBrush(amberTb.border);
+        LblMacInputExpBadge().Foreground(amberTb.title);
+        if (DotMacInputExp()) DotMacInputExp().Fill(amberTb.dot);
+    }
     if (MacInputSafetyBanner() && LblMacInputSafetyTitle()) {
         MacInputSafetyBanner().Background(blueTb.bg);
         MacInputSafetyBanner().BorderBrush(blueTb.border);
