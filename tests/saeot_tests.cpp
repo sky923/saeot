@@ -9756,6 +9756,167 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
               IsJetBrainsIdeProcessName(L"studio64.exe"),
               "VS Code & JetBrains CapsLock F13..F16 bridges, opt-in trigger auto-sync & TSF Read IPC verified");
     }
+
+    // 7. Google Docs exact text-color swatch/stroke extraction, font-size/unit/pHYs DPI & WIC resolution verification
+    {
+        // 7a. PNG pHYs physical DPI chunk round-trip via WIC (preserves full 2048px resolution at 11pt physical height!)
+        std::vector<uint8_t> png11pt;
+        uint32_t w11 = 0, h11 = 0;
+        const bool rend11 = RenderMacSpecialCharToTransparentPng(0xF8FFu, 2048u, 0xEA4335u, png11pt, &w11, &h11, 11.0);
+        const uint32_t expectedPpm = ComputePngPixelsPerMeterForFontPt(2048u, 11.0);
+        const bool hasPhysChunk = (png11pt.size() > 64u) && [&]() {
+            const char tag[4] = { 'p', 'H', 'Y', 's' };
+            return std::search(png11pt.begin(), png11pt.end(), tag, tag + 4) != png11pt.end();
+        }();
+        bool wicPhysOk = false;
+        if (rend11 && hasPhysChunk && expectedPpm > 500000u) {
+            IWICImagingFactory* wicFac = nullptr;
+            if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wicFac))) && wicFac) {
+                IWICStream* st = nullptr;
+                if (SUCCEEDED(wicFac->CreateStream(&st)) && st) {
+                    if (SUCCEEDED(st->InitializeFromMemory(png11pt.data(), static_cast<DWORD>(png11pt.size())))) {
+                        IWICBitmapDecoder* dec = nullptr;
+                        if (SUCCEEDED(wicFac->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnDemand, &dec)) && dec) {
+                            IWICBitmapFrameDecode* frm = nullptr;
+                            if (SUCCEEDED(dec->GetFrame(0, &frm)) && frm) {
+                                UINT dw = 0, dh = 0;
+                                double dpiX = 0.0, dpiY = 0.0;
+                                if (SUCCEEDED(frm->GetSize(&dw, &dh)) && SUCCEEDED(frm->GetResolution(&dpiX, &dpiY))) {
+                                    // 2048px / (11/72 in) = ~13405.1 DPI -> exact 11.0pt physical height!
+                                    const double physPt = (static_cast<double>(dh) / dpiY) * 72.0;
+                                    // Verify red #EA4335 tint survived Indexed+tRNS decode
+                                    IWICFormatConverter* conv = nullptr;
+                                    bool redPixelFound = false;
+                                    if (SUCCEEDED(wicFac->CreateFormatConverter(&conv)) && conv) {
+                                        if (SUCCEEDED(conv->Initialize(frm, GUID_WICPixelFormat32bppRGBA,
+                                                WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                                            std::vector<uint8_t> rgba(static_cast<size_t>(dw) * dh * 4u, 0u);
+                                            if (SUCCEEDED(conv->CopyPixels(nullptr, dw * 4u, static_cast<UINT>(rgba.size()), rgba.data()))) {
+                                                for (UINT y = 0; y < dh && !redPixelFound; y += std::max<UINT>(1u, dh / 64u)) {
+                                                    for (UINT x = 0; x < dw; x += std::max<UINT>(1u, dw / 64u)) {
+                                                        const size_t off = (static_cast<size_t>(y) * dw + x) * 4u;
+                                                        if (rgba[off + 3u] >= 250u &&
+                                                            rgba[off + 0u] == 0xEAu && rgba[off + 1u] == 0x43u && rgba[off + 2u] == 0x35u) {
+                                                            redPixelFound = true;
+                                                            break;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        conv->Release();
+                                    }
+                                    wicPhysOk = (dw == w11 && dh == 2048u && std::fabs(physPt - 11.0) < 0.05 && redPixelFound);
+                                }
+                                frm->Release();
+                            }
+                            dec->Release();
+                        }
+                    }
+                    st->Release();
+                }
+                wicFac->Release();
+            }
+        }
+
+        // 7b. Toolbar 'Text color' ('A') swatch bar extractor: Red, Blue, White on #EDF2FA, Boxed White on #FFFFFF, Dark Mode
+        auto makeToolbarBtn = [](int w, int h, uint32_t bg, uint32_t letterRgb, uint32_t barRgb, bool boxedWhite = false) {
+            std::vector<uint32_t> px(static_cast<size_t>(w) * static_cast<size_t>(h), bg);
+            // Draw stylized 'A' strokes in rows 20%..62%
+            for (int y = h * 20 / 100; y <= h * 62 / 100; ++y) {
+                px[static_cast<size_t>(y) * w + static_cast<size_t>(w * 42 / 100)] = letterRgb;
+                px[static_cast<size_t>(y) * w + static_cast<size_t>(w * 58 / 100)] = letterRgb;
+            }
+            const int y0 = h * 74 / 100;
+            const int y1 = h * 86 / 100;
+            const int x0 = w * 18 / 100;
+            const int x1 = w * 82 / 100;
+            if (boxedWhite) {
+                for (int x = x0; x <= x1; ++x) {
+                    px[static_cast<size_t>(y0 - 1) * w + x] = 0xCCCCCCu;
+                    px[static_cast<size_t>(y1 + 1) * w + x] = 0xCCCCCCu;
+                }
+            }
+            for (int y = y0; y <= y1; ++y) {
+                for (int x = x0; x <= x1; ++x) {
+                    px[static_cast<size_t>(y) * w + x] = barRgb;
+                }
+            }
+            return px;
+        };
+        uint32_t cRed = 0, cBlue = 0, cWhiteOnTint = 0, cWhiteBoxed = 0, cDarkWhite = 0;
+        const auto pRed        = makeToolbarBtn(42, 42, 0xEDF2FAu, 0x444746u, 0xEA4335u);
+        const auto pBlue       = makeToolbarBtn(42, 42, 0xEDF2FAu, 0x444746u, 0x1A73E8u);
+        const auto pWhiteTint  = makeToolbarBtn(42, 42, 0xEDF2FAu, 0x444746u, 0xFFFFFFu);
+        const auto pWhiteBoxed = makeToolbarBtn(42, 42, 0xFFFFFFu, 0x444746u, 0xFFFFFFu, true);
+        const auto pDarkWhite  = makeToolbarBtn(42, 42, 0x202124u, 0xE8EAEDu, 0xE8EAEDu);
+        const bool swatchOk =
+            ExtractToolbarSwatchColorFromPatch(pRed.data(), 42, 42, cRed) && cRed == 0xEA4335u &&
+            ExtractToolbarSwatchColorFromPatch(pBlue.data(), 42, 42, cBlue) && cBlue == 0x1A73E8u &&
+            ExtractToolbarSwatchColorFromPatch(pWhiteTint.data(), 42, 42, cWhiteOnTint) && cWhiteOnTint == 0xFFFFFFu &&
+            ExtractToolbarSwatchColorFromPatch(pWhiteBoxed.data(), 42, 42, cWhiteBoxed) && cWhiteBoxed == 0xFFFFFFu &&
+            ExtractToolbarSwatchColorFromPatch(pDarkWhite.data(), 42, 42, cDarkWhite) && cDarkWhite == 0xE8EAEDu;
+
+        // 7c. Caret-adjacent foreground text stroke extractor (ignores blinking caret column & AA halo!)
+        std::vector<uint32_t> strip(96u * 24u, 0xFFFFFFu);
+        // Blinking black caret at x=60 (must be ignored!)
+        for (int y = 2; y < 22; ++y) strip[static_cast<size_t>(y) * 96u + 60u] = 0x000000u;
+        // Blue text strokes (#1A73E8) to the left of caret with light-blue AA halo around them
+        for (int y = 4; y < 20; ++y) {
+            strip[static_cast<size_t>(y) * 96u + 44u] = 0x99C4F6u; // AA halo
+            strip[static_cast<size_t>(y) * 96u + 45u] = 0x1A73E8u; // Core stroke
+            strip[static_cast<size_t>(y) * 96u + 46u] = 0x1A73E8u; // Core stroke
+            strip[static_cast<size_t>(y) * 96u + 47u] = 0x99C4F6u; // AA halo
+        }
+        uint32_t sampledStroke = 0;
+        const bool strokeOk =
+            ExtractForegroundTextColorFromPatch(strip.data(), 96, 24, 0xFFFFFFu, 60, 2, sampledStroke) &&
+            sampledStroke == 0x1A73E8u;
+
+        // 7d. Google Docs UIA control matchers, font-size/zoom parsers, unit detection & Height formatting
+        const bool parseAndMatchOk =
+            std::fabs(ParseGoogleDocsFontSizePt(L"11") - 11.0) < 0.01 &&
+            std::fabs(ParseGoogleDocsFontSizePt(L"24.5 pt") - 24.5) < 0.01 &&
+            std::fabs(ParseGoogleDocsFontSizePt(L"10,5") - 10.5) < 0.01 &&
+            ParseGoogleDocsFontSizePt(L"0") == 0.0 &&
+            std::fabs(ParseGoogleDocsZoomScale(L"125%") - 1.25) < 0.01 &&
+            IsGoogleDocsFontSizeControlName(L"글꼴 크기") &&
+            IsGoogleDocsFontSizeControlName(L"Font size") &&
+            !IsGoogleDocsFontSizeControlName(L"글꼴 크기 줄이기") &&
+            !IsGoogleDocsFontSizeControlName(L"Increase font size") &&
+            IsGoogleDocsTextColorButtonName(L"텍스트 색상") &&
+            IsGoogleDocsTextColorButtonName(L"Text color") &&
+            IsGoogleDocsImageSelectedToolbarButtonName(L"이미지 옵션") &&
+            IsGoogleDocsImageSelectedToolbarButtonName(L"자르기") &&
+            IsGoogleDocsImageSelectedToolbarButtonName(L"Crop image") &&
+            IsGoogleDocsSizeAndRotationHeaderName(L"크기 및 회전") &&
+            IsGoogleDocsSizeAndRotationHeaderName(L"Size & rotation") &&
+            IsGoogleDocsImageHeightInputName(L"높이") &&
+            IsGoogleDocsImageHeightInputName(L"Height") &&
+            !IsGoogleDocsImageHeightInputName(L"높이 배율") &&
+            !IsGoogleDocsImageHeightInputName(L"Height scale") &&
+            !IsGoogleDocsImageHeightInputName(L"행 높이") &&
+            IsGoogleDocsLockAspectRatioName(L"가로세로 비율 잠금") &&
+            IsGoogleDocsLockAspectRatioName(L"Lock aspect ratio") &&
+            IsGoogleDocsSidebarCloseButtonName(L"닫기") &&
+            IsGoogleDocsSidebarCloseButtonName(L"Close");
+
+        const bool unitAndFormatOk =
+            DetectGoogleDocsImageHeightUnit(L"높이 16.51 cm", 16.51, 1770u, 2048u) == GoogleDocsSizeUnit::Centimeters &&
+            DetectGoogleDocsImageHeightUnit(L"Height 6.50 in", 6.50, 1770u, 2048u) == GoogleDocsSizeUnit::Inches &&
+            // Locale-agnostic 2.54x ratio fallback when no unit label is exposed:
+            DetectGoogleDocsImageHeightUnit(L"높이", 19.10, 1770u, 2048u) == GoogleDocsSizeUnit::Centimeters &&
+            DetectGoogleDocsImageHeightUnit(L"Height", 7.52, 1770u, 2048u) == GoogleDocsSizeUnit::Inches &&
+            // Exact font-size formatting (11pt -> 0.39 cm / 0.15 in; 24pt -> 0.85 cm / 0.33 in; 72pt -> 2.54 cm / 1.00 in)
+            FormatGoogleDocsTargetHeightValue(11.0, GoogleDocsSizeUnit::Centimeters, false) == L"0.39" &&
+            FormatGoogleDocsTargetHeightValue(11.0, GoogleDocsSizeUnit::Inches, false) == L"0.15" &&
+            FormatGoogleDocsTargetHeightValue(24.0, GoogleDocsSizeUnit::Centimeters, false) == L"0.85" &&
+            FormatGoogleDocsTargetHeightValue(72.0, GoogleDocsSizeUnit::Inches, false) == L"1.00" &&
+            FormatGoogleDocsTargetHeightValue(11.0, GoogleDocsSizeUnit::Centimeters, true) == L"0,39";
+
+        CHECK(wicPhysOk && swatchOk && strokeOk && parseAndMatchOk && unitAndFormatOk,
+              "Google Docs exact text color swatch/stroke, 2048px pHYs DPI, UIA matchers & cm/in font-size sizing verified");
+    }
 }
 
 int main(int argc, char** argv) {

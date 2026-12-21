@@ -2614,8 +2614,8 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             PrintW(ko ? L"      트리거 키:   %s (%s)\n" : L"      Trigger Key: %s (%s)\n",
                    MacInputTriggerKeyToDisplayName(mi.specialCharsTrigger, isKr106).c_str(),
                    MacInputTriggerKeyToIniKey(mi.specialCharsTrigger));
-            PrintW(ko ? L"      Google Docs: %s (%upx · 캐럿 배경색 자동 맞춤 · Win11 클립보드 히스토리 제외)\n"
-                      : L"      Google Docs: %s (%upx · caret background-adaptive ink · Win11 history excluded)\n",
+            PrintW(ko ? L"      Google Docs: %s (%upx · 현재 글자색·글자 크기 자동 맞춤 · Win11 클립보드 히스토리 제외)\n"
+                      : L"      Google Docs: %s (%upx · matches current text color & font size · Win11 history excluded)\n",
                    mi.googleDocsPngPaste ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"),
                    NormalizeGoogleDocsPngSizePx(mi.googleDocsPngSize));
             PrintW(ko ? L"      단축키 활성: %zu / %zu개 (비활성 항목은 원본 트리거 키 + 문자 유지)\n"

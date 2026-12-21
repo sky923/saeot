@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace saeot {
@@ -112,6 +113,66 @@ uint32_t NormalizeGoogleDocsPngSizePx(uint32_t sizePx) noexcept;
 // around the current caret (light ink #F1F3F4/#FFFFFF on dark pages, charcoal #1F1F1F on light pages).
 uint32_t ComputeAdaptiveGlyphInkRgbForBackground(uint32_t bgRgb) noexcept;
 
+// Computes ISO 15948 PNG `pHYs` pixels-per-meter so an image of height `pngHeightPx` physically renders
+// at `displayHeightPt` points (1 in = 72 pt = 0.0254 m) while preserving full `pngHeightPx` resolution.
+uint32_t ComputePngPixelsPerMeterForFontPt(uint32_t pngHeightPx, double displayHeightPt) noexcept;
+
+// Extracts the exact current text color (0xRRGGBB) from the solid horizontal color bar underneath the
+// Google Docs "Text color" ('A') toolbar button's top-down 0x00RRGGBB pixel patch.
+bool ExtractToolbarSwatchColorFromPatch(
+    const uint32_t* pixelsRgb,
+    int width,
+    int height,
+    uint32_t& outTextRgb) noexcept;
+
+// Extracts the dominant foreground text stroke color (0xRRGGBB) from a caret-adjacent horizontal pixel
+// strip against known `bgRgb`, excluding the blinking vertical caret column and antialiased edge pixels.
+bool ExtractForegroundTextColorFromPatch(
+    const uint32_t* pixelsRgb,
+    int width,
+    int height,
+    uint32_t bgRgb,
+    int excludeCaretCenterX,
+    int excludeCaretHalfW,
+    uint32_t& outTextRgb) noexcept;
+
+// Parses Google Docs toolbar font-size values (e.g. "11", "14.5", "24 pt", "10,5") -> pt in [4, 400] (0 on error).
+double ParseGoogleDocsFontSizePt(std::wstring_view text) noexcept;
+
+// Parses Google Docs toolbar zoom values (e.g. "100%", "125%") -> scale factor in [0.25, 4.0] (0 on error).
+double ParseGoogleDocsZoomScale(std::wstring_view text) noexcept;
+
+// Locale-aware Google Docs UIA control name matchers (Korean, English, Japanese, Chinese, German, French, Spanish).
+bool IsGoogleDocsFontSizeControlName(std::wstring_view name) noexcept;
+bool IsGoogleDocsTextColorButtonName(std::wstring_view name) noexcept;
+bool IsGoogleDocsZoomControlName(std::wstring_view name) noexcept;
+bool IsGoogleDocsImageSelectedToolbarButtonName(std::wstring_view name) noexcept;
+bool IsGoogleDocsImageOptionsButtonName(std::wstring_view name) noexcept;
+bool IsGoogleDocsSizeAndRotationHeaderName(std::wstring_view name) noexcept;
+bool IsGoogleDocsImageHeightInputName(std::wstring_view name) noexcept;
+bool IsGoogleDocsLockAspectRatioName(std::wstring_view name) noexcept;
+bool IsGoogleDocsSidebarCloseButtonName(std::wstring_view name) noexcept;
+
+enum class GoogleDocsSizeUnit : uint8_t {
+    Unknown     = 0,
+    Centimeters = 1,
+    Inches      = 2,
+};
+
+// Determines whether Google Docs Image Options "Size & rotation" uses cm or in by combining explicit
+// unit labels with the 2.54x ratio cross-check against the freshly pasted PNG's initial page height.
+GoogleDocsSizeUnit DetectGoogleDocsImageHeightUnit(
+    std::wstring_view hintText,
+    double existingHeightVal,
+    uint32_t pngWidthPx,
+    uint32_t pngHeightPx) noexcept;
+
+// Formats `fontSizePt` into the exact Google Docs Height input string (2 decimals, clamped to valid minimum).
+std::wstring FormatGoogleDocsTargetHeightValue(
+    double fontSizePt,
+    GoogleDocsSizeUnit unit,
+    bool useCommaDecimal = false);
+
 // Returns true if `codePoint` is a macOS special character rejected or tofu-corrupted by
 // Google Docs' canvas editor (U+F8FF Apple Logo rendered via built-in BuildAppleLogoGlyph() vector,
 // plus Lozenge, Presentation Ligatures fi/fl, and standalone spacing diacritics).
@@ -119,14 +180,15 @@ bool IsGoogleDocsPngFallbackCodepoint(uint32_t codePoint) noexcept;
 
 // Rasterizes `codePoint` into an antialiased transparent RGBA buffer at `targetHeightPx` (10..4096px,
 // directly rasterized via 4x supersampled analytical vector coverage at >= 128px or 256px->downsampled
-// for small inline sizes) and encodes a standards-compliant compressed 32-bit RGBA PNG (pure C++20
-// RFC 1951 Fixed-Huffman Deflate + PNG Sub filter, zero external/COM dependencies).
+// for small inline sizes) and encodes a standards-compliant compressed 8-bit Indexed+tRNS PNG (pure C++20
+// RFC 1951 Fixed-Huffman Deflate + PNG Sub filter, optional `pHYs` DPI chunk when displayHeightPt > 0).
 bool RenderMacSpecialCharToTransparentPng(
     uint32_t codePoint,
     uint32_t targetHeightPx,
     uint32_t inkRgb,
     std::vector<uint8_t>& outPngBytes,
     uint32_t* outWidthPx = nullptr,
-    uint32_t* outHeightPx = nullptr);
+    uint32_t* outHeightPx = nullptr,
+    double displayHeightPt = 0.0);
 
 } // namespace saeot

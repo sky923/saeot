@@ -2083,3 +2083,20 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **168/168 PASS, 0 FAILED** (`2048px`/`4096px` WIC 무손실 디코드, 배경색 적응 잉크, `CapsLock` 듀얼-롤 hold/tap, `F13..F16` VS Code·JetBrains 키바인딩 및 Opt-in 트리거 자동 동기화 포함) |
 | **훅 DLL 순수도 (`saeot_hook64.dll`)** | 추가 DLL 임포트(`windowscodecs.dll`/`msctf.dll`) 및 정적 `.tls` 섹션 0건 유지 |
+
+---
+
+## 90. v2.2.1 Google Docs 거부 문자 고해상도 2ⁿ 투명 PNG 현재 글자색·글자 크기 자동 맞춤 (`2026-12-22`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **현재 글자색 실시간 자동 일치 (`DetectGoogleDocsTextStyle`)** | Google Docs에서 차단·누락되는 특수문자(`` 등) 입력 시 배경 밝기 기반 흑/백 추정 대신, ① Google Docs 상단 툴바 **텍스트 색상(`A`) 버튼 하단 색상 스와치 바 실시간 샘플링**(다크모드·흰색 박스형 스와치 포함), ② UIA `UIA_ForegroundColorAttributeId`, ③ 캐럿 인접 본문 획 픽셀 샘플링(깜빡이는 캐럿 열 및 안티앨리어싱 외곽 제거), ④ 문서 배경색 고대비 폴백의 4단계 감지로 **현재 문서의 정확한 글자색(`#RRGGBB`)**을 투명 PNG에 그대로 적용 | `src/common/saeot_symbols_font.h/.cpp`, `src/service/mac_input_engine.cpp` |
+| **2ⁿ 고해상도 유지 + 현재 글자 크기 자동 조절 (`pHYs` DPI + 인라인 크기 자동 맞춤)** | 설정된 `2ⁿ` 고해상도 픽셀 자산(기본 `2048px`, A4 전체 폭 확대 시에도 선명)은 100% 보존하면서, ① Google Docs 상단 툴바 **글꼴 크기** 입력란(다국어 UIA 매칭) → UIA `FontSizeAttribute` → 캐럿 높이/DPI/배율 추정의 4단계로 현재 글자 크기(`pt`)를 판별하고, ② PNG 표준 **`pHYs` 물리 DPI 청크** 삽입(Word·LibreOffice 등 외부 앱 자동 크기 대응)과 함께, ③ 붙여넣기 직후 Google Docs **이미지 옵션 → 크기 및 회전 → 높이**를 로캘 단위(`cm`/`in`, `2.54×` 교차 검증 및 소수점 구분자 자동 대응, 비율 잠금 확인, 포커스 검증 가드 포함)에 맞춰 현재 글자 크기로 자동 조절한 뒤 사이드바 원복 및 캐럿 복귀 | `src/common/saeot_symbols_font.h/.cpp`, `src/service/mac_input_engine.cpp` |
+| **문구·CLI·자동화 테스트 보강** | WinUI 3 설정 창 설명, `lang/ko.lang`, `lang/en.lang`, `saeot_cli macinput status` 안내를 현재 글자색·글자 크기 자동 맞춤 동작으로 갱신하고 `tests/saeot_tests.cpp`에 `2048px` `pHYs` WIC 해상도 왕복, 툴바 색상 스와치 5종(빨강·파랑·틴트 위 흰색·테두리 흰색·다크모드), 캐럿 인접 획 추출, UIA 매처 및 `cm`/`in` 변환 검증 테스트 추가 | `src/common/saeot_i18n.cpp`, `lang/*.lang`, `src/cli/main.cpp`, `tests/saeot_tests.cpp` |
+
+### 90.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **169/169 PASS, 0 FAILED** (`2048px` `pHYs` WIC `GetResolution` 11pt 왕복, 빨강 `#EA4335` 색 보존, 툴바 스와치 5종, 캐럿 인접 획 샘플링, 다국어 UIA 매처 및 `cm`/`in` 높이 포맷 검증 포함) |
+| **훅 DLL 순수도 (`saeot_hook64.dll`)** | 추가 DLL 임포트 및 정적 `.tls` 섹션 0건 유지 |
