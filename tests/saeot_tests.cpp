@@ -5444,10 +5444,18 @@ static void TestSaeotSymbolsFontAndFallback() {
         bool stagedUserFont = false;
         {
             wchar_t tmpDir[MAX_PATH]{};
-            if (GetTempPathW(MAX_PATH, tmpDir) > 0 &&
-                GetFileAttributesW(L"C:\\Windows\\Fonts\\arial.ttf") != INVALID_FILE_ATTRIBUTES) {
+            // Copy a non-anchor system font (georgia.ttf, fallback tahoma.ttf) so the temporary un-augmented
+            // HKCU test font never collides inside FntCache's same-scope HKCU deduplication with the 6 core
+            // anchor families (Segoe UI, Segoe UI Variable Text, Microsoft Sans Serif, Bahnschrift, Malgun Gothic, Arial)!
+            const wchar_t* srcCandidate = nullptr;
+            if (GetFileAttributesW(L"C:\\Windows\\Fonts\\georgia.ttf") != INVALID_FILE_ATTRIBUTES) {
+                srcCandidate = L"C:\\Windows\\Fonts\\georgia.ttf";
+            } else if (GetFileAttributesW(L"C:\\Windows\\Fonts\\tahoma.ttf") != INVALID_FILE_ATTRIBUTES) {
+                srcCandidate = L"C:\\Windows\\Fonts\\tahoma.ttf";
+            }
+            if (GetTempPathW(MAX_PATH, tmpDir) > 0 && srcCandidate != nullptr) {
                 testUserFontPath = std::wstring(tmpDir) + L"saeot_hkcu_user_test.ttf";
-                if (CopyFileW(L"C:\\Windows\\Fonts\\arial.ttf", testUserFontPath.c_str(), FALSE)) {
+                if (CopyFileW(srcCandidate, testUserFontPath.c_str(), FALSE)) {
                     HKEY hCuStage = nullptr;
                     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
                             0, nullptr, 0, KEY_WRITE, nullptr, &hCuStage, nullptr) == ERROR_SUCCESS) {
@@ -5536,7 +5544,7 @@ static void TestSaeotSymbolsFontAndFallback() {
             STARTUPINFOW si{};
             si.cb = sizeof(si);
             PROCESS_INFORMATION pi{};
-            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
                 WaitForSingleObject(pi.hProcess, 10000);
                 GetExitCodeProcess(pi.hProcess, &activeChildExit);
                 CloseHandle(pi.hThread);
@@ -5611,7 +5619,7 @@ static void TestSaeotSymbolsFontAndFallback() {
             STARTUPINFOW si{};
             si.cb = sizeof(si);
             PROCESS_INFORMATION pi{};
-            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
                 WaitForSingleObject(pi.hProcess, 10000);
                 GetExitCodeProcess(pi.hProcess, &cleanChildExit);
                 CloseHandle(pi.hThread);
