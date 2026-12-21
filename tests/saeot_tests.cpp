@@ -15,6 +15,7 @@
 #include "../src/common/saeot_config.h"
 #include "../src/common/saeot_font_sub.h"
 #include "../src/common/saeot_mac_input.h"
+#include "../src/common/saeot_ide_bridge.h"
 #include "../src/common/saeot_process_probe.h"
 #include "../src/common/saeot_safety.h"
 #include "../src/common/saeot_symbols_font.h"
@@ -248,12 +249,11 @@ static void TestSharedControlAndSafety() {
     const std::string trayMan = readEmbeddedManifest(execDir + L"\\saeot_tray.exe");
     const std::string svcMan  = readEmbeddedManifest(execDir + L"\\saeot_svc.exe");
     const std::string cliMan  = readEmbeddedManifest(execDir + L"\\saeot_cli.exe");
-    CHECK(trayMan.find("asInvoker") != std::string::npos &&
-          trayMan.find("requireAdministrator") == std::string::npos &&
+    CHECK(trayMan.find("requireAdministrator") != std::string::npos &&
           trayMan.find("Microsoft.UI.Xaml") != std::string::npos &&
           svcMan.find("requireAdministrator") != std::string::npos &&
-          cliMan.find("asInvoker") != std::string::npos,
-          "Zero-UAC WinUI 3 tray (asInvoker + Xaml SxS) / CLI manifests + elevated saeot_svc requireAdministrator manifest");
+          cliMan.find("requireAdministrator") != std::string::npos,
+          "Elevated requireAdministrator manifests on WinUI 3 tray (+ Xaml SxS), CLI & background service");
 
     const std::wstring curSid = GetCurrentProcessUserSidString();
     const std::wstring taskSddl = BuildSaeotServiceTaskSddl(curSid);
@@ -9371,6 +9371,185 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
           IsGameOrAntiCheatProcess(L"game.exe", L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\MyGame\\game.exe") &&
           !IsGameOrAntiCheatProcess(L"notepad.exe", L"C:\\Windows\\System32\\notepad.exe"),
           "Anti-cheat & protected game classifiers suspend WH_KEYBOARD_LL on games while preserving normal apps");
+
+    // 7. Serialized ON/OFF toggle cross-thread/cross-process lock guard (kMutexToggleOpName)
+    {
+        ScopedNamedMutex togLock;
+        const bool firstAcquired = togLock.TryAcquire(kMutexToggleOpName);
+        bool secondRejected = false;
+        bool probeSawBusy   = false;
+        std::thread t([&]() {
+            probeSawBusy = IsSaeotToggleOpActive();
+            ScopedNamedMutex inner;
+            secondRejected = !inner.TryAcquire(kMutexToggleOpName);
+        });
+        t.join();
+        togLock.Unlock();
+        const bool freeAfterUnlock = !IsSaeotToggleOpActive();
+        CHECK(firstAcquired && probeSawBusy && secondRejected && freeAfterUnlock,
+              "Strict serialized ON/OFF toggle mutex rejects overlapping UI/CLI toggle requests until completion");
+    }
+
+    // 8. Google Docs transparent PNG clipboard-paste fallback (256px BuildAppleLogoGlyph() -> 16px ISO PNG)
+    {
+        const bool gdocsTitleOk =
+            IsGoogleDocsWindowTitleAndProc(L"chrome.exe", L"제목 없는 문서 - Google 문서 - Chrome") &&
+            IsGoogleDocsWindowTitleAndProc(L"msedge.exe", L"Project Spec - Google Docs - Microsoft Edge") &&
+            IsGoogleDocsWindowTitleAndProc(L"firefox.exe", L"メモ - Google ドキュメント — Mozilla Firefox") &&
+            !IsGoogleDocsWindowTitleAndProc(L"chrome.exe", L"GitHub - sky923/saeot - Google Chrome") &&
+            !IsGoogleDocsWindowTitleAndProc(L"notepad.exe", L"Google Docs.txt - Notepad");
+
+        const bool gdocsCpOk =
+            IsGoogleDocsPngFallbackCodepoint(0xF8FFu) &&
+            IsGoogleDocsPngFallbackCodepoint(0x25CAu) &&
+            IsGoogleDocsPngFallbackCodepoint(0xFB01u) &&
+            IsGoogleDocsPngFallbackCodepoint(0x02DAu) &&
+            !IsGoogleDocsPngFallbackCodepoint(0x00A9u) &&
+            !IsGoogleDocsPngFallbackCodepoint(0x20ACu) &&
+            !IsGoogleDocsPngFallbackCodepoint(L'A');
+
+        std::vector<uint8_t> applePng, lozengePng;
+        uint32_t aw = 0, ah = 0, lw = 0, lh = 0;
+        const bool appleOk   = RenderMacSpecialCharToTransparentPng(0xF8FFu, 16u, 0x1F1F1Fu, applePng, &aw, &ah);
+        const bool lozengeOk = RenderMacSpecialCharToTransparentPng(0x25CAu, 16u, 0x1F1F1Fu, lozengePng, &lw, &lh);
+        auto validPngHeader = [](const std::vector<uint8_t>& b, uint32_t expW, uint32_t expH) -> bool {
+            if (b.size() < 48u) return false;
+            static constexpr uint8_t kSig[8] = { 0x89u, 'P', 'N', 'G', 0x0Du, 0x0Au, 0x1Au, 0x0Au };
+            if (std::memcmp(b.data(), kSig, 8) != 0) return false;
+            if (std::memcmp(b.data() + 12, "IHDR", 4) != 0) return false;
+            const uint32_t w = (uint32_t(b[16]) << 24) | (uint32_t(b[17]) << 16) | (uint32_t(b[18]) << 8) | uint32_t(b[19]);
+            const uint32_t h = (uint32_t(b[20]) << 24) | (uint32_t(b[21]) << 16) | (uint32_t(b[22]) << 8) | uint32_t(b[23]);
+            const uint8_t colorType = b[25];
+            return w == expW && h == expH && colorType == 6u &&
+                   std::memcmp(b.data() + b.size() - 8, "IEND", 4) == 0;
+        };
+
+        // Also verify INI persistence of new fields (googleDocsPngPaste, subwordVsCodeMode, subwordJetBrainsMode)
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmpDir);
+        const std::wstring iniTmp = std::wstring(tmpDir) + L"saeot_macinput_v203_test.ini";
+        MacInputSettings msIn{}, msOut{};
+        msIn.specialCharsEnabled  = true;
+        msIn.googleDocsPngPaste   = false;
+        msIn.subwordNavEnabled    = true;
+        msIn.subwordVsCodeMode    = MacSubwordVsCodeMode::TsfInProcess;
+        msIn.subwordJetBrainsMode = MacSubwordJetBrainsMode::None;
+        const bool iniRtOk =
+            SaveMacInputSettingsToPath(iniTmp, msIn) &&
+            LoadMacInputSettingsFromPath(iniTmp, msOut) &&
+            msOut == msIn &&
+            !msOut.googleDocsPngPaste &&
+            msOut.subwordVsCodeMode == MacSubwordVsCodeMode::TsfInProcess &&
+            msOut.subwordJetBrainsMode == MacSubwordJetBrainsMode::None;
+        DeleteFileW(iniTmp.c_str());
+
+        CHECK(gdocsTitleOk && gdocsCpOk && appleOk && lozengeOk &&
+              ah == 16u && aw >= 10u && aw <= 24u && lh == 16u &&
+              validPngHeader(applePng, aw, ah) && validPngHeader(lozengePng, lw, lh) && iniRtOk,
+              "Google Docs transparent PNG rasterizer (256px BuildAppleLogoGlyph->16px RGBA PNG) & new MacInputSettings INI round-trip");
+    }
+
+    // 9. VS Code family keybindings.json 6-command bridge, JetBrains InDifferentHumpsMode keymap bridge & TSF Read IPC (sandboxed in %TEMP%)
+    {
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmpDir);
+        const std::wstring sbRoot = std::wstring(tmpDir) + L"saeot_ide_bridge_test_" + std::to_wstring(GetCurrentProcessId());
+        const std::wstring codeUserDir = sbRoot + L"\\Code\\User";
+        const std::wstring codeKbPath  = codeUserDir + L"\\keybindings.json";
+        const std::wstring jbDir       = sbRoot + L"\\JetBrains\\Rider2026.1";
+        const std::wstring jbOptDir    = jbDir + L"\\options";
+        const std::wstring jbOptPath   = jbOptDir + L"\\keymap.xml";
+
+        CreateDirectoryW(sbRoot.c_str(), nullptr);
+        CreateDirectoryW((sbRoot + L"\\Code").c_str(), nullptr);
+        CreateDirectoryW(codeUserDir.c_str(), nullptr);
+        CreateDirectoryW((sbRoot + L"\\JetBrains").c_str(), nullptr);
+        CreateDirectoryW(jbDir.c_str(), nullptr);
+        CreateDirectoryW(jbOptDir.c_str(), nullptr);
+
+        // Seed JSONC keybindings.json with comments AND trailing inline comment on last entry (no trailing comma)
+        {
+            std::ofstream ofs(codeKbPath, std::ios::binary);
+            ofs << "// User custom comment\n[\n  { \"key\": \"ctrl+k\", \"command\": \"my.custom\" } // keep inline comment\n]\n";
+        }
+        // Seed JetBrains options/keymap.xml with Visual Studio keymap
+        {
+            std::ofstream ofs(jbOptPath, std::ios::binary);
+            ofs << "<application>\n  <component name=\"KeymapManager\">\n    <active_keymap name=\"Visual Studio\" />\n  </component>\n</application>\n";
+        }
+
+        const bool vscInstall1 = InstallVsCodeKeybindingsFile(codeKbPath, MacInputTriggerKey::LeftAlt);
+        std::string kbAfterInstall1;
+        {
+            std::ifstream ifs(codeKbPath, std::ios::binary);
+            kbAfterInstall1.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        }
+        const bool commaBeforeInlineComment = (kbAfterInstall1.find("}, // keep inline comment") != std::string::npos);
+        const auto vscSt1 = InspectVsCodeKeybindingsFile(L"vscode", L"VS Code", L"code.exe", codeUserDir);
+        const bool vscLinked1 = IsVsCodeProcessBridgeRegistered(L"code.exe", sbRoot);
+        const bool vscInstall2 = InstallVsCodeKeybindingsFile(codeKbPath, MacInputTriggerKey::CtrlAlt);
+        const auto vscSt2 = InspectVsCodeKeybindingsFile(L"vscode", L"VS Code", L"code.exe", codeUserDir);
+        const bool vscRemove = RemoveVsCodeKeybindingsFile(codeKbPath);
+        const auto vscSt3 = InspectVsCodeKeybindingsFile(L"vscode", L"VS Code", L"code.exe", codeUserDir);
+        std::string kbAfterRemove;
+        {
+            std::ifstream ifs(codeKbPath, std::ios::binary);
+            kbAfterRemove.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        }
+        const bool vscOk =
+            vscInstall1 && commaBeforeInlineComment && vscSt1.hasSaeotBlock && vscSt1.registeredCount == 6 && vscSt1.boundTriggerPrefix == L"alt" && vscLinked1 &&
+            vscInstall2 && vscSt2.hasSaeotBlock && vscSt2.registeredCount == 6 && vscSt2.boundTriggerPrefix == L"ctrl+alt" &&
+            vscRemove && !vscSt3.hasSaeotBlock && vscSt3.registeredCount == 0 &&
+            kbAfterRemove.find("User custom comment") != std::string::npos &&
+            kbAfterRemove.find("keep inline comment") != std::string::npos &&
+            kbAfterRemove.find("\"my.custom\"") != std::string::npos;
+
+        const bool jbInstall = InstallJetBrainsConfigDir(jbDir, MacInputTriggerKey::LeftAlt);
+        const auto jbList1   = InspectJetBrainsKeymapBridgeStatuses(sbRoot);
+        const bool jbRemove  = RemoveJetBrainsConfigDir(jbDir);
+        const auto jbSt2     = InspectJetBrainsConfigDir(L"Rider2026.1", jbDir);
+        const bool jbOk =
+            jbInstall && jbList1.size() == 1 &&
+            jbList1[0].isActiveKeymap && jbList1[0].registeredActionCount == 6 &&
+            jbList1[0].originalParentKeymap == L"Visual Studio" &&
+            jbRemove && !jbSt2.isActiveKeymap && !jbSt2.keymapFileExists &&
+            jbSt2.activeKeymapName == L"Visual Studio";
+
+        // Cross-process TSF Read IPC mapping round-trip
+        SaeotTsfReadIpc* viewA = nullptr;
+        SaeotTsfReadIpc* viewB = nullptr;
+        HANDLE hA = CreateOrOpenTsfReadIpcMapping(true, &viewA);
+        HANDLE hB = CreateOrOpenTsfReadIpcMapping(false, &viewB);
+        bool tsfIpcOk = (hA != nullptr && viewA != nullptr && hB != nullptr && viewB != nullptr &&
+                         viewA->magic == kTsfReadIpcMagic && viewB->magic == kTsfReadIpcMagic);
+        if (tsfIpcOk) {
+            wcscpy_s(viewA->text, L"getUserID_v2");
+            viewA->textLen = 12;
+            viewA->selStart = 3;
+            viewA->selEnd = 7;
+            tsfIpcOk = (std::wstring(viewB->text) == L"getUserID_v2" && viewB->selStart == 3 && viewB->selEnd == 7);
+        }
+        CloseTsfReadIpcMapping(hB, viewB);
+        CloseTsfReadIpcMapping(hA, viewA);
+
+        // Cleanup sandbox directory cleanly
+        DeleteFileW(codeKbPath.c_str());
+        DeleteFileW((jbDir + L"\\keymaps\\saeot macOS Subword.xml").c_str());
+        RemoveDirectoryW((jbDir + L"\\keymaps").c_str());
+        DeleteFileW(jbOptPath.c_str());
+        RemoveDirectoryW(jbOptDir.c_str());
+        RemoveDirectoryW(jbDir.c_str());
+        RemoveDirectoryW((sbRoot + L"\\JetBrains").c_str());
+        RemoveDirectoryW(codeUserDir.c_str());
+        RemoveDirectoryW((sbRoot + L"\\Code").c_str());
+        RemoveDirectoryW(sbRoot.c_str());
+
+        CHECK(vscOk && jbOk && tsfIpcOk &&
+              IsVsCodeFamilyProcessName(L"code.exe") && IsVsCodeFamilyProcessName(L"cursor.exe") &&
+              IsElectronOrMonacoProcessName(L"notion.exe") && IsJetBrainsIdeProcessName(L"rider64.exe") &&
+              IsJetBrainsIdeProcessName(L"studio64.exe"),
+              "VS Code keybindings.json 6-cmd bridge, JetBrains InDifferentHumpsMode keymap bridge & TSF Read IPC verified");
+    }
 }
 
 int main(int argc, char** argv) {

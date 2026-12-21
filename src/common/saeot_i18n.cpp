@@ -395,6 +395,11 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.status.active_short"]  = L"동작 중";
     m["gui.status.paused_short"]  = L"일시 중지";
     m["gui.status.stopped_short"] = L"중지됨";
+    m["gui.status.switching_short"] = L"전환 중...";
+    m["gui.priv.admin_badge"]     = L"관리자";
+    m["gui.priv.user_badge"]      = L"일반 권한";
+    m["gui.priv.admin_tip"]       = L"관리자 권한으로 실행 중입니다.";
+    m["gui.priv.user_tip"]        = L"일반 사용자 권한으로 실행 중입니다. 일부 시스템 기능 및 업데이트가 제한될 수 있습니다.";
     m["gui.toggle.on"]            = L"켜짐";
     m["gui.toggle.off"]           = L"꺼짐";
     m["gui.tuning.subtitle"]            = L"편집 모드에서 슬라이더를 조절한 뒤 하단의 [설정 저장 및 적용]을 눌러 적용하세요. 일반 사용자는 상단의 '렌더링 스타일' 프리셋 사용을 권장합니다.";
@@ -413,6 +418,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.btn.turn_off"]       = L"새옷 끄기 (Windows 기본)";
     m["gui.btn.turn_on"]        = L"새옷 켜기 (macOS 폰트)";
     m["gui.btn.start_on"]       = L"엔진 시작 및 새옷 켜기";
+    m["gui.btn.turning_off"]    = L"끄는 중...";
+    m["gui.btn.turning_on"]     = L"켜는 중...";
     m["gui.btn.apply"]          = L"설정 저장 및 적용";
     m["gui.btn.reset"]          = L"기본값 복원";
     m["gui.btn.revert"]         = L"긴급 복구";
@@ -823,6 +830,36 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.macinput.btn_save_apply"]    = L"저장 및 적용";
     m["gui.macinput.dirty_hint"]        = L"저장되지 않은 변경 사항이 있습니다 — [저장 및 적용]을 눌러 반영하세요.";
     m["gui.macinput.status_summary"]    = L"특수문자 단축키: %s (%zu/94)   ·   서브워드 이동: %s";
+
+    // Google Docs PNG fallback & VS Code / JetBrains IDE subword bridge localization
+    m["gui.macinput.chars.gdocs_title"] = L"Google Docs 거부 문자 투명 PNG 자동 붙여넣기";
+    m["gui.macinput.chars.gdocs_chk"]   = L"Google Docs에서 거부되는 특수문자 입력 시 투명 PNG로 자동 붙여넣기";
+    m["gui.macinput.chars.gdocs_desc"]  = L"Google Docs에서 차단·누락되는 문자( 내장 BuildAppleLogoGlyph() 벡터 및 ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝)를 256px 고해상도 투명 PNG로 즉석 래스터화 → 본문 높이(16px) 리사이즈 → Windows 11 클립보드 히스토리 제외 포맷과 함께 Ctrl+V 후 원본 클립보드를 자동 복원합니다.";
+
+    m["macinput.vscode.auto"]           = L"연동 켠 VS Code는 멀티커서 네이티브 브리지로, 미연동·Electron/Monaco 앱은 TSF 읽기로 자동 지원 (권장)";
+    m["macinput.vscode.keybindings"]    = L"Opt-in keybindings.json 네이티브 6명령 브리지";
+    m["macinput.vscode.tsf"]            = L"saeot_hook64.dll 인프로세스 TSF(EditContext) 읽기";
+    m["macinput.vscode.none"]           = L"개입 안함";
+    m["gui.macinput.subword.vscode_title"]      = L"VS Code (Cursor · Windsurf · VSCodium 등) & Electron/Monaco 지원 방식";
+    m["gui.macinput.subword.vscode_desc_auto"]  = L"keybindings.json 6명령 브리지가 등록된 VS Code 계열은 네이티브 멀티커서 명령에 맡기고, 미등록 VS Code 및 기타 Electron/Monaco 앱은 saeot_hook64.dll 인프로세스 TSF(EditContext) 읽기로 자동 지원합니다.";
+    m["gui.macinput.subword.vscode_desc_kb"]    = L"등록된 VS Code 계열 편집기의 keybindings.json 네이티브 6명령(cursorWordPart*/deleteWordPart*)만 사용하며, 멀티커서 이동·삭제를 100% 네이티브로 유지합니다.";
+    m["gui.macinput.subword.vscode_desc_tsf"]   = L"keybindings.json을 수정하지 않고 saeot_hook64.dll 인프로세스 TSF(EditContext) 읽기로 현재 줄 텍스트와 커서 위치를 조회해 서브워드 이동·삭제를 수행합니다.";
+    m["gui.macinput.subword.vscode_desc_none"]  = L"VS Code 계열 편집기에서는 서브워드 이동·삭제에 전혀 개입하지 않고 원본 키 입력을 그대로 전달합니다.";
+    m["gui.macinput.subword.vscode_status_hdr"] = L"keybindings.json 네이티브 6명령 등록 현황";
+    m["gui.macinput.subword.vscode_btn_install"]= L"keybindings.json 6명령 등록";
+    m["gui.macinput.subword.vscode_btn_remove"] = L"등록 해제";
+    m["gui.macinput.subword.btn_refresh"]       = L"상태 새로고침";
+    m["gui.macinput.subword.vscode_none_found"] = L"설치된 VS Code 계열 편집기(%APPDATA%\\Code·Cursor·Windsurf·VSCodium\\User)가 감지되지 않았습니다.";
+
+    m["macinput.jetbrains.keymap"]      = L"Opt-in InDifferentHumpsMode 키맵 브리지";
+    m["macinput.jetbrains.none"]        = L"개입 안함";
+    m["gui.macinput.subword.jb_title"]          = L"JetBrains IDE (Rider · IntelliJ IDEA · PyCharm · WebStorm · CLion · Android Studio 등) 지원 방식";
+    m["gui.macinput.subword.jb_desc_keymap"]    = L"기존 활성 키맵을 부모(parent)로 보존한 'saeot macOS Subword' 키맵에 6개 InDifferentHumpsMode 액션을 비파괴 등록합니다. 등록 후 IDE를 재시작하면 멀티캐럿까지 네이티브로 동작합니다.";
+    m["gui.macinput.subword.jb_desc_none"]      = L"JetBrains IDE에서는 서브워드 이동·삭제에 전혀 개입하지 않고 원본 키 입력을 그대로 전달합니다.";
+    m["gui.macinput.subword.jb_status_hdr"]     = L"JetBrains InDifferentHumpsMode 키맵 등록 현황";
+    m["gui.macinput.subword.jb_btn_install"]    = L"InDifferentHumpsMode 키맵 등록";
+    m["gui.macinput.subword.jb_btn_remove"]     = L"등록 해제 (원본 키맵 복원)";
+    m["gui.macinput.subword.jb_none_found"]     = L"설치된 JetBrains IDE / Android Studio 설정 폴더(%APPDATA%\\JetBrains · %APPDATA%\\Google)가 감지되지 않았습니다.";
 }
 
 void PopulateBuiltInEnglish(StringMap& m) {
@@ -1151,6 +1188,11 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.status.active_short"]  = L"Active";
     m["gui.status.paused_short"]  = L"Paused";
     m["gui.status.stopped_short"] = L"Stopped";
+    m["gui.status.switching_short"] = L"Switching...";
+    m["gui.priv.admin_badge"]     = L"Admin";
+    m["gui.priv.user_badge"]      = L"Standard";
+    m["gui.priv.admin_tip"]       = L"Running with Administrator privileges.";
+    m["gui.priv.user_tip"]        = L"Running as Standard User. Some system features and updates may be restricted.";
     m["gui.toggle.on"]            = L"On";
     m["gui.toggle.off"]           = L"Off";
     m["gui.tuning.subtitle"]            = L"After unlocking Edit mode and adjusting sliders, click [Save & Apply] below to apply. Most users should stick to the Rendering Style presets above.";
@@ -1169,6 +1211,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.btn.turn_off"]       = L"Pause saeot (Windows Native)";
     m["gui.btn.turn_on"]        = L"Enable saeot (macOS Fonts)";
     m["gui.btn.start_on"]       = L"Start Engine & Enable saeot";
+    m["gui.btn.turning_off"]    = L"Turning Off...";
+    m["gui.btn.turning_on"]     = L"Turning On...";
     m["gui.btn.apply"]          = L"Save & Apply";
     m["gui.btn.reset"]          = L"Reset Defaults";
     m["gui.btn.revert"]         = L"Emergency Revert";
@@ -1579,6 +1623,36 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.macinput.btn_save_apply"]    = L"Save & Apply";
     m["gui.macinput.dirty_hint"]        = L"Unsaved changes — click [Save & Apply] to apply.";
     m["gui.macinput.status_summary"]    = L"Special Chars: %s (%zu/94)   ·   Subword Nav: %s";
+
+    // Google Docs PNG fallback & VS Code / JetBrains IDE subword bridge localization
+    m["gui.macinput.chars.gdocs_title"] = L"Google Docs Transparent PNG Auto-Paste Fallback";
+    m["gui.macinput.chars.gdocs_chk"]   = L"Auto-paste transparent PNG for characters rejected by Google Docs";
+    m["gui.macinput.chars.gdocs_desc"]  = L"For glyphs blocked/dropped by Google Docs ( built-in BuildAppleLogoGlyph() vector & ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝), rasterizes at 256px → resizes to body height (16px) → loads PNG with Win11 clipboard history exclusion → sends Ctrl+V → restores original clipboard.";
+
+    m["macinput.vscode.auto"]           = L"Auto Hybrid: Native multi-cursor bridge for linked VS Code, TSF read for unlinked & Electron/Monaco (Recommended)";
+    m["macinput.vscode.keybindings"]    = L"Opt-in keybindings.json Native 6-Command Bridge";
+    m["macinput.vscode.tsf"]            = L"saeot_hook64.dll In-Process TSF (EditContext) Read";
+    m["macinput.vscode.none"]           = L"Do Not Intervene";
+    m["gui.macinput.subword.vscode_title"]      = L"VS Code (Cursor · Windsurf · VSCodium) & Electron/Monaco Support";
+    m["gui.macinput.subword.vscode_desc_auto"]  = L"Uses native multi-cursor keybindings.json commands for linked VS Code editors, and automatically falls back to saeot_hook64.dll in-process TSF (EditContext) reading for unlinked VS Code and Electron/Monaco apps.";
+    m["gui.macinput.subword.vscode_desc_kb"]    = L"Uses only the 6 opt-in keybindings.json native commands (cursorWordPart*/deleteWordPart*) in linked VS Code editors for 100% native multi-cursor fidelity.";
+    m["gui.macinput.subword.vscode_desc_tsf"]   = L"Reads the active line and caret via saeot_hook64.dll in-process TSF (EditContext) without modifying keybindings.json.";
+    m["gui.macinput.subword.vscode_desc_none"]  = L"Passes all subword shortcuts straight through untouched in VS Code family editors.";
+    m["gui.macinput.subword.vscode_status_hdr"] = L"keybindings.json Native 6-Command Registration Status";
+    m["gui.macinput.subword.vscode_btn_install"]= L"Register 6 Commands";
+    m["gui.macinput.subword.vscode_btn_remove"] = L"Unregister";
+    m["gui.macinput.subword.btn_refresh"]       = L"Refresh Status";
+    m["gui.macinput.subword.vscode_none_found"] = L"No VS Code family user profile directory detected under %APPDATA%\\(Code|Cursor|Windsurf|VSCodium)\\User.";
+
+    m["macinput.jetbrains.keymap"]      = L"Opt-in InDifferentHumpsMode Keymap Bridge";
+    m["macinput.jetbrains.none"]        = L"Do Not Intervene";
+    m["gui.macinput.subword.jb_title"]          = L"JetBrains IDE (Rider · IntelliJ IDEA · PyCharm · WebStorm · CLion · Android Studio) Support";
+    m["gui.macinput.subword.jb_desc_keymap"]    = L"Non-destructively creates a child keymap ('saeot macOS Subword') inheriting your existing active keymap with all 6 InDifferentHumpsMode actions. Restart IDE after registering.";
+    m["gui.macinput.subword.jb_desc_none"]      = L"Passes all subword shortcuts straight through untouched in JetBrains IDEs.";
+    m["gui.macinput.subword.jb_status_hdr"]     = L"JetBrains InDifferentHumpsMode Keymap Status";
+    m["gui.macinput.subword.jb_btn_install"]    = L"Register InDifferentHumpsMode Keymap";
+    m["gui.macinput.subword.jb_btn_remove"]     = L"Unregister (Restore Original Keymap)";
+    m["gui.macinput.subword.jb_none_found"]     = L"No JetBrains IDE or Android Studio config directory detected under %APPDATA%\\JetBrains or %APPDATA%\\Google.";
 }
 
 bool LoadLanguageFileLocked(const std::wstring& filePath) {

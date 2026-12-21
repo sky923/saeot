@@ -1,4 +1,5 @@
 #include "titlebar_hook.h"
+#include "tsf_subword_hook.h"
 #include "hook_state.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
@@ -2789,6 +2790,9 @@ inline void PreHandleDefProcTransition(HWND hwnd, UINT msg, WPARAM wParam) noexc
 }
 
 LRESULT WINAPI Hook_DefWindowProcW(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (HandleTsfSubwordQueryMessage(msg, wParam)) {
+        return 1;
+    }
     const bool tracked = IsTrackedTitlebarMessage(msg) && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook();
     if (tracked) {
         LastErrorGuard preErr;

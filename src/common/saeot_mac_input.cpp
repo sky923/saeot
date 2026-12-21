@@ -665,6 +665,97 @@ std::wstring MacSubwordFallbackModeToDisplayName(MacSubwordFallbackMode mode) {
         : "macinput.fallback.ctrl");
 }
 
+const wchar_t* MacSubwordVsCodeModeToIniKey(MacSubwordVsCodeMode mode) noexcept {
+    switch (mode) {
+        case MacSubwordVsCodeMode::AutoHybrid:        return L"auto";
+        case MacSubwordVsCodeMode::KeybindingsBridge: return L"keybindings";
+        case MacSubwordVsCodeMode::TsfInProcess:      return L"tsf";
+        case MacSubwordVsCodeMode::None:              return L"none";
+        default:                                      return L"auto";
+    }
+}
+
+bool ParseMacSubwordVsCodeMode(const std::wstring& raw, MacSubwordVsCodeMode& outMode) noexcept {
+    const std::wstring v = ToLowerW(TrimW(raw));
+    if (v == L"auto" || v == L"hybrid" || v == L"default") {
+        outMode = MacSubwordVsCodeMode::AutoHybrid;
+        return true;
+    }
+    if (v == L"keybindings" || v == L"bridge" || v == L"native" || v == L"optin") {
+        outMode = MacSubwordVsCodeMode::KeybindingsBridge;
+        return true;
+    }
+    if (v == L"tsf" || v == L"editcontext" || v == L"hook") {
+        outMode = MacSubwordVsCodeMode::TsfInProcess;
+        return true;
+    }
+    if (v == L"none" || v == L"off" || v == L"disable" || v == L"disabled") {
+        outMode = MacSubwordVsCodeMode::None;
+        return true;
+    }
+    return false;
+}
+
+std::wstring MacSubwordVsCodeModeToDisplayName(MacSubwordVsCodeMode mode) {
+    switch (mode) {
+        case MacSubwordVsCodeMode::AutoHybrid:        return i18n::Tr("macinput.vscode.auto");
+        case MacSubwordVsCodeMode::KeybindingsBridge: return i18n::Tr("macinput.vscode.keybindings");
+        case MacSubwordVsCodeMode::TsfInProcess:      return i18n::Tr("macinput.vscode.tsf");
+        case MacSubwordVsCodeMode::None:              return i18n::Tr("macinput.vscode.none");
+        default:                                      return i18n::Tr("macinput.vscode.auto");
+    }
+}
+
+const wchar_t* MacSubwordJetBrainsModeToIniKey(MacSubwordJetBrainsMode mode) noexcept {
+    switch (mode) {
+        case MacSubwordJetBrainsMode::KeymapBridge: return L"keymap";
+        case MacSubwordJetBrainsMode::None:         return L"none";
+        default:                                    return L"keymap";
+    }
+}
+
+bool ParseMacSubwordJetBrainsMode(const std::wstring& raw, MacSubwordJetBrainsMode& outMode) noexcept {
+    const std::wstring v = ToLowerW(TrimW(raw));
+    if (v == L"keymap" || v == L"bridge" || v == L"humps" || v == L"optin" || v == L"on") {
+        outMode = MacSubwordJetBrainsMode::KeymapBridge;
+        return true;
+    }
+    if (v == L"none" || v == L"off" || v == L"disable" || v == L"disabled") {
+        outMode = MacSubwordJetBrainsMode::None;
+        return true;
+    }
+    return false;
+}
+
+std::wstring MacSubwordJetBrainsModeToDisplayName(MacSubwordJetBrainsMode mode) {
+    return i18n::Tr(mode == MacSubwordJetBrainsMode::None
+        ? "macinput.jetbrains.none"
+        : "macinput.jetbrains.keymap");
+}
+
+bool IsGoogleDocsWindowTitleAndProc(const std::wstring& procNameLower, const std::wstring& windowTitle) noexcept {
+    if (procNameLower.empty() || windowTitle.empty()) return false;
+    const bool isBrowser =
+        procNameLower == L"chrome.exe" || procNameLower == L"msedge.exe" ||
+        procNameLower == L"firefox.exe" || procNameLower == L"brave.exe" ||
+        procNameLower == L"vivaldi.exe" || procNameLower == L"opera.exe" ||
+        procNameLower == L"whale.exe" || procNameLower == L"arc.exe" ||
+        procNameLower == L"zen.exe" || procNameLower == L"waterfox.exe" ||
+        procNameLower == L"floorp.exe" || procNameLower == L"chromium.exe" ||
+        procNameLower == L"thorium.exe" || procNameLower == L"librewolf.exe" ||
+        procNameLower == L"chrome_proxy.exe" || procNameLower == L"msedge_proxy.exe";
+    if (!isBrowser) return false;
+
+    std::wstring low = windowTitle;
+    for (wchar_t& c : low) c = static_cast<wchar_t>(std::towlower(c));
+    return low.find(L"google docs") != std::wstring::npos ||
+           low.find(L"google \xBB38\xC11C") != std::wstring::npos || // Google 문서
+           low.find(L"google \x30C9\x30AD\x30E5\x30E1\x30F3\x30C8") != std::wstring::npos || // Google ドキュメント
+           low.find(L"google \x6587\x6863") != std::wstring::npos || // Google 文档
+           low.find(L"google \x6587\x4EF6") != std::wstring::npos || // Google 文件
+           low.find(L"docs.google.com/document") != std::wstring::npos;
+}
+
 std::wstring NormalizeExcludedAppName(const std::wstring& raw) {
     std::wstring s = TrimW(raw);
     while (!s.empty() && (s.front() == L'"' || s.front() == L'\'')) s.erase(s.begin());
@@ -716,6 +807,7 @@ static std::string SerializeMacInputSettingsUtf8(const MacInputSettings& s) {
     buf += L"[SpecialChars]\r\n";
     buf += L"Enabled=" + std::wstring(s.specialCharsEnabled ? L"1" : L"0") + L"\r\n";
     buf += L"TriggerKey=" + std::wstring(MacInputTriggerKeyToIniKey(s.specialCharsTrigger)) + L"\r\n";
+    buf += L"GoogleDocsPngPaste=" + std::wstring(s.googleDocsPngPaste ? L"1" : L"0") + L"\r\n";
     buf += L"ExcludedAppCount=" + std::to_wstring(s.specialCharsExcludedApps.size()) + L"\r\n";
     for (size_t i = 0; i < s.specialCharsExcludedApps.size(); ++i) {
         buf += L"ExcludedApp" + std::to_wstring(i) + L"=" + s.specialCharsExcludedApps[i] + L"\r\n";
@@ -729,6 +821,8 @@ static std::string SerializeMacInputSettingsUtf8(const MacInputSettings& s) {
     buf += L"Enabled=" + std::wstring(s.subwordNavEnabled ? L"1" : L"0") + L"\r\n";
     buf += L"TriggerKey=" + std::wstring(MacInputTriggerKeyToIniKey(s.subwordTrigger)) + L"\r\n";
     buf += L"FallbackMode=" + std::wstring(MacSubwordFallbackModeToIniKey(s.subwordFallbackMode)) + L"\r\n";
+    buf += L"VsCodeMode=" + std::wstring(MacSubwordVsCodeModeToIniKey(s.subwordVsCodeMode)) + L"\r\n";
+    buf += L"JetBrainsMode=" + std::wstring(MacSubwordJetBrainsModeToIniKey(s.subwordJetBrainsMode)) + L"\r\n";
     buf += L"ExcludedAppCount=" + std::to_wstring(s.subwordExcludedApps.size()) + L"\r\n";
     for (size_t i = 0; i < s.subwordExcludedApps.size(); ++i) {
         buf += L"ExcludedApp" + std::to_wstring(i) + L"=" + s.subwordExcludedApps[i] + L"\r\n";
@@ -778,6 +872,8 @@ static bool ParseMacInputSettingsUtf8(const std::string& raw, MacInputSettings& 
                 if (ParseMacInputTriggerKey(val, tk)) {
                     out.specialCharsTrigger = tk;
                 }
+            } else if (_wcsicmp(key.c_str(), L"GoogleDocsPngPaste") == 0) {
+                out.googleDocsPngPaste = (val == L"1" || _wcsicmp(val.c_str(), L"true") == 0);
             } else if (key.size() > 11 && _wcsnicmp(key.c_str(), L"ExcludedApp", 11) == 0 &&
                        _wcsicmp(key.c_str(), L"ExcludedAppCount") != 0) {
                 out.AddExcludedApp(false, val);
@@ -799,6 +895,16 @@ static bool ParseMacInputSettingsUtf8(const std::string& raw, MacInputSettings& 
                 MacSubwordFallbackMode fb = MacSubwordFallbackMode::FallbackCtrlWord;
                 if (ParseMacSubwordFallbackMode(val, fb)) {
                     out.subwordFallbackMode = fb;
+                }
+            } else if (_wcsicmp(key.c_str(), L"VsCodeMode") == 0) {
+                MacSubwordVsCodeMode vm = MacSubwordVsCodeMode::AutoHybrid;
+                if (ParseMacSubwordVsCodeMode(val, vm)) {
+                    out.subwordVsCodeMode = vm;
+                }
+            } else if (_wcsicmp(key.c_str(), L"JetBrainsMode") == 0) {
+                MacSubwordJetBrainsMode jm = MacSubwordJetBrainsMode::KeymapBridge;
+                if (ParseMacSubwordJetBrainsMode(val, jm)) {
+                    out.subwordJetBrainsMode = jm;
                 }
             } else if (key.size() > 11 && _wcsnicmp(key.c_str(), L"ExcludedApp", 11) == 0 &&
                        _wcsicmp(key.c_str(), L"ExcludedAppCount") != 0) {

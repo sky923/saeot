@@ -3,6 +3,7 @@
 #include "../common/saeot_config.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_mac_input.h"
+#include "../common/saeot_ide_bridge.h"
 #include "../common/saeot_symbols_font.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_safety.h"
@@ -290,6 +291,13 @@ bool IsMutatingCliCommand(const std::wstring& cmd, int argc, wchar_t** argv) {
             }
             if ((_wcsicmp(sub, L"chars") == 0 || _wcsicmp(sub, L"subword") == 0) && argc < 4) {
                 return false;
+            }
+            if (_wcsicmp(sub, L"subword") == 0 && argc >= 4 &&
+                (_wcsicmp(argv[3], L"vscode") == 0 || _wcsicmp(argv[3], L"vs-code") == 0 ||
+                 _wcsicmp(argv[3], L"jetbrains") == 0 || _wcsicmp(argv[3], L"jb") == 0)) {
+                if (argc == 4 || _wcsicmp(argv[4], L"status") == 0 || _wcsicmp(argv[4], L"show") == 0) {
+                    return false;
+                }
             }
             return true;
         }
@@ -923,6 +931,24 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
     });
     const bool elevated = IsCurrentProcessElevated();
 
+    // Enforce strict non-overlapping ON/OFF transitions across CLI & Settings UI:
+    // consecutive on/off/stop invocations are rejected immediately until the current transition finishes!
+    const bool isToggleCmd =
+        (cmd == L"on" || cmd == L"enable" || cmd == L"start" ||
+         cmd == L"off" || cmd == L"disable" ||
+         cmd == L"stop" || cmd == L"emergency-stop");
+    ScopedNamedMutex cliToggleLock;
+    if (isToggleCmd) {
+        if (!cliToggleLock.TryAcquire(kMutexToggleOpName)) {
+            const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+            PrintRawW(ko
+                ? L"[새옷] 현재 새옷 켜기/끄기 전환 작업이 진행 중입니다. 완료된 후 다시 실행해 주세요.\n"
+                : L"[saeot] A start/stop transition is currently in progress. Please wait until it completes.\n");
+            outSkipUpdateBanner = true;
+            return 2;
+        }
+    }
+
     // Serialize all mutating CLI commands across concurrent invocations & Tray GUI actions so
     // rapid loops or parallel CLI calls never corrupt saeot.ini, ClearType backup, or daemon state!
     ScopedNamedMutex cliControlLock;
@@ -1515,6 +1541,12 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing();
         }
         BroadcastSystemFontRefresh();
+        // Ensure service is confirmed alive and active before releasing toggle lock
+        for (int i = 0; i < 20; ++i) {
+            if (sh.IsValid() && IsDaemonAlive(sh) && sh.IsRenderingActive()) break;
+            Sleep(50);
+            sh.OpenExisting(false);
+        }
 
         PrintRawW(i18n::Tr("cli.msg.on"));
         PrintRawW(i18n::Tr("cli.msg.terms_hint"));
@@ -1532,6 +1564,11 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         }
         NativeRegistryGuard::RestoreNativeWindowsSettings();
         BroadcastSystemFontRefresh();
+        // Ensure shared active flag is settled before releasing toggle lock
+        for (int i = 0; i < 20; ++i) {
+            if (!sh.IsValid() || !sh.IsRenderingActive()) break;
+            Sleep(25);
+        }
         PrintRawW(i18n::Tr("cli.msg.off"));
         return 0;
     }
@@ -2483,6 +2520,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     L"  saeot_cli macinput chars on | off                       macOS 특수문자 단축키 활성화 / 비활성화\n"
                     L"  saeot_cli macinput chars trigger <auto|lalt|ralt|bothalt|rctrl>\n"
                     L"                                                          특수문자 단축키 기본 트리거 키 선택\n"
+                    L"  saeot_cli macinput chars gdocs-png on | off             Google Docs 거부 문자 투명 PNG 붙여넣기 켜기/끄기\n"
                     L"  saeot_cli macinput chars exclude list|add|remove|clear [exe]\n"
                     L"                                                          특수문자 단축키 예외 프로그램 관리\n"
                     L"  saeot_cli macinput chars shortcut list [검색어]          94종 특수문자 단축키 목록 및 활성 상태 조회\n"
@@ -2492,6 +2530,10 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     L"  saeot_cli macinput subword trigger <auto|lalt|ralt|bothalt|rctrl|ctrlalt>\n"
                     L"                                                          서브워드 이동·삭제 트리거 키 변경\n"
                     L"  saeot_cli macinput subword fallback <ctrl|passthrough>  UIA 조회 불가 시 폴백(Ctrl+←/→/BS/Del) 또는 원본 입력 수용\n"
+                    L"  saeot_cli macinput subword vscode <auto|keybindings|tsf|none|status|install|remove>\n"
+                    L"                                                          VS Code(Cursor·Windsurf·VSCodium) 지원 방식 및 keybindings.json 6명령 관리\n"
+                    L"  saeot_cli macinput subword jetbrains <keymap|none|status|install|remove>\n"
+                    L"                                                          JetBrains IDE 지원 방식 및 InDifferentHumpsMode 키맵 관리\n"
                     L"  saeot_cli macinput subword exclude list|add|remove|clear [exe]\n"
                     L"                                                          서브워드 이동 예외 프로그램 관리\n\n");
             } else {
@@ -2501,6 +2543,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     L"  saeot_cli macinput chars on | off                       Enable or disable macOS special character shortcuts\n"
                     L"  saeot_cli macinput chars trigger <auto|lalt|ralt|bothalt|rctrl>\n"
                     L"                                                          Set trigger key for special character shortcuts\n"
+                    L"  saeot_cli macinput chars gdocs-png on | off             Enable/disable Google Docs transparent PNG paste fallback\n"
                     L"  saeot_cli macinput chars exclude list|add|remove|clear [exe]\n"
                     L"                                                          Manage excluded programs for special characters\n"
                     L"  saeot_cli macinput chars shortcut list [filter]         List all 94 shortcuts and enabled states\n"
@@ -2510,6 +2553,10 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     L"  saeot_cli macinput subword trigger <auto|lalt|ralt|bothalt|rctrl|ctrlalt>\n"
                     L"                                                          Set trigger key for subword navigation & deletion\n"
                     L"  saeot_cli macinput subword fallback <ctrl|passthrough>  Set UIA-unavailable policy (Ctrl+Arrow/BS/Del fallback vs passthrough)\n"
+                    L"  saeot_cli macinput subword vscode <auto|keybindings|tsf|none|status|install|remove>\n"
+                    L"                                                          Configure VS Code/Electron subword mode & keybindings.json 6-cmd bridge\n"
+                    L"  saeot_cli macinput subword jetbrains <keymap|none|status|install|remove>\n"
+                    L"                                                          Configure JetBrains IDE subword mode & InDifferentHumpsMode keymap\n"
                     L"  saeot_cli macinput subword exclude list|add|remove|clear [exe]\n"
                     L"                                                          Manage excluded programs for subword navigation\n\n");
             }
@@ -2563,6 +2610,9 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             PrintW(ko ? L"      트리거 키:   %s (%s)\n" : L"      Trigger Key: %s (%s)\n",
                    MacInputTriggerKeyToDisplayName(mi.specialCharsTrigger, isKr106).c_str(),
                    MacInputTriggerKeyToIniKey(mi.specialCharsTrigger));
+            PrintW(ko ? L"      Google Docs: %s (256px→16px 투명 PNG 자동 붙여넣기 · Win11 클립보드 히스토리 제외)\n"
+                      : L"      Google Docs: %s (256px→16px transparent PNG auto-paste · Win11 history excluded)\n",
+                   mi.googleDocsPngPaste ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"));
             PrintW(ko ? L"      단축키 활성: %zu / %zu개 (비활성 항목은 원본 트리거 키 + 문자 유지)\n"
                       : L"      Shortcuts:   %zu / %zu enabled (disabled items pass through)\n",
                    mi.EnabledShortcutCount(), GetAllMacOptionShortcuts().size());
@@ -2579,6 +2629,43 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             PrintW(ko ? L"      UIA 불가 시: %s (%s)\n" : L"      UIA Fallback:%s (%s)\n",
                    MacSubwordFallbackModeToDisplayName(mi.subwordFallbackMode).c_str(),
                    MacSubwordFallbackModeToIniKey(mi.subwordFallbackMode));
+            PrintW(ko ? L"      VS Code 계열: %s (%s)\n" : L"      VS Code Mode: %s (%s)\n",
+                   MacSubwordVsCodeModeToDisplayName(mi.subwordVsCodeMode).c_str(),
+                   MacSubwordVsCodeModeToIniKey(mi.subwordVsCodeMode));
+            if (mi.subwordVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
+                mi.subwordVsCodeMode == MacSubwordVsCodeMode::KeybindingsBridge) {
+                const auto vscList = InspectVsCodeKeybindingsBridgeStatuses();
+                if (vscList.empty()) {
+                    PrintRawW(ko ? L"        └ keybindings.json: 감지된 VS Code 계열 편집기 없음\n"
+                                 : L"        └ keybindings.json: no VS Code family editors detected\n");
+                } else {
+                    for (const auto& s : vscList) {
+                        PrintW(ko ? L"        └ %-16s %s (%d/6)  [%s]\n"
+                                  : L"        └ %-16s %s (%d/6)  [%s]\n",
+                               s.displayName.c_str(),
+                               s.registeredCount >= 6 ? (ko ? L"등록됨" : L"Registered") : (ko ? L"미등록" : L"Not registered"),
+                               s.registeredCount, s.keybindingsPath.c_str());
+                    }
+                }
+            }
+            PrintW(ko ? L"      JetBrains:   %s (%s)\n" : L"      JetBrains:   %s (%s)\n",
+                   MacSubwordJetBrainsModeToDisplayName(mi.subwordJetBrainsMode).c_str(),
+                   MacSubwordJetBrainsModeToIniKey(mi.subwordJetBrainsMode));
+            {
+                const auto jbList = InspectJetBrainsKeymapBridgeStatuses();
+                if (jbList.empty()) {
+                    PrintRawW(ko ? L"        └ InDifferentHumpsMode: 감지된 JetBrains IDE 없음\n"
+                                 : L"        └ InDifferentHumpsMode: no JetBrains IDEs detected\n");
+                } else {
+                    for (const auto& s : jbList) {
+                        PrintW(ko ? L"        └ %-20s %s (%d/6, 활성 키맵: %s)\n"
+                                  : L"        └ %-20s %s (%d/6, active keymap: %s)\n",
+                               s.ideName.c_str(),
+                               (s.isActiveKeymap && s.registeredActionCount >= 6) ? (ko ? L"등록·활성" : L"Active") : (ko ? L"미등록" : L"Not active"),
+                               s.registeredActionCount, s.activeKeymapName.c_str());
+                    }
+                }
+            }
             PrintW(ko ? L"      예외 앱:     %s\n\n" : L"      Excluded:    %s\n\n",
                    joinApps(mi.subwordExcludedApps, ko).c_str());
             return 0;
@@ -2606,6 +2693,29 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                              : L"[saeot] ○ macOS special character shortcuts disabled and applied.\n");
                 return 0;
             }
+            if (act == L"gdocs-png" || act == L"gdocs" || act == L"googledocs" || act == L"png") {
+                if (argc < 5) {
+                    PrintW(ko ? L"  Google Docs 투명 PNG 자동 붙여넣기: %s\n"
+                              : L"  Google Docs Transparent PNG Auto-Paste: %s\n",
+                           mi.googleDocsPngPaste ? (ko ? L"켜짐 (on)" : L"enabled (on)") : (ko ? L"꺼짐 (off)" : L"disabled (off)"));
+                    return 0;
+                }
+                std::wstring v = argv[4];
+                std::transform(v.begin(), v.end(), v.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (v == L"on" || v == L"1" || v == L"true" || v == L"enable") {
+                    mi.googleDocsPngPaste = true;
+                } else if (v == L"off" || v == L"0" || v == L"false" || v == L"disable") {
+                    mi.googleDocsPngPaste = false;
+                } else {
+                    PrintRawW(ko ? L"[오류] on 또는 off를 지정하세요.\n" : L"[Error] Specify on or off.\n");
+                    return 1;
+                }
+                saveAndSyncMacInput(mi);
+                PrintW(ko ? L"[saeot] Google Docs 투명 PNG 자동 붙여넣기 저장 및 적용 완료: %s\n"
+                          : L"[saeot] Google Docs transparent PNG auto-paste saved & applied: %s\n",
+                       mi.googleDocsPngPaste ? (ko ? L"켜짐" : L"enabled") : (ko ? L"꺼짐" : L"disabled"));
+                return 0;
+            }
             if (act == L"trigger") {
                 if (argc < 5) {
                     PrintRawW(ko ? L"[오류] 트리거 키를 지정하세요: auto | lalt | ralt | bothalt | rctrl\n"
@@ -2623,6 +2733,109 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                 PrintW(ko ? L"[saeot] 특수문자 단축키 트리거 키 저장 및 적용 완료: %s\n"
                           : L"[saeot] Special character trigger key saved & applied: %s\n",
                        MacInputTriggerKeyToDisplayName(tk, isKr106).c_str());
+                return 0;
+            }
+            if (act == L"vscode" || act == L"code") {
+                std::wstring op = (argc >= 5) ? std::wstring(argv[4]) : L"status";
+                std::transform(op.begin(), op.end(), op.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (op == L"status" || op == L"list") {
+                    PrintW(ko ? L"\n[VS Code 계열 서브워드 지원 현황 · 모드: %s]\n"
+                              : L"\n[VS Code Family Subword Bridge Status · Mode: %s]\n",
+                           MacSubwordVsCodeModeToDisplayName(mi.subwordVsCodeMode).c_str());
+                    const auto list = InspectVsCodeKeybindingsBridgeStatuses();
+                    if (list.empty()) {
+                        PrintRawW(ko ? L"  감지된 VS Code 계열 편집기가 없습니다.\n\n" : L"  No VS Code family editors detected.\n\n");
+                    } else {
+                        for (const auto& s : list) {
+                            PrintW(L"  %-16s [%s %d/6]  %s\n", s.displayName.c_str(),
+                                   s.registeredCount >= 6 ? (ko ? L"등록됨" : L"Registered") : (ko ? L"미등록" : L"Unregistered"),
+                                   s.registeredCount, s.keybindingsPath.c_str());
+                        }
+                        PrintRawW(L"\n");
+                    }
+                    return 0;
+                }
+                if (op == L"install" || op == L"register") {
+                    const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(mi.subwordTrigger, isKr106);
+                    std::wstring names;
+                    const int n = InstallAllDetectedVsCodeBridges(eff, &names);
+                    SignalConfigSyncEvent();
+                    PrintW(ko ? L"[saeot] %d개 VS Code 계열 편집기에 keybindings.json 6명령 브리지를 등록했습니다: %s\n"
+                              : L"[saeot] Registered keybindings.json 6-command bridge in %d editor(s): %s\n",
+                           n, names.empty() ? (ko ? L"(없음)" : L"(none)") : names.c_str());
+                    return 0;
+                }
+                if (op == L"remove" || op == L"unregister" || op == L"uninstall") {
+                    std::wstring names;
+                    const int n = RemoveAllDetectedVsCodeBridges(&names);
+                    SignalConfigSyncEvent();
+                    PrintW(ko ? L"[saeot] %d개 VS Code 계열 편집기에서 keybindings.json 브리지를 해제했습니다: %s\n"
+                              : L"[saeot] Removed keybindings.json bridge from %d editor(s): %s\n",
+                           n, names.empty() ? (ko ? L"(없음)" : L"(none)") : names.c_str());
+                    return 0;
+                }
+                MacSubwordVsCodeMode vm = MacSubwordVsCodeMode::AutoHybrid;
+                if (!ParseMacSubwordVsCodeMode(op, vm)) {
+                    PrintW(ko ? L"[오류] 지원하지 않는 VS Code 모드 '%s' (auto | keybindings | tsf | none | status | install | remove)\n"
+                              : L"[Error] Unsupported VS Code mode '%s' (auto | keybindings | tsf | none | status | install | remove)\n", argv[4]);
+                    return 1;
+                }
+                mi.subwordVsCodeMode = vm;
+                saveAndSyncMacInput(mi);
+                PrintW(ko ? L"[saeot] VS Code 서브워드 지원 모드 저장 및 적용 완료: %s\n"
+                          : L"[saeot] VS Code subword mode saved & applied: %s\n",
+                       MacSubwordVsCodeModeToDisplayName(vm).c_str());
+                return 0;
+            }
+            if (act == L"jetbrains" || act == L"jb" || act == L"rider" || act == L"idea") {
+                std::wstring op = (argc >= 5) ? std::wstring(argv[4]) : L"status";
+                std::transform(op.begin(), op.end(), op.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (op == L"status" || op == L"list") {
+                    PrintW(ko ? L"\n[JetBrains IDE 서브워드 지원 현황 · 모드: %s]\n"
+                              : L"\n[JetBrains IDE Subword Bridge Status · Mode: %s]\n",
+                           MacSubwordJetBrainsModeToDisplayName(mi.subwordJetBrainsMode).c_str());
+                    const auto list = InspectJetBrainsKeymapBridgeStatuses();
+                    if (list.empty()) {
+                        PrintRawW(ko ? L"  감지된 JetBrains IDE / Android Studio가 없습니다.\n\n"
+                                     : L"  No JetBrains IDEs or Android Studio detected.\n\n");
+                    } else {
+                        for (const auto& s : list) {
+                            PrintW(L"  %-20s [%s %d/6 · %s]  %s\n", s.ideName.c_str(),
+                                   (s.isActiveKeymap && s.registeredActionCount >= 6) ? (ko ? L"등록·활성" : L"Active") : (ko ? L"미등록" : L"Inactive"),
+                                   s.registeredActionCount, s.activeKeymapName.c_str(), s.configDir.c_str());
+                        }
+                        PrintRawW(L"\n");
+                    }
+                    return 0;
+                }
+                if (op == L"install" || op == L"register") {
+                    const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(mi.subwordTrigger, isKr106);
+                    std::wstring names;
+                    const int n = InstallAllDetectedJetBrainsBridges(eff, &names);
+                    PrintW(ko ? L"[saeot] %d개 JetBrains IDE에 InDifferentHumpsMode 키맵을 등록했습니다 (IDE 재시작 필요): %s\n"
+                              : L"[saeot] Registered InDifferentHumpsMode keymap in %d IDE(s) (restart IDE): %s\n",
+                           n, names.empty() ? (ko ? L"(없음)" : L"(none)") : names.c_str());
+                    return 0;
+                }
+                if (op == L"remove" || op == L"unregister" || op == L"uninstall") {
+                    std::wstring names;
+                    const int n = RemoveAllDetectedJetBrainsBridges(&names);
+                    PrintW(ko ? L"[saeot] %d개 JetBrains IDE에서 키맵을 해제하고 원본 키맵을 복원했습니다: %s\n"
+                              : L"[saeot] Removed keymap & restored original keymap in %d IDE(s): %s\n",
+                           n, names.empty() ? (ko ? L"(없음)" : L"(none)") : names.c_str());
+                    return 0;
+                }
+                MacSubwordJetBrainsMode jm = MacSubwordJetBrainsMode::KeymapBridge;
+                if (!ParseMacSubwordJetBrainsMode(op, jm)) {
+                    PrintW(ko ? L"[오류] 지원하지 않는 JetBrains 모드 '%s' (keymap | none | status | install | remove)\n"
+                              : L"[Error] Unsupported JetBrains mode '%s' (keymap | none | status | install | remove)\n", argv[4]);
+                    return 1;
+                }
+                mi.subwordJetBrainsMode = jm;
+                saveAndSyncMacInput(mi);
+                PrintW(ko ? L"[saeot] JetBrains IDE 서브워드 지원 모드 저장 및 적용 완료: %s\n"
+                          : L"[saeot] JetBrains IDE subword mode saved & applied: %s\n",
+                       MacSubwordJetBrainsModeToDisplayName(jm).c_str());
                 return 0;
             }
             if (act == L"exclude" || act == L"excl") {
@@ -2755,6 +2968,29 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                              : L"[saeot] ○ macOS-style subword cursor navigation disabled and applied.\n");
                 return 0;
             }
+            if (act == L"gdocs-png" || act == L"gdocs" || act == L"googledocs" || act == L"png") {
+                if (argc < 5) {
+                    PrintW(ko ? L"  Google Docs 투명 PNG 자동 붙여넣기: %s\n"
+                              : L"  Google Docs Transparent PNG Auto-Paste: %s\n",
+                           mi.googleDocsPngPaste ? (ko ? L"켜짐 (on)" : L"enabled (on)") : (ko ? L"꺼짐 (off)" : L"disabled (off)"));
+                    return 0;
+                }
+                std::wstring v = argv[4];
+                std::transform(v.begin(), v.end(), v.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (v == L"on" || v == L"1" || v == L"true" || v == L"enable") {
+                    mi.googleDocsPngPaste = true;
+                } else if (v == L"off" || v == L"0" || v == L"false" || v == L"disable") {
+                    mi.googleDocsPngPaste = false;
+                } else {
+                    PrintRawW(ko ? L"[오류] on 또는 off를 지정하세요.\n" : L"[Error] Specify on or off.\n");
+                    return 1;
+                }
+                saveAndSyncMacInput(mi);
+                PrintW(ko ? L"[saeot] Google Docs 투명 PNG 자동 붙여넣기 저장 및 적용 완료: %s\n"
+                          : L"[saeot] Google Docs transparent PNG auto-paste saved & applied: %s\n",
+                       mi.googleDocsPngPaste ? (ko ? L"켜짐" : L"enabled") : (ko ? L"꺼짐" : L"disabled"));
+                return 0;
+            }
             if (act == L"trigger") {
                 if (argc < 5) {
                     PrintRawW(ko ? L"[오류] 트리거 키를 지정하세요: auto | lalt | ralt | bothalt | rctrl | ctrlalt\n"
@@ -2791,6 +3027,109 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                 PrintW(ko ? L"[saeot] UIA 불가 시 처리 방식 저장 및 적용 완료: %s\n"
                           : L"[saeot] UIA-unavailable policy saved & applied: %s\n",
                        MacSubwordFallbackModeToDisplayName(fb).c_str());
+                return 0;
+            }
+            if (act == L"vscode" || act == L"code") {
+                std::wstring op = (argc >= 5) ? std::wstring(argv[4]) : L"status";
+                std::transform(op.begin(), op.end(), op.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (op == L"status" || op == L"list") {
+                    PrintW(ko ? L"\n[VS Code 계열 서브워드 지원 현황 · 모드: %s]\n"
+                              : L"\n[VS Code Family Subword Bridge Status · Mode: %s]\n",
+                           MacSubwordVsCodeModeToDisplayName(mi.subwordVsCodeMode).c_str());
+                    const auto list = InspectVsCodeKeybindingsBridgeStatuses();
+                    if (list.empty()) {
+                        PrintRawW(ko ? L"  감지된 VS Code 계열 편집기가 없습니다.\n\n" : L"  No VS Code family editors detected.\n\n");
+                    } else {
+                        for (const auto& s : list) {
+                            PrintW(L"  %-16s [%s %d/6]  %s\n", s.displayName.c_str(),
+                                   s.registeredCount >= 6 ? (ko ? L"등록됨" : L"Registered") : (ko ? L"미등록" : L"Unregistered"),
+                                   s.registeredCount, s.keybindingsPath.c_str());
+                        }
+                        PrintRawW(L"\n");
+                    }
+                    return 0;
+                }
+                if (op == L"install" || op == L"register") {
+                    const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(mi.subwordTrigger, isKr106);
+                    std::wstring names;
+                    const int n = InstallAllDetectedVsCodeBridges(eff, &names);
+                    SignalConfigSyncEvent();
+                    PrintW(ko ? L"[saeot] %d개 VS Code 계열 편집기에 keybindings.json 6명령 브리지를 등록했습니다: %s\n"
+                              : L"[saeot] Registered keybindings.json 6-command bridge in %d editor(s): %s\n",
+                           n, names.empty() ? (ko ? L"(없음)" : L"(none)") : names.c_str());
+                    return 0;
+                }
+                if (op == L"remove" || op == L"unregister" || op == L"uninstall") {
+                    std::wstring names;
+                    const int n = RemoveAllDetectedVsCodeBridges(&names);
+                    SignalConfigSyncEvent();
+                    PrintW(ko ? L"[saeot] %d개 VS Code 계열 편집기에서 keybindings.json 브리지를 해제했습니다: %s\n"
+                              : L"[saeot] Removed keybindings.json bridge from %d editor(s): %s\n",
+                           n, names.empty() ? (ko ? L"(없음)" : L"(none)") : names.c_str());
+                    return 0;
+                }
+                MacSubwordVsCodeMode vm = MacSubwordVsCodeMode::AutoHybrid;
+                if (!ParseMacSubwordVsCodeMode(op, vm)) {
+                    PrintW(ko ? L"[오류] 지원하지 않는 VS Code 모드 '%s' (auto | keybindings | tsf | none | status | install | remove)\n"
+                              : L"[Error] Unsupported VS Code mode '%s' (auto | keybindings | tsf | none | status | install | remove)\n", argv[4]);
+                    return 1;
+                }
+                mi.subwordVsCodeMode = vm;
+                saveAndSyncMacInput(mi);
+                PrintW(ko ? L"[saeot] VS Code 서브워드 지원 모드 저장 및 적용 완료: %s\n"
+                          : L"[saeot] VS Code subword mode saved & applied: %s\n",
+                       MacSubwordVsCodeModeToDisplayName(vm).c_str());
+                return 0;
+            }
+            if (act == L"jetbrains" || act == L"jb" || act == L"rider" || act == L"idea") {
+                std::wstring op = (argc >= 5) ? std::wstring(argv[4]) : L"status";
+                std::transform(op.begin(), op.end(), op.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (op == L"status" || op == L"list") {
+                    PrintW(ko ? L"\n[JetBrains IDE 서브워드 지원 현황 · 모드: %s]\n"
+                              : L"\n[JetBrains IDE Subword Bridge Status · Mode: %s]\n",
+                           MacSubwordJetBrainsModeToDisplayName(mi.subwordJetBrainsMode).c_str());
+                    const auto list = InspectJetBrainsKeymapBridgeStatuses();
+                    if (list.empty()) {
+                        PrintRawW(ko ? L"  감지된 JetBrains IDE / Android Studio가 없습니다.\n\n"
+                                     : L"  No JetBrains IDEs or Android Studio detected.\n\n");
+                    } else {
+                        for (const auto& s : list) {
+                            PrintW(L"  %-20s [%s %d/6 · %s]  %s\n", s.ideName.c_str(),
+                                   (s.isActiveKeymap && s.registeredActionCount >= 6) ? (ko ? L"등록·활성" : L"Active") : (ko ? L"미등록" : L"Inactive"),
+                                   s.registeredActionCount, s.activeKeymapName.c_str(), s.configDir.c_str());
+                        }
+                        PrintRawW(L"\n");
+                    }
+                    return 0;
+                }
+                if (op == L"install" || op == L"register") {
+                    const MacInputTriggerKey eff = ResolveEffectiveTriggerKey(mi.subwordTrigger, isKr106);
+                    std::wstring names;
+                    const int n = InstallAllDetectedJetBrainsBridges(eff, &names);
+                    PrintW(ko ? L"[saeot] %d개 JetBrains IDE에 InDifferentHumpsMode 키맵을 등록했습니다 (IDE 재시작 필요): %s\n"
+                              : L"[saeot] Registered InDifferentHumpsMode keymap in %d IDE(s) (restart IDE): %s\n",
+                           n, names.empty() ? (ko ? L"(없음)" : L"(none)") : names.c_str());
+                    return 0;
+                }
+                if (op == L"remove" || op == L"unregister" || op == L"uninstall") {
+                    std::wstring names;
+                    const int n = RemoveAllDetectedJetBrainsBridges(&names);
+                    PrintW(ko ? L"[saeot] %d개 JetBrains IDE에서 키맵을 해제하고 원본 키맵을 복원했습니다: %s\n"
+                              : L"[saeot] Removed keymap & restored original keymap in %d IDE(s): %s\n",
+                           n, names.empty() ? (ko ? L"(없음)" : L"(none)") : names.c_str());
+                    return 0;
+                }
+                MacSubwordJetBrainsMode jm = MacSubwordJetBrainsMode::KeymapBridge;
+                if (!ParseMacSubwordJetBrainsMode(op, jm)) {
+                    PrintW(ko ? L"[오류] 지원하지 않는 JetBrains 모드 '%s' (keymap | none | status | install | remove)\n"
+                              : L"[Error] Unsupported JetBrains mode '%s' (keymap | none | status | install | remove)\n", argv[4]);
+                    return 1;
+                }
+                mi.subwordJetBrainsMode = jm;
+                saveAndSyncMacInput(mi);
+                PrintW(ko ? L"[saeot] JetBrains IDE 서브워드 지원 모드 저장 및 적용 완료: %s\n"
+                          : L"[saeot] JetBrains IDE subword mode saved & applied: %s\n",
+                       MacSubwordJetBrainsModeToDisplayName(jm).c_str());
                 return 0;
             }
             if (act == L"exclude" || act == L"excl") {

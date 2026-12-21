@@ -441,7 +441,7 @@ bool RegisterSaeotScheduledTasks(
             trayExePath,
             L"",
             userAccount,
-            TASK_RUNLEVEL_LUA,
+            TASK_RUNLEVEL_HIGHEST,
             sddl);
 
         saeotFolder->Release();
@@ -458,7 +458,7 @@ bool StartRegisteredSaeotServiceTask(const std::wstring& expectedSvcExePath) {
 }
 
 bool StartRegisteredSaeotTrayTask(const std::wstring& expectedTrayExePath) {
-    return TriggerRegisteredTaskIfPathMatches(L"SaeotTray", expectedTrayExePath, /*requireHighestRunLevel=*/false);
+    return TriggerRegisteredTaskIfPathMatches(L"SaeotTray", expectedTrayExePath, /*requireHighestRunLevel=*/true);
 }
 
 void UnregisterSaeotScheduledTasks() {

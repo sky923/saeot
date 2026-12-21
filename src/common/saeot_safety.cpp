@@ -175,6 +175,10 @@ bool IsSaeotUpgradeOrSetupActive() {
            IsNamedMutexLockedByOther(kMutexUpgradeOpName);
 }
 
+bool IsSaeotToggleOpActive() {
+    return IsNamedMutexLockedByOther(kMutexToggleOpName);
+}
+
 ScopedNamedMutex::ScopedNamedMutex(const wchar_t* name, DWORD timeoutMs) {
     Acquire(name, timeoutMs);
 }

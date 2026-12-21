@@ -18,6 +18,7 @@ inline constexpr const wchar_t* kMutexEbdtCacheName     = L"Local\\SaeotEbdtCach
 inline constexpr const wchar_t* kMutexUpdateCacheName   = L"Local\\SaeotUpdateCacheMutex";
 inline constexpr const wchar_t* kMutexUpgradeReportName = L"Local\\SaeotUpgradeReportMutex";
 inline constexpr const wchar_t* kMutexUpgradeOpName     = L"Local\\SaeotUpgradeOpMutex";
+inline constexpr const wchar_t* kMutexToggleOpName      = L"Local\\SaeotToggleOpMutex";
 inline constexpr const wchar_t* kMutexSetupInstanceName = L"Local\\SaeotSetupSingleInstance";
 inline constexpr const wchar_t* kMutexBroadcastName     = L"Local\\SaeotBroadcastMutex";
 inline constexpr const wchar_t* kMutexSvcInstanceName   = L"Local\\SaeotServiceSingleInstance";
@@ -41,6 +42,9 @@ bool IsNamedMutexLockedByOther(const wchar_t* name);
 
 // Returns true if an upgrade download/launch or saeot_setup.exe instance is currently active.
 bool IsSaeotUpgradeOrSetupActive();
+
+// Returns true if a saeot ON/OFF state transition is currently executing in any process (UI/Tray/CLI).
+bool IsSaeotToggleOpActive();
 
 // RAII cross-process named mutex guard with WAIT_ABANDONED recovery and bounded timeout.
 class ScopedNamedMutex {

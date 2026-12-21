@@ -100,4 +100,22 @@ bool SyncGeckoWebfontSymbolRulesForProfileDir(const std::wstring& profileDir, bo
 // Returns true if "Saeot Symbols (TrueType)" is currently registered in HKLM or HKCU Fonts.
 bool IsSaeotSymbolsFontRegistered();
 
+// Returns true if `codePoint` is a macOS special character rejected or tofu-corrupted by
+// Google Docs' canvas editor (U+F8FF Apple Logo rendered via built-in BuildAppleLogoGlyph() vector,
+// plus Lozenge, Presentation Ligatures fi/fl, and standalone spacing diacritics).
+bool IsGoogleDocsPngFallbackCodepoint(uint32_t codePoint) noexcept;
+
+// Rasterizes `codePoint` at high resolution (256px) into an antialiased transparent RGBA buffer
+// (using Saeot's built-in BuildAppleLogoGlyph() / symbol vectors for U+F8FF & Saeot symbols, or
+// 256px GDI outline rasterization for other Google-Docs-rejected glyphs), downsamples cleanly to
+// `targetHeightPx` (e.g. 15-16px inline body height), and encodes a standards-compliant 32-bit
+// transparent RGBA PNG (pure C++, zero external/COM dependencies).
+bool RenderMacSpecialCharToTransparentPng(
+    uint32_t codePoint,
+    uint32_t targetHeightPx,
+    uint32_t inkRgb,
+    std::vector<uint8_t>& outPngBytes,
+    uint32_t* outWidthPx = nullptr,
+    uint32_t* outHeightPx = nullptr);
+
 } // namespace saeot

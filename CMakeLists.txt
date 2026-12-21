@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 2.0.2 LANGUAGES C CXX)
+project(saeot VERSION 2.1.0 LANGUAGES C CXX)
 
 set(SAEOT_FULL_VERSION "${PROJECT_VERSION}" CACHE STRING "Full SemVer version string (e.g. 1.5.0 or 1.5.1-beta.1)")
 set(SAEOT_BUILD_CHANNEL "" CACHE STRING "Build channel: release (master/stable) or beta (develop/unstable)")
@@ -91,6 +91,8 @@ add_library(saeot_common STATIC
     src/common/saeot_font_sub.cpp
     src/common/saeot_mac_input.h
     src/common/saeot_mac_input.cpp
+    src/common/saeot_ide_bridge.h
+    src/common/saeot_ide_bridge.cpp
 )
 target_include_directories(saeot_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(saeot_common PUBLIC
@@ -144,6 +146,8 @@ set(SAEOT_HOOK_SOURCES
     src/hook/d2d_gdiplus_hook.cpp
     src/hook/titlebar_hook.h
     src/hook/titlebar_hook.cpp
+    src/hook/tsf_subword_hook.h
+    src/hook/tsf_subword_hook.cpp
     src/hook/process_hook.h
     src/hook/process_hook.cpp
     src/hook/dllmain.cpp
@@ -200,6 +204,9 @@ add_executable(saeot_cli
     src/cli/main.cpp
 )
 target_link_libraries(saeot_cli PRIVATE saeot_setup_core saeot_updater saeot_common user32 advapi32)
+if(MSVC)
+    target_link_options(saeot_cli PRIVATE "/MANIFESTUAC:level='requireAdministrator' uiAccess='false'")
+endif()
 
 add_executable(saeot_setup WIN32
     src/setup/main.cpp
