@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 1.11.5 LANGUAGES C CXX)
+project(saeot VERSION 2.0.0 LANGUAGES C CXX)
 
 set(SAEOT_FULL_VERSION "${PROJECT_VERSION}" CACHE STRING "Full SemVer version string (e.g. 1.5.0 or 1.5.1-beta.1)")
 set(SAEOT_BUILD_CHANNEL "" CACHE STRING "Build channel: release (master/stable) or beta (develop/unstable)")
@@ -89,6 +89,8 @@ add_library(saeot_common STATIC
     src/common/saeot_symbols_font.cpp
     src/common/saeot_font_sub.h
     src/common/saeot_font_sub.cpp
+    src/common/saeot_mac_input.h
+    src/common/saeot_mac_input.cpp
 )
 target_include_directories(saeot_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(saeot_common PUBLIC
@@ -184,10 +186,12 @@ target_link_libraries(saeot_setup_core PUBLIC saeot_updater saeot_common cabinet
 add_executable(saeot_svc WIN32
     src/service/injector.h
     src/service/injector.cpp
+    src/service/mac_input_engine.h
+    src/service/mac_input_engine.cpp
     src/service/main.cpp
     src/service/saeot_svc.rc
 )
-target_link_libraries(saeot_svc PRIVATE saeot_common user32 advapi32)
+target_link_libraries(saeot_svc PRIVATE saeot_common user32 advapi32 ole32 oleaut32 uiautomationcore)
 if(MSVC)
     target_link_options(saeot_svc PRIVATE /MANIFEST:NO)
 endif()

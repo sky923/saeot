@@ -379,6 +379,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.sld.dark_contrast"]  = L"다크 대비: %.2f";
     m["gui.nav.rendering"]      = L"렌더링 · 미리보기";
     m["gui.nav.fontsub"]        = L"폰트 교체";
+    m["gui.nav.macinput"]       = L"macOS 키 입력 방식 지원";
+    m["gui.nav.macinput.exp_short"] = L"실험적";
+    m["gui.nav.macinput.tip"]   = L"macOS 키 입력 방식 지원 (실험적 기능)";
     m["gui.nav.ebdt"]           = L"EBDT 미러 캐시";
     m["gui.nav.diag"]           = L"진단 · 오류 로그";
     m["gui.nav.updates"]        = L"업데이트";
@@ -583,6 +586,7 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli lcdfilter <모드>  LCD 필터: light|default|none             [일반 권한]\n"
         L"  saeot_cli ebdt <옵션>       EBDT 무시: on|off|list|cache|refresh     [일반 권한]\n"
         L"  saeot_cli fontsub [명령]    폰트 교체 설정 확인 및 편집              [일반 권한]\n"
+        L"  saeot_cli macinput [명령]   macOS 키 입력(실험적: 특수문자·서브워드) 설정/제어 [일반 권한]\n"
         L"  saeot_cli chromium-boost <m> 크로미움 보강: off|hanja|all            [일반 권한]\n"
         L"  saeot_cli channel <채널>    업데이트 채널: release|beta              [일반 권한]\n"
         L"  saeot_cli diagnose [필터]   실행 중 앱별 서브시스템·엔진·훅 상태 진단 [일반 권한]\n"
@@ -766,6 +770,59 @@ void PopulateBuiltInKorean(StringMap& m) {
         L"  saeot_cli fontsub remove <행번호>                       특정 규칙 행 삭제\n"
         L"  saeot_cli fontsub clear                                 모든 특정 폰트 대체 규칙 삭제\n"
         L"  saeot_cli fontsub installed [검색어]                     시스템에 등록된 폰트 이름 검색/목록\n\n";
+
+    // macOS Keyboard Input (Special Characters + Subword Navigation · Experimental)
+    m["menu.macinput.chars"]            = L"macOS 특수문자 단축키 (실험적)";
+    m["menu.macinput.subword"]          = L"macOS식 서브워드 커서 이동 (실험적)";
+    m["balloon.macinput_saved.title"]   = L"macOS 키 입력 설정 적용 완료";
+    m["balloon.macinput_saved.msg"]     = L"특수문자 단축키: %s · 서브워드 이동: %s";
+    m["gui.macinput.page_title"]        = L"macOS 키 입력 방식 지원";
+    m["gui.macinput.exp_badge"]         = L"실험적 기능";
+    m["gui.macinput.exp_desc"]          = L"macOS Option 특수문자 단축키와 CamelCase·기호 서브워드 커서 이동을 Windows에서 실험적으로 제공합니다. 일부 앱·IME 환경에 따라 동작이 개선되거나 변경될 수 있습니다.";
+    m["macinput.trigger.auto_kr106"]    = L"자동 (한국어 103/106키 감지 → 왼쪽 Alt)";
+    m["macinput.trigger.auto_std"]      = L"자동 (표준 키보드 감지 → 양쪽 Alt)";
+    m["macinput.trigger.lalt"]          = L"왼쪽 Alt (Left Alt)";
+    m["macinput.trigger.ralt"]          = L"오른쪽 Alt (Right Alt / AltGr)";
+    m["macinput.trigger.bothalt"]       = L"양쪽 Alt (Left / Right Alt)";
+    m["macinput.trigger.rctrl"]         = L"오른쪽 Ctrl (Right Ctrl)";
+    m["macinput.trigger.ctrlalt"]       = L"Ctrl + Alt 조합";
+    m["macinput.fallback.ctrl"]         = L"Windows 기본 단어 이동(Ctrl + ←/→)으로 폴백";
+    m["macinput.fallback.passthrough"]  = L"원본 입력(트리거 키 + ←/→) 그대로 수용";
+    m["gui.macinput.safety_title"]      = L"안티치트·게임 자동 보호 및 훅 즉시 해제";
+    m["gui.macinput.safety_desc"]       = L"두 기능 모두 기본값은 꺼짐이며, 활성화된 기능이 없거나 안티치트·보호 게임이 실행되면 키보드 훅(WH_KEYBOARD_LL)이 시스템에서 완전히 해제됩니다.";
+    m["gui.macinput.tab.chars"]         = L"macOS 특수문자 단축키";
+    m["gui.macinput.tab.subword"]       = L"macOS식 서브워드 커서 이동";
+    m["gui.macinput.chars.title"]       = L"macOS Option 특수문자 단축키 (94종 · 물리 키 위치 기준)";
+    m["gui.macinput.chars.desc"]        = L"한/영 입력 상태와 무관하게 물리 키 위치 기준으로 macOS 특수문자를 입력합니다. 데드키 5종(` · e · u · i · n)은 조합 대기 없이 1타로 즉시 출력되며, 체크를 해제한 항목은 원본 트리거 키 + 문자로 그대로 인식됩니다.";
+    m["gui.macinput.chars.trigger_lbl"] = L"기본 트리거 키 선택";
+    m["gui.macinput.kb_badge_kr106"]    = L"감지된 키보드: 한국어 103/106키 — 자동 선택 시 왼쪽 Alt 사용 (오른쪽 한/영 키 보존)";
+    m["gui.macinput.kb_badge_std"]      = L"감지된 키보드: 표준 키보드 — 자동 선택 시 양쪽 Alt 사용";
+    m["gui.macinput.deadkey_note"]      = L"데드키 5종 (⌥+`, ⌥+E, ⌥+U, ⌥+I, ⌥+N)은 2타 조합 대기 없이 즉시 1타로 해당 기호를 출력합니다.";
+    m["gui.macinput.excl.title"]        = L"예외 프로그램 (원본 입력 유지)";
+    m["gui.macinput.excl.desc"]         = L"아래에 등록된 실행 파일이 활성 창일 때는 키 입력을 가로채지 않고 원본 입력을 그대로 전달합니다.";
+    m["gui.macinput.excl.placeholder"]  = L"프로세스 이름 입력 (예: code.exe, idea64.exe, windowsterminal.exe)";
+    m["gui.macinput.excl.add_btn"]      = L"+ 추가";
+    m["gui.macinput.excl.empty"]        = L"등록된 예외 프로그램이 없습니다. 위 입력란에서 실행 파일 이름(.exe)을 추가하세요.";
+    m["gui.macinput.list.title"]        = L"macOS 특수문자 단축키 목록 (항목별 활성화 / 비활성화)";
+    m["gui.macinput.list.count"]        = L"활성: %zu / %zu개 (비활성 항목은 원본 트리거 키 + 문자로 인식)";
+    m["gui.macinput.list.search_placeholder"] = L"키, 기호 또는 이름으로 검색 (예: 애플, 유로, k, 2, ∞)...";
+    m["gui.macinput.list.enable_all"]   = L"전체 선택";
+    m["gui.macinput.list.disable_all"]  = L"전체 해제";
+    m["gui.macinput.list.layer1"]       = L"⌥ 트리거 + 키 (47개)";
+    m["gui.macinput.list.layer2"]       = L"⌥ 트리거 + ⇧ Shift + 키 (47개)";
+    m["gui.macinput.list.deadkey_badge"]= L"1타 즉시";
+    m["gui.macinput.list.no_match"]     = L"검색 조건과 일치하는 단축키가 없습니다.";
+    m["gui.macinput.subword.title"]     = L"macOS식 서브워드(CamelCase + 기호) 커서 이동";
+    m["gui.macinput.subword.desc"]      = L"트리거 키 + ← / → (Shift 함께 누르면 범위 선택) 입력 시 알파벳 대소문자 구분(CamelCase), 약어(XMLHttp), 숫자, 공백, 특수문자·기호 경계 단위로 커서를 이동합니다. 기본값은 꺼짐이며 안티치트/게임 실행 시 동작하지 않습니다.";
+    m["gui.macinput.subword.trigger_lbl"]   = L"서브워드 이동 트리거 키";
+    m["gui.macinput.subword.fallback_lbl"]  = L"UIA 텍스트 조회가 불가능한 경우 처리 방식";
+    m["gui.macinput.subword.fallback_desc"] = L"커스텀 캔버스·터미널·비밀번호 입력란 등 UI Automation 텍스트 조회가 불가한 컨트롤에서 Windows 기본 단어 이동(Ctrl+←/→)으로 폴백할지, 원본 입력(트리거+←/→)을 그대로 수용할지 선택합니다. (비편집 영역의 브라우저 뒤로/앞으로는 항상 원본 유지)";
+    m["gui.macinput.subword.example_title"] = L"서브워드 경계 예시 및 테스트 입력란";
+    m["gui.macinput.subword.example_stops"] = L"예시 경계: get|User|ID|_|v|2|.|cpp   ·   XML|Http|Request   ·   한글|Test|123";
+    m["gui.macinput.subword.test_default"]  = L"getUserID_v2.cpp XMLHttpRequest 한글Test123 foo->bar";
+    m["gui.macinput.btn_save_apply"]    = L"저장 및 적용";
+    m["gui.macinput.dirty_hint"]        = L"저장되지 않은 변경 사항이 있습니다 — [저장 및 적용]을 눌러 반영하세요.";
+    m["gui.macinput.status_summary"]    = L"특수문자 단축키: %s (%zu/94)   ·   서브워드 이동: %s";
 }
 
 void PopulateBuiltInEnglish(StringMap& m) {
@@ -1078,6 +1135,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.sld.dark_contrast"]  = L"Dark Contrast: %.2f";
     m["gui.nav.rendering"]      = L"Rendering & Preview";
     m["gui.nav.fontsub"]        = L"Font Substitution";
+    m["gui.nav.macinput"]       = L"macOS Keyboard Input";
+    m["gui.nav.macinput.exp_short"] = L"Exp";
+    m["gui.nav.macinput.tip"]   = L"macOS Keyboard Input (Experimental)";
     m["gui.nav.ebdt"]           = L"EBDT Mirror Cache";
     m["gui.nav.diag"]           = L"Diagnostics & Logs";
     m["gui.nav.updates"]        = L"Updates";
@@ -1282,6 +1342,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli lcdfilter <mode>  LCD filter: light|default|none           [Standard User]\n"
         L"  saeot_cli ebdt <opt>        Ignore EBDT: on|off|list|cache|refresh   [Standard User]\n"
         L"  saeot_cli fontsub [cmd]     View and edit font substitution rules    [Standard User]\n"
+        L"  saeot_cli macinput [cmd]    macOS input (Experimental: chars & subword) [Standard User]\n"
         L"  saeot_cli chromium-boost <m> Chromium boost: off|hanja|all           [Standard User]\n"
         L"  saeot_cli channel <ch>      Update channel: release|beta             [Standard User]\n"
         L"  saeot_cli diagnose [filter] Inspect app subsystem, engines & hook    [Standard User]\n"
@@ -1465,6 +1526,59 @@ void PopulateBuiltInEnglish(StringMap& m) {
         L"  saeot_cli fontsub remove <idx>                             Delete a rule row\n"
         L"  saeot_cli fontsub clear                                    Remove all custom replacement rules\n"
         L"  saeot_cli fontsub installed [filter]                       List/search registered system fonts\n\n";
+
+    // macOS Keyboard Input (Special Characters + Subword Navigation · Experimental)
+    m["menu.macinput.chars"]            = L"macOS Special Char Shortcuts (Experimental)";
+    m["menu.macinput.subword"]          = L"macOS Subword Cursor Move (Experimental)";
+    m["balloon.macinput_saved.title"]   = L"macOS Keyboard Input Applied";
+    m["balloon.macinput_saved.msg"]     = L"Special Chars: %s · Subword Nav: %s";
+    m["gui.macinput.page_title"]        = L"macOS Keyboard Input";
+    m["gui.macinput.exp_badge"]         = L"Experimental";
+    m["gui.macinput.exp_desc"]          = L"Experimentally brings macOS Option special character shortcuts and CamelCase/symbol subword navigation to Windows. Behavior may evolve across app and IME environments.";
+    m["macinput.trigger.auto_kr106"]    = L"Auto (Korean 103/106 detected → Left Alt)";
+    m["macinput.trigger.auto_std"]      = L"Auto (Standard keyboard → Both Alt)";
+    m["macinput.trigger.lalt"]          = L"Left Alt";
+    m["macinput.trigger.ralt"]          = L"Right Alt (AltGr)";
+    m["macinput.trigger.bothalt"]       = L"Both Alt (Left & Right Alt)";
+    m["macinput.trigger.rctrl"]         = L"Right Ctrl";
+    m["macinput.trigger.ctrlalt"]       = L"Ctrl + Alt Chord";
+    m["macinput.fallback.ctrl"]         = L"Fall back to Windows word move (Ctrl + ←/→)";
+    m["macinput.fallback.passthrough"]  = L"Accept original input as-is (Passthrough)";
+    m["gui.macinput.safety_title"]      = L"Anti-Cheat & Game Auto-Protection";
+    m["gui.macinput.safety_desc"]       = L"Both features default to OFF. Whenever neither is enabled—or when any anti-cheat or protected game runs—the keyboard hook (WH_KEYBOARD_LL) is completely removed.";
+    m["gui.macinput.tab.chars"]         = L"macOS Special Characters";
+    m["gui.macinput.tab.subword"]       = L"macOS Subword Navigation";
+    m["gui.macinput.chars.title"]       = L"macOS Option Special Character Shortcuts (94 · Physical Scan Code)";
+    m["gui.macinput.chars.desc"]        = L"Types macOS special characters by physical key position regardless of IME state. The 5 dead keys (`, e, u, i, n) output immediately in 1 tap; unchecked items pass through untouched as the original Trigger + Key.";
+    m["gui.macinput.chars.trigger_lbl"] = L"Default Trigger Key";
+    m["gui.macinput.kb_badge_kr106"]    = L"Detected Keyboard: Korean 103/106-key — Auto uses Left Alt (preserves Han/Eng key)";
+    m["gui.macinput.kb_badge_std"]      = L"Detected Keyboard: Standard Keyboard — Auto uses Both Alt";
+    m["gui.macinput.deadkey_note"]      = L"The 5 macOS dead keys (⌥+`, ⌥+E, ⌥+U, ⌥+I, ⌥+N) output their symbol immediately in a single tap.";
+    m["gui.macinput.excl.title"]        = L"Excluded Programs (Keep Original Input)";
+    m["gui.macinput.excl.desc"]         = L"When any executable listed below is the active window, key input passes through untouched.";
+    m["gui.macinput.excl.placeholder"]  = L"Enter process name (e.g. code.exe, idea64.exe, windowsterminal.exe)";
+    m["gui.macinput.excl.add_btn"]      = L"+ Add";
+    m["gui.macinput.excl.empty"]        = L"No excluded programs configured. Add an executable name (.exe) above.";
+    m["gui.macinput.list.title"]        = L"macOS Special Character Shortcuts (Per-Item Enable / Disable)";
+    m["gui.macinput.list.count"]        = L"Enabled: %zu / %zu (unchecked items pass through as original Trigger + Key)";
+    m["gui.macinput.list.search_placeholder"] = L"Search by key, symbol, or name (e.g. apple, euro, k, 2, ∞)...";
+    m["gui.macinput.list.enable_all"]   = L"Enable All";
+    m["gui.macinput.list.disable_all"]  = L"Disable All";
+    m["gui.macinput.list.layer1"]       = L"⌥ Trigger + Key (47)";
+    m["gui.macinput.list.layer2"]       = L"⌥ Trigger + ⇧ Shift + Key (47)";
+    m["gui.macinput.list.deadkey_badge"]= L"1-Tap";
+    m["gui.macinput.list.no_match"]     = L"No shortcuts match your search.";
+    m["gui.macinput.subword.title"]     = L"macOS-Style Subword (CamelCase + Symbol) Navigation";
+    m["gui.macinput.subword.desc"]      = L"Press Trigger + ← / → (hold Shift to select) to step across CamelCase boundaries, acronyms (XMLHttp), digits, whitespace, and symbol boundaries. Disabled by default and automatically suspended during anti-cheat/games.";
+    m["gui.macinput.subword.trigger_lbl"]   = L"Subword Navigation Trigger Key";
+    m["gui.macinput.subword.fallback_lbl"]  = L"When UI Automation Cannot Inspect Control";
+    m["gui.macinput.subword.fallback_desc"] = L"Choose whether controls without UIA text support (custom canvases, terminals, password fields) fall back to Windows word navigation (Ctrl+←/→) or pass the original Trigger+←/→ input untouched. (Non-editable browser Back/Forward always passes through.)";
+    m["gui.macinput.subword.example_title"] = L"Subword Boundary Example & Interactive Test Box";
+    m["gui.macinput.subword.example_stops"] = L"Example stops: get|User|ID|_|v|2|.|cpp   ·   XML|Http|Request   ·   foo|->|bar";
+    m["gui.macinput.subword.test_default"]  = L"getUserID_v2.cpp XMLHttpRequest 한글Test123 foo->bar";
+    m["gui.macinput.btn_save_apply"]    = L"Save & Apply";
+    m["gui.macinput.dirty_hint"]        = L"Unsaved changes — click [Save & Apply] to apply.";
+    m["gui.macinput.status_summary"]    = L"Special Chars: %s (%zu/94)   ·   Subword Nav: %s";
 }
 
 bool LoadLanguageFileLocked(const std::wstring& filePath) {

@@ -32,9 +32,11 @@ constexpr int      kHotkeyEmergency  = 9001;
 constexpr wchar_t  kAppUserModelId[] = L"saeot.Desktop";
 
 enum MenuCmd : UINT {
-    kCmdOpenPreview = 1002,
-    kCmdStopAll     = 1021,
-    kCmdCheckUpdate = 1047
+    kCmdOpenPreview      = 1002,
+    kCmdStopAll          = 1021,
+    kCmdCheckUpdate      = 1047,
+    kCmdToggleMacChars   = 1051,
+    kCmdToggleMacSubword = 1052
 };
 
 enum class PreferredAppMode : int {
@@ -433,6 +435,16 @@ void ShowContextMenu(HWND hwnd) {
             AppendMenuW(menu, MF_STRING, kCmdCheckUpdate, updMenuStr.c_str());
         }
     }
+    ReloadMacInputFromDisk(false);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu,
+        MF_STRING | (g_be.macInputSettings.specialCharsEnabled ? MF_CHECKED : MF_UNCHECKED),
+        kCmdToggleMacChars,
+        i18n::Tr("menu.macinput.chars").c_str());
+    AppendMenuW(menu,
+        MF_STRING | (g_be.macInputSettings.subwordNavEnabled ? MF_CHECKED : MF_UNCHECKED),
+        kCmdToggleMacSubword,
+        i18n::Tr("menu.macinput.subword").c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCmdStopAll, i18n::Tr("menu.stop_all").c_str());
 
@@ -552,6 +564,12 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     if (LoadFontSubstitutionSettings(diskSub) && !(diskSub == g_be.fontSubSettings)) {
                         g_be.fontSubSettings = std::move(diskSub);
                         ++g_be.fontSubRevision;
+                    }
+                    MacInputSettings diskMac{};
+                    LoadMacInputSettings(diskMac);
+                    if (!(diskMac == g_be.macInputSettings)) {
+                        g_be.macInputSettings = std::move(diskMac);
+                        ++g_be.macInputRevision;
                     }
                     UpdateTrayIconAndTitle();
                     notifyUi = true;
@@ -678,6 +696,12 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     break;
                 case kCmdCheckUpdate:
                     if (g_be.callbacks.onOpenPage) g_be.callbacks.onOpenPage(UiNavPage::Updates);
+                    break;
+                case kCmdToggleMacChars:
+                    ActionToggleMacInputSpecialChars();
+                    break;
+                case kCmdToggleMacSubword:
+                    ActionToggleMacInputSubword();
                     break;
                 case kCmdStopAll:
                     ActionStopAllAndExit();
@@ -854,6 +878,8 @@ bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUi
     LoadConfigFromIni(GetDefaultConfigPath(), g_be.editingCfg, &g_be.userExclusions, &g_be.generalSettings);
     LoadFontSubstitutionSettings(g_be.fontSubSettings);
     ++g_be.fontSubRevision;
+    LoadMacInputSettings(g_be.macInputSettings);
+    ++g_be.macInputRevision;
     g_be.langList = i18n::GetAvailableLanguages();
     i18n::SetLanguage(g_be.generalSettings.language);
     RegisterProductNotificationIdentity(true);
@@ -1604,6 +1630,62 @@ bool ActionSaveFontSubstitution(
     }
     if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
     return true;
+}
+
+void ReloadMacInputFromDisk(bool notifyUi) {
+    MacInputSettings disk{};
+    LoadMacInputSettings(disk);
+    if (!(disk == g_be.macInputSettings)) {
+        g_be.macInputSettings = std::move(disk);
+        ++g_be.macInputRevision;
+        if (notifyUi && g_be.callbacks.onStateChanged) {
+            g_be.callbacks.onStateChanged();
+        }
+    }
+}
+
+bool ActionSaveMacInput(const MacInputSettings& settings, bool showBalloon) {
+    ScopedBackendActionGuard guard(109, 250, true);
+    if (!guard.IsEntered()) return false;
+
+    if (!SaveMacInputSettings(settings)) {
+        return false;
+    }
+    g_be.macInputSettings = settings;
+    ++g_be.macInputRevision;
+
+    if (!g_be.shared.IsValid()) {
+        g_be.shared.OpenExisting(false);
+    }
+    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
+        InterlockedIncrement(&g_be.shared.Get()->generation);
+    }
+    SignalConfigSyncEvent();
+
+    if (showBalloon) {
+        const std::wstring charsSt = settings.specialCharsEnabled ? i18n::Tr("gui.toggle.on") : i18n::Tr("gui.toggle.off");
+        const std::wstring subSt   = settings.subwordNavEnabled   ? i18n::Tr("gui.toggle.on") : i18n::Tr("gui.toggle.off");
+        ShowTrayBalloon(
+            i18n::Tr("balloon.macinput_saved.title"),
+            i18n::TrFmt("balloon.macinput_saved.msg", charsSt.c_str(), subSt.c_str()),
+            NIIF_INFO);
+    }
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+    return true;
+}
+
+bool ActionToggleMacInputSpecialChars() {
+    ReloadMacInputFromDisk(false);
+    MacInputSettings next = g_be.macInputSettings;
+    next.specialCharsEnabled = !next.specialCharsEnabled;
+    return ActionSaveMacInput(next, true);
+}
+
+bool ActionToggleMacInputSubword() {
+    ReloadMacInputFromDisk(false);
+    MacInputSettings next = g_be.macInputSettings;
+    next.subwordNavEnabled = !next.subwordNavEnabled;
+    return ActionSaveMacInput(next, true);
 }
 
 void ActionChangeLanguage(const std::wstring& langCode) {

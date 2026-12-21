@@ -6,7 +6,7 @@
 flowchart LR
     SRC["소스 코드\n(C++20 · FreeType · MinHook)"] --> BUILD["scripts/build.ps1\nCMake + Ninja + MSVC /MT\nx64 · x86 · ARM64"]
     BUILD --> ACL["핫스왑 복사 + 자동 ACL\nS-1-15-2-1 (AppContainer)\nS-1-15-2-2 (LPAC)"]
-    ACL --> TEST["saeot_tests.exe\n136항목 핵심 검증 스위트\n(x64 · x86)"]
+    ACL --> TEST["saeot_tests.exe\n162항목 핵심 검증 스위트\n(x64 · x86)"]
     TEST -->|"시스템 설치"| INST["saeot-*-setup.exe (UAC 관리자)\n약관 동의 · 경로 지정 · /S 조용한 설치\nsaeot_cli install 연동"]
     TEST -->|"master → release (vX.Y.Z)\ndevelop → beta (vX.Y.Z-beta.N)"| CI["GitHub Actions\nx64/x86/ARM64 *-setup.exe + ZIP + SHA256SUMS\n채널별 GitHub Release + Pages 자동 배포"]
 ```
@@ -33,8 +33,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | `saeot_helper32.exe` | x86 | 32비트 WoW64 GUI 앱 온디맨드 보조 인젝터 |
 | `saeot_tray.exe` | x64 | 임베드 `saeot.ico`·`VERSIONINFO`·`AppUserModelID`(`새옷 (saeot)` 알림), 정상 설치 경로 표시, 한국어 `옷` 배지, 자체 렌더링(`ApplyToTray`) 옵션, 설정·미리보기·EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` |
 | `saeot_setup.exe` | x64 / x86 / ARM64 | UAC 관리자 자체 압축 해제(LZMS) 설치·제거 패키지 (약관 동의 페이지 · 조용한 설치 `/S` 시 자동 동의+표시 · 경로 지정 `/DIR`) |
-| `saeot_cli.exe` | x64 | `status [--brief\|--font <폰트>]` 통합 폰트 렌더링 상태 리포트, `fontsub` 3단계 폰트 교체/누락 영역/순환 검사, `install`/`uninstall` 자동 시작 등록·제거 및 순정 복원 |
-| `saeot_tests.exe` | x64 / x86 | **136항목** 핵심 기능·회귀 자동화 검증 스위트 |
+| `saeot_cli.exe` | x64 | `status [--brief\|--font <폰트>]` 통합 폰트 렌더링·입력 상태 리포트, `fontsub` 3단계 폰트 교체/누락 영역/순환 검사, **`macinput` (실험적: 특수문자·서브워드 제어)**, `install`/`uninstall` 자동 시작 등록·제거 및 순정 복원 |
+| `saeot_tests.exe` | x64 / x86 | **162항목** 핵심 기능·회귀 자동화 검증 스위트 |
 
 ---
 
@@ -58,15 +58,16 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 방식 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 관리자 설치** | `saeot-v1.11.5-win11-x64-setup.exe` | UAC 관리자 승격 → **사용자 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 (Windows 10 1809+/22H2 · Windows 11 지원) |
-| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v1.11.5-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 사용자 약관 및 자동 동의 상태를 화면에 표시 |
-| **설치 경로 지정** | `saeot-v1.11.5-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
-| **종합 폰트 렌더링 상태 확인 (`status`)** | `saeot_cli status` · `--brief` · `--font "<폰트명>"` | 6개 섹션(엔진·권한·설치 / 파이프라인·광학·ClearType·Avalon·레거시 리부트 대기 / EBDT·무힌팅 미러·플랫폼 심볼 / 3단계 폰트 교체·누락 영역·무한 순환 검사 / 세션 앱 후킹 분포·글리프 통계 / 진단 로그) 통합 리포트 및 개별 폰트 실시간 치환·영역 추적 |
-| **폰트 교체 (Font Substitution)** | 설정 창 **폰트 교체** 3탭 / `saeot_cli fontsub` (`fallback`, `region`, `regions`) | 3단계 우선순위(**1순위 폰트군 별 규칙 > 2순위 윈도우 UI 시스템 폰트 > 3순위 공통 스타일 대표 폰트**), 규칙별 시스템 기본 폰트 폴백(기본 ON), 누락 문자 영역별 지원 폰트 자동완성 보완 지정, **무한 순환 자동 경고 및 렌더링 시 차단** (`%ProgramData%\saeot\font_sub.ini` UTF-8) |
+| **대화형 관리자 설치** | `saeot-v2.0.0-win11-x64-setup.exe` | UAC 관리자 승격 → **사용자 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 (Windows 10 1809+/22H2 · Windows 11 지원) |
+| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v2.0.0-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 사용자 약관 및 자동 동의 상태를 화면에 표시 |
+| **설치 경로 지정** | `saeot-v2.0.0-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
+| **종합 폰트 렌더링 상태 확인 (`status`)** | `saeot_cli status` · `--brief` · `--font "<폰트명>"` | 엔진·권한·설치 / 파이프라인·광학·ClearType·Avalon·레거시 리부트 대기 / EBDT·무힌팅 미러·플랫폼 심볼 / 3단계 폰트 교체·누락 영역·무한 순환 검사 / 세션 앱 후킹 분포·글리프 통계 / **macOS 키 입력 방식 지원(실험적)** / 진단 로그 통합 리포트 및 개별 폰트 실시간 치환·영역 추적 |
+| **폰트 교체 (Font Substitution)** | 설정 창 **폰트 교체** 크롬 연결형 3탭 / `saeot_cli fontsub` (`rules`, `fallback`, `region`, `regions`) | 3단계 우선순위(**1순위 폰트군 별 규칙 > 2순위 윈도우 UI 시스템 폰트 > 3순위 공통 스타일 대표 폰트**), 탭별 독립 활성화 체크박스, 규칙별 시스템 기본 폰트 폴백(기본 ON), 누락 문자 영역별 지원 폰트 자동완성 보완 지정, **무한 순환 자동 경고 및 렌더링 시 차단** (`%ProgramData%\saeot\font_sub.ini` UTF-8) |
+| **macOS 키 입력 방식 지원 *(실험적 기능)*** | 설정 창 **macOS 키 입력 방식 지원** 2탭 / 트레이 토글 / `saeot_cli macinput [status\|chars\|subword]` | ① **macOS Option/Option+Shift 94종 특수문자 단축키**(한/영 무관 물리 스캔코드 · 데드키 5종 1타 즉시 출력 · 항목별 비활성화 시 원본 유지 · 예외 앱 관리) 및 ② **macOS식 서브워드(`CamelCase`+기호) 커서 이동**(기본 꺼짐 · UIA 불가 시 `Ctrl+←/→` 폴백 또는 원본 입력 수용 · 예외 앱 관리). 한국어 103/106키 `왼쪽 Alt` / 표준 키보드 `양쪽 Alt` 자동 감지, 트리거 홀드 연속 입력 지원, 비활성·안티치트 시 `WH_KEYBOARD_LL` 즉시 완전 해제 (`%LOCALAPPDATA%\saeot\mac_input.ini` UTF-8) |
 | **업데이트 채널 & 자동 업그레이드** | 설정 창 **업데이트 채널** / `saeot_cli channel <release\|beta>` · `update` · `upgrade` | `release`(기본: `master` 안정 버전만 업데이트) / `beta`(`release`+`beta` 중 최고 SemVer 리비전 업데이트). 트레이 메뉴는 실제 업데이트 존재 시에만 표시, 설정 창 오픈·CLI 실행 시 현재 채널의 업데이트 자동 안내 |
 | **UI 다크모드 · 테마 설정** | 설정 창 **UI 테마** / `saeot_cli theme <auto\|light\|dark>` | 환경설정 패널·서브 다이얼로그·트레이 메뉴 시스템 다크모드 자동 추적(`auto`/`system`) 또는 `light`·`dark` 즉시 전환 |
 | **크로미움 보강 모드** | 설정 창 **크로미움 보강** / `saeot_cli chromium-boost <off\|hanja\|all>` | `off`(기본: 라이트/다크 균형 + 순수 무힌팅 미러), `hanja`(한자 글리프만 광학 획 보강, 한글·가나·영문 순정 균형), `all`(전역 감마/대비 보강) 선택 |
-| **시스템 패키지 제거 (대화형)** | `saeot_setup.exe /UNINSTALL` *(또는 Windows 설정 → 앱 제거)* | 확인 화면에서 **사용자 설정·로그(`saeot.ini`, `font_sub.ini`, `logs`) 동시 삭제 여부**를 선택 후 엔진·작업·캐시·레지스트리(`AppUserModelId` 포함)·`saeot_setup.exe`·설치 폴더까지 잔여물 없이 정리 |
+| **시스템 패키지 제거 (대화형)** | `saeot_setup.exe /UNINSTALL` *(또는 Windows 설정 → 앱 제거)* | 확인 화면에서 **사용자 설정·로그(`saeot.ini`, `font_sub.ini`, `mac_input.ini`, `logs`) 동시 삭제 여부**를 선택 후 엔진·작업·캐시·레지스트리(`AppUserModelId` 포함)·`saeot_setup.exe`·설치 폴더까지 잔여물 없이 정리 |
 | **시스템 패키지 제거 (질문 생략 · 자동화)** | `saeot_setup.exe /UNINSTALL /DELETE-SETTINGS` · `/KEEP-SETTINGS` *(또는 `/S` 병용)* | `/DELETE-SETTINGS`(`/PURGE`) 또는 `/KEEP-SETTINGS`(`/KEEP-DATA`) 지정 시 확인 질문 단계를 건너뛰고 즉시 선택한 정책대로 제거 수행 (`/S` 기본은 설정 포함 전체 삭제) |
 | **CLI 자동 시작 설치** | `saeot_cli install` | Task Scheduler(`/RL HIGHEST`) 자동 시작 등록 및 엔진·트레이 시작 |
 | **CLI 완전 제거 · 순정 복구** | `saeot_cli uninstall` *(`--delete-settings` \| `--keep-settings` \| `-y`)* | 자동 시작 해제, 프로세스 중지, Windows 순정 폰트 복원 및 캐시·데이터 정리(플래그 지정 시 설정 삭제 질문 생략) |

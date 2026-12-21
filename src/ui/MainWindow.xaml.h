@@ -99,6 +99,46 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnFontSubSaveApplyClick(winrt::Windows::Foundation::IInspectable const&,
                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
+    // macOS Keyboard Input Page events
+    void OnMacCharsEnableChanged(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacSubwordEnableChanged(winrt::Windows::Foundation::IInspectable const&,
+                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacInputTabCharsClick(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacInputTabSubwordClick(winrt::Windows::Foundation::IInspectable const&,
+                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacInputTabBorderTapped(winrt::Windows::Foundation::IInspectable const&,
+                                   winrt::Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
+    void OnMacInputTabCheckBoxTapped(winrt::Windows::Foundation::IInspectable const&,
+                                     winrt::Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
+    void OnMacInputTabPointerEntered(winrt::Windows::Foundation::IInspectable const&,
+                                     winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnMacInputTabPointerExited(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnMacCharsTriggerChanged(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnMacCharsExclAddClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacCharsExclKeyDown(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+    void OnMacShortcutSearchChanged(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
+    void OnMacShortcutsEnableAllClick(winrt::Windows::Foundation::IInspectable const&,
+                                      winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacShortcutsDisableAllClick(winrt::Windows::Foundation::IInspectable const&,
+                                       winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacSubwordTriggerChanged(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnMacSubwordFallbackChanged(winrt::Windows::Foundation::IInspectable const&,
+                                     winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnMacSubwordExclAddClick(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacSubwordExclKeyDown(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+    void OnMacInputSaveApplyClick(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+
     // EBDT Page events
     void OnEbdtRebuildClick(winrt::Windows::Foundation::IInspectable const&,
                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -271,6 +311,27 @@ private:
         const ActiveFontChipEditor& ed,
         const std::wstring& initialText);
 
+    // macOS Keyboard Input page helpers
+    struct MacShortcutTileUi {
+        const saeot::MacOptionShortcutDef*                 def = nullptr;
+        winrt::Microsoft::UI::Xaml::Controls::Border       card{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::CheckBox     chk{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock    keycap{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock    nameTb{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Border       deadPill{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock    deadLbl{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Border       symBox{ nullptr };
+    };
+    void SelectMacInputSubTab(int tabIdx);
+    void UpdateMacInputTabChrome();
+    void EnsureMacShortcutTilesBuilt();
+    void SyncMacInputFromBackend(bool forceResetDraft);
+    void RefreshMacInputShortcutTilesUi();
+    void ApplyMacShortcutSearchFilter();
+    void RebuildMacExcludedAppChips(bool forSubword);
+    void UpdateMacInputSaveStatusLine();
+    void AddMacExcludedAppFromInput(bool forSubword);
+
     // Update page state machine (single-source-of-truth via EvaluateUpdateDialogPolicy)
     saeot::UpdateDialogPolicy BuildUpdatePolicy() const;
     void SyncCachedUpdateFromBackend();
@@ -344,6 +405,16 @@ private:
     std::vector<winrt::SaeotWinUI::FontSuggestionItem> m_allFontSuggestionItems;
     std::unordered_map<std::wstring, size_t> m_fontSuggestionIndexByLower;
     size_t m_cachedSystemFontCount = 0;
+
+    // macOS Keyboard Input page state
+    saeot::MacInputSettings m_macInputDraft{};
+    int      m_macInputActiveTab   = 0;  // 0 = Special Chars, 1 = Subword Nav
+    int      m_macInputHoveredTab  = -1;
+    uint64_t m_macInputSyncedRev   = 0;
+    bool     m_macInputDirty       = false;
+    bool     m_macTilesBuilt       = false;
+    bool     m_macIsKr103106       = false;
+    std::vector<MacShortcutTileUi> m_macShortcutTiles;
 };
 
 } // namespace winrt::SaeotWinUI::implementation

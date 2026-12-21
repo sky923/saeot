@@ -2,6 +2,7 @@
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
 #include "../common/saeot_font_sub.h"
+#include "../common/saeot_mac_input.h"
 #include "../common/saeot_symbols_font.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_safety.h"
@@ -229,7 +230,9 @@ void StartDaemons(bool openPreview = false, int openPageIdx = 0) {
             } else {
                 std::wstring params;
                 if (openPreview) {
-                    params = (openPageIdx == 1) ? L"--preview --page=fontsub" : L"--preview";
+                    if (openPageIdx == 1) params = L"--preview --page=fontsub";
+                    else if (openPageIdx == 2) params = L"--preview --page=macinput";
+                    else params = L"--preview";
                 }
                 launchDetached(trayPath, params, SW_SHOWNORMAL);
             }
@@ -275,6 +278,17 @@ bool IsMutatingCliCommand(const std::wstring& cmd, int argc, wchar_t** argv) {
                 return false;
             }
             if (_wcsicmp(sub, L"common") == 0 && argc < 4) {
+                return false;
+            }
+            return true;
+        }
+        if (cmd == L"macinput" || cmd == L"mac-input" || cmd == L"macos-input") {
+            const wchar_t* sub = argv[2];
+            if (_wcsicmp(sub, L"status") == 0 || _wcsicmp(sub, L"show") == 0 ||
+                _wcsicmp(sub, L"help") == 0 || _wcsicmp(sub, L"-h") == 0 || _wcsicmp(sub, L"--help") == 0) {
+                return false;
+            }
+            if ((_wcsicmp(sub, L"chars") == 0 || _wcsicmp(sub, L"subword") == 0) && argc < 4) {
                 return false;
             }
             return true;
@@ -1430,6 +1444,24 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         }
 
         // --- [6/6] Compatibility Diagnostics & Error Logs ---
+        {
+            MacInputSettings mi{};
+            LoadMacInputSettings(mi);
+            const bool isKr106 = IsKorean103106Keyboard();
+            const std::wstring charsTrig = MacInputTriggerKeyToDisplayName(mi.specialCharsTrigger, isKr106);
+            const std::wstring subTrig   = MacInputTriggerKeyToDisplayName(mi.subwordTrigger, isKr106);
+            const std::wstring subFb     = MacSubwordFallbackModeToDisplayName(mi.subwordFallbackMode);
+            PrintW(ko ? L"\n[macOS 키 입력 방식 지원 · 실험적 기능]\n" : L"\n[macOS Keyboard Input · Experimental]\n");
+            PrintW(ko ? L"  특수문자 단축키: %s | 트리거: %s | 활성 단축키: %zu/94 | 예외 앱: %zu개\n"
+                      : L"  Special Chars:  %s | Trigger: %s | Enabled: %zu/94 | Excluded: %zu\n",
+                   mi.specialCharsEnabled ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"),
+                   charsTrig.c_str(), mi.EnabledShortcutCount(), mi.specialCharsExcludedApps.size());
+            PrintW(ko ? L"  서브워드 이동:  %s | 트리거: %s | UIA 불가 시: %s | 예외 앱: %zu개\n"
+                      : L"  Subword Nav:    %s | Trigger: %s | UIA Fallback: %s | Excluded: %zu\n",
+                   mi.subwordNavEnabled ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"),
+                   subTrig.c_str(), subFb.c_str(), mi.subwordExcludedApps.size());
+        }
+
         PrintW(ko ? L"\n[6/6] 호환성 진단 · 오류 로그\n"
                   : L"\n[6/6] Compatibility Diagnostics & Error Logs\n");
         {
@@ -2438,10 +2470,380 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         return 1;
     }
 
+    if (cmd == L"macinput" || cmd == L"mac-input" || cmd == L"macos-input") {
+        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+        std::wstring sub = (argc >= 3) ? std::wstring(argv[2]) : L"status";
+        std::transform(sub.begin(), sub.end(), sub.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+
+        auto printMacInputUsage = [&]() {
+            if (ko) {
+                PrintRawW(
+                    L"\n[saeot_cli macinput 사용법 · 실험적 기능]\n"
+                    L"  saeot_cli macinput [status]                             현재 macOS 키 입력 설정 및 키보드 감지 상태 표시\n"
+                    L"  saeot_cli macinput chars on | off                       macOS 특수문자 단축키 활성화 / 비활성화\n"
+                    L"  saeot_cli macinput chars trigger <auto|lalt|ralt|bothalt|rctrl>\n"
+                    L"                                                          특수문자 단축키 기본 트리거 키 선택\n"
+                    L"  saeot_cli macinput chars exclude list|add|remove|clear [exe]\n"
+                    L"                                                          특수문자 단축키 예외 프로그램 관리\n"
+                    L"  saeot_cli macinput chars shortcut list [검색어]          94종 특수문자 단축키 목록 및 활성 상태 조회\n"
+                    L"  saeot_cli macinput chars shortcut enable|disable <id>   개별 특수문자 단축키 활성화 / 비활성화\n"
+                    L"  saeot_cli macinput chars shortcut enable-all|disable-all 모든 특수문자 단축키 일괄 활성화 / 비활성화\n"
+                    L"  saeot_cli macinput subword on | off                     macOS식 서브워드(CamelCase+기호) 커서 이동 켜기/끄기\n"
+                    L"  saeot_cli macinput subword trigger <auto|lalt|ralt|bothalt|rctrl|ctrlalt>\n"
+                    L"                                                          서브워드 이동 트리거 키 변경\n"
+                    L"  saeot_cli macinput subword fallback <ctrl|passthrough>  UIA 조회 불가 시 폴백(Ctrl+←/→) 또는 원본 입력 수용\n"
+                    L"  saeot_cli macinput subword exclude list|add|remove|clear [exe]\n"
+                    L"                                                          서브워드 이동 예외 프로그램 관리\n\n");
+            } else {
+                PrintRawW(
+                    L"\n[saeot_cli macinput Usage · Experimental]\n"
+                    L"  saeot_cli macinput [status]                             Show macOS input settings & detected keyboard\n"
+                    L"  saeot_cli macinput chars on | off                       Enable or disable macOS special character shortcuts\n"
+                    L"  saeot_cli macinput chars trigger <auto|lalt|ralt|bothalt|rctrl>\n"
+                    L"                                                          Set trigger key for special character shortcuts\n"
+                    L"  saeot_cli macinput chars exclude list|add|remove|clear [exe]\n"
+                    L"                                                          Manage excluded programs for special characters\n"
+                    L"  saeot_cli macinput chars shortcut list [filter]         List all 94 shortcuts and enabled states\n"
+                    L"  saeot_cli macinput chars shortcut enable|disable <id>   Enable or disable a single shortcut (disabled = passthrough)\n"
+                    L"  saeot_cli macinput chars shortcut enable-all|disable-all Enable or disable all 94 shortcuts\n"
+                    L"  saeot_cli macinput subword on | off                     Enable or disable macOS subword (CamelCase+symbol) navigation\n"
+                    L"  saeot_cli macinput subword trigger <auto|lalt|ralt|bothalt|rctrl|ctrlalt>\n"
+                    L"                                                          Set trigger key for subword navigation\n"
+                    L"  saeot_cli macinput subword fallback <ctrl|passthrough>  Set UIA-unavailable policy (Ctrl+Arrow fallback vs passthrough)\n"
+                    L"  saeot_cli macinput subword exclude list|add|remove|clear [exe]\n"
+                    L"                                                          Manage excluded programs for subword navigation\n\n");
+            }
+        };
+
+        auto saveAndSyncMacInput = [](const MacInputSettings& mi) -> bool {
+            if (!SaveMacInputSettings(mi)) return false;
+            SharedControlHandle sh;
+            if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
+                InterlockedIncrement(&sh.Get()->generation);
+            }
+            SignalConfigSyncEvent();
+            return true;
+        };
+
+        if (sub == L"help" || sub == L"-h" || sub == L"--help") {
+            printMacInputUsage();
+            return 0;
+        }
+
+        MacInputSettings mi{};
+        LoadMacInputSettings(mi);
+        const bool isKr106 = IsKorean103106Keyboard();
+
+        auto joinApps = [](const std::vector<std::wstring>& apps, bool isKo) -> std::wstring {
+            if (apps.empty()) return isKo ? L"(없음)" : L"(none)";
+            std::wstring out;
+            for (size_t i = 0; i < apps.size(); ++i) {
+                if (i > 0) out += L", ";
+                out += apps[i];
+            }
+            return out;
+        };
+
+        if (sub == L"status" || sub == L"show" || sub == L"list") {
+            std::wstring acProc;
+            const bool acRunning = IsAnyActiveAntiCheatOrGameRunning(&acProc);
+            PrintW(ko ? L"\n[새옷 (saeot) macOS 키 입력 방식 지원 (실험적 기능)]\n" : L"\n[saeot macOS Keyboard Input Settings (Experimental)]\n");
+            PrintW(ko ? L"  설정 파일:       %s\n" : L"  Config File:     %s\n", GetDefaultMacInputConfigPath().c_str());
+            PrintW(ko ? L"  감지된 키보드:   %s\n" : L"  Keyboard Type:   %s\n",
+                   isKr106 ? (ko ? L"한국어 103/106키 (자동 기본값: 왼쪽 Alt)" : L"Korean 103/106-key (Auto default: Left Alt)")
+                           : (ko ? L"표준 키보드 (자동 기본값: 양쪽 Alt)" : L"Standard Keyboard (Auto default: Both Alt)"));
+            PrintW(ko ? L"  안티치트 보호:   %s\n" : L"  Anti-Cheat Guard:%s\n",
+                   acRunning ? ((ko ? L"⚠ 감지됨 (" : L" ⚠ Active (") + acProc + (ko ? L") — 키보드 훅 자동 해제됨" : L") — hook suspended")).c_str()
+                             : (ko ? L"● 대기 (안티치트·보호 게임 미실행)" : L" ● Ready (no anti-cheat/game running)"));
+
+            PrintW(ko ? L"\n  [1] macOS 특수문자 단축키 (데드키 5종 1타 즉시 출력)\n"
+                      : L"\n  [1] macOS Special Character Shortcuts (5 dead keys 1-tap direct)\n");
+            PrintW(ko ? L"      상태:        %s\n" : L"      State:       %s\n",
+                   mi.specialCharsEnabled ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"));
+            PrintW(ko ? L"      트리거 키:   %s (%s)\n" : L"      Trigger Key: %s (%s)\n",
+                   MacInputTriggerKeyToDisplayName(mi.specialCharsTrigger, isKr106).c_str(),
+                   MacInputTriggerKeyToIniKey(mi.specialCharsTrigger));
+            PrintW(ko ? L"      단축키 활성: %zu / %zu개 (비활성 항목은 원본 트리거 키 + 문자 유지)\n"
+                      : L"      Shortcuts:   %zu / %zu enabled (disabled items pass through)\n",
+                   mi.EnabledShortcutCount(), GetAllMacOptionShortcuts().size());
+            PrintW(ko ? L"      예외 앱:     %s\n" : L"      Excluded:    %s\n",
+                   joinApps(mi.specialCharsExcludedApps, ko).c_str());
+
+            PrintW(ko ? L"\n  [2] macOS식 서브워드(CamelCase + 기호) 커서 이동\n"
+                      : L"\n  [2] macOS-Style Subword (CamelCase + Symbol) Navigation\n");
+            PrintW(ko ? L"      상태:        %s\n" : L"      State:       %s\n",
+                   mi.subwordNavEnabled ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"));
+            PrintW(ko ? L"      트리거 키:   %s (%s)\n" : L"      Trigger Key: %s (%s)\n",
+                   MacInputTriggerKeyToDisplayName(mi.subwordTrigger, isKr106).c_str(),
+                   MacInputTriggerKeyToIniKey(mi.subwordTrigger));
+            PrintW(ko ? L"      UIA 불가 시: %s (%s)\n" : L"      UIA Fallback:%s (%s)\n",
+                   MacSubwordFallbackModeToDisplayName(mi.subwordFallbackMode).c_str(),
+                   MacSubwordFallbackModeToIniKey(mi.subwordFallbackMode));
+            PrintW(ko ? L"      예외 앱:     %s\n\n" : L"      Excluded:    %s\n\n",
+                   joinApps(mi.subwordExcludedApps, ko).c_str());
+            return 0;
+        }
+
+        if (sub == L"chars" || sub == L"char" || sub == L"special" || sub == L"shortcuts") {
+            if (argc < 4) {
+                printMacInputUsage();
+                return 1;
+            }
+            std::wstring act = argv[3];
+            std::transform(act.begin(), act.end(), act.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+
+            if (act == L"on" || act == L"1" || act == L"true" || act == L"enable") {
+                mi.specialCharsEnabled = true;
+                saveAndSyncMacInput(mi);
+                PrintRawW(ko ? L"[saeot] ● macOS 특수문자 단축키가 활성화되어 저장 및 적용되었습니다.\n"
+                             : L"[saeot] ● macOS special character shortcuts enabled and applied.\n");
+                return 0;
+            }
+            if (act == L"off" || act == L"0" || act == L"false" || act == L"disable") {
+                mi.specialCharsEnabled = false;
+                saveAndSyncMacInput(mi);
+                PrintRawW(ko ? L"[saeot] ○ macOS 특수문자 단축키가 비활성화되어 저장 및 적용되었습니다.\n"
+                             : L"[saeot] ○ macOS special character shortcuts disabled and applied.\n");
+                return 0;
+            }
+            if (act == L"trigger") {
+                if (argc < 5) {
+                    PrintRawW(ko ? L"[오류] 트리거 키를 지정하세요: auto | lalt | ralt | bothalt | rctrl\n"
+                                 : L"[Error] Specify trigger key: auto | lalt | ralt | bothalt | rctrl\n");
+                    return 1;
+                }
+                MacInputTriggerKey tk = MacInputTriggerKey::Auto;
+                if (!ParseMacInputTriggerKey(argv[4], tk) || tk == MacInputTriggerKey::CtrlAlt) {
+                    PrintW(ko ? L"[오류] 지원하지 않는 트리거 키 '%s' (auto | lalt | ralt | bothalt | rctrl)\n"
+                              : L"[Error] Unsupported trigger key '%s' (auto | lalt | ralt | bothalt | rctrl)\n", argv[4]);
+                    return 1;
+                }
+                mi.specialCharsTrigger = tk;
+                saveAndSyncMacInput(mi);
+                PrintW(ko ? L"[saeot] 특수문자 단축키 트리거 키 저장 및 적용 완료: %s\n"
+                          : L"[saeot] Special character trigger key saved & applied: %s\n",
+                       MacInputTriggerKeyToDisplayName(tk, isKr106).c_str());
+                return 0;
+            }
+            if (act == L"exclude" || act == L"excl") {
+                std::wstring op = (argc >= 5) ? std::wstring(argv[4]) : L"list";
+                std::transform(op.begin(), op.end(), op.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (op == L"list") {
+                    PrintW(ko ? L"  특수문자 예외 앱 (%zu개): %s\n" : L"  Special Chars Excluded Apps (%zu): %s\n",
+                           mi.specialCharsExcludedApps.size(), joinApps(mi.specialCharsExcludedApps, ko).c_str());
+                    return 0;
+                }
+                if (op == L"clear") {
+                    const size_t n = mi.specialCharsExcludedApps.size();
+                    mi.specialCharsExcludedApps.clear();
+                    saveAndSyncMacInput(mi);
+                    PrintW(ko ? L"[saeot] 특수문자 예외 앱 %zu개를 모두 삭제했습니다.\n"
+                              : L"[saeot] Cleared all %zu excluded app(s) for special characters.\n", n);
+                    return 0;
+                }
+                if ((op == L"add" || op == L"remove" || op == L"del") && argc >= 6) {
+                    const std::wstring norm = NormalizeExcludedAppName(argv[5]);
+                    if (op == L"add") {
+                        mi.AddExcludedApp(false, norm);
+                        saveAndSyncMacInput(mi);
+                        PrintW(ko ? L"[saeot] 특수문자 예외 앱 추가 완료: %s\n"
+                                  : L"[saeot] Added special-char excluded app: %s\n", norm.c_str());
+                    } else {
+                        if (!mi.RemoveExcludedApp(false, norm)) {
+                            PrintW(ko ? L"[오류] 목록에 없는 앱입니다: %s\n" : L"[Error] App not in list: %s\n", norm.c_str());
+                            return 1;
+                        }
+                        saveAndSyncMacInput(mi);
+                        PrintW(ko ? L"[saeot] 특수문자 예외 앱 제거 완료: %s\n"
+                                  : L"[saeot] Removed special-char excluded app: %s\n", norm.c_str());
+                    }
+                    return 0;
+                }
+                printMacInputUsage();
+                return 1;
+            }
+            if (act == L"shortcut" || act == L"item") {
+                std::wstring op = (argc >= 5) ? std::wstring(argv[4]) : L"list";
+                std::transform(op.begin(), op.end(), op.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (op == L"list") {
+                    std::wstring filter = (argc >= 6) ? std::wstring(argv[5]) : L"";
+                    std::transform(filter.begin(), filter.end(), filter.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                    const auto& tbl = GetAllMacOptionShortcuts();
+                    const std::wstring trigShort = MacInputTriggerKeyShortLabel(ResolveEffectiveTriggerKey(mi.specialCharsTrigger, isKr106));
+                    PrintW(ko ? L"\n[macOS 특수문자 단축키 목록 (%zu/%zu 활성)]\n"
+                              : L"\n[macOS Special Character Shortcuts (%zu/%zu enabled)]\n",
+                           mi.EnabledShortcutCount(), tbl.size());
+                    for (const auto& def : tbl) {
+                        std::wstring idW;
+                        for (const char* p = def.id; *p; ++p) idW.push_back(static_cast<wchar_t>(*p));
+                        const wchar_t* desc = ko ? def.nameKo : def.nameEn;
+                        if (!filter.empty()) {
+                            wchar_t sym[2]{ static_cast<wchar_t>(def.codePoint), L'\0' };
+                            std::wstring hay = idW + L" " + def.keyLabel + L" " + sym + L" " + def.nameKo + L" " + def.nameEn;
+                            std::transform(hay.begin(), hay.end(), hay.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                            if (hay.find(filter) == std::wstring::npos) continue;
+                        }
+                        const bool on = mi.IsShortcutEnabled(def.id);
+                        std::wstring combo = trigShort + (def.shift ? L"+Shift+" : L"+") + def.keyLabel;
+                        PrintW(L"  [%s] %-20s %-14s -> %lc (U+%04X)  %s\n",
+                               on ? L"ON " : L"OFF",
+                               idW.c_str(),
+                               combo.c_str(),
+                               static_cast<wchar_t>(def.codePoint),
+                               static_cast<unsigned>(def.codePoint),
+                               desc);
+                    }
+                    PrintRawW(L"\n");
+                    return 0;
+                }
+                if (op == L"enable-all" || op == L"all-on") {
+                    mi.SetAllShortcutsEnabled(true);
+                    saveAndSyncMacInput(mi);
+                    PrintRawW(ko ? L"[saeot] 모든 특수문자 단축키(94개)를 활성화했습니다.\n"
+                                 : L"[saeot] Enabled all 94 special character shortcuts.\n");
+                    return 0;
+                }
+                if (op == L"disable-all" || op == L"all-off") {
+                    mi.SetAllShortcutsEnabled(false);
+                    saveAndSyncMacInput(mi);
+                    PrintRawW(ko ? L"[saeot] 모든 특수문자 단축키(94개)를 비활성화했습니다.\n"
+                                 : L"[saeot] Disabled all 94 special character shortcuts.\n");
+                    return 0;
+                }
+                if ((op == L"enable" || op == L"disable" || op == L"on" || op == L"off") && argc >= 6) {
+                    const auto* def = FindMacOptionShortcutByIdW(argv[5]);
+                    if (!def) {
+                        PrintW(ko ? L"[오류] 알 수 없는 단축키 ID '%s'. 'saeot_cli macinput chars shortcut list'로 확인하세요.\n"
+                                  : L"[Error] Unknown shortcut ID '%s'. Run 'saeot_cli macinput chars shortcut list'.\n", argv[5]);
+                        return 1;
+                    }
+                    const bool wantOn = (op == L"enable" || op == L"on");
+                    mi.SetShortcutEnabled(def->id, wantOn);
+                    saveAndSyncMacInput(mi);
+                    PrintW(ko ? L"[saeot] 단축키 '%s' (%lc) %s 저장 및 적용 완료.\n"
+                              : L"[saeot] Shortcut '%s' (%lc) %s and applied.\n",
+                           argv[5], static_cast<wchar_t>(def->codePoint),
+                           wantOn ? (ko ? L"활성화" : L"enabled") : (ko ? L"비활성화 (원본 입력 유지)" : L"disabled (passthrough)"));
+                    return 0;
+                }
+                printMacInputUsage();
+                return 1;
+            }
+            printMacInputUsage();
+            return 1;
+        }
+
+        if (sub == L"subword" || sub == L"camel" || sub == L"nav") {
+            if (argc < 4) {
+                printMacInputUsage();
+                return 1;
+            }
+            std::wstring act = argv[3];
+            std::transform(act.begin(), act.end(), act.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+
+            if (act == L"on" || act == L"1" || act == L"true" || act == L"enable") {
+                mi.subwordNavEnabled = true;
+                saveAndSyncMacInput(mi);
+                PrintRawW(ko ? L"[saeot] ● macOS식 서브워드 커서 이동이 활성화되어 저장 및 적용되었습니다.\n"
+                             : L"[saeot] ● macOS-style subword cursor navigation enabled and applied.\n");
+                return 0;
+            }
+            if (act == L"off" || act == L"0" || act == L"false" || act == L"disable") {
+                mi.subwordNavEnabled = false;
+                saveAndSyncMacInput(mi);
+                PrintRawW(ko ? L"[saeot] ○ macOS식 서브워드 커서 이동이 비활성화되어 저장 및 적용되었습니다.\n"
+                             : L"[saeot] ○ macOS-style subword cursor navigation disabled and applied.\n");
+                return 0;
+            }
+            if (act == L"trigger") {
+                if (argc < 5) {
+                    PrintRawW(ko ? L"[오류] 트리거 키를 지정하세요: auto | lalt | ralt | bothalt | rctrl | ctrlalt\n"
+                                 : L"[Error] Specify trigger key: auto | lalt | ralt | bothalt | rctrl | ctrlalt\n");
+                    return 1;
+                }
+                MacInputTriggerKey tk = MacInputTriggerKey::Auto;
+                if (!ParseMacInputTriggerKey(argv[4], tk)) {
+                    PrintW(ko ? L"[오류] 지원하지 않는 트리거 키 '%s' (auto | lalt | ralt | bothalt | rctrl | ctrlalt)\n"
+                              : L"[Error] Unsupported trigger key '%s' (auto | lalt | ralt | bothalt | rctrl | ctrlalt)\n", argv[4]);
+                    return 1;
+                }
+                mi.subwordTrigger = tk;
+                saveAndSyncMacInput(mi);
+                PrintW(ko ? L"[saeot] 서브워드 이동 트리거 키 저장 및 적용 완료: %s\n"
+                          : L"[saeot] Subword navigation trigger key saved & applied: %s\n",
+                       MacInputTriggerKeyToDisplayName(tk, isKr106).c_str());
+                return 0;
+            }
+            if (act == L"fallback") {
+                if (argc < 5) {
+                    PrintRawW(ko ? L"[오류] 폴백 모드를 지정하세요: ctrl | passthrough\n"
+                                 : L"[Error] Specify fallback mode: ctrl | passthrough\n");
+                    return 1;
+                }
+                MacSubwordFallbackMode fb = MacSubwordFallbackMode::FallbackCtrlWord;
+                if (!ParseMacSubwordFallbackMode(argv[4], fb)) {
+                    PrintW(ko ? L"[오류] 지원하지 않는 폴백 모드 '%s' (ctrl | passthrough)\n"
+                              : L"[Error] Unsupported fallback mode '%s' (ctrl | passthrough)\n", argv[4]);
+                    return 1;
+                }
+                mi.subwordFallbackMode = fb;
+                saveAndSyncMacInput(mi);
+                PrintW(ko ? L"[saeot] UIA 불가 시 처리 방식 저장 및 적용 완료: %s\n"
+                          : L"[saeot] UIA-unavailable policy saved & applied: %s\n",
+                       MacSubwordFallbackModeToDisplayName(fb).c_str());
+                return 0;
+            }
+            if (act == L"exclude" || act == L"excl") {
+                std::wstring op = (argc >= 5) ? std::wstring(argv[4]) : L"list";
+                std::transform(op.begin(), op.end(), op.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+                if (op == L"list") {
+                    PrintW(ko ? L"  서브워드 이동 예외 앱 (%zu개): %s\n" : L"  Subword Nav Excluded Apps (%zu): %s\n",
+                           mi.subwordExcludedApps.size(), joinApps(mi.subwordExcludedApps, ko).c_str());
+                    return 0;
+                }
+                if (op == L"clear") {
+                    const size_t n = mi.subwordExcludedApps.size();
+                    mi.subwordExcludedApps.clear();
+                    saveAndSyncMacInput(mi);
+                    PrintW(ko ? L"[saeot] 서브워드 이동 예외 앱 %zu개를 모두 삭제했습니다.\n"
+                              : L"[saeot] Cleared all %zu excluded app(s) for subword navigation.\n", n);
+                    return 0;
+                }
+                if ((op == L"add" || op == L"remove" || op == L"del") && argc >= 6) {
+                    const std::wstring norm = NormalizeExcludedAppName(argv[5]);
+                    if (op == L"add") {
+                        mi.AddExcludedApp(true, norm);
+                        saveAndSyncMacInput(mi);
+                        PrintW(ko ? L"[saeot] 서브워드 이동 예외 앱 추가 완료: %s\n"
+                                  : L"[saeot] Added subword excluded app: %s\n", norm.c_str());
+                    } else {
+                        if (!mi.RemoveExcludedApp(true, norm)) {
+                            PrintW(ko ? L"[오류] 목록에 없는 앱입니다: %s\n" : L"[Error] App not in list: %s\n", norm.c_str());
+                            return 1;
+                        }
+                        saveAndSyncMacInput(mi);
+                        PrintW(ko ? L"[saeot] 서브워드 이동 예외 앱 제거 완료: %s\n"
+                                  : L"[saeot] Removed subword excluded app: %s\n", norm.c_str());
+                    }
+                    return 0;
+                }
+                printMacInputUsage();
+                return 1;
+            }
+            printMacInputUsage();
+            return 1;
+        }
+
+        printMacInputUsage();
+        return 1;
+    }
+
     if (cmd == L"gui" || cmd == L"preview") {
         int pageIdx = 0;
         if (argc >= 3 && (_wcsicmp(argv[2], L"fontsub") == 0 || _wcsicmp(argv[2], L"font-sub") == 0)) {
             pageIdx = 1;
+        } else if (argc >= 3 && (_wcsicmp(argv[2], L"macinput") == 0 || _wcsicmp(argv[2], L"mac-input") == 0)) {
+            pageIdx = 2;
         }
         StartDaemons(true, pageIdx);
         return 0;

@@ -32,7 +32,7 @@ flowchart TD
 | **④ 부팅 우회 키** | `Left Ctrl + Left Shift` | 로그인 직후 누름 | `enabled=0` 순정 안전 대기 모드로 시작 |
 | **⑤ SEH 서킷 브레이커 & 분리 로깅** | `__try / __except` + `saeot_errors.jsonl` | 후킹 내부 예외/오류 | 크래시 차단 → 해당 프로세스만 영구 순정 우회 → `saeot_errors.jsonl` 기록 + 설정 창·트레이 실시간 알림 |
 | **⑥ 크래시 루프 워치독** | `%ProgramData%\saeot\watchdog.state` | 60초 내 3회 비정상 종료 | 자동 안전 우회 모드 진입으로 무한 재시작 차단 |
-| **⑦ 커널·OS·안티치트 무결성 보호** | `LastErrorGuard` · PPL(`NtQueryInformationProcess`) & `ObRegisterCallbacks` 핸들 권한 박탈(`NtQueryObject`) 사전 감지 · 시스템 파일 0바이트 수정 | 모든 훅/인젝션 경로 | `TlsGetValue` `GetLastError()` 변질 차단(`SystemSettings.exe` 보호), CIG/`Win32kLockdown`/`Untrusted`/PPL 및 커널 안티치트(Vanguard/EAC/BattlEye)·EDR 보호 게임 프로세스를 `VirtualAllocEx` 전에 0회 재시도로 안전 건너뜀 |
+| **⑦ 커널·OS·안티치트 무결성 보호** | `LastErrorGuard` · PPL(`NtQueryInformationProcess`) & `ObRegisterCallbacks` 핸들 권한 박탈(`NtQueryObject`) 사전 감지 · 실험적 `macOS 키 입력` `WH_KEYBOARD_LL` 자동 해제 · 시스템 파일 0바이트 수정 | 모든 훅/인젝션/키 입력 경로 | `TlsGetValue` `GetLastError()` 변질 차단(`SystemSettings.exe` 보호), CIG/`Win32kLockdown`/`Untrusted`/PPL 및 커널 안티치트(Vanguard/EAC/BattlEye)·EDR 보호 게임 프로세스를 `VirtualAllocEx` 전에 0회 재시도로 안전 건너뜀. 실험적 `macOS 키 입력 방식 지원`은 두 기능 모두 기본 꺼짐이며 비활성 또는 안티치트·보호 게임 실행 시 `WH_KEYBOARD_LL`을 시스템에서 즉시 완전히 해제함 |
 
 ---
 
@@ -43,7 +43,7 @@ flowchart TD
 | **전역 단축키** | `Ctrl + Alt + Shift + F12` | 메뉴 없이 0.001초 즉시 복원 |
 | **트레이 메뉴** | 트레이 아이콘(`옷`) 우클릭 → `새옷 완전히 끄기 (엔진·트레이 종료)` | 엔진과 트레이를 즉시 안전 종료하고 Windows 기본 렌더링으로 복원 |
 | **CLI 제거** | `saeot_cli uninstall` *(`--delete-settings` \| `--keep-settings`)* | 관리자 PowerShell에서 실행 시 자동 시작 작업·캐시·레지스트리(`AppUserModelId` 포함)·데이터 폴더까지 완전 복원. 대화형 실행 시 설정 파일 삭제 여부를 물으며, 플래그 지정 시 질문을 생략하고 즉시 처리 |
-| **시스템 앱 제거** | Windows 설정 → 앱 → `새옷 (saeot)` 제거 또는 `saeot_setup.exe /UNINSTALL` *(`/DELETE-SETTINGS` \| `/KEEP-SETTINGS` \| `/S`)* | 대화형 확인 화면에서 사용자 설정·로그(`saeot.ini`, `font_sub.ini`, `logs`) 동시 삭제 여부를 선택 가능. `/DELETE-SETTINGS`(`/PURGE`) 또는 `/KEEP-SETTINGS`(`/KEEP-DATA`) 전달 시 질문을 건너뛰고 즉시 제거하며, 종료 직후 `saeot_setup.exe` 및 설치 폴더까지 잔여물 없이 정리(열린 앱이 점유한 훅 DLL은 재부팅 시 자동 삭제 예약) |
+| **시스템 앱 제거** | Windows 설정 → 앱 → `새옷 (saeot)` 제거 또는 `saeot_setup.exe /UNINSTALL` *(`/DELETE-SETTINGS` \| `/KEEP-SETTINGS` \| `/S`)* | 대화형 확인 화면에서 사용자 설정·로그(`saeot.ini`, `font_sub.ini`, `mac_input.ini`, `logs`) 동시 삭제 여부를 선택 가능. `/DELETE-SETTINGS`(`/PURGE`) 또는 `/KEEP-SETTINGS`(`/KEEP-DATA`) 전달 시 질문을 건너뛰고 즉시 제거하며, 종료 직후 `saeot_setup.exe` 및 설치 폴더까지 잔여물 없이 정리(열린 앱이 점유한 훅 DLL은 재부팅 시 자동 삭제 예약) |
 | **수동 완전 제거** | 아래 [5. 언인스톨러 없이 수동으로 완전 제거하는 방법](#5-언인스톨러-없이-수동으로-완전-제거하는-방법-설치-패키지--직접-빌드-등록-공통) 참조 | 설치 패키지·직접 빌드 등록 환경 모두에서 언인스톨러·`saeot_cli` 없이 태스크 스케줄러·레지스트리 복원 및 설치/빌드/소스 폴더 완전 삭제 |
 
 ---
@@ -193,8 +193,8 @@ flowchart TD
 
 | 구분 | 경로 | 포함 내용 |
 |---|---|---|
-| **시스템 데이터 · 캐시** | `C:\ProgramData\saeot` (`%ProgramData%\saeot`) | `ebdt_cache`, `unhint_cache`, `sym_fonts`, `fonts`, `logs`, `saeot.ini`, `font_sub.ini`, `watchdog.state`, `native_registry_backup.ini`, `pending_upgrade_report.ini` |
-| **사용자 설정 · 캐시 · 로그** | `%LOCALAPPDATA%\saeot` | `saeot.ini`, `font_sub.ini`, `update_cache.ini`, `saeot.ico`, `logs`, `native_registry_backup.ini` |
+| **시스템 데이터 · 캐시** | `C:\ProgramData\saeot` (`%ProgramData%\saeot`) | `ebdt_cache`, `unhint_cache`, `sym_fonts`, `fonts`, `logs`, `saeot.ini`, `font_sub.ini`, `mac_input.ini`, `watchdog.state`, `native_registry_backup.ini`, `pending_upgrade_report.ini` |
+| **사용자 설정 · 캐시 · 로그** | `%LOCALAPPDATA%\saeot` | `saeot.ini`, `font_sub.ini`, `mac_input.ini`, `update_cache.ini`, `saeot.ico`, `logs`, `native_registry_backup.ini` |
 | **임시 스테이징 *(있을 경우)*** | `%TEMP%\saeot-upgrade`, `%TEMP%\saeot-setup-ui-*`, `%TEMP%\saeot-uninst-ui-*` | 업그레이드·설치 마법사 임시 파일 |
 
 #### B. 설치 패키지로 설치한 경우 — 설치 폴더 삭제

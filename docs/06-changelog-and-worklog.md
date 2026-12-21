@@ -1967,3 +1967,23 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **x64 156/156 PASS** (`RulesEnabled` 독립 활성화·우선순위 격리·마이그레이션 회귀 테스트 포함, 0 실패) |
 | **WinUI 3 실화면 시각 검증 (`--standalone-preview --demo-showcase`)** | 라이트/다크 × KO/EN × 와이드(`1820px`)/좁은 창(`840px`)에서 3개 크롬 연결형 탭 0px 무이음새 연결, 탭 타이틀 옆 체크박스 정렬, 마스터 체크박스 제거 및 하단 저장 바 레이아웃 확인 |
+
+---
+
+## 84. v2.0.0 `macOS 키 입력 방식 지원 (실험적 기능)` 정식 출시, 연속 입력 추적기 구현 및 문서·IO·스크린샷 전면 최신화 (`2026-12-21`)
+
+### 84.1 핵심 변경 요약
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **macOS 특수문자 단축키 (94종) & macOS식 서브워드(CamelCase+기호) 커서 이동 엔진** | `src/common/saeot_mac_input.h/.cpp`와 `src/service/mac_input_engine.h/.cpp`에 시스템 전역 `WH_KEYBOARD_LL` + STA `IUIAutomation` (`TextPattern2`/`TextPattern`) + 클래식 Win32 `Edit` 고속 경로 구현. ① **94종 macOS Option / Option+Shift 단축키**(물리 스캔코드 기반 한/영 IME 무관 · 데드키 5종 1타 즉시 출력 · `⌥+⇧+K =  (U+F8FF)` 포함 · 항목별 비활성화 시 원본 키 유지 · 예외 앱 관리)와 ② **macOS식 서브워드 커서 이동**(기본 꺼짐 · CamelCase/약어/숫자/공백/기호/한글/UTF-16 서로게이트/CRLF 경계 · UIA 불가 시 `Ctrl+←/→` 폴백 또는 원본 입력 수용 선택 · 예외 앱 관리). 한국어 103/106키 키보드 자동 감지(`왼쪽 Alt` — 오른쪽 한/영 키 보존) vs 표준 키보드(`양쪽 Alt`), 비활성 또는 안티치트·보호 게임 실행 시 `UnhookWindowsHookEx` 즉시 완전 해제(유휴 `vgtray.exe` 오탐 방지 포함) | `src/common/saeot_mac_input.h`, `src/common/saeot_mac_input.cpp`, `src/service/mac_input_engine.h`, `src/service/mac_input_engine.cpp`, `src/service/main.cpp`, `src/setup/setup_core.cpp`, `CMakeLists.txt` |
+| **트리거 홀드 연속 입력 버그 근본 수정 (`MacInputModifierTracker`)** | 트리거 키(Alt 등)를 누른 채 연속 입력할 때 1회차 이후 `SendInput(KEYUP)` 합성 해제 때문에 `GetAsyncKeyState()`가 물리 키를 해제된 것으로 오인해 2타 이후 동작하지 않던 문제 해결. 물리적 눌림 상태와 합성 억제 상태를 엄격 분리한 `MacInputModifierTracker`를 도입해 `SelfHealUnsuppressed()`가 억제 중인 키를 건드리지 않도록 보장하고, 억제 중 하드웨어 모디파이어 오토리피트 및 최종 중복 키업을 삼키며, 연속 서브워드 이동에 18ms UIA 페이싱 적용 | `src/common/saeot_mac_input.h`, `src/common/saeot_mac_input.cpp`, `src/service/mac_input_engine.cpp`, `tests/saeot_tests.cpp` |
+| **WinUI 3 `macOS 키 입력 방식 지원` + `실험적 기능` 배지 · 트레이 · CLI 통합** | 환경설정 창에 크롬 스타일 연결형 2탭(`macOS 특수문자 단축키` · `macOS식 서브워드 커서 이동`), 94종 검색·일괄 제어 타일, 예외 앱 칩, CamelCase 인터랙티브 테스트란을 구현하고, 명칭을 **`macOS 키 입력 방식 지원`**으로 통일하며 내비게이션 사이드바(`실험적`)·페이지 상단 헤더(`● 실험적 기능` Amber 필 배지)·트레이 메뉴(`(실험적)`)·CLI(`saeot_cli status` / `saeot_cli macinput`) 전반에 실험적 기능 마킹을 일관 반영 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/ui/TrayBackend.h`, `src/ui/TrayBackend.cpp`, `src/ui/App.xaml.cpp`, `src/ui/winmain.cpp`, `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang`, `src/cli/main.cpp` |
+| **v2.0.0 정식 릴리스 · 문서·IO 사이트·16종 HiDPI 스크린샷 전면 최신화** | 프로젝트 버전을 `2.0.0`으로 상향하고, `README.ko.md` · `README.md` · `FAQ.md` · `docs/*` 및 `docs-site/*` 전체에 `macOS 키 입력 방식 지원 (실험적 기능)`·크롬 스타일 연결형 탭·`v2.0.0` 내용을 반영. 150% HiDPI(`DPI=144`) 환경에서 렌더링·폰트 교체·macOS 특수문자·macOS 서브워드 4개 화면 × 한/영 × 라이트/다크 총 16장 스크린샷을 새로 캡처·육안 검증해 반영 | `CMakeLists.txt`, `src/common/saeot_shared.h`, `src/ui/SaeotWinUI.vcxproj`, `scripts/build.ps1`, `src/**/*.rc`, `README*.md`, `FAQ.md`, `docs/*.md`, `docs-site/*`, `docs-site/assets/*.png` |
+
+### 84.2 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **162/162 PASS, 0 FAILED** (`[Test 15]` macOS 94종 단축키 · 자동 트리거 · `mac_input.ini` 왕복 · 서브워드 경계 · `MacInputModifierTracker` 연속 입력 · 안티치트 가드 포함) |
+| **WinUI 3 v2.0.0 16종 스크린샷 육안 검증 (`--standalone-preview --demo-showcase`)** | 렌더링 · 폰트 교체 · macOS 특수문자 · macOS 서브워드 × KO/EN × 라이트/다크 전수 육안 확인 (`v2.0.0 · Release`, 사이드바 `macOS 키 입력 방식 지원 [실험적]` 잘림 0%, 페이지 상단 `● 실험적 기능` 배지 및 크롬 연결형 탭 무결점 확인) |

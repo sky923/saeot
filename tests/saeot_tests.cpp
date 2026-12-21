@@ -14,6 +14,7 @@
 #include "../src/common/saeot_shared.h"
 #include "../src/common/saeot_config.h"
 #include "../src/common/saeot_font_sub.h"
+#include "../src/common/saeot_mac_input.h"
 #include "../src/common/saeot_process_probe.h"
 #include "../src/common/saeot_safety.h"
 #include "../src/common/saeot_symbols_font.h"
@@ -9016,6 +9017,216 @@ static void TestColorEmojiAndSymbolsEverywhereUnderFontSub() {
     if (hHook) FreeLibrary(hHook);
 }
 
+// ============================================================================
+// Test 15: macOS Keyboard Input (94 Option Shortcuts, Trigger Auto-Detect,
+//          Per-Item Disable, Subword CamelCase+Symbol Navigation & Anti-Cheat)
+// ============================================================================
+static void TestMacOSKeyboardInputAndSubwordNav() {
+    printf("\n[Test 15] macOS Keyboard Input (94 Shortcuts, Subword Nav, Persistence & Safety)\n");
+
+    // 1. Complete 94-shortcut table integrity (47 Layer 1 + 47 Layer 2, 5 direct 1-tap dead keys)
+    const auto& shortcuts = GetAllMacOptionShortcuts();
+    size_t layer1Cnt = 0, layer2Cnt = 0, deadKeyCnt = 0;
+    bool uniqueOk = true;
+    for (size_t i = 0; i < shortcuts.size(); ++i) {
+        const auto& a = shortcuts[i];
+        if (a.shift) ++layer2Cnt; else ++layer1Cnt;
+        if (a.isDeadKeyDirect) ++deadKeyCnt;
+        if (!a.id || !*a.id || a.codePoint == 0 || !a.keyLabel || !a.nameKo || !a.nameEn) uniqueOk = false;
+        for (size_t j = i + 1; j < shortcuts.size(); ++j) {
+            if ((a.scanCode == shortcuts[j].scanCode && a.shift == shortcuts[j].shift) ||
+                _stricmp(a.id, shortcuts[j].id) == 0) {
+                uniqueOk = false;
+            }
+        }
+    }
+    const auto* appleLogo = FindMacOptionShortcutById("opt_shift_k");
+    const auto* tmSign    = FindMacOptionShortcutByScan(0x03, false);
+    const auto* euroSign  = FindMacOptionShortcutByScan(0x03, true);
+    const auto* deadGrave = FindMacOptionShortcutById("opt_grave");
+    const auto* deadE     = FindMacOptionShortcutById("opt_e");
+    const auto* deadU     = FindMacOptionShortcutById("opt_u");
+    const auto* deadI     = FindMacOptionShortcutById("opt_i");
+    const auto* deadN     = FindMacOptionShortcutById("opt_n");
+    CHECK(shortcuts.size() == 94u && layer1Cnt == 47u && layer2Cnt == 47u && deadKeyCnt == 5u && uniqueOk &&
+          appleLogo && appleLogo->codePoint == 0xF8FFu &&
+          tmSign && tmSign->codePoint == 0x2122u &&
+          euroSign && euroSign->codePoint == 0x20ACu &&
+          deadGrave && deadGrave->isDeadKeyDirect && deadGrave->codePoint == 0x0060u &&
+          deadE && deadE->isDeadKeyDirect && deadE->codePoint == 0x00B4u &&
+          deadU && deadU->isDeadKeyDirect && deadU->codePoint == 0x00A8u &&
+          deadI && deadI->isDeadKeyDirect && deadI->codePoint == 0x02C6u &&
+          deadN && deadN->isDeadKeyDirect && deadN->codePoint == 0x02DCu,
+          "94 macOS Option & Option+Shift shortcuts verified (47+47 unique, 5 dead keys 1-tap direct, Opt+Shift+K == U+F8FF)");
+
+    // 2. Default settings (both OFF by default) + Trigger key auto-resolution (Korean 103/106 -> LeftAlt, else BothAlt)
+    MacInputSettings defCfg{};
+    CHECK(!defCfg.specialCharsEnabled && !defCfg.subwordNavEnabled &&
+          !defCfg.IsAnyFeatureEnabled() &&
+          defCfg.specialCharsTrigger == MacInputTriggerKey::Auto &&
+          defCfg.subwordTrigger == MacInputTriggerKey::Auto &&
+          defCfg.EnabledShortcutCount() == 94u &&
+          ResolveEffectiveTriggerKey(MacInputTriggerKey::Auto, true)  == MacInputTriggerKey::LeftAlt &&
+          ResolveEffectiveTriggerKey(MacInputTriggerKey::Auto, false) == MacInputTriggerKey::BothAlt &&
+          ResolveEffectiveTriggerKey(MacInputTriggerKey::RightAlt, true) == MacInputTriggerKey::RightAlt &&
+          ResolveEffectiveTriggerKey(MacInputTriggerKey::RightCtrl, false) == MacInputTriggerKey::RightCtrl &&
+          ResolveEffectiveTriggerKey(MacInputTriggerKey::CtrlAlt, true) == MacInputTriggerKey::CtrlAlt,
+          "Defaults are OFF and Auto trigger resolves to LeftAlt on Korean 103/106-key and BothAlt otherwise");
+
+    // 3. Per-shortcut toggle + Excluded app normalization + Isolated UTF-8 INI round-trip
+    wchar_t tmpDir[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, tmpDir);
+    std::wstring tmpIni = std::wstring(tmpDir) + L"saeot_test_macinput_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
+    DeleteFileW(tmpIni.c_str());
+
+    MacInputSettings s{};
+    s.specialCharsEnabled = true;
+    s.specialCharsTrigger = MacInputTriggerKey::LeftAlt;
+    s.AddExcludedApp(false, L"\"C:\\Program Files\\VS Code\\Code.exe\"");
+    s.AddExcludedApp(false, L"idea64");
+    s.SetShortcutEnabled("opt_2", false);
+    s.SetShortcutEnabled("opt_shift_k", false);
+    s.subwordNavEnabled   = true;
+    s.subwordTrigger      = MacInputTriggerKey::CtrlAlt;
+    s.subwordFallbackMode = MacSubwordFallbackMode::PassthroughOriginal;
+    s.AddExcludedApp(true, L"WindowsTerminal.exe");
+
+    MacInputSettings loaded{};
+    const bool savedOk  = SaveMacInputSettingsToPath(tmpIni, s);
+    const bool loadedOk = LoadMacInputSettingsFromPath(tmpIni, loaded);
+    DeleteFileW(tmpIni.c_str());
+
+    CHECK(savedOk && loadedOk && loaded == s &&
+          loaded.EnabledShortcutCount() == 92u &&
+          !loaded.IsShortcutEnabled("opt_2") &&
+          loaded.IsShortcutEnabled("opt_shift_2") &&
+          !loaded.IsShortcutEnabled("opt_shift_k") &&
+          loaded.IsSpecialCharsAppExcluded(L"code.exe") &&
+          loaded.IsSpecialCharsAppExcluded(L"idea64.exe") &&
+          loaded.IsSubwordAppExcluded(L"windowsterminal.exe") &&
+          loaded.subwordFallbackMode == MacSubwordFallbackMode::PassthroughOriginal,
+          "mac_input.ini UTF-8 round-trip preserves triggers, per-shortcut disables, excluded apps & UIA fallback policy");
+
+    // 4. Subword (CamelCase + Acronym + Digit + Symbol + Korean + Surrogate + Newline) navigation
+    auto collectStops = [](std::wstring_view text, bool moveRight) -> std::vector<size_t> {
+        std::vector<size_t> stops;
+        size_t pos = moveRight ? 0u : text.size();
+        stops.push_back(pos);
+        for (int guard = 0; guard < 64; ++guard) {
+            size_t next = ComputeSubwordBoundary(text, pos, moveRight);
+            if (next == pos) break;
+            stops.push_back(next);
+            pos = next;
+        }
+        return stops;
+    };
+
+    const std::vector<size_t> camelR = collectStops(L"getUserID_v2.cpp", true);
+    const std::vector<size_t> camelL = collectStops(L"getUserID_v2.cpp", false);
+    const std::vector<size_t> expectedCamelR = { 0, 3, 7, 9, 10, 11, 12, 13, 16 };
+    const std::vector<size_t> expectedCamelL = { 16, 13, 12, 11, 10, 9, 7, 3, 0 };
+
+    const std::vector<size_t> acroR  = collectStops(L"XMLHttpRequest", true);
+    const std::vector<size_t> acroL  = collectStops(L"XMLHttpRequest", false);
+    const std::vector<size_t> expectedAcroR = { 0, 3, 7, 14 };
+    const std::vector<size_t> expectedAcroL = { 14, 7, 3, 0 };
+
+    const std::vector<size_t> mixR   = collectStops(L"한글Test123 foo->bar", true);
+    const std::vector<size_t> expectedMixR = { 0, 2, 6, 9, 13, 15, 18 };
+    const std::vector<size_t> krProseR = collectStops(L"안녕하세요 반갑습니다", true);
+    const std::vector<size_t> krProseL = collectStops(L"안녕하세요 반갑습니다", false);
+    const std::vector<size_t> expectedKrR = { 0, 5, 11 };
+    const std::vector<size_t> expectedKrL = { 11, 6, 0 };
+
+    // UTF-16 Surrogate pair safety ("a😀b" = [0:'a', 1..2:😀, 3:'b'])
+    const std::wstring surStr = L"a\U0001F600b";
+    const size_t surR1 = ComputeSubwordBoundary(surStr, 0, true); // 1 (after 'a')
+    const size_t surR2 = ComputeSubwordBoundary(surStr, 1, true); // 3 (after 😀, never 2!)
+    const size_t surL1 = ComputeSubwordBoundary(surStr, 3, false);// 1 (before 😀, never 2!)
+    // CRLF newline step
+    const std::vector<size_t> crlfR = collectStops(L"foo\r\nbar", true);
+    const std::vector<size_t> expectedCrlfR = { 0, 3, 5, 8 };
+
+    CHECK(camelR == expectedCamelR && camelL == expectedCamelL &&
+          acroR == expectedAcroR && acroL == expectedAcroL &&
+          mixR == expectedMixR && krProseR == expectedKrR && krProseL == expectedKrL &&
+          surR1 == 1u && surR2 == 3u && surL1 == 1u && crlfR == expectedCrlfR,
+          "ComputeSubwordBoundary handles CamelCase, acronyms, symbols, digits, Korean prose, UTF-16 surrogates & CRLF");
+
+    // 5. Continuous input / consecutive keypress modifier state machine (regression for 1st-only bug!)
+    //    Simulates holding Left Alt (and Right Alt / Right Ctrl / Ctrl+Alt) while pressing 3+ consecutive
+    //    shortcuts or arrows after our own synthetic SendInput(KEYUP) clears OS GetAsyncKeyState()!
+    {
+        MacInputModifierTracker mt{};
+        mt.Reset(false, false, false, false, false, false, false, false);
+
+        bool sw = false;
+        // User holds physical Left Alt -> passed through to OS
+        bool isMod = mt.HandlePhysicalModifierEvent(VK_LMENU, true, sw);
+        bool seqOk = isMod && !sw && mt.lAltDown && !mt.lAltSuppressed;
+
+        // 1st keypress (Alt + 2 -> ™): OS still has LAlt down; BeginTriggerSuppression requests releaseLAlt=true
+        mt.SelfHealUnsuppressed(true, false, false, false, false, false, false, false);
+        seqOk = seqOk && mt.MatchesTrigger(MacInputTriggerKey::LeftAlt) && mt.MatchesTrigger(MacInputTriggerKey::BothAlt);
+        auto p1 = mt.BeginTriggerSuppression();
+        seqOk = seqOk && p1.releaseLAlt && !p1.releaseRAlt && mt.lAltSuppressed;
+
+        // Hardware auto-repeat of VK_LMENU arrives while suppressed -> MUST be swallowed!
+        sw = false;
+        mt.HandlePhysicalModifierEvent(VK_LMENU, true, sw);
+        seqOk = seqOk && sw && mt.lAltDown && mt.lAltSuppressed;
+
+        // 2nd keypress (still holding physical LAlt, OS GetAsyncKeyState(VK_LMENU)==0 after our synthetic KEYUP!):
+        // SelfHealUnsuppressed MUST NOT clear lAltDown, MatchesTrigger MUST stay true, releaseLAlt MUST be false!
+        mt.SelfHealUnsuppressed(false, false, false, false, false, false, false, false);
+        seqOk = seqOk && mt.lAltDown && mt.MatchesTrigger(MacInputTriggerKey::LeftAlt);
+        auto p2 = mt.BeginTriggerSuppression();
+        seqOk = seqOk && !p2.releaseLAlt && mt.lAltSuppressed;
+
+        // 3rd keypress with Shift added mid-hold (Alt+Shift+2 -> €), then Shift released (Alt+2 -> ™)
+        mt.HandlePhysicalModifierEvent(VK_LSHIFT, true, sw);
+        mt.SelfHealUnsuppressed(false, false, true, false, false, false, false, false);
+        seqOk = seqOk && !sw && mt.IsShiftHeld() && mt.MatchesTrigger(MacInputTriggerKey::LeftAlt);
+        mt.HandlePhysicalModifierEvent(VK_LSHIFT, false, sw);
+        mt.SelfHealUnsuppressed(false, false, false, false, false, false, false, false);
+        seqOk = seqOk && !mt.IsShiftHeld() && mt.MatchesTrigger(MacInputTriggerKey::LeftAlt);
+
+        // Final physical Left Alt release -> swallowed cleanly & all flags cleared
+        sw = false;
+        mt.HandlePhysicalModifierEvent(VK_LMENU, false, sw);
+        seqOk = seqOk && sw && !mt.lAltDown && !mt.lAltSuppressed && !mt.HasAnyTriggerModifierDown();
+
+        // Consecutive Right Alt hold (BothAlt mode on 101-key keyboards) + Ctrl+Alt chord
+        mt.HandlePhysicalModifierEvent(VK_RMENU, true, sw);
+        auto pr1 = mt.BeginTriggerSuppression();
+        mt.SelfHealUnsuppressed(false, false, false, false, false, false, false, false);
+        auto pr2 = mt.BeginTriggerSuppression();
+        seqOk = seqOk && pr1.releaseRAlt && !pr2.releaseRAlt && mt.MatchesTrigger(MacInputTriggerKey::BothAlt);
+        mt.HandlePhysicalModifierEvent(VK_RMENU, false, sw);
+        seqOk = seqOk && sw && !mt.rAltDown && !mt.rAltSuppressed;
+
+        // Unsuppressed stuck modifier (e.g. UAC Secure Desktop dropped keyup) MUST still self-heal cleanly!
+        mt.HandlePhysicalModifierEvent(VK_LMENU, true, sw);
+        seqOk = seqOk && !sw && mt.lAltDown && !mt.lAltSuppressed;
+        mt.SelfHealUnsuppressed(false, false, false, false, false, false, false, false);
+        seqOk = seqOk && !mt.lAltDown;
+
+        CHECK(seqOk,
+              "MacInputModifierTracker sustains 2nd/3rd/Nth consecutive inputs while trigger held & swallows auto-repeat/final keyup");
+    }
+
+    // 6. Anti-cheat & game safety guards
+    CHECK(IsActiveAntiCheatRuntimeProcessName(L"beservice_x64.exe") &&
+          IsActiveAntiCheatRuntimeProcessName(L"easyanticheat_eos.exe") &&
+          IsActiveAntiCheatRuntimeProcessName(L"vgc.exe") &&
+          !IsActiveAntiCheatRuntimeProcessName(L"vgtray.exe") &&
+          IsGameOrAntiCheatProcess(L"vgtray.exe", L"") &&
+          IsGameOrAntiCheatProcess(L"mygame-win64-shipping.exe", L"") &&
+          IsGameOrAntiCheatProcess(L"game.exe", L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\MyGame\\game.exe") &&
+          !IsGameOrAntiCheatProcess(L"notepad.exe", L"C:\\Windows\\System32\\notepad.exe"),
+          "Anti-cheat & protected game classifiers suspend WH_KEYBOARD_LL on games while preserving normal apps");
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -9259,6 +9470,7 @@ int main(int argc, char** argv) {
     TestArm64AndKernelMitigationHardening();
     TestFontSubstitution();
     TestColorEmojiAndSymbolsEverywhereUnderFontSub();
+    TestMacOSKeyboardInputAndSubwordNav();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

@@ -45,7 +45,7 @@
       <div class="container">
         <div class="page-hero-top">
           <span class="badge badge-green">FEATURES &amp; LIVE UI</span>
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v1.10.0</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.0.0</span>
         </div>
         <h1 data-i18n="feat.hero.t">일상에서 바로 체감되는 핵심 기능과 실시간 설정</h1>
         <p data-i18n="feat.hero.d">복잡한 설정 파일 편집 없이 라이트·다크 배경을 나란히 보며 프리셋, 픽셀 모드, EBDT 미러와 진단 상태를 한눈에 제어합니다.</p>
@@ -67,6 +67,8 @@
               <div class="showcase-tabs" role="tablist" aria-label="Settings UI Section">
                 <button id="shotViewRendering" class="tab-btn active" type="button" role="tab" aria-selected="true" data-i18n="feat.ui.viewRendering">렌더링 · 미리보기</button>
                 <button id="shotViewFontSub" class="tab-btn" type="button" role="tab" aria-selected="false" data-i18n="feat.ui.viewFontSub">폰트 교체</button>
+                <button id="shotViewMacChars" class="tab-btn" type="button" role="tab" aria-selected="false" data-i18n="feat.ui.viewMacChars">macOS 특수문자 (실험적)</button>
+                <button id="shotViewMacSubword" class="tab-btn" type="button" role="tab" aria-selected="false" data-i18n="feat.ui.viewMacSubword">macOS 서브워드 (실험적)</button>
               </div>
               <div class="showcase-tabs" role="tablist" aria-label="Settings UI Language">
                 <button id="shotTabKo" class="tab-btn active" type="button" role="tab" aria-selected="true" data-i18n="feat.ui.ko">한국어 UI</button>
@@ -82,8 +84,8 @@
               class="zoomable-img"
               src="./assets/settings-ko.png"
               alt="새옷 Windows 11 WinUI 3 실시간 설정 창 스크린샷"
-              width="1632"
-              height="1281"
+              width="1782"
+              height="1461"
             />
             <figcaption id="settingsShotCaption" data-i18n="feat.ui.capKo">
               한국어 UI · 렌더링 &amp; 미리보기 — 타이틀바 즉시 토글, 라이트·다크 동시 FreeType 미리보기(전용 기호·컬러 이모지), 기본 프리셋 및 앱 재시작 안내
@@ -267,6 +269,35 @@
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Experimental: macOS Keyboard Input Support -->
+    <section class="section" id="macos-input">
+      <div class="container">
+        <div class="section-head">
+          <span class="badge badge-amber" style="margin-bottom: 10px;" data-i18n="feat.mac.badge">EXPERIMENTAL FEATURE · 실험적 기능</span>
+          <h2 data-i18n="feat.mac.title">macOS 키 입력 방식 지원 (특수문자 94종 · CamelCase 서브워드 이동)</h2>
+          <p data-i18n="feat.mac.sub">Windows에서도 macOS의 Option 특수문자 입력과 대소문자·기호 단위 커서 이동을 그대로 쓸 수 있는 실험적 기능입니다. 두 기능 모두 기본값은 꺼짐이며, 비활성 상태이거나 안티치트·보호 게임이 실행되면 키보드 훅이 시스템에서 즉시 완전히 해제됩니다.</p>
+        </div>
+
+        <div class="feat-grid">
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">⌥</div>
+            <h3 data-i18n="feat.mac.c1.t">94종 Option 특수문자 · 데드키 1타 즉시 출력</h3>
+            <p data-i18n="feat.mac.c1.d">한/영 IME 상태와 무관하게 물리 키 위치 기준으로 94종 특수문자( · ∞ · ≠ · € · ™ 등)를 연속 입력합니다. 데드키 5종(`·e·u·i·n)은 2타 대기 없이 1타로 즉시 출력되며, 비활성화한 항목은 원본 트리거 키+문자로 유지됩니다.</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">⇄</div>
+            <h3 data-i18n="feat.mac.c2.t">CamelCase · 약어 · 기호 서브워드 커서 이동</h3>
+            <p data-i18n="feat.mac.c2.d">트리거+←/→(Shift 범위 선택 지원)로 <code>get|User|ID|_|v|2|.|cpp</code>·<code>XML|Http|Request</code> 경계 단위로 커서를 이동합니다. UIA 조회 불가 컨트롤은 Windows 기본 단어 이동(Ctrl+←/→) 폴백 또는 원본 입력 수용 중 선택할 수 있습니다.</p>
+          </article>
+          <article class="feat-card">
+            <div class="feat-icon" aria-hidden="true">🛡</div>
+            <h3 data-i18n="feat.mac.c3.t">103/106키 자동 감지 · 예외 앱 · 안티치트 훅 해제</h3>
+            <p data-i18n="feat.mac.c3.d">한국어 103/106키 키보드는 오른쪽 한/영 키를 보존하기 위해 왼쪽 Alt를, 표준 키보드는 양쪽 Alt를 자동 선택합니다. 기능별 예외 앱 등록, 트레이 ON/OFF 토글, <code>saeot_cli macinput</code> 제어 및 안티치트·게임 실행 시 <code>WH_KEYBOARD_LL</code> 즉시 해제를 지원합니다.</p>
+          </article>
         </div>
       </div>
     </section>
