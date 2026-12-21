@@ -150,6 +150,8 @@ struct MainWindow : MainWindowT<MainWindow> {
                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacJetBrainsRefreshClick(winrt::Windows::Foundation::IInspectable const&,
                                     winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacSubwordSandboxPreviewKeyDown(winrt::Windows::Foundation::IInspectable const&,
+                                           winrt::Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
     void OnMacSubwordExclAddClick(winrt::Windows::Foundation::IInspectable const&,
                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacSubwordExclKeyDown(winrt::Windows::Foundation::IInspectable const&,
@@ -433,6 +435,7 @@ private:
     bool     m_macInputDirty       = false;
     bool     m_macTilesBuilt       = false;
     bool     m_macIsKr103106       = false;
+    int      m_macSandboxAnchor    = -1;
     std::vector<MacShortcutTileUi> m_macShortcutTiles;
 };
 

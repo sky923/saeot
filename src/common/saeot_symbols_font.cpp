@@ -2880,8 +2880,9 @@ static bool BuildSymbolMirrorCacheFileName(
     if (fileSize < 256u || fileSize > 64ULL * 1024ULL * 1024ULL) return false;
 
     const std::wstring pathLower = ToLowerW(srcFontPath);
-    // v3 salt: hardened 4-byte glyf alignment, strict Format 4 cmap + hhea metrics, & DirectWrite live validation
-    uint64_t h = 14695981039346656037ULL ^ 0x5AE0757B00000003ULL;
+    // v4 salt: hardened 4-byte glyf alignment, strict Format 4 cmap + hhea metrics, DirectWrite live validation,
+    // & bumped head.fontRevision/head.modified so augmented HKCU mirrors deterministically win HKCU deduplication
+    uint64_t h = 14695981039346656037ULL ^ 0x5AE0757B00000004ULL;
     auto mix = [&](const void* data, size_t n) {
         const uint8_t* p = static_cast<const uint8_t*>(data);
         for (size_t i = 0; i < n; ++i) {
@@ -3830,6 +3831,24 @@ bool AugmentTrueTypeBufferWithSaeotSymbols(std::vector<uint8_t>& sfntBytes, uint
             WriteBE16At(f.newMaxp, 6u, maxPts);
             WriteBE16At(f.newMaxp, 8u, maxContours);
 
+            // Bump head.fontRevision (+1 LSB) and head.modified (+1s) so when a user also has the exact
+            // un-augmented font registered in HKCU\...\Fonts, Windows DirectWrite FontCache deterministically
+            // prioritizes the symbol-augmented (saeot) mirror instead of tie-breaking arbitrarily!
+            if (f.newHead.size() >= 36u) {
+                const uint32_t origRev = ReadBE32(f.newHead.data() + 4u);
+                if (origRev < 0xFFFFFFFFu) {
+                    WriteU32At(f.newHead, 4u, origRev + 1u);
+                }
+                const uint64_t modHi = ReadBE32(f.newHead.data() + 28u);
+                const uint64_t modLo = ReadBE32(f.newHead.data() + 32u);
+                const uint64_t origMod = (modHi << 32) | modLo;
+                if (origMod < 0xFFFFFFFFFFFFFFFFULL) {
+                    const uint64_t newMod = origMod + 1ULL;
+                    WriteU32At(f.newHead, 28u, static_cast<uint32_t>(newMod >> 32));
+                    WriteU32At(f.newHead, 32u, static_cast<uint32_t>(newMod & 0xFFFFFFFFULL));
+                }
+            }
+
             WriteU32At(f.newHead, 8u, 0u);
             WriteBE16At(f.newHead, 36u, static_cast<uint16_t>(hXMin));
             WriteBE16At(f.newHead, 38u, static_cast<uint16_t>(hYMin));
@@ -4555,10 +4574,10 @@ static void FlushDirectWriteSystemFontCache(
                 return isSym;
             };
 
-            auto probeSharedSection = [&](bool& outHasSaeotFam, bool& outAnyShadow, bool& outAllShadows) {
+            auto probeSharedSection = [&](bool& outHasSaeotFam, bool& outAnyShadow, bool& outAllRegularShadows) {
                 outHasSaeotFam = false;
                 outAnyShadow = false;
-                outAllShadows = false;
+                outAllRegularShadows = false;
                 IUnknown* unk = nullptr;
                 if (SUCCEEDED(pCreate(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &unk)) && unk) {
                     IDWriteFactory* fac = nullptr;
@@ -4570,37 +4589,47 @@ static void FlushDirectWriteSystemFontCache(
                                 outHasSaeotFam = true;
                             }
                             static constexpr const wchar_t* kAnchorFams[] = {
-                                L"Segoe UI", L"Segoe UI Variable Text", L"Arial", L"Malgun Gothic"
+                                L"Segoe UI", L"Segoe UI Variable Text", L"Microsoft Sans Serif",
+                                L"Bahnschrift", L"Malgun Gothic", L"Arial"
                             };
                             int foundAnchors = 0;
-                            int shadowedAnchors = 0;
+                            int shadowedRegularAnchors = 0;
                             for (const wchar_t* famName : kAnchorFams) {
                                 UINT32 fi = 0; BOOL fEx = FALSE;
                                 if (SUCCEEDED(chk->FindFamilyName(famName, &fi, &fEx)) && fEx) {
                                     ++foundAnchors;
                                     IDWriteFontFamily* fam = nullptr;
                                     if (SUCCEEDED(chk->GetFontFamily(fi, &fam)) && fam) {
-                                        bool famHasShadow = false;
+                                        bool famHasAnyShadow = false;
+                                        bool famHasRegShadow = false;
                                         const UINT32 cnt = fam->GetFontCount();
                                         for (UINT32 i = 0; i < cnt; ++i) {
                                             IDWriteFont* fnt = nullptr;
                                             if (SUCCEEDED(fam->GetFont(i, &fnt)) && fnt) {
                                                 if (fontIsSymShadowPath(fnt)) {
-                                                    famHasShadow = true;
+                                                    famHasAnyShadow = true;
+                                                    if (fnt->GetWeight() == DWRITE_FONT_WEIGHT_REGULAR &&
+                                                        fnt->GetStyle() == DWRITE_FONT_STYLE_NORMAL &&
+                                                        fnt->GetStretch() == DWRITE_FONT_STRETCH_NORMAL &&
+                                                        fnt->GetSimulations() == DWRITE_FONT_SIMULATIONS_NONE) {
+                                                        famHasRegShadow = true;
+                                                    }
                                                 }
                                                 fnt->Release();
                                             }
-                                            if (famHasShadow) break;
+                                            if (famHasAnyShadow && famHasRegShadow) break;
                                         }
-                                        if (famHasShadow) {
+                                        if (famHasAnyShadow) {
                                             outAnyShadow = true;
-                                            ++shadowedAnchors;
+                                        }
+                                        if (famHasRegShadow) {
+                                            ++shadowedRegularAnchors;
                                         }
                                         fam->Release();
                                     }
                                 }
                             }
-                            outAllShadows = (foundAnchors > 0 && shadowedAnchors == foundAnchors);
+                            outAllRegularShadows = (foundAnchors > 0 && shadowedRegularAnchors == foundAnchors);
                             chk->Release();
                         }
                         fac->Release();
@@ -4661,20 +4690,23 @@ static void FlushDirectWriteSystemFontCache(
                 syncLocalCollection();
             } else {
                 syncLocalCollection();
-                if (IsInteractiveUserSession() && !pulseFontPath.empty()) {
-                    for (int attempt = 0; attempt < 15; ++attempt) {
+                // Always verify & drain FontCache cross-process indexing regardless of session ID
+                // (CI runners and scheduled/service sessions may run in Session 0 while still using
+                // the live DirectWrite FontCache service!). Breaks immediately on attempt 0 when ready.
+                if (!pulseFontPath.empty()) {
+                    for (int attempt = 0; attempt < 25; ++attempt) {
                         syncLocalCollection();
                         bool hasSaeotFam = false;
                         bool anyShadow = false;
-                        bool allShadows = false;
-                        probeSharedSection(hasSaeotFam, anyShadow, allShadows);
-                        if (hasSaeotFam && allShadows) {
+                        bool allRegularShadows = false;
+                        probeSharedSection(hasSaeotFam, anyShadow, allRegularShadows);
+                        if (hasSaeotFam && allRegularShadows) {
                             break;
                         }
-                        // If Windows FontCache missed the initial bulk HKCU shadow additions (e.g., rapid
-                        // OFF->ON toggle), re-pulse win32k's font generation counter (Remove+Add) so
-                        // FontCache synchronously re-indexes all HKCU shadows!
-                        if ((attempt == 2 || attempt == 7) && !(hasSaeotFam && allShadows)) {
+                        // If Windows FontCache missed the tail of the bulk HKCU shadow additions (e.g.,
+                        // rapid OFF->ON toggle or concurrent HKCU scan), re-pulse win32k's font generation
+                        // counter (Remove+Add) so FontCache synchronously re-indexes all HKCU shadows!
+                        if ((attempt == 2 || attempt == 7 || attempt == 14) && !(hasSaeotFam && allRegularShadows)) {
                             RemoveFontResourceW(pulseFontPath.c_str());
                             Sleep(35);
                             AddFontResourceW(pulseFontPath.c_str());

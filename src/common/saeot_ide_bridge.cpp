@@ -368,11 +368,89 @@ bool IsRecognizedJetBrainsDirName(const std::wstring& nameLower) noexcept {
 
 std::string BuildJetBrainsKeymapXmlUtf8(const std::string& parentKeymap, MacInputTriggerKey effectiveTrigger) {
     const std::string safeParent = parentKeymap.empty() ? "$default" : parentKeymap;
-    const char* mod = (effectiveTrigger == MacInputTriggerKey::CtrlAlt) ? "ctrl alt" : "alt";
+    const bool isCtrlAlt = (effectiveTrigger == MacInputTriggerKey::CtrlAlt);
+    const char* mod = isCtrlAlt ? "control alt" : "alt";
+
+    const std::wstring parentLow = ToLowerW(Utf8ToWide(safeParent));
+    const bool isVs2022 = (parentLow.find(L"visual studio 2022") != std::wstring::npos);
+    const bool isVs = isVs2022 ||
+                      (parentLow.find(L"visual studio") != std::wstring::npos) ||
+                      (parentLow.find(L"resharper") != std::wstring::npos) ||
+                      (parentLow.find(L"visual assist") != std::wstring::npos);
+    const bool isVsCode = (parentLow.find(L"vscode") != std::wstring::npos);
+    const bool isVisualAssist = (parentLow.find(L"visual assist") != std::wstring::npos);
+
     std::ostringstream oss;
     oss << "<keymap version=\"1\" name=\"saeot macOS Subword\" parent=\"" << XmlEscapeAttrUtf8(safeParent) << "\">\n"
-        << "  <!-- Managed by saeot (Opt-in InDifferentHumpsMode macOS Subword Bridge) -->\n"
-        << "  <action id=\"EditorPreviousWordInDifferentHumpsMode\">\n"
+        << "  <!-- Managed by saeot (Opt-in InDifferentHumpsMode macOS Subword Bridge) -->\n";
+
+    // Non-destructively free conflicting parent keymap shortcuts while preserving all non-conflicting bindings!
+    if (!isCtrlAlt) {
+        // $default (inherited by all Windows keymaps) binds $Undo to alt BACK_SPACE + control Z
+        oss << "  <action id=\"$Undo\">\n"
+            << "    <keyboard-shortcut first-keystroke=\"control Z\" />\n"
+            << "  </action>\n";
+        // $default / Visual Studio / ReSharper bind SafeDelete to alt DELETE
+        if (isVs) {
+            oss << "  <action id=\"SafeDelete\">\n"
+                << "    <keyboard-shortcut first-keystroke=\"control R\" second-keystroke=\"D\" />\n"
+                << "    <keyboard-shortcut first-keystroke=\"control R\" second-keystroke=\"control D\" />\n"
+                << "  </action>\n";
+        } else {
+            oss << "  <action id=\"SafeDelete\" />\n";
+        }
+        // $default / Visual Studio / Emacs bind PreviousTab & NextTab to alt LEFT / alt RIGHT
+        // (Visual Studio 2022 already uses control alt PAGE_UP/PAGE_DOWN, so leave it intact!)
+        if (!isVs2022) {
+            oss << "  <action id=\"PreviousTab\" />\n"
+                << "  <action id=\"NextTab\" />\n";
+        }
+        // Visual Studio 2022 binds CodeCompletion to alt RIGHT in addition to control SPACE / control J
+        if (isVs2022) {
+            oss << "  <action id=\"CodeCompletion\">\n"
+                << "    <keyboard-shortcut first-keystroke=\"control SPACE\" />\n"
+                << "    <keyboard-shortcut first-keystroke=\"control J\" />\n"
+                << "  </action>\n";
+        }
+        // Visual Studio / VS 2022 / ReSharper bind EditorLeft/RightWithSelection to shift alt LEFT/RIGHT + shift LEFT/RIGHT
+        if (isVs) {
+            oss << "  <action id=\"EditorLeftWithSelection\">\n"
+                << "    <keyboard-shortcut first-keystroke=\"shift LEFT\" />\n"
+                << "  </action>\n"
+                << "  <action id=\"EditorRightWithSelection\">\n"
+                << "    <keyboard-shortcut first-keystroke=\"shift RIGHT\" />\n"
+                << "  </action>\n";
+        }
+        // VSCode / Visual Assist bind Back/Forward to alt LEFT/RIGHT
+        if (isVsCode || isVisualAssist) {
+            oss << "  <action id=\"Back\">\n"
+                << "    <mouse-shortcut keystroke=\"button4\" />\n"
+                << "  </action>\n"
+                << "  <action id=\"Forward\">\n"
+                << "    <mouse-shortcut keystroke=\"button5\" />\n"
+                << "  </action>\n";
+        }
+        if (isVsCode) {
+            oss << "  <action id=\"EditorSelectWord\" />\n"
+                << "  <action id=\"SmartUnSelect\" />\n";
+        }
+    } else {
+        // Ctrl+Alt trigger: $default binds Back/Forward to control alt LEFT/RIGHT; VS binds EditorSelectWord to control alt RIGHT
+        oss << "  <action id=\"Back\">\n"
+            << "    <mouse-shortcut keystroke=\"button4\" />\n"
+            << "  </action>\n"
+            << "  <action id=\"Forward\">\n"
+            << "    <mouse-shortcut keystroke=\"button5\" />\n"
+            << "  </action>\n";
+        if (isVs) {
+            oss << "  <action id=\"EditorSelectWord\">\n"
+                << "    <keyboard-shortcut first-keystroke=\"shift alt EQUALS\" />\n"
+                << "    <keyboard-shortcut first-keystroke=\"control W\" />\n"
+                << "  </action>\n";
+        }
+    }
+
+    oss << "  <action id=\"EditorPreviousWordInDifferentHumpsMode\">\n"
         << "    <keyboard-shortcut first-keystroke=\"" << mod << " LEFT\" />\n"
         << "  </action>\n"
         << "  <action id=\"EditorPreviousWordInDifferentHumpsModeWithSelection\">\n"
@@ -755,11 +833,18 @@ JetBrainsBridgeIdeStatus InspectJetBrainsConfigDir(
     st.ideName              = ideName;
     st.configDir            = configDir;
     st.keymapXmlPath        = configDir + L"\\keymaps\\" + kJetBrainsKeymapFileName;
-    st.optionsKeymapXmlPath = configDir + L"\\options\\keymap.xml";
-    st.keymapFileExists     = FileExistsW(st.keymapXmlPath);
+    // JetBrains KeymapManager is RoamingType.PER_OS on Windows -> reads options\windows\keymap.xml!
+    const std::wstring winOptPath  = configDir + L"\\options\\windows\\keymap.xml";
+    const std::wstring rootOptPath = configDir + L"\\options\\keymap.xml";
+    st.optionsKeymapXmlPath        = winOptPath;
+    st.keymapFileExists            = FileExistsW(st.keymapXmlPath);
 
     std::string optXml;
-    if (ReadFileUtf8(st.optionsKeymapXmlPath, optXml)) {
+    if (ReadFileUtf8(winOptPath, optXml)) {
+        const std::string active = ExtractXmlAttributeUtf8(optXml, "active_keymap", "name");
+        st.activeKeymapName = active.empty() ? L"$default" : Utf8ToWide(active);
+    } else if (ReadFileUtf8(rootOptPath, optXml)) {
+        st.optionsKeymapXmlPath = rootOptPath;
         const std::string active = ExtractXmlAttributeUtf8(optXml, "active_keymap", "name");
         st.activeKeymapName = active.empty() ? L"$default" : Utf8ToWide(active);
     } else {
@@ -794,7 +879,8 @@ bool InstallJetBrainsConfigDir(
 
     const auto cur = InspectJetBrainsConfigDir(L"", configDir);
     std::string parentName;
-    if (cur.isActiveKeymap && !cur.originalParentKeymap.empty()) {
+    if (cur.isActiveKeymap && !cur.originalParentKeymap.empty() &&
+        _wcsicmp(cur.originalParentKeymap.c_str(), kJetBrainsKeymapDisplayName) != 0) {
         parentName = WideToUtf8(cur.originalParentKeymap);
     } else if (!cur.activeKeymapName.empty() &&
                _wcsicmp(cur.activeKeymapName.c_str(), kJetBrainsKeymapDisplayName) != 0) {
@@ -809,12 +895,22 @@ bool InstallJetBrainsConfigDir(
         return false;
     }
 
-    std::string existingOpt;
-    ReadFileUtf8(cur.optionsKeymapXmlPath, existingOpt);
-    const std::string newOpt = UpdateOptionsKeymapXmlUtf8(existingOpt, WideToUtf8(kJetBrainsKeymapDisplayName));
-    if (!WriteFileUtf8Atomic(cur.optionsKeymapXmlPath, newOpt)) {
-        if (outError) *outError = L"Failed updating " + cur.optionsKeymapXmlPath;
+    // Always write Windows Per-OS options\windows\keymap.xml (read by all JetBrains 2019+ IDEs on Windows!)
+    const std::wstring winOptPath  = configDir + L"\\options\\windows\\keymap.xml";
+    const std::wstring rootOptPath = configDir + L"\\options\\keymap.xml";
+    std::string existingWinOpt;
+    ReadFileUtf8(winOptPath, existingWinOpt);
+    const std::string newWinOpt = UpdateOptionsKeymapXmlUtf8(existingWinOpt, WideToUtf8(kJetBrainsKeymapDisplayName));
+    if (!WriteFileUtf8Atomic(winOptPath, newWinOpt)) {
+        if (outError) *outError = L"Failed updating " + winOptPath;
         return false;
+    }
+    // If legacy options\keymap.xml already exists, keep it in sync as well
+    if (FileExistsW(rootOptPath)) {
+        std::string existingRootOpt;
+        ReadFileUtf8(rootOptPath, existingRootOpt);
+        const std::string newRootOpt = UpdateOptionsKeymapXmlUtf8(existingRootOpt, WideToUtf8(kJetBrainsKeymapDisplayName));
+        WriteFileUtf8Atomic(rootOptPath, newRootOpt);
     }
     return true;
 }
@@ -827,18 +923,30 @@ bool RemoveJetBrainsConfigDir(
     if (configDir.empty()) return false;
 
     const auto cur = InspectJetBrainsConfigDir(L"", configDir);
-    if (cur.isActiveKeymap) {
-        const std::string restoreParent = cur.originalParentKeymap.empty()
-            ? "$default"
-            : WideToUtf8(cur.originalParentKeymap);
+    const std::string restoreParent = (cur.originalParentKeymap.empty() ||
+        _wcsicmp(cur.originalParentKeymap.c_str(), kJetBrainsKeymapDisplayName) == 0)
+        ? "$default"
+        : WideToUtf8(cur.originalParentKeymap);
+
+    const std::wstring winOptPath  = configDir + L"\\options\\windows\\keymap.xml";
+    const std::wstring rootOptPath = configDir + L"\\options\\keymap.xml";
+
+    auto restoreOptFile = [&](const std::wstring& optPath, bool required) -> bool {
         std::string existingOpt;
-        ReadFileUtf8(cur.optionsKeymapXmlPath, existingOpt);
+        if (!ReadFileUtf8(optPath, existingOpt)) return true;
+        const std::string active = ExtractXmlAttributeUtf8(existingOpt, "active_keymap", "name");
+        if (_wcsicmp(Utf8ToWide(active).c_str(), kJetBrainsKeymapDisplayName) != 0) return true;
         const std::string restoredOpt = UpdateOptionsKeymapXmlUtf8(existingOpt, restoreParent);
-        if (!WriteFileUtf8Atomic(cur.optionsKeymapXmlPath, restoredOpt)) {
-            if (outError) *outError = L"Failed restoring " + cur.optionsKeymapXmlPath;
-            return false;
+        if (!WriteFileUtf8Atomic(optPath, restoredOpt)) {
+            if (required && outError) *outError = L"Failed restoring " + optPath;
+            return !required;
         }
-    }
+        return true;
+    };
+
+    if (!restoreOptFile(winOptPath, true)) return false;
+    restoreOptFile(rootOptPath, false);
+
     if (cur.keymapFileExists) {
         DeleteFileW(cur.keymapXmlPath.c_str());
     }

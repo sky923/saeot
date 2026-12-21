@@ -757,6 +757,7 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWa
     }
 
     IUIAutomationTextRange* caretRange = nullptr;
+    IUIAutomationTextPattern* tpKeep = nullptr;
 
     // Prefer TextPattern2::GetCaretRange (exact caret even when text is already selected!)
     IUIAutomationTextPattern2* tp2 = nullptr;
@@ -769,12 +770,11 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWa
         tp2->Release();
     }
 
-    // Fallback to TextPattern::GetSelection
-    if (!caretRange) {
-        IUIAutomationTextPattern* tp = nullptr;
-        if (SUCCEEDED(elem->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&tp))) && tp) {
+    // Grab TextPattern for selection fallback & DocumentRange fallback (WinUI 3 / RichEdit single-line TextBox!)
+    if (SUCCEEDED(elem->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&tpKeep))) && tpKeep) {
+        if (!caretRange) {
             IUIAutomationTextRangeArray* selArr = nullptr;
-            if (SUCCEEDED(tp->GetSelection(&selArr)) && selArr) {
+            if (SUCCEEDED(tpKeep->GetSelection(&selArr)) && selArr) {
                 int len = 0;
                 if (SUCCEEDED(selArr->get_Length(&len)) && len > 0) {
                     IUIAutomationTextRange* r = nullptr;
@@ -784,14 +784,16 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWa
                 }
                 selArr->Release();
             }
-            tp->Release();
         }
     }
 
     elem->Release();
-    if (!caretRange) return false;
+    if (!caretRange) {
+        if (tpKeep) tpKeep->Release();
+        return false;
+    }
 
-    // Expand a clone to enclosing line so we only ever copy the current line (fast even in huge documents!)
+    // Expand a clone to enclosing line (with Paragraph & DocumentRange fallback for WinUI 3 TextBox at end-of-text!)
     IUIAutomationTextRange* lineRange = nullptr;
     IUIAutomationTextRange* prefixRange = nullptr;
     bool handled = false;
@@ -799,54 +801,95 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWa
     if (SUCCEEDED(caretRange->Clone(&lineRange)) && lineRange &&
         SUCCEEDED(caretRange->Clone(&prefixRange)) && prefixRange)
     {
+        std::wstring lineText;
+        bool gotLine = false;
         if (SUCCEEDED(lineRange->ExpandToEnclosingUnit(TextUnit_Line))) {
             BSTR bLine = nullptr;
             if (SUCCEEDED(lineRange->GetText(4096, &bLine)) && bLine) {
-                std::wstring lineText(bLine, SysStringLen(bLine));
+                lineText.assign(bLine, SysStringLen(bLine));
                 SysFreeString(bLine);
+                if (!lineText.empty()) gotLine = true;
+            }
+        }
+        if (!gotLine && tpKeep) {
+            IUIAutomationTextRange* docRange = nullptr;
+            if (SUCCEEDED(tpKeep->get_DocumentRange(&docRange)) && docRange) {
+                BSTR bDoc = nullptr;
+                if (SUCCEEDED(docRange->GetText(8192, &bDoc)) && bDoc) {
+                    lineText.assign(bDoc, SysStringLen(bDoc));
+                    SysFreeString(bDoc);
+                    if (!lineText.empty()) {
+                        lineRange->Release();
+                        lineRange = docRange;
+                        docRange = nullptr;
+                        gotLine = true;
+                    }
+                }
+                if (docRange) docRange->Release();
+            }
+        }
 
-                // Measure exact caret position inside `lineText` by aligning prefix start -> line start
-                // and collapsing prefix end to caret's active endpoint.
-                if (moveRight) {
-                    prefixRange->MoveEndpointByRange(TextPatternRangeEndpoint_Start, lineRange, TextPatternRangeEndpoint_Start);
+        if (gotLine) {
+            // Measure exact caret position inside `lineText` by aligning prefix start -> line start
+            // and collapsing prefix end to caret's active endpoint.
+            if (moveRight) {
+                prefixRange->MoveEndpointByRange(TextPatternRangeEndpoint_End, caretRange, TextPatternRangeEndpoint_End);
+                prefixRange->MoveEndpointByRange(TextPatternRangeEndpoint_Start, lineRange, TextPatternRangeEndpoint_Start);
+            } else {
+                prefixRange->MoveEndpointByRange(TextPatternRangeEndpoint_End, caretRange, TextPatternRangeEndpoint_Start);
+                prefixRange->MoveEndpointByRange(TextPatternRangeEndpoint_Start, lineRange, TextPatternRangeEndpoint_Start);
+            }
+
+            BSTR bPrefix = nullptr;
+            if (SUCCEEDED(prefixRange->GetText(8192, &bPrefix))) {
+                std::wstring prefixText = bPrefix ? std::wstring(bPrefix, SysStringLen(bPrefix)) : L"";
+                if (bPrefix) SysFreeString(bPrefix);
+
+                // If DocumentRange fallback returned multi-line text, slice strictly to the enclosing line around caret
+                size_t sliceStart = 0;
+                size_t sliceEnd   = lineText.size();
+                size_t caretInSlice = std::min(prefixText.size(), lineText.size());
+                if (lineText.find_first_of(L"\r\n") != std::wstring::npos) {
+                    for (size_t i = caretInSlice; i > 0; --i) {
+                        if (lineText[i - 1u] == L'\r' || lineText[i - 1u] == L'\n') {
+                            sliceStart = i;
+                            break;
+                        }
+                    }
+                    for (size_t i = caretInSlice; i < lineText.size(); ++i) {
+                        if (lineText[i] == L'\r' || lineText[i] == L'\n') {
+                            sliceEnd = i;
+                            break;
+                        }
+                    }
+                    caretInSlice -= sliceStart;
                 } else {
-                    prefixRange->MoveEndpointByRange(TextPatternRangeEndpoint_End, caretRange, TextPatternRangeEndpoint_Start);
-                    prefixRange->MoveEndpointByRange(TextPatternRangeEndpoint_Start, lineRange, TextPatternRangeEndpoint_Start);
+                    while (sliceEnd > sliceStart &&
+                           (lineText[sliceEnd - 1u] == L'\r' || lineText[sliceEnd - 1u] == L'\n')) {
+                        --sliceEnd;
+                    }
+                    caretInSlice = std::min(caretInSlice, sliceEnd - sliceStart);
                 }
 
-                BSTR bPrefix = nullptr;
-                if (SUCCEEDED(prefixRange->GetText(4096, &bPrefix))) {
-                    std::wstring prefixText = bPrefix ? std::wstring(bPrefix, SysStringLen(bPrefix)) : L"";
-                    if (bPrefix) SysFreeString(bPrefix);
+                const std::wstring_view lineView(lineText.data() + sliceStart, sliceEnd - sliceStart);
+                const size_t caretOffset = std::min(caretInSlice, lineView.size());
 
-                    // Strip trailing CR/LF from lineText when checking line-end edge
-                    size_t visibleLineLen = lineText.size();
-                    while (visibleLineLen > 0 &&
-                           (lineText[visibleLineLen - 1u] == L'\r' || lineText[visibleLineLen - 1u] == L'\n')) {
-                        --visibleLineLen;
+                if (moveRight && caretOffset >= lineView.size()) {
+                    if (isDelete) SendDirectDeleteKey(item);
+                    else          SendArrowSteps(item, 1);
+                    handled = true;
+                } else if (!moveRight && caretOffset == 0) {
+                    if (isDelete) SendDirectDeleteKey(item);
+                    else          SendArrowSteps(item, 1);
+                    handled = true;
+                } else {
+                    const size_t targetOffset = ComputeSubwordBoundary(lineView, caretOffset, moveRight);
+                    const size_t steps = CountArrowStepsBetween(lineView, caretOffset, targetOffset);
+                    if (steps > 0) {
+                        if (isDelete) SendSelectAndDeleteSubword(item, steps);
+                        else          SendArrowSteps(item, steps);
                     }
-                    const std::wstring_view lineView(lineText.data(), visibleLineLen);
-                    const size_t caretOffset = std::min(prefixText.size(), lineView.size());
-
-                    if (moveRight && caretOffset >= lineView.size()) {
-                        // Already at end of current line -> step 1 right or delete trailing line break cleanly
-                        if (isDelete) SendDirectDeleteKey(item);
-                        else          SendArrowSteps(item, 1);
-                        handled = true;
-                    } else if (!moveRight && caretOffset == 0) {
-                        // Already at start of current line -> step 1 left or delete preceding line break cleanly
-                        if (isDelete) SendDirectDeleteKey(item);
-                        else          SendArrowSteps(item, 1);
-                        handled = true;
-                    } else {
-                        const size_t targetOffset = ComputeSubwordBoundary(lineView, caretOffset, moveRight);
-                        const size_t steps = CountArrowStepsBetween(lineView, caretOffset, targetOffset);
-                        if (steps > 0) {
-                            if (isDelete) SendSelectAndDeleteSubword(item, steps);
-                            else          SendArrowSteps(item, steps);
-                        }
-                        handled = true;
-                    }
+                    handled = true;
                 }
             }
         }
@@ -854,9 +897,47 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWa
 
     if (prefixRange) prefixRange->Release();
     if (lineRange)   lineRange->Release();
+    if (tpKeep)      tpKeep->Release();
     caretRange->Release();
     return handled;
 }
+
+// Native UIA FocusChanged handler so windowless WinUI 3 / XAML Islands / UWP / WPF controls
+// (which do NOT emit Win32 EVENT_OBJECT_FOCUS!) immediately refresh focusCache!
+class MacInputUiaFocusHandler final : public IUIAutomationFocusChangedEventHandler {
+public:
+    explicit MacInputUiaFocusHandler(DWORD workerTid) noexcept : m_workerTid(workerTid) {}
+
+    void Deactivate() noexcept { m_active.store(false, std::memory_order_release); }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_INVALIDARG;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(IUIAutomationFocusChangedEventHandler))) {
+            *ppv = static_cast<IUIAutomationFocusChangedEventHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override  { return static_cast<ULONG>(InterlockedIncrement(&m_ref)); }
+    STDMETHODIMP_(ULONG) Release() override {
+        const ULONG r = static_cast<ULONG>(InterlockedDecrement(&m_ref));
+        if (r == 0) delete this;
+        return r;
+    }
+    STDMETHODIMP HandleFocusChangedEvent(IUIAutomationElement*) override {
+        if (m_active.load(std::memory_order_acquire) && m_workerTid != 0) {
+            PostThreadMessageW(m_workerTid, WM_MACINPUT_REFRESH_FOCUS, 0, 0);
+        }
+        return S_OK;
+    }
+
+private:
+    volatile LONG     m_ref = 1;
+    DWORD             m_workerTid = 0;
+    std::atomic<bool> m_active{ true };
+};
 
 } // namespace
 
@@ -1283,9 +1364,16 @@ struct MacInputEngine::Impl {
 
         HRESULT hrCom = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         IUIAutomation* uia = nullptr;
+        MacInputUiaFocusHandler* uiaFocusHandler = nullptr;
         if (SUCCEEDED(hrCom) || hrCom == RPC_E_CHANGED_MODE) {
-            CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
-                             IID_PPV_ARGS(&uia));
+            if (SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
+                                           IID_PPV_ARGS(&uia))) && uia) {
+                uiaFocusHandler = new MacInputUiaFocusHandler(GetCurrentThreadId());
+                if (FAILED(uia->AddFocusChangedEventHandler(nullptr, uiaFocusHandler))) {
+                    uiaFocusHandler->Release();
+                    uiaFocusHandler = nullptr;
+                }
+            }
         }
 
         HWINEVENTHOOK hEvFg = SetWinEventHook(
@@ -1380,6 +1468,12 @@ struct MacInputEngine::Impl {
 
         if (hEvFocus) UnhookWinEvent(hEvFocus);
         if (hEvFg)    UnhookWinEvent(hEvFg);
+        if (uiaFocusHandler) {
+            uiaFocusHandler->Deactivate();
+            if (uia) uia->RemoveFocusChangedEventHandler(uiaFocusHandler);
+            uiaFocusHandler->Release();
+            uiaFocusHandler = nullptr;
+        }
         if (uia)      uia->Release();
         if (SUCCEEDED(hrCom)) CoUninitialize();
         workerThreadId.store(0, std::memory_order_release);

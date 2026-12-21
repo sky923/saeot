@@ -2055,3 +2055,13 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 | **전 아키텍처 Release 빌드 (`x64` / `x86` / `arm64`) & 패키징** | CMake + WinUI 3 전 아키텍처 오류 0건, 설치 파일·ZIP·`SHA256SUMS.txt` 생성 검증 |
 | **전체 자동화 검증 스위트 (`saeot_tests.exe`)** | **167/167 PASS, 0 FAILED** (`requireAdministrator` 매니페스트, 직렬 토글 뮤텍스 경합, 256px→16px 투명 PNG 래스터라이저, JSONC 인라인 주석 보존 VS Code 6명령 브리지, JetBrains 키맵 등록/원복, TSF Read IPC 라운드트립 포함) |
 | **훅 DLL 무결성 (`saeot_hook64.dll`)** | 정적 DLL 임포트 및 PE `Thread Storage Directory` 크기가 `v2.0.2`와 100% 동일 (`msctf.dll`/추가 DLL/정적 TLS 슬롯 증가 없음) |
+
+---
+
+## 88. v2.1.1 JetBrains `options\windows\keymap.xml` · 부모 단축키 충돌 해소 · WinUI 3 테스트 입력란/전역 UIA 포커스 수정 · FontCache 레이스 해결 (`2026-12-22`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **JetBrains Windows Per-OS 키맵 경로 & 충돌 자동 해소** | Windows JetBrains IDE(`RoamingType.PER_OS`)가 실제 참조하는 `options\windows\keymap.xml`을 우선 조회·갱신·복원하도록 수정하고, `Visual Studio 2022` / `Visual Studio` / `$default` / `ReSharper` / `VSCode` 부모 키맵의 충돌 단축키(`$Undo` `alt BACK_SPACE`, `CodeCompletion` `alt Right`, `PreviousTab`/`NextTab` `alt LEFT`/`RIGHT`, `SafeDelete` `alt DELETE`, `EditorLeft/RightWithSelection` `shift alt LEFT`/`RIGHT` 등)만 비파괴적으로 해제(`Ctrl+Z`, `Ctrl+Space`, `Shift+Left/Right` 등 기존 단축키 100% 보존) | `src/common/saeot_ide_bridge.cpp`, `tests/saeot_tests.cpp` |
+| **WinUI 3 전역 서브워드 포커스 & 설정 창 테스트 입력란 수정** | Win32 `EVENT_OBJECT_FOCUS`를 발생시키지 않는 창 없는 WinUI 3/XAML 컨트롤을 위해 네이티브 `IUIAutomationFocusChangedEventHandler` 등록 + `TrySubwordViaUia` 단일 줄 `DocumentRange` 폴백 추가, 및 `TxtMacSubwordSandbox` 직접 `PreviewKeyDown` 지원으로 저장 전·후 모두 즉시 동작 | `src/service/mac_input_engine.cpp`, `src/ui/MainWindow.xaml*` |
+| **CI/세션 0 DirectWrite FontCache 안정화** | `FlushDirectWriteSystemFontCache` 활성화 루프의 `IsInteractiveUserSession()` 제한 제거, 6개 앵커 Regular 페이스 정확 검증, 및 `head.fontRevision`/`head.modified` +1 상향으로 HKCU 중복 경합 제거 | `src/common/saeot_symbols_font.cpp`, `tests/saeot_tests.cpp` |
