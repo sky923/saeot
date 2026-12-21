@@ -837,7 +837,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.macinput.chars.gdocs_title"]    = L"Google Docs 거부 문자 고해상도 투명 PNG 자동 붙여넣기";
     m["gui.macinput.chars.gdocs_chk"]      = L"Google Docs에서 거부되는 특수문자 입력 시 투명 PNG로 자동 붙여넣기";
     m["gui.macinput.chars.gdocs_size_lbl"] = L"PNG 출력 해상도 (2ⁿ px):";
-    m["gui.macinput.chars.gdocs_desc"]     = L"Google Docs에서 차단·누락되는 문자( 내장 BuildAppleLogoGlyph() 벡터 및 ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝)를 현재 캐럿 위치의 문서 배경색에 맞춰 고대비 색상으로 고해상도(기본 2048px · A4 가로폭 전체 확대 시에도 선명) 투명 PNG 래스터화 → Windows 11 클립보드 히스토리 제외 포맷과 함께 Ctrl+V 후 원본 클립보드를 자동 복원합니다.";
+    m["gui.macinput.chars.gdocs_desc"]     = L"Google Docs에서 차단·누락되는 문자( 내장 BuildAppleLogoGlyph() 벡터 및 ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝)를 현재 글자색 그대로 고해상도(기본 2048px · A4 가로폭 전체 확대 시에도 선명) 투명 PNG 래스터화 → Windows 11 클립보드 히스토리 제외 포맷과 함께 Ctrl+V 후 해상도는 유지한 채 현재 글자 크기에 맞춰 자동 조절하고 원본 클립보드를 복원합니다.";
     m["gui.macinput.subword.ide_sync_note"]= L"트리거 키 변경 후 [저장 및 적용]을 누르면 이미 등록된 VS Code 계열·JetBrains IDE 키 바인딩도 새 트리거 키에 맞춰 자동으로 함께 업데이트됩니다.";
 
     m["macinput.vscode.auto"]           = L"연동 켠 VS Code는 멀티커서 네이티브 브리지로, 미연동·Electron/Monaco 앱은 TSF 읽기로 자동 지원 (권장)";
@@ -1634,7 +1634,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.macinput.chars.gdocs_title"]    = L"Google Docs High-Res Transparent PNG Auto-Paste Fallback";
     m["gui.macinput.chars.gdocs_chk"]      = L"Auto-paste transparent PNG for characters rejected by Google Docs";
     m["gui.macinput.chars.gdocs_size_lbl"] = L"PNG Resolution (2ⁿ px):";
-    m["gui.macinput.chars.gdocs_desc"]     = L"For glyphs blocked/dropped by Google Docs ( built-in BuildAppleLogoGlyph() vector & ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝), samples the document background at the current caret for adaptive high-contrast ink, rasterizes at high resolution (default 2048px — razor-sharp even across full A4 width), pastes with Win11 clipboard history exclusion, and restores your original clipboard.";
+    m["gui.macinput.chars.gdocs_desc"]     = L"For glyphs blocked/dropped by Google Docs ( built-in BuildAppleLogoGlyph() vector & ◊ · ﬁ · ﬂ · ˇ ˘ ˙ ˚ ˛ ˝), matches the exact current text color, rasterizes at high 2ⁿ resolution (default 2048px — razor-sharp even across full A4 width), pastes with Win11 clipboard history exclusion, automatically sizes inline to the current font size while preserving full resolution, and restores your original clipboard.";
     m["gui.macinput.subword.ide_sync_note"]= L"When you change the trigger key and click [Save & Apply], already-registered VS Code family & JetBrains IDE keybindings are automatically updated to match.";
 
     m["macinput.vscode.auto"]           = L"Auto Hybrid: Native multi-cursor bridge for linked VS Code, TSF read for unlinked & Electron/Monaco (Recommended)";

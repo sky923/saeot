@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <cwctype>
+#include <functional>
 #include <mutex>
 #include <queue>
 #include <thread>
@@ -232,14 +233,271 @@ void SendIdeBridgeKeyWork(const InputWorkItem& item) {
     SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
 }
 
-// Samples the dominant page background RGB around the current caret (or Google Docs canvas center)
-// so inserted transparent PNG glyphs automatically match light, dark, or colored document backgrounds!
-uint32_t SampleDocumentBackgroundRgbAtCaret(IUIAutomation* uia, HWND fg) noexcept {
-    if (!fg || !IsWindow(fg)) return 0xFFFFFFu;
+// Captures a top-down 0x00RRGGBB screen rectangle safely clamped to the virtual desktop.
+bool CaptureScreenRect32(int srcX, int srcY, int w, int h, std::vector<uint32_t>& outPixels) noexcept {
+    outPixels.clear();
+    if (w <= 0 || h <= 0 || w > 512 || h > 512) return false;
+    const int vsX = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int vsY = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const int vsW = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int vsH = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (vsW < w || vsH < h) return false;
+
+    const int cx = std::clamp<int>(srcX, vsX, vsX + vsW - w);
+    const int cy = std::clamp<int>(srcY, vsY, vsY + vsH - h);
+
+    HDC hdcScreen = GetDC(nullptr);
+    if (!hdcScreen) return false;
+    HDC hdcMem = CreateCompatibleDC(hdcScreen);
+    if (!hdcMem) {
+        ReleaseDC(nullptr, hdcScreen);
+        return false;
+    }
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = w;
+    bmi.bmiHeader.biHeight      = -h; // top-down
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    uint32_t* bits = nullptr;
+    HBITMAP hBmp = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
+    bool ok = false;
+    if (hBmp && bits) {
+        HGDIOBJ oldBmp = SelectObject(hdcMem, hBmp);
+        if (BitBlt(hdcMem, 0, 0, w, h, hdcScreen, cx, cy, SRCCOPY)) {
+            outPixels.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
+            for (size_t i = 0; i < outPixels.size(); ++i) {
+                outPixels[i] = bits[i] & 0x00FFFFFFu;
+            }
+            ok = true;
+        }
+        SelectObject(hdcMem, oldBmp);
+        DeleteObject(hBmp);
+    }
+    DeleteDC(hdcMem);
+    ReleaseDC(nullptr, hdcScreen);
+    return ok;
+}
+
+uint32_t ComputeDominantBgRgbFromPatch(
+    const uint32_t* pixels,
+    int w,
+    int h,
+    int excludeCenterX,
+    int excludeHalfW) noexcept
+{
+    if (!pixels || w <= 0 || h <= 0) return 0xFFFFFFu;
+    struct ColorBin { uint16_t key; uint32_t count; uint32_t sumR, sumG, sumB; };
+    std::vector<ColorBin> bins;
+    bins.reserve(64u);
+
+    for (int y = 0; y < h; ++y) {
+        const uint32_t* row = pixels + static_cast<size_t>(y) * static_cast<size_t>(w);
+        for (int x = 0; x < w; ++x) {
+            if (excludeHalfW >= 0 && std::abs(x - excludeCenterX) <= excludeHalfW) continue;
+            const uint32_t px = row[x];
+            const uint32_t r  = (px >> 16) & 0xFFu;
+            const uint32_t g  = (px >> 8)  & 0xFFu;
+            const uint32_t b  = px & 0xFFu;
+            const uint16_t k  = static_cast<uint16_t>(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+
+            bool found = false;
+            for (auto& bin : bins) {
+                if (bin.key == k) {
+                    ++bin.count;
+                    bin.sumR += r;
+                    bin.sumG += g;
+                    bin.sumB += b;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                bins.push_back(ColorBin{ k, 1u, r, g, b });
+            }
+        }
+    }
+    if (bins.empty()) return 0xFFFFFFu;
+    const auto best = std::max_element(bins.begin(), bins.end(),
+        [](const ColorBin& a, const ColorBin& b) { return a.count < b.count; });
+    if (best == bins.end() || best->count == 0u) return 0xFFFFFFu;
+    const uint32_t avgR = best->sumR / best->count;
+    const uint32_t avgG = best->sumG / best->count;
+    const uint32_t avgB = best->sumB / best->count;
+    return (avgR << 16) | (avgG << 8) | avgB;
+}
+
+std::wstring GetUiaElementName(IUIAutomationElement* elem) {
+    if (!elem) return {};
+    BSTR b = nullptr;
+    if (FAILED(elem->get_CurrentName(&b)) || !b) return {};
+    std::wstring s(b, SysStringLen(b));
+    SysFreeString(b);
+    return s;
+}
+
+std::wstring GetUiaElementHelpText(IUIAutomationElement* elem) {
+    if (!elem) return {};
+    BSTR b = nullptr;
+    if (FAILED(elem->get_CurrentHelpText(&b)) || !b) return {};
+    std::wstring s(b, SysStringLen(b));
+    SysFreeString(b);
+    return s;
+}
+
+std::wstring GetUiaElementValue(IUIAutomationElement* elem) {
+    if (!elem) return {};
+    IUIAutomationValuePattern* vp = nullptr;
+    if (FAILED(elem->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(&vp))) || !vp) {
+        return {};
+    }
+    BSTR b = nullptr;
+    std::wstring s;
+    if (SUCCEEDED(vp->get_CurrentValue(&b)) && b) {
+        s.assign(b, SysStringLen(b));
+        SysFreeString(b);
+    }
+    vp->Release();
+    return s;
+}
+
+bool GetUiaElementRect(IUIAutomationElement* elem, RECT& outRc) noexcept {
+    outRc = RECT{};
+    if (!elem) return false;
+    if (FAILED(elem->get_CurrentBoundingRectangle(&outRc))) return false;
+    return (outRc.right > outRc.left) && (outRc.bottom > outRc.top);
+}
+
+bool IsUiaElementEnabledAndVisible(IUIAutomationElement* elem) noexcept {
+    if (!elem) return false;
+    BOOL enabled = TRUE;
+    if (SUCCEEDED(elem->get_CurrentIsEnabled(&enabled)) && !enabled) return false;
+    BOOL offscreen = FALSE;
+    if (SUCCEEDED(elem->get_CurrentIsOffscreen(&offscreen)) && offscreen) return false;
+    RECT rc{};
+    return GetUiaElementRect(elem, rc);
+}
+
+// Finds the active Google Docs webpage root Document inside `fg` in O(depth) (< 1ms) by climbing
+// from `focusedElem` to the outermost visible UIA_DocumentControlTypeId, falling back to largest Document.
+IUIAutomationElement* FindGoogleDocsDocumentRoot(
+    IUIAutomation* uia,
+    HWND fg,
+    IUIAutomationElement* focusedElem)
+{
+    if (!uia || !fg) return nullptr;
+
+    IUIAutomationElement* bestDoc = nullptr;
+    if (focusedElem) {
+        IUIAutomationTreeWalker* walker = nullptr;
+        if (SUCCEEDED(uia->get_RawViewWalker(&walker)) && walker) {
+            IUIAutomationElement* cur = focusedElem;
+            cur->AddRef();
+            for (int depth = 0; depth < 32 && cur; ++depth) {
+                CONTROLTYPEID ct = 0;
+                if (SUCCEEDED(cur->get_CurrentControlType(&ct))) {
+                    if (ct == UIA_DocumentControlTypeId) {
+                        RECT rc{};
+                        if (GetUiaElementRect(cur, rc) && (rc.right - rc.left) >= 200 && (rc.bottom - rc.top) >= 150) {
+                            if (bestDoc) bestDoc->Release();
+                            bestDoc = cur;
+                            bestDoc->AddRef();
+                        }
+                    } else if (ct == UIA_WindowControlTypeId) {
+                        UIA_HWND natHwnd = nullptr;
+                        if (SUCCEEDED(cur->get_CurrentNativeWindowHandle(&natHwnd)) &&
+                            reinterpret_cast<HWND>(natHwnd) == fg) {
+                            cur->Release();
+                            cur = nullptr;
+                            break;
+                        }
+                    }
+                }
+                IUIAutomationElement* parent = nullptr;
+                if (FAILED(walker->GetParentElement(cur, &parent)) || !parent) {
+                    cur->Release();
+                    cur = nullptr;
+                    break;
+                }
+                cur->Release();
+                cur = parent;
+            }
+            if (cur) cur->Release();
+            walker->Release();
+        }
+    }
+    if (bestDoc) return bestDoc;
+
+    IUIAutomationElement* fgElem = nullptr;
+    if (FAILED(uia->ElementFromHandle(fg, &fgElem)) || !fgElem) return nullptr;
+
+    VARIANT vDoc{};
+    vDoc.vt   = VT_I4;
+    vDoc.lVal = UIA_DocumentControlTypeId;
+    IUIAutomationCondition* condDoc = nullptr;
+    if (SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, vDoc, &condDoc)) && condDoc) {
+        IUIAutomationElementArray* docs = nullptr;
+        if (SUCCEEDED(fgElem->FindAll(TreeScope_Descendants, condDoc, &docs)) && docs) {
+            int len = 0;
+            docs->get_Length(&len);
+            int64_t bestArea = 0;
+            for (int i = 0; i < len && i < 16; ++i) {
+                IUIAutomationElement* d = nullptr;
+                if (SUCCEEDED(docs->GetElement(i, &d)) && d) {
+                    RECT rc{};
+                    if (GetUiaElementRect(d, rc)) {
+                        const int64_t w = rc.right - rc.left;
+                        const int64_t h = rc.bottom - rc.top;
+                        if (w >= 200 && h >= 150 && (w * h) > bestArea) {
+                            bestArea = w * h;
+                            if (bestDoc) bestDoc->Release();
+                            bestDoc = d;
+                            bestDoc->AddRef();
+                        }
+                    }
+                    d->Release();
+                }
+            }
+            docs->Release();
+        }
+        condDoc->Release();
+    }
+    if (bestDoc) {
+        fgElem->Release();
+        return bestDoc;
+    }
+    return fgElem;
+}
+
+struct GoogleDocsTextStyle {
+    uint32_t textRgb      = 0x000000u;
+    uint32_t bgRgb        = 0xFFFFFFu;
+    double   fontSizePt   = 11.0;
+    bool     hasTextColor = false;
+    bool     hasFontSize  = false;
+};
+
+// Detects the exact current Google Docs text color (RGB) and current font size (pt) right at the caret!
+// Priority:
+//   Text Color: (1) Google Docs Toolbar 'Text color' ('A') live swatch bar -> (2) UIA ForegroundColorAttribute
+//               -> (3) Caret-adjacent text-stroke pixel sampling -> (4) Background-adaptive ink fallback.
+//   Font Size:  (1) Google Docs Toolbar 'Font size' input value -> (2) UIA FontSizeAttribute
+//               -> (3) Caret bounding height / DPI / Zoom estimation -> (4) 11.0pt Google Docs default.
+GoogleDocsTextStyle DetectGoogleDocsTextStyle(
+    IUIAutomation* uia,
+    HWND fg,
+    IUIAutomationElement** outDocFocusElem)
+{
+    GoogleDocsTextStyle style{};
+    if (outDocFocusElem) *outDocFocusElem = nullptr;
+    if (!fg || !IsWindow(fg)) return style;
 
     RECT fgRect{};
     if (!GetWindowRect(fg, &fgRect) || fgRect.right <= fgRect.left || fgRect.bottom <= fgRect.top) {
-        return 0xFFFFFFu;
+        return style;
     }
 
     auto insideFg = [&](LONG x, LONG y) noexcept -> bool {
@@ -247,23 +505,152 @@ uint32_t SampleDocumentBackgroundRgbAtCaret(IUIAutomation* uia, HWND fg) noexcep
                y >= fgRect.top + 4  && y < fgRect.bottom - 4;
     };
 
-    POINT samplePt{ 0, 0 };
-    bool fromCaret = false;
+    double zoomScale = 0.0;
+    POINT  caretPt{ 0, 0 };
+    double caretHeightPx = 0.0;
+    bool   hasCaretRect  = false;
+    const wchar_t* colorSrc = L"bg_adaptive";
+    const wchar_t* sizeSrc  = L"default_11pt";
 
-    // 1. Try exact UIA caret bounding rectangle
-    if (uia) {
-        IUIAutomationElement* elem = nullptr;
-        if (SUCCEEDED(uia->GetFocusedElement(&elem)) && elem) {
+    IUIAutomationElement* focusedElem = nullptr;
+    if (uia && SUCCEEDED(uia->GetFocusedElement(&focusedElem)) && focusedElem) {
+        if (outDocFocusElem) {
+            *outDocFocusElem = focusedElem;
+            (*outDocFocusElem)->AddRef();
+        }
+
+        // 1. Inspect Google Docs top Toolbar via UIA (exact even on blank lines!)
+        IUIAutomationElement* docsRoot = FindGoogleDocsDocumentRoot(uia, fg, focusedElem);
+        if (docsRoot) {
+            VARIANT vTb{};
+            vTb.vt   = VT_I4;
+            vTb.lVal = UIA_ToolBarControlTypeId;
+            IUIAutomationCondition* condTb = nullptr;
+            if (SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, vTb, &condTb)) && condTb) {
+                IUIAutomationElementArray* toolbars = nullptr;
+                if (SUCCEEDED(docsRoot->FindAll(TreeScope_Descendants, condTb, &toolbars)) && toolbars) {
+                    int tbCount = 0;
+                    toolbars->get_Length(&tbCount);
+
+                    // Build OR condition for Edit / Spinner / ComboBox / Button / SplitButton / MenuItem inside toolbar
+                    auto makeCtCond = [&](CONTROLTYPEID ct) -> IUIAutomationCondition* {
+                        VARIANT v{};
+                        v.vt   = VT_I4;
+                        v.lVal = ct;
+                        IUIAutomationCondition* c = nullptr;
+                        uia->CreatePropertyCondition(UIA_ControlTypePropertyId, v, &c);
+                        return c;
+                    };
+                    IUIAutomationCondition* cEdit   = makeCtCond(UIA_EditControlTypeId);
+                    IUIAutomationCondition* cSpin   = makeCtCond(UIA_SpinnerControlTypeId);
+                    IUIAutomationCondition* cCombo  = makeCtCond(UIA_ComboBoxControlTypeId);
+                    IUIAutomationCondition* cBtn    = makeCtCond(UIA_ButtonControlTypeId);
+                    IUIAutomationCondition* cSplit  = makeCtCond(UIA_SplitButtonControlTypeId);
+                    IUIAutomationCondition* cMenu   = makeCtCond(UIA_MenuItemControlTypeId);
+                    std::vector<IUIAutomationCondition*> condList;
+                    for (auto* c : { cEdit, cSpin, cCombo, cBtn, cSplit, cMenu }) {
+                        if (c) condList.push_back(c);
+                    }
+                    IUIAutomationCondition* condControls = nullptr;
+                    if (!condList.empty()) {
+                        SAFEARRAY* saCond = SafeArrayCreateVector(VT_UNKNOWN, 0, static_cast<ULONG>(condList.size()));
+                        if (saCond) {
+                            for (LONG idx = 0; idx < static_cast<LONG>(condList.size()); ++idx) {
+                                IUnknown* pUnk = condList[static_cast<size_t>(idx)];
+                                SafeArrayPutElement(saCond, &idx, pUnk);
+                            }
+                            uia->CreateOrConditionFromArray(saCond, &condControls);
+                            SafeArrayDestroy(saCond);
+                        }
+                    }
+                    for (auto* c : condList) c->Release();
+
+                    if (condControls) {
+                        for (int t = 0; t < tbCount && t < 8 && (!style.hasFontSize || !style.hasTextColor); ++t) {
+                            IUIAutomationElement* tb = nullptr;
+                            if (FAILED(toolbars->GetElement(t, &tb)) || !tb) continue;
+                            IUIAutomationElementArray* ctrls = nullptr;
+                            if (SUCCEEDED(tb->FindAll(TreeScope_Descendants, condControls, &ctrls)) && ctrls) {
+                                int n = 0;
+                                ctrls->get_Length(&n);
+                                for (int i = 0; i < n && i < 160; ++i) {
+                                    IUIAutomationElement* ctrl = nullptr;
+                                    if (FAILED(ctrls->GetElement(i, &ctrl)) || !ctrl) continue;
+                                    CONTROLTYPEID ct = 0;
+                                    ctrl->get_CurrentControlType(&ct);
+                                    const std::wstring name = GetUiaElementName(ctrl);
+
+                                    if (!style.hasFontSize &&
+                                        (ct == UIA_EditControlTypeId || ct == UIA_SpinnerControlTypeId || ct == UIA_ComboBoxControlTypeId) &&
+                                        IsGoogleDocsFontSizeControlName(name))
+                                    {
+                                        std::wstring val = GetUiaElementValue(ctrl);
+                                        double pt = ParseGoogleDocsFontSizePt(val);
+                                        if (pt <= 0.0) pt = ParseGoogleDocsFontSizePt(name);
+                                        if (pt > 0.0) {
+                                            style.fontSizePt  = pt;
+                                            style.hasFontSize = true;
+                                            sizeSrc           = L"toolbar_font_size";
+                                        }
+                                    } else if (zoomScale <= 0.0 &&
+                                               (ct == UIA_EditControlTypeId || ct == UIA_ComboBoxControlTypeId || ct == UIA_ButtonControlTypeId) &&
+                                               IsGoogleDocsZoomControlName(name))
+                                    {
+                                        std::wstring val = GetUiaElementValue(ctrl);
+                                        double z = ParseGoogleDocsZoomScale(val);
+                                        if (z <= 0.0) z = ParseGoogleDocsZoomScale(name);
+                                        if (z > 0.0) zoomScale = z;
+                                    } else if (!style.hasTextColor &&
+                                               (ct == UIA_ButtonControlTypeId || ct == UIA_SplitButtonControlTypeId || ct == UIA_MenuItemControlTypeId) &&
+                                               IsGoogleDocsTextColorButtonName(name))
+                                    {
+                                        RECT btnRc{};
+                                        if (GetUiaElementRect(ctrl, btnRc)) {
+                                            const int bw = btnRc.right - btnRc.left;
+                                            const int bh = btnRc.bottom - btnRc.top;
+                                            if (bw >= 14 && bh >= 14 && bw <= 128 && bh <= 128 &&
+                                                insideFg(btnRc.left + bw / 2, btnRc.top + bh / 2))
+                                            {
+                                                std::vector<uint32_t> patch;
+                                                if (CaptureScreenRect32(btnRc.left, btnRc.top, bw, bh, patch)) {
+                                                    uint32_t swatchRgb = 0;
+                                                    if (ExtractToolbarSwatchColorFromPatch(patch.data(), bw, bh, swatchRgb)) {
+                                                        style.textRgb      = swatchRgb;
+                                                        style.hasTextColor = true;
+                                                        colorSrc           = L"toolbar_swatch";
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    ctrl->Release();
+                                    if (style.hasFontSize && style.hasTextColor) break;
+                                }
+                                ctrls->Release();
+                            }
+                            tb->Release();
+                        }
+                        condControls->Release();
+                    }
+                    toolbars->Release();
+                }
+                condTb->Release();
+            }
+            docsRoot->Release();
+        }
+
+        // 2. UIA Caret Range fallback (foreground color attr, font size attr, and exact caret bounding box)
+        if (!style.hasTextColor || !style.hasFontSize) {
             IUIAutomationTextRange* range = nullptr;
             IUIAutomationTextPattern2* tp2 = nullptr;
-            if (SUCCEEDED(elem->GetCurrentPatternAs(UIA_TextPattern2Id, IID_PPV_ARGS(&tp2))) && tp2) {
+            if (SUCCEEDED(focusedElem->GetCurrentPatternAs(UIA_TextPattern2Id, IID_PPV_ARGS(&tp2))) && tp2) {
                 BOOL isActive = FALSE;
                 tp2->GetCaretRange(&isActive, &range);
                 tp2->Release();
             }
             if (!range) {
                 IUIAutomationTextPattern* tp = nullptr;
-                if (SUCCEEDED(elem->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&tp))) && tp) {
+                if (SUCCEEDED(focusedElem->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&tp))) && tp) {
                     IUIAutomationTextRangeArray* arr = nullptr;
                     if (SUCCEEDED(tp->GetSelection(&arr)) && arr) {
                         int len = 0;
@@ -276,20 +663,51 @@ uint32_t SampleDocumentBackgroundRgbAtCaret(IUIAutomation* uia, HWND fg) noexcep
                 }
             }
             if (range) {
+                if (!style.hasTextColor) {
+                    VARIANT vFg{};
+                    VariantInit(&vFg);
+                    if (SUCCEEDED(range->GetAttributeValue(UIA_ForegroundColorAttributeId, &vFg))) {
+                        if (vFg.vt == VT_I4) {
+                            const uint32_t cr = static_cast<uint32_t>(vFg.lVal);
+                            style.textRgb = ((cr & 0xFFu) << 16) | (cr & 0xFF00u) | ((cr >> 16) & 0xFFu);
+                            style.hasTextColor = true;
+                            colorSrc = L"uia_fg_attr";
+                        }
+                        VariantClear(&vFg);
+                    }
+                }
+                if (!style.hasFontSize) {
+                    VARIANT vFs{};
+                    VariantInit(&vFs);
+                    if (SUCCEEDED(range->GetAttributeValue(UIA_FontSizeAttributeId, &vFs))) {
+                        double pt = 0.0;
+                        if (vFs.vt == VT_R8) pt = vFs.dblVal;
+                        else if (vFs.vt == VT_R4) pt = static_cast<double>(vFs.fltVal);
+                        else if (vFs.vt == VT_I4) pt = static_cast<double>(vFs.lVal);
+                        if (pt >= 4.0 && pt <= 400.0) {
+                            style.fontSizePt  = pt;
+                            style.hasFontSize = true;
+                            sizeSrc           = L"uia_font_size_attr";
+                        }
+                        VariantClear(&vFs);
+                    }
+                }
                 SAFEARRAY* sa = nullptr;
                 if (SUCCEEDED(range->GetBoundingRectangles(&sa)) && sa) {
                     LONG lb = 0, ub = -1;
                     if (SUCCEEDED(SafeArrayGetLBound(sa, 1, &lb)) &&
                         SUCCEEDED(SafeArrayGetUBound(sa, 1, &ub)) &&
-                        (ub - lb + 1) >= 4) {
+                        (ub - lb + 1) >= 4)
+                    {
                         double* vals = nullptr;
                         if (SUCCEEDED(SafeArrayAccessData(sa, reinterpret_cast<void**>(&vals))) && vals) {
                             const LONG cx = static_cast<LONG>(std::lround(vals[0] + vals[2] * 0.5));
                             const LONG cy = static_cast<LONG>(std::lround(vals[1] + vals[3] * 0.5));
                             if ((vals[2] > 0.0 || vals[3] > 0.0) && insideFg(cx, cy)) {
-                                samplePt.x = cx;
-                                samplePt.y = cy;
-                                fromCaret  = true;
+                                caretPt.x     = cx;
+                                caretPt.y     = cy;
+                                caretHeightPx = vals[3];
+                                hasCaretRect  = true;
                             }
                             SafeArrayUnaccessData(sa);
                         }
@@ -298,12 +716,12 @@ uint32_t SampleDocumentBackgroundRgbAtCaret(IUIAutomation* uia, HWND fg) noexcep
                 }
                 range->Release();
             }
-            elem->Release();
         }
+        focusedElem->Release();
     }
 
-    // 2. Fallback: Win32 GUITHREADINFO caret rect
-    if (!fromCaret) {
+    // 3. Fallback: Win32 GUITHREADINFO caret rect if UIA didn't supply caret rect
+    if ((!style.hasTextColor || !style.hasFontSize) && !hasCaretRect) {
         const DWORD fgTid = GetWindowThreadProcessId(fg, nullptr);
         GUITHREADINFO gti{};
         gti.cbSize = sizeof(gti);
@@ -313,104 +731,569 @@ uint32_t SampleDocumentBackgroundRgbAtCaret(IUIAutomation* uia, HWND fg) noexcep
                 (gti.rcCaret.top  + gti.rcCaret.bottom) / 2
             };
             if (ClientToScreen(gti.hwndCaret, &pt) && insideFg(pt.x, pt.y)) {
-                samplePt  = pt;
-                fromCaret = true;
+                caretPt       = pt;
+                caretHeightPx = static_cast<double>(gti.rcCaret.bottom - gti.rcCaret.top);
+                hasCaretRect  = true;
             }
         }
     }
 
-    // 3. Fallback: Google Docs A4 document canvas center (avoids top toolbar & optional left outline sidebar)
-    if (!fromCaret) {
-        const LONG w = fgRect.right - fgRect.left;
-        const LONG h = fgRect.bottom - fgRect.top;
-        samplePt.x = fgRect.left + static_cast<LONG>(w * 0.62);
-        samplePt.y = fgRect.top  + static_cast<LONG>(h * 0.45);
+    // 4. Live pixel fallback for text color (caret-adjacent strokes -> background-adaptive ink)
+    if (!style.hasTextColor) {
+        if (hasCaretRect) {
+            constexpr int kStripW   = 96;
+            constexpr int kCaretOff = 60; // sample more to the left of caret where user just typed!
+            const int stripH = std::clamp<int>(static_cast<int>(std::lround(caretHeightPx)), 18, 72);
+            std::vector<uint32_t> strip;
+            if (CaptureScreenRect32(caretPt.x - kCaretOff, caretPt.y - stripH / 2, kStripW, stripH, strip)) {
+                style.bgRgb = ComputeDominantBgRgbFromPatch(strip.data(), kStripW, stripH, kCaretOff, 2);
+                uint32_t fgRgb = 0;
+                if (ExtractForegroundTextColorFromPatch(strip.data(), kStripW, stripH, style.bgRgb, kCaretOff, 2, fgRgb)) {
+                    style.textRgb      = fgRgb;
+                    style.hasTextColor = true;
+                    colorSrc           = L"caret_stroke_sample";
+                }
+            }
+        } else {
+            const LONG w = fgRect.right - fgRect.left;
+            const LONG h = fgRect.bottom - fgRect.top;
+            const int sampleX = static_cast<int>(fgRect.left + w * 0.62);
+            const int sampleY = static_cast<int>(fgRect.top  + h * 0.45);
+            std::vector<uint32_t> patch;
+            if (CaptureScreenRect32(sampleX - 16, sampleY - 16, 33, 33, patch)) {
+                style.bgRgb = ComputeDominantBgRgbFromPatch(patch.data(), 33, 33, -1, -1);
+            }
+        }
+        if (!style.hasTextColor) {
+            style.textRgb = ComputeAdaptiveGlyphInkRgbForBackground(style.bgRgb);
+            colorSrc = L"bg_adaptive";
+        }
     }
 
-    constexpr int kPatch = 33;
-    constexpr int kHalf  = kPatch / 2;
-    const int vsX = GetSystemMetrics(SM_XVIRTUALSCREEN);
-    const int vsY = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    const int vsW = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-    const int vsH = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-    if (vsW < kPatch || vsH < kPatch) return 0xFFFFFFu;
-
-    const int srcX = std::clamp<int>(static_cast<int>(samplePt.x) - kHalf, vsX, vsX + vsW - kPatch);
-    const int srcY = std::clamp<int>(static_cast<int>(samplePt.y) - kHalf, vsY, vsY + vsH - kPatch);
-
-    HDC hdcScreen = GetDC(nullptr);
-    if (!hdcScreen) return 0xFFFFFFu;
-    HDC hdcMem = CreateCompatibleDC(hdcScreen);
-    if (!hdcMem) {
-        ReleaseDC(nullptr, hdcScreen);
-        return 0xFFFFFFu;
+    // 5. Font-size fallback from caret pixel height / DPI / Zoom
+    if (!style.hasFontSize) {
+        if (hasCaretRect && caretHeightPx >= 8.0 && caretHeightPx <= 400.0) {
+            double dpiScale = 1.0;
+            if (const UINT dpi = GetDpiForWindow(fg); dpi >= 96u && dpi <= 480u) {
+                dpiScale = static_cast<double>(dpi) / 96.0;
+            }
+            const double zoom  = (zoomScale > 0.0) ? zoomScale : 1.0;
+            const double estPt = caretHeightPx / (dpiScale * zoom * (96.0 / 72.0) * 1.18);
+            style.fontSizePt   = std::clamp(std::round(estPt * 2.0) / 2.0, 6.0, 400.0);
+            sizeSrc            = L"caret_height_est";
+        } else {
+            style.fontSizePt = 11.0;
+            sizeSrc          = L"default_11pt";
+        }
     }
 
-    BITMAPINFO bmi{};
-    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth       = kPatch;
-    bmi.bmiHeader.biHeight      = -kPatch; // top-down
-    bmi.bmiHeader.biPlanes      = 1;
-    bmi.bmiHeader.biBitCount    = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
+    LogMessage(L"MacInput",
+        L"Google Docs style detected: textRgb=#%06X (%s), fontSize=%.1fpt (%s).",
+        style.textRgb, colorSrc, style.fontSizePt, sizeSrc);
+    return style;
+}
 
-    uint32_t* bits = nullptr;
-    HBITMAP hBmp = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
-    uint32_t resultRgb = 0xFFFFFFu;
+// Checks whether Google Docs' image-context toolbar appeared (confirming the pasted PNG is selected!).
+bool ProbeGoogleDocsImageSelected(
+    IUIAutomation* uia,
+    IUIAutomationElement* docsRoot,
+    IUIAutomationElement** outImageOptionsBtn)
+{
+    if (outImageOptionsBtn) *outImageOptionsBtn = nullptr;
+    if (!uia || !docsRoot) return false;
 
-    if (hBmp && bits) {
-        HGDIOBJ oldBmp = SelectObject(hdcMem, hBmp);
-        if (BitBlt(hdcMem, 0, 0, kPatch, kPatch, hdcScreen, srcX, srcY, SRCCOPY)) {
-            // Find the dominant (mode) color quantized to 5 bits/channel so text strokes & borders are ignored!
-            struct ColorBin { uint16_t key; uint32_t count; uint32_t sumR, sumG, sumB; };
-            std::vector<ColorBin> bins;
-            bins.reserve(64u);
+    bool foundSelected = false;
+    VARIANT vTb{};
+    vTb.vt   = VT_I4;
+    vTb.lVal = UIA_ToolBarControlTypeId;
+    IUIAutomationCondition* condTb = nullptr;
+    if (FAILED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, vTb, &condTb)) || !condTb) {
+        return false;
+    }
 
-            for (int y = 0; y < kPatch; ++y) {
-                for (int x = 0; x < kPatch; ++x) {
-                    // Exclude the 3px vertical blinking caret column when sampling directly at the caret
-                    if (fromCaret && std::abs(x - kHalf) <= 1) continue;
-                    const uint32_t px = bits[y * kPatch + x]; // 0x00RRGGBB
-                    const uint32_t r  = (px >> 16) & 0xFFu;
-                    const uint32_t g  = (px >> 8)  & 0xFFu;
-                    const uint32_t b  = px & 0xFFu;
-                    const uint16_t k  = static_cast<uint16_t>(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
-
-                    bool found = false;
-                    for (auto& bin : bins) {
-                        if (bin.key == k) {
-                            ++bin.count;
-                            bin.sumR += r;
-                            bin.sumG += g;
-                            bin.sumB += b;
-                            found = true;
-                            break;
+    VARIANT vBtn{};
+    vBtn.vt   = VT_I4;
+    vBtn.lVal = UIA_ButtonControlTypeId;
+    IUIAutomationCondition* condBtn = nullptr;
+    if (SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, vBtn, &condBtn)) && condBtn) {
+        IUIAutomationElementArray* toolbars = nullptr;
+        if (SUCCEEDED(docsRoot->FindAll(TreeScope_Descendants, condTb, &toolbars)) && toolbars) {
+            int tbCount = 0;
+            toolbars->get_Length(&tbCount);
+            for (int t = 0; t < tbCount && t < 10; ++t) {
+                IUIAutomationElement* tb = nullptr;
+                if (FAILED(toolbars->GetElement(t, &tb)) || !tb) continue;
+                IUIAutomationElementArray* btns = nullptr;
+                if (SUCCEEDED(tb->FindAll(TreeScope_Descendants, condBtn, &btns)) && btns) {
+                    int n = 0;
+                    btns->get_Length(&n);
+                    for (int i = 0; i < n && i < 120; ++i) {
+                        IUIAutomationElement* b = nullptr;
+                        if (FAILED(btns->GetElement(i, &b)) || !b) continue;
+                        if (IsUiaElementEnabledAndVisible(b)) {
+                            const std::wstring name = GetUiaElementName(b);
+                            if (IsGoogleDocsImageSelectedToolbarButtonName(name)) {
+                                foundSelected = true;
+                                if (outImageOptionsBtn && !*outImageOptionsBtn && IsGoogleDocsImageOptionsButtonName(name)) {
+                                    *outImageOptionsBtn = b;
+                                    (*outImageOptionsBtn)->AddRef();
+                                }
+                            }
                         }
+                        b->Release();
+                        if (foundSelected && (!outImageOptionsBtn || *outImageOptionsBtn)) break;
                     }
-                    if (!found) {
-                        bins.push_back(ColorBin{ k, 1u, r, g, b });
-                    }
+                    btns->Release();
                 }
+                tb->Release();
+                if (foundSelected && (!outImageOptionsBtn || *outImageOptionsBtn)) break;
+            }
+            toolbars->Release();
+        }
+        condBtn->Release();
+    }
+    condTb->Release();
+    return foundSelected;
+}
+
+struct GoogleDocsImageSidebarControls {
+    IUIAutomationElement* heightElem       = nullptr;
+    IUIAutomationElement* sizeHeaderElem   = nullptr;
+    IUIAutomationElement* lockAspectElem   = nullptr;
+    IUIAutomationElement* sidebarCloseElem = nullptr;
+    std::wstring          heightUnitHint;
+
+    void ReleaseAll() noexcept {
+        if (heightElem)       { heightElem->Release();       heightElem = nullptr; }
+        if (sizeHeaderElem)   { sizeHeaderElem->Release();   sizeHeaderElem = nullptr; }
+        if (lockAspectElem)   { lockAspectElem->Release();   lockAspectElem = nullptr; }
+        if (sidebarCloseElem) { sidebarCloseElem->Release(); sidebarCloseElem = nullptr; }
+        heightUnitHint.clear();
+    }
+    ~GoogleDocsImageSidebarControls() { ReleaseAll(); }
+};
+
+void FindGoogleDocsImageSidebarControls(
+    IUIAutomation* uia,
+    IUIAutomationElement* docsRoot,
+    const RECT& fgRect,
+    GoogleDocsImageSidebarControls& out)
+{
+    out.ReleaseAll();
+    if (!uia || !docsRoot) return;
+
+    const LONG fgW       = fgRect.right - fgRect.left;
+    const LONG minRightX = fgRect.left + (fgW * 45) / 100;
+    const LONG minTopY   = fgRect.top + 80;
+
+    auto makeCtCond = [&](CONTROLTYPEID ct) -> IUIAutomationCondition* {
+        VARIANT v{};
+        v.vt   = VT_I4;
+        v.lVal = ct;
+        IUIAutomationCondition* c = nullptr;
+        uia->CreatePropertyCondition(UIA_ControlTypePropertyId, v, &c);
+        return c;
+    };
+
+    std::vector<IUIAutomationCondition*> condList;
+    for (CONTROLTYPEID ct : {
+            UIA_EditControlTypeId, UIA_SpinnerControlTypeId,
+            UIA_ButtonControlTypeId, UIA_TabItemControlTypeId,
+            UIA_TreeItemControlTypeId, UIA_CheckBoxControlTypeId }) {
+        if (auto* c = makeCtCond(ct)) condList.push_back(c);
+    }
+    IUIAutomationCondition* condAll = nullptr;
+    if (!condList.empty()) {
+        SAFEARRAY* sa = SafeArrayCreateVector(VT_UNKNOWN, 0, static_cast<ULONG>(condList.size()));
+        if (sa) {
+            for (LONG idx = 0; idx < static_cast<LONG>(condList.size()); ++idx) {
+                IUnknown* pUnk = condList[static_cast<size_t>(idx)];
+                SafeArrayPutElement(sa, &idx, pUnk);
+            }
+            uia->CreateOrConditionFromArray(sa, &condAll);
+            SafeArrayDestroy(sa);
+        }
+    }
+    for (auto* c : condList) c->Release();
+    if (!condAll) return;
+
+    struct CloseCandidate {
+        IUIAutomationElement* elem = nullptr;
+        RECT                  rc{};
+    };
+    std::vector<CloseCandidate> closeCandidates;
+    RECT anchorRc{};
+    bool hasAnchor = false;
+    RECT heightRc{};
+    bool hasHeightRc = false;
+
+    IUIAutomationElementArray* elems = nullptr;
+    if (SUCCEEDED(docsRoot->FindAll(TreeScope_Descendants, condAll, &elems)) && elems) {
+        int n = 0;
+        elems->get_Length(&n);
+        for (int i = 0; i < n && i < 600; ++i) {
+            IUIAutomationElement* el = nullptr;
+            if (FAILED(elems->GetElement(i, &el)) || !el) continue;
+            RECT rc{};
+            if (!IsUiaElementEnabledAndVisible(el) || !GetUiaElementRect(el, rc) ||
+                rc.left < minRightX || rc.top < minTopY) {
+                el->Release();
+                continue;
             }
 
-            if (!bins.empty()) {
-                const auto best = std::max_element(bins.begin(), bins.end(),
-                    [](const ColorBin& a, const ColorBin& b) { return a.count < b.count; });
-                if (best != bins.end() && best->count > 0) {
-                    const uint32_t avgR = best->sumR / best->count;
-                    const uint32_t avgG = best->sumG / best->count;
-                    const uint32_t avgB = best->sumB / best->count;
-                    resultRgb = (avgR << 16) | (avgG << 8) | avgB;
+            CONTROLTYPEID ct = 0;
+            el->get_CurrentControlType(&ct);
+            const std::wstring name = GetUiaElementName(el);
+
+            if (!out.heightElem &&
+                (ct == UIA_EditControlTypeId || ct == UIA_SpinnerControlTypeId) &&
+                IsGoogleDocsImageHeightInputName(name))
+            {
+                out.heightElem = el;
+                out.heightElem->AddRef();
+                heightRc    = rc;
+                hasHeightRc = true;
+                if (!hasAnchor) { anchorRc = rc; hasAnchor = true; }
+            } else if (!out.sizeHeaderElem &&
+                       (ct == UIA_ButtonControlTypeId || ct == UIA_TabItemControlTypeId || ct == UIA_TreeItemControlTypeId) &&
+                       IsGoogleDocsSizeAndRotationHeaderName(name))
+            {
+                out.sizeHeaderElem = el;
+                out.sizeHeaderElem->AddRef();
+                anchorRc  = rc;
+                hasAnchor = true;
+            } else if (!out.lockAspectElem &&
+                       ct == UIA_CheckBoxControlTypeId &&
+                       IsGoogleDocsLockAspectRatioName(name))
+            {
+                out.lockAspectElem = el;
+                out.lockAspectElem->AddRef();
+            } else if (ct == UIA_ButtonControlTypeId && IsGoogleDocsSidebarCloseButtonName(name)) {
+                el->AddRef();
+                closeCandidates.push_back(CloseCandidate{ el, rc });
+            }
+            el->Release();
+        }
+        elems->Release();
+    }
+    condAll->Release();
+
+    // Only pick a Close button strictly inside the Image Options sidebar header directly above `anchorRc`!
+    if (hasAnchor) {
+        LONG bestDist = 1000000;
+        for (auto& cand : closeCandidates) {
+            const LONG dy = anchorRc.top - cand.rc.top;
+            if (cand.rc.left >= anchorRc.left - 24 && dy >= -24 && dy <= 240) {
+                const LONG score = std::abs(dy);
+                if (score < bestDist) {
+                    bestDist = score;
+                    if (out.sidebarCloseElem) out.sidebarCloseElem->Release();
+                    out.sidebarCloseElem = cand.elem;
+                    out.sidebarCloseElem->AddRef();
                 }
             }
         }
-        SelectObject(hdcMem, oldBmp);
-        DeleteObject(hBmp);
+    }
+    for (auto& cand : closeCandidates) cand.elem->Release();
+
+    // Look for adjacent unit label ("cm" / "in") right next to `heightElem` inside its parent container.
+    if (out.heightElem && hasHeightRc) {
+        IUIAutomationTreeWalker* walker = nullptr;
+        if (SUCCEEDED(uia->get_ControlViewWalker(&walker)) && walker) {
+            IUIAutomationElement* parent = nullptr;
+            if (SUCCEEDED(walker->GetParentElement(out.heightElem, &parent)) && parent) {
+                VARIANT vTxt{};
+                vTxt.vt   = VT_I4;
+                vTxt.lVal = UIA_TextControlTypeId;
+                IUIAutomationCondition* condTxt = nullptr;
+                if (SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, vTxt, &condTxt)) && condTxt) {
+                    IUIAutomationElementArray* txts = nullptr;
+                    if (SUCCEEDED(parent->FindAll(TreeScope_Descendants, condTxt, &txts)) && txts) {
+                        int tn = 0;
+                        txts->get_Length(&tn);
+                        for (int ti = 0; ti < tn && ti < 24; ++ti) {
+                            IUIAutomationElement* te = nullptr;
+                            if (FAILED(txts->GetElement(ti, &te)) || !te) continue;
+                            RECT trc{};
+                            if (GetUiaElementRect(te, trc) &&
+                                trc.left >= heightRc.left - 24 && trc.left <= heightRc.right + 90 &&
+                                std::abs(((trc.top + trc.bottom) / 2) - ((heightRc.top + heightRc.bottom) / 2)) <= 32)
+                            {
+                                const std::wstring tnStr = GetUiaElementName(te);
+                                if (!tnStr.empty()) {
+                                    out.heightUnitHint += L" ";
+                                    out.heightUnitHint += tnStr;
+                                }
+                            }
+                            te->Release();
+                        }
+                        txts->Release();
+                    }
+                    condTxt->Release();
+                }
+                parent->Release();
+            }
+            walker->Release();
+        }
+    }
+}
+
+void SendSingleChord(WORD mod1, WORD mod2, WORD vk, bool vkExtended = false) {
+    std::vector<INPUT> ins;
+    ins.reserve(6);
+    if (mod1) AppendKeyInput(ins, mod1, false, false);
+    if (mod2) AppendKeyInput(ins, mod2, false, false);
+    AppendKeyInput(ins, vk, false, vkExtended);
+    AppendKeyInput(ins, vk, true,  vkExtended);
+    if (mod2) AppendKeyInput(ins, mod2, true, false);
+    if (mod1) AppendKeyInput(ins, mod1, true, false);
+    SendInput(static_cast<UINT>(ins.size()), ins.data(), sizeof(INPUT));
+}
+
+void InvokeOrExpandUiaElement(IUIAutomationElement* elem) {
+    if (!elem) return;
+    IUIAutomationExpandCollapsePattern* ecp = nullptr;
+    if (SUCCEEDED(elem->GetCurrentPatternAs(UIA_ExpandCollapsePatternId, IID_PPV_ARGS(&ecp))) && ecp) {
+        ExpandCollapseState st = ExpandCollapseState_Collapsed;
+        if (SUCCEEDED(ecp->get_CurrentExpandCollapseState(&st)) && st == ExpandCollapseState_Collapsed) {
+            ecp->Expand();
+            ecp->Release();
+            return;
+        }
+        ecp->Release();
+    }
+    IUIAutomationInvokePattern* inv = nullptr;
+    if (SUCCEEDED(elem->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&inv))) && inv) {
+        inv->Invoke();
+        inv->Release();
+        return;
+    }
+    IUIAutomationTogglePattern* tog = nullptr;
+    if (SUCCEEDED(elem->GetCurrentPatternAs(UIA_TogglePatternId, IID_PPV_ARGS(&tog))) && tog) {
+        tog->Toggle();
+        tog->Release();
+    }
+}
+
+bool VerifyFocusInsideHeightInput(IUIAutomation* uia, IUIAutomationElement* heightElem) {
+    if (!uia || !heightElem) return false;
+    IUIAutomationElement* cur = nullptr;
+    if (FAILED(uia->GetFocusedElement(&cur)) || !cur) return false;
+    BOOL same = FALSE;
+    bool ok = (SUCCEEDED(uia->CompareElements(cur, heightElem, &same)) && same);
+    if (!ok) {
+        CONTROLTYPEID ct = 0;
+        cur->get_CurrentControlType(&ct);
+        if (ct == UIA_EditControlTypeId || ct == UIA_SpinnerControlTypeId) {
+            ok = IsGoogleDocsImageHeightInputName(GetUiaElementName(cur));
+        }
+    }
+    cur->Release();
+    return ok;
+}
+
+// Automatically resizes the freshly pasted full-resolution 2^n PNG inside Google Docs to exact
+// `displayHeightPt` (current font size) via Google Docs' Image Options -> Size & rotation -> Height,
+// preserving 100% of the underlying high-resolution pixel asset!
+bool AutoResizeJustPastedGoogleDocsImage(
+    IUIAutomation* uia,
+    HWND fg,
+    IUIAutomationElement* docFocusElem,
+    uint32_t pngWidthPx,
+    uint32_t pngHeightPx,
+    double displayHeightPt,
+    const std::function<void()>& ensureClipboardRestored)
+{
+    if (!uia || !fg || !IsWindow(fg) || !(displayHeightPt > 0.0)) return false;
+
+    auto stillInDocs = [&]() noexcept -> bool {
+        return IsWindow(fg) && GetForegroundWindow() == fg;
+    };
+
+    RECT fgRect{};
+    if (!GetWindowRect(fg, &fgRect)) return false;
+
+    IUIAutomationElement* docsRoot = FindGoogleDocsDocumentRoot(uia, fg, docFocusElem);
+    if (!docsRoot) return false;
+
+    // 1. Check whether Image Options sidebar was already open before we touch it
+    GoogleDocsImageSidebarControls preSidebar;
+    FindGoogleDocsImageSidebarControls(uia, docsRoot, fgRect, preSidebar);
+    const bool sidebarWasOpen = (preSidebar.heightElem != nullptr || preSidebar.sizeHeaderElem != nullptr);
+    preSidebar.ReleaseAll();
+
+    // 2. Wait for Google Docs to finish inserting the pasted PNG, then select it via Shift+Left and
+    //    verify via UIA that the image-context toolbar actually appeared (never selects plain text!).
+    Sleep(220);
+    IUIAutomationElement* imgOptBtn = nullptr;
+    bool imageSelected = false;
+
+    for (int attempt = 0; attempt < 7; ++attempt) {
+        if (!stillInDocs()) {
+            ensureClipboardRestored();
+            docsRoot->Release();
+            return false;
+        }
+        SendSingleChord(VK_LSHIFT, 0, VK_LEFT, true);
+        Sleep(65);
+        if (ProbeGoogleDocsImageSelected(uia, docsRoot, &imgOptBtn)) {
+            imageSelected = true;
+            break;
+        }
+        // Not inserted yet -> immediately restore caret to the right so text is never left selected!
+        SendSingleChord(0, 0, VK_RIGHT, true);
+        if (attempt == 1) {
+            ensureClipboardRestored();
+        }
+        Sleep(130);
     }
 
-    DeleteDC(hdcMem);
-    ReleaseDC(nullptr, hdcScreen);
-    return resultRgb;
+    ensureClipboardRestored();
+    if (!imageSelected) {
+        if (imgOptBtn) imgOptBtn->Release();
+        docsRoot->Release();
+        return false;
+    }
+
+    // 3. Open the Image Options sidebar (prefer zero-keystroke UIA Invoke on 'Image options', fallback Ctrl+Alt+Y)
+    GoogleDocsImageSidebarControls sb;
+    FindGoogleDocsImageSidebarControls(uia, docsRoot, fgRect, sb);
+    if (!sb.heightElem && !sb.sizeHeaderElem && stillInDocs()) {
+        if (imgOptBtn) {
+            InvokeOrExpandUiaElement(imgOptBtn);
+            Sleep(130);
+            FindGoogleDocsImageSidebarControls(uia, docsRoot, fgRect, sb);
+        }
+        if (!sb.heightElem && !sb.sizeHeaderElem && stillInDocs()) {
+            // Ctrl+Alt+Y universally opens Google Docs' right-hand Image Options sidebar at any window width/locale!
+            SendSingleChord(VK_LCONTROL, VK_LMENU, static_cast<WORD>('Y'), false);
+            for (int w = 0; w < 9; ++w) {
+                Sleep(50);
+                if (!stillInDocs()) break;
+                FindGoogleDocsImageSidebarControls(uia, docsRoot, fgRect, sb);
+                if (sb.heightElem || sb.sizeHeaderElem) break;
+            }
+        }
+    }
+    if (imgOptBtn) {
+        imgOptBtn->Release();
+        imgOptBtn = nullptr;
+    }
+
+    // 4. Expand 'Size & rotation' accordion if Height input is currently collapsed
+    if (!sb.heightElem && sb.sizeHeaderElem && stillInDocs()) {
+        InvokeOrExpandUiaElement(sb.sizeHeaderElem);
+        for (int w = 0; w < 8; ++w) {
+            Sleep(45);
+            if (!stillInDocs()) break;
+            FindGoogleDocsImageSidebarControls(uia, docsRoot, fgRect, sb);
+            if (sb.heightElem) break;
+        }
+    }
+
+    bool resized = false;
+    if (sb.heightElem && stillInDocs()) {
+        // Ensure 'Lock aspect ratio' is ON so width scales proportionally with exact height!
+        if (sb.lockAspectElem) {
+            IUIAutomationTogglePattern* tog = nullptr;
+            if (SUCCEEDED(sb.lockAspectElem->GetCurrentPatternAs(UIA_TogglePatternId, IID_PPV_ARGS(&tog))) && tog) {
+                ToggleState st = ToggleState_On;
+                if (SUCCEEDED(tog->get_CurrentToggleState(&st)) && st == ToggleState_Off) {
+                    tog->Toggle();
+                    Sleep(25);
+                }
+                tog->Release();
+            }
+        }
+
+        const std::wstring curValStr = GetUiaElementValue(sb.heightElem);
+        const std::wstring hintText  =
+            GetUiaElementName(sb.heightElem) + L" " +
+            GetUiaElementHelpText(sb.heightElem) + L" " +
+            curValStr + L" " + sb.heightUnitHint;
+        // Parse positive decimal value from the Height box (accepts values like "0.33", "2.67", "6.50", "16.51", "16,51")
+        double existingVal = 0.0;
+        {
+            size_t pi = 0;
+            while (pi < curValStr.size() && !(curValStr[pi] >= L'0' && curValStr[pi] <= L'9')) ++pi;
+            if (pi < curValStr.size()) {
+                double v = 0.0;
+                while (pi < curValStr.size() && curValStr[pi] >= L'0' && curValStr[pi] <= L'9') {
+                    v = v * 10.0 + static_cast<double>(curValStr[pi] - L'0');
+                    ++pi;
+                }
+                if (pi < curValStr.size() && (curValStr[pi] == L'.' || curValStr[pi] == L',')) {
+                    ++pi;
+                    double frac = 0.1;
+                    while (pi < curValStr.size() && curValStr[pi] >= L'0' && curValStr[pi] <= L'9') {
+                        v += static_cast<double>(curValStr[pi] - L'0') * frac;
+                        frac *= 0.1;
+                        ++pi;
+                    }
+                }
+                existingVal = v;
+            }
+        }
+        const GoogleDocsSizeUnit unit =
+            DetectGoogleDocsImageHeightUnit(hintText, existingVal, pngWidthPx, pngHeightPx);
+        const bool useComma =
+            (curValStr.find(L',') != std::wstring::npos && curValStr.find(L'.') == std::wstring::npos);
+        const std::wstring targetStr = FormatGoogleDocsTargetHeightValue(displayHeightPt, unit, useComma);
+
+        // Verify focus actually landed inside the numeric Height input BEFORE sending Ctrl+A + digits + Enter!
+        bool focusedHeight = false;
+        for (int f = 0; f < 2 && stillInDocs(); ++f) {
+            sb.heightElem->SetFocus();
+            Sleep(30);
+            if (VerifyFocusInsideHeightInput(uia, sb.heightElem)) {
+                focusedHeight = true;
+                break;
+            }
+        }
+
+        if (focusedHeight && stillInDocs()) {
+            std::vector<INPUT> ins;
+            ins.reserve(8 + targetStr.size() * 2u);
+            AppendKeyInput(ins, VK_LCONTROL, false, false);
+            AppendKeyInput(ins, static_cast<WORD>('A'), false, false);
+            AppendKeyInput(ins, static_cast<WORD>('A'), true,  false);
+            AppendKeyInput(ins, VK_LCONTROL, true,  false);
+            for (wchar_t ch : targetStr) {
+                AppendUnicodeInput(ins, ch);
+            }
+            AppendKeyInput(ins, VK_RETURN, false, false);
+            AppendKeyInput(ins, VK_RETURN, true,  false);
+            SendInput(static_cast<UINT>(ins.size()), ins.data(), sizeof(INPUT));
+            Sleep(75);
+            resized = true;
+            LogMessage(L"MacInput",
+                L"Google Docs inline image resized to %s (%s) matching %.1fpt while preserving %ux%upx PNG.",
+                targetStr.c_str(),
+                (unit == GoogleDocsSizeUnit::Inches) ? L"in" : L"cm",
+                displayHeightPt, pngWidthPx, pngHeightPx);
+        }
+    }
+
+    // 5. Close Image Options sidebar ONLY if it was closed before, restore focus to Google Docs editor,
+    //    and deselect image with Right so the blinking text caret sits cleanly right after the inline symbol!
+    if (!sidebarWasOpen && sb.sidebarCloseElem && stillInDocs()) {
+        InvokeOrExpandUiaElement(sb.sidebarCloseElem);
+        Sleep(35);
+    }
+    if (stillInDocs()) {
+        if (docFocusElem) {
+            docFocusElem->SetFocus();
+            Sleep(25);
+        } else if (sidebarWasOpen && resized) {
+            SendSingleChord(0, 0, VK_ESCAPE, false);
+            Sleep(25);
+        }
+        SendSingleChord(0, 0, VK_RIGHT, true);
+    }
+
+    sb.ReleaseAll();
+    docsRoot->Release();
+    return resized;
 }
 
 // ============================================================================
@@ -518,15 +1401,26 @@ bool TryPasteTransparentPngInGoogleDocs(
         return false;
     }
 
-    // 1. Sample document background around current caret -> choose adaptive high-contrast ink color,
-    //    then rasterize a razor-sharp power-of-2 transparent RGBA PNG (default 2048px, RFC 1951 compressed!)
-    const uint32_t bgRgb     = SampleDocumentBackgroundRgbAtCaret(uia, fg);
-    const uint32_t inkRgb    = ComputeAdaptiveGlyphInkRgbForBackground(bgRgb);
+    // 1. Detect exact current text color (Toolbar swatch / UIA / caret-adjacent strokes / adaptive bg)
+    //    and exact current font size in pt (Toolbar Font size / UIA / caret height / 11pt default),
+    //    then rasterize a full 2^n resolution transparent PNG (default 2048px) with matching ink & pHYs DPI!
+    IUIAutomationElement* docFocusElem = nullptr;
+    const GoogleDocsTextStyle style = DetectGoogleDocsTextStyle(uia, fg, &docFocusElem);
     const uint32_t pngSizePx = NormalizeGoogleDocsPngSizePx(item.googleDocsPngSize);
 
     std::vector<uint8_t> pngBytes;
-    if (!RenderMacSpecialCharToTransparentPng(static_cast<uint32_t>(item.unicodeChar), pngSizePx, inkRgb, pngBytes) ||
-        pngBytes.empty()) {
+    uint32_t pngW = 0, pngH = 0;
+    if (!RenderMacSpecialCharToTransparentPng(
+            static_cast<uint32_t>(item.unicodeChar),
+            pngSizePx,
+            style.textRgb,
+            pngBytes,
+            &pngW,
+            &pngH,
+            style.fontSizePt) ||
+        pngBytes.empty())
+    {
+        if (docFocusElem) docFocusElem->Release();
         return false;
     }
 
@@ -535,10 +1429,16 @@ bool TryPasteTransparentPngInGoogleDocs(
     static const UINT cfExcludeMonitor = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
     static const UINT cfCanHistory     = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
     static const UINT cfCanCloud       = RegisterClipboardFormatW(L"CanUploadToCloudClipboard");
-    if (cfPng == 0) return false;
+    if (cfPng == 0) {
+        if (docFocusElem) docFocusElem->Release();
+        return false;
+    }
 
     std::vector<SavedClipboardSlot> saved;
-    if (!OpenClipboardWithRetry()) return false;
+    if (!OpenClipboardWithRetry()) {
+        if (docFocusElem) docFocusElem->Release();
+        return false;
+    }
 
     UINT fmt = 0;
     size_t totalSavedBytes = 0;
@@ -569,8 +1469,25 @@ bool TryPasteTransparentPngInGoogleDocs(
     CloseClipboard();
 
     const DWORD seqAfterLoad = GetClipboardSequenceNumber();
+    bool clipboardRestored = false;
+    auto ensureClipboardRestored = [&]() {
+        if (clipboardRestored) return;
+        clipboardRestored = true;
+        if (GetClipboardSequenceNumber() == seqAfterLoad) {
+            if (OpenClipboardWithRetry()) {
+                EmptyClipboard();
+                for (const auto& slot : saved) {
+                    SetClipboardBytesFormat(slot.format, slot.bytes.data(), slot.bytes.size());
+                }
+                // Mark restoration with Win11 history exclusion so restoring previous text never duplicates Win+V entries
+                ApplyWin11ClipboardHistoryExclusion();
+                CloseClipboard();
+            }
+        }
+    };
 
     // 4. Release held trigger modifier (and Shift if held so Ctrl+Shift+V plain-text paste isn't triggered!) -> Ctrl+V
+    //    Keep Shift logically released until post-paste resize completes so Ctrl+A / Enter / Right stay unpolluted!
     std::vector<INPUT> inputs;
     inputs.reserve(16);
     AppendReleaseTriggerModifiers(inputs, item);
@@ -582,7 +1499,21 @@ bool TryPasteTransparentPngInGoogleDocs(
     AppendKeyInput(inputs, VK_LCONTROL, true, false);
     SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
 
-    // Race-free Shift state restore for seamless consecutive Option+Shift+K () while user holds Shift!
+    // 5. Resize the just-pasted full-resolution 2^n PNG inline to exact current font size (`style.fontSizePt`)
+    //    while preserving 100% of its pixel resolution, and restore original clipboard cleanly!
+    if (uia) {
+        AutoResizeJustPastedGoogleDocsImage(
+            uia, fg, docFocusElem, pngW, pngH, style.fontSizePt, ensureClipboardRestored);
+    } else {
+        Sleep(220);
+    }
+    ensureClipboardRestored();
+    if (docFocusElem) {
+        docFocusElem->Release();
+        docFocusElem = nullptr;
+    }
+
+    // 6. Race-free Shift state restore for seamless consecutive Trigger+Shift+K () while user holds Shift!
     auto restoreShiftIfStillHeld = [](bool wasHeld, const std::atomic<bool>& physDown, WORD vk, bool ext) {
         if (!wasHeld || !physDown.load(std::memory_order_acquire)) return;
         std::vector<INPUT> down;
@@ -596,20 +1527,6 @@ bool TryPasteTransparentPngInGoogleDocs(
     };
     restoreShiftIfStillHeld(item.lShiftHeld, physLShiftDown, VK_LSHIFT, false);
     restoreShiftIfStillHeld(item.rShiftHeld, physRShiftDown, VK_RSHIFT, true);
-
-    // 5. Give browser ~200ms to consume the PNG DataTransfer item, then restore original clipboard!
-    Sleep(200);
-    if (GetClipboardSequenceNumber() == seqAfterLoad) {
-        if (OpenClipboardWithRetry()) {
-            EmptyClipboard();
-            for (const auto& slot : saved) {
-                SetClipboardBytesFormat(slot.format, slot.bytes.data(), slot.bytes.size());
-            }
-            // Mark restoration with Win11 history exclusion so restoring previous text never duplicates Win+V entries
-            ApplyWin11ClipboardHistoryExclusion();
-            CloseClipboard();
-        }
-    }
     return true;
 }
 

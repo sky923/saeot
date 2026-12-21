@@ -5598,6 +5598,7 @@ bool EncodeAlphaToIndexedPng(
     uint32_t width,
     uint32_t height,
     uint32_t inkRgb,
+    uint32_t pixelsPerMeter,
     std::vector<uint8_t>& outPng)
 {
     outPng.clear();
@@ -5686,6 +5687,15 @@ bool EncodeAlphaToIndexedPng(
     ihdr.push_back(0u); // Filter method 0
     ihdr.push_back(0u); // Interlace method 0 (none)
     AppendPngChunk(outPng, "IHDR", ihdr.data(), ihdr.size());
+
+    if (pixelsPerMeter > 0u) {
+        std::vector<uint8_t> phys;
+        phys.reserve(9u);
+        AppendBE32(phys, pixelsPerMeter);
+        AppendBE32(phys, pixelsPerMeter);
+        phys.push_back(1u); // Unit specifier: 1 = meter
+        AppendPngChunk(outPng, "pHYs", phys.data(), phys.size());
+    }
 
     const uint8_t inkR = static_cast<uint8_t>((inkRgb >> 16) & 0xFFu);
     const uint8_t inkG = static_cast<uint8_t>((inkRgb >> 8)  & 0xFFu);
@@ -6138,6 +6148,472 @@ uint32_t ComputeAdaptiveGlyphInkRgbForBackground(uint32_t bgRgb) noexcept {
     return 0x1F1F1Fu;
 }
 
+uint32_t ComputePngPixelsPerMeterForFontPt(uint32_t pngHeightPx, double displayHeightPt) noexcept {
+    if (pngHeightPx == 0u || !(displayHeightPt > 0.0)) return 0u;
+    const double clampedPt = std::clamp(displayHeightPt, 4.0, 400.0);
+    const double inches    = clampedPt / 72.0;
+    const double dpi       = static_cast<double>(pngHeightPx) / inches;
+    const double ppm       = dpi * 39.37007874015748; // 1 m / 0.0254 m/in
+    const double clamped   = std::clamp(ppm, 1.0, 2147483647.0);
+    return static_cast<uint32_t>(std::lround(clamped));
+}
+
+bool ExtractToolbarSwatchColorFromPatch(
+    const uint32_t* pixelsRgb,
+    int width,
+    int height,
+    uint32_t& outTextRgb) noexcept
+{
+    if (!pixelsRgb || width < 10 || height < 10) return false;
+
+    // 1. Estimate toolbar background color from top corners (free of 'A' glyph & bottom swatch bar).
+    int bgSumR = 0, bgSumG = 0, bgSumB = 0, bgCount = 0;
+    for (int y = 0; y < std::min(2, height); ++y) {
+        for (int x = 0; x < std::min(2, width); ++x) {
+            const uint32_t pxL = pixelsRgb[y * width + x];
+            bgSumR += static_cast<int>((pxL >> 16) & 0xFFu);
+            bgSumG += static_cast<int>((pxL >> 8)  & 0xFFu);
+            bgSumB += static_cast<int>(pxL & 0xFFu);
+            ++bgCount;
+            const uint32_t pxR = pixelsRgb[y * width + (width - 1 - x)];
+            bgSumR += static_cast<int>((pxR >> 16) & 0xFFu);
+            bgSumG += static_cast<int>((pxR >> 8)  & 0xFFu);
+            bgSumB += static_cast<int>(pxR & 0xFFu);
+            ++bgCount;
+        }
+    }
+    if (bgCount <= 0) return false;
+    const int bgR = bgSumR / bgCount;
+    const int bgG = bgSumG / bgCount;
+    const int bgB = bgSumB / bgCount;
+    const uint32_t bgRgb = (static_cast<uint32_t>(bgR) << 16) |
+                           (static_cast<uint32_t>(bgG) << 8)  |
+                            static_cast<uint32_t>(bgB);
+
+    auto rgbDistSq = [](int r0, int g0, int b0, int r1, int g1, int b1) noexcept -> int {
+        const int dr = r0 - r1;
+        const int dg = g0 - g1;
+        const int db = b0 - b1;
+        return dr * dr + dg * dg + db * db;
+    };
+
+    // 2. Scan bottom horizontal indicator-bar region (y in [68%..94%], x in [24%..74%]).
+    const int yStart = std::clamp(static_cast<int>(std::lround(height * 0.68)), 1, height - 2);
+    const int yEnd   = std::clamp(static_cast<int>(std::lround(height * 0.94)), yStart, height - 1);
+    const int xStart = std::clamp(static_cast<int>(std::lround(width * 0.24)), 1, width - 2);
+    const int xEnd   = std::clamp(static_cast<int>(std::lround(width * 0.74)), xStart, width - 2);
+    const int spanW  = xEnd - xStart + 1;
+    if (spanW < 3) return false;
+
+    struct RowStats {
+        int      y        = 0;
+        int      r        = 0;
+        int      g        = 0;
+        int      b        = 0;
+        int      spread   = 0;
+        int      distBgSq = 0;
+    };
+    std::vector<RowStats> rows;
+    rows.reserve(static_cast<size_t>(yEnd - yStart + 1));
+
+    for (int y = yStart; y <= yEnd; ++y) {
+        int sumR = 0, sumG = 0, sumB = 0;
+        const uint32_t* rowPtr = pixelsRgb + static_cast<size_t>(y) * static_cast<size_t>(width);
+        for (int x = xStart; x <= xEnd; ++x) {
+            const uint32_t px = rowPtr[x];
+            sumR += static_cast<int>((px >> 16) & 0xFFu);
+            sumG += static_cast<int>((px >> 8)  & 0xFFu);
+            sumB += static_cast<int>(px & 0xFFu);
+        }
+        const int mr = sumR / spanW;
+        const int mg = sumG / spanW;
+        const int mb = sumB / spanW;
+        int maxDev = 0;
+        for (int x = xStart; x <= xEnd; ++x) {
+            const uint32_t px = rowPtr[x];
+            const int r = static_cast<int>((px >> 16) & 0xFFu);
+            const int g = static_cast<int>((px >> 8)  & 0xFFu);
+            const int b = static_cast<int>(px & 0xFFu);
+            maxDev = std::max(maxDev, std::abs(r - mr));
+            maxDev = std::max(maxDev, std::abs(g - mg));
+            maxDev = std::max(maxDev, std::abs(b - mb));
+        }
+        rows.push_back(RowStats{ y, mr, mg, mb, maxDev, rgbDistSq(mr, mg, mb, bgR, bgG, bgB) });
+    }
+
+    // 3. Group contiguous horizontally-uniform non-background rows into candidate swatch bands.
+    struct Band {
+        size_t startIdx = 0;
+        size_t endIdx   = 0; // inclusive
+    };
+    std::vector<Band> bands;
+    constexpr int kMaxRowSpread   = 22;
+    constexpr int kMinBgDistSq    = 12 * 12; // catches even #FFFFFF bar on #EDF2FA toolbar (dist ~22.8)!
+    constexpr int kMaxStepDistSq  = 28 * 28;
+
+    size_t i = 0;
+    while (i < rows.size()) {
+        if (rows[i].spread <= kMaxRowSpread && rows[i].distBgSq >= kMinBgDistSq) {
+            size_t j = i;
+            while (j + 1u < rows.size() &&
+                   rows[j + 1u].spread <= kMaxRowSpread &&
+                   rows[j + 1u].distBgSq >= kMinBgDistSq &&
+                   rgbDistSq(rows[j].r, rows[j].g, rows[j].b,
+                             rows[j + 1u].r, rows[j + 1u].g, rows[j + 1u].b) <= kMaxStepDistSq) {
+                ++j;
+            }
+            bands.push_back(Band{ i, j });
+            i = j + 1u;
+        } else {
+            ++i;
+        }
+    }
+
+    // 4. Special case: boxed-white (or toolbar-matching) swatch framed by 1-2px top & bottom borders!
+    //    (e.g. #FFFFFF text color on a pure #FFFFFF toolbar -> two thin #CCCCCC border lines bracketing #FFFFFF interior)
+    if (bands.size() >= 2u) {
+        const Band& topB = bands[bands.size() - 2u];
+        const Band& botB = bands[bands.size() - 1u];
+        const size_t topThick = topB.endIdx - topB.startIdx + 1u;
+        const size_t botThick = botB.endIdx - botB.startIdx + 1u;
+        const size_t gapRows  = (botB.startIdx > topB.endIdx + 1u) ? (botB.startIdx - topB.endIdx - 1u) : 0u;
+        if (topThick <= 2u && botThick <= 2u && gapRows >= 1u && gapRows <= 6u) {
+            const RowStats& rt = rows[topB.startIdx];
+            const RowStats& rb = rows[botB.startIdx];
+            if (rgbDistSq(rt.r, rt.g, rt.b, rb.r, rb.g, rb.b) <= 30 * 30) {
+                bool interiorUniform = true;
+                for (size_t k = topB.endIdx + 1u; k < botB.startIdx; ++k) {
+                    if (rows[k].spread > 14 || rows[k].distBgSq >= kMinBgDistSq) {
+                        interiorUniform = false;
+                        break;
+                    }
+                }
+                if (interiorUniform) {
+                    const size_t mid = (topB.endIdx + 1u + botB.startIdx - 1u) / 2u;
+                    outTextRgb = (static_cast<uint32_t>(rows[mid].r) << 16) |
+                                 (static_cast<uint32_t>(rows[mid].g) << 8)  |
+                                  static_cast<uint32_t>(rows[mid].b);
+                    return true;
+                }
+            }
+        }
+    }
+
+    if (bands.empty()) {
+        (void)bgRgb;
+        return false;
+    }
+
+    // 5. Pick the thickest uniform swatch band (breaking ties toward the lower band, away from the 'A' above),
+    //    and sample its middle row to skip any 1px top/bottom antialiased border!
+    size_t bestIdx = 0;
+    for (size_t b = 1u; b < bands.size(); ++b) {
+        const size_t bestLen = bands[bestIdx].endIdx - bands[bestIdx].startIdx + 1u;
+        const size_t curLen  = bands[b].endIdx - bands[b].startIdx + 1u;
+        if (curLen >= bestLen) {
+            bestIdx = b;
+        }
+    }
+
+    const Band& chosen = bands[bestIdx];
+    const size_t midRowIdx = (chosen.startIdx + chosen.endIdx) / 2u;
+    const RowStats& mid = rows[midRowIdx];
+    outTextRgb = (static_cast<uint32_t>(mid.r) << 16) |
+                 (static_cast<uint32_t>(mid.g) << 8)  |
+                  static_cast<uint32_t>(mid.b);
+    return true;
+}
+
+bool ExtractForegroundTextColorFromPatch(
+    const uint32_t* pixelsRgb,
+    int width,
+    int height,
+    uint32_t bgRgb,
+    int excludeCaretCenterX,
+    int excludeCaretHalfW,
+    uint32_t& outTextRgb) noexcept
+{
+    if (!pixelsRgb || width < 4 || height < 4) return false;
+
+    const int bgR = static_cast<int>((bgRgb >> 16) & 0xFFu);
+    const int bgG = static_cast<int>((bgRgb >> 8)  & 0xFFu);
+    const int bgB = static_cast<int>(bgRgb & 0xFFu);
+
+    struct FgSample {
+        int distSq;
+        uint8_t r, g, b;
+    };
+    std::vector<FgSample> samples;
+    samples.reserve(static_cast<size_t>(width) * static_cast<size_t>(height) / 4u);
+
+    constexpr int kMinDistSq = 36 * 36;
+    for (int y = 0; y < height; ++y) {
+        const uint32_t* row = pixelsRgb + static_cast<size_t>(y) * static_cast<size_t>(width);
+        for (int x = 0; x < width; ++x) {
+            if (excludeCaretHalfW >= 0 && std::abs(x - excludeCaretCenterX) <= excludeCaretHalfW) {
+                continue;
+            }
+            const uint32_t px = row[x];
+            const int r = static_cast<int>((px >> 16) & 0xFFu);
+            const int g = static_cast<int>((px >> 8)  & 0xFFu);
+            const int b = static_cast<int>(px & 0xFFu);
+            const int dr = r - bgR;
+            const int dg = g - bgG;
+            const int db = b - bgB;
+            const int d2 = dr * dr + dg * dg + db * db;
+            if (d2 >= kMinDistSq) {
+                samples.push_back(FgSample{ d2, static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b) });
+            }
+        }
+    }
+
+    if (samples.size() < 6u) return false;
+
+    // Sort descending by contrast from bgRgb; keep top 25% (pure stroke centers, eliminating AA halo pixels).
+    std::sort(samples.begin(), samples.end(), [](const FgSample& a, const FgSample& b) {
+        return a.distSq > b.distSq;
+    });
+    const size_t keepCount = std::clamp<size_t>(samples.size() / 4u, 4u, samples.size());
+
+    struct ColorBin { uint16_t key; uint32_t count; uint32_t sumR, sumG, sumB; };
+    std::vector<ColorBin> bins;
+    bins.reserve(16u);
+    for (size_t i = 0; i < keepCount; ++i) {
+        const auto& s = samples[i];
+        const uint16_t k = static_cast<uint16_t>(((s.r >> 3) << 10) | ((s.g >> 3) << 5) | (s.b >> 3));
+        bool found = false;
+        for (auto& bin : bins) {
+            if (bin.key == k) {
+                ++bin.count;
+                bin.sumR += s.r;
+                bin.sumG += s.g;
+                bin.sumB += s.b;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            bins.push_back(ColorBin{ k, 1u, s.r, s.g, s.b });
+        }
+    }
+    if (bins.empty()) return false;
+
+    const auto best = std::max_element(bins.begin(), bins.end(),
+        [](const ColorBin& a, const ColorBin& b) { return a.count < b.count; });
+    if (best == bins.end() || best->count == 0u) return false;
+
+    const uint32_t avgR = best->sumR / best->count;
+    const uint32_t avgG = best->sumG / best->count;
+    const uint32_t avgB = best->sumB / best->count;
+    outTextRgb = (avgR << 16) | (avgG << 8) | avgB;
+    return true;
+}
+
+static bool ParseFirstPositiveNumber(std::wstring_view text, double& outVal) noexcept {
+    outVal = 0.0;
+    size_t i = 0;
+    while (i < text.size() && !(text[i] >= L'0' && text[i] <= L'9')) {
+        ++i;
+    }
+    if (i >= text.size()) return false;
+
+    double val = 0.0;
+    bool hasDigits = false;
+    while (i < text.size() && text[i] >= L'0' && text[i] <= L'9') {
+        val = val * 10.0 + static_cast<double>(text[i] - L'0');
+        hasDigits = true;
+        ++i;
+    }
+    if (i < text.size() && (text[i] == L'.' || text[i] == L',')) {
+        ++i;
+        double frac = 0.1;
+        while (i < text.size() && text[i] >= L'0' && text[i] <= L'9') {
+            val += static_cast<double>(text[i] - L'0') * frac;
+            frac *= 0.1;
+            ++i;
+        }
+    }
+    if (!hasDigits || !(val > 0.0)) return false;
+    outVal = val;
+    return true;
+}
+
+static bool ContainsCI(std::wstring_view hay, std::wstring_view needle) noexcept {
+    if (needle.empty() || hay.size() < needle.size()) return false;
+    auto it = std::search(
+        hay.begin(), hay.end(),
+        needle.begin(), needle.end(),
+        [](wchar_t a, wchar_t b) { return towlower(a) == towlower(b); });
+    return it != hay.end();
+}
+
+static bool ContainsAnyCI(std::wstring_view hay, std::initializer_list<std::wstring_view> needles) noexcept {
+    for (auto n : needles) {
+        if (ContainsCI(hay, n)) return true;
+    }
+    return false;
+}
+
+double ParseGoogleDocsFontSizePt(std::wstring_view text) noexcept {
+    double v = 0.0;
+    if (!ParseFirstPositiveNumber(text, v)) return 0.0;
+    if (v < 4.0 || v > 400.0) return 0.0;
+    return v;
+}
+
+double ParseGoogleDocsZoomScale(std::wstring_view text) noexcept {
+    double v = 0.0;
+    if (!ParseFirstPositiveNumber(text, v)) return 0.0;
+    if (v < 25.0 || v > 400.0) return 0.0;
+    return v / 100.0;
+}
+
+bool IsGoogleDocsFontSizeControlName(std::wstring_view name) noexcept {
+    if (name.empty()) return false;
+    // Exclude the "-" / "+" stepper buttons adjacent to the Font Size input!
+    if (ContainsAnyCI(name, {
+            L"줄이", L"늘리", L"감소", L"증가",
+            L"decrease", L"increase", L"smaller", L"larger",
+            L"縮小", L"拡大", L"减小", L"增大", L"減小", L"放大",
+            L"verklein", L"vergröß", L"réduire", L"augment", L"reducir", L"aumentar" })) {
+        return false;
+    }
+    return ContainsAnyCI(name, {
+        L"글꼴 크기", L"font size", L"フォント サイズ", L"フォントサイズ",
+        L"字号", L"字体大小", L"字型大小", L"schriftgrad",
+        L"taille de police", L"tamaño de fuente" });
+}
+
+bool IsGoogleDocsTextColorButtonName(std::wstring_view name) noexcept {
+    if (name.empty()) return false;
+    return ContainsAnyCI(name, {
+        L"텍스트 색상", L"글자 색", L"text color", L"text colour",
+        L"テキストの色", L"文本颜色", L"文字顏色",
+        L"textfarbe", L"couleur du texte", L"color de texto" });
+}
+
+bool IsGoogleDocsZoomControlName(std::wstring_view name) noexcept {
+    if (name.empty()) return false;
+    return ContainsAnyCI(name, {
+        L"확대/축소", L"zoom", L"ズーム", L"缩放", L"縮放" });
+}
+
+bool IsGoogleDocsImageSelectedToolbarButtonName(std::wstring_view name) noexcept {
+    if (name.empty()) return false;
+    if (IsGoogleDocsImageOptionsButtonName(name)) return true;
+    return ContainsAnyCI(name, {
+        L"이미지 자르기", L"자르기", L"이미지 바꾸기", L"이미지 재설정",
+        L"crop image", L"replace image", L"reset image",
+        L"画像の切り抜き", L"画像を置換", L"裁剪图片", L"替换图片",
+        L"裁剪圖片", L"取代圖片", L"bild zuschneiden", L"rogner l'image", L"recortar imagen" });
+}
+
+bool IsGoogleDocsImageOptionsButtonName(std::wstring_view name) noexcept {
+    if (name.empty()) return false;
+    return ContainsAnyCI(name, {
+        L"이미지 옵션", L"image options", L"画像オプション",
+        L"图片选项", L"圖片選項", L"bildoptionen",
+        L"options d'image", L"opciones de imagen" });
+}
+
+bool IsGoogleDocsSizeAndRotationHeaderName(std::wstring_view name) noexcept {
+    if (name.empty()) return false;
+    return ContainsAnyCI(name, {
+        L"크기 및 회전", L"size & rotation", L"size and rotation",
+        L"サイズと回転", L"大小和旋转", L"大小與旋轉",
+        L"größe und drehung", L"taille et rotation", L"tamaño y rotación" });
+}
+
+bool IsGoogleDocsImageHeightInputName(std::wstring_view name) noexcept {
+    if (name.empty()) return false;
+    // Reject scale/percentage/crop/angle/margin/position inputs in the same sidebar!
+    if (ContainsAnyCI(name, {
+            L"배율", L"scale", L"%", L"倍率", L"缩放", L"縮放", L"比例",
+            L"skalier", L"échelle", L"escala",
+            L"자르기", L"crop", L"회전", L"rotat", L"각도", L"angle",
+            L"여백", L"margin", L"위치", L"position", L"행", L"row", L"표", L"table" })) {
+        return false;
+    }
+    return ContainsAnyCI(name, {
+        L"높이", L"height", L"高さ", L"高度", L"höhe", L"hauteur", L"alto", L"altura" });
+}
+
+bool IsGoogleDocsLockAspectRatioName(std::wstring_view name) noexcept {
+    if (name.empty()) return false;
+    return ContainsAnyCI(name, {
+        L"가로세로 비율 잠금", L"비율 잠금", L"lock aspect ratio",
+        L"縦横比を固定", L"锁定宽高比", L"鎖定長寬比",
+        L"seitenverhältnis sperren", L"verrouiller les proportions", L"bloquear relación de aspecto" });
+}
+
+bool IsGoogleDocsSidebarCloseButtonName(std::wstring_view name) noexcept {
+    if (name.empty()) return false;
+    return ContainsAnyCI(name, {
+        L"닫기", L"close", L"閉じる", L"关闭", L"關閉",
+        L"schließen", L"fermer", L"cerrar" });
+}
+
+GoogleDocsSizeUnit DetectGoogleDocsImageHeightUnit(
+    std::wstring_view hintText,
+    double existingHeightVal,
+    uint32_t pngWidthPx,
+    uint32_t pngHeightPx) noexcept
+{
+    // 1. Explicit unit string check in input label / help text / adjacent unit text
+    if (ContainsAnyCI(hintText, { L"센티미터", L"centimeter", L"centimetre", L"cm" })) {
+        return GoogleDocsSizeUnit::Centimeters;
+    }
+    if (ContainsAnyCI(hintText, { L"인치", L"inch", L"\"", L"(in)" })) {
+        return GoogleDocsSizeUnit::Inches;
+    }
+    // Token-bounded standalone "in" (e.g. "in", "6.50 in", "Height in") without false-matching "line"/"within"
+    for (size_t pos = 0; pos + 1u < hintText.size(); ++pos) {
+        if (towlower(hintText[pos]) == L'i' && towlower(hintText[pos + 1u]) == L'n') {
+            const bool leftOk  = (pos == 0u) || !iswalpha(hintText[pos - 1u]);
+            const bool rightOk = (pos + 2u >= hintText.size()) || !iswalpha(hintText[pos + 2u]);
+            if (leftOk && rightOk) {
+                return GoogleDocsSizeUnit::Inches;
+            }
+        }
+    }
+
+    // 2. Mathematical 2.54x cross-check against our freshly pasted PNG's initial Google Docs height
+    if (existingHeightVal > 0.0) {
+        if (pngWidthPx > 0u && pngHeightPx > 0u) {
+            const double aspect = static_cast<double>(pngHeightPx) / static_cast<double>(pngWidthPx);
+            // Google Docs inserts raw PNG at 96 DPI capped to ~6.5 in (page printable width)
+            const double expIn = std::min(static_cast<double>(pngHeightPx) / 96.0, 6.5 * aspect);
+            const double expCm = expIn * 2.54;
+            if (expIn > 0.05) {
+                const double relErrIn = std::fabs(existingHeightVal - expIn) / expIn;
+                const double relErrCm = std::fabs(existingHeightVal - expCm) / expCm;
+                return (relErrCm < relErrIn) ? GoogleDocsSizeUnit::Centimeters : GoogleDocsSizeUnit::Inches;
+            }
+        }
+        // Generic fallback for full-width high-res pastes (~16.5 cm vs ~6.5 in)
+        return (existingHeightVal > 9.5) ? GoogleDocsSizeUnit::Centimeters : GoogleDocsSizeUnit::Inches;
+    }
+    return GoogleDocsSizeUnit::Centimeters;
+}
+
+std::wstring FormatGoogleDocsTargetHeightValue(
+    double fontSizePt,
+    GoogleDocsSizeUnit unit,
+    bool useCommaDecimal)
+{
+    const double pt = std::clamp(fontSizePt, 4.0, 400.0);
+    const double val = (unit == GoogleDocsSizeUnit::Inches)
+        ? std::max(0.04, pt / 72.0)
+        : std::max(0.10, (pt / 72.0) * 2.54);
+    wchar_t buf[32]{};
+    swprintf_s(buf, L"%.2f", val);
+    std::wstring s(buf);
+    if (useCommaDecimal) {
+        std::replace(s.begin(), s.end(), L'.', L',');
+    }
+    return s;
+}
+
 bool IsGoogleDocsPngFallbackCodepoint(uint32_t codePoint) noexcept {
     // 1. Apple Logo (U+F8FF) & any Saeot PUA symbol (always rejected / rendered as tofu in Google Docs)
     if (IsSaeotSymbolCodepoint(codePoint)) {
@@ -6168,7 +6644,8 @@ bool RenderMacSpecialCharToTransparentPng(
     uint32_t inkRgb,
     std::vector<uint8_t>& outPngBytes,
     uint32_t* outWidthPx,
-    uint32_t* outHeightPx)
+    uint32_t* outHeightPx,
+    double displayHeightPt)
 {
     outPngBytes.clear();
     if (outWidthPx)  *outWidthPx  = 0;
@@ -6258,7 +6735,8 @@ bool RenderMacSpecialCharToTransparentPng(
         alphaPtr = dstAlpha.data();
     }
 
-    if (!EncodeAlphaToIndexedPng(alphaPtr, dstW, dstH, inkRgb, outPngBytes)) {
+    const uint32_t ppm = ComputePngPixelsPerMeterForFontPt(dstH, displayHeightPt);
+    if (!EncodeAlphaToIndexedPng(alphaPtr, dstW, dstH, inkRgb, ppm, outPngBytes)) {
         return false;
     }
     if (outWidthPx)  *outWidthPx  = dstW;
