@@ -629,12 +629,12 @@ std::wstring MacInputTriggerKeyToDisplayName(MacInputTriggerKey key, bool isKore
 
 std::wstring MacInputTriggerKeyShortLabel(MacInputTriggerKey effectiveKey) {
     switch (effectiveKey) {
-        case MacInputTriggerKey::LeftAlt:   return L"LAlt";
-        case MacInputTriggerKey::RightAlt:  return L"RAlt";
-        case MacInputTriggerKey::BothAlt:   return L"Alt";
+        case MacInputTriggerKey::LeftAlt:   return L"L\u2325";
+        case MacInputTriggerKey::RightAlt:  return L"R\u2325";
+        case MacInputTriggerKey::BothAlt:   return L"\u2325";
         case MacInputTriggerKey::RightCtrl: return L"RCtrl";
-        case MacInputTriggerKey::CtrlAlt:   return L"Ctrl+Alt";
-        default:                            return L"Alt";
+        case MacInputTriggerKey::CtrlAlt:   return L"Ctrl+\u2325";
+        default:                            return L"\u2325";
     }
 }
 
@@ -898,6 +898,20 @@ size_t ComputeSubwordBoundary(std::wstring_view text, size_t caretPos, bool move
         const size_t prevCp = ConsumeSubwordTokenLeft(cps, p);
         return cps[prevCp].utf16Start;
     }
+}
+
+SubwordRange ComputeSubwordDeleteRange(std::wstring_view text, size_t selStart, size_t selEnd, bool deleteForward) noexcept {
+    const size_t n  = text.size();
+    const size_t lo = std::min(std::min(selStart, selEnd), n);
+    const size_t hi = std::min(std::max(selStart, selEnd), n);
+    if (lo != hi) {
+        return SubwordRange{ lo, hi };
+    }
+    const size_t target = ComputeSubwordBoundary(text, lo, deleteForward);
+    if (target == lo) {
+        return SubwordRange{ lo, lo };
+    }
+    return deleteForward ? SubwordRange{ lo, target } : SubwordRange{ target, lo };
 }
 
 // ============================================================================

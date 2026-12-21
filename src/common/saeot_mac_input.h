@@ -23,10 +23,10 @@ enum class MacInputTriggerKey : uint8_t {
 };
 
 // Behavior when UI Automation / Win32 text inspection cannot query the focused edit control
-// during macOS-style Subword (CamelCase + symbol) navigation.
+// during macOS-style Subword (CamelCase + symbol) navigation & deletion.
 enum class MacSubwordFallbackMode : uint8_t {
-    FallbackCtrlWord    = 0, // Fall back to Windows native word movement (Ctrl + Left/Right)
-    PassthroughOriginal = 1, // Pass original Trigger + Left/Right input through untouched
+    FallbackCtrlWord    = 0, // Fall back to Windows native word move/delete (Ctrl + Left/Right/BS/Del)
+    PassthroughOriginal = 1, // Pass original Trigger + Left/Right/BS/Del input through untouched
 };
 
 // One entry in the complete 94-shortcut macOS US Option / Option+Shift special character table.
@@ -117,6 +117,17 @@ bool SaveMacInputSettings(const MacInputSettings& settings);
 // Pure CamelCase + Acronym + Digit + Whitespace + Symbol + CJK subword boundary calculator.
 // Returns the next UTF-16 code-unit caret position (never splits UTF-16 surrogate pairs).
 size_t ComputeSubwordBoundary(std::wstring_view text, size_t caretPos, bool moveRight) noexcept;
+
+struct SubwordRange {
+    size_t start = 0;
+    size_t end   = 0;
+    bool   empty() const noexcept { return start == end; }
+};
+
+// Computes the UTF-16 code-unit range [start, end) to erase on Trigger+Backspace (deleteForward=false)
+// or Trigger+Delete (deleteForward=true). Deletes an existing non-empty selection as-is; otherwise
+// deletes from the collapsed caret to the adjacent CamelCase/symbol subword boundary.
+SubwordRange ComputeSubwordDeleteRange(std::wstring_view text, size_t selStart, size_t selEnd, bool deleteForward) noexcept;
 
 // Pure modifier state tracker for WH_KEYBOARD_LL that distinguishes physical hardware holds
 // from synthetically suppressed modifiers (sent via SendInput KEYUP before UNICODE/Arrow bursts).

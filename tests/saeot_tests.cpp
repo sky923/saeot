@@ -9153,6 +9153,53 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
           surR1 == 1u && surR2 == 3u && surL1 == 1u && crlfR == expectedCrlfR,
           "ComputeSubwordBoundary handles CamelCase, acronyms, symbols, digits, Korean prose, UTF-16 surrogates & CRLF");
 
+    // 4b. Option symbol short labels & Subword Delete/Backspace range calculation
+    {
+        const bool optLblOk =
+            MacInputTriggerKeyShortLabel(MacInputTriggerKey::BothAlt)   == L"\u2325" &&
+            MacInputTriggerKeyShortLabel(MacInputTriggerKey::LeftAlt)   == L"L\u2325" &&
+            MacInputTriggerKeyShortLabel(MacInputTriggerKey::RightAlt)  == L"R\u2325" &&
+            MacInputTriggerKeyShortLabel(MacInputTriggerKey::CtrlAlt)   == L"Ctrl+\u2325" &&
+            MacInputTriggerKeyShortLabel(MacInputTriggerKey::RightCtrl) == L"RCtrl";
+
+        // Sequential Option+Backspace on "getUserID_v2.cpp" from end -> deletes cpp, ., 2, v, _, ID, User, get
+        std::wstring bsText = L"getUserID_v2.cpp";
+        size_t bsCaret = bsText.size();
+        const std::vector<std::wstring> expectedBsDeleted = { L"cpp", L".", L"2", L"v", L"_", L"ID", L"User", L"get" };
+        bool bsOk = true;
+        for (const auto& exp : expectedBsDeleted) {
+            SubwordRange r = ComputeSubwordDeleteRange(bsText, bsCaret, bsCaret, /*deleteForward=*/false);
+            if (r.empty() || bsText.substr(r.start, r.end - r.start) != exp) { bsOk = false; break; }
+            bsText.erase(r.start, r.end - r.start);
+            bsCaret = r.start;
+        }
+        bsOk = bsOk && bsText.empty() && ComputeSubwordDeleteRange(bsText, 0, 0, false).empty();
+
+        // Sequential Option+Delete on "XMLHttp_foo->bar" from start -> deletes XML, Http, _, foo, ->, bar
+        std::wstring delText = L"XMLHttp_foo->bar";
+        const std::vector<std::wstring> expectedDelDeleted = { L"XML", L"Http", L"_", L"foo", L"->", L"bar" };
+        bool delOk = true;
+        for (const auto& exp : expectedDelDeleted) {
+            SubwordRange r = ComputeSubwordDeleteRange(delText, 0, 0, /*deleteForward=*/true);
+            if (r.empty() || delText.substr(r.start, r.end - r.start) != exp) { delOk = false; break; }
+            delText.erase(r.start, r.end - r.start);
+        }
+        delOk = delOk && delText.empty() && ComputeSubwordDeleteRange(delText, 0, 0, true).empty();
+
+        // Active non-empty selection deletes only the selected span (both Backspace & Delete)
+        SubwordRange selDelBs  = ComputeSubwordDeleteRange(L"getUserID", 3, 7, false);
+        SubwordRange selDelFwd = ComputeSubwordDeleteRange(L"getUserID", 7, 3, true);
+        // UTF-16 surrogate pair safety ("a😀b"): forward delete from 1 removes both UTF-16 units [1, 3)
+        SubwordRange surDel = ComputeSubwordDeleteRange(surStr, 1, 1, true);
+        const bool selAndSurOk =
+            (selDelBs.start == 3u && selDelBs.end == 7u) &&
+            (selDelFwd.start == 3u && selDelFwd.end == 7u) &&
+            (surDel.start == 1u && surDel.end == 3u);
+
+        CHECK(optLblOk && bsOk && delOk && selAndSurOk,
+              "Option symbol (⌥) shortcut labels & ComputeSubwordDeleteRange (Backspace/Delete, active selection & surrogates) verified");
+    }
+
     // 5. Continuous input / consecutive keypress modifier state machine (regression for 1st-only bug!)
     //    Simulates holding Left Alt (and Right Alt / Right Ctrl / Ctrl+Alt) while pressing 3+ consecutive
     //    shortcuts or arrows after our own synthetic SendInput(KEYUP) clears OS GetAsyncKeyState()!

@@ -5911,8 +5911,8 @@ void MainWindow::EnsureMacShortcutTilesBuilt() {
         keyRow.Spacing(4);
 
         TextBlock keycap;
-        keycap.FontFamily(Media::FontFamily(L"Consolas"));
-        keycap.FontSize(11.5);
+        keycap.FontFamily(Media::FontFamily(L"Segoe UI, SaeotSymbols, Segoe UI Symbol, Consolas"));
+        keycap.FontSize(12.0);
         keycap.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
         keycap.VerticalAlignment(VerticalAlignment::Center);
         keyRow.Children().Append(keycap);

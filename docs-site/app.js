@@ -2,8 +2,8 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v2.0.0";
-  const CACHE_KEY = "saeot_gh_cache_v4";
+  const FALLBACK_TAG = "v2.0.1";
+  const CACHE_KEY = "saeot_gh_cache_v5";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
   const I18N = {
@@ -49,14 +49,14 @@
       "home.proof.c4.t": "크롬 연결형 우선순위 3탭 · 누락 영역 보완 & 무한 순환 차단",
       "home.proof.c4.d": "탭별 독립 활성화 체크박스로 1순위 폰트군 별 규칙 › 2순위 윈도우 UI › 3순위 공통 스타일을 제어하며, 누락 다국어 영역 보완 폰트와 무한 순환 자동 경고·차단을 지원합니다.",
       "home.proof.c4.cap": "WinUI 3 폰트 교체 — 크롬 연결형 3탭 · 탭별 독립 체크박스 · 누락 원본 영역 보완 및 등록(초록)/미등록·순환 차단(붉은색) 표시",
-      "home.proof.c5.b": "macOS 키 입력 방식 지원 · 실험적 기능",
-      "home.proof.c5.t": "macOS Option 94종 특수문자 단축키 (데드키 1타 즉시)",
+      "home.proof.c5.b": "macOS 키 입력 지원 · 실험적 기능",
+      "home.proof.c5.t": "macOS Option(⌥) 94종 특수문자 단축키 (데드키 1타 즉시)",
       "home.proof.c5.d": "한/영 상태와 무관한 물리 키 위치로 94종 특수문자(·⌘·∞·€ 등)를 연속 입력하며, 데드키 5종 1타 즉시 출력·항목별 원본 키 유지·한국어 103/106키 왼쪽 Alt 자동 감지를 지원합니다.",
-      "home.proof.c5.cap": "WinUI 3 macOS 키 입력 방식 지원 (실험적) — 94종 Option/Option+Shift 단축키 개별 활성화 · 1타 즉시 데드키 · 예외 프로그램 관리",
-      "home.proof.c6.b": "macOS식 서브워드 커서 이동 · 실험적 기능",
-      "home.proof.c6.t": "CamelCase · 기호 단위 커서 이동 & 안티치트 자동 보호",
-      "home.proof.c6.d": "Alt+←/→(Shift 범위 선택 포함)로 대소문자·약어·숫자·기호 경계를 이동하며(기본 꺼짐), UIA 불가 시 폴백/원본 수용 선택과 안티치트·게임 시 키보드 훅 완전 해제를 제공합니다.",
-      "home.proof.c6.cap": "WinUI 3 macOS식 서브워드 커서 이동 (실험적) — 트리거 키 변경 · UIA 폴백 정책 · CamelCase 테스트란 · 안티치트 훅 즉시 해제",
+      "home.proof.c5.cap": "WinUI 3 macOS 키 입력 지원 (실험적) — 94종 ⌥/⌥+⇧ 단축키 개별 활성화 · 1타 즉시 데드키 · 예외 프로그램 관리",
+      "home.proof.c6.b": "macOS식 서브워드 이동·삭제 · 실험적 기능",
+      "home.proof.c6.t": "CamelCase · 기호 단위 이동·삭제 & 안티치트 자동 보호",
+      "home.proof.c6.d": "⌥+←/→(Shift 선택) 이동과 ⌥+Backspace/Delete 서브워드 삭제를 지원하며(기본 꺼짐), UIA 불가 시 폴백/원본 수용 선택과 안티치트·게임 시 키보드 훅 완전 해제를 제공합니다.",
+      "home.proof.c6.cap": "WinUI 3 macOS식 서브워드 커서 이동·삭제 (실험적) — ←/→/Backspace/Delete · UIA 폴백 정책 · CamelCase 테스트란 · 안티치트 훅 해제",
 
       "home.hub.eyebrow": "EXPLORE SAEOT",
       "home.hub.title": "필요한 정보를 페이지별로 빠르게 살펴보세요",
@@ -92,10 +92,10 @@
       "feat.ui.capEn": "English UI · Rendering & Preview — 설정 창에서 재시작 없이 즉시 언어를 전환하며 모든 옵션을 실시간 미리봅니다",
       "feat.ui.capFontSubKo": "한국어 UI · 폰트 교체 — 크롬 연결형 우선순위 3탭·탭별 독립 체크박스·누락 영역 보완 폰트 자동완성 및 무한 순환 차단",
       "feat.ui.capFontSubEn": "English UI · Font Substitution — 크롬 연결형 우선순위 3탭, 다국어 누락 영역 보완 폰트 및 등록(초록)/미등록·순환 차단(붉은색) 표시",
-      "feat.ui.capMacCharsKo": "한국어 UI · macOS 키 입력 방식 지원 (실험적 기능) — 94종 Option/Option+Shift 특수문자 단축키 개별 토글 · 데드키 5종 1타 즉시 · 키보드 자동 감지 · 예외 프로그램",
-      "feat.ui.capMacCharsEn": "English UI · macOS Keyboard Input (Experimental) — 94 Option/Option+Shift shortcuts with 1-tap dead keys, per-item passthrough & excluded apps",
-      "feat.ui.capMacSubwordKo": "한국어 UI · macOS식 서브워드 커서 이동 (실험적 기능) — CamelCase·약어·기호 경계 이동 · UIA 폴백 정책 · 테스트 입력란 · 안티치트 자동 보호",
-      "feat.ui.capMacSubwordEn": "English UI · macOS Subword Navigation (Experimental) — CamelCase & symbol cursor stops, UIA fallback policy, interactive sandbox & anti-cheat hook auto-removal",
+      "feat.ui.capMacCharsKo": "한국어 UI · macOS 키 입력 지원 (실험적 기능) — 94종 ⌥/⌥+⇧ 특수문자 단축키 개별 토글 · 데드키 5종 1타 즉시 · 키보드 자동 감지 · 예외 프로그램",
+      "feat.ui.capMacCharsEn": "English UI · macOS Keyboard Input (Experimental) — 94 ⌥/⌥+⇧ shortcuts with 1-tap dead keys, per-item passthrough & excluded apps",
+      "feat.ui.capMacSubwordKo": "한국어 UI · macOS식 서브워드 커서 이동·삭제 (실험적 기능) — CamelCase·약어·기호 이동 및 Backspace/Delete 삭제 · UIA 폴백 정책 · 안티치트 자동 보호",
+      "feat.ui.capMacSubwordEn": "English UI · macOS Subword Navigation & Delete (Experimental) — CamelCase & symbol cursor stops + Backspace/Delete erasure, UIA fallback & anti-cheat hook auto-removal",
       "feat.c1.t": "타이틀바 즉시 토글 & 한눈에 보이는 상태 배너",
       "feat.c1.d": "상단 타이틀바에서 동작 상태와 새옷 끄기/켜기를 바로 전환하고, 활성 픽셀 모드·권한·정상 설치 경로·적용 앱 수를 한눈에 확인합니다.",
       "feat.c2.t": "라이트 · 다크 동시 실시간 FreeType 미리보기",
@@ -169,12 +169,12 @@
       "feat.br.r4.b": "가변 폰트 wght + 고정폭 셀 맞춤 풀컬러 이모지 (헤드리스 ConPTY 미간섭)",
 
       "feat.mac.badge": "EXPERIMENTAL FEATURE · 실험적 기능",
-      "feat.mac.title": "macOS 키 입력 방식 지원 (특수문자 94종 · CamelCase 서브워드 이동)",
-      "feat.mac.sub": "Windows에서도 macOS의 Option 특수문자 입력과 대소문자·기호 단위 커서 이동을 그대로 쓸 수 있는 실험적 기능입니다. 두 기능 모두 기본값은 꺼짐이며, 비활성 상태이거나 안티치트·보호 게임이 실행되면 키보드 훅이 시스템에서 즉시 완전히 해제됩니다.",
-      "feat.mac.c1.t": "94종 Option 특수문자 · 데드키 1타 즉시 출력",
+      "feat.mac.title": "macOS 키 입력 지원 (특수문자 94종 · CamelCase 서브워드 이동·삭제)",
+      "feat.mac.sub": "Windows에서도 macOS의 Option(⌥) 특수문자 입력과 대소문자·기호 단위 커서 이동 및 Backspace/Delete 삭제를 그대로 쓸 수 있는 실험적 기능입니다. 두 기능 모두 기본값은 꺼짐이며, 비활성 상태이거나 안티치트·보호 게임이 실행되면 키보드 훅이 시스템에서 즉시 완전히 해제됩니다.",
+      "feat.mac.c1.t": "94종 Option(⌥) 특수문자 · 데드키 1타 즉시 출력",
       "feat.mac.c1.d": "한/영 IME 상태와 무관하게 물리 키 위치 기준으로 94종 특수문자( · ∞ · ≠ · € · ™ 등)를 연속 입력합니다. 데드키 5종(`·e·u·i·n)은 2타 대기 없이 1타로 즉시 출력되며, 비활성화한 항목은 원본 트리거 키+문자로 유지됩니다.",
-      "feat.mac.c2.t": "CamelCase · 약어 · 기호 서브워드 커서 이동",
-      "feat.mac.c2.d": "트리거+←/→(Shift 범위 선택 지원)로 <code>get|User|ID|_|v|2|.|cpp</code>·<code>XML|Http|Request</code> 경계 단위로 커서를 이동합니다. UIA 조회 불가 컨트롤은 Windows 기본 단어 이동(Ctrl+←/→) 폴백 또는 원본 입력 수용 중 선택할 수 있습니다.",
+      "feat.mac.c2.t": "CamelCase · 약어 · 기호 서브워드 이동 및 삭제",
+      "feat.mac.c2.d": "트리거+←/→(Shift 선택) 이동과 트리거+Backspace/Delete 삭제로 <code>get|User|ID|_|v|2|.|cpp</code>·<code>XML|Http|Request</code> 경계 단위로 편집합니다. UIA 조회 불가 컨트롤은 Windows 기본 단어 이동·삭제(Ctrl+←/→/BS/Del) 폴백 또는 원본 입력 수용 중 선택할 수 있습니다.",
       "feat.mac.c3.t": "103/106키 자동 감지 · 예외 앱 · 안티치트 훅 해제",
       "feat.mac.c3.d": "한국어 103/106키 키보드는 오른쪽 한/영 키를 보존하기 위해 왼쪽 Alt를, 표준 키보드는 양쪽 Alt를 자동 선택합니다. 기능별 예외 앱 등록, 트레이 ON/OFF 토글, <code>saeot_cli macinput</code> 제어 및 안티치트·게임 실행 시 <code>WH_KEYBOARD_LL</code> 즉시 해제를 지원합니다.",
 
@@ -373,8 +373,8 @@
       "faq.q11.a": "설정 창 <strong>[진단 로그...]</strong>에서 쉬운 오류 코드 해설을 확인하고, <code>%LOCALAPPDATA%\\saeot\\saeot.ini</code>의 <code>[Exclusions]</code>에 해당 실행 파일명을 추가해 개별 제외할 수 있습니다. 예외가 발생하더라도 <strong>SEH 서킷 브레이커</strong>가 앱 강제 종료를 막고 해당 프로세스만 자동으로 순정 폰트로 전환합니다. 로그를 GitHub Issues에 제보해 주시면 빠르게 호환성을 개선합니다.",
       "faq.q12.q": "즉시 끄거나 흔적 없이 완전히 제거하려면 어떻게 하나요?",
       "faq.q12.a": "언제든 <strong><code>Ctrl + Alt + Shift + F12</code></strong>로 0.001초 만에 Windows 순정 상태로 되돌릴 수 있습니다. 완전 제거는 <strong>Windows 설정 → 앱 → 설치된 앱 → 새옷 제거</strong>(<code>saeot_setup.exe /UNINSTALL</code>) 또는 관리자 PowerShell <code>saeot_cli uninstall</code>로 실행할 수 있으며, 대화형 제거 시 <strong>사용자 설정·로그(<code>saeot.ini</code>, <code>font_sub.ini</code>, <code>mac_input.ini</code>, <code>logs</code>) 동시 삭제 여부</strong>를 선택할 수 있습니다. <code>/DELETE-SETTINGS</code>(<code>/PURGE</code>) 또는 <code>/KEEP-SETTINGS</code> 파라미터를 전달하면 질문 단계를 생략하고 즉시 결정하여 프로그램·캐시·레지스트리(<code>AppUserModelId</code> 포함)·<code>saeot_setup.exe</code>·설치 폴더까지 잔여물 없이 정리합니다. <strong>Windows 10 (1809+ / 22H2) 및 Windows 11</strong> 모두 지원합니다.",
-      "faq.q14.q": "실험적 기능인 'macOS 키 입력 방식 지원'은 어떻게 동작하며 게임·안티치트에서 안전한가요?",
-      "faq.q14.a": "<strong>macOS 특수문자 단축키(94종)</strong>와 <strong>macOS식 서브워드(CamelCase+기호) 커서 이동</strong> 2가지 모두 기본값은 <strong>꺼짐</strong>입니다. 특수문자 단축키는 한/영 상태와 무관한 물리 키 위치 기준으로 동작하며 데드키 5종(<code>`</code>·<code>e</code>·<code>u</code>·<code>i</code>·<code>n</code>)을 1타로 즉시 출력하고, 체크 해제한 항목은 원본 트리거 키+문자로 유지됩니다. 한국어 103/106키 키보드는 오른쪽 한/영 키를 보존하기 위해 <strong>왼쪽 Alt</strong>를, 표준 키보드는 <strong>양쪽 Alt</strong>를 자동 선택합니다. 두 기능이 모두 꺼져 있거나 안티치트·보호 게임이 실행되면 <code>WH_KEYBOARD_LL</code> 훅을 시스템에서 즉시 완전히 해제하며, 기능별 예외 프로그램(<code>code.exe</code>·<code>windowsterminal.exe</code> 등)도 지정할 수 있습니다.",
+      "faq.q14.q": "실험적 기능인 'macOS 키 입력 지원'은 어떻게 동작하며 게임·안티치트에서 안전한가요?",
+      "faq.q14.a": "<strong>macOS 특수문자 단축키(94종)</strong>와 <strong>macOS식 서브워드(CamelCase+기호) 이동·삭제(←/→/Backspace/Delete)</strong> 2가지 모두 기본값은 <strong>꺼짐</strong>입니다. 특수문자 단축키는 한/영 상태와 무관한 물리 키 위치 기준으로 동작하며 데드키 5종(<code>`</code>·<code>e</code>·<code>u</code>·<code>i</code>·<code>n</code>)을 1타로 즉시 출력하고, 체크 해제한 항목은 원본 트리거 키+문자로 유지됩니다. 한국어 103/106키 키보드는 오른쪽 한/영 키를 보존하기 위해 <strong>왼쪽 Alt</strong>를, 표준 키보드는 <strong>양쪽 Alt</strong>를 자동 선택합니다. 두 기능이 모두 꺼져 있거나 안티치트·보호 게임이 실행되면 <code>WH_KEYBOARD_LL</code> 훅을 시스템에서 즉시 완전히 해제하며, 기능별 예외 프로그램(<code>code.exe</code>·<code>windowsterminal.exe</code> 등)도 지정할 수 있습니다.",
       "faq.q13.q": "설치 또는 직접 빌드 후 등록한 상태에서 언인스톨러·saeot_cli 없이 수동으로 완전 제거하려면 어떻게 하나요?",
       "faq.q13.a": "새옷은 설치 패키지든 직접 소스 빌드든 <code>C:\\Windows\\Fonts</code>·<code>gdi32.dll</code>·<code>dwrite.dll</code> 등 Windows 시스템 파일을 수정하지 않으며 커널 드라이버나 Windows SCM 서비스도 설치하지 않습니다. 언인스톨러 없이 직접 지우려면 ① <code>Ctrl+Alt+Shift+F12</code> 후 <code>saeot_svc.exe</code>·<code>saeot_tray.exe</code>·<code>saeot_helper32.exe</code> 종료 → ② 작업 스케줄러(<code>\\saeot\\SaeotService</code>·<code>SaeotTray</code>) 및 <code>HKCU\\...\\Run</code> 삭제 → ③ <code>HKCU\\...\\Fonts</code>의 <code>Saeot Symbols</code>/<code>(saeot)</code>/<code>\\saeot\\sym_fonts\\</code> 항목 정리 및 <code>FontCache</code> 재시작 → ④ <code>cttune</code> 실행(또는 <code>native_registry_backup.ini</code> 기준 ClearType·<code>Avalon.Graphics</code> 원본 복원) → ⑤ Firefox 사용 시 프로필의 <code>SAEOT-SYMBOLS-BEGIN</code>~<code>END</code> 블록 삭제 → ⑥ <code>HKCU\\Software\\saeot</code>·<code>AppUserModelId\\saeot.Desktop</code> 및 설치 키(<code>HKLM\\SOFTWARE\\saeot</code>·<code>Uninstall\\saeot</code>·<code>App Paths</code>·<code>Path</code>·시작 메뉴 바로가기) 삭제 → ⑦ <code>C:\\Program Files\\saeot</code>(설치 시), <code>%ProgramData%\\saeot</code>, <code>%LOCALAPPDATA%\\saeot</code>, 직접 빌드 시 <code>&lt;소스&gt;\\build</code>·<code>dist</code>(또는 <code>&lt;소스&gt;</code> 전체) 삭제 후 재부팅 순서로 100% 정리할 수 있습니다. 설치 vs 직접 빌드 비교표·GUI 안내·원본 백업 복원 PowerShell 명령어는 <a href=\"./download.html#manual-uninstall\">다운로드 페이지 수동 완전 제거 가이드</a>에서 확인하세요.",
       "faq.link.md": "GitHub FAQ.md 원문 ↗",
@@ -424,13 +424,13 @@
       "home.proof.c4.d": "Toggle each tier independently via Chrome-style connected tabs (Font Group Rules › Windows UI › Common Styles) with C/J/K missing-region companion pickers & automatic circular-loop blocking.",
       "home.proof.c4.cap": "WinUI 3 Font Substitution — Chrome-style connected 3 tabs with per-tab enable checkboxes, missing-region fallbacks & green (installed) / red (missing or cycle-blocked) status",
       "home.proof.c5.b": "macOS Keyboard Input · Experimental",
-      "home.proof.c5.t": "94 macOS Option Special Character Shortcuts (1-Tap Dead Keys)",
+      "home.proof.c5.t": "94 macOS Option (⌥) Special Character Shortcuts (1-Tap Dead Keys)",
       "home.proof.c5.d": "Type 94 macOS symbols (, ⌘, ∞, €, ™) consecutively by physical key position regardless of IME, with 5 immediate 1-tap dead keys, per-item passthrough & Korean 103/106-key Left Alt auto-detection.",
-      "home.proof.c5.cap": "WinUI 3 macOS Keyboard Input (Experimental) — 94 Option/Option+Shift shortcuts with per-item toggles, 1-tap dead keys & excluded apps",
-      "home.proof.c6.b": "macOS Subword Navigation · Experimental",
-      "home.proof.c6.t": "CamelCase & Symbol Cursor Stops + Anti-Cheat Auto-Unhook",
-      "home.proof.c6.d": "Step or select across CamelCase, acronyms, digits, and punctuation via Alt+←/→ (+Shift, default OFF), with configurable UIA fallback and automatic WH_KEYBOARD_LL removal during games/anti-cheat.",
-      "home.proof.c6.cap": "WinUI 3 macOS Subword Navigation (Experimental) — custom trigger key, UIA fallback policy, CamelCase test box & anti-cheat auto-protection",
+      "home.proof.c5.cap": "WinUI 3 macOS Keyboard Input (Experimental) — 94 ⌥/⌥+⇧ shortcuts with per-item toggles, 1-tap dead keys & excluded apps",
+      "home.proof.c6.b": "macOS Subword Nav & Delete · Experimental",
+      "home.proof.c6.t": "CamelCase & Symbol Move/Delete + Anti-Cheat Auto-Unhook",
+      "home.proof.c6.d": "Move/select via ⌥+←/→ (+Shift) and erase subwords via ⌥+Backspace/Delete (default OFF), with configurable UIA fallback and automatic WH_KEYBOARD_LL removal during games/anti-cheat.",
+      "home.proof.c6.cap": "WinUI 3 macOS Subword Navigation & Delete (Experimental) — ←/→/Backspace/Delete, UIA fallback policy, CamelCase test box & anti-cheat protection",
 
       "home.hub.eyebrow": "EXPLORE SAEOT",
       "home.hub.title": "Focused Pages — Dive Straight Into What You Need",
@@ -543,12 +543,12 @@
       "feat.br.r4.b": "Variable-weight wght + cell-fitted color emoji (headless ConPTY untouched)",
 
       "feat.mac.badge": "EXPERIMENTAL FEATURE",
-      "feat.mac.title": "macOS Keyboard Input (94 Option Shortcuts · CamelCase Subword Nav)",
-      "feat.mac.sub": "Experimentally brings macOS Option special character entry and CamelCase/symbol subword cursor navigation to Windows. Both default to OFF, and WH_KEYBOARD_LL is completely removed whenever disabled or when any anti-cheat or protected game runs.",
-      "feat.mac.c1.t": "94 Option Shortcuts & Immediate 1-Tap Dead Keys",
+      "feat.mac.title": "macOS Keyboard Input (94 ⌥ Shortcuts · CamelCase Subword Move & Delete)",
+      "feat.mac.sub": "Experimentally brings macOS Option (⌥) special character entry and CamelCase/symbol subword navigation & Backspace/Delete erasure to Windows. Both default to OFF, and WH_KEYBOARD_LL is completely removed whenever disabled or when any anti-cheat or protected game runs.",
+      "feat.mac.c1.t": "94 Option (⌥) Shortcuts & Immediate 1-Tap Dead Keys",
       "feat.mac.c1.d": "Types 94 macOS symbols (, ∞, ≠, €, ™) consecutively by physical scan code regardless of IME state. The 5 dead keys (`, e, u, i, n) output immediately in 1 tap, and any unchecked shortcut passes through as the original Trigger + Key.",
-      "feat.mac.c2.t": "CamelCase, Acronym & Symbol Subword Navigation",
-      "feat.mac.c2.d": "Press Trigger + ←/→ (hold Shift to select) to step across <code>get|User|ID|_|v|2|.|cpp</code> and <code>XML|Http|Request</code> boundaries. Choose Windows word move (Ctrl+←/→) fallback or original passthrough when UI Automation cannot inspect a control.",
+      "feat.mac.c2.t": "CamelCase, Acronym & Symbol Subword Move & Delete",
+      "feat.mac.c2.d": "Press Trigger + ←/→ (Shift to select) to move and Trigger + Backspace/Delete to erase across <code>get|User|ID|_|v|2|.|cpp</code> and <code>XML|Http|Request</code>. Choose Windows word move/delete (Ctrl+←/→/BS/Del) fallback or original passthrough when UIA cannot inspect a control.",
       "feat.mac.c3.t": "Korean 103/106 Auto-Detect · Excluded Apps · Anti-Cheat Safe",
       "feat.mac.c3.d": "Auto trigger picks Left Alt on Korean 103/106-key keyboards (preserving the right Han/Eng key) and Both Alt on standard keyboards. Includes per-feature excluded apps, tray toggles, <code>saeot_cli macinput</code>, and automatic <code>WH_KEYBOARD_LL</code> unhook on games.",
 
@@ -748,7 +748,7 @@
       "faq.q12.q": "How do I turn it off instantly or uninstall completely?",
       "faq.q12.a": "Press <strong><code>Ctrl + Alt + Shift + F12</code></strong> anytime to restore native Windows rendering in 0.001s. To uninstall with zero leftovers, use <strong>Windows Settings → Apps → Installed apps → Uninstall</strong> (<code>saeot_setup.exe /UNINSTALL</code>) or elevated <code>saeot_cli uninstall</code>. Interactive uninstall lets you choose whether to <strong>also delete user settings &amp; logs (<code>saeot.ini</code>, <code>font_sub.ini</code>, <code>mac_input.ini</code>, <code>logs</code>)</strong>, and passing <code>/DELETE-SETTINGS</code> (<code>/PURGE</code>) or <code>/KEEP-SETTINGS</code> decides immediately and skips the prompt—cleanly removing caches, <code>AppUserModelId</code>, registry metadata, <code>saeot_setup.exe</code>, and the install folder. Supported on both <strong>Windows 10 (1809+ / 22H2) and Windows 11</strong>.",
       "faq.q14.q": "How does the experimental 'macOS Keyboard Input' feature work, and is it safe with games / anti-cheat?",
-      "faq.q14.a": "Both <strong>macOS Special Character Shortcuts (94)</strong> and <strong>macOS Subword (CamelCase + Symbol) Navigation</strong> default to <strong>OFF</strong>. Special character shortcuts work by physical scan code regardless of IME state with 5 immediate 1-tap dead keys (<code>`</code>, <code>e</code>, <code>u</code>, <code>i</code>, <code>n</code>) and per-item passthrough when disabled. Auto trigger picks <strong>Left Alt</strong> on Korean 103/106-key keyboards (preserving Han/Eng) and <strong>Both Alt</strong> otherwise. Whenever both features are OFF—or when any anti-cheat or protected game runs—<code>WH_KEYBOARD_LL</code> is completely removed from the system, and you can also register per-feature excluded apps (e.g. <code>code.exe</code>, <code>windowsterminal.exe</code>).",
+      "faq.q14.a": "Both <strong>macOS Special Character Shortcuts (94)</strong> and <strong>macOS Subword (CamelCase + Symbol) Navigation &amp; Deletion (←/→/Backspace/Delete)</strong> default to <strong>OFF</strong>. Special character shortcuts work by physical scan code regardless of IME state with 5 immediate 1-tap dead keys (<code>`</code>, <code>e</code>, <code>u</code>, <code>i</code>, <code>n</code>) and per-item passthrough when disabled. Auto trigger picks <strong>Left Alt</strong> on Korean 103/106-key keyboards (preserving Han/Eng) and <strong>Both Alt</strong> otherwise. Whenever both features are OFF—or when any anti-cheat or protected game runs—<code>WH_KEYBOARD_LL</code> is completely removed from the system, and you can also register per-feature excluded apps (e.g. <code>code.exe</code>, <code>windowsterminal.exe</code>).",
       "faq.q13.q": "How do I manually uninstall saeot (installed OR built from source & registered) without the uninstaller or saeot_cli?",
       "faq.q13.a": "Whether installed via setup or built from source, saeot never modifies Windows system files (<code>C:\\Windows\\Fonts</code>, <code>gdi32.dll</code>, <code>dwrite.dll</code>) and installs no kernel drivers or Windows SCM services. To remove every piece by hand: ① press <code>Ctrl+Alt+Shift+F12</code> and end <code>saeot_svc.exe</code>, <code>saeot_tray.exe</code>, and <code>saeot_helper32.exe</code> → ② delete Task Scheduler entries (<code>\\saeot\\SaeotService</code>, <code>SaeotTray</code>) and <code>HKCU\\...\\Run</code> values → ③ remove <code>Saeot Symbols</code> / <code>(saeot)</code> / <code>\\saeot\\sym_fonts\\</code> entries from <code>HKCU\\...\\Fonts</code> and restart <code>FontCache</code> → ④ run <code>cttune</code> (or restore exact pre-install ClearType &amp; <code>Avalon.Graphics</code> values from <code>native_registry_backup.ini</code>) → ⑤ strip <code>SAEOT-SYMBOLS-BEGIN</code>…<code>END</code> blocks from Firefox profiles if used → ⑥ delete <code>HKCU\\Software\\saeot</code>, <code>AppUserModelId\\saeot.Desktop</code>, plus installer keys (<code>HKLM\\SOFTWARE\\saeot</code>, <code>Uninstall\\saeot</code>, <code>App Paths</code>, System/User <code>Path</code>, Start Menu shortcut) → ⑦ delete <code>C:\\Program Files\\saeot</code> (if installed), <code>%ProgramData%\\saeot</code>, <code>%LOCALAPPDATA%\\saeot</code>, and for source builds <code>&lt;repo&gt;\\build</code> &amp; <code>dist</code> (or the entire <code>&lt;repo&gt;</code> folder), then reboot. See the installed vs. source-built table and PowerShell script in the <a href=\"./download.html#manual-uninstall\">Manual Uninstall Guide</a> on the Downloads page.",
       "faq.link.md": "Read FAQ.md on GitHub ↗",
@@ -824,8 +824,8 @@
     const viewMeta = {
       rendering:  { prefix: "settings",         w: 1782, h: 1461, capKo: "feat.ui.capKo",           capEn: "feat.ui.capEn",           altKo: "새옷 Windows 11 WinUI 3 렌더링 설정 창 (한국어 UI)",                     altEn: "saeot Windows 11 WinUI 3 Rendering settings window (English UI)" },
       fontsub:    { prefix: "fontsub",          w: 1842, h: 1611, capKo: "feat.ui.capFontSubKo",    capEn: "feat.ui.capFontSubEn",    altKo: "새옷 Windows 11 WinUI 3 폰트 교체 탭 (한국어 UI)",                       altEn: "saeot Windows 11 WinUI 3 Font Substitution tab (English UI)" },
-      macchars:   { prefix: "macinput",         w: 1842, h: 1611, capKo: "feat.ui.capMacCharsKo",   capEn: "feat.ui.capMacCharsEn",   altKo: "새옷 Windows 11 WinUI 3 macOS 키 입력 방식 지원 — 특수문자 단축키 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 macOS Keyboard Input — Special Characters (English UI)" },
-      macsubword: { prefix: "macinput-subword", w: 1842, h: 1551, capKo: "feat.ui.capMacSubwordKo", capEn: "feat.ui.capMacSubwordEn", altKo: "새옷 Windows 11 WinUI 3 macOS 키 입력 방식 지원 — 서브워드 이동 (한국어 UI)",   altEn: "saeot Windows 11 WinUI 3 macOS Keyboard Input — Subword Navigation (English UI)" }
+      macchars:   { prefix: "macinput",         w: 1842, h: 1611, capKo: "feat.ui.capMacCharsKo",   capEn: "feat.ui.capMacCharsEn",   altKo: "새옷 Windows 11 WinUI 3 macOS 키 입력 지원 — 특수문자 단축키 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 macOS Keyboard Input — Special Characters (English UI)" },
+      macsubword: { prefix: "macinput-subword", w: 1842, h: 1551, capKo: "feat.ui.capMacSubwordKo", capEn: "feat.ui.capMacSubwordEn", altKo: "새옷 Windows 11 WinUI 3 macOS 키 입력 지원 — 서브워드 이동·삭제 (한국어 UI)", altEn: "saeot Windows 11 WinUI 3 macOS Keyboard Input — Subword Navigation & Delete (English UI)" }
     };
     const meta = viewMeta[currentShotView] || viewMeta.rendering;
 

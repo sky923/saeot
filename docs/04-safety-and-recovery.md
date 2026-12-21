@@ -32,7 +32,7 @@ flowchart TD
 | **④ 부팅 우회 키** | `Left Ctrl + Left Shift` | 로그인 직후 누름 | `enabled=0` 순정 안전 대기 모드로 시작 |
 | **⑤ SEH 서킷 브레이커 & 분리 로깅** | `__try / __except` + `saeot_errors.jsonl` | 후킹 내부 예외/오류 | 크래시 차단 → 해당 프로세스만 영구 순정 우회 → `saeot_errors.jsonl` 기록 + 설정 창·트레이 실시간 알림 |
 | **⑥ 크래시 루프 워치독** | `%ProgramData%\saeot\watchdog.state` | 60초 내 3회 비정상 종료 | 자동 안전 우회 모드 진입으로 무한 재시작 차단 |
-| **⑦ 커널·OS·안티치트 무결성 보호** | `LastErrorGuard` · PPL(`NtQueryInformationProcess`) & `ObRegisterCallbacks` 핸들 권한 박탈(`NtQueryObject`) 사전 감지 · 실험적 `macOS 키 입력` `WH_KEYBOARD_LL` 자동 해제 · 시스템 파일 0바이트 수정 | 모든 훅/인젝션/키 입력 경로 | `TlsGetValue` `GetLastError()` 변질 차단(`SystemSettings.exe` 보호), CIG/`Win32kLockdown`/`Untrusted`/PPL 및 커널 안티치트(Vanguard/EAC/BattlEye)·EDR 보호 게임 프로세스를 `VirtualAllocEx` 전에 0회 재시도로 안전 건너뜀. 실험적 `macOS 키 입력 방식 지원`은 두 기능 모두 기본 꺼짐이며 비활성 또는 안티치트·보호 게임 실행 시 `WH_KEYBOARD_LL`을 시스템에서 즉시 완전히 해제함 |
+| **⑦ 커널·OS·안티치트 무결성 보호** | `LastErrorGuard` · PPL(`NtQueryInformationProcess`) & `ObRegisterCallbacks` 핸들 권한 박탈(`NtQueryObject`) 사전 감지 · 실험적 `macOS 키 입력` `WH_KEYBOARD_LL` 자동 해제 · 시스템 파일 0바이트 수정 | 모든 훅/인젝션/키 입력 경로 | `TlsGetValue` `GetLastError()` 변질 차단(`SystemSettings.exe` 보호), CIG/`Win32kLockdown`/`Untrusted`/PPL 및 커널 안티치트(Vanguard/EAC/BattlEye)·EDR 보호 게임 프로세스를 `VirtualAllocEx` 전에 0회 재시도로 안전 건너뜀. 실험적 `macOS 키 입력 지원`은 두 기능 모두 기본 꺼짐이며 비활성 또는 안티치트·보호 게임 실행 시 `WH_KEYBOARD_LL`을 시스템에서 즉시 완전히 해제함 |
 
 ---
 

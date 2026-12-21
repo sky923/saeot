@@ -47,7 +47,7 @@
                     Background="{ThemeResource SaeotSubtleSurface}"
                     BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <TextBlock x:Name="TitleVersionText" Text="v2.0.0 · Release" FontSize="11"
+                <TextBlock x:Name="TitleVersionText" Text="v2.0.1 · Release" FontSize="11"
                            Foreground="{ThemeResource SaeotMutedText}" />
             </Border>
             <Border x:Name="TitleStatusPill" Grid.Column="3" CornerRadius="10" Padding="8,2"
@@ -71,7 +71,7 @@
         <!-- Main Fluent 2 NavigationView (adaptive Expanded / Compact / Minimal with toggle button) -->
         <NavigationView x:Name="NavView" Grid.Row="1" TabIndex="0"
                         PaneDisplayMode="Auto"
-                        OpenPaneLength="296"
+                        OpenPaneLength="272"
                         CompactModeThresholdWidth="420"
                         ExpandedModeThresholdWidth="820"
                         IsBackButtonVisible="Collapsed"
@@ -95,7 +95,7 @@
                     </NavigationViewItem.Icon>
                     <NavigationViewItem.Content>
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <TextBlock x:Name="LblNavMacInput" Text="macOS 키 입력 방식 지원" VerticalAlignment="Center" />
+                            <TextBlock x:Name="LblNavMacInput" Text="macOS 키 입력 지원" VerticalAlignment="Center" />
                             <Border x:Name="BadgeNavMacInputExp" CornerRadius="4" Padding="4,1" BorderThickness="1" VerticalAlignment="Center">
                                 <TextBlock x:Name="LblNavMacInputExp" Text="실험적" FontSize="10" FontWeight="SemiBold" />
                             </Border>
@@ -1246,7 +1246,7 @@
                                 <!-- Page Header + Experimental Feature Pill Badge -->
                                 <StackPanel Spacing="4">
                                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                        <TextBlock x:Name="LblMacInputPageTitle" Text="macOS 키 입력 방식 지원"
+                                        <TextBlock x:Name="LblMacInputPageTitle" Text="macOS 키 입력 지원"
                                                    FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         <Border x:Name="BadgeMacInputExp" CornerRadius="10" Padding="9,3" BorderThickness="1"
                                                 VerticalAlignment="Center">
