@@ -9714,6 +9714,28 @@ int main(int argc, char** argv) {
                 if (matches) matches->Release();
                 if (fam) fam->Release();
                 if (!foundSymFace) {
+                    DWORD sid = 999;
+                    ProcessIdToSessionId(GetCurrentProcessId(), &sid);
+                    fprintf(stderr, "    [DIAG --check-fontcache-active] anchor[%d]='%ls' missing sym_fonts Regular face (session=%lu):\n",
+                        ai, anchorFams[ai], sid);
+                    IDWriteFontFamily* dFam = nullptr;
+                    IDWriteFontList* dMatches = nullptr;
+                    if (SUCCEEDED(col->GetFontFamily(fi, &dFam)) && dFam &&
+                        SUCCEEDED(dFam->GetMatchingFonts(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &dMatches)) && dMatches) {
+                        const UINT32 dCnt = dMatches->GetFontCount();
+                        for (UINT32 k = 0; k < dCnt; ++k) {
+                            IDWriteFont* df = nullptr;
+                            if (SUCCEEDED(dMatches->GetFont(k, &df)) && df) {
+                                std::wstring dp = getFontFilePath(df);
+                                fprintf(stderr, "      match[%u]: w=%d s=%d st=%d sim=%d path='%ls'\n",
+                                    k, static_cast<int>(df->GetWeight()), static_cast<int>(df->GetStyle()),
+                                    static_cast<int>(df->GetStretch()), static_cast<int>(df->GetSimulations()), dp.c_str());
+                                df->Release();
+                            }
+                        }
+                    }
+                    if (dMatches) dMatches->Release();
+                    if (dFam) dFam->Release();
                     allOk = false;
                     rc = 20 + ai;
                 }
