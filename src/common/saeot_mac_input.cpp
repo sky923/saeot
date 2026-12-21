@@ -1,0 +1,1009 @@
+#include "saeot_mac_input.h"
+#include "saeot_config.h"
+#include "saeot_i18n.h"
+#include "saeot_process_probe.h"
+#include "saeot_safety.h"
+
+#include <tlhelp32.h>
+#include <algorithm>
+#include <cstring>
+#include <cwctype>
+
+namespace saeot {
+
+namespace {
+
+std::wstring ToLowerW(std::wstring s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) {
+        return static_cast<wchar_t>(std::towlower(c));
+    });
+    return s;
+}
+
+std::string ToLowerA(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return s;
+}
+
+std::wstring TrimW(const std::wstring& s) {
+    size_t b = 0;
+    while (b < s.size() && std::iswspace(s[b])) ++b;
+    size_t e = s.size();
+    while (e > b && std::iswspace(s[e - 1])) --e;
+    return s.substr(b, e - b);
+}
+
+std::string WideToUtf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (len <= 0) return {};
+    std::string out(static_cast<size_t>(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+std::wstring Utf8ToWide(const std::string& u8) {
+    if (u8.empty()) return {};
+    int len = MultiByteToWideChar(CP_UTF8, 0, u8.c_str(), static_cast<int>(u8.size()), nullptr, 0);
+    if (len <= 0) return {};
+    std::wstring out(static_cast<size_t>(len), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, u8.c_str(), static_cast<int>(u8.size()), out.data(), len);
+    return out;
+}
+
+bool EndsWithW(const std::wstring& s, const wchar_t* suffix) {
+    if (!suffix) return false;
+    const size_t slen = wcslen(suffix);
+    return s.size() >= slen && s.compare(s.size() - slen, slen, suffix) == 0;
+}
+
+bool ReadFileUtf8(const std::wstring& path, std::string& out) {
+    out.clear();
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz{};
+    if (!GetFileSizeEx(h, &sz) || sz.QuadPart < 0 || sz.QuadPart > 4 * 1024 * 1024) {
+        CloseHandle(h);
+        return false;
+    }
+    out.resize(static_cast<size_t>(sz.QuadPart));
+    if (!out.empty()) {
+        DWORD rd = 0;
+        if (!ReadFile(h, out.data(), static_cast<DWORD>(out.size()), &rd, nullptr) || rd != out.size()) {
+            CloseHandle(h);
+            out.clear();
+            return false;
+        }
+    }
+    CloseHandle(h);
+    return true;
+}
+
+bool WriteFileUtf8Atomic(const std::wstring& path, const std::string& data) {
+    if (path.empty()) return false;
+    size_t sl = path.find_last_of(L"\\/");
+    if (sl != std::wstring::npos) {
+        CreateDirectoryW(path.substr(0, sl).c_str(), nullptr);
+    }
+
+    wchar_t tmpSuffix[64]{};
+    swprintf_s(tmpSuffix, L".tmp.%lu.%lu", GetCurrentProcessId(), GetCurrentThreadId());
+    const std::wstring tmpPath = path + tmpSuffix;
+
+    auto writeDirect = [&](const std::wstring& target) -> bool {
+        HANDLE h = CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        DWORD wr = 0;
+        const BOOL ok = data.empty() ? TRUE : WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &wr, nullptr);
+        CloseHandle(h);
+        return ok && wr == data.size();
+    };
+
+    if (writeDirect(tmpPath)) {
+        if (MoveFileExW(tmpPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            return true;
+        }
+        DeleteFileW(tmpPath.c_str());
+    }
+    return writeDirect(path);
+}
+
+// ============================================================================
+// Subword Character Classification (Unicode-aware, UTF-16 surrogate safe)
+// ============================================================================
+enum class SubwordCharKind : uint8_t {
+    Newline,
+    Space,
+    Upper,
+    Lower,
+    Digit,
+    Hangul,
+    Kana,
+    CjkIdeograph,
+    OtherLetter,
+    Punct,
+};
+
+struct DecodedCp {
+    char32_t        cp;
+    size_t          utf16Start;
+    size_t          utf16End;
+    SubwordCharKind kind;
+};
+
+SubwordCharKind ClassifyCodePoint(char32_t cp) noexcept {
+    if (cp == U'\r' || cp == U'\n' || cp == 0x2028u || cp == 0x2029u) {
+        return SubwordCharKind::Newline;
+    }
+    if (cp == U' ' || cp == U'\t' || cp == U'\v' || cp == U'\f' ||
+        cp == 0x00A0u || cp == 0x3000u || (cp >= 0x2000u && cp <= 0x200Au)) {
+        return SubwordCharKind::Space;
+    }
+    if (cp >= U'0' && cp <= U'9') {
+        return SubwordCharKind::Digit;
+    }
+    if (cp >= U'A' && cp <= U'Z') {
+        return SubwordCharKind::Upper;
+    }
+    if (cp >= U'a' && cp <= U'z') {
+        return SubwordCharKind::Lower;
+    }
+    // Hangul Syllables + Jamo + Compatibility Jamo
+    if ((cp >= 0xAC00u && cp <= 0xD7A3u) ||
+        (cp >= 0x1100u && cp <= 0x11FFu) ||
+        (cp >= 0x3130u && cp <= 0x318Fu) ||
+        (cp >= 0xA960u && cp <= 0xA97Fu) ||
+        (cp >= 0xD7B0u && cp <= 0xD7FFu)) {
+        return SubwordCharKind::Hangul;
+    }
+    // Hiragana & Katakana
+    if ((cp >= 0x3040u && cp <= 0x309Fu) ||
+        (cp >= 0x30A0u && cp <= 0x30FFu) ||
+        (cp >= 0x31F0u && cp <= 0x31FFu) ||
+        (cp >= 0xFF66u && cp <= 0xFF9Fu)) {
+        return SubwordCharKind::Kana;
+    }
+    // CJK Unified Ideographs
+    if ((cp >= 0x3400u && cp <= 0x4DBFu) ||
+        (cp >= 0x4E00u && cp <= 0x9FFFu) ||
+        (cp >= 0xF900u && cp <= 0xFAFFu) ||
+        (cp >= 0x20000u && cp <= 0x2FA1Fu)) {
+        return SubwordCharKind::CjkIdeograph;
+    }
+    // Extended Latin / Greek / Cyrillic cased letters
+    if (cp < 0x10000u) {
+        const wchar_t wc = static_cast<wchar_t>(cp);
+        if (std::iswupper(wc)) return SubwordCharKind::Upper;
+        if (std::iswlower(wc)) return SubwordCharKind::Lower;
+        if (std::iswdigit(wc)) return SubwordCharKind::Digit;
+        if (std::iswalpha(wc)) return SubwordCharKind::OtherLetter;
+    }
+    return SubwordCharKind::Punct;
+}
+
+std::vector<DecodedCp> DecodeUtf16ToCodePoints(std::wstring_view text) {
+    std::vector<DecodedCp> out;
+    out.reserve(text.size());
+    size_t i = 0;
+    while (i < text.size()) {
+        const wchar_t w0 = text[i];
+        if (w0 >= 0xD800u && w0 <= 0xDBFFu && (i + 1u) < text.size()) {
+            const wchar_t w1 = text[i + 1u];
+            if (w1 >= 0xDC00u && w1 <= 0xDFFFu) {
+                const char32_t cp = 0x10000u +
+                    ((static_cast<char32_t>(w0 - 0xD800u) << 10) |
+                      static_cast<char32_t>(w1 - 0xDC00u));
+                out.push_back(DecodedCp{ cp, i, i + 2u, ClassifyCodePoint(cp) });
+                i += 2u;
+                continue;
+            }
+        }
+        const char32_t cp = static_cast<char32_t>(w0);
+        out.push_back(DecodedCp{ cp, i, i + 1u, ClassifyCodePoint(cp) });
+        ++i;
+    }
+    return out;
+}
+
+// Finds the token run end (exclusive codepoint index) starting at `idx` moving right.
+size_t ConsumeSubwordTokenRight(const std::vector<DecodedCp>& cps, size_t idx) noexcept {
+    const size_t n = cps.size();
+    if (idx >= n) return n;
+
+    const SubwordCharKind k = cps[idx].kind;
+    if (k == SubwordCharKind::Newline) {
+        // Treat CRLF as a single newline unit
+        if (cps[idx].cp == U'\r' && (idx + 1u) < n && cps[idx + 1u].cp == U'\n') {
+            return idx + 2u;
+        }
+        return idx + 1u;
+    }
+    if (k == SubwordCharKind::Lower) {
+        size_t j = idx + 1u;
+        while (j < n && cps[j].kind == SubwordCharKind::Lower) ++j;
+        return j;
+    }
+    if (k == SubwordCharKind::Upper) {
+        size_t j = idx + 1u;
+        if (j < n && cps[j].kind == SubwordCharKind::Lower) {
+            // TitleCase word: "User" -> U + s, e, r
+            while (j < n && cps[j].kind == SubwordCharKind::Lower) ++j;
+            return j;
+        }
+        if (j < n && cps[j].kind == SubwordCharKind::Upper) {
+            // Acronym run: "XMLHttp" -> "XML" (stop before the Upper that precedes a Lower!)
+            // "IDName" -> "ID", "HTTP2" -> "HTTP", "USA" -> "USA"
+            while (j < n && cps[j].kind == SubwordCharKind::Upper) {
+                if ((j + 1u) < n && cps[j + 1u].kind == SubwordCharKind::Lower) {
+                    break;
+                }
+                ++j;
+            }
+            return j;
+        }
+        // Single uppercase letter followed by non-letter (e.g. "A_b" or "I ")
+        return j;
+    }
+    // Same-class run for Digit, Hangul, Kana, CjkIdeograph, OtherLetter, Punct, Space
+    size_t j = idx + 1u;
+    while (j < n && cps[j].kind == k) ++j;
+    return j;
+}
+
+// Finds the token run start (inclusive codepoint index) ending at `endIdx` (exclusive) moving left.
+size_t ConsumeSubwordTokenLeft(const std::vector<DecodedCp>& cps, size_t endIdx) noexcept {
+    if (endIdx == 0) return 0;
+    size_t last = endIdx - 1u;
+    const SubwordCharKind k = cps[last].kind;
+
+    if (k == SubwordCharKind::Newline) {
+        if (cps[last].cp == U'\n' && last > 0 && cps[last - 1u].cp == U'\r') {
+            return last - 1u;
+        }
+        return last;
+    }
+    if (k == SubwordCharKind::Lower) {
+        size_t j = last;
+        while (j > 0 && cps[j - 1u].kind == SubwordCharKind::Lower) --j;
+        // Include exactly ONE preceding Upper for TitleCase ("User" / "Http" / "Name")
+        if (j > 0 && cps[j - 1u].kind == SubwordCharKind::Upper) {
+            --j;
+        }
+        return j;
+    }
+    if (k == SubwordCharKind::Upper) {
+        size_t j = last;
+        while (j > 0 && cps[j - 1u].kind == SubwordCharKind::Upper) --j;
+        return j;
+    }
+    // Same-class run for Digit, Hangul, Kana, CjkIdeograph, OtherLetter, Punct, Space
+    size_t j = last;
+    while (j > 0 && cps[j - 1u].kind == k) --j;
+    return j;
+}
+
+} // namespace
+
+// ============================================================================
+// Complete 94-Entry macOS Option & Option+Shift Table
+// Verified 1:1 against macOS US keyboard layout (dead keys output direct 1-tap)
+// ============================================================================
+const std::vector<MacOptionShortcutDef>& GetAllMacOptionShortcuts() {
+    static const std::vector<MacOptionShortcutDef> kTable = {
+        // ---- Layer 1: Option + Key (47 entries) ----
+        // Row 0: Number / Top row (13)
+        { "opt_grave",     0x29, false, true,  0x0060u, L"`",  L"억음 부호(백틱 · 1타)",     L"Grave Accent (1-tap)",        0 },
+        { "opt_1",         0x02, false, false, 0x00A1u, L"1",  L"거꾸로 된 느낌표",          L"Inverted Exclamation Mark",   0 },
+        { "opt_2",         0x03, false, false, 0x2122u, L"2",  L"상표 기호 (TM)",            L"Trade Mark Sign",             0 },
+        { "opt_3",         0x04, false, false, 0x00A3u, L"3",  L"파운드 기호",               L"Pound Sign",                  0 },
+        { "opt_4",         0x05, false, false, 0x00A2u, L"4",  L"센트 기호",                 L"Cent Sign",                   0 },
+        { "opt_5",         0x06, false, false, 0x221Eu, L"5",  L"무한대 기호",               L"Infinity",                    0 },
+        { "opt_6",         0x07, false, false, 0x00A7u, L"6",  L"절(섹션) 기호",             L"Section Sign",                0 },
+        { "opt_7",         0x08, false, false, 0x00B6u, L"7",  L"문단 기호",                 L"Pilcrow Sign",                0 },
+        { "opt_8",         0x09, false, false, 0x2022u, L"8",  L"가운뎃점(불릿)",            L"Bullet",                      0 },
+        { "opt_9",         0x0A, false, false, 0x00AAu, L"9",  L"여성 서수 표지",            L"Feminine Ordinal Indicator",  0 },
+        { "opt_0",         0x0B, false, false, 0x00BAu, L"0",  L"남성 서수 표지",            L"Masculine Ordinal Indicator", 0 },
+        { "opt_minus",     0x0C, false, false, 0x2013u, L"-",  L"엔 대시 (En Dash)",         L"En Dash",                     0 },
+        { "opt_equal",     0x0D, false, false, 0x2260u, L"=",  L"같지 않음",                 L"Not Equal To",                0 },
+
+        // Row 1: QWERTY row (13)
+        { "opt_q",         0x10, false, false, 0x0153u, L"Q",  L"라틴 소문자 합자 oe",       L"Latin Small Ligature oe",     1 },
+        { "opt_w",         0x11, false, false, 0x2211u, L"W",  L"합계 기호 (시그마)",        L"N-Ary Summation",             1 },
+        { "opt_e",         0x12, false, true,  0x00B4u, L"E",  L"양음 부호 (1타)",           L"Acute Accent (1-tap)",        1 },
+        { "opt_r",         0x13, false, false, 0x00AEu, L"R",  L"등록 상표 기호",            L"Registered Sign",             1 },
+        { "opt_t",         0x14, false, false, 0x2020u, L"T",  L"칼표 (Dagger)",             L"Dagger",                      1 },
+        { "opt_y",         0x15, false, false, 0x00A5u, L"Y",  L"엔화 기호",                 L"Yen Sign",                    1 },
+        { "opt_u",         0x16, false, true,  0x00A8u, L"U",  L"분음 부호 · 움라우트 (1타)", L"Diaeresis (1-tap)",           1 },
+        { "opt_i",         0x17, false, true,  0x02C6u, L"I",  L"곡절 악센트 (1타)",         L"Circumflex Accent (1-tap)",   1 },
+        { "opt_o",         0x18, false, false, 0x00F8u, L"O",  L"사선 o (소문자)",           L"Latin Small Letter o Stroke", 1 },
+        { "opt_p",         0x19, false, false, 0x03C0u, L"P",  L"원주율 파이",               L"Greek Small Letter Pi",       1 },
+        { "opt_lbracket",  0x1A, false, false, 0x201Cu, L"[",  L"여는 큰따옴표",             L"Left Double Quotation Mark",  1 },
+        { "opt_rbracket",  0x1B, false, false, 0x2018u, L"]",  L"여는 작은따옴표",           L"Left Single Quotation Mark",  1 },
+        { "opt_backslash", 0x2B, false, false, 0x00ABu, L"\\", L"왼쪽 겹화살괄호",           L"Left Double Angle Quote",     1 },
+
+        // Row 2: ASDF row (11)
+        { "opt_a",         0x1E, false, false, 0x00E5u, L"A",  L"윗고리 소문자 a",           L"Latin Small a with Ring",     2 },
+        { "opt_s",         0x1F, false, false, 0x00DFu, L"S",  L"독일어 에스체트",           L"Latin Small Sharp s",         2 },
+        { "opt_d",         0x20, false, false, 0x2202u, L"D",  L"편미분 기호",               L"Partial Differential",        2 },
+        { "opt_f",         0x21, false, false, 0x0192u, L"F",  L"함수 기호 (f)",             L"Latin Small f with Hook",     2 },
+        { "opt_g",         0x22, false, false, 0x00A9u, L"G",  L"저작권 기호",               L"Copyright Sign",              2 },
+        { "opt_h",         0x23, false, false, 0x02D9u, L"H",  L"윗점 부호",                 L"Dot Above",                   2 },
+        { "opt_j",         0x24, false, false, 0x2206u, L"J",  L"증분 기호 (델타)",          L"Increment (Delta)",           2 },
+        { "opt_k",         0x25, false, false, 0x02DAu, L"K",  L"윗고리 부호",               L"Ring Above",                  2 },
+        { "opt_l",         0x26, false, false, 0x00ACu, L"L",  L"논리 부정 기호",            L"Not Sign",                    2 },
+        { "opt_semicolon", 0x27, false, false, 0x2026u, L";",  L"말줄임표",                  L"Horizontal Ellipsis",         2 },
+        { "opt_quote",     0x28, false, false, 0x00E6u, L"'",  L"라틴 소문자 합자 ae",       L"Latin Small Letter ae",       2 },
+
+        // Row 3: ZXCV row (10)
+        { "opt_z",         0x2C, false, false, 0x03A9u, L"Z",  L"오메가 기호",               L"Greek Capital Letter Omega",  3 },
+        { "opt_x",         0x2D, false, false, 0x2248u, L"X",  L"근사 기호",                 L"Almost Equal To",             3 },
+        { "opt_c",         0x2E, false, false, 0x00E7u, L"C",  L"세디유 소문자 c",           L"Latin Small c with Cedilla",  3 },
+        { "opt_v",         0x2F, false, false, 0x221Au, L"V",  L"제곱근 기호 (루트)",        L"Square Root",                 3 },
+        { "opt_b",         0x30, false, false, 0x222Bu, L"B",  L"적분 기호",                 L"Integral",                    3 },
+        { "opt_n",         0x31, false, true,  0x02DCu, L"N",  L"작은 물결표 (1타)",         L"Small Tilde (1-tap)",         3 },
+        { "opt_m",         0x32, false, false, 0x00B5u, L"M",  L"마이크로 기호",             L"Micro Sign",                  3 },
+        { "opt_comma",     0x33, false, false, 0x2264u, L",",  L"작거나 같음",               L"Less-Than or Equal To",       3 },
+        { "opt_period",    0x34, false, false, 0x2265u, L".",  L"크거나 같음",               L"Greater-Than or Equal To",    3 },
+        { "opt_slash",     0x35, false, false, 0x00F7u, L"/",  L"나눗셈 기호",               L"Division Sign",               3 },
+
+        // ---- Layer 2: Option + Shift + Key (47 entries) ----
+        // Row 0: Number / Top row (13)
+        { "opt_shift_grave",     0x29, true, false, 0x0060u, L"`",  L"억음 부호(백틱)",           L"Grave Accent",                0 },
+        { "opt_shift_1",         0x02, true, false, 0x2044u, L"1",  L"분수 사선",                 L"Fraction Slash",              0 },
+        { "opt_shift_2",         0x03, true, false, 0x20ACu, L"2",  L"유로화 기호",               L"Euro Sign",                   0 },
+        { "opt_shift_3",         0x04, true, false, 0x2039u, L"3",  L"왼쪽 홑화살괄호",           L"Single Left Angle Quote",     0 },
+        { "opt_shift_4",         0x05, true, false, 0x203Au, L"4",  L"오른쪽 홑화살괄호",         L"Single Right Angle Quote",    0 },
+        { "opt_shift_5",         0x06, true, false, 0xFB01u, L"5",  L"라틴 합자 fi",              L"Latin Small Ligature fi",     0 },
+        { "opt_shift_6",         0x07, true, false, 0xFB02u, L"6",  L"라틴 합자 fl",              L"Latin Small Ligature fl",     0 },
+        { "opt_shift_7",         0x08, true, false, 0x2021u, L"7",  L"이중 칼표",                 L"Double Dagger",               0 },
+        { "opt_shift_8",         0x09, true, false, 0x00B0u, L"8",  L"도 기호 (각도/온도)",       L"Degree Sign",                 0 },
+        { "opt_shift_9",         0x0A, true, false, 0x00B7u, L"9",  L"가운뎃점 (Middle Dot)",     L"Middle Dot",                  0 },
+        { "opt_shift_0",         0x0B, true, false, 0x201Au, L"0",  L"아래 작은따옴표",           L"Single Low-9 Quotation Mark", 0 },
+        { "opt_shift_minus",     0x0C, true, false, 0x2014u, L"-",  L"엠 대시 (Em Dash)",         L"Em Dash",                     0 },
+        { "opt_shift_equal",     0x0D, true, false, 0x00B1u, L"=",  L"플러스마이너스",            L"Plus-Minus Sign",             0 },
+
+        // Row 1: QWERTY row (13)
+        { "opt_shift_q",         0x10, true, false, 0x0152u, L"Q",  L"라틴 대문자 합자 OE",       L"Latin Capital Ligature OE",   1 },
+        { "opt_shift_w",         0x11, true, false, 0x201Eu, L"W",  L"아래 큰따옴표",             L"Double Low-9 Quotation Mark", 1 },
+        { "opt_shift_e",         0x12, true, false, 0x00B4u, L"E",  L"양음 부호",                 L"Acute Accent",                1 },
+        { "opt_shift_r",         0x13, true, false, 0x2030u, L"R",  L"퍼밀 기호 (천분율)",        L"Per Mille Sign",              1 },
+        { "opt_shift_t",         0x14, true, false, 0x02C7u, L"T",  L"하체크 부호 (Caron)",       L"Caron",                       1 },
+        { "opt_shift_y",         0x15, true, false, 0x00C1u, L"Y",  L"양음 대문자 A",             L"Latin Capital A with Acute",  1 },
+        { "opt_shift_u",         0x16, true, false, 0x00A8u, L"U",  L"분음 부호 (움라우트)",      L"Diaeresis",                   1 },
+        { "opt_shift_i",         0x17, true, false, 0x02C6u, L"I",  L"곡절 악센트",               L"Circumflex Accent",           1 },
+        { "opt_shift_o",         0x18, true, false, 0x00D8u, L"O",  L"사선 O (대문자)",           L"Latin Capital O with Stroke", 1 },
+        { "opt_shift_p",         0x19, true, false, 0x220Fu, L"P",  L"곱셈 기호 (파이)",          L"N-Ary Product",               1 },
+        { "opt_shift_lbracket",  0x1A, true, false, 0x201Du, L"[",  L"닫는 큰따옴표",             L"Right Double Quotation Mark", 1 },
+        { "opt_shift_rbracket",  0x1B, true, false, 0x2019u, L"]",  L"닫는 작은따옴표",           L"Right Single Quotation Mark", 1 },
+        { "opt_shift_backslash", 0x2B, true, false, 0x00BBu, L"\\", L"오른쪽 겹화살괄호",         L"Right Double Angle Quote",    1 },
+
+        // Row 2: ASDF row (11)
+        { "opt_shift_a",         0x1E, true, false, 0x00C5u, L"A",  L"윗고리 대문자 A",           L"Latin Capital A with Ring",   2 },
+        { "opt_shift_s",         0x1F, true, false, 0x00CDu, L"S",  L"양음 대문자 I",             L"Latin Capital I with Acute",  2 },
+        { "opt_shift_d",         0x20, true, false, 0x00CEu, L"D",  L"곡절 대문자 I",             L"Latin Capital I Circumflex",  2 },
+        { "opt_shift_f",         0x21, true, false, 0x00CFu, L"F",  L"분음 대문자 I",             L"Latin Capital I Diaeresis",   2 },
+        { "opt_shift_g",         0x22, true, false, 0x02DDu, L"G",  L"이중 양음 부호",            L"Double Acute Accent",         2 },
+        { "opt_shift_h",         0x23, true, false, 0x00D3u, L"H",  L"양음 대문자 O",             L"Latin Capital O with Acute",  2 },
+        { "opt_shift_j",         0x24, true, false, 0x00D4u, L"J",  L"곡절 대문자 O",             L"Latin Capital O Circumflex",  2 },
+        { "opt_shift_k",         0x25, true, false, 0xF8FFu, L"K",  L"애플 로고",                 L"Apple Logo",                  2 },
+        { "opt_shift_l",         0x26, true, false, 0x00D2u, L"L",  L"억음 대문자 O",             L"Latin Capital O with Grave",  2 },
+        { "opt_shift_semicolon", 0x27, true, false, 0x00DAu, L";",  L"양음 대문자 U",             L"Latin Capital U with Acute",  2 },
+        { "opt_shift_quote",     0x28, true, false, 0x00C6u, L"'",  L"라틴 대문자 합자 AE",       L"Latin Capital Letter AE",     2 },
+
+        // Row 3: ZXCV row (10)
+        { "opt_shift_z",         0x2C, true, false, 0x00B8u, L"Z",  L"세디유 부호",               L"Cedilla",                     3 },
+        { "opt_shift_x",         0x2D, true, false, 0x02DBu, L"X",  L"오고네크 부호",             L"Ogonek",                      3 },
+        { "opt_shift_c",         0x2E, true, false, 0x00C7u, L"C",  L"세디유 대문자 C",           L"Latin Capital C with Cedilla",3 },
+        { "opt_shift_v",         0x2F, true, false, 0x25CAu, L"V",  L"마름모 기호 (Lozenge)",     L"Lozenge",                     3 },
+        { "opt_shift_b",         0x30, true, false, 0x0131u, L"B",  L"점 없는 소문자 i",          L"Latin Small Dotless i",       3 },
+        { "opt_shift_n",         0x31, true, false, 0x02DCu, L"N",  L"작은 물결표",               L"Small Tilde",                 3 },
+        { "opt_shift_m",         0x32, true, false, 0x00C2u, L"M",  L"곡절 대문자 A",             L"Latin Capital A Circumflex",  3 },
+        { "opt_shift_comma",     0x33, true, false, 0x00AFu, L",",  L"장음 부호 (Macron)",        L"Macron",                      3 },
+        { "opt_shift_period",    0x34, true, false, 0x02D8u, L".",  L"단음 부호 (Breve)",         L"Breve",                       3 },
+        { "opt_shift_slash",     0x35, true, false, 0x00BFu, L"/",  L"거꾸로 된 물음표",          L"Inverted Question Mark",      3 },
+    };
+    return kTable;
+}
+
+const MacOptionShortcutDef* FindMacOptionShortcutByScan(uint16_t scanCode, bool shift) noexcept {
+    const auto& tbl = GetAllMacOptionShortcuts();
+    for (const auto& def : tbl) {
+        if (def.scanCode == scanCode && def.shift == shift) {
+            return &def;
+        }
+    }
+    return nullptr;
+}
+
+const MacOptionShortcutDef* FindMacOptionShortcutById(const char* id) noexcept {
+    if (!id || !*id) return nullptr;
+    const auto& tbl = GetAllMacOptionShortcuts();
+    for (const auto& def : tbl) {
+        if (_stricmp(def.id, id) == 0) {
+            return &def;
+        }
+    }
+    return nullptr;
+}
+
+const MacOptionShortcutDef* FindMacOptionShortcutByIdW(const std::wstring& id) noexcept {
+    std::string a = ToLowerA(WideToUtf8(TrimW(id)));
+    return FindMacOptionShortcutById(a.c_str());
+}
+
+// ============================================================================
+// MacInputSettings Member Helpers
+// ============================================================================
+bool MacInputSettings::IsShortcutEnabled(const char* id) const {
+    if (!id || !*id) return false;
+    const std::string key = ToLowerA(id);
+    return !std::binary_search(disabledShortcutIds.begin(), disabledShortcutIds.end(), key);
+}
+
+void MacInputSettings::SetShortcutEnabled(const char* id, bool enabled) {
+    if (!id || !*id) return;
+    const std::string key = ToLowerA(id);
+    auto it = std::lower_bound(disabledShortcutIds.begin(), disabledShortcutIds.end(), key);
+    if (enabled) {
+        if (it != disabledShortcutIds.end() && *it == key) {
+            disabledShortcutIds.erase(it);
+        }
+    } else {
+        if (it == disabledShortcutIds.end() || *it != key) {
+            disabledShortcutIds.insert(it, key);
+        }
+    }
+}
+
+void MacInputSettings::SetAllShortcutsEnabled(bool enabled) {
+    disabledShortcutIds.clear();
+    if (!enabled) {
+        const auto& tbl = GetAllMacOptionShortcuts();
+        disabledShortcutIds.reserve(tbl.size());
+        for (const auto& def : tbl) {
+            disabledShortcutIds.push_back(ToLowerA(def.id));
+        }
+        std::sort(disabledShortcutIds.begin(), disabledShortcutIds.end());
+        disabledShortcutIds.erase(
+            std::unique(disabledShortcutIds.begin(), disabledShortcutIds.end()),
+            disabledShortcutIds.end());
+    }
+}
+
+size_t MacInputSettings::EnabledShortcutCount() const {
+    const auto& tbl = GetAllMacOptionShortcuts();
+    size_t count = 0;
+    for (const auto& def : tbl) {
+        if (IsShortcutEnabled(def.id)) ++count;
+    }
+    return count;
+}
+
+bool MacInputSettings::IsSpecialCharsAppExcluded(const std::wstring& procNameLower) const {
+    if (procNameLower.empty()) return false;
+    const std::wstring norm = NormalizeExcludedAppName(procNameLower);
+    for (const auto& ex : specialCharsExcludedApps) {
+        if (ex == procNameLower || ex == norm) return true;
+    }
+    return false;
+}
+
+bool MacInputSettings::IsSubwordAppExcluded(const std::wstring& procNameLower) const {
+    if (procNameLower.empty()) return false;
+    const std::wstring norm = NormalizeExcludedAppName(procNameLower);
+    for (const auto& ex : subwordExcludedApps) {
+        if (ex == procNameLower || ex == norm) return true;
+    }
+    return false;
+}
+
+bool MacInputSettings::AddExcludedApp(bool forSubword, const std::wstring& appName) {
+    const std::wstring norm = NormalizeExcludedAppName(appName);
+    if (norm.empty()) return false;
+    auto& vec = forSubword ? subwordExcludedApps : specialCharsExcludedApps;
+    if (std::find(vec.begin(), vec.end(), norm) != vec.end()) {
+        return false;
+    }
+    vec.push_back(norm);
+    std::sort(vec.begin(), vec.end());
+    return true;
+}
+
+bool MacInputSettings::RemoveExcludedApp(bool forSubword, const std::wstring& appName) {
+    const std::wstring norm = NormalizeExcludedAppName(appName);
+    if (norm.empty()) return false;
+    auto& vec = forSubword ? subwordExcludedApps : specialCharsExcludedApps;
+    auto it = std::find(vec.begin(), vec.end(), norm);
+    if (it == vec.end()) return false;
+    vec.erase(it);
+    return true;
+}
+
+// ============================================================================
+// Keyboard Detection & Trigger Key Helpers
+// ============================================================================
+bool IsKorean103106Keyboard() noexcept {
+    // Win32 GetKeyboardType(0)==8 is Korean keyboard; subtype 6 is PC/AT 103/106-Key (kbd103.dll).
+    // Subtypes 3/4/5 are 101-key Korean Type 1/2/3.
+    const int kbType = GetKeyboardType(0);
+    const int kbSub  = GetKeyboardType(1);
+    if (kbType == 8) {
+        if (kbSub == 6) return true;
+        if (kbSub == 3 || kbSub == 4 || kbSub == 5) return false;
+    }
+
+    // Registry check for USB HID hardware keyboard layout override (Windows 10/11).
+    const wchar_t* kReg = L"SYSTEM\\CurrentControlSet\\Services\\i8042prt\\Parameters";
+    DWORD ovType = 0, ovSub = 0;
+    DWORD sz = sizeof(DWORD);
+    const bool hasType = (RegGetValueW(HKEY_LOCAL_MACHINE, kReg, L"OverrideKeyboardType",
+                                       RRF_RT_REG_DWORD, nullptr, &ovType, &sz) == ERROR_SUCCESS);
+    sz = sizeof(DWORD);
+    const bool hasSub  = (RegGetValueW(HKEY_LOCAL_MACHINE, kReg, L"OverrideKeyboardSubtype",
+                                       RRF_RT_REG_DWORD, nullptr, &ovSub, &sz) == ERROR_SUCCESS);
+    if (hasType && ovType == 8) {
+        if (hasSub && ovSub == 6) return true;
+        if (hasSub && (ovSub == 3 || ovSub == 4 || ovSub == 5)) return false;
+    }
+
+    wchar_t layerKor[64]{};
+    DWORD lsz = sizeof(layerKor);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, kReg, L"LayerDriver KOR",
+                     RRF_RT_REG_SZ, nullptr, layerKor, &lsz) == ERROR_SUCCESS) {
+        if (_wcsicmp(layerKor, L"kbd103.dll") == 0) {
+            HKL layouts[16]{};
+            const int n = GetKeyboardLayoutList(16, layouts);
+            for (int i = 0; i < n; ++i) {
+                if (PRIMARYLANGID(LOWORD(reinterpret_cast<uintptr_t>(layouts[i]))) == LANG_KOREAN) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+MacInputTriggerKey ResolveEffectiveTriggerKey(MacInputTriggerKey configured, bool isKorean103106) noexcept {
+    if (configured == MacInputTriggerKey::Auto) {
+        return isKorean103106 ? MacInputTriggerKey::LeftAlt : MacInputTriggerKey::BothAlt;
+    }
+    return configured;
+}
+
+const wchar_t* MacInputTriggerKeyToIniKey(MacInputTriggerKey key) noexcept {
+    switch (key) {
+        case MacInputTriggerKey::Auto:      return L"auto";
+        case MacInputTriggerKey::LeftAlt:   return L"lalt";
+        case MacInputTriggerKey::RightAlt:  return L"ralt";
+        case MacInputTriggerKey::BothAlt:   return L"bothalt";
+        case MacInputTriggerKey::RightCtrl: return L"rctrl";
+        case MacInputTriggerKey::CtrlAlt:   return L"ctrlalt";
+        default:                            return L"auto";
+    }
+}
+
+bool ParseMacInputTriggerKey(const std::wstring& raw, MacInputTriggerKey& outKey) noexcept {
+    const std::wstring v = ToLowerW(TrimW(raw));
+    if (v == L"auto" || v == L"default") {
+        outKey = MacInputTriggerKey::Auto;
+        return true;
+    }
+    if (v == L"lalt" || v == L"leftalt" || v == L"left_alt" || v == L"left-alt") {
+        outKey = MacInputTriggerKey::LeftAlt;
+        return true;
+    }
+    if (v == L"ralt" || v == L"rightalt" || v == L"right_alt" || v == L"right-alt" || v == L"altgr") {
+        outKey = MacInputTriggerKey::RightAlt;
+        return true;
+    }
+    if (v == L"bothalt" || v == L"both_alt" || v == L"both-alt" || v == L"alt" || v == L"both") {
+        outKey = MacInputTriggerKey::BothAlt;
+        return true;
+    }
+    if (v == L"rctrl" || v == L"rightctrl" || v == L"right_ctrl" || v == L"right-ctrl") {
+        outKey = MacInputTriggerKey::RightCtrl;
+        return true;
+    }
+    if (v == L"ctrlalt" || v == L"ctrl_alt" || v == L"ctrl-alt" || v == L"ctrl+alt") {
+        outKey = MacInputTriggerKey::CtrlAlt;
+        return true;
+    }
+    return false;
+}
+
+std::wstring MacInputTriggerKeyToDisplayName(MacInputTriggerKey key, bool isKorean103106) {
+    switch (key) {
+        case MacInputTriggerKey::Auto:
+            return i18n::Tr(isKorean103106 ? "macinput.trigger.auto_kr106" : "macinput.trigger.auto_std");
+        case MacInputTriggerKey::LeftAlt:   return i18n::Tr("macinput.trigger.lalt");
+        case MacInputTriggerKey::RightAlt:  return i18n::Tr("macinput.trigger.ralt");
+        case MacInputTriggerKey::BothAlt:   return i18n::Tr("macinput.trigger.bothalt");
+        case MacInputTriggerKey::RightCtrl: return i18n::Tr("macinput.trigger.rctrl");
+        case MacInputTriggerKey::CtrlAlt:   return i18n::Tr("macinput.trigger.ctrlalt");
+        default:                            return i18n::Tr("macinput.trigger.auto_std");
+    }
+}
+
+std::wstring MacInputTriggerKeyShortLabel(MacInputTriggerKey effectiveKey) {
+    switch (effectiveKey) {
+        case MacInputTriggerKey::LeftAlt:   return L"LAlt";
+        case MacInputTriggerKey::RightAlt:  return L"RAlt";
+        case MacInputTriggerKey::BothAlt:   return L"Alt";
+        case MacInputTriggerKey::RightCtrl: return L"RCtrl";
+        case MacInputTriggerKey::CtrlAlt:   return L"Ctrl+Alt";
+        default:                            return L"Alt";
+    }
+}
+
+const wchar_t* MacSubwordFallbackModeToIniKey(MacSubwordFallbackMode mode) noexcept {
+    switch (mode) {
+        case MacSubwordFallbackMode::FallbackCtrlWord:    return L"ctrl";
+        case MacSubwordFallbackMode::PassthroughOriginal: return L"passthrough";
+        default:                                          return L"ctrl";
+    }
+}
+
+bool ParseMacSubwordFallbackMode(const std::wstring& raw, MacSubwordFallbackMode& outMode) noexcept {
+    const std::wstring v = ToLowerW(TrimW(raw));
+    if (v == L"ctrl" || v == L"fallback" || v == L"ctrlword" || v == L"ctrl_word") {
+        outMode = MacSubwordFallbackMode::FallbackCtrlWord;
+        return true;
+    }
+    if (v == L"passthrough" || v == L"original" || v == L"raw" || v == L"none") {
+        outMode = MacSubwordFallbackMode::PassthroughOriginal;
+        return true;
+    }
+    return false;
+}
+
+std::wstring MacSubwordFallbackModeToDisplayName(MacSubwordFallbackMode mode) {
+    return i18n::Tr(mode == MacSubwordFallbackMode::PassthroughOriginal
+        ? "macinput.fallback.passthrough"
+        : "macinput.fallback.ctrl");
+}
+
+std::wstring NormalizeExcludedAppName(const std::wstring& raw) {
+    std::wstring s = TrimW(raw);
+    while (!s.empty() && (s.front() == L'"' || s.front() == L'\'')) s.erase(s.begin());
+    while (!s.empty() && (s.back() == L'"' || s.back() == L'\'')) s.pop_back();
+    s = TrimW(s);
+    if (s.empty()) return {};
+
+    size_t slash = s.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) {
+        s = s.substr(slash + 1u);
+    }
+    s = TrimW(s);
+    if (s.empty()) return {};
+
+    s = ToLowerW(s);
+    if (s.find(L'.') == std::wstring::npos) {
+        s += L".exe";
+    }
+    return s;
+}
+
+// ============================================================================
+// Persistence (UTF-8 mac_input.ini, dual-location mirror)
+// ============================================================================
+static std::wstring GetUserMacInputConfigPath() {
+    return GetSaeotUserDataDir() + L"\\mac_input.ini";
+}
+
+static std::wstring GetSystemMacInputConfigPath() {
+    return GetSaeotDataDir() + L"\\mac_input.ini";
+}
+
+std::wstring GetDefaultMacInputConfigPath() {
+    const std::wstring userPath = GetUserMacInputConfigPath();
+    if (GetFileAttributesW(userPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return userPath;
+    }
+    const std::wstring sysPath = GetSystemMacInputConfigPath();
+    if (GetFileAttributesW(sysPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return sysPath;
+    }
+    return userPath;
+}
+
+static std::string SerializeMacInputSettingsUtf8(const MacInputSettings& s) {
+    std::wstring buf;
+    buf.reserve(1024);
+
+    buf += L"[SpecialChars]\r\n";
+    buf += L"Enabled=" + std::wstring(s.specialCharsEnabled ? L"1" : L"0") + L"\r\n";
+    buf += L"TriggerKey=" + std::wstring(MacInputTriggerKeyToIniKey(s.specialCharsTrigger)) + L"\r\n";
+    buf += L"ExcludedAppCount=" + std::to_wstring(s.specialCharsExcludedApps.size()) + L"\r\n";
+    for (size_t i = 0; i < s.specialCharsExcludedApps.size(); ++i) {
+        buf += L"ExcludedApp" + std::to_wstring(i) + L"=" + s.specialCharsExcludedApps[i] + L"\r\n";
+    }
+    buf += L"DisabledShortcutCount=" + std::to_wstring(s.disabledShortcutIds.size()) + L"\r\n";
+    for (size_t i = 0; i < s.disabledShortcutIds.size(); ++i) {
+        buf += L"DisabledShortcut" + std::to_wstring(i) + L"=" + Utf8ToWide(s.disabledShortcutIds[i]) + L"\r\n";
+    }
+
+    buf += L"\r\n[SubwordNav]\r\n";
+    buf += L"Enabled=" + std::wstring(s.subwordNavEnabled ? L"1" : L"0") + L"\r\n";
+    buf += L"TriggerKey=" + std::wstring(MacInputTriggerKeyToIniKey(s.subwordTrigger)) + L"\r\n";
+    buf += L"FallbackMode=" + std::wstring(MacSubwordFallbackModeToIniKey(s.subwordFallbackMode)) + L"\r\n";
+    buf += L"ExcludedAppCount=" + std::to_wstring(s.subwordExcludedApps.size()) + L"\r\n";
+    for (size_t i = 0; i < s.subwordExcludedApps.size(); ++i) {
+        buf += L"ExcludedApp" + std::to_wstring(i) + L"=" + s.subwordExcludedApps[i] + L"\r\n";
+    }
+
+    return WideToUtf8(buf);
+}
+
+static bool ParseMacInputSettingsUtf8(const std::string& raw, MacInputSettings& out) {
+    out = MacInputSettings{};
+    size_t start = 0;
+    if (raw.size() >= 3 &&
+        static_cast<uint8_t>(raw[0]) == 0xEF &&
+        static_cast<uint8_t>(raw[1]) == 0xBB &&
+        static_cast<uint8_t>(raw[2]) == 0xBF) {
+        start = 3;
+    }
+
+    const std::wstring text = Utf8ToWide(raw.substr(start));
+    std::wstring curSection;
+
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        size_t nl = text.find(L'\n', pos);
+        std::wstring line = (nl == std::wstring::npos) ? text.substr(pos) : text.substr(pos, nl - pos);
+        pos = (nl == std::wstring::npos) ? (text.size() + 1u) : (nl + 1u);
+
+        if (!line.empty() && line.back() == L'\r') line.pop_back();
+        line = TrimW(line);
+        if (line.empty() || line[0] == L';' || line[0] == L'#') continue;
+
+        if (line.front() == L'[' && line.back() == L']') {
+            curSection = TrimW(line.substr(1, line.size() - 2));
+            continue;
+        }
+
+        size_t eq = line.find(L'=');
+        if (eq == std::wstring::npos) continue;
+        const std::wstring key = TrimW(line.substr(0, eq));
+        const std::wstring val = TrimW(line.substr(eq + 1));
+
+        if (_wcsicmp(curSection.c_str(), L"SpecialChars") == 0) {
+            if (_wcsicmp(key.c_str(), L"Enabled") == 0) {
+                out.specialCharsEnabled = (val == L"1" || _wcsicmp(val.c_str(), L"true") == 0);
+            } else if (_wcsicmp(key.c_str(), L"TriggerKey") == 0) {
+                MacInputTriggerKey tk = MacInputTriggerKey::Auto;
+                if (ParseMacInputTriggerKey(val, tk)) {
+                    out.specialCharsTrigger = tk;
+                }
+            } else if (key.size() > 11 && _wcsnicmp(key.c_str(), L"ExcludedApp", 11) == 0 &&
+                       _wcsicmp(key.c_str(), L"ExcludedAppCount") != 0) {
+                out.AddExcludedApp(false, val);
+            } else if (key.size() > 16 && _wcsnicmp(key.c_str(), L"DisabledShortcut", 16) == 0 &&
+                       _wcsicmp(key.c_str(), L"DisabledShortcutCount") != 0) {
+                if (const auto* def = FindMacOptionShortcutByIdW(val)) {
+                    out.SetShortcutEnabled(def->id, false);
+                }
+            }
+        } else if (_wcsicmp(curSection.c_str(), L"SubwordNav") == 0) {
+            if (_wcsicmp(key.c_str(), L"Enabled") == 0) {
+                out.subwordNavEnabled = (val == L"1" || _wcsicmp(val.c_str(), L"true") == 0);
+            } else if (_wcsicmp(key.c_str(), L"TriggerKey") == 0) {
+                MacInputTriggerKey tk = MacInputTriggerKey::Auto;
+                if (ParseMacInputTriggerKey(val, tk)) {
+                    out.subwordTrigger = tk;
+                }
+            } else if (_wcsicmp(key.c_str(), L"FallbackMode") == 0) {
+                MacSubwordFallbackMode fb = MacSubwordFallbackMode::FallbackCtrlWord;
+                if (ParseMacSubwordFallbackMode(val, fb)) {
+                    out.subwordFallbackMode = fb;
+                }
+            } else if (key.size() > 11 && _wcsnicmp(key.c_str(), L"ExcludedApp", 11) == 0 &&
+                       _wcsicmp(key.c_str(), L"ExcludedAppCount") != 0) {
+                out.AddExcludedApp(true, val);
+            }
+        }
+    }
+    return true;
+}
+
+bool LoadMacInputSettingsFromPath(const std::wstring& iniPath, MacInputSettings& outSettings) {
+    outSettings = MacInputSettings{};
+    std::string raw;
+    if (!ReadFileUtf8(iniPath, raw)) {
+        return false;
+    }
+    return ParseMacInputSettingsUtf8(raw, outSettings);
+}
+
+bool SaveMacInputSettingsToPath(const std::wstring& iniPath, const MacInputSettings& settings) {
+    const std::string data = SerializeMacInputSettingsUtf8(settings);
+    return WriteFileUtf8Atomic(iniPath, data);
+}
+
+bool LoadMacInputSettings(MacInputSettings& outSettings) {
+    ScopedNamedMutex lock(kMutexConfigIniName, 5000);
+    return LoadMacInputSettingsFromPath(GetDefaultMacInputConfigPath(), outSettings);
+}
+
+bool SaveMacInputSettings(const MacInputSettings& settings) {
+    ScopedNamedMutex lock(kMutexConfigIniName, 5000);
+    const std::string data = SerializeMacInputSettingsUtf8(settings);
+    const bool okUser = WriteFileUtf8Atomic(GetUserMacInputConfigPath(), data);
+    const bool okSys  = WriteFileUtf8Atomic(GetSystemMacInputConfigPath(), data);
+    return okUser || okSys;
+}
+
+// ============================================================================
+// Pure Subword (CamelCase + Acronym + Digit + Whitespace + Symbol + CJK) Engine
+// ============================================================================
+size_t ComputeSubwordBoundary(std::wstring_view text, size_t caretPos, bool moveRight) noexcept {
+    if (text.empty()) return 0;
+    if (caretPos > text.size()) caretPos = text.size();
+
+    const std::vector<DecodedCp> cps = DecodeUtf16ToCodePoints(text);
+    const size_t n = cps.size();
+    if (n == 0) return 0;
+
+    // Map UTF-16 caretPos to code point index (never splitting a surrogate pair).
+    size_t cpIdx = n;
+    for (size_t i = 0; i < n; ++i) {
+        if (caretPos <= cps[i].utf16Start) {
+            cpIdx = i;
+            break;
+        }
+        if (caretPos < cps[i].utf16End) {
+            // Caret landed inside a surrogate pair: align cleanly to the edge in travel direction.
+            cpIdx = moveRight ? i : (i + 1u);
+            break;
+        }
+    }
+
+    if (moveRight) {
+        if (cpIdx >= n) return text.size();
+        // If caret is on a newline, step across that newline only.
+        if (cps[cpIdx].kind == SubwordCharKind::Newline) {
+            const size_t nextCp = ConsumeSubwordTokenRight(cps, cpIdx);
+            return (nextCp < n) ? cps[nextCp].utf16Start : text.size();
+        }
+        // macOS-style Option+Right feel: skip any inline horizontal spaces immediately ahead
+        // (stopping before newlines), then consume one subword token (CamelCase/acronym/digit/punct/CJK).
+        size_t p = cpIdx;
+        while (p < n && cps[p].kind == SubwordCharKind::Space) ++p;
+        if (p >= n) return text.size();
+        if (cps[p].kind == SubwordCharKind::Newline) {
+            // Leading spaces up to end of line: stop before newline if we advanced across spaces,
+            // otherwise consume the newline.
+            return (p > cpIdx) ? cps[p].utf16Start : cps[ConsumeSubwordTokenRight(cps, p) - 1u].utf16End;
+        }
+        const size_t nextCp = ConsumeSubwordTokenRight(cps, p);
+        return (nextCp < n) ? cps[nextCp].utf16Start : text.size();
+    } else {
+        if (cpIdx == 0) return 0;
+        // If immediately preceded by a newline, step across that newline only.
+        if (cps[cpIdx - 1u].kind == SubwordCharKind::Newline) {
+            const size_t prevCp = ConsumeSubwordTokenLeft(cps, cpIdx);
+            return cps[prevCp].utf16Start;
+        }
+        // macOS-style Option+Left feel: skip any inline horizontal spaces immediately behind
+        // (stopping at newlines), then consume one subword token leftward.
+        size_t p = cpIdx;
+        while (p > 0 && cps[p - 1u].kind == SubwordCharKind::Space) --p;
+        if (p == 0) return 0;
+        if (cps[p - 1u].kind == SubwordCharKind::Newline) {
+            return (p < cpIdx) ? cps[p].utf16Start : cps[ConsumeSubwordTokenLeft(cps, p)].utf16Start;
+        }
+        const size_t prevCp = ConsumeSubwordTokenLeft(cps, p);
+        return cps[prevCp].utf16Start;
+    }
+}
+
+// ============================================================================
+// Anti-Cheat & Protected Game Detection for WH_KEYBOARD_LL Safety
+// ============================================================================
+bool IsActiveAntiCheatRuntimeProcessName(const std::wstring& procNameLower) {
+    if (procNameLower.empty()) return false;
+    // vgtray.exe is Riot's persistent boot-time notification tray icon that stays idle
+    // even when no game is running; we still bypass it when focused, but do NOT globally
+    // kill macOS keyboard input in Notepad/Chrome solely because vgtray.exe sits in the tray.
+    if (procNameLower == L"vgtray.exe") {
+        return false;
+    }
+    return IsAntiCheatProcessName(procNameLower);
+}
+
+bool IsGameOrAntiCheatProcess(const std::wstring& procNameLower, const std::wstring& fullExePath) {
+    if (IsAntiCheatProcessName(procNameLower)) {
+        return true;
+    }
+    if (!fullExePath.empty() && IsAntiCheatProtectedImagePath(fullExePath)) {
+        return true;
+    }
+
+    // Unreal Engine / common shipping game binary suffixes
+    if (EndsWithW(procNameLower, L"-win64-shipping.exe") ||
+        EndsWithW(procNameLower, L"-win32-shipping.exe") ||
+        EndsWithW(procNameLower, L"-win64-test.exe") ||
+        EndsWithW(procNameLower, L"gamelauncher.exe")) {
+        return true;
+    }
+
+    if (!fullExePath.empty()) {
+        std::wstring pathLower = ToLowerW(fullExePath);
+        for (wchar_t& ch : pathLower) {
+            if (ch == L'/') ch = L'\\';
+        }
+        static const wchar_t* kGameDirMarkers[] = {
+            L"\\steamapps\\common\\",
+            L"\\riot games\\",
+            L"\\epic games\\",
+            L"\\ubisoft game launcher\\games\\",
+            L"\\ea games\\",
+            L"\\xboxgames\\",
+            L"\\nexon\\",
+            L"\\krafton\\",
+            L"\\pearlabyss\\",
+            L"\\smilegate\\",
+            L"\\ncsoft\\",
+            L"\\hoyoverse\\",
+            L"\\mihoyo\\",
+            L"\\kuro games\\",
+        };
+        for (const wchar_t* marker : kGameDirMarkers) {
+            if (pathLower.find(marker) != std::wstring::npos) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool IsAnyActiveAntiCheatOrGameRunning(std::wstring* outMatchedProc) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+
+    bool found = false;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID <= 4) continue;
+            const std::wstring nameLower = ToLowerW(pe.szExeFile);
+            // Idle Vanguard notification tray icon runs 24/7 at boot even when no game is running;
+            // still bypassed if focused, but never globally disables macOS input across Notepad/Chrome.
+            if (nameLower == L"vgtray.exe") {
+                continue;
+            }
+            if (IsActiveAntiCheatRuntimeProcessName(nameLower)) {
+                if (outMatchedProc) *outMatchedProc = nameLower;
+                found = true;
+                break;
+            }
+            if (EndsWithW(nameLower, L"-win64-shipping.exe") ||
+                EndsWithW(nameLower, L"-win32-shipping.exe")) {
+                if (outMatchedProc) *outMatchedProc = nameLower;
+                found = true;
+                break;
+            }
+            // Check foreground-capable game processes inside protected game directories
+            // only if they are in an interactive user session to keep the scan ultra-fast.
+            DWORD sess = 0;
+            if (ProcessIdToSessionId(pe.th32ProcessID, &sess) && sess != 0) {
+                std::wstring fullPath;
+                if (GetProcessFullImagePath(pe.th32ProcessID, fullPath)) {
+                    if (IsAntiCheatProtectedImagePath(fullPath)) {
+                        if (outMatchedProc) *outMatchedProc = nameLower;
+                        found = true;
+                        break;
+                    }
+                }
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return found;
+}
+
+} // namespace saeot

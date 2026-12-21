@@ -41,6 +41,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         } else if (_wcsicmp(argv[i], L"--fontsub") == 0 || _wcsicmp(argv[i], L"--page=fontsub") == 0) {
             g_launchCfg.openPreview = true;
             g_launchCfg.initialPage = UiNavPage::FontSubstitution;
+        } else if (_wcsicmp(argv[i], L"--macinput") == 0 || _wcsicmp(argv[i], L"--page=macinput") == 0) {
+            g_launchCfg.openPreview = true;
+            g_launchCfg.initialPage = UiNavPage::MacInput;
         } else if (_wcsicmp(argv[i], L"--page=rendering") == 0) {
             g_launchCfg.openPreview = true;
             g_launchCfg.initialPage = UiNavPage::Rendering;
@@ -76,6 +79,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
             g_launchCfg.fontSubSubTab = 1;
         } else if (_wcsicmp(argv[i], L"--subtab=common") == 0 || _wcsicmp(argv[i], L"--subtab=other") == 0) {
             g_launchCfg.fontSubSubTab = 2;
+        } else if (_wcsicmp(argv[i], L"--subtab=chars") == 0) {
+            g_launchCfg.macInputSubTab = 0;
+        } else if (_wcsicmp(argv[i], L"--subtab=subword") == 0) {
+            g_launchCfg.macInputSubTab = 1;
         } else if (_wcsicmp(argv[i], L"--start-svc") == 0) {
             g_launchCfg.forceStartSvc = true;
         }

@@ -1,4 +1,5 @@
 #include "injector.h"
+#include "mac_input_engine.h"
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
 #include "../common/saeot_diag.h"
@@ -366,8 +367,15 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
 
     ULONGLONG lastReconcileTick = GetTickCount64();
     ULONGLONG lastDeltaTick     = lastReconcileTick;
+    ULONGLONG lastMacAcTick     = lastReconcileTick;
     bool wasActive = shared.IsRenderingActive();
     LONG lastSyncedGen = shared.Get()->generation;
+
+    svc::MacInputEngine macInputEngine;
+    auto isSaeotServiceEnabled = [&]() -> bool {
+        return shared.IsValid() && shared.Get()->enabled != 0 && shared.Get()->emergencyKill == 0;
+    };
+    macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
 
     while (!g_stopRequested.load()) {
         // True zero-CPU idle wait: wakes instantly on WinEvents, Windows messages, stop event, or config-sync event!
@@ -396,6 +404,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
 
         if (isKilled && wasActive) {
             LogMessage(L"Service", L"Emergency Kill Switch detected! Removing event hooks and restoring native Windows settings.");
+            macInputEngine.Stop();
             removeEventHooks();
             InterlockedExchange(&shared.Get()->cigProtectedProcesses, 0);
             if (interactiveDesktopMode) {
@@ -424,9 +433,11 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             BroadcastSystemFontRefresh();
             lastReconcileTick = GetTickCount64();
             lastDeltaTick     = lastReconcileTick;
+            macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
             wasActive = true;
         } else if (isActive && wasActive && (shared.Get()->generation != lastSyncedGen || syncEventSignaled)) {
             lastSyncedGen = shared.Get()->generation;
+            macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
             const uint32_t curTier = ComputeHanjaBoostTier(shared.Get()->config, shared.GetChromiumBoostMode());
             if (curTier != lastSyncedHanjaTier ||
                 (shared.Get()->config.ignoreEmbeddedBitmaps != 0 &&
@@ -440,6 +451,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
                 NativeRegistryGuard::ApplyLegacySystemFontSubstitutionFromDisk(true);
             }
         } else if (!isActive && wasActive) {
+            macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
             removeEventHooks();
             InterlockedExchange(&shared.Get()->cigProtectedProcesses, 0);
             if (interactiveDesktopMode) {
@@ -449,11 +461,18 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
                 DeactivateSaeotSymbolsFont();
             }
             wasActive = false;
+        } else if (shared.Get()->generation != lastSyncedGen || syncEventSignaled) {
+            lastSyncedGen = shared.Get()->generation;
+            macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
         }
 
         // Fast 500ms new-GUI-process delta sweep (catches fast-starting GUI apps spawned from CLI tools
         // like git/p4/pwsh as well as new browser/WebEngine/CEF children!) + 10s full reconciliation sweep
         ULONGLONG now = GetTickCount64();
+        if (now - lastMacAcTick >= 2000ULL) {
+            lastMacAcTick = now;
+            macInputEngine.PeriodicSafetyCheck(isSaeotServiceEnabled(), interactiveDesktopMode);
+        }
         if (isActive && (now - lastReconcileTick >= 10000ULL)) {
             lastReconcileTick = now;
             lastDeltaTick     = now;
@@ -468,6 +487,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         }
     }
 
+    macInputEngine.Stop();
     removeEventHooks();
     if (hShutdownWnd) {
         DestroyWindow(hShutdownWnd);

@@ -243,7 +243,8 @@ void DeleteRegistrySubtreeView(HKEY root, const wchar_t* subKey, REGSAM wowFlag)
 bool IsPreservedUserSettingsFileName(const wchar_t* fileName) noexcept {
     if (!fileName) return false;
     return _wcsicmp(fileName, L"saeot.ini") == 0 ||
-           _wcsicmp(fileName, L"font_sub.ini") == 0;
+           _wcsicmp(fileName, L"font_sub.ini") == 0 ||
+           _wcsicmp(fileName, L"mac_input.ini") == 0;
 }
 
 bool IsPathInsideDirectory(const std::wstring& filePath, const std::wstring& dirPath) {

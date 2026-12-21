@@ -164,6 +164,20 @@ void App::OnLaunched(LaunchActivatedEventArgs const&) {
             }
             Backend().fontSubSettings = std::move(demoFs);
             ++Backend().fontSubRevision;
+
+            saeot::MacInputSettings demoMac{};
+            demoMac.specialCharsEnabled = true;
+            demoMac.specialCharsTrigger = saeot::MacInputTriggerKey::Auto;
+            demoMac.AddExcludedApp(false, L"code.exe");
+            demoMac.AddExcludedApp(false, L"idea64.exe");
+            demoMac.SetShortcutEnabled("opt_1", false); // Demonstrate per-item disable
+            demoMac.subwordNavEnabled = false;          // Default false
+            demoMac.subwordTrigger = saeot::MacInputTriggerKey::Auto;
+            demoMac.subwordFallbackMode = saeot::MacSubwordFallbackMode::FallbackCtrlWord;
+            demoMac.AddExcludedApp(true, L"windowsterminal.exe");
+            demoMac.AddExcludedApp(true, L"conhost.exe");
+            Backend().macInputSettings = std::move(demoMac);
+            ++Backend().macInputRevision;
         }
     }
 
