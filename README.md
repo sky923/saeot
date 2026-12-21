@@ -58,13 +58,13 @@ flowchart LR
 | **Fine-Grained Controls & Update Channels** | Grayscale / LCD (RGB/BGR) / Aliased 1-bit, Hinting (`None`/`Light`/`Standard`), Subpixel (`1`/`2`/`4`/`8`), EBDT embedded-bitmap bypass & on-demand `gasp` unhinted + optional **Hanja-only `glyf` optical stem darkening** mirrors (`ebdt_cache` + `unhint_cache`, `chromium-boost <off\|hanja\|all>`, default `off`), Windows 11 system Dark/Light mode (`auto`/`light`/`dark`), work-area auto-fit UI, and **channel-aware GitHub Releases updater (`release` stable-only default / `beta` latest across both)** with smart tray visibility, Settings/CLI update banners, and post-upgrade restart list |
 | **7-Layer Safety & 0.001s Recovery** | Global `LastErrorGuard`, kernel sandbox & 3-layer anti-cheat isolation (`CIG`/`Win32kLockdown`/`Untrusted`/PPL + BattlEye/EAC/Vanguard launcher/directory/parent exclusion + suspended-process guard), per-process SEH circuit breaker, isolated `saeot_errors.jsonl` with plain-language OS error explanations, and instant **`Ctrl+Alt+Shift+F12`** native rollback |
 
-### WinUI 3 Live Settings Window (v2.1.0)
+### WinUI 3 Live Settings Window (v2.1.1)
 
 <p align="center">
-  <img src="docs-site/assets/settings-en.png" alt="saeot v2.1.0 WinUI 3 Settings — Rendering & Live FreeType Preview" width="840" />
+  <img src="docs-site/assets/settings-en.png" alt="saeot v2.1.1 WinUI 3 Settings — Rendering & Live FreeType Preview" width="840" />
 </p>
 <p align="center">
-  <img src="docs-site/assets/macinput-en.png" alt="saeot v2.1.0 WinUI 3 — macOS Keyboard Input (Experimental)" width="840" />
+  <img src="docs-site/assets/macinput-en.png" alt="saeot v2.1.1 WinUI 3 — macOS Keyboard Input (Experimental)" width="840" />
 </p>
 
 ---
@@ -73,7 +73,7 @@ flowchart LR
 
 ### 1) System Installer Package (Recommended)
 
-Download the installer for your architecture (`saeot-v2.1.0-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download the installer for your architecture (`saeot-v2.1.1-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 | Mode | Command / Action | Details |
 |---|---|---|

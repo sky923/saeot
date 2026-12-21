@@ -9458,7 +9458,8 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
         const std::wstring codeKbPath  = codeUserDir + L"\\keybindings.json";
         const std::wstring jbDir       = sbRoot + L"\\JetBrains\\Rider2026.1";
         const std::wstring jbOptDir    = jbDir + L"\\options";
-        const std::wstring jbOptPath   = jbOptDir + L"\\keymap.xml";
+        const std::wstring jbWinOptDir = jbOptDir + L"\\windows";
+        const std::wstring jbOptPath   = jbWinOptDir + L"\\keymap.xml";
 
         CreateDirectoryW(sbRoot.c_str(), nullptr);
         CreateDirectoryW((sbRoot + L"\\Code").c_str(), nullptr);
@@ -9466,16 +9467,17 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
         CreateDirectoryW((sbRoot + L"\\JetBrains").c_str(), nullptr);
         CreateDirectoryW(jbDir.c_str(), nullptr);
         CreateDirectoryW(jbOptDir.c_str(), nullptr);
+        CreateDirectoryW(jbWinOptDir.c_str(), nullptr);
 
         // Seed JSONC keybindings.json with comments AND trailing inline comment on last entry (no trailing comma)
         {
             std::ofstream ofs(codeKbPath, std::ios::binary);
             ofs << "// User custom comment\n[\n  { \"key\": \"ctrl+k\", \"command\": \"my.custom\" } // keep inline comment\n]\n";
         }
-        // Seed JetBrains options/keymap.xml with Visual Studio keymap
+        // Seed JetBrains options/windows/keymap.xml (Windows PER_OS keymap config) with Visual Studio 2022 keymap
         {
             std::ofstream ofs(jbOptPath, std::ios::binary);
-            ofs << "<application>\n  <component name=\"KeymapManager\">\n    <active_keymap name=\"Visual Studio\" />\n  </component>\n</application>\n";
+            ofs << "<application>\n  <component name=\"KeymapManager\">\n    <active_keymap name=\"Visual Studio 2022\" />\n  </component>\n</application>\n";
         }
 
         const bool vscInstall1 = InstallVsCodeKeybindingsFile(codeKbPath, MacInputTriggerKey::LeftAlt);
@@ -9506,14 +9508,24 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
 
         const bool jbInstall = InstallJetBrainsConfigDir(jbDir, MacInputTriggerKey::LeftAlt);
         const auto jbList1   = InspectJetBrainsKeymapBridgeStatuses(sbRoot);
+        std::string jbXmlContent;
+        {
+            std::ifstream ifs(jbDir + L"\\keymaps\\saeot macOS Subword.xml", std::ios::binary);
+            jbXmlContent.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        }
+        const bool jbConflictsCleared =
+            jbXmlContent.find("id=\"$Undo\"") != std::string::npos &&
+            jbXmlContent.find("id=\"CodeCompletion\"") != std::string::npos &&
+            jbXmlContent.find("id=\"EditorLeftWithSelection\"") != std::string::npos &&
+            jbXmlContent.find("id=\"SafeDelete\"") != std::string::npos;
         const bool jbRemove  = RemoveJetBrainsConfigDir(jbDir);
         const auto jbSt2     = InspectJetBrainsConfigDir(L"Rider2026.1", jbDir);
         const bool jbOk =
-            jbInstall && jbList1.size() == 1 &&
+            jbInstall && jbConflictsCleared && jbList1.size() == 1 &&
             jbList1[0].isActiveKeymap && jbList1[0].registeredActionCount == 6 &&
-            jbList1[0].originalParentKeymap == L"Visual Studio" &&
+            jbList1[0].originalParentKeymap == L"Visual Studio 2022" &&
             jbRemove && !jbSt2.isActiveKeymap && !jbSt2.keymapFileExists &&
-            jbSt2.activeKeymapName == L"Visual Studio";
+            jbSt2.activeKeymapName == L"Visual Studio 2022";
 
         // Cross-process TSF Read IPC mapping round-trip
         SaeotTsfReadIpc* viewA = nullptr;
@@ -9537,6 +9549,7 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
         DeleteFileW((jbDir + L"\\keymaps\\saeot macOS Subword.xml").c_str());
         RemoveDirectoryW((jbDir + L"\\keymaps").c_str());
         DeleteFileW(jbOptPath.c_str());
+        RemoveDirectoryW(jbWinOptDir.c_str());
         RemoveDirectoryW(jbOptDir.c_str());
         RemoveDirectoryW(jbDir.c_str());
         RemoveDirectoryW((sbRoot + L"\\JetBrains").c_str());

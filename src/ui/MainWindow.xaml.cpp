@@ -6634,6 +6634,81 @@ void MainWindow::OnMacJetBrainsRefreshClick(IInspectable const&, RoutedEventArgs
     RefreshMacIdeBridgeStatusPanels();
 }
 
+void MainWindow::OnMacSubwordSandboxPreviewKeyDown(IInspectable const&, KeyRoutedEventArgs const& e) {
+    using winrt::Windows::System::VirtualKey;
+    const VirtualKey key = e.Key();
+    const bool isMove   = (key == VirtualKey::Left || key == VirtualKey::Right);
+    const bool isDelete = (key == VirtualKey::Back || key == VirtualKey::Delete);
+    if (!isMove && !isDelete) return;
+
+    const bool lAlt  = (GetKeyState(VK_LMENU)    & 0x8000) != 0;
+    const bool rAlt  = (GetKeyState(VK_RMENU)    & 0x8000) != 0;
+    const bool lCtrl = (GetKeyState(VK_LCONTROL) & 0x8000) != 0;
+    const bool rCtrl = (GetKeyState(VK_RCONTROL) & 0x8000) != 0;
+    const bool win   = ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0;
+    const bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    if (win) return;
+
+    const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger, m_macIsKr103106);
+    bool trigMatches = false;
+    switch (effTrig) {
+        case MacInputTriggerKey::LeftAlt:   trigMatches = (lAlt && !rAlt && !lCtrl && !rCtrl); break;
+        case MacInputTriggerKey::BothAlt:   trigMatches = ((lAlt || rAlt) && !lCtrl && !rCtrl); break;
+        case MacInputTriggerKey::RightAlt:  trigMatches = (rAlt && !lAlt && !lCtrl && !rCtrl); break;
+        case MacInputTriggerKey::RightCtrl: trigMatches = (rCtrl && !lCtrl && !lAlt && !rAlt); break;
+        case MacInputTriggerKey::CtrlAlt:   trigMatches = ((lCtrl || rCtrl) && (lAlt || rAlt)); break;
+        default:                            trigMatches = ((lAlt || rAlt) && !lCtrl && !rCtrl); break;
+    }
+    if (!trigMatches) return;
+    if (isDelete && (shift || (key == VirtualKey::Delete && effTrig == MacInputTriggerKey::CtrlAlt))) return;
+
+    auto tb = TxtMacSubwordSandbox();
+    if (!tb) return;
+    std::wstring text(tb.Text().c_str());
+    const size_t selStart = std::min<size_t>(static_cast<size_t>(std::max(0, tb.SelectionStart())), text.size());
+    const size_t selLen   = std::min<size_t>(static_cast<size_t>(std::max(0, tb.SelectionLength())), text.size() - selStart);
+    const size_t selEnd   = selStart + selLen;
+
+    if (isDelete) {
+        const bool forward = (key == VirtualKey::Delete);
+        const auto del = ComputeSubwordDeleteRange(text, selStart, selEnd, forward);
+        if (del.end > del.start && del.end <= text.size()) {
+            text.erase(del.start, del.end - del.start);
+            tb.Text(W2H(text));
+            tb.SelectionStart(static_cast<int32_t>(del.start));
+            tb.SelectionLength(0);
+        }
+        m_macSandboxAnchor = -1;
+        e.Handled(true);
+        return;
+    }
+
+    const bool moveRight = (key == VirtualKey::Right);
+    if (!shift) {
+        const size_t caret  = moveRight ? selEnd : selStart;
+        const size_t target = ComputeSubwordBoundary(text, caret, moveRight);
+        tb.SelectionStart(static_cast<int32_t>(target));
+        tb.SelectionLength(0);
+        m_macSandboxAnchor = -1;
+    } else {
+        size_t anchor = selStart;
+        if (selLen == 0 || m_macSandboxAnchor < 0 ||
+            (static_cast<size_t>(m_macSandboxAnchor) != selStart && static_cast<size_t>(m_macSandboxAnchor) != selEnd)) {
+            anchor = selStart;
+            m_macSandboxAnchor = static_cast<int>(anchor);
+        } else {
+            anchor = static_cast<size_t>(m_macSandboxAnchor);
+        }
+        const size_t activeEnd = (anchor == selStart) ? selEnd : selStart;
+        const size_t target    = ComputeSubwordBoundary(text, activeEnd, moveRight);
+        const size_t newStart  = std::min(anchor, target);
+        const size_t newEnd    = std::max(anchor, target);
+        tb.SelectionStart(static_cast<int32_t>(newStart));
+        tb.SelectionLength(static_cast<int32_t>(newEnd - newStart));
+    }
+    e.Handled(true);
+}
+
 void MainWindow::OnMacSubwordExclAddClick(IInspectable const&, RoutedEventArgs const&) {
     AddMacExcludedAppFromInput(true);
 }
