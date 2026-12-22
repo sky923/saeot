@@ -6715,6 +6715,148 @@ static void TestFontSubstitution() {
                 }
                 CHECK(legacyHooksOk, "Live legacy GetStockObject(DEFAULT_GUI_FONT), UxTheme GetThemeFont & CreateFontIndirectExA hooks apply & revert");
 
+                // Issue #1 regression: Localized Win32 PropertySheet/Dialog templates (e.g. ko-KR comctl32/shell32
+                // "맑은 고딕" or explicit "Segoe UI" without "MS Shell Dlg"), stock SYSTEM_FONT lfWidth squishing,
+                // CreateFont* lfWidth cross-font xAvgCharWidth distortion, and DeleteObject() stock-handle immunity!
+                {
+                    FontSubstitutionSettings dlgFs{};
+                    dlgFs.enabled            = true;
+                    dlgFs.rulesEnabled       = true;
+                    dlgFs.commonStyleEnabled = true;
+                    dlgFs.sansSerifFont      = L"Georgia";
+                    dlgFs.winUi.enabled      = true;
+                    dlgFs.winUi.At(WinUiFontComponent::SystemUi) = L"Georgia";
+                    dlgFs.winUi.At(WinUiFontComponent::Message)  = L"Georgia";
+                    SaveFontSubstitutionSettings(dlgFs, &tmpIni);
+                    pLoad(tmpIni.c_str());
+
+                    auto buildDlgTemplateBytes = [](const wchar_t* faceName, WORD ptSize) -> std::vector<uint8_t> {
+                        std::vector<uint8_t> buf;
+                        auto pushBytes = [&](const void* p, size_t n) {
+                            const auto* b = reinterpret_cast<const uint8_t*>(p);
+                            buf.insert(buf.end(), b, b + n);
+                        };
+                        auto pushU16 = [&](uint16_t v) { pushBytes(&v, sizeof(v)); };
+                        auto pushU32 = [&](uint32_t v) { pushBytes(&v, sizeof(v)); };
+                        auto pushWStr = [&](const wchar_t* s) {
+                            pushBytes(s, (wcslen(s) + 1u) * sizeof(wchar_t));
+                        };
+                        // Exact ko-KR comctl32.dll.mui #1006 style (DS_SETFONT without DS_SHELLFONT, hidden popup)
+                        pushU32(0x80C820C4u & ~WS_VISIBLE); // style
+                        pushU32(0u);                        // dwExtendedStyle
+                        pushU16(1u);                        // cdit
+                        pushU16(0u); pushU16(0u); pushU16(220u); pushU16(140u); // x,y,cx,cy
+                        pushU16(0u);                        // menu
+                        pushU16(0u);                        // class
+                        pushWStr(L"etc 속성");              // title
+                        pushU16(ptSize);                    // pointsize
+                        pushWStr(faceName);                 // typeface (non-"MS Shell Dlg"!)
+                        while ((buf.size() & 3u) != 0u) buf.push_back(0u);
+                        // 1 child static control
+                        pushU32(WS_CHILD | WS_VISIBLE);
+                        pushU32(0u);
+                        pushU16(10u); pushU16(10u); pushU16(180u); pushU16(14u);
+                        pushU16(101u);
+                        pushU16(0xFFFFu); pushU16(0x0082u); // Static atom
+                        pushWStr(L"파일 폴더");
+                        pushU16(0u);
+                        return buf;
+                    };
+
+                    INT_PTR (CALLBACK *dummyDlgProc)(HWND, UINT, WPARAM, LPARAM) =
+                        [](HWND, UINT, WPARAM, LPARAM) -> INT_PTR { return FALSE; };
+
+                    auto verifyLocalizedDlg = [&](const wchar_t* templateFace) -> bool {
+                        auto tmpl = buildDlgTemplateBytes(templateFace, 9u);
+                        HWND hdlg = CreateDialogIndirectParamW(
+                            GetModuleHandleW(nullptr),
+                            reinterpret_cast<LPCDLGTEMPLATEW>(tmpl.data()),
+                            nullptr, dummyDlgProc, 0);
+                        if (!hdlg) return false;
+                        HFONT hfDlg  = reinterpret_cast<HFONT>(SendMessageW(hdlg, WM_GETFONT, 0, 0));
+                        HFONT hfCtrl = reinterpret_cast<HFONT>(SendMessageW(GetDlgItem(hdlg, 101), WM_GETFONT, 0, 0));
+                        LOGFONTW lfDlg{};
+                        const bool gotLf = (hfDlg != nullptr && hfDlg == hfCtrl &&
+                                            GetObjectW(hfDlg, sizeof(lfDlg), &lfDlg) == sizeof(lfDlg));
+                        // Verify GetTextFaceAliasW returns exact pre-sub alias while GetTextFaceW returns realized target!
+                        wchar_t aliasBuf[LF_FACESIZE]{};
+                        wchar_t realBuf[LF_FACESIZE]{};
+                        using FnGetTextFaceAliasW = int(WINAPI*)(HDC, int, LPWSTR);
+                        auto pAlias = reinterpret_cast<FnGetTextFaceAliasW>(
+                            GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "GetTextFaceAliasW"));
+                        HDC memDc = CreateCompatibleDC(nullptr);
+                        if (memDc && hfDlg) {
+                            HGDIOBJ oldF = SelectObject(memDc, hfDlg);
+                            if (pAlias) pAlias(memDc, LF_FACESIZE, aliasBuf);
+                            GetTextFaceW(memDc, LF_FACESIZE, realBuf);
+                            SelectObject(memDc, oldF);
+                        }
+                        if (memDc) DeleteDC(memDc);
+                        DestroyWindow(hdlg);
+
+                        const bool ok = gotLf &&
+                            _wcsicmp(lfDlg.lfFaceName, L"Georgia") == 0 &&
+                            lfDlg.lfHeight < 0 &&
+                            lfDlg.lfWidth == 0 &&
+                            (!pAlias || _wcsicmp(aliasBuf, templateFace) == 0) &&
+                            _wcsicmp(realBuf, L"Georgia") == 0;
+                        if (!ok) {
+                            printf("  [DBG] localizedDlg('%ls'): gotLf=%d face='%ls' h=%ld w=%ld alias='%ls' real='%ls'\n",
+                                   templateFace, gotLf ? 1 : 0, lfDlg.lfFaceName, lfDlg.lfHeight, lfDlg.lfWidth, aliasBuf, realBuf);
+                        }
+                        return ok;
+                    };
+
+                    const bool koMalgunDlgOk = verifyLocalizedDlg(L"\xB9D1\xC740 \xACE0\xB515"); // "맑은 고딕"
+                    const bool segoeUiDlgOk  = verifyLocalizedDlg(L"Segoe UI");
+                    CHECK(koMalgunDlgOk && segoeUiDlgOk,
+                          "Localized non-'MS Shell Dlg' Win32 dialogs ('맑은 고딕', 'Segoe UI') pass user32 CreateDialogFont with lfWidth=0 (Issue #1)");
+
+                    // Verify GetStockObject(SYSTEM_FONT) & ANSI_VAR_FONT clear raster lfWidth=0 and survive DeleteObject()!
+                    HFONT hSys = static_cast<HFONT>(GetStockObject(SYSTEM_FONT));
+                    HFONT hVar = static_cast<HFONT>(GetStockObject(ANSI_VAR_FONT));
+                    LOGFONTW lfSys{}, lfVar{};
+                    const bool gotStock =
+                        hSys && hVar &&
+                        GetObjectW(hSys, sizeof(lfSys), &lfSys) == sizeof(lfSys) &&
+                        GetObjectW(hVar, sizeof(lfVar), &lfVar) == sizeof(lfVar);
+                    // Simulate Win32 dialog WM_DESTROY calling DeleteObject() on stock font handle
+                    const BOOL delRet = hSys ? DeleteObject(hSys) : FALSE;
+                    const DWORD objTypeAfterDel = hSys ? GetObjectType(hSys) : 0u;
+                    HFONT hSysAgain = static_cast<HFONT>(GetStockObject(SYSTEM_FONT));
+
+                    // Verify CreateFontIndirectW with non-zero lfWidth (e.g. Malgun Gothic tmAve=7) clears lfWidth=0 on sub!
+                    LOGFONTW reqW{};
+                    reqW.lfHeight = -15;
+                    reqW.lfWidth  = 7;
+                    reqW.lfWeight = FW_NORMAL;
+                    reqW.lfCharSet = DEFAULT_CHARSET;
+                    wcscpy_s(reqW.lfFaceName, L"\xB9D1\xC740 \xACE0\xB515");
+                    HFONT hfNorm = CreateFontIndirectW(&reqW);
+                    LOGFONTW lfNorm{};
+                    const bool gotNorm = hfNorm && (GetObjectW(hfNorm, sizeof(lfNorm), &lfNorm) == sizeof(lfNorm));
+                    if (hfNorm) DeleteObject(hfNorm);
+
+                    const bool stockAndWidthOk =
+                        gotStock &&
+                        _wcsicmp(lfSys.lfFaceName, L"Georgia") == 0 && lfSys.lfWidth == 0 &&
+                        _wcsicmp(lfVar.lfFaceName, L"Georgia") == 0 && lfVar.lfWidth == 0 &&
+                        delRet != FALSE && objTypeAfterDel == OBJ_FONT && hSysAgain == hSys &&
+                        gotNorm && _wcsicmp(lfNorm.lfFaceName, L"Georgia") == 0 && lfNorm.lfWidth == 0;
+                    if (!stockAndWidthOk) {
+                        printf("  [DBG] stockAndWidthOk: sys='%ls'(w=%ld) var='%ls'(w=%ld) del=%d typeAfter=%lu norm='%ls'(w=%ld)\n",
+                               lfSys.lfFaceName, lfSys.lfWidth, lfVar.lfFaceName, lfVar.lfWidth,
+                               delRet ? 1 : 0, objTypeAfterDel, lfNorm.lfFaceName, lfNorm.lfWidth);
+                    }
+                    CHECK(stockAndWidthOk,
+                          "GetStockObject(SYSTEM_FONT/ANSI_VAR_FONT) & CreateFontIndirectW normalize lfWidth=0 and protect stock HFONTs from DeleteObject");
+
+                    // Restore disabled state cleanly before subsequent sub-tests
+                    dlgFs.enabled = false;
+                    SaveFontSubstitutionSettings(dlgFs, &tmpIni);
+                    pLoad(tmpIni.c_str());
+                }
+
                 // Verify legacy titlebar overlay resolves Tier-2 WinUI Caption font in a SINGLE hop (zero double-sub
                 // into Tier-3 Common Style!), applies Variable Font wght, and retains the overlay continuously across drag!
                 DWORD tbProcSession = 0;

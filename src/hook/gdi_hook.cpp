@@ -55,6 +55,8 @@ using FnCreateFontIndirectExA = HFONT(WINAPI*)(const ENUMLOGFONTEXDVA*);
 using FnCreateFontW = HFONT(WINAPI*)(int, int, int, int, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, LPCWSTR);
 using FnCreateFontA = HFONT(WINAPI*)(int, int, int, int, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, LPCSTR);
 using FnGetStockObject = HGDIOBJ(WINAPI*)(int);
+using FnGetTextFaceAliasW = int(WINAPI*)(HDC, int, LPWSTR);
+using FnDeleteObject = BOOL(WINAPI*)(HGDIOBJ);
 using FnSystemParametersInfoW      = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT);
 using FnSystemParametersInfoA      = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT);
 using FnSystemParametersInfoForDpi = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
@@ -106,6 +108,9 @@ static FnCreateFontA           g_origCreateFontA_Full           = nullptr;
 static FnCreateFontA           g_origCreateFontA_Gdi            = nullptr;
 static FnGetStockObject        g_origGetStockObject_Full        = nullptr;
 static FnGetStockObject        g_origGetStockObject_Gdi         = nullptr;
+static FnGetTextFaceAliasW     g_origGetTextFaceAliasW_Full     = nullptr;
+static FnGetTextFaceAliasW     g_origGetTextFaceAliasW_Gdi      = nullptr;
+static FnDeleteObject          g_origDeleteObject_Gdi           = nullptr;
 static FnSystemParametersInfoW      g_origSystemParametersInfoW      = nullptr;
 static FnSystemParametersInfoA      g_origSystemParametersInfoA      = nullptr;
 static FnSystemParametersInfoForDpi g_origSystemParametersInfoForDpi = nullptr;
@@ -159,6 +164,9 @@ static void* g_targetCreateFontA_Full           = nullptr;
 static void* g_targetCreateFontA_Gdi            = nullptr;
 static void* g_targetGetStockObject_Full        = nullptr;
 static void* g_targetGetStockObject_Gdi         = nullptr;
+static void* g_targetGetTextFaceAliasW_Full     = nullptr;
+static void* g_targetGetTextFaceAliasW_Gdi      = nullptr;
+static void* g_targetDeleteObject_Gdi           = nullptr;
 static void* g_targetSystemParametersInfoW      = nullptr;
 static void* g_targetSystemParametersInfoA      = nullptr;
 static void* g_targetSystemParametersInfoForDpi = nullptr;
@@ -178,6 +186,25 @@ struct CachedStockSubFont {
 static std::mutex g_stockFontCacheMutex;
 static std::vector<CachedStockSubFont> g_stockFontCache;
 static std::vector<HFONT> g_retiredStockFonts;
+
+// Lock-free DeleteObject protection table for cached stock HFONTs:
+// Win32 apps & user32 freely call DeleteObject() on stock font handles (a kernel no-op for true stock objects).
+// Keeping active stock HFONTs in an atomic L1-resident array lets Hook_DeleteObject preserve them in ~2ns with zero locks!
+static constexpr size_t kProtectedStockHfontSlots = 8u;
+static std::atomic<bool>  g_hasProtectedStockHfonts{false};
+static std::atomic<bool>  g_hasRetiredStockHfonts{false};
+static std::atomic<void*> g_protectedStockHfonts[kProtectedStockHfontSlots]{};
+
+static inline size_t StockIdToProtectedSlot(int stockId) noexcept {
+    switch (stockId) {
+        case DEFAULT_GUI_FONT:  return 0u;
+        case ANSI_VAR_FONT:     return 1u;
+        case SYSTEM_FONT:       return 2u;
+        case ANSI_FIXED_FONT:   return 3u;
+        case SYSTEM_FIXED_FONT: return 4u;
+        default:                return kProtectedStockHfontSlots;
+    }
+}
 
 // Lock-free reusable 32-bit top-down DIBSection scratch pool (ZERO implicit PE .tls / gs:[0x58]!)
 struct ThreadDibScratch {
@@ -391,20 +418,75 @@ static bool DecodeDynFallbackSentinel(uint32_t gidx, uint64_t& outFaceKey, uint3
 }
 
 struct SubHfontPolicyEntry {
-    LONG                 gen = -999999;
+    LONG                 gen    = -999999;
+    uint64_t             lfHash = 0;
+    wchar_t              origRequestedFace[LF_FACESIZE]{};
     RuntimeFontSubPolicy policy;
 };
 
 static std::mutex g_subHfontPolicyMutex;
 static std::unordered_map<HFONT, SubHfontPolicyEntry> g_subHfontPolicies;
 
-static void RecordSubHfontPolicy(HFONT hf, LONG gen, const RuntimeFontSubPolicy& policy) {
-    if (!hf || !policy.hasPolicy) return;
+static inline uint64_t ComputeSubHfontLfHash(const LOGFONTW& lf) noexcept {
+    const size_t faceChars = wcsnlen(lf.lfFaceName, LF_FACESIZE);
+    const uint64_t salt =
+        (static_cast<uint64_t>(static_cast<uint32_t>(lf.lfHeight))) ^
+        (static_cast<uint64_t>(static_cast<uint32_t>(lf.lfWidth)) << 17) ^
+        (static_cast<uint64_t>(static_cast<uint32_t>(lf.lfWeight)) << 33) ^
+        (static_cast<uint64_t>(lf.lfItalic) << 49) ^
+        (static_cast<uint64_t>(lf.lfCharSet) << 56);
+    return ComputeFontKeyHash(lf.lfFaceName, faceChars * sizeof(wchar_t), salt);
+}
+
+static void RecordSubHfontPolicy(
+    HFONT hf,
+    LONG gen,
+    const wchar_t* origRequestedFace,
+    const RuntimeFontSubPolicy& policy)
+{
+    const bool hasOrigFace = (origRequestedFace && origRequestedFace[0] != L'\0');
+    if (!hf || (!policy.hasPolicy && !hasOrigFace)) return;
+    SubHfontPolicyEntry entry{};
+    entry.gen    = gen;
+    entry.policy = policy;
+    LOGFONTW curLf{};
+    if (GetObjectW(hf, sizeof(curLf), &curLf) == sizeof(curLf)) {
+        entry.lfHash = ComputeSubHfontLfHash(curLf);
+    }
+    if (hasOrigFace) {
+        wcsncpy_s(entry.origRequestedFace, origRequestedFace, _TRUNCATE);
+    }
     std::lock_guard<std::mutex> lock(g_subHfontPolicyMutex);
-    if (g_subHfontPolicies.size() >= 512u) {
+    if (g_subHfontPolicies.size() >= 1024u) {
         g_subHfontPolicies.clear();
     }
-    g_subHfontPolicies[hf] = SubHfontPolicyEntry{ gen, policy };
+    g_subHfontPolicies[hf] = std::move(entry);
+}
+
+static bool LookupSubHfontOrigFace(HFONT hf, LONG gen, wchar_t outFace[LF_FACESIZE]) {
+    if (!hf || !outFace) return false;
+    uint64_t expectedHash = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_subHfontPolicyMutex);
+        auto it = g_subHfontPolicies.find(hf);
+        if (it == g_subHfontPolicies.end() ||
+            it->second.gen != gen ||
+            it->second.origRequestedFace[0] == L'\0') {
+            return false;
+        }
+        expectedHash = it->second.lfHash;
+        wcsncpy_s(outFace, LF_FACESIZE, it->second.origRequestedFace, _TRUNCATE);
+    }
+    // Validate HFONT handle has not been recycled into an unrelated font!
+    if (expectedHash != 0) {
+        LOGFONTW curLf{};
+        if (GetObjectW(hf, sizeof(curLf), &curLf) != sizeof(curLf) ||
+            ComputeSubHfontLfHash(curLf) != expectedHash) {
+            outFace[0] = L'\0';
+            return false;
+        }
+    }
+    return outFace[0] != L'\0';
 }
 
 static bool LookupGdiFontSubPolicy(HFONT hf, const wchar_t* realizedFace, RuntimeFontSubPolicy& outPolicy) {
@@ -3858,10 +3940,15 @@ static HFONT WINAPI Dispatch_CreateFontIndirectW(FnCreateFontIndirectW origFn, c
         if (TryResolveGdiFontSubWithPolicy(lplf->lfFaceName, lplf->lfCharSet, lplf->lfPitchAndFamily, target, policy, gen, true)) {
             LOGFONTW sub = *lplf;
             wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
+            // Never carry font A's lfWidth onto substituted font B: GDI scales width by lfWidth / OS2.xAvgCharWidth,
+            // so e.g. Malgun Gothic (0.46em) -> Noto Sans KR (0.94em) would squish glyphs to ~50% width!
+            if (sub.lfHeight != 0 && sub.lfWidth != 0) {
+                sub.lfWidth = 0;
+            }
             sub.lfCharSet = DEFAULT_CHARSET;
             ReentrancyGuard guard;
             HFONT hf = origFn(&sub);
-            if (hf && policy.hasPolicy) RecordSubHfontPolicy(hf, gen, policy);
+            if (hf) RecordSubHfontPolicy(hf, gen, lplf->lfFaceName, policy);
             return hf;
         }
         ReentrancyGuard guard;
@@ -3887,11 +3974,14 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExW(FnCreateFontIndirectExW origF
         if (TryResolveGdiFontSubWithPolicy(lf.lfFaceName, lf.lfCharSet, lf.lfPitchAndFamily, target, policy, gen, true)) {
             ENUMLOGFONTEXDVW sub = *penumlfex;
             wcsncpy_s(sub.elfEnumLogfontEx.elfLogFont.lfFaceName, target.c_str(), _TRUNCATE);
+            if (sub.elfEnumLogfontEx.elfLogFont.lfHeight != 0 && sub.elfEnumLogfontEx.elfLogFont.lfWidth != 0) {
+                sub.elfEnumLogfontEx.elfLogFont.lfWidth = 0;
+            }
             sub.elfEnumLogfontEx.elfLogFont.lfCharSet = DEFAULT_CHARSET;
             wcsncpy_s(sub.elfEnumLogfontEx.elfFullName, target.c_str(), _TRUNCATE);
             ReentrancyGuard guard;
             HFONT hf = origFn(&sub);
-            if (hf && policy.hasPolicy) RecordSubHfontPolicy(hf, gen, policy);
+            if (hf) RecordSubHfontPolicy(hf, gen, lf.lfFaceName, policy);
             return hf;
         }
         ReentrancyGuard guard;
@@ -3923,7 +4013,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExA(FnCreateFontIndirectExA origF
                     if (createW) {
                         LOGFONTW sub{};
                         sub.lfHeight         = lf.lfHeight;
-                        sub.lfWidth          = lf.lfWidth;
+                        sub.lfWidth          = (lf.lfHeight != 0) ? 0 : lf.lfWidth;
                         sub.lfEscapement     = lf.lfEscapement;
                         sub.lfOrientation    = lf.lfOrientation;
                         sub.lfWeight         = lf.lfWeight;
@@ -3938,7 +4028,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExA(FnCreateFontIndirectExA origF
                         wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
                         ReentrancyGuard guard;
                         HFONT hf = createW(&sub);
-                        if (hf && policy.hasPolicy) RecordSubHfontPolicy(hf, gen, policy);
+                        if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy);
                         return hf;
                     }
                 }
@@ -4008,42 +4098,62 @@ static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
         return origObj;
     }
 
+    auto makeStockSubLogFont = [&]() -> LOGFONTW {
+        LOGFONTW sub = lf;
+        wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
+        // Clear legacy raster .FON lfWidth (e.g. SYSTEM_FONT w=7/9, ANSI_VAR_FONT w=9) & raster precision
+        // so scalable CJK/proportional TrueType targets never get horizontally squished!
+        sub.lfWidth          = 0;
+        sub.lfCharSet        = DEFAULT_CHARSET;
+        sub.lfOutPrecision   = OUT_DEFAULT_PRECIS;
+        sub.lfPitchAndFamily = isFixedFont
+            ? static_cast<BYTE>(FIXED_PITCH | FF_MODERN)
+            : static_cast<BYTE>(DEFAULT_PITCH | FF_DONTCARE);
+        return sub;
+    };
+
+    auto protectStockHfontLocked = [&](HFONT hf) {
+        const size_t slot = StockIdToProtectedSlot(i);
+        if (hf && slot < kProtectedStockHfontSlots) {
+            g_protectedStockHfonts[slot].store(hf, std::memory_order_release);
+            g_hasProtectedStockHfonts.store(true, std::memory_order_release);
+        }
+    };
+
     std::lock_guard<std::mutex> lock(g_stockFontCacheMutex);
     for (auto& entry : g_stockFontCache) {
         if (entry.stockId == i) {
-            if (entry.gen == gen && _wcsicmp(entry.targetFace.c_str(), target.c_str()) == 0 && entry.hFont) {
+            if (entry.gen == gen && _wcsicmp(entry.targetFace.c_str(), target.c_str()) == 0 &&
+                entry.hFont && GetObjectType(entry.hFont) == OBJ_FONT) {
                 return entry.hFont;
             }
-            // Target changed for this stock ID -> retire previous handle safely (do not DeleteObject while callers hold it)
-            if (entry.hFont) {
+            // Target changed (or handle invalidated) -> retire previous handle safely (never DeleteObject while live)
+            if (entry.hFont && GetObjectType(entry.hFont) == OBJ_FONT) {
                 g_retiredStockFonts.push_back(entry.hFont);
-                entry.hFont = nullptr;
+                g_hasRetiredStockHfonts.store(true, std::memory_order_release);
             }
-            LOGFONTW sub = lf;
-            wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
-            sub.lfCharSet = DEFAULT_CHARSET;
+            entry.hFont = nullptr;
+            LOGFONTW sub = makeStockSubLogFont();
             FnCreateFontIndirectW createW = g_origCreateFontIndirectW_Full
                 ? g_origCreateFontIndirectW_Full : g_origCreateFontIndirectW_Gdi;
             entry.hFont      = createW ? createW(&sub) : CreateFontIndirectW(&sub);
             entry.gen        = gen;
             entry.targetFace = target;
-            if (entry.hFont && stockPolicy.hasPolicy) {
-                RecordSubHfontPolicy(entry.hFont, gen, stockPolicy);
+            if (entry.hFont) {
+                protectStockHfontLocked(entry.hFont);
+                RecordSubHfontPolicy(entry.hFont, gen, origFace.c_str(), stockPolicy);
             }
             return entry.hFont ? static_cast<HGDIOBJ>(entry.hFont) : origObj;
         }
     }
 
-    LOGFONTW sub = lf;
-    wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
-    sub.lfCharSet = DEFAULT_CHARSET;
+    LOGFONTW sub = makeStockSubLogFont();
     FnCreateFontIndirectW createW = g_origCreateFontIndirectW_Full
         ? g_origCreateFontIndirectW_Full : g_origCreateFontIndirectW_Gdi;
     HFONT hf = createW ? createW(&sub) : CreateFontIndirectW(&sub);
     if (!hf) return origObj;
-    if (stockPolicy.hasPolicy) {
-        RecordSubHfontPolicy(hf, gen, stockPolicy);
-    }
+    protectStockHfontLocked(hf);
+    RecordSubHfontPolicy(hf, gen, origFace.c_str(), stockPolicy);
     g_stockFontCache.push_back(CachedStockSubFont{ i, gen, target, hf });
     return hf;
 }
@@ -4054,6 +4164,71 @@ static HGDIOBJ WINAPI Hook_GetStockObject_Full(int i) {
 
 static HGDIOBJ WINAPI Hook_GetStockObject_Gdi(int i) {
     return Dispatch_GetStockObject(g_origGetStockObject_Gdi, i);
+}
+
+// Mirrors Windows kernel HKLM\...\FontSubstitutes semantics for GDI32!GetTextFaceAliasW:
+// user32!CreateDialogFont calls GetTextFaceAliasW() after CreateFontIndirectW() on every non-"MS Shell Dlg"
+// dialog template (such as ko-KR comctl32/shell32 "맑은 고딕" Properties sheets!) and rejects/deletes the font
+// (falling back to SYSTEM_FONT!) if GetTextFaceAliasW() does not match the template's requested face name!
+static int WINAPI Dispatch_GetTextFaceAliasW(FnGetTextFaceAliasW origFn, HDC hdc, int c, LPWSTR lpName) {
+    if (!ReentrancyGuard::IsInsideHook() && hdc) {
+        auto& state = GetHookState();
+        if (state.IsGdiActive() && !IsCurrentProcessWpfRuntime()) {
+            const LONG gen = state.GetCurrentGeneration();
+            LastErrorGuard leGuard;
+            ReentrancyGuard guard;
+            if (HasActiveRuntimeFontSubstitution(gen)) {
+                HFONT hf = static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT));
+                wchar_t origFace[LF_FACESIZE]{};
+                if (hf && LookupSubHfontOrigFace(hf, gen, origFace)) {
+                    const int need = static_cast<int>(wcslen(origFace)) + 1;
+                    if (!lpName) {
+                        return need;
+                    }
+                    if (c <= 0) {
+                        return 0;
+                    }
+                    const int copyChars = std::min(c - 1, need - 1);
+                    if (copyChars > 0) {
+                        std::memcpy(lpName, origFace, static_cast<size_t>(copyChars) * sizeof(wchar_t));
+                    }
+                    lpName[copyChars] = L'\0';
+                    return copyChars + 1;
+                }
+            }
+            return origFn(hdc, c, lpName);
+        }
+    }
+    return origFn(hdc, c, lpName);
+}
+
+static int WINAPI Hook_GetTextFaceAliasW_Full(HDC hdc, int c, LPWSTR lpName) {
+    return Dispatch_GetTextFaceAliasW(g_origGetTextFaceAliasW_Full, hdc, c, lpName);
+}
+
+static int WINAPI Hook_GetTextFaceAliasW_Gdi(HDC hdc, int c, LPWSTR lpName) {
+    return Dispatch_GetTextFaceAliasW(g_origGetTextFaceAliasW_Gdi, hdc, c, lpName);
+}
+
+// Preserves Win32's stock-object DeleteObject() no-op contract for substituted GetStockObject() HFONTs.
+// Fast path: 1 atomic acquire load when no stock font was substituted; 8 L1-resident pointer checks otherwise (zero locks!).
+static BOOL WINAPI Hook_DeleteObject_Gdi(HGDIOBJ ho) {
+    if (ho && g_hasProtectedStockHfonts.load(std::memory_order_acquire)) {
+        for (size_t k = 0; k < kProtectedStockHfontSlots; ++k) {
+            if (g_protectedStockHfonts[k].load(std::memory_order_relaxed) == ho) {
+                return TRUE;
+            }
+        }
+        if (g_hasRetiredStockHfonts.load(std::memory_order_acquire)) {
+            std::lock_guard<std::mutex> lock(g_stockFontCacheMutex);
+            for (HFONT rhf : g_retiredStockFonts) {
+                if (static_cast<HGDIOBJ>(rhf) == ho) {
+                    return TRUE;
+                }
+            }
+        }
+    }
+    return g_origDeleteObject_Gdi(ho);
 }
 
 static HFONT WINAPI Dispatch_CreateFontW(
@@ -4069,10 +4244,11 @@ static HFONT WINAPI Dispatch_CreateFontW(
         LONG gen = -999999;
         if (TryResolveGdiFontSubWithPolicy(pszFaceName, static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily), target, policy, gen)) {
             ReentrancyGuard guard;
-            HFONT hf = origFn(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+            const int subWidth = (cHeight != 0) ? 0 : cWidth;
+            HFONT hf = origFn(cHeight, subWidth, cEscapement, cOrientation, cWeight,
                               bItalic, bUnderline, bStrikeOut, DEFAULT_CHARSET,
                               iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
-            if (hf && policy.hasPolicy) RecordSubHfontPolicy(hf, gen, policy);
+            if (hf) RecordSubHfontPolicy(hf, gen, pszFaceName, policy);
             return hf;
         }
         ReentrancyGuard guard;
@@ -4110,7 +4286,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectA(FnCreateFontIndirectA origFn, c
                 if (createW) {
                     LOGFONTW sub{};
                     sub.lfHeight         = lplf->lfHeight;
-                    sub.lfWidth          = lplf->lfWidth;
+                    sub.lfWidth          = (lplf->lfHeight != 0) ? 0 : lplf->lfWidth;
                     sub.lfEscapement     = lplf->lfEscapement;
                     sub.lfOrientation    = lplf->lfOrientation;
                     sub.lfWeight         = lplf->lfWeight;
@@ -4125,7 +4301,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectA(FnCreateFontIndirectA origFn, c
                     wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
                     ReentrancyGuard guard;
                     HFONT hf = createW(&sub);
-                    if (hf && policy.hasPolicy) RecordSubHfontPolicy(hf, gen, policy);
+                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy);
                     return hf;
                 }
             }
@@ -4161,10 +4337,11 @@ static HFONT WINAPI Dispatch_CreateFontA(
                 FnCreateFontW createW = g_origCreateFontW_Full ? g_origCreateFontW_Full : g_origCreateFontW_Gdi;
                 if (createW) {
                     ReentrancyGuard guard;
-                    HFONT hf = createW(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+                    const int subWidth = (cHeight != 0) ? 0 : cWidth;
+                    HFONT hf = createW(cHeight, subWidth, cEscapement, cOrientation, cWeight,
                                        bItalic, bUnderline, bStrikeOut, DEFAULT_CHARSET,
                                        iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
-                    if (hf && policy.hasPolicy) RecordSubHfontPolicy(hf, gen, policy);
+                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy);
                     return hf;
                 }
             }
@@ -4601,6 +4778,8 @@ bool InstallGdiHooks() {
                             reinterpret_cast<void**>(&g_origCreateFontA_Full), g_targetCreateFontA_Full);
         CreateAndEnableHook(GetProcAddress(hFull, "GetStockObject"), &Hook_GetStockObject_Full,
                             reinterpret_cast<void**>(&g_origGetStockObject_Full), g_targetGetStockObject_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "GetTextFaceAliasW"), &Hook_GetTextFaceAliasW_Full,
+                            reinterpret_cast<void**>(&g_origGetTextFaceAliasW_Full), g_targetGetTextFaceAliasW_Full);
 
         // Hook Uniscribe ScriptTextOut / ScriptShape* / ScriptPlace* / ScriptFreeCache inside gdi32full.dll
         // (shared with usp10.dll on Windows 11!)
@@ -4645,6 +4824,8 @@ bool InstallGdiHooks() {
         hookIfDistinct      ("CreateFontW", g_targetCreateFontW_Full, &Hook_CreateFontW_Gdi, reinterpret_cast<void**>(&g_origCreateFontW_Gdi), g_targetCreateFontW_Gdi);
         hookIfDistinct      ("CreateFontA", g_targetCreateFontA_Full, &Hook_CreateFontA_Gdi, reinterpret_cast<void**>(&g_origCreateFontA_Gdi), g_targetCreateFontA_Gdi);
         hookIfDistinct      ("GetStockObject", g_targetGetStockObject_Full, &Hook_GetStockObject_Gdi, reinterpret_cast<void**>(&g_origGetStockObject_Gdi), g_targetGetStockObject_Gdi);
+        hookIfDistinct      ("GetTextFaceAliasW", g_targetGetTextFaceAliasW_Full, &Hook_GetTextFaceAliasW_Gdi, reinterpret_cast<void**>(&g_origGetTextFaceAliasW_Gdi), g_targetGetTextFaceAliasW_Gdi);
+        CreateAndEnableHook (GetProcAddress(hGdi, "DeleteObject"), &Hook_DeleteObject_Gdi, reinterpret_cast<void**>(&g_origDeleteObject_Gdi), g_targetDeleteObject_Gdi);
     }
 
     // Fallback: if usp10.dll is loaded separately and Uniscribe exports weren't found in gdi32full
@@ -4731,6 +4912,9 @@ void UninstallGdiHooks() {
     rem(g_targetSystemParametersInfoForDpi);
     rem(g_targetSystemParametersInfoA);
     rem(g_targetSystemParametersInfoW);
+    rem(g_targetDeleteObject_Gdi);
+    rem(g_targetGetTextFaceAliasW_Gdi);
+    rem(g_targetGetTextFaceAliasW_Full);
     rem(g_targetGetStockObject_Gdi);
     rem(g_targetGetStockObject_Full);
     rem(g_targetScriptFreeCache);
@@ -4777,6 +4961,11 @@ void UninstallGdiHooks() {
     ReleaseDibScratchPool();
 
     {
+        g_hasProtectedStockHfonts.store(false, std::memory_order_release);
+        g_hasRetiredStockHfonts.store(false, std::memory_order_release);
+        for (size_t k = 0; k < kProtectedStockHfontSlots; ++k) {
+            g_protectedStockHfonts[k].store(nullptr, std::memory_order_release);
+        }
         std::lock_guard<std::mutex> lock(g_stockFontCacheMutex);
         for (auto& e : g_stockFontCache) {
             if (e.hFont) DeleteObject(e.hFont);

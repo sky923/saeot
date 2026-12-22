@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <thread>
 
 #pragma comment(lib, "dwmapi.lib")
@@ -759,63 +760,172 @@ std::wstring EnsureCachedBrandIconFile() {
     return L"";
 }
 
-bool LoadEmbeddedAppIconPremulBGRA(int& outWidth, int& outHeight, std::vector<uint8_t>& outPremulBgra) {
+bool LoadEmbeddedAppIconPremulBGRA(int& outWidth, int& outHeight, std::vector<uint8_t>& outPremulBgra, int targetSizePx) {
     outWidth = 0;
     outHeight = 0;
     outPremulBgra.clear();
 
-    HRSRC hRes = FindResourceW(nullptr, MAKEINTRESOURCEW(2), RT_RCDATA);
-    if (!hRes) return false;
-    const DWORD resSize = SizeofResource(nullptr, hRes);
-    HGLOBAL hMem = LoadResource(nullptr, hRes);
-    const auto* resData = hMem ? static_cast<const uint8_t*>(LockResource(hMem)) : nullptr;
-    if (!resData || resSize == 0) return false;
+    // Decode & cache the 256x256 straight-BGRA master once so per-DPI 1:1 downscales stay <0.2ms.
+    static std::mutex s_masterMutex;
+    static int s_masterW = 0;
+    static int s_masterH = 0;
+    static std::vector<uint8_t> s_masterStraightBgra;
 
-    std::vector<uint8_t> pngBytes;
-    if (!ExtractLargestPngFromIcoBytes(resData, resSize, pngBytes) || pngBytes.empty()) {
-        return false;
+    int srcW = 0;
+    int srcH = 0;
+    std::vector<uint8_t> masterCopy;
+    {
+        std::lock_guard<std::mutex> lock(s_masterMutex);
+        if (s_masterW > 0 && s_masterH > 0 && !s_masterStraightBgra.empty()) {
+            srcW = s_masterW;
+            srcH = s_masterH;
+            masterCopy = s_masterStraightBgra;
+        }
     }
 
-    IWICImagingFactory* wic = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) || !wic) {
-        return false;
-    }
-    bool ok = false;
-    IWICStream* stream = nullptr;
-    if (SUCCEEDED(wic->CreateStream(&stream)) && stream) {
-        if (SUCCEEDED(stream->InitializeFromMemory(pngBytes.data(), static_cast<DWORD>(pngBytes.size())))) {
-            IWICBitmapDecoder* dec = nullptr;
-            if (SUCCEEDED(wic->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnLoad, &dec)) && dec) {
-                IWICBitmapFrameDecode* frame = nullptr;
-                if (SUCCEEDED(dec->GetFrame(0, &frame)) && frame) {
-                    UINT w = 0, h = 0;
-                    if (SUCCEEDED(frame->GetSize(&w, &h)) && w > 0 && h > 0 && w <= 1024 && h <= 1024) {
-                        IWICFormatConverter* conv = nullptr;
-                        if (SUCCEEDED(wic->CreateFormatConverter(&conv)) && conv) {
-                            if (SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppPBGRA,
-                                    WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
-                                outPremulBgra.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
-                                if (SUCCEEDED(conv->CopyPixels(nullptr, w * 4u,
-                                        static_cast<UINT>(outPremulBgra.size()), outPremulBgra.data()))) {
-                                    outWidth  = static_cast<int>(w);
-                                    outHeight = static_cast<int>(h);
-                                    ok = true;
-                                } else {
-                                    outPremulBgra.clear();
+    if (masterCopy.empty()) {
+        HRSRC hRes = FindResourceW(nullptr, MAKEINTRESOURCEW(2), RT_RCDATA);
+        if (!hRes) return false;
+        const DWORD resSize = SizeofResource(nullptr, hRes);
+        HGLOBAL hMem = LoadResource(nullptr, hRes);
+        const auto* resData = hMem ? static_cast<const uint8_t*>(LockResource(hMem)) : nullptr;
+        if (!resData || resSize == 0) return false;
+
+        std::vector<uint8_t> pngBytes;
+        if (!ExtractLargestPngFromIcoBytes(resData, resSize, pngBytes) || pngBytes.empty()) {
+            return false;
+        }
+
+        IWICImagingFactory* wic = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) || !wic) {
+            return false;
+        }
+        IWICStream* stream = nullptr;
+        if (SUCCEEDED(wic->CreateStream(&stream)) && stream) {
+            if (SUCCEEDED(stream->InitializeFromMemory(pngBytes.data(), static_cast<DWORD>(pngBytes.size())))) {
+                IWICBitmapDecoder* dec = nullptr;
+                if (SUCCEEDED(wic->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnLoad, &dec)) && dec) {
+                    IWICBitmapFrameDecode* frame = nullptr;
+                    if (SUCCEEDED(dec->GetFrame(0, &frame)) && frame) {
+                        UINT w = 0, h = 0;
+                        if (SUCCEEDED(frame->GetSize(&w, &h)) && w > 0 && h > 0 && w <= 1024 && h <= 1024) {
+                            IWICFormatConverter* conv = nullptr;
+                            if (SUCCEEDED(wic->CreateFormatConverter(&conv)) && conv) {
+                                if (SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppBGRA,
+                                        WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                                    masterCopy.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+                                    if (SUCCEEDED(conv->CopyPixels(nullptr, w * 4u,
+                                            static_cast<UINT>(masterCopy.size()), masterCopy.data()))) {
+                                        srcW = static_cast<int>(w);
+                                        srcH = static_cast<int>(h);
+                                    } else {
+                                        masterCopy.clear();
+                                    }
                                 }
+                                conv->Release();
                             }
-                            conv->Release();
                         }
+                        frame->Release();
                     }
-                    frame->Release();
+                    dec->Release();
                 }
-                dec->Release();
+            }
+            stream->Release();
+        }
+        wic->Release();
+
+        if (masterCopy.empty() || srcW <= 0 || srcH <= 0) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(s_masterMutex);
+        if (s_masterStraightBgra.empty()) {
+            s_masterW = srcW;
+            s_masterH = srcH;
+            s_masterStraightBgra = masterCopy;
+        }
+    }
+
+    const int dstW = (targetSizePx > 0) ? std::clamp(targetSizePx, 16, 512) : srcW;
+    const int dstH = dstW;
+
+    if (dstW == srcW && dstH == srcH) {
+        outPremulBgra.resize(masterCopy.size());
+        for (size_t i = 0; i < masterCopy.size(); i += 4u) {
+            const uint32_t a = masterCopy[i + 3u];
+            outPremulBgra[i + 0u] = static_cast<uint8_t>((static_cast<uint32_t>(masterCopy[i + 0u]) * a + 127u) / 255u);
+            outPremulBgra[i + 1u] = static_cast<uint8_t>((static_cast<uint32_t>(masterCopy[i + 1u]) * a + 127u) / 255u);
+            outPremulBgra[i + 2u] = static_cast<uint8_t>((static_cast<uint32_t>(masterCopy[i + 2u]) * a + 127u) / 255u);
+            outPremulBgra[i + 3u] = static_cast<uint8_t>(a);
+        }
+        outWidth = srcW;
+        outHeight = srcH;
+        return true;
+    }
+
+    // Linear-light (gamma 2.2) premultiplied area-box downsampling to exact 1:1 physical pixels:
+    // Eliminates WinUI WriteableBitmap's single-pass GPU bilinear undersampling (which breaks thin
+    // squircle glass rims into stepped corners) while keeping zero bicubic ringing around the white glyph!
+    double toLin[256]{};
+    for (int i = 0; i < 256; ++i) {
+        toLin[i] = std::pow(static_cast<double>(i) / 255.0, 2.2);
+    }
+
+    outPremulBgra.resize(static_cast<size_t>(dstW) * static_cast<size_t>(dstH) * 4u, 0u);
+    const double scaleX = static_cast<double>(srcW) / static_cast<double>(dstW);
+    const double scaleY = static_cast<double>(srcH) / static_cast<double>(dstH);
+
+    for (int dy = 0; dy < dstH; ++dy) {
+        const double sy0 = static_cast<double>(dy) * scaleY;
+        const double sy1 = static_cast<double>(dy + 1) * scaleY;
+        const int iy0 = std::clamp(static_cast<int>(std::floor(sy0)), 0, srcH - 1);
+        const int iy1 = std::clamp(static_cast<int>(std::ceil(sy1)) - 1, iy0, srcH - 1);
+
+        for (int dx = 0; dx < dstW; ++dx) {
+            const double sx0 = static_cast<double>(dx) * scaleX;
+            const double sx1 = static_cast<double>(dx + 1) * scaleX;
+            const int ix0 = std::clamp(static_cast<int>(std::floor(sx0)), 0, srcW - 1);
+            const int ix1 = std::clamp(static_cast<int>(std::ceil(sx1)) - 1, ix0, srcW - 1);
+
+            double sumA = 0.0, sumR = 0.0, sumG = 0.0, sumB = 0.0, sumW = 0.0;
+            for (int y = iy0; y <= iy1; ++y) {
+                const double wy = std::min(static_cast<double>(y + 1), sy1) - std::max(static_cast<double>(y), sy0);
+                if (wy <= 0.0) continue;
+                const uint8_t* row = masterCopy.data() + static_cast<size_t>(y) * static_cast<size_t>(srcW) * 4u;
+                for (int x = ix0; x <= ix1; ++x) {
+                    const double wx = std::min(static_cast<double>(x + 1), sx1) - std::max(static_cast<double>(x), sx0);
+                    if (wx <= 0.0) continue;
+                    const double w = wx * wy;
+                    const uint8_t* p = row + static_cast<size_t>(x) * 4u;
+                    const double a = static_cast<double>(p[3]) / 255.0;
+                    const double wa = w * a;
+                    sumA += wa;
+                    sumB += wa * toLin[p[0]];
+                    sumG += wa * toLin[p[1]];
+                    sumR += wa * toLin[p[2]];
+                    sumW += w;
+                }
+            }
+
+            const double outA = (sumW > 0.0) ? std::clamp(sumA / sumW, 0.0, 1.0) : 0.0;
+            const uint8_t aByte = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(outA * 255.0)), 0, 255));
+            uint8_t* dst = outPremulBgra.data() + (static_cast<size_t>(dy) * static_cast<size_t>(dstW) + static_cast<size_t>(dx)) * 4u;
+            if (aByte == 0u || sumA <= 1e-9) {
+                dst[0] = dst[1] = dst[2] = dst[3] = 0u;
+            } else {
+                const double sB = std::pow(std::clamp(sumB / sumA, 0.0, 1.0), 1.0 / 2.2);
+                const double sG = std::pow(std::clamp(sumG / sumA, 0.0, 1.0), 1.0 / 2.2);
+                const double sR = std::pow(std::clamp(sumR / sumA, 0.0, 1.0), 1.0 / 2.2);
+                dst[0] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(sB * outA * 255.0)), 0, static_cast<int>(aByte)));
+                dst[1] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(sG * outA * 255.0)), 0, static_cast<int>(aByte)));
+                dst[2] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(sR * outA * 255.0)), 0, static_cast<int>(aByte)));
+                dst[3] = aByte;
             }
         }
-        stream->Release();
     }
-    wic->Release();
-    return ok;
+
+    outWidth = dstW;
+    outHeight = dstH;
+    return true;
 }
 
 void RebuildTrayStatusIconsIfNeeded(bool force) {

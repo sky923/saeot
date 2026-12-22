@@ -265,9 +265,11 @@ MainWindow::MainWindow() {
 
     // Populate localized strings, theme, controls, and initial state
     RootGrid().Loaded([this](IInspectable const&, RoutedEventArgs const&) {
+        UpdateTitleBarBrandIconForCurrentDpi();
         UpdateTitleBarPassthroughRegions();
         if (auto xr = RootGrid().XamlRoot()) {
             xr.Changed([this](XamlRoot const&, XamlRootChangedEventArgs const&) {
+                UpdateTitleBarBrandIconForCurrentDpi();
                 ScheduleTitleBarPassthroughUpdate();
             });
         }
@@ -309,24 +311,7 @@ void MainWindow::ConfigureWindowChrome() {
     if (!icoPath.empty()) {
         appWin.SetIcon(W2H(icoPath));
     }
-    // Render embedded 256px Obsidian Glass Wipe app icon crisply in the WinUI 3 titlebar
-    if (auto brandImg = TitleBarBrandIcon()) {
-        int bw = 0, bh = 0;
-        std::vector<uint8_t> bgra;
-        if (LoadEmbeddedAppIconPremulBGRA(bw, bh, bgra) && bw > 0 && bh > 0) {
-            WriteableBitmap bmp(bw, bh);
-            auto pixelBuf = bmp.PixelBuffer();
-            if (auto byteAccess = pixelBuf.try_as<::Windows::Storage::Streams::IBufferByteAccess>()) {
-                uint8_t* dst = nullptr;
-                if (SUCCEEDED(byteAccess->Buffer(&dst)) && dst &&
-                    bgra.size() == static_cast<size_t>(bw) * static_cast<size_t>(bh) * 4u) {
-                    std::memcpy(dst, bgra.data(), bgra.size());
-                }
-            }
-            bmp.Invalidate();
-            brandImg.Source(bmp);
-        }
-    }
+    UpdateTitleBarBrandIconForCurrentDpi();
 
     // Responsive initial size clamped cleanly to current monitor work area
     int targetW = 1060;
@@ -362,6 +347,38 @@ void MainWindow::ConfigureWindowChrome() {
         auto tb = appWin.TitleBar();
         tb.ButtonBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
         tb.ButtonInactiveBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
+    }
+}
+
+void MainWindow::UpdateTitleBarBrandIconForCurrentDpi() {
+    auto brandImg = TitleBarBrandIcon();
+    if (!brandImg) return;
+    double scale = 1.0;
+    if (auto xr = RootGrid().XamlRoot()) {
+        const double rs = xr.RasterizationScale();
+        if (rs > 0.0) scale = rs;
+    } else {
+        UINT dpi = m_hwnd ? GetDpiForWindow(m_hwnd) : GetDpiForSystem();
+        if (dpi > 0) scale = static_cast<double>(dpi) / 96.0;
+    }
+    const int targetPx = std::clamp(static_cast<int>(std::lround(24.0 * scale)), 16, 256);
+    if (targetPx == m_lastBrandIconPx) return;
+
+    int bw = 0, bh = 0;
+    std::vector<uint8_t> bgra;
+    if (LoadEmbeddedAppIconPremulBGRA(bw, bh, bgra, targetPx) && bw > 0 && bh > 0) {
+        WriteableBitmap bmp(bw, bh);
+        auto pixelBuf = bmp.PixelBuffer();
+        if (auto byteAccess = pixelBuf.try_as<::Windows::Storage::Streams::IBufferByteAccess>()) {
+            uint8_t* dst = nullptr;
+            if (SUCCEEDED(byteAccess->Buffer(&dst)) && dst &&
+                bgra.size() == static_cast<size_t>(bw) * static_cast<size_t>(bh) * 4u) {
+                std::memcpy(dst, bgra.data(), bgra.size());
+            }
+        }
+        bmp.Invalidate();
+        brandImg.Source(bmp);
+        m_lastBrandIconPx = targetPx;
     }
 }
 

@@ -23,7 +23,7 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Image x:Name="SetupTitleBrandIcon" Grid.Column="0" Width="22" Height="22"
-                   Stretch="Uniform" VerticalAlignment="Center" />
+                   Stretch="Uniform" VerticalAlignment="Center" UseLayoutRounding="True" />
             <TextBlock x:Name="LblWindowTitle" Grid.Column="1" Text="새옷 (saeot) Setup" FontWeight="SemiBold" FontSize="12.5"
                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         </Grid>
@@ -38,7 +38,7 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <Image x:Name="SetupBannerBrandIcon" Grid.Column="0" Width="44" Height="44"
-                       Stretch="Uniform" VerticalAlignment="Center" />
+                       Stretch="Uniform" VerticalAlignment="Center" UseLayoutRounding="True" />
                 <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
                     <TextBlock x:Name="LblHeaderTitle" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"
                                Foreground="{ThemeResource SaeotBrandTitle}" />
