@@ -38,6 +38,8 @@ enum class WorkKind : uint8_t {
     SubwordFallbackCtrl = 2,
     TapCapsLock         = 3,
     SendIdeBridgeKey    = 4,
+    HoldCapsLockDown    = 5,
+    ReleaseCapsLockUp   = 6,
 };
 
 enum class SubwordAction : uint8_t {
@@ -65,16 +67,21 @@ struct InputWorkItem {
     bool                    shiftHeld           = false;
     bool                    lShiftHeld          = false;
     bool                    rShiftHeld          = false;
-    bool                    releaseLAlt         = false;
-    bool                    releaseRAlt         = false;
-    bool                    releaseRCtrl        = false;
-    bool                    releaseLCtrl        = false;
-    bool                    hadSuppressedLAlt   = false;
-    bool                    hadSuppressedRAlt   = false;
-    bool                    hadSuppressedLCtrl  = false;
-    bool                    hadSuppressedRCtrl  = false;
-    MacSubwordFallbackMode  fallbackMode        = MacSubwordFallbackMode::FallbackCtrlWord;
-    MacInputTriggerKey      effectiveTrigger    = MacInputTriggerKey::LeftAlt;
+    bool                    releaseLAlt             = false;
+    bool                    releaseRAlt             = false;
+    bool                    releaseRCtrl            = false;
+    bool                    releaseLCtrl            = false;
+    bool                    revertPromotedCapsLock  = false;
+    bool                    hadSuppressedLAlt       = false;
+    bool                    hadSuppressedRAlt       = false;
+    bool                    hadSuppressedLCtrl      = false;
+    bool                    hadSuppressedRCtrl      = false;
+    MacSubwordFallbackMode  fallbackMode            = MacSubwordFallbackMode::FallbackCtrlWord;
+    MacInputTriggerKey      effectiveTrigger        = MacInputTriggerKey::LeftAlt;
+
+    bool NeedsTriggerRelease() const noexcept {
+        return releaseLAlt || releaseRAlt || releaseLCtrl || releaseRCtrl || revertPromotedCapsLock;
+    }
 };
 
 struct CachedFocusState {
@@ -192,12 +199,32 @@ void AppendReleaseTriggerModifiers(std::vector<INPUT>& inputs, const InputWorkIt
     if (item.releaseRAlt)  AppendKeyInput(inputs, VK_RMENU, true, true);
     if (item.releaseLCtrl) AppendKeyInput(inputs, VK_LCONTROL, true, false);
     if (item.releaseRCtrl) AppendKeyInput(inputs, VK_RCONTROL, true, true);
+    if (item.revertPromotedCapsLock) {
+        // CapsLock was promoted to OS-held after holding without a chord, and a late chord just arrived:
+        // release the held VK_CAPITAL (UP) and toggle once (DOWN+UP) to restore its exact pre-press LED/state!
+        AppendKeyInput(inputs, VK_CAPITAL, true,  false);
+        AppendKeyInput(inputs, VK_CAPITAL, false, false);
+        AppendKeyInput(inputs, VK_CAPITAL, true,  false);
+    }
+}
+
+void FlushTriggerReleaseIfNeeded(const InputWorkItem& item) {
+    if (!item.NeedsTriggerRelease()) return;
+    std::vector<INPUT> inputs;
+    inputs.reserve(8);
+    AppendReleaseTriggerModifiers(inputs, item);
+    if (!inputs.empty()) {
+        SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+    }
 }
 
 void SendUnicodeCharWork(const InputWorkItem& item) {
-    if (item.unicodeChar == 0) return;
+    if (item.unicodeChar == 0) {
+        FlushTriggerReleaseIfNeeded(item);
+        return;
+    }
     std::vector<INPUT> inputs;
-    inputs.reserve(12);
+    inputs.reserve(14);
     AppendReleaseTriggerModifiers(inputs, item);
     AppendUnicodeInput(inputs, item.unicodeChar);
     if (!inputs.empty()) {
@@ -209,6 +236,20 @@ void SendTapCapsLockWork() {
     std::vector<INPUT> inputs;
     inputs.reserve(2);
     AppendKeyInput(inputs, VK_CAPITAL, false, false);
+    AppendKeyInput(inputs, VK_CAPITAL, true, false);
+    SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+}
+
+void SendHoldCapsLockDownWork() {
+    std::vector<INPUT> inputs;
+    inputs.reserve(1);
+    AppendKeyInput(inputs, VK_CAPITAL, false, false);
+    SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+}
+
+void SendReleaseCapsLockUpWork() {
+    std::vector<INPUT> inputs;
+    inputs.reserve(1);
     AppendKeyInput(inputs, VK_CAPITAL, true, false);
     SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
 }
@@ -1776,7 +1817,12 @@ void SendCtrlWordFallback(const InputWorkItem& item) {
 
 void SendOriginalPassthroughReplay(const InputWorkItem& item) {
     std::vector<INPUT> inputs;
-    inputs.reserve(12);
+    inputs.reserve(16);
+    if (item.revertPromotedCapsLock) {
+        AppendKeyInput(inputs, VK_CAPITAL, true,  false);
+        AppendKeyInput(inputs, VK_CAPITAL, false, false);
+        AppendKeyInput(inputs, VK_CAPITAL, true,  false);
+    }
     WORD vk = VK_LEFT;
     bool ext = true;
     GetSubwordKeyVk(item.subwordAction, vk, ext);
@@ -1806,10 +1852,13 @@ void SendOriginalPassthroughReplay(const InputWorkItem& item) {
 }
 
 void SendArrowSteps(const InputWorkItem& item, size_t steps) {
-    if (steps == 0) return;
+    if (steps == 0) {
+        FlushTriggerReleaseIfNeeded(item);
+        return;
+    }
     if (steps > 128u) steps = 128u;
     std::vector<INPUT> inputs;
-    inputs.reserve(8 + steps * 2u);
+    inputs.reserve(12 + steps * 2u);
     AppendReleaseTriggerModifiers(inputs, item);
 
     const WORD arrowVk = IsSubwordForwardAction(item.subwordAction) ? VK_RIGHT : VK_LEFT;
@@ -1822,7 +1871,7 @@ void SendArrowSteps(const InputWorkItem& item, size_t steps) {
 
 void SendDirectDeleteKey(const InputWorkItem& item) {
     std::vector<INPUT> inputs;
-    inputs.reserve(10);
+    inputs.reserve(12);
     AppendReleaseTriggerModifiers(inputs, item);
     const bool forward = (item.subwordAction == SubwordAction::DeleteForward);
     const WORD delVk   = forward ? VK_DELETE : VK_BACK;
@@ -1834,10 +1883,13 @@ void SendDirectDeleteKey(const InputWorkItem& item) {
 // Selects `steps` characters toward the subword boundary with Shift+Arrow, releases Shift,
 // and deletes the selection atomically with VK_BACK (preserves native Undo & never triggers Shift+Del Cut!).
 void SendSelectAndDeleteSubword(const InputWorkItem& item, size_t steps) {
-    if (steps == 0) return;
+    if (steps == 0) {
+        FlushTriggerReleaseIfNeeded(item);
+        return;
+    }
     if (steps > 128u) steps = 128u;
     std::vector<INPUT> inputs;
-    inputs.reserve(14 + steps * 2u);
+    inputs.reserve(16 + steps * 2u);
     AppendReleaseTriggerModifiers(inputs, item);
 
     const WORD arrowVk = (item.subwordAction == SubwordAction::DeleteForward) ? VK_RIGHT : VK_LEFT;
@@ -1942,15 +1994,9 @@ bool TrySubwordViaWin32Edit(const InputWorkItem& item) {
     const bool moveRight = IsSubwordForwardAction(item.subwordAction);
 
     if (isDelete) {
+        FlushTriggerReleaseIfNeeded(item);
         if ((GetWindowLongW(hwndEdit, GWL_STYLE) & ES_READONLY) != 0) {
             return true;
-        }
-        if (item.releaseLAlt || item.releaseRAlt || item.releaseRCtrl || item.releaseLCtrl) {
-            std::vector<INPUT> mask;
-            AppendReleaseTriggerModifiers(mask, item);
-            if (!mask.empty()) {
-                SendInput(static_cast<UINT>(mask.size()), mask.data(), sizeof(INPUT));
-            }
         }
         const SubwordRange del = ComputeSubwordDeleteRange(text, selStart, selEnd, moveRight);
         if (!del.empty()) {
@@ -1968,14 +2014,8 @@ bool TrySubwordViaWin32Edit(const InputWorkItem& item) {
     const size_t target = ComputeSubwordBoundary(text, caret, moveRight);
 
     if (!item.shiftHeld) {
-        // Mask Alt so menu bar doesn't open, then move selection directly via EM_SETSEL
-        if (item.releaseLAlt || item.releaseRAlt || item.releaseRCtrl || item.releaseLCtrl) {
-            std::vector<INPUT> mask;
-            AppendReleaseTriggerModifiers(mask, item);
-            if (!mask.empty()) {
-                SendInput(static_cast<UINT>(mask.size()), mask.data(), sizeof(INPUT));
-            }
-        }
+        // Mask Alt / revert promoted CapsLock cleanly, then move selection directly via EM_SETSEL
+        FlushTriggerReleaseIfNeeded(item);
         SendMessageTimeoutW(hwndEdit, EM_SETSEL, target, target, SMTO_ABORTIFHUNG, kEditTimeoutMs, &res);
         SendMessageTimeoutW(hwndEdit, EM_SCROLLCARET, 0, 0, SMTO_ABORTIFHUNG, kEditTimeoutMs, &res);
         return true;
@@ -2055,6 +2095,8 @@ bool TrySubwordViaInProcessTsf(
     if (steps > 0) {
         if (isDelete) SendSelectAndDeleteSubword(item, steps);
         else          SendArrowSteps(item, steps);
+    } else {
+        FlushTriggerReleaseIfNeeded(item);
     }
     return true;
 }
@@ -2245,6 +2287,8 @@ bool TrySubwordViaUia(IUIAutomation* uia, const InputWorkItem& item, bool& outWa
                     if (steps > 0) {
                         if (isDelete) SendSelectAndDeleteSubword(item, steps);
                         else          SendArrowSteps(item, steps);
+                    } else {
+                        FlushTriggerReleaseIfNeeded(item);
                     }
                     handled = true;
                 }
@@ -2325,13 +2369,27 @@ struct MacInputEngine::Impl {
 
     // Physical vs logically-suppressed modifier & swallowed-key tracking (accessed strictly on hookThread!)
     MacInputModifierTracker modTracker{};
+    UINT_PTR                capsHoldTimerId = 0;
     std::array<bool, 256> swallowedScanNormal{};
     std::array<bool, 256> swallowedScanExt{};
     ULONGLONG lastSyntheticArrowTick = 0;
 
     static Impl* s_activeInstance;
 
+    void CancelCapsHoldTimer() noexcept {
+        if (capsHoldTimerId != 0) {
+            KillTimer(nullptr, capsHoldTimerId);
+            capsHoldTimerId = 0;
+        }
+    }
+
+    void ArmCapsHoldTimer() noexcept {
+        CancelCapsHoldTimer();
+        capsHoldTimerId = SetTimer(nullptr, 0, MacInputModifierTracker::kCapsLockHoldPromoteMs, nullptr);
+    }
+
     void ResetHookModifierState() noexcept {
+        CancelCapsHoldTimer();
         modTracker.Reset(
             (GetAsyncKeyState(VK_LMENU)    & 0x8000) != 0,
             (GetAsyncKeyState(VK_RMENU)    & 0x8000) != 0,
@@ -2521,7 +2579,11 @@ struct MacInputEngine::Impl {
             return swallowMod ? 1 : CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
-        // 1b. Dual-role CapsLock trigger handling (hold + chord never toggles LED; solitary tap toggles CapsLock!)
+        // 1b. Dual-role CapsLock trigger handling:
+        //     - Fast chord (<200ms): zero OS VK_CAPITAL emitted (zero LED flicker!).
+        //     - Quick solitary tap (<200ms): toggles CapsLock normally on release.
+        //     - Sustained hold (>=200ms) with no chord: promotes to continuous native OS-held VK_CAPITAL
+        //       KEYDOWN (hardware repeats pass through) until released or reverted on a late chord!
         if (vk == VK_CAPITAL) {
             bool capsTriggerActive = false;
             {
@@ -2540,12 +2602,32 @@ struct MacInputEngine::Impl {
                 }
             }
             bool swallowCaps = false;
-            bool emitTapCaps = false;
-            self->modTracker.HandleCapsLockEvent(isKeyDown, capsTriggerActive, swallowCaps, emitTapCaps);
-            if (emitTapCaps) {
-                InputWorkItem tap{};
-                tap.kind = WorkKind::TapCapsLock;
-                self->EnqueueWork(tap);
+            MacInputModifierTracker::CapsLockAction capsAct = MacInputModifierTracker::CapsLockAction::None;
+            self->modTracker.HandleCapsLockEvent(isKeyDown, capsTriggerActive, swallowCaps, capsAct);
+            switch (capsAct) {
+                case MacInputModifierTracker::CapsLockAction::ArmHoldTimer:
+                    self->ArmCapsHoldTimer();
+                    break;
+                case MacInputModifierTracker::CapsLockAction::CancelTimerAndTap: {
+                    self->CancelCapsHoldTimer();
+                    InputWorkItem tap{};
+                    tap.kind = WorkKind::TapCapsLock;
+                    self->EnqueueWork(tap);
+                    break;
+                }
+                case MacInputModifierTracker::CapsLockAction::CancelTimerOnly:
+                    self->CancelCapsHoldTimer();
+                    break;
+                case MacInputModifierTracker::CapsLockAction::ReleasePromotedHold: {
+                    self->CancelCapsHoldTimer();
+                    InputWorkItem rel{};
+                    rel.kind = WorkKind::ReleaseCapsLockUp;
+                    self->EnqueueWork(rel);
+                    break;
+                }
+                case MacInputModifierTracker::CapsLockAction::None:
+                default:
+                    break;
             }
             return swallowCaps ? 1 : CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
@@ -2634,15 +2716,17 @@ struct MacInputEngine::Impl {
         }
 
         auto fillSuppressionIntoItem = [&](InputWorkItem& item) {
+            self->CancelCapsHoldTimer();
             item.hadSuppressedLAlt  = self->modTracker.lAltSuppressed;
             item.hadSuppressedRAlt  = self->modTracker.rAltSuppressed;
             item.hadSuppressedLCtrl = self->modTracker.lCtrlSuppressed;
             item.hadSuppressedRCtrl = self->modTracker.rCtrlSuppressed;
             const auto plan = self->modTracker.BeginTriggerSuppression();
-            item.releaseLAlt  = plan.releaseLAlt;
-            item.releaseRAlt  = plan.releaseRAlt;
-            item.releaseLCtrl = plan.releaseLCtrl;
-            item.releaseRCtrl = plan.releaseRCtrl;
+            item.releaseLAlt            = plan.releaseLAlt;
+            item.releaseRAlt            = plan.releaseRAlt;
+            item.releaseLCtrl           = plan.releaseLCtrl;
+            item.releaseRCtrl           = plan.releaseRCtrl;
+            item.revertPromotedCapsLock = plan.revertPromotedCapsLock;
         };
 
         // 4. Feature A: macOS Special Character Shortcuts (physical scanCode, dead keys direct 1-tap)
@@ -2650,9 +2734,6 @@ struct MacInputEngine::Impl {
         if (charsOn && mappedCh != 0 && !focus.fgExcludedChars &&
             self->modTracker.MatchesTrigger(charsTrig))
         {
-            if (charsTrig == MacInputTriggerKey::CapsLock) {
-                self->modTracker.capsLockUsedAsChord = true;
-            }
             if (sc < 256u) swArr[sc] = true;
             InputWorkItem item{};
             item.kind               = WorkKind::SendUnicodeChar;
@@ -2675,9 +2756,12 @@ struct MacInputEngine::Impl {
         if (subOn && (isSubwordMove || isSubwordDelete) && !focus.fgExcludedSubword &&
             self->modTracker.MatchesTrigger(subTrig))
         {
-            if (subTrig == MacInputTriggerKey::CapsLock) {
-                self->modTracker.capsLockUsedAsChord = true;
-            }
+            auto markCapsNonInterceptedChord = [&]() {
+                if (subTrig == MacInputTriggerKey::CapsLock && !self->modTracker.capsLockPromotedToHold) {
+                    self->CancelCapsHoldTimer();
+                    self->modTracker.capsLockUsedAsChord = true;
+                }
+            };
 
             SubwordAction action = SubwordAction::MoveLeft;
             if (vk == VK_RIGHT)       action = SubwordAction::MoveRight;
@@ -2744,6 +2828,7 @@ struct MacInputEngine::Impl {
 
             // Never hijack Alt+Left/Right/Backspace/Delete on clearly non-editable surfaces (browser Back/Forward, Explorer, etc.)!
             if (focus.focusKnownNonEdit && !allowTsfRead) {
+                markCapsNonInterceptedChord();
                 return CallNextHookEx(nullptr, nCode, wParam, lParam);
             }
 
@@ -2752,6 +2837,7 @@ struct MacInputEngine::Impl {
             //   - FallbackCtrlWord    -> swallow and emit Windows native Ctrl + Left/Right/Backspace/Delete!
             if ((!focus.focusSupportsSubword && !allowTsfRead) || focus.focusIsPassword) {
                 if (subFb == MacSubwordFallbackMode::PassthroughOriginal) {
+                    markCapsNonInterceptedChord();
                     return CallNextHookEx(nullptr, nCode, wParam, lParam);
                 }
                 if (sc < 256u) swArr[sc] = true;
@@ -2838,6 +2924,10 @@ struct MacInputEngine::Impl {
 
                     if (item.kind == WorkKind::TapCapsLock) {
                         SendTapCapsLockWork();
+                    } else if (item.kind == WorkKind::HoldCapsLockDown) {
+                        SendHoldCapsLockDownWork();
+                    } else if (item.kind == WorkKind::ReleaseCapsLockUp) {
+                        SendReleaseCapsLockUpWork();
                     } else if (item.kind == WorkKind::SendIdeBridgeKey) {
                         SendIdeBridgeKeyWork(item);
                     } else if (item.kind == WorkKind::SendUnicodeChar) {
@@ -2927,10 +3017,22 @@ struct MacInputEngine::Impl {
 
         MSG msg{};
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (msg.message == WM_TIMER && msg.hwnd == nullptr &&
+                capsHoldTimerId != 0 && msg.wParam == capsHoldTimerId)
+            {
+                CancelCapsHoldTimer();
+                if (modTracker.PromoteCapsLockHold()) {
+                    InputWorkItem hold{};
+                    hold.kind = WorkKind::HoldCapsLockDown;
+                    EnqueueWork(hold);
+                }
+                continue;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
 
+        CancelCapsHoldTimer();
         if (hHook) {
             UnhookWindowsHookEx(hHook);
             LogMessage(L"MacInput", L"WH_KEYBOARD_LL hook removed cleanly.");
