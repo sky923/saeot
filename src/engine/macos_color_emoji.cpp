@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <wincodec.h>
 #include <objbase.h>
+#include <usp10.h>
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -17,6 +18,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <mutex>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace saeot {
@@ -1106,6 +1110,350 @@ bool IsEmojiCodepoint(uint32_t cp) noexcept {
         return true;
     }
     return false;
+}
+
+namespace {
+
+inline uint32_t DecodeUtf16AtEmoji(const wchar_t* text, size_t len, size_t pos, size_t& outUnits) noexcept {
+    if (!text || pos >= len) {
+        outUnits = 0;
+        return 0;
+    }
+    uint32_t cp = static_cast<uint32_t>(text[pos]);
+    outUnits = 1;
+    if (cp >= 0xD800u && cp <= 0xDBFFu && (pos + 1u) < len) {
+        uint32_t lo = static_cast<uint32_t>(text[pos + 1u]);
+        if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+            cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+            outUnits = 2;
+        }
+    }
+    return cp;
+}
+
+inline bool IsEmojiSkinToneModifier(uint32_t cp) noexcept {
+    return cp >= 0x1F3FBu && cp <= 0x1F3FFu;
+}
+
+inline bool IsEmojiKeycapBase(uint32_t cp) noexcept {
+    return (cp >= L'0' && cp <= L'9') || cp == L'#' || cp == L'*';
+}
+
+inline bool IsEmojiRegionalIndicator(uint32_t cp) noexcept {
+    return cp >= 0x1F1E6u && cp <= 0x1F1FFu;
+}
+
+inline bool IsEmojiTagChar(uint32_t cp) noexcept {
+    return cp >= 0xE0020u && cp <= 0xE007Eu;
+}
+
+inline bool IsEmojiClusterComponent(uint32_t cp, const wchar_t* text, size_t len, size_t nextPos) noexcept {
+    if (IsEmojiCodepoint(cp)) return true;
+    if (cp >= 0x21u && nextPos < len && text[nextPos] == 0xFE0Fu) return true;
+    return false;
+}
+
+struct CachedShapedUnit {
+    uint32_t glyphIndex = 0;
+    float    offsetXEm  = 0.0f;
+    float    offsetYEm  = 0.0f;
+    float    advanceXEm = 0.0f;
+};
+
+struct EmojiShaperContext {
+    std::mutex mutex;
+    using FnScriptItemize   = HRESULT(WINAPI*)(const WCHAR*, int, int, const SCRIPT_CONTROL*, const SCRIPT_STATE*, SCRIPT_ITEM*, int*);
+    using FnScriptShape     = HRESULT(WINAPI*)(HDC, SCRIPT_CACHE*, const WCHAR*, int, int, SCRIPT_ANALYSIS*, WORD*, WORD*, SCRIPT_VISATTR*, int*);
+    using FnScriptPlace     = HRESULT(WINAPI*)(HDC, SCRIPT_CACHE*, const WORD*, int, const SCRIPT_VISATTR*, SCRIPT_ANALYSIS*, int*, GOFFSET*, ABC*);
+    using FnScriptFreeCache = HRESULT(WINAPI*)(SCRIPT_CACHE*);
+
+    bool              probedProcs   = false;
+    FnScriptItemize   pItemize      = nullptr;
+    FnScriptShape     pShape        = nullptr;
+    FnScriptPlace     pPlace        = nullptr;
+    FnScriptFreeCache pFreeCache    = nullptr;
+
+    HDC               hdc           = nullptr;
+    HFONT             hfont         = nullptr;
+    HGDIOBJ           oldFont       = nullptr;
+    SCRIPT_CACHE      scriptCache   = nullptr;
+    std::wstring      activeFamily;
+    bool              activeMatched = false;
+
+    std::unordered_map<std::wstring, std::vector<CachedShapedUnit>> cache;
+
+    void EnsureProcsLocked() {
+        if (probedProcs) return;
+        probedProcs = true;
+        HMODULE hMod = GetModuleHandleW(L"gdi32full.dll");
+        if (!hMod) hMod = GetModuleHandleW(L"usp10.dll");
+        if (!hMod) hMod = LoadLibraryW(L"usp10.dll");
+        if (!hMod) return;
+        pItemize   = reinterpret_cast<FnScriptItemize>(GetProcAddress(hMod, "ScriptItemize"));
+        pShape     = reinterpret_cast<FnScriptShape>(GetProcAddress(hMod, "ScriptShape"));
+        pPlace     = reinterpret_cast<FnScriptPlace>(GetProcAddress(hMod, "ScriptPlace"));
+        pFreeCache = reinterpret_cast<FnScriptFreeCache>(GetProcAddress(hMod, "ScriptFreeCache"));
+    }
+
+    bool EnsureFamilyLocked(const wchar_t* fontFamily) {
+        if (!fontFamily || !fontFamily[0]) return false;
+        if (_wcsicmp(activeFamily.c_str(), fontFamily) == 0 && hdc && hfont) {
+            return activeMatched;
+        }
+        if (scriptCache && pFreeCache) {
+            pFreeCache(&scriptCache);
+            scriptCache = nullptr;
+        }
+        if (hdc && oldFont) {
+            SelectObject(hdc, oldFont);
+            oldFont = nullptr;
+        }
+        if (hfont) {
+            DeleteObject(hfont);
+            hfont = nullptr;
+        }
+        if (!hdc) {
+            hdc = CreateCompatibleDC(nullptr);
+            if (!hdc) return false;
+        }
+        LOGFONTW lf{};
+        lf.lfHeight  = -256; // high-precision reference EM for subpixel GPOS scaling
+        lf.lfWeight  = FW_NORMAL;
+        lf.lfCharSet = DEFAULT_CHARSET;
+        lf.lfQuality = ANTIALIASED_QUALITY;
+        wcsncpy_s(lf.lfFaceName, fontFamily, _TRUNCATE);
+        hfont = CreateFontIndirectW(&lf);
+        activeFamily = fontFamily;
+        activeMatched = false;
+        if (!hfont) return false;
+        oldFont = SelectObject(hdc, hfont);
+        wchar_t realized[LF_FACESIZE] = {};
+        if (GetTextFaceW(hdc, LF_FACESIZE, realized) > 0 && _wcsicmp(realized, fontFamily) == 0) {
+            activeMatched = true;
+        }
+        return activeMatched;
+    }
+};
+
+EmojiShaperContext& GetEmojiShaperContext() {
+    // Intentionally leak-on-exit heap singleton so GDI/Uniscribe cleanup never runs under DllMain loader lock.
+    static EmojiShaperContext* s_ctx = new EmojiShaperContext();
+    return *s_ctx;
+}
+
+} // namespace
+
+bool ScanEmojiClusterUtf16(const wchar_t* text, size_t len, size_t start, EmojiClusterScan& out) noexcept {
+    out = {};
+    if (!text || start >= len) return false;
+
+    size_t u0 = 0;
+    const uint32_t cp0 = DecodeUtf16AtEmoji(text, len, start, u0);
+    if (u0 == 0) return false;
+
+    // 1. Keycap sequence: [0-9#*] + optional U+FE0F + U+20E3
+    if (IsEmojiKeycapBase(cp0)) {
+        size_t p = start + u0;
+        if (p < len && text[p] == 0xFE0Fu) ++p;
+        if (p < len && text[p] == 0x20E3u) {
+            out.endIndex = p + 1u;
+            out.isMultiCodepoint = true;
+            out.isKeycap = true;
+            return true;
+        }
+        return false;
+    }
+
+    // 2. Regional Indicator flag pair (e.g. U+1F1F0 U+1F1F7 -> KR)
+    if (IsEmojiRegionalIndicator(cp0)) {
+        size_t u1 = 0;
+        const uint32_t cp1 = DecodeUtf16AtEmoji(text, len, start + u0, u1);
+        if (u1 > 0 && IsEmojiRegionalIndicator(cp1)) {
+            out.endIndex = start + u0 + u1;
+            out.isMultiCodepoint = true;
+            out.isRegionalIndicatorPair = true;
+            return true;
+        }
+        return false;
+    }
+
+    // 3. Subdivision tag flag sequence: U+1F3F4 + [U+E0020..U+E007E]+ + U+E007F
+    if (cp0 == 0x1F3F4u) {
+        size_t p = start + u0;
+        size_t tagCount = 0;
+        while (p < len) {
+            size_t ut = 0;
+            const uint32_t cpt = DecodeUtf16AtEmoji(text, len, p, ut);
+            if (ut == 0) break;
+            if (IsEmojiTagChar(cpt)) {
+                p += ut;
+                ++tagCount;
+            } else if (cpt == 0xE007Fu && tagCount > 0) {
+                out.endIndex = p + ut;
+                out.isMultiCodepoint = true;
+                return true;
+            } else {
+                break;
+            }
+        }
+        // Not a tag sequence; fall through so Pirate Flag (U+1F3F4 U+200D U+2620 U+FE0F) matches Case 4.
+    }
+
+    // 4. General Emoji base + optional VS16 / Fitzpatrick skin-tone + 0+ ZWJ-joined emoji components
+    if (!IsEmojiClusterComponent(cp0, text, len, start + u0)) {
+        return false;
+    }
+
+    size_t p = start + u0;
+    bool hasJoinOrMod = false;
+
+    auto consumeTrailingMods = [&]() {
+        bool progressed = true;
+        while (progressed && p < len) {
+            progressed = false;
+            if (text[p] == 0xFE0Fu) {
+                ++p;
+                progressed = true;
+            } else {
+                size_t um = 0;
+                const uint32_t cpm = DecodeUtf16AtEmoji(text, len, p, um);
+                if (um > 0 && IsEmojiSkinToneModifier(cpm)) {
+                    p += um;
+                    hasJoinOrMod = true;
+                    progressed = true;
+                }
+            }
+        }
+    };
+
+    consumeTrailingMods();
+
+    while (p < len && text[p] == 0x200Du) {
+        const size_t nextStart = p + 1u;
+        if (nextStart >= len) break;
+        size_t un = 0;
+        const uint32_t cpn = DecodeUtf16AtEmoji(text, len, nextStart, un);
+        if (un == 0 || !IsEmojiClusterComponent(cpn, text, len, nextStart + un)) {
+            break;
+        }
+        p = nextStart + un;
+        hasJoinOrMod = true;
+        consumeTrailingMods();
+    }
+
+    if (!hasJoinOrMod) return false;
+    out.endIndex = p;
+    out.isMultiCodepoint = true;
+    return true;
+}
+
+bool ShapeEmojiClusterWithUniscribe(
+    const wchar_t* fontFamily,
+    const wchar_t* utf16,
+    size_t len,
+    float ppemX,
+    float ppemY,
+    std::vector<ShapedEmojiGlyph>& outGlyphs)
+{
+    outGlyphs.clear();
+    if (!fontFamily || !fontFamily[0] || !utf16 || len == 0 || len > 64 || ppemX <= 0.1f || ppemY <= 0.1f) {
+        return false;
+    }
+
+    auto& ctx = GetEmojiShaperContext();
+    std::vector<CachedShapedUnit> units;
+    std::wstring cacheKey;
+    cacheKey.reserve(wcslen(fontFamily) + 1u + len);
+    cacheKey.append(fontFamily);
+    cacheKey.push_back(L'\x1F');
+    cacheKey.append(utf16, len);
+
+    {
+        std::lock_guard<std::mutex> lock(ctx.mutex);
+        auto it = ctx.cache.find(cacheKey);
+        if (it != ctx.cache.end()) {
+            units = it->second;
+        } else {
+            ctx.EnsureProcsLocked();
+            if (!ctx.pItemize || !ctx.pShape || !ctx.pPlace) {
+                return false;
+            }
+            if (!ctx.EnsureFamilyLocked(fontFamily)) {
+                return false;
+            }
+
+            SCRIPT_ITEM items[16]{};
+            int nItems = 0;
+            if (FAILED(ctx.pItemize(utf16, static_cast<int>(len), 15, nullptr, nullptr, items, &nItems)) || nItems <= 0) {
+                return false;
+            }
+
+            constexpr float kInvRef = 1.0f / 256.0f;
+            bool ok = true;
+            for (int itIdx = 0; itIdx < nItems; ++itIdx) {
+                const int p0 = items[itIdx].iCharPos;
+                const int p1 = items[itIdx + 1].iCharPos;
+                const int subLen = p1 - p0;
+                if (subLen <= 0) continue;
+
+                SCRIPT_ANALYSIS sa = items[itIdx].a;
+                WORD glyphs[64]{};
+                WORD logClust[64]{};
+                SCRIPT_VISATTR sva[64]{};
+                int nGlyphs = 0;
+                HRESULT hrS = ctx.pShape(ctx.hdc, &ctx.scriptCache, utf16 + p0, subLen, 64, &sa,
+                                         glyphs, logClust, sva, &nGlyphs);
+                if (FAILED(hrS) || nGlyphs <= 0) {
+                    ok = false;
+                    break;
+                }
+                int adv[64]{};
+                GOFFSET goff[64]{};
+                ABC abc{};
+                if (FAILED(ctx.pPlace(ctx.hdc, &ctx.scriptCache, glyphs, nGlyphs, sva, &sa, adv, goff, &abc))) {
+                    ok = false;
+                    break;
+                }
+                for (int k = 0; k < nGlyphs; ++k) {
+                    if (glyphs[k] == 0u) {
+                        ok = false;
+                        break;
+                    }
+                    // Skip zero-advance invisible trailing tag space glyphs (e.g. subdivision flags item[1])
+                    if (itIdx > 0 && adv[k] == 0 && goff[k].du == 0 && goff[k].dv == 0 && sva[k].fZeroWidth) {
+                        continue;
+                    }
+                    CachedShapedUnit u{};
+                    u.glyphIndex = static_cast<uint32_t>(glyphs[k]);
+                    u.offsetXEm  = static_cast<float>(goff[k].du) * kInvRef;
+                    u.offsetYEm  = static_cast<float>(goff[k].dv) * kInvRef;
+                    u.advanceXEm = static_cast<float>(adv[k])     * kInvRef;
+                    units.push_back(u);
+                }
+                if (!ok) break;
+            }
+
+            if (!ok) {
+                units.clear();
+            }
+            if (ctx.cache.size() >= 512u) {
+                ctx.cache.clear();
+            }
+            ctx.cache.emplace(std::move(cacheKey), units);
+        }
+    }
+
+    if (units.empty()) return false;
+    outGlyphs.reserve(units.size());
+    for (const auto& u : units) {
+        ShapedEmojiGlyph g{};
+        g.glyphIndex = u.glyphIndex;
+        g.offsetX    = u.offsetXEm  * ppemX;
+        g.offsetY    = u.offsetYEm  * ppemY;
+        g.advanceX   = u.advanceXEm * ppemX;
+        outGlyphs.push_back(g);
+    }
+    return true;
 }
 
 bool FaceHasColorTables(FT_FaceRec_* face) noexcept {

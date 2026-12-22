@@ -2167,3 +2167,21 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release CMake + WinUI 3 (`SaeotWinUI.vcxproj`) 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **173/173 PASS, 0 FAILED** (Issue #1 한국어 `"맑은 고딕"`/`"Segoe UI"` `CreateDialogIndirectParamW` + `GetTextFaceAliasW`/`GetTextFaceW` 분리·`SYSTEM_FONT` `lfWidth=0`·`DeleteObject` 면역 회귀 테스트 2종 포함) |
 | **훅 DLL 순수도 (`saeot_hook64.dll`)** | `GDI32` · `USER32` · `ADVAPI32` · `SHELL32` · `KERNEL32` · `ole32` 6개 임포트 유지 (추가 임포트 0건) |
+
+---
+
+## 95. v2.3.2 ZWJ · 피부색 · 다중 글리프 합성 이모지(`👨‍👩‍👧‍👦 👩‍❤️‍👨 🫱🏻‍🫲🏿`) · 키캡(`1️⃣ #️⃣`) 렌더링 정상화 (`2026-12-22`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **다중 글리프 OpenType GPOS 합성 이모지 조립 (`ScriptTextOut`)** | `Segoe UI Emoji`의 가족(`👨‍👩‍👧‍👦`, `[adv=11,9,0,0 du=+3,0,-17,-9]`)·커플(`👩‍❤️‍👨`, `[adv=0,0,22]`)·악수(`🫱🏻‍🫲🏿`, `[adv=0,22]`) 등 다중 글리프 합성 이모지가 `conhost.exe`의 `piJustify` 셀 폭 확장 및 개별 `fitToCell` 축소로 분리·비산되던 문제를 근본 해결. `Hook_ScriptTextOut`이 `piJustify`와 원본 `piAdvance`(`lpOrigAdv`)를 함께 전달하고, `RenderGdiTextCore_Impl`이 선행 `adv=0` 오버레이 및 역방향 `du < 0` 연결 그래프로 합성 클러스터를 하나로 묶어 원본 OpenType 상대 좌표 조립·단일 바운딩 박스 균일 스케일링·중앙 정렬·공유 수직 클램핑을 적용 | `src/hook/gdi_hook.cpp` |
+| **`conhost.exe` ZWJ/피부색/키캡/국기 셀 폭 정규화 & 키캡 두부 박스 제거** | `ScriptStringAnalyse`/`ScriptStringOut`/`ScriptStringFree` 훅을 추가해 `conhost.exe`/`OpenConsole.exe`가 ZWJ(`U+200D`)·피부색 수정자(`U+1F3FB..U+1F3FF`)에 4~11칸씩 부여하던 `piDx`를 표준 2칸 폭으로 정규화(비정상 여백 완전 제거). 모노스페이스 폰트에서 분리돼 `Microsoft Sans Serif` `.notdef` 두부 박스로 깨지던 키캡(`0️⃣..9️⃣`, `#️⃣`, `*️⃣`)도 길이 보존 공백 레이아웃 + 풀컬러 오버레이로 복구 | `src/hook/gdi_hook.cpp` |
+| **UTS #51 이모지 클러스터 스캐너 & 동적 Uniscribe 셰이퍼 (Raw GDI · 타이틀바 · 미리보기)** | `ScanEmojiClusterUtf16` 및 동적 `gdi32full.dll` `ShapeEmojiClusterWithUniscribe` 캐시 셰이퍼(정적 DLL 임포트 0건 추가)를 구현해 비-Uniscribe `ExtTextOutW`·레거시 윈도우 타이틀바(`RenderStringToPremulBGRA`)·설정 미리보기(`RenderStringToBGRA`)에서도 ZWJ 합자·피부색 수정자·키캡 이모지가 원형 그대로 렌더링되도록 통합 | `src/engine/macos_color_emoji.h/.cpp`, `src/engine/macos_freetype_engine.h/.cpp`, `src/hook/gdi_hook.cpp` |
+| **회귀 테스트 · 문서 · GitHub Pages 쇼케이스 갱신** | `tests/saeot_tests.cpp`에 UTS #51 클러스터 스캐너·셰이퍼, `ScriptStringOut` 합성 이모지·키캡, 타이틀바 ZWJ·피부색 회귀 검증 3건 추가 및 `docs-site/assets/conhost-before-after.png` 최신 결과 반영 | `tests/saeot_tests.cpp`, `docs-site/assets/conhost-before-after.png`, `docs-site/*`, `README.md`, `README.ko.md`, `docs/05-build-and-deployment.md` |
+
+### 95.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **176/176 PASS, 0 FAILED** (ZWJ·피부색·합성 이모지·키캡·타이틀바 회귀 검증 3건 포함) |
+| **훅 DLL 순수도 (`saeot_hook64.dll`)** | `GDI32` · `USER32` · `ADVAPI32` · `SHELL32` · `KERNEL32` · `ole32` 6개 임포트 유지 (추가 임포트 0건) |

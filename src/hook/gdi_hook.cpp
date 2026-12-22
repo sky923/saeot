@@ -1,5 +1,6 @@
 #include "gdi_hook.h"
 #include "hook_state.h"
+#include "../common/saeot_config.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_process_probe.h"
@@ -42,6 +43,14 @@ using FnScriptPlaceOpenType = HRESULT(WINAPI*)(
     int*, TEXTRANGE_PROPERTIES**, int, const WCHAR*, WORD*, SCRIPT_CHARPROP*, int,
     const WORD*, const SCRIPT_GLYPHPROP*, int, int*, GOFFSET*, ABC*);
 using FnScriptFreeCache = HRESULT(WINAPI*)(SCRIPT_CACHE*);
+using FnScriptStringAnalyse = HRESULT(WINAPI*)(
+    HDC, const void*, int, int, int, DWORD, int,
+    SCRIPT_CONTROL*, SCRIPT_STATE*, const int*, SCRIPT_TABDEF*, const BYTE*,
+    SCRIPT_STRING_ANALYSIS*);
+using FnScriptStringOut = HRESULT(WINAPI*)(
+    SCRIPT_STRING_ANALYSIS, int, int, UINT, const RECT*, int, int, BOOL);
+using FnScriptStringFree = HRESULT(WINAPI*)(SCRIPT_STRING_ANALYSIS*);
+using FnScriptStringCPtoX = HRESULT(WINAPI*)(SCRIPT_STRING_ANALYSIS, int, BOOL, int*);
 using FnGetGlyphOutlineW  = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
 using FnGetGlyphOutlineA  = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
 using FnGetFontData       = DWORD(WINAPI*)(HDC, DWORD, DWORD, PVOID, DWORD);
@@ -82,6 +91,10 @@ static FnScriptShapeOpenType g_origScriptShapeOpenType   = nullptr;
 static FnScriptPlace         g_origScriptPlace           = nullptr;
 static FnScriptPlaceOpenType g_origScriptPlaceOpenType   = nullptr;
 static FnScriptFreeCache     g_origScriptFreeCache       = nullptr;
+static FnScriptStringAnalyse g_origScriptStringAnalyse   = nullptr;
+static FnScriptStringOut     g_origScriptStringOut       = nullptr;
+static FnScriptStringFree    g_origScriptStringFree      = nullptr;
+static FnScriptStringCPtoX   g_pScriptStringCPtoX        = nullptr;
 static FnGetGlyphOutlineW    g_origGetGlyphOutlineW_Full = nullptr;
 static FnGetGlyphOutlineA    g_origGetGlyphOutlineA_Full = nullptr;
 static FnGetGlyphOutlineW    g_origGetGlyphOutlineW_Gdi  = nullptr;
@@ -138,6 +151,9 @@ static void* g_targetScriptShapeOpenType   = nullptr;
 static void* g_targetScriptPlace           = nullptr;
 static void* g_targetScriptPlaceOpenType   = nullptr;
 static void* g_targetScriptFreeCache       = nullptr;
+static void* g_targetScriptStringAnalyse   = nullptr;
+static void* g_targetScriptStringOut       = nullptr;
+static void* g_targetScriptStringFree      = nullptr;
 static void* g_targetGetGlyphOutlineW_Full = nullptr;
 static void* g_targetGetGlyphOutlineA_Full = nullptr;
 static void* g_targetGetGlyphOutlineW_Gdi  = nullptr;
@@ -1371,7 +1387,8 @@ static bool RenderGdiTextCore_Impl(
     LPCWSTR lpString,
     UINT c,
     const INT* lpDx,
-    const GOFFSET* pGoffset)
+    const GOFFSET* pGoffset,
+    const INT* lpOrigAdv = nullptr)
 {
     if (!hdc) return false;
 
@@ -1546,7 +1563,287 @@ static bool RenderGdiTextCore_Impl(
     uint32_t prevGidx = 0;
     uint64_t prevFace = fontInfo.faceKey;
 
+    // Detect OpenType GPOS composite multi-glyph color emoji clusters (e.g. Segoe UI Emoji
+    // family 👨‍👩‍👧‍👦 [adv=11,9,0,0 du=+3,0,-17,-9], couple 👩‍❤️‍👨 [adv=0,0,22], handshake 🫱🏻‍🫲🏿 [adv=0,22]).
+    // Grouping them preserves true OpenType relative offsets & uniform scaling even when conhost.exe
+    // or justified Uniscribe runs pass per-glyph piJustify overrides or tight cell widths!
+    std::vector<uint8_t> compositeMergeEdge;
+    const INT* compositeRefAdv = nullptr;
+    if (isGlyphIndex && allowColor && faceIsColor && c > 1u && lpDx && !isPdy) {
+        compositeRefAdv = lpOrigAdv ? lpOrigAdv : lpDx;
+        std::vector<int> origPen(static_cast<size_t>(c) + 1u, 0);
+        for (UINT k = 0; k < c; ++k) {
+            origPen[k + 1u] = origPen[k] + std::max<int>(0, compositeRefAdv[k]);
+        }
+        bool anyMerged = false;
+        compositeMergeEdge.assign(c, 0u);
+        for (UINT k = 0; k < c; ++k) {
+            const int adv = compositeRefAdv[k];
+            const int du  = pGoffset ? pGoffset[k].du : 0;
+            if (adv == 0 && du >= 0 && (k + 1u) < c) {
+                // Leading zero-advance overlay onto following glyph (couples, kisses, handshakes, holding hands)
+                compositeMergeEdge[k] = 1u;
+                anyMerged = true;
+            } else if (du < 0 && k > 0u) {
+                // Backward GPOS attachment (family children/members positioned back over parent glyphs)
+                const int targetX = origPen[k] + du;
+                UINT anchor = 0u;
+                for (UINT j = k; j > 0u; --j) {
+                    if (origPen[j - 1u] <= targetX) {
+                        anchor = j - 1u;
+                        break;
+                    }
+                }
+                for (UINT m = anchor; m < k; ++m) {
+                    compositeMergeEdge[m] = 1u;
+                }
+                anyMerged = true;
+            } else if (adv == 0 && du == 0 && k > 0u && (k + 1u) == c) {
+                // Trailing zero-advance overlay at run end
+                compositeMergeEdge[k - 1u] = 1u;
+                anyMerged = true;
+            }
+        }
+        if (!anyMerged) {
+            compositeMergeEdge.clear();
+        }
+    }
+
     for (UINT i = 0; i < c; ++i) {
+        // Handle multi-glyph OpenType GPOS composite color emoji cluster as one cohesive unit!
+        if (isGlyphIndex && !compositeMergeEdge.empty() && (i + 1u) < c && compositeMergeEdge[i] != 0u) {
+            UINT clEnd = i + 1u;
+            while (clEnd < c && compositeMergeEdge[clEnd - 1u] != 0u) {
+                ++clEnd;
+            }
+            const UINT clLen = clEnd - i;
+            float clusterSlotW = 0.0f;
+            for (UINT k = i; k < clEnd; ++k) {
+                clusterSlotW += static_cast<float>(lpDx[k]) * scaleX;
+            }
+
+            struct SubGlyphItem {
+                uint32_t gidx = 0;
+                float    relX = 0.0f;
+                float    relY = 0.0f;
+                std::shared_ptr<const CachedGlyph> cg;
+            };
+            std::vector<SubGlyphItem> items;
+            items.reserve(clLen);
+
+            float relPen = 0.0f;
+            float uMinX = 1e9f, uMaxX = -1e9f, uMinY = 1e9f, uMaxY = -1e9f;
+            for (UINT k = i; k < clEnd; ++k) {
+                SubGlyphItem it{};
+                it.gidx = static_cast<uint32_t>(lpString[k]);
+                const float du = pGoffset ? static_cast<float>(pGoffset[k].du) : 0.0f;
+                const float dv = pGoffset ? static_cast<float>(pGoffset[k].dv) : 0.0f;
+                it.relX = relPen + du * scaleX - dv * shearM21;
+                it.relY = -dv * scaleY;
+                relPen += static_cast<float>(compositeRefAdv[k]) * scaleX;
+                it.cg = engine.RasterizeGlyph(fontInfo.faceKey, it.gidx, effPpemX, effPpemY,
+                                              pageOriginX + penX + it.relX, kSynthNone, allowColor, fgR, fgG, fgB,
+                                              useSubpixelY ? (baselineY + penY + it.relY) : 0.0f, skewX);
+                if (it.cg && it.cg->width > 0 && it.cg->height > 0) {
+                    const float gx0 = it.relX + static_cast<float>(it.cg->bearingX);
+                    const float gy0 = it.relY - static_cast<float>(it.cg->bearingY);
+                    uMinX = std::min(uMinX, gx0);
+                    uMaxX = std::max(uMaxX, gx0 + static_cast<float>(it.cg->width));
+                    uMinY = std::min(uMinY, gy0);
+                    uMaxY = std::max(uMaxY, gy0 + static_cast<float>(it.cg->height));
+                }
+                items.push_back(std::move(it));
+            }
+
+            const float lineH = scaledAscent + scaledDescent;
+            float fitScale = 1.0f;
+            if (uMaxX > uMinX && uMaxY > uMinY) {
+                const float uW = uMaxX - uMinX;
+                const float uH = uMaxY - uMinY;
+                if (clusterSlotW >= 6.0f && uW > clusterSlotW + 1.0f) {
+                    fitScale = std::min(fitScale, clusterSlotW / uW);
+                }
+                if (lineH >= 6.0f && uH > lineH + 1.0f) {
+                    fitScale = std::min(fitScale, lineH / uH);
+                }
+                if (fitScale < 0.94f) {
+                    const float fitPpemX = std::max(static_cast<float>(cfg.minPpem), effPpemX * fitScale);
+                    const float fitPpemY = std::max(static_cast<float>(cfg.minPpem), effPpemY * fitScale);
+                    const float realScaleX = (effPpemX > 0.1f) ? (fitPpemX / effPpemX) : fitScale;
+                    const float realScaleY = (effPpemY > 0.1f) ? (fitPpemY / effPpemY) : fitScale;
+                    uMinX = 1e9f; uMaxX = -1e9f; uMinY = 1e9f; uMaxY = -1e9f;
+                    for (auto& it : items) {
+                        it.relX *= realScaleX;
+                        it.relY *= realScaleY;
+                        if (auto fitted = engine.RasterizeGlyph(fontInfo.faceKey, it.gidx, fitPpemX, fitPpemY,
+                                                                pageOriginX + penX + it.relX, kSynthNone, allowColor,
+                                                                fgR, fgG, fgB, 0.0f, 0.0f)) {
+                            it.cg = std::move(fitted);
+                        }
+                        if (it.cg && it.cg->width > 0 && it.cg->height > 0) {
+                            const float gx0 = it.relX + static_cast<float>(it.cg->bearingX);
+                            const float gy0 = it.relY - static_cast<float>(it.cg->bearingY);
+                            uMinX = std::min(uMinX, gx0);
+                            uMaxX = std::max(uMaxX, gx0 + static_cast<float>(it.cg->width));
+                            uMinY = std::min(uMinY, gy0);
+                            uMaxY = std::max(uMaxY, gy0 + static_cast<float>(it.cg->height));
+                        }
+                    }
+                }
+            }
+
+            float shiftX = 0.0f;
+            float shiftY = 0.0f;
+            if (uMaxX > uMinX && uMaxY > uMinY) {
+                const float uW = uMaxX - uMinX;
+                if (clusterSlotW >= 6.0f && (fitScale < 0.94f || (lpOrigAdv != nullptr && clusterSlotW <= lineH * 1.6f))) {
+                    shiftX = (clusterSlotW - uW) * 0.5f - uMinX;
+                }
+                if (lineH >= 6.0f) {
+                    if (uMinY < -scaledAscent) {
+                        shiftY = -scaledAscent - uMinY;
+                    } else if (uMaxY > scaledDescent) {
+                        shiftY = scaledDescent - uMaxY;
+                    }
+                }
+            }
+
+            for (auto& it : items) {
+                if (it.cg) {
+                    glyphs.push_back({ std::move(it.cg), fontInfo.faceKey, it.gidx, kSynthNone,
+                                       penX + it.relX + shiftX, penY + it.relY + shiftY });
+                }
+            }
+            penX += clusterSlotW;
+            prevGidx = 0;
+            prevFace = fontInfo.faceKey;
+            i = clEnd - 1u;
+            continue;
+        }
+
+        // Raw UTF-16 multi-codepoint emoji clusters (ZWJ, Fitzpatrick skin-tone, keycap, family, couple, handshake):
+        // shape via OpenType GSUB/GPOS into authentic composed color emojis instead of dropping ZWJ/skin modifiers!
+        if (!isGlyphIndex && allowColor && !fontInfo.isSymbolCharset) {
+            EmojiClusterScan eScan{};
+            if (ScanEmojiClusterUtf16(lpString, c, i, eScan) &&
+                eScan.isMultiCodepoint && !eScan.isRegionalIndicatorPair) {
+                uint64_t emFace = 0;
+                std::vector<ShapedEmojiGlyph> shaped;
+                if (engine.ShapeEmojiCluster(lpString + i, eScan.endIndex - i, effPpemX, effPpemY, emFace, shaped)) {
+                    const UINT clEnd = static_cast<UINT>(eScan.endIndex);
+                    float clusterSlotW = 0.0f;
+                    float clusterSlotY = 0.0f;
+                    if (lpDx) {
+                        for (UINT k = i; k < clEnd; ++k) {
+                            if (isPdy) {
+                                clusterSlotW += static_cast<float>(lpDx[k * 2]) * scaleX + static_cast<float>(lpDx[k * 2 + 1]) * shearM21;
+                                clusterSlotY += static_cast<float>(lpDx[k * 2 + 1]) * scaleY;
+                            } else {
+                                clusterSlotW += static_cast<float>(lpDx[k]) * scaleX;
+                            }
+                        }
+                    }
+
+                    struct RawEmojiSub {
+                        uint32_t gidx = 0;
+                        float    relX = 0.0f;
+                        float    relY = 0.0f;
+                        std::shared_ptr<const CachedGlyph> cg;
+                    };
+                    std::vector<RawEmojiSub> items;
+                    items.reserve(shaped.size());
+
+                    float relPen = 0.0f;
+                    float uMinX = 1e9f, uMaxX = -1e9f, uMinY = 1e9f, uMaxY = -1e9f;
+                    for (const auto& sg : shaped) {
+                        RawEmojiSub it{};
+                        it.gidx = sg.glyphIndex;
+                        it.relX = relPen + sg.offsetX;
+                        it.relY = -sg.offsetY;
+                        relPen += sg.advanceX;
+                        it.cg = engine.RasterizeGlyph(emFace, it.gidx, effPpemX, effPpemY,
+                                                      pageOriginX + penX + it.relX, kSynthNone, true, fgR, fgG, fgB,
+                                                      useSubpixelY ? (baselineY + penY + it.relY) : 0.0f, skewX);
+                        if (it.cg && it.cg->width > 0 && it.cg->height > 0) {
+                            const float gx0 = it.relX + static_cast<float>(it.cg->bearingX);
+                            const float gy0 = it.relY - static_cast<float>(it.cg->bearingY);
+                            uMinX = std::min(uMinX, gx0);
+                            uMaxX = std::max(uMaxX, gx0 + static_cast<float>(it.cg->width));
+                            uMinY = std::min(uMinY, gy0);
+                            uMaxY = std::max(uMaxY, gy0 + static_cast<float>(it.cg->height));
+                        }
+                        items.push_back(std::move(it));
+                    }
+
+                    const float lineH = scaledAscent + scaledDescent;
+                    float fitScale = 1.0f;
+                    if (lpDx && uMaxX > uMinX && uMaxY > uMinY) {
+                        const float uW = uMaxX - uMinX;
+                        const float uH = uMaxY - uMinY;
+                        if (clusterSlotW >= 6.0f && uW > clusterSlotW + 1.0f) {
+                            fitScale = std::min(fitScale, clusterSlotW / uW);
+                        }
+                        if (lineH >= 6.0f && uH > lineH + 1.0f) {
+                            fitScale = std::min(fitScale, lineH / uH);
+                        }
+                        if (fitScale < 0.94f) {
+                            const float fitPpemX = std::max(static_cast<float>(cfg.minPpem), effPpemX * fitScale);
+                            const float fitPpemY = std::max(static_cast<float>(cfg.minPpem), effPpemY * fitScale);
+                            const float realScaleX = (effPpemX > 0.1f) ? (fitPpemX / effPpemX) : fitScale;
+                            const float realScaleY = (effPpemY > 0.1f) ? (fitPpemY / effPpemY) : fitScale;
+                            uMinX = 1e9f; uMaxX = -1e9f; uMinY = 1e9f; uMaxY = -1e9f;
+                            for (auto& it : items) {
+                                it.relX *= realScaleX;
+                                it.relY *= realScaleY;
+                                if (auto fitted = engine.RasterizeGlyph(emFace, it.gidx, fitPpemX, fitPpemY,
+                                                                        pageOriginX + penX + it.relX, kSynthNone, true,
+                                                                        fgR, fgG, fgB, 0.0f, 0.0f)) {
+                                    it.cg = std::move(fitted);
+                                }
+                                if (it.cg && it.cg->width > 0 && it.cg->height > 0) {
+                                    const float gx0 = it.relX + static_cast<float>(it.cg->bearingX);
+                                    const float gy0 = it.relY - static_cast<float>(it.cg->bearingY);
+                                    uMinX = std::min(uMinX, gx0);
+                                    uMaxX = std::max(uMaxX, gx0 + static_cast<float>(it.cg->width));
+                                    uMinY = std::min(uMinY, gy0);
+                                    uMaxY = std::max(uMaxY, gy0 + static_cast<float>(it.cg->height));
+                                }
+                            }
+                        }
+                    }
+
+                    float shiftX = 0.0f;
+                    float shiftY = 0.0f;
+                    if (lpDx && uMaxX > uMinX && uMaxY > uMinY) {
+                        const float uW = uMaxX - uMinX;
+                        if (clusterSlotW >= 6.0f && (fitScale < 0.94f || clusterSlotW <= lineH * 1.6f)) {
+                            shiftX = (clusterSlotW - uW) * 0.5f - uMinX;
+                        }
+                        if (lineH >= 6.0f) {
+                            if (uMinY < -scaledAscent) {
+                                shiftY = -scaledAscent - uMinY;
+                            } else if (uMaxY > scaledDescent) {
+                                shiftY = scaledDescent - uMaxY;
+                            }
+                        }
+                    }
+
+                    for (auto& it : items) {
+                        if (it.cg) {
+                            glyphs.push_back({ std::move(it.cg), emFace, it.gidx, kSynthNone,
+                                               penX + it.relX + shiftX, penY + it.relY + shiftY });
+                        }
+                    }
+                    penX += lpDx ? clusterSlotW : relPen;
+                    penY += lpDx ? clusterSlotY : 0.0f;
+                    prevGidx = 0;
+                    prevFace = emFace;
+                    i = clEnd - 1u;
+                    continue;
+                }
+            }
+        }
+
         uint64_t activeFace = fontInfo.faceKey;
         uint32_t gidx = 0;
         bool consumedSurrogate = false;
@@ -2313,10 +2610,10 @@ static bool RenderGdiTextCore_Impl(
 // Pure SEH wrapper (no C++ objects with destructors in this function frame)
 static bool SafeInvokeGdiRender(
     HDC hdc, int x, int y, UINT options, const RECT* lprect, LPCWSTR lpString, UINT c,
-    const INT* lpDx, const GOFFSET* pGoffset, DWORD* outCode)
+    const INT* lpDx, const GOFFSET* pGoffset, DWORD* outCode, const INT* lpOrigAdv = nullptr)
 {
     __try {
-        return RenderGdiTextCore_Impl(hdc, x, y, options, lprect, lpString, c, lpDx, pGoffset);
+        return RenderGdiTextCore_Impl(hdc, x, y, options, lprect, lpString, c, lpDx, pGoffset, lpOrigAdv);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         if (outCode) *outCode = GetExceptionCode();
         return false;
@@ -2994,7 +3291,8 @@ static HRESULT WINAPI Hook_ScriptTextOut(
     {
         ReentrancyGuard guard;
         DWORD exCode = 0;
-        const INT* adv = piJustify ? piJustify : piAdvance;
+        const INT* adv     = piJustify ? piJustify : piAdvance;
+        const INT* origAdv = (piJustify && piAdvance && piJustify != piAdvance) ? piAdvance : nullptr;
         // CRITICAL: When psa->fNoGlyphIndex is set (e.g. Batang/Dotum/Gulim/legacy CJK fonts and
         // SCRIPT_UNDEFINED runs in ChooseFont / SQL Server Profiler / MFC / Win32 controls),
         // pwGlyphs holds RAW UTF-16 character codes rather than glyph indices! Never set ETO_GLYPH_INDEX then.
@@ -3002,7 +3300,7 @@ static HRESULT WINAPI Hook_ScriptTextOut(
         if (SafeInvokeGdiRender(hdc, x, y, opts, lprc,
                                 reinterpret_cast<LPCWSTR>(pwGlyphs),
                                 static_cast<UINT>(cGlyphs),
-                                adv, pGoffset, &exCode)) {
+                                adv, pGoffset, &exCode, origAdv)) {
             return S_OK;
         }
         if (exCode != 0) {
@@ -3032,6 +3330,238 @@ static HRESULT WINAPI Hook_ScriptTextOut(
     }
     return g_origScriptTextOut(hdc, psc, x, y, fuOptions, lprc, psa, pwcReserved,
                                iReserved, pwGlyphs, cGlyphs, piAdvance, piJustify, pGoffset);
+}
+
+// ============================================================================
+// Uniscribe ScriptStringAnalyse / ScriptStringOut / ScriptStringFree Hooks
+// 1. In conhost.exe / OpenConsole.exe, legacy cell allocation assigns 4–11 columns
+//    per ZWJ / skin-tone / keycap / regional-indicator emoji cluster, inflating piDx
+//    into huge empty voids. Compacting multi-codepoint emoji piDx back to standard
+//    2-cell width restores crisp uniform console spacing!
+// 2. For keycap emojis ([0-9#*] + optional U+FE0F + U+20E3) with piDx, Uniscribe
+//    keeps the base digit in the monospace font and falls back U+FE0F+U+20E3 to a
+//    Microsoft Sans Serif .notdef tofu box. Substituting length-preserving spaces
+//    during layout and drawing the shaped full-color keycap in ScriptStringOut
+//    eliminates tofu boxes and renders authentic 0️⃣..9️⃣ / #️⃣ / *️⃣ color emojis!
+// ============================================================================
+struct SsaKeycapOverlay {
+    int          cpStart = 0;
+    int          slotW   = 0;
+    std::wstring seq;
+};
+struct SsaKeycapRecord {
+    HDC hdc = nullptr;
+    std::vector<SsaKeycapOverlay> overlays;
+};
+
+static std::mutex g_ssaKeycapMutex;
+static std::unordered_map<SCRIPT_STRING_ANALYSIS, SsaKeycapRecord> g_ssaKeycapMap;
+static std::atomic<size_t> g_ssaKeycapCount{ 0 };
+
+static bool QuickHasMultiCodepointEmojiCandidate(const WCHAR* s, int len) noexcept {
+    if (!s || len <= 1) return false;
+    for (int i = 0; i < len; ++i) {
+        const WCHAR w = s[i];
+        if (w == 0x200Du || w == 0x20E3u || w == 0xD83Cu || w == 0xDB40u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static HRESULT WINAPI Hook_ScriptStringAnalyse(
+    HDC hdc,
+    const void* pString,
+    int cString,
+    int cGlyphs,
+    int iCharset,
+    DWORD dwFlags,
+    int iReqWidth,
+    SCRIPT_CONTROL* psControl,
+    SCRIPT_STATE* psState,
+    const int* piDx,
+    SCRIPT_TABDEF* pTabdef,
+    const BYTE* pbInClass,
+    SCRIPT_STRING_ANALYSIS* pssa)
+{
+    auto& state = GetHookState();
+    const bool eligible =
+        !ReentrancyGuard::IsInsideHook() &&
+        state.IsGdiActive() &&
+        hdc && pString && piDx && pssa &&
+        iCharset == -1 &&
+        cString > 1 && cString <= 8192 &&
+        (dwFlags & SSA_GLYPHS) != 0 &&
+        (state.GetEffectiveConfig().enableColorEmoji != 0);
+
+    if (eligible) {
+        const WCHAR* wStr = static_cast<const WCHAR*>(pString);
+        if (QuickHasMultiCodepointEmojiCandidate(wStr, cString)) {
+            static const bool s_isConhost = IsConsoleHostProcessName(GetCurrentProcessNameLower());
+
+            int cellW = 0;
+            if (s_isConhost) {
+                int minPosDx = 0;
+                for (int k = 0; k < cString; ++k) {
+                    if (piDx[k] > 0 && (minPosDx == 0 || piDx[k] < minPosDx)) {
+                        minPosDx = piDx[k];
+                    }
+                }
+                TEXTMETRICW tm{};
+                if (GetTextMetricsW(hdc, &tm) && tm.tmAveCharWidth > 0) {
+                    cellW = (minPosDx > 0 && minPosDx <= tm.tmAveCharWidth + 2)
+                        ? minPosDx
+                        : static_cast<int>(tm.tmAveCharWidth);
+                } else {
+                    cellW = minPosDx;
+                }
+            }
+
+            bool modifiedStr = false;
+            bool modifiedDx  = false;
+            std::vector<WCHAR> modStr;
+            std::vector<int>   modDx;
+            std::vector<SsaKeycapOverlay> keycaps;
+
+            const size_t uLen = static_cast<size_t>(cString);
+            for (size_t pos = 0; pos < uLen; ++pos) {
+                EmojiClusterScan scan{};
+                if (!ScanEmojiClusterUtf16(wStr, uLen, pos, scan) || !scan.isMultiCodepoint) {
+                    continue;
+                }
+                const size_t endPos = scan.endIndex;
+                int origSumDx = 0;
+                for (size_t k = pos; k < endPos; ++k) {
+                    origSumDx += piDx[k];
+                }
+
+                if (scan.isKeycap) {
+                    if (!modifiedStr) {
+                        modStr.assign(wStr, wStr + cString);
+                        modifiedStr = true;
+                    }
+                    if (!modifiedDx) {
+                        modDx.assign(piDx, piDx + cString);
+                        modifiedDx = true;
+                    }
+                    const int slotW = (s_isConhost && cellW > 0 && origSumDx > 2 * cellW)
+                        ? (2 * cellW)
+                        : std::max(origSumDx, (cellW > 0 ? 2 * cellW : 0));
+                    for (size_t k = pos; k < endPos; ++k) {
+                        modStr[k] = L' ';
+                        modDx[k]  = 0;
+                    }
+                    modDx[pos] = slotW;
+                    SsaKeycapOverlay ov{};
+                    ov.cpStart = static_cast<int>(pos);
+                    ov.slotW   = slotW;
+                    ov.seq.assign(wStr + pos, endPos - pos);
+                    keycaps.push_back(std::move(ov));
+                } else if (s_isConhost && cellW > 0 && origSumDx > 2 * cellW) {
+                    if (!modifiedDx) {
+                        modDx.assign(piDx, piDx + cString);
+                        modifiedDx = true;
+                    }
+                    if (scan.isRegionalIndicatorPair && (endPos - pos) == 4u) {
+                        modDx[pos + 0u] = cellW;
+                        modDx[pos + 1u] = 0;
+                        modDx[pos + 2u] = cellW;
+                        modDx[pos + 3u] = 0;
+                    } else {
+                        modDx[pos] = 2 * cellW;
+                        for (size_t k = pos + 1u; k < endPos; ++k) {
+                            modDx[k] = 0;
+                        }
+                    }
+                }
+                pos = endPos - 1u;
+            }
+
+            if (modifiedStr || modifiedDx) {
+                const void* effStr = modifiedStr ? static_cast<const void*>(modStr.data()) : pString;
+                const int*  effDx  = modifiedDx  ? modDx.data() : piDx;
+                HRESULT hr = g_origScriptStringAnalyse(
+                    hdc, effStr, cString, cGlyphs, iCharset, dwFlags, iReqWidth,
+                    psControl, psState, effDx, pTabdef, pbInClass, pssa);
+                if (SUCCEEDED(hr) && *pssa && !keycaps.empty()) {
+                    std::lock_guard<std::mutex> lock(g_ssaKeycapMutex);
+                    if (g_ssaKeycapMap.size() >= 256u) {
+                        g_ssaKeycapMap.clear();
+                    }
+                    g_ssaKeycapMap[*pssa] = SsaKeycapRecord{ hdc, std::move(keycaps) };
+                    g_ssaKeycapCount.store(g_ssaKeycapMap.size(), std::memory_order_relaxed);
+                }
+                return hr;
+            }
+        }
+    }
+
+    return g_origScriptStringAnalyse(
+        hdc, pString, cString, cGlyphs, iCharset, dwFlags, iReqWidth,
+        psControl, psState, piDx, pTabdef, pbInClass, pssa);
+}
+
+static HRESULT WINAPI Hook_ScriptStringOut(
+    SCRIPT_STRING_ANALYSIS ssa,
+    int iX,
+    int iY,
+    UINT uOptions,
+    const RECT* prc,
+    int iMinSel,
+    int iMaxSel,
+    BOOL fDisabled)
+{
+    HRESULT hr = g_origScriptStringOut(ssa, iX, iY, uOptions, prc, iMinSel, iMaxSel, fDisabled);
+    if (SUCCEEDED(hr) && ssa && !(uOptions & ETO_RTLREADING) &&
+        g_ssaKeycapCount.load(std::memory_order_relaxed) > 0u &&
+        !ReentrancyGuard::IsInsideHook() &&
+        GetHookState().IsGdiActive() &&
+        g_pScriptStringCPtoX != nullptr)
+    {
+        SsaKeycapRecord rec{};
+        bool found = false;
+        {
+            std::lock_guard<std::mutex> lock(g_ssaKeycapMutex);
+            auto it = g_ssaKeycapMap.find(ssa);
+            if (it != g_ssaKeycapMap.end()) {
+                rec = it->second;
+                found = true;
+            }
+        }
+        if (found && rec.hdc && !rec.overlays.empty()) {
+            const DWORD objType = GetObjectType(rec.hdc);
+            if (objType == OBJ_DC || objType == OBJ_MEMDC) {
+                ReentrancyGuard guard;
+                const int savedBkMode = SetBkMode(rec.hdc, TRANSPARENT);
+                const UINT ovOpts = (uOptions & ETO_CLIPPED);
+                for (const auto& ov : rec.overlays) {
+                    int x0 = 0;
+                    if (SUCCEEDED(g_pScriptStringCPtoX(ssa, ov.cpStart, FALSE, &x0)) && !ov.seq.empty()) {
+                        std::vector<INT> dxBuf(ov.seq.size(), 0);
+                        dxBuf[0] = ov.slotW;
+                        DWORD exCode = 0;
+                        SafeInvokeGdiRender(rec.hdc, iX + x0, iY, ovOpts, prc,
+                                            ov.seq.c_str(), static_cast<UINT>(ov.seq.size()),
+                                            dxBuf.data(), nullptr, &exCode, nullptr);
+                    }
+                }
+                if (savedBkMode != 0) {
+                    SetBkMode(rec.hdc, savedBkMode);
+                }
+            }
+        }
+    }
+    return hr;
+}
+
+static HRESULT WINAPI Hook_ScriptStringFree(SCRIPT_STRING_ANALYSIS* pssa) {
+    if (pssa && *pssa && g_ssaKeycapCount.load(std::memory_order_relaxed) > 0u) {
+        std::lock_guard<std::mutex> lock(g_ssaKeycapMutex);
+        if (g_ssaKeycapMap.erase(*pssa) > 0u) {
+            g_ssaKeycapCount.store(g_ssaKeycapMap.size(), std::memory_order_relaxed);
+        }
+    }
+    return g_origScriptStringFree(pssa);
 }
 
 // ============================================================================
@@ -4795,6 +5325,15 @@ bool InstallGdiHooks() {
                             reinterpret_cast<void**>(&g_origScriptPlaceOpenType), g_targetScriptPlaceOpenType);
         CreateAndEnableHook(GetProcAddress(hFull, "ScriptFreeCache"), &Hook_ScriptFreeCache,
                             reinterpret_cast<void**>(&g_origScriptFreeCache), g_targetScriptFreeCache);
+        CreateAndEnableHook(GetProcAddress(hFull, "ScriptStringAnalyse"), &Hook_ScriptStringAnalyse,
+                            reinterpret_cast<void**>(&g_origScriptStringAnalyse), g_targetScriptStringAnalyse);
+        CreateAndEnableHook(GetProcAddress(hFull, "ScriptStringOut"), &Hook_ScriptStringOut,
+                            reinterpret_cast<void**>(&g_origScriptStringOut), g_targetScriptStringOut);
+        CreateAndEnableHook(GetProcAddress(hFull, "ScriptStringFree"), &Hook_ScriptStringFree,
+                            reinterpret_cast<void**>(&g_origScriptStringFree), g_targetScriptStringFree);
+        if (!g_pScriptStringCPtoX) {
+            g_pScriptStringCPtoX = reinterpret_cast<FnScriptStringCPtoX>(GetProcAddress(hFull, "ScriptStringCPtoX"));
+        }
     }
 
     if (hGdi) {
@@ -4853,6 +5392,21 @@ bool InstallGdiHooks() {
         if (!g_targetScriptFreeCache) {
             CreateAndEnableHook(GetProcAddress(hUsp, "ScriptFreeCache"), &Hook_ScriptFreeCache,
                                 reinterpret_cast<void**>(&g_origScriptFreeCache), g_targetScriptFreeCache);
+        }
+        if (!g_targetScriptStringAnalyse) {
+            CreateAndEnableHook(GetProcAddress(hUsp, "ScriptStringAnalyse"), &Hook_ScriptStringAnalyse,
+                                reinterpret_cast<void**>(&g_origScriptStringAnalyse), g_targetScriptStringAnalyse);
+        }
+        if (!g_targetScriptStringOut) {
+            CreateAndEnableHook(GetProcAddress(hUsp, "ScriptStringOut"), &Hook_ScriptStringOut,
+                                reinterpret_cast<void**>(&g_origScriptStringOut), g_targetScriptStringOut);
+        }
+        if (!g_targetScriptStringFree) {
+            CreateAndEnableHook(GetProcAddress(hUsp, "ScriptStringFree"), &Hook_ScriptStringFree,
+                                reinterpret_cast<void**>(&g_origScriptStringFree), g_targetScriptStringFree);
+        }
+        if (!g_pScriptStringCPtoX) {
+            g_pScriptStringCPtoX = reinterpret_cast<FnScriptStringCPtoX>(GetProcAddress(hUsp, "ScriptStringCPtoX"));
         }
     }
 
@@ -4917,6 +5471,15 @@ void UninstallGdiHooks() {
     rem(g_targetGetTextFaceAliasW_Full);
     rem(g_targetGetStockObject_Gdi);
     rem(g_targetGetStockObject_Full);
+    rem(g_targetScriptStringFree);
+    rem(g_targetScriptStringOut);
+    rem(g_targetScriptStringAnalyse);
+    g_pScriptStringCPtoX = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_ssaKeycapMutex);
+        g_ssaKeycapMap.clear();
+        g_ssaKeycapCount.store(0u, std::memory_order_relaxed);
+    }
     rem(g_targetScriptFreeCache);
     rem(g_targetScriptPlaceOpenType);
     rem(g_targetScriptPlace);

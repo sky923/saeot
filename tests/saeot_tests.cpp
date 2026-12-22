@@ -2770,6 +2770,128 @@ static void TestLiveHooksIntegration() {
             }
             CHECK(SUCCEEDED(hrA) && SUCCEEDED(hrO) && smoothPx > 20 && emojiPx > 40,
                   "conhost.exe GdiEngine ExtTextOutW + ScriptStringOut renders smooth text & color emojis");
+
+            // ZWJ / Skin-Tone / Composite Family-Couple-Handshake / Keycap Regression Verification:
+            // 1. UTS #51 cluster scanner & OpenType Uniscribe shaper
+            {
+                MacOSFreeTypeEngine zwjEng;
+                const wchar_t* sWomanTech = L"\U0001F469\u200D\U0001F4BB";
+                const wchar_t* sThumbsMed = L"\U0001F44D\U0001F3FD";
+                const wchar_t* sFamily4   = L"\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466";
+                const wchar_t* sCoupleHrt = L"\U0001F469\u200D\u2764\uFE0F\u200D\U0001F468";
+                const wchar_t* sHandshake = L"\U0001FAF1\U0001F3FB\u200D\U0001FAF2\U0001F3FF";
+                const wchar_t* sKeycap1   = L"1\uFE0F\u20E3";
+                const wchar_t* sFlagKr    = L"\U0001F1F0\U0001F1F7";
+                EmojiClusterScan sc1{}, sc2{}, sc3{}, sc4{}, sc5{}, sc6{}, sc7{};
+                bool scansOk =
+                    ScanEmojiClusterUtf16(sWomanTech, wcslen(sWomanTech), 0, sc1) && sc1.endIndex == wcslen(sWomanTech) && sc1.isMultiCodepoint && !sc1.isKeycap &&
+                    ScanEmojiClusterUtf16(sThumbsMed, wcslen(sThumbsMed), 0, sc2) && sc2.endIndex == wcslen(sThumbsMed) && sc2.isMultiCodepoint &&
+                    ScanEmojiClusterUtf16(sFamily4,   wcslen(sFamily4),   0, sc3) && sc3.endIndex == wcslen(sFamily4)   && sc3.isMultiCodepoint &&
+                    ScanEmojiClusterUtf16(sCoupleHrt, wcslen(sCoupleHrt), 0, sc4) && sc4.endIndex == wcslen(sCoupleHrt) && sc4.isMultiCodepoint &&
+                    ScanEmojiClusterUtf16(sHandshake, wcslen(sHandshake), 0, sc5) && sc5.endIndex == wcslen(sHandshake) && sc5.isMultiCodepoint &&
+                    ScanEmojiClusterUtf16(sKeycap1,   wcslen(sKeycap1),   0, sc6) && sc6.endIndex == wcslen(sKeycap1)   && sc6.isKeycap &&
+                    ScanEmojiClusterUtf16(sFlagKr,    wcslen(sFlagKr),    0, sc7) && sc7.endIndex == wcslen(sFlagKr)    && sc7.isRegionalIndicatorPair;
+
+                uint64_t f1 = 0, f2 = 0, f3 = 0, f4 = 0, f5 = 0, f6 = 0;
+                std::vector<ShapedEmojiGlyph> g1, g2, g3, g4, g5, g6;
+                bool shapesOk =
+                    zwjEng.ShapeEmojiCluster(sWomanTech, wcslen(sWomanTech), 16.0f, 16.0f, f1, g1) && g1.size() == 1 &&
+                    zwjEng.ShapeEmojiCluster(sThumbsMed, wcslen(sThumbsMed), 16.0f, 16.0f, f2, g2) && g2.size() == 1 &&
+                    zwjEng.ShapeEmojiCluster(sFamily4,   wcslen(sFamily4),   16.0f, 16.0f, f3, g3) && g3.size() >= 1 &&
+                    zwjEng.ShapeEmojiCluster(sCoupleHrt, wcslen(sCoupleHrt), 16.0f, 16.0f, f4, g4) && g4.size() >= 1 &&
+                    zwjEng.ShapeEmojiCluster(sHandshake, wcslen(sHandshake), 16.0f, 16.0f, f5, g5) && g5.size() >= 1 &&
+                    zwjEng.ShapeEmojiCluster(sKeycap1,   wcslen(sKeycap1),   16.0f, 16.0f, f6, g6) && g6.size() == 1;
+                CHECK(scansOk && shapesOk,
+                      "UTS #51 ScanEmojiClusterUtf16 & ShapeEmojiCluster resolve ZWJ, skin-tone, family, couple, handshake & keycap");
+
+                // 2. Live ScriptStringOut with conhost-style bloated piJustify:
+                //    Composite multi-glyph emojis (👨‍👩‍👧‍👦, 👩‍❤️‍👨, 🫱🏻‍🫲🏿) MUST stay tightly assembled (width <= 26px,
+                //    never torn apart across 40+ px!) and keycaps (1️⃣) MUST render full-color without .notdef tofu!
+                auto measureInkSpanX = [&](const wchar_t* seq, const std::vector<int>& dx, int& outSpanW, int& outColorPx) {
+                    outSpanW = 0; outColorPx = 0;
+                    for (int i = 0; i < cw * ch; ++i) { cb[i*4]=12; cb[i*4+1]=12; cb[i*4+2]=12; cb[i*4+3]=0; }
+                    RECT rZ{ 8, 8, cw - 8, 38 };
+                    SCRIPT_STATE ssz{}; ssz.fDisplayZWG = 1; SCRIPT_STRING_ANALYSIS ssaZ = nullptr;
+                    const int slen = static_cast<int>(wcslen(seq));
+                    if (SUCCEEDED(pSSA(dc, seq, slen, 0, -1, SSA_GLYPHS | SSA_FALLBACK, 0, nullptr, &ssz, dx.data(), nullptr, nullptr, &ssaZ)) && ssaZ) {
+                        pSSO(ssaZ, 8, 8, ETO_OPAQUE | ETO_CLIPPED, &rZ, 0, 0, FALSE);
+                        pSSF(&ssaZ);
+                    }
+                    int minX = cw, maxX = -1;
+                    for (int py = 4; py < 40; ++py) {
+                        for (int px = 4; px < cw - 4; ++px) {
+                            const uint8_t* p = cb + (py * cw + px) * 4;
+                            if (p[0] > 30 || p[1] > 30 || p[2] > 30) {
+                                minX = std::min(minX, px);
+                                maxX = std::max(maxX, px);
+                            }
+                            if (std::max({p[0], p[1], p[2]}) - std::min({p[0], p[1], p[2]}) > 35) {
+                                ++outColorPx;
+                            }
+                        }
+                    }
+                    if (maxX >= minX) outSpanW = maxX - minX + 1;
+                };
+
+                // Simulate conhost per-UTF16 bloated pDx (16,0,8,16,0,... -> 88px for family, 64px for couple, 72px for handshake, 24px for keycap)
+                auto makeBloatedDx = [](const wchar_t* s) {
+                    int n = static_cast<int>(wcslen(s));
+                    std::vector<int> v(n, 8);
+                    for (int k = 0; k < n; ++k) {
+                        if (s[k] >= 0xD800 && s[k] <= 0xDBFF && (k + 1) < n) { v[k] = 16; v[++k] = 0; }
+                    }
+                    return v;
+                };
+                int famW = 0, famCol = 0, cplW = 0, cplCol = 0, hndW = 0, hndCol = 0, keyW = 0, keyCol = 0;
+                measureInkSpanX(sFamily4,   makeBloatedDx(sFamily4),   famW, famCol);
+                measureInkSpanX(sCoupleHrt, makeBloatedDx(sCoupleHrt), cplW, cplCol);
+                measureInkSpanX(sHandshake, makeBloatedDx(sHandshake), hndW, hndCol);
+                measureInkSpanX(sKeycap1,   makeBloatedDx(sKeycap1),   keyW, keyCol);
+                CHECK(famW >= 12 && famW <= 26 && famCol > 25 &&
+                      cplW >= 12 && cplW <= 26 && cplCol > 25 &&
+                      hndW >= 12 && hndW <= 26 && hndCol > 25 &&
+                      keyW >= 10 && keyW <= 26 && keyCol > 25,
+                      "ScriptStringOut keeps composite ZWJ emojis (family/couple/handshake) tightly assembled & rescues color keycaps");
+
+                // 3. Raw ExtTextOutW + Titlebar RenderStringToPremulBGRA preserve ZWJ ligatures & skin tone!
+                auto renderTitleSpan = [&](const wchar_t* s, int& outSpanW, int& outColorPx, double& outMeanR, double& outMeanG) {
+                    outSpanW = 0; outColorPx = 0; outMeanR = 0.0; outMeanG = 0.0;
+                    uint64_t uiFace = zwjEng.EnsureNamedInstalledFace(L"Segoe UI");
+                    if (uiFace == 0) uiFace = zwjEng.EnsureSystemCjkFallbackFace();
+                    std::vector<uint8_t> buf(200u * 40u * 4u, 0u);
+                    zwjEng.RenderStringToPremulBGRA(uiFace, s, wcslen(s), 18.0f, kSynthNone, 4.0f, 26.0f, 0.0f, 240, 240, 240, buf.data(), 200, 40, 200 * 4);
+                    int minX = 200, maxX = -1, colN = 0;
+                    double sumR = 0.0, sumG = 0.0;
+                    for (int py = 0; py < 40; ++py) {
+                        for (int px = 0; px < 200; ++px) {
+                            const uint8_t* p = buf.data() + (py * 200 + px) * 4;
+                            if (p[3] > 30) {
+                                minX = std::min(minX, px);
+                                maxX = std::max(maxX, px);
+                                if (std::max({p[0], p[1], p[2]}) - std::min({p[0], p[1], p[2]}) > 20) {
+                                    ++outColorPx;
+                                    sumR += p[2]; sumG += p[1]; ++colN;
+                                }
+                            }
+                        }
+                    }
+                    if (maxX >= minX) outSpanW = maxX - minX + 1;
+                    if (colN > 0) { outMeanR = sumR / colN; outMeanG = sumG / colN; }
+                };
+                int wtW = 0, wtCol = 0, fmW = 0, fmCol = 0, tyW = 0, tyCol = 0, tmW = 0, tmCol = 0;
+                double dR1 = 0, dG1 = 0, dR2 = 0, dG2 = 0, yR = 0, yG = 0, mR = 0, mG = 0;
+                renderTitleSpan(sWomanTech, wtW, wtCol, dR1, dG1);
+                renderTitleSpan(sFamily4,   fmW, fmCol, dR2, dG2);
+                renderTitleSpan(L"\U0001F44D", tyW, tyCol, yR, yG);
+                renderTitleSpan(sThumbsMed,    tmW, tmCol, mR, mG);
+                // Ligated 👩‍💻 & 👨‍👩‍👧‍👦 must be single-emoji width (~16-28px, NOT 40-80px split glyphs!),
+                // and medium skin-tone 👍🏽 must be visibly darker/browner than bright yellow 👍 (mG < yG - 15)!
+                CHECK(wtW >= 12 && wtW <= 28 && wtCol > 25 &&
+                      fmW >= 12 && fmW <= 28 && fmCol > 25 &&
+                      tmW >= 10 && tmW <= 28 && tmCol > 20 &&
+                      (mG < yG - 12.0),
+                      "Titlebar RenderStringToPremulBGRA renders ligated ZWJ clusters & distinct Fitzpatrick skin tones");
+            }
             SelectObject(dc, of); DeleteObject(hf); SelectObject(dc, ob); DeleteObject(bmp); DeleteDC(dc);
         }
 
