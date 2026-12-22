@@ -601,7 +601,9 @@ int32_t MacOSFreeTypeEngine::ResolveTtcFaceIndexLocked(
 }
 
 bool MacOSFreeTypeEngine::IsProtectedSystemFaceLocked(uint64_t faceKey) const noexcept {
-    if (faceKey == m_systemEmojiFaceKey || faceKey == m_systemCjkFaceKey) return true;
+    if (faceKey == m_systemEmojiFaceKey ||
+        (m_segoeUiEmojiFaceKey != 0 && faceKey == m_segoeUiEmojiFaceKey) ||
+        faceKey == m_systemCjkFaceKey) return true;
     for (int i = 0; i < kFbCount; ++i) {
         if (m_fallbackFaceKeys[i] != 0 && m_fallbackFaceKeys[i] == faceKey) return true;
     }
@@ -990,10 +992,86 @@ uint64_t MacOSFreeTypeEngine::EnsureSystemEmojiFace() {
         if (RegisterOrGetFaceFromFile(key, path, 0)) {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_systemEmojiFaceKey = key;
+            auto it = m_faces.find(key);
+            if (it != m_faces.end() && it->second && it->second->ftFace && it->second->ftFace->family_name) {
+                const char* fam = it->second->ftFace->family_name;
+                int wlen = MultiByteToWideChar(CP_UTF8, 0, fam, -1, nullptr, 0);
+                if (wlen > 1) {
+                    std::wstring wfam(static_cast<size_t>(wlen - 1), L'\0');
+                    MultiByteToWideChar(CP_UTF8, 0, fam, -1, wfam.data(), wlen);
+                    m_systemEmojiFamilyName = std::move(wfam);
+                }
+            }
             return key;
         }
     }
     return 0;
+}
+
+uint64_t MacOSFreeTypeEngine::EnsureSegoeUiEmojiFace() {
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_segoeUiEmojiProbed) {
+            return m_segoeUiEmojiFaceKey;
+        }
+        m_segoeUiEmojiProbed = true;
+    }
+    const std::wstring path = L"C:\\Windows\\Fonts\\seguiemj.ttf";
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return 0;
+    uint64_t key = ComputeFontKeyHash(path.c_str(), path.size() * sizeof(wchar_t), 0xE3011F00ULL);
+    if (RegisterOrGetFaceFromFile(key, path, 0)) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_segoeUiEmojiFaceKey = key;
+        return key;
+    }
+    return 0;
+}
+
+bool MacOSFreeTypeEngine::ShapeEmojiCluster(
+    const wchar_t* utf16,
+    size_t len,
+    float ppemX,
+    float ppemY,
+    uint64_t& outFaceKey,
+    std::vector<ShapedEmojiGlyph>& outGlyphs)
+{
+    outFaceKey = 0;
+    outGlyphs.clear();
+    if (!utf16 || len == 0) return false;
+
+    const uint64_t primaryEmoji = EnsureSystemEmojiFace();
+    std::wstring primaryFam;
+    if (primaryEmoji != 0) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        primaryFam = m_systemEmojiFamilyName;
+    }
+
+    auto tryWithFace = [&](uint64_t fKey, const wchar_t* famName) -> bool {
+        if (fKey == 0 || !famName || !famName[0]) return false;
+        std::vector<ShapedEmojiGlyph> shaped;
+        if (!ShapeEmojiClusterWithUniscribe(famName, utf16, len, ppemX, ppemY, shaped) || shaped.empty()) {
+            return false;
+        }
+        const uint32_t glyphCount = GetFaceGlyphCount(fKey);
+        if (glyphCount == 0) return false;
+        for (const auto& g : shaped) {
+            if (g.glyphIndex == 0 || g.glyphIndex >= glyphCount) return false;
+        }
+        outFaceKey = fKey;
+        outGlyphs = std::move(shaped);
+        return true;
+    };
+
+    if (!primaryFam.empty() && tryWithFace(primaryEmoji, primaryFam.c_str())) {
+        return true;
+    }
+    if (_wcsicmp(primaryFam.c_str(), L"Segoe UI Emoji") != 0) {
+        const uint64_t segoeEmoji = EnsureSegoeUiEmojiFace();
+        if (tryWithFace(segoeEmoji, L"Segoe UI Emoji")) {
+            return true;
+        }
+    }
+    return false;
 }
 
 uint64_t MacOSFreeTypeEngine::EnsureFallbackSlotFace(FallbackSlot slot) {
@@ -1947,6 +2025,52 @@ bool MacOSFreeTypeEngine::RenderStringToBGRA(
     uint64_t prevFace  = faceKey;
 
     for (size_t i = 0; i < length; ++i) {
+        // Multi-codepoint emoji clusters (ZWJ, Fitzpatrick skin-tone, keycap, family, couple, handshake):
+        // shape via OpenType GSUB/GPOS so sequences render as authentic ligated/composed color emojis!
+        if (colorEmojiEnabled) {
+            EmojiClusterScan eScan{};
+            if (ScanEmojiClusterUtf16(text, length, i, eScan) && eScan.isMultiCodepoint && !eScan.isRegionalIndicatorPair) {
+                uint64_t emFace = 0;
+                std::vector<ShapedEmojiGlyph> shaped;
+                if (ShapeEmojiCluster(text + i, eScan.endIndex - i, ppem, ppem, emFace, shaped)) {
+                    for (const auto& sg : shaped) {
+                        const float gx = penX + sg.offsetX;
+                        const float gy = baselineY - sg.offsetY;
+                        auto glyph = RasterizeGlyph(emFace, sg.glyphIndex, ppem, ppem, gx, kSynthNone, true, fgR, fgG, fgB);
+                        if (glyph) {
+                            const int32_t baseX = static_cast<int32_t>(std::floor(gx)) + glyph->bearingX;
+                            const int32_t baseY = static_cast<int32_t>(std::lround(gy)) - glyph->bearingY;
+                            for (int32_t row = 0; row < glyph->height; ++row) {
+                                const int32_t py = baseY + row;
+                                if (py < 0 || py >= dstHeight) continue;
+                                uint8_t* dstRow = dstBGRA + static_cast<size_t>(py) * static_cast<size_t>(dstStrideBytes);
+                                const uint8_t* srcRow = glyph->pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(glyph->pitch);
+                                for (int32_t col = 0; col < glyph->width; ++col) {
+                                    const int32_t px = baseX + col;
+                                    if (px < 0 || px >= dstWidth) continue;
+                                    uint8_t* dstPx = dstRow + static_cast<size_t>(px) * 4;
+                                    if (glyph->isColorBgra) {
+                                        const uint8_t* bgra = srcRow + static_cast<size_t>(col) * 4;
+                                        blender->BlendPremultipliedBGRAOverOpaque(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
+                                    } else if (glyph->isLcd) {
+                                        const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
+                                        blender->BlendLcdBGRA(dstPx, fgR, fgG, fgB, rgb[0], rgb[1], rgb[2]);
+                                    } else {
+                                        blender->BlendGrayscaleBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
+                                    }
+                                }
+                            }
+                        }
+                        penX += sg.advanceX;
+                    }
+                    prevGlyph = 0;
+                    prevFace  = emFace;
+                    i = eScan.endIndex - 1u;
+                    continue;
+                }
+            }
+        }
+
         uint32_t cp = static_cast<uint32_t>(text[i]);
         if (cp >= 0xD800 && cp <= 0xDBFF && (i + 1) < length) {
             uint32_t lo = static_cast<uint32_t>(text[i + 1]);
@@ -2118,6 +2242,63 @@ bool MacOSFreeTypeEngine::RenderStringToPremulBGRA(
     uint64_t prevFace  = faceKey;
 
     for (size_t i = 0; i < length; ++i) {
+        // Multi-codepoint emoji clusters (ZWJ, Fitzpatrick skin-tone, keycap, family, couple, handshake)
+        // in legacy titlebars: shape via OpenType GSUB/GPOS into authentic composed color emojis!
+        if (colorEmojiEnabled) {
+            EmojiClusterScan eScan{};
+            if (ScanEmojiClusterUtf16(text, length, i, eScan) && eScan.isMultiCodepoint && !eScan.isRegionalIndicatorPair) {
+                uint64_t emFace = 0;
+                std::vector<ShapedEmojiGlyph> shaped;
+                if (ShapeEmojiCluster(text + i, eScan.endIndex - i, ppem, ppem, emFace, shaped)) {
+                    float totalAdv = 0.0f;
+                    for (const auto& sg : shaped) totalAdv += sg.advanceX;
+                    const bool hasMore = (eScan.endIndex < length);
+                    if (maxWidthPx > 0.0f && hasMore && (penX - baselineX + totalAdv + ellipsisWidth > maxWidthPx)) {
+                        if (ellipsisGidx != 0) {
+                            auto eg = RasterizeGlyph(faceKey, ellipsisGidx, ppem, ppem, penX, synthFlags, false, fgR, fgG, fgB);
+                            if (eg) blitGlyph(*eg, penX);
+                        }
+                        break;
+                    }
+                    for (const auto& sg : shaped) {
+                        const float gx = penX + sg.offsetX;
+                        const float gy = baselineY - sg.offsetY;
+                        auto glyph = RasterizeGlyph(emFace, sg.glyphIndex, ppem, ppem, gx, kSynthNone, true, fgR, fgG, fgB);
+                        if (glyph) {
+                            const int32_t baseX = static_cast<int32_t>(std::floor(gx)) + glyph->bearingX;
+                            const int32_t baseY = static_cast<int32_t>(std::lround(gy)) - glyph->bearingY;
+                            for (int32_t row = 0; row < glyph->height; ++row) {
+                                const int32_t py = baseY + row;
+                                if (py < 0 || py >= dstHeight) continue;
+                                uint8_t* dstRow = dstBGRA + static_cast<size_t>(py) * static_cast<size_t>(dstStrideBytes);
+                                const uint8_t* srcRow = glyph->pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(glyph->pitch);
+                                for (int32_t col = 0; col < glyph->width; ++col) {
+                                    const int32_t px = baseX + col;
+                                    if (px < 0 || px >= dstWidth) continue;
+                                    uint8_t* dstPx = dstRow + static_cast<size_t>(px) * 4;
+                                    if (glyph->isColorBgra) {
+                                        const uint8_t* bgra = srcRow + static_cast<size_t>(col) * 4;
+                                        blender->BlendPremultipliedBGRA(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
+                                    } else if (glyph->isLcd) {
+                                        const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
+                                        uint8_t avg = static_cast<uint8_t>((static_cast<uint32_t>(rgb[0]) + rgb[1] + rgb[2]) / 3u);
+                                        blender->BlendGrayscalePremulBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, avg);
+                                    } else {
+                                        blender->BlendGrayscalePremulBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
+                                    }
+                                }
+                            }
+                        }
+                        penX += sg.advanceX;
+                    }
+                    prevGlyph = 0;
+                    prevFace  = emFace;
+                    i = eScan.endIndex - 1u;
+                    continue;
+                }
+            }
+        }
+
         uint32_t cp = static_cast<uint32_t>(text[i]);
         if (cp >= 0xD800 && cp <= 0xDBFF && (i + 1) < length) {
             uint32_t lo = static_cast<uint32_t>(text[i + 1]);

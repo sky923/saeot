@@ -2,8 +2,8 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v2.3.1";
-  const CACHE_KEY = "saeot_gh_cache_v14";
+  const FALLBACK_TAG = "v2.3.2";
+  const CACHE_KEY = "saeot_gh_cache_v15";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
   const I18N = {
@@ -39,8 +39,8 @@
       "home.proof.c1.cap": "위: 새옷 macOS Sequoia (색 번짐 없음 · 컬러 이모지) / 아래: Windows 기본 ClearType",
       "home.proof.c2.b": "Windows 기본 콘솔 (conhost.exe)",
       "home.proof.c2.t": "cmd · pwsh에서도 macOS 폰트와 풀컬러 이모지",
-      "home.proof.c2.d": "화면에 표시된 콘솔 창만 선별 감지해 헤드리스 ConPTY에 부담 없이 가변 굵기와 컬러 이모지를 적용합니다.",
-      "home.proof.c2.cap": "왼쪽: Windows 기본 conhost.exe / 오른쪽: 새옷 적용 (Cascadia Mono 가변 굵기 + 풀컬러 이모지)",
+      "home.proof.c2.d": "화면에 표시된 콘솔 창만 선별 감지해 헤드리스 ConPTY에 부담 없이 가변 굵기·ZWJ/피부색 합성 이모지·컬러 키캡을 균일 셀 폭으로 적용합니다.",
+      "home.proof.c2.cap": "왼쪽: Windows 기본 conhost.exe / 오른쪽: 새옷 적용 (Cascadia Mono 가변 굵기 + ZWJ·피부색·키캡 풀컬러 이모지)",
       "home.proof.c3.b": "WinUI 3 네이티브 설정 창",
       "home.proof.c3.t": "라이트 · 다크 모드 & 실시간 FreeType 미리보기",
       "home.proof.c3.d": "타이틀바 상태 표시·즉시 토글, 라이트/다크 동시 미리보기(애플·닌텐도·리눅스 전용 기호 포함), 프리셋과 업데이트 채널을 한곳에서 제어합니다.",
@@ -171,7 +171,7 @@
       "feat.br.r3b.b": "QueueUserAPC 조기 주입 및 DirectWrite·GDI·GetGlyphOutline(Qt 100% 배율 0px 클리핑 방지 포함) 전면 적용",
       "feat.br.r4.k": "Windows 기본 콘솔 (conhost.exe)",
       "feat.br.r4.a": "가시 창만 선별 적용",
-      "feat.br.r4.b": "가변 폰트 wght + 고정폭 셀 맞춤 풀컬러 이모지 (헤드리스 ConPTY 미간섭)",
+      "feat.br.r4.b": "가변 폰트 wght + 고정폭 셀 맞춤 풀컬러·ZWJ/피부색/키캡 합성 이모지 (헤드리스 ConPTY 미간섭)",
 
       "feat.mac.badge": "EXPERIMENTAL FEATURE · 실험적 기능",
       "feat.mac.title": "macOS 키 입력 지원 (특수문자 94종 · CamelCase 서브워드 이동·삭제)",
@@ -418,8 +418,8 @@
       "home.proof.c1.cap": "Top: saeot macOS Sequoia (zero RGB fringe, color emoji) / Bottom: Windows native ClearType",
       "home.proof.c2.b": "Classic Console (conhost.exe)",
       "home.proof.c2.t": "macOS Fonts & Full-Color Emoji in cmd / pwsh",
-      "home.proof.c2.d": "Targets only visible interactive console windows while keeping headless ConPTY hosts untouched.",
-      "home.proof.c2.cap": "Left: Windows default conhost.exe / Right: saeot (variable Cascadia Mono + cell-fitted color emoji)",
+      "home.proof.c2.d": "Targets only visible interactive console windows with variable weights and cell-fitted ZWJ, skin-tone, composite & keycap color emoji while leaving headless ConPTY untouched.",
+      "home.proof.c2.cap": "Left: Windows default conhost.exe / Right: saeot (variable Cascadia Mono + cell-fitted ZWJ, skin-tone & keycap color emoji)",
       "home.proof.c3.b": "Native WinUI 3 Settings",
       "home.proof.c3.t": "Light & Dark Theme + Live FreeType Preview",
       "home.proof.c3.d": "Control live status & titlebar pause toggle, dual Light/Dark previews (incl. Apple/Nintendo/Linux symbols), presets, diagnostics, and update channels in one modern window.",
@@ -550,7 +550,7 @@
       "feat.br.r3b.b": "Early QueueUserAPC injection + DirectWrite, GDI & GetGlyphOutline hooks (incl. Qt 96 DPI 100% scale zero-clipping)",
       "feat.br.r4.k": "Classic Console (conhost.exe)",
       "feat.br.r4.a": "Visible consoles only",
-      "feat.br.r4.b": "Variable-weight wght + cell-fitted color emoji (headless ConPTY untouched)",
+      "feat.br.r4.b": "Variable-weight wght + cell-fitted color, ZWJ, skin-tone & keycap emoji (headless ConPTY untouched)",
 
       "feat.mac.badge": "EXPERIMENTAL FEATURE",
       "feat.mac.title": "macOS Keyboard Input (94 ⌥ Shortcuts · CamelCase Subword Move & Delete)",

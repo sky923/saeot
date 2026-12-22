@@ -19,6 +19,7 @@ struct FT_Outline_;
 namespace saeot {
 
 struct RuntimeFontSubPolicy;
+struct ShapedEmojiGlyph;
 
 enum SyntheticStyleFlags : uint32_t {
     kSynthNone    = 0,
@@ -194,6 +195,19 @@ public:
     // Returns 0 if no color emoji font is available on the system.
     uint64_t EnsureSystemEmojiFace();
 
+    // Auto-loads Windows 11 Segoe UI Emoji (C:\Windows\Fonts\seguiemj.ttf) explicitly for Uniscribe-matched shaping.
+    uint64_t EnsureSegoeUiEmojiFace();
+
+    // Shapes a multi-codepoint emoji cluster (ZWJ / skin-tone / keycap / family / couple / handshake)
+    // and returns the exact matching FreeType faceKey + positioned glyph sequence.
+    bool ShapeEmojiCluster(
+        const wchar_t* utf16,
+        size_t len,
+        float ppemX,
+        float ppemY,
+        uint64_t& outFaceKey,
+        std::vector<ShapedEmojiGlyph>& outGlyphs);
+
     // Auto-loads a memory-mapped CJK/Korean fallback font (Malgun Gothic -> Yu Gothic -> Microsoft YaHei).
     uint64_t EnsureSystemCjkFallbackFace();
 
@@ -335,6 +349,9 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<FontFaceEntry>> m_faces;
     uint64_t m_systemEmojiFaceKey = 0;
     bool     m_systemEmojiProbed  = false;
+    std::wstring m_systemEmojiFamilyName;
+    uint64_t m_segoeUiEmojiFaceKey = 0;
+    bool     m_segoeUiEmojiProbed  = false;
     uint64_t m_systemCjkFaceKey   = 0;
     bool     m_systemCjkProbed    = false;
     uint64_t m_fallbackFaceKeys[kFbCount]{};
