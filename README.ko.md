@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs-site/assets/app-icon-256.png" alt="새옷 (saeot) 앱 아이콘 — 옵시디언 글래스 스플릿" width="88" height="88" />
+</p>
+
 # 새옷 (saeot) — Windows 11용 초경량 macOS 폰트 & 컬러 이모지 엔진
 
 <p align="center">
@@ -36,7 +40,7 @@
 
 ```mermaid
 flowchart LR
-    U["사용자 제어\nsaeot_tray (옷 배지 · 다크모드)\nsaeot_cli"] <--> IPC[("SharedControl IPC v2\n잠금 없는 원자적 설정·알림")]
+    U["사용자 제어\nsaeot_tray (순정 '옷' 트레이 · 다크모드)\nsaeot_cli"] <--> IPC[("SharedControl IPC v2\n잠금 없는 원자적 설정·알림")]
     IPC <--> SVC["saeot_svc.exe\nWinEvent + 500ms 델타 스윕\n커널 샌드박스·비가시 CUI 필터"]
     SVC -->|"안전 GUI 프로세스 선별 주입\n(x86은 saeot_helper32)"| HOOK["saeot_hook*.dll\nGDI · Uniscribe · DirectWrite\nDirect2D · GDI+ · 타이틀바"]
     HOOK --> FT["MacOSFreeTypeEngine\n무힌팅 · 스템 다크닝 · EBDT 무시\n컬러 이모지 · SYMBOL · Raster 하이브리드"]
@@ -57,13 +61,16 @@ flowchart LR
 | **픽셀 · EBDT · 한자 보강 · 다크모드 · 업데이트 채널** | 그레이스케일·LCD(RGB/BGR)·Aliased 1-bit, 힌팅(`없음`/`약하게`/`표준`), 서브픽셀(`1`/`2`/`4`/`8`), EBDT 내장 비트맵 무시 및 Chrome·Edge CIG용 온디맨드 `gasp` 무힌팅 + 선택적 **한자 전용 `glyf` 광학 획 보강** 미러(`chromium-boost <off\|hanja\|all>`, 기본 `off`), 시스템 다크모드(`auto`/`light`/`dark`), 저해상도/고배율 작업영역 자동 피팅, **채널별 GitHub 릴리즈 업데이터(`release` 안정 전용 기본 / `beta` 최신 통합)** · 트레이 조건부 메뉴 · 설정/CLI 업데이트 알림 |
 | **진단 · 안전장치** | `LastErrorGuard` 전역 `GetLastError()` 보존, 커널 샌드박스(`CIG`/`Win32kLockdown`/`Untrusted`/PPL) · 안티치트(BattlEye/EAC/Vanguard 런처·폴더·부모 계보) 3중 격리 및 일시 정지 프로세스 가드, SEH 서킷 브레이커, 분리형 오류 로그(`saeot_errors.jsonl`) + 전용 EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` 0.001초 복구 |
 
-### WinUI 3 실시간 설정 창 (v2.2.3)
+### WinUI 3 실시간 설정 창 (v2.3.0)
 
 <p align="center">
-  <img src="docs-site/assets/settings-ko.png" alt="새옷 v2.2.3 WinUI 3 설정 창 — 렌더링 및 실시간 미리보기" width="840" />
+  <img src="docs-site/assets/settings-ko.png" alt="새옷 v2.3.0 WinUI 3 설정 창 — 렌더링 및 실시간 미리보기" width="840" />
 </p>
 <p align="center">
-  <img src="docs-site/assets/macinput-ko.png" alt="새옷 v2.2.3 WinUI 3 — macOS 키 입력 지원 (실험적 기능)" width="840" />
+  <img src="docs-site/assets/macinput-ko.png" alt="새옷 v2.3.0 WinUI 3 — macOS 키 입력 지원 (실험적 기능)" width="840" />
+</p>
+<p align="center">
+  <img src="docs-site/assets/brand-icons-showcase.png" alt="새옷 v2.3.0 옵시디언 글래스 스플릿 앱 아이콘 및 Windows 11 3상태 시스템 트레이 아이콘" width="840" />
 </p>
 
 ---
@@ -72,7 +79,7 @@ flowchart LR
 
 ### 1) 관리자 시스템 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v2.2.3-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v2.3.0-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
 
 | 설치 방식 | 명령 / 동작 | 특징 |
 |---|---|---|

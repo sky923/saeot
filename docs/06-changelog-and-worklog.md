@@ -2134,3 +2134,20 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **168/168 PASS, 0 FAILED** (`CapsLock` 200ms 홀드 승격/자동 반복 통과/FIFO 해제/지연 조합 `UP+DOWN+UP` 원복 및 `Alt`/`Ctrl` 단독 연속 홀드 패스스루 검증 포함) |
 | **훅 DLL 순수도 (`saeot_hook64.dll`)** | `GDI32` · `USER32` · `ADVAPI32` · `SHELL32` · `KERNEL32` · `ole32` 6개 임포트 유지 (추가 임포트 0건) |
+
+---
+
+## 93. v2.3.0 옵시디언 글래스 스플릿 앱 아이콘 & Windows 11 순정 정자체 `"옷"` 트레이 아이콘 전면 리디자인 (`2026-12-22`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **앱 아이콘 리디자인 (`Obsidian Glass Wipe` + 정자체 `"옷"`)** | 기존 초록 사각 배지를 풀블리드(`tilePad=1%`, 스퀘어클 `radius=19.5%`, 유리 림 베벨) 50:50 수직 분할 앱 아이콘으로 전면 교체. 좌측 50%는 매트 옵시디언(`#272D39→#191E27`) + 미세 픽셀 격자 위 28×28 3-tap FIR ClearType RGB 색번짐(`#48C6FF`/`#FF7044`/`#D8DEE8`), 우측 50%는 딥 사파이어-옵시디언(`#1D2C44→#111A2C`) + 광채 위 순백(`#FFFFFF`) 초선명 벡터, 중앙 50% 광학 유리 전환선으로 구성. 6종 멀티 해상도 PNG 레이어(`256, 64, 48, 32, 24, 16px`)를 담은 `src/tray/saeot.ico` 생성 및 `saeot_svc`/`saeot_setup`/`saeot_tray` RC 리소스 일괄 반영. `MainWindow`/`SetupWindow` 타이틀바·배너 브랜드 아이콘도 임베드 256px PNG(`LoadEmbeddedAppIconPremulBGRA`)로 교체하고 `WM_SETICON` 창/작업표시줄 아이콘을 `saeot.ico` 전용으로 분리 | `src/tray/saeot.ico`, `src/ui/TrayBackend.h/.cpp`, `src/ui/MainWindow.xaml/.cpp`, `src/ui/SetupWindow.xaml/.cpp`, `src/*/*.rc` |
+| **시스템 트레이 아이콘 전면 리디자인 (후보 7 정자체 산세리프 `"옷"`)** | 유색 둥근 사각 배지를 제거하고 Windows 11 유선랜 연결(`14×13`) 비례의 무배경 단선 `"옷"`(`0..16` 광학 좌표, `saeot_tray_icon.h/.cpp` 순수 C++20 SDF 래스터라이저) 구현. 작업표시줄 DPI(`GetSystemMetricsForDpi(SM_CXSMICON)`) 1:1 물리 픽셀 동적 생성 및 `SystemUsesLightTheme` 실시간 연동: ① **활성** = 고대비 샤프닝 순정 단색(`#FFFFFF`/`#141414`), ② **비활성** = 수평선 번짐 0·수직/사선 가장자리 실제 RGB LCD 극성(다크 좌 시안/우 주황 · 라이트 좌 주황/우 시안) 3-tap FIR ClearType 색번짐, ③ **중지/경고** = ClearType 바탕 + 우하단 컷아웃 앰버(`#F59E0B`) `!` 배지. 설정 창 하단 안내 문구(`gui.footer`) 및 `EnsureCachedBrandIconFile` 바이트 단위 갱신 동기화 | `src/common/saeot_tray_icon.h/.cpp`, `src/ui/TrayBackend.h/.cpp`, `src/common/saeot_i18n.cpp`, `CMakeLists.txt` |
+| **문서 · GitHub Pages(.io) 브랜드/파비콘/이미지 전면 갱신 & Test 16 추가** | `docs-site/assets/favicon.svg`, `app-icon-512.png`, `app-icon-256.png`, `apple-touch-icon.png`, `brand-icons-showcase.png` 생성 및 6개 HTML 전체 내비게이션 로고·파비콘·`og:image` 교체, UI 스크린샷 16종 타이틀바 아이콘 및 `README`/`docs` 반영. `tests/saeot_tests.cpp`에 Test 16(`RenderSaeotTrayIconBGRA` 16–32px 다크/라이트 3상태·수평선 무번짐·극성 반전·앰버 배지 & `saeot.ico` 6레이어 WIC/`LoadImageW` 검증) 추가 | `docs-site/*`, `README.md`, `README.ko.md`, `docs/01-architecture.md`, `docs/05-build-and-deployment.md`, `tests/saeot_tests.cpp` |
+
+### 93.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release CMake + WinUI 3 (`SaeotWinUI.vcxproj`) 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **170/170 PASS, 0 FAILED** (Test 16 신규 앱 아이콘 6레이어 WIC/`LoadImageW` 및 후보 7 트레이 아이콘 16–32px 다크/라이트 3상태·ClearType 극성 검증 포함) |
+| **훅 DLL 순수도 (`saeot_hook64.dll`)** | `GDI32` · `USER32` · `ADVAPI32` · `SHELL32` · `KERNEL32` · `ole32` 6개 임포트 유지 (추가 임포트 0건) |

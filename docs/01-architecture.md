@@ -16,7 +16,7 @@
 ```mermaid
 flowchart TB
     subgraph CTRL["사용자 제어 계층"]
-        TRAY["saeot_tray.exe\n제품 배지(옷 · saeot.Desktop) · 정상 설치 경로 표시\n자체 렌더링(ApplyToTray) · EBDT/진단 창 · F12"]
+        TRAY["saeot_tray.exe\n순정 '옷' 트레이(ClearType↔초선명) · saeot.Desktop\n자체 렌더링(ApplyToTray) · EBDT/진단 창 · F12"]
         CLI["saeot_cli.exe\ninstall · uninstall"]
     end
 

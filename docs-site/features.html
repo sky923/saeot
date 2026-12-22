@@ -14,13 +14,16 @@
     })();
   </script>
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="256x256" href="./assets/app-icon-256.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
+  <meta property="og:image" content="https://sky923.github.io/saeot/assets/app-icon-512.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="navbar">
     <div class="container nav-inner">
       <a class="brand" href="./index.html">
-        <span class="brand-badge">옷</span>
+        <img class="brand-badge" src="./assets/app-icon-256.png" alt="새옷 (saeot)" width="34" height="34" />
         <span>새옷 <span class="brand-en">saeot</span></span>
       </a>
       <nav id="navLinks" class="nav-links" aria-label="Primary">
@@ -45,7 +48,7 @@
       <div class="container">
         <div class="page-hero-top">
           <span class="badge badge-green">FEATURES &amp; LIVE UI</span>
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.2.3</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.3.0</span>
         </div>
         <h1 data-i18n="feat.hero.t">일상에서 바로 체감되는 핵심 기능과 실시간 설정</h1>
         <p data-i18n="feat.hero.d">복잡한 설정 파일 편집 없이 라이트·다크 배경을 나란히 보며 프리셋, 픽셀 모드, EBDT 미러와 진단 상태를 한눈에 제어합니다.</p>
@@ -123,6 +126,30 @@
             </div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- Brand & System Tray Icon Identity (v2.3.0) -->
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="feat.icon.eyebrow">WINDOWS 11 ICON FAMILY · v2.3.0</span>
+          <h2 data-i18n="feat.icon.title">ClearType 색번짐 ↔ 초선명 전환을 담은 앱 · 트레이 아이콘</h2>
+          <p data-i18n="feat.icon.sub">앱 아이콘은 비활성 ClearType(좌)에서 활성 초선명 벡터(우)로의 50:50 전환을 담고, 시스템 트레이 아이콘은 작업표시줄 테마·DPI에 맞춰 활성(순정 단색) ↔ 비활성(실제 RGB LCD 색번짐) ↔ 중지(앰버 !)를 자동 표현합니다.</p>
+        </div>
+        <figure class="shot-frame">
+          <img
+            class="zoomable-img"
+            src="./assets/brand-icons-showcase.png"
+            alt="새옷 v2.3.0 옵시디언 글래스 스플릿 앱 아이콘 및 Windows 11 시스템 트레이 3상태 아이콘"
+            width="1200"
+            height="500"
+            loading="lazy"
+          />
+          <figcaption data-i18n="feat.icon.cap">
+            왼쪽: 풀블리드 옵시디언 글래스 스플릿 앱 아이콘(256·64·48·32·24·16px) / 오른쪽: 유선랜(14×13) 비례 순정 정자체 "옷" 트레이 아이콘(활성 초선명 ↔ 비활성 ClearType RGB 색번짐 ↔ 중지 앰버 !)
+          </figcaption>
+        </figure>
       </div>
     </section>
 

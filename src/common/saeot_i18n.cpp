@@ -423,7 +423,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.btn.apply"]          = L"설정 저장 및 적용";
     m["gui.btn.reset"]          = L"기본값 복원";
     m["gui.btn.revert"]         = L"긴급 복구";
-    m["gui.footer"]             = L"긴급 복구: Ctrl+Alt+Shift+F12  |  트레이 색상: 초록(활성)·회색(비활성)·주황(중지)  |  설정 자동 저장";
+    m["gui.footer"]             = L"긴급 복구: Ctrl+Alt+Shift+F12  |  트레이(옷): 초선명 단색(활성)·ClearType 색번짐(비활성)·앰버 !(중지)  |  설정 자동 저장";
     m["gui.rendering.restart_notice"]    = L"렌더링 스타일 변경 효과를 완전히 적용하려면 이미 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
 
     // Font Substitution Page
@@ -1220,7 +1220,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.btn.apply"]          = L"Save & Apply";
     m["gui.btn.reset"]          = L"Reset Defaults";
     m["gui.btn.revert"]         = L"Emergency Revert";
-    m["gui.footer"]             = L"Emergency Revert: Ctrl+Alt+Shift+F12  |  Tray: Green(Active)·Gray(Paused)·Amber(Stopped)  |  Auto-Saved";
+    m["gui.footer"]             = L"Emergency Revert: Ctrl+Alt+Shift+F12  |  Tray (옷): Crisp Mono(Active)·ClearType Fringe(Paused)·Amber !(Stopped)  |  Auto-Saved";
     m["gui.rendering.restart_notice"]    = L"After changing the rendering style, you may need to restart already-running apps or reboot your system for the change to take full effect.";
 
     // Font Substitution Page

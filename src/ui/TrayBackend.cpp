@@ -1,10 +1,12 @@
 #include "pch.h"
 #include "TrayBackend.h"
 #include "../common/saeot_symbols_font.h"
+#include "../common/saeot_tray_icon.h"
 
 #include <dwmapi.h>
 #include <shobjidl.h>
 #include <uxtheme.h>
+#include <wincodec.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -12,6 +14,7 @@
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "uxtheme.lib")
+#pragma comment(lib, "windowscodecs.lib")
 
 namespace saeot::ui {
 
@@ -111,139 +114,60 @@ private:
     ScopedNamedMutex m_controlLock;
 };
 
-HICON CreateStatusBadgeIcon(COLORREF bgColor, bool isWarning, bool isActive, int S = 32) {
+int QueryTaskbarTrayIconSizePx() noexcept {
+    UINT dpi = 0;
+    if (HWND hTray = FindWindowW(L"Shell_TrayWnd", nullptr)) {
+        dpi = GetDpiForWindow(hTray);
+    }
+    if (dpi == 0) {
+        dpi = GetDpiForSystem();
+    }
+    if (dpi == 0) {
+        dpi = 96u;
+    }
+    int sz = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+    if (sz <= 0) {
+        sz = MulDiv(16, static_cast<int>(dpi), 96);
+    }
+    return std::clamp(sz, 16, 64);
+}
+
+// Creates a 32-bit transparent HICON using the redesigned Candidate 7 ("정자체 산세리프 옷")
+// monochrome/ClearType/warning bitmap renderer matched to the taskbar's exact DPI & Dark/Light theme.
+HICON CreateTrayStatusIcon(TrayVisualState state, bool darkTaskbar, int sizePx) {
+    const int S = std::clamp(sizePx, 16, 64);
+    TrayIconRenderMode mode = TrayIconRenderMode::Stopped;
+    if (state == kVisualActive)        mode = TrayIconRenderMode::Active;
+    else if (state == kVisualInactive) mode = TrayIconRenderMode::Paused;
+
+    std::vector<uint8_t> bgra;
+    if (!RenderSaeotTrayIconBGRA(S, darkTaskbar, mode, bgra) ||
+        bgra.size() != static_cast<size_t>(S) * static_cast<size_t>(S) * 4u)
+    {
+        return LoadIconW(nullptr, IDI_APPLICATION);
+    }
+
     HDC screenDC = GetDC(nullptr);
     HDC memDC = CreateCompatibleDC(screenDC);
 
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
     bmi.bmiHeader.biWidth       = S;
-    bmi.bmiHeader.biHeight      = -S;
+    bmi.bmiHeader.biHeight      = -S; // top-down DIB
     bmi.bmiHeader.biPlanes      = 1;
     bmi.bmiHeader.biBitCount    = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
 
     uint8_t* bits = nullptr;
     HBITMAP hColor = CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
-    HBITMAP hMask  = CreateBitmap(S, S, 1, 1, nullptr);
+    // Explicitly zeroed 1bpp AND mask so Windows uses the 32-bit alpha channel cleanly
+    const size_t maskStride = static_cast<size_t>(((S + 15) / 16) * 2);
+    std::vector<uint8_t> zeroMask(maskStride * static_cast<size_t>(S), 0u);
+    HBITMAP hMask = CreateBitmap(S, S, 1, 1, zeroMask.data());
 
     HICON result = nullptr;
     if (hColor && bits && hMask) {
-        std::memset(bits, 0, static_cast<size_t>(S) * static_cast<size_t>(S) * 4u);
-        const uint8_t bgR = GetRValue(bgColor);
-        const uint8_t bgG = GetGValue(bgColor);
-        const uint8_t bgB = GetBValue(bgColor);
-
-        const float scale = static_cast<float>(S) / 32.0f;
-        const float half = 13.5f * scale;
-        const float rad  = 7.0f * scale;
-        const float cx   = (static_cast<float>(S) - 1.0f) * 0.5f;
-        const float cy   = (static_cast<float>(S) - 1.0f) * 0.5f;
-
-        for (int y = 0; y < S; ++y) {
-            for (int x = 0; x < S; ++x) {
-                float dx = std::fabs(static_cast<float>(x) - cx) - (half - rad);
-                float dy = std::fabs(static_cast<float>(y) - cy) - (half - rad);
-                float dist = std::sqrt(std::max(dx, 0.0f) * std::max(dx, 0.0f) +
-                                       std::max(dy, 0.0f) * std::max(dy, 0.0f)) +
-                             std::min(std::max(dx, dy), 0.0f) - rad;
-                float alpha = std::clamp(0.5f - dist, 0.0f, 1.0f);
-                if (alpha <= 0.0f) continue;
-
-                float shade = 1.05f - 0.12f * (static_cast<float>(y) / static_cast<float>(S));
-                uint8_t r = static_cast<uint8_t>(std::clamp(static_cast<int>(bgR * shade), 0, 255));
-                uint8_t g = static_cast<uint8_t>(std::clamp(static_cast<int>(bgG * shade), 0, 255));
-                uint8_t b = static_cast<uint8_t>(std::clamp(static_cast<int>(bgB * shade), 0, 255));
-                uint8_t a = static_cast<uint8_t>(std::lround(alpha * 255.0f));
-
-                uint8_t* p = bits + (y * S + x) * 4;
-                p[0] = b; p[1] = g; p[2] = r; p[3] = a;
-            }
-        }
-
-        auto setWhitePx = [&](int x, int y, uint8_t a = 255) {
-            if (x < 0 || x >= S || y < 0 || y >= S) return;
-            uint8_t* p = bits + (y * S + x) * 4;
-            uint32_t fg = isActive ? 255u : (isWarning ? 255u : 230u);
-            uint32_t inv = 255u - a;
-            p[0] = static_cast<uint8_t>((fg * a + p[0] * inv) / 255u);
-            p[1] = static_cast<uint8_t>((fg * a + p[1] * inv) / 255u);
-            p[2] = static_cast<uint8_t>((fg * a + p[2] * inv) / 255u);
-            p[3] = std::max(p[3], a);
-        };
-
-        if (isWarning) {
-            const int x0 = static_cast<int>(std::lround(14.0f * scale));
-            const int x1 = static_cast<int>(std::lround(17.0f * scale));
-            const int barY0 = static_cast<int>(std::lround(7.0f * scale));
-            const int barY1 = static_cast<int>(std::lround(18.0f * scale));
-            const int dotY0 = static_cast<int>(std::lround(21.0f * scale));
-            const int dotY1 = static_cast<int>(std::lround(24.0f * scale));
-            for (int y = barY0; y <= barY1; ++y)
-                for (int x = x0; x <= x1; ++x) setWhitePx(x, y, 255);
-            for (int y = dotY0; y <= dotY1; ++y)
-                for (int x = x0; x <= x1; ++x) setWhitePx(x, y, 255);
-        } else {
-            bool glyphDrawn = false;
-            HFONT hGlyphFont = CreateFontW(
-                -static_cast<int>(std::lround(22.0f * scale)), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-                HANGUL_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
-                DEFAULT_PITCH | FF_SWISS, L"Malgun Gothic");
-            if (hGlyphFont) {
-                HGDIOBJ oldF = SelectObject(memDC, hGlyphFont);
-                GLYPHMETRICS gm{};
-                MAT2 mat{};
-                mat.eM11.value = 1;
-                mat.eM22.value = 1;
-                DWORD bufSz = GetGlyphOutlineW(memDC, 0xC637u /* 옷 */, GGO_GRAY8_BITMAP, &gm, 0, nullptr, &mat);
-                if (bufSz != GDI_ERROR && bufSz > 0 && gm.gmBlackBoxX > 0 && gm.gmBlackBoxY > 0) {
-                    std::vector<uint8_t> gbuf(bufSz);
-                    if (GetGlyphOutlineW(memDC, 0xC637u, GGO_GRAY8_BITMAP, &gm, bufSz, gbuf.data(), &mat) != GDI_ERROR) {
-                        const int gw = static_cast<int>(gm.gmBlackBoxX);
-                        const int gh = static_cast<int>(gm.gmBlackBoxY);
-                        const int stride = (gw + 3) & ~3;
-                        const int ox = (S - gw) / 2;
-                        const int oy = (S - gh) / 2;
-                        for (int gy = 0; gy < gh; ++gy) {
-                            for (int gx = 0; gx < gw; ++gx) {
-                                uint8_t v = gbuf[static_cast<size_t>(gy) * static_cast<size_t>(stride) + static_cast<size_t>(gx)];
-                                if (v == 0) continue;
-                                float cov = std::clamp(static_cast<float>(v) / 64.0f, 0.0f, 1.0f);
-                                float boosted = std::pow(cov, 0.78f);
-                                setWhitePx(ox + gx, oy + gy, static_cast<uint8_t>(std::lround(boosted * 255.0f)));
-                            }
-                        }
-                        glyphDrawn = true;
-                    }
-                }
-                SelectObject(memDC, oldF);
-                DeleteObject(hGlyphFont);
-            }
-            if (!glyphDrawn) {
-                for (int y = 5; y <= 26; ++y) {
-                    for (int x = 6; x <= 25; ++x) {
-                        float fx = static_cast<float>(x);
-                        float fy = static_cast<float>(y);
-                        float ringD = std::fabs(std::hypot(fx - 15.5f, fy - 9.2f) - 3.3f);
-                        bool stemV  = (x >= 14 && x <= 16 && y >= 13 && y <= 16);
-                        bool barH   = (y >= 15 && y <= 17 && x >= 7 && x <= 24);
-                        float legD  = 99.0f;
-                        if (y >= 19 && y <= 25) {
-                            float t = (fy - 19.0f) / 6.0f;
-                            legD = std::min(std::fabs(fx - (15.5f - t * 6.0f)),
-                                            std::fabs(fx - (15.5f + t * 6.0f)));
-                        }
-                        float d = std::min(ringD, legD);
-                        if (stemV || barH) setWhitePx(x, y, 255);
-                        else if (d < 1.55f) {
-                            float cov = std::clamp((1.55f - d) / 0.85f, 0.0f, 1.0f);
-                            setWhitePx(x, y, static_cast<uint8_t>(cov * 255.0f));
-                        }
-                    }
-                }
-            }
-        }
-
+        std::memcpy(bits, bgra.data(), bgra.size());
         ICONINFO ii{};
         ii.fIcon    = TRUE;
         ii.hbmMask  = hMask;
@@ -251,9 +175,9 @@ HICON CreateStatusBadgeIcon(COLORREF bgColor, bool isWarning, bool isActive, int
         result = CreateIconIndirect(&ii);
     }
 
-    if (hMask)  DeleteObject(hMask);
-    if (hColor) DeleteObject(hColor);
-    if (memDC)  DeleteDC(memDC);
+    if (hMask)    DeleteObject(hMask);
+    if (hColor)   DeleteObject(hColor);
+    if (memDC)    DeleteDC(memDC);
     if (screenDC) ReleaseDC(nullptr, screenDC);
     return result ? result : LoadIconW(nullptr, IDI_APPLICATION);
 }
@@ -489,6 +413,7 @@ bool LoadPreviewFont() {
 LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (g_wmTaskbarCreated != 0 && msg == g_wmTaskbarCreated) {
         g_be.trayIconAdded = false;
+        RebuildTrayStatusIconsIfNeeded(true);
         EnsureTrayIconAdded();
         UpdateTrayIconAndTitle();
         return 0;
@@ -598,6 +523,8 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 } else if (g_be.generalSettings.uiTheme == L"auto") {
                     SyncUiThemeState(false);
                 }
+                // Always keep taskbar tray icons synchronized to SystemUsesLightTheme & taskbar DPI
+                RebuildTrayStatusIconsIfNeeded(false);
 
                 const SaeotUpdateChannel diskChNow = LoadUpdateChannelFromIni();
                 if (diskChNow != g_be.generalSettings.updateChannel) {
@@ -663,9 +590,13 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             const wchar_t* area = reinterpret_cast<const wchar_t*>(lParam);
             if (!area || _wcsicmp(area, L"ImmersiveColorSet") == 0) {
                 SyncUiThemeState(false);
+                RebuildTrayStatusIconsIfNeeded(false);
             }
             return 0;
         }
+        case WM_DPICHANGED:
+            RebuildTrayStatusIconsIfNeeded(false);
+            return 0;
         case WM_FONTCHANGE:
             InvalidateInstalledFontCatalog();
             return 0;
@@ -708,6 +639,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 return 0;
             }
             g_be.lastDisplayChangeTick = now;
+            RebuildTrayStatusIconsIfNeeded(false);
             if (g_be.shared.IsValid() && g_be.shared.IsRenderingActive()) {
                 g_be.shared.NotifyDisplayChanged();
                 BroadcastSystemFontRefresh();
@@ -803,7 +735,18 @@ std::wstring EnsureCachedBrandIconFile() {
     WIN32_FILE_ATTRIBUTE_DATA fad{};
     if (GetFileAttributesExW(icoPath.c_str(), GetFileExInfoStandard, &fad) &&
         fad.nFileSizeHigh == 0 && fad.nFileSizeLow == resSize) {
-        return icoPath;
+        // Verify exact byte equality so icon updates of identical byte length still overwrite cleanly
+        HANDLE hExisting = CreateFileW(icoPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hExisting != INVALID_HANDLE_VALUE) {
+            std::vector<uint8_t> existing(resSize);
+            DWORD rd = 0;
+            const bool same = ReadFile(hExisting, existing.data(), resSize, &rd, nullptr) &&
+                              rd == resSize &&
+                              std::memcmp(existing.data(), resData, resSize) == 0;
+            CloseHandle(hExisting);
+            if (same) return icoPath;
+        }
     }
 
     HANDLE hFile = CreateFileW(icoPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -814,6 +757,108 @@ std::wstring EnsureCachedBrandIconFile() {
         if (written == resSize) return icoPath;
     }
     return L"";
+}
+
+bool LoadEmbeddedAppIconPremulBGRA(int& outWidth, int& outHeight, std::vector<uint8_t>& outPremulBgra) {
+    outWidth = 0;
+    outHeight = 0;
+    outPremulBgra.clear();
+
+    HRSRC hRes = FindResourceW(nullptr, MAKEINTRESOURCEW(2), RT_RCDATA);
+    if (!hRes) return false;
+    const DWORD resSize = SizeofResource(nullptr, hRes);
+    HGLOBAL hMem = LoadResource(nullptr, hRes);
+    const auto* resData = hMem ? static_cast<const uint8_t*>(LockResource(hMem)) : nullptr;
+    if (!resData || resSize == 0) return false;
+
+    std::vector<uint8_t> pngBytes;
+    if (!ExtractLargestPngFromIcoBytes(resData, resSize, pngBytes) || pngBytes.empty()) {
+        return false;
+    }
+
+    IWICImagingFactory* wic = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) || !wic) {
+        return false;
+    }
+    bool ok = false;
+    IWICStream* stream = nullptr;
+    if (SUCCEEDED(wic->CreateStream(&stream)) && stream) {
+        if (SUCCEEDED(stream->InitializeFromMemory(pngBytes.data(), static_cast<DWORD>(pngBytes.size())))) {
+            IWICBitmapDecoder* dec = nullptr;
+            if (SUCCEEDED(wic->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnLoad, &dec)) && dec) {
+                IWICBitmapFrameDecode* frame = nullptr;
+                if (SUCCEEDED(dec->GetFrame(0, &frame)) && frame) {
+                    UINT w = 0, h = 0;
+                    if (SUCCEEDED(frame->GetSize(&w, &h)) && w > 0 && h > 0 && w <= 1024 && h <= 1024) {
+                        IWICFormatConverter* conv = nullptr;
+                        if (SUCCEEDED(wic->CreateFormatConverter(&conv)) && conv) {
+                            if (SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppPBGRA,
+                                    WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                                outPremulBgra.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+                                if (SUCCEEDED(conv->CopyPixels(nullptr, w * 4u,
+                                        static_cast<UINT>(outPremulBgra.size()), outPremulBgra.data()))) {
+                                    outWidth  = static_cast<int>(w);
+                                    outHeight = static_cast<int>(h);
+                                    ok = true;
+                                } else {
+                                    outPremulBgra.clear();
+                                }
+                            }
+                            conv->Release();
+                        }
+                    }
+                    frame->Release();
+                }
+                dec->Release();
+            }
+        }
+        stream->Release();
+    }
+    wic->Release();
+    return ok;
+}
+
+void RebuildTrayStatusIconsIfNeeded(bool force) {
+    const bool wantDark = QuerySystemTaskbarDarkMode();
+    const int  wantSize = QueryTaskbarTrayIconSizePx();
+    if (!force &&
+        g_be.iconActive && g_be.iconInactive && g_be.iconStopped &&
+        wantDark == g_be.trayIconDarkMode &&
+        wantSize == g_be.trayIconSizePx)
+    {
+        return;
+    }
+
+    HICON newActive   = CreateTrayStatusIcon(kVisualActive,   wantDark, wantSize);
+    HICON newInactive = CreateTrayStatusIcon(kVisualInactive, wantDark, wantSize);
+    HICON newStopped  = CreateTrayStatusIcon(kVisualStopped,  wantDark, wantSize);
+    HICON newWarnBal  = CreateTrayStatusIcon(kVisualStopped,  wantDark, 48);
+
+    HICON oldActive   = g_be.iconActive;
+    HICON oldInactive = g_be.iconInactive;
+    HICON oldStopped  = g_be.iconStopped;
+    HICON oldWarnBal  = g_be.balloonIconWarn;
+
+    g_be.iconActive       = newActive;
+    g_be.iconInactive     = newInactive;
+    g_be.iconStopped      = newStopped;
+    g_be.balloonIconWarn  = newWarnBal;
+    g_be.trayIconDarkMode = wantDark;
+    g_be.trayIconSizePx   = wantSize;
+
+    // Push updated HICON to Windows Shell before destroying previous handles!
+    if (g_be.trayIconAdded && g_be.hwndTray && IsWindow(g_be.hwndTray)) {
+        const TrayVisualState st = QueryVisualState();
+        g_be.nid.hIcon = GetIconForState(st);
+        NOTIFYICONDATAW nid = g_be.nid;
+        nid.uFlags = NIF_ICON;
+        Shell_NotifyIconW(NIM_MODIFY, &nid);
+    }
+
+    if (oldActive)   DestroyIcon(oldActive);
+    if (oldInactive) DestroyIcon(oldInactive);
+    if (oldStopped)  DestroyIcon(oldStopped);
+    if (oldWarnBal)  DestroyIcon(oldWarnBal);
 }
 
 void RegisterProductNotificationIdentity(bool setProcessAumid) {
@@ -901,6 +946,7 @@ bool SyncUiThemeState(bool forceNotify) {
     if (g_be.hwndMainWindow && IsWindow(g_be.hwndMainWindow)) {
         ApplyTitlebarDarkMode(g_be.hwndMainWindow, wantUiDark);
     }
+    RebuildTrayStatusIconsIfNeeded(false);
     if (g_be.callbacks.onThemeChanged) {
         g_be.callbacks.onThemeChanged(wantUiDark);
     }
@@ -925,14 +971,15 @@ bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUi
     RegisterProductNotificationIdentity(true);
     SyncUiThemeState(true);
 
-    g_be.iconActive   = CreateStatusBadgeIcon(RGB(16, 185, 129), false, true,  32);
-    g_be.iconInactive = CreateStatusBadgeIcon(RGB(100, 116, 139), false, false, 32);
-    g_be.iconStopped  = CreateStatusBadgeIcon(RGB(245, 158, 11), true,  false, 32);
+    RebuildTrayStatusIconsIfNeeded(true);
+    const int smPx = QueryTaskbarTrayIconSizePx();
+    const int bgPx = std::max(32, smPx * 2);
+    g_be.appIconSmall    = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, smPx, smPx, LR_DEFAULTCOLOR));
+    g_be.appIconBig      = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, bgPx, bgPx, LR_DEFAULTCOLOR));
     g_be.balloonIconInfo = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR));
     if (!g_be.balloonIconInfo) {
-        g_be.balloonIconInfo = CreateStatusBadgeIcon(RGB(16, 185, 129), false, true, 48);
+        g_be.balloonIconInfo = CreateTrayStatusIcon(kVisualActive, QuerySystemTaskbarDarkMode(), 48);
     }
-    g_be.balloonIconWarn = CreateStatusBadgeIcon(RGB(245, 158, 11), true, false, 48);
 
     g_be.shared.OpenExisting(false);
     if (!standaloneMode && (forceStartService || (g_be.generalSettings.enabled && !IsServiceRunning()))) {
@@ -1006,9 +1053,12 @@ void SetMainWindowHwnd(HWND hwnd) noexcept {
     g_be.hwndMainWindow = hwnd;
     if (hwnd && IsWindow(hwnd)) {
         ApplyTitlebarDarkMode(hwnd, g_be.uiDarkMode);
-        HICON wIcon = GetIconForState(QueryVisualState());
-        SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(wIcon));
-        SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(wIcon));
+        if (g_be.appIconSmall) {
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(g_be.appIconSmall));
+        }
+        if (g_be.appIconBig) {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(g_be.appIconBig));
+        }
     }
 }
 
@@ -1028,6 +1078,8 @@ void ShutdownTrayBackend() {
     if (g_be.iconActive)      { DestroyIcon(g_be.iconActive);      g_be.iconActive = nullptr; }
     if (g_be.iconInactive)    { DestroyIcon(g_be.iconInactive);    g_be.iconInactive = nullptr; }
     if (g_be.iconStopped)     { DestroyIcon(g_be.iconStopped);     g_be.iconStopped = nullptr; }
+    if (g_be.appIconSmall)    { DestroyIcon(g_be.appIconSmall);    g_be.appIconSmall = nullptr; }
+    if (g_be.appIconBig)      { DestroyIcon(g_be.appIconBig);      g_be.appIconBig = nullptr; }
     if (g_be.balloonIconInfo) { DestroyIcon(g_be.balloonIconInfo); g_be.balloonIconInfo = nullptr; }
     if (g_be.balloonIconWarn) { DestroyIcon(g_be.balloonIconWarn); g_be.balloonIconWarn = nullptr; }
 }
@@ -1150,6 +1202,7 @@ std::wstring BuildMainWindowTitle() {
 }
 
 void UpdateTrayIconAndTitle() {
+    RebuildTrayStatusIconsIfNeeded(false);
     TrayVisualState st = QueryVisualState();
     g_be.lastVisualState = st;
 
@@ -1166,12 +1219,6 @@ void UpdateTrayIconAndTitle() {
             g_be.trayIconAdded = false;
             EnsureTrayIconAdded();
         }
-    }
-
-    if (g_be.hwndMainWindow && IsWindow(g_be.hwndMainWindow)) {
-        HICON wIcon = GetIconForState(st);
-        SendMessageW(g_be.hwndMainWindow, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(wIcon));
-        SendMessageW(g_be.hwndMainWindow, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(wIcon));
     }
 }
 
