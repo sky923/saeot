@@ -2100,3 +2100,20 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **169/169 PASS, 0 FAILED** (`2048px` `pHYs` WIC `GetResolution` 11pt 왕복, 빨강 `#EA4335` 색 보존, 툴바 스와치 5종, 캐럿 인접 획 샘플링, 다국어 UIA 매처 및 `cm`/`in` 높이 포맷 검증 포함) |
 | **훅 DLL 순수도 (`saeot_hook64.dll`)** | 추가 DLL 임포트 및 정적 `.tls` 섹션 0건 유지 |
+
+---
+
+## 91. v2.2.2 HiDPI Google Docs 텍스트 색상 오인식(`#F8FAFD`) 수정 (`PerMonitorV2` · `.goog-color-menu-button-indicator` 직접 샘플링 · `'A'` 아이콘 검증) (`2026-12-22`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **`saeot_svc.exe` `PerMonitorV2` DPI 인식 적용** | 기존 `saeot_svc.exe`가 DPI-Unaware(96 DPI)로 실행되어 125%·150%·175%·200% HiDPI 모니터에서 Firefox/Chrome UIA 물리 좌표(`192 DPI`)와 `BitBlt`/`GetWindowRect` 가상화 좌표(`96 DPI`)가 1.75×~2× 어긋나 Google Docs 빈 여백(`#F8FAFD`)을 샘플링하던 근본 원인을 수정. `saeot_svc.manifest`에 `PerMonitorV2` 선언 및 `wWinMain`·`MacInputEngine::WorkerThreadMain`에 `SetProcessDpiAwarenessContext`/`SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)` 추가 | `src/service/saeot_svc.manifest`, `src/service/main.cpp`, `src/service/mac_input_engine.cpp` |
+| **`.goog-color-menu-button-indicator` 정밀 샘플링 & `'A'` 아이콘 실존 검증** | Google Docs `#textColorButton` 내부의 실제 CSS `border-bottom: 4px solid <color>` 요소(`.goog-color-menu-button-indicator`)를 최우선 타겟팅하고, ① 상단 절반 영역에서 `'A'` 글자 잉크 실존 여부를 필수 검증(오정렬·빈 여백 `#F8FAFD`·가려진 검은 영역 즉시 거부), ② 다중 행(`>= 2px`) + 고대비 우선 밴드 선택으로 외곽 1px 경계선 및 하단 `#F8FAFD` 여백 번짐 완전 배제, ③ `BitBlt` 실패 시 `PrintWindow(PW_RENDERFULLCONTENT)` 폴백 및 좁은 창 `moreButton`(`⋮`) 일시 확장·포커스 복원 지원 | `src/common/saeot_symbols_font.h/.cpp`, `src/service/mac_input_engine.cpp` |
+| **회귀 테스트 및 라이브 Firefox 검증** | `tests/saeot_tests.cpp`에 `saeot_svc.exe` `PerMonitorV2` 매니페스트 검증, `64×60` 버튼 및 `44×48` `.goog-color-menu-button-indicator` 10종 색상/테마/여백 번짐 케이스, `#EDF2FA→#F8FAFD` 빈 패치 거부 회귀 테스트를 추가하고, 라이브 Firefox Google Docs 창(`DPI=192`) 대상 `PerMonitorV2` 1:1 좌표 일치·`moreButton`/`textColorButton`/`Kid[2]`/`글꼴 크기`·오인식 거부 동작을 검증 | `tests/saeot_tests.cpp` |
+
+### 91.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **169/169 PASS, 0 FAILED** (`saeot_svc.exe` `PerMonitorV2` 매니페스트, `goog-color-menu-button-indicator` 44×48 및 `#F8FAFD` 빈 패치 거부 회귀 검증 포함) |
+| **훅 DLL 순수도 (`saeot_hook64.dll`)** | 추가 DLL 임포트 및 정적 `.tls` 섹션 0건 유지 |

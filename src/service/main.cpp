@@ -533,6 +533,9 @@ void WINAPI ServiceMain(DWORD, LPWSTR*) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR lpCmdLine, int) {
+    // Critical: run PerMonitorV2 so UIA physical screen coordinates & BitBlt/GetWindowRect match 1:1 on HiDPI displays!
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
     std::wstring cmdLine = lpCmdLine ? lpCmdLine : L"";
 
     bool alreadyRunning = false;

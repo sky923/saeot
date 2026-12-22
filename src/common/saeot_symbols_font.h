@@ -119,11 +119,15 @@ uint32_t ComputePngPixelsPerMeterForFontPt(uint32_t pngHeightPx, double displayH
 
 // Extracts the exact current text color (0xRRGGBB) from the solid horizontal color bar underneath the
 // Google Docs "Text color" ('A') toolbar button's top-down 0x00RRGGBB pixel patch.
+// Validates that the 'A' icon ink is actually present in the upper half (rejecting blank/misaligned/occluded
+// patches) and supports both `.goog-color-menu-button-indicator` child crops (isIndicatorChild=true) and
+// outer `#textColorButton` crops (isIndicatorChild=false).
 bool ExtractToolbarSwatchColorFromPatch(
     const uint32_t* pixelsRgb,
     int width,
     int height,
-    uint32_t& outTextRgb) noexcept;
+    uint32_t& outTextRgb,
+    bool isIndicatorChild = false) noexcept;
 
 // Extracts the dominant foreground text stroke color (0xRRGGBB) from a caret-adjacent horizontal pixel
 // strip against known `bgRgb`, excluding the blinking vertical caret column and antialiased edge pixels.
