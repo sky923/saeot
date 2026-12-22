@@ -2117,3 +2117,20 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **169/169 PASS, 0 FAILED** (`saeot_svc.exe` `PerMonitorV2` 매니페스트, `goog-color-menu-button-indicator` 44×48 및 `#F8FAFD` 빈 패치 거부 회귀 검증 포함) |
 | **훅 DLL 순수도 (`saeot_hook64.dll`)** | 추가 DLL 임포트 및 정적 `.tls` 섹션 0건 유지 |
+
+---
+
+## 92. v2.2.3 트리거 키 단독 길게 누르기 시 본연의 역할 연속 입력 지원 (`CapsLock` 200ms 홀드 승격 · 자동 반복 통과 · 지연 조합 원복) (`2026-12-22`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **트리거 키 단독 길게 누르기(Hold) 네이티브 승격** | `CapsLock`을 트리거 키로 사용할 때 다른 키 조합 없이 `CapsLock`을 누른 채 유지(`>= 200ms`)하면 `hookThread` Win32 타이머(`SetTimer`)가 즉시 OS 네이티브 `VK_CAPITAL KEYDOWN`(`WorkKind::HoldCapsLockDown`)으로 승격하고 이후 하드웨어 자동 반복(`WM_KEYDOWN`)을 그대로 통과시켜, 푸시 투 토크·길게 누르기 바인딩·원래 `CapsLock` 홀드 상태를 누르고 있는 동안 연속 유지하도록 구현. 물리 릴리스 시 FIFO 큐의 `WorkKind::ReleaseCapsLockUp`으로 레이스 없이 `VK_CAPITAL KEYUP` 전달 | `src/common/saeot_mac_input.h/.cpp`, `src/service/mac_input_engine.cpp` |
+| **빠른 조합 무깜빡임 & 지연 조합 자동 원복** | 200ms 이내 빠른 조합(`CapsLock+←/→/BS/Del` · 특수문자)은 기존과 동일하게 `VK_CAPITAL`을 OS에 전혀 노출하지 않아 LED 깜빡임·OEM OSD가 발생하지 않음. 200ms 이상 길게 누른 뒤 뒤늦게 조합 키를 입력한 경우에도 `BeginTriggerSuppression()`이 `revertPromotedCapsLock`을 설정해 조합 실행 직전 `VK_CAPITAL UP+DOWN+UP`으로 원래 `CapsLock` 상태/LED를 정확히 복구한 뒤 연속 입력(2타·3타)을 자연스럽게 유지. `LeftAlt`·`RightAlt`·`BothAlt`·`RightCtrl`·`CtrlAlt` 단독 홀드 패스스루 및 0-step/읽기전용 경로 해제 누락도 일괄 보강 | `src/common/saeot_mac_input.h/.cpp`, `src/service/mac_input_engine.cpp` |
+| **다국어 안내 & 자동화 테스트 확장** | `CapsLock` 장점 설명(`ko`/`en`)에 단독 길게 누르기 네이티브 유지 내용을 반영하고, `tests/saeot_tests.cpp`에 `CapsLock` 빠른 탭·빠른 조합·200ms 단독 연속 홀드·지연 조합 원복·연속 2타 및 `Alt`/`Ctrl` 단독 홀드 패스스루 상태머신 회귀 검증 추가 | `src/common/saeot_i18n.cpp`, `lang/ko.lang`, `lang/en.lang`, `tests/saeot_tests.cpp` |
+
+### 92.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release 빌드 & 전체 자동화 스위트 (`saeot_tests.exe`)** | **168/168 PASS, 0 FAILED** (`CapsLock` 200ms 홀드 승격/자동 반복 통과/FIFO 해제/지연 조합 `UP+DOWN+UP` 원복 및 `Alt`/`Ctrl` 단독 연속 홀드 패스스루 검증 포함) |
+| **훅 DLL 순수도 (`saeot_hook64.dll`)** | `GDI32` · `USER32` · `ADVAPI32` · `SHELL32` · `KERNEL32` · `ole32` 6개 임포트 유지 (추가 임포트 0건) |

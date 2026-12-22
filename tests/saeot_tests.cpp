@@ -9377,25 +9377,92 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
         CHECK(seqOk,
               "MacInputModifierTracker sustains 2nd/3rd/Nth consecutive inputs while trigger held & swallows auto-repeat/final keyup");
 
-        // 5b. Dual-role CapsLock hold/tap state machine (hold+chord never toggles LED; solitary tap toggles CapsLock!)
-        MacInputModifierTracker ct{};
-        ct.Reset(false, false, false, false, false, false, false, false);
-        bool swCaps = false, tapCaps = false;
-        // Inactive trigger -> pass straight through
-        bool capsOk = !ct.HandleCapsLockEvent(true, false, swCaps, tapCaps) && !swCaps && !tapCaps && !ct.capsLockDown;
-        // Solitary tap when active -> swallow down & up, emit synthetic CapsLock tap on release
-        capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, tapCaps) && swCaps && !tapCaps && ct.capsLockDown;
-        capsOk = capsOk && ct.MatchesTrigger(MacInputTriggerKey::CapsLock) && !ct.MatchesTrigger(MacInputTriggerKey::LeftAlt);
-        capsOk = capsOk && ct.HandleCapsLockEvent(false, true, swCaps, tapCaps) && swCaps && tapCaps && !ct.capsLockDown;
-        // Hold + auto-repeat + consecutive chords + SelfHeal -> NO synthetic tap on release!
-        capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, tapCaps) && swCaps && !tapCaps && ct.capsLockDown;
-        capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, tapCaps) && swCaps && !tapCaps; // hardware repeat swallowed
-        ct.capsLockUsedAsChord = true;
-        ct.SelfHealUnsuppressed(false, false, false, false, false, false, false, false);
-        capsOk = capsOk && ct.capsLockDown && ct.HasAnyTriggerModifierDown() && ct.MatchesTrigger(MacInputTriggerKey::CapsLock);
-        capsOk = capsOk && ct.HandleCapsLockEvent(false, true, swCaps, tapCaps) && swCaps && !tapCaps && !ct.capsLockDown;
-        CHECK(capsOk,
-              "Dual-role CapsLock trigger swallows hold/repeats without LED toggle, sustains chords & toggles CapsLock on solitary tap");
+        // 5b. Dual-role CapsLock hold-promotion + continuous native hold + late-chord revert + non-CapsLock native hold
+        {
+            using CapsAct = MacInputModifierTracker::CapsLockAction;
+            MacInputModifierTracker ct{};
+            ct.Reset(false, false, false, false, false, false, false, false);
+            bool swCaps = false;
+            CapsAct act = CapsAct::None;
+
+            // (1) Inactive trigger -> pass straight through untouched
+            bool capsOk = !ct.HandleCapsLockEvent(true, false, swCaps, act) && !swCaps &&
+                          act == CapsAct::None && !ct.capsLockDown;
+
+            // (2) Quick solitary tap (< hold threshold) -> ArmHoldTimer on down, CancelTimerAndTap on release
+            capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, act) &&
+                     swCaps && act == CapsAct::ArmHoldTimer && ct.capsLockDown && !ct.capsLockPromotedToHold;
+            capsOk = capsOk && ct.MatchesTrigger(MacInputTriggerKey::CapsLock) && !ct.MatchesTrigger(MacInputTriggerKey::LeftAlt);
+            capsOk = capsOk && ct.HandleCapsLockEvent(false, true, swCaps, act) &&
+                     swCaps && act == CapsAct::CancelTimerAndTap && !ct.capsLockDown && !ct.capsLockPromotedToHold;
+
+            // (3) Fast chord (< hold threshold) + repeats + consecutive 2nd chord -> ZERO OS CapsLock emitted!
+            capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, act) && swCaps && act == CapsAct::ArmHoldTimer;
+            capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, act) && swCaps && act == CapsAct::None; // pre-promotion repeat swallowed
+            const auto fastPlan1 = ct.BeginTriggerSuppression();
+            capsOk = capsOk && !fastPlan1.revertPromotedCapsLock && ct.capsLockUsedAsChord && !ct.capsLockPromotedToHold;
+            capsOk = capsOk && !ct.PromoteCapsLockHold(); // Timer firing after chord MUST NOT promote!
+            ct.SelfHealUnsuppressed(false, false, false, false, false, false, false, false);
+            capsOk = capsOk && ct.capsLockDown && ct.HasAnyTriggerModifierDown() && ct.MatchesTrigger(MacInputTriggerKey::CapsLock);
+            capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, act) && swCaps && act == CapsAct::None;
+            const auto fastPlan2 = ct.BeginTriggerSuppression();
+            capsOk = capsOk && !fastPlan2.revertPromotedCapsLock;
+            capsOk = capsOk && ct.HandleCapsLockEvent(false, true, swCaps, act) &&
+                     swCaps && act == CapsAct::CancelTimerOnly && !ct.capsLockDown && !ct.capsLockUsedAsChord;
+
+            // (4) Sustained hold WITH NO CHORD (>= 200ms) -> promotes to OS-held VK_CAPITAL KEYDOWN, passes repeats
+            //     continuously to OS, and emits ReleasePromotedHold (VK_CAPITAL KEYUP FIFO) on physical release!
+            capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, act) && swCaps && act == CapsAct::ArmHoldTimer;
+            capsOk = capsOk && ct.PromoteCapsLockHold() && ct.capsLockPromotedToHold && !ct.capsLockSuppressed;
+            capsOk = capsOk && !ct.PromoteCapsLockHold(); // Idempotent
+            // Hardware auto-repeats while promoted MUST pass through (swCaps == false) so OS sees continuous hold!
+            capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, act) && !swCaps && act == CapsAct::None;
+            capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, act) && !swCaps && act == CapsAct::None;
+            // Physical release with no chord -> ReleasePromotedHold (NOT CancelTimerAndTap!)
+            capsOk = capsOk && ct.HandleCapsLockEvent(false, true, swCaps, act) &&
+                     swCaps && act == CapsAct::ReleasePromotedHold &&
+                     !ct.capsLockDown && !ct.capsLockPromotedToHold && !ct.capsLockSuppressed;
+
+            // (5) Late chord AFTER hold promotion (>= 200ms hold, THEN chord + 2nd/3rd consecutive chords):
+            //     1st chord requests revertPromotedCapsLock=true (UP+DOWN+UP), 2nd chord does NOT double-revert,
+            //     post-suppression repeats & final physical KEYUP are cleanly swallowed!
+            capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, act) && swCaps && act == CapsAct::ArmHoldTimer;
+            capsOk = capsOk && ct.PromoteCapsLockHold() && ct.capsLockPromotedToHold;
+            capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, act) && !swCaps; // repeat passes while promoted
+            capsOk = capsOk && ct.MatchesTrigger(MacInputTriggerKey::CapsLock);
+            const auto latePlan1 = ct.BeginTriggerSuppression();
+            capsOk = capsOk && latePlan1.revertPromotedCapsLock && latePlan1.anyModifierAction() &&
+                     ct.capsLockSuppressed && ct.capsLockUsedAsChord;
+            // Subsequent hardware repeat after late-chord suppression MUST be swallowed again!
+            capsOk = capsOk && ct.HandleCapsLockEvent(true, true, swCaps, act) && swCaps && act == CapsAct::None;
+            // 2nd consecutive chord while still holding CapsLock -> NO duplicate revert!
+            capsOk = capsOk && ct.MatchesTrigger(MacInputTriggerKey::CapsLock);
+            const auto latePlan2 = ct.BeginTriggerSuppression();
+            capsOk = capsOk && !latePlan2.revertPromotedCapsLock && ct.capsLockSuppressed;
+            // Final physical release -> swallowed cleanly with CancelTimerOnly (NO tap, NO extra UP!)
+            capsOk = capsOk && ct.HandleCapsLockEvent(false, true, swCaps, act) &&
+                     swCaps && act == CapsAct::CancelTimerOnly &&
+                     !ct.capsLockDown && !ct.capsLockPromotedToHold && !ct.capsLockSuppressed && !ct.capsLockUsedAsChord;
+
+            // (6) All non-CapsLock triggers (LeftAlt / RightAlt / RightCtrl / Ctrl+Alt) held continuously with NO chord:
+            //     initial DOWN, multiple hardware auto-repeats & final UP MUST all pass straight through (swallow == false)!
+            bool nonCapsHoldOk = true;
+            const WORD modVks[] = { VK_LMENU, VK_RMENU, VK_LCONTROL, VK_RCONTROL };
+            for (WORD mvk : modVks) {
+                MacInputModifierTracker m{};
+                m.Reset(false, false, false, false, false, false, false, false);
+                bool swm = true;
+                nonCapsHoldOk = nonCapsHoldOk && m.HandlePhysicalModifierEvent(mvk, true, swm)  && !swm; // initial down
+                nonCapsHoldOk = nonCapsHoldOk && m.HandlePhysicalModifierEvent(mvk, true, swm)  && !swm; // repeat 1
+                nonCapsHoldOk = nonCapsHoldOk && m.HandlePhysicalModifierEvent(mvk, true, swm)  && !swm; // repeat 2
+                nonCapsHoldOk = nonCapsHoldOk && m.HasAnyTriggerModifierDown();
+                nonCapsHoldOk = nonCapsHoldOk && m.HandlePhysicalModifierEvent(mvk, false, swm) && !swm; // release
+                nonCapsHoldOk = nonCapsHoldOk && !m.HasAnyTriggerModifierDown();
+            }
+
+            CHECK(capsOk && nonCapsHoldOk && MacInputModifierTracker::kCapsLockHoldPromoteMs == 200u,
+                  "Trigger keys sustain continuous native hold when no chord is pressed (CapsLock hold-promote/late-chord revert & Alt/Ctrl passthrough)");
+        }
     }
 
     // 6. Anti-cheat & game safety guards

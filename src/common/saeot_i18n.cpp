@@ -794,7 +794,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["macinput.trigger.bothalt"]       = L"양쪽 Alt (Left / Right Alt)";
     m["macinput.trigger.rctrl"]         = L"오른쪽 Ctrl (Right Ctrl)";
     m["macinput.trigger.ctrlalt"]       = L"Ctrl + Alt 조합";
-    m["gui.macinput.capslock_advantage"]= L"CapsLock을 트리거 키로 지정하면 왼손 홈 로우에서 바로 누를 수 있고 Windows·브라우저·IDE의 기존 Alt/Ctrl 단축키나 한/영 키와 전혀 충돌하지 않으며, 단독으로 짧게 누르면 원래 CapsLock 전환도 그대로 동작합니다.";
+    m["gui.macinput.capslock_advantage"]= L"CapsLock을 트리거 키로 지정하면 왼손 홈 로우에서 바로 누를 수 있고 Windows·브라우저·IDE의 기존 Alt/Ctrl 단축키나 한/영 키와 전혀 충돌하지 않으며, 다른 키 조합 없이 단독으로 누르거나 계속 누르고 있으면 원래 CapsLock 동작(전환·길게 누르기)도 그대로 유지됩니다.";
     m["macinput.fallback.ctrl"]         = L"Windows 단어 이동·삭제(Ctrl+←/→/BS/Del) 폴백";
     m["macinput.fallback.passthrough"]  = L"원본 입력(트리거 키 + ←/→/BS/Del) 그대로 수용";
     m["gui.macinput.safety_title"]      = L"안티치트·게임 자동 보호 및 훅 즉시 해제";
@@ -1591,7 +1591,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["macinput.trigger.bothalt"]       = L"Both Alt (Left & Right Alt)";
     m["macinput.trigger.rctrl"]         = L"Right Ctrl";
     m["macinput.trigger.ctrlalt"]       = L"Ctrl + Alt Chord";
-    m["gui.macinput.capslock_advantage"]= L"Using CapsLock as the trigger key keeps your hand on the home row with zero conflicts against Windows, browser, or IDE Alt/Ctrl shortcuts while preserving normal CapsLock toggling on a single tap.";
+    m["gui.macinput.capslock_advantage"]= L"Using CapsLock as the trigger key keeps your hand on the home row with zero conflicts against Windows, browser, or IDE Alt/Ctrl shortcuts while preserving normal CapsLock tapping and continuous native hold when no other key is combined.";
     m["macinput.fallback.ctrl"]         = L"Windows word move/delete (Ctrl+←/→/BS/Del)";
     m["macinput.fallback.passthrough"]  = L"Accept original input as-is (Passthrough)";
     m["gui.macinput.safety_title"]      = L"Anti-Cheat & Game Auto-Protection";

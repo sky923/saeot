@@ -1049,42 +1049,75 @@ void MacInputModifierTracker::Reset(
     rCtrlDown       = osRCtrl;
     lWinDown        = osLWin;
     rWinDown        = osRWin;
-    lAltSuppressed      = false;
-    rAltSuppressed      = false;
-    lCtrlSuppressed     = false;
-    rCtrlSuppressed     = false;
-    capsLockDown        = false;
-    capsLockUsedAsChord = false;
+    lAltSuppressed         = false;
+    rAltSuppressed         = false;
+    lCtrlSuppressed        = false;
+    rCtrlSuppressed        = false;
+    capsLockDown           = false;
+    capsLockUsedAsChord    = false;
+    capsLockPromotedToHold = false;
+    capsLockSuppressed     = false;
 }
 
 bool MacInputModifierTracker::HandleCapsLockEvent(
     bool isKeyDown, bool capsTriggerActive,
-    bool& outSwallow, bool& outEmitTapCapsLock) noexcept
+    bool& outSwallow, CapsLockAction& outAction) noexcept
 {
     outSwallow = false;
-    outEmitTapCapsLock = false;
+    outAction  = CapsLockAction::None;
     if (isKeyDown) {
         if (!capsLockDown) {
             if (!capsTriggerActive) {
                 return false; // CapsLock is not an active trigger -> normal OS behavior
             }
-            capsLockDown        = true;
-            capsLockUsedAsChord = false;
+            capsLockDown           = true;
+            capsLockUsedAsChord    = false;
+            capsLockPromotedToHold = false;
+            capsLockSuppressed     = false;
+            outSwallow             = true;
+            outAction              = CapsLockAction::ArmHoldTimer;
+            return true;
         }
-        // Swallow initial press and hardware auto-repeats so OS CapsLock LED never toggles while held
-        outSwallow = true;
+        // Hardware auto-repeat while physically held:
+        // - If already promoted to native OS hold (and not suppressed by a late chord), pass through
+        //   so Windows & foreground apps see continuous native VK_CAPITAL hold & repeats!
+        // - Otherwise (still inside 200ms grace window or already suppressed by a chord), swallow.
+        outSwallow = !(capsLockPromotedToHold && !capsLockSuppressed);
         return true;
     } else {
         if (!capsLockDown) {
             return false;
         }
-        const bool wasChord = capsLockUsedAsChord;
-        capsLockDown        = false;
-        capsLockUsedAsChord = false;
-        outSwallow          = true;      // OS never saw the DOWN, so swallow the raw UP
-        outEmitTapCapsLock  = !wasChord; // Single solitary tap -> emit synthetic CapsLock toggle!
+        const bool wasChord    = capsLockUsedAsChord;
+        const bool wasPromoted = capsLockPromotedToHold;
+        const bool wasSupp     = capsLockSuppressed;
+        capsLockDown           = false;
+        capsLockUsedAsChord    = false;
+        capsLockPromotedToHold = false;
+        capsLockSuppressed     = false;
+
+        outSwallow = true;
+        if (wasPromoted && !wasSupp) {
+            // Promoted to OS-held with no chord -> emit VK_CAPITAL KEYUP strictly FIFO via worker
+            // so it can never race ahead of the queued HoldCapsLockDown KEYDOWN!
+            outAction = CapsLockAction::ReleasePromotedHold;
+        } else if (wasSupp || wasChord) {
+            // Chord already executed (either before promotion or reverted via UP+DOWN+UP)
+            outAction = CapsLockAction::CancelTimerOnly;
+        } else {
+            // Quick solitary tap released before hold-promotion threshold -> toggle CapsLock cleanly!
+            outAction = CapsLockAction::CancelTimerAndTap;
+        }
         return true;
     }
+}
+
+bool MacInputModifierTracker::PromoteCapsLockHold() noexcept {
+    if (!capsLockDown || capsLockUsedAsChord || capsLockPromotedToHold || capsLockSuppressed) {
+        return false;
+    }
+    capsLockPromotedToHold = true;
+    return true;
 }
 
 bool MacInputModifierTracker::HandlePhysicalModifierEvent(
@@ -1180,6 +1213,13 @@ MacInputModifierTracker::ModReleasePlan MacInputModifierTracker::BeginTriggerSup
     if (rCtrlDown && !rCtrlSuppressed) {
         plan.releaseRCtrl = true;
         rCtrlSuppressed   = true;
+    }
+    if (capsLockDown) {
+        capsLockUsedAsChord = true;
+        if (capsLockPromotedToHold && !capsLockSuppressed) {
+            plan.revertPromotedCapsLock = true;
+            capsLockSuppressed          = true;
+        }
     }
     return plan;
 }

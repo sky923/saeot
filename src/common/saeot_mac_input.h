@@ -183,16 +183,38 @@ struct MacInputModifierTracker {
     bool lCtrlSuppressed = false;
     bool rCtrlSuppressed = false;
 
-    // Dual-role CapsLock hold/tap tracking (swallowed from OS while held so LED never toggles mid-chord!)
-    bool capsLockDown        = false;
-    bool capsLockUsedAsChord = false;
+    // Hold-promotion grace window (ms) for dual-role CapsLock trigger:
+    // - Chord within 200ms -> zero OS VK_CAPITAL emitted (zero LED flicker / OEM OSD).
+    // - Solitary tap released within 200ms -> emits synthetic CapsLock toggle on release.
+    // - Held >= 200ms with no other key combination -> promotes to native OS-held VK_CAPITAL
+    //   KEYDOWN so Windows/apps see CapsLock continuously held down until physical release;
+    //   if a late chord still arrives afterward, reverts cleanly (UP+DOWN+UP) before the chord.
+    static constexpr UINT kCapsLockHoldPromoteMs = 200u;
+
+    // Dual-role CapsLock hold/tap tracking
+    bool capsLockDown           = false;
+    bool capsLockUsedAsChord    = false;
+    bool capsLockPromotedToHold = false;
+    bool capsLockSuppressed     = false;
 
     struct ModReleasePlan {
-        bool releaseLAlt  = false;
-        bool releaseRAlt  = false;
-        bool releaseLCtrl = false;
-        bool releaseRCtrl = false;
+        bool releaseLAlt            = false;
+        bool releaseRAlt            = false;
+        bool releaseLCtrl           = false;
+        bool releaseRCtrl           = false;
+        bool revertPromotedCapsLock = false;
         bool anyAltWasSuppressed() const noexcept { return releaseLAlt || releaseRAlt; }
+        bool anyModifierAction() const noexcept {
+            return releaseLAlt || releaseRAlt || releaseLCtrl || releaseRCtrl || revertPromotedCapsLock;
+        }
+    };
+
+    enum class CapsLockAction : uint8_t {
+        None                = 0,
+        ArmHoldTimer        = 1, // Fresh press while trigger active -> arm hold-promotion timer
+        CancelTimerAndTap   = 2, // Quick solitary release before promotion -> cancel timer & tap CapsLock
+        CancelTimerOnly     = 3, // Release after chord (before or after promotion) -> cancel timer only
+        ReleasePromotedHold = 4, // Release while promoted to OS-held (no chord) -> cancel timer & emit VK_CAPITAL KEYUP FIFO
     };
 
     void Reset(bool osLAlt, bool osRAlt, bool osLShift, bool osRShift,
@@ -201,13 +223,20 @@ struct MacInputModifierTracker {
     // Handles a physical (non-injected) modifier key event.
     // Returns true if the event is a modifier key; sets `outSwallow = true` when the hook
     // should swallow hardware auto-repeat or the redundant final keyup of a suppressed modifier.
+    // While no chord has fired (suppressed == false), initial DOWN, repeats & UP all pass through natively.
     bool HandlePhysicalModifierEvent(WORD vk, bool isKeyDown, bool& outSwallow) noexcept;
 
     // Dual-role VK_CAPITAL handler when CapsLock is active as a trigger (or already held).
-    // Swallows down/repeat/up from the OS while held; sets `outEmitTapCapsLock = true` on release
-    // ONLY when CapsLock was tapped alone with no chord key pressed in between.
+    // Fast chords (<200ms) never touch OS CapsLock; sustained holds (>=200ms) with no chord
+    // promote to continuous native VK_CAPITAL KEYDOWN (passing hardware repeats through) until
+    // released via ReleasePromotedHold or cleanly reverted on a late chord.
     bool HandleCapsLockEvent(bool isKeyDown, bool capsTriggerActive,
-                             bool& outSwallow, bool& outEmitTapCapsLock) noexcept;
+                             bool& outSwallow, CapsLockAction& outAction) noexcept;
+
+    // Called when the hold-promotion timer fires on the hook thread.
+    // Returns true iff CapsLock is still physically held with no chord and just transitioned
+    // to OS-held state (caller must enqueue synthetic VK_CAPITAL KEYDOWN).
+    bool PromoteCapsLockHold() noexcept;
 
     // Self-heals stuck modifier flags from OS async state ONLY for modifiers NOT currently
     // logically suppressed by our own synthetic SendInput KEYUP!
