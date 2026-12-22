@@ -9821,43 +9821,117 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
             if (SUCCEEDED(hrWicCo2)) CoUninitialize();
         }
 
-        // 7b. Toolbar 'Text color' ('A') swatch bar extractor: Red, Blue, White on #EDF2FA, Boxed White on #FFFFFF, Dark Mode
-        auto makeToolbarBtn = [](int w, int h, uint32_t bg, uint32_t letterRgb, uint32_t barRgb, bool boxedWhite = false) {
+        // 7b. Toolbar 'Text color' ('A') & `.goog-color-menu-button-indicator` swatch bar extractor:
+        //     Black, Red, Blue, White on #F0F4F9 (with 1px gray outline), Boxed White on #FFFFFF, Dark Mode,
+        //     PLUS outer #F8FAFD margin bleed immunity AND strict rejection of blank #F8FAFD / all-black patches!
+        auto makeToolbarBtn = [](int w, int h, uint32_t bg, uint32_t letterRgb, uint32_t barRgb,
+                                 bool boxedWhite = false, bool topOutline = false, bool bottomF8Bleed = false) {
             std::vector<uint32_t> px(static_cast<size_t>(w) * static_cast<size_t>(h), bg);
-            // Draw stylized 'A' strokes in rows 20%..62%
-            for (int y = h * 20 / 100; y <= h * 62 / 100; ++y) {
-                px[static_cast<size_t>(y) * w + static_cast<size_t>(w * 42 / 100)] = letterRgb;
-                px[static_cast<size_t>(y) * w + static_cast<size_t>(w * 58 / 100)] = letterRgb;
+            // Draw realistic 'A' strokes (2px thick legs + crossbar) in upper half
+            for (int y = h * 18 / 100; y <= h * 60 / 100; ++y) {
+                for (int dx = 0; dx < 2; ++dx) {
+                    px[static_cast<size_t>(y) * w + static_cast<size_t>(w * 38 / 100 + dx)] = letterRgb;
+                    px[static_cast<size_t>(y) * w + static_cast<size_t>(w * 58 / 100 + dx)] = letterRgb;
+                }
             }
-            const int y0 = h * 74 / 100;
-            const int y1 = h * 86 / 100;
+            for (int x = w * 38 / 100; x <= w * 60 / 100; ++x) {
+                px[static_cast<size_t>(h * 45 / 100) * w + static_cast<size_t>(x)] = letterRgb;
+            }
+            const int y0 = h * 72 / 100;
+            const int y1 = h * 83 / 100;
             const int x0 = w * 18 / 100;
             const int x1 = w * 82 / 100;
-            if (boxedWhite) {
+            if (boxedWhite || topOutline) {
                 for (int x = x0; x <= x1; ++x) {
-                    px[static_cast<size_t>(y0 - 1) * w + x] = 0xCCCCCCu;
-                    px[static_cast<size_t>(y1 + 1) * w + x] = 0xCCCCCCu;
+                    px[static_cast<size_t>(y0 - 1) * w + static_cast<size_t>(x)] = 0xCCCCCCu;
+                    if (boxedWhite) px[static_cast<size_t>(y1 + 1) * w + static_cast<size_t>(x)] = 0xCCCCCCu;
                 }
             }
             for (int y = y0; y <= y1; ++y) {
                 for (int x = x0; x <= x1; ++x) {
-                    px[static_cast<size_t>(y) * w + x] = barRgb;
+                    px[static_cast<size_t>(y) * w + static_cast<size_t>(x)] = barRgb;
+                }
+            }
+            if (bottomF8Bleed) {
+                for (int y = h * 88 / 100; y < h; ++y) {
+                    for (int x = 0; x < w; ++x) {
+                        px[static_cast<size_t>(y) * w + static_cast<size_t>(x)] = 0xF8FAFDu;
+                    }
                 }
             }
             return px;
         };
-        uint32_t cRed = 0, cBlue = 0, cWhiteOnTint = 0, cWhiteBoxed = 0, cDarkWhite = 0;
-        const auto pRed        = makeToolbarBtn(42, 42, 0xEDF2FAu, 0x444746u, 0xEA4335u);
-        const auto pBlue       = makeToolbarBtn(42, 42, 0xEDF2FAu, 0x444746u, 0x1A73E8u);
-        const auto pWhiteTint  = makeToolbarBtn(42, 42, 0xEDF2FAu, 0x444746u, 0xFFFFFFu);
-        const auto pWhiteBoxed = makeToolbarBtn(42, 42, 0xFFFFFFu, 0x444746u, 0xFFFFFFu, true);
-        const auto pDarkWhite  = makeToolbarBtn(42, 42, 0x202124u, 0xE8EAEDu, 0xE8EAEDu);
+        auto makeIndicatorKid = [](int w, int h, uint32_t bg, uint32_t letterRgb, uint32_t borderBottomRgb) {
+            std::vector<uint32_t> px(static_cast<size_t>(w) * static_cast<size_t>(h), bg);
+            // 'A' icon in y=18%..68%
+            for (int y = h * 18 / 100; y <= h * 68 / 100; ++y) {
+                for (int dx = 0; dx < 2; ++dx) {
+                    px[static_cast<size_t>(y) * w + static_cast<size_t>(w * 36 / 100 + dx)] = letterRgb;
+                    px[static_cast<size_t>(y) * w + static_cast<size_t>(w * 60 / 100 + dx)] = letterRgb;
+                }
+            }
+            // CSS `border-bottom: 4px solid <color>` at very bottom 16% (y=84%..99%) across 100% width
+            for (int y = h * 84 / 100; y < h; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    px[static_cast<size_t>(y) * w + static_cast<size_t>(x)] = borderBottomRgb;
+                }
+            }
+            return px;
+        };
+
+        uint32_t cBlk = 0, cRed = 0, cBlue = 0, cWhiteOnTint = 0, cWhiteBoxed = 0, cDarkWhite = 0;
+        uint32_t cKidBlk = 0, cKidRed = 0, cKidPurp = 0, cKidWhite = 0, cBad = 0x123456u;
+        const auto pBlkBleed   = makeToolbarBtn(64, 60, 0xEDF2FAu, 0x444746u, 0x000000u, false, false, true);
+        const auto pRed        = makeToolbarBtn(64, 60, 0xF0F4F9u, 0x444746u, 0xEA4335u);
+        const auto pBlue       = makeToolbarBtn(64, 60, 0xF0F4F9u, 0x444746u, 0x1A73E8u);
+        const auto pWhiteTint  = makeToolbarBtn(64, 60, 0xF0F4F9u, 0x444746u, 0xFFFFFFu, false, true);
+        const auto pWhiteBoxed = makeToolbarBtn(64, 60, 0xFFFFFFu, 0x444746u, 0xFFFFFFu, true);
+        const auto pDarkWhite  = makeToolbarBtn(64, 60, 0x202124u, 0xE8EAEDu, 0xE8EAEDu);
+        const auto pKidBlk     = makeIndicatorKid(44, 48, 0xF0F4F9u, 0x444746u, 0x000000u);
+        const auto pKidRed     = makeIndicatorKid(44, 48, 0xF0F4F9u, 0x444746u, 0xFF0000u);
+        const auto pKidPurp    = makeIndicatorKid(44, 48, 0xF0F4F9u, 0x444746u, 0x7B2CBFu);
+        const auto pKidWhite   = makeIndicatorKid(44, 48, 0xF0F4F9u, 0x444746u, 0xFFFFFFu);
+        // Misaligned blank #EDF2FA->#F8FAFD margin patch (exact v2.2.1 DPI-unaware failure!) & all-black patch MUST fail!
+        std::vector<uint32_t> pBlankMargin(64u * 60u, 0xEDF2FAu);
+        for (int y = 30; y < 60; ++y)
+            for (int x = 0; x < 64; ++x)
+                pBlankMargin[static_cast<size_t>(y) * 64u + x] = 0xF8FAFDu;
+        std::vector<uint32_t> pAllBlack(64u * 60u, 0x000000u);
+
+        // Verify saeot_svc.exe embeds PerMonitorV2 DPI awareness manifest (prevents HiDPI UIA/BitBlt 2x mismatch!)
+        bool svcDpiManifestOk = false;
+        {
+            const std::wstring svcExe = GetExecutableDirectory() + L"\\saeot_svc.exe";
+            HMODULE hSvcRes = LoadLibraryExW(svcExe.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
+            if (hSvcRes) {
+                HRSRC hRes = FindResourceW(hSvcRes, MAKEINTRESOURCEW(1), RT_MANIFEST);
+                if (hRes) {
+                    const DWORD sz = SizeofResource(hSvcRes, hRes);
+                    HGLOBAL hMem = LoadResource(hSvcRes, hRes);
+                    const char* xml = hMem ? static_cast<const char*>(LockResource(hMem)) : nullptr;
+                    if (xml && sz > 0) {
+                        std::string manifest(xml, sz);
+                        svcDpiManifestOk = (manifest.find("PerMonitorV2") != std::string::npos);
+                    }
+                }
+                FreeLibrary(hSvcRes);
+            }
+        }
+
         const bool swatchOk =
-            ExtractToolbarSwatchColorFromPatch(pRed.data(), 42, 42, cRed) && cRed == 0xEA4335u &&
-            ExtractToolbarSwatchColorFromPatch(pBlue.data(), 42, 42, cBlue) && cBlue == 0x1A73E8u &&
-            ExtractToolbarSwatchColorFromPatch(pWhiteTint.data(), 42, 42, cWhiteOnTint) && cWhiteOnTint == 0xFFFFFFu &&
-            ExtractToolbarSwatchColorFromPatch(pWhiteBoxed.data(), 42, 42, cWhiteBoxed) && cWhiteBoxed == 0xFFFFFFu &&
-            ExtractToolbarSwatchColorFromPatch(pDarkWhite.data(), 42, 42, cDarkWhite) && cDarkWhite == 0xE8EAEDu;
+            ExtractToolbarSwatchColorFromPatch(pBlkBleed.data(),   64, 60, cBlk,         false) && cBlk == 0x000000u &&
+            ExtractToolbarSwatchColorFromPatch(pRed.data(),        64, 60, cRed,         false) && cRed == 0xEA4335u &&
+            ExtractToolbarSwatchColorFromPatch(pBlue.data(),       64, 60, cBlue,        false) && cBlue == 0x1A73E8u &&
+            ExtractToolbarSwatchColorFromPatch(pWhiteTint.data(),  64, 60, cWhiteOnTint, false) && cWhiteOnTint == 0xFFFFFFu &&
+            ExtractToolbarSwatchColorFromPatch(pWhiteBoxed.data(), 64, 60, cWhiteBoxed,  false) && cWhiteBoxed == 0xFFFFFFu &&
+            ExtractToolbarSwatchColorFromPatch(pDarkWhite.data(),  64, 60, cDarkWhite,   false) && cDarkWhite == 0xE8EAEDu &&
+            ExtractToolbarSwatchColorFromPatch(pKidBlk.data(),     44, 48, cKidBlk,      true)  && cKidBlk == 0x000000u &&
+            ExtractToolbarSwatchColorFromPatch(pKidRed.data(),     44, 48, cKidRed,      true)  && cKidRed == 0xFF0000u &&
+            ExtractToolbarSwatchColorFromPatch(pKidPurp.data(),    44, 48, cKidPurp,     true)  && cKidPurp == 0x7B2CBFu &&
+            ExtractToolbarSwatchColorFromPatch(pKidWhite.data(),   44, 48, cKidWhite,    true)  && cKidWhite == 0xFFFFFFu &&
+            !ExtractToolbarSwatchColorFromPatch(pBlankMargin.data(), 64, 60, cBad,       false) &&
+            !ExtractToolbarSwatchColorFromPatch(pAllBlack.data(),    64, 60, cBad,       false) &&
+            svcDpiManifestOk;
 
         // 7c. Caret-adjacent foreground text stroke extractor (ignores blinking caret column & AA halo!)
         std::vector<uint32_t> strip(96u * 24u, 0xFFFFFFu);
@@ -9917,8 +9991,10 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
             FormatGoogleDocsTargetHeightValue(11.0, GoogleDocsSizeUnit::Centimeters, true) == L"0,39";
 
         if (!(wicPhysOk && swatchOk && strokeOk && parseAndMatchOk && unitAndFormatOk)) {
-            printf("  [DBG] GoogleDocs v2.2.1: wicPhys=%d swatch=%d stroke=%d parse=%d unitFmt=%d\n",
-                   wicPhysOk, swatchOk, strokeOk, parseAndMatchOk, unitAndFormatOk);
+            printf("  [DBG] GoogleDocs v2.2.2: wicPhys=%d swatch=%d(blk=#%06X red=#%06X blue=#%06X wt=#%06X wb=#%06X dw=#%06X kb=#%06X kr=#%06X kp=#%06X kw=#%06X dpi=%d) stroke=%d parse=%d unitFmt=%d\n",
+                   wicPhysOk, swatchOk, cBlk, cRed, cBlue, cWhiteOnTint, cWhiteBoxed, cDarkWhite,
+                   cKidBlk, cKidRed, cKidPurp, cKidWhite, svcDpiManifestOk ? 1 : 0,
+                   strokeOk, parseAndMatchOk, unitAndFormatOk);
         }
         CHECK(wicPhysOk && swatchOk && strokeOk && parseAndMatchOk && unitAndFormatOk,
               "Google Docs exact text color swatch/stroke, 2048px pHYs DPI, UIA matchers & cm/in font-size sizing verified");

@@ -339,6 +339,162 @@ std::wstring GetUiaElementName(IUIAutomationElement* elem) {
     return s;
 }
 
+std::wstring GetUiaElementClassName(IUIAutomationElement* elem) {
+    if (!elem) return {};
+    BSTR b = nullptr;
+    if (FAILED(elem->get_CurrentClassName(&b)) || !b) return {};
+    std::wstring s(b, SysStringLen(b));
+    SysFreeString(b);
+    return s;
+}
+
+std::wstring GetUiaElementAutomationId(IUIAutomationElement* elem) {
+    if (!elem) return {};
+    BSTR b = nullptr;
+    if (FAILED(elem->get_CurrentAutomationId(&b)) || !b) return {};
+    std::wstring s(b, SysStringLen(b));
+    SysFreeString(b);
+    return s;
+}
+
+// Fallback window-surface capture via PrintWindow(PW_RENDERFULLCONTENT) cropped to a physical screen rect,
+// used only if desktop BitBlt is momentarily occluded by a hover tooltip or virtualized RDP frame.
+bool CaptureWindowRect32(
+    HWND fg,
+    const RECT& fgRect,
+    int screenX,
+    int screenY,
+    int w,
+    int h,
+    std::vector<uint32_t>& outPixels) noexcept
+{
+    outPixels.clear();
+    if (!fg || !IsWindow(fg) || w <= 0 || h <= 0 || w > 512 || h > 512) return false;
+    const int fgW  = fgRect.right - fgRect.left;
+    const int fgH  = fgRect.bottom - fgRect.top;
+    const int relX = screenX - fgRect.left;
+    const int relY = screenY - fgRect.top;
+    if (fgW <= 0 || fgH <= 0 || relX < 0 || relY < 0 || relX + w > fgW || relY + h > fgH) return false;
+
+    const int capW = std::min<int>(fgW, 4096);
+    const int capH = std::min<int>(fgH, std::max<int>(relY + h + 16, 128));
+    if (relX + w > capW || relY + h > capH) return false;
+
+    HDC hdcScreen = GetDC(nullptr);
+    if (!hdcScreen) return false;
+    HDC hdcMem = CreateCompatibleDC(hdcScreen);
+    if (!hdcMem) {
+        ReleaseDC(nullptr, hdcScreen);
+        return false;
+    }
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = capW;
+    bmi.bmiHeader.biHeight      = -capH;
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    uint32_t* bits = nullptr;
+    HBITMAP hBmp = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&bits), nullptr, 0);
+    bool ok = false;
+    if (hBmp && bits) {
+        HGDIOBJ oldBmp = SelectObject(hdcMem, hBmp);
+        if (PrintWindow(fg, hdcMem, PW_RENDERFULLCONTENT)) {
+            outPixels.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
+            for (int y = 0; y < h; ++y) {
+                const uint32_t* src = bits + static_cast<size_t>(relY + y) * static_cast<size_t>(capW) + relX;
+                uint32_t* dst       = outPixels.data() + static_cast<size_t>(y) * static_cast<size_t>(w);
+                for (int x = 0; x < w; ++x) {
+                    dst[x] = src[x] & 0x00FFFFFFu;
+                }
+            }
+            ok = true;
+        }
+        SelectObject(hdcMem, oldBmp);
+        DeleteObject(hBmp);
+    }
+    DeleteDC(hdcMem);
+    ReleaseDC(nullptr, hdcScreen);
+    return ok;
+}
+
+bool GetUiaElementRect(IUIAutomationElement* elem, RECT& outRc) noexcept;
+
+// Samples the exact current Google Docs text color directly from `#textColorButton`:
+// prefers its inner `.goog-color-menu-button-indicator` child (`border-bottom: 4px solid <color>`),
+// falls back to the outer button rect, and tries fast desktop BitBlt -> PrintWindow fallback!
+bool SampleTextColorButtonElement(
+    IUIAutomation* uia,
+    HWND fg,
+    const RECT& fgRect,
+    IUIAutomationElement* tcBtn,
+    uint32_t& outRgb)
+{
+    if (!tcBtn) return false;
+    auto insideFg = [&](LONG x, LONG y) noexcept -> bool {
+        return x >= fgRect.left + 2 && x < fgRect.right - 2 &&
+               y >= fgRect.top + 2  && y < fgRect.bottom - 2;
+    };
+
+    auto trySampleRect = [&](const RECT& rc, bool isIndicatorChild) -> bool {
+        const int bw = rc.right - rc.left;
+        const int bh = rc.bottom - rc.top;
+        if (bw < 12 || bh < 12 || bw > 256 || bh > 256) return false;
+        if (!insideFg(rc.left + bw / 2, rc.top + bh / 2)) return false;
+
+        std::vector<uint32_t> patch;
+        if (CaptureScreenRect32(rc.left, rc.top, bw, bh, patch) &&
+            ExtractToolbarSwatchColorFromPatch(patch.data(), bw, bh, outRgb, isIndicatorChild))
+        {
+            return true;
+        }
+        if (CaptureWindowRect32(fg, fgRect, rc.left, rc.top, bw, bh, patch) &&
+            ExtractToolbarSwatchColorFromPatch(patch.data(), bw, bh, outRgb, isIndicatorChild))
+        {
+            return true;
+        }
+        return false;
+    };
+
+    // 1. Prefer Google Docs' inner `.goog-color-menu-button-indicator` child (exact CSS border-bottom swatch!)
+    if (uia) {
+        IUIAutomationCondition* condTrue = nullptr;
+        if (SUCCEEDED(uia->CreateTrueCondition(&condTrue)) && condTrue) {
+            IUIAutomationElementArray* kids = nullptr;
+            if (SUCCEEDED(tcBtn->FindAll(TreeScope_Descendants, condTrue, &kids)) && kids) {
+                int kn = 0;
+                kids->get_Length(&kn);
+                for (int k = 0; k < kn && k < 16; ++k) {
+                    IUIAutomationElement* kid = nullptr;
+                    if (FAILED(kids->GetElement(k, &kid)) || !kid) continue;
+                    const std::wstring cls = GetUiaElementClassName(kid);
+                    if (cls.find(L"goog-color-menu-button-indicator") != std::wstring::npos) {
+                        RECT krc{};
+                        if (GetUiaElementRect(kid, krc) && trySampleRect(krc, true)) {
+                            kid->Release();
+                            kids->Release();
+                            condTrue->Release();
+                            return true;
+                        }
+                    }
+                    kid->Release();
+                }
+                kids->Release();
+            }
+            condTrue->Release();
+        }
+    }
+
+    // 2. Fallback: outer `#textColorButton` rect
+    RECT btnRc{};
+    if (GetUiaElementRect(tcBtn, btnRc) && trySampleRect(btnRc, false)) {
+        return true;
+    }
+    return false;
+}
+
 std::wstring GetUiaElementHelpText(IUIAutomationElement* elem) {
     if (!elem) return {};
     BSTR b = nullptr;
@@ -566,70 +722,132 @@ GoogleDocsTextStyle DetectGoogleDocsTextStyle(
                     for (auto* c : condList) c->Release();
 
                     if (condControls) {
+                        IUIAutomationElement* moreOverflowBtn = nullptr;
+
+                        auto scanControlArray = [&](IUIAutomationElementArray* ctrls) {
+                            int n = 0;
+                            ctrls->get_Length(&n);
+                            for (int i = 0; i < n && i < 200; ++i) {
+                                IUIAutomationElement* ctrl = nullptr;
+                                if (FAILED(ctrls->GetElement(i, &ctrl)) || !ctrl) continue;
+                                CONTROLTYPEID ct = 0;
+                                ctrl->get_CurrentControlType(&ct);
+                                const std::wstring name   = GetUiaElementName(ctrl);
+                                const std::wstring autoId = GetUiaElementAutomationId(ctrl);
+
+                                if (!style.hasFontSize &&
+                                    (ct == UIA_EditControlTypeId || ct == UIA_SpinnerControlTypeId || ct == UIA_ComboBoxControlTypeId) &&
+                                    IsGoogleDocsFontSizeControlName(name))
+                                {
+                                    std::wstring val = GetUiaElementValue(ctrl);
+                                    double pt = ParseGoogleDocsFontSizePt(val);
+                                    if (pt <= 0.0) pt = ParseGoogleDocsFontSizePt(name);
+                                    if (pt > 0.0) {
+                                        style.fontSizePt  = pt;
+                                        style.hasFontSize = true;
+                                        sizeSrc           = L"toolbar_font_size";
+                                    }
+                                } else if (zoomScale <= 0.0 &&
+                                           (ct == UIA_EditControlTypeId || ct == UIA_ComboBoxControlTypeId || ct == UIA_ButtonControlTypeId) &&
+                                           IsGoogleDocsZoomControlName(name))
+                                {
+                                    std::wstring val = GetUiaElementValue(ctrl);
+                                    double z = ParseGoogleDocsZoomScale(val);
+                                    if (z <= 0.0) z = ParseGoogleDocsZoomScale(name);
+                                    if (z > 0.0) zoomScale = z;
+                                } else if (!style.hasTextColor &&
+                                           (ct == UIA_ButtonControlTypeId || ct == UIA_SplitButtonControlTypeId || ct == UIA_MenuItemControlTypeId) &&
+                                           (autoId == L"textColorButton" || IsGoogleDocsTextColorButtonName(name)))
+                                {
+                                    uint32_t swatchRgb = 0;
+                                    if (SampleTextColorButtonElement(uia, fg, fgRect, ctrl, swatchRgb)) {
+                                        style.textRgb      = swatchRgb;
+                                        style.hasTextColor = true;
+                                        colorSrc           = L"toolbar_swatch";
+                                    }
+                                } else if (!moreOverflowBtn && ct == UIA_ButtonControlTypeId &&
+                                           (autoId == L"moreButton" || name == L"더보기" || _wcsicmp(name.c_str(), L"More") == 0))
+                                {
+                                    moreOverflowBtn = ctrl;
+                                    moreOverflowBtn->AddRef();
+                                }
+                                ctrl->Release();
+                                if (style.hasFontSize && style.hasTextColor) break;
+                            }
+                        };
+
                         for (int t = 0; t < tbCount && t < 8 && (!style.hasFontSize || !style.hasTextColor); ++t) {
                             IUIAutomationElement* tb = nullptr;
                             if (FAILED(toolbars->GetElement(t, &tb)) || !tb) continue;
                             IUIAutomationElementArray* ctrls = nullptr;
                             if (SUCCEEDED(tb->FindAll(TreeScope_Descendants, condControls, &ctrls)) && ctrls) {
-                                int n = 0;
-                                ctrls->get_Length(&n);
-                                for (int i = 0; i < n && i < 160; ++i) {
-                                    IUIAutomationElement* ctrl = nullptr;
-                                    if (FAILED(ctrls->GetElement(i, &ctrl)) || !ctrl) continue;
-                                    CONTROLTYPEID ct = 0;
-                                    ctrl->get_CurrentControlType(&ct);
-                                    const std::wstring name = GetUiaElementName(ctrl);
-
-                                    if (!style.hasFontSize &&
-                                        (ct == UIA_EditControlTypeId || ct == UIA_SpinnerControlTypeId || ct == UIA_ComboBoxControlTypeId) &&
-                                        IsGoogleDocsFontSizeControlName(name))
-                                    {
-                                        std::wstring val = GetUiaElementValue(ctrl);
-                                        double pt = ParseGoogleDocsFontSizePt(val);
-                                        if (pt <= 0.0) pt = ParseGoogleDocsFontSizePt(name);
-                                        if (pt > 0.0) {
-                                            style.fontSizePt  = pt;
-                                            style.hasFontSize = true;
-                                            sizeSrc           = L"toolbar_font_size";
-                                        }
-                                    } else if (zoomScale <= 0.0 &&
-                                               (ct == UIA_EditControlTypeId || ct == UIA_ComboBoxControlTypeId || ct == UIA_ButtonControlTypeId) &&
-                                               IsGoogleDocsZoomControlName(name))
-                                    {
-                                        std::wstring val = GetUiaElementValue(ctrl);
-                                        double z = ParseGoogleDocsZoomScale(val);
-                                        if (z <= 0.0) z = ParseGoogleDocsZoomScale(name);
-                                        if (z > 0.0) zoomScale = z;
-                                    } else if (!style.hasTextColor &&
-                                               (ct == UIA_ButtonControlTypeId || ct == UIA_SplitButtonControlTypeId || ct == UIA_MenuItemControlTypeId) &&
-                                               IsGoogleDocsTextColorButtonName(name))
-                                    {
-                                        RECT btnRc{};
-                                        if (GetUiaElementRect(ctrl, btnRc)) {
-                                            const int bw = btnRc.right - btnRc.left;
-                                            const int bh = btnRc.bottom - btnRc.top;
-                                            if (bw >= 14 && bh >= 14 && bw <= 128 && bh <= 128 &&
-                                                insideFg(btnRc.left + bw / 2, btnRc.top + bh / 2))
-                                            {
-                                                std::vector<uint32_t> patch;
-                                                if (CaptureScreenRect32(btnRc.left, btnRc.top, bw, bh, patch)) {
-                                                    uint32_t swatchRgb = 0;
-                                                    if (ExtractToolbarSwatchColorFromPatch(patch.data(), bw, bh, swatchRgb)) {
-                                                        style.textRgb      = swatchRgb;
-                                                        style.hasTextColor = true;
-                                                        colorSrc           = L"toolbar_swatch";
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    ctrl->Release();
-                                    if (style.hasFontSize && style.hasTextColor) break;
-                                }
+                                scanControlArray(ctrls);
                                 ctrls->Release();
                             }
                             tb->Release();
                         }
+
+                        // Narrow/tiled window fallback: if Text Color or Font Size was collapsed under `moreButton` (⋮),
+                        // briefly expand it, directly query `#textColorButton` and font-size inputs (no count cap!),
+                        // and restore `moreButton` immediately!
+                        if ((!style.hasFontSize || !style.hasTextColor) && moreOverflowBtn) {
+                            IUIAutomationTogglePattern* moreTog = nullptr;
+                            if (SUCCEEDED(moreOverflowBtn->GetCurrentPatternAs(UIA_TogglePatternId, IID_PPV_ARGS(&moreTog))) && moreTog) {
+                                ToggleState st = ToggleState_Off;
+                                if (SUCCEEDED(moreTog->get_CurrentToggleState(&st)) && st == ToggleState_Off) {
+                                    if (SUCCEEDED(moreTog->Toggle())) {
+                                        Sleep(120);
+                                        if (!style.hasTextColor) {
+                                            VARIANT vTcId{};
+                                            vTcId.vt      = VT_BSTR;
+                                            vTcId.bstrVal = SysAllocString(L"textColorButton");
+                                            IUIAutomationCondition* condTcId = nullptr;
+                                            if (SUCCEEDED(uia->CreatePropertyCondition(UIA_AutomationIdPropertyId, vTcId, &condTcId)) && condTcId) {
+                                                IUIAutomationElement* tcElem = nullptr;
+                                                if (SUCCEEDED(docsRoot->FindFirst(TreeScope_Descendants, condTcId, &tcElem)) && tcElem) {
+                                                    uint32_t swatchRgb = 0;
+                                                    if (SampleTextColorButtonElement(uia, fg, fgRect, tcElem, swatchRgb)) {
+                                                        style.textRgb      = swatchRgb;
+                                                        style.hasTextColor = true;
+                                                        colorSrc           = L"toolbar_overflow_swatch";
+                                                    }
+                                                    tcElem->Release();
+                                                }
+                                                condTcId->Release();
+                                            }
+                                            VariantClear(&vTcId);
+                                        }
+                                        if (!style.hasFontSize) {
+                                            IUIAutomationCondition* cOvEdit  = makeCtCond(UIA_EditControlTypeId);
+                                            IUIAutomationCondition* cOvCombo = makeCtCond(UIA_ComboBoxControlTypeId);
+                                            IUIAutomationCondition* cOvInput = nullptr;
+                                            if (cOvEdit && cOvCombo) {
+                                                uia->CreateOrCondition(cOvEdit, cOvCombo, &cOvInput);
+                                            }
+                                            if (cOvEdit)  cOvEdit->Release();
+                                            if (cOvCombo) cOvCombo->Release();
+                                            if (cOvInput) {
+                                                IUIAutomationElementArray* ovInputs = nullptr;
+                                                if (SUCCEEDED(docsRoot->FindAll(TreeScope_Descendants, cOvInput, &ovInputs)) && ovInputs) {
+                                                    scanControlArray(ovInputs);
+                                                    ovInputs->Release();
+                                                }
+                                                cOvInput->Release();
+                                            }
+                                        }
+                                        moreTog->Toggle();
+                                        // Restore focus straight back to Google Docs editor before Ctrl+V!
+                                        if (focusedElem) {
+                                            focusedElem->SetFocus();
+                                            Sleep(20);
+                                        }
+                                    }
+                                }
+                                moreTog->Release();
+                            }
+                        }
+
+                        if (moreOverflowBtn) moreOverflowBtn->Release();
                         condControls->Release();
                     }
                     toolbars->Release();
@@ -983,7 +1201,7 @@ void FindGoogleDocsImageSidebarControls(
         LONG bestDist = 1000000;
         for (auto& cand : closeCandidates) {
             const LONG dy = anchorRc.top - cand.rc.top;
-            if (cand.rc.left >= anchorRc.left - 24 && dy >= -24 && dy <= 240) {
+            if (cand.rc.left >= anchorRc.left - 48 && dy >= -48 && dy <= 480) {
                 const LONG score = std::abs(dy);
                 if (score < bestDist) {
                     bestDist = score;
@@ -1016,8 +1234,8 @@ void FindGoogleDocsImageSidebarControls(
                             if (FAILED(txts->GetElement(ti, &te)) || !te) continue;
                             RECT trc{};
                             if (GetUiaElementRect(te, trc) &&
-                                trc.left >= heightRc.left - 24 && trc.left <= heightRc.right + 90 &&
-                                std::abs(((trc.top + trc.bottom) / 2) - ((heightRc.top + heightRc.bottom) / 2)) <= 32)
+                                trc.left >= heightRc.left - 48 && trc.left <= heightRc.right + 180 &&
+                                std::abs(((trc.top + trc.bottom) / 2) - ((heightRc.top + heightRc.bottom) / 2)) <= 64)
                             {
                                 const std::wstring tnStr = GetUiaElementName(te);
                                 if (!tnStr.empty()) {
@@ -2565,6 +2783,7 @@ struct MacInputEngine::Impl {
     }
 
     void WorkerThreadMain() {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         workerThreadId.store(GetCurrentThreadId(), std::memory_order_release);
         // Ensure a Win32 message queue exists before returning control
         MSG initMsg{};

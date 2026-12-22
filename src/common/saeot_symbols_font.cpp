@@ -6162,33 +6162,55 @@ bool ExtractToolbarSwatchColorFromPatch(
     const uint32_t* pixelsRgb,
     int width,
     int height,
-    uint32_t& outTextRgb) noexcept
+    uint32_t& outTextRgb,
+    bool isIndicatorChild) noexcept
 {
     if (!pixelsRgb || width < 10 || height < 10) return false;
 
-    // 1. Estimate toolbar background color from top corners (free of 'A' glyph & bottom swatch bar).
-    int bgSumR = 0, bgSumG = 0, bgSumB = 0, bgCount = 0;
+    // 1. Estimate toolbar background color robustly via quantized mode of top corners & upper side margins
+    //    (free of both the centered 'A' glyph and the bottom border-bottom swatch bar).
+    struct BgBin { uint16_t key; uint32_t count; uint32_t sumR, sumG, sumB; };
+    std::vector<BgBin> bgBins;
+    bgBins.reserve(16u);
+    auto addBgSample = [&](int x, int y) {
+        if (x < 0 || x >= width || y < 0 || y >= height) return;
+        const uint32_t px = pixelsRgb[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)];
+        const uint32_t r  = (px >> 16) & 0xFFu;
+        const uint32_t g  = (px >> 8)  & 0xFFu;
+        const uint32_t b  = px & 0xFFu;
+        const uint16_t k  = static_cast<uint16_t>(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+        for (auto& bin : bgBins) {
+            if (bin.key == k) {
+                ++bin.count;
+                bin.sumR += r;
+                bin.sumG += g;
+                bin.sumB += b;
+                return;
+            }
+        }
+        bgBins.push_back(BgBin{ k, 1u, r, g, b });
+    };
     for (int y = 0; y < std::min(2, height); ++y) {
-        for (int x = 0; x < std::min(2, width); ++x) {
-            const uint32_t pxL = pixelsRgb[y * width + x];
-            bgSumR += static_cast<int>((pxL >> 16) & 0xFFu);
-            bgSumG += static_cast<int>((pxL >> 8)  & 0xFFu);
-            bgSumB += static_cast<int>(pxL & 0xFFu);
-            ++bgCount;
-            const uint32_t pxR = pixelsRgb[y * width + (width - 1 - x)];
-            bgSumR += static_cast<int>((pxR >> 16) & 0xFFu);
-            bgSumG += static_cast<int>((pxR >> 8)  & 0xFFu);
-            bgSumB += static_cast<int>(pxR & 0xFFu);
-            ++bgCount;
+        for (int x = 0; x < std::min(3, width); ++x) {
+            addBgSample(x, y);
+            addBgSample(width - 1 - x, y);
         }
     }
-    if (bgCount <= 0) return false;
-    const int bgR = bgSumR / bgCount;
-    const int bgG = bgSumG / bgCount;
-    const int bgB = bgSumB / bgCount;
-    const uint32_t bgRgb = (static_cast<uint32_t>(bgR) << 16) |
-                           (static_cast<uint32_t>(bgG) << 8)  |
-                            static_cast<uint32_t>(bgB);
+    const int sideY0 = std::clamp(height * 18 / 100, 0, height - 1);
+    const int sideY1 = std::clamp(height * 58 / 100, sideY0, height - 1);
+    for (int y = sideY0; y <= sideY1; ++y) {
+        addBgSample(0, y);
+        addBgSample(1, y);
+        addBgSample(width - 1, y);
+        addBgSample(width - 2, y);
+    }
+    if (bgBins.empty()) return false;
+    const auto bestBg = std::max_element(bgBins.begin(), bgBins.end(),
+        [](const BgBin& a, const BgBin& b) { return a.count < b.count; });
+    if (bestBg == bgBins.end() || bestBg->count == 0u) return false;
+    const int bgR = static_cast<int>(bestBg->sumR / bestBg->count);
+    const int bgG = static_cast<int>(bestBg->sumG / bestBg->count);
+    const int bgB = static_cast<int>(bestBg->sumB / bestBg->count);
 
     auto rgbDistSq = [](int r0, int g0, int b0, int r1, int g1, int b1) noexcept -> int {
         const int dr = r0 - r1;
@@ -6197,21 +6219,54 @@ bool ExtractToolbarSwatchColorFromPatch(
         return dr * dr + dg * dg + db * db;
     };
 
-    // 2. Scan bottom horizontal indicator-bar region (y in [68%..94%], x in [24%..74%]).
-    const int yStart = std::clamp(static_cast<int>(std::lround(height * 0.68)), 1, height - 2);
-    const int yEnd   = std::clamp(static_cast<int>(std::lround(height * 0.94)), yStart, height - 1);
-    const int xStart = std::clamp(static_cast<int>(std::lround(width * 0.24)), 1, width - 2);
-    const int xEnd   = std::clamp(static_cast<int>(std::lround(width * 0.74)), xStart, width - 2);
+    // 2. Mandatory 'A' icon presence check in upper half: rejects misaligned DPI captures, blank #F8FAFD
+    //    canvas margins, or occluded/all-black patches before ever accepting a swatch color!
+    {
+        const int iy0 = std::clamp(static_cast<int>(std::lround(height * 0.14)), 1, height - 2);
+        const int iy1 = std::clamp(static_cast<int>(std::lround(height * (isIndicatorChild ? 0.72 : 0.66))), iy0, height - 2);
+        const int ix0 = std::clamp(static_cast<int>(std::lround(width * 0.18)), 1, width - 2);
+        const int ix1 = std::clamp(static_cast<int>(std::lround(width * 0.82)), ix0, width - 2);
+        int inkPx = 0;
+        constexpr int kIconInkDistSq = 28 * 28;
+        for (int y = iy0; y <= iy1; ++y) {
+            const uint32_t* rowPtr = pixelsRgb + static_cast<size_t>(y) * static_cast<size_t>(width);
+            for (int x = ix0; x <= ix1; ++x) {
+                const uint32_t px = rowPtr[x];
+                const int r = static_cast<int>((px >> 16) & 0xFFu);
+                const int g = static_cast<int>((px >> 8)  & 0xFFu);
+                const int b = static_cast<int>(px & 0xFFu);
+                if (rgbDistSq(r, g, b, bgR, bgG, bgB) >= kIconInkDistSq) {
+                    ++inkPx;
+                }
+            }
+        }
+        const int minRequiredInk = std::max(4, (width * height) / 220);
+        if (inkPx < minRequiredInk) {
+            return false;
+        }
+    }
+
+    // 3. Scan bottom horizontal indicator-bar region:
+    //    - `.goog-color-menu-button-indicator` (isIndicatorChild=true): CSS `border-bottom: 4px solid <color>`
+    //      occupies the very bottom ~16% of the box (y in [76%..100%], x in [14%..86%]).
+    //    - Outer `#textColorButton` (isIndicatorChild=false): bar sits at y in [66%..90%], x in [24%..74%],
+    //      strictly above outer toolbar pill edges so `#F8FAFD` margin bleed at y=92%..100% is excluded!
+    const int yStart = std::clamp(static_cast<int>(std::lround(height * (isIndicatorChild ? 0.76 : 0.66))), 1, height - 2);
+    const int yEnd   = isIndicatorChild
+        ? (height - 1)
+        : std::clamp(static_cast<int>(std::lround(height * 0.90)), yStart, height - 1);
+    const int xStart = std::clamp(static_cast<int>(std::lround(width * (isIndicatorChild ? 0.14 : 0.24))), 1, width - 2);
+    const int xEnd   = std::clamp(static_cast<int>(std::lround(width * (isIndicatorChild ? 0.86 : 0.74))), xStart, width - 2);
     const int spanW  = xEnd - xStart + 1;
     if (spanW < 3) return false;
 
     struct RowStats {
-        int      y        = 0;
-        int      r        = 0;
-        int      g        = 0;
-        int      b        = 0;
-        int      spread   = 0;
-        int      distBgSq = 0;
+        int y        = 0;
+        int r        = 0;
+        int g        = 0;
+        int b        = 0;
+        int spread   = 0;
+        int distBgSq = 0;
     };
     std::vector<RowStats> rows;
     rows.reserve(static_cast<size_t>(yEnd - yStart + 1));
@@ -6241,14 +6296,14 @@ bool ExtractToolbarSwatchColorFromPatch(
         rows.push_back(RowStats{ y, mr, mg, mb, maxDev, rgbDistSq(mr, mg, mb, bgR, bgG, bgB) });
     }
 
-    // 3. Group contiguous horizontally-uniform non-background rows into candidate swatch bands.
+    // 4. Group contiguous horizontally-uniform non-background rows into candidate swatch bands.
     struct Band {
         size_t startIdx = 0;
         size_t endIdx   = 0; // inclusive
     };
     std::vector<Band> bands;
     constexpr int kMaxRowSpread   = 22;
-    constexpr int kMinBgDistSq    = 12 * 12; // catches even #FFFFFF bar on #EDF2FA toolbar (dist ~22.8)!
+    constexpr int kMinBgDistSq    = 12 * 12; // catches even #FFFFFF bar on #F0F4F9/#EDF2FA toolbar (dist ~19-23)!
     constexpr int kMaxStepDistSq  = 28 * 28;
 
     size_t i = 0;
@@ -6269,15 +6324,15 @@ bool ExtractToolbarSwatchColorFromPatch(
         }
     }
 
-    // 4. Special case: boxed-white (or toolbar-matching) swatch framed by 1-2px top & bottom borders!
-    //    (e.g. #FFFFFF text color on a pure #FFFFFF toolbar -> two thin #CCCCCC border lines bracketing #FFFFFF interior)
+    // 5. Special case: boxed-white (or toolbar-matching) swatch framed by 1-2px top & bottom borders!
     if (bands.size() >= 2u) {
         const Band& topB = bands[bands.size() - 2u];
         const Band& botB = bands[bands.size() - 1u];
         const size_t topThick = topB.endIdx - topB.startIdx + 1u;
         const size_t botThick = botB.endIdx - botB.startIdx + 1u;
         const size_t gapRows  = (botB.startIdx > topB.endIdx + 1u) ? (botB.startIdx - topB.endIdx - 1u) : 0u;
-        if (topThick <= 2u && botThick <= 2u && gapRows >= 1u && gapRows <= 6u) {
+        const size_t maxGap   = std::max<size_t>(8u, static_cast<size_t>(height / 4));
+        if (topThick <= 3u && botThick <= 3u && gapRows >= 1u && gapRows <= maxGap) {
             const RowStats& rt = rows[topB.startIdx];
             const RowStats& rb = rows[botB.startIdx];
             if (rgbDistSq(rt.r, rt.g, rt.b, rb.r, rb.g, rb.b) <= 30 * 30) {
@@ -6300,18 +6355,33 @@ bool ExtractToolbarSwatchColorFromPatch(
     }
 
     if (bands.empty()) {
-        (void)bgRgb;
         return false;
     }
 
-    // 5. Pick the thickest uniform swatch band (breaking ties toward the lower band, away from the 'A' above),
-    //    and sample its middle row to skip any 1px top/bottom antialiased border!
+    // 6. Pick the winning swatch band:
+    //    - Multi-row solid bars (>= 2px) always outrank 1px antialiased border/outline artifacts.
+    //    - Among multi-row bars, high-contrast ink (distBg >= 32: black/red/blue/green/gray/dark-mode white)
+    //      outranks weak subtle background tints (distBg = 12..31) so edge bleed never overrides real ink!
+    //    - Ties break by thickness then lower y (closer to CSS border-bottom).
+    constexpr int kStrongContrastDistSq = 32 * 32;
+    auto bandScore = [&](const Band& b) noexcept -> int64_t {
+        const size_t len = b.endIdx - b.startIdx + 1u;
+        const size_t mid = (b.startIdx + b.endIdx) / 2u;
+        const bool multiRow = (len >= 2u);
+        const bool strong   = (rows[mid].distBgSq >= kStrongContrastDistSq);
+        return (multiRow ? 10000000LL : 0LL) +
+               (strong   ? 1000000LL  : 0LL) +
+               static_cast<int64_t>(len) * 100LL +
+               static_cast<int64_t>(mid);
+    };
+
     size_t bestIdx = 0;
+    int64_t bestScore = bandScore(bands[0]);
     for (size_t b = 1u; b < bands.size(); ++b) {
-        const size_t bestLen = bands[bestIdx].endIdx - bands[bestIdx].startIdx + 1u;
-        const size_t curLen  = bands[b].endIdx - bands[b].startIdx + 1u;
-        if (curLen >= bestLen) {
-            bestIdx = b;
+        const int64_t sc = bandScore(bands[b]);
+        if (sc >= bestScore) {
+            bestScore = sc;
+            bestIdx   = b;
         }
     }
 
