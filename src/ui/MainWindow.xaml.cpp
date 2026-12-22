@@ -309,6 +309,24 @@ void MainWindow::ConfigureWindowChrome() {
     if (!icoPath.empty()) {
         appWin.SetIcon(W2H(icoPath));
     }
+    // Render embedded 256px Obsidian Glass Wipe app icon crisply in the WinUI 3 titlebar
+    if (auto brandImg = TitleBarBrandIcon()) {
+        int bw = 0, bh = 0;
+        std::vector<uint8_t> bgra;
+        if (LoadEmbeddedAppIconPremulBGRA(bw, bh, bgra) && bw > 0 && bh > 0) {
+            WriteableBitmap bmp(bw, bh);
+            auto pixelBuf = bmp.PixelBuffer();
+            if (auto byteAccess = pixelBuf.try_as<::Windows::Storage::Streams::IBufferByteAccess>()) {
+                uint8_t* dst = nullptr;
+                if (SUCCEEDED(byteAccess->Buffer(&dst)) && dst &&
+                    bgra.size() == static_cast<size_t>(bw) * static_cast<size_t>(bh) * 4u) {
+                    std::memcpy(dst, bgra.data(), bgra.size());
+                }
+            }
+            bmp.Invalidate();
+            brandImg.Source(bmp);
+        }
+    }
 
     // Responsive initial size clamped cleanly to current monitor work area
     int targetW = 1060;

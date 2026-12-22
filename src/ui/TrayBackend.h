@@ -67,8 +67,12 @@ struct TrayBackendState {
     HICON             iconActive      = nullptr;
     HICON             iconInactive    = nullptr;
     HICON             iconStopped     = nullptr;
+    HICON             appIconSmall    = nullptr;
+    HICON             appIconBig      = nullptr;
     HICON             balloonIconInfo = nullptr;
     HICON             balloonIconWarn = nullptr;
+    bool              trayIconDarkMode = true;
+    int               trayIconSizePx   = 16;
 
     SharedControlHandle      shared;
     SaeotConfig              editingCfg{};
@@ -144,6 +148,8 @@ void CheckAndDispatchPendingUpgradeReport();
 
 // Brand icon & notifications
 std::wstring EnsureCachedBrandIconFile();
+bool LoadEmbeddedAppIconPremulBGRA(int& outWidth, int& outHeight, std::vector<uint8_t>& outPremulBgra);
+void RebuildTrayStatusIconsIfNeeded(bool force = false);
 void RegisterProductNotificationIdentity(bool setProcessAumid);
 void ShowTrayBalloon(const std::wstring& title, const std::wstring& msg, DWORD flags = NIIF_INFO);
 void UpdateTrayIconAndTitle();

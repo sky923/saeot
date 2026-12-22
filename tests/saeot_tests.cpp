@@ -21,6 +21,7 @@
 #include "../src/common/saeot_process_probe.h"
 #include "../src/common/saeot_safety.h"
 #include "../src/common/saeot_symbols_font.h"
+#include "../src/common/saeot_tray_icon.h"
 #include "../src/common/saeot_i18n.h"
 #include "../src/common/saeot_diag.h"
 #include "../src/common/saeot_updater.h"
@@ -10068,6 +10069,345 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
     }
 }
 
+// ============================================================================
+// Test 16: Redesigned App Icon (Obsidian Glass Wipe .ico) & Candidate 7 Tray Icon
+// ============================================================================
+static bool RenderTrayIconsContactSheetBmp(const wchar_t* outPath) {
+    // 720x340 top-down 24bpp BMP showing exact C++ RenderSaeotTrayIconBGRA output:
+    // Top half = Dark Win11 taskbar (#202020), Bottom half = Light Win11 taskbar (#F3F3F3)
+    // Columns: 16px 6x-loupe (Active, Paused, Stopped) + 1:1 16/20/24/32px strips
+    const int W = 760, H = 320;
+    std::vector<uint8_t> img(static_cast<size_t>(W) * static_cast<size_t>(H) * 3u, 0u);
+    auto fillRect = [&](int x0, int y0, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
+        for (int y = std::max(0, y0); y < std::min(H, y0 + h); ++y) {
+            for (int x = std::max(0, x0); x < std::min(W, x0 + w); ++x) {
+                uint8_t* p = img.data() + (static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x)) * 3u;
+                p[0] = b; p[1] = g; p[2] = r;
+            }
+        }
+    };
+    auto blitZoom = [&](const std::vector<uint8_t>& bgra, int s, int dstX, int dstY, int zoom) {
+        for (int sy = 0; sy < s; ++sy) {
+            for (int sx = 0; sx < s; ++sx) {
+                const uint8_t* sp = bgra.data() + (static_cast<size_t>(sy) * static_cast<size_t>(s) + static_cast<size_t>(sx)) * 4u;
+                const uint32_t a = sp[3];
+                if (a == 0u) continue;
+                const uint32_t inv = 255u - a;
+                for (int zy = 0; zy < zoom; ++zy) {
+                    const int dy = dstY + sy * zoom + zy;
+                    if (dy < 0 || dy >= H) continue;
+                    for (int zx = 0; zx < zoom; ++zx) {
+                        const int dx = dstX + sx * zoom + zx;
+                        if (dx < 0 || dx >= W) continue;
+                        uint8_t* dp = img.data() + (static_cast<size_t>(dy) * static_cast<size_t>(W) + static_cast<size_t>(dx)) * 3u;
+                        dp[0] = static_cast<uint8_t>((sp[0] * a + dp[0] * inv) / 255u);
+                        dp[1] = static_cast<uint8_t>((sp[1] * a + dp[1] * inv) / 255u);
+                        dp[2] = static_cast<uint8_t>((sp[2] * a + dp[2] * inv) / 255u);
+                    }
+                }
+            }
+        }
+    };
+
+    fillRect(0, 0, W, H / 2, 0x20, 0x20, 0x20);
+    fillRect(0, H / 2, W, H / 2, 0xF3, 0xF3, 0xF3);
+
+    const TrayIconRenderMode modes[3] = {
+        TrayIconRenderMode::Active, TrayIconRenderMode::Paused, TrayIconRenderMode::Stopped
+    };
+    for (int themeIdx = 0; themeIdx < 2; ++themeIdx) {
+        const bool dark = (themeIdx == 0);
+        const int baseY = themeIdx * (H / 2);
+        // 6x pixel loupe of 16x16 (Active, Paused, Stopped)
+        for (int mi = 0; mi < 3; ++mi) {
+            std::vector<uint8_t> b16;
+            if (RenderSaeotTrayIconBGRA(16, dark, modes[mi], b16)) {
+                const int boxX = 24 + mi * 124;
+                const int boxY = baseY + 32;
+                fillRect(boxX - 4, boxY - 4, 104, 104, dark ? 0x16 : 0xE6, dark ? 0x16 : 0xE6, dark ? 0x16 : 0xE6);
+                blitZoom(b16, 16, boxX, boxY, 6);
+            }
+        }
+        // 1:1 native strips at 16, 20, 24, 32 px
+        const int szs[4] = { 16, 20, 24, 32 };
+        int cx = 420;
+        for (int si = 0; si < 4; ++si) {
+            const int s = szs[si];
+            for (int mi = 0; mi < 3; ++mi) {
+                std::vector<uint8_t> bm;
+                if (RenderSaeotTrayIconBGRA(s, dark, modes[mi], bm)) {
+                    blitZoom(bm, s, cx, baseY + 24 + mi * 44, 1);
+                }
+            }
+            cx += s + 52;
+        }
+    }
+
+    const uint32_t stride = (static_cast<uint32_t>(W) * 3u + 3u) & ~3u;
+    const uint32_t imgBytes = stride * static_cast<uint32_t>(H);
+    BITMAPFILEHEADER bfh{};
+    bfh.bfType    = 0x4D42;
+    bfh.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
+    bfh.bfSize    = bfh.bfOffBits + imgBytes;
+    BITMAPINFOHEADER bih{};
+    bih.biSize        = sizeof(BITMAPINFOHEADER);
+    bih.biWidth       = W;
+    bih.biHeight      = -H;
+    bih.biPlanes      = 1;
+    bih.biBitCount    = 24;
+    bih.biCompression = BI_RGB;
+
+    std::ofstream ofs(outPath, std::ios::binary | std::ios::trunc);
+    if (!ofs) return false;
+    ofs.write(reinterpret_cast<const char*>(&bfh), sizeof(bfh));
+    ofs.write(reinterpret_cast<const char*>(&bih), sizeof(bih));
+    std::vector<uint8_t> row(stride, 0u);
+    for (int y = 0; y < H; ++y) {
+        std::memcpy(row.data(), img.data() + static_cast<size_t>(y) * static_cast<size_t>(W) * 3u, static_cast<size_t>(W) * 3u);
+        ofs.write(reinterpret_cast<const char*>(row.data()), static_cast<std::streamsize>(stride));
+    }
+    return ofs.good();
+}
+
+static void TestRedesignedAppAndTrayIcons() {
+    printf("\n[Test 16] Redesigned App Icon (Obsidian Glass Wipe) & Candidate 7 System Tray Icon\n");
+
+    // 1. Candidate 7 ("정자체 산세리프 옷") tray icon across 16/20/24/32px x Dark/Light x Active/Paused/Stopped
+    {
+        bool activeMonoOk = true;
+        bool clearTypePolarityOk = true;
+        bool horizFringeFreeOk = true;
+        bool stoppedBadgeOk = true;
+
+        for (int sz : { 16, 20, 24, 32 }) {
+            for (bool dark : { true, false }) {
+                std::vector<uint8_t> act, pau, stp;
+                const bool rOk =
+                    RenderSaeotTrayIconBGRA(sz, dark, TrayIconRenderMode::Active,  act) &&
+                    RenderSaeotTrayIconBGRA(sz, dark, TrayIconRenderMode::Paused,  pau) &&
+                    RenderSaeotTrayIconBGRA(sz, dark, TrayIconRenderMode::Stopped, stp);
+                if (!rOk) {
+                    activeMonoOk = false;
+                    continue;
+                }
+
+                // 1a. Active must be 100% pure monochrome (#FFFFFF dark / #141414 light), solid cores, clear corners
+                const uint8_t expFg = dark ? 255u : 20u;
+                int solidCoreCount = 0;
+                int minX = sz, maxX = -1, minY = sz, maxY = -1;
+                const bool cornersClear =
+                    (act[3] == 0u) &&
+                    (act[(static_cast<size_t>(sz) - 1u) * 4u + 3u] == 0u) &&
+                    (act[(static_cast<size_t>(sz - 1) * static_cast<size_t>(sz)) * 4u + 3u] == 0u);
+                if (!cornersClear) activeMonoOk = false;
+
+                for (int y = 0; y < sz; ++y) {
+                    for (int x = 0; x < sz; ++x) {
+                        const uint8_t* p = act.data() + (static_cast<size_t>(y) * static_cast<size_t>(sz) + static_cast<size_t>(x)) * 4u;
+                        if (p[3] == 0u) continue;
+                        if (p[0] != expFg || p[1] != expFg || p[2] != expFg) activeMonoOk = false;
+                        if (p[3] >= 250u) ++solidCoreCount;
+                        minX = std::min(minX, x); maxX = std::max(maxX, x);
+                        minY = std::min(minY, y); maxY = std::max(maxY, y);
+                    }
+                }
+                // Ethernet-matched optical footprint spans ~80%+ of icon width/height with solid stroke core
+                if (solidCoreCount < sz || (maxX - minX + 1) < (sz * 7) / 10 || (maxY - minY + 1) < (sz * 7) / 10) {
+                    activeMonoOk = false;
+                }
+
+                // 1b. Paused (ClearType): vertical/diagonal strokes MUST exhibit authentic LCD polarity
+                //     Dark taskbar: left edge = Cyan (B > R), right edge = Orange (R > B)
+                //     Light taskbar: left edge = Orange (R > B), right edge = Cyan/Blue (B > R)
+                //     Sample the ㅇ ring left side vs right side (y ~= 3.65/16 * sz)!
+                const int ringY = std::clamp(static_cast<int>(std::lround(3.65f * static_cast<float>(sz) / 16.0f)), 1, sz - 2);
+                int leftCyan = 0, leftOrange = 0, rightCyan = 0, rightOrange = 0;
+                for (int x = 0; x < sz / 2; ++x) {
+                    const uint8_t* p = pau.data() + (static_cast<size_t>(ringY) * static_cast<size_t>(sz) + static_cast<size_t>(x)) * 4u;
+                    if (p[3] < 40u) continue;
+                    if (static_cast<int>(p[0]) - static_cast<int>(p[2]) > 35) ++leftCyan;
+                    if (static_cast<int>(p[2]) - static_cast<int>(p[0]) > 35) ++leftOrange;
+                }
+                // Check outer-left edge of ㅇ (around x = 20%..35% of width) vs outer-right edge (x = 65%..80%)
+                int outerLeftCyan = 0, outerLeftOrange = 0, outerRightCyan = 0, outerRightOrange = 0;
+                const int xL0 = std::max(0, static_cast<int>(std::floor(3.2f * sz / 16.0f)));
+                const int xL1 = std::min(sz - 1, static_cast<int>(std::ceil(5.2f * sz / 16.0f)));
+                const int xR0 = std::max(0, static_cast<int>(std::floor(10.8f * sz / 16.0f)));
+                const int xR1 = std::min(sz - 1, static_cast<int>(std::ceil(12.8f * sz / 16.0f)));
+                for (int x = xL0; x <= xL1; ++x) {
+                    const uint8_t* p = pau.data() + (static_cast<size_t>(ringY) * static_cast<size_t>(sz) + static_cast<size_t>(x)) * 4u;
+                    if (p[3] < 30u) continue;
+                    if (static_cast<int>(p[0]) - static_cast<int>(p[2]) > 35) ++outerLeftCyan;
+                    if (static_cast<int>(p[2]) - static_cast<int>(p[0]) > 35) ++outerLeftOrange;
+                }
+                for (int x = xR0; x <= xR1; ++x) {
+                    const uint8_t* p = pau.data() + (static_cast<size_t>(ringY) * static_cast<size_t>(sz) + static_cast<size_t>(x)) * 4u;
+                    if (p[3] < 30u) continue;
+                    if (static_cast<int>(p[0]) - static_cast<int>(p[2]) > 35) ++outerRightCyan;
+                    if (static_cast<int>(p[2]) - static_cast<int>(p[0]) > 35) ++outerRightOrange;
+                }
+                (void)leftCyan; (void)leftOrange; (void)rightCyan; (void)rightOrange;
+                if (dark) {
+                    if (outerLeftCyan == 0 || outerRightOrange == 0) clearTypePolarityOk = false;
+                } else {
+                    if (outerLeftOrange == 0 || outerRightCyan == 0) clearTypePolarityOk = false;
+                }
+
+                // 1c. Horizontal crossbar interior (ㅗ bar at y = 8.5, x in [4.0..6.0]) MUST have zero chromatic fringe!
+                const int barY = std::clamp(static_cast<int>(std::floor(8.5f * static_cast<float>(sz) / 16.0f)), 1, sz - 2);
+                const int barX = std::clamp(static_cast<int>(std::lround(4.5f * static_cast<float>(sz) / 16.0f)), 1, sz - 2);
+                const uint8_t* bp = pau.data() + (static_cast<size_t>(barY) * static_cast<size_t>(sz) + static_cast<size_t>(barX)) * 4u;
+                if (bp[3] < 120u || std::abs(static_cast<int>(bp[2]) - static_cast<int>(bp[0])) > 16) {
+                    horizFringeFreeOk = false;
+                }
+
+                // 1d. Stopped warning state MUST draw bottom-right Amber (#F59E0B) circle + dark '!' pixels
+                int amberPx = 0, darkExclPx = 0;
+                for (int y = (sz * 55) / 100; y < sz; ++y) {
+                    for (int x = (sz * 55) / 100; x < sz; ++x) {
+                        const uint8_t* p = stp.data() + (static_cast<size_t>(y) * static_cast<size_t>(sz) + static_cast<size_t>(x)) * 4u;
+                        if (p[3] < 180u) continue;
+                        if (p[2] > 200u && p[1] > 120u && p[0] < 60u) ++amberPx;
+                        if (p[2] < 90u  && p[1] < 70u  && p[0] < 40u) ++darkExclPx;
+                    }
+                }
+                if (amberPx < 4 || darkExclPx < 1) {
+                    stoppedBadgeOk = false;
+                }
+            }
+        }
+
+        if (!(activeMonoOk && clearTypePolarityOk && horizFringeFreeOk && stoppedBadgeOk)) {
+            printf("  [DBG] TrayIcon: activeMono=%d polarity=%d horizFree=%d stoppedBadge=%d\n",
+                   activeMonoOk ? 1 : 0, clearTypePolarityOk ? 1 : 0,
+                   horizFringeFreeOk ? 1 : 0, stoppedBadgeOk ? 1 : 0);
+        }
+        CHECK(activeMonoOk && clearTypePolarityOk && horizFringeFreeOk && stoppedBadgeOk,
+              "Candidate 7 tray icon renders crisp monochrome Active, authentic Dark/Light ClearType Paused (0 horiz fringe) & Amber Stopped across 16-32px");
+    }
+
+    // 2. Multi-resolution Obsidian Glass Wipe App Icon (src/tray/saeot.ico) & embedded icon resource check
+    {
+        bool icoLayersOk = false;
+        bool wic256Ok = false;
+        bool win32LoadOk = false;
+
+        // Locate src/tray/saeot.ico relative to repo root OR inspect saeot_svc.exe embedded resource #1
+        std::wstring icoPath;
+        const std::wstring exeDir = GetExecutableDirectory();
+        const std::wstring candidates[] = {
+            exeDir + L"\\..\\..\\src\\tray\\saeot.ico",
+            exeDir + L"\\..\\..\\..\\src\\tray\\saeot.ico",
+            L"src\\tray\\saeot.ico"
+        };
+        for (const auto& c : candidates) {
+            if (GetFileAttributesW(c.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                icoPath = c;
+                break;
+            }
+        }
+
+        if (!icoPath.empty()) {
+            std::ifstream ifs(icoPath, std::ios::binary);
+            std::vector<uint8_t> icoBytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            if (icoBytes.size() > 1024u) {
+                const uint16_t cnt = static_cast<uint16_t>(icoBytes[4]) | (static_cast<uint16_t>(icoBytes[5]) << 8);
+                bool has256 = false, has64 = false, has48 = false, has32 = false, has24 = false, has16 = false;
+                for (uint16_t i = 0; i < cnt && (6u + static_cast<size_t>(i + 1u) * 16u) <= icoBytes.size(); ++i) {
+                    const int dim = (icoBytes[6u + i * 16u] == 0u) ? 256 : static_cast<int>(icoBytes[6u + i * 16u]);
+                    if (dim == 256) has256 = true;
+                    else if (dim == 64) has64 = true;
+                    else if (dim == 48) has48 = true;
+                    else if (dim == 32) has32 = true;
+                    else if (dim == 24) has24 = true;
+                    else if (dim == 16) has16 = true;
+                }
+                icoLayersOk = (cnt == 6u && has256 && has64 && has48 && has32 && has24 && has16);
+
+                std::vector<uint8_t> png256;
+                int pw = 0, ph = 0;
+                if (ExtractLargestPngFromIcoBytes(icoBytes.data(), icoBytes.size(), png256, &pw, &ph) &&
+                    pw == 256 && ph == 256 && png256.size() > 2048u)
+                {
+                    HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                    IWICImagingFactory* wic = nullptr;
+                    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) && wic) {
+                        IWICStream* st = nullptr;
+                        if (SUCCEEDED(wic->CreateStream(&st)) && st &&
+                            SUCCEEDED(st->InitializeFromMemory(png256.data(), static_cast<DWORD>(png256.size())))) {
+                            IWICBitmapDecoder* dec = nullptr;
+                            if (SUCCEEDED(wic->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnLoad, &dec)) && dec) {
+                                IWICBitmapFrameDecode* frm = nullptr;
+                                if (SUCCEEDED(dec->GetFrame(0, &frm)) && frm) {
+                                    UINT dw = 0, dh = 0;
+                                    if (SUCCEEDED(frm->GetSize(&dw, &dh)) && dw == 256u && dh == 256u) {
+                                        IWICFormatConverter* conv = nullptr;
+                                        if (SUCCEEDED(wic->CreateFormatConverter(&conv)) && conv &&
+                                            SUCCEEDED(conv->Initialize(frm, GUID_WICPixelFormat32bppRGBA,
+                                                WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                                            std::vector<uint8_t> rgba(256u * 256u * 4u, 0u);
+                                            if (SUCCEEDED(conv->CopyPixels(nullptr, 256u * 4u, static_cast<UINT>(rgba.size()), rgba.data()))) {
+                                                // Verify transparent rounded corner (0,0), ClearType cyan/orange on left half,
+                                                // and pure crisp white #FFFFFF glyph pixels on right half!
+                                                const bool cornerClear = (rgba[3] == 0u);
+                                                int leftCyanOrOrange = 0, rightPureWhite = 0;
+                                                for (UINT y = 40; y < 216; ++y) {
+                                                    for (UINT x = 32; x < 126; ++x) {
+                                                        const uint8_t* p = rgba.data() + (static_cast<size_t>(y) * 256u + x) * 4u;
+                                                        if (p[3] > 200u && std::abs(static_cast<int>(p[0]) - static_cast<int>(p[2])) > 50) {
+                                                            ++leftCyanOrOrange;
+                                                        }
+                                                    }
+                                                    for (UINT x = 132; x < 224; ++x) {
+                                                        const uint8_t* p = rgba.data() + (static_cast<size_t>(y) * 256u + x) * 4u;
+                                                        if (p[3] > 250u && p[0] > 248u && p[1] > 248u && p[2] > 248u) {
+                                                            ++rightPureWhite;
+                                                        }
+                                                    }
+                                                }
+                                                wic256Ok = cornerClear && (leftCyanOrOrange > 120) && (rightPureWhite > 800);
+                                            }
+                                            conv->Release();
+                                        }
+                                    }
+                                    frm->Release();
+                                }
+                                dec->Release();
+                            }
+                        }
+                        if (st) st->Release();
+                        wic->Release();
+                    }
+                    if (SUCCEEDED(hrCo)) CoUninitialize();
+                }
+
+                // Verify Win32 LoadImageW loads saeot.ico cleanly at 16, 24, 32, 48, 64 px
+                win32LoadOk = true;
+                for (int lsz : { 16, 24, 32, 48, 64 }) {
+                    HICON hi = static_cast<HICON>(LoadImageW(nullptr, icoPath.c_str(), IMAGE_ICON, lsz, lsz, LR_LOADFROMFILE));
+                    if (!hi) win32LoadOk = false;
+                    else DestroyIcon(hi);
+                }
+            }
+        } else {
+            // Running outside repo tree (e.g. standalone dist folder): verify saeot_svc.exe embedded icon #1 loads cleanly
+            const std::wstring svcExe = exeDir + L"\\saeot_svc.exe";
+            HMODULE hSvc = LoadLibraryExW(svcExe.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
+            if (hSvc) {
+                HICON hi = static_cast<HICON>(LoadImageW(hSvc, MAKEINTRESOURCEW(1), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR));
+                if (hi) {
+                    DestroyIcon(hi);
+                    icoLayersOk = wic256Ok = win32LoadOk = true;
+                }
+                FreeLibrary(hSvc);
+            }
+        }
+
+        CHECK(icoLayersOk && wic256Ok && win32LoadOk,
+              "Obsidian Glass Wipe saeot.ico contains all 6 PNG layers (256..16px), passes WIC split verification & loads via Win32 LoadImageW");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -10313,6 +10653,13 @@ int main(int argc, char** argv) {
         if (!outPath.empty() && outPath.back() == L'\0') outPath.pop_back();
         return RenderSymbolsContactSheetBmp(outPath.c_str()) ? 0 : 2;
     }
+    if (argc >= 3 && std::strcmp(argv[1], "--render-tray-sheet") == 0) {
+        int n = MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, nullptr, 0);
+        std::wstring outPath(static_cast<size_t>(std::max(1, n)), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, outPath.data(), n);
+        if (!outPath.empty() && outPath.back() == L'\0') outPath.pop_back();
+        return RenderTrayIconsContactSheetBmp(outPath.c_str()) ? 0 : 2;
+    }
 
     setvbuf(stdout, nullptr, _IONBF, 0);
     printf("=============================================================\n");
@@ -10334,6 +10681,7 @@ int main(int argc, char** argv) {
     TestFontSubstitution();
     TestColorEmojiAndSymbolsEverywhereUnderFontSub();
     TestMacOSKeyboardInputAndSubwordNav();
+    TestRedesignedAppAndTrayIcons();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

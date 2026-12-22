@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 
 using namespace winrt;
 using namespace winrt::Microsoft::UI;
@@ -102,6 +103,25 @@ void SetupWindow::ConfigureChrome() {
     const std::wstring icoPath = EnsureCachedBrandIconFile();
     if (!icoPath.empty()) {
         appWin.SetIcon(W2H(icoPath));
+    }
+    // Render embedded 256px Obsidian Glass Wipe app icon in Setup titlebar & header banner
+    {
+        int bw = 0, bh = 0;
+        std::vector<uint8_t> bgra;
+        if (LoadEmbeddedAppIconPremulBGRA(bw, bh, bgra) && bw > 0 && bh > 0) {
+            winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap bmp(bw, bh);
+            auto pixelBuf = bmp.PixelBuffer();
+            if (auto byteAccess = pixelBuf.try_as<::Windows::Storage::Streams::IBufferByteAccess>()) {
+                uint8_t* dst = nullptr;
+                if (SUCCEEDED(byteAccess->Buffer(&dst)) && dst &&
+                    bgra.size() == static_cast<size_t>(bw) * static_cast<size_t>(bh) * 4u) {
+                    std::memcpy(dst, bgra.data(), bgra.size());
+                }
+            }
+            bmp.Invalidate();
+            if (auto ti = SetupTitleBrandIcon())  ti.Source(bmp);
+            if (auto bi = SetupBannerBrandIcon()) bi.Source(bmp);
+        }
     }
 
     const bool dark = QuerySystemAppsDarkMode();

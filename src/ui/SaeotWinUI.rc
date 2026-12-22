@@ -5,8 +5,8 @@
 2 RCDATA "../tray/saeot.ico"
 
 1 VERSIONINFO
- FILEVERSION 2,2,3,0
- PRODUCTVERSION 2,2,3,0
+ FILEVERSION 2,3,0,0
+ PRODUCTVERSION 2,3,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -19,12 +19,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "saeot"
             VALUE "FileDescription",  "새옷 (saeot)"
-            VALUE "FileVersion",      "2.2.3.0"
+            VALUE "FileVersion",      "2.3.0.0"
             VALUE "InternalName",     "saeot_tray"
             VALUE "LegalCopyright",   "Copyright (c) saeot Contributors"
             VALUE "OriginalFilename", "saeot_tray.exe"
             VALUE "ProductName",      "새옷 (saeot)"
-            VALUE "ProductVersion",   "2.2.3.0"
+            VALUE "ProductVersion",   "2.3.0.0"
         END
     END
     BLOCK "VarFileInfo"

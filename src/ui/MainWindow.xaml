@@ -37,18 +37,15 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Width="24" Height="24" CornerRadius="6"
-                    Background="{ThemeResource SaeotBrandBrush}" VerticalAlignment="Center">
-                <TextBlock Text="옷" Foreground="White" FontWeight="Bold" FontSize="13"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
-            </Border>
+            <Image x:Name="TitleBarBrandIcon" Grid.Column="0" Width="24" Height="24"
+                   Stretch="Uniform" VerticalAlignment="Center" />
             <TextBlock x:Name="TitleBarAppName" Grid.Column="1" Text="새옷 (saeot)" FontWeight="SemiBold" FontSize="13"
                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
             <Border x:Name="TitleVersionPill" Grid.Column="2" CornerRadius="10" Padding="8,2"
                     Background="{ThemeResource SaeotSubtleSurface}"
                     BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <TextBlock x:Name="TitleVersionText" Text="v2.2.3 · Release" FontSize="11"
+                <TextBlock x:Name="TitleVersionText" Text="v2.3.0 · Release" FontSize="11"
                            Foreground="{ThemeResource SaeotMutedText}" />
             </Border>
             <Border x:Name="TitlePrivPill" Grid.Column="3" CornerRadius="10" Padding="8,2"

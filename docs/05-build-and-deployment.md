@@ -31,7 +31,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | `saeot_hook64.dll` / `32.dll` / `arm64.dll` | x64 / x86 / ARM64 | 외부 의존성 0개의 폰트·이모지·심볼·다국어·타이틀바 훅 DLL |
 | `saeot_svc.exe` | x64 (또는 ARM64/x86) | 이벤트 기반 초경량 일반화 인젝터 데몬 (유휴 CPU 0.00%) |
 | `saeot_helper32.exe` | x86 | 32비트 WoW64 GUI 앱 온디맨드 보조 인젝터 |
-| `saeot_tray.exe` | x64 | 임베드 `saeot.ico`·`VERSIONINFO`·`AppUserModelID`(`새옷 (saeot)` 알림), 정상 설치 경로 표시, 한국어 `옷` 배지, 자체 렌더링(`ApplyToTray`) 옵션, 설정·미리보기·EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` |
+| `saeot_tray.exe` | x64 | 옵시디언 글래스 스플릿 `saeot.ico`·`VERSIONINFO`·`AppUserModelID`(`새옷 (saeot)` 알림), 무배경 순정 정자체 `옷` 트레이 아이콘(활성 초선명 ↔ 비활성 ClearType RGB 색번짐 ↔ 중지 앰버 `!`), 자체 렌더링(`ApplyToTray`), 설정·미리보기·EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` |
 | `saeot_setup.exe` | x64 / x86 / ARM64 | UAC 관리자 자체 압축 해제(LZMS) 설치·제거 패키지 (약관 동의 페이지 · 조용한 설치 `/S` 시 자동 동의+표시 · 경로 지정 `/DIR`) |
 | `saeot_cli.exe` | x64 | `status [--brief\|--font <폰트>]` 통합 폰트 렌더링·입력 상태 리포트, `fontsub` 3단계 폰트 교체/누락 영역/순환 검사, **`macinput` (실험적: 특수문자·서브워드 제어)**, `install`/`uninstall` 자동 시작 등록·제거 및 순정 복원 |
 | `saeot_tests.exe` | x64 / x86 | **163항목** 핵심 기능·회귀 자동화 검증 스위트 |
@@ -46,11 +46,11 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | `saeot-*-setup.exe` | **★ 관리자 권한 (UAC 자동 요청)** | 기본 `C:\Program Files\saeot`(또는 `/DIR`) 설치, AppContainer/LPAC ACL, `HKLM\SOFTWARE\saeot` 공식 설치 등록, `PATH`·시작 메뉴·자동 시작 등록 |
 | `saeot_cli install` / `saeot_cli uninstall` | **★ 관리자 권한 권장** | `Global\` IPC v2·작업 표시줄·WinUI 3/UWP 적용 및 Task Scheduler `/RL HIGHEST` 등록·완전 제거 |
 
-| 트레이 배지 | 상태 | 설명 |
+| 트레이 아이콘 | 상태 | 설명 |
 |---|---|---|
-| **초록 배지 (`옷`)** | `● 활성` | macOS 폰트 및 컬러 이모지 적용 중 |
-| **회색 배지 (`옷`)** | `○ 비활성` | Windows 기본 폰트로 일시 전환 (엔진 대기) |
-| **주황 배지 (`!`)** | `⚠ 중지됨` | 백그라운드 엔진 미실행 또는 긴급 중지 상태 |
+| **초선명 단색 (`옷`)** | `● 활성` | 다크 작업표시줄 순백(`#FFFFFF`) · 라이트 작업표시줄 순흑(`#141414`) 무배경 단선 — macOS 폰트·컬러 이모지 적용 중 |
+| **ClearType RGB 색번짐 (`옷`)** | `○ 비활성` | 실제 RGB LCD 극성(다크=좌 시안/우 주황 · 라이트=좌 주황/우 시안, 수평선 번짐 0) — Windows 기본 폰트로 일시 전환 |
+| **ClearType + 우하단 앰버 `!`** | `⚠ 중지됨` | Windows Security 스타일 소형 앰버(`#F59E0B`) `!` 배지 — 백그라운드 엔진 미실행 또는 긴급 중지 상태 |
 
 ---
 
@@ -58,9 +58,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 방식 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 관리자 설치** | `saeot-v2.2.3-win11-x64-setup.exe` | UAC 관리자 승격 → **사용자 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 (Windows 10 1809+/22H2 · Windows 11 지원) |
-| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v2.2.3-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 사용자 약관 및 자동 동의 상태를 화면에 표시 |
-| **설치 경로 지정** | `saeot-v2.2.3-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
+| **대화형 관리자 설치** | `saeot-v2.3.0-win11-x64-setup.exe` | UAC 관리자 승격 → **사용자 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 (Windows 10 1809+/22H2 · Windows 11 지원) |
+| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v2.3.0-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 사용자 약관 및 자동 동의 상태를 화면에 표시 |
+| **설치 경로 지정** | `saeot-v2.3.0-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
 | **종합 폰트 렌더링 상태 확인 (`status`)** | `saeot_cli status` · `--brief` · `--font "<폰트명>"` | 엔진·권한·설치 / 파이프라인·광학·ClearType·Avalon·레거시 리부트 대기 / EBDT·무힌팅 미러·플랫폼 심볼 / 3단계 폰트 교체·누락 영역·무한 순환 검사 / 세션 앱 후킹 분포·글리프 통계 / **macOS 키 입력 지원(실험적)** / 진단 로그 통합 리포트 및 개별 폰트 실시간 치환·영역 추적 |
 | **폰트 교체 (Font Substitution)** | 설정 창 **폰트 교체** 크롬 연결형 3탭 / `saeot_cli fontsub` (`rules`, `fallback`, `region`, `regions`) | 3단계 우선순위(**1순위 폰트군 별 규칙 > 2순위 윈도우 UI 시스템 폰트 > 3순위 공통 스타일 대표 폰트**), 탭별 독립 활성화 체크박스, 규칙별 시스템 기본 폰트 폴백(기본 ON), 누락 문자 영역별 지원 폰트 자동완성 보완 지정, **무한 순환 자동 경고 및 렌더링 시 차단** (`%ProgramData%\saeot\font_sub.ini` UTF-8) |
 | **macOS 키 입력 지원 *(실험적 기능)*** | 설정 창 **macOS 키 입력 지원** 2탭 / 트레이 토글 / `saeot_cli macinput [status\|chars\|subword]` | ① **macOS Option(`⌥`)/Option+Shift(`⌥+⇧`) 94종 특수문자 단축키**(한/영 무관 물리 스캔코드 · 데드키 5종 1타 즉시 출력 · 항목별 비활성화 시 원본 유지 · 예외 앱 관리) 및 ② **macOS식 서브워드(`CamelCase`+기호) 커서 이동·삭제**(`←/→/Backspace/Delete` · 기본 꺼짐 · UIA 불가 시 `Ctrl+←/→/BS/Del` 폴백 또는 원본 입력 수용 · 예외 앱 관리). 한국어 103/106키 `왼쪽 Alt` / 표준 키보드 `양쪽 Alt` 자동 감지, 트리거 홀드 연속 입력 지원, 비활성·안티치트 시 `WH_KEYBOARD_LL` 즉시 완전 해제 (`%LOCALAPPDATA%\saeot\mac_input.ini` UTF-8) |

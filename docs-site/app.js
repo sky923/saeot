@@ -2,8 +2,8 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v2.2.3";
-  const CACHE_KEY = "saeot_gh_cache_v12";
+  const FALLBACK_TAG = "v2.3.0";
+  const CACHE_KEY = "saeot_gh_cache_v13";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
   const I18N = {
@@ -104,6 +104,11 @@
       "feat.c3.d": "시스템 파일 무수정 런타임 훅으로 공통 스타일과 특정 폰트(N:1)를 교체하며, 설치 폰트는 초록·미설치 폰트는 붉은색 배경으로 즉시 안내합니다.",
       "feat.c4.t": "채널별 원클릭 업데이트 & 0.001초 원상 복구",
       "feat.c4.d": "Release(정식 최신 전용·베타 복귀 포함) / Beta(전 채널 최고 버전) 채널 업그레이드와 Ctrl+Alt+Shift+F12 즉시 순정 복귀를 지원합니다.",
+
+      "feat.icon.eyebrow": "WINDOWS 11 ICON FAMILY · v2.3.0",
+      "feat.icon.title": "ClearType 색번짐 ↔ 초선명 전환을 담은 앱 · 트레이 아이콘",
+      "feat.icon.sub": "앱 아이콘은 비활성 ClearType(좌)에서 활성 초선명 벡터(우)로의 50:50 전환을 담고, 시스템 트레이 아이콘은 작업표시줄 테마·DPI에 맞춰 활성(순정 단색) ↔ 비활성(실제 RGB LCD 색번짐) ↔ 중지(앰버 !)를 자동 표현합니다.",
+      "feat.icon.cap": "왼쪽: 풀블리드 옵시디언 글래스 스플릿 앱 아이콘(256·64·48·32·24·16px) / 오른쪽: 유선랜(14×13) 비례 순정 정자체 \"옷\" 트레이 아이콘(활성 초선명 ↔ 비활성 ClearType RGB 색번짐 ↔ 중지 앰버 !)",
 
       "feat.core.eyebrow": "CORE CAPABILITIES",
       "feat.core.title": "최신 Windows 11을 위해 처음부터 설계한 6가지 강점",
@@ -478,6 +483,11 @@
       "feat.c3.d": "Replace Sans-serif/Serif/Fixed-width and custom N:1 font rules at runtime with zero OS edits — installed fonts show green backgrounds and missing fonts show red.",
       "feat.c4.t": "Channel-Aware Updates & 0.001s Native Rollback",
       "feat.c4.d": "Upgrade on Release (latest stable only, incl. switching back from Beta) or Beta (highest version across both channels), or press Ctrl+Alt+Shift+F12 to revert instantly.",
+
+      "feat.icon.eyebrow": "WINDOWS 11 ICON FAMILY · v2.3.0",
+      "feat.icon.title": "App & System Tray Icon Family — ClearType to Ultra-Sharp",
+      "feat.icon.sub": "The Obsidian Glass Wipe app icon captures the 50:50 split from ClearType RGB fringing (left) to crisp white vector (right), while the native monochrome system tray icon adapts to taskbar Dark/Light mode and DPI across Active (razor-sharp), Paused (authentic RGB LCD fringing), and Stopped (amber '!').",
+      "feat.icon.cap": "Left: Full-bleed Obsidian Glass Wipe app icon (256·64·48·32·24·16px) / Right: Ethernet-matched native \"옷\" tray icon (Crisp Active ↔ ClearType Paused ↔ Amber '!' Stopped)",
 
       "feat.core.eyebrow": "CORE CAPABILITIES",
       "feat.core.title": "Six Pillars Built for Modern Windows 11",
