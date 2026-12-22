@@ -358,6 +358,7 @@ private:
     // Update page state machine (single-source-of-truth via EvaluateUpdateDialogPolicy)
     saeot::UpdateDialogPolicy BuildUpdatePolicy() const;
     void SyncCachedUpdateFromBackend();
+    void UpdateTitleBarBrandIconForCurrentDpi();
     void SyncUpdatePageUi();
     void StartUpdateCheck(bool isInitial);
     void StartUpgradeFlow();
@@ -383,6 +384,7 @@ private:
 
     // Responsive layout breakpoint tracking
     int m_lastCompactTier = -1;
+    int m_lastBrandIconPx = 0;
 
     // Live preview cache
     int   m_lastPrevW = 0;

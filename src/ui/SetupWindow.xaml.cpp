@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 
 using namespace winrt;
@@ -104,25 +105,15 @@ void SetupWindow::ConfigureChrome() {
     if (!icoPath.empty()) {
         appWin.SetIcon(W2H(icoPath));
     }
-    // Render embedded 256px Obsidian Glass Wipe app icon in Setup titlebar & header banner
-    {
-        int bw = 0, bh = 0;
-        std::vector<uint8_t> bgra;
-        if (LoadEmbeddedAppIconPremulBGRA(bw, bh, bgra) && bw > 0 && bh > 0) {
-            winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap bmp(bw, bh);
-            auto pixelBuf = bmp.PixelBuffer();
-            if (auto byteAccess = pixelBuf.try_as<::Windows::Storage::Streams::IBufferByteAccess>()) {
-                uint8_t* dst = nullptr;
-                if (SUCCEEDED(byteAccess->Buffer(&dst)) && dst &&
-                    bgra.size() == static_cast<size_t>(bw) * static_cast<size_t>(bh) * 4u) {
-                    std::memcpy(dst, bgra.data(), bgra.size());
-                }
-            }
-            bmp.Invalidate();
-            if (auto ti = SetupTitleBrandIcon())  ti.Source(bmp);
-            if (auto bi = SetupBannerBrandIcon()) bi.Source(bmp);
+    UpdateBrandIconsForCurrentDpi();
+    SetupRootGrid().Loaded([this](IInspectable const&, RoutedEventArgs const&) {
+        UpdateBrandIconsForCurrentDpi();
+        if (auto xr = SetupRootGrid().XamlRoot()) {
+            xr.Changed([this](XamlRoot const&, XamlRootChangedEventArgs const&) {
+                UpdateBrandIconsForCurrentDpi();
+            });
         }
-    }
+    });
 
     const bool dark = QuerySystemAppsDarkMode();
     ApplyTitlebarDarkMode(m_hwnd, dark);
@@ -168,6 +159,42 @@ void SetupWindow::ConfigureChrome() {
         int cy = mi.rcWork.top  + ((mi.rcWork.bottom - mi.rcWork.top) - physH) / 2;
         appWin.Move({ cx, cy });
     }
+}
+
+void SetupWindow::UpdateBrandIconsForCurrentDpi() {
+    double scale = 1.0;
+    if (auto xr = SetupRootGrid().XamlRoot()) {
+        const double rs = xr.RasterizationScale();
+        if (rs > 0.0) scale = rs;
+    } else {
+        UINT dpi = m_hwnd ? GetDpiForWindow(m_hwnd) : GetDpiForSystem();
+        if (dpi > 0) scale = static_cast<double>(dpi) / 96.0;
+    }
+
+    auto assignIcon = [&](Image const& img, double dipSz, int& lastPx) {
+        if (!img) return;
+        const int targetPx = std::clamp(static_cast<int>(std::lround(dipSz * scale)), 16, 256);
+        if (targetPx == lastPx) return;
+        int bw = 0, bh = 0;
+        std::vector<uint8_t> bgra;
+        if (LoadEmbeddedAppIconPremulBGRA(bw, bh, bgra, targetPx) && bw > 0 && bh > 0) {
+            winrt::Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap bmp(bw, bh);
+            auto pixelBuf = bmp.PixelBuffer();
+            if (auto byteAccess = pixelBuf.try_as<::Windows::Storage::Streams::IBufferByteAccess>()) {
+                uint8_t* dst = nullptr;
+                if (SUCCEEDED(byteAccess->Buffer(&dst)) && dst &&
+                    bgra.size() == static_cast<size_t>(bw) * static_cast<size_t>(bh) * 4u) {
+                    std::memcpy(dst, bgra.data(), bgra.size());
+                }
+            }
+            bmp.Invalidate();
+            img.Source(bmp);
+            lastPx = targetPx;
+        }
+    };
+
+    assignIcon(SetupTitleBrandIcon(),  22.0, m_lastTitleIconPx);
+    assignIcon(SetupBannerBrandIcon(), 44.0, m_lastBannerIconPx);
 }
 
 void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void(int)> onExitCode) {

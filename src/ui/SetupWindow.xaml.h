@@ -28,6 +28,7 @@ struct SetupWindow : SetupWindowT<SetupWindow> {
 
 private:
     void ConfigureChrome();
+    void UpdateBrandIconsForCurrentDpi();
     void UpdateStepUi();
     void StartSetupWorker();
     void FinishAndClose(int exitCode);
@@ -35,6 +36,8 @@ private:
     winrt::Microsoft::UI::Dispatching::DispatcherQueue m_dispatcher{ nullptr };
     winrt::Microsoft::UI::Xaml::DispatcherTimer m_silentCloseTimer{ nullptr };
     HWND m_hwnd = nullptr;
+    int  m_lastTitleIconPx  = 0;
+    int  m_lastBannerIconPx = 0;
 
     saeot::setup::SetupOptions m_opts{};
     std::function<void(int)>   m_onExitCode;

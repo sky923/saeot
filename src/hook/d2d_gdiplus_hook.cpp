@@ -695,6 +695,9 @@ static int WINAPI Hook_GdipCreateFontFromLogfontW(HDC hdc, const LOGFONTW* logfo
         if (!target.empty() && target.size() < LF_FACESIZE) {
             LOGFONTW sub = *logfont;
             wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
+            if (sub.lfHeight != 0 && sub.lfWidth != 0) {
+                sub.lfWidth = 0;
+            }
             sub.lfCharSet = DEFAULT_CHARSET;
             ReentrancyGuard guard;
             int st = g_origGdipCreateFontFromLogfontW(hdc, &sub, font);
@@ -722,7 +725,7 @@ static int WINAPI Hook_GdipCreateFontFromLogfontA(HDC hdc, const LOGFONTA* logfo
             if (!target.empty() && target.size() < LF_FACESIZE && g_origGdipCreateFontFromLogfontW) {
                 LOGFONTW sub{};
                 sub.lfHeight         = logfont->lfHeight;
-                sub.lfWidth          = logfont->lfWidth;
+                sub.lfWidth          = (logfont->lfHeight != 0) ? 0 : logfont->lfWidth;
                 sub.lfEscapement     = logfont->lfEscapement;
                 sub.lfOrientation    = logfont->lfOrientation;
                 sub.lfWeight         = logfont->lfWeight;

@@ -148,7 +148,7 @@ void CheckAndDispatchPendingUpgradeReport();
 
 // Brand icon & notifications
 std::wstring EnsureCachedBrandIconFile();
-bool LoadEmbeddedAppIconPremulBGRA(int& outWidth, int& outHeight, std::vector<uint8_t>& outPremulBgra);
+bool LoadEmbeddedAppIconPremulBGRA(int& outWidth, int& outHeight, std::vector<uint8_t>& outPremulBgra, int targetSizePx = 0);
 void RebuildTrayStatusIconsIfNeeded(bool force = false);
 void RegisterProductNotificationIdentity(bool setProcessAumid);
 void ShowTrayBalloon(const std::wstring& title, const std::wstring& msg, DWORD flags = NIIF_INFO);

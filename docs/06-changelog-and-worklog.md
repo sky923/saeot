@@ -2151,3 +2151,19 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release CMake + WinUI 3 (`SaeotWinUI.vcxproj`) 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **170/170 PASS, 0 FAILED** (Test 16 신규 앱 아이콘 6레이어 WIC/`LoadImageW` 및 후보 7 트레이 아이콘 16–32px 다크/라이트 3상태·ClearType 극성 검증 포함) |
 | **훅 DLL 순수도 (`saeot_hook64.dll`)** | `GDI32` · `USER32` · `ADVAPI32` · `SHELL32` · `KERNEL32` · `ole32` 6개 임포트 유지 (추가 임포트 0건) |
+
+---
+
+## 94. v2.3.1 폰트 대체 시 한국어 Windows 속성 창 글자 폭 왜곡 수정 (#1) & WinUI 타이틀바 아이콘 외곽선 선형 다운샘플링 개선 (`2026-12-22`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **Windows 속성 창 글자 폭 왜곡 근본 해결 (GitHub Issue #1)** | 한국어 Windows `comctl32.dll.mui` `#1006` 속성 시트가 `face="맑은 고딕"`(`DS_SHELLFONT=False`) 템플릿을 사용할 때 `user32!CreateDialogFont`가 `GDI32!GetTextFaceAliasW`로 요청 폰트와 실제 폰트명 불일치를 판정해 생성한 `HFONT`를 삭제하고 `SYSTEM_FONT`(`lfWidth=7/9`)로 폴백하며, 치환 시 남은 비정상 `lfWidth`가 대상 CJK 글꼴을 가로로 압축하던 문제를 근본 해결. `SubHfontPolicyEntry`에 치환 전 원본 요청 폰트명(`origRequestedFace`)과 핸들 재사용 해시를 저장하고 `gdi32full.dll`/`gdi32.dll` `GetTextFaceAliasW` 후킹으로 Windows 커널 `FontSubstitutes` 의미론과 동일하게 원본 요청명을 반환(`GetTextFaceW`는 실제 치환 폰트명 반환 유지). `GetStockObject`·`CreateFontIndirectW/ExW/ExA/IndirectA`·`CreateFontW/A`·GDI+ `GdipCreateFontFromLogfontW/A`에서 치환 시 `lfWidth=0` 정규화 및 8슬롯 lock-free `Hook_DeleteObject_Gdi` 보호를 추가해 `DeleteObject(GetStockObject(SYSTEM_FONT))`로 인한 캐시 `HFONT` 파괴 방지 | `src/hook/gdi_hook.cpp`, `src/hook/d2d_gdiplus_hook.cpp`, `tests/saeot_tests.cpp` |
+| **WinUI 타이틀바·배너 브랜드 아이콘 외곽선 정밀도 개선** | `WriteableBitmap(256, 256)`을 24×24 DIP(`36×36` 등)로 GPU 단일 패스 빌리니어 축소할 때 밉맵 부재로 스쿼클 유리 테두리의 4개 둥근 모서리가 끊어져 보이던 문제 해결. `LoadEmbeddedAppIconPremulBGRA(..., targetSizePx)`에서 `256×256` 스트레이트 BGRA 마스터를 1회 디코드·캐시한 뒤 **선형 색공간(`γ=2.2`) 알파 가중 면적 평균(Area-Box) 다운샘플링**으로 `24×RasterizationScale`(24/30/36/42/48px 등) 1:1 물리 픽셀 `PBGRA` 비트맵을 직접 생성. `MainWindow`·`SetupWindow` 브랜드 `Image`에 `UseLayoutRounding="True"` 및 초기화/`Loaded`/`XamlRoot.Changed` DPI 연동 자동 갱신 적용 | `src/ui/TrayBackend.h/.cpp`, `src/ui/MainWindow.xaml/.h/.cpp`, `src/ui/SetupWindow.xaml/.h/.cpp` |
+
+### 94.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release CMake + WinUI 3 (`SaeotWinUI.vcxproj`) 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **173/173 PASS, 0 FAILED** (Issue #1 한국어 `"맑은 고딕"`/`"Segoe UI"` `CreateDialogIndirectParamW` + `GetTextFaceAliasW`/`GetTextFaceW` 분리·`SYSTEM_FONT` `lfWidth=0`·`DeleteObject` 면역 회귀 테스트 2종 포함) |
+| **훅 DLL 순수도 (`saeot_hook64.dll`)** | `GDI32` · `USER32` · `ADVAPI32` · `SHELL32` · `KERNEL32` · `ole32` 6개 임포트 유지 (추가 임포트 0건) |
