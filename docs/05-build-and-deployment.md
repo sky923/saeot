@@ -58,9 +58,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 방식 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 관리자 설치** | `saeot-v2.3.3-win11-x64-setup.exe` | UAC 관리자 승격 → **사용자 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 (Windows 10 1809+/22H2 · Windows 11 지원) |
-| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v2.3.3-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 사용자 약관 및 자동 동의 상태를 화면에 표시 |
-| **설치 경로 지정** | `saeot-v2.3.3-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
+| **대화형 관리자 설치** | `saeot-v2.3.4-win11-x64-setup.exe` | UAC 관리자 승격 → **사용자 약관 동의** → 설치 위치 선택(기본 `C:\Program Files\saeot`) → 설치 및 자동 시작 (Windows 10 1809+/22H2 · Windows 11 지원) |
+| **조용한 설치 (약관 자동 동의 + 표시)** | `saeot-v2.3.4-win11-x64-setup.exe /S` | 클릭 없이 자동 설치 진행하며 사용자 약관 및 자동 동의 상태를 화면에 표시 |
+| **설치 경로 지정** | `saeot-v2.3.4-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"` | 지정 폴더에 설치하고 공식 설치 경로(`HKLM\SOFTWARE\saeot`) 등록 |
 | **종합 폰트 렌더링 상태 확인 (`status`)** | `saeot_cli status` · `--brief` · `--font "<폰트명>"` | 엔진·권한·설치 / 파이프라인·광학·ClearType·Avalon·레거시 리부트 대기 / EBDT·무힌팅 미러·플랫폼 심볼 / 3단계 폰트 교체·누락 영역·무한 순환 검사 / 세션 앱 후킹 분포·글리프 통계 / **macOS 키 입력 지원(실험적)** / 진단 로그 통합 리포트 및 개별 폰트 실시간 치환·영역 추적 |
 | **폰트 교체 (Font Substitution)** | 설정 창 **폰트 교체** 크롬 연결형 3탭 / `saeot_cli fontsub` (`rules`, `fallback`, `region`, `regions`) | 3단계 우선순위(**1순위 폰트군 별 규칙 > 2순위 윈도우 UI 시스템 폰트 > 3순위 공통 스타일 대표 폰트**), 탭별 독립 활성화 체크박스, 규칙별 시스템 기본 폰트 폴백(기본 ON), 누락 문자 영역별 지원 폰트 자동완성 보완 지정, **무한 순환 자동 경고 및 렌더링 시 차단** (`%ProgramData%\saeot\font_sub.ini` UTF-8) |
 | **macOS 키 입력 지원 *(실험적 기능)*** | 설정 창 **macOS 키 입력 지원** 2탭 / 트레이 토글 / `saeot_cli macinput [status\|chars\|subword]` | ① **macOS Option(`⌥`)/Option+Shift(`⌥+⇧`) 94종 특수문자 단축키**(한/영 무관 물리 스캔코드 · 데드키 5종 1타 즉시 출력 · 항목별 비활성화 시 원본 유지 · 예외 앱 관리) 및 ② **macOS식 서브워드(`CamelCase`+기호) 커서 이동·삭제**(`←/→/Backspace/Delete` · 기본 꺼짐 · UIA 불가 시 `Ctrl+←/→/BS/Del` 폴백 또는 원본 입력 수용 · 예외 앱 관리). 한국어 103/106키 `왼쪽 Alt` / 표준 키보드 `양쪽 Alt` 자동 감지, 트리거 홀드 연속 입력 지원, 비활성·안티치트 시 `WH_KEYBOARD_LL` 즉시 완전 해제 (`%LOCALAPPDATA%\saeot\mac_input.ini` UTF-8) |

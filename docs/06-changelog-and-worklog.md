@@ -2204,3 +2204,20 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 | **x64 Release CMake + WinUI 3 (`saeot_tray.exe`) 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **178/178 PASS, 0 FAILED** (신규 `ConhostLayoutTracker`·`macOS 키 입력` 크로스 환경 회귀 테스트 포함) |
 | **실제 `conhost.exe` 라이브 시각 검증** | 연속 4×`👩‍💻` + `abc`, 다중 ANSI 컬러, 5×`👨‍👩‍👧‍👦` + 커서 깜빡임 + 백스페이스 모두 캐럿 오차 0px · 잔상 0건 확인 |
 | **훅 DLL 순수도 (`saeot_hook64.dll`)** | `GDI32` · `USER32` · `ADVAPI32` · `SHELL32` · `KERNEL32` · `ole32` 6개 임포트 유지 (추가 임포트 0건) |
+
+---
+
+## 97. v2.3.4 `conhost.exe` 복합 이모지 1글자 단위 캐럿 이동·삭제 지원 (`2026-12-23`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **Closed-Loop 적응형 복합 이모지 클러스터 스테퍼** | `conhost.exe` / `OpenConsole.exe`에서 복합 이모지(ZWJ 시퀀스 `👨‍👩‍👧‍👦`/`👩‍💻`/`❤️‍🔥`, 피부색 `👍🏽`, 국기 `🇰🇷`, 키캡 `1️⃣`, `U+FE0F` 변형 `❤️`, 아스트랄 서로게이트 `😀`)를 `Left`/`Right`/`Backspace`/`Delete` 1회 입력만으로 온전한 1글자 단위로 이동·삭제하도록 구현. 1프레임 실제 캐럿 이동량(또는 `Delete` 시 행 비공백 우측 끝 축소량)을 관측해 그래핌 인식 앱(0회 추가) · 코드포인트 단위(`cmd.exe`/`powershell.exe`) · UTF-16 단위(`pwsh.exe 7`, BMP 선두 + 아스트랄 후미 2단계 포함)를 자동 판별해 초과 이동·삭제 없이 정확히 남은 단계만 보정 전송하며, 읽기 전용 TUI는 90ms 무변화 시 안전 중단 | `src/hook/conhost_layout.h`, `src/hook/gdi_hook.cpp` |
+| **PowerShell 5.1 `EA=A` 커서 폭 보정 · `TranslateMessageEx` Backspace · 프레임 내 `FillRect` 레이스 해소** | ① 한국어 CP949 Windows PowerShell 5.1(`PSReadLine` 2.0)에서 `U+FE0F`·`U+2764` 등 `EA=A` BMP 기호의 커서가 2셀씩 밀리는 현상을 행 텍스트 성장 프레임에서 자동 캘리브레이션(후행 공백 오탐 0건) ② `conhost.exe` `TranslateMessageEx`가 `VK_BACK`을 `WM_CHAR(0x08)`(lParam bit 31 = 0)로 제자리 치환하는 경로를 `Hook_ConhostDispatchMessageW`에서 정확히 포착 ③ 블링크 오프 단일 행 `FillRect` 정리를 `BitBlt` 커밋(`FlushPendingClears`)까지 지연하고 `DcEntry` 캐럿 상태를 유지해 키 입력 유실 레이스 원천 차단 | `src/hook/conhost_layout.h`, `src/hook/gdi_hook.cpp` |
+| **자동화 회귀 테스트 추가** | `ConhostEmojiCluster` 메타데이터, `cmd.exe`(코드포인트) · `pwsh 7`(UTF-16 및 2단계 `❤️‍🔥`) · PowerShell 5.1(`EA=A` 드리프트 및 후행 공백 비오탐), 프레임 중 `FillRect` 레이스, 그래핌 인식 앱/읽기 전용 TUI 안전성 회귀 검증(`6d`) 추가 | `tests/saeot_tests.cpp` |
+
+### 97.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **실시간 `conhost.exe` 3종 셸 검증 (`cmd.exe` · `powershell.exe` 5.1 · `pwsh.exe` 7)** | **96/96 PASS (100%)** — 8종 이모지 × 4연산(`Left`/`Right`/`Backspace`/`Delete`) 및 연속 4이모지(`👨‍👩‍👧‍👦👩‍💻👍🏽❤️`)·후행 공백 시나리오 전원 통과 |
+| **x64/x86 Release 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **179/179 PASS, 0 FAILED** (신규 `6d` 회귀 테스트 및 `saeot_hook64.dll` 6개 기본 임포트 무결성 유지) |
