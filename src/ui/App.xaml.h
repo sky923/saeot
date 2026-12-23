@@ -1,6 +1,7 @@
 #pragma once
 #include "App.xaml.g.h"
 #include "WrapPanel.h"
+#include "SplitHandle.h"
 #include "FontSuggestionItem.h"
 #include "TrayBackend.h"
 #include "../setup/setup_core.h"

@@ -4,6 +4,7 @@
 #if __has_include("MainWindow.g.cpp")
 #include "MainWindow.g.cpp"
 #endif
+#include "../common/saeot_diag_layout.h"
 #include "../common/saeot_ide_bridge.h"
 #include "../common/saeot_symbols_font.h"
 
@@ -68,6 +69,32 @@ void SetButtonLabel(Button const& btn, const std::wstring& text) {
     tb.HorizontalAlignment(HorizontalAlignment::Center);
     tb.VerticalAlignment(VerticalAlignment::Center);
     btn.Content(tb);
+}
+
+void SetIconTextButtonLabel(Button const& btn, const wchar_t* glyph, const std::wstring& text, const std::wstring& tooltip) {
+    if (!btn) return;
+    StackPanel sp;
+    sp.Orientation(Orientation::Horizontal);
+    sp.Spacing(6);
+    sp.VerticalAlignment(VerticalAlignment::Center);
+
+    FontIcon ic;
+    ic.Glyph(glyph);
+    ic.FontSize(12);
+    ic.VerticalAlignment(VerticalAlignment::Center);
+
+    TextBlock tb;
+    tb.Text(W2H(text));
+    tb.FontSize(12);
+    tb.TextWrapping(TextWrapping::NoWrap);
+    tb.VerticalAlignment(VerticalAlignment::Center);
+
+    sp.Children().Append(ic);
+    sp.Children().Append(tb);
+    btn.Content(sp);
+    if (!tooltip.empty()) {
+        ToolTipService::SetToolTip(btn, box_value(W2H(tooltip)));
+    }
 }
 
 void SetTitleBarButtonLabel(Button const& btn, const std::wstring& text) {
@@ -826,6 +853,7 @@ void MainWindow::SelectPage(UiNavPage page) {
         AcknowledgeDiagAlert();
         RefreshDiagFailureStatus(false);
         PopulateDiagList();
+        ApplyDiagSplitLayout();
     } else if (page == UiNavPage::Updates) {
         SyncCachedUpdateFromBackend();
         SyncUpdatePageUi();
@@ -915,6 +943,7 @@ void MainWindow::ApplyTheme(bool isDark) {
         }
     }
     UpdateOpticalTuningLockUi();
+    UpdateDiagSplitterVisual();
     if (m_currentPage == UiNavPage::FontSubstitution) {
         UpdateFontSubTabChrome();
         UpdateFontSubRebootBanner();
@@ -929,7 +958,10 @@ void MainWindow::ApplyTheme(bool isDark) {
         RebuildMacExcludedAppChips(true);
     }
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
-    if (m_currentPage == UiNavPage::Diagnostics) PopulateDiagList();
+    if (m_currentPage == UiNavPage::Diagnostics) {
+        PopulateDiagList();
+        ApplyDiagSplitLayout();
+    }
     if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
     if (m_currentPage == UiNavPage::General)     RefreshTermsAndAbout();
 }
@@ -1308,6 +1340,10 @@ void MainWindow::RefreshLocalization() {
     ColDiagCode().Text      (W2H(i18n::Tr("gui.diag.col_code")));
     ColDiagSummary().Text   (W2H(i18n::Tr("gui.diag.col_summary")));
     LblDiagDetailHdr().Text (W2H(i18n::Tr("gui.diag.detail_hdr")));
+    if (DiagSplitter()) {
+        ToolTipService::SetToolTip(DiagSplitter(), box_value(W2H(i18n::Tr("gui.diag.tip_splitter"))));
+    }
+    UpdateDiagPaneButtonsUi(m_diagCanSideBySide);
 
     // Page 4 Updates labels
     LblUpdChannelHdr().Text(W2H(i18n::Tr("gui.lbl.update_channel")));
@@ -1347,7 +1383,10 @@ void MainWindow::RefreshLocalization() {
         UpdateMacInputSaveStatusLine();
     }
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
-    if (m_currentPage == UiNavPage::Diagnostics) PopulateDiagList();
+    if (m_currentPage == UiNavPage::Diagnostics) {
+        PopulateDiagList();
+        ApplyDiagSplitLayout();
+    }
     if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
     if (m_currentPage == UiNavPage::General)     RefreshTermsAndAbout();
 }
@@ -1374,7 +1413,10 @@ void MainWindow::RefreshFromBackend() {
         UpdateMacInputSaveStatusLine();
     }
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
-    if (m_currentPage == UiNavPage::Diagnostics) PopulateDiagList();
+    if (m_currentPage == UiNavPage::Diagnostics) {
+        PopulateDiagList();
+        ApplyDiagSplitLayout();
+    }
     if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
     if (m_currentPage == UiNavPage::General)     RefreshTermsAndAbout();
 }
@@ -1391,6 +1433,12 @@ void MainWindow::SyncControlsFromEditingConfig() {
     ComboLcdFilter().SelectedIndex(static_cast<int>(std::min<uint32_t>(cfg.lcdFilterMode, 2u)));
     ComboChromiumBoost().SelectedIndex(static_cast<int>(std::min<uint32_t>(static_cast<uint32_t>(gen.chromiumBoostMode), 2u)));
     ComboUpdateChannel().SelectedIndex(gen.updateChannel == kUpdateChannelBeta ? 1 : 0);
+
+    if (!m_diagLayoutLoadedFromBe) {
+        m_diagDetailRatio        = NormalizeDiagDetailRatio(gen.diagDetailRatio);
+        m_diagSideBySide         = gen.diagSideBySide;
+        m_diagLayoutLoadedFromBe = true;
+    }
 
     const bool isLcd     = IsLcdRenderMode(cfg.renderMode);
     const bool isAliased = (cfg.renderMode == kRenderModeAliasedMono);
@@ -2131,6 +2179,230 @@ void MainWindow::OnDiagClearClick(IInspectable const&, RoutedEventArgs const&) {
 void MainWindow::OnTraceLogToggled(IInspectable const&, RoutedEventArgs const&) {
     if (m_syncingUi) return;
     ActionChangeTraceLog(ToggleTraceLog().IsOn());
+}
+
+void MainWindow::UpdateDiagSplitterVisual() {
+    if (!DiagSplitterTrack() || !DiagSplitterPill()) return;
+    const bool dark   = Backend().uiDarkMode;
+    const bool active = m_diagSplitterDragging;
+    const bool hover  = m_diagSplitterHovered;
+
+    if (active) {
+        DiagSplitterTrack().Background(dark ? MakeBrush(16, 185, 129, 36) : MakeBrush(5, 150, 105, 28));
+        DiagSplitterPill().Background(dark ? MakeBrush(16, 185, 129) : MakeBrush(5, 150, 105));
+    } else if (hover) {
+        DiagSplitterTrack().Background(dark ? MakeBrush(255, 255, 255, 18) : MakeBrush(15, 23, 42, 16));
+        DiagSplitterPill().Background(dark ? MakeBrush(16, 185, 129) : MakeBrush(5, 150, 105));
+    } else {
+        DiagSplitterTrack().Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+        DiagSplitterPill().Background(dark ? MakeBrush(94, 102, 118) : MakeBrush(148, 163, 184));
+    }
+
+    const double longLen  = (active || hover) ? 68.0 : 52.0;
+    const double shortLen = 4.0;
+    if (m_diagEffectiveSideBySide) {
+        DiagSplitterPill().Width(shortLen);
+        DiagSplitterPill().Height(longLen);
+    } else {
+        DiagSplitterPill().Width(longLen);
+        DiagSplitterPill().Height(shortLen);
+    }
+}
+
+void MainWindow::UpdateDiagPaneButtonsUi(bool canSideBySide) {
+    m_diagCanSideBySide = canSideBySide;
+    if (BtnDiagSplitOrientation()) {
+        const bool showToggle = !m_diagDetailExpanded && canSideBySide;
+        BtnDiagSplitOrientation().Visibility(showToggle ? Visibility::Visible : Visibility::Collapsed);
+        if (m_diagSideBySide) {
+            SetIconTextButtonLabel(
+                BtnDiagSplitOrientation(), L"\uE90E",
+                i18n::Tr("gui.diag.btn_layout_stack"),
+                i18n::Tr("gui.diag.tip_layout_stack"));
+        } else {
+            SetIconTextButtonLabel(
+                BtnDiagSplitOrientation(), L"\uE90D",
+                i18n::Tr("gui.diag.btn_layout_side"),
+                i18n::Tr("gui.diag.tip_layout_side"));
+        }
+    }
+    if (BtnDiagDetailExpand()) {
+        if (m_diagDetailExpanded) {
+            SetIconTextButtonLabel(
+                BtnDiagDetailExpand(), L"\uE73F",
+                i18n::Tr("gui.diag.btn_restore"),
+                i18n::Tr("gui.diag.tip_restore"));
+        } else {
+            SetIconTextButtonLabel(
+                BtnDiagDetailExpand(), L"\uE740",
+                i18n::Tr("gui.diag.btn_expand"),
+                i18n::Tr("gui.diag.tip_expand"));
+        }
+    }
+}
+
+void MainWindow::ApplyDiagSplitLayout() {
+    if (!DiagSplitGrid() || !DiagListCard() || !DiagSplitter() || !DiagDetailCard()) return;
+
+    const double w = DiagSplitGrid().ActualWidth();
+    const double h = DiagSplitGrid().ActualHeight();
+    const DiagSplitLayout lay = ComputeDiagSplitLayout(
+        w, h, m_diagSideBySide, m_diagDetailExpanded, m_diagDetailRatio);
+
+    m_diagEffectiveSideBySide = lay.effectiveSideBySide;
+    DiagSplitter().IsSideBySide(lay.effectiveSideBySide);
+
+    const GridLength starLen{ 1.0, GridUnitType::Star };
+    const GridLength zeroLen{ 0.0, GridUnitType::Pixel };
+
+    if (lay.detailExpanded) {
+        DiagListCard().Visibility(Visibility::Collapsed);
+        DiagSplitter().Visibility(Visibility::Collapsed);
+        DiagDetailCard().Visibility(Visibility::Visible);
+
+        DiagRowList().Height(zeroLen);
+        DiagRowSplit().Height(zeroLen);
+        DiagRowDetail().Height(starLen);
+        DiagColList().Width(starLen);
+        DiagColSplit().Width(zeroLen);
+        DiagColDetail().Width(zeroLen);
+
+        Grid::SetRow(DiagListCard(), 0);   Grid::SetColumn(DiagListCard(), 0);
+        Grid::SetRow(DiagSplitter(), 1);   Grid::SetColumn(DiagSplitter(), 0);
+        Grid::SetRow(DiagDetailCard(), 2); Grid::SetColumn(DiagDetailCard(), 0);
+    } else if (lay.effectiveSideBySide) {
+        DiagListCard().Visibility(Visibility::Visible);
+        DiagSplitter().Visibility(Visibility::Visible);
+        DiagDetailCard().Visibility(Visibility::Visible);
+
+        DiagRowList().Height(starLen);
+        DiagRowSplit().Height(zeroLen);
+        DiagRowDetail().Height(zeroLen);
+        DiagColList().Width(starLen);
+        DiagColSplit().Width(GridLength{ lay.splitterExtent, GridUnitType::Pixel });
+        DiagColDetail().Width(GridLength{ lay.detailExtent, GridUnitType::Pixel });
+
+        Grid::SetRow(DiagListCard(), 0);   Grid::SetColumn(DiagListCard(), 0);
+        Grid::SetRow(DiagSplitter(), 0);   Grid::SetColumn(DiagSplitter(), 1);
+        Grid::SetRow(DiagDetailCard(), 0); Grid::SetColumn(DiagDetailCard(), 2);
+    } else {
+        DiagListCard().Visibility(Visibility::Visible);
+        DiagSplitter().Visibility(Visibility::Visible);
+        DiagDetailCard().Visibility(Visibility::Visible);
+
+        const double detailH = (h > kDiagSplitterThickness + 1.0 && lay.detailExtent > 0.0)
+            ? lay.detailExtent
+            : 240.0;
+        DiagRowList().Height(starLen);
+        DiagRowSplit().Height(GridLength{ kDiagSplitterThickness, GridUnitType::Pixel });
+        DiagRowDetail().Height(GridLength{ detailH, GridUnitType::Pixel });
+        DiagColList().Width(starLen);
+        DiagColSplit().Width(zeroLen);
+        DiagColDetail().Width(zeroLen);
+
+        Grid::SetRow(DiagListCard(), 0);   Grid::SetColumn(DiagListCard(), 0);
+        Grid::SetRow(DiagSplitter(), 1);   Grid::SetColumn(DiagSplitter(), 0);
+        Grid::SetRow(DiagDetailCard(), 2); Grid::SetColumn(DiagDetailCard(), 0);
+    }
+
+    UpdateDiagSplitterVisual();
+    UpdateDiagPaneButtonsUi(lay.canSideBySide);
+}
+
+void MainWindow::FinishDiagSplitterDrag(bool persist) {
+    if (!m_diagSplitterDragging) return;
+    m_diagSplitterDragging = false;
+    m_diagDragPointerId    = 0;
+    if (DiagSplitter()) {
+        DiagSplitter().ReleasePointerCaptures();
+    }
+    UpdateDiagSplitterVisual();
+    if (persist) {
+        ActionChangeDiagPaneLayout(static_cast<float>(m_diagDetailRatio), m_diagSideBySide);
+    }
+}
+
+void MainWindow::OnDiagSplitGridSizeChanged(IInspectable const&, SizeChangedEventArgs const&) {
+    ApplyDiagSplitLayout();
+}
+
+void MainWindow::OnDiagSplitterPointerEntered(IInspectable const&, PointerRoutedEventArgs const&) {
+    m_diagSplitterHovered = true;
+    UpdateDiagSplitterVisual();
+}
+
+void MainWindow::OnDiagSplitterPointerExited(IInspectable const&, PointerRoutedEventArgs const&) {
+    m_diagSplitterHovered = false;
+    UpdateDiagSplitterVisual();
+}
+
+void MainWindow::OnDiagSplitterPointerPressed(IInspectable const&, PointerRoutedEventArgs const& args) {
+    if (!DiagSplitGrid() || !DiagSplitter() || !DiagDetailCard() || m_diagDetailExpanded) return;
+
+    auto pt = args.GetCurrentPoint(DiagSplitGrid());
+    if (args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse &&
+        !pt.Properties().IsLeftButtonPressed()) {
+        return;
+    }
+
+    m_diagDragStartCoord    = m_diagEffectiveSideBySide ? pt.Position().X : pt.Position().Y;
+    m_diagDragStartDetailPx = m_diagEffectiveSideBySide ? DiagDetailCard().ActualWidth() : DiagDetailCard().ActualHeight();
+    m_diagSplitterDragging  = DiagSplitter().CapturePointer(args.Pointer());
+    if (m_diagSplitterDragging) {
+        m_diagDragPointerId = args.Pointer().PointerId();
+        args.Handled(true);
+    }
+    UpdateDiagSplitterVisual();
+}
+
+void MainWindow::OnDiagSplitterPointerMoved(IInspectable const&, PointerRoutedEventArgs const& args) {
+    if (!m_diagSplitterDragging || args.Pointer().PointerId() != m_diagDragPointerId) return;
+    if (!DiagSplitGrid()) return;
+
+    auto pt = args.GetCurrentPoint(DiagSplitGrid());
+    const double curCoord        = m_diagEffectiveSideBySide ? pt.Position().X : pt.Position().Y;
+    const double containerExtent = m_diagEffectiveSideBySide ? DiagSplitGrid().ActualWidth() : DiagSplitGrid().ActualHeight();
+
+    m_diagDetailRatio = ComputeDiagRatioFromDrag(
+        m_diagDragStartDetailPx,
+        curCoord - m_diagDragStartCoord,
+        containerExtent,
+        m_diagEffectiveSideBySide);
+    ApplyDiagSplitLayout();
+    args.Handled(true);
+}
+
+void MainWindow::OnDiagSplitterPointerReleased(IInspectable const&, PointerRoutedEventArgs const& args) {
+    if (!m_diagSplitterDragging || args.Pointer().PointerId() != m_diagDragPointerId) return;
+    FinishDiagSplitterDrag(/*persist=*/true);
+    args.Handled(true);
+}
+
+void MainWindow::OnDiagSplitterPointerCaptureLost(IInspectable const&, PointerRoutedEventArgs const&) {
+    FinishDiagSplitterDrag(/*persist=*/true);
+}
+
+void MainWindow::OnDiagSplitterDoubleTapped(IInspectable const&, DoubleTappedRoutedEventArgs const& args) {
+    if (m_diagDetailExpanded) return;
+    FinishDiagSplitterDrag(/*persist=*/false);
+    m_diagDetailRatio = kDiagDefaultDetailRatio;
+    ApplyDiagSplitLayout();
+    ActionChangeDiagPaneLayout(static_cast<float>(m_diagDetailRatio), m_diagSideBySide);
+    args.Handled(true);
+}
+
+void MainWindow::OnDiagSplitOrientationClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_diagDetailExpanded) return;
+    FinishDiagSplitterDrag(/*persist=*/false);
+    m_diagSideBySide = !m_diagSideBySide;
+    ApplyDiagSplitLayout();
+    ActionChangeDiagPaneLayout(static_cast<float>(m_diagDetailRatio), m_diagSideBySide);
+}
+
+void MainWindow::OnDiagDetailExpandClick(IInspectable const&, RoutedEventArgs const&) {
+    FinishDiagSplitterDrag(/*persist=*/false);
+    m_diagDetailExpanded = !m_diagDetailExpanded;
+    ApplyDiagSplitLayout();
 }
 
 // ============================================================================

@@ -22,7 +22,7 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
     <ResolveNuGetPackages>false</ResolveNuGetPackages>
-    <SaeotFullVersion Condition="'$(SaeotFullVersion)' == ''">2.3.5</SaeotFullVersion>
+    <SaeotFullVersion Condition="'$(SaeotFullVersion)' == ''">2.3.6</SaeotFullVersion>
     <SaeotBuildChannel Condition="'$(SaeotBuildChannel)' == ''">release</SaeotBuildChannel>
     <SaeotIsBetaBuild Condition="'$(SaeotIsBetaBuild)' == ''">0</SaeotIsBetaBuild>
   </PropertyGroup>
@@ -134,6 +134,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="TrayBackend.h" />
     <ClInclude Include="WrapPanel.h" />
+    <ClInclude Include="SplitHandle.h" />
     <ClInclude Include="FontSuggestionItem.h" />
     <ClInclude Include="App.xaml.h"><DependentUpon>App.xaml</DependentUpon></ClInclude>
     <ClInclude Include="MainWindow.xaml.h"><DependentUpon>MainWindow.xaml</DependentUpon></ClInclude>
@@ -151,6 +152,7 @@
     <ClCompile Include="winmain.cpp" />
     <ClCompile Include="TrayBackend.cpp" />
     <ClCompile Include="WrapPanel.cpp" />
+    <ClCompile Include="SplitHandle.cpp" />
     <ClCompile Include="FontSuggestionItem.cpp" />
     <ClCompile Include="App.xaml.cpp"><DependentUpon>App.xaml</DependentUpon></ClCompile>
     <ClCompile Include="MainWindow.xaml.cpp"><DependentUpon>MainWindow.xaml</DependentUpon></ClCompile>
@@ -160,6 +162,7 @@
 
   <ItemGroup>
     <Midl Include="WrapPanel.idl"><SubType>Code</SubType></Midl>
+    <Midl Include="SplitHandle.idl"><SubType>Code</SubType></Midl>
     <Midl Include="FontSuggestionItem.idl"><SubType>Code</SubType></Midl>
     <Midl Include="MainWindow.idl"><SubType>Code</SubType><DependentUpon>MainWindow.xaml</DependentUpon></Midl>
     <Midl Include="SetupWindow.idl"><SubType>Code</SubType><DependentUpon>SetupWindow.xaml</DependentUpon></Midl>

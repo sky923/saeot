@@ -2035,6 +2035,12 @@ void ActionChangeTraceLog(bool enabled) {
     }
 }
 
+void ActionChangeDiagPaneLayout(float detailRatio, bool sideBySide) {
+    g_be.generalSettings.diagDetailRatio = detailRatio;
+    g_be.generalSettings.diagSideBySide  = sideBySide;
+    SaveDiagPaneLayoutToIni(detailRatio, sideBySide);
+}
+
 void ActionChangeUpdateChannel(SaeotUpdateChannel channel, bool triggerAsyncCheck) {
     g_be.generalSettings.updateChannel = channel;
     SaveUpdateChannelToIni(channel);

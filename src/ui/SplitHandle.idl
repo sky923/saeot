@@ -1,0 +1,9 @@
+namespace SaeotWinUI
+{
+    [default_interface]
+    runtimeclass SplitHandle : Microsoft.UI.Xaml.Controls.Grid
+    {
+        SplitHandle();
+        Boolean IsSideBySide;
+    }
+}

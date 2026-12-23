@@ -24,6 +24,7 @@
 #include "../src/common/saeot_tray_icon.h"
 #include "../src/common/saeot_i18n.h"
 #include "../src/common/saeot_diag.h"
+#include "../src/common/saeot_diag_layout.h"
 #include "../src/common/saeot_updater.h"
 #include "../src/common/saeot_task_broker.h"
 #include "../src/setup/setup_core.h"
@@ -304,6 +305,8 @@ static void TestPersistenceResetAndI18n() {
     genSave.uiTheme           = L"dark";
     genSave.chromiumBoostMode = kChromiumBoostAll;
     genSave.updateChannel     = kUpdateChannelBeta;
+    genSave.diagDetailRatio   = 0.67f;
+    genSave.diagSideBySide    = true;
 
     SaeotConfig loaded{};
     SaeotGeneralSettings genLoad{};
@@ -325,6 +328,8 @@ static void TestPersistenceResetAndI18n() {
         genLoad.uiTheme == L"dark" &&
         genLoad.chromiumBoostMode == kChromiumBoostAll &&
         genLoad.updateChannel == kUpdateChannelBeta &&
+        std::fabs(genLoad.diagDetailRatio - 0.67f) < 0.01f &&
+        genLoad.diagSideBySide == true &&
         loadedExcl.size() == 1 && loadedExcl[0] == L"sample_app.exe";
     DeleteFileW(tmpIni.c_str());
 
@@ -3377,6 +3382,62 @@ static void TestDiagnosticLogging() {
         wcsncpy_s(s->lastDiagProcess, savedProc, _TRUNCATE);
         wcsncpy_s(s->lastDiagEvent,   savedEvt,  _TRUNCATE);
         wcsncpy_s(s->lastDiagSummary, savedSum,  _TRUNCATE);
+    }
+
+    // 7. Diagnostic log explanation pane resizable split-view layout math & edge-case clamping
+    {
+        // (a) Default stacked layout on typical 900x600 split area: detail grows well beyond legacy 132px!
+        const DiagSplitLayout defStacked = ComputeDiagSplitLayout(900.0, 600.0, false, false, kDiagDefaultDetailRatio);
+        const bool defOk =
+            defStacked.canSideBySide &&
+            !defStacked.effectiveSideBySide &&
+            !defStacked.detailExpanded &&
+            defStacked.splitterExtent == kDiagSplitterThickness &&
+            defStacked.detailExtent >= 240.0 &&
+            defStacked.listExtent >= kDiagMinListExtentVertical &&
+            std::fabs((defStacked.listExtent + defStacked.splitterExtent + defStacked.detailExtent) - 600.0) < 0.01;
+
+        // (b) Dragging splitter UP (negative delta) enlarges detail pane; dragging DOWN shrinks & clamps safely
+        const double ratioDragUp = ComputeDiagRatioFromDrag(defStacked.detailExtent, -220.0, 600.0, false);
+        const DiagSplitLayout draggedBig = ComputeDiagSplitLayout(900.0, 600.0, false, false, ratioDragUp);
+        const double ratioDragDown = ComputeDiagRatioFromDrag(defStacked.detailExtent, +500.0, 600.0, false);
+        const DiagSplitLayout draggedSmall = ComputeDiagSplitLayout(900.0, 600.0, false, false, ratioDragDown);
+        const bool dragOk =
+            draggedBig.detailExtent > 440.0 &&
+            draggedBig.listExtent >= kDiagMinListExtentVertical &&
+            draggedSmall.detailExtent >= kDiagMinDetailExtentVertical &&
+            draggedSmall.detailExtent <= kDiagMinDetailExtentVertical + 1.0 &&
+            std::fabs((draggedBig.listExtent + draggedBig.splitterExtent + draggedBig.detailExtent) - 600.0) < 0.01;
+
+        // (c) Side-by-side mode activates on wide windows (>= 760dp) and gracefully falls back on narrow windows
+        const DiagSplitLayout wideSide = ComputeDiagSplitLayout(1100.0, 600.0, true, false, 0.55);
+        const DiagSplitLayout narrowFallback = ComputeDiagSplitLayout(640.0, 600.0, true, false, 0.55);
+        const double sideDragLeft = ComputeDiagRatioFromDrag(wideSide.detailExtent, -200.0, 1100.0, true);
+        const DiagSplitLayout wideSideDragged = ComputeDiagSplitLayout(1100.0, 600.0, true, false, sideDragLeft);
+        const bool sideOk =
+            wideSide.canSideBySide && wideSide.effectiveSideBySide &&
+            wideSide.detailExtent >= 580.0 && wideSide.listExtent >= kDiagMinListExtentHorizontal &&
+            std::fabs((wideSide.listExtent + wideSide.splitterExtent + wideSide.detailExtent) - 1100.0) < 0.01 &&
+            !narrowFallback.canSideBySide && !narrowFallback.effectiveSideBySide &&
+            wideSideDragged.detailExtent > wideSide.detailExtent &&
+            wideSideDragged.listExtent >= kDiagMinListExtentHorizontal;
+
+        // (d) Full-expand mode collapses list + splitter & preserves desired ratio; tiny/NaN inputs never overflow
+        const DiagSplitLayout expanded = ComputeDiagSplitLayout(900.0, 600.0, true, true, 0.68);
+        const DiagSplitLayout tiny = ComputeDiagSplitLayout(320.0, 140.0, false, false, 0.50);
+        const double nanNorm = NormalizeDiagDetailRatio(std::numeric_limits<double>::quiet_NaN());
+        const double nudgedUp = NudgeDiagDetailRatio(0.44, +48.0, 600.0, false);
+        const bool edgeOk =
+            expanded.detailExpanded && !expanded.effectiveSideBySide &&
+            expanded.listExtent == 0.0 && expanded.splitterExtent == 0.0 &&
+            expanded.detailExtent == 600.0 && std::fabs(expanded.clampedRatio - 0.68) < 1e-6 &&
+            tiny.listExtent >= 0.0 && tiny.detailExtent >= 0.0 &&
+            std::fabs((tiny.listExtent + tiny.splitterExtent + tiny.detailExtent) - 140.0) < 0.01 &&
+            std::fabs(nanNorm - kDiagDefaultDetailRatio) < 1e-6 &&
+            nudgedUp > 0.44;
+
+        CHECK(defOk && dragOk && sideOk && edgeOk,
+              "Diagnostic explanation pane split-view math (drag resize, side-by-side fallback, expand & clamp)");
     }
 }
 
