@@ -9895,6 +9895,247 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
               "ConhostLayoutTracker keeps caret, multi-color runs, selections, IME pos, scroll & BitBlt zero-drift on consecutive composite emojis");
     }
 
+    // 6d. Conhost atomic compound-emoji caret movement & deletion (Left/Right/Backspace/Delete)
+    //     across cmd.exe (codepoint), Windows PowerShell 5.1 (EA=A cursor drift), pwsh 7 (UTF-16),
+    //     consecutive emojis, mid-frame FillRect races, grapheme-aware & read-only TUI safety.
+    {
+        using saeot::hook::BuildConhostEmojiCluster;
+        using saeot::hook::ConhostCompactSpan;
+        using saeot::hook::ConhostEditKey;
+        using saeot::hook::ConhostEmojiCluster;
+        using saeot::hook::ConhostLayoutTracker;
+
+        constexpr uintptr_t kDc   = 0x2002u;
+        constexpr uintptr_t kHwnd = 0x9001u;
+        constexpr int kW = 11;
+        constexpr int kH = 24;
+
+        // 1) Cluster builder metadata across all emoji categories
+        const wchar_t kFamily[]    = L"\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466"; // 7 cp, 11 u16
+        const int     kFamilyDx[]  = { 2*kW, 0, kW, 2*kW, 0, kW, 2*kW, 0, kW, 2*kW, 0 };
+        const auto clFamily = BuildConhostEmojiCluster(kFamily, 0, 11, kFamilyDx, 0, kW);
+
+        const wchar_t kHeartVs16[]   = L"\u2764\uFE0F"; // 2 cp, 2 u16, 2 EA=A BMP
+        const int     kHeartVs16Dx[] = { kW, kW };
+        const auto clHeart = BuildConhostEmojiCluster(kHeartVs16, 0, 2, kHeartVs16Dx, 0, kW);
+
+        const wchar_t kKeycap1[]   = L"1\uFE0F\u20E3"; // 3 cp, 3 u16, 1 EA=A BMP (U+FE0F)
+        const int     kKeycap1Dx[] = { kW, kW, kW };
+        const auto clKeycap = BuildConhostEmojiCluster(kKeycap1, 0, 3, kKeycap1Dx, 0, kW);
+
+        const wchar_t kHeartFire[]   = L"\u2764\uFE0F\u200D\U0001F525"; // 4 cp, 5 u16, 2 EA=A BMP
+        const int     kHeartFireDx[] = { kW, kW, kW, 2*kW, 0 };
+        const auto clHeartFire = BuildConhostEmojiCluster(kHeartFire, 0, 5, kHeartFireDx, 0, kW);
+
+        const wchar_t kGrin[]   = L"\U0001F600"; // 1 cp, 2 u16
+        const int     kGrinDx[] = { 2*kW, 0 };
+        const auto clGrin = BuildConhostEmojiCluster(kGrin, 0, 2, kGrinDx, 0, kW);
+
+        const bool buildOk =
+            clFamily.codepoints == 7u && clFamily.utf16Units == 11u && clFamily.LogicalWidth() == 11*kW && clFamily.ambigBmpCount == 0u &&
+            clHeart.codepoints == 2u && clHeart.utf16Units == 2u && clHeart.ambigBmpCount == 2u && clHeart.cpAmbigBmpMask == 0x3u &&
+            clKeycap.codepoints == 3u && clKeycap.utf16Units == 3u && clKeycap.ambigBmpCount == 1u && clKeycap.cpAmbigBmpMask == 0x2u &&
+            clHeartFire.codepoints == 4u && clHeartFire.utf16Units == 5u && clHeartFire.ambigBmpCount == 2u && clHeartFire.cpAmbigBmpMask == 0x3u &&
+            clGrin.codepoints == 1u && clGrin.utf16Units == 2u && clGrin.LogicalWidth() == 2*kW && clGrin.ambigBmpCount == 0u;
+
+        // Helper to paint "A" + family + "B" on row 0 at logical X = 0
+        auto buildRowAFamilyB = [&](ConhostLayoutTracker& tr, std::wstring& txt, std::vector<int>& dx) {
+            txt = L"A";
+            txt.append(kFamily, 11);
+            txt.push_back(L'B');
+            dx = { kW, 2*kW, 0, kW, 2*kW, 0, kW, 2*kW, 0, kW, 2*kW, 0, kW };
+            std::vector<ConhostCompactSpan> sp = { ConhostCompactSpan{ kW, 12*kW, 2*kW } };
+            auto cl = BuildConhostEmojiCluster(txt.c_str(), 1, 12, dx.data(), kW, kW);
+            std::vector<ConhostEmojiCluster> cls = { cl };
+            tr.OnTextRun(kDc, 0, kW, kH, 0, 13*kW, sp, &cls, txt.c_str(), txt.size(), dx.data(), 0x0C0C0Cu);
+        };
+
+        // 2) cmd.exe codepoint mode on 👨‍👩‍👧‍👦: Left / Right / Backspace / Delete -> exact 6 extra steps
+        bool cmdOk = false;
+        {
+            ConhostLayoutTracker tr;
+            std::wstring txt; std::vector<int> dx;
+            buildRowAFamilyB(tr, txt, dx);
+            tr.TransformInvertRect(kDc, 12*kW, 18, 13*kW, kH); // caret right after family (before 'B')
+
+            const bool startL = tr.OnUserKeyDown(kHwnd, ConhostEditKey::Left, 100);
+            // Step 1 in cmd.exe moves left by 1 codepoint (2 cells -> 10*kW)
+            tr.TransformInvertRect(kDc, 10*kW, 18, 12*kW, kH);
+            const auto decL = tr.OnFrameCommitted(kDc, 116, 0);
+            // Finish landing at 1*kW
+            tr.TransformInvertRect(kDc, 1*kW, 18, 2*kW, kH);
+            const auto finL = tr.OnFrameCommitted(kDc, 132, 0);
+
+            // Right from 1*kW: Step 1 moves right by 1 codepoint (2 cells -> 3*kW)
+            const bool startR = tr.OnUserKeyDown(kHwnd, ConhostEditKey::Right, 200);
+            tr.TransformInvertRect(kDc, 3*kW, 18, 4*kW, kH);
+            const auto decR = tr.OnFrameCommitted(kDc, 216, 0);
+            tr.TransformInvertRect(kDc, 12*kW, 18, 13*kW, kH);
+            const auto finR = tr.OnFrameCommitted(kDc, 232, 0);
+
+            // Backspace from 12*kW: Step 1 deletes last codepoint (caret 10*kW) -> 6 extra BS
+            const bool startB = tr.OnUserKeyDown(kHwnd, ConhostEditKey::Back, 300);
+            tr.TransformInvertRect(kDc, 10*kW, 18, 11*kW, kH);
+            const auto decB = tr.OnFrameCommitted(kDc, 316, 0);
+            tr.TransformInvertRect(kDc, 1*kW, 18, 2*kW, kH);
+            const auto finB = tr.OnFrameCommitted(kDc, 332, 0);
+
+            // Delete from 1*kW: Step 1 shrinks row NonSpaceLogicalRight from 13*kW to 11*kW -> 6 extra DEL
+            buildRowAFamilyB(tr, txt, dx);
+            tr.TransformInvertRect(kDc, 1*kW, 18, 2*kW, kH);
+            const bool startD = tr.OnUserKeyDown(kHwnd, ConhostEditKey::Delete, 400);
+            std::wstring afterDel1 = L"A\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466B";
+            std::vector<int> afterDel1Dx = { kW, kW, 2*kW, 0, kW, 2*kW, 0, kW, 2*kW, 0, kW };
+            std::vector<ConhostCompactSpan> noSp;
+            tr.OnTextRun(kDc, 0, kW, kH, 0, 13*kW, noSp, nullptr, afterDel1.c_str(), afterDel1.size(), afterDel1Dx.data(), 0x0C0C0Cu);
+            const auto decD = tr.OnFrameCommitted(kDc, 416, 0);
+            const wchar_t abTxt[] = L"AB";
+            const int abDx[] = { kW, kW };
+            tr.OnTextRun(kDc, 0, kW, kH, 0, 13*kW, noSp, nullptr, abTxt, 2, abDx, 0x0C0C0Cu);
+            const auto finD = tr.OnFrameCommitted(kDc, 432, 0);
+
+            cmdOk = startL && decL.keyToPost == ConhostEditKey::Left && decL.countToPost == 6 && finL.countToPost == 0 &&
+                    startR && decR.keyToPost == ConhostEditKey::Right && decR.countToPost == 6 && finR.countToPost == 0 &&
+                    startB && decB.keyToPost == ConhostEditKey::Back && decB.countToPost == 6 && finB.countToPost == 0 &&
+                    startD && decD.keyToPost == ConhostEditKey::Delete && decD.countToPost == 6 && finD.countToPost == 0 &&
+                    !tr.HasActiveClusterOp();
+        }
+
+        // 3) pwsh 7 UTF-16 stepping mode: 😀 (1cp/2u16 -> +1), 👨‍👩‍👧‍👦 (7cp/11u16 -> +10), ❤️‍🔥 2-phase (+3 then +1)
+        bool pwshOk = false;
+        {
+            ConhostLayoutTracker tr;
+            // 3a) Single astral emoji 😀 (2 UTF-16 units)
+            const wchar_t grinRow[] = L"A\U0001F600B";
+            const int grinDx[] = { kW, 2*kW, 0, kW };
+            std::vector<ConhostCompactSpan> noSp;
+            std::vector<ConhostEmojiCluster> grinCls = { BuildConhostEmojiCluster(grinRow, 1, 3, grinDx, kW, kW) };
+            tr.OnTextRun(kDc, 0, kW, kH, 0, 4*kW, noSp, &grinCls, grinRow, 4, grinDx, 0x0C0C0Cu);
+            tr.TransformInvertRect(kDc, 3*kW, 18, 4*kW, kH);
+            const bool stGrin = tr.OnUserKeyDown(kHwnd, ConhostEditKey::Left, 100);
+            tr.TransformInvertRect(kDc, 2*kW, 18, 4*kW, kH); // mid-surrogate!
+            const auto decGrin = tr.OnFrameCommitted(kDc, 116, 0);
+            tr.TransformInvertRect(kDc, 1*kW, 18, 3*kW, kH);
+            const auto finGrin = tr.OnFrameCommitted(kDc, 132, 0);
+
+            // 3b) Family4 in pwsh 7: Step 1 lands mid-surrogate at 11*kW -> exact 10 extra Lefts!
+            std::wstring famTxt; std::vector<int> famDx;
+            buildRowAFamilyB(tr, famTxt, famDx);
+            tr.TransformInvertRect(kDc, 12*kW, 18, 13*kW, kH);
+            const bool stFam = tr.OnUserKeyDown(kHwnd, ConhostEditKey::Left, 200);
+            tr.TransformInvertRect(kDc, 11*kW, 18, 12*kW, kH); // mid-surrogate of last 👦
+            const auto decFam = tr.OnFrameCommitted(kDc, 216, 0);
+            tr.TransformInvertRect(kDc, 1*kW, 18, 2*kW, kH);
+            const auto finFam = tr.OnFrameCommitted(kDc, 232, 0);
+
+            // 3c) 2-phase Right on ❤️‍🔥 (BMP head ❤ + FE0F + ZWJ + astral tail 🔥):
+            //     Step 1 crosses BMP ❤ -> safe minimum +3; after +3 lands mid-surrogate of 🔥 -> Phase 2 sends +1!
+            const wchar_t hfRow[] = L"A\u2764\uFE0F\u200D\U0001F525B";
+            const int hfDx[] = { kW, kW, kW, kW, 2*kW, 0, kW };
+            std::vector<ConhostCompactSpan> hfSp = { ConhostCompactSpan{ kW, 6*kW, 2*kW } };
+            std::vector<ConhostEmojiCluster> hfCls = { BuildConhostEmojiCluster(hfRow, 1, 6, hfDx, kW, kW) };
+            tr.OnTextRun(kDc, 0, kW, kH, 0, 7*kW, hfSp, &hfCls, hfRow, 7, hfDx, 0x0C0C0Cu);
+            tr.TransformInvertRect(kDc, 1*kW, 18, 2*kW, kH);
+            const bool stHf = tr.OnUserKeyDown(kHwnd, ConhostEditKey::Right, 300);
+            tr.TransformInvertRect(kDc, 2*kW, 18, 3*kW, kH); // crossed ❤ (1 BMP cp)
+            const auto decHf1 = tr.OnFrameCommitted(kDc, 316, 0); // Phase 1: +3
+            tr.TransformInvertRect(kDc, 5*kW, 18, 6*kW, kH); // crossed FE0F + ZWJ + high surrogate of 🔥
+            const auto decHf2 = tr.OnFrameCommitted(kDc, 332, 0); // Phase 2: +1
+            tr.TransformInvertRect(kDc, 6*kW, 18, 7*kW, kH); // exact end before 'B'
+            const auto finHf = tr.OnFrameCommitted(kDc, 348, 0);
+
+            pwshOk = stGrin && decGrin.countToPost == 1 && finGrin.countToPost == 0 &&
+                     stFam && decFam.countToPost == 10 && finFam.countToPost == 0 &&
+                     stHf && decHf1.countToPost == 3 && decHf2.countToPost == 1 && finHf.countToPost == 0 &&
+                     !tr.HasActiveClusterOp();
+        }
+
+        // 4) Windows PowerShell 5.1 EA=A BMP cursor drift calibration (❤️) & trailing-space immunity in cmd.exe
+        bool ps51AndSpacesOk = false;
+        {
+            // 4a) PowerShell 5.1: "A❤️B" has NonSpaceLogicalRight == 4*kW, caret arrives at 6*kW (+2*kW == 2 EA=A BMP)
+            ConhostLayoutTracker trPs;
+            const wchar_t hRow[] = L"A\u2764\uFE0FB";
+            const int hDx[] = { kW, kW, kW, kW };
+            std::vector<ConhostCompactSpan> noSp;
+            std::vector<ConhostEmojiCluster> hCls = { BuildConhostEmojiCluster(hRow, 1, 3, hDx, kW, kW) };
+            trPs.OnTextRun(kDc, 0, kW, kH, 0, 10*kW, noSp, &hCls, hRow, 4, hDx, 0x0C0C0Cu);
+            trPs.TransformInvertRect(kDc, 6*kW, 18, 7*kW, kH); // Calibrates shellDoublesAmbigBmp = true!
+            trPs.TransformInvertRect(kDc, 5*kW, 18, 6*kW, kH); // After Left past 'B' (cursor at 5*kW == cl.cursorEnd!)
+            const bool psStartL = trPs.OnUserKeyDown(kHwnd, ConhostEditKey::Left, 100);
+            trPs.TransformInvertRect(kDc, 3*kW, 18, 4*kW, kH); // Step 1 across FE0F (2 cursor cols -> 3*kW)
+            const auto psDecL = trPs.OnFrameCommitted(kDc, 116, 0); // Must send +1!
+
+            // 4b) cmd.exe with trailing spaces "A❤️  ": NonSpaceLogicalRight == 3*kW, initial caret at 3*kW,
+            //     then user types 2 spaces (NonSpaceLogicalRight unchanged -> caret at 5*kW must NOT trigger ❤️!)
+            ConhostLayoutTracker trCmd;
+            const wchar_t hOnly[] = L"A\u2764\uFE0F";
+            const int hOnlyDx[] = { kW, kW, kW };
+            std::vector<ConhostEmojiCluster> hOnlyCls = { BuildConhostEmojiCluster(hOnly, 1, 3, hOnlyDx, kW, kW) };
+            trCmd.OnTextRun(kDc, 0, kW, kH, 0, 10*kW, noSp, &hOnlyCls, hOnly, 3, hOnlyDx, 0x0C0C0Cu);
+            trCmd.TransformInvertRect(kDc, 3*kW, 18, 4*kW, kH); // diff == 0 -> shellDoublesAmbigBmp = false
+            // Now simulate blink/space repaint with 2 trailing spaces
+            trCmd.TransformOpaqueFillRect(kDc, 0, 0, 10*kW, kH, 0x0C0C0Cu);
+            const wchar_t hSp[] = L"A\u2764\uFE0F  ";
+            const int hSpDx[] = { kW, kW, kW, kW, kW };
+            trCmd.OnTextRun(kDc, 0, kW, kH, 0, 10*kW, noSp, &hOnlyCls, hSp, 5, hSpDx, 0x0C0C0Cu);
+            trCmd.TransformInvertRect(kDc, 5*kW, 18, 6*kW, kH); // Caret after 2 trailing spaces
+            trCmd.FlushPendingClears(kDc);
+            const bool spaceNoFalseTrigger = !trCmd.OnUserKeyDown(kHwnd, ConhostEditKey::Back, 200);
+
+            ps51AndSpacesOk = psStartL && psDecL.keyToPost == ConhostEditKey::Left && psDecL.countToPost == 1 &&
+                              spaceNoFalseTrigger;
+        }
+
+        // 5) Mid-frame FillRect -> OnUserKeyDown race immunity, consecutive clusters, grapheme-aware & read-only TUI safety
+        bool safetyOk = false;
+        {
+            ConhostLayoutTracker tr;
+            std::wstring txt; std::vector<int> dx;
+            buildRowAFamilyB(tr, txt, dx);
+            tr.TransformInvertRect(kDc, 12*kW, 18, 13*kW, kH);
+
+            // 5a) Blink-off FillRect clears row 0 mid-frame BEFORE ScriptStringOut redraws it:
+            //     caret & clusters MUST stay intact so OnUserKeyDown NEVER drops the keystroke!
+            tr.TransformOpaqueFillRect(kDc, 0, 0, 80*kW, kH, 0x0C0C0Cu);
+            const bool midFrameHit = tr.OnUserKeyDown(kHwnd, ConhostEditKey::Left, 100);
+            // 5b) Grapheme-aware app jumps directly to 1*kW in 1 step -> 0 extra keys!
+            tr.TransformInvertRect(kDc, 1*kW, 18, 2*kW, kH);
+            const auto decGrapheme = tr.OnFrameCommitted(kDc, 116, 0);
+
+            // 5c) Read-only TUI (caret never moves on Left) -> cancels cleanly after 90ms with 0 extra keys!
+            buildRowAFamilyB(tr, txt, dx);
+            tr.TransformInvertRect(kDc, 12*kW, 18, 13*kW, kH);
+            const bool startTui = tr.OnUserKeyDown(kHwnd, ConhostEditKey::Left, 200);
+            const auto decTui1 = tr.OnFrameCommitted(kDc, 220, 0); // waiting
+            const auto decTui2 = tr.OnFrameCommitted(kDc, 310, 0); // >= 90ms timeout -> abort!
+            const bool tuiAbortedCleanly = !tr.HasActiveClusterOp();
+
+            // 5d) Genuine blank-row clear with NO text redrawn is flushed on BitBlt!
+            tr.TransformOpaqueFillRect(kDc, 0, 0, 80*kW, kH, 0x0C0C0Cu);
+            const bool pendingBeforeBlit = tr.HasPendingClears();
+            tr.FlushPendingClears(kDc);
+            const bool flushedAfterBlit = !tr.HasPendingClears() && !tr.HasAnyEmojiClusters();
+
+            // 5e) Partial interior nav repaint preserves cluster and requests row invalidation on completion!
+            buildRowAFamilyB(tr, txt, dx);
+            tr.TransformInvertRect(kDc, 12*kW, 18, 13*kW, kH);
+            tr.OnUserKeyDown(kHwnd, ConhostEditKey::Left, 400);
+            std::vector<ConhostCompactSpan> noSp;
+            tr.OnPlainTextRun(kDc, 0, 10*kW, 12*kW); // partial interior repaint inside [1*kW..12*kW)
+            tr.TransformInvertRect(kDc, 1*kW, 18, 2*kW, kH);
+            const auto finRefresh = tr.OnFrameCommitted(kDc, 420, 0);
+
+            safetyOk = midFrameHit && decGrapheme.countToPost == 0 &&
+                       startTui && decTui1.countToPost == 0 && decTui2.countToPost == 0 && tuiAbortedCleanly &&
+                       pendingBeforeBlit && flushedAfterBlit &&
+                       finRefresh.invalidateRow && tr.HasAnyEmojiClusters();
+        }
+
+        CHECK(buildOk && cmdOk && pwshOk && ps51AndSpacesOk && safetyOk,
+              "Conhost atomic compound-emoji caret & deletion handles cmd (codepoint), PS 5.1 (EA=A drift), pwsh 7 (UTF-16), mid-frame FillRect, grapheme-aware & read-only TUIs");
+    }
+
     // 7. Serialized ON/OFF toggle cross-thread/cross-process lock guard (kMutexToggleOpName)
     {
         ScopedNamedMutex togLock;

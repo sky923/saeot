@@ -19,7 +19,7 @@ constexpr wchar_t kServiceDisplayName[]  = L"saeot (새옷) macOS Font Rendering
 constexpr wchar_t kTrayWindowClass[]     = L"SaeotTrayControllerClass";
 constexpr wchar_t kDataDirSubpath[]      = L"saeot";
 #ifndef SAEOT_FULL_VERSION_W
-#define SAEOT_FULL_VERSION_W L"2.3.3"
+#define SAEOT_FULL_VERSION_W L"2.3.4"
 #endif
 #ifndef SAEOT_BUILD_CHANNEL_W
 #define SAEOT_BUILD_CHANNEL_W L"release"

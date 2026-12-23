@@ -81,6 +81,7 @@ using FnDeleteDC                   = BOOL(WINAPI*)(HDC);
 using FnFillRect                   = int(WINAPI*)(HDC, const RECT*, HBRUSH);
 using FnInvertRect                 = BOOL(WINAPI*)(HDC, const RECT*);
 using FnSetCaretPos                = BOOL(WINAPI*)(int, int);
+using FnDispatchMessageW           = LRESULT(WINAPI*)(const MSG*);
 
 static FnExtTextOutW         g_origExtTextOutW_Full      = nullptr;
 static FnExtTextOutA         g_origExtTextOutA_Full      = nullptr;
@@ -147,6 +148,7 @@ static FnDeleteDC                   g_origDeleteDC_Gdi               = nullptr;
 static FnFillRect                   g_origFillRect                   = nullptr;
 static FnInvertRect                 g_origInvertRect                 = nullptr;
 static FnSetCaretPos                g_origSetCaretPos                = nullptr;
+static FnDispatchMessageW           g_origDispatchMessageW           = nullptr;
 static thread_local int             t_drawThemeTextDepth             = 0;
 static thread_local bool            t_inCompositedThemeText          = false;
 static thread_local bool            t_inConhostCoordRemap            = false;
@@ -214,10 +216,143 @@ static void* g_targetDeleteDC_Gdi               = nullptr;
 static void* g_targetFillRect                   = nullptr;
 static void* g_targetInvertRect                 = nullptr;
 static void* g_targetSetCaretPos                = nullptr;
+static void* g_targetDispatchMessageW           = nullptr;
 
 static std::mutex           g_conhostLayoutMutex;
 static ConhostLayoutTracker g_conhostLayout;
 static std::atomic<bool>    g_conhostHasCompactedRows{ false };
+static std::atomic<bool>    g_conhostHasEmojiClusters{ false };
+static std::atomic<bool>    g_conhostHasActiveClusterOp{ false };
+static std::atomic<bool>    g_conhostHasPendingClears{ false };
+static std::atomic<int>     g_conhostSyntheticPending[5]{};
+
+static inline void SyncConhostAtomicFlagsLocked() noexcept {
+    g_conhostHasCompactedRows.store(g_conhostLayout.HasAnyCompactedRows(), std::memory_order_release);
+    g_conhostHasEmojiClusters.store(g_conhostLayout.HasAnyEmojiClusters(), std::memory_order_release);
+    g_conhostHasActiveClusterOp.store(g_conhostLayout.HasActiveClusterOp(), std::memory_order_release);
+    g_conhostHasPendingClears.store(g_conhostLayout.HasPendingClears(), std::memory_order_release);
+}
+
+static inline int TotalConhostSyntheticPending() noexcept {
+    int sum = 0;
+    for (size_t i = 1u; i < 5u; ++i) {
+        const int v = g_conhostSyntheticPending[i].load(std::memory_order_acquire);
+        if (v > 0) sum += v;
+    }
+    return sum;
+}
+
+static inline bool TryConsumeConhostSyntheticKey(ConhostEditKey key) noexcept {
+    const size_t slot = static_cast<size_t>(key);
+    if (slot == 0u || slot >= 5u) return false;
+    int cur = g_conhostSyntheticPending[slot].load(std::memory_order_acquire);
+    while (cur > 0) {
+        if (g_conhostSyntheticPending[slot].compare_exchange_weak(
+                cur, cur - 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void PostConhostSyntheticKeys(HWND hwnd, ConhostEditKey key, int count) noexcept {
+    if (!hwnd || count <= 0 || count > 32) return;
+    UINT vk = 0;
+    bool extended = false;
+    switch (key) {
+        case ConhostEditKey::Left:   vk = VK_LEFT;   extended = true;  break;
+        case ConhostEditKey::Right:  vk = VK_RIGHT;  extended = true;  break;
+        case ConhostEditKey::Back:   vk = VK_BACK;   extended = false; break;
+        case ConhostEditKey::Delete: vk = VK_DELETE; extended = true;  break;
+        default: return;
+    }
+    const size_t slot = static_cast<size_t>(key);
+    const UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+    const LPARAM lDown = static_cast<LPARAM>(1u | ((scan & 0xFFu) << 16) | (extended ? (1u << 24) : 0u));
+    const LPARAM lUp   = static_cast<LPARAM>(1u | ((scan & 0xFFu) << 16) | (extended ? (1u << 24) : 0u) | (1u << 30) | (1u << 31));
+
+    g_conhostSyntheticPending[slot].fetch_add(count, std::memory_order_acq_rel);
+    int failed = 0;
+    for (int i = 0; i < count; ++i) {
+        if (!PostMessageW(hwnd, WM_KEYDOWN, static_cast<WPARAM>(vk), lDown)) {
+            ++failed;
+        } else {
+            PostMessageW(hwnd, WM_KEYUP, static_cast<WPARAM>(vk), lUp);
+        }
+    }
+    if (failed > 0) {
+        int cur = g_conhostSyntheticPending[slot].load(std::memory_order_acquire);
+        while (cur > 0) {
+            const int next = (cur > failed) ? (cur - failed) : 0;
+            if (g_conhostSyntheticPending[slot].compare_exchange_weak(
+                    cur, next, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                break;
+            }
+        }
+    }
+}
+
+static inline bool QuickHasConhostEmojiCandidate(const WCHAR* s, int len) noexcept {
+    if (!s || len <= 1) return false;
+    for (int i = 0; i < len; ++i) {
+        const WCHAR w = s[i];
+        if (w == 0x200Du || w == 0x20E3u || w == 0xFE0Fu || (w >= 0xD800u && w <= 0xDBFFu)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool ScanConhostEmojiClusterAt(
+    const WCHAR* wStr,
+    size_t uLen,
+    size_t pos,
+    size_t& outEndPos,
+    bool& outShouldCompact,
+    bool& outIsKeycap,
+    bool& outIsRegionalPair) noexcept
+{
+    outEndPos         = pos;
+    outShouldCompact  = false;
+    outIsKeycap       = false;
+    outIsRegionalPair = false;
+    if (!wStr || pos >= uLen) return false;
+
+    EmojiClusterScan scan{};
+    if (ScanEmojiClusterUtf16(wStr, uLen, pos, scan) && scan.isMultiCodepoint && scan.endIndex > pos) {
+        outEndPos         = scan.endIndex;
+        outShouldCompact  = true;
+        outIsKeycap       = scan.isKeycap;
+        outIsRegionalPair = scan.isRegionalIndicatorPair;
+        return true;
+    }
+
+    // Decode single codepoint at pos
+    uint32_t cp0 = wStr[pos];
+    size_t u0 = 1u;
+    if (cp0 >= 0xD800u && cp0 <= 0xDBFFu && (pos + 1u) < uLen &&
+        wStr[pos + 1u] >= 0xDC00u && wStr[pos + 1u] <= 0xDFFFu) {
+        cp0 = 0x10000u + (((cp0 - 0xD800u) << 10) | (wStr[pos + 1u] - 0xDC00u));
+        u0 = 2u;
+    }
+
+    // Emoji / symbol + U+FE0F (Variation Selector-16, e.g. ❤️, ☀️, ☁️, ✈️, ✨):
+    // Takes 2 steps in cmd/powershell/pwsh and 4 cells in PowerShell 5.1!
+    if ((pos + u0) < uLen && wStr[pos + u0] == 0xFE0Fu && cp0 >= 0x21u) {
+        outEndPos        = pos + u0 + 1u;
+        outShouldCompact = true;
+        return true;
+    }
+
+    // Single-codepoint astral surrogate-pair emoji (e.g. 😀, 🚀, 🔥, 🫶):
+    // Takes 2 UTF-16 steps in pwsh 7 PSReadLine (1 step in cmd/powershell -> 0 extra keys).
+    if (u0 == 2u && IsEmojiCodepoint(cp0)) {
+        outEndPos        = pos + 2u;
+        outShouldCompact = false;
+        return true;
+    }
+    return false;
+}
 
 static inline bool IsConhostHookProcess() noexcept {
     static const bool s_isConhost = IsConsoleHostProcessName(GetCurrentProcessNameLower());
@@ -2673,62 +2808,109 @@ static BOOL WINAPI Dispatch_ExtTextOutW(
         !ReentrancyGuard::IsInsideHook() &&
         !t_inConhostCoordRemap &&
         state.IsGdiActive() &&
-        hdc &&
-        g_conhostHasCompactedRows.load(std::memory_order_acquire))
+        hdc)
     {
-        const uintptr_t dcKey = reinterpret_cast<uintptr_t>(hdc);
-        if (c > 0 && lpString != nullptr) {
-            int runLogicalRight = x + 1;
-            if (lprect && lprect->right > x) {
-                runLogicalRight = lprect->right;
-            } else if (lpDx && c <= 8192u) {
-                int sum = 0;
-                for (UINT i = 0; i < c; ++i) sum += lpDx[i];
-                if (sum > 0) runLogicalRight = x + sum;
-            }
-            bool allSpaces = false;
-            if ((options & ETO_GLYPH_INDEX) == 0 && c <= 512u) {
-                allSpaces = true;
-                for (UINT i = 0; i < c; ++i) {
-                    if (lpString[i] != L' ') {
-                        allSpaces = false;
-                        break;
+        const bool hasTracked =
+            g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
+            g_conhostHasActiveClusterOp.load(std::memory_order_acquire);
+        const bool hasPlainEmojiCand =
+            (c >= 2u && c <= 8192u && lpString != nullptr &&
+             (options & ETO_GLYPH_INDEX) == 0 &&
+             state.GetEffectiveConfig().enableColorEmoji != 0 &&
+             QuickHasConhostEmojiCandidate(lpString, static_cast<int>(c)));
+
+        if (hasTracked || hasPlainEmojiCand) {
+            const uintptr_t dcKey = reinterpret_cast<uintptr_t>(hdc);
+            const uint32_t bkCol = static_cast<uint32_t>(GetBkColor(hdc));
+            if (c > 0 && lpString != nullptr) {
+                int runLogicalRight = x + 1;
+                if (lprect && lprect->right > x) {
+                    runLogicalRight = lprect->right;
+                } else if (lpDx && c <= 8192u) {
+                    int sum = 0;
+                    for (UINT i = 0; i < c; ++i) sum += lpDx[i];
+                    if (sum > 0) runLogicalRight = x + sum;
+                }
+                bool allSpaces = false;
+                if ((options & ETO_GLYPH_INDEX) == 0 && c <= 512u) {
+                    allSpaces = true;
+                    for (UINT i = 0; i < c; ++i) {
+                        if (lpString[i] != L' ') {
+                            allSpaces = false;
+                            break;
+                        }
                     }
                 }
-            }
-            int shiftBefore = 0;
-            {
-                std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
-                shiftBefore = g_conhostLayout.OnPlainTextRun(dcKey, y, x, runLogicalRight);
-                g_conhostHasCompactedRows.store(g_conhostLayout.HasAnyCompactedRows(), std::memory_order_release);
-            }
-            if (shiftBefore > 0) {
-                x -= shiftBefore;
-                if (lprect) {
-                    conhostAdjRc = *lprect;
-                    conhostAdjRc.left -= shiftBefore;
-                    if (!allSpaces) {
-                        conhostAdjRc.right -= shiftBefore;
+
+                std::vector<ConhostEmojiCluster> localClusters;
+                int cellW = 0;
+                int cellH = 0;
+                if (hasPlainEmojiCand) {
+                    TEXTMETRICW tm{};
+                    if (GetTextMetricsW(hdc, &tm) && tm.tmAveCharWidth > 0) {
+                        cellW = static_cast<int>(tm.tmAveCharWidth);
+                        cellH = static_cast<int>(tm.tmHeight);
                     }
+                    const size_t uLen = static_cast<size_t>(c);
+                    int curLocalX = 0;
+                    for (size_t pos = 0; pos < uLen; ++pos) {
+                        size_t endPos = pos;
+                        bool shouldCompact = false, isKeycap = false, isRegional = false;
+                        if (ScanConhostEmojiClusterAt(lpString, uLen, pos, endPos, shouldCompact, isKeycap, isRegional)) {
+                            auto cl = BuildConhostEmojiCluster(lpString, pos, endPos, lpDx, curLocalX, cellW);
+                            if (cl.utf16Units >= 2u && cl.LogicalWidth() > 0) {
+                                localClusters.push_back(cl);
+                            }
+                            curLocalX += cl.LogicalWidth();
+                            pos = endPos - 1u;
+                        } else {
+                            curLocalX += lpDx ? lpDx[pos] : cellW;
+                        }
+                    }
+                }
+
+                int shiftBefore = 0;
+                {
+                    std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
+                    shiftBefore = g_conhostLayout.OnPlainTextRun(
+                        dcKey, y, x, runLogicalRight,
+                        (options & ETO_GLYPH_INDEX) ? nullptr : lpString,
+                        (options & ETO_GLYPH_INDEX) ? 0u : static_cast<size_t>(c),
+                        lpDx,
+                        bkCol,
+                        localClusters.empty() ? nullptr : &localClusters,
+                        cellW,
+                        cellH);
+                    SyncConhostAtomicFlagsLocked();
+                }
+                if (shiftBefore > 0) {
+                    x -= shiftBefore;
+                    if (lprect) {
+                        conhostAdjRc = *lprect;
+                        conhostAdjRc.left -= shiftBefore;
+                        if (!allSpaces) {
+                            conhostAdjRc.right -= shiftBefore;
+                        }
+                        lprect = &conhostAdjRc;
+                    }
+                    enteredConhostRemap = true;
+                }
+            } else if (c == 0 && (options & ETO_OPAQUE) != 0 && lprect != nullptr && hasTracked) {
+                ConhostRectTransformResult tr{};
+                {
+                    std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
+                    tr = g_conhostLayout.TransformOpaqueFillRect(
+                        dcKey, lprect->left, lprect->top, lprect->right, lprect->bottom, bkCol);
+                    SyncConhostAtomicFlagsLocked();
+                }
+                if (tr.modified) {
+                    conhostAdjRc.left   = tr.left;
+                    conhostAdjRc.top    = tr.top;
+                    conhostAdjRc.right  = tr.right;
+                    conhostAdjRc.bottom = tr.bottom;
                     lprect = &conhostAdjRc;
+                    enteredConhostRemap = true;
                 }
-                enteredConhostRemap = true;
-            }
-        } else if (c == 0 && (options & ETO_OPAQUE) != 0 && lprect != nullptr) {
-            ConhostRectTransformResult tr{};
-            {
-                std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
-                tr = g_conhostLayout.TransformOpaqueFillRect(
-                    dcKey, lprect->left, lprect->top, lprect->right, lprect->bottom);
-                g_conhostHasCompactedRows.store(g_conhostLayout.HasAnyCompactedRows(), std::memory_order_release);
-            }
-            if (tr.modified) {
-                conhostAdjRc.left   = tr.left;
-                conhostAdjRc.top    = tr.top;
-                conhostAdjRc.right  = tr.right;
-                conhostAdjRc.bottom = tr.bottom;
-                lprect = &conhostAdjRc;
-                enteredConhostRemap = true;
             }
         }
     }
@@ -3470,8 +3652,11 @@ struct SsaKeycapRecord {
     int cellW    = 0;
     int cellH    = 0;
     int origRunW = 0;
-    std::vector<SsaKeycapOverlay>   overlays;
-    std::vector<ConhostCompactSpan> compactSpans;
+    std::vector<SsaKeycapOverlay>    overlays;
+    std::vector<ConhostCompactSpan>  compactSpans;
+    std::vector<ConhostEmojiCluster> clusters;
+    std::wstring                     rawText;
+    std::vector<int>                 origDx;
 };
 
 static std::mutex g_ssaKeycapMutex;
@@ -3517,8 +3702,13 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
 
     if (eligible) {
         const WCHAR* wStr = static_cast<const WCHAR*>(pString);
-        const bool hasCandidate = (cString > 1) && QuickHasMultiCodepointEmojiCandidate(wStr, cString);
-        const bool needConhostTrack = isConhost && (hasCandidate || g_conhostHasCompactedRows.load(std::memory_order_acquire));
+        const bool hasCandidate = (cString > 1) &&
+            (isConhost ? QuickHasConhostEmojiCandidate(wStr, cString)
+                       : QuickHasMultiCodepointEmojiCandidate(wStr, cString));
+        const bool needConhostTrack = isConhost &&
+            (hasCandidate ||
+             g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
+             g_conhostHasActiveClusterOp.load(std::memory_order_acquire));
 
         if (hasCandidate || needConhostTrack) {
             int cellW = 0;
@@ -3547,25 +3737,48 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
             bool modifiedDx  = false;
             std::vector<WCHAR> modStr;
             std::vector<int>   modDx;
-            std::vector<SsaKeycapOverlay>   keycaps;
-            std::vector<ConhostCompactSpan> compactSpans;
+            std::vector<SsaKeycapOverlay>    keycaps;
+            std::vector<ConhostCompactSpan>  compactSpans;
+            std::vector<ConhostEmojiCluster> clusters;
 
             if (hasCandidate) {
                 const size_t uLen = static_cast<size_t>(cString);
                 int curLogicalX = 0;
                 for (size_t pos = 0; pos < uLen; ++pos) {
-                    EmojiClusterScan scan{};
-                    if (!ScanEmojiClusterUtf16(wStr, uLen, pos, scan) || !scan.isMultiCodepoint) {
-                        curLogicalX += piDx[pos];
-                        continue;
+                    size_t endPos = pos;
+                    bool shouldCompact = false;
+                    bool isKeycap = false;
+                    bool isRegionalPair = false;
+                    if (isConhost) {
+                        if (!ScanConhostEmojiClusterAt(wStr, uLen, pos, endPos, shouldCompact, isKeycap, isRegionalPair)) {
+                            curLogicalX += piDx[pos];
+                            continue;
+                        }
+                    } else {
+                        EmojiClusterScan scan{};
+                        if (!ScanEmojiClusterUtf16(wStr, uLen, pos, scan) || !scan.isMultiCodepoint) {
+                            curLogicalX += piDx[pos];
+                            continue;
+                        }
+                        endPos         = scan.endIndex;
+                        shouldCompact  = true;
+                        isKeycap       = scan.isKeycap;
+                        isRegionalPair = scan.isRegionalIndicatorPair;
                     }
-                    const size_t endPos = scan.endIndex;
+
                     int origSumDx = 0;
                     for (size_t k = pos; k < endPos; ++k) {
                         origSumDx += piDx[k];
                     }
 
-                    if (scan.isKeycap) {
+                    if (isConhost) {
+                        auto cl = BuildConhostEmojiCluster(wStr, pos, endPos, piDx, curLogicalX, cellW);
+                        if (cl.utf16Units >= 2u && cl.LogicalWidth() > 0) {
+                            clusters.push_back(cl);
+                        }
+                    }
+
+                    if (isKeycap) {
                         if (!modifiedStr) {
                             modStr.assign(wStr, wStr + cString);
                             modifiedStr = true;
@@ -3590,13 +3803,13 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
                         ov.slotW   = slotW;
                         ov.seq.assign(wStr + pos, endPos - pos);
                         keycaps.push_back(std::move(ov));
-                    } else if (isConhost && cellW > 0 && origSumDx > 2 * cellW) {
+                    } else if (isConhost && shouldCompact && cellW > 0 && origSumDx > 2 * cellW) {
                         if (!modifiedDx) {
                             modDx.assign(piDx, piDx + cString);
                             modifiedDx = true;
                         }
                         const int targetW = 2 * cellW;
-                        if (scan.isRegionalIndicatorPair && (endPos - pos) == 4u) {
+                        if (isRegionalPair && (endPos - pos) == 4u) {
                             modDx[pos + 0u] = cellW;
                             modDx[pos + 1u] = 0;
                             modDx[pos + 2u] = cellW;
@@ -3614,8 +3827,9 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
                 }
             }
 
-            const bool shouldRecord = !keycaps.empty() || !compactSpans.empty() ||
-                                      (isConhost && g_conhostHasCompactedRows.load(std::memory_order_acquire));
+            const bool shouldRecord = !keycaps.empty() || !compactSpans.empty() || !clusters.empty() ||
+                                      (isConhost && (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
+                                                     g_conhostHasActiveClusterOp.load(std::memory_order_acquire)));
             if (modifiedStr || modifiedDx || shouldRecord) {
                 const void* effStr = modifiedStr ? static_cast<const void*>(modStr.data()) : pString;
                 const int*  effDx  = modifiedDx  ? modDx.data() : piDx;
@@ -3623,13 +3837,23 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
                     hdc, effStr, cString, cGlyphs, iCharset, dwFlags, iReqWidth,
                     psControl, psState, effDx, pTabdef, pbInClass, pssa);
                 if (SUCCEEDED(hr) && *pssa && shouldRecord) {
+                    SsaKeycapRecord rec{};
+                    rec.hdc          = hdc;
+                    rec.cellW        = cellW;
+                    rec.cellH        = cellH;
+                    rec.origRunW     = origRunW;
+                    rec.overlays     = std::move(keycaps);
+                    rec.compactSpans = std::move(compactSpans);
+                    rec.clusters     = std::move(clusters);
+                    if (isConhost) {
+                        rec.rawText.assign(wStr, static_cast<size_t>(cString));
+                        rec.origDx.assign(piDx, piDx + cString);
+                    }
                     std::lock_guard<std::mutex> lock(g_ssaKeycapMutex);
                     if (g_ssaKeycapMap.size() >= 256u) {
                         g_ssaKeycapMap.clear();
                     }
-                    g_ssaKeycapMap[*pssa] = SsaKeycapRecord{
-                        hdc, cellW, cellH, origRunW, std::move(keycaps), std::move(compactSpans)
-                    };
+                    g_ssaKeycapMap[*pssa] = std::move(rec);
                     g_ssaKeycapCount.store(g_ssaKeycapMap.size(), std::memory_order_relaxed);
                 }
                 return hr;
@@ -3680,6 +3904,7 @@ static HRESULT WINAPI Hook_ScriptStringOut(
         const int effCellH = (prc && prc->bottom > prc->top)
             ? std::max(rec.cellH, static_cast<int>(prc->bottom - prc->top))
             : rec.cellH;
+        const uint32_t bkCol = static_cast<uint32_t>(GetBkColor(rec.hdc));
         int shiftBefore = 0;
         {
             std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
@@ -3687,8 +3912,13 @@ static HRESULT WINAPI Hook_ScriptStringOut(
                 reinterpret_cast<uintptr_t>(rec.hdc),
                 iY, rec.cellW, effCellH,
                 runLogicalLeft, runLogicalRight,
-                rec.compactSpans);
-            g_conhostHasCompactedRows.store(g_conhostLayout.HasAnyCompactedRows(), std::memory_order_release);
+                rec.compactSpans,
+                rec.clusters.empty() ? nullptr : &rec.clusters,
+                rec.rawText.empty() ? nullptr : rec.rawText.data(),
+                rec.rawText.size(),
+                rec.origDx.empty() ? nullptr : rec.origDx.data(),
+                bkCol);
+            SyncConhostAtomicFlagsLocked();
         }
         const bool hasOwnCompaction = !rec.compactSpans.empty();
         if (shiftBefore > 0 || hasOwnCompaction) {
@@ -3762,7 +3992,8 @@ static BOOL WINAPI Dispatch_ConhostPatBlt(
     FnPatBlt origFn, HDC hdc, int x, int y, int w, int h, DWORD rop)
 {
     if (hdc && w > 0 && h > 0 &&
-        g_conhostHasCompactedRows.load(std::memory_order_acquire) &&
+        (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
+         g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) &&
         !ReentrancyGuard::IsInsideHook() &&
         !t_inConhostCoordRemap &&
         GetHookState().IsGdiActive())
@@ -3775,7 +4006,7 @@ static BOOL WINAPI Dispatch_ConhostPatBlt(
         } else if (rop == PATCOPY || rop == BLACKNESS || rop == WHITENESS) {
             std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
             tr = g_conhostLayout.TransformOpaqueFillRect(dcKey, x, y, x + w, y + h);
-            g_conhostHasCompactedRows.store(g_conhostLayout.HasAnyCompactedRows(), std::memory_order_release);
+            SyncConhostAtomicFlagsLocked();
         }
         if (tr.modified) {
             ScopedConhostRemapGuard guard;
@@ -3797,17 +4028,25 @@ static BOOL WINAPI Dispatch_ConhostBitBlt(
     FnBitBlt origFn, HDC hdcDst, int xDst, int yDst, int cx, int cy,
     HDC hdcSrc, int xSrc, int ySrc, DWORD rop)
 {
-    if (hdcDst && hdcSrc && rop == SRCCOPY && cx > 0 && cy > 0 &&
-        g_conhostHasCompactedRows.load(std::memory_order_acquire) &&
+    const bool trackActive =
+        hdcDst && hdcSrc && rop == SRCCOPY && cx > 0 && cy > 0 &&
         !ReentrancyGuard::IsInsideHook() &&
         !t_inConhostCoordRemap &&
-        GetHookState().IsGdiActive())
+        GetHookState().IsGdiActive();
+
+    BOOL blitOk = FALSE;
+    bool didBlit = false;
+    if (trackActive &&
+        (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
+         g_conhostHasActiveClusterOp.load(std::memory_order_acquire)))
     {
         if (hdcDst == hdcSrc && yDst != ySrc) {
             std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
             g_conhostLayout.OnVerticalScroll(reinterpret_cast<uintptr_t>(hdcSrc), ySrc, yDst, cy);
-            g_conhostHasCompactedRows.store(g_conhostLayout.HasAnyCompactedRows(), std::memory_order_release);
-        } else if (hdcDst != hdcSrc && xDst == xSrc && yDst == ySrc && xSrc > 0) {
+            SyncConhostAtomicFlagsLocked();
+        } else if (hdcDst != hdcSrc && xDst == xSrc && yDst == ySrc && xSrc > 0 &&
+                   g_conhostHasCompactedRows.load(std::memory_order_acquire))
+        {
             int newX = xSrc, newCx = cx;
             bool expanded = false;
             {
@@ -3817,11 +4056,53 @@ static BOOL WINAPI Dispatch_ConhostBitBlt(
             }
             if (expanded) {
                 ScopedConhostRemapGuard guard;
-                return origFn(hdcDst, newX, yDst, newCx, cy, hdcSrc, newX, ySrc, rop);
+                blitOk = origFn(hdcDst, newX, yDst, newCx, cy, hdcSrc, newX, ySrc, rop);
+                didBlit = true;
             }
         }
     }
-    return origFn(hdcDst, xDst, yDst, cx, cy, hdcSrc, xSrc, ySrc, rop);
+
+    if (!didBlit) {
+        blitOk = origFn(hdcDst, xDst, yDst, cx, cy, hdcSrc, xSrc, ySrc, rop);
+    }
+
+    // Flush deferred single-row FillRect clears & run closed-loop atomic stepping right after
+    // GdiEngine::EndPaint() commits the completed frame to the window!
+    if (trackActive && hdcDst != hdcSrc) {
+        const bool hasPendingClears = g_conhostHasPendingClears.load(std::memory_order_acquire);
+        const bool hasActiveOp      = g_conhostHasActiveClusterOp.load(std::memory_order_acquire);
+        if (hasPendingClears || hasActiveOp) {
+            ConhostFrameDecision dec{};
+            HWND targetHwnd = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
+                if (hasPendingClears) {
+                    g_conhostLayout.FlushPendingClears(reinterpret_cast<uintptr_t>(hdcSrc));
+                }
+                if (g_conhostLayout.HasActiveClusterOp()) {
+                    targetHwnd = reinterpret_cast<HWND>(g_conhostLayout.ActiveClusterOpHwnd());
+                    const int pendingSyn = TotalConhostSyntheticPending();
+                    dec = g_conhostLayout.OnFrameCommitted(
+                        reinterpret_cast<uintptr_t>(hdcSrc), GetTickCount64(), pendingSyn);
+                }
+                SyncConhostAtomicFlagsLocked();
+            }
+            if (targetHwnd && IsWindow(targetHwnd)) {
+                if (dec.keyToPost != ConhostEditKey::None && dec.countToPost > 0) {
+                    PostConhostSyntheticKeys(targetHwnd, dec.keyToPost, dec.countToPost);
+                }
+                if (dec.invalidateRow && dec.invRowBottom > dec.invRowTop) {
+                    RECT clientRc{};
+                    if (GetClientRect(targetHwnd, &clientRc)) {
+                        RECT rowRc{ 0, dec.invRowTop, clientRc.right, dec.invRowBottom };
+                        InvalidateRect(targetHwnd, &rowRc, FALSE);
+                    }
+                }
+            }
+        }
+    }
+
+    return blitOk;
 }
 
 static BOOL WINAPI Hook_BitBlt_Full(
@@ -3837,27 +4118,35 @@ static BOOL WINAPI Hook_BitBlt_Gdi(
 }
 
 static BOOL WINAPI Hook_DeleteDC_Gdi(HDC hdc) {
-    if (hdc && g_conhostHasCompactedRows.load(std::memory_order_acquire)) {
+    if (hdc && (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
+                g_conhostHasActiveClusterOp.load(std::memory_order_acquire)))
+    {
         std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
         g_conhostLayout.ClearDc(reinterpret_cast<uintptr_t>(hdc));
-        g_conhostHasCompactedRows.store(g_conhostLayout.HasAnyCompactedRows(), std::memory_order_release);
+        SyncConhostAtomicFlagsLocked();
     }
     return g_origDeleteDC_Gdi(hdc);
 }
 
 static int WINAPI Hook_ConhostFillRect(HDC hdc, const RECT* lprc, HBRUSH hbr) {
     if (hdc && lprc &&
-        g_conhostHasCompactedRows.load(std::memory_order_acquire) &&
+        (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
+         g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) &&
         !ReentrancyGuard::IsInsideHook() &&
         !t_inConhostCoordRemap &&
         GetHookState().IsGdiActive())
     {
+        uint32_t brushCol = 0xFFFFFFFFu;
+        LOGBRUSH lb{};
+        if (hbr && GetObjectW(hbr, sizeof(lb), &lb) == sizeof(lb) && lb.lbStyle == BS_SOLID) {
+            brushCol = static_cast<uint32_t>(lb.lbColor);
+        }
         ConhostRectTransformResult tr{};
         {
             std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
             tr = g_conhostLayout.TransformOpaqueFillRect(
-                reinterpret_cast<uintptr_t>(hdc), lprc->left, lprc->top, lprc->right, lprc->bottom);
-            g_conhostHasCompactedRows.store(g_conhostLayout.HasAnyCompactedRows(), std::memory_order_release);
+                reinterpret_cast<uintptr_t>(hdc), lprc->left, lprc->top, lprc->right, lprc->bottom, brushCol);
+            SyncConhostAtomicFlagsLocked();
         }
         if (tr.modified) {
             RECT adj{ tr.left, tr.top, tr.right, tr.bottom };
@@ -3871,7 +4160,8 @@ static int WINAPI Hook_ConhostFillRect(HDC hdc, const RECT* lprc, HBRUSH hbr) {
 
 static BOOL WINAPI Hook_ConhostInvertRect(HDC hdc, const RECT* lprc) {
     if (hdc && lprc &&
-        g_conhostHasCompactedRows.load(std::memory_order_acquire) &&
+        (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
+         g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) &&
         !ReentrancyGuard::IsInsideHook() &&
         !t_inConhostCoordRemap &&
         GetHookState().IsGdiActive())
@@ -3893,8 +4183,9 @@ static BOOL WINAPI Hook_ConhostInvertRect(HDC hdc, const RECT* lprc) {
 }
 
 static BOOL WINAPI Hook_ConhostSetCaretPos(int x, int y) {
-    if (x > 0 &&
-        g_conhostHasCompactedRows.load(std::memory_order_acquire) &&
+    if (x >= 0 &&
+        (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
+         g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) &&
         !ReentrancyGuard::IsInsideHook() &&
         GetHookState().IsGdiActive())
     {
@@ -3902,6 +4193,82 @@ static BOOL WINAPI Hook_ConhostSetCaretPos(int x, int y) {
         x = g_conhostLayout.MapCaretX(x, y);
     }
     return g_origSetCaretPos(x, y);
+}
+
+static inline bool IsConhostConsoleWindowHwnd(HWND hwnd) noexcept {
+    wchar_t cls[32]{};
+    return hwnd && GetClassNameW(hwnd, cls, _countof(cls)) > 0 && wcscmp(cls, L"ConsoleWindowClass") == 0;
+}
+
+static LRESULT WINAPI Hook_ConhostDispatchMessageW(const MSG* lpMsg) {
+    if (lpMsg && lpMsg->hwnd &&
+        (lpMsg->message == WM_KEYDOWN || lpMsg->message == WM_SYSKEYDOWN || lpMsg->message == WM_CHAR) &&
+        !ReentrancyGuard::IsInsideHook() &&
+        GetHookState().IsGdiActive() &&
+        (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
+         g_conhostHasActiveClusterOp.load(std::memory_order_acquire)))
+    {
+        // Note: conhost.exe's message loop calls user32!TranslateMessageEx(), which rewrites
+        // character-producing WM_KEYDOWN (such as VK_BACK == 0x08) in-place into WM_CHAR with
+        // bit 31 of lParam == 0 (down) and WM_KEYUP into WM_CHAR with bit 31 == 1 (up)!
+        static thread_local LPARAM   t_lastBackKeyDownLParam = 0;
+        static thread_local uint64_t t_lastBackKeyDownMs     = 0;
+
+        const bool isCharMsg = (lpMsg->message == WM_CHAR);
+        const bool isKeyUpBit = ((static_cast<uint32_t>(lpMsg->lParam) & 0x80000000u) != 0u);
+        if (isCharMsg && isKeyUpBit) {
+            return g_origDispatchMessageW(lpMsg);
+        }
+
+        const UINT code = static_cast<UINT>(lpMsg->wParam);
+        ConhostEditKey editKey = ConhostEditKey::None;
+        if (lpMsg->message == WM_KEYDOWN) {
+            if (code == VK_LEFT)        editKey = ConhostEditKey::Left;
+            else if (code == VK_RIGHT)  editKey = ConhostEditKey::Right;
+            else if (code == VK_DELETE) editKey = ConhostEditKey::Delete;
+            else if (code == VK_BACK) {
+                editKey = ConhostEditKey::Back;
+                t_lastBackKeyDownLParam = lpMsg->lParam;
+                t_lastBackKeyDownMs     = GetTickCount64();
+            }
+        } else if (isCharMsg && code == VK_BACK) {
+            // Defensive dedup if a message loop ever dispatches both WM_KEYDOWN(VK_BACK) and WM_CHAR(0x08)
+            const uint64_t nowMs = GetTickCount64();
+            if (t_lastBackKeyDownMs != 0 &&
+                lpMsg->lParam == t_lastBackKeyDownLParam &&
+                (nowMs - t_lastBackKeyDownMs) <= 5u)
+            {
+                return g_origDispatchMessageW(lpMsg);
+            }
+            editKey = ConhostEditKey::Back;
+        }
+
+        if (editKey != ConhostEditKey::None && TryConsumeConhostSyntheticKey(editKey)) {
+            return g_origDispatchMessageW(lpMsg);
+        }
+
+        const bool anyMod =
+            ((GetKeyState(VK_CONTROL) & 0x8000) != 0) ||
+            ((GetKeyState(VK_MENU)    & 0x8000) != 0) ||
+            ((GetKeyState(VK_SHIFT)   & 0x8000) != 0) ||
+            (((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0);
+
+        if (editKey != ConhostEditKey::None && !anyMod && IsConhostConsoleWindowHwnd(lpMsg->hwnd)) {
+            std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
+            g_conhostLayout.OnUserKeyDown(
+                reinterpret_cast<uintptr_t>(lpMsg->hwnd), editKey, GetTickCount64());
+            SyncConhostAtomicFlagsLocked();
+        } else if (g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) {
+            const bool isModifierOnly = !isCharMsg &&
+                (code == VK_SHIFT || code == VK_CONTROL || code == VK_MENU || code == VK_LWIN || code == VK_RWIN);
+            if (!isModifierOnly) {
+                std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
+                g_conhostLayout.CancelActiveClusterOp();
+                SyncConhostAtomicFlagsLocked();
+            }
+        }
+    }
+    return g_origDispatchMessageW(lpMsg);
 }
 
 // ============================================================================
@@ -5817,6 +6184,8 @@ bool InstallGdiHooks() {
                                 reinterpret_cast<void**>(&g_origInvertRect), g_targetInvertRect);
             CreateAndEnableHook(GetProcAddress(hUser, "SetCaretPos"), &Hook_ConhostSetCaretPos,
                                 reinterpret_cast<void**>(&g_origSetCaretPos), g_targetSetCaretPos);
+            CreateAndEnableHook(GetProcAddress(hUser, "DispatchMessageW"), &Hook_ConhostDispatchMessageW,
+                                reinterpret_cast<void**>(&g_origDispatchMessageW), g_targetDispatchMessageW);
         }
     }
 
@@ -5831,6 +6200,7 @@ void UninstallGdiHooks() {
             t = nullptr;
         }
     };
+    rem(g_targetDispatchMessageW);
     rem(g_targetSetCaretPos);
     rem(g_targetInvertRect);
     rem(g_targetFillRect);
@@ -5839,10 +6209,13 @@ void UninstallGdiHooks() {
     rem(g_targetBitBlt_Full);
     rem(g_targetPatBlt_Gdi);
     rem(g_targetPatBlt_Full);
+    for (size_t i = 0; i < 5u; ++i) {
+        g_conhostSyntheticPending[i].store(0, std::memory_order_release);
+    }
     {
         std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
         g_conhostLayout.ClearAll();
-        g_conhostHasCompactedRows.store(false, std::memory_order_release);
+        SyncConhostAtomicFlagsLocked();
     }
     rem(g_targetDrawThemeText);
     rem(g_targetDrawThemeTextEx);
