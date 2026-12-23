@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 2.3.2 LANGUAGES C CXX)
+project(saeot VERSION 2.3.3 LANGUAGES C CXX)
 
 set(SAEOT_FULL_VERSION "${PROJECT_VERSION}" CACHE STRING "Full SemVer version string (e.g. 1.5.0 or 1.5.1-beta.1)")
 set(SAEOT_BUILD_CHANNEL "" CACHE STRING "Build channel: release (master/stable) or beta (develop/unstable)")
@@ -140,6 +140,7 @@ set(SAEOT_HOOK_SOURCES
     src/hook/hook_state.cpp
     src/hook/gdi_hook.h
     src/hook/gdi_hook.cpp
+    src/hook/conhost_layout.h
     src/hook/dwrite_hook.h
     src/hook/dwrite_hook.cpp
     src/hook/chromium_pua_hook.h

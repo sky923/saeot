@@ -6328,8 +6328,36 @@ void MainWindow::UpdateMacInputSaveStatusLine() {
     }
     const std::wstring charsSt = m_macInputDraft.specialCharsEnabled ? i18n::Tr("gui.toggle.on") : i18n::Tr("gui.toggle.off");
     const std::wstring subSt   = m_macInputDraft.subwordNavEnabled   ? i18n::Tr("gui.toggle.on") : i18n::Tr("gui.toggle.off");
-    LblMacInputSaveStatus().Text(W2H(i18n::TrFmt("gui.macinput.status_summary",
-        charsSt.c_str(), m_macInputDraft.EnabledShortcutCount(), subSt.c_str())));
+    std::wstring summary = i18n::TrFmt("gui.macinput.status_summary",
+        charsSt.c_str(), m_macInputDraft.EnabledShortcutCount(), subSt.c_str());
+
+    if (m_macInputDraft.IsAnyFeatureEnabled()) {
+        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+        if (!IsServiceRunning() || !Backend().shared.IsValid()) {
+            summary += ko ? L" · ⚠ 새옷 엔진 중지됨" : L" · ⚠ Engine stopped";
+        } else {
+            const auto* sc = Backend().shared.Get();
+            const SaeotMacInputRuntimeState mst = Backend().shared.GetMacInputRuntimeState();
+            if (mst == kMacInputStateActive) {
+                summary += ko ? L" · ● 키보드 훅 활성" : L" · ● Hook active";
+            } else if (mst == kMacInputStateSuspendedAc) {
+                const std::wstring blk = (sc && sc->macInputBlocker[0]) ? std::wstring(sc->macInputBlocker) : L"game";
+                summary += ko
+                    ? (L" · ⚠ 게임/안티치트 감지로 일시 정지 (" + blk + L")")
+                    : (L" · ⚠ Paused for active game/anti-cheat (" + blk + L")");
+            } else if (mst == kMacInputStateHookFailed) {
+                const LONG err = sc ? sc->macInputLastError : 0;
+                summary += ko
+                    ? (L" · ✗ 키보드 훅 설치 실패 (err=" + std::to_wstring(err) + L")")
+                    : (L" · ✗ Keyboard hook failed (err=" + std::to_wstring(err) + L")");
+            } else if (mst == kMacInputStateServicePaused) {
+                summary += ko ? L" · ○ 새옷 꺼짐 (대기 중)" : L" · ○ saeot paused";
+            } else if (mst == kMacInputStateNonInteractive) {
+                summary += ko ? L" · ⚠ 비대화형 세션" : L" · ⚠ Non-interactive session";
+            }
+        }
+    }
+    LblMacInputSaveStatus().Text(W2H(summary));
 }
 
 void MainWindow::OnMacCharsEnableChanged(IInspectable const&, RoutedEventArgs const&) {

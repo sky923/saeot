@@ -375,7 +375,16 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     auto isSaeotServiceEnabled = [&]() -> bool {
         return shared.IsValid() && shared.Get()->enabled != 0 && shared.Get()->emergencyKill == 0;
     };
+    auto publishMacInputStatus = [&]() {
+        if (!shared.IsValid()) return;
+        SaeotMacInputRuntimeState st = kMacInputStateOff;
+        DWORD err = 0u;
+        std::wstring blocker;
+        macInputEngine.GetRuntimeStatus(st, err, blocker);
+        shared.SetMacInputRuntimeStatus(st, err, blocker.empty() ? nullptr : blocker.c_str());
+    };
     macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
+    publishMacInputStatus();
 
     while (!g_stopRequested.load()) {
         // True zero-CPU idle wait: wakes instantly on WinEvents, Windows messages, stop event, or config-sync event!
@@ -405,6 +414,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         if (isKilled && wasActive) {
             LogMessage(L"Service", L"Emergency Kill Switch detected! Removing event hooks and restoring native Windows settings.");
             macInputEngine.Stop();
+            publishMacInputStatus();
             removeEventHooks();
             InterlockedExchange(&shared.Get()->cigProtectedProcesses, 0);
             if (interactiveDesktopMode) {
@@ -434,10 +444,12 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             lastReconcileTick = GetTickCount64();
             lastDeltaTick     = lastReconcileTick;
             macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
+            publishMacInputStatus();
             wasActive = true;
         } else if (isActive && wasActive && (shared.Get()->generation != lastSyncedGen || syncEventSignaled)) {
             lastSyncedGen = shared.Get()->generation;
             macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
+            publishMacInputStatus();
             const uint32_t curTier = ComputeHanjaBoostTier(shared.Get()->config, shared.GetChromiumBoostMode());
             if (curTier != lastSyncedHanjaTier ||
                 (shared.Get()->config.ignoreEmbeddedBitmaps != 0 &&
@@ -452,6 +464,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             }
         } else if (!isActive && wasActive) {
             macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
+            publishMacInputStatus();
             removeEventHooks();
             InterlockedExchange(&shared.Get()->cigProtectedProcesses, 0);
             if (interactiveDesktopMode) {
@@ -464,6 +477,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         } else if (shared.Get()->generation != lastSyncedGen || syncEventSignaled) {
             lastSyncedGen = shared.Get()->generation;
             macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
+            publishMacInputStatus();
         }
 
         // Fast 500ms new-GUI-process delta sweep (catches fast-starting GUI apps spawned from CLI tools
@@ -472,6 +486,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         if (now - lastMacAcTick >= 2000ULL) {
             lastMacAcTick = now;
             macInputEngine.PeriodicSafetyCheck(isSaeotServiceEnabled(), interactiveDesktopMode);
+            publishMacInputStatus();
         }
         if (isActive && (now - lastReconcileTick >= 10000ULL)) {
             lastReconcileTick = now;
@@ -488,6 +503,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     }
 
     macInputEngine.Stop();
+    publishMacInputStatus();
     removeEventHooks();
     if (hShutdownWnd) {
         DestroyWindow(hShutdownWnd);

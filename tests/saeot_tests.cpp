@@ -30,6 +30,7 @@
 #include "../src/engine/macos_freetype_engine.h"
 #include "../src/engine/macos_color_emoji.h"
 #include "../src/hook/arm64_reloc.h"
+#include "../src/hook/conhost_layout.h"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -9730,16 +9731,169 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
         }
     }
 
-    // 6. Anti-cheat & game safety guards
-    CHECK(IsActiveAntiCheatRuntimeProcessName(L"beservice_x64.exe") &&
-          IsActiveAntiCheatRuntimeProcessName(L"easyanticheat_eos.exe") &&
-          IsActiveAntiCheatRuntimeProcessName(L"vgc.exe") &&
+    // 6. Anti-cheat & game safety guards (idle boot services vs active game/anti-cheat clients)
+    CHECK(IsIdleBackgroundAntiCheatProcessName(L"vgtray.exe") &&
+          IsIdleBackgroundAntiCheatProcessName(L"vgc.exe") &&
+          IsIdleBackgroundAntiCheatProcessName(L"beservice.exe") &&
+          IsIdleBackgroundAntiCheatProcessName(L"beservice_x64.exe") &&
+          IsIdleBackgroundAntiCheatProcessName(L"eaanticheat.gameservice.exe") &&
+          IsIdleBackgroundAntiCheatProcessName(L"faceitservice.exe") &&
+          IsIdleBackgroundAntiCheatProcessName(L"sguardsvc64.exe") &&
+          IsIdleBackgroundAntiCheatProcessName(L"ace-tray.exe") &&
+          IsIdleBackgroundAntiCheatProcessName(L"ngm.exe") &&
           !IsActiveAntiCheatRuntimeProcessName(L"vgtray.exe") &&
+          !IsActiveAntiCheatRuntimeProcessName(L"vgc.exe") &&
+          !IsActiveAntiCheatRuntimeProcessName(L"beservice_x64.exe") &&
+          !IsActiveAntiCheatRuntimeProcessName(L"eaanticheat.gameservice.exe") &&
+          !IsActiveAntiCheatRuntimeProcessName(L"ngm.exe") &&
+          // Still excluded from DLL injection AND bypassed if focused!
+          IsAntiCheatProcessName(L"vgc.exe") &&
+          IsAntiCheatProcessName(L"beservice_x64.exe") &&
           IsGameOrAntiCheatProcess(L"vgtray.exe", L"") &&
+          IsGameOrAntiCheatProcess(L"vgc.exe", L"") &&
+          // Active anti-cheat clients, launchers, guards & protected games MUST still unhook WH_KEYBOARD_LL!
+          IsActiveAntiCheatRuntimeProcessName(L"beclient_x64.exe") &&
+          IsActiveAntiCheatRuntimeProcessName(L"belauncher.exe") &&
+          IsActiveAntiCheatRuntimeProcessName(L"easyanticheat_eos.exe") &&
+          IsActiveAntiCheatRuntimeProcessName(L"start_protected_game.exe") &&
+          IsActiveAntiCheatRuntimeProcessName(L"eaanticheat.gameservicelauncher.exe") &&
+          IsActiveAntiCheatRuntimeProcessName(L"sguard64.exe") &&
+          IsActiveAntiCheatRuntimeProcessName(L"gamemon64.des") &&
+          IsActiveAntiCheatRuntimeProcessName(L"blackcipher64.aes") &&
+          IsActiveAntiCheatRuntimeProcessName(L"valorant-win64-shipping.exe") &&
+          IsActiveAntiCheatRuntimeProcessName(L"league of legends.exe") &&
+          IsActiveAntiCheatRuntimeProcessName(L"tslgame.exe") &&
           IsGameOrAntiCheatProcess(L"mygame-win64-shipping.exe", L"") &&
           IsGameOrAntiCheatProcess(L"game.exe", L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\MyGame\\game.exe") &&
           !IsGameOrAntiCheatProcess(L"notepad.exe", L"C:\\Windows\\System32\\notepad.exe"),
-          "Anti-cheat & protected game classifiers suspend WH_KEYBOARD_LL on games while preserving normal apps");
+          "Idle anti-cheat services do not globally kill WH_KEYBOARD_LL while active games & AC clients still unhook safely");
+
+    // 6b. Cross-system macOS input reliability: newest-timestamp dual-location INI, scanCode==0/generic VK,
+    //     non-edit surface gating (CapsLock/RightCtrl/Delete/stale focus never falsely blocked) & live status IPC
+    {
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmpDir);
+        const std::wstring uIni = std::wstring(tmpDir) + L"saeot_mac_u_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
+        const std::wstring sIni = std::wstring(tmpDir) + L"saeot_mac_s_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
+        MacInputSettings oldCfg{}, newCfg{};
+        oldCfg.specialCharsEnabled = false;
+        newCfg.specialCharsEnabled = true;
+        newCfg.subwordNavEnabled   = true;
+        SaveMacInputSettingsToPath(uIni, oldCfg);
+        SaveMacInputSettingsToPath(sIni, newCfg);
+
+        auto setMtime = [](const std::wstring& path, uint64_t ft100ns) {
+            HANDLE h = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                   nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                FILETIME ft{};
+                ft.dwLowDateTime  = static_cast<DWORD>(ft100ns & 0xFFFFFFFFULL);
+                ft.dwHighDateTime = static_cast<DWORD>(ft100ns >> 32);
+                SetFileTime(h, nullptr, nullptr, &ft);
+                CloseHandle(h);
+            }
+        };
+        setMtime(uIni, 133000000000000000ULL);
+        setMtime(sIni, 133000000100000000ULL); // sys newer (e.g. saved by elevated admin UAC tray)
+        const bool pickSysNewer = (_wcsicmp(ResolveNewestMacInputConfigPath(uIni, sIni).c_str(), sIni.c_str()) == 0);
+        setMtime(uIni, 133000000200000000ULL); // user newer
+        const bool pickUserNewer = (_wcsicmp(ResolveNewestMacInputConfigPath(uIni, sIni).c_str(), uIni.c_str()) == 0);
+        DeleteFileW(uIni.c_str());
+        DeleteFileW(sIni.c_str());
+
+        // Virtual/RDP/Bluetooth keyboard sending scanCode == 0 + generic modifier VKs
+        WORD normSc = 0;
+        const WORD normVk2 = NormalizeMacInputVkAndScan(static_cast<WORD>('2'), 0u, false, normSc);
+        const auto* tmDef = FindMacOptionShortcutByScan(normSc, false);
+        WORD modSc = 0;
+        const bool vkNormOk =
+            (normVk2 == static_cast<WORD>('2')) && tmDef != nullptr && tmDef->codePoint == 0x2122u &&
+            NormalizeMacInputVkAndScan(VK_MENU,    0x38u, false, modSc) == VK_LMENU &&
+            NormalizeMacInputVkAndScan(VK_MENU,    0x38u, true,  modSc) == VK_RMENU &&
+            NormalizeMacInputVkAndScan(VK_CONTROL, 0x1Du, false, modSc) == VK_LCONTROL &&
+            NormalizeMacInputVkAndScan(VK_CONTROL, 0x1Du, true,  modSc) == VK_RCONTROL &&
+            NormalizeMacInputVkAndScan(VK_SHIFT,   0x2Au, false, modSc) == VK_LSHIFT &&
+            NormalizeMacInputVkAndScan(VK_SHIFT,   0x36u, false, modSc) == VK_RSHIFT;
+
+        // Non-edit surface gating: ONLY Alt-family + Left/Right on confirmed non-edit surface passes through!
+        const bool gateOk =
+            ShouldBlockSubwordForNonEditSurface(MacInputTriggerKey::LeftAlt,   true,  true,  false, false) &&
+            ShouldBlockSubwordForNonEditSurface(MacInputTriggerKey::BothAlt,   true,  true,  false, false) &&
+            !ShouldBlockSubwordForNonEditSurface(MacInputTriggerKey::LeftAlt,  false, true,  false, false) && // Backspace/Delete never blocked
+            !ShouldBlockSubwordForNonEditSurface(MacInputTriggerKey::CapsLock, true,  true,  false, false) && // CapsLock never blocked!
+            !ShouldBlockSubwordForNonEditSurface(MacInputTriggerKey::RightCtrl,true,  true,  false, false) && // RightCtrl never blocked!
+            !ShouldBlockSubwordForNonEditSurface(MacInputTriggerKey::LeftAlt,  true,  true,  true,  false) && // TSF editor never blocked!
+            !ShouldBlockSubwordForNonEditSurface(MacInputTriggerKey::LeftAlt,  true,  true,  false, true);    // Stale focus never blocked!
+
+        CHECK(pickSysNewer && pickUserNewer && vkNormOk && gateOk,
+              "Newest-timestamp mac_input.ini resolution, scanCode==0/generic VK fallback & CapsLock non-edit gating verified");
+    }
+
+    // 6c. Conhost composite emoji caret, multi-color run, selection, IME caret, scroll & dirty-BitBlt sync
+    {
+        using saeot::hook::ConhostCompactSpan;
+        using saeot::hook::ConhostLayoutTracker;
+
+        ConhostLayoutTracker tr;
+        constexpr uintptr_t kMemDc = 0x1001u;
+        constexpr int kW = 9;
+        constexpr int kH = 18;
+        constexpr int kRow0 = 0;
+        constexpr int kRow1 = 18;
+
+        // Prompt> (8 cols) + 4x 👩‍💻 (each 5 logical cols -> 2 visual cols) on row 0
+        std::vector<ConhostCompactSpan> fourEmojis;
+        for (int i = 0; i < 4; ++i) {
+            fourEmojis.push_back(ConhostCompactSpan{ (8 + i * 5) * kW, (8 + (i + 1) * 5) * kW, 2 * kW });
+        }
+        const int sh0 = tr.OnTextRun(kMemDc, kRow0, kW, kH, 0, 28 * kW, fourEmojis);
+        // Logical cursor at col 28 (28*9 = 252) MUST map to exact visual col 16 (16*9 = 144) — zero proportional drift!
+        const auto curAfter4 = tr.TransformInvertRect(kMemDc, 28 * kW, 14, 29 * kW, 18);
+        const auto solidCur  = tr.TransformOpaqueFillRect(kMemDc, 28 * kW, 0, 29 * kW, 18);
+        // Cursor blink dirty-rect BitBlt at logical col 28 MUST expand left to visual col 16!
+        int blitX = 0, blitCx = 0;
+        const bool blitExp = tr.ComputeExpandedBlitLeft(kMemDc, 28 * kW, 0, kW, kH, blitX, blitCx);
+        // IME candidate window caret X must also align to visual col 16!
+        const int imeX = tr.MapCaretX(28 * kW, 4);
+
+        // Multi-color subsequent run "abc" at logical cols 28..31 MUST shift by -12*kW -> visual cols 16..19!
+        const int shAbc = tr.OnPlainTextRun(kMemDc, kRow0, 28 * kW, 31 * kW);
+        const auto curAfterAbc = tr.TransformInvertRect(kMemDc, 31 * kW, 14, 32 * kW, 18);
+
+        // Selection highlight spanning across all 4 emojis [8..28) MUST map to [8..16)!
+        const auto selAcross = tr.TransformInvertRect(kMemDc, 8 * kW, 0, 28 * kW, 18);
+
+        // Cursor placed between 2nd and 3rd emoji (logical col 18) MUST map to visual col 12!
+        const auto curMid = tr.TransformInvertRect(kMemDc, 18 * kW, 14, 19 * kW, 18);
+
+        // Solid full-box cursor over an emoji MUST NOT destroy row spans!
+        const auto fullBoxOnEmoji = tr.TransformOpaqueFillRect(kMemDc, 13 * kW, 0, 14 * kW, 18);
+        const bool spansIntactAfterBoxCur = tr.HasAnyCompactedRows();
+
+        // Vertical scroll: row 1 (with 1 emoji) scrolls up to row 0, replacing old row 0!
+        std::vector<ConhostCompactSpan> oneEmoji = { ConhostCompactSpan{ 0, 5 * kW, 2 * kW } };
+        tr.OnTextRun(kMemDc, kRow1, kW, kH, 4 * kW, 9 * kW, oneEmoji);
+        tr.OnVerticalScroll(kMemDc, kRow1, kRow0, kH * 10);
+        const auto curAfterScroll = tr.TransformInvertRect(kMemDc, 9 * kW, 14, 10 * kW, 18);
+
+        // Full viewport clear (cls) removes all tracked rows!
+        tr.TransformOpaqueFillRect(kMemDc, 0, 0, 80 * kW, 25 * kH);
+        const bool clearedAll = !tr.HasAnyCompactedRows();
+
+        CHECK(sh0 == 0 &&
+              curAfter4.modified && curAfter4.left == 16 * kW && curAfter4.right == 17 * kW &&
+              solidCur.modified  && solidCur.left  == 16 * kW && solidCur.right  == 17 * kW &&
+              blitExp && blitX == 16 * kW && blitCx == 13 * kW &&
+              imeX == 16 * kW &&
+              shAbc == 12 * kW &&
+              curAfterAbc.modified && curAfterAbc.left == 19 * kW && curAfterAbc.right == 20 * kW &&
+              selAcross.modified && selAcross.left == 8 * kW && selAcross.right == 16 * kW &&
+              curMid.modified && curMid.left == 12 * kW && curMid.right == 13 * kW &&
+              fullBoxOnEmoji.modified && fullBoxOnEmoji.left == 10 * kW && spansIntactAfterBoxCur &&
+              curAfterScroll.modified && curAfterScroll.left == 6 * kW && curAfterScroll.right == 7 * kW &&
+              clearedAll,
+              "ConhostLayoutTracker keeps caret, multi-color runs, selections, IME pos, scroll & BitBlt zero-drift on consecutive composite emojis");
+    }
 
     // 7. Serialized ON/OFF toggle cross-thread/cross-process lock guard (kMutexToggleOpName)
     {

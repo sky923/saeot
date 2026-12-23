@@ -260,9 +260,30 @@ struct MacInputModifierTracker {
 };
 
 // Anti-cheat & game safety classifiers for WH_KEYBOARD_LL protection.
-// Active anti-cheat runtime services or protected games trigger full hook removal (UnhookWindowsHookEx).
+// Idle resident boot services & trays (vgc.exe, vgtray.exe, beservice*.exe, eaanticheat.gameservice.exe,
+// faceitservice.exe, sguardsvc64.exe, ace-tray.exe, ngm.exe, zksvc.exe, ucsvc.exe) stay running 24/7
+// even when NO game is active; they remain excluded from DLL injection and bypassed if focused,
+// without permanently killing macOS keyboard input across Notepad/Chrome/IDEs.
+bool IsIdleBackgroundAntiCheatProcessName(const std::wstring& procNameLower);
 bool IsActiveAntiCheatRuntimeProcessName(const std::wstring& procNameLower);
 bool IsGameOrAntiCheatProcess(const std::wstring& procNameLower, const std::wstring& fullExePath);
 bool IsAnyActiveAntiCheatOrGameRunning(std::wstring* outMatchedProc = nullptr);
+
+// Pure dual-location newest-file selector for mac_input.ini (testable with custom paths).
+std::wstring ResolveNewestMacInputConfigPath(const std::wstring& userPath, const std::wstring& sysPath);
+
+// Normalizes generic modifier VKs (VK_MENU/VK_CONTROL/VK_SHIFT) to sided VKs and falls back
+// to MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) when virtual/RDP/Bluetooth keyboard drivers send scanCode == 0.
+WORD NormalizeMacInputVkAndScan(WORD rawVk, WORD rawScan, bool isExt, WORD& outScan) noexcept;
+
+// Returns true ONLY when the shortcut should be immediately passed through to preserve native
+// Browser/Explorer Back/Forward (Alt + Left/Right on a confirmed non-editable surface).
+// Never blocks CapsLock/RightCtrl triggers, Backspace/Delete, TSF-eligible editors, or stale focus!
+bool ShouldBlockSubwordForNonEditSurface(
+    MacInputTriggerKey effTrigger,
+    bool isArrowMove,
+    bool focusKnownNonEdit,
+    bool allowTsfRead,
+    bool fgStale) noexcept;
 
 } // namespace saeot

@@ -19,7 +19,7 @@ constexpr wchar_t kServiceDisplayName[]  = L"saeot (새옷) macOS Font Rendering
 constexpr wchar_t kTrayWindowClass[]     = L"SaeotTrayControllerClass";
 constexpr wchar_t kDataDirSubpath[]      = L"saeot";
 #ifndef SAEOT_FULL_VERSION_W
-#define SAEOT_FULL_VERSION_W L"2.3.2"
+#define SAEOT_FULL_VERSION_W L"2.3.3"
 #endif
 #ifndef SAEOT_BUILD_CHANNEL_W
 #define SAEOT_BUILD_CHANNEL_W L"release"
@@ -84,6 +84,16 @@ enum SaeotUpdateChannel : uint32_t {
     kUpdateChannelBeta    = 1
 };
 
+// Live runtime status of the macOS Keyboard Input WH_KEYBOARD_LL engine inside saeot_svc.exe.
+enum SaeotMacInputRuntimeState : int32_t {
+    kMacInputStateOff            = 0, // Both Special Chars and Subword Nav disabled
+    kMacInputStateActive         = 1, // WH_KEYBOARD_LL installed and actively monitoring
+    kMacInputStateSuspendedAc    = 2, // Temporarily paused while an active game / anti-cheat client runs
+    kMacInputStateHookFailed     = 3, // SetWindowsHookExW failed (see macInputLastError)
+    kMacInputStateServicePaused  = 4, // Enabled in config, waiting for saeot main engine to be ON
+    kMacInputStateNonInteractive = 5  // Service running without interactive desktop (Session 0)
+};
+
 #pragma pack(push, 8)
 struct SaeotConfig {
     uint32_t renderMode;             // SaeotRenderMode
@@ -141,6 +151,10 @@ struct SaeotSharedControl {
     wchar_t          lastDiagSummary[160];     // Concise human+AI-readable failure description
     volatile LONG    enableTraceLog;           // 0 = Errors-only (default, saeot_errors.jsonl), 1 = Full trace (saeot_diag.jsonl + saeot_errors.jsonl)
     volatile LONG    chromiumBoostMode;        // SaeotChromiumBoostMode: 0=Off (default), 1=HanjaOnly, 2=All
+    // Live macOS Keyboard Input hook runtime diagnostics (safely appended after v2 fields inside 4KB mapping)
+    volatile LONG    macInputState;            // SaeotMacInputRuntimeState
+    volatile LONG    macInputLastError;        // Last Win32 error from SetWindowsHookExW(WH_KEYBOARD_LL)
+    wchar_t          macInputBlocker[64];      // Process name pausing macOS input when macInputState == kMacInputStateSuspendedAc
 };
 #pragma pack(pop)
 
@@ -149,7 +163,8 @@ static_assert(offsetof(SaeotSharedControl, config) == 64, "SaeotSharedControl AB
 static_assert(offsetof(SaeotSharedControl, totalDiagFailures) == 176, "SaeotSharedControl diag telemetry offset must match across x86 and x64");
 static_assert(offsetof(SaeotSharedControl, enableTraceLog) == 752, "SaeotSharedControl trace-log flag appended safely after v2 fields");
 static_assert(offsetof(SaeotSharedControl, chromiumBoostMode) == 756, "SaeotSharedControl chromiumBoostMode occupies former padding slot safely");
-static_assert(sizeof(SaeotSharedControl) == 760, "SaeotSharedControl total ABI size must match across x86 and x64");
+static_assert(offsetof(SaeotSharedControl, macInputState) == 760, "SaeotSharedControl macInputState offset must match across x86/x64/arm64");
+static_assert(sizeof(SaeotSharedControl) == 896, "SaeotSharedControl total ABI size must match across x86, x64, and arm64");
 
 // Unified macOS-calibrated DirectWrite / Chromium Skia contrast & ClearType level formulas.
 // 1. Hooked DirectWrite/D2D/Skia apps (Firefox, Electron, WPF, WinUI3) already receive FreeType
@@ -453,6 +468,33 @@ public:
         LONG val = (mode <= kChromiumBoostAll) ? static_cast<LONG>(mode) : static_cast<LONG>(kChromiumBoostOff);
         InterlockedExchange(&m_view->chromiumBoostMode, val);
         InterlockedIncrement(&m_view->generation);
+    }
+
+    inline void SetMacInputRuntimeStatus(
+        SaeotMacInputRuntimeState state,
+        DWORD lastErr = 0u,
+        const wchar_t* blockerProc = nullptr) noexcept
+    {
+        if (!m_view || m_readOnly) return;
+        constexpr size_t kCap = sizeof(m_view->macInputBlocker) / sizeof(m_view->macInputBlocker[0]);
+        size_t i = 0;
+        if (blockerProc) {
+            for (; i + 1u < kCap && blockerProc[i] != L'\0'; ++i) {
+                m_view->macInputBlocker[i] = blockerProc[i];
+            }
+        }
+        m_view->macInputBlocker[i] = L'\0';
+        InterlockedExchange(&m_view->macInputLastError, static_cast<LONG>(lastErr));
+        InterlockedExchange(&m_view->macInputState, static_cast<LONG>(state));
+    }
+
+    inline SaeotMacInputRuntimeState GetMacInputRuntimeState() const noexcept {
+        if (!m_view) return kMacInputStateOff;
+        const LONG raw = m_view->macInputState;
+        if (raw >= kMacInputStateOff && raw <= kMacInputStateNonInteractive) {
+            return static_cast<SaeotMacInputRuntimeState>(raw);
+        }
+        return kMacInputStateOff;
     }
 
 private:

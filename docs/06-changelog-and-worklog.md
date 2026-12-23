@@ -2185,3 +2185,22 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **176/176 PASS, 0 FAILED** (ZWJ·피부색·합성 이모지·키캡·타이틀바 회귀 검증 3건 포함) |
 | **훅 DLL 순수도 (`saeot_hook64.dll`)** | `GDI32` · `USER32` · `ADVAPI32` · `SHELL32` · `KERNEL32` · `ole32` 6개 임포트 유지 (추가 임포트 0건) |
+
+---
+
+## 96. v2.3.3 `conhost.exe` 복합 이모지 연속 입력 캐럿 밀림 해결 · 타 시스템 `macOS 키 입력` 미동작 근본 수정 (`2026-12-23`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **`conhost.exe` 복합 이모지 행 단위 논리↔시각 좌표 동기화** | `v2.3.2`의 `piDx` 압축 시 `conhost.exe` 내부 논리 셀(3~11칸)과 시각 폭(2칸) 차이로 인해 복합 이모지를 연속 입력할수록 캐럿이 비례해 멀어지던 문제 해결. `ConhostLayoutTracker`를 신설하고 `conhost.exe`/`OpenConsole.exe` 전용 `PatBlt`(`PATINVERT`/`DSTINVERT`/`PATCOPY`)·`InvertRect`·`FillRect`·`BitBlt`·`SetCaretPos`·`DeleteDC` 훅을 연동해 캐럿·다중 ANSI 컬러 런·드래그 선택·IME 후보창·스크롤·커서 깜빡임 더티 영역 `BitBlt`까지 1px 오차 없이 동기화 (타 프로세스 0 오버헤드, 6-import 순수성 유지) | `src/hook/conhost_layout.h`, `src/hook/gdi_hook.cpp`, `CMakeLists.txt` |
+| **안티치트 상주 서비스 분리 (게임 미실행 시 `WH_KEYBOARD_LL` 영구 차단 해소)** | 게임이 실행 중이지 않아도 24시간 상주하는 `vgc.exe`, `beservice*.exe`, `eaanticheat.gameservice.exe`, `faceitservice.exe`, `sguardsvc64.exe`, `ace-tray.exe`, `ngm.exe`, `zksvc.exe`, `ucsvc.exe`가 전역 키보드 훅 설치 자체를 조용히 차단하던 문제 해결. DLL 인젝션 제외·포커스 바이패스는 100% 유지하면서, 실제 게임·안티치트 런타임(`valorant*`, `league of legends.exe`, `tslgame.exe`, `beclient*`, `easyanticheat*`, `gamemon*`, `blackcipher*`, `*-win64-shipping.exe` 등) 실행 시에만 즉시 훅 해제 | `src/common/saeot_mac_input.h/.cpp` |
+| **크로스 환경 `macOS 키 입력` 안정화 (UAC 설정 충돌·지연 UIA·절전 복구·가상 키보드·실시간 진단)** | ① `%LOCALAPPDATA%` vs `%ProgramData%` `mac_input.ini`/`saeot.ini`의 `LastWriteTime` 비교(최신 파일 우선)로 별도 관리자 UAC 승격 환경의 설정 미반영 해소 ② `IsFullscreenD3DGameActive()`를 실제 포커스 창의 모니터 전체 무캡션 비-생산성 앱으로 한정(Wallpaper Engine·다중 모니터 오탐 제거) ③ `fgStale` 즉시 감지 및 `focusKnownNonEdit` 차단을 `Alt+←/→`로만 한정해 `CapsLock`/`RightCtrl` 및 지연 UIA 앱 정상화 ④ `WM_WTSSESSION_CHANGE`/`WM_POWERBROADCAST` 자동 재훅 및 초기 로그온 실패 재시도 ⑤ `scanCode == 0` `MapVirtualKeyW` 폴백 및 공용 modifier VK 정규화 ⑥ `SaeotSharedControl` 실시간 훅 상태(`활성`/`안티치트 일시정지(프로세스명)`/`훅 실패(err)`)를 설정 UI와 `saeot_cli status`에 표시 | `src/common/saeot_shared.h`, `src/common/saeot_config.cpp`, `src/service/mac_input_engine.h/.cpp`, `src/service/main.cpp`, `src/ui/TrayBackend.cpp`, `src/ui/MainWindow.xaml.cpp`, `src/cli/main.cpp` |
+| **자동화 회귀 테스트 추가** | `ConhostLayoutTracker`(연속 4×`👩‍💻`, 다중 컬러 런, 커서 깜빡임 `BitBlt`, 선택, IME, 스크롤, `cls`), 상주 안티치트 서비스 vs 실제 게임 분류, 최신 타임스탬프 `mac_input.ini`, `scanCode == 0`/공용 VK 정규화, `CapsLock` 비편집 게이트 회귀 검증 추가 | `tests/saeot_tests.cpp` |
+
+### 96.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release CMake + WinUI 3 (`saeot_tray.exe`) 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **178/178 PASS, 0 FAILED** (신규 `ConhostLayoutTracker`·`macOS 키 입력` 크로스 환경 회귀 테스트 포함) |
+| **실제 `conhost.exe` 라이브 시각 검증** | 연속 4×`👩‍💻` + `abc`, 다중 ANSI 컬러, 5×`👨‍👩‍👧‍👦` + 커서 깜빡임 + 백스페이스 모두 캐럿 오차 0px · 잔상 0건 확인 |
+| **훅 DLL 순수도 (`saeot_hook64.dll`)** | `GDI32` · `USER32` · `ADVAPI32` · `SHELL32` · `KERNEL32` · `ole32` 6개 임포트 유지 (추가 임포트 0건) |
