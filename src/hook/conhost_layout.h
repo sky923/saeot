@@ -143,11 +143,23 @@ inline ConhostEmojiCluster BuildConhostEmojiCluster(
 }
 
 enum class ConhostEditKey : uint8_t {
-    None   = 0,
-    Left   = 1,
-    Right  = 2,
-    Back   = 3,
-    Delete = 4,
+    None       = 0,
+    Left       = 1,
+    Right      = 2,
+    Back       = 3,
+    Delete     = 4,
+    ShiftLeft  = 5,
+    ShiftRight = 6,
+};
+
+struct ConhostMouseRemapResult {
+    bool modified          = false;
+    int  logicalX          = 0;
+    bool needReAnchor      = false;
+    int  reAnchorX         = 0;
+    int  reAnchorY         = 0;
+    bool needExtendCluster = false;
+    int  extendClusterX    = 0;
 };
 
 struct ConhostFrameDecision {
@@ -238,6 +250,46 @@ struct ConhostRowLayout {
             }
         }
         return logicalX - saved;
+    }
+
+    // Exact inverse of MapLogicalX: maps a visual pixel X on this row back to conhost's
+    // uncompacted logical X coordinate, and reports the index of any ConhostEmojiCluster
+    // containing that logical X (or -1 if outside all emoji clusters).
+    int MapVisualXToLogical(int visX, int& outClusterIdx) const noexcept {
+        outClusterIdx = -1;
+        int logicalX = visX;
+        if (visX > 0 && !spans.empty()) {
+            int saved = 0;
+            bool insideSpan = false;
+            for (const auto& sp : spans) {
+                const int spVisStart = sp.logicalStart - saved;
+                const int spVisEnd   = spVisStart + sp.visualWidth;
+                if (visX < spVisStart) {
+                    logicalX = visX + saved;
+                    insideSpan = true;
+                    break;
+                } else if (visX < spVisEnd) {
+                    const int logicalSpan = sp.logicalEnd - sp.logicalStart;
+                    const int visSpan     = std::max(sp.visualWidth, 1);
+                    logicalX = sp.logicalStart + ((visX - spVisStart) * logicalSpan) / visSpan;
+                    if (logicalX >= sp.logicalEnd) logicalX = sp.logicalEnd - 1;
+                    insideSpan = true;
+                    break;
+                } else {
+                    saved += sp.SavedDx();
+                }
+            }
+            if (!insideSpan) {
+                logicalX = visX + saved;
+            }
+        }
+        for (size_t i = 0; i < clusters.size(); ++i) {
+            if (logicalX >= clusters[i].logicalStart && logicalX < clusters[i].logicalEnd) {
+                outClusterIdx = static_cast<int>(i);
+                break;
+            }
+        }
+        return logicalX;
     }
 
     void ClearCellRange(int logicalLeft, int logicalRight) {
@@ -337,6 +389,7 @@ public:
         m_dcs.clear();
         m_lastActiveDc = 0u;
         m_activeOp = {};
+        m_mouseDrag = {};
     }
 
     void ClearDc(uintptr_t dcKey) {
@@ -351,6 +404,9 @@ public:
         }
         if (m_activeOp.active && m_activeOp.dcKey == dcKey) {
             m_activeOp = {};
+        }
+        if (m_mouseDrag.active && m_mouseDrag.dcKey == dcKey) {
+            m_mouseDrag = {};
         }
     }
 
@@ -378,6 +434,11 @@ public:
 
     bool HasPendingClears() const noexcept {
         for (const auto& dc : m_dcs) {
+            if (!dc.nativeSelRows.empty()) {
+                for (const auto& sr : dc.nativeSelRows) {
+                    if (sr.rowRepaintedInFrame && !sr.paintedInFrame) return true;
+                }
+            }
             for (const auto& r : dc.rows) {
                 if (r.pendingClear) return true;
             }
@@ -421,6 +482,18 @@ public:
                 }
             }
             ++it;
+        }
+        // Prune native selection rows that were repainted in this frame WITHOUT a matching InvertRect
+        // (means conhost dismissed or shrank the selection off those rows!).
+        if (!dc->nativeSelRows.empty()) {
+            dc->nativeSelRows.erase(
+                std::remove_if(dc->nativeSelRows.begin(), dc->nativeSelRows.end(),
+                    [](const NativeSelRow& sr) { return sr.rowRepaintedInFrame && !sr.paintedInFrame; }),
+                dc->nativeSelRows.end());
+            for (auto& sr : dc->nativeSelRows) {
+                sr.paintedInFrame = false;
+                sr.rowRepaintedInFrame = false;
+            }
         }
         if (erasedAny) {
             PruneEmptyDc(srcDcKey);
@@ -493,6 +566,7 @@ public:
             row->lastBkColor = bkColor;
         }
         const uint64_t curStamp = ++row->paintSerial;
+        MarkNativeSelRowRepainted(*dc, rowTop);
 
         if (runText != nullptr) {
             row->UpdateCellsFromText(runLogicalLeft, runLogicalRight, runText, runTextLen, runDx);
@@ -592,11 +666,11 @@ public:
                          kEmpty, localClusters, runText, runTextLen, runDx, bkColor);
     }
 
-    // Transforms an InvertRect / PatBlt(DSTINVERT) rectangle (used for cursor & selection).
-    // Also tracks the live logical cursor position (even on non-compacted or untracked rows!).
-    // Never invalidates row spans.
+    // Transforms an InvertRect (native selection) or PatBlt(DSTINVERT/PATINVERT) (cursor) rect.
+    // `isSelectionInvert == true` when called from Hook_ConhostInvertRect (GdiEngine::PaintSelection):
+    // records per-row native selection extents without touching caret state and maps both endpoints!
     ConhostRectTransformResult TransformInvertRect(
-        uintptr_t dcKey, int left, int top, int right, int bottom) noexcept
+        uintptr_t dcKey, int left, int top, int right, int bottom, bool isSelectionInvert = false)
     {
         ConhostRectTransformResult res{ false, left, top, right, bottom };
         if (dcKey == 0u || right <= left || bottom <= top) return res;
@@ -609,6 +683,29 @@ public:
         const int effCellW = (row && row->cellW > 0) ? row->cellW : (dc->lastCellW > 0 ? dc->lastCellW : 8);
         const int effRowH  = (row && row->rowH > 0)  ? row->rowH  : (dc->lastRowH > 0  ? dc->lastRowH  : 16);
         const int narrowThreshold = std::max(effCellW * 2 + 2, 16);
+
+        if (isSelectionInvert) {
+            // Native conhost selection highlight (GdiEngine::PaintSelection -> InvertRect).
+            // Record exact logical endpoints per row (even if the row has no compacted spans!)
+            // so Shift+Left/Right atomic selection stepping works across all emoji types!
+            if (h <= effRowH + 2) {
+                const int selRowTop = row ? row->rowTop : top;
+                RecordNativeSelRow(*dc, selRowTop, left, right);
+                dc->nativeSelUpdatedInFrame = true;
+                m_lastActiveDc = dcKey;
+            }
+            if (!row || row->spans.empty()) return res;
+
+            const int newLeft = row->MapLogicalX(left);
+            int newRight = row->MapLogicalX(right);
+            if (newRight < newLeft) newRight = newLeft;
+            if (newLeft != left || newRight != right) {
+                res.modified = true;
+                res.left     = newLeft;
+                res.right    = newRight;
+            }
+            return res;
+        }
 
         if (w <= narrowThreshold && h <= effRowH + 2) {
             dc->hasCaret            = true;
@@ -695,6 +792,7 @@ public:
             // RenderThread FillRect -> ScriptStringOut sequence NEVER leaves a mid-frame window
             // where WindowThread's OnUserKeyDown sees an empty row or zero NonSpaceLogicalRight()!
             const uint64_t clrSerial = ++singleRow->paintSerial;
+            MarkNativeSelRowRepainted(*dc, singleRow->rowTop);
 
             if (!singleRow->spans.empty()) {
                 const int newLeft = singleRow->MapLogicalX(left);
@@ -800,6 +898,10 @@ public:
         if (m_activeOp.active && m_activeOp.dcKey == dcKey) {
             m_activeOp = {};
         }
+        dc->nativeSelRows.clear();
+        if (m_mouseDrag.active && m_mouseDrag.dcKey == dcKey) {
+            m_mouseDrag = {};
+        }
         if (dc->rows.empty()) {
             PruneEmptyDc(dcKey);
         }
@@ -862,12 +964,197 @@ public:
     }
 
     // =========================================================================
-    // Closed-Loop Atomic Compound-Emoji Caret & Deletion State Machine
+    // Mouse Drag Visual->Logical Remapping & Atomic Cluster Snapping
     // =========================================================================
 
-    // Called from DispatchMessageW on unmodified user WM_KEYDOWN (NOT our own synthetic keys).
+    // Maps client-space visual mouse coordinates (visX, visY) on WM_LBUTTONDOWN / WM_MOUSEMOVE /
+    // WM_LBUTTONUP / WM_LBUTTONDBLCLK into conhost's uncompacted logical cell grid and snaps
+    // selection anchors/endpoints to whole compound-emoji cluster boundaries!
+    ConhostMouseRemapResult OnMouseMessage(
+        uintptr_t hwndKey, uint32_t msg, uint32_t wParam, int visX, int visY) noexcept
+    {
+        ConhostMouseRemapResult res{};
+        res.logicalX = visX;
+        if (m_dcs.empty()) {
+            if (msg == 0x0202u /*WM_LBUTTONUP*/) m_mouseDrag = {};
+            return res;
+        }
+        DcEntry* dc = m_lastActiveDc ? FindDc(m_lastActiveDc) : &m_dcs.back();
+        if (!dc) dc = &m_dcs.back();
+
+        constexpr uint32_t kWmMouseMove     = 0x0200u;
+        constexpr uint32_t kWmLButtonDown   = 0x0201u;
+        constexpr uint32_t kWmLButtonUp     = 0x0202u;
+        constexpr uint32_t kWmLButtonDblClk = 0x0203u;
+        constexpr uint32_t kMkLButton       = 0x0001u;
+        constexpr uint32_t kMkShift         = 0x0004u;
+
+        const ConhostRowLayout* row = FindRowContainingY(*dc, visY);
+        const int effCellW = (row && row->cellW > 0) ? row->cellW : (dc->lastCellW > 0 ? dc->lastCellW : 8);
+        const int halfCell = std::max(effCellW / 2, 1);
+
+        int clIdx = -1;
+        const int rawLogicalX = row ? row->MapVisualXToLogical(visX, clIdx) : visX;
+        const ConhostEmojiCluster* hitCl = (row && clIdx >= 0) ? &row->clusters[static_cast<size_t>(clIdx)] : nullptr;
+
+        if (msg == kWmLButtonDblClk) {
+            m_mouseDrag = {};
+            if (rawLogicalX != visX) {
+                res.modified = true;
+                res.logicalX = rawLogicalX;
+            }
+            return res;
+        }
+
+        if (msg == kWmLButtonDown) {
+            const bool isShiftClick = (wParam & kMkShift) != 0u;
+            if (isShiftClick && m_mouseDrag.hasAnchor) {
+                const bool forward = (visY > m_mouseDrag.anchorRowBottom) ||
+                                     (visY >= m_mouseDrag.anchorRowTop && rawLogicalX >= m_mouseDrag.anchorLogicalX);
+                int snappedX = rawLogicalX;
+                if (hitCl) {
+                    snappedX = forward ? (hitCl->logicalEnd - halfCell) : (hitCl->logicalStart + halfCell);
+                }
+                m_mouseDrag.active = true;
+                m_mouseDrag.lastMappedX = snappedX;
+                if (snappedX != visX) {
+                    res.modified = true;
+                    res.logicalX = snappedX;
+                }
+                return res;
+            }
+
+            m_mouseDrag = {};
+            m_mouseDrag.active    = true;
+            m_mouseDrag.hasAnchor = true;
+            m_mouseDrag.hwndKey   = hwndKey;
+            m_mouseDrag.dcKey     = dc->dcKey;
+            m_mouseDrag.anchorY   = visY;
+            m_mouseDrag.anchorRowTop    = row ? row->rowTop : visY;
+            m_mouseDrag.anchorRowBottom = row ? (row->rowTop + std::max(row->rowH, 1)) : (visY + std::max(dc->lastRowH, 16));
+            m_mouseDrag.anchorCellW     = effCellW;
+
+            int snappedX = rawLogicalX;
+            if (hitCl) {
+                m_mouseDrag.anchorHasCluster   = true;
+                m_mouseDrag.anchorCluster      = *hitCl;
+                m_mouseDrag.anchorAtClusterEnd = false;
+                snappedX = hitCl->logicalStart + halfCell;
+                const int endCellX = hitCl->logicalEnd - halfCell;
+                if (endCellX > snappedX) {
+                    res.needExtendCluster = true;
+                    res.extendClusterX    = endCellX;
+                }
+            }
+            m_mouseDrag.anchorLogicalX = snappedX;
+            m_mouseDrag.lastMappedX    = snappedX;
+            if (snappedX != visX) {
+                res.modified = true;
+                res.logicalX = snappedX;
+            }
+            return res;
+        }
+
+        if (msg == kWmMouseMove) {
+            if (!m_mouseDrag.active || (wParam & kMkLButton) == 0u || m_mouseDrag.hwndKey != hwndKey) {
+                return res;
+            }
+            const bool strictlyAboveAnchorRow = (visY < m_mouseDrag.anchorRowTop);
+            const bool strictlyBelowAnchorRow = (visY >= m_mouseDrag.anchorRowBottom);
+            const bool onAnchorRow = !strictlyAboveAnchorRow && !strictlyBelowAnchorRow;
+
+            int snappedX = rawLogicalX;
+            if (m_mouseDrag.anchorHasCluster) {
+                const int aHalf = std::max(m_mouseDrag.anchorCellW / 2, 1);
+                const bool beforeAnchorCluster =
+                    strictlyAboveAnchorRow ||
+                    (onAnchorRow && rawLogicalX < m_mouseDrag.anchorCluster.logicalStart);
+                const bool insideAnchorCluster =
+                    onAnchorRow &&
+                    rawLogicalX >= m_mouseDrag.anchorCluster.logicalStart &&
+                    rawLogicalX < m_mouseDrag.anchorCluster.logicalEnd;
+
+                if (beforeAnchorCluster) {
+                    if (!m_mouseDrag.anchorAtClusterEnd) {
+                        m_mouseDrag.anchorAtClusterEnd = true;
+                        res.needReAnchor = true;
+                        res.reAnchorX    = m_mouseDrag.anchorCluster.logicalEnd - aHalf;
+                        res.reAnchorY    = m_mouseDrag.anchorY;
+                    }
+                    if (hitCl) {
+                        snappedX = hitCl->logicalStart + halfCell;
+                    }
+                } else {
+                    if (m_mouseDrag.anchorAtClusterEnd) {
+                        m_mouseDrag.anchorAtClusterEnd = false;
+                        res.needReAnchor = true;
+                        res.reAnchorX    = m_mouseDrag.anchorCluster.logicalStart + aHalf;
+                        res.reAnchorY    = m_mouseDrag.anchorY;
+                    }
+                    if (insideAnchorCluster) {
+                        snappedX = m_mouseDrag.anchorCluster.logicalEnd - aHalf;
+                    } else if (hitCl) {
+                        snappedX = hitCl->logicalEnd - halfCell;
+                    }
+                }
+            } else {
+                const bool backward =
+                    strictlyAboveAnchorRow ||
+                    (onAnchorRow && rawLogicalX < m_mouseDrag.anchorLogicalX);
+                if (hitCl) {
+                    snappedX = backward ? (hitCl->logicalStart + halfCell) : (hitCl->logicalEnd - halfCell);
+                }
+            }
+
+            m_mouseDrag.lastMappedX = snappedX;
+            if (snappedX != visX) {
+                res.modified = true;
+                res.logicalX = snappedX;
+            }
+            return res;
+        }
+
+        if (msg == kWmLButtonUp) {
+            if (m_mouseDrag.active && m_mouseDrag.hwndKey == hwndKey) {
+                const bool strictlyAboveAnchorRow = (visY < m_mouseDrag.anchorRowTop);
+                const bool strictlyBelowAnchorRow = (visY >= m_mouseDrag.anchorRowBottom);
+                const bool onAnchorRow = !strictlyAboveAnchorRow && !strictlyBelowAnchorRow;
+                const bool backward = m_mouseDrag.anchorHasCluster
+                    ? (strictlyAboveAnchorRow || (onAnchorRow && rawLogicalX < m_mouseDrag.anchorCluster.logicalStart))
+                    : (strictlyAboveAnchorRow || (onAnchorRow && rawLogicalX < m_mouseDrag.anchorLogicalX));
+                int snappedX = rawLogicalX;
+                if (hitCl) {
+                    snappedX = backward ? (hitCl->logicalStart + halfCell) : (hitCl->logicalEnd - halfCell);
+                }
+                m_mouseDrag.active = false;
+                if (snappedX != visX) {
+                    res.modified = true;
+                    res.logicalX = snappedX;
+                }
+            } else {
+                m_mouseDrag.active = false;
+            }
+            return res;
+        }
+
+        return res;
+    }
+
+    // Clears cached native selection tracking (e.g. on Escape / Ctrl+C / non-Shift editing key).
+    void ClearNativeSelectionState() noexcept {
+        for (auto& dc : m_dcs) {
+            dc.nativeSelRows.clear();
+            dc.nativeSelUpdatedInFrame = false;
+        }
+    }
+
+    // =========================================================================
+    // Closed-Loop Atomic Compound-Emoji Caret, Deletion & Selection State Machine
+    // =========================================================================
+
+    // Called from DispatchMessageW on user WM_KEYDOWN / Backspace WM_CHAR (NOT our own synthetic keys).
     // Returns true if an atomic cluster operation was started/updated for this keystroke.
-    bool OnUserKeyDown(uintptr_t hwndKey, ConhostEditKey key, uint64_t nowMs) noexcept {
+    bool OnUserKeyDown(uintptr_t hwndKey, ConhostEditKey key, uint64_t nowMs) {
         if (key == ConhostEditKey::None) {
             CancelActiveClusterOp();
             return false;
@@ -877,7 +1164,70 @@ public:
             return false;
         }
         DcEntry* dc = m_lastActiveDc ? FindDc(m_lastActiveDc) : &m_dcs.back();
-        if (!dc || !dc->hasCaret) {
+        if (!dc) {
+            CancelActiveClusterOp();
+            return false;
+        }
+
+        // Shift+Left / Shift+Right: unified observer for BOTH native conhost selection (cmd.exe /
+        // Mark Mode -> InvertRect) AND PSReadLine selection (powershell.exe 5.1 / pwsh 7 -> caret move)!
+        if (key == ConhostEditKey::ShiftLeft || key == ConhostEditKey::ShiftRight) {
+            bool anyClusters = false;
+            for (const auto& r : dc->rows) {
+                if (!r.clusters.empty()) { anyClusters = true; break; }
+            }
+            if (!anyClusters) {
+                CancelActiveClusterOp();
+                return false;
+            }
+
+            m_activeOp = {};
+            m_activeOp.active              = true;
+            m_activeOp.hwndKey             = hwndKey;
+            m_activeOp.dcKey               = dc->dcKey;
+            m_activeOp.key                 = key;
+            m_activeOp.targetClusterLocked = false;
+            m_activeOp.origCaretX          = dc->hasCaret ? dc->caretLogicalX : -1;
+            m_activeOp.origCaretTop        = dc->hasCaret ? dc->caretTop : -1;
+            m_activeOp.origCaretBottom     = dc->hasCaret ? dc->caretBottom : -1;
+            m_activeOp.origHadNativeSel    = !dc->nativeSelRows.empty();
+            m_activeOp.origSelRows         = dc->nativeSelRows;
+            m_activeOp.stepsDispatched     = 1;
+            m_activeOp.maxTotalSteps       = 32;
+            m_activeOp.startMs             = nowMs;
+            m_activeOp.lastProgressMs      = nowMs;
+
+            // Snapshot clusters BEFORE Step 1 runs (PSReadLine splits emoji color runs on Step 1!)
+            const bool useAmbigDouble = dc->shellDoublesAmbigBmp;
+            m_activeOp.snapRows.clear();
+            for (const auto& r : dc->rows) {
+                if (r.clusters.empty()) continue;
+                SnapClusterRow sr{};
+                sr.rowTop = r.rowTop;
+                sr.rowH   = r.rowH;
+                sr.cellW  = r.cellW;
+                sr.rawClusters = r.clusters;
+                sr.cursorClusters.reserve(r.clusters.size());
+                int priorAmbig = 0;
+                for (const auto& cl : r.clusters) {
+                    sr.cursorClusters.push_back(
+                        (useAmbigDouble && r.cellW > 0)
+                            ? cl.ProjectWithAmbigBmpDoubling(priorAmbig, r.cellW)
+                            : cl);
+                    priorAmbig += static_cast<int>(cl.ambigBmpCount);
+                }
+                m_activeOp.snapRows.push_back(std::move(sr));
+            }
+            dc->caretUpdatedInFrame     = false;
+            dc->nativeSelUpdatedInFrame = false;
+            return true;
+        }
+
+        // Unmodified Left / Right / Backspace / Delete dismisses native conhost selection
+        dc->nativeSelRows.clear();
+        dc->nativeSelUpdatedInFrame = false;
+
+        if (!dc->hasCaret) {
             CancelActiveClusterOp();
             return false;
         }
@@ -934,26 +1284,27 @@ public:
         }
 
         m_activeOp = {};
-        m_activeOp.active          = true;
-        m_activeOp.hwndKey         = hwndKey;
-        m_activeOp.dcKey           = dc->dcKey;
-        m_activeOp.key             = key;
-        m_activeOp.rowTop          = row->rowTop;
-        m_activeOp.rowH            = row->rowH;
-        m_activeOp.cellW           = row->cellW;
-        m_activeOp.cluster         = *hitRaw;
-        m_activeOp.cursorCluster   = hitCursor;
-        m_activeOp.origCaretX      = cx;
-        m_activeOp.lastCaretX      = cx;
-        m_activeOp.origRowRight    = row->NonSpaceLogicalRight();
-        m_activeOp.lastRowRight    = m_activeOp.origRowRight;
-        m_activeOp.origPaintSerial = row->paintSerial;
-        m_activeOp.origStartChar   = row->CellCharAtX(hitRaw->logicalStart);
-        m_activeOp.stepsDispatched = 1;
-        m_activeOp.maxTotalSteps   = static_cast<int>(hitRaw->utf16Units);
-        m_activeOp.startMs         = nowMs;
-        m_activeOp.lastProgressMs  = nowMs;
-        dc->caretUpdatedInFrame    = false;
+        m_activeOp.active              = true;
+        m_activeOp.hwndKey             = hwndKey;
+        m_activeOp.dcKey               = dc->dcKey;
+        m_activeOp.key                 = key;
+        m_activeOp.targetClusterLocked = true;
+        m_activeOp.rowTop              = row->rowTop;
+        m_activeOp.rowH                = row->rowH;
+        m_activeOp.cellW               = row->cellW;
+        m_activeOp.cluster             = *hitRaw;
+        m_activeOp.cursorCluster       = hitCursor;
+        m_activeOp.origCaretX          = cx;
+        m_activeOp.lastCaretX          = cx;
+        m_activeOp.origRowRight        = row->NonSpaceLogicalRight();
+        m_activeOp.lastRowRight        = m_activeOp.origRowRight;
+        m_activeOp.origPaintSerial     = row->paintSerial;
+        m_activeOp.origStartChar       = row->CellCharAtX(hitRaw->logicalStart);
+        m_activeOp.stepsDispatched     = 1;
+        m_activeOp.maxTotalSteps       = static_cast<int>(hitRaw->utf16Units);
+        m_activeOp.startMs             = nowMs;
+        m_activeOp.lastProgressMs      = nowMs;
+        dc->caretUpdatedInFrame        = false;
         return true;
     }
 
@@ -993,7 +1344,238 @@ public:
         if (!dc) {
             return finishOp(false);
         }
-        dc->caretUpdatedInFrame = false;
+        const bool caretMovedThisFrame = dc->caretUpdatedInFrame;
+        const bool selUpdatedThisFrame = dc->nativeSelUpdatedInFrame;
+        dc->caretUpdatedInFrame     = false;
+        dc->nativeSelUpdatedInFrame = false;
+
+        // =====================================================================
+        // Shift+Left / Shift+Right: unified atomic selection stepper for BOTH
+        // native conhost selection (cmd.exe / Mark Mode -> InvertRect) AND
+        // PSReadLine keyboard selection (powershell.exe 5.1 / pwsh 7 -> caret)
+        // =====================================================================
+        if (m_activeOp.key == ConhostEditKey::ShiftLeft || m_activeOp.key == ConhostEditKey::ShiftRight) {
+            if (!m_activeOp.targetClusterLocked) {
+                bool nativeSelChanged = false;
+                int  edgeRowTop = -1;
+                int  origEdgeX  = 0;
+                int  curEdgeX   = 0;
+                bool trackLeft  = true;
+                bool movingLeft = (m_activeOp.key == ConhostEditKey::ShiftLeft);
+
+                if (selUpdatedThisFrame || dc->nativeSelRows.size() != m_activeOp.origSelRows.size()) {
+                    for (const auto& curSr : dc->nativeSelRows) {
+                        const NativeSelRow* prevSr = nullptr;
+                        for (const auto& o : m_activeOp.origSelRows) {
+                            if (o.rowTop == curSr.rowTop) { prevSr = &o; break; }
+                        }
+                        if (!prevSr) {
+                            nativeSelChanged = true;
+                            edgeRowTop = curSr.rowTop;
+                            if (m_activeOp.key == ConhostEditKey::ShiftRight) {
+                                origEdgeX  = curSr.left;
+                                curEdgeX   = curSr.right;
+                                trackLeft  = false;
+                                movingLeft = false;
+                            } else {
+                                origEdgeX  = curSr.right;
+                                curEdgeX   = curSr.left;
+                                trackLeft  = true;
+                                movingLeft = true;
+                            }
+                            break;
+                        } else if (curSr.left != prevSr->left) {
+                            nativeSelChanged = true;
+                            edgeRowTop = curSr.rowTop;
+                            origEdgeX  = prevSr->left;
+                            curEdgeX   = curSr.left;
+                            trackLeft  = true;
+                            movingLeft = (curSr.left < prevSr->left);
+                            break;
+                        } else if (curSr.right != prevSr->right) {
+                            nativeSelChanged = true;
+                            edgeRowTop = curSr.rowTop;
+                            origEdgeX  = prevSr->right;
+                            curEdgeX   = curSr.right;
+                            trackLeft  = false;
+                            movingLeft = (curSr.right < prevSr->right);
+                            break;
+                        }
+                    }
+                }
+
+                if (nativeSelChanged) {
+                    const NativeSelRow* activeCurSr = nullptr;
+                    for (const auto& sr : dc->nativeSelRows) {
+                        if (sr.rowTop == edgeRowTop) { activeCurSr = &sr; break; }
+                    }
+                    const SnapClusterRow* snapRow = nullptr;
+                    for (const auto& sr : m_activeOp.snapRows) {
+                        if (sr.rowTop == edgeRowTop) { snapRow = &sr; break; }
+                    }
+                    const ConhostEmojiCluster* hitCl = nullptr;
+                    if (snapRow) {
+                        for (const auto& cl : snapRow->rawClusters) {
+                            if (curEdgeX > cl.logicalStart && curEdgeX < cl.logicalEnd) {
+                                hitCl = &cl;
+                                break;
+                            }
+                        }
+                    }
+                    if (!hitCl) {
+                        return finishOp(false);
+                    }
+                    m_activeOp.targetClusterLocked = true;
+                    m_activeOp.isNativeSelMode     = true;
+                    m_activeOp.selTrackLeftEdge    = trackLeft;
+                    m_activeOp.selMovingLeft       = movingLeft;
+                    m_activeOp.selOtherEdgeOrigX   = activeCurSr
+                        ? (trackLeft ? activeCurSr->right : activeCurSr->left) : 0;
+                    m_activeOp.rowTop              = snapRow->rowTop;
+                    m_activeOp.rowH                = snapRow->rowH;
+                    m_activeOp.cellW               = snapRow->cellW;
+                    m_activeOp.cluster             = *hitCl;
+                    m_activeOp.cursorCluster       = *hitCl;
+                    m_activeOp.origCaretX          = origEdgeX;
+                    m_activeOp.lastCaretX          = curEdgeX;
+                    m_activeOp.maxTotalSteps       = static_cast<int>(hitCl->utf16Units);
+
+                    int toSend = movingLeft
+                        ? ComputeRemainingLeftSteps(*hitCl, origEdgeX, curEdgeX, m_activeOp.stepsDispatched)
+                        : ComputeRemainingRightSteps(*hitCl, origEdgeX, curEdgeX, m_activeOp.stepsDispatched);
+                    const int budget = m_activeOp.maxTotalSteps - m_activeOp.stepsDispatched;
+                    if (toSend > budget) toSend = budget;
+                    if (toSend <= 0) {
+                        return finishOp(false);
+                    }
+                    m_activeOp.stepsDispatched += toSend;
+                    m_activeOp.lastProgressMs   = nowMs;
+                    out.keyToPost   = m_activeOp.key;
+                    out.countToPost = toSend;
+                    return out;
+                }
+
+                // Check PSReadLine mode (caret moved horizontally on Shift+Left/Right without native InvertRect)
+                if (dc->hasCaret && (caretMovedThisFrame || dc->caretLogicalX != m_activeOp.origCaretX) &&
+                    m_activeOp.origCaretX >= 0 && dc->caretLogicalX != m_activeOp.origCaretX)
+                {
+                    const int curX = dc->caretLogicalX;
+                    const bool movingLeftCaret = (curX < m_activeOp.origCaretX);
+                    const SnapClusterRow* snapRow = nullptr;
+                    for (const auto& sr : m_activeOp.snapRows) {
+                        const int rBot = sr.rowTop + std::max(sr.rowH, 1);
+                        if (dc->caretTop >= sr.rowTop && dc->caretBottom <= rBot) {
+                            snapRow = &sr;
+                            break;
+                        }
+                    }
+                    const ConhostEmojiCluster* hitCur = nullptr;
+                    size_t hitIdx = 0;
+                    if (snapRow) {
+                        for (size_t i = 0; i < snapRow->cursorClusters.size(); ++i) {
+                            const auto& cl = snapRow->cursorClusters[i];
+                            if (curX > cl.logicalStart && curX < cl.logicalEnd) {
+                                hitCur = &cl;
+                                hitIdx = i;
+                                break;
+                            }
+                        }
+                    }
+                    if (!hitCur) {
+                        return finishOp(false);
+                    }
+                    m_activeOp.targetClusterLocked = true;
+                    m_activeOp.isNativeSelMode     = false;
+                    m_activeOp.selMovingLeft       = movingLeftCaret;
+                    m_activeOp.rowTop              = snapRow->rowTop;
+                    m_activeOp.rowH                = snapRow->rowH;
+                    m_activeOp.cellW               = snapRow->cellW;
+                    m_activeOp.cluster             = snapRow->rawClusters[hitIdx];
+                    m_activeOp.cursorCluster       = *hitCur;
+                    m_activeOp.lastCaretX          = curX;
+                    m_activeOp.maxTotalSteps       = static_cast<int>(hitCur->utf16Units);
+
+                    int toSend = movingLeftCaret
+                        ? ComputeRemainingLeftSteps(*hitCur, m_activeOp.origCaretX, curX, m_activeOp.stepsDispatched)
+                        : ComputeRemainingRightSteps(*hitCur, m_activeOp.origCaretX, curX, m_activeOp.stepsDispatched);
+                    const int budget = m_activeOp.maxTotalSteps - m_activeOp.stepsDispatched;
+                    if (toSend > budget) toSend = budget;
+                    if (toSend <= 0) {
+                        return finishOp(false);
+                    }
+                    m_activeOp.stepsDispatched += toSend;
+                    m_activeOp.lastProgressMs   = nowMs;
+                    out.keyToPost   = m_activeOp.key;
+                    out.countToPost = toSend;
+                    return out;
+                }
+
+                if ((nowMs - m_activeOp.lastProgressMs) >= 90u) {
+                    return finishOp(false);
+                }
+                return out;
+            }
+
+            // Phase 2+ (locked to target cluster): verify completion or issue 2nd-phase burst (e.g. pwsh 7 ❤️‍🔥)
+            const ConhostEmojiCluster& cSel = m_activeOp.cursorCluster;
+            int curEdgeX = 0;
+            if (m_activeOp.isNativeSelMode) {
+                const NativeSelRow* curSr = nullptr;
+                for (const auto& sr : dc->nativeSelRows) {
+                    if (sr.rowTop == m_activeOp.rowTop) { curSr = &sr; break; }
+                }
+                if (!curSr) {
+                    return finishOp(false);
+                }
+                // Guard against anchor crossover: if the opposite edge started moving (selection flipped
+                // past the anchor cell), finish immediately so we NEVER overshoot past the anchor!
+                const int otherNow = m_activeOp.selTrackLeftEdge ? curSr->right : curSr->left;
+                if (otherNow != m_activeOp.selOtherEdgeOrigX) {
+                    return finishOp(false);
+                }
+                curEdgeX = m_activeOp.selTrackLeftEdge ? curSr->left : curSr->right;
+            } else {
+                const int rowBot = m_activeOp.rowTop + std::max(m_activeOp.rowH, 1);
+                if (!dc->hasCaret || dc->caretTop < m_activeOp.rowTop || dc->caretBottom > rowBot) {
+                    return finishOp(false);
+                }
+                curEdgeX = dc->caretLogicalX;
+            }
+
+            if (m_activeOp.selMovingLeft) {
+                if (curEdgeX <= cSel.logicalStart) return finishOp(false);
+                if (curEdgeX >= m_activeOp.lastCaretX) {
+                    if ((nowMs - m_activeOp.lastProgressMs) >= 90u) return finishOp(false);
+                    return out;
+                }
+                int toSend = ComputeRemainingLeftSteps(cSel, m_activeOp.origCaretX, curEdgeX, m_activeOp.stepsDispatched);
+                const int budget = m_activeOp.maxTotalSteps - m_activeOp.stepsDispatched;
+                if (toSend > budget) toSend = budget;
+                if (toSend <= 0) return finishOp(false);
+                m_activeOp.lastCaretX      = curEdgeX;
+                m_activeOp.stepsDispatched += toSend;
+                m_activeOp.lastProgressMs  = nowMs;
+                out.keyToPost   = m_activeOp.key;
+                out.countToPost = toSend;
+                return out;
+            } else {
+                if (curEdgeX >= cSel.logicalEnd) return finishOp(false);
+                if (curEdgeX <= m_activeOp.lastCaretX) {
+                    if ((nowMs - m_activeOp.lastProgressMs) >= 90u) return finishOp(false);
+                    return out;
+                }
+                int toSend = ComputeRemainingRightSteps(cSel, m_activeOp.origCaretX, curEdgeX, m_activeOp.stepsDispatched);
+                const int budget = m_activeOp.maxTotalSteps - m_activeOp.stepsDispatched;
+                if (toSend > budget) toSend = budget;
+                if (toSend <= 0) return finishOp(false);
+                m_activeOp.lastCaretX      = curEdgeX;
+                m_activeOp.stepsDispatched += toSend;
+                m_activeOp.lastProgressMs  = nowMs;
+                out.keyToPost   = m_activeOp.key;
+                out.countToPost = toSend;
+                return out;
+            }
+        }
 
         // If cursor moved off the active row (e.g. wrapped line start or prompt reset), we are done.
         const int rowBot = m_activeOp.rowTop + std::max(m_activeOp.rowH, 1);
@@ -1116,6 +1698,22 @@ public:
     }
 
 private:
+    struct NativeSelRow {
+        int  rowTop = 0;
+        int  left   = 0;
+        int  right  = 0;
+        bool paintedInFrame      = false;
+        bool rowRepaintedInFrame = false;
+    };
+
+    struct SnapClusterRow {
+        int rowTop = 0;
+        int rowH   = 0;
+        int cellW  = 0;
+        std::vector<ConhostEmojiCluster> rawClusters;
+        std::vector<ConhostEmojiCluster> cursorClusters;
+    };
+
     struct DcEntry {
         uintptr_t dcKey = 0u;
         int       lastCellW = 0;
@@ -1124,33 +1722,96 @@ private:
         int       caretLogicalX = 0;
         int       caretTop      = 0;
         int       caretBottom   = 0;
-        bool      caretUpdatedInFrame  = false;
-        bool      shellDoublesAmbigBmp = false;
+        bool      caretUpdatedInFrame     = false;
+        bool      nativeSelUpdatedInFrame = false;
+        bool      shellDoublesAmbigBmp    = false;
         std::vector<ConhostRowLayout> rows;
+        std::vector<NativeSelRow>     nativeSelRows;
     };
 
     struct ActiveClusterOp {
-        bool                active          = false;
-        uintptr_t           hwndKey         = 0u;
-        uintptr_t           dcKey           = 0u;
-        ConhostEditKey      key             = ConhostEditKey::None;
-        int                 rowTop          = 0;
-        int                 rowH            = 0;
-        int                 cellW           = 0;
-        ConhostEmojiCluster cluster{};       // Buffer-space cluster (used by Delete & row protection)
+        bool                active              = false;
+        uintptr_t           hwndKey             = 0u;
+        uintptr_t           dcKey               = 0u;
+        ConhostEditKey      key                 = ConhostEditKey::None;
+        bool                targetClusterLocked = false;
+        bool                isNativeSelMode     = false;
+        bool                selTrackLeftEdge    = true;
+        bool                selMovingLeft       = true;
+        int                 selOtherEdgeOrigX   = 0;
+        int                 rowTop              = 0;
+        int                 rowH                = 0;
+        int                 cellW               = 0;
+        ConhostEmojiCluster cluster{};       // Buffer-space cluster (used by Delete, native sel & row protection)
         ConhostEmojiCluster cursorCluster{}; // Cursor-space cluster (projected if shellDoublesAmbigBmp)
-        int                 origCaretX      = 0;
-        int                 lastCaretX      = 0;
-        int                 origRowRight    = 0;
-        int                 lastRowRight    = 0;
-        uint64_t            origPaintSerial = 0;
-        wchar_t             origStartChar   = 0;
-        int                 stepsDispatched = 0;
-        int                 maxTotalSteps   = 0;
-        uint64_t            startMs         = 0;
-        uint64_t            lastProgressMs  = 0;
-        bool                needsRowRefresh = false;
+        int                 origCaretX          = 0;
+        int                 origCaretTop        = -1;
+        int                 origCaretBottom     = -1;
+        int                 lastCaretX          = 0;
+        int                 origRowRight        = 0;
+        int                 lastRowRight        = 0;
+        uint64_t            origPaintSerial     = 0;
+        wchar_t             origStartChar       = 0;
+        int                 stepsDispatched     = 0;
+        int                 maxTotalSteps       = 0;
+        uint64_t            startMs             = 0;
+        uint64_t            lastProgressMs      = 0;
+        bool                needsRowRefresh     = false;
+        bool                origHadNativeSel    = false;
+        std::vector<NativeSelRow>   origSelRows;
+        std::vector<SnapClusterRow> snapRows;
     };
+
+    struct MouseDragState {
+        bool                active             = false;
+        bool                hasAnchor          = false;
+        uintptr_t           hwndKey            = 0u;
+        uintptr_t           dcKey              = 0u;
+        int                 anchorY            = 0;
+        int                 anchorRowTop       = 0;
+        int                 anchorRowBottom    = 0;
+        int                 anchorCellW        = 8;
+        int                 anchorLogicalX     = 0;
+        int                 lastMappedX        = 0;
+        bool                anchorHasCluster   = false;
+        bool                anchorAtClusterEnd = false;
+        ConhostEmojiCluster anchorCluster{};
+    };
+
+    static void RecordNativeSelRow(DcEntry& dc, int rowTop, int left, int right) {
+        for (auto& sr : dc.nativeSelRows) {
+            if (sr.rowTop == rowTop) {
+                sr.left = left;
+                sr.right = right;
+                sr.paintedInFrame = true;
+                return;
+            }
+        }
+        if (dc.nativeSelRows.size() >= kMaxRowsPerDc) {
+            dc.nativeSelRows.erase(dc.nativeSelRows.begin());
+        }
+        dc.nativeSelRows.push_back(NativeSelRow{ rowTop, left, right, true, false });
+    }
+
+    static void MarkNativeSelRowRepainted(DcEntry& dc, int rowTop) noexcept {
+        for (auto& sr : dc.nativeSelRows) {
+            if (sr.rowTop == rowTop) {
+                sr.rowRepaintedInFrame = true;
+                return;
+            }
+        }
+    }
+
+    static const ConhostRowLayout* FindRowContainingY(const DcEntry& dc, int y) noexcept {
+        for (const auto& r : dc.rows) {
+            const int rTop = r.rowTop;
+            const int rBot = rTop + std::max(r.rowH, 1);
+            if (y >= rTop && y < rBot) {
+                return &r;
+            }
+        }
+        return nullptr;
+    }
 
     // Self-calibrating PSReadLine 5.1 (CP949) EA=A cursor width detector:
     // When non-space text grows on a row containing 1-cell EA=A BMP emoji codepoints (e.g. U+FE0F, U+2764),
@@ -1177,6 +1838,7 @@ private:
     std::vector<DcEntry> m_dcs;
     uintptr_t            m_lastActiveDc = 0u;
     ActiveClusterOp      m_activeOp{};
+    MouseDragState       m_mouseDrag{};
 
     static int ComputeRemainingLeftSteps(
         const ConhostEmojiCluster& c, int origX, int curX, int stepsDispatched) noexcept

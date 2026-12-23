@@ -10136,6 +10136,166 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
               "Conhost atomic compound-emoji caret & deletion handles cmd (codepoint), PS 5.1 (EA=A drift), pwsh 7 (UTF-16), mid-frame FillRect, grapheme-aware & read-only TUIs");
     }
 
+    // 6e. Conhost atomic compound-emoji SELECTION (Shift+Left/Right in cmd native InvertRect &
+    //     PSReadLine powershell/pwsh, anchor-crossover guard, and mouse drag visual->logical snapping)
+    {
+        using saeot::hook::BuildConhostEmojiCluster;
+        using saeot::hook::ConhostCompactSpan;
+        using saeot::hook::ConhostEditKey;
+        using saeot::hook::ConhostEmojiCluster;
+        using saeot::hook::ConhostLayoutTracker;
+
+        constexpr uintptr_t kDc   = 0x3003u;
+        constexpr uintptr_t kHwnd = 0x9002u;
+        constexpr int kW = 11;
+        constexpr int kH = 24;
+
+        const wchar_t kRowStr[] = L"A\U0001F469\u200D\U0001F4BB\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466B";
+        // Logical cols: A=[0..1), woman_tech=[1..6) -> vis [1..3), family4=[6..17) -> vis [3..5), B=[17..18) -> vis [5..6)
+        const int kRowDx[] = {
+            kW,
+            2*kW, 0, kW, 2*kW, 0,
+            2*kW, 0, kW, 2*kW, 0, kW, 2*kW, 0, kW, 2*kW, 0,
+            kW
+        };
+        auto paintTwoEmojis = [&](ConhostLayoutTracker& tr) {
+            std::vector<ConhostCompactSpan> sp = {
+                ConhostCompactSpan{ 1*kW,  6*kW, 2*kW },
+                ConhostCompactSpan{ 6*kW, 17*kW, 2*kW }
+            };
+            std::vector<ConhostEmojiCluster> cls = {
+                BuildConhostEmojiCluster(kRowStr, 1,  6, kRowDx, 1*kW, kW),
+                BuildConhostEmojiCluster(kRowStr, 6, 17, kRowDx, 6*kW, kW)
+            };
+            tr.OnTextRun(kDc, 0, kW, kH, 0, 18*kW, sp, &cls, kRowStr, 18, kRowDx, 0x0C0C0Cu);
+        };
+
+        // 1) cmd.exe native InvertRect selection: Shift+Left extend across 👨‍👩‍👧‍👦, Shift+Right shrink,
+        //    Shift+Right forward select across 👩‍💻, anchor-crossover guard, and caret untouched by InvertRect!
+        bool cmdSelOk = false;
+        {
+            ConhostLayoutTracker tr;
+            paintTwoEmojis(tr);
+            tr.TransformInvertRect(kDc, 18*kW, 18, 19*kW, kH, /*isSelectionInvert=*/false); // caret at 18*kW
+
+            // Selection on 'B' [17..19) -> InvertRect maps [17..19) -> visual [5..7) (width 2*kW)
+            const auto invB = tr.TransformInvertRect(kDc, 17*kW, 0, 19*kW, kH, /*isSelectionInvert=*/true);
+            tr.FlushPendingClears(kDc);
+
+            // Shift+Left across family4 [6..17): Step 1 moves left edge 17 -> 15 -> must send +6!
+            tr.OnUserKeyDown(kHwnd, ConhostEditKey::ShiftLeft, 100);
+            tr.TransformInvertRect(kDc, 15*kW, 0, 19*kW, kH, /*isSelectionInvert=*/true);
+            const auto decSL = tr.OnFrameCommitted(kDc, 116, 0);
+            // Complete at 6*kW
+            const auto invFam = tr.TransformInvertRect(kDc, 6*kW, 0, 19*kW, kH, /*isSelectionInvert=*/true);
+            const auto finSL  = tr.OnFrameCommitted(kDc, 132, 0);
+
+            // Shift+Right shrink back across family4: Step 1 moves left edge 6 -> 8 -> must send +6!
+            tr.OnUserKeyDown(kHwnd, ConhostEditKey::ShiftRight, 200);
+            tr.TransformInvertRect(kDc, 8*kW, 0, 19*kW, kH, /*isSelectionInvert=*/true);
+            const auto decSR = tr.OnFrameCommitted(kDc, 216, 0);
+            tr.TransformInvertRect(kDc, 17*kW, 0, 19*kW, kH, /*isSelectionInvert=*/true);
+            const auto finSR = tr.OnFrameCommitted(kDc, 232, 0);
+
+            // Anchor-crossover guard: selection [1..6) (woman_tech only), Shift+Left shrinks right 6 -> 4 (+2),
+            // then flips left edge 1 -> 0 -> Phase 2 MUST finish immediately with 0 extra keys!
+            tr.ClearNativeSelectionState();
+            tr.TransformInvertRect(kDc, 1*kW, 0, 6*kW, kH, /*isSelectionInvert=*/true);
+            tr.OnUserKeyDown(kHwnd, ConhostEditKey::ShiftLeft, 300);
+            tr.TransformInvertRect(kDc, 1*kW, 0, 4*kW, kH, /*isSelectionInvert=*/true);
+            const auto decCross1 = tr.OnFrameCommitted(kDc, 316, 0);
+            tr.TransformInvertRect(kDc, 0, 0, 3*kW, kH, /*isSelectionInvert=*/true); // left edge crossed anchor!
+            const auto finCross = tr.OnFrameCommitted(kDc, 332, 0);
+
+            cmdSelOk = invB.modified && invB.left == 5*kW && invB.right == 7*kW &&
+                       invFam.modified && invFam.left == 3*kW && invFam.right == 7*kW &&
+                       decSL.keyToPost == ConhostEditKey::ShiftLeft && decSL.countToPost == 6 && finSL.countToPost == 0 &&
+                       decSR.keyToPost == ConhostEditKey::ShiftRight && decSR.countToPost == 6 && finSR.countToPost == 0 &&
+                       decCross1.countToPost == 2 && finCross.countToPost == 0 && !tr.HasActiveClusterOp();
+        }
+
+        // 2) PSReadLine Shift+Left / Shift+Right (pwsh 7 UTF-16 + mid-emoji color run split + PS 5.1 ❤️ drift)
+        bool psSelOk = false;
+        {
+            // 2a) pwsh 7: Shift+Left on family4 splits color run after Step 1 -> snapshot still completes +10!
+            ConhostLayoutTracker tr;
+            paintTwoEmojis(tr);
+            tr.TransformInvertRect(kDc, 17*kW, 18, 18*kW, kH, /*isSelectionInvert=*/false);
+            tr.OnUserKeyDown(kHwnd, ConhostEditKey::ShiftLeft, 100);
+            // Simulate PSReadLine tearing family4 across two color runs on Step 1!
+            std::vector<ConhostCompactSpan> noSp;
+            tr.OnTextRun(kDc, 0, kW, kH, 6*kW, 16*kW, noSp, nullptr, nullptr, 0, nullptr, 0x0C0C0Cu);
+            tr.TransformInvertRect(kDc, 16*kW, 18, 17*kW, kH, /*isSelectionInvert=*/false); // mid-surrogate!
+            const auto decPwshSL = tr.OnFrameCommitted(kDc, 116, 0);
+            tr.TransformInvertRect(kDc, 6*kW, 18, 7*kW, kH, /*isSelectionInvert=*/false);
+            const auto finPwshSL = tr.OnFrameCommitted(kDc, 132, 0);
+
+            // 2b) PS 5.1 EA=A drift on "A❤️B": cursor after 'B' at 6*kW -> Shift+Left past 'B' to 5*kW (0 extra),
+            //     then Shift+Left across ❤️ lands at 3*kW -> must send +1 ShiftLeft!
+            ConhostLayoutTracker trPs;
+            const wchar_t hRow[] = L"A\u2764\uFE0FB";
+            const int hDx[] = { kW, kW, kW, kW };
+            std::vector<ConhostEmojiCluster> hCls = { BuildConhostEmojiCluster(hRow, 1, 3, hDx, kW, kW) };
+            trPs.OnTextRun(kDc, 0, kW, kH, 0, 10*kW, noSp, &hCls, hRow, 4, hDx, 0x0C0C0Cu);
+            trPs.TransformInvertRect(kDc, 6*kW, 18, 7*kW, kH, false); // Calibrates shellDoublesAmbigBmp = true
+            trPs.OnUserKeyDown(kHwnd, ConhostEditKey::ShiftLeft, 200);
+            trPs.TransformInvertRect(kDc, 5*kW, 18, 6*kW, kH, false); // selected 'B' only -> 0 extra!
+            const auto decPsB = trPs.OnFrameCommitted(kDc, 216, 0);
+            trPs.OnUserKeyDown(kHwnd, ConhostEditKey::ShiftLeft, 300);
+            trPs.TransformInvertRect(kDc, 3*kW, 18, 4*kW, kH, false); // inside ❤️ [1*kW..5*kW) -> +1!
+            const auto decPsHeart = trPs.OnFrameCommitted(kDc, 316, 0);
+
+            psSelOk = decPwshSL.keyToPost == ConhostEditKey::ShiftLeft && decPwshSL.countToPost == 10 &&
+                      finPwshSL.countToPost == 0 && !tr.HasActiveClusterOp() &&
+                      decPsB.countToPost == 0 &&
+                      decPsHeart.keyToPost == ConhostEditKey::ShiftLeft && decPsHeart.countToPost == 1;
+        }
+
+        // 3) Mouse drag selection: visual->logical mapping, single-click cluster extension, forward/backward
+        //    cluster snapping, start-inside-emoji dynamic re-anchoring & double-click mapping!
+        bool mouseOk = false;
+        {
+            ConhostLayoutTracker tr;
+            paintTwoEmojis(tr);
+            constexpr uint32_t kMove = 0x0200u, kDown = 0x0201u, kUp = 0x0202u, kDbl = 0x0203u, kMkL = 0x0001u;
+            const int y = 12;
+
+            // 3a) Forward drag from 'A' (vis col 0) -> left pixel of woman_tech (vis col 1) -> left pixel of family4 (vis col 3)
+            const auto mDownA = tr.OnMouseMessage(kHwnd, kDown, kMkL, 5, y);
+            const auto mToWT  = tr.OnMouseMessage(kHwnd, kMove, kMkL, 1*kW + 2, y); // snaps to end of woman_tech (col 5!)
+            const auto mToFam = tr.OnMouseMessage(kHwnd, kMove, kMkL, 3*kW + 2, y); // snaps to end of family4 (col 16!)
+            tr.OnMouseMessage(kHwnd, kUp, 0, 3*kW + 2, y);
+
+            // 3b) Backward drag from visual 'B' (vis col 5 -> logical col 17!) -> right pixel of family4 (vis col 4 -> logical col 6!)
+            const auto mDownB    = tr.OnMouseMessage(kHwnd, kDown, kMkL, 5*kW + 5, y);
+            const auto mBackFam  = tr.OnMouseMessage(kHwnd, kMove, kMkL, 4*kW + 7, y);
+            tr.OnMouseMessage(kHwnd, kUp, 0, 4*kW + 7, y);
+
+            // 3c) Click INSIDE woman_tech (vis col 1): extends initial selection to col 5, drag right to 'B' (col 17),
+            //     then sweep LEFT onto 'A' (col 0) -> MUST emit needReAnchor at col 5!
+            const auto mDownWT  = tr.OnMouseMessage(kHwnd, kDown, kMkL, 1*kW + 3, y);
+            const auto mWtToB   = tr.OnMouseMessage(kHwnd, kMove, kMkL, 5*kW + 5, y);
+            const auto mWtToA   = tr.OnMouseMessage(kHwnd, kMove, kMkL, 5, y);
+            tr.OnMouseMessage(kHwnd, kUp, 0, 5, y);
+
+            // 3d) Double-click on visual 'B' (vis col 5) maps cleanly to logical col 17!
+            const auto mDblB = tr.OnMouseMessage(kHwnd, kDbl, kMkL, 5*kW + 5, y);
+
+            mouseOk = !mDownA.modified &&
+                      mToWT.modified && (mToWT.logicalX / kW == 5) &&
+                      mToFam.modified && (mToFam.logicalX / kW == 16) &&
+                      mDownB.modified && (mDownB.logicalX / kW == 17) &&
+                      mBackFam.modified && (mBackFam.logicalX / kW == 6) &&
+                      mDownWT.needExtendCluster && (mDownWT.logicalX / kW == 1) && (mDownWT.extendClusterX / kW == 5) &&
+                      mWtToB.modified && (mWtToB.logicalX / kW == 17) && !mWtToB.needReAnchor &&
+                      mWtToA.needReAnchor && (mWtToA.reAnchorX / kW == 5) && (mWtToA.logicalX / kW == 0) &&
+                      mDblB.modified && (mDblB.logicalX / kW == 17);
+        }
+
+        CHECK(cmdSelOk && psSelOk && mouseOk,
+              "Conhost atomic compound-emoji selection handles cmd InvertRect, PSReadLine Shift+Arrow (PS 5.1/pwsh 7) & mouse drag visual->logical snapping");
+    }
+
     // 7. Serialized ON/OFF toggle cross-thread/cross-process lock guard (kMutexToggleOpName)
     {
         ScopedNamedMutex togLock;

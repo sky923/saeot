@@ -82,6 +82,7 @@ using FnFillRect                   = int(WINAPI*)(HDC, const RECT*, HBRUSH);
 using FnInvertRect                 = BOOL(WINAPI*)(HDC, const RECT*);
 using FnSetCaretPos                = BOOL(WINAPI*)(int, int);
 using FnDispatchMessageW           = LRESULT(WINAPI*)(const MSG*);
+using FnGetKeyState                = SHORT(WINAPI*)(int);
 
 static FnExtTextOutW         g_origExtTextOutW_Full      = nullptr;
 static FnExtTextOutA         g_origExtTextOutA_Full      = nullptr;
@@ -149,9 +150,11 @@ static FnFillRect                   g_origFillRect                   = nullptr;
 static FnInvertRect                 g_origInvertRect                 = nullptr;
 static FnSetCaretPos                g_origSetCaretPos                = nullptr;
 static FnDispatchMessageW           g_origDispatchMessageW           = nullptr;
+static FnGetKeyState                g_origGetKeyState                = nullptr;
 static thread_local int             t_drawThemeTextDepth             = 0;
 static thread_local bool            t_inCompositedThemeText          = false;
 static thread_local bool            t_inConhostCoordRemap            = false;
+static thread_local bool            t_forceConhostShiftDown          = false;
 
 static void* g_targetExtTextOutW_Full      = nullptr;
 static void* g_targetExtTextOutA_Full      = nullptr;
@@ -217,6 +220,7 @@ static void* g_targetFillRect                   = nullptr;
 static void* g_targetInvertRect                 = nullptr;
 static void* g_targetSetCaretPos                = nullptr;
 static void* g_targetDispatchMessageW           = nullptr;
+static void* g_targetGetKeyState                = nullptr;
 
 static std::mutex           g_conhostLayoutMutex;
 static ConhostLayoutTracker g_conhostLayout;
@@ -224,7 +228,7 @@ static std::atomic<bool>    g_conhostHasCompactedRows{ false };
 static std::atomic<bool>    g_conhostHasEmojiClusters{ false };
 static std::atomic<bool>    g_conhostHasActiveClusterOp{ false };
 static std::atomic<bool>    g_conhostHasPendingClears{ false };
-static std::atomic<int>     g_conhostSyntheticPending[5]{};
+static std::atomic<int>     g_conhostSyntheticPending[7]{};
 
 static inline void SyncConhostAtomicFlagsLocked() noexcept {
     g_conhostHasCompactedRows.store(g_conhostLayout.HasAnyCompactedRows(), std::memory_order_release);
@@ -235,7 +239,7 @@ static inline void SyncConhostAtomicFlagsLocked() noexcept {
 
 static inline int TotalConhostSyntheticPending() noexcept {
     int sum = 0;
-    for (size_t i = 1u; i < 5u; ++i) {
+    for (size_t i = 1u; i < 7u; ++i) {
         const int v = g_conhostSyntheticPending[i].load(std::memory_order_acquire);
         if (v > 0) sum += v;
     }
@@ -244,7 +248,7 @@ static inline int TotalConhostSyntheticPending() noexcept {
 
 static inline bool TryConsumeConhostSyntheticKey(ConhostEditKey key) noexcept {
     const size_t slot = static_cast<size_t>(key);
-    if (slot == 0u || slot >= 5u) return false;
+    if (slot == 0u || slot >= 7u) return false;
     int cur = g_conhostSyntheticPending[slot].load(std::memory_order_acquire);
     while (cur > 0) {
         if (g_conhostSyntheticPending[slot].compare_exchange_weak(
@@ -260,10 +264,12 @@ static void PostConhostSyntheticKeys(HWND hwnd, ConhostEditKey key, int count) n
     UINT vk = 0;
     bool extended = false;
     switch (key) {
-        case ConhostEditKey::Left:   vk = VK_LEFT;   extended = true;  break;
-        case ConhostEditKey::Right:  vk = VK_RIGHT;  extended = true;  break;
-        case ConhostEditKey::Back:   vk = VK_BACK;   extended = false; break;
-        case ConhostEditKey::Delete: vk = VK_DELETE; extended = true;  break;
+        case ConhostEditKey::Left:       vk = VK_LEFT;   extended = true;  break;
+        case ConhostEditKey::Right:      vk = VK_RIGHT;  extended = true;  break;
+        case ConhostEditKey::Back:       vk = VK_BACK;   extended = false; break;
+        case ConhostEditKey::Delete:     vk = VK_DELETE; extended = true;  break;
+        case ConhostEditKey::ShiftLeft:  vk = VK_LEFT;   extended = true;  break;
+        case ConhostEditKey::ShiftRight: vk = VK_RIGHT;  extended = true;  break;
         default: return;
     }
     const size_t slot = static_cast<size_t>(key);
@@ -4002,7 +4008,7 @@ static BOOL WINAPI Dispatch_ConhostPatBlt(
         ConhostRectTransformResult tr{};
         if (rop == DSTINVERT || rop == PATINVERT) {
             std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
-            tr = g_conhostLayout.TransformInvertRect(dcKey, x, y, x + w, y + h);
+            tr = g_conhostLayout.TransformInvertRect(dcKey, x, y, x + w, y + h, /*isSelectionInvert=*/false);
         } else if (rop == PATCOPY || rop == BLACKNESS || rop == WHITENESS) {
             std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
             tr = g_conhostLayout.TransformOpaqueFillRect(dcKey, x, y, x + w, y + h);
@@ -4170,7 +4176,9 @@ static BOOL WINAPI Hook_ConhostInvertRect(HDC hdc, const RECT* lprc) {
         {
             std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
             tr = g_conhostLayout.TransformInvertRect(
-                reinterpret_cast<uintptr_t>(hdc), lprc->left, lprc->top, lprc->right, lprc->bottom);
+                reinterpret_cast<uintptr_t>(hdc), lprc->left, lprc->top, lprc->right, lprc->bottom,
+                /*isSelectionInvert=*/true);
+            SyncConhostAtomicFlagsLocked();
         }
         if (tr.modified) {
             RECT adj{ tr.left, tr.top, tr.right, tr.bottom };
@@ -4200,71 +4208,162 @@ static inline bool IsConhostConsoleWindowHwnd(HWND hwnd) noexcept {
     return hwnd && GetClassNameW(hwnd, cls, _countof(cls)) > 0 && wcscmp(cls, L"ConsoleWindowClass") == 0;
 }
 
+static SHORT WINAPI Hook_ConhostGetKeyState(int nVirtKey) {
+    if (t_forceConhostShiftDown && (nVirtKey == VK_SHIFT || nVirtKey == VK_LSHIFT)) {
+        return static_cast<SHORT>(0x8001);
+    }
+    return g_origGetKeyState(nVirtKey);
+}
+
 static LRESULT WINAPI Hook_ConhostDispatchMessageW(const MSG* lpMsg) {
     if (lpMsg && lpMsg->hwnd &&
-        (lpMsg->message == WM_KEYDOWN || lpMsg->message == WM_SYSKEYDOWN || lpMsg->message == WM_CHAR) &&
         !ReentrancyGuard::IsInsideHook() &&
         GetHookState().IsGdiActive() &&
         (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
          g_conhostHasActiveClusterOp.load(std::memory_order_acquire)))
     {
-        // Note: conhost.exe's message loop calls user32!TranslateMessageEx(), which rewrites
-        // character-producing WM_KEYDOWN (such as VK_BACK == 0x08) in-place into WM_CHAR with
-        // bit 31 of lParam == 0 (down) and WM_KEYUP into WM_CHAR with bit 31 == 1 (up)!
-        static thread_local LPARAM   t_lastBackKeyDownLParam = 0;
-        static thread_local uint64_t t_lastBackKeyDownMs     = 0;
+        const UINT msgId = lpMsg->message;
 
-        const bool isCharMsg = (lpMsg->message == WM_CHAR);
-        const bool isKeyUpBit = ((static_cast<uint32_t>(lpMsg->lParam) & 0x80000000u) != 0u);
-        if (isCharMsg && isKeyUpBit) {
-            return g_origDispatchMessageW(lpMsg);
+        // 1) Mouse drag selection remapping (visual X -> logical X + whole emoji cluster snapping)
+        if ((msgId == WM_LBUTTONDOWN || msgId == WM_MOUSEMOVE ||
+             msgId == WM_LBUTTONUP || msgId == WM_LBUTTONDBLCLK) &&
+            IsConhostConsoleWindowHwnd(lpMsg->hwnd))
+        {
+            const int visX = static_cast<int>(static_cast<short>(LOWORD(lpMsg->lParam)));
+            const int visY = static_cast<int>(static_cast<short>(HIWORD(lpMsg->lParam)));
+            ConhostMouseRemapResult mr{};
+            {
+                std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
+                if (msgId == WM_LBUTTONDOWN || msgId == WM_LBUTTONDBLCLK) {
+                    g_conhostLayout.CancelActiveClusterOp();
+                }
+                mr = g_conhostLayout.OnMouseMessage(
+                    reinterpret_cast<uintptr_t>(lpMsg->hwnd),
+                    msgId,
+                    static_cast<uint32_t>(lpMsg->wParam),
+                    visX,
+                    visY);
+                SyncConhostAtomicFlagsLocked();
+            }
+            if (mr.needReAnchor) {
+                MSG anchorMsg = *lpMsg;
+                anchorMsg.message = WM_LBUTTONDOWN;
+                anchorMsg.wParam  = MK_LBUTTON;
+                anchorMsg.lParam  = MAKELPARAM(
+                    static_cast<short>(std::clamp(mr.reAnchorX, -32768, 32767)),
+                    static_cast<short>(std::clamp(mr.reAnchorY, -32768, 32767)));
+                g_origDispatchMessageW(&anchorMsg);
+            }
+            LRESULT mrRet = 0;
+            if (mr.modified) {
+                MSG patched = *lpMsg;
+                patched.lParam = MAKELPARAM(
+                    static_cast<short>(std::clamp(mr.logicalX, -32768, 32767)),
+                    static_cast<short>(std::clamp(visY, -32768, 32767)));
+                mrRet = g_origDispatchMessageW(&patched);
+            } else {
+                mrRet = g_origDispatchMessageW(lpMsg);
+            }
+            if (mr.needExtendCluster) {
+                MSG extMsg = *lpMsg;
+                extMsg.message = WM_MOUSEMOVE;
+                extMsg.wParam  = MK_LBUTTON;
+                extMsg.lParam  = MAKELPARAM(
+                    static_cast<short>(std::clamp(mr.extendClusterX, -32768, 32767)),
+                    static_cast<short>(std::clamp(visY, -32768, 32767)));
+                g_origDispatchMessageW(&extMsg);
+            }
+            return mrRet;
         }
 
-        const UINT code = static_cast<UINT>(lpMsg->wParam);
-        ConhostEditKey editKey = ConhostEditKey::None;
-        if (lpMsg->message == WM_KEYDOWN) {
-            if (code == VK_LEFT)        editKey = ConhostEditKey::Left;
-            else if (code == VK_RIGHT)  editKey = ConhostEditKey::Right;
-            else if (code == VK_DELETE) editKey = ConhostEditKey::Delete;
-            else if (code == VK_BACK) {
-                editKey = ConhostEditKey::Back;
-                t_lastBackKeyDownLParam = lpMsg->lParam;
-                t_lastBackKeyDownMs     = GetTickCount64();
+        // 2) Keyboard caret movement, deletion & Shift+Arrow selection
+        if (msgId == WM_KEYDOWN || msgId == WM_SYSKEYDOWN || msgId == WM_CHAR) {
+            // Note: conhost.exe's message loop calls user32!TranslateMessageEx(), which rewrites
+            // character-producing WM_KEYDOWN (such as VK_BACK == 0x08) in-place into WM_CHAR with
+            // bit 31 of lParam == 0 (down) and WM_KEYUP into WM_CHAR with bit 31 == 1 (up)!
+            static thread_local LPARAM   t_lastBackKeyDownLParam = 0;
+            static thread_local uint64_t t_lastBackKeyDownMs     = 0;
+
+            const bool isCharMsg  = (msgId == WM_CHAR);
+            const bool isKeyUpBit = ((static_cast<uint32_t>(lpMsg->lParam) & 0x80000000u) != 0u);
+            if (isCharMsg && isKeyUpBit) {
+                return g_origDispatchMessageW(lpMsg);
             }
-        } else if (isCharMsg && code == VK_BACK) {
-            // Defensive dedup if a message loop ever dispatches both WM_KEYDOWN(VK_BACK) and WM_CHAR(0x08)
-            const uint64_t nowMs = GetTickCount64();
-            if (t_lastBackKeyDownMs != 0 &&
-                lpMsg->lParam == t_lastBackKeyDownLParam &&
-                (nowMs - t_lastBackKeyDownMs) <= 5u)
+
+            const UINT code = static_cast<UINT>(lpMsg->wParam);
+
+            // Check synthetic Shift+Left / Shift+Right FIRST (even if user already released Shift!)
+            if (msgId == WM_KEYDOWN) {
+                if (code == VK_LEFT && TryConsumeConhostSyntheticKey(ConhostEditKey::ShiftLeft)) {
+                    const bool prev = t_forceConhostShiftDown;
+                    t_forceConhostShiftDown = true;
+                    const LRESULT r = g_origDispatchMessageW(lpMsg);
+                    t_forceConhostShiftDown = prev;
+                    return r;
+                }
+                if (code == VK_RIGHT && TryConsumeConhostSyntheticKey(ConhostEditKey::ShiftRight)) {
+                    const bool prev = t_forceConhostShiftDown;
+                    t_forceConhostShiftDown = true;
+                    const LRESULT r = g_origDispatchMessageW(lpMsg);
+                    t_forceConhostShiftDown = prev;
+                    return r;
+                }
+            }
+
+            const bool shiftDown = ((GetKeyState(VK_SHIFT) & 0x8000) != 0);
+            const bool nonShiftMod =
+                ((GetKeyState(VK_CONTROL) & 0x8000) != 0) ||
+                ((GetKeyState(VK_MENU)    & 0x8000) != 0) ||
+                (((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0);
+
+            ConhostEditKey editKey = ConhostEditKey::None;
+            if (msgId == WM_KEYDOWN) {
+                if (code == VK_LEFT)        editKey = shiftDown ? ConhostEditKey::ShiftLeft  : ConhostEditKey::Left;
+                else if (code == VK_RIGHT)  editKey = shiftDown ? ConhostEditKey::ShiftRight : ConhostEditKey::Right;
+                else if (code == VK_DELETE && !shiftDown) editKey = ConhostEditKey::Delete;
+                else if (code == VK_BACK && !shiftDown) {
+                    editKey = ConhostEditKey::Back;
+                    t_lastBackKeyDownLParam = lpMsg->lParam;
+                    t_lastBackKeyDownMs     = GetTickCount64();
+                }
+            } else if (isCharMsg && code == VK_BACK && !shiftDown) {
+                // Defensive dedup if a message loop ever dispatches both WM_KEYDOWN(VK_BACK) and WM_CHAR(0x08)
+                const uint64_t nowMs = GetTickCount64();
+                if (t_lastBackKeyDownMs != 0 &&
+                    lpMsg->lParam == t_lastBackKeyDownLParam &&
+                    (nowMs - t_lastBackKeyDownMs) <= 5u)
+                {
+                    return g_origDispatchMessageW(lpMsg);
+                }
+                editKey = ConhostEditKey::Back;
+            }
+
+            if (editKey != ConhostEditKey::None &&
+                editKey != ConhostEditKey::ShiftLeft &&
+                editKey != ConhostEditKey::ShiftRight &&
+                TryConsumeConhostSyntheticKey(editKey))
             {
                 return g_origDispatchMessageW(lpMsg);
             }
-            editKey = ConhostEditKey::Back;
-        }
 
-        if (editKey != ConhostEditKey::None && TryConsumeConhostSyntheticKey(editKey)) {
-            return g_origDispatchMessageW(lpMsg);
-        }
-
-        const bool anyMod =
-            ((GetKeyState(VK_CONTROL) & 0x8000) != 0) ||
-            ((GetKeyState(VK_MENU)    & 0x8000) != 0) ||
-            ((GetKeyState(VK_SHIFT)   & 0x8000) != 0) ||
-            (((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0);
-
-        if (editKey != ConhostEditKey::None && !anyMod && IsConhostConsoleWindowHwnd(lpMsg->hwnd)) {
-            std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
-            g_conhostLayout.OnUserKeyDown(
-                reinterpret_cast<uintptr_t>(lpMsg->hwnd), editKey, GetTickCount64());
-            SyncConhostAtomicFlagsLocked();
-        } else if (g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) {
-            const bool isModifierOnly = !isCharMsg &&
-                (code == VK_SHIFT || code == VK_CONTROL || code == VK_MENU || code == VK_LWIN || code == VK_RWIN);
-            if (!isModifierOnly) {
+            if (editKey != ConhostEditKey::None && !nonShiftMod && IsConhostConsoleWindowHwnd(lpMsg->hwnd)) {
                 std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
-                g_conhostLayout.CancelActiveClusterOp();
+                g_conhostLayout.OnUserKeyDown(
+                    reinterpret_cast<uintptr_t>(lpMsg->hwnd), editKey, GetTickCount64());
                 SyncConhostAtomicFlagsLocked();
+            } else {
+                const bool isModifierOnly = !isCharMsg &&
+                    (code == VK_SHIFT || code == VK_CONTROL || code == VK_MENU || code == VK_LWIN || code == VK_RWIN);
+                if (!isModifierOnly) {
+                    std::lock_guard<std::mutex> lock(g_conhostLayoutMutex);
+                    if (g_conhostLayout.HasActiveClusterOp()) {
+                        g_conhostLayout.CancelActiveClusterOp();
+                    }
+                    if (code == VK_ESCAPE || code == VK_RETURN || (isCharMsg && code == 0x03u /*Ctrl+C*/)) {
+                        g_conhostLayout.ClearNativeSelectionState();
+                    }
+                    SyncConhostAtomicFlagsLocked();
+                }
             }
         }
     }
@@ -6186,6 +6285,8 @@ bool InstallGdiHooks() {
                                 reinterpret_cast<void**>(&g_origSetCaretPos), g_targetSetCaretPos);
             CreateAndEnableHook(GetProcAddress(hUser, "DispatchMessageW"), &Hook_ConhostDispatchMessageW,
                                 reinterpret_cast<void**>(&g_origDispatchMessageW), g_targetDispatchMessageW);
+            CreateAndEnableHook(GetProcAddress(hUser, "GetKeyState"), &Hook_ConhostGetKeyState,
+                                reinterpret_cast<void**>(&g_origGetKeyState), g_targetGetKeyState);
         }
     }
 
@@ -6200,6 +6301,7 @@ void UninstallGdiHooks() {
             t = nullptr;
         }
     };
+    rem(g_targetGetKeyState);
     rem(g_targetDispatchMessageW);
     rem(g_targetSetCaretPos);
     rem(g_targetInvertRect);
@@ -6209,7 +6311,7 @@ void UninstallGdiHooks() {
     rem(g_targetBitBlt_Full);
     rem(g_targetPatBlt_Gdi);
     rem(g_targetPatBlt_Full);
-    for (size_t i = 0; i < 5u; ++i) {
+    for (size_t i = 0; i < 7u; ++i) {
         g_conhostSyntheticPending[i].store(0, std::memory_order_release);
     }
     {

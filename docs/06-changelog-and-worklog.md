@@ -2221,3 +2221,20 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **실시간 `conhost.exe` 3종 셸 검증 (`cmd.exe` · `powershell.exe` 5.1 · `pwsh.exe` 7)** | **96/96 PASS (100%)** — 8종 이모지 × 4연산(`Left`/`Right`/`Backspace`/`Delete`) 및 연속 4이모지(`👨‍👩‍👧‍👦👩‍💻👍🏽❤️`)·후행 공백 시나리오 전원 통과 |
 | **x64/x86 Release 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **179/179 PASS, 0 FAILED** (신규 `6d` 회귀 테스트 및 `saeot_hook64.dll` 6개 기본 임포트 무결성 유지) |
+
+---
+
+## 98. v2.3.5 `conhost.exe` 복합 이모지 1문자 단위 키보드·마우스 선택 지원 (`2026-12-23`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **`Shift+←/→` 키보드 1문자 단위 선택 (`cmd.exe` 네이티브 + `PSReadLine`)** | `Hook_ConhostDispatchMessageW` 및 `ConhostLayoutTracker`를 `ConhostEditKey::ShiftLeft`/`ShiftRight`로 확장하고, `OnUserKeyDown` 시점의 행 클러스터 스냅샷(원시 + PowerShell 5.1 `EA=A` 보정)과 `OnFrameCommitted` 양방향 관측을 통해 `cmd.exe` 네이티브 선택(`InvertRect` 좌/우 경계) 및 `powershell.exe` 5.1/`pwsh.exe` 7 `PSReadLine` 선택(캐럿 이동·색상 분할) 모두 복합 이모지를 1문자 단위로 선택·축소. `Hook_ConhostGetKeyState`로 빠른 `Shift` 해제 시에도 합성 키 동안 `VK_SHIFT` 눌림 상태를 유지하며, 앵커 교차 가드(`selOtherEdgeOrigX`)로 선택 축소 시 초과 이동 차단 | `src/hook/conhost_layout.h`, `src/hook/gdi_hook.cpp` |
+| **마우스 클릭·드래그 시각→논리 역매핑 및 클러스터 스냅** | `MapVisualXToLogical` 및 `OnMouseMessage`를 구현해 압축된 복합 이모지가 포함된 행에서 `WM_LBUTTONDOWN`/`WM_MOUSEMOVE`/`WM_LBUTTONUP`/`WM_LBUTTONDBLCLK`의 시각 X 좌표를 정확한 논리 셀로 역매핑하고, 단일 클릭 시 전체 클러스터 확장(`needExtendCluster`), 순방향/역방향 드래그 경계 스냅, 이모지 내부 시작 후 반대 방향 전환 시 동적 재앵커링(`needReAnchor`) 적용. `TransformInvertRect(..., isSelectionInvert=true)` 분리로 1~2셀 선택 블록의 캐럿 덮어쓰기 방지 및 양 끝점 정밀 매핑 | `src/hook/conhost_layout.h`, `src/hook/gdi_hook.cpp` |
+| **자동화 회귀 테스트 추가** | `cmd.exe` 네이티브 `InvertRect` 확장·축소·앵커 교차 가드, `pwsh 7` 색상 분할 중 UTF-16 선택, PowerShell 5.1 `EA=A` 드리프트 선택, 마우스 단일 클릭·드래그·동적 재앵커링·더블클릭 매핑 회귀 테스트(`6e`) 추가 | `tests/saeot_tests.cpp` |
+
+### 98.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **실시간 `conhost.exe` 3종 셸 선택 검증** | `powershell.exe` 5.1 **24/24 PASS** · `pwsh.exe` 7 **24/24 PASS** · `cmd.exe` 네이티브 `Shift+←/→` 확장/축소/앵커교차 및 마우스 단일 클릭·순방향/역방향/재앵커 드래그 전원 정확한 논리 열 일치 |
+| **x64/x86 Release 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **180/180 PASS, 0 FAILED** (신규 `6e` 회귀 테스트 및 `saeot_hook64.dll` 6개 기본 임포트 무결성 유지) |
