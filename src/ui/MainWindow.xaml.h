@@ -184,6 +184,26 @@ struct MainWindow : MainWindowT<MainWindow> {
                            winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnDiagSelectionChanged(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnDiagSplitGridSizeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::SizeChangedEventArgs const&);
+    void OnDiagSplitterPointerEntered(winrt::Windows::Foundation::IInspectable const&,
+                                      winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnDiagSplitterPointerExited(winrt::Windows::Foundation::IInspectable const&,
+                                     winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnDiagSplitterPointerPressed(winrt::Windows::Foundation::IInspectable const&,
+                                      winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnDiagSplitterPointerMoved(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnDiagSplitterPointerReleased(winrt::Windows::Foundation::IInspectable const&,
+                                       winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnDiagSplitterPointerCaptureLost(winrt::Windows::Foundation::IInspectable const&,
+                                          winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnDiagSplitterDoubleTapped(winrt::Windows::Foundation::IInspectable const&,
+                                    winrt::Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
+    void OnDiagSplitOrientationClick(winrt::Windows::Foundation::IInspectable const&,
+                                     winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnDiagDetailExpandClick(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     // Updates Page events
     void OnUpdateChannelChanged(winrt::Windows::Foundation::IInspectable const&,
@@ -221,6 +241,10 @@ private:
     void RefreshLivePreviewBitmap(bool forceRedraw);
     void PopulateEbdtList();
     void PopulateDiagList();
+    void ApplyDiagSplitLayout();
+    void UpdateDiagSplitterVisual();
+    void UpdateDiagPaneButtonsUi(bool canSideBySide);
+    void FinishDiagSplitterDrag(bool persist);
     void RefreshTermsAndAbout();
 
     // Font Substitution page helpers
@@ -397,6 +421,19 @@ private:
     std::vector<saeot::DiagFailureRecord> m_diagRows;
     std::wstring m_currentDiagDetail;
     bool m_ebdtRebuilding = false;
+
+    // Diagnostics split-pane resize state
+    double   m_diagDetailRatio         = 0.44;
+    bool     m_diagSideBySide          = false;
+    bool     m_diagDetailExpanded      = false;
+    bool     m_diagEffectiveSideBySide = false;
+    bool     m_diagCanSideBySide       = false;
+    bool     m_diagSplitterHovered     = false;
+    bool     m_diagSplitterDragging    = false;
+    uint32_t m_diagDragPointerId       = 0;
+    double   m_diagDragStartCoord      = 0.0;
+    double   m_diagDragStartDetailPx   = 0.0;
+    bool     m_diagLayoutLoadedFromBe  = false;
 
     // Update page worker & state machine
     saeot::UpdateDialogPhase m_updPhase = saeot::UpdateDialogPhase::Idle;

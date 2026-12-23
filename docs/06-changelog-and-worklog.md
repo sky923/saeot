@@ -2238,3 +2238,20 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **실시간 `conhost.exe` 3종 셸 선택 검증** | `powershell.exe` 5.1 **24/24 PASS** · `pwsh.exe` 7 **24/24 PASS** · `cmd.exe` 네이티브 `Shift+←/→` 확장/축소/앵커교차 및 마우스 단일 클릭·순방향/역방향/재앵커 드래그 전원 정확한 논리 열 일치 |
 | **x64/x86 Release 빌드 & 자동화 스위트 (`saeot_tests.exe`)** | **180/180 PASS, 0 FAILED** (신규 `6e` 회귀 테스트 및 `saeot_hook64.dll` 6개 기본 임포트 무결성 유지) |
+
+---
+
+## 99. v2.3.6 진단 · 오류 로그 설명 뷰 크기 조절·좌우 분할·크게 보기 지원 (`2026-12-24`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **네이티브 WinUI 3 드래그 스플리터 (`SplitHandle`) & 비례 리사이즈** | `PageDiag`의 고정 높이(`Height="132"`) 설명 뷰(`TxtDiagDetail`)를 2패널 분할 컨테이너(`DiagSplitGrid`)로 전환하고, `ProtectedCursor`(`SizeNorthSouth` `↕` / `SizeWestEast` `↔`) 기반 `SplitHandle` 커스텀 컨트롤 추가. 드래그로 설명 영역을 자유롭게 확대·축소하고 더블클릭으로 기본 비율(`44%`) 복원 지원 | `src/ui/SplitHandle.idl`, `src/ui/SplitHandle.h`, `src/ui/SplitHandle.cpp`, `src/ui/App.xaml.h`, `src/ui/SaeotWinUI.vcxproj`, `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp` |
+| **좌우 분할 전환 · 원클릭 크게 보기 · 설정 영속 저장** | `ComputeDiagSplitLayout` / `ComputeDiagRatioFromDrag` 순수 레이아웃 엔진 구현(넓은 창 `≥760dp` 좌우 분할 ↔ 좁은 창 자동 상하 폴백, 원클릭 `크게 보기`/`원래대로` 전환). 사용자 분할 비율(`DiagDetailRatio`)과 배치 방향(`DiagSideBySide`)을 `saeot.ini` `[General]`에 저장·복원하고 한/영 UI 문자열 9종 추가 | `src/common/saeot_diag_layout.h`, `src/common/saeot_config.h`, `src/common/saeot_config.cpp`, `src/common/saeot_i18n.cpp`, `src/ui/TrayBackend.h`, `src/ui/TrayBackend.cpp`, `CMakeLists.txt` |
+| **자동화 단위 테스트 추가** | 드래그 확대/축소 클램핑, 넓은 창 좌우 분할 및 좁은 창 폴백, 크게 보기 비율 보존, NaN/소형 창 방어 및 `DiagDetailRatio`/`DiagSideBySide` INI 왕복 테스트 추가 | `tests/saeot_tests.cpp` |
+
+### 99.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release CMake + WinUI 3 (`SaeotWinUI.vcxproj`) 빌드** | 오류 없이 `saeot_tray.exe` 및 전체 CMake 타겟 빌드 완료 |
+| **자동화 테스트 스위트 (`saeot_tests.exe`)** | **181/181 PASS, 0 FAILED** (분할 레이아웃·INI 왕복·한/영 i18n 키 일치 검증 통과) |

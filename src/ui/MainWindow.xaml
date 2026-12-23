@@ -45,7 +45,7 @@
                     Background="{ThemeResource SaeotSubtleSurface}"
                     BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <TextBlock x:Name="TitleVersionText" Text="v2.3.5 · Release" FontSize="11"
+                <TextBlock x:Name="TitleVersionText" Text="v2.3.6 · Release" FontSize="11"
                            Foreground="{ThemeResource SaeotMutedText}" />
             </Border>
             <Border x:Name="TitlePrivPill" Grid.Column="3" CornerRadius="10" Padding="8,2"
@@ -1833,7 +1833,6 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <Border x:Name="DiagBannerCard" Grid.Row="0" CornerRadius="10" Padding="16,12" BorderThickness="1"
@@ -1859,47 +1858,101 @@
                         <ToggleSwitch x:Name="ToggleTraceLog" Toggled="OnTraceLogToggled" />
                     </StackPanel>
 
-                    <Border Grid.Row="2" Style="{StaticResource SaeotCardStyle}" Padding="0" MinHeight="120">
-                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                            <Grid MinWidth="740">
+                    <!-- Resizable 2-Pane Split Container (Event List <-> Explanation Detail) -->
+                    <Grid x:Name="DiagSplitGrid" Grid.Row="2" SizeChanged="OnDiagSplitGridSizeChanged">
+                        <Grid.RowDefinitions>
+                            <RowDefinition x:Name="DiagRowList" Height="*" />
+                            <RowDefinition x:Name="DiagRowSplit" Height="12" />
+                            <RowDefinition x:Name="DiagRowDetail" Height="240" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="DiagColList" Width="*" />
+                            <ColumnDefinition x:Name="DiagColSplit" Width="0" />
+                            <ColumnDefinition x:Name="DiagColDetail" Width="0" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border x:Name="DiagListCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource SaeotCardStyle}" Padding="0">
+                            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                <Grid MinWidth="740">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+                                    <Border Grid.Row="0" Padding="12,8" BorderThickness="0,0,0,1"
+                                            BorderBrush="{ThemeResource SaeotCardBorder}"
+                                            Background="{ThemeResource SaeotSubtleSurface}" CornerRadius="10,10,0,0">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="112" />
+                                                <ColumnDefinition Width="64" />
+                                                <ColumnDefinition Width="150" />
+                                                <ColumnDefinition Width="156" />
+                                                <ColumnDefinition Width="140" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="ColDiagTime" Grid.Column="0" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="ColDiagLevel" Grid.Column="1" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="ColDiagProc" Grid.Column="2" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="ColDiagStage" Grid.Column="3" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="ColDiagCode" Grid.Column="4" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="ColDiagSummary" Grid.Column="5" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        </Grid>
+                                    </Border>
+                                    <ListView x:Name="ListDiag" Grid.Row="1" SelectionMode="Single"
+                                              SelectionChanged="OnDiagSelectionChanged" />
+                                </Grid>
+                            </ScrollViewer>
+                        </Border>
+
+                        <!-- Interactive Fluent 2 Splitter Handle (Drag to resize, double-click to reset) -->
+                        <local:SplitHandle x:Name="DiagSplitter" Grid.Row="1" Grid.Column="0"
+                                           Background="Transparent"
+                                           HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                           PointerEntered="OnDiagSplitterPointerEntered"
+                                           PointerExited="OnDiagSplitterPointerExited"
+                                           PointerPressed="OnDiagSplitterPointerPressed"
+                                           PointerMoved="OnDiagSplitterPointerMoved"
+                                           PointerReleased="OnDiagSplitterPointerReleased"
+                                           PointerCaptureLost="OnDiagSplitterPointerCaptureLost"
+                                           DoubleTapped="OnDiagSplitterDoubleTapped">
+                            <Border x:Name="DiagSplitterTrack" CornerRadius="6" Background="Transparent"
+                                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                                <Border x:Name="DiagSplitterPill" Width="52" Height="4" CornerRadius="2"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        Background="{ThemeResource SaeotCardBorder}" />
+                            </Border>
+                        </local:SplitHandle>
+
+                        <!-- Resizable Plain-Language Explanation & Recommended Action Pane -->
+                        <Border x:Name="DiagDetailCard" Grid.Row="2" Grid.Column="0" Style="{StaticResource SaeotCardStyle}" Padding="14,10">
+                            <Grid RowSpacing="8">
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
-                                <Border Grid.Row="0" Padding="12,8" BorderThickness="0,0,0,1"
-                                        BorderBrush="{ThemeResource SaeotCardBorder}"
-                                        Background="{ThemeResource SaeotSubtleSurface}" CornerRadius="10,10,0,0">
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="112" />
-                                            <ColumnDefinition Width="64" />
-                                            <ColumnDefinition Width="150" />
-                                            <ColumnDefinition Width="156" />
-                                            <ColumnDefinition Width="140" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="ColDiagTime" Grid.Column="0" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="ColDiagLevel" Grid.Column="1" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="ColDiagProc" Grid.Column="2" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="ColDiagStage" Grid.Column="3" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="ColDiagCode" Grid.Column="4" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="ColDiagSummary" Grid.Column="5" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                    </Grid>
-                                </Border>
-                                <ListView x:Name="ListDiag" Grid.Row="1" SelectionMode="Single"
-                                          SelectionChanged="OnDiagSelectionChanged" />
+                                <Grid Grid.Row="0" ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="LblDiagDetailHdr" Grid.Column="0" FontSize="12.5" FontWeight="SemiBold"
+                                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button x:Name="BtnDiagSplitOrientation" Padding="8,4" MinHeight="28"
+                                                Visibility="Collapsed"
+                                                Click="OnDiagSplitOrientationClick" />
+                                        <Button x:Name="BtnDiagDetailExpand" Padding="8,4" MinHeight="28"
+                                                Click="OnDiagDetailExpandClick" />
+                                    </StackPanel>
+                                </Grid>
+                                <TextBox x:Name="TxtDiagDetail" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True"
+                                         TextWrapping="Wrap" FontFamily="Consolas" FontSize="12"
+                                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                         MinHeight="64"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto" />
                             </Grid>
-                        </ScrollViewer>
-                    </Border>
-
-                    <Border Grid.Row="3" Style="{StaticResource SaeotCardStyle}" Padding="14,10">
-                        <StackPanel Spacing="6">
-                            <TextBlock x:Name="LblDiagDetailHdr" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
-                            <TextBox x:Name="TxtDiagDetail" IsReadOnly="True" AcceptsReturn="True"
-                                     TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Height="132"
-                                     ScrollViewer.VerticalScrollBarVisibility="Auto" />
-                        </StackPanel>
-                    </Border>
+                        </Border>
+                    </Grid>
                 </Grid>
 
                 <!-- ================================================================ -->

@@ -1,4 +1,5 @@
 #include "saeot_config.h"
+#include "saeot_diag_layout.h"
 #include "saeot_i18n.h"
 #include "saeot_safety.h"
 #include "saeot_symbols_font.h"
@@ -147,6 +148,9 @@ static bool WriteConfigSingleFile(
             std::wstring chKey = UpdateChannelToKey(general->updateChannel);
             ok &= (WritePrivateProfileStringW(L"General", L"UpdateChannel",
                 chKey.c_str(), targetPath.c_str()) != FALSE);
+            ok &= WriteIniFloat(L"General", L"DiagDetailRatio",
+                static_cast<float>(NormalizeDiagDetailRatio(general->diagDetailRatio)), targetPath);
+            ok &= WriteIniUInt(L"General", L"DiagSideBySide", general->diagSideBySide ? 1u : 0u, targetPath);
             std::wstring boostKey = ChromiumBoostModeToKey(general->chromiumBoostMode);
             ok &= (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode",
                 boostKey.c_str(), targetPath.c_str()) != FALSE);
@@ -210,6 +214,8 @@ bool LoadConfigFromIni(
         outGeneral->uiTheme           = L"auto";
         outGeneral->chromiumBoostMode = kChromiumBoostOff;
         outGeneral->updateChannel     = kUpdateChannelRelease;
+        outGeneral->diagDetailRatio   = static_cast<float>(kDiagDefaultDetailRatio);
+        outGeneral->diagSideBySide    = false;
     }
 
     if (GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -234,6 +240,9 @@ bool LoadConfigFromIni(
         if (ParseUpdateChannel(chBuf, parsedCh)) {
             outGeneral->updateChannel = parsedCh;
         }
+        outGeneral->diagDetailRatio = static_cast<float>(NormalizeDiagDetailRatio(
+            ReadIniFloat(L"General", L"DiagDetailRatio", static_cast<float>(kDiagDefaultDetailRatio), iniPath)));
+        outGeneral->diagSideBySide = (GetPrivateProfileIntW(L"General", L"DiagSideBySide", 0, iniPath.c_str()) != 0);
         wchar_t boostBuf[64]{};
         GetPrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", L"off", boostBuf, 64, iniPath.c_str());
         SaeotChromiumBoostMode parsedBoost = kChromiumBoostOff;
@@ -383,6 +392,20 @@ bool SaveUiThemeToIni(const std::wstring& themePref) {
     const std::wstring sysPath  = GetSystemConfigPath();
     bool ok1 = (WritePrivateProfileStringW(L"General", L"UiTheme", val, userPath.c_str()) != FALSE);
     bool ok2 = (WritePrivateProfileStringW(L"General", L"UiTheme", val, sysPath.c_str()) != FALSE);
+    FlushWin32IniCache(userPath);
+    FlushWin32IniCache(sysPath);
+    return ok1 || ok2;
+}
+
+bool SaveDiagPaneLayoutToIni(float detailRatio, bool sideBySide) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    const float clamped = static_cast<float>(NormalizeDiagDetailRatio(detailRatio));
+    const std::wstring userPath = GetUserConfigPath();
+    const std::wstring sysPath  = GetSystemConfigPath();
+    bool ok1 = WriteIniFloat(L"General", L"DiagDetailRatio", clamped, userPath) &&
+               WriteIniUInt(L"General", L"DiagSideBySide", sideBySide ? 1u : 0u, userPath);
+    bool ok2 = WriteIniFloat(L"General", L"DiagDetailRatio", clamped, sysPath) &&
+               WriteIniUInt(L"General", L"DiagSideBySide", sideBySide ? 1u : 0u, sysPath);
     FlushWin32IniCache(userPath);
     FlushWin32IniCache(sysPath);
     return ok1 || ok2;
