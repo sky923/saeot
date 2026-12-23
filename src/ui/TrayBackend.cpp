@@ -1951,6 +1951,9 @@ bool ActionSaveMacInput(const MacInputSettings& settings, bool showBalloon) {
     g_be.macInputSettings = settings;
     ++g_be.macInputRevision;
 
+    if (settings.IsAnyFeatureEnabled() && g_be.generalSettings.enabled && !IsServiceRunning()) {
+        LaunchBackgroundServiceIfNeeded();
+    }
     if (!g_be.shared.IsValid()) {
         g_be.shared.OpenExisting(false);
     }

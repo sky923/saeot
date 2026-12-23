@@ -60,16 +60,21 @@ static std::wstring GetSystemConfigPath() {
 }
 
 std::wstring GetDefaultConfigPath() {
-    // Prefer user-writable %LOCALAPPDATA%\saeot\saeot.ini whenever present so settings saved
-    // by non-elevated tray/CLI ALWAYS survive restarts, with seamless fallback to %ProgramData%\saeot\saeot.ini!
-    std::wstring userPath = GetUserConfigPath();
-    if (GetFileAttributesW(userPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+    // Compare %LOCALAPPDATA%\saeot\saeot.ini vs %ProgramData%\saeot\saeot.ini and pick the newer copy
+    // so settings saved under over-the-shoulder UAC (separate admin profile) are always honored cleanly!
+    const std::wstring userPath = GetUserConfigPath();
+    const std::wstring sysPath  = GetSystemConfigPath();
+    WIN32_FILE_ATTRIBUTE_DATA uAttr{}, sAttr{};
+    const bool hasUser = (GetFileAttributesExW(userPath.c_str(), GetFileExInfoStandard, &uAttr) != FALSE);
+    const bool hasSys  = (GetFileAttributesExW(sysPath.c_str(), GetFileExInfoStandard, &sAttr) != FALSE);
+    if (hasUser && hasSys) {
+        if (CompareFileTime(&sAttr.ftLastWriteTime, &uAttr.ftLastWriteTime) > 0) {
+            return sysPath;
+        }
         return userPath;
     }
-    std::wstring sysPath = GetSystemConfigPath();
-    if (GetFileAttributesW(sysPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        return sysPath;
-    }
+    if (hasUser) return userPath;
+    if (hasSys)  return sysPath;
     return userPath;
 }
 

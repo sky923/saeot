@@ -31,6 +31,7 @@ constexpr DWORD     kEditTimeoutMs          = 80u;
 
 constexpr UINT WM_MACINPUT_WORK             = WM_APP + 201;
 constexpr UINT WM_MACINPUT_REFRESH_FOCUS    = WM_APP + 202;
+constexpr UINT WM_MACINPUT_REHOOK           = WM_APP + 203;
 
 enum class WorkKind : uint8_t {
     SendUnicodeChar     = 0,
@@ -64,6 +65,10 @@ struct InputWorkItem {
     bool                    googleDocsPngPaste  = true;
     uint32_t                googleDocsPngSize   = kDefaultGoogleDocsPngSizePx;
     bool                    allowTsfRead        = false;
+    bool                    verifyLiveFocus     = false;
+    WORD                    origVk              = 0;
+    WORD                    origScan            = 0;
+    bool                    origIsExt           = false;
     bool                    shiftHeld           = false;
     bool                    lShiftHeld          = false;
     bool                    rShiftHeld          = false;
@@ -155,14 +160,65 @@ bool ContainsProcName(const std::vector<std::wstring>& list, const std::wstring&
     return false;
 }
 
-bool IsFullscreenD3DGameActive() noexcept {
-    QUERY_USER_NOTIFICATION_STATE quns = QUNS_ACCEPTS_NOTIFICATIONS;
-    if (SUCCEEDED(SHQueryUserNotificationState(&quns))) {
-        if (quns == QUNS_RUNNING_D3D_FULL_SCREEN) {
-            return true;
-        }
+bool IsKnownNonGameProductivityProcess(const std::wstring& procLower) noexcept {
+    if (procLower.empty()) return false;
+    static constexpr const wchar_t* kProductivityProcs[] = {
+        L"explorer.exe",
+        L"chrome.exe", L"msedge.exe", L"firefox.exe", L"brave.exe",
+        L"vivaldi.exe", L"opera.exe", L"whale.exe", L"arc.exe", L"waterfox.exe",
+        L"code.exe", L"code - insiders.exe", L"cursor.exe", L"windsurf.exe", L"vscodium.exe",
+        L"devenv.exe", L"rider64.exe", L"idea64.exe", L"pycharm64.exe",
+        L"webstorm64.exe", L"clion64.exe", L"goland64.exe", L"studio64.exe",
+        L"notepad.exe", L"notepad++.exe", L"sublime_text.exe",
+        L"windowsterminal.exe", L"conhost.exe", L"openconsole.exe", L"wt.exe",
+        L"winword.exe", L"excel.exe", L"powerpnt.exe", L"onenote.exe", L"outlook.exe", L"olk.exe",
+        L"notion.exe", L"obsidian.exe", L"slack.exe", L"discord.exe", L"teams.exe", L"ms-teams.exe",
+        L"kakaotalk.exe", L"telegram.exe", L"line.exe", L"saeot_tray.exe", L"p4v.exe", L"p4merge.exe"
+    };
+    for (const wchar_t* name : kProductivityProcs) {
+        if (procLower == name) return true;
     }
     return false;
+}
+
+bool IsFullscreenD3DGameActive(HWND fg, const std::wstring& fgProcLower) noexcept {
+    if (!fg || !IsWindow(fg) || !IsWindowVisible(fg)) return false;
+    if (IsKnownNonGameProductivityProcess(fgProcLower)) return false;
+
+    QUERY_USER_NOTIFICATION_STATE quns = QUNS_ACCEPTS_NOTIFICATIONS;
+    if (FAILED(SHQueryUserNotificationState(&quns)) || quns != QUNS_RUNNING_D3D_FULL_SCREEN) {
+        return false;
+    }
+
+    // Scope strictly to the actual foreground window so Wallpaper Engine, multi-monitor fullscreen
+    // video, or background D3D surfaces never block typing in Notepad/Chrome/IDEs!
+    wchar_t cls[64]{};
+    if (GetClassNameW(fg, cls, _countof(cls)) > 0) {
+        if (_wcsicmp(cls, L"Progman") == 0 ||
+            _wcsicmp(cls, L"WorkerW") == 0 ||
+            _wcsicmp(cls, L"Shell_TrayWnd") == 0 ||
+            _wcsicmp(cls, L"Shell_SecondaryTrayWnd") == 0) {
+            return false;
+        }
+    }
+
+    RECT rc{};
+    if (!GetWindowRect(fg, &rc)) return false;
+    HMONITOR hMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+    if (!hMon) return false;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(hMon, &mi)) return false;
+
+    const bool coversMonitor =
+        rc.left   <= mi.rcMonitor.left   + 2 &&
+        rc.top    <= mi.rcMonitor.top    + 2 &&
+        rc.right  >= mi.rcMonitor.right  - 2 &&
+        rc.bottom >= mi.rcMonitor.bottom - 2;
+    if (!coversMonitor) return false;
+
+    const LONG_PTR style = GetWindowLongPtrW(fg, GWL_STYLE);
+    return (style & WS_CAPTION) != WS_CAPTION;
 }
 
 void AppendKeyInput(std::vector<INPUT>& inputs, WORD vk, bool keyUp, bool extended = false) {
@@ -2357,12 +2413,17 @@ struct MacInputEngine::Impl {
     std::queue<InputWorkItem> workQueue;
 
     std::atomic<bool> running{ false };
+    std::atomic<bool> hookInitDone{ false };
     std::atomic<bool> hookActive{ false };
     std::atomic<bool> suspendedAntiCheat{ false };
     std::atomic<bool> physLShiftDown{ false };
     std::atomic<bool> physRShiftDown{ false };
     std::atomic<DWORD> hookThreadId{ 0 };
     std::atomic<DWORD> workerThreadId{ 0 };
+    std::atomic<DWORD> lastHookError{ 0 };
+    std::atomic<int>   runtimeState{ static_cast<int>(kMacInputStateOff) };
+    mutable std::mutex statusMutex;
+    std::wstring       lastBlockerProc;
 
     std::thread hookThread;
     std::thread workerThread;
@@ -2370,11 +2431,87 @@ struct MacInputEngine::Impl {
     // Physical vs logically-suppressed modifier & swallowed-key tracking (accessed strictly on hookThread!)
     MacInputModifierTracker modTracker{};
     UINT_PTR                capsHoldTimerId = 0;
+    HHOOK                   activeHookHandle = nullptr;
     std::array<bool, 256> swallowedScanNormal{};
     std::array<bool, 256> swallowedScanExt{};
     ULONGLONG lastSyntheticArrowTick = 0;
 
     static Impl* s_activeInstance;
+
+    void SetRuntimeStatus(SaeotMacInputRuntimeState st, DWORD err = 0u, const std::wstring& blocker = L"") {
+        runtimeState.store(static_cast<int>(st), std::memory_order_release);
+        if (st == kMacInputStateHookFailed) {
+            lastHookError.store(err, std::memory_order_release);
+        } else if (st == kMacInputStateActive || st == kMacInputStateOff) {
+            lastHookError.store(0u, std::memory_order_release);
+        }
+        std::lock_guard<std::mutex> lock(statusMutex);
+        lastBlockerProc = blocker;
+    }
+
+    void ReinstallKeyboardHookOnHookThread(bool forceIfActive, const wchar_t* reason) {
+        if (!forceIfActive && activeHookHandle != nullptr && hookActive.load(std::memory_order_acquire)) {
+            return;
+        }
+        // Never tear down and reset modifiers mid-chord while the user is physically holding a trigger!
+        if (activeHookHandle != nullptr && modTracker.HasAnyTriggerModifierDown()) {
+            return;
+        }
+        if (activeHookHandle != nullptr) {
+            UnhookWindowsHookEx(activeHookHandle);
+            activeHookHandle = nullptr;
+        }
+        ResetHookModifierState();
+        SetLastError(ERROR_SUCCESS);
+        activeHookHandle = SetWindowsHookExW(WH_KEYBOARD_LL, LowLevelKeyboardProc, GetModuleHandleW(nullptr), 0);
+        if (activeHookHandle) {
+            hookActive.store(true, std::memory_order_release);
+            lastHookError.store(0u, std::memory_order_release);
+            runtimeState.store(static_cast<int>(kMacInputStateActive), std::memory_order_release);
+            bool cOn = false, sOn = false;
+            {
+                std::lock_guard<std::mutex> lock(cfgMutex);
+                cOn = rtCfg.specialCharsEnabled;
+                sOn = rtCfg.subwordNavEnabled;
+            }
+            LogMessage(L"MacInput", L"WH_KEYBOARD_LL hook installed (%s; chars=%d, subword=%d).",
+                reason ? reason : L"init", cOn ? 1 : 0, sOn ? 1 : 0);
+        } else {
+            const DWORD err = GetLastError();
+            hookActive.store(false, std::memory_order_release);
+            lastHookError.store(err, std::memory_order_release);
+            runtimeState.store(static_cast<int>(kMacInputStateHookFailed), std::memory_order_release);
+            LogMessage(L"MacInput", L"SetWindowsHookExW(WH_KEYBOARD_LL) failed (%s; err=%lu).",
+                reason ? reason : L"init", err);
+        }
+    }
+
+    static LRESULT CALLBACK SessionWatcherWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+        if (msg == WM_WTSSESSION_CHANGE) {
+            if (wParam == WTS_SESSION_UNLOCK || wParam == WTS_CONSOLE_CONNECT ||
+                wParam == WTS_REMOTE_CONNECT || wParam == WTS_SESSION_LOGON) {
+                if (Impl* self = s_activeInstance) {
+                    self->ReinstallKeyboardHookOnHookThread(true, L"session_resume");
+                    if (const DWORD wtid = self->workerThreadId.load(std::memory_order_acquire)) {
+                        PostThreadMessageW(wtid, WM_MACINPUT_REFRESH_FOCUS, 0, 0);
+                    }
+                }
+            }
+            return 0;
+        }
+        if (msg == WM_POWERBROADCAST) {
+            if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND) {
+                if (Impl* self = s_activeInstance) {
+                    self->ReinstallKeyboardHookOnHookThread(true, L"power_resume");
+                    if (const DWORD wtid = self->workerThreadId.load(std::memory_order_acquire)) {
+                        PostThreadMessageW(wtid, WM_MACINPUT_REFRESH_FOCUS, 0, 0);
+                    }
+                }
+            }
+            return TRUE;
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
 
     void CancelCapsHoldTimer() noexcept {
         if (capsHoldTimerId != 0) {
@@ -2429,7 +2566,7 @@ struct MacInputEngine::Impl {
                 GetProcessFullImagePath(next.fgPid, fullPath, &next.fgProcLower);
                 next.fgIsGameOrAntiCheat =
                     IsGameOrAntiCheatProcess(next.fgProcLower, fullPath) ||
-                    IsFullscreenD3DGameActive();
+                    IsFullscreenD3DGameActive(fg, next.fgProcLower);
             }
         }
 
@@ -2568,8 +2705,12 @@ struct MacInputEngine::Impl {
         const bool isKeyDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
         const bool isKeyUp   = (wParam == WM_KEYUP   || wParam == WM_SYSKEYUP);
         const bool isExt     = (kb->flags & LLKHF_EXTENDED) != 0;
-        const WORD vk        = static_cast<WORD>(kb->vkCode);
-        const WORD sc        = static_cast<WORD>(kb->scanCode & 0xFFu);
+        WORD sc = 0;
+        const WORD vk = NormalizeMacInputVkAndScan(
+            static_cast<WORD>(kb->vkCode),
+            static_cast<WORD>(kb->scanCode & 0xFFu),
+            isExt,
+            sc);
 
         // 1. Update physical vs logically-suppressed modifier states
         if (vk == VK_LSHIFT) self->physLShiftDown.store(isKeyDown, std::memory_order_release);
@@ -2587,16 +2728,23 @@ struct MacInputEngine::Impl {
         if (vk == VK_CAPITAL) {
             bool capsTriggerActive = false;
             {
+                const HWND liveFg = GetForegroundWindow();
                 CachedFocusState f{};
                 {
                     std::lock_guard<std::mutex> lock(self->focusMutex);
                     f = self->focusCache;
                 }
-                if (!f.fgIsGameOrAntiCheat) {
+                const bool fgStale = (liveFg != nullptr && liveFg != f.fgHwnd);
+                if (fgStale) {
+                    if (const DWORD wtid = self->workerThreadId.load(std::memory_order_acquire)) {
+                        PostThreadMessageW(wtid, WM_MACINPUT_REFRESH_FOCUS, 0, 0);
+                    }
+                }
+                if (fgStale || !f.fgIsGameOrAntiCheat) {
                     std::lock_guard<std::mutex> lock(self->cfgMutex);
-                    const bool charsCaps = self->rtCfg.specialCharsEnabled && !f.fgExcludedChars &&
+                    const bool charsCaps = self->rtCfg.specialCharsEnabled && (fgStale || !f.fgExcludedChars) &&
                                            (self->rtCfg.effCharsTrigger == MacInputTriggerKey::CapsLock);
-                    const bool subCaps   = self->rtCfg.subwordNavEnabled && !f.fgExcludedSubword &&
+                    const bool subCaps   = self->rtCfg.subwordNavEnabled && (fgStale || !f.fgExcludedSubword) &&
                                            (self->rtCfg.effSubwordTrigger == MacInputTriggerKey::CapsLock);
                     capsTriggerActive = charsCaps || subCaps;
                 }
@@ -2678,13 +2826,20 @@ struct MacInputEngine::Impl {
 
         const bool shiftHeld = self->modTracker.IsShiftHeld();
 
-        // Snapshot cached focus state (< 30ns, never blocks on UIA!)
+        // Snapshot cached focus state (< 30ns, never blocks on UIA!) and detect stale foreground transitions
+        const HWND liveFg = GetForegroundWindow();
         CachedFocusState focus{};
         {
             std::lock_guard<std::mutex> lock(self->focusMutex);
             focus = self->focusCache;
         }
-        if (focus.fgIsGameOrAntiCheat) {
+        const bool fgStale = (liveFg != nullptr && liveFg != focus.fgHwnd);
+        if (fgStale) {
+            if (const DWORD wtid = self->workerThreadId.load(std::memory_order_acquire)) {
+                PostThreadMessageW(wtid, WM_MACINPUT_REFRESH_FOCUS, 0, 0);
+            }
+        }
+        if (!fgStale && focus.fgIsGameOrAntiCheat) {
             return CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
@@ -2731,7 +2886,7 @@ struct MacInputEngine::Impl {
 
         // 4. Feature A: macOS Special Character Shortcuts (physical scanCode, dead keys direct 1-tap)
         //    If a shortcut checkbox is disabled, mappedCh == 0 -> passes original Trigger + Key through untouched!
-        if (charsOn && mappedCh != 0 && !focus.fgExcludedChars &&
+        if (charsOn && mappedCh != 0 && (fgStale || !focus.fgExcludedChars) &&
             self->modTracker.MatchesTrigger(charsTrig))
         {
             if (sc < 256u) swArr[sc] = true;
@@ -2740,9 +2895,14 @@ struct MacInputEngine::Impl {
             item.unicodeChar        = mappedCh;
             item.googleDocsPngPaste = gdocsPng;
             item.googleDocsPngSize  = gdocsPngSize;
+            item.verifyLiveFocus    = fgStale;
+            item.origVk             = vk;
+            item.origScan           = sc;
+            item.origIsExt          = isExt;
             item.shiftHeld          = shiftHeld;
             item.lShiftHeld         = self->modTracker.lShiftDown;
             item.rShiftHeld         = self->modTracker.rShiftDown;
+            item.effectiveTrigger   = charsTrig;
             fillSuppressionIntoItem(item);
             self->EnqueueWork(item);
             return 1;
@@ -2753,7 +2913,7 @@ struct MacInputEngine::Impl {
         const bool isSubwordMove   = (vk == VK_LEFT || vk == VK_RIGHT);
         const bool isSubwordDelete = (vk == VK_BACK || vk == VK_DELETE) && !shiftHeld &&
                                      !(vk == VK_DELETE && subTrig == MacInputTriggerKey::CtrlAlt);
-        if (subOn && (isSubwordMove || isSubwordDelete) && !focus.fgExcludedSubword &&
+        if (subOn && (isSubwordMove || isSubwordDelete) && (fgStale || !focus.fgExcludedSubword) &&
             self->modTracker.MatchesTrigger(subTrig))
         {
             auto markCapsNonInterceptedChord = [&]() {
@@ -2770,12 +2930,8 @@ struct MacInputEngine::Impl {
 
             const bool useFKeyIdeBridge = DoesIdeBridgeUseFunctionKeyTranslation(subTrig);
 
-            // JetBrains IDE policy:
-            //   - KeymapBridge (Opt-in InDifferentHumpsMode):
-            //       * CapsLock/RightCtrl -> translate to zero-conflict F13..F16 when keymap is registered!
-            //       * Alt/CtrlAlt        -> pass raw key straight through to native keymap!
-            //   - None: always pass through untouched.
-            if (focus.fgIsJetBrainsIde) {
+            // JetBrains IDE policy (when foreground is confirmed, not stale):
+            if (!fgStale && focus.fgIsJetBrainsIde) {
                 if (subJbMode == MacSubwordJetBrainsMode::KeymapBridge &&
                     useFKeyIdeBridge && focus.fgJetBrainsBridgeLinked) {
                     if (sc < 256u) swArr[sc] = true;
@@ -2791,9 +2947,9 @@ struct MacInputEngine::Impl {
                 return CallNextHookEx(nullptr, nCode, wParam, lParam);
             }
 
-            // VS Code family & Electron/Monaco policy:
+            // VS Code family & Electron/Monaco policy (when foreground is confirmed, not stale):
             bool allowTsfRead = false;
-            if (focus.fgIsVsCodeFamily) {
+            if (!fgStale && focus.fgIsVsCodeFamily) {
                 if (subVsCodeMode == MacSubwordVsCodeMode::None) {
                     return CallNextHookEx(nullptr, nCode, wParam, lParam);
                 }
@@ -2801,7 +2957,6 @@ struct MacInputEngine::Impl {
                      subVsCodeMode == MacSubwordVsCodeMode::KeybindingsBridge) &&
                     focus.fgVsCodeBridgeLinked) {
                     if (useFKeyIdeBridge) {
-                        // Linked VS Code family editor under CapsLock/RightCtrl: translate to zero-conflict F13..F16!
                         if (sc < 256u) swArr[sc] = true;
                         InputWorkItem item{};
                         item.kind             = WorkKind::SendIdeBridgeKey;
@@ -2812,30 +2967,28 @@ struct MacInputEngine::Impl {
                         self->EnqueueWork(item);
                         return 1;
                     }
-                    // Linked VS Code family editor under Alt/CtrlAlt: pass straight through to native multi-cursor 6-command bridge!
                     return CallNextHookEx(nullptr, nCode, wParam, lParam);
                 }
                 if (subVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
                     subVsCodeMode == MacSubwordVsCodeMode::TsfInProcess) {
                     allowTsfRead = true;
                 }
-            } else if (focus.fgIsElectronMonaco) {
+            } else if (!fgStale && focus.fgIsElectronMonaco) {
                 if (subVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
                     subVsCodeMode == MacSubwordVsCodeMode::TsfInProcess) {
                     allowTsfRead = true;
                 }
             }
 
-            // Never hijack Alt+Left/Right/Backspace/Delete on clearly non-editable surfaces (browser Back/Forward, Explorer, etc.)!
-            if (focus.focusKnownNonEdit && !allowTsfRead) {
+            // Preserve native Browser / Explorer Back & Forward strictly for Alt + Left/Right on confirmed non-edit surfaces.
+            // CapsLock / RightCtrl and Backspace/Delete are NEVER browser Back/Forward and always probe live focus!
+            if (ShouldBlockSubwordForNonEditSurface(subTrig, isSubwordMove, focus.focusKnownNonEdit, allowTsfRead, fgStale)) {
                 markCapsNonInterceptedChord();
                 return CallNextHookEx(nullptr, nCode, wParam, lParam);
             }
 
-            // If UIA cannot inspect the focused control (or it is a password box) AND TSF in-process read is not enabled:
-            //   - PassthroughOriginal -> return CallNextHookEx immediately so original input arrives untouched!
-            //   - FallbackCtrlWord    -> swallow and emit Windows native Ctrl + Left/Right/Backspace/Delete!
-            if ((!focus.focusSupportsSubword && !allowTsfRead) || focus.focusIsPassword) {
+            // Password fields are never inspected by UIA/TSF: immediately apply fallback or passthrough.
+            if (!fgStale && focus.focusIsPassword) {
                 if (subFb == MacSubwordFallbackMode::PassthroughOriginal) {
                     markCapsNonInterceptedChord();
                     return CallNextHookEx(nullptr, nCode, wParam, lParam);
@@ -2852,11 +3005,14 @@ struct MacInputEngine::Impl {
                 return 1;
             }
 
+            // Route to worker so live Win32 Edit / TSF / UIA probing always runs (even when Chromium/Firefox/WinUI
+            // hadn't activated lazy UIA before the first keystroke!), cleanly falling back if unavailable.
             if (sc < 256u) swArr[sc] = true;
             InputWorkItem item{};
             item.kind             = WorkKind::SubwordNavigate;
             item.subwordAction    = action;
             item.allowTsfRead     = allowTsfRead;
+            item.verifyLiveFocus  = fgStale;
             item.shiftHeld        = shiftHeld;
             item.fallbackMode     = subFb;
             item.effectiveTrigger = subTrig;
@@ -2931,18 +3087,85 @@ struct MacInputEngine::Impl {
                     } else if (item.kind == WorkKind::SendIdeBridgeKey) {
                         SendIdeBridgeKeyWork(item);
                     } else if (item.kind == WorkKind::SendUnicodeChar) {
-                        std::wstring curProc;
+                        if (item.verifyLiveFocus) {
+                            RefreshFocusCacheOnWorker(uia);
+                        }
+                        CachedFocusState liveFocus{};
                         {
                             std::lock_guard<std::mutex> lock(focusMutex);
-                            curProc = focusCache.fgProcLower;
+                            liveFocus = focusCache;
                         }
-                        if (!TryPasteTransparentPngInGoogleDocs(uia, item, curProc, physLShiftDown, physRShiftDown)) {
+                        if (liveFocus.fgIsGameOrAntiCheat || liveFocus.fgExcludedChars) {
+                            FlushTriggerReleaseIfNeeded(item);
+                            if (item.origVk != 0) {
+                                std::vector<INPUT> replay;
+                                AppendKeyInput(replay, item.origVk, false, item.origIsExt);
+                                AppendKeyInput(replay, item.origVk, true,  item.origIsExt);
+                                SendInput(static_cast<UINT>(replay.size()), replay.data(), sizeof(INPUT));
+                            }
+                        } else if (!TryPasteTransparentPngInGoogleDocs(uia, item, liveFocus.fgProcLower, physLShiftDown, physRShiftDown)) {
                             SendUnicodeCharWork(item);
                         }
                     } else if (item.kind == WorkKind::SubwordFallbackCtrl) {
                         SendCtrlWordFallback(item);
                         lastSyntheticArrowTick = GetTickCount64();
                     } else if (item.kind == WorkKind::SubwordNavigate) {
+                        if (item.verifyLiveFocus) {
+                            RefreshFocusCacheOnWorker(uia);
+                            CachedFocusState lf{};
+                            {
+                                std::lock_guard<std::mutex> lock(focusMutex);
+                                lf = focusCache;
+                            }
+                            MacSubwordVsCodeMode vscMode = MacSubwordVsCodeMode::AutoHybrid;
+                            MacSubwordJetBrainsMode jbMode = MacSubwordJetBrainsMode::KeymapBridge;
+                            {
+                                std::lock_guard<std::mutex> lock(cfgMutex);
+                                vscMode = rtCfg.subwordVsCodeMode;
+                                jbMode  = rtCfg.subwordJetBrainsMode;
+                            }
+                            if (lf.fgIsGameOrAntiCheat || lf.fgExcludedSubword) {
+                                SendOriginalPassthroughReplay(item);
+                                lastSyntheticArrowTick = GetTickCount64();
+                                continue;
+                            }
+                            const bool useFKeyIdeBridge = DoesIdeBridgeUseFunctionKeyTranslation(item.effectiveTrigger);
+                            if (lf.fgIsJetBrainsIde) {
+                                if (jbMode == MacSubwordJetBrainsMode::KeymapBridge && useFKeyIdeBridge && lf.fgJetBrainsBridgeLinked) {
+                                    SendIdeBridgeKeyWork(item);
+                                } else {
+                                    SendOriginalPassthroughReplay(item);
+                                }
+                                lastSyntheticArrowTick = GetTickCount64();
+                                continue;
+                            }
+                            if (lf.fgIsVsCodeFamily) {
+                                if (vscMode == MacSubwordVsCodeMode::None) {
+                                    SendOriginalPassthroughReplay(item);
+                                    lastSyntheticArrowTick = GetTickCount64();
+                                    continue;
+                                }
+                                if ((vscMode == MacSubwordVsCodeMode::AutoHybrid || vscMode == MacSubwordVsCodeMode::KeybindingsBridge) &&
+                                    lf.fgVsCodeBridgeLinked) {
+                                    if (useFKeyIdeBridge) SendIdeBridgeKeyWork(item);
+                                    else                  SendOriginalPassthroughReplay(item);
+                                    lastSyntheticArrowTick = GetTickCount64();
+                                    continue;
+                                }
+                                if (vscMode == MacSubwordVsCodeMode::AutoHybrid || vscMode == MacSubwordVsCodeMode::TsfInProcess) {
+                                    item.allowTsfRead = true;
+                                }
+                            } else if (lf.fgIsElectronMonaco &&
+                                       (vscMode == MacSubwordVsCodeMode::AutoHybrid || vscMode == MacSubwordVsCodeMode::TsfInProcess)) {
+                                item.allowTsfRead = true;
+                            }
+                            if (lf.focusIsPassword) {
+                                if (item.fallbackMode == MacSubwordFallbackMode::FallbackCtrlWord) SendCtrlWordFallback(item);
+                                else SendOriginalPassthroughReplay(item);
+                                lastSyntheticArrowTick = GetTickCount64();
+                                continue;
+                            }
+                        }
                         // On rapid consecutive subword presses / key-repeat, give the target app's
                         // message queue one frame (~18-22ms) to finish processing the previous synthetic
                         // SendInput batch so UIA/TSF reads the updated caret & post-delete text!
@@ -3005,18 +3228,43 @@ struct MacInputEngine::Impl {
         MSG initMsg{};
         PeekMessageW(&initMsg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
 
-        ResetHookModifierState();
-        HHOOK hHook = SetWindowsHookExW(WH_KEYBOARD_LL, LowLevelKeyboardProc, GetModuleHandleW(nullptr), 0);
-        if (hHook) {
-            hookActive.store(true, std::memory_order_release);
-            LogMessage(L"MacInput", L"WH_KEYBOARD_LL hook installed (chars=%d, subword=%d).",
-                rtCfg.specialCharsEnabled ? 1 : 0, rtCfg.subwordNavEnabled ? 1 : 0);
-        } else {
-            LogMessage(L"MacInput", L"SetWindowsHookExW(WH_KEYBOARD_LL) failed (err=%lu).", GetLastError());
+        // Hidden top-level window (NOT HWND_MESSAGE) so we receive WM_WTSSESSION_CHANGE (Win+L unlock / RDP)
+        // and WM_POWERBROADCAST (Sleep/Hibernate resume) to automatically refresh WH_KEYBOARD_LL!
+        WNDCLASSEXW wc{ sizeof(wc) };
+        wc.lpfnWndProc   = SessionWatcherWndProc;
+        wc.hInstance     = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"SaeotMacInputSessionWatcher";
+        RegisterClassExW(&wc);
+        HWND hWatchWnd = CreateWindowExW(
+            0, wc.lpszClassName, L"saeot MacInput Watcher", 0,
+            0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+
+        using FnWtsReg   = BOOL(WINAPI*)(HWND, DWORD);
+        using FnWtsUnreg = BOOL(WINAPI*)(HWND);
+        HMODULE hWts = nullptr;
+        FnWtsUnreg pWtsUnreg = nullptr;
+        bool wtsRegistered = false;
+        if (hWatchWnd) {
+            hWts = LoadLibraryW(L"wtsapi32.dll");
+            if (hWts) {
+                auto pWtsReg = reinterpret_cast<FnWtsReg>(GetProcAddress(hWts, "WTSRegisterSessionNotification"));
+                pWtsUnreg    = reinterpret_cast<FnWtsUnreg>(GetProcAddress(hWts, "WTSUnRegisterSessionNotification"));
+                if (pWtsReg && pWtsReg(hWatchWnd, 0u /*NOTIFY_FOR_THIS_SESSION*/)) {
+                    wtsRegistered = true;
+                }
+            }
         }
+
+        ReinstallKeyboardHookOnHookThread(true, L"startup");
+        hookInitDone.store(true, std::memory_order_release);
 
         MSG msg{};
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (msg.message == WM_MACINPUT_REHOOK) {
+                const bool force = (msg.wParam != 0);
+                ReinstallKeyboardHookOnHookThread(force, force ? L"explicit_sync" : L"retry");
+                continue;
+            }
             if (msg.message == WM_TIMER && msg.hwnd == nullptr &&
                 capsHoldTimerId != 0 && msg.wParam == capsHoldTimerId)
             {
@@ -3033,9 +3281,19 @@ struct MacInputEngine::Impl {
         }
 
         CancelCapsHoldTimer();
-        if (hHook) {
-            UnhookWindowsHookEx(hHook);
+        if (activeHookHandle) {
+            UnhookWindowsHookEx(activeHookHandle);
+            activeHookHandle = nullptr;
             LogMessage(L"MacInput", L"WH_KEYBOARD_LL hook removed cleanly.");
+        }
+        if (wtsRegistered && hWatchWnd && pWtsUnreg) {
+            pWtsUnreg(hWatchWnd);
+        }
+        if (hWts) {
+            FreeLibrary(hWts);
+        }
+        if (hWatchWnd) {
+            DestroyWindow(hWatchWnd);
         }
         hookActive.store(false, std::memory_order_release);
         hookThreadId.store(0, std::memory_order_release);
@@ -3044,9 +3302,13 @@ struct MacInputEngine::Impl {
     void StartThreads() {
         if (running.load(std::memory_order_acquire)) return;
         s_activeInstance = this;
+        hookInitDone.store(false, std::memory_order_release);
         running.store(true, std::memory_order_release);
         workerThread = std::thread([this]() { WorkerThreadMain(); });
         hookThread   = std::thread([this]() { HookThreadMain(); });
+        for (int i = 0; i < 40 && !hookInitDone.load(std::memory_order_acquire); ++i) {
+            Sleep(5);
+        }
     }
 
     void StopThreads() {
@@ -3104,29 +3366,53 @@ void MacInputEngine::ReloadAndSync(bool saeotEnabled, bool interactiveDesktopMod
         m_impl->rtCfg      = CompileRuntimeConfig(settings, isKr);
     }
 
-    const bool wantFeature = saeotEnabled && interactiveDesktopMode && settings.IsAnyFeatureEnabled();
-    if (!wantFeature) {
+    if (!settings.IsAnyFeatureEnabled()) {
         m_impl->suspendedAntiCheat.store(false, std::memory_order_release);
         m_impl->StopThreads();
+        m_impl->SetRuntimeStatus(kMacInputStateOff);
+        return;
+    }
+    if (!interactiveDesktopMode) {
+        m_impl->suspendedAntiCheat.store(false, std::memory_order_release);
+        m_impl->StopThreads();
+        m_impl->SetRuntimeStatus(kMacInputStateNonInteractive);
+        LogMessage(L"MacInput", L"macOS input enabled in config, but saeot_svc is running in non-interactive Session 0 (cannot install desktop hook).");
+        return;
+    }
+    if (!saeotEnabled) {
+        m_impl->suspendedAntiCheat.store(false, std::memory_order_release);
+        m_impl->StopThreads();
+        m_impl->SetRuntimeStatus(kMacInputStateServicePaused);
         return;
     }
 
     std::wstring matchedAc;
     const bool acActive = IsAnyActiveAntiCheatOrGameRunning(&matchedAc);
-    m_impl->suspendedAntiCheat.store(acActive, std::memory_order_release);
+    const bool prevAc   = m_impl->suspendedAntiCheat.exchange(acActive, std::memory_order_acq_rel);
     if (acActive) {
-        if (m_impl->running.load(std::memory_order_acquire)) {
-            LogMessage(L"MacInput", L"Anti-cheat/protected game detected (%s) — removing WH_KEYBOARD_LL hook.", matchedAc.c_str());
-            m_impl->StopThreads();
+        std::wstring prevBlocker;
+        {
+            std::lock_guard<std::mutex> lock(m_impl->statusMutex);
+            prevBlocker = m_impl->lastBlockerProc;
         }
+        if (m_impl->running.load(std::memory_order_acquire) || !prevAc || prevBlocker != matchedAc) {
+            LogMessage(L"MacInput", L"Active game/anti-cheat detected (%s) — pausing WH_KEYBOARD_LL hook until it exits.", matchedAc.c_str());
+        }
+        m_impl->StopThreads();
+        m_impl->SetRuntimeStatus(kMacInputStateSuspendedAc, 0u, matchedAc);
         return;
     }
 
     if (!m_impl->running.load(std::memory_order_acquire)) {
         m_impl->StartThreads();
-    } else if (const DWORD wtid = m_impl->workerThreadId.load(std::memory_order_acquire)) {
-        // Refresh cached exclusion flags for the currently focused window immediately
-        PostThreadMessageW(wtid, WM_MACINPUT_REFRESH_FOCUS, 0, 0);
+    } else {
+        // Explicit reload/apply: re-verify hook health (and cleanly re-install if Windows silently dropped it!)
+        if (const DWORD htid = m_impl->hookThreadId.load(std::memory_order_acquire)) {
+            PostThreadMessageW(htid, WM_MACINPUT_REHOOK, 1, 0);
+        }
+        if (const DWORD wtid = m_impl->workerThreadId.load(std::memory_order_acquire)) {
+            PostThreadMessageW(wtid, WM_MACINPUT_REFRESH_FOCUS, 0, 0);
+        }
     }
 }
 
@@ -3138,12 +3424,28 @@ void MacInputEngine::PeriodicSafetyCheck(bool saeotEnabled, bool interactiveDesk
         std::lock_guard<std::mutex> lock(m_impl->cfgMutex);
         anyEnabled = m_impl->rtCfg.specialCharsEnabled || m_impl->rtCfg.subwordNavEnabled;
     }
-    const bool wantFeature = saeotEnabled && interactiveDesktopMode && anyEnabled;
-    if (!wantFeature) {
+    if (!anyEnabled) {
         if (m_impl->running.load(std::memory_order_acquire)) {
             m_impl->StopThreads();
         }
         m_impl->suspendedAntiCheat.store(false, std::memory_order_release);
+        m_impl->SetRuntimeStatus(kMacInputStateOff);
+        return;
+    }
+    if (!interactiveDesktopMode) {
+        if (m_impl->running.load(std::memory_order_acquire)) {
+            m_impl->StopThreads();
+        }
+        m_impl->suspendedAntiCheat.store(false, std::memory_order_release);
+        m_impl->SetRuntimeStatus(kMacInputStateNonInteractive);
+        return;
+    }
+    if (!saeotEnabled) {
+        if (m_impl->running.load(std::memory_order_acquire)) {
+            m_impl->StopThreads();
+        }
+        m_impl->suspendedAntiCheat.store(false, std::memory_order_release);
+        m_impl->SetRuntimeStatus(kMacInputStateServicePaused);
         return;
     }
 
@@ -3152,16 +3454,29 @@ void MacInputEngine::PeriodicSafetyCheck(bool saeotEnabled, bool interactiveDesk
     const bool prevAc   = m_impl->suspendedAntiCheat.exchange(acActive, std::memory_order_acq_rel);
 
     if (acActive) {
+        std::wstring prevBlocker;
+        {
+            std::lock_guard<std::mutex> lock(m_impl->statusMutex);
+            prevBlocker = m_impl->lastBlockerProc;
+        }
+        if (m_impl->running.load(std::memory_order_acquire) || !prevAc || prevBlocker != matchedAc) {
+            LogMessage(L"MacInput", L"Active game/anti-cheat detected (%s) — removing WH_KEYBOARD_LL hook.", matchedAc.c_str());
+        }
         if (m_impl->running.load(std::memory_order_acquire)) {
-            LogMessage(L"MacInput", L"Anti-cheat/protected game detected (%s) — removing WH_KEYBOARD_LL hook.", matchedAc.c_str());
             m_impl->StopThreads();
         }
+        m_impl->SetRuntimeStatus(kMacInputStateSuspendedAc, 0u, matchedAc);
     } else {
         if (prevAc) {
-            LogMessage(L"MacInput", L"Anti-cheat/protected game exited — restoring macOS input hook.");
+            LogMessage(L"MacInput", L"Active game/anti-cheat exited — restoring macOS input hook.");
         }
         if (!m_impl->running.load(std::memory_order_acquire)) {
             m_impl->StartThreads();
+        } else if (!m_impl->hookActive.load(std::memory_order_acquire)) {
+            // Self-heal if early-logon SetWindowsHookExW failed before the interactive desktop became ready!
+            if (const DWORD htid = m_impl->hookThreadId.load(std::memory_order_acquire)) {
+                PostThreadMessageW(htid, WM_MACINPUT_REHOOK, 0, 0);
+            }
         }
     }
 }
@@ -3170,6 +3485,7 @@ void MacInputEngine::Stop() {
     if (!m_impl) return;
     m_impl->suspendedAntiCheat.store(false, std::memory_order_release);
     m_impl->StopThreads();
+    m_impl->SetRuntimeStatus(kMacInputStateOff);
 }
 
 bool MacInputEngine::IsHookActive() const noexcept {
@@ -3178,6 +3494,25 @@ bool MacInputEngine::IsHookActive() const noexcept {
 
 bool MacInputEngine::IsSuspendedForAntiCheat() const noexcept {
     return m_impl && m_impl->suspendedAntiCheat.load(std::memory_order_acquire);
+}
+
+void MacInputEngine::GetRuntimeStatus(
+    SaeotMacInputRuntimeState& outState,
+    DWORD& outLastError,
+    std::wstring& outBlockerProc) const
+{
+    outState     = kMacInputStateOff;
+    outLastError = 0u;
+    outBlockerProc.clear();
+    if (!m_impl) return;
+
+    const int raw = m_impl->runtimeState.load(std::memory_order_acquire);
+    if (raw >= kMacInputStateOff && raw <= kMacInputStateNonInteractive) {
+        outState = static_cast<SaeotMacInputRuntimeState>(raw);
+    }
+    outLastError = m_impl->lastHookError.load(std::memory_order_acquire);
+    std::lock_guard<std::mutex> lock(m_impl->statusMutex);
+    outBlockerProc = m_impl->lastBlockerProc;
 }
 
 } // namespace saeot::svc

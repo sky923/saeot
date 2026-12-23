@@ -5,6 +5,7 @@
 #endif
 #include <windows.h>
 #include "../common/saeot_mac_input.h"
+#include "../common/saeot_shared.h"
 #include <string>
 
 namespace saeot::svc {
@@ -38,6 +39,12 @@ public:
 
     bool IsHookActive() const noexcept;
     bool IsSuspendedForAntiCheat() const noexcept;
+
+    // Populates live runtime state, last SetWindowsHookExW error (if any), and blocking process name (if paused).
+    void GetRuntimeStatus(
+        SaeotMacInputRuntimeState& outState,
+        DWORD& outLastError,
+        std::wstring& outBlockerProc) const;
 
 private:
     struct Impl;

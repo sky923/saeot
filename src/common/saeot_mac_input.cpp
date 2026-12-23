@@ -796,16 +796,25 @@ static std::wstring GetSystemMacInputConfigPath() {
     return GetSaeotDataDir() + L"\\mac_input.ini";
 }
 
-std::wstring GetDefaultMacInputConfigPath() {
-    const std::wstring userPath = GetUserMacInputConfigPath();
-    if (GetFileAttributesW(userPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+std::wstring ResolveNewestMacInputConfigPath(const std::wstring& userPath, const std::wstring& sysPath) {
+    WIN32_FILE_ATTRIBUTE_DATA uAttr{}, sAttr{};
+    const bool hasUser = !userPath.empty() &&
+                         (GetFileAttributesExW(userPath.c_str(), GetFileExInfoStandard, &uAttr) != FALSE);
+    const bool hasSys  = !sysPath.empty() &&
+                         (GetFileAttributesExW(sysPath.c_str(), GetFileExInfoStandard, &sAttr) != FALSE);
+    if (hasUser && hasSys) {
+        if (CompareFileTime(&sAttr.ftLastWriteTime, &uAttr.ftLastWriteTime) > 0) {
+            return sysPath;
+        }
         return userPath;
     }
-    const std::wstring sysPath = GetSystemMacInputConfigPath();
-    if (GetFileAttributesW(sysPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        return sysPath;
-    }
+    if (hasUser) return userPath;
+    if (hasSys)  return sysPath;
     return userPath;
+}
+
+std::wstring GetDefaultMacInputConfigPath() {
+    return ResolveNewestMacInputConfigPath(GetUserMacInputConfigPath(), GetSystemMacInputConfigPath());
 }
 
 static std::string SerializeMacInputSettingsUtf8(const MacInputSettings& s) {
@@ -950,6 +959,7 @@ bool LoadMacInputSettings(MacInputSettings& outSettings) {
 
 bool SaveMacInputSettings(const MacInputSettings& settings) {
     ScopedNamedMutex lock(kMutexConfigIniName, 5000);
+    EnsureSaeotDataDirectoryAcls();
     const std::string data = SerializeMacInputSettingsUtf8(settings);
     const bool okUser = WriteFileUtf8Atomic(GetUserMacInputConfigPath(), data);
     const bool okSys  = WriteFileUtf8Atomic(GetSystemMacInputConfigPath(), data);
@@ -1227,19 +1237,80 @@ MacInputModifierTracker::ModReleasePlan MacInputModifierTracker::BeginTriggerSup
 // ============================================================================
 // Anti-Cheat & Protected Game Detection for WH_KEYBOARD_LL Safety
 // ============================================================================
+WORD NormalizeMacInputVkAndScan(WORD rawVk, WORD rawScan, bool isExt, WORD& outScan) noexcept {
+    WORD vk = rawVk;
+    WORD sc = static_cast<WORD>(rawScan & 0xFFu);
+    if (sc == 0u && vk != 0u) {
+        sc = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) & 0xFFu);
+    }
+    if (vk == VK_MENU) {
+        vk = isExt ? VK_RMENU : VK_LMENU;
+    } else if (vk == VK_CONTROL) {
+        vk = isExt ? VK_RCONTROL : VK_LCONTROL;
+    } else if (vk == VK_SHIFT) {
+        vk = (sc == 0x36u) ? VK_RSHIFT : VK_LSHIFT;
+    }
+    outScan = sc;
+    return vk;
+}
+
+bool ShouldBlockSubwordForNonEditSurface(
+    MacInputTriggerKey effTrigger,
+    bool isArrowMove,
+    bool focusKnownNonEdit,
+    bool allowTsfRead,
+    bool fgStale) noexcept
+{
+    if (!focusKnownNonEdit || allowTsfRead || fgStale || !isArrowMove) {
+        return false;
+    }
+    // Only Alt-family + Left/Right conflicts with Browser / Explorer Back & Forward navigation!
+    // CapsLock and RightCtrl are never OS navigation shortcuts, so never block them on stale/lazy UIA trees.
+    return effTrigger == MacInputTriggerKey::LeftAlt ||
+           effTrigger == MacInputTriggerKey::RightAlt ||
+           effTrigger == MacInputTriggerKey::BothAlt ||
+           effTrigger == MacInputTriggerKey::CtrlAlt;
+}
+
+bool IsIdleBackgroundAntiCheatProcessName(const std::wstring& procNameLower) {
+    if (procNameLower.empty()) return false;
+    // Persistent boot-time / background anti-cheat services and tray helpers that stay running
+    // 24/7 even when NO game is active. They remain strictly excluded from DLL injection
+    // (IsAntiCheatProcessName) and bypassed whenever focused (IsGameOrAntiCheatProcess),
+    // but must NOT globally kill WH_KEYBOARD_LL across Notepad/Chrome/IDEs when idle!
+    static constexpr const wchar_t* kIdleBackgroundServices[] = {
+        L"vgtray.exe",                    // Riot Vanguard tray icon
+        L"vgc.exe",                       // Riot Vanguard user-mode service (idle when LoL/Valorant closed)
+        L"beservice.exe",                 // BattlEye background service
+        L"beservice_x64.exe",             // BattlEye 64-bit background service
+        L"eaanticheat.gameservice.exe",   // EA Javelin background service
+        L"faceitservice.exe",             // FACEIT AC background service
+        L"sguardsvc64.exe",               // Tencent ACE background service
+        L"ace-tray.exe",                  // Tencent ACE notification tray
+        L"ngm.exe",                       // Nexon Game Manager persistent background helper
+        L"zksvc.exe",                     // Krafton/PUBG Zakynthos background service
+        L"ucsvc.exe",                     // Krafton/PUBG Uncheater background service
+    };
+    for (const wchar_t* name : kIdleBackgroundServices) {
+        if (procNameLower == name) return true;
+    }
+    return false;
+}
+
 bool IsActiveAntiCheatRuntimeProcessName(const std::wstring& procNameLower) {
     if (procNameLower.empty()) return false;
-    // vgtray.exe is Riot's persistent boot-time notification tray icon that stays idle
-    // even when no game is running; we still bypass it when focused, but do NOT globally
-    // kill macOS keyboard input in Notepad/Chrome solely because vgtray.exe sits in the tray.
-    if (procNameLower == L"vgtray.exe") {
+    if (IsIdleBackgroundAntiCheatProcessName(procNameLower)) {
         return false;
+    }
+    // Active Vanguard-protected Riot games (must still immediately unhook WH_KEYBOARD_LL while playing!)
+    if (procNameLower == L"league of legends.exe") {
+        return true;
     }
     return IsAntiCheatProcessName(procNameLower);
 }
 
 bool IsGameOrAntiCheatProcess(const std::wstring& procNameLower, const std::wstring& fullExePath) {
-    if (IsAntiCheatProcessName(procNameLower)) {
+    if (IsAntiCheatProcessName(procNameLower) || procNameLower == L"league of legends.exe") {
         return true;
     }
     if (!fullExePath.empty() && IsAntiCheatProtectedImagePath(fullExePath)) {
@@ -1295,9 +1366,10 @@ bool IsAnyActiveAntiCheatOrGameRunning(std::wstring* outMatchedProc) {
         do {
             if (pe.th32ProcessID <= 4) continue;
             const std::wstring nameLower = ToLowerW(pe.szExeFile);
-            // Idle Vanguard notification tray icon runs 24/7 at boot even when no game is running;
-            // still bypassed if focused, but never globally disables macOS input across Notepad/Chrome.
-            if (nameLower == L"vgtray.exe") {
+            // Skip idle persistent boot services & tray icons BEFORE path-marker checks so
+            // paths like "\Riot Vanguard\vgc.exe" or "\AntiCheatExpert\ace-tray.exe" never
+            // permanently kill WH_KEYBOARD_LL when no game is actually running!
+            if (IsIdleBackgroundAntiCheatProcessName(nameLower)) {
                 continue;
             }
             if (IsActiveAntiCheatRuntimeProcessName(nameLower)) {

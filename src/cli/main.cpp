@@ -1486,6 +1486,36 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                       : L"  Subword Nav:    %s | Trigger: %s | UIA Fallback: %s | Excluded: %zu\n",
                    mi.subwordNavEnabled ? (ko ? L"● 켜짐" : L"● Enabled") : (ko ? L"○ 꺼짐" : L"○ Disabled"),
                    subTrig.c_str(), subFb.c_str(), mi.subwordExcludedApps.size());
+            if (mi.IsAnyFeatureEnabled()) {
+                if (!daemonRunning || !s) {
+                    PrintW(ko ? L"  키보드 훅 상태: ⚠ 백그라운드 엔진(saeot_svc)이 실행 중이지 않음 ('saeot_cli on' 필요)\n"
+                              : L"  Keyboard Hook:  ⚠ Background service (saeot_svc) not running (run 'saeot_cli on')\n");
+                } else {
+                    const SaeotMacInputRuntimeState mst = sh.GetMacInputRuntimeState();
+                    if (mst == kMacInputStateActive) {
+                        PrintW(ko ? L"  키보드 훅 상태: ● 활성 (WH_KEYBOARD_LL 정상 동작 중)\n"
+                                  : L"  Keyboard Hook:  ● Active (WH_KEYBOARD_LL running)\n");
+                    } else if (mst == kMacInputStateSuspendedAc) {
+                        const std::wstring blk = s->macInputBlocker[0] ? std::wstring(s->macInputBlocker) : L"game/anti-cheat";
+                        PrintW(ko ? L"  키보드 훅 상태: ⚠ 실행 중인 게임/안티치트 감지로 일시 정지됨 (%s)\n"
+                                  : L"  Keyboard Hook:  ⚠ Paused while active game/anti-cheat runs (%s)\n",
+                               blk.c_str());
+                    } else if (mst == kMacInputStateHookFailed) {
+                        PrintW(ko ? L"  키보드 훅 상태: ✗ WH_KEYBOARD_LL 설치 실패 (Win32 err=%ld)\n"
+                                  : L"  Keyboard Hook:  ✗ SetWindowsHookExW(WH_KEYBOARD_LL) failed (Win32 err=%ld)\n",
+                               s->macInputLastError);
+                    } else if (mst == kMacInputStateServicePaused) {
+                        PrintW(ko ? L"  키보드 훅 상태: ○ 대기 중 (새옷 주 엔진이 꺼져 있음)\n"
+                                  : L"  Keyboard Hook:  ○ Standby (saeot main engine is paused)\n");
+                    } else if (mst == kMacInputStateNonInteractive) {
+                        PrintW(ko ? L"  키보드 훅 상태: ✗ 비대화형 Session 0에서 실행 중 — 데스크톱 훅 설치 불가\n"
+                                  : L"  Keyboard Hook:  ✗ Running in non-interactive Session 0 — desktop hook unavailable\n");
+                    } else {
+                        PrintW(ko ? L"  키보드 훅 상태: ○ 동기화 대기 중\n"
+                                  : L"  Keyboard Hook:  ○ Pending sync\n");
+                    }
+                }
+            }
         }
 
         PrintW(ko ? L"\n[6/6] 호환성 진단 · 오류 로그\n"
