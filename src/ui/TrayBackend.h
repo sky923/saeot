@@ -207,6 +207,7 @@ void ReloadMacInputFromDisk(bool notifyUi = false);
 void ActionChangeLanguage(const std::wstring& langCode);
 void ActionChangeUiTheme(const std::wstring& themeKey);
 void ActionChangeChromiumBoost(SaeotChromiumBoostMode mode);
+void ActionChangeAutoGdiScaling(bool enabled);
 void ActionChangeApplyToTray(bool enabled);
 void ActionChangeTraceLog(bool enabled);
 void ActionChangeDiagPaneLayout(float detailRatio, bool sideBySide);

@@ -4,6 +4,7 @@
 #include "../common/saeot_config.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
+#include "../common/saeot_gdi_scaling.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_symbols_font.h"
 #include "../engine/macos_color_emoji.h"
@@ -83,6 +84,14 @@ using FnInvertRect                 = BOOL(WINAPI*)(HDC, const RECT*);
 using FnSetCaretPos                = BOOL(WINAPI*)(int, int);
 using FnDispatchMessageW           = LRESULT(WINAPI*)(const MSG*);
 using FnGetKeyState                = SHORT(WINAPI*)(int);
+using FnCreateWindowExW            = HWND(WINAPI*)(DWORD, LPCWSTR, LPCWSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
+using FnCreateWindowExA            = HWND(WINAPI*)(DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
+using FnGdiGetWindowDpiCtx         = DPI_AWARENESS_CONTEXT(WINAPI*)(HWND);
+using FnGdiGetThreadDpiCtx         = DPI_AWARENESS_CONTEXT(WINAPI*)();
+using FnGdiSetThreadDpiCtx         = DPI_AWARENESS_CONTEXT(WINAPI*)(DPI_AWARENESS_CONTEXT);
+using FnGdiSetProcessDpiCtx        = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
+using FnGdiAreDpiCtxEqual          = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT);
+using FnGdiGetDpiForMonitor        = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
 
 static FnExtTextOutW         g_origExtTextOutW_Full      = nullptr;
 static FnExtTextOutA         g_origExtTextOutA_Full      = nullptr;
@@ -151,6 +160,18 @@ static FnInvertRect                 g_origInvertRect                 = nullptr;
 static FnSetCaretPos                g_origSetCaretPos                = nullptr;
 static FnDispatchMessageW           g_origDispatchMessageW           = nullptr;
 static FnGetKeyState                g_origGetKeyState                = nullptr;
+static FnCreateWindowExW            g_origCreateWindowExW            = nullptr;
+static FnCreateWindowExA            g_origCreateWindowExA            = nullptr;
+static void*                        g_targetCreateWindowExW          = nullptr;
+static void*                        g_targetCreateWindowExA          = nullptr;
+static FnGdiGetWindowDpiCtx         g_pGdiGetWindowDpiCtx            = nullptr;
+static FnGdiGetThreadDpiCtx         g_pGdiGetThreadDpiCtx            = nullptr;
+static FnGdiSetThreadDpiCtx         g_pGdiSetThreadDpiCtx            = nullptr;
+static FnGdiSetProcessDpiCtx        g_pGdiSetProcessDpiCtx           = nullptr;
+static FnGdiAreDpiCtxEqual          g_pGdiAreDpiCtxEqual             = nullptr;
+static FnGdiGetDpiForMonitor        g_pGdiGetDpiForMonitor           = nullptr;
+static std::atomic<bool>            g_gdiDpiApisResolved{ false };
+static std::atomic<bool>            g_needPerWindowGdiScalingHook{ false };
 static thread_local int             t_drawThemeTextDepth             = 0;
 static thread_local bool            t_inCompositedThemeText          = false;
 static thread_local bool            t_inConhostCoordRemap            = false;
@@ -1555,6 +1576,182 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     return outInfo.supported;
 }
 
+// Dynamic DPI awareness / monitor-DPI helpers for native physical-DPI rendering on
+// DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED window DCs (zero new static DLL imports).
+static void ResolveGdiDpiApisOnce() noexcept {
+    if (g_gdiDpiApisResolved.exchange(true, std::memory_order_acq_rel)) return;
+    if (HMODULE hUser = GetModuleHandleW(L"user32.dll")) {
+        g_pGdiGetWindowDpiCtx  = reinterpret_cast<FnGdiGetWindowDpiCtx>(GetProcAddress(hUser, "GetWindowDpiAwarenessContext"));
+        g_pGdiGetThreadDpiCtx  = reinterpret_cast<FnGdiGetThreadDpiCtx>(GetProcAddress(hUser, "GetThreadDpiAwarenessContext"));
+        g_pGdiSetThreadDpiCtx  = reinterpret_cast<FnGdiSetThreadDpiCtx>(GetProcAddress(hUser, "SetThreadDpiAwarenessContext"));
+        g_pGdiSetProcessDpiCtx = reinterpret_cast<FnGdiSetProcessDpiCtx>(GetProcAddress(hUser, "SetProcessDpiAwarenessContext"));
+        g_pGdiAreDpiCtxEqual   = reinterpret_cast<FnGdiAreDpiCtxEqual>(GetProcAddress(hUser, "AreDpiAwarenessContextsEqual"));
+    }
+    HMODULE hShcore = GetModuleHandleW(L"shcore.dll");
+    if (!hShcore) hShcore = LoadLibraryW(L"shcore.dll");
+    if (hShcore) {
+        g_pGdiGetDpiForMonitor = reinterpret_cast<FnGdiGetDpiForMonitor>(GetProcAddress(hShcore, "GetDpiForMonitor"));
+    }
+}
+
+static bool HasDisallowedGdiScalingRuntimeLoaded() noexcept {
+    for (const wchar_t* mod : kGdiScalingDisallowedModules) {
+        if (GetModuleHandleW(mod) != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Always-on detector: returns the true physical monitor DPI (> 96) if and only if `hdc` is a
+// real window DC (`OBJ_DC`) belonging to a window running in `DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED`.
+// Returns 96 for memory DCs (`OBJ_MEMDC`), normal DPI-aware windows, and 100% displays.
+static uint32_t QueryGdiScalingMonitorDpi(HDC hdc, DWORD objType) noexcept {
+    if (objType != OBJ_DC || !hdc) return 96u;
+    if (!g_pGdiGetWindowDpiCtx || !g_pGdiAreDpiCtxEqual || !g_pGdiGetDpiForMonitor) return 96u;
+
+    HWND hwnd = WindowFromDC(hdc);
+    if (!hwnd) return 96u;
+
+    DPI_AWARENESS_CONTEXT winCtx = g_pGdiGetWindowDpiCtx(hwnd);
+    DPI_AWARENESS_CONTEXT gdiScaledCtx = reinterpret_cast<DPI_AWARENESS_CONTEXT>(-5); // DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED
+    if (!winCtx || !g_pGdiAreDpiCtxEqual(winCtx, gdiScaledCtx)) {
+        return 96u;
+    }
+
+    // Temporarily query MonitorFromWindow + GetDpiForMonitor under PMv2 so Windows returns
+    // the true physical monitor DPI rather than the virtualized 96 DPI reported to UNAWARE threads.
+    DPI_AWARENESS_CONTEXT prevCtx = nullptr;
+    if (g_pGdiSetThreadDpiCtx) {
+        prevCtx = g_pGdiSetThreadDpiCtx(reinterpret_cast<DPI_AWARENESS_CONTEXT>(-4)); // PER_MONITOR_AWARE_V2
+    }
+    UINT dpiX = 96u, dpiY = 96u;
+    HMONITOR hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    if (hMon) {
+        if (FAILED(g_pGdiGetDpiForMonitor(hMon, 0 /*MDT_EFFECTIVE_DPI*/, &dpiX, &dpiY))) {
+            dpiX = 96u;
+        }
+    }
+    if (prevCtx && g_pGdiSetThreadDpiCtx) {
+        g_pGdiSetThreadDpiCtx(prevCtx);
+    }
+    return (dpiX > 96u && dpiX <= 576u) ? static_cast<uint32_t>(dpiX) : 96u;
+}
+
+bool TryPromoteCurrentProcessToGdiScaling(
+    bool optionEnabled,
+    bool renderingActive,
+    bool standaloneMode,
+    bool safeFontOnly)
+{
+    ResolveGdiDpiApisOnce();
+    g_needPerWindowGdiScalingHook.store(false, std::memory_order_release);
+
+    if (!g_pGdiGetThreadDpiCtx || !g_pGdiAreDpiCtxEqual || !g_pGdiSetProcessDpiCtx) {
+        return false;
+    }
+
+    const std::wstring proc = GetCurrentProcessNameLower();
+    const bool isExcludedOrConsoleOrSelf =
+        IsConsoleHostProcessName(proc) ||
+        IsMandatoryExcludedProcess(proc) ||
+        (proc.size() >= 6 && proc.compare(0, 6, L"saeot_") == 0);
+
+    DPI_AWARENESS_CONTEXT curCtx = g_pGdiGetThreadDpiCtx();
+    DPI_AWARENESS_CONTEXT unawareCtx = reinterpret_cast<DPI_AWARENESS_CONTEXT>(-1); // DPI_AWARENESS_CONTEXT_UNAWARE
+    const bool isStrictlyUnaware = (curCtx != nullptr) && g_pGdiAreDpiCtxEqual(curCtx, unawareCtx);
+
+    const bool hasDisallowedMod = HasDisallowedGdiScalingRuntimeLoaded();
+    if (!ShouldPromoteProcessToGdiScaling(
+            optionEnabled, renderingActive, standaloneMode, safeFontOnly,
+            isExcludedOrConsoleOrSelf, isStrictlyUnaware, hasDisallowedMod))
+    {
+        return false;
+    }
+
+    DPI_AWARENESS_CONTEXT gdiScaledCtx = reinterpret_cast<DPI_AWARENESS_CONTEXT>(-5); // DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED
+    if (g_pGdiSetProcessDpiCtx(gdiScaledCtx) != FALSE) {
+        DiagEvent ev{};
+        ev.level    = DiagLevel::Info;
+        ev.category = L"GDI";
+        ev.event    = L"gdi_scaling_promoted";
+        ev.site     = L"TryPromoteCurrentProcessToGdiScaling";
+        ev.detail   = L"Promoted DPI_AWARENESS_UNAWARE legacy GDI process to UNAWARE_GDISCALED for crisp high-DPI text";
+        auto& st = GetHookState();
+        LogDiagEventOnce(ev, st.shared.IsValid() ? &st.shared : nullptr);
+        return true;
+    }
+
+    // Process-level DPI awareness was already locked (e.g. SetProcessDpiAwareness(PROCESS_DPI_UNAWARE));
+    // enable lightweight per-window top-level CreateWindowEx fallback promotion.
+    g_needPerWindowGdiScalingHook.store(true, std::memory_order_release);
+    return false;
+}
+
+static HWND WINAPI Hook_CreateWindowExW(
+    DWORD dwExStyle, LPCWSTR lpClassName, LPCWSTR lpWindowName, DWORD dwStyle,
+    int X, int Y, int nWidth, int nHeight, HWND hWndParent, HMENU hMenu, HINSTANCE hInstance, LPVOID lpParam)
+{
+    const DWORD preErr = GetLastError();
+    DPI_AWARENESS_CONTEXT prevCtx = nullptr;
+    if ((dwStyle & WS_CHILD) == 0 &&
+        g_pGdiGetThreadDpiCtx && g_pGdiSetThreadDpiCtx && g_pGdiAreDpiCtxEqual)
+    {
+        auto& state = GetHookState();
+        if (state.IsGdiActive() &&
+            (!state.shared.IsValid() || state.shared.IsAutoGdiScalingEnabled()) &&
+            !HasDisallowedGdiScalingRuntimeLoaded())
+        {
+            DPI_AWARENESS_CONTEXT curCtx = g_pGdiGetThreadDpiCtx();
+            if (curCtx && g_pGdiAreDpiCtxEqual(curCtx, reinterpret_cast<DPI_AWARENESS_CONTEXT>(-1))) {
+                prevCtx = g_pGdiSetThreadDpiCtx(reinterpret_cast<DPI_AWARENESS_CONTEXT>(-5));
+            }
+        }
+    }
+    SetLastError(preErr);
+    HWND res = g_origCreateWindowExW
+        ? g_origCreateWindowExW(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam)
+        : nullptr;
+    const DWORD callErr = GetLastError();
+    if (prevCtx && g_pGdiSetThreadDpiCtx) {
+        g_pGdiSetThreadDpiCtx(prevCtx);
+    }
+    SetLastError(callErr);
+    return res;
+}
+
+static HWND WINAPI Hook_CreateWindowExA(
+    DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName, DWORD dwStyle,
+    int X, int Y, int nWidth, int nHeight, HWND hWndParent, HMENU hMenu, HINSTANCE hInstance, LPVOID lpParam)
+{
+    const DWORD preErr = GetLastError();
+    DPI_AWARENESS_CONTEXT prevCtx = nullptr;
+    if ((dwStyle & WS_CHILD) == 0 &&
+        g_pGdiGetThreadDpiCtx && g_pGdiSetThreadDpiCtx && g_pGdiAreDpiCtxEqual)
+    {
+        auto& state = GetHookState();
+        if (state.IsGdiActive() &&
+            (!state.shared.IsValid() || state.shared.IsAutoGdiScalingEnabled()) &&
+            !HasDisallowedGdiScalingRuntimeLoaded())
+        {
+            DPI_AWARENESS_CONTEXT curCtx = g_pGdiGetThreadDpiCtx();
+            if (curCtx && g_pGdiAreDpiCtxEqual(curCtx, reinterpret_cast<DPI_AWARENESS_CONTEXT>(-1))) {
+                prevCtx = g_pGdiSetThreadDpiCtx(reinterpret_cast<DPI_AWARENESS_CONTEXT>(-5));
+            }
+        }
+    }
+    SetLastError(preErr);
+    HWND res = g_origCreateWindowExA
+        ? g_origCreateWindowExA(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam)
+        : nullptr;
+    const DWORD callErr = GetLastError();
+    if (prevCtx && g_pGdiSetThreadDpiCtx) {
+        g_pGdiSetThreadDpiCtx(prevCtx);
+    }
+    SetLastError(callErr);
+    return res;
+}
+
 // Unified GDI & Uniscribe macOS FreeType + Full-Color Emoji renderer.
 // Supports both Unicode strings (TextOutW/ExtTextOutW/PolyTextOutW) and shaped glyph-index
 // arrays with GOFFSET positioning (ScriptTextOut / DrawTextW / DrawThemeTextEx / Win32 controls).
@@ -1622,6 +1819,19 @@ static bool RenderGdiTextCore_Impl(
     TEXTMETRICW tm{};
     if (!ResolveGdiFont(hdc, fontInfo, tm)) return false;
 
+    // Always-on native physical-DPI rendering for Windows GDI Scaling (UNAWARE_GDISCALED) window DCs:
+    // Windows gives UNAWARE_GDISCALED windows a physical-resolution backing surface while exposing
+    // 96-DPI logical coordinates. Rasterizing FreeType at physical monitor DPI and transferring via
+    // exact 1:1 physical StretchBlt eliminates 1.25x/1.5x/2x blur completely!
+    uint32_t gdiScaleDpi = fontInfo.isRasterFont ? 96u : QueryGdiScalingMonitorDpi(hdc, objType);
+    const bool isGdiScaledDc = (gdiScaleDpi > 96u);
+    const float gdiDpiScale = isGdiScaledDc ? (static_cast<float>(gdiScaleDpi) / 96.0f) : 1.0f;
+    if (isGdiScaledDc) {
+        scaleX   *= gdiDpiScale;
+        scaleY   *= gdiDpiScale;
+        shearM21 *= gdiDpiScale;
+    }
+
     const bool isGlyphIndex = (options & ETO_GLYPH_INDEX) != 0;
     if (fontInfo.isRasterFont) {
         // Only engage hybrid FreeType fallback on Raster Fonts (e.g. conhost.exe 'Terminal')
@@ -1667,14 +1877,14 @@ static bool RenderGdiTextCore_Impl(
         logBaselineY = static_cast<float>(y - tm.tmDescent);
     }
     const float pageOriginX = hasWorldXform
-        ? (static_cast<float>(x) * scaleX + logBaselineY * shearM21 + worldXf.eDx)
-        : static_cast<float>(x);
+        ? (static_cast<float>(x) * scaleX + logBaselineY * shearM21 + worldXf.eDx * gdiDpiScale)
+        : (static_cast<float>(x) * gdiDpiScale);
     const float baselineY = hasWorldXform
-        ? (logBaselineY * scaleY + worldXf.eDy)
-        : logBaselineY;
+        ? (logBaselineY * scaleY + worldXf.eDy * gdiDpiScale)
+        : (logBaselineY * gdiDpiScale);
     const float scaledAscent  = static_cast<float>(tm.tmAscent) * scaleY;
     const float scaledDescent = static_cast<float>(tm.tmDescent) * scaleY;
-    const bool useSubpixelY = hasWorldXform &&
+    const bool useSubpixelY = (hasWorldXform || isGdiScaledDc) &&
         (cfg.hintingMode == kHintingNone && cfg.renderMode != kRenderModeAliasedMono && cfg.subpixelPhases > 1u);
 
     const bool isPdy        = (options & ETO_PDY) != 0;
@@ -2446,17 +2656,23 @@ static bool RenderGdiTextCore_Impl(
     const RECT* effRect = lprect;
     if (lprect && hasWorldXform) {
         const float xs[4] = {
-            lprect->left  * scaleX + lprect->top    * shearM21 + worldXf.eDx,
-            lprect->right * scaleX + lprect->top    * shearM21 + worldXf.eDx,
-            lprect->left  * scaleX + lprect->bottom * shearM21 + worldXf.eDx,
-            lprect->right * scaleX + lprect->bottom * shearM21 + worldXf.eDx
+            lprect->left  * scaleX + lprect->top    * shearM21 + worldXf.eDx * gdiDpiScale,
+            lprect->right * scaleX + lprect->top    * shearM21 + worldXf.eDx * gdiDpiScale,
+            lprect->left  * scaleX + lprect->bottom * shearM21 + worldXf.eDx * gdiDpiScale,
+            lprect->right * scaleX + lprect->bottom * shearM21 + worldXf.eDx * gdiDpiScale
         };
-        const float yTop = lprect->top    * scaleY + worldXf.eDy;
-        const float yBot = lprect->bottom * scaleY + worldXf.eDy;
+        const float yTop = lprect->top    * scaleY + worldXf.eDy * gdiDpiScale;
+        const float yBot = lprect->bottom * scaleY + worldXf.eDy * gdiDpiScale;
         pageRect.left   = static_cast<LONG>(std::floor(std::min({ xs[0], xs[1], xs[2], xs[3] })));
         pageRect.right  = static_cast<LONG>(std::ceil (std::max({ xs[0], xs[1], xs[2], xs[3] })));
         pageRect.top    = static_cast<LONG>(std::floor(std::min(yTop, yBot)));
         pageRect.bottom = static_cast<LONG>(std::ceil (std::max(yTop, yBot)));
+        effRect = &pageRect;
+    } else if (lprect && isGdiScaledDc) {
+        pageRect.left   = ScaleLogicalToPhysicalFloor(lprect->left,   gdiScaleDpi);
+        pageRect.top    = ScaleLogicalToPhysicalFloor(lprect->top,    gdiScaleDpi);
+        pageRect.right  = ScaleLogicalToPhysicalFloor(lprect->right,  gdiScaleDpi);
+        pageRect.bottom = ScaleLogicalToPhysicalFloor(lprect->bottom, gdiScaleDpi);
         effRect = &pageRect;
     }
 
@@ -2512,10 +2728,24 @@ static bool RenderGdiTextCore_Impl(
     if (clipType == NULLREGION) {
         return true;
     }
-    if (clipType == SIMPLEREGION || clipType == COMPLEXREGION) {
+
+    RECT cpuClip = drawRect;
+    GdiScalingBlitGeometry gdiGeom{};
+    if (isGdiScaledDc) {
+        if (clipType != SIMPLEREGION && clipType != COMPLEXREGION) {
+            return false;
+        }
+        gdiGeom = ComputeGdiScalingBlitGeometry(drawRect, clipBox, gdiScaleDpi);
+        if (!gdiGeom.valid) {
+            return true;
+        }
+        drawRect = gdiGeom.physBlitRect;
+        cpuClip  = gdiGeom.physClipRect;
+    } else if (clipType == SIMPLEREGION || clipType == COMPLEXREGION) {
         if (!IntersectRect(&drawRect, &drawRect, &clipBox)) {
             return true;
         }
+        cpuClip = drawRect;
     }
 
     int32_t boxW = drawRect.right - drawRect.left;
@@ -2557,7 +2787,7 @@ static bool RenderGdiTextCore_Impl(
 
     if (hasOpaqueFill) {
         if (effRect && (options & ETO_OPAQUE)) {
-            IntersectRect(&fillRc, &drawRect, effRect);
+            IntersectRect(&fillRc, &cpuClip, effRect);
         } else {
             RECT textBg{
                 static_cast<LONG>(std::floor(startX)),
@@ -2565,7 +2795,7 @@ static bool RenderGdiTextCore_Impl(
                 static_cast<LONG>(std::ceil(startX + totalAdvanceX)),
                 static_cast<LONG>(std::ceil(baselineY + scaledDescent))
             };
-            IntersectRect(&fillRc, &drawRect, &textBg);
+            IntersectRect(&fillRc, &cpuClip, &textBg);
         }
         fullOpaqueCoverage =
             (fillRc.left <= drawRect.left && fillRc.top <= drawRect.top &&
@@ -2575,7 +2805,20 @@ static bool RenderGdiTextCore_Impl(
     // PERFORMANCE OPTIMIZATION: Skip expensive GPU-to-CPU BitBlt readback whenever the opaque fill
     // completely covers drawRect! Saves huge frame latency on lists, menus, editors, and status bars.
     if (!fullOpaqueCoverage) {
-        if (!BitBlt(dibScratch.memDC, 0, 0, boxW, boxH, hdc, drawRect.left, drawRect.top, SRCCOPY)) {
+        BOOL rbOk = FALSE;
+        if (isGdiScaledDc) {
+            const int prevScrMode = SetStretchBltMode(dibScratch.memDC, COLORONCOLOR);
+            rbOk = StretchBlt(
+                dibScratch.memDC, 0, 0, boxW, boxH,
+                hdc, gdiGeom.logBlitRect.left, gdiGeom.logBlitRect.top,
+                gdiGeom.logBlitRect.right - gdiGeom.logBlitRect.left,
+                gdiGeom.logBlitRect.bottom - gdiGeom.logBlitRect.top,
+                SRCCOPY);
+            SetStretchBltMode(dibScratch.memDC, prevScrMode);
+        } else {
+            rbOk = BitBlt(dibScratch.memDC, 0, 0, boxW, boxH, hdc, drawRect.left, drawRect.top, SRCCOPY);
+        }
+        if (!rbOk) {
             DWORD err = GetLastError();
             LogRenderFailure(DiagLevel::Warn, L"GDI", L"gdi_bitblt_readback_failed", L"RenderGdiTextCore_Impl",
                 L"BitBlt readback from target HDC failed (" + std::to_wstring(boxW) + L"x" + std::to_wstring(boxH) +
@@ -2700,6 +2943,11 @@ static bool RenderGdiTextCore_Impl(
         }
     }
 
+    const int32_t clipMinX = std::max<int32_t>(0, cpuClip.left - drawRect.left);
+    const int32_t clipMinY = std::max<int32_t>(0, cpuClip.top  - drawRect.top);
+    const int32_t clipMaxX = std::min<int32_t>(boxW, cpuClip.right  - drawRect.left);
+    const int32_t clipMaxY = std::min<int32_t>(boxH, cpuClip.bottom - drawRect.top);
+
     for (const auto& pg : glyphs) {
         const auto& g = *pg.glyph;
         if (g.width <= 0 || g.height <= 0 || g.pixels.empty()) continue;
@@ -2711,14 +2959,14 @@ static bool RenderGdiTextCore_Impl(
 
         for (int32_t row = 0; row < g.height; ++row) {
             int32_t dy = gy0 + row;
-            if (dy < 0 || dy >= boxH) continue;
+            if (dy < clipMinY || dy >= clipMaxY) continue;
 
             uint8_t* dstRow = dibBits + static_cast<size_t>(dy) * static_cast<size_t>(stride);
             const uint8_t* srcRow = g.pixels.data() + static_cast<size_t>(row) * static_cast<size_t>(g.pitch);
 
             for (int32_t col = 0; col < g.width; ++col) {
                 int32_t dx = gx0 + col;
-                if (dx < 0 || dx >= boxW) continue;
+                if (dx < clipMinX || dx >= clipMaxX) continue;
 
                 uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 4;
                 if (g.isColorBgra) {
@@ -2749,7 +2997,20 @@ static bool RenderGdiTextCore_Impl(
         }
     }
 
-    if (!BitBlt(hdc, drawRect.left, drawRect.top, boxW, boxH, dibScratch.memDC, 0, 0, SRCCOPY)) {
+    BOOL wbOk = FALSE;
+    if (isGdiScaledDc) {
+        const int prevDstMode = SetStretchBltMode(hdc, COLORONCOLOR);
+        wbOk = StretchBlt(
+            hdc, gdiGeom.logBlitRect.left, gdiGeom.logBlitRect.top,
+            gdiGeom.logBlitRect.right - gdiGeom.logBlitRect.left,
+            gdiGeom.logBlitRect.bottom - gdiGeom.logBlitRect.top,
+            dibScratch.memDC, 0, 0, boxW, boxH,
+            SRCCOPY);
+        SetStretchBltMode(hdc, prevDstMode);
+    } else {
+        wbOk = BitBlt(hdc, drawRect.left, drawRect.top, boxW, boxH, dibScratch.memDC, 0, 0, SRCCOPY);
+    }
+    if (!wbOk) {
         DWORD err = GetLastError();
         LogRenderFailure(DiagLevel::Warn, L"GDI", L"gdi_bitblt_writeback_failed", L"RenderGdiTextCore_Impl",
             L"BitBlt writeback to target HDC failed (" + std::to_wstring(boxW) + L"x" + std::to_wstring(boxH) + L")",
@@ -2757,18 +3018,19 @@ static bool RenderGdiTextCore_Impl(
     }
 
     if (tm.tmUnderlined || tm.tmStruckOut) {
-        HPEN pen = CreatePen(PS_SOLID, std::max<int>(1, static_cast<int>(effPpemY / 14.0f)), tc);
+        const float invGdi = 1.0f / gdiDpiScale;
+        HPEN pen = CreatePen(PS_SOLID, std::max<int>(1, static_cast<int>((effPpemY * invGdi) / 14.0f)), tc);
         if (pen) {
             HGDIOBJ oldPen = SelectObject(hdc, pen);
-            int x0 = static_cast<int>(std::lround(startX));
-            int x1 = static_cast<int>(std::lround(startX + totalAdvanceX));
+            int x0 = static_cast<int>(std::lround(startX * invGdi));
+            int x1 = static_cast<int>(std::lround((startX + totalAdvanceX) * invGdi));
             if (tm.tmUnderlined) {
-                int uy = static_cast<int>(std::lround(baselineY)) + std::max<int>(1, static_cast<int>(scaledDescent / 3.0f));
+                int uy = static_cast<int>(std::lround(baselineY * invGdi)) + std::max<int>(1, static_cast<int>((scaledDescent * invGdi) / 3.0f));
                 MoveToEx(hdc, x0, uy, nullptr);
                 LineTo(hdc, x1, uy);
             }
             if (tm.tmStruckOut) {
-                int sy = static_cast<int>(std::lround(baselineY)) - static_cast<int>(scaledAscent / 3.0f);
+                int sy = static_cast<int>(std::lround(baselineY * invGdi)) - static_cast<int>((scaledAscent * invGdi) / 3.0f);
                 MoveToEx(hdc, x0, sy, nullptr);
                 LineTo(hdc, x1, sy);
             }
@@ -6216,6 +6478,9 @@ bool InstallGdiHooks() {
         }
     }
 
+    // Resolve dynamic DPI APIs for always-on physical-DPI rendering on UNAWARE_GDISCALED window DCs
+    ResolveGdiDpiApisOnce();
+
     // Hook Windows UI system font metric queries (NONCLIENTMETRICSW / ICONMETRICS / UxTheme TMT_*FONT)
     if (HMODULE hUser = GetModuleHandleW(L"user32.dll")) {
         if (!g_targetSystemParametersInfoW) {
@@ -6229,6 +6494,16 @@ bool InstallGdiHooks() {
         if (!g_targetSystemParametersInfoForDpi) {
             CreateAndEnableHook(GetProcAddress(hUser, "SystemParametersInfoForDpi"), &Hook_SystemParametersInfoForDpi,
                                 reinterpret_cast<void**>(&g_origSystemParametersInfoForDpi), g_targetSystemParametersInfoForDpi);
+        }
+        if (g_needPerWindowGdiScalingHook.load(std::memory_order_acquire)) {
+            if (!g_targetCreateWindowExW) {
+                CreateAndEnableHook(GetProcAddress(hUser, "CreateWindowExW"), &Hook_CreateWindowExW,
+                                    reinterpret_cast<void**>(&g_origCreateWindowExW), g_targetCreateWindowExW);
+            }
+            if (!g_targetCreateWindowExA) {
+                CreateAndEnableHook(GetProcAddress(hUser, "CreateWindowExA"), &Hook_CreateWindowExA,
+                                    reinterpret_cast<void**>(&g_origCreateWindowExA), g_targetCreateWindowExA);
+            }
         }
     }
     if (HMODULE hUx = GetModuleHandleW(L"uxtheme.dll")) {
@@ -6301,6 +6576,9 @@ void UninstallGdiHooks() {
             t = nullptr;
         }
     };
+    rem(g_targetCreateWindowExA);
+    rem(g_targetCreateWindowExW);
+    g_needPerWindowGdiScalingHook.store(false, std::memory_order_release);
     rem(g_targetGetKeyState);
     rem(g_targetDispatchMessageW);
     rem(g_targetSetCaretPos);

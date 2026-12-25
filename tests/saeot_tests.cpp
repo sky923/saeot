@@ -25,6 +25,7 @@
 #include "../src/common/saeot_i18n.h"
 #include "../src/common/saeot_diag.h"
 #include "../src/common/saeot_diag_layout.h"
+#include "../src/common/saeot_gdi_scaling.h"
 #include "../src/common/saeot_updater.h"
 #include "../src/common/saeot_task_broker.h"
 #include "../src/setup/setup_core.h"
@@ -176,6 +177,7 @@ static void TestSharedControlAndSafety() {
     const bool hanjaTierOk =
         SaeotGeneralSettings{}.chromiumBoostMode == kChromiumBoostOff &&
         SaeotGeneralSettings{}.updateChannel == kUpdateChannelRelease &&
+        SaeotGeneralSettings{}.autoGdiScaling == true &&
         ComputeHanjaBoostTier(cfgSeq) == 0u &&
         ComputeHanjaBoostTier(cfgLight, kChromiumBoostHanjaOnly) == 1u &&
         ComputeHanjaBoostTier(cfgSeq, kChromiumBoostHanjaOnly) == 2u &&
@@ -305,6 +307,7 @@ static void TestPersistenceResetAndI18n() {
     genSave.uiTheme           = L"dark";
     genSave.chromiumBoostMode = kChromiumBoostAll;
     genSave.updateChannel     = kUpdateChannelBeta;
+    genSave.autoGdiScaling    = false;
     genSave.diagDetailRatio   = 0.67f;
     genSave.diagSideBySide    = true;
 
@@ -328,6 +331,7 @@ static void TestPersistenceResetAndI18n() {
         genLoad.uiTheme == L"dark" &&
         genLoad.chromiumBoostMode == kChromiumBoostAll &&
         genLoad.updateChannel == kUpdateChannelBeta &&
+        genLoad.autoGdiScaling == false &&
         std::fabs(genLoad.diagDetailRatio - 0.67f) < 0.01f &&
         genLoad.diagSideBySide == true &&
         loadedExcl.size() == 1 && loadedExcl[0] == L"sample_app.exe";
@@ -2672,6 +2676,158 @@ static void TestLiveHooksIntegration() {
             if (prevCtx) SetThreadDpiAwarenessContext(prevCtx);
             UnregisterClassW(uwc.lpszClassName, uwc.hInstance);
             CHECK(dragLockOk, "DPI-Unaware rapid drag stays 0-drift/visible, Watchdog pure-move never flashes, and tear-off unmaximize resizes cleanly");
+        }
+
+        // 4. Windows GDI Scaling (UNAWARE_GDISCALED): policy/geometry math + live physical-DPI FreeType rendering
+        {
+            // (a) Pure snap-step, floor mapping & StretchBlt transfer geometry across 125%..300% DPI
+            const bool stepOk =
+                GdiScalingSnapStep(96u)  == 1 &&
+                GdiScalingSnapStep(120u) == 4 &&
+                GdiScalingSnapStep(144u) == 2 &&
+                GdiScalingSnapStep(168u) == 4 &&
+                GdiScalingSnapStep(192u) == 1 &&
+                GdiScalingSnapStep(216u) == 4 &&
+                GdiScalingSnapStep(240u) == 2 &&
+                GdiScalingSnapStep(288u) == 1 &&
+                ScaleLogicalToPhysicalFloor(13, 144u) == 19 &&
+                ScaleLogicalToPhysicalFloor(73, 144u) == 109 &&
+                ScaleLogicalToPhysicalFloor(-1, 144u) == -2;
+
+            bool geomOk = true;
+            const uint32_t testDpis[] = { 120u, 144u, 168u, 192u };
+            for (uint32_t td : testDpis) {
+                const RECT logClip{ 0, 0, 300, 120 };
+                const RECT physDraw{ 19, 17, 145, 53 };
+                const GdiScalingBlitGeometry g = ComputeGdiScalingBlitGeometry(physDraw, logClip, td);
+                if (!g.valid ||
+                    g.logBlitRect.left < logClip.left || g.logBlitRect.right > logClip.right ||
+                    g.logBlitRect.top  < logClip.top  || g.logBlitRect.bottom > logClip.bottom ||
+                    g.physClipRect.left < g.physBlitRect.left || g.physClipRect.right > g.physBlitRect.right ||
+                    g.physClipRect.top  < g.physBlitRect.top  || g.physClipRect.bottom > g.physBlitRect.bottom ||
+                    g.physW != (g.physBlitRect.right - g.physBlitRect.left) ||
+                    g.physH != (g.physBlitRect.bottom - g.physBlitRect.top)) {
+                    geomOk = false;
+                }
+            }
+
+            // (b) Disallowed GPU/3D/Browser/Toolkit module filter & pure promotion eligibility policy
+            const bool policyOk =
+                IsGdiScalingDisallowedRuntimeModule(L"d3d11.dll") &&
+                IsGdiScalingDisallowedRuntimeModule(L"OPENGL32.DLL") &&
+                IsGdiScalingDisallowedRuntimeModule(L"Qt6Gui.dll") &&
+                IsGdiScalingDisallowedRuntimeModule(L"libcef.dll") &&
+                IsGdiScalingDisallowedRuntimeModule(L"UnityPlayer.dll") &&
+                !IsGdiScalingDisallowedRuntimeModule(L"comctl32.dll") &&
+                !IsGdiScalingDisallowedRuntimeModule(L"user32.dll") &&
+                ShouldPromoteProcessToGdiScaling(true,  true, false, false, false, true,  false) &&
+                !ShouldPromoteProcessToGdiScaling(false, true, false, false, false, true,  false) &&
+                !ShouldPromoteProcessToGdiScaling(true,  true, false, false, false, false, false) &&
+                !ShouldPromoteProcessToGdiScaling(true,  true, false, false, false, true,  true)  &&
+                !ShouldPromoteProcessToGdiScaling(true,  true, false, true,  false, true,  false);
+
+            // (c) Live UNAWARE_GDISCALED window FreeType physical-DPI rendering check
+            bool liveGdiScaleOk = true;
+            if (procSession != 0) {
+                WNDCLASSEXW gwc{ sizeof(gwc) };
+                gwc.lpfnWndProc   = DefWindowProcW;
+                gwc.hInstance     = GetModuleHandleW(nullptr);
+                gwc.hbrBackground = static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH));
+                gwc.lpszClassName = L"SaeotGdiScaledLiveTestWnd_v1";
+                RegisterClassExW(&gwc);
+
+                DPI_AWARENESS_CONTEXT prevCtx = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED);
+                HWND gWnd = CreateWindowExW(0, gwc.lpszClassName, L"GDI Scaling Live Test",
+                    WS_OVERLAPPEDWINDOW, 120, 120, 260, 140, nullptr, nullptr, gwc.hInstance, nullptr);
+                if (gWnd) {
+                    ShowWindow(gWnd, SW_SHOWNOACTIVATE);
+                    UpdateWindow(gWnd);
+                    pumpMsgs(3, 20);
+
+                    // Query true physical monitor DPI for gWnd
+                    UINT monDpiX = 96u, monDpiY = 96u;
+                    {
+                        DPI_AWARENESS_CONTEXT savedPm = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                        HMONITOR hm = MonitorFromWindow(gWnd, MONITOR_DEFAULTTONEAREST);
+                        using FnGdfm = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+                        HMODULE hSh = GetModuleHandleW(L"shcore.dll");
+                        if (!hSh) hSh = LoadLibraryW(L"shcore.dll");
+                        auto pGdfm = hSh ? reinterpret_cast<FnGdfm>(GetProcAddress(hSh, "GetDpiForMonitor")) : nullptr;
+                        if (hm && pGdfm) pGdfm(hm, 0, &monDpiX, &monDpiY);
+                        if (savedPm) SetThreadDpiAwarenessContext(savedPm);
+                    }
+
+                    HDC gdc = GetDC(gWnd);
+                    if (gdc) {
+                        RECT bgRc{ 0, 0, 160, 60 };
+                        FillRect(gdc, &bgRc, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+                        HFONT hf = CreateFontW(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+                        HGDIOBJ oldF = SelectObject(gdc, hf);
+                        SetTextColor(gdc, RGB(0, 0, 0));
+                        SetBkMode(gdc, TRANSPARENT);
+                        ExtTextOutW(gdc, 12, 12, 0, nullptr, L"H", 1, nullptr);
+                        SelectObject(gdc, oldF);
+                        DeleteObject(hf);
+
+                        const uint32_t effDpi = (monDpiX >= 96u && monDpiX <= 576u) ? monDpiX : 96u;
+                        const int logW = 48, logH = 32;
+                        const int physW = ScaleLogicalToPhysicalFloor(12 + logW, effDpi) - ScaleLogicalToPhysicalFloor(12, effDpi);
+                        const int physH = ScaleLogicalToPhysicalFloor(12 + logH, effDpi) - ScaleLogicalToPhysicalFloor(12, effDpi);
+
+                        BITMAPINFO bmi{};
+                        bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+                        bmi.bmiHeader.biWidth       = physW;
+                        bmi.bmiHeader.biHeight      = -physH;
+                        bmi.bmiHeader.biPlanes      = 1;
+                        bmi.bmiHeader.biBitCount    = 32;
+                        bmi.bmiHeader.biCompression = BI_RGB;
+                        uint8_t* rbBits = nullptr;
+                        HDC rbDc = CreateCompatibleDC(nullptr);
+                        HBITMAP hRb = CreateDIBSection(rbDc, &bmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&rbBits), nullptr, 0);
+                        HGDIOBJ oldRb = SelectObject(rbDc, hRb);
+                        SetStretchBltMode(rbDc, COLORONCOLOR);
+                        StretchBlt(rbDc, 0, 0, physW, physH, gdc, 12, 12, logW, logH, SRCCOPY);
+                        GdiFlush();
+
+                        int darkPx = 0, colorFringePx = 0, minPy = 999, maxPy = -1;
+                        for (int py = 0; py < physH; ++py) {
+                            const uint32_t* row = reinterpret_cast<const uint32_t*>(rbBits + static_cast<size_t>(py) * physW * 4);
+                            for (int px = 0; px < physW; ++px) {
+                                const uint8_t r = static_cast<uint8_t>((row[px] >> 16) & 0xFF);
+                                const uint8_t g = static_cast<uint8_t>((row[px] >> 8)  & 0xFF);
+                                const uint8_t b = static_cast<uint8_t>(row[px] & 0xFF);
+                                if (r < 200 || g < 200 || b < 200) {
+                                    ++darkPx;
+                                    if (py < minPy) minPy = py;
+                                    if (py > maxPy) maxPy = py;
+                                    const int d = std::max({ std::abs(int(r) - int(g)), std::abs(int(g) - int(b)), std::abs(int(r) - int(b)) });
+                                    if (d > 4) ++colorFringePx;
+                                }
+                            }
+                        }
+                        const int capH = (maxPy >= minPy) ? (maxPy - minPy + 1) : 0;
+                        // Expect pure grayscale FreeType output (0 RGB fringe) and physical cap height proportional to monitor DPI
+                        const int minExpectedCapH = (effDpi >= 144u) ? 11 : ((effDpi >= 120u) ? 10 : 7);
+                        liveGdiScaleOk = (darkPx >= 12 && colorFringePx == 0 && capH >= minExpectedCapH);
+                        if (!liveGdiScaleOk) {
+                            printf("    [DIAG] LiveGdiScaled(dpi=%u): darkPx=%d fringe=%d capH=%d (min=%d)\n",
+                                effDpi, darkPx, colorFringePx, capH, minExpectedCapH);
+                        }
+
+                        SelectObject(rbDc, oldRb);
+                        DeleteObject(hRb);
+                        DeleteDC(rbDc);
+                        ReleaseDC(gWnd, gdc);
+                    }
+                    DestroyWindow(gWnd);
+                    pumpMsgs();
+                }
+                if (prevCtx) SetThreadDpiAwarenessContext(prevCtx);
+                UnregisterClassW(gwc.lpszClassName, gwc.hInstance);
+            }
+
+            CHECK(stepOk && geomOk && policyOk && liveGdiScaleOk,
+                  "Windows GDI Scaling (UNAWARE_GDISCALED): snap geometry, promotion policy & live physical-DPI FreeType rendering");
         }
     }
 

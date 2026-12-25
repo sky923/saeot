@@ -61,6 +61,8 @@ struct MainWindow : MainWindowT<MainWindow> {
                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnIgnoreEbdtToggled(winrt::Windows::Foundation::IInspectable const&,
                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnAutoGdiScalingToggled(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     void OnToggleActiveClick(winrt::Windows::Foundation::IInspectable const&,
                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);

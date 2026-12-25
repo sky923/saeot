@@ -14,6 +14,7 @@ struct SaeotGeneralSettings {
     std::wstring           uiTheme           = L"auto"; // "auto" (follow system), "light", or "dark"
     SaeotChromiumBoostMode chromiumBoostMode = kChromiumBoostOff;     // Chromium CIG boost scope: off (default) | hanja | all
     SaeotUpdateChannel     updateChannel     = kUpdateChannelRelease; // Update channel: release (default) | beta
+    bool                   autoGdiScaling    = true;                  // Auto-promote DPI-Unaware legacy GDI apps/installers to UNAWARE_GDISCALED (default true)
     float                  diagDetailRatio   = 0.44f;                 // Diagnostic log explanation pane size ratio [0.15..0.88]
     bool                   diagSideBySide    = false;                 // Diagnostic log split orientation: false=top/bottom, true=side-by-side
 };
@@ -55,6 +56,7 @@ std::wstring UpdateChannelToKey(SaeotUpdateChannel ch);
 std::wstring UpdateChannelToName(SaeotUpdateChannel ch);
 bool SaveUpdateChannelToIni(SaeotUpdateChannel ch);
 SaeotUpdateChannel LoadUpdateChannelFromIni();
+bool SaveAutoGdiScalingToIni(bool enabled);
 bool SaveDiagPaneLayoutToIni(float detailRatio, bool sideBySide);
 
 // Normalizes user input ("auto"/"system"/"default" -> "auto", "light" -> "light", "dark" -> "dark", invalid -> "")

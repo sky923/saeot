@@ -45,7 +45,7 @@
                     Background="{ThemeResource SaeotSubtleSurface}"
                     BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1"
                     VerticalAlignment="Center">
-                <TextBlock x:Name="TitleVersionText" Text="v2.3.6 · Release" FontSize="11"
+                <TextBlock x:Name="TitleVersionText" Text="v2.3.7 · Release" FontSize="11"
                            Foreground="{ThemeResource SaeotMutedText}" />
             </Border>
             <Border x:Name="TitlePrivPill" Grid.Column="3" CornerRadius="10" Padding="8,2"
@@ -445,7 +445,7 @@
                             <!-- Feature Toggles & Quick Status Card -->
                             <Border Style="{StaticResource SaeotCardStyle}">
                                 <StackPanel Spacing="10">
-                                    <TextBlock x:Name="LblSectionFeatures" Text="이모지 · 비트맵 폰트 옵션"
+                                    <TextBlock x:Name="LblSectionFeatures" Text="이모지 · 비트맵 폰트 · 레거시 DPI 옵션"
                                                FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
                                     <Grid x:Name="GridFeatureToggles" ColumnSpacing="16" RowSpacing="10">
                                         <Grid.ColumnDefinitions>
@@ -453,6 +453,7 @@
                                             <ColumnDefinition x:Name="ColFeatRight" Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="Auto" />
                                             <RowDefinition Height="Auto" />
@@ -471,6 +472,13 @@
                                                        Foreground="{ThemeResource SaeotMutedText}" />
                                             <HyperlinkButton x:Name="LinkOpenEbdt" Padding="0"
                                                              Click="OnOpenEbdtShortcutClick" />
+                                        </StackPanel>
+                                        <StackPanel x:Name="PanelAutoGdiScaling" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
+                                                    Spacing="2" Margin="0,4,0,0">
+                                            <ToggleSwitch x:Name="ToggleAutoGdiScaling"
+                                                          Toggled="OnAutoGdiScalingToggled" />
+                                            <TextBlock x:Name="LblAutoGdiScalingDesc" FontSize="11.5" TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource SaeotMutedText}" />
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>

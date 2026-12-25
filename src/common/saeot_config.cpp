@@ -154,6 +154,7 @@ static bool WriteConfigSingleFile(
             std::wstring boostKey = ChromiumBoostModeToKey(general->chromiumBoostMode);
             ok &= (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode",
                 boostKey.c_str(), targetPath.c_str()) != FALSE);
+            ok &= WriteIniUInt(L"Rendering", L"AutoGdiScaling", general->autoGdiScaling ? 1u : 0u, targetPath);
         }
 
         ok &= WriteIniUInt(L"Rendering", L"Preset", config.preset, targetPath);
@@ -214,6 +215,7 @@ bool LoadConfigFromIni(
         outGeneral->uiTheme           = L"auto";
         outGeneral->chromiumBoostMode = kChromiumBoostOff;
         outGeneral->updateChannel     = kUpdateChannelRelease;
+        outGeneral->autoGdiScaling    = true;
         outGeneral->diagDetailRatio   = static_cast<float>(kDiagDefaultDetailRatio);
         outGeneral->diagSideBySide    = false;
     }
@@ -249,6 +251,7 @@ bool LoadConfigFromIni(
         if (ParseChromiumBoostMode(boostBuf, parsedBoost)) {
             outGeneral->chromiumBoostMode = parsedBoost;
         }
+        outGeneral->autoGdiScaling = (GetPrivateProfileIntW(L"Rendering", L"AutoGdiScaling", 1, iniPath.c_str()) != 0);
     }
 
     uint32_t preset = GetPrivateProfileIntW(L"Rendering", L"Preset", kDefaultPreset, iniPath.c_str());
@@ -392,6 +395,17 @@ bool SaveUiThemeToIni(const std::wstring& themePref) {
     const std::wstring sysPath  = GetSystemConfigPath();
     bool ok1 = (WritePrivateProfileStringW(L"General", L"UiTheme", val, userPath.c_str()) != FALSE);
     bool ok2 = (WritePrivateProfileStringW(L"General", L"UiTheme", val, sysPath.c_str()) != FALSE);
+    FlushWin32IniCache(userPath);
+    FlushWin32IniCache(sysPath);
+    return ok1 || ok2;
+}
+
+bool SaveAutoGdiScalingToIni(bool enabled) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    const std::wstring userPath = GetUserConfigPath();
+    const std::wstring sysPath  = GetSystemConfigPath();
+    bool ok1 = WriteIniUInt(L"Rendering", L"AutoGdiScaling", enabled ? 1u : 0u, userPath);
+    bool ok2 = WriteIniUInt(L"Rendering", L"AutoGdiScaling", enabled ? 1u : 0u, sysPath);
     FlushWin32IniCache(userPath);
     FlushWin32IniCache(sysPath);
     return ok1 || ok2;
@@ -575,8 +589,9 @@ SaeotConfig ResetConfigToDefaults(bool saveToDisk) {
         std::vector<std::wstring> exclusions;
         SaeotGeneralSettings gen{};
         LoadConfigFromIni(GetDefaultConfigPath(), existing, &exclusions, &gen);
-        // Reset Chromium rendering boost mode alongside font rendering defaults while preserving language/UI/channel/exclusions
+        // Reset Chromium rendering boost mode & AutoGdiScaling alongside font rendering defaults while preserving language/UI/channel/exclusions
         gen.chromiumBoostMode = kChromiumBoostOff;
+        gen.autoGdiScaling    = true;
         SaveConfigToIni(GetDefaultConfigPath(), def, exclusions, &gen);
     }
     return def;

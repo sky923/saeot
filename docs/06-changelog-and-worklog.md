@@ -2255,3 +2255,20 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release CMake + WinUI 3 (`SaeotWinUI.vcxproj`) 빌드** | 오류 없이 `saeot_tray.exe` 및 전체 CMake 타겟 빌드 완료 |
 | **자동화 테스트 스위트 (`saeot_tests.exe`)** | **181/181 PASS, 0 FAILED** (분할 레이아웃·INI 왕복·한/영 i18n 키 일치 검증 통과) |
+
+---
+
+## 100. v2.3.7 Windows GDI Scaling 상시 물리 DPI 렌더링 및 `DPI Unaware` 레거시 앱 자동 승격 (`2026-12-25`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **상시 적용: `UNAWARE_GDISCALED` 창 물리 DPI FreeType 렌더링** | Windows GDI Scaling(`DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED`) 창 DC(`OBJ_DC` + `WindowFromDC`)에서 실제 모니터 물리 DPI(`monitorDpi / 96.0`)를 동적 조회(추가 정적 DLL 임포트 0건)하고, `125%`~`300%` 배율의 win32k `floor(coord * dpi / 96)` 물리 경계에 맞춘 스냅(`GdiScalingSnapStep` / `ComputeGdiScalingBlitGeometry`) + `StretchBlt(COLORONCOLOR)` 1:1 물리 픽셀 읽기/쓰기 경로 구현. `OBJ_MEMDC`(`CreateCompatibleBitmap` / `BeginBufferedPaint`)는 논리 크기 그대로 유지해 오탐·클리핑 0건 보장 | `src/common/saeot_gdi_scaling.h`, `src/hook/gdi_hook.h`, `src/hook/gdi_hook.cpp`, `CMakeLists.txt` |
+| **선택 옵션(기본 `true`): `DPI Unaware` 레거시 앱·설치기 자동 GDI Scaling 승격** | 조기 주입 초기화(`FT_Init_FreeType` 이전) 단계에서 순수 `DPI_AWARENESS_UNAWARE` 레거시 GDI 앱·설치기(Inno Setup 등)를 `SetProcessDpiAwarenessContext(UNAWARE_GDISCALED)`로 승격(3D/GPU·CEF·브라우저·Qt·WPF·Unity 등 비-GDI 런타임 모듈 자동 제외)하며, 프로세스 인식이 이미 고정된 경우 최상위 `CreateWindowExW/A`(`WS_CHILD` 제외) 스레드 컨텍스트 승격 폴백 제공. 공유 메모리(`disableAutoGdiScaling`, `SaeotConfig` 80B ABI 불변), `saeot.ini` `[Rendering] AutoGdiScaling=1` 및 렌더링 탭 `ToggleAutoGdiScaling`(기본 `켜짐`)·한/영 현지화 추가 | `src/hook/dllmain.cpp`, `src/hook/gdi_hook.cpp`, `src/common/saeot_shared.h`, `src/common/saeot_config.h`, `src/common/saeot_config.cpp`, `src/common/saeot_i18n.cpp`, `src/service/main.cpp`, `src/cli/main.cpp`, `src/ui/TrayBackend.h`, `src/ui/TrayBackend.cpp`, `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp` |
+| **자동화·실시간 E2E 검증 추가** | `125%`~`300%` 스냅 좌표·승격 정책·`AutoGdiScaling` INI 왕복 및 실시간 `UNAWARE_GDISCALED` 물리 DPI FreeType 렌더링 회귀 테스트 추가 | `tests/saeot_tests.cpp` |
+
+### 100.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 / x86 Release CMake + WinUI 3 (`SaeotWinUI.vcxproj`) 빌드** | 오류 없이 `saeot_hook64.dll` · `saeot_hook32.dll` · `saeot_tray.exe` 전체 타겟 빌드 완료 |
+| **자동화 테스트 스위트 (`saeot_tests.exe`) & 실시간 E2E 승격 검증** | **182/182 PASS, 0 FAILED** + 실시간 `DPI_AWARENESS_UNAWARE` GUI 앱(`144 DPI / 150%`) 자동 `UNAWARE_GDISCALED` 승격 및 `rgbFringe=0` 150% 물리 DPI FreeType 렌더링 확인 |
