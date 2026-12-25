@@ -17,6 +17,7 @@ namespace saeot::i18n {
 
 void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m);
 void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m);
+void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstring>& m);
 
 namespace {
 
@@ -1773,7 +1774,11 @@ std::wstring DetectSystemLanguageLocked() {
     if (primary == LANG_KOREAN) return L"ko";
     if (primary == LANG_JAPANESE && g_languages.count(L"ja")) return L"ja";
     if (primary == LANG_CHINESE) {
-        if (SUBLANGID(lid) == SUBLANG_CHINESE_TRADITIONAL && g_languages.count(L"zh-tw")) return L"zh-tw";
+        const WORD sub = SUBLANGID(lid);
+        if ((sub == SUBLANG_CHINESE_TRADITIONAL || sub == SUBLANG_CHINESE_HONGKONG || sub == SUBLANG_CHINESE_MACAU) &&
+            g_languages.count(L"zh-tw")) {
+            return L"zh-tw";
+        }
         if (g_languages.count(L"zh-cn")) return L"zh-cn";
         if (g_languages.count(L"zh")) return L"zh";
     }
@@ -1806,6 +1811,11 @@ void EnsureInitializedLocked() {
     zh.desc = { L"zh-cn", L"简体中文 (Chinese)", false };
     PopulateBuiltInChinese(zh.strings);
     g_languages[L"zh-cn"] = std::move(zh);
+
+    LoadedLanguage zhTw;
+    zhTw.desc = { L"zh-tw", L"繁體中文 (台灣)", false };
+    PopulateBuiltInChineseTraditional(zhTw.strings);
+    g_languages[L"zh-tw"] = std::move(zhTw);
 
     // Discover external language packs (allows adding any new language without recompiling!)
     std::wstring exeDir = GetExecutableDirectory();
@@ -1865,8 +1875,14 @@ std::wstring SetLanguage(const std::wstring& langPref) {
             return g_activeCode;
         }
     }
-    // Map generic Chinese tags ("zh", "zh-hans", "zh-sg", "zh-tw", "zh-hk", ...) to built-in "zh-cn"
-    // whenever an exact regional variant pack (e.g. external zh-tw.lang) is not installed.
+    // Map Traditional Chinese regional/script tags ("zh-hk", "zh-mo", "zh-hant", "zh-hant-tw", ...) to built-in "zh-tw"
+    if ((low == L"zh-tw" || low == L"zh-hk" || low == L"zh-mo" || low.rfind(L"zh-hant", 0) == 0) &&
+        g_languages.count(L"zh-tw")) {
+        g_langPref = L"zh-tw";
+        g_activeCode = L"zh-tw";
+        return g_activeCode;
+    }
+    // Map Simplified / generic Chinese tags ("zh", "zh-hans", "zh-sg", ...) to built-in "zh-cn"
     if ((low == L"zh" || low.rfind(L"zh-", 0) == 0) && g_languages.count(L"zh-cn")) {
         g_langPref = L"zh-cn";
         g_activeCode = L"zh-cn";
@@ -1894,14 +1910,15 @@ std::vector<LanguageDescriptor> GetAvailableLanguages() {
     EnsureInitializedLocked();
 
     std::vector<LanguageDescriptor> list;
-    // Always list built-in ko, en, ja, zh-cn first, then any additional external languages alphabetically
+    // Always list built-in ko, en, ja, zh-cn, zh-tw first, then any additional external languages alphabetically
     if (g_languages.count(L"ko"))    list.push_back(g_languages[L"ko"].desc);
     if (g_languages.count(L"en"))    list.push_back(g_languages[L"en"].desc);
     if (g_languages.count(L"ja"))    list.push_back(g_languages[L"ja"].desc);
     if (g_languages.count(L"zh-cn")) list.push_back(g_languages[L"zh-cn"].desc);
+    if (g_languages.count(L"zh-tw")) list.push_back(g_languages[L"zh-tw"].desc);
     std::vector<LanguageDescriptor> extras;
     for (const auto& kv : g_languages) {
-        if (kv.first != L"ko" && kv.first != L"en" && kv.first != L"ja" && kv.first != L"zh-cn") {
+        if (kv.first != L"ko" && kv.first != L"en" && kv.first != L"ja" && kv.first != L"zh-cn" && kv.first != L"zh-tw") {
             extras.push_back(kv.second.desc);
         }
     }

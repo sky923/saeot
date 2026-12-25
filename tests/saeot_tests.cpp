@@ -494,16 +494,31 @@ static void TestPersistenceResetAndI18n() {
         (i18n::SetLanguage(L"zh"), i18n::GetActiveLanguageCode() == L"zh-cn") &&
         (i18n::SetLanguage(L"zh-Hans"), i18n::GetActiveLanguageCode() == L"zh-cn");
 
+    i18n::SetLanguage(L"zh-tw");
+    const bool zhTwOk =
+        i18n::GetActiveLanguageCode() == L"zh-tw" &&
+        i18n::Tr("gui.btn.reset") == L"重設為預設值" &&
+        i18n::Tr("menu.open_settings") == L"設定" &&
+        i18n::Tr("terms.title") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.title" : "terms.release.title") &&
+        i18n::Tr("terms.body") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.body" : "terms.release.body") &&
+        !i18n::Tr("gui.fontsub.btn.cancel_edit").empty() &&
+        !i18n::Tr("gui.fontsub.btn.no_replacement").empty() &&
+        i18n::TrFmt("gui.fontsub.slot.missing_regions_hdr", static_cast<size_t>(3)).find(L"3") != std::wstring::npos &&
+        (i18n::SetLanguage(L"zh-TW"), i18n::GetActiveLanguageCode() == L"zh-tw") &&
+        (i18n::SetLanguage(L"zh-Hant"), i18n::GetActiveLanguageCode() == L"zh-tw") &&
+        (i18n::SetLanguage(L"zh-HK"), i18n::GetActiveLanguageCode() == L"zh-tw");
+
     const auto availLangs = i18n::GetAvailableLanguages();
     const bool availOrderOk =
-        availLangs.size() >= 4 &&
+        availLangs.size() >= 5 &&
         availLangs[0].code == L"ko" &&
         availLangs[1].code == L"en" &&
         availLangs[2].code == L"ja" &&
-        availLangs[3].code == L"zh-cn";
+        availLangs[3].code == L"zh-cn" &&
+        availLangs[4].code == L"zh-tw";
 
-    CHECK(koOk && enOk && jaOk && zhOk && availOrderOk,
-          "Built-in Korean/English/Japanese/Chinese localization (order, locale tags, Terms & TrFmt parity)");
+    CHECK(koOk && enOk && jaOk && zhOk && zhTwOk && availOrderOk,
+          "Built-in KO/EN/JA/ZH-CN/ZH-TW localization (order, locale tags, Terms & TrFmt parity)");
 
     std::wstring tmpLang = std::wstring(tmpDir) + L"saeot_test_de.lang";
     {
@@ -3711,17 +3726,19 @@ static void TestDiagnosticLogging() {
         failures[1].win32Error == ERROR_ACCESS_DENIED;
     CHECK(failurePipelineOk, "LogRenderFailure writes saeot_errors.jsonl, deduplicates, alerts IPC & parses newest-first");
 
-    // 3. Plain-language 4-language explanations (Win32, SEH, DirectWrite HRESULT) & alert acknowledge
+    // 3. Plain-language 5-language explanations (Win32, SEH, DirectWrite HRESULT) & alert acknowledge
     bool explainOk = false;
     if (failures.size() >= 2) {
-        DiagUserExplanation wKo = ExplainDiagFailureForUser(failures[1], true);
-        DiagUserExplanation wEn = ExplainDiagFailureForUser(failures[1], false);
-        DiagUserExplanation wJa = ExplainDiagFailureForUser(failures[1], std::wstring(L"ja"));
-        DiagUserExplanation wZh = ExplainDiagFailureForUser(failures[1], std::wstring(L"zh-cn"));
+        DiagUserExplanation wKo   = ExplainDiagFailureForUser(failures[1], true);
+        DiagUserExplanation wEn   = ExplainDiagFailureForUser(failures[1], false);
+        DiagUserExplanation wJa   = ExplainDiagFailureForUser(failures[1], std::wstring(L"ja"));
+        DiagUserExplanation wZh   = ExplainDiagFailureForUser(failures[1], std::wstring(L"zh-cn"));
+        DiagUserExplanation wZhTw = ExplainDiagFailureForUser(failures[1], std::wstring(L"zh-tw"));
         DiagFailureRecord sehRec{}; sehRec.level = L"FAULT"; sehRec.category = L"DWRITE"; sehRec.event = L"dwrite_seh_fault"; sehRec.exceptionHex = L"0xC0000005";
-        DiagUserExplanation sKo = ExplainDiagFailureForUser(sehRec, true);
-        DiagUserExplanation sJa = ExplainDiagFailureForUser(sehRec, std::wstring(L"ja"));
-        DiagUserExplanation sZh = ExplainDiagFailureForUser(sehRec, std::wstring(L"zh-cn"));
+        DiagUserExplanation sKo   = ExplainDiagFailureForUser(sehRec, true);
+        DiagUserExplanation sJa   = ExplainDiagFailureForUser(sehRec, std::wstring(L"ja"));
+        DiagUserExplanation sZh   = ExplainDiagFailureForUser(sehRec, std::wstring(L"zh-cn"));
+        DiagUserExplanation sZhTw = ExplainDiagFailureForUser(sehRec, std::wstring(L"zh-tw"));
         DiagFailureRecord hrRec{}; hrRec.level = L"ERROR"; hrRec.category = L"DWRITE"; hrRec.event = L"dwrite_native_glyph_run_failed"; hrRec.hresultHex = L"0x88985004";
         DiagUserExplanation hKo = ExplainDiagFailureForUser(hrRec, true);
         sh.AcknowledgeDiagAlert();
@@ -3729,12 +3746,13 @@ static void TestDiagnosticLogging() {
             wKo.codeLabel.find(L"ACCESS_DENIED") != std::wstring::npos && !wKo.actionHint.empty() && !wEn.codeExplain.empty() &&
             wJa.codeLabel.find(L"ACCESS_DENIED") != std::wstring::npos && wJa.codeExplain != wEn.codeExplain && !wJa.actionHint.empty() &&
             wZh.codeLabel.find(L"ACCESS_DENIED") != std::wstring::npos && wZh.codeExplain != wEn.codeExplain && !wZh.actionHint.empty() &&
+            wZhTw.codeLabel.find(L"ACCESS_DENIED") != std::wstring::npos && wZhTw.codeExplain != wEn.codeExplain && wZhTw.codeExplain != wZh.codeExplain && !wZhTw.actionHint.empty() &&
             sKo.codeLabel.find(L"ACCESS_VIOLATION") != std::wstring::npos && !sKo.codeExplain.empty() &&
-            sJa.codeExplain != wEn.codeExplain && sZh.codeExplain != wEn.codeExplain &&
+            sJa.codeExplain != wEn.codeExplain && sZh.codeExplain != wEn.codeExplain && sZhTw.codeExplain != sZh.codeExplain &&
             hKo.codeLabel.find(L"DWRITE_E_FILEACCESS") != std::wstring::npos && !hKo.codeExplain.empty() &&
             !sh.HasUnacknowledgedDiagFailure();
     }
-    CHECK(explainOk, "ExplainDiagFailureForUser (Win32/SEH/DWrite KO+EN+JA+ZH-CN) & AcknowledgeDiagAlert");
+    CHECK(explainOk, "ExplainDiagFailureForUser (Win32/SEH/DWrite KO+EN+JA+ZH-CN+ZH-TW) & AcknowledgeDiagAlert");
 
     ClearDiagLogs();
     for (const auto& b : backups) {
@@ -4549,12 +4567,13 @@ static void TestConcurrencyAndReentrancyHardening() {
             }
             return true;
         };
-        const bool koOk = verifyLang(L"ko", L"설정");
-        const bool enOk = verifyLang(L"en", L"Settings");
-        const bool jaOk = verifyLang(L"ja", L"設定");
-        const bool zhOk = verifyLang(L"zh-cn", L"设置");
+        const bool koOk   = verifyLang(L"ko", L"설정");
+        const bool enOk   = verifyLang(L"en", L"Settings");
+        const bool jaOk   = verifyLang(L"ja", L"設定");
+        const bool zhOk   = verifyLang(L"zh-cn", L"设置");
+        const bool zhTwOk = verifyLang(L"zh-tw", L"設定");
         i18n::SetLanguage(prevPref);
-        CHECK(koOk && enOk && jaOk && zhOk, "WinUI 3 i18n key completeness across KO/EN/JA/ZH-CN");
+        CHECK(koOk && enOk && jaOk && zhOk && zhTwOk, "WinUI 3 i18n key completeness across KO/EN/JA/ZH-CN/ZH-TW");
     }
 }
 
