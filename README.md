@@ -82,6 +82,9 @@ flowchart LR
 
 Download the installer for your architecture (`saeot-v2.3.9-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
+> [!NOTE]
+> **Windows 11 Smart App Control Notice:** Because `saeot` is distributed as an unsigned open-source build, Windows 11 **Smart App Control (SAC)** in *On* mode will block installation and execution outright (unlike SmartScreen, SAC offers no *Run anyway* button or per-app exclusion). To run `saeot`, switch SAC to *Off* under **Windows Security → App & browser control → Smart App Control settings** (on older Windows 11 builds this cannot be undone without resetting Windows — check the on-screen notice first; standard Defender & SmartScreen remain active). Details: [FAQ.md](FAQ.md#1-1-windows-11-smart-app-control-is-blocking-installation-or-execution--what-should-i-do)
+
 | Mode | Command / Action | Details |
 |---|---|---|
 | **Interactive Setup** | Run `saeot-*-setup.exe` | Requests UAC admin → **User Terms** → customizable install directory (default `C:\Program Files\saeot`) → auto-start registration |

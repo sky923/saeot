@@ -81,6 +81,9 @@ flowchart LR
 
 [GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v2.3.9-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
 
+> [!NOTE]
+> **Windows 11 스마트 앱 컨트롤(Smart App Control) 안내:** `saeot`은 미서명 오픈소스 배포이므로 Windows 11의 **스마트 앱 컨트롤**이 *켜기* 상태인 PC에서는 설치·실행이 강제 차단될 수 있습니다(일반 SmartScreen과 달리 *추가 정보 → 실행*이나 예외 등록 불가). 사용하려면 **Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정**에서 *끄기*가 필요하며, 일부 Windows 11 빌드에서는 한 번 끄면 초기화 없이 다시 켤 수 없으므로 화면 안내를 먼저 확인하세요(꺼도 기본 Defender·SmartScreen은 유지). 자세한 내용: [FAQ.md](FAQ.md#1-1-windows-11-스마트-앱-컨트롤smart-app-control이-설치나-실행을-막는-경우-어떻게-해야-하나요)
+
 | 설치 방식 | 명령 / 동작 | 특징 |
 |---|---|---|
 | **대화형 설치** | `saeot-*-setup.exe` 실행 | 관리자 권한(UAC) 자동 요청 · **사용자 약관 동의 페이지** · 설치 경로 지정(기본 `C:\Program Files\saeot`) · 자동 시작 등록 |
