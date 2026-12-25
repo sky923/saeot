@@ -84,6 +84,7 @@ std::wstring GetSaeotUserFallbackDiagLogPath();
 std::wstring GetSaeotUserFallbackErrorLogPath();
 
 // Produces a plain-language explanation of a failure record and its OS error code(s) for end users.
+DiagUserExplanation ExplainDiagFailureForUser(const DiagFailureRecord& rec, const std::wstring& langCode);
 DiagUserExplanation ExplainDiagFailureForUser(const DiagFailureRecord& rec, bool korean);
 
 // Ensures %ProgramData%\saeot\logs exists and grants Users + AppContainer/LPAC write access

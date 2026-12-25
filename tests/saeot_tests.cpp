@@ -469,19 +469,53 @@ static void TestPersistenceResetAndI18n() {
         !i18n::Tr("gui.fontsub.btn.cancel_edit_tip").empty() &&
         i18n::Tr("gui.fontsub.btn.no_replacement") == L"No Replacement" &&
         !i18n::Tr("gui.fontsub.btn.no_replacement_tip").empty();
-    CHECK(koOk && enOk, "Built-in Korean/English localization (Channels, Hanja label, Release/Beta Terms & TrFmt parity)");
+    i18n::SetLanguage(L"ja");
+    const bool jaOk =
+        i18n::GetActiveLanguageCode() == L"ja" &&
+        i18n::Tr("gui.btn.reset") == L"初期設定に戻す" &&
+        i18n::Tr("menu.open_settings") == L"設定" &&
+        i18n::Tr("terms.title") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.title" : "terms.release.title") &&
+        i18n::Tr("terms.body") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.body" : "terms.release.body") &&
+        !i18n::Tr("gui.fontsub.btn.cancel_edit").empty() &&
+        !i18n::Tr("gui.fontsub.btn.no_replacement").empty() &&
+        i18n::TrFmt("gui.fontsub.slot.missing_regions_hdr", static_cast<size_t>(3)).find(L"3") != std::wstring::npos &&
+        (i18n::SetLanguage(L"ja-JP"), i18n::GetActiveLanguageCode() == L"ja");
 
-    std::wstring tmpLang = std::wstring(tmpDir) + L"saeot_test_ja.lang";
+    i18n::SetLanguage(L"zh-cn");
+    const bool zhOk =
+        i18n::GetActiveLanguageCode() == L"zh-cn" &&
+        i18n::Tr("gui.btn.reset") == L"恢复默认设置" &&
+        i18n::Tr("menu.open_settings") == L"设置" &&
+        i18n::Tr("terms.title") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.title" : "terms.release.title") &&
+        i18n::Tr("terms.body") == i18n::Tr(kAppIsBetaBuild ? "terms.beta.body" : "terms.release.body") &&
+        !i18n::Tr("gui.fontsub.btn.cancel_edit").empty() &&
+        !i18n::Tr("gui.fontsub.btn.no_replacement").empty() &&
+        i18n::TrFmt("gui.fontsub.slot.missing_regions_hdr", static_cast<size_t>(3)).find(L"3") != std::wstring::npos &&
+        (i18n::SetLanguage(L"zh"), i18n::GetActiveLanguageCode() == L"zh-cn") &&
+        (i18n::SetLanguage(L"zh-Hans"), i18n::GetActiveLanguageCode() == L"zh-cn");
+
+    const auto availLangs = i18n::GetAvailableLanguages();
+    const bool availOrderOk =
+        availLangs.size() >= 4 &&
+        availLangs[0].code == L"ko" &&
+        availLangs[1].code == L"en" &&
+        availLangs[2].code == L"ja" &&
+        availLangs[3].code == L"zh-cn";
+
+    CHECK(koOk && enOk && jaOk && zhOk && availOrderOk,
+          "Built-in Korean/English/Japanese/Chinese localization (order, locale tags, Terms & TrFmt parity)");
+
+    std::wstring tmpLang = std::wstring(tmpDir) + L"saeot_test_de.lang";
     {
         std::ofstream ofs(tmpLang, std::ios::binary);
-        const char* jaData = "meta.code=ja\nmeta.name=Japanese\ngui.btn.reset=ResetJA\n";
-        ofs.write(jaData, static_cast<std::streamsize>(std::strlen(jaData)));
+        const char* deData = "meta.code=de\nmeta.name=Deutsch\ngui.btn.reset=ResetDE\n";
+        ofs.write(deData, static_cast<std::streamsize>(std::strlen(deData)));
     }
     const bool extLangOk =
         i18n::LoadLanguageFile(tmpLang) &&
-        (i18n::SetLanguage(L"ja"),
-         i18n::GetActiveLanguageCode() == L"ja" &&
-         i18n::Tr("gui.btn.reset") == L"ResetJA" &&
+        (i18n::SetLanguage(L"de"),
+         i18n::GetActiveLanguageCode() == L"de" &&
+         i18n::Tr("gui.btn.reset") == L"ResetDE" &&
          i18n::Tr("gui.btn.apply") == L"Save & Apply");
     DeleteFileW(tmpLang.c_str());
     i18n::SetLanguage(L"auto");
@@ -3677,23 +3711,30 @@ static void TestDiagnosticLogging() {
         failures[1].win32Error == ERROR_ACCESS_DENIED;
     CHECK(failurePipelineOk, "LogRenderFailure writes saeot_errors.jsonl, deduplicates, alerts IPC & parses newest-first");
 
-    // 3. Plain-language bilingual explanations (Win32, SEH, DirectWrite HRESULT) & alert acknowledge
+    // 3. Plain-language 4-language explanations (Win32, SEH, DirectWrite HRESULT) & alert acknowledge
     bool explainOk = false;
     if (failures.size() >= 2) {
         DiagUserExplanation wKo = ExplainDiagFailureForUser(failures[1], true);
         DiagUserExplanation wEn = ExplainDiagFailureForUser(failures[1], false);
+        DiagUserExplanation wJa = ExplainDiagFailureForUser(failures[1], std::wstring(L"ja"));
+        DiagUserExplanation wZh = ExplainDiagFailureForUser(failures[1], std::wstring(L"zh-cn"));
         DiagFailureRecord sehRec{}; sehRec.level = L"FAULT"; sehRec.category = L"DWRITE"; sehRec.event = L"dwrite_seh_fault"; sehRec.exceptionHex = L"0xC0000005";
         DiagUserExplanation sKo = ExplainDiagFailureForUser(sehRec, true);
+        DiagUserExplanation sJa = ExplainDiagFailureForUser(sehRec, std::wstring(L"ja"));
+        DiagUserExplanation sZh = ExplainDiagFailureForUser(sehRec, std::wstring(L"zh-cn"));
         DiagFailureRecord hrRec{}; hrRec.level = L"ERROR"; hrRec.category = L"DWRITE"; hrRec.event = L"dwrite_native_glyph_run_failed"; hrRec.hresultHex = L"0x88985004";
         DiagUserExplanation hKo = ExplainDiagFailureForUser(hrRec, true);
         sh.AcknowledgeDiagAlert();
         explainOk =
             wKo.codeLabel.find(L"ACCESS_DENIED") != std::wstring::npos && !wKo.actionHint.empty() && !wEn.codeExplain.empty() &&
+            wJa.codeLabel.find(L"ACCESS_DENIED") != std::wstring::npos && wJa.codeExplain != wEn.codeExplain && !wJa.actionHint.empty() &&
+            wZh.codeLabel.find(L"ACCESS_DENIED") != std::wstring::npos && wZh.codeExplain != wEn.codeExplain && !wZh.actionHint.empty() &&
             sKo.codeLabel.find(L"ACCESS_VIOLATION") != std::wstring::npos && !sKo.codeExplain.empty() &&
+            sJa.codeExplain != wEn.codeExplain && sZh.codeExplain != wEn.codeExplain &&
             hKo.codeLabel.find(L"DWRITE_E_FILEACCESS") != std::wstring::npos && !hKo.codeExplain.empty() &&
             !sh.HasUnacknowledgedDiagFailure();
     }
-    CHECK(explainOk, "ExplainDiagFailureForUser (Win32/SEH/DWrite KO+EN) & AcknowledgeDiagAlert");
+    CHECK(explainOk, "ExplainDiagFailureForUser (Win32/SEH/DWrite KO+EN+JA+ZH-CN) & AcknowledgeDiagAlert");
 
     ClearDiagLogs();
     for (const auto& b : backups) {
@@ -4510,8 +4551,10 @@ static void TestConcurrencyAndReentrancyHardening() {
         };
         const bool koOk = verifyLang(L"ko", L"설정");
         const bool enOk = verifyLang(L"en", L"Settings");
+        const bool jaOk = verifyLang(L"ja", L"設定");
+        const bool zhOk = verifyLang(L"zh-cn", L"设置");
         i18n::SetLanguage(prevPref);
-        CHECK(koOk && enOk, "WinUI 3 i18n key completeness (Optical Tuning descriptions, Nav, & simplified Settings tray label)");
+        CHECK(koOk && enOk && jaOk && zhOk, "WinUI 3 i18n key completeness across KO/EN/JA/ZH-CN");
     }
 }
 

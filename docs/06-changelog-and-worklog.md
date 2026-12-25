@@ -2308,3 +2308,22 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 / x86 Release 빌드 & 훅 DLL 임포트 무결성** | `saeot_hook64.dll` · `saeot_hook32.dll` · `saeot_svc.exe` · `saeot_tests.exe` 빌드 완료 · 두 훅 DLL 모두 6개 순수 시스템 임포트(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`, `ole32`) 유지 |
 | **자동화 테스트 스위트 (`saeot_tests.exe`)** | **186/186 PASS, 0 FAILED** (갈라짐 방지 및 실제 `fontext.dll` Dialog 1004 GDI 스케일링 승격 검증 통과) |
+
+---
+
+## 103. v2.4.0 — 새옷 앱 & 공식 io 페이지 다국어 지원 확장 (일본어 `日本語` · 중국어 간체 `简体中文`)
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **내장 다국어 4개 언어 확장 (`ko` · `en` · `ja` · `zh-cn`)** | `saeot_common`에 전체 678개 UI/CLI/약관/트레이/폰트교체/macOS 키 입력 문자열의 일본어(`ja` — `日本語 (Japanese)`) 및 중국어 간체(`zh-cn` — `简体中文 (Chinese)`) 내장 사전을 추가하고 printf 포맷 지정자 100% 일치를 검증. `SetLanguage()`가 `ja-JP`→`ja`, `zh`/`zh-Hans`/`zh-SG`→`zh-cn` 로케일 태그를 자동 매핑하고 `GetAvailableLanguages()`가 `ko → en → ja → zh-cn` 순으로 표시하도록 개선. 동기화된 외부 참조 언어팩(`lang/ko.lang`, `lang/en.lang`, `lang/ja.lang`, `lang/zh-cn.lang`)도 함께 배포 | `src/common/saeot_i18n.h`, `src/common/saeot_i18n.cpp`, `src/common/saeot_i18n_ja.cpp`, `src/common/saeot_i18n_zh.cpp`, `lang/*.lang`, `lang/README.md`, `CMakeLists.txt` |
+| **WinUI 3 설정 창·설치 마법사·진단 설명·CLI 4개 언어 일괄 현지화** | 기존 `ko ? ... : ...` 이분 분기로 남아 있던 WinUI 3 설정 창(Google Docs PNG 해상도, 키보드 훅 상태, VS Code/JetBrains 브리지 상태·피드백, 정보 화면), 설치/제거 마법사(`SetupWindow`·`setup_core`·`saeot_setup`), 진단 오류 해설(`ExplainDiagFailureForUser` Win32/HRESULT/SEH), CLI(`update`/`upgrade`/`logs`/`uninstall` 등)을 모두 `ko`/`en`/`ja`/`zh-cn` 4개 언어로 현지화 (`ExplainDiagFailureForUser(rec, bool)` 기존 오버로드 호환 유지) | `src/common/saeot_diag.h`, `src/common/saeot_diag.cpp`, `src/ui/MainWindow.xaml.cpp`, `src/ui/SetupWindow.xaml.cpp`, `src/setup/main.cpp`, `src/setup/setup_core.cpp`, `src/cli/main.cpp` |
+| **공식 GitHub Pages (`docs-site/`) 4개 언어 드롭다운 & 358키 전체 번역** | 6개 전 페이지(`index.html`, `features.html`, `download.html`, `diagnostics.html`, `faq.html`, `terms.html`)의 상단 토글 버튼을 4개 언어 드롭다운(`한국어` · `English` · `日本語` · `简体中文`)으로 업그레이드하고, `docs-site/i18n-ja.js` 및 `docs-site/i18n-zh.js`(각 358키, 423개 `data-i18n` 100% 매칭) 추가. 브라우저 언어(`navigator.language`) 자동 감지, 페이지 제목·릴리스 배지·최신 빌드 문구 4개 언어화, 일본어/중국어 폰트 스택 보강 및 스크린샷 리소스 안전 폴백(`-en` 매핑) 적용 | `docs-site/i18n-ja.js`, `docs-site/i18n-zh.js`, `docs-site/app.js`, `docs-site/styles.css`, `docs-site/*.html` |
+| **자동화 다국어 회귀 테스트 확장** | `tests/saeot_tests.cpp`에 4개 내장 언어 순서·로케일 매핑(`ja-JP`/`zh`/`zh-Hans`)·`TrFmt`·WinUI 3 필수 키 완전성·`ExplainDiagFailureForUser` 4개 언어 검증 및 외부 `.lang`(`de`) 폴백 검증 추가 | `tests/saeot_tests.cpp` |
+
+### 103.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **C++ 내장 사전 & `docs-site` 번역 무결성** | C++ 4개 언어(`ko`/`en`/`ja`/`zh-cn`) 678/678키 및 printf 포맷 지정자 100% 일치 · `docs-site` 4개 언어 358/358키·6개 HTML 423개 `data-i18n` 참조 및 스크린샷 경로 검증 통과 |
+| **x64 / WinUI 3 / x86 Release 빌드 & 훅 DLL 임포트 무결성** | `saeot_common`, `saeot_hook64.dll`, `saeot_hook32.dll`, `saeot_svc.exe`, `saeot_cli.exe`, `saeot_setup.exe`, `saeot_tray.exe`(WinUI 3), `saeot_tests.exe` 빌드 성공 · 두 훅 DLL 모두 6개 순수 시스템 임포트(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`, `ole32`) 유지 |
+| **자동화 테스트 스위트 (`saeot_tests.exe`)** | **186/186 PASS, 0 FAILED** (KO/EN/JA/ZH-CN 내장 언어·로케일 태그·WinUI 3 키 완전성·4개 언어 진단 설명·외부 `.lang` 폴백 검증 통과) |

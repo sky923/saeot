@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v2.3.9";
+  const FALLBACK_TAG = "v2.4.0";
   const CACHE_KEY = "saeot_gh_cache_v21";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -773,6 +773,14 @@
     }
   };
 
+  if (window.SAEOT_I18N_EXTRA && typeof window.SAEOT_I18N_EXTRA === "object") {
+    Object.keys(window.SAEOT_I18N_EXTRA).forEach((code) => {
+      if (window.SAEOT_I18N_EXTRA[code] && typeof window.SAEOT_I18N_EXTRA[code] === "object") {
+        I18N[code] = window.SAEOT_I18N_EXTRA[code];
+      }
+    });
+  }
+
   function getSaved(key) {
     try { return localStorage.getItem(key); } catch (_) { return null; }
   }
@@ -780,8 +788,17 @@
     try { localStorage.setItem(key, val); } catch (_) {}
   }
 
-  let currentLang = getSaved("saeot_lang") || ((navigator.language || "").toLowerCase().startsWith("ko") ? "ko" : "en");
-  let currentShotLang = currentLang;
+  function normalizeLang(raw) {
+    const s = String(raw || "").toLowerCase().trim();
+    if (s === "ko" || s.startsWith("ko-")) return "ko";
+    if (s === "ja" || s.startsWith("ja-")) return "ja";
+    if (s === "zh" || s === "zh-cn" || s.startsWith("zh-")) return "zh-cn";
+    if (s === "en" || s.startsWith("en-")) return "en";
+    return "";
+  }
+
+  let currentLang = normalizeLang(getSaved("saeot_lang")) || normalizeLang(navigator.language) || "en";
+  let currentShotLang = currentLang === "ko" ? "ko" : "en";
   let currentShotView = "rendering";
   let currentTheme = getSaved("saeot_theme") ||
     (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
@@ -800,9 +817,14 @@
     const starPill = document.getElementById("heroStarPill");
     const tag = latestRelease ? latestRelease.tag : FALLBACK_TAG;
     const isBeta = latestRelease ? !!latestRelease.prerelease : false;
-    const prefix = isBeta
-      ? (currentLang === "ko" ? "베타 버전 (Beta)" : "Beta")
-      : (currentLang === "ko" ? "안정 버전 (Release)" : "Release");
+    const badgeLabels = {
+      ko:      { beta: "베타 버전 (Beta)",      release: "안정 버전 (Release)" },
+      en:      { beta: "Beta",                 release: "Release" },
+      ja:      { beta: "ベータ版 (Beta)",       release: "安定版 (Release)" },
+      "zh-cn": { beta: "测试版 (Beta)",         release: "稳定版 (Release)" }
+    };
+    const lblSet = badgeLabels[currentLang] || badgeLabels.en;
+    const prefix = isBeta ? lblSet.beta : lblSet.release;
 
     if (badge) {
       badge.classList.toggle("badge-amber", isBeta);
@@ -811,9 +833,13 @@
     }
     if (meta && latestRelease) {
       meta.removeAttribute("data-i18n");
-      meta.textContent = currentLang === "ko"
-        ? `최신 빌드: ${latestRelease.tag} (${latestRelease.date})`
-        : `Latest build: ${latestRelease.tag} (${latestRelease.date})`;
+      const latestPrefixes = {
+        ko: "최신 빌드",
+        en: "Latest build",
+        ja: "最新ビルド",
+        "zh-cn": "最新构建"
+      };
+      meta.textContent = `${latestPrefixes[currentLang] || latestPrefixes.en}: ${latestRelease.tag} (${latestRelease.date})`;
     }
     if (starPill && typeof starCount === "number") {
       starPill.textContent = `★ ${starCount.toLocaleString()} Stars`;
@@ -882,28 +908,31 @@
     }
 
     // Also sync WinUI 3 preview cards on index.html with current language & theme!
+    // Screenshots on disk ship in Korean (-ko) and English (-en); JA/ZH-CN safely use English assets.
+    const homeAssetLang = currentLang === "ko" ? "ko" : "en";
     const homeSettingsImg = document.getElementById("homeSettingsImg");
     if (homeSettingsImg) {
-      homeSettingsImg.src = `./assets/settings-${currentLang}${themeSuffix}.png`;
+      homeSettingsImg.src = `./assets/settings-${homeAssetLang}${themeSuffix}.png`;
     }
     const homeFontSubImg = document.getElementById("homeFontSubImg");
     if (homeFontSubImg) {
-      homeFontSubImg.src = `./assets/fontsub-${currentLang}${themeSuffix}.png`;
+      homeFontSubImg.src = `./assets/fontsub-${homeAssetLang}${themeSuffix}.png`;
     }
     const homeMacInputImg = document.getElementById("homeMacInputImg");
     if (homeMacInputImg) {
-      homeMacInputImg.src = `./assets/macinput-${currentLang}${themeSuffix}.png`;
+      homeMacInputImg.src = `./assets/macinput-${homeAssetLang}${themeSuffix}.png`;
     }
     const homeMacSubwordImg = document.getElementById("homeMacSubwordImg");
     if (homeMacSubwordImg) {
-      homeMacSubwordImg.src = `./assets/macinput-subword-${currentLang}${themeSuffix}.png`;
+      homeMacSubwordImg.src = `./assets/macinput-subword-${homeAssetLang}${themeSuffix}.png`;
     }
   }
 
   function applyLanguage(lang, persist = true) {
-    currentLang = lang === "en" ? "en" : "ko";
+    currentLang = normalizeLang(lang) || "en";
+    if (!I18N[currentLang]) currentLang = "en";
     if (persist) setSaved("saeot_lang", currentLang);
-    document.documentElement.lang = currentLang;
+    document.documentElement.lang = currentLang === "zh-cn" ? "zh-CN" : currentLang;
 
     const dict = I18N[currentLang] || I18N.en;
     document.querySelectorAll("[data-i18n]").forEach((el) => {
@@ -911,27 +940,47 @@
       if (dict[k]) el.innerHTML = dict[k];
     });
 
+    const langSelect = document.getElementById("langSelect");
+    if (langSelect && langSelect.value !== currentLang) langSelect.value = currentLang;
     const langBtn = document.getElementById("langToggle");
     if (langBtn) langBtn.textContent = currentLang === "ko" ? "EN" : "한국어";
 
     const path = (location.pathname || "").toLowerCase();
-    const titles = currentLang === "ko"
-      ? {
-          features: "기능 · 미리보기 — 새옷 (saeot)",
-          download: "다운로드 · 빌드 — 새옷 (saeot)",
-          diagnostics: "호환성 · 진단 — 새옷 (saeot)",
-          faq: "자주 묻는 질문 (FAQ) — 새옷 (saeot)",
-          terms: "사용자 약관 — 새옷 (saeot)",
-          home: "새옷 (saeot) — Windows 11 macOS 폰트 & 컬러 이모지 엔진"
-        }
-      : {
-          features: "Features & Live UI — saeot",
-          download: "Downloads & Build — saeot",
-          diagnostics: "Compatibility & Diagnostics — saeot",
-          faq: "FAQ — saeot",
-          terms: "User Terms — saeot",
-          home: "saeot — macOS Font & Color Emoji Engine for Windows 11"
-        };
+    const titleTable = {
+      ko: {
+        features: "기능 · 미리보기 — 새옷 (saeot)",
+        download: "다운로드 · 빌드 — 새옷 (saeot)",
+        diagnostics: "호환성 · 진단 — 새옷 (saeot)",
+        faq: "자주 묻는 질문 (FAQ) — 새옷 (saeot)",
+        terms: "사용자 약관 — 새옷 (saeot)",
+        home: "새옷 (saeot) — Windows 11 macOS 폰트 & 컬러 이모지 엔진"
+      },
+      en: {
+        features: "Features & Live UI — saeot",
+        download: "Downloads & Build — saeot",
+        diagnostics: "Compatibility & Diagnostics — saeot",
+        faq: "FAQ — saeot",
+        terms: "User Terms — saeot",
+        home: "saeot — macOS Font & Color Emoji Engine for Windows 11"
+      },
+      ja: {
+        features: "機能・プレビュー — saeot",
+        download: "ダウンロード・ビルド — saeot",
+        diagnostics: "互換性・診断 — saeot",
+        faq: "よくある質問 (FAQ) — saeot",
+        terms: "利用規約 — saeot",
+        home: "saeot — Windows 11 向け macOS フォント＆カラー絵文字エンジン"
+      },
+      "zh-cn": {
+        features: "功能与界面预览 — saeot",
+        download: "下载与构建 — saeot",
+        diagnostics: "兼容性与诊断 — saeot",
+        faq: "常见问题 (FAQ) — saeot",
+        terms: "用户条款 — saeot",
+        home: "saeot — Windows 11 macOS 字体与彩色表情引擎"
+      }
+    };
+    const titles = titleTable[currentLang] || titleTable.en;
     if (path.endsWith("features.html")) document.title = titles.features;
     else if (path.endsWith("download.html")) document.title = titles.download;
     else if (path.endsWith("diagnostics.html")) document.title = titles.diagnostics;
@@ -939,7 +988,7 @@
     else if (path.endsWith("terms.html")) document.title = titles.terms;
     else document.title = titles.home;
 
-    updateSettingsScreenshot(currentLang);
+    updateSettingsScreenshot(currentLang === "ko" ? "ko" : "en");
     updateDynamicMeta();
   }
 
@@ -1107,6 +1156,11 @@
     setupCopyButtons();
     setupMobileNav();
 
+    const langSelect = document.getElementById("langSelect");
+    if (langSelect) {
+      langSelect.value = currentLang;
+      langSelect.addEventListener("change", () => applyLanguage(langSelect.value, true));
+    }
     const langBtn = document.getElementById("langToggle");
     if (langBtn) {
       langBtn.addEventListener("click", () => applyLanguage(currentLang === "ko" ? "en" : "ko", true));

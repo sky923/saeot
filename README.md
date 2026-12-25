@@ -14,12 +14,12 @@
   <a href="https://github.com/sky923/saeot/stargazers"><img src="https://img.shields.io/github/stars/sky923/saeot?style=flat-square" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/Windows%2011-x64%20%7C%20x86%20%7C%20ARM64-0078d4?style=flat-square" alt="Windows 11 x64 x86 ARM64" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT%20(FTL%20%2B%20BSD--2--Clause)-blue?style=flat-square" alt="License" /></a>
-  <img src="https://img.shields.io/badge/i18n-English%20%7C%20한국어%20%7C%20Extensible-6366f1?style=flat-square" alt="Multilanguage" />
+  <img src="https://img.shields.io/badge/i18n-English%20%7C%20한국어%20%7C%20日本語%20%7C%20简体中文%20%7C%20Extensible-6366f1?style=flat-square" alt="Multilanguage" />
 </p>
 
 **saeot** (*"new clothes"* in Korean) replaces Windows 11 ClearType's subpixel RGB fringing and grid-fitting distortion with a **FreeType 2.13.3** **macOS CoreGraphics / CoreText** rendering pipeline — bringing smooth, unhinted macOS grayscale typography and full-color emojis to File Explorer, browsers, IDEs, `conhost.exe` (`cmd`/`pwsh`), legacy Win32 titlebars, and classic Win32 apps **without modifying any Windows system files**.
 
-- **Official Website (EN / KO auto-detected)**: https://sky923.github.io/saeot/
+- **Official Website (EN / KO / JA / ZH-CN auto-detected)**: https://sky923.github.io/saeot/
 - **Releases (`master` = Release / `develop` = Beta · x64 / ARM64 / x86)**: https://github.com/sky923/saeot/releases
 - **Frequently Asked Questions (SmartScreen, Anti-Cheat, MacType, CIG, DPI, Recovery)**: [FAQ.md](FAQ.md)
 
@@ -62,7 +62,7 @@ flowchart LR
 | **Fine-Grained Controls & Update Channels** | Grayscale / LCD (RGB/BGR) / Aliased 1-bit, Hinting (`None`/`Light`/`Standard`), Subpixel (`1`/`2`/`4`/`8`), EBDT embedded-bitmap bypass & on-demand `gasp` unhinted + optional **Hanja-only `glyf` optical stem darkening** mirrors (`ebdt_cache` + `unhint_cache`, `chromium-boost <off\|hanja\|all>`, default `off`), Windows 11 system Dark/Light mode (`auto`/`light`/`dark`), work-area auto-fit UI, and **channel-aware GitHub Releases updater (`release` stable-only default / `beta` latest across both)** with smart tray visibility, Settings/CLI update banners, and post-upgrade restart list |
 | **7-Layer Safety & 0.001s Recovery** | Global `LastErrorGuard`, kernel sandbox & 3-layer anti-cheat isolation (`CIG`/`Win32kLockdown`/`Untrusted`/PPL + BattlEye/EAC/Vanguard launcher/directory/parent exclusion + suspended-process guard), per-process SEH circuit breaker, isolated `saeot_errors.jsonl` with plain-language OS error explanations, and instant **`Ctrl+Alt+Shift+F12`** native rollback |
 
-### WinUI 3 Live Settings Window (v2.3.9)
+### WinUI 3 Live Settings Window (v2.4.0)
 
 <p align="center">
   <img src="docs-site/assets/settings-en.png" alt="saeot v2.3.0 WinUI 3 Settings — Rendering & Live FreeType Preview" width="840" />
@@ -80,7 +80,7 @@ flowchart LR
 
 ### 1) System Installer Package (Recommended)
 
-Download the installer for your architecture (`saeot-v2.3.9-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download the installer for your architecture (`saeot-v2.4.0-win11-<arch>-setup.exe`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 > [!NOTE]
 > **Windows 11 Smart App Control Notice:** Because `saeot` is distributed as an unsigned open-source build, Windows 11 **Smart App Control (SAC)** in *On* mode will block installation and execution outright (unlike SmartScreen, SAC offers no *Run anyway* button or per-app exclusion). To run `saeot`, switch SAC to *Off* under **Windows Security → App & browser control → Smart App Control settings** (on older Windows 11 builds this cannot be undone without resetting Windows — check the on-screen notice first; standard Defender & SmartScreen remain active). Details: [FAQ.md](FAQ.md#1-1-windows-11-smart-app-control-is-blocking-installation-or-execution--what-should-i-do)
