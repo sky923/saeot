@@ -705,6 +705,7 @@ bool MacOSFreeTypeEngine::RegisterOrGetFaceFromMemory(
     entry->numGlyphs          = static_cast<uint32_t>(std::max<FT_Long>(0, entry->ftFace->num_glyphs));
     entry->isColorFont        = FaceHasColorTables(entry->ftFace);
     entry->hasEmbeddedBitmaps = FaceHasEbdtTables(entry->ftFace, entry->isColorFont);
+    entry->isVariableFont     = (FT_HAS_MULTIPLE_MASTERS(entry->ftFace) != 0);
 
     m_faces.emplace(faceKey, std::move(entry));
     return true;
@@ -811,6 +812,7 @@ bool MacOSFreeTypeEngine::RegisterOrGetFaceFromFile(
     entry->numGlyphs          = static_cast<uint32_t>(std::max<FT_Long>(0, entry->ftFace->num_glyphs));
     entry->isColorFont        = FaceHasColorTables(entry->ftFace);
     entry->hasEmbeddedBitmaps = FaceHasEbdtTables(entry->ftFace, entry->isColorFont);
+    entry->isVariableFont     = (FT_HAS_MULTIPLE_MASTERS(entry->ftFace) != 0);
 
     m_faces.emplace(faceKey, std::move(entry));
     return true;
@@ -849,6 +851,264 @@ bool MacOSFreeTypeEngine::ApplyVariableFontAxes(uint64_t faceKey, const std::vec
     return err == 0;
 }
 
+namespace {
+
+static std::wstring ReadSfntNameById(FT_Face face, FT_UInt nameId) {
+    if (!face || nameId == 0) return {};
+    const FT_UInt count = FT_Get_Sfnt_Name_Count(face);
+    std::wstring fallback;
+    for (FT_UInt i = 0; i < count; ++i) {
+        FT_SfntName sn{};
+        if (FT_Get_Sfnt_Name(face, i, &sn) != 0 || sn.name_id != nameId || !sn.string || sn.string_len == 0) {
+            continue;
+        }
+        std::wstring decoded;
+        if ((sn.platform_id == 3 && (sn.encoding_id == 1 || sn.encoding_id == 10)) || sn.platform_id == 0) {
+            const size_t chars = sn.string_len / 2u;
+            decoded.reserve(chars);
+            for (size_t k = 0; k < chars; ++k) {
+                wchar_t ch = static_cast<wchar_t>((static_cast<uint16_t>(sn.string[k * 2]) << 8) |
+                                                  static_cast<uint16_t>(sn.string[k * 2 + 1]));
+                if (ch != 0) decoded.push_back(ch);
+            }
+        } else if (sn.platform_id == 1 && sn.encoding_id == 0) {
+            decoded.reserve(sn.string_len);
+            for (size_t k = 0; k < sn.string_len; ++k) {
+                if (sn.string[k] != 0) decoded.push_back(static_cast<wchar_t>(sn.string[k]));
+            }
+        }
+        if (decoded.empty()) continue;
+        if (sn.platform_id == 3 && sn.language_id == 0x0409u) {
+            return decoded;
+        }
+        if (fallback.empty()) {
+            fallback = std::move(decoded);
+        }
+    }
+    return fallback;
+}
+
+static std::wstring NormalizeVarNameLower(std::wstring s) {
+    std::wstring out;
+    out.reserve(s.size());
+    bool prevSpace = true;
+    for (wchar_t ch : s) {
+        if (std::iswspace(ch) || ch == L'-' || ch == L'_') {
+            if (!prevSpace) {
+                out.push_back(L' ');
+                prevSpace = true;
+            }
+        } else {
+            out.push_back(static_cast<wchar_t>(std::towlower(ch)));
+            prevSpace = false;
+        }
+    }
+    while (!out.empty() && out.back() == L' ') out.pop_back();
+    return out;
+}
+
+static std::wstring CollapseSpacesW(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size());
+    for (wchar_t ch : s) {
+        if (!std::iswspace(ch)) out.push_back(ch);
+    }
+    return out;
+}
+
+static bool TryInferWidthPercentFromFaceName(const std::wstring& collapsedLower, float& outWidthPct) noexcept {
+    if (collapsedLower.empty()) return false;
+    struct WidthKw { const wchar_t* kw; float pct; };
+    static constexpr WidthKw kTable[] = {
+        { L"ultracondensed", 50.0f  },
+        { L"extracondensed", 62.5f  },
+        { L"semicondensed",  87.5f  },
+        { L"condensed",      75.0f  },
+        { L"compressed",     75.0f  },
+        { L"narrow",         75.0f  },
+        { L"ultraexpanded",  200.0f },
+        { L"extraexpanded",  150.0f },
+        { L"semiexpanded",   112.5f },
+        { L"expanded",       125.0f },
+        { L"extended",       125.0f },
+    };
+    for (const auto& entry : kTable) {
+        if (collapsedLower.find(entry.kw) != std::wstring::npos) {
+            outWidthPct = entry.pct;
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+bool MacOSFreeTypeEngine::ApplyVariableFontAxesForGdi(
+    uint64_t faceKey,
+    const wchar_t* faceNameHint,
+    int32_t effWeight,
+    float ppemY,
+    const std::vector<float>* explicitDesignCoords)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    if (it == m_faces.end() || !it->second || !it->second->ftFace) return false;
+    if (!it->second->isVariableFont) return false;
+
+    FT_Face face = it->second->ftFace;
+    FT_MM_Var* mmVar = nullptr;
+    if (FT_Get_MM_Var(face, &mmVar) != 0 || !mmVar || mmVar->num_axis == 0) {
+        if (mmVar) FT_Done_MM_Var(m_ftLib, mmVar);
+        return false;
+    }
+
+    constexpr FT_ULong kTagWght = FT_MAKE_TAG('w', 'g', 'h', 't');
+    constexpr FT_ULong kTagWdth = FT_MAKE_TAG('w', 'd', 't', 'h');
+    constexpr FT_ULong kTagOpsz = FT_MAKE_TAG('o', 'p', 's', 'z');
+
+    int wghtIdx = -1;
+    int wdthIdx = -1;
+    int opszIdx = -1;
+    std::vector<FT_Fixed> coords(mmVar->num_axis);
+    for (FT_UInt a = 0; a < mmVar->num_axis; ++a) {
+        coords[a] = mmVar->axis[a].def;
+        if (mmVar->axis[a].tag == kTagWght) wghtIdx = static_cast<int>(a);
+        else if (mmVar->axis[a].tag == kTagWdth) wdthIdx = static_cast<int>(a);
+        else if (mmVar->axis[a].tag == kTagOpsz) opszIdx = static_cast<int>(a);
+    }
+
+    bool matchedNamedStyle = false;
+    bool namedStyleSetWdth = false;
+    bool namedStyleSetOpsz = false;
+
+    std::wstring hintNorm = faceNameHint ? NormalizeVarNameLower(faceNameHint) : std::wstring{};
+    std::wstring hintCollapsed = CollapseSpacesW(hintNorm);
+    std::wstring famAscii;
+    if (face->family_name) {
+        for (const char* p = face->family_name; *p; ++p) {
+            famAscii.push_back(static_cast<wchar_t>(static_cast<unsigned char>(*p)));
+        }
+    }
+    std::wstring famNorm = NormalizeVarNameLower(famAscii);
+    std::wstring sfntFamNorm = NormalizeVarNameLower(ReadSfntNameById(face, 16u)); // Typographic Family
+    if (sfntFamNorm.empty()) sfntFamNorm = NormalizeVarNameLower(ReadSfntNameById(face, 1u));
+
+    auto extractSuffix = [&](const std::wstring& full, const std::wstring& prefix) -> std::wstring {
+        if (prefix.empty() || full.size() <= prefix.size()) return {};
+        if (full.compare(0, prefix.size(), prefix) == 0 && full[prefix.size()] == L' ') {
+            return NormalizeVarNameLower(full.substr(prefix.size() + 1u));
+        }
+        return {};
+    };
+
+    std::wstring suffix = extractSuffix(hintNorm, sfntFamNorm);
+    if (suffix.empty()) suffix = extractSuffix(hintNorm, famNorm);
+    std::wstring suffixCollapsed = CollapseSpacesW(suffix);
+
+    // 1. Match exact OpenType fvar named instance (handles "Bahnschrift Condensed",
+    //    "Bahnschrift SemiCondensed", "Segoe UI Variable Small/Text/Display", "Noto Sans KR Medium", etc.)
+    if (!hintNorm.empty() && mmVar->num_namedstyles > 0 && mmVar->namedstyle) {
+        int bestIdx = -1;
+        int bestScore = 0;
+        float bestWeightDist = 1e9f;
+
+        for (FT_UInt s = 0; s < mmVar->num_namedstyles; ++s) {
+            const FT_Var_Named_Style& ns = mmVar->namedstyle[s];
+            if (!ns.coords) continue;
+            std::wstring styleNorm = NormalizeVarNameLower(ReadSfntNameById(face, ns.strid));
+            if (styleNorm.empty()) continue;
+            std::wstring styleCollapsed = CollapseSpacesW(styleNorm);
+
+            int score = 0;
+            if (!suffix.empty() && (suffix == styleNorm || suffixCollapsed == styleCollapsed)) {
+                score = 1000;
+            } else if ((!sfntFamNorm.empty() && CollapseSpacesW(sfntFamNorm + styleNorm) == hintCollapsed) ||
+                       (!famNorm.empty() && CollapseSpacesW(famNorm + styleNorm) == hintCollapsed)) {
+                score = 950;
+            } else if (!suffix.empty()) {
+                // Check multi-word order-insensitive match (e.g. "condensed bold" vs "bold condensed")
+                auto splitToks = [](const std::wstring& str) {
+                    std::vector<std::wstring> toks;
+                    size_t pos = 0;
+                    while (pos < str.size()) {
+                        size_t sp = str.find(L' ', pos);
+                        if (sp == std::wstring::npos) sp = str.size();
+                        if (sp > pos) toks.push_back(str.substr(pos, sp - pos));
+                        pos = sp + 1u;
+                    }
+                    std::sort(toks.begin(), toks.end());
+                    return toks;
+                };
+                if (splitToks(suffix) == splitToks(styleNorm)) {
+                    score = 850;
+                }
+            }
+
+            if (score > 0) {
+                float wDist = 0.0f;
+                if (wghtIdx >= 0 && effWeight >= 100 && effWeight <= 1000) {
+                    float nsWght = static_cast<float>(ns.coords[wghtIdx]) / 65536.0f;
+                    wDist = std::fabs(nsWght - static_cast<float>(effWeight));
+                }
+                if (score > bestScore || (score == bestScore && wDist < bestWeightDist)) {
+                    bestScore = score;
+                    bestWeightDist = wDist;
+                    bestIdx = static_cast<int>(s);
+                }
+            }
+        }
+
+        if (bestIdx >= 0) {
+            const FT_Var_Named_Style& ns = mmVar->namedstyle[bestIdx];
+            for (FT_UInt a = 0; a < mmVar->num_axis; ++a) {
+                coords[a] = std::clamp(ns.coords[a], mmVar->axis[a].minimum, mmVar->axis[a].maximum);
+            }
+            matchedNamedStyle = true;
+            namedStyleSetWdth = (wdthIdx >= 0);
+            namedStyleSetOpsz = (opszIdx >= 0);
+        }
+    }
+
+    // 2. Keyword fallback for 'wdth' when no named style matched (e.g. "Noto Sans Condensed", "Roboto Narrow")
+    if (wdthIdx >= 0 && !namedStyleSetWdth && !hintCollapsed.empty()) {
+        float inferredWdth = 100.0f;
+        if (TryInferWidthPercentFromFaceName(hintCollapsed, inferredWdth)) {
+            FT_Fixed val = static_cast<FT_Fixed>(std::lround(inferredWdth * 65536.0f));
+            coords[wdthIdx] = std::clamp(val, mmVar->axis[wdthIdx].minimum, mmVar->axis[wdthIdx].maximum);
+        }
+    }
+
+    // 3. Apply explicit GDI weight to 'wght' (e.g. "Bahnschrift Condensed" with lfWeight=700 -> wdth=75, wght=700!)
+    if (wghtIdx >= 0 && effWeight >= 100 && effWeight <= 1000) {
+        FT_Fixed val = static_cast<FT_Fixed>(std::lround(static_cast<float>(effWeight) * 65536.0f));
+        coords[wghtIdx] = std::clamp(val, mmVar->axis[wghtIdx].minimum, mmVar->axis[wghtIdx].maximum);
+    }
+
+    // 4. Optional optical size fallback when a variable font has 'opsz' and no named instance locked it
+    if (opszIdx >= 0 && !namedStyleSetOpsz && !matchedNamedStyle && ppemY >= 6.0f) {
+        // Only hint 'opsz' when explicitly matching a known optical keyword in faceNameHint
+        if (hintCollapsed.find(L"display") != std::wstring::npos) {
+            coords[opszIdx] = mmVar->axis[opszIdx].maximum;
+        } else if (hintCollapsed.find(L"small") != std::wstring::npos ||
+                   hintCollapsed.find(L"caption") != std::wstring::npos) {
+            coords[opszIdx] = mmVar->axis[opszIdx].minimum;
+        }
+    }
+
+    // 5. Honor explicit ENUMLOGFONTEXDVW design vector coordinates when supplied
+    if (explicitDesignCoords && !explicitDesignCoords->empty()) {
+        const size_t nApply = std::min<size_t>(explicitDesignCoords->size(), mmVar->num_axis);
+        for (size_t a = 0; a < nApply; ++a) {
+            FT_Fixed val = static_cast<FT_Fixed>(std::lround((*explicitDesignCoords)[a] * 65536.0f));
+            coords[a] = std::clamp(val, mmVar->axis[a].minimum, mmVar->axis[a].maximum);
+        }
+    }
+
+    FT_Error err = FT_Set_Var_Design_Coordinates(face, mmVar->num_axis, coords.data());
+    FT_Done_MM_Var(m_ftLib, mmVar);
+    return err == 0;
+}
+
 bool MacOSFreeTypeEngine::HasFace(uint64_t faceKey) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_faces.find(faceKey) != m_faces.end();
@@ -864,6 +1124,12 @@ bool MacOSFreeTypeEngine::IsColorFont(uint64_t faceKey) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_faces.find(faceKey);
     return (it != m_faces.end() && it->second && it->second->isColorFont);
+}
+
+bool MacOSFreeTypeEngine::IsVariableFont(uint64_t faceKey) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    return (it != m_faces.end() && it->second && it->second->isVariableFont);
 }
 
 bool MacOSFreeTypeEngine::HasEmbeddedBitmaps(uint64_t faceKey) const {
@@ -1660,6 +1926,41 @@ float MacOSFreeTypeEngine::GetFaceNaturalAvgWidthPixels(uint64_t faceKey, float 
         return static_cast<float>(os2->xAvgCharWidth) * (ppemY / static_cast<float>(face->units_per_EM));
     }
     return ppemY * 0.5f;
+}
+
+bool MacOSFreeTypeEngine::MeasureFaceNaturalAdvances(
+    uint64_t faceKey,
+    float ppemY,
+    const uint32_t* codepoints,
+    size_t count,
+    float* outAdvancesPx)
+{
+    if (!codepoints || !outAdvancesPx || count == 0 || ppemY < 1.0f) return false;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_faces.find(faceKey);
+    if (it == m_faces.end() || !it->second || !it->second->ftFace) return false;
+
+    FT_Face face = it->second->ftFace;
+    FT_F26Dot6 qPpem = static_cast<FT_F26Dot6>(std::lround(ppemY * 64.0f));
+    if (qPpem < 64 || FT_Set_Char_Size(face, qPpem, qPpem, 72, 72) != 0) {
+        return false;
+    }
+
+    bool anyOk = false;
+    const FT_Int32 loadFlags = FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING | FT_LOAD_NO_AUTOHINT;
+    for (size_t i = 0; i < count; ++i) {
+        outAdvancesPx[i] = 0.0f;
+        FT_UInt gid = FT_Get_Char_Index(face, codepoints[i]);
+        if (gid == 0 && face->charmap && face->charmap->encoding == FT_ENCODING_MS_SYMBOL && codepoints[i] <= 0xFFu) {
+            gid = FT_Get_Char_Index(face, 0xF000u + codepoints[i]);
+        }
+        if (gid == 0) continue;
+        if (FT_Load_Glyph(face, gid, loadFlags) == 0 && face->glyph && face->glyph->advance.x > 0) {
+            outAdvancesPx[i] = static_cast<float>(face->glyph->advance.x) / 64.0f;
+            anyOk = true;
+        }
+    }
+    return anyOk;
 }
 
 std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(

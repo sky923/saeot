@@ -414,12 +414,13 @@ static std::atomic<void*> g_protectedStockHfonts[kProtectedStockHfontSlots]{};
 
 static inline size_t StockIdToProtectedSlot(int stockId) noexcept {
     switch (stockId) {
-        case DEFAULT_GUI_FONT:  return 0u;
-        case ANSI_VAR_FONT:     return 1u;
-        case SYSTEM_FONT:       return 2u;
-        case ANSI_FIXED_FONT:   return 3u;
-        case SYSTEM_FIXED_FONT: return 4u;
-        default:                return kProtectedStockHfontSlots;
+        case DEFAULT_GUI_FONT:    return 0u;
+        case ANSI_VAR_FONT:       return 1u;
+        case SYSTEM_FONT:         return 2u;
+        case ANSI_FIXED_FONT:     return 3u;
+        case SYSTEM_FIXED_FONT:   return 4u;
+        case DEVICE_DEFAULT_FONT: return 5u;
+        default:                  return kProtectedStockHfontSlots;
     }
 }
 
@@ -556,6 +557,7 @@ struct CachedGdiFontInfo {
     float    ppemX = 0.0f;
     LONG     lfWidth = 0;
     LONG     lfWeight = 0;
+    LONG     tmAveCharWidth = 0;
     BYTE     lfItalic = 0;
     BYTE     charset = DEFAULT_CHARSET;
     uint32_t synthFlags = 0;
@@ -675,7 +677,18 @@ static void RecordSubHfontPolicy(
     }
     std::lock_guard<std::mutex> lock(g_subHfontPolicyMutex);
     if (g_subHfontPolicies.size() >= 1024u) {
-        g_subHfontPolicies.clear();
+        // Reclaim destroyed or stale-generation HFONTs first so live dialog/UI fonts retain their
+        // GetTextFaceAliasW original requested face name in long-running processes like explorer.exe!
+        for (auto it = g_subHfontPolicies.begin(); it != g_subHfontPolicies.end(); ) {
+            if (it->second.gen != gen || GetObjectType(it->first) != OBJ_FONT) {
+                it = g_subHfontPolicies.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (g_subHfontPolicies.size() >= 2048u) {
+            g_subHfontPolicies.clear();
+        }
     }
     g_subHfontPolicies[hf] = std::move(entry);
 }
@@ -1347,6 +1360,7 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
             it->second.lfHash == lfHash &&
             it->second.lfWidth == lf.lfWidth &&
             it->second.lfWeight == lf.lfWeight &&
+            it->second.tmAveCharWidth == outTm.tmAveCharWidth &&
             it->second.lfItalic == lf.lfItalic &&
             it->second.isRasterFont == isRasterFont &&
             std::fabs(it->second.ppem - ppem) < 0.01f) {
@@ -1364,6 +1378,7 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     info.lfHash = lfHash;
     info.lfWidth = lf.lfWidth;
     info.lfWeight = lf.lfWeight;
+    info.tmAveCharWidth = outTm.tmAveCharWidth;
     info.lfItalic = lf.lfItalic;
     info.charset = (lf.lfCharSet != DEFAULT_CHARSET && lf.lfCharSet != ANSI_CHARSET && lf.lfCharSet != OEM_CHARSET)
         ? lf.lfCharSet
@@ -1438,7 +1453,16 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
     const bool hasGdiHead = (nativeGetFontData(hdc, kTagHead, 0, gdiHead, sizeof(gdiHead)) == sizeof(gdiHead));
 
     const LONG effWeight = (outTm.tmWeight > 0) ? outTm.tmWeight : lf.lfWeight;
-    uint64_t metaSalt = ComputeFontKeyHash(effectiveFaceName, wcslen(effectiveFaceName) * sizeof(wchar_t),
+    // Choose the most specific face name hint for OpenType Variable Font fvar named-instance matching
+    // (e.g. "Bahnschrift Condensed", "Bahnschrift SemiCondensed", "Segoe UI Variable Display").
+    const wchar_t* varFaceHint = effectiveFaceName;
+    const size_t effFaceLen = wcslen(effectiveFaceName);
+    const size_t lfFaceLen  = wcsnlen(lf.lfFaceName, LF_FACESIZE);
+    if (lfFaceLen > effFaceLen && effFaceLen > 0 && _wcsnicmp(lf.lfFaceName, effectiveFaceName, effFaceLen) == 0) {
+        varFaceHint = lf.lfFaceName;
+    }
+
+    uint64_t metaSalt = ComputeFontKeyHash(varFaceHint, wcslen(varFaceHint) * sizeof(wchar_t),
         (wantBold ? 1ULL : 0ULL) | (wantItalic ? 2ULL : 0ULL) | (static_cast<uint64_t>(effWeight) << 16));
     if (hasGdiHead) {
         metaSalt = ComputeFontKeyHash(gdiHead, sizeof(gdiHead), metaSalt);
@@ -1481,12 +1505,7 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
             if (engine.RegisterOrGetFaceFromMemory(
                     faceKey, aug->bytes.data(), aug->bytes.size(), aug->matchedFaceIndex,
                     effectiveFaceName, wantBold, wantItalic, nullptr)) {
-                if (effWeight >= 100 && effWeight <= 1000) {
-                    constexpr uint32_t kWghtTagBE =
-                        (static_cast<uint32_t>('w') << 24) | (static_cast<uint32_t>('g') << 16) |
-                        (static_cast<uint32_t>('h') << 8)  | static_cast<uint32_t>('t');
-                    engine.ApplyVariableFontAxes(faceKey, { { kWghtTagBE, static_cast<float>(effWeight) } });
-                }
+                engine.ApplyVariableFontAxesForGdi(faceKey, varFaceHint, effWeight, ppem);
                 resolvedFaceKey       = faceKey;
                 info.origGlyphCount   = aug->origGlyphCount;
                 info.augGlyphCount    = aug->augGlyphCount;
@@ -1514,14 +1533,9 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
                         faceKey, fontBytes.data(), fontBytes.size(), faceIdx,
                         effectiveFaceName, wantBold, wantItalic,
                         hasGdiHead ? gdiHead : nullptr)) {
-                    // Apply OpenType Variable Font 'wght' axis when present (e.g. Cascadia Mono Light/Bold,
-                    // Segoe UI Variable, Bahnschrift). Fast no-op on non-variable static fonts!
-                    if (effWeight >= 100 && effWeight <= 1000) {
-                        constexpr uint32_t kWghtTagBE =
-                            (static_cast<uint32_t>('w') << 24) | (static_cast<uint32_t>('g') << 16) |
-                            (static_cast<uint32_t>('h') << 8)  | static_cast<uint32_t>('t');
-                        engine.ApplyVariableFontAxes(faceKey, { { kWghtTagBE, static_cast<float>(effWeight) } });
-                    }
+                    // Apply OpenType Variable Font named instance axes (wdth/wght/opsz — e.g. Bahnschrift
+                    // Condensed/SemiCondensed, Segoe UI Variable, Noto Sans KR Medium). Fast O(1) no-op on static fonts!
+                    engine.ApplyVariableFontAxesForGdi(faceKey, varFaceHint, effWeight, ppem);
                     resolvedFaceKey = faceKey;
                 } else {
                     LogRenderFailure(DiagLevel::Warn, L"GDI", L"gdi_font_register_failed", L"ResolveGdiFont",
@@ -1535,10 +1549,74 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
 
     if (resolvedFaceKey != 0) {
         bool aspectOk = true;
-        if (lf.lfWidth != 0) {
+        // Ground-truth horizontal aspect calibration against live Windows GDI advances:
+        // Never estimate horizontal scaling solely from lfWidth / OS/2.xAvgCharWidth (which diverges
+        // wildly on CJK fonts like Noto Sans KR 0.944em, positive cell lfHeight, and Variable Fonts)!
+        const bool needAspectCheck = (lf.lfWidth != 0) || engine.IsVariableFont(resolvedFaceKey);
+        if (needAspectCheck && !info.isSymbolCharset) {
+            static constexpr uint32_t kAsciiSamples[] = { 'H', 'O', 'M', 'n', 'a', 'g', '0', '8' };
+            static constexpr uint32_t kCjkSamples[]   = { 0xAC00u, 0xB098u, 0x4E2Du, 0x65E5u, 0x3042u };
+
+            const bool isSynthBold = (wantBold && outTm.tmWeight < FW_SEMIBOLD);
+            const int boldPad = (outTm.tmOverhang > 0) ? static_cast<int>(outTm.tmOverhang) : (isSynthBold ? 1 : 0);
+
+            auto measureGdiToFtRatio = [&](const uint32_t* cps, size_t cnt, float& outRatio, size_t& outMatched) -> bool {
+                float ftAdvs[8]{};
+                if (!engine.MeasureFaceNaturalAdvances(resolvedFaceKey, ppem, cps, cnt, ftAdvs)) {
+                    return false;
+                }
+                float sumGdi = 0.0f;
+                float sumFt  = 0.0f;
+                size_t matched = 0;
+                for (size_t k = 0; k < cnt; ++k) {
+                    if (ftAdvs[k] <= 0.5f) continue;
+                    INT gdiW = 0;
+                    if (GetCharWidth32W(hdc, cps[k], cps[k], &gdiW) && gdiW > 0) {
+                        const float adjGdi = static_cast<float>(std::max<int>(1, gdiW - boldPad));
+                        sumGdi += adjGdi;
+                        sumFt  += ftAdvs[k];
+                        ++matched;
+                    }
+                }
+                outMatched = matched;
+                if (matched >= 2u && sumFt > 2.0f) {
+                    outRatio = sumGdi / sumFt;
+                    return true;
+                }
+                return false;
+            };
+
+            float ratio = 1.0f;
+            size_t matched = 0;
+            bool measured = measureGdiToFtRatio(kAsciiSamples, std::size(kAsciiSamples), ratio, matched);
+            if (!measured || matched < 3u) {
+                float cjkRatio = 1.0f;
+                size_t cjkMatched = 0;
+                if (measureGdiToFtRatio(kCjkSamples, std::size(kCjkSamples), cjkRatio, cjkMatched) && cjkMatched > matched) {
+                    ratio = cjkRatio;
+                    measured = true;
+                }
+            }
+            if (!measured && lf.lfWidth != 0) {
+                float natAvg = engine.GetFaceNaturalAvgWidthPixels(resolvedFaceKey, ppem);
+                ratio = (natAvg > 0.5f) ? (static_cast<float>(std::abs(lf.lfWidth)) / natAvg) : 1.0f;
+                measured = true;
+            }
+            if (measured) {
+                if (std::fabs(ratio - 1.0f) <= 0.035f) {
+                    info.ppemX = ppem;
+                } else if (ratio >= 0.35f && ratio <= 2.75f) {
+                    info.ppemX = ppem * ratio;
+                } else if (lf.lfWidth != 0) {
+                    aspectOk = false;
+                }
+            }
+        } else if (lf.lfWidth != 0) {
             float natAvg = engine.GetFaceNaturalAvgWidthPixels(resolvedFaceKey, ppem);
             float ratio = (natAvg > 0.5f) ? (static_cast<float>(std::abs(lf.lfWidth)) / natAvg) : 1.0f;
-            if (ratio >= 0.40f && ratio <= 2.50f) {
+            if (std::fabs(ratio - 1.0f) <= 0.035f) {
+                info.ppemX = ppem;
+            } else if (ratio >= 0.35f && ratio <= 2.75f) {
                 info.ppemX = ppem * ratio;
             } else {
                 aspectOk = false;
@@ -1952,6 +2030,10 @@ static bool RenderGdiTextCore_Impl(
     float penY = 0.0f;
     uint32_t prevGidx = 0;
     uint64_t prevFace = fontInfo.faceKey;
+    const int rawCharExtra = (!lpDx) ? GetTextCharacterExtra(hdc) : 0;
+    const float charExtraPx = (!lpDx && rawCharExtra != 0 && rawCharExtra != static_cast<int>(0x80000000u))
+        ? (static_cast<float>(rawCharExtra) * scaleX)
+        : 0.0f;
 
     // Detect OpenType GPOS composite multi-glyph color emoji clusters (e.g. Segoe UI Emoji
     // family 👨‍👩‍👧‍👦 [adv=11,9,0,0 du=+3,0,-17,-9], couple 👩‍❤️‍👨 [adv=0,0,22], handshake 🫱🏻‍🫲🏿 [adv=0,22]).
@@ -2373,6 +2455,7 @@ static bool RenderGdiTextCore_Impl(
                         } else {
                             penX += static_cast<float>(std::max<LONG>(1, tm.tmAveCharWidth));
                         }
+                        penX += charExtraPx;
                     }
                     prevGidx = 0;
                     prevFace = 0;
@@ -2603,7 +2686,7 @@ static bool RenderGdiTextCore_Impl(
                 }
             }
         } else if (cg) {
-            penX += static_cast<float>(cg->advanceX26_6) / 64.0f;
+            penX += static_cast<float>(cg->advanceX26_6) / 64.0f + charExtraPx;
         }
 
         if (consumedSurrogate) {
@@ -5507,17 +5590,22 @@ static DWORD WINAPI Hook_GetGlyphIndicesW_Gdi(HDC hdc, LPCWSTR lpstr, int c, LPW
 static inline bool TryResolveGdiFontSubWithPolicy(
     const wchar_t* faceName, BYTE charSet, BYTE pitchAndFamily,
     std::wstring& outTarget, RuntimeFontSubPolicy& outPolicy, LONG& outGen,
-    bool allowUniscribeBypass = false)
+    bool allowUniscribeBypass = false,
+    bool* outConsumedUniscribeBypass = nullptr)
 {
     outTarget.clear();
     outPolicy = RuntimeFontSubPolicy{};
     outGen = -999999;
+    if (outConsumedUniscribeBypass) *outConsumedUniscribeBypass = false;
     if (!faceName || faceName[0] == L'\0' || faceName[0] == L'@') return false;
     if (charSet == SYMBOL_CHARSET || charSet == OEM_CHARSET) return false;
     auto& state = GetHookState();
     if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return false;
     const LONG gen = state.GetCurrentGeneration();
-    if (allowUniscribeBypass && ConsumeUniscribeFallbackCreateFontBypass(gen)) return false;
+    if (allowUniscribeBypass && ConsumeUniscribeFallbackCreateFontBypass(gen)) {
+        if (outConsumedUniscribeBypass) *outConsumedUniscribeBypass = true;
+        return false;
+    }
     LastErrorGuard leGuard;
     ReentrancyGuard guard;
     if (!HasActiveRuntimeFontSubstitution(gen)) return false;
@@ -5530,24 +5618,47 @@ static inline bool TryResolveGdiFontSubWithPolicy(
     return false;
 }
 
+static inline bool ShouldClearGdiLogFontWidth(
+    const wchar_t* faceName,
+    BYTE charSet,
+    LONG lfWidth,
+    bool consumedUniscribeBypass) noexcept
+{
+    if (lfWidth == 0) return false;
+    if (charSet == SYMBOL_CHARSET) return false;
+    if (IsConhostHookProcess()) return false;
+    if (consumedUniscribeBypass) return true;
+    auto& state = GetHookState();
+    if (!state.IsGdiActive() || IsCurrentProcessWpfRuntime()) return false;
+    const LONG gen = state.GetCurrentGeneration();
+    LastErrorGuard leGuard;
+    ReentrancyGuard guard;
+    return ShouldSanitizeLogFontWidthForRuntimeSub(faceName, gen);
+}
+
 static HFONT WINAPI Dispatch_CreateFontIndirectW(FnCreateFontIndirectW origFn, const LOGFONTW* lplf) {
     if (!ReentrancyGuard::IsInsideHook() && lplf) {
         std::wstring target;
         RuntimeFontSubPolicy policy{};
         LONG gen = -999999;
-        if (TryResolveGdiFontSubWithPolicy(lplf->lfFaceName, lplf->lfCharSet, lplf->lfPitchAndFamily, target, policy, gen, true)) {
+        bool consumedBypass = false;
+        if (TryResolveGdiFontSubWithPolicy(lplf->lfFaceName, lplf->lfCharSet, lplf->lfPitchAndFamily, target, policy, gen, true, &consumedBypass)) {
             LOGFONTW sub = *lplf;
             wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
             // Never carry font A's lfWidth onto substituted font B: GDI scales width by lfWidth / OS2.xAvgCharWidth,
             // so e.g. Malgun Gothic (0.46em) -> Noto Sans KR (0.94em) would squish glyphs to ~50% width!
-            if (sub.lfHeight != 0 && sub.lfWidth != 0) {
-                sub.lfWidth = 0;
-            }
+            sub.lfWidth   = 0;
             sub.lfCharSet = DEFAULT_CHARSET;
             ReentrancyGuard guard;
             HFONT hf = origFn(&sub);
             if (hf) RecordSubHfontPolicy(hf, gen, lplf->lfFaceName, policy);
             return hf;
+        }
+        if (ShouldClearGdiLogFontWidth(lplf->lfFaceName, lplf->lfCharSet, lplf->lfWidth, consumedBypass)) {
+            LOGFONTW clean = *lplf;
+            clean.lfWidth = 0;
+            ReentrancyGuard guard;
+            return origFn(&clean);
         }
         ReentrancyGuard guard;
         return origFn(lplf);
@@ -5569,18 +5680,24 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExW(FnCreateFontIndirectExW origF
         std::wstring target;
         RuntimeFontSubPolicy policy{};
         LONG gen = -999999;
-        if (TryResolveGdiFontSubWithPolicy(lf.lfFaceName, lf.lfCharSet, lf.lfPitchAndFamily, target, policy, gen, true)) {
+        bool consumedBypass = false;
+        if (TryResolveGdiFontSubWithPolicy(lf.lfFaceName, lf.lfCharSet, lf.lfPitchAndFamily, target, policy, gen, true, &consumedBypass)) {
             ENUMLOGFONTEXDVW sub = *penumlfex;
             wcsncpy_s(sub.elfEnumLogfontEx.elfLogFont.lfFaceName, target.c_str(), _TRUNCATE);
-            if (sub.elfEnumLogfontEx.elfLogFont.lfHeight != 0 && sub.elfEnumLogfontEx.elfLogFont.lfWidth != 0) {
-                sub.elfEnumLogfontEx.elfLogFont.lfWidth = 0;
-            }
+            sub.elfEnumLogfontEx.elfLogFont.lfWidth   = 0;
             sub.elfEnumLogfontEx.elfLogFont.lfCharSet = DEFAULT_CHARSET;
+            sub.elfDesignVector.dvNumAxes             = 0;
             wcsncpy_s(sub.elfEnumLogfontEx.elfFullName, target.c_str(), _TRUNCATE);
             ReentrancyGuard guard;
             HFONT hf = origFn(&sub);
             if (hf) RecordSubHfontPolicy(hf, gen, lf.lfFaceName, policy);
             return hf;
+        }
+        if (ShouldClearGdiLogFontWidth(lf.lfFaceName, lf.lfCharSet, lf.lfWidth, consumedBypass)) {
+            ENUMLOGFONTEXDVW clean = *penumlfex;
+            clean.elfEnumLogfontEx.elfLogFont.lfWidth = 0;
+            ReentrancyGuard guard;
+            return origFn(&clean);
         }
         ReentrancyGuard guard;
         return origFn(penumlfex);
@@ -5599,38 +5716,44 @@ static HFONT WINAPI Hook_CreateFontIndirectExW_Gdi(const ENUMLOGFONTEXDVW* penum
 static HFONT WINAPI Dispatch_CreateFontIndirectExA(FnCreateFontIndirectExA origFn, const ENUMLOGFONTEXDVA* penumlfex) {
     if (!ReentrancyGuard::IsInsideHook() && penumlfex) {
         const LOGFONTA& lf = penumlfex->elfEnumLogfontEx.elfLogFont;
-        if (lf.lfFaceName[0] != '\0' && lf.lfCharSet != SYMBOL_CHARSET && lf.lfCharSet != OEM_CHARSET) {
-            wchar_t wFace[LF_FACESIZE]{};
-            if (MultiByteToWideChar(CP_ACP, 0, lf.lfFaceName, -1, wFace, LF_FACESIZE) > 0) {
-                std::wstring target;
-                RuntimeFontSubPolicy policy{};
-                LONG gen = -999999;
-                if (TryResolveGdiFontSubWithPolicy(wFace, lf.lfCharSet, lf.lfPitchAndFamily, target, policy, gen)) {
-                    FnCreateFontIndirectW createW = g_origCreateFontIndirectW_Full
-                        ? g_origCreateFontIndirectW_Full : g_origCreateFontIndirectW_Gdi;
-                    if (createW) {
-                        LOGFONTW sub{};
-                        sub.lfHeight         = lf.lfHeight;
-                        sub.lfWidth          = (lf.lfHeight != 0) ? 0 : lf.lfWidth;
-                        sub.lfEscapement     = lf.lfEscapement;
-                        sub.lfOrientation    = lf.lfOrientation;
-                        sub.lfWeight         = lf.lfWeight;
-                        sub.lfItalic         = lf.lfItalic;
-                        sub.lfUnderline      = lf.lfUnderline;
-                        sub.lfStrikeOut      = lf.lfStrikeOut;
-                        sub.lfCharSet        = DEFAULT_CHARSET;
-                        sub.lfOutPrecision   = lf.lfOutPrecision;
-                        sub.lfClipPrecision  = lf.lfClipPrecision;
-                        sub.lfQuality        = lf.lfQuality;
-                        sub.lfPitchAndFamily = lf.lfPitchAndFamily;
-                        wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
-                        ReentrancyGuard guard;
-                        HFONT hf = createW(&sub);
-                        if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy);
-                        return hf;
-                    }
+        wchar_t wFace[LF_FACESIZE]{};
+        const bool hasFace = (lf.lfFaceName[0] != '\0' &&
+                              MultiByteToWideChar(CP_ACP, 0, lf.lfFaceName, -1, wFace, LF_FACESIZE) > 0);
+        if (hasFace && lf.lfCharSet != SYMBOL_CHARSET && lf.lfCharSet != OEM_CHARSET) {
+            std::wstring target;
+            RuntimeFontSubPolicy policy{};
+            LONG gen = -999999;
+            if (TryResolveGdiFontSubWithPolicy(wFace, lf.lfCharSet, lf.lfPitchAndFamily, target, policy, gen)) {
+                FnCreateFontIndirectW createW = g_origCreateFontIndirectW_Full
+                    ? g_origCreateFontIndirectW_Full : g_origCreateFontIndirectW_Gdi;
+                if (createW) {
+                    LOGFONTW sub{};
+                    sub.lfHeight         = lf.lfHeight;
+                    sub.lfWidth          = 0;
+                    sub.lfEscapement     = lf.lfEscapement;
+                    sub.lfOrientation    = lf.lfOrientation;
+                    sub.lfWeight         = lf.lfWeight;
+                    sub.lfItalic         = lf.lfItalic;
+                    sub.lfUnderline      = lf.lfUnderline;
+                    sub.lfStrikeOut      = lf.lfStrikeOut;
+                    sub.lfCharSet        = DEFAULT_CHARSET;
+                    sub.lfOutPrecision   = lf.lfOutPrecision;
+                    sub.lfClipPrecision  = lf.lfClipPrecision;
+                    sub.lfQuality        = lf.lfQuality;
+                    sub.lfPitchAndFamily = lf.lfPitchAndFamily;
+                    wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
+                    ReentrancyGuard guard;
+                    HFONT hf = createW(&sub);
+                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy);
+                    return hf;
                 }
             }
+        }
+        if (ShouldClearGdiLogFontWidth(hasFace ? wFace : L"", lf.lfCharSet, lf.lfWidth, false)) {
+            ENUMLOGFONTEXDVA clean = *penumlfex;
+            clean.elfEnumLogfontEx.elfLogFont.lfWidth = 0;
+            ReentrancyGuard guard;
+            return origFn(&clean);
         }
         ReentrancyGuard guard;
         return origFn(penumlfex);
@@ -5648,7 +5771,7 @@ static HFONT WINAPI Hook_CreateFontIndirectExA_Gdi(const ENUMLOGFONTEXDVA* penum
 
 static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
     // Only intercept legacy Win32 UI font stock objects (never brushes/pens/palettes or OEM_FIXED_FONT raster!)
-    const bool isGuiVarFont = (i == DEFAULT_GUI_FONT || i == ANSI_VAR_FONT || i == SYSTEM_FONT);
+    const bool isGuiVarFont = (i == DEFAULT_GUI_FONT || i == ANSI_VAR_FONT || i == SYSTEM_FONT || i == DEVICE_DEFAULT_FONT);
     const bool isFixedFont  = (i == ANSI_FIXED_FONT || i == SYSTEM_FIXED_FONT);
     if ((!isGuiVarFont && !isFixedFont) || ReentrancyGuard::IsInsideHook()) {
         return origFn(i);
@@ -5679,7 +5802,8 @@ static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
             !stockPolicy.targetFont.empty()) {
             target = stockPolicy.targetFont;
         } else {
-            const WinUiFontComponent comp = (i == SYSTEM_FONT) ? WinUiFontComponent::SystemUi : WinUiFontComponent::Message;
+            const WinUiFontComponent comp = (i == SYSTEM_FONT || i == DEVICE_DEFAULT_FONT)
+                ? WinUiFontComponent::SystemUi : WinUiFontComponent::Message;
             if (ResolveRuntimeWinUiComponentFontWithPolicy(comp, origFace.c_str(), gen, stockPolicy) &&
                 !stockPolicy.targetFont.empty()) {
                 target = stockPolicy.targetFont;
@@ -5836,21 +5960,23 @@ static HFONT WINAPI Dispatch_CreateFontW(
     DWORD iOutPrecision, DWORD iClipPrecision, DWORD iQuality, DWORD iPitchAndFamily,
     LPCWSTR pszFaceName)
 {
-    if (!ReentrancyGuard::IsInsideHook() && pszFaceName) {
+    if (!ReentrancyGuard::IsInsideHook()) {
         std::wstring target;
         RuntimeFontSubPolicy policy{};
         LONG gen = -999999;
-        if (TryResolveGdiFontSubWithPolicy(pszFaceName, static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily), target, policy, gen)) {
+        bool consumedBypass = false;
+        if (pszFaceName &&
+            TryResolveGdiFontSubWithPolicy(pszFaceName, static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily), target, policy, gen, false, &consumedBypass)) {
             ReentrancyGuard guard;
-            const int subWidth = (cHeight != 0) ? 0 : cWidth;
-            HFONT hf = origFn(cHeight, subWidth, cEscapement, cOrientation, cWeight,
+            HFONT hf = origFn(cHeight, 0, cEscapement, cOrientation, cWeight,
                               bItalic, bUnderline, bStrikeOut, DEFAULT_CHARSET,
                               iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
             if (hf) RecordSubHfontPolicy(hf, gen, pszFaceName, policy);
             return hf;
         }
+        const int effWidth = ShouldClearGdiLogFontWidth(pszFaceName, static_cast<BYTE>(iCharSet), cWidth, consumedBypass) ? 0 : cWidth;
         ReentrancyGuard guard;
-        return origFn(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+        return origFn(cHeight, effWidth, cEscapement, cOrientation, cWeight,
                       bItalic, bUnderline, bStrikeOut, iCharSet,
                       iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, pszFaceName);
     }
@@ -5872,9 +5998,11 @@ static HFONT WINAPI Hook_CreateFontW_Gdi(
 }
 
 static HFONT WINAPI Dispatch_CreateFontIndirectA(FnCreateFontIndirectA origFn, const LOGFONTA* lplf) {
-    if (!ReentrancyGuard::IsInsideHook() && lplf && lplf->lfFaceName[0] != '\0' && lplf->lfCharSet != SYMBOL_CHARSET) {
+    if (!ReentrancyGuard::IsInsideHook() && lplf) {
         wchar_t wFace[LF_FACESIZE]{};
-        if (MultiByteToWideChar(CP_ACP, 0, lplf->lfFaceName, -1, wFace, LF_FACESIZE) > 0) {
+        const bool hasFace = (lplf->lfFaceName[0] != '\0' &&
+                              MultiByteToWideChar(CP_ACP, 0, lplf->lfFaceName, -1, wFace, LF_FACESIZE) > 0);
+        if (hasFace && lplf->lfCharSet != SYMBOL_CHARSET) {
             std::wstring target;
             RuntimeFontSubPolicy policy{};
             LONG gen = -999999;
@@ -5884,7 +6012,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectA(FnCreateFontIndirectA origFn, c
                 if (createW) {
                     LOGFONTW sub{};
                     sub.lfHeight         = lplf->lfHeight;
-                    sub.lfWidth          = (lplf->lfHeight != 0) ? 0 : lplf->lfWidth;
+                    sub.lfWidth          = 0;
                     sub.lfEscapement     = lplf->lfEscapement;
                     sub.lfOrientation    = lplf->lfOrientation;
                     sub.lfWeight         = lplf->lfWeight;
@@ -5903,6 +6031,12 @@ static HFONT WINAPI Dispatch_CreateFontIndirectA(FnCreateFontIndirectA origFn, c
                     return hf;
                 }
             }
+        }
+        if (ShouldClearGdiLogFontWidth(hasFace ? wFace : L"", lplf->lfCharSet, lplf->lfWidth, false)) {
+            LOGFONTA clean = *lplf;
+            clean.lfWidth = 0;
+            ReentrancyGuard guard;
+            return origFn(&clean);
         }
         ReentrancyGuard guard;
         return origFn(lplf);
@@ -5925,9 +6059,11 @@ static HFONT WINAPI Dispatch_CreateFontA(
     DWORD iOutPrecision, DWORD iClipPrecision, DWORD iQuality, DWORD iPitchAndFamily,
     LPCSTR pszFaceName)
 {
-    if (!ReentrancyGuard::IsInsideHook() && pszFaceName && pszFaceName[0] != '\0' && iCharSet != SYMBOL_CHARSET) {
+    if (!ReentrancyGuard::IsInsideHook()) {
         wchar_t wFace[LF_FACESIZE]{};
-        if (MultiByteToWideChar(CP_ACP, 0, pszFaceName, -1, wFace, LF_FACESIZE) > 0) {
+        const bool hasFace = (pszFaceName && pszFaceName[0] != '\0' &&
+                              MultiByteToWideChar(CP_ACP, 0, pszFaceName, -1, wFace, LF_FACESIZE) > 0);
+        if (hasFace && iCharSet != SYMBOL_CHARSET) {
             std::wstring target;
             RuntimeFontSubPolicy policy{};
             LONG gen = -999999;
@@ -5935,8 +6071,7 @@ static HFONT WINAPI Dispatch_CreateFontA(
                 FnCreateFontW createW = g_origCreateFontW_Full ? g_origCreateFontW_Full : g_origCreateFontW_Gdi;
                 if (createW) {
                     ReentrancyGuard guard;
-                    const int subWidth = (cHeight != 0) ? 0 : cWidth;
-                    HFONT hf = createW(cHeight, subWidth, cEscapement, cOrientation, cWeight,
+                    HFONT hf = createW(cHeight, 0, cEscapement, cOrientation, cWeight,
                                        bItalic, bUnderline, bStrikeOut, DEFAULT_CHARSET,
                                        iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
                     if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy);
@@ -5944,8 +6079,9 @@ static HFONT WINAPI Dispatch_CreateFontA(
                 }
             }
         }
+        const int effWidth = ShouldClearGdiLogFontWidth(hasFace ? wFace : L"", static_cast<BYTE>(iCharSet), cWidth, false) ? 0 : cWidth;
         ReentrancyGuard guard;
-        return origFn(cHeight, cWidth, cEscapement, cOrientation, cWeight,
+        return origFn(cHeight, effWidth, cEscapement, cOrientation, cWeight,
                       bItalic, bUnderline, bStrikeOut, iCharSet,
                       iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, pszFaceName);
     }
@@ -5983,7 +6119,12 @@ static bool PatchLogFontWForWinUiComponent(LOGFONTW& lf, WinUiFontComponent comp
     if (ResolveRuntimeWinUiComponentFont(comp, origFace.c_str(), gen, target) &&
         !target.empty() && target.size() < LF_FACESIZE) {
         wcsncpy_s(lf.lfFaceName, target.c_str(), _TRUNCATE);
+        lf.lfWidth   = 0;
         lf.lfCharSet = DEFAULT_CHARSET;
+        return true;
+    }
+    if (lf.lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
+        lf.lfWidth = 0;
         return true;
     }
     return false;
@@ -6002,9 +6143,14 @@ static bool PatchLogFontAForWinUiComponent(LOGFONTA& lf, WinUiFontComponent comp
         int alen = WideCharToMultiByte(CP_ACP, 0, target.c_str(), -1, ansiBuf, LF_FACESIZE, nullptr, nullptr);
         if (alen > 1) {
             strncpy_s(lf.lfFaceName, ansiBuf, _TRUNCATE);
+            lf.lfWidth   = 0;
             lf.lfCharSet = DEFAULT_CHARSET;
             return true;
         }
+    }
+    if (lf.lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
+        lf.lfWidth = 0;
+        return true;
     }
     return false;
 }
@@ -6144,7 +6290,10 @@ static HRESULT WINAPI Hook_GetThemeFont(HANDLE hTheme, HDC hdc, int iPartId, int
                     if (ResolveRuntimeFontSubstitution(origFace.c_str(), pFont->lfPitchAndFamily, gen, target) &&
                         !target.empty() && target.size() < LF_FACESIZE) {
                         wcsncpy_s(pFont->lfFaceName, target.c_str(), _TRUNCATE);
+                        pFont->lfWidth   = 0;
                         pFont->lfCharSet = DEFAULT_CHARSET;
+                    } else if (pFont->lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
+                        pFont->lfWidth = 0;
                     }
                 }
             }

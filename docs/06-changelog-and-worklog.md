@@ -2272,3 +2272,21 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 / x86 Release CMake + WinUI 3 (`SaeotWinUI.vcxproj`) 빌드** | 오류 없이 `saeot_hook64.dll` · `saeot_hook32.dll` · `saeot_tray.exe` 전체 타겟 빌드 완료 |
 | **자동화 테스트 스위트 (`saeot_tests.exe`) & 실시간 E2E 승격 검증** | **182/182 PASS, 0 FAILED** + 실시간 `DPI_AWARENESS_UNAWARE` GUI 앱(`144 DPI / 150%`) 자동 `UNAWARE_GDISCALED` 승격 및 `rgbFringe=0` 150% 물리 DPI FreeType 렌더링 확인 |
+
+---
+
+## 101. v2.3.8 폰트 가로 스케일 축소·확대 왜곡 전면 차단 (`2026-12-25`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **GDI `ppemX` 실측 보정 & Variable Font `'wdth'`/`'opsz'` 축 지원** | `ResolveGdiFont`의 부정확한 `lfWidth / OS/2.xAvgCharWidth` 추정식을 폐기하고, `MeasureFaceNaturalAdvances()`(현재 활성 가변 축 반영 등방성 FreeType 전진폭) 대비 실제 `GetCharWidth32W` GDI 전진폭 합 비율로 실측 보정(`±3.5%` 이내는 정확히 `1.0x` 스냅, `tmAveCharWidth`·named instance 키 분리). `ApplyVariableFontAxesForGdi()`로 `FT_Get_MM_Var` named instance(`Bahnschrift Condensed`/`SemiCondensed`, `Segoe UI Variable Small/Display`, `Noto Sans KR Medium` 등)와 폭 키워드·`ENUMLOGFONTEXDVW` 축을 GDI 및 타이틀바 캡션 폰트에 적용 | `src/engine/macos_freetype_engine.h`, `src/engine/macos_freetype_engine.cpp`, `src/hook/gdi_hook.cpp`, `src/hook/titlebar_hook.cpp` |
+| **전 `LOGFONT` 경로 `lfWidth = 0` 정규화 & 양방향(축소/확대) 피드백 루프 차단** | `ShouldSanitizeLogFontWidthForRuntimeSub()` 추가 — 폰트 교체 활성 시 이미 교체된 타깃 폰트·영역별 보조(companion) 폰트·빈 폰트명(`""`)·Windows 레거시/`HKLM\FontSubstitutes` UI 폰트의 비정상 `lfWidth`(예: `Noto Sans KR` `0.944em` ↔ `Malgun Gothic` `0.463em` 간 50% 축소·200% 확대 루프)를 `CreateFontIndirectW/A/ExW/ExA`(교체 시 `lfHeight==0` 및 `elfDesignVector.dvNumAxes=0` 포함), `CreateFontW/A`, `GetStockObject(DEVICE_DEFAULT_FONT)`, `PatchLogFontW/AForWinUiComponent`, `Hook_GetThemeFont`, `TagGdiInteropCreateFontFromLogFont`, `GdipCreateFontFromLogfontW/A`, `GetNativeCaptionFontMetrics`, `WindowMetrics` 동기화까지 일괄 차단 (`conhost.exe` 및 `SYMBOL_CHARSET` 보호) | `src/common/saeot_font_sub.h`, `src/common/saeot_font_sub.cpp`, `src/common/saeot_safety.cpp`, `src/hook/gdi_hook.cpp`, `src/hook/dwrite_hook.cpp`, `src/hook/d2d_gdiplus_hook.cpp`, `src/hook/titlebar_hook.cpp` |
+| **GDI+ `PageScale`/DPI 가드 · `GetTextFaceAliasW` 보호 · `GetTextCharacterExtra`** | `TryDrawGdiPlusTextViaMacOS`에 `GdipGetPageScale != 1.0`, 비대칭 DPI(`DpiX != DpiY`), HDC DPI 불일치 안전 폴백 추가. `g_subHfontPolicies` 1024개 도달 시 해제된 핸들(`GetObjectType != OBJ_FONT`)만 우선 회수해 장기 실행 프로세스(`explorer.exe`)의 `GetTextFaceAliasW` 원복 방지. `lpDx == nullptr` 경로 `GetTextCharacterExtra` 자간 보정 반영 | `src/hook/d2d_gdiplus_hook.cpp`, `src/hook/gdi_hook.cpp` |
+| **자동화 회귀 테스트 추가** | 타깃/보조/빈 이름/높이 0/`ExW`/`CreateFontW`/`DEVICE_DEFAULT_FONT` `lfWidth = 0` 정규화(`SYMBOL_CHARSET` 제외), `Malgun Gothic (h=-16, w=7)` `1.0x` 픽셀 일치 스냅, `Bahnschrift Condensed` vs `SemiCondensed` vs `Regular` `'wdth'` 축 엔진·실시간 GDI 렌더링 회귀 테스트 추가 | `tests/saeot_tests.cpp` |
+
+### 101.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 Release 빌드 & `saeot_hook64.dll` 임포트 무결성** | `saeot_hook64.dll`, `saeot_cli.exe`, `saeot_svc.exe`, `saeot_setup.exe`, `saeot_tests.exe` 빌드 완료 · 6개 순수 시스템 임포트(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`, `ole32`) 유지 |
+| **자동화 테스트 스위트 (`saeot_tests.exe`)** | **184/184 PASS, 0 FAILED** (신규 가로 스케일 가드 및 가변 폰트 `'wdth'` 회귀 테스트 통과) |

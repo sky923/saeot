@@ -812,9 +812,12 @@ static LegacySystemFontSyncResult SyncLegacySystemFontsCoreLocked(
             }
 
             std::wstring curFace = TrimFontName(std::wstring(lf.lfFaceName, wcsnlen(lf.lfFaceName, LF_FACESIZE)));
-            if (_wcsicmp(curFace.c_str(), desiredFace.c_str()) != 0) {
+            const bool faceDiffers = (_wcsicmp(curFace.c_str(), desiredFace.c_str()) != 0);
+            const bool staleWidth  = (isSaeotEnabled && settings.enabled && lf.lfWidth != 0);
+            if (faceDiffers || staleWidth) {
                 std::memset(lf.lfFaceName, 0, sizeof(lf.lfFaceName));
                 wcsncpy_s(lf.lfFaceName, desiredFace.c_str(), _TRUNCATE);
+                lf.lfWidth   = 0;
                 lf.lfCharSet = desiredCs;
                 flagChanged = true;
                 if (!changedWmList.empty()) changedWmList += L", ";

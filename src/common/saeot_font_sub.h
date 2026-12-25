@@ -548,6 +548,13 @@ void InvalidateRuntimeFontSubstitutionCache() noexcept;
 bool HasActiveRuntimeFontSubstitution(LONG currentGeneration) noexcept;
 bool HasActiveRuntimeWinUiFontSubstitution(LONG currentGeneration) noexcept;
 
+// Returns true when a GDI/GDI+/DWrite LOGFONT with lfWidth != 0 should have its lfWidth normalized
+// to 0 while font substitution is active (covers already-substituted target fonts, companion fallback
+// fonts, empty face names, and Windows legacy/kernel FontSubstitutes aliases).
+bool ShouldSanitizeLogFontWidthForRuntimeSub(
+    const wchar_t* faceName,
+    LONG currentGeneration) noexcept;
+
 bool ResolveRuntimeFontSubstitution(
     const wchar_t* requestedFont,
     uint8_t gdiPitchAndFamily,

@@ -7191,10 +7191,236 @@ static void TestFontSubstitution() {
                     CHECK(stockAndWidthOk,
                           "GetStockObject(SYSTEM_FONT/ANSI_VAR_FONT) & CreateFontIndirectW normalize lfWidth=0 and protect stock HFONTs from DeleteObject");
 
+                    // Exhaustive horizontal-scale protection checks:
+                    //  1. Already-substituted target ("Georgia") with mismatched lfWidth (squish=5 & stretch=14) -> lfWidth=0
+                    //  2. Companion fallback face ("Consolas") with leaked lfWidth=11 -> lfWidth=0
+                    //  3. Empty face name ("") / nullptr face name with lfWidth=9 -> lfWidth=0
+                    //  4. lfHeight==0 && lfWidth==9 on substituted face -> lfWidth=0
+                    //  5. CreateFontIndirectExW clears lfWidth=0 and strips old elfDesignVector axes on sub
+                    //  6. GetStockObject(DEVICE_DEFAULT_FONT) clears raster lfWidth=9 and survives DeleteObject()
+                    //  7. ShouldSanitizeLogFontWidthForRuntimeSub unit boundary (excluded symbol fonts stay false)
+                    {
+                        dlgFs.winUi.fallbacks[static_cast<size_t>(WinUiFontComponent::SystemUi)]
+                            .SetRegionFallbackFont(FontUnicodeRegion::Cyrillic, L"Consolas");
+                        SaveFontSubstitutionSettings(dlgFs, &tmpIni);
+                        pLoad(tmpIni.c_str());
+
+                        auto createAndReadWidth = [](const LOGFONTW& req, LOGFONTW& outLf) -> bool {
+                            HFONT hf = CreateFontIndirectW(&req);
+                            if (!hf) return false;
+                            bool ok = (GetObjectW(hf, sizeof(outLf), &outLf) == sizeof(outLf));
+                            DeleteObject(hf);
+                            return ok;
+                        };
+
+                        LOGFONTW reqTgtSquish{}; reqTgtSquish.lfHeight = -12; reqTgtSquish.lfWidth = 5; reqTgtSquish.lfCharSet = DEFAULT_CHARSET;
+                        wcscpy_s(reqTgtSquish.lfFaceName, L"Georgia");
+                        LOGFONTW outTgtSquish{};
+                        const bool tgtSquishOk = createAndReadWidth(reqTgtSquish, outTgtSquish) && outTgtSquish.lfWidth == 0;
+
+                        LOGFONTW reqTgtStretch = reqTgtSquish; reqTgtStretch.lfWidth = 14;
+                        LOGFONTW outTgtStretch{};
+                        const bool tgtStretchOk = createAndReadWidth(reqTgtStretch, outTgtStretch) && outTgtStretch.lfWidth == 0;
+
+                        LOGFONTW reqComp{}; reqComp.lfHeight = -12; reqComp.lfWidth = 11; reqComp.lfCharSet = DEFAULT_CHARSET;
+                        wcscpy_s(reqComp.lfFaceName, L"Consolas");
+                        LOGFONTW outComp{};
+                        const bool compOk = createAndReadWidth(reqComp, outComp) && outComp.lfWidth == 0;
+
+                        LOGFONTW reqEmpty{}; reqEmpty.lfHeight = -12; reqEmpty.lfWidth = 9; reqEmpty.lfCharSet = DEFAULT_CHARSET;
+                        reqEmpty.lfFaceName[0] = L'\0';
+                        LOGFONTW outEmpty{};
+                        const bool emptyFaceOk = createAndReadWidth(reqEmpty, outEmpty) && outEmpty.lfWidth == 0;
+
+                        LOGFONTW reqZeroH{}; reqZeroH.lfHeight = 0; reqZeroH.lfWidth = 9; reqZeroH.lfCharSet = DEFAULT_CHARSET;
+                        wcscpy_s(reqZeroH.lfFaceName, L"Segoe UI");
+                        LOGFONTW outZeroH{};
+                        const bool zeroHOk = createAndReadWidth(reqZeroH, outZeroH) &&
+                                             _wcsicmp(outZeroH.lfFaceName, L"Georgia") == 0 && outZeroH.lfWidth == 0;
+
+                        ENUMLOGFONTEXDVW reqEx{};
+                        reqEx.elfEnumLogfontEx.elfLogFont.lfHeight = -14;
+                        reqEx.elfEnumLogfontEx.elfLogFont.lfWidth  = 8;
+                        reqEx.elfEnumLogfontEx.elfLogFont.lfCharSet = DEFAULT_CHARSET;
+                        wcscpy_s(reqEx.elfEnumLogfontEx.elfLogFont.lfFaceName, L"Segoe UI");
+                        reqEx.elfDesignVector.dvReserved = STAMP_DESIGNVECTOR;
+                        reqEx.elfDesignVector.dvNumAxes  = 1;
+                        reqEx.elfDesignVector.dvValues[0] = 75;
+                        HFONT hfEx = CreateFontIndirectExW(&reqEx);
+                        LOGFONTW outEx{};
+                        const bool exOk = hfEx && (GetObjectW(hfEx, sizeof(outEx), &outEx) == sizeof(outEx)) &&
+                                          _wcsicmp(outEx.lfFaceName, L"Georgia") == 0 && outEx.lfWidth == 0;
+                        if (hfEx) DeleteObject(hfEx);
+
+                        HFONT hfNullFace = CreateFontW(-12, 9, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                            DEFAULT_PITCH | FF_SWISS, nullptr);
+                        LOGFONTW outNullFace{};
+                        const bool nullFaceOk = hfNullFace &&
+                            (GetObjectW(hfNullFace, sizeof(outNullFace), &outNullFace) == sizeof(outNullFace)) &&
+                            outNullFace.lfWidth == 0;
+                        if (hfNullFace) DeleteObject(hfNullFace);
+
+                        HFONT hDevDef = static_cast<HFONT>(GetStockObject(DEVICE_DEFAULT_FONT));
+                        LOGFONTW lfDevDef{};
+                        const bool devDefGot = hDevDef && (GetObjectW(hDevDef, sizeof(lfDevDef), &lfDevDef) == sizeof(lfDevDef));
+                        const BOOL devDefDel = hDevDef ? DeleteObject(hDevDef) : FALSE;
+                        const bool devDefOk  = devDefGot &&
+                            _wcsicmp(lfDevDef.lfFaceName, L"Georgia") == 0 && lfDevDef.lfWidth == 0 &&
+                            devDefDel != FALSE && GetObjectType(hDevDef) == OBJ_FONT;
+
+                        // Symbol fonts must NEVER have their lfWidth altered!
+                        LOGFONTW reqSym{}; reqSym.lfHeight = -14; reqSym.lfWidth = 7; reqSym.lfCharSet = SYMBOL_CHARSET;
+                        wcscpy_s(reqSym.lfFaceName, L"Webdings");
+                        LOGFONTW outSym{};
+                        const bool symUntouchedOk = createAndReadWidth(reqSym, outSym) && outSym.lfWidth == 7;
+
+                        const bool allWidthGuardOk = tgtSquishOk && tgtStretchOk && compOk && emptyFaceOk &&
+                                                     zeroHOk && exOk && nullFaceOk && devDefOk && symUntouchedOk;
+                        if (!allWidthGuardOk) {
+                            printf("  [DBG] allWidthGuardOk: tgtSq=%d(w=%ld) tgtSt=%d(w=%ld) comp=%d(w=%ld) empty=%d(w=%ld) zeroH=%d(w=%ld) ex=%d nullF=%d devDef=%d(f=%ls,w=%ld) sym=%d(w=%ld)\n",
+                                   tgtSquishOk ? 1 : 0, outTgtSquish.lfWidth,
+                                   tgtStretchOk ? 1 : 0, outTgtStretch.lfWidth,
+                                   compOk ? 1 : 0, outComp.lfWidth,
+                                   emptyFaceOk ? 1 : 0, outEmpty.lfWidth,
+                                   zeroHOk ? 1 : 0, outZeroH.lfWidth,
+                                   exOk ? 1 : 0, nullFaceOk ? 1 : 0,
+                                   devDefOk ? 1 : 0, lfDevDef.lfFaceName, lfDevDef.lfWidth,
+                                   symUntouchedOk ? 1 : 0, outSym.lfWidth);
+                        }
+                        CHECK(allWidthGuardOk,
+                              "Horizontal scale guard clears stale lfWidth across target/companion/empty/zero-height/ExW/CreateFontW/DEVICE_DEFAULT_FONT while sparing SYMBOL_CHARSET");
+                    }
+
                     // Restore disabled state cleanly before subsequent sub-tests
                     dlgFs.enabled = false;
                     SaveFontSubstitutionSettings(dlgFs, &tmpIni);
                     pLoad(tmpIni.c_str());
+
+                    // Verify GDI real-advance ppemX calibration & Variable Font 'wdth' axis rendering (FontSub OFF):
+                    //  1. Bahnschrift Condensed vs SemiCondensed vs Regular must apply authentic fvar 'wdth' axis
+                    //     in BOTH MacOSFreeTypeEngine AND live hooked GDI ExtTextOutW!
+                    //  2. Malgun Gothic (h=-16, w=7) where GDI applies 1.000x (no stretch) must render pixel-identical
+                    //     to Malgun Gothic (h=-16, w=0) instead of falsely shrinking by 7/7.41 = 0.944x!
+                    {
+                        bool varWdthEngineOk = true;
+                        const wchar_t* kBahnPath = L"C:\\Windows\\Fonts\\bahnschrift.ttf";
+                        if (GetFileAttributesW(kBahnPath) != INVALID_FILE_ATTRIBUTES) {
+                            MacOSFreeTypeEngine vfEng;
+                            SaeotConfig vfCfg = MakePresetConfig(kPresetMacOSClassicGrayscale);
+                            vfEng.UpdateConfig(vfCfg, 1u);
+                            const uint64_t kReg  = 0x5AE07BA100000001ULL;
+                            const uint64_t kSemi = 0x5AE07BA100000002ULL;
+                            const uint64_t kCond = 0x5AE07BA100000003ULL;
+                            const bool loaded =
+                                vfEng.RegisterOrGetFaceFromFile(kReg,  kBahnPath, 0) &&
+                                vfEng.RegisterOrGetFaceFromFile(kSemi, kBahnPath, 0) &&
+                                vfEng.RegisterOrGetFaceFromFile(kCond, kBahnPath, 0);
+                            if (loaded && vfEng.IsVariableFont(kReg)) {
+                                vfEng.ApplyVariableFontAxesForGdi(kReg,  L"Bahnschrift",               400, 16.0f);
+                                vfEng.ApplyVariableFontAxesForGdi(kSemi, L"Bahnschrift SemiCondensed", 400, 16.0f);
+                                vfEng.ApplyVariableFontAxesForGdi(kCond, L"Bahnschrift Condensed",     400, 16.0f);
+                                const uint32_t sample[4] = { 'H', 'O', 'M', 'a' };
+                                float aReg[4]{}, aSemi[4]{}, aCond[4]{};
+                                const bool mOk =
+                                    vfEng.MeasureFaceNaturalAdvances(kReg,  16.0f, sample, 4, aReg) &&
+                                    vfEng.MeasureFaceNaturalAdvances(kSemi, 16.0f, sample, 4, aSemi) &&
+                                    vfEng.MeasureFaceNaturalAdvances(kCond, 16.0f, sample, 4, aCond);
+                                const float sReg  = aReg[0]  + aReg[1]  + aReg[2]  + aReg[3];
+                                const float sSemi = aSemi[0] + aSemi[1] + aSemi[2] + aSemi[3];
+                                const float sCond = aCond[0] + aCond[1] + aCond[2] + aCond[3];
+                                varWdthEngineOk = mOk && sCond > 15.0f && sCond < sSemi && sSemi < sReg &&
+                                                  (sCond / sReg) >= 0.65f && (sCond / sReg) <= 0.82f;
+                                if (!varWdthEngineOk) {
+                                    printf("  [DBG] Bahnschrift wdth sums: reg=%.2f semi=%.2f cond=%.2f ratio=%.3f\n",
+                                           sReg, sSemi, sCond, (sReg > 0.0f) ? (sCond / sReg) : 0.0f);
+                                }
+                            }
+                        }
+
+                        auto renderGdiInkWidthAndHash = [](const wchar_t* face, int h, int w, int& outInkW, uint64_t& outHash) -> bool {
+                            constexpr int W = 220, H = 40;
+                            HDC dc = CreateCompatibleDC(nullptr);
+                            if (!dc) return false;
+                            BITMAPINFO bmi{};
+                            bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                            bmi.bmiHeader.biWidth = W;
+                            bmi.bmiHeader.biHeight = -H;
+                            bmi.bmiHeader.biPlanes = 1;
+                            bmi.bmiHeader.biBitCount = 32;
+                            bmi.bmiHeader.biCompression = BI_RGB;
+                            void* bits = nullptr;
+                            HBITMAP bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+                            if (!bmp || !bits) { DeleteDC(dc); return false; }
+                            std::memset(bits, 0xFF, static_cast<size_t>(W) * H * 4u);
+                            HGDIOBJ oldB = SelectObject(dc, bmp);
+                            LOGFONTW lf{};
+                            lf.lfHeight = h;
+                            lf.lfWidth  = w;
+                            lf.lfWeight = FW_NORMAL;
+                            lf.lfCharSet = DEFAULT_CHARSET;
+                            wcscpy_s(lf.lfFaceName, face);
+                            HFONT hf = CreateFontIndirectW(&lf);
+                            if (!hf) { SelectObject(dc, oldB); DeleteObject(bmp); DeleteDC(dc); return false; }
+                            HGDIOBJ oldF = SelectObject(dc, hf);
+                            SetBkMode(dc, TRANSPARENT);
+                            SetTextColor(dc, RGB(0, 0, 0));
+                            const wchar_t* txt = L"HOMnag08";
+                            ExtTextOutW(dc, 8, 8, 0, nullptr, txt, 8, nullptr);
+                            GdiFlush();
+                            const uint8_t* px = static_cast<const uint8_t*>(bits);
+                            int minX = W, maxX = -1;
+                            uint64_t fnv = 14695981039346656037ULL;
+                            for (int y = 0; y < H; ++y) {
+                                for (int x = 0; x < W; ++x) {
+                                    const uint8_t* p = px + (static_cast<size_t>(y) * W + x) * 4u;
+                                    fnv ^= p[0]; fnv *= 1099511628211ULL;
+                                    fnv ^= p[1]; fnv *= 1099511628211ULL;
+                                    fnv ^= p[2]; fnv *= 1099511628211ULL;
+                                    if (p[0] < 245 || p[1] < 245 || p[2] < 245) {
+                                        minX = std::min(minX, x);
+                                        maxX = std::max(maxX, x);
+                                    }
+                                }
+                            }
+                            outInkW = (maxX >= minX) ? (maxX - minX + 1) : 0;
+                            outHash = fnv;
+                            SelectObject(dc, oldF); DeleteObject(hf);
+                            SelectObject(dc, oldB); DeleteObject(bmp);
+                            DeleteDC(dc);
+                            return outInkW > 10;
+                        };
+
+                        bool liveMalgunSnapOk = true;
+                        if (GetFileAttributesW(L"C:\\Windows\\Fonts\\malgun.ttf") != INVALID_FILE_ATTRIBUTES) {
+                            int w0 = 0, w7 = 0;
+                            uint64_t h0 = 0, h7 = 0;
+                            liveMalgunSnapOk =
+                                renderGdiInkWidthAndHash(L"Malgun Gothic", -16, 0, w0, h0) &&
+                                renderGdiInkWidthAndHash(L"Malgun Gothic", -16, 7, w7, h7) &&
+                                (w0 == w7) && (h0 == h7);
+                            if (!liveMalgunSnapOk) {
+                                printf("  [DBG] Malgun snap: w0=%d h0=%llx vs w7=%d h7=%llx\n", w0, h0, w7, h7);
+                            }
+                        }
+
+                        bool liveBahnCondOk = true;
+                        if (GetFileAttributesW(kBahnPath) != INVALID_FILE_ATTRIBUTES) {
+                            int wReg = 0, wCond = 0;
+                            uint64_t hReg = 0, hCond = 0;
+                            liveBahnCondOk =
+                                renderGdiInkWidthAndHash(L"Bahnschrift",           -16, 0, wReg,  hReg) &&
+                                renderGdiInkWidthAndHash(L"Bahnschrift Condensed", -16, 0, wCond, hCond) &&
+                                wCond > 20 && (static_cast<float>(wCond) / static_cast<float>(wReg)) <= 0.82f;
+                            if (!liveBahnCondOk) {
+                                printf("  [DBG] Live Bahnschrift Condensed ink width: reg=%d cond=%d ratio=%.3f\n",
+                                       wReg, wCond, (wReg > 0) ? (static_cast<float>(wCond) / static_cast<float>(wReg)) : 0.0f);
+                            }
+                        }
+
+                        CHECK(varWdthEngineOk && liveMalgunSnapOk && liveBahnCondOk,
+                              "GDI real-advance ppemX calibration snaps unstretched lfWidth=7 to 1.0x and applies Variable Font 'wdth' axis (Bahnschrift Condensed)");
+                    }
                 }
 
                 // Verify legacy titlebar overlay resolves Tier-2 WinUI Caption font in a SINGLE hop (zero double-sub

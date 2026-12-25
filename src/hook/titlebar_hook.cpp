@@ -2065,13 +2065,9 @@ uint64_t EnsureCustomCaptionFontFace(HDC memDC, const std::wstring& faceName, in
                 if (GetGlobalEngine().RegisterOrGetFaceFromMemory(
                         key, bytes.data(), bytes.size(), (tableTag == kTagTtcf) ? -1 : 0,
                         faceName.c_str(), wantBold, false, hasHead ? head54 : nullptr)) {
-                    // Apply Variable Font wght axis (e.g. "Noto Sans KR Medium" -> tmWeight=500 inside NotoSansKR-VF.ttf!)
-                    if (effWeight >= 100 && effWeight <= 1000) {
-                        constexpr uint32_t kWghtTagBE =
-                            (static_cast<uint32_t>('w') << 24) | (static_cast<uint32_t>('g') << 16) |
-                            (static_cast<uint32_t>('h') << 8)  | static_cast<uint32_t>('t');
-                        GetGlobalEngine().ApplyVariableFontAxes(key, { { kWghtTagBE, static_cast<float>(effWeight) } });
-                    }
+                    // Apply Variable Font axes (wdth/wght/opsz — e.g. "Noto Sans KR Medium", "Bahnschrift Condensed")
+                    const std::wstring& varHint = !faceName.empty() ? faceName : actualFace;
+                    GetGlobalEngine().ApplyVariableFontAxesForGdi(key, varHint.c_str(), effWeight, 16.0f);
                     resolvedKey = key;
                 }
             }
@@ -2131,6 +2127,7 @@ CachedCaptionFontMetrics GetNativeCaptionFontMetrics(UINT dpi, HDC memDC, bool i
 
     if (haveNcm && memDC) {
         LOGFONTW capLf = isToolWindow ? ncm.lfSmCaptionFont : ncm.lfCaptionFont;
+        capLf.lfWidth = 0;
         if (!overrideFace.empty() && overrideFace.size() < LF_FACESIZE) {
             wcsncpy_s(capLf.lfFaceName, overrideFace.c_str(), _TRUNCATE);
             capLf.lfCharSet = DEFAULT_CHARSET;
