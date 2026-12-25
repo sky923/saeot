@@ -2,6 +2,7 @@
 
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
+#include "../common/saeot_i18n.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_task_broker.h"
 #include "../common/saeot_updater.h"
@@ -32,6 +33,13 @@ std::wstring Utf8ToWide(const char* data, size_t len) {
 std::wstring ToLowerW(std::wstring s) {
     for (wchar_t& ch : s) ch = static_cast<wchar_t>(towlower(ch));
     return s;
+}
+
+const wchar_t* SetupL4(bool koreanHint, const wchar_t* ko, const wchar_t* en, const wchar_t* ja, const wchar_t* zh) {
+    const std::wstring lang = saeot::i18n::GetActiveLanguageCode();
+    if (lang == L"ja") return ja;
+    if (lang == L"zh-cn" || lang == L"zh" || lang.rfind(L"zh-", 0) == 0) return zh;
+    return koreanHint ? ko : en;
 }
 
 void CollectStageFilesRecursive(
@@ -430,32 +438,37 @@ SetupOptions ParseSetupCommandLine(int argc, wchar_t** argv) {
 }
 
 bool LoadEmbeddedPayload(HMODULE hModule, bool korean, std::vector<PayloadFile>& outFiles, std::wstring& outError) {
+    auto L4 = [&](const wchar_t* ko, const wchar_t* en, const wchar_t* ja, const wchar_t* zh) {
+        return SetupL4(korean, ko, en, ja, zh);
+    };
     outFiles.clear();
     HRSRC hRes = FindResourceW(hModule, MAKEINTRESOURCEW(kPayloadResourceId), RT_RCDATA);
     if (!hRes) {
-        outError = korean
-            ? L"설치 패키지에 내장 페이로드(RCDATA #101)가 없습니다. build.ps1 -Package로 패키징된 설치 파일을 사용해 주세요."
-            : L"Embedded payload (RCDATA #101) not found. Please use an installer packaged by build.ps1 -Package.";
+        outError = L4(
+            L"설치 패키지에 내장 페이로드(RCDATA #101)가 없습니다. build.ps1 -Package로 패키징된 설치 파일을 사용해 주세요.",
+            L"Embedded payload (RCDATA #101) not found. Please use an installer packaged by build.ps1 -Package.",
+            L"インストーラーに埋め込みペイロード（RCDATA #101）が見つかりません。build.ps1 -Package で生成されたインストーラーをご使用ください。",
+            L"安装包中未找到内嵌载荷（RCDATA #101）。请使用通过 build.ps1 -Package 打包的安装程序。");
         return false;
     }
     DWORD resSize = SizeofResource(hModule, hRes);
     HGLOBAL hMem = LoadResource(hModule, hRes);
     const uint8_t* raw = hMem ? static_cast<const uint8_t*>(LockResource(hMem)) : nullptr;
     if (!raw || resSize < 12 || std::memcmp(raw, "SAEZ", 4) != 0) {
-        outError = korean ? L"설치 패키지 헤더가 손상되었습니다." : L"Corrupted installer payload header.";
+        outError = L4(L"설치 패키지 헤더가 손상되었습니다.", L"Corrupted installer payload header.", L"インストーラーパッケージのヘッダーが破損しています。", L"安装包头部已损坏。");
         return false;
     }
 
     uint64_t uncompSize = 0;
     std::memcpy(&uncompSize, raw + 4, sizeof(uint64_t));
     if (uncompSize < 12 || uncompSize > 512ULL * 1024ULL * 1024ULL) {
-        outError = korean ? L"설치 패키지 크기가 비정상적입니다." : L"Invalid uncompressed payload size.";
+        outError = L4(L"설치 패키지 크기가 비정상적입니다.", L"Invalid uncompressed payload size.", L"展開後のパッケージサイズが不正です。", L"解压后的安装包大小无效。");
         return false;
     }
 
     DECOMPRESSOR_HANDLE hDecomp = nullptr;
     if (!CreateDecompressor(COMPRESS_ALGORITHM_LZMS, nullptr, &hDecomp)) {
-        outError = korean ? L"Windows LZMS 압축 해제기 초기화에 실패했습니다." : L"Failed to initialize Windows LZMS decompressor.";
+        outError = L4(L"Windows LZMS 압축 해제기 초기화에 실패했습니다.", L"Failed to initialize Windows LZMS decompressor.", L"Windows LZMS 展開エンジンの初期化に失敗しました。", L"无法初始化 Windows LZMS 解压缩器。");
         return false;
     }
 
@@ -464,19 +477,19 @@ bool LoadEmbeddedPayload(HMODULE hModule, bool korean, std::vector<PayloadFile>&
     BOOL ok = Decompress(hDecomp, raw + 12, resSize - 12, archive.data(), archive.size(), &outSize);
     CloseDecompressor(hDecomp);
     if (!ok || outSize != archive.size()) {
-        outError = korean ? L"설치 패키지 압축 해제에 실패했습니다." : L"Failed to decompress installer payload.";
+        outError = L4(L"설치 패키지 압축 해제에 실패했습니다.", L"Failed to decompress installer payload.", L"インストーラーパッケージの展開に失敗しました。", L"安装包解压失败。");
         return false;
     }
 
     if (archive.size() < 12 || std::memcmp(archive.data(), "SAEO", 4) != 0) {
-        outError = korean ? L"내부 아카이브 형식이 올바르지 않습니다." : L"Invalid internal archive signature.";
+        outError = L4(L"내부 아카이브 형식이 올바르지 않습니다.", L"Invalid internal archive signature.", L"内部アーカイブの署名が不正です。", L"内部归档签名无效。");
         return false;
     }
     uint32_t ver = 0, fileCount = 0;
     std::memcpy(&ver, archive.data() + 4, 4);
     std::memcpy(&fileCount, archive.data() + 8, 4);
     if (ver != 1 || fileCount == 0 || fileCount > 8192) {
-        outError = korean ? L"지원하지 않는 아카이브 버전입니다." : L"Unsupported internal archive version.";
+        outError = L4(L"지원하지 않는 아카이브 버전입니다.", L"Unsupported internal archive version.", L"サポートされていないアーカイブバージョンです。", L"不支持的内部归档版本。");
         return false;
     }
 
@@ -493,7 +506,7 @@ bool LoadEmbeddedPayload(HMODULE hModule, bool korean, std::vector<PayloadFile>&
         pos += pathLen;
         for (wchar_t& ch : relPath) if (ch == L'/') ch = L'\\';
         if (!IsSafeRelativePath(relPath)) {
-            outError = korean ? L"잘못된 상대 경로가 포함되었습니다." : L"Unsafe relative path inside payload.";
+            outError = L4(L"잘못된 상대 경로가 포함되었습니다.", L"Unsafe relative path inside payload.", L"ペイロード内に不正な相対パスが含まれています。", L"载荷中包含不安全的相对路径。");
             return false;
         }
 
@@ -512,19 +525,21 @@ bool LoadEmbeddedPayload(HMODULE hModule, bool korean, std::vector<PayloadFile>&
 }
 
 bool ExtractEmbeddedPayloadToDir(HMODULE hModule, const std::wstring& stageDir, bool korean, std::wstring& outError) {
+    auto L4 = [&](const wchar_t* ko, const wchar_t* en, const wchar_t* ja, const wchar_t* zh) {
+        return SetupL4(korean, ko, en, ja, zh);
+    };
     std::vector<PayloadFile> files;
     if (!LoadEmbeddedPayload(hModule, korean, files, outError)) {
         return false;
     }
     if (!CreateDirectoriesRecursive(stageDir)) {
-        outError = korean ? (L"임시 스테이징 폴더를 생성할 수 없습니다: " + stageDir)
-                          : (L"Failed to create staging directory: " + stageDir);
+        outError = std::wstring(L4(L"임시 스테이징 폴더를 생성할 수 없습니다: ", L"Failed to create staging directory: ", L"一時ステージングフォルダーを作成できません: ", L"无法创建临时暂存目录: ")) + stageDir;
         return false;
     }
     for (const auto& pf : files) {
         std::wstring dst = stageDir + L"\\" + pf.relPath;
         if (!WriteFileHotSwapSafe(dst, pf.data.data(), pf.data.size())) {
-            outError = (korean ? L"임시 파일 추출 실패: " : L"Failed extracting staged file: ") + pf.relPath;
+            outError = std::wstring(L4(L"임시 파일 추출 실패: ", L"Failed extracting staged file: ", L"一時ファイルの展開に失敗しました: ", L"解压暂存文件失败: ")) + pf.relPath;
             return false;
         }
     }
@@ -795,28 +810,31 @@ bool PerformSystemInstall(
     const bool useStageDir = !opts.stageDir.empty() &&
         GetFileAttributesW(opts.stageDir.c_str()) != INVALID_FILE_ATTRIBUTES;
 
+    auto L4 = [&](const wchar_t* ko, const wchar_t* en, const wchar_t* ja, const wchar_t* zh) {
+        return SetupL4(korean, ko, en, ja, zh);
+    };
+
     if (useStageDir) {
-        emit(10, korean ? L"스테이징된 설치 파일 목록을 확인하는 중..." : L"Scanning staged installation files...");
+        emit(10, L4(L"스테이징된 설치 파일 목록을 확인하는 중...", L"Scanning staged installation files...", L"ステージング済みファイル一覧を確認中...", L"正在扫描暂存的安装文件..."));
         CollectStageFilesRecursive(opts.stageDir, L"", stagedRelPaths);
         if (stagedRelPaths.empty()) {
-            outErr = korean ? L"스테이징 폴더에 설치할 파일이 없습니다." : L"No installation files found in staging directory.";
+            outErr = L4(L"스테이징 폴더에 설치할 파일이 없습니다.", L"No installation files found in staging directory.", L"ステージングフォルダーにインストール用ファイルがありません。", L"暂存目录中未找到可安装的文件。");
             if (SUCCEEDED(hrCom)) CoUninitialize();
             return false;
         }
     } else {
-        emit(8, korean ? L"설치 패키지 압축을 해제하는 중..." : L"Decompressing installer payload...");
+        emit(8, L4(L"설치 패키지 압축을 해제하는 중...", L"Decompressing installer payload...", L"インストーラーパッケージを展開中...", L"正在解压安装包..."));
         if (!LoadEmbeddedPayload(nullptr, korean, memFiles, outErr)) {
             if (SUCCEEDED(hrCom)) CoUninitialize();
             return false;
         }
     }
 
-    emit(20, korean ? L"기존 실행 중인 새옷 프로세스를 정리하는 중..." : L"Stopping existing saeot processes...");
+    emit(20, L4(L"기존 실행 중인 새옷 프로세스를 정리하는 중...", L"Stopping existing saeot processes...", L"実行中の saeot プロセスを終了中...", L"正在停止现有的 saeot 进程..."));
     StopExistingSaeotProcessesExceptSelf();
 
     if (!CreateDirectoriesRecursive(installDir)) {
-        outErr = korean ? (L"설치 폴더를 생성할 수 없습니다: " + installDir)
-                        : (L"Failed to create install directory: " + installDir);
+        outErr = std::wstring(L4(L"설치 폴더를 생성할 수 없습니다: ", L"Failed to create install directory: ", L"インストールフォルダーを作成できません: ", L"无法创建安装目录: ")) + installDir;
         if (SUCCEEDED(hrCom)) CoUninitialize();
         return false;
     }
@@ -826,12 +844,12 @@ bool PerformSystemInstall(
         for (size_t i = 0; i < stagedRelPaths.size(); ++i) {
             int pct = 25 + static_cast<int>((i * 45) / std::max<size_t>(1, stagedRelPaths.size()));
             if (i % 4 == 0 || i + 1 == stagedRelPaths.size()) {
-                emit(pct, (korean ? L"파일 설치 중: " : L"Installing: ") + stagedRelPaths[i]);
+                emit(pct, std::wstring(L4(L"파일 설치 중: ", L"Installing: ", L"ファイルをインストール中: ", L"正在安装文件: ")) + stagedRelPaths[i]);
             }
             const std::wstring src = opts.stageDir + L"\\" + stagedRelPaths[i];
             const std::wstring dst = installDir + L"\\" + stagedRelPaths[i];
             if (!CopyFileHotSwapSafe(src, dst)) {
-                outErr = (korean ? L"파일 복사에 실패했습니다: " : L"Failed to copy file: ") + dst;
+                outErr = std::wstring(L4(L"파일 복사에 실패했습니다: ", L"Failed to copy file: ", L"ファイルのコピーに失敗しました: ", L"复制文件失败: ")) + dst;
                 if (SUCCEEDED(hrCom)) CoUninitialize();
                 return false;
             }
@@ -844,11 +862,11 @@ bool PerformSystemInstall(
         for (size_t i = 0; i < memFiles.size(); ++i) {
             int pct = 25 + static_cast<int>((i * 45) / std::max<size_t>(1, memFiles.size()));
             if (i % 4 == 0 || i + 1 == memFiles.size()) {
-                emit(pct, (korean ? L"파일 설치 중: " : L"Installing: ") + memFiles[i].relPath);
+                emit(pct, std::wstring(L4(L"파일 설치 중: ", L"Installing: ", L"ファイルをインストール中: ", L"正在安装文件: ")) + memFiles[i].relPath);
             }
             const std::wstring dst = installDir + L"\\" + memFiles[i].relPath;
             if (!WriteFileHotSwapSafe(dst, memFiles[i].data.data(), memFiles[i].data.size())) {
-                outErr = (korean ? L"파일 쓰기에 실패했습니다: " : L"Failed to write file: ") + dst;
+                outErr = std::wstring(L4(L"파일 쓰기에 실패했습니다: ", L"Failed to write file: ", L"ファイルの書き込みに失敗しました: ", L"写入文件失败: ")) + dst;
                 if (SUCCEEDED(hrCom)) CoUninitialize();
                 return false;
             }
@@ -871,7 +889,7 @@ bool PerformSystemInstall(
         }
     }
 
-    emit(74, korean ? L"AppContainer / LPAC 및 프로그램 데이터 권한 설정 중..." : L"Configuring AppContainer/LPAC and data ACLs...");
+    emit(74, L4(L"AppContainer / LPAC 및 프로그램 데이터 권한 설정 중...", L"Configuring AppContainer/LPAC and data ACLs...", L"AppContainer / LPAC およびデータアクセス権を設定中...", L"正在配置 AppContainer/LPAC 与数据目录权限..."));
     GrantAppContainerReadExecuteAcl(installDir);
     for (const wchar_t* dll : { L"\\saeot_hook64.dll", L"\\saeot_hook32.dll", L"\\saeot_hookarm64.dll" }) {
         std::wstring p = installDir + dll;
@@ -885,7 +903,7 @@ bool PerformSystemInstall(
     RunHiddenProcess(L"icacls \"" + progData + L"\" /grant \"*S-1-5-32-545:(OI)(CI)M\" /Q", 8000);
     RunHiddenProcess(L"icacls \"" + progLogs + L"\" /grant \"*S-1-5-32-545:(OI)(CI)M\" /grant \"*S-1-15-2-1:(OI)(CI)M\" /grant \"*S-1-15-2-2:(OI)(CI)M\" /Q", 8000);
 
-    emit(84, korean ? L"시스템 설치 경로, PATH 및 시작 메뉴 등록 중..." : L"Registering system install metadata, PATH & shortcut...");
+    emit(84, L4(L"시스템 설치 경로, PATH 및 시작 메뉴 등록 중...", L"Registering system install metadata, PATH & shortcut...", L"インストール情報・PATH・スタートメニューを登録中...", L"正在注册系统安装信息、PATH 与开始菜单快捷方式..."));
     RegisterSystemInstallMetadata(installDir, totalBytes);
     UpdateMachinePath(installDir, true);
     CreateStartMenuShortcut(installDir);
@@ -898,14 +916,14 @@ bool PerformSystemInstall(
     }
 
     if (!opts.noStart) {
-        emit(92, korean ? L"saeot_cli install로 자동 시작 등록 및 엔진 시작 중..." : L"Registering startup tasks & starting engine via saeot_cli install...");
+        emit(92, L4(L"saeot_cli install로 자동 시작 등록 및 엔진 시작 중...", L"Registering startup tasks & starting engine via saeot_cli install...", L"saeot_cli install で自動起動を登録してエンジンを起動中...", L"正在通过 saeot_cli install 注册开机自启并启动引擎..."));
         std::wstring cliPath = installDir + L"\\saeot_cli.exe";
         if (GetFileAttributesW(cliPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
             RunHiddenProcess(L"\"" + cliPath + L"\" install", 25000);
         }
     }
 
-    emit(100, korean ? (L"설치 완료: " + installDir) : (L"Installation complete: " + installDir));
+    emit(100, std::wstring(L4(L"설치 완료: ", L"Installation complete: ", L"インストール完了: ", L"安装完成: ")) + installDir);
     if (SUCCEEDED(hrCom)) CoUninitialize();
     return true;
 }
@@ -928,8 +946,15 @@ bool PerformSystemUninstall(
         : (inst.hasOfficialInstallRecord ? inst.registeredInstallDir : GetExecutableDirectory());
     installDir = NormalizeDirectoryPathW(installDir);
 
-    emit(15, korean ? L"엔진 중지, 예약 작업 삭제 및 Windows 순정 복원 중..."
-                    : L"Stopping engine, removing tasks & restoring native Windows fonts...");
+    auto L4 = [&](const wchar_t* ko, const wchar_t* en, const wchar_t* ja, const wchar_t* zh) {
+        return SetupL4(korean, ko, en, ja, zh);
+    };
+
+    emit(15, L4(
+        L"엔진 중지, 예약 작업 삭제 및 Windows 순정 복원 중...",
+        L"Stopping engine, removing tasks & restoring native Windows fonts...",
+        L"エンジン停止・スケジュールタスク削除および Windows 標準フォントへ復元中...",
+        L"正在停止引擎、删除计划任务并恢复 Windows 原生字体..."));
     std::wstring cliPath = installDir + L"\\saeot_cli.exe";
     if (GetFileAttributesW(cliPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
         // --from-setup ensures saeot_cli never prompts on stdin; PerformSystemUninstall owns data cleanup
@@ -941,15 +966,22 @@ bool PerformSystemUninstall(
     NativeRegistryGuard::RestoreNativeWindowsSettings();
     BroadcastSystemFontRefresh();
 
-    emit(48, korean ? L"레지스트리, PATH 및 시작 메뉴 항목 정리 중..."
-                    : L"Removing registry entries, PATH & Start Menu shortcuts...");
+    emit(48, L4(
+        L"레지스트리, PATH 및 시작 메뉴 항목 정리 중...",
+        L"Removing registry entries, PATH & Start Menu shortcuts...",
+        L"レジストリ・PATH・スタートメニュー項目を削除中...",
+        L"正在清理注册表、PATH 与开始菜单快捷方式..."));
     RemoveSystemInstallMetadata(installDir);
 
     emit(66, deleteUserSettings
-        ? (korean ? L"캐시, 로그 및 사용자 설정 폴더 정리 중..."
-                  : L"Removing caches, logs & user settings folders...")
-        : (korean ? L"캐시 및 임시 파일 정리 중 (사용자 설정 파일 보존)..."
-                  : L"Removing caches & temp files (preserving user settings)..."));
+        ? L4(L"캐시, 로그 및 사용자 설정 폴더 정리 중...",
+             L"Removing caches, logs & user settings folders...",
+             L"キャッシュ・ログ・ユーザー設定フォルダーを削除中...",
+             L"正在删除缓存、日志与用户配置目录...")
+        : L4(L"캐시 및 임시 파일 정리 중 (사용자 설정 파일 보존)...",
+             L"Removing caches & temp files (preserving user settings)...",
+             L"キャッシュと一時ファイルを削除中（ユーザー設定は保持）...",
+             L"正在清理缓存与临时文件（保留用户配置文件）..."));
     bool dataLocked = false;
     {
         wchar_t tmpBuf[MAX_PATH]{};
@@ -965,7 +997,7 @@ bool PerformSystemUninstall(
             &dataLocked);
     }
 
-    emit(84, korean ? L"설치된 프로그램 파일 제거 중..." : L"Removing installed program files...");
+    emit(84, L4(L"설치된 프로그램 파일 제거 중...", L"Removing installed program files...", L"インストール済みプログラムファイルを削除中...", L"正在删除已安装的程序文件..."));
     bool installLocked = false;
     bool hasSetupExeInInstallDir = false;
     if (installDir.size() >= 4) {
@@ -1022,13 +1054,15 @@ bool PerformSystemUninstall(
         outReport->rebootRecommended   = dataLocked || installLocked;
     }
 
-    emit(100, korean
-        ? (deleteUserSettings
-            ? L"새옷 (saeot) 및 사용자 설정 제거와 Windows 순정 복원이 완료되었습니다."
-            : L"새옷 (saeot) 제거 및 Windows 순정 복원이 완료되었습니다 (사용자 설정 보존).")
-        : (deleteUserSettings
-            ? L"saeot and user settings have been removed and native Windows rendering restored."
-            : L"saeot has been removed and native Windows rendering restored (user settings kept)."));
+    emit(100, deleteUserSettings
+        ? L4(L"새옷 (saeot) 및 사용자 설정 제거와 Windows 순정 복원이 완료되었습니다.",
+             L"saeot and user settings have been removed and native Windows rendering restored.",
+             L"saeot とユーザー設定のアンインストール、および Windows 標準レンダリングへの復元が完了しました。",
+             L"已彻底卸载 saeot 及用户设置，并恢复 Windows 原生字体渲染。")
+        : L4(L"새옷 (saeot) 제거 및 Windows 순정 복원이 완료되었습니다 (사용자 설정 보존).",
+             L"saeot has been removed and native Windows rendering restored (user settings kept).",
+             L"saeot のアンインストールおよび Windows 標準レンダリングへの復元が完了しました（ユーザー設定は保持）。",
+             L"已卸载 saeot 并恢复 Windows 原生字体渲染（已保留用户设置）。"));
     (void)outErr;
     return true;
 }

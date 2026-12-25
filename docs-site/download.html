@@ -36,7 +36,12 @@
       </nav>
       <div class="nav-actions">
         <a class="pill-btn" href="https://github.com/sky923/saeot" target="_blank" rel="noopener">GitHub</a>
-        <button id="langToggle" class="pill-btn" type="button" title="Switch Language">EN</button>
+        <select id="langSelect" class="pill-btn lang-select" aria-label="Language" title="Switch Language">
+          <option value="ko">한국어</option>
+          <option value="en">English</option>
+          <option value="ja">日本語</option>
+          <option value="zh-cn">简体中文</option>
+        </select>
         <button id="themeToggle" class="pill-btn" type="button" title="Toggle Dark Mode">☾</button>
         <button id="navMenuBtn" class="pill-btn nav-menu-btn" type="button" aria-label="Menu" aria-expanded="false">☰</button>
       </div>
@@ -47,7 +52,7 @@
     <section class="page-hero">
       <div class="container">
         <div class="page-hero-top">
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.3.9</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.4.0</span>
           <a class="badge badge-green" id="heroStarPill" href="https://github.com/sky923/saeot/stargazers" target="_blank" rel="noopener">★ — Stars</a>
         </div>
         <h1 data-i18n="dl.hero.t">관리자 설치 패키지 및 소스 빌드</h1>
@@ -71,7 +76,7 @@
             </div>
             <h3>saeot (x64 + WoW64 x86)</h3>
             <p data-i18n="dl.x64.d">일반 Intel/AMD 64비트 Windows 11 PC용 통합 패키지입니다. 32비트 앱 지원 헬퍼(WoW64)가 포함됩니다.</p>
-            <div class="dl-meta" id="meta-x64">saeot-v2.3.9-win11-x64-setup.exe</div>
+            <div class="dl-meta" id="meta-x64">saeot-v2.4.0-win11-x64-setup.exe</div>
             <a id="link-x64" class="btn btn-primary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
           </article>
 
@@ -79,7 +84,7 @@
             <div class="dl-arch"><span>Windows 11 · ARM64</span></div>
             <h3>saeot (ARM64 Native)</h3>
             <p data-i18n="dl.arm64.d">Snapdragon X, Surface Pro 등 Windows 11 on ARM 기기용 네이티브 인라인 훅 패키지입니다.</p>
-            <div class="dl-meta" id="meta-arm64">saeot-v2.3.9-win11-arm64-setup.exe</div>
+            <div class="dl-meta" id="meta-arm64">saeot-v2.4.0-win11-arm64-setup.exe</div>
             <a id="link-arm64" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
           </article>
 
@@ -87,7 +92,7 @@
             <div class="dl-arch"><span>Windows 11 · x86</span></div>
             <h3>saeot (32-bit x86)</h3>
             <p data-i18n="dl.x86.d">32비트 전용 테스트나 특수 레거시 환경 검증을 위한 단독 x86 바이너리 패키지입니다.</p>
-            <div class="dl-meta" id="meta-x86">saeot-v2.3.9-win11-x86-setup.exe</div>
+            <div class="dl-meta" id="meta-x86">saeot-v2.4.0-win11-x86-setup.exe</div>
             <a id="link-x86" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
           </article>
         </div>
@@ -124,11 +129,11 @@
               <button class="copy-btn" type="button" data-copy-target="codeCli" data-i18n="dl.copy">복사</button>
             </div>
             <pre><code id="codeCli"># 1. 관리자 설치 패키지 (Windows 10 1809+ / Windows 11 · 기본: C:\Program Files\saeot)
-.\saeot-v2.3.9-win11-x64-setup.exe
+.\saeot-v2.4.0-win11-x64-setup.exe
 
 # 2. 조용한 설치 (약관 자동 동의 + 화면 표시)
-.\saeot-v2.3.9-win11-x64-setup.exe /S
-.\saeot-v2.3.9-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"
+.\saeot-v2.4.0-win11-x64-setup.exe /S
+.\saeot-v2.4.0-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"
 
 # 3. 제거 (확인 창에서 설정 삭제 선택 / 파라미터로 질문 생략 즉시 제거)
 &amp; "C:\Program Files\saeot\saeot_setup.exe" /UNINSTALL
@@ -510,6 +515,8 @@ Write-Host "Remaining dirs:  $(@($dirsToDelete | Where-Object { $_ -and (Test-Pa
     </div>
   </footer>
 
+  <script src="./i18n-ja.js"></script>
+  <script src="./i18n-zh.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

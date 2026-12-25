@@ -147,13 +147,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     bool setupAlreadyRunning = false;
     HANDLE hSetupMutex = CreateMediumIlMutex(kMutexSetupInstanceName, TRUE, &setupAlreadyRunning);
     if (hSetupMutex && setupAlreadyRunning) {
-        PrintConsoleW(korean
-            ? L"[안내] 이미 다른 새옷 설치 또는 제거 프로그램이 실행 중입니다.\n"
-            : L"[Busy] Another saeot Setup or Uninstall is already running.\n");
+        PrintConsoleW(i18n::PickActive4(
+            L"[안내] 이미 다른 새옷 설치 또는 제거 프로그램이 실행 중입니다.\n",
+            L"[Busy] Another saeot Setup or Uninstall is already running.\n",
+            L"[案内] 別の saeot インストーラーまたはアンインストーラーがすでに実行中です。\n",
+            L"[提示] 另一个 saeot 安装或卸载程序已在运行。\n"));
         if (!opts.silent) {
             MessageBoxW(nullptr,
-                korean ? L"이미 다른 새옷 (saeot) 설치 또는 제거 프로그램이 실행 중입니다."
-                       : L"Another saeot installer or uninstaller is already running.",
+                i18n::PickActive4(
+                    L"이미 다른 새옷 (saeot) 설치 또는 제거 프로그램이 실행 중입니다.",
+                    L"Another saeot installer or uninstaller is already running.",
+                    L"別の saeot インストーラーまたはアンインストーラーがすでに実行中です。",
+                    L"另一个 saeot 安装或卸载程序已在运行。"),
                 L"새옷 (saeot) Setup", MB_OK | MB_ICONINFORMATION);
         }
         CloseHandle(hSetupMutex);
@@ -164,13 +169,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // Print Terms notice to attached console in silent mode
     if (opts.silent && !opts.uninstall) {
         PrintConsoleW(L"\n========================================================================\n");
-        PrintConsoleW(korean
-            ? (std::wstring(L"  새옷 (saeot) v") + kAppVersionW + L" — 조용한 설치 (사용자 약관 자동 동의)\n")
-            : (std::wstring(L"  saeot v") + kAppVersionW + L" — Silent Install (User Terms Auto-Accepted)\n"));
+        PrintConsoleW(std::wstring(i18n::PickActive4(
+            L"  새옷 (saeot) v", L"  saeot v", L"  saeot v", L"  saeot v")) + kAppVersionW +
+            i18n::PickActive4(
+                L" — 조용한 설치 (사용자 약관 자동 동의)\n",
+                L" — Silent Install (User Terms Auto-Accepted)\n",
+                L" — サイレントインストール（利用規約自動同意）\n",
+                L" — 静默安装（自动同意用户条款）\n"));
         PrintConsoleW(L"========================================================================\n");
         PrintConsoleW(i18n::Tr("terms.body") + L"\n");
         PrintConsoleW(L"========================================================================\n");
-        PrintConsoleW((korean ? L"  [자동 동의됨] 설치 경로: " : L"  [Auto-Accepted] Install Directory: ") + opts.installDir + L"\n\n");
+        PrintConsoleW(std::wstring(i18n::PickActive4(
+            L"  [자동 동의됨] 설치 경로: ",
+            L"  [Auto-Accepted] Install Directory: ",
+            L"  [自動同意] インストール先: ",
+            L"  [已自动同意] 安装目录: ")) + opts.installDir + L"\n\n");
     }
 
     auto progressToConsole = [](int pct, const std::wstring& msg) {
@@ -245,9 +258,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             exitCode = ok ? 0 : 1;
             if (!ok && !err.empty()) PrintConsoleW(L"  [ERROR] " + err + L"\n");
         } else {
-            std::wstring msg = korean
-                ? (L"WinUI 3 설치 마법사를 시작하지 못했습니다.\n\n" + stageErr)
-                : (L"Failed to launch the WinUI 3 Setup Wizard.\n\n" + stageErr);
+            std::wstring msg = std::wstring(i18n::PickActive4(
+                L"WinUI 3 설치 마법사를 시작하지 못했습니다.\n\n",
+                L"Failed to launch the WinUI 3 Setup Wizard.\n\n",
+                L"WinUI 3 セットアップウィザードの起動に失敗しました。\n\n",
+                L"无法启动 WinUI 3 安装向导。\n\n")) + stageErr;
             MessageBoxW(nullptr, msg.c_str(), L"새옷 (saeot) Setup", MB_OK | MB_ICONERROR);
             exitCode = 1;
         }

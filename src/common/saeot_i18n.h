@@ -6,12 +6,12 @@
 namespace saeot::i18n {
 
 struct LanguageDescriptor {
-    std::wstring code;        // e.g., "ko", "en", "ja"
-    std::wstring displayName; // e.g., "한국어 (Korean)", "English"
+    std::wstring code;        // e.g., "ko", "en", "ja", "zh-cn"
+    std::wstring displayName; // e.g., "한국어 (Korean)", "English", "日本語 (Japanese)", "简体中文 (Chinese)"
     bool         external = false;
 };
 
-// Initializes built-in languages (ko, en) and discovers external UTF-8 lang/*.lang files.
+// Initializes built-in languages (ko, en, ja, zh-cn) and discovers external UTF-8 lang/*.lang files.
 void Initialize();
 
 // Reloads external *.lang files from <exe>\lang, %LOCALAPPDATA%\saeot\lang, %ProgramData%\saeot\lang.
@@ -36,5 +36,24 @@ std::wstring TrFmt(const char* key, ...);
 
 // Loads an explicit .lang file directly (useful for testing or custom plugin language packs).
 bool LoadLanguageFile(const std::wstring& filePath);
+
+// Selects a localized literal across the 4 built-in languages (ko / en / ja / zh-cn), defaulting to English.
+inline const wchar_t* Pick4(const std::wstring& langCode,
+                            const wchar_t* ko,
+                            const wchar_t* en,
+                            const wchar_t* ja,
+                            const wchar_t* zh) noexcept {
+    if (langCode == L"ko") return ko;
+    if (langCode == L"ja") return ja;
+    if (langCode == L"zh-cn" || langCode == L"zh" || langCode.rfind(L"zh-", 0) == 0) return zh;
+    return en;
+}
+
+inline const wchar_t* PickActive4(const wchar_t* ko,
+                                  const wchar_t* en,
+                                  const wchar_t* ja,
+                                  const wchar_t* zh) {
+    return Pick4(GetActiveLanguageCode(), ko, en, ja, zh);
+}
 
 } // namespace saeot::i18n

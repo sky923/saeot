@@ -201,21 +201,24 @@ void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void
     m_opts       = opts;
     m_onExitCode = std::move(onExitCode);
     m_korean     = (i18n::GetActiveLanguageCode() == L"ko");
+    auto L4 = [](const wchar_t* ko, const wchar_t* en, const wchar_t* ja, const wchar_t* zh) {
+        return i18n::PickActive4(ko, en, ja, zh);
+    };
 
     ConfigureChrome();
 
     const std::wstring winTitle = m_opts.uninstall
-        ? (m_korean ? (std::wstring(L"새옷 (saeot) v") + kAppVersionW + L" 제거")
-                    : (std::wstring(L"Uninstall saeot v") + kAppVersionW))
-        : (m_korean ? (std::wstring(L"새옷 (saeot) v") + kAppVersionW + L" 설치 마법사")
-                    : (std::wstring(L"saeot v") + kAppVersionW + L" Setup"));
+        ? (std::wstring(L4(L"새옷 (saeot) v", L"Uninstall saeot v", L"saeot v", L"卸载 saeot v")) + kAppVersionW +
+           L4(L" 제거", L"", L" アンインストール", L""))
+        : (std::wstring(L4(L"새옷 (saeot) v", L"saeot v", L"saeot v", L"saeot v")) + kAppVersionW +
+           L4(L" 설치 마법사", L" Setup", L" セットアップ", L" 安装向导"));
     Title(W2H(winTitle));
     LblWindowTitle().Text(W2H(winTitle));
 
     LblHeaderTitle().Text(W2H(m_opts.uninstall
-        ? (m_korean ? L"새옷 (saeot) 시스템 제거" : L"Uninstall saeot from Windows")
-        : (m_korean ? (std::wstring(L"새옷 (saeot) v") + kAppVersionW + L" 설치")
-                    : (std::wstring(L"Install saeot v") + kAppVersionW))));
+        ? std::wstring(L4(L"새옷 (saeot) 시스템 제거", L"Uninstall saeot from Windows", L"Windows から saeot をアンインストール", L"从 Windows 卸载 saeot"))
+        : (std::wstring(L4(L"새옷 (saeot) v", L"Install saeot v", L"saeot v", L"安装 saeot v")) + kAppVersionW +
+           L4(L" 설치", L"", L" インストール", L""))));
 
     LblSetupFooterMeta().Text(W2H(std::wstring(L"v") + kAppVersionW + L" · " + GetArchTagW() +
                                   (kAppIsBetaBuild ? L" · Beta" : L" · Release")));
@@ -223,42 +226,68 @@ void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void
     TxtSetupTerms().Text(W2H(i18n::Tr("terms.body")));
     SetCheckBoxLabel(ChkAgreeTerms(),
         m_opts.silent
-            ? (m_korean ? L"[조용한 설치] 위 사용자 약관에 자동 동의하여 설치를 진행합니다."
-                        : L"[Silent Install] User Terms automatically accepted.")
+            ? L4(L"[조용한 설치] 위 사용자 약관에 자동 동의하여 설치를 진행합니다.",
+                 L"[Silent Install] User Terms automatically accepted.",
+                 L"[サイレントインストール] 上記の利用規約に自動同意してインストールを続行します。",
+                 L"[静默安装] 已自动同意上述用户条款并继续安装。")
             : (kAppIsBetaBuild
-                ? (m_korean ? L"위 베타 버전 사용자 약관을 모두 읽었으며 이에 동의합니다."
-                            : L"I have read and agree to the Beta Version User Terms above.")
-                : (m_korean ? L"위 정식 버전 사용자 약관을 모두 읽었으며 이에 동의합니다."
-                            : L"I have read and agree to the Release Version User Terms above.")));
+                ? L4(L"위 베타 버전 사용자 약관을 모두 읽었으며 이에 동의합니다.",
+                     L"I have read and agree to the Beta Version User Terms above.",
+                     L"上記のベータ版利用規約をすべて読み、内容に同意します。",
+                     L"我已阅读并同意上述测试版用户条款。")
+                : L4(L"위 정식 버전 사용자 약관을 모두 읽었으며 이에 동의합니다.",
+                     L"I have read and agree to the Release Version User Terms above.",
+                     L"上記の正式版利用規約をすべて読み、内容に同意します。",
+                     L"我已阅读并同意上述正式版用户条款。")));
 
-    LblPathHeading().Text(W2H(m_korean ? L"설치 위치 (기본 경로 권장):" : L"Install Location (default recommended):"));
+    LblPathHeading().Text(W2H(L4(
+        L"설치 위치 (기본 경로 권장):",
+        L"Install Location (default recommended):",
+        L"インストール先（既定パス推奨）:",
+        L"安装目录（推荐使用默认路径）：")));
     TxtInstallDir().Text(W2H(m_opts.installDir));
-    SetSetupButtonLabel(BtnBrowseDir(), m_korean ? L"찾아보기..." : L"Browse...");
-    LblPathNote().Text(W2H(m_korean
-        ? L"• 관리자 권한으로 시스템 폴더에 설치하며 AppContainer/LPAC 읽기·실행 권한(ACL)을 자동 구성합니다.\n"
-          L"• 시스템 PATH, 시작 메뉴 바로가기, Windows 설정 > 설치된 앱 제거 항목을 자동 등록합니다.\n"
-          L"• 작업 스케줄러 브로커를 등록해 일상 실행 시 UAC 팝업 없이 백그라운드 엔진을 시작합니다."
-        : L"• Installs with Administrator privileges and configures AppContainer/LPAC Read+Execute ACLs.\n"
-          L"• Registers system PATH, Start Menu shortcut, and Windows Settings > Installed Apps uninstaller.\n"
-          L"• Registers the Task Scheduler broker so everyday launches require zero UAC prompts."));
+    SetSetupButtonLabel(BtnBrowseDir(), L4(L"찾아보기...", L"Browse...", L"参照...", L"浏览..."));
+    LblPathNote().Text(W2H(L4(
+        L"• 관리자 권한으로 시스템 폴더에 설치하며 AppContainer/LPAC 읽기·실행 권한(ACL)을 자동 구성합니다.\n"
+        L"• 시스템 PATH, 시작 메뉴 바로가기, Windows 설정 > 설치된 앱 제거 항목을 자동 등록합니다.\n"
+        L"• 작업 스케줄러 브로커를 등록해 일상 실행 시 UAC 팝업 없이 백그라운드 엔진을 시작합니다.",
+        L"• Installs with Administrator privileges and configures AppContainer/LPAC Read+Execute ACLs.\n"
+        L"• Registers system PATH, Start Menu shortcut, and Windows Settings > Installed Apps uninstaller.\n"
+        L"• Registers the Task Scheduler broker so everyday launches require zero UAC prompts.",
+        L"• 管理者権限でインストールし、AppContainer/LPAC の読み取り・実行権限（ACL）を自動設定します。\n"
+        L"• システム PATH、スタートメニューショートカット、Windows 設定 > インストールされているアプリのアンインストーラーを自動登録します。\n"
+        L"• タスクスケジューラブローカーを登録し、通常起動時は UAC 確認なしでバックグラウンドエンジンを起動します。",
+        L"• 以管理员权限安装并自动配置 AppContainer/LPAC 读取和执行 ACL 权限。\n"
+        L"• 自动注册系统 PATH、开始菜单快捷方式以及 Windows 设置 > 已安装的应用卸载项。\n"
+        L"• 注册任务计划程序代理，使日常启动无需再次弹出 UAC 提示。")));
 
-    LblUninstTitle().Text(W2H(m_korean ? L"새옷 (saeot)을 시스템에서 제거하시겠습니까?" : L"Uninstall saeot from this PC?"));
-    LblUninstBody().Text(W2H(m_korean
-        ? (L"설치 위치: " + m_opts.installDir + L"\n\n"
-           L"제거를 진행하면 백그라운드 엔진을 종료하고 Windows 순정 ClearType/폰트 설정으로 완전히 복원한 뒤 "
-           L"프로그램 파일, 캐시, PATH, 시작 메뉴 바로가기 및 등록 정보를 정리합니다.")
-        : (L"Install Location: " + m_opts.installDir + L"\n\n"
-           L"Uninstalling stops the background engine, restores native Windows ClearType/font settings, "
-           L"and removes installed files, caches, PATH entry, shortcuts, and registry metadata.")));
-    SetCheckBoxLabel(ChkUninstallDeleteSettings(), m_korean
-        ? L"사용자 설정 및 로그 파일도 함께 삭제 (saeot.ini, font_sub.ini, logs)"
-        : L"Also delete user settings and logs (saeot.ini, font_sub.ini, logs)");
-    LblUninstDataNote().Text(W2H(m_korean
-        ? L"체크 해제 시 개인 설정 파일(saeot.ini, font_sub.ini)만 남겨두고 프로그램·캐시·레지스트리는 모두 삭제합니다."
-        : L"Uncheck to keep your settings (saeot.ini, font_sub.ini) for future reinstall while removing all program files, caches, and registry entries."));
+    LblUninstTitle().Text(W2H(L4(
+        L"새옷 (saeot)을 시스템에서 제거하시겠습니까?",
+        L"Uninstall saeot from this PC?",
+        L"この PC から saeot をアンインストールしますか？",
+        L"确定要从此电脑卸载 saeot 吗？")));
+    LblUninstBody().Text(W2H(
+        std::wstring(L4(L"설치 위치: ", L"Install Location: ", L"インストール先: ", L"安装位置: ")) + m_opts.installDir +
+        L4(L"\n\n제거를 진행하면 백그라운드 엔진을 종료하고 Windows 순정 ClearType/폰트 설정으로 완전히 복원한 뒤 "
+           L"프로그램 파일, 캐시, PATH, 시작 메뉴 바로가기 및 등록 정보를 정리합니다.",
+           L"\n\nUninstalling stops the background engine, restores native Windows ClearType/font settings, "
+           L"and removes installed files, caches, PATH entry, shortcuts, and registry metadata.",
+           L"\n\nアンインストールを実行するとバックグラウンドエンジンを停止し、Windows 標準の ClearType／フォント設定を完全に復元した上で、"
+           L"プログラムファイル・キャッシュ・PATH・ショートカット・レジストリ情報を削除します。",
+           L"\n\n卸载将停止后台引擎、完全恢复 Windows 原生 ClearType/字体设置，并清理程序文件、缓存、PATH、快捷方式及注册表信息。")));
+    SetCheckBoxLabel(ChkUninstallDeleteSettings(), L4(
+        L"사용자 설정 및 로그 파일도 함께 삭제 (saeot.ini, font_sub.ini, logs)",
+        L"Also delete user settings and logs (saeot.ini, font_sub.ini, logs)",
+        L"ユーザー設定とログファイルも一緒に削除する（saeot.ini, font_sub.ini, logs）",
+        L"同时删除用户设置和日志文件（saeot.ini、font_sub.ini、logs）"));
+    LblUninstDataNote().Text(W2H(L4(
+        L"체크 해제 시 개인 설정 파일(saeot.ini, font_sub.ini)만 남겨두고 프로그램·캐시·레지스트리는 모두 삭제합니다.",
+        L"Uncheck to keep your settings (saeot.ini, font_sub.ini) for future reinstall while removing all program files, caches, and registry entries.",
+        L"チェックを外すと個人設定ファイル（saeot.ini, font_sub.ini）のみを残し、プログラム・キャッシュ・レジストリをすべて削除します。",
+        L"取消勾选将保留个人配置文件（saeot.ini、font_sub.ini），同时删除所有程序文件、缓存和注册表项。")));
 
-    SetSetupButtonLabel(BtnBack(),   m_korean ? L"< 이전" : L"< Back");
-    SetSetupButtonLabel(BtnCancel(), m_korean ? L"취소" : L"Cancel");
+    SetSetupButtonLabel(BtnBack(),   L4(L"< 이전", L"< Back", L"< 戻る", L"< 上一步"));
+    SetSetupButtonLabel(BtnCancel(), L4(L"취소", L"Cancel", L"キャンセル", L"取消"));
 
     if (m_opts.silent) {
         m_silentStartTick = GetTickCount64();
@@ -266,7 +295,7 @@ void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void
         ChkAgreeTerms().IsChecked(true);
         ChkAgreeTerms().IsEnabled(false);
         PanelSilentProgress().Visibility(Visibility::Visible);
-        LblSilentDir().Text(W2H((m_korean ? L"설치 위치: " : L"Install Location: ") + m_opts.installDir));
+        LblSilentDir().Text(W2H(std::wstring(L4(L"설치 위치: ", L"Install Location: ", L"インストール先: ", L"安装目录: ")) + m_opts.installDir));
         FooterBar().Visibility(Visibility::Collapsed);
         UpdateStepUi();
         StartSetupWorker();
@@ -289,21 +318,26 @@ void SetupWindow::ConfigureAndStart(const SetupOptions& opts, std::function<void
 }
 
 void SetupWindow::UpdateStepUi() {
+    auto L4 = [](const wchar_t* ko, const wchar_t* en, const wchar_t* ja, const wchar_t* zh) {
+        return i18n::PickActive4(ko, en, ja, zh);
+    };
     if (m_opts.silent) {
         if (m_opts.uninstall) {
             PanelTerms().Visibility(Visibility::Collapsed);
             PanelLocation().Visibility(Visibility::Collapsed);
             PanelUninstallConfirm().Visibility(Visibility::Collapsed);
             PanelProgress().Visibility(Visibility::Visible);
-            LblHeaderSub().Text(W2H(m_korean ? L"조용한 제거 진행 중..." : L"Running silent uninstall..."));
+            LblHeaderSub().Text(W2H(L4(L"조용한 제거 진행 중...", L"Running silent uninstall...", L"サイレントアンインストールを実行中...", L"正在执行静默卸载...")));
         } else {
             PanelTerms().Visibility(Visibility::Visible);
             PanelLocation().Visibility(Visibility::Collapsed);
             PanelUninstallConfirm().Visibility(Visibility::Collapsed);
             PanelProgress().Visibility(Visibility::Collapsed);
-            LblHeaderSub().Text(W2H(m_korean
-                ? L"조용한 설치 모드 — 사용자 약관 자동 동의 확인 및 설치 진행 중"
-                : L"Silent Install — User Terms auto-accepted, installing..."));
+            LblHeaderSub().Text(W2H(L4(
+                L"조용한 설치 모드 — 사용자 약관 자동 동의 확인 및 설치 진행 중",
+                L"Silent Install — User Terms auto-accepted, installing...",
+                L"サイレントインストール — 利用規約自動同意でインストール中...",
+                L"静默安装模式 — 已自动同意用户条款，正在安装...")));
         }
         return;
     }
@@ -314,34 +348,34 @@ void SetupWindow::UpdateStepUi() {
     PanelUninstallConfirm().Visibility(m_step == 3 ? Visibility::Visible : Visibility::Collapsed);
 
     if (m_step == 0) {
-        LblHeaderSub().Text(W2H(m_korean ? L"1 / 3 단계 — 사용자 약관 동의" : L"Step 1 of 3 — User Terms Agreement"));
+        LblHeaderSub().Text(W2H(L4(L"1 / 3 단계 — 사용자 약관 동의", L"Step 1 of 3 — User Terms Agreement", L"ステップ 1 / 3 — 利用規約への同意", L"第 1 / 3 步 — 同意用户条款")));
         BtnBack().Visibility(Visibility::Collapsed);
-        SetSetupButtonLabel(BtnNext(), m_korean ? L"다음 >" : L"Next >");
+        SetSetupButtonLabel(BtnNext(), L4(L"다음 >", L"Next >", L"次へ >", L"下一步 >"));
         bool agreed = ChkAgreeTerms().IsChecked() && ChkAgreeTerms().IsChecked().GetBoolean();
         BtnNext().IsEnabled(agreed);
         BtnCancel().Visibility(Visibility::Visible);
         BtnCancel().IsEnabled(true);
     } else if (m_step == 1) {
-        LblHeaderSub().Text(W2H(m_korean ? L"2 / 3 단계 — 설치 위치 선택" : L"Step 2 of 3 — Choose Install Location"));
+        LblHeaderSub().Text(W2H(L4(L"2 / 3 단계 — 설치 위치 선택", L"Step 2 of 3 — Choose Install Location", L"ステップ 2 / 3 — インストール先の選択", L"第 2 / 3 步 — 选择安装位置")));
         BtnBack().Visibility(Visibility::Visible);
         BtnBack().IsEnabled(true);
-        SetSetupButtonLabel(BtnNext(), m_korean ? L"설치" : L"Install");
+        SetSetupButtonLabel(BtnNext(), L4(L"설치", L"Install", L"インストール", L"安装"));
         BtnNext().IsEnabled(true);
         BtnCancel().Visibility(Visibility::Visible);
         BtnCancel().IsEnabled(true);
     } else if (m_step == 3) {
-        LblHeaderSub().Text(W2H(m_korean ? L"시스템 제거 확인" : L"Confirm System Uninstall"));
+        LblHeaderSub().Text(W2H(L4(L"시스템 제거 확인", L"Confirm System Uninstall", L"アンインストールの確認", L"确认卸载")));
         BtnBack().Visibility(Visibility::Collapsed);
-        SetSetupButtonLabel(BtnNext(), m_korean ? L"제거" : L"Uninstall");
+        SetSetupButtonLabel(BtnNext(), L4(L"제거", L"Uninstall", L"アンインストール", L"卸载"));
         BtnNext().IsEnabled(true);
         BtnCancel().Visibility(Visibility::Visible);
         BtnCancel().IsEnabled(true);
     } else {
         LblHeaderSub().Text(W2H(m_opts.uninstall
-            ? (m_korean ? L"제거 진행 중..." : L"Uninstalling saeot...")
-            : (m_korean ? L"3 / 3 단계 — 설치 진행" : L"Step 3 of 3 — Installing")));
+            ? L4(L"제거 진행 중...", L"Uninstalling saeot...", L"saeot をアンインストール中...", L"正在卸载 saeot...")
+            : L4(L"3 / 3 단계 — 설치 진행", L"Step 3 of 3 — Installing", L"ステップ 3 / 3 — インストール実行中", L"第 3 / 3 步 — 正在安装")));
         BtnBack().Visibility(Visibility::Collapsed);
-        SetSetupButtonLabel(BtnNext(), m_korean ? L"완료" : L"Finish");
+        SetSetupButtonLabel(BtnNext(), L4(L"완료", L"Finish", L"完了", L"完成"));
         BtnNext().IsEnabled(m_completed);
         BtnCancel().Visibility(m_completed ? Visibility::Collapsed : Visibility::Visible);
         BtnCancel().IsEnabled(!m_working);
@@ -399,10 +433,13 @@ void SetupWindow::OnNextClick(IInspectable const&, RoutedEventArgs const&) {
     if (m_step == 1) {
         std::wstring chosen = NormalizeDirectoryPathW(std::wstring(TxtInstallDir().Text()));
         if (chosen.size() < 4 || chosen[1] != L':') {
-            PathErrorBar().Title(W2H(m_korean ? L"올바르지 않은 설치 경로" : L"Invalid Install Path"));
-            PathErrorBar().Message(W2H(m_korean
-                ? L"드라이브 문자를 포함한 전체 경로(예: C:\\Program Files\\saeot)를 입력해 주세요."
-                : L"Please enter a full path including drive letter (e.g. C:\\Program Files\\saeot)."));
+            PathErrorBar().Title(W2H(i18n::PickActive4(
+                L"올바르지 않은 설치 경로", L"Invalid Install Path", L"無効なインストールパス", L"无效的安装路径")));
+            PathErrorBar().Message(W2H(i18n::PickActive4(
+                L"드라이브 문자를 포함한 전체 경로(예: C:\\Program Files\\saeot)를 입력해 주세요.",
+                L"Please enter a full path including drive letter (e.g. C:\\Program Files\\saeot).",
+                L"ドライブ文字を含む完全なパス（例: C:\\Program Files\\saeot）を入力してください。",
+                L"请输入包含盘符的完整路径（例如 C:\\Program Files\\saeot）。")));
             PathErrorBar().IsOpen(true);
             return;
         }
@@ -489,33 +526,42 @@ void SetupWindow::StartSetupWorker() {
                     return;
                 }
 
+                auto L4 = [](const wchar_t* ko, const wchar_t* en, const wchar_t* ja, const wchar_t* zh) {
+                    return i18n::PickActive4(ko, en, ja, zh);
+                };
                 if (ok) {
                     SetupResultBar().Severity(InfoBarSeverity::Success);
                     SetupResultBar().Title(W2H(m_opts.uninstall
-                        ? (m_korean ? L"제거 완료" : L"Uninstall Complete")
-                        : (m_korean ? L"설치 완료" : L"Installation Complete")));
+                        ? L4(L"제거 완료", L"Uninstall Complete", L"アンインストール完了", L"卸载完成")
+                        : L4(L"설치 완료", L"Installation Complete", L"インストール完了", L"安装完成")));
                     if (m_opts.uninstall) {
-                        std::wstring doneMsg = m_korean
-                            ? (cleanupRpt.deletedUserSettings
-                                ? L"새옷 (saeot)과 사용자 설정·로그가 모두 깔끔하게 제거되었으며 Windows 순정 폰트 설정으로 복원되었습니다."
-                                : L"새옷 (saeot)이 깔끔하게 제거되었으며 Windows 순정 폰트 설정으로 복원되었습니다. (사용자 설정 파일 saeot.ini / font_sub.ini 보존)")
-                            : (cleanupRpt.deletedUserSettings
-                                ? L"saeot and all user settings/logs were uninstalled cleanly and native Windows rendering has been restored."
-                                : L"saeot was uninstalled cleanly and native Windows rendering has been restored. (User settings saeot.ini / font_sub.ini kept)");
+                        std::wstring doneMsg = cleanupRpt.deletedUserSettings
+                            ? L4(L"새옷 (saeot)과 사용자 설정·로그가 모두 깔끔하게 제거되었으며 Windows 순정 폰트 설정으로 복원되었습니다.",
+                                 L"saeot and all user settings/logs were uninstalled cleanly and native Windows rendering has been restored.",
+                                 L"saeot およびすべてのユーザー設定・ログを完全に削除し、Windows 標準レンダリングへ復元しました。",
+                                 L"已彻底卸载 saeot 及所有用户设置与日志，并恢复 Windows 原生字体渲染。")
+                            : L4(L"새옷 (saeot)이 깔끔하게 제거되었으며 Windows 순정 폰트 설정으로 복원되었습니다. (사용자 설정 파일 saeot.ini / font_sub.ini 보존)",
+                                 L"saeot was uninstalled cleanly and native Windows rendering has been restored. (User settings saeot.ini / font_sub.ini kept)",
+                                 L"saeot をアンインストールし、Windows 標準レンダリングへ復元しました。（ユーザー設定 saeot.ini / font_sub.ini は保持）",
+                                 L"已卸载 saeot 并恢复 Windows 原生字体渲染。（已保留用户配置 saeot.ini / font_sub.ini）");
                         if (cleanupRpt.rebootRecommended) {
-                            doneMsg += m_korean
-                                ? L"\n일부 실행 중인 앱이 사용하던 훅 파일은 다음 Windows 재부팅 시 자동으로 완전 삭제됩니다."
-                                : L"\nSome hook files in use by open apps are scheduled for automatic removal on the next Windows reboot.";
+                            doneMsg += L4(
+                                L"\n일부 실행 중인 앱이 사용하던 훅 파일은 다음 Windows 재부팅 시 자동으로 완전 삭제됩니다.",
+                                L"\nSome hook files in use by open apps are scheduled for automatic removal on the next Windows reboot.",
+                                L"\n実行中のアプリが使用していた一部のフックファイルは、次回の Windows 再起動時に自動削除されます。",
+                                L"\n部分正在运行的应用占用的钩子文件将在下次重启 Windows 时自动彻底删除。");
                         }
                         SetupResultBar().Message(W2H(doneMsg));
                     } else {
-                        SetupResultBar().Message(W2H(m_korean
-                            ? (L"새옷 (saeot)이 성공적으로 설치되었습니다: " + m_opts.installDir)
-                            : (L"saeot has been installed cleanly to: " + m_opts.installDir)));
+                        SetupResultBar().Message(W2H(std::wstring(L4(
+                            L"새옷 (saeot)이 성공적으로 설치되었습니다: ",
+                            L"saeot has been installed cleanly to: ",
+                            L"saeot のインストールが完了しました: ",
+                            L"saeot 已成功安装至: ")) + m_opts.installDir));
                     }
                 } else {
                     SetupResultBar().Severity(InfoBarSeverity::Error);
-                    SetupResultBar().Title(W2H(m_korean ? L"오류가 발생했습니다" : L"Setup Failed"));
+                    SetupResultBar().Title(W2H(L4(L"오류가 발생했습니다", L"Setup Failed", L"エラーが発生しました", L"安装失败")));
                     SetupResultBar().Message(W2H(err));
                 }
                 SetupResultBar().IsOpen(true);

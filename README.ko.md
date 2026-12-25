@@ -14,12 +14,12 @@
   <a href="https://github.com/sky923/saeot/stargazers"><img src="https://img.shields.io/github/stars/sky923/saeot?style=flat-square" alt="GitHub Stars" /></a>
   <img src="https://img.shields.io/badge/Windows%2011-x64%20%7C%20x86%20%7C%20ARM64-0078d4?style=flat-square" alt="Windows 11 x64 x86 ARM64" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT%20(FTL%20%2B%20BSD--2--Clause)-blue?style=flat-square" alt="License" /></a>
-  <img src="https://img.shields.io/badge/i18n-한국어%20%7C%20English%20%7C%20Extensible-6366f1?style=flat-square" alt="Multilanguage" />
+  <img src="https://img.shields.io/badge/i18n-한국어%20%7C%20English%20%7C%20日本語%20%7C%20简体中文%20%7C%20Extensible-6366f1?style=flat-square" alt="Multilanguage" />
 </p>
 
 **새옷 (`saeot`)**은 Windows 11의 ClearType 대신 **FreeType 2.13.3** 기반 **macOS CoreGraphics / CoreText 렌더링 파이프라인**을 구현해, 탐색기·브라우저·개발 도구·`conhost.exe`(`cmd`/`pwsh`)·레거시 Win32 타이틀바·심볼/래스터/다국어 폰트까지 시스템 파일 수정 없이 실시간 적용하는 오픈소스 엔진입니다.
 
-- **공식 배포 사이트 (GitHub Pages)**: https://sky923.github.io/saeot/
+- **공식 배포 사이트 (GitHub Pages · 한국어/English/日本語/简体中文)**: https://sky923.github.io/saeot/
 - **배포 다운로드 (`master` = Release / `develop` = Beta · x64 / ARM64 / x86)**: https://github.com/sky923/saeot/releases
 - **자주 묻는 질문 (SmartScreen · 백신 · 안티치트 · MacType 비교 · Chrome CIG · 복구)**: [FAQ.md](FAQ.md)
 
@@ -61,7 +61,7 @@ flowchart LR
 | **픽셀 · EBDT · 한자 보강 · 다크모드 · 업데이트 채널** | 그레이스케일·LCD(RGB/BGR)·Aliased 1-bit, 힌팅(`없음`/`약하게`/`표준`), 서브픽셀(`1`/`2`/`4`/`8`), EBDT 내장 비트맵 무시 및 Chrome·Edge CIG용 온디맨드 `gasp` 무힌팅 + 선택적 **한자 전용 `glyf` 광학 획 보강** 미러(`chromium-boost <off\|hanja\|all>`, 기본 `off`), 시스템 다크모드(`auto`/`light`/`dark`), 저해상도/고배율 작업영역 자동 피팅, **채널별 GitHub 릴리즈 업데이터(`release` 안정 전용 기본 / `beta` 최신 통합)** · 트레이 조건부 메뉴 · 설정/CLI 업데이트 알림 |
 | **진단 · 안전장치** | `LastErrorGuard` 전역 `GetLastError()` 보존, 커널 샌드박스(`CIG`/`Win32kLockdown`/`Untrusted`/PPL) · 안티치트(BattlEye/EAC/Vanguard 런처·폴더·부모 계보) 3중 격리 및 일시 정지 프로세스 가드, SEH 서킷 브레이커, 분리형 오류 로그(`saeot_errors.jsonl`) + 전용 EBDT/진단 검사 창, `Ctrl+Alt+Shift+F12` 0.001초 복구 |
 
-### WinUI 3 실시간 설정 창 (v2.3.9)
+### WinUI 3 실시간 설정 창 (v2.4.0)
 
 <p align="center">
   <img src="docs-site/assets/settings-ko.png" alt="새옷 v2.3.0 WinUI 3 설정 창 — 렌더링 및 실시간 미리보기" width="840" />
@@ -79,7 +79,7 @@ flowchart LR
 
 ### 1) 관리자 시스템 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v2.3.9-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 아키텍처별 설치 파일(`saeot-v2.4.0-win11-<arch>-setup.exe`)을 내려받아 실행합니다.
 
 > [!NOTE]
 > **Windows 11 스마트 앱 컨트롤(Smart App Control) 안내:** `saeot`은 미서명 오픈소스 배포이므로 Windows 11의 **스마트 앱 컨트롤**이 *켜기* 상태인 PC에서는 설치·실행이 강제 차단될 수 있습니다(일반 SmartScreen과 달리 *추가 정보 → 실행*이나 예외 등록 불가). 사용하려면 **Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정**에서 *끄기*가 필요하며, 일부 Windows 11 빌드에서는 한 번 끄면 초기화 없이 다시 켤 수 없으므로 화면 안내를 먼저 확인하세요(꺼도 기본 Defender·SmartScreen은 유지). 자세한 내용: [FAQ.md](FAQ.md#1-1-windows-11-스마트-앱-컨트롤smart-app-control이-설치나-실행을-막는-경우-어떻게-해야-하나요)

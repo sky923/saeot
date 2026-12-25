@@ -185,8 +185,7 @@ ToneBrushes GetToneBrushes(const wchar_t* tone, bool dark) {
 }
 
 std::wstring FormatDiagDetailText(const DiagFailureRecord& r) {
-    const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
-    DiagUserExplanation ex = ExplainDiagFailureForUser(r, ko);
+    DiagUserExplanation ex = ExplainDiagFailureForUser(r, i18n::GetActiveLanguageCode());
     std::wstring txt;
     txt += i18n::Tr("gui.diag.sec_cause") + L"\n  " + ex.causeExplain + L"\n\n";
     txt += i18n::Tr("gui.diag.sec_code") + L"\n  " + ex.codeLabel +
@@ -1282,7 +1281,6 @@ void MainWindow::RefreshLocalization() {
         MacInputTriggerKeyToDisplayName(MacInputTriggerKey::BothAlt, m_macIsKr103106),
         MacInputTriggerKeyToDisplayName(MacInputTriggerKey::RightCtrl, m_macIsKr103106),
     });
-    const bool isKoUi = (i18n::GetActiveLanguageCode() == L"ko");
     if (ComboMacGoogleDocsPngSize()) {
         refillCombo(ComboMacGoogleDocsPngSize(), {
             L"32 px (2\u2075)",
@@ -1291,8 +1289,16 @@ void MainWindow::RefreshLocalization() {
             L"256 px (2\u2078)",
             L"512 px (2\u2079)",
             L"1024 px (2\u00B9\u2070)",
-            isKoUi ? L"2048 px (2\u00B9\u00B9 \u00B7 \uAE30\uBCF8 \u00B7 A4 \uC804\uCCB4 \uD3ED \uC120\uBA85)" : L"2048 px (2\u00B9\u00B9 \u00B7 Default \u00B7 Full A4 Width)",
-            isKoUi ? L"4096 px (2\u00B9\u00B2 \u00B7 \uCD08\uACE0\uD574\uC0C1\uB3C4)" : L"4096 px (2\u00B9\u00B2 \u00B7 Ultra HD)",
+            i18n::PickActive4(
+                L"2048 px (2\u00B9\u00B9 \u00B7 \uAE30\uBCF8 \u00B7 A4 \uC804\uCCB4 \uD3ED \uC120\uBA85)",
+                L"2048 px (2\u00B9\u00B9 \u00B7 Default \u00B7 Full A4 Width)",
+                L"2048 px (2\u00B9\u00B9 \u00B7 \u65E2\u5B9A \u00B7 A4 \u5168\u5E45\u5BFE\u5FDC)",
+                L"2048 px (2\u00B9\u00B9 \u00B7 \u9ED8\u8BA4 \u00B7 A4 \u5168\u5BBD\u6E05\u6670)"),
+            i18n::PickActive4(
+                L"4096 px (2\u00B9\u00B2 \u00B7 \uCD08\uACE0\uD574\uC0C1\uB3C4)",
+                L"4096 px (2\u00B9\u00B2 \u00B7 Ultra HD)",
+                L"4096 px (2\u00B9\u00B2 \u00B7 \u8D85\u9AD8\u89E3\u50CF\u5EA6)",
+                L"4096 px (2\u00B9\u00B2 \u00B7 \u8D85\u9AD8\u6E05)"),
         });
     }
     refillCombo(ComboMacSubwordTrigger(), {
@@ -2097,8 +2103,7 @@ void MainWindow::PopulateDiagList() {
         }
         SolidColorBrush codeBrush = dark ? MakeBrush(147, 197, 253) : MakeBrush(29, 78, 216);
 
-        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
-        DiagUserExplanation ex = ExplainDiagFailureForUser(r, ko);
+        DiagUserExplanation ex = ExplainDiagFailureForUser(r, i18n::GetActiveLanguageCode());
         std::wstring procStr = r.proc + L" (" + std::to_wstring(r.pid) + L")";
         std::wstring stageStr = r.category + L"/" + r.event;
 
@@ -2728,7 +2733,6 @@ void MainWindow::OnOpenReleasePageClick(IInspectable const&, RoutedEventArgs con
 // PAGE 5: General, Appearance & User Terms
 // ============================================================================
 void MainWindow::RefreshTermsAndAbout() {
-    const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
     const std::wstring verStr = kAppIsBetaBuild
         ? i18n::TrFmt("gui.banner.version_beta", kAppVersionW)
         : i18n::TrFmt("gui.banner.version", kAppVersionW);
@@ -2737,11 +2741,17 @@ void MainWindow::RefreshTermsAndAbout() {
     DWORD svcPid = (Backend().shared.IsValid() && Backend().shared.Get()->servicePid > 0)
         ? static_cast<DWORD>(Backend().shared.Get()->servicePid) : 0;
     const SaeotInstallStatus instSt = QuerySaeotInstallStatus(svcPid);
-    std::wstring aboutDetail = ko
-        ? (L"긴급 복구 단축키: Ctrl + Alt + Shift + F12\n실행 경로: " + instSt.currentExecDir)
-        : (L"Emergency Revert Hotkey: Ctrl + Alt + Shift + F12\nExecutable Path: " + instSt.currentExecDir);
+    std::wstring aboutDetail = std::wstring(i18n::PickActive4(
+        L"긴급 복구 단축키: Ctrl + Alt + Shift + F12\n실행 경로: ",
+        L"Emergency Revert Hotkey: Ctrl + Alt + Shift + F12\nExecutable Path: ",
+        L"緊急復元ショートカット: Ctrl + Alt + Shift + F12\n実行パス: ",
+        L"紧急恢复快捷键: Ctrl + Alt + Shift + F12\n可执行路径: ")) + instSt.currentExecDir;
     if (instSt.hasOfficialInstallRecord) {
-        aboutDetail += (ko ? L"\n공식 설치 경로: " : L"\nOfficial Install Path: ") + instSt.registeredInstallDir;
+        aboutDetail += std::wstring(i18n::PickActive4(
+            L"\n공식 설치 경로: ",
+            L"\nOfficial Install Path: ",
+            L"\n公式インストール先: ",
+            L"\n官方安装路径: ")) + instSt.registeredInstallDir;
     }
     LblGenAboutDetail().Text(W2H(aboutDetail));
 
@@ -6614,28 +6624,47 @@ void MainWindow::UpdateMacInputSaveStatusLine() {
         charsSt.c_str(), m_macInputDraft.EnabledShortcutCount(), subSt.c_str());
 
     if (m_macInputDraft.IsAnyFeatureEnabled()) {
-        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
         if (!IsServiceRunning() || !Backend().shared.IsValid()) {
-            summary += ko ? L" · ⚠ 새옷 엔진 중지됨" : L" · ⚠ Engine stopped";
+            summary += i18n::PickActive4(
+                L" · ⚠ 새옷 엔진 중지됨",
+                L" · ⚠ Engine stopped",
+                L" · ⚠ エンジン停止中",
+                L" · ⚠ 引擎已停止");
         } else {
             const auto* sc = Backend().shared.Get();
             const SaeotMacInputRuntimeState mst = Backend().shared.GetMacInputRuntimeState();
             if (mst == kMacInputStateActive) {
-                summary += ko ? L" · ● 키보드 훅 활성" : L" · ● Hook active";
+                summary += i18n::PickActive4(
+                    L" · ● 키보드 훅 활성",
+                    L" · ● Hook active",
+                    L" · ● キーボードフック有効",
+                    L" · ● 键盘钩子已激活");
             } else if (mst == kMacInputStateSuspendedAc) {
                 const std::wstring blk = (sc && sc->macInputBlocker[0]) ? std::wstring(sc->macInputBlocker) : L"game";
-                summary += ko
-                    ? (L" · ⚠ 게임/안티치트 감지로 일시 정지 (" + blk + L")")
-                    : (L" · ⚠ Paused for active game/anti-cheat (" + blk + L")");
+                summary += std::wstring(i18n::PickActive4(
+                    L" · ⚠ 게임/안티치트 감지로 일시 정지 (",
+                    L" · ⚠ Paused for active game/anti-cheat (",
+                    L" · ⚠ ゲーム／アンチチート検出のため一時停止 (",
+                    L" · ⚠ 检测到游戏/反作弊，已暂停 (")) + blk + L")";
             } else if (mst == kMacInputStateHookFailed) {
                 const LONG err = sc ? sc->macInputLastError : 0;
-                summary += ko
-                    ? (L" · ✗ 키보드 훅 설치 실패 (err=" + std::to_wstring(err) + L")")
-                    : (L" · ✗ Keyboard hook failed (err=" + std::to_wstring(err) + L")");
+                summary += std::wstring(i18n::PickActive4(
+                    L" · ✗ 키보드 훅 설치 실패 (err=",
+                    L" · ✗ Keyboard hook failed (err=",
+                    L" · ✗ キーボードフック設定失敗 (err=",
+                    L" · ✗ 键盘钩子安装失败 (err=")) + std::to_wstring(err) + L")";
             } else if (mst == kMacInputStateServicePaused) {
-                summary += ko ? L" · ○ 새옷 꺼짐 (대기 중)" : L" · ○ saeot paused";
+                summary += i18n::PickActive4(
+                    L" · ○ 새옷 꺼짐 (대기 중)",
+                    L" · ○ saeot paused",
+                    L" · ○ saeot 一時停止中",
+                    L" · ○ saeot 已暂停");
             } else if (mst == kMacInputStateNonInteractive) {
-                summary += ko ? L" · ⚠ 비대화형 세션" : L" · ⚠ Non-interactive session";
+                summary += i18n::PickActive4(
+                    L" · ⚠ 비대화형 세션",
+                    L" · ⚠ Non-interactive session",
+                    L" · ⚠ 非対話セッション",
+                    L" · ⚠ 非交互式会话");
             }
         }
     }
@@ -6734,7 +6763,9 @@ void MainWindow::OnMacGoogleDocsPngSizeChanged(IInspectable const&, SelectionCha
 
 void MainWindow::RefreshMacIdeBridgeStatusPanels() {
     const bool dark = Backend().uiDarkMode;
-    const bool ko   = (i18n::GetActiveLanguageCode() == L"ko");
+    auto L4 = [](const wchar_t* ko, const wchar_t* en, const wchar_t* ja, const wchar_t* zh) {
+        return i18n::PickActive4(ko, en, ja, zh);
+    };
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
     const ToneBrushes slateTb   = GetToneBrushes(L"Slate", dark);
@@ -6788,15 +6819,13 @@ void MainWindow::RefreshMacIdeBridgeStatusPanels() {
 
                 std::wstring badgeText;
                 if (full) {
-                    badgeText = ko
-                        ? (st.displayName + L"  ·  등록됨 (6/6)" + (st.boundTriggerPrefix.empty() ? L"" : (L" [" + st.boundTriggerPrefix + L"]")))
-                        : (st.displayName + L"  ·  Registered (6/6)" + (st.boundTriggerPrefix.empty() ? L"" : (L" [" + st.boundTriggerPrefix + L"]")));
+                    badgeText = st.displayName + L4(L"  ·  등록됨 (6/6)", L"  ·  Registered (6/6)", L"  ·  登録済み (6/6)", L"  ·  已注册 (6/6)") +
+                                (st.boundTriggerPrefix.empty() ? L"" : (L" [" + st.boundTriggerPrefix + L"]"));
                 } else if (st.registeredCount > 0) {
-                    badgeText = ko
-                        ? (st.displayName + L"  ·  일부 등록 (" + std::to_wstring(st.registeredCount) + L"/6)")
-                        : (st.displayName + L"  ·  Partial (" + std::to_wstring(st.registeredCount) + L"/6)");
+                    badgeText = st.displayName + L4(L"  ·  일부 등록 (", L"  ·  Partial (", L"  ·  一部登録 (", L"  ·  部分注册 (") +
+                                std::to_wstring(st.registeredCount) + L"/6)";
                 } else {
-                    badgeText = ko ? (st.displayName + L"  ·  미등록 (0/6)") : (st.displayName + L"  ·  Not Registered (0/6)");
+                    badgeText = st.displayName + L4(L"  ·  미등록 (0/6)", L"  ·  Not Registered (0/6)", L"  ·  未登録 (0/6)", L"  ·  未注册 (0/6)");
                 }
 
                 TextBlock hdr;
@@ -6865,17 +6894,14 @@ void MainWindow::RefreshMacIdeBridgeStatusPanels() {
                 std::wstring badgeText;
                 const std::wstring trigTag = st.boundTriggerPrefix.empty() ? L"" : (L" [" + st.boundTriggerPrefix + L"]");
                 if (activeFull) {
-                    badgeText = ko
-                        ? (st.ideName + L"  ·  등록 및 활성화됨 (6/6)" + trigTag + L" · 원본 부모: " + st.originalParentKeymap)
-                        : (st.ideName + L"  ·  Registered & Active (6/6)" + trigTag + L" · Parent: " + st.originalParentKeymap);
+                    badgeText = st.ideName + L4(L"  ·  등록 및 활성화됨 (6/6)", L"  ·  Registered & Active (6/6)", L"  ·  登録・有効化済み (6/6)", L"  ·  已注册并激活 (6/6)") +
+                                trigTag + L4(L" · 원본 부모: ", L" · Parent: ", L" · 元の親キーマップ: ", L" · 原父级键位: ") + st.originalParentKeymap;
                 } else if (st.keymapFileExists) {
-                    badgeText = ko
-                        ? (st.ideName + L"  ·  키맵 파일 존재 (" + std::to_wstring(st.registeredActionCount) + L"/6)" + trigTag + L" · 현재 활성 키맵: " + st.activeKeymapName)
-                        : (st.ideName + L"  ·  Keymap Present (" + std::to_wstring(st.registeredActionCount) + L"/6)" + trigTag + L" · Active: " + st.activeKeymapName);
+                    badgeText = st.ideName + L4(L"  ·  키맵 파일 존재 (", L"  ·  Keymap Present (", L"  ·  キーマップ存在 (", L"  ·  键位文件存在 (") +
+                                std::to_wstring(st.registeredActionCount) + L"/6)" + trigTag +
+                                L4(L" · 현재 활성 키맵: ", L" · Active: ", L" · 現在のキーマップ: ", L" · 当前激活键位: ") + st.activeKeymapName;
                 } else {
-                    badgeText = ko
-                        ? (st.ideName + L"  ·  미등록 · 현재 활성 키맵: " + st.activeKeymapName)
-                        : (st.ideName + L"  ·  Not Registered · Active Keymap: " + st.activeKeymapName);
+                    badgeText = st.ideName + L4(L"  ·  미등록 · 현재 활성 키맵: ", L"  ·  Not Registered · Active Keymap: ", L"  ·  未登録 · 現在のキーマップ: ", L"  ·  未注册 · 当前激活键位: ") + st.activeKeymapName;
                 }
 
                 TextBlock hdr;
@@ -6966,12 +6992,20 @@ void MainWindow::OnMacVsCodeInstallClick(IInspectable const&, RoutedEventArgs co
     const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger, m_macIsKr103106);
     std::wstring summary;
     const int n = InstallAllDetectedVsCodeBridges(effTrig, &summary);
-    const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
     if (LblMacVsCodeActionFeedback()) {
         std::wstring msg = (n > 0)
-            ? (ko ? (L"✓ " + std::to_wstring(n) + L"개 편집기에 keybindings.json 6명령 브리지를 등록했습니다: " + summary)
-                  : (L"✓ Registered 6-command keybindings.json bridge in " + std::to_wstring(n) + L" editor(s): " + summary))
-            : (ko ? L"등록할 수 있는 VS Code 계열 편집기를 찾지 못했습니다." : L"No VS Code family editors found to register.");
+            ? (std::wstring(i18n::PickActive4(L"✓ ", L"✓ Registered 6-command keybindings.json bridge in ", L"✓ ", L"✓ 已在 ")) +
+               std::to_wstring(n) +
+               i18n::PickActive4(
+                   L"개 편집기에 keybindings.json 6명령 브리지를 등록했습니다: ",
+                   L" editor(s): ",
+                   L" 個のエディターに keybindings.json 6コマンドブリッジを登録しました: ",
+                   L" 个编辑器中注册 keybindings.json 6 命令桥接: ") + summary)
+            : std::wstring(i18n::PickActive4(
+                  L"등록할 수 있는 VS Code 계열 편집기를 찾지 못했습니다.",
+                  L"No VS Code family editors found to register.",
+                  L"登録可能な VS Code 系エディターが見つかりませんでした。",
+                  L"未找到可注册的 VS Code 系列编辑器。"));
         LblMacVsCodeActionFeedback().Text(W2H(msg));
         LblMacVsCodeActionFeedback().Visibility(Visibility::Visible);
     }
@@ -6982,12 +7016,20 @@ void MainWindow::OnMacVsCodeInstallClick(IInspectable const&, RoutedEventArgs co
 void MainWindow::OnMacVsCodeRemoveClick(IInspectable const&, RoutedEventArgs const&) {
     std::wstring summary;
     const int n = RemoveAllDetectedVsCodeBridges(&summary);
-    const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
     if (LblMacVsCodeActionFeedback()) {
         std::wstring msg = (n > 0)
-            ? (ko ? (L"✓ " + std::to_wstring(n) + L"개 편집기에서 새옷 keybindings.json 블록을 해제했습니다: " + summary)
-                  : (L"✓ Removed saeot keybindings.json block from " + std::to_wstring(n) + L" editor(s): " + summary))
-            : (ko ? L"해제할 새옷 keybindings.json 블록이 없습니다." : L"No saeot keybindings.json block found to remove.");
+            ? (std::wstring(i18n::PickActive4(L"✓ ", L"✓ Removed saeot keybindings.json block from ", L"✓ ", L"✓ 已从 ")) +
+               std::to_wstring(n) +
+               i18n::PickActive4(
+                   L"개 편집기에서 새옷 keybindings.json 블록을 해제했습니다: ",
+                   L" editor(s): ",
+                   L" 個のエディターから saeot の keybindings.json ブロックを削除しました: ",
+                   L" 个编辑器中移除 saeot 的 keybindings.json 区块: ") + summary)
+            : std::wstring(i18n::PickActive4(
+                  L"해제할 새옷 keybindings.json 블록이 없습니다.",
+                  L"No saeot keybindings.json block found to remove.",
+                  L"削除する saeot の keybindings.json ブロックがありません。",
+                  L"未找到可移除的 saeot keybindings.json 区块。"));
         LblMacVsCodeActionFeedback().Text(W2H(msg));
         LblMacVsCodeActionFeedback().Visibility(Visibility::Visible);
     }
@@ -7016,12 +7058,20 @@ void MainWindow::OnMacJetBrainsInstallClick(IInspectable const&, RoutedEventArgs
     const MacInputTriggerKey effTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger, m_macIsKr103106);
     std::wstring summary;
     const int n = InstallAllDetectedJetBrainsBridges(effTrig, &summary);
-    const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
     if (LblMacJetBrainsActionFeedback()) {
         std::wstring msg = (n > 0)
-            ? (ko ? (L"✓ " + std::to_wstring(n) + L"개 JetBrains IDE에 InDifferentHumpsMode 키맵을 등록했습니다(IDE 재시작 필요): " + summary)
-                  : (L"✓ Registered InDifferentHumpsMode keymap in " + std::to_wstring(n) + L" IDE(s) (restart IDE to apply): " + summary))
-            : (ko ? L"등록할 수 있는 JetBrains IDE 설정 폴더를 찾지 못했습니다." : L"No JetBrains IDE config directories found.");
+            ? (std::wstring(i18n::PickActive4(L"✓ ", L"✓ Registered InDifferentHumpsMode keymap in ", L"✓ ", L"✓ 已在 ")) +
+               std::to_wstring(n) +
+               i18n::PickActive4(
+                   L"개 JetBrains IDE에 InDifferentHumpsMode 키맵을 등록했습니다(IDE 재시작 필요): ",
+                   L" IDE(s) (restart IDE to apply): ",
+                   L" 個の JetBrains IDE に InDifferentHumpsMode キーマップを登録しました（IDE の再起動が必要）: ",
+                   L" 个 JetBrains IDE 中注册 InDifferentHumpsMode 键位（需重启 IDE 生效）: ") + summary)
+            : std::wstring(i18n::PickActive4(
+                  L"등록할 수 있는 JetBrains IDE 설정 폴더를 찾지 못했습니다.",
+                  L"No JetBrains IDE config directories found.",
+                  L"登録可能な JetBrains IDE 設定フォルダーが見つかりませんでした。",
+                  L"未找到可注册的 JetBrains IDE 配置目录。"));
         LblMacJetBrainsActionFeedback().Text(W2H(msg));
         LblMacJetBrainsActionFeedback().Visibility(Visibility::Visible);
     }
@@ -7031,12 +7081,20 @@ void MainWindow::OnMacJetBrainsInstallClick(IInspectable const&, RoutedEventArgs
 void MainWindow::OnMacJetBrainsRemoveClick(IInspectable const&, RoutedEventArgs const&) {
     std::wstring summary;
     const int n = RemoveAllDetectedJetBrainsBridges(&summary);
-    const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
     if (LblMacJetBrainsActionFeedback()) {
         std::wstring msg = (n > 0)
-            ? (ko ? (L"✓ " + std::to_wstring(n) + L"개 JetBrains IDE에서 새옷 키맵을 해제하고 원본 키맵을 복원했습니다: " + summary)
-                  : (L"✓ Removed saeot keymap & restored original keymap in " + std::to_wstring(n) + L" IDE(s): " + summary))
-            : (ko ? L"해제할 새옷 JetBrains 키맵이 없습니다." : L"No saeot JetBrains keymap found to remove.");
+            ? (std::wstring(i18n::PickActive4(L"✓ ", L"✓ Removed saeot keymap & restored original keymap in ", L"✓ ", L"✓ 已从 ")) +
+               std::to_wstring(n) +
+               i18n::PickActive4(
+                   L"개 JetBrains IDE에서 새옷 키맵을 해제하고 원본 키맵을 복원했습니다: ",
+                   L" IDE(s): ",
+                   L" 個の JetBrains IDE から saeot キーマップを削除し元のキーマップを復元しました: ",
+                   L" 个 JetBrains IDE 移除 saeot 键位并恢复原始键位: ") + summary)
+            : std::wstring(i18n::PickActive4(
+                  L"해제할 새옷 JetBrains 키맵이 없습니다.",
+                  L"No saeot JetBrains keymap found to remove.",
+                  L"削除する saeot の JetBrains キーマップがありません。",
+                  L"未找到可移除的 saeot JetBrains 键位。"));
         LblMacJetBrainsActionFeedback().Text(W2H(msg));
         LblMacJetBrainsActionFeedback().Visibility(Visibility::Visible);
     }
@@ -7144,7 +7202,6 @@ void MainWindow::OnMacInputSaveApplyClick(IInspectable const&, RoutedEventArgs c
     if (ActionSaveMacInput(m_macInputDraft, true)) {
         // Automatically update already-registered VS Code & JetBrains IDE keybindings whenever trigger key changed!
         const MacInputTriggerKey effSubTrig = ResolveEffectiveTriggerKey(m_macInputDraft.subwordTrigger, m_macIsKr103106);
-        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
         int vscSynced = 0, jbSynced = 0;
         std::wstring vscNames, jbNames;
         if (m_macInputDraft.subwordVsCodeMode == MacSubwordVsCodeMode::AutoHybrid ||
@@ -7155,15 +7212,25 @@ void MainWindow::OnMacInputSaveApplyClick(IInspectable const&, RoutedEventArgs c
             jbSynced = SyncRegisteredJetBrainsBridgesForTrigger(effSubTrig, &jbNames);
         }
         if (vscSynced > 0 && LblMacVsCodeActionFeedback()) {
-            LblMacVsCodeActionFeedback().Text(W2H(ko
-                ? (L"✓ 트리거 키 변경에 맞춰 " + std::to_wstring(vscSynced) + L"개 편집기의 keybindings.json을 자동 동기화했습니다: " + vscNames)
-                : (L"✓ Auto-synced keybindings.json in " + std::to_wstring(vscSynced) + L" editor(s) for new trigger key: " + vscNames)));
+            LblMacVsCodeActionFeedback().Text(W2H(
+                std::wstring(i18n::PickActive4(L"✓ 트리거 키 변경에 맞춰 ", L"✓ Auto-synced keybindings.json in ", L"✓ トリガーキー変更に合わせて ", L"✓ 已根据新触发键自动同步 ")) +
+                std::to_wstring(vscSynced) +
+                i18n::PickActive4(
+                    L"개 편집기의 keybindings.json을 자동 동기화했습니다: ",
+                    L" editor(s) for new trigger key: ",
+                    L" 個のエディターの keybindings.json を自動同期しました: ",
+                    L" 个编辑器的 keybindings.json: ") + vscNames));
             LblMacVsCodeActionFeedback().Visibility(Visibility::Visible);
         }
         if (jbSynced > 0 && LblMacJetBrainsActionFeedback()) {
-            LblMacJetBrainsActionFeedback().Text(W2H(ko
-                ? (L"✓ 트리거 키 변경에 맞춰 " + std::to_wstring(jbSynced) + L"개 JetBrains IDE 키맵을 자동 동기화했습니다(IDE 재시작 필요): " + jbNames)
-                : (L"✓ Auto-synced keymap in " + std::to_wstring(jbSynced) + L" JetBrains IDE(s) for new trigger key (restart IDE): " + jbNames)));
+            LblMacJetBrainsActionFeedback().Text(W2H(
+                std::wstring(i18n::PickActive4(L"✓ 트리거 키 변경에 맞춰 ", L"✓ Auto-synced keymap in ", L"✓ トリガーキー変更に合わせて ", L"✓ 已根据新触发键自动同步 ")) +
+                std::to_wstring(jbSynced) +
+                i18n::PickActive4(
+                    L"개 JetBrains IDE 키맵을 자동 동기화했습니다(IDE 재시작 필요): ",
+                    L" JetBrains IDE(s) for new trigger key (restart IDE): ",
+                    L" 個の JetBrains IDE キーマップを自動同期しました（IDE 再起動が必要）: ",
+                    L" 个 JetBrains IDE 键位（需重启 IDE）: ") + jbNames));
             LblMacJetBrainsActionFeedback().Visibility(Visibility::Visible);
         }
         if (vscSynced > 0 || jbSynced > 0) {
