@@ -213,6 +213,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.chk.color_emoji"]    = L"컬러 이모지 적용";
     m["gui.chk.titlebar_emoji"] = L"레거시 타이틀바 컬러 이모지";
     m["gui.chk.ignore_ebdt"]    = L"EBDT 내장 비트맵 무시 (윤곽선)";
+    m["gui.chk.auto_gdi_scaling"]      = L"DPI 미지원 레거시 앱·설치기 선명화 (GDI 배율 자동 승격)";
+    m["gui.chk.auto_gdi_scaling.desc"] = L"DPI 인식이 없는 구형 Win32 앱·설치기(예: Inno Setup)를 실행 시 자동으로 Windows GDI Scaling 모드로 승격해 흐린 폰트를 실제 해상도로 렌더링합니다. 일부 구형 앱에서 화면이 어긋나면 끌 수 있으며, 새로 실행되는 앱부터 반영됩니다.";
     m["gui.chk.apply_to_tray"]  = L"새옷 설정·트레이 UI에도 적용";
     m["gui.chk.trace_log"]      = L"렌더링 · 주입 시도 전체 추적 로그 기록 (saeot_diag.jsonl — 기본 꺼짐 · 오류 전용 로그는 항상 기록)";
     m["gui.ebdt.btn_refresh"]   = L"미러 갱신";
@@ -399,7 +401,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.sec.preview"]        = L"실시간 FreeType 미리보기 (라이트 / 다크)";
     m["gui.sec.rendering"]      = L"렌더링 프로파일 및 출력 엔진";
     m["gui.sec.tuning"]         = L"광학 미세 조정";
-    m["gui.sec.features"]       = L"이모지 · 비트맵 폰트 옵션";
+    m["gui.sec.features"]       = L"이모지 · 비트맵 폰트 · 레거시 DPI 옵션";
     m["gui.sec.appearance"]     = L"언어 · 테마 · 자체 UI 적용";
     m["gui.status.active_short"]  = L"동작 중";
     m["gui.status.paused_short"]  = L"일시 중지";
@@ -1019,6 +1021,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.chk.color_emoji"]    = L"Enable Color Emoji";
     m["gui.chk.titlebar_emoji"] = L"Legacy Titlebar Color Emoji";
     m["gui.chk.ignore_ebdt"]    = L"Ignore EBDT Bitmaps (Outlines)";
+    m["gui.chk.auto_gdi_scaling"]      = L"Sharpen DPI-Unaware Legacy Apps & Installers (Auto GDI Scaling)";
+    m["gui.chk.auto_gdi_scaling.desc"] = L"Automatically promotes DPI-unaware legacy Win32 apps and installers (e.g. Inno Setup) to Windows GDI Scaling at launch for crisp native-DPI text. Turn off if a legacy app shows layout quirks; applies to newly launched apps.";
     m["gui.chk.apply_to_tray"]  = L"Apply to saeot Settings & Tray UI";
     m["gui.chk.trace_log"]      = L"Record full rendering & injection trace log (saeot_diag.jsonl — off by default; errors always logged)";
     m["gui.ebdt.btn_refresh"]   = L"Refresh Mirrors";
@@ -1205,7 +1209,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.sec.preview"]        = L"Live FreeType Preview (Light / Dark)";
     m["gui.sec.rendering"]      = L"Rendering Profile & Output Engine";
     m["gui.sec.tuning"]         = L"Optical Fine-Tuning";
-    m["gui.sec.features"]       = L"Emoji & Embedded Bitmap Options";
+    m["gui.sec.features"]       = L"Emoji, Bitmap Fonts & Legacy DPI";
     m["gui.sec.appearance"]     = L"Language, Theme & Self-Rendering";
     m["gui.status.active_short"]  = L"Active";
     m["gui.status.paused_short"]  = L"Paused";

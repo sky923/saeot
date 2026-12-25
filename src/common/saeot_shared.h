@@ -19,7 +19,7 @@ constexpr wchar_t kServiceDisplayName[]  = L"saeot (새옷) macOS Font Rendering
 constexpr wchar_t kTrayWindowClass[]     = L"SaeotTrayControllerClass";
 constexpr wchar_t kDataDirSubpath[]      = L"saeot";
 #ifndef SAEOT_FULL_VERSION_W
-#define SAEOT_FULL_VERSION_W L"2.3.6"
+#define SAEOT_FULL_VERSION_W L"2.3.7"
 #endif
 #ifndef SAEOT_BUILD_CHANNEL_W
 #define SAEOT_BUILD_CHANNEL_W L"release"
@@ -155,6 +155,8 @@ struct SaeotSharedControl {
     volatile LONG    macInputState;            // SaeotMacInputRuntimeState
     volatile LONG    macInputLastError;        // Last Win32 error from SetWindowsHookExW(WH_KEYBOARD_LL)
     wchar_t          macInputBlocker[64];      // Process name pausing macOS input when macInputState == kMacInputStateSuspendedAc
+    // Auto-promote DPI-Unaware legacy GDI apps/installers to UNAWARE_GDISCALED (0 = enabled [default], 1 = disabled)
+    volatile LONG    disableAutoGdiScaling;
 };
 #pragma pack(pop)
 
@@ -164,7 +166,8 @@ static_assert(offsetof(SaeotSharedControl, totalDiagFailures) == 176, "SaeotShar
 static_assert(offsetof(SaeotSharedControl, enableTraceLog) == 752, "SaeotSharedControl trace-log flag appended safely after v2 fields");
 static_assert(offsetof(SaeotSharedControl, chromiumBoostMode) == 756, "SaeotSharedControl chromiumBoostMode occupies former padding slot safely");
 static_assert(offsetof(SaeotSharedControl, macInputState) == 760, "SaeotSharedControl macInputState offset must match across x86/x64/arm64");
-static_assert(sizeof(SaeotSharedControl) == 896, "SaeotSharedControl total ABI size must match across x86, x64, and arm64");
+static_assert(offsetof(SaeotSharedControl, disableAutoGdiScaling) == 896, "SaeotSharedControl disableAutoGdiScaling offset must match across x86/x64/arm64");
+static_assert(sizeof(SaeotSharedControl) == 904, "SaeotSharedControl total ABI size must match across x86, x64, and arm64");
 
 // Unified macOS-calibrated DirectWrite / Chromium Skia contrast & ClearType level formulas.
 // 1. Hooked DirectWrite/D2D/Skia apps (Firefox, Electron, WPF, WinUI3) already receive FreeType
@@ -467,6 +470,17 @@ public:
         if (!m_view || m_readOnly) return;
         LONG val = (mode <= kChromiumBoostAll) ? static_cast<LONG>(mode) : static_cast<LONG>(kChromiumBoostOff);
         InterlockedExchange(&m_view->chromiumBoostMode, val);
+        InterlockedIncrement(&m_view->generation);
+    }
+
+    inline bool IsAutoGdiScalingEnabled() const noexcept {
+        if (!m_view) return true;
+        return m_view->disableAutoGdiScaling == 0;
+    }
+
+    inline void SetAutoGdiScalingEnabled(bool enable) noexcept {
+        if (!m_view || m_readOnly) return;
+        InterlockedExchange(&m_view->disableAutoGdiScaling, enable ? 0 : 1);
         InterlockedIncrement(&m_view->generation);
     }
 

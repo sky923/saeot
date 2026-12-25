@@ -693,6 +693,7 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetRow(ToggleTitlebarEmoji(), 1); Grid::SetColumn(ToggleTitlebarEmoji(), 0);
         Grid::SetRow(ToggleIgnoreEbdt(), 2);    Grid::SetColumn(ToggleIgnoreEbdt(), 0);
         Grid::SetRow(PanelQuickEbdt(), 3);      Grid::SetColumn(PanelQuickEbdt(), 0);
+        Grid::SetRow(PanelAutoGdiScaling(), 4); Grid::SetColumn(PanelAutoGdiScaling(), 0); Grid::SetColumnSpan(PanelAutoGdiScaling(), 1);
 
         ColGenRight().Width(zeroLen);
         GridGenLangTheme().ColumnSpacing(0);
@@ -705,6 +706,7 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetRow(ToggleTitlebarEmoji(), 0); Grid::SetColumn(ToggleTitlebarEmoji(), 1);
         Grid::SetRow(ToggleIgnoreEbdt(), 1);    Grid::SetColumn(ToggleIgnoreEbdt(), 0);
         Grid::SetRow(PanelQuickEbdt(), 1);      Grid::SetColumn(PanelQuickEbdt(), 1);
+        Grid::SetRow(PanelAutoGdiScaling(), 2); Grid::SetColumn(PanelAutoGdiScaling(), 0); Grid::SetColumnSpan(PanelAutoGdiScaling(), 2);
 
         ColGenRight().Width(starLen);
         GridGenLangTheme().ColumnSpacing(20);
@@ -1023,6 +1025,8 @@ void MainWindow::RefreshLocalization() {
     SetToggleHeader(ToggleColorEmoji(),    i18n::Tr("gui.chk.color_emoji"));
     SetToggleHeader(ToggleTitlebarEmoji(), i18n::Tr("gui.chk.titlebar_emoji"));
     SetToggleHeader(ToggleIgnoreEbdt(),    i18n::Tr("gui.chk.ignore_ebdt"));
+    SetToggleHeader(ToggleAutoGdiScaling(), i18n::Tr("gui.chk.auto_gdi_scaling"));
+    LblAutoGdiScalingDesc().Text(W2H(i18n::Tr("gui.chk.auto_gdi_scaling.desc")));
     SetHyperlinkLabel(LinkOpenEbdt(),      i18n::Tr("gui.ebdt.btn_status"));
 
     SetButtonLabel(BtnApply(),     i18n::Tr("gui.btn.apply"));
@@ -1465,6 +1469,7 @@ void MainWindow::SyncControlsFromEditingConfig() {
     ToggleColorEmoji().IsOn(cfg.enableColorEmoji != 0);
     ToggleTitlebarEmoji().IsOn(cfg.enableTitlebarEmoji != 0);
     ToggleIgnoreEbdt().IsOn(cfg.ignoreEmbeddedBitmaps != 0);
+    ToggleAutoGdiScaling().IsOn(gen.autoGdiScaling);
     ToggleApplyToTray().IsOn(gen.applyToTray);
     ToggleTraceLog().IsOn(gen.enableTraceLog);
 
@@ -1876,6 +1881,11 @@ void MainWindow::OnIgnoreEbdtToggled(IInspectable const&, RoutedEventArgs const&
     }
     RefreshHeroAndBadges();
     RefreshLivePreviewBitmap(true);
+}
+
+void MainWindow::OnAutoGdiScalingToggled(IInspectable const&, RoutedEventArgs const&) {
+    if (m_syncingUi) return;
+    ActionChangeAutoGdiScaling(ToggleAutoGdiScaling().IsOn());
 }
 
 void MainWindow::OnToggleActiveClick(IInspectable const&, RoutedEventArgs const&) {

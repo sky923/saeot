@@ -1623,6 +1623,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
             sh.UpdateConfig(def);
             sh.SetChromiumBoostMode(kChromiumBoostOff);
+            sh.SetAutoGdiScalingEnabled(true);
             if (sh.IsRenderingActive() && def.forceDisableClearType) {
                 NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(def, kChromiumBoostOff);
             }

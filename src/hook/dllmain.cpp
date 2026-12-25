@@ -324,9 +324,9 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     std::vector<std::wstring> userExclusions;
     std::wstring procName = GetCurrentProcessNameLower();
     const bool isSelfTray = (procName == L"saeot_tray.exe");
+    SaeotConfig diskCfg{};
+    SaeotGeneralSettings diskGeneral{};
     if (!standaloneMode) {
-        SaeotConfig diskCfg{};
-        SaeotGeneralSettings diskGeneral{};
         LoadConfigFromIni(GetDefaultConfigPath(), diskCfg, &userExclusions, &diskGeneral);
         if (isSelfTray) {
             if (!diskGeneral.applyToTray) {
@@ -348,14 +348,6 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         }
     }
 
-    if (!GetGlobalEngine().Initialize()) {
-        LogRenderFailure(DiagLevel::Error, L"ENGINE", L"freetype_init_failed", L"InitializeAllHooksInternal",
-            L"FT_Init_FreeType failed inside hooked process; aborting hook activation",
-            GetLastError(), 0, 0, nullptr, nullptr, true);
-        state.initialized.store(false);
-        return false;
-    }
-
     if (!state.shared.OpenExisting(false)) {
         if (standaloneMode) {
             state.standaloneConfig = MakePresetConfig(kDefaultPreset);
@@ -365,6 +357,38 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         if (!state.registeredInShared.exchange(true)) {
             InterlockedIncrement(&state.shared.Get()->activeHookedProcesses);
         }
+    }
+
+    // Safe Font-Only Mode for GPU companion/overlay & CEF hosts (NVIDIA App/Overlay/Web Helper,
+    // AMD Adrenalin, Intel Arc, RTSS, MSI Afterburner, libcef.dll):
+    // Keeps GDI + DirectWrite + GDI+ macOS FreeType font rendering 100% ACTIVE while skipping ONLY
+    // the 3 non-font hook layers (Direct2D DXGI surface hooks, CreateProcessW APC, Titlebar overlay)
+    // that race with DXGI/Vulkan present chains, CEF sandbox brokers, or frameless overlay windows!
+    const bool safeFontOnly = !standaloneMode && IsCurrentProcessSafeFontOnlyUi();
+
+    // Auto-promote eligible DPI_AWARENESS_UNAWARE legacy GDI apps/installers (e.g. Inno Setup) to
+    // DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED as early as possible (BEFORE FT_Init_FreeType / first HWND)
+    // when the Rendering tab option AutoGdiScaling (default ON) is enabled!
+    if (!standaloneMode && !isSelfTray) {
+        const bool wantAutoGdiScaling = state.shared.IsValid()
+            ? state.shared.IsAutoGdiScalingEnabled()
+            : diskGeneral.autoGdiScaling;
+        const bool renderingActive = state.shared.IsValid()
+            ? state.shared.IsRenderingActive()
+            : (diskGeneral.enabled && diskCfg.renderMode != kRenderModeWindowsNative);
+        TryPromoteCurrentProcessToGdiScaling(wantAutoGdiScaling, renderingActive, standaloneMode, safeFontOnly);
+    }
+
+    if (!GetGlobalEngine().Initialize()) {
+        LogRenderFailure(DiagLevel::Error, L"ENGINE", L"freetype_init_failed", L"InitializeAllHooksInternal",
+            L"FT_Init_FreeType failed inside hooked process; aborting hook activation",
+            GetLastError(), 0, 0, nullptr, state.shared.IsValid() ? &state.shared : nullptr, true);
+        if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
+            InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);
+        }
+        state.shared.Close();
+        state.initialized.store(false);
+        return false;
     }
 
     LogRenderAttempt(L"HOOK_INIT", L"hook_init_attempt", L"InitializeAllHooksInternal",
@@ -381,13 +405,6 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         state.initialized.store(false);
         return false;
     }
-
-    // Safe Font-Only Mode for GPU companion/overlay & CEF hosts (NVIDIA App/Overlay/Web Helper,
-    // AMD Adrenalin, Intel Arc, RTSS, MSI Afterburner, libcef.dll):
-    // Keeps GDI + DirectWrite + GDI+ macOS FreeType font rendering 100% ACTIVE while skipping ONLY
-    // the 3 non-font hook layers (Direct2D DXGI surface hooks, CreateProcessW APC, Titlebar overlay)
-    // that race with DXGI/Vulkan present chains, CEF sandbox brokers, or frameless overlay windows!
-    const bool safeFontOnly = !standaloneMode && IsCurrentProcessSafeFontOnlyUi();
 
     // Batch-queue all initial hooks across GDI, DirectWrite, Direct2D, GDI+, Titlebar,
     // Child-Process Early Injection, and LoadLibraryExW, then activate in ONE single thread freeze (~1-2ms)!
