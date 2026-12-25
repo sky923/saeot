@@ -68,6 +68,11 @@
             <div class="faq-body" data-i18n="faq.q1.a">두 가지 이유입니다. 첫째, 아직 유료 EV 코드 서명 인증서가 없는 미서명 오픈소스 바이너리이므로 SmartScreen 경고가 표시됩니다. 둘째, MacType·Windhawk처럼 실행 중인 GUI 프로세스의 폰트 API를 후킹(<code>CreateRemoteThread</code>/<code>QueueUserAPC</code>)하므로 일부 휴리스틱 백신이 오탐을 낼 수 있습니다. 모든 릴리즈는 GitHub Actions에서 100% 공개 소스로부터 빌드되며 <code>SHA256SUMS.txt</code>가 함께 제공됩니다. 직접 <code>.\scripts\build.ps1</code>로 로컬 빌드해 검증할 수도 있습니다.</div>
           </details>
 
+          <details class="faq-item" id="smart-app-control">
+            <summary data-i18n="faq.q1b.q">Windows 11 스마트 앱 컨트롤(Smart App Control)이 설치나 실행을 막는 경우 어떻게 해야 하나요?</summary>
+            <div class="faq-body" data-i18n="faq.q1b.a">Windows 11의 <strong>스마트 앱 컨트롤(SAC)</strong>은 일반 SmartScreen과 달리 <em>“추가 정보 → 실행”</em> 버튼이나 폴더·앱 예외 등록이 없는 강제 차단 기능입니다(파일 속성 차단 해제나 Defender 제외 추가도 적용되지 않습니다). 새옷은 현재 코드 서명이 없는 오픈소스 배포이므로 SAC가 <em>켜기</em> 상태인 PC에서는 설치기와 훅 DLL 실행이 차단됩니다. 사용하려면 <strong>Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정</strong>에서 <strong>끄기</strong>로 변경해야 하며(꺼도 기본 Microsoft Defender와 SmartScreen은 그대로 동작합니다), 기존 Windows 11 빌드에서는 한 번 끄면 Windows 초기화 없이 다시 켤 수 없으므로 설정 화면의 안내 문구를 확인한 뒤 결정해 주세요. 모든 공식 릴리즈는 공개 소스로부터 GitHub Actions에서 자동 빌드되며 <code>SHA256SUMS.txt</code>로 무결성을 확인할 수 있습니다.</div>
+          </details>
+
           <details class="faq-item">
             <summary data-i18n="faq.q2.q">설치 시 관리자 권한(UAC)이 필요한 이유는 무엇인가요?</summary>
             <div class="faq-body" data-i18n="faq.q2.a"><code>C:\Program Files\saeot</code> 설치, WinUI 3 / UWP / AppContainer 앱이 훅 DLL을 읽을 수 있도록 <code>ALL APPLICATION PACKAGES</code> 읽기·실행 ACL 부여, 관리자 권한 앱 폰트 적용 및 자동 시작 등록을 위해서만 사용됩니다. <strong><code>C:\Windows\Fonts</code>나 <code>gdi32.dll</code>·<code>dwrite.dll</code> 등 Windows 시스템 파일은 단 하나도 수정하지 않습니다.</strong></div>

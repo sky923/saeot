@@ -21,6 +21,12 @@ Two reasons:
 - You can inspect 100% of the C++20 source code (zero obfuscation, zero external closed-source DLLs) and build it yourself locally via `.\scripts\build.ps1`.
 - See [SECURITY.md](SECURITY.md) for full details.
 
+#### 1-1. Windows 11 Smart App Control is blocking installation or execution — what should I do?
+Unlike regular Windows SmartScreen, **Smart App Control (SAC)** enforces a hard block with **no "More info → Run anyway" button and no per-app/folder allowlist** (`Unblock-File` and Microsoft Defender exclusions do not affect SAC). Because `saeot` is currently distributed as an **unsigned open-source build**, PCs with Smart App Control set to **On** will block both `saeot-*-setup.exe` and its hook DLLs.
+- To install and run `saeot`, open **Windows Security → App & browser control → Smart App Control settings** and switch it to **Off** (Microsoft Defender real-time protection and SmartScreen remain active).
+- **Important**: On older Windows 11 builds, turning Smart App Control off cannot be reversed without resetting/reinstalling Windows (newer Windows 11 updates are rolling out a re-enable toggle — check the on-screen notice in Settings before deciding).
+- Every official release is built publicly on GitHub Actions from this repository with verifiable `SHA256SUMS.txt` digests.
+
 #### 2. Why does the installer ask for Administrator privileges?
 Administrator privileges are only needed so `saeot` can:
 - Install into `C:\Program Files\saeot` and grant `ALL APPLICATION PACKAGES` read/execute ACLs so WinUI 3 / UWP / AppContainer apps can load `saeot_hook*.dll`.
@@ -140,6 +146,12 @@ See the complete installed vs. source-build comparison, GUI steps, and copyable 
 **실행 전 검증 방법:**
 - 모든 릴리즈는 [GitHub Actions](.github/workflows/build-release.yml)에서 100% 공개 소스로부터 빌드되며 `SHA256SUMS.txt` 해시를 함께 제공합니다.
 - C++20 전체 소스를 직접 검토하고 `.\scripts\build.ps1`로 약 2분 만에 로컬 빌드할 수 있습니다. 자세한 내용은 [SECURITY.md](SECURITY.md)를 확인하세요.
+
+#### 1-1. Windows 11 스마트 앱 컨트롤(Smart App Control)이 설치나 실행을 막는 경우 어떻게 해야 하나요?
+Windows 11의 **스마트 앱 컨트롤(SAC)**은 일반 SmartScreen과 달리 **“추가 정보 → 실행” 버튼이나 특정 앱·폴더 예외 등록 기능이 없는 강제 차단 정책**입니다(파일 속성 차단 해제나 Defender 예외 추가도 효과가 없습니다). `saeot`은 현재 **미서명 오픈소스 배포**이므로 스마트 앱 컨트롤이 **켜기** 상태인 PC에서는 설치기와 훅 DLL 실행이 차단됩니다.
+- 사용하려면 **Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정**에서 **끄기**로 변경해야 합니다(꺼도 기본 Microsoft Defender 실시간 보호와 SmartScreen은 유지됩니다).
+- **주의**: 기존 Windows 11 빌드에서는 스마트 앱 컨트롤을 한 번 끄면 Windows 초기화 없이 다시 켤 수 없으므로(일부 최신 업데이트에서는 재활성화 가능) 설정 화면의 안내 문구를 확인한 뒤 결정해 주세요.
+- 모든 공식 릴리즈는 공개 소스로부터 GitHub Actions에서 자동 빌드되며 `SHA256SUMS.txt`로 무결성을 검증할 수 있습니다.
 
 #### 2. 설치 시 관리자 권한(UAC)이 필요한 이유는 무엇인가요?
 - `C:\Program Files\saeot` 설치 및 WinUI 3 / UWP / AppContainer 앱이 `saeot_hook*.dll`을 읽을 수 있도록 `ALL APPLICATION PACKAGES` 권한(ACL)을 부여하기 위함입니다.
