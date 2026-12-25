@@ -1108,6 +1108,74 @@ void InjectGuiProcessByPid(
     }
 }
 
+void InjectGuiProcessByPidEarly(
+    DWORD pid,
+    const std::wstring& hook64Path,
+    const std::wstring& helper32Path,
+    const std::wstring& hook32Path,
+    const std::vector<std::wstring>& userExclusions,
+    const std::atomic<bool>* keepRunning)
+{
+    if (pid <= 4 || pid == GetCurrentProcessId()) return;
+    if (IsPidSettledOrBackingOff(pid)) return;
+
+    DWORD procSession = 0;
+    if (!ProcessIdToSessionId(pid, &procSession) || procSession == 0) return;
+
+    std::wstring fullPath, nameLower;
+    if (!GetProcessFullImagePath(pid, fullPath, &nameLower) || nameLower.empty()) {
+        return;
+    }
+
+    if (IsConsoleHostProcessName(nameLower) ||
+        IsProcessExcluded(nameLower, userExclusions) ||
+        IsAntiCheatProtectedImagePath(fullPath) ||
+        IsDescendantOfAntiCheatProcess(pid)) {
+        return;
+    }
+
+    if (IsComSurrogateProcessName(nameLower)) {
+        // Only early-inject interactive UI COM surrogates (e.g. fontext.dll "Installing Fonts"
+        // {642ef9d6-...} / {50d69d24-...}, elevated file op {3ad05575-...}). Retry once after 5ms
+        // in case PEB ProcessParameters.CommandLine is still settling right after ProcessStart.
+        bool isInteractiveCom = IsInteractiveUiComSurrogatePid(pid);
+        if (!isInteractiveCom) {
+            Sleep(5);
+            if (keepRunning && !keepRunning->load(std::memory_order_acquire)) return;
+            if (!IsPidStillAlive(pid)) return;
+            isInteractiveCom = IsInteractiveUiComSurrogatePid(pid);
+        }
+        if (!isInteractiveCom) {
+            return;
+        }
+    } else {
+        PeExecInfo pe{};
+        if (!QueryExecutablePeInfo(fullPath, pe) || !pe.IsGuiSubsystem()) {
+            return;
+        }
+        if (IsNonRenderingChromiumSubprocessPid(pid)) {
+            return;
+        }
+    }
+
+    // Newborn processes reported by ETW ProcessStart may still be inside LdrInitializeThunk
+    // for a few milliseconds. Wait adaptively in tight steps before calling TryInjectSinglePid
+    // so we attach BEFORE the app's first CreateWindowEx / CreateDialogParam call!
+    static constexpr DWORD kStartupWaitStepsMs[] = { 5, 8, 12, 20, 25 };
+    for (DWORD waitMs : kStartupWaitStepsMs) {
+        if (keepRunning && !keepRunning->load(std::memory_order_acquire)) return;
+        if (!IsPidStillAlive(pid)) return;
+        if (!IsProcessSuspendedOrUninitialized(pid)) break;
+        Sleep(waitMs);
+    }
+
+    if (keepRunning && !keepRunning->load(std::memory_order_acquire)) return;
+    if (!IsPidStillAlive(pid) || IsProcessSuspendedOrUninitialized(pid)) return;
+    if (IsNonRenderingChromiumSubprocessPid(pid)) return;
+
+    TryInjectSinglePid(pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions);
+}
+
 void ScanAndInjectNewGuiProcesses(
     const std::wstring& hook64Path,
     const std::wstring& helper32Path,

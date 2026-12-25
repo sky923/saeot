@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     새옷 (saeot) Windows 11 통합 빌드 및 배포 패키지 생성 스크립트 (x86 / x64 / ARM64)
 .DESCRIPTION
@@ -22,7 +22,7 @@ param(
     [ValidateSet("Release", "Debug")]
     [string]$Config = "Release",
     [string]$Arch = "all",
-    [string]$Version = "2.3.8",
+    [string]$Version = "2.3.9",
     [ValidateSet("auto", "release", "beta")]
     [string]$Channel = "auto",
     [switch]$Clean,

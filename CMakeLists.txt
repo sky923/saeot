@@ -3,7 +3,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 2.3.8 LANGUAGES C CXX)
+project(saeot VERSION 2.3.9 LANGUAGES C CXX)
 
 set(SAEOT_FULL_VERSION "${PROJECT_VERSION}" CACHE STRING "Full SemVer version string (e.g. 1.5.0 or 1.5.1-beta.1)")
 set(SAEOT_BUILD_CHANNEL "" CACHE STRING "Build channel: release (master/stable) or beta (develop/unstable)")
@@ -197,6 +197,8 @@ add_executable(saeot_svc WIN32
     src/service/injector.cpp
     src/service/mac_input_engine.h
     src/service/mac_input_engine.cpp
+    src/service/process_monitor.h
+    src/service/process_monitor.cpp
     src/service/main.cpp
     src/service/saeot_svc.rc
 )
