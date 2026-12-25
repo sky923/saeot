@@ -4772,10 +4772,24 @@ struct TagGdiInteropCreateFontFromLogFont {
                 FontFallbackTlsGuard fbGuard;
                 LOGFONTW subLf = *logFont;
                 wcsncpy_s(subLf.lfFaceName, target.c_str(), _TRUNCATE);
+                subLf.lfWidth   = 0;
                 subLf.lfCharSet = DEFAULT_CHARSET;
                 HRESULT hrSub = orig(self, &subLf, font);
                 if (SUCCEEDED(hrSub) && font && *font) {
                     return hrSub;
+                }
+            } else if (logFont->lfWidth != 0 && GetHookState().IsDWriteActive() && !IsCurrentProcessWpfRuntime()) {
+                const LONG gen = GetHookState().GetCurrentGeneration();
+                bool sanitize = false;
+                {
+                    FontFallbackTlsGuard fbGuard;
+                    ReentrancyGuard gdiGuard;
+                    sanitize = ShouldSanitizeLogFontWidthForRuntimeSub(logFont->lfFaceName, gen);
+                }
+                if (sanitize) {
+                    LOGFONTW cleanLf = *logFont;
+                    cleanLf.lfWidth = 0;
+                    return orig(self, &cleanLf, font);
                 }
             }
         }

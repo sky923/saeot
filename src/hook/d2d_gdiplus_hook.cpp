@@ -451,6 +451,9 @@ using FnGdipGetLogFontW          = int(WINAPI*)(const void* font, void* graphics
 using FnGdipGetBrushType         = int(WINAPI*)(const void* brush, int* type);
 using FnGdipGetSolidFillColor    = int(WINAPI*)(const void* brush, DWORD* argb);
 using FnGdipGetPageUnit          = int(WINAPI*)(void* graphics, int* unit);
+using FnGdipGetPageScale         = int(WINAPI*)(void* graphics, float* scale);
+using FnGdipGetDpiX              = int(WINAPI*)(void* graphics, float* dpi);
+using FnGdipGetDpiY              = int(WINAPI*)(void* graphics, float* dpi);
 using FnGdipCreateMatrix         = int(WINAPI*)(void** matrix);
 using FnGdipDeleteMatrix         = int(WINAPI*)(void* matrix);
 using FnGdipGetWorldTransform    = int(WINAPI*)(void* graphics, void* matrix);
@@ -472,6 +475,9 @@ static FnGdipGetLogFontW          g_pGdipGetLogFontW             = nullptr;
 static FnGdipGetBrushType         g_pGdipGetBrushType            = nullptr;
 static FnGdipGetSolidFillColor    g_pGdipGetSolidFillColor       = nullptr;
 static FnGdipGetPageUnit          g_pGdipGetPageUnit             = nullptr;
+static FnGdipGetPageScale         g_pGdipGetPageScale            = nullptr;
+static FnGdipGetDpiX              g_pGdipGetDpiX                 = nullptr;
+static FnGdipGetDpiY              g_pGdipGetDpiY                 = nullptr;
 static FnGdipCreateMatrix         g_pGdipCreateMatrix            = nullptr;
 static FnGdipDeleteMatrix         g_pGdipDeleteMatrix            = nullptr;
 static FnGdipGetWorldTransform    g_pGdipGetWorldTransform       = nullptr;
@@ -545,11 +551,26 @@ static bool TryDrawGdiPlusTextViaMacOS(
         lineAlign = vAlign;
     }
 
-    // DPI/Scale safety: only route through raw pixel GdipGetDC when PageUnit is Display/Pixel
-    // and Graphics has an identity WorldTransform (prevents offset/scale distortion on DPI-scaled GDI+ surfaces!)
+    // DPI/Scale safety: only route through raw pixel GdipGetDC when PageUnit is Display/Pixel,
+    // PageScale == 1.0, DPI is isotropic & matches the HDC, and Graphics has an identity WorldTransform
+    // (prevents horizontal/vertical scale distortion on DPI-scaled or PageScale-transformed GDI+ surfaces!).
     if (g_pGdipGetPageUnit) {
         int unit = 0;
         if (g_pGdipGetPageUnit(graphics, &unit) == 0 && unit != 0 /*UnitWorld*/ && unit != 1 /*UnitDisplay*/ && unit != 2 /*UnitPixel*/) {
+            return false;
+        }
+    }
+    if (g_pGdipGetPageScale) {
+        float pageScale = 1.0f;
+        if (g_pGdipGetPageScale(graphics, &pageScale) == 0 && std::fabs(pageScale - 1.0f) > 0.001f) {
+            return false;
+        }
+    }
+    float gpDpiX = 0.0f;
+    float gpDpiY = 0.0f;
+    if (g_pGdipGetDpiX && g_pGdipGetDpiY &&
+        g_pGdipGetDpiX(graphics, &gpDpiX) == 0 && g_pGdipGetDpiY(graphics, &gpDpiY) == 0) {
+        if (gpDpiX > 1.0f && gpDpiY > 1.0f && std::fabs(gpDpiX - gpDpiY) > 0.5f) {
             return false;
         }
     }
@@ -579,6 +600,16 @@ static bool TryDrawGdiPlusTextViaMacOS(
 
     HDC hdc = nullptr;
     if (g_pGdipGetDC(graphics, &hdc) != 0 || !hdc) return false;
+
+    if (gpDpiX > 1.0f && gpDpiY > 1.0f) {
+        const int dcDpiX = GetDeviceCaps(hdc, LOGPIXELSX);
+        const int dcDpiY = GetDeviceCaps(hdc, LOGPIXELSY);
+        if ((dcDpiX > 0 && std::fabs(gpDpiX - static_cast<float>(dcDpiX)) > 1.5f) ||
+            (dcDpiY > 0 && std::fabs(gpDpiY - static_cast<float>(dcDpiY)) > 1.5f)) {
+            g_pGdipReleaseDC(graphics, hdc);
+            return false;
+        }
+    }
 
     bool ok = false;
     HFONT hFont = CreateFontIndirectW(&lf);
@@ -682,26 +713,38 @@ static int WINAPI Hook_GdipCreateFontFamilyFromName(
 static int WINAPI Hook_GdipCreateFontFromLogfontW(HDC hdc, const LOGFONTW* logfont, void** font) {
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiPlusActive() &&
-        logfont && logfont->lfFaceName[0] != L'\0' &&
-        logfont->lfCharSet != SYMBOL_CHARSET && logfont->lfCharSet != OEM_CHARSET &&
-        !IsCurrentProcessWpfRuntime()) {
-        std::wstring target;
-        {
-            LastErrorGuard leGuard;
-            ReentrancyGuard guard;
-            ResolveRuntimeFontSubstitution(logfont->lfFaceName, logfont->lfPitchAndFamily,
-                                           state.GetCurrentGeneration(), target);
-        }
-        if (!target.empty() && target.size() < LF_FACESIZE) {
-            LOGFONTW sub = *logfont;
-            wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
-            if (sub.lfHeight != 0 && sub.lfWidth != 0) {
-                sub.lfWidth = 0;
+        logfont && logfont->lfCharSet != SYMBOL_CHARSET && !IsCurrentProcessWpfRuntime()) {
+        const LONG gen = state.GetCurrentGeneration();
+        if (logfont->lfFaceName[0] != L'\0' && logfont->lfCharSet != OEM_CHARSET) {
+            std::wstring target;
+            {
+                LastErrorGuard leGuard;
+                ReentrancyGuard guard;
+                ResolveRuntimeFontSubstitution(logfont->lfFaceName, logfont->lfPitchAndFamily, gen, target);
             }
-            sub.lfCharSet = DEFAULT_CHARSET;
-            ReentrancyGuard guard;
-            int st = g_origGdipCreateFontFromLogfontW(hdc, &sub, font);
-            if (st == 0) return 0;
+            if (!target.empty() && target.size() < LF_FACESIZE) {
+                LOGFONTW sub = *logfont;
+                wcsncpy_s(sub.lfFaceName, target.c_str(), _TRUNCATE);
+                sub.lfWidth   = 0;
+                sub.lfCharSet = DEFAULT_CHARSET;
+                ReentrancyGuard guard;
+                int st = g_origGdipCreateFontFromLogfontW(hdc, &sub, font);
+                if (st == 0) return 0;
+            }
+        }
+        if (logfont->lfWidth != 0) {
+            bool sanitize = false;
+            {
+                LastErrorGuard leGuard;
+                ReentrancyGuard guard;
+                sanitize = ShouldSanitizeLogFontWidthForRuntimeSub(logfont->lfFaceName, gen);
+            }
+            if (sanitize) {
+                LOGFONTW clean = *logfont;
+                clean.lfWidth = 0;
+                ReentrancyGuard guard;
+                return g_origGdipCreateFontFromLogfontW(hdc, &clean, font);
+            }
         }
     }
     return g_origGdipCreateFontFromLogfontW(hdc, logfont, font);
@@ -710,22 +753,22 @@ static int WINAPI Hook_GdipCreateFontFromLogfontW(HDC hdc, const LOGFONTW* logfo
 static int WINAPI Hook_GdipCreateFontFromLogfontA(HDC hdc, const LOGFONTA* logfont, void** font) {
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiPlusActive() &&
-        logfont && logfont->lfFaceName[0] != '\0' &&
-        logfont->lfCharSet != SYMBOL_CHARSET && logfont->lfCharSet != OEM_CHARSET &&
-        !IsCurrentProcessWpfRuntime()) {
+        logfont && logfont->lfCharSet != SYMBOL_CHARSET && !IsCurrentProcessWpfRuntime()) {
+        const LONG gen = state.GetCurrentGeneration();
         wchar_t wFace[LF_FACESIZE]{};
-        if (MultiByteToWideChar(CP_ACP, 0, logfont->lfFaceName, -1, wFace, LF_FACESIZE) > 0) {
+        const bool hasFace = (logfont->lfFaceName[0] != '\0' &&
+                              MultiByteToWideChar(CP_ACP, 0, logfont->lfFaceName, -1, wFace, LF_FACESIZE) > 0);
+        if (hasFace && logfont->lfCharSet != OEM_CHARSET) {
             std::wstring target;
             {
                 LastErrorGuard leGuard;
                 ReentrancyGuard guard;
-                ResolveRuntimeFontSubstitution(wFace, logfont->lfPitchAndFamily,
-                                               state.GetCurrentGeneration(), target);
+                ResolveRuntimeFontSubstitution(wFace, logfont->lfPitchAndFamily, gen, target);
             }
             if (!target.empty() && target.size() < LF_FACESIZE && g_origGdipCreateFontFromLogfontW) {
                 LOGFONTW sub{};
                 sub.lfHeight         = logfont->lfHeight;
-                sub.lfWidth          = (logfont->lfHeight != 0) ? 0 : logfont->lfWidth;
+                sub.lfWidth          = 0;
                 sub.lfEscapement     = logfont->lfEscapement;
                 sub.lfOrientation    = logfont->lfOrientation;
                 sub.lfWeight         = logfont->lfWeight;
@@ -741,6 +784,20 @@ static int WINAPI Hook_GdipCreateFontFromLogfontA(HDC hdc, const LOGFONTA* logfo
                 ReentrancyGuard guard;
                 int st = g_origGdipCreateFontFromLogfontW(hdc, &sub, font);
                 if (st == 0) return 0;
+            }
+        }
+        if (logfont->lfWidth != 0) {
+            bool sanitize = false;
+            {
+                LastErrorGuard leGuard;
+                ReentrancyGuard guard;
+                sanitize = ShouldSanitizeLogFontWidthForRuntimeSub(hasFace ? wFace : L"", gen);
+            }
+            if (sanitize) {
+                LOGFONTA clean = *logfont;
+                clean.lfWidth = 0;
+                ReentrancyGuard guard;
+                return g_origGdipCreateFontFromLogfontA(hdc, &clean, font);
             }
         }
     }
@@ -777,6 +834,9 @@ bool InstallGdiPlusHooks() {
     g_pGdipGetBrushType      = reinterpret_cast<FnGdipGetBrushType>(GetProcAddress(hGdip, "GdipGetBrushType"));
     g_pGdipGetSolidFillColor = reinterpret_cast<FnGdipGetSolidFillColor>(GetProcAddress(hGdip, "GdipGetSolidFillColor"));
     g_pGdipGetPageUnit       = reinterpret_cast<FnGdipGetPageUnit>(GetProcAddress(hGdip, "GdipGetPageUnit"));
+    g_pGdipGetPageScale      = reinterpret_cast<FnGdipGetPageScale>(GetProcAddress(hGdip, "GdipGetPageScale"));
+    g_pGdipGetDpiX           = reinterpret_cast<FnGdipGetDpiX>(GetProcAddress(hGdip, "GdipGetDpiX"));
+    g_pGdipGetDpiY           = reinterpret_cast<FnGdipGetDpiY>(GetProcAddress(hGdip, "GdipGetDpiY"));
     g_pGdipCreateMatrix      = reinterpret_cast<FnGdipCreateMatrix>(GetProcAddress(hGdip, "GdipCreateMatrix"));
     g_pGdipDeleteMatrix      = reinterpret_cast<FnGdipDeleteMatrix>(GetProcAddress(hGdip, "GdipDeleteMatrix"));
     g_pGdipGetWorldTransform       = reinterpret_cast<FnGdipGetWorldTransform>(GetProcAddress(hGdip, "GdipGetWorldTransform"));

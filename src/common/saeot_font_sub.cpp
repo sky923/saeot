@@ -1846,6 +1846,7 @@ struct CompiledRuntimeFontSub {
     std::unordered_map<std::wstring, RuntimeFontSubPolicy> slotTargetToPolicy; // lower(target or alias) -> Tier 2/3 policy (strictly below Tier 1)
     std::unordered_set<std::wstring> nativeSystemFacesLower; // OS native UI faces (e.g. Segoe UI, 맑은 고딕/Malgun Gothic, Yu Gothic UI)
     std::unordered_set<std::wstring> nativeDialogFacesLower; // Legacy Win32 dialog faces (MS Shell Dlg/2, Tahoma, MS Sans Serif, OS ShellDlg e.g. 굴림)
+    std::unordered_set<std::wstring> activeTargetAndCompanionFacesLower; // Active targets + region companions (with aliases & stripped weight names)
     bool hasAnyEffectiveRule = false;
     bool hasAnyEffectiveWinUiOrCustom = false;
 };
@@ -2300,6 +2301,60 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
         !compiled->sansSlot.effectiveTarget.empty() ||
         !compiled->serifSlot.effectiveTarget.empty() ||
         !compiled->fixedSlot.effectiveTarget.empty();
+
+    // Collect every active target font and per-region companion fallback font (plus bilingual aliases &
+    // weight-stripped base families) so CreateFont*/GdipCreateFontFromLogfont*/DWrite CreateFontFromLOGFONT
+    // sanitize stale cross-font lfWidth even when lfFaceName is ALREADY the substituted target or companion!
+    auto addSanitizeFace = [&](const std::wstring& face) {
+        std::wstring t = TrimFontName(face);
+        if (t.empty()) return;
+        std::wstring low = ToLowerW(t);
+        std::vector<std::wstring> aliases;
+        CollectAliasesForLower(low, aliases);
+        for (const auto& al : aliases) {
+            compiled->activeTargetAndCompanionFacesLower.insert(al);
+        }
+        std::wstring stripped = StripWeightStyleSuffixLower(low);
+        if (!stripped.empty() && stripped != low) {
+            std::vector<std::wstring> sAliases;
+            CollectAliasesForLower(stripped, sAliases);
+            for (const auto& al : sAliases) {
+                compiled->activeTargetAndCompanionFacesLower.insert(al);
+            }
+        }
+    };
+    auto addPolicyFaces = [&](const RuntimeFontSubPolicy& pol) {
+        addSanitizeFace(pol.targetFont);
+        for (size_t ri = 0; ri < kFontUnicodeRegionCount; ++ri) {
+            if (!pol.regionFallbackFont[ri].empty()) {
+                addSanitizeFace(pol.regionFallbackFont[ri]);
+            }
+        }
+    };
+    for (const auto& pol : compiled->customRulePolicies) {
+        if (pol.hasPolicy) addPolicyFaces(pol);
+    }
+    for (const auto& kv : compiled->customSourceToTarget) {
+        if (!kv.second.target.empty()) addSanitizeFace(kv.second.target);
+    }
+    for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+        if (!compiled->winUiSlots[i].effectiveTarget.empty()) {
+            addSanitizeFace(compiled->winUiSlots[i].effectiveTarget);
+            addPolicyFaces(compiled->winUiSlots[i].policy);
+        }
+    }
+    if (!compiled->sansSlot.effectiveTarget.empty()) {
+        addSanitizeFace(compiled->sansSlot.effectiveTarget);
+        addPolicyFaces(compiled->sansSlot.policy);
+    }
+    if (!compiled->serifSlot.effectiveTarget.empty()) {
+        addSanitizeFace(compiled->serifSlot.effectiveTarget);
+        addPolicyFaces(compiled->serifSlot.policy);
+    }
+    if (!compiled->fixedSlot.effectiveTarget.empty()) {
+        addSanitizeFace(compiled->fixedSlot.effectiveTarget);
+        addPolicyFaces(compiled->fixedSlot.policy);
+    }
     return compiled;
 }
 
@@ -3851,6 +3906,63 @@ std::vector<std::wstring> SearchInstalledSystemFontsForRegion(
     appendUpTo(prefix);
     appendUpTo(contains);
     return out;
+}
+
+bool ShouldSanitizeLogFontWidthForRuntimeSub(
+    const wchar_t* faceName,
+    LONG currentGeneration) noexcept
+{
+    try {
+        if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
+        if (!HasActiveRuntimeFontSubstitution(currentGeneration)) return false;
+
+        // Empty face name relies on GDI lfPitchAndFamily -> MS Sans Serif -> kernel HKLM\FontSubstitutes.
+        if (!faceName || faceName[0] == L'\0') return true;
+        if (faceName[0] == L'@') return false;
+
+        std::wstring trimmed = TrimFontName(faceName);
+        if (trimmed.empty()) return true;
+        if (IsFontExcludedFromSubstitution(trimmed)) return false;
+
+        std::wstring low = ToLowerW(trimmed);
+
+        // Windows legacy / kernel HKLM\FontSubstitutes & OS UI faces whose lfWidth often comes from
+        // raster stock objects or cross-font tmAveCharWidth leakage (e.g. Noto Sans KR 0.944em <-> Malgun 0.463em).
+        static constexpr const wchar_t* kLegacyUiFaces[] = {
+            L"ms shell dlg", L"ms shell dlg 2", L"ms sans serif", L"microsoft sans serif",
+            L"helv", L"tms rmn", L"system", L"tahoma",
+            L"segoe ui", L"segoe ui variable", L"segoe ui variable text",
+            L"segoe ui variable small", L"segoe ui variable display",
+            L"malgun gothic", L"맑은 고딕", L"gulim", L"굴림",
+            L"dotum", L"돋움", L"batang", L"바탕",
+            L"yu gothic ui", L"meiryo ui", L"ms ui gothic",
+            L"microsoft yahei ui", L"microsoft jhenghei ui"
+        };
+        for (const wchar_t* lf : kLegacyUiFaces) {
+            if (low == lf) return true;
+        }
+
+        auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
+        if (!compiled || !compiled->hasAnyEffectiveRule) return false;
+
+        if (compiled->activeTargetAndCompanionFacesLower.find(low) !=
+            compiled->activeTargetAndCompanionFacesLower.end()) {
+            return true;
+        }
+        std::wstring stripped = StripWeightStyleSuffixLower(low);
+        if (!stripped.empty() && stripped != low &&
+            compiled->activeTargetAndCompanionFacesLower.find(stripped) !=
+            compiled->activeTargetAndCompanionFacesLower.end()) {
+            return true;
+        }
+        if (compiled->nativeSystemFacesLower.find(low) != compiled->nativeSystemFacesLower.end() ||
+            compiled->nativeDialogFacesLower.find(low) != compiled->nativeDialogFacesLower.end()) {
+            return true;
+        }
+        return false;
+    } catch (...) {
+        return false;
+    }
 }
 
 bool ResolveRuntimeFontSubstitution(

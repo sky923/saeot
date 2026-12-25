@@ -47,6 +47,7 @@ struct FontFaceEntry {
     uint64_t lastUseSerial = 0;
     bool     isColorFont = false;
     bool     hasEmbeddedBitmaps = false; // True when non-color font has EBDT/bdat bitmap strikes
+    bool     isVariableFont = false;     // True when face has OpenType fvar variation axes
     bool     emojiReverseMapBuilt = false;
     std::unordered_map<uint32_t, uint32_t> glyphToEmojiCp; // glyphIndex -> Unicode emoji codepoint
     bool     saeotKbdReverseMapBuilt = false;
@@ -169,9 +170,21 @@ public:
     // Applies OpenType Variable Font design axis coordinates (e.g., wght/wdth/opsz from IDWriteFontFace5).
     bool ApplyVariableFontAxes(uint64_t faceKey, const std::vector<std::pair<uint32_t, float>>& tagValuePairs);
 
+    // Resolves and applies OpenType Variable Font axes for GDI / Titlebar faces:
+    // matches fvar named instances (e.g. "Bahnschrift Condensed", "Bahnschrift SemiCondensed",
+    // "Segoe UI Variable Small/Display", "Noto Sans KR Medium"), applies width keyword fallbacks
+    // for 'wdth', honors GDI effWeight on 'wght', and optionally applies ENUMLOGFONTEXDVW axes.
+    bool ApplyVariableFontAxesForGdi(
+        uint64_t faceKey,
+        const wchar_t* faceNameHint,
+        int32_t effWeight,
+        float ppemY = 0.0f,
+        const std::vector<float>* explicitDesignCoords = nullptr);
+
     bool HasFace(uint64_t faceKey) const;
     uint32_t GetFaceGlyphCount(uint64_t faceKey) const;
     bool IsColorFont(uint64_t faceKey) const;
+    bool IsVariableFont(uint64_t faceKey) const;
     bool HasEmbeddedBitmaps(uint64_t faceKey) const;
     bool HasColorGlyph(uint64_t faceKey, uint32_t glyphIndex) const;
 
@@ -258,6 +271,16 @@ public:
 
     // Gets natural unscaled average character width in pixels (from OS/2 xAvgCharWidth) at ppemY.
     float GetFaceNaturalAvgWidthPixels(uint64_t faceKey, float ppemY);
+
+    // Measures FreeType's isotropic (ppemX == ppemY) unhinted horizontal advances in pixels for
+    // a batch of Unicode codepoints (honoring active Variable Font axes). Writes 0.0f for codepoints
+    // absent from the face's cmap so callers never mix GDI FontLink fallback metrics with base metrics.
+    bool MeasureFaceNaturalAdvances(
+        uint64_t faceKey,
+        float ppemY,
+        const uint32_t* codepoints,
+        size_t count,
+        float* outAdvancesPx);
 
     // Rasterizes (or fetches from LRU cache) a single glyph using macOS rendering pipeline.
     // When allowColor=true and face is a color emoji font, produces premultiplied 32-bit BGRA color emoji!
