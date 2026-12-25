@@ -2,7 +2,7 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v2.4.0";
+  const FALLBACK_TAG = "v2.4.1";
   const CACHE_KEY = "saeot_gh_cache_v21";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -792,6 +792,7 @@
     const s = String(raw || "").toLowerCase().trim();
     if (s === "ko" || s.startsWith("ko-")) return "ko";
     if (s === "ja" || s.startsWith("ja-")) return "ja";
+    if (s === "zh-tw" || s === "zh-hk" || s === "zh-mo" || s.startsWith("zh-hant")) return "zh-tw";
     if (s === "zh" || s === "zh-cn" || s.startsWith("zh-")) return "zh-cn";
     if (s === "en" || s.startsWith("en-")) return "en";
     return "";
@@ -821,7 +822,8 @@
       ko:      { beta: "베타 버전 (Beta)",      release: "안정 버전 (Release)" },
       en:      { beta: "Beta",                 release: "Release" },
       ja:      { beta: "ベータ版 (Beta)",       release: "安定版 (Release)" },
-      "zh-cn": { beta: "测试版 (Beta)",         release: "稳定版 (Release)" }
+      "zh-cn": { beta: "测试版 (Beta)",         release: "稳定版 (Release)" },
+      "zh-tw": { beta: "測試版 (Beta)",         release: "正式版 (Release)" }
     };
     const lblSet = badgeLabels[currentLang] || badgeLabels.en;
     const prefix = isBeta ? lblSet.beta : lblSet.release;
@@ -837,7 +839,8 @@
         ko: "최신 빌드",
         en: "Latest build",
         ja: "最新ビルド",
-        "zh-cn": "最新构建"
+        "zh-cn": "最新构建",
+        "zh-tw": "最新建置"
       };
       meta.textContent = `${latestPrefixes[currentLang] || latestPrefixes.en}: ${latestRelease.tag} (${latestRelease.date})`;
     }
@@ -932,7 +935,7 @@
     currentLang = normalizeLang(lang) || "en";
     if (!I18N[currentLang]) currentLang = "en";
     if (persist) setSaved("saeot_lang", currentLang);
-    document.documentElement.lang = currentLang === "zh-cn" ? "zh-CN" : currentLang;
+    document.documentElement.lang = currentLang === "zh-tw" ? "zh-TW" : (currentLang === "zh-cn" ? "zh-CN" : currentLang);
 
     const dict = I18N[currentLang] || I18N.en;
     document.querySelectorAll("[data-i18n]").forEach((el) => {
@@ -978,6 +981,14 @@
         faq: "常见问题 (FAQ) — saeot",
         terms: "用户条款 — saeot",
         home: "saeot — Windows 11 macOS 字体与彩色表情引擎"
+      },
+      "zh-tw": {
+        features: "功能與介面預覽 — saeot",
+        download: "下載與建置 — saeot",
+        diagnostics: "相容性與診斷 — saeot",
+        faq: "常見問題 (FAQ) — saeot",
+        terms: "使用者條款 — saeot",
+        home: "saeot — Windows 11 macOS 字型與彩色表情符號引擎"
       }
     };
     const titles = titleTable[currentLang] || titleTable.en;

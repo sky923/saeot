@@ -2327,3 +2327,14 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 | **C++ 내장 사전 & `docs-site` 번역 무결성** | C++ 4개 언어(`ko`/`en`/`ja`/`zh-cn`) 678/678키 및 printf 포맷 지정자 100% 일치 · `docs-site` 4개 언어 358/358키·6개 HTML 423개 `data-i18n` 참조 및 스크린샷 경로 검증 통과 |
 | **x64 / WinUI 3 / x86 Release 빌드 & 훅 DLL 임포트 무결성** | `saeot_common`, `saeot_hook64.dll`, `saeot_hook32.dll`, `saeot_svc.exe`, `saeot_cli.exe`, `saeot_setup.exe`, `saeot_tray.exe`(WinUI 3), `saeot_tests.exe` 빌드 성공 · 두 훅 DLL 모두 6개 순수 시스템 임포트(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`, `ole32`) 유지 |
 | **자동화 테스트 스위트 (`saeot_tests.exe`)** | **186/186 PASS, 0 FAILED** (KO/EN/JA/ZH-CN 내장 언어·로케일 태그·WinUI 3 키 완전성·4개 언어 진단 설명·외부 `.lang` 폴백 검증 통과) |
+
+---
+
+## 104. v2.4.1 — 대만 중국어 번체(`zh-tw` · 繁體中文 (台灣)) 다국어 지원 추가
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **내장 5개 언어 확장 (`ko` · `en` · `ja` · `zh-cn` · `zh-tw`)** | `saeot_common`에 전체 678개 문자열의 대만 현지화 번체 중국어(`zh-tw` — `繁體中文 (台灣)`) 내장 사전(`saeot_i18n_zh_tw.cpp`)과 동기화된 언어팩(`lang/zh-tw.lang`)을 추가(대만 Windows 11 표준 용어 적용: `設定`·`預設`·`字型`·`資料夾`·`檔案`·`系統匣`·`處理程序`·`登錄檔`·`解除安裝`·`快速鍵`). Windows 시스템 언어(`SUBLANG_CHINESE_TRADITIONAL`/`HONGKONG`/`MACAU`) 및 `zh-TW`/`zh-HK`/`zh-MO`/`zh-Hant*` 로케일 자동 매핑과 `Pick5`/`PickActive5` 5개 언어 분기 추가 | `src/common/saeot_i18n.h`, `src/common/saeot_i18n.cpp`, `src/common/saeot_i18n_zh_tw.cpp`, `lang/zh-tw.lang`, `lang/README.md`, `CMakeLists.txt` |
+| **WinUI 3 설정·설치 마법사·진단 설명·CLI 대만 번체 현지화** | WinUI 3 설정 창(`MainWindow`), 설치·제거 마법사(`SetupWindow`·`setup_core`·`saeot_setup`), 진단 오류 해설(`ExplainDiagFailureForUser` Win32/HRESULT/SEH), CLI(`update`/`upgrade`/`logs`/`uninstall` 등)의 인라인 분기를 모두 대만 번체(`zh-tw`)까지 확장 | `src/common/saeot_diag.cpp`, `src/ui/MainWindow.xaml.cpp`, `src/ui/SetupWindow.xaml.cpp`, `src/setup/main.cpp`, `src/setup/setup_core.cpp`, `src/cli/main.cpp` |
+| **공식 GitHub Pages (`docs-site/`) 번체 추가** | `docs-site/i18n-zh-tw.js`(358키, 6개 HTML 423개 `data-i18n` 100% 매칭) 추가, 6개 전 페이지 드롭다운에 `繁體中文` 옵션 및 스크립트 연결, `navigator.language`(`zh-TW`/`zh-HK`/`zh-MO`/`zh-Hant`) 자동 감지·제목/배지/최신 빌드 문구 번체화 및 `Microsoft JhengHei UI` 폰트 스택 보강 | `docs-site/i18n-zh-tw.js`, `docs-site/app.js`, `docs-site/styles.css`, `docs-site/*.html`, `README.ko.md`, `README.md` |
+| **검증 결과** | x64 · WinUI 3(`saeot_tray.exe`) · x86 Release 빌드 성공 · 두 훅 DLL 6개 순수 시스템 임포트 유지 · `saeot_tests.exe` **186/186 PASS, 0 FAILED** (KO/EN/JA/ZH-CN/ZH-TW 5개 언어 매핑·WinUI 3 키 완전성·진단 설명 검증 포함) | `tests/saeot_tests.cpp` |
