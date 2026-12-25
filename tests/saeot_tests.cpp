@@ -33,6 +33,7 @@
 #include "../src/engine/macos_color_emoji.h"
 #include "../src/hook/arm64_reloc.h"
 #include "../src/hook/conhost_layout.h"
+#include "../src/service/process_monitor.h"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -2828,6 +2829,177 @@ static void TestLiveHooksIntegration() {
 
             CHECK(stepOk && geomOk && policyOk && liveGdiScaleOk,
                   "Windows GDI Scaling (UNAWARE_GDISCALED): snap geometry, promotion policy & live physical-DPI FreeType rendering");
+
+            // (d) Live #32770 Dialog GDI Scaling Hook (fontext.dll "Installing Fonts" in explorer.exe / dllhost.exe),
+            //     shell legacy host policy & ETW ProcessStart PID payload parser
+            const bool dialogPolicyOk =
+                IsWindowsShellLegacyDialogHost(L"explorer.exe") &&
+                IsWindowsShellLegacyDialogHost(L"dllhost.exe") &&
+                IsWindowsShellLegacyDialogHost(L"rundll32.exe") &&
+                IsWindowsShellLegacyDialogHost(L"mmc.exe") &&
+                !IsWindowsShellLegacyDialogHost(L"chrome.exe") &&
+                !IsDialogGdiScalingDisallowedRuntimeModule(L"d3d11.dll") &&
+                !IsDialogGdiScalingDisallowedRuntimeModule(L"dxgi.dll") &&
+                IsDialogGdiScalingDisallowedRuntimeModule(L"opengl32.dll") &&
+                IsDialogGdiScalingDisallowedRuntimeModule(L"libcef.dll") &&
+                IsDialogGdiScalingDisallowedRuntimeModule(L"UnityPlayer.dll");
+
+            bool etwParserOk = false;
+            {
+                uint8_t v4Payload[48]{};
+                const uint32_t expectedPid = 12345u;
+                std::memcpy(v4Payload, &expectedPid, sizeof(expectedPid));
+                DWORD gotPid = 0;
+                const bool okValid = svc::ExtractProcessStartPidFromEtwPayload(v4Payload, sizeof(v4Payload), gotPid) && gotPid == 12345u;
+                const uint32_t sysPid = 4u;
+                DWORD badPid = 999u;
+                const bool rejSys   = !svc::ExtractProcessStartPidFromEtwPayload(&sysPid, sizeof(sysPid), badPid);
+                const bool rejShort = !svc::ExtractProcessStartPidFromEtwPayload(v4Payload, 2u, badPid);
+                etwParserOk = okValid && rejSys && rejShort;
+            }
+
+            bool liveDialogPromoOk = true;
+            if (procSession != 0) {
+                auto buildDlgTemplate = [](DWORD dlgStyle) -> std::vector<uint8_t> {
+                    std::vector<uint8_t> buf;
+                    auto appendBytes = [&](const void* p, size_t n) {
+                        const auto* b = static_cast<const uint8_t*>(p);
+                        buf.insert(buf.end(), b, b + n);
+                    };
+                    auto appendWstr = [&](const wchar_t* s) {
+                        appendBytes(s, (wcslen(s) + 1u) * sizeof(wchar_t));
+                    };
+                    auto align4 = [&]() {
+                        while ((buf.size() & 3u) != 0u) buf.push_back(0u);
+                    };
+                    DLGTEMPLATE dt{};
+                    dt.style = dlgStyle | DS_SETFONT;
+                    dt.cdit  = 2;
+                    dt.cx    = 200;
+                    dt.cy    = 80;
+                    appendBytes(&dt, sizeof(dt));
+                    WORD zero2[2] = { 0, 0 }; // menu=0, class=0 (#32770)
+                    appendBytes(zero2, sizeof(zero2));
+                    appendWstr(L"Font Install Test");
+                    WORD ptSize = 9;
+                    appendBytes(&ptSize, sizeof(ptSize));
+                    appendWstr(L"Tahoma");
+
+                    auto addCtrl = [&](DWORD style, short x, short y, short cx, short cy, WORD id, WORD clsAtom, const wchar_t* text) {
+                        align4();
+                        DLGITEMTEMPLATE it{};
+                        it.style = style;
+                        it.x = x; it.y = y; it.cx = cx; it.cy = cy;
+                        it.id = id;
+                        appendBytes(&it, sizeof(it));
+                        WORD cls[2] = { 0xFFFFu, clsAtom };
+                        appendBytes(cls, sizeof(cls));
+                        appendWstr(text);
+                        WORD extra = 0;
+                        appendBytes(&extra, sizeof(extra));
+                    };
+                    addCtrl(WS_CHILD | WS_VISIBLE, 10, 10, 180, 14, 101, 0x0082u /*Static*/, L"Installing Font");
+                    addCtrl(WS_CHILD | WS_VISIBLE, 130, 50, 50, 16, 102, 0x0080u /*Button*/, L"Cancel");
+                    return buf;
+                };
+
+                auto popupTpl = buildDlgTemplate(WS_POPUP | WS_CAPTION | WS_SYSMENU);
+                auto childTpl = buildDlgTemplate(WS_CHILD);
+
+                // 1. Simulate legacy UNAWARE thread (dllhost.exe after OleMainThreadWndClass OR explorer.exe fontext.dll thread)
+                DPI_AWARENESS_CONTEXT savedCtx = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
+                HWND hDlg = CreateDialogIndirectParamW(
+                    GetModuleHandleW(nullptr),
+                    reinterpret_cast<LPCDLGTEMPLATEW>(popupTpl.data()),
+                    nullptr, nullptr, 0);
+                DPI_AWARENESS_CONTEXT postCallThreadCtx = GetThreadDpiAwarenessContext();
+
+                bool dlgPromoted   = false;
+                bool statPromoted  = false;
+                bool btnPromoted   = false;
+                bool threadRestored = (postCallThreadCtx != nullptr) &&
+                    AreDpiAwarenessContextsEqual(postCallThreadCtx, DPI_AWARENESS_CONTEXT_UNAWARE);
+
+                if (hDlg) {
+                    HWND hStat = GetDlgItem(hDlg, 101);
+                    HWND hBtn  = GetDlgItem(hDlg, 102);
+                    dlgPromoted  = AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(hDlg),  DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED);
+                    statPromoted = hStat && AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(hStat), DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED);
+                    btnPromoted  = hBtn  && AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(hBtn),  DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED);
+                    DestroyWindow(hDlg);
+                }
+
+                // 1b. Real Windows fontext.dll Dialog 1004 ("Installing Fonts") via CreateDialogParamW on UNAWARE thread!
+                bool realFontExtPromoted = true;
+                if (HMODULE hFontExtData = LoadLibraryExW(L"C:\\Windows\\System32\\fontext.dll", nullptr, LOAD_LIBRARY_AS_DATAFILE)) {
+                    auto noopDlgProc = [](HWND, UINT msg, WPARAM, LPARAM) -> INT_PTR {
+                        return (msg == WM_INITDIALOG) ? TRUE : FALSE;
+                    };
+                    HWND hRealFontDlg = CreateDialogParamW(hFontExtData, MAKEINTRESOURCEW(1004), nullptr, noopDlgProc, 0);
+                    realFontExtPromoted = false;
+                    if (hRealFontDlg) {
+                        bool topOk = AreDpiAwarenessContextsEqual(
+                            GetWindowDpiAwarenessContext(hRealFontDlg), DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED);
+                        bool childrenOk = true;
+                        int childCount = 0;
+                        for (HWND ch = GetWindow(hRealFontDlg, GW_CHILD); ch; ch = GetWindow(ch, GW_HWNDNEXT)) {
+                            ++childCount;
+                            if (!AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(ch), DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED)) {
+                                childrenOk = false;
+                            }
+                        }
+                        realFontExtPromoted = topOk && childrenOk && (childCount >= 2);
+                        DestroyWindow(hRealFontDlg);
+                    }
+                    FreeLibrary(hFontExtData);
+                }
+
+                // 2. Embedded WS_CHILD dialog template inside an UNAWARE parent must stay UNAWARE (never force-switched!)
+                HWND hUnawareHost = CreateWindowExW(0, L"STATIC", L"Host", WS_POPUP, 0, 0, 220, 100, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+                bool childKeptUnaware = false;
+                if (hUnawareHost) {
+                    HWND hChildDlg = CreateDialogIndirectParamW(
+                        GetModuleHandleW(nullptr),
+                        reinterpret_cast<LPCDLGTEMPLATEW>(childTpl.data()),
+                        hUnawareHost, nullptr, 0);
+                    if (hChildDlg) {
+                        childKeptUnaware = AreDpiAwarenessContextsEqual(
+                            GetWindowDpiAwarenessContext(hChildDlg), DPI_AWARENESS_CONTEXT_UNAWARE);
+                        DestroyWindow(hChildDlg);
+                    }
+                    DestroyWindow(hUnawareHost);
+                }
+
+                // 3. PerMonitorV2 thread dialog stays PerMonitorV2 (5ns passthrough untouched!)
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                HWND hPmDlg = CreateDialogIndirectParamW(
+                    GetModuleHandleW(nullptr),
+                    reinterpret_cast<LPCDLGTEMPLATEW>(popupTpl.data()),
+                    nullptr, nullptr, 0);
+                bool pmKeptPm = false;
+                if (hPmDlg) {
+                    pmKeptPm = AreDpiAwarenessContextsEqual(
+                        GetWindowDpiAwarenessContext(hPmDlg), DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                    DestroyWindow(hPmDlg);
+                }
+
+                if (savedCtx) SetThreadDpiAwarenessContext(savedCtx);
+
+                liveDialogPromoOk = dlgPromoted && statPromoted && btnPromoted && realFontExtPromoted && threadRestored && childKeptUnaware && pmKeptPm;
+                if (!liveDialogPromoOk) {
+                    const uint8_t* pCdi = reinterpret_cast<const uint8_t*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "CreateDialogIndirectParamW"));
+                    std::wstring loadedBad;
+                    for (const wchar_t* m : kDialogGdiScalingDisallowedModules) {
+                        if (GetModuleHandleW(m)) { loadedBad += m; loadedBad += L","; }
+                    }
+                    printf("    [DIAG] LiveDialogPromo: hDlg=%p byte0=0x%02X badMods=%ls dlg=%d stat=%d btn=%d fontext=%d rest=%d child=%d pm=%d\n",
+                        static_cast<void*>(hDlg), pCdi ? pCdi[0] : 0u, loadedBad.c_str(),
+                        dlgPromoted ? 1 : 0, statPromoted ? 1 : 0, btnPromoted ? 1 : 0, realFontExtPromoted ? 1 : 0,
+                        threadRestored ? 1 : 0, childKeptUnaware ? 1 : 0, pmKeptPm ? 1 : 0);
+                }
+            }
+            CHECK(dialogPolicyOk && etwParserOk && liveDialogPromoOk,
+                  "Win32 #32770 Dialog GDI Scaling hook promotes UNAWARE dialogs/controls (fontext/dllhost/explorer), preserves WS_CHILD & PMv2, & ETW ProcessStart parser");
         }
     }
 
@@ -9446,6 +9618,181 @@ static void TestFontSubstitution() {
                 }
                 CHECK(enginePreSubAndAsciiOk,
                       "Engine ResolvePolicyFallbackGlyph prioritizes pre-sub source, supports ASCII (<0x80) fallback & Win11 Nirmala.ttc");
+
+                // 12E: Late-Injection Pre-Substitution Native-Face Consistency Guard
+                // Reproduces exact Git Setup (Inno Setup) "symbolic links" split-font bug:
+                //   - Pre-hook/pre-sub "Tahoma" HFONT (WizardForm.Font) is live & painted on UI thread
+                //   - Lazily created derived underlined "Tahoma" (SubLabel) & "MS Shell Dlg 2" on the SAME
+                //     thread MUST stay "Tahoma" with identical pixel width (0px split/doubling!)
+                //   - Unrelated font ("Arial" -> "Courier New") on same thread STILL substitutes
+                //   - Brand-new thread (Explorer Properties dialog / early-injected app) STILL substitutes "Tahoma" -> "Georgia"
+                //   - Deleting the live pre-sub "Tahoma" handle (WM_SETTINGCHANGE reload) auto-unpins & substitutes cleanly!
+                bool preSubConsistencyOk = false;
+                {
+                    // Explicitly disable FontSub first so hPreTahoma is a genuine pre-injection native "Tahoma"
+                    // handle even on developer machines whose live disk font_sub.ini has substitution enabled!
+                    FontSubstitutionSettings offCfg{};
+                    offCfg.enabled            = false;
+                    offCfg.rulesEnabled       = false;
+                    offCfg.winUi.enabled      = false;
+                    offCfg.commonStyleEnabled = false;
+                    SaveFontSubstitutionSettings(offCfg, &tmpIni);
+                    const bool loadedOff = (pLoad(tmpIni.c_str()) != FALSE);
+
+                    LOGFONTW baseLf{};
+                    baseLf.lfHeight         = -15;
+                    baseLf.lfWeight         = FW_NORMAL;
+                    baseLf.lfCharSet        = DEFAULT_CHARSET;
+                    baseLf.lfPitchAndFamily = DEFAULT_PITCH | FF_SWISS;
+                    wcscpy_s(baseLf.lfFaceName, L"Tahoma");
+                    HFONT hPreTahoma = CreateFontIndirectW(&baseLf);
+
+                    FontSubstitutionSettings splitCfg{};
+                    splitCfg.enabled = true;
+                    splitCfg.rulesEnabled = true;
+                    {
+                        FontSubstitutionRule r1{};
+                        r1.sources = { L"Tahoma", L"MS Shell Dlg 2" };
+                        r1.target  = L"Georgia";
+                        splitCfg.rules.push_back(std::move(r1));
+
+                        FontSubstitutionRule r2{};
+                        r2.sources = { L"Arial" };
+                        r2.target  = L"Courier New";
+                        splitCfg.rules.push_back(std::move(r2));
+                    }
+                    SaveFontSubstitutionSettings(splitCfg, &tmpIni);
+                    const bool loadedSplit = (pLoad(tmpIni.c_str()) != FALSE);
+
+                    HDC dc = CreateCompatibleDC(nullptr);
+                    BITMAPINFO bmi{};
+                    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+                    bmi.bmiHeader.biWidth       = 320;
+                    bmi.bmiHeader.biHeight      = -48;
+                    bmi.bmiHeader.biPlanes      = 1;
+                    bmi.bmiHeader.biBitCount    = 32;
+                    bmi.bmiHeader.biCompression = BI_RGB;
+                    void* bits = nullptr;
+                    HBITMAP bmp = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+
+                    bool preTahomaNative    = false;
+                    bool sameThreadPinned   = false;
+                    bool sameWidthMatch     = false;
+                    bool aliasDlg2Pinned    = false;
+                    bool unrelatedStillSubs = false;
+                    bool freshThreadSubs    = false;
+                    bool unpinnedAfterDel   = false;
+
+                    if (loadedOff && loadedSplit && hPreTahoma && dc && bmp && bits) {
+                        HGDIOBJ oldB = SelectObject(dc, bmp);
+                        SetBkMode(dc, TRANSPARENT);
+                        SetTextColor(dc, RGB(0, 0, 0));
+
+                        // Paint base WizardForm text with pre-substitution native Tahoma HFONT
+                        HGDIOBJ oldF = SelectObject(dc, hPreTahoma);
+                        wchar_t preFace[LF_FACESIZE]{};
+                        GetTextFaceW(dc, LF_FACESIZE, preFace);
+                        preTahomaNative = (_wcsicmp(preFace, L"Tahoma") == 0);
+                        SIZE szBase{};
+                        GetTextExtentPoint32W(dc, L"symbolic links", 14, &szBase);
+                        RECT rc{ 4, 4, 316, 44 };
+                        DrawTextW(dc, L"Enable symbolic links (requires permission).", -1, &rc, DT_LEFT | DT_SINGLELINE);
+                        ExtTextOutW(dc, 4, 20, 0, nullptr, L"Enable symbolic links", 21, nullptr);
+                        SelectObject(dc, oldF);
+
+                        // 1. Lazily created derived underlined Tahoma (SubLabel) on SAME thread MUST stay Tahoma
+                        LOGFONTW ulLf = baseLf;
+                        ulLf.lfUnderline = TRUE;
+                        HFONT hOverlay = CreateFontIndirectW(&ulLf);
+                        if (hOverlay) {
+                            HGDIOBJ prev = SelectObject(dc, hOverlay);
+                            wchar_t face[LF_FACESIZE]{};
+                            GetTextFaceW(dc, LF_FACESIZE, face);
+                            SIZE szOverlay{};
+                            GetTextExtentPoint32W(dc, L"symbolic links", 14, &szOverlay);
+                            sameThreadPinned = (_wcsicmp(face, L"Tahoma") == 0);
+                            sameWidthMatch   = (szBase.cx > 0 && szOverlay.cx == szBase.cx);
+                            SelectObject(dc, prev);
+                            DeleteObject(hOverlay);
+                        }
+
+                        // 2. Logical Windows alias "MS Shell Dlg 2" on SAME thread MUST also stay un-substituted
+                        //    (check LOGFONTW face + realized != "Georgia" so live HKLM FontSubstitutes on dev PC doesn't skew check!)
+                        LOGFONTW dlg2Lf = baseLf;
+                        wcscpy_s(dlg2Lf.lfFaceName, L"MS Shell Dlg 2");
+                        HFONT hDlg2 = CreateFontIndirectW(&dlg2Lf);
+                        if (hDlg2) {
+                            LOGFONTW gotDlg2Lf{};
+                            GetObjectW(hDlg2, sizeof(gotDlg2Lf), &gotDlg2Lf);
+                            HGDIOBJ prev = SelectObject(dc, hDlg2);
+                            wchar_t face[LF_FACESIZE]{};
+                            GetTextFaceW(dc, LF_FACESIZE, face);
+                            aliasDlg2Pinned = (_wcsicmp(gotDlg2Lf.lfFaceName, L"MS Shell Dlg 2") == 0) &&
+                                              (_wcsicmp(face, L"Georgia") != 0);
+                            SelectObject(dc, prev);
+                            DeleteObject(hDlg2);
+                        }
+
+                        // 3. Unrelated font ("Arial") on SAME thread MUST still substitute to "Courier New"
+                        LOGFONTW arLf = baseLf;
+                        wcscpy_s(arLf.lfFaceName, L"Arial");
+                        HFONT hAr = CreateFontIndirectW(&arLf);
+                        if (hAr) {
+                            HGDIOBJ prev = SelectObject(dc, hAr);
+                            wchar_t face[LF_FACESIZE]{};
+                            GetTextFaceW(dc, LF_FACESIZE, face);
+                            unrelatedStillSubs = (_wcsicmp(face, L"Courier New") == 0);
+                            SelectObject(dc, prev);
+                            DeleteObject(hAr);
+                        }
+
+                        // 4. Fresh thread (Explorer Properties / new window) MUST still substitute "Tahoma" -> "Georgia"
+                        std::thread freshWorker([&]() {
+                            HDC wdc = CreateCompatibleDC(nullptr);
+                            LOGFONTW wlf = baseLf;
+                            wlf.lfUnderline = TRUE;
+                            HFONT whf = CreateFontIndirectW(&wlf);
+                            if (wdc && whf) {
+                                HGDIOBJ prev = SelectObject(wdc, whf);
+                                wchar_t face[LF_FACESIZE]{};
+                                GetTextFaceW(wdc, LF_FACESIZE, face);
+                                freshThreadSubs = (_wcsicmp(face, L"Georgia") == 0);
+                                SelectObject(wdc, prev);
+                            }
+                            if (whf) DeleteObject(whf);
+                            if (wdc) DeleteDC(wdc);
+                        });
+                        freshWorker.join();
+
+                        // 5. Once live pre-sub Tahoma handle is deleted (WM_SETTINGCHANGE reload), pin auto-expires!
+                        DeleteObject(hPreTahoma);
+                        hPreTahoma = nullptr;
+                        HFONT hAfterDel = CreateFontIndirectW(&ulLf);
+                        if (hAfterDel) {
+                            HGDIOBJ prev = SelectObject(dc, hAfterDel);
+                            wchar_t face[LF_FACESIZE]{};
+                            GetTextFaceW(dc, LF_FACESIZE, face);
+                            unpinnedAfterDel = (_wcsicmp(face, L"Georgia") == 0);
+                            SelectObject(dc, prev);
+                            DeleteObject(hAfterDel);
+                        }
+
+                        SelectObject(dc, oldB);
+                    }
+                    if (hPreTahoma) DeleteObject(hPreTahoma);
+                    if (bmp) DeleteObject(bmp);
+                    if (dc) DeleteDC(dc);
+
+                    preSubConsistencyOk = preTahomaNative && sameThreadPinned && sameWidthMatch && aliasDlg2Pinned &&
+                                          unrelatedStillSubs && freshThreadSubs && unpinnedAfterDel;
+                    if (!preSubConsistencyOk) {
+                        printf("    [DIAG] preSubConsistency: preTahomaNative=%d sameThreadPinned=%d sameWidthMatch=%d aliasDlg2Pinned=%d unrelated=%d freshThread=%d unpinnedAfterDel=%d\n",
+                            preTahomaNative ? 1 : 0, sameThreadPinned ? 1 : 0, sameWidthMatch ? 1 : 0,
+                            aliasDlg2Pinned ? 1 : 0, unrelatedStillSubs ? 1 : 0, freshThreadSubs ? 1 : 0, unpinnedAfterDel ? 1 : 0);
+                    }
+                }
+                CHECK(preSubConsistencyOk,
+                      "Late-injection pre-sub native HFONT pins derived fonts on same thread (0px split), preserves unrelated/fresh threads & auto-unpins on DeleteObject");
 
                 if (sysFb) sysFb->Release();
                 if (sysCol) sysCol->Release();

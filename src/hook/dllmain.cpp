@@ -672,6 +672,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
                 return TRUE;
             }
 
+            // Synchronously promote eligible DPI_AWARENESS_UNAWARE processes to UNAWARE_GDISCALED
+            // BEFORE WinMain / CoInitializeEx can create an initial HWND and lock process DPI awareness!
+            saeot::hook::TryEarlyDllMainPromoteToGdiScaling(proc);
+
             HANDLE hThread = CreateThread(nullptr, 0, saeot::hook::DeferredInitThread, nullptr, 0, nullptr);
             if (hThread) {
                 // Boost init thread priority so batched hook installation finishes (~2ms)

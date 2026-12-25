@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,17 @@ void InjectGuiProcessByPid(
     const std::wstring& helper32Path,
     const std::wstring& hook32Path,
     const std::vector<std::wstring>& userExclusions);
+
+// Low-latency early injection for freshly spawned PIDs reported by ETW ProcessStart:
+// waits briefly (adaptive 5..25ms steps) if the newborn process is still inside LdrInitializeThunk,
+// then injects BEFORE its first CreateWindowEx / CreateDialogParam locks DPI awareness to UNAWARE.
+void InjectGuiProcessByPidEarly(
+    DWORD pid,
+    const std::wstring& hook64Path,
+    const std::wstring& helper32Path,
+    const std::wstring& hook32Path,
+    const std::vector<std::wstring>& userExclusions,
+    const std::atomic<bool>* keepRunning = nullptr);
 
 // Full desktop reconciliation sweep: discovers all interactive GUI processes via visible windows,
 // UWP CoreWindows, PE IMAGE_SUBSYSTEM_WINDOWS_GUI headers, and loaded GUI/font framework modules.

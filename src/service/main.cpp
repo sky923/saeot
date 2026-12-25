@@ -1,5 +1,6 @@
 #include "injector.h"
 #include "mac_input_engine.h"
+#include "process_monitor.h"
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
 #include "../common/saeot_diag.h"
@@ -309,8 +310,19 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     // IgnoreEmbeddedBitmaps ON provides instant, verified per-font mirror selection in Chrome/Edge!
     syncEbdtMirrorCacheTelemetry();
 
+    svc::ProcessStartMonitor processMonitor;
+    auto startProcessMonitor = [&]() {
+        processMonitor.Start(
+            g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path,
+            g_eventCtx.userExclusions, elevated);
+    };
+    auto stopProcessMonitor = [&]() {
+        processMonitor.Stop();
+    };
+
     if (shared.IsRenderingActive()) {
         installEventHooks();
+        startProcessMonitor();
         if (interactiveDesktopMode) {
             NativeRegistryGuard::ApplyLegacySystemFontSubstitutionFromDisk(true);
         }
@@ -416,6 +428,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             LogMessage(L"Service", L"Emergency Kill Switch detected! Removing event hooks and restoring native Windows settings.");
             macInputEngine.Stop();
             publishMacInputStatus();
+            stopProcessMonitor();
             removeEventHooks();
             InterlockedExchange(&shared.Get()->cigProtectedProcesses, 0);
             if (interactiveDesktopMode) {
@@ -429,6 +442,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             syncEbdtMirrorCacheTelemetry();
             svc::ResetInjectorCache();
             installEventHooks();
+            startProcessMonitor();
             if (interactiveDesktopMode && shared.Get()->config.forceDisableClearType) {
                 NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(shared.Get()->config, shared.GetChromiumBoostMode());
             } else {
@@ -466,6 +480,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         } else if (!isActive && wasActive) {
             macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
             publishMacInputStatus();
+            stopProcessMonitor();
             removeEventHooks();
             InterlockedExchange(&shared.Get()->cigProtectedProcesses, 0);
             if (interactiveDesktopMode) {
@@ -505,6 +520,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
 
     macInputEngine.Stop();
     publishMacInputStatus();
+    stopProcessMonitor();
     removeEventHooks();
     if (hShutdownWnd) {
         DestroyWindow(hShutdownWnd);

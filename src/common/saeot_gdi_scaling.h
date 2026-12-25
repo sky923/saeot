@@ -186,6 +186,65 @@ inline bool IsGdiScalingDisallowedRuntimeModule(std::wstring_view moduleName) no
     return false;
 }
 
+// Windows Shell / system host processes (e.g. explorer.exe, dllhost.exe, rundll32.exe, mmc.exe)
+// load DXGI/D3D11/D3D9 for XAML Islands or DWM composition, yet invoke legacy Win32 #32770 GDI
+// dialogs (such as fontext.dll "Installing Fonts" / Property Sheets / Control Panel dialogs) on
+// DPI_AWARENESS_CONTEXT_UNAWARE threads. Pure GDI dialogs in these hosts are always safe to
+// promote from UNAWARE (-1) to UNAWARE_GDISCALED (-5)!
+inline bool IsWindowsShellLegacyDialogHost(std::wstring_view procNameLower) noexcept {
+    return procNameLower == L"explorer.exe" ||
+           procNameLower == L"dllhost.exe" ||
+           procNameLower == L"rundll32.exe" ||
+           procNameLower == L"mmc.exe" ||
+           procNameLower == L"control.exe" ||
+           procNameLower == L"fontview.exe" ||
+           procNameLower == L"sihost.exe" ||
+           procNameLower == L"shellexperiencehost.exe";
+}
+
+// Modules whose presence blocks per-dialog (#32770 / MessageBox) UNAWARE -> UNAWARE_GDISCALED
+// promotion in non-shell processes (excludes GPU games, browsers/CEF, Qt, WPF, Flutter, JVM;
+// deliberately permits d3d11.dll/dxgi.dll/d3d10*/d3d12.dll because Windows 11 loads them
+// transitively into ordinary Win32 apps whenever IFileOpenDialog / D2D / XAML is touched).
+inline constexpr const wchar_t* kDialogGdiScalingDisallowedModules[] = {
+    L"d3d9.dll",
+    L"ddraw.dll",
+    L"opengl32.dll",
+    L"vulkan-1.dll",
+    L"libcef.dll",
+    L"chrome.dll",
+    L"msedge.dll",
+    L"webview2loader.dll",
+    L"node.dll",
+    L"xul.dll",
+    L"qt5gui.dll",
+    L"qt6gui.dll",
+    L"qt5widgets.dll",
+    L"qt6widgets.dll",
+    L"wpfgfx_v0400.dll",
+    L"wpfgfx_cor3.dll",
+    L"flutter_windows.dll",
+    L"jvm.dll",
+    L"sdl2.dll",
+    L"sdl3.dll",
+    L"unityplayer.dll"
+};
+
+inline bool IsDialogGdiScalingDisallowedRuntimeModule(std::wstring_view moduleName) noexcept {
+    if (moduleName.empty()) return false;
+    auto eqInsensitive = [](std::wstring_view a, std::wstring_view b) noexcept {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (std::towlower(a[i]) != std::towlower(b[i])) return false;
+        }
+        return true;
+    };
+    for (const wchar_t* mod : kDialogGdiScalingDisallowedModules) {
+        if (eqInsensitive(moduleName, mod)) return true;
+    }
+    return false;
+}
+
 // Pure deterministic policy deciding whether a process may be auto-promoted from
 // DPI_AWARENESS_UNAWARE to DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED at startup.
 inline bool ShouldPromoteProcessToGdiScaling(

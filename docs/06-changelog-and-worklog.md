@@ -2290,3 +2290,21 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 |---|---|
 | **x64 Release 빌드 & `saeot_hook64.dll` 임포트 무결성** | `saeot_hook64.dll`, `saeot_cli.exe`, `saeot_svc.exe`, `saeot_setup.exe`, `saeot_tests.exe` 빌드 완료 · 6개 순수 시스템 임포트(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`, `ole32`) 유지 |
 | **자동화 테스트 스위트 (`saeot_tests.exe`)** | **184/184 PASS, 0 FAILED** (신규 가로 스케일 가드 및 가변 폰트 `'wdth'` 회귀 테스트 통과) |
+
+---
+
+## 102. v2.3.9 후행 인젝션 폰트 갈라짐 방지 및 레거시 다이얼로그(`fontext.dll` 등) 고해상도 GDI 스케일링 전면 강화 (`2026-12-25`)
+
+| 영역 | 변경 내용 | 수정 파일 |
+|---|---|---|
+| **스레드 단위 사전 생성 네이티브 폰트 일관성 가드 (갈라짐·겹침 차단)** | 후행 인젝션(`Git 2.56.1.2 Setup` 등 32비트 UAC Inno Setup / Delphi / MFC / WinForms)이나 실행 중 폰트 교체 전환 시, 동일 UI 스레드에 훅 설치 이전 생성된 네이티브 `HFONT`(예: `WizardForm`의 `Tahoma`)가 살아 있는 동안 파생 생성되는 같은 계열(`MS Shell Dlg 2` ↔ `Tahoma`, 한영 별칭 포함) 폰트(`CreateFontIndirectW/A/ExW/ExA`, `CreateFontW/A`, `GetStockObject`, 비시스템 `GetThemeFont`)를 원폰트로 일관 유지해 겹쳐 그려지는 링크·라벨(`symbolic links`)의 픽셀 갈라짐(0px 오차)을 원천 차단. 새 스레드(조기 인젝션 앱, 탐색기 속성 창·새 창), 무관한 폰트, `DeleteObject` 후 `WM_SETTINGCHANGE` 갱신은 정상 교체 유지 | `src/hook/gdi_hook.cpp` |
+| **전 Win32 다이얼로그·메시지박스 GDI 스케일링 훅 & 셸 호스트 지원** | `user32!CreateDialog*` · `DialogBox*` · `MessageBox*`가 `CreateWindowExW`를 우회해 `fontext.dll` `글꼴 설치 중` 창이 `DPI_AWARENESS_UNAWARE` 저해상도로 생성되던 문제를 해결. 14종 다이얼로그·메시지박스 API와 `CreateWindowExW/A`에 ~5ns 패스트패스 `ScopedPerWindowGdiScalingGuard`를 적용(`WS_CHILD` 템플릿·`HWND_MESSAGE`·`PMv2`/`SystemAware` 스레드 보존)하고, `explorer.exe`/`dllhost.exe`/`rundll32.exe`/`mmc.exe` 등 Windows 셸 레거시 다이얼로그 호스트 정책(`IsWindowsShellLegacyDialogHost`, `IsDialogGdiScalingDisallowedRuntimeModule`)을 분리해 `dxgi`/`d3d11`/`d3d9`가 로드된 `explorer.exe`에서도 순수 `#32770` 다이얼로그가 물리 DPI로 선명하게 승격되도록 개선 | `src/common/saeot_gdi_scaling.h`, `src/hook/gdi_hook.cpp` |
+| **`DllMain` 동기 조기 승격 & 무드라이버 커널 ETW 실시간 프로세스 시작 감시** | `DllMain(DLL_PROCESS_ATTACH)`에서 로더 락 안전하게 `TryEarlyDllMainPromoteToGdiScaling()`을 동기 실행해 `WinMain`/`CoInitializeEx` 이전 승격 레이스를 제거. `saeot_svc.exe`에 `Microsoft-Windows-Kernel-Process`(`ProcessStart`, Event ID 1) 실시간 ETW 감시(`ProcessStartMonitor`)와 적응형 조기 주입(`InjectGuiProcessByPidEarly`)을 추가해 `DcomLaunch`(`dllhost.exe`)·UAC(`Appinfo`)·32비트 신규 GUI 앱을 첫 창 생성 전에 조기 주입(비관리자 환경 자동 폴백) | `src/hook/gdi_hook.h`, `src/hook/gdi_hook.cpp`, `src/hook/dllmain.cpp`, `src/service/process_monitor.h`, `src/service/process_monitor.cpp`, `src/service/injector.h`, `src/service/injector.cpp`, `src/service/main.cpp`, `CMakeLists.txt` |
+| **자동화 회귀 테스트 추가** | Inno Setup `symbolic links` 갈라짐 방지 회귀 테스트(`Test 12E`) 및 실제 Windows `C:\Windows\System32\fontext.dll` Dialog 1004(`글꼴 설치 중`) `UNAWARE_GDISCALED` 승격·`WS_CHILD`/`PMv2` 보존·ETW `ProcessStart` 페이로드 파서 테스트 추가 | `tests/saeot_tests.cpp` |
+
+### 102.1 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| **x64 / x86 Release 빌드 & 훅 DLL 임포트 무결성** | `saeot_hook64.dll` · `saeot_hook32.dll` · `saeot_svc.exe` · `saeot_tests.exe` 빌드 완료 · 두 훅 DLL 모두 6개 순수 시스템 임포트(`GDI32`, `USER32`, `ADVAPI32`, `SHELL32`, `KERNEL32`, `ole32`) 유지 |
+| **자동화 테스트 스위트 (`saeot_tests.exe`)** | **186/186 PASS, 0 FAILED** (갈라짐 방지 및 실제 `fontext.dll` Dialog 1004 GDI 스케일링 승격 검증 통과) |
