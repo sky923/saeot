@@ -12652,9 +12652,9 @@ void Test7ZipActCtxEarlyApcAndCompatExclusions() {
         SaveConfigToIni(testIni, cfg, {}, &gen);
 
         std::vector<UserExclusionEntry> initial = {
-            { L"AlphaApp.exe", true },
-            { L"BetaApp.exe",  false },
-            { L"GammaApp.exe", true }
+            { L"AlphaApp.exe", true,  L"사내 ERP · 폰트 레이아웃 보호" },
+            { L"BetaApp.exe",  false, L"Legacy CAD UI (temp off)" },
+            { L"GammaApp.exe", true,  L"" }
         };
         const bool saveOk = SaveUserExclusionEntries(testIni, initial);
 
@@ -12680,23 +12680,27 @@ void Test7ZipActCtxEarlyApcAndCompatExclusions() {
         const bool toggleSemanticsOk =
             saveOk && loadEntriesOk && loadActiveOk &&
             loadedAll.size() == 3u &&
-            eA && eA->enabled &&
-            eB && !eB->enabled &&
-            eG && eG->enabled &&
+            eA && eA->enabled  && eA->comment == L"사내 ERP · 폰트 레이아웃 보호" &&
+            eB && !eB->enabled && eB->comment == L"Legacy CAD UI (temp off)" &&
+            eG && eG->enabled  && eG->comment.empty() &&
             activeOnly.size() == 2u &&
             hasActive(L"alphaapp.exe") && !hasActive(L"betaapp.exe") && hasActive(L"gammaapp.exe");
 
-        // Saving unrelated rendering settings via SaveConfigToIni MUST preserve disabled ("=0") entries!
+        // Saving unrelated rendering settings via SaveConfigToIni MUST preserve disabled ("=0") entries & comments!
         cfg.gamma = 1.95f;
         SaveConfigToIni(testIni, cfg, activeOnly, &gen);
         std::vector<UserExclusionEntry> afterCfgSave;
         LoadUserExclusionEntries(testIni, afterCfgSave);
+        const auto* eAAfter = findEntry(afterCfgSave, L"alphaapp.exe");
         const auto* eBAfter = findEntry(afterCfgSave, L"betaapp.exe");
-        const bool preservedDisabledOk = (afterCfgSave.size() == 3u && eBAfter && !eBAfter->enabled);
+        const bool preservedDisabledOk =
+            afterCfgSave.size() == 3u &&
+            eAAfter && eAAfter->comment == L"사내 ERP · 폰트 레이아웃 보호" &&
+            eBAfter && !eBAfter->enabled && eBAfter->comment == L"Legacy CAD UI (temp off)";
 
         // Removing an item via SaveUserExclusionEntries MUST truly remove it from [ExcludeProcesses]!
         std::vector<UserExclusionEntry> reduced = {
-            { L"betaapp.exe", false }
+            { L"betaapp.exe", false, L"Legacy CAD UI (temp off)" }
         };
         SaveUserExclusionEntries(testIni, reduced);
         std::vector<UserExclusionEntry> afterRemove;
@@ -12707,7 +12711,9 @@ void Test7ZipActCtxEarlyApcAndCompatExclusions() {
             afterRemove.size() == 1u &&
             afterRemove[0].processName == L"betaapp.exe" &&
             !afterRemove[0].enabled &&
-            activeAfterRemove.empty();
+            afterRemove[0].comment == L"Legacy CAD UI (temp off)" &&
+            activeAfterRemove.empty() &&
+            NormalizeExclusionComment(L"  line1\r\n\tline2   ") == L"line1 line2";
 
         DeleteFileW(testIni.c_str());
 

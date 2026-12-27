@@ -1755,7 +1755,8 @@ void MainWindow::RefreshLocalization() {
     if (LblRendTabCompat()) LblRendTabCompat().Text(W2H(i18n::Tr("gui.rend.tab.compat")));
     if (LblCompatTitle())   LblCompatTitle().Text  (W2H(i18n::Tr("gui.compat.title")));
     if (LblCompatDesc())    LblCompatDesc().Text   (W2H(i18n::Tr("gui.compat.desc")));
-    if (TxtCompatAddProc()) TxtCompatAddProc().PlaceholderText(W2H(i18n::Tr("gui.compat.add_placeholder")));
+    if (TxtCompatAddProc())    TxtCompatAddProc().PlaceholderText(W2H(i18n::Tr("gui.compat.add_placeholder")));
+    if (TxtCompatAddComment()) TxtCompatAddComment().PlaceholderText(W2H(i18n::Tr("gui.compat.comment_placeholder")));
     if (BtnCompatBrowseExe()) SetButtonLabel(BtnCompatBrowseExe(), i18n::Tr("gui.compat.btn.browse"));
     if (BtnCompatAdd())     SetButtonLabel(BtnCompatAdd(), i18n::Tr("gui.compat.btn.add"));
     if (TxtCompatSearch())  TxtCompatSearch().PlaceholderText(W2H(i18n::Tr("gui.compat.search_placeholder")));
@@ -9466,6 +9467,13 @@ void MainWindow::RebuildCompatUserList() {
     const SolidColorBrush fgActive   = dark ? MakeBrush(244, 246, 250) : MakeBrush(15, 23, 42);
     const SolidColorBrush fgMuted    = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
 
+    const SolidColorBrush noteBgOn     = dark ? MakeBrush(99, 102, 241, 34)  : MakeBrush(238, 242, 255);
+    const SolidColorBrush noteBdOn     = dark ? MakeBrush(129, 140, 248, 72) : MakeBrush(199, 210, 254);
+    const SolidColorBrush noteIconOn   = dark ? MakeBrush(165, 180, 252)     : MakeBrush(79, 70, 229);
+    const SolidColorBrush noteTextOn   = dark ? MakeBrush(224, 231, 255)     : MakeBrush(51, 65, 85);
+    const SolidColorBrush noteBgOff    = dark ? MakeBrush(42, 46, 56, 180)   : MakeBrush(241, 245, 249);
+    const SolidColorBrush noteBdOff    = dark ? MakeBrush(71, 78, 94, 150)   : MakeBrush(203, 213, 225);
+
     const std::wstring query = TxtCompatSearch()
         ? ToLowerCompat(std::wstring(TxtCompatSearch().Text().c_str()))
         : std::wstring{};
@@ -9473,8 +9481,12 @@ void MainWindow::RebuildCompatUserList() {
     size_t visibleUserRows = 0;
     for (size_t i = 0; i < m_compatUserEntries.size(); ++i) {
         const auto& entry = m_compatUserEntries[i];
-        if (!query.empty() && entry.processName.find(query) == std::wstring::npos) {
-            continue;
+        if (!query.empty()) {
+            const bool matchName = (entry.processName.find(query) != std::wstring::npos);
+            const bool matchNote = (!entry.comment.empty() && ToLowerCompat(entry.comment).find(query) != std::wstring::npos);
+            if (!matchName && !matchNote) {
+                continue;
+            }
         }
         ++visibleUserRows;
 
@@ -9534,7 +9546,11 @@ void MainWindow::RebuildCompatUserList() {
         Grid::SetColumn(ts, 0);
         g.Children().Append(ts);
 
-        // Center: Process name + Active/Inactive status badge
+        // Center: Process name + Active/Inactive status badge (+ optional styled comment chip)
+        StackPanel centerStack;
+        centerStack.Spacing(5);
+        centerStack.VerticalAlignment(VerticalAlignment::Center);
+
         winrt::SaeotWinUI::WrapPanel mid;
         mid.HorizontalSpacing(8);
         mid.VerticalSpacing(4);
@@ -9567,8 +9583,50 @@ void MainWindow::RebuildCompatUserList() {
         statusPill.Child(tbSt);
         mid.Children().Append(statusPill);
 
-        Grid::SetColumn(mid, 1);
-        g.Children().Append(mid);
+        centerStack.Children().Append(mid);
+
+        if (!entry.comment.empty()) {
+            Border notePill;
+            notePill.CornerRadius({ 6, 6, 6, 6 });
+            notePill.Padding({ 8, 3, 9, 4 });
+            notePill.BorderThickness({ 1, 1, 1, 1 });
+            notePill.Background(entry.enabled ? noteBgOn : noteBgOff);
+            notePill.BorderBrush(entry.enabled ? noteBdOn : noteBdOff);
+            notePill.HorizontalAlignment(HorizontalAlignment::Left);
+            ToolTipService::SetToolTip(notePill, box_value(W2H(entry.comment)));
+
+            Grid noteGrid;
+            noteGrid.ColumnSpacing(6);
+            ColumnDefinition nc0, nc1;
+            nc0.Width(GridLength{ 1.0, GridUnitType::Auto });
+            nc1.Width(GridLength{ 1.0, GridUnitType::Star });
+            noteGrid.ColumnDefinitions().Append(nc0);
+            noteGrid.ColumnDefinitions().Append(nc1);
+
+            FontIcon noteIcon;
+            noteIcon.Glyph(L"\uE90A");
+            noteIcon.FontSize(11);
+            noteIcon.Foreground(entry.enabled ? noteIconOn : fgMuted);
+            noteIcon.VerticalAlignment(VerticalAlignment::Top);
+            noteIcon.Margin({ 0, 2, 0, 0 });
+            Grid::SetColumn(noteIcon, 0);
+            noteGrid.Children().Append(noteIcon);
+
+            TextBlock tbNote;
+            tbNote.Text(W2H(entry.comment));
+            tbNote.FontSize(11.5);
+            tbNote.TextWrapping(TextWrapping::Wrap);
+            tbNote.Foreground(entry.enabled ? noteTextOn : fgMuted);
+            tbNote.VerticalAlignment(VerticalAlignment::Center);
+            Grid::SetColumn(tbNote, 1);
+            noteGrid.Children().Append(tbNote);
+
+            notePill.Child(noteGrid);
+            centerStack.Children().Append(notePill);
+        }
+
+        Grid::SetColumn(centerStack, 1);
+        g.Children().Append(centerStack);
 
         // Far right: Remove button
         Button btnRem;
@@ -9744,7 +9802,9 @@ void MainWindow::ApplyCompatSearchFilter() {
 
     size_t userMatches = 0;
     for (const auto& e : m_compatUserEntries) {
-        if (query.empty() || e.processName.find(query) != std::wstring::npos) {
+        if (query.empty() ||
+            e.processName.find(query) != std::wstring::npos ||
+            (!e.comment.empty() && ToLowerCompat(e.comment).find(query) != std::wstring::npos)) {
             ++userMatches;
         }
     }
@@ -9769,17 +9829,35 @@ void MainWindow::AddCompatExclusionFromInput() {
         return;
     }
 
+    const std::wstring comment = TxtCompatAddComment()
+        ? NormalizeExclusionComment(std::wstring(TxtCompatAddComment().Text().c_str()))
+        : std::wstring{};
+
     for (auto& item : m_compatUserEntries) {
         if (item.processName == norm) {
             if (!item.enabled) {
                 item.enabled = true;
+                if (!comment.empty()) {
+                    item.comment = comment;
+                }
                 ActionSaveUserExclusions(m_compatUserEntries);
                 m_compatSyncedRev = Backend().exclusionsRevision;
                 UpdateCompatSummaryAndBadge();
                 RebuildCompatUserList();
                 ApplyCompatSearchFilter();
                 TxtCompatAddProc().Text(L"");
+                if (TxtCompatAddComment()) TxtCompatAddComment().Text(L"");
                 ShowCompatFeedback(i18n::TrFmt("gui.compat.msg.enabled", norm.c_str()), L"Emerald");
+            } else if (!comment.empty() && item.comment != comment) {
+                item.comment = comment;
+                ActionSaveUserExclusions(m_compatUserEntries);
+                m_compatSyncedRev = Backend().exclusionsRevision;
+                UpdateCompatSummaryAndBadge();
+                RebuildCompatUserList();
+                ApplyCompatSearchFilter();
+                TxtCompatAddProc().Text(L"");
+                if (TxtCompatAddComment()) TxtCompatAddComment().Text(L"");
+                ShowCompatFeedback(i18n::TrFmt("gui.compat.msg.comment_updated", norm.c_str()), L"Emerald");
             } else {
                 ShowCompatFeedback(i18n::TrFmt("gui.compat.msg.duplicate", norm.c_str()), L"Amber");
             }
@@ -9787,10 +9865,11 @@ void MainWindow::AddCompatExclusionFromInput() {
         }
     }
 
-    m_compatUserEntries.insert(m_compatUserEntries.begin(), { norm, true });
+    m_compatUserEntries.insert(m_compatUserEntries.begin(), { norm, true, comment });
     ActionSaveUserExclusions(m_compatUserEntries);
     m_compatSyncedRev = Backend().exclusionsRevision;
     TxtCompatAddProc().Text(L"");
+    if (TxtCompatAddComment()) TxtCompatAddComment().Text(L"");
     UpdateCompatSummaryAndBadge();
     RebuildCompatUserList();
     ApplyCompatSearchFilter();
@@ -9828,7 +9907,13 @@ void MainWindow::OnCompatBrowseExeClick(IInspectable const&, RoutedEventArgs con
     if (!picked.empty() && TxtCompatAddProc()) {
         const std::wstring norm = NormalizeExclusionProcessName(picked);
         TxtCompatAddProc().Text(W2H(norm.empty() ? picked : norm));
-        AddCompatExclusionFromInput();
+        const bool hasComment = TxtCompatAddComment() &&
+            !NormalizeExclusionComment(std::wstring(TxtCompatAddComment().Text().c_str())).empty();
+        if (hasComment) {
+            AddCompatExclusionFromInput();
+        } else if (TxtCompatAddComment()) {
+            TxtCompatAddComment().Focus(FocusState::Programmatic);
+        }
     }
 }
 

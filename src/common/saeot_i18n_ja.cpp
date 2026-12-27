@@ -918,10 +918,11 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.compat.title"]                = L"レンダリング例外リスト";
     m["gui.compat.desc"]                 = L"リストで有効になっているプログラムには saeot のフォントレンダリングを適用しません。左端のトグルをオフにすると、リストに残したまま一時的にレンダリングを再開できます。";
     m["gui.compat.add_placeholder"]      = L"実行ファイル名またはパスを入力 (例: app.exe)";
+    m["gui.compat.comment_placeholder"]  = L"簡単なメモ（任意 · 例: UI 文字崩れ、社内ツール）";
     m["gui.compat.btn.browse"]           = L"参照...";
     m["gui.compat.btn.add"]              = L"追加";
     m["gui.compat.btn.remove"]           = L"削除";
-    m["gui.compat.search_placeholder"]   = L"例外リストを検索 (例: exe 名や分類)...";
+    m["gui.compat.search_placeholder"]   = L"例外リストを検索 (例: exe 名、メモ、分類)...";
     m["gui.compat.summary_fmt"]          = L"ユーザー例外 %zu件 (有効 %zu件) · 標準例外 %zu件";
     m["gui.compat.sec.user"]             = L"ユーザー指定の例外プログラム";
     m["gui.compat.user_empty"]           = L"追加されたユーザー例外はありません。上の入力欄から実行ファイル名 (.exe) を追加してください。";
@@ -946,6 +947,7 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.compat.msg.removed"]          = L"'%s' をレンダリング例外リストから削除しました。";
     m["gui.compat.msg.enabled"]          = L"'%s' のレンダリング例外を有効にしました。";
     m["gui.compat.msg.disabled"]         = L"'%s' のレンダリング例外を無効にしました (リスト保持)。";
+    m["gui.compat.msg.comment_updated"]  = L"'%s' のメモを更新しました。";
 }
 
 } // namespace saeot::i18n
