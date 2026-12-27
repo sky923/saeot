@@ -11,6 +11,7 @@
 
 #include <commdlg.h>
 #pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "dwmapi.lib")
 
 #include <algorithm>
 #include <chrono>
@@ -44,6 +45,69 @@ inline hstring W2H(const std::wstring& s) {
 
 inline SolidColorBrush MakeBrush(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
     return SolidColorBrush(Color{ a, r, g, b });
+}
+
+inline Color QueryWindowsSystemAccentColor() {
+    try {
+        winrt::Windows::UI::ViewManagement::UISettings uis;
+        return uis.GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Accent);
+    } catch (...) {}
+    DWORD argb = 0;
+    BOOL opaque = FALSE;
+    if (SUCCEEDED(DwmGetColorizationColor(&argb, &opaque))) {
+        return Color{
+            255,
+            static_cast<uint8_t>((argb >> 16) & 0xFFu),
+            static_cast<uint8_t>((argb >> 8) & 0xFFu),
+            static_cast<uint8_t>(argb & 0xFFu)
+        };
+    }
+    return Color{ 255, 0, 120, 212 }; // Windows default blue fallback
+}
+
+inline Color BlendRgb(Color base, Color tint, double t) {
+    auto ch = [&](uint8_t a, uint8_t b) -> uint8_t {
+        const double v = static_cast<double>(a) * (1.0 - t) + static_cast<double>(b) * t;
+        return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 255));
+    };
+    return Color{ 255, ch(base.R, tint.R), ch(base.G, tint.G), ch(base.B, tint.B) };
+}
+
+inline Color ShiftRgb(Color c, int delta) {
+    auto ch = [&](uint8_t v) -> uint8_t {
+        return static_cast<uint8_t>(std::clamp(static_cast<int>(v) + delta, 0, 255));
+    };
+    return Color{ c.A, ch(c.R), ch(c.G), ch(c.B) };
+}
+
+inline int ColorLuma(Color c) {
+    return (299 * static_cast<int>(c.R) + 587 * static_cast<int>(c.G) + 114 * static_cast<int>(c.B)) / 1000;
+}
+
+inline LinearGradientBrush MakeVerticalGradient(std::initializer_list<std::pair<double, Color>> stops) {
+    LinearGradientBrush br;
+    br.StartPoint({ 0.0, 0.0 });
+    br.EndPoint({ 0.0, 1.0 });
+    for (const auto& s : stops) {
+        GradientStop gs;
+        gs.Offset(s.first);
+        gs.Color(s.second);
+        br.GradientStops().Append(gs);
+    }
+    return br;
+}
+
+inline LinearGradientBrush MakeHorizontalGradient(std::initializer_list<std::pair<double, Color>> stops) {
+    LinearGradientBrush br;
+    br.StartPoint({ 0.0, 0.0 });
+    br.EndPoint({ 1.0, 0.0 });
+    for (const auto& s : stops) {
+        GradientStop gs;
+        gs.Offset(s.first);
+        gs.Color(s.second);
+        br.GradientStops().Append(gs);
+    }
+    return br;
 }
 
 // WinUI 3 AutoSuggestBox delegates keyboard focus to its internal template TextBox, so
@@ -378,29 +442,50 @@ MainWindow::MainWindow() {
         [this](const std::wstring& v) { HandleCommonStyleCommit(2, v); },
         m_commonSyncButtons[2]);
 
-    // Keep sidebar version footer & FontSub reboot badge synchronized with pane open/compact transitions
+    // Keep sidebar version footer, FontSub reboot badge & viewport depth frame synchronized
     if (auto nav = NavView()) {
         nav.PaneOpened([this](NavigationView const&, IInspectable const&) {
             UpdateNavPaneFooterAndBadges();
+            UpdateViewportChromeForNavDisplayMode();
         });
         nav.PaneClosed([this](NavigationView const&, IInspectable const&) {
             UpdateNavPaneFooterAndBadges();
+            UpdateViewportChromeForNavDisplayMode();
         });
         nav.DisplayModeChanged([this](NavigationView const&, NavigationViewDisplayModeChangedEventArgs const&) {
             UpdateNavPaneFooterAndBadges();
+            UpdateViewportChromeForNavDisplayMode();
         });
     }
+
+    InstallScrollDepthShadowWatchers();
+
+    // Live-track Windows System Theme / Accent Color changes
+    try {
+        m_uiColorValuesChangedToken = m_uiSettings.ColorValuesChanged(
+            [this](winrt::Windows::UI::ViewManagement::UISettings const&, IInspectable const&) {
+                if (m_dispatcher) {
+                    m_dispatcher.TryEnqueue([this]() {
+                        ApplyTheme(Backend().uiDarkMode);
+                    });
+                }
+            });
+        m_hasUiColorToken = true;
+    } catch (...) {}
 
     // Populate localized strings, theme, controls, and initial state
     RootGrid().Loaded([this](IInspectable const&, RoutedEventArgs const&) {
         UpdateTitleBarBrandIconForCurrentDpi();
         UpdateTitleBarResponsiveLayout(RootGrid().ActualWidth());
         UpdateTitleBarPassthroughRegions();
+        UpdateViewportChromeForNavDisplayMode();
+        ScheduleScrollDepthShadowUpdate();
         if (auto xr = RootGrid().XamlRoot()) {
             xr.Changed([this](XamlRoot const&, XamlRootChangedEventArgs const&) {
                 UpdateTitleBarBrandIconForCurrentDpi();
                 UpdateTitleBarResponsiveLayout(RootGrid().ActualWidth());
                 ScheduleTitleBarPassthroughUpdate();
+                ScheduleScrollDepthShadowUpdate();
             });
         }
     });
@@ -415,6 +500,10 @@ MainWindow::MainWindow() {
 
 MainWindow::~MainWindow() {
     m_updClosing.store(true);
+    if (m_hasUiColorToken) {
+        try { m_uiSettings.ColorValuesChanged(m_uiColorValuesChangedToken); } catch (...) {}
+        m_hasUiColorToken = false;
+    }
     if (m_updateCooldownTimer) m_updateCooldownTimer.Stop();
     if (m_copyFlashTimer) m_copyFlashTimer.Stop();
     if (m_updWorker.joinable()) m_updWorker.join();
@@ -943,8 +1032,11 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         for (auto const& lbl : { LblFontSubTabRules(), LblFontSubTabWinUi(), LblFontSubTabCommon() }) {
             if (lbl) { lbl.FontSize(11.0); lbl.MaxLines(3); }
         }
-        for (auto const& lbl : { LblMacInputTabChars(), LblMacInputTabSubword() }) {
-            if (lbl) { lbl.FontSize(11.5); lbl.MaxLines(3); }
+        for (auto const& inner : { InnerTabMacChars(), InnerTabMacSubword(), InnerTabMacCompat() }) {
+            if (inner) { inner.Padding({ 5, 6, 5, 8 }); inner.ColumnSpacing(4); }
+        }
+        for (auto const& lbl : { LblMacInputTabChars(), LblMacInputTabSubword(), LblMacInputTabCompat() }) {
+            if (lbl) { lbl.FontSize(11.0); lbl.MaxLines(3); }
         }
 
         if (ColMacCharsTriggerRight()) {
@@ -984,8 +1076,6 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(PanelDiagDetailHdrBtns(), 1);
             Grid::SetColumn(PanelDiagDetailHdrBtns(), 0);
         }
-        if (GridMacInputTopChromeTabs()) GridMacInputTopChromeTabs().Margin({ 4, 6, 4, 0 });
-        if (MacInputTopConnectedPageFrame()) MacInputTopConnectedPageFrame().Padding({ 12, 14, 12, 14 });
         if (ColMacCompatAddRight() && PanelMacCompatAddBtns()) {
             ColMacCompatAddRight().Width(zeroLen);
             GridMacCompatAddRow().ColumnSpacing(0);
@@ -1072,7 +1162,10 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         for (auto const& lbl : { LblFontSubTabRules(), LblFontSubTabWinUi(), LblFontSubTabCommon() }) {
             if (lbl) { lbl.FontSize(12.5); lbl.MaxLines(2); }
         }
-        for (auto const& lbl : { LblMacInputTabChars(), LblMacInputTabSubword() }) {
+        for (auto const& inner : { InnerTabMacChars(), InnerTabMacSubword(), InnerTabMacCompat() }) {
+            if (inner) { inner.Padding({ 10, 7, 10, 9 }); inner.ColumnSpacing(7); }
+        }
+        for (auto const& lbl : { LblMacInputTabChars(), LblMacInputTabSubword(), LblMacInputTabCompat() }) {
             if (lbl) { lbl.FontSize(12.5); lbl.MaxLines(2); }
         }
 
@@ -1113,8 +1206,6 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(PanelDiagDetailHdrBtns(), 0);
             Grid::SetColumn(PanelDiagDetailHdrBtns(), 1);
         }
-        if (GridMacInputTopChromeTabs()) GridMacInputTopChromeTabs().Margin({ 8, 8, 8, 0 });
-        if (MacInputTopConnectedPageFrame()) MacInputTopConnectedPageFrame().Padding({ 18, 16, 18, 18 });
         if (ColMacCompatAddRight() && PanelMacCompatAddBtns()) {
             ColMacCompatAddRight().Width(autoLen);
             GridMacCompatAddRow().ColumnSpacing(8);
@@ -1607,15 +1698,15 @@ void MainWindow::SelectPage(UiNavPage page) {
         }
         EnsureMacShortcutTilesBuilt();
         SyncMacInputFromBackend(GetLaunchConfig().demoShowcase);
-        if (PanelMacTopMainTab())   PanelMacTopMainTab().Visibility  (m_macTopActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
-        if (PanelMacTopCompatTab()) PanelMacTopCompatTab().Visibility(m_macTopActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
-        if (MacInputBottomBar())    MacInputBottomBar().Visibility   (m_macTopActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
-        UpdateMacInputTopTabChrome();
+        if (PanelMacInputCharsTab())   PanelMacInputCharsTab().Visibility  (m_macInputActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
+        if (PanelMacInputSubwordTab()) PanelMacInputSubwordTab().Visibility(m_macInputActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+        if (PanelMacInputCompatTab())  PanelMacInputCompatTab().Visibility (m_macInputActiveTab == 2 ? Visibility::Visible : Visibility::Collapsed);
+        if (MacInputBottomBar())       MacInputBottomBar().Visibility      (m_macInputActiveTab != 2 ? Visibility::Visible : Visibility::Collapsed);
         UpdateMacInputTabChrome();
         RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
         UpdateMacCompatSummaryAndBadge();
-        if (m_macTopActiveTab == 1) {
+        if (m_macInputActiveTab == 2) {
             RebuildMacCompatUserLists();
             EnsureMacCompatBuiltInListBuilt(false);
             ApplyMacCompatSearchFilter();
@@ -1652,6 +1743,7 @@ void MainWindow::SelectPage(UiNavPage page) {
     } else if (page == UiNavPage::General) {
         RefreshTermsAndAbout();
     }
+    ScheduleScrollDepthShadowUpdate();
 }
 
 void MainWindow::OnNavSelectionChanged(NavigationView const&, NavigationViewSelectionChangedEventArgs const& args) {
@@ -1682,6 +1774,7 @@ void MainWindow::ApplyTheme(bool isDark) {
 
     RootGrid().RequestedTheme(elemTheme);
     ApplyTitlebarDarkMode(m_hwnd, isDark);
+    ApplySystemThemeShellSurfaces(isDark);
 
     if (AppWindowTitleBar::IsCustomizationSupported()) {
         auto tb = AppWindow().TitleBar();
@@ -1762,11 +1855,10 @@ void MainWindow::ApplyTheme(bool isDark) {
         RebuildFontSubRuleList();
     }
     if (m_currentPage == UiNavPage::MacInput) {
-        UpdateMacInputTopTabChrome();
         UpdateMacInputTabChrome();
         RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
-        if (m_macTopActiveTab == 1) {
+        if (m_macInputActiveTab == 2) {
             RebuildMacCompatUserLists();
             EnsureMacCompatBuiltInListBuilt(true);
             ApplyMacCompatSearchFilter();
@@ -1786,6 +1878,220 @@ void MainWindow::ApplyTheme(bool isDark) {
     }
     if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
     if (m_currentPage == UiNavPage::General)     RefreshTermsAndAbout();
+}
+
+void MainWindow::ApplySystemThemeShellSurfaces(bool isDark) {
+    const Color accent = QueryWindowsSystemAccentColor();
+
+    Color shellBg{}, viewportBg{}, viewportBorder{}, footerBg{};
+    if (isDark) {
+        shellBg        = BlendRgb(Color{ 255, 17, 19, 24 }, accent, 0.17);
+        viewportBg     = BlendRgb(Color{ 255, 27, 30, 37 }, accent, 0.07);
+        if (std::abs(ColorLuma(viewportBg) - ColorLuma(shellBg)) < 9) {
+            viewportBg = ShiftRgb(viewportBg, (ColorLuma(shellBg) > ColorLuma(viewportBg)) ? -8 : 8);
+        }
+        viewportBorder = BlendRgb(Color{ 255, 50, 56, 68 }, accent, 0.24);
+        footerBg       = BlendRgb(Color{ 255, 20, 22, 28 }, accent, 0.14);
+    } else {
+        shellBg        = BlendRgb(Color{ 255, 232, 237, 244 }, accent, 0.14);
+        viewportBg     = BlendRgb(Color{ 255, 249, 251, 253 }, accent, 0.03);
+        if (std::abs(ColorLuma(viewportBg) - ColorLuma(shellBg)) < 9) {
+            shellBg = ShiftRgb(shellBg, -8);
+        }
+        viewportBorder = BlendRgb(Color{ 255, 202, 212, 226 }, accent, 0.22);
+        footerBg       = BlendRgb(Color{ 255, 238, 243, 249 }, accent, 0.10);
+    }
+
+    const SolidColorBrush shellBrush(shellBg);
+    const SolidColorBrush viewportBrush(viewportBg);
+    const SolidColorBrush borderBrush(viewportBorder);
+    const SolidColorBrush footerBrush(footerBg);
+    const SolidColorBrush transparentBrush(winrt::Microsoft::UI::Colors::Transparent());
+
+    if (RootGrid())    RootGrid().Background(shellBrush);
+    if (AppTitleBar()) AppTitleBar().Background(shellBrush);
+
+    if (auto nav = NavView()) {
+        auto res = nav.Resources();
+        auto updateBrush = [&](const wchar_t* key, Color col) {
+            if (auto existing = res.TryLookup(box_value(key)).try_as<SolidColorBrush>()) {
+                existing.Color(col);
+            } else {
+                res.Insert(box_value(key), SolidColorBrush(col));
+            }
+        };
+        updateBrush(L"NavigationViewExpandedPaneBackground", winrt::Microsoft::UI::Colors::Transparent());
+        updateBrush(L"NavigationViewDefaultPaneBackground", shellBg);
+        updateBrush(L"NavigationViewTopPaneBackground", winrt::Microsoft::UI::Colors::Transparent());
+        updateBrush(L"NavigationViewContentBackground", winrt::Microsoft::UI::Colors::Transparent());
+        updateBrush(L"NavigationViewContentGridBorderBrush", winrt::Microsoft::UI::Colors::Transparent());
+        nav.Background(transparentBrush);
+    }
+
+    if (m_hwnd && IsWindow(m_hwnd)) {
+        const COLORREF capRef = RGB(shellBg.R, shellBg.G, shellBg.B);
+        const COLORREF bdRef  = RGB(viewportBorder.R, viewportBorder.G, viewportBorder.B);
+        constexpr DWORD kDwmwaBorderColor  = 34;
+        constexpr DWORD kDwmwaCaptionColor = 35;
+        DwmSetWindowAttribute(m_hwnd, kDwmwaCaptionColor, &capRef, sizeof(capRef));
+        DwmSetWindowAttribute(m_hwnd, kDwmwaBorderColor,  &bdRef,  sizeof(bdRef));
+    }
+
+    if (PageViewportFrame()) {
+        PageViewportFrame().Background(viewportBrush);
+        PageViewportFrame().BorderBrush(borderBrush);
+    }
+    UpdateViewportChromeForNavDisplayMode();
+
+    for (auto const& bar : { BottomActionBar(), FontSubBottomBar(), MacInputBottomBar(), SysBottomBar() }) {
+        if (bar) {
+            bar.Background(footerBrush);
+            bar.BorderBrush(borderBrush);
+        }
+    }
+
+    // Antigravity-style multi-stop scroll-depth fade + drop-shadow scrims
+    const Color shadowInk = isDark ? Color{ 255, 4, 6, 10 } : Color{ 255, 15, 23, 42 };
+
+    const Color top0 = BlendRgb(viewportBg, shadowInk, isDark ? 0.60 : 0.14);
+    const Color top1 = BlendRgb(viewportBg, shadowInk, isDark ? 0.28 : 0.06);
+    if (ViewportTopScrollShadow()) {
+        ViewportTopScrollShadow().Background(MakeVerticalGradient({
+            { 0.00, Color{ static_cast<uint8_t>(isDark ? 250 : 244), top0.R, top0.G, top0.B } },
+            { 0.24, Color{ static_cast<uint8_t>(isDark ? 204 : 184), top1.R, top1.G, top1.B } },
+            { 0.58, Color{ static_cast<uint8_t>(isDark ? 92  : 74),  viewportBg.R, viewportBg.G, viewportBg.B } },
+            { 1.00, Color{ 0, viewportBg.R, viewportBg.G, viewportBg.B } },
+        }));
+    }
+
+    const Color bot0 = BlendRgb(viewportBg, shadowInk, isDark ? 0.54 : 0.12);
+    const Color bot1 = BlendRgb(viewportBg, shadowInk, isDark ? 0.24 : 0.05);
+    auto makeBottomBrush = [&]() {
+        return MakeVerticalGradient({
+            { 0.00, Color{ 0, viewportBg.R, viewportBg.G, viewportBg.B } },
+            { 0.42, Color{ static_cast<uint8_t>(isDark ? 88  : 68),  viewportBg.R, viewportBg.G, viewportBg.B } },
+            { 0.78, Color{ static_cast<uint8_t>(isDark ? 196 : 176), bot1.R, bot1.G, bot1.B } },
+            { 1.00, Color{ static_cast<uint8_t>(isDark ? 246 : 238), bot0.R, bot0.G, bot0.B } },
+        });
+    };
+    for (auto const& bs : {
+             RenderingBottomScrollShadow(),
+             FontSubBottomScrollShadow(),
+             MacInputBottomScrollShadow(),
+             SystemBottomScrollShadow(),
+             ViewportBottomScrollShadow() }) {
+        if (bs) bs.Background(makeBottomBrush());
+    }
+
+    if (ViewportLeftDepthShadow()) {
+        ViewportLeftDepthShadow().Background(MakeHorizontalGradient({
+            { 0.00, Color{ static_cast<uint8_t>(isDark ? 72 : 24), shadowInk.R, shadowInk.G, shadowInk.B } },
+            { 0.38, Color{ static_cast<uint8_t>(isDark ? 26 : 9),  shadowInk.R, shadowInk.G, shadowInk.B } },
+            { 1.00, Color{ 0, shadowInk.R, shadowInk.G, shadowInk.B } },
+        }));
+    }
+
+    ScheduleScrollDepthShadowUpdate();
+}
+
+void MainWindow::UpdateViewportChromeForNavDisplayMode() {
+    const bool minimal = NavView() && (NavView().DisplayMode() == NavigationViewDisplayMode::Minimal);
+    if (PageViewportFrame()) {
+        if (minimal) {
+            PageViewportFrame().CornerRadius({ 0, 0, 0, 0 });
+            PageViewportFrame().BorderThickness({ 0, 1, 0, 0 });
+        } else {
+            PageViewportFrame().CornerRadius({ 12, 0, 0, 0 });
+            PageViewportFrame().BorderThickness({ 1, 1, 0, 0 });
+        }
+    }
+    if (ViewportLeftDepthShadow()) {
+        ViewportLeftDepthShadow().Visibility(minimal ? Visibility::Collapsed : Visibility::Visible);
+    }
+}
+
+void MainWindow::InstallScrollDepthShadowWatchers() {
+    auto hookSv = [this](ScrollViewer const& sv) {
+        if (!sv) return;
+        sv.ViewChanged([this](IInspectable const&, ScrollViewerViewChangedEventArgs const&) {
+            UpdateActivePageScrollDepthShadows();
+        });
+        sv.SizeChanged([this](IInspectable const&, SizeChangedEventArgs const&) {
+            UpdateActivePageScrollDepthShadows();
+        });
+    };
+    hookSv(ScrollRendering());
+    hookSv(ScrollFontSub());
+    hookSv(ScrollMacInput());
+    hookSv(ScrollSystem());
+    hookSv(PageUpdates());
+    hookSv(PageGeneral());
+}
+
+void MainWindow::UpdateActivePageScrollDepthShadows() {
+    ScrollViewer activeSv{ nullptr };
+    Border activeBottom{ nullptr };
+    switch (m_currentPage) {
+        case UiNavPage::Rendering:
+            activeSv     = ScrollRendering();
+            activeBottom = RenderingBottomScrollShadow();
+            break;
+        case UiNavPage::FontSubstitution:
+            activeSv     = ScrollFontSub();
+            activeBottom = FontSubBottomScrollShadow();
+            break;
+        case UiNavPage::MacInput:
+            activeSv     = ScrollMacInput();
+            activeBottom = MacInputBottomScrollShadow();
+            break;
+        case UiNavPage::SystemSettings:
+            activeSv     = ScrollSystem();
+            activeBottom = SystemBottomScrollShadow();
+            break;
+        case UiNavPage::Updates:
+            activeSv     = PageUpdates();
+            activeBottom = ViewportBottomScrollShadow();
+            break;
+        case UiNavPage::General:
+            activeSv     = PageGeneral();
+            activeBottom = ViewportBottomScrollShadow();
+            break;
+        default:
+            break;
+    }
+
+    for (auto const& bs : {
+             RenderingBottomScrollShadow(),
+             FontSubBottomScrollShadow(),
+             MacInputBottomScrollShadow(),
+             SystemBottomScrollShadow(),
+             ViewportBottomScrollShadow() }) {
+        if (bs && bs != activeBottom) bs.Opacity(0.0);
+    }
+
+    if (!activeSv) {
+        if (ViewportTopScrollShadow()) ViewportTopScrollShadow().Opacity(0.0);
+        if (activeBottom) activeBottom.Opacity(0.0);
+        return;
+    }
+
+    const double vOff = activeSv.VerticalOffset();
+    const double sMax = activeSv.ScrollableHeight();
+    const double topOp = (sMax > 1.0 && vOff > 0.5) ? std::clamp(vOff / 24.0, 0.0, 1.0) : 0.0;
+    const double rem   = std::max(0.0, sMax - vOff);
+    const double botOp = (sMax > 1.0 && rem > 1.0) ? std::clamp(rem / 24.0, 0.0, 1.0) : 0.0;
+
+    if (ViewportTopScrollShadow()) ViewportTopScrollShadow().Opacity(topOp);
+    if (activeBottom) activeBottom.Opacity(botOp);
+}
+
+void MainWindow::ScheduleScrollDepthShadowUpdate() {
+    UpdateActivePageScrollDepthShadows();
+    if (m_dispatcher) {
+        m_dispatcher.TryEnqueue(DispatcherQueuePriority::Low, [this]() {
+            UpdateActivePageScrollDepthShadows();
+        });
+    }
 }
 
 void MainWindow::ApplySemanticCardStyle(Border const& card, TextBlock const& title, const wchar_t* tonePrefix) {
@@ -2083,8 +2389,8 @@ void MainWindow::RefreshLocalization() {
     if (LblMacInputPageTitle()) LblMacInputPageTitle().Text(W2H(i18n::Tr("gui.macinput.page_title")));
     if (LblMacInputExpBadge())  LblMacInputExpBadge().Text(W2H(i18n::Tr("gui.macinput.exp_badge")));
     if (LblMacInputExpDesc())   LblMacInputExpDesc().Text(W2H(i18n::Tr("gui.macinput.exp_desc")));
-    if (LblMacTopTabMain())     LblMacTopTabMain().Text(W2H(i18n::Tr("gui.macinput.top.main")));
-    if (LblMacTopTabCompat())   LblMacTopTabCompat().Text(W2H(i18n::Tr("gui.macinput.top.compat")));
+    if (LblMacInputTabCompat()) LblMacInputTabCompat().Text(W2H(i18n::Tr("gui.macinput.top.compat")));
+    if (BtnMacInputTabCompat()) ToolTipService::SetToolTip(BtnMacInputTabCompat(), box_value(W2H(i18n::Tr("gui.macinput.top.compat"))));
     if (LblMacCompatTitle())    LblMacCompatTitle().Text(W2H(i18n::Tr("gui.macinput.compat.title")));
     if (LblMacCompatDesc())     LblMacCompatDesc().Text(W2H(i18n::Tr("gui.macinput.compat.desc")));
     if (TxtMacCompatAddProc())    TxtMacCompatAddProc().PlaceholderText(W2H(i18n::Tr("gui.compat.add_placeholder")));
@@ -2112,12 +2418,12 @@ void MainWindow::RefreshLocalization() {
     if (LblMacCompatNoSearchMatch())  LblMacCompatNoSearchMatch().Text(W2H(i18n::Tr("gui.compat.no_match")));
     if (m_macCompatBuiltInBuilt) {
         m_macCompatBuiltInBuilt = false;
-        if (m_currentPage == UiNavPage::MacInput && m_macTopActiveTab == 1) {
+        if (m_currentPage == UiNavPage::MacInput && m_macInputActiveTab == 2) {
             EnsureMacCompatBuiltInListBuilt(true);
             RebuildMacCompatUserLists();
             ApplyMacCompatSearchFilter();
         }
-    } else if (m_currentPage == UiNavPage::MacInput && m_macTopActiveTab == 1) {
+    } else if (m_currentPage == UiNavPage::MacInput && m_macInputActiveTab == 2) {
         RebuildMacCompatUserLists();
         ApplyMacCompatSearchFilter();
     }
@@ -2369,12 +2675,11 @@ void MainWindow::RefreshLocalization() {
         RebuildFontSubRuleList();
     }
     if (m_currentPage == UiNavPage::MacInput) {
-        UpdateMacInputTopTabChrome();
         UpdateMacInputTabChrome();
         RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
         UpdateMacCompatSummaryAndBadge();
-        if (m_macTopActiveTab == 1) {
+        if (m_macInputActiveTab == 2) {
             RebuildMacCompatUserLists();
             ApplyMacCompatSearchFilter();
         }
@@ -2405,12 +2710,11 @@ void MainWindow::RefreshFromBackend() {
         UpdateFontSubSaveStatusLine();
     }
     if (m_currentPage == UiNavPage::MacInput) {
-        UpdateMacInputTopTabChrome();
         UpdateMacInputTabChrome();
         RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
         UpdateMacCompatSummaryAndBadge();
-        if (m_macTopActiveTab == 1) {
+        if (m_macInputActiveTab == 2) {
             RebuildMacCompatUserLists();
             ApplyMacCompatSearchFilter();
         }
@@ -4072,6 +4376,7 @@ void MainWindow::SelectFontSubSubTab(int tabIdx) {
     if (PanelFontSubWinUiTab())  PanelFontSubWinUiTab().Visibility (m_fontSubActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
     if (PanelFontSubCommonTab()) PanelFontSubCommonTab().Visibility(m_fontSubActiveTab == 2 ? Visibility::Visible : Visibility::Collapsed);
     UpdateFontSubTabChrome();
+    ScheduleScrollDepthShadowUpdate();
 }
 
 void MainWindow::UpdateFontSubTabChrome() {
@@ -7953,10 +8258,19 @@ static uint32_t ComboIdxToGoogleDocsPngSize(int idx) noexcept {
 
 void MainWindow::SelectMacInputSubTab(int tabIdx) {
     DismissAllOpenDropdowns();
-    m_macInputActiveTab = (tabIdx == 1) ? 1 : 0;
+    m_macInputActiveTab = (tabIdx >= 0 && tabIdx <= 2) ? tabIdx : 0;
     if (PanelMacInputCharsTab())   PanelMacInputCharsTab().Visibility  (m_macInputActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
     if (PanelMacInputSubwordTab()) PanelMacInputSubwordTab().Visibility(m_macInputActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+    if (PanelMacInputCompatTab())  PanelMacInputCompatTab().Visibility (m_macInputActiveTab == 2 ? Visibility::Visible : Visibility::Collapsed);
+    if (MacInputBottomBar())       MacInputBottomBar().Visibility      (m_macInputActiveTab != 2 ? Visibility::Visible : Visibility::Collapsed);
     UpdateMacInputTabChrome();
+    if (m_macInputActiveTab == 2) {
+        UpdateMacCompatSummaryAndBadge();
+        RebuildMacCompatUserLists();
+        EnsureMacCompatBuiltInListBuilt(false);
+        ApplyMacCompatSearchFilter();
+    }
+    ScheduleScrollDepthShadowUpdate();
 }
 
 void MainWindow::UpdateMacInputTabChrome() {
@@ -7964,6 +8278,7 @@ void MainWindow::UpdateMacInputTabChrome() {
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
     const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
+    const ToneBrushes slateTb   = GetToneBrushes(L"Slate", dark);
     const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
     const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
     const SolidColorBrush stripBg       = dark ? MakeBrush(24, 26, 31)     : MakeBrush(230, 236, 244);
@@ -8026,7 +8341,7 @@ void MainWindow::UpdateMacInputTabChrome() {
         MacInputConnectedPageFrame().BorderBrush(pageBorder);
     }
 
-    auto styleTab = [&](Border const& tab, Border const& accent, TextBlock const& lbl,
+    auto styleTab = [&](Border const& tab, Border const& accent, FontIcon const& icon, TextBlock const& lbl,
                         int idx, bool enabled, const ToneBrushes& tone) {
         if (!tab) return;
         const bool active  = (m_macInputActiveTab == idx);
@@ -8041,6 +8356,7 @@ void MainWindow::UpdateMacInputTabChrome() {
                 accent.Background(enabled ? tone.dot : offAccent);
                 accent.Opacity(1.0);
             }
+            if (icon) icon.Foreground(tone.title);
             if (lbl) {
                 lbl.Foreground(activeFg);
                 lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
@@ -8055,6 +8371,7 @@ void MainWindow::UpdateMacInputTabChrome() {
                 accent.Background(transparentBr);
                 accent.Opacity(0.0);
             }
+            if (icon) icon.Foreground(hovered ? hoverFg : mutedFg);
             if (lbl) {
                 lbl.Foreground(hovered ? hoverFg : mutedFg);
                 lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
@@ -8065,12 +8382,29 @@ void MainWindow::UpdateMacInputTabChrome() {
     const bool charsOn   = ChkMacCharsEnable()   ? ChkMacCharsEnable().IsChecked().Value()   : m_macInputDraft.specialCharsEnabled;
     const bool subwordOn = ChkMacSubwordEnable() ? ChkMacSubwordEnable().IsChecked().Value() : m_macInputDraft.subwordNavEnabled;
 
-    styleTab(TabMacInputChars(),   AccentTabMacChars(),   LblMacInputTabChars(),   0, charsOn,   emeraldTb);
-    styleTab(TabMacInputSubword(), AccentTabMacSubword(), LblMacInputTabSubword(), 1, subwordOn, blueTb);
+    styleTab(TabMacInputChars(),   AccentTabMacChars(),   FontIcon{ nullptr }, LblMacInputTabChars(),   0, charsOn,   emeraldTb);
+    styleTab(TabMacInputSubword(), AccentTabMacSubword(), FontIcon{ nullptr }, LblMacInputTabSubword(), 1, subwordOn, blueTb);
+    styleTab(TabMacInputCompat(),  AccentTabMacCompat(),  IconTabMacCompat(),  LblMacInputTabCompat(),  2, true,      amberTb);
 
-    if (SepMacInputTab01()) {
-        SepMacInputTab01().Background(sepBrush);
-        SepMacInputTab01().Opacity(0.0);
+    auto styleSep = [&](Border const& sep, int leftIdx, int rightIdx) {
+        if (!sep) return;
+        sep.Background(sepBrush);
+        const bool hide = (m_macInputActiveTab == leftIdx || m_macInputActiveTab == rightIdx ||
+                           m_macInputHoveredTab == leftIdx || m_macInputHoveredTab == rightIdx);
+        sep.Opacity(hide ? 0.0 : 0.75);
+    };
+    styleSep(SepMacInputTab01(), 0, 1);
+    styleSep(SepMacInputTab12(), 1, 2);
+
+    if (BadgeMacCompatCount() && LblMacCompatCount()) {
+        BadgeMacCompatCount().Background(amberTb.bg);
+        BadgeMacCompatCount().BorderBrush(amberTb.border);
+        LblMacCompatCount().Foreground(amberTb.title);
+    }
+    if (BadgeMacCompatBuiltInReadOnly() && LblMacCompatBuiltInReadOnly()) {
+        BadgeMacCompatBuiltInReadOnly().Background(slateTb.bg);
+        BadgeMacCompatBuiltInReadOnly().BorderBrush(slateTb.border);
+        LblMacCompatBuiltInReadOnly().Foreground(slateTb.title);
     }
 }
 
@@ -8230,12 +8564,11 @@ void MainWindow::SyncMacInputFromBackend(bool forceResetDraft) {
         m_macInputDraft.subwordJetBrainsMode == MacSubwordJetBrainsMode::None ? 1 : 0);
     m_syncingUi = false;
 
-    UpdateMacInputTopTabChrome();
     UpdateMacInputTabChrome();
     RefreshMacIdeBridgeStatusPanels();
     RefreshMacInputShortcutTilesUi();
     UpdateMacCompatSummaryAndBadge();
-    if (m_currentPage == UiNavPage::MacInput && m_macTopActiveTab == 1) {
+    if (m_currentPage == UiNavPage::MacInput && m_macInputActiveTab == 2) {
         RebuildMacCompatUserLists();
         ApplyMacCompatSearchFilter();
     }
@@ -8349,145 +8682,6 @@ static std::wstring ToLowerMacCompat(std::wstring s) {
         return static_cast<wchar_t>(std::towlower(c));
     });
     return s;
-}
-
-void MainWindow::SelectMacInputTopTab(int tabIdx) {
-    DismissAllOpenDropdowns();
-    m_macTopActiveTab = (tabIdx == 1) ? 1 : 0;
-    if (PanelMacTopMainTab())   PanelMacTopMainTab().Visibility  (m_macTopActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
-    if (PanelMacTopCompatTab()) PanelMacTopCompatTab().Visibility(m_macTopActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
-    if (MacInputBottomBar())    MacInputBottomBar().Visibility   (m_macTopActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
-    UpdateMacInputTopTabChrome();
-    if (m_macTopActiveTab == 1) {
-        UpdateMacCompatSummaryAndBadge();
-        RebuildMacCompatUserLists();
-        EnsureMacCompatBuiltInListBuilt(false);
-        ApplyMacCompatSearchFilter();
-    }
-}
-
-void MainWindow::UpdateMacInputTopTabChrome() {
-    const bool dark = Backend().uiDarkMode;
-    const ToneBrushes blueTb  = GetToneBrushes(L"Blue", dark);
-    const ToneBrushes amberTb = GetToneBrushes(L"Amber", dark);
-    const ToneBrushes slateTb = GetToneBrushes(L"Slate", dark);
-    const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
-    const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
-    const SolidColorBrush stripBg       = dark ? MakeBrush(24, 26, 31)     : MakeBrush(230, 236, 244);
-    const SolidColorBrush hoverBg       = dark ? MakeBrush(32, 35, 42)     : MakeBrush(240, 244, 250);
-    const SolidColorBrush activeFg      = dark ? MakeBrush(248, 250, 252)  : MakeBrush(15, 23, 42);
-    const SolidColorBrush hoverFg       = dark ? MakeBrush(226, 232, 240)  : MakeBrush(51, 65, 85);
-    const SolidColorBrush mutedFg       = dark ? MakeBrush(148, 163, 184)  : MakeBrush(100, 116, 139);
-    const SolidColorBrush sepBrush      = dark ? MakeBrush(58, 62, 71)     : MakeBrush(203, 213, 225);
-    const SolidColorBrush transparentBr = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
-
-    if (MacInputTopTabStripBg()) {
-        MacInputTopTabStripBg().Background(stripBg);
-        MacInputTopTabStripBg().BorderBrush(pageBorder);
-    }
-    if (MacInputTopTabStripHairline()) {
-        MacInputTopTabStripHairline().Background(pageBorder);
-    }
-    if (MacInputTopConnectedPageFrame()) {
-        MacInputTopConnectedPageFrame().Background(pageBg);
-        MacInputTopConnectedPageFrame().BorderBrush(pageBorder);
-    }
-
-    auto styleTab = [&](Border const& tab, Border const& accent, FontIcon const& icon,
-                        TextBlock const& lbl, int idx, const ToneBrushes& tone) {
-        if (!tab) return;
-        const bool active  = (m_macTopActiveTab == idx);
-        const bool hovered = (!active && m_macTopHoveredTab == idx);
-        if (active) {
-            tab.Background(pageBg);
-            tab.BorderBrush(pageBorder);
-            tab.CornerRadius({ 9, 9, 0, 0 });
-            tab.Margin({ 0, 0, 0, 0 });
-            Canvas::SetZIndex(tab, 3);
-            if (accent) {
-                accent.Background(tone.dot);
-                accent.Opacity(1.0);
-            }
-            if (icon) icon.Foreground(tone.title);
-            if (lbl) {
-                lbl.Foreground(activeFg);
-                lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-            }
-        } else {
-            tab.Background(hovered ? hoverBg : transparentBr);
-            tab.BorderBrush(transparentBr);
-            tab.CornerRadius({ 8, 8, 0, 0 });
-            tab.Margin({ 2, 3, 2, 1 });
-            Canvas::SetZIndex(tab, 0);
-            if (accent) {
-                accent.Background(transparentBr);
-                accent.Opacity(0.0);
-            }
-            if (icon) icon.Foreground(hovered ? hoverFg : mutedFg);
-            if (lbl) {
-                lbl.Foreground(hovered ? hoverFg : mutedFg);
-                lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
-            }
-        }
-    };
-
-    styleTab(TabMacTopMain(),   AccentTabMacTopMain(),   IconTabMacTopMain(),   LblMacTopTabMain(),   0, blueTb);
-    styleTab(TabMacTopCompat(), AccentTabMacTopCompat(), IconTabMacTopCompat(), LblMacTopTabCompat(), 1, amberTb);
-
-    if (SepMacTopTab01()) {
-        SepMacTopTab01().Background(sepBrush);
-        SepMacTopTab01().Opacity(0.0);
-    }
-    if (BadgeMacCompatCount() && LblMacCompatCount()) {
-        BadgeMacCompatCount().Background(amberTb.bg);
-        BadgeMacCompatCount().BorderBrush(amberTb.border);
-        LblMacCompatCount().Foreground(amberTb.title);
-    }
-    if (BadgeMacCompatBuiltInReadOnly() && LblMacCompatBuiltInReadOnly()) {
-        BadgeMacCompatBuiltInReadOnly().Background(slateTb.bg);
-        BadgeMacCompatBuiltInReadOnly().BorderBrush(slateTb.border);
-        LblMacCompatBuiltInReadOnly().Foreground(slateTb.title);
-    }
-}
-
-void MainWindow::OnMacTopTabMainClick(IInspectable const&, RoutedEventArgs const&) {
-    if (m_macTopActiveTab != 0) SelectMacInputTopTab(0);
-}
-
-void MainWindow::OnMacTopTabCompatClick(IInspectable const&, RoutedEventArgs const&) {
-    if (m_macTopActiveTab != 1) SelectMacInputTopTab(1);
-}
-
-void MainWindow::OnMacTopTabBorderTapped(IInspectable const& sender, TappedRoutedEventArgs const& e) {
-    if (e.Handled()) return;
-    if (auto b = sender.try_as<FrameworkElement>()) {
-        if (auto tag = b.Tag().try_as<hstring>()) {
-            SelectMacInputTopTab(_wtoi(tag->c_str()));
-        }
-    }
-}
-
-void MainWindow::OnMacTopTabPointerEntered(IInspectable const& sender, PointerRoutedEventArgs const&) {
-    if (auto b = sender.try_as<FrameworkElement>()) {
-        if (auto tag = b.Tag().try_as<hstring>()) {
-            const int idx = _wtoi(tag->c_str());
-            if (m_macTopHoveredTab != idx) {
-                m_macTopHoveredTab = idx;
-                UpdateMacInputTopTabChrome();
-            }
-        }
-    }
-}
-
-void MainWindow::OnMacTopTabPointerExited(IInspectable const& sender, PointerRoutedEventArgs const&) {
-    if (auto b = sender.try_as<FrameworkElement>()) {
-        if (auto tag = b.Tag().try_as<hstring>()) {
-            if (m_macTopHoveredTab == _wtoi(tag->c_str())) {
-                m_macTopHoveredTab = -1;
-                UpdateMacInputTopTabChrome();
-            }
-        }
-    }
 }
 
 void MainWindow::UpdateMacCompatSummaryAndBadge() {
@@ -9081,6 +9275,10 @@ void MainWindow::OnMacInputTabCharsClick(IInspectable const&, RoutedEventArgs co
 
 void MainWindow::OnMacInputTabSubwordClick(IInspectable const&, RoutedEventArgs const&) {
     if (m_macInputActiveTab != 1) SelectMacInputSubTab(1);
+}
+
+void MainWindow::OnMacInputTabCompatClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_macInputActiveTab != 2) SelectMacInputSubTab(2);
 }
 
 void MainWindow::OnMacInputTabBorderTapped(IInspectable const& sender, TappedRoutedEventArgs const& e) {
@@ -9974,6 +10172,7 @@ void MainWindow::SelectRenderingSubTab(int tabIdx) {
         EnsureCompatBuiltInListBuilt(false);
         ApplyCompatSearchFilter();
     }
+    ScheduleScrollDepthShadowUpdate();
 }
 
 void MainWindow::UpdateRenderingTabChrome() {

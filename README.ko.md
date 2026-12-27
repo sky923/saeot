@@ -5,7 +5,7 @@
 # 새옷 (saeot) — Windows 10 / 11 순수 그레이스케일 폰트 & 컬러 이모지 엔진
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>한국어</strong> · <a href="FAQ.md">FAQ</a> · <a href="SECURITY.md">보안 · 신뢰 정책</a> · <a href="https://sky923.github.io/saeot/">공식 사이트</a>
+  <a href="README.md">English</a> · <strong>한국어</strong> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="FAQ.md">FAQ</a> · <a href="SECURITY.md">보안 · 신뢰 정책</a> · <a href="https://sky923.github.io/saeot/">공식 사이트</a>
 </p>
 
 <p align="center">
@@ -62,8 +62,8 @@ flowchart LR
 | **3단계 시스템 폰트 교체** | **폰트군 규칙 > 윈도우 UI(크기 포함) > 공통 스타일**을 Win32와 WinUI 3/XAML에 적용. 누락 영역 보완·인앱 복사/붙여넣기·순환 차단. |
 | **컬러 이모지 & 전용 기호** | `COLRv1`/`sbix`/`CBDT` 풀컬러 이모지(ZWJ·피부색·키캡)와 **Saeot Symbols**(``, `⌘⌥⌃⇧`, 닌텐도, Tux)를 활성 중에만 제공(폰트 교체 중 유지). |
 | **HiDPI 타이틀바 & 셸 아이콘** | `100%~600%` DPI · 11종 창 스타일 0px 정렬, 1:1 드래그 추적, 애니메이션 연동 DWM 인계, 크기별 바로가기 화살표·UAC 방패 아이콘 변경. |
-| **macOS 키 입력 지원 *(실험적)*** | 94종 Option(`⌥`/`⌥+⇧`) 단축키(데드키 1타 즉시·IME 무관) + 서브워드(`CamelCase`/기호) 이동·삭제. 비활성·게임 시 `WH_KEYBOARD_LL` 해제. |
-| **세밀한 제어 · 업데이터** | 그레이스케일/LCD/1-bit, 힌팅, 서브픽셀, EBDT/`gasp`·한자 `glyf` 미러(`chromium-boost`), 5개 언어, 다크/라이트 UI, SHA-256 `release`/`beta` 업데이터. |
+| **macOS 키 입력 지원 *(실험적)*** | **특수문자 단축키** · **서브워드 커서 이동** · **호환성** 3탭 통합: 94종 Option(`⌥`/`⌥+⇧`) 단축키(데드키 1타·Google Docs PNG 붙여넣기 기본 꺼짐), 서브워드 이동·삭제, 예외 토글·코멘트·내장 안티치트/게임 보호 목록. |
+| **세밀한 제어 · 업데이터** | 시스템 테마 컬러 배경·스크롤 깊이 구분 WinUI 3 설정 창, 그레이스케일/LCD/1-bit, 힌팅, 서브픽셀, EBDT/`gasp`·한자 `glyf` 미러(`chromium-boost`), 5개 언어, SHA-256 `release`/`beta` 업데이터. |
 | **7단계 안전장치 · 0.001초 복구** | `LastErrorGuard`, 커널 샌드박스·안티치트 3중 격리, SEH 서킷 브레이커, 오류 해설, **`Ctrl+Alt+Shift+F12`** 즉시 복원. |
 
 ### WinUI 3 실시간 설정 창
@@ -84,7 +84,7 @@ flowchart LR
 
 ### 1) 관리자 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 `saeot-v2.9.2-win11-<arch>-setup.exe`를 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 `saeot-v2.11.0-win11-<arch>-setup.exe`를 내려받아 실행합니다.
 
 > [!NOTE]
 > **Windows 11 스마트 앱 컨트롤(SAC):** 미서명 빌드이므로 SAC가 *켜기*면 설치·실행이 차단됩니다(*추가 정보 → 실행* 없음). **Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정**에서 *끄기*로 전환하세요(구형 빌드는 화면 안내 확인 · Defender/SmartScreen 유지). 자세히: [FAQ.md](FAQ.md#1-1-windows-11-스마트-앱-컨트롤smart-app-control이-설치나-실행을-막는-경우-어떻게-해야-하나요)
@@ -151,6 +151,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 |---|---|
 | [FAQ.md](FAQ.md) | 자주 묻는 질문 (보안·안티치트·MacType·Chrome CIG·DPI·복구) |
 | [SECURITY.md](SECURITY.md) | 보안 경계, 미서명 검증, 프로세스 제외 및 취약점 제보 |
+| [README.md](README.md) · [README.ja.md](README.ja.md) · [README.zh-CN.md](README.zh-CN.md) · [README.zh-TW.md](README.zh-TW.md) | English · 日本語 · 简体中文 · 繁體中文 README |
 | [docs/01-architecture.md](docs/01-architecture.md) | 시스템 아키텍처, 런타임 시퀀스, 모듈 구성 |
 | [docs/02-macos-rendering-spec.md](docs/02-macos-rendering-spec.md) | 6단계 렌더링 파이프라인, 폴백 체인, 프리셋 |
 | [docs/03-windows-font-apis.md](docs/03-windows-font-apis.md) | API 후킹 맵, Chrome/Edge CIG 이중 보정 |

@@ -5,7 +5,7 @@
 # saeot (새옷) — Pure Grayscale Font & Color Emoji Engine for Windows 10 / 11
 
 <p align="center">
-  <strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="FAQ.md">FAQ</a> · <a href="SECURITY.md">Security &amp; Trust</a> · <a href="https://sky923.github.io/saeot/">Official Website</a>
+  <strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="FAQ.md">FAQ</a> · <a href="SECURITY.md">Security &amp; Trust</a> · <a href="https://sky923.github.io/saeot/">Official Website</a>
 </p>
 
 <p align="center">
@@ -62,8 +62,8 @@ flowchart LR
 | **3-Tier Font Substitution** | System-wide font and UI size replacement (**Custom Rules > Windows UI > Common Styles**) for Win32 and WinUI 3/XAML, with missing-region fallbacks, in-app copy/paste, and cycle blocking. |
 | **Color Emoji & Platform Symbols** | `COLRv1`/`sbix`/`CBDT` color emoji (ZWJ, skin tones, keycaps) plus **Saeot Symbols** (``, `⌘⌥⌃⇧`, Nintendo, Tux) while active — preserved under Font Substitution. |
 | **HiDPI Titlebars & Shell Icons** | 0px DWM alignment (`100%–600%` DPI, 11 border styles), 1:1 drag tracking, animation-synced DWM handoff, and per-size shortcut arrow / UAC shield icon customization. |
-| **macOS Keyboard Input *(Experimental)*** | Opt-in 94 Option (`⌥`/`⌥+⇧`) shortcuts (1-tap dead keys, IME-independent) and subword (`CamelCase`/symbol) navigation & deletion. Unhooks `WH_KEYBOARD_LL` when OFF or in games. |
-| **Controls & Auto-Updater** | Grayscale/LCD/Aliased modes, hinting, subpixel phases, EBDT/`gasp` & optional Hanja `glyf` mirrors (`chromium-boost`), 5 built-in languages, Dark/Light UI, and SHA-256 `release`/`beta` updater. |
+| **macOS Keyboard Input *(Experimental)*** | 3-tab UI (**Special Characters** · **Subword Navigation** · **Compatibility**): opt-in 94 Option (`⌥`/`⌥+⇧`) shortcuts (1-tap dead keys, optional Google Docs PNG fallback default OFF), subword (`CamelCase`/symbol) move & delete, unified exclusion toggles/notes & read-only anti-cheat/game catalog. |
+| **Controls & Auto-Updater** | System theme-colored WinUI 3 settings UI with scroll-depth separation, Grayscale/LCD/Aliased modes, hinting, subpixel phases, EBDT/`gasp` & optional Hanja `glyf` mirrors (`chromium-boost`), 5 built-in languages, and SHA-256 `release`/`beta` updater. |
 | **7-Layer Safety & 0.001s Rollback** | `LastErrorGuard`, kernel sandbox & 3-layer anti-cheat isolation, SEH circuit breaker, plain-language error inspector, and **`Ctrl+Alt+Shift+F12`** instant rollback. |
 
 ### WinUI 3 Live Settings Window
@@ -84,7 +84,7 @@ flowchart LR
 
 ### 1) System Installer (Recommended)
 
-Download `saeot-v2.9.2-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download `saeot-v2.11.0-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 > [!NOTE]
 > **Windows 11 Smart App Control (SAC):** When SAC is *On*, unsigned builds are blocked without a *Run anyway* option. Turn SAC *Off* in **Windows Security → App & browser control → Smart App Control settings** (check the on-screen notice on older builds; Defender and SmartScreen stay active). Details: [FAQ.md](FAQ.md#1-1-windows-11-smart-app-control-is-blocking-installation-or-execution--what-should-i-do)
@@ -152,6 +152,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | [FAQ.md](FAQ.md) | Frequently Asked Questions (Security, Anti-Cheat, MacType, CIG, DPI, Recovery) — EN & KO |
 | [SECURITY.md](SECURITY.md) | Privilege boundaries, unsigned binary verification, exclusions, vulnerability reporting |
 | [README.ko.md](README.ko.md) | 한국어 README |
+| [README.ja.md](README.ja.md) | 日本語 README |
+| [README.zh-CN.md](README.zh-CN.md) | 简体中文 README |
+| [README.zh-TW.md](README.zh-TW.md) | 繁體中文 README |
 | [docs/01-architecture.md](docs/01-architecture.md) | System architecture, runtime sequence, and modules *(KO)* |
 | [docs/02-macos-rendering-spec.md](docs/02-macos-rendering-spec.md) | 6-stage rendering pipeline, fallback chain, and presets *(KO)* |
 | [docs/03-windows-font-apis.md](docs/03-windows-font-apis.md) | API hook map & Chrome/Edge CIG dual calibration *(KO)* |

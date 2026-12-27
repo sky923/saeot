@@ -124,11 +124,12 @@ Native ARM64 inline hooks are built and packaged in CI, but **physical ARM64 ver
 Full guide & PowerShell script: [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#manual-uninstall) · [Web Guide ↗](https://sky923.github.io/saeot/download.html#manual-uninstall).
 
 #### 15. How does the experimental "macOS Keyboard Input" feature work, and is it safe with games / anti-cheat?
-- **Two independent options (default OFF)**:
-  1. **94 Special Character Shortcuts**: Scan-code based (IME-independent), 5 dead keys (`` ` ``, `e`, `u`, `i`, `n`) output in 1 tap; unchecked items pass through.
+- **Unified 3-tab UI (default OFF)**:
+  1. **94 Special Character Shortcuts**: Scan-code based (IME-independent), 5 dead keys (`` ` ``, `e`, `u`, `i`, `n`) output in 1 tap; unchecked items pass through. High-res transparent PNG fallback for Google Docs is optional (default OFF).
   2. **Subword (`CamelCase`/symbol) Navigation & Deletion**: `Trigger + ←/→` (`+Shift`) and `Trigger + Backspace/Delete`, with UIA fallback choice (`Ctrl+←/→/BS/Del` vs passthrough).
+  3. **Compatibility**: Manage per-feature exclusions with enable/disable toggles, notes, scope filter, and read-only built-in anti-cheat/game protection rules.
 - **Trigger Key**: Supports CapsLock, Left/Right/Both Alt, or Auto (Left Alt on Korean 103/106 keyboards).
-- **Anti-Cheat safety**: Removes `WH_KEYBOARD_LL` via `UnhookWindowsHookEx` whenever OFF or when games/anti-cheat run; per-feature app exclusions supported.
+- **Anti-Cheat safety**: Removes `WH_KEYBOARD_LL` via `UnhookWindowsHookEx` whenever OFF or when games/anti-cheat run.
 
 ---
 
@@ -244,8 +245,9 @@ OS 파일 수정, 커널 드라이버, SCM 서비스가 없습니다. 아래 7�
 상세 절차 및 PowerShell 스크립트: [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#manual-uninstall) · [웹 가이드 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall).
 
 #### 15. 실험적 기능인 'macOS 키 입력 지원'은 어떻게 동작하며 게임·안티치트에서 안전한가요?
-- **2가지 독립 옵션 (기본 꺼짐)**:
-  1. **특수문자 94종**: 물리 스캔코드 기준(한/영 무관), 데드키 5종(`` ` ``, `e`, `u`, `i`, `n`) 1타 즉시 출력, 비활성 항목은 원본 전달.
+- **통합 3탭 구성 (기본 꺼짐)**:
+  1. **특수문자 94종**: 물리 스캔코드 기준(한/영 무관), 데드키 5종(`` ` ``, `e`, `u`, `i`, `n`) 1타 즉시 출력, 비활성 항목은 원본 전달. Google Docs 고해상도 투명 PNG 자동 붙여넣기는 선택 옵션(기본 비활성화)입니다.
   2. **서브워드(`CamelCase`/기호) 이동·삭제**: `트리거 + ←/→`(`+Shift`), `트리거 + Backspace/Delete`. UIA 불가 시 폴백(`Ctrl+←/→/BS/Del`) 또는 원본 수용 선택.
+  3. **호환성**: 특수문자·서브워드 예외 앱을 토글(목록 유지)·코멘트·적용 대상·검색으로 통합 관리하며, 읽기 전용 내장 안티치트/게임 보호 목록을 표시합니다.
 - **트리거 키**: CapsLock, 왼쪽/오른쪽/양쪽 Alt, 자동(한국어 103/106키는 왼쪽 Alt) 지원.
-- **안티치트 보호**: 비활성 또는 게임·안티치트 실행 시 `WH_KEYBOARD_LL`을 `UnhookWindowsHookEx`로 완전 해제합니다. 기능별 예외 앱도 등록 가능합니다.
+- **안티치트 보호**: 비활성 또는 게임·안티치트 실행 시 `WH_KEYBOARD_LL`을 `UnhookWindowsHookEx`로 완전 해제합니다.

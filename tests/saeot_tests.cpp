@@ -11799,24 +11799,26 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
         }
         if (SUCCEEDED(hrWicCo)) CoUninitialize();
 
-        // Also verify INI persistence of googleDocsPngSize + googleDocsPngPaste + IDE modes + CapsLock trigger
+        // Also verify default (googleDocsPngPaste == false) and INI persistence of googleDocsPngSize + googleDocsPngPaste + IDE modes + CapsLock trigger
         wchar_t tmpDir[MAX_PATH]{};
         GetTempPathW(MAX_PATH, tmpDir);
         const std::wstring iniTmp = std::wstring(tmpDir) + L"saeot_macinput_v220_test.ini";
+        const MacInputSettings msDefault{};
         MacInputSettings msIn{}, msOut{};
         msIn.specialCharsEnabled  = true;
         msIn.specialCharsTrigger  = MacInputTriggerKey::CapsLock;
-        msIn.googleDocsPngPaste   = false;
+        msIn.googleDocsPngPaste   = true;
         msIn.googleDocsPngSize    = 512u;
         msIn.subwordNavEnabled    = true;
         msIn.subwordTrigger       = MacInputTriggerKey::CapsLock;
         msIn.subwordVsCodeMode    = MacSubwordVsCodeMode::TsfInProcess;
         msIn.subwordJetBrainsMode = MacSubwordJetBrainsMode::None;
         const bool iniRtOk =
+            !msDefault.googleDocsPngPaste &&
             SaveMacInputSettingsToPath(iniTmp, msIn) &&
             LoadMacInputSettingsFromPath(iniTmp, msOut) &&
             msOut == msIn &&
-            !msOut.googleDocsPngPaste &&
+            msOut.googleDocsPngPaste &&
             msOut.googleDocsPngSize == 512u &&
             msOut.specialCharsTrigger == MacInputTriggerKey::CapsLock &&
             msOut.subwordTrigger == MacInputTriggerKey::CapsLock &&

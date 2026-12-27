@@ -593,9 +593,13 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         case WM_SETTINGCHANGE: {
             const wchar_t* area = reinterpret_cast<const wchar_t*>(lParam);
             if (!area || _wcsicmp(area, L"ImmersiveColorSet") == 0) {
-                SyncUiThemeState(false);
+                SyncUiThemeState(true);
                 RebuildTrayStatusIconsIfNeeded(false);
             }
+            return 0;
+        }
+        case WM_DWMCOLORIZATIONCOLORCHANGED: {
+            SyncUiThemeState(true);
             return 0;
         }
         case WM_DPICHANGED:

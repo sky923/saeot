@@ -84,7 +84,7 @@ struct MacInputSettings {
     // 1. macOS Special Character Shortcuts (Trigger+Key / Trigger+Shift+Key, dead keys 1-tap direct)
     bool                             specialCharsEnabled  = false;
     MacInputTriggerKey               specialCharsTrigger  = MacInputTriggerKey::CapsLock;
-    bool                             googleDocsPngPaste   = true;  // High-res transparent PNG clipboard paste fallback in Google Docs (adaptive bg ink + Win11 history excluded + auto-restore)
+    bool                             googleDocsPngPaste   = false; // High-res transparent PNG clipboard paste fallback in Google Docs (default OFF; adaptive ink + Win11 history excluded + auto-restore)
     uint32_t                         googleDocsPngSize    = 2048u; // Power-of-2 PNG height in px (32..4096; default 2048px stays sharp across full A4 width)
     std::vector<std::wstring>        specialCharsExcludedApps;     // Active (enabled) lowercase process basenames (e.g. "code.exe")
     std::vector<MacExcludedAppEntry> specialCharsExclusionEntries; // Complete list including disabled toggles & optional comments
