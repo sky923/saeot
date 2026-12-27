@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.11.3` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.11.4` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.11.4** | Windows Terminal(`wt.exe`)에서 `Jetendard` 등 고정폭(Monospace) 폰트가 공통 스타일 `Sans-serif`(비례 폰트)로 오분류·치환되어 자간 겹침·벌어짐(`W ndows`, `gi t`, `Consol e`)이 발생하던 버그 수정 — `IDWriteFont1::IsMonospacedFont()` 실측 메타데이터 우선 판별, `Jetendard` 고정폭 목록 교정·`Monotype Corsiva` 오탐 차단, Tier-3 공통 스타일이 활성 대체 대상·영역 보완 폰트를 재가로채기하지 않도록 보호 | [120. v2.11.4 ↓](#v2-11-4) |
 | **v2.11.3** | PotPlayer 선택 탭 등 32비트 혼합 XRGB DIB(`0x00FFFFFF` 내부 + `0xFF` 테두리)의 안티앨리어싱 검은 외곽 점 버그 수정(프리멀티플라이드 불변성 검사 + 픽셀별 가드), 레거시 Win32 GDI/Uniscribe(`ScriptStringAnalyse`·`DrawTextExW`·`GetCharWidth32W`·`GetCharABCWidthsW`·`GetTextExtent*`)에서 ``(`U+F8FF`) 등 새옷 전용 기호 폭을 공식 `piDx`·메트릭 훅으로 정확히 전달하고 `BuildAppleLogoGlyph` 좌우 사이드베어링 대칭 정렬(`lsb=105`/`rsb=105`)해 가짜 후행 공백·겹침 완전 해소 | [119. v2.11.3 ↓](#v2-11-3) |
 | **v2.11.2** | `Noto Sans KR` / Source Han CJK 대체 폰트에서 Windows 11 설정(`taskbar`/`title bars`/`window`/`accent`)의 `bar`·`in`·`cc` 가로 폭이 1-em CJK 사각 단위(`㍴`/`㏌`/`㏄`)로 뭉개지는 OpenType `dlig` 버그 차단(DirectWrite `GetGlyphs`·`SetTypography` & Uniscribe `ScriptShapeOpenType`), Windows `제목 표시줄 및 창 테두리에 테마 색 표시`(`DWM\ColorPrevalence=1`) 활성 시 설정 창 외곽선에 Accent Color 실시간 적용, x64 단독 패키징 시 32비트 WoW64 헬퍼 자동 동봉 및 업그레이드 전 구 오류 로그 정리 | [118. v2.11.2 ↓](#v2-11-2) |
 | **v2.11.1** | `v2.11.0` 업그레이드 직후 실행 불가(`0xc000027b` XAML 크래시) 긴급 수정 — `%TEMP%` 위저드 스테이징에서 `saeot_helper32.exe`/`saeot_hook*.dll` 제외, RCDATA 직접 메모리 설치, 핵심 페어(`saeot_tray.exe`+`MainWindow.xbf`+`resources.pri`) 우선 설치·자동 롤백, 선택적 32비트 WoW64 AV 차단 시 코어 64비트 설치 보호, `saeot_helper32.exe` 버전 리소스·매니페스트 추가 | [117. v2.11.1 ↓](#v2-11-1) |
@@ -2405,3 +2406,14 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 | **PotPlayer 선택 탭 등 32비트 혼합 XRGB 외곽선 버그 수정** | GDI가 `0x00FFFFFF`로 채운 내부 배경과 `0xFFA7AEDB` 등 불투명 테두리가 공존하는 32비트 DIB에서 기존 알파 분류기가 `isPremulArgbSurface=true`로 오인해 `BlendPremultipliedBGRA`의 `outRGB <= outA` 클램프가 안티앨리어싱 외곽을 검은/회색 점(`#060606..#888888`)으로 뭉개던 버그 수정. 영역 내 비프리멀티플라이드 픽셀(`R/G/B > A`) 감지 및 픽셀 단위 프리멀티플라이드 불변성 가드를 추가해 정상 불투명 알파 블렌딩 보장(Test 6 회귀 테스트 추가) | `src/hook/gdi_hook.cpp`, `tests/saeot_tests.cpp` |
 | **GDI · Uniscribe `ScriptStringAnalyse` 새옷 전용 기호 메트릭 정공법 일치** | Windows 11 `gdi32full!ScriptStringAnalyse`가 내부 배치 경로에서 미등록 센티널(`0xFD00`)을 호스트 폰트 `.notdef` 폭(`Noto Sans KR` 18px → 가짜 후행 공백, `Segoe UI` 9px → 우측 겹침)으로 측정하던 문제를 공식 `ScriptStringGetLogicalWidths` + 공식 `piDx` 전달 및 `SSA_CLIP` 클러스터 경계 정밀 재계산으로 해결. 직접 GDI 메트릭 4종(`GetCharWidth32W`, `GetCharABCWidthsW`, `GetTextExtentPoint32W`, `GetTextExtentExPointW`, `gdi32`/`gdi32full` 이중 보정 방지 가드 포함)도 동일 FreeType `Saeot Symbols` 폭과 일치시켜 `DrawTextExW`·바탕화면 아이콘·메뉴·`DT_END_ELLIPSIS`·커서 좌표가 일관되게 동작(Test 19 추가, 186/186 PASS) | `src/hook/gdi_hook.cpp`, `tests/saeot_tests.cpp` |
 | **`BuildAppleLogoGlyph` 좌우 사이드베어링 대칭 정렬** | 내장 `Saeot Symbols` ``(`U+F8FF`/`U+F0035`) 벡터 윤곽을 `+9.0` UPM 중앙 보정(`xMin≈105, xMax=715, advance=820 → lsb=105, rsb=105`)하고 HKCU 심볼 미러 캐시 솔트를 `v5`로 갱신해 DirectWrite·GDI 양쪽 모두에서 좌우 여백이 완벽하게 대칭되도록 개선 | `src/common/saeot_symbols_font.cpp` |
+
+---
+
+<a id="v2-11-4"></a>
+## 120. v2.11.4 — Windows Terminal(`wt.exe`) 고정폭 폰트 비례 폰트 오치환 수정 · 실측 Monospace 분류 · Tier-3 대상 보호
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **실측 `IDWriteFont1::IsMonospacedFont()` 기반 고정폭 분류** | 설치된 폰트 카탈로그 구축 시 DirectWrite `IDWriteFont1::IsMonospacedFont()`(Windows Terminal과 동일한 고정폭 판별 기준) 및 Win32 서브패밀리·이중언어 별칭의 고정폭 메타데이터를 수집해 `ClassifyFontGenericStyle` 최우선 단계에서 판별하도록 개편. `Jetendard`가 기존 `kSansExact[]`에 오등록되어 Windows Terminal에서 비례 `Noto Sans KR`로 치환되며 셀 격자와 충돌(`W ndows`, `Ter mi nal`, `gi t`, `Consol e`)하던 근본 원인을 해소하고 `Monaspace`·`HackGen`·`Cica`·`Sarasa Term` 등 커스텀 코딩 폰트 전반을 일관 보호 | `src/common/saeot_font_sub.cpp` |
+| **비례 폰트 부분문자열 오탐 차단 & 웨이트 서브패밀리 정규화** | 실측상 비례 폰트(`IsMonospacedFont() == FALSE`)로 확인된 서체(예: `Monotype Corsiva`) 및 `monotype`/`encode`/`decode`가 `kFixedSub` 부분일치로 고정폭에 오분류되던 문제 차단. `StripWeightStyleSuffixLower`를 `ClassifyFontGenericStyle`에도 적용해 `Jetendard Medium`·`Consolas Bold` 등 서브패밀리명 분류 정합성 확보 | `src/common/saeot_font_sub.cpp` |
+| **Tier-3 공통 스타일 활성 대상·보완 폰트 재가로채기 방지** | `ResolveFromCompiled`의 3순위 공통 스타일 단계에서 Tier 1/2/3 활성 대체 대상(예: `FixedWidth=Jetendard`) 및 영역 보완 폰트(예: `Google Sans Medium`)를 다른 공통 스타일 슬롯(`SansSerif` 등)으로 재치환하지 않도록 보호 가드 및 회귀 테스트 추가(187/187 PASS) | `src/common/saeot_font_sub.cpp`, `tests/saeot_tests.cpp` |

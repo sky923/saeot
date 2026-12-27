@@ -3,7 +3,7 @@
 #include "saeot_safety.h"
 #include "saeot_symbols_font.h"
 
-#include <dwrite.h>
+#include <dwrite_1.h>
 #include <algorithm>
 #include <atomic>
 #include <cwctype>
@@ -825,6 +825,7 @@ struct InstalledFontCatalog {
     std::vector<std::wstring> displayNames;                  // Sorted deduplicated names for UI autocomplete
     std::unordered_map<std::wstring, std::wstring> lowerToCanonical; // lower(any localized/EN name) -> canonical name
     std::unordered_map<std::wstring, uint8_t>      lowerToPitchFam;  // lower -> GDI lfPitchAndFamily
+    std::unordered_map<std::wstring, bool>         lowerToIsMonospace; // lower -> DirectWrite IDWriteFont1::IsMonospacedFont()
     std::unordered_map<std::wstring, FontUnicodeRegionMask> lowerToRegions; // lower -> cmap-verified Unicode region mask
     bool loaded = false;
 };
@@ -942,8 +943,11 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
                                         }
                                     }
 
-                                    // Compute live cmap-verified Unicode region coverage from the family's regular face
+                                    // Compute live cmap-verified Unicode region coverage & ground-truth monospace flag
+                                    // from the family's regular face (matches Windows Terminal's IDWriteFont1::IsMonospacedFont!)
                                     FontUnicodeRegionMask famMask = 0u;
+                                    bool famHasMonoInfo = false;
+                                    bool famIsMono = false;
                                     IDWriteFont* repFont = nullptr;
                                     if (FAILED(fam->GetFirstMatchingFont(
                                             DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &repFont)) || !repFont) {
@@ -953,6 +957,12 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
                                     }
                                     if (repFont) {
                                         famMask = ComputeDWriteFontRegionMask(repFont);
+                                        IDWriteFont1* repFont1 = nullptr;
+                                        if (SUCCEEDED(repFont->QueryInterface(__uuidof(IDWriteFont1), reinterpret_cast<void**>(&repFont1))) && repFont1) {
+                                            famIsMono = (repFont1->IsMonospacedFont() != FALSE);
+                                            famHasMonoInfo = true;
+                                            repFont1->Release();
+                                        }
                                         repFont->Release();
                                     }
 
@@ -965,6 +975,15 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
                                             it->second |= m;
                                         }
                                     };
+                                    auto recordMonoInfo = [&](const std::wstring& nameLower, bool isMono) {
+                                        if (nameLower.empty() || !famHasMonoInfo) return;
+                                        auto it = cat.lowerToIsMonospace.find(nameLower);
+                                        if (it == cat.lowerToIsMonospace.end()) {
+                                            cat.lowerToIsMonospace.emplace(nameLower, isMono);
+                                        } else if (isMono) {
+                                            it->second = true;
+                                        }
+                                    };
 
                                     for (const auto& nm : allLocaleNames) {
                                         std::wstring low = ToLowerW(nm);
@@ -973,8 +992,9 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
                                             cat.displayNames.push_back(nm);
                                         }
                                         recordRegionMask(low, famMask);
+                                        recordMonoInfo(low, famIsMono);
                                     }
-                                    // Also ensure bilingual aliases resolve cleanly and inherit famMask
+                                    // Also ensure bilingual aliases resolve cleanly and inherit famMask & monospace flag
                                     std::vector<std::wstring> extraAliases;
                                     CollectAliasesForLower(ToLowerW(canonical), extraAliases);
                                     for (const auto& al : extraAliases) {
@@ -982,14 +1002,23 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
                                             cat.lowerToCanonical.emplace(al, canonical);
                                         }
                                         recordRegionMask(al, famMask);
+                                        recordMonoInfo(al, famIsMono);
                                     }
 
-                                    // Propagate coverage to Win32 GDI sub-family face names (e.g. "Noto Sans KR Medium",
-                                    // "NanumSquare Bold", "Malgun Gothic Semilight", "Segoe UI Semibold")!
+                                    // Propagate coverage & monospace flag to Win32 GDI sub-family face names
+                                    // (e.g. "Jetendard Medium", "Noto Sans KR Medium", "Malgun Gothic Semilight")!
                                     const UINT32 fontCount = fam->GetFontCount();
                                     for (UINT32 fi = 0; fi < fontCount; ++fi) {
                                         IDWriteFont* f = nullptr;
                                         if (SUCCEEDED(fam->GetFont(fi, &f)) && f) {
+                                            bool subIsMono = famIsMono;
+                                            if (famHasMonoInfo) {
+                                                IDWriteFont1* f1 = nullptr;
+                                                if (SUCCEEDED(f->QueryInterface(__uuidof(IDWriteFont1), reinterpret_cast<void**>(&f1))) && f1) {
+                                                    subIsMono = (f1->IsMonospacedFont() != FALSE);
+                                                    f1->Release();
+                                                }
+                                            }
                                             IDWriteLocalizedStrings* win32Names = nullptr;
                                             BOOL hasWin32 = FALSE;
                                             if (SUCCEEDED(f->GetInformationalStrings(
@@ -1007,6 +1036,7 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
                                                             wn = TrimFontName(wn);
                                                             if (!IsInternalOrHiddenFontName(wn)) {
                                                                 std::wstring wlow = ToLowerW(wn);
+                                                                recordMonoInfo(wlow, subIsMono);
                                                                 if (cat.lowerToRegions.find(wlow) == cat.lowerToRegions.end()) {
                                                                     if (!computedSub) {
                                                                         FontUnicodeRegionMask m = ComputeDWriteFontRegionMask(f);
@@ -1063,24 +1093,41 @@ void EnsureCatalogLoaded(bool forceRefresh) {
 
     AugmentCatalogWithDirectWriteLocalizedNames(fresh);
 
-    // Ensure every bilingual alias of any installed GDI font also maps in lowerToCanonical & lowerToRegions
+    // Ensure every bilingual alias of any installed GDI font also maps in lowerToCanonical,
+    // lowerToRegions, lowerToIsMonospace & lowerToPitchFam
     std::vector<std::pair<std::wstring, std::wstring>> aliasAdds;
     for (const auto& kv : fresh.lowerToCanonical) {
         std::vector<std::wstring> als;
         CollectAliasesForLower(kv.first, als);
+        const std::wstring canonLow = ToLowerW(kv.second);
         FontUnicodeRegionMask knownMask = 0u;
         auto rit = fresh.lowerToRegions.find(kv.first);
         if (rit != fresh.lowerToRegions.end()) knownMask = rit->second;
         if (knownMask == 0u) {
-            auto cit = fresh.lowerToRegions.find(ToLowerW(kv.second));
+            auto cit = fresh.lowerToRegions.find(canonLow);
             if (cit != fresh.lowerToRegions.end()) knownMask = cit->second;
         }
+        bool hasKnownMono = false;
+        bool knownMono = false;
+        auto mit = fresh.lowerToIsMonospace.find(kv.first);
+        if (mit == fresh.lowerToIsMonospace.end()) mit = fresh.lowerToIsMonospace.find(canonLow);
+        if (mit != fresh.lowerToIsMonospace.end()) { hasKnownMono = true; knownMono = mit->second; }
+        uint8_t knownPf = 0u;
+        auto pit = fresh.lowerToPitchFam.find(kv.first);
+        if (pit == fresh.lowerToPitchFam.end()) pit = fresh.lowerToPitchFam.find(canonLow);
+        if (pit != fresh.lowerToPitchFam.end()) knownPf = pit->second;
         for (const auto& a : als) {
             if (fresh.lowerToCanonical.find(a) == fresh.lowerToCanonical.end()) {
                 aliasAdds.emplace_back(a, kv.second);
             }
             if (knownMask != 0u && fresh.lowerToRegions.find(a) == fresh.lowerToRegions.end()) {
                 fresh.lowerToRegions.emplace(a, knownMask);
+            }
+            if (hasKnownMono && fresh.lowerToIsMonospace.find(a) == fresh.lowerToIsMonospace.end()) {
+                fresh.lowerToIsMonospace.emplace(a, knownMono);
+            }
+            if (knownPf != 0u && fresh.lowerToPitchFam.find(a) == fresh.lowerToPitchFam.end()) {
+                fresh.lowerToPitchFam.emplace(a, knownPf);
             }
         }
     }
@@ -2571,6 +2618,14 @@ bool ResolveFromCompiled(
 
     // 3. 3rd Priority (Lowest): Common Style Rules (Sans-serif / Serif / Fixed-width)
     if (c.commonStyleEnabled) {
+        // Never allow Tier 3 Common Style to hijack a font that is ALREADY configured as an
+        // active replacement target or per-region companion fallback in Tier 1 / Tier 2 / Tier 3
+        // (e.g. FixedWidth=Jetendard or a custom coding font must never be overridden by SansSerif,
+        // and a companion fallback like Google Sans Medium must never be looped back into SansSerif).
+        if (c.activeTargetAndCompanionFacesLower.find(reqLow) != c.activeTargetAndCompanionFacesLower.end() ||
+            (hasStripped && c.activeTargetAndCompanionFacesLower.find(strippedLow) != c.activeTargetAndCompanionFacesLower.end())) {
+            return false;
+        }
         SaeotFontGenericStyle style = ClassifyFontGenericStyle(req, gdiPitchAndFamily);
         const CompiledSlotTarget* slot = nullptr;
         switch (style) {
@@ -3138,35 +3193,104 @@ SaeotFontGenericStyle ClassifyFontGenericStyle(const std::wstring& fontName, uin
         return SaeotFontGenericStyle::None;
     }
 
-    std::wstring low = ToLowerW(trimmed);
+    const std::wstring low = ToLowerW(trimmed);
+    const std::wstring strippedLow = StripWeightStyleSuffixLower(low);
+    const bool hasStripped = (!strippedLow.empty() && strippedLow != low);
+    auto matchKey = [&](const wchar_t* f) -> bool {
+        return (low == f) || (hasStripped && strippedLow == f);
+    };
 
-    // 1. Exact & well-known Fixed-width / Monospace families
+    // 0. Explicit CSS / generic virtual family names
+    if (low == L"monospace" || low == L"fixed" || low == L"ui-monospace") {
+        return SaeotFontGenericStyle::FixedWidth;
+    }
+    if (low == L"serif" || low == L"roman" || low == L"ui-serif") {
+        return SaeotFontGenericStyle::Serif;
+    }
+    if (low == L"sans-serif" || low == L"sans" || low == L"system-ui" ||
+        low == L"-apple-system" || low == L"ui-sans-serif") {
+        return SaeotFontGenericStyle::SansSerif;
+    }
+
+    // 1. Live ground-truth monospace detection from caller LOGFONT or installed DirectWrite/GDI catalog.
+    //    Checking real font metadata FIRST matches Windows Terminal's own IDWriteFont1::IsMonospacedFont()
+    //    check so ANY installed monospace font (e.g. Jetendard, Monaspace, HackGen, Cica, Sarasa Term,
+    //    D2Coding, Intel One Mono, Nerd Font Mono) is NEVER misclassified into SansSerif/Serif, AND
+    //    verified proportional script/display fonts whose name contains "mono" (e.g. Monotype Corsiva)
+    //    are NEVER falsely hijacked into FixedWidth!
+    uint8_t pf = gdiPitchAndFamily;
+    bool hasInstalledMonoInfo = false;
+    bool installedIsMono = false;
+    if (t_catalogBuildDepth == 0) {
+        std::lock_guard<std::mutex> lock(g_catalogMutex);
+        if (g_catalog.loaded) {
+            auto mit = g_catalog.lowerToIsMonospace.find(low);
+            if (mit == g_catalog.lowerToIsMonospace.end() && hasStripped) {
+                mit = g_catalog.lowerToIsMonospace.find(strippedLow);
+            }
+            if (mit != g_catalog.lowerToIsMonospace.end()) {
+                hasInstalledMonoInfo = true;
+                installedIsMono = mit->second;
+            }
+            if (pf == 0) {
+                auto pit = g_catalog.lowerToPitchFam.find(low);
+                if (pit == g_catalog.lowerToPitchFam.end() && hasStripped) {
+                    pit = g_catalog.lowerToPitchFam.find(strippedLow);
+                }
+                if (pit != g_catalog.lowerToPitchFam.end()) {
+                    pf = pit->second;
+                }
+            }
+        }
+    }
+    if ((gdiPitchAndFamily & 0x03u) == FIXED_PITCH) {
+        return SaeotFontGenericStyle::FixedWidth;
+    }
+    if (hasInstalledMonoInfo && installedIsMono) {
+        return SaeotFontGenericStyle::FixedWidth;
+    }
+    if (!hasInstalledMonoInfo && (pf & 0x03u) == FIXED_PITCH) {
+        return SaeotFontGenericStyle::FixedWidth;
+    }
+
+    // 2. Exact & well-known Fixed-width / Monospace families (incl. uninstalled / cross-platform names)
     static constexpr const wchar_t* kFixedExact[] = {
-        L"monospace", L"fixed", L"courier", L"courier new",
+        L"courier", L"courier new",
         L"consolas", L"cascadia mono", L"cascadia code", L"lucida console",
-        L"jetbrains mono", L"fira code", L"fira mono", L"source code pro", L"hack",
-        L"inconsolata", L"ubuntu mono", L"roboto mono", L"sf mono", L"menlo", L"monaco",
-        L"dejavu sans mono", L"liberation mono", L"noto sans mono", L"d2coding",
+        L"jetbrains mono", L"jetendard", L"fira code", L"fira mono", L"source code pro", L"hack",
+        L"hackgen", L"inconsolata", L"ubuntu mono", L"roboto mono", L"sf mono", L"menlo", L"monaco",
+        L"dejavu sans mono", L"liberation mono", L"noto sans mono", L"d2coding", L"d2coding ligature",
         L"nanumgothiccoding", L"나눔고딕코딩", L"gulimche", L"굴림체", L"dotumche", L"돋움체",
         L"batangche", L"바탕체", L"gungsuhche", L"궁서체", L"ms gothic", L"ｍｓ ゴシック",
         L"nsimsun", L"新宋体", L"mingliu", L"細明體", L"biz udgothic", L"sarasa mono",
-        L"iosevka", L"ibm plex mono", L"meslo", L"droid sans mono", L"victor mono",
-        L"maple mono", L"geist mono", L"anonymous pro", L"ocr a extended"
+        L"sarasa term k", L"sarasa term j", L"sarasa term sc", L"sarasa term tc",
+        L"iosevka", L"ibm plex mono", L"intel one mono", L"meslo", L"meslolgs nf", L"caskaydiacove nf",
+        L"droid sans mono", L"victor mono", L"maple mono", L"geist mono", L"commitmono",
+        L"monaspace neon", L"monaspace argon", L"monaspace krypton", L"monaspace radon", L"monaspace xenon",
+        L"0xproto", L"pragmatapro", L"berkeley mono", L"lilex", L"agave", L"cica", L"ricty",
+        L"terminus", L"fixedsys", L"terminal", L"anonymous pro", L"ocr a extended", L"fantasque sans mono"
     };
     for (const wchar_t* f : kFixedExact) {
-        if (low == f) return SaeotFontGenericStyle::FixedWidth;
+        if (matchKey(f)) return SaeotFontGenericStyle::FixedWidth;
     }
-    static constexpr const wchar_t* kFixedSub[] = {
-        L"mono", L"code", L"console", L"courier", L"fixed",
-        L"typewriter", L"coding", L"고딕코딩", L"d2coding"
-    };
-    for (const wchar_t* sub : kFixedSub) {
-        if (low.find(sub) != std::wstring::npos) return SaeotFontGenericStyle::FixedWidth;
+    // Substring heuristic only when the installed font metadata has NOT already proven it proportional!
+    if (!hasInstalledMonoInfo || installedIsMono) {
+        static constexpr const wchar_t* kFixedSub[] = {
+            L"mono", L"monaspace", L"code", L"console", L"courier", L"fixed",
+            L"typewriter", L"coding", L"고딕코딩", L"d2coding"
+        };
+        for (const wchar_t* sub : kFixedSub) {
+            if (low.find(sub) != std::wstring::npos) {
+                if (wcscmp(sub, L"mono") == 0 && low.find(L"monotype") != std::wstring::npos) continue;
+                if (wcscmp(sub, L"code") == 0 && (low.find(L"encode") != std::wstring::npos || low.find(L"decode") != std::wstring::npos)) continue;
+                return SaeotFontGenericStyle::FixedWidth;
+            }
+        }
     }
 
-    // 2. Exact & well-known Serif families
+    // 3. Exact & well-known Serif families
     static constexpr const wchar_t* kSerifExact[] = {
-        L"serif", L"times", L"times new roman", L"roman", L"georgia", L"cambria",
+        L"times", L"times new roman", L"georgia", L"cambria",
         L"palatino", L"palatino linotype", L"book antiqua", L"bookman old style",
         L"garamond", L"baskerville", L"constantia", L"sylfaen",
         L"sitka", L"sitka text", L"sitka display", L"sitka heading", L"sitka subheading",
@@ -3182,7 +3306,7 @@ SaeotFontGenericStyle ClassifyFontGenericStyle(const std::wstring& fontName, uin
         L"gowun batang", L"고운바탕", L"maruburi", L"마루부리"
     };
     for (const wchar_t* f : kSerifExact) {
-        if (low == f) return SaeotFontGenericStyle::Serif;
+        if (matchKey(f)) return SaeotFontGenericStyle::Serif;
     }
     if (low.find(L"sans") == std::wstring::npos) {
         static constexpr const wchar_t* kSerifSub[] = {
@@ -3195,9 +3319,8 @@ SaeotFontGenericStyle ClassifyFontGenericStyle(const std::wstring& fontName, uin
         }
     }
 
-    // 3. Exact & well-known Sans-serif families
+    // 4. Exact & well-known Sans-serif families
     static constexpr const wchar_t* kSansExact[] = {
-        L"sans-serif", L"sans", L"system-ui", L"-apple-system", L"ui-sans-serif",
         L"ms shell dlg", L"ms shell dlg 2", L"ms sans serif", L"microsoft sans serif",
         L"segoe ui", L"segoe ui variable", L"segoe ui variable text",
         L"segoe ui variable display", L"segoe ui variable small",
@@ -3216,10 +3339,10 @@ SaeotFontGenericStyle ClassifyFontGenericStyle(const std::wstring& fontName, uin
         L"microsoft yahei", L"microsoft yahei ui", L"微软雅黑",
         L"microsoft jhenghei", L"microsoft jhenghei ui", L"微軟正黑體",
         L"simhei", L"黑体", L"dejavu sans", L"liberation sans", L"ubuntu", L"cantarell",
-        L"nirmala ui", L"leelawadee ui", L"gadugi", L"ebrima", L"bahnschrift", L"jetendard"
+        L"nirmala ui", L"leelawadee ui", L"gadugi", L"ebrima", L"bahnschrift"
     };
     for (const wchar_t* f : kSansExact) {
-        if (low == f) return SaeotFontGenericStyle::SansSerif;
+        if (matchKey(f)) return SaeotFontGenericStyle::SansSerif;
     }
     static constexpr const wchar_t* kSansSub[] = {
         L"sans", L"gothic", L"고딕", L"굴림", L"돋움", L"gulim", L"dotum",
@@ -3230,21 +3353,11 @@ SaeotFontGenericStyle ClassifyFontGenericStyle(const std::wstring& fontName, uin
         if (low.find(sub) != std::wstring::npos) return SaeotFontGenericStyle::SansSerif;
     }
 
-    // 4. Fallback to GDI lfPitchAndFamily (passed directly or looked up from installed catalog!)
-    uint8_t pf = gdiPitchAndFamily;
-    if (pf == 0 && t_catalogBuildDepth == 0) {
-        std::lock_guard<std::mutex> lock(g_catalogMutex);
-        if (g_catalog.loaded) {
-            auto it = g_catalog.lowerToPitchFam.find(low);
-            if (it != g_catalog.lowerToPitchFam.end()) {
-                pf = it->second;
-            }
-        }
-    }
+    // 5. Fallback to GDI lfPitchAndFamily (passed directly or looked up from installed catalog)
     if (pf != 0) {
         const uint8_t pitch = pf & 0x03u;
         const uint8_t fam   = pf & 0xF0u;
-        if (pitch == FIXED_PITCH || fam == FF_MODERN) return SaeotFontGenericStyle::FixedWidth;
+        if (pitch == FIXED_PITCH || (pitch != VARIABLE_PITCH && fam == FF_MODERN)) return SaeotFontGenericStyle::FixedWidth;
         if (fam == FF_ROMAN) return SaeotFontGenericStyle::Serif;
         if (fam == FF_SWISS) return SaeotFontGenericStyle::SansSerif;
     }
