@@ -72,7 +72,7 @@ sequenceDiagram
         Parent->>App: QueueUserAPC(LoadLibraryW) 후 ResumeThread
     else 외부 실행 GUI 창 또는 가시 conhost.exe
         App->>Svc: WinEvent (CREATE/SHOW/FG) 또는 500ms 델타 스윕
-        Svc->>Svc: 제외목록 · 비가시 CUI · 커널 샌드박스(CIG/Win32k/Untrusted) 판별
+        Svc->>Svc: 제외목록 · 비가시 CUI · 커널 샌드박스(CIG/ACG/Win32k/Untrusted) 판별
         Svc->>App: LoadLibraryW 원격 주입 (x86은 saeot_helper32 위임)
     end
 
@@ -98,11 +98,11 @@ sequenceDiagram
 | `src/engine/` | `saeot_engine.lib` | FreeType 2.13.3 정적 엔진, 제로카피 매핑, 스템 다크닝, 분수 서브픽셀 캐시, 감마 LUT 블렌더, 컬러 이모지(`COLRv1`/`COLRv0`/`sbix`/`CBDT`), `FT_ENCODING_MS_SYMBOL`, 8슬롯 다국어 폴백 |
 | `src/hook/` | `saeot_hook64.dll`<br>`saeot_hook32.dll`<br>`saeot_hookarm64.dll` | 외부 DLL 0개(`/MT`). GDI/Uniscribe, DirectWrite(`dwrite`/`DWriteCore`/Typographic), Direct2D 1.1+, GDI+(`PARGB`), 조기 APC, `LastErrorGuard`, `LoadLibraryExW`+`LdrRegisterDllNotification`, 레거시 타이틀바 오버레이 |
 | `src/service/` | `saeot_svc.exe`<br>`saeot_helper32.exe` | 이벤트 기반 인젝터, BFS 트리·가시 `conhost.exe`/인터랙티브 MSI 선별 주입, 샌드박스·안티치트 필터, `Avalon.Graphics`/EBDT 동기화, 실험적 `macOS 키 입력 지원`(`WH_KEYBOARD_LL` + STA UIA) |
-| `src/ui/` | `saeot_tray.exe` | WinUI 3(C++/WinRT) 설정 창·트레이. 다크/라이트 자동 테마, 실시간 FreeType 미리보기, 3탭 폰트 교체, 시스템 디자인 설정(셸 아이콘), 2탭 `macOS 키 입력 지원(실험적)`, EBDT·진단·업데이트, `Ctrl+Alt+Shift+F12` |
+| `src/ui/` | `saeot_tray.exe` | WinUI 3(C++/WinRT) 설정 창·트레이. 다크/라이트 자동 테마, 실시간 FreeType 미리보기·호환성 예외 리스트(코멘트), 3탭 폰트 교체, 시스템 디자인 설정(셸 아이콘), 2탭 `macOS 키 입력 지원(실험적)`, EBDT·진단·업데이트, `Ctrl+Alt+Shift+F12` |
 | `src/setup/` | `saeot_setup.exe` | UAC 자체 압축 해제(LZMS) 설치·제거 패키지. 약관 동의(`/S`), 경로 지정, AppContainer/LPAC ACL, 설치 메타데이터·`PATH`·시작 메뉴 등록 및 완전 제거 |
 | `src/cli/` | `saeot_cli.exe` | `status [--brief\|--font]`, `fontsub`, `system`, `macinput`, `channel`/`update`/`upgrade`, `install`/`uninstall` |
 | `scripts/` | `build.ps1`, `setup-build-env.ps1` | x64/x86/ARM64 빌드·핫스왑(ACL 유지) 및 `*-setup.exe`/ZIP/SHA256 패키징 |
-| `tests/` | `saeot_tests.exe` | **179항목** 자동화 검증 스위트 (IPC, FreeType/이모지/심볼, GDI/DirectWrite/WinUI 3/D2D/GDI+/EBDT, 타이틀바·`conhost.exe`, 폰트 교체·순환 차단, 셸 아이콘, macOS 키 입력, 진단 로깅) |
+| `tests/` | `saeot_tests.exe` | **181항목** 자동화 검증 스위트 (IPC, FreeType/이모지/심볼, GDI/DirectWrite/WinUI 3/D2D/GDI+/EBDT, 타이틀바·`conhost.exe`, 폰트 교체·순환 차단, 셸 아이콘, 예외 목록·7-Zip APC, macOS 키 입력, 진단 로깅) |
 
 ---
 

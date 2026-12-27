@@ -7,7 +7,7 @@
 ### Explicit Non-Goals & Guarantees
 - **Zero OS file modifications**: `C:\Windows\Fonts\*`, `gdi32.dll`, `dwrite.dll`, and OS binaries remain untouched.
 - **Zero kernel drivers**: Strictly user-mode; no `.sys` driver is installed.
-- **Zero sandbox bypasses**: Never bypasses CIG (`MicrosoftSignedOnly`), `Win32kLockdown`, Untrusted AppContainer, PPL, or anti-cheat `ObRegisterCallbacks`.
+- **Zero sandbox bypasses**: Never bypasses CIG (`MicrosoftSignedOnly`), ACG (`ProhibitDynamicCode`), `Win32kLockdown`, Untrusted AppContainer, PPL, or anti-cheat `ObRegisterCallbacks`.
 - **Zero telemetry**: `saeot_hook*.dll` has no `winhttp`, `wininet`, or `ws2_32` imports. Only `saeot_tray.exe` and `saeot_cli.exe` query `api.github.com/repos/sky923/saeot/releases` for SHA-256 verified updates.
 - **Zero implicit TLS in hook DLLs**: Avoids loader-lock or `.tls` issues inside host processes.
 
@@ -23,7 +23,7 @@ Official releases are not EV code-signed, so SmartScreen or heuristic AV may war
 1. Review the public [GitHub Actions workflow](.github/workflows/build-release.yml) run for the release tag.
 2. Check the SHA-256 digest against `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\saeot-v2.7.1-win11-x64-setup.exe -Algorithm SHA256
+   Get-FileHash .\saeot-v2.9.2-win11-x64-setup.exe -Algorithm SHA256
    ```
 3. Or build from source:
    ```powershell

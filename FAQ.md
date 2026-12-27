@@ -59,21 +59,21 @@ Elevation is used only to:
 
 #### 6. Why do Chrome / Edge web pages behave differently from Firefox?
 Chrome/Edge renderers enforce kernel **CIG (`MicrosoftSignedOnly`)**, blocking unsigned DLLs. Instead of weakening browser security, `saeot`:
-1. Renders Chrome/Edge **UI** directly via FreeType.
+1. Applies direct FreeType only to Chrome/Edge **native browser UI** (tabs, address bar, menus in the non-CIG main process). **WebUI pages** (`Settings`, DevTools), **WebView2**, and **web content** run in CIG renderers.
 2. Syncs `Avalon.Graphics` gamma/contrast for Light/Dark balance.
 3. Supplies unhinted `gasp` (`unhint_cache`) and EBDT-free (`ebdt_cache`) font mirrors (leaving `C:\Windows\Fonts` untouched).
 
-Use **Mozilla Firefox** for direct FreeType rendering on web content (Parent + WebRender GPU; `Win32kLockdown` content sandboxes respected).
+Use **Mozilla Firefox** for direct FreeType rendering on both browser UI and web content (Parent + WebRender GPU; `Win32kLockdown` and `CIG+ACG` sandboxes respected).
 
 #### 7. Does `saeot` work with modern Windows 11 apps (WinUI 2 / WinUI 3 — Explorer, Notepad, Terminal, Settings, Store)?
 Yes:
 
 | App Type | Examples | Handling |
 |---|---|---|
-| **Standard WinUI 3** | Windows App SDK apps | **Direct FreeType** (`DWriteCore.dll`, `dwrite.dll`, Direct2D) |
-| **Built-in WinUI 2 / XAML** | Explorer, Notepad, Windows Terminal, Settings | **Direct FreeType** (AppContainer ACLs set at install; `CoreWindow` detected) |
-| **Signature-locked Store apps** | Microsoft Store (`WinStore.App.exe`) | **OS calibration only** (CIG/PPL respected) |
-| **Embedded WebView2** | Web views inside WinUI apps | **OS calibration + font mirrors** (same as Chrome/Edge) |
+| **Standard WinUI 3** | Windows App SDK apps (non-CIG) | **DirectWrite (`DWriteCore.dll`/`dwrite.dll`) FreeType** + Direct2D grayscale & color emoji |
+| **Built-in WinUI 2 / XAML** | Explorer, Notepad, Windows Terminal, Settings | **DirectWrite (`dwrite.dll`) FreeType** + Direct2D grayscale & color emoji (AppContainer ACLs set at install) |
+| **Signature-locked Store apps** | Microsoft Store (`WinStore.App.exe`) | **OS calibration only** (CIG/PPL respected; not injected) |
+| **Embedded WebView2** | Web views inside WinUI apps | **OS calibration + font mirrors** (same as Chrome/Edge CIG) |
 | **Critical OS hosts** | Lock Screen, Task Manager, `dwm.exe` | **Excluded** for stability |
 
 - **Already-open apps**: Close and reopen once to refresh cached glyph atlases.
@@ -99,7 +99,7 @@ Native ARM64 inline hooks are built and packaged in CI, but **physical ARM64 ver
 
 #### 12. What if a specific app looks wrong or crashes?
 1. Open Settings → **Diagnostic Logs** (`%ProgramData%\saeot\logs\saeot_errors.jsonl`) for plain-language error codes.
-2. Add `myapp.exe=1` under `[ExcludeProcesses]` in `%LOCALAPPDATA%\saeot\saeot.ini` (or `%ProgramData%\saeot\saeot.ini`).
+2. Open Settings → **Rendering & Preview → Compatibility** to add the app (with an optional note and quick enable/disable toggle) — saved to `[ExcludeProcesses]` in `saeot.ini`.
 3. Hook exceptions trigger a per-process **SEH circuit breaker**, preventing crashes and reverting that app to native rendering.
 4. Report issues with relevant `saeot_errors.jsonl` lines on GitHub Issues.
 
@@ -183,17 +183,17 @@ Full guide & PowerShell script: [docs/04-safety-and-recovery.md](docs/04-safety-
 | **아키텍처** | x86/x64 중심 | 정적 `/MT` **`x64` / `x86` / `ARM64`**, 외부 DLL 0개 |
 
 #### 6. Chrome / Edge 본문과 Firefox의 적용 방식이 다른 이유는 무엇인가요?
-Chrome·Edge 렌더러는 커널 **CIG(`MicrosoftSignedOnly`)**로 미서명 DLL을 차단합니다. 새옷은 보안을 유지한 채 UI는 FreeType으로 직접 렌더링하고, 본문은 `Avalon.Graphics` 동기화 + 무힌팅 `gasp`(`unhint_cache`)·EBDT 제거(`ebdt_cache`) 미러로 보정합니다. 웹 본문까지 직접 FreeType을 원하면 **Mozilla Firefox**를 권장합니다.
+Chrome·Edge 렌더러는 커널 **CIG(`MicrosoftSignedOnly`)**로 미서명 DLL을 차단합니다. 새옷은 보안을 유지한 채 비-CIG 메인 프로세스의 **네이티브 UI(탭·주소창·메뉴)**에만 FreeType을 직접 적용하고, CIG 렌더러로 그려지는 **웹 본문·WebUI(설정·DevTools)·WebView2**는 `Avalon.Graphics` 동기화와 무힌팅 `gasp`(`unhint_cache`)·EBDT 제거(`ebdt_cache`) 미러로 보정합니다. 웹 본문까지 직접 FreeType을 원하면 **Mozilla Firefox**(부모·WebRender GPU 직접 적용, 콘텐츠 샌드박스 보호)를 권장합니다.
 
 #### 7. 탐색기·메모장·설정·스토어 같은 Windows 11 최신 앱(WinUI 2 / WinUI 3)도 지원하나요?
 네:
 
 | 앱 유형 | 예시 | 적용 방식 |
 |---|---|---|
-| **일반 WinUI 3** | Windows App SDK 앱 | **FreeType 직접 적용** (`DWriteCore.dll`, `dwrite.dll`, Direct2D) |
-| **기본 WinUI 2 / XAML** | 탐색기, 메모장, Windows Terminal, 설정 | **FreeType 직접 적용** (AppContainer ACL 자동 설정, `CoreWindow` 탐지) |
-| **서명 잠금 스토어 앱** | Microsoft Store | **OS 보정만 적용** (CIG/PPL 유지) |
-| **앱 내 WebView2** | WinUI 내 웹 화면 | **OS 보정 + 폰트 미러** (Chrome/Edge 동일) |
+| **일반 WinUI 3** | Windows App SDK 앱 (비-CIG) | **DirectWrite(`DWriteCore.dll`·`dwrite.dll`) FreeType** + Direct2D 그레이스케일·컬러 이모지 |
+| **기본 WinUI 2 / XAML** | 탐색기, 메모장, Windows Terminal, 설정 | **DirectWrite(`dwrite.dll`) FreeType** + Direct2D 그레이스케일·컬러 이모지 (AppContainer ACL 자동 설정) |
+| **서명 잠금 스토어 앱** | Microsoft Store (`WinStore.App.exe`) | **OS 보정만 적용** (CIG/PPL 유지 · 미주입) |
+| **앱 내 WebView2** | WinUI 내 웹 화면 | **OS 보정 + 폰트 미러** (Chrome/Edge CIG 동일) |
 | **시스템 핵심 호스트** | 잠금 화면, 작업 관리자, `dwm.exe` | **안정성 제외** |
 
 - **이미 열린 앱**: 글자 캐시 갱신을 위해 한 번 닫았다가 다시 여세요.
@@ -219,7 +219,7 @@ Chrome·Edge 렌더러는 커널 **CIG(`MicrosoftSignedOnly`)**로 미서명 DLL
 
 #### 12. 특정 프로그램에서 글자가 깨지거나 오류가 나면 어떻게 하나요?
 1. 설정 창 **[진단 로그...]**(`%ProgramData%\saeot\logs\saeot_errors.jsonl`)에서 오류 해설을 확인합니다.
-2. `%LOCALAPPDATA%\saeot\saeot.ini`(또는 `%ProgramData%\saeot\saeot.ini`)의 `[ExcludeProcesses]`에 `myapp.exe=1`을 추가합니다.
+2. 설정 창 **렌더링·미리보기 → 호환성** 탭에서 실행 파일을 예외 목록에 추가합니다(선택 코멘트 및 토글 지원 · `saeot.ini` `[ExcludeProcesses]`에 저장).
 3. 훅 예외 시 **SEH 서킷 브레이커**가 크래시를 막고 해당 앱만 순정 폰트로 전환합니다.
 4. 관련 로그를 GitHub Issues에 제보해 주세요.
 

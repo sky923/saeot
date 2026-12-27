@@ -6,7 +6,7 @@
 flowchart LR
     SRC["소스 코드\n(C++20 · FreeType · MinHook)"] --> BUILD["scripts/build.ps1\nCMake + Ninja + MSVC /MT\nx64 · x86 · ARM64"]
     BUILD --> ACL["핫스왑 복사 + 자동 ACL\nS-1-15-2-1 (AppContainer)\nS-1-15-2-2 (LPAC)"]
-    ACL --> TEST["saeot_tests.exe\n179항목 검증 스위트\n(x64 · x86)"]
+    ACL --> TEST["saeot_tests.exe\n181항목 검증 스위트\n(x64 · x86)"]
     TEST -->|"시스템 설치"| INST["saeot-*-setup.exe (UAC)\n약관 동의 · 경로 지정 · /S\nsaeot_cli install 연동"]
     TEST -->|"master → release (vX.Y.Z)\ndevelop → beta (vX.Y.Z-beta.N)"| CI["GitHub Actions\nx64/x86/ARM64 *-setup.exe + ZIP + SHA256SUMS\nGitHub Release + Pages 자동 배포"]
 ```
@@ -34,7 +34,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 | `saeot_tray.exe` | x64 | WinUI 3 설정 창·미리보기·진단·업데이트·트레이(`옷` 3상태 아이콘)·`Ctrl+Alt+Shift+F12` |
 | `saeot_setup.exe` | x64 / x86 / ARM64 | UAC 자체 압축 해제(LZMS) 설치·제거 패키지 |
 | `saeot_cli.exe` | x64 | `status`, `fontsub`, `system`, `macinput`, `channel`/`update`/`upgrade`, `install`/`uninstall` |
-| `saeot_tests.exe` | x64 / x86 | **179항목** 자동화 검증 스위트 |
+| `saeot_tests.exe` | x64 / x86 | **181항목** 자동화 검증 스위트 |
 
 ---
 
@@ -58,8 +58,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 작업 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 설치** | `saeot-v2.7.1-win11-x64-setup.exe` | UAC → 약관 동의 → 경로 선택(기본 `C:\Program Files\saeot`) → 자동 시작 |
-| **조용한 설치** | `saeot-v2.7.1-win11-x64-setup.exe /S [/DIR="D:\Apps\saeot"]` | 무인 설치(약관 표시·자동 동의) |
+| **대화형 설치** | `saeot-v2.9.2-win11-x64-setup.exe` | UAC → 약관 동의 → 경로 선택(기본 `C:\Program Files\saeot`) → 자동 시작 |
+| **조용한 설치** | `saeot-v2.9.2-win11-x64-setup.exe /S [/DIR="D:\Apps\saeot"]` | 무인 설치(약관 표시·자동 동의) |
 | **통합 상태 조회** | `saeot_cli status [--brief \| --font "<폰트명>"]` | 엔진·파이프라인·폰트 교체·순환·셸 아이콘·macOS 키 입력·진단 리포트 및 개별 폰트 추적 |
 | **폰트 교체** | 설정 **폰트 교체** 3탭 / `saeot_cli fontsub` | 1순위 폰트군 > 2순위 윈도우 UI(크기 포함) > 3순위 공통 스타일, 누락 영역 보완, 순환 차단 |
 | **시스템 디자인 설정 (셸 아이콘)** | 설정 **시스템 디자인 설정** / `saeot_cli system` | 크기별 바로가기 화살표·UAC 방패 아이콘 숨김/교체 및 탐색기 캐시 초기화 |
@@ -76,10 +76,11 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 유형 | UI | 본문 | 비고 |
 |---|---|---|---|
-| **Mozilla Firefox** *(권장)* | **FreeType 직접 적용** | **부모·WebRender GPU 직접 적용** | `Win32kLockdown` 보호(`SANDBOX (Lock)`) |
-| **Chrome · Edge · WebView2** | **FreeType 직접 적용** | **`Avalon.Graphics` + `unhint_cache`/`ebdt_cache` 미러 (+ 한자 보강)** | CIG(`MicrosoftSignedOnly`) 비우회; 기존 탭은 재시작 시 반영 |
-| **Electron · Qt · CEF · MFC · WinUI 3** | **FreeType 직접 적용** | **FreeType 직접 적용** | 조기 APC 주입, `SYMBOL_CHARSET`·다국어 폴백 |
-| **Windows 콘솔 (`conhost.exe`)** | **가시 창만 적용** | **가변 `wght` + 셀 맞춤 컬러 이모지** | 헤드리스 ConPTY 제외(`HEADLESS`) |
+| **Mozilla Firefox** *(권장)* | **FreeType 직접 적용** *(부모 · WebRender)* | **부모·WebRender GPU 직접 적용** | `Win32kLockdown`·`CIG+ACG` 보호(`SANDBOX (Lock)`) |
+| **Chrome · Edge · WebView2** | **네이티브 UI만 FreeType 직접 적용** *(WebUI·WebView2는 CIG OS 보정)* | **`Avalon.Graphics` + `unhint_cache`/`ebdt_cache` 미러 (+ 한자 보강)** | CIG(`MicrosoftSignedOnly`) 비우회 · GPU/유틸리티 미주입; 기존 탭은 재시작 시 반영 |
+| **Windows 11 최신 앱 (WinUI 2 · 3)** | **비-CIG 앱 FreeType 직접 적용** *(서명 잠금 앱은 OS 보정)* | **DirectWrite(`dwrite`·`DWriteCore`) FreeType + Direct2D 그레이스케일·컬러 이모지** | AppContainer ACL 자동 설정 · 서명 잠금 스토어 앱·WebView2는 OS 보정 |
+| **Electron · Qt · CEF · MFC · Win32** | **GDI·DirectWrite 기반 UI FreeType 직접 적용** *(자체 래스터라이저·CIG/ACG 제외)* | **DirectWrite·GDI·GDI+·`GetGlyphOutline` 직접 적용** | 조기 APC 주입, CEF/GPU 오버레이는 안전 폰트 전용 모드, `SYMBOL_CHARSET`·다국어 폴백 |
+| **Windows 콘솔 (`conhost.exe`)** | **가시 창만 FreeType 직접 적용** *(타이틀바 포함 · ConPTY 제외)* | **GDI·Uniscribe 가변 `wght` + 셀 맞춤 컬러 이모지 · `Raster Fonts`** | 헤드리스 ConPTY 제외(`HEADLESS`) |
 
 > 커널 `MicrosoftSignedOnly`(CIG)는 일반 코드 서명으로 통과할 수 없는 보안 경계입니다. `saeot`는 CIG를 우회하지 않고 `Avalon.Graphics`와 미러로 보정하며, 웹 본문 직접 FreeType이 필요하면 **Firefox**를 권장합니다.
 
@@ -91,6 +92,6 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 |---|---|
 | **Chrome·Edge 설정 미반영** | 시작 부스트 포함 `chrome.exe`/`msedge.exe` 완전 종료 후 재실행 |
 | **업데이트 후 기존 앱 미반영** | 업그레이드 후 안내되는 재시작 필요 앱 재실행(잠긴 DLL은 `.old.*` 핫스왑) |
-| **특정 앱 이상** | `%ProgramData%\saeot\saeot.ini` `[ExcludeProcesses]`에 `app.exe=1` 추가 |
+| **특정 앱 이상** | 설정 **렌더링·미리보기 → 호환성** 탭에서 예외 추가(토글·코멘트 지원, `saeot.ini` `[ExcludeProcesses]` 저장) |
 | **오류 확인** | 설정 **[진단 로그...]**에서 해설 확인 (`%ProgramData%\saeot\logs\saeot_errors.jsonl`) |
 | **즉시 복구 / 수동 제거** | `Ctrl + Alt + Shift + F12`, `saeot_cli uninstall`, 또는 [수동 제거 가이드](04-safety-and-recovery.md#manual-uninstall) |

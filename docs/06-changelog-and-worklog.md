@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.9.1` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.9.2` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.9.2** | 전 문서·5개 언어 공식 페이지(`docs-site/`)의 `브라우저 · 앱별 적용 방식` UI/본문 서술 및 ACG·Direct2D 위임·CEF 안전 폰트 전용 모드·호환성 예외 탭·테스트 수(181항목) 등 기술 정확성 전면 정비 | [114. v2.9.2 ↓](#v2-9-2) |
 | **v2.9.1** | `윈도우 UI 시스템 폰트 교체` 탭에 자체 클라이언트 영역(CSD) 앱 안내 배너 추가 — CSD 앱 예시 및 의도한 폰트/크기와 다르게 표시될 수 있음을 5언어로 명시 | [113. v2.9.1 ↓](#v2-9-1) |
 | **v2.9.0** | 폰트 렌더링 예외 목록 등록 시 선택 코멘트(메모) 입력·UTF-8 안전 INI 영속화(`[ExcludeProcessComments]`)·항목별 코멘트 배지 표시 및 코멘트 검색 지원(5언어) | [112. v2.9.0 ↓](#v2-9-0) |
 | **v2.8.1** | 새옷 제공 `관리자 권한 방패 오버레이` 3종 크기 2배 확대, 모노크롬 오버레이(`미니멀 모서리 화살표`·`미니 모노크롬 방패`) 외곽선 보강, `시스템 설정` → `시스템 디자인 설정` 탭명 변경(5언어) | [111. v2.8.1 ↓](#v2-8-1) |
@@ -2331,3 +2332,13 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 |---|---|---|
 | **자체 클라이언트 영역(CSD) 안내 배너 (5언어)** | `윈도우 UI 시스템 폰트 교체` 탭에 Amber 안내 카드(`BorderWinUiCsdNotice`) 추가 — 탭 통합 브라우저(Chrome·Edge·Firefox), Electron/WebView2(VS Code·Discord·Notion), Visual Studio·JetBrains IDE, Office·Adobe 및 일부 WinUI 등 CSD 앱에서는 자체 글꼴·크기·레이아웃 정책으로 인해 의도한 결과와 다르게 표시될 수 있음을 5언어로 명시 | `MainWindow.xaml`, `MainWindow.xaml.cpp`, `saeot_i18n*.cpp`, `lang/*.lang` |
 | **빌드 및 버전** | `VERSION` `2.9.1`, `docs-site/app.js` `v2.9.1` 갱신 · Release x64·WinUI 3 빌드 및 `saeot_tests.exe` 검증 통과 | `VERSION`, `docs-site/app.js` |
+
+---
+
+<a id="v2-9-2"></a>
+## 114. v2.9.2 — 문서 및 공식 페이지(`docs-site/`) 렌더링·적용 방식 기술 정확성 전면 정비
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **`브라우저 · 앱별 적용 방식` 정밀 교정 (5언어)** | Chrome·Edge·WebView2는 비-CIG 메인 프로세스의 네이티브 UI만 FreeType 직접 적용되고 WebUI(설정·DevTools)·WebView2·웹 본문은 CIG OS 보정임을 명시. WinUI 2/3는 비-CIG 앱에서 DirectWrite(`dwrite`/`DWriteCore`) FreeType + Direct2D 그레이스케일·컬러 이모지 보강, Electron·Qt·CEF·Win32는 GDI/DirectWrite 기반 UI만 직접 적용(자체 래스터라이저·CIG/ACG 제외, CEF/GPU 오버레이 안전 폰트 전용 모드), `conhost.exe`는 가시 창(타이틀바 포함) 직접 적용·ConPTY 제외로 정확화 | `README*.md`, `FAQ.md`, `docs/03-*.md`, `docs/05-*.md`, `docs-site/features.html`, `docs-site/faq.html`, `docs-site/app.js`, `docs-site/i18n-*.js` |
+| **문서·IO 전반 정합성 보강** | ACG(`ProhibitDynamicCode`) 보안 경계 명시, 예외 추가 안내를 설정 **렌더링·미리보기 → 호환성** 탭 기준으로 갱신, 서브워드 트리거 설명 통일, 테스트 수(`181항목`) 및 버전 배지(`v2.9.2`) 동기화 | `SECURITY.md`, `docs/01-*.md`, `docs/04-*.md`, `docs-site/*.html`, `VERSION` |
