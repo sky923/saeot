@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>기능 · 미리보기 — 새옷 (saeot)</title>
-  <meta name="description" content="새옷(saeot) 실시간 설정 창, 픽셀·EBDT 옵션, 기존 도구 비교 및 브라우저·앱 지원 범위 안내." />
+  <meta name="description" content="WinUI 3 실시간 설정 창, 픽셀·EBDT 옵션, 폰트 교체, 비교표 및 브라우저·앱 지원 범위." />
   <script>
     (function () {
       try {
@@ -54,10 +54,10 @@
       <div class="container">
         <div class="page-hero-top">
           <span class="badge badge-green">FEATURES &amp; LIVE UI</span>
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.6.0</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.7.1</span>
         </div>
-        <h1 data-i18n="feat.hero.t">일상에서 바로 체감되는 핵심 기능과 실시간 설정</h1>
-        <p data-i18n="feat.hero.d">복잡한 설정 파일 편집 없이 라이트·다크 배경을 나란히 보며 프리셋, 픽셀 모드, EBDT 미러와 진단 상태를 한눈에 제어합니다.</p>
+        <h1 data-i18n="feat.hero.t">핵심 기능과 실시간 설정</h1>
+        <p data-i18n="feat.hero.d">라이트·다크 실시간 미리보기를 보며 프리셋, 픽셀 모드, 폰트 교체, EBDT 미러와 진단을 제어합니다.</p>
       </div>
     </section>
 
@@ -66,8 +66,8 @@
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="feat.ui.eyebrow">LIVE SETTINGS WINDOW · WINUI 3</span>
-          <h2 data-i18n="feat.ui.title">직접 보면서 클릭 한 번으로 맞추는 WinUI 3 설정 창</h2>
-          <p data-i18n="feat.ui.sub">라이트·다크 시스템 테마를 자동 추적하며, 렌더링 설정·실시간 미리보기·폰트 교체·EBDT 미러·진단·업데이트를 한 창에서 제어합니다.</p>
+          <h2 data-i18n="feat.ui.title">WinUI 3 실시간 설정 창</h2>
+          <p data-i18n="feat.ui.sub">시스템 테마를 자동 추적하며 렌더링, 폰트 교체, 셸 아이콘, 진단, 업데이트를 한 창에서 관리합니다.</p>
         </div>
 
         <div class="showcase-shell">
@@ -84,7 +84,7 @@
                 <button id="shotTabEn" class="tab-btn" type="button" role="tab" aria-selected="false" data-i18n="feat.ui.en">English UI</button>
               </div>
             </div>
-            <span class="zoom-hint" data-i18n="feat.ui.zoom">🔍 이미지를 클릭하면 1:1 픽셀로 확대됩니다 (사이트 다크/라이트 테마 연동)</span>
+            <span class="zoom-hint" data-i18n="feat.ui.zoom">🔍 클릭 시 1:1 원본 픽셀 확대 (다크/라이트 연동)</span>
           </div>
 
           <figure class="shot-frame">
@@ -92,12 +92,12 @@
               id="settingsShotImg"
               class="zoomable-img"
               src="./assets/settings-ko.png"
-              alt="새옷 Windows 11 WinUI 3 실시간 설정 창 스크린샷"
+              alt="새옷 WinUI 3 설정 창 스크린샷"
               width="1782"
               height="1461"
             />
             <figcaption id="settingsShotCaption" data-i18n="feat.ui.capKo">
-              한국어 UI · 렌더링 &amp; 미리보기 — 타이틀바 즉시 토글, 라이트·다크 동시 FreeType 미리보기(전용 기호·컬러 이모지), 기본 프리셋 및 앱 재시작 안내
+              한국어 UI · 렌더링 &amp; 미리보기 — 타이틀바 토글, 라이트·다크 동시 FreeType 미리보기, 프리셋 제어
             </figcaption>
           </figure>
 
@@ -105,29 +105,29 @@
             <div class="callout-item">
               <div class="callout-num">01</div>
               <div>
-                <h3 data-i18n="feat.c1.t">타이틀바 즉시 토글 &amp; 한눈에 보이는 상태 배너</h3>
-                <p data-i18n="feat.c1.d">상단 타이틀바에서 동작 상태와 새옷 끄기/켜기를 바로 전환하고, 활성 픽셀 모드·권한·정상 설치 경로·적용 앱 수를 한눈에 확인합니다.</p>
+                <h3 data-i18n="feat.c1.t">타이틀바 토글 &amp; 상태 배너</h3>
+                <p data-i18n="feat.c1.d">상단 토글 스위치로 즉시 켜고 끄며 픽셀 모드, 권한, 설치 상태, 적용 앱 수를 확인합니다.</p>
               </div>
             </div>
             <div class="callout-item">
               <div class="callout-num">02</div>
               <div>
-                <h3 data-i18n="feat.c2.t">라이트 · 다크 동시 실시간 FreeType 미리보기</h3>
-                <p data-i18n="feat.c2.d">한글·영문·코드·컬러 이모지·타 OS 전용 기호( ⌘ ⌥ ⌃ ⇧ · 닌텐도 · 펭귄)를 밝은 배경과 어두운 배경에 동시에 그려 최적 농도를 찾습니다.</p>
+                <h3 data-i18n="feat.c2.t">라이트 · 다크 동시 미리보기</h3>
+                <p data-i18n="feat.c2.d">한글·영문·코드·컬러 이모지·전용 기호( ⌘ ⌥ ⌃ ⇧ · 닌텐도 · Tux)를 두 배경에서 동시에 비교합니다.</p>
               </div>
             </div>
             <div class="callout-item">
               <div class="callout-num">03</div>
               <div>
-                <h3 data-i18n="feat.c3.t">시스템 전역 폰트 교체 &amp; 등록/미등록 색상 구분</h3>
-                <p data-i18n="feat.c3.d">시스템 파일 무수정 런타임 훅으로 공통 스타일과 특정 폰트(N:1)를 교체하며, 설치 폰트는 초록·미설치 폰트는 붉은색 배경으로 즉시 안내합니다.</p>
+                <h3 data-i18n="feat.c3.t">전역 폰트 교체 &amp; 설치 여부 표시</h3>
+                <p data-i18n="feat.c3.d">OS 파일 수정 없이 3단계 우선순위로 폰트와 UI 크기를 바꿉니다. 설치됨은 초록, 미설치·순환 차단은 붉은색으로 표시합니다.</p>
               </div>
             </div>
             <div class="callout-item">
               <div class="callout-num">04</div>
               <div>
-                <h3 data-i18n="feat.c4.t">채널별 원클릭 업데이트 &amp; 0.001초 원상 복구</h3>
-                <p data-i18n="feat.c4.d">Release(정식 최신 전용·베타 복귀 포함) / Beta(전 채널 최고 버전) 채널 업그레이드와 Ctrl+Alt+Shift+F12 즉시 순정 복귀를 지원합니다.</p>
+                <h3 data-i18n="feat.c4.t">채널별 업데이트 &amp; 0.001초 복구</h3>
+                <p data-i18n="feat.c4.d">Release(정식 최신 전용) / Beta(전 채널 최고 버전) 업그레이드와 Ctrl+Alt+Shift+F12 즉시 복귀를 지원합니다.</p>
               </div>
             </div>
           </div>
@@ -140,20 +140,20 @@
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="feat.icon.eyebrow">WINDOWS 11 ICON FAMILY</span>
-          <h2 data-i18n="feat.icon.title">ClearType 색번짐 ↔ 초선명 전환을 담은 앱 · 트레이 아이콘</h2>
-          <p data-i18n="feat.icon.sub">앱 아이콘은 비활성 ClearType(좌)에서 활성 초선명 벡터(우)로의 50:50 전환을 담고, 시스템 트레이 아이콘은 작업표시줄 테마·DPI에 맞춰 활성(순정 단색) ↔ 비활성(실제 RGB LCD 색번짐) ↔ 중지(앰버 !)를 자동 표현합니다.</p>
+          <h2 data-i18n="feat.icon.title">앱 · 트레이 아이콘 디자인</h2>
+          <p data-i18n="feat.icon.sub">앱 아이콘은 ClearType(좌)과 선명한 벡터(우)의 대비를, 트레이 아이콘은 활성(단색)·비활성(RGB 색번짐)·중지(앰버 !) 상태를 표시합니다.</p>
         </div>
         <figure class="shot-frame">
           <img
             class="zoomable-img"
             src="./assets/brand-icons-showcase.png"
-            alt="새옷 옵시디언 글래스 스플릿 앱 아이콘 및 Windows 11 시스템 트레이 3상태 아이콘"
+            alt="새옷 앱 아이콘 및 Windows 11 시스템 트레이 3상태 아이콘"
             width="1200"
             height="500"
             loading="lazy"
           />
           <figcaption data-i18n="feat.icon.cap">
-            왼쪽: 풀블리드 옵시디언 글래스 스플릿 앱 아이콘(256·64·48·32·24·16px) / 오른쪽: 유선랜(14×13) 비례 순정 정자체 "옷" 트레이 아이콘(활성 초선명 ↔ 비활성 ClearType RGB 색번짐 ↔ 중지 앰버 !)
+            왼쪽: 앱 아이콘(16~256px) / 오른쪽: 3상태 트레이 아이콘(활성 초선명 · 비활성 ClearType · 중지 앰버 !)
           </figcaption>
         </figure>
       </div>
@@ -164,39 +164,39 @@
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="feat.core.eyebrow">CORE CAPABILITIES</span>
-          <h2 data-i18n="feat.core.title">최신 Windows 11을 위해 처음부터 설계한 6가지 강점</h2>
+          <h2 data-i18n="feat.core.title">6가지 핵심 기술</h2>
         </div>
 
         <div class="feat-grid">
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">◈</div>
-            <h3 data-i18n="feat.1.t">정밀 픽셀 &amp; EBDT 내장 비트맵 무시</h3>
-            <p data-i18n="feat.1.d">그레이스케일(OLED/HiDPI 권장), LCD RGB/BGR, 1비트 선명 모드, 힌팅·서브픽셀 단계와 굴림/돋움 EBDT 제거 미러를 지원합니다.</p>
+            <h3 data-i18n="feat.1.t">픽셀 모드 &amp; EBDT 비트맵 무시</h3>
+            <p data-i18n="feat.1.d">그레이스케일, LCD RGB/BGR, 1-bit, 힌팅·서브픽셀 단계와 굴림/돋움 EBDT 제거 미러를 지원합니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">☺</div>
-            <h3 data-i18n="feat.2.t">컬러 이모지 &amp; 애플·닌텐도·리눅스 전용 기호</h3>
-            <p data-i18n="feat.2.d">콘솔·타이틀바 풀컬러 이모지는 물론 새옷 활성화 중 애플 로고()·키보드(⌘⌥⌃⇧)·닌텐도 버튼·리눅스 펭귄 기호까지 자동 표시합니다.</p>
+            <h3 data-i18n="feat.2.t">컬러 이모지 &amp; 크로스 플랫폼 기호</h3>
+            <p data-i18n="feat.2.d">콘솔·타이틀바 풀컬러 이모지와 활성 중 애플(·⌘⌥⌃⇧)·닌텐도·리눅스 기호를 자동 렌더링합니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">⊞</div>
-            <h3 data-i18n="feat.3.t">멀티모니터 · Per-Monitor DPI v2 완벽 대응</h3>
-            <p data-i18n="feat.3.d">125%·150%·200% 배율과 서로 다른 해상도 모니터를 오가도 글자 위치, 굵기, 타이틀바 오버레이가 흐트러지지 않습니다.</p>
+            <h3 data-i18n="feat.3.t">멀티모니터 · Per-Monitor DPI v2</h3>
+            <p data-i18n="feat.3.d">100%~600% 배율과 혼합 DPI 모니터에서도 자간, 굵기, 타이틀바 정렬을 0px로 유지합니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">⚡</div>
-            <h3 data-i18n="feat.4.t">초경량 제로카피 &amp; 이벤트 기반 아키텍처</h3>
-            <p data-i18n="feat.4.d">OS 파일 매핑으로 사설 RAM 90% 이상을 절감하고, SetWinEventHook 기반 선별 인젝션으로 유휴 CPU 0.00%를 유지합니다.</p>
+            <h3 data-i18n="feat.4.t">제로카피 &amp; 이벤트 기반 설계</h3>
+            <p data-i18n="feat.4.d">파일 매핑으로 사설 RAM 90% 이상을 줄이고, SetWinEventHook 주입으로 유휴 CPU 0.00%를 유지합니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">❖</div>
-            <h3 data-i18n="feat.5.t">외부 DLL 0개 · ARM64 네이티브 훅</h3>
-            <p data-i18n="feat.5.d">/MT 정적 링크로 외부 런타임 의존성이 없으며, x64·x86(MinHook)과 자체 구현 ARM64 인라인 트램펄린 훅을 모두 지원합니다.</p>
+            <h3 data-i18n="feat.5.t">외부 DLL 0개 · ARM64 네이티브</h3>
+            <p data-i18n="feat.5.d">/MT 정적 빌드로 외부 런타임이 없으며, x64·x86(MinHook)과 ARM64 인라인 훅을 지원합니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">文</div>
-            <h3 data-i18n="feat.6.t">5개 언어 기본 내장 &amp; 외부 언어팩</h3>
-            <p data-i18n="feat.6.d">한국어 · English · 日本語 · 简体中文 · 繁體中文을 기본 내장하며, lang/ 폴더에 UTF-8 .lang 파일을 추가하면 재컴파일 없이 새 언어를 적용할 수 있습니다.</p>
+            <h3 data-i18n="feat.6.t">5개 언어 내장 &amp; 외부 언어팩</h3>
+            <p data-i18n="feat.6.d">한국어·English·日本語·简体中文·繁體中文을 내장하며 <code>lang/</code> 폴더의 <code>.lang</code> 파일로 즉시 확장됩니다.</p>
           </article>
         </div>
       </div>
@@ -207,7 +207,7 @@
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="feat.cmp.eyebrow">COMPARISON</span>
-          <h2 data-i18n="feat.cmp.title">Windows 기본 · 기존 도구 · 새옷(saeot) 비교</h2>
+          <h2 data-i18n="feat.cmp.title">Windows 기본 · 기존 도구 · 새옷 비교</h2>
         </div>
 
         <div class="table-wrap">
@@ -216,40 +216,40 @@
               <tr>
                 <th data-i18n="feat.cmp.h0">항목</th>
                 <th data-i18n="feat.cmp.h1">Windows 기본 (ClearType)</th>
-                <th data-i18n="feat.cmp.h2">기존 폰트 렌더링 도구</th>
+                <th data-i18n="feat.cmp.h2">기존 폰트 도구</th>
                 <th class="col-saeot" data-i18n="feat.cmp.h3">새옷 (saeot)</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td data-i18n="feat.cmp.r1.k">OLED · 고해상도 색 번짐</td>
-                <td data-i18n="feat.cmp.r1.a">RGB 서브픽셀 색 번짐 발생</td>
-                <td data-i18n="feat.cmp.r1.b">구형 LCD 서브픽셀 위주</td>
-                <td class="col-saeot" data-i18n="feat.cmp.r1.c">✓ macOS 순수 그레이스케일 + LCD 선택 지원</td>
+                <td data-i18n="feat.cmp.r1.a">RGB 서브픽셀 색 번짐</td>
+                <td data-i18n="feat.cmp.r1.b">구형 LCD 서브픽셀 중심</td>
+                <td class="col-saeot" data-i18n="feat.cmp.r1.c">✓ 순수 그레이스케일 + 선택적 LCD</td>
               </tr>
               <tr>
                 <td data-i18n="feat.cmp.r2.k">WinUI 3 · DirectWrite · 콘솔</td>
-                <td data-i18n="feat.cmp.r2.a">기본 ClearType (콘솔 흑백 이모지)</td>
-                <td data-i18n="feat.cmp.r2.b">GDI 위주, 최신 앱·콘솔 미적용 다수</td>
-                <td class="col-saeot" data-i18n="feat.cmp.r2.c">✓ GDI·DirectWrite·D2D·GDI+·conhost·타이틀바 전면 지원</td>
+                <td data-i18n="feat.cmp.r2.a">기본 ClearType (콘솔 단색 이모지)</td>
+                <td data-i18n="feat.cmp.r2.b">GDI 중심, 최신 앱·콘솔 제한</td>
+                <td class="col-saeot" data-i18n="feat.cmp.r2.c">✓ GDI·DirectWrite·D2D·GDI+·conhost·타이틀바 통합</td>
               </tr>
               <tr>
-                <td data-i18n="feat.cmp.r3.k">아키텍처 지원</td>
+                <td data-i18n="feat.cmp.r3.k">아키텍처</td>
                 <td data-i18n="feat.cmp.r3.a">OS 기본</td>
-                <td data-i18n="feat.cmp.r3.b">주로 x86/x64 한정</td>
-                <td class="col-saeot" data-i18n="feat.cmp.r3.c">✓ x64 · x86 · ARM64 네이티브 정적 빌드</td>
+                <td data-i18n="feat.cmp.r3.b">x86/x64 한정</td>
+                <td class="col-saeot" data-i18n="feat.cmp.r3.c">✓ x64 · x86 · ARM64 정적 빌드</td>
               </tr>
               <tr>
-                <td data-i18n="feat.cmp.r4.k">진단 · 호환성 안전장치</td>
-                <td data-i18n="feat.cmp.r4.a">해당 없음</td>
-                <td data-i18n="feat.cmp.r4.b">문제 시 원인 파악 어려움</td>
-                <td class="col-saeot" data-i18n="feat.cmp.r4.c">✓ SEH 서킷 브레이커 · 분리 오류 로그 · 쉬운 코드 해설</td>
+                <td data-i18n="feat.cmp.r4.k">진단 · 안전장치</td>
+                <td data-i18n="feat.cmp.r4.a">없음</td>
+                <td data-i18n="feat.cmp.r4.b">오류 원인 파악 어려움</td>
+                <td class="col-saeot" data-i18n="feat.cmp.r4.c">✓ SEH 서킷 브레이커 · 분리 오류 로그 · 코드 해설</td>
               </tr>
               <tr>
                 <td data-i18n="feat.cmp.r5.k">원상 복구</td>
                 <td data-i18n="feat.cmp.r5.a">기본 상태</td>
                 <td data-i18n="feat.cmp.r5.b">재부팅·레지스트리 정리 필요</td>
-                <td class="col-saeot" data-i18n="feat.cmp.r5.c">✓ 시스템 파일 무수정 · Ctrl+Alt+Shift+F12 즉시 복구</td>
+                <td class="col-saeot" data-i18n="feat.cmp.r5.c">✓ OS 파일 무수정 · Ctrl+Alt+Shift+F12 즉시 복구</td>
               </tr>
             </tbody>
           </table>
@@ -262,43 +262,43 @@
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="feat.br.eyebrow">BROWSER &amp; APP COVERAGE</span>
-          <h2 data-i18n="feat.br.title">브라우저 및 앱 유형별 적용 방식</h2>
+          <h2 data-i18n="feat.br.title">브라우저 · 앱별 적용 방식</h2>
         </div>
 
         <div class="table-wrap">
           <table class="cmp-table">
             <thead>
               <tr>
-                <th data-i18n="feat.br.h0">브라우저 / 앱 유형</th>
-                <th data-i18n="feat.br.h1">UI (탭 · 메뉴 · 창)</th>
-                <th class="col-saeot" data-i18n="feat.br.h2">본문 렌더링 방식</th>
+                <th data-i18n="feat.br.h0">브라우저 / 앱</th>
+                <th data-i18n="feat.br.h1">UI</th>
+                <th class="col-saeot" data-i18n="feat.br.h2">본문 렌더링</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><strong data-i18n="feat.br.r1.k">Mozilla Firefox (웹 100% 권장)</strong></td>
+                <td><strong data-i18n="feat.br.r1.k">Mozilla Firefox (권장)</strong></td>
                 <td data-i18n="feat.br.r1.a">FreeType 직접 적용</td>
-                <td class="col-saeot" data-i18n="feat.br.r1.b">부모 · WebRender GPU FreeType 직접 적용 (콘텐츠 샌드박스는 안전 보호)</td>
+                <td class="col-saeot" data-i18n="feat.br.r1.b">부모 · WebRender GPU 직접 적용 (콘텐츠 샌드박스 보호)</td>
               </tr>
               <tr>
                 <td><strong data-i18n="feat.br.r2.k">Chrome · Edge · WebView2</strong></td>
                 <td data-i18n="feat.br.r2.a">FreeType 직접 적용</td>
-                <td class="col-saeot" data-i18n="feat.br.r2.b">CIG 보호 렌더러에 라이트/다크 균형 Avalon.Graphics + 무힌팅/EBDT 미러 + 한자 전용 광학 보강(off 기본 / hanja / all) 공급</td>
+                <td class="col-saeot" data-i18n="feat.br.r2.b">CIG 렌더러에 Avalon.Graphics + 무힌팅/EBDT 미러 + 선택적 한자 보강(off/hanja/all)</td>
               </tr>
               <tr>
-                <td><strong data-i18n="feat.br.r3.k">Windows 11 최신 앱 (WinUI 2 · WinUI 3)</strong></td>
-                <td data-i18n="feat.br.r3.a">FreeType 직접 적용 (일반 앱 · 탐색기 · 메모장 · 터미널 · 설정)</td>
-                <td class="col-saeot" data-i18n="feat.br.r3.b">DWriteCore · DirectWrite · Direct2D 직접 적용 (Microsoft Store 등 서명 잠금 앱과 앱 내 WebView2는 보안을 유지하며 OS 보정 적용)</td>
+                <td><strong data-i18n="feat.br.r3.k">Windows 11 최신 앱 (WinUI 2 · 3)</strong></td>
+                <td data-i18n="feat.br.r3.a">FreeType 직접 적용 (탐색기·메모장·터미널·설정)</td>
+                <td class="col-saeot" data-i18n="feat.br.r3.b">DWriteCore · DirectWrite · Direct2D 직접 적용 (서명 잠금 앱·WebView2는 OS 보정)</td>
               </tr>
               <tr>
-                <td><strong data-i18n="feat.br.r3b.k">Electron · Qt · CEF · 클래식 Win32</strong></td>
+                <td><strong data-i18n="feat.br.r3b.k">Electron · Qt · CEF · Win32</strong></td>
                 <td data-i18n="feat.br.r3b.a">FreeType 직접 적용</td>
-                <td class="col-saeot" data-i18n="feat.br.r3b.b">QueueUserAPC 조기 주입 및 DirectWrite·GDI·GetGlyphOutline(Qt 100% 배율 0px 클리핑 방지 포함) 전면 적용</td>
+                <td class="col-saeot" data-i18n="feat.br.r3b.b">조기 APC 주입, DirectWrite·GDI·GetGlyphOutline(Qt 96 DPI 클리핑 방지)</td>
               </tr>
               <tr>
-                <td><strong data-i18n="feat.br.r4.k">Windows 기본 콘솔 (conhost.exe)</strong></td>
-                <td data-i18n="feat.br.r4.a">가시 창만 선별 적용</td>
-                <td class="col-saeot" data-i18n="feat.br.r4.b">가변 폰트 wght + 고정폭 셀 맞춤 풀컬러·ZWJ/피부색/키캡 합성 이모지 (헤드리스 ConPTY 미간섭)</td>
+                <td><strong data-i18n="feat.br.r4.k">Windows 콘솔 (conhost.exe)</strong></td>
+                <td data-i18n="feat.br.r4.a">가시 창만 선별</td>
+                <td class="col-saeot" data-i18n="feat.br.r4.b">가변 폰트 wght + 셀 맞춤 풀컬러·ZWJ·피부색·키캡 이모지 (ConPTY 제외)</td>
               </tr>
             </tbody>
           </table>
@@ -310,26 +310,26 @@
     <section class="section" id="macos-input">
       <div class="container">
         <div class="section-head">
-          <span class="badge badge-amber" style="margin-bottom: 10px;" data-i18n="feat.mac.badge">EXPERIMENTAL FEATURE · 실험적 기능</span>
-          <h2 data-i18n="feat.mac.title">macOS 키 입력 지원 (특수문자 94종 · CamelCase 서브워드 이동·삭제)</h2>
-          <p data-i18n="feat.mac.sub">Windows에서도 macOS의 Option(⌥) 특수문자 입력과 대소문자·기호 단위 커서 이동 및 Backspace/Delete 삭제를 그대로 쓸 수 있는 실험적 기능입니다. 두 기능 모두 기본값은 꺼짐이며, 비활성 상태이거나 안티치트·보호 게임이 실행되면 키보드 훅이 시스템에서 즉시 완전히 해제됩니다.</p>
+          <span class="badge badge-amber" style="margin-bottom: 10px;" data-i18n="feat.mac.badge">EXPERIMENTAL · 실험적 기능</span>
+          <h2 data-i18n="feat.mac.title">macOS 키 입력 지원 (특수문자 94종 · 서브워드 이동·삭제)</h2>
+          <p data-i18n="feat.mac.sub">Option(⌥) 특수문자 입력과 CamelCase·기호 단위 커서 이동/삭제를 제공합니다. 기본값은 꺼짐이며 비활성 또는 게임·안티치트 시 키보드 훅을 즉시 해제합니다.</p>
         </div>
 
         <div class="feat-grid">
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">⌥</div>
-            <h3 data-i18n="feat.mac.c1.t">94종 Option(⌥) 특수문자 · 데드키 1타 즉시 출력</h3>
-            <p data-i18n="feat.mac.c1.d">한/영 IME 상태와 무관하게 물리 키 위치 기준으로 94종 특수문자( · ∞ · ≠ · € · ™ 등)를 연속 입력합니다. 데드키 5종(`·e·u·i·n)은 2타 대기 없이 1타로 즉시 출력되며, 비활성화한 항목은 원본 트리거 키+문자로 유지됩니다.</p>
+            <h3 data-i18n="feat.mac.c1.t">94종 Option(⌥) 특수문자 · 데드키 1타</h3>
+            <p data-i18n="feat.mac.c1.d">IME 무관 물리 키 위치로 94종(·∞·≠·€·™)을 입력합니다. 데드키 5종(`·e·u·i·n)은 1타로 출력되며 비활성 항목은 원본 키를 유지합니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">⇄</div>
-            <h3 data-i18n="feat.mac.c2.t">CamelCase · 약어 · 기호 서브워드 이동 및 삭제</h3>
-            <p data-i18n="feat.mac.c2.d">트리거+←/→(Shift 선택) 이동과 트리거+Backspace/Delete 삭제로 <code>get|User|ID|_|v|2|.|cpp</code>·<code>XML|Http|Request</code> 경계 단위로 편집합니다. UIA 조회 불가 컨트롤은 Windows 기본 단어 이동·삭제(Ctrl+←/→/BS/Del) 폴백 또는 원본 입력 수용 중 선택할 수 있습니다.</p>
+            <h3 data-i18n="feat.mac.c2.t">CamelCase · 기호 서브워드 이동·삭제</h3>
+            <p data-i18n="feat.mac.c2.d">트리거+←/→(+Shift) 및 Backspace/Delete로 <code>get|User|ID</code>·<code>XML|Http</code> 경계를 편집합니다. UIA 불가 시 폴백 또는 원본 입력을 선택합니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">🛡</div>
-            <h3 data-i18n="feat.mac.c3.t">103/106키 자동 감지 · 예외 앱 · 안티치트 훅 해제</h3>
-            <p data-i18n="feat.mac.c3.d">한국어 103/106키 키보드는 오른쪽 한/영 키를 보존하기 위해 왼쪽 Alt를, 표준 키보드는 양쪽 Alt를 자동 선택합니다. 기능별 예외 앱 등록, 트레이 ON/OFF 토글, <code>saeot_cli macinput</code> 제어 및 안티치트·게임 실행 시 <code>WH_KEYBOARD_LL</code> 즉시 해제를 지원합니다.</p>
+            <h3 data-i18n="feat.mac.c3.t">트리거 키 · 예외 앱 · 안티치트 해제</h3>
+            <p data-i18n="feat.mac.c3.d">CapsLock·Alt·자동(한국어 103/106키 왼쪽 Alt) 선택, 예외 앱, 트레이 토글, <code>saeot_cli macinput</code> 및 게임 시 <code>WH_KEYBOARD_LL</code> 해제를 지원합니다.</p>
           </article>
         </div>
       </div>
@@ -340,8 +340,8 @@
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="feat.winui.eyebrow">WINDOWS 11 MODERN APPS (WINUI)</span>
-          <h2 data-i18n="feat.winui.title">Windows 11 최신 앱(WinUI) 지원 범위 한눈에 보기</h2>
-          <p data-i18n="feat.winui.sub">파일 탐색기·메모장·설정·최신 WinUI 3 앱에서 새옷이 어디까지 직접 글꼴을 바꾸고, 보안을 위해 어떤 앱은 건드리지 않는지 쉽게 정리했습니다.</p>
+          <h2 data-i18n="feat.winui.title">Windows 11 최신 앱(WinUI) 지원 범위</h2>
+          <p data-i18n="feat.winui.sub">앱 유형별 직접 적용 범위와 보안 보호 경계입니다.</p>
         </div>
 
         <div class="table-wrap">
@@ -349,35 +349,35 @@
             <thead>
               <tr>
                 <th data-i18n="feat.winui.h0">앱 종류</th>
-                <th data-i18n="feat.winui.h1">대표 앱 예시</th>
+                <th data-i18n="feat.winui.h1">예시</th>
                 <th class="col-saeot" data-i18n="feat.winui.h2">적용 방식</th>
-                <th data-i18n="feat.winui.h3">알아두면 좋은 점</th>
+                <th data-i18n="feat.winui.h3">참고</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td><strong data-i18n="feat.winui.r1.k">일반 WinUI 3 최신 앱</strong></td>
-                <td data-i18n="feat.winui.r1.a">Windows App SDK 기반 최신 데스크톱·스토어 앱</td>
-                <td class="col-saeot" data-i18n="feat.winui.r1.b">✓ macOS 글꼴 직접 적용</td>
-                <td data-i18n="feat.winui.r1.c">앱 내장 엔진(DWriteCore)까지 자동 감지해 색 번짐 없이 선명하게 렌더링</td>
+                <td><strong data-i18n="feat.winui.r1.k">일반 WinUI 3 앱</strong></td>
+                <td data-i18n="feat.winui.r1.a">Windows App SDK 데스크톱·스토어 앱</td>
+                <td class="col-saeot" data-i18n="feat.winui.r1.b">✓ FreeType 직접 적용</td>
+                <td data-i18n="feat.winui.r1.c">내장 DWriteCore·Direct2D 자동 후킹</td>
               </tr>
               <tr>
-                <td><strong data-i18n="feat.winui.r2.k">Windows 11 기본 최신 앱</strong></td>
-                <td data-i18n="feat.winui.r2.a">파일 탐색기 · 메모장 · Windows Terminal · 설정</td>
-                <td class="col-saeot" data-i18n="feat.winui.r2.b">✓ macOS 글꼴 직접 적용</td>
-                <td data-i18n="feat.winui.r2.c">설치 시 샌드박스 읽기 권한을 자동 설정해 별도 작업 없이 바로 동작</td>
+                <td><strong data-i18n="feat.winui.r2.k">Windows 11 기본 앱</strong></td>
+                <td data-i18n="feat.winui.r2.a">탐색기 · 메모장 · Windows Terminal · 설정</td>
+                <td class="col-saeot" data-i18n="feat.winui.r2.b">✓ FreeType 직접 적용</td>
+                <td data-i18n="feat.winui.r2.c">설치 시 AppContainer 권한 자동 설정</td>
               </tr>
               <tr>
-                <td><strong data-i18n="feat.winui.r3.k">보안 잠금 앱 · 앱 내 웹 화면</strong></td>
-                <td data-i18n="feat.winui.r3.a">Microsoft Store · 서명 잠금(CIG/PPL) 앱 · WebView2</td>
-                <td class="col-saeot" data-i18n="feat.winui.r3.b">🛡 Windows 공식 보정 적용</td>
-                <td data-i18n="feat.winui.r3.c">Windows 보안을 깨지 않고 감마·대비 보정(WebView2는 폰트 미러 포함)만 안전 적용</td>
+                <td><strong data-i18n="feat.winui.r3.k">서명 잠금 · WebView2</strong></td>
+                <td data-i18n="feat.winui.r3.a">Microsoft Store · CIG/PPL 앱 · WebView2</td>
+                <td class="col-saeot" data-i18n="feat.winui.r3.b">🛡 OS 공식 보정</td>
+                <td data-i18n="feat.winui.r3.c">보안 유지, 감마·대비 보정(WebView2는 폰트 미러 포함)</td>
               </tr>
               <tr>
                 <td><strong data-i18n="feat.winui.r4.k">시스템 핵심 화면</strong></td>
-                <td data-i18n="feat.winui.r4.a">잠금 화면 · 작업 관리자 · 화면 합성기(DWM)</td>
-                <td class="col-saeot" data-i18n="feat.winui.r4.b">— 안정성을 위해 제외</td>
-                <td data-i18n="feat.winui.r4.c">시스템 충돌을 막기 위해 의도적으로 기본 상태 유지</td>
+                <td data-i18n="feat.winui.r4.a">잠금 화면 · 작업 관리자 · DWM</td>
+                <td class="col-saeot" data-i18n="feat.winui.r4.b">— 안정성 제외</td>
+                <td data-i18n="feat.winui.r4.c">OS 안정성을 위해 기본 상태 유지</td>
               </tr>
             </tbody>
           </table>
@@ -386,18 +386,18 @@
         <div class="feat-grid" style="margin-top: 24px;">
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">↻</div>
-            <h3 data-i18n="feat.winui.t1.t">이미 켜 둔 앱은 한 번 껐다 켜 주세요</h3>
-            <p data-i18n="feat.winui.t1.d">새옷을 켜기 전부터 열려 있던 탐색기·메모장·WinUI 앱은 예전 글자 이미지를 기억(캐시)하고 있을 수 있습니다. 앱을 한 번 닫았다가 다시 열면 모든 글자에 깔끔하게 반영됩니다.</p>
+            <h3 data-i18n="feat.winui.t1.t">이미 열린 앱은 1회 재시작</h3>
+            <p data-i18n="feat.winui.t1.d">시작 전 열려 있던 WinUI 앱은 글자 캐시가 남아 있을 수 있으므로 한 번 닫았다가 다시 여세요.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">🔓</div>
-            <h3 data-i18n="feat.winui.t2.t">별도 설정 없이 샌드박스 권한 자동 처리</h3>
-            <p data-i18n="feat.winui.t2.d">설치 마법사가 Windows 앱 샌드박스(AppContainer) 읽기 권한을 자동으로 부여하므로 사용자가 권한을 직접 건드릴 필요가 없습니다.</p>
+            <h3 data-i18n="feat.winui.t2.t">샌드박스 권한 자동 처리</h3>
+            <p data-i18n="feat.winui.t2.d">설치기가 AppContainer 읽기·실행 권한을 자동 부여합니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">✓</div>
-            <h3 data-i18n="feat.winui.t3.t">특수 글자 안전 처리 · 전 PC 지원</h3>
-            <p data-i18n="feat.winui.t3.d">세로쓰기나 비스듬히 회전된 특수 글자는 깨지지 않도록 Windows 기본 방식으로 안전하게 넘겨 주며, Intel/AMD(x64·x86)와 ARM64 PC 모두 동일하게 지원합니다.</p>
+            <h3 data-i18n="feat.winui.t3.t">특수 텍스트 폴백 · 전 아키텍처</h3>
+            <p data-i18n="feat.winui.t3.d">세로쓰기·회전 텍스트는 기본 DirectWrite로 안전 처리되며 x64·x86·ARM64를 동일 지원합니다.</p>
           </article>
         </div>
       </div>

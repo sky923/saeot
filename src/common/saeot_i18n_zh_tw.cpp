@@ -910,6 +910,41 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["balloon.sysicons_saved.title"]    = L"saeot — 系統圖示";
     m["balloon.sysicons_saved.msg"]      = L"已套用捷徑箭頭與系統管理員盾牌重疊圖示設定。";
     m["balloon.sysicons_saved.msg_restarted"] = L"已清理圖示快取並重啟檔案總管，變更已立即生效。";
+
+    // Rendering & Compatibility Sub-Tabs (Exclusion List)
+    m["gui.rend.tab.rendering"]          = L"算繪";
+    m["gui.rend.tab.compat"]             = L"相容性";
+    m["gui.compat.title"]                = L"算繪例外清單";
+    m["gui.compat.desc"]                 = L"清單中已啟用的程式會略過 saeot 字型算繪。關閉左側開關可在保留項目的同時暫時恢復算繪。";
+    m["gui.compat.add_placeholder"]      = L"輸入執行檔名稱或路徑 (例如：app.exe)";
+    m["gui.compat.btn.browse"]           = L"瀏覽...";
+    m["gui.compat.btn.add"]              = L"新增";
+    m["gui.compat.btn.remove"]           = L"移除";
+    m["gui.compat.search_placeholder"]   = L"搜尋例外清單 (例如：exe 名稱或分類)...";
+    m["gui.compat.summary_fmt"]          = L"使用者例外 %zu 項 (已啟用 %zu 項) · 預設例外 %zu 項";
+    m["gui.compat.sec.user"]             = L"使用者自訂例外程式";
+    m["gui.compat.user_empty"]           = L"尚未新增使用者例外。請在上方輸入執行檔名稱 (.exe) 或瀏覽新增。";
+    m["gui.compat.sec.builtin"]          = L"預設相容性例外程式";
+    m["gui.compat.builtin_badge"]        = L"預設例外 · 不可編輯";
+    m["gui.compat.builtin_note"]         = L"為確保系統穩定、安全軟體與防作弊相容性，以下程式預設排除於 saeot 算繪之外。";
+    m["gui.compat.no_match"]             = L"找不到符合搜尋條件的例外程式。";
+    m["gui.compat.toggle_tip"]           = L"保留於清單中並切換此項目的例外啟用／停用狀態。";
+    m["gui.compat.state.active"]         = L"例外套用中";
+    m["gui.compat.state.inactive"]       = L"已停用";
+    m["gui.compat.locked_label"]         = L"不可編輯";
+    m["gui.compat.locked_tip"]           = L"為確保相容性與系統安全，此預設項目始終排除且不可編輯。";
+    m["gui.compat.cat.system"]           = L"OS 核心";
+    m["gui.compat.cat.security"]         = L"安全 · 防作弊";
+    m["gui.compat.cat.gpu"]              = L"GPU 背景服務";
+    m["gui.compat.cat.cli"]              = L"CLI · 背景程序";
+    m["gui.compat.cat.saeot"]            = L"saeot 內部";
+    m["gui.compat.msg.invalid"]          = L"請輸入有效的執行檔名稱 (例如：app.exe)。";
+    m["gui.compat.msg.already_builtin"]  = L"「%s」已包含在預設相容性例外清單中。";
+    m["gui.compat.msg.duplicate"]        = L"「%s」已於使用者例外清單中啟用。";
+    m["gui.compat.msg.added"]            = L"已將「%s」新增至算繪例外清單並套用。";
+    m["gui.compat.msg.removed"]          = L"已將「%s」自算繪例外清單移除。";
+    m["gui.compat.msg.enabled"]          = L"已啟用「%s」的算繪例外。";
+    m["gui.compat.msg.disabled"]         = L"已停用「%s」的算繪例外 (保留於清單中)。";
 }
 
 } // namespace saeot::i18n

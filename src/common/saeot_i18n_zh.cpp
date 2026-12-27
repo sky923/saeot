@@ -911,6 +911,41 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["balloon.sysicons_saved.title"]    = L"saeot — 系统图标";
     m["balloon.sysicons_saved.msg"]      = L"已应用快捷方式箭头与管理员盾牌角标设置。";
     m["balloon.sysicons_saved.msg_restarted"] = L"已清理图标缓存并重启资源管理器，更改已立即生效。";
+
+    // Rendering & Compatibility Sub-Tabs (Exclusion List)
+    m["gui.rend.tab.rendering"]          = L"渲染";
+    m["gui.rend.tab.compat"]             = L"兼容性";
+    m["gui.compat.title"]                = L"渲染例外列表";
+    m["gui.compat.desc"]                 = L"列表中已启用的程序将跳过 saeot 字体渲染。关闭左侧开关可在保留条目的同时暂时恢复渲染。";
+    m["gui.compat.add_placeholder"]      = L"输入可执行文件名或路径（例如：app.exe）";
+    m["gui.compat.btn.browse"]           = L"浏览...";
+    m["gui.compat.btn.add"]              = L"添加";
+    m["gui.compat.btn.remove"]           = L"移除";
+    m["gui.compat.search_placeholder"]   = L"搜索例外列表（例如：exe 名称或分类）...";
+    m["gui.compat.summary_fmt"]          = L"用户例外 %zu 项（已启用 %zu 项）· 默认例外 %zu 项";
+    m["gui.compat.sec.user"]             = L"用户自定义例外程序";
+    m["gui.compat.user_empty"]           = L"尚未添加用户例外。请在上方输入可执行文件名 (.exe) 或浏览添加。";
+    m["gui.compat.sec.builtin"]          = L"默认兼容性例外程序";
+    m["gui.compat.builtin_badge"]        = L"默认例外 · 不可编辑";
+    m["gui.compat.builtin_note"]         = L"为保障系统稳定、安全软件及反作弊兼容性，以下程序默认排除在 saeot 渲染之外。";
+    m["gui.compat.no_match"]             = L"没有符合搜索条件的例外程序。";
+    m["gui.compat.toggle_tip"]           = L"在列表中保留该条目并切换例外启用/停用状态。";
+    m["gui.compat.state.active"]         = L"例外生效中";
+    m["gui.compat.state.inactive"]       = L"已停用";
+    m["gui.compat.locked_label"]         = L"不可编辑";
+    m["gui.compat.locked_tip"]           = L"为保障兼容性与系统安全，此默认条目始终排除且不可编辑。";
+    m["gui.compat.cat.system"]           = L"系统核心";
+    m["gui.compat.cat.security"]         = L"安全 · 反作弊";
+    m["gui.compat.cat.gpu"]              = L"GPU 守护进程";
+    m["gui.compat.cat.cli"]              = L"CLI · 后台进程";
+    m["gui.compat.cat.saeot"]            = L"saeot 内部";
+    m["gui.compat.msg.invalid"]          = L"请输入有效的可执行文件名（例如：app.exe）。";
+    m["gui.compat.msg.already_builtin"]  = L"“%s”已包含在默认兼容性例外列表中。";
+    m["gui.compat.msg.duplicate"]        = L"“%s”已在用户例外列表中处于启用状态。";
+    m["gui.compat.msg.added"]            = L"已将“%s”添加到渲染例外列表并应用。";
+    m["gui.compat.msg.removed"]          = L"已将“%s”从渲染例外列表中移除。";
+    m["gui.compat.msg.enabled"]          = L"已启用“%s”的渲染例外。";
+    m["gui.compat.msg.disabled"]         = L"已停用“%s”的渲染例外（保留在列表中）。";
 }
 
 } // namespace saeot::i18n

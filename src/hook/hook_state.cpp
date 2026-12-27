@@ -135,6 +135,7 @@ void HookRuntimeState::TryReconnectSharedIfNeeded() noexcept {
 static bool IsGlobalActive(HookRuntimeState& s) noexcept {
     if (s.shuttingDown.load(std::memory_order_relaxed)) return false;
     if (!s.localEnabled.load(std::memory_order_relaxed)) return false;
+    if (s.userExcludedLive.load(std::memory_order_relaxed)) return false;
     if (s.processCircuitBroken.load(std::memory_order_relaxed)) return false;
 
     if (!s.shared.IsValid() && !s.standaloneEnabled.load(std::memory_order_relaxed)) {
@@ -168,11 +169,37 @@ LONG HookRuntimeState::GetCurrentGeneration() noexcept {
 void HookRuntimeState::SyncEngineConfig() noexcept {
     if (shared.IsValid()) {
         SaeotSharedControl* ctrl = shared.Get();
-        uint32_t gen = static_cast<uint32_t>(ctrl->generation);
+        LONG genSigned = ctrl->generation;
+        uint32_t gen = static_cast<uint32_t>(genSigned);
         uint32_t dispEpoch = static_cast<uint32_t>(ctrl->displayEpoch);
         if (dispEpoch != lastDisplayEpoch.load(std::memory_order_acquire)) {
             lastDisplayEpoch.store(dispEpoch, std::memory_order_release);
             GetGlobalEngine().ClearGlyphCache();
+        }
+        // Live user rendering-exclusion check on generation change (skips standalone test mode & self-tray):
+        // allows adding/toggling a user exclusion in the Compatibility tab to pause/resume rendering
+        // immediately even in already-running applications!
+        if (!isStandaloneMode.load(std::memory_order_relaxed) &&
+            !standaloneEnabled.load(std::memory_order_relaxed)) {
+            LONG prevGen = lastExclusionSyncGen.load(std::memory_order_acquire);
+            if (prevGen != genSigned &&
+                lastExclusionSyncGen.compare_exchange_strong(prevGen, genSigned, std::memory_order_acq_rel)) {
+                const std::wstring selfName = GetCurrentProcessNameLower();
+                if (!selfName.empty() && selfName != L"saeot_tray.exe") {
+                    SaeotConfig tmpCfg{};
+                    std::vector<std::wstring> activeExcl;
+                    if (LoadConfigFromIni(GetDefaultConfigPath(), tmpCfg, &activeExcl, nullptr)) {
+                        bool nowExcluded = false;
+                        for (const auto& ex : activeExcl) {
+                            if (selfName == ex) {
+                                nowExcluded = true;
+                                break;
+                            }
+                        }
+                        userExcludedLive.store(nowExcluded, std::memory_order_release);
+                    }
+                }
+            }
         }
         GetGlobalEngine().UpdateConfig(ctrl->config, gen);
     } else if (standaloneEnabled.load(std::memory_order_relaxed)) {

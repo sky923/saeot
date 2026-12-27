@@ -39,6 +39,7 @@
 #include "../src/service/process_monitor.h"
 
 #include <ft2build.h>
+#include <unordered_set>
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
 #include FT_MULTIPLE_MASTERS_H
@@ -12559,6 +12560,49 @@ static void TestSystemIconsAndRegressionFixes() {
             readTestVal(L"29", v29Restored) && v29Restored == L"C:\\CustomPreExisting\\arrow.ico,0" &&
             !readTestVal(L"77", v77Restored);
 
+        // First-time install defaults (Minimal Corner Arrow + Mini Monochrome Shield on all 4 sizes)
+        // must initialize cleanly once and never clobber existing saved settings!
+        const std::wstring firstIniPath = testDir + L"\\first_install_system_settings.ini";
+        DeleteFileW(firstIniPath.c_str());
+        const bool firstInitRan = InitializeFirstInstallSystemIconsIfNeeded(false, &firstIniPath);
+        SystemIconSettings firstLoaded{};
+        LoadSystemIconSettings(firstLoaded, &firstIniPath);
+        bool firstAllMinimal = firstInitRan;
+        for (size_t i = 0; i < kShellIconSizeTierCount; ++i) {
+            if (firstLoaded.shortcut.styles[i] != ShellOverlayStyle::Minimal ||
+                firstLoaded.shield.styles[i]   != ShellOverlayStyle::Minimal) {
+                firstAllMinimal = false;
+            }
+        }
+        // Mutate & verify second call does NOT overwrite existing settings
+        firstLoaded.shortcut.At(ShellIconSizeTier::Medium32) = ShellOverlayStyle::Hidden;
+        SaveSystemIconSettings(firstLoaded, &firstIniPath);
+        const bool secondInitSkipped = !InitializeFirstInstallSystemIconsIfNeeded(false, &firstIniPath);
+        SystemIconSettings preservedLoaded{};
+        LoadSystemIconSettings(preservedLoaded, &firstIniPath);
+        const bool firstInstallDefaultsOk =
+            firstAllMinimal && secondInitSkipped &&
+            preservedLoaded.shortcut.At(ShellIconSizeTier::Medium32) == ShellOverlayStyle::Hidden;
+        DeleteFileW(firstIniPath.c_str());
+
+        // Authentic Windows Default UAC Shield proportion check:
+        // imageres.dll,-78 must be stamped into the bottom-right corner (NOT a 90%-centered full-canvas shield!).
+        std::vector<uint8_t> stockShieldRgba;
+        RenderShellOverlayLayerRGBA(ShellOverlayKind::UacShield, ShellOverlayStyle::Default, 48, stockShieldRgba);
+        int sMinX = 48, sMinY = 48, sMaxX = -1, sMaxY = -1;
+        for (int y = 0; y < 48; ++y) {
+            for (int x = 0; x < 48; ++x) {
+                if (stockShieldRgba[(static_cast<size_t>(y) * 48u + static_cast<size_t>(x)) * 4u + 3u] > 16u) {
+                    sMinX = std::min(sMinX, x); sMinY = std::min(sMinY, y);
+                    sMaxX = std::max(sMaxX, x); sMaxY = std::max(sMaxY, y);
+                }
+            }
+        }
+        const int sBboxW = (sMaxX >= sMinX) ? (sMaxX - sMinX + 1) : 0;
+        const int sBboxH = (sMaxY >= sMinY) ? (sMaxY - sMinY + 1) : 0;
+        const bool stockShieldProportionOk =
+            (sMinX >= 22 && sMinY >= 22 && sBboxW >= 14 && sBboxW <= 24 && sBboxH >= 14 && sBboxH <= 24);
+
         RegDeleteTreeW(HKEY_CURRENT_USER, testSubKey.c_str());
         DeleteFileW(iniPath.c_str());
         DeleteFileW(backupPath.c_str());
@@ -12569,8 +12613,224 @@ static void TestSystemIconsAndRegressionFixes() {
 
         CHECK(tierMapOk && iniOk && hidTransparent && minOpaqueCount >= 40 &&
               prevValid && prevNonZero >= 1000 && regAppliedOk && icoDecodeOk &&
-              hiddenDownscaleZeroBlackOk && regRestoredOk,
-              "Shell Icon Overlays: 4-tier mapping, INI round-trip, 10-layer .ico LoadImageW decode, black-box-free Hidden downscale (Draw+GetIcon), WYSIWYG preview & clean backup/restore");
+              hiddenDownscaleZeroBlackOk && regRestoredOk &&
+              firstInstallDefaultsOk && stockShieldProportionOk,
+              "Shell Icon Overlays: 4-tier mapping, first-install Minimal defaults, authentic Default shield proportion, 10-layer .ico decode, black-box-free Hidden downscale & clean backup/restore");
+    }
+}
+
+void Test7ZipActCtxEarlyApcAndCompatExclusions() {
+    printf("\n[Test 17] 7-Zip Active-ActCtx Early-APC Crash Fix & Compatibility Exclusion List\n");
+
+    // Part A: UserExclusionEntry normalization, add/toggle(=1/=0)/remove INI persistence,
+    // preservation across SaveConfigToIni, and GetBuiltInExclusionEntries() catalog integrity.
+    {
+        const bool normOk =
+            NormalizeExclusionProcessName(L"  \"C:\\Program Files\\7-Zip\\7zFM.exe\"  ") == L"7zfm.exe" &&
+            NormalizeExclusionProcessName(L"FooBar.EXE") == L"foobar.exe" &&
+            NormalizeExclusionProcessName(L"bad=name.exe").empty() &&
+            NormalizeExclusionProcessName(L"wild*.exe").empty() &&
+            NormalizeExclusionProcessName(L"   ").empty();
+
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmpDir);
+        const std::wstring testIni = std::wstring(tmpDir) + L"saeot_test_compat_excl.ini";
+        DeleteFileW(testIni.c_str());
+
+        SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
+        SaeotGeneralSettings gen{};
+        SaveConfigToIni(testIni, cfg, {}, &gen);
+
+        std::vector<UserExclusionEntry> initial = {
+            { L"AlphaApp.exe", true },
+            { L"BetaApp.exe",  false },
+            { L"GammaApp.exe", true }
+        };
+        const bool saveOk = SaveUserExclusionEntries(testIni, initial);
+
+        std::vector<UserExclusionEntry> loadedAll;
+        const bool loadEntriesOk = LoadUserExclusionEntries(testIni, loadedAll);
+        std::vector<std::wstring> activeOnly;
+        SaeotConfig loadedCfg{};
+        const bool loadActiveOk = LoadConfigFromIni(testIni, loadedCfg, &activeOnly, nullptr);
+
+        auto hasActive = [&](const wchar_t* n) {
+            return std::find(activeOnly.begin(), activeOnly.end(), n) != activeOnly.end();
+        };
+        auto findEntry = [&](const std::vector<UserExclusionEntry>& vec, const wchar_t* n) -> const UserExclusionEntry* {
+            for (const auto& e : vec) {
+                if (e.processName == n) return &e;
+            }
+            return nullptr;
+        };
+
+        const auto* eA = findEntry(loadedAll, L"alphaapp.exe");
+        const auto* eB = findEntry(loadedAll, L"betaapp.exe");
+        const auto* eG = findEntry(loadedAll, L"gammaapp.exe");
+        const bool toggleSemanticsOk =
+            saveOk && loadEntriesOk && loadActiveOk &&
+            loadedAll.size() == 3u &&
+            eA && eA->enabled &&
+            eB && !eB->enabled &&
+            eG && eG->enabled &&
+            activeOnly.size() == 2u &&
+            hasActive(L"alphaapp.exe") && !hasActive(L"betaapp.exe") && hasActive(L"gammaapp.exe");
+
+        // Saving unrelated rendering settings via SaveConfigToIni MUST preserve disabled ("=0") entries!
+        cfg.gamma = 1.95f;
+        SaveConfigToIni(testIni, cfg, activeOnly, &gen);
+        std::vector<UserExclusionEntry> afterCfgSave;
+        LoadUserExclusionEntries(testIni, afterCfgSave);
+        const auto* eBAfter = findEntry(afterCfgSave, L"betaapp.exe");
+        const bool preservedDisabledOk = (afterCfgSave.size() == 3u && eBAfter && !eBAfter->enabled);
+
+        // Removing an item via SaveUserExclusionEntries MUST truly remove it from [ExcludeProcesses]!
+        std::vector<UserExclusionEntry> reduced = {
+            { L"betaapp.exe", false }
+        };
+        SaveUserExclusionEntries(testIni, reduced);
+        std::vector<UserExclusionEntry> afterRemove;
+        LoadUserExclusionEntries(testIni, afterRemove);
+        std::vector<std::wstring> activeAfterRemove;
+        LoadConfigFromIni(testIni, loadedCfg, &activeAfterRemove, nullptr);
+        const bool removeOk =
+            afterRemove.size() == 1u &&
+            afterRemove[0].processName == L"betaapp.exe" &&
+            !afterRemove[0].enabled &&
+            activeAfterRemove.empty();
+
+        DeleteFileW(testIni.c_str());
+
+        // Built-in compatibility exclusions catalog integrity
+        const auto& builtIns = GetBuiltInExclusionEntries();
+        bool catMask[5]{};
+        bool allMandatory = !builtIns.empty();
+        bool uniqueNames = true;
+        std::unordered_set<std::wstring> seenBuiltIn;
+        for (const auto& b : builtIns) {
+            if (!seenBuiltIn.insert(b.processName).second) uniqueNames = false;
+            if (!IsMandatoryExcludedProcess(b.processName)) allMandatory = false;
+            const uint32_t ci = static_cast<uint32_t>(b.category);
+            if (ci < 5u) catMask[ci] = true;
+        }
+        const bool builtInCatalogOk =
+            builtIns.size() >= 60u && allMandatory && uniqueNames &&
+            catMask[0] && catMask[1] && catMask[2] && catMask[3] && catMask[4];
+
+        CHECK(normOk && toggleSemanticsOk && preservedDisabledOk && removeOk && builtInCatalogOk,
+              "Compatibility exclusion list: normalization, add/toggle(=1/=0)/remove INI round-trip & read-only built-in catalog");
+    }
+
+    // Part B: 7-Zip crash root-cause regression — CreateProcessW early-APC injection while caller
+    // thread holds a REAL non-NULL WinSxS ActivationContext MUST isolate ActCtx via ActivateActCtx(NULL)
+    // so the child process NEVER receives the parent's heap ActivationContext pointer (0xC0000005)!
+    {
+        std::wstring dllName =
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        std::wstring dllPath = GetExecutableDirectory() + L"\\" + dllName;
+        HMODULE hHook = LoadLibraryW(dllPath.c_str());
+        using FnInit = BOOL(WINAPI*)(BOOL);
+        using FnShut = void(WINAPI*)();
+        using FnSetAct = void(WINAPI*)(BOOL);
+        auto pInit   = hHook ? reinterpret_cast<FnInit>(GetProcAddress(hHook, "SaeotHookInit")) : nullptr;
+        auto pShut   = hHook ? reinterpret_cast<FnShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
+        auto pSetAct = hHook ? reinterpret_cast<FnSetAct>(GetProcAddress(hHook, "SaeotSetStandaloneActive")) : nullptr;
+
+        bool actCtxChildOk = false;
+        bool parentActCtxPreserved = false;
+        DWORD childExit = 0xDEADu;
+
+        if (pInit && pShut && pSetAct && pInit(TRUE)) {
+            pSetAct(TRUE);
+
+            wchar_t selfExe[MAX_PATH]{};
+            GetModuleFileNameW(nullptr, selfExe, MAX_PATH);
+            wchar_t tmpDir[MAX_PATH]{};
+            GetTempPathW(MAX_PATH, tmpDir);
+            const std::wstring manifestPath = std::wstring(tmpDir) + L"saeot_test_actctx_apc.manifest";
+            const std::wstring guiProbe     = std::wstring(tmpDir) + L"saeot_actctx_gui_probe.exe";
+            DeleteFileW(manifestPath.c_str());
+            DeleteFileW(guiProbe.c_str());
+
+            {
+                std::ofstream mf(manifestPath, std::ios::binary);
+                mf << "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n"
+                   << "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\r\n"
+                   << "  <dependency><dependentAssembly>\r\n"
+                   << "    <assemblyIdentity type=\"win32\" name=\"Microsoft.Windows.Common-Controls\" "
+                   << "version=\"6.0.0.0\" processorArchitecture=\"*\" publicKeyToken=\"6595b64144ccf1df\" language=\"*\"/>\r\n"
+                   << "  </dependentAssembly></dependency>\r\n"
+                   << "</assembly>\r\n";
+            }
+
+            // Build a GUI-subsystem copy of saeot_tests.exe so Hook_CreateProcessW triggers early APC injection!
+            bool patched = false;
+            if (CopyFileW(selfExe, guiProbe.c_str(), FALSE)) {
+                HANDLE hf = CreateFileW(guiProbe.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+                if (hf != INVALID_HANDLE_VALUE) {
+                    IMAGE_DOS_HEADER dos{}; DWORD rd = 0;
+                    if (ReadFile(hf, &dos, sizeof(dos), &rd, nullptr) && dos.e_magic == IMAGE_DOS_SIGNATURE) {
+                        LARGE_INTEGER off{};
+                        off.QuadPart = dos.e_lfanew + static_cast<LONGLONG>(sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER));
+                        WORD optMagic = 0;
+                        if (SetFilePointerEx(hf, off, nullptr, FILE_BEGIN) &&
+                            ReadFile(hf, &optMagic, sizeof(optMagic), &rd, nullptr)) {
+                            const LONGLONG subOff = (optMagic == IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+                                ? static_cast<LONGLONG>(offsetof(IMAGE_OPTIONAL_HEADER64, Subsystem))
+                                : static_cast<LONGLONG>(offsetof(IMAGE_OPTIONAL_HEADER32, Subsystem));
+                            off.QuadPart = dos.e_lfanew + static_cast<LONGLONG>(sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER)) + subOff;
+                            WORD guiSub = IMAGE_SUBSYSTEM_WINDOWS_GUI; DWORD wr = 0;
+                            patched = SetFilePointerEx(hf, off, nullptr, FILE_BEGIN) &&
+                                      WriteFile(hf, &guiSub, sizeof(guiSub), &wr, nullptr) && wr == sizeof(guiSub);
+                        }
+                    }
+                    CloseHandle(hf);
+                }
+            }
+
+            ACTCTXW actCtx{};
+            actCtx.cbSize = sizeof(actCtx);
+            actCtx.lpSource = manifestPath.c_str();
+            HANDLE hAct = CreateActCtxW(&actCtx);
+            ULONG_PTR cookie = 0;
+            if (patched && hAct != INVALID_HANDLE_VALUE && ActivateActCtx(hAct, &cookie)) {
+                STARTUPINFOW si{ sizeof(si) };
+                PROCESS_INFORMATION pi{};
+                std::wstring cmd = L"\"" + guiProbe + L"\" --check-early-hook";
+                if (CreateProcessW(guiProbe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+                    WaitForSingleObject(pi.hProcess, 5000);
+                    GetExitCodeProcess(pi.hProcess, &childExit);
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                    actCtxChildOk = (childExit == 42u);
+                }
+                HANDLE hAfter = nullptr;
+                if (GetCurrentActCtx(&hAfter)) {
+                    parentActCtxPreserved = (hAfter == hAct);
+                    if (hAfter) ReleaseActCtx(hAfter);
+                }
+                DeactivateActCtx(0, cookie);
+            }
+            if (hAct != INVALID_HANDLE_VALUE) ReleaseActCtx(hAct);
+            DeleteFileW(guiProbe.c_str());
+            DeleteFileW(manifestPath.c_str());
+
+            pShut();
+        }
+        if (hHook) FreeLibrary(hHook);
+
+        if (!actCtxChildOk || !parentActCtxPreserved) {
+            printf("  [DBG] Active-ActCtx child probe: childExit=0x%lX parentPreserved=%d\n",
+                   childExit, parentActCtxPreserved ? 1 : 0);
+        }
+        CHECK(actCtxChildOk && parentActCtxPreserved,
+              "CreateProcessW early APC under active WinSxS ActivationContext injects cleanly with zero 0xC0000005 crash (7-Zip fix)");
     }
 }
 
@@ -12833,6 +13093,7 @@ int main(int argc, char** argv) {
     TestColorEmojiAndSymbolsEverywhereUnderFontSub();
     TestMacOSKeyboardInputAndSubwordNav();
     TestSystemIconsAndRegressionFixes();
+    Test7ZipActCtxEarlyApcAndCompatExclusions();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

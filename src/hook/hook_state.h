@@ -14,6 +14,8 @@ struct HookRuntimeState {
     std::atomic<bool> initialized{false};
     std::atomic<bool> shuttingDown{false};
     std::atomic<bool> localEnabled{true};        // Per-process live toggle (used by saeot_tray self-rendering option)
+    std::atomic<bool> isStandaloneMode{false};   // True when initialized via SaeotHookInit(TRUE) (automated tests)
+    std::atomic<bool> userExcludedLive{false};   // Live per-process user exclusion updated on config generation change
     std::atomic<bool> processCircuitBroken{false};
     std::atomic<uint32_t> faultCount{0};
     std::atomic<bool> standaloneEnabled{false}; // Used in unit tests without service
@@ -27,6 +29,7 @@ struct HookRuntimeState {
     std::atomic<ULONGLONG> lastSharedRetryTick{0};
     std::atomic<bool> registeredInShared{false};
     std::atomic<uint32_t> lastDisplayEpoch{0};
+    std::atomic<LONG> lastExclusionSyncGen{-1};
 
     bool IsGdiActive() noexcept;
     bool IsDWriteActive() noexcept;

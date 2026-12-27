@@ -876,12 +876,9 @@ int CALLBACK EnumFontCatalogProc(
 
 void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
     using FnDWriteCreateFactory = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
-    HMODULE hDw = GetModuleHandleW(L"dwrite.dll");
-    bool loadedHere = false;
-    if (!hDw) {
-        hDw = LoadLibraryW(L"dwrite.dll");
-        loadedHere = (hDw != nullptr);
-    }
+    // Always acquire an explicit per-call module reference via LoadLibraryW so another thread
+    // can never FreeLibrary(dwrite.dll) out from under us mid-enumeration!
+    HMODULE hDw = LoadLibraryW(L"dwrite.dll");
     if (!hDw) return;
 
     auto pCreate = reinterpret_cast<FnDWriteCreateFactory>(GetProcAddress(hDw, "DWriteCreateFactory"));
@@ -1040,9 +1037,7 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
             unk->Release();
         }
     }
-    if (loadedHere) {
-        FreeLibrary(hDw);
-    }
+    FreeLibrary(hDw);
 }
 
 // Builds the installed font catalog strictly OUTSIDE g_catalogMutex with a thread-local

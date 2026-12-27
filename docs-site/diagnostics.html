@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>호환성 · 진단 — 새옷 (saeot)</title>
-  <meta name="description" content="새옷(saeot)의 분리형 JSONL 진단 로깅(saeot_diag.jsonl / saeot_errors.jsonl), 오류 코드 쉬운 해설 및 커널 샌드박스 보호 정책." />
+  <meta name="description" content="분리형 JSONL 진단 로그(saeot_diag.jsonl / saeot_errors.jsonl), 오류 코드 해설, 커널 샌드박스 보호 정책." />
   <script>
     (function () {
       try {
@@ -54,10 +54,10 @@
       <div class="container">
         <div class="page-hero-top">
           <span class="badge badge-green">COMPATIBILITY &amp; DIAGNOSTICS</span>
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.6.0</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.7.1</span>
         </div>
-        <h1 data-i18n="diag.hero.t">모든 프로그램 안정화를 향한 호환성 진단 체계</h1>
-        <p data-i18n="diag.hero.d">건드리면 안 되는 필수 OS·보안 프로세스를 제외한 모든 Windows 프로그램에서 안정적으로 동작하도록 구조화 진단 로깅과 실시간 알림을 내장했습니다.</p>
+        <h1 data-i18n="diag.hero.t">호환성 진단 및 보호 체계</h1>
+        <p data-i18n="diag.hero.d">필수 OS·보안 프로세스를 제외하고 구조화 진단 로그와 실시간 알림으로 안정성을 확보합니다.</p>
       </div>
     </section>
 
@@ -66,29 +66,29 @@
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="diag.split.eyebrow">DUAL-FILE JSONL LOGGING</span>
-          <h2 data-i18n="diag.split.title">전체 시도 로그와 오류 전용 로그를 깔끔하게 분리</h2>
-          <p data-i18n="diag.split.sub">일반 동작 이력과 실제 문제가 발생한 항목을 별도 파일로 나누어, 사용자와 개발자 모두 원인만 즉시 확인할 수 있습니다.</p>
+          <h2 data-i18n="diag.split.title">추적 로그와 오류 로그 분리</h2>
+          <p data-i18n="diag.split.sub">일반 이력과 실제 오류를 별도 파일로 분리해 원인을 빠르게 파악합니다.</p>
         </div>
 
         <div class="diag-split-grid">
           <article class="diag-card">
             <span class="badge badge-green" data-i18n="diag.f1.b">전체 추적 로그 (선택 · 기본 꺼짐)</span>
-            <h3 data-i18n="diag.f1.t">렌더링 · 주입 시도 전체 기록</h3>
-            <p data-i18n="diag.f1.d">기본값은 비활성화(디스크 I/O 최소화)이며, 환경설정 패널에서 켠 경우에만 서비스 시작·주입 시도·정상 로드 이력을 시간순 JSONL로 기록합니다.</p>
+            <h3 data-i18n="diag.f1.t">주입 · 렌더링 전체 이력</h3>
+            <p data-i18n="diag.f1.d">기본 비활성화이며 설정에서 켠 경우에만 서비스·주입·로드 이력을 JSONL로 기록합니다.</p>
             <div class="path-chip">%ProgramData%\saeot\logs\saeot_diag.jsonl</div>
           </article>
 
           <article class="diag-card is-error">
-            <span class="badge badge-amber" data-i18n="diag.f2.b">오류 전용 로그 (기본 켜짐 · 항상 활성)</span>
-            <h3 data-i18n="diag.f2.t">경고 · 오류 · 예외만 별도 분리</h3>
-            <p data-i18n="diag.f2.d">WARN · ERROR · FAULT가 발생한 경우에만 별도 파일에 분리 기록하고, 공유 메모리 IPC(v2)로 설정 창과 트레이에 즉시 알립니다.</p>
+            <span class="badge badge-amber" data-i18n="diag.f2.b">오류 전용 로그 (기본 켜짐)</span>
+            <h3 data-i18n="diag.f2.t">WARN · ERROR · FAULT 전용</h3>
+            <p data-i18n="diag.f2.d">문제 발생 시에만 별도 기록하고 IPC v2로 설정 창과 트레이에 즉시 알립니다.</p>
             <div class="path-chip">%ProgramData%\saeot\logs\saeot_errors.jsonl</div>
           </article>
         </div>
 
         <div class="code-shell" style="margin-top: 22px;">
           <div class="code-head">
-            <span>Structured JSONL Sample — saeot_errors.jsonl (pretty-printed for readability)</span>
+            <span>Structured JSONL Sample — saeot_errors.jsonl</span>
             <button class="copy-btn" type="button" data-copy-target="codeJsonl" data-i18n="dl.copy">복사</button>
           </div>
           <pre><code id="codeJsonl">{
@@ -117,25 +117,25 @@
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="diag.ex.eyebrow">PLAIN-LANGUAGE ERROR INSPECTOR</span>
-          <h2 data-i18n="diag.ex.title">어려운 OS 오류 코드도 설정 창에서 쉽게 이해</h2>
-          <p data-i18n="diag.ex.sub">설정 창의 [진단 로그...] 전용 창이 Win32 · HRESULT · SEH 코드를 쉬운 문장과 권장 조치로 풀이해 보여 줍니다.</p>
+          <h2 data-i18n="diag.ex.title">OS 오류 코드 쉬운 해설</h2>
+          <p data-i18n="diag.ex.sub">설정 창 [진단 로그...]가 Win32·HRESULT·SEH 코드를 원인과 조치로 풀이합니다.</p>
         </div>
 
         <div class="feat-grid">
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">!</div>
             <h3 data-i18n="diag.ex.1.t">SEH 0xC0000005 (ACCESS_VIOLATION)</h3>
-            <p data-i18n="diag.ex.1.d">유효하지 않은 메모리 접근을 SEH 서킷 브레이커가 즉시 가로채 앱 강제 종료를 막고 해당 프로세스만 Windows 기본 폰트로 자동 전환합니다.</p>
+            <p data-i18n="diag.ex.1.d">SEH 서킷 브레이커가 앱 종료를 차단하고 해당 프로세스만 Windows 기본 폰트로 전환합니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">◈</div>
             <h3 data-i18n="diag.ex.2.t">HRESULT 0x88985004 (DWRITE_E_FILEACCESS)</h3>
-            <p data-i18n="diag.ex.2.d">DirectWrite 폰트 파일 접근 권한(AppContainer/LPAC ACL 등) 제한 원인을 안내하고 EBDT 미러·권한 복구 조치를 제시합니다.</p>
+            <p data-i18n="diag.ex.2.d">AppContainer/LPAC 폰트 접근 제한 원인과 ACL·미러 복구 조치를 안내합니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">🔒</div>
             <h3 data-i18n="diag.ex.3.t">Win32 5 (ACCESS_DENIED)</h3>
-            <p data-i18n="diag.ex.3.d">고권한 앱·보안 보호 프로세스(PPL/안티치트) 또는 종료 중인 프로세스로 인한 접근 거부를 정확히 구분해 설명합니다.</p>
+            <p data-i18n="diag.ex.3.d">고권한 앱, PPL·안티치트 보호 프로세스, 종료 중인 프로세스 여부를 구분해 설명합니다.</p>
           </article>
         </div>
       </div>
@@ -146,24 +146,24 @@
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="diag.sb.eyebrow">KERNEL SANDBOX &amp; PRIVACY</span>
-          <h2 data-i18n="diag.sb.title">건드리지 않아야 할 프로세스는 커널 수준에서 안전 보호</h2>
+          <h2 data-i18n="diag.sb.title">커널 샌드박스 존중 및 로컬 보호</h2>
         </div>
 
         <div class="feat-grid">
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">🛡</div>
-            <h3 data-i18n="diag.sb.1.t">CIG · Win32kLockdown · PPL · 커널 안티치트 자동 감지</h3>
-            <p data-i18n="diag.sb.1.d">MicrosoftSignedOnly(Chrome/Edge), DisallowWin32kSystemCalls(Firefox), PPL 및 ObRegisterCallbacks 커널 안티치트/EDR 핸들 보호 프로세스는 원격 메모리에 접근하지 않고 자동 건너뜁니다.</p>
+            <h3 data-i18n="diag.sb.1.t">CIG · Win32kLockdown · PPL · 안티치트 감지</h3>
+            <p data-i18n="diag.sb.1.d">MicrosoftSignedOnly, DisallowWin32kSystemCalls, PPL, ObRegisterCallbacks 보호 프로세스는 건너뜁니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">⌘</div>
-            <h3 data-i18n="diag.sb.2.t">외부 자동 전송 없음 (100% 로컬)</h3>
-            <p data-i18n="diag.sb.2.d">모든 진단 로그는 사용자 PC 로컬 폴더에만 저장되며 외부 서버로 전송되지 않습니다. 언제든 설정 창 [진단 로그...]에서 초기화할 수 있습니다.</p>
+            <h3 data-i18n="diag.sb.2.t">외부 전송 없음 (100% 로컬)</h3>
+            <p data-i18n="diag.sb.2.d">로그는 로컬에만 저장되며 설정 [진단 로그...]에서 언제든 초기화할 수 있습니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">✓</div>
-            <h3 data-i18n="diag.sb.3.t">GetLastError() 전역 무결성 보존</h3>
-            <p data-i18n="diag.sb.3.d">TLS/로더 훅 전역에 LastErrorGuard를 적용해 SystemSettings.exe 같은 OS·UWP 앱의 에러 코드 폴백 분기를 100% 보존합니다.</p>
+            <h3 data-i18n="diag.sb.3.t">GetLastError() 무결성 보존</h3>
+            <p data-i18n="diag.sb.3.d">LastErrorGuard로 OS·UWP 앱의 에러 코드 폴백 분기를 보존합니다.</p>
           </article>
         </div>
       </div>

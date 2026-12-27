@@ -979,6 +979,41 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.sysicons_saved.title"]    = L"새옷 (saeot) — 시스템 아이콘";
     m["balloon.sysicons_saved.msg"]      = L"바로가기 화살표·관리자 방패 아이콘 설정을 적용했습니다.";
     m["balloon.sysicons_saved.msg_restarted"] = L"아이콘 캐시를 정리하고 탐색기를 다시 시작해 즉시 반영했습니다.";
+
+    // Rendering & Compatibility Sub-Tabs (Exclusion List)
+    m["gui.rend.tab.rendering"]          = L"렌더링";
+    m["gui.rend.tab.compat"]             = L"호환성";
+    m["gui.compat.title"]                = L"렌더링 예외 리스트";
+    m["gui.compat.desc"]                 = L"목록에 활성화된 프로그램에는 새옷의 폰트 렌더링을 적용하지 않습니다. 왼쪽 토글을 끄면 목록에 유지한 채 일시적으로 렌더링을 다시 적용할 수 있습니다.";
+    m["gui.compat.add_placeholder"]      = L"실행 파일명 또는 경로 입력 (예: app.exe)";
+    m["gui.compat.btn.browse"]           = L"찾아보기...";
+    m["gui.compat.btn.add"]              = L"추가";
+    m["gui.compat.btn.remove"]           = L"제거";
+    m["gui.compat.search_placeholder"]   = L"예외 목록 검색 (예: exe 이름 또는 분류)...";
+    m["gui.compat.summary_fmt"]          = L"사용자 예외 %zu개 (활성 %zu개) · 기본 예외 %zu개";
+    m["gui.compat.sec.user"]             = L"사용자 지정 예외 프로그램";
+    m["gui.compat.user_empty"]           = L"추가된 사용자 예외가 없습니다. 위 입력란에 실행 파일명(.exe)을 입력하거나 찾아보기로 추가하세요.";
+    m["gui.compat.sec.builtin"]          = L"기본 호환성 예외 프로그램";
+    m["gui.compat.builtin_badge"]        = L"기본 예외 · 편집 불가";
+    m["gui.compat.builtin_note"]         = L"시스템 안정성과 게임·보안 호환성을 위해 기본적으로 새옷 렌더링에서 제외되는 프로그램 목록입니다.";
+    m["gui.compat.no_match"]             = L"검색어와 일치하는 예외 프로그램이 없습니다.";
+    m["gui.compat.toggle_tip"]           = L"목록에 유지하면서 예외 적용을 활성화하거나 비활성화합니다.";
+    m["gui.compat.state.active"]         = L"예외 적용 중";
+    m["gui.compat.state.inactive"]       = L"비활성";
+    m["gui.compat.locked_label"]         = L"편집 불가";
+    m["gui.compat.locked_tip"]           = L"호환성과 시스템 보호를 위해 항상 제외되는 기본 항목입니다.";
+    m["gui.compat.cat.system"]           = L"OS 핵심";
+    m["gui.compat.cat.security"]         = L"보안 · 안티치트";
+    m["gui.compat.cat.gpu"]              = L"GPU 데몬";
+    m["gui.compat.cat.cli"]              = L"CLI · 백그라운드";
+    m["gui.compat.cat.saeot"]            = L"새옷 내부";
+    m["gui.compat.msg.invalid"]          = L"유효한 실행 파일명(예: app.exe)을 입력하세요.";
+    m["gui.compat.msg.already_builtin"]  = L"'%s'은(는) 이미 기본 호환성 예외 목록에 포함되어 있습니다.";
+    m["gui.compat.msg.duplicate"]        = L"'%s'은(는) 이미 사용자 예외 목록에 활성화되어 있습니다.";
+    m["gui.compat.msg.added"]            = L"'%s'을(를) 렌더링 예외 목록에 추가하고 적용했습니다.";
+    m["gui.compat.msg.removed"]          = L"'%s'을(를) 렌더링 예외 목록에서 제거했습니다.";
+    m["gui.compat.msg.enabled"]          = L"'%s'의 렌더링 예외를 활성화했습니다.";
+    m["gui.compat.msg.disabled"]         = L"'%s'의 렌더링 예외를 비활성화했습니다 (목록 유지).";
 }
 
 void PopulateBuiltInEnglish(StringMap& m) {
@@ -1887,6 +1922,41 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.sysicons_saved.title"]    = L"saeot — System Icons";
     m["balloon.sysicons_saved.msg"]      = L"Applied Shortcut Arrow & UAC Shield overlay settings.";
     m["balloon.sysicons_saved.msg_restarted"] = L"Purged icon cache and restarted Explorer — changes are now active.";
+
+    // Rendering & Compatibility Sub-Tabs (Exclusion List)
+    m["gui.rend.tab.rendering"]          = L"Rendering";
+    m["gui.rend.tab.compat"]             = L"Compatibility";
+    m["gui.compat.title"]                = L"Rendering Exclusion List";
+    m["gui.compat.desc"]                 = L"Programs enabled in this list skip saeot font rendering. Turn off the left toggle to keep an entry in the list while temporarily re-enabling rendering.";
+    m["gui.compat.add_placeholder"]      = L"Enter executable name or path (e.g. app.exe)";
+    m["gui.compat.btn.browse"]           = L"Browse...";
+    m["gui.compat.btn.add"]              = L"Add";
+    m["gui.compat.btn.remove"]           = L"Remove";
+    m["gui.compat.search_placeholder"]   = L"Search exclusion list (e.g. .exe name or category)...";
+    m["gui.compat.summary_fmt"]          = L"User: %zu (%zu active) · Built-in: %zu";
+    m["gui.compat.sec.user"]             = L"User Rendering Exclusions";
+    m["gui.compat.user_empty"]           = L"No user exclusions yet. Enter an executable name (.exe) above or browse to add one.";
+    m["gui.compat.sec.builtin"]          = L"Built-In Compatibility Exclusions";
+    m["gui.compat.builtin_badge"]        = L"Default · Read-Only";
+    m["gui.compat.builtin_note"]         = L"Automatically excluded from saeot rendering to protect OS stability, security software, and anti-cheat compatibility.";
+    m["gui.compat.no_match"]             = L"No excluded programs match your search.";
+    m["gui.compat.toggle_tip"]           = L"Enable or disable exclusion while keeping this entry in the list.";
+    m["gui.compat.state.active"]         = L"Excluded";
+    m["gui.compat.state.inactive"]       = L"Inactive";
+    m["gui.compat.locked_label"]         = L"Read-Only";
+    m["gui.compat.locked_tip"]           = L"Built-in compatibility exclusion; always active and cannot be edited.";
+    m["gui.compat.cat.system"]           = L"OS Core";
+    m["gui.compat.cat.security"]         = L"Security · Anti-Cheat";
+    m["gui.compat.cat.gpu"]              = L"GPU Daemon";
+    m["gui.compat.cat.cli"]              = L"CLI · Background";
+    m["gui.compat.cat.saeot"]            = L"saeot Internal";
+    m["gui.compat.msg.invalid"]          = L"Enter a valid executable name (e.g. app.exe).";
+    m["gui.compat.msg.already_builtin"]  = L"'%s' is already in the built-in compatibility exclusion list.";
+    m["gui.compat.msg.duplicate"]        = L"'%s' is already active in your exclusion list.";
+    m["gui.compat.msg.added"]            = L"Added '%s' to the rendering exclusion list and applied.";
+    m["gui.compat.msg.removed"]          = L"Removed '%s' from the rendering exclusion list.";
+    m["gui.compat.msg.enabled"]          = L"Enabled rendering exclusion for '%s'.";
+    m["gui.compat.msg.disabled"]         = L"Disabled rendering exclusion for '%s' (kept in list).";
 }
 
 bool LoadLanguageFileLocked(const std::wstring& filePath) {

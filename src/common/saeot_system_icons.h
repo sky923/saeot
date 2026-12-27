@@ -105,6 +105,16 @@ struct SystemIconSettings {
     bool operator!=(const SystemIconSettings& o) const noexcept { return !(*this == o); }
 };
 
+// Default overlay preset applied on first-time saeot installation:
+//   - Shortcut Arrow Overlay: Minimal Corner Arrow across all 4 icon size tiers
+//   - UAC Admin Shield Overlay: Mini Monochrome Shield across all 4 icon size tiers
+inline SystemIconSettings MakeFirstInstallSystemIconSettings() noexcept {
+    SystemIconSettings s{};
+    s.shortcut.SetAll(ShellOverlayStyle::Minimal);
+    s.shield.SetAll(ShellOverlayStyle::Minimal);
+    return s;
+}
+
 struct ShellIconApplyResult {
     bool shortcutChanged    = false;
     bool shieldChanged      = false;
@@ -139,8 +149,13 @@ bool ParseShellIconSizeTierToken(const std::wstring& token, ShellIconSizeTier& o
 // Persistence (%ProgramData%\saeot\system_settings.ini + user mirror).
 std::wstring GetDefaultSystemSettingsPath();
 std::wstring GetSystemIconsDirectory();
+bool HasSavedSystemIconSettings(const std::wstring* overridePath = nullptr);
 bool LoadSystemIconSettings(SystemIconSettings& outSettings, const std::wstring* overridePath = nullptr);
 bool SaveSystemIconSettings(const SystemIconSettings& settings, const std::wstring* overridePath = nullptr);
+
+// Initializes first-time installation defaults (Minimal Corner Arrow + Mini Monochrome Shield on all tiers)
+// strictly when no saved system_settings.ini exists yet. Never overwrites existing user settings on upgrade.
+bool InitializeFirstInstallSystemIconsIfNeeded(bool applyToRegistry, const std::wstring* overridePath = nullptr);
 
 // Procedural 4x4 anti-aliased RGBA overlay layer renderer (top-down RGBA, sizePx * sizePx * 4 bytes).
 // Used by BOTH the .ico generator and the live WinUI 3 preview for exact 1:1 WYSIWYG parity.

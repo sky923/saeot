@@ -986,6 +986,20 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         }
         if (GridMacInputChromeTabs()) GridMacInputChromeTabs().Margin({ 4, 6, 4, 0 });
         if (MacInputConnectedPageFrame()) MacInputConnectedPageFrame().Padding({ 12, 14, 12, 14 });
+        if (GridRenderingChromeTabs()) GridRenderingChromeTabs().Margin({ 4, 6, 4, 0 });
+        if (RenderingConnectedPageFrame()) RenderingConnectedPageFrame().Padding({ 12, 14, 12, 14 });
+        if (ColCompatAddRight() && PanelCompatAddBtns()) {
+            ColCompatAddRight().Width(zeroLen);
+            GridCompatAddRow().ColumnSpacing(0);
+            Grid::SetRow(PanelCompatAddBtns(), 1);
+            Grid::SetColumn(PanelCompatAddBtns(), 0);
+        }
+        if (ColCompatFilterRight() && LblCompatCountSummary()) {
+            ColCompatFilterRight().Width(zeroLen);
+            GridCompatFilterRow().ColumnSpacing(0);
+            Grid::SetRow(LblCompatCountSummary(), 1);
+            Grid::SetColumn(LblCompatCountSummary(), 0);
+        }
     } else {
         HeroColRight().Width(autoLen);
         Grid::SetRow(BtnHeroUpdateShortcut(), 0);
@@ -1080,6 +1094,20 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         }
         if (GridMacInputChromeTabs()) GridMacInputChromeTabs().Margin({ 8, 8, 8, 0 });
         if (MacInputConnectedPageFrame()) MacInputConnectedPageFrame().Padding({ 18, 16, 18, 18 });
+        if (GridRenderingChromeTabs()) GridRenderingChromeTabs().Margin({ 8, 8, 8, 0 });
+        if (RenderingConnectedPageFrame()) RenderingConnectedPageFrame().Padding({ 18, 16, 18, 18 });
+        if (ColCompatAddRight() && PanelCompatAddBtns()) {
+            ColCompatAddRight().Width(autoLen);
+            GridCompatAddRow().ColumnSpacing(8);
+            Grid::SetRow(PanelCompatAddBtns(), 0);
+            Grid::SetColumn(PanelCompatAddBtns(), 1);
+        }
+        if (ColCompatFilterRight() && LblCompatCountSummary()) {
+            ColCompatFilterRight().Width(autoLen);
+            GridCompatFilterRow().ColumnSpacing(12);
+            Grid::SetRow(LblCompatCountSummary(), 0);
+            Grid::SetColumn(LblCompatCountSummary(), 1);
+        }
     }
 
     // Stack persistent font picker action buttons when compact OR when cards are displayed side-by-side in 2/3-col wide grids
@@ -1477,8 +1505,16 @@ void MainWindow::SelectPage(UiNavPage page) {
             LblRenderingRestartNotice().Foreground(infoTb.title);
             if (IconRenderingRestartNotice()) IconRenderingRestartNotice().Foreground(infoTb.title);
         }
-        UpdateOpticalTuningLockUi();
-        RefreshLivePreviewBitmap(false);
+        UpdateRenderingTabChrome();
+        if (m_renderingActiveTab == 0) {
+            UpdateOpticalTuningLockUi();
+            RefreshLivePreviewBitmap(false);
+        } else {
+            ReloadUserExclusionsFromDisk(false);
+            SyncCompatExclusionsFromBackend(false);
+            EnsureCompatBuiltInListBuilt(false);
+            ApplyCompatSearchFilter();
+        }
     } else if (page == UiNavPage::FontSubstitution) {
         ToneBrushes infoTb = GetToneBrushes(L"Blue", Backend().uiDarkMode);
         if (FontSubRestartNotice() && LblFontSubRestartNotice()) {
@@ -1642,7 +1678,15 @@ void MainWindow::ApplyTheme(bool isDark) {
         }
     }
     UpdateOpticalTuningLockUi();
+    UpdateRenderingTabChrome();
     UpdateDiagSplitterVisual();
+    if (m_currentPage == UiNavPage::Rendering && m_renderingActiveTab == 1) {
+        RebuildCompatUserList();
+        EnsureCompatBuiltInListBuilt(true);
+        ApplyCompatSearchFilter();
+    } else if (m_compatBuiltInBuilt) {
+        m_compatBuiltInBuilt = false;
+    }
     if (m_currentPage == UiNavPage::FontSubstitution) {
         UpdateFontSubTabChrome();
         UpdateFontSubRebootBanner();
@@ -1706,7 +1750,34 @@ void MainWindow::RefreshLocalization() {
     NavItemGeneral().Content  (box_value(W2H(i18n::Tr("gui.nav.general"))));
     UpdateNavPaneFooterAndBadges();
 
-    // Page 1 labels
+    // Page 1 labels (Rendering | Compatibility sub-tabs)
+    if (LblRendTabMain())   LblRendTabMain().Text  (W2H(i18n::Tr("gui.rend.tab.rendering")));
+    if (LblRendTabCompat()) LblRendTabCompat().Text(W2H(i18n::Tr("gui.rend.tab.compat")));
+    if (LblCompatTitle())   LblCompatTitle().Text  (W2H(i18n::Tr("gui.compat.title")));
+    if (LblCompatDesc())    LblCompatDesc().Text   (W2H(i18n::Tr("gui.compat.desc")));
+    if (TxtCompatAddProc()) TxtCompatAddProc().PlaceholderText(W2H(i18n::Tr("gui.compat.add_placeholder")));
+    if (BtnCompatBrowseExe()) SetButtonLabel(BtnCompatBrowseExe(), i18n::Tr("gui.compat.btn.browse"));
+    if (BtnCompatAdd())     SetButtonLabel(BtnCompatAdd(), i18n::Tr("gui.compat.btn.add"));
+    if (TxtCompatSearch())  TxtCompatSearch().PlaceholderText(W2H(i18n::Tr("gui.compat.search_placeholder")));
+    if (LblCompatUserSectionHdr())    LblCompatUserSectionHdr().Text   (W2H(i18n::Tr("gui.compat.sec.user")));
+    if (LblCompatUserEmpty())         LblCompatUserEmpty().Text        (W2H(i18n::Tr("gui.compat.user_empty")));
+    if (LblCompatBuiltInSectionHdr()) LblCompatBuiltInSectionHdr().Text(W2H(i18n::Tr("gui.compat.sec.builtin")));
+    if (LblCompatBuiltInReadOnly())   LblCompatBuiltInReadOnly().Text  (W2H(i18n::Tr("gui.compat.builtin_badge")));
+    if (LblCompatBuiltInNote())       LblCompatBuiltInNote().Text      (W2H(i18n::Tr("gui.compat.builtin_note")));
+    if (LblCompatNoSearchMatch())     LblCompatNoSearchMatch().Text    (W2H(i18n::Tr("gui.compat.no_match")));
+    if (m_compatBuiltInBuilt) {
+        m_compatBuiltInBuilt = false;
+        if (m_currentPage == UiNavPage::Rendering && m_renderingActiveTab == 1) {
+            EnsureCompatBuiltInListBuilt(true);
+            RebuildCompatUserList();
+            ApplyCompatSearchFilter();
+        }
+    } else if (m_currentPage == UiNavPage::Rendering && m_renderingActiveTab == 1) {
+        RebuildCompatUserList();
+        ApplyCompatSearchFilter();
+    }
+    UpdateCompatSummaryAndBadge();
+
     LblPreviewHeading().Text  (W2H(i18n::Tr("gui.sec.preview")));
     LblSectionRendering().Text(W2H(i18n::Tr("gui.sec.rendering")));
     LblSectionTuning().Text   (W2H(i18n::Tr("gui.sec.tuning")));
@@ -2176,6 +2247,7 @@ void MainWindow::RefreshLocalization() {
     m_syncingUi = false;
 
     SyncControlsFromEditingConfig();
+    SyncCompatExclusionsFromBackend(false);
     SyncFontSubFromBackend(false);
     SyncMacInputFromBackend(false);
     SyncCachedUpdateFromBackend();
@@ -2207,6 +2279,7 @@ void MainWindow::RefreshLocalization() {
 void MainWindow::RefreshFromBackend() {
     Title(W2H(BuildMainWindowTitle()));
     SyncControlsFromEditingConfig();
+    SyncCompatExclusionsFromBackend(false);
     SyncFontSubFromBackend(false);
     SyncMacInputFromBackend(false);
     SyncSystemIconsFromBackend(false);
@@ -9156,6 +9229,613 @@ void MainWindow::OnSysApplyRestartExpClick(IInspectable const&, RoutedEventArgs 
 
 void MainWindow::OnSysResetDefaultClick(IInspectable const&, RoutedEventArgs const&) {
     ExecuteSystemIconsApply(/*restartExplorer=*/false, /*resetToDefault=*/true);
+}
+
+// ============================================================================
+// Rendering / Compatibility Sub-Tabs & Rendering Exclusion List Manager
+// ============================================================================
+
+static std::wstring BuiltInExclusionCategoryText(BuiltInExclusionCategory cat) {
+    switch (cat) {
+        case BuiltInExclusionCategory::SystemCore:           return i18n::Tr("gui.compat.cat.system");
+        case BuiltInExclusionCategory::SecurityAndAntiCheat: return i18n::Tr("gui.compat.cat.security");
+        case BuiltInExclusionCategory::GpuDaemon:            return i18n::Tr("gui.compat.cat.gpu");
+        case BuiltInExclusionCategory::CliAndBackground:     return i18n::Tr("gui.compat.cat.cli");
+        case BuiltInExclusionCategory::SaeotInternal:        return i18n::Tr("gui.compat.cat.saeot");
+        default:                                             return i18n::Tr("gui.compat.cat.system");
+    }
+}
+
+static const wchar_t* BuiltInExclusionCategoryTone(BuiltInExclusionCategory cat) noexcept {
+    switch (cat) {
+        case BuiltInExclusionCategory::SecurityAndAntiCheat: return L"Amber";
+        case BuiltInExclusionCategory::GpuDaemon:            return L"Blue";
+        case BuiltInExclusionCategory::SaeotInternal:        return L"Emerald";
+        default:                                             return L"Slate";
+    }
+}
+
+static std::wstring ToLowerCompat(std::wstring s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) {
+        return static_cast<wchar_t>(std::towlower(c));
+    });
+    return s;
+}
+
+void MainWindow::SelectRenderingSubTab(int tabIdx) {
+    DismissAllOpenDropdowns();
+    m_renderingActiveTab = (tabIdx == 1) ? 1 : 0;
+    if (PanelRendMainTab())   PanelRendMainTab().Visibility  (m_renderingActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
+    if (PanelRendCompatTab()) PanelRendCompatTab().Visibility(m_renderingActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+    if (BottomActionBar())    BottomActionBar().Visibility   (m_renderingActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
+    UpdateRenderingTabChrome();
+    if (m_renderingActiveTab == 0) {
+        RefreshLivePreviewBitmap(false);
+    } else {
+        ReloadUserExclusionsFromDisk(false);
+        SyncCompatExclusionsFromBackend(false);
+        EnsureCompatBuiltInListBuilt(false);
+        ApplyCompatSearchFilter();
+    }
+}
+
+void MainWindow::UpdateRenderingTabChrome() {
+    const bool dark = Backend().uiDarkMode;
+    const ToneBrushes blueTb  = GetToneBrushes(L"Blue", dark);
+    const ToneBrushes amberTb = GetToneBrushes(L"Amber", dark);
+    const ToneBrushes slateTb = GetToneBrushes(L"Slate", dark);
+    const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
+    const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
+    const SolidColorBrush stripBg       = dark ? MakeBrush(24, 26, 31)     : MakeBrush(230, 236, 244);
+    const SolidColorBrush hoverBg       = dark ? MakeBrush(32, 35, 42)     : MakeBrush(240, 244, 250);
+    const SolidColorBrush activeFg      = dark ? MakeBrush(248, 250, 252)  : MakeBrush(15, 23, 42);
+    const SolidColorBrush hoverFg       = dark ? MakeBrush(226, 232, 240)  : MakeBrush(51, 65, 85);
+    const SolidColorBrush mutedFg       = dark ? MakeBrush(148, 163, 184)  : MakeBrush(100, 116, 139);
+    const SolidColorBrush sepBrush      = dark ? MakeBrush(58, 62, 71)     : MakeBrush(203, 213, 225);
+    const SolidColorBrush transparentBr = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
+
+    if (RenderingTabStripBg()) {
+        RenderingTabStripBg().Background(stripBg);
+        RenderingTabStripBg().BorderBrush(pageBorder);
+    }
+    if (RenderingTabStripHairline()) {
+        RenderingTabStripHairline().Background(pageBorder);
+    }
+    if (RenderingConnectedPageFrame()) {
+        RenderingConnectedPageFrame().Background(pageBg);
+        RenderingConnectedPageFrame().BorderBrush(pageBorder);
+    }
+
+    auto styleTab = [&](Border const& tab, Border const& accent, FontIcon const& icon,
+                        TextBlock const& lbl, int idx, const ToneBrushes& tone) {
+        if (!tab) return;
+        const bool active  = (m_renderingActiveTab == idx);
+        const bool hovered = (!active && m_renderingHoveredTab == idx);
+        if (active) {
+            tab.Background(pageBg);
+            tab.BorderBrush(pageBorder);
+            tab.CornerRadius({ 9, 9, 0, 0 });
+            tab.Margin({ 0, 0, 0, 0 });
+            Canvas::SetZIndex(tab, 3);
+            if (accent) {
+                accent.Background(tone.dot);
+                accent.Opacity(1.0);
+            }
+            if (icon) icon.Foreground(tone.title);
+            if (lbl) {
+                lbl.Foreground(activeFg);
+                lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+            }
+        } else {
+            tab.Background(hovered ? hoverBg : transparentBr);
+            tab.BorderBrush(transparentBr);
+            tab.CornerRadius({ 8, 8, 0, 0 });
+            tab.Margin({ 2, 3, 2, 1 });
+            Canvas::SetZIndex(tab, 0);
+            if (accent) {
+                accent.Background(transparentBr);
+                accent.Opacity(0.0);
+            }
+            if (icon) icon.Foreground(hovered ? hoverFg : mutedFg);
+            if (lbl) {
+                lbl.Foreground(hovered ? hoverFg : mutedFg);
+                lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
+            }
+        }
+    };
+
+    styleTab(TabRendMain(),   AccentTabRendMain(),   IconTabRendMain(),   LblRendTabMain(),   0, blueTb);
+    styleTab(TabRendCompat(), AccentTabRendCompat(), IconTabRendCompat(), LblRendTabCompat(), 1, amberTb);
+
+    if (SepRendTab01()) {
+        SepRendTab01().Background(sepBrush);
+        SepRendTab01().Opacity(0.0); // Two tabs: one of them is always active
+    }
+    if (BadgeRendCompatCount() && LblRendCompatCount()) {
+        BadgeRendCompatCount().Background(amberTb.bg);
+        BadgeRendCompatCount().BorderBrush(amberTb.border);
+        LblRendCompatCount().Foreground(amberTb.title);
+    }
+    if (BadgeCompatBuiltInReadOnly() && LblCompatBuiltInReadOnly()) {
+        BadgeCompatBuiltInReadOnly().Background(slateTb.bg);
+        BadgeCompatBuiltInReadOnly().BorderBrush(slateTb.border);
+        LblCompatBuiltInReadOnly().Foreground(slateTb.title);
+    }
+}
+
+void MainWindow::OnRendTabMainClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_renderingActiveTab != 0) SelectRenderingSubTab(0);
+}
+
+void MainWindow::OnRendTabCompatClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_renderingActiveTab != 1) SelectRenderingSubTab(1);
+}
+
+void MainWindow::OnRendTabBorderTapped(IInspectable const& sender, TappedRoutedEventArgs const& e) {
+    if (e.Handled()) return;
+    if (auto b = sender.try_as<FrameworkElement>()) {
+        if (auto tag = b.Tag().try_as<hstring>()) {
+            SelectRenderingSubTab(_wtoi(tag->c_str()));
+        }
+    }
+}
+
+void MainWindow::OnRendTabPointerEntered(IInspectable const& sender, PointerRoutedEventArgs const&) {
+    if (auto b = sender.try_as<FrameworkElement>()) {
+        if (auto tag = b.Tag().try_as<hstring>()) {
+            const int idx = _wtoi(tag->c_str());
+            if (m_renderingHoveredTab != idx) {
+                m_renderingHoveredTab = idx;
+                UpdateRenderingTabChrome();
+            }
+        }
+    }
+}
+
+void MainWindow::OnRendTabPointerExited(IInspectable const& sender, PointerRoutedEventArgs const&) {
+    if (auto b = sender.try_as<FrameworkElement>()) {
+        if (auto tag = b.Tag().try_as<hstring>()) {
+            if (m_renderingHoveredTab == _wtoi(tag->c_str())) {
+                m_renderingHoveredTab = -1;
+                UpdateRenderingTabChrome();
+            }
+        }
+    }
+}
+
+void MainWindow::SyncCompatExclusionsFromBackend(bool forceRebuild) {
+    const uint64_t rev = Backend().exclusionsRevision;
+    if (!forceRebuild && rev == m_compatSyncedRev) {
+        return;
+    }
+    m_compatSyncedRev = rev;
+    m_compatUserEntries = Backend().userExclusionEntries;
+    UpdateCompatSummaryAndBadge();
+    if (m_currentPage == UiNavPage::Rendering && m_renderingActiveTab == 1) {
+        RebuildCompatUserList();
+        ApplyCompatSearchFilter();
+    }
+}
+
+void MainWindow::UpdateCompatSummaryAndBadge() {
+    size_t activeUserCount = 0;
+    for (const auto& e : m_compatUserEntries) {
+        if (e.enabled) ++activeUserCount;
+    }
+    const size_t totalUser = m_compatUserEntries.size();
+    const size_t totalBuiltIn = GetBuiltInExclusionEntries().size();
+
+    if (BadgeRendCompatCount() && LblRendCompatCount()) {
+        if (activeUserCount > 0) {
+            LblRendCompatCount().Text(W2H(std::to_wstring(activeUserCount)));
+            BadgeRendCompatCount().Visibility(Visibility::Visible);
+        } else {
+            BadgeRendCompatCount().Visibility(Visibility::Collapsed);
+        }
+    }
+    if (LblCompatCountSummary()) {
+        LblCompatCountSummary().Text(W2H(i18n::TrFmt(
+            "gui.compat.summary_fmt", totalUser, activeUserCount, totalBuiltIn)));
+    }
+}
+
+void MainWindow::ShowCompatFeedback(const std::wstring& msg, const wchar_t* tone) {
+    if (!BorderCompatFeedback() || !LblCompatFeedback()) return;
+    if (msg.empty()) {
+        BorderCompatFeedback().Visibility(Visibility::Collapsed);
+        return;
+    }
+    const ToneBrushes tb = GetToneBrushes(tone ? tone : L"Blue", Backend().uiDarkMode);
+    BorderCompatFeedback().Background(tb.bg);
+    BorderCompatFeedback().BorderBrush(tb.border);
+    LblCompatFeedback().Foreground(tb.title);
+    LblCompatFeedback().Text(W2H(msg));
+    BorderCompatFeedback().Visibility(Visibility::Visible);
+}
+
+void MainWindow::RebuildCompatUserList() {
+    if (!PanelCompatUserList()) return;
+    PanelCompatUserList().Children().Clear();
+
+    const bool dark = Backend().uiDarkMode;
+    const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
+    const ToneBrushes slateTb   = GetToneBrushes(L"Slate", dark);
+    const SolidColorBrush rowBg      = dark ? MakeBrush(42, 45, 52)    : MakeBrush(255, 255, 255);
+    const SolidColorBrush rowOffBg   = dark ? MakeBrush(32, 34, 40)    : MakeBrush(245, 247, 250);
+    const SolidColorBrush rowBorder  = dark ? MakeBrush(62, 66, 76)    : MakeBrush(226, 232, 240);
+    const SolidColorBrush fgActive   = dark ? MakeBrush(244, 246, 250) : MakeBrush(15, 23, 42);
+    const SolidColorBrush fgMuted    = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
+
+    const std::wstring query = TxtCompatSearch()
+        ? ToLowerCompat(std::wstring(TxtCompatSearch().Text().c_str()))
+        : std::wstring{};
+
+    size_t visibleUserRows = 0;
+    for (size_t i = 0; i < m_compatUserEntries.size(); ++i) {
+        const auto& entry = m_compatUserEntries[i];
+        if (!query.empty() && entry.processName.find(query) == std::wstring::npos) {
+            continue;
+        }
+        ++visibleUserRows;
+
+        Border row;
+        row.CornerRadius({ 7, 7, 7, 7 });
+        row.Padding({ 10, 7, 10, 7 });
+        row.BorderThickness({ 1, 1, 1, 1 });
+        row.Background(entry.enabled ? rowBg : rowOffBg);
+        row.BorderBrush(rowBorder);
+
+        Grid g;
+        g.ColumnSpacing(10);
+        ColumnDefinition c0, c1, c2;
+        c0.Width(GridLength{ 1.0, GridUnitType::Auto });
+        c1.Width(GridLength{ 1.0, GridUnitType::Star });
+        c2.Width(GridLength{ 1.0, GridUnitType::Auto });
+        g.ColumnDefinitions().Append(c0);
+        g.ColumnDefinitions().Append(c1);
+        g.ColumnDefinitions().Append(c2);
+
+        // Far left: Enable/Disable ToggleSwitch (keeps item in list while toggling exclusion!)
+        ToggleSwitch ts;
+        ts.IsOn(entry.enabled);
+        ts.MinWidth(0);
+        ts.Padding({ 0, 0, 0, 0 });
+        ts.OnContent(box_value(hstring(L"")));
+        ts.OffContent(box_value(hstring(L"")));
+        ts.VerticalAlignment(VerticalAlignment::Center);
+        ToolTipService::SetToolTip(ts, box_value(W2H(i18n::Tr("gui.compat.toggle_tip"))));
+        const std::wstring procCopy = entry.processName;
+        ts.Toggled([this, procCopy](IInspectable const& s, RoutedEventArgs const&) {
+            if (m_syncingUi) return;
+            auto sw = s.try_as<ToggleSwitch>();
+            if (!sw) return;
+            const bool newVal = sw.IsOn();
+            bool changed = false;
+            for (auto& item : m_compatUserEntries) {
+                if (item.processName == procCopy) {
+                    if (item.enabled != newVal) {
+                        item.enabled = newVal;
+                        changed = true;
+                    }
+                    break;
+                }
+            }
+            if (changed) {
+                ActionSaveUserExclusions(m_compatUserEntries);
+                m_compatSyncedRev = Backend().exclusionsRevision;
+                UpdateCompatSummaryAndBadge();
+                RebuildCompatUserList();
+                ApplyCompatSearchFilter();
+                ShowCompatFeedback(
+                    i18n::TrFmt(newVal ? "gui.compat.msg.enabled" : "gui.compat.msg.disabled", procCopy.c_str()),
+                    newVal ? L"Emerald" : L"Slate");
+            }
+        });
+        Grid::SetColumn(ts, 0);
+        g.Children().Append(ts);
+
+        // Center: Process name + Active/Inactive status badge
+        winrt::SaeotWinUI::WrapPanel mid;
+        mid.HorizontalSpacing(8);
+        mid.VerticalSpacing(4);
+        mid.VerticalAlignment(VerticalAlignment::Center);
+
+        TextBlock tbName;
+        tbName.Text(W2H(entry.processName));
+        tbName.FontFamily(winrt::Microsoft::UI::Xaml::Media::FontFamily(L"Consolas"));
+        tbName.FontSize(13);
+        tbName.FontWeight(entry.enabled ? winrt::Windows::UI::Text::FontWeights::SemiBold()
+                                        : winrt::Windows::UI::Text::FontWeights::Normal());
+        tbName.Foreground(entry.enabled ? fgActive : fgMuted);
+        tbName.VerticalAlignment(VerticalAlignment::Center);
+        tbName.TextTrimming(TextTrimming::CharacterEllipsis);
+        mid.Children().Append(tbName);
+
+        Border statusPill;
+        statusPill.CornerRadius({ 5, 5, 5, 5 });
+        statusPill.Padding({ 7, 2, 7, 2 });
+        statusPill.BorderThickness({ 1, 1, 1, 1 });
+        const ToneBrushes& stTb = entry.enabled ? emeraldTb : slateTb;
+        statusPill.Background(stTb.bg);
+        statusPill.BorderBrush(stTb.border);
+        statusPill.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock tbSt;
+        tbSt.Text(W2H(i18n::Tr(entry.enabled ? "gui.compat.state.active" : "gui.compat.state.inactive")));
+        tbSt.FontSize(10.5);
+        tbSt.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        tbSt.Foreground(stTb.title);
+        statusPill.Child(tbSt);
+        mid.Children().Append(statusPill);
+
+        Grid::SetColumn(mid, 1);
+        g.Children().Append(mid);
+
+        // Far right: Remove button
+        Button btnRem;
+        btnRem.Content(box_value(W2H(i18n::Tr("gui.compat.btn.remove"))));
+        btnRem.Padding({ 11, 4, 11, 4 });
+        btnRem.MinHeight(28);
+        btnRem.FontSize(12);
+        btnRem.VerticalAlignment(VerticalAlignment::Center);
+        btnRem.Click([this, procCopy](IInspectable const&, RoutedEventArgs const&) {
+            auto it = std::remove_if(m_compatUserEntries.begin(), m_compatUserEntries.end(),
+                [&](const UserExclusionEntry& e) { return e.processName == procCopy; });
+            if (it != m_compatUserEntries.end()) {
+                m_compatUserEntries.erase(it, m_compatUserEntries.end());
+                ActionSaveUserExclusions(m_compatUserEntries);
+                m_compatSyncedRev = Backend().exclusionsRevision;
+                UpdateCompatSummaryAndBadge();
+                RebuildCompatUserList();
+                ApplyCompatSearchFilter();
+                ShowCompatFeedback(
+                    i18n::TrFmt("gui.compat.msg.removed", procCopy.c_str()),
+                    L"Slate");
+            }
+        });
+        Grid::SetColumn(btnRem, 2);
+        g.Children().Append(btnRem);
+
+        row.Child(g);
+        PanelCompatUserList().Children().Append(row);
+    }
+
+    if (BorderCompatUserEmpty()) {
+        const bool showEmpty = m_compatUserEntries.empty();
+        BorderCompatUserEmpty().Visibility(showEmpty ? Visibility::Visible : Visibility::Collapsed);
+    }
+    if (PanelCompatUserList()) {
+        PanelCompatUserList().Visibility(visibleUserRows > 0 ? Visibility::Visible : Visibility::Collapsed);
+    }
+}
+
+void MainWindow::EnsureCompatBuiltInListBuilt(bool forceRebuild) {
+    if (!PanelCompatBuiltInList()) return;
+    if (m_compatBuiltInBuilt && !forceRebuild) return;
+
+    PanelCompatBuiltInList().Children().Clear();
+    m_compatBuiltInRows.clear();
+
+    const bool dark = Backend().uiDarkMode;
+    const SolidColorBrush rowBg      = dark ? MakeBrush(34, 36, 42)    : MakeBrush(248, 250, 252);
+    const SolidColorBrush rowBorder  = dark ? MakeBrush(54, 58, 68)    : MakeBrush(226, 232, 240);
+    const SolidColorBrush fgName     = dark ? MakeBrush(214, 222, 235) : MakeBrush(51, 65, 85);
+    const SolidColorBrush fgMuted    = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
+    const std::wstring lockedLabel   = i18n::Tr("gui.compat.locked_label");
+    const std::wstring lockedTip     = i18n::Tr("gui.compat.locked_tip");
+
+    const auto& catalog = GetBuiltInExclusionEntries();
+    m_compatBuiltInRows.reserve(catalog.size());
+
+    for (const auto& entry : catalog) {
+        const std::wstring catText = BuiltInExclusionCategoryText(entry.category);
+        const ToneBrushes catTb = GetToneBrushes(BuiltInExclusionCategoryTone(entry.category), dark);
+
+        Border row;
+        row.CornerRadius({ 7, 7, 7, 7 });
+        row.Padding({ 10, 6, 10, 6 });
+        row.BorderThickness({ 1, 1, 1, 1 });
+        row.Background(rowBg);
+        row.BorderBrush(rowBorder);
+
+        Grid g;
+        g.ColumnSpacing(10);
+        ColumnDefinition c0, c1, c2;
+        c0.Width(GridLength{ 1.0, GridUnitType::Auto });
+        c1.Width(GridLength{ 1.0, GridUnitType::Star });
+        c2.Width(GridLength{ 1.0, GridUnitType::Auto });
+        g.ColumnDefinitions().Append(c0);
+        g.ColumnDefinitions().Append(c1);
+        g.ColumnDefinitions().Append(c2);
+
+        // Far left: Non-editable locked-ON toggle switch
+        ToggleSwitch ts;
+        ts.IsOn(true);
+        ts.IsEnabled(false);
+        ts.MinWidth(0);
+        ts.Padding({ 0, 0, 0, 0 });
+        ts.OnContent(box_value(hstring(L"")));
+        ts.OffContent(box_value(hstring(L"")));
+        ts.Opacity(0.65);
+        ts.VerticalAlignment(VerticalAlignment::Center);
+        ToolTipService::SetToolTip(ts, box_value(W2H(lockedTip)));
+        Grid::SetColumn(ts, 0);
+        g.Children().Append(ts);
+
+        // Center: Process name + Category pill
+        winrt::SaeotWinUI::WrapPanel mid;
+        mid.HorizontalSpacing(8);
+        mid.VerticalSpacing(4);
+        mid.VerticalAlignment(VerticalAlignment::Center);
+
+        TextBlock tbName;
+        tbName.Text(W2H(entry.processName));
+        tbName.FontFamily(winrt::Microsoft::UI::Xaml::Media::FontFamily(L"Consolas"));
+        tbName.FontSize(12.5);
+        tbName.Foreground(fgName);
+        tbName.VerticalAlignment(VerticalAlignment::Center);
+        tbName.TextTrimming(TextTrimming::CharacterEllipsis);
+        mid.Children().Append(tbName);
+
+        Border catPill;
+        catPill.CornerRadius({ 5, 5, 5, 5 });
+        catPill.Padding({ 6, 1, 6, 1 });
+        catPill.BorderThickness({ 1, 1, 1, 1 });
+        catPill.Background(catTb.bg);
+        catPill.BorderBrush(catTb.border);
+        catPill.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock tbCat;
+        tbCat.Text(W2H(catText));
+        tbCat.FontSize(10.5);
+        tbCat.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        tbCat.Foreground(catTb.title);
+        catPill.Child(tbCat);
+        mid.Children().Append(catPill);
+
+        Grid::SetColumn(mid, 1);
+        g.Children().Append(mid);
+
+        // Far right: Locked / Read-Only badge (non-editable, no remove button)
+        StackPanel rightLock;
+        rightLock.Orientation(Orientation::Horizontal);
+        rightLock.Spacing(5);
+        rightLock.VerticalAlignment(VerticalAlignment::Center);
+        ToolTipService::SetToolTip(rightLock, box_value(W2H(lockedTip)));
+
+        FontIcon lockIcon;
+        lockIcon.Glyph(L"\uE72E");
+        lockIcon.FontSize(11);
+        lockIcon.Foreground(fgMuted);
+        lockIcon.VerticalAlignment(VerticalAlignment::Center);
+        rightLock.Children().Append(lockIcon);
+
+        TextBlock tbLock;
+        tbLock.Text(W2H(lockedLabel));
+        tbLock.FontSize(11);
+        tbLock.Foreground(fgMuted);
+        tbLock.VerticalAlignment(VerticalAlignment::Center);
+        rightLock.Children().Append(tbLock);
+
+        Grid::SetColumn(rightLock, 2);
+        g.Children().Append(rightLock);
+
+        row.Child(g);
+        PanelCompatBuiltInList().Children().Append(row);
+        m_compatBuiltInRows.push_back({ row, entry.processName, ToLowerCompat(catText) });
+    }
+
+    m_compatBuiltInBuilt = true;
+}
+
+void MainWindow::ApplyCompatSearchFilter() {
+    const std::wstring query = TxtCompatSearch()
+        ? ToLowerCompat(std::wstring(TxtCompatSearch().Text().c_str()))
+        : std::wstring{};
+
+    size_t builtInMatches = 0;
+    for (auto& r : m_compatBuiltInRows) {
+        const bool match = query.empty() ||
+            r.procLower.find(query) != std::wstring::npos ||
+            r.catLower.find(query) != std::wstring::npos;
+        if (r.row) {
+            r.row.Visibility(match ? Visibility::Visible : Visibility::Collapsed);
+        }
+        if (match) ++builtInMatches;
+    }
+
+    size_t userMatches = 0;
+    for (const auto& e : m_compatUserEntries) {
+        if (query.empty() || e.processName.find(query) != std::wstring::npos) {
+            ++userMatches;
+        }
+    }
+
+    if (LblCompatNoSearchMatch()) {
+        const bool emptySearch = !query.empty() && userMatches == 0 && builtInMatches == 0;
+        LblCompatNoSearchMatch().Visibility(emptySearch ? Visibility::Visible : Visibility::Collapsed);
+    }
+}
+
+void MainWindow::AddCompatExclusionFromInput() {
+    if (!TxtCompatAddProc()) return;
+    const std::wstring raw(TxtCompatAddProc().Text().c_str());
+    const std::wstring norm = NormalizeExclusionProcessName(raw);
+    if (norm.empty()) {
+        ShowCompatFeedback(i18n::Tr("gui.compat.msg.invalid"), L"Amber");
+        return;
+    }
+
+    if (IsMandatoryExcludedProcess(norm)) {
+        ShowCompatFeedback(i18n::TrFmt("gui.compat.msg.already_builtin", norm.c_str()), L"Amber");
+        return;
+    }
+
+    for (auto& item : m_compatUserEntries) {
+        if (item.processName == norm) {
+            if (!item.enabled) {
+                item.enabled = true;
+                ActionSaveUserExclusions(m_compatUserEntries);
+                m_compatSyncedRev = Backend().exclusionsRevision;
+                UpdateCompatSummaryAndBadge();
+                RebuildCompatUserList();
+                ApplyCompatSearchFilter();
+                TxtCompatAddProc().Text(L"");
+                ShowCompatFeedback(i18n::TrFmt("gui.compat.msg.enabled", norm.c_str()), L"Emerald");
+            } else {
+                ShowCompatFeedback(i18n::TrFmt("gui.compat.msg.duplicate", norm.c_str()), L"Amber");
+            }
+            return;
+        }
+    }
+
+    m_compatUserEntries.insert(m_compatUserEntries.begin(), { norm, true });
+    ActionSaveUserExclusions(m_compatUserEntries);
+    m_compatSyncedRev = Backend().exclusionsRevision;
+    TxtCompatAddProc().Text(L"");
+    UpdateCompatSummaryAndBadge();
+    RebuildCompatUserList();
+    ApplyCompatSearchFilter();
+    ShowCompatFeedback(i18n::TrFmt("gui.compat.msg.added", norm.c_str()), L"Emerald");
+}
+
+std::wstring MainWindow::BrowseForExeFilePath() {
+    wchar_t fileBuf[MAX_PATH * 2]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner   = m_hwnd;
+    ofn.lpstrFilter = L"Programs (*.exe)\0*.exe\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile   = fileBuf;
+    ofn.nMaxFile    = static_cast<DWORD>(_countof(fileBuf));
+    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&ofn)) {
+        return std::wstring(fileBuf);
+    }
+    return {};
+}
+
+void MainWindow::OnCompatAddClick(IInspectable const&, RoutedEventArgs const&) {
+    AddCompatExclusionFromInput();
+}
+
+void MainWindow::OnCompatAddKeyDown(IInspectable const&, KeyRoutedEventArgs const& e) {
+    if (e.Key() == winrt::Windows::System::VirtualKey::Enter) {
+        e.Handled(true);
+        AddCompatExclusionFromInput();
+    }
+}
+
+void MainWindow::OnCompatBrowseExeClick(IInspectable const&, RoutedEventArgs const&) {
+    const std::wstring picked = BrowseForExeFilePath();
+    if (!picked.empty() && TxtCompatAddProc()) {
+        const std::wstring norm = NormalizeExclusionProcessName(picked);
+        TxtCompatAddProc().Text(W2H(norm.empty() ? picked : norm));
+        AddCompatExclusionFromInput();
+    }
+}
+
+void MainWindow::OnCompatSearchChanged(IInspectable const&, TextChangedEventArgs const&) {
+    if (m_syncingUi) return;
+    RebuildCompatUserList();
+    ApplyCompatSearchFilter();
 }
 
 } // namespace winrt::SaeotWinUI::implementation

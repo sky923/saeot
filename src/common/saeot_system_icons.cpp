@@ -286,32 +286,89 @@ bool ExtractHiconToRgba(HICON hIcon, int sizePx, std::vector<uint8_t>& outRgba) 
     return true;
 }
 
+// Windows Explorer's imageres.dll,-78 (SIID_SHIELD) is a full-canvas centered shield icon (~87% fill),
+// NOT a pre-positioned corner overlay like imageres.dll,-163 (SIID_LINK, ~40-50% bottom-left).
+// At runtime Windows stamps SIID_SHIELD into the bottom-right corner at the authentic proportions below.
+int ComputeWindowsStockShieldStampPx(int iconSizePx) noexcept {
+    if (iconSizePx <= 16)  return 10;
+    if (iconSizePx <= 20)  return 11;
+    if (iconSizePx <= 24)  return 13;
+    if (iconSizePx <= 32)  return 16;
+    if (iconSizePx <= 40)  return 19;
+    if (iconSizePx <= 48)  return 22;
+    if (iconSizePx <= 64)  return 29;
+    if (iconSizePx <= 96)  return 44;
+    if (iconSizePx <= 128) return 56;
+    return std::clamp((iconSizePx * 44 + 50) / 100, 16, iconSizePx);
+}
+
+void BlitCornerStampIntoCanvasRGBA(
+    const std::vector<uint8_t>& stampRgba,
+    int stampPx,
+    int canvasPx,
+    std::vector<uint8_t>& outRgba)
+{
+    outRgba.assign(static_cast<size_t>(canvasPx) * static_cast<size_t>(canvasPx) * 4u, 0u);
+    if (stampPx <= 0 || stampPx > canvasPx ||
+        stampRgba.size() < static_cast<size_t>(stampPx) * static_cast<size_t>(stampPx) * 4u) {
+        return;
+    }
+    const int ox = canvasPx - stampPx;
+    const int oy = canvasPx - stampPx;
+    for (int y = 0; y < stampPx; ++y) {
+        const uint8_t* srcRow = stampRgba.data() + static_cast<size_t>(y) * static_cast<size_t>(stampPx) * 4u;
+        uint8_t* dstRow = outRgba.data() + (static_cast<size_t>(oy + y) * static_cast<size_t>(canvasPx) + static_cast<size_t>(ox)) * 4u;
+        std::memcpy(dstRow, srcRow, static_cast<size_t>(stampPx) * 4u);
+    }
+}
+
 bool ExtractNativeStockOverlayRGBA(ShellOverlayKind kind, int sizePx, std::vector<uint8_t>& outRgba) {
-    // Query authentic Windows stock icon location (imageres.dll,-163 for Shortcut / -78 for Shield)
+    // Query authentic Windows stock icon location (imageres.dll,-163 for Shortcut / -78 for Shield).
+    // Note: imageres.dll,-163 is already a pre-positioned bottom-left overlay on the full `sizePx`
+    // canvas, whereas imageres.dll,-78 is a standalone full-canvas shield that Windows stamps into
+    // the bottom-right corner at `ComputeWindowsStockShieldStampPx(sizePx)`.
     SHSTOCKICONINFO sii{};
     sii.cbSize = sizeof(sii);
     const SHSTOCKICONID siid = (kind == ShellOverlayKind::ShortcutArrow) ? SIID_LINK : SIID_SHIELD;
+    const bool stampBottomRight = (kind == ShellOverlayKind::UacShield);
+    const int extractPx = stampBottomRight ? ComputeWindowsStockShieldStampPx(sizePx) : sizePx;
     HICON hIcon = nullptr;
 
-    // Prefer extracting directly from imageres.dll / stock resource at exact requested sizePx
-    // so we ignore any current Shell Icons registry override when building a mixed .ico!
+    // Prefer extracting directly from imageres.dll at exact requested pixel size
+    // so we ignore any current Shell Icons registry override when rendering previews or mixed .icos!
     wchar_t sysDir[MAX_PATH]{};
     const UINT nSys = GetSystemDirectoryW(sysDir, _countof(sysDir));
     if (nSys > 0 && nSys < MAX_PATH) {
         const std::wstring imageres = std::wstring(sysDir, nSys) + L"\\imageres.dll";
         const int resId = (kind == ShellOverlayKind::ShortcutArrow) ? -163 : -78;
         UINT extractedId = 0;
-        if (PrivateExtractIconsW(imageres.c_str(), resId, sizePx, sizePx, &hIcon, &extractedId, 1, LR_DEFAULTCOLOR) == 1 && hIcon) {
-            const bool ok = ExtractHiconToRgba(hIcon, sizePx, outRgba);
+        if (PrivateExtractIconsW(imageres.c_str(), resId, extractPx, extractPx, &hIcon, &extractedId, 1, LR_DEFAULTCOLOR) == 1 && hIcon) {
+            std::vector<uint8_t> rawRgba;
+            const bool ok = ExtractHiconToRgba(hIcon, extractPx, rawRgba);
             DestroyIcon(hIcon);
-            if (ok) return true;
+            if (ok) {
+                if (stampBottomRight) {
+                    BlitCornerStampIntoCanvasRGBA(rawRgba, extractPx, sizePx, outRgba);
+                } else {
+                    outRgba = std::move(rawRgba);
+                }
+                return true;
+            }
         }
     }
 
-    if (SUCCEEDED(SHGetStockIconInfo(siid, SHGSI_ICON | (sizePx <= 20 ? SHGSI_SMALLICON : SHGSI_LARGEICON), &sii)) && sii.hIcon) {
-        const bool ok = ExtractHiconToRgba(sii.hIcon, sizePx, outRgba);
+    if (SUCCEEDED(SHGetStockIconInfo(siid, SHGSI_ICON | (extractPx <= 20 ? SHGSI_SMALLICON : SHGSI_LARGEICON), &sii)) && sii.hIcon) {
+        std::vector<uint8_t> rawRgba;
+        const bool ok = ExtractHiconToRgba(sii.hIcon, extractPx, rawRgba);
         DestroyIcon(sii.hIcon);
-        return ok;
+        if (ok) {
+            if (stampBottomRight) {
+                BlitCornerStampIntoCanvasRGBA(rawRgba, extractPx, sizePx, outRgba);
+            } else {
+                outRgba = std::move(rawRgba);
+            }
+            return true;
+        }
     }
     return false;
 }
@@ -850,15 +907,41 @@ bool ParseShellIconSizeTierToken(const std::wstring& token, ShellIconSizeTier& o
 }
 
 std::wstring GetDefaultSystemSettingsPath() {
-    std::wstring userPath = GetSaeotUserDataDir() + L"\\system_settings.ini";
-    if (GetFileAttributesW(userPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        return userPath;
+    const std::wstring userPath = GetSaeotUserDataDir() + L"\\system_settings.ini";
+    const std::wstring sysPath  = GetSaeotDataDir() + L"\\system_settings.ini";
+    WIN32_FILE_ATTRIBUTE_DATA uAttr{}, sAttr{};
+    const bool hasUser = (GetFileAttributesExW(userPath.c_str(), GetFileExInfoStandard, &uAttr) != FALSE);
+    const bool hasSys  = (GetFileAttributesExW(sysPath.c_str(), GetFileExInfoStandard, &sAttr) != FALSE);
+    if (hasUser && hasSys) {
+        return (CompareFileTime(&sAttr.ftLastWriteTime, &uAttr.ftLastWriteTime) > 0) ? sysPath : userPath;
     }
-    std::wstring sysPath = GetSaeotDataDir() + L"\\system_settings.ini";
-    if (GetFileAttributesW(sysPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        return sysPath;
-    }
+    if (hasUser) return userPath;
+    if (hasSys)  return sysPath;
     return userPath;
+}
+
+bool HasSavedSystemIconSettings(const std::wstring* overridePath) {
+    if (overridePath && !overridePath->empty()) {
+        return GetFileAttributesW(overridePath->c_str()) != INVALID_FILE_ATTRIBUTES;
+    }
+    const std::wstring userPath = GetSaeotUserDataDir() + L"\\system_settings.ini";
+    const std::wstring sysPath  = GetSaeotDataDir() + L"\\system_settings.ini";
+    return GetFileAttributesW(userPath.c_str()) != INVALID_FILE_ATTRIBUTES ||
+           GetFileAttributesW(sysPath.c_str())  != INVALID_FILE_ATTRIBUTES;
+}
+
+bool InitializeFirstInstallSystemIconsIfNeeded(bool applyToRegistry, const std::wstring* overridePath) {
+    if (HasSavedSystemIconSettings(overridePath)) {
+        return false; // Preserve existing user configuration
+    }
+    const SystemIconSettings firstDefaults = MakeFirstInstallSystemIconSettings();
+    if (!SaveSystemIconSettings(firstDefaults, overridePath)) {
+        return false;
+    }
+    if (applyToRegistry && (!overridePath || overridePath->empty())) {
+        ApplySystemIconSettings(firstDefaults);
+    }
+    return true;
 }
 
 std::wstring GetSystemIconsDirectory() {

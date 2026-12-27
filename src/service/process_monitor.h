@@ -54,6 +54,7 @@ public:
         bool elevated);
 
     void Stop();
+    void UpdateUserExclusions(const std::vector<std::wstring>& userExclusions);
     bool IsRunning() const noexcept { return m_running.load(std::memory_order_acquire); }
 
 private:
@@ -72,6 +73,7 @@ private:
     std::wstring              m_hook64Path;
     std::wstring              m_helper32Path;
     std::wstring              m_hook32Path;
+    std::mutex                m_exclusionsMutex;
     std::vector<std::wstring> m_userExclusions;
 
     std::mutex              m_queueMutex;

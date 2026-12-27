@@ -506,6 +506,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         g_be.macInputSettings = std::move(diskMac);
                         ++g_be.macInputRevision;
                     }
+                    ReloadUserExclusionsFromDisk(false);
                     UpdateTrayIconAndTitle();
                     notifyUi = true;
                 } else if (countersChanged) {
@@ -1074,6 +1075,9 @@ bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUi
 
     g_be.editingCfg = MakePresetConfig(kDefaultPreset);
     LoadConfigFromIni(GetDefaultConfigPath(), g_be.editingCfg, &g_be.userExclusions, &g_be.generalSettings);
+    LoadUserExclusionEntries(GetDefaultConfigPath(), g_be.userExclusionEntries);
+    g_be.userExclusions = ExtractActiveUserExclusions(g_be.userExclusionEntries);
+    ++g_be.exclusionsRevision;
     LoadFontSubstitutionSettings(g_be.fontSubSettings);
     ++g_be.fontSubRevision;
     LoadMacInputSettings(g_be.macInputSettings);
@@ -1834,6 +1838,43 @@ void ReloadFontSubstitutionFromDisk(bool notifyUi) {
             g_be.callbacks.onStateChanged();
         }
     }
+}
+
+void ReloadUserExclusionsFromDisk(bool notifyUi) {
+    std::vector<UserExclusionEntry> diskEntries;
+    LoadUserExclusionEntries(GetDefaultConfigPath(), diskEntries);
+    if (!(diskEntries == g_be.userExclusionEntries)) {
+        g_be.userExclusionEntries = std::move(diskEntries);
+        g_be.userExclusions = ExtractActiveUserExclusions(g_be.userExclusionEntries);
+        ++g_be.exclusionsRevision;
+        if (notifyUi && g_be.callbacks.onStateChanged) {
+            g_be.callbacks.onStateChanged();
+        }
+    }
+}
+
+bool ActionSaveUserExclusions(const std::vector<UserExclusionEntry>& entries) {
+    ScopedBackendActionGuard guard(111, 0, true);
+    if (!guard.IsEntered()) return false;
+
+    if (!SaveUserExclusionEntries(GetDefaultConfigPath(), entries)) {
+        return false;
+    }
+    g_be.userExclusionEntries = entries;
+    g_be.userExclusions = ExtractActiveUserExclusions(entries);
+    ++g_be.exclusionsRevision;
+
+    if (!g_be.shared.IsValid()) {
+        g_be.shared.OpenExisting(false);
+    }
+    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
+        InterlockedIncrement(&g_be.shared.Get()->generation);
+    }
+    SignalConfigSyncEvent();
+    BroadcastSystemFontRefresh();
+
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+    return true;
 }
 
 bool ActionSaveFontSubstitution(

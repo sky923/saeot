@@ -1557,13 +1557,9 @@ uint64_t MacOSFreeTypeEngine::EnsureNamedInstalledFace(const std::wstring& fontF
     uint64_t loadedKey = 0;
 
     // Path 1: Zero-copy file mapping via DirectWrite local font file path + TTC sub-face index
+    // Always hold an explicit per-call LoadLibraryW reference to eliminate multithreaded unload races.
     using FnDWriteCreateFactory = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
-    HMODULE hDw = GetModuleHandleW(L"dwrite.dll");
-    bool loadedDw = false;
-    if (!hDw) {
-        hDw = LoadLibraryW(L"dwrite.dll");
-        loadedDw = (hDw != nullptr);
-    }
+    HMODULE hDw = LoadLibraryW(L"dwrite.dll");
     if (hDw) {
         auto pCreate = reinterpret_cast<FnDWriteCreateFactory>(GetProcAddress(hDw, "DWriteCreateFactory"));
         if (pCreate) {
@@ -1678,8 +1674,6 @@ uint64_t MacOSFreeTypeEngine::EnsureNamedInstalledFace(const std::wstring& fontF
                 unk->Release();
             }
         }
-    }
-    if (loadedDw) {
         FreeLibrary(hDw);
     }
 

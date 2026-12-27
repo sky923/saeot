@@ -31,6 +31,90 @@ void* g_targetCreateProcessA = nullptr;
 std::mutex g_procHookMutex;
 std::wstring g_selfDllPath;
 std::vector<std::wstring> g_cachedUserExclusions;
+LONG g_lastExclusionsGen = -1;
+
+void RefreshCachedUserExclusionsIfNeeded() {
+    auto& state = GetHookState();
+    const LONG curGen = state.shared.IsValid() ? state.shared.Get()->generation : 0;
+    {
+        std::lock_guard<std::mutex> lock(g_procHookMutex);
+        if (g_lastExclusionsGen == curGen) return;
+    }
+    SaeotConfig tmpCfg{};
+    std::vector<std::wstring> freshExclusions;
+    LoadConfigFromIni(GetDefaultConfigPath(), tmpCfg, &freshExclusions, nullptr);
+    std::lock_guard<std::mutex> lock(g_procHookMutex);
+    g_cachedUserExclusions = std::move(freshExclusions);
+    g_lastExclusionsGen = curGen;
+}
+
+// Safely queues a user-mode APC to a remote process thread WITHOUT leaking the caller's
+// active WinSxS ActivationContext pointer into the target process!
+//
+// Background (7-Zip / SxS crash root cause):
+// Windows KERNELBASE!QueueUserAPC queries the calling thread's current ActivationContext via
+// RtlQueryInformationActivationContext and forwards that raw PACTIVATION_CONTEXT pointer as
+// SystemArgument2 to NtQueueApcThreadEx2 -> ntdll!RtlDispatchAPC. When explorer.exe (or any
+// SxS/COM/ComCtl32-active parent) spawns a child like 7zFM.exe while holding a non-NULL active
+// ActivationContext, RtlDispatchAPC pushes the parent's heap pointer onto the child's TEB,
+// causing an immediate 0xC0000005 AV inside ntdll!RtlFindActivationContextSectionString during
+// LoadLibraryW before WinMain even begins.
+//
+// Isolating the call inside ActivateActCtx(nullptr, &cookie) / DeactivateActCtx(0, cookie) and
+// double-checking RtlQueryInformationActivationContext ensures SystemArgument2 is ALWAYS NULL
+// (0x0) or INVALID_HANDLE_VALUE (-1) across x64, x86 (WoW64), and ARM64!
+bool QueueSafeCrossProcessApc(HANDLE hThread, PAPCFUNC pfnApc, ULONG_PTR dwData, DWORD* outErr) noexcept {
+    if (outErr) *outErr = ERROR_SUCCESS;
+    if (!hThread || !pfnApc) {
+        if (outErr) *outErr = ERROR_INVALID_PARAMETER;
+        return false;
+    }
+
+    ULONG_PTR actCtxCookie = 0;
+    if (!ActivateActCtx(nullptr, &actCtxCookie)) {
+        if (outErr) *outErr = GetLastError();
+        return false;
+    }
+
+    // Belt-and-suspenders verification: confirm the active ActivationContext on this thread is
+    // truly NULL (or NO_INHERIT) before calling QueueUserAPC so a cross-process pointer can NEVER escape.
+    bool safeActCtx = true;
+    if (HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll")) {
+        struct ActCtxBasicInfo {
+            HANDLE hActCtx;
+            ULONG  dwFlags;
+        };
+        using FnRtlQueryInfoActCtx = LONG(NTAPI*)(ULONG, HANDLE, PVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
+        auto pQuery = reinterpret_cast<FnRtlQueryInfoActCtx>(
+            GetProcAddress(hNtdll, "RtlQueryInformationActivationContext"));
+        if (pQuery) {
+            ActCtxBasicInfo info{};
+            SIZE_T retLen = 0;
+            // Flags=1 (RTL_QUERY_INFORMATION_ACTIVATION_CONTEXT_FLAG_USE_ACTIVE_ACTIVATION_CONTEXT),
+            // InfoClass=1 (ActivationContextBasicInformation) — exact query KERNELBASE!QueueUserAPC runs.
+            if (pQuery(1u, nullptr, nullptr, 1u, &info, sizeof(info), &retLen) >= 0) {
+                const bool noInherit = (info.dwFlags & 1u) != 0;
+                if (!noInherit && info.hActCtx != nullptr && info.hActCtx != INVALID_HANDLE_VALUE) {
+                    safeActCtx = false;
+                }
+            }
+        }
+    }
+
+    DWORD queued = 0;
+    DWORD err = ERROR_SUCCESS;
+    if (safeActCtx) {
+        SetLastError(ERROR_SUCCESS);
+        queued = QueueUserAPC(pfnApc, hThread, dwData);
+        err = queued ? ERROR_SUCCESS : GetLastError();
+    } else {
+        err = ERROR_SXS_INVALID_ACTCTXDATA_FORMAT;
+    }
+
+    DeactivateActCtx(0, actCtxCookie);
+    if (outErr) *outErr = err;
+    return queued != 0;
+}
 
 std::wstring ToLowerW(std::wstring s) {
     std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) {
@@ -128,6 +212,7 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath, const std::wstring&
     if (IsAntiCheatProtectedImagePath(exePath)) {
         return false;
     }
+    RefreshCachedUserExclusionsIfNeeded();
     {
         std::lock_guard<std::mutex> lock(g_procHookMutex);
         if (IsProcessExcluded(baseLower, g_cachedUserExclusions)) {
@@ -194,10 +279,21 @@ bool QueueEarlyApcLoadLibrary_Impl(
         return false;
     }
 
-    // Never inject unsigned DLL into kernel-sandboxed/protected processes (CIG / Win32kLockdown / Untrusted / PPL)
-    // or handles whose VM rights were stripped by a kernel anti-cheat/EDR driver (ObRegisterCallbacks).
+    // Never inject into already-exited, cross-session, kernel-sandboxed/protected processes
+    // (CIG / Win32kLockdown / Untrusted / PPL), or handles whose VM / thread-APC rights were stripped
+    // by a kernel anti-cheat/EDR driver (ObRegisterCallbacks).
+    if (WaitForSingleObject(hProcess, 0) != WAIT_TIMEOUT) {
+        return false;
+    }
+    DWORD selfSess = 0, childSess = 0;
+    if (ProcessIdToSessionId(GetCurrentProcessId(), &selfSess) &&
+        ProcessIdToSessionId(childPid, &childSess) &&
+        childSess != selfSess) {
+        return false;
+    }
     if (QueryProcessKernelSandboxBlock(hProcess) != KernelSandboxBlockReason::None ||
-        !HasHandleAccessRights(hProcess, PROCESS_VM_OPERATION | PROCESS_VM_WRITE)) {
+        !HasHandleAccessRights(hProcess, PROCESS_VM_OPERATION | PROCESS_VM_WRITE) ||
+        !HasHandleAccessRights(hThread, THREAD_SET_CONTEXT)) {
         return false;
     }
 
@@ -249,12 +345,12 @@ bool QueueEarlyApcLoadLibrary_Impl(
         return false;
     }
 
-    // Queue LoadLibraryW as a user-mode APC on the suspended main thread.
+    // Queue LoadLibraryW as a user-mode APC on the suspended main thread with ActivationContext isolation.
     // Windows ntdll!LdrpInitializeProcess invokes NtTestAlert() AFTER kernel32 is ready
     // and BEFORE mainCRTStartup / WinMain executes a single instruction!
-    SetLastError(ERROR_SUCCESS);
-    if (QueueUserAPC(pLoadLibraryW, hThread, reinterpret_cast<ULONG_PTR>(remoteMem)) == 0) {
-        logDeferredToSvc(L"QueueUserAPC", GetLastError());
+    DWORD apcErr = ERROR_SUCCESS;
+    if (!QueueSafeCrossProcessApc(hThread, pLoadLibraryW, reinterpret_cast<ULONG_PTR>(remoteMem), &apcErr)) {
+        logDeferredToSvc(L"QueueSafeCrossProcessApc", apcErr);
         VirtualFreeEx(hProcess, remoteMem, 0, MEM_RELEASE);
         return false;
     }
@@ -450,6 +546,8 @@ bool InstallProcessHooks(const std::vector<std::wstring>& userExclusions) {
     {
         std::lock_guard<std::mutex> lock(g_procHookMutex);
         g_cachedUserExclusions = userExclusions;
+        auto& st = GetHookState();
+        g_lastExclusionsGen = st.shared.IsValid() ? st.shared.Get()->generation : 0;
         if (g_selfDllPath.empty()) {
             return false;
         }
