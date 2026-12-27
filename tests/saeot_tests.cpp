@@ -10801,30 +10801,81 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
     MacInputSettings s{};
     s.specialCharsEnabled = true;
     s.specialCharsTrigger = MacInputTriggerKey::LeftAlt;
-    s.AddExcludedApp(false, L"\"C:\\Program Files\\VS Code\\Code.exe\"");
-    s.AddExcludedApp(false, L"idea64");
+    s.AddExcludedApp(false, L"\"C:\\Program Files\\VS Code\\Code.exe\"", L"IDE 단축키 충돌\r\n원본 유지");
+    s.AddExcludedApp(false, L"idea64", L"JetBrains 키맵");
+    s.SetExcludedAppEnabled(false, L"idea64.exe", false); // kept in list, inactive
     s.SetShortcutEnabled("opt_2", false);
     s.SetShortcutEnabled("opt_shift_k", false);
     s.subwordNavEnabled   = true;
     s.subwordTrigger      = MacInputTriggerKey::CtrlAlt;
     s.subwordFallbackMode = MacSubwordFallbackMode::PassthroughOriginal;
-    s.AddExcludedApp(true, L"WindowsTerminal.exe");
+    s.AddExcludedApp(true, L"WindowsTerminal.exe", L"터미널 Alt 키 보존");
+    s.AddExcludedApp(true, L"mstsc.exe", L"원격 데스크톱");
+    s.SetExcludedAppEnabled(true, L"mstsc.exe", false);
 
     MacInputSettings loaded{};
     const bool savedOk  = SaveMacInputSettingsToPath(tmpIni, s);
     const bool loadedOk = LoadMacInputSettingsFromPath(tmpIni, loaded);
     DeleteFileW(tmpIni.c_str());
 
+    // Legacy ExcludedApp*-only INI migration check
+    std::wstring legacyIni = std::wstring(tmpDir) + L"saeot_test_macinput_legacy_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
+    DeleteFileW(legacyIni.c_str());
+    {
+        FILE* f = _wfopen(legacyIni.c_str(), L"wb");
+        if (f) {
+            const char* legacyText =
+                "[SpecialChars]\r\nEnabled=1\r\nExcludedApp0=notepad.exe\r\n"
+                "[SubwordNav]\r\nEnabled=1\r\nExcludedApp0=cmd.exe\r\n";
+            fwrite(legacyText, 1, strlen(legacyText), f);
+            fclose(f);
+        }
+    }
+    MacInputSettings legacyLoaded{};
+    const bool legacyOk = LoadMacInputSettingsFromPath(legacyIni, legacyLoaded);
+    DeleteFileW(legacyIni.c_str());
+
+    const auto& builtInMacExcl = GetBuiltInMacInputExclusionEntries();
+    bool hasActiveAc = false, hasIdleAc = false, hasGameAuto = false;
+    for (const auto& b : builtInMacExcl) {
+        if (b.category == MacBuiltInExclusionCategory::ActiveAntiCheat)      hasActiveAc = true;
+        if (b.category == MacBuiltInExclusionCategory::IdleAntiCheatService) hasIdleAc   = true;
+        if (b.category == MacBuiltInExclusionCategory::GameAutoDetect)       hasGameAuto = true;
+    }
+
     CHECK(savedOk && loadedOk && loaded == s &&
           loaded.EnabledShortcutCount() == 92u &&
           !loaded.IsShortcutEnabled("opt_2") &&
           loaded.IsShortcutEnabled("opt_shift_2") &&
           !loaded.IsShortcutEnabled("opt_shift_k") &&
+          loaded.specialCharsExclusionEntries.size() == 2u &&
+          loaded.specialCharsExclusionEntries[0].processName == L"idea64.exe" &&
+          loaded.specialCharsExclusionEntries[0].enabled == false &&
+          loaded.specialCharsExclusionEntries[0].comment == L"JetBrains 키맵" &&
+          loaded.specialCharsExclusionEntries[1].processName == L"code.exe" &&
+          loaded.specialCharsExclusionEntries[1].enabled == true &&
+          loaded.specialCharsExclusionEntries[1].comment == L"IDE 단축키 충돌 원본 유지" &&
           loaded.IsSpecialCharsAppExcluded(L"code.exe") &&
-          loaded.IsSpecialCharsAppExcluded(L"idea64.exe") &&
+          !loaded.IsSpecialCharsAppExcluded(L"idea64.exe") &&
+          loaded.subwordExclusionEntries.size() == 2u &&
+          loaded.subwordExclusionEntries[0].processName == L"mstsc.exe" &&
+          loaded.subwordExclusionEntries[0].enabled == false &&
+          loaded.subwordExclusionEntries[0].comment == L"원격 데스크톱" &&
+          loaded.subwordExclusionEntries[1].processName == L"windowsterminal.exe" &&
+          loaded.subwordExclusionEntries[1].enabled == true &&
+          loaded.subwordExclusionEntries[1].comment == L"터미널 Alt 키 보존" &&
           loaded.IsSubwordAppExcluded(L"windowsterminal.exe") &&
-          loaded.subwordFallbackMode == MacSubwordFallbackMode::PassthroughOriginal,
-          "mac_input.ini UTF-8 round-trip preserves triggers, per-shortcut disables, excluded apps & UIA fallback policy");
+          !loaded.IsSubwordAppExcluded(L"mstsc.exe") &&
+          loaded.subwordFallbackMode == MacSubwordFallbackMode::PassthroughOriginal &&
+          legacyOk &&
+          legacyLoaded.specialCharsExclusionEntries.size() == 1u &&
+          legacyLoaded.specialCharsExclusionEntries[0].processName == L"notepad.exe" &&
+          legacyLoaded.specialCharsExclusionEntries[0].enabled == true &&
+          legacyLoaded.subwordExclusionEntries.size() == 1u &&
+          legacyLoaded.subwordExclusionEntries[0].processName == L"cmd.exe" &&
+          legacyLoaded.subwordExclusionEntries[0].enabled == true &&
+          !builtInMacExcl.empty() && hasActiveAc && hasIdleAc && hasGameAuto,
+          "mac_input.ini UTF-8 round-trip preserves triggers, per-shortcut disables, toggled/commented exclusions, legacy INI migration & built-in catalog");
 
     // 4. Subword (CamelCase + Acronym + Digit + Symbol + Korean + Surrogate + Newline) navigation
     auto collectStops = [](std::wstring_view text, bool moveRight) -> std::vector<size_t> {

@@ -1018,6 +1018,33 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.compat.msg.enabled"]          = L"'%s'의 렌더링 예외를 활성화했습니다.";
     m["gui.compat.msg.disabled"]         = L"'%s'의 렌더링 예외를 비활성화했습니다 (목록 유지).";
     m["gui.compat.msg.comment_updated"]  = L"'%s' 항목의 코멘트를 업데이트했습니다.";
+
+    // macOS Keyboard Input Top Tabs & Compatibility Exclusion List
+    m["gui.macinput.top.main"]                     = L"macOS식 키 입력";
+    m["gui.macinput.top.compat"]                   = L"호환성";
+    m["gui.macinput.compat.title"]                 = L"macOS 키 입력 예외 리스트";
+    m["gui.macinput.compat.desc"]                  = L"목록에 활성화된 프로그램이 활성 창일 때는 macOS 특수문자 단축키나 서브워드 커서 이동을 적용하지 않고 원본 키 입력을 그대로 전달합니다. 왼쪽 토글을 끄면 목록에 유지한 채 일시적으로 다시 적용할 수 있습니다.";
+    m["gui.macinput.compat.comment_placeholder"]   = L"간단한 코멘트 (선택 · 예: 자체 단축키 충돌, 원격 데스크톱)";
+    m["gui.macinput.compat.target_lbl"]            = L"적용 대상";
+    m["gui.macinput.compat.target.both"]           = L"모두 (특수문자 + 서브워드)";
+    m["gui.macinput.compat.target.chars"]          = L"macOS 특수문자 단축키만";
+    m["gui.macinput.compat.target.subword"]        = L"macOS식 서브워드 커서 이동만";
+    m["gui.macinput.compat.summary_fmt"]           = L"특수문자 %zu개 (활성 %zu개) · 서브워드 %zu개 (활성 %zu개) · 기본 예외 %zu개";
+    m["gui.macinput.compat.sec.chars"]             = L"macOS 특수문자 단축키 예외 프로그램";
+    m["gui.macinput.compat.chars_empty"]           = L"추가된 특수문자 단축키 예외가 없습니다. 위 입력란에 실행 파일명(.exe)을 입력하거나 찾아보기로 추가하세요.";
+    m["gui.macinput.compat.sec.subword"]           = L"macOS식 서브워드 커서 이동 예외 프로그램";
+    m["gui.macinput.compat.subword_empty"]         = L"추가된 서브워드 커서 이동 예외가 없습니다. 위 입력란에 실행 파일명(.exe)을 입력하거나 찾아보기로 추가하세요.";
+    m["gui.macinput.compat.builtin_note"]          = L"안티치트 오탐 방지와 게임 호환성을 위해 기본적으로 macOS 키 입력 훅에서 자동 제외되는 프로그램·규칙 목록입니다.";
+    m["gui.macinput.compat.cat.active_ac"]         = L"안티치트 · 즉시 해제";
+    m["gui.macinput.compat.cat.idle_ac"]           = L"안티치트 상주 서비스";
+    m["gui.macinput.compat.cat.game_auto"]         = L"게임 자동 감지";
+    m["gui.macinput.compat.msg.added"]             = L"'%s'을(를) macOS 키 입력 예외 목록에 추가하고 적용했습니다.";
+    m["gui.macinput.compat.msg.removed"]           = L"'%s'을(를) macOS 키 입력 예외 목록에서 제거했습니다.";
+    m["gui.macinput.compat.msg.enabled"]           = L"'%s'의 macOS 키 입력 예외를 활성화했습니다.";
+    m["gui.macinput.compat.msg.disabled"]          = L"'%s'의 macOS 키 입력 예외를 비활성화했습니다 (목록 유지).";
+    m["gui.macinput.compat.msg.duplicate"]         = L"'%s'은(는) 선택한 예외 목록에 이미 활성화되어 있습니다.";
+    m["gui.macinput.compat.msg.already_builtin"]   = L"'%s'은(는) 이미 기본 호환성 예외(안티치트·게임 보호)에 포함되어 있습니다.";
+    m["gui.macinput.compat.msg.comment_updated"]   = L"'%s' 항목의 코멘트를 업데이트했습니다.";
 }
 
 void PopulateBuiltInEnglish(StringMap& m) {
@@ -1965,6 +1992,33 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.compat.msg.enabled"]          = L"Enabled rendering exclusion for '%s'.";
     m["gui.compat.msg.disabled"]         = L"Disabled rendering exclusion for '%s' (kept in list).";
     m["gui.compat.msg.comment_updated"]  = L"Updated note for '%s'.";
+
+    // macOS Keyboard Input Top Tabs & Compatibility Exclusion List
+    m["gui.macinput.top.main"]                     = L"macOS Keyboard Input";
+    m["gui.macinput.top.compat"]                   = L"Compatibility";
+    m["gui.macinput.compat.title"]                 = L"macOS Input Exclusion List";
+    m["gui.macinput.compat.desc"]                  = L"When an enabled program is focused, saeot skips macOS Option shortcuts or subword navigation and passes through the original keystrokes. Turn off the left toggle to keep an entry in the list while temporarily re-enabling input support.";
+    m["gui.macinput.compat.comment_placeholder"]   = L"Optional note (e.g. shortcut conflict, remote desktop)";
+    m["gui.macinput.compat.target_lbl"]            = L"Apply To";
+    m["gui.macinput.compat.target.both"]           = L"Both (Shortcuts + Subword)";
+    m["gui.macinput.compat.target.chars"]          = L"macOS Option Shortcuts Only";
+    m["gui.macinput.compat.target.subword"]        = L"macOS Subword Navigation Only";
+    m["gui.macinput.compat.summary_fmt"]           = L"Shortcuts: %zu (%zu active) · Subword: %zu (%zu active) · Built-in: %zu";
+    m["gui.macinput.compat.sec.chars"]             = L"macOS Option Shortcuts Exclusions";
+    m["gui.macinput.compat.chars_empty"]           = L"No shortcut exclusions yet. Enter an executable name (.exe) above or browse to add one.";
+    m["gui.macinput.compat.sec.subword"]           = L"macOS Subword Navigation Exclusions";
+    m["gui.macinput.compat.subword_empty"]         = L"No subword navigation exclusions yet. Enter an executable name (.exe) above or browse to add one.";
+    m["gui.macinput.compat.builtin_note"]          = L"Automatically bypassed by the macOS input hook to prevent anti-cheat false positives and preserve game input compatibility.";
+    m["gui.macinput.compat.cat.active_ac"]         = L"Anti-Cheat · Instant Unhook";
+    m["gui.macinput.compat.cat.idle_ac"]           = L"Anti-Cheat Background Service";
+    m["gui.macinput.compat.cat.game_auto"]         = L"Game Auto-Detect";
+    m["gui.macinput.compat.msg.added"]             = L"Added '%s' to the macOS input exclusion list and applied.";
+    m["gui.macinput.compat.msg.removed"]           = L"Removed '%s' from the macOS input exclusion list.";
+    m["gui.macinput.compat.msg.enabled"]           = L"Enabled macOS input exclusion for '%s'.";
+    m["gui.macinput.compat.msg.disabled"]          = L"Disabled macOS input exclusion for '%s' (kept in list).";
+    m["gui.macinput.compat.msg.duplicate"]         = L"'%s' is already active in the selected exclusion list.";
+    m["gui.macinput.compat.msg.already_builtin"]   = L"'%s' is already covered by built-in compatibility exclusions (anti-cheat / game protection).";
+    m["gui.macinput.compat.msg.comment_updated"]   = L"Updated note for '%s'.";
 }
 
 bool LoadLanguageFileLocked(const std::wstring& filePath) {

@@ -984,6 +984,27 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(PanelDiagDetailHdrBtns(), 1);
             Grid::SetColumn(PanelDiagDetailHdrBtns(), 0);
         }
+        if (GridMacInputTopChromeTabs()) GridMacInputTopChromeTabs().Margin({ 4, 6, 4, 0 });
+        if (MacInputTopConnectedPageFrame()) MacInputTopConnectedPageFrame().Padding({ 12, 14, 12, 14 });
+        if (ColMacCompatAddRight() && PanelMacCompatAddBtns()) {
+            ColMacCompatAddRight().Width(zeroLen);
+            GridMacCompatAddRow().ColumnSpacing(0);
+            Grid::SetRow(PanelMacCompatAddBtns(), 1);
+            Grid::SetColumn(PanelMacCompatAddBtns(), 0);
+        }
+        if (ColMacCompatTargetLeft() && ColMacCompatTargetRight() && ComboMacCompatAddTarget()) {
+            ColMacCompatTargetLeft().Width(starLen);
+            ColMacCompatTargetRight().Width(zeroLen);
+            GridMacCompatTargetRow().ColumnSpacing(0);
+            Grid::SetRow(ComboMacCompatAddTarget(), 1);
+            Grid::SetColumn(ComboMacCompatAddTarget(), 0);
+        }
+        if (ColMacCompatFilterRight() && LblMacCompatCountSummary()) {
+            ColMacCompatFilterRight().Width(zeroLen);
+            GridMacCompatFilterRow().ColumnSpacing(0);
+            Grid::SetRow(LblMacCompatCountSummary(), 1);
+            Grid::SetColumn(LblMacCompatCountSummary(), 0);
+        }
         if (GridMacInputChromeTabs()) GridMacInputChromeTabs().Margin({ 4, 6, 4, 0 });
         if (MacInputConnectedPageFrame()) MacInputConnectedPageFrame().Padding({ 12, 14, 12, 14 });
         if (GridRenderingChromeTabs()) GridRenderingChromeTabs().Margin({ 4, 6, 4, 0 });
@@ -1091,6 +1112,27 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             GridDiagDetailHdr().ColumnSpacing(8);
             Grid::SetRow(PanelDiagDetailHdrBtns(), 0);
             Grid::SetColumn(PanelDiagDetailHdrBtns(), 1);
+        }
+        if (GridMacInputTopChromeTabs()) GridMacInputTopChromeTabs().Margin({ 8, 8, 8, 0 });
+        if (MacInputTopConnectedPageFrame()) MacInputTopConnectedPageFrame().Padding({ 18, 16, 18, 18 });
+        if (ColMacCompatAddRight() && PanelMacCompatAddBtns()) {
+            ColMacCompatAddRight().Width(autoLen);
+            GridMacCompatAddRow().ColumnSpacing(8);
+            Grid::SetRow(PanelMacCompatAddBtns(), 0);
+            Grid::SetColumn(PanelMacCompatAddBtns(), 1);
+        }
+        if (ColMacCompatTargetLeft() && ColMacCompatTargetRight() && ComboMacCompatAddTarget()) {
+            ColMacCompatTargetLeft().Width(autoLen);
+            ColMacCompatTargetRight().Width(starLen);
+            GridMacCompatTargetRow().ColumnSpacing(10);
+            Grid::SetRow(ComboMacCompatAddTarget(), 0);
+            Grid::SetColumn(ComboMacCompatAddTarget(), 1);
+        }
+        if (ColMacCompatFilterRight() && LblMacCompatCountSummary()) {
+            ColMacCompatFilterRight().Width(autoLen);
+            GridMacCompatFilterRow().ColumnSpacing(12);
+            Grid::SetRow(LblMacCompatCountSummary(), 0);
+            Grid::SetColumn(LblMacCompatCountSummary(), 1);
         }
         if (GridMacInputChromeTabs()) GridMacInputChromeTabs().Margin({ 8, 8, 8, 0 });
         if (MacInputConnectedPageFrame()) MacInputConnectedPageFrame().Padding({ 18, 16, 18, 18 });
@@ -1405,6 +1447,7 @@ void MainWindow::InstallDropdownDismissGuards() {
     RegisterManagedComboBox(ComboMacSubwordFallback());
     RegisterManagedComboBox(ComboMacSubwordVsCode());
     RegisterManagedComboBox(ComboMacSubwordJetBrains());
+    RegisterManagedComboBox(ComboMacCompatAddTarget());
     RegisterManagedComboBox(ComboSysShortcut16());
     RegisterManagedComboBox(ComboSysShortcut32());
     RegisterManagedComboBox(ComboSysShortcut48());
@@ -1564,11 +1607,19 @@ void MainWindow::SelectPage(UiNavPage page) {
         }
         EnsureMacShortcutTilesBuilt();
         SyncMacInputFromBackend(GetLaunchConfig().demoShowcase);
+        if (PanelMacTopMainTab())   PanelMacTopMainTab().Visibility  (m_macTopActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
+        if (PanelMacTopCompatTab()) PanelMacTopCompatTab().Visibility(m_macTopActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+        if (MacInputBottomBar())    MacInputBottomBar().Visibility   (m_macTopActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
+        UpdateMacInputTopTabChrome();
         UpdateMacInputTabChrome();
         RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
-        RebuildMacExcludedAppChips(false);
-        RebuildMacExcludedAppChips(true);
+        UpdateMacCompatSummaryAndBadge();
+        if (m_macTopActiveTab == 1) {
+            RebuildMacCompatUserLists();
+            EnsureMacCompatBuiltInListBuilt(false);
+            ApplyMacCompatSearchFilter();
+        }
         UpdateMacInputSaveStatusLine();
     } else if (page == UiNavPage::SystemSettings) {
         ToneBrushes infoTb = GetToneBrushes(L"Blue", Backend().uiDarkMode);
@@ -1711,11 +1762,19 @@ void MainWindow::ApplyTheme(bool isDark) {
         RebuildFontSubRuleList();
     }
     if (m_currentPage == UiNavPage::MacInput) {
+        UpdateMacInputTopTabChrome();
         UpdateMacInputTabChrome();
         RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
-        RebuildMacExcludedAppChips(false);
-        RebuildMacExcludedAppChips(true);
+        if (m_macTopActiveTab == 1) {
+            RebuildMacCompatUserLists();
+            EnsureMacCompatBuiltInListBuilt(true);
+            ApplyMacCompatSearchFilter();
+        } else {
+            m_macCompatBuiltInBuilt = false;
+        }
+    } else if (m_macCompatBuiltInBuilt) {
+        m_macCompatBuiltInBuilt = false;
     }
     if (m_currentPage == UiNavPage::SystemSettings) {
         RefreshSystemIconPreviews();
@@ -2019,11 +2078,51 @@ void MainWindow::RefreshLocalization() {
     UpdateFontSubTabChrome();
     RefreshFontSubPriorityAndPreviews();
 
-    // Page 1C macOS Keyboard Input labels
+    // Page 1C macOS Keyboard Input labels (Top Tabs: macOS식 키 입력 | 호환성)
     m_macIsKr103106 = IsKorean103106Keyboard();
     if (LblMacInputPageTitle()) LblMacInputPageTitle().Text(W2H(i18n::Tr("gui.macinput.page_title")));
     if (LblMacInputExpBadge())  LblMacInputExpBadge().Text(W2H(i18n::Tr("gui.macinput.exp_badge")));
     if (LblMacInputExpDesc())   LblMacInputExpDesc().Text(W2H(i18n::Tr("gui.macinput.exp_desc")));
+    if (LblMacTopTabMain())     LblMacTopTabMain().Text(W2H(i18n::Tr("gui.macinput.top.main")));
+    if (LblMacTopTabCompat())   LblMacTopTabCompat().Text(W2H(i18n::Tr("gui.macinput.top.compat")));
+    if (LblMacCompatTitle())    LblMacCompatTitle().Text(W2H(i18n::Tr("gui.macinput.compat.title")));
+    if (LblMacCompatDesc())     LblMacCompatDesc().Text(W2H(i18n::Tr("gui.macinput.compat.desc")));
+    if (TxtMacCompatAddProc())    TxtMacCompatAddProc().PlaceholderText(W2H(i18n::Tr("gui.compat.add_placeholder")));
+    if (TxtMacCompatAddComment()) TxtMacCompatAddComment().PlaceholderText(W2H(i18n::Tr("gui.macinput.compat.comment_placeholder")));
+    if (BtnMacCompatBrowseExe())  SetButtonLabel(BtnMacCompatBrowseExe(), i18n::Tr("gui.compat.btn.browse"));
+    if (BtnMacCompatAdd())        SetButtonLabel(BtnMacCompatAdd(), i18n::Tr("gui.compat.btn.add"));
+    if (LblMacCompatTarget())     LblMacCompatTarget().Text(W2H(i18n::Tr("gui.macinput.compat.target_lbl")));
+    if (ComboMacCompatAddTarget()) {
+        int prevTarget = ComboMacCompatAddTarget().SelectedIndex();
+        refillCombo(ComboMacCompatAddTarget(), {
+            i18n::Tr("gui.macinput.compat.target.both"),
+            i18n::Tr("gui.macinput.compat.target.chars"),
+            i18n::Tr("gui.macinput.compat.target.subword"),
+        });
+        ComboMacCompatAddTarget().SelectedIndex((prevTarget >= 0 && prevTarget <= 2) ? prevTarget : 0);
+    }
+    if (TxtMacCompatSearch())         TxtMacCompatSearch().PlaceholderText(W2H(i18n::Tr("gui.compat.search_placeholder")));
+    if (LblMacCompatCharsSecHdr())    LblMacCompatCharsSecHdr().Text(W2H(i18n::Tr("gui.macinput.compat.sec.chars")));
+    if (LblMacCompatCharsEmpty())     LblMacCompatCharsEmpty().Text(W2H(i18n::Tr("gui.macinput.compat.chars_empty")));
+    if (LblMacCompatSubwordSecHdr())  LblMacCompatSubwordSecHdr().Text(W2H(i18n::Tr("gui.macinput.compat.sec.subword")));
+    if (LblMacCompatSubwordEmpty())   LblMacCompatSubwordEmpty().Text(W2H(i18n::Tr("gui.macinput.compat.subword_empty")));
+    if (LblMacCompatBuiltInSecHdr())  LblMacCompatBuiltInSecHdr().Text(W2H(i18n::Tr("gui.compat.sec.builtin")));
+    if (LblMacCompatBuiltInReadOnly())LblMacCompatBuiltInReadOnly().Text(W2H(i18n::Tr("gui.compat.builtin_badge")));
+    if (LblMacCompatBuiltInNote())    LblMacCompatBuiltInNote().Text(W2H(i18n::Tr("gui.macinput.compat.builtin_note")));
+    if (LblMacCompatNoSearchMatch())  LblMacCompatNoSearchMatch().Text(W2H(i18n::Tr("gui.compat.no_match")));
+    if (m_macCompatBuiltInBuilt) {
+        m_macCompatBuiltInBuilt = false;
+        if (m_currentPage == UiNavPage::MacInput && m_macTopActiveTab == 1) {
+            EnsureMacCompatBuiltInListBuilt(true);
+            RebuildMacCompatUserLists();
+            ApplyMacCompatSearchFilter();
+        }
+    } else if (m_currentPage == UiNavPage::MacInput && m_macTopActiveTab == 1) {
+        RebuildMacCompatUserLists();
+        ApplyMacCompatSearchFilter();
+    }
+    UpdateMacCompatSummaryAndBadge();
+
     LblMacInputSafetyTitle().Text(W2H(i18n::Tr("gui.macinput.safety_title")));
     LblMacInputSafetyDesc().Text (W2H(i18n::Tr("gui.macinput.safety_desc")));
     LblMacInputTabChars().Text   (W2H(i18n::Tr("gui.macinput.tab.chars")));
@@ -2045,11 +2144,6 @@ void MainWindow::RefreshLocalization() {
     ChkMacGoogleDocsPng().Content(box_value(W2H(i18n::Tr("gui.macinput.chars.gdocs_chk"))));
     if (LblMacGoogleDocsPngSize()) LblMacGoogleDocsPngSize().Text(W2H(i18n::Tr("gui.macinput.chars.gdocs_size_lbl")));
     LblMacGoogleDocsPngDesc().Text (W2H(i18n::Tr("gui.macinput.chars.gdocs_desc")));
-    LblMacCharsExclTitle().Text  (W2H(i18n::Tr("gui.macinput.excl.title")));
-    LblMacCharsExclDesc().Text   (W2H(i18n::Tr("gui.macinput.excl.desc")));
-    TxtMacCharsExclAdd().PlaceholderText(W2H(i18n::Tr("gui.macinput.excl.placeholder")));
-    SetButtonLabel(BtnMacCharsExclAdd(), i18n::Tr("gui.macinput.excl.add_btn"));
-    LblMacCharsExclEmpty().Text  (W2H(i18n::Tr("gui.macinput.excl.empty")));
 
     LblMacShortcutListTitle().Text(W2H(i18n::Tr("gui.macinput.list.title")));
     TxtMacShortcutSearch().PlaceholderText(W2H(i18n::Tr("gui.macinput.list.search_placeholder")));
@@ -2082,11 +2176,6 @@ void MainWindow::RefreshLocalization() {
     if (TxtMacSubwordSandbox().Text().empty()) {
         TxtMacSubwordSandbox().Text(W2H(i18n::Tr("gui.macinput.subword.test_default")));
     }
-    LblMacSubwordExclTitle().Text  (W2H(i18n::Tr("gui.macinput.excl.title")));
-    LblMacSubwordExclDesc().Text   (W2H(i18n::Tr("gui.macinput.excl.desc")));
-    TxtMacSubwordExclAdd().PlaceholderText(W2H(i18n::Tr("gui.macinput.excl.placeholder")));
-    SetButtonLabel(BtnMacSubwordExclAdd(), i18n::Tr("gui.macinput.excl.add_btn"));
-    LblMacSubwordExclEmpty().Text  (W2H(i18n::Tr("gui.macinput.excl.empty")));
     SetButtonLabel(BtnMacInputSaveApply(), i18n::Tr("gui.macinput.btn_save_apply"));
 
     refillCombo(ComboMacCharsTrigger(), {
@@ -2280,11 +2369,15 @@ void MainWindow::RefreshLocalization() {
         RebuildFontSubRuleList();
     }
     if (m_currentPage == UiNavPage::MacInput) {
+        UpdateMacInputTopTabChrome();
         UpdateMacInputTabChrome();
         RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
-        RebuildMacExcludedAppChips(false);
-        RebuildMacExcludedAppChips(true);
+        UpdateMacCompatSummaryAndBadge();
+        if (m_macTopActiveTab == 1) {
+            RebuildMacCompatUserLists();
+            ApplyMacCompatSearchFilter();
+        }
         UpdateMacInputSaveStatusLine();
     }
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
@@ -2312,11 +2405,15 @@ void MainWindow::RefreshFromBackend() {
         UpdateFontSubSaveStatusLine();
     }
     if (m_currentPage == UiNavPage::MacInput) {
+        UpdateMacInputTopTabChrome();
         UpdateMacInputTabChrome();
         RefreshMacIdeBridgeStatusPanels();
         RefreshMacInputShortcutTilesUi();
-        RebuildMacExcludedAppChips(false);
-        RebuildMacExcludedAppChips(true);
+        UpdateMacCompatSummaryAndBadge();
+        if (m_macTopActiveTab == 1) {
+            RebuildMacCompatUserLists();
+            ApplyMacCompatSearchFilter();
+        }
         UpdateMacInputSaveStatusLine();
     }
     if (m_currentPage == UiNavPage::SystemSettings) {
@@ -8133,11 +8230,15 @@ void MainWindow::SyncMacInputFromBackend(bool forceResetDraft) {
         m_macInputDraft.subwordJetBrainsMode == MacSubwordJetBrainsMode::None ? 1 : 0);
     m_syncingUi = false;
 
+    UpdateMacInputTopTabChrome();
     UpdateMacInputTabChrome();
     RefreshMacIdeBridgeStatusPanels();
     RefreshMacInputShortcutTilesUi();
-    RebuildMacExcludedAppChips(false);
-    RebuildMacExcludedAppChips(true);
+    UpdateMacCompatSummaryAndBadge();
+    if (m_currentPage == UiNavPage::MacInput && m_macTopActiveTab == 1) {
+        RebuildMacCompatUserLists();
+        ApplyMacCompatSearchFilter();
+    }
     UpdateMacInputSaveStatusLine();
 }
 
@@ -8225,74 +8326,672 @@ void MainWindow::ApplyMacShortcutSearchFilter() {
     if (LblMacShortcutNoMatch()) LblMacShortcutNoMatch().Visibility((l1Shown == 0 && l2Shown == 0) ? Visibility::Visible : Visibility::Collapsed);
 }
 
-void MainWindow::RebuildMacExcludedAppChips(bool forSubword) {
-    auto wrap  = forSubword ? WrapMacSubwordExclChips() : WrapMacCharsExclChips();
-    auto empty = forSubword ? LblMacSubwordExclEmpty()  : LblMacCharsExclEmpty();
-    if (!wrap) return;
-    wrap.Children().Clear();
-
-    const auto& list = forSubword ? m_macInputDraft.subwordExcludedApps : m_macInputDraft.specialCharsExcludedApps;
-    if (empty) empty.Visibility(list.empty() ? Visibility::Visible : Visibility::Collapsed);
-
-    const bool dark = Backend().uiDarkMode;
-    const ToneBrushes tb = GetToneBrushes(forSubword ? L"Blue" : L"Slate", dark);
-
-    for (const auto& app : list) {
-        Border chip;
-        chip.CornerRadius({ 6, 6, 6, 6 });
-        chip.Padding({ 9, 4, 5, 4 });
-        chip.BorderThickness({ 1, 1, 1, 1 });
-        chip.Background(tb.bg);
-        chip.BorderBrush(tb.border);
-
-        StackPanel sp;
-        sp.Orientation(Orientation::Horizontal);
-        sp.Spacing(6);
-
-        TextBlock lbl;
-        lbl.Text(W2H(app));
-        lbl.FontFamily(Media::FontFamily(L"Consolas"));
-        lbl.FontSize(12.0);
-        lbl.Foreground(tb.title);
-        lbl.VerticalAlignment(VerticalAlignment::Center);
-
-        Button rmBtn;
-        rmBtn.Content(box_value(L"×"));
-        rmBtn.Padding({ 5, 0, 5, 1 });
-        rmBtn.MinWidth(20);
-        rmBtn.MinHeight(20);
-        rmBtn.FontSize(12.0);
-        rmBtn.Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
-        rmBtn.BorderThickness({ 0, 0, 0, 0 });
-        rmBtn.Foreground(tb.title);
-        std::wstring appCopy = app;
-        rmBtn.Click([this, forSubword, appCopy](IInspectable const&, RoutedEventArgs const&) {
-            if (m_macInputDraft.RemoveExcludedApp(forSubword, appCopy)) {
-                m_macInputDirty = true;
-                RebuildMacExcludedAppChips(forSubword);
-                UpdateMacInputSaveStatusLine();
-            }
-        });
-
-        sp.Children().Append(lbl);
-        sp.Children().Append(rmBtn);
-        chip.Child(sp);
-        wrap.Children().Append(chip);
+static std::wstring MacBuiltInExclusionCategoryText(MacBuiltInExclusionCategory cat) {
+    switch (cat) {
+        case MacBuiltInExclusionCategory::ActiveAntiCheat:      return i18n::Tr("gui.macinput.compat.cat.active_ac");
+        case MacBuiltInExclusionCategory::IdleAntiCheatService: return i18n::Tr("gui.macinput.compat.cat.idle_ac");
+        case MacBuiltInExclusionCategory::GameAutoDetect:       return i18n::Tr("gui.macinput.compat.cat.game_auto");
+        default:                                                return i18n::Tr("gui.macinput.compat.cat.active_ac");
     }
 }
 
-void MainWindow::AddMacExcludedAppFromInput(bool forSubword) {
-    auto tb = forSubword ? TxtMacSubwordExclAdd() : TxtMacCharsExclAdd();
-    if (!tb) return;
-    std::wstring raw(tb.Text().c_str());
-    if (m_macInputDraft.AddExcludedApp(forSubword, raw)) {
-        m_macInputDirty = true;
-        tb.Text(L"");
-        RebuildMacExcludedAppChips(forSubword);
-        UpdateMacInputSaveStatusLine();
-    } else {
-        tb.Text(L"");
+static const wchar_t* MacBuiltInExclusionCategoryTone(MacBuiltInExclusionCategory cat) noexcept {
+    switch (cat) {
+        case MacBuiltInExclusionCategory::ActiveAntiCheat:      return L"Red";
+        case MacBuiltInExclusionCategory::IdleAntiCheatService: return L"Amber";
+        case MacBuiltInExclusionCategory::GameAutoDetect:       return L"Blue";
+        default:                                                return L"Slate";
     }
+}
+
+static std::wstring ToLowerMacCompat(std::wstring s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) {
+        return static_cast<wchar_t>(std::towlower(c));
+    });
+    return s;
+}
+
+void MainWindow::SelectMacInputTopTab(int tabIdx) {
+    DismissAllOpenDropdowns();
+    m_macTopActiveTab = (tabIdx == 1) ? 1 : 0;
+    if (PanelMacTopMainTab())   PanelMacTopMainTab().Visibility  (m_macTopActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
+    if (PanelMacTopCompatTab()) PanelMacTopCompatTab().Visibility(m_macTopActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+    if (MacInputBottomBar())    MacInputBottomBar().Visibility   (m_macTopActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
+    UpdateMacInputTopTabChrome();
+    if (m_macTopActiveTab == 1) {
+        UpdateMacCompatSummaryAndBadge();
+        RebuildMacCompatUserLists();
+        EnsureMacCompatBuiltInListBuilt(false);
+        ApplyMacCompatSearchFilter();
+    }
+}
+
+void MainWindow::UpdateMacInputTopTabChrome() {
+    const bool dark = Backend().uiDarkMode;
+    const ToneBrushes blueTb  = GetToneBrushes(L"Blue", dark);
+    const ToneBrushes amberTb = GetToneBrushes(L"Amber", dark);
+    const ToneBrushes slateTb = GetToneBrushes(L"Slate", dark);
+    const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
+    const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
+    const SolidColorBrush stripBg       = dark ? MakeBrush(24, 26, 31)     : MakeBrush(230, 236, 244);
+    const SolidColorBrush hoverBg       = dark ? MakeBrush(32, 35, 42)     : MakeBrush(240, 244, 250);
+    const SolidColorBrush activeFg      = dark ? MakeBrush(248, 250, 252)  : MakeBrush(15, 23, 42);
+    const SolidColorBrush hoverFg       = dark ? MakeBrush(226, 232, 240)  : MakeBrush(51, 65, 85);
+    const SolidColorBrush mutedFg       = dark ? MakeBrush(148, 163, 184)  : MakeBrush(100, 116, 139);
+    const SolidColorBrush sepBrush      = dark ? MakeBrush(58, 62, 71)     : MakeBrush(203, 213, 225);
+    const SolidColorBrush transparentBr = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
+
+    if (MacInputTopTabStripBg()) {
+        MacInputTopTabStripBg().Background(stripBg);
+        MacInputTopTabStripBg().BorderBrush(pageBorder);
+    }
+    if (MacInputTopTabStripHairline()) {
+        MacInputTopTabStripHairline().Background(pageBorder);
+    }
+    if (MacInputTopConnectedPageFrame()) {
+        MacInputTopConnectedPageFrame().Background(pageBg);
+        MacInputTopConnectedPageFrame().BorderBrush(pageBorder);
+    }
+
+    auto styleTab = [&](Border const& tab, Border const& accent, FontIcon const& icon,
+                        TextBlock const& lbl, int idx, const ToneBrushes& tone) {
+        if (!tab) return;
+        const bool active  = (m_macTopActiveTab == idx);
+        const bool hovered = (!active && m_macTopHoveredTab == idx);
+        if (active) {
+            tab.Background(pageBg);
+            tab.BorderBrush(pageBorder);
+            tab.CornerRadius({ 9, 9, 0, 0 });
+            tab.Margin({ 0, 0, 0, 0 });
+            Canvas::SetZIndex(tab, 3);
+            if (accent) {
+                accent.Background(tone.dot);
+                accent.Opacity(1.0);
+            }
+            if (icon) icon.Foreground(tone.title);
+            if (lbl) {
+                lbl.Foreground(activeFg);
+                lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+            }
+        } else {
+            tab.Background(hovered ? hoverBg : transparentBr);
+            tab.BorderBrush(transparentBr);
+            tab.CornerRadius({ 8, 8, 0, 0 });
+            tab.Margin({ 2, 3, 2, 1 });
+            Canvas::SetZIndex(tab, 0);
+            if (accent) {
+                accent.Background(transparentBr);
+                accent.Opacity(0.0);
+            }
+            if (icon) icon.Foreground(hovered ? hoverFg : mutedFg);
+            if (lbl) {
+                lbl.Foreground(hovered ? hoverFg : mutedFg);
+                lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
+            }
+        }
+    };
+
+    styleTab(TabMacTopMain(),   AccentTabMacTopMain(),   IconTabMacTopMain(),   LblMacTopTabMain(),   0, blueTb);
+    styleTab(TabMacTopCompat(), AccentTabMacTopCompat(), IconTabMacTopCompat(), LblMacTopTabCompat(), 1, amberTb);
+
+    if (SepMacTopTab01()) {
+        SepMacTopTab01().Background(sepBrush);
+        SepMacTopTab01().Opacity(0.0);
+    }
+    if (BadgeMacCompatCount() && LblMacCompatCount()) {
+        BadgeMacCompatCount().Background(amberTb.bg);
+        BadgeMacCompatCount().BorderBrush(amberTb.border);
+        LblMacCompatCount().Foreground(amberTb.title);
+    }
+    if (BadgeMacCompatBuiltInReadOnly() && LblMacCompatBuiltInReadOnly()) {
+        BadgeMacCompatBuiltInReadOnly().Background(slateTb.bg);
+        BadgeMacCompatBuiltInReadOnly().BorderBrush(slateTb.border);
+        LblMacCompatBuiltInReadOnly().Foreground(slateTb.title);
+    }
+}
+
+void MainWindow::OnMacTopTabMainClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_macTopActiveTab != 0) SelectMacInputTopTab(0);
+}
+
+void MainWindow::OnMacTopTabCompatClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_macTopActiveTab != 1) SelectMacInputTopTab(1);
+}
+
+void MainWindow::OnMacTopTabBorderTapped(IInspectable const& sender, TappedRoutedEventArgs const& e) {
+    if (e.Handled()) return;
+    if (auto b = sender.try_as<FrameworkElement>()) {
+        if (auto tag = b.Tag().try_as<hstring>()) {
+            SelectMacInputTopTab(_wtoi(tag->c_str()));
+        }
+    }
+}
+
+void MainWindow::OnMacTopTabPointerEntered(IInspectable const& sender, PointerRoutedEventArgs const&) {
+    if (auto b = sender.try_as<FrameworkElement>()) {
+        if (auto tag = b.Tag().try_as<hstring>()) {
+            const int idx = _wtoi(tag->c_str());
+            if (m_macTopHoveredTab != idx) {
+                m_macTopHoveredTab = idx;
+                UpdateMacInputTopTabChrome();
+            }
+        }
+    }
+}
+
+void MainWindow::OnMacTopTabPointerExited(IInspectable const& sender, PointerRoutedEventArgs const&) {
+    if (auto b = sender.try_as<FrameworkElement>()) {
+        if (auto tag = b.Tag().try_as<hstring>()) {
+            if (m_macTopHoveredTab == _wtoi(tag->c_str())) {
+                m_macTopHoveredTab = -1;
+                UpdateMacInputTopTabChrome();
+            }
+        }
+    }
+}
+
+void MainWindow::UpdateMacCompatSummaryAndBadge() {
+    size_t charsActive = 0, subActive = 0;
+    for (const auto& e : m_macInputDraft.specialCharsExclusionEntries) {
+        if (e.enabled) ++charsActive;
+    }
+    for (const auto& e : m_macInputDraft.subwordExclusionEntries) {
+        if (e.enabled) ++subActive;
+    }
+    const size_t totalActive = charsActive + subActive;
+    const size_t totalBuiltIn = GetBuiltInMacInputExclusionEntries().size();
+
+    if (BadgeMacCompatCount() && LblMacCompatCount()) {
+        if (totalActive > 0) {
+            LblMacCompatCount().Text(W2H(std::to_wstring(totalActive)));
+            BadgeMacCompatCount().Visibility(Visibility::Visible);
+        } else {
+            BadgeMacCompatCount().Visibility(Visibility::Collapsed);
+        }
+    }
+    if (LblMacCompatCountSummary()) {
+        LblMacCompatCountSummary().Text(W2H(i18n::TrFmt(
+            "gui.macinput.compat.summary_fmt",
+            m_macInputDraft.specialCharsExclusionEntries.size(), charsActive,
+            m_macInputDraft.subwordExclusionEntries.size(), subActive,
+            totalBuiltIn)));
+    }
+}
+
+void MainWindow::ShowMacCompatFeedback(const std::wstring& msg, const wchar_t* tone) {
+    if (!BorderMacCompatFeedback() || !LblMacCompatFeedback()) return;
+    if (msg.empty()) {
+        BorderMacCompatFeedback().Visibility(Visibility::Collapsed);
+        return;
+    }
+    const ToneBrushes tb = GetToneBrushes(tone ? tone : L"Blue", Backend().uiDarkMode);
+    BorderMacCompatFeedback().Background(tb.bg);
+    BorderMacCompatFeedback().BorderBrush(tb.border);
+    LblMacCompatFeedback().Foreground(tb.title);
+    LblMacCompatFeedback().Text(W2H(msg));
+    BorderMacCompatFeedback().Visibility(Visibility::Visible);
+}
+
+void MainWindow::RebuildMacCompatUserLists() {
+    const bool dark = Backend().uiDarkMode;
+    const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
+    const ToneBrushes slateTb   = GetToneBrushes(L"Slate", dark);
+    const SolidColorBrush rowBg      = dark ? MakeBrush(42, 45, 52)      : MakeBrush(255, 255, 255);
+    const SolidColorBrush rowOffBg   = dark ? MakeBrush(32, 34, 40)      : MakeBrush(245, 247, 250);
+    const SolidColorBrush rowBorder  = dark ? MakeBrush(62, 66, 76)      : MakeBrush(226, 232, 240);
+    const SolidColorBrush fgActive   = dark ? MakeBrush(244, 246, 250)   : MakeBrush(15, 23, 42);
+    const SolidColorBrush fgMuted    = dark ? MakeBrush(148, 163, 184)   : MakeBrush(100, 116, 139);
+    const SolidColorBrush noteBgOn   = dark ? MakeBrush(99, 102, 241, 34)  : MakeBrush(238, 242, 255);
+    const SolidColorBrush noteBdOn   = dark ? MakeBrush(129, 140, 248, 72) : MakeBrush(199, 210, 254);
+    const SolidColorBrush noteIconOn = dark ? MakeBrush(165, 180, 252)     : MakeBrush(79, 70, 229);
+    const SolidColorBrush noteTextOn = dark ? MakeBrush(224, 231, 255)     : MakeBrush(51, 65, 85);
+    const SolidColorBrush noteBgOff  = dark ? MakeBrush(42, 46, 56, 180)   : MakeBrush(241, 245, 249);
+    const SolidColorBrush noteBdOff  = dark ? MakeBrush(71, 78, 94, 150)   : MakeBrush(203, 213, 225);
+
+    const std::wstring query = TxtMacCompatSearch()
+        ? ToLowerMacCompat(std::wstring(TxtMacCompatSearch().Text().c_str()))
+        : std::wstring{};
+
+    auto buildList = [&](bool forSubword, StackPanel const& panel, Border const& emptyCard) {
+        if (!panel) return;
+        panel.Children().Clear();
+
+        const auto& entries = forSubword
+            ? m_macInputDraft.subwordExclusionEntries
+            : m_macInputDraft.specialCharsExclusionEntries;
+
+        size_t visibleRows = 0;
+        for (const auto& entry : entries) {
+            if (!query.empty()) {
+                const bool matchName = (entry.processName.find(query) != std::wstring::npos);
+                const bool matchNote = (!entry.comment.empty() && ToLowerMacCompat(entry.comment).find(query) != std::wstring::npos);
+                if (!matchName && !matchNote) continue;
+            }
+            ++visibleRows;
+
+            Border row;
+            row.CornerRadius({ 7, 7, 7, 7 });
+            row.Padding({ 10, 7, 10, 7 });
+            row.BorderThickness({ 1, 1, 1, 1 });
+            row.Background(entry.enabled ? rowBg : rowOffBg);
+            row.BorderBrush(rowBorder);
+
+            Grid g;
+            g.ColumnSpacing(10);
+            ColumnDefinition c0, c1, c2;
+            c0.Width(GridLength{ 1.0, GridUnitType::Auto });
+            c1.Width(GridLength{ 1.0, GridUnitType::Star });
+            c2.Width(GridLength{ 1.0, GridUnitType::Auto });
+            g.ColumnDefinitions().Append(c0);
+            g.ColumnDefinitions().Append(c1);
+            g.ColumnDefinitions().Append(c2);
+
+            // Far left: Enable/Disable ToggleSwitch (keeps item in list while toggling exclusion)
+            ToggleSwitch ts;
+            ts.IsOn(entry.enabled);
+            ts.MinWidth(0);
+            ts.Padding({ 0, 0, 0, 0 });
+            ts.OnContent(box_value(hstring(L"")));
+            ts.OffContent(box_value(hstring(L"")));
+            ts.VerticalAlignment(VerticalAlignment::Center);
+            ToolTipService::SetToolTip(ts, box_value(W2H(i18n::Tr("gui.compat.toggle_tip"))));
+            const std::wstring procCopy = entry.processName;
+            ts.Toggled([this, forSubword, procCopy](IInspectable const& s, RoutedEventArgs const&) {
+                if (m_syncingUi) return;
+                auto sw = s.try_as<ToggleSwitch>();
+                if (!sw) return;
+                const bool newVal = sw.IsOn();
+                if (m_macInputDraft.SetExcludedAppEnabled(forSubword, procCopy, newVal)) {
+                    ActionSaveMacInputExclusions(
+                        m_macInputDraft.specialCharsExclusionEntries,
+                        m_macInputDraft.subwordExclusionEntries);
+                    m_macInputSyncedRev = Backend().macInputRevision;
+                    UpdateMacCompatSummaryAndBadge();
+                    RebuildMacCompatUserLists();
+                    ApplyMacCompatSearchFilter();
+                    ShowMacCompatFeedback(
+                        i18n::TrFmt(newVal ? "gui.macinput.compat.msg.enabled" : "gui.macinput.compat.msg.disabled", procCopy.c_str()),
+                        newVal ? L"Emerald" : L"Slate");
+                }
+            });
+            Grid::SetColumn(ts, 0);
+            g.Children().Append(ts);
+
+            // Center: Process name + status pill + optional styled comment chip
+            StackPanel centerStack;
+            centerStack.Spacing(5);
+            centerStack.VerticalAlignment(VerticalAlignment::Center);
+
+            winrt::SaeotWinUI::WrapPanel mid;
+            mid.HorizontalSpacing(8);
+            mid.VerticalSpacing(4);
+            mid.VerticalAlignment(VerticalAlignment::Center);
+
+            TextBlock tbName;
+            tbName.Text(W2H(entry.processName));
+            tbName.FontFamily(winrt::Microsoft::UI::Xaml::Media::FontFamily(L"Consolas"));
+            tbName.FontSize(13);
+            tbName.FontWeight(entry.enabled ? winrt::Windows::UI::Text::FontWeights::SemiBold()
+                                            : winrt::Windows::UI::Text::FontWeights::Normal());
+            tbName.Foreground(entry.enabled ? fgActive : fgMuted);
+            tbName.VerticalAlignment(VerticalAlignment::Center);
+            tbName.TextTrimming(TextTrimming::CharacterEllipsis);
+            mid.Children().Append(tbName);
+
+            Border statusPill;
+            statusPill.CornerRadius({ 5, 5, 5, 5 });
+            statusPill.Padding({ 7, 2, 7, 2 });
+            statusPill.BorderThickness({ 1, 1, 1, 1 });
+            const ToneBrushes& stTb = entry.enabled ? emeraldTb : slateTb;
+            statusPill.Background(stTb.bg);
+            statusPill.BorderBrush(stTb.border);
+            statusPill.VerticalAlignment(VerticalAlignment::Center);
+            TextBlock tbSt;
+            tbSt.Text(W2H(i18n::Tr(entry.enabled ? "gui.compat.state.active" : "gui.compat.state.inactive")));
+            tbSt.FontSize(10.5);
+            tbSt.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+            tbSt.Foreground(stTb.title);
+            statusPill.Child(tbSt);
+            mid.Children().Append(statusPill);
+
+            centerStack.Children().Append(mid);
+
+            if (!entry.comment.empty()) {
+                Border notePill;
+                notePill.CornerRadius({ 6, 6, 6, 6 });
+                notePill.Padding({ 8, 3, 9, 4 });
+                notePill.BorderThickness({ 1, 1, 1, 1 });
+                notePill.Background(entry.enabled ? noteBgOn : noteBgOff);
+                notePill.BorderBrush(entry.enabled ? noteBdOn : noteBdOff);
+                notePill.HorizontalAlignment(HorizontalAlignment::Left);
+                ToolTipService::SetToolTip(notePill, box_value(W2H(entry.comment)));
+
+                Grid noteGrid;
+                noteGrid.ColumnSpacing(6);
+                ColumnDefinition nc0, nc1;
+                nc0.Width(GridLength{ 1.0, GridUnitType::Auto });
+                nc1.Width(GridLength{ 1.0, GridUnitType::Star });
+                noteGrid.ColumnDefinitions().Append(nc0);
+                noteGrid.ColumnDefinitions().Append(nc1);
+
+                FontIcon noteIcon;
+                noteIcon.Glyph(L"\uE90A");
+                noteIcon.FontSize(11);
+                noteIcon.Foreground(entry.enabled ? noteIconOn : fgMuted);
+                noteIcon.VerticalAlignment(VerticalAlignment::Top);
+                noteIcon.Margin({ 0, 2, 0, 0 });
+                Grid::SetColumn(noteIcon, 0);
+                noteGrid.Children().Append(noteIcon);
+
+                TextBlock tbNote;
+                tbNote.Text(W2H(entry.comment));
+                tbNote.FontSize(11.5);
+                tbNote.TextWrapping(TextWrapping::Wrap);
+                tbNote.Foreground(entry.enabled ? noteTextOn : fgMuted);
+                tbNote.VerticalAlignment(VerticalAlignment::Center);
+                Grid::SetColumn(tbNote, 1);
+                noteGrid.Children().Append(tbNote);
+
+                notePill.Child(noteGrid);
+                centerStack.Children().Append(notePill);
+            }
+
+            Grid::SetColumn(centerStack, 1);
+            g.Children().Append(centerStack);
+
+            // Far right: Remove button
+            Button btnRem;
+            btnRem.Content(box_value(W2H(i18n::Tr("gui.compat.btn.remove"))));
+            btnRem.Padding({ 11, 4, 11, 4 });
+            btnRem.MinHeight(28);
+            btnRem.FontSize(12);
+            btnRem.VerticalAlignment(VerticalAlignment::Center);
+            btnRem.Click([this, forSubword, procCopy](IInspectable const&, RoutedEventArgs const&) {
+                if (m_macInputDraft.RemoveExcludedApp(forSubword, procCopy)) {
+                    ActionSaveMacInputExclusions(
+                        m_macInputDraft.specialCharsExclusionEntries,
+                        m_macInputDraft.subwordExclusionEntries);
+                    m_macInputSyncedRev = Backend().macInputRevision;
+                    UpdateMacCompatSummaryAndBadge();
+                    RebuildMacCompatUserLists();
+                    ApplyMacCompatSearchFilter();
+                    ShowMacCompatFeedback(
+                        i18n::TrFmt("gui.macinput.compat.msg.removed", procCopy.c_str()),
+                        L"Slate");
+                }
+            });
+            Grid::SetColumn(btnRem, 2);
+            g.Children().Append(btnRem);
+
+            row.Child(g);
+            panel.Children().Append(row);
+        }
+
+        if (emptyCard) {
+            emptyCard.Visibility(entries.empty() ? Visibility::Visible : Visibility::Collapsed);
+        }
+        panel.Visibility(visibleRows > 0 ? Visibility::Visible : Visibility::Collapsed);
+    };
+
+    buildList(false, PanelMacCompatCharsList(),   BorderMacCompatCharsEmpty());
+    buildList(true,  PanelMacCompatSubwordList(), BorderMacCompatSubwordEmpty());
+}
+
+void MainWindow::EnsureMacCompatBuiltInListBuilt(bool forceRebuild) {
+    if (!PanelMacCompatBuiltInList()) return;
+    if (m_macCompatBuiltInBuilt && !forceRebuild) return;
+
+    PanelMacCompatBuiltInList().Children().Clear();
+    m_macCompatBuiltInRows.clear();
+
+    const bool dark = Backend().uiDarkMode;
+    const SolidColorBrush rowBg     = dark ? MakeBrush(34, 36, 42)    : MakeBrush(248, 250, 252);
+    const SolidColorBrush rowBorder = dark ? MakeBrush(54, 58, 68)    : MakeBrush(226, 232, 240);
+    const SolidColorBrush fgName    = dark ? MakeBrush(214, 222, 235) : MakeBrush(51, 65, 85);
+    const SolidColorBrush fgMuted   = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
+    const std::wstring lockedLabel  = i18n::Tr("gui.compat.locked_label");
+    const std::wstring lockedTip    = i18n::Tr("gui.compat.locked_tip");
+
+    const auto& catalog = GetBuiltInMacInputExclusionEntries();
+    m_macCompatBuiltInRows.reserve(catalog.size());
+
+    for (const auto& entry : catalog) {
+        const std::wstring catText = MacBuiltInExclusionCategoryText(entry.category);
+        const ToneBrushes catTb = GetToneBrushes(MacBuiltInExclusionCategoryTone(entry.category), dark);
+
+        Border row;
+        row.CornerRadius({ 7, 7, 7, 7 });
+        row.Padding({ 10, 6, 10, 6 });
+        row.BorderThickness({ 1, 1, 1, 1 });
+        row.Background(rowBg);
+        row.BorderBrush(rowBorder);
+
+        Grid g;
+        g.ColumnSpacing(10);
+        ColumnDefinition c0, c1, c2;
+        c0.Width(GridLength{ 1.0, GridUnitType::Auto });
+        c1.Width(GridLength{ 1.0, GridUnitType::Star });
+        c2.Width(GridLength{ 1.0, GridUnitType::Auto });
+        g.ColumnDefinitions().Append(c0);
+        g.ColumnDefinitions().Append(c1);
+        g.ColumnDefinitions().Append(c2);
+
+        ToggleSwitch ts;
+        ts.IsOn(true);
+        ts.IsEnabled(false);
+        ts.MinWidth(0);
+        ts.Padding({ 0, 0, 0, 0 });
+        ts.OnContent(box_value(hstring(L"")));
+        ts.OffContent(box_value(hstring(L"")));
+        ts.Opacity(0.65);
+        ts.VerticalAlignment(VerticalAlignment::Center);
+        ToolTipService::SetToolTip(ts, box_value(W2H(lockedTip)));
+        Grid::SetColumn(ts, 0);
+        g.Children().Append(ts);
+
+        winrt::SaeotWinUI::WrapPanel mid;
+        mid.HorizontalSpacing(8);
+        mid.VerticalSpacing(4);
+        mid.VerticalAlignment(VerticalAlignment::Center);
+
+        TextBlock tbName;
+        tbName.Text(W2H(entry.pattern));
+        tbName.FontFamily(winrt::Microsoft::UI::Xaml::Media::FontFamily(L"Consolas"));
+        tbName.FontSize(12.5);
+        tbName.Foreground(fgName);
+        tbName.VerticalAlignment(VerticalAlignment::Center);
+        tbName.TextTrimming(TextTrimming::CharacterEllipsis);
+        mid.Children().Append(tbName);
+
+        Border catPill;
+        catPill.CornerRadius({ 5, 5, 5, 5 });
+        catPill.Padding({ 6, 1, 6, 1 });
+        catPill.BorderThickness({ 1, 1, 1, 1 });
+        catPill.Background(catTb.bg);
+        catPill.BorderBrush(catTb.border);
+        catPill.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock tbCat;
+        tbCat.Text(W2H(catText));
+        tbCat.FontSize(10.5);
+        tbCat.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        tbCat.Foreground(catTb.title);
+        catPill.Child(tbCat);
+        mid.Children().Append(catPill);
+
+        Grid::SetColumn(mid, 1);
+        g.Children().Append(mid);
+
+        StackPanel rightLock;
+        rightLock.Orientation(Orientation::Horizontal);
+        rightLock.Spacing(5);
+        rightLock.VerticalAlignment(VerticalAlignment::Center);
+        ToolTipService::SetToolTip(rightLock, box_value(W2H(lockedTip)));
+
+        FontIcon lockIcon;
+        lockIcon.Glyph(L"\uE72E");
+        lockIcon.FontSize(11);
+        lockIcon.Foreground(fgMuted);
+        lockIcon.VerticalAlignment(VerticalAlignment::Center);
+        rightLock.Children().Append(lockIcon);
+
+        TextBlock tbLock;
+        tbLock.Text(W2H(lockedLabel));
+        tbLock.FontSize(11);
+        tbLock.Foreground(fgMuted);
+        tbLock.VerticalAlignment(VerticalAlignment::Center);
+        rightLock.Children().Append(tbLock);
+
+        Grid::SetColumn(rightLock, 2);
+        g.Children().Append(rightLock);
+
+        row.Child(g);
+        PanelMacCompatBuiltInList().Children().Append(row);
+        m_macCompatBuiltInRows.push_back({ row, ToLowerMacCompat(entry.pattern), ToLowerMacCompat(catText) });
+    }
+
+    m_macCompatBuiltInBuilt = true;
+}
+
+void MainWindow::ApplyMacCompatSearchFilter() {
+    const std::wstring query = TxtMacCompatSearch()
+        ? ToLowerMacCompat(std::wstring(TxtMacCompatSearch().Text().c_str()))
+        : std::wstring{};
+
+    size_t builtInMatches = 0;
+    for (auto& r : m_macCompatBuiltInRows) {
+        const bool match = query.empty() ||
+            r.procLower.find(query) != std::wstring::npos ||
+            r.catLower.find(query) != std::wstring::npos;
+        if (r.row) {
+            r.row.Visibility(match ? Visibility::Visible : Visibility::Collapsed);
+        }
+        if (match) ++builtInMatches;
+    }
+
+    auto countMatches = [&](const std::vector<MacExcludedAppEntry>& vec) {
+        size_t n = 0;
+        for (const auto& e : vec) {
+            if (query.empty() ||
+                e.processName.find(query) != std::wstring::npos ||
+                (!e.comment.empty() && ToLowerMacCompat(e.comment).find(query) != std::wstring::npos)) {
+                ++n;
+            }
+        }
+        return n;
+    };
+    const size_t userMatches =
+        countMatches(m_macInputDraft.specialCharsExclusionEntries) +
+        countMatches(m_macInputDraft.subwordExclusionEntries);
+
+    if (LblMacCompatNoSearchMatch()) {
+        const bool emptySearch = !query.empty() && userMatches == 0 && builtInMatches == 0;
+        LblMacCompatNoSearchMatch().Visibility(emptySearch ? Visibility::Visible : Visibility::Collapsed);
+    }
+}
+
+void MainWindow::AddMacCompatExclusionFromInput() {
+    if (!TxtMacCompatAddProc()) return;
+    const std::wstring raw(TxtMacCompatAddProc().Text().c_str());
+    const std::wstring norm = NormalizeExcludedAppName(raw);
+    if (norm.empty()) {
+        ShowMacCompatFeedback(i18n::Tr("gui.compat.msg.invalid"), L"Amber");
+        return;
+    }
+
+    if (IsGameOrAntiCheatProcess(norm, L"")) {
+        ShowMacCompatFeedback(i18n::TrFmt("gui.macinput.compat.msg.already_builtin", norm.c_str()), L"Amber");
+        return;
+    }
+
+    const std::wstring comment = TxtMacCompatAddComment()
+        ? NormalizeMacExcludedAppComment(std::wstring(TxtMacCompatAddComment().Text().c_str()))
+        : std::wstring{};
+
+    const int scopeIdx = ComboMacCompatAddTarget() ? ComboMacCompatAddTarget().SelectedIndex() : 0;
+    const bool addChars   = (scopeIdx == 0 || scopeIdx == 1);
+    const bool addSubword = (scopeIdx == 0 || scopeIdx == 2);
+
+    bool addedNew = false, reEnabled = false, commentUpdated = false;
+    auto applyOne = [&](bool forSubword) {
+        auto& entries = forSubword
+            ? m_macInputDraft.subwordExclusionEntries
+            : m_macInputDraft.specialCharsExclusionEntries;
+        for (auto& item : entries) {
+            if (item.processName == norm) {
+                if (!item.enabled) {
+                    item.enabled = true;
+                    if (!comment.empty()) item.comment = comment;
+                    reEnabled = true;
+                } else if (!comment.empty() && item.comment != comment) {
+                    item.comment = comment;
+                    commentUpdated = true;
+                }
+                return;
+            }
+        }
+        entries.insert(entries.begin(), { norm, true, comment });
+        addedNew = true;
+    };
+
+    if (addChars)   applyOne(false);
+    if (addSubword) applyOne(true);
+
+    if (!addedNew && !reEnabled && !commentUpdated) {
+        ShowMacCompatFeedback(i18n::TrFmt("gui.macinput.compat.msg.duplicate", norm.c_str()), L"Amber");
+        return;
+    }
+
+    m_macInputDraft.SyncActiveExcludedAppLists();
+    ActionSaveMacInputExclusions(
+        m_macInputDraft.specialCharsExclusionEntries,
+        m_macInputDraft.subwordExclusionEntries);
+    m_macInputSyncedRev = Backend().macInputRevision;
+
+    TxtMacCompatAddProc().Text(L"");
+    if (TxtMacCompatAddComment()) TxtMacCompatAddComment().Text(L"");
+    UpdateMacCompatSummaryAndBadge();
+    RebuildMacCompatUserLists();
+    ApplyMacCompatSearchFilter();
+
+    if (addedNew) {
+        ShowMacCompatFeedback(i18n::TrFmt("gui.macinput.compat.msg.added", norm.c_str()), L"Emerald");
+    } else if (reEnabled) {
+        ShowMacCompatFeedback(i18n::TrFmt("gui.macinput.compat.msg.enabled", norm.c_str()), L"Emerald");
+    } else {
+        ShowMacCompatFeedback(i18n::TrFmt("gui.macinput.compat.msg.comment_updated", norm.c_str()), L"Emerald");
+    }
+}
+
+void MainWindow::OnMacCompatAddClick(IInspectable const&, RoutedEventArgs const&) {
+    AddMacCompatExclusionFromInput();
+}
+
+void MainWindow::OnMacCompatAddKeyDown(IInspectable const&, KeyRoutedEventArgs const& e) {
+    if (e.Key() == winrt::Windows::System::VirtualKey::Enter) {
+        e.Handled(true);
+        AddMacCompatExclusionFromInput();
+    }
+}
+
+void MainWindow::OnMacCompatBrowseExeClick(IInspectable const&, RoutedEventArgs const&) {
+    const std::wstring picked = BrowseForExeFilePath();
+    if (!picked.empty() && TxtMacCompatAddProc()) {
+        const std::wstring norm = NormalizeExcludedAppName(picked);
+        TxtMacCompatAddProc().Text(W2H(norm.empty() ? picked : norm));
+        const bool hasComment = TxtMacCompatAddComment() &&
+            !NormalizeMacExcludedAppComment(std::wstring(TxtMacCompatAddComment().Text().c_str())).empty();
+        if (hasComment) {
+            AddMacCompatExclusionFromInput();
+        } else if (TxtMacCompatAddComment()) {
+            TxtMacCompatAddComment().Focus(FocusState::Programmatic);
+        }
+    }
+}
+
+void MainWindow::OnMacCompatSearchChanged(IInspectable const&, TextChangedEventArgs const&) {
+    if (m_syncingUi) return;
+    RebuildMacCompatUserLists();
+    ApplyMacCompatSearchFilter();
 }
 
 void MainWindow::UpdateMacInputSaveStatusLine() {
@@ -8618,17 +9317,6 @@ void MainWindow::RefreshMacIdeBridgeStatusPanels() {
     }
 }
 
-void MainWindow::OnMacCharsExclAddClick(IInspectable const&, RoutedEventArgs const&) {
-    AddMacExcludedAppFromInput(false);
-}
-
-void MainWindow::OnMacCharsExclKeyDown(IInspectable const&, KeyRoutedEventArgs const& e) {
-    if (e.Key() == winrt::Windows::System::VirtualKey::Enter) {
-        e.Handled(true);
-        AddMacExcludedAppFromInput(false);
-    }
-}
-
 void MainWindow::OnMacShortcutSearchChanged(IInspectable const&, TextChangedEventArgs const&) {
     ApplyMacShortcutSearchFilter();
 }
@@ -8878,17 +9566,6 @@ void MainWindow::OnMacSubwordSandboxPreviewKeyDown(IInspectable const&, KeyRoute
         tb.SelectionLength(static_cast<int32_t>(newEnd - newStart));
     }
     e.Handled(true);
-}
-
-void MainWindow::OnMacSubwordExclAddClick(IInspectable const&, RoutedEventArgs const&) {
-    AddMacExcludedAppFromInput(true);
-}
-
-void MainWindow::OnMacSubwordExclKeyDown(IInspectable const&, KeyRoutedEventArgs const& e) {
-    if (e.Key() == winrt::Windows::System::VirtualKey::Enter) {
-        e.Handled(true);
-        AddMacExcludedAppFromInput(true);
-    }
 }
 
 void MainWindow::OnMacInputSaveApplyClick(IInspectable const&, RoutedEventArgs const&) {

@@ -950,6 +950,33 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.compat.msg.enabled"]          = L"'%s' のレンダリング例外を有効にしました。";
     m["gui.compat.msg.disabled"]         = L"'%s' のレンダリング例外を無効にしました (リスト保持)。";
     m["gui.compat.msg.comment_updated"]  = L"'%s' のメモを更新しました。";
+
+    // macOS Keyboard Input Top Tabs & Compatibility Exclusion List
+    m["gui.macinput.top.main"]                     = L"macOS 風キー入力";
+    m["gui.macinput.top.compat"]                   = L"互換性";
+    m["gui.macinput.compat.title"]                 = L"macOS キー入力例外リスト";
+    m["gui.macinput.compat.desc"]                  = L"リストで有効になっているプログラムがアクティブな間は、macOS 特殊文字ショートカットやサブワード移動を適用せず元のキー入力をそのまま通します。左端のトグルをオフにすると、リストに残したまま一時的に再有効化できます。";
+    m["gui.macinput.compat.comment_placeholder"]   = L"簡単なメモ（任意 · 例: ショートカット競合、リモートデスクトップ）";
+    m["gui.macinput.compat.target_lbl"]            = L"適用対象";
+    m["gui.macinput.compat.target.both"]           = L"両方 (特殊文字 + サブワード)";
+    m["gui.macinput.compat.target.chars"]          = L"macOS 特殊文字ショートカットのみ";
+    m["gui.macinput.compat.target.subword"]        = L"macOS 風サブワード移動のみ";
+    m["gui.macinput.compat.summary_fmt"]           = L"特殊文字 %zu件 (有効 %zu件) · サブワード %zu件 (有効 %zu件) · 標準例外 %zu件";
+    m["gui.macinput.compat.sec.chars"]             = L"macOS 特殊文字ショートカット例外プログラム";
+    m["gui.macinput.compat.chars_empty"]           = L"追加された特殊文字ショートカット例外はありません。上の入力欄から実行ファイル名 (.exe) を追加してください。";
+    m["gui.macinput.compat.sec.subword"]           = L"macOS 風サブワード移動例外プログラム";
+    m["gui.macinput.compat.subword_empty"]         = L"追加されたサブワード移動例外はありません。上の入力欄から実行ファイル名 (.exe) を追加してください。";
+    m["gui.macinput.compat.builtin_note"]          = L"アンチチート誤検知の防止とゲーム互換性のため、標準で macOS キー入力フックから自動除外されるプログラム・ルール一覧です。";
+    m["gui.macinput.compat.cat.active_ac"]         = L"アンチチート · 即時解除";
+    m["gui.macinput.compat.cat.idle_ac"]           = L"アンチチート常駐サービス";
+    m["gui.macinput.compat.cat.game_auto"]         = L"ゲーム自動検出";
+    m["gui.macinput.compat.msg.added"]             = L"'%s' を macOS キー入力例外リストに追加して適用しました。";
+    m["gui.macinput.compat.msg.removed"]           = L"'%s' を macOS キー入力例外リストから削除しました。";
+    m["gui.macinput.compat.msg.enabled"]           = L"'%s' の macOS キー入力例外を有効にしました。";
+    m["gui.macinput.compat.msg.disabled"]          = L"'%s' の macOS キー入力例外を無効にしました (リスト保持)。";
+    m["gui.macinput.compat.msg.duplicate"]         = L"'%s' は選択した例外リストですでに有効です。";
+    m["gui.macinput.compat.msg.already_builtin"]   = L"'%s' はすでに標準の互換性例外 (アンチチート・ゲーム保護) に含まれています。";
+    m["gui.macinput.compat.msg.comment_updated"]   = L"'%s' のメモを更新しました。";
 }
 
 } // namespace saeot::i18n

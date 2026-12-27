@@ -57,23 +57,47 @@ struct MacOptionShortcutDef {
     int            rowGroup;        // 0 = Top/Number row, 1 = QWERTY, 2 = ASDF, 3 = ZXCV
 };
 
+// One user-configured exclusion entry for macOS Keyboard Input (persisted with toggle state & optional comment).
+struct MacExcludedAppEntry {
+    std::wstring processName; // Lowercase executable basename (e.g. "code.exe")
+    bool         enabled = true;
+    std::wstring comment;     // Optional single-line user memo (trimmed, max 160 chars)
+
+    bool operator==(const MacExcludedAppEntry& o) const noexcept {
+        return processName == o.processName && enabled == o.enabled && comment == o.comment;
+    }
+};
+
+enum class MacBuiltInExclusionCategory : uint32_t {
+    ActiveAntiCheat      = 0, // Active anti-cheat runtime / game client (immediately unhooks WH_KEYBOARD_LL)
+    IdleAntiCheatService = 1, // Resident anti-cheat service/tray (bypassed while focused)
+    GameAutoDetect       = 2, // Shipping game binary patterns & game install directories
+};
+
+struct MacBuiltInExclusionEntry {
+    std::wstring                pattern;
+    MacBuiltInExclusionCategory category = MacBuiltInExclusionCategory::ActiveAntiCheat;
+};
+
 // Persistent user settings stored in mac_input.ini (both features default to OFF; default trigger = CapsLock).
 struct MacInputSettings {
     // 1. macOS Special Character Shortcuts (Trigger+Key / Trigger+Shift+Key, dead keys 1-tap direct)
-    bool                      specialCharsEnabled  = false;
-    MacInputTriggerKey        specialCharsTrigger  = MacInputTriggerKey::CapsLock;
-    bool                      googleDocsPngPaste   = true;  // High-res transparent PNG clipboard paste fallback in Google Docs (adaptive bg ink + Win11 history excluded + auto-restore)
-    uint32_t                  googleDocsPngSize    = 2048u; // Power-of-2 PNG height in px (32..4096; default 2048px stays sharp across full A4 width)
-    std::vector<std::wstring> specialCharsExcludedApps; // Lowercase process basenames (e.g. "code.exe")
-    std::vector<std::string>  disabledShortcutIds;      // Sorted unique ASCII IDs; empty = all 94 enabled
+    bool                             specialCharsEnabled  = false;
+    MacInputTriggerKey               specialCharsTrigger  = MacInputTriggerKey::CapsLock;
+    bool                             googleDocsPngPaste   = true;  // High-res transparent PNG clipboard paste fallback in Google Docs (adaptive bg ink + Win11 history excluded + auto-restore)
+    uint32_t                         googleDocsPngSize    = 2048u; // Power-of-2 PNG height in px (32..4096; default 2048px stays sharp across full A4 width)
+    std::vector<std::wstring>        specialCharsExcludedApps;     // Active (enabled) lowercase process basenames (e.g. "code.exe")
+    std::vector<MacExcludedAppEntry> specialCharsExclusionEntries; // Complete list including disabled toggles & optional comments
+    std::vector<std::string>         disabledShortcutIds;          // Sorted unique ASCII IDs; empty = all 94 enabled
 
     // 2. macOS-style Subword (CamelCase + Symbol) Cursor Navigation (Trigger+Left/Right/BS/Del)
-    bool                      subwordNavEnabled     = false;
-    MacInputTriggerKey        subwordTrigger        = MacInputTriggerKey::CapsLock;
-    MacSubwordFallbackMode    subwordFallbackMode   = MacSubwordFallbackMode::FallbackCtrlWord;
-    MacSubwordVsCodeMode      subwordVsCodeMode     = MacSubwordVsCodeMode::AutoHybrid;
-    MacSubwordJetBrainsMode   subwordJetBrainsMode  = MacSubwordJetBrainsMode::KeymapBridge;
-    std::vector<std::wstring> subwordExcludedApps;      // Lowercase process basenames
+    bool                             subwordNavEnabled     = false;
+    MacInputTriggerKey               subwordTrigger        = MacInputTriggerKey::CapsLock;
+    MacSubwordFallbackMode           subwordFallbackMode   = MacSubwordFallbackMode::FallbackCtrlWord;
+    MacSubwordVsCodeMode             subwordVsCodeMode     = MacSubwordVsCodeMode::AutoHybrid;
+    MacSubwordJetBrainsMode          subwordJetBrainsMode  = MacSubwordJetBrainsMode::KeymapBridge;
+    std::vector<std::wstring>        subwordExcludedApps;          // Active (enabled) lowercase process basenames
+    std::vector<MacExcludedAppEntry> subwordExclusionEntries;      // Complete list including disabled toggles & optional comments
 
     bool IsAnyFeatureEnabled() const noexcept {
         return specialCharsEnabled || subwordNavEnabled;
@@ -84,10 +108,14 @@ struct MacInputSettings {
     void SetAllShortcutsEnabled(bool enabled);
     size_t EnabledShortcutCount() const;
 
+    void SyncActiveExcludedAppLists();
     bool IsSpecialCharsAppExcluded(const std::wstring& procNameLower) const;
     bool IsSubwordAppExcluded(const std::wstring& procNameLower) const;
-    bool AddExcludedApp(bool forSubword, const std::wstring& appName);
+    bool AddExcludedApp(bool forSubword, const std::wstring& appName, const std::wstring& comment = L"");
+    bool SetExcludedAppEnabled(bool forSubword, const std::wstring& appName, bool enabled);
+    bool SetExcludedAppComment(bool forSubword, const std::wstring& appName, const std::wstring& comment);
     bool RemoveExcludedApp(bool forSubword, const std::wstring& appName);
+    void ClearExcludedApps(bool forSubword);
 
     bool operator==(const MacInputSettings& o) const noexcept {
         return specialCharsEnabled == o.specialCharsEnabled &&
@@ -95,13 +123,15 @@ struct MacInputSettings {
                googleDocsPngPaste == o.googleDocsPngPaste &&
                googleDocsPngSize == o.googleDocsPngSize &&
                specialCharsExcludedApps == o.specialCharsExcludedApps &&
+               specialCharsExclusionEntries == o.specialCharsExclusionEntries &&
                disabledShortcutIds == o.disabledShortcutIds &&
                subwordNavEnabled == o.subwordNavEnabled &&
                subwordTrigger == o.subwordTrigger &&
                subwordFallbackMode == o.subwordFallbackMode &&
                subwordVsCodeMode == o.subwordVsCodeMode &&
                subwordJetBrainsMode == o.subwordJetBrainsMode &&
-               subwordExcludedApps == o.subwordExcludedApps;
+               subwordExcludedApps == o.subwordExcludedApps &&
+               subwordExclusionEntries == o.subwordExclusionEntries;
     }
 };
 
@@ -140,6 +170,13 @@ bool IsGoogleDocsWindowTitleAndProc(const std::wstring& procNameLower, const std
 
 // Normalizes user-entered process basename (strips path/quotes, lowercases, appends ".exe" if no dot).
 std::wstring NormalizeExcludedAppName(const std::wstring& raw);
+
+// Normalizes optional macOS input exclusion comment to a clean single-line string (max 160 chars).
+std::wstring NormalizeMacExcludedAppComment(const std::wstring& rawComment);
+
+// Returns the categorized read-only catalog of built-in anti-cheat & game compatibility exclusions
+// automatically respected by macOS Keyboard Input (WH_KEYBOARD_LL unhook / focus bypass).
+const std::vector<MacBuiltInExclusionEntry>& GetBuiltInMacInputExclusionEntries();
 
 // Persistence (dual-location %LOCALAPPDATA%\saeot\mac_input.ini + %ProgramData%\saeot\mac_input.ini).
 std::wstring GetDefaultMacInputConfigPath();

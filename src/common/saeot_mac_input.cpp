@@ -483,6 +483,22 @@ size_t MacInputSettings::EnabledShortcutCount() const {
     return count;
 }
 
+void MacInputSettings::SyncActiveExcludedAppLists() {
+    auto rebuildActive = [](const std::vector<MacExcludedAppEntry>& entries, std::vector<std::wstring>& outActive) {
+        outActive.clear();
+        for (const auto& e : entries) {
+            if (!e.enabled) continue;
+            const std::wstring norm = NormalizeExcludedAppName(e.processName);
+            if (!norm.empty() && std::find(outActive.begin(), outActive.end(), norm) == outActive.end()) {
+                outActive.push_back(norm);
+            }
+        }
+        std::sort(outActive.begin(), outActive.end());
+    };
+    rebuildActive(specialCharsExclusionEntries, specialCharsExcludedApps);
+    rebuildActive(subwordExclusionEntries,      subwordExcludedApps);
+}
+
 bool MacInputSettings::IsSpecialCharsAppExcluded(const std::wstring& procNameLower) const {
     if (procNameLower.empty()) return false;
     const std::wstring norm = NormalizeExcludedAppName(procNameLower);
@@ -501,26 +517,78 @@ bool MacInputSettings::IsSubwordAppExcluded(const std::wstring& procNameLower) c
     return false;
 }
 
-bool MacInputSettings::AddExcludedApp(bool forSubword, const std::wstring& appName) {
+bool MacInputSettings::AddExcludedApp(bool forSubword, const std::wstring& appName, const std::wstring& comment) {
     const std::wstring norm = NormalizeExcludedAppName(appName);
     if (norm.empty()) return false;
-    auto& vec = forSubword ? subwordExcludedApps : specialCharsExcludedApps;
-    if (std::find(vec.begin(), vec.end(), norm) != vec.end()) {
-        return false;
+    const std::wstring cleanComment = NormalizeMacExcludedAppComment(comment);
+    auto& entries = forSubword ? subwordExclusionEntries : specialCharsExclusionEntries;
+    for (auto& e : entries) {
+        if (e.processName == norm) {
+            bool changed = false;
+            if (!e.enabled) {
+                e.enabled = true;
+                changed = true;
+            }
+            if (!cleanComment.empty() && e.comment != cleanComment) {
+                e.comment = cleanComment;
+                changed = true;
+            }
+            if (changed) SyncActiveExcludedAppLists();
+            return changed;
+        }
     }
-    vec.push_back(norm);
-    std::sort(vec.begin(), vec.end());
+    entries.insert(entries.begin(), { norm, true, cleanComment });
+    SyncActiveExcludedAppLists();
     return true;
+}
+
+bool MacInputSettings::SetExcludedAppEnabled(bool forSubword, const std::wstring& appName, bool enabled) {
+    const std::wstring norm = NormalizeExcludedAppName(appName);
+    if (norm.empty()) return false;
+    auto& entries = forSubword ? subwordExclusionEntries : specialCharsExclusionEntries;
+    for (auto& e : entries) {
+        if (e.processName == norm) {
+            if (e.enabled == enabled) return false;
+            e.enabled = enabled;
+            SyncActiveExcludedAppLists();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool MacInputSettings::SetExcludedAppComment(bool forSubword, const std::wstring& appName, const std::wstring& comment) {
+    const std::wstring norm = NormalizeExcludedAppName(appName);
+    if (norm.empty()) return false;
+    const std::wstring cleanComment = NormalizeMacExcludedAppComment(comment);
+    auto& entries = forSubword ? subwordExclusionEntries : specialCharsExclusionEntries;
+    for (auto& e : entries) {
+        if (e.processName == norm) {
+            if (e.comment == cleanComment) return false;
+            e.comment = cleanComment;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool MacInputSettings::RemoveExcludedApp(bool forSubword, const std::wstring& appName) {
     const std::wstring norm = NormalizeExcludedAppName(appName);
     if (norm.empty()) return false;
-    auto& vec = forSubword ? subwordExcludedApps : specialCharsExcludedApps;
-    auto it = std::find(vec.begin(), vec.end(), norm);
-    if (it == vec.end()) return false;
-    vec.erase(it);
+    auto& entries = forSubword ? subwordExclusionEntries : specialCharsExclusionEntries;
+    auto it = std::remove_if(entries.begin(), entries.end(), [&](const MacExcludedAppEntry& e) {
+        return e.processName == norm;
+    });
+    if (it == entries.end()) return false;
+    entries.erase(it, entries.end());
+    SyncActiveExcludedAppLists();
     return true;
+}
+
+void MacInputSettings::ClearExcludedApps(bool forSubword) {
+    auto& entries = forSubword ? subwordExclusionEntries : specialCharsExclusionEntries;
+    entries.clear();
+    SyncActiveExcludedAppLists();
 }
 
 // ============================================================================
@@ -785,6 +853,67 @@ std::wstring NormalizeExcludedAppName(const std::wstring& raw) {
     return s;
 }
 
+std::wstring NormalizeMacExcludedAppComment(const std::wstring& rawComment) {
+    return NormalizeExclusionComment(rawComment);
+}
+
+const std::vector<MacBuiltInExclusionEntry>& GetBuiltInMacInputExclusionEntries() {
+    static const std::vector<MacBuiltInExclusionEntry> kCatalog = []() {
+        std::vector<MacBuiltInExclusionEntry> out;
+        auto push = [&](const wchar_t* pat, MacBuiltInExclusionCategory cat) {
+            out.push_back({ pat, cat });
+        };
+
+        // 1. Active Anti-Cheat Runtimes & Protected Game Clients (immediately unhooks WH_KEYBOARD_LL)
+        push(L"EasyAntiCheat.exe",           MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"EasyAntiCheat_EOS.exe",       MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"EasyAntiCheat_EOS_Setup.exe", MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"start_protected_game.exe",    MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"BEClient.exe",                MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"BEClient_x64.exe",            MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"BELauncher.exe",              MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"EAAntiCheat.GameServiceLauncher.exe", MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"League of Legends.exe",       MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"VALORANT-Win64-Shipping.exe", MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"TslGame.exe",                 MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"SGuard64.exe",                MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"faceitclient.exe",            MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"GameMon.des",                 MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"GameMon64.des",               MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"xhunter1.exe",                MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"xxd-0.xem",                   MacBuiltInExclusionCategory::ActiveAntiCheat);
+        push(L"*_be.exe / *_eac.exe / *_zk.exe / *_uc.exe", MacBuiltInExclusionCategory::ActiveAntiCheat);
+
+        // 2. Resident Background Anti-Cheat Services & Trays (bypassed whenever focused; never stuck idle)
+        push(L"vgc.exe",                     MacBuiltInExclusionCategory::IdleAntiCheatService);
+        push(L"vgtray.exe",                  MacBuiltInExclusionCategory::IdleAntiCheatService);
+        push(L"BEService.exe",               MacBuiltInExclusionCategory::IdleAntiCheatService);
+        push(L"BEService_x64.exe",           MacBuiltInExclusionCategory::IdleAntiCheatService);
+        push(L"EAAntiCheat.GameService.exe", MacBuiltInExclusionCategory::IdleAntiCheatService);
+        push(L"FACEITService.exe",           MacBuiltInExclusionCategory::IdleAntiCheatService);
+        push(L"SGuardSvc64.exe",             MacBuiltInExclusionCategory::IdleAntiCheatService);
+        push(L"ACE-Tray.exe",                MacBuiltInExclusionCategory::IdleAntiCheatService);
+        push(L"NGM.exe",                     MacBuiltInExclusionCategory::IdleAntiCheatService);
+        push(L"zksvc.exe",                   MacBuiltInExclusionCategory::IdleAntiCheatService);
+        push(L"ucsvc.exe",                   MacBuiltInExclusionCategory::IdleAntiCheatService);
+
+        // 3. Automatic Game Executable Patterns & Game Library Folders
+        push(L"*-Win64-Shipping.exe / *-Win32-Shipping.exe", MacBuiltInExclusionCategory::GameAutoDetect);
+        push(L"*GameLauncher.exe",           MacBuiltInExclusionCategory::GameAutoDetect);
+        push(L"\\SteamApps\\common\\",       MacBuiltInExclusionCategory::GameAutoDetect);
+        push(L"\\Riot Games\\",              MacBuiltInExclusionCategory::GameAutoDetect);
+        push(L"\\Epic Games\\",              MacBuiltInExclusionCategory::GameAutoDetect);
+        push(L"\\EA Games\\",                MacBuiltInExclusionCategory::GameAutoDetect);
+        push(L"\\XboxGames\\",               MacBuiltInExclusionCategory::GameAutoDetect);
+        push(L"\\Ubisoft Game Launcher\\games\\", MacBuiltInExclusionCategory::GameAutoDetect);
+        push(L"\\Nexon\\ · \\Krafton\\ · \\PearlAbyss\\ · \\NCSoft\\", MacBuiltInExclusionCategory::GameAutoDetect);
+        push(L"\\Smilegate\\ · \\HoYoverse\\ · \\miHoYo\\ · \\Kuro Games\\", MacBuiltInExclusionCategory::GameAutoDetect);
+
+        return out;
+    }();
+    return kCatalog;
+}
+
 // ============================================================================
 // Persistence (UTF-8 mac_input.ini, dual-location mirror)
 // ============================================================================
@@ -817,19 +946,46 @@ std::wstring GetDefaultMacInputConfigPath() {
     return ResolveNewestMacInputConfigPath(GetUserMacInputConfigPath(), GetSystemMacInputConfigPath());
 }
 
-static std::string SerializeMacInputSettingsUtf8(const MacInputSettings& s) {
+static std::string SerializeMacInputSettingsUtf8(const MacInputSettings& sIn) {
+    // Ensure active vectors & structured entries are always mutually consistent on save
+    MacInputSettings s = sIn;
+    if (s.specialCharsExclusionEntries.empty() && !s.specialCharsExcludedApps.empty()) {
+        for (const auto& a : s.specialCharsExcludedApps) s.AddExcludedApp(false, a);
+    }
+    if (s.subwordExclusionEntries.empty() && !s.subwordExcludedApps.empty()) {
+        for (const auto& a : s.subwordExcludedApps) s.AddExcludedApp(true, a);
+    }
+    s.SyncActiveExcludedAppLists();
+
     std::wstring buf;
-    buf.reserve(1024);
+    buf.reserve(1536);
+
+    auto writeEntries = [&](const std::vector<std::wstring>& activeApps,
+                            const std::vector<MacExcludedAppEntry>& entries) {
+        // Legacy active-only list (100% backwards-compatible with older readers)
+        buf += L"ExcludedAppCount=" + std::to_wstring(activeApps.size()) + L"\r\n";
+        for (size_t i = 0; i < activeApps.size(); ++i) {
+            buf += L"ExcludedApp" + std::to_wstring(i) + L"=" + activeApps[i] + L"\r\n";
+        }
+        // Full entries with enabled toggle & UTF-8 comment
+        buf += L"ExcludedEntryCount=" + std::to_wstring(entries.size()) + L"\r\n";
+        for (size_t i = 0; i < entries.size(); ++i) {
+            const std::wstring idx = std::to_wstring(i);
+            buf += L"ExcludedEntry" + idx + L"=" + entries[i].processName + L"\r\n";
+            buf += L"ExcludedEntryEnabled" + idx + L"=" + std::wstring(entries[i].enabled ? L"1" : L"0") + L"\r\n";
+            const std::wstring cleanNote = NormalizeMacExcludedAppComment(entries[i].comment);
+            if (!cleanNote.empty()) {
+                buf += L"ExcludedEntryComment" + idx + L"=" + cleanNote + L"\r\n";
+            }
+        }
+    };
 
     buf += L"[SpecialChars]\r\n";
     buf += L"Enabled=" + std::wstring(s.specialCharsEnabled ? L"1" : L"0") + L"\r\n";
     buf += L"TriggerKey=" + std::wstring(MacInputTriggerKeyToIniKey(s.specialCharsTrigger)) + L"\r\n";
     buf += L"GoogleDocsPngPaste=" + std::wstring(s.googleDocsPngPaste ? L"1" : L"0") + L"\r\n";
     buf += L"GoogleDocsPngSize=" + std::to_wstring(NormalizeGoogleDocsPngSizePx(s.googleDocsPngSize)) + L"\r\n";
-    buf += L"ExcludedAppCount=" + std::to_wstring(s.specialCharsExcludedApps.size()) + L"\r\n";
-    for (size_t i = 0; i < s.specialCharsExcludedApps.size(); ++i) {
-        buf += L"ExcludedApp" + std::to_wstring(i) + L"=" + s.specialCharsExcludedApps[i] + L"\r\n";
-    }
+    writeEntries(s.specialCharsExcludedApps, s.specialCharsExclusionEntries);
     buf += L"DisabledShortcutCount=" + std::to_wstring(s.disabledShortcutIds.size()) + L"\r\n";
     for (size_t i = 0; i < s.disabledShortcutIds.size(); ++i) {
         buf += L"DisabledShortcut" + std::to_wstring(i) + L"=" + Utf8ToWide(s.disabledShortcutIds[i]) + L"\r\n";
@@ -841,10 +997,7 @@ static std::string SerializeMacInputSettingsUtf8(const MacInputSettings& s) {
     buf += L"FallbackMode=" + std::wstring(MacSubwordFallbackModeToIniKey(s.subwordFallbackMode)) + L"\r\n";
     buf += L"VsCodeMode=" + std::wstring(MacSubwordVsCodeModeToIniKey(s.subwordVsCodeMode)) + L"\r\n";
     buf += L"JetBrainsMode=" + std::wstring(MacSubwordJetBrainsModeToIniKey(s.subwordJetBrainsMode)) + L"\r\n";
-    buf += L"ExcludedAppCount=" + std::to_wstring(s.subwordExcludedApps.size()) + L"\r\n";
-    for (size_t i = 0; i < s.subwordExcludedApps.size(); ++i) {
-        buf += L"ExcludedApp" + std::to_wstring(i) + L"=" + s.subwordExcludedApps[i] + L"\r\n";
-    }
+    writeEntries(s.subwordExcludedApps, s.subwordExclusionEntries);
 
     return WideToUtf8(buf);
 }
@@ -858,6 +1011,68 @@ static bool ParseMacInputSettingsUtf8(const std::string& raw, MacInputSettings& 
         static_cast<uint8_t>(raw[2]) == 0xBF) {
         start = 3;
     }
+
+    struct RawEntryBucket {
+        bool hasEntrySection = false;
+        std::vector<std::wstring> legacyApps;
+        struct Indexed {
+            std::wstring name;
+            bool         hasEnabled = false;
+            bool         enabled    = true;
+            std::wstring comment;
+        };
+        std::vector<std::pair<size_t, Indexed>> indexed;
+        Indexed& GetOrCreate(size_t idx) {
+            for (auto& kv : indexed) {
+                if (kv.first == idx) return kv.second;
+            }
+            indexed.push_back({ idx, Indexed{} });
+            return indexed.back().second;
+        }
+    };
+    RawEntryBucket charsBucket, subBucket;
+
+    auto parseEntryKey = [](const std::wstring& key, const std::wstring& val, RawEntryBucket& b) -> bool {
+        if (_wcsicmp(key.c_str(), L"ExcludedEntryCount") == 0) {
+            b.hasEntrySection = true;
+            return true;
+        }
+        auto parseDigits = [](const wchar_t* s, size_t& outIdx) -> bool {
+            if (!s || !*s) return false;
+            size_t v = 0;
+            for (const wchar_t* p = s; *p; ++p) {
+                if (*p < L'0' || *p > L'9') return false;
+                v = v * 10u + static_cast<size_t>(*p - L'0');
+            }
+            outIdx = v;
+            return true;
+        };
+        size_t idx = 0;
+        if (key.size() > 20 && _wcsnicmp(key.c_str(), L"ExcludedEntryEnabled", 20) == 0 && parseDigits(key.c_str() + 20, idx)) {
+            b.hasEntrySection = true;
+            auto& slot = b.GetOrCreate(idx);
+            slot.hasEnabled = true;
+            slot.enabled = !(val == L"0" || _wcsicmp(val.c_str(), L"false") == 0);
+            return true;
+        }
+        if (key.size() > 20 && _wcsnicmp(key.c_str(), L"ExcludedEntryComment", 20) == 0 && parseDigits(key.c_str() + 20, idx)) {
+            b.hasEntrySection = true;
+            b.GetOrCreate(idx).comment = NormalizeMacExcludedAppComment(val);
+            return true;
+        }
+        if (key.size() > 13 && _wcsnicmp(key.c_str(), L"ExcludedEntry", 13) == 0 && parseDigits(key.c_str() + 13, idx)) {
+            b.hasEntrySection = true;
+            b.GetOrCreate(idx).name = NormalizeExcludedAppName(val);
+            return true;
+        }
+        if (key.size() > 11 && _wcsnicmp(key.c_str(), L"ExcludedApp", 11) == 0 &&
+            _wcsicmp(key.c_str(), L"ExcludedAppCount") != 0) {
+            const std::wstring norm = NormalizeExcludedAppName(val);
+            if (!norm.empty()) b.legacyApps.push_back(norm);
+            return true;
+        }
+        return false;
+    };
 
     const std::wstring text = Utf8ToWide(raw.substr(start));
     std::wstring curSection;
@@ -897,9 +1112,8 @@ static bool ParseMacInputSettingsUtf8(const std::string& raw, MacInputSettings& 
                 if (parsedSz > 0) {
                     out.googleDocsPngSize = NormalizeGoogleDocsPngSizePx(static_cast<uint32_t>(parsedSz));
                 }
-            } else if (key.size() > 11 && _wcsnicmp(key.c_str(), L"ExcludedApp", 11) == 0 &&
-                       _wcsicmp(key.c_str(), L"ExcludedAppCount") != 0) {
-                out.AddExcludedApp(false, val);
+            } else if (parseEntryKey(key, val, charsBucket)) {
+                // handled
             } else if (key.size() > 16 && _wcsnicmp(key.c_str(), L"DisabledShortcut", 16) == 0 &&
                        _wcsicmp(key.c_str(), L"DisabledShortcutCount") != 0) {
                 if (const auto* def = FindMacOptionShortcutByIdW(val)) {
@@ -929,12 +1143,43 @@ static bool ParseMacInputSettingsUtf8(const std::string& raw, MacInputSettings& 
                 if (ParseMacSubwordJetBrainsMode(val, jm)) {
                     out.subwordJetBrainsMode = jm;
                 }
-            } else if (key.size() > 11 && _wcsnicmp(key.c_str(), L"ExcludedApp", 11) == 0 &&
-                       _wcsicmp(key.c_str(), L"ExcludedAppCount") != 0) {
-                out.AddExcludedApp(true, val);
+            } else if (parseEntryKey(key, val, subBucket)) {
+                // handled
             }
         }
     }
+
+    auto finalizeBucket = [](RawEntryBucket& b, std::vector<MacExcludedAppEntry>& dstEntries) {
+        dstEntries.clear();
+        if (b.hasEntrySection) {
+            std::sort(b.indexed.begin(), b.indexed.end(),
+                      [](const auto& a, const auto& c) { return a.first < c.first; });
+            for (const auto& kv : b.indexed) {
+                const auto& slot = kv.second;
+                if (slot.name.empty()) continue;
+                bool dup = false;
+                for (const auto& existing : dstEntries) {
+                    if (existing.processName == slot.name) { dup = true; break; }
+                }
+                if (!dup) {
+                    dstEntries.push_back({ slot.name, slot.hasEnabled ? slot.enabled : true, slot.comment });
+                }
+            }
+        } else {
+            for (const auto& norm : b.legacyApps) {
+                bool dup = false;
+                for (const auto& existing : dstEntries) {
+                    if (existing.processName == norm) { dup = true; break; }
+                }
+                if (!dup) {
+                    dstEntries.push_back({ norm, true, L"" });
+                }
+            }
+        }
+    };
+    finalizeBucket(charsBucket, out.specialCharsExclusionEntries);
+    finalizeBucket(subBucket,   out.subwordExclusionEntries);
+    out.SyncActiveExcludedAppLists();
     return true;
 }
 

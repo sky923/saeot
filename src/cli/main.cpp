@@ -3086,8 +3086,8 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     return 0;
                 }
                 if (op == L"clear") {
-                    const size_t n = mi.specialCharsExcludedApps.size();
-                    mi.specialCharsExcludedApps.clear();
+                    const size_t n = mi.specialCharsExclusionEntries.size();
+                    mi.ClearExcludedApps(false);
                     saveAndSyncMacInput(mi);
                     PrintW(ko ? L"[saeot] 특수문자 예외 앱 %zu개를 모두 삭제했습니다.\n"
                               : L"[saeot] Cleared all %zu excluded app(s) for special characters.\n", n);
@@ -3400,8 +3400,8 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                     return 0;
                 }
                 if (op == L"clear") {
-                    const size_t n = mi.subwordExcludedApps.size();
-                    mi.subwordExcludedApps.clear();
+                    const size_t n = mi.subwordExclusionEntries.size();
+                    mi.ClearExcludedApps(true);
                     saveAndSyncMacInput(mi);
                     PrintW(ko ? L"[saeot] 서브워드 이동 예외 앱 %zu개를 모두 삭제했습니다.\n"
                               : L"[saeot] Cleared all %zu excluded app(s) for subword navigation.\n", n);

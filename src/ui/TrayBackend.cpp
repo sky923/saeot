@@ -2024,6 +2024,36 @@ bool ActionSaveMacInput(const MacInputSettings& settings, bool showBalloon) {
     return true;
 }
 
+bool ActionSaveMacInputExclusions(
+    const std::vector<MacExcludedAppEntry>& charsEntries,
+    const std::vector<MacExcludedAppEntry>& subwordEntries)
+{
+    ScopedBackendActionGuard guard(112, 0, true);
+    if (!guard.IsEntered()) return false;
+
+    MacInputSettings next = g_be.macInputSettings;
+    next.specialCharsExclusionEntries = charsEntries;
+    next.subwordExclusionEntries      = subwordEntries;
+    next.SyncActiveExcludedAppLists();
+
+    if (!SaveMacInputSettings(next)) {
+        return false;
+    }
+    g_be.macInputSettings = next;
+    // Keep g_be.macInputRevision unchanged so unsaved edits on the main
+    // "macOS Keyboard Input" tab are not overwritten when toggling exclusions.
+
+    if (!g_be.shared.IsValid()) {
+        g_be.shared.OpenExisting(false);
+    }
+    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
+        InterlockedIncrement(&g_be.shared.Get()->generation);
+    }
+    SignalConfigSyncEvent();
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+    return true;
+}
+
 bool ActionToggleMacInputSpecialChars() {
     ReloadMacInputFromDisk(false);
     MacInputSettings next = g_be.macInputSettings;

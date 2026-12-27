@@ -950,6 +950,33 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.compat.msg.enabled"]          = L"已启用“%s”的渲染例外。";
     m["gui.compat.msg.disabled"]         = L"已停用“%s”的渲染例外（保留在列表中）。";
     m["gui.compat.msg.comment_updated"]  = L"已更新“%s”的备注。";
+
+    // macOS Keyboard Input Top Tabs & Compatibility Exclusion List
+    m["gui.macinput.top.main"]                     = L"macOS 风格键盘输入";
+    m["gui.macinput.top.compat"]                   = L"兼容性";
+    m["gui.macinput.compat.title"]                 = L"macOS 键盘输入例外列表";
+    m["gui.macinput.compat.desc"]                  = L"当列表中已启用的程序处于活动窗口时，将跳过 macOS 特殊字符快捷键或子词光标移动并直接传递原始按键。关闭左侧开关可在保留条目的同时暂时恢复支持。";
+    m["gui.macinput.compat.comment_placeholder"]   = L"简短备注（可选 · 例如：快捷键冲突、远程桌面）";
+    m["gui.macinput.compat.target_lbl"]            = L"应用范围";
+    m["gui.macinput.compat.target.both"]           = L"全部（特殊字符 + 子词）";
+    m["gui.macinput.compat.target.chars"]          = L"仅 macOS 特殊字符快捷键";
+    m["gui.macinput.compat.target.subword"]        = L"仅 macOS 风格子词光标移动";
+    m["gui.macinput.compat.summary_fmt"]           = L"特殊字符 %zu 项（已启用 %zu 项）· 子词 %zu 项（已启用 %zu 项）· 默认例外 %zu 项";
+    m["gui.macinput.compat.sec.chars"]             = L"macOS 特殊字符快捷键例外程序";
+    m["gui.macinput.compat.chars_empty"]           = L"尚未添加特殊字符快捷键例外。请在上方输入可执行文件名 (.exe) 或浏览添加。";
+    m["gui.macinput.compat.sec.subword"]           = L"macOS 风格子词光标移动例外程序";
+    m["gui.macinput.compat.subword_empty"]         = L"尚未添加子词光标移动例外。请在上方输入可执行文件名 (.exe) 或浏览添加。";
+    m["gui.macinput.compat.builtin_note"]          = L"为防止反作弊误报并保障游戏兼容性，以下程序与规则默认自动排除在 macOS 键盘输入钩子之外。";
+    m["gui.macinput.compat.cat.active_ac"]         = L"反作弊 · 即时卸载";
+    m["gui.macinput.compat.cat.idle_ac"]           = L"反作弊常驻服务";
+    m["gui.macinput.compat.cat.game_auto"]         = L"游戏自动识别";
+    m["gui.macinput.compat.msg.added"]             = L"已将“%s”添加到 macOS 键盘输入例外列表并应用。";
+    m["gui.macinput.compat.msg.removed"]           = L"已将“%s”从 macOS 键盘输入例外列表中移除。";
+    m["gui.macinput.compat.msg.enabled"]           = L"已启用“%s”的 macOS 键盘输入例外。";
+    m["gui.macinput.compat.msg.disabled"]          = L"已停用“%s”的 macOS 键盘输入例外（保留在列表中）。";
+    m["gui.macinput.compat.msg.duplicate"]         = L"“%s”已在所选例外列表中处于启用状态。";
+    m["gui.macinput.compat.msg.already_builtin"]   = L"“%s”已包含在默认兼容性例外（反作弊与游戏保护）中。";
+    m["gui.macinput.compat.msg.comment_updated"]   = L"已更新“%s”的备注。";
 }
 
 } // namespace saeot::i18n

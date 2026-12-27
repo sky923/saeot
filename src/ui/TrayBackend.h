@@ -209,6 +209,8 @@ bool ActionSaveUserExclusions(const std::vector<UserExclusionEntry>& entries);
 void ReloadUserExclusionsFromDisk(bool notifyUi = false);
 
 bool ActionSaveMacInput(const MacInputSettings& settings, bool showBalloon = true);
+bool ActionSaveMacInputExclusions(const std::vector<MacExcludedAppEntry>& charsEntries,
+                                  const std::vector<MacExcludedAppEntry>& subwordEntries);
 bool ActionToggleMacInputSpecialChars();
 bool ActionToggleMacInputSubword();
 void ReloadMacInputFromDisk(bool notifyUi = false);
