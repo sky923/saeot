@@ -1578,6 +1578,22 @@
                                                                    Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,0" />
                                                     </StackPanel>
 
+                                                    <!-- Client-Side Decoration (CSD) Limitation Notice -->
+                                                    <Border x:Name="BorderWinUiCsdNotice" CornerRadius="8" Padding="12,10" BorderThickness="1">
+                                                        <Grid ColumnSpacing="9">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <FontIcon x:Name="IconWinUiCsdNotice" Grid.Column="0" Glyph="&#xE7BA;" FontSize="14"
+                                                                      VerticalAlignment="Top" Margin="0,2,0,0" />
+                                                            <StackPanel Grid.Column="1" Spacing="3">
+                                                                <TextBlock x:Name="LblWinUiCsdNoticeTitle" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                                <TextBlock x:Name="LblWinUiCsdNoticeBody" FontSize="11.5" TextWrapping="Wrap" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+
                                                     <!-- Populated programmatically with all 7 official Windows UI components (adaptive 1-col -> 2-col on wide screens) -->
                                                     <Grid x:Name="PanelWinUiComponentList" ColumnSpacing="12" RowSpacing="10">
                                                         <Grid.ColumnDefinitions>

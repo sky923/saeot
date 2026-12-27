@@ -424,6 +424,8 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.winui.preview.badge_common"]       = L"共通: %s";
     m["gui.fontsub.winui.title"]         = L"Windows UI システムフォント設定 (2位)";
     m["gui.fontsub.winui.desc"]          = L"Microsoft Windows UI 設計基準の各コンポーネント別にフォントを指定します。未指定または現在のシステムに未登録のフォント名の場合は、システム標準フォントが使用されます。";
+    m["gui.fontsub.winui.csd.title"]     = L"独自クライアント領域 (CSD) アプリに関する注意";
+    m["gui.fontsub.winui.csd.body"]      = L"Chrome・Edge・Firefox などのタブ統合型ブラウザ、VS Code・Discord・Notion などの Electron/WebView2 アプリ、Visual Studio・JetBrains IDE、Office・Adobe、一部の WinUI アプリは、Windows 標準のタイトルバーではなく独自クライアント領域 (CSD) で UI を描画します。これらのアプリでは独自のフォント・サイズ・レイアウト仕様が優先されるため、ここでの設定が一部しか反映されない、または意図した表示にならない場合があります。";
     m["gui.fontsub.winui.enable"]        = L"Windows UI システムフォント置換を有効にする";
     m["gui.fontsub.winui.comp.system"]       = L"システム標準 UI・モダンアプリ (System UI)";
     m["gui.fontsub.winui.comp.system.sub"]   = L"Segoe UI · Segoe UI Variable — WinUI・エクスプローラー・設定・一般 UI";
