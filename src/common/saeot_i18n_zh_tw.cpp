@@ -850,6 +850,62 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.gen.dev.btn_website"]  = L"開啟官方網站";
     m["gui.gen.dev.btn_issues"]   = L"回報問題與建議";
     m["gui.gen.dev.btn_copy"]     = L"複製開發資訊";
+
+    // Explicit Option Footnotes
+    m["gui.footnote.chromium_boost"]   = L"※ 重新啟動 Chromium 核心瀏覽器 (Chrome、Edge 等) 後生效。";
+    m["gui.footnote.auto_gdi_scaling"] = L"※ 對新啟動的舊版應用程式與對話方塊立即生效 (已開啟的應用程式需重新啟動)。";
+    m["gui.footnote.fontsub.rules"]    = L"※ 已掛鉤應用程式會立即或在重新啟動後生效；僅在舊版系統 FontSubstitutes 變更時才需重新開機。";
+    m["gui.footnote.fontsub.winui"]    = L"※ 字型大小變更會立即生效 (部分 Shell 介面需重啟檔案總管或重新登入；支援 Firefox 分頁列/標題列縮放，Chrome 分頁列為 Chromium 固定 12px 設計)。舊版系統對話方塊字型取代 (FontSubstitutes) 需重新開機後完全生效。";
+    m["gui.footnote.fontsub.common"]   = L"※ 執行中的應用程式會立即或重新啟動後生效；若系統預設無襯線字型對應至舊版 FontSubstitutes，未掛鉤系統對話方塊可能需要重新開機。";
+    m["gui.footnote.mac.ide_restart"]  = L"※ 登錄或更新快速鍵對應後，需重新啟動對應的 IDE 才會生效。";
+    m["gui.footnote.apply_to_tray"]    = L"※ 變更後立即套用於 saeot 設定視窗 (無需重新啟動或登出)。";
+    m["gui.fontsub.saved_metrics_instant"] = L"✓ 已儲存並立即生效 (WindowMetrics 已更新 · 部分 Shell 介面於重啟檔案總管或重新登入後更新)";
+
+    // System Settings Tab
+    m["gui.nav.system"]                  = L"系統設定";
+    m["gui.sys.banner.title"]            = L"Windows 殼層圖示重疊設定";
+    m["gui.sys.banner.desc"]             = L"依主要圖示尺寸隱藏捷徑箭頭與系統管理員盾牌圖示，或取代為不破壞圖示美感的極簡設計。";
+    m["gui.sys.shortcut.title"]          = L"捷徑箭頭重疊圖示 (左下角 · Shell Icons\\29)";
+    m["gui.sys.shortcut.desc"]           = L"依主要圖示尺寸隱藏 .lnk 捷徑左下角的大箭頭方塊，或取代為不遮擋原圖示的極簡設計。";
+    m["gui.sys.shield.title"]            = L"系統管理員盾牌重疊圖示 (右下角 · Shell Icons\\77)";
+    m["gui.sys.shield.desc"]             = L"依主要圖示尺寸隱藏系統管理員權限程式/捷徑右下角的大型 UAC 盾牌，或取代為精簡設計。";
+    m["gui.sys.quick_all"]               = L"一鍵套用至全部尺寸：";
+    m["gui.sys.preview.title"]           = L"各主要尺寸即時預覽 (與實際產生的多解析度 .ico 完全一致)";
+    m["gui.sys.size.16"]                 = L"小圖示 (16–24 px)";
+    m["gui.sys.size.32"]                 = L"中等圖示 (32–40 px)";
+    m["gui.sys.size.48"]                 = L"大圖示 (48–64 px)";
+    m["gui.sys.size.96"]                 = L"超大圖示 (96–256 px)";
+    m["gui.sys.size.16_short"]           = L"16 px";
+    m["gui.sys.size.32_short"]           = L"32 px";
+    m["gui.sys.size.48_short"]           = L"48 px";
+    m["gui.sys.size.96_short"]           = L"96 px+";
+    m["gui.sys.style.default"]           = L"Windows 預設";
+    m["gui.sys.style.hidden"]            = L"隱藏 (不顯示)";
+    m["gui.sys.style.shortcut.minimal"]  = L"極簡角落箭頭";
+    m["gui.sys.style.shortcut.badge"]    = L"極簡霧面徽章";
+    m["gui.sys.style.shortcut.dot"]      = L"超極簡角落圓點";
+    m["gui.sys.style.shield.minimal"]    = L"迷你單色盾牌";
+    m["gui.sys.style.shield.badge"]      = L"迷你玻璃彩色盾牌";
+    m["gui.sys.style.shield.dot"]        = L"超極簡權限圓點";
+    m["gui.sys.style.custom"]            = L"自訂 .ico 檔案";
+    m["gui.sys.custom_ico.lbl"]          = L"自訂 .ico 路徑：";
+    m["gui.sys.custom_ico.placeholder"]  = L"例如：C:\\Icons\\my_overlay.ico (留空則使用 Windows 預設)";
+    m["gui.sys.custom_ico.browse"]       = L"瀏覽...";
+    m["gui.sys.footnote"]                = L"※ 按一下 [套用並重啟檔案總管] 無需重新開機，約 2 秒即可立即生效。若不重啟檔案總管，將於重新登入或重新開機後生效。將所有尺寸還原為「Windows 預設」即可乾淨復原原始登錄檔。";
+    m["gui.sys.btn.save_apply"]          = L"儲存並套用";
+    m["gui.sys.btn.apply_restart_exp"]   = L"套用並重啟檔案總管 (立即生效)";
+    m["gui.sys.btn.reset_default"]       = L"還原為 Windows 預設";
+    m["gui.sys.status.clean"]            = L"與已儲存設定一致。";
+    m["gui.sys.status.dirty"]            = L"有未儲存的變更 — 請按一下下方按鈕套用。";
+    m["gui.sys.status.applied"]          = L"✓ 已套用 — 重啟檔案總管或重新登入後圖示將更新。";
+    m["gui.sys.status.applied_restarted"]= L"✓ 已套用並重新整理檔案總管圖示快取 (免重新開機，已立即生效)";
+    m["gui.sys.status.reset"]            = L"✓ 已還原為 Windows 原生圖示重疊樣式。";
+    m["gui.sys.status.need_admin"]       = L"⚠ 修改 HKLM Shell Icons 需要系統管理員權限。";
+    m["gui.sys.status.failed"]           = L"✗ 產生或套用圖示檔案失敗。";
+    m["gui.sys.status.restarting"]       = L"正在清理圖示快取並重新啟動檔案總管...";
+    m["balloon.sysicons_saved.title"]    = L"saeot — 系統圖示";
+    m["balloon.sysicons_saved.msg"]      = L"已套用捷徑箭頭與系統管理員盾牌重疊圖示設定。";
+    m["balloon.sysicons_saved.msg_restarted"] = L"已清理圖示快取並重啟檔案總管，變更已立即生效。";
 }
 
 } // namespace saeot::i18n

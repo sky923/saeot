@@ -366,18 +366,15 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     // that race with DXGI/Vulkan present chains, CEF sandbox brokers, or frameless overlay windows!
     const bool safeFontOnly = !standaloneMode && IsCurrentProcessSafeFontOnlyUi();
 
-    // Auto-promote eligible DPI_AWARENESS_UNAWARE legacy GDI apps/installers (e.g. Inno Setup) to
-    // DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED as early as possible (BEFORE FT_Init_FreeType / first HWND)
-    // when the Rendering tab option AutoGdiScaling (default ON) is enabled!
-    if (!standaloneMode && !isSelfTray) {
-        const bool wantAutoGdiScaling = state.shared.IsValid()
-            ? state.shared.IsAutoGdiScalingEnabled()
-            : diskGeneral.autoGdiScaling;
-        const bool renderingActive = state.shared.IsValid()
-            ? state.shared.IsRenderingActive()
-            : (diskGeneral.enabled && diskCfg.renderMode != kRenderModeWindowsNative);
-        TryPromoteCurrentProcessToGdiScaling(wantAutoGdiScaling, renderingActive, standaloneMode, safeFontOnly);
-    }
+    // IMPORTANT COMPATIBILITY RULE:
+    // NEVER call SetProcessDpiAwarenessContext(UNAWARE_GDISCALED) at process level inside DllMain
+    // or DeferredInitThread! Modern apps (Chrome, Edge, Firefox, Electron, Qt, Java, WPF, games)
+    // omit <dpiAwareness> from their PE manifests and call SetProcessDpiAwarenessContext(PMv2)
+    // dynamically inside wWinMain() AFTER loading their runtime DLLs (chrome.dll / xul.dll / etc.).
+    // Locking process DPI awareness early causes their PMv2 call to fail with ERROR_ACCESS_DENIED,
+    // producing half-size (50%x50%) viewports when browser (UNAWARE_GDISCALED) mismatches GPU (PMv2).
+    // Instead, InstallGdiHooks() promotes ONLY genuine legacy DPI-Unaware Win32 windows/dialogs
+    // via thread-scoped SetThreadDpiAwarenessContext(UNAWARE_GDISCALED) at CreateWindowEx/Dialog time!
 
     if (!GetGlobalEngine().Initialize()) {
         LogRenderFailure(DiagLevel::Error, L"ENGINE", L"freetype_init_failed", L"InitializeAllHooksInternal",
@@ -672,9 +669,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
                 return TRUE;
             }
 
-            // Synchronously promote eligible DPI_AWARENESS_UNAWARE processes to UNAWARE_GDISCALED
-            // BEFORE WinMain / CoInitializeEx can create an initial HWND and lock process DPI awareness!
-            saeot::hook::TryEarlyDllMainPromoteToGdiScaling(proc);
+            // NOTE: Never promote process-level DPI awareness inside DllMain (before wWinMain);
+            // Chrome/Edge/Firefox/Electron/Qt set PerMonitorV2 dynamically in wWinMain().
+            // Legacy GDI windows/dialogs are safely promoted per-window via thread-scoped hooks.
 
             HANDLE hThread = CreateThread(nullptr, 0, saeot::hook::DeferredInitThread, nullptr, 0, nullptr);
             if (hThread) {

@@ -76,7 +76,7 @@
               <span class="rec-tag" data-i18n="dl.rec">일반 PC 권장</span>
             </div>
             <h3>saeot (x64 + WoW64 x86)</h3>
-            <p data-i18n="dl.x64.d">일반 Intel/AMD 64비트 Windows 11 PC용 통합 패키지입니다. 32비트 앱 지원 헬퍼(WoW64)가 포함됩니다.</p>
+            <p data-i18n="dl.x64.d">일반 Intel/AMD 64비트 Windows 11 PC용 관리자 설치 패키지입니다. 32비트 앱 지원 헬퍼(WoW64)가 포함됩니다.</p>
             <div class="dl-meta" id="meta-x64">saeot-v2.6.0-win11-x64-setup.exe</div>
             <a id="link-x64" class="btn btn-primary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
           </article>
@@ -84,7 +84,7 @@
           <article class="dl-card">
             <div class="dl-arch"><span>Windows 11 · ARM64</span></div>
             <h3>saeot (ARM64 Native)</h3>
-            <p data-i18n="dl.arm64.d">Snapdragon X, Surface Pro 등 Windows 11 on ARM 기기용 네이티브 인라인 훅 패키지입니다.</p>
+            <p data-i18n="dl.arm64.d">Snapdragon X, Surface Pro 등 Windows 11 on ARM 기기용 네이티브 인라인 훅 설치 패키지입니다.</p>
             <div class="dl-meta" id="meta-arm64">saeot-v2.6.0-win11-arm64-setup.exe</div>
             <a id="link-arm64" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
           </article>
@@ -92,7 +92,7 @@
           <article class="dl-card">
             <div class="dl-arch"><span>Windows 11 · x86</span></div>
             <h3>saeot (32-bit x86)</h3>
-            <p data-i18n="dl.x86.d">32비트 전용 테스트나 특수 레거시 환경 검증을 위한 단독 x86 바이너리 패키지입니다.</p>
+            <p data-i18n="dl.x86.d">32비트 전용 테스트나 특수 레거시 환경 검증을 위한 단독 x86 설치 패키지입니다.</p>
             <div class="dl-meta" id="meta-x86">saeot-v2.6.0-win11-x86-setup.exe</div>
             <a id="link-x86" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
           </article>
@@ -107,9 +107,9 @@
           <a href="./terms.html" data-i18n="nav.terms">사용자 약관</a>
         </div>
 
-        <div class="exp-banner" id="smart-app-control" style="margin: 22px auto 0; max-width: none;">
+        <div class="exp-banner" id="smart-app-control" style="margin: 22px auto 0;">
           <span class="exp-banner-icon" aria-hidden="true">!</span>
-          <p data-i18n="dl.sac.notice"><strong>Windows 11 스마트 앱 컨트롤(Smart App Control) 안내:</strong> 새옷은 미서명 오픈소스 배포이므로 Windows 11의 <strong>스마트 앱 컨트롤</strong>이 <em>켜기</em> 상태인 PC에서는 설치·실행이 강제 차단될 수 있습니다(일반 SmartScreen과 달리 <em>추가 정보 → 실행</em> 버튼이나 예외 등록이 지원되지 않음). 실행하려면 <strong>Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정</strong>에서 <em>끄기</em>가 필요하며, 일부 Windows 11 빌드에서는 한 번 끄면 초기화 없이 다시 켤 수 없으니 화면 안내를 먼저 확인하세요(꺼도 기본 Defender·SmartScreen은 유지됩니다). <a href="./faq.html#smart-app-control">자세히 보기 →</a></p>
+          <p data-i18n="dl.sac.notice"><strong>Windows 11 스마트 앱 컨트롤(SAC) 안내:</strong> 미서명 오픈소스 배포이므로 SAC가 <em>켜기</em> 상태인 PC에서는 설치·실행이 강제 차단됩니다(<em>추가 정보 → 실행</em> 미제공). 사용하려면 <strong>Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정</strong>에서 <em>끄기</em>가 필요하며, 기존 Windows 11 빌드에서는 끄기 전 화면 안내를 확인하세요(기본 Defender·SmartScreen은 유지). <a href="./faq.html#smart-app-control">자세히 보기 →</a></p>
         </div>
       </div>
     </section>
@@ -120,7 +120,7 @@
         <div class="section-head">
           <span class="eyebrow" data-i18n="dl.cli.eyebrow">INSTALLER &amp; SOURCE BUILD</span>
           <h2 data-i18n="dl.cli.title">관리자 설치 · 제거 및 소스 빌드</h2>
-          <p data-i18n="dl.cli.sub">설치 패키지는 기본 경로(C:\Program Files\saeot) 또는 지정 경로 설치와 조용한 설치(/S · 약관 자동 동의 및 표시)를 지원합니다.</p>
+          <p data-i18n="dl.cli.sub">Windows 10 (1809+) · Windows 11을 지원하며, 기본/지정 경로 설치(/DIR), 조용한 설치(/S), 사용자 설정 삭제 선택 및 질문 생략 제거(/DELETE-SETTINGS · /KEEP-SETTINGS)를 제공합니다.</p>
         </div>
 
         <div class="two-col">
@@ -276,7 +276,7 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
             <span class="term-num">04</span>
             <div>
               <h3 data-i18n="dl.manual.4.t">ClearType 및 DirectWrite (Avalon.Graphics) 원본 레지스트리 복원</h3>
-              <p data-i18n="dl.manual.4.d"><strong>가장 간단한 방법:</strong> <code>Win + R</code> → <code>cttune</code>(ClearType 텍스트 튜너)을 실행해 마법사를 완료하면 Windows가 기본값을 자동 복원합니다. <strong>정확한 원본 백업 복원:</strong> 7단계에서 폴더를 삭제하기 전에 <code>%LOCALAPPDATA%\saeot\native_registry_backup.ini</code>(또는 <code>%ProgramData%\saeot\</code>)의 <code>[Desktop]</code>과 <code>[Avalon_DISPLAY*]</code>를 확인해 <code>HKCU\Control Panel\Desktop</code>(<code>FontSmoothing="2"</code>, <code>FontSmoothingType=2</code>, <code>FontSmoothingGamma=1200</code> — 반드시 <code>1000~2200</code> 유지, <code>FontSmoothingOrientation=1</code>)을 복원하고, <code>HKCU\Software\Microsoft\Avalon.Graphics\DISPLAY*</code>의 6개 값(<code>GammaLevel</code>, <code>EnhancedContrastLevel</code>, <code>GrayscaleEnhancedContrastLevel</code>, <code>ClearTypeLevel</code>, <code>PixelStructure</code>, <code>TextContrastLevel</code>)을 <code>Existed=1</code>이면 원본으로 복원, <code>Existed=0</code>이면 삭제하세요.</p>
+              <div data-i18n="dl.manual.4.d"><ul><li><strong>가장 간단한 방법:</strong> <code>Win + R</code> → <code>cttune</code>(ClearType 텍스트 튜너) 마법사를 완료하면 Windows가 기본값을 자동 복원합니다.</li><li><strong>원본 백업 직접 복원:</strong> 7단계 전 <code>%LOCALAPPDATA%\saeot\native_registry_backup.ini</code>의 <code>[Desktop]</code>·<code>[Avalon_DISPLAY*]</code> 값을 참고해 <code>HKCU\Control Panel\Desktop</code>(<code>FontSmoothing="2"</code>, <code>Type=2</code>, <code>Gamma=1000~2200</code>)을 복원하고, <code>Avalon.Graphics\DISPLAY*</code> 6개 값은 <code>Existed=1</code>이면 복원·<code>Existed=0</code>이면 삭제합니다.</li></ul></div>
             </div>
           </article>
 
@@ -300,7 +300,7 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
             <span class="term-num">07</span>
             <div>
               <h3 data-i18n="dl.manual.7.t">설치 폴더 · 데이터/캐시 · 빌드 산출물 · 소스코드 삭제 및 재부팅</h3>
-              <p data-i18n="dl.manual.7.d">아래 폴더를 삭제한 뒤 PC를 한 번 <strong>재부팅</strong>하면 수동 완전 제거가 끝납니다. 이미 켜진 앱이 <code>saeot_hook*.dll</code>(또는 핫스왑 <code>*.old.*</code>)을 잡고 있어 <code>C:\Program Files\saeot</code>이나 <code>&lt;소스 폴더&gt;\dist</code> 삭제가 거부된다면, 1~6단계를 마친 상태에서 <strong>먼저 재부팅</strong>한 뒤 삭제하면 100% 깔끔하게 지워집니다.<br />• <strong>공통 데이터·캐시·임시</strong>: <code>C:\ProgramData\saeot</code>, <code>%LOCALAPPDATA%\saeot</code>, <code>%TEMP%\saeot-upgrade</code>, <code>%TEMP%\saeot-*-ui-*</code><br />• <strong>설치 패키지 사용 시</strong>: <code>C:\Program Files\saeot</code> <em>(또는 <code>/DIR</code>로 지정했던 경로)</em><br />• <strong>직접 소스 빌드 — 빌드 산출물만 삭제(소스 유지)</strong>: <code>&lt;소스 폴더&gt;\build</code>, <code>&lt;소스 폴더&gt;\dist</code>, <code>&lt;소스 폴더&gt;\src\ui\packages|obj|bin</code><br />• <strong>직접 소스 빌드 — 소스코드까지 완전 삭제</strong>: <code>&lt;소스 폴더&gt;</code> 전체 <em>(<code>third_party\</code> 서브모듈 포함; 선택적으로 다른 프로젝트에서 쓰지 않는 <code>%USERPROFILE%\.nuget\packages\microsoft.windowsappsdk</code> 등 WinUI 3 캐시 정리 가능)</em></p>
+              <div data-i18n="dl.manual.7.d"><p>아래 폴더를 삭제한 뒤 PC를 한 번 <strong>재부팅</strong>하면 완료됩니다. 열린 앱이 <code>saeot_hook*.dll</code>을 점유해 삭제가 거부되면 1~6단계 완료 후 <strong>먼저 재부팅</strong>한 뒤 지워 주세요.</p><ul><li><strong>공통 데이터·캐시·임시:</strong> <code>C:\ProgramData\saeot</code>, <code>%LOCALAPPDATA%\saeot</code>, <code>%TEMP%\saeot-upgrade</code>, <code>%TEMP%\saeot-*-ui-*</code></li><li><strong>설치 패키지 사용 시:</strong> <code>C:\Program Files\saeot</code> <em>(또는 <code>/DIR</code> 지정 경로)</em></li><li><strong>직접 소스 빌드 (산출물만 삭제):</strong> <code>&lt;소스&gt;\build</code>, <code>&lt;소스&gt;\dist</code>, <code>&lt;소스&gt;\src\ui\packages|obj|bin</code></li><li><strong>직접 소스 빌드 (소스까지 삭제):</strong> <code>&lt;소스&gt;</code> 폴더 전체 <em>(선택: 미사용 NuGet WinUI 3 캐시 정리 가능)</em></li></ul></div>
             </div>
           </article>
         </div>
@@ -311,7 +311,7 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
             <p style="margin: 0 0 14px;" data-i18n="dl.manual.ps.note">언인스톨러나 <code>saeot_cli</code> 없이 Windows 기본 PowerShell 명령만으로 위 7단계(원본 <code>native_registry_backup.ini</code> 복원 + <code>SystemParametersInfo</code> 즉시 반영 + 잔여 항목 점검 포함)를 직접 수행하려면 <strong>관리자 권한 PowerShell</strong>에서 상단 3개 변수(<code>$InstallDir</code>, <code>$SourceDir</code>, <code>$DeleteWholeSourceRepo</code>)만 맞춰 실행하세요.</p>
             <div class="code-shell">
               <div class="code-head">
-                <span data-i18n="dl.manual.ps.head">PowerShell (Administrator) — Full Manual Uninstall &amp; Source/Build Cleanup</span>
+                <span data-i18n="dl.manual.ps.head">PowerShell (Administrator) — Full Manual Uninstall (Installed / Source Build)</span>
                 <button class="copy-btn" type="button" data-copy-target="codeManualUninstall" data-i18n="dl.copy">복사</button>
               </div>
               <pre><code id="codeManualUninstall">$InstallDir            = 'C:\Program Files\saeot'

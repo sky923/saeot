@@ -7,6 +7,7 @@
 #include "../common/saeot_symbols_font.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_safety.h"
+#include "../common/saeot_system_icons.h"
 #include "../common/saeot_i18n.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_updater.h"
@@ -301,6 +302,14 @@ bool IsMutatingCliCommand(const std::wstring& cmd, int argc, wchar_t** argv) {
                 if (argc == 4 || _wcsicmp(argv[4], L"status") == 0 || _wcsicmp(argv[4], L"show") == 0) {
                     return false;
                 }
+            }
+            return true;
+        }
+        if (cmd == L"system" || cmd == L"sys" || cmd == L"shell-icons") {
+            const wchar_t* sub = argv[2];
+            if (_wcsicmp(sub, L"status") == 0 || _wcsicmp(sub, L"show") == 0 ||
+                _wcsicmp(sub, L"help") == 0 || _wcsicmp(sub, L"-h") == 0 || _wcsicmp(sub, L"--help") == 0) {
+                return false;
             }
             return true;
         }
@@ -1564,6 +1573,23 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         }
 
         // --- [6/6] Compatibility Diagnostics & Error Logs ---
+        {
+            SystemIconSettings sysIcons{};
+            LoadSystemIconSettings(sysIcons);
+            const LiveShellIconsRegistryState liveIcons = QueryLiveShellIconsRegistryState();
+            PrintW(ko ? L"  시스템 아이콘:  바로가기 [16:%s / 32:%s / 48:%s / 96+:%s] · 관리자 방패 [16:%s / 32:%s / 48:%s / 96+:%s] (Shell Icons 29=%s, 77=%s)\n"
+                      : L"  System Icons:   Shortcut [16:%s / 32:%s / 48:%s / 96+:%s] | UAC Shield [16:%s / 32:%s / 48:%s / 96+:%s] (Shell Icons 29=%s, 77=%s)\n",
+                   ShellOverlayStyleToToken(sysIcons.shortcut.At(ShellIconSizeTier::Small16)),
+                   ShellOverlayStyleToToken(sysIcons.shortcut.At(ShellIconSizeTier::Medium32)),
+                   ShellOverlayStyleToToken(sysIcons.shortcut.At(ShellIconSizeTier::Large48)),
+                   ShellOverlayStyleToToken(sysIcons.shortcut.At(ShellIconSizeTier::ExtraLarge96)),
+                   ShellOverlayStyleToToken(sysIcons.shield.At(ShellIconSizeTier::Small16)),
+                   ShellOverlayStyleToToken(sysIcons.shield.At(ShellIconSizeTier::Medium32)),
+                   ShellOverlayStyleToToken(sysIcons.shield.At(ShellIconSizeTier::Large48)),
+                   ShellOverlayStyleToToken(sysIcons.shield.At(ShellIconSizeTier::ExtraLarge96)),
+                   liveIcons.hasShortcutOverride ? L"custom" : L"default",
+                   liveIcons.hasShieldOverride   ? L"custom" : L"default");
+        }
         {
             MacInputSettings mi{};
             LoadMacInputSettings(mi);
@@ -3602,6 +3628,195 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         return 0;
     }
 
+    if (cmd == L"system" || cmd == L"sys" || cmd == L"shell-icons") {
+        const bool ko = (i18n::GetActiveLanguageCode() == L"ko");
+        std::wstring sub = (argc >= 3 && argv[2]) ? argv[2] : L"status";
+        std::transform(sub.begin(), sub.end(), sub.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+
+        if (sub == L"help" || sub == L"-h" || sub == L"--help") {
+            PrintRawW(ko
+                ? L"\n[saeot_cli system 사용법 · 시스템 아이콘 오버레이]\n"
+                  L"  saeot_cli system [status]                                       현재 바로가기 화살표·관리자 방패 설정 확인\n"
+                  L"  saeot_cli system shortcut <default|hidden|minimal|badge|dot|custom> [--size 16|32|48|96|all] [--ico <경로>] [--restart-explorer]\n"
+                  L"  saeot_cli system shield   <default|hidden|minimal|badge|dot|custom> [--size 16|32|48|96|all] [--ico <경로>] [--restart-explorer]\n"
+                  L"  saeot_cli system apply [--restart-explorer]                     저장된 설정으로 다중 해상도 .ico 재생성 및 적용\n"
+                  L"  saeot_cli system reset [--restart-explorer]                     바로가기·방패 아이콘을 Windows 순정 상태로 복원\n"
+                  L"  saeot_cli system refresh-explorer                               아이콘 캐시 삭제 및 탐색기(Explorer) 재시작\n\n"
+                : L"\n[saeot_cli system Usage · System Shell Icon Overlays]\n"
+                  L"  saeot_cli system [status]                                       Show current Shortcut Arrow & UAC Shield settings\n"
+                  L"  saeot_cli system shortcut <default|hidden|minimal|badge|dot|custom> [--size 16|32|48|96|all] [--ico <path>] [--restart-explorer]\n"
+                  L"  saeot_cli system shield   <default|hidden|minimal|badge|dot|custom> [--size 16|32|48|96|all] [--ico <path>] [--restart-explorer]\n"
+                  L"  saeot_cli system apply [--restart-explorer]                     Regenerate multi-resolution .ico files and apply\n"
+                  L"  saeot_cli system reset [--restart-explorer]                     Restore stock Windows Shortcut Arrow & UAC Shield\n"
+                  L"  saeot_cli system refresh-explorer                               Purge iconcache_*.db and restart Explorer cleanly\n\n");
+            return 0;
+        }
+
+        if (sub == L"status" || sub == L"show") {
+            SystemIconSettings si{};
+            LoadSystemIconSettings(si);
+            const LiveShellIconsRegistryState live = QueryLiveShellIconsRegistryState();
+            PrintW(ko ? L"\n[시스템 설정 · 셸 아이콘 오버레이]\n" : L"\n[System Settings · Shell Icon Overlays]\n");
+            PrintW(ko ? L"  바로가기 화살표 (Shell Icons\\29):\n" : L"  Shortcut Arrow (Shell Icons\\29):\n");
+            PrintW(L"    16px(Small): %s | 32px(Medium): %s | 48px(Large): %s | 96px+(XL): %s\n",
+                   ShellOverlayStyleToToken(si.shortcut.At(ShellIconSizeTier::Small16)),
+                   ShellOverlayStyleToToken(si.shortcut.At(ShellIconSizeTier::Medium32)),
+                   ShellOverlayStyleToToken(si.shortcut.At(ShellIconSizeTier::Large48)),
+                   ShellOverlayStyleToToken(si.shortcut.At(ShellIconSizeTier::ExtraLarge96)));
+            if (!si.shortcut.customIcoPath.empty()) {
+                PrintW(L"    Custom .ico: %s\n", si.shortcut.customIcoPath.c_str());
+            }
+            PrintW(L"    Registry 29: %s\n", live.hasShortcutOverride ? live.shortcutValue.c_str() : L"(Windows Default)");
+
+            PrintW(ko ? L"  관리자 권한 방패 (Shell Icons\\77):\n" : L"  UAC Admin Shield (Shell Icons\\77):\n");
+            PrintW(L"    16px(Small): %s | 32px(Medium): %s | 48px(Large): %s | 96px+(XL): %s\n",
+                   ShellOverlayStyleToToken(si.shield.At(ShellIconSizeTier::Small16)),
+                   ShellOverlayStyleToToken(si.shield.At(ShellIconSizeTier::Medium32)),
+                   ShellOverlayStyleToToken(si.shield.At(ShellIconSizeTier::Large48)),
+                   ShellOverlayStyleToToken(si.shield.At(ShellIconSizeTier::ExtraLarge96)));
+            if (!si.shield.customIcoPath.empty()) {
+                PrintW(L"    Custom .ico: %s\n", si.shield.customIcoPath.c_str());
+            }
+            PrintW(L"    Registry 77: %s\n\n", live.hasShieldOverride ? live.shieldValue.c_str() : L"(Windows Default)");
+            return 0;
+        }
+
+        if (sub == L"refresh-explorer" || sub == L"restart-explorer") {
+            bool purged = false;
+            const bool ok = RefreshShellIconCache(/*restartExplorer=*/true, &purged);
+            PrintW(ko ? L"[saeot] %s 탐색기를 재시작하고 아이콘 캐시를 새로고침했습니다%s.\n"
+                      : L"[saeot] %s Restarted Explorer and refreshed icon cache%s.\n",
+                   ok ? L"✓" : L"!", purged ? (ko ? L" (iconcache 삭제됨)" : L" (iconcache purged)") : L"");
+            return ok ? 0 : 1;
+        }
+
+        bool restartExplorer = false;
+        for (int i = 2; i < argc; ++i) {
+            if (argv[i] && (_wcsicmp(argv[i], L"--restart-explorer") == 0 || _wcsicmp(argv[i], L"--refresh-explorer") == 0)) {
+                restartExplorer = true;
+            }
+        }
+
+        if (sub == L"reset" || sub == L"restore") {
+            SystemIconSettings defaults{};
+            SaveSystemIconSettings(defaults);
+            const ShellIconApplyResult ar = RestoreNativeShellIcons();
+            if (ar.needsAdmin) {
+                PrintRawW(ko ? L"[saeot] ✗ HKLM Shell Icons 복원에는 관리자 권한이 필요합니다.\n"
+                             : L"[saeot] ✗ Administrator privileges are required to restore HKLM Shell Icons.\n");
+                return 1;
+            }
+            if (restartExplorer) {
+                RefreshShellIconCache(true, nullptr);
+            }
+            PrintRawW(ko ? L"[saeot] ✓ 바로가기 화살표와 관리자 방패 아이콘을 Windows 순정 상태로 복원했습니다.\n"
+                         : L"[saeot] ✓ Restored Shortcut Arrow and UAC Shield overlays to stock Windows defaults.\n");
+            if (!restartExplorer) {
+                PrintRawW(ko ? L"  ※ 즉시 반영하려면 'saeot_cli system refresh-explorer'를 실행하거나 재로그인하세요.\n"
+                             : L"  * Run 'saeot_cli system refresh-explorer' or sign out/in to apply immediately.\n");
+            }
+            return 0;
+        }
+
+        if (sub == L"apply") {
+            SystemIconSettings si{};
+            LoadSystemIconSettings(si);
+            const ShellIconApplyResult ar = ApplySystemIconSettings(si);
+            if (ar.needsAdmin) {
+                PrintRawW(ko ? L"[saeot] ✗ HKLM Shell Icons 적용에는 관리자 권한이 필요합니다.\n"
+                             : L"[saeot] ✗ Administrator privileges are required to apply HKLM Shell Icons.\n");
+                return 1;
+            }
+            if (ar.icoWriteFailed) {
+                PrintW(L"[saeot] ✗ %s\n", ar.errorDetail.c_str());
+                return 1;
+            }
+            if (restartExplorer) RefreshShellIconCache(true, nullptr);
+            PrintRawW(ko ? L"[saeot] ✓ 시스템 아이콘 오버레이 설정을 적용했습니다.\n"
+                         : L"[saeot] ✓ Applied system shell icon overlay settings.\n");
+            return 0;
+        }
+
+        if (sub == L"shortcut" || sub == L"arrow" || sub == L"shield" || sub == L"uac") {
+            if (argc < 4 || !argv[3]) {
+                PrintRawW(ko ? L"[saeot] 스타일을 지정하세요: default | hidden | minimal | badge | dot | custom\n"
+                             : L"[saeot] Specify style: default | hidden | minimal | badge | dot | custom\n");
+                return 1;
+            }
+            ShellOverlayStyle st = ShellOverlayStyle::Default;
+            if (!ParseShellOverlayStyleToken(argv[3], st)) {
+                PrintW(ko ? L"[saeot] 알 수 없는 스타일: %s (default|hidden|minimal|badge|dot|custom)\n"
+                          : L"[saeot] Unknown style: %s (default|hidden|minimal|badge|dot|custom)\n", argv[3]);
+                return 1;
+            }
+            bool applyAllSizes = true;
+            ShellIconSizeTier targetTier = ShellIconSizeTier::Medium32;
+            std::wstring customIco;
+            for (int i = 4; i < argc; ++i) {
+                if (!argv[i]) continue;
+                if ((_wcsicmp(argv[i], L"--size") == 0 || _wcsicmp(argv[i], L"-s") == 0) && i + 1 < argc && argv[i + 1]) {
+                    std::wstring szArg = argv[++i];
+                    if (_wcsicmp(szArg.c_str(), L"all") == 0) {
+                        applyAllSizes = true;
+                    } else if (ParseShellIconSizeTierToken(szArg, targetTier)) {
+                        applyAllSizes = false;
+                    } else {
+                        PrintW(ko ? L"[saeot] 알 수 없는 아이콘 크기: %s (16|32|48|96|all)\n"
+                                  : L"[saeot] Unknown icon size: %s (16|32|48|96|all)\n", szArg.c_str());
+                        return 1;
+                    }
+                } else if (_wcsicmp(argv[i], L"--ico") == 0 && i + 1 < argc && argv[i + 1]) {
+                    customIco = argv[++i];
+                }
+            }
+
+            SystemIconSettings si{};
+            LoadSystemIconSettings(si);
+            ShellOverlayConfig& targetCfg = (sub == L"shortcut" || sub == L"arrow") ? si.shortcut : si.shield;
+            if (applyAllSizes) {
+                targetCfg.SetAll(st);
+            } else {
+                targetCfg.At(targetTier) = st;
+            }
+            if (!customIco.empty()) {
+                targetCfg.customIcoPath = customIco;
+            }
+            if (!SaveSystemIconSettings(si)) {
+                PrintRawW(ko ? L"[saeot] ✗ system_settings.ini 저장에 실패했습니다.\n"
+                             : L"[saeot] ✗ Failed to save system_settings.ini.\n");
+                return 1;
+            }
+            const ShellIconApplyResult ar = ApplySystemIconSettings(si);
+            if (ar.needsAdmin) {
+                PrintRawW(ko ? L"[saeot] ✗ HKLM Shell Icons 변경에는 관리자 권한이 필요합니다.\n"
+                             : L"[saeot] ✗ Administrator privileges are required to update HKLM Shell Icons.\n");
+                return 1;
+            }
+            if (ar.icoWriteFailed) {
+                PrintW(L"[saeot] ✗ %s\n", ar.errorDetail.c_str());
+                return 1;
+            }
+            if (restartExplorer) {
+                RefreshShellIconCache(true, nullptr);
+            }
+            PrintW(ko ? L"[saeot] ✓ %s 오버레이를 '%s'(%s)로 적용했습니다.\n"
+                      : L"[saeot] ✓ Applied %s overlay -> '%s' (%s).\n",
+                   (sub == L"shortcut" || sub == L"arrow") ? (ko ? L"바로가기 화살표" : L"Shortcut Arrow")
+                                                           : (ko ? L"관리자 권한 방패" : L"UAC Admin Shield"),
+                   ShellOverlayStyleToToken(st),
+                   applyAllSizes ? L"all sizes" : ShellIconSizeTierToToken(targetTier));
+            if (!restartExplorer) {
+                PrintRawW(ko ? L"  ※ 즉시 반영하려면 'saeot_cli system refresh-explorer'를 실행하거나 탐색기를 재시작하세요.\n"
+                             : L"  * Run 'saeot_cli system refresh-explorer' or restart Explorer to see changes immediately.\n");
+            }
+            return 0;
+        }
+
+        PrintW(ko ? L"[saeot] 알 수 없는 system 하위 명령: %s ('saeot_cli system help' 참조)\n"
+                  : L"[saeot] Unknown system subcommand: %s (see 'saeot_cli system help')\n", sub.c_str());
+        return 1;
+    }
+
     if (cmd == L"uninstall") {
         outSkipUpdateBanner = true;
         bool fromSetup = false;
@@ -3687,6 +3902,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         ClearEbdtMirrorCache();
         ClearUnhintedGaspCache();
         NativeRegistryGuard::RestoreNativeWindowsSettings();
+        RestoreNativeShellIcons();
         BroadcastSystemFontRefresh();
 
         if (!fromSetup) {

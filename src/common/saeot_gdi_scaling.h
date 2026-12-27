@@ -149,15 +149,22 @@ inline constexpr const wchar_t* kGdiScalingDisallowedModules[] = {
     L"d3d11.dll",
     L"d3d12.dll",
     L"dxgi.dll",
+    L"dcomp.dll",
     L"ddraw.dll",
     L"opengl32.dll",
     L"vulkan-1.dll",
     L"libcef.dll",
     L"chrome.dll",
+    L"chrome_elf.dll",
     L"msedge.dll",
+    L"msedge_elf.dll",
     L"webview2loader.dll",
     L"node.dll",
+    L"ffmpeg.dll",
+    L"libglesv2.dll",
+    L"vk_swiftshader.dll",
     L"xul.dll",
+    L"mozglue.dll",
     L"qt5gui.dll",
     L"qt6gui.dll",
     L"qt5widgets.dll",
@@ -170,6 +177,112 @@ inline constexpr const wchar_t* kGdiScalingDisallowedModules[] = {
     L"sdl3.dll",
     L"unityplayer.dll"
 };
+
+// Modern browser, Electron, CEF, Qt, IDE, and GPU-composited application process names that either
+// set PerMonitorV2 dynamically in wWinMain() (omitting manifest <dpiAwareness>) or render via custom
+// GPU/DirectComposition surfaces. They must NEVER be promoted to UNAWARE_GDISCALED.
+inline constexpr const wchar_t* kGdiScalingDisallowedProcessNames[] = {
+    L"chrome.exe",
+    L"msedge.exe",
+    L"msedgewebview2.exe",
+    L"brave.exe",
+    L"vivaldi.exe",
+    L"opera.exe",
+    L"whale.exe",
+    L"chromium.exe",
+    L"arc.exe",
+    L"thorium.exe",
+    L"firefox.exe",
+    L"waterfox.exe",
+    L"librewolf.exe",
+    L"zen.exe",
+    L"floorp.exe",
+    L"thunderbird.exe",
+    L"code.exe",
+    L"cursor.exe",
+    L"windsurf.exe",
+    L"vscodium.exe",
+    L"discord.exe",
+    L"slack.exe",
+    L"spotify.exe",
+    L"obsidian.exe",
+    L"notion.exe",
+    L"figma.exe",
+    L"teams.exe",
+    L"ms-teams.exe",
+    L"steam.exe",
+    L"steamwebhelper.exe",
+    L"obs64.exe",
+    L"obs32.exe",
+    L"telegram.exe",
+    L"vlc.exe",
+    L"p4v.exe",
+    L"p4merge.exe",
+    L"rider64.exe",
+    L"idea64.exe",
+    L"pycharm64.exe",
+    L"webstorm64.exe",
+    L"clion64.exe",
+    L"studio64.exe",
+    L"devenv.exe"
+};
+
+// Generalized side-by-side sibling files in an executable's directory that identify Chromium,
+// Electron, CEF, Gecko, Qt, Flutter, Unity, or JVM apps even BEFORE their runtime DLLs load.
+inline constexpr const wchar_t* kGdiScalingDisallowedSiblingFiles[] = {
+    L"chrome_elf.dll",
+    L"msedge_elf.dll",
+    L"icudtl.dat",
+    L"v8_context_snapshot.bin",
+    L"chrome_100_percent.pak",
+    L"xul.dll",
+    L"mozglue.dll",
+    L"libcef.dll",
+    L"Qt5Gui.dll",
+    L"Qt6Gui.dll",
+    L"flutter_windows.dll",
+    L"UnityPlayer.dll",
+    L"jvm.dll"
+};
+
+inline bool IsGdiScalingDisallowedProcessName(std::wstring_view procNameLower) noexcept {
+    if (procNameLower.empty()) return false;
+    auto eqInsensitive = [](std::wstring_view a, std::wstring_view b) noexcept {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (std::towlower(a[i]) != std::towlower(b[i])) return false;
+        }
+        return true;
+    };
+    for (const wchar_t* p : kGdiScalingDisallowedProcessNames) {
+        if (eqInsensitive(procNameLower, p)) return true;
+    }
+    return false;
+}
+
+inline bool IsGdiScalingDisallowedSiblingFile(std::wstring_view fileName) noexcept {
+    if (fileName.empty()) return false;
+    auto eqInsensitive = [](std::wstring_view a, std::wstring_view b) noexcept {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (std::towlower(a[i]) != std::towlower(b[i])) return false;
+        }
+        return true;
+    };
+    for (const wchar_t* f : kGdiScalingDisallowedSiblingFiles) {
+        if (eqInsensitive(fileName, f)) return true;
+    }
+    return false;
+}
+
+inline bool IsEligibleTopLevelWindowStyleForGdiScaling(DWORD dwStyle, bool isDialogClass) noexcept {
+    if ((dwStyle & WS_CHILD) != 0) return false;
+    if (isDialogClass) return true;
+    // Skip hidden 0x0 helper/message/COM/singleton windows created during startup;
+    // promote genuine top-level UI frames (titlebar, dialog frame, resizable border, sysmenu, or visible).
+    constexpr DWORD kUiTopLevelFlags = WS_CAPTION | WS_DLGFRAME | WS_THICKFRAME | WS_SYSMENU | WS_VISIBLE;
+    return (dwStyle & kUiTopLevelFlags) != 0;
+}
 
 inline bool IsGdiScalingDisallowedRuntimeModule(std::wstring_view moduleName) noexcept {
     if (moduleName.empty()) return false;
@@ -213,10 +326,16 @@ inline constexpr const wchar_t* kDialogGdiScalingDisallowedModules[] = {
     L"vulkan-1.dll",
     L"libcef.dll",
     L"chrome.dll",
+    L"chrome_elf.dll",
     L"msedge.dll",
+    L"msedge_elf.dll",
     L"webview2loader.dll",
     L"node.dll",
+    L"ffmpeg.dll",
+    L"libglesv2.dll",
+    L"vk_swiftshader.dll",
     L"xul.dll",
+    L"mozglue.dll",
     L"qt5gui.dll",
     L"qt6gui.dll",
     L"qt5widgets.dll",

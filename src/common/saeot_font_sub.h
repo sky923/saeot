@@ -620,8 +620,20 @@ bool ResolveRuntimeWinUiComponentFontWithPolicy(
     LONG currentGeneration,
     RuntimeFontSubPolicy& outPolicy);
 
-// Returns the active configured Windows UI component font size override in points (6..24), or 0 if system default.
+// Resolves the effective typographic point size for a Windows UI component from settings,
+// inheriting SystemUi's configured size when the individual component is left at Auto (0).
+int ResolveEffectiveWinUiComponentFontSizePt(
+    const FontSubstitutionSettings& settings,
+    WinUiFontComponent component) noexcept;
+
+// Returns the active configured Windows UI component font size override in points (6..24), or 0 if system default
+// (inherits SystemUi size when individual component is left at Auto).
 int ResolveRuntimeWinUiComponentFontSizePt(
+    WinUiFontComponent component,
+    LONG currentGeneration) noexcept;
+
+// Returns ONLY the explicitly configured font size for a Windows UI component (does NOT inherit SystemUi).
+int ResolveRuntimeWinUiComponentExplicitFontSizePt(
     WinUiFontComponent component,
     LONG currentGeneration) noexcept;
 

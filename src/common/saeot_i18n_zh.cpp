@@ -851,6 +851,62 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.gen.dev.btn_website"]  = L"打开官方网站";
     m["gui.gen.dev.btn_issues"]   = L"提交问题与反馈";
     m["gui.gen.dev.btn_copy"]     = L"复制开发信息";
+
+    // Explicit Option Footnotes
+    m["gui.footnote.chromium_boost"]   = L"※ 重启基于 Chromium 的浏览器（Chrome、Edge 等）后生效。";
+    m["gui.footnote.auto_gdi_scaling"] = L"※ 对新启动的旧版应用与对话框立即生效（已打开的应用需重启）。";
+    m["gui.footnote.fontsub.rules"]    = L"※ 已挂钩应用会立即或在重启应用后生效；仅当旧版系统 FontSubstitutes 发生变更时才需要重启电脑。";
+    m["gui.footnote.fontsub.winui"]    = L"※ 字号修改立即生效（部分 Shell 界面需重启资源管理器或重新登录；支持 Firefox 标签栏/标题栏缩放，Chrome 标签栏为 Chromium 固定 12px 策略）。旧版系统对话框字体替换（FontSubstitutes）需重启系统后完全生效。";
+    m["gui.footnote.fontsub.common"]   = L"※ 运行中的应用会立即或重启后生效；若系统默认无衬线字体映射到旧版 FontSubstitutes，未挂钩系统对话框可能需要重启电脑。";
+    m["gui.footnote.mac.ide_restart"]  = L"※ 注册或更新快捷键映射后，需要重启对应 IDE 方可生效。";
+    m["gui.footnote.apply_to_tray"]    = L"※ 更改后立即应用于 saeot 设置窗口（无需重启或注销）。";
+    m["gui.fontsub.saved_metrics_instant"] = L"✓ 已保存并立即生效（WindowMetrics 已更新 · 部分 Shell 界面在重启资源管理器或重新登录后更新）";
+
+    // System Settings Tab
+    m["gui.nav.system"]                  = L"系统设置";
+    m["gui.sys.banner.title"]            = L"Windows 外壳图标角标设置";
+    m["gui.sys.banner.desc"]             = L"按主要图标尺寸隐藏快捷方式箭头与管理员盾牌角标，或替换为不遮挡图标美感的极简设计。";
+    m["gui.sys.shortcut.title"]          = L"快捷方式箭头角标（左下角 · Shell Icons\\29）";
+    m["gui.sys.shortcut.desc"]           = L"按主要图标尺寸隐藏 .lnk 快捷方式左下角的大箭头方块，或替换为精致极简角标。";
+    m["gui.sys.shield.title"]            = L"管理员权限盾牌角标（右下角 · Shell Icons\\77）";
+    m["gui.sys.shield.desc"]             = L"按主要图标尺寸隐藏管理员权限程序/快捷方式右下角的大型 UAC 盾牌，或替换为轻巧角标。";
+    m["gui.sys.quick_all"]               = L"一键应用到全部尺寸：";
+    m["gui.sys.preview.title"]           = L"各主要尺寸实时预览（与实际生成的多分辨率 .ico 一致）";
+    m["gui.sys.size.16"]                 = L"小图标 (16–24 px)";
+    m["gui.sys.size.32"]                 = L"中等图标 (32–40 px)";
+    m["gui.sys.size.48"]                 = L"大图标 (48–64 px)";
+    m["gui.sys.size.96"]                 = L"超大图标 (96–256 px)";
+    m["gui.sys.size.16_short"]           = L"16 px";
+    m["gui.sys.size.32_short"]           = L"32 px";
+    m["gui.sys.size.48_short"]           = L"48 px";
+    m["gui.sys.size.96_short"]           = L"96 px+";
+    m["gui.sys.style.default"]           = L"Windows 默认";
+    m["gui.sys.style.hidden"]            = L"隐藏（不显示）";
+    m["gui.sys.style.shortcut.minimal"]  = L"极简角落箭头";
+    m["gui.sys.style.shortcut.badge"]    = L"极简磨砂圆标";
+    m["gui.sys.style.shortcut.dot"]      = L"超极简角落圆点";
+    m["gui.sys.style.shield.minimal"]    = L"迷你单色盾牌";
+    m["gui.sys.style.shield.badge"]      = L"迷你玻璃彩色盾牌";
+    m["gui.sys.style.shield.dot"]        = L"超极简权限圆点";
+    m["gui.sys.style.custom"]            = L"自定义 .ico 文件";
+    m["gui.sys.custom_ico.lbl"]          = L"自定义 .ico 路径：";
+    m["gui.sys.custom_ico.placeholder"]  = L"例如：C:\\Icons\\my_overlay.ico（留空则使用 Windows 默认）";
+    m["gui.sys.custom_ico.browse"]       = L"浏览...";
+    m["gui.sys.footnote"]                = L"※ 点击 [应用并重启资源管理器] 无需重启电脑，约 2 秒即可立即生效。若不重启资源管理器，将在重新登录或重启电脑后生效。将所有尺寸恢复为“Windows 默认”即可干净还原原注册表。";
+    m["gui.sys.btn.save_apply"]          = L"保存并应用";
+    m["gui.sys.btn.apply_restart_exp"]   = L"应用并重启资源管理器（立即生效）";
+    m["gui.sys.btn.reset_default"]       = L"恢复 Windows 默认";
+    m["gui.sys.status.clean"]            = L"与已保存设置一致。";
+    m["gui.sys.status.dirty"]            = L"有未保存的更改 — 请点击下方按钮应用。";
+    m["gui.sys.status.applied"]          = L"✓ 已应用 — 重启资源管理器或重新登录后图标将刷新。";
+    m["gui.sys.status.applied_restarted"]= L"✓ 已应用并刷新资源管理器图标缓存（无需重启电脑，已立即生效）";
+    m["gui.sys.status.reset"]            = L"✓ 已恢复 Windows 原生图标角标。";
+    m["gui.sys.status.need_admin"]       = L"⚠ 修改 HKLM Shell Icons 需要管理员权限。";
+    m["gui.sys.status.failed"]           = L"✗ 生成或应用图标文件失败。";
+    m["gui.sys.status.restarting"]       = L"正在清理图标缓存并重启资源管理器...";
+    m["balloon.sysicons_saved.title"]    = L"saeot — 系统图标";
+    m["balloon.sysicons_saved.msg"]      = L"已应用快捷方式箭头与管理员盾牌角标设置。";
+    m["balloon.sysicons_saved.msg_restarted"] = L"已清理图标缓存并重启资源管理器，更改已立即生效。";
 }
 
 } // namespace saeot::i18n

@@ -103,7 +103,6 @@ using FnMessageBoxIndirectA        = int(WINAPI*)(const MSGBOXPARAMSA*);
 using FnGdiGetWindowDpiCtx         = DPI_AWARENESS_CONTEXT(WINAPI*)(HWND);
 using FnGdiGetThreadDpiCtx         = DPI_AWARENESS_CONTEXT(WINAPI*)();
 using FnGdiSetThreadDpiCtx         = DPI_AWARENESS_CONTEXT(WINAPI*)(DPI_AWARENESS_CONTEXT);
-using FnGdiSetProcessDpiCtx        = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
 using FnGdiAreDpiCtxEqual          = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT);
 using FnGdiGetDpiForMonitor        = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
 
@@ -209,11 +208,9 @@ static void*                        g_targetMessageBoxIndirectA      = nullptr;
 static FnGdiGetWindowDpiCtx         g_pGdiGetWindowDpiCtx            = nullptr;
 static FnGdiGetThreadDpiCtx         g_pGdiGetThreadDpiCtx            = nullptr;
 static FnGdiSetThreadDpiCtx         g_pGdiSetThreadDpiCtx            = nullptr;
-static FnGdiSetProcessDpiCtx        g_pGdiSetProcessDpiCtx           = nullptr;
 static FnGdiAreDpiCtxEqual          g_pGdiAreDpiCtxEqual             = nullptr;
 static FnGdiGetDpiForMonitor        g_pGdiGetDpiForMonitor           = nullptr;
 static std::atomic<bool>            g_gdiDpiApisResolved{ false };
-static std::atomic<bool>            g_needPerWindowGdiScalingHook{ false };
 static thread_local int             t_drawThemeTextDepth             = 0;
 static thread_local bool            t_inCompositedThemeText          = false;
 static thread_local bool            t_inConhostCoordRemap            = false;
@@ -2042,7 +2039,6 @@ static void ResolveGdiDpiApisOnce() noexcept {
         g_pGdiGetWindowDpiCtx  = reinterpret_cast<FnGdiGetWindowDpiCtx>(GetProcAddress(hUser, "GetWindowDpiAwarenessContext"));
         g_pGdiGetThreadDpiCtx  = reinterpret_cast<FnGdiGetThreadDpiCtx>(GetProcAddress(hUser, "GetThreadDpiAwarenessContext"));
         g_pGdiSetThreadDpiCtx  = reinterpret_cast<FnGdiSetThreadDpiCtx>(GetProcAddress(hUser, "SetThreadDpiAwarenessContext"));
-        g_pGdiSetProcessDpiCtx = reinterpret_cast<FnGdiSetProcessDpiCtx>(GetProcAddress(hUser, "SetProcessDpiAwarenessContext"));
         g_pGdiAreDpiCtxEqual   = reinterpret_cast<FnGdiAreDpiCtxEqual>(GetProcAddress(hUser, "AreDpiAwarenessContextsEqual"));
     }
     HMODULE hShcore = GetModuleHandleW(L"shcore.dll");
@@ -2075,53 +2071,46 @@ static bool IsCurrentProcessShellLegacyDialogHost() noexcept {
     return s_isShellHost;
 }
 
-// Strictly loader-lock-safe synchronous GDI-Scaling promotion called inside DllMain(DLL_PROCESS_ATTACH)
-// BEFORE WinMain / CoInitializeEx can lock process DPI awareness! Uses ZERO LoadLibrary, ZERO disk I/O,
-// ZERO MinHook, and ZERO locks (only already-loaded user32.dll + read-only shared memory).
-bool TryEarlyDllMainPromoteToGdiScaling(const std::wstring& procNameLower) noexcept {
-    try {
-        if (IsConsoleHostProcessName(procNameLower) ||
-            IsMandatoryExcludedProcess(procNameLower) ||
-            (procNameLower.size() >= 6 && procNameLower.compare(0, 6, L"saeot_") == 0)) {
-            return false;
+static bool HasDisallowedGdiScalingSiblingFiles() noexcept {
+    wchar_t exePath[MAX_PATH * 2]{};
+    DWORD len = GetModuleFileNameW(nullptr, exePath, _countof(exePath));
+    if (len == 0 || len >= _countof(exePath)) return false;
+    std::wstring dir(exePath, len);
+    size_t sl = dir.find_last_of(L"\\/");
+    if (sl == std::wstring::npos) return false;
+    dir.resize(sl + 1);
+    for (const wchar_t* sib : kGdiScalingDisallowedSiblingFiles) {
+        if (GetFileAttributesW((dir + sib).c_str()) != INVALID_FILE_ATTRIBUTES) {
+            return true;
         }
-
-        wchar_t selfExeBuf[MAX_PATH * 2]{};
-        DWORD exeLen = GetModuleFileNameW(nullptr, selfExeBuf, _countof(selfExeBuf));
-        if (exeLen > 0 && exeLen < _countof(selfExeBuf) &&
-            IsAntiCheatProtectedImagePath(std::wstring(selfExeBuf, exeLen))) {
-            return false;
-        }
-
-        if (IsCurrentProcessSafeFontOnlyUi() || HasDisallowedGdiScalingRuntimeLoaded()) {
-            return false;
-        }
-
-        HMODULE hUser = GetModuleHandleW(L"user32.dll");
-        if (!hUser) return false;
-        auto pGetThreadCtx  = reinterpret_cast<FnGdiGetThreadDpiCtx>(GetProcAddress(hUser, "GetThreadDpiAwarenessContext"));
-        auto pAreCtxEqual   = reinterpret_cast<FnGdiAreDpiCtxEqual>(GetProcAddress(hUser, "AreDpiAwarenessContextsEqual"));
-        auto pSetProcessCtx = reinterpret_cast<FnGdiSetProcessDpiCtx>(GetProcAddress(hUser, "SetProcessDpiAwarenessContext"));
-        if (!pGetThreadCtx || !pAreCtxEqual || !pSetProcessCtx) {
-            return false;
-        }
-
-        DPI_AWARENESS_CONTEXT curCtx = pGetThreadCtx();
-        DPI_AWARENESS_CONTEXT unawareCtx = reinterpret_cast<DPI_AWARENESS_CONTEXT>(-1);
-        if (!curCtx || !pAreCtxEqual(curCtx, unawareCtx)) {
-            return false;
-        }
-
-        SharedControlHandle roShared;
-        if (!roShared.OpenExisting(true) || !roShared.IsRenderingActive() || !roShared.IsAutoGdiScalingEnabled()) {
-            return false;
-        }
-
-        DPI_AWARENESS_CONTEXT gdiScaledCtx = reinterpret_cast<DPI_AWARENESS_CONTEXT>(-5);
-        return pSetProcessCtx(gdiScaledCtx) != FALSE;
-    } catch (...) {
-        return false;
     }
+    return false;
+}
+
+static bool IsCurrentProcessDisallowedForGdiScaling() noexcept {
+    static std::atomic<int> s_staticCached{ -1 };
+    int st = s_staticCached.load(std::memory_order_acquire);
+    if (st < 0) {
+        const std::wstring proc = GetCurrentProcessNameLower();
+        if (proc == L"saeot_tests.exe") {
+            st = 0;
+        } else {
+            const bool staticBlocked =
+                IsGdiScalingDisallowedProcessName(proc) ||
+                IsConsoleHostProcessName(proc) ||
+                IsMandatoryExcludedProcess(proc) ||
+                (proc.size() >= 6 && proc.compare(0, 6, L"saeot_") == 0) ||
+                HasDisallowedGdiScalingSiblingFiles();
+            st = staticBlocked ? 1 : 0;
+        }
+        s_staticCached.store(st, std::memory_order_release);
+    }
+    if (st != 0) return true;
+    return IsCurrentProcessSafeFontOnlyUi() ||
+           IsCurrentProcessSkiaChromiumRuntime() ||
+           IsCurrentProcessCigChromiumBrowser() ||
+           IsCurrentProcessGeckoBrowser() ||
+           IsCurrentProcessWpfRuntime();
 }
 
 // Always-on detector: returns the true physical monitor DPI (> 96) if and only if `hdc` is a
@@ -2157,56 +2146,6 @@ static uint32_t QueryGdiScalingMonitorDpi(HDC hdc, DWORD objType) noexcept {
         g_pGdiSetThreadDpiCtx(prevCtx);
     }
     return (dpiX > 96u && dpiX <= 576u) ? static_cast<uint32_t>(dpiX) : 96u;
-}
-
-bool TryPromoteCurrentProcessToGdiScaling(
-    bool optionEnabled,
-    bool renderingActive,
-    bool standaloneMode,
-    bool safeFontOnly)
-{
-    ResolveGdiDpiApisOnce();
-    g_needPerWindowGdiScalingHook.store(false, std::memory_order_release);
-
-    if (!g_pGdiGetThreadDpiCtx || !g_pGdiAreDpiCtxEqual || !g_pGdiSetProcessDpiCtx) {
-        return false;
-    }
-
-    const std::wstring proc = GetCurrentProcessNameLower();
-    const bool isExcludedOrConsoleOrSelf =
-        IsConsoleHostProcessName(proc) ||
-        IsMandatoryExcludedProcess(proc) ||
-        (proc.size() >= 6 && proc.compare(0, 6, L"saeot_") == 0);
-
-    DPI_AWARENESS_CONTEXT curCtx = g_pGdiGetThreadDpiCtx();
-    DPI_AWARENESS_CONTEXT unawareCtx = reinterpret_cast<DPI_AWARENESS_CONTEXT>(-1); // DPI_AWARENESS_CONTEXT_UNAWARE
-    const bool isStrictlyUnaware = (curCtx != nullptr) && g_pGdiAreDpiCtxEqual(curCtx, unawareCtx);
-
-    const bool hasDisallowedMod = HasDisallowedGdiScalingRuntimeLoaded();
-    if (!ShouldPromoteProcessToGdiScaling(
-            optionEnabled, renderingActive, standaloneMode, safeFontOnly,
-            isExcludedOrConsoleOrSelf, isStrictlyUnaware, hasDisallowedMod))
-    {
-        return false;
-    }
-
-    DPI_AWARENESS_CONTEXT gdiScaledCtx = reinterpret_cast<DPI_AWARENESS_CONTEXT>(-5); // DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED
-    if (g_pGdiSetProcessDpiCtx(gdiScaledCtx) != FALSE) {
-        DiagEvent ev{};
-        ev.level    = DiagLevel::Info;
-        ev.category = L"GDI";
-        ev.event    = L"gdi_scaling_promoted";
-        ev.site     = L"TryPromoteCurrentProcessToGdiScaling";
-        ev.detail   = L"Promoted DPI_AWARENESS_UNAWARE legacy GDI process to UNAWARE_GDISCALED for crisp high-DPI text";
-        auto& st = GetHookState();
-        LogDiagEventOnce(ev, st.shared.IsValid() ? &st.shared : nullptr);
-        return true;
-    }
-
-    // Process-level DPI awareness was already locked (e.g. SetProcessDpiAwareness(PROCESS_DPI_UNAWARE));
-    // enable lightweight per-window top-level CreateWindowEx fallback promotion.
-    g_needPerWindowGdiScalingHook.store(true, std::memory_order_release);
-    return false;
 }
 
 static bool IsDialogTemplateChildStyleSafe(LPCDLGTEMPLATEW lpTemplate) noexcept {
@@ -2286,6 +2225,7 @@ struct ScopedPerWindowGdiScalingGuard {
             return;
         }
         if (!IsCurrentProcessShellLegacyDialogHost()) {
+            if (IsCurrentProcessDisallowedForGdiScaling()) return;
             if (isDialogOrMsgBox) {
                 if (HasDialogDisallowedGdiScalingRuntimeLoaded()) return;
             } else {
@@ -2308,12 +2248,30 @@ struct ScopedPerWindowGdiScalingGuard {
     ScopedPerWindowGdiScalingGuard& operator=(const ScopedPerWindowGdiScalingGuard&) = delete;
 };
 
+static bool IsDialogClassNameW(LPCWSTR lpClassName) noexcept {
+    if (!lpClassName) return false;
+    if (IS_INTRESOURCE(lpClassName)) {
+        return reinterpret_cast<ULONG_PTR>(lpClassName) == 32770u;
+    }
+    return wcscmp(lpClassName, L"#32770") == 0;
+}
+
+static bool IsDialogClassNameA(LPCSTR lpClassName) noexcept {
+    if (!lpClassName) return false;
+    if (IS_INTRESOURCE(lpClassName)) {
+        return reinterpret_cast<ULONG_PTR>(lpClassName) == 32770u;
+    }
+    return strcmp(lpClassName, "#32770") == 0;
+}
+
 static HWND WINAPI Hook_CreateWindowExW(
     DWORD dwExStyle, LPCWSTR lpClassName, LPCWSTR lpWindowName, DWORD dwStyle,
     int X, int Y, int nWidth, int nHeight, HWND hWndParent, HMENU hMenu, HINSTANCE hInstance, LPVOID lpParam)
 {
-    const bool eligible = ((dwStyle & WS_CHILD) == 0) && (hWndParent != HWND_MESSAGE);
-    ScopedPerWindowGdiScalingGuard guard(eligible, false);
+    const bool isDlg = IsDialogClassNameW(lpClassName);
+    const bool eligible = (hWndParent != HWND_MESSAGE) &&
+                          IsEligibleTopLevelWindowStyleForGdiScaling(dwStyle, isDlg);
+    ScopedPerWindowGdiScalingGuard guard(eligible, isDlg);
     return g_origCreateWindowExW
         ? g_origCreateWindowExW(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam)
         : nullptr;
@@ -2323,8 +2281,10 @@ static HWND WINAPI Hook_CreateWindowExA(
     DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName, DWORD dwStyle,
     int X, int Y, int nWidth, int nHeight, HWND hWndParent, HMENU hMenu, HINSTANCE hInstance, LPVOID lpParam)
 {
-    const bool eligible = ((dwStyle & WS_CHILD) == 0) && (hWndParent != HWND_MESSAGE);
-    ScopedPerWindowGdiScalingGuard guard(eligible, false);
+    const bool isDlg = IsDialogClassNameA(lpClassName);
+    const bool eligible = (hWndParent != HWND_MESSAGE) &&
+                          IsEligibleTopLevelWindowStyleForGdiScaling(dwStyle, isDlg);
+    ScopedPerWindowGdiScalingGuard guard(eligible, isDlg);
     return g_origCreateWindowExA
         ? g_origCreateWindowExA(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam)
         : nullptr;
@@ -6471,6 +6431,21 @@ static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
         sub.lfPitchAndFamily = isFixedFont
             ? static_cast<BYTE>(FIXED_PITCH | FF_MODERN)
             : static_cast<BYTE>(DEFAULT_PITCH | FF_DONTCARE);
+        if (isGuiVarFont && sub.lfHeight != 0) {
+            const WinUiFontComponent szComp = (i == SYSTEM_FONT || i == DEVICE_DEFAULT_FONT)
+                ? WinUiFontComponent::SystemUi : WinUiFontComponent::Message;
+            const int szPt = ResolveRuntimeWinUiComponentFontSizePt(szComp, gen);
+            if (szPt > 0) {
+                const int nativePt = std::max(6, ResolveRuntimeWinUiComponentNativeSizePt(szComp, gen));
+                if (szPt != nativePt) {
+                    const double scaled = static_cast<double>(sub.lfHeight) *
+                        (static_cast<double>(szPt) / static_cast<double>(nativePt));
+                    LONG newH = static_cast<LONG>(scaled >= 0.0 ? (scaled + 0.5) : (scaled - 0.5));
+                    if (newH == 0) newH = (sub.lfHeight < 0) ? -1 : 1;
+                    sub.lfHeight = newH;
+                }
+            }
+        }
         return sub;
     };
 
@@ -6766,6 +6741,56 @@ static UINT ResolveMetricPatchDpi(UINT explicitDpi) noexcept {
     return dpi;
 }
 
+// Returns true strictly for the main UI browser process of CSD-tabs-in-titlebar browsers
+// (Firefox without -contentproc, Chrome/Edge/Brave/Vivaldi/Opera/Whale without --type=).
+// Web content renderers ALWAYS return false so web pages are never altered.
+static bool IsCurrentProcessCsdBrowserMainUi() noexcept {
+    static std::atomic<int> s_cached{ -1 };
+    int st = s_cached.load(std::memory_order_acquire);
+    if (st >= 0) return st != 0;
+
+    const wchar_t* cmd = GetCommandLineW();
+    std::wstring cmdLow;
+    if (cmd) {
+        cmdLow.assign(cmd);
+        for (wchar_t& c : cmdLow) c = static_cast<wchar_t>(std::towlower(c));
+    }
+    const bool isSubproc =
+        cmdLow.find(L"-contentproc") != std::wstring::npos ||
+        cmdLow.find(L"--type=") != std::wstring::npos;
+    if (isSubproc) {
+        s_cached.store(0, std::memory_order_release);
+        return false;
+    }
+
+    const std::wstring proc = GetCurrentProcessNameLower();
+    const bool isBrowserExe =
+        proc == L"firefox.exe" || proc == L"waterfox.exe" || proc == L"librewolf.exe" ||
+        proc == L"zen.exe" || proc == L"floorp.exe" || proc == L"thunderbird.exe" ||
+        proc == L"chrome.exe" || proc == L"msedge.exe" || proc == L"brave.exe" ||
+        proc == L"vivaldi.exe" || proc == L"opera.exe" || proc == L"whale.exe" ||
+        proc == L"chromium.exe" || proc == L"arc.exe" || proc == L"thorium.exe" ||
+        IsCurrentProcessGeckoBrowser() || IsCurrentProcessCigChromiumBrowser();
+    s_cached.store(isBrowserExe ? 1 : 0, std::memory_order_release);
+    return isBrowserExe;
+}
+
+// Resolves effective SPI_GETNONCLIENTMETRICS font size in points for `comp`.
+// In CSD-titlebar browsers (Firefox `:root { font: message-box; }` and Chrome `SystemFont::kMessage`),
+// the tab strip sits inside the titlebar instead of using Win32 `lfCaptionFont`. When the user
+// explicitly customizes `Caption` (Titlebar) size while leaving `Message`/`Menu` at Auto, propagate
+// `Caption` size into `lfMessageFont`/`lfMenuFont` inside the main browser UI process only!
+static int ResolveSpiComponentFontSizePt(WinUiFontComponent comp, LONG gen) noexcept {
+    if (IsCurrentProcessCsdBrowserMainUi() &&
+        (comp == WinUiFontComponent::Message || comp == WinUiFontComponent::Menu)) {
+        const int explicitOwn = ResolveRuntimeWinUiComponentExplicitFontSizePt(comp, gen);
+        if (explicitOwn > 0) return explicitOwn;
+        const int explicitCaption = ResolveRuntimeWinUiComponentExplicitFontSizePt(WinUiFontComponent::Caption, gen);
+        if (explicitCaption > 0) return explicitCaption;
+    }
+    return ResolveRuntimeWinUiComponentFontSizePt(comp, gen);
+}
+
 static bool PatchLogFontWForWinUiComponent(LOGFONTW& lf, WinUiFontComponent comp, LONG gen, UINT explicitDpi = 0u) {
     bool modified = false;
     std::wstring origFace(lf.lfFaceName, wcsnlen(lf.lfFaceName, LF_FACESIZE));
@@ -6780,7 +6805,7 @@ static bool PatchLogFontWForWinUiComponent(LOGFONTW& lf, WinUiFontComponent comp
         lf.lfWidth = 0;
         modified = true;
     }
-    const int sizePt = ResolveRuntimeWinUiComponentFontSizePt(comp, gen);
+    const int sizePt = ResolveSpiComponentFontSizePt(comp, gen);
     if (sizePt > 0) {
         const UINT dpi = ResolveMetricPatchDpi(explicitDpi);
         const LONG newH = -MulDiv(sizePt, static_cast<int>(dpi), 72);
@@ -6815,7 +6840,7 @@ static bool PatchLogFontAForWinUiComponent(LOGFONTA& lf, WinUiFontComponent comp
         lf.lfWidth = 0;
         modified = true;
     }
-    const int sizePt = ResolveRuntimeWinUiComponentFontSizePt(comp, gen);
+    const int sizePt = ResolveSpiComponentFontSizePt(comp, gen);
     if (sizePt > 0) {
         const UINT dpi = ResolveMetricPatchDpi(explicitDpi);
         const LONG newH = -MulDiv(sizePt, static_cast<int>(dpi), 72);
@@ -7335,12 +7360,15 @@ bool InstallGdiHooks() {
         const std::wstring curProc = GetCurrentProcessNameLower();
         const bool isShellLegacyHost = IsCurrentProcessShellLegacyDialogHost();
         const bool isSelfTest = (curProc == L"saeot_tests.exe");
-        const bool wantDialogGdiScalingHooks =
-            isSelfTest ||
-            (!IsConsoleHostProcessName(curProc) &&
+        const bool isDisallowedGdiScaleProc = !isSelfTest && !isShellLegacyHost && IsCurrentProcessDisallowedForGdiScaling();
+        const bool wantPerWindowGdiScalingHooks =
+            isShellLegacyHost ||
+            (!isDisallowedGdiScaleProc &&
+             !IsConsoleHostProcessName(curProc) &&
              !IsMandatoryExcludedProcess(curProc) &&
              !(curProc.size() >= 6 && curProc.compare(0, 6, L"saeot_") == 0));
-        if (g_needPerWindowGdiScalingHook.load(std::memory_order_acquire) || isShellLegacyHost) {
+        const bool wantDialogGdiScalingHooks = isSelfTest || wantPerWindowGdiScalingHooks;
+        if (wantPerWindowGdiScalingHooks) {
             if (!g_targetCreateWindowExW) {
                 CreateAndEnableHook(GetProcAddress(hUser, "CreateWindowExW"), &Hook_CreateWindowExW,
                                     reinterpret_cast<void**>(&g_origCreateWindowExW), g_targetCreateWindowExW);
@@ -7467,7 +7495,6 @@ void UninstallGdiHooks() {
     rem(g_targetCreateDialogParamW);
     rem(g_targetCreateWindowExA);
     rem(g_targetCreateWindowExW);
-    g_needPerWindowGdiScalingHook.store(false, std::memory_order_release);
     rem(g_targetGetKeyState);
     rem(g_targetDispatchMessageW);
     rem(g_targetSetCaretPos);

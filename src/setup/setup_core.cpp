@@ -4,6 +4,7 @@
 #include "../common/saeot_config.h"
 #include "../common/saeot_i18n.h"
 #include "../common/saeot_safety.h"
+#include "../common/saeot_system_icons.h"
 #include "../common/saeot_task_broker.h"
 #include "../common/saeot_updater.h"
 
@@ -253,7 +254,8 @@ bool IsPreservedUserSettingsFileName(const wchar_t* fileName) noexcept {
     if (!fileName) return false;
     return _wcsicmp(fileName, L"saeot.ini") == 0 ||
            _wcsicmp(fileName, L"font_sub.ini") == 0 ||
-           _wcsicmp(fileName, L"mac_input.ini") == 0;
+           _wcsicmp(fileName, L"mac_input.ini") == 0 ||
+           _wcsicmp(fileName, L"system_settings.ini") == 0;
 }
 
 bool IsPathInsideDirectory(const std::wstring& filePath, const std::wstring& dirPath) {
@@ -967,6 +969,7 @@ bool PerformSystemUninstall(
     StopExistingSaeotProcessesExceptSelf();
     UnregisterSaeotScheduledTasks();
     NativeRegistryGuard::RestoreNativeWindowsSettings();
+    RestoreNativeShellIcons();
     BroadcastSystemFontRefresh();
 
     emit(48, L5(

@@ -32,12 +32,13 @@ flowchart TD
 
 | 계층 | 후킹 대상 모듈 · API | 대표 적용 앱 | 핵심 처리 사항 |
 |---|---|---|---|
-| **GDI** | `gdi32full.dll` + `gdi32.dll`: `ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW`, `GetGlyphOutlineW/A`, `GetFontData` | 클래식 Win32, MFC(`SQL Server Profiler`), Qt GDI(`P4V`·`OBS`·`Wireshark`), `conhost.exe`, CAD | `GetTextFaceW` 실제 실현 폰트명 반영, `HFONT` + 54바이트 `'head'` 2차 캐시, `GM_ADVANCED` `XFORM`·`lfWidth != 0`·가변 `wght`, `SYMBOL_CHARSET`(`FT_ENCODING_MS_SYMBOL`), DBCS `lpDx` 가드, 32비트 XRGB/반투명 ARGB 알파 계약 보존 |
-| **Uniscribe** | `gdi32full.dll` / `usp10.dll`: `ScriptTextOut` | `DrawTextW`, `DrawThemeTextEx`, `ChooseFont`, ListBox/Menu, `conhost.exe` 한글·이모지 | **`psa->fNoGlyphIndex == 1` 시 `ETO_GLYPH_INDEX` 해제**(`Batang`/`Dotum`/`Gulim` 깨짐 원천 차단), `HasColorGlyph` 검증 기반 단색→컬러 이모지 승격, 논리 RTL 안전 통과 |
-| **DirectWrite** | `dwrite.dll` + `DWriteCore.dll`: `Factory0~3`, `FontFace0~3`, `BitmapRenderTarget`, `LocalFontFileLoader`, `RenderingParams` | 탐색기, 설정, Windows Terminal, WinUI 3, Firefox, Electron, Qt 6, Office/Scintilla/Sublime Text | 다중 VTable(최대 4종), `@font-face` 지문 검증, `IDWriteFontFace5` 가변 축, 수평 전단(`m21`), 탑다운 `IDWriteBitmapRenderTarget` + `GdiFlush()`, `EBDT` 마스킹 및 `ebdt_cache` 미러 리다이렉션 |
-| **Direct2D / GDI+** | `d2d1.dll`: 팩토리/디바이스/컨텍스트 + `SetTextAntialiasMode`(slot 34)<br>`gdiplus.dll`: `GdipSetTextRenderingHint`, `GdipDrawString` | WinUI 3, 모던 Win32, .NET WinForms | DXGI 레이스-프리 배치 후킹(`MH_QueueEnableHook`), ClearType 차단 및 단일행 `StringFormat`·`SYMBOL_CHARSET`·이모지 GDI+ 텍스트 FreeType 라우팅 |
-| **프로세스 · 로더** | `CreateProcessW/A`, `LoadLibraryExW`, `ntdll!LdrRegisterDllNotification` | `P4V`→`P4Merge`, 동적 플러그인 로드 앱 | GUI 자식 `WinMain` 이전 `QueueUserAPC` 주입(`IsWow64Process2` 런타임 아키텍처 대조로 `.NET AnyCPU` 교차 APC 차단), 로더 락 데드락 방지 락 순서, `LastErrorGuard` |
-| **레거시 타이틀바** | `user32.dll` (`DefWindowProcW/A`, `DefDlgProcW`, `ShowWindow`, `SetWindowTextW/A`) + 스레드 `WH_CALLWNDPROCRET` | Regedit, `conhost.exe`, MFC/WinForms 대화상자 | `dwm.exe` 무접촉, `WTNCA_NODRAWCAPTION` + 클릭-투과 ARGB 오버레이, DWM 최대화 애니메이션 260ms 동기화 |
+| **GDI** | `gdi32full.dll` + `gdi32.dll`: `ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW`, `GetGlyphOutlineW/A`, `GetFontData` | 클래식 Win32, MFC, Qt GDI(`P4V`·`OBS`·`Wireshark`), `conhost.exe`, CAD | 실제 실현 폰트명(`GetTextFaceW`), `'head'` 2차 캐시, `XFORM`·`lfWidth`·가변 `wght`, `SYMBOL_CHARSET`, DBCS `lpDx` 가드, 32비트 DIB 알파 보존 |
+| **Uniscribe** | `gdi32full.dll` / `usp10.dll`: `ScriptTextOut` | `DrawTextW`, `DrawThemeTextEx`, `ChooseFont`, ListBox/Menu, `conhost.exe` | `psa->fNoGlyphIndex == 1` 시 `ETO_GLYPH_INDEX` 해제(`Batang`/`Gulim` 보호), 단색→컬러 이모지 승격, RTL 안전 통과 |
+| **DirectWrite** | `dwrite.dll` + `DWriteCore.dll`: `Factory0~6`, `FontCollection2`, `FontSet/4`, `FontFallback/Builder`, `BitmapRenderTarget`, `LocalFontFileLoader` | 탐색기, 설정, Terminal, WinUI 3, Firefox, Electron, Qt 6, Office/Sublime | 다중 VTable, Typographic 폰트·크기 치환, `IDWriteFontFace5` 가변 축, `@font-face` 지문 검증, `EBDT`/`unhint_cache` 미러 리다이렉션 |
+| **Direct2D** | `d2d1.dll`: 팩토리·디바이스·컨텍스트, `SetTextAntialiasMode`(slot 34) | WinUI 3, 모던 Win32 | DXGI 레이스-프리 배치 후킹(`MH_QueueEnableHook`), ClearType 차단 및 컬러 이모지 자동 활성화 |
+| **GDI+** | `gdiplus.dll`: `GdipSetTextRenderingHint`, `GdipDrawString` | .NET WinForms, 레거시 도구 | 단일행 `StringFormat`·`SYMBOL_CHARSET`·컬러 이모지 FreeType 라우팅 |
+| **프로세스 · 로더** | `CreateProcessW/A`, `LoadLibraryExW`, `ntdll!LdrRegisterDllNotification` | `P4V`→`P4Merge`, 동적 플러그인 로드 앱 | GUI 자식 `WinMain` 이전 `QueueUserAPC` 주입(`IsWow64Process2` 아키텍처 검증), 로더 락 안전 순서, `LastErrorGuard` |
+| **레거시 타이틀바** | `user32.dll` (`DefWindowProc`, `DefDlgProc`, `ShowWindow`, `SetWindowText`) + `WH_CALLWNDPROCRET` | Regedit, `conhost.exe`, MFC/WinForms 대화상자 | `dwm.exe` 무접촉, `WTNCA_NODRAWCAPTION` + 클릭-투과 ARGB 오버레이, OS 애니메이션 연동 DWM 인계 |
 
 ---
 

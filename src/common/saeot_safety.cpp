@@ -902,7 +902,7 @@ static LegacySystemFontSyncResult SyncLegacySystemFontsCoreLocked(
 
             LONG desiredHeight = lf.lfHeight;
             const int cfgSizePt = (isSaeotEnabled && settings.IsWinUiEffective())
-                ? ClampWinUiFontSizePt(settings.winUi.SizePtAt(comp))
+                ? ResolveEffectiveWinUiComponentFontSizePt(settings, comp)
                 : 0;
             if (cfgSizePt > 0) {
                 desiredHeight = -MulDiv(cfgSizePt, static_cast<int>(sysDpi), 72);
@@ -947,9 +947,9 @@ static LegacySystemFontSyncResult SyncLegacySystemFontsCoreLocked(
             applyOneLf(ncm.lfMessageFont,   3, ncmChanged);
             applyOneLf(ncm.lfStatusFont,    4, ncmChanged);
 
-            const int capSz   = (isSaeotEnabled && settings.IsWinUiEffective()) ? ClampWinUiFontSizePt(settings.winUi.SizePtAt(WinUiFontComponent::Caption)) : 0;
-            const int smCapSz = (isSaeotEnabled && settings.IsWinUiEffective()) ? ClampWinUiFontSizePt(settings.winUi.SizePtAt(WinUiFontComponent::SmallCaption)) : 0;
-            const int menuSz  = (isSaeotEnabled && settings.IsWinUiEffective()) ? ClampWinUiFontSizePt(settings.winUi.SizePtAt(WinUiFontComponent::Menu)) : 0;
+            const int capSz   = (isSaeotEnabled && settings.IsWinUiEffective()) ? ResolveEffectiveWinUiComponentFontSizePt(settings, WinUiFontComponent::Caption) : 0;
+            const int smCapSz = (isSaeotEnabled && settings.IsWinUiEffective()) ? ResolveEffectiveWinUiComponentFontSizePt(settings, WinUiFontComponent::SmallCaption) : 0;
+            const int menuSz  = (isSaeotEnabled && settings.IsWinUiEffective()) ? ResolveEffectiveWinUiComponentFontSizePt(settings, WinUiFontComponent::Menu) : 0;
             syncBarHeight(ncm.iCaptionHeight,   wmBackup.captionBarH96,   ncm.lfCaptionFont,   capSz,   ncmChanged);
             syncBarHeight(ncm.iSmCaptionHeight, wmBackup.smCaptionBarH96, ncm.lfSmCaptionFont, smCapSz, ncmChanged);
             syncBarHeight(ncm.iMenuHeight,      wmBackup.menuBarH96,      ncm.lfMenuFont,      menuSz,  ncmChanged);
@@ -1017,8 +1017,10 @@ static LegacySystemFontSyncResult SyncLegacySystemFontsCoreLocked(
         }
     }
 
-    // A Windows reboot is strictly required whenever kernel-loaded FontSubstitutes or WindowMetrics changed!
-    res.rebootRequired = res.fontSubstitutesChanged || res.windowMetricsChanged;
+    // ONLY kernel-loaded HKLM\...\FontSubstitutes strictly requires a Windows reboot!
+    // HKCU\WindowMetrics applies immediately via SPI_SETNONCLIENTMETRICS(SPIF_SENDCHANGE)
+    // and WM_SETTINGCHANGE (at most recommending app/Explorer restart or re-login, never reboot).
+    res.rebootRequired = res.fontSubstitutesChanged;
     return res;
 }
 static constexpr const wchar_t* kAvalonValueNames[] = {
@@ -1942,8 +1944,10 @@ void BroadcastSystemFontRefresh() {
     }
 
     DWORD_PTR result = 0;
-    // Notify Win32, DirectWrite, Edge, and Chrome SingletonHwnd listeners of font smoothing
-    // type, orientation, and Avalon.Graphics contrast/gamma updates even when only contrast sliders changed.
+    // Notify Win32, DirectWrite, Firefox (nsLookAndFeel), Edge, and Chrome SingletonHwnd listeners
+    // of WindowMetrics (NONCLIENTMETRICS), font smoothing, and Avalon.Graphics contrast/gamma updates.
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETNONCLIENTMETRICS,
+        reinterpret_cast<LPARAM>(L"WindowMetrics"), SMTO_ABORTIFHUNG | SMTO_NORMAL, 150, &result);
     SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING,
         reinterpret_cast<LPARAM>(L"WindowMetrics"), SMTO_ABORTIFHUNG | SMTO_NORMAL, 150, &result);
     SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE,

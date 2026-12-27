@@ -1,7 +1,21 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**작성일**: 2026-12-08  
-**검증 환경**: Windows 11 Pro 26H2 (Build `26300.10075`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.7.0` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+
+> [!TIP]
+> 본 문서는 v1.0 초기 구축부터 최신 릴리스까지 시간순으로 누적 기록되어 있습니다. 최신 변경 사항은 아래 빠른 목차로 바로 이동하세요.
+
+### 최신 릴리스 빠른 이동 (Latest Releases)
+
+| 버전 | 주요 변경 요약 | 바로가기 |
+|---|---|---|
+| **v2.7.0** | 크로미움 50% 뷰포트 DPI 버그 수정, Firefox/Chrome UI 폰트 크기 상속·전파, 즉시 적용·각주 정비, `시스템 설정` 탭(바로가기 화살표·UAC 방패 크기별 교체), 폰트 크기 배지 생략 방지, 문서·io 가독성 개편 | [108. v2.7.0 ↓](#v2-7-0) |
+| **v2.6.0** | 모던 Windows 11 UI(WinUI 3/XAML) 폰트·크기 교체, 사실적 미리보기, 개발 정보 카드, 사이드바 버전 위치 교정 | [107. v2.6.0 ↓](#v2-6-0) |
+| **v2.5.1** | 설정 창 타이틀바 iOS/Android 토글 리디자인, 전 페이지 유동 반응형 레이아웃, 단일 `VERSION` 통합 | [106. v2.5.1 ↓](#v2-5-1) |
+| **v2.5.0** | 윈도우 UI 시스템 폰트 크기 지정·실시간 표기, 콤보박스 스크롤/창 밖 노출 버그 수정 | [105. v2.5.0 ↓](#v2-5-0) |
+| **v2.4.1** | 대만 번체 중국어(`zh-tw`) 앱·공식 웹페이지 5개 언어 확장 | [104. v2.4.1 ↓](#v2-4-1) |
+| **v2.4.0** | 일본어(`ja`)·중국어 간체(`zh-cn`) 앱·공식 웹페이지 다국어 확장 | [103. v2.4.0 ↓](#v2-4-0) |
+| **v2.3.x** | 앱/트레이 아이콘 전면 리디자인, ZWJ/스킨톤 이모지, `conhost` 복합 이모지 캐럿/선택, GDI Scaling & 가로 스케일 보호 | [93. v2.3.0 ↓](#v2-3-0) |
 
 ---
 
@@ -2137,6 +2151,7 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 
 ---
 
+<a id="v2-3-0"></a>
 ## 93. v2.3.0 옵시디언 글래스 스플릿 앱 아이콘 & Windows 11 순정 정자체 `"옷"` 트레이 아이콘 전면 리디자인 (`2026-12-22`)
 
 | 영역 | 변경 내용 | 수정 파일 |
@@ -2311,6 +2326,7 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 
 ---
 
+<a id="v2-4-0"></a>
 ## 103. v2.4.0 — 새옷 앱 & 공식 io 페이지 다국어 지원 확장 (일본어 `日本語` · 중국어 간체 `简体中文`)
 
 | 항목 | 상세 내용 | 파일 |
@@ -2330,6 +2346,7 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 
 ---
 
+<a id="v2-4-1"></a>
 ## 104. v2.4.1 — 대만 중국어 번체(`zh-tw` · 繁體中文 (台灣)) 다국어 지원 추가
 
 | 항목 | 상세 내용 | 파일 |
@@ -2341,6 +2358,7 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 
 ---
 
+<a id="v2-5-0"></a>
 ## 105. v2.5.0 — 윈도우 UI 시스템 폰트 크기 지정·실시간 표기 및 콤보박스 스크롤·창 밖 노출 버그 수정
 
 | 항목 | 상세 내용 | 파일 |
@@ -2352,6 +2370,7 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 
 ---
 
+<a id="v2-5-1"></a>
 ## 106. v2.5.1 — 설정 창 타이틀바 리디자인·대/소형 전 페이지 반응형 레이아웃·단일 `VERSION` 버전 관리
 
 | 항목 | 상세 내용 | 파일 |
@@ -2364,6 +2383,7 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 
 ---
 
+<a id="v2-6-0"></a>
 ## 107. v2.6.0 — 모던 Windows 11 UI 시스템 폰트/크기 교체 완전 지원·사실적 Windows 11 실시간 미리보기·개발자/개발 정보 카드·사이드바 버전 위치 교정
 
 | 항목 | 상세 내용 | 파일 |
@@ -2373,3 +2393,17 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 | **사실적인 Windows 11 스타일 실시간 UI 미리보기 개편** | Windows 11 Bloom 스타일 배경화면 그라데이션 + 하단 중앙 정렬 미니 작업 표시줄(시작 버튼·검색·고정 앱·트레이 시계) 위에 좌측 반투명 바탕화면 아이콘 영역과 우측 Windows 11 앱 창(Segoe Fluent Icons 창 버튼·활성 메뉴 하이라이트/아이콘 드롭다운·슬라이더/스와치 포함 도구 창·설정 카드·헤더/푸터/강조 버튼 대화상자·상태 표시줄/호버 툴팁 말풍선)을 구현하고 좁은 화면 여백 늘어짐을 제거 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp` |
 | **`일반 · 약관` 개발자 · 개발 정보 카드 추가 및 5개 언어(712키) 동기화** | `PageGeneral`에 개발자(`sky923`), MIT 라이선스, GitHub 저장소·공식 홈페이지, 버전/채널/아키텍처/MSVC C++20 빌드 정보, WinUI 3 / FreeType 2.13.3 / MinHook 1.3.4 / 렌더링 파이프라인 정보 및 저장소·홈페이지·이슈 열기·개발 정보 복사 버튼을 제공하는 카드(`CardGenDevInfo`)를 추가하고 5개 언어(`ko`/`en`/`ja`/`zh-cn`/`zh-tw`) 및 `lang/*.lang` 동기화 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_i18n*.cpp`, `lang/*.lang` |
 | **검증 결과** | x64 · x86 · WinUI 3 Release 빌드 통과 · 두 훅 DLL 6개 순수 시스템 임포트 유지 · 모던 Windows 11 DirectWrite 13개 항목 라이브 검증 및 5개 언어 키 완전성 추가 후 `saeot_tests.exe` **190/190 PASS, 0 FAILED** | `tests/saeot_tests.cpp` |
+
+---
+
+<a id="v2-7-0"></a>
+## 108. v2.7.0 — 크로미움 DPI 절반 뷰포트 수정·브라우저 UI 폰트 크기 상속/전파·즉시 적용 각주·`시스템 설정` 셸 아이콘 오버레이·문서/io 가독성 개편
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **크로미움/최신 앱 50%×50% 뷰포트 버그 수정 (DPI 레이스 제거)** | `chrome.exe`·`msedge.exe`·`firefox.exe` 등 매니페스트에 `<dpiAwareness>` 없이 `wWinMain()`에서 동적 `PerMonitorV2`를 선언하는 앱이 `DllMain`/초기 스레드의 프로세스 단위 `UNAWARE_GDISCALED` 승격으로 잠기며 GPU 프로세스와 2:1 DPI 불일치를 일으키던 버그를 해결. 프로세스 단위 조기 승격을 제거하고, 브라우저/Electron/Qt/IDE 프로세스·동일 폴더 표식·숨겨진 헬퍼 창 제외 필터와 레거시 Win32 창·`#32770` 대화상자 전용 스레드 범위 승격만 유지 | `src/common/saeot_gdi_scaling.h`, `src/hook/dllmain.cpp`, `src/hook/gdi_hook.h`, `src/hook/gdi_hook.cpp` |
+| **Firefox·Chrome 타이틀바/UI 폰트 크기 상속·전파** | `ResolveEffectiveWinUiComponentFontSizePt` 및 `ResolveRuntimeWinUiComponentFontSizePt`에서 미지정(`자동`) 구성 요소가 `SystemUi` 크기를 자동 상속하도록 통일. 웹 렌더러를 제외한 CSD 메인 브라우저 UI 프로세스(`IsCurrentProcessCsdBrowserMainUi`)에서 `Caption` 크기를 `lfMessageFont`/`lfMenuFont`로 전파하고 `GetStockObject` 비례 스케일링과 `BroadcastSystemFontRefresh()`의 `WM_SETTINGCHANGE (SPI_SETNONCLIENTMETRICS)` 실시간 전파를 추가 | `src/common/saeot_font_sub.h`, `src/common/saeot_font_sub.cpp`, `src/hook/gdi_hook.cpp`, `src/common/saeot_safety.cpp` |
+| **즉시 적용 정비 및 옵션별 명시적 각주 추가** | `WindowMetrics`만 변경된 경우(폰트 크기 단독 조정 등) 불필요한 시스템 재부팅 안내를 띄우지 않고 즉시 적용으로 처리하며, 실제 커널 부팅 시 로드되는 `HKLM\...\FontSubstitutes` 변경 시에만 재부팅을 안내. 크로미움 보강·레거시 DPI·폰트 교체 3개 탭·IDE 키맵·설정 창 렌더링·시스템 설정에 적용 시점 각주를 5개 언어(`ko`/`en`/`ja`/`zh-cn`/`zh-tw`)로 명시 | `src/common/saeot_safety.cpp`, `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_i18n*.cpp`, `lang/*.lang` |
+| **`시스템 설정` 탭 신설 (바로가기 화살표 · UAC 방패 크기별 숨김/교체)** | 4개 주요 아이콘 크기(`16~24`, `32~40`, `48~64`, `96~256 px`)별로 독립 스타일(`Windows 기본`, `숨기기`, `미니멀`, `글래스 배지`, `초미니멀 도트`, `사용자 지정 .ico`)을 조합해 10개 해상도 32비트 ARGB + AND 마스크(검은 사각형 방지) `.ico`를 생성하는 `saeot_system_icons` 엔진, 원클릭 비승격(Medium-IL) 탐색기 재시작 캐시 초기화, WYSIWYG 4-크기 미리보기 UI, CLI `saeot_cli system`, 언인스톨 원본 복원 구현 | `src/common/saeot_system_icons.h`, `src/common/saeot_system_icons.cpp`, `CMakeLists.txt`, `src/cli/main.cpp`, `src/setup/setup_core.cpp`, `src/ui/MainWindow.xaml*`, `src/ui/TrayBackend.*`, `src/ui/winmain.cpp` |
+| **폰트 크기 배지 생략 방지 · 문서/io 가독성 개편 · 중복 테스트 정리** | WinUI 실시간 미리보기 및 카드 배지를 2열 그리드(`*,Auto`)로 분리해 좁은 폭에서도 `· N pt`가 절대 생략되지 않도록 수정. `README*.md`, `FAQ.md`, `SECURITY.md`, `docs/*.md`, `docs-site/*` 5개 언어의 가독성·대비·목차·모바일 줄바꿈 전면 개선 및 `saeot_tests.cpp`의 중복/불필요 테스트 16건 정리 + 신규 회귀 테스트(`Test 16`) 추가 | `src/ui/MainWindow.xaml*`, `README*.md`, `FAQ.md`, `SECURITY.md`, `docs/*.md`, `docs-site/*`, `tests/saeot_tests.cpp` |
+| **검증 결과** | x64 · x86 · WinUI 3 Release 빌드 통과 · 두 훅 DLL 6개 순수 시스템 임포트 유지 · 5개 언어(760키) 100% 일치 · `saeot_tests.exe` **177/177 PASS, 0 FAILED** | `tests/saeot_tests.cpp` |

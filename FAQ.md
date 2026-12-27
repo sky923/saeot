@@ -9,6 +9,11 @@
 <a id="english-faq"></a>
 ## English FAQ
 
+**Quick Index**
+- **Security & Trust**: [1. SmartScreen / AV](#1-why-does-windows-smartscreen-or-my-antivirus-warn-about-saeot) · [1-1. Smart App Control](#1-1-windows-11-smart-app-control-is-blocking-installation-or-execution--what-should-i-do) · [2. Admin UAC](#2-why-does-the-installer-ask-for-administrator-privileges) · [3. Anti-Cheat](#3-is-saeot-safe-to-use-with-anti-cheat-games-vanguard-easyanticheat-battleye-faceit) · [4. Privacy & Telemetry](#4-does-saeot-collect-telemetry-or-connect-to-the-internet)
+- **Rendering & Compatibility**: [5. vs. MacType](#5-how-is-saeot-different-from-mactype) · [6. Chrome/Edge vs Firefox](#6-why-do-chrome--edge-web-pages-behave-differently-from-firefox) · [7. Modern WinUI Apps](#7-does-saeot-work-with-modern-windows-11-apps-winui-2--winui-3--explorer-notepad-terminal-settings-store) · [8. 6K/8K & DPI](#8-what-resolutions-dpi-scales-and-monitors-are-supported) · [9. conhost & Raster Fonts](#9-does-saeot-support-legacy-conhostexe-cmdpwsh-and-raster-fonts-terminal) · [10. ARM64](#10-does-saeot-work-on-windows-11-arm64-snapdragon-x-etc)
+- **Performance & Recovery**: [11. CPU & RAM](#11-how-much-cpu-and-ram-does-saeot-use) · [12. App Exclusions / Crashes](#12-what-if-a-specific-app-looks-wrong-or-crashes) · [13. Pause & Uninstall](#13-how-do-i-pause-or-completely-uninstall-saeot) · [14. Manual Uninstall](#14-how-do-i-manually-uninstall-saeot-installed-or-built-from-source--registered-without-using-the-uninstaller-or-saeot_cli) · [15. macOS Keyboard Input](#15-how-does-the-experimental-macos-keyboard-input-feature-work-and-is-it-safe-with-games--anti-cheat)
+
 ### Security, Trust & Antivirus
 
 #### 1. Why does Windows SmartScreen or my antivirus warn about `saeot`?
@@ -99,9 +104,9 @@ Yes! `saeot` selectively attaches only to visible `ConsoleWindowClass` windows (
 
 #### 12. What if a specific app looks wrong or crashes?
 1. Check Settings → **Diagnostic Logs** (`%ProgramData%\saeot\logs\saeot_errors.jsonl`) — `saeot` translates Win32 / HRESULT / SEH error codes into plain-language explanations.
-2. Add the app's executable name (e.g., `myapp.exe`) to the `[Exclusions]` list in `%LOCALAPPDATA%\saeot\saeot.ini` (or `saeot_cli exclude add myapp.exe`).
+2. Add the app's executable name under **`[ExcludeProcesses]`** in `%LOCALAPPDATA%\saeot\saeot.ini` (or `%ProgramData%\saeot\saeot.ini`), e.g. `myapp.exe=1`.
 3. If an unexpected exception ever occurs inside a hook, the **per-process SEH circuit breaker** catches it, prevents the app from crashing, and falls back that process to native Windows rendering automatically.
-4. Please open a **Compatibility Report** on GitHub Issues with the relevant lines from `saeot_errors.jsonl`!
+4. Please open a **Compatibility Report** on GitHub Issues with the relevant lines from `saeot_errors.jsonl`.
 
 #### 13. How do I pause or completely uninstall `saeot`?
 - **0.001s instant rollback**: Press **`Ctrl + Alt + Shift + F12`** at any time (or Tray → *Quit saeot completely*).
@@ -122,7 +127,7 @@ Yes! `saeot` selectively attaches only to visible `ConsoleWindowClass` windows (
 6. **Remove install/runtime registry keys, `PATH` & Start Menu shortcut**: delete `HKCU\Software\saeot` (incl. `ChromiumRvaCache`), `HKCU\Software\Classes\AppUserModelId\saeot.Desktop`, and *(if installed via setup)* `HKLM\SOFTWARE\saeot`, `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\saeot`, and `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\saeot_cli.exe`; remove `C:\Program Files\saeot` (and `<repo>\dist` if manually added) from System/User `Path`; delete `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk`.
 7. **Delete install folder, data/caches, build outputs & source repo, then reboot**: delete `%ProgramData%\saeot`, `%LOCALAPPDATA%\saeot`, `%TEMP%\saeot-*`, `C:\Program Files\saeot` *(if installed)*, and for source builds delete `<repo>\build`, `<repo>\dist` *(incl. hot-swap `*.old.*`)*, `<repo>\src\ui\packages|obj|bin` — or delete the entire `<repo>` folder (and optionally unused WinUI 3 packages under `%USERPROFILE%\.nuget\packages\`). If an open app locks `saeot_hook*.dll`, reboot first after Steps 1–6 and then delete the remaining folder.
 
-See the complete installed vs. source-build comparison, GUI steps, and copyable PowerShell script (with automatic `native_registry_backup.ini` restore + verification) in [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-설치-패키지--직접-빌드-등록-공통) or on the [Website Manual Uninstall Guide ↗](https://sky923.github.io/saeot/download.html#manual-uninstall).
+See the full installed vs. source-build comparison, GUI steps, and copyable PowerShell script in [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#manual-uninstall) or on the [Website Manual Uninstall Guide ↗](https://sky923.github.io/saeot/download.html#manual-uninstall).
 
 #### 15. How does the experimental "macOS Keyboard Input" feature work, and is it safe with games / anti-cheat?
 - **Two independent features (both default OFF)**:
@@ -135,6 +140,11 @@ See the complete installed vs. source-build comparison, GUI steps, and copyable 
 
 <a id="한국어-faq"></a>
 ## 한국어 FAQ
+
+**빠른 목차**
+- **보안 · 신뢰**: [1. SmartScreen / 백신](#1-windows-smartscreen이나-백신에서-경고가-뜨는-이유는-무엇인가요) · [1-1. 스마트 앱 컨트롤](#1-1-windows-11-스마트-앱-컨트롤smart-app-control이-설치나-실행을-막는-경우-어떻게-해야-하나요) · [2. 관리자 권한](#2-설치-시-관리자-권한uac이-필요한-이유는-무엇인가요) · [3. 안티치트](#3-안티치트vanguard-easyanticheat-battleye-faceit-등가-있는-게임과-함께-써도-안전한가요) · [4. 개인정보 · 텔레메트리](#4-외부로-데이터를-전송하거나-텔레메트리를-수집하나요)
+- **렌더링 · 호환성**: [5. MacType 비교](#5-기존-mactype과-어떤-점이-다른가요) · [6. Chrome/Edge vs Firefox](#6-chrome--edge-본문과-firefox의-적용-방식이-다른-이유는-무엇인가요) · [7. WinUI 최신 앱](#7-탐색기메모장설정스토어-같은-windows-11-최신-앱winui-2--winui-3도-지원하나요) · [8. 6K/8K · DPI](#8-어떤-해상도와-dpi-배율까지-지원하나요) · [9. conhost · 래스터 폰트](#9-conhostexe의-raster-fontsterminal에서도-한글과-이모지가-나오나요) · [10. ARM64](#10-arm64snapdragon-x-등에서도-동작하나요)
+- **성능 · 복구**: [11. CPU · 메모리](#11-cpu와-메모리-사용량은-어느-정도인가요) · [12. 앱 제외 · 오류](#12-특정-프로그램에서-글자가-깨지거나-오류가-나면-어떻게-하나요) · [13. 중지 · 완전 제거](#13-즉시-끄거나-흔적-없이-완전히-제거하려면-어떻게-하나요) · [14. 수동 완전 제거](#14-새옷-설치-또는-직접-빌드-후-등록한-상태에서-언인스톨러saeot_cli-없이-수동으로-완전-제거하려면-어떻게-하나요) · [15. macOS 키 입력](#15-실험적-기능인-macos-키-입력-지원은-어떻게-동작하며-게임안티치트에서-안전한가요)
 
 ### 보안 · 신뢰 · 백신
 
@@ -171,10 +181,13 @@ Windows 11의 **스마트 앱 컨트롤(SAC)**은 일반 SmartScreen과 달리 *
 ### 렌더링 · 브라우저 · 호환성
 
 #### 5. 기존 MacType과 어떤 점이 다른가요?
-- **Windows 11 현대 API 전면 지원**: GDI뿐 아니라 Uniscribe, DirectWrite, Direct2D, GDI+, WinUI 3, 가시 `conhost.exe`까지 통합 지원합니다.
-- **Chrome/Edge CIG 샌드박스 존중**: 보안 샌드박스를 끄지 않고 라이트/다크 균형 `Avalon.Graphics` macOS 감마·대비 동기화와 온디맨드 무힌팅 `gasp`(`unhint_cache`) · `ebdt_cache` 미러로 보정합니다.
-- **풀컬러 이모지 & 0px 타이틀바**: 레거시 Win32 앱, `conhost.exe`, 레거시 타이틀바에 `COLRv1`/`sbix` 풀컬러 이모지와 100%~600% DPI 0px 정렬을 제공합니다.
-- **초고해상도·래스터 폰트·ARM64**: 6K/8K(`16384px`) 대응, `Raster Fonts`(`Terminal`) 하이브리드 비영어권 렌더링, 외부 DLL 0개의 정적 `/MT` 빌드(`x64`/`x86`/`ARM64`)를 제공합니다.
+| 항목 | MacType | 새옷 (saeot) |
+|---|---|---|
+| **Windows 10/11 현대 API** | 주로 GDI 중심 · DirectWrite/WinUI 3/CIG 지원 제한 | **GDI · Uniscribe · DirectWrite · Direct2D · GDI+ · WinUI 3** 전면 통합 지원 |
+| **Chrome / Edge CIG 샌드박스** | 우회하거나 `--no-sandbox` 등 보안 옵션 완화 필요 | **CIG(`MicrosoftSignedOnly`) 존중** — `Avalon.Graphics` 균형 동기화 + `unhint_cache`/`ebdt_cache` 미러 적용 |
+| **컬러 이모지 · 레거시 타이틀바** | 레거시 Win32 컬러 이모지 · 타이틀바 오버레이 미지원 | 레거시 Win32·`conhost.exe`·0px 정렬 타이틀바에 **`COLRv1`/`sbix`/`CBDT` 풀컬러 이모지** 지원 |
+| **6K/8K HiDPI · 래스터 폰트** | 구형 해상도 기준 | **6K/8K(`16384px`) · `100%~600%` DPI** 및 `Raster Fonts`(`Terminal`) 하이브리드 렌더링 |
+| **아키텍처 · 의존성** | x86/x64 중심 | 네이티브 `x64` / `x86` / `ARM64` 정적 `/MT` 빌드 (**외부 DLL 0개**) |
 
 #### 6. Chrome / Edge 본문과 Firefox의 적용 방식이 다른 이유는 무엇인가요?
 Chrome과 Edge의 웹 페이지 렌더러 프로세스는 Windows 커널의 **CIG(`MicrosoftSignedOnly`)** 보호를 받아 서명되지 않은 DLL 로드가 차단됩니다. `saeot`은 브라우저 보안을 약화시키지 않기 위해 UI(탭·주소창·메뉴)는 FreeType으로 직접 렌더링하고, 본문은 라이트/다크 균형 `Avalon.Graphics` 파라미터 동기화 + 온디맨드 `gasp` 무힌팅(`0x000A`) · EBDT 제거 미러(`unhint_cache` + `ebdt_cache`)로 macOS에 가까운 부드러운 곡선으로 보정합니다. 웹 본문까지 **100% 직접 FreeType 렌더링**을 원하시면 **Mozilla Firefox** 사용을 권장합니다.
@@ -215,8 +228,8 @@ Chrome과 Edge의 웹 페이지 렌더러 프로세스는 Windows 커널의 **CI
 
 #### 12. 특정 프로그램에서 글자가 깨지거나 오류가 나면 어떻게 하나요?
 1. 설정 창 **[진단 로그...]**에서 쉬운 오류 코드 해설(`%ProgramData%\saeot\logs\saeot_errors.jsonl`)을 확인하세요.
-2. `%LOCALAPPDATA%\saeot\saeot.ini`의 `[Exclusions]`에 해당 실행 파일명을 추가해 개별 제외할 수 있습니다.
-3. 훅 내부에서 예외가 발생하더라도 **프로세스별 SEH 서킷 브레이커**가 즉시 가로채 앱 종료를 막고 해당 프로세스만 Windows 기본 폰트로 자동 복귀합니다.
+2. `%LOCALAPPDATA%\saeot\saeot.ini`(또는 `%ProgramData%\saeot\saeot.ini`)의 **`[ExcludeProcesses]`** 섹션에 `myapp.exe=1` 형식으로 추가해 개별 제외할 수 있습니다.
+3. 훅 내부에서 예외가 발생하더라도 **프로세스별 SEH 서킷 브레이커**가 앱 종료를 막고 해당 프로세스만 자동으로 순정 폰트로 복귀합니다.
 4. `saeot_errors.jsonl`의 관련 항목을 GitHub Issues에 제보해 주시면 빠르게 호환성을 개선합니다.
 
 #### 13. 즉시 끄거나 흔적 없이 완전히 제거하려면 어떻게 하나요?
@@ -238,7 +251,7 @@ Chrome과 Edge의 웹 페이지 렌더러 프로세스는 Windows 커널의 **CI
 6. **설치·런타임 레지스트리 · `PATH` · 바로가기 삭제**: `HKCU\Software\saeot`(`ChromiumRvaCache` 포함), `HKCU\Software\Classes\AppUserModelId\saeot.Desktop` 및 *(설치 패키지 사용 시)* `HKLM\SOFTWARE\saeot`, `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\saeot`, `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\saeot_cli.exe` 삭제, 시스템/사용자 `Path`에서 `C:\Program Files\saeot`(및 수동 추가한 `<소스 폴더>\dist`) 제거, `C:\ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk` 삭제.
 7. **설치 폴더 · 데이터/캐시 · 빌드 산출물 · 소스코드 삭제 및 재부팅**: `%ProgramData%\saeot`, `%LOCALAPPDATA%\saeot`, `%TEMP%\saeot-*`, `C:\Program Files\saeot`*(설치 시)* 삭제. 직접 빌드했다면 `<소스 폴더>\build`, `<소스 폴더>\dist`*(핫스왑 `*.old.*` 포함)*, `<소스 폴더>\src\ui\packages|obj|bin` 또는 `<소스 폴더>` 전체(선택: `%USERPROFILE%\.nuget\packages\` 내 WinUI 3 캐시) 삭제. 훅 DLL이 잠겨 있으면 1~6단계 완료 후 **먼저 재부팅**한 뒤 삭제하세요.
 
-설치 vs 직접 빌드 변경 범위 비교, 상세 GUI 절차, 원본 백업 복원+검증 포함 PowerShell 명령어는 [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#5-언인스톨러-없이-수동으로-완전-제거하는-방법-설치-패키지--직접-빌드-등록-공통) 또는 [공식 사이트 수동 제거 가이드 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall)에서 확인할 수 있습니다.
+설치 vs 직접 빌드 비교표, 상세 GUI 절차, 원본 백업 복원+검증 PowerShell 명령어는 [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md#manual-uninstall) 또는 [공식 사이트 수동 제거 가이드 ↗](https://sky923.github.io/saeot/download.html#manual-uninstall)에서 확인할 수 있습니다.
 
 #### 15. 실험적 기능인 'macOS 키 입력 지원'은 어떻게 동작하며 게임·안티치트에서 안전한가요?
 - **독립 제어 가능한 2가지 기능 (모두 기본값 꺼짐)**:

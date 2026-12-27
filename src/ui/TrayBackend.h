@@ -10,6 +10,7 @@
 #include "../common/saeot_config.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_mac_input.h"
+#include "../common/saeot_system_icons.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_i18n.h"
 #include "../common/saeot_diag.h"
@@ -30,10 +31,11 @@ enum class UiNavPage : int {
     Rendering = 0,
     FontSubstitution = 1,
     MacInput = 2,
-    EbdtMirrors = 3,
-    Diagnostics = 4,
-    Updates = 5,
-    General = 6
+    SystemSettings = 3,
+    EbdtMirrors = 4,
+    Diagnostics = 5,
+    Updates = 6,
+    General = 7
 };
 
 enum TrayVisualState {
@@ -82,6 +84,8 @@ struct TrayBackendState {
     uint64_t                 fontSubRevision = 0;
     MacInputSettings         macInputSettings{};
     uint64_t                 macInputRevision = 0;
+    SystemIconSettings       systemIconSettings{};
+    uint64_t                 systemIconRevision = 0;
     std::vector<i18n::LanguageDescriptor> langList;
 
     MacOSFreeTypeEngine previewEngine;
@@ -203,6 +207,10 @@ bool ActionSaveMacInput(const MacInputSettings& settings, bool showBalloon = tru
 bool ActionToggleMacInputSpecialChars();
 bool ActionToggleMacInputSubword();
 void ReloadMacInputFromDisk(bool notifyUi = false);
+
+ShellIconApplyResult ActionSaveSystemIcons(const SystemIconSettings& settings, bool restartExplorer = false, bool showBalloon = true);
+ShellIconApplyResult ActionResetSystemIcons(bool restartExplorer = false, bool showBalloon = true);
+void ReloadSystemIconsFromDisk(bool notifyUi = false);
 
 void ActionChangeLanguage(const std::wstring& langCode);
 void ActionChangeUiTheme(const std::wstring& themeKey);

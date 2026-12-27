@@ -123,6 +123,8 @@ add_library(saeot_common STATIC
     src/common/saeot_mac_input.cpp
     src/common/saeot_ide_bridge.h
     src/common/saeot_ide_bridge.cpp
+    src/common/saeot_system_icons.h
+    src/common/saeot_system_icons.cpp
     src/common/saeot_tray_icon.h
     src/common/saeot_tray_icon.cpp
 )
