@@ -54,11 +54,16 @@ using FnScriptStringOut = HRESULT(WINAPI*)(
     SCRIPT_STRING_ANALYSIS, int, int, UINT, const RECT*, int, int, BOOL);
 using FnScriptStringFree = HRESULT(WINAPI*)(SCRIPT_STRING_ANALYSIS*);
 using FnScriptStringCPtoX = HRESULT(WINAPI*)(SCRIPT_STRING_ANALYSIS, int, BOOL, int*);
+using FnScriptStringGetLogicalWidths = HRESULT(WINAPI*)(SCRIPT_STRING_ANALYSIS, int*);
 using FnGetGlyphOutlineW  = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
 using FnGetGlyphOutlineA  = DWORD(WINAPI*)(HDC, UINT, UINT, LPGLYPHMETRICS, DWORD, LPVOID, CONST MAT2*);
 using FnGetFontData       = DWORD(WINAPI*)(HDC, DWORD, DWORD, PVOID, DWORD);
 using FnGetCharWidthI     = BOOL(WINAPI*)(HDC, UINT, UINT, LPWORD, LPINT);
 using FnGetCharABCWidthsI   = BOOL(WINAPI*)(HDC, UINT, UINT, LPWORD, LPABC);
+using FnGetCharWidth32W     = BOOL(WINAPI*)(HDC, UINT, UINT, LPINT);
+using FnGetCharABCWidthsW   = BOOL(WINAPI*)(HDC, UINT, UINT, LPABC);
+using FnGetTextExtentPoint32W = BOOL(WINAPI*)(HDC, LPCWSTR, int, LPSIZE);
+using FnGetTextExtentExPointW = BOOL(WINAPI*)(HDC, LPCWSTR, int, int, LPINT, LPINT, LPSIZE);
 using FnGetGlyphIndicesW    = DWORD(WINAPI*)(HDC, LPCWSTR, int, LPWORD, DWORD);
 using FnCreateFontIndirectW   = HFONT(WINAPI*)(const LOGFONTW*);
 using FnCreateFontIndirectA   = HFONT(WINAPI*)(const LOGFONTA*);
@@ -127,6 +132,7 @@ static FnScriptStringAnalyse g_origScriptStringAnalyse   = nullptr;
 static FnScriptStringOut     g_origScriptStringOut       = nullptr;
 static FnScriptStringFree    g_origScriptStringFree      = nullptr;
 static FnScriptStringCPtoX   g_pScriptStringCPtoX        = nullptr;
+static FnScriptStringGetLogicalWidths g_pScriptStringGetLogicalWidths = nullptr;
 static FnGetGlyphOutlineW    g_origGetGlyphOutlineW_Full = nullptr;
 static FnGetGlyphOutlineA    g_origGetGlyphOutlineA_Full = nullptr;
 static FnGetGlyphOutlineW    g_origGetGlyphOutlineW_Gdi  = nullptr;
@@ -137,6 +143,14 @@ static FnGetCharWidthI       g_origGetCharWidthI_Full    = nullptr;
 static FnGetCharWidthI       g_origGetCharWidthI_Gdi     = nullptr;
 static FnGetCharABCWidthsI   g_origGetCharABCWidthsI_Full = nullptr;
 static FnGetCharABCWidthsI   g_origGetCharABCWidthsI_Gdi  = nullptr;
+static FnGetCharWidth32W     g_origGetCharWidth32W_Full   = nullptr;
+static FnGetCharWidth32W     g_origGetCharWidth32W_Gdi    = nullptr;
+static FnGetCharABCWidthsW   g_origGetCharABCWidthsW_Full = nullptr;
+static FnGetCharABCWidthsW   g_origGetCharABCWidthsW_Gdi  = nullptr;
+static FnGetTextExtentPoint32W g_origGetTextExtentPoint32W_Full = nullptr;
+static FnGetTextExtentPoint32W g_origGetTextExtentPoint32W_Gdi  = nullptr;
+static FnGetTextExtentExPointW g_origGetTextExtentExPointW_Full = nullptr;
+static FnGetTextExtentExPointW g_origGetTextExtentExPointW_Gdi  = nullptr;
 static FnGetGlyphIndicesW      g_origGetGlyphIndicesW_Full      = nullptr;
 static FnGetGlyphIndicesW      g_origGetGlyphIndicesW_Gdi       = nullptr;
 static FnCreateFontIndirectW   g_origCreateFontIndirectW_Full   = nullptr;
@@ -216,6 +230,7 @@ static thread_local int             t_drawThemeTextDepth             = 0;
 static thread_local bool            t_inCompositedThemeText          = false;
 static thread_local bool            t_inConhostCoordRemap            = false;
 static thread_local bool            t_forceConhostShiftDown          = false;
+static thread_local bool            t_inSsaSymbolDxPass              = false;
 
 static void* g_targetExtTextOutW_Full      = nullptr;
 static void* g_targetExtTextOutA_Full      = nullptr;
@@ -246,6 +261,14 @@ static void* g_targetGetCharWidthI_Full    = nullptr;
 static void* g_targetGetCharWidthI_Gdi     = nullptr;
 static void* g_targetGetCharABCWidthsI_Full = nullptr;
 static void* g_targetGetCharABCWidthsI_Gdi  = nullptr;
+static void* g_targetGetCharWidth32W_Full   = nullptr;
+static void* g_targetGetCharWidth32W_Gdi    = nullptr;
+static void* g_targetGetCharABCWidthsW_Full = nullptr;
+static void* g_targetGetCharABCWidthsW_Gdi  = nullptr;
+static void* g_targetGetTextExtentPoint32W_Full = nullptr;
+static void* g_targetGetTextExtentPoint32W_Gdi  = nullptr;
+static void* g_targetGetTextExtentExPointW_Full = nullptr;
+static void* g_targetGetTextExtentExPointW_Gdi  = nullptr;
 static void* g_targetGetGlyphIndicesW_Full      = nullptr;
 static void* g_targetGetGlyphIndicesW_Gdi       = nullptr;
 static void* g_targetCreateFontIndirectW_Full   = nullptr;
@@ -3504,7 +3527,13 @@ static bool RenderGdiTextCore_Impl(
     }
 
     // Classify 32-bit DIB alpha contract BEFORE overwriting fillRc:
-    //  - isPremulArgbSurface: all-zero 0x00000000 layered/UxTheme DIB or translucent ARGB (0 < A < 255 / mixed A)
+    //  - isPremulArgbSurface: all-zero 0x00000000 layered/UxTheme DIB or genuine premultiplied ARGB
+    //    (every sampled pixel satisfies R,G,B <= A, with 0 < A < 255 or mixed 0/non-zero A).
+    //    CRITICAL: Win32/MFC/PotPlayer/skin 32-bit XRGB backbuffer DIBs commonly mix GDI-filled
+    //    0x00FFFFFF backgrounds (A=0, R=G=B=255 -> violates R,G,B <= A!) with theme/skin-drawn
+    //    0xFF...... borders inside drawRect. Misclassifying such a mixed XRGB DIB as premultiplied
+    //    ARGB causes BlendPremultipliedBGRA to clamp edge RGB <= outA, turning anti-aliased glyph
+    //    edges into dark-gray/black speckles (#060606..#888888)!
     //  - preserveZeroAlphaXrgb: standard GDI 32-bit XRGB DIB (alpha == 0 everywhere, e.g. CreateDIBSection icon/glyph
     //    buffers or GDI FillRect surfaces). Writing alpha=255 here tricks ImageList/CreateIconIndirect/Open-Shell into
     //    interpreting the DIB as premultiplied ARGB and turning black backgrounds into solid opaque black boxes!
@@ -3515,10 +3544,17 @@ static bool RenderGdiTextCore_Impl(
         bool anyNonZeroAlpha = false;
         bool anyPartialAlpha = false;
         bool anyZeroAlpha = false;
+        bool anyNonPremulPixel = false;
 
         auto samplePx = [&](uint32_t px) noexcept {
             if (px != 0u) allZero = false;
+            const uint8_t b = static_cast<uint8_t>(px & 0xFFu);
+            const uint8_t g = static_cast<uint8_t>((px >> 8) & 0xFFu);
+            const uint8_t r = static_cast<uint8_t>((px >> 16) & 0xFFu);
             const uint8_t a = static_cast<uint8_t>(px >> 24);
+            if (r > a || g > a || b > a) {
+                anyNonPremulPixel = true;
+            }
             if (a == 0u) anyZeroAlpha = true;
             else {
                 anyNonZeroAlpha = true;
@@ -3527,20 +3563,31 @@ static bool RenderGdiTextCore_Impl(
         };
 
         if (!fullOpaqueCoverage) {
-            const int32_t stepX = std::max<int32_t>(1, boxW / 8);
-            const int32_t stepY = std::max<int32_t>(1, boxH / 8);
-            for (int32_t sy = 0; sy < boxH; sy += stepY) {
+            const bool fullScan = (static_cast<int64_t>(boxW) * static_cast<int64_t>(boxH) <= 16384LL);
+            const int32_t stepX = fullScan ? 1 : std::max<int32_t>(1, boxW / 16);
+            const int32_t stepY = fullScan ? 1 : std::max<int32_t>(1, boxH / 16);
+            bool earlyDone = false;
+            for (int32_t sy = 0; sy < boxH && !earlyDone; sy += stepY) {
                 const uint32_t* row32 = reinterpret_cast<const uint32_t*>(
                     dibBits + static_cast<size_t>(sy) * static_cast<size_t>(stride));
                 for (int32_t sx = 0; sx < boxW; sx += stepX) {
                     samplePx(row32[sx]);
+                    if (anyNonPremulPixel && anyNonZeroAlpha) {
+                        earlyDone = true;
+                        break;
+                    }
                 }
-                samplePx(row32[boxW - 1]);
+                if (!earlyDone && !fullScan) {
+                    samplePx(row32[boxW - 1]);
+                    if (anyNonPremulPixel && anyNonZeroAlpha) earlyDone = true;
+                }
             }
-            const uint32_t* lastRow = reinterpret_cast<const uint32_t*>(
-                dibBits + static_cast<size_t>(boxH - 1) * static_cast<size_t>(stride));
-            samplePx(lastRow[0]);
-            samplePx(lastRow[boxW - 1]);
+            if (!earlyDone && !fullScan) {
+                const uint32_t* lastRow = reinterpret_cast<const uint32_t*>(
+                    dibBits + static_cast<size_t>(boxH - 1) * static_cast<size_t>(stride));
+                samplePx(lastRow[0]);
+                samplePx(lastRow[boxW - 1]);
+            }
         } else {
             GdiFlush();
             const int32_t dw = dstDs.dsBm.bmWidth;
@@ -3561,7 +3608,7 @@ static bool RenderGdiTextCore_Impl(
 
         if (!hasOpaqueFill && allZero) {
             isPremulArgbSurface = true;
-        } else if (!hasOpaqueFill && anyNonZeroAlpha && (anyPartialAlpha || anyZeroAlpha)) {
+        } else if (!hasOpaqueFill && !anyNonPremulPixel && anyNonZeroAlpha && (anyPartialAlpha || anyZeroAlpha)) {
             isPremulArgbSurface = true;
         } else if (!anyNonZeroAlpha && !t_inCompositedThemeText) {
             preserveZeroAlphaXrgb = true;
@@ -3644,14 +3691,18 @@ static bool RenderGdiTextCore_Impl(
                 if (dx < clipMinX || dx >= clipMaxX) continue;
 
                 uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 4;
+                // Per-pixel premultiplied-alpha invariant guard: never clamp a GDI-written XRGB
+                // destination pixel (R/G/B > A, e.g. 0x00FFFFFF) down to outA!
+                const bool pixelUsePremul = isPremulArgbSurface &&
+                    (dstPx[0] <= dstPx[3] && dstPx[1] <= dstPx[3] && dstPx[2] <= dstPx[3]);
                 if (g.isColorBgra) {
                     const uint8_t* bgra = srcRow + static_cast<size_t>(col) * 4;
-                    if (isPremulArgbSurface) {
+                    if (pixelUsePremul) {
                         blender->BlendPremultipliedBGRA(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
                     } else {
                         blender->BlendPremultipliedBGRAOverOpaque(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
                     }
-                } else if (isPremulArgbSurface) {
+                } else if (pixelUsePremul) {
                     if (g.isLcd) {
                         const uint8_t* rgb = srcRow + static_cast<size_t>(col) * 3;
                         const uint8_t avgCov = static_cast<uint8_t>((static_cast<uint32_t>(rgb[0]) + rgb[1] + rgb[2] + 1u) / 3u);
@@ -4781,6 +4832,148 @@ static bool QuickHasMultiCodepointEmojiCandidate(const WCHAR* s, int len) noexce
     return false;
 }
 
+static inline bool QuickHasAnySaeotSymbol(const WCHAR* s, int len) noexcept {
+    if (!s || len <= 0) return false;
+    for (int i = 0; i < len; ++i) {
+        const uint16_t w = static_cast<uint16_t>(s[i]);
+        if (w >= 0xE000u && w <= 0xF8FFu) {
+            if (ClassifySaeotSymbol(w) != SaeotSymbolCategory::None) return true;
+        } else if (w >= 0x21E7u && w <= 0x2713u) {
+            if (ClassifySaeotSymbol(w) != SaeotSymbolCategory::None) return true;
+        } else if (w == 0xDB80u && (i + 1) < len) {
+            const uint16_t lo = static_cast<uint16_t>(s[i + 1]);
+            if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                const uint32_t cp = 0x10000u + ((static_cast<uint32_t>(w - 0xD800u) << 10) | (lo - 0xDC00u));
+                if (ClassifySaeotSymbol(cp) != SaeotSymbolCategory::None) return true;
+            }
+        }
+    }
+    return false;
+}
+
+static inline bool RangeMayContainBmpSaeotSymbol(UINT first, UINT last) noexcept {
+    if (last < first) return false;
+    return (first <= 0xF8FFu && last >= 0xE000u) ||
+           (first <= 0x2713u && last >= 0x21E7u);
+}
+
+struct GdiSaeotMetricCtx {
+    CachedGdiFontInfo fontInfo{};
+    uint64_t symFace = 0;
+    float scaleX = 1.0f;
+    float effPpemX = 0.0f;
+    float effPpemY = 0.0f;
+    bool ready = false;
+};
+
+static bool PrepareGdiSaeotMetricCtx(HDC hdc, GdiSaeotMetricCtx& ctx) noexcept {
+    if (!hdc) return false;
+    TEXTMETRICW tm{};
+    if (!ResolveGdiFont(hdc, ctx.fontInfo, tm)) return false;
+    const auto& fi = ctx.fontInfo;
+    if (!fi.supported || fi.isRasterFont || fi.isIconFont || fi.isSaeotSymbolsFace ||
+        fi.ppemX < 1.0f || fi.ppem < 1.0f) {
+        return false;
+    }
+    auto& engine = GetGlobalEngine();
+    if (engine.GetFaceGlyphCount(fi.faceKey) >= kSaeotSentinelBase) return false;
+    ctx.symFace = engine.EnsureSaeotSymbolsFallbackFace();
+    if (ctx.symFace == 0u) return false;
+
+    float sx = 1.0f, sy = 1.0f;
+    if (GetGraphicsMode(hdc) == GM_ADVANCED) {
+        XFORM xf{};
+        if (GetWorldTransform(hdc, &xf) && xf.eM11 > 0.001f && xf.eM22 > 0.001f) {
+            sx = xf.eM11;
+            sy = xf.eM22;
+        }
+    }
+    ctx.scaleX   = sx;
+    ctx.effPpemX = fi.ppemX * sx;
+    ctx.effPpemY = fi.ppem  * sy;
+    ctx.ready    = (ctx.effPpemX > 0.5f && ctx.effPpemY > 0.5f);
+    return ctx.ready;
+}
+
+static bool TryComputeUpgradedSaeotSymbolMetrics(
+    const GdiSaeotMetricCtx& ctx,
+    uint32_t cp,
+    bool nextIsEmojiVS,
+    int& outAdv,
+    ABC* outAbc = nullptr) noexcept
+{
+    if (!ctx.ready || nextIsEmojiVS) return false;
+    const SaeotSymbolCategory cat = ClassifySaeotSymbol(cp);
+    if (cat == SaeotSymbolCategory::None) return false;
+
+    auto& engine = GetGlobalEngine();
+    const auto& fi = ctx.fontInfo;
+    // NOTE: ResolveGdiFont loads a symbol-augmented SFNT (hasAugmentedSfnt=true) for eligible
+    // GDI processes where appended Saeot Symbols live at GID >= origGlyphCount, while Windows
+    // kernel GDI (win32k) still uses the un-augmented system font where those glyphs are missing!
+    const uint32_t hostGidx = engine.GetGlyphIndex(fi.faceKey, cp);
+    const bool missingInKernelGdi =
+        (hostGidx == 0u) ||
+        (fi.hasAugmentedSfnt && hostGidx >= fi.origGlyphCount);
+    const bool shouldUpgrade =
+        missingInKernelGdi ||
+        fi.isSegoeUiSymbol ||
+        (fi.isKbdFallbackFont && cat == SaeotSymbolCategory::AppleKeyboard);
+    if (!shouldUpgrade) return false;
+
+    const uint32_t symGidx = engine.GetGlyphIndex(ctx.symFace, cp);
+    if (symGidx == 0u) return false;
+    auto cg = engine.RasterizeGlyph(ctx.symFace, symGidx, ctx.effPpemX, ctx.effPpemY, 0.0f, kSynthNone, false);
+    if (!cg) return false;
+
+    const int adv = std::max(1, static_cast<int>(std::lround(
+        (static_cast<float>(cg->advanceX26_6) / 64.0f) / ctx.scaleX)));
+    outAdv = adv;
+    if (outAbc) {
+        const int a  = static_cast<int>(std::lround(static_cast<float>(cg->bearingX) / ctx.scaleX));
+        const UINT b = static_cast<UINT>(std::max(0, static_cast<int>(std::lround(static_cast<float>(cg->width) / ctx.scaleX))));
+        const int c  = adv - a - static_cast<int>(b);
+        *outAbc = { a, b, c };
+    }
+    return true;
+}
+
+struct SsaSymbolWidthAdj {
+    int idx = 0;
+    int unitLen = 1;
+    int adv = 0;
+};
+
+static bool CollectSsaSymbolWidthAdjustments(
+    HDC hdc,
+    const WCHAR* wStr,
+    int cString,
+    std::vector<SsaSymbolWidthAdj>& outAdjs) noexcept
+{
+    outAdjs.clear();
+    GdiSaeotMetricCtx ctx{};
+    if (!PrepareGdiSaeotMetricCtx(hdc, ctx)) return false;
+
+    for (int i = 0; i < cString; ++i) {
+        uint32_t cp = static_cast<uint32_t>(wStr[i]);
+        int unitLen = 1;
+        if (cp >= 0xD800u && cp <= 0xDBFFu && (i + 1) < cString) {
+            const uint32_t lo = static_cast<uint32_t>(wStr[i + 1]);
+            if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                cp = 0x10000u + (((cp - 0xD800u) << 10) | (lo - 0xDC00u));
+                unitLen = 2;
+            }
+        }
+        const bool nextIsEmojiVS = ((i + unitLen) < cString && wStr[i + unitLen] == 0xFE0Fu);
+        int symAdv = 0;
+        if (TryComputeUpgradedSaeotSymbolMetrics(ctx, cp, nextIsEmojiVS, symAdv)) {
+            outAdjs.push_back({ i, unitLen, symAdv });
+        }
+        if (unitLen == 2) ++i;
+    }
+    return !outAdjs.empty();
+}
+
 static HRESULT WINAPI Hook_ScriptStringAnalyse(
     HDC hdc,
     const void* pString,
@@ -4805,6 +4998,135 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
             ObserveHdcPreSubNativeFont(hdc, curGen);
         }
     }
+
+    // Proper Uniscribe metric propagation for Saeot Symbols (Apple Logo U+F8FF, Apple Keyboard,
+    // Nintendo, Linux Tux): Windows 11 gdi32full!ScriptStringAnalyse calls exported ScriptShape
+    // (which upgrades missing symbols to 0xFD00..0xFDFF sentinels) but calls its INTERNAL placement
+    // routine rather than exported ScriptPlace/GetCharWidthI, causing win32k to measure unknown
+    // sentinels using the host font's .notdef width (e.g. 18px in Noto Sans KR -> trailing fake
+    // space, or 9px in Segoe UI -> clipping/overlap!). Reading OS logical widths via official
+    // ScriptStringGetLogicalWidths, substituting ONLY the upgraded Saeot Symbol slots with exact
+    // Saeot Symbols hmtx advances, and passing official piDx keeps DrawTextExW, Desktop icons,
+    // menus, SSA_FIT ellipsis, ScriptString_pSize, CPtoX & XtoCP 100% consistent!
+    if (!t_inSsaSymbolDxPass &&
+        !ReentrancyGuard::IsInsideHook() &&
+        state.IsGdiActive() &&
+        hdc && pString && pssa && piDx == nullptr &&
+        iCharset == -1 &&
+        cString >= 1 && cString <= 4096 &&
+        (dwFlags & SSA_GLYPHS) != 0 &&
+        (dwFlags & SSA_PASSWORD) == 0 &&
+        g_pScriptStringGetLogicalWidths != nullptr &&
+        g_origScriptStringFree != nullptr)
+    {
+        const WCHAR* wStr = static_cast<const WCHAR*>(pString);
+        if (QuickHasAnySaeotSymbol(wStr, cString)) {
+            bool skipSpecial = false;
+            if ((dwFlags & SSA_TAB) != 0) {
+                for (int k = 0; k < cString; ++k) {
+                    if (wStr[k] == L'\t') { skipSpecial = true; break; }
+                }
+            }
+            if (!skipSpecial && (dwFlags & (SSA_HOTKEY | SSA_HIDEHOTKEY)) != 0) {
+                for (int k = 0; k < cString; ++k) {
+                    if (wStr[k] == L'&') { skipSpecial = true; break; }
+                }
+            }
+            if (!skipSpecial) {
+                std::vector<SsaSymbolWidthAdj> adjs;
+                {
+                    LastErrorGuard leGuard;
+                    ReentrancyGuard guard;
+                    state.SyncEngineConfig();
+                    CollectSsaSymbolWidthAdjustments(hdc, wStr, cString, adjs);
+                }
+                if (!adjs.empty()) {
+                    t_inSsaSymbolDxPass = true;
+                    const DWORD probeFlags = dwFlags & ~(SSA_FIT | SSA_CLIP);
+                    SCRIPT_STRING_ANALYSIS probeSsa = nullptr;
+                    HRESULT probeHr = g_origScriptStringAnalyse(
+                        hdc, pString, cString, cGlyphs, iCharset, probeFlags, 0,
+                        psControl, psState, nullptr, pTabdef, pbInClass, &probeSsa);
+                    if (SUCCEEDED(probeHr) && probeSsa) {
+                        std::vector<int> logicalWidths(static_cast<size_t>(cString), 0);
+                        const HRESULT lwHr = g_pScriptStringGetLogicalWidths(probeSsa, logicalWidths.data());
+                        if (SUCCEEDED(lwHr)) {
+                            bool anyChanged = false;
+                            for (const auto& a : adjs) {
+                                if (a.idx >= 0 && a.idx < cString) {
+                                    if (logicalWidths[static_cast<size_t>(a.idx)] != a.adv) {
+                                        logicalWidths[static_cast<size_t>(a.idx)] = a.adv;
+                                        anyChanged = true;
+                                    }
+                                    if (a.unitLen == 2 && (a.idx + 1) < cString &&
+                                        logicalWidths[static_cast<size_t>(a.idx + 1)] != 0) {
+                                        logicalWidths[static_cast<size_t>(a.idx + 1)] = 0;
+                                        anyChanged = true;
+                                    }
+                                }
+                            }
+                            if (!anyChanged && probeFlags == dwFlags) {
+                                *pssa = probeSsa;
+                                t_inSsaSymbolDxPass = false;
+                                return probeHr;
+                            }
+                            g_origScriptStringFree(&probeSsa);
+                            if (anyChanged) {
+                                int effLen = cString;
+                                DWORD effFlags = dwFlags;
+                                int effReqWidth = iReqWidth;
+                                if ((dwFlags & SSA_CLIP) != 0) {
+                                    // Stock Uniscribe computes SSA_CLIP truncation from raw unadjusted
+                                    // glyph advances BEFORE applying piDx, which would overflow when the
+                                    // host .notdef is narrower than Saeot Symbols (e.g. Segoe UI 9px vs 15px)
+                                    // or clip prematurely when .notdef is wider (e.g. Noto Sans KR 18px vs 15px).
+                                    // Compute the exact cluster-safe prefix length from patched logicalWidths
+                                    // and pass that prefix cleanly through official ScriptStringAnalyse.
+                                    int sum = 0;
+                                    int clipLen = 0;
+                                    if (iReqWidth > 0) {
+                                        while (clipLen < cString) {
+                                            int stepLen = 1;
+                                            int stepW = logicalWidths[static_cast<size_t>(clipLen)];
+                                            if (clipLen + 1 < cString &&
+                                                wStr[clipLen] >= 0xD800u && wStr[clipLen] <= 0xDBFFu &&
+                                                wStr[clipLen + 1] >= 0xDC00u && wStr[clipLen + 1] <= 0xDFFFu) {
+                                                stepLen = 2;
+                                                stepW += logicalWidths[static_cast<size_t>(clipLen + 1)];
+                                            }
+                                            if (sum + stepW > iReqWidth) {
+                                                break;
+                                            }
+                                            sum += stepW;
+                                            clipLen += stepLen;
+                                        }
+                                    }
+                                    if (clipLen == 0) {
+                                        effReqWidth = 0;
+                                    } else {
+                                        effLen = clipLen;
+                                        effFlags = dwFlags & ~SSA_CLIP;
+                                        if ((effFlags & SSA_FIT) == 0) {
+                                            effReqWidth = 0;
+                                        }
+                                    }
+                                }
+                                HRESULT hr2 = g_origScriptStringAnalyse(
+                                    hdc, pString, effLen, cGlyphs, iCharset, effFlags, effReqWidth,
+                                    psControl, psState, logicalWidths.data(), pTabdef, pbInClass, pssa);
+                                t_inSsaSymbolDxPass = false;
+                                return hr2;
+                            }
+                        } else {
+                            g_origScriptStringFree(&probeSsa);
+                        }
+                    }
+                    t_inSsaSymbolDxPass = false;
+                }
+            }
+        }
+    }
+
     const bool isConhost = IsConhostHookProcess();
     const bool eligible =
         !ReentrancyGuard::IsInsideHook() &&
@@ -6346,6 +6668,228 @@ static DWORD WINAPI Hook_GetGlyphIndicesW_Gdi(HDC hdc, LPCWSTR lpstr, int c, LPW
 }
 
 // ============================================================================
+// Pure GDI Direct Character / String Measurement Hooks
+// (GetCharWidth32W, GetCharABCWidthsW, GetTextExtentPoint32W, GetTextExtentExPointW)
+// Fast-rejects 99.99% of calls in ~2ns when no Saeot Symbol codepoint is present;
+// when an upgraded Saeot Symbol (e.g. Apple Logo U+F8FF) IS present, supplies the
+// exact Saeot Symbols advance/ABC metrics matching ScriptPlace & ScriptStringAnalyse!
+// Guarded with t_inGdiMetricHook so gdi32.dll -> gdi32full.dll forwarding never
+// applies the metric adjustment twice!
+// ============================================================================
+static thread_local bool t_inGdiMetricHook = false;
+struct ScopedGdiMetricHookGuard {
+    bool prev;
+    ScopedGdiMetricHookGuard() noexcept : prev(t_inGdiMetricHook) { t_inGdiMetricHook = true; }
+    ~ScopedGdiMetricHookGuard() noexcept { t_inGdiMetricHook = prev; }
+};
+
+static BOOL WINAPI Dispatch_GetCharWidth32W(
+    FnGetCharWidth32W origFn, HDC hdc, UINT iFirst, UINT iLast, LPINT lpBuffer)
+{
+    if (t_inGdiMetricHook || ReentrancyGuard::IsInsideHook() ||
+        !lpBuffer || !hdc || iLast < iFirst || (iLast - iFirst) > 8192u ||
+        !RangeMayContainBmpSaeotSymbol(iFirst, iLast) || !GetHookState().IsGdiActive()) {
+        return origFn(hdc, iFirst, iLast, lpBuffer);
+    }
+    ScopedGdiMetricHookGuard metricGuard;
+    const BOOL ok = origFn(hdc, iFirst, iLast, lpBuffer);
+    if (ok) {
+        LastErrorGuard leGuard;
+        ReentrancyGuard guard;
+        GetHookState().SyncEngineConfig();
+        GdiSaeotMetricCtx ctx{};
+        if (PrepareGdiSaeotMetricCtx(hdc, ctx)) {
+            for (UINT cp = iFirst; cp <= iLast; ++cp) {
+                int symAdv = 0;
+                if (TryComputeUpgradedSaeotSymbolMetrics(ctx, cp, false, symAdv)) {
+                    lpBuffer[cp - iFirst] = symAdv;
+                }
+            }
+        }
+    }
+    return ok;
+}
+
+static BOOL WINAPI Hook_GetCharWidth32W_Full(HDC hdc, UINT iFirst, UINT iLast, LPINT lpBuffer) {
+    return Dispatch_GetCharWidth32W(g_origGetCharWidth32W_Full, hdc, iFirst, iLast, lpBuffer);
+}
+
+static BOOL WINAPI Hook_GetCharWidth32W_Gdi(HDC hdc, UINT iFirst, UINT iLast, LPINT lpBuffer) {
+    return Dispatch_GetCharWidth32W(g_origGetCharWidth32W_Gdi, hdc, iFirst, iLast, lpBuffer);
+}
+
+static BOOL WINAPI Dispatch_GetCharABCWidthsW(
+    FnGetCharABCWidthsW origFn, HDC hdc, UINT uFirst, UINT uLast, LPABC lpABC)
+{
+    if (t_inGdiMetricHook || ReentrancyGuard::IsInsideHook() ||
+        !lpABC || !hdc || uLast < uFirst || (uLast - uFirst) > 8192u ||
+        !RangeMayContainBmpSaeotSymbol(uFirst, uLast) || !GetHookState().IsGdiActive()) {
+        return origFn(hdc, uFirst, uLast, lpABC);
+    }
+    ScopedGdiMetricHookGuard metricGuard;
+    const BOOL ok = origFn(hdc, uFirst, uLast, lpABC);
+    if (ok) {
+        LastErrorGuard leGuard;
+        ReentrancyGuard guard;
+        GetHookState().SyncEngineConfig();
+        GdiSaeotMetricCtx ctx{};
+        if (PrepareGdiSaeotMetricCtx(hdc, ctx)) {
+            for (UINT cp = uFirst; cp <= uLast; ++cp) {
+                int symAdv = 0;
+                ABC symAbc{};
+                if (TryComputeUpgradedSaeotSymbolMetrics(ctx, cp, false, symAdv, &symAbc)) {
+                    lpABC[cp - uFirst] = symAbc;
+                }
+            }
+        }
+    }
+    return ok;
+}
+
+static BOOL WINAPI Hook_GetCharABCWidthsW_Full(HDC hdc, UINT uFirst, UINT uLast, LPABC lpABC) {
+    return Dispatch_GetCharABCWidthsW(g_origGetCharABCWidthsW_Full, hdc, uFirst, uLast, lpABC);
+}
+
+static BOOL WINAPI Hook_GetCharABCWidthsW_Gdi(HDC hdc, UINT uFirst, UINT uLast, LPABC lpABC) {
+    return Dispatch_GetCharABCWidthsW(g_origGetCharABCWidthsW_Gdi, hdc, uFirst, uLast, lpABC);
+}
+
+static BOOL WINAPI Dispatch_GetTextExtentPoint32W(
+    FnGetTextExtentPoint32W origFn, HDC hdc, LPCWSTR lpString, int c, LPSIZE lpSize)
+{
+    if (t_inGdiMetricHook || ReentrancyGuard::IsInsideHook() ||
+        !lpSize || !hdc || !lpString || c <= 0 || c > 8192 ||
+        !QuickHasAnySaeotSymbol(lpString, c) || !GetHookState().IsGdiActive()) {
+        return origFn(hdc, lpString, c, lpSize);
+    }
+    ScopedGdiMetricHookGuard metricGuard;
+    const BOOL ok = origFn(hdc, lpString, c, lpSize);
+    if (ok) {
+        LastErrorGuard leGuard;
+        ReentrancyGuard guard;
+        GetHookState().SyncEngineConfig();
+        std::vector<SsaSymbolWidthAdj> adjs;
+        if (CollectSsaSymbolWidthAdjustments(hdc, lpString, c, adjs)) {
+            const int charExtra = GetTextCharacterExtra(hdc);
+            int totalDelta = 0;
+            for (const auto& a : adjs) {
+                SIZE origSlice{};
+                if (origFn(hdc, lpString + a.idx, a.unitLen, &origSlice)) {
+                    // Preserve any active SetTextCharacterExtra spacing per codepoint
+                    const int wantSlice = a.adv + ((charExtra != 0x80000000) ? charExtra : 0);
+                    totalDelta += (wantSlice - static_cast<int>(origSlice.cx));
+                }
+            }
+            if (totalDelta != 0) {
+                lpSize->cx = std::max<LONG>(0, lpSize->cx + totalDelta);
+            }
+        }
+    }
+    return ok;
+}
+
+static BOOL WINAPI Hook_GetTextExtentPoint32W_Full(HDC hdc, LPCWSTR lpString, int c, LPSIZE lpSize) {
+    return Dispatch_GetTextExtentPoint32W(g_origGetTextExtentPoint32W_Full, hdc, lpString, c, lpSize);
+}
+
+static BOOL WINAPI Hook_GetTextExtentPoint32W_Gdi(HDC hdc, LPCWSTR lpString, int c, LPSIZE lpSize) {
+    return Dispatch_GetTextExtentPoint32W(g_origGetTextExtentPoint32W_Gdi, hdc, lpString, c, lpSize);
+}
+
+static BOOL WINAPI Dispatch_GetTextExtentExPointW(
+    FnGetTextExtentExPointW origFn,
+    HDC hdc, LPCWSTR lpszString, int cchString, int nMaxExtent,
+    LPINT lpnFit, LPINT lpnDx, LPSIZE lpSize)
+{
+    if (!t_inGdiMetricHook && !ReentrancyGuard::IsInsideHook() &&
+        hdc && lpszString && cchString > 0 && cchString <= 8192 &&
+        GetHookState().IsGdiActive() && QuickHasAnySaeotSymbol(lpszString, cchString))
+    {
+        ScopedGdiMetricHookGuard metricGuard;
+        LastErrorGuard leGuard;
+        ReentrancyGuard guard;
+        GetHookState().SyncEngineConfig();
+        std::vector<SsaSymbolWidthAdj> adjs;
+        if (CollectSsaSymbolWidthAdjustments(hdc, lpszString, cchString, adjs)) {
+            std::vector<int> fullDx(static_cast<size_t>(cchString), 0);
+            int dummyFit = 0;
+            SIZE fullSize{};
+            // Query full unclipped cumulative extents so shorter symbol advances (e.g. 18->15px)
+            // accurately increase *lpnFit and adjust every subsequent entry in lpnDx!
+            const BOOL ok = origFn(
+                hdc, lpszString, cchString,
+                (lpnFit != nullptr) ? INT_MAX : nMaxExtent,
+                (lpnFit != nullptr) ? &dummyFit : nullptr,
+                fullDx.data(),
+                &fullSize);
+            if (!ok || (lpnFit != nullptr && dummyFit != cchString)) {
+                return origFn(hdc, lpszString, cchString, nMaxExtent, lpnFit, lpnDx, lpSize);
+            }
+
+            // Compute exact per-index delta from the native cumulative extents array
+            std::vector<int> deltaAt(static_cast<size_t>(cchString), 0);
+            const int charExtra = GetTextCharacterExtra(hdc);
+            const int extraAdd = (charExtra != 0x80000000) ? charExtra : 0;
+            for (const auto& a : adjs) {
+                const int prevCum = (a.idx > 0) ? fullDx[static_cast<size_t>(a.idx - 1)] : 0;
+                const int endIdx = std::min(cchString - 1, a.idx + a.unitLen - 1);
+                const int origAdvance = fullDx[static_cast<size_t>(endIdx)] - prevCum;
+                const int wantAdvance = a.adv + extraAdd;
+                deltaAt[static_cast<size_t>(a.idx)] += (wantAdvance - origAdvance);
+                if (a.unitLen == 2 && (a.idx + 1) < cchString) {
+                    // Place the entire glyph width on the lead surrogate; trailing surrogate has 0 advance
+                    const int midOrig = fullDx[static_cast<size_t>(a.idx)] - prevCum;
+                    const int tailOrig = fullDx[static_cast<size_t>(a.idx + 1)] - fullDx[static_cast<size_t>(a.idx)];
+                    deltaAt[static_cast<size_t>(a.idx)]     = (wantAdvance - midOrig);
+                    deltaAt[static_cast<size_t>(a.idx + 1)] = (0 - tailOrig);
+                }
+            }
+
+            int runningDelta = 0;
+            int fitCount = 0;
+            for (int k = 0; k < cchString; ++k) {
+                runningDelta += deltaAt[static_cast<size_t>(k)];
+                const int adjCum = std::max(0, fullDx[static_cast<size_t>(k)] + runningDelta);
+                fullDx[static_cast<size_t>(k)] = adjCum;
+                if (lpnFit && adjCum <= nMaxExtent) {
+                    fitCount = k + 1;
+                }
+            }
+
+            if (lpnFit) *lpnFit = fitCount;
+            if (lpnDx) {
+                const int copyCount = lpnFit ? fitCount : cchString;
+                for (int k = 0; k < copyCount; ++k) {
+                    lpnDx[k] = fullDx[static_cast<size_t>(k)];
+                }
+            }
+            if (lpSize) {
+                fullSize.cx = std::max<LONG>(0, fullSize.cx + runningDelta);
+                *lpSize = fullSize;
+            }
+            return TRUE;
+        }
+    }
+    return origFn(hdc, lpszString, cchString, nMaxExtent, lpnFit, lpnDx, lpSize);
+}
+
+static BOOL WINAPI Hook_GetTextExtentExPointW_Full(
+    HDC hdc, LPCWSTR lpszString, int cchString, int nMaxExtent,
+    LPINT lpnFit, LPINT lpnDx, LPSIZE lpSize)
+{
+    return Dispatch_GetTextExtentExPointW(
+        g_origGetTextExtentExPointW_Full, hdc, lpszString, cchString, nMaxExtent, lpnFit, lpnDx, lpSize);
+}
+
+static BOOL WINAPI Hook_GetTextExtentExPointW_Gdi(
+    HDC hdc, LPCWSTR lpszString, int cchString, int nMaxExtent,
+    LPINT lpnFit, LPINT lpnDx, LPSIZE lpSize)
+{
+    return Dispatch_GetTextExtentExPointW(
+        g_origGetTextExtentExPointW_Gdi, hdc, lpszString, cchString, nMaxExtent, lpnFit, lpnDx, lpSize);
+}
+
+// ============================================================================
 // GDI Font Substitution Hooks (CreateFontIndirectW/A/ExW & CreateFontW/A)
 // Substitutes requested GDI fonts at HFONT creation time so layout metrics,
 // Uniscribe shaping, Qt GetFontData, and FreeType glyph indices stay 100%
@@ -7408,6 +7952,14 @@ bool InstallGdiHooks() {
                             reinterpret_cast<void**>(&g_origGetCharWidthI_Full), g_targetGetCharWidthI_Full);
         CreateAndEnableHook(GetProcAddress(hFull, "GetCharABCWidthsI"), &Hook_GetCharABCWidthsI_Full,
                             reinterpret_cast<void**>(&g_origGetCharABCWidthsI_Full), g_targetGetCharABCWidthsI_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "GetCharWidth32W"), &Hook_GetCharWidth32W_Full,
+                            reinterpret_cast<void**>(&g_origGetCharWidth32W_Full), g_targetGetCharWidth32W_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "GetCharABCWidthsW"), &Hook_GetCharABCWidthsW_Full,
+                            reinterpret_cast<void**>(&g_origGetCharABCWidthsW_Full), g_targetGetCharABCWidthsW_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "GetTextExtentPoint32W"), &Hook_GetTextExtentPoint32W_Full,
+                            reinterpret_cast<void**>(&g_origGetTextExtentPoint32W_Full), g_targetGetTextExtentPoint32W_Full);
+        CreateAndEnableHook(GetProcAddress(hFull, "GetTextExtentExPointW"), &Hook_GetTextExtentExPointW_Full,
+                            reinterpret_cast<void**>(&g_origGetTextExtentExPointW_Full), g_targetGetTextExtentExPointW_Full);
         CreateAndEnableHook(GetProcAddress(hFull, "GetGlyphIndicesW"), &Hook_GetGlyphIndicesW_Full,
                             reinterpret_cast<void**>(&g_origGetGlyphIndicesW_Full), g_targetGetGlyphIndicesW_Full);
         CreateAndEnableHook(GetProcAddress(hFull, "CreateFontIndirectW"), &Hook_CreateFontIndirectW_Full,
@@ -7450,6 +8002,10 @@ bool InstallGdiHooks() {
         if (!g_pScriptStringCPtoX) {
             g_pScriptStringCPtoX = reinterpret_cast<FnScriptStringCPtoX>(GetProcAddress(hFull, "ScriptStringCPtoX"));
         }
+        if (!g_pScriptStringGetLogicalWidths) {
+            g_pScriptStringGetLogicalWidths = reinterpret_cast<FnScriptStringGetLogicalWidths>(
+                GetProcAddress(hFull, "ScriptStringGetLogicalWidths"));
+        }
     }
 
     if (hGdi) {
@@ -7471,6 +8027,10 @@ bool InstallGdiHooks() {
         hookIfDistinct      ("GetFontData",      g_targetGetFontData_Full,      &Hook_GetFontData_Gdi,      reinterpret_cast<void**>(&g_origGetFontData_Gdi),      g_targetGetFontData_Gdi);
         hookIfDistinct      ("GetCharWidthI",    g_targetGetCharWidthI_Full,    &Hook_GetCharWidthI_Gdi,    reinterpret_cast<void**>(&g_origGetCharWidthI_Gdi),    g_targetGetCharWidthI_Gdi);
         hookIfDistinct      ("GetCharABCWidthsI", g_targetGetCharABCWidthsI_Full, &Hook_GetCharABCWidthsI_Gdi, reinterpret_cast<void**>(&g_origGetCharABCWidthsI_Gdi), g_targetGetCharABCWidthsI_Gdi);
+        hookIfDistinct      ("GetCharWidth32W",  g_targetGetCharWidth32W_Full,  &Hook_GetCharWidth32W_Gdi,  reinterpret_cast<void**>(&g_origGetCharWidth32W_Gdi),  g_targetGetCharWidth32W_Gdi);
+        hookIfDistinct      ("GetCharABCWidthsW", g_targetGetCharABCWidthsW_Full, &Hook_GetCharABCWidthsW_Gdi, reinterpret_cast<void**>(&g_origGetCharABCWidthsW_Gdi), g_targetGetCharABCWidthsW_Gdi);
+        hookIfDistinct      ("GetTextExtentPoint32W", g_targetGetTextExtentPoint32W_Full, &Hook_GetTextExtentPoint32W_Gdi, reinterpret_cast<void**>(&g_origGetTextExtentPoint32W_Gdi), g_targetGetTextExtentPoint32W_Gdi);
+        hookIfDistinct      ("GetTextExtentExPointW", g_targetGetTextExtentExPointW_Full, &Hook_GetTextExtentExPointW_Gdi, reinterpret_cast<void**>(&g_origGetTextExtentExPointW_Gdi), g_targetGetTextExtentExPointW_Gdi);
         hookIfDistinct      ("GetGlyphIndicesW", g_targetGetGlyphIndicesW_Full, &Hook_GetGlyphIndicesW_Gdi, reinterpret_cast<void**>(&g_origGetGlyphIndicesW_Gdi), g_targetGetGlyphIndicesW_Gdi);
         hookIfDistinct      ("CreateFontIndirectW", g_targetCreateFontIndirectW_Full, &Hook_CreateFontIndirectW_Gdi, reinterpret_cast<void**>(&g_origCreateFontIndirectW_Gdi), g_targetCreateFontIndirectW_Gdi);
         hookIfDistinct      ("CreateFontIndirectA", g_targetCreateFontIndirectA_Full, &Hook_CreateFontIndirectA_Gdi, reinterpret_cast<void**>(&g_origCreateFontIndirectA_Gdi), g_targetCreateFontIndirectA_Gdi);
@@ -7523,6 +8083,10 @@ bool InstallGdiHooks() {
         }
         if (!g_pScriptStringCPtoX) {
             g_pScriptStringCPtoX = reinterpret_cast<FnScriptStringCPtoX>(GetProcAddress(hUsp, "ScriptStringCPtoX"));
+        }
+        if (!g_pScriptStringGetLogicalWidths) {
+            g_pScriptStringGetLogicalWidths = reinterpret_cast<FnScriptStringGetLogicalWidths>(
+                GetProcAddress(hUsp, "ScriptStringGetLogicalWidths"));
         }
     }
 
@@ -7716,6 +8280,7 @@ void UninstallGdiHooks() {
     rem(g_targetScriptStringOut);
     rem(g_targetScriptStringAnalyse);
     g_pScriptStringCPtoX = nullptr;
+    g_pScriptStringGetLogicalWidths = nullptr;
     {
         std::lock_guard<std::mutex> lock(g_ssaKeycapMutex);
         g_ssaKeycapMap.clear();
@@ -7741,6 +8306,14 @@ void UninstallGdiHooks() {
     rem(g_targetCreateFontIndirectW_Full);
     rem(g_targetGetGlyphIndicesW_Gdi);
     rem(g_targetGetGlyphIndicesW_Full);
+    rem(g_targetGetTextExtentExPointW_Gdi);
+    rem(g_targetGetTextExtentExPointW_Full);
+    rem(g_targetGetTextExtentPoint32W_Gdi);
+    rem(g_targetGetTextExtentPoint32W_Full);
+    rem(g_targetGetCharABCWidthsW_Gdi);
+    rem(g_targetGetCharABCWidthsW_Full);
+    rem(g_targetGetCharWidth32W_Gdi);
+    rem(g_targetGetCharWidth32W_Full);
     rem(g_targetGetCharABCWidthsI_Gdi);
     rem(g_targetGetCharABCWidthsI_Full);
     rem(g_targetGetCharWidthI_Gdi);

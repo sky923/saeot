@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.11.2` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.11.3` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.11.3** | PotPlayer 선택 탭 등 32비트 혼합 XRGB DIB(`0x00FFFFFF` 내부 + `0xFF` 테두리)의 안티앨리어싱 검은 외곽 점 버그 수정(프리멀티플라이드 불변성 검사 + 픽셀별 가드), 레거시 Win32 GDI/Uniscribe(`ScriptStringAnalyse`·`DrawTextExW`·`GetCharWidth32W`·`GetCharABCWidthsW`·`GetTextExtent*`)에서 ``(`U+F8FF`) 등 새옷 전용 기호 폭을 공식 `piDx`·메트릭 훅으로 정확히 전달하고 `BuildAppleLogoGlyph` 좌우 사이드베어링 대칭 정렬(`lsb=105`/`rsb=105`)해 가짜 후행 공백·겹침 완전 해소 | [119. v2.11.3 ↓](#v2-11-3) |
 | **v2.11.2** | `Noto Sans KR` / Source Han CJK 대체 폰트에서 Windows 11 설정(`taskbar`/`title bars`/`window`/`accent`)의 `bar`·`in`·`cc` 가로 폭이 1-em CJK 사각 단위(`㍴`/`㏌`/`㏄`)로 뭉개지는 OpenType `dlig` 버그 차단(DirectWrite `GetGlyphs`·`SetTypography` & Uniscribe `ScriptShapeOpenType`), Windows `제목 표시줄 및 창 테두리에 테마 색 표시`(`DWM\ColorPrevalence=1`) 활성 시 설정 창 외곽선에 Accent Color 실시간 적용, x64 단독 패키징 시 32비트 WoW64 헬퍼 자동 동봉 및 업그레이드 전 구 오류 로그 정리 | [118. v2.11.2 ↓](#v2-11-2) |
 | **v2.11.1** | `v2.11.0` 업그레이드 직후 실행 불가(`0xc000027b` XAML 크래시) 긴급 수정 — `%TEMP%` 위저드 스테이징에서 `saeot_helper32.exe`/`saeot_hook*.dll` 제외, RCDATA 직접 메모리 설치, 핵심 페어(`saeot_tray.exe`+`MainWindow.xbf`+`resources.pri`) 우선 설치·자동 롤백, 선택적 32비트 WoW64 AV 차단 시 코어 64비트 설치 보호, `saeot_helper32.exe` 버전 리소스·매니페스트 추가 | [117. v2.11.1 ↓](#v2-11-1) |
 | **v2.11.0** | Google Docs 투명 PNG 자동 붙여넣기 기본 비활성화, `macOS 키 입력 지원` 3탭 평탄화(`특수문자 단축키`·`서브워드 커서 이동`·`호환성`), 설정 창 Windows 시스템 테마 컬러 배경 연동 및 안티그라비티 스타일 스크롤·뷰 깊이 그림자 적용, 5개 언어(`en`/`ko`/`ja`/`zh-cn`/`zh-tw`) README 및 공식 `.io` 페이지 최신화 | [116. v2.11.0 ↓](#v2-11-0) |
@@ -2393,3 +2394,14 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 | **CJK 사각 단위 `dlig` 셰이핑 가드 (`taskbar`/`title bars` `bar` 수정)** | Windows 11 XAML(`SystemSettings.exe`)이 UI 텍스트에 `dlig=1`을 전달할 때 `Noto Sans KR` / `Noto Serif KR` / Source Han CJK의 `GSUB` Lookup #33이 영문 `bar`·`in`·`cc` 등을 1-em 정사각형 CJK 호환 단위 글리프(`㍴` `U+3374`, `㏌` `U+33CC`, `㏄` `U+33C4`)로 치환해 가로 폭이 왜곡되던 문제를 차단. 경계 안전 `GSUB` 스캐너(`SfntGsubHasCjkSquareUnitDlig`, Type 4 및 Extension Type 7→4)로 해당 폰트만 판별해 `IDWriteTextAnalyzer::GetGlyphs`, `IDWriteTextLayout::SetTypography`/`SetFontFamilyName`, Uniscribe `ScriptShapeOpenType`에서 `dlig=0`으로 교정하며 `liga`·`calt` 및 서양권/코딩 폰트 `dlig`는 100% 보존 | `src/common/saeot_gsub_dlig_guard.h`, `src/hook/dwrite_hook.cpp`, `src/hook/gdi_hook.cpp`, `tests/saeot_tests.cpp` |
 | **설정 창 Accent Color 외곽선 연동** | `HKCU\Software\Microsoft\Windows\DWM\ColorPrevalence == 1`("제목 표시줄 및 창 테두리에 테마 색 표시") 활성 시 활성 창 `DWMWA_BORDER_COLOR`에 Windows Accent Color를, 비활성 시 OS 기본 비활성 테두리(`DWMWA_COLOR_DEFAULT`)를 적용하고 `Window::Activated`·`ColorValuesChanged`·`WM_DWMCOLORIZATIONCOLORCHANGED`로 실시간 동기화 | `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp` |
 | **x64 패키징 32비트 WoW64 동봉 & 구 오류 로그 정리** | `scripts/build.ps1`이 `-Arch x64 -Package` 단독 실행 시에도 기존 `dist\x86\saeot_helper32.exe`/`saeot_hook32.dll`을 자동 동봉하고, `setup_core.cpp`가 정상 업그레이드 완료 시 업그레이드 전 `saeot_errors.jsonl` 잔여 오류를 정리하도록 보강 | `scripts/build.ps1`, `src/setup/setup_core.cpp` |
+
+---
+
+<a id="v2-11-3"></a>
+## 119. v2.11.3 — 32비트 혼합 XRGB 외곽 검은 점 수정 · 레거시 GDI/Uniscribe `` 기호 폭·정렬 정공법 수정
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **PotPlayer 선택 탭 등 32비트 혼합 XRGB 외곽선 버그 수정** | GDI가 `0x00FFFFFF`로 채운 내부 배경과 `0xFFA7AEDB` 등 불투명 테두리가 공존하는 32비트 DIB에서 기존 알파 분류기가 `isPremulArgbSurface=true`로 오인해 `BlendPremultipliedBGRA`의 `outRGB <= outA` 클램프가 안티앨리어싱 외곽을 검은/회색 점(`#060606..#888888`)으로 뭉개던 버그 수정. 영역 내 비프리멀티플라이드 픽셀(`R/G/B > A`) 감지 및 픽셀 단위 프리멀티플라이드 불변성 가드를 추가해 정상 불투명 알파 블렌딩 보장(Test 6 회귀 테스트 추가) | `src/hook/gdi_hook.cpp`, `tests/saeot_tests.cpp` |
+| **GDI · Uniscribe `ScriptStringAnalyse` 새옷 전용 기호 메트릭 정공법 일치** | Windows 11 `gdi32full!ScriptStringAnalyse`가 내부 배치 경로에서 미등록 센티널(`0xFD00`)을 호스트 폰트 `.notdef` 폭(`Noto Sans KR` 18px → 가짜 후행 공백, `Segoe UI` 9px → 우측 겹침)으로 측정하던 문제를 공식 `ScriptStringGetLogicalWidths` + 공식 `piDx` 전달 및 `SSA_CLIP` 클러스터 경계 정밀 재계산으로 해결. 직접 GDI 메트릭 4종(`GetCharWidth32W`, `GetCharABCWidthsW`, `GetTextExtentPoint32W`, `GetTextExtentExPointW`, `gdi32`/`gdi32full` 이중 보정 방지 가드 포함)도 동일 FreeType `Saeot Symbols` 폭과 일치시켜 `DrawTextExW`·바탕화면 아이콘·메뉴·`DT_END_ELLIPSIS`·커서 좌표가 일관되게 동작(Test 19 추가, 186/186 PASS) | `src/hook/gdi_hook.cpp`, `tests/saeot_tests.cpp` |
+| **`BuildAppleLogoGlyph` 좌우 사이드베어링 대칭 정렬** | 내장 `Saeot Symbols` ``(`U+F8FF`/`U+F0035`) 벡터 윤곽을 `+9.0` UPM 중앙 보정(`xMin≈105, xMax=715, advance=820 → lsb=105, rsb=105`)하고 HKCU 심볼 미러 캐시 솔트를 `v5`로 갱신해 DirectWrite·GDI 양쪽 모두에서 좌우 여백이 완벽하게 대칭되도록 개선 | `src/common/saeot_symbols_font.cpp` |

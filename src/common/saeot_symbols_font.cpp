@@ -741,39 +741,41 @@ private:
 // 1. Apple Logo (U+F8FF, U+F302, U+F179)
 // ============================================================================
 static BuiltGlyph BuildAppleLogoGlyph() {
+    // Advance = 820 UPM; contours centered horizontally (+9 UPM) so xMin ~ 105, xMax = 715
+    // -> lsb = 105, rsb = 105 (exact symmetric sidebearings in both DirectWrite and GDI/Uniscribe).
     GlyphBuilder gb(820);
 
     // Top tilted leaf (clockwise smooth quadratic teardrop)
     {
         PathBuilder leaf;
-        leaf.MoveTo(408.0f, 586.0f);
-        leaf.CubicTo(400.0f, 672.0f, 462.0f, 756.0f, 550.0f, 774.0f);
-        leaf.CubicTo(558.0f, 686.0f, 496.0f, 600.0f, 408.0f, 586.0f);
+        leaf.MoveTo(417.0f, 586.0f);
+        leaf.CubicTo(409.0f, 672.0f, 471.0f, 756.0f, 559.0f, 774.0f);
+        leaf.CubicTo(567.0f, 686.0f, 505.0f, 600.0f, 417.0f, 586.0f);
         gb.AddContour(leaf.Finish(), false);
     }
 
     // Apple body with iconic top cleft, bottom cleft, and crisp right circular bite
     {
         PathBuilder body;
-        body.MoveTo(410.0f, 540.0f);
+        body.MoveTo(419.0f, 540.0f);
         // Top-right shoulder rising from cleft to right crown
-        body.CubicTo(466.0f, 540.0f, 506.0f, 578.0f, 562.0f, 576.0f);
+        body.CubicTo(475.0f, 540.0f, 515.0f, 578.0f, 571.0f, 576.0f);
         // Right crown descending to upper bite cusp
-        body.CubicTo(626.0f, 574.0f, 672.0f, 536.0f, 696.0f, 492.0f);
+        body.CubicTo(635.0f, 574.0f, 681.0f, 536.0f, 705.0f, 492.0f);
         // Iconic right-side circular bite carving deeply inward
-        body.CubicTo(624.0f, 462.0f, 584.0f, 412.0f, 584.0f, 348.0f);
-        body.CubicTo(584.0f, 282.0f, 626.0f, 232.0f, 706.0f, 206.0f);
+        body.CubicTo(633.0f, 462.0f, 593.0f, 412.0f, 593.0f, 348.0f);
+        body.CubicTo(593.0f, 282.0f, 635.0f, 232.0f, 715.0f, 206.0f);
         // Lower-right cheek sweeping cleanly down to bottom-right lobe
-        body.CubicTo(680.0f, 118.0f, 628.0f, 20.0f, 554.0f, 18.0f);
+        body.CubicTo(689.0f, 118.0f, 637.0f, 20.0f, 563.0f, 18.0f);
         // Bottom cleft arching softly up then down to bottom-left lobe
-        body.CubicTo(498.0f, 16.0f, 468.0f, 54.0f, 412.0f, 54.0f);
-        body.CubicTo(356.0f, 54.0f, 326.0f, 16.0f, 268.0f, 18.0f);
+        body.CubicTo(507.0f, 16.0f, 477.0f, 54.0f, 421.0f, 54.0f);
+        body.CubicTo(365.0f, 54.0f, 335.0f, 16.0f, 277.0f, 18.0f);
         // Lower-left cheek curving up to widest left point
-        body.CubicTo(166.0f, 22.0f, 98.0f, 194.0f, 96.0f, 356.0f);
+        body.CubicTo(175.0f, 22.0f, 107.0f, 194.0f, 105.0f, 356.0f);
         // Upper-left cheek rising to left crown
-        body.CubicTo(94.0f, 488.0f, 158.0f, 578.0f, 264.0f, 576.0f);
+        body.CubicTo(103.0f, 488.0f, 167.0f, 578.0f, 273.0f, 576.0f);
         // Left crown descending back to top center cleft
-        body.CubicTo(318.0f, 576.0f, 358.0f, 540.0f, 410.0f, 540.0f);
+        body.CubicTo(327.0f, 576.0f, 367.0f, 540.0f, 419.0f, 540.0f);
         gb.AddContour(body.Finish(), false);
     }
 
@@ -2880,9 +2882,8 @@ static bool BuildSymbolMirrorCacheFileName(
     if (fileSize < 256u || fileSize > 64ULL * 1024ULL * 1024ULL) return false;
 
     const std::wstring pathLower = ToLowerW(srcFontPath);
-    // v4 salt: hardened 4-byte glyf alignment, strict Format 4 cmap + hhea metrics, DirectWrite live validation,
-    // & bumped head.fontRevision/head.modified so augmented HKCU mirrors deterministically win HKCU deduplication
-    uint64_t h = 14695981039346656037ULL ^ 0x5AE0757B00000004ULL;
+    // v5 salt: v4 + horizontally centered Apple Logo sidebearings (lsb=105, rsb=105 in 820 UPM)
+    uint64_t h = 14695981039346656037ULL ^ 0x5AE0757B00000005ULL;
     auto mix = [&](const void* data, size_t n) {
         const uint8_t* p = static_cast<const uint8_t*>(data);
         for (size_t i = 0; i < n; ++i) {

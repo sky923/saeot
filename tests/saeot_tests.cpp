@@ -1614,6 +1614,65 @@ static void TestLiveHooksIntegration() {
             CHECK(nonZeroAlpha == 0 && litRgb > 20 && kept80 > (IW * IH) / 2 && badPremul == 0 && glyphLit > 20,
                   "GDI 32-bit DIB preserves zero-alpha XRGB & translucent premultiplied ARGB (Open-Shell/Settings fix)");
 
+            // Mixed 32-bit XRGB backbuffer DIB (PotPlayer selected tab regression):
+            // 0x00FFFFFF GDI-filled white interior (R/G/B=255 > A=0) + 0xFFA7AEDB opaque tab border (A=255).
+            // Must NOT be misclassified as premultiplied ARGB (which clamped AA edges to #060606..#888888 black speckles!).
+            {
+                const int TW = 160, TH = 32;
+                HDC tdc = CreateCompatibleDC(nullptr);
+                BITMAPINFO tbmi{};
+                tbmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                tbmi.bmiHeader.biWidth = TW;
+                tbmi.bmiHeader.biHeight = -TH;
+                tbmi.bmiHeader.biPlanes = 1;
+                tbmi.bmiHeader.biBitCount = 32;
+                tbmi.bmiHeader.biCompression = BI_RGB;
+                uint32_t* tbits = nullptr;
+                HBITMAP tbmp = CreateDIBSection(tdc, &tbmi, DIB_RGB_COLORS, reinterpret_cast<void**>(&tbits), nullptr, 0);
+                HGDIOBJ tOldBmp = SelectObject(tdc, tbmp);
+                for (int y = 0; y < TH; ++y) {
+                    for (int x = 0; x < TW; ++x) {
+                        const bool isBorder = (y == 0 || x == 0 || x == TW - 1);
+                        tbits[y * TW + x] = isBorder ? 0xFFA7AEDBu : 0x00FFFFFFu;
+                    }
+                }
+                HFONT fTab = CreateFontW(-16, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE,
+                    DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+                HGDIOBJ tOldF = SelectObject(tdc, fTab);
+                SetBkMode(tdc, TRANSPARENT);
+                SetTextColor(tdc, RGB(0x3E, 0x48, 0x86));
+                ExtTextOutW(tdc, 12, 2, 0, nullptr, L"Pixel Shaders", 13, nullptr);
+                GdiFlush();
+
+                int coloredPx = 0;
+                int darkGrayClampedPx = 0;
+                int smoothAaBluePx = 0;
+                for (int y = 1; y < TH; ++y) {
+                    for (int x = 1; x < TW - 1; ++x) {
+                        const uint32_t v = tbits[y * TW + x];
+                        const uint8_t b = v & 0xFFu;
+                        const uint8_t g = (v >> 8) & 0xFFu;
+                        const uint8_t r = (v >> 16) & 0xFFu;
+                        if (r == 255u && g == 255u && b == 255u) continue;
+                        ++coloredPx;
+                        // Any dark neutral gray pixel below fgR (0x3E) or gray speckle (r == b && r < 0x90) means premul clamp bug!
+                        if (r < 0x3Cu || g < 0x46u || b < 0x84u || (r == b && r < 0x95u)) {
+                            ++darkGrayClampedPx;
+                        }
+                        if (r > 0x70u && r < 0xE8u && b > r + 10u) {
+                            ++smoothAaBluePx;
+                        }
+                    }
+                }
+                SelectObject(tdc, tOldF);
+                DeleteObject(fTab);
+                SelectObject(tdc, tOldBmp);
+                DeleteObject(tbmp);
+                DeleteDC(tdc);
+                CHECK(coloredPx > 120 && smoothAaBluePx > 40 && darkGrayClampedPx == 0,
+                      "GDI 32-bit mixed XRGB (0x00FFFFFF interior + 0xFF border) renders smooth AA with zero black premul-clamp speckles (PotPlayer fix)");
+            }
+
             // SYMBOL_CHARSET: Marlett right-arrow shape + Webdings smooth AA
             HFONT fMarlett = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                 SYMBOL_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Marlett");
@@ -13220,6 +13279,210 @@ static void TestCjkSquareUnitDligGuard() {
     }
 }
 
+static void TestGdiUniscribeSymbolMetricParity() {
+    printf("\n[Test 19] GDI & Uniscribe ScriptStringAnalyse Saeot Symbol Metric Parity (Apple Logo Spacing)\n");
+
+    // 1. Verify BuildAppleLogoGlyph() sidebearings inside Saeot Symbols TTF are symmetric (lsb ~= rsb ~= 105 in 820 UPM)
+    {
+        const std::vector<uint8_t> ttf = BuildSaeotSymbolsTtfBuffer();
+        bool symMetricOk = false;
+        FT_Library ftLib = nullptr;
+        FT_Face ftFace = nullptr;
+        if (!ttf.empty() && FT_Init_FreeType(&ftLib) == 0 &&
+            FT_New_Memory_Face(ftLib, ttf.data(), static_cast<FT_Long>(ttf.size()), 0, &ftFace) == 0) {
+            const FT_UInt gid = FT_Get_Char_Index(ftFace, 0xF8FFu);
+            if (gid != 0 && FT_Load_Glyph(ftFace, gid, FT_LOAD_NO_SCALE) == 0) {
+                const FT_Pos adv = ftFace->glyph->metrics.horiAdvance;
+                const FT_Pos lsb = ftFace->glyph->metrics.horiBearingX;
+                const FT_Pos wid = ftFace->glyph->metrics.width;
+                const FT_Pos rsb = adv - lsb - wid;
+                symMetricOk = (adv == 820) && (std::abs(lsb - rsb) <= 4) && (lsb >= 98) && (rsb >= 98);
+                if (!symMetricOk) {
+                    printf("    [DIAG Test19] AppleLogo UPM metrics: adv=%ld lsb=%ld wid=%ld rsb=%ld\n",
+                        static_cast<long>(adv), static_cast<long>(lsb), static_cast<long>(wid), static_cast<long>(rsb));
+                }
+            }
+            FT_Done_Face(ftFace);
+        }
+        if (ftLib) FT_Done_FreeType(ftLib);
+        CHECK(symMetricOk,
+              "Saeot Symbols Apple Logo (U+F8FF) has symmetric left/right sidebearings (lsb ~= rsb in 820 UPM)");
+    }
+
+    // 2. Verify live ScriptStringAnalyse, DrawTextExW(DT_CALCRECT), GetCharWidth32W, GetCharABCWidthsW,
+    //    GetTextExtentPoint32W & GetTextExtentExPointW all report exact Saeot Symbols advance (15px at -18px),
+    //    not host .notdef (18px in Noto Sans KR / 9px in Segoe UI), AND SSA_FIT + supplementary U+F0035 work cleanly!
+    {
+        std::wstring dllPath = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(dllPath.c_str());
+        using FnHookInit   = BOOL(WINAPI*)(BOOL);
+        using FnHookShut   = void(WINAPI*)();
+        using FnSetAct     = void(WINAPI*)(BOOL);
+        using FnLoadFsFile = BOOL(WINAPI*)(LPCWSTR);
+        using FnClearFs    = void(WINAPI*)();
+        auto pInit  = hHook ? reinterpret_cast<FnHookInit>(GetProcAddress(hHook, "SaeotHookInit")) : nullptr;
+        auto pShut  = hHook ? reinterpret_cast<FnHookShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
+        auto pAct   = hHook ? reinterpret_cast<FnSetAct>(GetProcAddress(hHook, "SaeotSetStandaloneActive")) : nullptr;
+        auto pLoad  = hHook ? reinterpret_cast<FnLoadFsFile>(GetProcAddress(hHook, "SaeotTestLoadFontSubFile")) : nullptr;
+        auto pClear = hHook ? reinterpret_cast<FnClearFs>(GetProcAddress(hHook, "SaeotTestClearFontSubOverride")) : nullptr;
+
+        SharedControlHandle sh;
+        sh.CreateOrOpen(false);
+        const LONG origEnabled = sh.IsValid() ? sh.Get()->enabled : 0;
+        const SaeotConfig origCfg = sh.IsValid() ? sh.Get()->config : MakePresetConfig(kDefaultPreset);
+        sh.UpdateConfig(MakePresetConfig(kDefaultPreset));
+        sh.SetEnabled(true);
+
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(_countof(tmpDir), tmpDir);
+        const std::wstring tmpFsIni = std::wstring(tmpDir) + L"saeot_test19_fs_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
+
+        bool allFontsOk = false;
+        if (hHook && pInit && pShut && pAct && pLoad && pClear && pInit(TRUE) != FALSE) {
+            FontSubstitutionSettings fsOff{};
+            fsOff.enabled = false;
+            SaveFontSubstitutionSettings(fsOff, &tmpFsIni);
+            pLoad(tmpFsIni.c_str());
+            pAct(TRUE);
+
+            auto verifyFontMetrics = [](const wchar_t* faceName) -> bool {
+                HDC hdc = CreateCompatibleDC(nullptr);
+                if (!hdc) return false;
+                HFONT hf = CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                    DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                    DEFAULT_PITCH | FF_DONTCARE, faceName);
+                HGDIOBJ oldF = SelectObject(hdc, hf);
+
+                const wchar_t sample[] = L"Diff\uF8FFDiff";
+                const int sampleLen = 9;
+                const wchar_t baseStr[] = L"DiffDiff";
+
+                // 2a. GetCharWidth32W & GetCharABCWidthsW
+                int w32 = 0;
+                ABC abc{};
+                const bool cwOk  = (GetCharWidth32W(hdc, 0xF8FFu, 0xF8FFu, &w32) != FALSE) && (w32 >= 14 && w32 <= 16);
+                const bool abcOk = (GetCharABCWidthsW(hdc, 0xF8FFu, 0xF8FFu, &abc) != FALSE) &&
+                                   (abc.abcA + static_cast<int>(abc.abcB) + abc.abcC == w32) &&
+                                   (abc.abcA >= 1 && abc.abcC >= 1);
+
+                // 2b. GetTextExtentPoint32W & GetTextExtentExPointW
+                SIZE szApple{}, szFull{}, szBase{};
+                GetTextExtentPoint32W(hdc, L"\uF8FF", 1, &szApple);
+                GetTextExtentPoint32W(hdc, sample, sampleLen, &szFull);
+                GetTextExtentPoint32W(hdc, baseStr, 8, &szBase);
+                int exFit = 0;
+                int exDx[16]{};
+                SIZE exSz{};
+                const bool exOk = (GetTextExtentExPointW(hdc, sample, sampleLen, szFull.cx - 5, &exFit, exDx, &exSz) != FALSE) &&
+                                  (exFit > 4 && exFit < sampleLen) &&
+                                  (exDx[4] - exDx[3] == w32) &&
+                                  (exSz.cx == szFull.cx);
+                const bool extOk = (szApple.cx == w32) && ((szFull.cx - szBase.cx) == w32) && exOk;
+
+                // 2c. ScriptStringAnalyse + ScriptStringCPtoX + ScriptStringGetLogicalWidths + SSA_FIT
+                SCRIPT_STRING_ANALYSIS ssa = nullptr;
+                int ssaAppleW = -1;
+                int lw[16]{};
+                bool ssaOk = false;
+                if (SUCCEEDED(ScriptStringAnalyse(hdc, sample, sampleLen, 32, -1,
+                        SSA_GLYPHS | SSA_FALLBACK, 0, nullptr, nullptr, nullptr, nullptr, nullptr, &ssa)) && ssa) {
+                    int x0 = 0, x1 = 0;
+                    ScriptStringCPtoX(ssa, 4, FALSE, &x0);
+                    ScriptStringCPtoX(ssa, 4, TRUE, &x1);
+                    ssaAppleW = x1 - x0;
+                    ScriptStringGetLogicalWidths(ssa, lw);
+                    ssaOk = (ssaAppleW == w32) && (lw[4] == w32);
+                    ScriptStringFree(&ssa);
+                }
+
+                // 2d. SSA_CLIP narrow width truncation with exact patched logicalWidths:
+                //     - At 55px, "Diff" (44..45px) fits cleanly without overflowing past 55px (catches Segoe UI 9px .notdef overflow)
+                //     - At 45px, "Diff" (44..45px) fits all 5 chars without premature clipping (catches Noto Sans KR 18px .notdef over-clip)
+                SCRIPT_STRING_ANALYSIS ssaClip = nullptr;
+                bool fitOk = false;
+                int clip55Out = -1, clip55Cx = -1, clip45Out = -1, clip45Cx = -1;
+                if (SUCCEEDED(ScriptStringAnalyse(hdc, sample, sampleLen, 32, -1,
+                        SSA_GLYPHS | SSA_FALLBACK | SSA_CLIP, 55, nullptr, nullptr, nullptr, nullptr, nullptr, &ssaClip)) && ssaClip) {
+                    const int* pOut = ScriptString_pcOutChars(ssaClip);
+                    const SIZE* pSz = ScriptString_pSize(ssaClip);
+                    if (pOut) clip55Out = *pOut;
+                    if (pSz)  clip55Cx  = pSz->cx;
+                    ScriptStringFree(&ssaClip);
+                }
+                SCRIPT_STRING_ANALYSIS ssaClip45 = nullptr;
+                if (SUCCEEDED(ScriptStringAnalyse(hdc, sample, sampleLen, 32, -1,
+                        SSA_GLYPHS | SSA_FALLBACK | SSA_CLIP, 45, nullptr, nullptr, nullptr, nullptr, nullptr, &ssaClip45)) && ssaClip45) {
+                    const int* pOut = ScriptString_pcOutChars(ssaClip45);
+                    const SIZE* pSz = ScriptString_pSize(ssaClip45);
+                    if (pOut) clip45Out = *pOut;
+                    if (pSz)  clip45Cx  = pSz->cx;
+                    ScriptStringFree(&ssaClip45);
+                }
+                fitOk = (clip55Out == 5 && clip55Cx > 0 && clip55Cx <= 55) &&
+                        (clip45Out == 5 && clip45Cx > 0 && clip45Cx <= 45);
+
+                // 2e. DrawTextExW(DT_CALCRECT) matches exact w32 delta
+                RECT rcFull{}, rcBase{};
+                DrawTextExW(hdc, const_cast<LPWSTR>(sample), sampleLen, &rcFull, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX, nullptr);
+                DrawTextExW(hdc, const_cast<LPWSTR>(baseStr), 8, &rcBase, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX, nullptr);
+                const bool dtOk = ((rcFull.right - rcBase.right) == w32);
+
+                // 2f. Supplementary PUA Apple Logo (U+F0035 = 0xDB80 0xDC35): cluster width equals exact w32
+                const wchar_t suppSample[] = { L'A', static_cast<wchar_t>(0xDB80u), static_cast<wchar_t>(0xDC35u), L'B', 0 };
+                SCRIPT_STRING_ANALYSIS ssaSupp = nullptr;
+                bool suppOk = false;
+                if (SUCCEEDED(ScriptStringAnalyse(hdc, suppSample, 4, 24, -1,
+                        SSA_GLYPHS | SSA_FALLBACK, 0, nullptr, nullptr, nullptr, nullptr, nullptr, &ssaSupp)) && ssaSupp) {
+                    int slw[4]{};
+                    if (SUCCEEDED(ScriptStringGetLogicalWidths(ssaSupp, slw))) {
+                        suppOk = ((slw[1] + slw[2]) == w32);
+                    }
+                    ScriptStringFree(&ssaSupp);
+                }
+
+                if (!(cwOk && abcOk && extOk && ssaOk && fitOk && dtOk && suppOk)) {
+                    printf("    [DIAG Test19] face='%ls' w32=%d cw=%d abc=%d(%d,%u,%d) ext=%d(ap=%ld d=%ld ex=%d) ssa=%d(%d) fit=%d(c55=%d/%d c45=%d/%d) dt=%d(%ld) supp=%d\n",
+                        faceName, w32, cwOk?1:0, abcOk?1:0, abc.abcA, abc.abcB, abc.abcC,
+                        extOk?1:0, szApple.cx, szFull.cx - szBase.cx, exOk?1:0,
+                        ssaOk?1:0, ssaAppleW, fitOk?1:0, clip55Out, clip55Cx, clip45Out, clip45Cx,
+                        dtOk?1:0, rcFull.right - rcBase.right, suppOk?1:0);
+                }
+
+                SelectObject(hdc, oldF);
+                DeleteObject(hf);
+                DeleteDC(hdc);
+                return cwOk && abcOk && extOk && ssaOk && fitOk && dtOk && suppOk;
+            };
+
+            const bool segoeOk = verifyFontMetrics(L"Segoe UI");
+            bool notoOk = true;
+            if (IsFontInstalledOnSystem(L"Noto Sans KR")) {
+                notoOk = verifyFontMetrics(L"Noto Sans KR Medium");
+            }
+            allFontsOk = segoeOk && notoOk;
+
+            pClear();
+            pShut();
+        }
+        DeleteFileW(tmpFsIni.c_str());
+        if (hHook) FreeLibrary(hHook);
+        if (sh.IsValid()) {
+            sh.UpdateConfig(origCfg);
+            sh.SetEnabled(origEnabled != 0);
+        }
+
+        CHECK(allFontsOk,
+              "ScriptStringAnalyse, DrawTextExW, GetCharWidth32W, GetCharABCWidthsW & GetTextExtent* return exact Saeot Symbols advance");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -13481,6 +13744,7 @@ int main(int argc, char** argv) {
     TestSystemIconsAndRegressionFixes();
     Test7ZipActCtxEarlyApcAndCompatExclusions();
     TestCjkSquareUnitDligGuard();
+    TestGdiUniscribeSymbolMetricParity();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);
