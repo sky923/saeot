@@ -12321,9 +12321,19 @@ static void TestSystemIconsAndRegressionFixes() {
             if (hidRgba[i] != 0) { hidTransparent = false; break; }
         }
         int minOpaqueCount = 0;
-        for (size_t i = 3; i < minRgba.size(); i += 4u) {
-            if (minRgba[i] > 120u) ++minOpaqueCount;
+        int mMinX = 48, mMinY = 48, mMaxX = -1, mMaxY = -1;
+        for (int y = 0; y < 48; ++y) {
+            for (int x = 0; x < 48; ++x) {
+                if (minRgba[(static_cast<size_t>(y) * 48u + static_cast<size_t>(x)) * 4u + 3u] > 120u) {
+                    ++minOpaqueCount;
+                    mMinX = std::min(mMinX, x); mMinY = std::min(mMinY, y);
+                    mMaxX = std::max(mMaxX, x); mMaxY = std::max(mMaxY, y);
+                }
+            }
         }
+        const int mBboxW = (mMaxX >= mMinX) ? (mMaxX - mMinX + 1) : 0;
+        const int mBboxH = (mMaxY >= mMinY) ? (mMaxY - mMinY + 1) : 0;
+        const bool minShield2xOk = (mMinX >= 18 && mMinY >= 16 && mBboxW >= 20 && mBboxH >= 24);
         bool prevValid = (prevBgra.size() == 96u * 96u * 4u);
         int prevNonZero = 0;
         for (size_t i = 0; i < prevBgra.size(); i += 4u) {
@@ -12611,11 +12621,11 @@ static void TestSystemIconsAndRegressionFixes() {
         RemoveDirectoryW(iconsDir.c_str());
         RemoveDirectoryW(testDir.c_str());
 
-        CHECK(tierMapOk && iniOk && hidTransparent && minOpaqueCount >= 40 &&
+        CHECK(tierMapOk && iniOk && hidTransparent && minOpaqueCount >= 200 && minShield2xOk &&
               prevValid && prevNonZero >= 1000 && regAppliedOk && icoDecodeOk &&
               hiddenDownscaleZeroBlackOk && regRestoredOk &&
               firstInstallDefaultsOk && stockShieldProportionOk,
-              "Shell Icon Overlays: 4-tier mapping, first-install Minimal defaults, authentic Default shield proportion, 10-layer .ico decode, black-box-free Hidden downscale & clean backup/restore");
+              "Shell Icon Overlays: 4-tier mapping, 2x UAC shield sizing, first-install Minimal defaults, authentic Default shield proportion, 10-layer .ico decode, black-box-free Hidden downscale & clean backup/restore");
     }
 }
 

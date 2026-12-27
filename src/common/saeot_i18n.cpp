@@ -935,7 +935,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.saved_metrics_instant"] = L"✓ 저장 및 즉시 적용됨 (WindowMetrics 갱신 완료 · 일부 셸 UI는 탐색기 재시작 또는 재로그인 시 반영)";
 
     // System Settings Tab (Shortcut Arrow & UAC Admin Shield Overlays per Major Icon Size)
-    m["gui.nav.system"]                  = L"시스템 설정";
+    m["gui.nav.system"]                  = L"시스템 디자인 설정";
     m["gui.sys.banner.title"]            = L"Windows 셸 아이콘 오버레이 설정";
     m["gui.sys.banner.desc"]             = L"바로가기 화살표와 관리자 권한 방패 아이콘을 숨기거나 아이콘 디자인을 해치지 않는 미니멀 디자인으로 주요 아이콘 크기별 교체합니다.";
     m["gui.sys.shortcut.title"]          = L"바로가기 화살표 오버레이 (좌측 하단 · Shell Icons\\29)";
@@ -1878,7 +1878,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.saved_metrics_instant"] = L"✓ Saved & applied immediately (WindowMetrics updated · some shell UI updates on Explorer restart or re-login)";
 
     // System Settings Tab (Shortcut Arrow & UAC Admin Shield Overlays per Major Icon Size)
-    m["gui.nav.system"]                  = L"System Settings";
+    m["gui.nav.system"]                  = L"System Design Settings";
     m["gui.sys.banner.title"]            = L"Windows Shell Icon Overlay Settings";
     m["gui.sys.banner.desc"]             = L"Hide the shortcut arrow and UAC admin shield overlays or replace them per major icon size with sleek minimal designs that preserve app icon artwork.";
     m["gui.sys.shortcut.title"]          = L"Shortcut Arrow Overlay (Bottom-Left · Shell Icons\\29)";

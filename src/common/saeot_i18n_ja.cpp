@@ -867,7 +867,7 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.saved_metrics_instant"] = L"✓ 保存・即時適用しました (WindowMetrics 更新済み・一部シェル UI はエクスプローラー再起動または再サインイン後に反映)";
 
     // System Settings Tab
-    m["gui.nav.system"]                  = L"システム設定";
+    m["gui.nav.system"]                  = L"システムデザイン設定";
     m["gui.sys.banner.title"]            = L"Windows シェルアイコンオーバーレイ設定";
     m["gui.sys.banner.desc"]             = L"ショートカット矢印や管理者権限シールドアイコンを非表示にしたり、アイコンのデザインを損なわないミニマルなオーバーレイへ主要サイズ別に差し替えます。";
     m["gui.sys.shortcut.title"]          = L"ショートカット矢印オーバーレイ (左下・Shell Icons\\29)";
