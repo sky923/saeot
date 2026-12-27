@@ -22,8 +22,18 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
     <ResolveNuGetPackages>false</ResolveNuGetPackages>
-    <SaeotFullVersion Condition="'$(SaeotFullVersion)' == ''">2.5.0</SaeotFullVersion>
+    <SaeotVersionFilePath>$(MSBuildThisFileDirectory)..\..\VERSION</SaeotVersionFilePath>
+    <SaeotFullVersion Condition="'$(SaeotFullVersion)' == ''">$([System.IO.File]::ReadAllText('$(SaeotVersionFilePath)').Trim())</SaeotFullVersion>
+    <SaeotVerMajor>$([System.Text.RegularExpressions.Regex]::Match('$(SaeotFullVersion)', '^([0-9]+)\.([0-9]+)\.([0-9]+)').Groups[1].Value)</SaeotVerMajor>
+    <SaeotVerMinor>$([System.Text.RegularExpressions.Regex]::Match('$(SaeotFullVersion)', '^([0-9]+)\.([0-9]+)\.([0-9]+)').Groups[2].Value)</SaeotVerMinor>
+    <SaeotVerPatch>$([System.Text.RegularExpressions.Regex]::Match('$(SaeotFullVersion)', '^([0-9]+)\.([0-9]+)\.([0-9]+)').Groups[3].Value)</SaeotVerPatch>
+    <SaeotVerMajor Condition="'$(SaeotVerMajor)' == ''">0</SaeotVerMajor>
+    <SaeotVerMinor Condition="'$(SaeotVerMinor)' == ''">0</SaeotVerMinor>
+    <SaeotVerPatch Condition="'$(SaeotVerPatch)' == ''">0</SaeotVerPatch>
+    <SaeotVerQuad>$(SaeotVerMajor).$(SaeotVerMinor).$(SaeotVerPatch).0</SaeotVerQuad>
+    <SaeotBuildChannel Condition="'$(SaeotBuildChannel)' == '' AND $(SaeotFullVersion.Contains('-'))">beta</SaeotBuildChannel>
     <SaeotBuildChannel Condition="'$(SaeotBuildChannel)' == ''">release</SaeotBuildChannel>
+    <SaeotIsBetaBuild Condition="'$(SaeotIsBetaBuild)' == '' AND '$(SaeotBuildChannel)' == 'beta'">1</SaeotIsBetaBuild>
     <SaeotIsBetaBuild Condition="'$(SaeotIsBetaBuild)' == ''">0</SaeotIsBetaBuild>
   </PropertyGroup>
 
@@ -95,8 +105,12 @@
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <WarningLevel>Level3</WarningLevel>
       <AdditionalIncludeDirectories>$(ProjectDir)..\;$(ProjectDir)..\..\third_party\freetype\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;UNICODE;_UNICODE;NOMINMAX;WIN32_LEAN_AND_MEAN;SAEOT_FULL_VERSION_W=L"$(SaeotFullVersion)";SAEOT_BUILD_CHANNEL_W=L"$(SaeotBuildChannel)";SAEOT_IS_BETA_BUILD=$(SaeotIsBetaBuild);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;UNICODE;_UNICODE;NOMINMAX;WIN32_LEAN_AND_MEAN;SAEOT_VER_MAJOR=$(SaeotVerMajor);SAEOT_VER_MINOR=$(SaeotVerMinor);SAEOT_VER_PATCH=$(SaeotVerPatch);SAEOT_VER_FULL_TOK=$(SaeotFullVersion);SAEOT_VER_QUAD_TOK=$(SaeotVerQuad);SAEOT_BUILD_CHANNEL_TOK=$(SaeotBuildChannel);SAEOT_IS_BETA_BUILD=$(SaeotIsBetaBuild);%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>SAEOT_VER_MAJOR=$(SaeotVerMajor);SAEOT_VER_MINOR=$(SaeotVerMinor);SAEOT_VER_PATCH=$(SaeotVerPatch);SAEOT_VER_FULL_TOK=$(SaeotFullVersion);SAEOT_VER_QUAD_TOK=$(SaeotVerQuad);SAEOT_BUILD_CHANNEL_TOK=$(SaeotBuildChannel);SAEOT_IS_BETA_BUILD=$(SaeotIsBetaBuild);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
     <Manifest>
       <AdditionalManifestFiles>$(ProjectDir)..\tray\saeot_tray.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
     </Manifest>
@@ -186,5 +200,10 @@
       <ClCompile Remove="@(_AutoInitFiles)" />
       <ClCompile Include="@(_AutoInitFiles->Distinct())" />
     </ItemGroup>
+  </Target>
+
+  <!-- Mirror freshly built saeot_tray.exe into CMake build dir so tests & local runs never see a stale copy -->
+  <Target Name="MirrorTrayToCMakeBuildDir" AfterTargets="Build" Condition="Exists('$(SaeotCMakeBuildDir)')">
+    <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(SaeotCMakeBuildDir)\$(TargetFileName)" SkipUnchangedFiles="true" ContinueOnError="true" />
   </Target>
 </Project>

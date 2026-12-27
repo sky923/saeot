@@ -22,7 +22,7 @@ param(
     [ValidateSet("Release", "Debug")]
     [string]$Config = "Release",
     [string]$Arch = "all",
-    [string]$Version = "2.5.0",
+    [string]$Version = "",
     [ValidateSet("auto", "release", "beta")]
     [string]$Channel = "auto",
     [switch]$Clean,
@@ -32,6 +32,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root       = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $verFile = Join-Path $Root "VERSION"
+    if (-not (Test-Path $verFile)) {
+        throw "루트 VERSION 파일을 찾을 수 없습니다: $verFile"
+    }
+    $Version = (Get-Content -Path $verFile -Raw).Trim()
+}
 $DistDir    = Join-Path $Root "dist"
 $ReleaseDir = Join-Path $DistDir "releases"
 $LangSrcDir = Join-Path $Root "lang"

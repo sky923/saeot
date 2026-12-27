@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwctype>
+#include <limits>
 #include <unordered_map>
 
 using namespace winrt;
@@ -95,19 +96,6 @@ void SetIconTextButtonLabel(Button const& btn, const wchar_t* glyph, const std::
     if (!tooltip.empty()) {
         ToolTipService::SetToolTip(btn, box_value(W2H(tooltip)));
     }
-}
-
-void SetTitleBarButtonLabel(Button const& btn, const std::wstring& text) {
-    if (!btn) return;
-    TextBlock tb;
-    tb.Text(W2H(text));
-    tb.FontSize(11.5);
-    tb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-    tb.TextWrapping(TextWrapping::NoWrap);
-    tb.TextTrimming(TextTrimming::CharacterEllipsis);
-    tb.VerticalAlignment(VerticalAlignment::Center);
-    btn.Content(tb);
-    ToolTipService::SetToolTip(btn, box_value(W2H(text)));
 }
 
 void SetHyperlinkLabel(HyperlinkButton const& btn, const std::wstring& text) {
@@ -305,13 +293,28 @@ MainWindow::MainWindow() {
         [this](const std::wstring& v) { HandleCommonStyleCommit(2, v); },
         m_commonSyncButtons[2]);
 
+    // Keep sidebar version footer & FontSub reboot badge synchronized with pane open/compact transitions
+    if (auto nav = NavView()) {
+        nav.PaneOpened([this](NavigationView const&, IInspectable const&) {
+            UpdateNavPaneFooterAndBadges();
+        });
+        nav.PaneClosed([this](NavigationView const&, IInspectable const&) {
+            UpdateNavPaneFooterAndBadges();
+        });
+        nav.DisplayModeChanged([this](NavigationView const&, NavigationViewDisplayModeChangedEventArgs const&) {
+            UpdateNavPaneFooterAndBadges();
+        });
+    }
+
     // Populate localized strings, theme, controls, and initial state
     RootGrid().Loaded([this](IInspectable const&, RoutedEventArgs const&) {
         UpdateTitleBarBrandIconForCurrentDpi();
+        UpdateTitleBarResponsiveLayout(RootGrid().ActualWidth());
         UpdateTitleBarPassthroughRegions();
         if (auto xr = RootGrid().XamlRoot()) {
             xr.Changed([this](XamlRoot const&, XamlRootChangedEventArgs const&) {
                 UpdateTitleBarBrandIconForCurrentDpi();
+                UpdateTitleBarResponsiveLayout(RootGrid().ActualWidth());
                 ScheduleTitleBarPassthroughUpdate();
             });
         }
@@ -345,8 +348,11 @@ void MainWindow::ConfigureWindowChrome() {
         // Windows 10 (1809-22H2): AppWindowTitleBar customization is not supported.
         // Keep native Windows 10 titlebar for reliable window dragging & caption buttons,
         // and let AppTitleBar act as a clean full-width status/action header strip.
-        if (auto bar = AppTitleBar()) {
-            bar.Padding(Thickness{ 14.0, 0.0, 14.0, 0.0 });
+        if (auto reserveCol = ColTitleBarCaptionReserve()) {
+            reserveCol.Width(GridLength{ 0.0, GridUnitType::Pixel });
+        }
+        if (auto barContent = AppTitleBarContent()) {
+            barContent.Padding(Thickness{ 14.0, 0.0, 14.0, 0.0 });
         }
     }
     const std::wstring icoPath = EnsureCachedBrandIconFile();
@@ -428,7 +434,6 @@ void MainWindow::UpdateTitleBarPassthroughRegions() {
     try {
         auto appWin = AppWindow();
         auto bar = AppTitleBar();
-        auto btn = BtnToggleActive();
         if (!appWin || !bar || !AppWindowTitleBar::IsCustomizationSupported()) return;
 
         auto xr = RootGrid().XamlRoot();
@@ -444,24 +449,31 @@ void MainWindow::UpdateTitleBarPassthroughRegions() {
         const int32_t rightInset = std::max<int32_t>(0, tb.RightInset());
         const int32_t usableRight = std::max<int32_t>(0, barW - rightInset);
 
-        std::vector<winrt::Windows::Graphics::RectInt32> dragRects;
-        if (btn && btn.Visibility() == Visibility::Visible && btn.ActualWidth() > 0.0 && btn.ActualHeight() > 0.0) {
-            auto transform = btn.TransformToVisual(nullptr);
+        // Collect all visible interactive titlebar controls (toggle switch + reboot pill) so clicks always reach them
+        std::vector<std::pair<int32_t, int32_t>> holes;
+        auto collectHole = [&](FrameworkElement const& el) {
+            if (!el || el.Visibility() != Visibility::Visible || el.ActualWidth() <= 0.0 || el.ActualHeight() <= 0.0) return;
+            auto transform = el.TransformToVisual(nullptr);
             auto bounds = transform.TransformBounds(winrt::Windows::Foundation::Rect{
-                0.0f, 0.0f, static_cast<float>(btn.ActualWidth()), static_cast<float>(btn.ActualHeight()) });
-            const int32_t btnLeft  = std::clamp<int32_t>(static_cast<int32_t>(std::floor(bounds.X * scale)), 0, usableRight);
-            const int32_t btnRight = std::clamp<int32_t>(static_cast<int32_t>(std::ceil((bounds.X + bounds.Width) * scale)), btnLeft, usableRight);
+                0.0f, 0.0f, static_cast<float>(el.ActualWidth()), static_cast<float>(el.ActualHeight()) });
+            const int32_t l = std::clamp<int32_t>(static_cast<int32_t>(std::floor(bounds.X * scale)), 0, usableRight);
+            const int32_t r = std::clamp<int32_t>(static_cast<int32_t>(std::ceil((bounds.X + bounds.Width) * scale)), l, usableRight);
+            if (r > l) holes.emplace_back(l, r);
+        };
+        collectHole(BtnToggleActive());
+        collectHole(BtnTitleRebootPill());
 
-            // Drag region to the left of BtnToggleActive (icon + app name + version pill + status pill)
-            if (btnLeft > 0) {
-                dragRects.push_back({ 0, 0, btnLeft, barH });
+        std::sort(holes.begin(), holes.end());
+        std::vector<winrt::Windows::Graphics::RectInt32> dragRects;
+        int32_t cursor = 0;
+        for (const auto& [l, r] : holes) {
+            if (l > cursor) {
+                dragRects.push_back({ cursor, 0, l - cursor, barH });
             }
-            // Drag region to the right of BtnToggleActive up to the system caption buttons (- [] X)
-            if (usableRight > btnRight) {
-                dragRects.push_back({ btnRight, 0, usableRight - btnRight, barH });
-            }
-        } else if (usableRight > 0) {
-            dragRects.push_back({ 0, 0, usableRight, barH });
+            if (r > cursor) cursor = r;
+        }
+        if (usableRight > cursor) {
+            dragRects.push_back({ cursor, 0, usableRight - cursor, barH });
         }
 
         if (!dragRects.empty()) {
@@ -480,46 +492,319 @@ void MainWindow::ScheduleTitleBarPassthroughUpdate() {
     }
 }
 
+void MainWindow::RefreshTitleBarToggleSwitch() {
+    auto btn   = BtnToggleActive();
+    auto track = TitleToggleTrack();
+    auto thumb = TitleToggleThumb();
+    if (!btn || !track || !thumb) return;
+
+    const bool dark = Backend().uiDarkMode;
+    const TrayVisualState st = QueryVisualState();
+    const bool toggleBusy = IsToggleOpInFlight();
+
+    std::wstring tipText;
+    if (toggleBusy) {
+        const ToneBrushes blueTb = GetToneBrushes(L"Blue", dark);
+        track.Background(blueTb.bg);
+        track.BorderBrush(blueTb.border);
+        thumb.Visibility(Visibility::Collapsed);
+        if (TitleToggleOnGlyph())  TitleToggleOnGlyph().Visibility(Visibility::Collapsed);
+        if (TitleToggleOffRing())  TitleToggleOffRing().Visibility(Visibility::Collapsed);
+        if (TitleToggleBusyRing()) {
+            TitleToggleBusyRing().Visibility(Visibility::Visible);
+            TitleToggleBusyRing().IsActive(true);
+        }
+        btn.IsEnabled(false);
+        tipText = i18n::Tr("gui.toggle.switch_busy_tip");
+    } else {
+        if (TitleToggleBusyRing()) {
+            TitleToggleBusyRing().IsActive(false);
+            TitleToggleBusyRing().Visibility(Visibility::Collapsed);
+        }
+        thumb.Visibility(Visibility::Visible);
+        btn.IsEnabled(true);
+
+        if (st == kVisualActive) {
+            // Vibrant iOS/Android emerald ON track, thumb docked right, crisp white checkmark on left
+            track.Background(dark ? MakeBrush(16, 185, 129) : MakeBrush(5, 150, 105));
+            track.BorderBrush(dark ? MakeBrush(52, 211, 153) : MakeBrush(4, 120, 87));
+            thumb.HorizontalAlignment(HorizontalAlignment::Right);
+            thumb.BorderBrush(MakeBrush(0, 0, 0, 32));
+            if (TitleToggleOnGlyph()) TitleToggleOnGlyph().Visibility(Visibility::Visible);
+            if (TitleToggleOffRing()) TitleToggleOffRing().Visibility(Visibility::Collapsed);
+            tipText = i18n::Tr("gui.toggle.switch_active_tip");
+        } else if (st == kVisualInactive) {
+            // Sleek neutral slate OFF track, thumb docked left, subtle ring indicator on right
+            track.Background(dark ? MakeBrush(71, 85, 105) : MakeBrush(203, 213, 225));
+            track.BorderBrush(dark ? MakeBrush(100, 116, 139) : MakeBrush(148, 163, 184));
+            thumb.HorizontalAlignment(HorizontalAlignment::Left);
+            thumb.BorderBrush(MakeBrush(0, 0, 0, 36));
+            if (TitleToggleOnGlyph()) TitleToggleOnGlyph().Visibility(Visibility::Collapsed);
+            if (TitleToggleOffRing()) {
+                TitleToggleOffRing().Stroke(dark ? MakeBrush(203, 213, 225, 200) : MakeBrush(71, 85, 105, 180));
+                TitleToggleOffRing().Visibility(Visibility::Visible);
+            }
+            tipText = i18n::Tr("gui.toggle.switch_paused_tip");
+        } else {
+            // Engine stopped: amber-tinted OFF track, thumb docked left
+            track.Background(dark ? MakeBrush(146, 64, 14) : MakeBrush(245, 158, 11));
+            track.BorderBrush(dark ? MakeBrush(217, 119, 6) : MakeBrush(217, 119, 6));
+            thumb.HorizontalAlignment(HorizontalAlignment::Left);
+            thumb.BorderBrush(MakeBrush(0, 0, 0, 36));
+            if (TitleToggleOnGlyph()) TitleToggleOnGlyph().Visibility(Visibility::Collapsed);
+            if (TitleToggleOffRing()) {
+                TitleToggleOffRing().Stroke(MakeBrush(255, 255, 255, 220));
+                TitleToggleOffRing().Visibility(Visibility::Visible);
+            }
+            tipText = i18n::Tr("gui.toggle.switch_stopped_tip");
+        }
+    }
+
+    ToolTipService::SetToolTip(btn, box_value(W2H(tipText)));
+    winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(btn, W2H(tipText));
+}
+
+void MainWindow::UpdateNavPaneFooterAndBadges() {
+    bool isOpen = true;
+    if (auto nav = NavView()) {
+        isOpen = nav.IsPaneOpen();
+    }
+
+    const std::wstring fullVerPill = kAppIsBetaBuild
+        ? i18n::TrFmt("gui.banner.version_beta", kAppVersionW)
+        : i18n::TrFmt("gui.banner.version", kAppVersionW);
+    const std::wstring shortVerPill = std::wstring(L"v") + kAppVersionW;
+
+    if (auto bdr = NavVersionFooterBorder()) {
+        if (isOpen) {
+            bdr.Margin({ 12, 2, 12, 10 });
+            bdr.Padding({ 10, 5, 10, 5 });
+        } else {
+            bdr.Margin({ 4, 2, 4, 10 });
+            bdr.Padding({ 2, 4, 2, 4 });
+        }
+        ToolTipService::SetToolTip(bdr, box_value(W2H(fullVerPill)));
+    }
+    if (auto txt = NavVersionFooterText()) {
+        txt.Text(W2H(isOpen ? fullVerPill : shortVerPill));
+        txt.FontSize(isOpen ? 11.0 : 9.5);
+    }
+
+    // Font Substitution nav tab reboot badges: inline amber pill when expanded, Caution InfoBadge on icon when compact
+    if (BadgeNavFontSubReboot()) {
+        BadgeNavFontSubReboot().Visibility(m_fontSubRebootPending ? Visibility::Visible : Visibility::Collapsed);
+    }
+    if (NavFontSubRebootBadge()) {
+        NavFontSubRebootBadge().Visibility((m_fontSubRebootPending && !isOpen) ? Visibility::Visible : Visibility::Collapsed);
+    }
+}
+
+void MainWindow::OnTitleRebootPillClick(IInspectable const&, RoutedEventArgs const&) {
+    SelectPage(UiNavPage::FontSubstitution);
+}
+
+void MainWindow::UpdateTitleBarResponsiveLayout(double winW) {
+    if (winW > 1.0) {
+        m_lastRootWinW = winW;
+    } else if (m_lastRootWinW > 1.0) {
+        winW = m_lastRootWinW;
+    } else if (RootGrid()) {
+        winW = RootGrid().ActualWidth();
+    }
+    if (winW <= 1.0) return;
+
+    double rightReserveDip = 0.0;
+    if (AppWindowTitleBar::IsCustomizationSupported()) {
+        double scale = 1.0;
+        if (auto xr = RootGrid().XamlRoot()) {
+            if (xr.RasterizationScale() > 0.0) scale = xr.RasterizationScale();
+        }
+        int32_t insetPx = 0;
+        try {
+            if (auto appWin = AppWindow()) {
+                insetPx = std::max<int32_t>(0, appWin.TitleBar().RightInset());
+            }
+        } catch (...) {}
+        rightReserveDip = std::max(144.0, std::ceil(static_cast<double>(insetPx) / scale) + 6.0);
+    }
+    if (auto reserveCol = ColTitleBarCaptionReserve()) {
+        reserveCol.Width(GridLength{ rightReserveDip, GridUnitType::Pixel });
+    }
+
+    // Hard clip AppTitleBarContent to its own bounds so no pixel can EVER bleed over Windows - [] X caption controls.
+    if (auto barContent = AppTitleBarContent()) {
+        const double cw = barContent.ActualWidth();
+        const double ch = barContent.ActualHeight();
+        if (cw > 0.0 && ch > 0.0) {
+            RectangleGeometry clipGeo;
+            clipGeo.Rect(winrt::Windows::Foundation::Rect{ 0.0f, 0.0f, static_cast<float>(cw), static_cast<float>(ch) });
+            barContent.Clip(clipGeo);
+        }
+    }
+
+    // 3 progressive tiers based on usable width strictly left of system caption controls (- [] X):
+    //   tier 2 (>= 370dp): icon + full app name + admin shield icon + toggle switch + full reboot pill
+    //   tier 1 (270..369dp): icon + app name (max 104dp) + admin shield icon + toggle switch + icon-only reboot pill
+    //   tier 0 (< 270dp): icon + admin shield icon + toggle switch + icon-only reboot pill
+    const double usableW = std::max(0.0, winW - rightReserveDip);
+    const int newTier = (usableW >= 370.0) ? 2 : (usableW >= 270.0 ? 1 : 0);
+
+    if (newTier == m_titleBarTier) {
+        ScheduleTitleBarPassthroughUpdate();
+        return;
+    }
+    m_titleBarTier = newTier;
+
+    if (auto barContent = AppTitleBarContent()) {
+        const double padL = (newTier == 0) ? 10.0 : 14.0;
+        const double padR = AppWindowTitleBar::IsCustomizationSupported() ? 6.0 : 14.0;
+        barContent.Padding({ padL, 0.0, padR, 0.0 });
+        barContent.ColumnSpacing((newTier >= 2) ? 8.0 : 6.0);
+    }
+    if (TitleBarAppName()) {
+        TitleBarAppName().Visibility((newTier >= 1) ? Visibility::Visible : Visibility::Collapsed);
+        TitleBarAppName().MaxWidth((newTier == 1) ? 104.0 : std::numeric_limits<double>::infinity());
+    }
+    if (LblTitleRebootPill()) {
+        LblTitleRebootPill().Visibility((newTier >= 2) ? Visibility::Visible : Visibility::Collapsed);
+    }
+    if (BorderTitleRebootPill()) {
+        BorderTitleRebootPill().Padding((newTier >= 2) ? Thickness{ 8, 2, 8, 2 } : Thickness{ 6, 3, 6, 3 });
+    }
+
+    ScheduleTitleBarPassthroughUpdate();
+}
+
 void MainWindow::OnTitleBarInteractiveSizeChanged(IInspectable const&, SizeChangedEventArgs const&) {
+    if (auto barContent = AppTitleBarContent()) {
+        const double cw = barContent.ActualWidth();
+        const double ch = barContent.ActualHeight();
+        if (cw > 0.0 && ch > 0.0) {
+            RectangleGeometry clipGeo;
+            clipGeo.Rect(winrt::Windows::Foundation::Rect{ 0.0f, 0.0f, static_cast<float>(cw), static_cast<float>(ch) });
+            barContent.Clip(clipGeo);
+        }
+    }
     UpdateTitleBarPassthroughRegions();
 }
 
 void MainWindow::OnRootGridSizeChanged(IInspectable const&, SizeChangedEventArgs const& args) {
-    const double winW = args.NewSize().Width;
-    if (TitleVersionPill()) {
-        TitleVersionPill().Visibility(winW >= 760.0 ? Visibility::Visible : Visibility::Collapsed);
-    }
-    ScheduleTitleBarPassthroughUpdate();
+    UpdateTitleBarResponsiveLayout(args.NewSize().Width);
 }
 
 void MainWindow::OnContentHostSizeChanged(IInspectable const&, SizeChangedEventArgs const& args) {
     ApplyResponsiveLayout(args.NewSize().Width);
 }
 
+void MainWindow::ApplyWinUiCardsGridLayout(bool twoCol) {
+    if (!m_winUiCardsBuilt || !PanelWinUiComponentList() || !ColWinUiCardRight()) return;
+    const GridLength starLen{ 1.0, GridUnitType::Star };
+    const GridLength zeroLen{ 0.0, GridUnitType::Pixel };
+    if (twoCol) {
+        ColWinUiCardRight().Width(starLen);
+        PanelWinUiComponentList().ColumnSpacing(12);
+        // Card 0 (SystemUi) spans both columns cleanly; remaining 6 form 3 balanced pairs (1+3x2 = 7)
+        if (m_winUiCards[0].card) {
+            Grid::SetRow(m_winUiCards[0].card, 0);
+            Grid::SetColumn(m_winUiCards[0].card, 0);
+            Grid::SetColumnSpan(m_winUiCards[0].card, 2);
+        }
+        for (size_t i = 1; i < kWinUiFontComponentCount; ++i) {
+            if (!m_winUiCards[i].card) continue;
+            const int row = static_cast<int>((i - 1) / 2) + 1;
+            const int col = static_cast<int>((i - 1) % 2);
+            Grid::SetRow(m_winUiCards[i].card, row);
+            Grid::SetColumn(m_winUiCards[i].card, col);
+            Grid::SetColumnSpan(m_winUiCards[i].card, 1);
+        }
+    } else {
+        ColWinUiCardRight().Width(zeroLen);
+        PanelWinUiComponentList().ColumnSpacing(0);
+        for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+            if (!m_winUiCards[i].card) continue;
+            Grid::SetRow(m_winUiCards[i].card, static_cast<int>(i));
+            Grid::SetColumn(m_winUiCards[i].card, 0);
+            Grid::SetColumnSpan(m_winUiCards[i].card, 1);
+        }
+    }
+}
+
 void MainWindow::ApplyResponsiveLayout(double contentWidth) {
     if (contentWidth <= 1.0) return;
 
-    // 3 adaptive tiers:
-    //   tier 2 (>= 680dp): 2-col optical tuning cards, 2-col options/toggles/lang, side-by-side headers, 24dp padding
-    //   tier 1 (560..679dp): 1-col optical tuning cards (comfortable description width), 2-col options/toggles, 18dp padding
-    //   tier 0 (< 560dp): 1-col everywhere, stacked hero/preview/about action buttons, 14dp padding
-    const int tier = (contentWidth >= 680.0) ? 2 : (contentWidth >= 560.0 ? 1 : 0);
+    // 5 fluid adaptive tiers across compact, standard, wide & ultrawide windows:
+    //   tier 4 (>= 1360dp): 4-col optical tuning, 3-col rendering & common style, 2-col WinUI/IDE/Updates/General, 32dp padding
+    //   tier 3 (1040..1359dp): 3-col rendering & common style, 2-col tuning/WinUI/IDE/Updates/General, 28dp padding
+    //   tier 2 (680..1039dp): 2-col options/tuning/toggles/WinUI preview, 1-col WinUI & common cards, 24dp padding
+    //   tier 1 (560..679dp): 1-col tuning & WinUI preview, 2-col options/toggles, 18dp padding
+    //   tier 0 (< 560dp): 1-col everywhere, stacked headers/buttons & vertical FreeType preview, 14dp padding
+    const int tier = (contentWidth >= 1360.0) ? 4
+                   : (contentWidth >= 1040.0) ? 3
+                   : (contentWidth >= 680.0)  ? 2
+                   : (contentWidth >= 560.0)  ? 1 : 0;
     if (tier == m_lastCompactTier) return;
     m_lastCompactTier = tier;
 
-    const double padX = (tier == 2) ? 24.0 : (tier == 1 ? 18.0 : 14.0);
+    const double padX = (tier >= 4) ? 32.0
+                      : (tier == 3) ? 28.0
+                      : (tier == 2) ? 24.0
+                      : (tier == 1) ? 18.0 : 14.0;
     if (RenderingContainer()) RenderingContainer().Padding({ padX, 16, padX, 16 });
     if (BottomActionBar())    BottomActionBar().Padding({ padX, 12, padX, 12 });
     if (FontSubContainer())   FontSubContainer().Padding({ padX, 16, padX, 16 });
     if (FontSubBottomBar())   FontSubBottomBar().Padding({ padX, 12, padX, 12 });
+    if (MacInputContainer())  MacInputContainer().Padding({ padX, 16, padX, 16 });
+    if (MacInputBottomBar())  MacInputBottomBar().Padding({ padX, 12, padX, 12 });
     if (PageEbdt())           PageEbdt().Padding({ padX, 16, padX, 18 });
     if (PageDiag())           PageDiag().Padding({ padX, 16, padX, 18 });
     if (UpdatesContainer())   UpdatesContainer().Padding({ padX, 16, padX, 24 });
     if (GeneralContainer())   GeneralContainer().Padding({ padX, 16, padX, 24 });
 
+    // Live FreeType preview: side-by-side Light|Dark (162dp) on normal/wide windows, stacked Top/Bottom (260dp) when compact
+    if (PreviewFrame()) {
+        PreviewFrame().Height((tier == 0) ? 260.0 : 162.0);
+    }
+
     const GridLength starLen{ 1.0, GridUnitType::Star };
     const GridLength zeroLen{ 0.0, GridUnitType::Pixel };
     const GridLength autoLen{ 1.0, GridUnitType::Auto };
+
+    // Miniature Windows UI Live Preview: stack desktop icon pane & inner 2x2 window panes to 1-col whenever < 680dp
+    if (tier < 2) {
+        if (ColWinUiMockRight()) {
+            ColWinUiMockRight().Width(zeroLen);
+            GridWinUiMockup().ColumnSpacing(0);
+            Grid::SetRow(MockDesktopIconsPanel(), 1);
+            Grid::SetColumn(MockDesktopIconsPanel(), 0);
+        }
+        if (ColWinUiMockInnerRight()) {
+            ColWinUiMockInnerRight().Width(zeroLen);
+            GridWinUiMockInner().ColumnSpacing(0);
+            Grid::SetRow(MockMenuPopup(), 0);  Grid::SetColumn(MockMenuPopup(), 0);
+            Grid::SetRow(MockToolWindow(), 1); Grid::SetColumn(MockToolWindow(), 0);
+            Grid::SetRow(MockSysUiPane(), 2);  Grid::SetColumn(MockSysUiPane(), 0);
+            Grid::SetRow(MockMessageBox(), 3); Grid::SetColumn(MockMessageBox(), 0);
+        }
+        if (MockDesktopSurface()) MockDesktopSurface().Padding((tier == 0) ? Thickness{ 10, 10, 10, 10 } : Thickness{ 12, 12, 12, 12 });
+        if (GridWinUiMockInner()) GridWinUiMockInner().Padding((tier == 0) ? Thickness{ 8, 8, 8, 8 } : Thickness{ 10, 10, 10, 10 });
+    } else {
+        if (ColWinUiMockRight()) {
+            ColWinUiMockRight().Width(starLen);
+            GridWinUiMockup().ColumnSpacing(14);
+            Grid::SetRow(MockDesktopIconsPanel(), 0);
+            Grid::SetColumn(MockDesktopIconsPanel(), 1);
+        }
+        if (ColWinUiMockInnerRight()) {
+            ColWinUiMockInnerRight().Width(starLen);
+            GridWinUiMockInner().ColumnSpacing(10);
+            Grid::SetRow(MockMenuPopup(), 0);  Grid::SetColumn(MockMenuPopup(), 0);
+            Grid::SetRow(MockToolWindow(), 0); Grid::SetColumn(MockToolWindow(), 1);
+            Grid::SetRow(MockSysUiPane(), 1);  Grid::SetColumn(MockSysUiPane(), 0);
+            Grid::SetRow(MockMessageBox(), 1); Grid::SetColumn(MockMessageBox(), 1);
+        }
+        if (MockDesktopSurface()) MockDesktopSurface().Padding({ 14, 14, 14, 14 });
+        if (GridWinUiMockInner()) GridWinUiMockInner().Padding({ 10, 10, 10, 10 });
+    }
 
     // 1. Hero status shortcut button, preview header metadata, Updates channel row & General StopAll button
     if (tier == 0) {
@@ -535,15 +820,18 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         GridUpdChannelRow().ColumnSpacing(0);
         Grid::SetRow(ComboUpdateChannel(), 1);
         Grid::SetColumn(ComboUpdateChannel(), 0);
+        ComboUpdateChannel().MinWidth(0.0);
+
+        if (ColUpdHomepageRight() && BtnOpenHomepage()) {
+            ColUpdHomepageRight().Width(zeroLen);
+            GridUpdHomepageRow().ColumnSpacing(0);
+            Grid::SetRow(BtnOpenHomepage(), 1);
+            Grid::SetColumn(BtnOpenHomepage(), 0);
+        }
 
         ColAboutRight().Width(zeroLen);
         Grid::SetRow(BtnStopAll(), 1);
         Grid::SetColumn(BtnStopAll(), 0);
-
-        ColWinUiMockRight().Width(zeroLen);
-        GridWinUiMockup().ColumnSpacing(0);
-        Grid::SetRow(MockDesktopIconsPanel(), 1);
-        Grid::SetColumn(MockDesktopIconsPanel(), 0);
 
         ColFontSubRulesHdrRight().Width(zeroLen);
         GridFontSubRulesHdr().ColumnSpacing(0);
@@ -561,7 +849,10 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             if (inner) { inner.Padding({ 5, 6, 5, 8 }); inner.ColumnSpacing(4); }
         }
         for (auto const& lbl : { LblFontSubTabRules(), LblFontSubTabWinUi(), LblFontSubTabCommon() }) {
-            if (lbl) lbl.FontSize(11.0);
+            if (lbl) { lbl.FontSize(11.0); lbl.MaxLines(3); }
+        }
+        for (auto const& lbl : { LblMacInputTabChars(), LblMacInputTabSubword() }) {
+            if (lbl) { lbl.FontSize(11.5); lbl.MaxLines(3); }
         }
 
         if (ColMacCharsTriggerRight()) {
@@ -569,6 +860,13 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             GridMacCharsTriggerRow().ColumnSpacing(0);
             Grid::SetRow(BadgeMacCharsKbDetect(), 1);
             Grid::SetColumn(BadgeMacCharsKbDetect(), 0);
+        }
+        if (ColMacGoogleDocsSizeLeft() && ColMacGoogleDocsSizeRight()) {
+            ColMacGoogleDocsSizeLeft().Width(starLen);
+            ColMacGoogleDocsSizeRight().Width(zeroLen);
+            GridMacGoogleDocsSizeRow().ColumnSpacing(0);
+            Grid::SetRow(ComboMacGoogleDocsPngSize(), 1);
+            Grid::SetColumn(ComboMacGoogleDocsPngSize(), 0);
         }
         if (ColMacShortcutBtns()) {
             ColMacShortcutBtns().Width(zeroLen);
@@ -588,6 +886,12 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(BtnMacInputSaveApply(), 1);
             Grid::SetColumn(BtnMacInputSaveApply(), 0);
         }
+        if (ColDiagDetailHdrRight() && PanelDiagDetailHdrBtns()) {
+            ColDiagDetailHdrRight().Width(zeroLen);
+            GridDiagDetailHdr().ColumnSpacing(0);
+            Grid::SetRow(PanelDiagDetailHdrBtns(), 1);
+            Grid::SetColumn(PanelDiagDetailHdrBtns(), 0);
+        }
         if (GridMacInputChromeTabs()) GridMacInputChromeTabs().Margin({ 4, 6, 4, 0 });
         if (MacInputConnectedPageFrame()) MacInputConnectedPageFrame().Padding({ 12, 14, 12, 14 });
     } else {
@@ -603,15 +907,18 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         GridUpdChannelRow().ColumnSpacing(16);
         Grid::SetRow(ComboUpdateChannel(), 0);
         Grid::SetColumn(ComboUpdateChannel(), 1);
+        ComboUpdateChannel().MinWidth((tier >= 3) ? 180.0 : 220.0);
+
+        if (ColUpdHomepageRight() && BtnOpenHomepage()) {
+            ColUpdHomepageRight().Width(autoLen);
+            GridUpdHomepageRow().ColumnSpacing(16);
+            Grid::SetRow(BtnOpenHomepage(), 0);
+            Grid::SetColumn(BtnOpenHomepage(), 1);
+        }
 
         ColAboutRight().Width(autoLen);
         Grid::SetRow(BtnStopAll(), 0);
         Grid::SetColumn(BtnStopAll(), 1);
-
-        ColWinUiMockRight().Width(starLen);
-        GridWinUiMockup().ColumnSpacing(14);
-        Grid::SetRow(MockDesktopIconsPanel(), 0);
-        Grid::SetColumn(MockDesktopIconsPanel(), 1);
 
         ColFontSubRulesHdrRight().Width(autoLen);
         GridFontSubRulesHdr().ColumnSpacing(12);
@@ -629,7 +936,10 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             if (inner) { inner.Padding({ 10, 7, 10, 9 }); inner.ColumnSpacing(7); }
         }
         for (auto const& lbl : { LblFontSubTabRules(), LblFontSubTabWinUi(), LblFontSubTabCommon() }) {
-            if (lbl) lbl.FontSize(12.5);
+            if (lbl) { lbl.FontSize(12.5); lbl.MaxLines(2); }
+        }
+        for (auto const& lbl : { LblMacInputTabChars(), LblMacInputTabSubword() }) {
+            if (lbl) { lbl.FontSize(12.5); lbl.MaxLines(2); }
         }
 
         if (ColMacCharsTriggerRight()) {
@@ -637,6 +947,13 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             GridMacCharsTriggerRow().ColumnSpacing(14);
             Grid::SetRow(BadgeMacCharsKbDetect(), 0);
             Grid::SetColumn(BadgeMacCharsKbDetect(), 1);
+        }
+        if (ColMacGoogleDocsSizeLeft() && ColMacGoogleDocsSizeRight()) {
+            ColMacGoogleDocsSizeLeft().Width(autoLen);
+            ColMacGoogleDocsSizeRight().Width(starLen);
+            GridMacGoogleDocsSizeRow().ColumnSpacing(10);
+            Grid::SetRow(ComboMacGoogleDocsPngSize(), 0);
+            Grid::SetColumn(ComboMacGoogleDocsPngSize(), 1);
         }
         if (ColMacShortcutBtns()) {
             ColMacShortcutBtns().Width(autoLen);
@@ -656,15 +973,82 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(BtnMacInputSaveApply(), 0);
             Grid::SetColumn(BtnMacInputSaveApply(), 1);
         }
+        if (ColDiagDetailHdrRight() && PanelDiagDetailHdrBtns()) {
+            ColDiagDetailHdrRight().Width(autoLen);
+            GridDiagDetailHdr().ColumnSpacing(8);
+            Grid::SetRow(PanelDiagDetailHdrBtns(), 0);
+            Grid::SetColumn(PanelDiagDetailHdrBtns(), 1);
+        }
         if (GridMacInputChromeTabs()) GridMacInputChromeTabs().Margin({ 8, 8, 8, 0 });
         if (MacInputConnectedPageFrame()) MacInputConnectedPageFrame().Padding({ 18, 16, 18, 18 });
     }
 
-    ApplyFontSubInputRowsResponsiveLayout(tier == 0);
+    // Stack persistent font picker action buttons when compact OR when cards are displayed side-by-side in 2/3-col wide grids
+    ApplyFontSubInputRowsResponsiveLayout(tier == 0 || tier >= 3);
+    ApplyWinUiCardsGridLayout(tier >= 3);
 
-    // 2. Rendering 6 ComboBoxes (2x3 vs 1x6)
+    // Wide-screen multi-column card grids (tier >= 3: >= 1040dp)
+    if (ColCommonCol1() && ColCommonCol2() && GridCommonStyleCards()) {
+        if (tier >= 3) {
+            ColCommonCol1().Width(starLen);
+            ColCommonCol2().Width(starLen);
+            GridCommonStyleCards().ColumnSpacing(12);
+            Grid::SetRow(CardCommonSans(),  0); Grid::SetColumn(CardCommonSans(),  0);
+            Grid::SetRow(CardCommonSerif(), 0); Grid::SetColumn(CardCommonSerif(), 1);
+            Grid::SetRow(CardCommonMono(),  0); Grid::SetColumn(CardCommonMono(),  2);
+        } else {
+            ColCommonCol1().Width(zeroLen);
+            ColCommonCol2().Width(zeroLen);
+            GridCommonStyleCards().ColumnSpacing(0);
+            Grid::SetRow(CardCommonSans(),  0); Grid::SetColumn(CardCommonSans(),  0);
+            Grid::SetRow(CardCommonSerif(), 1); Grid::SetColumn(CardCommonSerif(), 0);
+            Grid::SetRow(CardCommonMono(),  2); Grid::SetColumn(CardCommonMono(),  0);
+        }
+    }
+    if (ColMacIdeRight() && GridMacIdeCards()) {
+        if (tier >= 3) {
+            ColMacIdeRight().Width(starLen);
+            GridMacIdeCards().ColumnSpacing(14);
+            Grid::SetRow(CardMacSubwordVsCode(),    0); Grid::SetColumn(CardMacSubwordVsCode(),    0);
+            Grid::SetRow(CardMacSubwordJetBrains(), 0); Grid::SetColumn(CardMacSubwordJetBrains(), 1);
+        } else {
+            ColMacIdeRight().Width(zeroLen);
+            GridMacIdeCards().ColumnSpacing(0);
+            Grid::SetRow(CardMacSubwordVsCode(),    0); Grid::SetColumn(CardMacSubwordVsCode(),    0);
+            Grid::SetRow(CardMacSubwordJetBrains(), 1); Grid::SetColumn(CardMacSubwordJetBrains(), 0);
+        }
+    }
+    if (ColUpdBottomRight() && GridUpdBottomCards()) {
+        if (tier >= 3) {
+            ColUpdBottomRight().Width(starLen);
+            GridUpdBottomCards().ColumnSpacing(14);
+            Grid::SetRow(CardUpdChannel(),  0); Grid::SetColumn(CardUpdChannel(),  0);
+            Grid::SetRow(CardUpdHomepage(), 0); Grid::SetColumn(CardUpdHomepage(), 1);
+        } else {
+            ColUpdBottomRight().Width(zeroLen);
+            GridUpdBottomCards().ColumnSpacing(0);
+            Grid::SetRow(CardUpdChannel(),  0); Grid::SetColumn(CardUpdChannel(),  0);
+            Grid::SetRow(CardUpdHomepage(), 1); Grid::SetColumn(CardUpdHomepage(), 0);
+        }
+    }
+    if (ColGenTopRight() && GridGenTopCards()) {
+        if (tier >= 3) {
+            ColGenTopRight().Width(starLen);
+            GridGenTopCards().ColumnSpacing(14);
+            Grid::SetRow(CardGenAppearance(), 0); Grid::SetColumn(CardGenAppearance(), 0);
+            Grid::SetRow(CardGenAbout(),      0); Grid::SetColumn(CardGenAbout(),      1);
+        } else {
+            ColGenTopRight().Width(zeroLen);
+            GridGenTopCards().ColumnSpacing(0);
+            Grid::SetRow(CardGenAppearance(), 0); Grid::SetColumn(CardGenAppearance(), 0);
+            Grid::SetRow(CardGenAbout(),      1); Grid::SetColumn(CardGenAbout(),      0);
+        }
+    }
+
+    // 2. Rendering 6 ComboBoxes (1x6 compact -> 2x3 standard -> 3x2 wide)
     if (tier == 0) {
         ColRendRight().Width(zeroLen);
+        if (ColRendThird()) ColRendThird().Width(zeroLen);
         GridRenderingOptions().ColumnSpacing(0);
         Grid::SetRow(FieldPreset(), 0);        Grid::SetColumn(FieldPreset(), 0);
         Grid::SetRow(FieldPixelMode(), 1);     Grid::SetColumn(FieldPixelMode(), 0);
@@ -672,8 +1056,19 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetRow(FieldSubpixel(), 3);      Grid::SetColumn(FieldSubpixel(), 0);
         Grid::SetRow(FieldLcdFilter(), 4);     Grid::SetColumn(FieldLcdFilter(), 0);
         Grid::SetRow(FieldChromiumBoost(), 5); Grid::SetColumn(FieldChromiumBoost(), 0);
+    } else if (tier >= 3 && ColRendThird()) {
+        ColRendRight().Width(starLen);
+        ColRendThird().Width(starLen);
+        GridRenderingOptions().ColumnSpacing(18);
+        Grid::SetRow(FieldPreset(), 0);        Grid::SetColumn(FieldPreset(), 0);
+        Grid::SetRow(FieldPixelMode(), 0);     Grid::SetColumn(FieldPixelMode(), 1);
+        Grid::SetRow(FieldHinting(), 0);       Grid::SetColumn(FieldHinting(), 2);
+        Grid::SetRow(FieldSubpixel(), 1);      Grid::SetColumn(FieldSubpixel(), 0);
+        Grid::SetRow(FieldLcdFilter(), 1);     Grid::SetColumn(FieldLcdFilter(), 1);
+        Grid::SetRow(FieldChromiumBoost(), 1); Grid::SetColumn(FieldChromiumBoost(), 2);
     } else {
         ColRendRight().Width(starLen);
+        if (ColRendThird()) ColRendThird().Width(zeroLen);
         GridRenderingOptions().ColumnSpacing(20);
         Grid::SetRow(FieldPreset(), 0);        Grid::SetColumn(FieldPreset(), 0);
         Grid::SetRow(FieldPixelMode(), 0);     Grid::SetColumn(FieldPixelMode(), 1);
@@ -683,16 +1078,29 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetRow(FieldChromiumBoost(), 2); Grid::SetColumn(FieldChromiumBoost(), 1);
     }
 
-    // 3. Optical Fine-Tuning 4 Cards (2x2 when >= 680dp, 1x4 below 680dp for generous description readability)
+    // 3. Optical Fine-Tuning 4 Cards (1x4 below 680dp -> 2x2 standard/wide -> 4x1 ultrawide >= 1360dp)
     if (tier < 2) {
         ColTuningRight().Width(zeroLen);
+        if (ColTuningCol2()) ColTuningCol2().Width(zeroLen);
+        if (ColTuningCol3()) ColTuningCol3().Width(zeroLen);
         GridTuningSliders().ColumnSpacing(0);
         Grid::SetRow(CardTuningStem(), 0);         Grid::SetColumn(CardTuningStem(), 0);
         Grid::SetRow(CardTuningGamma(), 1);        Grid::SetColumn(CardTuningGamma(), 0);
         Grid::SetRow(CardTuningContrast(), 2);     Grid::SetColumn(CardTuningContrast(), 0);
         Grid::SetRow(CardTuningDarkContrast(), 3); Grid::SetColumn(CardTuningDarkContrast(), 0);
+    } else if (tier >= 4 && ColTuningCol2() && ColTuningCol3()) {
+        ColTuningRight().Width(starLen);
+        ColTuningCol2().Width(starLen);
+        ColTuningCol3().Width(starLen);
+        GridTuningSliders().ColumnSpacing(12);
+        Grid::SetRow(CardTuningStem(), 0);         Grid::SetColumn(CardTuningStem(), 0);
+        Grid::SetRow(CardTuningGamma(), 0);        Grid::SetColumn(CardTuningGamma(), 1);
+        Grid::SetRow(CardTuningContrast(), 0);     Grid::SetColumn(CardTuningContrast(), 2);
+        Grid::SetRow(CardTuningDarkContrast(), 0); Grid::SetColumn(CardTuningDarkContrast(), 3);
     } else {
         ColTuningRight().Width(starLen);
+        if (ColTuningCol2()) ColTuningCol2().Width(zeroLen);
+        if (ColTuningCol3()) ColTuningCol3().Width(zeroLen);
         GridTuningSliders().ColumnSpacing(14);
         Grid::SetRow(CardTuningStem(), 0);         Grid::SetColumn(CardTuningStem(), 0);
         Grid::SetRow(CardTuningGamma(), 0);        Grid::SetColumn(CardTuningGamma(), 1);
@@ -1089,15 +1497,21 @@ void MainWindow::RefreshLocalization() {
     m_syncingUi = true;
 
     Title(W2H(BuildMainWindowTitle()));
-    TitleBarAppName().Text(W2H(i18n::Tr("app.toast.brand")));
-    const std::wstring verPill = kAppIsBetaBuild
-        ? i18n::TrFmt("gui.banner.version_beta", kAppVersionW)
-        : i18n::TrFmt("gui.banner.version", kAppVersionW);
-    TitleVersionText().Text(W2H(verPill));
+    const std::wstring brandName = i18n::Tr("app.toast.brand");
+    TitleBarAppName().Text(W2H(brandName));
+    ToolTipService::SetToolTip(TitleBarBrandIcon(), box_value(W2H(brandName)));
+    ToolTipService::SetToolTip(TitleBarAppName(),   box_value(W2H(brandName)));
+    if (LblTitleRebootPill()) LblTitleRebootPill().Text(W2H(i18n::Tr("gui.reboot.title_badge")));
+    if (BtnTitleRebootPill()) {
+        const std::wstring rTip = i18n::Tr("gui.reboot.badge_tip");
+        ToolTipService::SetToolTip(BtnTitleRebootPill(), box_value(W2H(rTip)));
+        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(BtnTitleRebootPill(), W2H(rTip));
+    }
 
     // Nav items
     NavItemRendering().Content(box_value(W2H(i18n::Tr("gui.nav.rendering"))));
-    NavItemFontSub().Content  (box_value(W2H(i18n::Tr("gui.nav.fontsub"))));
+    if (LblNavFontSub())       LblNavFontSub().Text(W2H(i18n::Tr("gui.nav.fontsub")));
+    if (LblNavFontSubReboot()) LblNavFontSubReboot().Text(W2H(i18n::Tr("gui.reboot.nav_pill")));
     if (LblNavMacInput())    LblNavMacInput().Text(W2H(i18n::Tr("gui.nav.macinput")));
     if (LblNavMacInputExp()) LblNavMacInputExp().Text(W2H(i18n::Tr("gui.nav.macinput.exp_short")));
     ToolTipService::SetToolTip(NavItemMacInput(), box_value(W2H(i18n::Tr("gui.nav.macinput.tip"))));
@@ -1107,6 +1521,7 @@ void MainWindow::RefreshLocalization() {
     NavItemDiag().Content     (box_value(W2H(i18n::Tr("gui.nav.diag"))));
     NavItemUpdates().Content  (box_value(W2H(i18n::Tr("gui.nav.updates"))));
     NavItemGeneral().Content  (box_value(W2H(i18n::Tr("gui.nav.general"))));
+    UpdateNavPaneFooterAndBadges();
 
     // Page 1 labels
     LblPreviewHeading().Text  (W2H(i18n::Tr("gui.sec.preview")));
@@ -1213,6 +1628,9 @@ void MainWindow::RefreshLocalization() {
     LblFontSubTabRules().Text     (W2H(i18n::Tr("gui.fontsub.tab.rules")));
     LblFontSubTabWinUi().Text     (W2H(i18n::Tr("gui.fontsub.tab.winui")));
     LblFontSubTabCommon().Text    (W2H(i18n::Tr("gui.fontsub.tab.common")));
+    ToolTipService::SetToolTip(BtnFontSubTabRules(),  box_value(W2H(i18n::Tr("gui.fontsub.tab.rules"))));
+    ToolTipService::SetToolTip(BtnFontSubTabWinUi(),  box_value(W2H(i18n::Tr("gui.fontsub.tab.winui"))));
+    ToolTipService::SetToolTip(BtnFontSubTabCommon(), box_value(W2H(i18n::Tr("gui.fontsub.tab.common"))));
     ToolTipService::SetToolTip(ChkRulesFontEnable(),   box_value(W2H(i18n::Tr("gui.fontsub.rules.enable"))));
     ToolTipService::SetToolTip(ChkWinUiFontEnable(),   box_value(W2H(i18n::Tr("gui.fontsub.winui.enable"))));
     ToolTipService::SetToolTip(ChkCommonStyleEnable(), box_value(W2H(i18n::Tr("gui.fontsub.common.enable"))));
@@ -1330,6 +1748,8 @@ void MainWindow::RefreshLocalization() {
     LblMacInputSafetyDesc().Text (W2H(i18n::Tr("gui.macinput.safety_desc")));
     LblMacInputTabChars().Text   (W2H(i18n::Tr("gui.macinput.tab.chars")));
     LblMacInputTabSubword().Text (W2H(i18n::Tr("gui.macinput.tab.subword")));
+    ToolTipService::SetToolTip(BtnMacInputTabChars(),   box_value(W2H(i18n::Tr("gui.macinput.tab.chars"))));
+    ToolTipService::SetToolTip(BtnMacInputTabSubword(), box_value(W2H(i18n::Tr("gui.macinput.tab.subword"))));
     ToolTipService::SetToolTip(ChkMacCharsEnable(),   box_value(W2H(i18n::Tr("gui.macinput.tab.chars"))));
     ToolTipService::SetToolTip(ChkMacSubwordEnable(), box_value(W2H(i18n::Tr("gui.macinput.tab.subword"))));
     winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(ChkMacCharsEnable(),   W2H(i18n::Tr("gui.macinput.tab.chars")));
@@ -1476,6 +1896,9 @@ void MainWindow::RefreshLocalization() {
     // Page 4 Updates labels
     LblUpdChannelHdr().Text(W2H(i18n::Tr("gui.lbl.update_channel")));
     LblUpdChannelDesc().Text(W2H(i18n::Tr("gui.upd.channel_desc")));
+    if (LblUpdHomepageHdr())  LblUpdHomepageHdr().Text(W2H(i18n::Tr("gui.upd.homepage_hdr")));
+    if (LblUpdHomepageDesc()) LblUpdHomepageDesc().Text(W2H(i18n::Tr("gui.upd.homepage_desc")));
+    if (BtnOpenHomepage())    SetButtonLabel(BtnOpenHomepage(), i18n::Tr("gui.upd.btn_homepage"));
     SetButtonLabel(BtnUpgradeNow(),      i18n::Tr("gui.upd.btn_upgrade"));
     SetButtonLabel(BtnRecheckUpdates(),  i18n::Tr("gui.upd.btn_recheck"));
     SetButtonLabel(BtnOpenReleasePage(), i18n::Tr("gui.upd.btn_release"));
@@ -1609,20 +2032,8 @@ void MainWindow::SyncControlsFromEditingConfig() {
     ComboLang().SelectedIndex(langSel);
     ComboTheme().SelectedIndex(ThemeKeyToComboIndex(gen.uiTheme));
 
-    // Dynamic Toggle button text in TitleBar right next to the live status pill
-    // Strictly disabled while an ON/OFF transition is in flight across UI/Tray/CLI!
-    TrayVisualState st = QueryVisualState();
-    const bool toggleBusy = IsToggleOpInFlight();
-    if (toggleBusy) {
-        const int tgt = GetToggleTargetState();
-        SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr(tgt < 0 ? "gui.btn.turning_off" : "gui.btn.turning_on"));
-        BtnToggleActive().IsEnabled(false);
-    } else {
-        if (st == kVisualActive)        SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.turn_off"));
-        else if (st == kVisualInactive) SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.turn_on"));
-        else                            SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.start_on"));
-        BtnToggleActive().IsEnabled(true);
-    }
+    // Intuitive iOS/Android toggle switch in TitleBar
+    RefreshTitleBarToggleSwitch();
     ScheduleTitleBarPassthroughUpdate();
 
     // Preview metadata pill
@@ -1697,7 +2108,7 @@ void MainWindow::RefreshHeroAndBadges() {
     HeroStatusTitle().Text(W2H(hdr));
     HeroStatusSub().Text(W2H(sub));
 
-    // Titlebar Administrator Privilege Pill (Admin vs Standard)
+    // Titlebar Icon-Only Administrator Privilege Indicator (tooltip explains full privilege status)
     {
         const bool isAdmin = IsCurrentProcessElevated();
         ToneBrushes privTb = GetToneBrushes(isAdmin ? L"Blue" : L"Amber", dark);
@@ -1705,31 +2116,13 @@ void MainWindow::RefreshHeroAndBadges() {
         TitlePrivPill().BorderBrush(privTb.border);
         TitlePrivIcon().Glyph(isAdmin ? L"\uEA18" : L"\uE7BA");
         TitlePrivIcon().Foreground(privTb.title);
-        TitlePrivText().Foreground(privTb.title);
-        TitlePrivText().Text(W2H(i18n::Tr(isAdmin ? "gui.priv.admin_badge" : "gui.priv.user_badge")));
-        ToolTipService::SetToolTip(TitlePrivPill(), box_value(W2H(i18n::Tr(isAdmin ? "gui.priv.admin_tip" : "gui.priv.user_tip"))));
+        const std::wstring privTip = i18n::Tr(isAdmin ? "gui.priv.admin_tip" : "gui.priv.user_tip");
+        ToolTipService::SetToolTip(TitlePrivPill(), box_value(W2H(privTip)));
+        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(TitlePrivPill(), W2H(privTip));
     }
 
-    const bool toggleBusy = IsToggleOpInFlight();
-    ToneBrushes statusTb = toggleBusy ? GetToneBrushes(L"Blue", dark) : tb;
-    TitleStatusPill().Background(statusTb.bg);
-    TitleStatusPill().BorderBrush(statusTb.border);
-    TitleStatusDot().Fill(statusTb.dot);
-    TitleStatusText().Foreground(statusTb.title);
-    TitleStatusText().Text(W2H(toggleBusy              ? i18n::Tr("gui.status.switching_short")
-                             : (st == kVisualActive    ? i18n::Tr("gui.status.active_short")
-                             : (st == kVisualInactive  ? i18n::Tr("gui.status.paused_short")
-                                                       : i18n::Tr("gui.status.stopped_short")))));
-    if (toggleBusy) {
-        const int tgt = GetToggleTargetState();
-        SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr(tgt < 0 ? "gui.btn.turning_off" : "gui.btn.turning_on"));
-        BtnToggleActive().IsEnabled(false);
-    } else {
-        if (st == kVisualActive)        SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.turn_off"));
-        else if (st == kVisualInactive) SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.turn_on"));
-        else                            SetTitleBarButtonLabel(BtnToggleActive(), i18n::Tr("gui.btn.start_on"));
-        BtnToggleActive().IsEnabled(true);
-    }
+    RefreshTitleBarToggleSwitch();
+    UpdateFontSubRebootBanner();
     ScheduleTitleBarPassthroughUpdate();
 
     // Official install status line
@@ -2847,6 +3240,10 @@ void MainWindow::OnOpenReleasePageClick(IInspectable const&, RoutedEventArgs con
     }
 }
 
+void MainWindow::OnOpenHomepageClick(IInspectable const&, RoutedEventArgs const&) {
+    ShellExecuteW(nullptr, L"open", L"https://sky923.github.io/saeot/", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 // ============================================================================
 // PAGE 5: General, Appearance & User Terms
 // ============================================================================
@@ -3483,6 +3880,21 @@ void MainWindow::ApplyFontSubInputRowsResponsiveLayout(bool stacked) {
     if (m_winUiCardsBuilt) {
         for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
             applyRow(m_winUiCards[i].inputGrid, m_winUiCards[i].actionsCol, m_winUiCards[i].actionsPanel);
+            if (m_winUiCards[i].headerGrid && m_winUiCards[i].headerBadgeCol && m_winUiCards[i].sizeBadge) {
+                if (stacked) {
+                    m_winUiCards[i].headerBadgeCol.Width(zeroLen);
+                    m_winUiCards[i].headerGrid.ColumnSpacing(0);
+                    Grid::SetRow(m_winUiCards[i].sizeBadge, 1);
+                    Grid::SetColumn(m_winUiCards[i].sizeBadge, 0);
+                    m_winUiCards[i].sizeBadge.HorizontalAlignment(HorizontalAlignment::Left);
+                } else {
+                    m_winUiCards[i].headerBadgeCol.Width(autoLen);
+                    m_winUiCards[i].headerGrid.ColumnSpacing(10);
+                    Grid::SetRow(m_winUiCards[i].sizeBadge, 0);
+                    Grid::SetColumn(m_winUiCards[i].sizeBadge, 1);
+                    m_winUiCards[i].sizeBadge.HorizontalAlignment(HorizontalAlignment::Right);
+                }
+            }
         }
     }
     applyRow(GridCommonSansInput(),  ColCommonSansActions(),  PanelCommonSansActions());
@@ -3747,13 +4159,18 @@ void MainWindow::InitializeWinUiFontCards() {
         StackPanel sp;
         sp.Spacing(8);
 
-        // Header row: Component Title/Subtitle on left + Current Font Size badge on right
+        // Header row: Component Title/Subtitle on left + Current Font Size badge (stacks to row 1 when narrow)
         Grid headerGrid;
         headerGrid.ColumnSpacing(10);
+        headerGrid.RowSpacing(6);
         ColumnDefinition hc0; hc0.Width(GridLength{ 1.0, GridUnitType::Star });
         ColumnDefinition hc1; hc1.Width(GridLength{ 1.0, GridUnitType::Auto });
         headerGrid.ColumnDefinitions().Append(hc0);
         headerGrid.ColumnDefinitions().Append(hc1);
+        RowDefinition hr0; hr0.Height(GridLength{ 1.0, GridUnitType::Auto });
+        RowDefinition hr1; hr1.Height(GridLength{ 1.0, GridUnitType::Auto });
+        headerGrid.RowDefinitions().Append(hr0);
+        headerGrid.RowDefinitions().Append(hr1);
 
         StackPanel titleStack;
         titleStack.Spacing(2);
@@ -3766,6 +4183,7 @@ void MainWindow::InitializeWinUiFontCards() {
         subTb.TextWrapping(TextWrapping::Wrap);
         titleStack.Children().Append(titleTb);
         titleStack.Children().Append(subTb);
+        Grid::SetRow(titleStack, 0);
         Grid::SetColumn(titleStack, 0);
         headerGrid.Children().Append(titleStack);
 
@@ -3777,7 +4195,9 @@ void MainWindow::InitializeWinUiFontCards() {
         TextBlock sizeBadgeTb;
         sizeBadgeTb.FontSize(11.5);
         sizeBadgeTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        sizeBadgeTb.TextTrimming(TextTrimming::CharacterEllipsis);
         sizeBadge.Child(sizeBadgeTb);
+        Grid::SetRow(sizeBadge, 0);
         Grid::SetColumn(sizeBadge, 1);
         headerGrid.Children().Append(sizeBadge);
         sp.Children().Append(headerGrid);
@@ -3846,7 +4266,7 @@ void MainWindow::InitializeWinUiFontCards() {
         sizeLabel.VerticalAlignment(VerticalAlignment::Center);
 
         ComboBox sizeCombo;
-        sizeCombo.MinWidth(175);
+        sizeCombo.MinWidth(136);
         sizeCombo.VerticalAlignment(VerticalAlignment::Center);
         RegisterManagedComboBox(sizeCombo);
 
@@ -3900,6 +4320,8 @@ void MainWindow::InitializeWinUiFontCards() {
         PanelWinUiComponentList().Children().Append(card);
 
         ui.card           = card;
+        ui.headerGrid     = headerGrid;
+        ui.headerBadgeCol = hc1;
         ui.title          = titleTb;
         ui.sub            = subTb;
         ui.sizeBadge      = sizeBadge;
@@ -3942,7 +4364,8 @@ void MainWindow::InitializeWinUiFontCards() {
 
     m_winUiCardsBuilt = true;
     PopulateWinUiSizeComboItems();
-    ApplyFontSubInputRowsResponsiveLayout(m_lastCompactTier == 0);
+    ApplyWinUiCardsGridLayout(m_lastCompactTier >= 3);
+    ApplyFontSubInputRowsResponsiveLayout(m_lastCompactTier == 0 || m_lastCompactTier >= 3);
 }
 
 void MainWindow::PopulateWinUiSizeComboItems() {
@@ -4116,6 +4539,7 @@ void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
             badge.BorderBrush(bBdr);
             badgeLbl.Foreground(bFg);
             badgeLbl.Text(W2H(badgeText));
+            ToolTipService::SetToolTip(badge, box_value(W2H(badgeText)));
         }
     };
 
@@ -4336,7 +4760,6 @@ void MainWindow::SyncFontSubFromBackend(bool forceResetDraft) {
 }
 
 void MainWindow::UpdateFontSubRebootBanner() {
-    if (!BannerFontSubReboot() || !LblFontSubRebootTitle() || !LblFontSubRebootDesc()) return;
     std::wstring summary;
     bool restored = false;
     bool pending = !(GetLaunchConfig().standalonePreview && GetLaunchConfig().demoShowcase) &&
@@ -4346,12 +4769,51 @@ void MainWindow::UpdateFontSubRebootBanner() {
         restored = false;
         summary = L"WindowMetrics (Caption, Menu, Status, Icon) · FontSubstitutes (MS Shell Dlg, MS Shell Dlg 2, Segoe UI)";
     }
+    m_fontSubRebootPending = pending;
+
+    const ToneBrushes amberTb = GetToneBrushes(L"Amber", Backend().uiDarkMode);
+
+    // 1. Titlebar Reboot Required pill (clickable -> jumps straight to Font Substitution tab)
+    if (BtnTitleRebootPill() && BorderTitleRebootPill()) {
+        BorderTitleRebootPill().Background(amberTb.bg);
+        BorderTitleRebootPill().BorderBrush(amberTb.border);
+        if (IconTitleRebootPill()) IconTitleRebootPill().Foreground(amberTb.dot);
+        if (LblTitleRebootPill()) {
+            LblTitleRebootPill().Foreground(amberTb.title);
+            LblTitleRebootPill().Text(W2H(i18n::Tr("gui.reboot.title_badge")));
+        }
+        const std::wstring tip = i18n::Tr("gui.reboot.badge_tip");
+        ToolTipService::SetToolTip(BtnTitleRebootPill(), box_value(W2H(tip)));
+        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(BtnTitleRebootPill(), W2H(tip));
+        BtnTitleRebootPill().Visibility(pending ? Visibility::Visible : Visibility::Collapsed);
+    }
+
+    // 2. Left Navigation "Font Replacement" tab pill + compact InfoBadge + tooltip
+    if (BadgeNavFontSubReboot()) {
+        BadgeNavFontSubReboot().Background(amberTb.bg);
+        BadgeNavFontSubReboot().BorderBrush(amberTb.border);
+        if (LblNavFontSubReboot()) {
+            LblNavFontSubReboot().Foreground(amberTb.title);
+            LblNavFontSubReboot().Text(W2H(i18n::Tr("gui.reboot.nav_pill")));
+        }
+    }
+    if (NavItemFontSub()) {
+        const std::wstring navTip = pending
+            ? (i18n::Tr("gui.nav.fontsub") + L" — " + i18n::Tr("gui.reboot.title_badge"))
+            : i18n::Tr("gui.nav.fontsub");
+        ToolTipService::SetToolTip(NavItemFontSub(), box_value(W2H(navTip)));
+        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(NavItemFontSub(), W2H(navTip));
+    }
+    UpdateNavPaneFooterAndBadges();
+    ScheduleTitleBarPassthroughUpdate();
+
+    // 3. In-page Font Substitution Reboot Pending Alert Banner
+    if (!BannerFontSubReboot() || !LblFontSubRebootTitle() || !LblFontSubRebootDesc()) return;
     if (!pending) {
         BannerFontSubReboot().Visibility(Visibility::Collapsed);
         return;
     }
 
-    const ToneBrushes amberTb = GetToneBrushes(L"Amber", Backend().uiDarkMode);
     BannerFontSubReboot().Background(amberTb.bg);
     BannerFontSubReboot().BorderBrush(amberTb.border);
     LblFontSubRebootTitle().Foreground(amberTb.title);

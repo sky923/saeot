@@ -66,6 +66,8 @@ struct MainWindow : MainWindowT<MainWindow> {
 
     void OnToggleActiveClick(winrt::Windows::Foundation::IInspectable const&,
                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnTitleRebootPillClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnApplyClick(winrt::Windows::Foundation::IInspectable const&,
                       winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnResetClick(winrt::Windows::Foundation::IInspectable const&,
@@ -216,6 +218,8 @@ struct MainWindow : MainWindowT<MainWindow> {
                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnOpenReleasePageClick(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnOpenHomepageClick(winrt::Windows::Foundation::IInspectable const&,
+                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     // General & Terms Page events
     void OnLangChanged(winrt::Windows::Foundation::IInspectable const&,
@@ -232,6 +236,10 @@ struct MainWindow : MainWindowT<MainWindow> {
 private:
     HWND GetHwnd() const noexcept;
     void ConfigureWindowChrome();
+    void UpdateTitleBarResponsiveLayout(double winW);
+    void RefreshTitleBarToggleSwitch();
+    void UpdateNavPaneFooterAndBadges();
+    void ApplyWinUiCardsGridLayout(bool twoCol);
     void UpdateTitleBarPassthroughRegions();
     void ScheduleTitleBarPassthroughUpdate();
     void ApplyResponsiveLayout(double contentWidth);
@@ -264,6 +272,8 @@ private:
     };
     struct WinUiComponentCardUi {
         winrt::Microsoft::UI::Xaml::Controls::Border           card{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Grid             headerGrid{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition headerBadgeCol{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock        title{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock        sub{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Border           sizeBadge{ nullptr };
@@ -354,6 +364,7 @@ private:
     void UpdateFontSubRebootBanner();
     void ShowFontSubRebootRequiredDialog(const saeot::LegacySystemFontSyncResult& syncRes);
     bool m_fontSubRebootDialogOpen = false;
+    bool m_fontSubRebootPending    = false;
     void CommitActiveChipEditorValue(const ActiveFontChipEditor& ed, const std::wstring& rawText);
     winrt::Microsoft::UI::Xaml::UIElement BuildFontChipControl(
         const std::wstring& fontName,
@@ -421,8 +432,10 @@ private:
     saeot::ui::UiNavPage m_currentPage = saeot::ui::UiNavPage::Rendering;
 
     // Responsive layout breakpoint tracking
-    int m_lastCompactTier = -1;
-    int m_lastBrandIconPx = 0;
+    int    m_lastCompactTier = -1;
+    int    m_titleBarTier    = -1;
+    double m_lastRootWinW    = 0.0;
+    int    m_lastBrandIconPx = 0;
 
     // Live preview cache
     int   m_lastPrevW = 0;

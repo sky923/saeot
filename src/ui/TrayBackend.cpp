@@ -2079,13 +2079,17 @@ void RenderSplitPreviewBGRA(int panelW, int panelH, float dpiScale, std::vector<
     if (dpiScale < 0.75f) dpiScale = 1.0f;
 
     outBgra.assign(static_cast<size_t>(panelW) * static_cast<size_t>(panelH) * 4u, 255u);
+    const float logicalW = static_cast<float>(panelW) / dpiScale;
+    const bool verticalSplit = (logicalW < 540.0f && panelH >= 160);
     const int halfW = panelW / 2;
+    const int halfH = panelH / 2;
 
     for (int y = 0; y < panelH; ++y) {
         uint8_t* row = outBgra.data() + static_cast<size_t>(y) * static_cast<size_t>(panelW) * 4u;
         for (int x = 0; x < panelW; ++x) {
             uint8_t* p = row + static_cast<size_t>(x) * 4u;
-            if (x < halfW) {
+            const bool isLight = verticalSplit ? (y < halfH) : (x < halfW);
+            if (isLight) {
                 p[0] = 255; p[1] = 255; p[2] = 255; p[3] = 255;
             } else {
                 p[0] = 30;  p[1] = 28;  p[2] = 28;  p[3] = 255;
@@ -2101,46 +2105,63 @@ void RenderSplitPreviewBGRA(int panelW, int panelH, float dpiScale, std::vector<
         const wchar_t* line2 = L"The quick brown fox 0123456789  \uF8FF \u2318\u2325\u2303\u21E7\u238B \uE0E0\uE0E1\uE0E2\uE0E3 \uF17C";
         const wchar_t* line3 = L"const auto font = saeot::macOS(FreeType, /*ClearType=*/false); \U0001F389";
 
-        // Fit typography cleanly inside each half so nothing ever clips or crosses the Light/Dark seam
-        const float textScale = std::clamp(std::min(dpiScale, static_cast<float>(halfW) / 425.0f), 0.55f, dpiScale);
+        // Fit typography cleanly inside each region (full-width stacked top/bottom on compact windows,
+        // side-by-side left/right on normal/wide windows) so nothing ever clips or crosses the seam.
+        const int regionW = verticalSplit ? panelW : halfW;
+        const float textScale = std::clamp(std::min(dpiScale, static_cast<float>(regionW) / 425.0f), 0.58f, dpiScale);
         const float padX = std::max(10.0f, 14.0f * textScale);
 
-        auto renderHalf = [&](int xStart, int xWidth, uint8_t bgB, uint8_t bgG, uint8_t bgR,
-                              uint8_t fgR, uint8_t fgG, uint8_t fgB) {
-            std::vector<uint8_t> halfBuf(static_cast<size_t>(xWidth) * static_cast<size_t>(panelH) * 4u, 255u);
-            const size_t nPx = static_cast<size_t>(xWidth) * static_cast<size_t>(panelH);
+        auto renderRegion = [&](int xStart, int yStart, int rWidth, int rHeight,
+                                uint8_t bgB, uint8_t bgG, uint8_t bgR,
+                                uint8_t fgR, uint8_t fgG, uint8_t fgB) {
+            if (rWidth <= 0 || rHeight <= 0) return;
+            std::vector<uint8_t> regBuf(static_cast<size_t>(rWidth) * static_cast<size_t>(rHeight) * 4u, 255u);
+            const size_t nPx = static_cast<size_t>(rWidth) * static_cast<size_t>(rHeight);
             for (size_t i = 0; i < nPx; ++i) {
-                halfBuf[i * 4u + 0u] = bgB;
-                halfBuf[i * 4u + 1u] = bgG;
-                halfBuf[i * 4u + 2u] = bgR;
-                halfBuf[i * 4u + 3u] = 255u;
+                regBuf[i * 4u + 0u] = bgB;
+                regBuf[i * 4u + 1u] = bgG;
+                regBuf[i * 4u + 2u] = bgR;
+                regBuf[i * 4u + 3u] = 255u;
             }
-            const int stride = xWidth * 4;
+            const int stride = rWidth * 4;
             g_be.previewEngine.RenderStringToBGRA(g_be.previewFaceKey, title.c_str(), title.size(), 12.0f * textScale, kSynthBold,
-                padX, static_cast<float>(panelH) * 0.17f, fgR, fgG, fgB, halfBuf.data(), xWidth, panelH, stride);
+                padX, static_cast<float>(rHeight) * 0.17f, fgR, fgG, fgB, regBuf.data(), rWidth, rHeight, stride);
             g_be.previewEngine.RenderStringToBGRA(g_be.previewFaceKey, line1, wcslen(line1), 16.0f * textScale, kSynthNone,
-                padX, static_cast<float>(panelH) * 0.41f, fgR, fgG, fgB, halfBuf.data(), xWidth, panelH, stride);
+                padX, static_cast<float>(rHeight) * 0.41f, fgR, fgG, fgB, regBuf.data(), rWidth, rHeight, stride);
             g_be.previewEngine.RenderStringToBGRA(g_be.previewFaceKey, line2, wcslen(line2), 13.0f * textScale, kSynthNone,
-                padX, static_cast<float>(panelH) * 0.65f, fgR, fgG, fgB, halfBuf.data(), xWidth, panelH, stride);
+                padX, static_cast<float>(rHeight) * 0.65f, fgR, fgG, fgB, regBuf.data(), rWidth, rHeight, stride);
             g_be.previewEngine.RenderStringToBGRA(g_be.previewFaceKey, line3, wcslen(line3), 11.8f * textScale, kSynthNone,
-                padX, static_cast<float>(panelH) * 0.87f, fgR, fgG, fgB, halfBuf.data(), xWidth, panelH, stride);
+                padX, static_cast<float>(rHeight) * 0.87f, fgR, fgG, fgB, regBuf.data(), rWidth, rHeight, stride);
 
-            for (int y = 0; y < panelH; ++y) {
-                uint8_t* dstRow = outBgra.data() + (static_cast<size_t>(y) * static_cast<size_t>(panelW) + static_cast<size_t>(xStart)) * 4u;
-                const uint8_t* srcRow = halfBuf.data() + static_cast<size_t>(y) * static_cast<size_t>(xWidth) * 4u;
-                std::memcpy(dstRow, srcRow, static_cast<size_t>(xWidth) * 4u);
+            for (int y = 0; y < rHeight; ++y) {
+                uint8_t* dstRow = outBgra.data() + (static_cast<size_t>(yStart + y) * static_cast<size_t>(panelW) + static_cast<size_t>(xStart)) * 4u;
+                const uint8_t* srcRow = regBuf.data() + static_cast<size_t>(y) * static_cast<size_t>(rWidth) * 4u;
+                std::memcpy(dstRow, srcRow, static_cast<size_t>(rWidth) * 4u);
             }
         };
 
-        renderHalf(0,     halfW,          255, 255, 255,  24,  24,  28);
-        renderHalf(halfW, panelW - halfW,  30,  28,  28, 242, 242, 247);
+        if (verticalSplit) {
+            renderRegion(0, 0,     panelW, halfH,           255, 255, 255,  24,  24,  28);
+            renderRegion(0, halfH, panelW, panelH - halfH,   30,  28,  28, 242, 242, 247);
+        } else {
+            renderRegion(0,     0, halfW,          panelH, 255, 255, 255,  24,  24,  28);
+            renderRegion(halfW, 0, panelW - halfW, panelH,  30,  28,  28, 242, 242, 247);
+        }
 
-        // Crisp 1px vertical seam divider + opaque alpha=255 for WinUI 3 WriteableBitmap
+        // Crisp 1px seam divider + opaque alpha=255 for WinUI 3 WriteableBitmap
         const size_t totalPx = static_cast<size_t>(panelW) * static_cast<size_t>(panelH);
         for (size_t i = 0; i < totalPx; ++i) {
             outBgra[i * 4u + 3u] = 255u;
         }
-        if (halfW > 0 && halfW < panelW) {
+        if (verticalSplit) {
+            if (halfH > 0 && halfH < panelH) {
+                uint8_t* row = outBgra.data() + static_cast<size_t>(halfH) * static_cast<size_t>(panelW) * 4u;
+                for (int x = 0; x < panelW; ++x) {
+                    uint8_t* p = row + static_cast<size_t>(x) * 4u;
+                    p[0] = 90; p[1] = 86; p[2] = 82; p[3] = 255;
+                }
+            }
+        } else if (halfW > 0 && halfW < panelW) {
             for (int y = 0; y < panelH; ++y) {
                 uint8_t* p = outBgra.data() + (static_cast<size_t>(y) * static_cast<size_t>(panelW) + static_cast<size_t>(halfW)) * 4u;
                 p[0] = 90; p[1] = 86; p[2] = 82; p[3] = 255;
