@@ -485,6 +485,10 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.btn.cancel_edit_tip"] = L"收起字体列表并保留原先已应用的字体（Esc）";
     m["gui.fontsub.btn.no_replacement"]  = L"不指定替换字体";
     m["gui.fontsub.btn.no_replacement_tip"] = L"收起字体列表并清空替换字体，改用系统默认值";
+    m["gui.fontsub.btn.copy_font_tip"]      = L"在应用内部复制此替换字体名称（不使用系统剪贴板）";
+    m["gui.fontsub.btn.copied_font_tip"]    = L"已在应用内复制：%ls（未改动系统剪贴板）";
+    m["gui.fontsub.btn.paste_font_tip"]     = L"粘贴已复制的替换字体：%ls（应用内缓存）";
+    m["gui.fontsub.btn.paste_font_empty_tip"] = L"暂无可粘贴的替换字体（请先点击复制图标）";
     m["gui.fontsub.system_default"]      = L"未指定 — 跟随系统默认字体";
     m["gui.fontsub.preview_sample"]      = L"落霞与孤鹜齐飞，秋水共长天一色 · The quick brown fox 0123456789 ✨";
     m["gui.fontsub.preview_sample_mono"] = L"const saeot = \"等宽字体 0O1lI {}[]\"; // 0123456789";

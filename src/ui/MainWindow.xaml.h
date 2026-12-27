@@ -314,6 +314,8 @@ private:
         winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition actionsCol{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox   box{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::StackPanel       actionsPanel{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Button           copyBtn{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Button           pasteBtn{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button           cancelBtn{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button           noneBtn{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock        sizeLabel{ nullptr };
@@ -343,11 +345,26 @@ private:
     void RevertUncommittedPersistentFontBoxes();
     void WirePersistentTargetFontPicker(
         winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& box,
+        winrt::Microsoft::UI::Xaml::Controls::Button const& copyBtn,
+        winrt::Microsoft::UI::Xaml::Controls::Button const& pasteBtn,
         winrt::Microsoft::UI::Xaml::Controls::Button const& cancelBtn,
         winrt::Microsoft::UI::Xaml::Controls::Button const& noneBtn,
         std::function<std::wstring()> getCommitted,
         std::function<void(const std::wstring&)> onCommit,
         std::function<void()>& outSyncButtons);
+    void ScrollAutoSuggestListToFont(
+        winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& box,
+        const std::wstring& anchorFontName);
+    void CopyFontNameInternally(
+        const std::wstring& fontName,
+        winrt::Microsoft::UI::Xaml::Controls::Button const& sourceBtn);
+    void SyncAllFontSubCopyPasteButtons();
+    winrt::Microsoft::UI::Xaml::Controls::Button MakeFontCopyIconButton(
+        const std::wstring& fontName,
+        double sizePx);
+    winrt::Microsoft::UI::Xaml::Controls::Button MakeFontPasteIconButton(
+        double sizePx,
+        std::function<void(const std::wstring&)> onPaste);
     void ApplyFontSubInputRowsResponsiveLayout(bool stacked);
     void HandleWinUiFontCommit(saeot::WinUiFontComponent comp, const std::wstring& value);
     void RefreshFontSubPriorityAndPreviews();
@@ -525,6 +542,12 @@ private:
     ULONGLONG m_suppressFontAutoOpenUntilTick = 0;
     ActiveFontChipEditor m_activeFontEditor{};
     winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox m_activeInlineEditorBox{ nullptr };
+    std::function<void()> m_activeInlineSyncCopyPaste;
+    std::wstring m_internalCopiedFontName; // Strictly in-app memory buffer (NEVER uses Windows system clipboard!)
+    winrt::Microsoft::UI::Xaml::DispatcherTimer m_fontCopyFlashTimer{ nullptr };
+    winrt::weak_ref<winrt::Microsoft::UI::Xaml::Controls::Button> m_fontCopyFlashedBtn;
+    std::vector<winrt::weak_ref<winrt::Microsoft::UI::Xaml::Controls::Button>> m_fontSubDynamicPasteButtons;
+    uint64_t m_fontSuggestScrollSeq = 0;
     std::vector<winrt::SaeotWinUI::FontSuggestionItem> m_allFontSuggestionItems;
     std::unordered_map<std::wstring, size_t> m_fontSuggestionIndexByLower;
     size_t m_cachedSystemFontCount = 0;

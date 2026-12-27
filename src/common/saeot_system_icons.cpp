@@ -571,7 +571,7 @@ std::vector<uint8_t> EncodeIcoDib32(const std::vector<uint8_t>& topDownRgba, int
     hdr->biPlanes        = 1;
     hdr->biBitCount      = 32;
     hdr->biCompression   = BI_RGB;
-    hdr->biSizeImage     = static_cast<DWORD>(xorBytes + andBytes);
+    hdr->biSizeImage     = 0; // Matches Microsoft imageres.dll BI_RGB 32bpp icon headers
 
     uint8_t* xorDst = blob.data() + sizeof(BITMAPINFOHEADER);
     uint8_t* andDst = xorDst + xorBytes;
@@ -604,13 +604,29 @@ std::vector<uint8_t> EncodeIcoDib32(const std::vector<uint8_t>& topDownRgba, int
         }
     }
 
-    // CRITICAL WINDOWS 10/11 BLACK-BOX GUARD:
-    // If every pixel has alpha == 0 (Hidden), set 1 single corner pixel to alpha = 1 (0.39% opacity,
-    // visually indistinguishable from 0 on 8/10-bit panels) AND keep all AND mask bits = 1.
-    // This forces comctl32 / Explorer IImageList to recognize the layer as a true 32-bit ARGB icon
-    // rather than falling back to legacy 24-bit opaque black!
+    // CRITICAL WINDOWS 10/11 BLACK-BOX & PROPERTIES-BLACK-ICON GUARD:
+    // Windows 10/11 Explorer and Shell Properties (CLinkPropSheet -> IImageList2::GetIcon) routinely
+    // extract a higher-resolution layer (64/96/128/256 px) and box/bilinear-downscale it into a
+    // smaller shell ImageList bucket (16/20/32/48 px). If only 1 single pixel has alpha == 1,
+    // downscaling averages 1 / (k*k) down to 0, causing comctl32!CImageList::ReplaceIcon to treat
+    // the scaled 32bpp bitmap as non-alpha and flood the entire overlay with opaque black (A=255,
+    // RGB=0) — producing a black square on Desktop icons and an all-black icon in Properties!
+    //
+    // Fix: populate a proportional bottom-left patch of size `max(2, sizePx / 6)` (e.g., 2x2 at 16px,
+    // 5x5 at 32px, 10x10 at 64px, 42x42 at 256px) with BGRA=(0, 0, 0, 1) (0.39% opacity, invisible
+    // on both pure-black and pure-white icons; max channel delta <= 1/255) while keeping the 1-bit
+    // AND mask 100% 0xFF (identity `(dst & 1) ^ 0 == dst` in legacy non-alpha GDI). Even under extreme
+    // 256->12 (21.3x) high-quality downscaling, interior pixels remain strictly at alpha == 1 so
+    // comctl32 preserves ILIF_ALPHA and NEVER renders a black box or blanked Properties icon.
     if (forceHiddenMask || !anyNonZeroAlpha) {
-        xorDst[0] = 0; xorDst[1] = 0; xorDst[2] = 0; xorDst[3] = 1;
+        std::memset(xorDst, 0, xorBytes);
+        const int patchPx = std::min(sizePx, std::max(2, sizePx / 6));
+        for (int y = 0; y < patchPx; ++y) {
+            uint8_t* xorRow = xorDst + static_cast<size_t>(y) * static_cast<size_t>(xorStride);
+            for (int x = 0; x < patchPx; ++x) {
+                xorRow[x * 4 + 3] = 1u;
+            }
+        }
         std::memset(andDst, 0xFF, andBytes);
     }
 

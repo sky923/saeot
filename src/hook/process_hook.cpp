@@ -122,6 +122,9 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath, const std::wstring&
     if (IsComSurrogateProcessName(baseLower) && !IsInteractiveUiComSurrogateCommandLine(cmdLine)) {
         return false;
     }
+    if (IsMsiInstallerProcessName(baseLower) && !IsInteractiveMsiInstallerCommandLine(cmdLine)) {
+        return false;
+    }
     if (IsAntiCheatProtectedImagePath(exePath)) {
         return false;
     }

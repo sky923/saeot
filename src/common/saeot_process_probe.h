@@ -158,6 +158,12 @@ bool QueryProcessCommandLineW(DWORD pid, std::wstring& outCmdLine);
 // File Operation progress {3ad05575-...}, Shell Security/Chkdsk/Property sheets, Photo Viewer).
 bool IsInteractiveUiComSurrogateCommandLine(const std::wstring& cmdLine) noexcept;
 bool IsInteractiveUiComSurrogatePid(DWORD pid);
+// Returns true for interactive Windows Installer (msiexec.exe) client command lines (/i, /x, /f, /p,
+// /a, /j, /package, /uninstall, /update, /qb, /qr, /qf, /passive, or .msi/.msp target) while strictly
+// rejecting Windows Installer Service (/V), silent headless installs (/qn, /quiet), registration tools
+// (/regserver, /unregserver, /y, /z), and background COM servers (/Embedding).
+bool IsInteractiveMsiInstallerCommandLine(const std::wstring& cmdLine) noexcept;
+bool IsInteractiveMsiInstallerPid(DWORD pid);
 // Returns true if `pid` owns at least one visible top-level window with non-zero bounds or WS_CAPTION.
 bool HasVisibleTopLevelWindowForPid(DWORD pid) noexcept;
 void InvalidateRuntimeEngineCache() noexcept;

@@ -3330,6 +3330,27 @@ static bool RenderGdiTextCore_Impl(
     }
 
     RECT drawRect{ minX, minY, maxX, maxY };
+    if (tm.tmUnderlined || tm.tmStruckOut) {
+        const int lineThick = std::max<int>(1, static_cast<int>(effPpemY / 14.0f));
+        const LONG lx0 = static_cast<LONG>(std::floor(startX));
+        const LONG lx1 = static_cast<LONG>(std::ceil(startX + totalAdvanceX));
+        if (lx1 > lx0) {
+            drawRect.left  = std::min(drawRect.left, lx0);
+            drawRect.right = std::max(drawRect.right, lx1);
+            if (tm.tmUnderlined) {
+                const LONG uy = static_cast<LONG>(std::lround(baselineY)) +
+                    std::max<LONG>(1, static_cast<LONG>(scaledDescent / 3.0f));
+                drawRect.top    = std::min(drawRect.top, uy);
+                drawRect.bottom = std::max(drawRect.bottom, uy + lineThick);
+            }
+            if (tm.tmStruckOut) {
+                const LONG sy = static_cast<LONG>(std::lround(baselineY)) -
+                    static_cast<LONG>(scaledAscent / 3.0f);
+                drawRect.top    = std::min(drawRect.top, sy);
+                drawRect.bottom = std::max(drawRect.bottom, sy + lineThick);
+            }
+        }
+    }
     if (effRect && (options & ETO_OPAQUE)) {
         drawRect.left   = std::min(drawRect.left, effRect->left);
         drawRect.top    = std::min(drawRect.top, effRect->top);
@@ -3650,6 +3671,42 @@ static bool RenderGdiTextCore_Impl(
         }
     }
 
+    // On premultiplied ARGB surfaces (UxTheme/layered/GDI+ PARGB), draw underline & strikeout
+    // directly into dibBits with A=255 before BitBlt (GDI LineTo zeroes the alpha byte and erases
+    // both the line and crossed descenders!).
+    bool drewLinesInDib = false;
+    if (isPremulArgbSurface && (tm.tmUnderlined || tm.tmStruckOut)) {
+        const int lineThick = std::max<int>(1, static_cast<int>(effPpemY / 14.0f));
+        const int32_t lx0 = std::max<int32_t>(clipMinX, static_cast<int32_t>(std::lround(startX)) - drawRect.left);
+        const int32_t lx1 = std::min<int32_t>(clipMaxX, static_cast<int32_t>(std::lround(startX + totalAdvanceX)) - drawRect.left);
+        auto fillPremulBar = [&](int32_t yTop) {
+            if (lx1 <= lx0) return;
+            for (int32_t row = 0; row < lineThick; ++row) {
+                const int32_t dy = yTop + row;
+                if (dy < clipMinY || dy >= clipMaxY) continue;
+                uint8_t* dstRow = dibBits + static_cast<size_t>(dy) * static_cast<size_t>(stride);
+                for (int32_t dx = lx0; dx < lx1; ++dx) {
+                    uint8_t* px = dstRow + static_cast<size_t>(dx) * 4;
+                    px[0] = fgB;
+                    px[1] = fgG;
+                    px[2] = fgR;
+                    px[3] = 255u;
+                }
+            }
+        };
+        if (tm.tmUnderlined) {
+            const int32_t uy = static_cast<int32_t>(std::lround(baselineY)) +
+                std::max<int32_t>(1, static_cast<int32_t>(scaledDescent / 3.0f)) - drawRect.top;
+            fillPremulBar(uy);
+        }
+        if (tm.tmStruckOut) {
+            const int32_t sy = static_cast<int32_t>(std::lround(baselineY)) -
+                static_cast<int32_t>(scaledAscent / 3.0f) - drawRect.top;
+            fillPremulBar(sy);
+        }
+        drewLinesInDib = true;
+    }
+
     BOOL wbOk = FALSE;
     if (isGdiScaledDc) {
         const int prevDstMode = SetStretchBltMode(hdc, COLORONCOLOR);
@@ -3670,7 +3727,7 @@ static bool RenderGdiTextCore_Impl(
             err, 0, 0, nullptr, state.shared.IsValid() ? &state.shared : nullptr, true);
     }
 
-    if (tm.tmUnderlined || tm.tmStruckOut) {
+    if (!drewLinesInDib && (tm.tmUnderlined || tm.tmStruckOut)) {
         const float invGdi = 1.0f / gdiDpiScale;
         HPEN pen = CreatePen(PS_SOLID, std::max<int>(1, static_cast<int>((effPpemY * invGdi) / 14.0f)), tc);
         if (pen) {

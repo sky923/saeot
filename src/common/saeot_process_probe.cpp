@@ -1129,6 +1129,88 @@ bool IsInteractiveUiComSurrogatePid(DWORD pid) {
     return IsInteractiveUiComSurrogateCommandLine(cmdLine);
 }
 
+bool IsInteractiveMsiInstallerCommandLine(const std::wstring& cmdLine) noexcept {
+    if (cmdLine.empty()) return false;
+
+    // Tokenize respecting double quotes (skip token 0 = executable path).
+    std::vector<std::wstring> tokens;
+    size_t i = 0;
+    const size_t n = cmdLine.size();
+    while (i < n) {
+        while (i < n && (cmdLine[i] == L' ' || cmdLine[i] == L'\t')) ++i;
+        if (i >= n) break;
+        std::wstring tok;
+        bool inQuotes = false;
+        while (i < n) {
+            wchar_t ch = cmdLine[i++];
+            if (ch == L'"') {
+                inQuotes = !inQuotes;
+            } else if (!inQuotes && (ch == L' ' || ch == L'\t')) {
+                break;
+            } else {
+                tok.push_back(static_cast<wchar_t>(std::towlower(ch)));
+            }
+        }
+        if (!tok.empty()) {
+            tokens.push_back(std::move(tok));
+        }
+    }
+    if (tokens.size() < 2u) return false;
+
+    bool hasInteractiveAction = false;
+    for (size_t idx = 1u; idx < tokens.size(); ++idx) {
+        const std::wstring& t = tokens[idx];
+        if (t.empty()) continue;
+
+        if (t[0] == L'/' || t[0] == L'-') {
+            std::wstring sw = t.substr(1u);
+            // Strictly exclude Windows Installer service, silent headless installs, registration,
+            // and background -Embedding custom-action/COM workers (if a user-session -Embedding MSI
+            // later shows a visible MsiDialog window, HasVisibleTopLevelWindowForPid catches it!).
+            if (sw == L"v" ||
+                sw == L"embedding" ||
+                sw == L"server" ||
+                sw == L"regserver" ||
+                sw == L"unregserver" ||
+                sw == L"y" ||
+                sw == L"z" ||
+                sw == L"quiet" ||
+                sw == L"q" ||
+                sw == L"qn" ||
+                sw.rfind(L"qn", 0) == 0) {
+                return false;
+            }
+            if (sw == L"i" || sw == L"x" || sw == L"p" || sw == L"a" ||
+                sw == L"package" || sw == L"uninstall" || sw == L"update" ||
+                sw == L"passive" ||
+                sw.rfind(L"f", 0) == 0 ||
+                sw.rfind(L"j", 0) == 0 ||
+                sw.rfind(L"qb", 0) == 0 ||
+                sw.rfind(L"qr", 0) == 0 ||
+                sw.rfind(L"qf", 0) == 0 ||
+                (sw.size() >= 2u && (sw[0] == L'i' || sw[0] == L'x' || sw[0] == L'p' || sw[0] == L'a') &&
+                 (sw[1] == L'{' || sw[1] == L'\\' || sw[1] == L':' ||
+                  sw.find(L".msi") != std::wstring::npos || sw.find(L".msp") != std::wstring::npos))) {
+                hasInteractiveAction = true;
+            }
+        } else {
+            if (t.size() >= 4u) {
+                const std::wstring ext = t.substr(t.size() - 4u);
+                if (ext == L".msi" || ext == L".msp") {
+                    hasInteractiveAction = true;
+                }
+            }
+        }
+    }
+    return hasInteractiveAction;
+}
+
+bool IsInteractiveMsiInstallerPid(DWORD pid) {
+    std::wstring cmdLine;
+    if (!QueryProcessCommandLineW(pid, cmdLine)) return false;
+    return IsInteractiveMsiInstallerCommandLine(cmdLine);
+}
+
 namespace {
 
 struct VisibleTopWinCtx {

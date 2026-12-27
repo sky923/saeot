@@ -425,7 +425,15 @@ gui.fontsub.input_placeholder=폰트 이름 입력 또는 선택...
 gui.fontsub.btn.cancel_edit=입력 취소
 gui.fontsub.btn.cancel_edit_tip=폰트 목록을 접고 원래 입력되어 적용되었던 폰트를 유지합니다 (Esc)
 gui.fontsub.btn.no_replacement=대체 폰트 지정 안함
-gui.fontsub.btn.no_replacement_tip=폰트 목록을 접고 입력 중인 대체 폰트를 비워 시스템 기본값을 사용합니다
+gui.fontsub.btn.no_replacement_tip=폰트 목록을 접고 입력 중인 대체 폰트를 비워 시스템 기본값을 사용합니다
+
+gui.fontsub.btn.copy_font_tip=이 대체 폰트 이름을 앱 내부에 복사 (시스템 클립보드 미사용)
+
+gui.fontsub.btn.copied_font_tip=앱 내부에 복사됨: %ls (시스템 클립보드 미사용)
+
+gui.fontsub.btn.paste_font_tip=복사한 대체 폰트 붙여넣기: %ls (앱 내부 버퍼)
+
+gui.fontsub.btn.paste_font_empty_tip=붙여넣을 대체 폰트가 없습니다 (먼저 복사 아이콘을 누르세요)
 gui.fontsub.system_default=미지정 — 시스템 기본 폰트 사용
 gui.fontsub.preview_sample=다람쥐 헌 쳇바퀴에 타고파 · The quick brown fox 0123456789
 gui.fontsub.preview_sample_mono=const saeot = "고정폭 0O1lI {}[]"; // 0123456789

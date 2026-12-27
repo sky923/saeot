@@ -244,6 +244,9 @@ bool IsGeneralizedGuiOrFontProcess(DWORD pid, const std::wstring& fullPath, bool
         if (IsComSurrogateProcessName(baseLower)) {
             return IsInteractiveUiComSurrogatePid(pid) || HasVisibleTopLevelWindowForPid(pid);
         }
+        if (IsMsiInstallerProcessName(baseLower)) {
+            return IsInteractiveMsiInstallerPid(pid) || HasVisibleTopLevelWindowForPid(pid);
+        }
     }
 
     // Skip suspended (CREATE_SUSPENDED / AppCompat Fondue hold / UWP frozen) or uninitialized processes
@@ -1085,8 +1088,10 @@ void InjectGuiProcessByPid(
         }
     }
 
-    // Also include same-image multi-process GUI siblings (never fan out across headless sibling conhosts or COM surrogates!)
-    if (!IsConsoleHostProcessName(nameLower) && !IsComSurrogateProcessName(nameLower)) {
+    // Also include same-image multi-process GUI siblings (never fan out across headless sibling conhosts, COM surrogates, or MSI workers!)
+    if (!IsConsoleHostProcessName(nameLower) &&
+        !IsComSurrogateProcessName(nameLower) &&
+        !IsMsiInstallerProcessName(nameLower)) {
         for (const auto& r : rows) {
             if (r.pid != pid && r.nameLower == nameLower) {
                 targets.insert(r.pid);
@@ -1146,6 +1151,19 @@ void InjectGuiProcessByPidEarly(
             isInteractiveCom = IsInteractiveUiComSurrogatePid(pid);
         }
         if (!isInteractiveCom) {
+            return;
+        }
+    } else if (IsMsiInstallerProcessName(nameLower)) {
+        // Only early-inject interactive user-session MSI installers (/i, /x, /f, /p, /qb, etc.),
+        // never Session-0 /V service, /qn /quiet silent installs, or headless -Embedding workers!
+        bool isInteractiveMsi = IsInteractiveMsiInstallerPid(pid);
+        if (!isInteractiveMsi) {
+            Sleep(5);
+            if (keepRunning && !keepRunning->load(std::memory_order_acquire)) return;
+            if (!IsPidStillAlive(pid)) return;
+            isInteractiveMsi = IsInteractiveMsiInstallerPid(pid);
+        }
+        if (!isInteractiveMsi) {
             return;
         }
     } else {
@@ -1235,6 +1253,17 @@ void ScanAndInjectNewGuiProcesses(
         // background COM surrogates untouched with zero backoff penalty!
         if (IsComSurrogateProcessName(c.second)) {
             if (HasVisibleTopLevelWindowForPid(c.first) || IsInteractiveUiComSurrogatePid(c.first)) {
+                TryInjectSinglePid(c.first, c.second, hook64Path, helper32Path, hook32Path, userExclusions);
+            }
+            continue;
+        }
+
+        // Interactive Windows Installer client (msiexec.exe — e.g. MSI setup wizards and
+        // "Please wait while Windows configures..." progress dialogs):
+        // inject ONLY in user sessions when hosting a visible UI window or interactive command line,
+        // leaving Session-0 /V service, /qn silent installs, and headless custom-action workers untouched!
+        if (IsMsiInstallerProcessName(c.second)) {
+            if (HasVisibleTopLevelWindowForPid(c.first) || IsInteractiveMsiInstallerPid(c.first)) {
                 TryInjectSinglePid(c.first, c.second, hook64Path, helper32Path, hook32Path, userExclusions);
             }
             continue;

@@ -96,6 +96,13 @@ bool IsConsoleHostProcessName(const std::wstring& procNameLower) noexcept;
 // never headless background COM surrogates!
 bool IsComSurrogateProcessName(const std::wstring& procNameLower) noexcept;
 
+// Returns true for Windows Installer client/service host ("msiexec.exe"), which should only be
+// injected in interactive user sessions (session > 0) when hosting a visible installer UI dialog
+// (e.g. MsiDialogCloseClass / MsiDialogNoCloseClass progress/wizard windows) or launched with an
+// interactive MSI command line — never Session-0 Windows Installer Service (/V), silent installs
+// (/qn, /quiet), or headless custom-action / -Embedding background workers!
+bool IsMsiInstallerProcessName(const std::wstring& procNameLower) noexcept;
+
 // Localized display names (powered by saeot::i18n)
 std::wstring PresetToName(SaeotPreset preset);
 std::wstring RenderModeToName(SaeotRenderMode mode);

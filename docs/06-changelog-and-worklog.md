@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.7.0` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.7.1` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > 본 문서는 v1.0 초기 구축부터 최신 릴리스까지 시간순으로 누적 기록되어 있습니다. 최신 변경 사항은 아래 빠른 목차로 바로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.7.1** | GDI+ 이미지 기반 `0x000D0B0C` 검은/남색 테두리 버그 수정(`Samsung Settings`·`Microsoft Excel`), 인터랙티브 MSI(`msiexec.exe`) 선택적 후킹(EBDT 억제), DirectWrite `BitmapRenderTarget` 알파 보존·Direct2D `ALIASED` `EndDraw` 수정, 바로가기 `숨기기` 검은 사각형 수정, 폰트 교체 현재 위치 스크롤 및 앱 내부 복사·붙여넣기 버튼 추가 | [109. v2.7.1 ↓](#v2-7-1) |
 | **v2.7.0** | 크로미움 50% 뷰포트 DPI 버그 수정, Firefox/Chrome UI 폰트 크기 상속·전파, 즉시 적용·각주 정비, `시스템 설정` 탭(바로가기 화살표·UAC 방패 크기별 교체), 폰트 크기 배지 생략 방지, 문서·io 가독성 개편 | [108. v2.7.0 ↓](#v2-7-0) |
 | **v2.6.0** | 모던 Windows 11 UI(WinUI 3/XAML) 폰트·크기 교체, 사실적 미리보기, 개발 정보 카드, 사이드바 버전 위치 교정 | [107. v2.6.0 ↓](#v2-6-0) |
 | **v2.5.1** | 설정 창 타이틀바 iOS/Android 토글 리디자인, 전 페이지 유동 반응형 레이아웃, 단일 `VERSION` 통합 | [106. v2.5.1 ↓](#v2-5-1) |
@@ -2407,3 +2408,17 @@ P4V·P4Merge 등 Qt 5/6 기반 Windows 애플리케이션(특히 96 DPI / 100% �
 | **`시스템 설정` 탭 신설 (바로가기 화살표 · UAC 방패 크기별 숨김/교체)** | 4개 주요 아이콘 크기(`16~24`, `32~40`, `48~64`, `96~256 px`)별로 독립 스타일(`Windows 기본`, `숨기기`, `미니멀`, `글래스 배지`, `초미니멀 도트`, `사용자 지정 .ico`)을 조합해 10개 해상도 32비트 ARGB + AND 마스크(검은 사각형 방지) `.ico`를 생성하는 `saeot_system_icons` 엔진, 원클릭 비승격(Medium-IL) 탐색기 재시작 캐시 초기화, WYSIWYG 4-크기 미리보기 UI, CLI `saeot_cli system`, 언인스톨 원본 복원 구현 | `src/common/saeot_system_icons.h`, `src/common/saeot_system_icons.cpp`, `CMakeLists.txt`, `src/cli/main.cpp`, `src/setup/setup_core.cpp`, `src/ui/MainWindow.xaml*`, `src/ui/TrayBackend.*`, `src/ui/winmain.cpp` |
 | **폰트 크기 배지 생략 방지 · 문서/io 가독성 개편 · 중복 테스트 정리** | WinUI 실시간 미리보기 및 카드 배지를 2열 그리드(`*,Auto`)로 분리해 좁은 폭에서도 `· N pt`가 절대 생략되지 않도록 수정. `README*.md`, `FAQ.md`, `SECURITY.md`, `docs/*.md`, `docs-site/*` 5개 언어의 가독성·대비·목차·모바일 줄바꿈 전면 개선 및 `saeot_tests.cpp`의 중복/불필요 테스트 16건 정리 + 신규 회귀 테스트(`Test 16`) 추가 | `src/ui/MainWindow.xaml*`, `README*.md`, `FAQ.md`, `SECURITY.md`, `docs/*.md`, `docs-site/*`, `tests/saeot_tests.cpp` |
 | **검증 결과** | x64 · x86 · WinUI 3 Release 빌드 통과 · 두 훅 DLL 6개 순수 시스템 임포트 유지 · 5개 언어(760키) 100% 일치 · `saeot_tests.exe` **177/177 PASS, 0 FAILED** | `tests/saeot_tests.cpp` |
+
+---
+
+<a id="v2-7-1"></a>
+## 109. v2.7.1 — GDI+ 이미지 기반 검은 테두리(`Samsung Settings`·`Excel`) 수정·인터랙티브 MSI(`msiexec.exe`) EBDT 억제·바로가기 `숨기기` 검은 사각형 수정·폰트 교체 인앱 복사/붙여넣기
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **GDI+ 이미지 기반 `Graphics` 프리멀티플라이드 `PARGB` 합성 (`Samsung Settings`·`Microsoft Excel` 깨짐 수정)** | `gdiplus.dll`이 `Gdiplus::Bitmap` 기반 `Graphics`(`Graphics::FromImage`)의 `GdipGetDC`에서 반환하는 `0x000D0B0C` 크로마키 임시 DIB에 `ExtTextOutW`를 직접 그리면 모든 안티앨리어싱 외곽이 거의 검은색과 블렌딩된 뒤 `A=255` 불투명으로 찍히던 버그를 규명. `GdipGetImageGraphicsContext` / `GdipDeleteGraphics` 후킹 및 `IsGdiPlusChromaKeyDib` 이중 감지로 `Bitmap` 표면을 판별해 `0x00000000` 스크래치 DIB → `GdipCreateBitmapFromScan0(PixelFormat32bppPARGB)` → `GdipDrawImageRectI`로 합성하고, `Metafile`/프린터는 네이티브 벡터 출력을 보존. 아울러 `gdi_hook.cpp`의 프리멀티플라이드 ARGB 밑줄/취소선이 GDI `LineTo`로 알파 `0`이 되지 않도록 DIB에 직접 `A=255`로 그리도록 수정 | `src/hook/d2d_gdiplus_hook.cpp`, `src/hook/gdi_hook.cpp` |
+| **DirectWrite `BitmapRenderTarget` 알파 보존 & Direct2D `ALIASED` `EndDraw` 수정** | `IDWriteBitmapRenderTarget::DrawGlyphRun`이 네이티브 DirectWrite와 동일하게 `dstPx[3]` 알파 바이트를 보존하도록 수정하고, `CreateRenderingParams`/`CreateCustomRenderingParams`에서 `DEFAULT`/`ALIASED`를 보존해 `D2D1_TEXT_ANTIALIAS_MODE_ALIASED`에서 `EndDraw()`가 `E_INVALIDARG (0x80070057)`로 실패해 글자가 사라지던 버그 해결 | `src/hook/dwrite_hook.cpp` |
+| **인터랙티브 Windows Installer(`msiexec.exe`) 선택적 후킹 (EBDT 비트맵 억제)** | `msiexec.exe`를 일괄 제외 목록에서 분리해 `dllhost.exe`와 동일한 선택적 인터랙티브 GUI 정책(`IsMsiInstallerProcessName`, `IsInteractiveMsiInstallerCommandLine`)으로 전환. Session 0 서비스(`/V`), 무인 설치(`/qn`, `/quiet`), 백그라운드 `-Embedding` 워커는 제외하면서 사용자 세션의 인터랙티브 설치 UI 및 가시적 `MsiDialog` 창에 `IgnoreEmbeddedBitmaps=1`과 macOS 렌더링 적용 | `src/common/saeot_config.*`, `src/common/saeot_process_probe.*`, `src/service/injector.cpp`, `src/hook/process_hook.cpp`, `src/cli/main.cpp` |
+| **바로가기 화살표 `숨기기` 검은 사각형 및 속성 아이콘 소실 수정** | `comctl32 v6 IImageList2`가 고해상도 아이콘을 16/20/32/48px로 축소할 때 1×1 코너 `alpha=1` 픽셀이 평균화되어 `0`이 되면서 1비트 AND 마스크가 폴백 적용되던 문제를 `max(2, sizePx / 6)` 비례 코너 패치 + `biSizeImage = 0`으로 해결하고 `IImageList2` 축소 `Draw`/`GetIcon` 회귀 테스트 추가 | `src/common/saeot_system_icons.cpp`, `tests/saeot_tests.cpp` |
+| **폰트 교체 드롭다운 현재 폰트 위치 스크롤 & 시스템 클립보드 미사용 복사/붙여넣기** | 대체 폰트 입력란 활성화 시 `ScrollAutoSuggestListToFont()`로 현재 지정된 폰트 이름 위치에 맞춰 목록을 열고, 모든 대체 폰트·누락 영역 폴백 입력란 옆에 앱 내부 메모리 버퍼(`m_internalCopiedFontName`)만 사용하는 복사/붙여넣기 아이콘 버튼과 5개 언어 툴팁(764키) 추가 | `src/ui/MainWindow.xaml*`, `src/common/saeot_i18n*.cpp`, `lang/*.lang` |
+| **검증 결과** | `VERSION` `2.7.1` 반영 · x64 · x86 · WinUI 3 Release 빌드 통과 · 두 훅 DLL 6개 순수 시스템 임포트 유지 · 5개 언어(764키) 동기화 · `saeot_tests.exe` **179/179 PASS, 0 FAILED** | `VERSION`, `tests/saeot_tests.cpp` |

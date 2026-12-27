@@ -993,7 +993,6 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"trustedinstaller.exe",
         L"mousocoreworker.exe",
         L"smartscreen.exe",
-        L"msiexec.exe",
         L"spoolsv.exe",
         L"werfault.exe",
         L"wermgr.exe",
@@ -1024,6 +1023,10 @@ bool IsConsoleHostProcessName(const std::wstring& procNameLower) noexcept {
 
 bool IsComSurrogateProcessName(const std::wstring& procNameLower) noexcept {
     return procNameLower == L"dllhost.exe";
+}
+
+bool IsMsiInstallerProcessName(const std::wstring& procNameLower) noexcept {
+    return procNameLower == L"msiexec.exe";
 }
 
 std::wstring PresetToName(SaeotPreset preset) {
