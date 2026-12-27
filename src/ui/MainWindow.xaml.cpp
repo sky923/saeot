@@ -769,13 +769,14 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
     const GridLength zeroLen{ 0.0, GridUnitType::Pixel };
     const GridLength autoLen{ 1.0, GridUnitType::Auto };
 
-    // Miniature Windows UI Live Preview: stack desktop icon pane & inner 2x2 window panes to 1-col whenever < 680dp
+    // Miniature Windows 11 Live Preview: Desktop icons on left edge on normal/wide, stacked below app window on < 680dp
     if (tier < 2) {
-        if (ColWinUiMockRight()) {
-            ColWinUiMockRight().Width(zeroLen);
+        if (ColWinUiMockIcons() && GridWinUiMockup()) {
+            ColWinUiMockIcons().Width(zeroLen);
             GridWinUiMockup().ColumnSpacing(0);
-            Grid::SetRow(MockDesktopIconsPanel(), 1);
-            Grid::SetColumn(MockDesktopIconsPanel(), 0);
+            GridWinUiMockup().Padding((tier == 0) ? Thickness{ 10, 10, 10, 8 } : Thickness{ 12, 12, 12, 10 });
+            Grid::SetRow(MockMainWindow(), 0);        Grid::SetColumn(MockMainWindow(), 1);
+            Grid::SetRow(MockDesktopIconsPanel(), 1); Grid::SetColumn(MockDesktopIconsPanel(), 1);
         }
         if (ColWinUiMockInnerRight()) {
             ColWinUiMockInnerRight().Width(zeroLen);
@@ -785,14 +786,14 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(MockSysUiPane(), 2);  Grid::SetColumn(MockSysUiPane(), 0);
             Grid::SetRow(MockMessageBox(), 3); Grid::SetColumn(MockMessageBox(), 0);
         }
-        if (MockDesktopSurface()) MockDesktopSurface().Padding((tier == 0) ? Thickness{ 10, 10, 10, 10 } : Thickness{ 12, 12, 12, 12 });
         if (GridWinUiMockInner()) GridWinUiMockInner().Padding((tier == 0) ? Thickness{ 8, 8, 8, 8 } : Thickness{ 10, 10, 10, 10 });
     } else {
-        if (ColWinUiMockRight()) {
-            ColWinUiMockRight().Width(starLen);
+        if (ColWinUiMockIcons() && GridWinUiMockup()) {
+            ColWinUiMockIcons().Width(GridLength{ (tier >= 3) ? 168.0 : 148.0, GridUnitType::Pixel });
             GridWinUiMockup().ColumnSpacing(14);
-            Grid::SetRow(MockDesktopIconsPanel(), 0);
-            Grid::SetColumn(MockDesktopIconsPanel(), 1);
+            GridWinUiMockup().Padding({ 14, 14, 14, 12 });
+            Grid::SetRow(MockDesktopIconsPanel(), 0); Grid::SetColumn(MockDesktopIconsPanel(), 0);
+            Grid::SetRow(MockMainWindow(), 0);        Grid::SetColumn(MockMainWindow(), 1);
         }
         if (ColWinUiMockInnerRight()) {
             ColWinUiMockInnerRight().Width(starLen);
@@ -802,7 +803,6 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(MockSysUiPane(), 1);  Grid::SetColumn(MockSysUiPane(), 0);
             Grid::SetRow(MockMessageBox(), 1); Grid::SetColumn(MockMessageBox(), 1);
         }
-        if (MockDesktopSurface()) MockDesktopSurface().Padding({ 14, 14, 14, 14 });
         if (GridWinUiMockInner()) GridWinUiMockInner().Padding({ 10, 10, 10, 10 });
     }
 
@@ -832,6 +832,13 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         ColAboutRight().Width(zeroLen);
         Grid::SetRow(BtnStopAll(), 1);
         Grid::SetColumn(BtnStopAll(), 0);
+
+        if (ColGenDevRight() && PanelGenDevRight()) {
+            ColGenDevRight().Width(zeroLen);
+            GridGenDevDetails().ColumnSpacing(0);
+            Grid::SetRow(PanelGenDevRight(), 1);
+            Grid::SetColumn(PanelGenDevRight(), 0);
+        }
 
         ColFontSubRulesHdrRight().Width(zeroLen);
         GridFontSubRulesHdr().ColumnSpacing(0);
@@ -919,6 +926,13 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         ColAboutRight().Width(autoLen);
         Grid::SetRow(BtnStopAll(), 0);
         Grid::SetColumn(BtnStopAll(), 1);
+
+        if (ColGenDevRight() && PanelGenDevRight()) {
+            ColGenDevRight().Width(starLen);
+            GridGenDevDetails().ColumnSpacing(14);
+            Grid::SetRow(PanelGenDevRight(), 0);
+            Grid::SetColumn(PanelGenDevRight(), 1);
+        }
 
         ColFontSubRulesHdrRight().Width(autoLen);
         GridFontSubRulesHdr().ColumnSpacing(12);
@@ -1909,6 +1923,23 @@ void MainWindow::RefreshLocalization() {
     LblTheme().Text           (W2H(i18n::Tr("gui.lbl.theme")));
     SetToggleHeader(ToggleApplyToTray(), i18n::Tr("gui.chk.apply_to_tray"));
     SetButtonLabel(BtnStopAll(),   i18n::Tr("menu.stop_all"));
+
+    if (LblGenDevTitle())      LblGenDevTitle().Text     (W2H(i18n::Tr("gui.gen.dev.title")));
+    if (LblGenDevSubtitle())   LblGenDevSubtitle().Text  (W2H(i18n::Tr("gui.gen.dev.subtitle")));
+    if (LblGenDevAuthorKey())  LblGenDevAuthorKey().Text (W2H(i18n::Tr("gui.gen.dev.lbl_author")));
+    if (LblGenDevLicenseKey()) LblGenDevLicenseKey().Text(W2H(i18n::Tr("gui.gen.dev.lbl_license")));
+    if (LblGenDevLicenseVal()) LblGenDevLicenseVal().Text(W2H(i18n::Tr("gui.gen.dev.val_license")));
+    if (LblGenDevRepoKey())    LblGenDevRepoKey().Text   (W2H(i18n::Tr("gui.gen.dev.lbl_repo")));
+    if (LblGenDevWebKey())     LblGenDevWebKey().Text    (W2H(i18n::Tr("gui.gen.dev.lbl_website")));
+    if (LblGenDevBuildKey())   LblGenDevBuildKey().Text  (W2H(i18n::Tr("gui.gen.dev.lbl_build")));
+    if (LblGenDevUiKey())      LblGenDevUiKey().Text     (W2H(i18n::Tr("gui.gen.dev.lbl_ui_stack")));
+    if (LblGenDevEngineKey())  LblGenDevEngineKey().Text (W2H(i18n::Tr("gui.gen.dev.lbl_engine")));
+    if (LblGenDevPipeKey())    LblGenDevPipeKey().Text   (W2H(i18n::Tr("gui.gen.dev.lbl_pipeline")));
+    if (BtnGenOpenGithub())    SetButtonLabel(BtnGenOpenGithub(),  i18n::Tr("gui.gen.dev.btn_github"));
+    if (BtnGenOpenWebsite())   SetButtonLabel(BtnGenOpenWebsite(), i18n::Tr("gui.gen.dev.btn_website"));
+    if (BtnGenOpenIssues())    SetButtonLabel(BtnGenOpenIssues(),  i18n::Tr("gui.gen.dev.btn_issues"));
+    if (BtnGenCopyDevInfo())   SetButtonLabel(BtnGenCopyDevInfo(), i18n::Tr("gui.gen.dev.btn_copy"));
+
     SetButtonLabel(BtnCopyTerms(), i18n::Tr("gui.terms.btn_copy"));
 
     m_syncingUi = false;
@@ -3272,6 +3303,13 @@ void MainWindow::RefreshTermsAndAbout() {
     }
     LblGenAboutDetail().Text(W2H(aboutDetail));
 
+    if (LblGenDevBuildVal()) {
+        const std::wstring chLabel = kAppIsBetaBuild ? L"Beta" : L"Release";
+        std::wstring buildLine = std::wstring(L"v") + kAppVersionW + L" · " + chLabel +
+                                 L" · " + GetUpdaterArchTagW() + L" · MSVC C++20";
+        LblGenDevBuildVal().Text(W2H(buildLine));
+    }
+
     if (kAppIsBetaBuild) {
         ApplySemanticCardStyle(TermsBadgeCard(), LblTermsBadge(), L"Amber");
         LblTermsBadge().Text(W2H(i18n::TrFmt("gui.terms.badge_beta", kAppVersionW)));
@@ -3309,6 +3347,34 @@ void MainWindow::OnApplyToTrayToggled(IInspectable const&, RoutedEventArgs const
 
 void MainWindow::OnStopAllClick(IInspectable const&, RoutedEventArgs const&) {
     ActionStopAllAndExit();
+}
+
+void MainWindow::OnGenOpenGithubClick(IInspectable const&, RoutedEventArgs const&) {
+    ShellExecuteW(nullptr, L"open", L"https://github.com/sky923/saeot", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void MainWindow::OnGenOpenWebsiteClick(IInspectable const&, RoutedEventArgs const&) {
+    ShellExecuteW(nullptr, L"open", L"https://sky923.github.io/saeot/", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void MainWindow::OnGenOpenIssuesClick(IInspectable const&, RoutedEventArgs const&) {
+    ShellExecuteW(nullptr, L"open", L"https://github.com/sky923/saeot/issues", nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void MainWindow::OnGenCopyDevInfoClick(IInspectable const&, RoutedEventArgs const&) {
+    const std::wstring chLabel = kAppIsBetaBuild ? L"Beta" : L"Release";
+    std::wstring info;
+    info += L"saeot (새옷) v" + std::wstring(kAppVersionW) + L" (" + chLabel + L", " + GetUpdaterArchTagW() + L")\n";
+    info += L"Developer: sky923 (https://github.com/sky923)\n";
+    info += L"License: MIT License\n";
+    info += L"Repository: https://github.com/sky923/saeot\n";
+    info += L"Website: https://sky923.github.io/saeot/\n";
+    info += L"UI & Language: C++20 · WinUI 3 · Windows App SDK (C++/WinRT)\n";
+    info += L"Core Engines: FreeType 2.13.3 · MinHook 1.3.4\n";
+    info += L"Rendering Pipeline: DirectWrite · DWriteCore · GDI · GDI+ · Uniscribe · UxTheme · Direct2D\n";
+    if (CopyWideTextToClipboard(m_hwnd, info)) {
+        FlashButtonCopied(BtnGenCopyDevInfo(), L"gui.gen.dev.btn_copy");
+    }
 }
 
 void MainWindow::OnCopyTermsClick(IInspectable const&, RoutedEventArgs const&) {
@@ -4431,34 +4497,67 @@ void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
     if (!MockDesktopSurface()) return;
     const bool dark = Backend().uiDarkMode;
 
-    // Theme-aware miniature Windows desktop & window chrome colors
-    const SolidColorBrush desktopBg    = dark ? MakeBrush(20, 24, 33)    : MakeBrush(226, 236, 248);
-    const SolidColorBrush desktopBdr   = dark ? MakeBrush(52, 60, 74)    : MakeBrush(191, 210, 232);
-    const SolidColorBrush winBg        = dark ? MakeBrush(32, 34, 40)    : MakeBrush(255, 255, 255);
-    const SolidColorBrush winBdr       = dark ? MakeBrush(66, 72, 84)    : MakeBrush(203, 213, 225);
-    const SolidColorBrush titleBg      = dark ? MakeBrush(39, 43, 52)    : MakeBrush(241, 245, 249);
-    const SolidColorBrush menuBg       = dark ? MakeBrush(36, 39, 46)    : MakeBrush(248, 250, 252);
-    const SolidColorBrush paneBg       = dark ? MakeBrush(27, 30, 36)    : MakeBrush(248, 250, 252);
-    const SolidColorBrush tipBg        = dark ? MakeBrush(48, 52, 62)    : MakeBrush(255, 251, 235);
-    const SolidColorBrush tipBdr       = dark ? MakeBrush(88, 96, 112)   : MakeBrush(245, 208, 120);
-    const SolidColorBrush fgNormal     = dark ? MakeBrush(241, 245, 249) : MakeBrush(24, 24, 27);
-    const SolidColorBrush fgMuted      = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
-    const ToneBrushes emeraldTb        = GetToneBrushes(L"Emerald", dark);
-    const ToneBrushes amberTb          = GetToneBrushes(L"Amber", dark);
-    const ToneBrushes redTb            = GetToneBrushes(L"Red", dark);
-    const ToneBrushes blueTb           = GetToneBrushes(L"Blue", dark);
+    // Authentic Windows 11 Bloom-inspired desktop wallpaper gradient
+    LinearGradientBrush wallpaperBrush;
+    wallpaperBrush.StartPoint(winrt::Windows::Foundation::Point{ 0.0f, 0.0f });
+    wallpaperBrush.EndPoint(winrt::Windows::Foundation::Point{ 1.0f, 1.0f });
+    GradientStop s0, s1, s2;
+    if (dark) {
+        s0.Color(Color{ 255, 13, 21, 38 });   s0.Offset(0.0);
+        s1.Color(Color{ 255, 22, 39, 71 });   s1.Offset(0.52);
+        s2.Color(Color{ 255, 17, 27, 50 });   s2.Offset(1.0);
+    } else {
+        s0.Color(Color{ 255, 189, 217, 248 }); s0.Offset(0.0);
+        s1.Color(Color{ 255, 216, 232, 252 }); s1.Offset(0.50);
+        s2.Color(Color{ 255, 178, 206, 244 }); s2.Offset(1.0);
+    }
+    wallpaperBrush.GradientStops().Append(s0);
+    wallpaperBrush.GradientStops().Append(s1);
+    wallpaperBrush.GradientStops().Append(s2);
 
-    MockDesktopSurface().Background(desktopBg);
+    // Theme-aware authentic Windows 11 Mica/Acrylic window chrome colors
+    const SolidColorBrush desktopBdr    = dark ? MakeBrush(52, 68, 96)       : MakeBrush(164, 194, 228);
+    const SolidColorBrush winBg         = dark ? MakeBrush(32, 34, 41, 248)  : MakeBrush(250, 251, 253, 250);
+    const SolidColorBrush winBdr        = dark ? MakeBrush(72, 80, 96)       : MakeBrush(196, 207, 222);
+    const SolidColorBrush titleBg       = dark ? MakeBrush(38, 42, 52)       : MakeBrush(237, 242, 249);
+    const SolidColorBrush menuBg        = dark ? MakeBrush(33, 36, 44)       : MakeBrush(245, 248, 252);
+    const SolidColorBrush menuHoverBg   = dark ? MakeBrush(55, 65, 85, 180)  : MakeBrush(224, 236, 252);
+    const SolidColorBrush popupBg       = dark ? MakeBrush(42, 46, 56)       : MakeBrush(255, 255, 255);
+    const SolidColorBrush paneBg        = dark ? MakeBrush(28, 31, 38)       : MakeBrush(255, 255, 255);
+    const SolidColorBrush dlgFooterBg   = dark ? MakeBrush(24, 26, 32)       : MakeBrush(243, 245, 249);
+    const SolidColorBrush desktopGlass  = dark ? MakeBrush(18, 26, 42, 168)  : MakeBrush(255, 255, 255, 172);
+    const SolidColorBrush desktopGlassB = dark ? MakeBrush(78, 98, 134, 130) : MakeBrush(255, 255, 255, 210);
+    const SolidColorBrush taskbarBg     = dark ? MakeBrush(18, 22, 31, 232)  : MakeBrush(238, 244, 252, 226);
+    const SolidColorBrush taskbarBdr    = dark ? MakeBrush(58, 68, 86)       : MakeBrush(198, 212, 230);
+    const SolidColorBrush searchPillBg  = dark ? MakeBrush(42, 48, 62, 210)  : MakeBrush(255, 255, 255, 220);
+    const SolidColorBrush tipBg         = dark ? MakeBrush(44, 48, 60)       : MakeBrush(255, 253, 245);
+    const SolidColorBrush tipBdr        = dark ? MakeBrush(92, 102, 122)     : MakeBrush(226, 210, 160);
+    const SolidColorBrush closeBg       = dark ? MakeBrush(196, 43, 28, 56)  : MakeBrush(196, 43, 28, 28);
+    const SolidColorBrush closeFg       = dark ? MakeBrush(252, 165, 165)    : MakeBrush(185, 28, 28);
+    const SolidColorBrush accentBtnBg   = dark ? MakeBrush(16, 185, 129)     : MakeBrush(5, 150, 105);
+    const SolidColorBrush accentBtnBdr  = dark ? MakeBrush(52, 211, 153)     : MakeBrush(4, 120, 87);
+    const SolidColorBrush fgNormal      = dark ? MakeBrush(241, 245, 249)    : MakeBrush(24, 24, 27);
+    const SolidColorBrush fgMuted       = dark ? MakeBrush(148, 163, 184)    : MakeBrush(100, 116, 139);
+    const ToneBrushes emeraldTb         = GetToneBrushes(L"Emerald", dark);
+    const ToneBrushes amberTb           = GetToneBrushes(L"Amber", dark);
+    const ToneBrushes redTb             = GetToneBrushes(L"Red", dark);
+    const ToneBrushes blueTb            = GetToneBrushes(L"Blue", dark);
+
+    MockDesktopSurface().Background(wallpaperBrush);
     MockDesktopSurface().BorderBrush(desktopBdr);
     MockMainWindow().Background(winBg);
     MockMainWindow().BorderBrush(winBdr);
     MockTitleBar().Background(titleBg);
     MockTitleBar().BorderBrush(winBdr);
+    if (MockCloseBtnPlate()) MockCloseBtnPlate().Background(closeBg);
+    if (MockCloseBtnGlyph()) MockCloseBtnGlyph().Foreground(closeFg);
     MockMenuBar().Background(menuBg);
     MockMenuBar().BorderBrush(winBdr);
-    MockMenuPopup().Background(winBg);
+    if (MockMenuBarPill()) MockMenuBarPill().Background(menuHoverBg);
+    MockMenuPopup().Background(popupBg);
     MockMenuPopup().BorderBrush(winBdr);
-    MockToolWindow().Background(winBg);
+    if (MockMenuRow1()) MockMenuRow1().Background(menuHoverBg);
+    MockToolWindow().Background(popupBg);
     MockToolWindow().BorderBrush(winBdr);
     MockToolHeader().Background(titleBg);
     MockToolHeader().BorderBrush(winBdr);
@@ -4466,16 +4565,33 @@ void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
     MockSysUiPane().BorderBrush(winBdr);
     MockMessageBox().Background(paneBg);
     MockMessageBox().BorderBrush(winBdr);
-    MockMsgOkBtn().Background(titleBg);
-    MockMsgOkBtn().BorderBrush(winBdr);
-    MockMsgCancelBtn().Background(winBg);
+    if (MockMsgHeader()) {
+        MockMsgHeader().Background(titleBg);
+        MockMsgHeader().BorderBrush(winBdr);
+    }
+    if (MockMsgFooter()) {
+        MockMsgFooter().Background(dlgFooterBg);
+        MockMsgFooter().BorderBrush(winBdr);
+    }
+    MockMsgOkBtn().Background(accentBtnBg);
+    MockMsgOkBtn().BorderBrush(accentBtnBdr);
+    if (PreviewWinUiMsgOk()) PreviewWinUiMsgOk().Foreground(MakeBrush(255, 255, 255));
+    MockMsgCancelBtn().Background(popupBg);
     MockMsgCancelBtn().BorderBrush(winBdr);
     MockStatusBar().Background(menuBg);
     MockStatusBar().BorderBrush(winBdr);
     MockTooltipPill().Background(tipBg);
     MockTooltipPill().BorderBrush(tipBdr);
-    MockDesktopIconsPanel().Background(paneBg);
-    MockDesktopIconsPanel().BorderBrush(winBdr);
+    MockDesktopIconsPanel().Background(desktopGlass);
+    MockDesktopIconsPanel().BorderBrush(desktopGlassB);
+    if (MockTaskbar()) {
+        MockTaskbar().Background(taskbarBg);
+        MockTaskbar().BorderBrush(taskbarBdr);
+    }
+    if (MockTaskbarSearch()) {
+        MockTaskbarSearch().Background(searchPillBg);
+        MockTaskbarSearch().BorderBrush(taskbarBdr);
+    }
 
     const std::wstring commonSansEff = m_fontSubDraft.commonStyleEnabled
         ? report.common[0].effectiveFont

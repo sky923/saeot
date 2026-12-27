@@ -2261,9 +2261,16 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
 
         static constexpr const wchar_t* kBuiltInSystemFaces[] = {
             L"segoe ui", L"segoe ui variable", L"segoe ui variable text",
-            L"segoe ui light", L"segoe ui semilight", L"segoe ui semibold",
-            L"system", L"yu gothic ui", L"meiryo ui", L"ms ui gothic",
-            L"microsoft yahei ui", L"microsoft jhenghei ui"
+            L"segoe ui variable static text",
+            L"segoe ui variable display", L"segoe ui variable static display",
+            L"segoe ui variable small", L"segoe ui variable static small",
+            L"segoe ui light", L"segoe ui semilight", L"segoe ui semibold", L"segoe ui black",
+            L"segoe ui historic",
+            L"malgun gothic", L"맑은 고딕", L"malgun gothic semilight", L"맑은 고딕 semilight",
+            L"system", L"yu gothic ui", L"yu gothic", L"meiryo ui", L"meiryo", L"ms ui gothic",
+            L"microsoft yahei ui", L"microsoft yahei",
+            L"microsoft jhenghei ui", L"microsoft jhenghei",
+            L"leelawadee ui", L"nirmala ui"
         };
         for (const wchar_t* f : kBuiltInSystemFaces) {
             addFaceWithAliases(compiled->nativeSystemFacesLower, f);
@@ -2444,38 +2451,55 @@ std::shared_ptr<const CompiledRuntimeFontSub> GetOrReloadCompiledRuntime(LONG cu
 }
 
 // Classifies direct GDI/DirectWrite requests for official Microsoft Windows UI & Legacy Win32 system font faces.
+bool TryClassifyWinUiDirectComponent(
+    const CompiledRuntimeFontSub& c,
+    const std::wstring& reqLow,
+    WinUiFontComponent& outPrimary,
+    WinUiFontComponent& outFallback) noexcept
+{
+    if (!c.winUiEnabled) return false;
+    if (reqLow == L"segoe ui variable display" || reqLow == L"segoe ui variable static display") {
+        outPrimary  = WinUiFontComponent::Caption;
+        outFallback = WinUiFontComponent::SystemUi;
+        return true;
+    }
+    if (reqLow == L"segoe ui variable small" || reqLow == L"segoe ui variable static small") {
+        outPrimary  = WinUiFontComponent::Status;
+        outFallback = WinUiFontComponent::SystemUi;
+        return true;
+    }
+    if (c.nativeDialogFacesLower.find(reqLow) != c.nativeDialogFacesLower.end()) {
+        outPrimary  = WinUiFontComponent::Message;
+        outFallback = WinUiFontComponent::SystemUi;
+        return true;
+    }
+    if (c.nativeSystemFacesLower.find(reqLow) != c.nativeSystemFacesLower.end()) {
+        outPrimary  = WinUiFontComponent::SystemUi;
+        outFallback = WinUiFontComponent::SystemUi;
+        return true;
+    }
+    return false;
+}
+
 bool TryResolveWinUiDirectFace(
     const CompiledRuntimeFontSub& c,
     const std::wstring& reqLow,
     const CompiledSlotTarget*& outSlot)
 {
     outSlot = nullptr;
-    if (!c.winUiEnabled) return false;
+    WinUiFontComponent primary = WinUiFontComponent::SystemUi;
+    WinUiFontComponent fallback = WinUiFontComponent::SystemUi;
+    if (!TryClassifyWinUiDirectComponent(c, reqLow, primary, fallback)) return false;
 
-    auto pickFirstConfigured = [&](WinUiFontComponent primary, WinUiFontComponent fallback) -> const CompiledSlotTarget* {
-        const auto& p = c.winUiSlots[static_cast<size_t>(primary)];
-        if (p.configuredAndInstalled) return &p;
+    const auto& p = c.winUiSlots[static_cast<size_t>(primary)];
+    if (p.configuredAndInstalled) {
+        outSlot = &p;
+        return true;
+    }
+    if (fallback != primary) {
         const auto& f = c.winUiSlots[static_cast<size_t>(fallback)];
-        if (f.configuredAndInstalled) return &f;
-        return nullptr;
-    };
-
-    if (reqLow == L"segoe ui variable display") {
-        outSlot = pickFirstConfigured(WinUiFontComponent::Caption, WinUiFontComponent::SystemUi);
-        return outSlot != nullptr;
-    }
-    if (reqLow == L"segoe ui variable small") {
-        outSlot = pickFirstConfigured(WinUiFontComponent::Status, WinUiFontComponent::SystemUi);
-        return outSlot != nullptr;
-    }
-    if (c.nativeDialogFacesLower.find(reqLow) != c.nativeDialogFacesLower.end()) {
-        outSlot = pickFirstConfigured(WinUiFontComponent::Message, WinUiFontComponent::SystemUi);
-        return outSlot != nullptr;
-    }
-    if (c.nativeSystemFacesLower.find(reqLow) != c.nativeSystemFacesLower.end()) {
-        const auto& s = c.winUiSlots[static_cast<size_t>(WinUiFontComponent::SystemUi)];
-        if (s.configuredAndInstalled) {
-            outSlot = &s;
+        if (f.configuredAndInstalled) {
+            outSlot = &f;
             return true;
         }
     }
@@ -4166,6 +4190,51 @@ int ResolveRuntimeWinUiComponentNativeSizePt(
         return 9;
     } catch (...) {
         return 9;
+    }
+}
+
+float ResolveRuntimeWinUiFontSizeScaleForFace(
+    const wchar_t* faceName,
+    LONG currentGeneration) noexcept
+{
+    try {
+        if (!faceName || faceName[0] == L'\0') return 1.0f;
+        if (IsFontSubstitutionBypassedForCurrentProcess()) return 1.0f;
+        if (!HasActiveRuntimeWinUiFontSubstitution(currentGeneration)) return 1.0f;
+
+        std::wstring req = TrimFontName(faceName);
+        if (req.empty() || IsFontExcludedFromSubstitution(req)) return 1.0f;
+
+        auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
+        if (!compiled || !compiled->enabled || !compiled->winUiEnabled) return 1.0f;
+
+        std::wstring reqLow = ToLowerW(req);
+        WinUiFontComponent primary = WinUiFontComponent::SystemUi;
+        WinUiFontComponent fallback = WinUiFontComponent::SystemUi;
+        bool matched = TryClassifyWinUiDirectComponent(*compiled, reqLow, primary, fallback);
+        if (!matched) {
+            std::wstring strippedLow = StripWeightStyleSuffixLower(reqLow);
+            if (!strippedLow.empty() && strippedLow != reqLow) {
+                matched = TryClassifyWinUiDirectComponent(*compiled, strippedLow, primary, fallback);
+            }
+        }
+        if (!matched) return 1.0f;
+
+        const size_t pIdx = static_cast<size_t>(primary);
+        const size_t fIdx = static_cast<size_t>(fallback);
+        int cfgPt = compiled->winUiSizesPt[pIdx];
+        int natPt = compiled->winUiNativeSizesPt[pIdx];
+        if (cfgPt <= 0 && fIdx != pIdx) {
+            cfgPt = compiled->winUiSizesPt[fIdx];
+            natPt = compiled->winUiNativeSizesPt[fIdx];
+        }
+        if (cfgPt <= 0) return 1.0f;
+        if (natPt < kWinUiFontSizeMinPt) natPt = 9;
+        if (cfgPt == natPt) return 1.0f;
+
+        return std::clamp(static_cast<float>(cfgPt) / static_cast<float>(natPt), 0.60f, 2.50f);
+    } catch (...) {
+        return 1.0f;
     }
 }
 
