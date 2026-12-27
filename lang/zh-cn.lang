@@ -425,7 +425,15 @@ gui.fontsub.input_placeholder=输入或选择字体名称...
 gui.fontsub.btn.cancel_edit=取消
 gui.fontsub.btn.cancel_edit_tip=收起字体列表并保留原先已应用的字体（Esc）
 gui.fontsub.btn.no_replacement=不指定替换字体
-gui.fontsub.btn.no_replacement_tip=收起字体列表并清空替换字体，改用系统默认值
+gui.fontsub.btn.no_replacement_tip=收起字体列表并清空替换字体，改用系统默认值
+
+gui.fontsub.btn.copy_font_tip=在应用内部复制此替换字体名称（不使用系统剪贴板）
+
+gui.fontsub.btn.copied_font_tip=已在应用内复制：%ls（未改动系统剪贴板）
+
+gui.fontsub.btn.paste_font_tip=粘贴已复制的替换字体：%ls（应用内缓存）
+
+gui.fontsub.btn.paste_font_empty_tip=暂无可粘贴的替换字体（请先点击复制图标）
 gui.fontsub.system_default=未指定 — 跟随系统默认字体
 gui.fontsub.preview_sample=落霞与孤鹜齐飞，秋水共长天一色 · The quick brown fox 0123456789 ✨
 gui.fontsub.preview_sample_mono=const saeot = "等宽字体 0O1lI {}[]"; // 0123456789

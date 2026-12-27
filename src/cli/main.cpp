@@ -779,7 +779,8 @@ SessionProcessRollup CollectSessionProcessRollup(const std::vector<std::wstring>
             } else if (IsProcessExcluded(nameLow, userExclusions)) {
                 ++r.excluded;
             } else if ((IsConsoleHostProcessName(nameLow) && !HasVisibleConsoleWindow(pid)) ||
-                       (IsComSurrogateProcessName(nameLow) && !HasVisibleTopLevelWindowForPid(pid) && !IsInteractiveUiComSurrogatePid(pid))) {
+                       (IsComSurrogateProcessName(nameLow) && !HasVisibleTopLevelWindowForPid(pid) && !IsInteractiveUiComSurrogatePid(pid)) ||
+                       (IsMsiInstallerProcessName(nameLow) && !HasVisibleTopLevelWindowForPid(pid) && !IsInteractiveMsiInstallerPid(pid))) {
                 ++r.headless;
             } else {
                 ++r.unhooked;
@@ -3612,6 +3613,10 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                 } else if (IsComSurrogateProcessName(nameLow) &&
                            !HasVisibleTopLevelWindowForPid(pid) &&
                            !IsInteractiveUiComSurrogatePid(pid)) {
+                    statusStr = L"HEADLESS";
+                } else if (IsMsiInstallerProcessName(nameLow) &&
+                           !HasVisibleTopLevelWindowForPid(pid) &&
+                           !IsInteractiveMsiInstallerPid(pid)) {
                     statusStr = L"HEADLESS";
                 }
 

@@ -4234,28 +4234,11 @@ static constexpr CoreShadowSpec kCoreShadowSpecs[] = {
     { L"consolaz.ttf",           L"Consolas Bold Italic (saeot) (TrueType)" },
     { L"lucon.ttf",              L"Lucida Console (saeot) (TrueType)" },
     { L"l_10646.ttf",            L"Lucida Sans Unicode (saeot) (TrueType)" },
-    // Korean / Japanese / Chinese Windows 11 System & Web Fallback Fonts
+    // Primary CJK & Universal Web/UI Anchor Fonts (placed BEFORE large multi-face CJK .ttc collections
+    // so Windows FontCache indexes all 6 core anchor families including Malgun Gothic & Arial first!)
     { L"malgun.ttf",             L"Malgun Gothic (saeot) (TrueType)" },
     { L"malgunbd.ttf",           L"Malgun Gothic Bold (saeot) (TrueType)" },
     { L"malgunsl.ttf",           L"Malgun Gothic Semilight (saeot) (TrueType)" },
-    { L"gulim.ttc",              L"Gulim & Dotum (saeot) (TrueType)" },
-    { L"batang.ttc",             L"Batang & Gungsuh (saeot) (TrueType)" },
-    { L"YuGothR.ttc",            L"Yu Gothic Regular (saeot) (TrueType)" },
-    { L"YuGothM.ttc",            L"Yu Gothic Medium (saeot) (TrueType)" },
-    { L"YuGothB.ttc",            L"Yu Gothic Bold (saeot) (TrueType)" },
-    { L"YuGothL.ttc",            L"Yu Gothic Light (saeot) (TrueType)" },
-    { L"meiryo.ttc",             L"Meiryo (saeot) (TrueType)" },
-    { L"msgothic.ttc",           L"MS Gothic & MS UI Gothic (saeot) (TrueType)" },
-    { L"msyh.ttc",               L"Microsoft YaHei (saeot) (TrueType)" },
-    { L"msyhbd.ttc",             L"Microsoft YaHei Bold (saeot) (TrueType)" },
-    { L"msyhl.ttc",              L"Microsoft YaHei Light (saeot) (TrueType)" },
-    { L"msjh.ttc",               L"Microsoft JhengHei (saeot) (TrueType)" },
-    { L"msjhbd.ttc",             L"Microsoft JhengHei Bold (saeot) (TrueType)" },
-    { L"msjhl.ttc",              L"Microsoft JhengHei Light (saeot) (TrueType)" },
-    { L"simsun.ttc",             L"SimSun & NSimSun (saeot) (TrueType)" },
-    { L"mingliu.ttc",            L"MingLiU (saeot) (TrueType)" },
-    { L"mingliub.ttc",           L"MingLiU-ExtB (saeot) (TrueType)" },
-    // Universal Web, Office & Legacy Win32 UI Fonts
     { L"arial.ttf",              L"Arial (saeot) (TrueType)" },
     { L"arialbd.ttf",            L"Arial Bold (saeot) (TrueType)" },
     { L"ariali.ttf",             L"Arial Italic (saeot) (TrueType)" },
@@ -4299,7 +4282,25 @@ static constexpr CoreShadowSpec kCoreShadowSpecs[] = {
     { L"corbelb.ttf",            L"Corbel Bold (saeot) (TrueType)" },
     { L"constan.ttf",            L"Constantia (saeot) (TrueType)" },
     { L"constanb.ttf",           L"Constantia Bold (saeot) (TrueType)" },
-    { L"framd.ttf",              L"Franklin Gothic Medium (saeot) (TrueType)" }
+    { L"framd.ttf",              L"Franklin Gothic Medium (saeot) (TrueType)" },
+    // Large Multi-Face Korean / Japanese / Chinese Windows 11 System & Web Fallback Collections (.ttc)
+    { L"gulim.ttc",              L"Gulim & Dotum (saeot) (TrueType)" },
+    { L"batang.ttc",             L"Batang & Gungsuh (saeot) (TrueType)" },
+    { L"YuGothR.ttc",            L"Yu Gothic Regular (saeot) (TrueType)" },
+    { L"YuGothM.ttc",            L"Yu Gothic Medium (saeot) (TrueType)" },
+    { L"YuGothB.ttc",            L"Yu Gothic Bold (saeot) (TrueType)" },
+    { L"YuGothL.ttc",            L"Yu Gothic Light (saeot) (TrueType)" },
+    { L"meiryo.ttc",             L"Meiryo (saeot) (TrueType)" },
+    { L"msgothic.ttc",           L"MS Gothic & MS UI Gothic (saeot) (TrueType)" },
+    { L"msyh.ttc",               L"Microsoft YaHei (saeot) (TrueType)" },
+    { L"msyhbd.ttf",             L"Microsoft YaHei Bold (saeot) (TrueType)" },
+    { L"msyhl.ttc",              L"Microsoft YaHei Light (saeot) (TrueType)" },
+    { L"msjh.ttc",               L"Microsoft JhengHei (saeot) (TrueType)" },
+    { L"msjhbd.ttc",             L"Microsoft JhengHei Bold (saeot) (TrueType)" },
+    { L"msjhl.ttc",              L"Microsoft JhengHei Light (saeot) (TrueType)" },
+    { L"simsun.ttc",             L"SimSun & NSimSun (saeot) (TrueType)" },
+    { L"mingliu.ttc",            L"MingLiU (saeot) (TrueType)" },
+    { L"mingliub.ttc",           L"MingLiU-ExtB (saeot) (TrueType)" }
 };
 
 static std::wstring MakeCleanSaeotShadowLabel(const std::wstring& regValueName) {
@@ -4574,10 +4575,11 @@ static void FlushDirectWriteSystemFontCache(
                 return isSym;
             };
 
-            auto probeSharedSection = [&](bool& outHasSaeotFam, bool& outAnyShadow, bool& outAllRegularShadows) {
+            auto probeSharedSection = [&](bool& outHasSaeotFam, bool& outAnyShadow, int& outShadowedRegularAnchors, int& outFoundAnchors) {
                 outHasSaeotFam = false;
                 outAnyShadow = false;
-                outAllRegularShadows = false;
+                outShadowedRegularAnchors = 0;
+                outFoundAnchors = 0;
                 IUnknown* unk = nullptr;
                 if (SUCCEEDED(pCreate(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), &unk)) && unk) {
                     IDWriteFactory* fac = nullptr;
@@ -4592,12 +4594,10 @@ static void FlushDirectWriteSystemFontCache(
                                 L"Segoe UI", L"Segoe UI Variable Text", L"Microsoft Sans Serif",
                                 L"Bahnschrift", L"Malgun Gothic", L"Arial"
                             };
-                            int foundAnchors = 0;
-                            int shadowedRegularAnchors = 0;
                             for (const wchar_t* famName : kAnchorFams) {
                                 UINT32 fi = 0; BOOL fEx = FALSE;
                                 if (SUCCEEDED(chk->FindFamilyName(famName, &fi, &fEx)) && fEx) {
-                                    ++foundAnchors;
+                                    ++outFoundAnchors;
                                     IDWriteFontFamily* fam = nullptr;
                                     if (SUCCEEDED(chk->GetFontFamily(fi, &fam)) && fam) {
                                         bool famHasAnyShadow = false;
@@ -4612,7 +4612,10 @@ static void FlushDirectWriteSystemFontCache(
                                                         fnt->GetStyle() == DWRITE_FONT_STYLE_NORMAL &&
                                                         fnt->GetStretch() == DWRITE_FONT_STRETCH_NORMAL &&
                                                         fnt->GetSimulations() == DWRITE_FONT_SIMULATIONS_NONE) {
-                                                        famHasRegShadow = true;
+                                                        BOOL hasApple = FALSE;
+                                                        if (SUCCEEDED(fnt->HasCharacter(0xF8FFu, &hasApple)) && hasApple) {
+                                                            famHasRegShadow = true;
+                                                        }
                                                     }
                                                 }
                                                 fnt->Release();
@@ -4623,13 +4626,12 @@ static void FlushDirectWriteSystemFontCache(
                                             outAnyShadow = true;
                                         }
                                         if (famHasRegShadow) {
-                                            ++shadowedRegularAnchors;
+                                            ++outShadowedRegularAnchors;
                                         }
                                         fam->Release();
                                     }
                                 }
                             }
-                            outAllRegularShadows = (foundAnchors > 0 && shadowedRegularAnchors == foundAnchors);
                             chk->Release();
                         }
                         fac->Release();
@@ -4662,58 +4664,89 @@ static void FlushDirectWriteSystemFontCache(
             };
 
             if (waitForDeactivateDrain) {
-                // Step A: Refresh local SHARED collection & verify FontCache has dropped BOTH
-                // "Saeot Symbols" AND all HKCU shadow faces across all core anchor families.
-                bool pulsedFallback = false;
-                for (int attempt = 0; attempt < 15; ++attempt) {
+                // Step A: Refresh local SHARED collection & patiently verify FontCache has dropped
+                // BOTH "Saeot Symbols" AND all HKCU shadow faces across all core anchor families.
+                // Never interrupt an active FontCache drain with premature pulses; pulse only if stalled!
+                int pulsesSent = 0;
+                int stalledAttempts = 0;
+                int prevShadowed = 999;
+                for (int attempt = 0; attempt < 60; ++attempt) {
                     syncLocalCollection();
                     bool hasSaeotFam = false;
                     bool anyShadow = false;
-                    bool allShadows = false;
-                    probeSharedSection(hasSaeotFam, anyShadow, allShadows);
+                    int shadowedAnchors = 0;
+                    int foundAnchors = 0;
+                    probeSharedSection(hasSaeotFam, anyShadow, shadowedAnchors, foundAnchors);
                     if (!hasSaeotFam && !anyShadow) {
+                        if (attempt > 0) {
+                            Sleep(80);
+                            syncLocalCollection();
+                        }
                         break;
                     }
-                    // If stale shadows STILL remain after a clean check, trigger at most ONE
-                    // win32k generation bump (Add+Remove) after deletes have settled, then drain.
-                    if (anyShadow && !pulsedFallback && !pulseFontPath.empty()) {
-                        pulsedFallback = true;
+                    if (shadowedAnchors < prevShadowed) {
+                        prevShadowed = shadowedAnchors;
+                        stalledAttempts = 0;
+                    } else {
+                        ++stalledAttempts;
+                    }
+                    if (stalledAttempts >= 12 && pulsesSent < 2 && !pulseFontPath.empty()) {
+                        ++pulsesSent;
+                        stalledAttempts = 0;
                         if (AddFontResourceW(pulseFontPath.c_str()) > 0) {
-                            Sleep(35);
+                            Sleep(40);
                             RemoveFontResourceW(pulseFontPath.c_str());
                         }
-                        Sleep(160);
+                        Sleep(250);
                         continue;
                     }
-                    Sleep(80);
+                    Sleep(150);
                 }
                 syncLocalCollection();
             } else {
                 syncLocalCollection();
-                // Always verify & drain FontCache cross-process indexing regardless of session ID
+                // Patiently verify & drain FontCache cross-process indexing regardless of session ID
                 // (CI runners and scheduled/service sessions may run in Session 0 while still using
-                // the live DirectWrite FontCache service!). Breaks immediately on attempt 0 when ready.
+                // the live DirectWrite FontCache service!). Breaks immediately on attempt 0 when ready,
+                // and NEVER interrupts an in-progress cold bulk HKCU scan with premature pulses!
                 if (!pulseFontPath.empty()) {
-                    for (int attempt = 0; attempt < 25; ++attempt) {
+                    int pulsesSent = 0;
+                    int stalledAttempts = 0;
+                    int bestProgress = -1;
+                    for (int attempt = 0; attempt < 80; ++attempt) {
                         syncLocalCollection();
                         bool hasSaeotFam = false;
                         bool anyShadow = false;
-                        bool allRegularShadows = false;
-                        probeSharedSection(hasSaeotFam, anyShadow, allRegularShadows);
+                        int shadowedAnchors = 0;
+                        int foundAnchors = 0;
+                        probeSharedSection(hasSaeotFam, anyShadow, shadowedAnchors, foundAnchors);
+                        const bool allRegularShadows = (foundAnchors > 0 && shadowedAnchors == foundAnchors);
                         if (hasSaeotFam && allRegularShadows) {
+                            if (attempt > 0) {
+                                Sleep(100);
+                                syncLocalCollection();
+                            }
                             break;
                         }
-                        // If Windows FontCache missed the tail of the bulk HKCU shadow additions (e.g.,
-                        // rapid OFF->ON toggle or concurrent HKCU scan), re-pulse win32k's font generation
-                        // counter (Remove+Add) so FontCache synchronously re-indexes all HKCU shadows!
-                        if ((attempt == 2 || attempt == 7 || attempt == 14) && !(hasSaeotFam && allRegularShadows)) {
+                        const int curProgress = (hasSaeotFam ? 1 : 0) + shadowedAnchors;
+                        if (curProgress > bestProgress) {
+                            bestProgress = curProgress;
+                            stalledAttempts = 0;
+                        } else {
+                            ++stalledAttempts;
+                        }
+                        // Only re-pulse win32k's font generation counter if FontCache made ZERO progress
+                        // for ~2.4s (16 x 150ms) — avoids aborting/restarting cold 250-font scans on CI VMs!
+                        if (stalledAttempts >= 16 && pulsesSent < 2) {
+                            ++pulsesSent;
+                            stalledAttempts = 0;
                             RemoveFontResourceW(pulseFontPath.c_str());
-                            Sleep(35);
+                            Sleep(40);
                             AddFontResourceW(pulseFontPath.c_str());
-                            Sleep(160);
+                            Sleep(250);
                             continue;
                         }
-                        Sleep(60);
+                        Sleep(150);
                     }
                 }
             }
@@ -5325,13 +5358,14 @@ bool ActivateSaeotSymbolsFont() {
             RegSetValueExW(hKey, kv.first.c_str(), 0, REG_SZ,
                 reinterpret_cast<const BYTE*>(kv.second.c_str()), mBytes);
         }
+        RegFlushKey(hKey);
         RegCloseKey(hKey);
     }
 
     // 3. Register "Saeot Symbols" in live GDI font table AND pulse win32k's font generation counter
     //    (after a brief settle beat for bulk HKCU RegSetValueExW writes) so Windows 11 FontCache service
     //    immediately rebuilds its global shared section across ALL processes (even checkForUpdates=FALSE!).
-    Sleep(50);
+    Sleep(80);
     if (IsFontRegisteredInGdiSession(kSaeotSymbolsFamilyName)) {
         RemoveFontResourceW(fontPath.c_str());
     }

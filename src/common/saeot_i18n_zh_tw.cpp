@@ -484,6 +484,10 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.fontsub.btn.cancel_edit_tip"] = L"收合字型清單並保留先前套用的字型 (Esc)";
     m["gui.fontsub.btn.no_replacement"]  = L"不指定取代字型";
     m["gui.fontsub.btn.no_replacement_tip"] = L"收合字型清單並清除取代字型，改用系統預設值";
+    m["gui.fontsub.btn.copy_font_tip"]      = L"在應用程式內部複製此取代字型名稱（不使用系統剪貼簿）";
+    m["gui.fontsub.btn.copied_font_tip"]    = L"已在應用程式內複製：%ls（未更動系統剪貼簿）";
+    m["gui.fontsub.btn.paste_font_tip"]     = L"貼上已複製的取代字型：%ls（應用程式內部暫存）";
+    m["gui.fontsub.btn.paste_font_empty_tip"] = L"尚無可貼上的取代字型（請先點擊複製圖示）";
     m["gui.fontsub.system_default"]      = L"未指定 — 依循系統預設字型";
     m["gui.fontsub.preview_sample"]      = L"微風輕拂淡水河畔，繁體中文的細緻字型美感 · The quick brown fox 0123456789 ✨";
     m["gui.fontsub.preview_sample_mono"] = L"const saeot = \"等寬字型 0O1lI {}[]\"; // 0123456789";

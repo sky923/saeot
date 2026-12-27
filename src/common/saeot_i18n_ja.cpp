@@ -485,6 +485,10 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.btn.cancel_edit_tip"] = L"フォント一覧を閉じ、以前適用されていたフォントをそのまま維持します (Esc)";
     m["gui.fontsub.btn.no_replacement"]  = L"置換先を指定しない";
     m["gui.fontsub.btn.no_replacement_tip"] = L"フォント一覧を閉じ、入力中の置換先フォントを空にしてシステム標準を使用します";
+    m["gui.fontsub.btn.copy_font_tip"]      = L"この置換フォント名をアプリ内にコピー（システムクリップボード不使用）";
+    m["gui.fontsub.btn.copied_font_tip"]    = L"アプリ内にコピー済み: %ls（システムクリップボード未使用）";
+    m["gui.fontsub.btn.paste_font_tip"]     = L"コピーした置換フォントを貼り付け: %ls（アプリ内バッファ）";
+    m["gui.fontsub.btn.paste_font_empty_tip"] = L"貼り付ける置換フォントがありません（先にコピーアイコンを押してください）";
     m["gui.fontsub.system_default"]      = L"未指定 — システム標準フォントを使用";
     m["gui.fontsub.preview_sample"]      = L"いろはにほへと カタカナ・漢字表示 · The quick brown fox 0123456789";
     m["gui.fontsub.preview_sample_mono"] = L"const saeot = \"等幅 0O1lI {}[]\"; // 0123456789";

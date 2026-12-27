@@ -425,7 +425,15 @@ gui.fontsub.input_placeholder=輸入或選擇字型名稱...
 gui.fontsub.btn.cancel_edit=取消
 gui.fontsub.btn.cancel_edit_tip=收合字型清單並保留先前套用的字型 (Esc)
 gui.fontsub.btn.no_replacement=不指定取代字型
-gui.fontsub.btn.no_replacement_tip=收合字型清單並清除取代字型，改用系統預設值
+gui.fontsub.btn.no_replacement_tip=收合字型清單並清除取代字型，改用系統預設值
+
+gui.fontsub.btn.copy_font_tip=在應用程式內部複製此取代字型名稱（不使用系統剪貼簿）
+
+gui.fontsub.btn.copied_font_tip=已在應用程式內複製：%ls（未更動系統剪貼簿）
+
+gui.fontsub.btn.paste_font_tip=貼上已複製的取代字型：%ls（應用程式內部暫存）
+
+gui.fontsub.btn.paste_font_empty_tip=尚無可貼上的取代字型（請先點擊複製圖示）
 gui.fontsub.system_default=未指定 — 依循系統預設字型
 gui.fontsub.preview_sample=微風輕拂淡水河畔，繁體中文的細緻字型美感 · The quick brown fox 0123456789 ✨
 gui.fontsub.preview_sample_mono=const saeot = "等寬字型 0O1lI {}[]"; // 0123456789

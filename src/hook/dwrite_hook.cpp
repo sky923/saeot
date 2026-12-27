@@ -1327,6 +1327,42 @@ static DWRITE_RENDERING_MODE1 RenderingMode1ForConfig(const SaeotConfig& cfg, DW
     return current;
 }
 
+// For IDWriteFactory*::CreateCustomRenderingParams:
+// CRITICAL Direct2D contract! When an app sets D2D1_TEXT_ANTIALIAS_MODE_ALIASED, Direct2D rejects
+// any IDWriteRenderingParams with NATURAL_SYMMETRIC (returning E_INVALIDARG / 0x80070057 from EndDraw
+// and making aliased text completely vanish!). Preserving DEFAULT and ALIASED in RenderingParams keeps
+// D2D1_TEXT_ANTIALIAS_MODE_ALIASED 100% valid while antialiased runs still select NATURAL_SYMMETRIC via
+// GetRecommendedRenderingMode and wrap into SaeotGlyphRunAnalysis!
+static DWRITE_RENDERING_MODE CustomParamsRenderingMode0ForConfig(const SaeotConfig& cfg, DWRITE_RENDERING_MODE current) noexcept {
+    if (cfg.renderMode == kRenderModeAliasedMono) {
+        return DWRITE_RENDERING_MODE_ALIASED;
+    }
+    if (current == DWRITE_RENDERING_MODE_DEFAULT || current == DWRITE_RENDERING_MODE_ALIASED) {
+        return current;
+    }
+    if (current == DWRITE_RENDERING_MODE_GDI_CLASSIC ||
+        current == DWRITE_RENDERING_MODE_GDI_NATURAL ||
+        current == DWRITE_RENDERING_MODE_NATURAL) {
+        return DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+    }
+    return current;
+}
+
+static DWRITE_RENDERING_MODE1 CustomParamsRenderingMode1ForConfig(const SaeotConfig& cfg, DWRITE_RENDERING_MODE1 current) noexcept {
+    if (cfg.renderMode == kRenderModeAliasedMono) {
+        return DWRITE_RENDERING_MODE1_ALIASED;
+    }
+    if (current == DWRITE_RENDERING_MODE1_DEFAULT || current == DWRITE_RENDERING_MODE1_ALIASED) {
+        return current;
+    }
+    if (current == DWRITE_RENDERING_MODE1_GDI_CLASSIC ||
+        current == DWRITE_RENDERING_MODE1_GDI_NATURAL ||
+        current == DWRITE_RENDERING_MODE1_NATURAL) {
+        return DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+    }
+    return current;
+}
+
 static bool IsPpemEligibleForRecMode(float emSize, float scaleX, float scaleY, const DWRITE_MATRIX* transform, BOOL isSideways, const SaeotConfig& cfg) noexcept {
     if (isSideways) return false;
     if (transform) {
@@ -1573,7 +1609,7 @@ struct TagCreateCustomParams0 {
                 enhancedContrast = dwCal.enhancedContrast;
                 clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
                 pixelGeometry = PixelGeometryForConfig(cfg);
-                renderingMode = RenderingMode0ForConfig(cfg, renderingMode);
+                renderingMode = CustomParamsRenderingMode0ForConfig(cfg, renderingMode);
             }
         }
         return orig(self, gamma, enhancedContrast, clearTypeLevel, pixelGeometry, renderingMode, renderingParams);
@@ -1600,7 +1636,7 @@ struct TagCreateCustomParams1 {
                 enhancedContrastGrayscale = dwCal.grayscaleContrast;
                 clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
                 pixelGeometry = PixelGeometryForConfig(cfg);
-                renderingMode = RenderingMode0ForConfig(cfg, renderingMode);
+                renderingMode = CustomParamsRenderingMode0ForConfig(cfg, renderingMode);
             }
         }
         return orig(self, gamma, enhancedContrast, enhancedContrastGrayscale, clearTypeLevel, pixelGeometry, renderingMode, renderingParams);
@@ -1628,7 +1664,7 @@ struct TagCreateCustomParams2 {
                 clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
                 gridFitMode = GridFitForConfig(cfg);
                 pixelGeometry = PixelGeometryForConfig(cfg);
-                renderingMode = RenderingMode0ForConfig(cfg, renderingMode);
+                renderingMode = CustomParamsRenderingMode0ForConfig(cfg, renderingMode);
             }
         }
         return orig(self, gamma, enhancedContrast, grayscaleEnhancedContrast, clearTypeLevel, pixelGeometry, renderingMode, gridFitMode, renderingParams);
@@ -1656,7 +1692,7 @@ struct TagCreateCustomParams3 {
                 clearTypeLevel = ComputeDirectWriteClearTypeLevel(cfg);
                 gridFitMode = GridFitForConfig(cfg);
                 pixelGeometry = PixelGeometryForConfig(cfg);
-                renderingMode = RenderingMode1ForConfig(cfg, renderingMode);
+                renderingMode = CustomParamsRenderingMode1ForConfig(cfg, renderingMode);
             }
         }
         return orig(self, gamma, enhancedContrast, grayscaleEnhancedContrast, clearTypeLevel, pixelGeometry, renderingMode, gridFitMode, renderingParams);
@@ -1688,8 +1724,11 @@ static HRESULT CreateSaeotRenderingParamsFromFactory0(IDWriteFactory* self, cons
             auto orig3 = vtbl3 ? TblCreateCustomParams3::OrigForTarget(vtbl3[32]) : nullptr;
             if (orig3) {
                 IDWriteRenderingParams3* rp3 = nullptr;
+                // Keep DEFAULT (0) unless explicitly in AliasedMono mode so Direct2D's
+                // D2D1_TEXT_ANTIALIAS_MODE_ALIASED never fails EndDraw() with E_INVALIDARG (0x80070057)!
+                // Antialiased runs still resolve to NATURAL_SYMMETRIC via GetRecommendedRenderingMode.
                 DWRITE_RENDERING_MODE1 rm1 = (cfg.renderMode == kRenderModeAliasedMono)
-                    ? DWRITE_RENDERING_MODE1_ALIASED : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+                    ? DWRITE_RENDERING_MODE1_ALIASED : DWRITE_RENDERING_MODE1_DEFAULT;
                 HRESULT hr = orig3(fac3, dwCal.gamma, dwCal.enhancedContrast, dwCal.grayscaleContrast, ctLevel, geom, rm1, gridFit, &rp3);
                 fac3->Release();
                 if (SUCCEEDED(hr) && rp3) {
@@ -1708,7 +1747,7 @@ static HRESULT CreateSaeotRenderingParamsFromFactory0(IDWriteFactory* self, cons
         if (!orig0) orig0 = TblCreateCustomParams0::FirstOrig();
         if (orig0) {
             DWRITE_RENDERING_MODE rm0 = (cfg.renderMode == kRenderModeAliasedMono)
-                ? DWRITE_RENDERING_MODE_ALIASED : DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
+                ? DWRITE_RENDERING_MODE_ALIASED : DWRITE_RENDERING_MODE_DEFAULT;
             return orig0(self, dwCal.gamma, dwCal.enhancedContrast, ctLevel, geom, rm0, renderingParams);
         }
     }
@@ -1933,6 +1972,10 @@ static bool TryDrawBitmapGlyphRun_Impl(
                     if (dx < clipRc.left || dx >= clipRc.right) continue;
 
                     uint8_t* dstPx = dstRow + static_cast<size_t>(dx) * 4;
+                    // Native DirectWrite IDWriteBitmapRenderTarget::DrawGlyphRun NEVER modifies dstPx[3]
+                    // (0x00xxxxxx stays alpha=0, 0xFFxxxxxx stays alpha=255). Preserving origAlpha prevents
+                    // opaque dark-halo leaks if a caller clears the DIB to 0x00000000 before compositing!
+                    const uint8_t origAlpha = dstPx[3];
                     if (cg->isColorBgra) {
                         const uint8_t* bgra = srcRow + static_cast<size_t>(col) * 4;
                         blender->BlendPremultipliedBGRAOverOpaque(dstPx, bgra[0], bgra[1], bgra[2], bgra[3]);
@@ -1942,6 +1985,7 @@ static bool TryDrawBitmapGlyphRun_Impl(
                     } else {
                         blender->BlendGrayscaleBGRAWithLuma(dstPx, fgR, fgG, fgB, fgLuma, srcRow[col]);
                     }
+                    dstPx[3] = origAlpha;
                 }
             }
             ++renderedCount;

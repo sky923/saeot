@@ -191,6 +191,87 @@ static void ConstrainElementPopupsToRootBounds(DependencyObject const& root) {
     } catch (...) {}
 }
 
+static winrt::Microsoft::UI::Xaml::Controls::Primitives::Popup FindDescendantPopup(DependencyObject const& root) {
+    if (!root) return nullptr;
+    try {
+        if (auto p = root.try_as<winrt::Microsoft::UI::Xaml::Controls::Primitives::Popup>()) {
+            return p;
+        }
+        const int count = VisualTreeHelper::GetChildrenCount(root);
+        for (int i = 0; i < count; ++i) {
+            if (auto found = FindDescendantPopup(VisualTreeHelper::GetChild(root, i))) {
+                return found;
+            }
+        }
+    } catch (...) {}
+    return nullptr;
+}
+
+static ListView FindDescendantListView(DependencyObject const& root) {
+    if (!root) return nullptr;
+    try {
+        if (auto lv = root.try_as<ListView>()) {
+            return lv;
+        }
+        const int count = VisualTreeHelper::GetChildrenCount(root);
+        for (int i = 0; i < count; ++i) {
+            if (auto found = FindDescendantListView(VisualTreeHelper::GetChild(root, i))) {
+                return found;
+            }
+        }
+    } catch (...) {}
+    return nullptr;
+}
+
+static ScrollViewer FindDescendantScrollViewer(DependencyObject const& root) {
+    if (!root) return nullptr;
+    try {
+        if (auto sv = root.try_as<ScrollViewer>()) {
+            return sv;
+        }
+        const int count = VisualTreeHelper::GetChildrenCount(root);
+        for (int i = 0; i < count; ++i) {
+            if (auto found = FindDescendantScrollViewer(VisualTreeHelper::GetChild(root, i))) {
+                return found;
+            }
+        }
+    } catch (...) {}
+    return nullptr;
+}
+
+static ListView FindAutoSuggestListView(AutoSuggestBox const& box) {
+    if (!box) return nullptr;
+    try {
+        if (auto popup = FindDescendantPopup(box)) {
+            if (auto lv = FindDescendantListView(popup.Child())) {
+                return lv;
+            }
+        }
+        if (auto xr = box.XamlRoot()) {
+            auto popups = VisualTreeHelper::GetOpenPopupsForXamlRoot(xr);
+            for (auto const& popup : popups) {
+                if (auto lv = FindDescendantListView(popup.Child())) {
+                    if (lv.ItemsSource() == box.ItemsSource()) {
+                        return lv;
+                    }
+                }
+            }
+        }
+    } catch (...) {}
+    return nullptr;
+}
+
+static void ApplyFontPasteButtonState(Button const& btn, const std::wstring& copiedFontName) {
+    if (!btn) return;
+    const bool hasCopied = !copiedFontName.empty();
+    btn.IsEnabled(hasCopied);
+    if (hasCopied) {
+        ToolTipService::SetToolTip(btn, box_value(W2H(i18n::TrFmt("gui.fontsub.btn.paste_font_tip", copiedFontName.c_str()))));
+    } else {
+        ToolTipService::SetToolTip(btn, box_value(W2H(i18n::Tr("gui.fontsub.btn.paste_font_empty_tip"))));
+    }
+}
+
 std::wstring FormatDiagDetailText(const DiagFailureRecord& r) {
     DiagUserExplanation ex = ExplainDiagFailureForUser(r, i18n::GetActiveLanguageCode());
     std::wstring txt;
@@ -279,20 +360,20 @@ MainWindow::MainWindow() {
     m_macIsKr103106 = IsKorean103106Keyboard();
     SelectMacInputSubTab(GetLaunchConfig().macInputSubTab);
 
-    // Wire all 3 Common Style replacement font pickers with Cancel ("입력 취소"),
+    // Wire all 3 Common Style replacement font pickers with in-app Copy/Paste, Cancel ("입력 취소"),
     // No Replacement ("대체 폰트 지정 안함"), and focus-safe original-value preservation.
     WirePersistentTargetFontPicker(
-        AsbCommonSans(), BtnCancelCommonSans(), BtnNoneCommonSans(),
+        AsbCommonSans(), BtnCopyCommonSans(), BtnPasteCommonSans(), BtnCancelCommonSans(), BtnNoneCommonSans(),
         [this]() { return m_fontSubDraft.sansSerifFont; },
         [this](const std::wstring& v) { HandleCommonStyleCommit(0, v); },
         m_commonSyncButtons[0]);
     WirePersistentTargetFontPicker(
-        AsbCommonSerif(), BtnCancelCommonSerif(), BtnNoneCommonSerif(),
+        AsbCommonSerif(), BtnCopyCommonSerif(), BtnPasteCommonSerif(), BtnCancelCommonSerif(), BtnNoneCommonSerif(),
         [this]() { return m_fontSubDraft.serifFont; },
         [this](const std::wstring& v) { HandleCommonStyleCommit(1, v); },
         m_commonSyncButtons[1]);
     WirePersistentTargetFontPicker(
-        AsbCommonMono(), BtnCancelCommonMono(), BtnNoneCommonMono(),
+        AsbCommonMono(), BtnCopyCommonMono(), BtnPasteCommonMono(), BtnCancelCommonMono(), BtnNoneCommonMono(),
         [this]() { return m_fontSubDraft.fixedWidthFont; },
         [this](const std::wstring& v) { HandleCommonStyleCommit(2, v); },
         m_commonSyncButtons[2]);
@@ -1843,6 +1924,7 @@ void MainWindow::RefreshLocalization() {
     LblFontSubRulesEmpty().Text(W2H(i18n::Tr("gui.fontsub.rules.empty")));
 
     SetButtonLabel(BtnFontSubSaveApply(), i18n::Tr("gui.fontsub.btn_save_apply"));
+    SyncAllFontSubCopyPasteButtons();
     UpdateFontSubTabChrome();
     RefreshFontSubPriorityAndPreviews();
 
@@ -4033,6 +4115,7 @@ void MainWindow::CloseAllFontSubSuggestionLists(AutoSuggestBox const& except) {
 void MainWindow::CancelOrFlushActiveInlineEditor(bool commitIfNewSource) {
     if (!m_activeFontEditor.active) {
         m_activeInlineEditorBox = nullptr;
+        m_activeInlineSyncCopyPaste = nullptr;
         return;
     }
     const ActiveFontChipEditor ed = m_activeFontEditor;
@@ -4049,6 +4132,7 @@ void MainWindow::CancelOrFlushActiveInlineEditor(bool commitIfNewSource) {
     }
     m_activeFontEditor = {};
     m_activeInlineEditorBox = nullptr;
+    m_activeInlineSyncCopyPaste = nullptr;
 }
 
 void MainWindow::RevertUncommittedPersistentFontBoxes() {
@@ -4122,15 +4206,259 @@ void MainWindow::ApplyFontSubInputRowsResponsiveLayout(bool stacked) {
     applyRow(GridCommonMonoInput(),  ColCommonMonoActions(),  PanelCommonMonoActions());
 }
 
+void MainWindow::ScrollAutoSuggestListToFont(
+    AutoSuggestBox const& box,
+    const std::wstring& anchorFontName)
+{
+    if (!box) return;
+    auto disp = m_dispatcher;
+    if (!disp) return;
+
+    const uint64_t seq = ++m_fontSuggestScrollSeq;
+    const std::wstring trimmed = TrimFontName(anchorFontName);
+
+    auto applyScroll = [this, box, trimmed, seq](bool allowSelect) {
+        try {
+            if (seq != m_fontSuggestScrollSeq || !box || !box.IsSuggestionListOpen()) return;
+            auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>();
+            if (!src || src.Size() == 0) return;
+
+            ListView lv = FindAutoSuggestListView(box);
+            if (!lv) return;
+
+            if (trimmed.empty()) {
+                if (allowSelect) {
+                    const bool prevSync = m_syncingUi;
+                    m_syncingUi = true;
+                    lv.SelectedIndex(-1);
+                    m_syncingUi = prevSync;
+                }
+                lv.UpdateLayout();
+                lv.ScrollIntoView(src.GetAt(0), ScrollIntoViewAlignment::Leading);
+                if (auto sv = FindDescendantScrollViewer(lv)) {
+                    sv.ChangeView(nullptr, 0.0, nullptr, true);
+                }
+                return;
+            }
+
+            const std::wstring anchorLower = ToLowerFontKey(trimmed);
+            const std::wstring canonName   = ResolveCanonicalInstalledFontName(trimmed);
+            const std::wstring canonLower  = canonName.empty() ? std::wstring{} : ToLowerFontKey(canonName);
+
+            int exactIdx      = -1;
+            int prefixIdx     = -1;
+            int substrIdx     = -1;
+            int lowerBoundIdx = -1;
+            const uint32_t n = src.Size();
+            for (uint32_t i = 0; i < n; ++i) {
+                const std::wstring itemLower = ToLowerFontKey(ExtractSuggestionFontName(src.GetAt(i)));
+                if (exactIdx < 0 && (itemLower == anchorLower || (!canonLower.empty() && itemLower == canonLower))) {
+                    exactIdx = static_cast<int>(i);
+                    break;
+                }
+                if (prefixIdx < 0 && itemLower.rfind(anchorLower, 0) == 0) {
+                    prefixIdx = static_cast<int>(i);
+                }
+                if (substrIdx < 0 && itemLower.find(anchorLower) != std::wstring::npos) {
+                    substrIdx = static_cast<int>(i);
+                }
+                if (lowerBoundIdx < 0 && itemLower >= anchorLower) {
+                    lowerBoundIdx = static_cast<int>(i);
+                }
+            }
+
+            int bestIdx = exactIdx;
+            if (bestIdx < 0) bestIdx = prefixIdx;
+            if (bestIdx < 0) bestIdx = substrIdx;
+            if (bestIdx < 0) bestIdx = lowerBoundIdx;
+            if (bestIdx < 0) bestIdx = static_cast<int>(n) - 1;
+
+            IInspectable targetItem = src.GetAt(static_cast<uint32_t>(bestIdx));
+            lv.UpdateLayout();
+            if (allowSelect) {
+                const bool prevSync = m_syncingUi;
+                m_syncingUi = true;
+                lv.SelectedIndex(exactIdx >= 0 ? exactIdx : -1);
+                m_syncingUi = prevSync;
+            }
+            lv.ScrollIntoView(targetItem, ScrollIntoViewAlignment::Leading);
+            lv.UpdateLayout();
+
+            // Fine-tune exact top alignment inside the popup ScrollViewer so mixed-height
+            // font preview rows always place the anchored font at the very top of the viewport.
+            if (auto sv = FindDescendantScrollViewer(lv)) {
+                if (auto container = lv.ContainerFromIndex(bestIdx).try_as<UIElement>()) {
+                    const auto pt = container.TransformToVisual(sv).TransformPoint({ 0.0f, 0.0f });
+                    if (std::fabs(pt.Y) > 1.5f) {
+                        const double targetOff = std::clamp(
+                            sv.VerticalOffset() + static_cast<double>(pt.Y),
+                            0.0,
+                            std::max(0.0, sv.ScrollableHeight()));
+                        sv.ChangeView(nullptr, targetOff, nullptr, true);
+                    }
+                }
+            }
+        } catch (...) {}
+    };
+
+    // Pass 1 (Normal): runs right after Popup opens; Pass 2 (Low): settles exact offset once
+    // virtualized ItemsStackPanel measures the varied-typeface font rows.
+    disp.TryEnqueue(DispatcherQueuePriority::Normal, [applyScroll]() { applyScroll(true); });
+    disp.TryEnqueue(DispatcherQueuePriority::Low,    [applyScroll]() { applyScroll(false); });
+}
+
+void MainWindow::CopyFontNameInternally(const std::wstring& fontName, Button const& sourceBtn) {
+    const std::wstring trimmed = TrimFontName(fontName);
+    if (trimmed.empty()) return;
+
+    // Strictly stored in an in-app member variable — NEVER touches Windows system clipboard!
+    m_internalCopiedFontName = trimmed;
+
+    // Restore any previously flashed copy button immediately
+    if (auto prevBtn = m_fontCopyFlashedBtn.get()) {
+        try {
+            FontIcon ic;
+            ic.Glyph(L"\xE8C8");
+            ic.FontSize(prevBtn.Width() >= 30.0 ? 13.0 : 12.0);
+            prevBtn.Content(ic);
+            ToolTipService::SetToolTip(prevBtn, box_value(W2H(i18n::Tr("gui.fontsub.btn.copy_font_tip"))));
+        } catch (...) {}
+    }
+    m_fontCopyFlashedBtn = nullptr;
+
+    if (sourceBtn) {
+        try {
+            const bool dark = Backend().uiDarkMode;
+            const ToneBrushes em = GetToneBrushes(L"Emerald", dark);
+            FontIcon okIc;
+            okIc.Glyph(L"\xE73E");
+            okIc.FontSize(sourceBtn.Width() >= 30.0 ? 13.0 : 12.0);
+            okIc.Foreground(em.title);
+            sourceBtn.Content(okIc);
+            ToolTipService::SetToolTip(sourceBtn, box_value(W2H(
+                i18n::TrFmt("gui.fontsub.btn.copied_font_tip", trimmed.c_str()))));
+            m_fontCopyFlashedBtn = winrt::make_weak(sourceBtn);
+
+            if (!m_fontCopyFlashTimer) {
+                m_fontCopyFlashTimer = DispatcherTimer();
+                m_fontCopyFlashTimer.Interval(std::chrono::milliseconds(1100));
+                m_fontCopyFlashTimer.Tick([this](auto&&, auto&&) {
+                    m_fontCopyFlashTimer.Stop();
+                    if (auto b = m_fontCopyFlashedBtn.get()) {
+                        try {
+                            FontIcon ic;
+                            ic.Glyph(L"\xE8C8");
+                            ic.FontSize(b.Width() >= 30.0 ? 13.0 : 12.0);
+                            b.Content(ic);
+                            ToolTipService::SetToolTip(b, box_value(W2H(i18n::Tr("gui.fontsub.btn.copy_font_tip"))));
+                        } catch (...) {}
+                    }
+                    m_fontCopyFlashedBtn = nullptr;
+                });
+            }
+            m_fontCopyFlashTimer.Stop();
+            m_fontCopyFlashTimer.Start();
+        } catch (...) {}
+    }
+
+    SyncAllFontSubCopyPasteButtons();
+}
+
+void MainWindow::SyncAllFontSubCopyPasteButtons() {
+    if (m_winUiCardsBuilt) {
+        for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+            if (m_winUiCards[i].syncButtons) m_winUiCards[i].syncButtons();
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (m_commonSyncButtons[i]) m_commonSyncButtons[i]();
+    }
+    if (m_activeInlineSyncCopyPaste) {
+        m_activeInlineSyncCopyPaste();
+    }
+
+    // Update all live dynamic Paste buttons (Rules tab targets & missing-script fallbacks) and prune dead refs
+    auto it = m_fontSubDynamicPasteButtons.begin();
+    while (it != m_fontSubDynamicPasteButtons.end()) {
+        if (auto btn = it->get()) {
+            try {
+                ApplyFontPasteButtonState(btn, m_internalCopiedFontName);
+            } catch (...) {}
+            ++it;
+        } else {
+            it = m_fontSubDynamicPasteButtons.erase(it);
+        }
+    }
+}
+
+Button MainWindow::MakeFontCopyIconButton(const std::wstring& fontName, double sizePx) {
+    Button btn;
+    FontIcon ic;
+    ic.Glyph(L"\xE8C8");
+    ic.FontSize(sizePx >= 30.0 ? 13.0 : 12.0);
+    btn.Content(ic);
+    btn.Width(sizePx);
+    btn.Height(sizePx);
+    btn.MinWidth(sizePx);
+    btn.MinHeight(sizePx);
+    btn.Padding({ 0, 0, 0, 0 });
+    btn.CornerRadius({ 6, 6, 6, 6 });
+    btn.VerticalAlignment(VerticalAlignment::Center);
+    btn.IsTabStop(false);
+    btn.AllowFocusOnInteraction(false);
+    btn.IsEnabled(!TrimFontName(fontName).empty());
+    ToolTipService::SetToolTip(btn, box_value(W2H(i18n::Tr("gui.fontsub.btn.copy_font_tip"))));
+    btn.Click([this, fontName, btn](IInspectable const&, RoutedEventArgs const&) {
+        CopyFontNameInternally(fontName, btn);
+    });
+    return btn;
+}
+
+Button MainWindow::MakeFontPasteIconButton(double sizePx, std::function<void(const std::wstring&)> onPaste) {
+    Button btn;
+    FontIcon ic;
+    ic.Glyph(L"\xE77F");
+    ic.FontSize(sizePx >= 30.0 ? 13.0 : 12.0);
+    btn.Content(ic);
+    btn.Width(sizePx);
+    btn.Height(sizePx);
+    btn.MinWidth(sizePx);
+    btn.MinHeight(sizePx);
+    btn.Padding({ 0, 0, 0, 0 });
+    btn.CornerRadius({ 6, 6, 6, 6 });
+    btn.VerticalAlignment(VerticalAlignment::Center);
+    btn.IsTabStop(false);
+    btn.AllowFocusOnInteraction(false);
+    ApplyFontPasteButtonState(btn, m_internalCopiedFontName);
+    if (m_fontSubDynamicPasteButtons.size() > 64) {
+        m_fontSubDynamicPasteButtons.erase(
+            std::remove_if(m_fontSubDynamicPasteButtons.begin(), m_fontSubDynamicPasteButtons.end(),
+                [](auto const& wr) { return !wr.get(); }),
+            m_fontSubDynamicPasteButtons.end());
+    }
+    m_fontSubDynamicPasteButtons.push_back(winrt::make_weak(btn));
+    btn.Click([this, onPaste = std::move(onPaste)](IInspectable const&, RoutedEventArgs const&) {
+        if (m_internalCopiedFontName.empty()) return;
+        CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
+        CloseAllFontSubSuggestionLists();
+        m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+        ParkFontSubFocusNeutrally();
+        onPaste(m_internalCopiedFontName);
+    });
+    return btn;
+}
+
 void MainWindow::WirePersistentTargetFontPicker(
     AutoSuggestBox const& box,
+    Button const& copyBtn,
+    Button const& pasteBtn,
     Button const& cancelBtn,
     Button const& noneBtn,
     std::function<std::wstring()> getCommitted,
     std::function<void(const std::wstring&)> onCommit,
     std::function<void()>& outSyncButtons)
 {
-    if (!box || !cancelBtn || !noneBtn) return;
+    if (!box || !copyBtn || !pasteBtn || !cancelBtn || !noneBtn) return;
 
     struct PickerState {
         bool editing = false;
@@ -4140,15 +4468,22 @@ void MainWindow::WirePersistentTargetFontPicker(
     };
     auto st = std::make_shared<PickerState>();
 
+    copyBtn.AllowFocusOnInteraction(false);
+    pasteBtn.AllowFocusOnInteraction(false);
     cancelBtn.AllowFocusOnInteraction(false);
     noneBtn.AllowFocusOnInteraction(false);
 
-    auto syncButtons = [box, cancelBtn, noneBtn, getCommitted, st]() {
+    auto syncButtons = [this, box, copyBtn, pasteBtn, cancelBtn, noneBtn, getCommitted, st]() {
         const std::wstring committed = TrimFontName(getCommitted());
         const std::wstring curText   = TrimFontName(box.Text().c_str());
         const bool isFocused = IsElementOrDescendantFocused(box);
         const bool isOpen    = box.IsSuggestionListOpen();
         const bool textDiff  = (curText != committed);
+        copyBtn.IsEnabled(!curText.empty() || !committed.empty());
+        if (m_fontCopyFlashedBtn.get() != copyBtn) {
+            ToolTipService::SetToolTip(copyBtn, box_value(W2H(i18n::Tr("gui.fontsub.btn.copy_font_tip"))));
+        }
+        ApplyFontPasteButtonState(pasteBtn, m_internalCopiedFontName);
         cancelBtn.IsEnabled(st->editing || isFocused || isOpen || textDiff);
         noneBtn.IsEnabled(!committed.empty() || !curText.empty() || isOpen || isFocused);
     };
@@ -4163,6 +4498,7 @@ void MainWindow::WirePersistentTargetFontPicker(
         if (auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
             if (src.Size() > 0) {
                 box.IsSuggestionListOpen(true);
+                ScrollAutoSuggestListToFont(box, !curText.empty() ? curText : committed);
             }
         }
         st->editing = true;
@@ -4208,6 +4544,7 @@ void MainWindow::WirePersistentTargetFontPicker(
             return;
         }
         if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
+            ++m_fontSuggestScrollSeq; // Cancel any pending open-anchor scroll while user is actively typing
             st->editing = true;
             if (GetTickCount64() >= m_suppressFontAutoOpenUntilTick) {
                 const std::wstring txt = sender.Text().c_str();
@@ -4284,6 +4621,22 @@ void MainWindow::WirePersistentTargetFontPicker(
         syncButtons();
     };
 
+    auto doPasteInternal = [this, box, st, onCommit, syncButtons]() {
+        if (m_internalCopiedFontName.empty()) return;
+        const std::wstring pasted = m_internalCopiedFontName;
+        st->actionBtnPressed = false;
+        st->editing = false;
+        box.IsSuggestionListOpen(false);
+        const bool prevSync = m_syncingUi;
+        m_syncingUi = true;
+        box.Text(W2H(pasted));
+        m_syncingUi = prevSync;
+        m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+        ParkFontSubFocusNeutrally();
+        onCommit(pasted);
+        syncButtons();
+    };
+
     // Intercept Escape in PreviewKeyDown BEFORE WinUI 3 AutoSuggestBox's internal TextBox handler
     // swallows Escape and clears box.Text to empty!
     box.PreviewKeyDown([box, doCancel, openDropdownForPicker](IInspectable const&, KeyRoutedEventArgs const& args) {
@@ -4307,9 +4660,23 @@ void MainWindow::WirePersistentTargetFontPicker(
             st->actionBtnPressed = false;
         });
     };
+    markBtnPress(copyBtn);
+    markBtnPress(pasteBtn);
     markBtnPress(cancelBtn);
     markBtnPress(noneBtn);
 
+    copyBtn.Click([this, box, copyBtn, getCommitted, st](IInspectable const&, RoutedEventArgs const&) {
+        st->actionBtnPressed = false;
+        const std::wstring curText   = TrimFontName(box.Text().c_str());
+        const std::wstring committed = TrimFontName(getCommitted());
+        const std::wstring toCopy    = !curText.empty() ? curText : committed;
+        if (!toCopy.empty()) {
+            CopyFontNameInternally(toCopy, copyBtn);
+        }
+    });
+    pasteBtn.Click([doPasteInternal](IInspectable const&, RoutedEventArgs const&) {
+        doPasteInternal();
+    });
     cancelBtn.Click([doCancel](IInspectable const&, RoutedEventArgs const&) {
         doCancel();
     });
@@ -4450,8 +4817,34 @@ void MainWindow::InitializeWinUiFontCards() {
 
         StackPanel actionsPanel;
         actionsPanel.Orientation(Orientation::Horizontal);
-        actionsPanel.Spacing(6);
+        actionsPanel.Spacing(4);
         actionsPanel.VerticalAlignment(VerticalAlignment::Center);
+
+        Button copyBtn;
+        FontIcon copyIc;
+        copyIc.Glyph(L"\xE8C8");
+        copyIc.FontSize(13);
+        copyBtn.Content(copyIc);
+        copyBtn.Width(32);
+        copyBtn.Height(32);
+        copyBtn.MinWidth(32);
+        copyBtn.MinHeight(32);
+        copyBtn.Padding({ 0, 0, 0, 0 });
+        copyBtn.IsTabStop(false);
+        copyBtn.IsEnabled(false);
+
+        Button pasteBtn;
+        FontIcon pasteIc;
+        pasteIc.Glyph(L"\xE77F");
+        pasteIc.FontSize(13);
+        pasteBtn.Content(pasteIc);
+        pasteBtn.Width(32);
+        pasteBtn.Height(32);
+        pasteBtn.MinWidth(32);
+        pasteBtn.MinHeight(32);
+        pasteBtn.Padding({ 0, 0, 0, 0 });
+        pasteBtn.IsTabStop(false);
+        pasteBtn.IsEnabled(false);
 
         Button cancelBtn;
         cancelBtn.Padding({ 10, 4, 10, 4 });
@@ -4469,6 +4862,8 @@ void MainWindow::InitializeWinUiFontCards() {
         noneBtn.IsTabStop(false);
         noneBtn.IsEnabled(false);
 
+        actionsPanel.Children().Append(copyBtn);
+        actionsPanel.Children().Append(pasteBtn);
         actionsPanel.Children().Append(cancelBtn);
         actionsPanel.Children().Append(noneBtn);
         Grid::SetRow(actionsPanel, 0);
@@ -4551,6 +4946,8 @@ void MainWindow::InitializeWinUiFontCards() {
         ui.actionsCol     = ic1;
         ui.box            = box;
         ui.actionsPanel   = actionsPanel;
+        ui.copyBtn        = copyBtn;
+        ui.pasteBtn       = pasteBtn;
         ui.cancelBtn      = cancelBtn;
         ui.noneBtn        = noneBtn;
         ui.sizeLabel      = sizeLabel;
@@ -4564,7 +4961,7 @@ void MainWindow::InitializeWinUiFontCards() {
         ui.fallbackHost   = fallbackHost;
 
         WirePersistentTargetFontPicker(
-            box, cancelBtn, noneBtn,
+            box, copyBtn, pasteBtn, cancelBtn, noneBtn,
             [this, comp]() { return m_fontSubDraft.winUi.At(comp); },
             [this, comp](const std::wstring& v) { HandleWinUiFontCommit(comp, v); },
             ui.syncButtons);
@@ -5751,6 +6148,18 @@ void MainWindow::PopulateSlotFallbackPanel(
         regPickerWrap.VerticalSpacing(4);
         regPickerWrap.VerticalAlignment(VerticalAlignment::Center);
 
+        auto applySlotRegionPaste = [this, ownerTier, winUiComp, commonIdx, reg](const std::wstring& pasted) {
+            FontSlotFallbackPolicy& fb = (ownerTier == FontSubOwnerTier::WinUiComponent)
+                ? m_fontSubDraft.winUi.FallbackAt(winUiComp)
+                : m_fontSubDraft.CommonFallbackAt(commonIdx);
+            if (fb.GetRegionFallbackFont(reg) != pasted) {
+                fb.SetRegionFallbackFont(reg, pasted);
+                m_fontSubDirty = true;
+                UpdateFontSubSaveStatusLine();
+                ScheduleRefreshFontSubPriorityAndPreviews();
+            }
+        };
+
         if (editingRegHere) {
             regPickerWrap.Children().Append(BuildInlineFontEditorControl(m_activeFontEditor, curFb));
         } else if (!curFb.empty()) {
@@ -5759,6 +6168,8 @@ void MainWindow::PopulateSlotFallbackPanel(
                 : cycleReport.IsCommonRegionFallbackBlocked(commonIdx, reg);
             regPickerWrap.Children().Append(
                 BuildSlotRegionFallbackChipControl(curFb, ownerTier, winUiComp, commonIdx, reg, regCycleBlocked));
+            regPickerWrap.Children().Append(MakeFontCopyIconButton(curFb, 28.0));
+            regPickerWrap.Children().Append(MakeFontPasteIconButton(28.0, applySlotRegionPaste));
             const bool fbInstalled = IsFontInstalledOnSystem(curFb);
             const bool fbCovers    = fbInstalled && DoesInstalledFontCoverRegion(curFb, reg);
             TextBlock fbStatusTb;
@@ -5793,6 +6204,7 @@ void MainWindow::PopulateSlotFallbackPanel(
             regPickerWrap.Children().Append(fbStatusTb);
         } else {
             regPickerWrap.Children().Append(makeSlotRegionPlusBtn(reg));
+            regPickerWrap.Children().Append(MakeFontPasteIconButton(28.0, applySlotRegionPaste));
             const auto avail = EnumerateInstalledSystemFontsForRegion(reg, false);
             TextBlock emptyHint;
             emptyHint.FontSize(11.5);
@@ -5871,6 +6283,7 @@ void MainWindow::OnCommonStyleEnableChanged(IInspectable const&, RoutedEventArgs
 void MainWindow::CommitActiveChipEditorValue(const ActiveFontChipEditor& ed, const std::wstring& rawText) {
     m_activeFontEditor = {};
     m_activeInlineEditorBox = nullptr;
+    m_activeInlineSyncCopyPaste = nullptr;
     if (!ed.active) return;
 
     const std::wstring trimmed = TrimFontName(rawText);
@@ -6221,6 +6634,38 @@ UIElement MainWindow::BuildInlineFontEditorControl(
     box.Text(W2H(initialText));
     box.VerticalAlignment(VerticalAlignment::Center);
 
+    Button copyBtn{ nullptr };
+    Button pasteBtn{ nullptr };
+    if (isReplacementTarget) {
+        copyBtn = Button();
+        FontIcon copyIc;
+        copyIc.Glyph(L"\xE8C8");
+        copyIc.FontSize(13);
+        copyBtn.Content(copyIc);
+        copyBtn.Width(32);
+        copyBtn.Height(32);
+        copyBtn.MinWidth(32);
+        copyBtn.MinHeight(32);
+        copyBtn.Padding({ 0, 0, 0, 0 });
+        copyBtn.VerticalAlignment(VerticalAlignment::Center);
+        copyBtn.IsTabStop(false);
+        copyBtn.AllowFocusOnInteraction(false);
+
+        pasteBtn = Button();
+        FontIcon pasteIc;
+        pasteIc.Glyph(L"\xE77F");
+        pasteIc.FontSize(13);
+        pasteBtn.Content(pasteIc);
+        pasteBtn.Width(32);
+        pasteBtn.Height(32);
+        pasteBtn.MinWidth(32);
+        pasteBtn.MinHeight(32);
+        pasteBtn.Padding({ 0, 0, 0, 0 });
+        pasteBtn.VerticalAlignment(VerticalAlignment::Center);
+        pasteBtn.IsTabStop(false);
+        pasteBtn.AllowFocusOnInteraction(false);
+    }
+
     Button cancelBtn;
     SetButtonLabel(cancelBtn, i18n::Tr("gui.fontsub.btn.cancel_edit"));
     ToolTipService::SetToolTip(cancelBtn, box_value(W2H(i18n::Tr("gui.fontsub.btn.cancel_edit_tip"))));
@@ -6248,8 +6693,10 @@ UIElement MainWindow::BuildInlineFontEditorControl(
 
     StackPanel actionsPanel;
     actionsPanel.Orientation(Orientation::Horizontal);
-    actionsPanel.Spacing(6);
+    actionsPanel.Spacing(4);
     actionsPanel.VerticalAlignment(VerticalAlignment::Center);
+    if (copyBtn)  actionsPanel.Children().Append(copyBtn);
+    if (pasteBtn) actionsPanel.Children().Append(pasteBtn);
     actionsPanel.Children().Append(cancelBtn);
     if (noneBtn) {
         actionsPanel.Children().Append(noneBtn);
@@ -6269,8 +6716,28 @@ UIElement MainWindow::BuildInlineFontEditorControl(
     auto st = std::make_shared<InlineState>();
     const std::wstring originalTrimmed = TrimFontName(initialText);
 
+    auto syncInlineCopyPaste = [this, box, copyBtn, pasteBtn, originalTrimmed, st]() {
+        if (st->committed) return;
+        if (copyBtn) {
+            const std::wstring cur = TrimFontName(box.Text().c_str());
+            copyBtn.IsEnabled(!cur.empty() || !originalTrimmed.empty());
+            if (m_fontCopyFlashedBtn.get() != copyBtn) {
+                ToolTipService::SetToolTip(copyBtn, box_value(W2H(i18n::Tr("gui.fontsub.btn.copy_font_tip"))));
+            }
+        }
+        if (pasteBtn) {
+            ApplyFontPasteButtonState(pasteBtn, m_internalCopiedFontName);
+        }
+    };
+    if (isReplacementTarget) {
+        m_activeInlineSyncCopyPaste = syncInlineCopyPaste;
+        syncInlineCopyPaste();
+    } else {
+        m_activeInlineSyncCopyPaste = nullptr;
+    }
+
     // Populate ALL available (or region-covering) fonts initially so clicking an already-filled
-    // chip immediately lists every candidate font while preserving the original text in the box.
+    // chip immediately lists every candidate font, then scroll right to the currently entered font!
     if (ed.isRegionFallback) {
         PopulateAutoSuggestItemsForRegion(box, ed.region, L"", false);
     } else {
@@ -6297,7 +6764,10 @@ UIElement MainWindow::BuildInlineFontEditorControl(
                             PopulateAutoSuggestItems(box, q, false);
                         }
                         if (auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
-                            if (src.Size() > 0) box.IsSuggestionListOpen(true);
+                            if (src.Size() > 0) {
+                                box.IsSuggestionListOpen(true);
+                                ScrollAutoSuggestListToFont(box, !cur.empty() ? cur : originalTrimmed);
+                            }
                         }
                     }
                 } catch (...) {}
@@ -6305,9 +6775,10 @@ UIElement MainWindow::BuildInlineFontEditorControl(
         })),
         true);
 
-    box.TextChanged([this, ed, st](AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
+    box.TextChanged([this, ed, st, syncInlineCopyPaste](AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args) {
         if (st->committed) return;
         if (args.Reason() == AutoSuggestionBoxTextChangeReason::UserInput) {
+            ++m_fontSuggestScrollSeq;
             if (ed.isRegionFallback) {
                 PopulateAutoSuggestItemsForRegion(sender, ed.region, sender.Text().c_str(), false);
             } else {
@@ -6319,12 +6790,13 @@ UIElement MainWindow::BuildInlineFontEditorControl(
                 }
             }
         }
+        syncInlineCopyPaste();
     });
 
     // SuggestionChosen only updates the inline text preview during arrow-key browsing;
     // final confirmation occurs strictly in QuerySubmitted (mouse click or Enter).
-    box.SuggestionChosen([this, box, st](AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
-        if (st->committed) return;
+    box.SuggestionChosen([this, box, st, syncInlineCopyPaste](AutoSuggestBox const&, AutoSuggestBoxSuggestionChosenEventArgs const& args) {
+        if (st->committed || m_syncingUi) return;
         const std::wstring chosen = ExtractSuggestionFontName(args.SelectedItem());
         if (!chosen.empty()) {
             const bool prevSync = m_syncingUi;
@@ -6332,6 +6804,7 @@ UIElement MainWindow::BuildInlineFontEditorControl(
             box.Text(W2H(chosen));
             m_syncingUi = prevSync;
         }
+        syncInlineCopyPaste();
     });
 
     auto triggerOwnerRefresh = [this, ownerTier = ed.ownerTier]() {
@@ -6349,6 +6822,7 @@ UIElement MainWindow::BuildInlineFontEditorControl(
         try { box.IsSuggestionListOpen(false); } catch (...) {}
         m_activeFontEditor = {};
         m_activeInlineEditorBox = nullptr;
+        m_activeInlineSyncCopyPaste = nullptr;
         if (parkFocus) {
             m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
             ParkFontSubFocusNeutrally();
@@ -6367,6 +6841,18 @@ UIElement MainWindow::BuildInlineFontEditorControl(
         triggerOwnerRefresh();
     };
 
+    auto doPasteInline = [this, box, ed, st, triggerOwnerRefresh]() {
+        if (st->committed || m_internalCopiedFontName.empty()) return;
+        const std::wstring pasted = m_internalCopiedFontName;
+        st->committed = true;
+        st->actionBtnPressed = false;
+        try { box.IsSuggestionListOpen(false); } catch (...) {}
+        m_suppressFontAutoOpenUntilTick = GetTickCount64() + 300;
+        ParkFontSubFocusNeutrally();
+        CommitActiveChipEditorValue(ed, pasted);
+        triggerOwnerRefresh();
+    };
+
     box.QuerySubmitted([this, box, ed, st, triggerOwnerRefresh](AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args) {
         if (st->committed) return;
         st->committed = true;
@@ -6382,10 +6868,24 @@ UIElement MainWindow::BuildInlineFontEditorControl(
     });
 
     // Intercept Escape in PreviewKeyDown BEFORE AutoSuggestBox clears box.Text internally
-    box.PreviewKeyDown([doCancelInline](IInspectable const&, KeyRoutedEventArgs const& args) {
+    box.PreviewKeyDown([this, box, ed, originalTrimmed, doCancelInline](IInspectable const&, KeyRoutedEventArgs const& args) {
         if (args.Key() == VirtualKey::Escape) {
             args.Handled(true);
             doCancelInline(/*parkFocus=*/true);
+        } else if (args.Key() == VirtualKey::Down && !box.IsSuggestionListOpen()) {
+            const std::wstring cur = TrimFontName(box.Text().c_str());
+            const std::wstring q   = (cur == originalTrimmed) ? std::wstring{} : cur;
+            if (ed.isRegionFallback) {
+                PopulateAutoSuggestItemsForRegion(box, ed.region, q, false);
+            } else {
+                PopulateAutoSuggestItems(box, q, false);
+            }
+            if (auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
+                if (src.Size() > 0) {
+                    box.IsSuggestionListOpen(true);
+                    ScrollAutoSuggestListToFont(box, !cur.empty() ? cur : originalTrimmed);
+                }
+            }
         }
     });
 
@@ -6401,6 +6901,23 @@ UIElement MainWindow::BuildInlineFontEditorControl(
             st->actionBtnPressed = false;
         });
     };
+    if (copyBtn) {
+        markBtnPress(copyBtn);
+        copyBtn.Click([this, box, copyBtn, originalTrimmed, st](IInspectable const&, RoutedEventArgs const&) {
+            st->actionBtnPressed = false;
+            const std::wstring cur = TrimFontName(box.Text().c_str());
+            const std::wstring toCopy = !cur.empty() ? cur : originalTrimmed;
+            if (!toCopy.empty()) {
+                CopyFontNameInternally(toCopy, copyBtn);
+            }
+        });
+    }
+    if (pasteBtn) {
+        markBtnPress(pasteBtn);
+        pasteBtn.Click([doPasteInline](IInspectable const&, RoutedEventArgs const&) {
+            doPasteInline();
+        });
+    }
     markBtnPress(cancelBtn);
     cancelBtn.Click([doCancelInline](IInspectable const&, RoutedEventArgs const&) {
         doCancelInline(/*parkFocus=*/true);
@@ -6453,17 +6970,18 @@ UIElement MainWindow::BuildInlineFontEditorControl(
     });
 
     // Wait for Loaded so ListView item realization & AutoSuggestBox::ApplyTemplate() finish
-    // before focusing the inner TextBox and opening the suggestion list popup!
-    box.Loaded([this, box, st](IInspectable const&, RoutedEventArgs const&) {
+    // before focusing the inner TextBox and opening the suggestion list popup anchored to initialText!
+    box.Loaded([this, box, originalTrimmed, st](IInspectable const&, RoutedEventArgs const&) {
         auto disp = m_dispatcher;
         if (!disp) return;
-        disp.TryEnqueue(DispatcherQueuePriority::Low, [this, box, st]() {
+        disp.TryEnqueue(DispatcherQueuePriority::Low, [this, box, originalTrimmed, st]() {
             try {
                 if (st->committed || m_activeInlineEditorBox != box) return;
                 box.Focus(FocusState::Programmatic);
                 if (auto src = box.ItemsSource().try_as<winrt::Windows::Foundation::Collections::IVector<IInspectable>>()) {
                     if (src.Size() > 0) {
                         box.IsSuggestionListOpen(true);
+                        ScrollAutoSuggestListToFont(box, originalTrimmed);
                     }
                 }
             } catch (...) {}
@@ -6732,12 +7250,25 @@ void MainWindow::RebuildFontSubRuleList() {
                                     m_activeFontEditor.isTarget &&
                                     !m_activeFontEditor.isRegionFallback &&
                                     m_activeFontEditor.ruleIdx == rIdx;
+        auto applyRuleTargetPaste = [this, rIdx](const std::wstring& pasted) {
+            if (rIdx < m_fontSubDraft.rules.size() && m_fontSubDraft.rules[rIdx].target != pasted) {
+                m_fontSubDraft.rules[rIdx].target = pasted;
+                m_fontSubDirty = true;
+                RefreshFontSubPriorityAndPreviews();
+                UpdateFontSubSaveStatusLine();
+                ScheduleRebuildFontSubRuleList();
+            }
+        };
+
         if (editingTgtHere) {
             tgtChips.Children().Append(BuildInlineFontEditorControl(m_activeFontEditor, rule.target));
         } else if (!rule.target.empty()) {
             tgtChips.Children().Append(BuildFontChipControl(rule.target, rule.target, rIdx, true, 0, ruleTargetCycleBlocked));
+            tgtChips.Children().Append(MakeFontCopyIconButton(rule.target, 30.0));
+            tgtChips.Children().Append(MakeFontPasteIconButton(30.0, applyRuleTargetPaste));
         } else {
             tgtChips.Children().Append(makePlusBtn(rIdx, true));
+            tgtChips.Children().Append(MakeFontPasteIconButton(30.0, applyRuleTargetPaste));
             TextBlock addHint;
             addHint.Text(W2H(i18n::Tr("gui.fontsub.row.target_empty")));
             addHint.FontSize(12);
@@ -6950,11 +7481,24 @@ void MainWindow::RebuildFontSubRuleList() {
                     regPickerWrap.HorizontalSpacing(6);
                     regPickerWrap.VerticalSpacing(4);
 
+                    auto applyRuleRegionPaste = [this, rIdx, reg](const std::wstring& pasted) {
+                        if (rIdx < m_fontSubDraft.rules.size() &&
+                            m_fontSubDraft.rules[rIdx].GetRegionFallbackFont(reg) != pasted) {
+                            m_fontSubDraft.rules[rIdx].SetRegionFallbackFont(reg, pasted);
+                            m_fontSubDirty = true;
+                            RefreshFontSubPriorityAndPreviews();
+                            UpdateFontSubSaveStatusLine();
+                            ScheduleRebuildFontSubRuleList();
+                        }
+                    };
+
                     if (editingRegHere) {
                         regPickerWrap.Children().Append(BuildInlineFontEditorControl(m_activeFontEditor, curFb));
                     } else if (!curFb.empty()) {
                         const bool regCycleBlocked = cycleReport.IsRegionFallbackBlocked(rIdx, reg);
                         regPickerWrap.Children().Append(BuildRegionFallbackChipControl(curFb, rIdx, reg, regCycleBlocked));
+                        regPickerWrap.Children().Append(MakeFontCopyIconButton(curFb, 28.0));
+                        regPickerWrap.Children().Append(MakeFontPasteIconButton(28.0, applyRuleRegionPaste));
                         const bool fbInstalled = IsFontInstalledOnSystem(curFb);
                         const bool fbCovers    = fbInstalled && DoesInstalledFontCoverRegion(curFb, reg);
                         TextBlock fbStatusTb;
@@ -6987,6 +7531,7 @@ void MainWindow::RebuildFontSubRuleList() {
                         regPickerWrap.Children().Append(fbStatusTb);
                     } else {
                         regPickerWrap.Children().Append(makeRegionPlusBtn(rIdx, reg));
+                        regPickerWrap.Children().Append(MakeFontPasteIconButton(28.0, applyRuleRegionPaste));
                         const auto avail = EnumerateInstalledSystemFontsForRegion(reg, false);
                         TextBlock emptyHint;
                         emptyHint.FontSize(11.5);

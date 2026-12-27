@@ -553,6 +553,10 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.btn.cancel_edit_tip"] = L"폰트 목록을 접고 원래 입력되어 적용되었던 폰트를 유지합니다 (Esc)";
     m["gui.fontsub.btn.no_replacement"]  = L"대체 폰트 지정 안함";
     m["gui.fontsub.btn.no_replacement_tip"] = L"폰트 목록을 접고 입력 중인 대체 폰트를 비워 시스템 기본값을 사용합니다";
+    m["gui.fontsub.btn.copy_font_tip"]      = L"이 대체 폰트 이름을 앱 내부에 복사 (시스템 클립보드 미사용)";
+    m["gui.fontsub.btn.copied_font_tip"]    = L"앱 내부에 복사됨: %ls (시스템 클립보드 미사용)";
+    m["gui.fontsub.btn.paste_font_tip"]     = L"복사한 대체 폰트 붙여넣기: %ls (앱 내부 버퍼)";
+    m["gui.fontsub.btn.paste_font_empty_tip"] = L"붙여넣을 대체 폰트가 없습니다 (먼저 복사 아이콘을 누르세요)";
     m["gui.fontsub.system_default"]      = L"미지정 — 시스템 기본 폰트 사용";
     m["gui.fontsub.preview_sample"]      = L"다람쥐 헌 쳇바퀴에 타고파 · The quick brown fox 0123456789";
     m["gui.fontsub.preview_sample_mono"] = L"const saeot = \"고정폭 0O1lI {}[]\"; // 0123456789";
@@ -1457,6 +1461,10 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.btn.cancel_edit_tip"] = L"Collapse the font list and keep the previously applied font (Esc)";
     m["gui.fontsub.btn.no_replacement"]  = L"No Replacement";
     m["gui.fontsub.btn.no_replacement_tip"] = L"Collapse the font list and clear the replacement font to use system default";
+    m["gui.fontsub.btn.copy_font_tip"]      = L"Copy this replacement font name inside saeot (does not use system clipboard)";
+    m["gui.fontsub.btn.copied_font_tip"]    = L"Copied inside saeot: %ls (system clipboard untouched)";
+    m["gui.fontsub.btn.paste_font_tip"]     = L"Paste copied replacement font: %ls (in-app buffer)";
+    m["gui.fontsub.btn.paste_font_empty_tip"] = L"No copied replacement font yet (click a Copy icon first)";
     m["gui.fontsub.system_default"]      = L"Not set — follows system default";
     m["gui.fontsub.preview_sample"]      = L"The quick brown fox jumps over 0123456789 · 다람쥐 헌 쳇바퀴";
     m["gui.fontsub.preview_sample_mono"] = L"const saeot = \"Mono 0O1lI {}[]\"; // 0123456789";

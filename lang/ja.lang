@@ -425,7 +425,15 @@ gui.fontsub.input_placeholder=フォント名を入力または選択...
 gui.fontsub.btn.cancel_edit=キャンセル
 gui.fontsub.btn.cancel_edit_tip=フォント一覧を閉じ、以前適用されていたフォントをそのまま維持します (Esc)
 gui.fontsub.btn.no_replacement=置換先を指定しない
-gui.fontsub.btn.no_replacement_tip=フォント一覧を閉じ、入力中の置換先フォントを空にしてシステム標準を使用します
+gui.fontsub.btn.no_replacement_tip=フォント一覧を閉じ、入力中の置換先フォントを空にしてシステム標準を使用します
+
+gui.fontsub.btn.copy_font_tip=この置換フォント名をアプリ内にコピー（システムクリップボード不使用）
+
+gui.fontsub.btn.copied_font_tip=アプリ内にコピー済み: %ls（システムクリップボード未使用）
+
+gui.fontsub.btn.paste_font_tip=コピーした置換フォントを貼り付け: %ls（アプリ内バッファ）
+
+gui.fontsub.btn.paste_font_empty_tip=貼り付ける置換フォントがありません（先にコピーアイコンを押してください）
 gui.fontsub.system_default=未指定 — システム標準フォントを使用
 gui.fontsub.preview_sample=いろはにほへと カタカナ・漢字表示 · The quick brown fox 0123456789
 gui.fontsub.preview_sample_mono=const saeot = "等幅 0O1lI {}[]"; // 0123456789

@@ -8,10 +8,13 @@
 #include <d2d1.h>
 #include <d2d1_1.h>
 #include "saeot_hook_api.h"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <cwctype>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace saeot::hook {
@@ -445,6 +448,19 @@ using FnGdipDrawString              = int(WINAPI*)(void* graphics, const WCHAR* 
 using FnGdipCreateFontFamilyFromName = int(WINAPI*)(const WCHAR* name, void* fontCollection, void** fontFamily);
 using FnGdipCreateFontFromLogfontW   = int(WINAPI*)(HDC hdc, const LOGFONTW* logfont, void** font);
 using FnGdipCreateFontFromLogfontA   = int(WINAPI*)(HDC hdc, const LOGFONTA* logfont, void** font);
+using FnGdipGetImageGraphicsContext  = int(WINAPI*)(void* image, void** graphics);
+using FnGdipDeleteGraphics           = int(WINAPI*)(void* graphics);
+using FnGdipGetImageType             = int(WINAPI*)(void* image, int* type);
+using FnGdipGetCompositingMode       = int(WINAPI*)(void* graphics, int* mode);
+using FnGdipGetTextRenderingHint     = int(WINAPI*)(void* graphics, int* mode);
+using FnGdipGetPixelOffsetMode       = int(WINAPI*)(void* graphics, int* mode);
+using FnGdipSetPixelOffsetMode       = int(WINAPI*)(void* graphics, int mode);
+using FnGdipGetInterpolationMode     = int(WINAPI*)(void* graphics, int* mode);
+using FnGdipSetInterpolationMode     = int(WINAPI*)(void* graphics, int mode);
+using FnGdipCreateBitmapFromScan0    = int(WINAPI*)(INT width, INT height, INT stride, INT format, BYTE* scan0, void** bitmap);
+using FnGdipBitmapSetResolution      = int(WINAPI*)(void* bitmap, float xdpi, float ydpi);
+using FnGdipDrawImageRectI           = int(WINAPI*)(void* graphics, void* image, INT x, INT y, INT width, INT height);
+using FnGdipDisposeImage             = int(WINAPI*)(void* image);
 using FnGdipGetDC                = int(WINAPI*)(void* graphics, HDC* hdc);
 using FnGdipReleaseDC            = int(WINAPI*)(void* graphics, HDC hdc);
 using FnGdipGetLogFontW          = int(WINAPI*)(const void* font, void* graphics, LOGFONTW* logfontW);
@@ -469,6 +485,19 @@ static FnGdipDrawString               g_origGdipDrawString               = nullp
 static FnGdipCreateFontFamilyFromName g_origGdipCreateFontFamilyFromName = nullptr;
 static FnGdipCreateFontFromLogfontW   g_origGdipCreateFontFromLogfontW   = nullptr;
 static FnGdipCreateFontFromLogfontA   g_origGdipCreateFontFromLogfontA   = nullptr;
+static FnGdipGetImageGraphicsContext  g_origGdipGetImageGraphicsContext  = nullptr;
+static FnGdipDeleteGraphics           g_origGdipDeleteGraphics           = nullptr;
+static FnGdipGetImageType             g_pGdipGetImageType                = nullptr;
+static FnGdipGetCompositingMode       g_pGdipGetCompositingMode          = nullptr;
+static FnGdipGetTextRenderingHint     g_pGdipGetTextRenderingHint        = nullptr;
+static FnGdipGetPixelOffsetMode       g_pGdipGetPixelOffsetMode          = nullptr;
+static FnGdipSetPixelOffsetMode       g_pGdipSetPixelOffsetMode          = nullptr;
+static FnGdipGetInterpolationMode     g_pGdipGetInterpolationMode        = nullptr;
+static FnGdipSetInterpolationMode     g_pGdipSetInterpolationMode        = nullptr;
+static FnGdipCreateBitmapFromScan0    g_pGdipCreateBitmapFromScan0       = nullptr;
+static FnGdipBitmapSetResolution      g_pGdipBitmapSetResolution         = nullptr;
+static FnGdipDrawImageRectI           g_pGdipDrawImageRectI              = nullptr;
+static FnGdipDisposeImage             g_pGdipDisposeImage                = nullptr;
 static FnGdipGetDC                g_pGdipGetDC                   = nullptr;
 static FnGdipReleaseDC            g_pGdipReleaseDC               = nullptr;
 static FnGdipGetLogFontW          g_pGdipGetLogFontW             = nullptr;
@@ -493,6 +522,295 @@ static void* g_targetGdipDrawString               = nullptr;
 static void* g_targetGdipCreateFontFamilyFromName = nullptr;
 static void* g_targetGdipCreateFontFromLogfontW   = nullptr;
 static void* g_targetGdipCreateFontFromLogfontA   = nullptr;
+static void* g_targetGdipGetImageGraphicsContext  = nullptr;
+static void* g_targetGdipDeleteGraphics           = nullptr;
+
+enum class GdipGraphicsSurfaceKind : uint8_t {
+    Unknown   = 0,
+    Bitmap    = 1, // Image-backed Gdiplus::Bitmap (GdipGetDC returns 0x000D0B0C chroma-key temp DIB!)
+    Metafile  = 2, // EMF/EMF+ recording metafile (preserve native vector text)
+    NonScreen = 3, // Printer or metafile DC (preserve native GDI+)
+};
+
+static std::mutex g_gdipSurfMutex;
+static std::unordered_map<void*, GdipGraphicsSurfaceKind> g_gdipSurfKinds;
+
+static GdipGraphicsSurfaceKind LookupGdipSurfaceKind(void* graphics) {
+    std::lock_guard<std::mutex> lock(g_gdipSurfMutex);
+    auto it = g_gdipSurfKinds.find(graphics);
+    return (it != g_gdipSurfKinds.end()) ? it->second : GdipGraphicsSurfaceKind::Unknown;
+}
+
+static void RecordGdipSurfaceKind(void* graphics, GdipGraphicsSurfaceKind kind) {
+    if (!graphics || kind == GdipGraphicsSurfaceKind::Unknown) return;
+    std::lock_guard<std::mutex> lock(g_gdipSurfMutex);
+    if (g_gdipSurfKinds.size() > 2048u) {
+        g_gdipSurfKinds.clear();
+    }
+    g_gdipSurfKinds[graphics] = kind;
+}
+
+static void EraseGdipSurfaceKind(void* graphics) {
+    if (!graphics) return;
+    std::lock_guard<std::mutex> lock(g_gdipSurfMutex);
+    g_gdipSurfKinds.erase(graphics);
+}
+
+static int WINAPI Hook_GdipGetImageGraphicsContext(void* image, void** graphics) {
+    int st = g_origGdipGetImageGraphicsContext(image, graphics);
+    if (st == 0 && image && graphics && *graphics) {
+        int imgType = 1; // ImageTypeBitmap default
+        if (g_pGdipGetImageType) {
+            g_pGdipGetImageType(image, &imgType);
+        }
+        // ImageTypeBitmap = 1, ImageTypeMetafile = 2
+        RecordGdipSurfaceKind(*graphics, (imgType == 2) ? GdipGraphicsSurfaceKind::Metafile
+                                                        : GdipGraphicsSurfaceKind::Bitmap);
+    }
+    return st;
+}
+
+static int WINAPI Hook_GdipDeleteGraphics(void* graphics) {
+    EraseGdipSurfaceKind(graphics);
+    return g_origGdipDeleteGraphics(graphics);
+}
+
+// Detects gdiplus.dll's synthetic GdipGetDC temporary chroma-key DIBSection (filled with 0x000D0B0C
+// for ALL image-backed Graphics — 32bppARGB, 32bppPARGB, 32bppRGB, 24bppRGB). Drawing anti-aliased
+// text directly into this HDC blends fringes against near-black RGB(13,11,12) and stamps A=255!
+static bool IsGdiPlusChromaKeyDib(HDC hdc) noexcept {
+    if (!hdc || GetObjectType(hdc) != OBJ_MEMDC) return false;
+    HBITMAP hBmp = static_cast<HBITMAP>(GetCurrentObject(hdc, OBJ_BITMAP));
+    if (!hBmp) return false;
+    DIBSECTION ds{};
+    if (GetObjectW(hBmp, sizeof(DIBSECTION), &ds) != sizeof(DIBSECTION)) return false;
+    if (!ds.dsBm.bmBits || ds.dsBm.bmBitsPixel != 32 || ds.dsBm.bmWidth <= 0 || ds.dsBmih.biHeight == 0) {
+        return false;
+    }
+    GdiFlush();
+    const int32_t w = ds.dsBm.bmWidth;
+    const int32_t h = std::abs(ds.dsBmih.biHeight);
+    const size_t stride = static_cast<size_t>(ds.dsBm.bmWidthBytes);
+    const uint8_t* raw = static_cast<const uint8_t*>(ds.dsBm.bmBits);
+    auto pxAt = [&](int32_t x, int32_t y) noexcept -> uint32_t {
+        return reinterpret_cast<const uint32_t*>(raw + static_cast<size_t>(y) * stride)[x];
+    };
+    constexpr uint32_t kGdipChromaKey = 0x000D0B0Cu;
+    return pxAt(0, 0) == kGdipChromaKey &&
+           pxAt(w - 1, 0) == kGdipChromaKey &&
+           pxAt(0, h - 1) == kGdipChromaKey &&
+           pxAt(w - 1, h - 1) == kGdipChromaKey &&
+           pxAt(w / 2, h / 2) == kGdipChromaKey;
+}
+
+static bool TryDrawGdiPlusTextViaPremulBitmap(
+    void* graphics, const WCHAR* str, int len, const LOGFONTW& lf,
+    const GpRectF* layoutRect, UINT gdiHAlign, int lineAlign, bool noClip, bool noWrap,
+    DWORD argb, float gpDpiX, float gpDpiY)
+{
+    if (!g_pGdipCreateBitmapFromScan0 || !g_pGdipDrawImageRectI || !g_pGdipDisposeImage) {
+        return false;
+    }
+    if (!GetHookState().IsGdiActive()) {
+        return false;
+    }
+    if (gpDpiX > 290.0f || gpDpiY > 290.0f) {
+        return false; // Skip 300/600/1200 DPI printer surfaces
+    }
+    if (g_pGdipGetCompositingMode) {
+        int compMode = 0; // CompositingModeSourceOver
+        if (g_pGdipGetCompositingMode(graphics, &compMode) == 0 && compMode != 0) {
+            return false; // SourceCopy would overwrite transparent pixels around text box
+        }
+    }
+    if (g_pGdipGetTextRenderingHint) {
+        int trHint = 0;
+        if (g_pGdipGetTextRenderingHint(graphics, &trHint) == 0 &&
+            (trHint == 1 /*SingleBitPerPixelGridFit*/ || trHint == 2 /*SingleBitPerPixel*/) &&
+            GetHookState().GetEffectiveConfig().renderMode != kRenderModeAliasedMono) {
+            return false;
+        }
+    }
+
+    HDC memDc = CreateCompatibleDC(nullptr);
+    if (!memDc) return false;
+
+    HFONT hFont = CreateFontIndirectW(&lf);
+    if (!hFont) {
+        DeleteDC(memDc);
+        return false;
+    }
+
+    HGDIOBJ oldFont = SelectObject(memDc, hFont);
+    TEXTMETRICW tm{};
+    SIZE sz{};
+    const bool gotMetrics = (GetTextMetricsW(memDc, &tm) != FALSE) &&
+                            (GetTextExtentPoint32W(memDc, str, len, &sz) != FALSE);
+    if (!gotMetrics || tm.tmHeight <= 0 || sz.cx < 0) {
+        SelectObject(memDc, oldFont);
+        DeleteObject(hFont);
+        DeleteDC(memDc);
+        return false;
+    }
+
+    // If bounded width is narrower than single-line extent, let native GDI+ wrap or ellipsis-trim cleanly.
+    if (layoutRect->Width > 0.0f && !noWrap &&
+        sz.cx > static_cast<LONG>(std::ceil(layoutRect->Width)) + 2) {
+        SelectObject(memDc, oldFont);
+        DeleteObject(hFont);
+        DeleteDC(memDc);
+        return false;
+    }
+
+    float drawX = layoutRect->X;
+    float drawY = layoutRect->Y;
+    if (layoutRect->Width > 0.0f) {
+        if (gdiHAlign == TA_CENTER) drawX = layoutRect->X + layoutRect->Width * 0.5f;
+        else if (gdiHAlign == TA_RIGHT) drawX = layoutRect->X + layoutRect->Width;
+    }
+    if (layoutRect->Height > 0.0f) {
+        if (lineAlign == 1 /*Center*/) drawY = layoutRect->Y + (layoutRect->Height - static_cast<float>(tm.tmHeight)) * 0.5f;
+        else if (lineAlign == 2 /*Far*/) drawY = layoutRect->Y + (layoutRect->Height - static_cast<float>(tm.tmHeight));
+    }
+
+    float textLeft = drawX;
+    if (gdiHAlign == TA_CENTER) textLeft = drawX - static_cast<float>(sz.cx) * 0.5f;
+    else if (gdiHAlign == TA_RIGHT) textLeft = drawX - static_cast<float>(sz.cx);
+
+    const int padL = std::max<int>(8, tm.tmHeight / 2);
+    const int padR = std::max<int>(12, tm.tmHeight + std::max<int>(0, tm.tmOverhang));
+    const int padT = std::max<int>(6, tm.tmHeight / 2);
+    const int padB = std::max<int>(8, tm.tmHeight / 2);
+
+    int boxLeft   = static_cast<int>(std::floor(textLeft)) - padL;
+    int boxTop    = static_cast<int>(std::floor(drawY)) - padT;
+    int boxRight  = static_cast<int>(std::ceil(textLeft + static_cast<float>(sz.cx))) + padR;
+    int boxBottom = static_cast<int>(std::ceil(drawY + static_cast<float>(tm.tmHeight))) + padB;
+
+    if (!noClip && layoutRect->Width > 0.0f && layoutRect->Height > 0.0f) {
+        const int cL = static_cast<int>(std::floor(layoutRect->X));
+        const int cT = static_cast<int>(std::floor(layoutRect->Y));
+        const int cR = static_cast<int>(std::ceil(layoutRect->X + layoutRect->Width));
+        const int cB = static_cast<int>(std::ceil(layoutRect->Y + layoutRect->Height));
+        boxLeft   = std::max(boxLeft, cL);
+        boxTop    = std::max(boxTop, cT);
+        boxRight  = std::min(boxRight, cR);
+        boxBottom = std::min(boxBottom, cB);
+        if (boxLeft >= boxRight || boxTop >= boxBottom) {
+            SelectObject(memDc, oldFont);
+            DeleteObject(hFont);
+            DeleteDC(memDc);
+            return true; // Completely clipped out
+        }
+    }
+
+    const int boxW = boxRight - boxLeft;
+    const int boxH = boxBottom - boxTop;
+    if (boxW <= 0 || boxH <= 0 || boxW > 8192 || boxH > 1024) {
+        SelectObject(memDc, oldFont);
+        DeleteObject(hFont);
+        DeleteDC(memDc);
+        return false;
+    }
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = boxW;
+    bmi.bmiHeader.biHeight      = -boxH; // Top-down 32bpp BGRA
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void* dibBits = nullptr;
+    HBITMAP hDib = CreateDIBSection(memDc, &bmi, DIB_RGB_COLORS, &dibBits, nullptr, 0);
+    if (!hDib || !dibBits) {
+        if (hDib) DeleteObject(hDib);
+        SelectObject(memDc, oldFont);
+        DeleteObject(hFont);
+        DeleteDC(memDc);
+        return false;
+    }
+
+    HGDIOBJ oldBmp = SelectObject(memDc, hDib);
+    const size_t totalBytes = static_cast<size_t>(boxW) * static_cast<size_t>(boxH) * 4u;
+    std::memset(dibBits, 0, totalBytes); // 0x00000000 -> RenderGdiTextCore_Impl enters true premultiplied ARGB mode!
+
+    SetBkMode(memDc, TRANSPARENT);
+    SetTextColor(memDc, RGB((argb >> 16) & 0xFFu, (argb >> 8) & 0xFFu, argb & 0xFFu));
+    SetTextAlign(memDc, gdiHAlign | TA_TOP);
+
+    BOOL etoOk = ExtTextOutW(memDc,
+                             static_cast<int>(std::lround(drawX)) - boxLeft,
+                             static_cast<int>(std::lround(drawY)) - boxTop,
+                             0, nullptr, str, static_cast<UINT>(len), nullptr);
+    GdiFlush();
+
+    bool ok = false;
+    if (etoOk) {
+        bool hasVisibleChar = false;
+        for (int i = 0; i < len; ++i) {
+            if (!std::iswspace(str[i])) {
+                hasVisibleChar = true;
+                break;
+            }
+        }
+        bool anyNonZeroAlpha = false;
+        if (hasVisibleChar) {
+            const uint32_t* px32 = static_cast<const uint32_t*>(dibBits);
+            const size_t nPx = static_cast<size_t>(boxW) * static_cast<size_t>(boxH);
+            for (size_t i = 0; i < nPx; ++i) {
+                if ((px32[i] & 0xFF000000u) != 0u) {
+                    anyNonZeroAlpha = true;
+                    break;
+                }
+            }
+        }
+
+        if (!hasVisibleChar) {
+            ok = true; // Whitespace-only draw succeeded trivially
+        } else if (anyNonZeroAlpha) {
+            constexpr INT kPixelFormat32bppPARGB = 0xE200B;
+            void* gpBmp = nullptr;
+            if (g_pGdipCreateBitmapFromScan0(boxW, boxH, boxW * 4, kPixelFormat32bppPARGB,
+                                             static_cast<BYTE*>(dibBits), &gpBmp) == 0 && gpBmp) {
+                if (g_pGdipBitmapSetResolution && gpDpiX > 1.0f && gpDpiY > 1.0f) {
+                    g_pGdipBitmapSetResolution(gpBmp, gpDpiX, gpDpiY);
+                }
+                int savedPom = 0;
+                bool changedPom = false;
+                if (g_pGdipGetPixelOffsetMode && g_pGdipSetPixelOffsetMode &&
+                    g_pGdipGetPixelOffsetMode(graphics, &savedPom) == 0 &&
+                    (savedPom == 2 /*HighQuality*/ || savedPom == 4 /*Half*/)) {
+                    if (g_pGdipSetPixelOffsetMode(graphics, 0 /*Default*/) == 0) {
+                        changedPom = true;
+                    }
+                }
+                int savedInterp = 0;
+                bool changedInterp = false;
+                if (g_pGdipGetInterpolationMode && g_pGdipSetInterpolationMode &&
+                    g_pGdipGetInterpolationMode(graphics, &savedInterp) == 0 &&
+                    savedInterp != 5 /*NearestNeighbor*/) {
+                    if (g_pGdipSetInterpolationMode(graphics, 5 /*NearestNeighbor*/) == 0) {
+                        changedInterp = true;
+                    }
+                }
+
+                ok = (g_pGdipDrawImageRectI(graphics, gpBmp, boxLeft, boxTop, boxW, boxH) == 0);
+
+                if (changedInterp) g_pGdipSetInterpolationMode(graphics, savedInterp);
+                if (changedPom)    g_pGdipSetPixelOffsetMode(graphics, savedPom);
+                g_pGdipDisposeImage(gpBmp);
+            }
+        }
+    }
+
+    SelectObject(memDc, oldBmp);
+    DeleteObject(hDib);
+    SelectObject(memDc, oldFont);
+    DeleteObject(hFont);
+    DeleteDC(memDc);
+    return ok;
+}
 
 static bool StringContainsEmoji(const WCHAR* str, int len) noexcept {
     for (int i = 0; i < len; ++i) {
@@ -526,6 +844,7 @@ static bool TryDrawGdiPlusTextViaMacOS(
     UINT gdiHAlign = TA_LEFT;
     int lineAlign = 0; // StringAlignmentNear
     bool noClip = false;
+    bool noWrap = false;
     if (fmt != nullptr) {
         if (!g_pGdipGetStringFormatFlags || !g_pGdipGetStringFormatAlign || !g_pGdipGetStringFormatLineAlign) {
             return false;
@@ -534,7 +853,14 @@ static bool TryDrawGdiPlusTextViaMacOS(
         if (g_pGdipGetStringFormatFlags(fmt, &flags) != 0) return false;
         // Reject RTL (0x0001), Vertical (0x0002), DisplayFormatControl (0x0020)
         if ((flags & (0x0001 | 0x0002 | 0x0020)) != 0) return false;
+        noWrap = (flags & 0x1000 /*StringFormatFlagsNoWrap*/) != 0;
         noClip = (flags & 0x4000 /*StringFormatFlagsNoClip*/) != 0;
+        if (g_pGdipGetStringFormatTrimming) {
+            INT trim = 0;
+            if (g_pGdipGetStringFormatTrimming(fmt, &trim) == 0 && trim >= 3 /*Ellipsis*/) {
+                noWrap = false; // Force width-fit check so overflowing text falls back for ellipsis trimming
+            }
+        }
 
         if (g_pGdipGetStringFormatHotkeyPrefix) {
             INT hk = 0;
@@ -598,8 +924,41 @@ static bool TryDrawGdiPlusTextViaMacOS(
     LOGFONTW lf{};
     if (g_pGdipGetLogFontW(font, graphics, &lf) != 0) return false;
 
+    // Fast path for known image-backed Gdiplus::Graphics (Bitmap vs Metafile):
+    // - Metafile / NonScreen (printer): skip cleanly so vector EMF/EMF+ & printer text stays native.
+    // - Bitmap (32bppARGB / 32bppPARGB / 24bppRGB / 32bppRGB): NEVER call GdipGetDC! gdiplus.dll
+    //   fills GdipGetDC's temp DIB with chroma-key 0x000D0B0C and stamps A=255 on GdipReleaseDC,
+    //   producing severe black/navy opaque halos around anti-aliased text in Samsung Settings,
+    //   Microsoft Excel, WinForms double-buffered bitmaps, etc. Render to a tight premultiplied
+    //   PARGB bitmap and composite via GdipDrawImageRectI instead!
+    const GdipGraphicsSurfaceKind surfKind = LookupGdipSurfaceKind(graphics);
+    if (surfKind == GdipGraphicsSurfaceKind::Metafile || surfKind == GdipGraphicsSurfaceKind::NonScreen) {
+        return false;
+    }
+    if (surfKind == GdipGraphicsSurfaceKind::Bitmap) {
+        return TryDrawGdiPlusTextViaPremulBitmap(
+            graphics, str, len, lf, layoutRect, gdiHAlign, lineAlign, noClip, noWrap, argb, gpDpiX, gpDpiY);
+    }
+
     HDC hdc = nullptr;
     if (g_pGdipGetDC(graphics, &hdc) != 0 || !hdc) return false;
+
+    const DWORD dcObjType = GetObjectType(hdc);
+    if (dcObjType == OBJ_METADC || dcObjType == OBJ_ENHMETADC ||
+        GetDeviceCaps(hdc, TECHNOLOGY) == DT_RASPRINTER) {
+        RecordGdipSurfaceKind(graphics, GdipGraphicsSurfaceKind::NonScreen);
+        g_pGdipReleaseDC(graphics, hdc);
+        return false;
+    }
+
+    // Defense-in-depth for image-backed Gdiplus::Graphics created BEFORE saeot_hook attached:
+    // detect gdiplus.dll's 0x000D0B0C chroma-key temp DIB, release untouched, and switch to PARGB!
+    if (IsGdiPlusChromaKeyDib(hdc)) {
+        RecordGdipSurfaceKind(graphics, GdipGraphicsSurfaceKind::Bitmap);
+        g_pGdipReleaseDC(graphics, hdc);
+        return TryDrawGdiPlusTextViaPremulBitmap(
+            graphics, str, len, lf, layoutRect, gdiHAlign, lineAlign, noClip, noWrap, argb, gpDpiX, gpDpiY);
+    }
 
     if (gpDpiX > 1.0f && gpDpiY > 1.0f) {
         const int dcDpiX = GetDeviceCaps(hdc, LOGPIXELSX);
@@ -622,9 +981,9 @@ static bool TryDrawGdiPlusTextViaMacOS(
         bool fitsSingleLine = true;
         TEXTMETRICW tm{};
         GetTextMetricsW(hdc, &tm);
-        if (layoutRect->Width > 0.0f && fmt != nullptr) {
+        if (layoutRect->Width > 0.0f && !noWrap) {
             SIZE sz{};
-            if (GetTextExtentPoint32W(hdc, str, len, &sz) && sz.cx > static_cast<LONG>(std::ceil(layoutRect->Width)) + 1) {
+            if (GetTextExtentPoint32W(hdc, str, len, &sz) && sz.cx > static_cast<LONG>(std::ceil(layoutRect->Width)) + 2) {
                 fitsSingleLine = false;
             }
         }
@@ -828,6 +1187,17 @@ bool InstallGdiPlusHooks() {
     if (!hGdip) return false;
     if (g_targetGdipSetTextRenderingHint) return true;
 
+    g_pGdipGetImageType             = reinterpret_cast<FnGdipGetImageType>(GetProcAddress(hGdip, "GdipGetImageType"));
+    g_pGdipGetCompositingMode       = reinterpret_cast<FnGdipGetCompositingMode>(GetProcAddress(hGdip, "GdipGetCompositingMode"));
+    g_pGdipGetTextRenderingHint     = reinterpret_cast<FnGdipGetTextRenderingHint>(GetProcAddress(hGdip, "GdipGetTextRenderingHint"));
+    g_pGdipGetPixelOffsetMode       = reinterpret_cast<FnGdipGetPixelOffsetMode>(GetProcAddress(hGdip, "GdipGetPixelOffsetMode"));
+    g_pGdipSetPixelOffsetMode       = reinterpret_cast<FnGdipSetPixelOffsetMode>(GetProcAddress(hGdip, "GdipSetPixelOffsetMode"));
+    g_pGdipGetInterpolationMode     = reinterpret_cast<FnGdipGetInterpolationMode>(GetProcAddress(hGdip, "GdipGetInterpolationMode"));
+    g_pGdipSetInterpolationMode     = reinterpret_cast<FnGdipSetInterpolationMode>(GetProcAddress(hGdip, "GdipSetInterpolationMode"));
+    g_pGdipCreateBitmapFromScan0    = reinterpret_cast<FnGdipCreateBitmapFromScan0>(GetProcAddress(hGdip, "GdipCreateBitmapFromScan0"));
+    g_pGdipBitmapSetResolution      = reinterpret_cast<FnGdipBitmapSetResolution>(GetProcAddress(hGdip, "GdipBitmapSetResolution"));
+    g_pGdipDrawImageRectI           = reinterpret_cast<FnGdipDrawImageRectI>(GetProcAddress(hGdip, "GdipDrawImageRectI"));
+    g_pGdipDisposeImage             = reinterpret_cast<FnGdipDisposeImage>(GetProcAddress(hGdip, "GdipDisposeImage"));
     g_pGdipGetDC             = reinterpret_cast<FnGdipGetDC>(GetProcAddress(hGdip, "GdipGetDC"));
     g_pGdipReleaseDC         = reinterpret_cast<FnGdipReleaseDC>(GetProcAddress(hGdip, "GdipReleaseDC"));
     g_pGdipGetLogFontW       = reinterpret_cast<FnGdipGetLogFontW>(GetProcAddress(hGdip, "GdipGetLogFontW"));
@@ -903,10 +1273,44 @@ bool InstallGdiPlusHooks() {
             g_targetGdipCreateFontFromLogfontA = nullptr;
         }
     }
+    g_targetGdipGetImageGraphicsContext = reinterpret_cast<void*>(GetProcAddress(hGdip, "GdipGetImageGraphicsContext"));
+    if (g_targetGdipGetImageGraphicsContext) {
+        if (MH_CreateHook(g_targetGdipGetImageGraphicsContext, reinterpret_cast<void*>(&Hook_GdipGetImageGraphicsContext),
+                          reinterpret_cast<void**>(&g_origGdipGetImageGraphicsContext)) == MH_OK) {
+            MH_QueueEnableHook(g_targetGdipGetImageGraphicsContext);
+            ok = true;
+        } else {
+            g_targetGdipGetImageGraphicsContext = nullptr;
+        }
+    }
+    g_targetGdipDeleteGraphics = reinterpret_cast<void*>(GetProcAddress(hGdip, "GdipDeleteGraphics"));
+    if (g_targetGdipDeleteGraphics) {
+        if (MH_CreateHook(g_targetGdipDeleteGraphics, reinterpret_cast<void*>(&Hook_GdipDeleteGraphics),
+                          reinterpret_cast<void**>(&g_origGdipDeleteGraphics)) == MH_OK) {
+            MH_QueueEnableHook(g_targetGdipDeleteGraphics);
+            ok = true;
+        } else {
+            g_targetGdipDeleteGraphics = nullptr;
+        }
+    }
     return ok;
 }
 
 void UninstallGdiPlusHooks() {
+    if (g_targetGdipDeleteGraphics) {
+        MH_DisableHook(g_targetGdipDeleteGraphics);
+        MH_RemoveHook(g_targetGdipDeleteGraphics);
+        g_targetGdipDeleteGraphics = nullptr;
+    }
+    if (g_targetGdipGetImageGraphicsContext) {
+        MH_DisableHook(g_targetGdipGetImageGraphicsContext);
+        MH_RemoveHook(g_targetGdipGetImageGraphicsContext);
+        g_targetGdipGetImageGraphicsContext = nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_gdipSurfMutex);
+        g_gdipSurfKinds.clear();
+    }
     if (g_targetGdipCreateFontFromLogfontA) {
         MH_DisableHook(g_targetGdipCreateFontFromLogfontA);
         MH_RemoveHook(g_targetGdipCreateFontFromLogfontA);

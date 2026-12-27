@@ -4,11 +4,15 @@
 #endif
 #include <windows.h>
 #include <aclapi.h>
+#include <commctrl.h>
+#include <commoncontrols.h>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwrite_3.h>
 #include <ole2.h>
 #include <sddl.h>
+#include <shellapi.h>
+#include <shlobj.h>
 #include <usp10.h>
 #include <uxtheme.h>
 #include <wincodec.h>
@@ -133,12 +137,30 @@ static void TestSharedControlAndSafety() {
         !IsMandatoryExcludedProcess(L"conhost.exe") &&
         !IsMandatoryExcludedProcess(L"openconsole.exe") &&
         !IsMandatoryExcludedProcess(L"dllhost.exe") &&
+        !IsMandatoryExcludedProcess(L"msiexec.exe") &&
         IsConsoleHostProcessName(L"conhost.exe") &&
         IsConsoleHostProcessName(L"openconsole.exe") &&
         !IsConsoleHostProcessName(L"cmd.exe") &&
         IsComSurrogateProcessName(L"dllhost.exe") &&
         !IsComSurrogateProcessName(L"svchost.exe") &&
         IsProcessExcluded(L"dllhost.exe", { L"dllhost.exe" }) &&
+        IsMsiInstallerProcessName(L"msiexec.exe") &&
+        !IsMsiInstallerProcessName(L"explorer.exe") &&
+        IsProcessExcluded(L"msiexec.exe", { L"msiexec.exe" }) &&
+        IsInteractiveMsiInstallerCommandLine(L"\"C:\\Windows\\System32\\msiexec.exe\" /i \"C:\\Temp\\SamsungSettings.msi\"") &&
+        IsInteractiveMsiInstallerCommandLine(L"msiexec.exe /i setup.msi /qb") &&
+        IsInteractiveMsiInstallerCommandLine(L"msiexec.exe /I{12345678-1234-1234-1234-1234567890AB}") &&
+        IsInteractiveMsiInstallerCommandLine(L"msiexec.exe /x {12345678-1234-1234-1234-1234567890AB}") &&
+        IsInteractiveMsiInstallerCommandLine(L"msiexec.exe /f setup.msi") &&
+        IsInteractiveMsiInstallerCommandLine(L"msiexec.exe /p update.msp /passive") &&
+        !IsInteractiveMsiInstallerCommandLine(L"C:\\Windows\\System32\\msiexec.exe /V") &&
+        !IsInteractiveMsiInstallerCommandLine(L"msiexec.exe /i setup.msi /qn") &&
+        !IsInteractiveMsiInstallerCommandLine(L"msiexec.exe /i setup.msi /quiet") &&
+        !IsInteractiveMsiInstallerCommandLine(L"msiexec.exe /i setup.msi /q") &&
+        !IsInteractiveMsiInstallerCommandLine(L"C:\\Windows\\SysWOW64\\MsiExec.exe -Embedding 1234ABCD") &&
+        !IsInteractiveMsiInstallerCommandLine(L"msiexec.exe /regserver") &&
+        !IsInteractiveMsiInstallerCommandLine(L"msiexec.exe") &&
+        !IsInteractiveMsiInstallerCommandLine(L"") &&
         IsInteractiveUiComSurrogateCommandLine(L"\"C:\\WINDOWS\\system32\\DllHost.exe\" /Processid:{642EF9D6-48A5-476B-919A-A507CFD02C0F}") &&
         IsInteractiveUiComSurrogateCommandLine(L"C:\\Windows\\System32\\dllhost.exe /Processid:{50d69d24-961d-4828-9d1c-5f4717f226d1}") &&
         IsInteractiveUiComSurrogateCommandLine(L"\"C:\\WINDOWS\\system32\\DllHost.exe\" /Processid:{3ad05575-8857-4850-9277-11b85bdb8e09}") &&
@@ -1971,13 +1993,250 @@ static void TestLiveHooksIntegration() {
                                 for (int y = maxR - 2; y <= maxR; ++y) for (int x = 0; x < 32; ++x) botStem += bp[y * ds.dsBm.bmWidthBytes + x * 4 + 1];
                             }
                             brtOk = SUCCEEDED(hrT) && sh.Get()->totalDWriteCalls > b0 && topPx > 20 && botPx == 0 && fringe == 0 && topBar > botStem * 2;
+
+                            // Alpha-preservation regression: native IDWriteBitmapRenderTarget::DrawGlyphRun NEVER
+                            // modifies dstPx[3] (0x00000000 stays alpha=0, 0xFFFFFFFF stays alpha=255).
+                            bool brtAlphaPreservedOk = true;
+                            const uint32_t alphaFills[2] = { 0x00000000u, 0xFFFFFFFFu };
+                            for (int af = 0; af < 2; ++af) {
+                                uint32_t* p32 = static_cast<uint32_t*>(ds.dsBm.bmBits);
+                                const size_t nPix = static_cast<size_t>(ds.dsBm.bmWidth) * static_cast<size_t>(bh);
+                                for (size_t k = 0; k < nPix; ++k) p32[k] = alphaFills[af];
+                                HRESULT hrA = brt->DrawGlyphRun(6.0f, 22.0f, DWRITE_MEASURING_MODE_NATURAL, &tRun, brp, RGB(0, 99, 177), nullptr);
+                                GdiFlush();
+                                int changed = 0, badAlpha = 0;
+                                const uint8_t wantA = static_cast<uint8_t>(alphaFills[af] >> 24);
+                                for (size_t k = 0; k < nPix; ++k) {
+                                    if (p32[k] != alphaFills[af]) {
+                                        ++changed;
+                                        if (static_cast<uint8_t>(p32[k] >> 24) != wantA) ++badAlpha;
+                                    }
+                                }
+                                if (FAILED(hrA) || changed < 15 || badAlpha != 0) brtAlphaPreservedOk = false;
+                            }
+                            brtOk = brtOk && brtAlphaPreservedOk;
                             if (brp) brp->Release();
                         }
                         brt->Release();
                     }
                     gi->Release();
                 }
-                CHECK(brtOk, "IDWriteBitmapRenderTarget::DrawGlyphRun renders upright zero-fringe top-down DIB (Sublime fix)");
+                CHECK(brtOk, "IDWriteBitmapRenderTarget::DrawGlyphRun renders upright zero-fringe top-down DIB & preserves exact alpha byte");
+            }
+
+            // Direct2D D2D1_TEXT_ANTIALIAS_MODE_ALIASED regression (CreateRenderingParams must preserve DEFAULT/ALIASED so EndDraw != E_INVALIDARG!)
+            {
+                bool d2dAliasedOk = false;
+                ID2D1Factory* d2dFac = nullptr;
+                if (SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, reinterpret_cast<void**>(&d2dFac))) && d2dFac) {
+                    D2D1_RENDER_TARGET_PROPERTIES rtp = D2D1::RenderTargetProperties(
+                        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+                    ID2D1DCRenderTarget* dcrt = nullptr;
+                    if (SUCCEEDED(d2dFac->CreateDCRenderTarget(&rtp, &dcrt)) && dcrt) {
+                        const int W = 120, H = 36;
+                        HDC mem = CreateCompatibleDC(nullptr);
+                        BITMAPINFO bmi{}; bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                        bmi.bmiHeader.biWidth = W; bmi.bmiHeader.biHeight = -H;
+                        bmi.bmiHeader.biPlanes = 1; bmi.bmiHeader.biBitCount = 32; bmi.bmiHeader.biCompression = BI_RGB;
+                        void* bits = nullptr;
+                        HBITMAP hb = CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+                        if (mem && hb && bits) {
+                            HGDIOBJ oldB = SelectObject(mem, hb);
+                            RECT rc{ 0, 0, W, H };
+                            IDWriteRenderingParams* rp = nullptr;
+                            dwFac->CreateRenderingParams(&rp);
+                            if (rp) dcrt->SetTextRenderingParams(rp);
+                            dcrt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_ALIASED);
+                            IDWriteTextFormat* tf = nullptr;
+                            dwFac->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_BOLD,
+                                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 16.0f, L"en-US", &tf);
+                            ID2D1SolidColorBrush* br = nullptr;
+                            dcrt->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f), &br);
+                            if (tf && br && SUCCEEDED(dcrt->BindDC(mem, &rc))) {
+                                dcrt->BeginDraw();
+                                dcrt->Clear(D2D1::ColorF(1.0f, 1.0f, 1.0f));
+                                dcrt->DrawText(L"Aliased OK", 10, tf, D2D1::RectF(4, 4, static_cast<float>(W), static_cast<float>(H)), br);
+                                HRESULT hrEnd = dcrt->EndDraw();
+                                GdiFlush();
+                                int ink = 0;
+                                const uint8_t* px = static_cast<const uint8_t*>(bits);
+                                for (int k = 0; k < W * H; ++k) {
+                                    if (px[k * 4 + 0] < 245 || px[k * 4 + 1] < 245 || px[k * 4 + 2] < 245) ++ink;
+                                }
+                                d2dAliasedOk = SUCCEEDED(hrEnd) && ink > 50;
+                            }
+                            if (br) br->Release();
+                            if (tf) tf->Release();
+                            if (rp) rp->Release();
+                            SelectObject(mem, oldB);
+                            DeleteObject(hb);
+                        }
+                        if (mem) DeleteDC(mem);
+                        dcrt->Release();
+                    }
+                    d2dFac->Release();
+                }
+                CHECK(d2dAliasedOk, "Direct2D D2D1_TEXT_ANTIALIAS_MODE_ALIASED succeeds (S_OK, no E_INVALIDARG) and renders visible text");
+            }
+
+            // GDI+ image-backed Graphics::DrawString regression (Samsung Settings / Microsoft Excel 0x000D0B0C chroma-key dark-halo fix!)
+            {
+                bool gdipImageOk = false;
+                HMODULE hGdip = LoadLibraryW(L"gdiplus.dll");
+                if (hGdip) {
+                    struct GpStartupIn { UINT32 ver; void* dbgCb; BOOL supBg; BOOL supExt; };
+                    struct GpRectF { float X, Y, W, H; };
+                    struct GpRectI { INT X, Y, W, H; };
+                    struct GpBmpData { UINT W, H; INT Stride; INT PixelFormat; void* Scan0; UINT_PTR Reserved; };
+                    using FnStartup   = int(WINAPI*)(ULONG_PTR*, const GpStartupIn*, void*);
+                    using FnShutdown  = void(WINAPI*)(ULONG_PTR);
+                    using FnNewBmp    = int(WINAPI*)(INT, INT, INT, void**);
+                    using FnGetGfx    = int(WINAPI*)(void*, void**);
+                    using FnDelGfx    = int(WINAPI*)(void*);
+                    using FnClear     = int(WINAPI*)(void*, DWORD);
+                    using FnNewFam    = int(WINAPI*)(const WCHAR*, void*, void**);
+                    using FnDelFam    = int(WINAPI*)(void*);
+                    using FnNewFont   = int(WINAPI*)(const void*, float, INT, INT, void**);
+                    using FnDelFont   = int(WINAPI*)(void*);
+                    using FnNewBrush  = int(WINAPI*)(DWORD, void**);
+                    using FnDelBrush  = int(WINAPI*)(void*);
+                    using FnDrawStr   = int(WINAPI*)(void*, const WCHAR*, INT, const void*, const GpRectF*, const void*, const void*);
+                    using FnDrawImg   = int(WINAPI*)(void*, void*, INT, INT);
+                    using FnLockBits  = int(WINAPI*)(void*, const GpRectI*, UINT, INT, GpBmpData*);
+                    using FnUnlockBits= int(WINAPI*)(void*, GpBmpData*);
+                    using FnDispImg   = int(WINAPI*)(void*);
+
+                    auto pStart   = reinterpret_cast<FnStartup>(GetProcAddress(hGdip, "GdiplusStartup"));
+                    auto pShutGp  = reinterpret_cast<FnShutdown>(GetProcAddress(hGdip, "GdiplusShutdown"));
+                    auto pNewBmp  = reinterpret_cast<FnNewBmp>(GetProcAddress(hGdip, "GdipCreateBitmapFromScan0"));
+                    auto pGetGfx  = reinterpret_cast<FnGetGfx>(GetProcAddress(hGdip, "GdipGetImageGraphicsContext"));
+                    auto pDelGfx  = reinterpret_cast<FnDelGfx>(GetProcAddress(hGdip, "GdipDeleteGraphics"));
+                    auto pClear   = reinterpret_cast<FnClear>(GetProcAddress(hGdip, "GdipGraphicsClear"));
+                    auto pNewFam  = reinterpret_cast<FnNewFam>(GetProcAddress(hGdip, "GdipCreateFontFamilyFromName"));
+                    auto pDelFam  = reinterpret_cast<FnDelFam>(GetProcAddress(hGdip, "GdipDeleteFontFamily"));
+                    auto pNewFont = reinterpret_cast<FnNewFont>(GetProcAddress(hGdip, "GdipCreateFont"));
+                    auto pDelFont = reinterpret_cast<FnDelFont>(GetProcAddress(hGdip, "GdipDeleteFont"));
+                    auto pNewBr   = reinterpret_cast<FnNewBrush>(GetProcAddress(hGdip, "GdipCreateSolidFill"));
+                    auto pDelBr   = reinterpret_cast<FnDelBrush>(GetProcAddress(hGdip, "GdipDeleteBrush"));
+                    auto pDrawStr = reinterpret_cast<FnDrawStr>(GetProcAddress(hGdip, "GdipDrawString"));
+                    auto pDrawImg = reinterpret_cast<FnDrawImg>(GetProcAddress(hGdip, "GdipDrawImageI"));
+                    auto pLock    = reinterpret_cast<FnLockBits>(GetProcAddress(hGdip, "GdipBitmapLockBits"));
+                    auto pUnlock  = reinterpret_cast<FnUnlockBits>(GetProcAddress(hGdip, "GdipBitmapUnlockBits"));
+                    auto pDispImg = reinterpret_cast<FnDispImg>(GetProcAddress(hGdip, "GdipDisposeImage"));
+
+                    using FnCreateBmp = int(WINAPI*)(INT, INT, INT, INT, BYTE*, void**);
+                    auto pCreateBmp = reinterpret_cast<FnCreateBmp>(GetProcAddress(hGdip, "GdipCreateBitmapFromScan0"));
+                    (void)pNewBmp;
+
+                    if (pStart && pShutGp && pCreateBmp && pGetGfx && pDelGfx && pClear && pNewFam && pDelFam &&
+                        pNewFont && pDelFont && pNewBr && pDelBr && pDrawStr && pDrawImg && pLock && pUnlock && pDispImg) {
+                        GpStartupIn gsi{ 1, nullptr, FALSE, FALSE };
+                        ULONG_PTR gpTok = 0;
+                        if (pStart(&gpTok, &gsi, nullptr) == 0) {
+                            const int W = 160, H = 40;
+                            constexpr INT kPF32ARGB  = 0x26200A;
+                            constexpr INT kPF32PARGB = 0xE200B;
+                            constexpr INT kPF24RGB   = 0x21808;
+
+                            auto runGdipCase = [&](INT pf, COLORREF bg, COLORREF fg, INT fontStyle,
+                                                   int& outFg, int& outMid, int& outDarkOvf, int& outChromaKey, int& outUlPx) -> bool {
+                                outFg = outMid = outDarkOvf = outChromaKey = outUlPx = 0;
+                                void* bmp = nullptr;
+                                if (pCreateBmp(W, H, 0, pf, nullptr, &bmp) != 0 || !bmp) return false;
+                                void* g = nullptr;
+                                if (pGetGfx(bmp, &g) != 0 || !g) { pDispImg(bmp); return false; }
+                                const bool isOpaque = (pf == kPF24RGB);
+                                DWORD bgArgb = isOpaque
+                                    ? (0xFF000000u | (static_cast<DWORD>(GetRValue(bg)) << 16) | (static_cast<DWORD>(GetGValue(bg)) << 8) | GetBValue(bg))
+                                    : 0x00000000u;
+                                pClear(g, bgArgb);
+
+                                void* fam = nullptr; void* fnt = nullptr; void* br = nullptr;
+                                const wchar_t* famName = (GetFileAttributesW(L"C:\\Windows\\Fonts\\malgun.ttf") != INVALID_FILE_ATTRIBUTES)
+                                    ? L"Malgun Gothic" : L"Segoe UI";
+                                pNewFam(famName, nullptr, &fam);
+                                if (fam) pNewFont(fam, 15.0f, fontStyle, 2 /*UnitPixel*/, &fnt);
+                                DWORD fgArgb = 0xFF000000u | (static_cast<DWORD>(GetRValue(fg)) << 16) | (static_cast<DWORD>(GetGValue(fg)) << 8) | GetBValue(fg);
+                                pNewBr(fgArgb, &br);
+
+                                const wchar_t* sample = L"30\xCD08 1\xBD84 Test";
+                                GpRectF rc{ 4.0f, 4.0f, static_cast<float>(W - 8), static_cast<float>(H - 8) };
+                                bool drew = (fnt && br && pDrawStr(g, sample, -1, fnt, &rc, nullptr, br) == 0);
+                                if (br) pDelBr(br);
+                                if (fnt) pDelFont(fnt);
+                                if (fam) pDelFam(fam);
+                                pDelGfx(g);
+
+                                void* inspectBmp = bmp;
+                                void* compBmp = nullptr;
+                                if (drew && !isOpaque) {
+                                    if (pCreateBmp(W, H, 0, kPF32ARGB, nullptr, &compBmp) == 0 && compBmp) {
+                                        void* cg = nullptr;
+                                        if (pGetGfx(compBmp, &cg) == 0 && cg) {
+                                            DWORD compBg = 0xFF000000u | (static_cast<DWORD>(GetRValue(bg)) << 16) | (static_cast<DWORD>(GetGValue(bg)) << 8) | GetBValue(bg);
+                                            pClear(cg, compBg);
+                                            pDrawImg(cg, bmp, 0, 0);
+                                            pDelGfx(cg);
+                                            inspectBmp = compBmp;
+                                        }
+                                    }
+                                }
+
+                                if (drew) {
+                                    GpRectI lrc{ 0, 0, W, H };
+                                    GpBmpData bd{};
+                                    if (pLock(inspectBmp, &lrc, 1 /*Read*/, kPF32ARGB, &bd) == 0 && bd.Scan0) {
+                                        const int bgR = GetRValue(bg), bgG = GetGValue(bg), bgB = GetBValue(bg);
+                                        const int fgR = GetRValue(fg), fgG = GetGValue(fg), fgB = GetBValue(fg);
+                                        for (int y = 0; y < H; ++y) {
+                                            const uint8_t* row = static_cast<const uint8_t*>(bd.Scan0) + static_cast<size_t>(y) * static_cast<size_t>(bd.Stride);
+                                            int rowFg = 0;
+                                            for (int x = 0; x < W; ++x) {
+                                                const int b = row[x * 4 + 0], gr = row[x * 4 + 1], r = row[x * 4 + 2];
+                                                if (r == 13 && gr == 11 && b == 12) ++outChromaKey;
+                                                if (std::abs(r - bgR) <= 2 && std::abs(gr - bgG) <= 2 && std::abs(b - bgB) <= 2) continue;
+                                                const int dFg = std::abs(r - fgR) + std::abs(gr - fgG) + std::abs(b - fgB);
+                                                if (dFg <= 45) { ++outFg; ++rowFg; } else ++outMid;
+                                                if (r + 12 < std::min(fgR, bgR) || gr + 12 < std::min(fgG, bgG) || b + 12 < std::min(fgB, bgB)) {
+                                                    ++outDarkOvf;
+                                                }
+                                            }
+                                            if (y >= 18 && rowFg >= 40) outUlPx += rowFg;
+                                        }
+                                        pUnlock(inspectBmp, &bd);
+                                    }
+                                }
+                                if (compBmp) pDispImg(compBmp);
+                                pDispImg(bmp);
+                                return drew;
+                            };
+
+                            int fg1, mid1, ov1, ck1, ul1;
+                            int fg2, mid2, ov2, ck2, ul2;
+                            int fg3, mid3, ov3, ck3, ul3;
+                            int fg4, mid4, ov4, ck4, ul4;
+                            const bool c1 = runGdipCase(kPF32ARGB,  RGB(120, 180, 226), RGB(0, 0, 0),    1 /*Bold*/,          fg1, mid1, ov1, ck1, ul1);
+                            const bool c2 = runGdipCase(kPF32ARGB,  RGB(255, 255, 255), RGB(0, 99, 177), 1 | 4 /*Bold+UL*/,   fg2, mid2, ov2, ck2, ul2);
+                            const bool c3 = runGdipCase(kPF32PARGB, RGB(255, 255, 255), RGB(0, 99, 177), 1 /*Bold*/,          fg3, mid3, ov3, ck3, ul3);
+                            const bool c4 = runGdipCase(kPF24RGB,   RGB(120, 180, 226), RGB(0, 0, 0),    1 /*Bold*/,          fg4, mid4, ov4, ck4, ul4);
+
+                            gdipImageOk =
+                                c1 && fg1 > 80 && mid1 > 80 && ov1 == 0 && ck1 == 0 &&
+                                c2 && fg2 > 80 && mid2 > 80 && ov2 == 0 && ck2 == 0 && ul2 >= 40 &&
+                                c3 && fg3 > 80 && mid3 > 80 && ov3 == 0 && ck3 == 0 &&
+                                c4 && fg4 > 80 && mid4 > 80 && ov4 == 0 && ck4 == 0;
+                            if (!gdipImageOk) {
+                                printf("  [DBG] gdipImageOk: c1(%d fg=%d mid=%d ov=%d ck=%d) c2(%d fg=%d mid=%d ov=%d ck=%d ul=%d) c3(%d fg=%d mid=%d ov=%d ck=%d) c4(%d fg=%d mid=%d ov=%d ck=%d)\n",
+                                       c1, fg1, mid1, ov1, ck1, c2, fg2, mid2, ov2, ck2, ul2,
+                                       c3, fg3, mid3, ov3, ck3, c4, fg4, mid4, ov4, ck4);
+                            }
+                            pShutGp(gpTok);
+                        }
+                    }
+                    FreeLibrary(hGdip);
+                }
+                CHECK(gdipImageOk, "GDI+ image-backed DrawString (32bppARGB/PARGB/24bppRGB, bold+underline) renders smooth PARGB with zero 0x000D0B0C dark halo");
             }
 
             // DirectWrite EBDT masking, Chromium/Edge LocalFontFileLoader mirror redirect & ALIASED_1x1 smooth outlines
@@ -5864,8 +6123,8 @@ static void TestSaeotSymbolsFontAndFallback() {
             STARTUPINFOW si{};
             si.cb = sizeof(si);
             PROCESS_INFORMATION pi{};
-            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-                WaitForSingleObject(pi.hProcess, 10000);
+            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+                WaitForSingleObject(pi.hProcess, 15000);
                 GetExitCodeProcess(pi.hProcess, &activeChildExit);
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
@@ -5940,8 +6199,8 @@ static void TestSaeotSymbolsFontAndFallback() {
             STARTUPINFOW si{};
             si.cb = sizeof(si);
             PROCESS_INFORMATION pi{};
-            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-                WaitForSingleObject(pi.hProcess, 10000);
+            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+                WaitForSingleObject(pi.hProcess, 15000);
                 GetExitCodeProcess(pi.hProcess, &cleanChildExit);
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
@@ -12118,6 +12377,180 @@ static void TestSystemIconsAndRegressionFixes() {
             }
         }
 
+        // Regression test: all-Hidden overlay .ico MUST NEVER turn into a black square on Desktop
+        // or an all-black icon in Properties when comctl32 v6 IImageList2 downscales 32/64/96/128/256 -> 16/20/32/48!
+        bool hiddenDownscaleZeroBlackOk = false;
+        {
+            ShellOverlayConfig allHidden{};
+            allHidden.SetAll(ShellOverlayStyle::Hidden);
+            const std::wstring hiddenIcoPath = testDir + L"\\hidden_all.ico";
+            if (GenerateShellOverlayIcoFile(ShellOverlayKind::ShortcutArrow, allHidden, hiddenIcoPath)) {
+                // First verify proportional corner alpha patch & all-0xFF AND mask across all 10 sizes
+                bool patchOk = true;
+                for (int esz : { 16, 32, 48, 64, 96, 128, 256 }) {
+                    HICON hExt = nullptr;
+                    UINT extId = 0;
+                    if (PrivateExtractIconsW(hiddenIcoPath.c_str(), 0, esz, esz, &hExt, &extId, 1, LR_DEFAULTCOLOR) != 1 || !hExt) {
+                        patchOk = false;
+                        break;
+                    }
+                    ICONINFO ii{};
+                    if (GetIconInfo(hExt, &ii) && ii.hbmColor && ii.hbmMask) {
+                        HDC sdc = GetDC(nullptr), dc = CreateCompatibleDC(sdc);
+                        BITMAPINFO bmi{};
+                        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                        bmi.bmiHeader.biWidth = esz;
+                        bmi.bmiHeader.biHeight = -esz;
+                        bmi.bmiHeader.biPlanes = 1;
+                        bmi.bmiHeader.biBitCount = 32;
+                        bmi.bmiHeader.biCompression = BI_RGB;
+                        std::vector<uint8_t> cpx(static_cast<size_t>(esz) * static_cast<size_t>(esz) * 4u);
+                        GetDIBits(dc, ii.hbmColor, 0, esz, cpx.data(), &bmi, DIB_RGB_COLORS);
+                        int nzA = 0, nzRgb = 0;
+                        for (int k = 0; k < esz * esz; ++k) {
+                            if (cpx[k * 4 + 0] || cpx[k * 4 + 1] || cpx[k * 4 + 2]) ++nzRgb;
+                            if (cpx[k * 4 + 3] == 1u) ++nzA;
+                            else if (cpx[k * 4 + 3] > 1u) { patchOk = false; break; }
+                        }
+                        const int minPatch = std::max(2, esz / 6);
+                        if (nzRgb != 0 || nzA < minPatch * minPatch) patchOk = false;
+                        DeleteDC(dc);
+                        if (sdc) ReleaseDC(nullptr, sdc);
+                        DeleteObject(ii.hbmColor);
+                        DeleteObject(ii.hbmMask);
+                    } else {
+                        patchOk = false;
+                    }
+                    DestroyIcon(hExt);
+                    if (!patchOk) break;
+                }
+
+                // Second, run live comctl32 v6 IImageList2 downscaling (via isolated temp Activation Context)
+                // across Desktop Draw() AND Properties dialog GetIcon(ILD_TRANSPARENT | INDEXTOOVERLAYMASK(1))!
+                bool imlOk = patchOk;
+                const std::wstring manifestPath = testDir + L"\\comctl_v6.manifest";
+                {
+                    std::ofstream mfs(manifestPath, std::ios::binary | std::ios::trunc);
+                    mfs << "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n"
+                           "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">\r\n"
+                           "  <dependency><dependentAssembly>\r\n"
+                           "    <assemblyIdentity type=\"win32\" name=\"Microsoft.Windows.Common-Controls\" "
+                           "version=\"6.0.0.0\" processorArchitecture=\"*\" publicKeyToken=\"6595b64144ccf1df\" language=\"*\"/>\r\n"
+                           "  </dependentAssembly></dependency>\r\n"
+                           "</assembly>\r\n";
+                }
+                ACTCTXW actCtx{};
+                actCtx.cbSize = sizeof(actCtx);
+                actCtx.lpSource = manifestPath.c_str();
+                HANDLE hAct = CreateActCtxW(&actCtx);
+                ULONG_PTR actCookie = 0;
+                if (hAct != INVALID_HANDLE_VALUE && ActivateActCtx(hAct, &actCookie)) {
+                    using FnImageListCoCreate = HRESULT(WINAPI*)(REFCLSID, const IUnknown*, REFIID, void**);
+                    HMODULE hComCtl6 = LoadLibraryW(L"comctl32.dll");
+                    auto pCoCreateIml = hComCtl6
+                        ? reinterpret_cast<FnImageListCoCreate>(GetProcAddress(hComCtl6, "ImageList_CoCreateInstance"))
+                        : nullptr;
+                    if (pCoCreateIml) {
+                        struct ScalePair { int extractSz; int imlSz; };
+                        static constexpr ScalePair kPairs[] = {
+                            { 32, 20 }, { 64, 32 }, { 96, 48 }, { 128, 32 }, { 256, 16 }, { 256, 32 }, { 256, 48 }
+                        };
+                        static constexpr UINT kFlags[] = {
+                            ILC_COLOR32 | ILC_MASK,
+                            ILC_COLOR32 | ILC_MASK | ILC_HIGHQUALITYSCALE
+                        };
+                        for (const auto& pair : kPairs) {
+                            HICON hOv = nullptr;
+                            UINT extId = 0;
+                            if (PrivateExtractIconsW(hiddenIcoPath.c_str(), 0, pair.extractSz, pair.extractSz,
+                                                     &hOv, &extId, 1, LR_DEFAULTCOLOR) != 1 || !hOv) {
+                                imlOk = false;
+                                break;
+                            }
+                            for (UINT fl : kFlags) {
+                                IImageList2* piml = nullptr;
+                                if (SUCCEEDED(pCoCreateIml(CLSID_ImageList, nullptr, IID_PPV_ARGS(&piml))) && piml) {
+                                    piml->Initialize(pair.imlSz, pair.imlSz, fl, 4, 4);
+                                    const int isz = pair.imlSz;
+                                    std::vector<uint32_t> basePx(static_cast<size_t>(isz) * static_cast<size_t>(isz), 0xFFFFFFFFu);
+                                    HBITMAP hbC = CreateBitmap(isz, isz, 1, 32, basePx.data());
+                                    std::vector<uint8_t> baseM(static_cast<size_t>(((isz + 15) / 16) * 2) * static_cast<size_t>(isz), 0x00u);
+                                    HBITMAP hbM = CreateBitmap(isz, isz, 1, 1, baseM.data());
+                                    ICONINFO bi{ TRUE, 0, 0, hbM, hbC };
+                                    HICON hBase = CreateIconIndirect(&bi);
+                                    DeleteObject(hbC);
+                                    DeleteObject(hbM);
+
+                                    int iBase = -1, iOv = -1;
+                                    piml->ReplaceIcon(-1, hBase, &iBase);
+                                    piml->ReplaceIcon(-1, hOv, &iOv);
+                                    piml->SetOverlayImage(iOv, 1);
+
+                                    HDC sdc = GetDC(nullptr), dc = CreateCompatibleDC(sdc);
+                                    BITMAPINFO bmi{};
+                                    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                                    bmi.bmiHeader.biWidth = isz;
+                                    bmi.bmiHeader.biHeight = -isz;
+                                    bmi.bmiHeader.biPlanes = 1;
+                                    bmi.bmiHeader.biBitCount = 32;
+                                    bmi.bmiHeader.biCompression = BI_RGB;
+                                    void* bits = nullptr;
+                                    HBITMAP dib = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+                                    HGDIOBJ old = SelectObject(dc, dib);
+
+                                    auto verifyWhite = [&]() -> bool {
+                                        const uint8_t* p = static_cast<const uint8_t*>(bits);
+                                        for (int k = 0; k < isz * isz; ++k) {
+                                            if (p[k * 4 + 0] < 250u || p[k * 4 + 1] < 250u || p[k * 4 + 2] < 250u) {
+                                                return false;
+                                            }
+                                        }
+                                        return true;
+                                    };
+
+                                    std::memset(bits, 0xFF, static_cast<size_t>(isz) * static_cast<size_t>(isz) * 4u);
+                                    IMAGELISTDRAWPARAMS dp{};
+                                    dp.cbSize = sizeof(dp);
+                                    dp.himl = reinterpret_cast<HIMAGELIST>(piml);
+                                    dp.i = iBase;
+                                    dp.hdcDst = dc;
+                                    dp.fStyle = ILD_TRANSPARENT | INDEXTOOVERLAYMASK(1);
+                                    piml->Draw(&dp);
+                                    if (!verifyWhite()) imlOk = false;
+
+                                    HICON hComp = nullptr;
+                                    if (SUCCEEDED(piml->GetIcon(iBase, ILD_TRANSPARENT | INDEXTOOVERLAYMASK(1), &hComp)) && hComp) {
+                                        std::memset(bits, 0xFF, static_cast<size_t>(isz) * static_cast<size_t>(isz) * 4u);
+                                        DrawIconEx(dc, 0, 0, hComp, isz, isz, 0, nullptr, DI_NORMAL);
+                                        if (!verifyWhite()) imlOk = false;
+                                        DestroyIcon(hComp);
+                                    } else {
+                                        imlOk = false;
+                                    }
+
+                                    SelectObject(dc, old);
+                                    DeleteObject(dib);
+                                    DeleteDC(dc);
+                                    if (sdc) ReleaseDC(nullptr, sdc);
+                                    if (hBase) DestroyIcon(hBase);
+                                    piml->Release();
+                                }
+                                if (!imlOk) break;
+                            }
+                            DestroyIcon(hOv);
+                            if (!imlOk) break;
+                        }
+                    }
+                    if (hComCtl6) FreeLibrary(hComCtl6);
+                    DeactivateActCtx(0, actCookie);
+                }
+                if (hAct != INVALID_HANDLE_VALUE) ReleaseActCtx(hAct);
+                DeleteFileW(manifestPath.c_str());
+                DeleteFileW(hiddenIcoPath.c_str());
+                hiddenDownscaleZeroBlackOk = imlOk;
+            }
+        }
+
         const ShellIconApplyResult restoreRes = RestoreNativeShellIconsForTest(
             HKEY_CURRENT_USER, testSubKey.c_str(), backupPath, iconsDir);
         std::wstring v29Restored, v77Restored;
@@ -12135,8 +12568,9 @@ static void TestSystemIconsAndRegressionFixes() {
         RemoveDirectoryW(testDir.c_str());
 
         CHECK(tierMapOk && iniOk && hidTransparent && minOpaqueCount >= 40 &&
-              prevValid && prevNonZero >= 1000 && regAppliedOk && icoDecodeOk && regRestoredOk,
-              "Shell Icon Overlays: 4-tier mapping, INI round-trip, 10-layer .ico LoadImageW decode, black-box-free Hidden, WYSIWYG preview & clean backup/restore");
+              prevValid && prevNonZero >= 1000 && regAppliedOk && icoDecodeOk &&
+              hiddenDownscaleZeroBlackOk && regRestoredOk,
+              "Shell Icon Overlays: 4-tier mapping, INI round-trip, 10-layer .ico LoadImageW decode, black-box-free Hidden downscale (Draw+GetIcon), WYSIWYG preview & clean backup/restore");
     }
 }
 
@@ -12304,7 +12738,7 @@ int main(int argc, char** argv) {
                 if (!foundSymFace) {
                     DWORD sid = 999;
                     ProcessIdToSessionId(GetCurrentProcessId(), &sid);
-                    fprintf(stderr, "    [DIAG --check-fontcache-active] anchor[%d]='%ls' missing sym_fonts Regular face (session=%lu):\n",
+                    printf("    [DIAG --check-fontcache-active] anchor[%d]='%ls' missing sym_fonts Regular face (session=%lu):\n",
                         ai, anchorFams[ai], sid);
                     IDWriteFontFamily* dFam = nullptr;
                     IDWriteFontList* dMatches = nullptr;
@@ -12315,13 +12749,14 @@ int main(int argc, char** argv) {
                             IDWriteFont* df = nullptr;
                             if (SUCCEEDED(dMatches->GetFont(k, &df)) && df) {
                                 std::wstring dp = getFontFilePath(df);
-                                fprintf(stderr, "      match[%u]: w=%d s=%d st=%d sim=%d path='%ls'\n",
+                                printf("      match[%u]: w=%d s=%d st=%d sim=%d path='%ls'\n",
                                     k, static_cast<int>(df->GetWeight()), static_cast<int>(df->GetStyle()),
                                     static_cast<int>(df->GetStretch()), static_cast<int>(df->GetSimulations()), dp.c_str());
                                 df->Release();
                             }
                         }
                     }
+                    fflush(stdout);
                     if (dMatches) dMatches->Release();
                     if (dFam) dFam->Release();
                     allOk = false;

@@ -425,7 +425,15 @@ gui.fontsub.input_placeholder=Type or pick a font name...
 gui.fontsub.btn.cancel_edit=Cancel
 gui.fontsub.btn.cancel_edit_tip=Collapse the font list and keep the previously applied font (Esc)
 gui.fontsub.btn.no_replacement=No Replacement
-gui.fontsub.btn.no_replacement_tip=Collapse the font list and clear the replacement font to use system default
+gui.fontsub.btn.no_replacement_tip=Collapse the font list and clear the replacement font to use system default
+
+gui.fontsub.btn.copy_font_tip=Copy this replacement font name inside saeot (does not use system clipboard)
+
+gui.fontsub.btn.copied_font_tip=Copied inside saeot: %ls (system clipboard untouched)
+
+gui.fontsub.btn.paste_font_tip=Paste copied replacement font: %ls (in-app buffer)
+
+gui.fontsub.btn.paste_font_empty_tip=No copied replacement font yet (click a Copy icon first)
 gui.fontsub.system_default=Not set — follows system default
 gui.fontsub.preview_sample=The quick brown fox jumps over 0123456789 · 다람쥐 헌 쳇바퀴
 gui.fontsub.preview_sample_mono=const saeot = "Mono 0O1lI {}[]"; // 0123456789
