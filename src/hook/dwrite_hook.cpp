@@ -2928,6 +2928,31 @@ static bool IsSystemOrNullFontCollection(IDWriteFactory* factory, IDWriteFontCol
         }
     }
 
+    // 3. Stale-generation & Isolated-Factory OS System Font Collection fallback:
+    //    WinUI 3 / XAML / Explorer / Settings cache their IDWriteFontCollection2* at startup.
+    //    If Windows refreshes the FontCache (WM_FONTCHANGE or GetSystemFontCollection(..., TRUE)),
+    //    or if the app uses DWRITE_FACTORY_TYPE_ISOLATED, the caller's held collection pointer will
+    //    no longer match the latest SHARED pointer even though it is genuinely the OS system collection!
+    //    Under FontFallbackTlsGuard (already held above), verify >= 20 families + the 4 core Windows
+    //    system fonts so app-private custom collections (PDFs, games, icons, Saeot Symbols) stay excluded.
+    if (!same && col->GetFontFamilyCount() >= 20u) {
+        static constexpr const wchar_t* kCoreOsFonts[] = {
+            L"Segoe UI", L"Tahoma", L"Times New Roman", L"Courier New"
+        };
+        bool allCorePresent = true;
+        for (const wchar_t* coreName : kCoreOsFonts) {
+            UINT32 idx = 0;
+            BOOL ex = FALSE;
+            if (FAILED(col->FindFamilyName(coreName, &idx, &ex)) || !ex) {
+                allCorePresent = false;
+                break;
+            }
+        }
+        if (allCorePresent) {
+            same = true;
+        }
+    }
+
     uCol->Release();
     return same;
 }
@@ -4240,7 +4265,14 @@ struct TagFallbackMapChars0 {
             if (ReadFontPrimaryFamilyName(*mappedFont, finalFam) && !finalFam.empty()) {
                 if (scale && !appliedSaeot && !isOwnSaeotFb && winUiSizeScale != 1.0f &&
                     !IsFontExcludedFromSubstitution(finalFam)) {
-                    *scale = (*scale > 0.0f ? *scale : 1.0f) * winUiSizeScale;
+                    const FLOAT curSc = (*scale > 0.0f ? *scale : 1.0f);
+                    const bool alreadyScaledByBuilder =
+                        (!substitutedBase && (!baseFamilyName || baseFamilyName[0] == L'\0') &&
+                         std::fabs(curSc - 1.0f) > 0.02f &&
+                         ((winUiSizeScale > 1.0f && curSc > 1.02f) || (winUiSizeScale < 1.0f && curSc < 0.98f)));
+                    if (!alreadyScaledByBuilder) {
+                        *scale = curSc * winUiSizeScale;
+                    }
                 }
                 const bool isDifferentFromPrimary = hasPolicy
                     ? !AreSameFontFamilyOrTypographicBase(finalFam, policy.targetFont)
@@ -4492,7 +4524,14 @@ struct TagFallbackMapChars1 {
             if (ReadFontFace5PrimaryFamilyName(*mappedFontFace, finalFam) && !finalFam.empty()) {
                 if (scale && !appliedSaeot && !isOwnSaeotFb && winUiSizeScale != 1.0f &&
                     !IsFontExcludedFromSubstitution(finalFam)) {
-                    *scale = (*scale > 0.0f ? *scale : 1.0f) * winUiSizeScale;
+                    const FLOAT curSc = (*scale > 0.0f ? *scale : 1.0f);
+                    const bool alreadyScaledByBuilder =
+                        (!substitutedBase && (!baseFamilyName || baseFamilyName[0] == L'\0') &&
+                         std::fabs(curSc - 1.0f) > 0.02f &&
+                         ((winUiSizeScale > 1.0f && curSc > 1.02f) || (winUiSizeScale < 1.0f && curSc < 0.98f)));
+                    if (!alreadyScaledByBuilder) {
+                        *scale = curSc * winUiSizeScale;
+                    }
                 }
                 const bool isDifferentFromPrimary = hasPolicy
                     ? !AreSameFontFamilyOrTypographicBase(finalFam, policy.targetFont)
