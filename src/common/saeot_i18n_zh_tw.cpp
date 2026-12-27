@@ -917,10 +917,11 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.compat.title"]                = L"算繪例外清單";
     m["gui.compat.desc"]                 = L"清單中已啟用的程式會略過 saeot 字型算繪。關閉左側開關可在保留項目的同時暫時恢復算繪。";
     m["gui.compat.add_placeholder"]      = L"輸入執行檔名稱或路徑 (例如：app.exe)";
+    m["gui.compat.comment_placeholder"]  = L"簡短備註（選填 · 例如：介面排版異常、內部工具）";
     m["gui.compat.btn.browse"]           = L"瀏覽...";
     m["gui.compat.btn.add"]              = L"新增";
     m["gui.compat.btn.remove"]           = L"移除";
-    m["gui.compat.search_placeholder"]   = L"搜尋例外清單 (例如：exe 名稱或分類)...";
+    m["gui.compat.search_placeholder"]   = L"搜尋例外清單 (例如：exe 名稱、備註、分類)...";
     m["gui.compat.summary_fmt"]          = L"使用者例外 %zu 項 (已啟用 %zu 項) · 預設例外 %zu 項";
     m["gui.compat.sec.user"]             = L"使用者自訂例外程式";
     m["gui.compat.user_empty"]           = L"尚未新增使用者例外。請在上方輸入執行檔名稱 (.exe) 或瀏覽新增。";
@@ -945,6 +946,7 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.compat.msg.removed"]          = L"已將「%s」自算繪例外清單移除。";
     m["gui.compat.msg.enabled"]          = L"已啟用「%s」的算繪例外。";
     m["gui.compat.msg.disabled"]         = L"已停用「%s」的算繪例外 (保留於清單中)。";
+    m["gui.compat.msg.comment_updated"]  = L"已更新「%s」的備註。";
 }
 
 } // namespace saeot::i18n

@@ -117,6 +117,86 @@ static void FlushWin32IniCache(const std::wstring& iniPath) {
     }
 }
 
+static std::wstring EncodeExclusionCommentForIni(const std::wstring& rawComment) {
+    const std::wstring clean = NormalizeExclusionComment(rawComment);
+    if (clean.empty()) return L"";
+
+    bool needsEncode = (clean.size() >= 3u && clean[0] == L'u' && clean[1] == L'8' && clean[2] == L':');
+    if (!needsEncode) {
+        for (wchar_t ch : clean) {
+            if (ch < 0x20 || ch > 0x7E || ch == L'%' || ch == L'"' || ch == L'\'') {
+                needsEncode = true;
+                break;
+            }
+        }
+    }
+    if (!needsEncode) return clean;
+
+    const int utf8Len = WideCharToMultiByte(
+        CP_UTF8, 0, clean.data(), static_cast<int>(clean.size()), nullptr, 0, nullptr, nullptr);
+    if (utf8Len <= 0) return L"";
+    std::string utf8(static_cast<size_t>(utf8Len), '\0');
+    WideCharToMultiByte(
+        CP_UTF8, 0, clean.data(), static_cast<int>(clean.size()), utf8.data(), utf8Len, nullptr, nullptr);
+
+    static constexpr wchar_t kHex[] = L"0123456789ABCDEF";
+    std::wstring out = L"u8:";
+    out.reserve(3u + utf8.size() * 2u);
+    for (unsigned char b : utf8) {
+        if (b >= 0x20u && b <= 0x7Eu && b != '%' && b != '"' && b != '\'') {
+            out.push_back(static_cast<wchar_t>(b));
+        } else {
+            out.push_back(L'%');
+            out.push_back(kHex[(b >> 4) & 0x0Fu]);
+            out.push_back(kHex[b & 0x0Fu]);
+        }
+    }
+    return out;
+}
+
+static std::wstring DecodeExclusionCommentFromIni(const std::wstring& rawVal) {
+    size_t vs = rawVal.find_first_not_of(L" \t\r\n");
+    size_t ve = rawVal.find_last_not_of(L" \t\r\n");
+    if (vs == std::wstring::npos || ve < vs) return L"";
+    const std::wstring trimmed = rawVal.substr(vs, ve - vs + 1u);
+
+    if (trimmed.size() < 3u || trimmed[0] != L'u' || trimmed[1] != L'8' || trimmed[2] != L':') {
+        return NormalizeExclusionComment(trimmed);
+    }
+
+    auto hexNib = [](wchar_t ch) -> int {
+        if (ch >= L'0' && ch <= L'9') return ch - L'0';
+        if (ch >= L'A' && ch <= L'F') return 10 + (ch - L'A');
+        if (ch >= L'a' && ch <= L'f') return 10 + (ch - L'a');
+        return -1;
+    };
+
+    std::string utf8;
+    utf8.reserve(trimmed.size());
+    for (size_t i = 3u; i < trimmed.size(); ++i) {
+        if (trimmed[i] == L'%' && i + 2u < trimmed.size()) {
+            const int hi = hexNib(trimmed[i + 1u]);
+            const int lo = hexNib(trimmed[i + 2u]);
+            if (hi >= 0 && lo >= 0) {
+                utf8.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2u;
+                continue;
+            }
+        }
+        if (trimmed[i] <= 0x7F) {
+            utf8.push_back(static_cast<char>(trimmed[i]));
+        }
+    }
+    if (utf8.empty()) return L"";
+    const int wLen = MultiByteToWideChar(
+        CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (wLen <= 0) return L"";
+    std::wstring decoded(static_cast<size_t>(wLen), L'\0');
+    MultiByteToWideChar(
+        CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), decoded.data(), wLen);
+    return NormalizeExclusionComment(decoded);
+}
+
 static bool ParseExclusionIniSection(
     const std::wstring& iniPath,
     std::vector<UserExclusionEntry>& outEntries)
@@ -126,15 +206,18 @@ static bool ParseExclusionIniSection(
         return false;
     }
 
-    // Dynamically grow buffer if user has a very large exclusion list
-    std::vector<wchar_t> sectionBuf(16384u, L'\0');
-    DWORD len = GetPrivateProfileSectionW(
-        L"ExcludeProcesses", sectionBuf.data(), static_cast<DWORD>(sectionBuf.size()), iniPath.c_str());
-    if (len >= sectionBuf.size() - 2u) {
-        sectionBuf.assign(65535u, L'\0');
-        len = GetPrivateProfileSectionW(
-            L"ExcludeProcesses", sectionBuf.data(), static_cast<DWORD>(sectionBuf.size()), iniPath.c_str());
-    }
+    auto readSectionBuf = [&](const wchar_t* secName, std::vector<wchar_t>& buf) -> DWORD {
+        buf.assign(16384u, L'\0');
+        DWORD len = GetPrivateProfileSectionW(secName, buf.data(), static_cast<DWORD>(buf.size()), iniPath.c_str());
+        if (len >= buf.size() - 2u) {
+            buf.assign(65535u, L'\0');
+            len = GetPrivateProfileSectionW(secName, buf.data(), static_cast<DWORD>(buf.size()), iniPath.c_str());
+        }
+        return len;
+    };
+
+    std::vector<wchar_t> sectionBuf;
+    const DWORD len = readSectionBuf(L"ExcludeProcesses", sectionBuf);
     if (len == 0) return true;
 
     std::unordered_map<std::wstring, size_t> seenIdx;
@@ -156,12 +239,30 @@ static bool ParseExclusionIniSection(
             auto it = seenIdx.find(norm);
             if (it == seenIdx.end()) {
                 seenIdx.emplace(norm, outEntries.size());
-                outEntries.push_back({ std::move(norm), isEnabled });
+                outEntries.push_back({ std::move(norm), isEnabled, L"" });
             } else {
                 outEntries[it->second].enabled = isEnabled;
             }
         }
         p += wcslen(p) + 1;
+    }
+
+    // Attach optional per-process comments stored in [ExcludeProcessComments]
+    std::vector<wchar_t> commentBuf;
+    if (readSectionBuf(L"ExcludeProcessComments", commentBuf) > 0) {
+        const wchar_t* cp = commentBuf.data();
+        while (*cp) {
+            std::wstring raw(cp);
+            size_t eq = raw.find(L'=');
+            if (eq != std::wstring::npos) {
+                std::wstring norm = NormalizeExclusionProcessName(raw.substr(0, eq));
+                auto it = seenIdx.find(norm);
+                if (it != seenIdx.end()) {
+                    outEntries[it->second].comment = DecodeExclusionCommentFromIni(raw.substr(eq + 1));
+                }
+            }
+            cp += wcslen(cp) + 1;
+        }
     }
     return true;
 }
@@ -171,8 +272,9 @@ static bool WriteExclusionEntriesSingleFile(
     const std::vector<UserExclusionEntry>& entries)
 {
     if (iniPath.empty()) return false;
-    // Clear existing section completely so removed items never linger in saeot.ini!
+    // Clear existing sections completely so removed items & stale comments never linger in saeot.ini!
     WritePrivateProfileStringW(L"ExcludeProcesses", nullptr, nullptr, iniPath.c_str());
+    WritePrivateProfileStringW(L"ExcludeProcessComments", nullptr, nullptr, iniPath.c_str());
     bool ok = true;
     std::unordered_set<std::wstring> written;
     for (const auto& entry : entries) {
@@ -180,6 +282,11 @@ static bool WriteExclusionEntriesSingleFile(
         if (norm.empty() || !written.insert(norm).second) continue;
         ok &= (WritePrivateProfileStringW(
             L"ExcludeProcesses", norm.c_str(), entry.enabled ? L"1" : L"0", iniPath.c_str()) != FALSE);
+        const std::wstring encComment = EncodeExclusionCommentForIni(entry.comment);
+        if (!encComment.empty()) {
+            ok &= (WritePrivateProfileStringW(
+                L"ExcludeProcessComments", norm.c_str(), encComment.c_str(), iniPath.c_str()) != FALSE);
+        }
     }
     FlushWin32IniCache(iniPath);
     return ok;
@@ -193,8 +300,8 @@ static bool WriteConfigSingleFile(
 {
     if (iniPath.empty()) return false;
 
-    // Preserve any disabled ("=0") entries already stored in [ExcludeProcesses] so saving
-    // unrelated rendering settings never wipes disabled user exclusion entries!
+    // Preserve any disabled ("=0") entries and per-process comments already stored in saeot.ini
+    // so saving unrelated rendering settings never wipes disabled items or user comments!
     std::vector<UserExclusionEntry> mergedExclusions;
     {
         std::vector<UserExclusionEntry> existing;
@@ -208,15 +315,15 @@ static bool WriteConfigSingleFile(
         for (const auto& ex : existing) {
             if (!seen.insert(ex.processName).second) continue;
             if (activeSet.count(ex.processName)) {
-                mergedExclusions.push_back({ ex.processName, true });
+                mergedExclusions.push_back({ ex.processName, true, ex.comment });
             } else if (!ex.enabled) {
-                mergedExclusions.push_back({ ex.processName, false });
+                mergedExclusions.push_back({ ex.processName, false, ex.comment });
             }
         }
         for (const auto& ex : userExclusions) {
             std::wstring norm = NormalizeExclusionProcessName(ex);
             if (!norm.empty() && seen.insert(norm).second) {
-                mergedExclusions.push_back({ std::move(norm), true });
+                mergedExclusions.push_back({ std::move(norm), true, L"" });
             }
         }
     }
@@ -277,9 +384,15 @@ static bool WriteConfigSingleFile(
         ok &= WriteIniUInt(L"Hooks", L"MaxPpem", config.maxPpem, targetPath);
 
         WritePrivateProfileStringW(L"ExcludeProcesses", nullptr, nullptr, targetPath.c_str());
+        WritePrivateProfileStringW(L"ExcludeProcessComments", nullptr, nullptr, targetPath.c_str());
         for (const auto& ex : mergedExclusions) {
             WritePrivateProfileStringW(
                 L"ExcludeProcesses", ex.processName.c_str(), ex.enabled ? L"1" : L"0", targetPath.c_str());
+            const std::wstring encComment = EncodeExclusionCommentForIni(ex.comment);
+            if (!encComment.empty()) {
+                WritePrivateProfileStringW(
+                    L"ExcludeProcessComments", ex.processName.c_str(), encComment.c_str(), targetPath.c_str());
+            }
         }
         FlushWin32IniCache(targetPath);
         return ok;
@@ -1121,6 +1234,29 @@ std::wstring NormalizeExclusionProcessName(const std::wstring& rawInput) {
         }
     }
     return ToLower(trimmed);
+}
+
+std::wstring NormalizeExclusionComment(const std::wstring& rawComment) {
+    std::wstring out;
+    out.reserve(std::min<size_t>(rawComment.size(), 160u));
+    bool prevSpace = false;
+    for (wchar_t ch : rawComment) {
+        if (ch == L'\r' || ch == L'\n' || ch == L'\t') ch = L' ';
+        else if (ch < 0x20) continue;
+        if (ch == L' ') {
+            if (out.empty() || prevSpace) continue;
+            prevSpace = true;
+            out.push_back(L' ');
+        } else {
+            prevSpace = false;
+            out.push_back(ch);
+        }
+        if (out.size() >= 160u) break;
+    }
+    while (!out.empty() && out.back() == L' ') {
+        out.pop_back();
+    }
+    return out;
 }
 
 std::vector<std::wstring> ExtractActiveUserExclusions(const std::vector<UserExclusionEntry>& entries) {

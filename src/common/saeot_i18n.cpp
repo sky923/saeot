@@ -986,10 +986,11 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.compat.title"]                = L"렌더링 예외 리스트";
     m["gui.compat.desc"]                 = L"목록에 활성화된 프로그램에는 새옷의 폰트 렌더링을 적용하지 않습니다. 왼쪽 토글을 끄면 목록에 유지한 채 일시적으로 렌더링을 다시 적용할 수 있습니다.";
     m["gui.compat.add_placeholder"]      = L"실행 파일명 또는 경로 입력 (예: app.exe)";
+    m["gui.compat.comment_placeholder"]  = L"간단한 코멘트 (선택 · 예: UI 글꼴 깨짐, 사내 프로그램)";
     m["gui.compat.btn.browse"]           = L"찾아보기...";
     m["gui.compat.btn.add"]              = L"추가";
     m["gui.compat.btn.remove"]           = L"제거";
-    m["gui.compat.search_placeholder"]   = L"예외 목록 검색 (예: exe 이름 또는 분류)...";
+    m["gui.compat.search_placeholder"]   = L"예외 목록 검색 (예: exe 이름, 코멘트, 분류)...";
     m["gui.compat.summary_fmt"]          = L"사용자 예외 %zu개 (활성 %zu개) · 기본 예외 %zu개";
     m["gui.compat.sec.user"]             = L"사용자 지정 예외 프로그램";
     m["gui.compat.user_empty"]           = L"추가된 사용자 예외가 없습니다. 위 입력란에 실행 파일명(.exe)을 입력하거나 찾아보기로 추가하세요.";
@@ -1014,6 +1015,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.compat.msg.removed"]          = L"'%s'을(를) 렌더링 예외 목록에서 제거했습니다.";
     m["gui.compat.msg.enabled"]          = L"'%s'의 렌더링 예외를 활성화했습니다.";
     m["gui.compat.msg.disabled"]         = L"'%s'의 렌더링 예외를 비활성화했습니다 (목록 유지).";
+    m["gui.compat.msg.comment_updated"]  = L"'%s' 항목의 코멘트를 업데이트했습니다.";
 }
 
 void PopulateBuiltInEnglish(StringMap& m) {
@@ -1929,10 +1931,11 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.compat.title"]                = L"Rendering Exclusion List";
     m["gui.compat.desc"]                 = L"Programs enabled in this list skip saeot font rendering. Turn off the left toggle to keep an entry in the list while temporarily re-enabling rendering.";
     m["gui.compat.add_placeholder"]      = L"Enter executable name or path (e.g. app.exe)";
+    m["gui.compat.comment_placeholder"]  = L"Optional note (e.g. UI layout issue, internal app)";
     m["gui.compat.btn.browse"]           = L"Browse...";
     m["gui.compat.btn.add"]              = L"Add";
     m["gui.compat.btn.remove"]           = L"Remove";
-    m["gui.compat.search_placeholder"]   = L"Search exclusion list (e.g. .exe name or category)...";
+    m["gui.compat.search_placeholder"]   = L"Search exclusion list (e.g. .exe name, note, category)...";
     m["gui.compat.summary_fmt"]          = L"User: %zu (%zu active) · Built-in: %zu";
     m["gui.compat.sec.user"]             = L"User Rendering Exclusions";
     m["gui.compat.user_empty"]           = L"No user exclusions yet. Enter an executable name (.exe) above or browse to add one.";
@@ -1957,6 +1960,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.compat.msg.removed"]          = L"Removed '%s' from the rendering exclusion list.";
     m["gui.compat.msg.enabled"]          = L"Enabled rendering exclusion for '%s'.";
     m["gui.compat.msg.disabled"]         = L"Disabled rendering exclusion for '%s' (kept in list).";
+    m["gui.compat.msg.comment_updated"]  = L"Updated note for '%s'.";
 }
 
 bool LoadLanguageFileLocked(const std::wstring& filePath) {

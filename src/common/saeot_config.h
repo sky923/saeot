@@ -22,9 +22,10 @@ struct SaeotGeneralSettings {
 struct UserExclusionEntry {
     std::wstring processName; // Lowercase executable basename (e.g. "app.exe")
     bool         enabled = true;
+    std::wstring comment;     // Optional single-line user comment/memo (trimmed, max 160 chars)
 
     bool operator==(const UserExclusionEntry& o) const noexcept {
-        return processName == o.processName && enabled == o.enabled;
+        return processName == o.processName && enabled == o.enabled && comment == o.comment;
     }
 };
 
@@ -111,6 +112,9 @@ bool IsProcessExcluded(const std::wstring& procNameLower, const std::vector<std:
 // Normalizes user input (full path, quoted path, or filename) to a valid lowercase executable
 // basename suitable for [ExcludeProcesses] INI storage. Returns empty string if invalid.
 std::wstring NormalizeExclusionProcessName(const std::wstring& rawInput);
+
+// Normalizes an optional exclusion comment to a clean single-line string (trimmed, max 160 chars).
+std::wstring NormalizeExclusionComment(const std::wstring& rawComment);
 
 // Loads all user rendering exclusion entries (both enabled "=1" and disabled "=0") from [ExcludeProcesses].
 bool LoadUserExclusionEntries(const std::wstring& iniPath, std::vector<UserExclusionEntry>& outEntries);

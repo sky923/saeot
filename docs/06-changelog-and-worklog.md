@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.8.1` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.9.0` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.9.0** | 폰트 렌더링 예외 목록 등록 시 선택 코멘트(메모) 입력·UTF-8 안전 INI 영속화(`[ExcludeProcessComments]`)·항목별 코멘트 배지 표시 및 코멘트 검색 지원(5언어) | [112. v2.9.0 ↓](#v2-9-0) |
 | **v2.8.1** | 새옷 제공 `관리자 권한 방패 오버레이` 3종 크기 2배 확대, 모노크롬 오버레이(`미니멀 모서리 화살표`·`미니 모노크롬 방패`) 외곽선 보강, `시스템 설정` → `시스템 디자인 설정` 탭명 변경(5언어) | [111. v2.8.1 ↓](#v2-8-1) |
 | **v2.8.0** | `7-Zip` 실행 크래시(`ActivationContext` APC 누수)·`dwrite.dll` 언로드 레이스 수정, `렌더링·미리보기` 내부 `렌더링`/`호환성` 탭 분리 및 렌더링 예외 리스트(토글·추가·제거·기본 내장 목록) 추가, 최초 설치 시 셸 아이콘 오버레이 기본값(미니멀 화살표·미니 모노크롬 방패) 및 `Windows 기본` 방패 미리보기 비례 교정, 문서·공식 페이지 간결화 | [110. v2.8.0 ↓](#v2-8-0) |
 | **v2.7.1** | GDI+ 이미지 기반 `0x000D0B0C` 검은/남색 테두리 수정(`Samsung Settings`·`Microsoft Excel`), 인터랙티브 MSI(`msiexec.exe`) 선택적 후킹(EBDT 억제), DirectWrite `BitmapRenderTarget` 알파 보존·Direct2D `ALIASED` `EndDraw` 수정, 바로가기 `숨기기` 검은 사각형 수정, 폰트 교체 현재 위치 스크롤 및 앱 내부 복사·붙여넣기 버튼 추가 | [109. v2.7.1 ↓](#v2-7-1) |
@@ -2308,3 +2309,14 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 | **모노크롬 오버레이 외곽선 보강** | `미니 모노크롬 방패`에 고대비 다크 외곽선(`alpha=0.97`) + 실버-화이트 키라인(`alpha=0.99`) 이중 윤곽 적용, `미니멀 모서리 화살표` 다크 아웃라인 두께·불투명도(`0.78→0.95`) 및 경계 선명도 보강 | `saeot_system_icons.cpp` |
 | **`시스템 디자인 설정` 탭명 변경 (5언어)** | 사이드바 `시스템 설정`을 `시스템 디자인 설정`으로 변경(`ko`/`en`/`ja`/`zh-cn`/`zh-tw`, XAML, CLI, 문서 동기화) | `MainWindow.xaml`, `saeot_i18n*.cpp`, `lang/*.lang`, `cli/main.cpp`, `docs/*.md` |
 | **빌드 및 버전** | `VERSION` `2.8.1`, `docs-site/app.js` `v2.8.1` 갱신 · Release x64·WinUI 3 빌드 통과 | `VERSION`, `docs-site/app.js` |
+
+---
+
+<a id="v2-9-0"></a>
+## 112. v2.9.0 — 폰트 렌더링 예외 목록 코멘트(메모) 등록·표시·검색 지원
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **코멘트 데이터 모델 & UTF-8 안전 INI 저장** | `UserExclusionEntry::comment` 추가, `NormalizeExclusionComment()`(단일 행·최대 160자), `[ExcludeProcessComments]` 섹션에 비ASCII/특수문자 UTF-8 안전 인코딩(`u8:`) 저장 및 설정 저장 시 코멘트 보존 | `saeot_config.h/.cpp`, `tests/saeot_tests.cpp` |
+| **예외 목록 UI 코멘트 입력 & 배지 표시** | `호환성` 탭 추가 카드에 코멘트 입력란(`TxtCompatAddComment`) 추가(`찾아보기` 후 바로 코멘트 입력·Enter 등록 및 기존 항목 코멘트 업데이트 지원), 코멘트 보유 항목에 다크/라이트 대응 라운드 노트 배지 표시 및 코멘트 검색 통합, 5언어 동기화 | `MainWindow.xaml`, `MainWindow.xaml.cpp`, `saeot_i18n*.cpp`, `lang/*.lang` |
+| **빌드 및 버전** | `VERSION` `2.9.0`, `docs-site/app.js` `v2.9.0` 갱신 · Release x64·WinUI 3 빌드 통과 | `VERSION`, `docs-site/app.js` |

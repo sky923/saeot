@@ -918,10 +918,11 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.compat.title"]                = L"渲染例外列表";
     m["gui.compat.desc"]                 = L"列表中已启用的程序将跳过 saeot 字体渲染。关闭左侧开关可在保留条目的同时暂时恢复渲染。";
     m["gui.compat.add_placeholder"]      = L"输入可执行文件名或路径（例如：app.exe）";
+    m["gui.compat.comment_placeholder"]  = L"简短备注（可选 · 例如：界面排版异常、内部工具）";
     m["gui.compat.btn.browse"]           = L"浏览...";
     m["gui.compat.btn.add"]              = L"添加";
     m["gui.compat.btn.remove"]           = L"移除";
-    m["gui.compat.search_placeholder"]   = L"搜索例外列表（例如：exe 名称或分类）...";
+    m["gui.compat.search_placeholder"]   = L"搜索例外列表（例如：exe 名称、备注、分类）...";
     m["gui.compat.summary_fmt"]          = L"用户例外 %zu 项（已启用 %zu 项）· 默认例外 %zu 项";
     m["gui.compat.sec.user"]             = L"用户自定义例外程序";
     m["gui.compat.user_empty"]           = L"尚未添加用户例外。请在上方输入可执行文件名 (.exe) 或浏览添加。";
@@ -946,6 +947,7 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.compat.msg.removed"]          = L"已将“%s”从渲染例外列表中移除。";
     m["gui.compat.msg.enabled"]          = L"已启用“%s”的渲染例外。";
     m["gui.compat.msg.disabled"]         = L"已停用“%s”的渲染例外（保留在列表中）。";
+    m["gui.compat.msg.comment_updated"]  = L"已更新“%s”的备注。";
 }
 
 } // namespace saeot::i18n
