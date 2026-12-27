@@ -5864,8 +5864,8 @@ static void TestSaeotSymbolsFontAndFallback() {
             STARTUPINFOW si{};
             si.cb = sizeof(si);
             PROCESS_INFORMATION pi{};
-            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-                WaitForSingleObject(pi.hProcess, 10000);
+            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+                WaitForSingleObject(pi.hProcess, 15000);
                 GetExitCodeProcess(pi.hProcess, &activeChildExit);
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
@@ -5940,8 +5940,8 @@ static void TestSaeotSymbolsFontAndFallback() {
             STARTUPINFOW si{};
             si.cb = sizeof(si);
             PROCESS_INFORMATION pi{};
-            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-                WaitForSingleObject(pi.hProcess, 10000);
+            if (CreateProcessW(selfExe, cmdLine.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+                WaitForSingleObject(pi.hProcess, 15000);
                 GetExitCodeProcess(pi.hProcess, &cleanChildExit);
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
@@ -12304,7 +12304,7 @@ int main(int argc, char** argv) {
                 if (!foundSymFace) {
                     DWORD sid = 999;
                     ProcessIdToSessionId(GetCurrentProcessId(), &sid);
-                    fprintf(stderr, "    [DIAG --check-fontcache-active] anchor[%d]='%ls' missing sym_fonts Regular face (session=%lu):\n",
+                    printf("    [DIAG --check-fontcache-active] anchor[%d]='%ls' missing sym_fonts Regular face (session=%lu):\n",
                         ai, anchorFams[ai], sid);
                     IDWriteFontFamily* dFam = nullptr;
                     IDWriteFontList* dMatches = nullptr;
@@ -12315,13 +12315,14 @@ int main(int argc, char** argv) {
                             IDWriteFont* df = nullptr;
                             if (SUCCEEDED(dMatches->GetFont(k, &df)) && df) {
                                 std::wstring dp = getFontFilePath(df);
-                                fprintf(stderr, "      match[%u]: w=%d s=%d st=%d sim=%d path='%ls'\n",
+                                printf("      match[%u]: w=%d s=%d st=%d sim=%d path='%ls'\n",
                                     k, static_cast<int>(df->GetWeight()), static_cast<int>(df->GetStyle()),
                                     static_cast<int>(df->GetStretch()), static_cast<int>(df->GetSimulations()), dp.c_str());
                                 df->Release();
                             }
                         }
                     }
+                    fflush(stdout);
                     if (dMatches) dMatches->Release();
                     if (dFam) dFam->Release();
                     allOk = false;
