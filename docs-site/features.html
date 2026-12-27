@@ -54,7 +54,7 @@
       <div class="container">
         <div class="page-hero-top">
           <span class="badge badge-green">FEATURES &amp; LIVE UI</span>
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.7.1</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.9.2</span>
         </div>
         <h1 data-i18n="feat.hero.t">핵심 기능과 실시간 설정</h1>
         <p data-i18n="feat.hero.d">라이트·다크 실시간 미리보기를 보며 프리셋, 픽셀 모드, 폰트 교체, EBDT 미러와 진단을 제어합니다.</p>
@@ -277,28 +277,28 @@
             <tbody>
               <tr>
                 <td><strong data-i18n="feat.br.r1.k">Mozilla Firefox (권장)</strong></td>
-                <td data-i18n="feat.br.r1.a">FreeType 직접 적용</td>
-                <td class="col-saeot" data-i18n="feat.br.r1.b">부모 · WebRender GPU 직접 적용 (콘텐츠 샌드박스 보호)</td>
+                <td data-i18n="feat.br.r1.a">FreeType 직접 적용 (부모 · WebRender)</td>
+                <td class="col-saeot" data-i18n="feat.br.r1.b">부모 · WebRender GPU 직접 적용 (Win32kLockdown·CIG+ACG 샌드박스 보호)</td>
               </tr>
               <tr>
                 <td><strong data-i18n="feat.br.r2.k">Chrome · Edge · WebView2</strong></td>
-                <td data-i18n="feat.br.r2.a">FreeType 직접 적용</td>
+                <td data-i18n="feat.br.r2.a">네이티브 UI만 FreeType 직접 적용 (WebUI 설정·DevTools·WebView2는 OS 보정)</td>
                 <td class="col-saeot" data-i18n="feat.br.r2.b">CIG 렌더러에 Avalon.Graphics + 무힌팅/EBDT 미러 + 선택적 한자 보강(off/hanja/all)</td>
               </tr>
               <tr>
                 <td><strong data-i18n="feat.br.r3.k">Windows 11 최신 앱 (WinUI 2 · 3)</strong></td>
-                <td data-i18n="feat.br.r3.a">FreeType 직접 적용 (탐색기·메모장·터미널·설정)</td>
-                <td class="col-saeot" data-i18n="feat.br.r3.b">DWriteCore · DirectWrite · Direct2D 직접 적용 (서명 잠금 앱·WebView2는 OS 보정)</td>
+                <td data-i18n="feat.br.r3.a">비-CIG 앱 FreeType 직접 적용 (탐색기·메모장·터미널·설정 · 서명 잠금 앱은 OS 보정)</td>
+                <td class="col-saeot" data-i18n="feat.br.r3.b">DirectWrite(dwrite·DWriteCore) FreeType + Direct2D 그레이스케일·컬러 이모지 (서명 잠금·WebView2는 OS 보정)</td>
               </tr>
               <tr>
                 <td><strong data-i18n="feat.br.r3b.k">Electron · Qt · CEF · Win32</strong></td>
-                <td data-i18n="feat.br.r3b.a">FreeType 직접 적용</td>
-                <td class="col-saeot" data-i18n="feat.br.r3b.b">조기 APC 주입, DirectWrite·GDI·GetGlyphOutline(Qt 96 DPI 클리핑 방지)</td>
+                <td data-i18n="feat.br.r3b.a">GDI·DirectWrite 기반 UI FreeType 직접 적용 (자체 래스터라이저·CIG/ACG 제외)</td>
+                <td class="col-saeot" data-i18n="feat.br.r3b.b">조기 APC 주입, DirectWrite·GDI·GDI+·GetGlyphOutline (CEF/GPU 오버레이는 안전 폰트 전용 모드, Qt 96 DPI 클리핑 방지)</td>
               </tr>
               <tr>
                 <td><strong data-i18n="feat.br.r4.k">Windows 콘솔 (conhost.exe)</strong></td>
-                <td data-i18n="feat.br.r4.a">가시 창만 선별</td>
-                <td class="col-saeot" data-i18n="feat.br.r4.b">가변 폰트 wght + 셀 맞춤 풀컬러·ZWJ·피부색·키캡 이모지 (ConPTY 제외)</td>
+                <td data-i18n="feat.br.r4.a">가시 창만 FreeType 직접 적용 (타이틀바 포함 · ConPTY 제외)</td>
+                <td class="col-saeot" data-i18n="feat.br.r4.b">GDI·Uniscribe 가변 폰트 wght + 셀 맞춤 풀컬러·ZWJ·피부색·키캡 이모지 + Raster Fonts 하이브리드</td>
               </tr>
             </tbody>
           </table>
@@ -359,7 +359,7 @@
                 <td><strong data-i18n="feat.winui.r1.k">일반 WinUI 3 앱</strong></td>
                 <td data-i18n="feat.winui.r1.a">Windows App SDK 데스크톱·스토어 앱</td>
                 <td class="col-saeot" data-i18n="feat.winui.r1.b">✓ FreeType 직접 적용</td>
-                <td data-i18n="feat.winui.r1.c">내장 DWriteCore·Direct2D 자동 후킹</td>
+                <td data-i18n="feat.winui.r1.c">내장 DWriteCore·DirectWrite FreeType + Direct2D 그레이스케일·컬러 이모지</td>
               </tr>
               <tr>
                 <td><strong data-i18n="feat.winui.r2.k">Windows 11 기본 앱</strong></td>

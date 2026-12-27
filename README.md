@@ -84,7 +84,7 @@ flowchart LR
 
 ### 1) System Installer (Recommended)
 
-Download `saeot-v2.7.1-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download `saeot-v2.9.2-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 > [!NOTE]
 > **Windows 11 Smart App Control (SAC):** When SAC is *On*, unsigned builds are blocked without a *Run anyway* option. Turn SAC *Off* in **Windows Security → App & browser control → Smart App Control settings** (check the on-screen notice on older builds; Defender and SmartScreen stay active). Details: [FAQ.md](FAQ.md#1-1-windows-11-smart-app-control-is-blocking-installation-or-execution--what-should-i-do)
@@ -111,7 +111,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. Build Release + installers & ZIPs [Standard user]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. Run 179-item test suite [Standard user]
+# 4. Run 181-item test suite [Standard user]
 .\dist\x64\saeot_tests.exe
 
 # 5. Register auto-start / full uninstall [Administrator recommended]
@@ -125,11 +125,11 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | Browser / Framework | Chrome / UI | Content Rendering | Notes |
 |---|---|---|---|
-| **Mozilla Firefox** *(Recommended)* | **Direct FreeType** | **Direct FreeType (Parent + WebRender GPU)** | Content `Win32kLockdown` sandbox respected (`SANDBOX (Lock)`) |
-| **Chrome · Edge · WebView2** | **Direct FreeType** | **`Avalon.Graphics` + `unhint_cache`/`ebdt_cache` mirrors (+ optional Hanja boost)** | Respects kernel CIG (`MicrosoftSignedOnly`); default `off` stays balanced, `hanja` boosts CJK ideographs |
-| **Modern Windows 11 (WinUI 2 / 3)** | **Direct FreeType** | **Direct `DWriteCore.dll` + DirectWrite + Direct2D** | AppContainer ACLs set at install; restart already-open WinUI apps once. CIG Store apps use OS calibration |
-| **Electron · Qt · CEF · MFC · Win32** | **Direct FreeType** | **Direct FreeType** | Early `QueueUserAPC` injection, Qt 96 DPI zero-clipping, `SYMBOL` & multi-script fallback |
-| **Windows Console (`conhost.exe`)** | **Visible windows only** | **Variable `wght`, color emoji & hybrid `Raster Fonts`** | Headless ConPTY skipped (`HEADLESS`) |
+| **Mozilla Firefox** *(Recommended)* | **Direct FreeType** *(Parent + WebRender)* | **Direct FreeType (Parent + WebRender GPU)** | Content `Win32kLockdown` & `CIG+ACG` sandboxes respected (`SANDBOX (Lock)`) |
+| **Chrome · Edge · WebView2** | **Direct FreeType on native browser UI only** *(WebUI Settings/DevTools & WebView2 use CIG OS calibration)* | **`Avalon.Graphics` + `unhint_cache`/`ebdt_cache` mirrors (+ optional Hanja boost)** | Respects kernel CIG (`MicrosoftSignedOnly`); GPU/utility subprocesses skipped; default `off`, `hanja` boosts CJK ideographs |
+| **Modern Windows 11 (WinUI 2 / 3)** | **Direct FreeType on non-CIG apps** *(Explorer, Notepad, Terminal, Settings; signature-locked apps use OS calibration)* | **DirectWrite (`dwrite`/`DWriteCore`) FreeType + Direct2D grayscale & color emoji** | AppContainer ACLs set at install; restart already-open WinUI apps once. CIG Store apps & WebView2 use OS calibration |
+| **Electron · Qt · CEF · MFC · Win32** | **Direct FreeType on GDI/DirectWrite UI** *(excludes self-rasterizers & CIG/ACG apps)* | **DirectWrite, GDI, GDI+ & `GetGlyphOutline`** | Early `QueueUserAPC` injection, Safe Font-Only Mode for CEF/GPU overlays, Qt 96 DPI zero-clipping |
+| **Windows Console (`conhost.exe`)** | **Direct FreeType on visible windows only** *(incl. titlebar; ConPTY skipped)* | **GDI/Uniscribe variable `wght`, color emoji & hybrid `Raster Fonts`** | Headless ConPTY skipped (`HEADLESS`) |
 
 ---
 

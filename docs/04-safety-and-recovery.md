@@ -10,7 +10,7 @@ flowchart TD
     SM -->|"Yes"| SAFE["즉시 비활성 / 순정 대기"]
     SM -->|"No"| WD{"워치독:\n60초 내 3회 비정상 종료?"}
     WD -->|"Yes"| SAFE
-    WD -->|"No"| FILTER["프로세스 필터링\n필수 제외 · 비가시 CUI · 커널 보호 사전 감지\n(CIG · Win32kLockdown · Untrusted · PPL · ObRegisterCallbacks)"]
+    WD -->|"No"| FILTER["프로세스 필터링\n필수 제외 · 비가시 CUI · 커널 보호 사전 감지\n(CIG · ACG · Win32kLockdown · Untrusted · PPL · ObRegisterCallbacks)"]
 
     FILTER -->|"안전 대상만 통과"| HOOK["훅 실행 (LastErrorGuard + __try/__except)"]
     HOOK -->|"정상"| RENDER["FreeType 렌더링"]
@@ -58,7 +58,7 @@ flowchart TD
 | **보안 · 안티치트** | `MsMpEng`, `NisSrv`, `SecurityHealthService`, `SgrmBroker`, `EasyAntiCheat*`, `start_protected_game`, `BEService*`, `BEClient*`, `BELauncher`, `*_be.exe`/`*_eac.exe`/`*_zk.exe`/`*_uc.exe`, `ExecPubg`/`TslGame*`, `vgtray`/`vgc`/`vgm`, `EAAntiCheat*`, `SGuard64`, `faceit*`, `gamemon*`, `xhunter1`, `xxd-0.xem` + 게임 폴더 안티치트 표식·부모 계보 격리 | 조기 APC·`saeot_svc`·`DllMain` 3중 제외 + `ObRegisterCallbacks` 감지 |
 | **콘솔 · COM · MSI (선별)** | `conhost.exe`, `OpenConsole.exe`, `dllhost.exe`, `msiexec.exe` | 헤드리스 ConPTY·백그라운드 COM·Session 0/무인 MSI는 제외, 가시 콘솔·폰트 설치창·인터랙티브 MSI UI만 선별 주입 |
 | **CLI · 빌드 · 백그라운드** | `cmd`, `pwsh`, `powershell`, `git`, `p4`, `node`, `python`, `cl`, `link`, `ninja`, `cmake`, `msbuild`, `SearchIndexer`, `RuntimeBroker`, `backgroundTaskHost`, `WmiPrvSE`, `TiWorker`, `TrustedInstaller`, `WerFault` + 비가시 CUI 필터 | 불필요 주입 차단, 유휴 CPU 0% 유지 |
-| **사용자 지정** | `%ProgramData%\saeot\saeot.ini` `[ExcludeProcesses]` | 개별 앱 제외 |
+| **사용자 지정** | 설정 **렌더링·미리보기 → 호환성** 탭 (`saeot.ini` `[ExcludeProcesses]`·`[ExcludeProcessComments]`) | 개별 앱 제외·일시 토글·코멘트 관리 |
 
 ---
 

@@ -84,7 +84,7 @@ flowchart LR
 
 ### 1) 관리자 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 `saeot-v2.7.1-win11-<arch>-setup.exe`를 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 `saeot-v2.9.2-win11-<arch>-setup.exe`를 내려받아 실행합니다.
 
 > [!NOTE]
 > **Windows 11 스마트 앱 컨트롤(SAC):** 미서명 빌드이므로 SAC가 *켜기*면 설치·실행이 차단됩니다(*추가 정보 → 실행* 없음). **Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정**에서 *끄기*로 전환하세요(구형 빌드는 화면 안내 확인 · Defender/SmartScreen 유지). 자세히: [FAQ.md](FAQ.md#1-1-windows-11-스마트-앱-컨트롤smart-app-control이-설치나-실행을-막는-경우-어떻게-해야-하나요)
@@ -111,7 +111,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. 전체 아키텍처 Release 빌드 + 설치 패키지 [일반 권한]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 179항목 자동화 테스트 [일반 권한]
+# 4. 181항목 자동화 테스트 [일반 권한]
 .\dist\x64\saeot_tests.exe
 
 # 5. 자동 시작 등록 / 완전 제거 [관리자 권장]
@@ -123,13 +123,13 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 ## 브라우저 · 앱별 적용 범위
 
-| 브라우저 / 앱 | UI (탭·주소창·메뉴) | 본문 렌더링 | 비고 |
+| 브라우저 / 앱 | UI | 본문 렌더링 | 비고 |
 |---|---|---|---|
-| **Mozilla Firefox** *(권장)* | **FreeType 직접 적용** | **부모·WebRender GPU 직접 적용** | 콘텐츠 `Win32kLockdown` 보호(`SANDBOX (Lock)`) |
-| **Chrome · Edge · WebView2** | **FreeType 직접 적용** | **`Avalon.Graphics` + `unhint_cache`/`ebdt_cache` 미러 (+ 한자 보강)** | 커널 CIG(`MicrosoftSignedOnly`) 유지; 기본 `off`, `hanja` 선택 시 한자 보강 |
-| **Windows 11 최신 앱 (WinUI 2 / 3)** | **FreeType 직접 적용** | **`DWriteCore.dll` + DirectWrite + Direct2D** | AppContainer ACL 자동 설정 · 열린 앱은 1회 재시작 · CIG 스토어 앱은 OS 보정 |
-| **Electron · Qt · CEF · MFC · Win32** | **FreeType 직접 적용** | **FreeType 직접 적용** | 조기 APC 주입, Qt 96 DPI 0px 클리핑 방지, `SYMBOL`·다국어 폴백 |
-| **Windows 콘솔 (`conhost.exe`)** | **가시 창만 적용** | **가변 `wght` · 컬러 이모지 · `Raster Fonts` 하이브리드** | 헤드리스 ConPTY 제외(`HEADLESS`) |
+| **Mozilla Firefox** *(권장)* | **FreeType 직접 적용** *(부모 · WebRender)* | **부모·WebRender GPU 직접 적용** | 콘텐츠 `Win32kLockdown`·`CIG+ACG` 샌드박스 보호(`SANDBOX (Lock)`) |
+| **Chrome · Edge · WebView2** | **네이티브 UI만 FreeType 직접 적용** *(WebUI 설정·DevTools·WebView2는 CIG OS 보정)* | **`Avalon.Graphics` + `unhint_cache`/`ebdt_cache` 미러 (+ 한자 보강)** | 커널 CIG(`MicrosoftSignedOnly`) 유지 · GPU/유틸리티 미주입 · 기본 `off`, `hanja` 선택 시 한자 보강 |
+| **Windows 11 최신 앱 (WinUI 2 / 3)** | **비-CIG 앱 FreeType 직접 적용** *(탐색기·메모장·터미널·설정 · 서명 잠금 앱은 OS 보정)* | **DirectWrite(`dwrite`·`DWriteCore`) FreeType + Direct2D 그레이스케일·컬러 이모지** | AppContainer ACL 자동 설정 · 열린 앱은 1회 재시작 · 서명 잠금 스토어 앱·WebView2는 OS 보정 |
+| **Electron · Qt · CEF · MFC · Win32** | **GDI·DirectWrite 기반 UI FreeType 직접 적용** *(자체 래스터라이저·CIG/ACG 앱 제외)* | **DirectWrite·GDI·GDI+·`GetGlyphOutline` 직접 적용** | 조기 APC 주입, CEF/GPU 오버레이는 안전 폰트 전용 모드, Qt 96 DPI 클리핑 방지 |
+| **Windows 콘솔 (`conhost.exe`)** | **가시 창만 FreeType 직접 적용** *(타이틀바 포함 · ConPTY 제외)* | **GDI·Uniscribe 가변 `wght` · 컬러 이모지 · `Raster Fonts` 하이브리드** | 헤드리스 ConPTY 제외(`HEADLESS`) |
 
 ---
 

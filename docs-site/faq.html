@@ -53,7 +53,7 @@
     <section class="page-hero">
       <div class="container-narrow">
         <div class="page-hero-top">
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.7.1</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.9.2</span>
           <span class="badge badge-green" data-i18n="faq.p1">보안 · 안티치트 · 브라우저 · 복구</span>
         </div>
         <h1 data-i18n="faq.hero.t">자주 묻는 질문 (FAQ)</h1>
@@ -112,12 +112,12 @@
 
           <details class="faq-item">
             <summary data-i18n="faq.q6.q">Chrome / Edge와 Firefox의 적용 방식이 다른 이유는?</summary>
-            <div class="faq-body" data-i18n="faq.q6.a">Chrome·Edge 렌더러는 커널 <strong>CIG(<code>MicrosoftSignedOnly</code>)</strong>로 미서명 DLL을 차단합니다. 새옷은 보안을 유지한 채 UI는 FreeType으로 직접 렌더링하고, 본문은 <code>Avalon.Graphics</code>와 <code>unhint_cache</code>·<code>ebdt_cache</code> 미러로 보정합니다. 웹 본문 직접 FreeType에는 <strong>Mozilla Firefox</strong>를 권장합니다.</div>
+            <div class="faq-body" data-i18n="faq.q6.a">Chrome·Edge 렌더러는 커널 <strong>CIG(<code>MicrosoftSignedOnly</code>)</strong>로 미서명 DLL을 차단합니다. 새옷은 보안을 유지한 채 비-CIG 메인 프로세스의 <strong>네이티브 UI(탭·주소창·메뉴)</strong>에만 FreeType을 직접 적용하고, CIG 렌더러로 그려지는 <strong>웹 본문·WebUI(설정·DevTools)·WebView2</strong>는 <code>Avalon.Graphics</code>와 <code>unhint_cache</code>·<code>ebdt_cache</code> 미러로 보정합니다. 웹 본문 직접 FreeType에는 <strong>Mozilla Firefox</strong>를 권장합니다.</div>
           </details>
 
           <details class="faq-item">
             <summary data-i18n="faq.q6b.q">탐색기·메모장·설정·스토어 등 Windows 11 최신 앱(WinUI)도 지원하나요?</summary>
-            <div class="faq-body" data-i18n="faq.q6b.a">네. 탐색기·메모장·Windows Terminal·설정·일반 WinUI 3 앱에 직접 적용됩니다(AppContainer 권한 자동 설정). Microsoft Store 같은 서명 잠금 앱과 WebView2는 OS 보정만 적용하고 잠금 화면·작업 관리자는 제외합니다. 이미 열려 있던 앱은 <strong>1회 재시작</strong>하세요(<a href="./features.html#winui-guide">지원 표 보기</a>).</div>
+            <div class="faq-body" data-i18n="faq.q6b.a">네. 비-CIG 탐색기·메모장·Windows Terminal·설정·일반 WinUI 3 앱에 DirectWrite(<code>dwrite</code>/<code>DWriteCore</code>) FreeType과 Direct2D 그레이스케일·컬러 이모지가 적용됩니다(AppContainer 권한 자동 설정). Microsoft Store 같은 서명 잠금 앱과 WebView2는 OS 보정만 적용하고 잠금 화면·작업 관리자는 제외합니다. 이미 열려 있던 앱은 <strong>1회 재시작</strong>하세요(<a href="./features.html#winui-guide">지원 표 보기</a>).</div>
           </details>
 
           <details class="faq-item">
@@ -153,7 +153,7 @@
 
           <details class="faq-item">
             <summary data-i18n="faq.q11.q">특정 앱에서 글자가 깨지거나 오류가 나면?</summary>
-            <div class="faq-body" data-i18n="faq.q11.a">설정 <strong>[진단 로그...]</strong>에서 오류 해설을 확인하고 <code>saeot.ini</code>의 <code>[ExcludeProcesses]</code>에 <code>myapp.exe=1</code>을 추가하세요. 훅 예외 시 <strong>SEH 서킷 브레이커</strong>가 크래시를 막고 순정 폰트로 전환합니다.</div>
+            <div class="faq-body" data-i18n="faq.q11.a">설정 <strong>[진단 로그...]</strong>에서 오류 해설을 확인하고, <strong>렌더링·미리보기 → 호환성</strong> 탭에서 예외 목록에 추가하세요(토글·선택 코멘트 지원, <code>saeot.ini</code> <code>[ExcludeProcesses]</code> 저장). 훅 예외 시 <strong>SEH 서킷 브레이커</strong>가 크래시를 막고 순정 폰트로 전환합니다.</div>
           </details>
 
           <details class="faq-item">
