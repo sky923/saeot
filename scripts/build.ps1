@@ -274,11 +274,9 @@ foreach ($item in (Get-ChildItem $PrimaryDist -Recurse -File)) {
     $rel = $item.FullName.Substring($PrimaryDist.Length).TrimStart('\', '/')
     Copy-ArtifactSafe $item.FullName (Join-Path $DistDir $rel)
 }
-if ($BuiltArchs -contains "x86") {
-    foreach ($f in @("saeot_hook32.dll", "saeot_helper32.exe")) {
-        $src = Join-Path $DistDir "x86\$f"
-        if (Test-Path $src) { Copy-ArtifactSafe $src (Join-Path $DistDir $f) }
-    }
+foreach ($f in @("saeot_hook32.dll", "saeot_helper32.exe")) {
+    $src = Join-Path $DistDir "x86\$f"
+    if (Test-Path $src) { Copy-ArtifactSafe $src (Join-Path $DistDir $f) }
 }
 if (Test-Path $LangSrcDir) {
     $topLang = Join-Path $DistDir "lang"
@@ -396,11 +394,15 @@ public static class SaeotSetupPacker {
         $stagedTests = Join-Path $stageDir "saeot_tests.exe"
         if (Test-Path $stagedTests) { Remove-Item -Force $stagedTests }
 
-        # Include WoW64 32-bit companion inside x64 and arm64 packages when x86 was built!
-        if (($a -eq "x64" -or $a -eq "arm64") -and ($BuiltArchs -contains "x86")) {
+        # Include WoW64 32-bit companion inside x64 and arm64 packages whenever built artifacts exist in dist\x86
+        if ($a -eq "x64" -or $a -eq "arm64") {
             foreach ($w in @("saeot_hook32.dll", "saeot_helper32.exe")) {
                 $wp = Join-Path $DistDir "x86\$w"
-                if (Test-Path $wp) { Copy-Item $wp (Join-Path $stageDir $w) -Force }
+                if (Test-Path $wp) {
+                    Copy-Item $wp (Join-Path $stageDir $w) -Force
+                } else {
+                    Write-Warning "WoW64 32-bit companion not found at $wp — run with -Arch x86 first (or -Arch all) to bundle 32-bit app support."
+                }
             }
         }
         foreach ($docFile in @("README.md", "LICENSE", "THIRD_PARTY_LICENSES.txt")) {
