@@ -4571,6 +4571,7 @@ struct TagFallbackBuilderAddMapping {
                 std::vector<std::wstring> rewritten;
                 rewritten.reserve(targetFamilyNamesCount * 2u + 2u);
                 bool modified = false;
+                float winUiScale = 1.0f;
 
                 auto appendUnique = [&](const std::wstring& nm) {
                     if (nm.empty()) return;
@@ -4583,6 +4584,10 @@ struct TagFallbackBuilderAddMapping {
                 for (UINT32 i = 0; i < targetFamilyNamesCount; ++i) {
                     const WCHAR* nm = targetFamilyNames[i];
                     if (!nm || nm[0] == L'\0') continue;
+                    if (winUiScale == 1.0f) {
+                        const float sc = TryGetDWriteWinUiSizeScale(nm);
+                        if (sc != 1.0f) winUiScale = sc;
+                    }
                     RuntimeFontSubPolicy pol{};
                     if (TryResolveDWriteFontSubWithPolicyCore(nm, 0u, false, pol)) {
                         appendUnique(pol.targetFont);
@@ -4600,14 +4605,20 @@ struct TagFallbackBuilderAddMapping {
                     }
                 }
 
-                if (modified && !rewritten.empty()) {
-                    std::vector<WCHAR const*> ptrs;
-                    ptrs.reserve(rewritten.size());
-                    for (const auto& s : rewritten) ptrs.push_back(s.c_str());
+                if ((modified && !rewritten.empty()) || winUiScale != 1.0f) {
+                    const FLOAT effScale = (scale > 0.0f ? scale : 1.0f) * winUiScale;
+                    if (modified && !rewritten.empty()) {
+                        std::vector<WCHAR const*> ptrs;
+                        ptrs.reserve(rewritten.size());
+                        for (const auto& s : rewritten) ptrs.push_back(s.c_str());
+                        FontFallbackTlsGuard guard;
+                        return orig(self, ranges, rangesCount,
+                                    ptrs.data(), static_cast<UINT32>(ptrs.size()),
+                                    fontCollection, localeName, baseFamilyName, effScale);
+                    }
                     FontFallbackTlsGuard guard;
-                    return orig(self, ranges, rangesCount,
-                                ptrs.data(), static_cast<UINT32>(ptrs.size()),
-                                fontCollection, localeName, baseFamilyName, scale);
+                    return orig(self, ranges, rangesCount, targetFamilyNames, targetFamilyNamesCount,
+                                fontCollection, localeName, baseFamilyName, effScale);
                 }
             }
         }

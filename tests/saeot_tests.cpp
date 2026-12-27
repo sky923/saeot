@@ -7773,33 +7773,47 @@ static void TestFontSubstitution() {
                             }
                             // 5. XAML XamlAutoFontFamily Composite Fallback (IDWriteFontFallbackBuilder::AddMapping + baseFamilyName=nullptr)
                             {
+                                HRESULT hrBld = E_FAIL, hrLat = E_FAIL, hrKr = E_FAIL, hrCr = E_FAIL, hrQi = E_FAIL;
+                                HRESULT hrA = E_FAIL, hrK = E_FAIL;
+                                UINT32 lA = 0, lK = 0; FLOAT sA = 1.0f, sK = 1.0f;
+                                bool aSub = false, kFallback = false;
+                                std::wstring aFamDbg, kFamDbg;
                                 IDWriteFontFallbackBuilder* fbBld = nullptr;
-                                if (SUCCEEDED(fac6->CreateFontFallbackBuilder(&fbBld)) && fbBld) {
+                                hrBld = fac6->CreateFontFallbackBuilder(&fbBld);
+                                if (SUCCEEDED(hrBld) && fbBld) {
                                     DWRITE_UNICODE_RANGE rLat{ 0x0020u, 0x007Eu };
                                     DWRITE_UNICODE_RANGE rKr{ 0xAC00u, 0xD7A3u };
                                     const WCHAR* fLat[1] = { L"Segoe UI Variable Text" };
                                     const WCHAR* fKr[1]  = { L"Malgun Gothic" };
-                                    fbBld->AddMapping(&rLat, 1, fLat, 1, typoCol, nullptr, nullptr, 1.0f);
-                                    fbBld->AddMapping(&rKr,  1, fKr,  1, typoCol, L"ko-KR", nullptr, 1.0f);
+                                    hrLat = fbBld->AddMapping(&rLat, 1, fLat, 1, typoCol, nullptr, nullptr, 1.0f);
+                                    hrKr  = fbBld->AddMapping(&rKr,  1, fKr,  1, typoCol, L"ko-KR", nullptr, 1.0f);
                                     IDWriteFontFallback* xamlFb = nullptr;
-                                    if (SUCCEEDED(fbBld->CreateFontFallback(&xamlFb)) && xamlFb) {
+                                    hrCr = fbBld->CreateFontFallback(&xamlFb);
+                                    if (SUCCEEDED(hrCr) && xamlFb) {
                                         IDWriteFontFallback1* xamlFb1 = nullptr;
-                                        if (SUCCEEDED(xamlFb->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&xamlFb1))) && xamlFb1) {
+                                        hrQi = xamlFb->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&xamlFb1));
+                                        if (SUCCEEDED(hrQi) && xamlFb1) {
                                             DWRITE_FONT_AXIS_VALUE ax{ DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f };
                                             auto* srcA = new SimpleTextSource(L"Explorer", L"ko-KR");
                                             auto* srcK = new SimpleTextSource(L"\uD0D0\uC0C9\uAE30", L"ko-KR");
-                                            UINT32 lA = 0, lK = 0; FLOAT sA = 1.0f, sK = 1.0f;
                                             IDWriteFontFace5* fA = nullptr; IDWriteFontFace5* fK = nullptr;
-                                            bool aSub = false, kFallback = false;
-                                            if (SUCCEEDED(xamlFb1->MapCharacters(srcA, 0, 8, typoCol, nullptr, &ax, 1, &lA, &sA, &fA)) && fA) {
+                                            hrA = xamlFb1->MapCharacters(srcA, 0, 8, typoCol, nullptr, &ax, 1, &lA, &sA, &fA);
+                                            if (SUCCEEDED(hrA) && fA) {
                                                 IDWriteLocalizedStrings* names = nullptr;
                                                 if (SUCCEEDED(fA->GetFamilyNames(&names)) && names) {
-                                                    aSub = (_wcsicmp(readLocalizedFirst(names).c_str(), L"Georgia") == 0);
+                                                    aFamDbg = readLocalizedFirst(names);
+                                                    aSub = (_wcsicmp(aFamDbg.c_str(), L"Georgia") == 0);
                                                     names->Release();
                                                 }
                                                 fA->Release();
                                             }
-                                            if (SUCCEEDED(xamlFb1->MapCharacters(srcK, 0, 3, typoCol, nullptr, &ax, 1, &lK, &sK, &fK)) && fK) {
+                                            hrK = xamlFb1->MapCharacters(srcK, 0, 3, typoCol, nullptr, &ax, 1, &lK, &sK, &fK);
+                                            if (SUCCEEDED(hrK) && fK) {
+                                                IDWriteLocalizedStrings* names = nullptr;
+                                                if (SUCCEEDED(fK->GetFamilyNames(&names)) && names) {
+                                                    kFamDbg = readLocalizedFirst(names);
+                                                    names->Release();
+                                                }
                                                 kFallback = (fK->HasCharacter(0xD0D0u) != FALSE);
                                                 fK->Release();
                                             }
@@ -7811,6 +7825,13 @@ static void TestFontSubstitution() {
                                         xamlFb->Release();
                                     }
                                     fbBld->Release();
+                                }
+                                if (!xamlCompositeSubOk) {
+                                    printf("  [DBG] xamlComp: hrBld=0x%08X hrLat=0x%08X hrKr=0x%08X hrCr=0x%08X hrQi=0x%08X | A:hr=0x%08X sub=%d fam='%ls' len=%u sc=%.2f | K:hr=0x%08X fb=%d fam='%ls' len=%u sc=%.2f\n",
+                                           static_cast<unsigned>(hrBld), static_cast<unsigned>(hrLat), static_cast<unsigned>(hrKr),
+                                           static_cast<unsigned>(hrCr), static_cast<unsigned>(hrQi),
+                                           static_cast<unsigned>(hrA), aSub ? 1 : 0, aFamDbg.c_str(), lA, sA,
+                                           static_cast<unsigned>(hrK), kFallback ? 1 : 0, kFamDbg.c_str(), lK, sK);
                                 }
                             }
                             // 6. Named weight sub-family typographic splitting (e.g. "Noto Sans KR Medium" / "Malgun Gothic Semilight" / "Segoe UI Semibold")
