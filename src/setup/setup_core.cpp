@@ -1002,6 +1002,7 @@ bool PerformSystemInstall(
     };
 
     uint64_t totalBytes = 0;
+    bool anyOptionalWow64Skipped = false;
     if (useMemPayload) {
         std::stable_sort(memFiles.begin(), memFiles.end(), [](const PayloadFile& a, const PayloadFile& b) {
             return InstallFilePriority(a.relPath) < InstallFilePriority(b.relPath);
@@ -1026,6 +1027,7 @@ bool PerformSystemInstall(
                 const DWORD errCode = GetLastError();
                 if (IsOptionalWow64CompanionFile(pf.relPath)) {
                     // Optional 32-bit WoW64 helper/hook blocked by AV: never abort & brick core 64-bit install.
+                    anyOptionalWow64Skipped = true;
                     LogRenderFailure(
                         DiagLevel::Warn, L"SETUP", L"av_blocked_optional_wow64", L"PerformSystemInstall",
                         L"Optional 32-bit companion skipped during install (possibly blocked by AV): " + pf.relPath,
@@ -1063,6 +1065,7 @@ bool PerformSystemInstall(
             if (!ok) {
                 const DWORD errCode = GetLastError();
                 if (IsOptionalWow64CompanionFile(rel)) {
+                    anyOptionalWow64Skipped = true;
                     LogRenderFailure(
                         DiagLevel::Warn, L"SETUP", L"av_blocked_optional_wow64", L"PerformSystemInstall",
                         L"Optional 32-bit companion skipped during install (possibly blocked by AV): " + rel,
@@ -1081,6 +1084,12 @@ bool PerformSystemInstall(
         }
     }
     cleanupBackupsOnSuccess();
+    // Clear stale pre-upgrade error logs so resolved errors from an earlier version do not
+    // immediately flash a false alert after a clean upgrade.
+    if (isUpgradeFlow && !anyOptionalWow64Skipped) {
+        const std::wstring errLogPath = GetSaeotDataDir() + L"\\logs\\saeot_errors.jsonl";
+        DeleteFileW(errLogPath.c_str());
+    }
 
     // Copy saeot_setup.exe bootstrapper into installDir so Windows Settings -> Installed Apps can uninstall cleanly
     std::wstring setupSrc = opts.setupExePath;

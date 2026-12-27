@@ -476,6 +476,7 @@ private:
     };
     // System Theme Color Shell & Antigravity-Style Scroll Depth Shadows
     void ApplySystemThemeShellSurfaces(bool isDark);
+    void UpdateWindowBorderColor(winrt::Windows::UI::Color fallbackBorder);
     void UpdateViewportChromeForNavDisplayMode();
     void InstallScrollDepthShadowWatchers();
     void UpdateActivePageScrollDepthShadows();
@@ -518,6 +519,8 @@ private:
     std::wstring m_flashedRestoreKey;
 
     HWND m_hwnd = nullptr;
+    bool m_windowActive = true;
+    winrt::Windows::UI::Color m_lastViewportBorder{ 255, 50, 56, 68 };
     bool m_allowRealClose = false;
     bool m_syncingUi = true; // Stay true during InitializeComponent() so early Slider/Combo events never read unconstructed siblings!
     bool m_tuningEditUnlocked = false; // Locked by default every time Settings opens; unlocks only when user clicks Edit

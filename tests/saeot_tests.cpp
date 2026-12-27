@@ -20,6 +20,7 @@
 #include "../src/common/saeot_shared.h"
 #include "../src/common/saeot_config.h"
 #include "../src/common/saeot_font_sub.h"
+#include "../src/common/saeot_gsub_dlig_guard.h"
 #include "../src/common/saeot_mac_input.h"
 #include "../src/common/saeot_ide_bridge.h"
 #include "../src/common/saeot_process_probe.h"
@@ -12903,6 +12904,322 @@ void Test7ZipActCtxEarlyApcAndCompatExclusions() {
     }
 }
 
+static void TestCjkSquareUnitDligGuard() {
+    printf("\n[Test 18] CJK Square-Unit OpenType 'dlig' Shaping Guard (Noto/Source Han bar/in/cc Fix)\n");
+
+    // 1. Pure binary SFNT GSUB parser unit tests (Type 4, Type 7->4, non-dlig, non-sentinel, malformed)
+    {
+        auto pushBe16 = [](std::vector<uint8_t>& v, uint16_t x) {
+            v.push_back(static_cast<uint8_t>((x >> 8) & 0xFFu));
+            v.push_back(static_cast<uint8_t>(x & 0xFFu));
+        };
+        auto pushBe32 = [](std::vector<uint8_t>& v, uint32_t x) {
+            v.push_back(static_cast<uint8_t>((x >> 24) & 0xFFu));
+            v.push_back(static_cast<uint8_t>((x >> 16) & 0xFFu));
+            v.push_back(static_cast<uint8_t>((x >> 8) & 0xFFu));
+            v.push_back(static_cast<uint8_t>(x & 0xFFu));
+        };
+        auto buildGsub = [&](const char tag[4], bool useExt7, uint16_t outLigGid) -> std::vector<uint8_t> {
+            std::vector<uint8_t> b;
+            // Header (10 bytes): ver 1.0, scriptList=10 (empty), featureList=12, lookupList=28
+            pushBe16(b, 1u); pushBe16(b, 0u);
+            pushBe16(b, 10u); pushBe16(b, 12u); pushBe16(b, 28u);
+            // ScriptList at 10 (2 bytes): scriptCount=0
+            pushBe16(b, 0u);
+            // FeatureList at 12 (16 bytes): count=1, rec=(tag, off=8), featureTable=(params=0, lcnt=1, li=0)
+            pushBe16(b, 1u);
+            b.push_back(static_cast<uint8_t>(tag[0]));
+            b.push_back(static_cast<uint8_t>(tag[1]));
+            b.push_back(static_cast<uint8_t>(tag[2]));
+            b.push_back(static_cast<uint8_t>(tag[3]));
+            pushBe16(b, 8u);
+            pushBe16(b, 0u); pushBe16(b, 1u); pushBe16(b, 0u);
+            // Pad to 28 if needed
+            while (b.size() < 28u) b.push_back(0u);
+            // LookupList at 28: count=1, lookupOff=4 -> LookupTable at 32
+            pushBe16(b, 1u); pushBe16(b, 4u);
+            // LookupTable at 32: type=(7 or 4), flag=0, subCount=1, subOff=8 -> Subtable at 40
+            pushBe16(b, useExt7 ? 7u : 4u); pushBe16(b, 0u); pushBe16(b, 1u); pushBe16(b, 8u);
+            if (useExt7) {
+                // ExtensionSubstFormat1 at 40 (8 bytes): fmt=1, extType=4, extOff=8 -> LigSubst at 48
+                pushBe16(b, 1u); pushBe16(b, 4u); pushBe32(b, 8u);
+            }
+            // LigatureSubstFormat1: fmt=1, covOff=8, ligSetCount=1, ligSetOff=14
+            pushBe16(b, 1u); pushBe16(b, 8u); pushBe16(b, 1u); pushBe16(b, 14u);
+            // CoverageFormat1 (6 bytes): fmt=1, glyphCount=1, gid=67 ('b')
+            pushBe16(b, 1u); pushBe16(b, 1u); pushBe16(b, 67u);
+            // LigatureSetTable: ligCount=1, ligOff=4
+            pushBe16(b, 1u); pushBe16(b, 4u);
+            // LigatureTable: ligGlyph=outLigGid, compCount=3, comps=[66 ('a'), 83 ('r')]
+            pushBe16(b, outLigGid); pushBe16(b, 3u); pushBe16(b, 66u); pushBe16(b, 83u);
+            return b;
+        };
+
+        const uint16_t sentinels[5] = { 2300u, 2321u, 2395u, 2389u, 2381u };
+        const auto gDligHit4   = buildGsub("dlig", false, 2300u);
+        const auto gDligHit7   = buildGsub("dlig", true,  2321u);
+        const auto gLigaIgnore = buildGsub("liga", false, 2300u);
+        const auto gWestIgnore = buildGsub("dlig", false,  500u);
+        const uint8_t truncBuf[6] = { 0, 1, 0, 0, 0, 10 };
+        const uint16_t zeroSentinels[5] = { 0, 0, 0, 0, 0 };
+
+        const bool parserOk =
+            SfntGsubHasCjkSquareUnitDlig(gDligHit4.data(), gDligHit4.size(), sentinels, 5u) &&
+            SfntGsubHasCjkSquareUnitDlig(gDligHit7.data(), gDligHit7.size(), sentinels, 5u) &&
+            !SfntGsubHasCjkSquareUnitDlig(gLigaIgnore.data(), gLigaIgnore.size(), sentinels, 5u) &&
+            !SfntGsubHasCjkSquareUnitDlig(gWestIgnore.data(), gWestIgnore.size(), sentinels, 5u) &&
+            !SfntGsubHasCjkSquareUnitDlig(gDligHit4.data(), gDligHit4.size(), zeroSentinels, 5u) &&
+            !SfntGsubHasCjkSquareUnitDlig(truncBuf, sizeof(truncBuf), sentinels, 5u) &&
+            !SfntGsubHasCjkSquareUnitDlig(nullptr, 0u, sentinels, 5u);
+
+        CHECK(parserOk,
+              "SfntGsubHasCjkSquareUnitDlig detects Type-4 & Extension Type-7->4 'dlig' square-unit rules with zero false positives");
+    }
+
+    // 2. Live DirectWrite IDWriteTextAnalyzer::GetGlyphs & IDWriteTextLayout::SetTypography guard
+    {
+        std::wstring dllPath = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(dllPath.c_str());
+        using FnHookInit   = BOOL(WINAPI*)(BOOL);
+        using FnHookShut   = void(WINAPI*)();
+        using FnSetAct     = void(WINAPI*)(BOOL);
+        using FnLoadFsFile = BOOL(WINAPI*)(LPCWSTR);
+        using FnClearFs    = void(WINAPI*)();
+        auto pInit  = hHook ? reinterpret_cast<FnHookInit>(GetProcAddress(hHook, "SaeotHookInit")) : nullptr;
+        auto pShut  = hHook ? reinterpret_cast<FnHookShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
+        auto pAct   = hHook ? reinterpret_cast<FnSetAct>(GetProcAddress(hHook, "SaeotSetStandaloneActive")) : nullptr;
+        auto pLoad  = hHook ? reinterpret_cast<FnLoadFsFile>(GetProcAddress(hHook, "SaeotTestLoadFontSubFile")) : nullptr;
+        auto pClear = hHook ? reinterpret_cast<FnClearFs>(GetProcAddress(hHook, "SaeotTestClearFontSubOverride")) : nullptr;
+
+        SharedControlHandle sh;
+        sh.CreateOrOpen(false);
+        const LONG origEnabled = sh.IsValid() ? sh.Get()->enabled : 0;
+        const SaeotConfig origCfg = sh.IsValid() ? sh.Get()->config : MakePresetConfig(kDefaultPreset);
+        sh.UpdateConfig(MakePresetConfig(kDefaultPreset));
+        sh.SetEnabled(true);
+
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(_countof(tmpDir), tmpDir);
+        const std::wstring tmpFsIni = std::wstring(tmpDir) + L"saeot_test18_fs_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
+
+        bool dwGuardOk = false;
+        bool westernUntouchedOk = false;
+        bool subbedSegoeGuardOk = true;
+        IDWriteFactory* fac = nullptr;
+        if (hHook && pInit && pShut && pAct && pLoad && pClear && pInit(TRUE) != FALSE &&
+            SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&fac))) && fac) {
+
+            // Isolate from any user-installed C:\ProgramData\saeot\font_sub.ini (which may map Segoe UI -> Noto Sans KR)
+            {
+                FontSubstitutionSettings fsOff{};
+                fsOff.enabled = false;
+                SaveFontSubstitutionSettings(fsOff, &tmpFsIni);
+                pLoad(tmpFsIni.c_str());
+            }
+
+            // 2A. Unsubstituted Western font (Segoe UI) MUST retain dlig=1 in IDWriteTextLayout::SetTypography!
+            {
+                pAct(TRUE);
+                IDWriteTextFormat* tfWest = nullptr;
+                IDWriteTextLayout* tlWest = nullptr;
+                IDWriteTypography* tyWest = nullptr;
+                if (SUCCEEDED(fac->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &tfWest)) && tfWest &&
+                    SUCCEEDED(fac->CreateTextLayout(L"title bars", 10u, tfWest, 400.0f, 100.0f, &tlWest)) && tlWest &&
+                    SUCCEEDED(fac->CreateTypography(&tyWest)) && tyWest) {
+                    tyWest->AddFontFeature({ DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES, 1u });
+                    tyWest->AddFontFeature({ DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, 1u });
+                    if (SUCCEEDED(tlWest->SetTypography(tyWest, { 0u, 10u }))) {
+                        IDWriteTypography* readTy = nullptr;
+                        if (SUCCEEDED(tlWest->GetTypography(0u, &readTy, nullptr)) && readTy) {
+                            bool sawDlig1 = false;
+                            for (UINT32 i = 0; i < readTy->GetFontFeatureCount(); ++i) {
+                                DWRITE_FONT_FEATURE f{};
+                                if (SUCCEEDED(readTy->GetFontFeature(i, &f)) &&
+                                    f.nameTag == DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES && f.parameter == 1u) {
+                                    sawDlig1 = true;
+                                }
+                            }
+                            westernUntouchedOk = sawDlig1;
+                            readTy->Release();
+                        }
+                    }
+                }
+                if (tyWest) tyWest->Release();
+                if (tlWest) tlWest->Release();
+                if (tfWest) tfWest->Release();
+            }
+
+            // 2B. If an affected CJK font (e.g. Noto Sans KR / Noto Serif KR) is installed on this host,
+            //     verify BOTH IDWriteTextAnalyzer::GetGlyphs and IDWriteTextLayout::SetTypography
+            //     (direct AND via Font Substitution Segoe UI -> CJK)!
+            IDWriteFontCollection* sysCol = nullptr;
+            IDWriteFontFace* cjkFace = nullptr;
+            std::wstring cjkFamilyName;
+            if (SUCCEEDED(fac->GetSystemFontCollection(&sysCol, FALSE)) && sysCol) {
+                const wchar_t* candidates[] = { L"Noto Sans KR", L"Noto Serif KR", L"Noto Sans CJK KR", L"Noto Sans CJK JP" };
+                for (const wchar_t* cand : candidates) {
+                    UINT32 idx = 0; BOOL ex = FALSE;
+                    if (SUCCEEDED(sysCol->FindFamilyName(cand, &idx, &ex)) && ex) {
+                        IDWriteFontFamily* fam = nullptr;
+                        if (SUCCEEDED(sysCol->GetFontFamily(idx, &fam)) && fam) {
+                            IDWriteFont* fnt = nullptr;
+                            if (SUCCEEDED(fam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &fnt)) && fnt) {
+                                if (SUCCEEDED(fnt->CreateFontFace(&cjkFace)) && cjkFace) {
+                                    cjkFamilyName = cand;
+                                }
+                                fnt->Release();
+                            }
+                            fam->Release();
+                        }
+                        if (cjkFace) break;
+                    }
+                }
+                sysCol->Release();
+            }
+
+            if (cjkFace) {
+                UINT16 sqGids[kCjkSquareUnitDligSentinelCount]{};
+                cjkFace->GetGlyphIndicesW(kCjkSquareUnitDligSentinels, static_cast<UINT32>(kCjkSquareUnitDligSentinelCount), sqGids);
+
+                IDWriteTextAnalyzer* ta = nullptr;
+                if (SUCCEEDED(fac->CreateTextAnalyzer(&ta)) && ta) {
+                    const wchar_t sample[] = L"Show accent color on title bars and window borders";
+                    const UINT32 len = static_cast<UINT32>(wcslen(sample));
+                    DWRITE_SCRIPT_ANALYSIS sa{};
+                    sa.script = 0;
+                    sa.shapes = DWRITE_SCRIPT_SHAPES_DEFAULT;
+                    DWRITE_FONT_FEATURE feats[2] = {
+                        { DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, 1u },
+                        { DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES, 1u },
+                    };
+                    DWRITE_TYPOGRAPHIC_FEATURES tfRange{ feats, 2u };
+                    DWRITE_TYPOGRAPHIC_FEATURES const* tfPtrs[1] = { &tfRange };
+                    UINT32 tfLens[1] = { len };
+
+                    auto runShape = [&](std::vector<UINT16>& outGlyphs) -> bool {
+                        std::vector<UINT16> cl(len);
+                        std::vector<DWRITE_SHAPING_TEXT_PROPERTIES> tp(len);
+                        outGlyphs.assign(len * 2u, 0u);
+                        std::vector<DWRITE_SHAPING_GLYPH_PROPERTIES> gp(len * 2u);
+                        UINT32 actual = 0;
+                        HRESULT hr = ta->GetGlyphs(
+                            sample, len, cjkFace, FALSE, FALSE, &sa, L"en-us", nullptr,
+                            tfPtrs, tfLens, 1u, static_cast<UINT32>(outGlyphs.size()),
+                            cl.data(), tp.data(), outGlyphs.data(), gp.data(), &actual);
+                        if (FAILED(hr)) return false;
+                        outGlyphs.resize(actual);
+                        return true;
+                    };
+                    auto containsAnySqGid = [&](const std::vector<UINT16>& gs) -> bool {
+                        for (UINT16 g : gs) {
+                            for (size_t i = 0; i < kCjkSquareUnitDligSentinelCount; ++i) {
+                                if (sqGids[i] != 0u && g == sqGids[i]) return true;
+                            }
+                        }
+                        return false;
+                    };
+
+                    // With saeot OFF: native DWrite with dlig=1 collapses "bar"/"in"/"cc" into CJK square units
+                    pAct(FALSE);
+                    sh.SetEnabled(false);
+                    std::vector<UINT16> glyphsOff;
+                    const bool offShaped = runShape(glyphsOff);
+                    const bool offCollapsed = offShaped && containsAnySqGid(glyphsOff) && glyphsOff.size() < len;
+
+                    // With saeot ON: hook forces dlig=0 on CJK square-unit fonts -> zero collapsed glyphs!
+                    pAct(TRUE);
+                    sh.SetEnabled(true);
+                    std::vector<UINT16> glyphsOn;
+                    const bool onShaped = runShape(glyphsOn);
+                    const bool onClean = onShaped && !containsAnySqGid(glyphsOn) && glyphsOn.size() == len;
+
+                    auto verifyLayoutDligStripped = [&](const wchar_t* reqFamily) -> bool {
+                        bool ok = false;
+                        IDWriteTextFormat* tf = nullptr;
+                        IDWriteTextLayout* tl = nullptr;
+                        IDWriteTypography* ty = nullptr;
+                        if (SUCCEEDED(fac->CreateTextFormat(reqFamily, nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &tf)) && tf &&
+                            SUCCEEDED(fac->CreateTextLayout(sample, len, tf, 600.0f, 100.0f, &tl)) && tl &&
+                            SUCCEEDED(fac->CreateTypography(&ty)) && ty) {
+                            ty->AddFontFeature({ DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, 1u });
+                            ty->AddFontFeature({ DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES, 1u });
+                            if (SUCCEEDED(tl->SetTypography(ty, { 0u, UINT32_MAX }))) {
+                                IDWriteTypography* readTy = nullptr;
+                                if (SUCCEEDED(tl->GetTypography(0u, &readTy, nullptr)) && readTy) {
+                                    bool sawLiga1 = false, sawDlig0 = false, sawDligNonZero = false;
+                                    for (UINT32 i = 0; i < readTy->GetFontFeatureCount(); ++i) {
+                                        DWRITE_FONT_FEATURE f{};
+                                        if (SUCCEEDED(readTy->GetFontFeature(i, &f))) {
+                                            if (f.nameTag == DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES && f.parameter == 1u) sawLiga1 = true;
+                                            if (f.nameTag == DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES) {
+                                                if (f.parameter == 0u) sawDlig0 = true;
+                                                else sawDligNonZero = true;
+                                            }
+                                        }
+                                    }
+                                    ok = sawLiga1 && sawDlig0 && !sawDligNonZero;
+                                    readTy->Release();
+                                }
+                            }
+                        }
+                        if (ty) ty->Release();
+                        if (tl) tl->Release();
+                        if (tf) tf->Release();
+                        return ok;
+                    };
+
+                    const bool layoutSanitizedOk = verifyLayoutDligStripped(cjkFamilyName.c_str());
+
+                    // 2C. Also verify substituted Segoe UI -> Noto Sans KR gets dlig sanitized end-to-end!
+                    {
+                        FontSubstitutionSettings fsOn{};
+                        fsOn.enabled = true;
+                        fsOn.rulesEnabled = true;
+                        fsOn.rules.push_back({ { L"Segoe UI" }, cjkFamilyName });
+                        SaveFontSubstitutionSettings(fsOn, &tmpFsIni);
+                        pLoad(tmpFsIni.c_str());
+                        subbedSegoeGuardOk = verifyLayoutDligStripped(L"Segoe UI");
+                    }
+
+                    if (!offCollapsed || !onClean || !layoutSanitizedOk || !subbedSegoeGuardOk) {
+                        printf("    [DIAG Test18] cjk='%ls' offShaped=%d offCnt=%zu/%u offCollapsed=%d onShaped=%d onCnt=%zu/%u onClean=%d layoutOk=%d subbedOk=%d\n",
+                            cjkFamilyName.c_str(), offShaped?1:0, glyphsOff.size(), len, offCollapsed?1:0,
+                            onShaped?1:0, glyphsOn.size(), len, onClean?1:0, layoutSanitizedOk?1:0, subbedSegoeGuardOk?1:0);
+                    }
+                    dwGuardOk = offCollapsed && onClean && layoutSanitizedOk;
+                    ta->Release();
+                }
+                cjkFace->Release();
+            } else {
+                // CI runner without Noto Sans KR installed: Western preservation + synthetic GSUB coverage pass cleanly
+                dwGuardOk = true;
+            }
+
+            pClear();
+            fac->Release();
+            pShut();
+        }
+        DeleteFileW(tmpFsIni.c_str());
+        if (hHook) FreeLibrary(hHook);
+        if (sh.IsValid()) {
+            sh.UpdateConfig(origCfg);
+            sh.SetEnabled(origEnabled != 0);
+        }
+
+        CHECK(westernUntouchedOk && dwGuardOk && subbedSegoeGuardOk,
+              "DirectWrite GetGlyphs & SetTypography block CJK square-unit 'dlig' (bar/in/cc) while preserving Western 'dlig' & 'liga'");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -13163,6 +13480,7 @@ int main(int argc, char** argv) {
     TestMacOSKeyboardInputAndSubwordNav();
     TestSystemIconsAndRegressionFixes();
     Test7ZipActCtxEarlyApcAndCompatExclusions();
+    TestCjkSquareUnitDligGuard();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

@@ -2,6 +2,7 @@
 #include "hook_state.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
+#include "../common/saeot_gsub_dlig_guard.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_symbols_font.h"
 #include "../engine/macos_color_emoji.h"
@@ -65,6 +66,14 @@ struct CachedDwFaceEntry {
 
 static std::mutex g_dwFaceCacheMutex;
 static std::unordered_map<IDWriteFontFace*, CachedDwFaceEntry> g_dwFaceKeyCache;
+
+struct CachedDwDligGuardEntry {
+    uint64_t quickSig = 0;
+    bool hasCjkSqDlig = false;
+};
+
+static std::mutex g_dwDligGuardMutex;
+static std::unordered_map<IDWriteFontFace*, CachedDwDligGuardEntry> g_dwDligGuardCache;
 
 static inline void FnvMixBytes(uint64_t& h, const void* data, size_t len) noexcept {
     const uint8_t* p = static_cast<const uint8_t*>(data);
@@ -152,6 +161,80 @@ static uint64_t ComputeFontFaceFingerprint(
 }
 
 static bool ResolveCachedSymbolMirrorPath(const std::wstring& origPath, std::wstring& outMirrorPath);
+
+static uint64_t ComputeFontFaceQuickSig(IDWriteFontFace* fontFace) noexcept {
+    uint64_t h = 14695981039346656037ULL;
+    FnvMixU64(h, static_cast<uint64_t>(fontFace->GetType()));
+    FnvMixU64(h, static_cast<uint64_t>(fontFace->GetIndex()));
+    FnvMixU64(h, static_cast<uint64_t>(fontFace->GetGlyphCount()));
+    DWRITE_FONT_METRICS fm{};
+    fontFace->GetMetrics(&fm);
+    FnvMixBytes(h, &fm, sizeof(fm));
+    return h;
+}
+
+static bool FontFaceHasCjkSquareUnitDlig(IDWriteFontFace* fontFace) noexcept {
+    if (!fontFace) return false;
+    const DWRITE_FONT_FACE_TYPE ftype = fontFace->GetType();
+    if (ftype != DWRITE_FONT_FACE_TYPE_CFF &&
+        ftype != DWRITE_FONT_FACE_TYPE_TRUETYPE &&
+        ftype != DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION &&
+        ftype != DWRITE_FONT_FACE_TYPE_RAW_CFF) {
+        return false;
+    }
+
+    const uint64_t quickSig = ComputeFontFaceQuickSig(fontFace);
+    {
+        std::lock_guard<std::mutex> lock(g_dwDligGuardMutex);
+        auto it = g_dwDligGuardCache.find(fontFace);
+        if (it != g_dwDligGuardCache.end() && it->second.quickSig == quickSig) {
+            return it->second.hasCjkSqDlig;
+        }
+    }
+
+    bool result = false;
+    UINT16 sentinelGids[kCjkSquareUnitDligSentinelCount]{};
+    if (SUCCEEDED(fontFace->GetGlyphIndicesW(
+            kCjkSquareUnitDligSentinels,
+            static_cast<UINT32>(kCjkSquareUnitDligSentinelCount),
+            sentinelGids))) {
+        bool anyPresent = false;
+        for (size_t i = 0; i < kCjkSquareUnitDligSentinelCount; ++i) {
+            if (sentinelGids[i] != 0) {
+                anyPresent = true;
+                break;
+            }
+        }
+        if (anyPresent) {
+            const void* tableData = nullptr;
+            UINT32 tableSize = 0;
+            void* tableCtx = nullptr;
+            BOOL exists = FALSE;
+            if (SUCCEEDED(fontFace->TryGetFontTable(
+                    DWRITE_MAKE_OPENTYPE_TAG('G', 'S', 'U', 'B'),
+                    &tableData, &tableSize, &tableCtx, &exists)) &&
+                exists && tableData && tableSize >= 10u) {
+                result = SfntGsubHasCjkSquareUnitDlig(
+                    static_cast<const uint8_t*>(tableData),
+                    static_cast<size_t>(tableSize),
+                    sentinelGids,
+                    kCjkSquareUnitDligSentinelCount);
+            }
+            if (tableCtx) {
+                fontFace->ReleaseFontTable(tableCtx);
+            }
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_dwDligGuardMutex);
+        if (g_dwDligGuardCache.size() > 512u) {
+            g_dwDligGuardCache.clear();
+        }
+        g_dwDligGuardCache[fontFace] = { quickSig, result };
+    }
+    return result;
+}
 
 static bool ExtractFontFaceToFreeType(IDWriteFontFace* fontFace, uint64_t& outFaceKey) {
     if (!fontFace) return false;
@@ -5134,6 +5217,8 @@ struct TagTextFormat1SetFontFallback {
 using TblTextFormat1SetFontFallback = VTableSlotTable<
     TagTextFormat1SetFontFallback, HRESULT, IDWriteTextFormat1*, IDWriteFontFallback*>;
 
+static void SanitizeExistingLayoutTypographyIfCjkDlig(IDWriteTextLayout* tl, DWRITE_TEXT_RANGE textRange) noexcept;
+
 struct TagTextLayoutSetFontFamilyName {
     template <typename OrigFn>
     static HRESULT Call(OrigFn orig, IDWriteTextLayout* self, WCHAR const* fontFamilyName, DWRITE_TEXT_RANGE textRange) {
@@ -5210,15 +5295,343 @@ struct TagTextLayoutSetFontFamilyName {
                             tl2->Release();
                         }
                     }
+                    if (SUCCEEDED(hr)) {
+                        SanitizeExistingLayoutTypographyIfCjkDlig(self, textRange);
+                    }
                     return hr;
                 }
             }
         }
-        return orig(self, fontFamilyName, textRange);
+        HRESULT hr = orig(self, fontFamilyName, textRange);
+        if (SUCCEEDED(hr) && GetHookState().IsDWriteActive()) {
+            SanitizeExistingLayoutTypographyIfCjkDlig(self, textRange);
+        }
+        return hr;
     }
 };
 using TblTextLayoutSetFontFamilyName = VTableSlotTable<
     TagTextLayoutSetFontFamilyName, HRESULT, IDWriteTextLayout*, WCHAR const*, DWRITE_TEXT_RANGE>;
+
+static bool TypographyHasActiveDlig(IDWriteTypography* typography) noexcept {
+    if (!typography) return false;
+    const UINT32 count = typography->GetFontFeatureCount();
+    for (UINT32 i = 0; i < count; ++i) {
+        DWRITE_FONT_FEATURE feat{};
+        if (SUCCEEDED(typography->GetFontFeature(i, &feat)) &&
+            feat.nameTag == DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES &&
+            feat.parameter != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static IDWriteTypography* CreateSanitizedTypographyNoDlig(
+    IDWriteTextLayout* layoutObj,
+    IDWriteTypography* srcTypography) noexcept
+{
+    if (!layoutObj || !srcTypography) return nullptr;
+    const bool isCore = IsFallbackObjectDWriteCore(layoutObj);
+    IDWriteFactory5* fac = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_symFallbackMutex);
+        SaeotSymbolsDWriteCache& cache = isCore ? g_symFallbackCore : g_symFallbackOs;
+        if (EnsureSaeotSymbolsCollectionLocked(cache, isCore) && cache.factory) {
+            fac = cache.factory;
+            fac->AddRef();
+        }
+    }
+    if (!fac) return nullptr;
+
+    IDWriteTypography* outTypo = nullptr;
+    if (SUCCEEDED(fac->CreateTypography(&outTypo)) && outTypo) {
+        const UINT32 count = srcTypography->GetFontFeatureCount();
+        bool ok = true;
+        for (UINT32 i = 0; i < count; ++i) {
+            DWRITE_FONT_FEATURE feat{};
+            if (FAILED(srcTypography->GetFontFeature(i, &feat))) {
+                ok = false;
+                break;
+            }
+            if (feat.nameTag == DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES) {
+                feat.parameter = 0u;
+            }
+            if (FAILED(outTypo->AddFontFeature(feat))) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok) {
+            outTypo->Release();
+            outTypo = nullptr;
+        }
+    }
+    fac->Release();
+    return outTypo;
+}
+
+enum class TextLayoutDligProbe {
+    EndOfText,
+    Unaffected,
+    Affected,
+};
+
+static TextLayoutDligProbe ProbeTextLayoutPosHasCjkSquareUnitDlig(
+    IDWriteTextLayout* tl,
+    UINT32 pos,
+    DWRITE_TEXT_RANGE* outRunRange) noexcept
+{
+    if (!tl) return TextLayoutDligProbe::EndOfText;
+    FontFallbackTlsGuard fbGuard;
+    UINT32 nameLen = 0;
+    DWRITE_TEXT_RANGE famRange{ pos, 0u };
+    if (FAILED(tl->GetFontFamilyNameLength(pos, &nameLen, &famRange)) || famRange.length == 0u) {
+        if (outRunRange) *outRunRange = famRange;
+        return TextLayoutDligProbe::EndOfText;
+    }
+    if (outRunRange) *outRunRange = famRange;
+    if (nameLen == 0u || nameLen >= 256u) {
+        return TextLayoutDligProbe::Unaffected;
+    }
+
+    std::wstring famName(nameLen + 1u, L'\0');
+    if (FAILED(tl->GetFontFamilyName(pos, famName.data(), nameLen + 1u))) {
+        return TextLayoutDligProbe::Unaffected;
+    }
+    famName.resize(nameLen);
+
+    IDWriteFontCollection* col = nullptr;
+    bool releaseCol = false;
+    if (SUCCEEDED(tl->GetFontCollection(pos, &col)) && col) {
+        releaseCol = true;
+    } else {
+        const bool isCore = IsFallbackObjectDWriteCore(tl);
+        IDWriteFactory5* fac = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(g_symFallbackMutex);
+            SaeotSymbolsDWriteCache& cache = isCore ? g_symFallbackCore : g_symFallbackOs;
+            if (EnsureSaeotSymbolsCollectionLocked(cache, isCore) && cache.factory) {
+                fac = cache.factory;
+                fac->AddRef();
+            }
+        }
+        if (fac) {
+            if (SUCCEEDED(fac->GetSystemFontCollection(&col, FALSE)) && col) {
+                releaseCol = true;
+            }
+            fac->Release();
+        }
+    }
+    if (!col) return TextLayoutDligProbe::Unaffected;
+
+    UINT32 famIdx = 0;
+    BOOL exists = FALSE;
+    DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_NORMAL;
+    DWRITE_FONT_STYLE s = DWRITE_FONT_STYLE_NORMAL;
+    DWRITE_FONT_STRETCH st = DWRITE_FONT_STRETCH_NORMAL;
+    tl->GetFontWeight(pos, &w);
+    tl->GetFontStyle(pos, &s);
+    tl->GetFontStretch(pos, &st);
+
+    if (FAILED(col->FindFamilyName(famName.c_str(), &famIdx, &exists)) || !exists) {
+        std::wstring resolvedFam;
+        DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+        bool usedBase = false;
+        if (ResolveFamilyInCollectionForTarget(col, famName, resolvedFam, instW, usedBase)) {
+            if (usedBase) w = MergeWeightWithTargetInstance(w, instW);
+            col->FindFamilyName(resolvedFam.c_str(), &famIdx, &exists);
+        }
+    }
+
+    bool result = false;
+    if (exists) {
+        IDWriteFontFamily* fam = nullptr;
+        if (SUCCEEDED(col->GetFontFamily(famIdx, &fam)) && fam) {
+            IDWriteFont* font = nullptr;
+            if (SUCCEEDED(fam->GetFirstMatchingFont(w, st, s, &font)) && font) {
+                IDWriteFontFace* face = nullptr;
+                if (SUCCEEDED(font->CreateFontFace(&face)) && face) {
+                    result = FontFaceHasCjkSquareUnitDlig(face);
+                    face->Release();
+                }
+                font->Release();
+            }
+            fam->Release();
+        }
+    }
+    if (releaseCol) col->Release();
+    return result ? TextLayoutDligProbe::Affected : TextLayoutDligProbe::Unaffected;
+}
+
+static void SanitizeExistingLayoutTypographyIfCjkDlig(
+    IDWriteTextLayout* tl,
+    DWRITE_TEXT_RANGE textRange) noexcept
+{
+    if (!tl || textRange.length == 0u || GetHookTlsFlag(HookTlsFlag::InFontFallbackHook)) return;
+    IDWriteTypography* existingTypo = nullptr;
+    DWRITE_TEXT_RANGE typoRange{};
+    if (FAILED(tl->GetTypography(textRange.startPosition, &existingTypo, &typoRange)) || !existingTypo) {
+        return;
+    }
+    if (TypographyHasActiveDlig(existingTypo) &&
+        ProbeTextLayoutPosHasCjkSquareUnitDlig(tl, textRange.startPosition, nullptr) == TextLayoutDligProbe::Affected) {
+        FontFallbackTlsGuard fbGuard;
+        if (IDWriteTypography* sanitized = CreateSanitizedTypographyNoDlig(tl, existingTypo)) {
+            const UINT32 start = std::max(textRange.startPosition, typoRange.startPosition);
+            const UINT64 endA = static_cast<UINT64>(textRange.startPosition) + textRange.length;
+            const UINT64 endB = static_cast<UINT64>(typoRange.startPosition) + typoRange.length;
+            const UINT64 end = std::min(endA, endB);
+            if (end > start) {
+                const DWRITE_TEXT_RANGE applyRange{ start, static_cast<UINT32>(end - start) };
+                tl->SetTypography(sanitized, applyRange);
+            }
+            sanitized->Release();
+        }
+    }
+    existingTypo->Release();
+}
+
+// Guard IDWriteTextAnalyzer::GetGlyphs (dwrite.dll & DWriteCore.dll):
+// When a host framework (e.g. Windows 11 XAML / SystemSettings) passes OpenType 'dlig' != 0
+// into a CJK font whose GSUB 'dlig' collapses ASCII words ("bar", "in", "cc", "cal", "log")
+// into 1-em CJK Compatibility square units (U+3374 ㍴, U+33CC ㏌, U+33C4 ㏄), force dlig=0
+// while preserving every other OpenType feature (liga, calt, kern, locl, ccmp, etc.) and
+// leaving all Western/coding fonts completely untouched!
+struct TagTextAnalyzerGetGlyphs {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteTextAnalyzer* self,
+        WCHAR const* textString, UINT32 textLength,
+        IDWriteFontFace* fontFace, BOOL isSideways, BOOL isRightToLeft,
+        DWRITE_SCRIPT_ANALYSIS const* scriptAnalysis,
+        WCHAR const* localeName, IDWriteNumberSubstitution* numberSubstitution,
+        DWRITE_TYPOGRAPHIC_FEATURES const** features,
+        UINT32 const* featureRangeLengths, UINT32 featureRanges,
+        UINT32 maxGlyphCount, UINT16* clusterMap,
+        DWRITE_SHAPING_TEXT_PROPERTIES* textProps,
+        UINT16* glyphIndices, DWRITE_SHAPING_GLYPH_PROPERTIES* glyphProps,
+        UINT32* actualGlyphCount)
+    {
+        if (features && featureRanges > 0u && fontFace && GetHookState().IsDWriteActive()) {
+            bool hasActiveDlig = false;
+            size_t totalFeats = 0;
+            for (UINT32 r = 0; r < featureRanges; ++r) {
+                const DWRITE_TYPOGRAPHIC_FEATURES* rf = features[r];
+                if (!rf || !rf->features || rf->featureCount == 0u) continue;
+                totalFeats += rf->featureCount;
+                if (!hasActiveDlig) {
+                    for (UINT32 fi = 0; fi < rf->featureCount; ++fi) {
+                        if (rf->features[fi].nameTag == DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES &&
+                            rf->features[fi].parameter != 0u) {
+                            hasActiveDlig = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (hasActiveDlig && totalFeats <= 4096u && FontFaceHasCjkSquareUnitDlig(fontFace)) {
+                std::vector<DWRITE_FONT_FEATURE> modFeats;
+                modFeats.reserve(totalFeats);
+                std::vector<DWRITE_TYPOGRAPHIC_FEATURES> modRanges(featureRanges);
+                std::vector<DWRITE_TYPOGRAPHIC_FEATURES const*> modPtrs(featureRanges, nullptr);
+                for (UINT32 r = 0; r < featureRanges; ++r) {
+                    const DWRITE_TYPOGRAPHIC_FEATURES* rf = features[r];
+                    if (!rf) continue;
+                    const size_t baseIdx = modFeats.size();
+                    if (rf->features && rf->featureCount > 0u) {
+                        for (UINT32 fi = 0; fi < rf->featureCount; ++fi) {
+                            DWRITE_FONT_FEATURE f = rf->features[fi];
+                            if (f.nameTag == DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES) {
+                                f.parameter = 0u;
+                            }
+                            modFeats.push_back(f);
+                        }
+                        modRanges[r].features = modFeats.data() + baseIdx;
+                        modRanges[r].featureCount = rf->featureCount;
+                    } else {
+                        modRanges[r].features = nullptr;
+                        modRanges[r].featureCount = 0u;
+                    }
+                    modPtrs[r] = &modRanges[r];
+                }
+                return orig(
+                    self, textString, textLength, fontFace, isSideways, isRightToLeft,
+                    scriptAnalysis, localeName, numberSubstitution,
+                    modPtrs.data(), featureRangeLengths, featureRanges,
+                    maxGlyphCount, clusterMap, textProps, glyphIndices, glyphProps, actualGlyphCount);
+            }
+        }
+        return orig(
+            self, textString, textLength, fontFace, isSideways, isRightToLeft,
+            scriptAnalysis, localeName, numberSubstitution,
+            features, featureRangeLengths, featureRanges,
+            maxGlyphCount, clusterMap, textProps, glyphIndices, glyphProps, actualGlyphCount);
+    }
+};
+using TblTextAnalyzerGetGlyphs = VTableSlotTable<
+    TagTextAnalyzerGetGlyphs, HRESULT, IDWriteTextAnalyzer*,
+    WCHAR const*, UINT32, IDWriteFontFace*, BOOL, BOOL,
+    DWRITE_SCRIPT_ANALYSIS const*, WCHAR const*, IDWriteNumberSubstitution*,
+    DWRITE_TYPOGRAPHIC_FEATURES const**, UINT32 const*, UINT32,
+    UINT32, UINT16*, DWRITE_SHAPING_TEXT_PROPERTIES*,
+    UINT16*, DWRITE_SHAPING_GLYPH_PROPERTIES*, UINT32*>;
+
+struct TagTextLayoutSetTypography {
+    template <typename OrigFn>
+    static HRESULT Call(OrigFn orig, IDWriteTextLayout* self, IDWriteTypography* typography, DWRITE_TEXT_RANGE textRange) {
+        if (typography && textRange.length > 0u &&
+            !GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) &&
+            GetHookState().IsDWriteActive() &&
+            TypographyHasActiveDlig(typography)) {
+            const UINT64 rangeEnd = static_cast<UINT64>(textRange.startPosition) + textRange.length;
+            UINT64 pos = textRange.startPosition;
+            std::vector<DWRITE_TEXT_RANGE> affectedRuns;
+            bool allAffected = true;
+            bool reachedEnd = false;
+            for (int iter = 0; iter < 16 && pos < rangeEnd; ++iter) {
+                DWRITE_TEXT_RANGE runRange{ static_cast<UINT32>(pos), 0u };
+                const TextLayoutDligProbe probe = ProbeTextLayoutPosHasCjkSquareUnitDlig(self, static_cast<UINT32>(pos), &runRange);
+                if (probe == TextLayoutDligProbe::EndOfText) {
+                    reachedEnd = true;
+                    break;
+                }
+                const UINT64 runEnd = std::min<UINT64>(
+                    rangeEnd,
+                    static_cast<UINT64>(runRange.startPosition) + std::max<UINT32>(1u, runRange.length));
+                if (probe == TextLayoutDligProbe::Affected) {
+                    if (runEnd > pos) {
+                        affectedRuns.push_back({ static_cast<UINT32>(pos), static_cast<UINT32>(runEnd - pos) });
+                    }
+                } else {
+                    allAffected = false;
+                }
+                if (runEnd <= pos) break;
+                pos = runEnd;
+            }
+            if (!affectedRuns.empty()) {
+                FontFallbackTlsGuard fbGuard;
+                if (IDWriteTypography* sanitized = CreateSanitizedTypographyNoDlig(self, typography)) {
+                    HRESULT hr = S_OK;
+                    if (allAffected && (reachedEnd || pos >= rangeEnd)) {
+                        hr = orig(self, sanitized, textRange);
+                    } else {
+                        hr = orig(self, typography, textRange);
+                        if (SUCCEEDED(hr)) {
+                            for (const auto& sub : affectedRuns) {
+                                orig(self, sanitized, sub);
+                            }
+                        }
+                    }
+                    sanitized->Release();
+                    return hr;
+                }
+            }
+        }
+        return orig(self, typography, textRange);
+    }
+};
+using TblTextLayoutSetTypography = VTableSlotTable<
+    TagTextLayoutSetTypography, HRESULT, IDWriteTextLayout*, IDWriteTypography*, DWRITE_TEXT_RANGE>;
 
 struct TagTextLayout2SetFontFallback {
     template <typename OrigFn>
@@ -5307,8 +5720,11 @@ static void HookTextLayoutVTableIfNew(IDWriteTextLayout* tl) {
     }
     ScopedDWriteBatchApply batch;
     void** tlVtbl = reinterpret_cast<void**>(vtblPtr);
-    // Verified Windows 11 SDK 10.0.26100.0 dwrite.h: IUnknown(3)+IDWriteTextFormat(25)+3 = slot 31
+    // Verified Windows 11 SDK 10.0.26100.0 dwrite.h:
+    // IUnknown(3)+IDWriteTextFormat(25)+3  = slot 31 (SetFontFamilyName)
+    // IUnknown(3)+IDWriteTextFormat(25)+12 = slot 40 (SetTypography)
     TblTextLayoutSetFontFamilyName::HookLocked(tlVtbl[31]);
+    TblTextLayoutSetTypography::HookLocked(tlVtbl[40]);
     IDWriteTextLayout2* tl2 = nullptr;
     if (SUCCEEDED(tl->QueryInterface(__uuidof(IDWriteTextLayout2), reinterpret_cast<void**>(&tl2))) && tl2) {
         void** tl2Vtbl = *reinterpret_cast<void***>(tl2);
@@ -6027,6 +6443,34 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
         TblCreateAnalysis0::HookLocked(vtbl[23]);
     }
 
+    // Probe one IDWriteTextAnalyzer + one tiny IDWriteTextLayout on EVERY newly seen factory
+    // (dwrite.dll SHARED/ISOLATED & DWriteCore.dll) so IDWriteTextAnalyzer::GetGlyphs and
+    // IDWriteTextLayout::SetTypography / SetFontFamilyName are hooked immediately even for
+    // already-created XAML/DWrite objects (e.g. SystemSettings.exe CJK square-unit 'dlig' guard).
+    {
+        FontFallbackTlsGuard probeGuard;
+        IDWriteTextAnalyzer* probeTa = nullptr;
+        if (SUCCEEDED(fac0->CreateTextAnalyzer(&probeTa)) && probeTa) {
+            std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+            void** taVtbl = *reinterpret_cast<void***>(probeTa);
+            // Verified Windows 11 SDK 10.0.26100.0 dwrite.h: IUnknown(3) + 4 = slot 7 (GetGlyphs)
+            if (taVtbl) TblTextAnalyzerGetGlyphs::HookLocked(taVtbl[7]);
+            probeTa->Release();
+        }
+        IDWriteTextFormat* probeTf = nullptr;
+        if (SUCCEEDED(fac0->CreateTextFormat(L"Segoe UI", nullptr,
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                12.0f, L"", &probeTf)) && probeTf) {
+            HookTextFormatVTableIfNew(probeTf);
+            IDWriteTextLayout* probeTl = nullptr;
+            if (SUCCEEDED(fac0->CreateTextLayout(L"a", 1u, probeTf, 100.0f, 100.0f, &probeTl)) && probeTl) {
+                HookTextLayoutVTableIfNew(probeTl);
+                probeTl->Release();
+            }
+            probeTf->Release();
+        }
+    }
+
     // Probe one system IDWriteFontFace on EVERY newly seen factory (dwrite.dll & DWriteCore.dll)
     // so TryGetFontTable, ReleaseFontTable, GetRecommendedRenderingMode, LocalFontFileLoader,
     // IDWriteFont::CreateFontFace, and IDWriteFontFaceReference::CreateFontFace* are hooked
@@ -6527,7 +6971,9 @@ void UninstallDirectWriteHooks() {
         TblFontCreateFontFace::QueueDisableAllLocked();
         TblCreateTextFormat6::QueueDisableAllLocked();
         TblTextLayout2SetFontFallback::QueueDisableAllLocked();
+        TblTextLayoutSetTypography::QueueDisableAllLocked();
         TblTextLayoutSetFontFamilyName::QueueDisableAllLocked();
+        TblTextAnalyzerGetGlyphs::QueueDisableAllLocked();
         TblTextFormat1SetFontFallback::QueueDisableAllLocked();
         TblCreateGdiTextLayout0::QueueDisableAllLocked();
         TblCreateTextLayout0::QueueDisableAllLocked();
@@ -6581,7 +7027,9 @@ void UninstallDirectWriteHooks() {
         TblFontCreateFontFace::RemoveAllLocked();
         TblCreateTextFormat6::RemoveAllLocked();
         TblTextLayout2SetFontFallback::RemoveAllLocked();
+        TblTextLayoutSetTypography::RemoveAllLocked();
         TblTextLayoutSetFontFamilyName::RemoveAllLocked();
+        TblTextAnalyzerGetGlyphs::RemoveAllLocked();
         TblTextFormat1SetFontFallback::RemoveAllLocked();
         TblCreateGdiTextLayout0::RemoveAllLocked();
         TblCreateTextLayout0::RemoveAllLocked();
@@ -6651,6 +7099,11 @@ void UninstallDirectWriteHooks() {
             g_redirectIsolatedFactory->Release();
             g_redirectIsolatedFactory = nullptr;
         }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_dwDligGuardMutex);
+        g_dwDligGuardCache.clear();
     }
 
     std::lock_guard<std::mutex> lock(g_dwFaceCacheMutex);

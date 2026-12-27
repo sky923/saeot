@@ -65,6 +65,39 @@ inline Color QueryWindowsSystemAccentColor() {
     return Color{ 255, 0, 120, 212 }; // Windows default blue fallback
 }
 
+inline bool QueryDwmAccentOnBordersEnabled() noexcept {
+    DWORD val = 0;
+    DWORD sz = sizeof(val);
+    if (RegGetValueW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\DWM",
+            L"ColorPrevalence",
+            RRF_RT_REG_DWORD,
+            nullptr,
+            &val,
+            &sz) == ERROR_SUCCESS) {
+        return val != 0;
+    }
+    return false;
+}
+
+inline COLORREF QueryDwmAccentColorRef(Color fallbackAccent) noexcept {
+    DWORD abgr = 0;
+    DWORD sz = sizeof(abgr);
+    if (RegGetValueW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\DWM",
+            L"AccentColor",
+            RRF_RT_REG_DWORD,
+            nullptr,
+            &abgr,
+            &sz) == ERROR_SUCCESS) {
+        // HKCU\...\DWM\AccentColor is stored in 0xAABBGGRR order; lower 24 bits are Win32 COLORREF (0x00BBGGRR).
+        return static_cast<COLORREF>(abgr & 0x00FFFFFFu);
+    }
+    return RGB(fallbackAccent.R, fallbackAccent.G, fallbackAccent.B);
+}
+
 inline Color BlendRgb(Color base, Color tint, double t) {
     auto ch = [&](uint8_t a, uint8_t b) -> uint8_t {
         const double v = static_cast<double>(a) * (1.0 - t) + static_cast<double>(b) * t;
@@ -1594,9 +1627,12 @@ void MainWindow::InstallDropdownDismissGuards() {
         }
     });
     this->Activated([this](IInspectable const&, WindowActivatedEventArgs const& args) {
-        if (args.WindowActivationState() == WindowActivationState::Deactivated) {
+        const bool isActive = (args.WindowActivationState() != WindowActivationState::Deactivated);
+        m_windowActive = isActive;
+        if (!isActive) {
             DismissAllOpenDropdowns();
         }
+        UpdateWindowBorderColor(m_lastViewportBorder);
     });
 }
 
@@ -1928,13 +1964,12 @@ void MainWindow::ApplySystemThemeShellSurfaces(bool isDark) {
         nav.Background(transparentBrush);
     }
 
+    m_lastViewportBorder = viewportBorder;
     if (m_hwnd && IsWindow(m_hwnd)) {
         const COLORREF capRef = RGB(shellBg.R, shellBg.G, shellBg.B);
-        const COLORREF bdRef  = RGB(viewportBorder.R, viewportBorder.G, viewportBorder.B);
-        constexpr DWORD kDwmwaBorderColor  = 34;
         constexpr DWORD kDwmwaCaptionColor = 35;
         DwmSetWindowAttribute(m_hwnd, kDwmwaCaptionColor, &capRef, sizeof(capRef));
-        DwmSetWindowAttribute(m_hwnd, kDwmwaBorderColor,  &bdRef,  sizeof(bdRef));
+        UpdateWindowBorderColor(viewportBorder);
     }
 
     if (PageViewportFrame()) {
@@ -1992,6 +2027,26 @@ void MainWindow::ApplySystemThemeShellSurfaces(bool isDark) {
     }
 
     ScheduleScrollDepthShadowUpdate();
+}
+
+void MainWindow::UpdateWindowBorderColor(Color fallbackBorder) {
+    if (!m_hwnd || !IsWindow(m_hwnd)) return;
+    constexpr DWORD    kDwmwaBorderColor   = 34;
+    constexpr COLORREF kDwmwaColorDefault  = 0xFFFFFFFFu;
+    if (QueryDwmAccentOnBordersEnabled()) {
+        // When "Show accent color on title bars and window borders" (DWM\ColorPrevalence == 1)
+        // is enabled, apply the Windows Accent Color to the active window border and restore
+        // OS-managed inactive border styling when deactivated (matching Windows 11 Settings).
+        if (m_windowActive) {
+            const COLORREF accentRef = QueryDwmAccentColorRef(QueryWindowsSystemAccentColor());
+            DwmSetWindowAttribute(m_hwnd, kDwmwaBorderColor, &accentRef, sizeof(accentRef));
+        } else {
+            DwmSetWindowAttribute(m_hwnd, kDwmwaBorderColor, &kDwmwaColorDefault, sizeof(kDwmwaColorDefault));
+        }
+    } else {
+        const COLORREF bdRef = RGB(fallbackBorder.R, fallbackBorder.G, fallbackBorder.B);
+        DwmSetWindowAttribute(m_hwnd, kDwmwaBorderColor, &bdRef, sizeof(bdRef));
+    }
 }
 
 void MainWindow::UpdateViewportChromeForNavDisplayMode() {
