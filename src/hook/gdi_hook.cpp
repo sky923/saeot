@@ -5,6 +5,7 @@
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_gdi_scaling.h"
+#include "../common/saeot_gsub_dlig_guard.h"
 #include "../common/saeot_process_probe.h"
 #include "../common/saeot_symbols_font.h"
 #include "../engine/macos_color_emoji.h"
@@ -4442,14 +4443,142 @@ static HRESULT WINAPI Hook_ScriptShape(
     return hr;
 }
 
+struct CachedGdiDligGuardEntry {
+    DWORD gsubSize = 0;
+    bool hasCjkSqDlig = false;
+};
+static std::mutex g_gdiDligGuardMutex;
+static std::unordered_map<HFONT, CachedGdiDligGuardEntry> g_gdiDligGuardCache;
+
+static bool HdcFontHasCjkSquareUnitDlig(HDC hdc) noexcept {
+    if (!hdc) return false;
+    HFONT hFont = static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT));
+    if (!hFont) return false;
+
+    FnGetFontData nativeGetFontData = GetNativeGetFontDataFn();
+    if (!nativeGetFontData) return false;
+
+    constexpr DWORD kTagGsub = static_cast<DWORD>('G') |
+                               (static_cast<DWORD>('S') << 8) |
+                               (static_cast<DWORD>('U') << 16) |
+                               (static_cast<DWORD>('B') << 24);
+    const DWORD gsubSize = nativeGetFontData(hdc, kTagGsub, 0u, nullptr, 0u);
+    if (gsubSize == GDI_ERROR || gsubSize < 10u || gsubSize > 16u * 1024u * 1024u) {
+        return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_gdiDligGuardMutex);
+        auto it = g_gdiDligGuardCache.find(hFont);
+        if (it != g_gdiDligGuardCache.end() && it->second.gsubSize == gsubSize) {
+            return it->second.hasCjkSqDlig;
+        }
+    }
+
+    bool result = false;
+    wchar_t sentinelW[kCjkSquareUnitDligSentinelCount]{};
+    for (size_t i = 0; i < kCjkSquareUnitDligSentinelCount; ++i) {
+        sentinelW[i] = static_cast<wchar_t>(kCjkSquareUnitDligSentinels[i]);
+    }
+    WORD sentinelGids[kCjkSquareUnitDligSentinelCount]{};
+    const DWORD giRes = GetGlyphIndicesW(
+        hdc, sentinelW, static_cast<int>(kCjkSquareUnitDligSentinelCount),
+        sentinelGids, GGI_MARK_NONEXISTING_GLYPHS);
+    if (giRes != GDI_ERROR) {
+        bool anyPresent = false;
+        for (size_t i = 0; i < kCjkSquareUnitDligSentinelCount; ++i) {
+            if (sentinelGids[i] == 0xFFFFu) {
+                sentinelGids[i] = 0u;
+            } else if (sentinelGids[i] != 0u) {
+                anyPresent = true;
+            }
+        }
+        if (anyPresent) {
+            std::vector<uint8_t> gsubBuf(gsubSize);
+            if (nativeGetFontData(hdc, kTagGsub, 0u, gsubBuf.data(), gsubSize) == gsubSize) {
+                result = SfntGsubHasCjkSquareUnitDlig(
+                    gsubBuf.data(), gsubBuf.size(),
+                    sentinelGids, kCjkSquareUnitDligSentinelCount);
+            }
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_gdiDligGuardMutex);
+        if (g_gdiDligGuardCache.size() > 512u) {
+            g_gdiDligGuardCache.clear();
+        }
+        g_gdiDligGuardCache[hFont] = { gsubSize, result };
+    }
+    return result;
+}
+
 static HRESULT WINAPI Hook_ScriptShapeOpenType(
     HDC hdc, SCRIPT_CACHE* psc, SCRIPT_ANALYSIS* psa, OPENTYPE_TAG tagScript, OPENTYPE_TAG tagLangSys,
     int* rcRangeChars, TEXTRANGE_PROPERTIES** rpRangeProperties, int cRanges,
     const WCHAR* pwcChars, int cChars, int cMaxGlyphs,
     WORD* pwLogClust, SCRIPT_CHARPROP* pCharProps, WORD* pwOutGlyphs, SCRIPT_GLYPHPROP* pOutGlyphProps, int* pcGlyphs)
 {
+    TEXTRANGE_PROPERTIES** effectiveRangeProps = rpRangeProperties;
+    std::vector<OPENTYPE_FEATURE_RECORD> modRecords;
+    std::vector<TEXTRANGE_PROPERTIES> modProps;
+    std::vector<TEXTRANGE_PROPERTIES*> modPropPtrs;
+
+    if (rpRangeProperties && cRanges > 0 && hdc &&
+        !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
+        constexpr OPENTYPE_TAG kTagDlig = static_cast<OPENTYPE_TAG>('d') |
+                                          (static_cast<OPENTYPE_TAG>('l') << 8) |
+                                          (static_cast<OPENTYPE_TAG>('i') << 16) |
+                                          (static_cast<OPENTYPE_TAG>('g') << 24);
+        bool hasActiveDlig = false;
+        size_t totalRecs = 0;
+        for (int r = 0; r < cRanges; ++r) {
+            const TEXTRANGE_PROPERTIES* rp = rpRangeProperties[r];
+            if (!rp || !rp->potfRecords || rp->cotfRecords <= 0) continue;
+            totalRecs += static_cast<size_t>(rp->cotfRecords);
+            if (!hasActiveDlig) {
+                for (int fi = 0; fi < rp->cotfRecords; ++fi) {
+                    if (rp->potfRecords[fi].tagFeature == kTagDlig &&
+                        rp->potfRecords[fi].lParameter != 0) {
+                        hasActiveDlig = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (hasActiveDlig && totalRecs <= 4096u) {
+            ReentrancyGuard guard;
+            if (HdcFontHasCjkSquareUnitDlig(hdc)) {
+                modRecords.reserve(totalRecs);
+                modProps.resize(static_cast<size_t>(cRanges));
+                modPropPtrs.assign(static_cast<size_t>(cRanges), nullptr);
+                for (int r = 0; r < cRanges; ++r) {
+                    const TEXTRANGE_PROPERTIES* rp = rpRangeProperties[r];
+                    if (!rp) continue;
+                    const size_t baseIdx = modRecords.size();
+                    if (rp->potfRecords && rp->cotfRecords > 0) {
+                        for (int fi = 0; fi < rp->cotfRecords; ++fi) {
+                            OPENTYPE_FEATURE_RECORD rec = rp->potfRecords[fi];
+                            if (rec.tagFeature == kTagDlig) {
+                                rec.lParameter = 0;
+                            }
+                            modRecords.push_back(rec);
+                        }
+                        modProps[static_cast<size_t>(r)].potfRecords = modRecords.data() + baseIdx;
+                        modProps[static_cast<size_t>(r)].cotfRecords = rp->cotfRecords;
+                    } else {
+                        modProps[static_cast<size_t>(r)].potfRecords = nullptr;
+                        modProps[static_cast<size_t>(r)].cotfRecords = 0;
+                    }
+                    modPropPtrs[static_cast<size_t>(r)] = &modProps[static_cast<size_t>(r)];
+                }
+                effectiveRangeProps = modPropPtrs.data();
+            }
+        }
+    }
+
     HRESULT hr = g_origScriptShapeOpenType(
-        hdc, psc, psa, tagScript, tagLangSys, rcRangeChars, rpRangeProperties, cRanges,
+        hdc, psc, psa, tagScript, tagLangSys, rcRangeChars, effectiveRangeProps, cRanges,
         pwcChars, cChars, cMaxGlyphs, pwLogClust, pCharProps, pwOutGlyphs, pOutGlyphProps, pcGlyphs);
     if (SUCCEEDED(hr)) {
         t_uniscribeFallbackBypassHits = 0;
@@ -7670,6 +7799,11 @@ void UninstallGdiHooks() {
         std::lock_guard<std::mutex> lock(g_dynFbSentinelMutex);
         for (size_t i = 0; i < kDynFbSentinelCap; ++i) g_dynFbSentinels[i] = {};
         g_dynFbSentinelNext = 0;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_gdiDligGuardMutex);
+        g_gdiDligGuardCache.clear();
     }
 
     std::lock_guard<std::mutex> lock(g_gdiFontCacheMutex);

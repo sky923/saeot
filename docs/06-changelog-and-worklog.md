@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.11.1` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.11.2` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.11.2** | `Noto Sans KR` / Source Han CJK 대체 폰트에서 Windows 11 설정(`taskbar`/`title bars`/`window`/`accent`)의 `bar`·`in`·`cc` 가로 폭이 1-em CJK 사각 단위(`㍴`/`㏌`/`㏄`)로 뭉개지는 OpenType `dlig` 버그 차단(DirectWrite `GetGlyphs`·`SetTypography` & Uniscribe `ScriptShapeOpenType`), Windows `제목 표시줄 및 창 테두리에 테마 색 표시`(`DWM\ColorPrevalence=1`) 활성 시 설정 창 외곽선에 Accent Color 실시간 적용, x64 단독 패키징 시 32비트 WoW64 헬퍼 자동 동봉 및 업그레이드 전 구 오류 로그 정리 | [118. v2.11.2 ↓](#v2-11-2) |
 | **v2.11.1** | `v2.11.0` 업그레이드 직후 실행 불가(`0xc000027b` XAML 크래시) 긴급 수정 — `%TEMP%` 위저드 스테이징에서 `saeot_helper32.exe`/`saeot_hook*.dll` 제외, RCDATA 직접 메모리 설치, 핵심 페어(`saeot_tray.exe`+`MainWindow.xbf`+`resources.pri`) 우선 설치·자동 롤백, 선택적 32비트 WoW64 AV 차단 시 코어 64비트 설치 보호, `saeot_helper32.exe` 버전 리소스·매니페스트 추가 | [117. v2.11.1 ↓](#v2-11-1) |
 | **v2.11.0** | Google Docs 투명 PNG 자동 붙여넣기 기본 비활성화, `macOS 키 입력 지원` 3탭 평탄화(`특수문자 단축키`·`서브워드 커서 이동`·`호환성`), 설정 창 Windows 시스템 테마 컬러 배경 연동 및 안티그라비티 스타일 스크롤·뷰 깊이 그림자 적용, 5개 언어(`en`/`ko`/`ja`/`zh-cn`/`zh-tw`) README 및 공식 `.io` 페이지 최신화 | [116. v2.11.0 ↓](#v2-11-0) |
 | **v2.10.0** | `macOS 키 입력 지원` 페이지를 `macOS식 키 입력` · `호환성` 최상위 크롬 탭으로 분리하고, 특수문자 단축키·서브워드 커서 이동의 예외 프로그램 관리(토글·코멘트·적용 대상 선택·검색·즉시 저장·기본 내장 안티치트/게임 보호 목록)를 `호환성` 탭으로 통합 | [115. v2.10.0 ↓](#v2-10-0) |
@@ -2381,3 +2382,14 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 | **`%TEMP%` 훅/헬퍼 추출 완전 제거** | `ExtractWinUiRuntimePayloadToDir` / `CopyWinUiRuntimeForUninstallToDir` 추가 — 설치·제거 WinUI 3 위저드 스테이징 시 `saeot_helper32.exe`, `saeot_hook*.dll`, `saeot_svc.exe`, `saeot_cli.exe`를 `%TEMP%`에 절대 추출하지 않고 `PerformSystemInstall`이 설치 EXE의 RCDATA #101에서 `Program Files\saeot`로 직접 기록(`Trojan:Win32/Wacatac.H!ml` `%TEMP%` 드로퍼 오탐 원인 차단) | `src/setup/setup_core.h/.cpp`, `src/setup/main.cpp` |
 | **핵심 파일 우선 설치 · 트랜잭션 롤백 · 선택적 WoW64 보호** | `saeot_tray.exe`, `MainWindow.xbf`, `App.xbf`, `SetupWindow.xbf`, `resources.pri`, `saeot_svc.exe`, `saeot_cli.exe`, 주 아키텍처 훅 DLL을 1순위로 백업 후 설치하고, 치명 실패 시 자동 롤백해 버전 불일치(`0xc000027b`) 원천 차단. 64비트 시스템에서 선택적 32비트 WoW64 파일(`saeot_helper32.exe`/`saeot_hook32.dll`)이 백신에 막혀도 코어 64비트 업그레이드를 중단하지 않고 정상 완료 | `src/setup/setup_core.h/.cpp` |
 | **`saeot_helper32.exe` 정식 메타데이터·매니페스트 추가** | `VS_VERSION_INFO`(제품명·설명·버전·저작권·아이콘) 및 `asInvoker` Win10/11 매니페스트(`saeot_helper32.rc`, `saeot_helper32.manifest`) 추가로 ML 오탐 점수 저감 | `src/service/saeot_helper32.rc`, `src/service/saeot_helper32.manifest`, `CMakeLists.txt` |
+
+---
+
+<a id="v2-11-2"></a>
+## 118. v2.11.2 — CJK 사각 단위 `dlig` 가로 폭 왜곡 차단 · 설정 창 Accent Color 테두리 적용 · WoW64 패키징 보강
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **CJK 사각 단위 `dlig` 셰이핑 가드 (`taskbar`/`title bars` `bar` 수정)** | Windows 11 XAML(`SystemSettings.exe`)이 UI 텍스트에 `dlig=1`을 전달할 때 `Noto Sans KR` / `Noto Serif KR` / Source Han CJK의 `GSUB` Lookup #33이 영문 `bar`·`in`·`cc` 등을 1-em 정사각형 CJK 호환 단위 글리프(`㍴` `U+3374`, `㏌` `U+33CC`, `㏄` `U+33C4`)로 치환해 가로 폭이 왜곡되던 문제를 차단. 경계 안전 `GSUB` 스캐너(`SfntGsubHasCjkSquareUnitDlig`, Type 4 및 Extension Type 7→4)로 해당 폰트만 판별해 `IDWriteTextAnalyzer::GetGlyphs`, `IDWriteTextLayout::SetTypography`/`SetFontFamilyName`, Uniscribe `ScriptShapeOpenType`에서 `dlig=0`으로 교정하며 `liga`·`calt` 및 서양권/코딩 폰트 `dlig`는 100% 보존 | `src/common/saeot_gsub_dlig_guard.h`, `src/hook/dwrite_hook.cpp`, `src/hook/gdi_hook.cpp`, `tests/saeot_tests.cpp` |
+| **설정 창 Accent Color 외곽선 연동** | `HKCU\Software\Microsoft\Windows\DWM\ColorPrevalence == 1`("제목 표시줄 및 창 테두리에 테마 색 표시") 활성 시 활성 창 `DWMWA_BORDER_COLOR`에 Windows Accent Color를, 비활성 시 OS 기본 비활성 테두리(`DWMWA_COLOR_DEFAULT`)를 적용하고 `Window::Activated`·`ColorValuesChanged`·`WM_DWMCOLORIZATIONCOLORCHANGED`로 실시간 동기화 | `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp` |
+| **x64 패키징 32비트 WoW64 동봉 & 구 오류 로그 정리** | `scripts/build.ps1`이 `-Arch x64 -Package` 단독 실행 시에도 기존 `dist\x86\saeot_helper32.exe`/`saeot_hook32.dll`을 자동 동봉하고, `setup_core.cpp`가 정상 업그레이드 완료 시 업그레이드 전 `saeot_errors.jsonl` 잔여 오류를 정리하도록 보강 | `scripts/build.ps1`, `src/setup/setup_core.cpp` |
