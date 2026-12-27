@@ -270,6 +270,10 @@ if(SAEOT_ARCH_X86)
         src/service/injector.h
         src/service/injector.cpp
         src/service/helper32_main.cpp
+        src/service/saeot_helper32.rc
     )
     target_link_libraries(saeot_helper32 PRIVATE saeot_common user32 shell32 advapi32)
+    if(MSVC)
+        target_link_options(saeot_helper32 PRIVATE /MANIFEST:NO)
+    endif()
 endif()

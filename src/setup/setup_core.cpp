@@ -2,6 +2,7 @@
 
 #include "../common/saeot_shared.h"
 #include "../common/saeot_config.h"
+#include "../common/saeot_diag.h"
 #include "../common/saeot_i18n.h"
 #include "../common/saeot_safety.h"
 #include "../common/saeot_system_icons.h"
@@ -528,6 +529,77 @@ bool LoadEmbeddedPayload(HMODULE hModule, bool korean, std::vector<PayloadFile>&
     return true;
 }
 
+bool LoadEmbeddedPayloadFromExePath(const std::wstring& exePath, bool korean, std::vector<PayloadFile>& outFiles, std::wstring& outError) {
+    outFiles.clear();
+    if (exePath.empty() || GetFileAttributesW(exePath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+    HMODULE hMod = LoadLibraryExW(
+        exePath.c_str(), nullptr,
+        LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if (!hMod) {
+        return false;
+    }
+    const bool ok = LoadEmbeddedPayload(hMod, korean, outFiles, outError);
+    FreeLibrary(hMod);
+    return ok;
+}
+
+static std::wstring BasenameLowerW(const std::wstring& relPath) {
+    size_t sl = relPath.find_last_of(L"\\/");
+    return ToLowerW((sl == std::wstring::npos) ? relPath : relPath.substr(sl + 1u));
+}
+
+bool IsSetupTempExcludedBinary(const std::wstring& relPath) noexcept {
+    try {
+        const std::wstring name = BasenameLowerW(relPath);
+        return name == L"saeot_helper32.exe" ||
+               name == L"saeot_hook32.dll" ||
+               name == L"saeot_hook64.dll" ||
+               name == L"saeot_hookarm64.dll" ||
+               name == L"saeot_svc.exe" ||
+               name == L"saeot_cli.exe";
+    } catch (...) {
+        return false;
+    }
+}
+
+bool IsOptionalWow64CompanionFile(const std::wstring& relPath) noexcept {
+#if defined(_WIN64)
+    try {
+        const std::wstring name = BasenameLowerW(relPath);
+        return name == L"saeot_helper32.exe" || name == L"saeot_hook32.dll";
+    } catch (...) {
+        return false;
+    }
+#else
+    (void)relPath;
+    return false;
+#endif
+}
+
+int InstallFilePriority(const std::wstring& relPath) noexcept {
+    try {
+        if (IsOptionalWow64CompanionFile(relPath)) return 2;
+        const std::wstring name = BasenameLowerW(relPath);
+        if (name == L"saeot_tray.exe" ||
+            name == L"mainwindow.xbf" ||
+            name == L"app.xbf" ||
+            name == L"setupwindow.xbf" ||
+            name == L"resources.pri" ||
+            name == L"saeot_svc.exe" ||
+            name == L"saeot_cli.exe" ||
+            name == L"saeot_hook64.dll" ||
+            name == L"saeot_hookarm64.dll" ||
+            name == L"saeot_hook32.dll") {
+            return 0;
+        }
+        return 1;
+    } catch (...) {
+        return 1;
+    }
+}
+
 bool ExtractEmbeddedPayloadToDir(HMODULE hModule, const std::wstring& stageDir, bool korean, std::wstring& outError) {
     auto L5 = [&](const wchar_t* ko, const wchar_t* en, const wchar_t* ja, const wchar_t* zhCn, const wchar_t* zhTw) {
         return SetupL5(korean, ko, en, ja, zhCn, zhTw);
@@ -544,6 +616,50 @@ bool ExtractEmbeddedPayloadToDir(HMODULE hModule, const std::wstring& stageDir, 
         std::wstring dst = stageDir + L"\\" + pf.relPath;
         if (!WriteFileHotSwapSafe(dst, pf.data.data(), pf.data.size())) {
             outError = std::wstring(L5(L"임시 파일 추출 실패: ", L"Failed extracting staged file: ", L"一時ファイルの展開に失敗しました: ", L"解压暂存文件失败: ", L"解壓縮暫存檔案失敗: ")) + pf.relPath;
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ExtractWinUiRuntimePayloadToDir(HMODULE hModule, const std::wstring& stageDir, bool korean, std::wstring& outError) {
+    auto L5 = [&](const wchar_t* ko, const wchar_t* en, const wchar_t* ja, const wchar_t* zhCn, const wchar_t* zhTw) {
+        return SetupL5(korean, ko, en, ja, zhCn, zhTw);
+    };
+    std::vector<PayloadFile> files;
+    if (!LoadEmbeddedPayload(hModule, korean, files, outError)) {
+        return false;
+    }
+    if (!CreateDirectoriesRecursive(stageDir)) {
+        outError = std::wstring(L5(L"임시 스테이징 폴더를 생성할 수 없습니다: ", L"Failed to create staging directory: ", L"一時ステージングフォルダーを作成できません: ", L"无法创建临时暂存目录: ", L"無法建立暫存資料夾: ")) + stageDir;
+        return false;
+    }
+    for (const auto& pf : files) {
+        // Never drop hook/helper/service binaries into %TEMP% (avoids AV %TEMP%-dropper false positives).
+        // PerformSystemInstall reads the complete payload directly from setupExePath's RCDATA #101.
+        if (IsSetupTempExcludedBinary(pf.relPath)) continue;
+        std::wstring dst = stageDir + L"\\" + pf.relPath;
+        if (!WriteFileHotSwapSafe(dst, pf.data.data(), pf.data.size())) {
+            outError = std::wstring(L5(L"임시 파일 추출 실패: ", L"Failed extracting staged file: ", L"一時ファイルの展開に失敗しました: ", L"解压暂存文件失败: ", L"解壓縮暫存檔案失敗: ")) + pf.relPath;
+            return false;
+        }
+    }
+    return true;
+}
+
+bool CopyWinUiRuntimeForUninstallToDir(const std::wstring& srcDir, const std::wstring& stageDir, std::wstring& outErr) {
+    const std::wstring normSrc = NormalizeDirectoryPathW(srcDir);
+    const std::wstring normDst = NormalizeDirectoryPathW(stageDir);
+    if (!CreateDirectoriesRecursive(normDst)) {
+        outErr = L"Failed to create directory: " + normDst;
+        return false;
+    }
+    std::vector<std::wstring> rels;
+    CollectStageFilesRecursive(normSrc, L"", rels);
+    for (const auto& rel : rels) {
+        if (IsSetupTempExcludedBinary(rel)) continue;
+        if (!CopyFileHotSwapSafe(normSrc + L"\\" + rel, normDst + L"\\" + rel)) {
+            outErr = L"Failed to copy file: " + rel;
             return false;
         }
     }
@@ -811,14 +927,22 @@ bool PerformSystemInstall(
 
     std::vector<PayloadFile> memFiles;
     std::vector<std::wstring> stagedRelPaths;
-    const bool useStageDir = !opts.stageDir.empty() &&
-        GetFileAttributesW(opts.stageDir.c_str()) != INVALID_FILE_ATTRIBUTES;
+    bool useMemPayload = false;
 
     auto L5 = [&](const wchar_t* ko, const wchar_t* en, const wchar_t* ja, const wchar_t* zhCn, const wchar_t* zhTw) {
         return SetupL5(korean, ko, en, ja, zhCn, zhTw);
     };
 
-    if (useStageDir) {
+    // Prefer loading the complete payload directly from setupExePath's embedded LZMS RCDATA #101
+    // (or current EXE's RCDATA #101) so hook/helper binaries are written directly to Program Files
+    // without ever touching %TEMP%. Fall back to stageDir only when no embedded payload exists.
+    emit(8, L5(L"설치 패키지 압축을 해제하는 중...", L"Decompressing installer payload...", L"インストーラーパッケージを展開中...", L"正在解压安装包...", L"正在解壓縮安裝封裝..."));
+    std::wstring payloadErr;
+    if (!opts.setupExePath.empty() && LoadEmbeddedPayloadFromExePath(opts.setupExePath, korean, memFiles, payloadErr)) {
+        useMemPayload = true;
+    } else if (LoadEmbeddedPayload(nullptr, korean, memFiles, payloadErr)) {
+        useMemPayload = true;
+    } else if (!opts.stageDir.empty() && GetFileAttributesW(opts.stageDir.c_str()) != INVALID_FILE_ATTRIBUTES) {
         emit(10, L5(L"스테이징된 설치 파일 목록을 확인하는 중...", L"Scanning staged installation files...", L"ステージング済みファイル一覧を確認中...", L"正在扫描暂存的安装文件...", L"正在掃描暫存的安裝檔案..."));
         CollectStageFilesRecursive(opts.stageDir, L"", stagedRelPaths);
         if (stagedRelPaths.empty()) {
@@ -827,11 +951,11 @@ bool PerformSystemInstall(
             return false;
         }
     } else {
-        emit(8, L5(L"설치 패키지 압축을 해제하는 중...", L"Decompressing installer payload...", L"インストーラーパッケージを展開中...", L"正在解压安装包...", L"正在解壓縮安裝封裝..."));
-        if (!LoadEmbeddedPayload(nullptr, korean, memFiles, outErr)) {
-            if (SUCCEEDED(hrCom)) CoUninitialize();
-            return false;
-        }
+        outErr = payloadErr.empty()
+            ? L5(L"설치 패키지를 읽을 수 없습니다.", L"Unable to load installer payload.", L"インストーラーパッケージを読み込めません。", L"无法读取安装包载荷。", L"無法讀取安裝封裝資料。")
+            : payloadErr;
+        if (SUCCEEDED(hrCom)) CoUninitialize();
+        return false;
     }
 
     emit(20, L5(L"기존 실행 중인 새옷 프로세스를 정리하는 중...", L"Stopping existing saeot processes...", L"実行中の saeot プロセスを終了中...", L"正在停止现有的 saeot 进程...", L"正在停止執行中的 saeot 處理程序..."));
@@ -843,16 +967,109 @@ bool PerformSystemInstall(
         return false;
     }
 
+    // Sort files by install priority:
+    //   0 = core paired executables & XAML resources (saeot_tray.exe + MainWindow.xbf + resources.pri + saeot_svc.exe + primary hook)
+    //   1 = WinUI runtime DLLs, lang packs & docs
+    //   2 = optional WoW64 32-bit companions on 64-bit hosts (saeot_helper32.exe, saeot_hook32.dll)
+    // Core paired files are backed up before replacement and automatically rolled back if any critical
+    // write fails, guaranteeing saeot_tray.exe and MainWindow.xbf can NEVER become version-mismatched.
+    struct BackupPair {
+        std::wstring dst;
+        std::wstring bak;
+    };
+    std::vector<BackupPair> rollbackBackups;
+    const ULONGLONG txnTick = GetTickCount64();
+
+    auto rollbackAll = [&]() {
+        for (auto it = rollbackBackups.rbegin(); it != rollbackBackups.rend(); ++it) {
+            DeleteFileW(it->dst.c_str());
+            MoveFileExW(it->bak.c_str(), it->dst.c_str(), MOVEFILE_REPLACE_EXISTING);
+        }
+    };
+    auto cleanupBackupsOnSuccess = [&]() {
+        for (const auto& bp : rollbackBackups) {
+            if (!DeleteFileW(bp.bak.c_str())) {
+                MoveFileExW(bp.bak.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+            }
+        }
+    };
+    auto backupCoreBeforeReplace = [&](const std::wstring& dst, size_t idx) {
+        if (GetFileAttributesW(dst.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+        std::wstring bak = dst + L".bak." + std::to_wstring(txnTick) + L"." + std::to_wstring(idx);
+        if (MoveFileExW(dst.c_str(), bak.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            rollbackBackups.push_back({ dst, std::move(bak) });
+        }
+    };
+
     uint64_t totalBytes = 0;
-    if (useStageDir) {
+    if (useMemPayload) {
+        std::stable_sort(memFiles.begin(), memFiles.end(), [](const PayloadFile& a, const PayloadFile& b) {
+            return InstallFilePriority(a.relPath) < InstallFilePriority(b.relPath);
+        });
+        for (size_t i = 0; i < memFiles.size(); ++i) {
+            const auto& pf = memFiles[i];
+            int pct = 25 + static_cast<int>((i * 45) / std::max<size_t>(1, memFiles.size()));
+            if (i % 4 == 0 || i + 1 == memFiles.size()) {
+                emit(pct, std::wstring(L5(L"파일 설치 중: ", L"Installing: ", L"ファイルをインストール中: ", L"正在安装文件: ", L"正在安裝檔案: ")) + pf.relPath);
+            }
+            const std::wstring dst = installDir + L"\\" + pf.relPath;
+            const int prio = InstallFilePriority(pf.relPath);
+            if (prio == 0) {
+                backupCoreBeforeReplace(dst, i);
+            }
+            bool ok = WriteFileHotSwapSafe(dst, pf.data.data(), pf.data.size());
+            if (!ok) {
+                Sleep(300);
+                ok = WriteFileHotSwapSafe(dst, pf.data.data(), pf.data.size());
+            }
+            if (!ok) {
+                const DWORD errCode = GetLastError();
+                if (IsOptionalWow64CompanionFile(pf.relPath)) {
+                    // Optional 32-bit WoW64 helper/hook blocked by AV: never abort & brick core 64-bit install.
+                    LogRenderFailure(
+                        DiagLevel::Warn, L"SETUP", L"av_blocked_optional_wow64", L"PerformSystemInstall",
+                        L"Optional 32-bit companion skipped during install (possibly blocked by AV): " + pf.relPath,
+                        errCode, 0, 0, nullptr, nullptr, true);
+                    continue;
+                }
+                rollbackAll();
+                outErr = std::wstring(L5(L"파일 쓰기에 실패했습니다: ", L"Failed to write file: ", L"ファイルの書き込みに失敗しました: ", L"写入文件失败: ", L"寫入檔案失敗: ")) + dst;
+                if (SUCCEEDED(hrCom)) CoUninitialize();
+                return false;
+            }
+            totalBytes += pf.data.size();
+        }
+    } else {
+        std::stable_sort(stagedRelPaths.begin(), stagedRelPaths.end(), [](const std::wstring& a, const std::wstring& b) {
+            return InstallFilePriority(a) < InstallFilePriority(b);
+        });
         for (size_t i = 0; i < stagedRelPaths.size(); ++i) {
+            const auto& rel = stagedRelPaths[i];
             int pct = 25 + static_cast<int>((i * 45) / std::max<size_t>(1, stagedRelPaths.size()));
             if (i % 4 == 0 || i + 1 == stagedRelPaths.size()) {
-                emit(pct, std::wstring(L5(L"파일 설치 중: ", L"Installing: ", L"ファイルをインストール中: ", L"正在安装文件: ", L"正在安裝檔案: ")) + stagedRelPaths[i]);
+                emit(pct, std::wstring(L5(L"파일 설치 중: ", L"Installing: ", L"ファイルをインストール中: ", L"正在安装文件: ", L"正在安裝檔案: ")) + rel);
             }
-            const std::wstring src = opts.stageDir + L"\\" + stagedRelPaths[i];
-            const std::wstring dst = installDir + L"\\" + stagedRelPaths[i];
-            if (!CopyFileHotSwapSafe(src, dst)) {
+            const std::wstring src = opts.stageDir + L"\\" + rel;
+            const std::wstring dst = installDir + L"\\" + rel;
+            const int prio = InstallFilePriority(rel);
+            if (prio == 0) {
+                backupCoreBeforeReplace(dst, i);
+            }
+            bool ok = CopyFileHotSwapSafe(src, dst);
+            if (!ok) {
+                Sleep(300);
+                ok = CopyFileHotSwapSafe(src, dst);
+            }
+            if (!ok) {
+                const DWORD errCode = GetLastError();
+                if (IsOptionalWow64CompanionFile(rel)) {
+                    LogRenderFailure(
+                        DiagLevel::Warn, L"SETUP", L"av_blocked_optional_wow64", L"PerformSystemInstall",
+                        L"Optional 32-bit companion skipped during install (possibly blocked by AV): " + rel,
+                        errCode, 0, 0, nullptr, nullptr, true);
+                    continue;
+                }
+                rollbackAll();
                 outErr = std::wstring(L5(L"파일 복사에 실패했습니다: ", L"Failed to copy file: ", L"ファイルのコピーに失敗しました: ", L"复制文件失败: ", L"複製檔案失敗: ")) + dst;
                 if (SUCCEEDED(hrCom)) CoUninitialize();
                 return false;
@@ -862,21 +1079,8 @@ bool PerformSystemInstall(
                 totalBytes += (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
             }
         }
-    } else {
-        for (size_t i = 0; i < memFiles.size(); ++i) {
-            int pct = 25 + static_cast<int>((i * 45) / std::max<size_t>(1, memFiles.size()));
-            if (i % 4 == 0 || i + 1 == memFiles.size()) {
-                emit(pct, std::wstring(L5(L"파일 설치 중: ", L"Installing: ", L"ファイルをインストール中: ", L"正在安装文件: ", L"正在安裝檔案: ")) + memFiles[i].relPath);
-            }
-            const std::wstring dst = installDir + L"\\" + memFiles[i].relPath;
-            if (!WriteFileHotSwapSafe(dst, memFiles[i].data.data(), memFiles[i].data.size())) {
-                outErr = std::wstring(L5(L"파일 쓰기에 실패했습니다: ", L"Failed to write file: ", L"ファイルの書き込みに失敗しました: ", L"写入文件失败: ", L"寫入檔案失敗: ")) + dst;
-                if (SUCCEEDED(hrCom)) CoUninitialize();
-                return false;
-            }
-            totalBytes += memFiles[i].data.size();
-        }
     }
+    cleanupBackupsOnSuccess();
 
     // Copy saeot_setup.exe bootstrapper into installDir so Windows Settings -> Installed Apps can uninstall cleanly
     std::wstring setupSrc = opts.setupExePath;

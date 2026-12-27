@@ -89,8 +89,27 @@ SetupOptions ParseSetupCommandLine(int argc, wchar_t** argv);
 // Loads & validates embedded LZMS RCDATA #101 ("SAEZ" -> "SAEO") from `hModule` (nullptr = current EXE).
 bool LoadEmbeddedPayload(HMODULE hModule, bool korean, std::vector<PayloadFile>& outFiles, std::wstring& outError);
 
+// Loads & validates embedded LZMS RCDATA #101 directly from an external setup executable path as a datafile.
+bool LoadEmbeddedPayloadFromExePath(const std::wstring& exePath, bool korean, std::vector<PayloadFile>& outFiles, std::wstring& outError);
+
+// Returns true for hook/helper/service binaries that must NEVER be dropped into %TEMP% for WinUI 3 wizard staging.
+bool IsSetupTempExcludedBinary(const std::wstring& relPath) noexcept;
+
+// Returns install priority tier: 0 = core paired UI/XBF/service/primary hook, 1 = runtime/lang/docs, 2 = optional WoW64 helper.
+int InstallFilePriority(const std::wstring& relPath) noexcept;
+
+// Returns true on 64-bit builds for optional 32-bit WoW64 companions (saeot_helper32.exe / saeot_hook32.dll).
+bool IsOptionalWow64CompanionFile(const std::wstring& relPath) noexcept;
+
 // Extracts embedded LZMS RCDATA #101 payload directly into `stageDir`.
 bool ExtractEmbeddedPayloadToDir(HMODULE hModule, const std::wstring& stageDir, bool korean, std::wstring& outError);
+
+// Extracts ONLY WinUI 3 UI runtime files needed by saeot_tray.exe --setup-wizard into `stageDir`
+// (never drops saeot_helper32.exe, saeot_hook*.dll, saeot_svc.exe, or saeot_cli.exe into %TEMP%).
+bool ExtractWinUiRuntimePayloadToDir(HMODULE hModule, const std::wstring& stageDir, bool korean, std::wstring& outError);
+
+// Copies ONLY WinUI 3 UI runtime files from an existing installation into `stageDir` for uninstall wizard UI.
+bool CopyWinUiRuntimeForUninstallToDir(const std::wstring& srcDir, const std::wstring& stageDir, std::wstring& outErr);
 
 // Stops existing saeot processes cleanly WITHOUT ever killing the current process (GetCurrentProcessId()).
 void StopExistingSaeotProcessesExceptSelf();

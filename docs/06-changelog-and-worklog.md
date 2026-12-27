@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.11.0` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.11.1` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.11.1** | `v2.11.0` 업그레이드 직후 실행 불가(`0xc000027b` XAML 크래시) 긴급 수정 — `%TEMP%` 위저드 스테이징에서 `saeot_helper32.exe`/`saeot_hook*.dll` 제외, RCDATA 직접 메모리 설치, 핵심 페어(`saeot_tray.exe`+`MainWindow.xbf`+`resources.pri`) 우선 설치·자동 롤백, 선택적 32비트 WoW64 AV 차단 시 코어 64비트 설치 보호, `saeot_helper32.exe` 버전 리소스·매니페스트 추가 | [117. v2.11.1 ↓](#v2-11-1) |
 | **v2.11.0** | Google Docs 투명 PNG 자동 붙여넣기 기본 비활성화, `macOS 키 입력 지원` 3탭 평탄화(`특수문자 단축키`·`서브워드 커서 이동`·`호환성`), 설정 창 Windows 시스템 테마 컬러 배경 연동 및 안티그라비티 스타일 스크롤·뷰 깊이 그림자 적용, 5개 언어(`en`/`ko`/`ja`/`zh-cn`/`zh-tw`) README 및 공식 `.io` 페이지 최신화 | [116. v2.11.0 ↓](#v2-11-0) |
 | **v2.10.0** | `macOS 키 입력 지원` 페이지를 `macOS식 키 입력` · `호환성` 최상위 크롬 탭으로 분리하고, 특수문자 단축키·서브워드 커서 이동의 예외 프로그램 관리(토글·코멘트·적용 대상 선택·검색·즉시 저장·기본 내장 안티치트/게임 보호 목록)를 `호환성` 탭으로 통합 | [115. v2.10.0 ↓](#v2-10-0) |
 | **v2.9.2** | 전 문서·5개 언어 공식 페이지(`docs-site/`)의 `브라우저 · 앱별 적용 방식` UI/본문 서술 및 ACG·Direct2D 위임·CEF 안전 폰트 전용 모드·호환성 예외 탭·테스트 수(181항목) 등 기술 정확성 전면 정비 | [114. v2.9.2 ↓](#v2-9-2) |
@@ -2369,3 +2370,14 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 | **시스템 테마 컬러 배경 & 실시간 연동** | 고정 `<MicaBackdrop />` 대신 Windows 시스템 테마 색(`UISettings::GetColorValue(Accent)` / `DwmGetColorizationColor`)과 라이트/다크 모드를 블렌딩해 창 셸·사이드바·타이틀바·DWM 테두리에 적용하고 `ColorValuesChanged`·`WM_DWMCOLORIZATIONCOLORCHANGED` 실시간 추적 | `pch.h`, `TrayBackend.cpp`, `MainWindow.xaml`, `MainWindow.xaml.h`, `MainWindow.xaml.cpp` |
 | **스크롤·뷰 계층 깊이 표현** | 라운드 콘텐츠 뷰포트 프레임(`PageViewportFrame`)으로 타이틀바·메뉴·하단 바와 깊이를 분리하고, 좌측 경계 그림자와 스크롤 위치 연동 상/하단 멀티스톱 페이드·드롭 섀도(`ViewportTopScrollShadow`, `*BottomScrollShadow`) 적용 | `MainWindow.xaml`, `MainWindow.xaml.cpp` |
 | **5개 언어 문서·공식 페이지(`.io`) 최신화** | `README.ja.md`, `README.zh-CN.md`, `README.zh-TW.md` 신설 및 5개 언어 상호 링크, `README.md`/`README.ko.md`/`FAQ.md`/`docs/`/`docs-site/*.html` 및 5개 언어 JS 사전(`app.js`, `i18n-ja.js`, `i18n-zh.js`, `i18n-zh-tw.js`)을 `v2.11.0` 기준으로 동기화 | `README*.md`, `FAQ.md`, `docs/*.md`, `docs-site/*`, `VERSION` |
+
+---
+
+<a id="v2-11-1"></a>
+## 117. v2.11.1 — 업그레이드 중 부분 손상(`0xc000027b`) 긴급 수정 및 `%TEMP%` AV 오탐 차단
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **`%TEMP%` 훅/헬퍼 추출 완전 제거** | `ExtractWinUiRuntimePayloadToDir` / `CopyWinUiRuntimeForUninstallToDir` 추가 — 설치·제거 WinUI 3 위저드 스테이징 시 `saeot_helper32.exe`, `saeot_hook*.dll`, `saeot_svc.exe`, `saeot_cli.exe`를 `%TEMP%`에 절대 추출하지 않고 `PerformSystemInstall`이 설치 EXE의 RCDATA #101에서 `Program Files\saeot`로 직접 기록(`Trojan:Win32/Wacatac.H!ml` `%TEMP%` 드로퍼 오탐 원인 차단) | `src/setup/setup_core.h/.cpp`, `src/setup/main.cpp` |
+| **핵심 파일 우선 설치 · 트랜잭션 롤백 · 선택적 WoW64 보호** | `saeot_tray.exe`, `MainWindow.xbf`, `App.xbf`, `SetupWindow.xbf`, `resources.pri`, `saeot_svc.exe`, `saeot_cli.exe`, 주 아키텍처 훅 DLL을 1순위로 백업 후 설치하고, 치명 실패 시 자동 롤백해 버전 불일치(`0xc000027b`) 원천 차단. 64비트 시스템에서 선택적 32비트 WoW64 파일(`saeot_helper32.exe`/`saeot_hook32.dll`)이 백신에 막혀도 코어 64비트 업그레이드를 중단하지 않고 정상 완료 | `src/setup/setup_core.h/.cpp` |
+| **`saeot_helper32.exe` 정식 메타데이터·매니페스트 추가** | `VS_VERSION_INFO`(제품명·설명·버전·저작권·아이콘) 및 `asInvoker` Win10/11 매니페스트(`saeot_helper32.rc`, `saeot_helper32.manifest`) 추가로 ML 오탐 점수 저감 | `src/service/saeot_helper32.rc`, `src/service/saeot_helper32.manifest`, `CMakeLists.txt` |
