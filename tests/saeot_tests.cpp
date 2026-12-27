@@ -2671,6 +2671,13 @@ static void TestLiveHooksIntegration() {
                     }
                     SendMessageW(uWnd, WM_EXITSIZEMOVE, 0, 0);
                     pumpMsgs(4, 15);
+                    if (cursorAtSnapEdge) {
+                        for (int w = 0; w < 24; ++w) {
+                            HWND chk = findOwnedOverlay(uWnd);
+                            if (chk && IsWindowVisible(chk)) break;
+                            pumpMsgs(1, 25);
+                        }
+                    }
 
                     // Non-WM_ENTERSIZEMOVE pure move: 50ms Watchdog must sync smoothly WITHOUT hiding overlay!
                     SetWindowPos(uWnd, nullptr, 300, 310, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -4510,6 +4517,10 @@ static void TestConcurrencyAndReentrancyHardening() {
             "gui.nav.rendering", "gui.nav.ebdt", "gui.nav.diag", "gui.nav.updates", "gui.nav.updates_tip_avail", "gui.nav.general",
             "gui.sec.preview", "gui.sec.rendering", "gui.sec.tuning", "gui.sec.features", "gui.sec.appearance",
             "gui.status.active_short", "gui.status.paused_short", "gui.status.stopped_short",
+            "gui.btn.turn_off_short", "gui.btn.turn_on_short", "gui.btn.start_on_short",
+            "gui.toggle.switch_active_tip", "gui.toggle.switch_paused_tip", "gui.toggle.switch_stopped_tip", "gui.toggle.switch_busy_tip",
+            "gui.reboot.title_badge", "gui.reboot.nav_pill", "gui.reboot.badge_tip",
+            "gui.upd.homepage_hdr", "gui.upd.homepage_desc", "gui.upd.btn_homepage",
             "gui.rendering.restart_notice", "gui.fontsub.restart_notice",
             "gui.fontsub.tab.rules", "gui.fontsub.tab.winui", "gui.fontsub.tab.common",
             "gui.fontsub.priority.title", "gui.fontsub.priority.tier1", "gui.fontsub.priority.tier2", "gui.fontsub.priority.tier3", "gui.fontsub.priority.desc",
@@ -4578,6 +4589,59 @@ static void TestConcurrencyAndReentrancyHardening() {
         const bool zhTwOk = verifyLang(L"zh-tw", L"設定");
         i18n::SetLanguage(prevPref);
         CHECK(koOk && enOk && jaOk && zhOk && zhTwOk, "WinUI 3 i18n key completeness across KO/EN/JA/ZH-CN/ZH-TW");
+    }
+
+    // 8. Single-Source-of-Truth VERSION propagation across C++ constants & embedded Win32 VERSIONINFO (.rc) binaries
+    {
+        wchar_t expectedBase[64]{};
+        swprintf_s(expectedBase, L"%d.%d.%d", kAppVersionMajor, kAppVersionMinor, kAppVersionPatch);
+        bool verOk = (kAppVersionMajor >= 1) &&
+                     (std::wstring(kAppVersionW).rfind(expectedBase, 0) == 0);
+
+        // Verify sibling binaries' Win32 VS_FIXEDFILEINFO FILEVERSION matches kAppVersionMajor/Minor/Patch
+        int checkedBinaries = 0;
+        if (HMODULE hVer = LoadLibraryW(L"version.dll")) {
+            using FnGetSizeW = DWORD(WINAPI*)(LPCWSTR, LPDWORD);
+            using FnGetInfoW = BOOL(WINAPI*)(LPCWSTR, DWORD, DWORD, LPVOID);
+            using FnQueryW   = BOOL(WINAPI*)(LPCVOID, LPCWSTR, LPVOID*, PUINT);
+            auto pGetSize = reinterpret_cast<FnGetSizeW>(GetProcAddress(hVer, "GetFileVersionInfoSizeW"));
+            auto pGetInfo = reinterpret_cast<FnGetInfoW>(GetProcAddress(hVer, "GetFileVersionInfoW"));
+            auto pQuery   = reinterpret_cast<FnQueryW>(GetProcAddress(hVer, "VerQueryValueW"));
+            if (pGetSize && pGetInfo && pQuery) {
+                const std::wstring dir = GetExecutableDirectory();
+                static const wchar_t* kBins[] = {
+                    L"saeot_hook64.dll", L"saeot_hook32.dll", L"saeot_hookarm64.dll",
+                    L"saeot_svc.exe", L"saeot_cli.exe", L"saeot_setup.exe", L"saeot_tray.exe"
+                };
+                for (const wchar_t* bin : kBins) {
+                    const std::wstring full = dir + L"\\" + bin;
+                    if (GetFileAttributesW(full.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+                    DWORD handle = 0;
+                    const DWORD sz = pGetSize(full.c_str(), &handle);
+                    if (sz == 0) { verOk = false; continue; }
+                    std::vector<BYTE> buf(sz);
+                    if (!pGetInfo(full.c_str(), handle, sz, buf.data())) { verOk = false; continue; }
+                    VS_FIXEDFILEINFO* ffi = nullptr;
+                    UINT ffiLen = 0;
+                    if (!pQuery(buf.data(), L"\\", reinterpret_cast<LPVOID*>(&ffi), &ffiLen) || !ffi) {
+                        verOk = false;
+                        continue;
+                    }
+                    const int maj = HIWORD(ffi->dwFileVersionMS);
+                    const int min = LOWORD(ffi->dwFileVersionMS);
+                    const int pat = HIWORD(ffi->dwFileVersionLS);
+                    if (maj != kAppVersionMajor || min != kAppVersionMinor || pat != kAppVersionPatch) {
+                        printf("  [DBG] VERSIONINFO mismatch on %ls: got %d.%d.%d, expected %d.%d.%d\n",
+                               bin, maj, min, pat, kAppVersionMajor, kAppVersionMinor, kAppVersionPatch);
+                        verOk = false;
+                    }
+                    ++checkedBinaries;
+                }
+            }
+            FreeLibrary(hVer);
+        }
+        CHECK(verOk && checkedBinaries >= 3,
+              "Single-source VERSION propagates identically to kAppVersionW & Win32 VERSIONINFO across hook/svc/cli/setup/tray");
     }
 }
 
@@ -7865,6 +7929,13 @@ static void TestFontSubstitution() {
                         }
                         SendMessageW(tbWnd, WM_EXITSIZEMOVE, 0, 0);
                         pumpTb(4, 15);
+                        if (atEdge) {
+                            for (int w = 0; w < 24; ++w) {
+                                HWND chk = findTbOv(tbWnd);
+                                if (chk && IsWindowVisible(chk)) break;
+                                pumpTb(1, 25);
+                            }
+                        }
 
                         // Also test live hot-switch to a Variable Font named instance if installed (e.g. "Noto Sans KR Medium" -> weight 500)
                         bool vfWeightOk = true;

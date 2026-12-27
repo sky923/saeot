@@ -36,10 +36,9 @@ jobs:
         id: meta
         shell: pwsh
         run: |
-          $cmakeText = Get-Content -Path "CMakeLists.txt" -Raw
-          $baseVer = "1.5.0"
-          if ($cmakeText -match 'project\(saeot VERSION ([0-9]+\.[0-9]+\.[0-9]+)') {
-            $baseVer = $Matches[1]
+          $baseVer = (Get-Content -Path "VERSION" -Raw).Trim()
+          if ($baseVer -notmatch '^[0-9]+\.[0-9]+\.[0-9]+') {
+            throw "Invalid root VERSION file: '$baseVer'"
           }
 
           $channel = "release"

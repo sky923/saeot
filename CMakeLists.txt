@@ -3,12 +3,36 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 cmake_policy(SET CMP0141 NEW)
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 
-project(saeot VERSION 2.5.0 LANGUAGES C CXX)
+# Single Source of Truth version file at repository root (`VERSION`).
+# Editing `VERSION` automatically reconfigures CMake and propagates to all
+# C++ translation units, Win32 .rc resources, CLI, UI, and packages.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" SAEOT_VERSION_FILE_RAW)
+string(STRIP "${SAEOT_VERSION_FILE_RAW}" SAEOT_VERSION_FILE_RAW)
+if(NOT SAEOT_VERSION_FILE_RAW MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)(-[0-9A-Za-z.-]+)?$")
+    message(FATAL_ERROR "Invalid SemVer in root VERSION file: '${SAEOT_VERSION_FILE_RAW}'")
+endif()
+set(SAEOT_FILE_BASE_VERSION "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}.${CMAKE_MATCH_3}")
 
-set(SAEOT_FULL_VERSION "${PROJECT_VERSION}" CACHE STRING "Full SemVer version string (e.g. 1.5.0 or 1.5.1-beta.1)")
+project(saeot VERSION ${SAEOT_FILE_BASE_VERSION} LANGUAGES C CXX)
+
+set(SAEOT_FULL_VERSION "" CACHE STRING "Optional full SemVer override (leave empty to read from root VERSION file)")
+if(SAEOT_FULL_VERSION STREQUAL "")
+    set(SAEOT_EFFECTIVE_VERSION "${SAEOT_VERSION_FILE_RAW}")
+else()
+    set(SAEOT_EFFECTIVE_VERSION "${SAEOT_FULL_VERSION}")
+endif()
+if(NOT SAEOT_EFFECTIVE_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)(-[0-9A-Za-z.-]+)?$")
+    message(FATAL_ERROR "Invalid effective version: '${SAEOT_EFFECTIVE_VERSION}'")
+endif()
+set(SAEOT_VER_MAJOR "${CMAKE_MATCH_1}")
+set(SAEOT_VER_MINOR "${CMAKE_MATCH_2}")
+set(SAEOT_VER_PATCH "${CMAKE_MATCH_3}")
+set(SAEOT_VER_QUAD  "${SAEOT_VER_MAJOR}.${SAEOT_VER_MINOR}.${SAEOT_VER_PATCH}.0")
+
 set(SAEOT_BUILD_CHANNEL "" CACHE STRING "Build channel: release (master/stable) or beta (develop/unstable)")
 if(SAEOT_BUILD_CHANNEL STREQUAL "")
-    if(SAEOT_FULL_VERSION MATCHES "-")
+    if(SAEOT_EFFECTIVE_VERSION MATCHES "-")
         set(SAEOT_EFFECTIVE_CHANNEL "beta")
     else()
         set(SAEOT_EFFECTIVE_CHANNEL "release")
@@ -43,7 +67,7 @@ else()
     set(SAEOT_HOOK_NAME "saeot_hook32")
 endif()
 
-message(STATUS "Configuring saeot (새옷) v${SAEOT_FULL_VERSION} [${SAEOT_EFFECTIVE_CHANNEL}] for Windows 11 [${SAEOT_ARCH_NAME}]")
+message(STATUS "Configuring saeot (새옷) v${SAEOT_EFFECTIVE_VERSION} [${SAEOT_EFFECTIVE_CHANNEL}] for Windows 11 [${SAEOT_ARCH_NAME}]")
 
 # Force static MSVC CRT (/MT) across all targets including FreeType and MinHook
 # so injected hook DLLs have ZERO external VC++ runtime DLL dependencies!
@@ -73,6 +97,7 @@ endif()
 # Common Library (IPC, Config, Persistence, i18n, Safety, Watchdog, ACL)
 # ============================================================================
 add_library(saeot_common STATIC
+    src/common/saeot_version.h
     src/common/saeot_shared.h
     src/common/saeot_shared.cpp
     src/common/saeot_config.h
@@ -103,8 +128,12 @@ add_library(saeot_common STATIC
 )
 target_include_directories(saeot_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(saeot_common PUBLIC
-    SAEOT_FULL_VERSION_W=L"${SAEOT_FULL_VERSION}"
-    SAEOT_BUILD_CHANNEL_W=L"${SAEOT_EFFECTIVE_CHANNEL}"
+    SAEOT_VER_MAJOR=${SAEOT_VER_MAJOR}
+    SAEOT_VER_MINOR=${SAEOT_VER_MINOR}
+    SAEOT_VER_PATCH=${SAEOT_VER_PATCH}
+    SAEOT_VER_FULL_TOK=${SAEOT_EFFECTIVE_VERSION}
+    SAEOT_VER_QUAD_TOK=${SAEOT_VER_QUAD}
+    SAEOT_BUILD_CHANNEL_TOK=${SAEOT_EFFECTIVE_CHANNEL}
     SAEOT_IS_BETA_BUILD=${SAEOT_IS_BETA_NUM}
 )
 target_link_libraries(saeot_common PUBLIC advapi32 shell32 user32 gdi32)
@@ -212,6 +241,7 @@ endif()
 
 add_executable(saeot_cli
     src/cli/main.cpp
+    src/cli/saeot_cli.rc
 )
 target_link_libraries(saeot_cli PRIVATE saeot_setup_core saeot_updater saeot_common user32 advapi32)
 if(MSVC)
