@@ -6925,10 +6925,69 @@ static void TestFontSubstitution() {
             ClassifyFontGenericStyle(L"Times New Roman", 0) == SaeotFontGenericStyle::Serif &&
             ClassifyFontGenericStyle(L"Georgia", 0) == SaeotFontGenericStyle::Serif &&
             ClassifyFontGenericStyle(L"Consolas", 0) == SaeotFontGenericStyle::FixedWidth &&
+            ClassifyFontGenericStyle(L"Consolas Bold", 0) == SaeotFontGenericStyle::FixedWidth &&
+            ClassifyFontGenericStyle(L"Jetendard", 0) == SaeotFontGenericStyle::FixedWidth &&
+            ClassifyFontGenericStyle(L"Jetendard Medium", 0) == SaeotFontGenericStyle::FixedWidth &&
+            ClassifyFontGenericStyle(L"Monaspace Neon", 0) == SaeotFontGenericStyle::FixedWidth &&
+            ClassifyFontGenericStyle(L"Monotype Corsiva", 0) != SaeotFontGenericStyle::FixedWidth &&
+            ClassifyFontGenericStyle(L"Encode Sans", 0) == SaeotFontGenericStyle::SansSerif &&
             ClassifyFontGenericStyle(L"UnknownCustomMono", FIXED_PITCH | FF_MODERN) == SaeotFontGenericStyle::FixedWidth;
 
         CHECK(cleanList && allMatch && hasArial && hasCons && !hasFake && hitCons && exclOk && classOk,
               "Installed font catalog (full empty-query list), autocomplete search, icon/emoji exclusion shield & generic style classifier");
+
+        // 2b. Windows Terminal monospace protection: Tier-3 Common Style must NEVER hijack monospace fonts
+        //     (e.g. Jetendard / custom coding fonts) or active targets/companion fallbacks into SansSerif!
+        {
+            // 1) With FixedWidth empty & SansSerif=Tahoma, monospace fonts like Jetendard must NEVER be hijacked into Tahoma!
+            FontSubstitutionSettings wtEmpty{};
+            wtEmpty.enabled            = true;
+            wtEmpty.commonStyleEnabled = true;
+            wtEmpty.sansSerifFont      = L"Tahoma";
+            std::wstring outEmpty;
+            const bool emptyFixedSafe =
+                !ResolveFontSubstitutionFromSettings(wtEmpty, L"Jetendard", 0, outEmpty) &&
+                !ResolveFontSubstitutionFromSettings(wtEmpty, L"Monaspace Neon", 0, outEmpty) &&
+                !ResolveFontSubstitutionFromSettings(wtEmpty, L"Monotype Corsiva", 0, outEmpty);
+
+            // 2) With FixedWidth configured, requesting the FixedWidth target or a companion fallback must stay untouched,
+            //    while other monospace fonts (Courier New, Jetendard when FixedWidth!=Jetendard) map to FixedWidth (never SansSerif)!
+            FontSubstitutionSettings wt{};
+            wt.enabled            = true;
+            wt.commonStyleEnabled = true;
+            wt.sansSerifFont      = L"Tahoma";
+            wt.sansFallback.SetRegionFallbackFont(FontUnicodeRegion::LatinExtended, L"Verdana");
+            wt.fixedWidthFont     = IsFontInstalledOnSystem(L"Jetendard") ? L"Jetendard" : L"Consolas";
+            std::wstring outWt, outJet;
+            const bool jetRes = ResolveFontSubstitutionFromSettings(wt, L"Jetendard", 0, outJet);
+            const bool jetOk  = AreSameFontFamilyByAlias(wt.fixedWidthFont, L"Jetendard")
+                ? !jetRes
+                : (jetRes && AreSameFontFamilyByAlias(outJet, wt.fixedWidthFont));
+            const bool monoNotHijacked =
+                emptyFixedSafe &&
+                !ResolveFontSubstitutionFromSettings(wt, wt.fixedWidthFont, 0, outWt) &&
+                jetOk &&
+                !ResolveFontSubstitutionFromSettings(wt, L"Verdana", 0, outWt) &&
+                ResolveFontSubstitutionFromSettings(wt, L"Courier New", 0, outWt) &&
+                AreSameFontFamilyByAlias(outWt, wt.fixedWidthFont);
+
+            // Even when FixedWidth is configured to a non-monospace font (e.g. Georgia), Tier-3 SansSerif/Serif
+            // MUST NOT hijack that active FixedWidth target back into another Common Style slot!
+            FontSubstitutionSettings crossProtect{};
+            crossProtect.enabled            = true;
+            crossProtect.commonStyleEnabled = true;
+            crossProtect.sansSerifFont      = L"Tahoma";
+            crossProtect.serifFont          = L"Cambria";
+            crossProtect.fixedWidthFont     = L"Georgia";
+            std::wstring outCross;
+            const bool activeTargetProtected =
+                !ResolveFontSubstitutionFromSettings(crossProtect, L"Georgia", 0, outCross) &&
+                ResolveFontSubstitutionFromSettings(crossProtect, L"Courier New", 0, outCross) &&
+                AreSameFontFamilyByAlias(outCross, L"Georgia");
+
+            CHECK(monoNotHijacked && activeTargetProtected,
+                  "Common Style preserves monospace fonts (Jetendard/Windows Terminal) & never hijacks active targets/companions");
+        }
     }
 
     // 3. Deterministic policy resolver (master toggle, common style toggle, rule priority, empty/uninstalled targets)

@@ -102,7 +102,7 @@ sequenceDiagram
 | `src/setup/` | `saeot_setup.exe` | UAC 자체 압축 해제(LZMS) 설치·제거 패키지. 약관 동의(`/S`), 경로 지정, AppContainer/LPAC ACL, 설치 메타데이터·`PATH`·시작 메뉴 등록 및 완전 제거 |
 | `src/cli/` | `saeot_cli.exe` | `status [--brief\|--font]`, `fontsub`, `system`, `macinput`, `channel`/`update`/`upgrade`, `install`/`uninstall` |
 | `scripts/` | `build.ps1`, `setup-build-env.ps1` | x64/x86/ARM64 빌드·핫스왑(ACL 유지) 및 `*-setup.exe`/ZIP/SHA256 패키징 |
-| `tests/` | `saeot_tests.exe` | **186항목** 자동화 검증 스위트 (IPC, FreeType/이모지/심볼, GDI/Uniscribe 메트릭·DirectWrite/WinUI 3/D2D/GDI+/EBDT, 타이틀바·`conhost.exe`, 폰트 교체·`dlig` 가드·순환 차단, 셸 아이콘, 예외 목록·7-Zip APC, macOS 키 입력, 진단 로깅) |
+| `tests/` | `saeot_tests.exe` | **187항목** 자동화 검증 스위트 (IPC, FreeType/이모지/심볼, GDI/Uniscribe 메트릭·DirectWrite/WinUI 3/D2D/GDI+/EBDT, 타이틀바·`conhost.exe`, 폰트 교체·`dlig` 가드·고정폭 보호·순환 차단, 셸 아이콘, 예외 목록·7-Zip APC, macOS 키 입력, 진단 로깅) |
 
 ---
 
