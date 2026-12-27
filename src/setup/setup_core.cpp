@@ -913,6 +913,12 @@ bool PerformSystemInstall(
     CreateStartMenuShortcut(installDir);
     EnsureSaeotDataDirectoryAcls();
 
+    // First-time installation defaults: Minimal Corner Arrow (all sizes) + Mini Monochrome Shield (all sizes).
+    // Upgrades and preserved system_settings.ini files are never overwritten.
+    if (!isUpgradeFlow && !HasSavedSystemIconSettings()) {
+        InitializeFirstInstallSystemIconsIfNeeded(/*applyToRegistry=*/true);
+    }
+
     if (upgradeReport.valid && !opts.upgradeCli) {
         SavePendingUpgradeReport(upgradeReport);
     } else if (opts.upgradeCli) {

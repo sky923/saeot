@@ -3469,8 +3469,12 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
         SaeotGeneralSettings gen{};
         std::vector<std::wstring> excl;
-        if (!LoadConfigFromIni(GetDefaultConfigPath(), cfg, &excl, &gen)) {
+        const bool firstCliInstall = !LoadConfigFromIni(GetDefaultConfigPath(), cfg, &excl, &gen);
+        if (firstCliInstall) {
             SaveConfigToIni(GetDefaultConfigPath(), cfg, excl, &gen);
+        }
+        if (firstCliInstall && !HasSavedSystemIconSettings()) {
+            InitializeFirstInstallSystemIconsIfNeeded(/*applyToRegistry=*/elevated);
         }
         WarmupSystemEbdtCache(ComputeHanjaBoostTier(cfg, gen.chromiumBoostMode));
 

@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>새옷 (saeot) — Windows 11 macOS 폰트 &amp; 컬러 이모지 엔진</title>
-  <meta name="description" content="Windows 11에 macOS처럼 또렷하고 편안한 타이포그래피와 풀컬러 이모지를 입혀 주는 초경량 오픈소스 엔진. x64·x86·ARM64 실험적 버전." />
+  <title>새옷 (saeot) — Windows 10/11 순수 그레이스케일 폰트 · 컬러 이모지 엔진</title>
+  <meta name="description" content="ClearType RGB 색 번짐을 제거하고 무힌팅 그레이스케일·광학 획 보정, 풀컬러 이모지, 시스템 전역 폰트 교체를 OS 파일 수정 없이 적용하는 Windows 10/11 오픈소스 엔진." />
   <script>
     (function () {
       try {
@@ -54,16 +54,16 @@
     <section class="hero">
       <div class="container">
         <div class="hero-pills">
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.6.0</span>
-          <span class="badge">Windows 11 · x64 / x86 / ARM64</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.7.1</span>
+          <span class="badge">Windows 10 · 11 · x64 / x86 / ARM64</span>
           <a class="badge badge-green" id="heroStarPill" href="https://github.com/sky923/saeot/stargazers" target="_blank" rel="noopener">★ — Stars</a>
         </div>
 
-        <h1 data-i18n="home.title">Windows 11의 모든 글자에<br /><span class="hero-accent">macOS 선명함과 컬러 이모지</span>를 입히다</h1>
+        <h1 data-i18n="home.title">색 번짐 없는 선명한 글꼴과<br /><span class="hero-accent">풀컬러 이모지 · 전역 폰트 교체</span></h1>
 
         <p class="hero-sub" data-i18n="home.sub">
-          <strong>새옷(saeot)</strong>은 ClearType 특유의 RGB 색 번짐을 없애고 FreeType 2.13.3으로 macOS처럼 균일하고 편안한 글꼴을 그려 주는 초경량 오픈소스 엔진입니다.
-          탐색기·브라우저·개발 도구부터 기본 콘솔(<code>conhost.exe</code>)과 레거시 타이틀바까지 시스템 파일 수정 없이 적용됩니다.
+          <strong>새옷(saeot)</strong>은 FreeType 2.13.3으로 ClearType RGB 색 번짐을 제거하고 무힌팅 그레이스케일·광학 획 보정과 풀컬러 이모지를 적용하는 초경량 엔진입니다.
+          탐색기·브라우저·IDE·<code>conhost.exe</code>·레거시 타이틀바까지 OS 파일 수정 없이 동작합니다.
         </p>
 
         <div class="hero-cta">
@@ -74,28 +74,27 @@
         <aside class="exp-banner" role="note" aria-label="Channel and terms notice">
           <span class="exp-banner-icon" aria-hidden="true">!</span>
           <p data-i18n="home.notice">
-            <strong>정식 · 베타 채널 안내:</strong> <code>master</code>는 안정화 검증을 거친 정식 버전(Release), <code>develop</code>은 신규 기능을 먼저 시험하는 베타 버전(Beta)으로 배포됩니다.
-            오류 내역은 기본적으로 <code>saeot_errors.jsonl</code>에 로컬 기록되며(전체 추적 로그 <code>saeot_diag.jsonl</code>은 기본 꺼짐),
-            사용 시 <a href="./terms.html">사용자 약관</a>에 암묵적으로 동의한 것으로 간주됩니다.
+            <strong>배포 채널 안내:</strong> <code>master</code>는 안정 버전(Release), <code>develop</code>은 사전 시험 버전(Beta)입니다.
+            오류는 <code>saeot_errors.jsonl</code>에 로컬 저장되며(<code>saeot_diag.jsonl</code> 기본 꺼짐), 사용 시 <a href="./terms.html">사용자 약관</a>에 동의한 것으로 간주됩니다.
           </p>
         </aside>
 
         <div class="hero-metrics">
           <div class="metric-pill">
             <span class="metric-num">0.00%</span>
-            <span class="metric-txt" data-i18n="home.m1">평상시 유휴 CPU</span>
+            <span class="metric-txt" data-i18n="home.m1">유휴 CPU</span>
           </div>
           <div class="metric-pill">
             <span class="metric-num">0.001s</span>
-            <span class="metric-txt" data-i18n="home.m2">단축키 한 번에 순정 복귀</span>
+            <span class="metric-txt" data-i18n="home.m2">단축키 즉시 복귀</span>
           </div>
           <div class="metric-pill">
             <span class="metric-num" data-i18n="home.m3.num">0개</span>
-            <span class="metric-txt" data-i18n="home.m3">외부 DLL · 시스템 파일 수정</span>
+            <span class="metric-txt" data-i18n="home.m3">외부 DLL · OS 파일 수정</span>
           </div>
           <div class="metric-pill">
             <span class="metric-num">x64 · x86 · ARM64</span>
-            <span class="metric-txt" data-i18n="home.m4">Windows 10 · 11 전 아키텍처 네이티브</span>
+            <span class="metric-txt" data-i18n="home.m4">Windows 10 · 11 네이티브</span>
           </div>
         </div>
       </div>
@@ -106,25 +105,25 @@
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="home.proof.eyebrow">REAL 1:1 PIXEL PROOF</span>
-          <h2 data-i18n="home.proof.title">시뮬레이션이 아닌 실제 Windows 11 1:1 렌더링 캡처</h2>
-          <p data-i18n="home.proof.sub">이미지를 클릭하면 1:1 원본 픽셀 크기로 확대해 획의 농도와 색 번짐 제거 효과를 직접 확인할 수 있습니다.</p>
+          <h2 data-i18n="home.proof.title">실제 Windows 11 1:1 픽셀 렌더링 비교</h2>
+          <p data-i18n="home.proof.sub">이미지를 클릭하면 1:1 원본 해상도로 확대됩니다.</p>
         </div>
 
         <div class="proof-grid">
           <article class="proof-card">
             <div>
               <span class="badge badge-green" data-i18n="home.proof.c1.b">데스크톱 · 앱 텍스트</span>
-              <h3 data-i18n="home.proof.c1.t">macOS Sequoia + 컬러 이모지 vs ClearType</h3>
-              <p data-i18n="home.proof.c1.d">RGB 색 번짐 없이 균일한 한글·영문 획 농도와 풀컬러 이모지 렌더링을 비교해 보세요.</p>
+              <h3 data-i18n="home.proof.c1.t">순수 그레이스케일 + 컬러 이모지 vs ClearType</h3>
+              <p data-i18n="home.proof.c1.d">RGB 색 번짐 없는 균일한 획 농도와 풀컬러 이모지를 비교해 보세요.</p>
             </div>
             <figure class="shot-frame">
               <img
                 class="zoomable-img"
                 src="./assets/comparison-macos-vs-native.png"
-                alt="새옷 macOS Sequoia 렌더링과 Windows 기본 ClearType 1:1 픽셀 비교"
+                alt="새옷 순수 그레이스케일 렌더링과 Windows 기본 ClearType 1:1 픽셀 비교"
               />
               <figcaption data-i18n="home.proof.c1.cap">
-                위: 새옷 macOS Sequoia (색 번짐 없음 · 컬러 이모지) / 아래: Windows 기본 ClearType
+                위: 새옷 순수 그레이스케일 (색 번짐 없음 · 컬러 이모지) / 아래: Windows 기본 ClearType
               </figcaption>
             </figure>
           </article>
@@ -132,8 +131,8 @@
           <article class="proof-card">
             <div>
               <span class="badge badge-green" data-i18n="home.proof.c2.b">Windows 기본 콘솔 (conhost.exe)</span>
-              <h3 data-i18n="home.proof.c2.t">cmd · pwsh에서도 macOS 폰트와 풀컬러 이모지</h3>
-              <p data-i18n="home.proof.c2.d">화면에 표시된 콘솔 창만 선별 감지해 헤드리스 ConPTY에 부담 없이 가변 굵기·ZWJ/피부색 합성 이모지·컬러 키캡을 균일 셀 폭으로 적용합니다.</p>
+              <h3 data-i18n="home.proof.c2.t">cmd · pwsh 가변 폰트 &amp; 풀컬러 이모지</h3>
+              <p data-i18n="home.proof.c2.d">가시 콘솔 창만 선별 감지해 가변 굵기와 셀 맞춤 ZWJ·피부색·키캡 이모지를 적용합니다(헤드리스 ConPTY 제외).</p>
             </div>
             <figure class="shot-frame">
               <img
@@ -143,7 +142,7 @@
                 loading="lazy"
               />
               <figcaption data-i18n="home.proof.c2.cap">
-                왼쪽: Windows 기본 conhost.exe / 오른쪽: 새옷 적용 (Cascadia Mono 가변 굵기 + ZWJ·피부색·키캡 풀컬러 이모지)
+                왼쪽: Windows 기본 conhost.exe / 오른쪽: 새옷 적용 (Cascadia Mono 가변 굵기 + 풀컬러 이모지)
               </figcaption>
             </figure>
           </article>
@@ -152,7 +151,7 @@
             <div>
               <span class="badge badge-green" data-i18n="home.proof.c3.b">WinUI 3 네이티브 설정 창</span>
               <h3 data-i18n="home.proof.c3.t">라이트 · 다크 모드 &amp; 실시간 FreeType 미리보기</h3>
-              <p data-i18n="home.proof.c3.d">타이틀바 상태 표시·즉시 토글, 라이트/다크 동시 미리보기(애플·닌텐도·리눅스 전용 기호 포함), 프리셋과 업데이트 채널을 한곳에서 제어합니다.</p>
+              <p data-i18n="home.proof.c3.d">타이틀바 즉시 토글, 라이트·다크 동시 미리보기(전용 기호 포함), 프리셋, 업데이트 채널을 한 창에서 제어합니다.</p>
             </div>
             <figure class="shot-frame">
               <img
@@ -163,7 +162,7 @@
                 loading="lazy"
               />
               <figcaption data-i18n="home.proof.c3.cap">
-                Windows 11 WinUI 3 설정 창 — 실시간 FreeType 미리보기 · macOS Classic Grayscale 기본 프리셋 · 다크/라이트 자동 전환
+                WinUI 3 설정 창 — 실시간 FreeType 미리보기 · 기본 그레이스케일 프리셋 · 다크/라이트 자동 전환
               </figcaption>
             </figure>
           </article>
@@ -171,8 +170,8 @@
           <article class="proof-card">
             <div>
               <span class="badge badge-green" data-i18n="home.proof.c4.b">시스템 전역 폰트 교체</span>
-              <h3 data-i18n="home.proof.c4.t">크롬 연결형 우선순위 3탭 · 누락 영역 보완 &amp; 무한 순환 차단</h3>
-              <p data-i18n="home.proof.c4.d">탭별 독립 활성화 체크박스로 1순위 폰트군 별 규칙 › 2순위 윈도우 UI › 3순위 공통 스타일을 제어하며, 누락 다국어 영역 보완 폰트와 무한 순환 자동 경고·차단을 지원합니다.</p>
+              <h3 data-i18n="home.proof.c4.t">우선순위 3탭 · 누락 영역 보완 · 무한 순환 차단</h3>
+              <p data-i18n="home.proof.c4.d">폰트군 규칙 › 윈도우 UI(크기 포함) › 공통 스타일을 독립 제어하고, 누락 언어 영역 보완과 순환 차단을 지원합니다.</p>
             </div>
             <figure class="shot-frame">
               <img
@@ -183,47 +182,47 @@
                 loading="lazy"
               />
               <figcaption data-i18n="home.proof.c4.cap">
-                WinUI 3 폰트 교체 — 크롬 연결형 3탭 · 탭별 독립 체크박스 · 누락 원본 영역 보완 및 등록(초록)/미등록·순환 차단(붉은색) 표시
+                WinUI 3 폰트 교체 — 연결형 3탭 · 누락 영역 보완 · 등록(초록)/미등록·순환 차단(붉은색) 표시
               </figcaption>
             </figure>
           </article>
 
           <article class="proof-card">
             <div>
-              <span class="badge badge-amber" data-i18n="home.proof.c5.b">macOS 키 입력 지원 · 실험적 기능</span>
-              <h3 data-i18n="home.proof.c5.t">macOS Option(⌥) 94종 특수문자 단축키 (데드키 1타 즉시)</h3>
-              <p data-i18n="home.proof.c5.d">한/영 상태와 무관한 물리 키 위치로 94종 특수문자(·⌘·∞·€ 등)를 연속 입력하며, 데드키 5종 1타 즉시 출력·항목별 원본 키 유지·한국어 103/106키 왼쪽 Alt 자동 감지를 지원합니다.</p>
+              <span class="badge badge-amber" data-i18n="home.proof.c5.b">macOS 키 입력 지원 · 실험적</span>
+              <h3 data-i18n="home.proof.c5.t">Option(⌥) 94종 특수문자 단축키 (데드키 1타)</h3>
+              <p data-i18n="home.proof.c5.d">한/영 무관 물리 키 위치로 94종 특수문자(·⌘·∞·€)를 입력합니다. 데드키 5종 1타 출력, 항목별 해제, 키보드 자동 감지를 지원합니다.</p>
             </div>
             <figure class="shot-frame">
               <img
                 id="homeMacInputImg"
                 class="zoomable-img"
                 src="./assets/macinput-ko.png"
-                alt="새옷 Windows 11 WinUI 3 macOS 키 입력 지원 (특수문자 단축키) 스크린샷"
+                alt="새옷 WinUI 3 macOS 키 입력 지원 (특수문자 단축키) 스크린샷"
                 loading="lazy"
               />
               <figcaption data-i18n="home.proof.c5.cap">
-                WinUI 3 macOS 키 입력 지원 (실험적) — 94종 ⌥/⌥+⇧ 단축키 개별 활성화 · 1타 즉시 데드키 · 예외 프로그램 관리
+                WinUI 3 macOS 키 입력 (실험적) — 94종 ⌥/⌥+⇧ 개별 토글 · 데드키 1타 · 예외 앱 관리
               </figcaption>
             </figure>
           </article>
 
           <article class="proof-card">
             <div>
-              <span class="badge badge-amber" data-i18n="home.proof.c6.b">macOS식 서브워드 이동·삭제 · 실험적 기능</span>
-              <h3 data-i18n="home.proof.c6.t">CamelCase · 기호 단위 이동·삭제 &amp; 안티치트 자동 보호</h3>
-              <p data-i18n="home.proof.c6.d">⌥+←/→(Shift 선택) 이동과 ⌥+Backspace/Delete 서브워드 삭제를 지원하며(기본 꺼짐), UIA 불가 시 폴백/원본 수용 선택과 안티치트·게임 시 키보드 훅 완전 해제를 제공합니다.</p>
+              <span class="badge badge-amber" data-i18n="home.proof.c6.b">서브워드 이동·삭제 · 실험적</span>
+              <h3 data-i18n="home.proof.c6.t">CamelCase · 기호 이동·삭제 &amp; 안티치트 자동 보호</h3>
+              <p data-i18n="home.proof.c6.d">⌥+←/→(Shift 선택) 이동과 ⌥+Backspace/Delete 삭제를 지원합니다(기본 꺼짐). 게임·안티치트 시 키보드 훅을 즉시 해제합니다.</p>
             </div>
             <figure class="shot-frame">
               <img
                 id="homeMacSubwordImg"
                 class="zoomable-img"
                 src="./assets/macinput-subword-ko.png"
-                alt="새옷 Windows 11 WinUI 3 macOS식 서브워드 커서 이동·삭제 스크린샷"
+                alt="새옷 WinUI 3 서브워드 커서 이동·삭제 스크린샷"
                 loading="lazy"
               />
               <figcaption data-i18n="home.proof.c6.cap">
-                WinUI 3 macOS식 서브워드 커서 이동·삭제 (실험적) — ←/→/Backspace/Delete · UIA 폴백 정책 · CamelCase 테스트란 · 안티치트 훅 해제
+                WinUI 3 서브워드 이동·삭제 (실험적) — ←/→/BS/Del · UIA 폴백 · 테스트란 · 안티치트 훅 해제
               </figcaption>
             </figure>
           </article>
@@ -236,8 +235,8 @@
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="home.hub.eyebrow">EXPLORE SAEOT</span>
-          <h2 data-i18n="home.hub.title">필요한 정보를 페이지별로 빠르게 살펴보세요</h2>
-          <p data-i18n="home.hub.sub">한 페이지에 길게 늘어놓지 않고 목적에 맞게 깔끔하게 분리했습니다.</p>
+          <h2 data-i18n="home.hub.title">페이지별 안내</h2>
+          <p data-i18n="home.hub.sub">기능, 설치, 진단, 약관을 주제별로 정리했습니다.</p>
         </div>
 
         <div class="hub-grid">
@@ -247,7 +246,7 @@
               <span class="hub-arrow">→</span>
             </div>
             <h3 data-i18n="home.hub.1.t">기능 · 설정 창 · 비교표</h3>
-            <p data-i18n="home.hub.1.d">실시간 라이트/다크 미리보기 설정 창, 픽셀·EBDT 옵션, 기존 도구와의 차이 및 브라우저별 적용 범위를 확인하세요.</p>
+            <p data-i18n="home.hub.1.d">WinUI 3 설정 창, 픽셀·EBDT 옵션, 기존 도구 비교, 브라우저·WinUI 적용 범위.</p>
             <div class="hub-tags">
               <span class="mini-tag">Live Settings UI</span>
               <span class="mini-tag">EBDT Mirror</span>
@@ -261,7 +260,7 @@
               <span class="hub-arrow">→</span>
             </div>
             <h3 data-i18n="home.hub.2.t">다운로드 · CLI · 소스 빌드</h3>
-            <p data-i18n="home.hub.2.d">x64 · ARM64 · x86 관리자 설치 패키지 다운로드, 조용한 설치(/S), saeot_cli 설치/제거 및 소스 빌드 과정을 안내합니다.</p>
+            <p data-i18n="home.hub.2.d">x64·ARM64·x86 설치 패키지, 조용한 설치(/S), CLI, 소스 빌드, 7단계 수동 제거.</p>
             <div class="hub-tags">
               <span class="mini-tag">x64 / ARM64 / x86</span>
               <span class="mini-tag">SHA256</span>
@@ -274,8 +273,8 @@
               <span class="hub-icon" aria-hidden="true">◎</span>
               <span class="hub-arrow">→</span>
             </div>
-            <h3 data-i18n="home.hub.3.t">호환성 목표 · 진단 로그</h3>
-            <p data-i18n="home.hub.3.d">saeot_diag.jsonl과 오류 전용 saeot_errors.jsonl 분리 구조, 쉬운 오류 코드 해설, 커널 샌드박스 보호 정책을 설명합니다.</p>
+            <h3 data-i18n="home.hub.3.t">호환성 · 진단 로그</h3>
+            <p data-i18n="home.hub.3.d">JSONL 분리 로깅, 오류 코드 해설, 커널 샌드박스·안티치트 보호 정책.</p>
             <div class="hub-tags">
               <span class="mini-tag">saeot_errors.jsonl</span>
               <span class="mini-tag">Error Inspector</span>
@@ -289,7 +288,7 @@
               <span class="hub-arrow">→</span>
             </div>
             <h3 data-i18n="home.hub.4.t">정식 · 베타 사용자 약관</h3>
-            <p data-i18n="home.hub.4.d">정식 버전(Release)과 베타 버전(Beta) 각각의 사용자 약관, 로컬 오류 진단 로깅(외부 전송 없음), 즉시 복구 방법 및 오픈소스 라이선스 전문입니다.</p>
+            <p data-i18n="home.hub.4.d">Release·Beta 약관, 로컬 로깅 고지, 즉시 복구 방법, 오픈소스 라이선스.</p>
             <div class="hub-tags">
               <span class="mini-tag">Release &amp; Beta</span>
               <span class="mini-tag">Local-Only Logs</span>
@@ -305,12 +304,12 @@
       <div class="container">
         <div class="cta-band">
           <div>
-            <h2 data-i18n="home.cta2.t">지금 바로 Windows 11에 새옷을 입혀 보세요</h2>
-            <p data-i18n="home.cta2.d">시스템 파일을 수정하지 않으며, Ctrl+Alt+Shift+F12로 언제든 0.001초 만에 기본 화면으로 돌아갈 수 있습니다.</p>
+            <h2 data-i18n="home.cta2.t">OS 파일 수정 없이 바로 시작하세요</h2>
+            <p data-i18n="home.cta2.d">언제든 Ctrl+Alt+Shift+F12로 0.001초 만에 기본 ClearType으로 돌아갈 수 있습니다.</p>
           </div>
           <div class="cta-actions">
             <a href="./download.html" class="btn btn-primary" data-i18n="home.cta2.b1">최신 패키지 받기</a>
-            <a href="./diagnostics.html" class="btn btn-secondary" data-i18n="home.cta2.b2">호환성 · 진단 구조 보기</a>
+            <a href="./diagnostics.html" class="btn btn-secondary" data-i18n="home.cta2.b2">호환성 · 진단 보기</a>
           </div>
         </div>
       </div>

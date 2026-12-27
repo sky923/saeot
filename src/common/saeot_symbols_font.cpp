@@ -3385,12 +3385,8 @@ bool ValidateSfntBufferWithDirectWrite(const std::vector<uint8_t>& sfntBytes) no
         return false;
     }
 
-    HMODULE hDw = GetModuleHandleW(L"dwrite.dll");
-    HMODULE hLoaded = nullptr;
-    if (!hDw) {
-        hLoaded = LoadLibraryW(L"dwrite.dll");
-        hDw = hLoaded;
-    }
+    // Always hold an explicit per-call LoadLibraryW reference to eliminate multithreaded unload races.
+    HMODULE hDw = LoadLibraryW(L"dwrite.dll");
     if (!hDw) {
         return true; // DirectWrite unavailable on host -> fall back to structural validation
     }
@@ -3398,7 +3394,7 @@ bool ValidateSfntBufferWithDirectWrite(const std::vector<uint8_t>& sfntBytes) no
     using FnDwCreate = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
     auto pCreate = reinterpret_cast<FnDwCreate>(GetProcAddress(hDw, "DWriteCreateFactory"));
     if (!pCreate) {
-        if (hLoaded) FreeLibrary(hLoaded);
+        FreeLibrary(hDw);
         return true;
     }
 
@@ -3453,9 +3449,7 @@ bool ValidateSfntBufferWithDirectWrite(const std::vector<uint8_t>& sfntBytes) no
         unk->Release();
     }
 
-    if (hLoaded) {
-        FreeLibrary(hLoaded);
-    }
+    FreeLibrary(hDw);
     return checkedWithDWrite ? valid : true;
 }
 
@@ -4524,12 +4518,7 @@ static void FlushDirectWriteSystemFontCache(
     // verifies the cross-process shared section (GetSystemFontCollection(checkForUpdates=FALSE))
     // so even brand-new processes calling GetSystemFontCollection(FALSE) see the exact live state
     // immediately (0ms lag on Activate, 100% instant clean revert on Deactivate!).
-    HMODULE hDw = GetModuleHandleW(L"dwrite.dll");
-    HMODULE hLoaded = nullptr;
-    if (!hDw) {
-        hLoaded = LoadLibraryW(L"dwrite.dll");
-        hDw = hLoaded;
-    }
+    HMODULE hDw = LoadLibraryW(L"dwrite.dll");
     if (hDw) {
         using FnDwCreate = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
         auto pCreate = reinterpret_cast<FnDwCreate>(GetProcAddress(hDw, "DWriteCreateFactory"));
@@ -4751,9 +4740,7 @@ static void FlushDirectWriteSystemFontCache(
                 }
             }
         }
-    }
-    if (hLoaded) {
-        FreeLibrary(hLoaded);
+        FreeLibrary(hDw);
     }
 }
 
@@ -5012,12 +4999,7 @@ static std::string BuildGeckoUserContentCssBlock() {
     // Probe DirectWrite's installed system font collection once so locally installed families are skipped!
     IDWriteFactory* dwFac = nullptr;
     IDWriteFontCollection* sysCol = nullptr;
-    HMODULE hDw = GetModuleHandleW(L"dwrite.dll");
-    HMODULE hLoaded = nullptr;
-    if (!hDw) {
-        hLoaded = LoadLibraryW(L"dwrite.dll");
-        hDw = hLoaded;
-    }
+    HMODULE hDw = LoadLibraryW(L"dwrite.dll");
     if (hDw) {
         using FnDwCreate = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
         if (auto pCreate = reinterpret_cast<FnDwCreate>(GetProcAddress(hDw, "DWriteCreateFactory"))) {
@@ -5060,7 +5042,7 @@ static std::string BuildGeckoUserContentCssBlock() {
 
     if (sysCol) sysCol->Release();
     if (dwFac) dwFac->Release();
-    if (hLoaded) FreeLibrary(hLoaded);
+    if (hDw) FreeLibrary(hDw);
     return css;
 }
 

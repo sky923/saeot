@@ -22,6 +22,37 @@ static FnLoadLibraryExW g_origLoadLibraryExW = nullptr;
 static void* g_targetLoadLibraryExW = nullptr;
 static std::mutex g_lazyHookMutex;
 static std::atomic<bool> g_ldrWorkItemQueued{false};
+static std::mutex g_retainedModulesMutex;
+static std::vector<HMODULE> g_retainedHookedModules;
+
+// Holds an explicit OS reference count on any dynamically hooked system rendering DLL
+// (dwrite.dll, DWriteCore.dll, d2d1.dll, gdiplus.dll, usp10.dll, uxtheme.dll) for the lifetime
+// of our active hooks so host apps (e.g. OfficeClickToRun / plugin hosts) cannot FreeLibrary()
+// a hooked DLL out from under active MinHook trampolines or cached COM factories!
+static void RetainHookedModuleRef(const wchar_t* moduleName) noexcept {
+    if (!moduleName || !moduleName[0]) return;
+    HMODULE hRef = nullptr;
+    if (!GetModuleHandleExW(0, moduleName, &hRef) || !hRef) return;
+    std::lock_guard<std::mutex> lock(g_retainedModulesMutex);
+    for (HMODULE existing : g_retainedHookedModules) {
+        if (existing == hRef) {
+            FreeLibrary(hRef);
+            return;
+        }
+    }
+    g_retainedHookedModules.push_back(hRef);
+}
+
+static void ReleaseRetainedHookedModuleRefs() noexcept {
+    std::vector<HMODULE> refs;
+    {
+        std::lock_guard<std::mutex> lock(g_retainedModulesMutex);
+        refs.swap(g_retainedHookedModules);
+    }
+    for (HMODULE h : refs) {
+        if (h) FreeLibrary(h);
+    }
+}
 
 // Minimal NT LdrRegisterDllNotification ABI definitions (avoids winternl/ntddk header conflicts)
 struct SaeotUnicodeString {
@@ -106,19 +137,25 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
     bool queuedAny = false;
     if ((!IsScriptTextOutHookInstalled() && GetModuleHandleW(L"usp10.dll")) ||
         (!IsThemeSysFontHookInstalled()  && GetModuleHandleW(L"uxtheme.dll"))) {
+        RetainHookedModuleRef(L"usp10.dll");
+        RetainHookedModuleRef(L"uxtheme.dll");
         InstallGdiHooks();
         queuedAny = true;
     }
     if ((!IsDirectWriteHookInstalled() && GetModuleHandleW(L"dwrite.dll")) ||
         (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll"))) {
+        RetainHookedModuleRef(L"dwrite.dll");
+        RetainHookedModuleRef(L"DWriteCore.dll");
         InstallDirectWriteHooks();
         queuedAny = true;
     }
     if (!IsCurrentProcessSafeFontOnlyUi() && !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
+        RetainHookedModuleRef(L"d2d1.dll");
         InstallDirect2DHooks();
         queuedAny = true;
     }
     if (!IsGdiPlusHookInstalled() && GetModuleHandleW(L"gdiplus.dll")) {
+        RetainHookedModuleRef(L"gdiplus.dll");
         InstallGdiPlusHooks();
         queuedAny = true;
     }
@@ -297,6 +334,9 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     if (state.initialized.exchange(true)) {
         return true;
     }
+    state.isStandaloneMode.store(standaloneMode, std::memory_order_release);
+    state.userExcludedLive.store(false, std::memory_order_release);
+    state.lastExclusionSyncGen.store(-1, std::memory_order_release);
 
     // Safety Check 1: Never activate in Windows Safe Mode!
     if (IsWindowsSafeMode()) {
@@ -405,6 +445,12 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
 
     // Batch-queue all initial hooks across GDI, DirectWrite, Direct2D, GDI+, Titlebar,
     // Child-Process Early Injection, and LoadLibraryExW, then activate in ONE single thread freeze (~1-2ms)!
+    RetainHookedModuleRef(L"usp10.dll");
+    RetainHookedModuleRef(L"uxtheme.dll");
+    RetainHookedModuleRef(L"dwrite.dll");
+    RetainHookedModuleRef(L"DWriteCore.dll");
+    if (!safeFontOnly) RetainHookedModuleRef(L"d2d1.dll");
+    RetainHookedModuleRef(L"gdiplus.dll");
     bool gdiOk = InstallGdiHooks();
     bool dwOk  = InstallDirectWriteHooks();
     bool d2dOk = safeFontOnly ? false : InstallDirect2DHooks();
@@ -508,6 +554,7 @@ static void ShutdownAllHooksInternal() {
     UninstallGdiHooks();
 
     MH_Uninitialize();
+    ReleaseRetainedHookedModuleRefs();
 
     state.FlushTelemetryNow();
     if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
@@ -517,9 +564,18 @@ static void ShutdownAllHooksInternal() {
     GetGlobalEngine().Shutdown();
 }
 
+static void SafeInitializeAllHooks(bool standaloneMode) noexcept {
+    __try {
+        InitializeAllHooksInternal(standaloneMode);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        GetHookState().RecordFaultAndTripBreaker(L"DeferredInitThread", GetExceptionCode());
+    }
+}
+
 static DWORD WINAPI DeferredInitThread(LPVOID) {
-    // Runs outside DllMain loader lock to avoid deadlocks
-    InitializeAllHooksInternal(false);
+    // Runs outside DllMain loader lock to avoid deadlocks; SEH barrier prevents any unexpected
+    // early-startup exception from terminating the host application.
+    SafeInitializeAllHooks(false);
     return 0;
 }
 

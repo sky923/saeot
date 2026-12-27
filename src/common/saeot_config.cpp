@@ -13,6 +13,7 @@
 #include <map>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace saeot {
 
@@ -116,6 +117,74 @@ static void FlushWin32IniCache(const std::wstring& iniPath) {
     }
 }
 
+static bool ParseExclusionIniSection(
+    const std::wstring& iniPath,
+    std::vector<UserExclusionEntry>& outEntries)
+{
+    outEntries.clear();
+    if (iniPath.empty() || GetFileAttributesW(iniPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+
+    // Dynamically grow buffer if user has a very large exclusion list
+    std::vector<wchar_t> sectionBuf(16384u, L'\0');
+    DWORD len = GetPrivateProfileSectionW(
+        L"ExcludeProcesses", sectionBuf.data(), static_cast<DWORD>(sectionBuf.size()), iniPath.c_str());
+    if (len >= sectionBuf.size() - 2u) {
+        sectionBuf.assign(65535u, L'\0');
+        len = GetPrivateProfileSectionW(
+            L"ExcludeProcesses", sectionBuf.data(), static_cast<DWORD>(sectionBuf.size()), iniPath.c_str());
+    }
+    if (len == 0) return true;
+
+    std::unordered_map<std::wstring, size_t> seenIdx;
+    const wchar_t* p = sectionBuf.data();
+    while (*p) {
+        std::wstring raw(p);
+        size_t eq = raw.find(L'=');
+        std::wstring keyPart = (eq != std::wstring::npos) ? raw.substr(0, eq) : raw;
+        std::wstring valPart = (eq != std::wstring::npos) ? raw.substr(eq + 1) : L"1";
+        std::wstring norm = NormalizeExclusionProcessName(keyPart);
+        if (!norm.empty()) {
+            // Trim whitespace around value; default legacy bare key or non-zero to enabled=true
+            size_t vs = valPart.find_first_not_of(L" \t\r\n");
+            size_t ve = valPart.find_last_not_of(L" \t\r\n");
+            std::wstring vLow = (vs != std::wstring::npos && ve >= vs)
+                ? ToLower(valPart.substr(vs, ve - vs + 1u))
+                : L"1";
+            const bool isEnabled = !(vLow == L"0" || vLow == L"false" || vLow == L"off" || vLow == L"no");
+            auto it = seenIdx.find(norm);
+            if (it == seenIdx.end()) {
+                seenIdx.emplace(norm, outEntries.size());
+                outEntries.push_back({ std::move(norm), isEnabled });
+            } else {
+                outEntries[it->second].enabled = isEnabled;
+            }
+        }
+        p += wcslen(p) + 1;
+    }
+    return true;
+}
+
+static bool WriteExclusionEntriesSingleFile(
+    const std::wstring& iniPath,
+    const std::vector<UserExclusionEntry>& entries)
+{
+    if (iniPath.empty()) return false;
+    // Clear existing section completely so removed items never linger in saeot.ini!
+    WritePrivateProfileStringW(L"ExcludeProcesses", nullptr, nullptr, iniPath.c_str());
+    bool ok = true;
+    std::unordered_set<std::wstring> written;
+    for (const auto& entry : entries) {
+        std::wstring norm = NormalizeExclusionProcessName(entry.processName);
+        if (norm.empty() || !written.insert(norm).second) continue;
+        ok &= (WritePrivateProfileStringW(
+            L"ExcludeProcesses", norm.c_str(), entry.enabled ? L"1" : L"0", iniPath.c_str()) != FALSE);
+    }
+    FlushWin32IniCache(iniPath);
+    return ok;
+}
+
 static bool WriteConfigSingleFile(
     const std::wstring& iniPath,
     const SaeotConfig& config,
@@ -123,6 +192,34 @@ static bool WriteConfigSingleFile(
     const SaeotGeneralSettings* general)
 {
     if (iniPath.empty()) return false;
+
+    // Preserve any disabled ("=0") entries already stored in [ExcludeProcesses] so saving
+    // unrelated rendering settings never wipes disabled user exclusion entries!
+    std::vector<UserExclusionEntry> mergedExclusions;
+    {
+        std::vector<UserExclusionEntry> existing;
+        ParseExclusionIniSection(iniPath, existing);
+        std::unordered_set<std::wstring> activeSet;
+        for (const auto& ex : userExclusions) {
+            std::wstring norm = NormalizeExclusionProcessName(ex);
+            if (!norm.empty()) activeSet.insert(norm);
+        }
+        std::unordered_set<std::wstring> seen;
+        for (const auto& ex : existing) {
+            if (!seen.insert(ex.processName).second) continue;
+            if (activeSet.count(ex.processName)) {
+                mergedExclusions.push_back({ ex.processName, true });
+            } else if (!ex.enabled) {
+                mergedExclusions.push_back({ ex.processName, false });
+            }
+        }
+        for (const auto& ex : userExclusions) {
+            std::wstring norm = NormalizeExclusionProcessName(ex);
+            if (!norm.empty() && seen.insert(norm).second) {
+                mergedExclusions.push_back({ std::move(norm), true });
+            }
+        }
+    }
 
     // Atomic stage-and-replace write under kMutexConfigIniName so concurrent readers NEVER see a
     // partially written or torn saeot.ini even if multiple CLI/Tray processes spam settings!
@@ -179,10 +276,10 @@ static bool WriteConfigSingleFile(
         ok &= WriteIniUInt(L"Hooks", L"MinPpem", config.minPpem, targetPath);
         ok &= WriteIniUInt(L"Hooks", L"MaxPpem", config.maxPpem, targetPath);
 
-        if (!userExclusions.empty()) {
-            for (const auto& ex : userExclusions) {
-                WritePrivateProfileStringW(L"ExcludeProcesses", ex.c_str(), L"1", targetPath.c_str());
-            }
+        WritePrivateProfileStringW(L"ExcludeProcesses", nullptr, nullptr, targetPath.c_str());
+        for (const auto& ex : mergedExclusions) {
+            WritePrivateProfileStringW(
+                L"ExcludeProcesses", ex.processName.c_str(), ex.enabled ? L"1" : L"0", targetPath.c_str());
         }
         FlushWin32IniCache(targetPath);
         return ok;
@@ -298,23 +395,9 @@ bool LoadConfigFromIni(
     }
 
     if (outUserExclusions) {
-        outUserExclusions->clear();
-        wchar_t sectionBuf[4096] = {};
-        DWORD len = GetPrivateProfileSectionW(L"ExcludeProcesses", sectionBuf, 4096, iniPath.c_str());
-        if (len > 0) {
-            const wchar_t* p = sectionBuf;
-            while (*p) {
-                std::wstring entry(p);
-                size_t eq = entry.find(L'=');
-                if (eq != std::wstring::npos) {
-                    entry = entry.substr(0, eq);
-                }
-                if (!entry.empty()) {
-                    outUserExclusions->push_back(ToLower(entry));
-                }
-                p += wcslen(p) + 1;
-            }
-        }
+        std::vector<UserExclusionEntry> allEntries;
+        ParseExclusionIniSection(iniPath, allEntries);
+        *outUserExclusions = ExtractActiveUserExclusions(allEntries);
     }
 
     return true;
@@ -1015,6 +1098,140 @@ bool IsProcessExcluded(const std::wstring& procNameLower, const std::vector<std:
         if (procNameLower == ex) return true;
     }
     return false;
+}
+
+std::wstring NormalizeExclusionProcessName(const std::wstring& rawInput) {
+    if (rawInput.empty()) return L"";
+    size_t s = rawInput.find_first_not_of(L" \t\r\n\"'");
+    if (s == std::wstring::npos) return L"";
+    size_t e = rawInput.find_last_not_of(L" \t\r\n\"'");
+    if (e < s) return L"";
+    std::wstring trimmed = rawInput.substr(s, e - s + 1u);
+    size_t sl = trimmed.find_last_of(L"\\/");
+    if (sl != std::wstring::npos) {
+        trimmed = trimmed.substr(sl + 1u);
+    }
+    if (trimmed.empty() || trimmed.size() > 180u) return L"";
+    // Reject INI control / invalid filename characters
+    for (wchar_t ch : trimmed) {
+        if (ch < 0x20 || ch == L'=' || ch == L'[' || ch == L']' ||
+            ch == L'*' || ch == L'?' || ch == L':' || ch == L'<' ||
+            ch == L'>' || ch == L'|' || ch == L'"') {
+            return L"";
+        }
+    }
+    return ToLower(trimmed);
+}
+
+std::vector<std::wstring> ExtractActiveUserExclusions(const std::vector<UserExclusionEntry>& entries) {
+    std::vector<std::wstring> active;
+    std::unordered_set<std::wstring> seen;
+    for (const auto& e : entries) {
+        if (!e.enabled) continue;
+        std::wstring norm = NormalizeExclusionProcessName(e.processName);
+        if (!norm.empty() && seen.insert(norm).second) {
+            active.push_back(std::move(norm));
+        }
+    }
+    return active;
+}
+
+bool LoadUserExclusionEntries(const std::wstring& iniPath, std::vector<UserExclusionEntry>& outEntries) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    return ParseExclusionIniSection(iniPath, outEntries);
+}
+
+bool SaveUserExclusionEntries(const std::wstring& iniPath, const std::vector<UserExclusionEntry>& entries) {
+    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
+    bool okPrimary = WriteExclusionEntriesSingleFile(iniPath, entries);
+
+    const std::wstring userPath = GetUserConfigPath();
+    const std::wstring sysPath  = GetSystemConfigPath();
+    if (_wcsicmp(iniPath.c_str(), userPath.c_str()) == 0 || _wcsicmp(iniPath.c_str(), sysPath.c_str()) == 0) {
+        bool okUser = (_wcsicmp(iniPath.c_str(), userPath.c_str()) == 0)
+            ? okPrimary
+            : WriteExclusionEntriesSingleFile(userPath, entries);
+        if (_wcsicmp(iniPath.c_str(), sysPath.c_str()) != 0) {
+            WriteExclusionEntriesSingleFile(sysPath, entries);
+        }
+        return okPrimary || okUser;
+    }
+    return okPrimary;
+}
+
+const std::vector<BuiltInExclusionEntry>& GetBuiltInExclusionEntries() {
+    static const std::vector<BuiltInExclusionEntry> kCatalog = []() {
+        std::vector<BuiltInExclusionEntry> out;
+        std::unordered_set<std::wstring> seen;
+        auto addGroup = [&](BuiltInExclusionCategory cat, std::initializer_list<const wchar_t*> names) {
+            for (const wchar_t* n : names) {
+                std::wstring low = ToLower(n);
+                if (!low.empty() && seen.insert(low).second) {
+                    out.push_back({ std::move(low), cat });
+                }
+            }
+        };
+
+        // 1. OS & Desktop Core (mandatory system stability)
+        addGroup(BuiltInExclusionCategory::SystemCore, {
+            L"system", L"registry", L"smss.exe", L"csrss.exe", L"wininit.exe", L"winlogon.exe",
+            L"services.exe", L"lsass.exe", L"lsaiso.exe", L"svchost.exe", L"dwm.exe",
+            L"fontdrvhost.exe", L"sihost.exe", L"ctfmon.exe", L"logonui.exe", L"lockapp.exe",
+            L"taskhostw.exe", L"taskmgr.exe", L"audiodg.exe", L"spoolsv.exe",
+            L"werfault.exe", L"wermgr.exe", L"smartscreen.exe",
+            L"gameinputrawinputproxy.exe", L"gameinputredistservice.exe",
+            L"gameinputsvc.exe", L"mixedrealitypairinghelper.exe"
+        });
+
+        // 2. Security & Anti-Cheat (Windows Defender + BattlEye/EAC/Vanguard/FACEIT/EA/ACE/GameGuard/XIGNCODE)
+        addGroup(BuiltInExclusionCategory::SecurityAndAntiCheat, {
+            L"msmpeng.exe", L"nissrv.exe", L"securityhealthservice.exe", L"sgrmbroker.exe",
+            L"beservice.exe", L"beservice_x64.exe", L"beclient.exe", L"beclient_x64.exe",
+            L"belauncher.exe", L"battleye.exe", L"arma3battleye.exe",
+            L"execpubg.exe", L"tslgame.exe", L"tslgame_be.exe", L"tslgame_zk.exe", L"tslgame_uc.exe",
+            L"zksvc.exe", L"ucsvc.exe",
+            L"easyanticheat.exe", L"easyanticheat_eos.exe", L"easyanticheat_setup.exe",
+            L"easyanticheat_eos_setup.exe", L"start_protected_game.exe", L"eac_launcher.exe",
+            L"vgtray.exe", L"vgc.exe", L"vgm.exe", L"valorant-win64-shipping.exe", L"valorant.exe",
+            L"faceit.exe", L"faceitclient.exe", L"faceitservice.exe", L"eseaclient.exe",
+            L"eaanticheat.gameservice.exe", L"eaanticheat.gameservicelauncher.exe", L"eaanticheat.installer.exe",
+            L"sguard64.exe", L"sguardsvc64.exe", L"ace-tray.exe", L"ace-guard.exe",
+            L"gamemon.des", L"gamemon64.des", L"gameguard.des", L"xhunter1.exe", L"xxd-0.xem",
+            L"blackcipher.aes", L"blackcipher64.aes", L"nexonguard.exe", L"ngm.exe"
+        });
+
+        // 3. Headless GPU Driver Daemons & Telemetry
+        addGroup(BuiltInExclusionCategory::GpuDaemon, {
+            L"nvcontainer.exe", L"nvdisplay.container.exe", L"nvtelemetrycontainer.exe",
+            L"nvbackend.exe", L"nvprofileupdater64.exe", L"nvoawrappercache.exe",
+            L"nvspcaps64.exe", L"frameviewsdk.exe", L"presentmon_x64.exe",
+            L"amdrsserv.exe", L"cncmd.exe", L"atieclxx.exe",
+            L"rtsshooksloader.exe", L"rtsshooksloader64.exe"
+        });
+
+        // 4. Headless CLI, Build Tools & Background System Workers
+        addGroup(BuiltInExclusionCategory::CliAndBackground, {
+            L"cmd.exe", L"pwsh.exe", L"powershell.exe", L"git.exe", L"p4.exe", L"svn.exe",
+            L"hg.exe", L"ssh.exe", L"node.exe", L"python.exe", L"pythonw.exe",
+            L"cl.exe", L"link.exe", L"lib.exe", L"ninja.exe", L"cmake.exe", L"msbuild.exe",
+            L"mspdbsrv.exe", L"searchindexer.exe", L"searchprotocolhost.exe", L"searchfilterhost.exe",
+            L"runtimebroker.exe", L"backgroundtaskhost.exe", L"wmiprvse.exe",
+            L"tiworker.exe", L"trustedinstaller.exe", L"mousocoreworker.exe"
+        });
+
+        // 5. saeot Internal Processes
+        addGroup(BuiltInExclusionCategory::SaeotInternal, {
+            L"saeot_svc.exe", L"saeot_helper32.exe", L"saeot_cli.exe",
+            L"saeot_tray.exe", L"saeot_setup.exe", L"saeot_tests.exe"
+        });
+
+        std::sort(out.begin(), out.end(), [](const BuiltInExclusionEntry& a, const BuiltInExclusionEntry& b) {
+            if (a.category != b.category) return static_cast<uint32_t>(a.category) < static_cast<uint32_t>(b.category);
+            return a.processName < b.processName;
+        });
+        return out;
+    }();
+    return kCatalog;
 }
 
 bool IsConsoleHostProcessName(const std::wstring& procNameLower) noexcept {

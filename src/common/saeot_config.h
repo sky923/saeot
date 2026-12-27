@@ -19,6 +19,28 @@ struct SaeotGeneralSettings {
     bool                   diagSideBySide    = false;                 // Diagnostic log split orientation: false=top/bottom, true=side-by-side
 };
 
+struct UserExclusionEntry {
+    std::wstring processName; // Lowercase executable basename (e.g. "app.exe")
+    bool         enabled = true;
+
+    bool operator==(const UserExclusionEntry& o) const noexcept {
+        return processName == o.processName && enabled == o.enabled;
+    }
+};
+
+enum class BuiltInExclusionCategory : uint32_t {
+    SystemCore           = 0,
+    SecurityAndAntiCheat = 1,
+    GpuDaemon            = 2,
+    CliAndBackground     = 3,
+    SaeotInternal        = 4
+};
+
+struct BuiltInExclusionEntry {
+    std::wstring             processName;
+    BuiltInExclusionCategory category = BuiltInExclusionCategory::SystemCore;
+};
+
 // System shared data dir (%ProgramData%\saeot) and user-writable data dir (%LOCALAPPDATA%\saeot)
 std::wstring GetSaeotDataDir();
 std::wstring GetSaeotUserDataDir();
@@ -85,6 +107,24 @@ bool IsGpuOverlayOrCefUiProcessName(const std::wstring& procNameLower);
 bool IsGpuOverlayOrCefUiImagePath(const std::wstring& fullExePath);
 bool IsMandatoryExcludedProcess(const std::wstring& procNameLower);
 bool IsProcessExcluded(const std::wstring& procNameLower, const std::vector<std::wstring>& userExclusions);
+
+// Normalizes user input (full path, quoted path, or filename) to a valid lowercase executable
+// basename suitable for [ExcludeProcesses] INI storage. Returns empty string if invalid.
+std::wstring NormalizeExclusionProcessName(const std::wstring& rawInput);
+
+// Loads all user rendering exclusion entries (both enabled "=1" and disabled "=0") from [ExcludeProcesses].
+bool LoadUserExclusionEntries(const std::wstring& iniPath, std::vector<UserExclusionEntry>& outEntries);
+
+// Persists the complete user rendering exclusion list to [ExcludeProcesses] (clearing removed items
+// and writing "=1" for enabled, "=0" for disabled) with dual-location mirroring.
+bool SaveUserExclusionEntries(const std::wstring& iniPath, const std::vector<UserExclusionEntry>& entries);
+
+// Extracts only active (enabled == true) lowercase process names from UserExclusionEntry list.
+std::vector<std::wstring> ExtractActiveUserExclusions(const std::vector<UserExclusionEntry>& entries);
+
+// Returns the complete deduplicated, categorized catalog of built-in compatibility exclusions
+// (OS core, security/anti-cheat, headless GPU daemons, CLI/background workers, saeot internal).
+const std::vector<BuiltInExclusionEntry>& GetBuiltInExclusionEntries();
 
 // Returns true for Windows Console Host processes ("conhost.exe" / "openconsole.exe"),
 // which should only be injected when hosting a visible ConsoleWindowClass window (never headless ConPTY).

@@ -911,6 +911,41 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["balloon.sysicons_saved.title"]    = L"saeot — システムアイコン";
     m["balloon.sysicons_saved.msg"]      = L"ショートカット矢印・管理者シールドの設定を適用しました。";
     m["balloon.sysicons_saved.msg_restarted"] = L"アイコンキャッシュを更新し、エクスプローラーを再起動して即時反映しました。";
+
+    // Rendering & Compatibility Sub-Tabs (Exclusion List)
+    m["gui.rend.tab.rendering"]          = L"レンダリング";
+    m["gui.rend.tab.compat"]             = L"互換性";
+    m["gui.compat.title"]                = L"レンダリング例外リスト";
+    m["gui.compat.desc"]                 = L"リストで有効になっているプログラムには saeot のフォントレンダリングを適用しません。左端のトグルをオフにすると、リストに残したまま一時的にレンダリングを再開できます。";
+    m["gui.compat.add_placeholder"]      = L"実行ファイル名またはパスを入力 (例: app.exe)";
+    m["gui.compat.btn.browse"]           = L"参照...";
+    m["gui.compat.btn.add"]              = L"追加";
+    m["gui.compat.btn.remove"]           = L"削除";
+    m["gui.compat.search_placeholder"]   = L"例外リストを検索 (例: exe 名や分類)...";
+    m["gui.compat.summary_fmt"]          = L"ユーザー例外 %zu件 (有効 %zu件) · 標準例外 %zu件";
+    m["gui.compat.sec.user"]             = L"ユーザー指定の例外プログラム";
+    m["gui.compat.user_empty"]           = L"追加されたユーザー例外はありません。上の入力欄から実行ファイル名 (.exe) を追加してください。";
+    m["gui.compat.sec.builtin"]          = L"標準の互換性例外プログラム";
+    m["gui.compat.builtin_badge"]        = L"標準例外 · 編集不可";
+    m["gui.compat.builtin_note"]         = L"システムの安定性とセキュリティ・アンチチート互換性のため、標準で saeot レンダリングから除外されるプログラム一覧です。";
+    m["gui.compat.no_match"]             = L"検索条件に一致する例外プログラムがありません。";
+    m["gui.compat.toggle_tip"]           = L"リストに保持したまま例外適用の有効／無効を切り替えます。";
+    m["gui.compat.state.active"]         = L"例外適用中";
+    m["gui.compat.state.inactive"]       = L"無効";
+    m["gui.compat.locked_label"]         = L"編集不可";
+    m["gui.compat.locked_tip"]           = L"互換性とシステム保護のため常に除外される標準項目です。";
+    m["gui.compat.cat.system"]           = L"OS コア";
+    m["gui.compat.cat.security"]         = L"セキュリティ · アンチチート";
+    m["gui.compat.cat.gpu"]              = L"GPU デーモン";
+    m["gui.compat.cat.cli"]              = L"CLI · バックグラウンド";
+    m["gui.compat.cat.saeot"]            = L"saeot 内部";
+    m["gui.compat.msg.invalid"]          = L"有効な実行ファイル名 (例: app.exe) を入力してください。";
+    m["gui.compat.msg.already_builtin"]  = L"'%s' はすでに標準の互換性例外リストに含まれています。";
+    m["gui.compat.msg.duplicate"]        = L"'%s' はすでにユーザー例外リストで有効です。";
+    m["gui.compat.msg.added"]            = L"'%s' をレンダリング例外リストに追加して適用しました。";
+    m["gui.compat.msg.removed"]          = L"'%s' をレンダリング例外リストから削除しました。";
+    m["gui.compat.msg.enabled"]          = L"'%s' のレンダリング例外を有効にしました。";
+    m["gui.compat.msg.disabled"]         = L"'%s' のレンダリング例外を無効にしました (リスト保持)。";
 }
 
 } // namespace saeot::i18n

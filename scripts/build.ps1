@@ -116,7 +116,9 @@ function Test-MsvcArchAvailable($TargetArch) {
 function Grant-HookDllAclSafe($DllPath) {
     if (-not (Test-Path $DllPath)) { return }
     # Preserve AppContainer (UWP/WinUI3) + LPAC (Chromium/Edge) Read+Execute ACL across hot-swap rebuilds!
-    & icacls $DllPath /grant "*S-1-15-2-1:(RX)" /grant "*S-1-15-2-2:(RX)" /Q 2>$null | Out-Null
+    # Best-effort: never abort non-elevated developer builds if icacls cannot update ACLs on an existing file.
+    cmd.exe /c "icacls `"$DllPath`" /grant *S-1-15-2-1:(RX) /grant *S-1-15-2-2:(RX) /Q >nul 2>&1"
+    $global:LASTEXITCODE = 0
 }
 
 function Copy-ArtifactSafe($Src, $Dst) {

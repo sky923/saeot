@@ -1,6 +1,6 @@
-# Windows 11 폰트 렌더링 API 후킹 및 보안 경계 명세
+# Windows 폰트 렌더링 API 후킹 및 보안 경계 명세
 
-## 1. Windows 11 API 계층별 후킹 라우팅 맵
+## 1. API 계층별 후킹 라우팅 맵
 
 ```mermaid
 flowchart TD
@@ -18,7 +18,7 @@ flowchart TD
     GID_MODE --> GDI_CORE
 
     L3 -->|"CreateGlyphRunAnalysis 0/2/3\nBitmapRenderTarget::DrawGlyphRun\nCreateRenderingParams\nLocalFontFileLoader(EBDT 미러)"| DW_CORE["SaeotGlyphRunAnalysis\n무힌팅 1x1/3x1 텍스처\n합성 이탤릭(m21) · Variable 축"]
-    L4 -->|"SetTextAntialiasMode\nGdipSetTextRenderingHint\nGdipDrawString"| GDI_CORE
+    L4 -->|"SetTextAntialiasMode\nGdipSetTextRenderingHint\nGdipDrawString (PARGB)"| GDI_CORE
     L5 -->|"DefWindowProc/ShowWindow/SetWindowText\nWH_CALLWNDPROCRET(conhost 드래그)"| TB_CORE["WTNCA_NODRAWCAPTION\n클릭-투과 ARGB 오버레이"]
 
     GDI_CORE --> FT["MacOSFreeTypeEngine"]
@@ -28,21 +28,21 @@ flowchart TD
 
 ---
 
-## 2. 렌더링 계층별 후킹 상세 표
+## 2. 렌더링 계층별 후킹 상세
 
-| 계층 | 후킹 대상 모듈 · API | 대표 적용 앱 | 핵심 처리 사항 |
+| 계층 | 후킹 모듈 · API | 대표 적용 앱 | 핵심 처리 |
 |---|---|---|---|
-| **GDI** | `gdi32full.dll` + `gdi32.dll`: `ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW`, `GetGlyphOutlineW/A`, `GetFontData` | 클래식 Win32, MFC, Qt GDI(`P4V`·`OBS`·`Wireshark`), `conhost.exe`, CAD | 실제 실현 폰트명(`GetTextFaceW`), `'head'` 2차 캐시, `XFORM`·`lfWidth`·가변 `wght`, `SYMBOL_CHARSET`, DBCS `lpDx` 가드, 32비트 DIB 알파 보존 |
-| **Uniscribe** | `gdi32full.dll` / `usp10.dll`: `ScriptTextOut` | `DrawTextW`, `DrawThemeTextEx`, `ChooseFont`, ListBox/Menu, `conhost.exe` | `psa->fNoGlyphIndex == 1` 시 `ETO_GLYPH_INDEX` 해제(`Batang`/`Gulim` 보호), 단색→컬러 이모지 승격, RTL 안전 통과 |
-| **DirectWrite** | `dwrite.dll` + `DWriteCore.dll`: `Factory0~6`, `FontCollection2`, `FontSet/4`, `FontFallback/Builder`, `BitmapRenderTarget`, `LocalFontFileLoader` | 탐색기, 설정, Terminal, WinUI 3, Firefox, Electron, Qt 6, Office/Sublime | 다중 VTable, Typographic 폰트·크기 치환, `IDWriteFontFace5` 가변 축, `@font-face` 지문 검증, `EBDT`/`unhint_cache` 미러 리다이렉션 |
-| **Direct2D** | `d2d1.dll`: 팩토리·디바이스·컨텍스트, `SetTextAntialiasMode`(slot 34) | WinUI 3, 모던 Win32 | DXGI 레이스-프리 배치 후킹(`MH_QueueEnableHook`), ClearType 차단 및 컬러 이모지 자동 활성화 |
-| **GDI+** | `gdiplus.dll`: `GdipSetTextRenderingHint`, `GdipDrawString` | .NET WinForms, 레거시 도구 | 단일행 `StringFormat`·`SYMBOL_CHARSET`·컬러 이모지 FreeType 라우팅 |
-| **프로세스 · 로더** | `CreateProcessW/A`, `LoadLibraryExW`, `ntdll!LdrRegisterDllNotification` | `P4V`→`P4Merge`, 동적 플러그인 로드 앱 | GUI 자식 `WinMain` 이전 `QueueUserAPC` 주입(`IsWow64Process2` 아키텍처 검증), 로더 락 안전 순서, `LastErrorGuard` |
-| **레거시 타이틀바** | `user32.dll` (`DefWindowProc`, `DefDlgProc`, `ShowWindow`, `SetWindowText`) + `WH_CALLWNDPROCRET` | Regedit, `conhost.exe`, MFC/WinForms 대화상자 | `dwm.exe` 무접촉, `WTNCA_NODRAWCAPTION` + 클릭-투과 ARGB 오버레이, OS 애니메이션 연동 DWM 인계 |
+| **GDI** | `gdi32full.dll` + `gdi32.dll`: `ExtTextOutW/A`, `TextOutW/A`, `PolyTextOutW`, `GetGlyphOutlineW/A`, `GetFontData` | Win32, MFC, Qt GDI(`P4V`·`OBS`·`Wireshark`), `conhost.exe`, CAD | 실현 폰트명(`GetTextFaceW`), `'head'` 2차 캐시, `XFORM`·`lfWidth`·가변 `wght`, `SYMBOL_CHARSET`, DBCS `lpDx` 가드, 32비트 DIB 알파·밑줄/취소선 보존 |
+| **Uniscribe** | `gdi32full.dll` / `usp10.dll`: `ScriptTextOut` | `DrawTextW`, `DrawThemeTextEx`, `ChooseFont`, ListBox/Menu, `conhost.exe` | `fNoGlyphIndex == 1` 시 `ETO_GLYPH_INDEX` 해제(`Batang`/`Gulim` 보호), 단색→컬러 이모지 승격, RTL 통과 |
+| **DirectWrite** | `dwrite.dll` + `DWriteCore.dll`: `Factory0~6`, `FontCollection2`, `FontSet/4`, `FontFallback/Builder`, `BitmapRenderTarget`, `LocalFontFileLoader` | 탐색기, 설정, Terminal, WinUI 3, Firefox, Electron, Qt 6, Office/Sublime | 다중 VTable, Typographic 폰트·크기 치환, `IDWriteFontFace5` 가변 축, `BitmapRenderTarget` 알파 보존, `ALIASED` 보존, `EBDT`/`unhint_cache` 미러 |
+| **Direct2D** | `d2d1.dll`: 팩토리·디바이스·컨텍스트, `SetTextAntialiasMode`(slot 34) | WinUI 3, 모던 Win32 | 배치 후킹(`MH_QueueEnableHook`), ClearType 차단, 컬러 이모지 활성화 |
+| **GDI+** | `gdiplus.dll`: `GdipSetTextRenderingHint`, `GdipDrawString`, `GdipGetImageGraphicsContext`, `GdipDeleteGraphics` | .NET WinForms, `Samsung Settings`, `Excel`, 레거시 도구 | 이미지 기반 `Graphics`를 `PixelFormat32bppPARGB` 오프스크린 합성(크로마키 검은 테두리 차단), Metafile/프린터 네이티브 보존 |
+| **프로세스 · 로더** | `CreateProcessW/A`, `LoadLibraryExW`, `ntdll!LdrRegisterDllNotification` | `P4V`→`P4Merge`, 동적 플러그인 앱 | `WinMain` 전 `QueueUserAPC` 주입(`IsWow64Process2` 검증), 로더 락 안전 순서, `LastErrorGuard` |
+| **레거시 타이틀바** | `user32.dll` (`DefWindowProc`, `DefDlgProc`, `ShowWindow`, `SetWindowText`) + `WH_CALLWNDPROCRET` | Regedit, `conhost.exe`, MFC/WinForms | `dwm.exe` 무접촉, `WTNCA_NODRAWCAPTION` + ARGB 오버레이, 애니메이션 연동 DWM 인계 |
 
 ---
 
-## 3. Chrome · Edge · WebView2 (CIG) 이중 보정 및 한자 전용 `glyf` 보강 흐름
+## 3. Chrome · Edge · WebView2 (CIG) 이중 보정 및 한자 `glyf` 보강
 
 ```mermaid
 flowchart LR
@@ -57,35 +57,28 @@ flowchart LR
 
 ---
 
-## 4. Windows 11 보안 경계 및 프로세스 분류 정책
+## 4. 보안 경계 및 프로세스 분류 정책
 
-| 보안 경계 / 프로세스 유형 | 감지 기준 | `saeot` 처리 방식 |
+| 경계 / 프로세스 유형 | 감지 기준 | 처리 방식 |
 |---|---|---|
-| **AppContainer / LPAC (WinUI 3 · UWP)** | `TokenIsAppContainer` / Low IL (`0x1000`) | `saeot_hook*.dll`에 `S-1-15-2-1`·`S-1-15-2-2` RX ACL 자동 부여(핫스왑 유지), `Global\SaeotSharedControl_v2` 읽기 전용 보호 |
-| **CIG (`MicrosoftSignedOnly` / `StoreSignedOnly`)** | `GetProcessMitigationPolicy(ProcessSignaturePolicy)` | DLL 미주입(`CIG (Avalon)` 표시), `Avalon.Graphics` + `ebdt_cache` 미러 공급 (`LowerToken()` 레이스 사후 재검사 포함) |
-| **Win32kLockdown / Untrusted (`IL=0x0`)** | `DisallowWin32kSystemCalls` 또는 `SECURITY_MANDATORY_UNTRUSTED_RID` | Firefox 콘텐츠 등 커널 잠금 샌드박스 안전 건너뜀(`SANDBOX (Lock)` 표시; 부모·WebRender GPU는 정상 후킹) |
-| **가시 vs 헤드리스 콘솔 호스트** | `EnumThreadWindows` 기반 `ConsoleWindowClass` 가시성 | 실제 화면 표시 `conhost.exe`만 선별 주입, 백그라운드 ConPTY는 `HEADLESS` 유지 |
-| **자체 내장 래스터라이저** | Qt `-platform windows:fontengine=freetype`, Blender/ImGui 등 | OS 폰트 API 미경유로 훅 경계 외 (`saeot_cli diagnose`로 엔진 확인 가능) |
+| **AppContainer / LPAC (WinUI 3 · UWP)** | `TokenIsAppContainer` / Low IL (`0x1000`) | 훅 DLL에 `S-1-15-2-1`·`S-1-15-2-2` RX ACL 부여, `Global\SaeotSharedControl_v2` 읽기 전용 보호 |
+| **CIG (`MicrosoftSignedOnly` / `StoreSignedOnly`)** | `GetProcessMitigationPolicy(ProcessSignaturePolicy)` | DLL 미주입(`CIG (Avalon)`), `Avalon.Graphics` + 미러 공급(`LowerToken()` 재검사 포함) |
+| **Win32kLockdown / Untrusted (`IL=0x0`)** | `DisallowWin32kSystemCalls` / `UNTRUSTED_RID` | Firefox 콘텐츠 등 안전 건너뜀(`SANDBOX (Lock)`); 부모·WebRender GPU는 후킹 |
+| **가시 콘솔 / 인터랙티브 MSI** | `ConsoleWindowClass` 가시성 / 세션·UI 인자 판별 | 화면 표시 `conhost.exe`·인터랙티브 `msiexec.exe`만 선별 주입; ConPTY·서비스·무인 설치 제외 |
+| **자체 래스터라이저** | Qt `-platform windows:fontengine=freetype`, Blender/ImGui | OS 폰트 API 미경유(`saeot_cli diagnose`로 확인) |
 
 ---
 
-## 5. WinUI (Windows 11 최신 앱) 지원 범위 상세 안내
+## 5. Windows 11 최신 앱 (WinUI) 지원 범위
 
-Windows 11의 최신 기본 앱(파일 탐색기, 메모장, Windows Terminal, 설정 등)과 최신 Windows App SDK 기반 앱들은 **WinUI 2 / UWP / XAML Islands / WinUI 3**를 사용합니다. 새옷은 이 앱들의 내부 엔진과 샌드박스 권한을 고려해 아래와 같이 동작합니다.
-
-### 5.1 앱 유형별 적용 범위 (한눈에 보기)
-
-| WinUI 앱 유형 | 대표 예시 | 적용 방식 | 사용자 참고 사항 |
+| 유형 | 예시 | 적용 방식 | 비고 |
 |---|---|---|---|
-| **일반 최신 WinUI 3 앱** | Windows App SDK 기반 서드파티 앱(비패키지 / 일반 패키지) | **FreeType 직접 적용** (`DWriteCore.dll` + `dwrite.dll` + `d2d1.dll`) | 설치 시 자동 부여되는 AppContainer 권한으로 별도 설정 없이 macOS 글꼴·색 번짐 제거·실시간 ON/OFF 적용 |
-| **Windows 11 기본 최신 앱 (WinUI 2 / XAML Islands)** | 파일 탐색기, 메모장, Windows Terminal, Windows 설정(`SystemSettings.exe`) 등 | **FreeType 직접 적용** (`dwrite.dll` + `d2d1.dll` + `CoreWindow` 탐지) | `ApplicationFrameHost` 내부의 실제 `CoreWindow` 창까지 자동 탐지하며, `GetLastError()` 보존 및 DXGI 충돌 방지 적용 |
-| **강력한 보안 잠금(CIG / PPL)이 걸린 일부 스토어·시스템 앱** | Microsoft Store(`WinStore.App.exe`) 등 Microsoft/Store 서명 강제 앱 | **OS 공식 보정만 적용** (DLL 미주입) | Windows 보안을 약화시키지 않기 위해 훅을 주입하지 않고 `Avalon.Graphics` 감마·대비와 폰트 스무딩 보정만 안전하게 적용 |
-| **WinUI 앱 내부의 웹 화면 (WebView2)** | WinUI 앱 안에 삽입된 웹 페이지 영역 | **OS 공식 보정 + 폰트 미러** (Chrome/Edge와 동일) | WebView2 렌더러는 Chromium CIG 샌드박스이므로 `Avalon.Graphics` + `unhint_cache`/`ebdt_cache` 미러로 보정 |
-| **필수 시스템 핵심 호스트** | 잠금 화면(`LockApp.exe`), 작업 관리자(`Taskmgr.exe`), `dwm.exe`, `sihost.exe` | **의도적 제외** | OS 안정성 보호를 위해 후킹 대상에서 원천 제외 |
+| **일반 WinUI 3** | Windows App SDK 앱 | **FreeType 직접 적용** (`DWriteCore.dll`, `dwrite.dll`, `d2d1.dll`) | AppContainer ACL 자동 부여 |
+| **기본 WinUI 2 / XAML** | 탐색기, 메모장, Windows Terminal, 설정 | **FreeType 직접 적용** (`dwrite.dll`, `d2d1.dll`, `CoreWindow` 탐지) | `GetLastError()` 보존, DXGI 충돌 방지 |
+| **서명 잠금 앱 (CIG / PPL)** | Microsoft Store (`WinStore.App.exe`) | **OS 보정만 적용** (미주입) | `Avalon.Graphics` 감마·대비 보정 |
+| **앱 내 WebView2** | WinUI 내 웹 화면 | **OS 보정 + 폰트 미러** | Chrome/Edge와 동일 |
+| **시스템 핵심 호스트** | 잠금 화면, 작업 관리자, `dwm.exe`, `sihost.exe` | **제외** | OS 안정성 보호 |
 
-### 5.2 동작 원리 및 실사용 팁
-
-- **별도 수동 설정 불필요**: 설치 마법사(`saeot_setup.exe`)와 `saeot_svc.exe`가 훅 DLL에 `ALL APPLICATION PACKAGES`(`S-1-15-2-1`)·`ALL RESTRICTED APPLICATION PACKAGES`(`S-1-15-2-2`) 읽기·실행 권한을 자동 부여하고, 공유 메모리(`Global\SaeotSharedControl_v2`)도 AppContainer에서 안전하게 읽을 수 있도록 구성합니다.
-- **이미 켜 둔 WinUI 앱은 재시작 권장**: 새옷을 켜기 전에 이미 열려 있던 탐색기·메모장·WinUI 앱은 시작 시 만든 글자 캐시(글리프 아틀라스)를 유지할 수 있습니다. 앱을 한 번 닫았다가 다시 열면 모든 글자에 깔끔하게 반영됩니다.
-- **특수 텍스트 안전 폴백**: 세로쓰기(`isSideways`), 임의 회전(`m12 != 0`) 텍스트, 아웃라인 없는 비트맵 전용 컬러 이모지는 깨짐을 막기 위해 Windows 기본 DirectWrite로 자동 처리됩니다.
-- **전 아키텍처 동일 지원**: `x64`, `x86`, `ARM64` 빌드 모두 `DWriteCore.dll` 및 AppContainer 지원이 동일하게 포함됩니다.
+- **이미 열린 앱**: 글리프 캐시 갱신을 위해 한 번 닫았다가 다시 여세요.
+- **특수 텍스트**: 세로쓰기(`isSideways`), 회전(`m12 != 0`), 아웃라인 없는 비트맵 컬러 이모지는 네이티브 DirectWrite로 폴백합니다.
+- **아키텍처**: `x64`, `x86`, `ARM64` 동일 지원.

@@ -75,6 +75,26 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnEmergencyClick(winrt::Windows::Foundation::IInspectable const&,
                           winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
+    // Rendering / Compatibility sub-tabs events
+    void OnRendTabMainClick(winrt::Windows::Foundation::IInspectable const&,
+                            winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnRendTabCompatClick(winrt::Windows::Foundation::IInspectable const&,
+                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnRendTabBorderTapped(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
+    void OnRendTabPointerEntered(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnRendTabPointerExited(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnCompatAddClick(winrt::Windows::Foundation::IInspectable const&,
+                          winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCompatAddKeyDown(winrt::Windows::Foundation::IInspectable const&,
+                            winrt::Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+    void OnCompatBrowseExeClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCompatSearchChanged(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
+
     // Font Substitution Page events
     void OnRulesFontEnableChanged(winrt::Windows::Foundation::IInspectable const&,
                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -279,6 +299,16 @@ private:
     void SyncControlsFromEditingConfig();
     void SetOpticalTuningEditUnlocked(bool unlocked);
     void UpdateOpticalTuningLockUi();
+    void SelectRenderingSubTab(int tabIdx);
+    void UpdateRenderingTabChrome();
+    void SyncCompatExclusionsFromBackend(bool forceRebuild);
+    void RebuildCompatUserList();
+    void EnsureCompatBuiltInListBuilt(bool forceRebuild);
+    void ApplyCompatSearchFilter();
+    void UpdateCompatSummaryAndBadge();
+    void ShowCompatFeedback(const std::wstring& msg, const wchar_t* tone);
+    void AddCompatExclusionFromInput();
+    std::wstring BrowseForExeFilePath();
     void RefreshHeroAndBadges();
     void RefreshLivePreviewBitmap(bool forceRedraw);
     void PopulateEbdtList();
@@ -575,6 +605,19 @@ private:
     uint64_t m_sysIconsSyncedRev = 0;
     bool     m_sysIconsDirty     = false;
     bool     m_sysIconsBusy      = false;
+
+    // Rendering / Compatibility sub-tab state
+    struct CompatBuiltInRowUi {
+        winrt::Microsoft::UI::Xaml::Controls::Border row{ nullptr };
+        std::wstring procLower;
+        std::wstring catLower;
+    };
+    int      m_renderingActiveTab  = 0;  // 0 = Rendering, 1 = Compatibility (Exclusions)
+    int      m_renderingHoveredTab = -1;
+    std::vector<saeot::UserExclusionEntry> m_compatUserEntries;
+    uint64_t m_compatSyncedRev     = 0;
+    bool     m_compatBuiltInBuilt  = false;
+    std::vector<CompatBuiltInRowUi> m_compatBuiltInRows;
 };
 
 } // namespace winrt::SaeotWinUI::implementation

@@ -320,6 +320,19 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         processMonitor.Stop();
     };
 
+    auto reloadUserExclusionsFromDisk = [&]() -> bool {
+        SaeotConfig tmpCfg{};
+        std::vector<std::wstring> freshExclusions;
+        LoadConfigFromIni(GetDefaultConfigPath(), tmpCfg, &freshExclusions, nullptr);
+        if (freshExclusions == g_eventCtx.userExclusions) {
+            return false;
+        }
+        g_eventCtx.userExclusions = std::move(freshExclusions);
+        processMonitor.UpdateUserExclusions(g_eventCtx.userExclusions);
+        svc::ResetInjectorCache();
+        return true;
+    };
+
     if (shared.IsRenderingActive()) {
         installEventHooks();
         startProcessMonitor();
@@ -439,6 +452,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             }
             wasActive = false;
         } else if (isActive && !wasActive) {
+            reloadUserExclusionsFromDisk();
             syncEbdtMirrorCacheTelemetry();
             svc::ResetInjectorCache();
             installEventHooks();
@@ -463,6 +477,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             wasActive = true;
         } else if (isActive && wasActive && (shared.Get()->generation != lastSyncedGen || syncEventSignaled)) {
             lastSyncedGen = shared.Get()->generation;
+            const bool exclusionsChanged = reloadUserExclusionsFromDisk();
             macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
             publishMacInputStatus();
             const uint32_t curTier = ComputeHanjaBoostTier(shared.Get()->config, shared.GetChromiumBoostMode());
@@ -476,6 +491,12 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             }
             if (interactiveDesktopMode) {
                 NativeRegistryGuard::ApplyLegacySystemFontSubstitutionFromDisk(true);
+            }
+            if (exclusionsChanged) {
+                svc::ScanAndInjectDesktopProcesses(
+                    g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
+                InterlockedExchange(&shared.Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
+                BroadcastSystemFontRefresh();
             }
         } else if (!isActive && wasActive) {
             macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
@@ -492,6 +513,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             wasActive = false;
         } else if (shared.Get()->generation != lastSyncedGen || syncEventSignaled) {
             lastSyncedGen = shared.Get()->generation;
+            reloadUserExclusionsFromDisk();
             macInputEngine.ReloadAndSync(isSaeotServiceEnabled(), interactiveDesktopMode);
             publishMacInputStatus();
         }

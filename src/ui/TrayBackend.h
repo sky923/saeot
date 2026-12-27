@@ -79,6 +79,8 @@ struct TrayBackendState {
     SharedControlHandle      shared;
     SaeotConfig              editingCfg{};
     std::vector<std::wstring> userExclusions;
+    std::vector<UserExclusionEntry> userExclusionEntries;
+    uint64_t                 exclusionsRevision = 0;
     SaeotGeneralSettings     generalSettings{};
     FontSubstitutionSettings fontSubSettings{};
     uint64_t                 fontSubRevision = 0;
@@ -202,6 +204,9 @@ bool ActionSaveFontSubstitution(
     const FontSubstitutionSettings& settings,
     LegacySystemFontSyncResult* outSyncResult = nullptr);
 void ReloadFontSubstitutionFromDisk(bool notifyUi = false);
+
+bool ActionSaveUserExclusions(const std::vector<UserExclusionEntry>& entries);
+void ReloadUserExclusionsFromDisk(bool notifyUi = false);
 
 bool ActionSaveMacInput(const MacInputSettings& settings, bool showBalloon = true);
 bool ActionToggleMacInputSpecialChars();

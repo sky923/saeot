@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>다운로드 · 빌드 — 새옷 (saeot)</title>
-  <meta name="description" content="새옷(saeot) Windows 11 x64·ARM64·x86 관리자 설치 패키지 다운로드, SHA256 검증, CLI 가이드 및 소스 빌드 방법." />
+  <meta name="description" content="Windows 10/11 x64·ARM64·x86 설치 패키지, SHA256 검증, CLI 및 소스 빌드 가이드." />
   <script>
     (function () {
       try {
@@ -53,11 +53,11 @@
     <section class="page-hero">
       <div class="container">
         <div class="page-hero-top">
-          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.6.0</span>
+          <span class="badge badge-green" id="releaseBadge"><span class="badge-dot"></span>안정 버전 (Release) · v2.7.1</span>
           <a class="badge badge-green" id="heroStarPill" href="https://github.com/sky923/saeot/stargazers" target="_blank" rel="noopener">★ — Stars</a>
         </div>
         <h1 data-i18n="dl.hero.t">관리자 설치 패키지 및 소스 빌드</h1>
-        <p data-i18n="dl.hero.d">Windows 11 아키텍처별 관리자 설치 패키지(약관 동의 · 경로 지정 · 조용한 설치 지원)를 내려받거나 소스에서 직접 빌드할 수 있습니다.</p>
+        <p data-i18n="dl.hero.d">아키텍처별 설치 패키지(경로 지정 · 조용한 설치 지원)를 받거나 소스에서 직접 빌드합니다.</p>
       </div>
     </section>
 
@@ -65,51 +65,51 @@
     <section class="section section-alt">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="dl.sec.title">아키텍처별 최신 관리자 설치 패키지</h2>
-          <p id="releaseMeta" data-i18n="dl.loading">GitHub Releases에서 최신 빌드를 확인하는 중...</p>
+          <h2 data-i18n="dl.sec.title">아키텍처별 설치 패키지</h2>
+          <p id="releaseMeta" data-i18n="dl.loading">GitHub Releases 확인 중...</p>
         </div>
 
         <div class="dl-grid">
           <article class="dl-card featured">
             <div class="dl-arch">
-              <span>Windows 11 · x64</span>
+              <span>Windows 10/11 · x64</span>
               <span class="rec-tag" data-i18n="dl.rec">일반 PC 권장</span>
             </div>
             <h3>saeot (x64 + WoW64 x86)</h3>
-            <p data-i18n="dl.x64.d">일반 Intel/AMD 64비트 Windows 11 PC용 관리자 설치 패키지입니다. 32비트 앱 지원 헬퍼(WoW64)가 포함됩니다.</p>
-            <div class="dl-meta" id="meta-x64">saeot-v2.6.0-win11-x64-setup.exe</div>
-            <a id="link-x64" class="btn btn-primary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
+            <p data-i18n="dl.x64.d">Intel/AMD 64비트 PC용 통합 설치 패키지(32비트 WoW64 헬퍼 포함).</p>
+            <div class="dl-meta" id="meta-x64">saeot-v2.7.1-win11-x64-setup.exe</div>
+            <a id="link-x64" class="btn btn-primary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">설치 패키지 다운로드</a>
           </article>
 
           <article class="dl-card">
             <div class="dl-arch"><span>Windows 11 · ARM64</span></div>
             <h3>saeot (ARM64 Native)</h3>
-            <p data-i18n="dl.arm64.d">Snapdragon X, Surface Pro 등 Windows 11 on ARM 기기용 네이티브 인라인 훅 설치 패키지입니다.</p>
-            <div class="dl-meta" id="meta-arm64">saeot-v2.6.0-win11-arm64-setup.exe</div>
-            <a id="link-arm64" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
+            <p data-i18n="dl.arm64.d">Snapdragon X·Surface 등 Windows on ARM용 네이티브 훅 패키지.</p>
+            <div class="dl-meta" id="meta-arm64">saeot-v2.7.1-win11-arm64-setup.exe</div>
+            <a id="link-arm64" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">설치 패키지 다운로드</a>
           </article>
 
           <article class="dl-card">
-            <div class="dl-arch"><span>Windows 11 · x86</span></div>
+            <div class="dl-arch"><span>Windows 10/11 · x86</span></div>
             <h3>saeot (32-bit x86)</h3>
-            <p data-i18n="dl.x86.d">32비트 전용 테스트나 특수 레거시 환경 검증을 위한 단독 x86 설치 패키지입니다.</p>
-            <div class="dl-meta" id="meta-x86">saeot-v2.6.0-win11-x86-setup.exe</div>
-            <a id="link-x86" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">관리자 설치 패키지 다운로드</a>
+            <p data-i18n="dl.x86.d">32비트 전용 테스트 및 레거시 환경용 단독 x86 패키지.</p>
+            <div class="dl-meta" id="meta-x86">saeot-v2.7.1-win11-x86-setup.exe</div>
+            <a id="link-x86" class="btn btn-secondary full-w" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.btn">설치 패키지 다운로드</a>
           </article>
         </div>
 
         <div class="checksum-bar">
-          <span data-i18n="dl.verify">무결성 검증 및 변경 이력:</span>
+          <span data-i18n="dl.verify">검증 · 변경 이력:</span>
           <a id="link-sha256" href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener">SHA256SUMS.txt</a>
           <span>·</span>
-          <a href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.all">GitHub Releases 전체 보기 ↗</a>
+          <a href="https://github.com/sky923/saeot/releases" target="_blank" rel="noopener" data-i18n="dl.all">GitHub Releases 전체 ↗</a>
           <span>·</span>
           <a href="./terms.html" data-i18n="nav.terms">사용자 약관</a>
         </div>
 
         <div class="exp-banner" id="smart-app-control" style="margin: 22px auto 0;">
           <span class="exp-banner-icon" aria-hidden="true">!</span>
-          <p data-i18n="dl.sac.notice"><strong>Windows 11 스마트 앱 컨트롤(SAC) 안내:</strong> 미서명 오픈소스 배포이므로 SAC가 <em>켜기</em> 상태인 PC에서는 설치·실행이 강제 차단됩니다(<em>추가 정보 → 실행</em> 미제공). 사용하려면 <strong>Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정</strong>에서 <em>끄기</em>가 필요하며, 기존 Windows 11 빌드에서는 끄기 전 화면 안내를 확인하세요(기본 Defender·SmartScreen은 유지). <a href="./faq.html#smart-app-control">자세히 보기 →</a></p>
+          <p data-i18n="dl.sac.notice"><strong>Windows 11 스마트 앱 컨트롤(SAC):</strong> 미서명 빌드이므로 SAC가 <em>켜기</em>면 차단됩니다(<em>실행</em> 버튼 없음). <strong>Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정</strong>에서 <em>끄기</em>가 필요합니다(구형 빌드는 안내 확인 · Defender/SmartScreen 유지). <a href="./faq.html#smart-app-control">자세히 →</a></p>
         </div>
       </div>
     </section>
@@ -119,37 +119,37 @@
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="dl.cli.eyebrow">INSTALLER &amp; SOURCE BUILD</span>
-          <h2 data-i18n="dl.cli.title">관리자 설치 · 제거 및 소스 빌드</h2>
-          <p data-i18n="dl.cli.sub">Windows 10 (1809+) · Windows 11을 지원하며, 기본/지정 경로 설치(/DIR), 조용한 설치(/S), 사용자 설정 삭제 선택 및 질문 생략 제거(/DELETE-SETTINGS · /KEEP-SETTINGS)를 제공합니다.</p>
+          <h2 data-i18n="dl.cli.title">설치 · 제거 및 소스 빌드</h2>
+          <p data-i18n="dl.cli.sub">Windows 10 (1809+)·11 지원. 경로 지정(/DIR), 조용한 설치(/S), 질문 생략 제거(/DELETE-SETTINGS·/KEEP-SETTINGS)를 제공합니다.</p>
         </div>
 
         <div class="two-col">
           <div class="code-shell">
             <div class="code-head">
-              <span>PowerShell — Installer &amp; saeot_cli Install / Uninstall</span>
+              <span>PowerShell — Installer &amp; saeot_cli</span>
               <button class="copy-btn" type="button" data-copy-target="codeCli" data-i18n="dl.copy">복사</button>
             </div>
-            <pre><code id="codeCli"># 1. 관리자 설치 패키지 (Windows 10 1809+ / Windows 11 · 기본: C:\Program Files\saeot)
-.\saeot-v2.6.0-win11-x64-setup.exe
+            <pre><code id="codeCli"># 1. 관리자 설치 (기본: C:\Program Files\saeot)
+.\saeot-v2.7.1-win11-x64-setup.exe
 
-# 2. 조용한 설치 (약관 자동 동의 + 화면 표시)
-.\saeot-v2.6.0-win11-x64-setup.exe /S
-.\saeot-v2.6.0-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"
+# 2. 조용한 설치 (약관 표시·자동 동의)
+.\saeot-v2.7.1-win11-x64-setup.exe /S
+.\saeot-v2.7.1-win11-x64-setup.exe /S /DIR="D:\Apps\saeot"
 
-# 3. 제거 (확인 창에서 설정 삭제 선택 / 파라미터로 질문 생략 즉시 제거)
+# 3. 제거 (설정 삭제 선택 / 플래그로 질문 생략)
 &amp; "C:\Program Files\saeot\saeot_setup.exe" /UNINSTALL
 &amp; "C:\Program Files\saeot\saeot_setup.exe" /UNINSTALL /DELETE-SETTINGS
 &amp; "C:\Program Files\saeot\saeot_setup.exe" /UNINSTALL /KEEP-SETTINGS
 
-# 4. CLI 통합 상태 · 폰트 추적 · macOS 키 입력(실험적) · 채널 · 업그레이드 · 설치/제거
-saeot_cli status                        # 렌더링·폰트 교체·순환·macOS 키 입력·진단 리포트
-saeot_cli status --font "Noto Sans KR"  # 특정 폰트 적용 우선순위·영역·폴백 실시간 추적
-saeot_cli macinput status               # macOS 키 입력 지원(실험적) 상태·키보드 감지
-saeot_cli macinput chars on             # 94종 macOS 특수문자 단축키 활성화
+# 4. CLI 주요 명령
+saeot_cli status
+saeot_cli status --font "Noto Sans KR"
+saeot_cli system status
+saeot_cli macinput status
 saeot_cli channel release
 saeot_cli upgrade
 saeot_cli install
-saeot_cli uninstall --delete-settings   # 또는 --keep-settings</code></pre>
+saeot_cli uninstall --delete-settings</code></pre>
           </div>
 
           <div class="code-shell">
@@ -157,19 +157,19 @@ saeot_cli uninstall --delete-settings   # 또는 --keep-settings</code></pre>
               <span>PowerShell — Build From Source (x64 · x86 · ARM64)</span>
               <button class="copy-btn" type="button" data-copy-target="codeBuild" data-i18n="dl.copy">복사</button>
             </div>
-            <pre><code id="codeBuild"># 1. 서브모듈 포함 저장소 복제
+            <pre><code id="codeBuild"># 1. 서브모듈 포함 복제
 git clone --recursive https://github.com/sky923/saeot.git
 cd saeot
 
-# 2. Windows 10/11 빌드 환경 점검
+# 2. 빌드 환경 점검
 pwsh -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 
-# 3. 전체 아키텍처 Release 빌드 &amp; 관리자 설치 패키지 생성
+# 3. 전체 아키텍처 Release 빌드 &amp; 패키징
 pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
   -Config Release -Arch all -Package
 
-# 4. 핵심 자동화 검증 스위트 실행
-.\dist\saeot_tests.exe</code></pre>
+# 4. 179항목 자동화 테스트 실행
+.\dist\x64\saeot_tests.exe</code></pre>
           </div>
         </div>
       </div>
@@ -180,24 +180,24 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
       <div class="container">
         <div class="section-head">
           <span class="eyebrow" data-i18n="dl.rec.eyebrow">SAFETY &amp; INSTANT RECOVERY</span>
-          <h2 data-i18n="dl.rec.title">언제든 0.001초 만에 Windows 순정으로 복귀</h2>
+          <h2 data-i18n="dl.rec.title">0.001초 즉시 복귀</h2>
         </div>
 
         <div class="feat-grid">
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">⌨</div>
             <h3 data-i18n="dl.rec.1.t">긴급 복구 단축키</h3>
-            <p data-i18n="dl.rec.1.d">화면이 어색하거나 문제가 생기면 <code>Ctrl + Alt + Shift + F12</code>를 누르세요. 즉시 모든 훅이 우회되고 순정 ClearType/Avalon 설정이 복원됩니다.</p>
+            <p data-i18n="dl.rec.1.d"><code>Ctrl + Alt + Shift + F12</code>로 모든 훅을 우회하고 ClearType/Avalon 백업을 복원합니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">🛡</div>
             <h3 data-i18n="dl.rec.2.t">부팅 우회 &amp; 안전 모드</h3>
-            <p data-i18n="dl.rec.2.d">로그인 직후 <code>Left Ctrl + Left Shift</code>를 누르고 있으면 비활성 대기 모드로 시작하며, Windows 안전 모드에서는 자동으로 완전 중단됩니다.</p>
+            <p data-i18n="dl.rec.2.d">로그인 직후 <code>Left Ctrl + Left Shift</code>를 누르면 비활성 대기하며, 안전 모드에서는 자동 중단됩니다.</p>
           </article>
           <article class="feat-card">
             <div class="feat-icon" aria-hidden="true">↺</div>
             <h3 data-i18n="dl.rec.3.t">CLI · 앱 완전 제거</h3>
-            <p data-i18n="dl.rec.3.d"><code>saeot_cli uninstall</code> 또는 Windows 설정 [앱] 제거로 자동 시작 작업·레지스트리·설치 파일을 완전 정리하고 순정 상태로 복원합니다. 언인스톨러 없이 직접 지우려면 아래 <a href="#manual-uninstall">7단계 수동 제거 가이드</a>를 참고하세요.</p>
+            <p data-i18n="dl.rec.3.d"><code>saeot_cli uninstall</code> 또는 설정 [앱] 제거로 정리합니다. 언인스톨러 없이 지우려면 <a href="#manual-uninstall">7단계 수동 제거</a>를 따르세요.</p>
           </article>
         </div>
       </div>
@@ -207,14 +207,14 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
     <section class="section" id="manual-uninstall">
       <div class="container-narrow">
         <div class="section-head">
-          <span class="eyebrow" data-i18n="dl.manual.eyebrow">MANUAL UNINSTALL (NO UNINSTALLER · INSTALLED OR SOURCE-BUILT)</span>
-          <h2 data-i18n="dl.manual.title">언인스톨러 · CLI 없이 수동으로 완전 제거하는 방법 (설치 · 직접 빌드 공통)</h2>
-          <p data-i18n="dl.manual.sub">설치 패키지로 설치했든 소스코드를 직접 빌드해 <code>saeot_cli install</code>로 등록했든, 언인스톨러나 <code>saeot_cli</code>를 전혀 실행하지 않고 Windows 기본 도구만으로 태스크 스케줄러·레지스트리 원본 복원 및 설치·빌드·소스 폴더까지 100% 삭제할 수 있습니다.</p>
+          <span class="eyebrow" data-i18n="dl.manual.eyebrow">MANUAL UNINSTALL (NO UNINSTALLER)</span>
+          <h2 data-i18n="dl.manual.title">언인스톨러 없이 수동 완전 제거 (설치 · 직접 빌드 공통)</h2>
+          <p data-i18n="dl.manual.sub">언인스톨러나 <code>saeot_cli</code> 없이 Windows 기본 도구만으로 작업 스케줄러·레지스트리를 복원하고 모든 폴더를 삭제합니다.</p>
         </div>
 
         <div class="exp-banner" style="margin-bottom: 20px;">
           <span class="exp-banner-icon" aria-hidden="true">✓</span>
-          <p data-i18n="dl.manual.safe"><strong>안심하고 진행하세요:</strong> 새옷은 설치 패키지든 직접 빌드든 <code>C:\Windows\Fonts</code>, <code>gdi32.dll</code>, <code>dwrite.dll</code> 등 Windows 시스템 파일을 단 1바이트도 수정하지 않으며, 커널 드라이버나 Windows SCM 서비스(<code>services.msc</code>)도 설치하지 않습니다.</p>
+          <p data-i18n="dl.manual.safe"><strong>OS 파일 무수정:</strong> <code>C:\Windows\Fonts</code>, <code>gdi32.dll</code>, <code>dwrite.dll</code>을 변경하지 않으며 커널 드라이버나 SCM 서비스도 없습니다.</p>
         </div>
 
         <!-- Installed vs Source-Built Footprint Table -->
@@ -222,26 +222,26 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
           <table class="cmp-table">
             <thead>
               <tr>
-                <th data-i18n="dl.manual.tbl.h0">변경 / 생성 영역</th>
-                <th data-i18n="dl.manual.tbl.h1">설치 패키지 (setup.exe) 설치</th>
-                <th data-i18n="dl.manual.tbl.h2">직접 소스 빌드 (build.ps1) + 등록</th>
+                <th data-i18n="dl.manual.tbl.h0">영역</th>
+                <th data-i18n="dl.manual.tbl.h1">설치 패키지 (setup.exe)</th>
+                <th data-i18n="dl.manual.tbl.h2">직접 빌드 (build.ps1) + 등록</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td data-i18n="dl.manual.tbl.r1.k"><strong>작업 스케줄러 &amp; Run</strong></td>
                 <td data-i18n="dl.manual.tbl.r1.a"><code>\saeot\SaeotService</code>·<code>SaeotTray</code> → <code>C:\Program Files\saeot\</code></td>
-                <td data-i18n="dl.manual.tbl.r1.b"><code>\saeot\SaeotService</code>·<code>SaeotTray</code>(또는 <code>HKCU\...\Run</code>) → <code>&lt;소스 폴더&gt;\dist\</code></td>
+                <td data-i18n="dl.manual.tbl.r1.b"><code>\saeot\SaeotService</code>·<code>SaeotTray</code>(또는 <code>HKCU\...\Run</code>) → <code>&lt;소스&gt;\dist\</code></td>
               </tr>
               <tr>
-                <td data-i18n="dl.manual.tbl.r2.k"><strong>레지스트리 변경 · 폰트 섀도우</strong></td>
-                <td data-i18n="dl.manual.tbl.r2.a">ClearType·<code>Avalon.Graphics</code>, <code>HKCU\...\Fonts</code>, <code>HKCU\Software\saeot</code>, <code>AppUserModelId</code>, <code>HKLM</code> 설치 메타·<code>Path</code>·시작 메뉴</td>
-                <td data-i18n="dl.manual.tbl.r2.b">ClearType·<code>Avalon.Graphics</code>, <code>HKCU\...\Fonts</code>, <code>HKCU\Software\saeot</code>, <code>AppUserModelId</code> <em>(<code>HKLM</code> 설치 메타는 미생성)</em></td>
+                <td data-i18n="dl.manual.tbl.r2.k"><strong>레지스트리 · 폰트 섀도우</strong></td>
+                <td data-i18n="dl.manual.tbl.r2.a">ClearType·<code>Avalon.Graphics</code>, <code>HKCU\...\Fonts</code>, <code>HKCU\Software\saeot</code>, <code>AppUserModelId</code>, <code>HKLM</code> 메타·<code>Path</code>·시작 메뉴</td>
+                <td data-i18n="dl.manual.tbl.r2.b">ClearType·<code>Avalon.Graphics</code>, <code>HKCU\...\Fonts</code>, <code>HKCU\Software\saeot</code>, <code>AppUserModelId</code> <em>(<code>HKLM</code> 메타 없음)</em></td>
               </tr>
               <tr>
-                <td data-i18n="dl.manual.tbl.r3.k"><strong>삭제할 폴더 · 산출물</strong></td>
-                <td data-i18n="dl.manual.tbl.r3.a"><code>C:\Program Files\saeot</code> + <code>%ProgramData%\saeot</code> + <code>%LOCALAPPDATA%\saeot</code> + <code>%TEMP%\saeot-*</code></td>
-                <td data-i18n="dl.manual.tbl.r3.b"><code>&lt;소스&gt;\build</code>·<code>dist</code>(또는 <code>&lt;소스&gt;</code> 전체) + <code>%ProgramData%\saeot</code> + <code>%LOCALAPPDATA%\saeot</code> + 선택 NuGet 캐시</td>
+                <td data-i18n="dl.manual.tbl.r3.k"><strong>삭제 대상 폴더</strong></td>
+                <td data-i18n="dl.manual.tbl.r3.a"><code>C:\Program Files\saeot</code>, <code>%ProgramData%\saeot</code>, <code>%LOCALAPPDATA%\saeot</code>, <code>%TEMP%\saeot-*</code></td>
+                <td data-i18n="dl.manual.tbl.r3.b"><code>&lt;소스&gt;\build</code>·<code>dist</code>(또는 <code>&lt;소스&gt;</code>), <code>%ProgramData%\saeot</code>, <code>%LOCALAPPDATA%\saeot</code></td>
               </tr>
             </tbody>
           </table>
@@ -251,67 +251,67 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\build.ps1 `
           <article class="term-card">
             <span class="term-num">01</span>
             <div>
-              <h3 data-i18n="dl.manual.1.t">실행 중인 새옷 프로세스 종료</h3>
-              <p data-i18n="dl.manual.1.d">먼저 <code>Ctrl + Alt + Shift + F12</code>를 눌러 모든 훅을 즉시 패스스루로 전환한 뒤, <strong>작업 관리자</strong>(<code>Ctrl + Shift + Esc</code> → 세부 정보)에서 <code>saeot_svc.exe</code>, <code>saeot_tray.exe</code>, <code>saeot_helper32.exe</code>, <code>saeot_setup.exe</code>를 종료합니다. <em>(구버전 흔적이 있으면 <code>winfont_svc.exe</code> · <code>winfont_tray.exe</code> · <code>winfont_helper32.exe</code>도 종료)</em></p>
+              <h3 data-i18n="dl.manual.1.t">실행 프로세스 종료</h3>
+              <p data-i18n="dl.manual.1.d"><code>Ctrl+Alt+Shift+F12</code> 입력 후 <strong>작업 관리자</strong>(세부 정보)에서 <code>saeot_svc.exe</code>, <code>saeot_tray.exe</code>, <code>saeot_helper32.exe</code>, <code>saeot_setup.exe</code>를 종료합니다<em>(구버전 <code>winfont_*</code> 포함)</em>.</p>
             </div>
           </article>
 
           <article class="term-card">
             <span class="term-num">02</span>
             <div>
-              <h3 data-i18n="dl.manual.2.t">태스크 스케줄러 및 시작 프로그램(자동 실행) 제거</h3>
-              <p data-i18n="dl.manual.2.d"><strong>작업 스케줄러</strong>(<code>Win + R</code> → <code>taskschd.msc</code>)에서 <code>작업 스케줄러 라이브러리 → saeot</code> 폴더를 열어 <code>SaeotService</code>(관리자 권한 <code>HIGHEST</code>)와 <code>SaeotTray</code>(표준 권한 <code>LUA</code>) 작업 및 빈 <code>saeot</code> 폴더를 삭제합니다<em>(동작 탭에서 설치 경로인지 <code>&lt;소스 폴더&gt;\dist\</code>인지 확인 가능 · 구버전 <code>WinFont</code> 폴더도 있으면 삭제)</em>. 표준 사용자 권한으로 <code>saeot_cli install</code>을 등록했다면 <code>regedit</code>의 <code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>에서도 <code>SaeotService</code> · <code>SaeotTray</code> 값을 삭제하세요.</p>
+              <h3 data-i18n="dl.manual.2.t">작업 스케줄러 · 시작 프로그램 제거</h3>
+              <p data-i18n="dl.manual.2.d"><code>taskschd.msc</code>에서 <code>\saeot</code>의 <code>SaeotService</code>·<code>SaeotTray</code>와 빈 폴더를 삭제합니다<em>(구버전 <code>WinFont</code> 포함)</em>. 표준 사용자 등록 시 <code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>의 값도 삭제하세요.</p>
             </div>
           </article>
 
           <article class="term-card">
             <span class="term-num">03</span>
             <div>
-              <h3 data-i18n="dl.manual.3.t">사용자 폰트 섀도우 · Saeot Symbols · FontLink 레지스트리 정리</h3>
-              <p data-i18n="dl.manual.3.d"><code>regedit</code>에서 <code>HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts</code>를 열고 <code>Saeot Symbols (TrueType)</code>와 이름에 <code>(saeot)</code>/<code>[saeot]</code> 또는 경로에 <code>\saeot\sym_fonts\</code>·<code>\saeot\fonts\</code>·<code>saeot_symbols.ttf</code>가 들어간 값만 삭제합니다<em>(본인이 설치한 일반 폰트는 유지)</em>. 구버전(v1.6.2~v1.6.5) 사용 이력이 있다면 <code>HKLM\...\Fonts</code>의 <code>Saeot Symbols (TrueType)</code>와 <code>HKLM\...\FontLink\SystemLink</code> 내 <code>saeot_symbols.ttf</code> 줄만 제거한 뒤, <code>services.msc</code>에서 <strong>Windows Font Cache Service</strong>(<code>FontCache</code>)를 다시 시작합니다.</p>
+              <h3 data-i18n="dl.manual.3.t">폰트 섀도우 · Saeot Symbols 정리</h3>
+              <p data-i18n="dl.manual.3.d"><code>HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts</code>에서 <code>Saeot Symbols (TrueType)</code>와 <code>(saeot)</code>/<code>[saeot]</code>/<code>\saeot\</code> 항목만 삭제합니다<em>(구버전 <code>HKLM</code>·<code>FontLink</code> 포함)</em>. 완료 후 <strong>FontCache</strong> 서비스를 재시작하세요.</p>
             </div>
           </article>
 
           <article class="term-card">
             <span class="term-num">04</span>
             <div>
-              <h3 data-i18n="dl.manual.4.t">ClearType 및 DirectWrite (Avalon.Graphics) 원본 레지스트리 복원</h3>
-              <div data-i18n="dl.manual.4.d"><ul><li><strong>가장 간단한 방법:</strong> <code>Win + R</code> → <code>cttune</code>(ClearType 텍스트 튜너) 마법사를 완료하면 Windows가 기본값을 자동 복원합니다.</li><li><strong>원본 백업 직접 복원:</strong> 7단계 전 <code>%LOCALAPPDATA%\saeot\native_registry_backup.ini</code>의 <code>[Desktop]</code>·<code>[Avalon_DISPLAY*]</code> 값을 참고해 <code>HKCU\Control Panel\Desktop</code>(<code>FontSmoothing="2"</code>, <code>Type=2</code>, <code>Gamma=1000~2200</code>)을 복원하고, <code>Avalon.Graphics\DISPLAY*</code> 6개 값은 <code>Existed=1</code>이면 복원·<code>Existed=0</code>이면 삭제합니다.</li></ul></div>
+              <h3 data-i18n="dl.manual.4.t">ClearType · Avalon.Graphics 원본 복원</h3>
+              <div data-i18n="dl.manual.4.d"><ul><li><strong>간편 방법:</strong> <code>Win + R</code> → <code>cttune</code> 마법사를 완료합니다.</li><li><strong>백업 복원:</strong> 7단계 전 <code>%LOCALAPPDATA%\saeot\native_registry_backup.ini</code>를 참고해 <code>HKCU\Control Panel\Desktop</code>(<code>Gamma=1000~2200</code>)과 <code>Avalon.Graphics\DISPLAY*</code> 6개 값을 복원·정리합니다.</li></ul></div>
             </div>
           </article>
 
           <article class="term-card">
             <span class="term-num">05</span>
             <div>
-              <h3 data-i18n="dl.manual.5.t">Firefox / Gecko 브라우저 프로필의 심볼 CSS · JS 블록 제거 (해당 시)</h3>
-              <p data-i18n="dl.manual.5.d">Firefox(또는 Waterfox · LibreWolf · Floorp · Zen · Thunderbird)를 사용 중이라면 <code>%APPDATA%\Mozilla\Firefox\Profiles\&lt;프로필&gt;</code> 안에서 <code>chrome\userContent.css</code>의 <code>/* &gt;&gt;&gt; SAEOT-SYMBOLS-BEGIN</code> ~ <code>/* &lt;&lt;&lt; SAEOT-SYMBOLS-END &lt;&lt;&lt; */</code> 구간과 <code>user.js</code>의 <code>// &gt;&gt;&gt; SAEOT-SYMBOLS-BEGIN</code> ~ <code>// &lt;&lt;&lt; SAEOT-SYMBOLS-END &lt;&lt;&lt;</code> 구간만 삭제합니다. 파일이 완전히 비면 파일을 삭제해도 되며, 마커 바깥의 사용자 CSS·설정은 그대로 보존됩니다.</p>
+              <h3 data-i18n="dl.manual.5.t">Firefox / Gecko 프로필 정리 (사용 시)</h3>
+              <p data-i18n="dl.manual.5.d">프로필 폴더의 <code>chrome\userContent.css</code>·<code>user.js</code>에서 <code>SAEOT-SYMBOLS-BEGIN</code>~<code>END</code> 마커 구간만 삭제합니다. 파일이 비면 삭제하세요.</p>
             </div>
           </article>
 
           <article class="term-card">
             <span class="term-num">06</span>
             <div>
-              <h3 data-i18n="dl.manual.6.t">설치 · 런타임 레지스트리 · 알림 ID · PATH · 시작 메뉴 바로가기 삭제</h3>
-              <p data-i18n="dl.manual.6.d"><code>regedit</code>에서 <strong>공통 런타임 키</strong>(<code>HKCU\Software\saeot</code> — 하위 <code>ChromiumRvaCache</code> 포함, <code>HKCU\Software\Classes\AppUserModelId\saeot.Desktop</code>)와 <strong>설치 패키지 키</strong>(<code>HKLM\SOFTWARE\saeot</code>, <code>HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\saeot</code>, <code>HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\saeot_cli.exe</code> — <code>WOW6432Node</code> 포함)를 삭제합니다. 이어 <code>sysdm.cpl</code> → 고급 → 환경 변수에서 시스템 <code>Path</code>의 <code>C:\Program Files\saeot</code>(및 수동 추가한 <code>&lt;소스 폴더&gt;\dist</code>)를 제거하고, <code>C:\ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk</code>를 삭제합니다.</p>
+              <h3 data-i18n="dl.manual.6.t">레지스트리 · PATH · 바로가기 삭제</h3>
+              <p data-i18n="dl.manual.6.d"><code>HKCU\Software\saeot</code>, <code>AppUserModelId\saeot.Desktop</code> 및 설치 키(<code>HKLM\SOFTWARE\saeot</code>, <code>Uninstall\saeot</code>, <code>App Paths\saeot_cli.exe</code>, 셸 아이콘 <code>29</code>/<code>77</code>)를 삭제합니다. <code>Path</code>에서 설치/<code>dist</code> 경로를 빼고 시작 메뉴 <code>새옷 (saeot).lnk</code>를 삭제합니다.</p>
             </div>
           </article>
 
           <article class="term-card highlight">
             <span class="term-num">07</span>
             <div>
-              <h3 data-i18n="dl.manual.7.t">설치 폴더 · 데이터/캐시 · 빌드 산출물 · 소스코드 삭제 및 재부팅</h3>
-              <div data-i18n="dl.manual.7.d"><p>아래 폴더를 삭제한 뒤 PC를 한 번 <strong>재부팅</strong>하면 완료됩니다. 열린 앱이 <code>saeot_hook*.dll</code>을 점유해 삭제가 거부되면 1~6단계 완료 후 <strong>먼저 재부팅</strong>한 뒤 지워 주세요.</p><ul><li><strong>공통 데이터·캐시·임시:</strong> <code>C:\ProgramData\saeot</code>, <code>%LOCALAPPDATA%\saeot</code>, <code>%TEMP%\saeot-upgrade</code>, <code>%TEMP%\saeot-*-ui-*</code></li><li><strong>설치 패키지 사용 시:</strong> <code>C:\Program Files\saeot</code> <em>(또는 <code>/DIR</code> 지정 경로)</em></li><li><strong>직접 소스 빌드 (산출물만 삭제):</strong> <code>&lt;소스&gt;\build</code>, <code>&lt;소스&gt;\dist</code>, <code>&lt;소스&gt;\src\ui\packages|obj|bin</code></li><li><strong>직접 소스 빌드 (소스까지 삭제):</strong> <code>&lt;소스&gt;</code> 폴더 전체 <em>(선택: 미사용 NuGet WinUI 3 캐시 정리 가능)</em></li></ul></div>
+              <h3 data-i18n="dl.manual.7.t">폴더 삭제 및 재부팅</h3>
+              <div data-i18n="dl.manual.7.d"><p>아래 폴더를 삭제하고 <strong>재부팅</strong>합니다. <code>saeot_hook*.dll</code>이 잠겨 있으면 1~6단계 후 먼저 재부팅하세요.</p><ul><li><strong>공통:</strong> <code>C:\ProgramData\saeot</code>, <code>%LOCALAPPDATA%\saeot</code>, <code>%TEMP%\saeot-*</code></li><li><strong>설치 패키지:</strong> <code>C:\Program Files\saeot</code> <em>(또는 <code>/DIR</code>)</em></li><li><strong>직접 빌드:</strong> <code>&lt;소스&gt;\build</code>, <code>dist</code>, <code>src\ui\packages|obj|bin</code> (또는 <code>&lt;소스&gt;</code> 전체)</li></ul></div>
             </div>
           </article>
         </div>
 
         <details class="faq-item" style="margin-top: 20px;">
-          <summary data-i18n="dl.manual.ps.summary">(선택) 관리자 PowerShell로 1~7단계 일괄 수행 + 원본 백업 복원 · 잔여 흔적 검증 명령어 보기</summary>
+          <summary data-i18n="dl.manual.ps.summary">(선택) 관리자 PowerShell 1~7단계 일괄 스크립트 보기</summary>
           <div class="faq-body">
-            <p style="margin: 0 0 14px;" data-i18n="dl.manual.ps.note">언인스톨러나 <code>saeot_cli</code> 없이 Windows 기본 PowerShell 명령만으로 위 7단계(원본 <code>native_registry_backup.ini</code> 복원 + <code>SystemParametersInfo</code> 즉시 반영 + 잔여 항목 점검 포함)를 직접 수행하려면 <strong>관리자 권한 PowerShell</strong>에서 상단 3개 변수(<code>$InstallDir</code>, <code>$SourceDir</code>, <code>$DeleteWholeSourceRepo</code>)만 맞춰 실행하세요.</p>
+            <p style="margin: 0 0 14px;" data-i18n="dl.manual.ps.note"><strong>관리자 PowerShell</strong>에서 상단 3개 변수(<code>$InstallDir</code>, <code>$SourceDir</code>, <code>$DeleteWholeSourceRepo</code>)만 환경에 맞게 수정해 실행하세요.</p>
             <div class="code-shell">
               <div class="code-head">
-                <span data-i18n="dl.manual.ps.head">PowerShell (Administrator) — Full Manual Uninstall (Installed / Source Build)</span>
+                <span data-i18n="dl.manual.ps.head">PowerShell (Administrator) — Manual Uninstall</span>
                 <button class="copy-btn" type="button" data-copy-target="codeManualUninstall" data-i18n="dl.copy">복사</button>
               </div>
               <pre><code id="codeManualUninstall">$InstallDir            = 'C:\Program Files\saeot'
@@ -358,7 +358,7 @@ if (Test-Path $flKey) {
 }
 Restart-Service FontCache -Force -ErrorAction SilentlyContinue
 
-# 4. Restore ClearType &amp; Avalon.Graphics from native_registry_backup.ini (or Win11 defaults) + broadcast live
+# 4. Restore ClearType &amp; Avalon.Graphics from native_registry_backup.ini (or defaults) + broadcast live
 $backupIni = @("$env:LOCALAPPDATA\saeot\native_registry_backup.ini", "$env:ProgramData\saeot\native_registry_backup.ini") |
   Where-Object { Test-Path $_ } | Select-Object -First 1
 $ini = @{}
@@ -452,7 +452,7 @@ foreach ($envKey in 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Envi
 }
 Remove-Item "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\새옷 (saeot).lnk" -Force -ErrorAction SilentlyContinue
 
-# 7. Delete install, data/cache, temp &amp; optional build/source folders (reboot first if saeot_hook*.dll is locked)
+# 7. Delete install, data/cache, temp &amp; optional build/source folders
 $dirsToDelete = @($InstallDir, "$env:ProgramData\saeot", "$env:LOCALAPPDATA\saeot", "$env:TEMP\saeot-upgrade")
 if ($SourceDir -and (Test-Path $SourceDir)) {
   if ($DeleteWholeSourceRepo) { $dirsToDelete += $SourceDir }
@@ -486,7 +486,7 @@ Write-Host "Remaining dirs:  $(@($dirsToDelete | Where-Object { $_ -and (Test-Pa
         <div class="section-head">
           <span class="eyebrow" data-i18n="dl.star.eyebrow">COMMUNITY</span>
           <h2 data-i18n="dl.star.title">GitHub Star History</h2>
-          <p data-i18n="dl.star.sub">새옷은 MIT 라이선스 오픈소스 프로젝트입니다. 스타와 이슈 제보가 호환성 개선에 큰 힘이 됩니다.</p>
+          <p data-i18n="dl.star.sub">MIT 라이선스 오픈소스 프로젝트입니다.</p>
         </div>
         <div class="star-card">
           <a href="https://star-history.com/#sky923/saeot&amp;Date" target="_blank" rel="noopener">

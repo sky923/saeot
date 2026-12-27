@@ -98,7 +98,10 @@ bool ProcessStartMonitor::Start(
     m_hook64Path     = hook64Path;
     m_helper32Path   = helper32Path;
     m_hook32Path     = hook32Path;
-    m_userExclusions = userExclusions;
+    {
+        std::lock_guard<std::mutex> lock(m_exclusionsMutex);
+        m_userExclusions = userExclusions;
+    }
 
     StopExistingEtwSession();
 
@@ -178,6 +181,11 @@ void ProcessStartMonitor::Stop() {
     m_pendingPids.clear();
 }
 
+void ProcessStartMonitor::UpdateUserExclusions(const std::vector<std::wstring>& userExclusions) {
+    std::lock_guard<std::mutex> lock(m_exclusionsMutex);
+    m_userExclusions = userExclusions;
+}
+
 void ProcessStartMonitor::EtwConsumerLoop() {
     TRACEHANDLE hTrace = static_cast<TRACEHANDLE>(m_traceHandle);
     if (hTrace != INVALID_PROCESSTRACE_HANDLE) {
@@ -198,12 +206,17 @@ void ProcessStartMonitor::WorkerLoop() {
             m_pendingPids.pop_front();
         }
         if (pid > 4 && m_running.load(std::memory_order_acquire)) {
+            std::vector<std::wstring> exclusionsCopy;
+            {
+                std::lock_guard<std::mutex> lock(m_exclusionsMutex);
+                exclusionsCopy = m_userExclusions;
+            }
             InjectGuiProcessByPidEarly(
                 pid,
                 m_hook64Path,
                 m_helper32Path,
                 m_hook32Path,
-                m_userExclusions,
+                exclusionsCopy,
                 &m_running);
         }
     }

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs-site/assets/app-icon-256.png" alt="saeot (새옷) App Icon — Obsidian Glass Wipe" width="88" height="88" />
+  <img src="docs-site/assets/app-icon-256.png" alt="saeot (새옷) App Icon" width="88" height="88" />
 </p>
 
-# saeot (새옷) — Ultra-Lightweight macOS Font & Color Emoji Engine for Windows 10 / 11
+# saeot (새옷) — Pure Grayscale Font & Color Emoji Engine for Windows 10 / 11
 
 <p align="center">
   <strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="FAQ.md">FAQ</a> · <a href="SECURITY.md">Security &amp; Trust</a> · <a href="https://sky923.github.io/saeot/">Official Website</a>
@@ -21,22 +21,22 @@
   <a href="#how-it-works">How It Works</a> · <a href="#key-features">Key Features</a> · <a href="#installation--build">Install &amp; Build</a> · <a href="#browser--app-coverage">Browser Coverage</a> · <a href="#documentation">Docs</a>
 </p>
 
-**saeot** (*"new clothes"* in Korean) replaces Windows ClearType's RGB color fringing and aggressive grid-fitting with a **FreeType 2.13.3** **macOS CoreGraphics / CoreText** rendering pipeline. It delivers smooth, unhinted macOS grayscale typography and full-color emojis across Explorer, browsers, IDEs, `conhost.exe` (`cmd`/`pwsh`), and legacy Win32 apps — **without modifying any Windows system files**.
+**saeot** (*"new clothes"* in Korean) replaces ClearType RGB fringing and aggressive grid-fitting with a **FreeType 2.13.3** unhinted grayscale and optical stem-darkening pipeline. It renders clean typography and full-color emoji across Explorer, browsers, IDEs, `conhost.exe`, and legacy Win32 apps without modifying OS files.
 
-- **Official Website (5 languages auto-detected)**: https://sky923.github.io/saeot/
-- **Downloads (`master` = Stable Release · `develop` = Beta)**: https://github.com/sky923/saeot/releases
-- **FAQ (SmartScreen, Smart App Control, Anti-Cheat, MacType, CIG, Recovery)**: [FAQ.md](FAQ.md)
+- **Website (5 languages)**: https://sky923.github.io/saeot/
+- **Releases (`master` = Release · `develop` = Beta)**: https://github.com/sky923/saeot/releases
+- **FAQ**: [FAQ.md](FAQ.md)
 
 <p align="center">
-  <img src="docs-site/assets/comparison-macos-vs-native.png" alt="saeot macOS Sequoia + Color Emoji vs Windows Native ClearType 1:1 Comparison" width="880" />
+  <img src="docs-site/assets/comparison-macos-vs-native.png" alt="saeot Pure Grayscale + Color Emoji vs Windows ClearType 1:1 Comparison" width="880" />
 </p>
 
 > [!IMPORTANT]
-> **Transparency & Safety Summary**
-> - **Unsigned open-source builds**: Compiled publicly by [GitHub Actions](.github/workflows/build-release.yml) with `SHA256SUMS.txt`. Not EV code-signed yet, so SmartScreen / Smart App Control may warn — see [SECURITY.md](SECURITY.md) and [FAQ.md](FAQ.md).
-> - **Anti-Cheat safety**: Kernel/PPL and major anti-cheat processes are excluded by default (`ObRegisterCallbacks` detection included). For competitive games (Vanguard, EAC, BattlEye, FACEIT), pausing via `Ctrl+Alt+Shift+F12` is still recommended.
-> - **100% local & offline**: Zero telemetry. Errors log locally to `%ProgramData%\saeot\logs\saeot_errors.jsonl` (full trace log `saeot_diag.jsonl` is OFF by default).
-> - **ARM64 status**: Cross-compiled and packaged in CI, pending physical Snapdragon/ARM64 hardware verification.
+> **Security & Safety**
+> - **Unsigned builds**: Compiled publicly via [GitHub Actions](.github/workflows/build-release.yml) with `SHA256SUMS.txt`. SmartScreen or Smart App Control may warn — see [SECURITY.md](SECURITY.md) and [FAQ.md](FAQ.md).
+> - **Anti-Cheat**: Protected OS/PPL and major anti-cheat processes are excluded (`ObRegisterCallbacks` detected). Pause with `Ctrl+Alt+Shift+F12` before competitive games (Vanguard, EAC, BattlEye, FACEIT).
+> - **Local only**: Zero telemetry. Errors log to `%ProgramData%\saeot\logs\saeot_errors.jsonl` (`saeot_diag.jsonl` is OFF by default).
+> - **ARM64**: Cross-compiled in CI; physical ARM64 hardware testing is still pending.
 
 ---
 
@@ -57,64 +57,64 @@ flowchart LR
 
 | Area | Highlights |
 |---|---|
-| **Zero-Dependency Native Builds** | Windows 10 (1809+/22H2) & Windows 11 (`x64`, `x86`, `ARM64`) with static `/MT` CRT — **0 external runtime DLLs** and **0 modified OS files**. |
-| **Full-Stack Font Rendering** | Covers GDI (up to 8K `16384×2048`), Uniscribe, DirectWrite (`dwrite`/`DWriteCore`), Direct2D, GDI+, visible `conhost.exe`, font-install dialogs, and legacy Win32 titlebars. |
-| **3-Tier Font Substitution** | System-wide font & Windows UI size replacement (**Custom Rules > Windows UI > Common Styles**) across legacy Win32 and modern WinUI 3/XAML — with live missing-region detection, per-region companion fallbacks, and circular-loop blocking. |
-| **Color Emojis & Platform Symbols** | Full-color `COLRv1`/`sbix`/`CBDT` emojis (incl. ZWJ, skin tones & keycaps) plus built-in **Saeot Symbols** (``, `⌘⌥⌃⇧`, Nintendo buttons, Linux Tux) active only while saeot is ON — guaranteed even under Font Substitution. |
-| **Pixel-Locked HiDPI Titlebars** | 0px DWM alignment across `100%–600%` DPI and 11 Win32 border styles, 1:1 lockstep drag, and animation-synced native DWM handoff. |
-| **macOS Keyboard Input *(Experimental)*** | Opt-in 94 macOS Option (`⌥`) / Option+Shift (`⌥+⇧`) shortcuts (1-tap dead keys, IME-independent) + macOS-style Subword (`CamelCase`/symbol) cursor navigation & deletion. Completely unhooks `WH_KEYBOARD_LL` when OFF or in games. |
-| **Fine Controls & Update Channels** | Grayscale / LCD / Aliased modes, Hinting, Subpixel, EBDT/`gasp` unhinted & optional Hanja-only `glyf` mirrors (`chromium-boost`), 5 built-in languages, Dark/Light UI, and `release` / `beta` auto-updater (SHA-256 verified). |
-| **7-Layer Safety & 0.001s Rollback** | Global `LastErrorGuard`, kernel sandbox & 3-layer anti-cheat isolation, per-process SEH circuit breaker, plain-language error inspector, and instant **`Ctrl+Alt+Shift+F12`** native rollback. |
+| **Zero-Dependency Native Builds** | Windows 10 (1809+/22H2) & Windows 11 (`x64`, `x86`, `ARM64`), static `/MT` CRT — **0 external DLLs**, **0 OS file edits**. |
+| **Full-Stack Font Rendering** | GDI (up to 8K `16384×2048`), Uniscribe, DirectWrite (`dwrite`/`DWriteCore`), Direct2D, GDI+ (`PARGB`), visible `conhost.exe`, interactive MSI dialogs, and legacy Win32 titlebars. |
+| **3-Tier Font Substitution** | System-wide font and UI size replacement (**Custom Rules > Windows UI > Common Styles**) for Win32 and WinUI 3/XAML, with missing-region fallbacks, in-app copy/paste, and cycle blocking. |
+| **Color Emoji & Platform Symbols** | `COLRv1`/`sbix`/`CBDT` color emoji (ZWJ, skin tones, keycaps) plus **Saeot Symbols** (``, `⌘⌥⌃⇧`, Nintendo, Tux) while active — preserved under Font Substitution. |
+| **HiDPI Titlebars & Shell Icons** | 0px DWM alignment (`100%–600%` DPI, 11 border styles), 1:1 drag tracking, animation-synced DWM handoff, and per-size shortcut arrow / UAC shield icon customization. |
+| **macOS Keyboard Input *(Experimental)*** | Opt-in 94 Option (`⌥`/`⌥+⇧`) shortcuts (1-tap dead keys, IME-independent) and subword (`CamelCase`/symbol) navigation & deletion. Unhooks `WH_KEYBOARD_LL` when OFF or in games. |
+| **Controls & Auto-Updater** | Grayscale/LCD/Aliased modes, hinting, subpixel phases, EBDT/`gasp` & optional Hanja `glyf` mirrors (`chromium-boost`), 5 built-in languages, Dark/Light UI, and SHA-256 `release`/`beta` updater. |
+| **7-Layer Safety & 0.001s Rollback** | `LastErrorGuard`, kernel sandbox & 3-layer anti-cheat isolation, SEH circuit breaker, plain-language error inspector, and **`Ctrl+Alt+Shift+F12`** instant rollback. |
 
-### WinUI 3 Live Settings Window (v2.6.0)
+### WinUI 3 Live Settings Window
 
 <p align="center">
-  <img src="docs-site/assets/settings-en.png" alt="saeot v2.6.0 WinUI 3 Settings — Rendering & Live FreeType Preview" width="840" />
+  <img src="docs-site/assets/settings-en.png" alt="saeot WinUI 3 Settings — Rendering & Live FreeType Preview" width="840" />
 </p>
 <p align="center">
-  <img src="docs-site/assets/macinput-en.png" alt="saeot v2.6.0 WinUI 3 — macOS Keyboard Input (Experimental)" width="840" />
+  <img src="docs-site/assets/macinput-en.png" alt="saeot WinUI 3 — macOS Keyboard Input (Experimental)" width="840" />
 </p>
 <p align="center">
-  <img src="docs-site/assets/brand-icons-showcase.png" alt="saeot v2.6.0 Obsidian Glass Wipe App Icon & Windows 11 3-State System Tray Icon" width="840" />
+  <img src="docs-site/assets/brand-icons-showcase.png" alt="saeot App Icon & Windows 11 3-State System Tray Icon" width="840" />
 </p>
 
 ---
 
 ## Installation & Build
 
-### 1) System Installer Package (Recommended)
+### 1) System Installer (Recommended)
 
-Download `saeot-v2.6.0-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download `saeot-v2.7.1-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 > [!NOTE]
-> **Windows 11 Smart App Control (SAC):** Unsigned builds are hard-blocked when SAC is *On* (no *Run anyway* button). Switch SAC to *Off* in **Windows Security → App & browser control → Smart App Control settings** (check the on-screen notice on older Windows 11 builds; Defender & SmartScreen remain active). Details: [FAQ.md](FAQ.md#1-1-windows-11-smart-app-control-is-blocking-installation-or-execution--what-should-i-do)
+> **Windows 11 Smart App Control (SAC):** When SAC is *On*, unsigned builds are blocked without a *Run anyway* option. Turn SAC *Off* in **Windows Security → App & browser control → Smart App Control settings** (check the on-screen notice on older builds; Defender and SmartScreen stay active). Details: [FAQ.md](FAQ.md#1-1-windows-11-smart-app-control-is-blocking-installation-or-execution--what-should-i-do)
 
 | Action | Command | Summary |
 |---|---|---|
-| **Interactive Install** | `saeot-*-setup.exe` | UAC elevation → User Terms → customizable folder (default `C:\Program Files\saeot`) → auto-start |
-| **Silent Install** | `saeot-*-setup.exe /S [/DIR="D:\Apps\saeot"]` | Zero-click install (shows & auto-accepts User Terms) |
-| **Clean Uninstall** | `saeot_setup.exe /UNINSTALL [/DELETE-SETTINGS \| /KEEP-SETTINGS]` | Interactive prompt to delete or keep `.ini` settings; pass flag to skip prompt with zero leftovers |
-| **CLI Control & Status** | `saeot_cli status [--brief \| --font <name>]` · `fontsub` · `macinput` · `upgrade` | Full rendering/substitution/cycle report, font tracer, channel switch (`release`/`beta`), SHA-256 upgrade |
-| **Instant Rollback** | `Ctrl + Alt + Shift + F12` | Reverts all apps to native Windows ClearType in `0.001s` |
-| **Manual Uninstall** | [Step-by-Step Guide](docs/04-safety-and-recovery.md#manual-uninstall) · [Web Guide ↗](https://sky923.github.io/saeot/download.html#manual-uninstall) | Restore Task Scheduler, ClearType/`Avalon.Graphics`, font shadows & remove all files using Windows tools only |
+| **Interactive Install** | `saeot-*-setup.exe` | UAC → User Terms → target folder (default `C:\Program Files\saeot`) → auto-start |
+| **Silent Install** | `saeot-*-setup.exe /S [/DIR="D:\Apps\saeot"]` | Unattended install (shows and auto-accepts User Terms) |
+| **Clean Uninstall** | `saeot_setup.exe /UNINSTALL [/DELETE-SETTINGS \| /KEEP-SETTINGS]` | Prompts to delete or keep `.ini` settings; flags skip the prompt |
+| **CLI Control** | `saeot_cli status [--brief \| --font <name>]` · `fontsub` · `system` · `macinput` · `upgrade` | Diagnostics, font tracer, shell icons, channel switch (`release`/`beta`), SHA-256 upgrade |
+| **Instant Rollback** | `Ctrl + Alt + Shift + F12` | Restores native ClearType in `0.001s` |
+| **Manual Uninstall** | [Step-by-Step Guide](docs/04-safety-and-recovery.md#manual-uninstall) · [Web Guide ↗](https://sky923.github.io/saeot/download.html#manual-uninstall) | Restore Task Scheduler, registry, and remove all files using Windows tools only |
 
-### 2) Build from Source (Developers)
+### 2) Build from Source
 
 ```powershell
-# 1. Clone repository with submodules (FreeType 2.13.3 + MinHook v1.3.4)
+# 1. Clone with submodules (FreeType 2.13.3 + MinHook v1.3.4)
 git clone --recursive https://github.com/sky923/saeot.git
 cd saeot
 
-# 2. Verify build toolchain (add -InstallMissing to auto-install missing tools)
+# 2. Check build toolchain (-InstallMissing installs missing tools)
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 
-# 3. Build Release for installed architectures + package installers & ZIPs [Standard user]
+# 3. Build Release + installers & ZIPs [Standard user]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. Run the 174-item automated verification suite [Standard user]
+# 4. Run 179-item test suite [Standard user]
 .\dist\x64\saeot_tests.exe
 
-# 5. Register auto-start & launch / full uninstall [Administrator recommended]
+# 5. Register auto-start / full uninstall [Administrator recommended]
 .\dist\x64\saeot_cli.exe install
 .\dist\x64\saeot_cli.exe uninstall
 ```
@@ -125,11 +125,11 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | Browser / Framework | Chrome / UI | Content Rendering | Notes |
 |---|---|---|---|
-| **Mozilla Firefox** *(Recommended)* | **Direct FreeType** | **Direct FreeType (Parent + WebRender GPU)** | Content `Win32kLockdown` sandbox safely respected (`SANDBOX (Lock)`) |
-| **Chrome · Edge · WebView2** | **Direct FreeType** | **`Avalon.Graphics` + `unhint_cache` / `ebdt_cache` mirrors (+ optional Hanja `glyf` boost)** | Never bypasses kernel CIG (`MicrosoftSignedOnly`); default `off` stays balanced while `hanja` sharpens CJK ideographs |
-| **Modern Windows 11 (WinUI 2 / 3)** | **Direct FreeType** | **Direct `DWriteCore.dll` + DirectWrite + Direct2D** | AppContainer ACLs configured at install; restart already-open WinUI apps once. CIG Store apps use OS calibration only |
-| **Electron · Qt · CEF · MFC · Win32** | **Direct FreeType** | **100% Direct FreeType** | Early `QueueUserAPC` injection, Qt 96 DPI zero-clipping, `SYMBOL` & multi-script fallback |
-| **Windows Console (`conhost.exe`)** | **Visible windows only** | **Variable `wght`, color emoji & hybrid `Raster Fonts`** | Headless ConPTY instances skipped (`HEADLESS`) |
+| **Mozilla Firefox** *(Recommended)* | **Direct FreeType** | **Direct FreeType (Parent + WebRender GPU)** | Content `Win32kLockdown` sandbox respected (`SANDBOX (Lock)`) |
+| **Chrome · Edge · WebView2** | **Direct FreeType** | **`Avalon.Graphics` + `unhint_cache`/`ebdt_cache` mirrors (+ optional Hanja boost)** | Respects kernel CIG (`MicrosoftSignedOnly`); default `off` stays balanced, `hanja` boosts CJK ideographs |
+| **Modern Windows 11 (WinUI 2 / 3)** | **Direct FreeType** | **Direct `DWriteCore.dll` + DirectWrite + Direct2D** | AppContainer ACLs set at install; restart already-open WinUI apps once. CIG Store apps use OS calibration |
+| **Electron · Qt · CEF · MFC · Win32** | **Direct FreeType** | **Direct FreeType** | Early `QueueUserAPC` injection, Qt 96 DPI zero-clipping, `SYMBOL` & multi-script fallback |
+| **Windows Console (`conhost.exe`)** | **Visible windows only** | **Variable `wght`, color emoji & hybrid `Raster Fonts`** | Headless ConPTY skipped (`HEADLESS`) |
 
 ---
 
@@ -149,17 +149,17 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | Document | Description |
 |---|---|
-| [FAQ.md](FAQ.md) | Frequently Asked Questions (Security, SmartScreen, Anti-Cheat, MacType, CIG, DPI, Recovery) — EN & KO |
-| [SECURITY.md](SECURITY.md) | Security architecture, unsigned binary verification, process exclusions, and vulnerability reporting |
-| [README.ko.md](README.ko.md) | 한국어 README (Korean overview) |
-| [docs/01-architecture.md](docs/01-architecture.md) | System architecture, Mermaid runtime sequence, and module breakdown *(KO)* |
-| [docs/02-macos-rendering-spec.md](docs/02-macos-rendering-spec.md) | 6-stage macOS rendering pipeline, symbol/multi-script fallback, and presets *(KO)* |
-| [docs/03-windows-font-apis.md](docs/03-windows-font-apis.md) | GDI / Uniscribe / DirectWrite / D2D / GDI+ hook map & Chrome/Edge CIG dual calibration *(KO)* |
-| [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md) | 7-layer safety architecture, exclusions, recovery paths & manual uninstall guide *(KO)* |
-| [docs/05-build-and-deployment.md](docs/05-build-and-deployment.md) | Build & packaging pipeline, CLI reference, and troubleshooting *(KO)* |
+| [FAQ.md](FAQ.md) | Frequently Asked Questions (Security, Anti-Cheat, MacType, CIG, DPI, Recovery) — EN & KO |
+| [SECURITY.md](SECURITY.md) | Privilege boundaries, unsigned binary verification, exclusions, vulnerability reporting |
+| [README.ko.md](README.ko.md) | 한국어 README |
+| [docs/01-architecture.md](docs/01-architecture.md) | System architecture, runtime sequence, and modules *(KO)* |
+| [docs/02-macos-rendering-spec.md](docs/02-macos-rendering-spec.md) | 6-stage rendering pipeline, fallback chain, and presets *(KO)* |
+| [docs/03-windows-font-apis.md](docs/03-windows-font-apis.md) | API hook map & Chrome/Edge CIG dual calibration *(KO)* |
+| [docs/04-safety-and-recovery.md](docs/04-safety-and-recovery.md) | 7-layer safety, exclusions, recovery & manual uninstall *(KO)* |
+| [docs/05-build-and-deployment.md](docs/05-build-and-deployment.md) | Build & packaging pipeline, CLI reference, troubleshooting *(KO)* |
 | [docs/06-changelog-and-worklog.md](docs/06-changelog-and-worklog.md) | Release changelog & verification history *(KO)* |
-| [docs/07-color-emoji-rendering.md](docs/07-color-emoji-rendering.md) | Color emoji formats, `conhost.exe` hybrid rendering, and Win32 titlebar overlay spec *(KO)* |
-| [lang/README.md](lang/README.md) | Guide for adding community `.lang` localization packs |
+| [docs/07-color-emoji-rendering.md](docs/07-color-emoji-rendering.md) | Color emoji formats, `conhost.exe`, and Win32 titlebar overlay *(KO)* |
+| [lang/README.md](lang/README.md) | Guide for adding `.lang` localization packs |
 
 ---
 
@@ -167,6 +167,6 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | Component | License | Notes |
 |---|---|---|
-| **saeot & ARM64 Inline Hooks** | [MIT License](LICENSE) | Original implementation, 0 external runtime DLLs |
+| **saeot & ARM64 Inline Hooks** | [MIT License](LICENSE) | Original code, 0 external runtime DLLs |
 | **FreeType 2.13.3** | The FreeType Project License (FTL) | Portions © 2024 The FreeType Project — [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) |
 | **MinHook v1.3.4 & HDE 32/64** | BSD 2-Clause License | Statically linked in x86/x64 builds |
