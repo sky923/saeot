@@ -58,12 +58,12 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 작업 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 설치** | `saeot-v2.9.2-win11-x64-setup.exe` | UAC → 약관 동의 → 경로 선택(기본 `C:\Program Files\saeot`) → 자동 시작 |
-| **조용한 설치** | `saeot-v2.9.2-win11-x64-setup.exe /S [/DIR="D:\Apps\saeot"]` | 무인 설치(약관 표시·자동 동의) |
+| **대화형 설치** | `saeot-v2.11.0-win11-x64-setup.exe` | UAC → 약관 동의 → 경로 선택(기본 `C:\Program Files\saeot`) → 자동 시작 |
+| **조용한 설치** | `saeot-v2.11.0-win11-x64-setup.exe /S [/DIR="D:\Apps\saeot"]` | 무인 설치(약관 표시·자동 동의) |
 | **통합 상태 조회** | `saeot_cli status [--brief \| --font "<폰트명>"]` | 엔진·파이프라인·폰트 교체·순환·셸 아이콘·macOS 키 입력·진단 리포트 및 개별 폰트 추적 |
 | **폰트 교체** | 설정 **폰트 교체** 3탭 / `saeot_cli fontsub` | 1순위 폰트군 > 2순위 윈도우 UI(크기 포함) > 3순위 공통 스타일, 누락 영역 보완, 순환 차단 |
 | **시스템 디자인 설정 (셸 아이콘)** | 설정 **시스템 디자인 설정** / `saeot_cli system` | 크기별 바로가기 화살표·UAC 방패 아이콘 숨김/교체 및 탐색기 캐시 초기화 |
-| **macOS 키 입력 *(실험적)*** | 설정 **macOS 키 입력 지원** / `saeot_cli macinput` | 94종 `⌥` 단축키(데드키 1타) + 서브워드 이동·삭제. 비활성·게임 시 `WH_KEYBOARD_LL` 해제 |
+| **macOS 키 입력 *(실험적)*** | 설정 **macOS 키 입력 지원** 3탭 / `saeot_cli macinput` | 특수문자 94종(데드키 1타·Google Docs PNG 기본 꺼짐) · 서브워드 이동/삭제 · 호환성 예외 통합 관리. 비활성·게임 시 `WH_KEYBOARD_LL` 해제 |
 | **업데이트 채널** | `saeot_cli channel <release\|beta>` · `update` · `upgrade` | `release`(안정 버전 전용) / `beta`(전 채널 최고 버전), SHA-256 검증 |
 | **UI 테마 / 크로미움 보강** | `saeot_cli theme <auto\|light\|dark>` · `chromium-boost <off\|hanja\|all>` | UI 다크/라이트 전환, 크로미움 기본(`off`)/한자(`hanja`)/전역(`all`) 선택 |
 | **패키지 제거** | `saeot_setup.exe /UNINSTALL [/DELETE-SETTINGS \| /KEEP-SETTINGS \| /S]` | 대화형 `.ini` 삭제 선택, 플래그로 질문 생략 |

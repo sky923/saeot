@@ -132,6 +132,8 @@ struct MainWindow : MainWindowT<MainWindow> {
                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacInputTabSubwordClick(winrt::Windows::Foundation::IInspectable const&,
                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacInputTabCompatClick(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacInputTabBorderTapped(winrt::Windows::Foundation::IInspectable const&,
                                    winrt::Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
     void OnMacInputTabCheckBoxTapped(winrt::Windows::Foundation::IInspectable const&,
@@ -146,16 +148,6 @@ struct MainWindow : MainWindowT<MainWindow> {
                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacGoogleDocsPngSizeChanged(winrt::Windows::Foundation::IInspectable const&,
                                        winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
-    void OnMacTopTabMainClick(winrt::Windows::Foundation::IInspectable const&,
-                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnMacTopTabCompatClick(winrt::Windows::Foundation::IInspectable const&,
-                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnMacTopTabBorderTapped(winrt::Windows::Foundation::IInspectable const&,
-                                 winrt::Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
-    void OnMacTopTabPointerEntered(winrt::Windows::Foundation::IInspectable const&,
-                                   winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
-    void OnMacTopTabPointerExited(winrt::Windows::Foundation::IInspectable const&,
-                                  winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
     void OnMacCompatAddClick(winrt::Windows::Foundation::IInspectable const&,
                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacCompatAddKeyDown(winrt::Windows::Foundation::IInspectable const&,
@@ -482,8 +474,13 @@ private:
         winrt::Microsoft::UI::Xaml::Controls::TextBlock    deadLbl{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Border       symBox{ nullptr };
     };
-    void SelectMacInputTopTab(int tabIdx);
-    void UpdateMacInputTopTabChrome();
+    // System Theme Color Shell & Antigravity-Style Scroll Depth Shadows
+    void ApplySystemThemeShellSurfaces(bool isDark);
+    void UpdateViewportChromeForNavDisplayMode();
+    void InstallScrollDepthShadowWatchers();
+    void UpdateActivePageScrollDepthShadows();
+    void ScheduleScrollDepthShadowUpdate();
+
     void SelectMacInputSubTab(int tabIdx);
     void UpdateMacInputTabChrome();
     void RefreshMacIdeBridgeStatusPanels();
@@ -600,10 +597,13 @@ private:
 
     // macOS Keyboard Input page state
     saeot::MacInputSettings m_macInputDraft{};
-    int      m_macTopActiveTab        = 0;  // 0 = macOS식 키 입력, 1 = 호환성 (Exclusions)
-    int      m_macTopHoveredTab       = -1;
-    int      m_macInputActiveTab      = 0;  // 0 = Special Chars, 1 = Subword Nav
+    int      m_macInputActiveTab      = 0;  // 0 = Special Chars, 1 = Subword Nav, 2 = Compatibility (Exclusions)
     int      m_macInputHoveredTab     = -1;
+
+    // Live Windows system accent/theme color listener
+    winrt::Windows::UI::ViewManagement::UISettings m_uiSettings{};
+    winrt::event_token m_uiColorValuesChangedToken{};
+    bool     m_hasUiColorToken = false;
     uint64_t m_macInputSyncedRev      = 0;
     bool     m_macInputDirty          = false;
     bool     m_macTilesBuilt          = false;

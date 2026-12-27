@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.10.0` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.11.0` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.11.0** | Google Docs 투명 PNG 자동 붙여넣기 기본 비활성화, `macOS 키 입력 지원` 3탭 평탄화(`특수문자 단축키`·`서브워드 커서 이동`·`호환성`), 설정 창 Windows 시스템 테마 컬러 배경 연동 및 안티그라비티 스타일 스크롤·뷰 깊이 그림자 적용, 5개 언어(`en`/`ko`/`ja`/`zh-cn`/`zh-tw`) README 및 공식 `.io` 페이지 최신화 | [116. v2.11.0 ↓](#v2-11-0) |
 | **v2.10.0** | `macOS 키 입력 지원` 페이지를 `macOS식 키 입력` · `호환성` 최상위 크롬 탭으로 분리하고, 특수문자 단축키·서브워드 커서 이동의 예외 프로그램 관리(토글·코멘트·적용 대상 선택·검색·즉시 저장·기본 내장 안티치트/게임 보호 목록)를 `호환성` 탭으로 통합 | [115. v2.10.0 ↓](#v2-10-0) |
 | **v2.9.2** | 전 문서·5개 언어 공식 페이지(`docs-site/`)의 `브라우저 · 앱별 적용 방식` UI/본문 서술 및 ACG·Direct2D 위임·CEF 안전 폰트 전용 모드·호환성 예외 탭·테스트 수(181항목) 등 기술 정확성 전면 정비 | [114. v2.9.2 ↓](#v2-9-2) |
 | **v2.9.1** | `윈도우 UI 시스템 폰트 교체` 탭에 자체 클라이언트 영역(CSD) 앱 안내 배너 추가 — CSD 앱 예시 및 의도한 폰트/크기와 다르게 표시될 수 있음을 5언어로 명시 | [113. v2.9.1 ↓](#v2-9-1) |
@@ -2355,3 +2356,16 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 | **예외 데이터 모델·UTF-8 `mac_input.ini` 영속화** | `MacExcludedAppEntry { processName, enabled, comment }`, `NormalizeMacExcludedAppComment()`, `GetBuiltInMacInputExclusionEntries()`(안티치트 즉시 해제 · 상주 서비스 · 게임 자동 감지 3분류) 추가. 기존 `ExcludedApp*`(활성 목록)와 함께 `ExcludedEntry*`/`ExcludedEntryEnabled*`/`ExcludedEntryComment*`를 UTF-8로 저장·호환 마이그레이션 | `saeot_mac_input.h/.cpp`, `TrayBackend.h/.cpp`, `cli/main.cpp` |
 | **`호환성` 탭 통합 예외 UI (5언어)** | 실행 파일명 입력 + `찾아보기...` + 선택 코멘트 입력 + 적용 대상 선택(`모두` / `특수문자 단축키만` / `서브워드 커서 이동만`), 실시간 검색 필터, 항목별 좌측 활성/비활성 토글(목록 유지)·코멘트 배지·우측 `제거` 버튼, 즉시 저장(`ActionSaveMacInputExclusions`), 읽기 전용 `기본 호환성 예외 프로그램` 목록 구현 및 5개 언어(`ko`/`en`/`ja`/`zh-cn`/`zh-tw`) 동기화 | `MainWindow.xaml`, `MainWindow.xaml.cpp`, `saeot_i18n*.cpp`, `lang/*.lang`, `tests/saeot_tests.cpp` |
 | **빌드 및 버전** | `VERSION` `2.10.0`, `docs-site/app.js` `v2.10.0` 갱신 · Release x64·WinUI 3 빌드 및 `saeot_tests.exe` 검증 통과 | `VERSION`, `docs-site/app.js` |
+
+---
+
+<a id="v2-11-0"></a>
+## 116. v2.11.0 — Google Docs PNG 기본 비활성화 · `macOS 키 입력` 3탭 평탄화 · 시스템 테마 컬러 배경 & 스크롤 깊이 표현 · 5개 언어 문서/IO 최신화
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **Google Docs 투명 PNG 자동 붙여넣기 기본 꺼짐** | `MacInputSettings::googleDocsPngPaste` 기본값을 `false`로 변경(필요 시 Opt-in 활성화) 및 `Test 15` 기본값/왕복 단언 갱신 | `saeot_mac_input.h`, `tests/saeot_tests.cpp` |
+| **`macOS 키 입력 지원` 3탭 평탄화** | 중첩된 `macOS식 키 입력` 상위 탭을 제거하고 `macOS 특수문자 단축키` · `macOS식 서브워드 커서 이동` · `호환성`(활성 카운트 배지 포함) 3탭 단일 크롬 셸로 통합 | `MainWindow.xaml`, `MainWindow.xaml.h`, `MainWindow.xaml.cpp` |
+| **시스템 테마 컬러 배경 & 실시간 연동** | 고정 `<MicaBackdrop />` 대신 Windows 시스템 테마 색(`UISettings::GetColorValue(Accent)` / `DwmGetColorizationColor`)과 라이트/다크 모드를 블렌딩해 창 셸·사이드바·타이틀바·DWM 테두리에 적용하고 `ColorValuesChanged`·`WM_DWMCOLORIZATIONCOLORCHANGED` 실시간 추적 | `pch.h`, `TrayBackend.cpp`, `MainWindow.xaml`, `MainWindow.xaml.h`, `MainWindow.xaml.cpp` |
+| **스크롤·뷰 계층 깊이 표현** | 라운드 콘텐츠 뷰포트 프레임(`PageViewportFrame`)으로 타이틀바·메뉴·하단 바와 깊이를 분리하고, 좌측 경계 그림자와 스크롤 위치 연동 상/하단 멀티스톱 페이드·드롭 섀도(`ViewportTopScrollShadow`, `*BottomScrollShadow`) 적용 | `MainWindow.xaml`, `MainWindow.xaml.cpp` |
+| **5개 언어 문서·공식 페이지(`.io`) 최신화** | `README.ja.md`, `README.zh-CN.md`, `README.zh-TW.md` 신설 및 5개 언어 상호 링크, `README.md`/`README.ko.md`/`FAQ.md`/`docs/`/`docs-site/*.html` 및 5개 언어 JS 사전(`app.js`, `i18n-ja.js`, `i18n-zh.js`, `i18n-zh-tw.js`)을 `v2.11.0` 기준으로 동기화 | `README*.md`, `FAQ.md`, `docs/*.md`, `docs-site/*`, `VERSION` |

@@ -2,8 +2,8 @@
   const OWNER = "sky923";
   const REPO  = "saeot";
   const REPO_API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-  const FALLBACK_TAG = "v2.10.0";
-  const CACHE_KEY = "saeot_gh_cache_v21";
+  const FALLBACK_TAG = "v2.11.0";
+  const CACHE_KEY = "saeot_gh_cache_v22";
   const CACHE_TTL_MS = 5 * 60 * 1000;
 
   const I18N = {
@@ -80,7 +80,7 @@
       "feat.hero.d": "라이트·다크 실시간 미리보기를 보며 프리셋, 픽셀 모드, 폰트 교체, EBDT 미러와 진단을 제어합니다.",
       "feat.ui.eyebrow": "LIVE SETTINGS WINDOW · WINUI 3",
       "feat.ui.title": "WinUI 3 실시간 설정 창",
-      "feat.ui.sub": "시스템 테마를 자동 추적하며 렌더링, 폰트 교체, 셸 아이콘, 진단, 업데이트를 한 창에서 관리합니다.",
+      "feat.ui.sub": "Windows 시스템 테마 컬러를 자동 추적하고 스크롤 깊이 구분으로 렌더링, 폰트 교체, 셸 아이콘, 진단, 업데이트를 한 창에서 관리합니다.",
       "feat.ui.viewRendering": "렌더링 · 미리보기",
       "feat.ui.viewFontSub": "폰트 교체",
       "feat.ui.viewMacChars": "macOS 특수문자 (실험적)",
@@ -177,11 +177,11 @@
       "feat.mac.title": "macOS 키 입력 지원 (특수문자 94종 · 서브워드 이동·삭제)",
       "feat.mac.sub": "Option(⌥) 특수문자 입력과 CamelCase·기호 단위 커서 이동/삭제를 제공합니다. 기본값은 꺼짐이며 비활성 또는 게임·안티치트 시 키보드 훅을 즉시 해제합니다.",
       "feat.mac.c1.t": "94종 Option(⌥) 특수문자 · 데드키 1타",
-      "feat.mac.c1.d": "IME 무관 물리 키 위치로 94종(·∞·≠·€·™)을 입력합니다. 데드키 5종(`·e·u·i·n)은 1타로 출력되며 비활성 항목은 원본 키를 유지합니다.",
+      "feat.mac.c1.d": "IME 무관 물리 키 위치로 94종(·∞·≠·€·™)을 입력합니다. 데드키 5종(`·e·u·i·n)은 1타로 출력되며 Google Docs 투명 PNG 붙여넣기(기본 꺼짐)도 선택 가능합니다.",
       "feat.mac.c2.t": "CamelCase · 기호 서브워드 이동·삭제",
       "feat.mac.c2.d": "트리거+←/→(+Shift) 및 Backspace/Delete로 <code>get|User|ID</code>·<code>XML|Http</code> 경계를 편집합니다. UIA 불가 시 폴백 또는 원본 입력을 선택합니다.",
-      "feat.mac.c3.t": "트리거 키 · 예외 앱 · 안티치트 해제",
-      "feat.mac.c3.d": "CapsLock·Alt·자동(한국어 103/106키 왼쪽 Alt) 선택, 예외 앱, 트레이 토글, <code>saeot_cli macinput</code> 및 게임 시 <code>WH_KEYBOARD_LL</code> 해제를 지원합니다.",
+      "feat.mac.c3.t": "트리거 키 · 호환성 탭 · 안티치트 해제",
+      "feat.mac.c3.d": "CapsLock·Alt·자동(한국어 103/106키 왼쪽 Alt), 전용 호환성 탭(예외 토글·코멘트·내장 안티치트/게임 목록), 트레이 토글 및 <code>WH_KEYBOARD_LL</code> 자동 해제를 지원합니다.",
 
       "feat.winui.eyebrow": "WINDOWS 11 MODERN APPS (WINUI)",
       "feat.winui.title": "Windows 11 최신 앱(WinUI) 지원 범위",
@@ -462,7 +462,7 @@
       "feat.hero.d": "Adjust presets, pixel modes, Font Substitution, EBDT mirrors, and diagnostics alongside live Light/Dark previews.",
       "feat.ui.eyebrow": "LIVE SETTINGS WINDOW · WINUI 3",
       "feat.ui.title": "WinUI 3 Live Settings Window",
-      "feat.ui.sub": "Follows Windows Light/Dark theme and unifies rendering, Font Substitution, shell icons, diagnostics, and updates.",
+      "feat.ui.sub": "Follows Windows system theme color and Light/Dark mode with layered scroll depth, unifying rendering, Font Substitution, shell icons, diagnostics, and updates.",
       "feat.ui.viewRendering": "Rendering &amp; Preview",
       "feat.ui.viewFontSub": "Font Substitution",
       "feat.ui.viewMacChars": "macOS Shortcuts (Exp)",
@@ -559,11 +559,11 @@
       "feat.mac.title": "macOS Keyboard Input (94 ⌥ Shortcuts · Subword Move &amp; Delete)",
       "feat.mac.sub": "Optional Option (⌥) special characters and CamelCase/symbol navigation &amp; deletion. Default OFF; immediately unhooks WH_KEYBOARD_LL when OFF or in games/anti-cheat.",
       "feat.mac.c1.t": "94 Option (⌥) Shortcuts &amp; 1-Tap Dead Keys",
-      "feat.mac.c1.d": "Scan-code based (IME-independent) for 94 symbols (, ∞, ≠, €, ™). 5 dead keys output in 1 tap; unchecked items pass through.",
+      "feat.mac.c1.d": "Scan-code based (IME-independent) for 94 symbols (, ∞, ≠, €, ™). 5 dead keys output in 1 tap; optional Google Docs transparent PNG paste (default OFF).",
       "feat.mac.c2.t": "CamelCase &amp; Symbol Subword Move/Delete",
       "feat.mac.c2.d": "Navigate/select with Trigger+←/→ (+Shift) and erase with Backspace/Delete across <code>get|User|ID</code> and <code>XML|Http</code>, with UIA fallback choice.",
-      "feat.mac.c3.t": "Trigger Key · Exclusions · Anti-Cheat Safe",
-      "feat.mac.c3.d": "Supports CapsLock, Alt, or Auto (Korean 103/106 Left Alt), per-feature app exclusions, tray toggle, <code>saeot_cli macinput</code>, and game auto-unhook.",
+      "feat.mac.c3.t": "Trigger Key · Compatibility Tab · Anti-Cheat Safe",
+      "feat.mac.c3.d": "Supports CapsLock, Alt, or Auto (Korean 103/106 Left Alt), dedicated Compatibility tab (toggle/note exclusions &amp; built-in anti-cheat catalog), tray toggle, and game auto-unhook.",
 
       "feat.winui.eyebrow": "WINDOWS 11 MODERN APPS (WINUI)",
       "feat.winui.title": "Windows 11 Modern Apps (WinUI) Coverage",

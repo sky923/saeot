@@ -4,9 +4,6 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SaeotWinUI">
-    <Window.SystemBackdrop>
-        <MicaBackdrop />
-    </Window.SystemBackdrop>
 
     <Grid x:Name="RootGrid" SizeChanged="OnRootGridSizeChanged">
         <Grid.Resources>
@@ -105,6 +102,13 @@
                         IsSettingsVisible="False"
                         IsPaneToggleButtonVisible="True"
                         SelectionChanged="OnNavSelectionChanged">
+            <NavigationView.Resources>
+                <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="Transparent" />
+                <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#171920" />
+                <SolidColorBrush x:Key="NavigationViewTopPaneBackground" Color="Transparent" />
+                <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
+                <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="Transparent" />
+            </NavigationView.Resources>
             <NavigationView.MenuItems>
                 <NavigationViewItem x:Name="NavItemRendering" Tag="rendering" Content="렌더링 · 미리보기">
                     <NavigationViewItem.Icon>
@@ -205,7 +209,10 @@
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
 
-            <!-- Responsive Content Container for all 6 Views -->
+            <!-- Layered Content Viewport Frame (Antigravity-style depth separation vs TitleBar & Menu) -->
+            <Border x:Name="PageViewportFrame"
+                    CornerRadius="12,0,0,0"
+                    BorderThickness="1,1,0,0">
             <Grid x:Name="PageHostGrid" SizeChanged="OnContentHostSizeChanged">
                 <!-- ================================================================ -->
                 <!-- PAGE 1: Rendering, Optical Fine-Tuning & Live Split Preview      -->
@@ -786,6 +793,11 @@
                             </Grid>
                         </Grid>
                     </ScrollViewer>
+
+                    <!-- Dynamic Bottom Scroll-Depth Shadow above sticky action bar -->
+                    <Border x:Name="RenderingBottomScrollShadow" Grid.Row="0" Height="28"
+                            VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+                            IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="40" />
 
                     <!-- Sticky Bottom Action Bar (WrapPanel guarantees zero clipping across all languages & widths) -->
                     <Border x:Name="BottomActionBar" Grid.Row="1" Padding="24,12" BorderThickness="0,1,0,0"
@@ -1798,6 +1810,11 @@
                         </Grid>
                     </ScrollViewer>
 
+                    <!-- Dynamic Bottom Scroll-Depth Shadow above sticky FontSub bar -->
+                    <Border x:Name="FontSubBottomScrollShadow" Grid.Row="0" Height="28"
+                            VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+                            IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="40" />
+
                     <!-- Sticky Bottom Action Bar for Font Substitution (Master checkbox removed — controlled per-tab!) -->
                     <Border x:Name="FontSubBottomBar" Grid.Row="1" Padding="24,12" BorderThickness="0,1,0,0"
                             BorderBrush="{ThemeResource SaeotCardBorder}"
@@ -1864,122 +1881,6 @@
                                                Foreground="{ThemeResource SaeotMutedText}" />
                                 </StackPanel>
 
-                                <!-- Top-Level Chrome-Style Connected Two-Tab Shell (macOS식 키 입력 | 호환성) -->
-                                <Grid x:Name="MacInputTopChromeTabShell" RowSpacing="0">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-
-                                    <!-- Row 0: Chrome-Style Recessed Top Tab Strip -->
-                                    <Border x:Name="MacInputTopTabStripBg" Grid.Row="0"
-                                            CornerRadius="10,10,0,0" Padding="0"
-                                            BorderThickness="1,1,1,0"
-                                            Background="{ThemeResource SaeotTabStripBg}"
-                                            BorderBrush="{ThemeResource SaeotCardBorder}">
-                                        <Grid>
-                                            <Border x:Name="MacInputTopTabStripHairline" Height="1" VerticalAlignment="Bottom"
-                                                    Canvas.ZIndex="1"
-                                                    Background="{ThemeResource SaeotCardBorder}" />
-                                            <Grid x:Name="GridMacInputTopChromeTabs" Margin="8,8,8,0" ColumnSpacing="0"
-                                                  Canvas.ZIndex="2">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-
-                                                <!-- Top Tab 0: macOS식 키 입력 -->
-                                                <Border x:Name="TabMacTopMain" Grid.Column="0" Tag="0"
-                                                        CornerRadius="9,9,0,0" BorderThickness="1,1,1,0" Padding="0"
-                                                        Tapped="OnMacTopTabBorderTapped"
-                                                        PointerEntered="OnMacTopTabPointerEntered"
-                                                        PointerExited="OnMacTopTabPointerExited">
-                                                    <Grid RowSpacing="0">
-                                                        <Grid.RowDefinitions>
-                                                            <RowDefinition Height="3" />
-                                                            <RowDefinition Height="*" />
-                                                        </Grid.RowDefinitions>
-                                                        <Border x:Name="AccentTabMacTopMain" Grid.Row="0" Height="3"
-                                                                CornerRadius="2" Margin="10,0,10,0" VerticalAlignment="Top" />
-                                                        <Grid x:Name="InnerTabMacTopMain" Grid.Row="1" Padding="12,7,12,9" ColumnSpacing="7">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="*" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <FontIcon x:Name="IconTabMacTopMain" Grid.Column="0" Glyph="&#xE765;" FontSize="13"
-                                                                      VerticalAlignment="Center" />
-                                                            <Button x:Name="BtnMacTopTabMain" Grid.Column="1"
-                                                                    Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
-                                                                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                                                                    Click="OnMacTopTabMainClick">
-                                                                <TextBlock x:Name="LblMacTopTabMain" Text="macOS식 키 입력" FontSize="12.5"
-                                                                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
-                                                                           VerticalAlignment="Center" />
-                                                            </Button>
-                                                        </Grid>
-                                                    </Grid>
-                                                </Border>
-
-                                                <!-- Subtle Divider between Top Tab 0 and Top Tab 1 -->
-                                                <Border x:Name="SepMacTopTab01" Grid.Column="1" Width="1" Height="18"
-                                                        VerticalAlignment="Center" Margin="2,2,2,2"
-                                                        Background="{ThemeResource SaeotCardBorder}" />
-
-                                                <!-- Top Tab 1: 호환성 (macOS Keyboard Input Exclusion List) -->
-                                                <Border x:Name="TabMacTopCompat" Grid.Column="2" Tag="1"
-                                                        CornerRadius="9,9,0,0" BorderThickness="1,1,1,0" Padding="0"
-                                                        Tapped="OnMacTopTabBorderTapped"
-                                                        PointerEntered="OnMacTopTabPointerEntered"
-                                                        PointerExited="OnMacTopTabPointerExited">
-                                                    <Grid RowSpacing="0">
-                                                        <Grid.RowDefinitions>
-                                                            <RowDefinition Height="3" />
-                                                            <RowDefinition Height="*" />
-                                                        </Grid.RowDefinitions>
-                                                        <Border x:Name="AccentTabMacTopCompat" Grid.Row="0" Height="3"
-                                                                CornerRadius="2" Margin="10,0,10,0" VerticalAlignment="Top" />
-                                                        <Grid x:Name="InnerTabMacTopCompat" Grid.Row="1" Padding="12,7,12,9" ColumnSpacing="7">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto" />
-                                                                <ColumnDefinition Width="*" />
-                                                                <ColumnDefinition Width="Auto" />
-                                                            </Grid.ColumnDefinitions>
-                                                            <FontIcon x:Name="IconTabMacTopCompat" Grid.Column="0" Glyph="&#xE83D;" FontSize="13"
-                                                                      VerticalAlignment="Center" />
-                                                            <Button x:Name="BtnMacTopTabCompat" Grid.Column="1"
-                                                                    Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
-                                                                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                                                                    Click="OnMacTopTabCompatClick">
-                                                                <TextBlock x:Name="LblMacTopTabCompat" Text="호환성" FontSize="12.5"
-                                                                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
-                                                                           VerticalAlignment="Center" />
-                                                            </Button>
-                                                            <Border x:Name="BadgeMacCompatCount" Grid.Column="2"
-                                                                    CornerRadius="9" Padding="6,1" BorderThickness="1"
-                                                                    VerticalAlignment="Center" Visibility="Collapsed">
-                                                                <TextBlock x:Name="LblMacCompatCount" FontSize="10.5"
-                                                                           FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                            </Border>
-                                                        </Grid>
-                                                    </Grid>
-                                                </Border>
-                                            </Grid>
-                                        </Grid>
-                                    </Border>
-
-                                    <!-- Row 1: Top Connected Page Frame -->
-                                    <Border x:Name="MacInputTopConnectedPageFrame" Grid.Row="1"
-                                            CornerRadius="0,0,10,10" Padding="18,16,18,18"
-                                            BorderThickness="1,0,1,1"
-                                            Background="{ThemeResource SaeotCardBackground}"
-                                            BorderBrush="{ThemeResource SaeotCardBorder}">
-                                        <Grid>
-                                            <!-- ============================================================ -->
-                                            <!-- TOP SUB-TAB 0: macOS식 키 입력 (Special Chars + Subword Nav) -->
-                                            <!-- ============================================================ -->
-                                            <StackPanel x:Name="PanelMacTopMainTab" Spacing="14" HorizontalAlignment="Stretch" Visibility="Visible">
-
                                 <!-- Anti-cheat & Game Safety Banner -->
                                 <Border x:Name="MacInputSafetyBanner" CornerRadius="10" Padding="14,10" BorderThickness="1">
                                     <Grid ColumnSpacing="10">
@@ -1997,7 +1898,7 @@
                                     </Grid>
                                 </Border>
 
-                                <!-- Chrome-Style Connected Two-Tab Shell (Special Chars | Subword Nav) -->
+                                <!-- Chrome-Style Connected Three-Tab Shell (Special Chars | Subword Nav | Compatibility) -->
                                 <Grid x:Name="MacInputChromeTabShell" RowSpacing="0">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
@@ -2017,6 +1918,8 @@
                                             <Grid x:Name="GridMacInputChromeTabs" Margin="8,8,8,0" ColumnSpacing="0"
                                                   Canvas.ZIndex="2">
                                                 <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
@@ -2098,6 +2001,50 @@
                                                         </Grid>
                                                     </Grid>
                                                 </Border>
+
+                                                <!-- Subtle Divider between Tab 1 and Tab 2 -->
+                                                <Border x:Name="SepMacInputTab12" Grid.Column="3" Width="1" Height="18"
+                                                        VerticalAlignment="Center" Margin="2,2,2,2"
+                                                        Background="{ThemeResource SaeotCardBorder}" />
+
+                                                <!-- Tab 2: 호환성 (macOS Keyboard Input Exclusion List) -->
+                                                <Border x:Name="TabMacInputCompat" Grid.Column="4" Tag="2"
+                                                        CornerRadius="9,9,0,0" BorderThickness="1,1,1,0" Padding="0"
+                                                        Tapped="OnMacInputTabBorderTapped"
+                                                        PointerEntered="OnMacInputTabPointerEntered"
+                                                        PointerExited="OnMacInputTabPointerExited">
+                                                    <Grid RowSpacing="0">
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="3" />
+                                                            <RowDefinition Height="*" />
+                                                        </Grid.RowDefinitions>
+                                                        <Border x:Name="AccentTabMacCompat" Grid.Row="0" Height="3"
+                                                                CornerRadius="2" Margin="10,0,10,0" VerticalAlignment="Top" />
+                                                        <Grid x:Name="InnerTabMacCompat" Grid.Row="1" Padding="10,7,10,9" ColumnSpacing="7">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <FontIcon x:Name="IconTabMacCompat" Grid.Column="0" Glyph="&#xE83D;" FontSize="13"
+                                                                      VerticalAlignment="Center" />
+                                                            <Button x:Name="BtnMacInputTabCompat" Grid.Column="1"
+                                                                    Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                                                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                                    Click="OnMacInputTabCompatClick">
+                                                                <TextBlock x:Name="LblMacInputTabCompat" Text="호환성" FontSize="12.5"
+                                                                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
+                                                                           VerticalAlignment="Center" />
+                                                            </Button>
+                                                            <Border x:Name="BadgeMacCompatCount" Grid.Column="2"
+                                                                    CornerRadius="9" Padding="6,1" BorderThickness="1"
+                                                                    VerticalAlignment="Center" Visibility="Collapsed">
+                                                                <TextBlock x:Name="LblMacCompatCount" FontSize="10.5"
+                                                                           FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                            </Border>
+                                                        </Grid>
+                                                    </Grid>
+                                                </Border>
                                             </Grid>
                                         </Grid>
                                     </Border>
@@ -2108,7 +2055,7 @@
                                             BorderThickness="1,0,1,1"
                                             Background="{ThemeResource SaeotCardBackground}"
                                             BorderBrush="{ThemeResource SaeotCardBorder}">
-                                        <StackPanel Spacing="14">
+                                        <Grid>
 
                                             <!-- ======================================================== -->
                                             <!-- SUB-TAB 0: macOS Special Character Shortcuts (94 items)  -->
@@ -2391,15 +2338,11 @@
                                                     </StackPanel>
                                                 </Border>
                                             </StackPanel>
-                                        </StackPanel>
-                                    </Border>
-                                </Grid>
-                                            </StackPanel>
 
-                                            <!-- ============================================================ -->
-                                            <!-- TOP SUB-TAB 1: 호환성 (macOS Keyboard Input Exclusions)      -->
-                                            <!-- ============================================================ -->
-                                            <StackPanel x:Name="PanelMacTopCompatTab" Spacing="14" HorizontalAlignment="Stretch" Visibility="Collapsed">
+                                            <!-- ======================================================== -->
+                                            <!-- SUB-TAB 2: 호환성 (macOS Keyboard Input Exclusions)      -->
+                                            <!-- ======================================================== -->
+                                            <StackPanel x:Name="PanelMacInputCompatTab" Spacing="14" HorizontalAlignment="Stretch" Visibility="Collapsed">
                                                 <!-- Header -->
                                                 <StackPanel Spacing="4">
                                                     <TextBlock x:Name="LblMacCompatTitle" Text="macOS 키 입력 예외 리스트"
@@ -2547,6 +2490,11 @@
                             </StackPanel>
                         </Grid>
                     </ScrollViewer>
+
+                    <!-- Dynamic Bottom Scroll-Depth Shadow above sticky MacInput bar -->
+                    <Border x:Name="MacInputBottomScrollShadow" Grid.Row="0" Height="28"
+                            VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+                            IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="40" />
 
                     <!-- Sticky Bottom Action Bar for macOS Keyboard Input -->
                     <Border x:Name="MacInputBottomBar" Grid.Row="1" Padding="24,12" BorderThickness="0,1,0,0"
@@ -2877,6 +2825,11 @@
                             </StackPanel>
                         </Grid>
                     </ScrollViewer>
+
+                    <!-- Dynamic Bottom Scroll-Depth Shadow above sticky System bar -->
+                    <Border x:Name="SystemBottomScrollShadow" Grid.Row="0" Height="28"
+                            VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+                            IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="40" />
 
                     <!-- Sticky Bottom Action Bar for System Settings -->
                     <Border x:Name="SysBottomBar" Grid.Row="1" Padding="24,12" BorderThickness="0,1,0,0"
@@ -3419,7 +3372,22 @@
                     </StackPanel>
                     </Grid>
                 </ScrollViewer>
+
+                <!-- Antigravity-Style Scroll & View Depth Overlays -->
+                <!-- Top Scroll-Depth Fade + Drop Shadow (smoothly fades scrolled content under TitleBar) -->
+                <Border x:Name="ViewportTopScrollShadow" Height="32"
+                        VerticalAlignment="Top" HorizontalAlignment="Stretch"
+                        IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="80" />
+                <!-- Subtle Left Edge Depth Shadow separating NavigationView menu from content viewport -->
+                <Border x:Name="ViewportLeftDepthShadow" Width="10"
+                        HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                        IsHitTestVisible="False" Canvas.ZIndex="75" />
+                <!-- Bottom Scroll-Depth Fade (for pages without sticky footer: Updates / General) -->
+                <Border x:Name="ViewportBottomScrollShadow" Height="26"
+                        VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+                        IsHitTestVisible="False" Opacity="0" Canvas.ZIndex="80" />
             </Grid>
+            </Border>
         </NavigationView>
     </Grid>
 </Window>
