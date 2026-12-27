@@ -230,12 +230,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         opts.installDir = NormalizeDirectoryPathW(srcDir);
         stageDir = CreateUniqueTempStageDir(L"saeot-uninst-ui");
         if (!stageDir.empty()) {
-            stagedOk = CopyDirectoryRecursive(opts.installDir, stageDir, stageErr);
+            stagedOk = CopyWinUiRuntimeForUninstallToDir(opts.installDir, stageDir, stageErr);
         }
     } else {
         stageDir = CreateUniqueTempStageDir(L"saeot-setup-ui");
         if (!stageDir.empty()) {
-            stagedOk = ExtractEmbeddedPayloadToDir(nullptr, stageDir, korean, stageErr);
+            stagedOk = ExtractWinUiRuntimePayloadToDir(nullptr, stageDir, korean, stageErr);
         }
     }
 
