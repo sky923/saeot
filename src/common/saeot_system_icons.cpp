@@ -401,7 +401,7 @@ RgbaF SampleOverlayPixel(ShellOverlayKind kind, ShellOverlayStyle style, float u
             // Local coords inside [0..1]x[0..1] corner tile (lx right, ly up)
             const float lx = (u - ox) / s;
             const float ly = (oy - v) / s;
-            if (lx < -0.25f || lx > 1.25f || ly < -0.25f || ly > 1.25f) return {};
+            if (lx < -0.40f || lx > 1.40f || ly < -0.40f || ly > 1.40f) return {};
 
             // Clean diagonal shaft + crisp open chevron arrowhead pointing top-right (↗)
             const float dShaft = SdSegment(lx, ly, 0.14f, 0.14f, 0.84f, 0.84f);
@@ -410,19 +410,19 @@ RgbaF SampleOverlayPixel(ShellOverlayKind kind, ShellOverlayStyle style, float u
             const float dArrow = std::min({ dShaft, dHead1, dHead2 });
 
             const float strokeR  = (sizePx <= 20) ? 0.125f : 0.105f;
-            const float outlineR = strokeR + ((sizePx <= 20) ? 0.095f : 0.085f);
+            const float outlineR = strokeR + ((sizePx <= 20) ? 0.115f : 0.105f);
             const float aaLocal  = aa / s;
 
             RgbaF out{};
-            // Soft dark contrast halo (readable on both light & dark icons)
-            const float haloCov = 1.0f - SmoothStep(outlineR - aaLocal, outlineR + aaLocal * 1.4f, dArrow);
+            // Rich dark contrast outline (crisp readability on both light & dark icons)
+            const float haloCov = 1.0f - SmoothStep(outlineR - aaLocal, outlineR + aaLocal * 1.1f, dArrow);
             if (haloCov > 0.0f) {
-                BlendOver(out, RgbaF{ 0.06f, 0.08f, 0.13f, haloCov * 0.78f });
+                BlendOver(out, RgbaF{ 0.02f, 0.03f, 0.06f, haloCov * 0.95f });
             }
             // Crisp luminous white arrow stroke
             const float fillCov = 1.0f - SmoothStep(strokeR - aaLocal, strokeR + aaLocal, dArrow);
             if (fillCov > 0.0f) {
-                BlendOver(out, RgbaF{ 0.98f, 0.99f, 1.0f, fillCov * 0.97f });
+                BlendOver(out, RgbaF{ 0.99f, 0.995f, 1.0f, fillCov * 0.99f });
             }
             return out;
         }
@@ -501,9 +501,9 @@ RgbaF SampleOverlayPixel(ShellOverlayKind kind, ShellOverlayStyle style, float u
     } else {
         // ShellOverlayKind::UacShield (bottom-right corner)
         if (style == ShellOverlayStyle::Minimal) {
-            // Compact sleek monochrome slate-silver shield (~23% width x 27% height — half of Windows stock shield!)
-            const float hw = 0.118f * smallBoost;
-            const float hh = 0.138f * smallBoost;
+            // Monochrome slate-silver shield (~47% width x 55% height, crisp double-contrast outline)
+            const float hw = 0.236f * smallBoost;
+            const float hh = 0.276f * smallBoost;
             const float cx = 0.955f - hw;
             const float cy = 0.955f - hh;
             const float dSh = SdShield(u, v, cx, cy, hw, hh);
@@ -511,46 +511,55 @@ RgbaF SampleOverlayPixel(ShellOverlayKind kind, ShellOverlayStyle style, float u
 
             RgbaF out{};
             // Soft outer drop shadow
-            const float dDrop = SdShield(u, v - 0.008f, cx, cy, hw + 0.005f, hh + 0.005f);
-            const float dropCov = 1.0f - SmoothStep(-aa, 2.5f * aa, dDrop);
+            const float dDrop = SdShield(u, v - 0.010f, cx, cy, hw + 0.006f, hh + 0.006f);
+            const float dropCov = 1.0f - SmoothStep(-aa, 2.4f * aa, dDrop);
             if (dropCov > 0.0f) {
-                BlendOver(out, RgbaF{ 0.0f, 0.0f, 0.0f, dropCov * 0.36f });
+                BlendOver(out, RgbaF{ 0.0f, 0.0f, 0.0f, dropCov * 0.44f });
             }
-            // Crisp translucent obsidian-slate shield body
+            // Layered monochrome shield: bold dark outer outline -> luminous silver-white keyline -> slate core
+            const float darkRimW  = std::max(aa * 1.05f, hw * 0.115f);
+            const float lightRimW = std::max(aa * 1.15f, hw * 0.135f);
             const float bodyCov = 1.0f - SmoothStep(-aa, aa, dSh);
             if (bodyCov > 0.0f) {
-                const bool rightHalf = (u >= cx);
-                const float grad = ClampF(0.55f - (v - cy) / (2.2f * hh), 0.0f, 1.0f);
-                const float baseL = rightHalf ? 0.15f : 0.21f;
-                BlendOver(out, RgbaF{
-                    baseL + 0.08f * grad,
-                    baseL + 0.02f + 0.09f * grad,
-                    baseL + 0.08f + 0.11f * grad,
-                    bodyCov * 0.90f
-                });
-                // Crisp silver-white perimeter keyline
-                const float borderW = std::max(aa * 1.45f, hw * 0.17f);
-                const float borderCov = 1.0f - SmoothStep(borderW - aa, borderW + aa, std::fabs(dSh + borderW * 0.45f));
-                if (borderCov > 0.0f) {
-                    BlendOver(out, RgbaF{ 0.92f, 0.95f, 1.0f, borderCov * bodyCov * 0.92f });
+                // 1. Rich dark outer outline (high contrast on light/white app icons)
+                BlendOver(out, RgbaF{ 0.02f, 0.03f, 0.06f, bodyCov * 0.97f });
+
+                // 2. Crisp silver-white inner perimeter keyline (high contrast on dark app icons)
+                const float lightCov = 1.0f - SmoothStep(-aa, aa, dSh + darkRimW);
+                if (lightCov > 0.0f) {
+                    BlendOver(out, RgbaF{ 0.96f, 0.98f, 1.0f, lightCov * bodyCov * 0.99f });
+                }
+
+                // 3. Sleek two-tone obsidian-slate monochrome interior
+                const float coreCov = 1.0f - SmoothStep(-aa, aa, dSh + darkRimW + lightRimW);
+                if (coreCov > 0.0f) {
+                    const bool rightHalf = (u >= cx);
+                    const float grad = ClampF(0.55f - (v - cy) / (2.2f * hh), 0.0f, 1.0f);
+                    const float baseL = rightHalf ? 0.15f : 0.22f;
+                    BlendOver(out, RgbaF{
+                        baseL + 0.08f * grad,
+                        baseL + 0.02f + 0.09f * grad,
+                        baseL + 0.08f + 0.11f * grad,
+                        coreCov * bodyCov * 0.96f
+                    });
                 }
             }
             return out;
         }
         if (style == ShellOverlayStyle::Badge) {
-            // Compact modern Fluent glass-color mini shield (~23% x 27%, understated sapphire + soft gold)
-            const float hw = 0.118f * smallBoost;
-            const float hh = 0.138f * smallBoost;
+            // Modern Fluent glass-color shield (~47% x 55%, understated sapphire + soft gold)
+            const float hw = 0.236f * smallBoost;
+            const float hh = 0.276f * smallBoost;
             const float cx = 0.955f - hw;
             const float cy = 0.955f - hh;
             const float dSh = SdShield(u, v, cx, cy, hw, hh);
             if (dSh > 3.5f * aa) return {};
 
             RgbaF out{};
-            const float dDrop = SdShield(u, v - 0.008f, cx, cy, hw + 0.005f, hh + 0.005f);
-            const float dropCov = 1.0f - SmoothStep(-aa, 2.5f * aa, dDrop);
+            const float dDrop = SdShield(u, v - 0.010f, cx, cy, hw + 0.006f, hh + 0.006f);
+            const float dropCov = 1.0f - SmoothStep(-aa, 2.4f * aa, dDrop);
             if (dropCov > 0.0f) {
-                BlendOver(out, RgbaF{ 0.0f, 0.0f, 0.0f, dropCov * 0.34f });
+                BlendOver(out, RgbaF{ 0.0f, 0.0f, 0.0f, dropCov * 0.38f });
             }
             const float bodyCov = 1.0f - SmoothStep(-aa, aa, dSh);
             if (bodyCov > 0.0f) {
@@ -574,17 +583,17 @@ RgbaF SampleOverlayPixel(ShellOverlayKind kind, ShellOverlayStyle style, float u
                     });
                 }
                 // Crisp outer glass bezel
-                const float borderW = std::max(aa * 1.35f, hw * 0.15f);
+                const float borderW = std::max(aa * 1.35f, hw * 0.12f);
                 const float borderCov = 1.0f - SmoothStep(borderW - aa, borderW + aa, std::fabs(dSh + borderW * 0.45f));
                 if (borderCov > 0.0f) {
-                    BlendOver(out, RgbaF{ 0.97f, 0.98f, 1.0f, borderCov * bodyCov * 0.82f });
+                    BlendOver(out, RgbaF{ 0.97f, 0.98f, 1.0f, borderCov * bodyCov * 0.84f });
                 }
             }
             return out;
         }
         if (style == ShellOverlayStyle::SubtleDot) {
-            // Ultra-minimal warm amber-gold privilege indicator dot in bottom-right corner (~16% footprint)
-            const float r  = 0.082f * smallBoost;
+            // Warm amber-gold privilege indicator dot in bottom-right corner (~33% footprint)
+            const float r  = 0.164f * smallBoost;
             const float cx = 0.955f - r;
             const float cy = 0.955f - r;
             const float dOuter = SdCircle(u, v, cx, cy, r);
@@ -593,9 +602,9 @@ RgbaF SampleOverlayPixel(ShellOverlayKind kind, ShellOverlayStyle style, float u
             RgbaF out{};
             const float ringCov = 1.0f - SmoothStep(-aa, aa, dOuter);
             if (ringCov > 0.0f) {
-                BlendOver(out, RgbaF{ 0.07f, 0.09f, 0.14f, ringCov * 0.85f });
+                BlendOver(out, RgbaF{ 0.05f, 0.07f, 0.12f, ringCov * 0.90f });
             }
-            const float dInner = SdCircle(u, v, cx, cy, r * 0.72f);
+            const float dInner = SdCircle(u, v, cx, cy, r * 0.76f);
             const float coreCov = 1.0f - SmoothStep(-aa, aa, dInner);
             if (coreCov > 0.0f) {
                 const float hi = ClampF(0.6f - ((u - cx) + (v - cy)) / (2.0f * r), 0.0f, 1.0f);

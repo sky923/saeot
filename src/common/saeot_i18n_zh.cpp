@@ -867,7 +867,7 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.saved_metrics_instant"] = L"✓ 已保存并立即生效（WindowMetrics 已更新 · 部分 Shell 界面在重启资源管理器或重新登录后更新）";
 
     // System Settings Tab
-    m["gui.nav.system"]                  = L"系统设置";
+    m["gui.nav.system"]                  = L"系统设计设置";
     m["gui.sys.banner.title"]            = L"Windows 外壳图标角标设置";
     m["gui.sys.banner.desc"]             = L"按主要图标尺寸隐藏快捷方式箭头与管理员盾牌角标，或替换为不遮挡图标美感的极简设计。";
     m["gui.sys.shortcut.title"]          = L"快捷方式箭头角标（左下角 · Shell Icons\\29）";

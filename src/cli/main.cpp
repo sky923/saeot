@@ -3665,7 +3665,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             SystemIconSettings si{};
             LoadSystemIconSettings(si);
             const LiveShellIconsRegistryState live = QueryLiveShellIconsRegistryState();
-            PrintW(ko ? L"\n[시스템 설정 · 셸 아이콘 오버레이]\n" : L"\n[System Settings · Shell Icon Overlays]\n");
+            PrintW(ko ? L"\n[시스템 디자인 설정 · 셸 아이콘 오버레이]\n" : L"\n[System Design Settings · Shell Icon Overlays]\n");
             PrintW(ko ? L"  바로가기 화살표 (Shell Icons\\29):\n" : L"  Shortcut Arrow (Shell Icons\\29):\n");
             PrintW(L"    16px(Small): %s | 32px(Medium): %s | 48px(Large): %s | 96px+(XL): %s\n",
                    ShellOverlayStyleToToken(si.shortcut.At(ShellIconSizeTier::Small16)),

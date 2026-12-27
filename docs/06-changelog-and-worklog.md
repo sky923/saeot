@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.8.0` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.8.1` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.8.1** | 새옷 제공 `관리자 권한 방패 오버레이` 3종 크기 2배 확대, 모노크롬 오버레이(`미니멀 모서리 화살표`·`미니 모노크롬 방패`) 외곽선 보강, `시스템 설정` → `시스템 디자인 설정` 탭명 변경(5언어) | [111. v2.8.1 ↓](#v2-8-1) |
 | **v2.8.0** | `7-Zip` 실행 크래시(`ActivationContext` APC 누수)·`dwrite.dll` 언로드 레이스 수정, `렌더링·미리보기` 내부 `렌더링`/`호환성` 탭 분리 및 렌더링 예외 리스트(토글·추가·제거·기본 내장 목록) 추가, 최초 설치 시 셸 아이콘 오버레이 기본값(미니멀 화살표·미니 모노크롬 방패) 및 `Windows 기본` 방패 미리보기 비례 교정, 문서·공식 페이지 간결화 | [110. v2.8.0 ↓](#v2-8-0) |
 | **v2.7.1** | GDI+ 이미지 기반 `0x000D0B0C` 검은/남색 테두리 수정(`Samsung Settings`·`Microsoft Excel`), 인터랙티브 MSI(`msiexec.exe`) 선택적 후킹(EBDT 억제), DirectWrite `BitmapRenderTarget` 알파 보존·Direct2D `ALIASED` `EndDraw` 수정, 바로가기 `숨기기` 검은 사각형 수정, 폰트 교체 현재 위치 스크롤 및 앱 내부 복사·붙여넣기 버튼 추가 | [109. v2.7.1 ↓](#v2-7-1) |
 | **v2.7.0** | 크로미움 50% 뷰포트 DPI 버그 수정, Firefox/Chrome UI 폰트 크기 상속·전파, 즉시 적용·각주 정비, `시스템 설정` 탭(바로가기 화살표·UAC 방패 크기별 교체), 폰트 크기 배지 생략 방지, 문서·io 가독성 개편 | [108. v2.7.0 ↓](#v2-7-0) |
@@ -2295,3 +2296,15 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 | **최초 설치 셸 아이콘 기본값 & `Windows 기본` 방패 미리보기 비례 수정** | 최초 설치(`saeot_setup.exe` / `saeot_cli install`) 시 기존 `system_settings.ini`가 없으면 모든 아이콘 크기에서 바로가기 화살표 `미니멀 모서리 화살표`, UAC 방패 `미니 모노크롬 방패` 기본 적용(업그레이드 시 기존 설정 보존). `imageres.dll,-78` 풀캔버스 방패를 Windows 실제 우측 하단 배지 크기로 축소 합성해 `Windows 기본` 미리보기 비례 교정 | `saeot_system_icons.*`, `setup_core.cpp`, `cli/main.cpp`, `tests/saeot_tests.cpp` |
 | **문서·공식 웹페이지 간결화** | 전 문서·5언어 공식 페이지에서 특정 macOS 버전 표기 제거, 장황한 문장 정리, 공식 페이지 대표 문구를 기능 중심 설명으로 개편 | `README*.md`, `FAQ.md`, `SECURITY.md`, `docs/*.md`, `docs-site/*` |
 | **빌드 및 버전** | `VERSION` `2.8.0`, `docs-site/app.js` `v2.8.0` 갱신 · Release x64·WinUI 3 빌드 통과 | `VERSION`, `docs-site/app.js` |
+
+---
+
+<a id="v2-8-1"></a>
+## 111. v2.8.1 — 관리자 권한 방패 오버레이 2배 확대 · 모노크롬 외곽선 보강 · `시스템 디자인 설정` 탭명 개편
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **관리자 권한 방패 오버레이 3종 크기 2배 확대** | `UacShield` 내장 3종(`Minimal`, `Badge`, `SubtleDot`)의 모든 크기 구간 기본 치수를 2배 확대(`hw: 0.236`, `hh: 0.276`, `r: 0.164`)하여 16~256 px 전 해상도에서 시인성 확보 및 좌측 하단 바로가기 화살표와 무겹침 유지 | `saeot_system_icons.cpp`, `tests/saeot_tests.cpp` |
+| **모노크롬 오버레이 외곽선 보강** | `미니 모노크롬 방패`에 고대비 다크 외곽선(`alpha=0.97`) + 실버-화이트 키라인(`alpha=0.99`) 이중 윤곽 적용, `미니멀 모서리 화살표` 다크 아웃라인 두께·불투명도(`0.78→0.95`) 및 경계 선명도 보강 | `saeot_system_icons.cpp` |
+| **`시스템 디자인 설정` 탭명 변경 (5언어)** | 사이드바 `시스템 설정`을 `시스템 디자인 설정`으로 변경(`ko`/`en`/`ja`/`zh-cn`/`zh-tw`, XAML, CLI, 문서 동기화) | `MainWindow.xaml`, `saeot_i18n*.cpp`, `lang/*.lang`, `cli/main.cpp`, `docs/*.md` |
+| **빌드 및 버전** | `VERSION` `2.8.1`, `docs-site/app.js` `v2.8.1` 갱신 · Release x64·WinUI 3 빌드 통과 | `VERSION`, `docs-site/app.js` |

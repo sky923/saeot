@@ -866,7 +866,7 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.fontsub.saved_metrics_instant"] = L"✓ 已儲存並立即生效 (WindowMetrics 已更新 · 部分 Shell 介面於重啟檔案總管或重新登入後更新)";
 
     // System Settings Tab
-    m["gui.nav.system"]                  = L"系統設定";
+    m["gui.nav.system"]                  = L"系統設計設定";
     m["gui.sys.banner.title"]            = L"Windows 殼層圖示重疊設定";
     m["gui.sys.banner.desc"]             = L"依主要圖示尺寸隱藏捷徑箭頭與系統管理員盾牌圖示，或取代為不破壞圖示美感的極簡設計。";
     m["gui.sys.shortcut.title"]          = L"捷徑箭頭重疊圖示 (左下角 · Shell Icons\\29)";
