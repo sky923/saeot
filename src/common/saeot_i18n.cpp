@@ -492,6 +492,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.winui.preview.badge_common"]       = L"공통: %s";
     m["gui.fontsub.winui.title"]         = L"윈도우 UI 시스템 폰트 설정 (2순위)";
     m["gui.fontsub.winui.desc"]          = L"Microsoft Windows UI 설계 기준의 각 컴포넌트별로 폰트를 지정합니다. 비워 두거나 현재 시스템에 등록되지 않은 폰트인 경우 시스템 기본값을 사용합니다.";
+    m["gui.fontsub.winui.csd.title"]     = L"자체 클라이언트 영역(CSD) 앱 안내";
+    m["gui.fontsub.winui.csd.body"]      = L"Chrome·Edge·Firefox 등 탭 통합 브라우저, VS Code·Discord·Notion 같은 Electron/WebView2 앱, Visual Studio·JetBrains IDE, Office·Adobe 및 일부 WinUI 앱은 Windows 기본 타이틀바 대신 자체 클라이언트 영역(CSD)으로 UI를 직접 그립니다. 이러한 프로그램은 앱 자체의 고정 글꼴·크기·레이아웃 정책을 따르므로, 여기서 지정한 폰트나 크기가 일부만 반영되거나 의도한 결과와 다르게 표시될 수 있습니다.";
     m["gui.fontsub.winui.enable"]        = L"윈도우 UI 시스템 폰트 교체 활성화";
     m["gui.fontsub.winui.comp.system"]       = L"시스템 기본 UI · 현대 앱 (System UI)";
     m["gui.fontsub.winui.comp.system.sub"]   = L"Segoe UI · Segoe UI Variable — WinUI·탐색기·설정·일반 UI";
@@ -1437,6 +1439,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.winui.preview.badge_common"]       = L"Common: %s";
     m["gui.fontsub.winui.title"]         = L"Windows UI System Font Settings (2nd Priority)";
     m["gui.fontsub.winui.desc"]          = L"Assign fonts per Microsoft Windows UI design component. Unset or unregistered font names fall back to the Windows system default.";
+    m["gui.fontsub.winui.csd.title"]     = L"Notice on Client-Side Decoration (CSD) Apps";
+    m["gui.fontsub.winui.csd.body"]      = L"Apps that draw their own titlebar and chrome inside the client area (CSD)—such as tabbed browsers (Chrome, Edge, Firefox), Electron/WebView2 apps (VS Code, Discord, Notion), Visual Studio, JetBrains IDEs, Office/Adobe suites, and some WinUI apps—follow their own font, size, and layout rules. In these apps, Windows UI font or size settings here may apply only partially or produce results different from what you intended.";
     m["gui.fontsub.winui.enable"]        = L"Enable Windows UI System Font Replacement";
     m["gui.fontsub.winui.comp.system"]       = L"System Default UI & Modern Apps (System UI)";
     m["gui.fontsub.winui.comp.system.sub"]   = L"Segoe UI · Segoe UI Variable — WinUI, Explorer, Settings & General UI";

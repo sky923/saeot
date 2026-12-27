@@ -423,6 +423,8 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.fontsub.winui.preview.badge_common"]       = L"通用：%s";
     m["gui.fontsub.winui.title"]         = L"Windows UI 系統字型設定 (第 2 順位)";
     m["gui.fontsub.winui.desc"]          = L"依 Microsoft Windows UI 設計規範為各元件指定字型。若留空或輸入系統未安裝的字型名稱，將自動改用 Windows 系統預設字型。";
+    m["gui.fontsub.winui.csd.title"]     = L"自繪用戶端區域 (CSD) 應用程式說明";
+    m["gui.fontsub.winui.csd.body"]      = L"Chrome、Edge、Firefox 等分頁列整合瀏覽器，VS Code、Discord、Notion 等 Electron/WebView2 應用程式，Visual Studio、JetBrains IDE、Office/Adobe 以及部分 WinUI 應用程式皆採用自繪用戶端區域 (CSD) 繪製標題列與介面，而非 Windows 原生視窗框架。由於這些程式遵循各自的字型、字級與版面規則，此處的設定可能僅部分套用，或與預期顯示結果不同。";
     m["gui.fontsub.winui.enable"]        = L"啟用 Windows UI 系統字型取代";
     m["gui.fontsub.winui.comp.system"]       = L"系統預設介面 · 現代應用程式 (System UI)";
     m["gui.fontsub.winui.comp.system.sub"]   = L"Segoe UI · Segoe UI Variable — WinUI、檔案總管、設定與一般介面";

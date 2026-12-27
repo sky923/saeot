@@ -424,6 +424,8 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.winui.preview.badge_common"]       = L"通用：%s";
     m["gui.fontsub.winui.title"]         = L"Windows UI 系统字体设置（第 2 优先级）";
     m["gui.fontsub.winui.desc"]          = L"按照 Microsoft Windows UI 设计规范为各组件指定字体。留空或指定系统未注册的字体时，将回退为 Windows 系统默认字体。";
+    m["gui.fontsub.winui.csd.title"]     = L"自绘客户端区域 (CSD) 应用说明";
+    m["gui.fontsub.winui.csd.body"]      = L"Chrome、Edge、Firefox 等标签栏集成浏览器，VS Code、Discord、Notion 等 Electron/WebView2 应用，Visual Studio、JetBrains IDE、Office/Adobe 以及部分 WinUI 应用使用自绘客户端区域 (CSD) 渲染标题栏与界面，而非 Windows 原生窗口框架。由于这些程序遵循各自的字体、字号与布局策略，此处的设置可能仅部分生效，或与预期显示效果不同。";
     m["gui.fontsub.winui.enable"]        = L"启用 Windows UI 系统字体替换";
     m["gui.fontsub.winui.comp.system"]       = L"系统默认界面 · 现代应用（System UI）";
     m["gui.fontsub.winui.comp.system.sub"]   = L"Segoe UI · Segoe UI Variable — WinUI、资源管理器、设置及常规界面";

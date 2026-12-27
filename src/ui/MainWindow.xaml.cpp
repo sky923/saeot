@@ -1523,6 +1523,16 @@ void MainWindow::SelectPage(UiNavPage page) {
             LblFontSubRestartNotice().Foreground(infoTb.title);
             if (IconFontSubRestartNotice()) IconFontSubRestartNotice().Foreground(infoTb.title);
         }
+        {
+            ToneBrushes warnTb = GetToneBrushes(L"Amber", Backend().uiDarkMode);
+            if (BorderWinUiCsdNotice()) {
+                BorderWinUiCsdNotice().Background(warnTb.bg);
+                BorderWinUiCsdNotice().BorderBrush(warnTb.border);
+                if (IconWinUiCsdNotice())     IconWinUiCsdNotice().Foreground(warnTb.title);
+                if (LblWinUiCsdNoticeTitle()) LblWinUiCsdNoticeTitle().Foreground(warnTb.title);
+                if (LblWinUiCsdNoticeBody())  LblWinUiCsdNoticeBody().Foreground(warnTb.title);
+            }
+        }
         if (SysIconsFootnoteBanner() && LblSysIconsFootnote()) {
             SysIconsFootnoteBanner().Background(infoTb.bg);
             SysIconsFootnoteBanner().BorderBrush(infoTb.border);
@@ -1665,6 +1675,13 @@ void MainWindow::ApplyTheme(bool isDark) {
             if (IconSysIconsFootnote()) IconSysIconsFootnote().Foreground(infoTb.title);
         }
         ToneBrushes amberTb = GetToneBrushes(L"Amber", isDark);
+        if (BorderWinUiCsdNotice()) {
+            BorderWinUiCsdNotice().Background(amberTb.bg);
+            BorderWinUiCsdNotice().BorderBrush(amberTb.border);
+            if (IconWinUiCsdNotice())     IconWinUiCsdNotice().Foreground(amberTb.title);
+            if (LblWinUiCsdNoticeTitle()) LblWinUiCsdNoticeTitle().Foreground(amberTb.title);
+            if (LblWinUiCsdNoticeBody())  LblWinUiCsdNoticeBody().Foreground(amberTb.title);
+        }
         if (BadgeNavMacInputExp() && LblNavMacInputExp()) {
             BadgeNavMacInputExp().Background(amberTb.bg);
             BadgeNavMacInputExp().BorderBrush(amberTb.border);
@@ -1970,6 +1987,8 @@ void MainWindow::RefreshLocalization() {
     LblCommonStyleDesc().Text (W2H(i18n::Tr("gui.fontsub.common.desc")));
     if (LblFootnoteFontSubCommon()) LblFootnoteFontSubCommon().Text(W2H(i18n::Tr("gui.footnote.fontsub.common")));
     if (LblFootnoteFontSubWinUi())  LblFootnoteFontSubWinUi().Text(W2H(i18n::Tr("gui.footnote.fontsub.winui")));
+    if (LblWinUiCsdNoticeTitle())   LblWinUiCsdNoticeTitle().Text(W2H(i18n::Tr("gui.fontsub.winui.csd.title")));
+    if (LblWinUiCsdNoticeBody())    LblWinUiCsdNoticeBody().Text(W2H(i18n::Tr("gui.fontsub.winui.csd.body")));
     LblCommonSans().Text      (W2H(i18n::Tr("gui.fontsub.common.sans")));
     LblCommonSerif().Text     (W2H(i18n::Tr("gui.fontsub.common.serif")));
     LblCommonMono().Text      (W2H(i18n::Tr("gui.fontsub.common.mono")));
