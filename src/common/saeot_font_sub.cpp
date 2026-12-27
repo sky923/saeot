@@ -3406,7 +3406,8 @@ FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
         res.configuredFont = TrimFontName(settings.winUi.fonts[i]);
         res.configuredSizePt = ClampWinUiFontSizePt(settings.winUi.fontSizesPt[i]);
         res.nativeSizePt = nativeSizesPt[i];
-        res.effectiveSizePt = (res.configuredSizePt > 0) ? res.configuredSizePt : res.nativeSizePt;
+        const int effSz = ResolveEffectiveWinUiComponentFontSizePt(settings, comp);
+        res.effectiveSizePt = (effSz > 0) ? effSz : res.nativeSizePt;
 
         const std::wstring canonicalCfg = res.configuredFont.empty()
             ? std::wstring{}
@@ -4158,7 +4159,20 @@ bool ResolveRuntimeWinUiComponentFontWithPolicy(
     return ResolveWinUiComponentFromCompiled(*compiled, component, orig, target, &outPolicy);
 }
 
-int ResolveRuntimeWinUiComponentFontSizePt(
+int ResolveEffectiveWinUiComponentFontSizePt(
+    const FontSubstitutionSettings& settings,
+    WinUiFontComponent component) noexcept
+{
+    if (!settings.IsWinUiEffective()) return 0;
+    const int own = ClampWinUiFontSizePt(settings.winUi.SizePtAt(component));
+    if (own > 0) return own;
+    if (component != WinUiFontComponent::SystemUi) {
+        return ClampWinUiFontSizePt(settings.winUi.SizePtAt(WinUiFontComponent::SystemUi));
+    }
+    return 0;
+}
+
+int ResolveRuntimeWinUiComponentExplicitFontSizePt(
     WinUiFontComponent component,
     LONG currentGeneration) noexcept
 {
@@ -4171,6 +4185,30 @@ int ResolveRuntimeWinUiComponentFontSizePt(
         auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
         if (!compiled || !compiled->enabled || !compiled->winUiEnabled) return 0;
         return compiled->winUiSizesPt[idx];
+    } catch (...) {
+        return 0;
+    }
+}
+
+int ResolveRuntimeWinUiComponentFontSizePt(
+    WinUiFontComponent component,
+    LONG currentGeneration) noexcept
+{
+    try {
+        if (IsFontSubstitutionBypassedForCurrentProcess()) return 0;
+        if (!HasActiveRuntimeWinUiFontSubstitution(currentGeneration)) return 0;
+        const size_t idx = static_cast<size_t>(component);
+        if (idx >= kWinUiFontComponentCount) return 0;
+
+        auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
+        if (!compiled || !compiled->enabled || !compiled->winUiEnabled) return 0;
+        if (compiled->winUiSizesPt[idx] > 0) {
+            return compiled->winUiSizesPt[idx];
+        }
+        if (component != WinUiFontComponent::SystemUi) {
+            return compiled->winUiSizesPt[static_cast<size_t>(WinUiFontComponent::SystemUi)];
+        }
+        return 0;
     } catch (...) {
         return 0;
     }

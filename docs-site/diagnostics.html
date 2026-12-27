@@ -88,10 +88,26 @@
 
         <div class="code-shell" style="margin-top: 22px;">
           <div class="code-head">
-            <span>Structured JSONL Sample — saeot_errors.jsonl</span>
+            <span>Structured JSONL Sample — saeot_errors.jsonl (pretty-printed for readability)</span>
             <button class="copy-btn" type="button" data-copy-target="codeJsonl" data-i18n="dl.copy">복사</button>
           </div>
-          <pre><code id="codeJsonl">{"ts":"2026-12-12T18:50:12.404","seq":1,"level":"ERROR","category":"DWRITE","event":"dwrite_font_extract_failed","pid":14820,"proc":"example_app.exe","arch":"x64","subsystem":"GUI","cig":0,"win32":5,"hr":"0x88985004","site":"ExtractFaceFromDWrite","detail":"Font file access denied inside sandboxed process","cfg":"mode=0,hint=0,ebdt=1,emoji=1,tb=1,gdi=1,dw=1"}</code></pre>
+          <pre><code id="codeJsonl">{
+  "ts": "2026-12-12T18:50:12.404",
+  "seq": 1,
+  "level": "ERROR",
+  "category": "DWRITE",
+  "event": "dwrite_font_extract_failed",
+  "pid": 14820,
+  "proc": "example_app.exe",
+  "arch": "x64",
+  "subsystem": "GUI",
+  "cig": 0,
+  "win32": 5,
+  "hr": "0x88985004",
+  "site": "ExtractFaceFromDWrite",
+  "detail": "Font file access denied inside sandboxed process",
+  "cfg": "mode=0,hint=0,ebdt=1,emoji=1,tb=1,gdi=1,dw=1"
+}</code></pre>
         </div>
       </div>
     </section>

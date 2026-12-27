@@ -851,6 +851,62 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.gen.dev.btn_website"]  = L"公式サイトを開く";
     m["gui.gen.dev.btn_issues"]   = L"Issue・不具合報告";
     m["gui.gen.dev.btn_copy"]     = L"開発情報をコピー";
+
+    // Explicit Option Footnotes
+    m["gui.footnote.chromium_boost"]   = L"※ Chromium 系ブラウザー (Chrome・Edge 等) を再起動すると反映されます。";
+    m["gui.footnote.auto_gdi_scaling"] = L"※ 新規起動するレガシーアプリ・ダイアログから即時適用されます (起動中のアプリは再起動が必要)。";
+    m["gui.footnote.fontsub.rules"]    = L"※ フック済みアプリは即時またはアプリ再起動後に反映されます。レガシー OS の FontSubstitutes が変更された場合のみシステム再起動が必要です。";
+    m["gui.footnote.fontsub.winui"]    = L"※ フォントサイズは即時反映されます (一部シェル UI はエクスプローラー再起動または再サインインが必要・Firefox タブ/タイトルバー対応・Chrome タブバーは Chromium 固定 12px 仕様)。レガシー OS ダイアログのフォント変更 (FontSubstitutes) は再起動後に完全反映されます。";
+    m["gui.footnote.fontsub.common"]   = L"※ 実行中のアプリは即時または再起動後に適用されます。システム既定の Sans-serif がレガシー FontSubstitutes に連動する場合は、完全反映に再起動が必要になることがあります。";
+    m["gui.footnote.mac.ide_restart"]  = L"※ キーマップの登録・変更後、該当 IDE を再起動すると反映されます。";
+    m["gui.footnote.apply_to_tray"]    = L"※ 設定変更と同時に saeot 設定ウィンドウへ即時反映されます (再起動・再ログイン不要)。";
+    m["gui.fontsub.saved_metrics_instant"] = L"✓ 保存・即時適用しました (WindowMetrics 更新済み・一部シェル UI はエクスプローラー再起動または再サインイン後に反映)";
+
+    // System Settings Tab
+    m["gui.nav.system"]                  = L"システム設定";
+    m["gui.sys.banner.title"]            = L"Windows シェルアイコンオーバーレイ設定";
+    m["gui.sys.banner.desc"]             = L"ショートカット矢印や管理者権限シールドアイコンを非表示にしたり、アイコンのデザインを損なわないミニマルなオーバーレイへ主要サイズ別に差し替えます。";
+    m["gui.sys.shortcut.title"]          = L"ショートカット矢印オーバーレイ (左下・Shell Icons\\29)";
+    m["gui.sys.shortcut.desc"]           = L".lnk ショートカット左下の大きな矢印ボックスを、主要アイコンサイズ別に非表示またはミニマルなデザインへ置き換えます。";
+    m["gui.sys.shield.title"]            = L"管理者権限シールドオーバーレイ (右下・Shell Icons\\77)";
+    m["gui.sys.shield.desc"]             = L"管理者権限の実行ファイル・ショートカット右下の大きな UAC シールドを、主要アイコンサイズ別に非表示またはすっきりしたデザインへ置き換えます。";
+    m["gui.sys.quick_all"]               = L"すべてのサイズへ一括適用:";
+    m["gui.sys.preview.title"]           = L"サイズ別リアルタイムプレビュー (実際に生成されるマルチ解像度 .ico と同一)";
+    m["gui.sys.size.16"]                 = L"小 (16〜24 px)";
+    m["gui.sys.size.32"]                 = L"中 (32〜40 px)";
+    m["gui.sys.size.48"]                 = L"大 (48〜64 px)";
+    m["gui.sys.size.96"]                 = L"特大 (96〜256 px)";
+    m["gui.sys.size.16_short"]           = L"16 px";
+    m["gui.sys.size.32_short"]           = L"32 px";
+    m["gui.sys.size.48_short"]           = L"48 px";
+    m["gui.sys.size.96_short"]           = L"96 px+";
+    m["gui.sys.style.default"]           = L"Windows 標準";
+    m["gui.sys.style.hidden"]            = L"非表示 (表示しない)";
+    m["gui.sys.style.shortcut.minimal"]  = L"ミニマルコーナー矢印";
+    m["gui.sys.style.shortcut.badge"]    = L"ミニマルフロストバッジ";
+    m["gui.sys.style.shortcut.dot"]      = L"極小コーナードット";
+    m["gui.sys.style.shield.minimal"]    = L"ミニモノクロシールド";
+    m["gui.sys.style.shield.badge"]      = L"ミニカラーガラスシールド";
+    m["gui.sys.style.shield.dot"]        = L"極小権限ドット";
+    m["gui.sys.style.custom"]            = L"カスタム .ico ファイル";
+    m["gui.sys.custom_ico.lbl"]          = L"カスタム .ico パス:";
+    m["gui.sys.custom_ico.placeholder"]  = L"例: C:\\Icons\\my_overlay.ico (空欄時は Windows 標準を使用)";
+    m["gui.sys.custom_ico.browse"]       = L"参照...";
+    m["gui.sys.footnote"]                = L"※ [適用してエクスプローラーを再起動] を押すと、PC を再起動せずに約 2 秒で即時反映されます。エクスプローラーを再起動しない場合は、再サインインまたはシステム再起動後に反映されます。全サイズを「Windows 標準」に戻すと元のレジストリがきれいに復元されます。";
+    m["gui.sys.btn.save_apply"]          = L"保存して適用";
+    m["gui.sys.btn.apply_restart_exp"]   = L"適用してエクスプローラーを再起動 (即時反映)";
+    m["gui.sys.btn.reset_default"]       = L"Windows 標準へ復元";
+    m["gui.sys.status.clean"]            = L"保存済みの設定と一致しています。";
+    m["gui.sys.status.dirty"]            = L"未保存の変更があります — 下のボタンから適用してください。";
+    m["gui.sys.status.applied"]          = L"✓ 適用完了 — エクスプローラーを再起動するか再サインインするとアイコンが更新されます。";
+    m["gui.sys.status.applied_restarted"]= L"✓ 適用およびアイコンキャッシュ更新が完了しました (再起動不要で即時反映)";
+    m["gui.sys.status.reset"]            = L"✓ Windows 標準のシェルアイコンオーバーレイへ復元しました。";
+    m["gui.sys.status.need_admin"]       = L"⚠ HKLM Shell Icons の変更には管理者権限が必要です。";
+    m["gui.sys.status.failed"]           = L"✗ アイコンファイルの生成または適用に失敗しました。";
+    m["gui.sys.status.restarting"]       = L"アイコンキャッシュを削除し、エクスプローラーを再起動しています...";
+    m["balloon.sysicons_saved.title"]    = L"saeot — システムアイコン";
+    m["balloon.sysicons_saved.msg"]      = L"ショートカット矢印・管理者シールドの設定を適用しました。";
+    m["balloon.sysicons_saved.msg_restarted"] = L"アイコンキャッシュを更新し、エクスプローラーを再起動して即時反映しました。";
 }
 
 } // namespace saeot::i18n

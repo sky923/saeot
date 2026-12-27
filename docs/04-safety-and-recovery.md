@@ -1,5 +1,7 @@
 # 안전 장치 및 순정 복구 시스템 (Safety & Recovery Architecture)
 
+> **목차:** [1. 다층 방어 흐름](#1-다층-방어defense-in-depth-동작-흐름) · [2. 7단계 안전 장치](#2-7단계-안전-장치-체계) · [3. 순정 복구 경로](#3-순정-복구-및-제거-경로-5가지) · [4. 필수 제외 목록](#4-필수-제외-프로세스-목록-built-in-exclusion-list) · [5. 수동 완전 제거 가이드](#manual-uninstall)
+
 ## 1. 다층 방어(Defense-in-Depth) 동작 흐름
 
 ```mermaid
@@ -32,7 +34,7 @@ flowchart TD
 | **④ 부팅 우회 키** | `Left Ctrl + Left Shift` | 로그인 직후 누름 | `enabled=0` 순정 안전 대기 모드로 시작 |
 | **⑤ SEH 서킷 브레이커 & 분리 로깅** | `__try / __except` + `saeot_errors.jsonl` | 후킹 내부 예외/오류 | 크래시 차단 → 해당 프로세스만 영구 순정 우회 → `saeot_errors.jsonl` 기록 + 설정 창·트레이 실시간 알림 |
 | **⑥ 크래시 루프 워치독** | `%ProgramData%\saeot\watchdog.state` | 60초 내 3회 비정상 종료 | 자동 안전 우회 모드 진입으로 무한 재시작 차단 |
-| **⑦ 커널·OS·안티치트 무결성 보호** | `LastErrorGuard` · PPL(`NtQueryInformationProcess`) & `ObRegisterCallbacks` 핸들 권한 박탈(`NtQueryObject`) 사전 감지 · 실험적 `macOS 키 입력` `WH_KEYBOARD_LL` 자동 해제 · 시스템 파일 0바이트 수정 | 모든 훅/인젝션/키 입력 경로 | `TlsGetValue` `GetLastError()` 변질 차단(`SystemSettings.exe` 보호), CIG/`Win32kLockdown`/`Untrusted`/PPL 및 커널 안티치트(Vanguard/EAC/BattlEye)·EDR 보호 게임 프로세스를 `VirtualAllocEx` 전에 0회 재시도로 안전 건너뜀. 실험적 `macOS 키 입력 지원`은 두 기능 모두 기본 꺼짐이며 비활성 또는 안티치트·보호 게임 실행 시 `WH_KEYBOARD_LL`을 시스템에서 즉시 완전히 해제함 |
+| **⑦ 커널·OS·안티치트 보호** | `LastErrorGuard` · PPL & `ObRegisterCallbacks` 감지 · 키 입력 훅 자동 해제 | 모든 훅 · 인젝션 경로 | `GetLastError()` 보존, CIG/`Win32kLockdown`/PPL·안티치트 보호 프로세스 0회 재시도 건너뜀, 비활성·게임 시 `WH_KEYBOARD_LL` 즉시 해제, OS 파일 0바이트 수정 |
 
 ---
 
@@ -43,8 +45,8 @@ flowchart TD
 | **전역 단축키** | `Ctrl + Alt + Shift + F12` | 메뉴 없이 0.001초 즉시 복원 |
 | **트레이 메뉴** | 트레이 아이콘(`옷`) 우클릭 → `새옷 완전히 끄기 (엔진·트레이 종료)` | 엔진과 트레이를 즉시 안전 종료하고 Windows 기본 렌더링으로 복원 |
 | **CLI 제거** | `saeot_cli uninstall` *(`--delete-settings` \| `--keep-settings`)* | 관리자 PowerShell에서 실행 시 자동 시작 작업·캐시·레지스트리(`AppUserModelId` 포함)·데이터 폴더까지 완전 복원. 대화형 실행 시 설정 파일 삭제 여부를 물으며, 플래그 지정 시 질문을 생략하고 즉시 처리 |
-| **시스템 앱 제거** | Windows 설정 → 앱 → `새옷 (saeot)` 제거 또는 `saeot_setup.exe /UNINSTALL` *(`/DELETE-SETTINGS` \| `/KEEP-SETTINGS` \| `/S`)* | 대화형 확인 화면에서 사용자 설정·로그(`saeot.ini`, `font_sub.ini`, `mac_input.ini`, `logs`) 동시 삭제 여부를 선택 가능. `/DELETE-SETTINGS`(`/PURGE`) 또는 `/KEEP-SETTINGS`(`/KEEP-DATA`) 전달 시 질문을 건너뛰고 즉시 제거하며, 종료 직후 `saeot_setup.exe` 및 설치 폴더까지 잔여물 없이 정리(열린 앱이 점유한 훅 DLL은 재부팅 시 자동 삭제 예약) |
-| **수동 완전 제거** | 아래 [5. 언인스톨러 없이 수동으로 완전 제거하는 방법](#5-언인스톨러-없이-수동으로-완전-제거하는-방법-설치-패키지--직접-빌드-등록-공통) 참조 | 설치 패키지·직접 빌드 등록 환경 모두에서 언인스톨러·`saeot_cli` 없이 태스크 스케줄러·레지스트리 복원 및 설치/빌드/소스 폴더 완전 삭제 |
+| **시스템 앱 제거** | Windows 설정 → 앱 제거 또는 `saeot_setup.exe /UNINSTALL` *(`/DELETE-SETTINGS` \| `/KEEP-SETTINGS` \| `/S`)* | 대화형에서 `.ini` 설정 삭제/보존 선택, 플래그 지정 시 질문 생략 후 잔여물 0% 정리(잠긴 훅 DLL은 다음 재부팅 시 자동 삭제) |
+| **수동 완전 제거** | 아래 [5. 언인스톨러 없이 수동으로 완전 제거하는 방법](#manual-uninstall) 참조 | 설치 패키지·직접 빌드 환경 모두에서 Windows 기본 도구만으로 100% 복원 및 삭제 |
 
 ---
 
@@ -60,6 +62,7 @@ flowchart TD
 
 ---
 
+<a id="manual-uninstall"></a>
 ## 5. 언인스톨러 없이 수동으로 완전 제거하는 방법 (설치 패키지 · 직접 빌드 등록 공통)
 
 언인스톨러(`saeot_setup.exe /UNINSTALL`)나 `saeot_cli uninstall`을 실행하지 않고, **Windows 기본 도구(작업 관리자 · 작업 스케줄러 · 레지스트리 편집기 · 탐색기 · PowerShell)만으로** 새옷이 등록한 태스크 스케줄러·레지스트리 변경을 원본으로 복원하고, 설치 폴더·데이터/캐시·빌드 산출물·소스코드까지 시스템에서 완전히 삭제하는 절차입니다.
@@ -223,7 +226,10 @@ flowchart TD
 > **사용 전 상단 3줄만 본인 환경에 맞게 조정하세요:**
 > - `$InstallDir`: 설치 패키지로 설치한 경로 (기본 `C:\Program Files\saeot`)
 > - `$SourceDir`: 직접 빌드한 저장소 경로 (예: `'C:\Projects\saeot'`, 직접 빌드하지 않았다면 빈 문자열 `''`)
-> - `$DeleteWholeSourceRepo`: `$false`이면 `$SourceDir\build`와 `$SourceDir\dist` 등 **빌드 산출물만 삭제**하고 소스코드는 보존, `$true`이면 **`$SourceDir` 소스코드 폴더 전체를 삭제**합니다.
+> - `$DeleteWholeSourceRepo`: `$false`이면 `build`·`dist` **빌드 산출물만 삭제**(소스 보존), `$true`이면 **`$SourceDir` 전체 삭제**
+
+<details>
+<summary><strong>관리자 PowerShell 일괄 수동 제거 · 검증 스크립트 펼치기 (클릭)</strong></summary>
 
 ```powershell
 # [설정] 본인 환경에 맞게 조정하세요
@@ -395,7 +401,7 @@ $dirsToDelete | Where-Object { $_ -and (Test-Path $_) } |
 Get-ChildItem $env:TEMP -Directory -Filter 'saeot-*-ui-*' -ErrorAction SilentlyContinue |
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
-# 8단계: 잔여 흔적 점검 요약
+# 7단계 완료 후 잔여 흔적 점검 요약
 Write-Host "`n=== 수동 제거 완료 · 잔여 항목 점검 ===" -ForegroundColor Cyan
 Write-Host "  작업 스케줄러 (\saeot): $((schtasks /Query /TN '\saeot\SaeotService' 2>$null) -ne $null)"
 Write-Host "  HKLM/HKCU saeot 키 존재: $((Test-Path 'HKLM:\SOFTWARE\saeot') -or (Test-Path 'HKCU:\Software\saeot'))"
@@ -403,3 +409,5 @@ Write-Host "  ClearType 설정: Smooth=$((Get-ItemProperty $deskKey).FontSmoothi
 Write-Host "  잔여 폴더: $(@($dirsToDelete | Where-Object { $_ -and (Test-Path $_) }) -join ', ')"
 Write-Host "  (잔여 폴더가 비어 있지 않다면 잠긴 DLL 해제를 위해 재부팅 후 해당 폴더만 다시 삭제하세요.)" -ForegroundColor Green
 ```
+
+</details>

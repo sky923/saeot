@@ -44,6 +44,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int) {
         } else if (_wcsicmp(argv[i], L"--macinput") == 0 || _wcsicmp(argv[i], L"--page=macinput") == 0) {
             g_launchCfg.openPreview = true;
             g_launchCfg.initialPage = UiNavPage::MacInput;
+        } else if (_wcsicmp(argv[i], L"--system") == 0 || _wcsicmp(argv[i], L"--page=system") == 0) {
+            g_launchCfg.openPreview = true;
+            g_launchCfg.initialPage = UiNavPage::SystemSettings;
         } else if (_wcsicmp(argv[i], L"--page=rendering") == 0) {
             g_launchCfg.openPreview = true;
             g_launchCfg.initialPage = UiNavPage::Rendering;

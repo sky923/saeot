@@ -7,6 +7,10 @@
 #include "../common/saeot_diag_layout.h"
 #include "../common/saeot_ide_bridge.h"
 #include "../common/saeot_symbols_font.h"
+#include "../common/saeot_system_icons.h"
+
+#include <commdlg.h>
+#pragma comment(lib, "comdlg32.lib")
 
 #include <algorithm>
 #include <chrono>
@@ -789,7 +793,7 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         if (GridWinUiMockInner()) GridWinUiMockInner().Padding((tier == 0) ? Thickness{ 8, 8, 8, 8 } : Thickness{ 10, 10, 10, 10 });
     } else {
         if (ColWinUiMockIcons() && GridWinUiMockup()) {
-            ColWinUiMockIcons().Width(GridLength{ (tier >= 3) ? 168.0 : 148.0, GridUnitType::Pixel });
+            ColWinUiMockIcons().Width(GridLength{ (tier >= 3) ? 182.0 : 164.0, GridUnitType::Pixel });
             GridWinUiMockup().ColumnSpacing(14);
             GridWinUiMockup().Padding({ 14, 14, 14, 12 });
             Grid::SetRow(MockDesktopIconsPanel(), 0); Grid::SetColumn(MockDesktopIconsPanel(), 0);
@@ -1058,6 +1062,50 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(CardGenAbout(),      1); Grid::SetColumn(CardGenAbout(),      0);
         }
     }
+    if (ColSysCardsRight() && GridSysOverlayCards()) {
+        if (tier >= 3) {
+            ColSysCardsRight().Width(starLen);
+            GridSysOverlayCards().ColumnSpacing(14);
+            Grid::SetRow(CardSysShortcut(), 0); Grid::SetColumn(CardSysShortcut(), 0);
+            Grid::SetRow(CardSysShield(),   0); Grid::SetColumn(CardSysShield(),   1);
+        } else {
+            ColSysCardsRight().Width(zeroLen);
+            GridSysOverlayCards().ColumnSpacing(0);
+            Grid::SetRow(CardSysShortcut(), 0); Grid::SetColumn(CardSysShortcut(), 0);
+            Grid::SetRow(CardSysShield(),   1); Grid::SetColumn(CardSysShield(),   0);
+        }
+    }
+    if (ColSysShortcutRight() && ColSysShieldRight()) {
+        if (tier == 0) {
+            ColSysShortcutRight().Width(zeroLen);
+            GridSysShortcutSizes().ColumnSpacing(0);
+            Grid::SetRow(FieldSysShortcut16(), 0); Grid::SetColumn(FieldSysShortcut16(), 0);
+            Grid::SetRow(FieldSysShortcut32(), 1); Grid::SetColumn(FieldSysShortcut32(), 0);
+            Grid::SetRow(FieldSysShortcut48(), 2); Grid::SetColumn(FieldSysShortcut48(), 0);
+            Grid::SetRow(FieldSysShortcut96(), 3); Grid::SetColumn(FieldSysShortcut96(), 0);
+
+            ColSysShieldRight().Width(zeroLen);
+            GridSysShieldSizes().ColumnSpacing(0);
+            Grid::SetRow(FieldSysShield16(), 0); Grid::SetColumn(FieldSysShield16(), 0);
+            Grid::SetRow(FieldSysShield32(), 1); Grid::SetColumn(FieldSysShield32(), 0);
+            Grid::SetRow(FieldSysShield48(), 2); Grid::SetColumn(FieldSysShield48(), 0);
+            Grid::SetRow(FieldSysShield96(), 3); Grid::SetColumn(FieldSysShield96(), 0);
+        } else {
+            ColSysShortcutRight().Width(starLen);
+            GridSysShortcutSizes().ColumnSpacing(14);
+            Grid::SetRow(FieldSysShortcut16(), 0); Grid::SetColumn(FieldSysShortcut16(), 0);
+            Grid::SetRow(FieldSysShortcut32(), 0); Grid::SetColumn(FieldSysShortcut32(), 1);
+            Grid::SetRow(FieldSysShortcut48(), 1); Grid::SetColumn(FieldSysShortcut48(), 0);
+            Grid::SetRow(FieldSysShortcut96(), 1); Grid::SetColumn(FieldSysShortcut96(), 1);
+
+            ColSysShieldRight().Width(starLen);
+            GridSysShieldSizes().ColumnSpacing(14);
+            Grid::SetRow(FieldSysShield16(), 0); Grid::SetColumn(FieldSysShield16(), 0);
+            Grid::SetRow(FieldSysShield32(), 0); Grid::SetColumn(FieldSysShield32(), 1);
+            Grid::SetRow(FieldSysShield48(), 1); Grid::SetColumn(FieldSysShield48(), 0);
+            Grid::SetRow(FieldSysShield96(), 1); Grid::SetColumn(FieldSysShield96(), 1);
+        }
+    }
 
     // 2. Rendering 6 ComboBoxes (1x6 compact -> 2x3 standard -> 3x2 wide)
     if (tier == 0) {
@@ -1248,6 +1296,14 @@ void MainWindow::InstallDropdownDismissGuards() {
     RegisterManagedComboBox(ComboMacSubwordFallback());
     RegisterManagedComboBox(ComboMacSubwordVsCode());
     RegisterManagedComboBox(ComboMacSubwordJetBrains());
+    RegisterManagedComboBox(ComboSysShortcut16());
+    RegisterManagedComboBox(ComboSysShortcut32());
+    RegisterManagedComboBox(ComboSysShortcut48());
+    RegisterManagedComboBox(ComboSysShortcut96());
+    RegisterManagedComboBox(ComboSysShield16());
+    RegisterManagedComboBox(ComboSysShield32());
+    RegisterManagedComboBox(ComboSysShield48());
+    RegisterManagedComboBox(ComboSysShield96());
     RegisterManagedComboBox(ComboUpdateChannel());
     RegisterManagedComboBox(ComboLang());
     RegisterManagedComboBox(ComboTheme());
@@ -1283,6 +1339,7 @@ void MainWindow::InstallDropdownDismissGuards() {
     guardScrollViewer(ScrollRendering());
     guardScrollViewer(ScrollFontSub());
     guardScrollViewer(ScrollMacInput());
+    guardScrollViewer(ScrollSystem());
     guardScrollViewer(PageUpdates());
     guardScrollViewer(PageGeneral());
 
@@ -1308,6 +1365,7 @@ void MainWindow::SelectPage(UiNavPage page) {
         case UiNavPage::Rendering:        NavView().SelectedItem(NavItemRendering()); break;
         case UiNavPage::FontSubstitution: NavView().SelectedItem(NavItemFontSub());   break;
         case UiNavPage::MacInput:         NavView().SelectedItem(NavItemMacInput());  break;
+        case UiNavPage::SystemSettings:   NavView().SelectedItem(NavItemSystem());    break;
         case UiNavPage::EbdtMirrors:      NavView().SelectedItem(NavItemEbdt());      break;
         case UiNavPage::Diagnostics:      NavView().SelectedItem(NavItemDiag());      break;
         case UiNavPage::Updates:          NavView().SelectedItem(NavItemUpdates());   break;
@@ -1324,6 +1382,7 @@ void MainWindow::SelectPage(UiNavPage page) {
     PageRendering().Visibility(page == UiNavPage::Rendering        ? Visibility::Visible : Visibility::Collapsed);
     PageFontSub().Visibility  (page == UiNavPage::FontSubstitution ? Visibility::Visible : Visibility::Collapsed);
     PageMacInput().Visibility (page == UiNavPage::MacInput         ? Visibility::Visible : Visibility::Collapsed);
+    PageSystem().Visibility   (page == UiNavPage::SystemSettings   ? Visibility::Visible : Visibility::Collapsed);
     PageEbdt().Visibility     (page == UiNavPage::EbdtMirrors      ? Visibility::Visible : Visibility::Collapsed);
     PageDiag().Visibility     (page == UiNavPage::Diagnostics      ? Visibility::Visible : Visibility::Collapsed);
     PageUpdates().Visibility  (page == UiNavPage::Updates          ? Visibility::Visible : Visibility::Collapsed);
@@ -1346,6 +1405,12 @@ void MainWindow::SelectPage(UiNavPage page) {
             FontSubRestartNotice().BorderBrush(infoTb.border);
             LblFontSubRestartNotice().Foreground(infoTb.title);
             if (IconFontSubRestartNotice()) IconFontSubRestartNotice().Foreground(infoTb.title);
+        }
+        if (SysIconsFootnoteBanner() && LblSysIconsFootnote()) {
+            SysIconsFootnoteBanner().Background(infoTb.bg);
+            SysIconsFootnoteBanner().BorderBrush(infoTb.border);
+            LblSysIconsFootnote().Foreground(infoTb.title);
+            if (IconSysIconsFootnote()) IconSysIconsFootnote().Foreground(infoTb.title);
         }
         UpdateFontSubTabChrome();
         UpdateFontSubRebootBanner();
@@ -1378,6 +1443,18 @@ void MainWindow::SelectPage(UiNavPage page) {
         RebuildMacExcludedAppChips(false);
         RebuildMacExcludedAppChips(true);
         UpdateMacInputSaveStatusLine();
+    } else if (page == UiNavPage::SystemSettings) {
+        ToneBrushes infoTb = GetToneBrushes(L"Blue", Backend().uiDarkMode);
+        if (SysIconsFootnoteBanner() && LblSysIconsFootnote()) {
+            SysIconsFootnoteBanner().Background(infoTb.bg);
+            SysIconsFootnoteBanner().BorderBrush(infoTb.border);
+            LblSysIconsFootnote().Foreground(infoTb.title);
+            if (IconSysIconsFootnote()) IconSysIconsFootnote().Foreground(infoTb.title);
+        }
+        ReloadSystemIconsFromDisk(false);
+        SyncSystemIconsFromBackend(false);
+        RefreshSystemIconPreviews();
+        UpdateSystemIconsStatusLine();
     } else if (page == UiNavPage::EbdtMirrors) {
         if (!Backend().ebdtSummaryLoaded) {
             RefreshEbdtMirrorStatus(true, false);
@@ -1407,6 +1484,7 @@ void MainWindow::OnNavSelectionChanged(NavigationView const&, NavigationViewSele
     if (tag == L"rendering")      SelectPage(UiNavPage::Rendering);
     else if (tag == L"fontsub")   SelectPage(UiNavPage::FontSubstitution);
     else if (tag == L"macinput")  SelectPage(UiNavPage::MacInput);
+    else if (tag == L"system")    SelectPage(UiNavPage::SystemSettings);
     else if (tag == L"ebdt")      SelectPage(UiNavPage::EbdtMirrors);
     else if (tag == L"diag")    SelectPage(UiNavPage::Diagnostics);
     else if (tag == L"updates") SelectPage(UiNavPage::Updates);
@@ -1463,6 +1541,12 @@ void MainWindow::ApplyTheme(bool isDark) {
             LblFontSubRestartNotice().Foreground(infoTb.title);
             if (IconFontSubRestartNotice()) IconFontSubRestartNotice().Foreground(infoTb.title);
         }
+        if (SysIconsFootnoteBanner() && LblSysIconsFootnote()) {
+            SysIconsFootnoteBanner().Background(infoTb.bg);
+            SysIconsFootnoteBanner().BorderBrush(infoTb.border);
+            LblSysIconsFootnote().Foreground(infoTb.title);
+            if (IconSysIconsFootnote()) IconSysIconsFootnote().Foreground(infoTb.title);
+        }
         ToneBrushes amberTb = GetToneBrushes(L"Amber", isDark);
         if (BadgeNavMacInputExp() && LblNavMacInputExp()) {
             BadgeNavMacInputExp().Background(amberTb.bg);
@@ -1490,6 +1574,9 @@ void MainWindow::ApplyTheme(bool isDark) {
         RefreshMacInputShortcutTilesUi();
         RebuildMacExcludedAppChips(false);
         RebuildMacExcludedAppChips(true);
+    }
+    if (m_currentPage == UiNavPage::SystemSettings) {
+        RefreshSystemIconPreviews();
     }
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
     if (m_currentPage == UiNavPage::Diagnostics) {
@@ -1531,6 +1618,7 @@ void MainWindow::RefreshLocalization() {
     ToolTipService::SetToolTip(NavItemMacInput(), box_value(W2H(i18n::Tr("gui.nav.macinput.tip"))));
     winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(
         NavItemMacInput(), W2H(i18n::Tr("gui.nav.macinput.tip")));
+    NavItemSystem().Content   (box_value(W2H(i18n::Tr("gui.nav.system"))));
     NavItemEbdt().Content     (box_value(W2H(i18n::Tr("gui.nav.ebdt"))));
     NavItemDiag().Content     (box_value(W2H(i18n::Tr("gui.nav.diag"))));
     NavItemUpdates().Content  (box_value(W2H(i18n::Tr("gui.nav.updates"))));
@@ -1550,6 +1638,7 @@ void MainWindow::RefreshLocalization() {
     LblSubpixel().Text     (W2H(i18n::Tr("gui.lbl.subpixel")));
     LblLcdFilter().Text    (W2H(i18n::Tr("gui.lbl.lcdfilter")));
     LblChromiumBoost().Text(W2H(i18n::Tr("gui.lbl.chromium_boost")));
+    if (LblFootnoteChromiumBoost()) LblFootnoteChromiumBoost().Text(W2H(i18n::Tr("gui.footnote.chromium_boost")));
 
     // Optical Fine-Tuning user-friendly titles & detailed descriptions
     LblStemTitle().Text        (W2H(i18n::Tr("gui.tuning.stem.title")));
@@ -1566,6 +1655,7 @@ void MainWindow::RefreshLocalization() {
     SetToggleHeader(ToggleIgnoreEbdt(),    i18n::Tr("gui.chk.ignore_ebdt"));
     SetToggleHeader(ToggleAutoGdiScaling(), i18n::Tr("gui.chk.auto_gdi_scaling"));
     LblAutoGdiScalingDesc().Text(W2H(i18n::Tr("gui.chk.auto_gdi_scaling.desc")));
+    if (LblFootnoteAutoGdiScaling()) LblFootnoteAutoGdiScaling().Text(W2H(i18n::Tr("gui.footnote.auto_gdi_scaling")));
     SetHyperlinkLabel(LinkOpenEbdt(),      i18n::Tr("gui.ebdt.btn_status"));
 
     SetButtonLabel(BtnApply(),     i18n::Tr("gui.btn.apply"));
@@ -1725,6 +1815,8 @@ void MainWindow::RefreshLocalization() {
 
     LblCommonStyleTitle().Text(W2H(i18n::Tr("gui.fontsub.common.title")));
     LblCommonStyleDesc().Text (W2H(i18n::Tr("gui.fontsub.common.desc")));
+    if (LblFootnoteFontSubCommon()) LblFootnoteFontSubCommon().Text(W2H(i18n::Tr("gui.footnote.fontsub.common")));
+    if (LblFootnoteFontSubWinUi())  LblFootnoteFontSubWinUi().Text(W2H(i18n::Tr("gui.footnote.fontsub.winui")));
     LblCommonSans().Text      (W2H(i18n::Tr("gui.fontsub.common.sans")));
     LblCommonSerif().Text     (W2H(i18n::Tr("gui.fontsub.common.serif")));
     LblCommonMono().Text      (W2H(i18n::Tr("gui.fontsub.common.mono")));
@@ -1746,6 +1838,7 @@ void MainWindow::RefreshLocalization() {
 
     LblFontSubRulesTitle().Text(W2H(i18n::Tr("gui.fontsub.rules.title")));
     LblFontSubRulesDesc().Text (W2H(i18n::Tr("gui.fontsub.rules.desc")));
+    if (LblFootnoteFontSubRules()) LblFootnoteFontSubRules().Text(W2H(i18n::Tr("gui.footnote.fontsub.rules")));
     SetButtonLabel(BtnAddFontSubRule(), i18n::Tr("gui.fontsub.rules.add_row"));
     LblFontSubRulesEmpty().Text(W2H(i18n::Tr("gui.fontsub.rules.empty")));
 
@@ -1877,6 +1970,62 @@ void MainWindow::RefreshLocalization() {
         MacSubwordJetBrainsModeToDisplayName(MacSubwordJetBrainsMode::None),
     });
 
+    if (LblFootnoteMacVsCode())    LblFootnoteMacVsCode().Text(W2H(i18n::Tr("gui.footnote.mac.ide_restart")));
+    if (LblFootnoteMacJetBrains()) LblFootnoteMacJetBrains().Text(W2H(i18n::Tr("gui.footnote.mac.ide_restart")));
+    if (LblFootnoteApplyToTray())  LblFootnoteApplyToTray().Text(W2H(i18n::Tr("gui.footnote.apply_to_tray")));
+
+    // Page 1D System Settings (Shell Icon Overlays) labels
+    if (LblSysBannerTitle())       LblSysBannerTitle().Text(W2H(i18n::Tr("gui.sys.banner.title")));
+    if (LblSysBannerDesc())        LblSysBannerDesc().Text(W2H(i18n::Tr("gui.sys.banner.desc")));
+    if (LblSysShortcutTitle())     LblSysShortcutTitle().Text(W2H(i18n::Tr("gui.sys.shortcut.title")));
+    if (LblSysShortcutDesc())      LblSysShortcutDesc().Text(W2H(i18n::Tr("gui.sys.shortcut.desc")));
+    if (LblSysShortcutPrevTitle()) LblSysShortcutPrevTitle().Text(W2H(i18n::Tr("gui.sys.preview.title")));
+    if (LblSysShortcutQuickAll())  LblSysShortcutQuickAll().Text(W2H(i18n::Tr("gui.sys.quick_all")));
+    if (LblSysPrevShortcut16())    LblSysPrevShortcut16().Text(W2H(i18n::Tr("gui.sys.size.16_short")));
+    if (LblSysPrevShortcut32())    LblSysPrevShortcut32().Text(W2H(i18n::Tr("gui.sys.size.32_short")));
+    if (LblSysPrevShortcut48())    LblSysPrevShortcut48().Text(W2H(i18n::Tr("gui.sys.size.48_short")));
+    if (LblSysPrevShortcut96())    LblSysPrevShortcut96().Text(W2H(i18n::Tr("gui.sys.size.96_short")));
+    if (LblSysShortcut16())        LblSysShortcut16().Text(W2H(i18n::Tr("gui.sys.size.16")));
+    if (LblSysShortcut32())        LblSysShortcut32().Text(W2H(i18n::Tr("gui.sys.size.32")));
+    if (LblSysShortcut48())        LblSysShortcut48().Text(W2H(i18n::Tr("gui.sys.size.48")));
+    if (LblSysShortcut96())        LblSysShortcut96().Text(W2H(i18n::Tr("gui.sys.size.96")));
+    if (BtnSysShortcutAllDefault()) SetButtonLabel(BtnSysShortcutAllDefault(), i18n::Tr("gui.sys.style.default"));
+    if (BtnSysShortcutAllHidden())  SetButtonLabel(BtnSysShortcutAllHidden(),  i18n::Tr("gui.sys.style.hidden"));
+    if (BtnSysShortcutAllMinimal()) SetButtonLabel(BtnSysShortcutAllMinimal(), i18n::Tr("gui.sys.style.shortcut.minimal"));
+    if (BtnSysShortcutAllBadge())   SetButtonLabel(BtnSysShortcutAllBadge(),   i18n::Tr("gui.sys.style.shortcut.badge"));
+    if (BtnSysShortcutAllDot())     SetButtonLabel(BtnSysShortcutAllDot(),     i18n::Tr("gui.sys.style.shortcut.dot"));
+    if (LblSysShortcutCustomIco())  LblSysShortcutCustomIco().Text(W2H(i18n::Tr("gui.sys.custom_ico.lbl")));
+    if (TxtSysShortcutCustomIco())  TxtSysShortcutCustomIco().PlaceholderText(W2H(i18n::Tr("gui.sys.custom_ico.placeholder")));
+    if (BtnSysShortcutBrowseIco())  SetButtonLabel(BtnSysShortcutBrowseIco(),  i18n::Tr("gui.sys.custom_ico.browse"));
+
+    if (LblSysShieldTitle())       LblSysShieldTitle().Text(W2H(i18n::Tr("gui.sys.shield.title")));
+    if (LblSysShieldDesc())        LblSysShieldDesc().Text(W2H(i18n::Tr("gui.sys.shield.desc")));
+    if (LblSysShieldPrevTitle())   LblSysShieldPrevTitle().Text(W2H(i18n::Tr("gui.sys.preview.title")));
+    if (LblSysShieldQuickAll())    LblSysShieldQuickAll().Text(W2H(i18n::Tr("gui.sys.quick_all")));
+    if (LblSysPrevShield16())      LblSysPrevShield16().Text(W2H(i18n::Tr("gui.sys.size.16_short")));
+    if (LblSysPrevShield32())      LblSysPrevShield32().Text(W2H(i18n::Tr("gui.sys.size.32_short")));
+    if (LblSysPrevShield48())      LblSysPrevShield48().Text(W2H(i18n::Tr("gui.sys.size.48_short")));
+    if (LblSysPrevShield96())      LblSysPrevShield96().Text(W2H(i18n::Tr("gui.sys.size.96_short")));
+    if (LblSysShield16())          LblSysShield16().Text(W2H(i18n::Tr("gui.sys.size.16")));
+    if (LblSysShield32())          LblSysShield32().Text(W2H(i18n::Tr("gui.sys.size.32")));
+    if (LblSysShield48())          LblSysShield48().Text(W2H(i18n::Tr("gui.sys.size.48")));
+    if (LblSysShield96())          LblSysShield96().Text(W2H(i18n::Tr("gui.sys.size.96")));
+    if (BtnSysShieldAllDefault())  SetButtonLabel(BtnSysShieldAllDefault(),  i18n::Tr("gui.sys.style.default"));
+    if (BtnSysShieldAllHidden())   SetButtonLabel(BtnSysShieldAllHidden(),   i18n::Tr("gui.sys.style.hidden"));
+    if (BtnSysShieldAllMinimal())  SetButtonLabel(BtnSysShieldAllMinimal(),  i18n::Tr("gui.sys.style.shield.minimal"));
+    if (BtnSysShieldAllBadge())    SetButtonLabel(BtnSysShieldAllBadge(),    i18n::Tr("gui.sys.style.shield.badge"));
+    if (BtnSysShieldAllDot())      SetButtonLabel(BtnSysShieldAllDot(),      i18n::Tr("gui.sys.style.shield.dot"));
+    if (LblSysShieldCustomIco())   LblSysShieldCustomIco().Text(W2H(i18n::Tr("gui.sys.custom_ico.lbl")));
+    if (TxtSysShieldCustomIco())   TxtSysShieldCustomIco().PlaceholderText(W2H(i18n::Tr("gui.sys.custom_ico.placeholder")));
+    if (BtnSysShieldBrowseIco())   SetButtonLabel(BtnSysShieldBrowseIco(),   i18n::Tr("gui.sys.custom_ico.browse"));
+
+    if (LblSysIconsFootnote())     LblSysIconsFootnote().Text(W2H(i18n::Tr("gui.sys.footnote")));
+    if (BtnSysSaveApply())         SetButtonLabel(BtnSysSaveApply(),         i18n::Tr("gui.sys.btn.save_apply"));
+    if (BtnSysApplyRestartExp())   SetButtonLabel(BtnSysApplyRestartExp(),   i18n::Tr("gui.sys.btn.apply_restart_exp"));
+    if (BtnSysResetDefault())      SetButtonLabel(BtnSysResetDefault(),      i18n::Tr("gui.sys.btn.reset_default"));
+    PopulateSystemIconCombos();
+    UpdateSystemIconsStatusLine();
+
     // Page 2 EBDT labels
     SetButtonLabel(BtnEbdtRebuild(), i18n::Tr("gui.ebdt.btn_refresh"));
     SetButtonLabel(BtnEbdtOpenDir(), i18n::Tr("gui.ebdt.btn_open_dir"));
@@ -1978,6 +2127,7 @@ void MainWindow::RefreshFromBackend() {
     SyncControlsFromEditingConfig();
     SyncFontSubFromBackend(false);
     SyncMacInputFromBackend(false);
+    SyncSystemIconsFromBackend(false);
     SyncCachedUpdateFromBackend();
     RefreshHeroAndBadges();
     RefreshLivePreviewBitmap(true);
@@ -1993,6 +2143,10 @@ void MainWindow::RefreshFromBackend() {
         RebuildMacExcludedAppChips(false);
         RebuildMacExcludedAppChips(true);
         UpdateMacInputSaveStatusLine();
+    }
+    if (m_currentPage == UiNavPage::SystemSettings) {
+        RefreshSystemIconPreviews();
+        UpdateSystemIconsStatusLine();
     }
     if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
     if (m_currentPage == UiNavPage::Diagnostics) {
@@ -4261,7 +4415,8 @@ void MainWindow::InitializeWinUiFontCards() {
         TextBlock sizeBadgeTb;
         sizeBadgeTb.FontSize(11.5);
         sizeBadgeTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-        sizeBadgeTb.TextTrimming(TextTrimming::CharacterEllipsis);
+        sizeBadgeTb.TextTrimming(TextTrimming::None);
+        sizeBadgeTb.TextWrapping(TextWrapping::NoWrap);
         sizeBadge.Child(sizeBadgeTb);
         Grid::SetRow(sizeBadge, 0);
         Grid::SetColumn(sizeBadge, 1);
@@ -4600,6 +4755,7 @@ void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
     auto applyComponentMock = [&](WinUiFontComponent comp,
                                   Border const& badge,
                                   TextBlock const& badgeLbl,
+                                  TextBlock const& badgeSizeLbl,
                                   std::initializer_list<TextBlock> targets)
     {
         const auto& r = report.winUi[static_cast<size_t>(comp)];
@@ -4638,9 +4794,11 @@ void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
             }
         }
 
-        // Always append the live effective font size (e.g. " · 11 pt" or " · 9 pt") on every preview component badge!
+        // Keep font size in its own non-truncating Auto column so long font names only trim the family portion
+        // and the effective size ("· 11 pt") is NEVER ellipsized or dropped at any window width!
         const int effPt = (r.effectiveSizePt > 0) ? r.effectiveSizePt : 9;
-        badgeText += L" · " + std::to_wstring(effPt) + L" pt";
+        const std::wstring sizeSuffix = L"\u00B7 " + std::to_wstring(effPt) + L" pt";
+        const std::wstring fullTooltip = badgeText + L" " + sizeSuffix;
         const double previewDip = std::clamp(static_cast<double>(effPt) * (96.0 / 72.0), 8.0, 26.0);
 
         const FontFamily ff = renderFont.empty() ? FontFamily::XamlAutoFontFamily() : FontFamily(W2H(renderFont));
@@ -4655,17 +4813,21 @@ void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
             badge.BorderBrush(bBdr);
             badgeLbl.Foreground(bFg);
             badgeLbl.Text(W2H(badgeText));
-            ToolTipService::SetToolTip(badge, box_value(W2H(badgeText)));
+            if (badgeSizeLbl) {
+                badgeSizeLbl.Foreground(bFg);
+                badgeSizeLbl.Text(W2H(sizeSuffix));
+            }
+            ToolTipService::SetToolTip(badge, box_value(W2H(fullTooltip)));
         }
     };
 
-    applyComponentMock(WinUiFontComponent::Caption,      BadgePrevCaption(), LblPrevCaptionBadge(), { PreviewWinUiCaption() });
-    applyComponentMock(WinUiFontComponent::Menu,         BadgePrevMenu(),    LblPrevMenuBadge(),    { PreviewWinUiMenuBar(), PreviewWinUiMenuItem1(), PreviewWinUiMenuItem2(), PreviewWinUiMenuItem3() });
-    applyComponentMock(WinUiFontComponent::SmallCaption, BadgePrevSmCap(),   LblPrevSmCapBadge(),   { PreviewWinUiSmCap(), PreviewWinUiSmCapBody() });
-    applyComponentMock(WinUiFontComponent::SystemUi,     BadgePrevSysUi(),   LblPrevSysUiBadge(),   { PreviewWinUiSysUiHdr(), PreviewWinUiSysUiBody(), PreviewWinUiSysUiBtn() });
-    applyComponentMock(WinUiFontComponent::Message,      BadgePrevMsg(),     LblPrevMsgBadge(),     { PreviewWinUiMsgTitle(), PreviewWinUiMsgBody(), PreviewWinUiMsgOk(), PreviewWinUiMsgCancel() });
-    applyComponentMock(WinUiFontComponent::Status,       BadgePrevStatus(),  LblPrevStatusBadge(),  { PreviewWinUiStatus(), PreviewWinUiTooltip() });
-    applyComponentMock(WinUiFontComponent::Icon,         BadgePrevIcon(),    LblPrevIconBadge(),    { PreviewWinUiIcon1(), PreviewWinUiIcon2(), PreviewWinUiIcon3() });
+    applyComponentMock(WinUiFontComponent::Caption,      BadgePrevCaption(), LblPrevCaptionBadge(), LblPrevCaptionSize(), { PreviewWinUiCaption() });
+    applyComponentMock(WinUiFontComponent::Menu,         BadgePrevMenu(),    LblPrevMenuBadge(),    LblPrevMenuSize(),    { PreviewWinUiMenuBar(), PreviewWinUiMenuItem1(), PreviewWinUiMenuItem2(), PreviewWinUiMenuItem3() });
+    applyComponentMock(WinUiFontComponent::SmallCaption, BadgePrevSmCap(),   LblPrevSmCapBadge(),   LblPrevSmCapSize(),   { PreviewWinUiSmCap(), PreviewWinUiSmCapBody() });
+    applyComponentMock(WinUiFontComponent::SystemUi,     BadgePrevSysUi(),   LblPrevSysUiBadge(),   LblPrevSysUiSize(),   { PreviewWinUiSysUiHdr(), PreviewWinUiSysUiBody(), PreviewWinUiSysUiBtn() });
+    applyComponentMock(WinUiFontComponent::Message,      BadgePrevMsg(),     LblPrevMsgBadge(),     LblPrevMsgSize(),     { PreviewWinUiMsgTitle(), PreviewWinUiMsgBody(), PreviewWinUiMsgOk(), PreviewWinUiMsgCancel() });
+    applyComponentMock(WinUiFontComponent::Status,       BadgePrevStatus(),  LblPrevStatusBadge(),  LblPrevStatusSize(),  { PreviewWinUiStatus(), PreviewWinUiTooltip() });
+    applyComponentMock(WinUiFontComponent::Icon,         BadgePrevIcon(),    LblPrevIconBadge(),    LblPrevIconSize(),    { PreviewWinUiIcon1(), PreviewWinUiIcon2(), PreviewWinUiIcon3() });
     (void)fgNormal;
 }
 
@@ -6980,6 +7142,8 @@ void MainWindow::OnFontSubSaveApplyClick(IInspectable const&, RoutedEventArgs co
         UpdateFontSubSaveStatusLine();
         if (syncRes.rebootRequired || syncRes.needsAdminForSubstitutes) {
             ShowFontSubRebootRequiredDialog(syncRes);
+        } else if (syncRes.windowMetricsChanged && LblFontSubSaveStatus()) {
+            LblFontSubSaveStatus().Text(W2H(i18n::Tr("gui.fontsub.saved_metrics_instant")));
         }
     }
 }
@@ -8141,6 +8305,312 @@ void MainWindow::OnMacInputSaveApplyClick(IInspectable const&, RoutedEventArgs c
         RefreshMacInputShortcutTilesUi();
         UpdateMacInputSaveStatusLine();
     }
+}
+
+// ============================================================================
+// Page 1D: System Settings (Shortcut Arrow & UAC Admin Shield Overlays)
+// ============================================================================
+void MainWindow::PopulateSystemIconCombos() {
+    const bool prevSync = m_syncingUi;
+    m_syncingUi = true;
+
+    const std::vector<std::wstring> shortcutItems = {
+        i18n::Tr("gui.sys.style.default"),
+        i18n::Tr("gui.sys.style.hidden"),
+        i18n::Tr("gui.sys.style.shortcut.minimal"),
+        i18n::Tr("gui.sys.style.shortcut.badge"),
+        i18n::Tr("gui.sys.style.shortcut.dot"),
+        i18n::Tr("gui.sys.style.custom")
+    };
+    const std::vector<std::wstring> shieldItems = {
+        i18n::Tr("gui.sys.style.default"),
+        i18n::Tr("gui.sys.style.hidden"),
+        i18n::Tr("gui.sys.style.shield.minimal"),
+        i18n::Tr("gui.sys.style.shield.badge"),
+        i18n::Tr("gui.sys.style.shield.dot"),
+        i18n::Tr("gui.sys.style.custom")
+    };
+
+    auto refill = [](ComboBox const& cb, const std::vector<std::wstring>& items, ShellOverlayStyle sel) {
+        if (!cb) return;
+        cb.Items().Clear();
+        for (const auto& s : items) cb.Items().Append(box_value(W2H(s)));
+        const int idx = std::clamp(static_cast<int>(sel), 0, static_cast<int>(items.size()) - 1);
+        cb.SelectedIndex(idx);
+    };
+
+    refill(ComboSysShortcut16(), shortcutItems, m_sysIconsDraft.shortcut.At(ShellIconSizeTier::Small16));
+    refill(ComboSysShortcut32(), shortcutItems, m_sysIconsDraft.shortcut.At(ShellIconSizeTier::Medium32));
+    refill(ComboSysShortcut48(), shortcutItems, m_sysIconsDraft.shortcut.At(ShellIconSizeTier::Large48));
+    refill(ComboSysShortcut96(), shortcutItems, m_sysIconsDraft.shortcut.At(ShellIconSizeTier::ExtraLarge96));
+
+    refill(ComboSysShield16(), shieldItems, m_sysIconsDraft.shield.At(ShellIconSizeTier::Small16));
+    refill(ComboSysShield32(), shieldItems, m_sysIconsDraft.shield.At(ShellIconSizeTier::Medium32));
+    refill(ComboSysShield48(), shieldItems, m_sysIconsDraft.shield.At(ShellIconSizeTier::Large48));
+    refill(ComboSysShield96(), shieldItems, m_sysIconsDraft.shield.At(ShellIconSizeTier::ExtraLarge96));
+
+    m_syncingUi = prevSync;
+}
+
+void MainWindow::SyncSystemIconsFromBackend(bool forceResetDraft) {
+    if (!forceResetDraft && m_sysIconsDirty && m_sysIconsSyncedRev == Backend().systemIconRevision) {
+        return;
+    }
+    m_sysIconsDraft = Backend().systemIconSettings;
+    m_sysIconsSyncedRev = Backend().systemIconRevision;
+    m_sysIconsDirty = false;
+
+    const bool prevSync = m_syncingUi;
+    m_syncingUi = true;
+    auto setIdx = [](ComboBox const& cb, ShellOverlayStyle st) {
+        if (!cb || cb.Items().Size() == 0) return;
+        const int idx = std::clamp(static_cast<int>(st), 0, static_cast<int>(cb.Items().Size()) - 1);
+        cb.SelectedIndex(idx);
+    };
+    setIdx(ComboSysShortcut16(), m_sysIconsDraft.shortcut.At(ShellIconSizeTier::Small16));
+    setIdx(ComboSysShortcut32(), m_sysIconsDraft.shortcut.At(ShellIconSizeTier::Medium32));
+    setIdx(ComboSysShortcut48(), m_sysIconsDraft.shortcut.At(ShellIconSizeTier::Large48));
+    setIdx(ComboSysShortcut96(), m_sysIconsDraft.shortcut.At(ShellIconSizeTier::ExtraLarge96));
+    if (TxtSysShortcutCustomIco()) TxtSysShortcutCustomIco().Text(W2H(m_sysIconsDraft.shortcut.customIcoPath));
+    if (PanelSysShortcutCustomIco()) {
+        PanelSysShortcutCustomIco().Visibility(m_sysIconsDraft.shortcut.HasAnyCustomIco() ? Visibility::Visible : Visibility::Collapsed);
+    }
+
+    setIdx(ComboSysShield16(), m_sysIconsDraft.shield.At(ShellIconSizeTier::Small16));
+    setIdx(ComboSysShield32(), m_sysIconsDraft.shield.At(ShellIconSizeTier::Medium32));
+    setIdx(ComboSysShield48(), m_sysIconsDraft.shield.At(ShellIconSizeTier::Large48));
+    setIdx(ComboSysShield96(), m_sysIconsDraft.shield.At(ShellIconSizeTier::ExtraLarge96));
+    if (TxtSysShieldCustomIco()) TxtSysShieldCustomIco().Text(W2H(m_sysIconsDraft.shield.customIcoPath));
+    if (PanelSysShieldCustomIco()) {
+        PanelSysShieldCustomIco().Visibility(m_sysIconsDraft.shield.HasAnyCustomIco() ? Visibility::Visible : Visibility::Collapsed);
+    }
+    m_syncingUi = prevSync;
+}
+
+void MainWindow::RefreshSystemIconPreviews() {
+    const bool dark = Backend().uiDarkMode;
+    auto paintPreview = [&](Image const& img, ShellOverlayKind kind, ShellOverlayStyle style,
+                            int iconPx, int canvasPx, const std::wstring& customIco) {
+        if (!img) return;
+        std::vector<uint8_t> bgra;
+        RenderShellOverlayPreviewBGRA(kind, style, iconPx, canvasPx, dark, bgra, customIco);
+        if (bgra.size() != static_cast<size_t>(canvasPx) * static_cast<size_t>(canvasPx) * 4u) return;
+
+        WriteableBitmap bmp(canvasPx, canvasPx);
+        auto buf = bmp.PixelBuffer();
+        if (auto access = buf.try_as<::Windows::Storage::Streams::IBufferByteAccess>()) {
+            uint8_t* dst = nullptr;
+            if (SUCCEEDED(access->Buffer(&dst)) && dst) {
+                std::memcpy(dst, bgra.data(), bgra.size());
+                bmp.Invalidate();
+                img.Source(bmp);
+            }
+        }
+    };
+
+    paintPreview(ImgSysPrevShortcut16(), ShellOverlayKind::ShortcutArrow, m_sysIconsDraft.shortcut.At(ShellIconSizeTier::Small16),      16, 40, m_sysIconsDraft.shortcut.customIcoPath);
+    paintPreview(ImgSysPrevShortcut32(), ShellOverlayKind::ShortcutArrow, m_sysIconsDraft.shortcut.At(ShellIconSizeTier::Medium32),     32, 64, m_sysIconsDraft.shortcut.customIcoPath);
+    paintPreview(ImgSysPrevShortcut48(), ShellOverlayKind::ShortcutArrow, m_sysIconsDraft.shortcut.At(ShellIconSizeTier::Large48),      48, 96, m_sysIconsDraft.shortcut.customIcoPath);
+    paintPreview(ImgSysPrevShortcut96(), ShellOverlayKind::ShortcutArrow, m_sysIconsDraft.shortcut.At(ShellIconSizeTier::ExtraLarge96), 96, 128, m_sysIconsDraft.shortcut.customIcoPath);
+
+    paintPreview(ImgSysPrevShield16(), ShellOverlayKind::UacShield, m_sysIconsDraft.shield.At(ShellIconSizeTier::Small16),      16, 40, m_sysIconsDraft.shield.customIcoPath);
+    paintPreview(ImgSysPrevShield32(), ShellOverlayKind::UacShield, m_sysIconsDraft.shield.At(ShellIconSizeTier::Medium32),     32, 64, m_sysIconsDraft.shield.customIcoPath);
+    paintPreview(ImgSysPrevShield48(), ShellOverlayKind::UacShield, m_sysIconsDraft.shield.At(ShellIconSizeTier::Large48),      48, 96, m_sysIconsDraft.shield.customIcoPath);
+    paintPreview(ImgSysPrevShield96(), ShellOverlayKind::UacShield, m_sysIconsDraft.shield.At(ShellIconSizeTier::ExtraLarge96), 96, 128, m_sysIconsDraft.shield.customIcoPath);
+}
+
+void MainWindow::UpdateSystemIconsStatusLine(const std::wstring& customMsg) {
+    if (!LblSysSaveStatus()) return;
+    if (!customMsg.empty()) {
+        LblSysSaveStatus().Text(W2H(customMsg));
+        return;
+    }
+    LblSysSaveStatus().Text(W2H(i18n::Tr(m_sysIconsDirty ? "gui.sys.status.dirty" : "gui.sys.status.clean")));
+}
+
+std::wstring MainWindow::BrowseForIcoFilePath() {
+    wchar_t fileBuf[MAX_PATH * 2]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner   = m_hwnd;
+    ofn.lpstrFilter = L"Icon Files (*.ico)\0*.ico\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile   = fileBuf;
+    ofn.nMaxFile    = static_cast<DWORD>(_countof(fileBuf));
+    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&ofn)) {
+        return std::wstring(fileBuf);
+    }
+    return {};
+}
+
+void MainWindow::OnSysShortcutQuickPresetClick(IInspectable const& sender, RoutedEventArgs const&) {
+    auto btn = sender.try_as<Button>();
+    if (!btn) return;
+    auto tagStr = unbox_value_or<hstring>(btn.Tag(), L"0");
+    const ShellOverlayStyle st = ClampShellOverlayStyle(static_cast<uint32_t>(wcstoul(tagStr.c_str(), nullptr, 10)));
+    m_sysIconsDraft.shortcut.SetAll(st);
+    m_sysIconsDirty = true;
+
+    const bool prevSync = m_syncingUi;
+    m_syncingUi = true;
+    const int idx = static_cast<int>(st);
+    if (ComboSysShortcut16()) ComboSysShortcut16().SelectedIndex(idx);
+    if (ComboSysShortcut32()) ComboSysShortcut32().SelectedIndex(idx);
+    if (ComboSysShortcut48()) ComboSysShortcut48().SelectedIndex(idx);
+    if (ComboSysShortcut96()) ComboSysShortcut96().SelectedIndex(idx);
+    if (PanelSysShortcutCustomIco()) {
+        PanelSysShortcutCustomIco().Visibility(m_sysIconsDraft.shortcut.HasAnyCustomIco() ? Visibility::Visible : Visibility::Collapsed);
+    }
+    m_syncingUi = prevSync;
+
+    RefreshSystemIconPreviews();
+    UpdateSystemIconsStatusLine();
+}
+
+void MainWindow::OnSysShortcutSizeChanged(IInspectable const& sender, SelectionChangedEventArgs const&) {
+    if (m_syncingUi) return;
+    auto cb = sender.try_as<ComboBox>();
+    if (!cb || cb.SelectedIndex() < 0) return;
+    auto tagStr = unbox_value_or<hstring>(cb.Tag(), L"0");
+    const uint32_t tierIdx = std::min<uint32_t>(static_cast<uint32_t>(wcstoul(tagStr.c_str(), nullptr, 10)), 3u);
+    m_sysIconsDraft.shortcut.styles[tierIdx] = ClampShellOverlayStyle(static_cast<uint32_t>(cb.SelectedIndex()));
+    m_sysIconsDirty = true;
+    if (PanelSysShortcutCustomIco()) {
+        PanelSysShortcutCustomIco().Visibility(m_sysIconsDraft.shortcut.HasAnyCustomIco() ? Visibility::Visible : Visibility::Collapsed);
+    }
+    RefreshSystemIconPreviews();
+    UpdateSystemIconsStatusLine();
+}
+
+void MainWindow::OnSysShortcutCustomIcoChanged(IInspectable const&, TextChangedEventArgs const&) {
+    if (m_syncingUi || !TxtSysShortcutCustomIco()) return;
+    m_sysIconsDraft.shortcut.customIcoPath = std::wstring(TxtSysShortcutCustomIco().Text().c_str());
+    m_sysIconsDirty = true;
+    RefreshSystemIconPreviews();
+    UpdateSystemIconsStatusLine();
+}
+
+void MainWindow::OnSysShortcutBrowseIcoClick(IInspectable const&, RoutedEventArgs const&) {
+    const std::wstring picked = BrowseForIcoFilePath();
+    if (!picked.empty() && TxtSysShortcutCustomIco()) {
+        TxtSysShortcutCustomIco().Text(W2H(picked));
+    }
+}
+
+void MainWindow::OnSysShieldQuickPresetClick(IInspectable const& sender, RoutedEventArgs const&) {
+    auto btn = sender.try_as<Button>();
+    if (!btn) return;
+    auto tagStr = unbox_value_or<hstring>(btn.Tag(), L"0");
+    const ShellOverlayStyle st = ClampShellOverlayStyle(static_cast<uint32_t>(wcstoul(tagStr.c_str(), nullptr, 10)));
+    m_sysIconsDraft.shield.SetAll(st);
+    m_sysIconsDirty = true;
+
+    const bool prevSync = m_syncingUi;
+    m_syncingUi = true;
+    const int idx = static_cast<int>(st);
+    if (ComboSysShield16()) ComboSysShield16().SelectedIndex(idx);
+    if (ComboSysShield32()) ComboSysShield32().SelectedIndex(idx);
+    if (ComboSysShield48()) ComboSysShield48().SelectedIndex(idx);
+    if (ComboSysShield96()) ComboSysShield96().SelectedIndex(idx);
+    if (PanelSysShieldCustomIco()) {
+        PanelSysShieldCustomIco().Visibility(m_sysIconsDraft.shield.HasAnyCustomIco() ? Visibility::Visible : Visibility::Collapsed);
+    }
+    m_syncingUi = prevSync;
+
+    RefreshSystemIconPreviews();
+    UpdateSystemIconsStatusLine();
+}
+
+void MainWindow::OnSysShieldSizeChanged(IInspectable const& sender, SelectionChangedEventArgs const&) {
+    if (m_syncingUi) return;
+    auto cb = sender.try_as<ComboBox>();
+    if (!cb || cb.SelectedIndex() < 0) return;
+    auto tagStr = unbox_value_or<hstring>(cb.Tag(), L"0");
+    const uint32_t tierIdx = std::min<uint32_t>(static_cast<uint32_t>(wcstoul(tagStr.c_str(), nullptr, 10)), 3u);
+    m_sysIconsDraft.shield.styles[tierIdx] = ClampShellOverlayStyle(static_cast<uint32_t>(cb.SelectedIndex()));
+    m_sysIconsDirty = true;
+    if (PanelSysShieldCustomIco()) {
+        PanelSysShieldCustomIco().Visibility(m_sysIconsDraft.shield.HasAnyCustomIco() ? Visibility::Visible : Visibility::Collapsed);
+    }
+    RefreshSystemIconPreviews();
+    UpdateSystemIconsStatusLine();
+}
+
+void MainWindow::OnSysShieldCustomIcoChanged(IInspectable const&, TextChangedEventArgs const&) {
+    if (m_syncingUi || !TxtSysShieldCustomIco()) return;
+    m_sysIconsDraft.shield.customIcoPath = std::wstring(TxtSysShieldCustomIco().Text().c_str());
+    m_sysIconsDirty = true;
+    RefreshSystemIconPreviews();
+    UpdateSystemIconsStatusLine();
+}
+
+void MainWindow::OnSysShieldBrowseIcoClick(IInspectable const&, RoutedEventArgs const&) {
+    const std::wstring picked = BrowseForIcoFilePath();
+    if (!picked.empty() && TxtSysShieldCustomIco()) {
+        TxtSysShieldCustomIco().Text(W2H(picked));
+    }
+}
+
+void MainWindow::ExecuteSystemIconsApply(bool restartExplorer, bool resetToDefault) {
+    if (m_sysIconsBusy) return;
+    m_sysIconsBusy = true;
+
+    if (BtnSysSaveApply())       BtnSysSaveApply().IsEnabled(false);
+    if (BtnSysApplyRestartExp()) BtnSysApplyRestartExp().IsEnabled(false);
+    if (BtnSysResetDefault())    BtnSysResetDefault().IsEnabled(false);
+
+    if (restartExplorer) {
+        UpdateSystemIconsStatusLine(i18n::Tr("gui.sys.status.restarting"));
+    }
+
+    const SystemIconSettings toApply = resetToDefault ? SystemIconSettings{} : m_sysIconsDraft;
+    auto dq = m_dispatcher;
+    std::thread([this, dq, toApply, restartExplorer, resetToDefault]() {
+        const ShellIconApplyResult ar = resetToDefault
+            ? ActionResetSystemIcons(restartExplorer, true)
+            : ActionSaveSystemIcons(toApply, restartExplorer, true);
+
+        if (dq) {
+            dq.TryEnqueue([this, ar, resetToDefault]() {
+                m_sysIconsBusy = false;
+                if (BtnSysSaveApply())       BtnSysSaveApply().IsEnabled(true);
+                if (BtnSysApplyRestartExp()) BtnSysApplyRestartExp().IsEnabled(true);
+                if (BtnSysResetDefault())    BtnSysResetDefault().IsEnabled(true);
+
+                if (ar.needsAdmin) {
+                    UpdateSystemIconsStatusLine(i18n::Tr("gui.sys.status.need_admin"));
+                } else if (ar.icoWriteFailed) {
+                    UpdateSystemIconsStatusLine(i18n::Tr("gui.sys.status.failed"));
+                } else {
+                    m_sysIconsDirty = false;
+                    m_sysIconsSyncedRev = Backend().systemIconRevision;
+                    if (resetToDefault) {
+                        SyncSystemIconsFromBackend(true);
+                        RefreshSystemIconPreviews();
+                    }
+                    if (ar.explorerRestarted) {
+                        UpdateSystemIconsStatusLine(i18n::Tr("gui.sys.status.applied_restarted"));
+                    } else if (resetToDefault) {
+                        UpdateSystemIconsStatusLine(i18n::Tr("gui.sys.status.reset"));
+                    } else {
+                        UpdateSystemIconsStatusLine(i18n::Tr("gui.sys.status.applied"));
+                    }
+                }
+            });
+        }
+    }).detach();
+}
+
+void MainWindow::OnSysSaveApplyClick(IInspectable const&, RoutedEventArgs const&) {
+    ExecuteSystemIconsApply(/*restartExplorer=*/false, /*resetToDefault=*/false);
+}
+
+void MainWindow::OnSysApplyRestartExpClick(IInspectable const&, RoutedEventArgs const&) {
+    ExecuteSystemIconsApply(/*restartExplorer=*/true, /*resetToDefault=*/false);
+}
+
+void MainWindow::OnSysResetDefaultClick(IInspectable const&, RoutedEventArgs const&) {
+    ExecuteSystemIconsApply(/*restartExplorer=*/false, /*resetToDefault=*/true);
 }
 
 } // namespace winrt::SaeotWinUI::implementation

@@ -143,6 +143,11 @@
                         </StackPanel>
                     </NavigationViewItem.Content>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="NavItemSystem" Tag="system" Content="시스템 설정">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8A9;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="NavItemEbdt" Tag="ebdt" Content="EBDT 미러 캐시">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE74C;" />
@@ -326,6 +331,8 @@
                                         <StackPanel x:Name="FieldChromiumBoost" Grid.Row="2" Grid.Column="1" Spacing="5">
                                             <TextBlock x:Name="LblChromiumBoost" Text="크로미움 보강" FontSize="12.5" TextWrapping="Wrap" />
                                             <ComboBox x:Name="ComboChromiumBoost" HorizontalAlignment="Stretch" SelectionChanged="OnChromiumBoostChanged" />
+                                            <TextBlock x:Name="LblFootnoteChromiumBoost" FontSize="11" TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource SaeotMutedText}" />
                                         </StackPanel>
                                     </Grid>
                                     <Border x:Name="RenderingRestartNotice" CornerRadius="8" Padding="12,9" BorderThickness="1">
@@ -535,6 +542,8 @@
                                                           Toggled="OnAutoGdiScalingToggled" />
                                             <TextBlock x:Name="LblAutoGdiScalingDesc" FontSize="11.5" TextWrapping="Wrap"
                                                        Foreground="{ThemeResource SaeotMutedText}" />
+                                            <TextBlock x:Name="LblFootnoteAutoGdiScaling" FontSize="11" TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,0" />
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>
@@ -809,6 +818,8 @@
                                                                    FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                                         <TextBlock x:Name="LblFontSubRulesDesc" FontSize="12" TextWrapping="Wrap"
                                                                    Foreground="{ThemeResource SaeotMutedText}" />
+                                                        <TextBlock x:Name="LblFootnoteFontSubRules" FontSize="11" TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,0" />
                                                     </StackPanel>
                                                     <Button x:Name="BtnAddFontSubRule" Grid.Row="0" Grid.Column="1"
                                                             Padding="12,6" VerticalAlignment="Top" HorizontalAlignment="Left"
@@ -857,7 +868,7 @@
                                                     <!-- Desktop Wallpaper Workspace (Left Desktop Icons + Floating Active Win11 App Window) -->
                                                     <Grid x:Name="GridWinUiMockup" Padding="14,14,14,12" ColumnSpacing="14" RowSpacing="12">
                                                         <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition x:Name="ColWinUiMockIcons" Width="158" />
+                                                            <ColumnDefinition x:Name="ColWinUiMockIcons" Width="176" />
                                                             <ColumnDefinition Width="*" />
                                                         </Grid.ColumnDefinitions>
                                                         <Grid.RowDefinitions>
@@ -876,8 +887,16 @@
                                                                     <Border x:Name="BadgePrevIcon" CornerRadius="4"
                                                                             Padding="5,1" VerticalAlignment="Center" BorderThickness="1"
                                                                             HorizontalAlignment="Left">
-                                                                        <TextBlock x:Name="LblPrevIconBadge" FontSize="9.5"
-                                                                                   TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                                        <Grid ColumnSpacing="3">
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="*" />
+                                                                                <ColumnDefinition Width="Auto" />
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <TextBlock x:Name="LblPrevIconBadge" Grid.Column="0" FontSize="9.5"
+                                                                                       TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                                                                            <TextBlock x:Name="LblPrevIconSize" Grid.Column="1" FontSize="9.5"
+                                                                                       FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="None" VerticalAlignment="Center" />
+                                                                        </Grid>
                                                                     </Border>
                                                                 </local:WrapPanel>
                                                                 <local:WrapPanel HorizontalSpacing="10" VerticalSpacing="10">
@@ -954,8 +973,16 @@
                                                                             <Border x:Name="BadgePrevCaption" CornerRadius="4"
                                                                                     Padding="6,1" VerticalAlignment="Center" BorderThickness="1"
                                                                                     HorizontalAlignment="Left">
-                                                                                <TextBlock x:Name="LblPrevCaptionBadge" FontSize="9.5"
-                                                                                           TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                                                <Grid ColumnSpacing="3">
+                                                                                    <Grid.ColumnDefinitions>
+                                                                                        <ColumnDefinition Width="*" />
+                                                                                        <ColumnDefinition Width="Auto" />
+                                                                                    </Grid.ColumnDefinitions>
+                                                                                    <TextBlock x:Name="LblPrevCaptionBadge" Grid.Column="0" FontSize="9.5"
+                                                                                               TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                                                                                    <TextBlock x:Name="LblPrevCaptionSize" Grid.Column="1" FontSize="9.5"
+                                                                                               FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="None" VerticalAlignment="Center" />
+                                                                                </Grid>
                                                                             </Border>
                                                                         </local:WrapPanel>
                                                                         <!-- Authentic Segoe Fluent Window Caption Buttons (- [] X) -->
@@ -986,8 +1013,16 @@
                                                                         <Border x:Name="BadgePrevMenu" CornerRadius="4"
                                                                                 Padding="6,1" VerticalAlignment="Center" BorderThickness="1"
                                                                                 HorizontalAlignment="Left">
-                                                                            <TextBlock x:Name="LblPrevMenuBadge" FontSize="9.5"
-                                                                                       TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                                            <Grid ColumnSpacing="3">
+                                                                                <Grid.ColumnDefinitions>
+                                                                                    <ColumnDefinition Width="*" />
+                                                                                    <ColumnDefinition Width="Auto" />
+                                                                                </Grid.ColumnDefinitions>
+                                                                                <TextBlock x:Name="LblPrevMenuBadge" Grid.Column="0" FontSize="9.5"
+                                                                                           TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                                                                                <TextBlock x:Name="LblPrevMenuSize" Grid.Column="1" FontSize="9.5"
+                                                                                           FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="None" VerticalAlignment="Center" />
+                                                                            </Grid>
                                                                         </Border>
                                                                     </local:WrapPanel>
                                                                 </Border>
@@ -1067,8 +1102,16 @@
                                                                                         <Border x:Name="BadgePrevSmCap" CornerRadius="4"
                                                                                                 Padding="5,1" VerticalAlignment="Center" BorderThickness="1"
                                                                                                 HorizontalAlignment="Left">
-                                                                                            <TextBlock x:Name="LblPrevSmCapBadge" FontSize="9.5"
-                                                                                                       TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                                                            <Grid ColumnSpacing="3">
+                                                                                                <Grid.ColumnDefinitions>
+                                                                                                    <ColumnDefinition Width="*" />
+                                                                                                    <ColumnDefinition Width="Auto" />
+                                                                                                </Grid.ColumnDefinitions>
+                                                                                                <TextBlock x:Name="LblPrevSmCapBadge" Grid.Column="0" FontSize="9.5"
+                                                                                                           TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                                                                                                <TextBlock x:Name="LblPrevSmCapSize" Grid.Column="1" FontSize="9.5"
+                                                                                                           FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="None" VerticalAlignment="Center" />
+                                                                                            </Grid>
                                                                                         </Border>
                                                                                     </local:WrapPanel>
                                                                                     <FontIcon Grid.Column="2" Glyph="&#xE8BB;" FontSize="8.5" Opacity="0.65" VerticalAlignment="Center" />
@@ -1121,8 +1164,16 @@
                                                                                     <Border x:Name="BadgePrevSysUi" CornerRadius="4"
                                                                                             Padding="5,1" VerticalAlignment="Center" BorderThickness="1"
                                                                                             HorizontalAlignment="Left">
-                                                                                        <TextBlock x:Name="LblPrevSysUiBadge" FontSize="9.5"
-                                                                                                   TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                                                        <Grid ColumnSpacing="3">
+                                                                                            <Grid.ColumnDefinitions>
+                                                                                                <ColumnDefinition Width="*" />
+                                                                                                <ColumnDefinition Width="Auto" />
+                                                                                            </Grid.ColumnDefinitions>
+                                                                                            <TextBlock x:Name="LblPrevSysUiBadge" Grid.Column="0" FontSize="9.5"
+                                                                                                       TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                                                                                            <TextBlock x:Name="LblPrevSysUiSize" Grid.Column="1" FontSize="9.5"
+                                                                                                       FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="None" VerticalAlignment="Center" />
+                                                                                        </Grid>
                                                                                     </Border>
                                                                                 </local:WrapPanel>
                                                                             </Grid>
@@ -1161,8 +1212,16 @@
                                                                                         <Border x:Name="BadgePrevMsg" CornerRadius="4"
                                                                                                 Padding="5,1" VerticalAlignment="Center" BorderThickness="1"
                                                                                                 HorizontalAlignment="Left">
-                                                                                            <TextBlock x:Name="LblPrevMsgBadge" FontSize="9.5"
-                                                                                                       TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                                                            <Grid ColumnSpacing="3">
+                                                                                                <Grid.ColumnDefinitions>
+                                                                                                    <ColumnDefinition Width="*" />
+                                                                                                    <ColumnDefinition Width="Auto" />
+                                                                                                </Grid.ColumnDefinitions>
+                                                                                                <TextBlock x:Name="LblPrevMsgBadge" Grid.Column="0" FontSize="9.5"
+                                                                                                           TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                                                                                                <TextBlock x:Name="LblPrevMsgSize" Grid.Column="1" FontSize="9.5"
+                                                                                                           FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="None" VerticalAlignment="Center" />
+                                                                                            </Grid>
                                                                                         </Border>
                                                                                     </local:WrapPanel>
                                                                                 </Grid>
@@ -1193,8 +1252,16 @@
                                                                             <Border x:Name="BadgePrevStatus" CornerRadius="4"
                                                                                     Padding="6,1" VerticalAlignment="Center" BorderThickness="1"
                                                                                     HorizontalAlignment="Left">
-                                                                                <TextBlock x:Name="LblPrevStatusBadge" FontSize="9.5"
-                                                                                           TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                                                <Grid ColumnSpacing="3">
+                                                                                    <Grid.ColumnDefinitions>
+                                                                                        <ColumnDefinition Width="*" />
+                                                                                        <ColumnDefinition Width="Auto" />
+                                                                                    </Grid.ColumnDefinitions>
+                                                                                    <TextBlock x:Name="LblPrevStatusBadge" Grid.Column="0" FontSize="9.5"
+                                                                                               TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                                                                                    <TextBlock x:Name="LblPrevStatusSize" Grid.Column="1" FontSize="9.5"
+                                                                                               FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="None" VerticalAlignment="Center" />
+                                                                                </Grid>
                                                                             </Border>
                                                                         </local:WrapPanel>
                                                                         <Border x:Name="MockTooltipPill" CornerRadius="6" Padding="8,4"
@@ -1272,6 +1339,8 @@
                                                                    FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                                         <TextBlock x:Name="LblWinUiSectionDesc" FontSize="12" TextWrapping="Wrap"
                                                                    Foreground="{ThemeResource SaeotMutedText}" />
+                                                        <TextBlock x:Name="LblFootnoteFontSubWinUi" FontSize="11" TextWrapping="Wrap"
+                                                                   Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,0" />
                                                     </StackPanel>
 
                                                     <!-- Populated programmatically with all 7 official Windows UI components (adaptive 1-col -> 2-col on wide screens) -->
@@ -1302,6 +1371,8 @@
                                                                FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                                                     <TextBlock x:Name="LblCommonStyleDesc" FontSize="12" TextWrapping="Wrap"
                                                                Foreground="{ThemeResource SaeotMutedText}" />
+                                                    <TextBlock x:Name="LblFootnoteFontSubCommon" FontSize="11" TextWrapping="Wrap"
+                                                               Foreground="{ThemeResource SaeotMutedText}" Margin="0,2,0,0" />
                                                 </StackPanel>
 
                                         <!-- Adaptive 1-col (standard/narrow) -> 3-col side-by-side (wide >= 1040dp) -->
@@ -1898,6 +1969,8 @@
                                                                 </local:WrapPanel>
                                                                 <TextBlock x:Name="LblMacVsCodeActionFeedback" FontSize="11.5" TextWrapping="Wrap"
                                                                            Visibility="Collapsed" />
+                                                                <TextBlock x:Name="LblFootnoteMacVsCode" FontSize="11" TextWrapping="Wrap"
+                                                                           Foreground="{ThemeResource SaeotMutedText}" />
                                                             </StackPanel>
                                                         </Border>
                                                     </StackPanel>
@@ -1932,6 +2005,8 @@
                                                                 </local:WrapPanel>
                                                                 <TextBlock x:Name="LblMacJetBrainsActionFeedback" FontSize="11.5" TextWrapping="Wrap"
                                                                            Visibility="Collapsed" />
+                                                                <TextBlock x:Name="LblFootnoteMacJetBrains" FontSize="11" TextWrapping="Wrap"
+                                                                           Foreground="{ThemeResource SaeotMutedText}" />
                                                             </StackPanel>
                                                         </Border>
                                                     </StackPanel>
@@ -2008,6 +2083,331 @@
                                     Style="{StaticResource AccentButtonStyle}"
                                     Click="OnMacInputSaveApplyClick" />
                         </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- ================================================================ -->
+                <!-- PAGE 1D: System Settings (Shortcut Arrow & UAC Shield Overlays)  -->
+                <!-- ================================================================ -->
+                <Grid x:Name="PageSystem" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <ScrollViewer x:Name="ScrollSystem" Grid.Row="0"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <Grid x:Name="SystemContainer" Padding="24,16,24,16">
+                            <StackPanel Spacing="14" HorizontalAlignment="Stretch">
+
+                                <!-- Banner Header -->
+                                <Border x:Name="SysIconsBannerCard" CornerRadius="10" Padding="16,12" BorderThickness="1"
+                                        Background="{ThemeResource SaeotBrandSoftBg}"
+                                        BorderBrush="{ThemeResource SaeotBrandSoftBorder}">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock x:Name="LblSysBannerTitle" Text="Windows 셸 아이콘 오버레이 설정"
+                                                   FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotBrandTitle}" />
+                                        <TextBlock x:Name="LblSysBannerDesc" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Adaptive 1-col -> 2-col Shortcut Arrow + UAC Shield Cards on wide screens -->
+                                <Grid x:Name="GridSysOverlayCards" ColumnSpacing="14" RowSpacing="14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition x:Name="ColSysCardsRight" Width="0" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Card 1: Shortcut Arrow Overlay (Shell Icons\29) -->
+                                    <Border x:Name="CardSysShortcut" Grid.Row="0" Grid.Column="0" Style="{StaticResource SaeotCardStyle}">
+                                        <StackPanel Spacing="12">
+                                            <StackPanel Spacing="3">
+                                                <TextBlock x:Name="LblSysShortcutTitle" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="LblSysShortcutDesc" FontSize="12" TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                            </StackPanel>
+
+                                            <!-- Live 4-Size WYSIWYG Preview Strip -->
+                                            <Border CornerRadius="8" Padding="12,10" BorderThickness="1"
+                                                    Background="{ThemeResource SaeotSubtleSurface}"
+                                                    BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock x:Name="LblSysShortcutPrevTitle" FontSize="11.5" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap" Foreground="{ThemeResource SaeotMutedText}" />
+                                                    <local:WrapPanel HorizontalSpacing="14" VerticalSpacing="10">
+                                                        <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                                                            <Border CornerRadius="6" Padding="8" BorderThickness="1"
+                                                                    Background="{ThemeResource SaeotCardBackground}"
+                                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                                    Width="44" Height="44">
+                                                                <Image x:Name="ImgSysPrevShortcut16" Width="20" Height="20"
+                                                                       Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <TextBlock x:Name="LblSysPrevShortcut16" FontSize="11" HorizontalAlignment="Center"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </StackPanel>
+                                                        <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                                                            <Border CornerRadius="6" Padding="6" BorderThickness="1"
+                                                                    Background="{ThemeResource SaeotCardBackground}"
+                                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                                    Width="52" Height="52">
+                                                                <Image x:Name="ImgSysPrevShortcut32" Width="34" Height="34"
+                                                                       Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <TextBlock x:Name="LblSysPrevShortcut32" FontSize="11" HorizontalAlignment="Center"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </StackPanel>
+                                                        <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                                                            <Border CornerRadius="8" Padding="6" BorderThickness="1"
+                                                                    Background="{ThemeResource SaeotCardBackground}"
+                                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                                    Width="64" Height="64">
+                                                                <Image x:Name="ImgSysPrevShortcut48" Width="48" Height="48"
+                                                                       Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <TextBlock x:Name="LblSysPrevShortcut48" FontSize="11" HorizontalAlignment="Center"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </StackPanel>
+                                                        <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                                                            <Border CornerRadius="10" Padding="6" BorderThickness="1"
+                                                                    Background="{ThemeResource SaeotCardBackground}"
+                                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                                    Width="84" Height="84">
+                                                                <Image x:Name="ImgSysPrevShortcut96" Width="68" Height="68"
+                                                                       Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <TextBlock x:Name="LblSysPrevShortcut96" FontSize="11" HorizontalAlignment="Center"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </StackPanel>
+                                                    </local:WrapPanel>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Quick Preset Bar (Apply to All Sizes) -->
+                                            <StackPanel Spacing="6">
+                                                <TextBlock x:Name="LblSysShortcutQuickAll" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{ThemeResource SaeotMutedText}" TextWrapping="Wrap" />
+                                                <local:WrapPanel HorizontalSpacing="6" VerticalSpacing="6">
+                                                    <Button x:Name="BtnSysShortcutAllDefault" Padding="10,4" FontSize="12" Tag="0" Click="OnSysShortcutQuickPresetClick" />
+                                                    <Button x:Name="BtnSysShortcutAllHidden"  Padding="10,4" FontSize="12" Tag="1" Click="OnSysShortcutQuickPresetClick" />
+                                                    <Button x:Name="BtnSysShortcutAllMinimal" Padding="10,4" FontSize="12" Tag="2" Click="OnSysShortcutQuickPresetClick" />
+                                                    <Button x:Name="BtnSysShortcutAllBadge"   Padding="10,4" FontSize="12" Tag="3" Click="OnSysShortcutQuickPresetClick" />
+                                                    <Button x:Name="BtnSysShortcutAllDot"     Padding="10,4" FontSize="12" Tag="4" Click="OnSysShortcutQuickPresetClick" />
+                                                </local:WrapPanel>
+                                            </StackPanel>
+
+                                            <!-- Per-Size Dropdown Controls (4 Major Icon Sizes) -->
+                                            <Grid x:Name="GridSysShortcutSizes" ColumnSpacing="14" RowSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition x:Name="ColSysShortcutRight" Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <StackPanel x:Name="FieldSysShortcut16" Grid.Row="0" Grid.Column="0" Spacing="4">
+                                                    <TextBlock x:Name="LblSysShortcut16" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <ComboBox x:Name="ComboSysShortcut16" HorizontalAlignment="Stretch" Tag="0" SelectionChanged="OnSysShortcutSizeChanged" />
+                                                </StackPanel>
+                                                <StackPanel x:Name="FieldSysShortcut32" Grid.Row="0" Grid.Column="1" Spacing="4">
+                                                    <TextBlock x:Name="LblSysShortcut32" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <ComboBox x:Name="ComboSysShortcut32" HorizontalAlignment="Stretch" Tag="1" SelectionChanged="OnSysShortcutSizeChanged" />
+                                                </StackPanel>
+                                                <StackPanel x:Name="FieldSysShortcut48" Grid.Row="1" Grid.Column="0" Spacing="4">
+                                                    <TextBlock x:Name="LblSysShortcut48" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <ComboBox x:Name="ComboSysShortcut48" HorizontalAlignment="Stretch" Tag="2" SelectionChanged="OnSysShortcutSizeChanged" />
+                                                </StackPanel>
+                                                <StackPanel x:Name="FieldSysShortcut96" Grid.Row="1" Grid.Column="1" Spacing="4">
+                                                    <TextBlock x:Name="LblSysShortcut96" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <ComboBox x:Name="ComboSysShortcut96" HorizontalAlignment="Stretch" Tag="3" SelectionChanged="OnSysShortcutSizeChanged" />
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <!-- Optional Custom .ico Path Picker (auto-shown when any size uses CustomIco) -->
+                                            <StackPanel x:Name="PanelSysShortcutCustomIco" Spacing="5" Visibility="Collapsed">
+                                                <TextBlock x:Name="LblSysShortcutCustomIco" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBox x:Name="TxtSysShortcutCustomIco" Grid.Column="0"
+                                                             TextChanged="OnSysShortcutCustomIcoChanged" />
+                                                    <Button x:Name="BtnSysShortcutBrowseIco" Grid.Column="1" Padding="12,5"
+                                                            Click="OnSysShortcutBrowseIcoClick" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Card 2: UAC Admin Shield Overlay (Shell Icons\77) -->
+                                    <Border x:Name="CardSysShield" Grid.Row="1" Grid.Column="0" Style="{StaticResource SaeotCardStyle}">
+                                        <StackPanel Spacing="12">
+                                            <StackPanel Spacing="3">
+                                                <TextBlock x:Name="LblSysShieldTitle" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="LblSysShieldDesc" FontSize="12" TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                            </StackPanel>
+
+                                            <!-- Live 4-Size WYSIWYG Preview Strip -->
+                                            <Border CornerRadius="8" Padding="12,10" BorderThickness="1"
+                                                    Background="{ThemeResource SaeotSubtleSurface}"
+                                                    BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                <StackPanel Spacing="8">
+                                                    <TextBlock x:Name="LblSysShieldPrevTitle" FontSize="11.5" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap" Foreground="{ThemeResource SaeotMutedText}" />
+                                                    <local:WrapPanel HorizontalSpacing="14" VerticalSpacing="10">
+                                                        <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                                                            <Border CornerRadius="6" Padding="8" BorderThickness="1"
+                                                                    Background="{ThemeResource SaeotCardBackground}"
+                                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                                    Width="44" Height="44">
+                                                                <Image x:Name="ImgSysPrevShield16" Width="20" Height="20"
+                                                                       Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <TextBlock x:Name="LblSysPrevShield16" FontSize="11" HorizontalAlignment="Center"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </StackPanel>
+                                                        <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                                                            <Border CornerRadius="6" Padding="6" BorderThickness="1"
+                                                                    Background="{ThemeResource SaeotCardBackground}"
+                                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                                    Width="52" Height="52">
+                                                                <Image x:Name="ImgSysPrevShield32" Width="34" Height="34"
+                                                                       Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <TextBlock x:Name="LblSysPrevShield32" FontSize="11" HorizontalAlignment="Center"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </StackPanel>
+                                                        <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                                                            <Border CornerRadius="8" Padding="6" BorderThickness="1"
+                                                                    Background="{ThemeResource SaeotCardBackground}"
+                                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                                    Width="64" Height="64">
+                                                                <Image x:Name="ImgSysPrevShield48" Width="48" Height="48"
+                                                                       Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <TextBlock x:Name="LblSysPrevShield48" FontSize="11" HorizontalAlignment="Center"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </StackPanel>
+                                                        <StackPanel Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                                                            <Border CornerRadius="10" Padding="6" BorderThickness="1"
+                                                                    Background="{ThemeResource SaeotCardBackground}"
+                                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                                    Width="84" Height="84">
+                                                                <Image x:Name="ImgSysPrevShield96" Width="68" Height="68"
+                                                                       Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <TextBlock x:Name="LblSysPrevShield96" FontSize="11" HorizontalAlignment="Center"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </StackPanel>
+                                                    </local:WrapPanel>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Quick Preset Bar (Apply to All Sizes) -->
+                                            <StackPanel Spacing="6">
+                                                <TextBlock x:Name="LblSysShieldQuickAll" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{ThemeResource SaeotMutedText}" TextWrapping="Wrap" />
+                                                <local:WrapPanel HorizontalSpacing="6" VerticalSpacing="6">
+                                                    <Button x:Name="BtnSysShieldAllDefault" Padding="10,4" FontSize="12" Tag="0" Click="OnSysShieldQuickPresetClick" />
+                                                    <Button x:Name="BtnSysShieldAllHidden"  Padding="10,4" FontSize="12" Tag="1" Click="OnSysShieldQuickPresetClick" />
+                                                    <Button x:Name="BtnSysShieldAllMinimal" Padding="10,4" FontSize="12" Tag="2" Click="OnSysShieldQuickPresetClick" />
+                                                    <Button x:Name="BtnSysShieldAllBadge"   Padding="10,4" FontSize="12" Tag="3" Click="OnSysShieldQuickPresetClick" />
+                                                    <Button x:Name="BtnSysShieldAllDot"     Padding="10,4" FontSize="12" Tag="4" Click="OnSysShieldQuickPresetClick" />
+                                                </local:WrapPanel>
+                                            </StackPanel>
+
+                                            <!-- Per-Size Dropdown Controls (4 Major Icon Sizes) -->
+                                            <Grid x:Name="GridSysShieldSizes" ColumnSpacing="14" RowSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition x:Name="ColSysShieldRight" Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <StackPanel x:Name="FieldSysShield16" Grid.Row="0" Grid.Column="0" Spacing="4">
+                                                    <TextBlock x:Name="LblSysShield16" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <ComboBox x:Name="ComboSysShield16" HorizontalAlignment="Stretch" Tag="0" SelectionChanged="OnSysShieldSizeChanged" />
+                                                </StackPanel>
+                                                <StackPanel x:Name="FieldSysShield32" Grid.Row="0" Grid.Column="1" Spacing="4">
+                                                    <TextBlock x:Name="LblSysShield32" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <ComboBox x:Name="ComboSysShield32" HorizontalAlignment="Stretch" Tag="1" SelectionChanged="OnSysShieldSizeChanged" />
+                                                </StackPanel>
+                                                <StackPanel x:Name="FieldSysShield48" Grid.Row="1" Grid.Column="0" Spacing="4">
+                                                    <TextBlock x:Name="LblSysShield48" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <ComboBox x:Name="ComboSysShield48" HorizontalAlignment="Stretch" Tag="2" SelectionChanged="OnSysShieldSizeChanged" />
+                                                </StackPanel>
+                                                <StackPanel x:Name="FieldSysShield96" Grid.Row="1" Grid.Column="1" Spacing="4">
+                                                    <TextBlock x:Name="LblSysShield96" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <ComboBox x:Name="ComboSysShield96" HorizontalAlignment="Stretch" Tag="3" SelectionChanged="OnSysShieldSizeChanged" />
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <!-- Optional Custom .ico Path Picker -->
+                                            <StackPanel x:Name="PanelSysShieldCustomIco" Spacing="5" Visibility="Collapsed">
+                                                <TextBlock x:Name="LblSysShieldCustomIco" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBox x:Name="TxtSysShieldCustomIco" Grid.Column="0"
+                                                             TextChanged="OnSysShieldCustomIcoChanged" />
+                                                    <Button x:Name="BtnSysShieldBrowseIco" Grid.Column="1" Padding="12,5"
+                                                            Click="OnSysShieldBrowseIcoClick" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <!-- Explicit Footnote Banner (Explorer Restart / Re-login) -->
+                                <Border x:Name="SysIconsFootnoteBanner" CornerRadius="10" Padding="14,10" BorderThickness="1">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon x:Name="IconSysIconsFootnote" Grid.Column="0" Glyph="&#xE946;" FontSize="14"
+                                                  VerticalAlignment="Top" Margin="0,2,0,0" />
+                                        <TextBlock x:Name="LblSysIconsFootnote" Grid.Column="1" FontSize="12" TextWrapping="Wrap" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </ScrollViewer>
+
+                    <!-- Sticky Bottom Action Bar for System Settings -->
+                    <Border x:Name="SysBottomBar" Grid.Row="1" Padding="24,12" BorderThickness="0,1,0,0"
+                            BorderBrush="{ThemeResource SaeotCardBorder}"
+                            Background="{ThemeResource SaeotCardBackground}">
+                        <StackPanel Spacing="8" HorizontalAlignment="Stretch">
+                            <local:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                <Button x:Name="BtnSysApplyRestartExp" Padding="14,7"
+                                        Style="{StaticResource AccentButtonStyle}"
+                                        Click="OnSysApplyRestartExpClick" />
+                                <Button x:Name="BtnSysSaveApply" Padding="14,7"
+                                        Click="OnSysSaveApplyClick" />
+                                <Button x:Name="BtnSysResetDefault" Padding="14,7"
+                                        Click="OnSysResetDefaultClick" />
+                            </local:WrapPanel>
+                            <TextBlock x:Name="LblSysSaveStatus" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{ThemeResource SaeotMutedText}" />
+                        </StackPanel>
                     </Border>
                 </Grid>
 
@@ -2376,7 +2776,11 @@
                                         <ComboBox x:Name="ComboTheme" HorizontalAlignment="Stretch" SelectionChanged="OnThemeChanged" />
                                     </StackPanel>
                                 </Grid>
-                                <ToggleSwitch x:Name="ToggleApplyToTray" Toggled="OnApplyToTrayToggled" />
+                                <StackPanel Spacing="2">
+                                    <ToggleSwitch x:Name="ToggleApplyToTray" Toggled="OnApplyToTrayToggled" />
+                                    <TextBlock x:Name="LblFootnoteApplyToTray" FontSize="11" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource SaeotMutedText}" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 

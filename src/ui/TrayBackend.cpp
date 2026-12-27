@@ -1078,6 +1078,8 @@ bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUi
     ++g_be.fontSubRevision;
     LoadMacInputSettings(g_be.macInputSettings);
     ++g_be.macInputRevision;
+    LoadSystemIconSettings(g_be.systemIconSettings);
+    ++g_be.systemIconRevision;
     g_be.langList = i18n::GetAvailableLanguages();
     i18n::SetLanguage(g_be.generalSettings.language);
     RegisterProductNotificationIdentity(true);
@@ -1993,6 +1995,52 @@ bool ActionToggleMacInputSubword() {
     MacInputSettings next = g_be.macInputSettings;
     next.subwordNavEnabled = !next.subwordNavEnabled;
     return ActionSaveMacInput(next, true);
+}
+
+void ReloadSystemIconsFromDisk(bool notifyUi) {
+    SystemIconSettings disk{};
+    LoadSystemIconSettings(disk);
+    if (!(disk == g_be.systemIconSettings)) {
+        g_be.systemIconSettings = std::move(disk);
+        ++g_be.systemIconRevision;
+        if (notifyUi && g_be.callbacks.onStateChanged) {
+            g_be.callbacks.onStateChanged();
+        }
+    }
+}
+
+ShellIconApplyResult ActionSaveSystemIcons(const SystemIconSettings& settings, bool restartExplorer, bool showBalloon) {
+    ShellIconApplyResult res{};
+    ScopedBackendActionGuard guard(110, 350, true);
+    if (!guard.IsEntered()) return res;
+
+    if (!SaveSystemIconSettings(settings)) {
+        res.icoWriteFailed = true;
+        res.errorDetail = L"Failed to save system_settings.ini";
+        return res;
+    }
+    g_be.systemIconSettings = settings;
+    ++g_be.systemIconRevision;
+
+    res = ApplySystemIconSettings(settings);
+    if (!res.needsAdmin && !res.icoWriteFailed && restartExplorer) {
+        bool purged = false;
+        res.explorerRestarted = RefreshShellIconCache(/*restartExplorer=*/true, &purged);
+        res.iconCachePurged   = purged;
+    }
+    if (showBalloon && !res.needsAdmin && !res.icoWriteFailed) {
+        ShowTrayBalloon(
+            i18n::Tr("balloon.sysicons_saved.title"),
+            i18n::Tr(res.explorerRestarted ? "balloon.sysicons_saved.msg_restarted" : "balloon.sysicons_saved.msg"),
+            NIIF_INFO);
+    }
+    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
+    return res;
+}
+
+ShellIconApplyResult ActionResetSystemIcons(bool restartExplorer, bool showBalloon) {
+    SystemIconSettings defaults{};
+    return ActionSaveSystemIcons(defaults, restartExplorer, showBalloon);
 }
 
 void ActionChangeLanguage(const std::wstring& langCode) {

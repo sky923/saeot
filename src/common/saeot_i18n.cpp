@@ -919,6 +919,62 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.gen.dev.btn_website"]  = L"공식 홈페이지 열기";
     m["gui.gen.dev.btn_issues"]   = L"이슈 · 버그 제보";
     m["gui.gen.dev.btn_copy"]     = L"개발 정보 복사";
+
+    // Explicit Option Footnotes (Instant Apply vs. App/Explorer Restart vs. Re-login/Reboot)
+    m["gui.footnote.chromium_boost"]   = L"※ 변경 사항은 크로미움 계열 브라우저(Chrome·Edge 등)를 재시작하면 적용됩니다.";
+    m["gui.footnote.auto_gdi_scaling"] = L"※ 새로 실행되는 레거시 앱·대화상자부터 즉시 적용됩니다 (이미 열린 앱은 재시작 필요).";
+    m["gui.footnote.fontsub.rules"]    = L"※ 후킹된 앱은 즉시 또는 앱 재시작 후 반영됩니다. 레거시 OS 시스템 폰트(FontSubstitutes)가 변경된 경우에만 시스템 재부팅이 필요합니다.";
+    m["gui.footnote.fontsub.winui"]    = L"※ 폰트 크기는 즉시 반영됩니다(일부 Windows 셸 UI는 탐색기 재시작 또는 재로그인 필요 · Firefox 탭/타이틀바 크기 지원 · Chrome 탭바는 Chromium 12px 고정 정책). 레거시 OS 대화상자 폰트 교체(FontSubstitutes)는 시스템 재부팅 후 완전히 반영됩니다.";
+    m["gui.footnote.fontsub.common"]   = L"※ 실행 중인 앱은 즉시 또는 앱 재시작 후 적용됩니다. 시스템 기본 Sans-serif(Segoe UI 등)가 레거시 FontSubstitutes에 연동된 경우 완전 적용을 위해 재부팅이 필요할 수 있습니다.";
+    m["gui.footnote.mac.ide_restart"]  = L"※ 키맵 등록·변경 후 해당 IDE를 재시작해야 반영됩니다.";
+    m["gui.footnote.apply_to_tray"]    = L"※ 변경 즉시 새옷 설정 창에 반영됩니다 (재시작·재부팅 불필요).";
+    m["gui.fontsub.saved_metrics_instant"] = L"✓ 저장 및 즉시 적용됨 (WindowMetrics 갱신 완료 · 일부 셸 UI는 탐색기 재시작 또는 재로그인 시 반영)";
+
+    // System Settings Tab (Shortcut Arrow & UAC Admin Shield Overlays per Major Icon Size)
+    m["gui.nav.system"]                  = L"시스템 설정";
+    m["gui.sys.banner.title"]            = L"Windows 셸 아이콘 오버레이 설정";
+    m["gui.sys.banner.desc"]             = L"바로가기 화살표와 관리자 권한 방패 아이콘을 숨기거나 아이콘 디자인을 해치지 않는 미니멀 디자인으로 주요 아이콘 크기별 교체합니다.";
+    m["gui.sys.shortcut.title"]          = L"바로가기 화살표 오버레이 (좌측 하단 · Shell Icons\\29)";
+    m["gui.sys.shortcut.desc"]           = L".lnk 바로가기 아이콘 좌측 하단의 큰 화살표 상자를 주요 아이콘 크기별로 숨기거나 아이콘을 가리지 않는 미니멀 오버레이로 교체합니다.";
+    m["gui.sys.shield.title"]            = L"관리자 권한 방패 오버레이 (우측 하단 · Shell Icons\\77)";
+    m["gui.sys.shield.desc"]             = L"관리자 권한 실행 파일·바로가기 우측 하단의 커다란 UAC 방패 아이콘을 주요 아이콘 크기별로 숨기거나 간결한 오버레이로 교체합니다.";
+    m["gui.sys.quick_all"]               = L"모든 크기에 일괄 적용:";
+    m["gui.sys.preview.title"]           = L"주요 아이콘 크기별 실시간 미리보기 (실제 생성되는 다중 해상도 .ico와 동일)";
+    m["gui.sys.size.16"]                 = L"소형 (16~24 px)";
+    m["gui.sys.size.32"]                 = L"보통 (32~40 px)";
+    m["gui.sys.size.48"]                 = L"큰 아이콘 (48~64 px)";
+    m["gui.sys.size.96"]                 = L"아주 큰 아이콘 (96~256 px)";
+    m["gui.sys.size.16_short"]           = L"16 px";
+    m["gui.sys.size.32_short"]           = L"32 px";
+    m["gui.sys.size.48_short"]           = L"48 px";
+    m["gui.sys.size.96_short"]           = L"96 px+";
+    m["gui.sys.style.default"]           = L"Windows 기본";
+    m["gui.sys.style.hidden"]            = L"숨기기 (표시 안함)";
+    m["gui.sys.style.shortcut.minimal"]  = L"미니멀 모서리 화살표";
+    m["gui.sys.style.shortcut.badge"]    = L"미니멀 글래스 배지";
+    m["gui.sys.style.shortcut.dot"]      = L"초미니멀 코너 도트";
+    m["gui.sys.style.shield.minimal"]    = L"미니 모노크롬 방패";
+    m["gui.sys.style.shield.badge"]      = L"미니 글래스 컬러 방패";
+    m["gui.sys.style.shield.dot"]        = L"초미니멀 권한 도트";
+    m["gui.sys.style.custom"]            = L"사용자 지정 .ico 파일";
+    m["gui.sys.custom_ico.lbl"]          = L"사용자 지정 .ico 경로:";
+    m["gui.sys.custom_ico.placeholder"]  = L"예: C:\\Icons\\my_overlay.ico (비어 있으면 Windows 기본 사용)";
+    m["gui.sys.custom_ico.browse"]       = L"찾아보기...";
+    m["gui.sys.footnote"]                = L"※ [적용 및 탐색기 다시 시작]을 누르면 재부팅 없이 2초 내 즉시 반영됩니다. 탐색기를 다시 시작하지 않을 경우 재로그인 또는 시스템 재부팅 후 적용됩니다. 모든 크기를 'Windows 기본'으로 되돌리면 원본 레지스트리가 깨끗하게 복원됩니다.";
+    m["gui.sys.btn.save_apply"]          = L"저장 및 적용";
+    m["gui.sys.btn.apply_restart_exp"]   = L"적용 및 탐색기 다시 시작 (즉시 반영)";
+    m["gui.sys.btn.reset_default"]       = L"Windows 기본으로 복원";
+    m["gui.sys.status.clean"]            = L"저장된 설정과 일치합니다.";
+    m["gui.sys.status.dirty"]            = L"저장되지 않은 변경 사항이 있습니다 — 적용 버튼을 눌러 반영하세요.";
+    m["gui.sys.status.applied"]          = L"✓ 적용 완료 — 탐색기를 다시 시작하거나 재로그인하면 아이콘이 갱신됩니다.";
+    m["gui.sys.status.applied_restarted"]= L"✓ 적용 및 탐색기 아이콘 캐시 새로고침 완료 (재부팅 없이 즉시 반영됨)";
+    m["gui.sys.status.reset"]            = L"✓ Windows 순정 아이콘 오버레이로 복원했습니다.";
+    m["gui.sys.status.need_admin"]       = L"⚠ HKLM Shell Icons 변경에는 관리자 권한이 필요합니다.";
+    m["gui.sys.status.failed"]           = L"✗ 아이콘 파일 생성 또는 적용에 실패했습니다.";
+    m["gui.sys.status.restarting"]       = L"탐색기 아이콘 캐시를 정리하고 탐색기를 다시 시작하는 중...";
+    m["balloon.sysicons_saved.title"]    = L"새옷 (saeot) — 시스템 아이콘";
+    m["balloon.sysicons_saved.msg"]      = L"바로가기 화살표·관리자 방패 아이콘 설정을 적용했습니다.";
+    m["balloon.sysicons_saved.msg_restarted"] = L"아이콘 캐시를 정리하고 탐색기를 다시 시작해 즉시 반영했습니다.";
 }
 
 void PopulateBuiltInEnglish(StringMap& m) {
@@ -1767,6 +1823,62 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.gen.dev.btn_website"]  = L"Open Official Site";
     m["gui.gen.dev.btn_issues"]   = L"Report an Issue";
     m["gui.gen.dev.btn_copy"]     = L"Copy Dev Info";
+
+    // Explicit Option Footnotes (Instant Apply vs. App/Explorer Restart vs. Re-login/Reboot)
+    m["gui.footnote.chromium_boost"]   = L"※ Restart Chromium-based browsers (Chrome, Edge, etc.) for changes to take effect.";
+    m["gui.footnote.auto_gdi_scaling"] = L"※ Applies immediately to newly launched legacy apps/dialogs (restart already-open apps).";
+    m["gui.footnote.fontsub.rules"]    = L"※ Hooked apps update immediately or on app restart. A system reboot is only required when legacy OS FontSubstitutes entries change.";
+    m["gui.footnote.fontsub.winui"]    = L"※ Font sizes apply immediately (some Windows shell UI needs Explorer restart or sign-out/in; Firefox tab/titlebar sizing supported; Chrome's CR2023 tab bar fixes 12px). Legacy OS dialog font face changes (FontSubstitutes) require a reboot.";
+    m["gui.footnote.fontsub.common"]   = L"※ Applies immediately or after restarting running apps. If default system Sans-serif maps into legacy FontSubstitutes, a reboot may be needed for unhooked OS dialogs.";
+    m["gui.footnote.mac.ide_restart"]  = L"※ Restart the IDE after registering or updating the keymap bridge.";
+    m["gui.footnote.apply_to_tray"]    = L"※ Takes effect immediately on the saeot Settings window (no restart or reboot needed).";
+    m["gui.fontsub.saved_metrics_instant"] = L"✓ Saved & applied immediately (WindowMetrics updated · some shell UI updates on Explorer restart or re-login)";
+
+    // System Settings Tab (Shortcut Arrow & UAC Admin Shield Overlays per Major Icon Size)
+    m["gui.nav.system"]                  = L"System Settings";
+    m["gui.sys.banner.title"]            = L"Windows Shell Icon Overlay Settings";
+    m["gui.sys.banner.desc"]             = L"Hide the shortcut arrow and UAC admin shield overlays or replace them per major icon size with sleek minimal designs that preserve app icon artwork.";
+    m["gui.sys.shortcut.title"]          = L"Shortcut Arrow Overlay (Bottom-Left · Shell Icons\\29)";
+    m["gui.sys.shortcut.desc"]           = L"Hide or replace the large bottom-left arrow box on .lnk shortcuts independently for each major Windows icon size.";
+    m["gui.sys.shield.title"]            = L"UAC Admin Shield Overlay (Bottom-Right · Shell Icons\\77)";
+    m["gui.sys.shield.desc"]             = L"Hide or replace the oversized bottom-right UAC shield on elevated apps and shortcuts independently for each major icon size.";
+    m["gui.sys.quick_all"]               = L"Apply to all sizes:";
+    m["gui.sys.preview.title"]           = L"Live Per-Size Preview (Exact 1:1 Match With Generated Multi-Res .ico)";
+    m["gui.sys.size.16"]                 = L"Small (16–24 px)";
+    m["gui.sys.size.32"]                 = L"Medium (32–40 px)";
+    m["gui.sys.size.48"]                 = L"Large (48–64 px)";
+    m["gui.sys.size.96"]                 = L"Extra Large (96–256 px)";
+    m["gui.sys.size.16_short"]           = L"16 px";
+    m["gui.sys.size.32_short"]           = L"32 px";
+    m["gui.sys.size.48_short"]           = L"48 px";
+    m["gui.sys.size.96_short"]           = L"96 px+";
+    m["gui.sys.style.default"]           = L"Windows Default";
+    m["gui.sys.style.hidden"]            = L"Hidden (None)";
+    m["gui.sys.style.shortcut.minimal"]  = L"Minimal Corner Arrow";
+    m["gui.sys.style.shortcut.badge"]    = L"Minimal Frosted Badge";
+    m["gui.sys.style.shortcut.dot"]      = L"Ultra-Minimal Corner Dot";
+    m["gui.sys.style.shield.minimal"]    = L"Mini Monochrome Shield";
+    m["gui.sys.style.shield.badge"]      = L"Mini Fluent Color Shield";
+    m["gui.sys.style.shield.dot"]        = L"Ultra-Minimal Elevation Dot";
+    m["gui.sys.style.custom"]            = L"Custom .ico File";
+    m["gui.sys.custom_ico.lbl"]          = L"Custom .ico Path:";
+    m["gui.sys.custom_ico.placeholder"]  = L"e.g. C:\\Icons\\my_overlay.ico (falls back to Windows Default if empty)";
+    m["gui.sys.custom_ico.browse"]       = L"Browse...";
+    m["gui.sys.footnote"]                = L"※ Click [Apply & Restart Explorer] to apply in ~2 seconds without rebooting. Without restarting Explorer, changes appear after sign-out/in or reboot. Setting all sizes to 'Windows Default' cleanly restores original registry state.";
+    m["gui.sys.btn.save_apply"]          = L"Save & Apply";
+    m["gui.sys.btn.apply_restart_exp"]   = L"Apply & Restart Explorer (Instant)";
+    m["gui.sys.btn.reset_default"]       = L"Restore Windows Default";
+    m["gui.sys.status.clean"]            = L"Matches saved settings.";
+    m["gui.sys.status.dirty"]            = L"Unsaved changes — click Apply below to save.";
+    m["gui.sys.status.applied"]          = L"✓ Applied — restart Explorer or sign out/in to refresh desktop & folder icons.";
+    m["gui.sys.status.applied_restarted"]= L"✓ Applied & refreshed Explorer icon cache (active immediately without reboot)";
+    m["gui.sys.status.reset"]            = L"✓ Restored stock Windows shell icon overlays.";
+    m["gui.sys.status.need_admin"]       = L"⚠ Administrator privileges are required to update HKLM Shell Icons.";
+    m["gui.sys.status.failed"]           = L"✗ Failed to generate or apply overlay .ico files.";
+    m["gui.sys.status.restarting"]       = L"Purging icon cache and restarting Explorer cleanly...";
+    m["balloon.sysicons_saved.title"]    = L"saeot — System Icons";
+    m["balloon.sysicons_saved.msg"]      = L"Applied Shortcut Arrow & UAC Shield overlay settings.";
+    m["balloon.sysicons_saved.msg_restarted"] = L"Purged icon cache and restarted Explorer — changes are now active.";
 }
 
 bool LoadLanguageFileLocked(const std::wstring& filePath) {

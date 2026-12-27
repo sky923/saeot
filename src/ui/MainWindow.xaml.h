@@ -165,6 +165,30 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnMacInputSaveApplyClick(winrt::Windows::Foundation::IInspectable const&,
                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
+    // System Settings Page events (Shortcut Arrow & UAC Admin Shield Overlays)
+    void OnSysShortcutQuickPresetClick(winrt::Windows::Foundation::IInspectable const&,
+                                       winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSysShortcutSizeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnSysShortcutCustomIcoChanged(winrt::Windows::Foundation::IInspectable const&,
+                                       winrt::Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
+    void OnSysShortcutBrowseIcoClick(winrt::Windows::Foundation::IInspectable const&,
+                                     winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSysShieldQuickPresetClick(winrt::Windows::Foundation::IInspectable const&,
+                                     winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSysShieldSizeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnSysShieldCustomIcoChanged(winrt::Windows::Foundation::IInspectable const&,
+                                     winrt::Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
+    void OnSysShieldBrowseIcoClick(winrt::Windows::Foundation::IInspectable const&,
+                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSysSaveApplyClick(winrt::Windows::Foundation::IInspectable const&,
+                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSysApplyRestartExpClick(winrt::Windows::Foundation::IInspectable const&,
+                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSysResetDefaultClick(winrt::Windows::Foundation::IInspectable const&,
+                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+
     // EBDT Page events
     void OnEbdtRebuildClick(winrt::Windows::Foundation::IInspectable const&,
                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -515,6 +539,19 @@ private:
     bool     m_macIsKr103106       = false;
     int      m_macSandboxAnchor    = -1;
     std::vector<MacShortcutTileUi> m_macShortcutTiles;
+
+    // System Settings page helpers & state (Shell Icon Overlays)
+    void PopulateSystemIconCombos();
+    void SyncSystemIconsFromBackend(bool forceResetDraft);
+    void RefreshSystemIconPreviews();
+    void UpdateSystemIconsStatusLine(const std::wstring& customMsg = {});
+    void ExecuteSystemIconsApply(bool restartExplorer, bool resetToDefault);
+    std::wstring BrowseForIcoFilePath();
+
+    saeot::SystemIconSettings m_sysIconsDraft{};
+    uint64_t m_sysIconsSyncedRev = 0;
+    bool     m_sysIconsDirty     = false;
+    bool     m_sysIconsBusy      = false;
 };
 
 } // namespace winrt::SaeotWinUI::implementation

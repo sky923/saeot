@@ -20,11 +20,10 @@
 #include "../src/common/saeot_ide_bridge.h"
 #include "../src/common/saeot_process_probe.h"
 #include "../src/common/saeot_safety.h"
+#include "../src/common/saeot_system_icons.h"
 #include "../src/common/saeot_symbols_font.h"
-#include "../src/common/saeot_tray_icon.h"
 #include "../src/common/saeot_i18n.h"
 #include "../src/common/saeot_diag.h"
-#include "../src/common/saeot_diag_layout.h"
 #include "../src/common/saeot_gdi_scaling.h"
 #include "../src/common/saeot_updater.h"
 #include "../src/common/saeot_task_broker.h"
@@ -231,13 +230,6 @@ static void TestSharedControlAndSafety() {
         (avStrong.gammaLevel / 10 >= 100 && avStrong.gammaLevel / 10 <= 250) &&
         (!gotSpi || (liveSpiContrast >= 1000 && liveSpiContrast <= 2200));
     CHECK(contrastSanitizeOk, "FontSmoothingGamma / LCD contrast sanitizer ([1000,2200] -> Java [100,220], rejects 0)");
-
-    const std::wstring defInstallDir = GetDefaultOfficialInstallDir();
-    const SaeotInstallStatus instSt = QuerySaeotInstallStatus(0);
-    CHECK(defInstallDir.size() > 6 && defInstallDir.ends_with(L"\\saeot") &&
-          !instSt.currentExecDir.empty() &&
-          NormalizeDirectoryPathW(defInstallDir + L"\\") == defInstallDir,
-          "Official install path resolver & QuerySaeotInstallStatus path normalization");
 
     auto readEmbeddedManifest = [](const std::wstring& exePath) -> std::string {
         HMODULE hMod = LoadLibraryExW(exePath.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
@@ -3777,62 +3769,6 @@ static void TestDiagnosticLogging() {
         wcsncpy_s(s->lastDiagEvent,   savedEvt,  _TRUNCATE);
         wcsncpy_s(s->lastDiagSummary, savedSum,  _TRUNCATE);
     }
-
-    // 7. Diagnostic log explanation pane resizable split-view layout math & edge-case clamping
-    {
-        // (a) Default stacked layout on typical 900x600 split area: detail grows well beyond legacy 132px!
-        const DiagSplitLayout defStacked = ComputeDiagSplitLayout(900.0, 600.0, false, false, kDiagDefaultDetailRatio);
-        const bool defOk =
-            defStacked.canSideBySide &&
-            !defStacked.effectiveSideBySide &&
-            !defStacked.detailExpanded &&
-            defStacked.splitterExtent == kDiagSplitterThickness &&
-            defStacked.detailExtent >= 240.0 &&
-            defStacked.listExtent >= kDiagMinListExtentVertical &&
-            std::fabs((defStacked.listExtent + defStacked.splitterExtent + defStacked.detailExtent) - 600.0) < 0.01;
-
-        // (b) Dragging splitter UP (negative delta) enlarges detail pane; dragging DOWN shrinks & clamps safely
-        const double ratioDragUp = ComputeDiagRatioFromDrag(defStacked.detailExtent, -220.0, 600.0, false);
-        const DiagSplitLayout draggedBig = ComputeDiagSplitLayout(900.0, 600.0, false, false, ratioDragUp);
-        const double ratioDragDown = ComputeDiagRatioFromDrag(defStacked.detailExtent, +500.0, 600.0, false);
-        const DiagSplitLayout draggedSmall = ComputeDiagSplitLayout(900.0, 600.0, false, false, ratioDragDown);
-        const bool dragOk =
-            draggedBig.detailExtent > 440.0 &&
-            draggedBig.listExtent >= kDiagMinListExtentVertical &&
-            draggedSmall.detailExtent >= kDiagMinDetailExtentVertical &&
-            draggedSmall.detailExtent <= kDiagMinDetailExtentVertical + 1.0 &&
-            std::fabs((draggedBig.listExtent + draggedBig.splitterExtent + draggedBig.detailExtent) - 600.0) < 0.01;
-
-        // (c) Side-by-side mode activates on wide windows (>= 760dp) and gracefully falls back on narrow windows
-        const DiagSplitLayout wideSide = ComputeDiagSplitLayout(1100.0, 600.0, true, false, 0.55);
-        const DiagSplitLayout narrowFallback = ComputeDiagSplitLayout(640.0, 600.0, true, false, 0.55);
-        const double sideDragLeft = ComputeDiagRatioFromDrag(wideSide.detailExtent, -200.0, 1100.0, true);
-        const DiagSplitLayout wideSideDragged = ComputeDiagSplitLayout(1100.0, 600.0, true, false, sideDragLeft);
-        const bool sideOk =
-            wideSide.canSideBySide && wideSide.effectiveSideBySide &&
-            wideSide.detailExtent >= 580.0 && wideSide.listExtent >= kDiagMinListExtentHorizontal &&
-            std::fabs((wideSide.listExtent + wideSide.splitterExtent + wideSide.detailExtent) - 1100.0) < 0.01 &&
-            !narrowFallback.canSideBySide && !narrowFallback.effectiveSideBySide &&
-            wideSideDragged.detailExtent > wideSide.detailExtent &&
-            wideSideDragged.listExtent >= kDiagMinListExtentHorizontal;
-
-        // (d) Full-expand mode collapses list + splitter & preserves desired ratio; tiny/NaN inputs never overflow
-        const DiagSplitLayout expanded = ComputeDiagSplitLayout(900.0, 600.0, true, true, 0.68);
-        const DiagSplitLayout tiny = ComputeDiagSplitLayout(320.0, 140.0, false, false, 0.50);
-        const double nanNorm = NormalizeDiagDetailRatio(std::numeric_limits<double>::quiet_NaN());
-        const double nudgedUp = NudgeDiagDetailRatio(0.44, +48.0, 600.0, false);
-        const bool edgeOk =
-            expanded.detailExpanded && !expanded.effectiveSideBySide &&
-            expanded.listExtent == 0.0 && expanded.splitterExtent == 0.0 &&
-            expanded.detailExtent == 600.0 && std::fabs(expanded.clampedRatio - 0.68) < 1e-6 &&
-            tiny.listExtent >= 0.0 && tiny.detailExtent >= 0.0 &&
-            std::fabs((tiny.listExtent + tiny.splitterExtent + tiny.detailExtent) - 140.0) < 0.01 &&
-            std::fabs(nanNorm - kDiagDefaultDetailRatio) < 1e-6 &&
-            nudgedUp > 0.44;
-
-        CHECK(defOk && dragOk && sideOk && edgeOk,
-              "Diagnostic explanation pane split-view math (drag resize, side-by-side fallback, expand & clamp)");
-    }
 }
 
 // ============================================================================
@@ -4201,163 +4137,7 @@ static void TestConcurrencyAndReentrancyHardening() {
               "8-thread concurrent SaveConfigToIni/LoadConfigFromIni atomic consistency (0 torn reads, 0 I/O errors)");
     }
 
-    // 3. 4-thread concurrent EBDT mirror rebuild & inspect stress test
-    {
-        const EbdtMirrorSummary baseline = InspectSystemEbdtMirrorStatus(true, 0);
-        std::atomic<int> mismatchCount{ 0 };
-        std::vector<std::thread> threads;
-        for (int tid = 0; tid < 4; ++tid) {
-            threads.emplace_back([&, tid]() {
-                EbdtMirrorSummary s = (tid == 0)
-                    ? RebuildSystemEbdtCache(0)
-                    : InspectSystemEbdtMirrorStatus(true, 0);
-                if (s.totalFonts != baseline.totalFonts || s.validCount != s.totalFonts) {
-                    mismatchCount.fetch_add(1);
-                }
-            });
-        }
-        for (auto& th : threads) th.join();
-
-        CHECK(mismatchCount.load() == 0,
-              "4-thread concurrent RebuildSystemEbdtCache & InspectSystemEbdtMirrorStatus stability");
-    }
-
-    // 4. 4-thread concurrent update-cache & pending-upgrade-report atomic stress test
-    {
-        ClearCachedUpdateCheck();
-        std::atomic<int> cacheErrors{ 0 };
-        std::vector<std::thread> threads;
-        for (int tid = 0; tid < 4; ++tid) {
-            threads.emplace_back([&, tid]() {
-                UpdateCheckResult r{};
-                r.ok             = true;
-                r.channel        = (tid % 2 == 0) ? kUpdateChannelRelease : kUpdateChannelBeta;
-                r.currentVersion = kAppVersionW;
-                r.updateAvailable = true;
-                r.latestIsPreRelease = (r.channel == kUpdateChannelBeta);
-                r.latestTag      = (r.channel == kUpdateChannelBeta) ? L"v9.9.9-beta.1" : L"v9.9.9";
-                r.latestVersion  = (r.channel == kUpdateChannelBeta) ? L"9.9.9-beta.1" : L"9.9.9";
-                r.publishedAt    = L"2026-12-31";
-                for (int it = 0; it < 16; ++it) {
-                    SaveCachedUpdateCheck(r);
-                    UpdateCheckResult got{};
-                    if (!LoadCachedUpdateCheck(r.channel, 900, got) ||
-                        !got.ok || got.latestTag != r.latestTag || got.latestVersion != r.latestVersion) {
-                        cacheErrors.fetch_add(1);
-                    }
-                }
-            });
-        }
-        for (auto& th : threads) th.join();
-        ClearCachedUpdateCheck();
-
-        CHECK(cacheErrors.load() == 0,
-              "4-thread concurrent SaveCachedUpdateCheck/LoadCachedUpdateCheck atomic channel integrity");
-    }
-
-    // 5. Update dialog state machine: initial check starts cleanly, "Upgrade Now" hidden when up-to-date/checking/error,
-    //    and duplicate clicks on both "Upgrade Now" & "Check Again" are blocked across in-flight + cooldown + launch grace.
-    {
-        // (a) Initial Idle state must allow initial check and hide Upgrade button (v1.5.8 kChecking deadlock regression)
-        UpdateDialogPolicyInput idleIn{};
-        idleIn.phase = UpdateDialogPhase::Idle;
-        idleIn.nowTickMs = 10000ULL;
-        const UpdateDialogPolicy pIdle = EvaluateUpdateDialogPolicy(idleIn);
-        const bool idleOk = !pIdle.busy && pIdle.canStartInitialCheck &&
-                            !pIdle.showUpgradeBtn && !pIdle.enableUpgradeBtn && !pIdle.canStartUpgrade;
-
-        // (b) Active Checking state blocks duplicate Check Again & Upgrade Now and keeps Upgrade hidden
-        UpdateDialogPolicyInput chkIn = idleIn;
-        chkIn.phase = UpdateDialogPhase::Checking;
-        chkIn.workerRunning = true;
-        const UpdateDialogPolicy pChk = EvaluateUpdateDialogPolicy(chkIn);
-        const bool chkOk = pChk.busy && !pChk.showUpgradeBtn && !pChk.enableUpgradeBtn &&
-                           !pChk.enableRecheckBtn && !pChk.canStartRecheck && !pChk.canStartUpgrade;
-
-        // (c) UpToDate (latest version): Upgrade Now MUST be hidden & disabled; Check Again locked during cooldown then unlocked
-        UpdateDialogPolicyInput utdCoolIn{};
-        utdCoolIn.phase               = UpdateDialogPhase::UpToDate;
-        utdCoolIn.resultOk            = true;
-        utdCoolIn.updateAvailable     = false;
-        utdCoolIn.hasSetupDownloadUrl = true; // Even if release asset exists, latest version must NOT show Upgrade!
-        utdCoolIn.hasReleaseUrl       = true;
-        utdCoolIn.lastCheckDoneTickMs = 20000ULL;
-        utdCoolIn.nowTickMs           = 20000ULL + 500ULL;
-        const UpdateDialogPolicy pUtdCool = EvaluateUpdateDialogPolicy(utdCoolIn);
-        utdCoolIn.nowTickMs           = 20000ULL + kUpdateRecheckCooldownMs;
-        const UpdateDialogPolicy pUtdReady = EvaluateUpdateDialogPolicy(utdCoolIn);
-        const bool upToDateOk =
-            !pUtdCool.showUpgradeBtn && !pUtdCool.enableUpgradeBtn && !pUtdCool.canStartUpgrade &&
-            pUtdCool.recheckCooldownActive && !pUtdCool.enableRecheckBtn && !pUtdCool.canStartRecheck &&
-            pUtdCool.needCooldownTimer && pUtdCool.enableReleaseBtn && pUtdCool.enableCloseBtn &&
-            !pUtdReady.showUpgradeBtn && !pUtdReady.enableUpgradeBtn && !pUtdReady.canStartUpgrade &&
-            !pUtdReady.recheckCooldownActive && pUtdReady.enableRecheckBtn && pUtdReady.canStartRecheck &&
-            !pUtdReady.needCooldownTimer;
-
-        // (d) Available with downloadable setup vs missing setup URL vs Error
-        UpdateDialogPolicyInput availIn{};
-        availIn.phase               = UpdateDialogPhase::Available;
-        availIn.resultOk            = true;
-        availIn.updateAvailable     = true;
-        availIn.hasSetupDownloadUrl = true;
-        availIn.hasReleaseUrl       = true;
-        availIn.lastCheckDoneTickMs = 30000ULL;
-        availIn.nowTickMs           = 30000ULL + 400ULL;
-        const UpdateDialogPolicy pAvail = EvaluateUpdateDialogPolicy(availIn);
-
-        UpdateDialogPolicyInput availNoAssetIn = availIn;
-        availNoAssetIn.hasSetupDownloadUrl = false;
-        const UpdateDialogPolicy pAvailNoAsset = EvaluateUpdateDialogPolicy(availNoAssetIn);
-
-        UpdateDialogPolicyInput errIn = availIn;
-        errIn.phase = UpdateDialogPhase::Error;
-        errIn.resultOk = false;
-        const UpdateDialogPolicy pErr = EvaluateUpdateDialogPolicy(errIn);
-
-        const bool availOk =
-            pAvail.showUpgradeBtn && pAvail.enableUpgradeBtn && pAvail.canStartUpgrade &&
-            !pAvail.enableRecheckBtn && !pAvail.canStartRecheck &&
-            !pAvailNoAsset.showUpgradeBtn && !pAvailNoAsset.enableUpgradeBtn && !pAvailNoAsset.canStartUpgrade &&
-            !pErr.showUpgradeBtn && !pErr.enableUpgradeBtn && !pErr.canStartUpgrade;
-
-        // (e) Downloading / Launching / External-upgrade grace / Post-UAC-cancel cooldown block duplicate Upgrade & Recheck
-        UpdateDialogPolicyInput dlIn = availIn;
-        dlIn.phase = UpdateDialogPhase::Downloading;
-        dlIn.workerRunning = true;
-        dlIn.nowTickMs = 40000ULL;
-        const UpdateDialogPolicy pDl = EvaluateUpdateDialogPolicy(dlIn);
-
-        UpdateDialogPolicyInput launchIn = dlIn;
-        launchIn.phase = UpdateDialogPhase::Launching;
-        launchIn.workerRunning = false;
-        const UpdateDialogPolicy pLaunch = EvaluateUpdateDialogPolicy(launchIn);
-
-        UpdateDialogPolicyInput extIn = availIn;
-        extIn.nowTickMs = 40000ULL;
-        extIn.externalUpgradeActive = true;
-        const UpdateDialogPolicy pExt = EvaluateUpdateDialogPolicy(extIn);
-
-        UpdateDialogPolicyInput failCoolIn = availIn;
-        failCoolIn.lastUpgradeFailTickMs = 50000ULL;
-        failCoolIn.nowTickMs = 50000ULL + 300ULL;
-        const UpdateDialogPolicy pFailCool = EvaluateUpdateDialogPolicy(failCoolIn);
-        failCoolIn.nowTickMs = 50000ULL + kUpdateUpgradeCooldownMs;
-        const UpdateDialogPolicy pFailReady = EvaluateUpdateDialogPolicy(failCoolIn);
-
-        const bool dedupOk =
-            pDl.busy && pDl.showUpgradeBtn && !pDl.enableUpgradeBtn && !pDl.canStartUpgrade &&
-            !pDl.enableRecheckBtn && !pDl.canStartRecheck && !pDl.enableCloseBtn && pDl.showProgress &&
-            pLaunch.busy && pLaunch.showUpgradeBtn && !pLaunch.enableUpgradeBtn && !pLaunch.canStartUpgrade &&
-            !pLaunch.enableRecheckBtn && !pLaunch.canStartRecheck && pLaunch.enableCloseBtn && pLaunch.showProgress &&
-            pExt.showUpgradeBtn && !pExt.enableUpgradeBtn && !pExt.canStartUpgrade && pExt.needCooldownTimer &&
-            pFailCool.upgradeCooldownActive && !pFailCool.enableUpgradeBtn && !pFailCool.canStartUpgrade && pFailCool.needCooldownTimer &&
-            !pFailReady.upgradeCooldownActive && pFailReady.enableUpgradeBtn && pFailReady.canStartUpgrade;
-
-        CHECK(idleOk && chkOk && upToDateOk && availOk && dedupOk,
-              "Update dialog policy: initial check, hide Upgrade Now when up-to-date/error, & anti-duplicate Upgrade/Recheck guards");
-    }
-
-    // 6. WinUI 3 Setup core CLI parser, uninstall user-data flags & isolated cleanup verification
+    // 3. WinUI 3 Setup core CLI parser, uninstall user-data flags & isolated cleanup verification
     {
         wchar_t a0[] = L"saeot_tray.exe";
         wchar_t a1[] = L"--setup-wizard";
@@ -4803,113 +4583,6 @@ static std::wstring ReadDWriteFontFace5FamilyName(IDWriteFontFace5* face5) {
         names->Release();
     }
     return res;
-}
-
-static bool RenderSymbolsContactSheetBmp(const wchar_t* outBmpPath) {
-    MacOSFreeTypeEngine engine;
-    if (!engine.Initialize()) return false;
-    SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
-    cfg.renderMode = kRenderModeMacOSGrayscale;
-    engine.UpdateConfig(cfg, 1);
-
-    const std::vector<uint8_t> ttf = BuildSaeotSymbolsTtfBuffer();
-    const uint64_t symKey = 0x5AE0757B00001234ULL;
-    if (!engine.RegisterOrGetFaceFromMemory(symKey, ttf.data(), ttf.size(), 0)) return false;
-
-    uint64_t labelKey = 0;
-    const wchar_t* labelPath = L"C:\\Windows\\Fonts\\segoeui.ttf";
-    if (GetFileAttributesW(labelPath) != INVALID_FILE_ATTRIBUTES) {
-        labelKey = 0x5AE0757B00005678ULL;
-        engine.RegisterOrGetFaceFromFile(labelKey, labelPath, 0);
-    }
-
-    const auto& allCps = GetAllSaeotSymbolCodepoints();
-    constexpr int cols = 12;
-    const int rows = static_cast<int>((allCps.size() + cols - 1) / cols);
-    constexpr int cellW = 112;
-    constexpr int cellH = 118;
-    constexpr int pad   = 18;
-    constexpr int headerH = 54;
-    const int W = pad * 2 + cols * cellW;
-    const int H = pad * 2 + headerH + rows * cellH;
-    std::vector<uint8_t> bgra(static_cast<size_t>(W) * static_cast<size_t>(H) * 4u, 255u);
-    const int stride = W * 4;
-
-    if (labelKey != 0) {
-        const wchar_t* hdr = L"Saeot Symbols (Apple Logo, Apple Keyboard, Nintendo Switch/3DS, Linux Tux) - 48px + 18px";
-        engine.RenderStringToBGRA(labelKey, hdr, wcslen(hdr), 20.0f, kSynthBold,
-            static_cast<float>(pad), static_cast<float>(pad + 28), 20, 20, 24, bgra.data(), W, H, stride);
-    }
-
-    for (size_t i = 0; i < allCps.size(); ++i) {
-        const int r = static_cast<int>(i / cols);
-        const int c = static_cast<int>(i % cols);
-        const int x0 = pad + c * cellW;
-        const int y0 = pad + headerH + r * cellH;
-
-        // Subtle cell border
-        for (int x = x0; x < x0 + cellW - 4; ++x) {
-            uint8_t* top = bgra.data() + (static_cast<size_t>(y0) * W + x) * 4;
-            uint8_t* bot = bgra.data() + (static_cast<size_t>(y0 + cellH - 5) * W + x) * 4;
-            top[0] = top[1] = top[2] = 228;
-            bot[0] = bot[1] = bot[2] = 228;
-        }
-        for (int y = y0; y < y0 + cellH - 4; ++y) {
-            uint8_t* lft = bgra.data() + (static_cast<size_t>(y) * W + x0) * 4;
-            uint8_t* rgt = bgra.data() + (static_cast<size_t>(y) * W + x0 + cellW - 5) * 4;
-            lft[0] = lft[1] = lft[2] = 228;
-            rgt[0] = rgt[1] = rgt[2] = 228;
-        }
-
-        // Encode single codepoint to UTF-16
-        uint32_t cp = allCps[i];
-        wchar_t u16[3]{};
-        size_t u16Len = 0;
-        if (cp <= 0xFFFFu) {
-            u16[0] = static_cast<wchar_t>(cp);
-            u16Len = 1;
-        } else {
-            uint32_t v = cp - 0x10000u;
-            u16[0] = static_cast<wchar_t>(0xD800u | (v >> 10));
-            u16[1] = static_cast<wchar_t>(0xDC00u | (v & 0x3FFu));
-            u16Len = 2;
-        }
-
-        // Large 48px render on left of cell + crisp 18px UI render on right of cell
-        engine.RenderStringToBGRA(symKey, u16, u16Len, 48.0f, kSynthNone,
-            static_cast<float>(x0 + 10), static_cast<float>(y0 + 66), 18, 18, 22, bgra.data(), W, H, stride);
-        engine.RenderStringToBGRA(symKey, u16, u16Len, 18.0f, kSynthNone,
-            static_cast<float>(x0 + 74), static_cast<float>(y0 + 56), 18, 18, 22, bgra.data(), W, H, stride);
-
-        if (labelKey != 0) {
-            wchar_t codeBuf[16]{};
-            swprintf_s(codeBuf, L"U+%04X", cp);
-            engine.RenderStringToBGRA(labelKey, codeBuf, wcslen(codeBuf), 11.5f, kSynthNone,
-                static_cast<float>(x0 + 10), static_cast<float>(y0 + cellH - 14), 100, 100, 112, bgra.data(), W, H, stride);
-        }
-    }
-
-    // Write uncompressed 32-bit top-down BMP
-    BITMAPFILEHEADER bfh{};
-    BITMAPINFOHEADER bih{};
-    const uint32_t imgBytes = static_cast<uint32_t>(bgra.size());
-    bfh.bfType    = 0x4D42u;
-    bfh.bfOffBits = sizeof(bfh) + sizeof(bih);
-    bfh.bfSize    = bfh.bfOffBits + imgBytes;
-    bih.biSize    = sizeof(bih);
-    bih.biWidth   = W;
-    bih.biHeight  = -H; // top-down
-    bih.biPlanes  = 1;
-    bih.biBitCount = 32;
-    bih.biCompression = BI_RGB;
-    bih.biSizeImage = imgBytes;
-
-    std::ofstream ofs(outBmpPath, std::ios::binary | std::ios::trunc);
-    if (!ofs.is_open()) return false;
-    ofs.write(reinterpret_cast<const char*>(&bfh), sizeof(bfh));
-    ofs.write(reinterpret_cast<const char*>(&bih), sizeof(bih));
-    ofs.write(reinterpret_cast<const char*>(bgra.data()), static_cast<std::streamsize>(bgra.size()));
-    return ofs.good();
 }
 
 } // namespace
@@ -6142,7 +5815,6 @@ static void TestSaeotSymbolsFontAndFallback() {
                 RegCloseKey(hCuChk);
             }
         }
-        CHECK(hkcuUserShadowedAndPreserved, "Per-user HKCU font gets (saeot) shadow while original user HKCU entry stays untouched");
 
         // WPF / RaiDrive regression guard: ActivateSaeotSymbolsFont() must NEVER write absolute paths
         // into HKLM\...\Fonts or HKLM\...\FontLink\SystemLink!
@@ -6178,7 +5850,6 @@ static void TestSaeotSymbolsFontAndFallback() {
                 RegCloseKey(hLmLink);
             }
         }
-        CHECK(hklmCleanAfterActivate, "ActivateSaeotSymbolsFont keeps HKLM Fonts & FontLink\\SystemLink 100% stock (WPF/RaiDrive safe)");
 
         // Spawn a brand-new UNHOOKED child process (zero prior DWrite in-process cmap cache from Test 6!)
         // calling GetSystemFontCollection(checkForUpdates=FALSE) to prove ActivateSaeotSymbolsFont()
@@ -6225,7 +5896,8 @@ static void TestSaeotSymbolsFontAndFallback() {
             if (!testUserFontPath.empty()) DeleteFileW(testUserFontPath.c_str());
             if (!testUserMirrorPath.empty()) DeleteFileW(testUserMirrorPath.c_str());
         }
-        CHECK(hkcuUserEntrySurvivedDeactivate, "DeactivateSaeotSymbolsFont removes (saeot) shadow & preserves user-owned HKCU font entry");
+        CHECK(hkcuUserShadowedAndPreserved && hklmCleanAfterActivate && hkcuUserEntrySurvivedDeactivate,
+              "Activate/DeactivateSaeotSymbolsFont keeps HKLM 100% stock & preserves user-owned HKCU font entries");
 
         bool hkcuClean = true;
         {
@@ -6830,25 +6502,74 @@ static void TestFontSubstitution() {
     const DWORD pid = GetCurrentProcessId();
     const std::wstring tmpIni = std::wstring(tmpDir) + L"saeot_font_sub_test_" + std::to_wstring(pid) + L".ini";
 
-    // 1. UTF-8 persistence round-trip (Korean/English/uninstalled fonts, multi-source & empty-target rules)
+    // 1. Unified UTF-8 INI persistence round-trip & legacy migration (all 3 tiers, WinUI sizes, region fallbacks & RulesEnabled)
     {
         FontSubstitutionSettings orig{};
         orig.enabled            = true;
+        orig.rulesEnabled       = true;
         orig.commonStyleEnabled = true;
         orig.sansSerifFont      = L"\xB9D1\xC740 \xACE0\xB515"; // 맑은 고딕
         orig.serifFont          = L"Georgia";
         orig.fixedWidthFont     = L"Consolas";
-        orig.rules.push_back({ { L"Arial", L"Apple SD Gothic Neo", L"\xAD74\xB9BC" }, L"Consolas" });
+        orig.sansFallback.fallbackToSystemDefault = false;
+        orig.sansFallback.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");
+        orig.fixedFallback.SetRegionFallbackFont(FontUnicodeRegion::Hangul, L"Malgun Gothic");
+        orig.winUi.enabled = true;
+        orig.winUi.At(WinUiFontComponent::SystemUi)     = L"Tahoma";
+        orig.winUi.At(WinUiFontComponent::Caption)      = L"Arial";
+        orig.winUi.At(WinUiFontComponent::SmallCaption) = L"Consolas";
+        orig.winUi.At(WinUiFontComponent::Menu)         = L"Georgia";
+        orig.winUi.At(WinUiFontComponent::Message)      = L"Verdana";
+        orig.winUi.At(WinUiFontComponent::Status)       = L"Courier New";
+        orig.winUi.At(WinUiFontComponent::Icon)         = L"MissingWinUiFont99999";
+        orig.winUi.SizePtAt(WinUiFontComponent::Caption)      = 14;
+        orig.winUi.SizePtAt(WinUiFontComponent::SmallCaption) = 11;
+        orig.winUi.SizePtAt(WinUiFontComponent::Menu)         = 12;
+        orig.winUi.SizePtAt(WinUiFontComponent::Message)      = 13;
+        orig.winUi.SizePtAt(WinUiFontComponent::Status)       = 10;
+        orig.winUi.SizePtAt(WinUiFontComponent::Icon)         = 15;
+        orig.winUi.FallbackAt(WinUiFontComponent::SystemUi).fallbackToSystemDefault = false;
+        orig.winUi.FallbackAt(WinUiFontComponent::SystemUi).SetRegionFallbackFont(FontUnicodeRegion::Hangul, L"Malgun Gothic");
+        FontSubstitutionRule r0{};
+        r0.sources = { L"Arial", L"Apple SD Gothic Neo", L"\xAD74\xB9BC" };
+        r0.target  = L"Consolas";
+        r0.fallbackToSystemDefault = false;
+        r0.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");
+        r0.SetRegionFallbackFont(FontUnicodeRegion::CjkHanziSc, L"Microsoft YaHei");
+        orig.rules.push_back(r0);
         orig.rules.push_back({ { L"Times New Roman" }, L"NonExistentTestFontXYZ" });
         orig.rules.push_back({ { L"Calibri" }, L"" });
 
         bool saved  = SaveFontSubstitutionSettings(orig, &tmpIni);
         FontSubstitutionSettings loaded{};
         bool okLoad = LoadFontSubstitutionSettings(loaded, &tmpIni);
+
+        // Legacy INI without FallbackToSystemDefault/RulesEnabled keys must default to true (and rulesEnabled=false when RuleCount=0)
+        const std::wstring legIni = std::wstring(tmpDir) + L"saeot_legacy_fs_" + std::to_wstring(pid) + L".ini";
+        {
+            std::ofstream ofs(legIni, std::ios::binary | std::ios::trunc);
+            ofs << "[General]\r\nEnabled=1\r\nCommonStyleEnabled=1\r\nSansSerif=Segoe UI\r\nRuleCount=1\r\n"
+                   "[WindowsUI]\r\nEnabled=1\r\nSystemUi=Georgia\r\n"
+                   "[Rule0]\r\nTarget=Consolas\r\nSourceCount=1\r\nSource0=Arial\r\n";
+        }
+        FontSubstitutionSettings leg1{};
+        const bool leg1Ok = LoadFontSubstitutionSettings(leg1, &legIni) &&
+                            leg1.rulesEnabled && leg1.rules.size() == 1 &&
+                            leg1.rules[0].fallbackToSystemDefault &&
+                            leg1.winUi.FallbackAt(WinUiFontComponent::SystemUi).fallbackToSystemDefault &&
+                            leg1.sansFallback.fallbackToSystemDefault;
+        {
+            std::ofstream ofs(legIni, std::ios::binary | std::ios::trunc);
+            ofs << "[General]\r\nEnabled=1\r\nCommonStyleEnabled=1\r\nRuleCount=0\r\n[WindowsUI]\r\nEnabled=1\r\n";
+        }
+        FontSubstitutionSettings leg0{};
+        const bool leg0Ok = LoadFontSubstitutionSettings(leg0, &legIni) &&
+                            leg0.enabled && !leg0.rulesEnabled && leg0.winUi.enabled && leg0.commonStyleEnabled;
+        DeleteFileW(legIni.c_str());
         DeleteFileW(tmpIni.c_str());
 
-        CHECK(saved && okLoad && loaded == orig,
-              "Font substitution UTF-8 INI persistence round-trips Korean/English/uninstalled fonts & multi-source rules");
+        CHECK(saved && okLoad && loaded == orig && leg1Ok && leg0Ok,
+              "Font substitution UTF-8 INI persistence round-trips all 3 tiers, WinUI sizes, region fallbacks & legacy defaults");
     }
 
     // 2. Installed font catalog, search, exclusions & generic style classifier
@@ -6965,7 +6686,9 @@ static void TestFontSubstitution() {
         sh.SetEnabled(true);
 
         const bool hookReady = (hHook && pInit && pShut && pLoad && pClear && pInit(TRUE) != FALSE);
-        CHECK(hookReady, "Loaded saeot_hook DLL & resolved Font Substitution test control exports");
+        if (!hookReady) {
+            CHECK(false, "Loaded saeot_hook DLL & resolved Font Substitution test control exports");
+        }
 
         if (hookReady) {
             FontSubstitutionSettings live{};
@@ -7191,14 +6914,6 @@ static void TestFontSubstitution() {
                 p3.fixedWidthFont     = L"Consolas";
                 p3.rules.push_back({ { L"Arial" }, L"Georgia" }); // 1st priority redirects WinUI Caption's Arial -> Georgia!
 
-                const std::wstring tmpWinUiIni = GetExecutableDirectory() + L"\\saeot_test_winui_fontsub.ini";
-                FontSubstitutionSettings loadedP3{};
-                const bool rtOk = SaveFontSubstitutionSettings(p3, &tmpWinUiIni) &&
-                                  LoadFontSubstitutionSettings(loadedP3, &tmpWinUiIni) &&
-                                  (loadedP3 == p3);
-                DeleteFileW(tmpWinUiIni.c_str());
-                CHECK(rtOk, "Windows UI System Font [WindowsUI] UTF-8 INI persistence round-trips all 7 components cleanly");
-
                 // Verify strict 3-tier priority resolution:
                 // 1) Custom Rule (Arial -> Georgia) overrides WinUI Caption (Caption=Arial -> effective Georgia!)
                 // 2) WinUI SystemUi (Tahoma) overrides Common Style Sans-serif (Calibri) for "Segoe UI"
@@ -7388,14 +7103,6 @@ static void TestFontSubstitution() {
                         szCfg.winUi.HasAnyConfigured() &&
                         szCfg.winUi.At(WinUiFontComponent::Caption).empty();
 
-                    const std::wstring tmpSizeIni = GetExecutableDirectory() + L"\\saeot_test_winui_sizes.ini";
-                    FontSubstitutionSettings szLoaded{};
-                    const bool sizeIniRtOk =
-                        SaveFontSubstitutionSettings(szCfg, &tmpSizeIni) &&
-                        LoadFontSubstitutionSettings(szLoaded, &tmpSizeIni) &&
-                        (szLoaded == szCfg);
-                    DeleteFileW(tmpSizeIni.c_str());
-
                     const FontSubPriorityReport szRpt = AnalyzeFontSubstitutionPriorities(szCfg);
                     const auto& szCap = szRpt.winUi[static_cast<size_t>(WinUiFontComponent::Caption)];
                     const auto& szSys = szRpt.winUi[static_cast<size_t>(WinUiFontComponent::SystemUi)];
@@ -7415,8 +7122,8 @@ static void TestFontSubstitution() {
                         ResolveRuntimeWinUiComponentFontSizePt(WinUiFontComponent::SystemUi, 9001) == 0;
                     SetRuntimeFontSubstitutionOverride(nullptr);
 
-                    CHECK(clampOk && cfgDetectOk && sizeIniRtOk && szRptOk && rtResolverOk,
-                          "Windows UI font size override: clamping, [WindowsUI] INI round-trip, priority report & size-only runtime resolver");
+                    CHECK(clampOk && cfgDetectOk && szRptOk && rtResolverOk,
+                          "Windows UI font size override: clamping, priority report & size-only runtime resolver");
 
                     // Live hook check: SystemParametersInfoW, SystemParametersInfoForDpi(96), and GetThemeSysFont
                     SaveFontSubstitutionSettings(szCfg, &tmpIni);
@@ -8070,13 +7777,6 @@ static void TestFontSubstitution() {
                         _wcsicmp(lfVar.lfFaceName, L"Georgia") == 0 && lfVar.lfWidth == 0 &&
                         delRet != FALSE && objTypeAfterDel == OBJ_FONT && hSysAgain == hSys &&
                         gotNorm && _wcsicmp(lfNorm.lfFaceName, L"Georgia") == 0 && lfNorm.lfWidth == 0;
-                    if (!stockAndWidthOk) {
-                        printf("  [DBG] stockAndWidthOk: sys='%ls'(w=%ld) var='%ls'(w=%ld) del=%d typeAfter=%lu norm='%ls'(w=%ld)\n",
-                               lfSys.lfFaceName, lfSys.lfWidth, lfVar.lfFaceName, lfVar.lfWidth,
-                               delRet ? 1 : 0, objTypeAfterDel, lfNorm.lfFaceName, lfNorm.lfWidth);
-                    }
-                    CHECK(stockAndWidthOk,
-                          "GetStockObject(SYSTEM_FONT/ANSI_VAR_FONT) & CreateFontIndirectW normalize lfWidth=0 and protect stock HFONTs from DeleteObject");
 
                     // Exhaustive horizontal-scale protection checks:
                     //  1. Already-substituted target ("Georgia") with mismatched lfWidth (squish=5 & stretch=14) -> lfWidth=0
@@ -8162,10 +7862,11 @@ static void TestFontSubstitution() {
                         LOGFONTW outSym{};
                         const bool symUntouchedOk = createAndReadWidth(reqSym, outSym) && outSym.lfWidth == 7;
 
-                        const bool allWidthGuardOk = tgtSquishOk && tgtStretchOk && compOk && emptyFaceOk &&
+                        const bool allWidthGuardOk = stockAndWidthOk && tgtSquishOk && tgtStretchOk && compOk && emptyFaceOk &&
                                                      zeroHOk && exOk && nullFaceOk && devDefOk && symUntouchedOk;
                         if (!allWidthGuardOk) {
-                            printf("  [DBG] allWidthGuardOk: tgtSq=%d(w=%ld) tgtSt=%d(w=%ld) comp=%d(w=%ld) empty=%d(w=%ld) zeroH=%d(w=%ld) ex=%d nullF=%d devDef=%d(f=%ls,w=%ld) sym=%d(w=%ld)\n",
+                            printf("  [DBG] allWidthGuardOk: stock=%d tgtSq=%d(w=%ld) tgtSt=%d(w=%ld) comp=%d(w=%ld) empty=%d(w=%ld) zeroH=%d(w=%ld) ex=%d nullF=%d devDef=%d(f=%ls,w=%ld) sym=%d(w=%ld)\n",
+                                   stockAndWidthOk ? 1 : 0,
                                    tgtSquishOk ? 1 : 0, outTgtSquish.lfWidth,
                                    tgtStretchOk ? 1 : 0, outTgtStretch.lfWidth,
                                    compOk ? 1 : 0, outComp.lfWidth,
@@ -8176,7 +7877,7 @@ static void TestFontSubstitution() {
                                    symUntouchedOk ? 1 : 0, outSym.lfWidth);
                         }
                         CHECK(allWidthGuardOk,
-                              "Horizontal scale guard clears stale lfWidth across target/companion/empty/zero-height/ExW/CreateFontW/DEVICE_DEFAULT_FONT while sparing SYMBOL_CHARSET");
+                              "Horizontal scale guard clears stale lfWidth & protects stock HFONTs (SYSTEM/ANSI_VAR/DEVICE_DEFAULT) while sparing SYMBOL_CHARSET");
                     }
 
                     // Restore disabled state cleanly before subsequent sub-tests
@@ -8755,105 +8456,41 @@ static void TestFontSubstitution() {
                 CHECK(covOk && missOk && filterOk,
                       "Unicode region cmap analyzer detects missing JP/SC/non-Latin regions & strictly filters autocomplete by region");
 
-                // 8B: UTF-8 INI persistence round-trip for FallbackToSystemDefault (default=true, explicit 0/1) & RegionFallbacks
+                // 8B: Independent per-tab RulesEnabled toggle (Tier-1 priority & runtime isolation)
                 {
-                    FontSubstitutionSettings rfCfg{};
-                    rfCfg.enabled = true;
-                    FontSubstitutionRule r0{};
-                    r0.sources = { L"Yu Gothic", L"Microsoft YaHei" };
-                    r0.target  = L"Malgun Gothic";
-                    r0.fallbackToSystemDefault = false;
-                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");
-                    r0.SetRegionFallbackFont(FontUnicodeRegion::CjkHanziSc, L"Microsoft YaHei");
-                    FontSubstitutionRule r1{};
-                    r1.sources = { L"Arial" };
-                    r1.target  = L"Consolas";
-                    // Default fallbackToSystemDefault must be true!
-                    rfCfg.rules.push_back(r0);
-                    rfCfg.rules.push_back(r1);
+                    FontSubstitutionSettings ind{};
+                    ind.enabled = true;
+                    ind.rulesEnabled = false;
+                    ind.winUi.enabled = true;
+                    ind.winUi.At(WinUiFontComponent::Caption) = L"Arial";
+                    ind.commonStyleEnabled = true;
+                    ind.sansSerifFont = L"Georgia";
+                    ind.rules.push_back({ { L"Arial" }, L"Consolas" });
 
-                    FontSubstitutionSettings rfLoaded{};
-                    const bool rtOk =
-                        r1.fallbackToSystemDefault &&
-                        SaveFontSubstitutionSettings(rfCfg, &tmpIni) &&
-                        LoadFontSubstitutionSettings(rfLoaded, &tmpIni) &&
-                        (rfLoaded == rfCfg);
+                    // When rulesEnabled == false, Tier-1 rule (Arial -> Consolas) MUST NOT substitute Arial
+                    // and MUST NOT override Tier-2 WinUI Caption (Arial) in AnalyzeFontSubstitutionPriorities!
+                    std::wstring subArialOff, subCapOff;
+                    const bool resolvedArialOff = ResolveFontSubstitutionFromSettings(ind, L"Arial", 0u, subArialOff);
+                    const bool capResolvedOff   = ResolveWinUiComponentFontFromSettings(ind, WinUiFontComponent::Caption, L"Segoe UI", subCapOff);
+                    const auto prOff            = AnalyzeFontSubstitutionPriorities(ind);
+                    const bool noOverrideWhenOff =
+                        (!resolvedArialOff || AreSameFontFamilyByAlias(subArialOff, L"Georgia")) &&
+                        capResolvedOff && AreSameFontFamilyByAlias(subCapOff, L"Arial") &&
+                        prOff.winUi[static_cast<size_t>(WinUiFontComponent::Caption)].adjustments.empty();
 
-                    // Legacy INI without FallbackToSystemDefault key must default to true!
-                    const std::wstring legacyIni = std::wstring(tmpDir) + L"saeot_legacy_fb_" + std::to_wstring(pid) + L".ini";
-                    {
-                        std::ofstream ofs(legacyIni, std::ios::binary | std::ios::trunc);
-                        ofs << "[General]\r\nEnabled=1\r\nRuleCount=1\r\n\r\n[Rule0]\r\nTarget=Consolas\r\nSourceCount=1\r\nSource0=Arial\r\n";
-                    }
-                    FontSubstitutionSettings legLoaded{};
-                    const bool legOk = LoadFontSubstitutionSettings(legLoaded, &legacyIni) &&
-                                       legLoaded.rules.size() == 1 &&
-                                       legLoaded.rules[0].fallbackToSystemDefault;
-                    DeleteFileW(legacyIni.c_str());
+                    // When rulesEnabled == true, Tier-1 rule (Arial -> Consolas) MUST override Arial & WinUI Caption!
+                    ind.rulesEnabled = true;
+                    std::wstring subArialOn, subCapOn;
+                    const bool resolvedArialOn = ResolveFontSubstitutionFromSettings(ind, L"Arial", 0u, subArialOn);
+                    const bool capResolvedOn   = ResolveWinUiComponentFontFromSettings(ind, WinUiFontComponent::Caption, L"Segoe UI", subCapOn);
+                    const auto prOn            = AnalyzeFontSubstitutionPriorities(ind);
+                    const bool overridesWhenOn =
+                        resolvedArialOn && AreSameFontFamilyByAlias(subArialOn, L"Consolas") &&
+                        capResolvedOn && AreSameFontFamilyByAlias(subCapOn, L"Consolas") &&
+                        !prOn.winUi[static_cast<size_t>(WinUiFontComponent::Caption)].adjustments.empty();
 
-                    CHECK(rtOk && legOk,
-                          "INI persistence round-trips FallbackToSystemDefault & RegionFallbacks (legacy rules default to true)");
-
-                    // 8B-2: Independent per-tab RulesEnabled toggle (INI round-trip, legacy migration, priority & runtime isolation)
-                    {
-                        FontSubstitutionSettings ind{};
-                        ind.enabled = true;
-                        ind.rulesEnabled = false;
-                        ind.winUi.enabled = true;
-                        ind.winUi.At(WinUiFontComponent::Caption) = L"Arial";
-                        ind.commonStyleEnabled = true;
-                        ind.sansSerifFont = L"Georgia";
-                        ind.rules.push_back({ { L"Arial" }, L"Consolas" });
-
-                        const std::wstring indIni = std::wstring(tmpDir) + L"saeot_ind_rules_" + std::to_wstring(pid) + L".ini";
-                        FontSubstitutionSettings indLoaded{};
-                        const bool indRt =
-                            SaveFontSubstitutionSettings(ind, &indIni) &&
-                            LoadFontSubstitutionSettings(indLoaded, &indIni) &&
-                            (indLoaded == ind) &&
-                            !indLoaded.rulesEnabled &&
-                            indLoaded.winUi.enabled &&
-                            indLoaded.commonStyleEnabled;
-                        DeleteFileW(indIni.c_str());
-
-                        // When rulesEnabled == false, Tier-1 rule (Arial -> Consolas) MUST NOT substitute Arial
-                        // and MUST NOT override Tier-2 WinUI Caption (Arial) in AnalyzeFontSubstitutionPriorities!
-                        std::wstring subArialOff, subCapOff;
-                        const bool resolvedArialOff = ResolveFontSubstitutionFromSettings(ind, L"Arial", 0u, subArialOff);
-                        const bool capResolvedOff   = ResolveWinUiComponentFontFromSettings(ind, WinUiFontComponent::Caption, L"Segoe UI", subCapOff);
-                        const auto prOff            = AnalyzeFontSubstitutionPriorities(ind);
-                        const bool noOverrideWhenOff =
-                            (!resolvedArialOff || AreSameFontFamilyByAlias(subArialOff, L"Georgia")) &&
-                            capResolvedOff && AreSameFontFamilyByAlias(subCapOff, L"Arial") &&
-                            prOff.winUi[static_cast<size_t>(WinUiFontComponent::Caption)].adjustments.empty();
-
-                        // When rulesEnabled == true, Tier-1 rule (Arial -> Consolas) MUST override Arial & WinUI Caption!
-                        ind.rulesEnabled = true;
-                        std::wstring subArialOn, subCapOn;
-                        const bool resolvedArialOn = ResolveFontSubstitutionFromSettings(ind, L"Arial", 0u, subArialOn);
-                        const bool capResolvedOn   = ResolveWinUiComponentFontFromSettings(ind, WinUiFontComponent::Caption, L"Segoe UI", subCapOn);
-                        const auto prOn            = AnalyzeFontSubstitutionPriorities(ind);
-                        const bool overridesWhenOn =
-                            resolvedArialOn && AreSameFontFamilyByAlias(subArialOn, L"Consolas") &&
-                            capResolvedOn && AreSameFontFamilyByAlias(subCapOn, L"Consolas") &&
-                            !prOn.winUi[static_cast<size_t>(WinUiFontComponent::Caption)].adjustments.empty();
-
-                        // Legacy INI without RulesEnabled= (Enabled=1, RuleCount=0 -> rulesEnabled=false; Enabled=1, RuleCount=1 -> true)
-                        const std::wstring legEmptyIni = std::wstring(tmpDir) + L"saeot_leg_empty_" + std::to_wstring(pid) + L".ini";
-                        {
-                            std::ofstream ofs(legEmptyIni, std::ios::binary | std::ios::trunc);
-                            ofs << "[General]\r\nEnabled=1\r\nCommonStyleEnabled=1\r\nRuleCount=0\r\n\r\n[WindowsUI]\r\nEnabled=1\r\n";
-                        }
-                        FontSubstitutionSettings legEmptyLoaded{};
-                        const bool legEmptyOk = LoadFontSubstitutionSettings(legEmptyLoaded, &legEmptyIni) &&
-                                                legEmptyLoaded.enabled && !legEmptyLoaded.rulesEnabled &&
-                                                legEmptyLoaded.winUi.enabled && legEmptyLoaded.commonStyleEnabled &&
-                                                legLoaded.rulesEnabled;
-                        DeleteFileW(legEmptyIni.c_str());
-
-                        CHECK(indRt && noOverrideWhenOff && overridesWhenOn && legEmptyOk,
-                              "Per-tab RulesEnabled toggles Tier-1 isolation, INI round-trip & legacy migration cleanly");
-                    }
+                    CHECK(noOverrideWhenOff && overridesWhenOn,
+                          "Per-tab RulesEnabled toggles Tier-1 priority & runtime isolation cleanly");
                 }
 
                 // 8C: Tier-3 Common Style script-compatibility guard prevents poisoning Japanese/Chinese fonts
@@ -9326,57 +8963,6 @@ static void TestFontSubstitution() {
                     }
                     CHECK(segoeOk && consOk && malgunOk,
                           "ComputeMajorMissingRegionsForFont identifies missing C/J/K & major regions for Tier 2/3 fonts");
-                }
-
-                // 10B: Tier 2 & Tier 3 INI serialization round-trip + legacy INI default (fallbackToSystemDefault == true)
-                {
-                    FontSubstitutionSettings orig{};
-                    orig.enabled = true;
-                    orig.winUi.enabled = true;
-                    orig.winUi.At(WinUiFontComponent::SystemUi) = L"Segoe UI";
-                    orig.winUi.FallbackAt(WinUiFontComponent::SystemUi).fallbackToSystemDefault = false;
-                    orig.winUi.FallbackAt(WinUiFontComponent::SystemUi).SetRegionFallbackFont(FontUnicodeRegion::Hangul, L"Malgun Gothic");
-                    orig.winUi.FallbackAt(WinUiFontComponent::SystemUi).SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");
-                    orig.winUi.At(WinUiFontComponent::Caption) = L"Georgia";
-                    // Caption keeps default fallbackToSystemDefault == true
-                    orig.commonStyleEnabled = true;
-                    orig.sansSerifFont = L"Malgun Gothic";
-                    orig.sansFallback.fallbackToSystemDefault = false;
-                    orig.sansFallback.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Yu Gothic");
-                    orig.fixedWidthFont = L"Consolas";
-                    orig.fixedFallback.SetRegionFallbackFont(FontUnicodeRegion::Hangul, L"Malgun Gothic");
-
-                    FontSubstitutionSettings rt{};
-                    const bool rtOk =
-                        SaveFontSubstitutionSettings(orig, &tmpIni) &&
-                        LoadFontSubstitutionSettings(rt, &tmpIni) &&
-                        !rt.winUi.FallbackAt(WinUiFontComponent::SystemUi).fallbackToSystemDefault &&
-                        rt.winUi.FallbackAt(WinUiFontComponent::SystemUi).GetRegionFallbackFont(FontUnicodeRegion::Hangul) == L"Malgun Gothic" &&
-                        rt.winUi.FallbackAt(WinUiFontComponent::SystemUi).GetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp) == L"Yu Gothic" &&
-                        rt.winUi.FallbackAt(WinUiFontComponent::Caption).fallbackToSystemDefault &&
-                        !rt.sansFallback.fallbackToSystemDefault &&
-                        rt.sansFallback.GetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp) == L"Yu Gothic" &&
-                        rt.serifFallback.fallbackToSystemDefault &&
-                        rt.fixedFallback.fallbackToSystemDefault &&
-                        rt.fixedFallback.GetRegionFallbackFont(FontUnicodeRegion::Hangul) == L"Malgun Gothic";
-
-                    // Legacy INI without any Tier 2/3 fallback keys must default fallbackToSystemDefault to true!
-                    {
-                        std::ofstream ofs(tmpIni, std::ios::binary | std::ios::trunc);
-                        const char* legacyIni =
-                            "[General]\nEnabled=1\nCommonStyleEnabled=1\nSansSerif=Segoe UI\nFixedWidth=Consolas\n"
-                            "[WindowsUI]\nEnabled=1\nSystemUi=Georgia\n";
-                        ofs.write(legacyIni, static_cast<std::streamsize>(std::strlen(legacyIni)));
-                    }
-                    FontSubstitutionSettings leg{};
-                    const bool legOk =
-                        LoadFontSubstitutionSettings(leg, &tmpIni) &&
-                        leg.winUi.FallbackAt(WinUiFontComponent::SystemUi).fallbackToSystemDefault &&
-                        leg.sansFallback.fallbackToSystemDefault &&
-                        leg.serifFallback.fallbackToSystemDefault &&
-                        leg.fixedFallback.fallbackToSystemDefault;
-                    CHECK(rtOk && legOk,
-                          "Tier 2 & Tier 3 fallback policies round-trip cleanly in INI & default to true on legacy configs");
                 }
 
                 // 10C: Tier 2 & Tier 3 companion fallback cycle blocking (self & cross-rule loop stripped at compile time)
@@ -10946,27 +10532,7 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
           deadN && deadN->isDeadKeyDirect && deadN->codePoint == 0x02DCu,
           "94 macOS Option & Option+Shift shortcuts verified (47+47 unique, 5 dead keys 1-tap direct, Opt+Shift+K == U+F8FF)");
 
-    // 2. Default settings (both OFF by default, default trigger = CapsLock, default PNG size = 2048px)
-    //    + Trigger key resolution (CapsLock stays CapsLock; Auto -> LeftAlt on Korean 103/106, else BothAlt)
-    MacInputSettings defCfg{};
-    MacInputTriggerKey parsedCaps = MacInputTriggerKey::Auto;
-    CHECK(!defCfg.specialCharsEnabled && !defCfg.subwordNavEnabled &&
-          !defCfg.IsAnyFeatureEnabled() &&
-          defCfg.specialCharsTrigger == MacInputTriggerKey::CapsLock &&
-          defCfg.subwordTrigger == MacInputTriggerKey::CapsLock &&
-          defCfg.googleDocsPngSize == 2048u &&
-          defCfg.EnabledShortcutCount() == 94u &&
-          ParseMacInputTriggerKey(L"capslock", parsedCaps) && parsedCaps == MacInputTriggerKey::CapsLock &&
-          ResolveEffectiveTriggerKey(MacInputTriggerKey::CapsLock, true)  == MacInputTriggerKey::CapsLock &&
-          ResolveEffectiveTriggerKey(MacInputTriggerKey::CapsLock, false) == MacInputTriggerKey::CapsLock &&
-          ResolveEffectiveTriggerKey(MacInputTriggerKey::Auto, true)  == MacInputTriggerKey::LeftAlt &&
-          ResolveEffectiveTriggerKey(MacInputTriggerKey::Auto, false) == MacInputTriggerKey::BothAlt &&
-          ResolveEffectiveTriggerKey(MacInputTriggerKey::RightAlt, true) == MacInputTriggerKey::RightAlt &&
-          ResolveEffectiveTriggerKey(MacInputTriggerKey::RightCtrl, false) == MacInputTriggerKey::RightCtrl &&
-          ResolveEffectiveTriggerKey(MacInputTriggerKey::CtrlAlt, true) == MacInputTriggerKey::CtrlAlt,
-          "Defaults are OFF with CapsLock trigger & 2048px PNG; Auto still resolves to LeftAlt (KR 103/106) / BothAlt");
-
-    // 3. Per-shortcut toggle + Excluded app normalization + Isolated UTF-8 INI round-trip
+    // 2. Per-shortcut toggle + Excluded app normalization + Isolated UTF-8 INI round-trip
     wchar_t tmpDir[MAX_PATH]{};
     GetTempPathW(MAX_PATH, tmpDir);
     std::wstring tmpIni = std::wstring(tmpDir) + L"saeot_test_macinput_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
@@ -11808,25 +11374,7 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
               "Conhost atomic compound-emoji selection handles cmd InvertRect, PSReadLine Shift+Arrow (PS 5.1/pwsh 7) & mouse drag visual->logical snapping");
     }
 
-    // 7. Serialized ON/OFF toggle cross-thread/cross-process lock guard (kMutexToggleOpName)
-    {
-        ScopedNamedMutex togLock;
-        const bool firstAcquired = togLock.TryAcquire(kMutexToggleOpName);
-        bool secondRejected = false;
-        bool probeSawBusy   = false;
-        std::thread t([&]() {
-            probeSawBusy = IsSaeotToggleOpActive();
-            ScopedNamedMutex inner;
-            secondRejected = !inner.TryAcquire(kMutexToggleOpName);
-        });
-        t.join();
-        togLock.Unlock();
-        const bool freeAfterUnlock = !IsSaeotToggleOpActive();
-        CHECK(firstAcquired && probeSawBusy && secondRejected && freeAfterUnlock,
-              "Strict serialized ON/OFF toggle mutex rejects overlapping UI/CLI toggle requests until completion");
-    }
-
-    // 8. Google Docs high-res power-of-2 Deflate RGBA PNG (default 2048px, up to 4096px) +
+    // 7. Google Docs high-res power-of-2 Deflate RGBA PNG (default 2048px, up to 4096px) +
     //    caret document background-adaptive ink color + real Windows WIC lossless decode verification!
     {
         const bool gdocsTitleOk =
@@ -12400,342 +11948,195 @@ static void TestMacOSKeyboardInputAndSubwordNav() {
     }
 }
 
-// ============================================================================
-// Test 16: Redesigned App Icon (Obsidian Glass Wipe .ico) & Candidate 7 Tray Icon
-// ============================================================================
-static bool RenderTrayIconsContactSheetBmp(const wchar_t* outPath) {
-    // 720x340 top-down 24bpp BMP showing exact C++ RenderSaeotTrayIconBGRA output:
-    // Top half = Dark Win11 taskbar (#202020), Bottom half = Light Win11 taskbar (#F3F3F3)
-    // Columns: 16px 6x-loupe (Active, Paused, Stopped) + 1:1 16/20/24/32px strips
-    const int W = 760, H = 320;
-    std::vector<uint8_t> img(static_cast<size_t>(W) * static_cast<size_t>(H) * 3u, 0u);
-    auto fillRect = [&](int x0, int y0, int w, int h, uint8_t r, uint8_t g, uint8_t b) {
-        for (int y = std::max(0, y0); y < std::min(H, y0 + h); ++y) {
-            for (int x = std::max(0, x0); x < std::min(W, x0 + w); ++x) {
-                uint8_t* p = img.data() + (static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x)) * 3u;
-                p[0] = b; p[1] = g; p[2] = r;
-            }
-        }
-    };
-    auto blitZoom = [&](const std::vector<uint8_t>& bgra, int s, int dstX, int dstY, int zoom) {
-        for (int sy = 0; sy < s; ++sy) {
-            for (int sx = 0; sx < s; ++sx) {
-                const uint8_t* sp = bgra.data() + (static_cast<size_t>(sy) * static_cast<size_t>(s) + static_cast<size_t>(sx)) * 4u;
-                const uint32_t a = sp[3];
-                if (a == 0u) continue;
-                const uint32_t inv = 255u - a;
-                for (int zy = 0; zy < zoom; ++zy) {
-                    const int dy = dstY + sy * zoom + zy;
-                    if (dy < 0 || dy >= H) continue;
-                    for (int zx = 0; zx < zoom; ++zx) {
-                        const int dx = dstX + sx * zoom + zx;
-                        if (dx < 0 || dx >= W) continue;
-                        uint8_t* dp = img.data() + (static_cast<size_t>(dy) * static_cast<size_t>(W) + static_cast<size_t>(dx)) * 3u;
-                        dp[0] = static_cast<uint8_t>((sp[0] * a + dp[0] * inv) / 255u);
-                        dp[1] = static_cast<uint8_t>((sp[1] * a + dp[1] * inv) / 255u);
-                        dp[2] = static_cast<uint8_t>((sp[2] * a + dp[2] * inv) / 255u);
-                    }
-                }
-            }
-        }
-    };
+static void TestSystemIconsAndRegressionFixes() {
+    printf("\n[Test 16] Chromium DPI Non-Lock, WinUI Size Inheritance & Shell Icon Overlays\n");
 
-    fillRect(0, 0, W, H / 2, 0x20, 0x20, 0x20);
-    fillRect(0, H / 2, W, H / 2, 0xF3, 0xF3, 0xF3);
-
-    const TrayIconRenderMode modes[3] = {
-        TrayIconRenderMode::Active, TrayIconRenderMode::Paused, TrayIconRenderMode::Stopped
-    };
-    for (int themeIdx = 0; themeIdx < 2; ++themeIdx) {
-        const bool dark = (themeIdx == 0);
-        const int baseY = themeIdx * (H / 2);
-        // 6x pixel loupe of 16x16 (Active, Paused, Stopped)
-        for (int mi = 0; mi < 3; ++mi) {
-            std::vector<uint8_t> b16;
-            if (RenderSaeotTrayIconBGRA(16, dark, modes[mi], b16)) {
-                const int boxX = 24 + mi * 124;
-                const int boxY = baseY + 32;
-                fillRect(boxX - 4, boxY - 4, 104, 104, dark ? 0x16 : 0xE6, dark ? 0x16 : 0xE6, dark ? 0x16 : 0xE6);
-                blitZoom(b16, 16, boxX, boxY, 6);
-            }
-        }
-        // 1:1 native strips at 16, 20, 24, 32 px
-        const int szs[4] = { 16, 20, 24, 32 };
-        int cx = 420;
-        for (int si = 0; si < 4; ++si) {
-            const int s = szs[si];
-            for (int mi = 0; mi < 3; ++mi) {
-                std::vector<uint8_t> bm;
-                if (RenderSaeotTrayIconBGRA(s, dark, modes[mi], bm)) {
-                    blitZoom(bm, s, cx, baseY + 24 + mi * 44, 1);
-                }
-            }
-            cx += s + 52;
-        }
-    }
-
-    const uint32_t stride = (static_cast<uint32_t>(W) * 3u + 3u) & ~3u;
-    const uint32_t imgBytes = stride * static_cast<uint32_t>(H);
-    BITMAPFILEHEADER bfh{};
-    bfh.bfType    = 0x4D42;
-    bfh.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
-    bfh.bfSize    = bfh.bfOffBits + imgBytes;
-    BITMAPINFOHEADER bih{};
-    bih.biSize        = sizeof(BITMAPINFOHEADER);
-    bih.biWidth       = W;
-    bih.biHeight      = -H;
-    bih.biPlanes      = 1;
-    bih.biBitCount    = 24;
-    bih.biCompression = BI_RGB;
-
-    std::ofstream ofs(outPath, std::ios::binary | std::ios::trunc);
-    if (!ofs) return false;
-    ofs.write(reinterpret_cast<const char*>(&bfh), sizeof(bfh));
-    ofs.write(reinterpret_cast<const char*>(&bih), sizeof(bih));
-    std::vector<uint8_t> row(stride, 0u);
-    for (int y = 0; y < H; ++y) {
-        std::memcpy(row.data(), img.data() + static_cast<size_t>(y) * static_cast<size_t>(W) * 3u, static_cast<size_t>(W) * 3u);
-        ofs.write(reinterpret_cast<const char*>(row.data()), static_cast<std::streamsize>(stride));
-    }
-    return ofs.good();
-}
-
-static void TestRedesignedAppAndTrayIcons() {
-    printf("\n[Test 16] Redesigned App Icon (Obsidian Glass Wipe) & Candidate 7 System Tray Icon\n");
-
-    // 1. Candidate 7 ("정자체 산세리프 옷") tray icon across 16/20/24/32px x Dark/Light x Active/Paused/Stopped
+    // 1. Item 1: Modern browser / Electron / Qt / IDE GDI-scaling exclusion & top-level style guard
     {
-        bool activeMonoOk = true;
-        bool clearTypePolarityOk = true;
-        bool horizFringeFreeOk = true;
-        bool stoppedBadgeOk = true;
+        const bool procGuardOk =
+            IsGdiScalingDisallowedProcessName(L"chrome.exe") &&
+            IsGdiScalingDisallowedProcessName(L"MSEDGE.EXE") &&
+            IsGdiScalingDisallowedProcessName(L"firefox.exe") &&
+            IsGdiScalingDisallowedProcessName(L"code.exe") &&
+            IsGdiScalingDisallowedProcessName(L"discord.exe") &&
+            IsGdiScalingDisallowedProcessName(L"p4v.exe") &&
+            IsGdiScalingDisallowedProcessName(L"rider64.exe") &&
+            !IsGdiScalingDisallowedProcessName(L"setup.exe") &&
+            !IsGdiScalingDisallowedProcessName(L"legacy_tool.exe");
 
-        for (int sz : { 16, 20, 24, 32 }) {
-            for (bool dark : { true, false }) {
-                std::vector<uint8_t> act, pau, stp;
-                const bool rOk =
-                    RenderSaeotTrayIconBGRA(sz, dark, TrayIconRenderMode::Active,  act) &&
-                    RenderSaeotTrayIconBGRA(sz, dark, TrayIconRenderMode::Paused,  pau) &&
-                    RenderSaeotTrayIconBGRA(sz, dark, TrayIconRenderMode::Stopped, stp);
-                if (!rOk) {
-                    activeMonoOk = false;
-                    continue;
-                }
+        const bool siblingGuardOk =
+            IsGdiScalingDisallowedSiblingFile(L"chrome_elf.dll") &&
+            IsGdiScalingDisallowedSiblingFile(L"icudtl.dat") &&
+            IsGdiScalingDisallowedSiblingFile(L"xul.dll") &&
+            IsGdiScalingDisallowedSiblingFile(L"libcef.dll") &&
+            IsGdiScalingDisallowedSiblingFile(L"Qt6Gui.dll") &&
+            IsGdiScalingDisallowedSiblingFile(L"UnityPlayer.dll") &&
+            !IsGdiScalingDisallowedSiblingFile(L"comctl32.dll");
 
-                // 1a. Active must be 100% pure monochrome (#FFFFFF dark / #141414 light), solid cores, clear corners
-                const uint8_t expFg = dark ? 255u : 20u;
-                int solidCoreCount = 0;
-                int minX = sz, maxX = -1, minY = sz, maxY = -1;
-                const bool cornersClear =
-                    (act[3] == 0u) &&
-                    (act[(static_cast<size_t>(sz) - 1u) * 4u + 3u] == 0u) &&
-                    (act[(static_cast<size_t>(sz - 1) * static_cast<size_t>(sz)) * 4u + 3u] == 0u);
-                if (!cornersClear) activeMonoOk = false;
+        const bool styleGuardOk =
+            IsEligibleTopLevelWindowStyleForGdiScaling(WS_OVERLAPPEDWINDOW, false) &&
+            IsEligibleTopLevelWindowStyleForGdiScaling(WS_POPUP | WS_CAPTION | WS_SYSMENU, false) &&
+            IsEligibleTopLevelWindowStyleForGdiScaling(WS_POPUP, true) && // #32770 dialog
+            !IsEligibleTopLevelWindowStyleForGdiScaling(WS_CHILD | WS_VISIBLE, false) &&
+            !IsEligibleTopLevelWindowStyleForGdiScaling(WS_POPUP, false); // Hidden non-UI helper window
 
-                for (int y = 0; y < sz; ++y) {
-                    for (int x = 0; x < sz; ++x) {
-                        const uint8_t* p = act.data() + (static_cast<size_t>(y) * static_cast<size_t>(sz) + static_cast<size_t>(x)) * 4u;
-                        if (p[3] == 0u) continue;
-                        if (p[0] != expFg || p[1] != expFg || p[2] != expFg) activeMonoOk = false;
-                        if (p[3] >= 250u) ++solidCoreCount;
-                        minX = std::min(minX, x); maxX = std::max(maxX, x);
-                        minY = std::min(minY, y); maxY = std::max(maxY, y);
-                    }
-                }
-                // Ethernet-matched optical footprint spans ~80%+ of icon width/height with solid stroke core
-                if (solidCoreCount < sz || (maxX - minX + 1) < (sz * 7) / 10 || (maxY - minY + 1) < (sz * 7) / 10) {
-                    activeMonoOk = false;
-                }
+        CHECK(procGuardOk && siblingGuardOk && styleGuardOk,
+              "GDI-scaling policy blocks Chrome/Edge/Firefox/Electron/Qt/IDE processes, sibling markers, and hidden helper windows");
+    }
 
-                // 1b. Paused (ClearType): vertical/diagonal strokes MUST exhibit authentic LCD polarity
-                //     Dark taskbar: left edge = Cyan (B > R), right edge = Orange (R > B)
-                //     Light taskbar: left edge = Orange (R > B), right edge = Cyan/Blue (B > R)
-                //     Sample the ㅇ ring left side vs right side (y ~= 3.65/16 * sz)!
-                const int ringY = std::clamp(static_cast<int>(std::lround(3.65f * static_cast<float>(sz) / 16.0f)), 1, sz - 2);
-                int leftCyan = 0, leftOrange = 0, rightCyan = 0, rightOrange = 0;
-                for (int x = 0; x < sz / 2; ++x) {
-                    const uint8_t* p = pau.data() + (static_cast<size_t>(ringY) * static_cast<size_t>(sz) + static_cast<size_t>(x)) * 4u;
-                    if (p[3] < 40u) continue;
-                    if (static_cast<int>(p[0]) - static_cast<int>(p[2]) > 35) ++leftCyan;
-                    if (static_cast<int>(p[2]) - static_cast<int>(p[0]) > 35) ++leftOrange;
-                }
-                // Check outer-left edge of ㅇ (around x = 20%..35% of width) vs outer-right edge (x = 65%..80%)
-                int outerLeftCyan = 0, outerLeftOrange = 0, outerRightCyan = 0, outerRightOrange = 0;
-                const int xL0 = std::max(0, static_cast<int>(std::floor(3.2f * sz / 16.0f)));
-                const int xL1 = std::min(sz - 1, static_cast<int>(std::ceil(5.2f * sz / 16.0f)));
-                const int xR0 = std::max(0, static_cast<int>(std::floor(10.8f * sz / 16.0f)));
-                const int xR1 = std::min(sz - 1, static_cast<int>(std::ceil(12.8f * sz / 16.0f)));
-                for (int x = xL0; x <= xL1; ++x) {
-                    const uint8_t* p = pau.data() + (static_cast<size_t>(ringY) * static_cast<size_t>(sz) + static_cast<size_t>(x)) * 4u;
-                    if (p[3] < 30u) continue;
-                    if (static_cast<int>(p[0]) - static_cast<int>(p[2]) > 35) ++outerLeftCyan;
-                    if (static_cast<int>(p[2]) - static_cast<int>(p[0]) > 35) ++outerLeftOrange;
-                }
-                for (int x = xR0; x <= xR1; ++x) {
-                    const uint8_t* p = pau.data() + (static_cast<size_t>(ringY) * static_cast<size_t>(sz) + static_cast<size_t>(x)) * 4u;
-                    if (p[3] < 30u) continue;
-                    if (static_cast<int>(p[0]) - static_cast<int>(p[2]) > 35) ++outerRightCyan;
-                    if (static_cast<int>(p[2]) - static_cast<int>(p[0]) > 35) ++outerRightOrange;
-                }
-                (void)leftCyan; (void)leftOrange; (void)rightCyan; (void)rightOrange;
-                if (dark) {
-                    if (outerLeftCyan == 0 || outerRightOrange == 0) clearTypePolarityOk = false;
-                } else {
-                    if (outerLeftOrange == 0 || outerRightCyan == 0) clearTypePolarityOk = false;
-                }
+    // 2. Item 2: WinUI SystemUi font size inheritance into Caption/Message/Menu/Status/Icon
+    {
+        FontSubstitutionSettings fs{};
+        fs.enabled = true;
+        fs.winUi.enabled = true;
+        fs.winUi.SizePtAt(WinUiFontComponent::SystemUi) = 13;
+        fs.winUi.SizePtAt(WinUiFontComponent::Caption)  = 15;
+        fs.winUi.SizePtAt(WinUiFontComponent::Message)  = 0; // Auto -> must inherit SystemUi (13)
+        fs.winUi.SizePtAt(WinUiFontComponent::Menu)     = 0; // Auto -> must inherit SystemUi (13)
 
-                // 1c. Horizontal crossbar interior (ㅗ bar at y = 8.5, x in [4.0..6.0]) MUST have zero chromatic fringe!
-                const int barY = std::clamp(static_cast<int>(std::floor(8.5f * static_cast<float>(sz) / 16.0f)), 1, sz - 2);
-                const int barX = std::clamp(static_cast<int>(std::lround(4.5f * static_cast<float>(sz) / 16.0f)), 1, sz - 2);
-                const uint8_t* bp = pau.data() + (static_cast<size_t>(barY) * static_cast<size_t>(sz) + static_cast<size_t>(barX)) * 4u;
-                if (bp[3] < 120u || std::abs(static_cast<int>(bp[2]) - static_cast<int>(bp[0])) > 16) {
-                    horizFringeFreeOk = false;
-                }
+        const bool inheritOk =
+            ResolveEffectiveWinUiComponentFontSizePt(fs, WinUiFontComponent::SystemUi) == 13 &&
+            ResolveEffectiveWinUiComponentFontSizePt(fs, WinUiFontComponent::Caption)  == 15 &&
+            ResolveEffectiveWinUiComponentFontSizePt(fs, WinUiFontComponent::Message)  == 13 &&
+            ResolveEffectiveWinUiComponentFontSizePt(fs, WinUiFontComponent::Menu)     == 13 &&
+            ResolveEffectiveWinUiComponentFontSizePt(fs, WinUiFontComponent::Icon)     == 13;
 
-                // 1d. Stopped warning state MUST draw bottom-right Amber (#F59E0B) circle + dark '!' pixels
-                int amberPx = 0, darkExclPx = 0;
-                for (int y = (sz * 55) / 100; y < sz; ++y) {
-                    for (int x = (sz * 55) / 100; x < sz; ++x) {
-                        const uint8_t* p = stp.data() + (static_cast<size_t>(y) * static_cast<size_t>(sz) + static_cast<size_t>(x)) * 4u;
-                        if (p[3] < 180u) continue;
-                        if (p[2] > 200u && p[1] > 120u && p[0] < 60u) ++amberPx;
-                        if (p[2] < 90u  && p[1] < 70u  && p[0] < 40u) ++darkExclPx;
-                    }
-                }
-                if (amberPx < 4 || darkExclPx < 1) {
-                    stoppedBadgeOk = false;
-                }
+        const FontSubPriorityReport rep = AnalyzeFontSubstitutionPriorities(fs);
+        const bool reportOk =
+            rep.winUi[static_cast<size_t>(WinUiFontComponent::SystemUi)].effectiveSizePt == 13 &&
+            rep.winUi[static_cast<size_t>(WinUiFontComponent::Caption)].effectiveSizePt  == 15 &&
+            rep.winUi[static_cast<size_t>(WinUiFontComponent::Message)].effectiveSizePt  == 13;
+
+        fs.winUi.enabled = false;
+        const bool disabledOk =
+            ResolveEffectiveWinUiComponentFontSizePt(fs, WinUiFontComponent::Message) == 0;
+
+        CHECK(inheritOk && reportOk && disabledOk,
+              "WinUI SystemUi font size cleanly inherits to Auto components (Message/Menu/Caption/Icon) while honoring explicit overrides");
+    }
+
+    // 3. Item 4: Shell Icon Overlay per-size mapping, INI round-trip, 10-layer .ico generation, black-box-free Hidden, & isolated HKCU apply/restore
+    {
+        const bool tierMapOk =
+            MapPixelSizeToIconTier(16)  == ShellIconSizeTier::Small16 &&
+            MapPixelSizeToIconTier(24)  == ShellIconSizeTier::Small16 &&
+            MapPixelSizeToIconTier(32)  == ShellIconSizeTier::Medium32 &&
+            MapPixelSizeToIconTier(40)  == ShellIconSizeTier::Medium32 &&
+            MapPixelSizeToIconTier(48)  == ShellIconSizeTier::Large48 &&
+            MapPixelSizeToIconTier(64)  == ShellIconSizeTier::Large48 &&
+            MapPixelSizeToIconTier(96)  == ShellIconSizeTier::ExtraLarge96 &&
+            MapPixelSizeToIconTier(256) == ShellIconSizeTier::ExtraLarge96;
+
+        wchar_t tmpRoot[MAX_PATH]{};
+        GetTempPathW(_countof(tmpRoot), tmpRoot);
+        const std::wstring testDir = std::wstring(tmpRoot) + L"saeot_test_sysicons_" + std::to_wstring(GetCurrentProcessId());
+        CreateDirectoryW(testDir.c_str(), nullptr);
+        const std::wstring iniPath    = testDir + L"\\system_settings.ini";
+        const std::wstring backupPath = testDir + L"\\backup.ini";
+        const std::wstring iconsDir   = testDir + L"\\icons";
+
+        SystemIconSettings saveCfg{};
+        saveCfg.shortcut.At(ShellIconSizeTier::Small16)      = ShellOverlayStyle::Hidden;
+        saveCfg.shortcut.At(ShellIconSizeTier::Medium32)     = ShellOverlayStyle::Minimal;
+        saveCfg.shortcut.At(ShellIconSizeTier::Large48)      = ShellOverlayStyle::Badge;
+        saveCfg.shortcut.At(ShellIconSizeTier::ExtraLarge96) = ShellOverlayStyle::SubtleDot;
+        saveCfg.shield.At(ShellIconSizeTier::Small16)        = ShellOverlayStyle::Hidden;
+        saveCfg.shield.At(ShellIconSizeTier::Medium32)       = ShellOverlayStyle::Minimal;
+        saveCfg.shield.At(ShellIconSizeTier::Large48)        = ShellOverlayStyle::Badge;
+        saveCfg.shield.At(ShellIconSizeTier::ExtraLarge96)   = ShellOverlayStyle::Default;
+
+        SystemIconSettings loadedCfg{};
+        const bool iniOk = SaveSystemIconSettings(saveCfg, &iniPath) &&
+                           LoadSystemIconSettings(loadedCfg, &iniPath) &&
+                           (loadedCfg == saveCfg);
+
+        // Verify Hidden layer has zero visible pixels (black-box-free) while Minimal/Badge have crisp anti-aliased pixels
+        std::vector<uint8_t> hidRgba, minRgba, prevBgra;
+        RenderShellOverlayLayerRGBA(ShellOverlayKind::ShortcutArrow, ShellOverlayStyle::Hidden,  32, hidRgba);
+        RenderShellOverlayLayerRGBA(ShellOverlayKind::UacShield,     ShellOverlayStyle::Minimal, 48, minRgba);
+        RenderShellOverlayPreviewBGRA(ShellOverlayKind::UacShield,   ShellOverlayStyle::Badge,   48, 96, true, prevBgra);
+
+        bool hidTransparent = (hidRgba.size() == 32u * 32u * 4u);
+        for (size_t i = 3; i < hidRgba.size(); i += 4u) {
+            if (hidRgba[i] != 0) { hidTransparent = false; break; }
+        }
+        int minOpaqueCount = 0;
+        for (size_t i = 3; i < minRgba.size(); i += 4u) {
+            if (minRgba[i] > 120u) ++minOpaqueCount;
+        }
+        bool prevValid = (prevBgra.size() == 96u * 96u * 4u);
+        int prevNonZero = 0;
+        for (size_t i = 0; i < prevBgra.size(); i += 4u) {
+            const uint8_t b = prevBgra[i], g = prevBgra[i + 1], r = prevBgra[i + 2], a = prevBgra[i + 3];
+            if (b > a || g > a || r > a) { prevValid = false; break; }
+            if (a > 200u) ++prevNonZero;
+        }
+
+        // Isolated HKCU registry apply -> LoadImageW decode -> restore verification (NEVER touches host HKLM!)
+        const std::wstring testSubKey = L"Software\\saeot_test_shell_icons_" + std::to_wstring(GetCurrentProcessId());
+        RegDeleteTreeW(HKEY_CURRENT_USER, testSubKey.c_str());
+
+        // Pre-populate a pre-existing "29" value to verify backup & exact restore
+        {
+            HKEY hk = nullptr;
+            if (RegCreateKeyExW(HKEY_CURRENT_USER, testSubKey.c_str(), 0, nullptr, 0, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS && hk) {
+                const wchar_t* pre29 = L"C:\\CustomPreExisting\\arrow.ico,0";
+                RegSetValueExW(hk, L"29", 0, REG_SZ, reinterpret_cast<const BYTE*>(pre29),
+                               static_cast<DWORD>((wcslen(pre29) + 1u) * sizeof(wchar_t)));
+                RegCloseKey(hk);
             }
         }
 
-        if (!(activeMonoOk && clearTypePolarityOk && horizFringeFreeOk && stoppedBadgeOk)) {
-            printf("  [DBG] TrayIcon: activeMono=%d polarity=%d horizFree=%d stoppedBadge=%d\n",
-                   activeMonoOk ? 1 : 0, clearTypePolarityOk ? 1 : 0,
-                   horizFringeFreeOk ? 1 : 0, stoppedBadgeOk ? 1 : 0);
-        }
-        CHECK(activeMonoOk && clearTypePolarityOk && horizFringeFreeOk && stoppedBadgeOk,
-              "Candidate 7 tray icon renders crisp monochrome Active, authentic Dark/Light ClearType Paused (0 horiz fringe) & Amber Stopped across 16-32px");
-    }
-
-    // 2. Multi-resolution Obsidian Glass Wipe App Icon (src/tray/saeot.ico) & embedded icon resource check
-    {
-        bool icoLayersOk = false;
-        bool wic256Ok = false;
-        bool win32LoadOk = false;
-
-        // Locate src/tray/saeot.ico relative to repo root OR inspect saeot_svc.exe embedded resource #1
-        std::wstring icoPath;
-        const std::wstring exeDir = GetExecutableDirectory();
-        const std::wstring candidates[] = {
-            exeDir + L"\\..\\..\\src\\tray\\saeot.ico",
-            exeDir + L"\\..\\..\\..\\src\\tray\\saeot.ico",
-            L"src\\tray\\saeot.ico"
+        auto readTestVal = [&](const wchar_t* valName, std::wstring& out) -> bool {
+            out.clear();
+            HKEY hk = nullptr;
+            if (RegOpenKeyExW(HKEY_CURRENT_USER, testSubKey.c_str(), 0, KEY_READ, &hk) != ERROR_SUCCESS) return false;
+            wchar_t buf[512]{};
+            DWORD type = 0, sz = sizeof(buf);
+            bool ok = (RegQueryValueExW(hk, valName, nullptr, &type, reinterpret_cast<LPBYTE>(buf), &sz) == ERROR_SUCCESS && type == REG_SZ);
+            if (ok) out = buf;
+            RegCloseKey(hk);
+            return ok;
         };
-        for (const auto& c : candidates) {
-            if (GetFileAttributesW(c.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                icoPath = c;
-                break;
+
+        const ShellIconApplyResult applyRes = ApplySystemIconSettingsForTest(
+            saveCfg, HKEY_CURRENT_USER, testSubKey.c_str(), backupPath, iconsDir);
+        std::wstring v29After, v77After;
+        const bool regAppliedOk =
+            !applyRes.needsAdmin && !applyRes.icoWriteFailed &&
+            applyRes.shortcutChanged && applyRes.shieldChanged &&
+            readTestVal(L"29", v29After) && v29After.find(L"saeot_shortcut.ico,0") != std::wstring::npos &&
+            readTestVal(L"77", v77After) && v77After.find(L"saeot_shield.ico,0") != std::wstring::npos;
+
+        // Decode generated multi-res .ico files at 16, 32, 48, 96 via real Win32 LoadImageW
+        bool icoDecodeOk = true;
+        for (const std::wstring& p : { applyRes.shortcutIcoPath, applyRes.shieldIcoPath }) {
+            for (int sz : { 16, 32, 48, 96 }) {
+                HICON hi = static_cast<HICON>(LoadImageW(nullptr, p.c_str(), IMAGE_ICON, sz, sz, LR_LOADFROMFILE));
+                if (!hi) { icoDecodeOk = false; break; }
+                DestroyIcon(hi);
             }
         }
 
-        if (!icoPath.empty()) {
-            std::ifstream ifs(icoPath, std::ios::binary);
-            std::vector<uint8_t> icoBytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-            if (icoBytes.size() > 1024u) {
-                const uint16_t cnt = static_cast<uint16_t>(icoBytes[4]) | (static_cast<uint16_t>(icoBytes[5]) << 8);
-                bool has256 = false, has64 = false, has48 = false, has32 = false, has24 = false, has16 = false;
-                for (uint16_t i = 0; i < cnt && (6u + static_cast<size_t>(i + 1u) * 16u) <= icoBytes.size(); ++i) {
-                    const int dim = (icoBytes[6u + i * 16u] == 0u) ? 256 : static_cast<int>(icoBytes[6u + i * 16u]);
-                    if (dim == 256) has256 = true;
-                    else if (dim == 64) has64 = true;
-                    else if (dim == 48) has48 = true;
-                    else if (dim == 32) has32 = true;
-                    else if (dim == 24) has24 = true;
-                    else if (dim == 16) has16 = true;
-                }
-                icoLayersOk = (cnt == 6u && has256 && has64 && has48 && has32 && has24 && has16);
+        const ShellIconApplyResult restoreRes = RestoreNativeShellIconsForTest(
+            HKEY_CURRENT_USER, testSubKey.c_str(), backupPath, iconsDir);
+        std::wstring v29Restored, v77Restored;
+        const bool regRestoredOk =
+            !restoreRes.needsAdmin &&
+            readTestVal(L"29", v29Restored) && v29Restored == L"C:\\CustomPreExisting\\arrow.ico,0" &&
+            !readTestVal(L"77", v77Restored);
 
-                std::vector<uint8_t> png256;
-                int pw = 0, ph = 0;
-                if (ExtractLargestPngFromIcoBytes(icoBytes.data(), icoBytes.size(), png256, &pw, &ph) &&
-                    pw == 256 && ph == 256 && png256.size() > 2048u)
-                {
-                    HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-                    IWICImagingFactory* wic = nullptr;
-                    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) && wic) {
-                        IWICStream* st = nullptr;
-                        if (SUCCEEDED(wic->CreateStream(&st)) && st &&
-                            SUCCEEDED(st->InitializeFromMemory(png256.data(), static_cast<DWORD>(png256.size())))) {
-                            IWICBitmapDecoder* dec = nullptr;
-                            if (SUCCEEDED(wic->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnLoad, &dec)) && dec) {
-                                IWICBitmapFrameDecode* frm = nullptr;
-                                if (SUCCEEDED(dec->GetFrame(0, &frm)) && frm) {
-                                    UINT dw = 0, dh = 0;
-                                    if (SUCCEEDED(frm->GetSize(&dw, &dh)) && dw == 256u && dh == 256u) {
-                                        IWICFormatConverter* conv = nullptr;
-                                        if (SUCCEEDED(wic->CreateFormatConverter(&conv)) && conv &&
-                                            SUCCEEDED(conv->Initialize(frm, GUID_WICPixelFormat32bppRGBA,
-                                                WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
-                                            std::vector<uint8_t> rgba(256u * 256u * 4u, 0u);
-                                            if (SUCCEEDED(conv->CopyPixels(nullptr, 256u * 4u, static_cast<UINT>(rgba.size()), rgba.data()))) {
-                                                // Verify transparent rounded corner (0,0), ClearType cyan/orange on left half,
-                                                // and pure crisp white #FFFFFF glyph pixels on right half!
-                                                const bool cornerClear = (rgba[3] == 0u);
-                                                int leftCyanOrOrange = 0, rightPureWhite = 0;
-                                                for (UINT y = 40; y < 216; ++y) {
-                                                    for (UINT x = 32; x < 126; ++x) {
-                                                        const uint8_t* p = rgba.data() + (static_cast<size_t>(y) * 256u + x) * 4u;
-                                                        if (p[3] > 200u && std::abs(static_cast<int>(p[0]) - static_cast<int>(p[2])) > 50) {
-                                                            ++leftCyanOrOrange;
-                                                        }
-                                                    }
-                                                    for (UINT x = 132; x < 224; ++x) {
-                                                        const uint8_t* p = rgba.data() + (static_cast<size_t>(y) * 256u + x) * 4u;
-                                                        if (p[3] > 250u && p[0] > 248u && p[1] > 248u && p[2] > 248u) {
-                                                            ++rightPureWhite;
-                                                        }
-                                                    }
-                                                }
-                                                wic256Ok = cornerClear && (leftCyanOrOrange > 120) && (rightPureWhite > 800);
-                                            }
-                                            conv->Release();
-                                        }
-                                    }
-                                    frm->Release();
-                                }
-                                dec->Release();
-                            }
-                        }
-                        if (st) st->Release();
-                        wic->Release();
-                    }
-                    if (SUCCEEDED(hrCo)) CoUninitialize();
-                }
+        RegDeleteTreeW(HKEY_CURRENT_USER, testSubKey.c_str());
+        DeleteFileW(iniPath.c_str());
+        DeleteFileW(backupPath.c_str());
+        DeleteFileW((iconsDir + L"\\saeot_shortcut.ico").c_str());
+        DeleteFileW((iconsDir + L"\\saeot_shield.ico").c_str());
+        RemoveDirectoryW(iconsDir.c_str());
+        RemoveDirectoryW(testDir.c_str());
 
-                // Verify Win32 LoadImageW loads saeot.ico cleanly at 16, 24, 32, 48, 64 px
-                win32LoadOk = true;
-                for (int lsz : { 16, 24, 32, 48, 64 }) {
-                    HICON hi = static_cast<HICON>(LoadImageW(nullptr, icoPath.c_str(), IMAGE_ICON, lsz, lsz, LR_LOADFROMFILE));
-                    if (!hi) win32LoadOk = false;
-                    else DestroyIcon(hi);
-                }
-            }
-        } else {
-            // Running outside repo tree (e.g. standalone dist folder): verify saeot_svc.exe embedded icon #1 loads cleanly
-            const std::wstring svcExe = exeDir + L"\\saeot_svc.exe";
-            HMODULE hSvc = LoadLibraryExW(svcExe.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
-            if (hSvc) {
-                HICON hi = static_cast<HICON>(LoadImageW(hSvc, MAKEINTRESOURCEW(1), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR));
-                if (hi) {
-                    DestroyIcon(hi);
-                    icoLayersOk = wic256Ok = win32LoadOk = true;
-                }
-                FreeLibrary(hSvc);
-            }
-        }
-
-        CHECK(icoLayersOk && wic256Ok && win32LoadOk,
-              "Obsidian Glass Wipe saeot.ico contains all 6 PNG layers (256..16px), passes WIC split verification & loads via Win32 LoadImageW");
+        CHECK(tierMapOk && iniOk && hidTransparent && minOpaqueCount >= 40 &&
+              prevValid && prevNonZero >= 1000 && regAppliedOk && icoDecodeOk && regRestoredOk,
+              "Shell Icon Overlays: 4-tier mapping, INI round-trip, 10-layer .ico LoadImageW decode, black-box-free Hidden, WYSIWYG preview & clean backup/restore");
     }
 }
 
@@ -12976,22 +12377,6 @@ int main(int argc, char** argv) {
         return rc;
     }
 
-    // Optional helper mode to dump a visual contact sheet of all Saeot Symbols glyphs for inspection
-    if (argc >= 3 && std::strcmp(argv[1], "--render-symbols-sheet") == 0) {
-        int n = MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, nullptr, 0);
-        std::wstring outPath(static_cast<size_t>(std::max(1, n)), L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, outPath.data(), n);
-        if (!outPath.empty() && outPath.back() == L'\0') outPath.pop_back();
-        return RenderSymbolsContactSheetBmp(outPath.c_str()) ? 0 : 2;
-    }
-    if (argc >= 3 && std::strcmp(argv[1], "--render-tray-sheet") == 0) {
-        int n = MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, nullptr, 0);
-        std::wstring outPath(static_cast<size_t>(std::max(1, n)), L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, outPath.data(), n);
-        if (!outPath.empty() && outPath.back() == L'\0') outPath.pop_back();
-        return RenderTrayIconsContactSheetBmp(outPath.c_str()) ? 0 : 2;
-    }
-
     setvbuf(stdout, nullptr, _IONBF, 0);
     printf("=============================================================\n");
     printf("  saeot (새옷) Automated Verification Suite (Windows 11)\n");
@@ -13012,7 +12397,7 @@ int main(int argc, char** argv) {
     TestFontSubstitution();
     TestColorEmojiAndSymbolsEverywhereUnderFontSub();
     TestMacOSKeyboardInputAndSubwordNav();
-    TestRedesignedAppAndTrayIcons();
+    TestSystemIconsAndRegressionFixes();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

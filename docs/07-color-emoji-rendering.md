@@ -67,10 +67,12 @@ flowchart LR
     HAND -->|"OS 애니메이션 OFF 또는\nSnap Bar 200dp 하향 복귀"| INSTANT["0ms 즉시 동기 전환\n(오버레이 0px 원본 정렬 복원)"]
 ```
 
-| 단계 | 구현 상세 |
-|---|---|
-| **초경량 필터 & 스레드 훅** | `DefWindowProcW/A`, `DefDlgProcW`, `ShowWindow`, `SetWindowTextW/A` + 소유 스레드 `WH_CALLWNDPROC` · `WH_CALLWNDPROCRET` · `WH_GETMESSAGE`(모달 드래그 `WM_MOUSEMOVE` 0지연 선제 감시, `conhost.exe` 포함) |
-| **네이티브 크롬 100% 보존** | `DWMWA_ALLOW_NCPAINT`를 사용하지 않고 `SetWindowThemeAttribute(WTNCA_NODRAWCAPTION)`만 적용 — Windows 11 1px 둥근 테두리·강조색·`conhost.exe` 어두운 GDI 영역 100% 보존 |
-| **Smart 1:1 Lockstep (이동 · 리사이즈)** | `WM_WINDOWPOSCHANGING` 시점에 일반 드래그뿐 아니라 좌측/상단 테두리 리사이즈에서도 `overlayHwnd`를 동기 이동하고, 확장 리사이즈 중 불필요한 재래스터화를 생략해 WMP Legacy 등 무거운 창에서도 지연 최소화 |
-| **Targeted Native DWM Handoff & 애니메이션 연동 전환** | 고속 상향 플릭 예측(`dy <= -12dp`, 상단 `120dp` → `16dp` 투영), 직접 상단 진입 `14dp`, 비클로킹 확장 Snap Bar 창 감지(미확장 시 `48dp` 이탈 즉시 복귀), 멀티모니터 혼합 DPI 커서 모니터 DPI 조회(`ResolveCursorMonitorEffectiveDpi`), 화면 가장자리 스냅, 최대화/최소화, `WM_DPICHANGED`/`WM_DISPLAYCHANGE`(1프레임 `16ms`), `DWMWA_CLOAKED`, `Win+Tab`/`Alt+Tab`에서만 네이티브 DWM 캡션으로 인계. 일반 공간 드롭 시 불필요한 330ms 대기 없이 0ms 즉시 복원하며, 최대화·복원·스냅은 `SPI_GETANIMATION`·`SPI_GETCLIENTAREAANIMATION`을 실시간 조회해 **OS 애니메이션 활성 시 330ms 대기 후 무깜빡임 전환**, **비활성 시 0ms 즉시 전환** |
-| **전 DPI(100%~600%) · 전 창 스타일 · 6K/8K 0px 정렬 & 무깜빡임 전환** | `16384×384` · `600% DPI`(`ppem <= 128`, 접근성 텍스트 확대 포함) 지원 및 제목 폭 기반 경량 DIB 할당(렌더링 실패 시 원본 DWM 캡션 숨김 자동 차단). `SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS)` + `GetTextMetricsW` 캐싱 기반 `((h - tmHeight) / 2) + tmAscent` 수직 0px 정렬(100%~400% 전 구간 30/30 오차 0px) 및 `extOff + 2*borderPx + SM_CXSMICON + 5dp` 기반 11종 창 스타일(`Sizable`, `FixedSingle`, `FixedDialog`, `Fixed3D`, `ToolWindow`, `Maximized`) 0px 수평 정렬, `capBtnRc.right > winW + 16` 가드, `ShowWindow(SW_SHOWNOACTIVATE)` → `SetNativeCaptionHidden(true)` 무깜빡임 전환 |
+- **초경량 필터 & 스레드 훅**: `DefWindowProcW/A`, `DefDlgProcW`, `ShowWindow`, `SetWindowTextW/A`와 소유 스레드 `WH_CALLWNDPROC`/`WH_CALLWNDPROCRET`/`WH_GETMESSAGE`(모달 드래그 선제 감시, `conhost.exe` 포함)를 결합해 감시합니다.
+- **네이티브 크롬 100% 보존**: `DWMWA_ALLOW_NCPAINT`를 사용하지 않고 `WTNCA_NODRAWCAPTION`만 적용해 Windows 11의 1px 둥근 테두리·강조색·`conhost.exe` 다크 영역을 그대로 보존합니다.
+- **Smart 1:1 Lockstep (이동 · 리사이즈)**: `WM_WINDOWPOSCHANGING` 시점에 일반 드래그 및 좌/상단 리사이즈에서 오버레이를 0px 동기 추적하며, 확장 리사이즈 중 불필요한 재래스터화를 생략합니다.
+- **Targeted Native DWM Handoff & 애니메이션 연동**:
+  - 상단 Snap Bar 진입(플릭 예측 `dy <= -12dp`, 직접 진입 `14dp`), 가장자리 스냅, 최대화/최소화, `WM_DPICHANGED`/`WM_DISPLAYCHANGE`, `DWMWA_CLOAKED`, `Win+Tab`/`Alt+Tab`에서만 네이티브 DWM 캡션으로 인계합니다.
+  - `SPI_GETANIMATION`·`SPI_GETCLIENTAREAANIMATION`을 실시간 조회해 **OS 애니메이션 켜짐 시 330ms 대기 후 무깜빡임 복원**, **꺼짐 시 0ms 즉시 복원**합니다.
+- **전 DPI (`100%~600%`) · 6K/8K 0px 정렬**:
+  - 최대 `16384×384` · `600% DPI`(`ppem <= 128`)를 지원하며, 제목 폭 기반 경량 DIB 할당으로 메모리를 절약합니다.
+  - `SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS)` + `GetTextMetricsW` 기반 수직(`((h - tmHeight) / 2) + tmAscent`) 및 11종 창 스타일 수평 **0px 정렬**을 유지하고 `ShowWindow(SW_SHOWNOACTIVATE)` → `SetNativeCaptionHidden(true)` 순으로 무깜빡임 전환합니다.
