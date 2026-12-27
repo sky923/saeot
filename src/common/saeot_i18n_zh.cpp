@@ -834,6 +834,23 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.macinput.subword.jb_btn_install"]    = L"注册 InDifferentHumpsMode 按键映射";
     m["gui.macinput.subword.jb_btn_remove"]     = L"取消注册（恢复原按键映射）";
     m["gui.macinput.subword.jb_none_found"]     = L"未在 %APPDATA%\\JetBrains 或 %APPDATA%\\Google 下检测到已安装的 JetBrains IDE 或 Android Studio 配置目录。";
+
+    // Developer & Development Info Card (General & Terms page)
+    m["gui.gen.dev.title"]        = L"开发者与开发信息";
+    m["gui.gen.dev.subtitle"]     = L"saeot (새옷) 项目的开发者、开源仓库及核心技术栈信息。";
+    m["gui.gen.dev.lbl_author"]   = L"开发者";
+    m["gui.gen.dev.lbl_license"]  = L"开源协议";
+    m["gui.gen.dev.lbl_repo"]     = L"GitHub 仓库";
+    m["gui.gen.dev.lbl_website"]  = L"官方网站";
+    m["gui.gen.dev.lbl_build"]    = L"构建信息";
+    m["gui.gen.dev.lbl_ui_stack"] = L"UI 与语言";
+    m["gui.gen.dev.lbl_engine"]   = L"核心引擎";
+    m["gui.gen.dev.lbl_pipeline"] = L"渲染管线";
+    m["gui.gen.dev.val_license"]  = L"MIT License（免费开源）";
+    m["gui.gen.dev.btn_github"]   = L"打开 GitHub 仓库";
+    m["gui.gen.dev.btn_website"]  = L"打开官方网站";
+    m["gui.gen.dev.btn_issues"]   = L"提交问题与反馈";
+    m["gui.gen.dev.btn_copy"]     = L"复制开发信息";
 }
 
 } // namespace saeot::i18n

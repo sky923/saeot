@@ -230,6 +230,14 @@ struct MainWindow : MainWindowT<MainWindow> {
                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnStopAllClick(winrt::Windows::Foundation::IInspectable const&,
                         winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGenOpenGithubClick(winrt::Windows::Foundation::IInspectable const&,
+                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGenOpenWebsiteClick(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGenOpenIssuesClick(winrt::Windows::Foundation::IInspectable const&,
+                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGenCopyDevInfoClick(winrt::Windows::Foundation::IInspectable const&,
+                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnCopyTermsClick(winrt::Windows::Foundation::IInspectable const&,
                           winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 

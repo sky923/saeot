@@ -630,4 +630,11 @@ int ResolveRuntimeWinUiComponentNativeSizePt(
     WinUiFontComponent component,
     LONG currentGeneration) noexcept;
 
+// Returns the DirectWrite font-size multiplier (configuredPt / nativePt, clamped to [0.60, 2.50])
+// for a Windows UI system font face (e.g. "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic"),
+// or 1.0f if no Windows UI size override applies to that face.
+float ResolveRuntimeWinUiFontSizeScaleForFace(
+    const wchar_t* faceName,
+    LONG currentGeneration) noexcept;
+
 } // namespace saeot

@@ -834,6 +834,23 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.macinput.subword.jb_btn_install"]    = L"InDifferentHumpsMode キーマップを登録";
     m["gui.macinput.subword.jb_btn_remove"]     = L"登録解除 (元のキーマップへ復元)";
     m["gui.macinput.subword.jb_none_found"]     = L"JetBrains IDE または Android Studio の設定フォルダー (%APPDATA%\\JetBrains · %APPDATA%\\Google) が検出されませんでした。";
+
+    // Developer & Development Info Card (General & Terms page)
+    m["gui.gen.dev.title"]        = L"開発者・開発情報";
+    m["gui.gen.dev.subtitle"]     = L"saeot (새옷) プロジェクトの開発者、オープンソースリポジトリ、および主要技術スタック情報です。";
+    m["gui.gen.dev.lbl_author"]   = L"開発者";
+    m["gui.gen.dev.lbl_license"]  = L"ライセンス";
+    m["gui.gen.dev.lbl_repo"]     = L"GitHub リポジトリ";
+    m["gui.gen.dev.lbl_website"]  = L"公式サイト";
+    m["gui.gen.dev.lbl_build"]    = L"ビルド情報";
+    m["gui.gen.dev.lbl_ui_stack"] = L"UI・言語";
+    m["gui.gen.dev.lbl_engine"]   = L"コアエンジン";
+    m["gui.gen.dev.lbl_pipeline"] = L"対応パイプライン";
+    m["gui.gen.dev.val_license"]  = L"MIT License (オープンソース・無料)";
+    m["gui.gen.dev.btn_github"]   = L"GitHub を開く";
+    m["gui.gen.dev.btn_website"]  = L"公式サイトを開く";
+    m["gui.gen.dev.btn_issues"]   = L"Issue・不具合報告";
+    m["gui.gen.dev.btn_copy"]     = L"開発情報をコピー";
 }
 
 } // namespace saeot::i18n

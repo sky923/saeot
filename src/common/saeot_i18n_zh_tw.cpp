@@ -833,6 +833,23 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.macinput.subword.jb_btn_install"]    = L"登錄 InDifferentHumpsMode 按鍵對應";
     m["gui.macinput.subword.jb_btn_remove"]     = L"解除登錄 (還原原按鍵對應)";
     m["gui.macinput.subword.jb_none_found"]     = L"未在 %APPDATA%\\JetBrains 或 %APPDATA%\\Google 下偵測到已安裝的 JetBrains IDE 或 Android Studio 設定資料夾。";
+
+    // Developer & Development Info Card (General & Terms page)
+    m["gui.gen.dev.title"]        = L"開發者與開發資訊";
+    m["gui.gen.dev.subtitle"]     = L"saeot (새옷) 專案的開發者、開源儲存庫及核心技術架構資訊。";
+    m["gui.gen.dev.lbl_author"]   = L"開發者";
+    m["gui.gen.dev.lbl_license"]  = L"授權條款";
+    m["gui.gen.dev.lbl_repo"]     = L"GitHub 儲存庫";
+    m["gui.gen.dev.lbl_website"]  = L"官方網站";
+    m["gui.gen.dev.lbl_build"]    = L"建置資訊";
+    m["gui.gen.dev.lbl_ui_stack"] = L"UI 與語言";
+    m["gui.gen.dev.lbl_engine"]   = L"核心引擎";
+    m["gui.gen.dev.lbl_pipeline"] = L"算繪管線";
+    m["gui.gen.dev.val_license"]  = L"MIT License (免費開源)";
+    m["gui.gen.dev.btn_github"]   = L"開啟 GitHub 儲存庫";
+    m["gui.gen.dev.btn_website"]  = L"開啟官方網站";
+    m["gui.gen.dev.btn_issues"]   = L"回報問題與建議";
+    m["gui.gen.dev.btn_copy"]     = L"複製開發資訊";
 }
 
 } // namespace saeot::i18n

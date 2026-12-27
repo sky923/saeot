@@ -902,6 +902,23 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.macinput.subword.jb_btn_install"]    = L"InDifferentHumpsMode 키맵 등록";
     m["gui.macinput.subword.jb_btn_remove"]     = L"등록 해제 (원본 키맵 복원)";
     m["gui.macinput.subword.jb_none_found"]     = L"설치된 JetBrains IDE / Android Studio 설정 폴더(%APPDATA%\\JetBrains · %APPDATA%\\Google)가 감지되지 않았습니다.";
+
+    // Developer & Development Info Card (General & Terms page)
+    m["gui.gen.dev.title"]        = L"개발자 · 개발 정보";
+    m["gui.gen.dev.subtitle"]     = L"새옷(saeot) 프로젝트의 개발자, 오픈소스 저장소 및 핵심 기술 스택 정보입니다.";
+    m["gui.gen.dev.lbl_author"]   = L"개발자";
+    m["gui.gen.dev.lbl_license"]  = L"라이선스";
+    m["gui.gen.dev.lbl_repo"]     = L"GitHub 저장소";
+    m["gui.gen.dev.lbl_website"]  = L"공식 홈페이지";
+    m["gui.gen.dev.lbl_build"]    = L"빌드 정보";
+    m["gui.gen.dev.lbl_ui_stack"] = L"UI · 언어";
+    m["gui.gen.dev.lbl_engine"]   = L"렌더링 · 후킹 엔진";
+    m["gui.gen.dev.lbl_pipeline"] = L"지원 파이프라인";
+    m["gui.gen.dev.val_license"]  = L"MIT License (오픈소스 · 무료)";
+    m["gui.gen.dev.btn_github"]   = L"GitHub 저장소 열기";
+    m["gui.gen.dev.btn_website"]  = L"공식 홈페이지 열기";
+    m["gui.gen.dev.btn_issues"]   = L"이슈 · 버그 제보";
+    m["gui.gen.dev.btn_copy"]     = L"개발 정보 복사";
 }
 
 void PopulateBuiltInEnglish(StringMap& m) {
@@ -1733,6 +1750,23 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.macinput.subword.jb_btn_install"]    = L"Register InDifferentHumpsMode Keymap";
     m["gui.macinput.subword.jb_btn_remove"]     = L"Unregister (Restore Original Keymap)";
     m["gui.macinput.subword.jb_none_found"]     = L"No JetBrains IDE or Android Studio config directory detected under %APPDATA%\\JetBrains or %APPDATA%\\Google.";
+
+    // Developer & Development Info Card (General & Terms page)
+    m["gui.gen.dev.title"]        = L"Developer & Development Info";
+    m["gui.gen.dev.subtitle"]     = L"Author, open-source repository, and core engineering stack behind saeot.";
+    m["gui.gen.dev.lbl_author"]   = L"Developer";
+    m["gui.gen.dev.lbl_license"]  = L"License";
+    m["gui.gen.dev.lbl_repo"]     = L"GitHub Repository";
+    m["gui.gen.dev.lbl_website"]  = L"Official Website";
+    m["gui.gen.dev.lbl_build"]    = L"Build Info";
+    m["gui.gen.dev.lbl_ui_stack"] = L"UI & Language";
+    m["gui.gen.dev.lbl_engine"]   = L"Core Engines";
+    m["gui.gen.dev.lbl_pipeline"] = L"Rendering Pipeline";
+    m["gui.gen.dev.val_license"]  = L"MIT License (Free & Open Source)";
+    m["gui.gen.dev.btn_github"]   = L"Open GitHub Repo";
+    m["gui.gen.dev.btn_website"]  = L"Open Official Site";
+    m["gui.gen.dev.btn_issues"]   = L"Report an Issue";
+    m["gui.gen.dev.btn_copy"]     = L"Copy Dev Info";
 }
 
 bool LoadLanguageFileLocked(const std::wstring& filePath) {

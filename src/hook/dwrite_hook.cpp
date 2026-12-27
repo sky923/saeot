@@ -2881,22 +2881,71 @@ static bool IsSystemOrNullFontCollection(IDWriteFactory* factory, IDWriteFontCol
     if (!col) return true;
     if (!factory) return false;
     FontFallbackTlsGuard guard;
-    IDWriteFontCollection* sysCol = nullptr;
-    if (FAILED(factory->GetSystemFontCollection(&sysCol, FALSE)) || !sysCol) {
+
+    IUnknown* uCol = nullptr;
+    if (FAILED(col->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&uCol))) || !uCol) {
         return false;
     }
-    bool same = (col == sysCol);
-    if (!same) {
-        IUnknown* u1 = nullptr;
-        IUnknown* u2 = nullptr;
-        if (SUCCEEDED(col->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&u1))) && u1 &&
-            SUCCEEDED(sysCol->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&u2))) && u2) {
-            same = (u1 == u2);
+
+    auto matches = [&](IDWriteFontCollection* candidate) -> bool {
+        if (!candidate) return false;
+        if (candidate == col) return true;
+        IUnknown* uCand = nullptr;
+        bool eq = false;
+        if (SUCCEEDED(candidate->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&uCand))) && uCand) {
+            eq = (uCand == uCol);
+            uCand->Release();
         }
-        if (u1) u1->Release();
-        if (u2) u2->Release();
+        return eq;
+    };
+
+    bool same = false;
+    // 1. Standard WWS system font collection (Win32 / legacy DirectWrite)
+    IDWriteFontCollection* sysWws = nullptr;
+    if (SUCCEEDED(factory->GetSystemFontCollection(&sysWws, FALSE)) && sysWws) {
+        same = matches(sysWws);
+        sysWws->Release();
     }
-    sysCol->Release();
+
+    // 2. Modern Windows 11 Typographic & Downloadable system font collections (WinUI 3 / UWP / XAML / Explorer / Settings)
+    if (!same) {
+        IDWriteFactory6* fac6 = nullptr;
+        if (SUCCEEDED(factory->QueryInterface(__uuidof(IDWriteFactory6), reinterpret_cast<void**>(&fac6))) && fac6) {
+            static constexpr std::pair<BOOL, DWRITE_FONT_FAMILY_MODEL> kModels[] = {
+                { FALSE, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC },
+                { TRUE,  DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC },
+                { TRUE,  DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE },
+            };
+            for (const auto& m : kModels) {
+                IDWriteFontCollection2* col2 = nullptr;
+                if (SUCCEEDED(fac6->GetSystemFontCollection(m.first, m.second, &col2)) && col2) {
+                    same = matches(col2);
+                    col2->Release();
+                    if (same) break;
+                }
+            }
+            fac6->Release();
+        }
+    }
+
+    uCol->Release();
+    return same;
+}
+
+static bool IsSystemOrNullFontCollectionForFallback(bool isCore, IDWriteFontCollection* col) noexcept {
+    if (!col) return true;
+    IDWriteFactory5* fac = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_symFallbackMutex);
+        SaeotSymbolsDWriteCache& cache = isCore ? g_symFallbackCore : g_symFallbackOs;
+        if (EnsureSaeotSymbolsCollectionLocked(cache, isCore) && cache.factory) {
+            fac = cache.factory;
+            fac->AddRef();
+        }
+    }
+    if (!fac) return false;
+    const bool same = IsSystemOrNullFontCollection(fac, col);
+    fac->Release();
     return same;
 }
 
@@ -3206,7 +3255,186 @@ static bool ReadFontFace5PrimaryFamilyName(IDWriteFontFace5* face5, std::wstring
     return ok;
 }
 
-static IDWriteFontCollection* AcquireSystemCollectionForFallback(bool isCore, IDWriteFontCollection* baseCol) {
+// ============================================================================
+// Modern Windows 11 Typographic Model Helpers (WinUI 3 / UWP / XAML / Explorer)
+// In DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, named weight sub-families such as
+// "Noto Sans KR Medium", "Malgun Gothic Semilight", or "Segoe UI Semibold" do
+// NOT exist as standalone typographic family names; they live under their base
+// typographic family ("Noto Sans KR", "Malgun Gothic", "Segoe UI") with a
+// corresponding DWRITE_FONT_AXIS_TAG_WEIGHT value. These helpers cleanly split
+// and reconcile target family + weight axes across both WWS and Typographic APIs!
+// ============================================================================
+static bool TrySplitTypographicFamilyAndWeight(
+    const std::wstring& faceName,
+    std::wstring& outBaseFamily,
+    DWRITE_FONT_WEIGHT& outWeight) noexcept
+{
+    try {
+        outBaseFamily.clear();
+        outWeight = DWRITE_FONT_WEIGHT_NORMAL;
+        std::wstring trimmed = TrimFontName(faceName);
+        if (trimmed.size() < 4u) return false;
+
+        std::wstring low = trimmed;
+        for (wchar_t& ch : low) ch = static_cast<wchar_t>(std::towlower(ch));
+
+        struct WeightSuffix {
+            const wchar_t*     suffix;
+            DWRITE_FONT_WEIGHT weight;
+        };
+        static constexpr WeightSuffix kWeightSuffixes[] = {
+            { L" extra light", DWRITE_FONT_WEIGHT_EXTRA_LIGHT },
+            { L" ultra light", DWRITE_FONT_WEIGHT_ULTRA_LIGHT },
+            { L" extralight",  DWRITE_FONT_WEIGHT_EXTRA_LIGHT },
+            { L" ultralight",  DWRITE_FONT_WEIGHT_ULTRA_LIGHT },
+            { L" semi light",  DWRITE_FONT_WEIGHT_SEMI_LIGHT  },
+            { L" semilight",   DWRITE_FONT_WEIGHT_SEMI_LIGHT  },
+            { L" extra bold",  DWRITE_FONT_WEIGHT_EXTRA_BOLD  },
+            { L" ultra bold",  DWRITE_FONT_WEIGHT_ULTRA_BOLD  },
+            { L" extrabold",   DWRITE_FONT_WEIGHT_EXTRA_BOLD  },
+            { L" ultrabold",   DWRITE_FONT_WEIGHT_ULTRA_BOLD  },
+            { L" semi bold",   DWRITE_FONT_WEIGHT_SEMI_BOLD   },
+            { L" demi bold",   DWRITE_FONT_WEIGHT_DEMI_BOLD   },
+            { L" semibold",    DWRITE_FONT_WEIGHT_SEMI_BOLD   },
+            { L" demibold",    DWRITE_FONT_WEIGHT_DEMI_BOLD   },
+            { L" hairline",    DWRITE_FONT_WEIGHT_THIN        },
+            { L" regular",     DWRITE_FONT_WEIGHT_NORMAL      },
+            { L" normal",      DWRITE_FONT_WEIGHT_NORMAL      },
+            { L" medium",      DWRITE_FONT_WEIGHT_MEDIUM      },
+            { L" light",       DWRITE_FONT_WEIGHT_LIGHT       },
+            { L" heavy",       DWRITE_FONT_WEIGHT_HEAVY       },
+            { L" black",       DWRITE_FONT_WEIGHT_BLACK       },
+            { L" bold",        DWRITE_FONT_WEIGHT_BOLD        },
+            { L" thin",        DWRITE_FONT_WEIGHT_THIN        },
+        };
+
+        for (const auto& ws : kWeightSuffixes) {
+            const size_t slen = wcslen(ws.suffix);
+            if (low.size() > slen + 1u &&
+                low.compare(low.size() - slen, slen, ws.suffix) == 0) {
+                std::wstring base = TrimFontName(trimmed.substr(0, trimmed.size() - slen));
+                if (!base.empty()) {
+                    outBaseFamily = std::move(base);
+                    outWeight = ws.weight;
+                    return true;
+                }
+            }
+        }
+        return false;
+    } catch (...) {
+        return false;
+    }
+}
+
+static inline DWRITE_FONT_WEIGHT MergeWeightWithTargetInstance(
+    DWRITE_FONT_WEIGHT callerWeight,
+    DWRITE_FONT_WEIGHT instanceWeight) noexcept
+{
+    // When caller asked for standard Regular/Normal weight (400 or unspecified), honor the user's
+    // chosen named instance weight (e.g. Medium=500, Light=300, SemiBold=600).
+    // When caller explicitly requested a distinct typographic hierarchy weight (e.g. Bold=700 heading),
+    // preserve the caller's emphasis!
+    if (callerWeight == DWRITE_FONT_WEIGHT_NORMAL || static_cast<int>(callerWeight) == 0) {
+        return instanceWeight;
+    }
+    return callerWeight;
+}
+
+static void BuildAdjustedFontAxisValues(
+    DWRITE_FONT_AXIS_VALUE const* origAxes,
+    UINT32 origCount,
+    DWRITE_FONT_WEIGHT instanceWeight,
+    std::vector<DWRITE_FONT_AXIS_VALUE>& outAxes)
+{
+    outAxes.clear();
+    outAxes.reserve(origCount + 1u);
+    bool hadWeight = false;
+    if (origAxes && origCount > 0) {
+        for (UINT32 i = 0; i < origCount; ++i) {
+            DWRITE_FONT_AXIS_VALUE av = origAxes[i];
+            if (av.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT) {
+                hadWeight = true;
+                const int w = std::clamp<int>(static_cast<int>(av.value + 0.5f), 1, 999);
+                av.value = static_cast<FLOAT>(MergeWeightWithTargetInstance(
+                    static_cast<DWRITE_FONT_WEIGHT>(w), instanceWeight));
+            }
+            outAxes.push_back(av);
+        }
+    }
+    if (!hadWeight) {
+        outAxes.push_back(DWRITE_FONT_AXIS_VALUE{
+            DWRITE_FONT_AXIS_TAG_WEIGHT,
+            static_cast<FLOAT>(instanceWeight)
+        });
+    }
+}
+
+static bool AreSameFontFamilyOrTypographicBase(
+    const std::wstring& mappedFam,
+    const std::wstring& targetFont) noexcept
+{
+    if (mappedFam.empty() || targetFont.empty()) return false;
+    if (AreSameFontFamilyByAlias(mappedFam, targetFont)) return true;
+    std::wstring baseFam;
+    DWRITE_FONT_WEIGHT dummyW = DWRITE_FONT_WEIGHT_NORMAL;
+    if (TrySplitTypographicFamilyAndWeight(targetFont, baseFam, dummyW) &&
+        AreSameFontFamilyByAlias(mappedFam, baseFam)) {
+        return true;
+    }
+    return false;
+}
+
+static float TryGetDWriteWinUiSizeScale(WCHAR const* faceName) noexcept {
+    try {
+        if (!faceName || faceName[0] == L'\0') return 1.0f;
+        auto& state = GetHookState();
+        if (!state.IsDWriteActive() ||
+            ReentrancyGuard::IsInsideHook() ||
+            IsCurrentProcessWpfRuntime()) {
+            return 1.0f;
+        }
+        FontFallbackTlsGuard fbGuard;
+        ReentrancyGuard gdiGuard;
+        const LONG gen = state.GetCurrentGeneration();
+        if (!HasActiveRuntimeWinUiFontSubstitution(gen)) return 1.0f;
+        return ResolveRuntimeWinUiFontSizeScaleForFace(faceName, gen);
+    } catch (...) {
+        return 1.0f;
+    }
+}
+
+static bool TryResolveDWriteFontSubWithPolicyCore(
+    WCHAR const* familyName,
+    uint8_t gdiPitchAndFamily,
+    bool ignoreFallbackTls,
+    RuntimeFontSubPolicy& outPolicy) noexcept
+{
+    try {
+        outPolicy = RuntimeFontSubPolicy{};
+        if (!familyName || familyName[0] == L'\0') return false;
+        auto& state = GetHookState();
+        if (!state.IsDWriteActive() ||
+            ReentrancyGuard::IsInsideHook() ||
+            (!ignoreFallbackTls && GetHookTlsFlag(HookTlsFlag::InFontFallbackHook)) ||
+            IsCurrentProcessWpfRuntime()) {
+            return false;
+        }
+        FontFallbackTlsGuard fbGuard;
+        ReentrancyGuard gdiGuard;
+        const LONG gen = state.GetCurrentGeneration();
+        if (!HasActiveRuntimeFontSubstitution(gen)) return false;
+        return ResolveRuntimeFontSubstitutionWithPolicy(familyName, gdiPitchAndFamily, gen, outPolicy) &&
+               !outPolicy.targetFont.empty();
+    } catch (...) {
+        return false;
+    }
+}
+
+static IDWriteFontCollection* AcquireSystemCollectionForFallback(
+    bool isCore,
+    IDWriteFontCollection* baseCol,
+    bool preferTypographic = false)
+{
     if (baseCol) {
         baseCol->AddRef();
         return baseCol;
@@ -3222,9 +3450,56 @@ static IDWriteFontCollection* AcquireSystemCollectionForFallback(bool isCore, ID
     }
     if (!fac) return nullptr;
     IDWriteFontCollection* sysCol = nullptr;
-    fac->GetSystemFontCollection(&sysCol, FALSE);
+    if (preferTypographic) {
+        IDWriteFactory6* fac6 = nullptr;
+        if (SUCCEEDED(fac->QueryInterface(__uuidof(IDWriteFactory6), reinterpret_cast<void**>(&fac6))) && fac6) {
+            IDWriteFontCollection2* col2 = nullptr;
+            if (SUCCEEDED(fac6->GetSystemFontCollection(FALSE, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, &col2)) && col2) {
+                sysCol = col2;
+            }
+            fac6->Release();
+        }
+    }
+    if (!sysCol) {
+        fac->GetSystemFontCollection(&sysCol, FALSE);
+    }
     fac->Release();
     return sysCol;
+}
+
+// Caller MUST already hold FontFallbackTlsGuard!
+static bool ResolveFamilyInCollectionForTarget(
+    IDWriteFontCollection* col,
+    const std::wstring& targetFamily,
+    std::wstring& outResolvedFamily,
+    DWRITE_FONT_WEIGHT& outInstanceWeight,
+    bool& outUsedTypographicBase) noexcept
+{
+    outResolvedFamily.clear();
+    outInstanceWeight = DWRITE_FONT_WEIGHT_NORMAL;
+    outUsedTypographicBase = false;
+    if (!col || targetFamily.empty()) return false;
+
+    UINT32 idx = 0;
+    BOOL exists = FALSE;
+    if (SUCCEEDED(col->FindFamilyName(targetFamily.c_str(), &idx, &exists)) && exists) {
+        outResolvedFamily = targetFamily;
+        return true;
+    }
+
+    std::wstring baseFam;
+    DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+    if (TrySplitTypographicFamilyAndWeight(targetFamily, baseFam, instW)) {
+        idx = 0;
+        exists = FALSE;
+        if (SUCCEEDED(col->FindFamilyName(baseFam.c_str(), &idx, &exists)) && exists) {
+            outResolvedFamily = std::move(baseFam);
+            outInstanceWeight = instW;
+            outUsedTypographicBase = true;
+            return true;
+        }
+    }
+    return false;
 }
 
 // Caller MUST already hold FontFallbackTlsGuard!
@@ -3236,21 +3511,103 @@ static IDWriteFont* FindMatchingFontInCollection(
     DWRITE_FONT_STRETCH stretch)
 {
     if (!col || !familyName || familyName[0] == L'\0') return nullptr;
+    std::wstring resolvedFam;
+    DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+    bool usedBase = false;
+    if (!ResolveFamilyInCollectionForTarget(col, familyName, resolvedFam, instW, usedBase)) {
+        return nullptr;
+    }
+    const DWRITE_FONT_WEIGHT effWeight = usedBase ? MergeWeightWithTargetInstance(weight, instW) : weight;
+
     UINT32 idx = 0;
     BOOL exists = FALSE;
-    if (FAILED(col->FindFamilyName(familyName, &idx, &exists)) || !exists) {
+    if (FAILED(col->FindFamilyName(resolvedFam.c_str(), &idx, &exists)) || !exists) {
         return nullptr;
     }
     IDWriteFontFamily* fam = nullptr;
     if (FAILED(col->GetFontFamily(idx, &fam)) || !fam) return nullptr;
     IDWriteFont* font = nullptr;
-    if (FAILED(fam->GetFirstMatchingFont(weight, stretch, style, &font)) || !font) {
+    if (FAILED(fam->GetFirstMatchingFont(effWeight, stretch, style, &font)) || !font) {
         if (fam->GetFontCount() > 0) {
             fam->GetFont(0, &font);
         }
     }
     fam->Release();
     return font;
+}
+
+// Caller MUST already hold FontFallbackTlsGuard!
+// Resolves an axis-accurate IDWriteFontFace5 from a collection (preferring IDWriteFontCollection2::GetMatchingFonts
+// for variable fonts like Noto Sans KR VF / Pretendard VF / Segoe UI Variable).
+static IDWriteFontFace5* FindMatchingFontFace5InCollection(
+    IDWriteFontCollection* col,
+    const wchar_t* familyName,
+    DWRITE_FONT_AXIS_VALUE const* fontAxisValues,
+    UINT32 fontAxisValueCount)
+{
+    if (!col || !familyName || familyName[0] == L'\0') return nullptr;
+
+    std::wstring resolvedFam;
+    DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+    bool usedBase = false;
+    if (!ResolveFamilyInCollectionForTarget(col, familyName, resolvedFam, instW, usedBase)) {
+        return nullptr;
+    }
+
+    std::vector<DWRITE_FONT_AXIS_VALUE> adjAxes;
+    DWRITE_FONT_AXIS_VALUE const* useAxes = fontAxisValues;
+    UINT32 useAxisCount = fontAxisValueCount;
+    if (usedBase) {
+        BuildAdjustedFontAxisValues(fontAxisValues, fontAxisValueCount, instW, adjAxes);
+        useAxes = adjAxes.data();
+        useAxisCount = static_cast<UINT32>(adjAxes.size());
+    }
+
+    IDWriteFontCollection2* col2 = nullptr;
+    if (SUCCEEDED(col->QueryInterface(__uuidof(IDWriteFontCollection2), reinterpret_cast<void**>(&col2))) && col2) {
+        IDWriteFontList2* fontList2 = nullptr;
+        IDWriteFontFace5* outFace5 = nullptr;
+        if (SUCCEEDED(col2->GetMatchingFonts(resolvedFam.c_str(), useAxes, useAxisCount, &fontList2)) && fontList2) {
+            if (fontList2->GetFontCount() > 0u) {
+                IDWriteFont3* font3 = nullptr;
+                if (SUCCEEDED(fontList2->GetFont(0u, &font3)) && font3) {
+                    IDWriteFontFace3* face3 = nullptr;
+                    if (SUCCEEDED(font3->CreateFontFace(&face3)) && face3) {
+                        face3->QueryInterface(__uuidof(IDWriteFontFace5), reinterpret_cast<void**>(&outFace5));
+                        face3->Release();
+                    }
+                    font3->Release();
+                }
+            }
+            fontList2->Release();
+        }
+        col2->Release();
+        if (outFace5) return outFace5;
+    }
+
+    // Fallback path for WWS collections that do not implement IDWriteFontCollection2
+    DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_NORMAL;
+    DWRITE_FONT_STYLE  s = DWRITE_FONT_STYLE_NORMAL;
+    DWRITE_FONT_STRETCH st = DWRITE_FONT_STRETCH_NORMAL;
+    if (useAxes) {
+        for (UINT32 ai = 0; ai < useAxisCount; ++ai) {
+            if (useAxes[ai].axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT) {
+                w = static_cast<DWRITE_FONT_WEIGHT>(std::clamp<int>(static_cast<int>(useAxes[ai].value + 0.5f), 1, 999));
+            } else if (useAxes[ai].axisTag == DWRITE_FONT_AXIS_TAG_ITALIC && useAxes[ai].value >= 0.5f) {
+                s = DWRITE_FONT_STYLE_ITALIC;
+            }
+        }
+    }
+    IDWriteFont* f = FindMatchingFontInCollection(col, resolvedFam.c_str(), w, s, st);
+    if (!f) return nullptr;
+    IDWriteFontFace* ff = nullptr;
+    IDWriteFontFace5* outFace5 = nullptr;
+    if (SUCCEEDED(f->CreateFontFace(&ff)) && ff) {
+        ff->QueryInterface(__uuidof(IDWriteFontFace5), reinterpret_cast<void**>(&outFace5));
+        ff->Release();
+    }
+    f->Release();
+    return outFace5;
 }
 
 // Evaluates a 1st-priority Font Substitution Rule policy on a DirectWrite MapCharacters fallback span
@@ -3597,7 +3954,7 @@ static int EvaluatePolicyForDWriteMapChars(
             pushOs(L"Nirmala UI"); pushOs(L"Leelawadee UI"); pushOs(L"Segoe UI Symbol");
         }
         for (size_t oi = 0; oi < osCount; ++oi) {
-            if (AreSameFontFamilyByAlias(osOrder[oi], policy.targetFont)) continue;
+            if (AreSameFontFamilyOrTypographicBase(osOrder[oi], policy.targetFont)) continue;
             if (IDWriteFont* osFont = FindMatchingFontInCollection(col, osOrder[oi], weight, style, stretch)) {
                 BOOL has = FALSE;
                 if (SUCCEEDED(osFont->HasCharacter(cp0, &has)) && has) {
@@ -3675,12 +4032,51 @@ struct TagFallbackMapChars0 {
                         mappedLength, mappedFont, scale);
         }
 
+        const bool isCore       = IsFallbackObjectDWriteCore(self);
+        const bool isOwnSaeotFb = IsCachedSaeotFallback(self, isCore);
+        const bool isOwnRuleFb  = IsCachedSaeotRuleFallback(self, isCore);
+
+        // Modern Windows 11 UI (WinUI 3 / UWP / XAML / Explorer / Settings / Terminal) often calls
+        // MapCharacters directly with baseFamilyName = "Segoe UI Variable Text" / "Segoe UI" / "Malgun Gothic"
+        // without creating an IDWriteTextFormat. Substitute baseFamilyName BEFORE calling orig(...) so
+        // DirectWrite resolves the target family directly (with typographic base+weight retry when needed)!
+        RuntimeFontSubPolicy baseSubPolicy{};
+        std::wstring effBaseFamilyBuf;
+        wchar_t const* effBaseFamilyName = baseFamilyName;
+        DWRITE_FONT_WEIGHT effBaseWeight = baseWeight;
+        bool substitutedBase = false;
+        float winUiSizeScale = 1.0f;
+
+        if (!isOwnRuleFb && baseFamilyName && baseFamilyName[0] != L'\0' &&
+            !ShouldBypassSubForRecentFallback(baseFamilyName) &&
+            IsSystemOrNullFontCollectionForFallback(isCore, baseFontCollection)) {
+            if (!isOwnSaeotFb) {
+                winUiSizeScale = TryGetDWriteWinUiSizeScale(baseFamilyName);
+            }
+            if (TryResolveDWriteFontSubWithPolicyCore(baseFamilyName, 0u, false, baseSubPolicy)) {
+                FontFallbackTlsGuard probeGuard;
+                IDWriteFontCollection* probeCol = AcquireSystemCollectionForFallback(isCore, baseFontCollection, false);
+                if (probeCol) {
+                    DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+                    bool usedBase = false;
+                    if (ResolveFamilyInCollectionForTarget(probeCol, baseSubPolicy.targetFont, effBaseFamilyBuf, instW, usedBase)) {
+                        effBaseFamilyName = effBaseFamilyBuf.c_str();
+                        if (usedBase) {
+                            effBaseWeight = MergeWeightWithTargetInstance(baseWeight, instW);
+                        }
+                        substitutedBase = true;
+                    }
+                    probeCol->Release();
+                }
+            }
+        }
+
         // CRITICAL: Hold FontFallbackTlsGuard ACROSS orig(...) so DirectWrite's own Windows OS
         // system fallback lookup (e.g. Yu Gothic UI, Microsoft YaHei UI, Segoe UI, Leelawadee UI)
         // is NEVER hijacked back into a substituted font by TagFontCollectionFindFamilyName!
         FontFallbackTlsGuard tlsGuard;
         HRESULT hr = orig(self, analysisSource, textPosition, textLength,
-                          baseFontCollection, baseFamilyName, baseWeight, baseStyle, baseStretch,
+                          baseFontCollection, effBaseFamilyName, effBaseWeight, baseStyle, baseStretch,
                           mappedLength, mappedFont, scale);
         if (FAILED(hr) || !mappedLength || *mappedLength == 0 || !mappedFont || !analysisSource) {
             return hr;
@@ -3688,7 +4084,7 @@ struct TagFallbackMapChars0 {
 
         const bool unmapped = (*mappedFont == nullptr);
         const FallbackSaeotUpgrade fbUpgrade =
-            unmapped ? FallbackSaeotUpgrade::AllSaeot : ClassifyFontFallbackUpgrade(*mappedFont, baseFamilyName);
+            unmapped ? FallbackSaeotUpgrade::AllSaeot : ClassifyFontFallbackUpgrade(*mappedFont, effBaseFamilyName);
 
         bool appliedSaeot = false;
         std::wstring slice;
@@ -3701,7 +4097,6 @@ struct TagFallbackMapChars0 {
 
                 if (replaceLen > 0) {
                     IDWriteFont* symFont = nullptr;
-                    const bool isCore = IsFallbackObjectDWriteCore(self);
                     if (ResolveSaeotSymbolsFallbackFont(isCore, baseFontCollection, &symFont, nullptr) && symFont) {
                         if (*mappedFont) (*mappedFont)->Release();
                         *mappedFont   = symFont;
@@ -3715,18 +4110,96 @@ struct TagFallbackMapChars0 {
             }
         }
 
-        const bool isCore = IsFallbackObjectDWriteCore(self);
-        const bool isOwnRuleFb = IsCachedSaeotRuleFallback(self, isCore);
+        // XAML XamlAutoFontFamily / composite fallback & null-collection MapCharacters path:
+        // When baseFamilyName is null/empty OR baseFontCollection is null (in which case DirectWrite
+        // ignores baseFamilyName and maps directly via fallback rules to Segoe UI / Malgun Gothic!),
+        // substitute the mapped span directly while protecting Color Emojis, Windows Icons & Saeot Symbols!
         RuntimeFontSubPolicy policy{};
-        const bool hasPolicy = !appliedSaeot && !isOwnRuleFb && baseFamilyName && baseFamilyName[0] != L'\0' &&
-                               TryLookupDWriteFontSubPolicyForBase(baseFamilyName, policy);
-        if (hasPolicy) {
-            // Only treat as mapped-to-primary when orig mapped to the SUBSTITUTED target font itself
-            // (not when baseFamilyName was an un-substituted source name that orig matched directly!)
+        bool hasPolicy = false;
+        bool compositeSubstituted = false;
+        const bool nullColFallback = (baseFontCollection == nullptr);
+        if (!appliedSaeot && !isOwnRuleFb &&
+            (!substitutedBase || nullColFallback) &&
+            (!baseFamilyName || baseFamilyName[0] == L'\0' || nullColFallback) &&
+            *mappedFont != nullptr &&
+            IsSystemOrNullFontCollectionForFallback(isCore, baseFontCollection)) {
+            std::wstring mappedFam;
+            if (ReadFontPrimaryFamilyName(*mappedFont, mappedFam) &&
+                !mappedFam.empty() && !IsFontExcludedFromSubstitution(mappedFam)) {
+                if (!isOwnSaeotFb && winUiSizeScale == 1.0f) {
+                    winUiSizeScale = TryGetDWriteWinUiSizeScale(mappedFam.c_str());
+                }
+                RuntimeFontSubPolicy mappedPol{};
+                const bool haveSubPol = (substitutedBase && baseSubPolicy.hasPolicy)
+                    ? (mappedPol = baseSubPolicy, true)
+                    : TryResolveDWriteFontSubWithPolicyCore(mappedFam.c_str(), 0u, true, mappedPol);
+                if (haveSubPol && !AreSameFontFamilyOrTypographicBase(mappedFam, mappedPol.targetFont)) {
+                    const UINT32 wantLen = std::min<UINT32>(*mappedLength, 256u);
+                    if (slice.size() < wantLen) {
+                        ReadTextSourceSlice(analysisSource, textPosition, wantLen, slice);
+                    }
+                    if (!slice.empty()) {
+                        auto isProtectedCpAt = [&](size_t pos, uint32_t cp, size_t ul) -> bool {
+                            const SaeotSymbolCategory cat = ClassifySaeotSymbol(cp);
+                            if (cat != SaeotSymbolCategory::None) return true;
+                            const size_t nxt = pos + ul;
+                            const bool nextIsEmojiVS = (nxt < slice.size() && slice[nxt] == 0xFE0Fu);
+                            const bool nextIsTextVS  = (nxt < slice.size() && slice[nxt] == 0xFE0Eu);
+                            return !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS);
+                        };
+                        size_t u0 = 0;
+                        const uint32_t cp0 = DecodeUtf16At(slice, 0, u0);
+                        if (!isProtectedCpAt(0, cp0, u0)) {
+                            IDWriteFontCollection* col = AcquireSystemCollectionForFallback(isCore, baseFontCollection, false);
+                            if (col) {
+                                IDWriteFont* tgtFont = FindMatchingFontInCollection(
+                                    col, mappedPol.targetFont.c_str(), baseWeight, baseStyle, baseStretch);
+                                BOOL has0 = FALSE;
+                                if (tgtFont && SUCCEEDED(tgtFont->HasCharacter(cp0, &has0)) && has0) {
+                                    const size_t limit = std::min<size_t>(slice.size(), *mappedLength);
+                                    size_t pos = u0;
+                                    while (pos < limit) {
+                                        size_t ul = 0;
+                                        const uint32_t cp = DecodeUtf16At(slice, pos, ul);
+                                        if (isProtectedCpAt(pos, cp, ul)) break;
+                                        BOOL h = FALSE;
+                                        if (FAILED(tgtFont->HasCharacter(cp, &h)) || !h) break;
+                                        pos += ul;
+                                    }
+                                    (*mappedFont)->Release();
+                                    *mappedFont   = tgtFont;
+                                    *mappedLength = std::min<UINT32>(static_cast<UINT32>(pos), textLength);
+                                    compositeSubstituted = true;
+                                    policy = std::move(mappedPol);
+                                    hasPolicy = true;
+                                } else {
+                                    if (tgtFont) tgtFont->Release();
+                                    policy = std::move(mappedPol);
+                                    hasPolicy = true;
+                                }
+                                col->Release();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!appliedSaeot && !isOwnRuleFb && !hasPolicy) {
+            if (substitutedBase && baseSubPolicy.hasPolicy) {
+                policy = baseSubPolicy;
+                hasPolicy = true;
+            } else if (baseFamilyName && baseFamilyName[0] != L'\0') {
+                hasPolicy = TryLookupDWriteFontSubPolicyForBase(baseFamilyName, policy);
+            }
+        }
+
+        if (hasPolicy && !compositeSubstituted) {
+            // Only treat as mapped-to-primary when orig mapped to the SUBSTITUTED target font (or its typographic base)
             bool mappedToPrimary = false;
             std::wstring mappedFam;
             if (*mappedFont && ReadFontPrimaryFamilyName(*mappedFont, mappedFam)) {
-                if (AreSameFontFamilyByAlias(mappedFam, policy.targetFont)) {
+                if (AreSameFontFamilyOrTypographicBase(mappedFam, policy.targetFont)) {
                     mappedToPrimary = true;
                 }
             }
@@ -3761,16 +4234,16 @@ struct TagFallbackMapChars0 {
             }
         }
 
-        // CRITICAL (Chromium / Edge / Electron / Skia / Firefox / WinUI 3 fallback loop fix):
-        // When MapCharacters resolved a fallback font family F different from the primary substituted
-        // font, record F in our short-lived fallback bypass so the caller's immediate
-        // FindFamilyName(F) / GetMatchingFonts(F) returns the AUTHENTIC fallback font F instead of
-        // re-substituting F back into the missing-glyph target font!
+        // Apply Windows UI font size scale once on direct/XAML MapCharacters callers (never on cached Saeot TextFormat fallbacks!)
         if (*mappedFont) {
             std::wstring finalFam;
             if (ReadFontPrimaryFamilyName(*mappedFont, finalFam) && !finalFam.empty()) {
+                if (scale && !appliedSaeot && !isOwnSaeotFb && winUiSizeScale != 1.0f &&
+                    !IsFontExcludedFromSubstitution(finalFam)) {
+                    *scale = (*scale > 0.0f ? *scale : 1.0f) * winUiSizeScale;
+                }
                 const bool isDifferentFromPrimary = hasPolicy
-                    ? !AreSameFontFamilyByAlias(finalFam, policy.targetFont)
+                    ? !AreSameFontFamilyOrTypographicBase(finalFam, policy.targetFont)
                     : (!baseFamilyName || baseFamilyName[0] == L'\0' || !AreSameFontFamilyByAlias(finalFam, baseFamilyName));
                 if (isDifferentFromPrimary) {
                     RecordRecentFallbackFamilyBypass(finalFam);
@@ -3807,10 +4280,49 @@ struct TagFallbackMapChars1 {
                         mappedLength, scale, mappedFontFace);
         }
 
+        const bool isCore       = IsFallbackObjectDWriteCore(self);
+        const bool isOwnSaeotFb = IsCachedSaeotFallback(self, isCore);
+        const bool isOwnRuleFb  = IsCachedSaeotRuleFallback(self, isCore);
+
+        RuntimeFontSubPolicy baseSubPolicy{};
+        std::wstring effBaseFamilyBuf;
+        WCHAR const* effBaseFamilyName = baseFamilyName;
+        std::vector<DWRITE_FONT_AXIS_VALUE> effAxesBuf;
+        DWRITE_FONT_AXIS_VALUE const* effAxes = fontAxisValues;
+        UINT32 effAxisCount = fontAxisValueCount;
+        bool substitutedBase = false;
+        float winUiSizeScale = 1.0f;
+
+        if (!isOwnRuleFb && baseFamilyName && baseFamilyName[0] != L'\0' &&
+            !ShouldBypassSubForRecentFallback(baseFamilyName) &&
+            IsSystemOrNullFontCollectionForFallback(isCore, baseFontCollection)) {
+            if (!isOwnSaeotFb) {
+                winUiSizeScale = TryGetDWriteWinUiSizeScale(baseFamilyName);
+            }
+            if (TryResolveDWriteFontSubWithPolicyCore(baseFamilyName, 0u, false, baseSubPolicy)) {
+                FontFallbackTlsGuard probeGuard;
+                IDWriteFontCollection* probeCol = AcquireSystemCollectionForFallback(isCore, baseFontCollection, true);
+                if (probeCol) {
+                    DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+                    bool usedBase = false;
+                    if (ResolveFamilyInCollectionForTarget(probeCol, baseSubPolicy.targetFont, effBaseFamilyBuf, instW, usedBase)) {
+                        effBaseFamilyName = effBaseFamilyBuf.c_str();
+                        if (usedBase) {
+                            BuildAdjustedFontAxisValues(fontAxisValues, fontAxisValueCount, instW, effAxesBuf);
+                            effAxes = effAxesBuf.data();
+                            effAxisCount = static_cast<UINT32>(effAxesBuf.size());
+                        }
+                        substitutedBase = true;
+                    }
+                    probeCol->Release();
+                }
+            }
+        }
+
         // Hold FontFallbackTlsGuard across orig(...) so OS fallback is never hijacked by font sub!
         FontFallbackTlsGuard tlsGuard;
         HRESULT hr = orig(self, analysisSource, textPosition, textLength,
-                          baseFontCollection, baseFamilyName, fontAxisValues, fontAxisValueCount,
+                          baseFontCollection, effBaseFamilyName, effAxes, effAxisCount,
                           mappedLength, scale, mappedFontFace);
         if (FAILED(hr) || !mappedLength || *mappedLength == 0 || !mappedFontFace || !analysisSource) {
             return hr;
@@ -3818,7 +4330,7 @@ struct TagFallbackMapChars1 {
 
         const bool unmapped = (*mappedFontFace == nullptr);
         const FallbackSaeotUpgrade fbUpgrade =
-            unmapped ? FallbackSaeotUpgrade::AllSaeot : ClassifyFontFace5FallbackUpgrade(*mappedFontFace, baseFamilyName);
+            unmapped ? FallbackSaeotUpgrade::AllSaeot : ClassifyFontFace5FallbackUpgrade(*mappedFontFace, effBaseFamilyName);
 
         bool appliedSaeot = false;
         std::wstring slice;
@@ -3831,7 +4343,6 @@ struct TagFallbackMapChars1 {
 
                 if (replaceLen > 0) {
                     IDWriteFontFace5* symFace5 = nullptr;
-                    const bool isCore = IsFallbackObjectDWriteCore(self);
                     if (ResolveSaeotSymbolsFallbackFont(isCore, baseFontCollection, nullptr, &symFace5) && symFace5) {
                         if (*mappedFontFace) (*mappedFontFace)->Release();
                         *mappedFontFace = symFace5;
@@ -3845,16 +4356,90 @@ struct TagFallbackMapChars1 {
             }
         }
 
-        const bool isCore = IsFallbackObjectDWriteCore(self);
-        const bool isOwnRuleFb = IsCachedSaeotRuleFallback(self, isCore);
+        // XAML XamlAutoFontFamily / composite fallback & null-collection MapCharacters1 path
         RuntimeFontSubPolicy policy{};
-        const bool hasPolicy = !appliedSaeot && !isOwnRuleFb && baseFamilyName && baseFamilyName[0] != L'\0' &&
-                               TryLookupDWriteFontSubPolicyForBase(baseFamilyName, policy);
-        if (hasPolicy) {
+        bool hasPolicy = false;
+        bool compositeSubstituted = false;
+        const bool nullColFallback = (baseFontCollection == nullptr);
+        if (!appliedSaeot && !isOwnRuleFb &&
+            (!substitutedBase || nullColFallback) &&
+            (!baseFamilyName || baseFamilyName[0] == L'\0' || nullColFallback) &&
+            *mappedFontFace != nullptr &&
+            IsSystemOrNullFontCollectionForFallback(isCore, baseFontCollection)) {
+            std::wstring mappedFam;
+            if (ReadFontFace5PrimaryFamilyName(*mappedFontFace, mappedFam) &&
+                !mappedFam.empty() && !IsFontExcludedFromSubstitution(mappedFam)) {
+                if (!isOwnSaeotFb && winUiSizeScale == 1.0f) {
+                    winUiSizeScale = TryGetDWriteWinUiSizeScale(mappedFam.c_str());
+                }
+                RuntimeFontSubPolicy mappedPol{};
+                const bool haveSubPol = (substitutedBase && baseSubPolicy.hasPolicy)
+                    ? (mappedPol = baseSubPolicy, true)
+                    : TryResolveDWriteFontSubWithPolicyCore(mappedFam.c_str(), 0u, true, mappedPol);
+                if (haveSubPol && !AreSameFontFamilyOrTypographicBase(mappedFam, mappedPol.targetFont)) {
+                    const UINT32 wantLen = std::min<UINT32>(*mappedLength, 256u);
+                    if (slice.size() < wantLen) {
+                        ReadTextSourceSlice(analysisSource, textPosition, wantLen, slice);
+                    }
+                    if (!slice.empty()) {
+                        auto isProtectedCpAt = [&](size_t pos, uint32_t cp, size_t ul) -> bool {
+                            const SaeotSymbolCategory cat = ClassifySaeotSymbol(cp);
+                            if (cat != SaeotSymbolCategory::None) return true;
+                            const size_t nxt = pos + ul;
+                            const bool nextIsEmojiVS = (nxt < slice.size() && slice[nxt] == 0xFE0Fu);
+                            const bool nextIsTextVS  = (nxt < slice.size() && slice[nxt] == 0xFE0Eu);
+                            return !nextIsTextVS && (IsEmojiCodepoint(cp) || nextIsEmojiVS);
+                        };
+                        size_t u0 = 0;
+                        const uint32_t cp0 = DecodeUtf16At(slice, 0, u0);
+                        if (!isProtectedCpAt(0, cp0, u0)) {
+                            IDWriteFontCollection* col = AcquireSystemCollectionForFallback(isCore, baseFontCollection, true);
+                            if (col) {
+                                IDWriteFontFace5* tgtFace5 = FindMatchingFontFace5InCollection(
+                                    col, mappedPol.targetFont.c_str(), fontAxisValues, fontAxisValueCount);
+                                if (tgtFace5 && tgtFace5->HasCharacter(cp0)) {
+                                    const size_t limit = std::min<size_t>(slice.size(), *mappedLength);
+                                    size_t pos = u0;
+                                    while (pos < limit) {
+                                        size_t ul = 0;
+                                        const uint32_t cp = DecodeUtf16At(slice, pos, ul);
+                                        if (isProtectedCpAt(pos, cp, ul)) break;
+                                        if (!tgtFace5->HasCharacter(cp)) break;
+                                        pos += ul;
+                                    }
+                                    (*mappedFontFace)->Release();
+                                    *mappedFontFace = tgtFace5;
+                                    *mappedLength   = std::min<UINT32>(static_cast<UINT32>(pos), textLength);
+                                    compositeSubstituted = true;
+                                    policy = std::move(mappedPol);
+                                    hasPolicy = true;
+                                } else {
+                                    if (tgtFace5) tgtFace5->Release();
+                                    policy = std::move(mappedPol);
+                                    hasPolicy = true;
+                                }
+                                col->Release();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!appliedSaeot && !isOwnRuleFb && !hasPolicy) {
+            if (substitutedBase && baseSubPolicy.hasPolicy) {
+                policy = baseSubPolicy;
+                hasPolicy = true;
+            } else if (baseFamilyName && baseFamilyName[0] != L'\0') {
+                hasPolicy = TryLookupDWriteFontSubPolicyForBase(baseFamilyName, policy);
+            }
+        }
+
+        if (hasPolicy && !compositeSubstituted) {
             bool mappedToPrimary = false;
             std::wstring mappedFam;
             if (*mappedFontFace && ReadFontFace5PrimaryFamilyName(*mappedFontFace, mappedFam)) {
-                if (AreSameFontFamilyByAlias(mappedFam, policy.targetFont)) {
+                if (AreSameFontFamilyOrTypographicBase(mappedFam, policy.targetFont)) {
                     mappedToPrimary = true;
                 }
             }
@@ -3905,8 +4490,12 @@ struct TagFallbackMapChars1 {
         if (*mappedFontFace) {
             std::wstring finalFam;
             if (ReadFontFace5PrimaryFamilyName(*mappedFontFace, finalFam) && !finalFam.empty()) {
+                if (scale && !appliedSaeot && !isOwnSaeotFb && winUiSizeScale != 1.0f &&
+                    !IsFontExcludedFromSubstitution(finalFam)) {
+                    *scale = (*scale > 0.0f ? *scale : 1.0f) * winUiSizeScale;
+                }
                 const bool isDifferentFromPrimary = hasPolicy
-                    ? !AreSameFontFamilyByAlias(finalFam, policy.targetFont)
+                    ? !AreSameFontFamilyOrTypographicBase(finalFam, policy.targetFont)
                     : (!baseFamilyName || baseFamilyName[0] == L'\0' || !AreSameFontFamilyByAlias(finalFam, baseFamilyName));
                 if (isDifferentFromPrimary) {
                     RecordRecentFallbackFamilyBypass(finalFam);
@@ -3962,6 +4551,75 @@ static void HookFontFallbackVTableIfNew(IDWriteFontFallback* fb) {
         }
     }
 }
+
+struct TagFallbackBuilderAddMapping {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontFallbackBuilder* self,
+        DWRITE_UNICODE_RANGE const* ranges, UINT32 rangesCount,
+        WCHAR const** targetFamilyNames, UINT32 targetFamilyNamesCount,
+        IDWriteFontCollection* fontCollection,
+        WCHAR const* localeName,
+        WCHAR const* baseFamilyName,
+        FLOAT scale)
+    {
+        if (!GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) &&
+            GetHookState().IsDWriteActive() && !IsCurrentProcessWpfRuntime() &&
+            targetFamilyNames && targetFamilyNamesCount > 0u) {
+            const bool isCore = IsFallbackObjectDWriteCore(self);
+            if (IsSystemOrNullFontCollectionForFallback(isCore, fontCollection)) {
+                std::vector<std::wstring> rewritten;
+                rewritten.reserve(targetFamilyNamesCount * 2u + 2u);
+                bool modified = false;
+
+                auto appendUnique = [&](const std::wstring& nm) {
+                    if (nm.empty()) return;
+                    for (const auto& ex : rewritten) {
+                        if (_wcsicmp(ex.c_str(), nm.c_str()) == 0) return;
+                    }
+                    rewritten.push_back(nm);
+                };
+
+                for (UINT32 i = 0; i < targetFamilyNamesCount; ++i) {
+                    const WCHAR* nm = targetFamilyNames[i];
+                    if (!nm || nm[0] == L'\0') continue;
+                    RuntimeFontSubPolicy pol{};
+                    if (TryResolveDWriteFontSubWithPolicyCore(nm, 0u, false, pol)) {
+                        appendUnique(pol.targetFont);
+                        std::wstring baseFam;
+                        DWRITE_FONT_WEIGHT dummyW = DWRITE_FONT_WEIGHT_NORMAL;
+                        if (TrySplitTypographicFamilyAndWeight(pol.targetFont, baseFam, dummyW)) {
+                            appendUnique(baseFam);
+                        }
+                        if (pol.fallbackToSystemDefault) {
+                            appendUnique(nm);
+                        }
+                        modified = true;
+                    } else {
+                        appendUnique(nm);
+                    }
+                }
+
+                if (modified && !rewritten.empty()) {
+                    std::vector<WCHAR const*> ptrs;
+                    ptrs.reserve(rewritten.size());
+                    for (const auto& s : rewritten) ptrs.push_back(s.c_str());
+                    FontFallbackTlsGuard guard;
+                    return orig(self, ranges, rangesCount,
+                                ptrs.data(), static_cast<UINT32>(ptrs.size()),
+                                fontCollection, localeName, baseFamilyName, scale);
+                }
+            }
+        }
+        return orig(self, ranges, rangesCount, targetFamilyNames, targetFamilyNamesCount,
+                    fontCollection, localeName, baseFamilyName, scale);
+    }
+};
+using TblFallbackBuilderAddMapping = VTableSlotTable<
+    TagFallbackBuilderAddMapping, HRESULT, IDWriteFontFallbackBuilder*,
+    DWRITE_UNICODE_RANGE const*, UINT32,
+    WCHAR const**, UINT32,
+    IDWriteFontCollection*, WCHAR const*, WCHAR const*, FLOAT>;
 
 struct TagFallbackBuilderCreate {
     template <typename OrigFn>
@@ -4062,6 +4720,18 @@ struct TagFontCollectionFindFamilyName {
                     *exists = TRUE;
                     return hrSub;
                 }
+                std::wstring baseFam;
+                DWRITE_FONT_WEIGHT dummyW = DWRITE_FONT_WEIGHT_NORMAL;
+                if (TrySplitTypographicFamilyAndWeight(target, baseFam, dummyW)) {
+                    subIdx = UINT32_MAX;
+                    subExists = FALSE;
+                    hrSub = orig(self, baseFam.c_str(), &subIdx, &subExists);
+                    if (SUCCEEDED(hrSub) && subExists) {
+                        *index  = subIdx;
+                        *exists = TRUE;
+                        return hrSub;
+                    }
+                }
             }
         }
         return orig(self, familyName, index, exists);
@@ -4069,6 +4739,51 @@ struct TagFontCollectionFindFamilyName {
 };
 using TblFontCollectionFindFamilyName = VTableSlotTable<
     TagFontCollectionFindFamilyName, HRESULT, IDWriteFontCollection*, WCHAR const*, UINT32*, BOOL*>;
+
+struct TagFontCollection2GetMatchingFonts {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontCollection2* self,
+        WCHAR const* familyName,
+        DWRITE_FONT_AXIS_VALUE const* fontAxisValues, UINT32 fontAxisValueCount,
+        IDWriteFontList2** fontList)
+    {
+        if (familyName && fontList) {
+            std::wstring target;
+            if (TryResolveDWriteFontSub(familyName, 0u, target)) {
+                FontFallbackTlsGuard fbGuard;
+                IDWriteFontList2* subList = nullptr;
+                HRESULT hrSub = orig(self, target.c_str(), fontAxisValues, fontAxisValueCount, &subList);
+                if (SUCCEEDED(hrSub) && subList) {
+                    if (subList->GetFontCount() > 0u) {
+                        *fontList = subList;
+                        return hrSub;
+                    }
+                    subList->Release();
+                    subList = nullptr;
+                }
+                std::wstring baseFam;
+                DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+                if (TrySplitTypographicFamilyAndWeight(target, baseFam, instW)) {
+                    std::vector<DWRITE_FONT_AXIS_VALUE> adjAxes;
+                    BuildAdjustedFontAxisValues(fontAxisValues, fontAxisValueCount, instW, adjAxes);
+                    hrSub = orig(self, baseFam.c_str(), adjAxes.data(), static_cast<UINT32>(adjAxes.size()), &subList);
+                    if (SUCCEEDED(hrSub) && subList) {
+                        if (subList->GetFontCount() > 0u) {
+                            *fontList = subList;
+                            return hrSub;
+                        }
+                        subList->Release();
+                    }
+                }
+            }
+        }
+        return orig(self, familyName, fontAxisValues, fontAxisValueCount, fontList);
+    }
+};
+using TblFontCollection2GetMatchingFonts = VTableSlotTable<
+    TagFontCollection2GetMatchingFonts, HRESULT, IDWriteFontCollection2*,
+    WCHAR const*, DWRITE_FONT_AXIS_VALUE const*, UINT32, IDWriteFontList2**>;
 
 struct TagFontSetGetMatchingFonts {
     template <typename OrigFn>
@@ -4089,6 +4804,20 @@ struct TagFontSetGetMatchingFonts {
                         return hrSub;
                     }
                     subSet->Release();
+                    subSet = nullptr;
+                }
+                std::wstring baseFam;
+                DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+                if (TrySplitTypographicFamilyAndWeight(target, baseFam, instW)) {
+                    const DWRITE_FONT_WEIGHT effW = MergeWeightWithTargetInstance(weight, instW);
+                    hrSub = orig(self, baseFam.c_str(), effW, stretch, style, &subSet);
+                    if (SUCCEEDED(hrSub) && subSet) {
+                        if (subSet->GetFontCount() > 0u) {
+                            *filteredSet = subSet;
+                            return hrSub;
+                        }
+                        subSet->Release();
+                    }
                 }
             }
         }
@@ -4098,6 +4827,73 @@ struct TagFontSetGetMatchingFonts {
 using TblFontSetGetMatchingFonts = VTableSlotTable<
     TagFontSetGetMatchingFonts, HRESULT, IDWriteFontSet*,
     WCHAR const*, DWRITE_FONT_WEIGHT, DWRITE_FONT_STRETCH, DWRITE_FONT_STYLE, IDWriteFontSet**>;
+
+struct TagFontSetGetMatchingFontsByProps {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontSet* self,
+        DWRITE_FONT_PROPERTY const* properties, UINT32 propertyCount,
+        IDWriteFontSet** filteredSet)
+    {
+        if (properties && propertyCount > 0u && propertyCount <= 32u && filteredSet) {
+            std::vector<DWRITE_FONT_PROPERTY> subProps(properties, properties + propertyCount);
+            std::vector<std::wstring> targetBufs(propertyCount);
+            bool anySub = false;
+            for (UINT32 i = 0; i < propertyCount; ++i) {
+                const auto pid = properties[i].propertyId;
+                if (properties[i].propertyValue &&
+                    (pid == DWRITE_FONT_PROPERTY_ID_FAMILY_NAME ||
+                     pid == DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME ||
+                     pid == DWRITE_FONT_PROPERTY_ID_PREFERRED_FAMILY_NAME ||
+                     pid == DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME)) {
+                    if (TryResolveDWriteFontSub(properties[i].propertyValue, 0u, targetBufs[i])) {
+                        subProps[i].propertyValue = targetBufs[i].c_str();
+                        anySub = true;
+                    }
+                }
+            }
+            if (anySub) {
+                FontFallbackTlsGuard fbGuard;
+                IDWriteFontSet* subSet = nullptr;
+                HRESULT hrSub = orig(self, subProps.data(), propertyCount, &subSet);
+                if (SUCCEEDED(hrSub) && subSet) {
+                    if (subSet->GetFontCount() > 0u) {
+                        *filteredSet = subSet;
+                        return hrSub;
+                    }
+                    subSet->Release();
+                    subSet = nullptr;
+                }
+                // Retry with typographic base family name for named weight instances (e.g. "Noto Sans KR Medium" -> "Noto Sans KR")
+                std::vector<std::wstring> baseBufs(propertyCount);
+                bool anyBase = false;
+                for (UINT32 i = 0; i < propertyCount; ++i) {
+                    if (!targetBufs[i].empty()) {
+                        DWRITE_FONT_WEIGHT dummyW = DWRITE_FONT_WEIGHT_NORMAL;
+                        if (TrySplitTypographicFamilyAndWeight(targetBufs[i], baseBufs[i], dummyW)) {
+                            subProps[i].propertyValue = baseBufs[i].c_str();
+                            anyBase = true;
+                        }
+                    }
+                }
+                if (anyBase) {
+                    hrSub = orig(self, subProps.data(), propertyCount, &subSet);
+                    if (SUCCEEDED(hrSub) && subSet) {
+                        if (subSet->GetFontCount() > 0u) {
+                            *filteredSet = subSet;
+                            return hrSub;
+                        }
+                        subSet->Release();
+                    }
+                }
+            }
+        }
+        return orig(self, properties, propertyCount, filteredSet);
+    }
+};
+using TblFontSetGetMatchingFontsByProps = VTableSlotTable<
+    TagFontSetGetMatchingFontsByProps, HRESULT, IDWriteFontSet*,
+    DWRITE_FONT_PROPERTY const*, UINT32, IDWriteFontSet**>;
 
 struct TagFontSet1GetMatchingFonts {
     template <typename OrigFn>
@@ -4125,6 +4921,22 @@ struct TagFontSet1GetMatchingFonts {
                         return hrSub;
                     }
                     subSet->Release();
+                    subSet = nullptr;
+                }
+                std::wstring baseFam;
+                DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+                if (TrySplitTypographicFamilyAndWeight(target, baseFam, instW)) {
+                    subProp.propertyValue = baseFam.c_str();
+                    std::vector<DWRITE_FONT_AXIS_VALUE> adjAxes;
+                    BuildAdjustedFontAxisValues(fontAxisValues, fontAxisValueCount, instW, adjAxes);
+                    hrSub = orig(self, &subProp, adjAxes.data(), static_cast<UINT32>(adjAxes.size()), &subSet);
+                    if (SUCCEEDED(hrSub) && subSet) {
+                        if (subSet->GetFontCount() > 0u) {
+                            *matchingFonts = subSet;
+                            return hrSub;
+                        }
+                        subSet->Release();
+                    }
                 }
             }
         }
@@ -4134,6 +4946,53 @@ struct TagFontSet1GetMatchingFonts {
 using TblFontSet1GetMatchingFonts = VTableSlotTable<
     TagFontSet1GetMatchingFonts, HRESULT, IDWriteFontSet1*,
     DWRITE_FONT_PROPERTY const*, DWRITE_FONT_AXIS_VALUE const*, UINT32, IDWriteFontSet1**>;
+
+struct TagFontSet4GetMatchingFonts {
+    template <typename OrigFn>
+    static HRESULT Call(
+        OrigFn orig, IDWriteFontSet4* self,
+        WCHAR const* familyName,
+        DWRITE_FONT_AXIS_VALUE const* fontAxisValues, UINT32 fontAxisValueCount,
+        DWRITE_FONT_SIMULATIONS allowedSimulations,
+        IDWriteFontSet4** matchingFonts)
+    {
+        if (familyName && matchingFonts) {
+            std::wstring target;
+            if (TryResolveDWriteFontSub(familyName, 0u, target)) {
+                FontFallbackTlsGuard fbGuard;
+                IDWriteFontSet4* subSet = nullptr;
+                HRESULT hrSub = orig(self, target.c_str(), fontAxisValues, fontAxisValueCount, allowedSimulations, &subSet);
+                if (SUCCEEDED(hrSub) && subSet) {
+                    if (subSet->GetFontCount() > 0u) {
+                        *matchingFonts = subSet;
+                        return hrSub;
+                    }
+                    subSet->Release();
+                    subSet = nullptr;
+                }
+                std::wstring baseFam;
+                DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+                if (TrySplitTypographicFamilyAndWeight(target, baseFam, instW)) {
+                    std::vector<DWRITE_FONT_AXIS_VALUE> adjAxes;
+                    BuildAdjustedFontAxisValues(fontAxisValues, fontAxisValueCount, instW, adjAxes);
+                    hrSub = orig(self, baseFam.c_str(), adjAxes.data(), static_cast<UINT32>(adjAxes.size()),
+                                 allowedSimulations, &subSet);
+                    if (SUCCEEDED(hrSub) && subSet) {
+                        if (subSet->GetFontCount() > 0u) {
+                            *matchingFonts = subSet;
+                            return hrSub;
+                        }
+                        subSet->Release();
+                    }
+                }
+            }
+        }
+        return orig(self, familyName, fontAxisValues, fontAxisValueCount, allowedSimulations, matchingFonts);
+    }
+};
+using TblFontSet4GetMatchingFonts = VTableSlotTable<
+    TagFontSet4GetMatchingFonts, HRESULT, IDWriteFontSet4*,
+    WCHAR const*, DWRITE_FONT_AXIS_VALUE const*, UINT32, DWRITE_FONT_SIMULATIONS, IDWriteFontSet4**>;
 
 struct TagTextFormat1SetFontFallback {
     template <typename OrigFn>
@@ -4211,7 +5070,30 @@ struct TagTextLayoutSetFontFamilyName {
             if (isSysOrNull) {
                 RuntimeFontSubPolicy subPolicy{};
                 if (TryResolveDWriteFontSubWithPolicy(fontFamilyName, 0u, subPolicy)) {
-                    HRESULT hr = orig(self, subPolicy.targetFont.c_str(), textRange);
+                    std::wstring effFam = subPolicy.targetFont;
+                    DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+                    bool usedBase = false;
+                    {
+                        FontFallbackTlsGuard probeGuard;
+                        IDWriteFontCollection* layoutCol = nullptr;
+                        if (SUCCEEDED(self->GetFontCollection(textRange.startPosition, &layoutCol)) && layoutCol) {
+                            std::wstring resolved;
+                            if (ResolveFamilyInCollectionForTarget(layoutCol, subPolicy.targetFont, resolved, instW, usedBase)) {
+                                effFam = std::move(resolved);
+                            }
+                            layoutCol->Release();
+                        }
+                    }
+                    HRESULT hr = orig(self, effFam.c_str(), textRange);
+                    if (SUCCEEDED(hr) && usedBase) {
+                        DWRITE_FONT_WEIGHT curW = DWRITE_FONT_WEIGHT_NORMAL;
+                        if (SUCCEEDED(self->GetFontWeight(textRange.startPosition, &curW))) {
+                            const DWRITE_FONT_WEIGHT mergedW = MergeWeightWithTargetInstance(curW, instW);
+                            if (mergedW != curW) {
+                                self->SetFontWeight(mergedW, textRange);
+                            }
+                        }
+                    }
                     if (SUCCEEDED(hr) && subPolicy.hasPolicy) {
                         FontFallbackTlsGuard fbGuard;
                         IDWriteTextLayout2* tl2 = nullptr;
@@ -4359,15 +5241,39 @@ struct TagCreateTextFormat0 {
     {
         t_recentFallbackBypass.remainingHits = 0;
         RuntimeFontSubPolicy subPolicy{};
+        std::wstring effFamilyBuf;
         WCHAR const* effFamily = fontFamilyName;
+        DWRITE_FONT_WEIGHT effWeight = fontWeight;
+        FLOAT effFontSize = fontSize;
         if (IsSystemOrNullFontCollection(self, fontCollection)) {
+            const float sizeScale = TryGetDWriteWinUiSizeScale(fontFamilyName);
+            if (sizeScale != 1.0f && fontSize > 0.0f) {
+                effFontSize = fontSize * sizeScale;
+            }
             if (TryResolveDWriteFontSubWithPolicy(fontFamilyName, 0u, subPolicy)) {
                 effFamily = subPolicy.targetFont.c_str();
+                FontFallbackTlsGuard probeGuard;
+                IDWriteFontCollection* probeCol = fontCollection;
+                bool releaseProbe = false;
+                if (!probeCol && SUCCEEDED(self->GetSystemFontCollection(&probeCol, FALSE)) && probeCol) {
+                    releaseProbe = true;
+                }
+                if (probeCol) {
+                    DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+                    bool usedBase = false;
+                    if (ResolveFamilyInCollectionForTarget(probeCol, subPolicy.targetFont, effFamilyBuf, instW, usedBase)) {
+                        effFamily = effFamilyBuf.c_str();
+                        if (usedBase) {
+                            effWeight = MergeWeightWithTargetInstance(fontWeight, instW);
+                        }
+                    }
+                    if (releaseProbe) probeCol->Release();
+                }
             } else {
                 TryLookupDWriteFontSubPolicyForBase(fontFamilyName, subPolicy);
             }
         }
-        HRESULT hr = orig(self, effFamily, fontCollection, fontWeight, fontStyle, fontStretch, fontSize, localeName, textFormat);
+        HRESULT hr = orig(self, effFamily, fontCollection, effWeight, fontStyle, fontStretch, effFontSize, localeName, textFormat);
         if (SUCCEEDED(hr) && textFormat && *textFormat) {
             AttachSaeotFallbackToTextFormat(self, *textFormat, subPolicy.hasPolicy ? &subPolicy : nullptr);
         }
@@ -4429,16 +5335,48 @@ struct TagCreateTextFormat6 {
     {
         t_recentFallbackBypass.remainingHits = 0;
         RuntimeFontSubPolicy subPolicy{};
+        std::wstring effFamilyBuf;
         WCHAR const* effFamily = fontFamilyName;
+        std::vector<DWRITE_FONT_AXIS_VALUE> effAxesBuf;
+        DWRITE_FONT_AXIS_VALUE const* effAxes = fontAxisValues;
+        UINT32 effAxisCount = fontAxisValueCount;
+        FLOAT effFontSize = fontSize;
         if (IsSystemOrNullFontCollection(self, fontCollection)) {
+            const float sizeScale = TryGetDWriteWinUiSizeScale(fontFamilyName);
+            if (sizeScale != 1.0f && fontSize > 0.0f) {
+                effFontSize = fontSize * sizeScale;
+            }
             if (TryResolveDWriteFontSubWithPolicy(fontFamilyName, 0u, subPolicy)) {
                 effFamily = subPolicy.targetFont.c_str();
+                FontFallbackTlsGuard probeGuard;
+                IDWriteFontCollection* probeCol = fontCollection;
+                bool releaseProbe = false;
+                if (!probeCol) {
+                    IDWriteFontCollection2* typoCol = nullptr;
+                    if (SUCCEEDED(self->GetSystemFontCollection(FALSE, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, &typoCol)) && typoCol) {
+                        probeCol = typoCol;
+                        releaseProbe = true;
+                    }
+                }
+                if (probeCol) {
+                    DWRITE_FONT_WEIGHT instW = DWRITE_FONT_WEIGHT_NORMAL;
+                    bool usedBase = false;
+                    if (ResolveFamilyInCollectionForTarget(probeCol, subPolicy.targetFont, effFamilyBuf, instW, usedBase)) {
+                        effFamily = effFamilyBuf.c_str();
+                        if (usedBase) {
+                            BuildAdjustedFontAxisValues(fontAxisValues, fontAxisValueCount, instW, effAxesBuf);
+                            effAxes = effAxesBuf.data();
+                            effAxisCount = static_cast<UINT32>(effAxesBuf.size());
+                        }
+                    }
+                    if (releaseProbe) probeCol->Release();
+                }
             } else {
                 TryLookupDWriteFontSubPolicyForBase(fontFamilyName, subPolicy);
             }
         }
-        HRESULT hr = orig(self, effFamily, fontCollection, fontAxisValues, fontAxisValueCount,
-                          fontSize, localeName, textFormat);
+        HRESULT hr = orig(self, effFamily, fontCollection, effAxes, effAxisCount,
+                          effFontSize, localeName, textFormat);
         if (SUCCEEDED(hr) && textFormat && *textFormat) {
             AttachSaeotFallbackToTextFormat(self, *textFormat, subPolicy.hasPolicy ? &subPolicy : nullptr);
         }
@@ -5204,8 +6142,13 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
             {
                 std::lock_guard<std::mutex> lock(g_vtableHookMutex);
                 void** bVtbl = *reinterpret_cast<void***>(probeFbBuilder);
-                // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: slot 5 = IDWriteFontFallbackBuilder::CreateFontFallback
-                if (bVtbl) TblFallbackBuilderCreate::HookLocked(bVtbl[5]);
+                // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h:
+                // slot 3 = IDWriteFontFallbackBuilder::AddMapping
+                // slot 5 = IDWriteFontFallbackBuilder::CreateFontFallback
+                if (bVtbl) {
+                    TblFallbackBuilderAddMapping::HookLocked(bVtbl[3]);
+                    TblFallbackBuilderCreate::HookLocked(bVtbl[5]);
+                }
             }
             probeFbBuilder->Release();
         }
@@ -5222,9 +6165,9 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
             TblCreateAnalysis3::HookLocked(vtbl[31]);
             TblCreateCustomParams3::HookLocked(vtbl[32]);
         }
-        // Also probe & hook IDWriteFontSet1::CreateFontFace (slot 24) so Skia's modern
-        // SkFontMgr_DirectWrite::onMatch (IDWriteFontSet4::GetMatchingFonts -> CreateFontFace)
-        // receives symbol-augmented mirrors for primary UI/Omnibox fonts immediately!
+        // Probe & hook IDWriteFontSet (slots 11 & 12), IDWriteFontSet1 (slots 13 & 24),
+        // and IDWriteFontSet4 (slot 31) so modern Skia / WinUI 3 / XAML font lookups receive
+        // font substitution & symbol-augmented mirrors immediately!
         {
             FontFallbackTlsGuard fsGuard;
             IDWriteFontSet* sysFs = nullptr;
@@ -5233,22 +6176,34 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
                     std::lock_guard<std::mutex> lock(g_vtableHookMutex);
                     void** fsVtbl = *reinterpret_cast<void***>(sysFs);
                     // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h (MSVC reverses overloaded vtable slots):
-                    // IUnknown(3) + 8 = slot 11 = IDWriteFontSet::GetMatchingFonts(familyName, weight, stretch, style, filteredSet)
-                    // (slot 12 = GetMatchingFonts(properties, propertyCount, filteredSet))
-                    if (fsVtbl) TblFontSetGetMatchingFonts::HookLocked(fsVtbl[11]);
+                    // slot 11 = IDWriteFontSet::GetMatchingFonts(familyName, weight, stretch, style, filteredSet)
+                    // slot 12 = IDWriteFontSet::GetMatchingFonts(properties, propertyCount, filteredSet)
+                    if (fsVtbl) {
+                        TblFontSetGetMatchingFonts::HookLocked(fsVtbl[11]);
+                        TblFontSetGetMatchingFontsByProps::HookLocked(fsVtbl[12]);
+                    }
                 }
                 IDWriteFontSet1* sysFs1 = nullptr;
                 if (SUCCEEDED(sysFs->QueryInterface(__uuidof(IDWriteFontSet1), reinterpret_cast<void**>(&sysFs1))) && sysFs1) {
                     std::lock_guard<std::mutex> lock(g_vtableHookMutex);
                     void** fs1Vtbl = *reinterpret_cast<void***>(sysFs1);
                     // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h:
-                    // IUnknown(3) + IDWriteFontSet(10) + 0  = slot 13 = IDWriteFontSet1::GetMatchingFonts
-                    // IUnknown(3) + IDWriteFontSet(10) + 11 = slot 24 = IDWriteFontSet1::CreateFontFace
+                    // slot 13 = IDWriteFontSet1::GetMatchingFonts
+                    // slot 24 = IDWriteFontSet1::CreateFontFace
                     if (fs1Vtbl) {
                         TblFontSet1GetMatchingFonts::HookLocked(fs1Vtbl[13]);
                         TblFontSet1CreateFace::HookLocked(fs1Vtbl[24]);
                     }
                     sysFs1->Release();
+                }
+                IDWriteFontSet4* sysFs4 = nullptr;
+                if (SUCCEEDED(sysFs->QueryInterface(__uuidof(IDWriteFontSet4), reinterpret_cast<void**>(&sysFs4))) && sysFs4) {
+                    std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                    void** fs4Vtbl = *reinterpret_cast<void***>(sysFs4);
+                    // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h:
+                    // IUnknown(3)+FS(10)+FS1(13)+FS2(1)+FS3(3)+ConvertWeightStretchStyleToFontAxisValues(1) = slot 31
+                    if (fs4Vtbl) TblFontSet4GetMatchingFonts::HookLocked(fs4Vtbl[31]);
+                    sysFs4->Release();
                 }
                 sysFs->Release();
             }
@@ -5258,10 +6213,61 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
 
     IDWriteFactory6* fac6 = nullptr;
     if (SUCCEEDED(fac0->QueryInterface(__uuidof(IDWriteFactory6), reinterpret_cast<void**>(&fac6))) && fac6) {
-        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
-        void** vtbl = *reinterpret_cast<void***>(fac6);
-        // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h: slot 54 = IDWriteFactory6::CreateTextFormat
-        TblCreateTextFormat6::HookLocked(vtbl[54]);
+        {
+            std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+            void** vtbl = *reinterpret_cast<void***>(fac6);
+            // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h: slot 54 = IDWriteFactory6::CreateTextFormat
+            TblCreateTextFormat6::HookLocked(vtbl[54]);
+        }
+
+        // Probe BOTH Typographic and WWS IDWriteFontCollection2 vtables (Windows 11 WinUI 3 / UWP / XAML /
+        // File Explorer / Settings use DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC which has its own distinct vtable!)
+        {
+            FontFallbackTlsGuard probeGuard;
+            static constexpr DWRITE_FONT_FAMILY_MODEL kModels[] = {
+                DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC,
+                DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE,
+            };
+            for (DWRITE_FONT_FAMILY_MODEL model : kModels) {
+                IDWriteFontCollection2* col2 = nullptr;
+                if (SUCCEEDED(fac6->GetSystemFontCollection(FALSE, model, &col2)) && col2) {
+                    {
+                        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                        void** col2Vtbl = *reinterpret_cast<void***>(col2);
+                        // Verified Windows 11 SDK 10.0.26100.0 dwrite.h / dwrite_3.h:
+                        // IDWriteFontCollection: IUnknown(3)+4 = slots 3..6 (slot 5 = FindFamilyName)
+                        // IDWriteFontCollection1: +2 = slots 7..8
+                        // IDWriteFontCollection2: slot 9 = GetFontFamily, slot 10 = GetMatchingFonts
+                        if (col2Vtbl) {
+                            TblFontCollectionFindFamilyName::HookLocked(col2Vtbl[5]);
+                            TblFontCollection2GetMatchingFonts::HookLocked(col2Vtbl[10]);
+                        }
+                    }
+                    IDWriteFontSet1* colFs1 = nullptr;
+                    if (SUCCEEDED(col2->GetFontSet(&colFs1)) && colFs1) {
+                        {
+                            std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                            void** fs1Vtbl = *reinterpret_cast<void***>(colFs1);
+                            if (fs1Vtbl) {
+                                TblFontSetGetMatchingFonts::HookLocked(fs1Vtbl[11]);
+                                TblFontSetGetMatchingFontsByProps::HookLocked(fs1Vtbl[12]);
+                                TblFontSet1GetMatchingFonts::HookLocked(fs1Vtbl[13]);
+                                TblFontSet1CreateFace::HookLocked(fs1Vtbl[24]);
+                            }
+                        }
+                        IDWriteFontSet4* colFs4 = nullptr;
+                        if (SUCCEEDED(colFs1->QueryInterface(__uuidof(IDWriteFontSet4), reinterpret_cast<void**>(&colFs4))) && colFs4) {
+                            std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+                            void** fs4Vtbl = *reinterpret_cast<void***>(colFs4);
+                            if (fs4Vtbl) TblFontSet4GetMatchingFonts::HookLocked(fs4Vtbl[31]);
+                            colFs4->Release();
+                        }
+                        colFs1->Release();
+                    }
+                    col2->Release();
+                }
+            }
+        }
         fac6->Release();
     }
 
@@ -5412,10 +6418,13 @@ void UninstallDirectWriteHooks() {
         std::lock_guard<std::mutex> lock(g_vtableHookMutex);
         // Phase 1: Batch-disable ALL DirectWrite hooks atomically in ONE MH_ApplyQueued() call
         // while keeping orig pointers valid so any concurrent thread mid-thunk completes safely!
+        TblFontSet4GetMatchingFonts::QueueDisableAllLocked();
         TblFontSet1CreateFace::QueueDisableAllLocked();
         TblFontResourceCreateFace::QueueDisableAllLocked();
         TblFontSet1GetMatchingFonts::QueueDisableAllLocked();
+        TblFontSetGetMatchingFontsByProps::QueueDisableAllLocked();
         TblFontSetGetMatchingFonts::QueueDisableAllLocked();
+        TblFontCollection2GetMatchingFonts::QueueDisableAllLocked();
         TblFontCollectionFindFamilyName::QueueDisableAllLocked();
         TblGdiInteropCreateFontFromLogFont::QueueDisableAllLocked();
         TblGdiInteropCreateFaceFromHdc::QueueDisableAllLocked();
@@ -5430,6 +6439,7 @@ void UninstallDirectWriteHooks() {
         TblCreateTextLayout0::QueueDisableAllLocked();
         TblCreateTextFormat0::QueueDisableAllLocked();
         TblFallbackBuilderCreate::QueueDisableAllLocked();
+        TblFallbackBuilderAddMapping::QueueDisableAllLocked();
         TblFallbackMapChars1::QueueDisableAllLocked();
         TblFallbackMapChars0::QueueDisableAllLocked();
         TblBitmapSetTextAA::QueueDisableAllLocked();
@@ -5462,10 +6472,13 @@ void UninstallDirectWriteHooks() {
         MH_ApplyQueued();
 
         // Phase 2: Remove hooks and clear tracking tables
+        TblFontSet4GetMatchingFonts::RemoveAllLocked();
         TblFontSet1CreateFace::RemoveAllLocked();
         TblFontResourceCreateFace::RemoveAllLocked();
         TblFontSet1GetMatchingFonts::RemoveAllLocked();
+        TblFontSetGetMatchingFontsByProps::RemoveAllLocked();
         TblFontSetGetMatchingFonts::RemoveAllLocked();
+        TblFontCollection2GetMatchingFonts::RemoveAllLocked();
         TblFontCollectionFindFamilyName::RemoveAllLocked();
         TblGdiInteropCreateFontFromLogFont::RemoveAllLocked();
         TblGdiInteropCreateFaceFromHdc::RemoveAllLocked();
@@ -5480,6 +6493,7 @@ void UninstallDirectWriteHooks() {
         TblCreateTextLayout0::RemoveAllLocked();
         TblCreateTextFormat0::RemoveAllLocked();
         TblFallbackBuilderCreate::RemoveAllLocked();
+        TblFallbackBuilderAddMapping::RemoveAllLocked();
         TblFallbackMapChars1::RemoveAllLocked();
         TblFallbackMapChars0::RemoveAllLocked();
         TblBitmapSetTextAA::RemoveAllLocked();

@@ -4521,6 +4521,10 @@ static void TestConcurrencyAndReentrancyHardening() {
             "gui.toggle.switch_active_tip", "gui.toggle.switch_paused_tip", "gui.toggle.switch_stopped_tip", "gui.toggle.switch_busy_tip",
             "gui.reboot.title_badge", "gui.reboot.nav_pill", "gui.reboot.badge_tip",
             "gui.upd.homepage_hdr", "gui.upd.homepage_desc", "gui.upd.btn_homepage",
+            "gui.gen.dev.title", "gui.gen.dev.subtitle", "gui.gen.dev.lbl_author", "gui.gen.dev.lbl_license",
+            "gui.gen.dev.lbl_repo", "gui.gen.dev.lbl_website", "gui.gen.dev.lbl_build", "gui.gen.dev.lbl_ui_stack",
+            "gui.gen.dev.lbl_engine", "gui.gen.dev.lbl_pipeline", "gui.gen.dev.val_license",
+            "gui.gen.dev.btn_github", "gui.gen.dev.btn_website", "gui.gen.dev.btn_issues", "gui.gen.dev.btn_copy",
             "gui.rendering.restart_notice", "gui.fontsub.restart_notice",
             "gui.fontsub.tab.rules", "gui.fontsub.tab.winui", "gui.fontsub.tab.common",
             "gui.fontsub.priority.title", "gui.fontsub.priority.tier1", "gui.fontsub.priority.tier2", "gui.fontsub.priority.tier3", "gui.fontsub.priority.desc",
@@ -7483,6 +7487,391 @@ static void TestFontSubstitution() {
                                ncmSzOff.lfCaptionFont.lfHeight, spiForDpi96Ok ? 1 : 0, uxSzOk ? 1 : 0);
                     }
                     CHECK(liveSizeHookOk, "Live DPI-aware WinUI font size hooks (SPI_GETNONCLIENTMETRICS/ForDpi/Icon/GetThemeSysFont) apply & revert");
+                }
+
+                // Modern Windows 11 UI DirectWrite Typographic / XAML / FontFallback / FontSet4 substitution & size hooks
+                {
+                    struct SimpleTextSource final : IDWriteTextAnalysisSource {
+                        std::wstring text;
+                        std::wstring locale;
+                        LONG refs = 1;
+                        SimpleTextSource(std::wstring t, std::wstring loc = L"ko-KR")
+                            : text(std::move(t)), locale(std::move(loc)) {}
+                        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** ppv) override {
+                            if (!ppv) return E_POINTER;
+                            if (iid == __uuidof(IUnknown) || iid == __uuidof(IDWriteTextAnalysisSource)) {
+                                *ppv = static_cast<IDWriteTextAnalysisSource*>(this);
+                                AddRef();
+                                return S_OK;
+                            }
+                            *ppv = nullptr;
+                            return E_NOINTERFACE;
+                        }
+                        ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(InterlockedIncrement(&refs)); }
+                        ULONG STDMETHODCALLTYPE Release() override {
+                            ULONG r = static_cast<ULONG>(InterlockedDecrement(&refs));
+                            if (r == 0) delete this;
+                            return r;
+                        }
+                        HRESULT STDMETHODCALLTYPE GetTextAtPosition(UINT32 pos, WCHAR const** outText, UINT32* outLen) override {
+                            if (pos >= text.size()) { *outText = nullptr; *outLen = 0; return S_OK; }
+                            *outText = text.c_str() + pos;
+                            *outLen  = static_cast<UINT32>(text.size() - pos);
+                            return S_OK;
+                        }
+                        HRESULT STDMETHODCALLTYPE GetTextBeforePosition(UINT32 pos, WCHAR const** outText, UINT32* outLen) override {
+                            if (pos == 0 || pos > text.size()) { *outText = nullptr; *outLen = 0; return S_OK; }
+                            *outText = text.c_str();
+                            *outLen  = pos;
+                            return S_OK;
+                        }
+                        DWRITE_READING_DIRECTION STDMETHODCALLTYPE GetParagraphReadingDirection() override {
+                            return DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
+                        }
+                        HRESULT STDMETHODCALLTYPE GetLocaleName(UINT32 pos, UINT32* outLen, WCHAR const** outLoc) override {
+                            *outLen = (pos < text.size()) ? static_cast<UINT32>(text.size() - pos) : 0u;
+                            *outLoc = locale.c_str();
+                            return S_OK;
+                        }
+                        HRESULT STDMETHODCALLTYPE GetNumberSubstitution(UINT32, UINT32* outLen, IDWriteNumberSubstitution** outNs) override {
+                            *outLen = 0; *outNs = nullptr; return S_OK;
+                        }
+                    };
+
+                    auto readLocalizedFirst = [](IDWriteLocalizedStrings* ls) -> std::wstring {
+                        if (!ls) return {};
+                        UINT32 idx = 0; BOOL ex = FALSE;
+                        if (FAILED(ls->FindLocaleName(L"en-us", &idx, &ex)) || !ex) idx = 0;
+                        UINT32 len = 0;
+                        if (FAILED(ls->GetStringLength(idx, &len)) || len == 0) return {};
+                        std::wstring out(len + 1u, L'\0');
+                        if (FAILED(ls->GetString(idx, out.data(), len + 1u))) return {};
+                        out.resize(wcsnlen(out.c_str(), len));
+                        return out;
+                    };
+
+                    FontSubstitutionSettings modCfg{};
+                    modCfg.enabled            = true;
+                    modCfg.rulesEnabled       = false;
+                    modCfg.commonStyleEnabled = false;
+                    modCfg.winUi.enabled      = true;
+                    modCfg.winUi.At(WinUiFontComponent::SystemUi) = L"Georgia";
+                    modCfg.winUi.SizePtAt(WinUiFontComponent::SystemUi) = 15; // ~1.67x of 9pt OS default
+                    SaveFontSubstitutionSettings(modCfg, &tmpIni);
+                    pLoad(tmpIni.c_str());
+
+                    bool typoColFindOk = false;
+                    bool typoColMatchOk = false;
+                    bool iconProtectedOk = false;
+                    bool tf6TypoSubAndScaleOk = false;
+                    bool fs4MatchOk = false;
+                    bool fsPropsMatchOk = false;
+                    bool mapChars0SubOk = false;
+                    bool mapChars1SubOk = false;
+                    bool mapChars1HangulFallbackOk = false;
+                    bool mapChars1EmojiAndAppleOk = false;
+                    bool xamlCompositeSubOk = false;
+                    bool weightSplitTypoOk = true;
+                    bool revertModernOk = false;
+
+                    IDWriteFactory6* fac6 = nullptr;
+                    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory6),
+                                                      reinterpret_cast<IUnknown**>(&fac6))) && fac6) {
+                        IDWriteFontCollection2* typoCol = nullptr;
+                        if (SUCCEEDED(fac6->GetSystemFontCollection(FALSE, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, &typoCol)) && typoCol) {
+                            // 1a. IDWriteFontCollection2::FindFamilyName (Typographic)
+                            UINT32 fi = 0; BOOL ex = FALSE;
+                            if (SUCCEEDED(typoCol->FindFamilyName(L"Segoe UI Variable Text", &fi, &ex)) && ex) {
+                                IDWriteFontFamily* fam = nullptr;
+                                if (SUCCEEDED(typoCol->GetFontFamily(fi, &fam)) && fam) {
+                                    IDWriteLocalizedStrings* names = nullptr;
+                                    if (SUCCEEDED(fam->GetFamilyNames(&names)) && names) {
+                                        typoColFindOk = (_wcsicmp(readLocalizedFirst(names).c_str(), L"Georgia") == 0);
+                                        names->Release();
+                                    }
+                                    fam->Release();
+                                }
+                            }
+                            // 1b. Icon font protection (Segoe Fluent Icons / Segoe MDL2 Assets MUST stay untouched)
+                            {
+                                const wchar_t* iconName = L"Segoe Fluent Icons";
+                                UINT32 ii = 0; BOOL iex = FALSE;
+                                if (FAILED(typoCol->FindFamilyName(iconName, &ii, &iex)) || !iex) {
+                                    iconName = L"Segoe MDL2 Assets";
+                                    typoCol->FindFamilyName(iconName, &ii, &iex);
+                                }
+                                if (iex) {
+                                    IDWriteFontFamily* fam = nullptr;
+                                    if (SUCCEEDED(typoCol->GetFontFamily(ii, &fam)) && fam) {
+                                        IDWriteLocalizedStrings* names = nullptr;
+                                        if (SUCCEEDED(fam->GetFamilyNames(&names)) && names) {
+                                            iconProtectedOk = (_wcsicmp(readLocalizedFirst(names).c_str(), iconName) == 0);
+                                            names->Release();
+                                        }
+                                        fam->Release();
+                                    }
+                                } else {
+                                    iconProtectedOk = true;
+                                }
+                            }
+                            // 1c. IDWriteFontCollection2::GetMatchingFonts (Typographic)
+                            {
+                                DWRITE_FONT_AXIS_VALUE ax{ DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f };
+                                IDWriteFontList2* fl2 = nullptr;
+                                if (SUCCEEDED(typoCol->GetMatchingFonts(L"Segoe UI Variable Text", &ax, 1, &fl2)) && fl2) {
+                                    if (fl2->GetFontCount() > 0) {
+                                        IDWriteFont3* f3 = nullptr;
+                                        if (SUCCEEDED(fl2->GetFont(0, &f3)) && f3) {
+                                            IDWriteFontFamily* fam = nullptr;
+                                            if (SUCCEEDED(f3->GetFontFamily(&fam)) && fam) {
+                                                IDWriteLocalizedStrings* names = nullptr;
+                                                if (SUCCEEDED(fam->GetFamilyNames(&names)) && names) {
+                                                    typoColMatchOk = (_wcsicmp(readLocalizedFirst(names).c_str(), L"Georgia") == 0);
+                                                    names->Release();
+                                                }
+                                                fam->Release();
+                                            }
+                                            f3->Release();
+                                        }
+                                    }
+                                    fl2->Release();
+                                }
+                            }
+                            // 2. IDWriteFactory6::CreateTextFormat with Typographic system collection + font size scaling
+                            {
+                                DWRITE_FONT_AXIS_VALUE ax{ DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f };
+                                IDWriteTextFormat3* tf3 = nullptr;
+                                if (SUCCEEDED(fac6->CreateTextFormat(L"Segoe UI Variable Text", typoCol, &ax, 1, 12.0f, L"ko-KR", &tf3)) && tf3) {
+                                    wchar_t famBuf[128]{};
+                                    tf3->GetFontFamilyName(famBuf, _countof(famBuf));
+                                    const FLOAT fsz = tf3->GetFontSize();
+                                    tf6TypoSubAndScaleOk = (_wcsicmp(famBuf, L"Georgia") == 0 && fsz > 15.0f && fsz < 25.0f);
+                                    tf3->Release();
+                                }
+                            }
+                            // 3. IDWriteFontSet4::GetMatchingFonts & IDWriteFontSet::GetMatchingFonts(props)
+                            {
+                                IDWriteFontSet1* fs1 = nullptr;
+                                if (SUCCEEDED(typoCol->GetFontSet(&fs1)) && fs1) {
+                                    IDWriteFontSet4* fs4 = nullptr;
+                                    if (SUCCEEDED(fs1->QueryInterface(__uuidof(IDWriteFontSet4), reinterpret_cast<void**>(&fs4))) && fs4) {
+                                        DWRITE_FONT_AXIS_VALUE ax{ DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f };
+                                        IDWriteFontSet4* matched4 = nullptr;
+                                        if (SUCCEEDED(fs4->GetMatchingFonts(L"Segoe UI Variable Text", &ax, 1, DWRITE_FONT_SIMULATIONS_NONE, &matched4)) && matched4) {
+                                            if (matched4->GetFontCount() > 0) {
+                                                IDWriteLocalizedStrings* vals = nullptr; BOOL exists = FALSE;
+                                                if (SUCCEEDED(matched4->GetPropertyValues(0, DWRITE_FONT_PROPERTY_ID_FAMILY_NAME, &exists, &vals)) && exists && vals) {
+                                                    fs4MatchOk = (_wcsicmp(readLocalizedFirst(vals).c_str(), L"Georgia") == 0);
+                                                    vals->Release();
+                                                }
+                                            }
+                                            matched4->Release();
+                                        }
+                                        fs4->Release();
+                                    }
+                                    DWRITE_FONT_PROPERTY prop{ DWRITE_FONT_PROPERTY_ID_FAMILY_NAME, L"Segoe UI Variable Text", L"en-us" };
+                                    IDWriteFontSet* matchedP = nullptr;
+                                    if (SUCCEEDED(static_cast<IDWriteFontSet*>(fs1)->GetMatchingFonts(&prop, 1, &matchedP)) && matchedP) {
+                                        if (matchedP->GetFontCount() > 0) {
+                                            IDWriteLocalizedStrings* vals = nullptr; BOOL exists = FALSE;
+                                            if (SUCCEEDED(matchedP->GetPropertyValues(0, DWRITE_FONT_PROPERTY_ID_FAMILY_NAME, &exists, &vals)) && exists && vals) {
+                                                fsPropsMatchOk = (_wcsicmp(readLocalizedFirst(vals).c_str(), L"Georgia") == 0);
+                                                vals->Release();
+                                            }
+                                        }
+                                        matchedP->Release();
+                                    }
+                                    fs1->Release();
+                                }
+                            }
+                            // 4. IDWriteFontFallback & IDWriteFontFallback1::MapCharacters (direct baseFamilyName + fallback + emoji + Apple Logo)
+                            IDWriteFontFallback* sysFb = nullptr;
+                            if (SUCCEEDED(fac6->GetSystemFontFallback(&sysFb)) && sysFb) {
+                                auto* srcAscii = new SimpleTextSource(L"Hello WinUI");
+                                UINT32 mapLen = 0; FLOAT sc = 1.0f; IDWriteFont* mf0 = nullptr;
+                                if (SUCCEEDED(sysFb->MapCharacters(srcAscii, 0, 11, nullptr, L"Segoe UI Variable Text",
+                                        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                        &mapLen, &mf0, &sc)) && mf0) {
+                                    IDWriteFontFamily* fam = nullptr;
+                                    if (SUCCEEDED(mf0->GetFontFamily(&fam)) && fam) {
+                                        IDWriteLocalizedStrings* names = nullptr;
+                                        if (SUCCEEDED(fam->GetFamilyNames(&names)) && names) {
+                                            mapChars0SubOk = (_wcsicmp(readLocalizedFirst(names).c_str(), L"Georgia") == 0 && sc > 1.3f);
+                                            names->Release();
+                                        }
+                                        fam->Release();
+                                    }
+                                    mf0->Release();
+                                }
+                                IDWriteFontFallback1* sysFb1 = nullptr;
+                                if (SUCCEEDED(sysFb->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&sysFb1))) && sysFb1) {
+                                    DWRITE_FONT_AXIS_VALUE ax{ DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f };
+                                    UINT32 len1 = 0; FLOAT sc1 = 1.0f; IDWriteFontFace5* ff5 = nullptr;
+                                    if (SUCCEEDED(sysFb1->MapCharacters(srcAscii, 0, 11, typoCol, L"Segoe UI Variable Text",
+                                            &ax, 1, &len1, &sc1, &ff5)) && ff5) {
+                                        IDWriteLocalizedStrings* names = nullptr;
+                                        if (SUCCEEDED(ff5->GetFamilyNames(&names)) && names) {
+                                            mapChars1SubOk = (_wcsicmp(readLocalizedFirst(names).c_str(), L"Georgia") == 0 && sc1 > 1.3f);
+                                            names->Release();
+                                        }
+                                        ff5->Release();
+                                    }
+                                    // Missing script (Hangul in Georgia) MUST fall back cleanly to an authentic Korean font (not Georgia!)
+                                    auto* srcKr = new SimpleTextSource(L"\uD55C\uAE00", L"ko-KR");
+                                    UINT32 lenKr = 0; FLOAT scKr = 1.0f; IDWriteFontFace5* ffKr = nullptr;
+                                    if (SUCCEEDED(sysFb1->MapCharacters(srcKr, 0, 2, typoCol, L"Segoe UI Variable Text",
+                                            &ax, 1, &lenKr, &scKr, &ffKr)) && ffKr) {
+                                        IDWriteLocalizedStrings* names = nullptr;
+                                        if (SUCCEEDED(ffKr->GetFamilyNames(&names)) && names) {
+                                            std::wstring krFam = readLocalizedFirst(names);
+                                            mapChars1HangulFallbackOk = !krFam.empty() && _wcsicmp(krFam.c_str(), L"Georgia") != 0 && ffKr->HasCharacter(0xD55Cu);
+                                            names->Release();
+                                        }
+                                        ffKr->Release();
+                                    }
+                                    srcKr->Release();
+
+                                    // Color Emoji (😀) & Apple Logo () MUST stay intact under WinUI substitution!
+                                    auto* srcEm = new SimpleTextSource(L"\U0001F600", L"en-US");
+                                    auto* srcAp = new SimpleTextSource(L"\uF8FF", L"en-US");
+                                    bool emOk = false, apOk = false;
+                                    std::wstring emFamDbg, apFamDbg;
+                                    UINT32 lenE = 0, lenA = 0; FLOAT scE = 1.0f, scA = 1.0f;
+                                    IDWriteFontFace5* ffE = nullptr; IDWriteFontFace5* ffA = nullptr;
+                                    if (SUCCEEDED(sysFb1->MapCharacters(srcEm, 0, 2, typoCol, L"Segoe UI Variable Text",
+                                            &ax, 1, &lenE, &scE, &ffE)) && ffE) {
+                                        IDWriteLocalizedStrings* names = nullptr;
+                                        if (SUCCEEDED(ffE->GetFamilyNames(&names)) && names) {
+                                            emFamDbg = readLocalizedFirst(names);
+                                            emOk = (_wcsicmp(emFamDbg.c_str(), L"Segoe UI Emoji") == 0);
+                                            names->Release();
+                                        }
+                                        ffE->Release();
+                                    }
+                                    if (SUCCEEDED(sysFb1->MapCharacters(srcAp, 0, 1, typoCol, L"Segoe UI Variable Text",
+                                            &ax, 1, &lenA, &scA, &ffA)) && ffA) {
+                                        IDWriteLocalizedStrings* names = nullptr;
+                                        if (SUCCEEDED(ffA->GetFamilyNames(&names)) && names) {
+                                            apFamDbg = readLocalizedFirst(names);
+                                            apOk = (_wcsicmp(apFamDbg.c_str(), L"Saeot Symbols") == 0 ||
+                                                    ffA->HasCharacter(0xF8FFu) != FALSE);
+                                            names->Release();
+                                        }
+                                        ffA->Release();
+                                    }
+                                    mapChars1EmojiAndAppleOk = emOk && apOk;
+                                    if (!mapChars1EmojiAndAppleOk) {
+                                        printf("  [DBG] emAp: emOk=%d('%ls') apOk=%d('%ls')\n",
+                                               emOk ? 1 : 0, emFamDbg.c_str(), apOk ? 1 : 0, apFamDbg.c_str());
+                                    }
+                                    srcEm->Release();
+                                    srcAp->Release();
+                                    sysFb1->Release();
+                                }
+                                srcAscii->Release();
+                                sysFb->Release();
+                            }
+                            // 5. XAML XamlAutoFontFamily Composite Fallback (IDWriteFontFallbackBuilder::AddMapping + baseFamilyName=nullptr)
+                            {
+                                IDWriteFontFallbackBuilder* fbBld = nullptr;
+                                if (SUCCEEDED(fac6->CreateFontFallbackBuilder(&fbBld)) && fbBld) {
+                                    DWRITE_UNICODE_RANGE rLat{ 0x0020u, 0x007Eu };
+                                    DWRITE_UNICODE_RANGE rKr{ 0xAC00u, 0xD7A3u };
+                                    const WCHAR* fLat[1] = { L"Segoe UI Variable Text" };
+                                    const WCHAR* fKr[1]  = { L"Malgun Gothic" };
+                                    fbBld->AddMapping(&rLat, 1, fLat, 1, typoCol, nullptr, nullptr, 1.0f);
+                                    fbBld->AddMapping(&rKr,  1, fKr,  1, typoCol, L"ko-KR", nullptr, 1.0f);
+                                    IDWriteFontFallback* xamlFb = nullptr;
+                                    if (SUCCEEDED(fbBld->CreateFontFallback(&xamlFb)) && xamlFb) {
+                                        IDWriteFontFallback1* xamlFb1 = nullptr;
+                                        if (SUCCEEDED(xamlFb->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&xamlFb1))) && xamlFb1) {
+                                            DWRITE_FONT_AXIS_VALUE ax{ DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f };
+                                            auto* srcA = new SimpleTextSource(L"Explorer", L"ko-KR");
+                                            auto* srcK = new SimpleTextSource(L"\uD0D0\uC0C9\uAE30", L"ko-KR");
+                                            UINT32 lA = 0, lK = 0; FLOAT sA = 1.0f, sK = 1.0f;
+                                            IDWriteFontFace5* fA = nullptr; IDWriteFontFace5* fK = nullptr;
+                                            bool aSub = false, kFallback = false;
+                                            if (SUCCEEDED(xamlFb1->MapCharacters(srcA, 0, 8, typoCol, nullptr, &ax, 1, &lA, &sA, &fA)) && fA) {
+                                                IDWriteLocalizedStrings* names = nullptr;
+                                                if (SUCCEEDED(fA->GetFamilyNames(&names)) && names) {
+                                                    aSub = (_wcsicmp(readLocalizedFirst(names).c_str(), L"Georgia") == 0);
+                                                    names->Release();
+                                                }
+                                                fA->Release();
+                                            }
+                                            if (SUCCEEDED(xamlFb1->MapCharacters(srcK, 0, 3, typoCol, nullptr, &ax, 1, &lK, &sK, &fK)) && fK) {
+                                                kFallback = (fK->HasCharacter(0xD0D0u) != FALSE);
+                                                fK->Release();
+                                            }
+                                            xamlCompositeSubOk = aSub && kFallback;
+                                            srcA->Release();
+                                            srcK->Release();
+                                            xamlFb1->Release();
+                                        }
+                                        xamlFb->Release();
+                                    }
+                                    fbBld->Release();
+                                }
+                            }
+                            // 6. Named weight sub-family typographic splitting (e.g. "Noto Sans KR Medium" / "Malgun Gothic Semilight" / "Segoe UI Semibold")
+                            {
+                                const wchar_t* weightCandidates[] = {
+                                    L"Noto Sans KR Medium", L"Malgun Gothic Semilight", L"Segoe UI Semibold", L"Segoe UI Light"
+                                };
+                                std::wstring chosenNamed;
+                                for (const wchar_t* cand : weightCandidates) {
+                                    if (IsFontInstalledOnSystem(cand)) { chosenNamed = cand; break; }
+                                }
+                                if (!chosenNamed.empty()) {
+                                    FontSubstitutionSettings wCfg{};
+                                    wCfg.enabled = true; wCfg.winUi.enabled = true;
+                                    wCfg.winUi.At(WinUiFontComponent::SystemUi) = chosenNamed;
+                                    SaveFontSubstitutionSettings(wCfg, &tmpIni);
+                                    pLoad(tmpIni.c_str());
+
+                                    UINT32 wi = 0; BOOL wex = FALSE;
+                                    bool findOk = SUCCEEDED(typoCol->FindFamilyName(L"Segoe UI Variable Text", &wi, &wex)) && wex;
+                                    DWRITE_FONT_AXIS_VALUE ax{ DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f };
+                                    IDWriteFontList2* wList = nullptr;
+                                    bool matchOk = SUCCEEDED(typoCol->GetMatchingFonts(L"Segoe UI Variable Text", &ax, 1, &wList)) &&
+                                                   wList && wList->GetFontCount() > 0;
+                                    if (wList) wList->Release();
+                                    weightSplitTypoOk = findOk && matchOk;
+                                }
+                            }
+                            // 7. Revert cleanly when disabled!
+                            {
+                                modCfg.enabled = false;
+                                SaveFontSubstitutionSettings(modCfg, &tmpIni);
+                                pLoad(tmpIni.c_str());
+                                DWRITE_FONT_AXIS_VALUE ax{ DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f };
+                                IDWriteTextFormat3* tfOff = nullptr;
+                                if (SUCCEEDED(fac6->CreateTextFormat(L"Segoe UI Variable Text", typoCol, &ax, 1, 12.0f, L"ko-KR", &tfOff)) && tfOff) {
+                                    wchar_t famOff[128]{};
+                                    tfOff->GetFontFamilyName(famOff, _countof(famOff));
+                                    revertModernOk = (_wcsicmp(famOff, L"Segoe UI Variable Text") == 0 &&
+                                                      std::fabs(tfOff->GetFontSize() - 12.0f) < 0.01f);
+                                    tfOff->Release();
+                                }
+                            }
+                            typoCol->Release();
+                        }
+                        fac6->Release();
+                    }
+
+                    const bool modernWinUiOk =
+                        typoColFindOk && typoColMatchOk && iconProtectedOk && tf6TypoSubAndScaleOk &&
+                        fs4MatchOk && fsPropsMatchOk && mapChars0SubOk && mapChars1SubOk &&
+                        mapChars1HangulFallbackOk && mapChars1EmojiAndAppleOk && xamlCompositeSubOk &&
+                        weightSplitTypoOk && revertModernOk;
+                    if (!modernWinUiOk) {
+                        printf("  [DBG] modernWinUiOk: typoFind=%d typoMatch=%d iconProt=%d tf6=%d fs4=%d fsProps=%d mc0=%d mc1=%d krFb=%d emAp=%d xamlComp=%d wSplit=%d rev=%d\n",
+                               typoColFindOk, typoColMatchOk, iconProtectedOk, tf6TypoSubAndScaleOk,
+                               fs4MatchOk, fsPropsMatchOk, mapChars0SubOk, mapChars1SubOk,
+                               mapChars1HangulFallbackOk, mapChars1EmojiAndAppleOk, xamlCompositeSubOk,
+                               weightSplitTypoOk, revertModernOk);
+                    }
+                    CHECK(modernWinUiOk, "Modern Windows 11 UI DirectWrite (Typographic Collection2/FontSet4/CreateTextFormat6/MapCharacters/XamlAutoFontFamily/SizeScale) works & reverts cleanly");
                 }
 
                 // Issue #1 regression: Localized Win32 PropertySheet/Dialog templates (e.g. ko-KR comctl32/shell32
