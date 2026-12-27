@@ -184,6 +184,21 @@ ToneBrushes GetToneBrushes(const wchar_t* tone, bool dark) {
         : ToneBrushes{ MakeBrush(248, 250, 252), MakeBrush(203, 213, 225), MakeBrush(51, 65, 85), MakeBrush(100, 116, 139) };
 }
 
+static void ConstrainElementPopupsToRootBounds(DependencyObject const& root) {
+    if (!root) return;
+    try {
+        if (auto popup = root.try_as<winrt::Microsoft::UI::Xaml::Controls::Primitives::Popup>()) {
+            popup.ShouldConstrainToRootBounds(true);
+        }
+        const int count = VisualTreeHelper::GetChildrenCount(root);
+        for (int i = 0; i < count; ++i) {
+            if (auto child = VisualTreeHelper::GetChild(root, i)) {
+                ConstrainElementPopupsToRootBounds(child);
+            }
+        }
+    } catch (...) {}
+}
+
 std::wstring FormatDiagDetailText(const DiagFailureRecord& r) {
     DiagUserExplanation ex = ExplainDiagFailureForUser(r, i18n::GetActiveLanguageCode());
     std::wstring txt;
@@ -256,8 +271,8 @@ MainWindow::MainWindow() {
         args.Cancel(true);
         // Always re-lock Optical Fine-Tuning when Settings closes so reopening requires clicking [Edit] again!
         SetOpticalTuningEditUnlocked(false);
+        DismissAllOpenDropdowns();
         CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
-        CloseAllFontSubSuggestionLists();
         RevertUncommittedPersistentFontBoxes();
         AppWindow().Hide();
     });
@@ -267,6 +282,7 @@ MainWindow::MainWindow() {
 
     // Build the 7 Microsoft Windows UI System Font setting cards & wire sub-tab switcher
     InitializeWinUiFontCards();
+    InstallDropdownDismissGuards();
     SelectFontSubSubTab(GetLaunchConfig().fontSubSubTab);
     m_macIsKr103106 = IsKorean103106Keyboard();
     SelectMacInputSubTab(GetLaunchConfig().macInputSubTab);
@@ -768,7 +784,102 @@ void MainWindow::ShowAndNavigate(UiNavPage page) {
     }
 }
 
+void MainWindow::RegisterManagedComboBox(ComboBox const& cb) {
+    if (!cb) return;
+    m_managedComboBoxes.push_back(cb);
+    try {
+        if (cb.MaxDropDownHeight() > 300.0 || std::isnan(cb.MaxDropDownHeight())) {
+            cb.MaxDropDownHeight(300.0);
+        }
+        cb.Loaded([cb](IInspectable const&, RoutedEventArgs const&) {
+            ConstrainElementPopupsToRootBounds(cb);
+        });
+        cb.DropDownOpened([cb](IInspectable const&, IInspectable const&) {
+            ConstrainElementPopupsToRootBounds(cb);
+        });
+    } catch (...) {}
+}
+
+void MainWindow::DismissAllOpenDropdowns() {
+    try {
+        for (auto const& cb : m_managedComboBoxes) {
+            if (cb && cb.IsDropDownOpen()) {
+                cb.IsDropDownOpen(false);
+            }
+        }
+    } catch (...) {}
+    CloseAllFontSubSuggestionLists();
+}
+
+void MainWindow::InstallDropdownDismissGuards() {
+    // 1. Register every static XAML ComboBox so its popup stays strictly inside Settings window
+    //    bounds (ShouldConstrainToRootBounds) and auto-closes whenever the user scrolls or moves/resizes.
+    RegisterManagedComboBox(ComboPreset());
+    RegisterManagedComboBox(ComboPixelMode());
+    RegisterManagedComboBox(ComboHinting());
+    RegisterManagedComboBox(ComboSubpixel());
+    RegisterManagedComboBox(ComboLcdFilter());
+    RegisterManagedComboBox(ComboChromiumBoost());
+    RegisterManagedComboBox(ComboMacCharsTrigger());
+    RegisterManagedComboBox(ComboMacGoogleDocsPngSize());
+    RegisterManagedComboBox(ComboMacSubwordTrigger());
+    RegisterManagedComboBox(ComboMacSubwordFallback());
+    RegisterManagedComboBox(ComboMacSubwordVsCode());
+    RegisterManagedComboBox(ComboMacSubwordJetBrains());
+    RegisterManagedComboBox(ComboUpdateChannel());
+    RegisterManagedComboBox(ComboLang());
+    RegisterManagedComboBox(ComboTheme());
+
+    // Constrain persistent AutoSuggestBox suggestion popups to Settings window bounds as well.
+    for (auto const& asb : { AsbCommonSans(), AsbCommonSerif(), AsbCommonMono() }) {
+        if (asb) {
+            asb.Loaded([asb](IInspectable const&, RoutedEventArgs const&) {
+                ConstrainElementPopupsToRootBounds(asb);
+            });
+        }
+    }
+
+    // 2. Dismiss open ComboBoxes & AutoSuggestBoxes immediately whenever any page ScrollViewer scrolls
+    //    (mouse wheel outside the popup, scrollbar drag, touch/touchpad, or PageUp/PageDown).
+    //    Note: scrolling *inside* an open dropdown popup occurs in PopupRoot, outside the page ScrollViewer's
+    //    visual tree, so wheel scrolling long dropdown lists continues to work seamlessly!
+    auto guardScrollViewer = [this](ScrollViewer const& sv) {
+        if (!sv) return;
+        sv.ViewChanging([this](IInspectable const&, ScrollViewerViewChangingEventArgs const&) {
+            DismissAllOpenDropdowns();
+        });
+        sv.ViewChanged([this](IInspectable const&, ScrollViewerViewChangedEventArgs const&) {
+            DismissAllOpenDropdowns();
+        });
+        sv.AddHandler(
+            UIElement::PointerWheelChangedEvent(),
+            box_value(PointerEventHandler([this](IInspectable const&, PointerRoutedEventArgs const&) {
+                DismissAllOpenDropdowns();
+            })),
+            /*handledEventsToo=*/true);
+    };
+    guardScrollViewer(ScrollRendering());
+    guardScrollViewer(ScrollFontSub());
+    guardScrollViewer(ScrollMacInput());
+    guardScrollViewer(PageUpdates());
+    guardScrollViewer(PageGeneral());
+
+    // 3. Dismiss open dropdowns whenever the Settings window moves, resizes, or loses activation
+    //    so no popup can ever remain stranded outside the window frame.
+    AppWindow().Changed([this](winrt::Microsoft::UI::Windowing::AppWindow const&, AppWindowChangedEventArgs const& args) {
+        if (args.DidPositionChange() || args.DidSizeChange()) {
+            DismissAllOpenDropdowns();
+        }
+    });
+    this->Activated([this](IInspectable const&, WindowActivatedEventArgs const& args) {
+        if (args.WindowActivationState() == WindowActivationState::Deactivated) {
+            DismissAllOpenDropdowns();
+        }
+    });
+}
+
 void MainWindow::SelectPage(UiNavPage page) {
+    DismissAllOpenDropdowns();
     m_currentPage = page;
     m_syncingUi = true;
     switch (page) {
@@ -1160,10 +1271,14 @@ void MainWindow::RefreshLocalization() {
         "gui.fontsub.winui.comp.icon.sub"
     };
     if (m_winUiCardsBuilt) {
+        const std::wstring sizeLbl   = i18n::Tr("gui.fontsub.winui.size.label");
+        const std::wstring resetLbl  = i18n::Tr("gui.fontsub.winui.size.reset_btn");
         for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
             if (m_winUiCards[i].title)     m_winUiCards[i].title.Text(W2H(i18n::Tr(kWinUiTitleKeys[i])));
             if (m_winUiCards[i].sub)       m_winUiCards[i].sub.Text(W2H(i18n::Tr(kWinUiSubKeys[i])));
             if (m_winUiCards[i].box)       m_winUiCards[i].box.PlaceholderText(W2H(inputPh));
+            if (m_winUiCards[i].sizeLabel) m_winUiCards[i].sizeLabel.Text(W2H(sizeLbl));
+            if (m_winUiCards[i].sizeResetBtn) SetButtonLabel(m_winUiCards[i].sizeResetBtn, resetLbl);
             if (m_winUiCards[i].cancelBtn) {
                 SetButtonLabel(m_winUiCards[i].cancelBtn, cancelLbl);
                 ToolTipService::SetToolTip(m_winUiCards[i].cancelBtn, box_value(W2H(cancelTip)));
@@ -1173,6 +1288,7 @@ void MainWindow::RefreshLocalization() {
                 ToolTipService::SetToolTip(m_winUiCards[i].noneBtn, box_value(W2H(noneTip)));
             }
         }
+        PopulateWinUiSizeComboItems();
     }
 
     LblCommonStyleTitle().Text(W2H(i18n::Tr("gui.fontsub.common.title")));
@@ -3059,8 +3175,8 @@ static std::wstring FormatPriorityAdjustmentsText(const std::vector<FontPriority
 }
 
 void MainWindow::SelectFontSubSubTab(int tabIdx) {
+    DismissAllOpenDropdowns();
     CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
-    CloseAllFontSubSuggestionLists();
     RevertUncommittedPersistentFontBoxes();
     m_fontSubActiveTab = (tabIdx >= 0 && tabIdx <= 2) ? tabIdx : 0;
     if (PanelFontSubRulesTab())  PanelFontSubRulesTab().Visibility (m_fontSubActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
@@ -3612,6 +3728,7 @@ void MainWindow::WirePersistentTargetFontPicker(
 void MainWindow::InitializeWinUiFontCards() {
     if (m_winUiCardsBuilt || !PanelWinUiComponentList()) return;
     PanelWinUiComponentList().Children().Clear();
+    QueryNativeWinUiComponentFontSizesPt(m_winUiNativeSizesPt);
 
     DataTemplate itemTmpl{ nullptr };
     if (auto found = RootGrid().Resources().TryLookup(box_value(L"FontSuggestionItemTemplate")).try_as<DataTemplate>()) {
@@ -3630,6 +3747,14 @@ void MainWindow::InitializeWinUiFontCards() {
         StackPanel sp;
         sp.Spacing(8);
 
+        // Header row: Component Title/Subtitle on left + Current Font Size badge on right
+        Grid headerGrid;
+        headerGrid.ColumnSpacing(10);
+        ColumnDefinition hc0; hc0.Width(GridLength{ 1.0, GridUnitType::Star });
+        ColumnDefinition hc1; hc1.Width(GridLength{ 1.0, GridUnitType::Auto });
+        headerGrid.ColumnDefinitions().Append(hc0);
+        headerGrid.ColumnDefinitions().Append(hc1);
+
         StackPanel titleStack;
         titleStack.Spacing(2);
         TextBlock titleTb;
@@ -3641,7 +3766,21 @@ void MainWindow::InitializeWinUiFontCards() {
         subTb.TextWrapping(TextWrapping::Wrap);
         titleStack.Children().Append(titleTb);
         titleStack.Children().Append(subTb);
-        sp.Children().Append(titleStack);
+        Grid::SetColumn(titleStack, 0);
+        headerGrid.Children().Append(titleStack);
+
+        Border sizeBadge;
+        sizeBadge.CornerRadius({ 6, 6, 6, 6 });
+        sizeBadge.Padding({ 9, 3, 9, 3 });
+        sizeBadge.BorderThickness({ 1, 1, 1, 1 });
+        sizeBadge.VerticalAlignment(VerticalAlignment::Top);
+        TextBlock sizeBadgeTb;
+        sizeBadgeTb.FontSize(11.5);
+        sizeBadgeTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        sizeBadge.Child(sizeBadgeTb);
+        Grid::SetColumn(sizeBadge, 1);
+        headerGrid.Children().Append(sizeBadge);
+        sp.Children().Append(headerGrid);
 
         Grid inputGrid;
         inputGrid.ColumnSpacing(6);
@@ -3659,8 +3798,11 @@ void MainWindow::InitializeWinUiFontCards() {
         box.HorizontalAlignment(HorizontalAlignment::Stretch);
         box.VerticalAlignment(VerticalAlignment::Center);
         box.TextMemberPath(L"Name");
-        box.MaxSuggestionListHeight(320);
+        box.MaxSuggestionListHeight(300);
         if (itemTmpl) box.ItemTemplate(itemTmpl);
+        box.Loaded([box](IInspectable const&, RoutedEventArgs const&) {
+            ConstrainElementPopupsToRootBounds(box);
+        });
         Grid::SetRow(box, 0);
         Grid::SetColumn(box, 0);
         inputGrid.Children().Append(box);
@@ -3693,12 +3835,47 @@ void MainWindow::InitializeWinUiFontCards() {
         inputGrid.Children().Append(actionsPanel);
         sp.Children().Append(inputGrid);
 
+        // Font Size selection row (responsive WrapPanel so nothing clips at narrow widths)
+        winrt::SaeotWinUI::WrapPanel sizeRow;
+        sizeRow.HorizontalSpacing(8);
+        sizeRow.VerticalSpacing(6);
+
+        TextBlock sizeLabel;
+        sizeLabel.FontSize(12);
+        sizeLabel.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        sizeLabel.VerticalAlignment(VerticalAlignment::Center);
+
+        ComboBox sizeCombo;
+        sizeCombo.MinWidth(175);
+        sizeCombo.VerticalAlignment(VerticalAlignment::Center);
+        RegisterManagedComboBox(sizeCombo);
+
+        Button sizeResetBtn;
+        sizeResetBtn.Padding({ 10, 4, 10, 4 });
+        sizeResetBtn.MinWidth(0);
+        sizeResetBtn.MinHeight(30);
+        sizeResetBtn.FontSize(12);
+        sizeResetBtn.IsTabStop(false);
+        sizeResetBtn.IsEnabled(false);
+        sizeResetBtn.VerticalAlignment(VerticalAlignment::Center);
+
+        TextBlock sizeStatusTb;
+        sizeStatusTb.FontSize(11.5);
+        sizeStatusTb.TextWrapping(TextWrapping::Wrap);
+        sizeStatusTb.VerticalAlignment(VerticalAlignment::Center);
+
+        sizeRow.Children().Append(sizeLabel);
+        sizeRow.Children().Append(sizeCombo);
+        sizeRow.Children().Append(sizeResetBtn);
+        sizeRow.Children().Append(sizeStatusTb);
+        sp.Children().Append(sizeRow);
+
         Border prevBorder;
         prevBorder.CornerRadius({ 6, 6, 6, 6 });
         prevBorder.Padding({ 12, 8, 12, 8 });
         prevBorder.BorderThickness({ 1, 1, 1, 1 });
         TextBlock prevTb;
-        prevTb.FontSize(13.5);
+        prevTb.FontSize(12.0);
         prevTb.TextWrapping(TextWrapping::Wrap);
         prevBorder.Child(prevTb);
         sp.Children().Append(prevBorder);
@@ -3722,30 +3899,98 @@ void MainWindow::InitializeWinUiFontCards() {
         card.Child(sp);
         PanelWinUiComponentList().Children().Append(card);
 
-        ui.card          = card;
-        ui.title         = titleTb;
-        ui.sub           = subTb;
-        ui.inputGrid     = inputGrid;
-        ui.actionsCol    = ic1;
-        ui.box           = box;
-        ui.actionsPanel  = actionsPanel;
-        ui.cancelBtn     = cancelBtn;
-        ui.noneBtn       = noneBtn;
-        ui.previewBorder = prevBorder;
-        ui.previewText   = prevTb;
-        ui.adjBorder     = adjBorder;
-        ui.adjText       = adjTb;
-        ui.fallbackHost  = fallbackHost;
+        ui.card           = card;
+        ui.title          = titleTb;
+        ui.sub            = subTb;
+        ui.sizeBadge      = sizeBadge;
+        ui.sizeBadgeText  = sizeBadgeTb;
+        ui.inputGrid      = inputGrid;
+        ui.actionsCol     = ic1;
+        ui.box            = box;
+        ui.actionsPanel   = actionsPanel;
+        ui.cancelBtn      = cancelBtn;
+        ui.noneBtn        = noneBtn;
+        ui.sizeLabel      = sizeLabel;
+        ui.sizeCombo      = sizeCombo;
+        ui.sizeResetBtn   = sizeResetBtn;
+        ui.sizeStatusText = sizeStatusTb;
+        ui.previewBorder  = prevBorder;
+        ui.previewText    = prevTb;
+        ui.adjBorder      = adjBorder;
+        ui.adjText        = adjTb;
+        ui.fallbackHost   = fallbackHost;
 
         WirePersistentTargetFontPicker(
             box, cancelBtn, noneBtn,
             [this, comp]() { return m_fontSubDraft.winUi.At(comp); },
             [this, comp](const std::wstring& v) { HandleWinUiFontCommit(comp, v); },
             ui.syncButtons);
+
+        sizeCombo.SelectionChanged([this, comp](IInspectable const& sender, SelectionChangedEventArgs const&) {
+            if (m_syncingUi) return;
+            if (auto cb = sender.try_as<ComboBox>()) {
+                const int idx = cb.SelectedIndex();
+                if (idx < 0) return;
+                const int newPt = (idx == 0) ? 0 : (kWinUiFontSizeMinPt + idx - 1);
+                HandleWinUiFontSizeChange(comp, ClampWinUiFontSizePt(newPt));
+            }
+        });
+        sizeResetBtn.Click([this, comp](IInspectable const&, RoutedEventArgs const&) {
+            HandleWinUiFontSizeChange(comp, 0);
+        });
     }
 
     m_winUiCardsBuilt = true;
+    PopulateWinUiSizeComboItems();
     ApplyFontSubInputRowsResponsiveLayout(m_lastCompactTier == 0);
+}
+
+void MainWindow::PopulateWinUiSizeComboItems() {
+    if (!m_winUiCardsBuilt) return;
+    QueryNativeWinUiComponentFontSizesPt(m_winUiNativeSizesPt);
+    const bool prevSync = m_syncingUi;
+    m_syncingUi = true;
+    for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+        auto& cb = m_winUiCards[i].sizeCombo;
+        if (!cb) continue;
+        cb.Items().Clear();
+        cb.Items().Append(box_value(W2H(i18n::TrFmt("gui.fontsub.winui.size.default_opt", m_winUiNativeSizesPt[i]))));
+        for (int pt = kWinUiFontSizeMinPt; pt <= kWinUiFontSizeMaxPt; ++pt) {
+            cb.Items().Append(box_value(W2H(std::to_wstring(pt) + L" pt")));
+        }
+    }
+    m_syncingUi = prevSync;
+    SyncWinUiSizeComboSelections();
+}
+
+void MainWindow::SyncWinUiSizeComboSelections() {
+    if (!m_winUiCardsBuilt) return;
+    const bool prevSync = m_syncingUi;
+    m_syncingUi = true;
+    for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+        auto& cb = m_winUiCards[i].sizeCombo;
+        if (!cb) continue;
+        const int sz = ClampWinUiFontSizePt(m_fontSubDraft.winUi.fontSizesPt[i]);
+        const int idx = (sz <= 0) ? 0 : (sz - kWinUiFontSizeMinPt + 1);
+        if (idx >= 0 && idx < static_cast<int>(cb.Items().Size())) {
+            cb.SelectedIndex(idx);
+        } else if (cb.Items().Size() > 0) {
+            cb.SelectedIndex(0);
+        }
+    }
+    m_syncingUi = prevSync;
+}
+
+void MainWindow::HandleWinUiFontSizeChange(WinUiFontComponent comp, int sizePt) {
+    const int clamped = ClampWinUiFontSizePt(sizePt);
+    int& slot = m_fontSubDraft.winUi.SizePtAt(comp);
+    if (slot != clamped) {
+        slot = clamped;
+        m_fontSubDirty = true;
+    }
+    SyncWinUiSizeComboSelections();
+    RefreshFontSubPriorityAndPreviews();
+    UpdateFontSubSaveStatusLine();
 }
 
 void MainWindow::HandleWinUiFontCommit(WinUiFontComponent comp, const std::wstring& value) {
@@ -3826,6 +4071,7 @@ void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
         SolidColorBrush bFg = fgMuted;
 
         const bool hasPriorityAdj = !r.adjustments.empty();
+        const bool hasCustomSize  = (r.configuredSizePt > 0);
         if (hasPriorityAdj) {
             renderFont = r.effectiveFont;
             const std::wstring effLabel = r.effectiveFont.empty()
@@ -3848,11 +4094,22 @@ void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
         } else {
             renderFont.clear();
             badgeText = i18n::Tr("gui.fontsub.winui.preview.badge_default");
+            if (hasCustomSize) {
+                bBg = emeraldTb.bg; bBdr = emeraldTb.border; bFg = emeraldTb.title;
+            }
         }
+
+        // Always append the live effective font size (e.g. " · 11 pt" or " · 9 pt") on every preview component badge!
+        const int effPt = (r.effectiveSizePt > 0) ? r.effectiveSizePt : 9;
+        badgeText += L" · " + std::to_wstring(effPt) + L" pt";
+        const double previewDip = std::clamp(static_cast<double>(effPt) * (96.0 / 72.0), 8.0, 26.0);
 
         const FontFamily ff = renderFont.empty() ? FontFamily::XamlAutoFontFamily() : FontFamily(W2H(renderFont));
         for (const auto& tb : targets) {
-            if (tb) tb.FontFamily(ff);
+            if (tb) {
+                tb.FontFamily(ff);
+                tb.FontSize(previewDip);
+            }
         }
         if (badge && badgeLbl) {
             badge.Background(bBg);
@@ -3901,20 +4158,55 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
             if (ui.sub) ui.sub.Foreground(mutedBrush);
             if (ui.syncButtons) ui.syncButtons();
 
+            const int effPt = (r.effectiveSizePt > 0) ? r.effectiveSizePt : 9;
+            const int natPt = (r.nativeSizePt > 0) ? r.nativeSizePt : 9;
+            const bool hasCustomSize = (r.configuredSizePt > 0);
+            const double cardPrevDip = std::clamp(static_cast<double>(effPt) * (96.0 / 72.0), 8.0, 32.0);
+
+            if (ui.sizeBadge && ui.sizeBadgeText) {
+                if (hasCustomSize) {
+                    ui.sizeBadge.Background(greenTb.bg);
+                    ui.sizeBadge.BorderBrush(greenTb.border);
+                    ui.sizeBadgeText.Foreground(greenTb.title);
+                    ui.sizeBadgeText.Text(W2H(i18n::TrFmt("gui.fontsub.winui.size.badge_custom", r.configuredSizePt)));
+                } else {
+                    ui.sizeBadge.Background(neutralPrevBg);
+                    ui.sizeBadge.BorderBrush(neutralBorder);
+                    ui.sizeBadgeText.Foreground(mutedBrush);
+                    ui.sizeBadgeText.Text(W2H(i18n::TrFmt("gui.fontsub.winui.size.badge_default", natPt)));
+                }
+            }
+            if (ui.sizeResetBtn) {
+                ui.sizeResetBtn.IsEnabled(hasCustomSize);
+            }
+            if (ui.sizeStatusText) {
+                ui.sizeStatusText.Foreground(hasCustomSize ? greenTb.title : mutedBrush);
+                ui.sizeStatusText.Text(W2H(hasCustomSize
+                    ? i18n::TrFmt("gui.fontsub.winui.size.current_custom", r.configuredSizePt, natPt)
+                    : i18n::TrFmt("gui.fontsub.winui.size.current_default", natPt)));
+            }
+
             if (r.configuredFont.empty()) {
-                if (ui.card)          { ui.card.Background(neutralCardBg); ui.card.BorderBrush(neutralBorder); }
-                if (ui.previewBorder) { ui.previewBorder.Background(neutralPrevBg); ui.previewBorder.BorderBrush(neutralBorder); }
+                if (hasCustomSize) {
+                    if (ui.card)          { ui.card.Background(greenTb.bg); ui.card.BorderBrush(greenTb.border); }
+                    if (ui.previewBorder) { ui.previewBorder.Background(greenTb.bg); ui.previewBorder.BorderBrush(greenTb.border); }
+                } else {
+                    if (ui.card)          { ui.card.Background(neutralCardBg); ui.card.BorderBrush(neutralBorder); }
+                    if (ui.previewBorder) { ui.previewBorder.Background(neutralPrevBg); ui.previewBorder.BorderBrush(neutralBorder); }
+                }
                 if (ui.previewText) {
                     ui.previewText.FontFamily(FontFamily::XamlAutoFontFamily());
+                    ui.previewText.FontSize(cardPrevDip);
                     ui.previewText.FontStyle(winrt::Windows::UI::Text::FontStyle::Normal);
-                    ui.previewText.Foreground(mutedBrush);
-                    ui.previewText.Text(W2H(i18n::Tr("gui.fontsub.system_default") + L"  —  " + sample));
+                    ui.previewText.Foreground(hasCustomSize ? normalBrush : mutedBrush);
+                    ui.previewText.Text(W2H(i18n::Tr("gui.fontsub.system_default") + L" (" + std::to_wstring(effPt) + L" pt)  —  " + sample));
                 }
             } else if (r.isUninstalled && r.effectiveFont.empty()) {
                 if (ui.card)          { ui.card.Background(redTb.bg); ui.card.BorderBrush(redTb.border); }
                 if (ui.previewBorder) { ui.previewBorder.Background(redTb.bg); ui.previewBorder.BorderBrush(redTb.border); }
                 if (ui.previewText) {
                     ui.previewText.FontFamily(FontFamily::XamlAutoFontFamily());
+                    ui.previewText.FontSize(13.0);
                     ui.previewText.FontStyle(winrt::Windows::UI::Text::FontStyle::Italic);
                     ui.previewText.Foreground(redTb.title);
                     ui.previewText.Text(W2H(i18n::Tr("gui.fontsub.preview_missing")));
@@ -3927,14 +4219,16 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
                 if (ui.previewText) {
                     if (!r.effectiveFont.empty()) {
                         ui.previewText.FontFamily(FontFamily(W2H(r.effectiveFont)));
+                        ui.previewText.FontSize(cardPrevDip);
                         ui.previewText.FontStyle(winrt::Windows::UI::Text::FontStyle::Normal);
                         ui.previewText.Foreground(normalBrush);
                         ui.previewText.Text(W2H(sample));
                     } else {
                         ui.previewText.FontFamily(FontFamily::XamlAutoFontFamily());
+                        ui.previewText.FontSize(cardPrevDip);
                         ui.previewText.FontStyle(winrt::Windows::UI::Text::FontStyle::Normal);
                         ui.previewText.Foreground(mutedBrush);
-                        ui.previewText.Text(W2H(i18n::Tr("gui.fontsub.system_default") + L"  —  " + sample));
+                        ui.previewText.Text(W2H(i18n::Tr("gui.fontsub.system_default") + L" (" + std::to_wstring(effPt) + L" pt)  —  " + sample));
                     }
                 }
             }
@@ -4025,6 +4319,7 @@ void MainWindow::SyncFontSubFromBackend(bool forceResetDraft) {
                 m_winUiCards[i].box.Text(W2H(m_fontSubDraft.winUi.fonts[i]));
             }
         }
+        SyncWinUiSizeComboSelections();
     }
     ChkCommonStyleEnable().IsChecked(effCommon);
     AsbCommonSans().Text (W2H(m_fontSubDraft.sansSerifFont));
@@ -5173,7 +5468,10 @@ UIElement MainWindow::BuildInlineFontEditorControl(
     box.MinWidth(isReplacementTarget ? 160 : 190);
     box.MaxWidth(isReplacementTarget ? 185 : 260);
     box.TextMemberPath(L"Name");
-    box.MaxSuggestionListHeight(320);
+    box.MaxSuggestionListHeight(300);
+    box.Loaded([box](IInspectable const&, RoutedEventArgs const&) {
+        ConstrainElementPopupsToRootBounds(box);
+    });
     if (auto tmpl = RootGrid().Resources().TryLookup(box_value(L"FontSuggestionItemTemplate")).try_as<DataTemplate>()) {
         box.ItemTemplate(tmpl);
     }
@@ -6177,6 +6475,7 @@ static uint32_t ComboIdxToGoogleDocsPngSize(int idx) noexcept {
 }
 
 void MainWindow::SelectMacInputSubTab(int tabIdx) {
+    DismissAllOpenDropdowns();
     m_macInputActiveTab = (tabIdx == 1) ? 1 : 0;
     if (PanelMacInputCharsTab())   PanelMacInputCharsTab().Visibility  (m_macInputActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
     if (PanelMacInputSubwordTab()) PanelMacInputSubwordTab().Visibility(m_macInputActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);

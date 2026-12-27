@@ -494,6 +494,13 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.winui.comp.status.sub"]   = L"NONCLIENTMETRICS.lfStatusFont · TMT_STATUSFONT · Segoe UI Variable Small";
     m["gui.fontsub.winui.comp.icon"]         = L"바탕 화면 · 탐색기 아이콘 (Icon Title)";
     m["gui.fontsub.winui.comp.icon.sub"]     = L"SPI_GETICONTITLELOGFONT · TMT_ICONTITLEFONT · 아이콘 이름";
+    m["gui.fontsub.winui.size.label"]           = L"폰트 크기";
+    m["gui.fontsub.winui.size.default_opt"]     = L"시스템 기본값 (%d pt)";
+    m["gui.fontsub.winui.size.reset_btn"]       = L"기본 크기";
+    m["gui.fontsub.winui.size.badge_default"]   = L"기본 %d pt";
+    m["gui.fontsub.winui.size.badge_custom"]    = L"크기 %d pt";
+    m["gui.fontsub.winui.size.current_default"] = L"현재 적용 크기: %d pt (시스템 기본값)";
+    m["gui.fontsub.winui.size.current_custom"]  = L"현재 지정 크기: %d pt (기본값 %d pt)";
     m["gui.fontsub.adj.target_redirected"]      = L"우선순위 조정: 지정한 '%s'이(가) 1순위 [폰트군 별 대체 규칙 #%zu]에 의해 '%s'(으)로 재지정되어 최종적으로 '%s'이(가) 적용됩니다.";
     m["gui.fontsub.adj.target_cleared"]         = L"우선순위 조정: 지정한 '%s'이(가) 1순위 [폰트군 별 대체 규칙 #%zu]에 의해 시스템 기본값(대상 미지정/미등록)으로 지정되어 시스템 기본 폰트가 유지됩니다.";
     m["gui.fontsub.adj.target_blocked_cycle"]   = L"무한 순환 차단: 지정한 '%s'이(가) 순환 충돌 중인 1순위 [폰트군 별 대체 규칙 #%zu] (%s)에 해당하여 무한 순환 방지를 위해 렌더링 시 사용되지 않고 시스템 기본 폰트가 유지됩니다.";
@@ -721,6 +728,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.fontsub.common_state"]   = L"  공통 스타일 교체:  %s\n";
     m["cli.fontsub.winui_toggled"]  = L"[saeot] 윈도우 UI 시스템 폰트 교체가 저장 및 적용되었습니다: %s\n";
     m["cli.fontsub.winui_set"]      = L"[saeot] 윈도우 UI [%s] 폰트 저장 및 적용 완료: %s\n";
+    m["cli.fontsub.winui_size_set"]     = L"[saeot] 윈도우 UI [%s] 폰트 크기 저장 및 적용 완료: %d pt\n";
+    m["cli.fontsub.winui_size_cleared"] = L"[saeot] 윈도우 UI [%s] 폰트 크기를 시스템 기본값(%d pt)으로 복원했습니다.\n";
+    m["cli.fontsub.err_size"]           = L"[saeot] 오류: 폰트 크기는 %d~%d 사이의 정수(pt) 또는 default/clear를 입력해 주세요.\n";
     m["cli.fontsub.on_label"]       = L"● 켜짐";
     m["cli.fontsub.off_label"]      = L"○ 꺼짐";
     m["cli.fontsub.sys_default"]    = L"(미지정 — 시스템 기본)";
@@ -739,7 +749,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.fontsub.rule_removed"]   = L"[saeot] 규칙 #%zu 삭제 및 적용 완료.\n";
     m["cli.fontsub.rules_cleared"]  = L"[saeot] 모든 특정 폰트 대체 규칙(%zu개)이 삭제 및 적용되었습니다.\n";
     m["cli.fontsub.err_index"]      = L"[오류] 잘못된 규칙 번호 '%s' (유효 범위: 0 ~ %zu)\n";
-    m["cli.fontsub.err_src_index"]  = L"[오류] 규칙 #%zu에서 원본 폰트 '%s'을(를) 찾을 수 없습니다.\n";
+    m["cli.fontsub.err_src_index"]  = L"[오류] 원본 폰트 '%s'을(를) 규칙 #%zu에서 찾을 수 없습니다.\n";
     m["cli.fontsub.err_args"]       = L"[오류] 인자가 부족하거나 잘못되었습니다. 'saeot_cli fontsub help'로 사용법을 확인하세요.\n";
     m["cli.fontsub.installed_hdr"]  = L"\n[시스템 설치 폰트 목록: %zu개]\n";
     m["cli.fontsub.fallback_toggled"]     = L"[saeot] 규칙 #%zu 시스템 기본 폰트 폴백 저장 및 적용 완료: %s\n";
@@ -1302,6 +1312,13 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.winui.comp.status.sub"]   = L"NONCLIENTMETRICS.lfStatusFont · TMT_STATUSFONT · Segoe UI Variable Small";
     m["gui.fontsub.winui.comp.icon"]         = L"Desktop & Explorer Icons (Icon Title)";
     m["gui.fontsub.winui.comp.icon.sub"]     = L"SPI_GETICONTITLELOGFONT · TMT_ICONTITLEFONT · Icon Labels";
+    m["gui.fontsub.winui.size.label"]           = L"Font Size";
+    m["gui.fontsub.winui.size.default_opt"]     = L"System Default (%d pt)";
+    m["gui.fontsub.winui.size.reset_btn"]       = L"Default Size";
+    m["gui.fontsub.winui.size.badge_default"]   = L"Default %d pt";
+    m["gui.fontsub.winui.size.badge_custom"]    = L"Size %d pt";
+    m["gui.fontsub.winui.size.current_default"] = L"Current Size: %d pt (System Default)";
+    m["gui.fontsub.winui.size.current_custom"]  = L"Configured Size: %d pt (Default %d pt)";
     m["gui.fontsub.adj.target_redirected"]      = L"Priority Adjusted: Selected '%s' matches 1st-priority [Font Group Rule #%zu] (→ '%s'), so '%s' will be applied.";
     m["gui.fontsub.adj.target_cleared"]         = L"Priority Adjusted: Selected '%s' matches 1st-priority [Font Group Rule #%zu] (empty/unregistered target), so the system default font is kept.";
     m["gui.fontsub.adj.target_blocked_cycle"]   = L"Circular Loop Blocked: Selected '%s' matches cyclic 1st-priority [Font Group Rule #%zu] (%s), so it is ignored during rendering to prevent an infinite loop and the system default font is kept.";
@@ -1529,6 +1546,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.fontsub.common_state"]   = L"  Common Styles:     %s\n";
     m["cli.fontsub.winui_toggled"]  = L"[saeot] Windows UI System Font replacement saved & applied: %s\n";
     m["cli.fontsub.winui_set"]      = L"[saeot] Windows UI [%s] font saved & applied: %s\n";
+    m["cli.fontsub.winui_size_set"]     = L"[saeot] Windows UI [%s] font size saved & applied: %d pt\n";
+    m["cli.fontsub.winui_size_cleared"] = L"[saeot] Windows UI [%s] font size restored to System Default (%d pt).\n";
+    m["cli.fontsub.err_size"]           = L"[saeot] Error: font size must be an integer between %d and %d (pt), or 'default'/'clear'.\n";
     m["cli.fontsub.on_label"]       = L"● Enabled";
     m["cli.fontsub.off_label"]      = L"○ Disabled";
     m["cli.fontsub.sys_default"]    = L"(Not set — System Default)";

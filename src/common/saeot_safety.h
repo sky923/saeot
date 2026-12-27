@@ -156,6 +156,9 @@ public:
         std::wstring* outShellDlg = nullptr,
         std::wstring* outShellDlg2 = nullptr);
 
+    // Reads true original backed-up OS native font sizes (in typographic points, e.g. 9 pt) for all 7 WinUI slots.
+    static bool TryLoadBackedUpNativeWinUiFontSizesPt(int outNativeSizesPt[7]);
+
     // Checks live SPI_GETFONTSMOOTHINGCONTRAST & HKCU\Control Panel\Desktop\FontSmoothingGamma;
     // if either is invalid (e.g. 0 on fresh Windows 11), repairs it to 1200 so Java/JetBrains apps never crash.
     // Returns true if a repair was performed.

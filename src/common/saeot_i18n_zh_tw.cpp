@@ -425,6 +425,13 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.fontsub.winui.comp.status.sub"]   = L"NONCLIENTMETRICS.lfStatusFont · TMT_STATUSFONT · Segoe UI Variable Small";
     m["gui.fontsub.winui.comp.icon"]         = L"桌面與檔案總管圖示 (Icon Title)";
     m["gui.fontsub.winui.comp.icon.sub"]     = L"SPI_GETICONTITLELOGFONT · TMT_ICONTITLEFONT · 圖示名稱";
+    m["gui.fontsub.winui.size.label"]           = L"字型大小";
+    m["gui.fontsub.winui.size.default_opt"]     = L"系統預設 (%d pt)";
+    m["gui.fontsub.winui.size.reset_btn"]       = L"預設大小";
+    m["gui.fontsub.winui.size.badge_default"]   = L"預設 %d pt";
+    m["gui.fontsub.winui.size.badge_custom"]    = L"大小 %d pt";
+    m["gui.fontsub.winui.size.current_default"] = L"目前大小: %d pt（系統預設）";
+    m["gui.fontsub.winui.size.current_custom"]  = L"已指定大小: %d pt（預設 %d pt）";
     m["gui.fontsub.adj.target_redirected"]      = L"優先順序調整：指定的「%s」符合第 1 順位 [字型群組取代規則 #%zu] (→「%s」)，因此最終將套用「%s」。";
     m["gui.fontsub.adj.target_cleared"]         = L"優先順序調整：指定的「%s」符合第 1 順位 [字型群組取代規則 #%zu] (目標未指定/未登錄)，因此維持系統預設字型。";
     m["gui.fontsub.adj.target_blocked_cycle"]   = L"已封鎖無窮迴圈：指定的「%s」符合存在循環衝突的第 1 順位 [字型群組取代規則 #%zu] (%s)，為避免渲染陷入無窮迴圈，此項不會套用並維持系統預設字型。";
@@ -652,6 +659,9 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["cli.fontsub.common_state"]   = L"  通用樣式取代：    %s\n";
     m["cli.fontsub.winui_toggled"]  = L"[saeot] Windows UI 系統字型取代已儲存並套用：%s\n";
     m["cli.fontsub.winui_set"]      = L"[saeot] Windows UI [%s] 字型已儲存並套用：%s\n";
+    m["cli.fontsub.winui_size_set"]     = L"[saeot] Windows UI [%s] 字型大小已儲存並套用：%d pt\n";
+    m["cli.fontsub.winui_size_cleared"] = L"[saeot] Windows UI [%s] 字型大小已還原為系統預設（%d pt）。\n";
+    m["cli.fontsub.err_size"]           = L"[saeot] 錯誤：字型大小必須為 %d~%d 之間的整數（pt），或輸入 default/clear。\n";
     m["cli.fontsub.on_label"]       = L"● 已啟用";
     m["cli.fontsub.off_label"]      = L"○ 已停用";
     m["cli.fontsub.sys_default"]    = L"(未指定 — 系統預設)";

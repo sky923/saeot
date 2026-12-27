@@ -426,6 +426,13 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.winui.comp.status.sub"]   = L"NONCLIENTMETRICS.lfStatusFont · TMT_STATUSFONT · Segoe UI Variable Small";
     m["gui.fontsub.winui.comp.icon"]         = L"桌面与资源管理器图标（Icon Title）";
     m["gui.fontsub.winui.comp.icon.sub"]     = L"SPI_GETICONTITLELOGFONT · TMT_ICONTITLEFONT · 图标名称";
+    m["gui.fontsub.winui.size.label"]           = L"字体大小";
+    m["gui.fontsub.winui.size.default_opt"]     = L"系统默认 (%d pt)";
+    m["gui.fontsub.winui.size.reset_btn"]       = L"默认大小";
+    m["gui.fontsub.winui.size.badge_default"]   = L"默认 %d pt";
+    m["gui.fontsub.winui.size.badge_custom"]    = L"字号 %d pt";
+    m["gui.fontsub.winui.size.current_default"] = L"当前字号: %d pt（系统默认）";
+    m["gui.fontsub.winui.size.current_custom"]  = L"已指定字号: %d pt（默认 %d pt）";
     m["gui.fontsub.adj.target_redirected"]      = L"优先级调整：所选的“%s”命中第 1 优先级 [字体组替换规则 #%zu]（→“%s”），最终将应用“%s”。";
     m["gui.fontsub.adj.target_cleared"]         = L"优先级调整：所选的“%s”命中第 1 优先级 [字体组替换规则 #%zu]（目标未指定/未注册），因此保持系统默认字体。";
     m["gui.fontsub.adj.target_blocked_cycle"]   = L"已拦截无限循环：所选的“%s”命中存在循环冲突的第 1 优先级 [字体组替换规则 #%zu]（%s），为防止渲染死循环已忽略此项并保持系统默认字体。";
@@ -653,6 +660,9 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["cli.fontsub.common_state"]   = L"  通用样式替换：    %s\n";
     m["cli.fontsub.winui_toggled"]  = L"[saeot] Windows UI 系统字体替换已保存并应用：%s\n";
     m["cli.fontsub.winui_set"]      = L"[saeot] Windows UI [%s] 字体已保存并应用：%s\n";
+    m["cli.fontsub.winui_size_set"]     = L"[saeot] Windows UI [%s] 字体大小已保存并应用：%d pt\n";
+    m["cli.fontsub.winui_size_cleared"] = L"[saeot] Windows UI [%s] 字体大小已恢复为系统默认（%d pt）。\n";
+    m["cli.fontsub.err_size"]           = L"[saeot] 错误：字体大小必须为 %d~%d 之间的整数（pt），或输入 default/clear。\n";
     m["cli.fontsub.on_label"]       = L"● 已开启";
     m["cli.fontsub.off_label"]      = L"○ 已关闭";
     m["cli.fontsub.sys_default"]    = L"（未指定 — 系统默认）";

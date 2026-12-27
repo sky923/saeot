@@ -5,7 +5,7 @@
 # Copy this file to lang/<code>.lang to customize or add a new language without recompiling.
 
 meta.code=zh-cn
-meta.name=简体中文 (Chinese)
+meta.name=简体中文 (Simplified Chinese)
 
 app.name=saeot (새옷)
 app.title=saeot (새옷) — macOS 字体渲染引擎
@@ -367,6 +367,13 @@ gui.fontsub.winui.comp.status=状态栏与工具提示（Status & Tooltip）
 gui.fontsub.winui.comp.status.sub=NONCLIENTMETRICS.lfStatusFont · TMT_STATUSFONT · Segoe UI Variable Small
 gui.fontsub.winui.comp.icon=桌面与资源管理器图标（Icon Title）
 gui.fontsub.winui.comp.icon.sub=SPI_GETICONTITLELOGFONT · TMT_ICONTITLEFONT · 图标名称
+gui.fontsub.winui.size.label=字体大小
+gui.fontsub.winui.size.default_opt=系统默认 (%d pt)
+gui.fontsub.winui.size.reset_btn=默认大小
+gui.fontsub.winui.size.badge_default=默认 %d pt
+gui.fontsub.winui.size.badge_custom=字号 %d pt
+gui.fontsub.winui.size.current_default=当前字号: %d pt（系统默认）
+gui.fontsub.winui.size.current_custom=已指定字号: %d pt（默认 %d pt）
 gui.fontsub.adj.target_redirected=优先级调整：所选的“%s”命中第 1 优先级 [字体组替换规则 #%zu]（→“%s”），最终将应用“%s”。
 gui.fontsub.adj.target_cleared=优先级调整：所选的“%s”命中第 1 优先级 [字体组替换规则 #%zu]（目标未指定/未注册），因此保持系统默认字体。
 gui.fontsub.adj.target_blocked_cycle=已拦截无限循环：所选的“%s”命中存在循环冲突的第 1 优先级 [字体组替换规则 #%zu]（%s），为防止渲染死循环已忽略此项并保持系统默认字体。
@@ -554,6 +561,9 @@ cli.fontsub.winui_state=  Windows UI 替换： %s\n
 cli.fontsub.common_state=  通用样式替换：    %s\n
 cli.fontsub.winui_toggled=[saeot] Windows UI 系统字体替换已保存并应用：%s\n
 cli.fontsub.winui_set=[saeot] Windows UI [%s] 字体已保存并应用：%s\n
+cli.fontsub.winui_size_set=[saeot] Windows UI [%s] 字体大小已保存并应用：%d pt\n
+cli.fontsub.winui_size_cleared=[saeot] Windows UI [%s] 字体大小已恢复为系统默认（%d pt）。\n
+cli.fontsub.err_size=[saeot] 错误：字体大小必须为 %d~%d 之间的整数（pt），或输入 default/clear。\n
 cli.fontsub.on_label=● 已开启
 cli.fontsub.off_label=○ 已关闭
 cli.fontsub.sys_default=（未指定 — 系统默认）

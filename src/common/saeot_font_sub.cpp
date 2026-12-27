@@ -1250,6 +1250,10 @@ std::string SerializeFontSubSettingsUtf8(const FontSubstitutionSettings& s) {
         const auto c = static_cast<WinUiFontComponent>(i);
         const std::wstring cKey = WinUiComponentToIniKey(c);
         buf += cKey + L"=" + EscapeIniValue(s.winUi.fonts[i]) + L"\r\n";
+        const int szPt = ClampWinUiFontSizePt(s.winUi.fontSizesPt[i]);
+        if (szPt > 0) {
+            buf += cKey + L"SizePt=" + std::to_wstring(szPt) + L"\r\n";
+        }
         appendSlotFallbackIni(cKey, s.winUi.fallbacks[i]);
     }
 
@@ -1375,15 +1379,22 @@ bool ParseFontSubSettingsUtf8(const std::string& raw, FontSubstitutionSettings& 
             if (_wcsicmp(key.c_str(), L"Enabled") == 0) {
                 out.winUi.enabled = (val == L"1" || _wcsicmp(val.c_str(), L"true") == 0);
             } else {
-                bool handledSlotFb = false;
+                bool handledSlotExtra = false;
                 for (size_t ci = 0; ci < kWinUiFontComponentCount; ++ci) {
                     const auto comp = static_cast<WinUiFontComponent>(ci);
-                    if (tryParseSlotFallbackKey(WinUiComponentToIniKey(comp), out.winUi.fallbacks[ci])) {
-                        handledSlotFb = true;
+                    const wchar_t* cKey = WinUiComponentToIniKey(comp);
+                    const std::wstring sizeKey = std::wstring(cKey) + L"SizePt";
+                    if (_wcsicmp(key.c_str(), sizeKey.c_str()) == 0) {
+                        out.winUi.fontSizesPt[ci] = ClampWinUiFontSizePt(static_cast<int>(wcstol(val.c_str(), nullptr, 10)));
+                        handledSlotExtra = true;
+                        break;
+                    }
+                    if (tryParseSlotFallbackKey(cKey, out.winUi.fallbacks[ci])) {
+                        handledSlotExtra = true;
                         break;
                     }
                 }
-                if (!handledSlotFb) {
+                if (!handledSlotExtra) {
                     WinUiFontComponent comp = WinUiFontComponent::SystemUi;
                     if (ParseWinUiComponentKey(key, comp)) {
                         out.winUi.At(comp) = val;
@@ -1837,6 +1848,8 @@ struct CompiledRuntimeFontSub {
     bool commonStyleEnabled = false;
     FontSubCycleReport cycleReport;
     CompiledSlotTarget winUiSlots[kWinUiFontComponentCount];
+    int                winUiSizesPt[kWinUiFontComponentCount]{};       // 0 = OS default, else 6..24 pt
+    int                winUiNativeSizesPt[kWinUiFontComponentCount]{}; // Authentic OS default sizes in pt
     CompiledSlotTarget sansSlot;
     CompiledSlotTarget serifSlot;
     CompiledSlotTarget fixedSlot;
@@ -2197,10 +2210,22 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
     }
 
     // 2. Compile 2nd-priority Windows UI System Font slots (respecting 1st-priority Custom Rules!)
+    int nativeSizesPt[kWinUiFontComponentCount];
+    QueryNativeWinUiComponentFontSizesPt(nativeSizesPt);
+    for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+        compiled->winUiNativeSizesPt[i] = nativeSizesPt[i];
+        compiled->winUiSizesPt[i] = 0;
+    }
+
     bool hasActiveWinUi = false;
     if (compiled->winUiEnabled) {
         for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
             const auto comp = static_cast<WinUiFontComponent>(i);
+            const int szPt = ClampWinUiFontSizePt(settings.winUi.fontSizesPt[i]);
+            compiled->winUiSizesPt[i] = szPt;
+            if (szPt > 0) {
+                hasActiveWinUi = true;
+            }
             compiled->winUiSlots[i] = CompileTierSlotTarget(
                 settings.winUi.fonts[i], compiled->customSourceToTarget,
                 settings.winUi.fallbacks[i], compiled->cycleReport,
@@ -2851,6 +2876,65 @@ void QueryNativeWinUiComponentFonts(std::wstring outNativeFonts[kWinUiFontCompon
     }
 }
 
+void QueryNativeWinUiComponentFontSizesPt(int outNativeSizesPt[kWinUiFontComponentCount]) {
+    for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+        outNativeSizesPt[i] = 9;
+    }
+    if (NativeRegistryGuard::TryLoadBackedUpNativeWinUiFontSizesPt(outNativeSizesPt)) {
+        return;
+    }
+
+    using PFN_SpiForDpi = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
+    using PFN_GetDpiForSystem = UINT(WINAPI*)();
+    HMODULE hUser = GetModuleHandleW(L"user32.dll");
+    auto pSpiForDpi = hUser ? reinterpret_cast<PFN_SpiForDpi>(GetProcAddress(hUser, "SystemParametersInfoForDpi")) : nullptr;
+    auto pGetSysDpi = hUser ? reinterpret_cast<PFN_GetDpiForSystem>(GetProcAddress(hUser, "GetDpiForSystem")) : nullptr;
+
+    UINT queryDpi = 96u;
+    NONCLIENTMETRICSW ncm{};
+    ncm.cbSize = sizeof(ncm);
+    bool haveNcm = false;
+    if (pSpiForDpi && pSpiForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, 96u)) {
+        haveNcm = true;
+        queryDpi = 96u;
+    } else if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0)) {
+        haveNcm = true;
+        queryDpi = pGetSysDpi ? pGetSysDpi() : 96u;
+        if (queryDpi < 72u || queryDpi > 576u) queryDpi = 96u;
+    }
+
+    auto lfToPt = [](LONG lfHeight, UINT dpi) -> int {
+        if (lfHeight == 0 || dpi == 0) return 9;
+        const double pt = (static_cast<double>(std::abs(lfHeight)) * 72.0) / static_cast<double>(dpi);
+        const int rounded = static_cast<int>(pt + 0.5);
+        return (rounded >= kWinUiFontSizeMinPt && rounded <= kWinUiFontSizeMaxPt) ? rounded : 9;
+    };
+
+    if (haveNcm) {
+        outNativeSizesPt[static_cast<size_t>(WinUiFontComponent::Caption)]      = lfToPt(ncm.lfCaptionFont.lfHeight, queryDpi);
+        outNativeSizesPt[static_cast<size_t>(WinUiFontComponent::SmallCaption)] = lfToPt(ncm.lfSmCaptionFont.lfHeight, queryDpi);
+        outNativeSizesPt[static_cast<size_t>(WinUiFontComponent::Menu)]         = lfToPt(ncm.lfMenuFont.lfHeight, queryDpi);
+        outNativeSizesPt[static_cast<size_t>(WinUiFontComponent::Message)]      = lfToPt(ncm.lfMessageFont.lfHeight, queryDpi);
+        outNativeSizesPt[static_cast<size_t>(WinUiFontComponent::Status)]       = lfToPt(ncm.lfStatusFont.lfHeight, queryDpi);
+        outNativeSizesPt[static_cast<size_t>(WinUiFontComponent::SystemUi)]     = outNativeSizesPt[static_cast<size_t>(WinUiFontComponent::Message)];
+    }
+
+    LOGFONTW iconLf{};
+    bool haveIcon = false;
+    UINT iconDpi = 96u;
+    if (pSpiForDpi && pSpiForDpi(SPI_GETICONTITLELOGFONT, sizeof(iconLf), &iconLf, 0, 96u)) {
+        haveIcon = true;
+        iconDpi = 96u;
+    } else if (SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(iconLf), &iconLf, 0)) {
+        haveIcon = true;
+        iconDpi = pGetSysDpi ? pGetSysDpi() : 96u;
+        if (iconDpi < 72u || iconDpi > 576u) iconDpi = 96u;
+    }
+    if (haveIcon) {
+        outNativeSizesPt[static_cast<size_t>(WinUiFontComponent::Icon)] = lfToPt(iconLf.lfHeight, iconDpi);
+    }
+}
+
 std::wstring GetFontSubConfigPath() {
     const std::wstring progPath = GetSaeotDataDir() + L"\\font_sub.ini";
     const std::wstring userPath = GetSaeotUserDataDir() + L"\\font_sub.ini";
@@ -3288,11 +3372,17 @@ FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
     };
 
     // 1. Analyze all 7 Windows UI System Font components (2nd priority vs 1st-priority Custom Rules)
+    int nativeSizesPt[kWinUiFontComponentCount];
+    QueryNativeWinUiComponentFontSizesPt(nativeSizesPt);
+
     for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
         const auto comp = static_cast<WinUiFontComponent>(i);
         auto& res = report.winUi[i];
         res.component = comp;
         res.configuredFont = TrimFontName(settings.winUi.fonts[i]);
+        res.configuredSizePt = ClampWinUiFontSizePt(settings.winUi.fontSizesPt[i]);
+        res.nativeSizePt = nativeSizesPt[i];
+        res.effectiveSizePt = (res.configuredSizePt > 0) ? res.configuredSizePt : res.nativeSizePt;
 
         const std::wstring canonicalCfg = res.configuredFont.empty()
             ? std::wstring{}
@@ -4042,6 +4132,41 @@ bool ResolveRuntimeWinUiComponentFontWithPolicy(
     std::wstring orig = originalOsFont ? std::wstring(originalOsFont) : std::wstring{};
     std::wstring target;
     return ResolveWinUiComponentFromCompiled(*compiled, component, orig, target, &outPolicy);
+}
+
+int ResolveRuntimeWinUiComponentFontSizePt(
+    WinUiFontComponent component,
+    LONG currentGeneration) noexcept
+{
+    try {
+        if (IsFontSubstitutionBypassedForCurrentProcess()) return 0;
+        if (!HasActiveRuntimeWinUiFontSubstitution(currentGeneration)) return 0;
+        const size_t idx = static_cast<size_t>(component);
+        if (idx >= kWinUiFontComponentCount) return 0;
+
+        auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
+        if (!compiled || !compiled->enabled || !compiled->winUiEnabled) return 0;
+        return compiled->winUiSizesPt[idx];
+    } catch (...) {
+        return 0;
+    }
+}
+
+int ResolveRuntimeWinUiComponentNativeSizePt(
+    WinUiFontComponent component,
+    LONG currentGeneration) noexcept
+{
+    try {
+        const size_t idx = static_cast<size_t>(component);
+        if (idx >= kWinUiFontComponentCount) return 9;
+        auto compiled = GetOrReloadCompiledRuntime(currentGeneration);
+        if (compiled && compiled->winUiNativeSizesPt[idx] > 0) {
+            return compiled->winUiNativeSizesPt[idx];
+        }
+        return 9;
+    } catch (...) {
+        return 9;
+    }
 }
 
 } // namespace saeot

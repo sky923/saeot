@@ -28,6 +28,17 @@ enum class WinUiFontComponent : uint8_t {
 
 inline constexpr size_t kWinUiFontComponentCount = static_cast<size_t>(WinUiFontComponent::Count);
 
+// Valid Windows UI system font size override range in typographic points (0 = OS system default).
+inline constexpr int kWinUiFontSizeMinPt = 6;
+inline constexpr int kWinUiFontSizeMaxPt = 24;
+
+inline int ClampWinUiFontSizePt(int pt) noexcept {
+    if (pt <= 0) return 0;
+    if (pt < kWinUiFontSizeMinPt) return kWinUiFontSizeMinPt;
+    if (pt > kWinUiFontSizeMaxPt) return kWinUiFontSizeMaxPt;
+    return pt;
+}
+
 // Unicode writing-system / character-region taxonomy used to detect coverage gaps between
 // source font groups / major global writing systems and replacement target fonts, filter companion
 // fallback font pickers, and drive runtime DirectWrite / GDI / Uniscribe / Titlebar fallback resolution.
@@ -127,6 +138,7 @@ struct FontSlotFallbackPolicy {
 struct WinUiSystemFontSettings {
     bool                   enabled = false; // Separate enable checkbox for Windows UI System Font Replacement
     std::wstring           fonts[kWinUiFontComponentCount];
+    int                    fontSizesPt[kWinUiFontComponentCount]{}; // 0 = OS default size, otherwise 6..24 pt
     FontSlotFallbackPolicy fallbacks[kWinUiFontComponentCount];
 
     std::wstring& At(WinUiFontComponent c) noexcept {
@@ -134,6 +146,12 @@ struct WinUiSystemFontSettings {
     }
     const std::wstring& At(WinUiFontComponent c) const noexcept {
         return fonts[static_cast<size_t>(c)];
+    }
+    int& SizePtAt(WinUiFontComponent c) noexcept {
+        return fontSizesPt[static_cast<size_t>(c)];
+    }
+    int SizePtAt(WinUiFontComponent c) const noexcept {
+        return fontSizesPt[static_cast<size_t>(c)];
     }
     FontSlotFallbackPolicy& FallbackAt(WinUiFontComponent c) noexcept {
         return fallbacks[static_cast<size_t>(c)];
@@ -143,14 +161,24 @@ struct WinUiSystemFontSettings {
     }
     bool HasAnyConfigured() const noexcept {
         for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
-            if (!fonts[i].empty()) return true;
+            if (!fonts[i].empty() || fontSizesPt[i] > 0) return true;
+        }
+        return false;
+    }
+    bool HasAnyConfiguredSize() const noexcept {
+        for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
+            if (fontSizesPt[i] > 0) return true;
         }
         return false;
     }
     bool operator==(const WinUiSystemFontSettings& o) const noexcept {
         if (enabled != o.enabled) return false;
         for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
-            if (fonts[i] != o.fonts[i] || !(fallbacks[i] == o.fallbacks[i])) return false;
+            if (fonts[i] != o.fonts[i] ||
+                ClampWinUiFontSizePt(fontSizesPt[i]) != ClampWinUiFontSizePt(o.fontSizesPt[i]) ||
+                !(fallbacks[i] == o.fallbacks[i])) {
+                return false;
+            }
         }
         return true;
     }
@@ -401,6 +429,9 @@ struct WinUiComponentResolution {
     std::wstring       configuredFont;
     std::wstring       effectiveFont;   // Final installed canonical font applied (empty = OS system default)
     bool               isUninstalled = false;
+    int                configuredSizePt = 0; // 0 = OS system default, otherwise 6..24 pt
+    int                nativeSizePt     = 9; // Authentic pre-saeot OS default size in pt
+    int                effectiveSizePt  = 9; // Final applied size in pt (configuredSizePt if > 0 else nativeSizePt)
     std::vector<FontPriorityAdjustment> adjustments;
 };
 
@@ -448,6 +479,9 @@ bool ParseWinUiComponentKey(const std::wstring& raw, WinUiFontComponent& outComp
 
 // Queries authentic OS default font face names for each WinUiFontComponent (from NONCLIENTMETRICSW / ICONMETRICS).
 void QueryNativeWinUiComponentFonts(std::wstring outNativeFonts[kWinUiFontComponentCount]);
+
+// Queries authentic pre-saeot OS default font sizes (in typographic points, e.g. 9 pt) for each WinUiFontComponent.
+void QueryNativeWinUiComponentFontSizesPt(int outNativeSizesPt[kWinUiFontComponentCount]);
 
 // Resolves the preferred readable font_sub.ini path (%ProgramData%\saeot or %LOCALAPPDATA%\saeot).
 std::wstring GetFontSubConfigPath();
@@ -585,5 +619,15 @@ bool ResolveRuntimeWinUiComponentFontWithPolicy(
     const wchar_t* originalOsFont,
     LONG currentGeneration,
     RuntimeFontSubPolicy& outPolicy);
+
+// Returns the active configured Windows UI component font size override in points (6..24), or 0 if system default.
+int ResolveRuntimeWinUiComponentFontSizePt(
+    WinUiFontComponent component,
+    LONG currentGeneration) noexcept;
+
+// Returns the authentic native OS font size (in pt, typically 9) cached for a Windows UI component.
+int ResolveRuntimeWinUiComponentNativeSizePt(
+    WinUiFontComponent component,
+    LONG currentGeneration) noexcept;
 
 } // namespace saeot

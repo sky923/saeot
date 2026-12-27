@@ -6756,7 +6756,18 @@ static bool CreateAndEnableHook(void* target, void* detour, void** orig, void*& 
     return false;
 }
 
-static bool PatchLogFontWForWinUiComponent(LOGFONTW& lf, WinUiFontComponent comp, LONG gen) {
+static UINT ResolveMetricPatchDpi(UINT explicitDpi) noexcept {
+    if (explicitDpi >= 72u && explicitDpi <= 576u) return explicitDpi;
+    using PFN_GetDpiForSystem = UINT(WINAPI*)();
+    HMODULE hUser = GetModuleHandleW(L"user32.dll");
+    auto pGetSysDpi = hUser ? reinterpret_cast<PFN_GetDpiForSystem>(GetProcAddress(hUser, "GetDpiForSystem")) : nullptr;
+    UINT dpi = pGetSysDpi ? pGetSysDpi() : 96u;
+    if (dpi < 72u || dpi > 576u) dpi = 96u;
+    return dpi;
+}
+
+static bool PatchLogFontWForWinUiComponent(LOGFONTW& lf, WinUiFontComponent comp, LONG gen, UINT explicitDpi = 0u) {
+    bool modified = false;
     std::wstring origFace(lf.lfFaceName, wcsnlen(lf.lfFaceName, LF_FACESIZE));
     std::wstring target;
     if (ResolveRuntimeWinUiComponentFont(comp, origFace.c_str(), gen, target) &&
@@ -6764,16 +6775,26 @@ static bool PatchLogFontWForWinUiComponent(LOGFONTW& lf, WinUiFontComponent comp
         wcsncpy_s(lf.lfFaceName, target.c_str(), _TRUNCATE);
         lf.lfWidth   = 0;
         lf.lfCharSet = DEFAULT_CHARSET;
-        return true;
-    }
-    if (lf.lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
+        modified = true;
+    } else if (lf.lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
         lf.lfWidth = 0;
-        return true;
+        modified = true;
     }
-    return false;
+    const int sizePt = ResolveRuntimeWinUiComponentFontSizePt(comp, gen);
+    if (sizePt > 0) {
+        const UINT dpi = ResolveMetricPatchDpi(explicitDpi);
+        const LONG newH = -MulDiv(sizePt, static_cast<int>(dpi), 72);
+        if (newH != 0 && lf.lfHeight != newH) {
+            lf.lfHeight = newH;
+            lf.lfWidth  = 0;
+            modified = true;
+        }
+    }
+    return modified;
 }
 
-static bool PatchLogFontAForWinUiComponent(LOGFONTA& lf, WinUiFontComponent comp, LONG gen) {
+static bool PatchLogFontAForWinUiComponent(LOGFONTA& lf, WinUiFontComponent comp, LONG gen, UINT explicitDpi = 0u) {
+    bool modified = false;
     int wlen = MultiByteToWideChar(CP_ACP, 0, lf.lfFaceName, static_cast<int>(strnlen(lf.lfFaceName, LF_FACESIZE)), nullptr, 0);
     std::wstring origFace;
     if (wlen > 0 && wlen < LF_FACESIZE) {
@@ -6788,17 +6809,26 @@ static bool PatchLogFontAForWinUiComponent(LOGFONTA& lf, WinUiFontComponent comp
             strncpy_s(lf.lfFaceName, ansiBuf, _TRUNCATE);
             lf.lfWidth   = 0;
             lf.lfCharSet = DEFAULT_CHARSET;
-            return true;
+            modified = true;
+        }
+    } else if (lf.lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
+        lf.lfWidth = 0;
+        modified = true;
+    }
+    const int sizePt = ResolveRuntimeWinUiComponentFontSizePt(comp, gen);
+    if (sizePt > 0) {
+        const UINT dpi = ResolveMetricPatchDpi(explicitDpi);
+        const LONG newH = -MulDiv(sizePt, static_cast<int>(dpi), 72);
+        if (newH != 0 && lf.lfHeight != newH) {
+            lf.lfHeight = newH;
+            lf.lfWidth  = 0;
+            modified = true;
         }
     }
-    if (lf.lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
-        lf.lfWidth = 0;
-        return true;
-    }
-    return false;
+    return modified;
 }
 
-static void PatchSpiOutputW(UINT uiAction, PVOID pvParam) {
+static void PatchSpiOutputW(UINT uiAction, PVOID pvParam, UINT explicitDpi = 0u) {
     if (!pvParam || ReentrancyGuard::IsInsideHook()) return;
     if (uiAction != SPI_GETNONCLIENTMETRICS && uiAction != SPI_GETICONTITLELOGFONT) return;
     auto& state = GetHookState();
@@ -6812,19 +6842,19 @@ static void PatchSpiOutputW(UINT uiAction, PVOID pvParam) {
         auto* ncm = reinterpret_cast<NONCLIENTMETRICSW*>(pvParam);
         constexpr size_t kMinNcmSize = offsetof(NONCLIENTMETRICSW, lfMessageFont) + sizeof(LOGFONTW);
         if (ncm->cbSize >= kMinNcmSize) {
-            PatchLogFontWForWinUiComponent(ncm->lfCaptionFont,   WinUiFontComponent::Caption,      gen);
-            PatchLogFontWForWinUiComponent(ncm->lfSmCaptionFont, WinUiFontComponent::SmallCaption, gen);
-            PatchLogFontWForWinUiComponent(ncm->lfMenuFont,      WinUiFontComponent::Menu,         gen);
-            PatchLogFontWForWinUiComponent(ncm->lfStatusFont,    WinUiFontComponent::Status,       gen);
-            PatchLogFontWForWinUiComponent(ncm->lfMessageFont,   WinUiFontComponent::Message,      gen);
+            PatchLogFontWForWinUiComponent(ncm->lfCaptionFont,   WinUiFontComponent::Caption,      gen, explicitDpi);
+            PatchLogFontWForWinUiComponent(ncm->lfSmCaptionFont, WinUiFontComponent::SmallCaption, gen, explicitDpi);
+            PatchLogFontWForWinUiComponent(ncm->lfMenuFont,      WinUiFontComponent::Menu,         gen, explicitDpi);
+            PatchLogFontWForWinUiComponent(ncm->lfStatusFont,    WinUiFontComponent::Status,       gen, explicitDpi);
+            PatchLogFontWForWinUiComponent(ncm->lfMessageFont,   WinUiFontComponent::Message,      gen, explicitDpi);
         }
     } else if (uiAction == SPI_GETICONTITLELOGFONT) {
         auto* lf = reinterpret_cast<LOGFONTW*>(pvParam);
-        PatchLogFontWForWinUiComponent(*lf, WinUiFontComponent::Icon, gen);
+        PatchLogFontWForWinUiComponent(*lf, WinUiFontComponent::Icon, gen, explicitDpi);
     }
 }
 
-static void PatchSpiOutputA(UINT uiAction, PVOID pvParam) {
+static void PatchSpiOutputA(UINT uiAction, PVOID pvParam, UINT explicitDpi = 0u) {
     if (!pvParam || ReentrancyGuard::IsInsideHook()) return;
     if (uiAction != SPI_GETNONCLIENTMETRICS && uiAction != SPI_GETICONTITLELOGFONT) return;
     auto& state = GetHookState();
@@ -6838,22 +6868,22 @@ static void PatchSpiOutputA(UINT uiAction, PVOID pvParam) {
         auto* ncm = reinterpret_cast<NONCLIENTMETRICSA*>(pvParam);
         constexpr size_t kMinNcmSize = offsetof(NONCLIENTMETRICSA, lfMessageFont) + sizeof(LOGFONTA);
         if (ncm->cbSize >= kMinNcmSize) {
-            PatchLogFontAForWinUiComponent(ncm->lfCaptionFont,   WinUiFontComponent::Caption,      gen);
-            PatchLogFontAForWinUiComponent(ncm->lfSmCaptionFont, WinUiFontComponent::SmallCaption, gen);
-            PatchLogFontAForWinUiComponent(ncm->lfMenuFont,      WinUiFontComponent::Menu,         gen);
-            PatchLogFontAForWinUiComponent(ncm->lfStatusFont,    WinUiFontComponent::Status,       gen);
-            PatchLogFontAForWinUiComponent(ncm->lfMessageFont,   WinUiFontComponent::Message,      gen);
+            PatchLogFontAForWinUiComponent(ncm->lfCaptionFont,   WinUiFontComponent::Caption,      gen, explicitDpi);
+            PatchLogFontAForWinUiComponent(ncm->lfSmCaptionFont, WinUiFontComponent::SmallCaption, gen, explicitDpi);
+            PatchLogFontAForWinUiComponent(ncm->lfMenuFont,      WinUiFontComponent::Menu,         gen, explicitDpi);
+            PatchLogFontAForWinUiComponent(ncm->lfStatusFont,    WinUiFontComponent::Status,       gen, explicitDpi);
+            PatchLogFontAForWinUiComponent(ncm->lfMessageFont,   WinUiFontComponent::Message,      gen, explicitDpi);
         }
     } else if (uiAction == SPI_GETICONTITLELOGFONT) {
         auto* lf = reinterpret_cast<LOGFONTA*>(pvParam);
-        PatchLogFontAForWinUiComponent(*lf, WinUiFontComponent::Icon, gen);
+        PatchLogFontAForWinUiComponent(*lf, WinUiFontComponent::Icon, gen, explicitDpi);
     }
 }
 
 static BOOL WINAPI Hook_SystemParametersInfoW(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni) {
     BOOL ok = g_origSystemParametersInfoW(uiAction, uiParam, pvParam, fWinIni);
     if (ok) {
-        PatchSpiOutputW(uiAction, pvParam);
+        PatchSpiOutputW(uiAction, pvParam, 0u);
     }
     return ok;
 }
@@ -6861,7 +6891,7 @@ static BOOL WINAPI Hook_SystemParametersInfoW(UINT uiAction, UINT uiParam, PVOID
 static BOOL WINAPI Hook_SystemParametersInfoA(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni) {
     BOOL ok = g_origSystemParametersInfoA(uiAction, uiParam, pvParam, fWinIni);
     if (ok) {
-        PatchSpiOutputA(uiAction, pvParam);
+        PatchSpiOutputA(uiAction, pvParam, 0u);
     }
     return ok;
 }
@@ -6869,7 +6899,7 @@ static BOOL WINAPI Hook_SystemParametersInfoA(UINT uiAction, UINT uiParam, PVOID
 static BOOL WINAPI Hook_SystemParametersInfoForDpi(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWinIni, UINT dpi) {
     BOOL ok = g_origSystemParametersInfoForDpi(uiAction, uiParam, pvParam, fWinIni, dpi);
     if (ok) {
-        PatchSpiOutputW(uiAction, pvParam);
+        PatchSpiOutputW(uiAction, pvParam, dpi);
     }
     return ok;
 }
@@ -6924,8 +6954,9 @@ static HRESULT WINAPI Hook_GetThemeFont(HANDLE hTheme, HDC hdc, int iPartId, int
                     case 806 /*TMT_ICONTITLEFONT*/:    comp = WinUiFontComponent::Icon;         break;
                     default:                           mappedSysProp = false;                   break;
                 }
+                const UINT themeDpi = hdc ? static_cast<UINT>(GetDeviceCaps(hdc, LOGPIXELSY)) : 0u;
                 if (mappedSysProp) {
-                    PatchLogFontWForWinUiComponent(*pFont, comp, gen);
+                    PatchLogFontWForWinUiComponent(*pFont, comp, gen, themeDpi);
                 } else if (pFont->lfCharSet != SYMBOL_CHARSET && pFont->lfCharSet != OEM_CHARSET &&
                            pFont->lfFaceName[0] != L'\0' && pFont->lfFaceName[0] != L'@') {
                     std::wstring origFace(pFont->lfFaceName, wcsnlen(pFont->lfFaceName, LF_FACESIZE));
@@ -6938,6 +6969,18 @@ static HRESULT WINAPI Hook_GetThemeFont(HANDLE hTheme, HDC hdc, int iPartId, int
                             pFont->lfCharSet = DEFAULT_CHARSET;
                         } else if (pFont->lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
                             pFont->lfWidth = 0;
+                        }
+                        // Honor optional SystemUi font size override proportionally on UxTheme UI fonts
+                        const int sysUiSz = ResolveRuntimeWinUiComponentFontSizePt(WinUiFontComponent::SystemUi, gen);
+                        if (sysUiSz > 0 && pFont->lfHeight != 0) {
+                            const int nativePt = std::max(6, ResolveRuntimeWinUiComponentNativeSizePt(WinUiFontComponent::SystemUi, gen));
+                            if (sysUiSz != nativePt) {
+                                const double scaled = static_cast<double>(pFont->lfHeight) * (static_cast<double>(sysUiSz) / static_cast<double>(nativePt));
+                                LONG newH = static_cast<LONG>(scaled >= 0.0 ? (scaled + 0.5) : (scaled - 0.5));
+                                if (newH == 0) newH = (pFont->lfHeight < 0) ? -1 : 1;
+                                pFont->lfHeight = newH;
+                                pFont->lfWidth  = 0;
+                            }
                         }
                     }
                 }
