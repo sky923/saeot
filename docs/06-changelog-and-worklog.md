@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.9.2` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.10.0` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.10.0** | `macOS 키 입력 지원` 페이지를 `macOS식 키 입력` · `호환성` 최상위 크롬 탭으로 분리하고, 특수문자 단축키·서브워드 커서 이동의 예외 프로그램 관리(토글·코멘트·적용 대상 선택·검색·즉시 저장·기본 내장 안티치트/게임 보호 목록)를 `호환성` 탭으로 통합 | [115. v2.10.0 ↓](#v2-10-0) |
 | **v2.9.2** | 전 문서·5개 언어 공식 페이지(`docs-site/`)의 `브라우저 · 앱별 적용 방식` UI/본문 서술 및 ACG·Direct2D 위임·CEF 안전 폰트 전용 모드·호환성 예외 탭·테스트 수(181항목) 등 기술 정확성 전면 정비 | [114. v2.9.2 ↓](#v2-9-2) |
 | **v2.9.1** | `윈도우 UI 시스템 폰트 교체` 탭에 자체 클라이언트 영역(CSD) 앱 안내 배너 추가 — CSD 앱 예시 및 의도한 폰트/크기와 다르게 표시될 수 있음을 5언어로 명시 | [113. v2.9.1 ↓](#v2-9-1) |
 | **v2.9.0** | 폰트 렌더링 예외 목록 등록 시 선택 코멘트(메모) 입력·UTF-8 안전 INI 영속화(`[ExcludeProcessComments]`)·항목별 코멘트 배지 표시 및 코멘트 검색 지원(5언어) | [112. v2.9.0 ↓](#v2-9-0) |
@@ -2342,3 +2343,15 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 |---|---|---|
 | **`브라우저 · 앱별 적용 방식` 정밀 교정 (5언어)** | Chrome·Edge·WebView2는 비-CIG 메인 프로세스의 네이티브 UI만 FreeType 직접 적용되고 WebUI(설정·DevTools)·WebView2·웹 본문은 CIG OS 보정임을 명시. WinUI 2/3는 비-CIG 앱에서 DirectWrite(`dwrite`/`DWriteCore`) FreeType + Direct2D 그레이스케일·컬러 이모지 보강, Electron·Qt·CEF·Win32는 GDI/DirectWrite 기반 UI만 직접 적용(자체 래스터라이저·CIG/ACG 제외, CEF/GPU 오버레이 안전 폰트 전용 모드), `conhost.exe`는 가시 창(타이틀바 포함) 직접 적용·ConPTY 제외로 정확화 | `README*.md`, `FAQ.md`, `docs/03-*.md`, `docs/05-*.md`, `docs-site/features.html`, `docs-site/faq.html`, `docs-site/app.js`, `docs-site/i18n-*.js` |
 | **문서·IO 전반 정합성 보강** | ACG(`ProhibitDynamicCode`) 보안 경계 명시, 예외 추가 안내를 설정 **렌더링·미리보기 → 호환성** 탭 기준으로 갱신, 서브워드 트리거 설명 통일, 테스트 수(`181항목`) 및 버전 배지(`v2.9.2`) 동기화 | `SECURITY.md`, `docs/01-*.md`, `docs/04-*.md`, `docs-site/*.html`, `VERSION` |
+
+---
+
+<a id="v2-10-0"></a>
+## 115. v2.10.0 — `macOS 키 입력 지원` 최상위 `macOS식 키 입력` / `호환성` 탭 분리 및 통합 예외 관리
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **최상위 크롬 탭 분리 (`macOS식 키 입력` · `호환성`)** | `macOS 키 입력 지원` 페이지를 `렌더링·미리보기`와 동일한 최상위 크롬 연결 탭 구조(`macOS식 키 입력` / `호환성` + 활성 예외 카운트 배지)로 재구성. 기존 `macOS 특수문자 단축키`·`macOS식 서브워드 커서 이동` 내부의 예외 칩 카드를 제거하고 `호환성` 탭으로 통합 | `MainWindow.xaml`, `MainWindow.xaml.h`, `MainWindow.xaml.cpp` |
+| **예외 데이터 모델·UTF-8 `mac_input.ini` 영속화** | `MacExcludedAppEntry { processName, enabled, comment }`, `NormalizeMacExcludedAppComment()`, `GetBuiltInMacInputExclusionEntries()`(안티치트 즉시 해제 · 상주 서비스 · 게임 자동 감지 3분류) 추가. 기존 `ExcludedApp*`(활성 목록)와 함께 `ExcludedEntry*`/`ExcludedEntryEnabled*`/`ExcludedEntryComment*`를 UTF-8로 저장·호환 마이그레이션 | `saeot_mac_input.h/.cpp`, `TrayBackend.h/.cpp`, `cli/main.cpp` |
+| **`호환성` 탭 통합 예외 UI (5언어)** | 실행 파일명 입력 + `찾아보기...` + 선택 코멘트 입력 + 적용 대상 선택(`모두` / `특수문자 단축키만` / `서브워드 커서 이동만`), 실시간 검색 필터, 항목별 좌측 활성/비활성 토글(목록 유지)·코멘트 배지·우측 `제거` 버튼, 즉시 저장(`ActionSaveMacInputExclusions`), 읽기 전용 `기본 호환성 예외 프로그램` 목록 구현 및 5개 언어(`ko`/`en`/`ja`/`zh-cn`/`zh-tw`) 동기화 | `MainWindow.xaml`, `MainWindow.xaml.cpp`, `saeot_i18n*.cpp`, `lang/*.lang`, `tests/saeot_tests.cpp` |
+| **빌드 및 버전** | `VERSION` `2.10.0`, `docs-site/app.js` `v2.10.0` 갱신 · Release x64·WinUI 3 빌드 및 `saeot_tests.exe` 검증 통과 | `VERSION`, `docs-site/app.js` |

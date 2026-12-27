@@ -146,10 +146,24 @@ struct MainWindow : MainWindowT<MainWindow> {
                                    winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacGoogleDocsPngSizeChanged(winrt::Windows::Foundation::IInspectable const&,
                                        winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
-    void OnMacCharsExclAddClick(winrt::Windows::Foundation::IInspectable const&,
+    void OnMacTopTabMainClick(winrt::Windows::Foundation::IInspectable const&,
+                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacTopTabCompatClick(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnMacCharsExclKeyDown(winrt::Windows::Foundation::IInspectable const&,
+    void OnMacTopTabBorderTapped(winrt::Windows::Foundation::IInspectable const&,
+                                 winrt::Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
+    void OnMacTopTabPointerEntered(winrt::Windows::Foundation::IInspectable const&,
+                                   winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnMacTopTabPointerExited(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnMacCompatAddClick(winrt::Windows::Foundation::IInspectable const&,
+                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacCompatAddKeyDown(winrt::Windows::Foundation::IInspectable const&,
                                winrt::Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+    void OnMacCompatBrowseExeClick(winrt::Windows::Foundation::IInspectable const&,
+                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMacCompatSearchChanged(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
     void OnMacShortcutSearchChanged(winrt::Windows::Foundation::IInspectable const&,
                                     winrt::Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
     void OnMacShortcutsEnableAllClick(winrt::Windows::Foundation::IInspectable const&,
@@ -178,10 +192,6 @@ struct MainWindow : MainWindowT<MainWindow> {
                                     winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnMacSubwordSandboxPreviewKeyDown(winrt::Windows::Foundation::IInspectable const&,
                                            winrt::Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
-    void OnMacSubwordExclAddClick(winrt::Windows::Foundation::IInspectable const&,
-                                  winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnMacSubwordExclKeyDown(winrt::Windows::Foundation::IInspectable const&,
-                                 winrt::Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
     void OnMacInputSaveApplyClick(winrt::Windows::Foundation::IInspectable const&,
                                   winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
@@ -472,6 +482,8 @@ private:
         winrt::Microsoft::UI::Xaml::Controls::TextBlock    deadLbl{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Border       symBox{ nullptr };
     };
+    void SelectMacInputTopTab(int tabIdx);
+    void UpdateMacInputTopTabChrome();
     void SelectMacInputSubTab(int tabIdx);
     void UpdateMacInputTabChrome();
     void RefreshMacIdeBridgeStatusPanels();
@@ -479,9 +491,13 @@ private:
     void SyncMacInputFromBackend(bool forceResetDraft);
     void RefreshMacInputShortcutTilesUi();
     void ApplyMacShortcutSearchFilter();
-    void RebuildMacExcludedAppChips(bool forSubword);
+    void UpdateMacCompatSummaryAndBadge();
+    void ShowMacCompatFeedback(const std::wstring& msg, const wchar_t* tone);
+    void RebuildMacCompatUserLists();
+    void EnsureMacCompatBuiltInListBuilt(bool forceRebuild);
+    void ApplyMacCompatSearchFilter();
+    void AddMacCompatExclusionFromInput();
     void UpdateMacInputSaveStatusLine();
-    void AddMacExcludedAppFromInput(bool forSubword);
 
     // Update page state machine (single-source-of-truth via EvaluateUpdateDialogPolicy)
     saeot::UpdateDialogPolicy BuildUpdatePolicy() const;
@@ -584,14 +600,23 @@ private:
 
     // macOS Keyboard Input page state
     saeot::MacInputSettings m_macInputDraft{};
-    int      m_macInputActiveTab   = 0;  // 0 = Special Chars, 1 = Subword Nav
-    int      m_macInputHoveredTab  = -1;
-    uint64_t m_macInputSyncedRev   = 0;
-    bool     m_macInputDirty       = false;
-    bool     m_macTilesBuilt       = false;
-    bool     m_macIsKr103106       = false;
-    int      m_macSandboxAnchor    = -1;
+    int      m_macTopActiveTab        = 0;  // 0 = macOS식 키 입력, 1 = 호환성 (Exclusions)
+    int      m_macTopHoveredTab       = -1;
+    int      m_macInputActiveTab      = 0;  // 0 = Special Chars, 1 = Subword Nav
+    int      m_macInputHoveredTab     = -1;
+    uint64_t m_macInputSyncedRev      = 0;
+    bool     m_macInputDirty          = false;
+    bool     m_macTilesBuilt          = false;
+    bool     m_macCompatBuiltInBuilt  = false;
+    bool     m_macIsKr103106          = false;
+    int      m_macSandboxAnchor       = -1;
     std::vector<MacShortcutTileUi> m_macShortcutTiles;
+    struct CompatBuiltInRowUi {
+        winrt::Microsoft::UI::Xaml::Controls::Border row{ nullptr };
+        std::wstring procLower;
+        std::wstring catLower;
+    };
+    std::vector<CompatBuiltInRowUi> m_macCompatBuiltInRows;
 
     // System Settings page helpers & state (Shell Icon Overlays)
     void PopulateSystemIconCombos();
@@ -607,11 +632,6 @@ private:
     bool     m_sysIconsBusy      = false;
 
     // Rendering / Compatibility sub-tab state
-    struct CompatBuiltInRowUi {
-        winrt::Microsoft::UI::Xaml::Controls::Border row{ nullptr };
-        std::wstring procLower;
-        std::wstring catLower;
-    };
     int      m_renderingActiveTab  = 0;  // 0 = Rendering, 1 = Compatibility (Exclusions)
     int      m_renderingHoveredTab = -1;
     std::vector<saeot::UserExclusionEntry> m_compatUserEntries;
