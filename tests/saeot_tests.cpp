@@ -4515,6 +4515,9 @@ static void TestConcurrencyAndReentrancyHardening() {
             "gui.fontsub.priority.title", "gui.fontsub.priority.tier1", "gui.fontsub.priority.tier2", "gui.fontsub.priority.tier3", "gui.fontsub.priority.desc",
             "gui.fontsub.winui.preview.title", "gui.fontsub.winui.preview.desc",
             "gui.fontsub.winui.title", "gui.fontsub.winui.enable",
+            "gui.fontsub.winui.size.label", "gui.fontsub.winui.size.default_opt", "gui.fontsub.winui.size.reset_btn",
+            "gui.fontsub.winui.size.badge_default", "gui.fontsub.winui.size.badge_custom",
+            "gui.fontsub.winui.size.current_default", "gui.fontsub.winui.size.current_custom",
             "gui.fontsub.winui.comp.system", "gui.fontsub.winui.comp.caption", "gui.fontsub.winui.comp.smcaption",
             "gui.fontsub.winui.comp.menu", "gui.fontsub.winui.comp.message", "gui.fontsub.winui.comp.status", "gui.fontsub.winui.comp.icon",
             "gui.fontsub.adj.target_redirected", "gui.fontsub.adj.target_cleared", "gui.fontsub.adj.sys_source_override",
@@ -4541,6 +4544,7 @@ static void TestConcurrencyAndReentrancyHardening() {
             "gui.fontsub.cycle.region_self_warn", "gui.fontsub.cycle.region_cycle_warn",
             "cli.fontsub.cycle_blocked_tag", "cli.fontsub.cycle_ok", "cli.fontsub.cycle_found",
             "cli.fontsub.priority_line", "cli.fontsub.winui_state", "cli.fontsub.winui_toggled", "cli.fontsub.winui_set",
+            "cli.fontsub.winui_size_set", "cli.fontsub.winui_size_cleared", "cli.fontsub.err_size",
             "cli.fontsub.fallback_toggled", "cli.fontsub.region_set", "cli.fontsub.region_cleared",
             "cli.fontsub.regions_hdr", "cli.fontsub.rule_fallback_line", "cli.fontsub.rule_missing_line",
             "gui.tuning.subtitle",
@@ -7288,6 +7292,134 @@ static void TestFontSubstitution() {
                             themeFontOk ? 1 : 0, stockLfOn.lfFaceName, stockLfOff.lfFaceName, lfExA.lfFaceName, hfExA);
                 }
                 CHECK(legacyHooksOk, "Live legacy GetStockObject(DEFAULT_GUI_FONT), UxTheme GetThemeFont & CreateFontIndirectExA hooks apply & revert");
+
+                // 5B. Windows UI System Font Size Override: clamp, INI round-trip, priority report, runtime resolver & live DPI-aware hooks
+                {
+                    const bool clampOk =
+                        ClampWinUiFontSizePt(0)  == 0 &&
+                        ClampWinUiFontSizePt(-4) == 0 &&
+                        ClampWinUiFontSizePt(3)  == kWinUiFontSizeMinPt &&
+                        ClampWinUiFontSizePt(6)  == 6 &&
+                        ClampWinUiFontSizePt(11) == 11 &&
+                        ClampWinUiFontSizePt(24) == 24 &&
+                        ClampWinUiFontSizePt(35) == kWinUiFontSizeMaxPt;
+
+                    // Size-only configuration (no font families overridden!) must still activate WinUI hooks cleanly!
+                    FontSubstitutionSettings szCfg{};
+                    szCfg.enabled       = true;
+                    szCfg.winUi.enabled = true;
+                    szCfg.winUi.SizePtAt(WinUiFontComponent::Caption)      = 14;
+                    szCfg.winUi.SizePtAt(WinUiFontComponent::SmallCaption) = 11;
+                    szCfg.winUi.SizePtAt(WinUiFontComponent::Menu)         = 12;
+                    szCfg.winUi.SizePtAt(WinUiFontComponent::Message)      = 13;
+                    szCfg.winUi.SizePtAt(WinUiFontComponent::Status)       = 10;
+                    szCfg.winUi.SizePtAt(WinUiFontComponent::Icon)         = 15;
+
+                    const bool cfgDetectOk =
+                        szCfg.winUi.HasAnyConfiguredSize() &&
+                        szCfg.winUi.HasAnyConfigured() &&
+                        szCfg.winUi.At(WinUiFontComponent::Caption).empty();
+
+                    const std::wstring tmpSizeIni = GetExecutableDirectory() + L"\\saeot_test_winui_sizes.ini";
+                    FontSubstitutionSettings szLoaded{};
+                    const bool sizeIniRtOk =
+                        SaveFontSubstitutionSettings(szCfg, &tmpSizeIni) &&
+                        LoadFontSubstitutionSettings(szLoaded, &tmpSizeIni) &&
+                        (szLoaded == szCfg);
+                    DeleteFileW(tmpSizeIni.c_str());
+
+                    const FontSubPriorityReport szRpt = AnalyzeFontSubstitutionPriorities(szCfg);
+                    const auto& szCap = szRpt.winUi[static_cast<size_t>(WinUiFontComponent::Caption)];
+                    const auto& szSys = szRpt.winUi[static_cast<size_t>(WinUiFontComponent::SystemUi)];
+                    const bool szRptOk =
+                        szCap.configuredSizePt == 14 &&
+                        szCap.nativeSizePt >= kWinUiFontSizeMinPt &&
+                        szCap.effectiveSizePt == 14 &&
+                        szSys.configuredSizePt == 0 &&
+                        szSys.effectiveSizePt == szSys.nativeSizePt;
+
+                    // In-process runtime resolver check (isolated via SetRuntimeFontSubstitutionOverride)
+                    SetRuntimeFontSubstitutionOverride(&szCfg);
+                    const bool rtResolverOk =
+                        HasActiveRuntimeWinUiFontSubstitution(9001) &&
+                        ResolveRuntimeWinUiComponentFontSizePt(WinUiFontComponent::Caption, 9001) == 14 &&
+                        ResolveRuntimeWinUiComponentFontSizePt(WinUiFontComponent::Menu, 9001) == 12 &&
+                        ResolveRuntimeWinUiComponentFontSizePt(WinUiFontComponent::SystemUi, 9001) == 0;
+                    SetRuntimeFontSubstitutionOverride(nullptr);
+
+                    CHECK(clampOk && cfgDetectOk && sizeIniRtOk && szRptOk && rtResolverOk,
+                          "Windows UI font size override: clamping, [WindowsUI] INI round-trip, priority report & size-only runtime resolver");
+
+                    // Live hook check: SystemParametersInfoW, SystemParametersInfoForDpi(96), and GetThemeSysFont
+                    SaveFontSubstitutionSettings(szCfg, &tmpIni);
+                    pLoad(tmpIni.c_str());
+
+                    UINT sysDpi = 96;
+                    if (HMODULE hUser32 = GetModuleHandleW(L"user32.dll")) {
+                        using FnGetDpiForSystemT = UINT(WINAPI*)();
+                        if (auto pDpi = reinterpret_cast<FnGetDpiForSystemT>(GetProcAddress(hUser32, "GetDpiForSystem"))) {
+                            const UINT d = pDpi();
+                            if (d >= 48 && d <= 480) sysDpi = d;
+                        }
+                    }
+
+                    NONCLIENTMETRICSW ncmSzOn{};
+                    ncmSzOn.cbSize = sizeof(ncmSzOn);
+                    const BOOL spiSzNcmOk = SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncmSzOn), &ncmSzOn, 0);
+                    LOGFONTW iconSzOn{};
+                    const BOOL spiSzIconOk = SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(iconSzOn), &iconSzOn, 0);
+
+                    bool spiForDpi96Ok = true;
+                    if (HMODULE hUser32 = GetModuleHandleW(L"user32.dll")) {
+                        using FnSpiForDpiT = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
+                        if (auto pSpiDpi = reinterpret_cast<FnSpiForDpiT>(GetProcAddress(hUser32, "SystemParametersInfoForDpi"))) {
+                            NONCLIENTMETRICSW ncm96{};
+                            ncm96.cbSize = sizeof(ncm96);
+                            if (pSpiDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm96), &ncm96, 0, 96)) {
+                                spiForDpi96Ok =
+                                    ncm96.lfCaptionFont.lfHeight == -MulDiv(14, 96, 72) &&
+                                    ncm96.lfMenuFont.lfHeight    == -MulDiv(12, 96, 72);
+                            }
+                        }
+                    }
+
+                    bool uxSzOk = true;
+                    if (HMODULE hUxSz = LoadLibraryW(L"uxtheme.dll")) {
+                        using FnGetThemeSysFontT = HRESULT(WINAPI*)(HANDLE, int, LOGFONTW*);
+                        if (auto pGtsf = reinterpret_cast<FnGetThemeSysFontT>(GetProcAddress(hUxSz, "GetThemeSysFont"))) {
+                            LOGFONTW tCap{};
+                            if (SUCCEEDED(pGtsf(nullptr, 801 /*TMT_CAPTIONFONT*/, &tCap))) {
+                                uxSzOk = (tCap.lfHeight == -MulDiv(14, static_cast<int>(sysDpi), 72));
+                            }
+                        }
+                    }
+
+                    // Revert cleanly when disabled!
+                    szCfg.enabled = false;
+                    SaveFontSubstitutionSettings(szCfg, &tmpIni);
+                    pLoad(tmpIni.c_str());
+                    NONCLIENTMETRICSW ncmSzOff{};
+                    ncmSzOff.cbSize = sizeof(ncmSzOff);
+                    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncmSzOff), &ncmSzOff, 0);
+
+                    const bool liveSizeHookOk =
+                        spiSzNcmOk && spiSzIconOk && spiForDpi96Ok && uxSzOk &&
+                        ncmSzOn.lfCaptionFont.lfHeight   == -MulDiv(14, static_cast<int>(sysDpi), 72) &&
+                        ncmSzOn.lfSmCaptionFont.lfHeight == -MulDiv(11, static_cast<int>(sysDpi), 72) &&
+                        ncmSzOn.lfMenuFont.lfHeight      == -MulDiv(12, static_cast<int>(sysDpi), 72) &&
+                        ncmSzOn.lfMessageFont.lfHeight   == -MulDiv(13, static_cast<int>(sysDpi), 72) &&
+                        ncmSzOn.lfStatusFont.lfHeight    == -MulDiv(10, static_cast<int>(sysDpi), 72) &&
+                        iconSzOn.lfHeight                == -MulDiv(15, static_cast<int>(sysDpi), 72) &&
+                        ncmSzOff.lfCaptionFont.lfHeight  != -MulDiv(14, static_cast<int>(sysDpi), 72);
+                    if (!liveSizeHookOk) {
+                        printf("  [DBG] liveSizeHookOk: sysDpi=%u cap=%ld sm=%ld menu=%ld msg=%ld status=%ld icon=%ld offCap=%ld dpi96=%d ux=%d\n",
+                               sysDpi, ncmSzOn.lfCaptionFont.lfHeight, ncmSzOn.lfSmCaptionFont.lfHeight,
+                               ncmSzOn.lfMenuFont.lfHeight, ncmSzOn.lfMessageFont.lfHeight,
+                               ncmSzOn.lfStatusFont.lfHeight, iconSzOn.lfHeight,
+                               ncmSzOff.lfCaptionFont.lfHeight, spiForDpi96Ok ? 1 : 0, uxSzOk ? 1 : 0);
+                    }
+                    CHECK(liveSizeHookOk, "Live DPI-aware WinUI font size hooks (SPI_GETNONCLIENTMETRICS/ForDpi/Icon/GetThemeSysFont) apply & revert");
+                }
 
                 // Issue #1 regression: Localized Win32 PropertySheet/Dialog templates (e.g. ko-KR comctl32/shell32
                 // "맑은 고딕" or explicit "Segoe UI" without "MS Shell Dlg"), stock SYSTEM_FONT lfWidth squishing,

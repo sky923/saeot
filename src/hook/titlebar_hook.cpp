@@ -2090,8 +2090,9 @@ uint64_t EnsureCustomCaptionFontFace(HDC memDC, const std::wstring& faceName, in
     return resolvedKey;
 }
 
-CachedCaptionFontMetrics GetNativeCaptionFontMetrics(UINT dpi, HDC memDC, bool isToolWindow, const std::wstring& overrideFace) {
-    const std::wstring cacheKey = std::to_wstring(dpi) + (isToolWindow ? L"|S|" : L"|N|") + overrideFace;
+CachedCaptionFontMetrics GetNativeCaptionFontMetrics(UINT dpi, HDC memDC, bool isToolWindow, const std::wstring& overrideFace, int overrideSizePt = 0) {
+    const std::wstring cacheKey = std::to_wstring(dpi) + (isToolWindow ? L"|S|" : L"|N|") +
+                                  std::to_wstring(overrideSizePt) + L"|" + overrideFace;
     {
         std::lock_guard<std::mutex> lock(g_themeMutex);
         auto it = g_captionMetricsCache.find(cacheKey);
@@ -2131,6 +2132,9 @@ CachedCaptionFontMetrics GetNativeCaptionFontMetrics(UINT dpi, HDC memDC, bool i
         if (!overrideFace.empty() && overrideFace.size() < LF_FACESIZE) {
             wcsncpy_s(capLf.lfFaceName, overrideFace.c_str(), _TRUNCATE);
             capLf.lfCharSet = DEFAULT_CHARSET;
+        }
+        if (overrideSizePt > 0) {
+            capLf.lfHeight = -MulDiv(overrideSizePt, static_cast<int>(dpi), 72);
         }
         if (capLf.lfHeight != 0) {
             out.ppem = std::clamp(static_cast<float>(std::abs(capLf.lfHeight)), 10.0f, 128.0f);
@@ -2195,6 +2199,7 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
     // Resolve per-component Windows UI Titlebar font (Caption / SmallCaption) honoring the 3-tier priority chain:
     //   1. Custom Font Group Rules > 2. Windows UI System Font Replacement > 3. Common Style
     std::wstring subCaptionFace;
+    int subCaptionSizePt = 0;
     RuntimeFontSubPolicy captionSubPolicy{};
     {
         ReentrancyGuard subGuard;
@@ -2212,6 +2217,7 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
             const WinUiFontComponent comp = isToolWindow
                 ? WinUiFontComponent::SmallCaption
                 : WinUiFontComponent::Caption;
+            subCaptionSizePt = ResolveRuntimeWinUiComponentFontSizePt(comp, gen);
             std::wstring nativeFonts[kWinUiFontComponentCount];
             QueryNativeWinUiComponentFonts(nativeFonts);
             const std::wstring& nativeFace = nativeFonts[static_cast<size_t>(comp)];
@@ -2229,7 +2235,7 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
         }
     }
 
-    CachedCaptionFontMetrics capMet = GetNativeCaptionFontMetrics(static_cast<UINT>(effDpi), memDC, isToolWindow, subCaptionFace);
+    CachedCaptionFontMetrics capMet = GetNativeCaptionFontMetrics(static_cast<UINT>(effDpi), memDC, isToolWindow, subCaptionFace, subCaptionSizePt);
 
     uint64_t faceKey = 0;
     if (!subCaptionFace.empty()) {
@@ -2238,7 +2244,7 @@ bool RenderOverlayBitmap(HWND overlayHwnd, const RECT& rc, UINT dpi, const std::
     if (faceKey == 0) {
         if (!subCaptionFace.empty()) {
             subCaptionFace.clear();
-            capMet = GetNativeCaptionFontMetrics(static_cast<UINT>(effDpi), memDC, isToolWindow, subCaptionFace);
+            capMet = GetNativeCaptionFontMetrics(static_cast<UINT>(effDpi), memDC, isToolWindow, subCaptionFace, subCaptionSizePt);
         }
         faceKey = EnsureCaptionFontFace();
     }

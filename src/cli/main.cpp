@@ -687,7 +687,12 @@ void PrintFontSubStatusReport(const FontSubstitutionSettings& fs, bool includeHe
     PrintRawW(i18n::TrFmt("cli.fontsub.winui_state", fs.winUi.enabled ? onLbl.c_str() : offLbl.c_str()));
     for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
         const auto c = static_cast<WinUiFontComponent>(i);
-        PrintW(L"    %-12s: %s\n", WinUiComponentToCliKey(c), fmtSlotFont(fs.winUi.fonts[i]).c_str());
+        const int cfgSz = pr.winUi[i].configuredSizePt;
+        const int natSz = pr.winUi[i].nativeSizePt;
+        const std::wstring szInfo = (cfgSz > 0)
+            ? i18n::TrFmt("gui.fontsub.winui.size.current_custom", cfgSz, natSz)
+            : i18n::TrFmt("gui.fontsub.winui.size.current_default", natSz);
+        PrintW(L"    %-12s: %s  [%s]\n", WinUiComponentToCliKey(c), fmtSlotFont(fs.winUi.fonts[i]).c_str(), szInfo.c_str());
         PrintCliPriorityAdjustments(pr.winUi[i].adjustments);
         printSlotFallbackDetails(pr.winUi[i].effectiveFont, fs.winUi.fallbacks[i], FontSubOwnerTier::WinUiComponent, c, 0);
     }
@@ -2248,10 +2253,46 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                 }
                 return 0;
             }
+            auto handleWinUiSizeArg = [&](WinUiFontComponent comp, const wchar_t* sizeRaw) -> int {
+                int nativeSizes[kWinUiFontComponentCount];
+                QueryNativeWinUiComponentFontSizesPt(nativeSizes);
+                const int natPt = nativeSizes[static_cast<size_t>(comp)];
+                if (IsClearToken(sizeRaw)) {
+                    fs.winUi.SizePtAt(comp) = 0;
+                    ApplyAndBroadcastFontSub(fs);
+                    PrintRawW(i18n::TrFmt("cli.fontsub.winui_size_cleared", WinUiComponentToCliKey(comp), natPt));
+                    return 0;
+                }
+                std::wstring sv = TrimFontName(sizeRaw);
+                if (sv.size() >= 2 && (_wcsicmp(sv.c_str() + sv.size() - 2, L"pt") == 0)) {
+                    sv = TrimFontName(sv.substr(0, sv.size() - 2));
+                }
+                wchar_t* endPtr = nullptr;
+                long parsed = wcstol(sv.c_str(), &endPtr, 10);
+                if (!endPtr || *endPtr != L'\0' || parsed < kWinUiFontSizeMinPt || parsed > kWinUiFontSizeMaxPt) {
+                    PrintRawW(i18n::TrFmt("cli.fontsub.err_size", kWinUiFontSizeMinPt, kWinUiFontSizeMaxPt));
+                    return 1;
+                }
+                fs.winUi.SizePtAt(comp) = static_cast<int>(parsed);
+                ApplyAndBroadcastFontSub(fs);
+                PrintRawW(i18n::TrFmt("cli.fontsub.winui_size_set", WinUiComponentToCliKey(comp), static_cast<int>(parsed)));
+                return 0;
+            };
+            if (wsub == L"size" || wsub == L"fontsize" || wsub == L"font-size") {
+                WinUiFontComponent comp = WinUiFontComponent::SystemUi;
+                if (argc < 6 || !ParseWinUiComponentKey(argv[4], comp)) {
+                    PrintRawW(i18n::Tr("cli.fontsub.err_args"));
+                    return 1;
+                }
+                return handleWinUiSizeArg(comp, argv[5]);
+            }
             WinUiFontComponent comp = WinUiFontComponent::SystemUi;
             if (!ParseWinUiComponentKey(wsub, comp) || argc < 5) {
                 PrintRawW(i18n::Tr("cli.fontsub.err_args"));
                 return 1;
+            }
+            if (argc >= 6 && (_wcsicmp(argv[4], L"size") == 0 || _wcsicmp(argv[4], L"fontsize") == 0)) {
+                return handleWinUiSizeArg(comp, argv[5]);
             }
             const std::wstring val = IsClearToken(argv[4]) ? L"" : TrimFontName(argv[4]);
             fs.winUi.At(comp) = val;

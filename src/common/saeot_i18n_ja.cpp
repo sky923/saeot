@@ -426,6 +426,13 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.winui.comp.status.sub"]   = L"NONCLIENTMETRICS.lfStatusFont · TMT_STATUSFONT · Segoe UI Variable Small";
     m["gui.fontsub.winui.comp.icon"]         = L"デスクトップ・エクスプローラーアイコン (Icon Title)";
     m["gui.fontsub.winui.comp.icon.sub"]     = L"SPI_GETICONTITLELOGFONT · TMT_ICONTITLEFONT · アイコン名";
+    m["gui.fontsub.winui.size.label"]           = L"フォントサイズ";
+    m["gui.fontsub.winui.size.default_opt"]     = L"システム既定 (%d pt)";
+    m["gui.fontsub.winui.size.reset_btn"]       = L"既定サイズ";
+    m["gui.fontsub.winui.size.badge_default"]   = L"既定 %d pt";
+    m["gui.fontsub.winui.size.badge_custom"]    = L"サイズ %d pt";
+    m["gui.fontsub.winui.size.current_default"] = L"現在のサイズ: %d pt（システム既定）";
+    m["gui.fontsub.winui.size.current_custom"]  = L"指定サイズ: %d pt（既定 %d pt）";
     m["gui.fontsub.adj.target_redirected"]      = L"優先順位の調整: 指定された '%s' は最優先の [フォントグループ別置換ルール #%zu] により '%s' へ再指定されているため、最終的に '%s' が適用されます。";
     m["gui.fontsub.adj.target_cleared"]         = L"優先順位の調整: 指定された '%s' は最優先の [フォントグループ別置換ルール #%zu] で未指定／未登録となっているため、システム標準フォントが維持されます。";
     m["gui.fontsub.adj.target_blocked_cycle"]   = L"循環参照をブロック: 指定された '%s' は循環競合中の 1 位 [フォントグループ別置換ルール #%zu] (%s) に該当するため、無限ループ防止のためレンダリング時は無視され、システム標準フォントが維持されます。";
@@ -653,6 +660,9 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["cli.fontsub.common_state"]   = L"  共通スタイル置換:   %s\n";
     m["cli.fontsub.winui_toggled"]  = L"[saeot] Windows UI システムフォント置換を保存・適用しました: %s\n";
     m["cli.fontsub.winui_set"]      = L"[saeot] Windows UI [%s] フォントを保存・適用しました: %s\n";
+    m["cli.fontsub.winui_size_set"]     = L"[saeot] Windows UI [%s] のフォントサイズを保存・適用しました: %d pt\n";
+    m["cli.fontsub.winui_size_cleared"] = L"[saeot] Windows UI [%s] のフォントサイズをシステム既定（%d pt）に戻しました。\n";
+    m["cli.fontsub.err_size"]           = L"[saeot] エラー: フォントサイズは %d〜%d の整数（pt）または default/clear を指定してください。\n";
     m["cli.fontsub.on_label"]       = L"● 有効";
     m["cli.fontsub.off_label"]      = L"○ 無効";
     m["cli.fontsub.sys_default"]    = L"(未指定 — システム標準)";

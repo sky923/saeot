@@ -266,12 +266,18 @@ private:
         winrt::Microsoft::UI::Xaml::Controls::Border           card{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock        title{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock        sub{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Border           sizeBadge{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock        sizeBadgeText{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Grid             inputGrid{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition actionsCol{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox   box{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::StackPanel       actionsPanel{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button           cancelBtn{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button           noneBtn{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock        sizeLabel{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::ComboBox         sizeCombo{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Button           sizeResetBtn{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock        sizeStatusText{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Border           previewBorder{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock        previewText{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Border           adjBorder{ nullptr };
@@ -279,9 +285,15 @@ private:
         winrt::Microsoft::UI::Xaml::Controls::StackPanel       fallbackHost{ nullptr };
         std::function<void()>                                  syncButtons;
     };
+    void RegisterManagedComboBox(winrt::Microsoft::UI::Xaml::Controls::ComboBox const& cb);
+    void InstallDropdownDismissGuards();
+    void DismissAllOpenDropdowns();
     void SelectFontSubSubTab(int tabIdx);
     void UpdateFontSubTabChrome();
     void InitializeWinUiFontCards();
+    void PopulateWinUiSizeComboItems();
+    void SyncWinUiSizeComboSelections();
+    void HandleWinUiFontSizeChange(saeot::WinUiFontComponent comp, int sizePt);
     void ParkFontSubFocusNeutrally();
     void CloseAllFontSubSuggestionLists(
         winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox const& except = nullptr);
@@ -449,8 +461,10 @@ private:
     bool                     m_updOwnsUpgradeOp = false;
     std::thread              m_updWorker;
 
-    // Post-upgrade dialog guard
+    // Post-upgrade dialog guard & managed ComboBox popups (scroll/bounds dismissal)
     bool m_postUpgradeDialogOpen = false;
+    std::vector<winrt::Microsoft::UI::Xaml::Controls::ComboBox> m_managedComboBoxes;
+    int m_winUiNativeSizesPt[saeot::kWinUiFontComponentCount]{ 9, 9, 9, 9, 9, 9, 9 };
 
     // Font Substitution page state
     saeot::FontSubstitutionSettings m_fontSubDraft{};

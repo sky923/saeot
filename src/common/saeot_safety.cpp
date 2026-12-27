@@ -444,7 +444,12 @@ void ClearLegacyRebootPendingMarker() {
 struct LegacyWinUiMetricBackup {
     std::wstring face[7];
     BYTE         charSet[7]{};
-    bool         valid = false;
+    LONG         height96[7]{}; // Authentic pre-saeot lfHeight normalized to 96 DPI (e.g. -12 for 9 pt)
+    int          captionBarH96   = 0;
+    int          smCaptionBarH96 = 0;
+    int          menuBarH96      = 0;
+    bool         hasHeights      = false;
+    bool         valid           = false;
 };
 
 static constexpr const wchar_t* kWmIniFaceKeys[6] = {
@@ -453,6 +458,58 @@ static constexpr const wchar_t* kWmIniFaceKeys[6] = {
 static constexpr const wchar_t* kWmIniCsKeys[6] = {
     L"CaptionCharSet", L"SmCaptionCharSet", L"MenuCharSet", L"MessageCharSet", L"StatusCharSet", L"IconCharSet"
 };
+static constexpr const wchar_t* kWmIniHeight96Keys[6] = {
+    L"CaptionHeight96", L"SmCaptionHeight96", L"MenuHeight96", L"MessageHeight96", L"StatusHeight96", L"IconHeight96"
+};
+
+static UINT QuerySystemDpiForMetrics() noexcept {
+    using PFN_GetDpiForSystem = UINT(WINAPI*)();
+    HMODULE hUser = GetModuleHandleW(L"user32.dll");
+    auto pGetSysDpi = hUser ? reinterpret_cast<PFN_GetDpiForSystem>(GetProcAddress(hUser, "GetDpiForSystem")) : nullptr;
+    UINT dpi = pGetSysDpi ? pGetSysDpi() : 96u;
+    if (dpi < 72u || dpi > 576u) dpi = 96u;
+    return dpi;
+}
+
+static bool QueryMetricsAt96Dpi(NONCLIENTMETRICSW& outNcm, bool& outHaveNcm, LOGFONTW& outIcon, bool& outHaveIcon) noexcept {
+    using PFN_SpiForDpi = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
+    HMODULE hUser = GetModuleHandleW(L"user32.dll");
+    auto pSpiForDpi = hUser ? reinterpret_cast<PFN_SpiForDpi>(GetProcAddress(hUser, "SystemParametersInfoForDpi")) : nullptr;
+
+    outNcm = {};
+    outNcm.cbSize = sizeof(outNcm);
+    outIcon = {};
+    outHaveNcm = false;
+    outHaveIcon = false;
+
+    if (pSpiForDpi) {
+        outHaveNcm  = (pSpiForDpi(SPI_GETNONCLIENTMETRICS, sizeof(outNcm), &outNcm, 0, 96u) != FALSE);
+        outHaveIcon = (pSpiForDpi(SPI_GETICONTITLELOGFONT, sizeof(outIcon), &outIcon, 0, 96u) != FALSE);
+    }
+    if (!outHaveNcm || !outHaveIcon) {
+        const UINT sysDpi = QuerySystemDpiForMetrics();
+        if (!outHaveNcm && SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(outNcm), &outNcm, 0) != FALSE) {
+            outHaveNcm = true;
+            if (sysDpi != 96u) {
+                outNcm.lfCaptionFont.lfHeight   = MulDiv(outNcm.lfCaptionFont.lfHeight, 96, static_cast<int>(sysDpi));
+                outNcm.lfSmCaptionFont.lfHeight = MulDiv(outNcm.lfSmCaptionFont.lfHeight, 96, static_cast<int>(sysDpi));
+                outNcm.lfMenuFont.lfHeight      = MulDiv(outNcm.lfMenuFont.lfHeight, 96, static_cast<int>(sysDpi));
+                outNcm.lfMessageFont.lfHeight   = MulDiv(outNcm.lfMessageFont.lfHeight, 96, static_cast<int>(sysDpi));
+                outNcm.lfStatusFont.lfHeight    = MulDiv(outNcm.lfStatusFont.lfHeight, 96, static_cast<int>(sysDpi));
+                outNcm.iCaptionHeight           = MulDiv(outNcm.iCaptionHeight, 96, static_cast<int>(sysDpi));
+                outNcm.iSmCaptionHeight         = MulDiv(outNcm.iSmCaptionHeight, 96, static_cast<int>(sysDpi));
+                outNcm.iMenuHeight              = MulDiv(outNcm.iMenuHeight, 96, static_cast<int>(sysDpi));
+            }
+        }
+        if (!outHaveIcon && SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(outIcon), &outIcon, 0) != FALSE) {
+            outHaveIcon = true;
+            if (sysDpi != 96u) {
+                outIcon.lfHeight = MulDiv(outIcon.lfHeight, 96, static_cast<int>(sysDpi));
+            }
+        }
+    }
+    return outHaveNcm || outHaveIcon;
+}
 static constexpr WinUiFontComponent kWmComponents[6] = {
     WinUiFontComponent::Caption,
     WinUiFontComponent::SmallCaption,
@@ -611,12 +668,21 @@ static LegacyWinUiMetricBackup LoadWindowMetricsBackupLocked(const std::wstring&
     if (GetPrivateProfileIntW(L"WindowMetrics", L"BackedUp", 0, backupPath.c_str()) == 0) {
         return out;
     }
+    out.hasHeights = (GetPrivateProfileIntW(L"WindowMetrics", L"HeightBackedUp", 0, backupPath.c_str()) != 0);
     for (int i = 0; i < 6; ++i) {
         wchar_t fBuf[256]{};
         GetPrivateProfileStringW(L"WindowMetrics", kWmIniFaceKeys[i], L"", fBuf, _countof(fBuf), backupPath.c_str());
         const size_t slotIdx = static_cast<size_t>(kWmComponents[i]);
         out.face[slotIdx] = DecodeIniUnicode(fBuf);
         out.charSet[slotIdx] = static_cast<BYTE>(GetPrivateProfileIntW(L"WindowMetrics", kWmIniCsKeys[i], DEFAULT_CHARSET, backupPath.c_str()));
+        if (out.hasHeights) {
+            out.height96[slotIdx] = static_cast<LONG>(GetPrivateProfileIntW(L"WindowMetrics", kWmIniHeight96Keys[i], -12, backupPath.c_str()));
+        }
+    }
+    if (out.hasHeights) {
+        out.captionBarH96   = GetPrivateProfileIntW(L"WindowMetrics", L"CaptionBarH96", 0, backupPath.c_str());
+        out.smCaptionBarH96 = GetPrivateProfileIntW(L"WindowMetrics", L"SmCaptionBarH96", 0, backupPath.c_str());
+        out.menuBarH96      = GetPrivateProfileIntW(L"WindowMetrics", L"MenuBarH96", 0, backupPath.c_str());
     }
     // SystemUi defaults to the OS's authentic Message/Caption font (e.g. "맑은 고딕" on KO Windows, "Segoe UI" on EN)
     out.face[static_cast<size_t>(WinUiFontComponent::SystemUi)] =
@@ -625,21 +691,23 @@ static LegacyWinUiMetricBackup LoadWindowMetricsBackupLocked(const std::wstring&
             : L"Segoe UI";
     out.charSet[static_cast<size_t>(WinUiFontComponent::SystemUi)] =
         out.charSet[static_cast<size_t>(WinUiFontComponent::Message)];
+    out.height96[static_cast<size_t>(WinUiFontComponent::SystemUi)] =
+        out.height96[static_cast<size_t>(WinUiFontComponent::Message)];
     out.valid = !out.face[static_cast<size_t>(WinUiFontComponent::Message)].empty() ||
                 !out.face[static_cast<size_t>(WinUiFontComponent::Caption)].empty();
     return out;
 }
 
 static void EnsureWindowMetricsBackedUpLocked(const std::wstring& backupPath) {
-    if (GetPrivateProfileIntW(L"WindowMetrics", L"BackedUp", 0, backupPath.c_str()) != 0) {
+    const bool facesBackedUp   = (GetPrivateProfileIntW(L"WindowMetrics", L"BackedUp", 0, backupPath.c_str()) != 0);
+    const bool heightsBackedUp = (GetPrivateProfileIntW(L"WindowMetrics", L"HeightBackedUp", 0, backupPath.c_str()) != 0);
+    if (facesBackedUp && heightsBackedUp) {
         return; // Never overwrite original native WindowMetrics backup!
     }
     NONCLIENTMETRICSW ncm{};
-    ncm.cbSize = sizeof(ncm);
-    const bool haveNcm = (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0) != FALSE);
     LOGFONTW iconLf{};
-    const bool haveIcon = (SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(iconLf), &iconLf, 0) != FALSE);
-    if (!haveNcm && !haveIcon) return;
+    bool haveNcm = false, haveIcon = false;
+    if (!QueryMetricsAt96Dpi(ncm, haveNcm, iconLf, haveIcon)) return;
 
     const LOGFONTW* lfs[6] = {
         haveNcm ? &ncm.lfCaptionFont : nullptr,
@@ -649,20 +717,40 @@ static void EnsureWindowMetricsBackedUpLocked(const std::wstring& backupPath) {
         haveNcm ? &ncm.lfStatusFont : nullptr,
         haveIcon ? &iconLf : nullptr
     };
-    WritePrivateProfileStringW(L"WindowMetrics", L"BackedUp", L"1", backupPath.c_str());
-    for (int i = 0; i < 6; ++i) {
-        std::wstring face = L"Segoe UI";
-        BYTE cs = DEFAULT_CHARSET;
-        if (lfs[i]) {
-            std::wstring f = TrimFontName(std::wstring(lfs[i]->lfFaceName, wcsnlen(lfs[i]->lfFaceName, LF_FACESIZE)));
-            if (!f.empty()) face = std::move(f);
-            cs = lfs[i]->lfCharSet;
+    if (!facesBackedUp) {
+        WritePrivateProfileStringW(L"WindowMetrics", L"BackedUp", L"1", backupPath.c_str());
+        for (int i = 0; i < 6; ++i) {
+            std::wstring face = L"Segoe UI";
+            BYTE cs = DEFAULT_CHARSET;
+            if (lfs[i]) {
+                std::wstring f = TrimFontName(std::wstring(lfs[i]->lfFaceName, wcsnlen(lfs[i]->lfFaceName, LF_FACESIZE)));
+                if (!f.empty()) face = std::move(f);
+                cs = lfs[i]->lfCharSet;
+            }
+            const std::wstring enc = EncodeIniUnicode(face);
+            WritePrivateProfileStringW(L"WindowMetrics", kWmIniFaceKeys[i], enc.c_str(), backupPath.c_str());
+            wchar_t csBuf[16]{};
+            swprintf_s(csBuf, L"%u", static_cast<unsigned int>(cs));
+            WritePrivateProfileStringW(L"WindowMetrics", kWmIniCsKeys[i], csBuf, backupPath.c_str());
         }
-        const std::wstring enc = EncodeIniUnicode(face);
-        WritePrivateProfileStringW(L"WindowMetrics", kWmIniFaceKeys[i], enc.c_str(), backupPath.c_str());
-        wchar_t csBuf[16]{};
-        swprintf_s(csBuf, L"%u", static_cast<unsigned int>(cs));
-        WritePrivateProfileStringW(L"WindowMetrics", kWmIniCsKeys[i], csBuf, backupPath.c_str());
+    }
+    if (!heightsBackedUp) {
+        WritePrivateProfileStringW(L"WindowMetrics", L"HeightBackedUp", L"1", backupPath.c_str());
+        for (int i = 0; i < 6; ++i) {
+            const LONG h96 = (lfs[i] && lfs[i]->lfHeight != 0) ? lfs[i]->lfHeight : -12;
+            wchar_t hBuf[24]{};
+            swprintf_s(hBuf, L"%ld", h96);
+            WritePrivateProfileStringW(L"WindowMetrics", kWmIniHeight96Keys[i], hBuf, backupPath.c_str());
+        }
+        if (haveNcm) {
+            wchar_t bBuf[24]{};
+            swprintf_s(bBuf, L"%d", ncm.iCaptionHeight);
+            WritePrivateProfileStringW(L"WindowMetrics", L"CaptionBarH96", bBuf, backupPath.c_str());
+            swprintf_s(bBuf, L"%d", ncm.iSmCaptionHeight);
+            WritePrivateProfileStringW(L"WindowMetrics", L"SmCaptionBarH96", bBuf, backupPath.c_str());
+            swprintf_s(bBuf, L"%d", ncm.iMenuHeight);
+            WritePrivateProfileStringW(L"WindowMetrics", L"MenuBarH96", bBuf, backupPath.c_str());
+        }
     }
 }
 
@@ -791,6 +879,7 @@ static LegacySystemFontSyncResult SyncLegacySystemFontsCoreLocked(
         LOGFONTW iconLf{};
         const bool haveIcon = (SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(iconLf), &iconLf, 0) != FALSE);
 
+        const UINT sysDpi = QuerySystemDpiForMetrics();
         bool ncmChanged = false;
         bool iconChanged = false;
         std::wstring changedWmList;
@@ -811,17 +900,43 @@ static LegacySystemFontSyncResult SyncLegacySystemFontsCoreLocked(
                 }
             }
 
+            LONG desiredHeight = lf.lfHeight;
+            const int cfgSizePt = (isSaeotEnabled && settings.IsWinUiEffective())
+                ? ClampWinUiFontSizePt(settings.winUi.SizePtAt(comp))
+                : 0;
+            if (cfgSizePt > 0) {
+                desiredHeight = -MulDiv(cfgSizePt, static_cast<int>(sysDpi), 72);
+            } else if (wmBackup.hasHeights && wmBackup.height96[slotIdx] != 0) {
+                desiredHeight = MulDiv(wmBackup.height96[slotIdx], static_cast<int>(sysDpi), 96);
+            }
+
             std::wstring curFace = TrimFontName(std::wstring(lf.lfFaceName, wcsnlen(lf.lfFaceName, LF_FACESIZE)));
-            const bool faceDiffers = (_wcsicmp(curFace.c_str(), desiredFace.c_str()) != 0);
-            const bool staleWidth  = (isSaeotEnabled && settings.enabled && lf.lfWidth != 0);
-            if (faceDiffers || staleWidth) {
+            const bool faceDiffers   = (_wcsicmp(curFace.c_str(), desiredFace.c_str()) != 0);
+            const bool heightDiffers = (desiredHeight != 0 && lf.lfHeight != desiredHeight);
+            const bool staleWidth    = (isSaeotEnabled && settings.enabled && lf.lfWidth != 0);
+            if (faceDiffers || heightDiffers || staleWidth) {
                 std::memset(lf.lfFaceName, 0, sizeof(lf.lfFaceName));
                 wcsncpy_s(lf.lfFaceName, desiredFace.c_str(), _TRUNCATE);
+                if (desiredHeight != 0) lf.lfHeight = desiredHeight;
                 lf.lfWidth   = 0;
                 lf.lfCharSet = desiredCs;
                 flagChanged = true;
                 if (!changedWmList.empty()) changedWmList += L", ";
                 changedWmList += kWmShortLabels[idx];
+            }
+        };
+
+        auto syncBarHeight = [&](int& barField, int origBarH96, const LOGFONTW& lf, int cfgSizePt, bool& flagChanged) {
+            if (!wmBackup.hasHeights || origBarH96 <= 0) return;
+            const int origAtDpi = MulDiv(origBarH96, static_cast<int>(sysDpi), 96);
+            int desiredBar = origAtDpi;
+            if (cfgSizePt > 0) {
+                const int minForFont = std::abs(lf.lfHeight) + MulDiv(10, static_cast<int>(sysDpi), 96);
+                if (minForFont > desiredBar) desiredBar = minForFont;
+            }
+            if (barField != desiredBar) {
+                barField = desiredBar;
+                flagChanged = true;
             }
         };
 
@@ -831,6 +946,13 @@ static LegacySystemFontSyncResult SyncLegacySystemFontsCoreLocked(
             applyOneLf(ncm.lfMenuFont,      2, ncmChanged);
             applyOneLf(ncm.lfMessageFont,   3, ncmChanged);
             applyOneLf(ncm.lfStatusFont,    4, ncmChanged);
+
+            const int capSz   = (isSaeotEnabled && settings.IsWinUiEffective()) ? ClampWinUiFontSizePt(settings.winUi.SizePtAt(WinUiFontComponent::Caption)) : 0;
+            const int smCapSz = (isSaeotEnabled && settings.IsWinUiEffective()) ? ClampWinUiFontSizePt(settings.winUi.SizePtAt(WinUiFontComponent::SmallCaption)) : 0;
+            const int menuSz  = (isSaeotEnabled && settings.IsWinUiEffective()) ? ClampWinUiFontSizePt(settings.winUi.SizePtAt(WinUiFontComponent::Menu)) : 0;
+            syncBarHeight(ncm.iCaptionHeight,   wmBackup.captionBarH96,   ncm.lfCaptionFont,   capSz,   ncmChanged);
+            syncBarHeight(ncm.iSmCaptionHeight, wmBackup.smCaptionBarH96, ncm.lfSmCaptionFont, smCapSz, ncmChanged);
+            syncBarHeight(ncm.iMenuHeight,      wmBackup.menuBarH96,      ncm.lfMenuFont,      menuSz,  ncmChanged);
         }
         if (haveIcon) {
             applyOneLf(iconLf, 5, iconChanged);
@@ -1210,6 +1332,24 @@ bool NativeRegistryGuard::TryLoadBackedUpNativeWinUiFonts(
     if (!wm.valid) return false;
     for (size_t i = 0; i < 7; ++i) {
         outNativeFonts[i] = wm.face[i].empty() ? L"Segoe UI" : wm.face[i];
+    }
+    return true;
+}
+
+bool NativeRegistryGuard::TryLoadBackedUpNativeWinUiFontSizesPt(int outNativeSizesPt[7]) {
+    const std::wstring backupPath = GetRegistryBackupPath();
+    if (GetFileAttributesW(backupPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+    LegacyWinUiMetricBackup wm = LoadWindowMetricsBackupLocked(backupPath);
+    if (!wm.valid || !wm.hasHeights) return false;
+    for (size_t i = 0; i < 7; ++i) {
+        if (wm.height96[i] != 0) {
+            const int pt = static_cast<int>((static_cast<double>(std::abs(wm.height96[i])) * 72.0 / 96.0) + 0.5);
+            outNativeSizesPt[i] = (pt >= kWinUiFontSizeMinPt && pt <= kWinUiFontSizeMaxPt) ? pt : 9;
+        } else {
+            outNativeSizesPt[i] = 9;
+        }
     }
     return true;
 }
