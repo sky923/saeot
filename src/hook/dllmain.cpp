@@ -295,15 +295,26 @@ static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
     return hMod;
 }
 
+static BOOL CALLBACK NotifyOfficeChildFontCacheFlush(HWND child, LPARAM) {
+    if (IsWindowVisible(child)) {
+        PostMessageW(child, WM_THEMECHANGED, 0, 0);
+        PostMessageW(child, WM_SYSCOLORCHANGE, 0, 0);
+        RedrawWindow(child, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
+    }
+    return TRUE;
+}
+
 static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam) {
     DWORD targetPid = static_cast<DWORD>(lParam);
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == targetPid) {
         if (IsCurrentProcessOfficeClickToRun()) {
-            // In Office Click-to-Run, never broadcast WM_SETTINGCHANGE/WM_FONTCHANGE to hidden
-            // or splash/border-effect windows during workbook startup; gently invalidate only
-            // real visible non-splash windows so cells/UI repaint with FreeType cleanly.
+            // In Office Click-to-Run, skip hidden/splash/border-effect windows so startup IPC is untouched.
+            // On already-visible Office UI frames (XLMAIN, OpusApp, PPTFrameClass, Outlook, etc.),
+            // plain RedrawWindow/WM_SETTINGCHANGE is ignored by cached NetUI Ribbon & Sheet Grid bitmaps;
+            // posting WM_THEMECHANGED + WM_SYSCOLORCHANGE to the frame and visible UI children (NetUIHWND,
+            // EXCEL7, _WwG, mdiClass) immediately flushes cached offscreen text bitmaps across the whole UI!
             if (!IsWindowVisible(hwnd)) return TRUE;
             wchar_t cls[64]{};
             if (GetClassNameW(hwnd, cls, _countof(cls)) > 0 &&
@@ -311,7 +322,13 @@ static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam)
                  _wcsicmp(cls, L"MSO_BORDEREFFECT_WINDOW_CLASS") == 0)) {
                 return TRUE;
             }
-            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+            PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
+            PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE, 0);
+            PostMessageW(hwnd, WM_FONTCHANGE, 0, 0);
+            PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
+            PostMessageW(hwnd, WM_SYSCOLORCHANGE, 0, 0);
+            EnumChildWindows(hwnd, NotifyOfficeChildFontCacheFlush, 0);
+            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
             return TRUE;
         }
         PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);

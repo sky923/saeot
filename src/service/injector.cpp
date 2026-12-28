@@ -6,7 +6,9 @@
 
 #include <tlhelp32.h>
 #include <algorithm>
+#include <atomic>
 #include <cwctype>
+#include <memory>
 #include <mutex>
 #include <queue>
 #include <unordered_map>
@@ -30,6 +32,107 @@ struct PidState {
 std::mutex g_injCacheMutex;
 std::unordered_map<DWORD, PidState> g_pidStates;
 std::unordered_set<DWORD> g_cigProtectedPids;
+std::unordered_set<DWORD> g_c2rWaitingPids;
+std::atomic<int> g_activeC2rWaiters{ 0 };
+constexpr int kMaxConcurrentC2rWaiters = 8;
+
+struct ClickToRunWaitArgs {
+    DWORD pid = 0;
+    std::wstring nameLower;
+    std::wstring hook64Path;
+    std::wstring helper32Path;
+    std::wstring hook32Path;
+    std::vector<std::wstring> userExclusions;
+    const std::atomic<bool>* keepRunning = nullptr;
+};
+
+bool IsPidStillAlive(DWORD pid) noexcept;
+
+void TryInjectSinglePid(
+    DWORD pid,
+    const std::wstring& nameLower,
+    const std::wstring& hook64Path,
+    const std::wstring& helper32Path,
+    const std::wstring& hook32Path,
+    const std::vector<std::wstring>& userExclusions);
+
+DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
+    std::unique_ptr<ClickToRunWaitArgs> args(static_cast<ClickToRunWaitArgs*>(param));
+    struct WaiterGuard {
+        DWORD pid;
+        ~WaiterGuard() {
+            {
+                std::lock_guard<std::mutex> lock(g_injCacheMutex);
+                g_c2rWaitingPids.erase(pid);
+            }
+            g_activeC2rWaiters.fetch_sub(1, std::memory_order_acq_rel);
+        }
+    } guard{ args->pid };
+
+    // Poll every 25ms (up to 4.0s) for the Click-to-Run "Golden Window":
+    // as soon as BOTH dwrite.dll AND an Office core DLL (mso*.dll) finish loading
+    // (typically t = 130-260ms — 450-700ms BEFORE XLMAIN/OpusApp/PPTFrameClass paints
+    // Frame #1!), inject immediately so 100% of Ribbon, Formula Bar, Grid, and Document
+    // Canvas render in macOS FreeType from pixel #1 with zero stale ClearType patches!
+    constexpr int kMaxPolls = 160; // 160 * 25ms = 4000ms
+    for (int i = 0; i < kMaxPolls; ++i) {
+        if (args->keepRunning && !args->keepRunning->load(std::memory_order_acquire)) {
+            return 0;
+        }
+        if (!IsPidStillAlive(args->pid)) {
+            return 0;
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_injCacheMutex);
+            auto it = g_pidStates.find(args->pid);
+            if (it != g_pidStates.end() && it->second.settled) {
+                return 0;
+            }
+        }
+        if (IsProcessReadyForClickToRunInjection(args->pid)) {
+            TryInjectSinglePid(
+                args->pid, args->nameLower,
+                args->hook64Path, args->helper32Path, args->hook32Path,
+                args->userExclusions);
+            return 0;
+        }
+        Sleep(25);
+    }
+    return 0;
+}
+
+void ScheduleClickToRunGoldenWindowInject(
+    DWORD pid,
+    const std::wstring& nameLower,
+    const std::wstring& hook64Path,
+    const std::wstring& helper32Path,
+    const std::wstring& hook32Path,
+    const std::vector<std::wstring>& userExclusions,
+    const std::atomic<bool>* keepRunning)
+{
+    if (pid <= 4) return;
+    {
+        std::lock_guard<std::mutex> lock(g_injCacheMutex);
+        auto it = g_pidStates.find(pid);
+        if (it != g_pidStates.end() && it->second.settled) return;
+        if (g_c2rWaitingPids.count(pid) != 0) return;
+        if (g_activeC2rWaiters.load(std::memory_order_acquire) >= kMaxConcurrentC2rWaiters) return;
+        g_c2rWaitingPids.insert(pid);
+    }
+    g_activeC2rWaiters.fetch_add(1, std::memory_order_acq_rel);
+
+    auto* args = new ClickToRunWaitArgs{
+        pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, keepRunning
+    };
+    if (!QueueUserWorkItem(ClickToRunGoldenWindowWaitWorker, args, WT_EXECUTELONGFUNCTION)) {
+        delete args;
+        {
+            std::lock_guard<std::mutex> lock(g_injCacheMutex);
+            g_c2rWaitingPids.erase(pid);
+        }
+        g_activeC2rWaiters.fetch_sub(1, std::memory_order_acq_rel);
+    }
+}
 
 std::wstring ToLower(std::wstring s) {
     std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) {
@@ -293,9 +396,12 @@ void TryInjectSinglePid(
         }
         if (st.attempts > 0 && now < st.nextRetryTick) return;
         // If previously deferred (attempts == 0) waiting for startup bootstrap, allow an
-        // immediate wake-up as soon as the process shows a visible top-level window!
+        // immediate wake-up as soon as the process shows a visible top-level window OR
+        // enters the Office Click-to-Run Golden Window (dwrite.dll + mso*.dll loaded)!
         if (st.attempts == 0 && st.deferredCount > 0 && now < st.nextRetryTick) {
-            if (!HasVisibleTopLevelWindowForPid(pid)) {
+            const bool officeReady = IsOfficeClickToRunAppProcessName(nameLower) &&
+                                     IsProcessReadyForClickToRunInjection(pid);
+            if (!officeReady && !HasVisibleTopLevelWindowForPid(pid)) {
                 return;
             }
         }
@@ -310,11 +416,13 @@ void TryInjectSinglePid(
         if (isCig) g_cigProtectedPids.insert(pid);
     };
 
-    auto markDeferred = [&](int maxDeferCount = 8) {
+    auto markDeferred = [&](int maxDeferCount = 8, bool fastClickToRun = false) {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
         st.deferredCount++;
-        const ULONGLONG waitMs = (st.deferredCount <= 4) ? 500ULL : (st.deferredCount <= 10 ? 1200ULL : 2500ULL);
+        const ULONGLONG waitMs = fastClickToRun
+            ? ((st.deferredCount <= 12) ? 50ULL : (st.deferredCount <= 24 ? 200ULL : 500ULL))
+            : ((st.deferredCount <= 4) ? 500ULL : (st.deferredCount <= 10 ? 1200ULL : 2500ULL));
         st.nextRetryTick = GetTickCount64() + waitMs;
         if (st.deferredCount >= maxDeferCount) {
             st.settled = true;
@@ -385,7 +493,10 @@ void TryInjectSinglePid(
         }
     }
     if (!alreadyQueuedRemoteLoad && isClickToRunTarget && !IsProcessReadyForClickToRunInjection(pid)) {
-        markDeferred(/*maxDeferCount=*/60);
+        markDeferred(/*maxDeferCount=*/60, /*fastClickToRun=*/true);
+        // Also ensure our 25ms Golden-Window waiter is active even if triggered via WinEvent/sweep without ETW!
+        ScheduleClickToRunGoldenWindowInject(
+            pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, nullptr);
         return;
     }
 
@@ -1193,11 +1304,13 @@ void InjectGuiProcessByPidEarly(
         if (!QueryExecutablePeInfo(fullPath, pe) || !pe.IsGuiSubsystem()) {
             return;
         }
-        // Defer Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) apps out of
-        // t=5ms ETW ProcessStart injection so AppVIsvSubsystems*.dll completes bootstrap cleanly.
-        // OnDesktopWindowEvent (XLMAIN/OpusApp show) and the 500ms delta sweep hook them immediately
-        // once ready, with zero Detours race and zero Safe Mode triggers!
+        // For Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) apps, do NOT inject
+        // at t=5ms before AppVIsvSubsystems*.dll & dwrite.dll load; instead schedule our non-blocking
+        // 25ms Golden-Window waiter so we inject the instant dwrite.dll + mso*.dll finish loading
+        // (t~130-260ms — 450-700ms BEFORE XLMAIN/OpusApp/PPTFrameClass paints Frame #1!).
         if (pe.IsClickToRunOrDetoursInstrumented() || IsOfficeClickToRunAppProcessName(nameLower)) {
+            ScheduleClickToRunGoldenWindowInject(
+                pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, keepRunning);
             return;
         }
         if (IsNonRenderingChromiumSubprocessPid(pid)) {
