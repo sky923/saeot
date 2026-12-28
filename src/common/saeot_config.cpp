@@ -1198,7 +1198,8 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"gameinputsvc.exe",
         L"mixedrealitypairinghelper.exe",
         // Microsoft Office Click-to-Run virtualization/streaming infrastructure daemons & brokers
-        // (NOT user apps like excel.exe/winword.exe/powerpnt.exe — those stay 100% enabled for font rendering!)
+        // (Word/PowerPoint/Outlook/OneNote/Access/etc. stay 100% enabled for FreeType rendering;
+        // Microsoft Excel uses Zero-Injection OS Native Pipeline only below.)
         L"officeclicktorun.exe",
         L"officec2rclient.exe",
         L"integratedoffice.exe",
@@ -1213,7 +1214,12 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"officescrbroker.exe",
         L"officescrsanbroker.exe",
         L"officeappguardwin32.exe",
-        L"msoadfsb.exe"
+        L"msoadfsb.exe",
+        // Microsoft Excel: Zero-Injection (OS native Avalon.Graphics + HKCU EBDT shadow pipeline only).
+        // Avoids Click-to-Run / App-V / COM & XLL add-in / DRM startup collisions completely while
+        // keeping OS-level grayscale DirectWrite calibration and EBDT-free outlines active.
+        L"excel.exe",
+        L"excelcnv.exe"
     };
 
     for (const wchar_t* name : kMandatoryExcludes) {
@@ -1383,6 +1389,11 @@ static BOOL CALLBACK InitBuiltInExclOnce(PINIT_ONCE, PVOID, PVOID*) {
         addGroup(BuiltInExclusionCategory::SaeotInternal, {
             L"saeot_svc.exe", L"saeot_helper32.exe", L"saeot_cli.exe",
             L"saeot_tray.exe", L"saeot_setup.exe", L"saeot_tests.exe"
+        });
+
+        // 6. Zero-Injection OS Native Pipeline Only (Avalon.Graphics + HKCU EBDT shadows; zero DLL injection)
+        addGroup(BuiltInExclusionCategory::NativeOsPipeline, {
+            L"excel.exe", L"excelcnv.exe"
         });
 
     std::sort(out->begin(), out->end(), [](const BuiltInExclusionEntry& a, const BuiltInExclusionEntry& b) {

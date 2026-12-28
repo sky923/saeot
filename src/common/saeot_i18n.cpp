@@ -1014,6 +1014,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.compat.cat.gpu"]              = L"GPU 데몬";
     m["gui.compat.cat.cli"]              = L"CLI · 백그라운드";
     m["gui.compat.cat.saeot"]            = L"새옷 내부";
+    m["gui.compat.cat.native_os"]        = L"OS 네이티브 보정 전용 (무주입)";
     m["gui.compat.msg.invalid"]          = L"유효한 실행 파일명(예: app.exe)을 입력하세요.";
     m["gui.compat.msg.already_builtin"]  = L"'%s'은(는) 이미 기본 호환성 예외 목록에 포함되어 있습니다.";
     m["gui.compat.msg.duplicate"]        = L"'%s'은(는) 이미 사용자 예외 목록에 활성화되어 있습니다.";
@@ -1992,6 +1993,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.compat.cat.gpu"]              = L"GPU Daemon";
     m["gui.compat.cat.cli"]              = L"CLI · Background";
     m["gui.compat.cat.saeot"]            = L"saeot Internal";
+    m["gui.compat.cat.native_os"]        = L"OS Native Pipeline Only (Zero-Injection)";
     m["gui.compat.msg.invalid"]          = L"Enter a valid executable name (e.g. app.exe).";
     m["gui.compat.msg.already_builtin"]  = L"'%s' is already in the built-in compatibility exclusion list.";
     m["gui.compat.msg.duplicate"]        = L"'%s' is already active in your exclusion list.";

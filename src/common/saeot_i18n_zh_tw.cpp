@@ -945,6 +945,7 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.compat.cat.gpu"]              = L"GPU 背景服務";
     m["gui.compat.cat.cli"]              = L"CLI · 背景程序";
     m["gui.compat.cat.saeot"]            = L"saeot 內部";
+    m["gui.compat.cat.native_os"]        = L"僅 OS 原生校準（零注入）";
     m["gui.compat.msg.invalid"]          = L"請輸入有效的執行檔名稱 (例如：app.exe)。";
     m["gui.compat.msg.already_builtin"]  = L"「%s」已包含在預設相容性例外清單中。";
     m["gui.compat.msg.duplicate"]        = L"「%s」已於使用者例外清單中啟用。";
