@@ -121,9 +121,6 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["chromium_boost.off"]     = L"꺼짐 (기본 균형)";
     m["chromium_boost.hanja"]   = L"한자만 선명하게";
     m["chromium_boost.all"]     = L"모든 문자 진하게 (전역 감마)";
-    m["excel_mode.exclude"]     = L"새옷 렌더링 예외 항목에 지정 (안전함)";
-    m["excel_mode.com_addin"]   = L"엑셀 COM Add-in (실험적, 기본값)";
-    m["excel_mode.v2118"]       = L"v2.11.8 방식의 렌더링 (실험적)";
 
     // Update channels
     m["channel.release"]        = L"안정 버전 (Release)";
@@ -732,9 +729,6 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.msg.theme_err"]      = L"[오류] 알 수 없는 UI 테마 '%s' (사용 가능: auto | system | light | dark)\n";
     m["cli.msg.chromium_boost_ok"]  = L"[saeot] 크로미움 브라우저 글꼴 보강 모드 저장 및 적용 완료: %s (%s)\n";
     m["cli.msg.chromium_boost_err"] = L"[오류] 알 수 없는 크로미움 보강 모드 '%s' (사용 가능: off | hanja | all)\n";
-    m["cli.status.excel_mode"]      = L"  Excel 렌더링:   %s (%s)\n";
-    m["cli.msg.excel_mode_ok"]      = L"[saeot] ● Excel 렌더링 방식 변경: %s (%s)\n";
-    m["cli.msg.excel_mode_err"]     = L"[오류] 알 수 없는 Excel 렌더링 방식 '%s' (사용 가능: exclude | com_addin | v2118)\n";
     m["cli.msg.channel_ok"]         = L"[saeot] 업데이트 채널 저장 완료: %s (%s)\n";
     m["cli.msg.channel_err"]        = L"[오류] 알 수 없는 업데이트 채널 '%s' (사용 가능: release | beta)\n";
     m["cli.msg.update_banner"]      = L"  ★ [업데이트 · %s 채널] 새 버전 %s (%s) 사용 가능 (현재 v%s) — 'saeot_cli upgrade'로 업그레이드\n";
@@ -938,10 +932,6 @@ void PopulateBuiltInKorean(StringMap& m) {
 
     // Explicit Option Footnotes (Instant Apply vs. App/Explorer Restart vs. Re-login/Reboot)
     m["gui.footnote.chromium_boost"]   = L"※ 변경 사항은 크로미움 계열 브라우저(Chrome·Edge 등)를 재시작하면 적용됩니다.";
-    m["gui.lbl.excel_mode"]            = L"Microsoft Excel 렌더링 방식";
-    m["gui.footnote.excel_mode"]       = L"※ 변경 사항은 Excel을 재실행하면 적용됩니다. 호환성 탭에 excel.exe를 수동 등록하면 해당 예외가 우선 적용됩니다.";
-    m["gui.excel_mode.manual_excl_active"]   = L"호환성 탭 예외에 수동 등록됨 (예외 우선 적용 중)";
-    m["gui.excel_mode.manual_excl_inactive"] = L"호환성 탭 예외 목록에 수동 등록됨 (비활성)";
     m["gui.footnote.auto_gdi_scaling"] = L"※ 새로 실행되는 레거시 앱·대화상자부터 즉시 적용됩니다 (이미 열린 앱은 재시작 필요).";
     m["gui.footnote.fontsub.rules"]    = L"※ 후킹된 앱은 즉시 또는 앱 재시작 후 반영됩니다. 레거시 OS 시스템 폰트(FontSubstitutes)가 변경된 경우에만 시스템 재부팅이 필요합니다.";
     m["gui.footnote.fontsub.winui"]    = L"※ 폰트 크기는 즉시 반영됩니다(일부 Windows 셸 UI는 탐색기 재시작 또는 재로그인 필요 · Firefox 탭/타이틀바 크기 지원 · Chrome 탭바는 Chromium 12px 고정 정책). 레거시 OS 대화상자 폰트 교체(FontSubstitutes)는 시스템 재부팅 후 완전히 반영됩니다.";
@@ -1024,7 +1014,6 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.compat.cat.gpu"]              = L"GPU 데몬";
     m["gui.compat.cat.cli"]              = L"CLI · 백그라운드";
     m["gui.compat.cat.saeot"]            = L"새옷 내부";
-    m["gui.compat.cat.native_os"]        = L"공식 Add-in 전용 (외부 주입 제외)";
     m["gui.compat.msg.invalid"]          = L"유효한 실행 파일명(예: app.exe)을 입력하세요.";
     m["gui.compat.msg.already_builtin"]  = L"'%s'은(는) 이미 기본 호환성 예외 목록에 포함되어 있습니다.";
     m["gui.compat.msg.duplicate"]        = L"'%s'은(는) 이미 사용자 예외 목록에 활성화되어 있습니다.";
@@ -1110,9 +1099,6 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["chromium_boost.off"]     = L"Off (Balanced Default)";
     m["chromium_boost.hanja"]   = L"Hanja Only (Sharp Ideographs)";
     m["chromium_boost.all"]     = L"All Characters (Global Gamma)";
-    m["excel_mode.exclude"]     = L"Exclude from saeot Rendering (Safe)";
-    m["excel_mode.com_addin"]   = L"Excel COM Add-in (Experimental, Default)";
-    m["excel_mode.v2118"]       = L"v2.11.8 Style Rendering (Experimental)";
 
     // Update channels
     m["channel.release"]        = L"Release (Stable)";
@@ -1721,9 +1707,6 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.msg.theme_err"]      = L"[Error] Unknown UI theme '%s' (available: auto | system | light | dark)\n";
     m["cli.msg.chromium_boost_ok"]  = L"[saeot] Chromium browser boost mode saved & applied: %s (%s)\n";
     m["cli.msg.chromium_boost_err"] = L"[Error] Unknown Chromium boost mode '%s' (available: off | hanja | all)\n";
-    m["cli.status.excel_mode"]      = L"  Excel Mode:     %s (%s)\n";
-    m["cli.msg.excel_mode_ok"]      = L"[saeot] ● Excel rendering mode changed: %s (%s)\n";
-    m["cli.msg.excel_mode_err"]     = L"[Error] Unknown Excel rendering mode '%s' (available: exclude | com_addin | v2118)\n";
     m["cli.msg.channel_ok"]         = L"[saeot] Update channel saved: %s (%s)\n";
     m["cli.msg.channel_err"]        = L"[Error] Unknown update channel '%s' (available: release | beta)\n";
     m["cli.msg.update_banner"]      = L"  ★ [Update · %s channel] New version %s (%s) available (installed v%s) — run 'saeot_cli upgrade'\n";
@@ -1927,10 +1910,6 @@ void PopulateBuiltInEnglish(StringMap& m) {
 
     // Explicit Option Footnotes (Instant Apply vs. App/Explorer Restart vs. Re-login/Reboot)
     m["gui.footnote.chromium_boost"]   = L"※ Restart Chromium-based browsers (Chrome, Edge, etc.) for changes to take effect.";
-    m["gui.lbl.excel_mode"]            = L"Microsoft Excel Rendering Mode";
-    m["gui.footnote.excel_mode"]       = L"※ Applies on next Excel launch. Manual excel.exe entries in the Compatibility tab take precedence.";
-    m["gui.excel_mode.manual_excl_active"]   = L"Manually excluded in Compatibility tab (override active)";
-    m["gui.excel_mode.manual_excl_inactive"] = L"Listed in Compatibility tab exclusions (disabled)";
     m["gui.footnote.auto_gdi_scaling"] = L"※ Applies immediately to newly launched legacy apps/dialogs (restart already-open apps).";
     m["gui.footnote.fontsub.rules"]    = L"※ Hooked apps update immediately or on app restart. A system reboot is only required when legacy OS FontSubstitutes entries change.";
     m["gui.footnote.fontsub.winui"]    = L"※ Font sizes apply immediately (some Windows shell UI needs Explorer restart or sign-out/in; Firefox tab/titlebar sizing supported; Chrome's CR2023 tab bar fixes 12px). Legacy OS dialog font face changes (FontSubstitutes) require a reboot.";
@@ -2013,7 +1992,6 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.compat.cat.gpu"]              = L"GPU Daemon";
     m["gui.compat.cat.cli"]              = L"CLI · Background";
     m["gui.compat.cat.saeot"]            = L"saeot Internal";
-    m["gui.compat.cat.native_os"]        = L"Official Add-in Only (No Remote Inject)";
     m["gui.compat.msg.invalid"]          = L"Enter a valid executable name (e.g. app.exe).";
     m["gui.compat.msg.already_builtin"]  = L"'%s' is already in the built-in compatibility exclusion list.";
     m["gui.compat.msg.duplicate"]        = L"'%s' is already active in your exclusion list.";

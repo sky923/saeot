@@ -84,7 +84,7 @@ flowchart LR
 
 ### 1) System Installer (Recommended)
 
-Download `saeot-v2.12.0-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
+Download `saeot-v2.12.1-win11-<arch>-setup.exe` (`x64` / `arm64` / `x86`) from [GitHub Releases](https://github.com/sky923/saeot/releases).
 
 > [!NOTE]
 > **Windows 11 Smart App Control (SAC):** When SAC is *On*, unsigned builds are blocked without a *Run anyway* option. Turn SAC *Off* in **Windows Security → App & browser control → Smart App Control settings** (check the on-screen notice on older builds; Defender and SmartScreen stay active). Details: [FAQ.md](FAQ.md#1-1-windows-11-smart-app-control-is-blocking-installation-or-execution--what-should-i-do)

@@ -1235,14 +1235,13 @@ bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
     if (pid <= 4) return false;
     if (IsProcessSuspendedOrUninitialized(pid)) return false;
 
-    // 1. Primary "Golden Window" check (pre-Frame-1, restored from v2.11.8 for non-Excel Office apps):
+    // 1. Primary "Golden Window" check (pre-Frame-1):
     //    Once BOTH dwrite.dll (mapped at its canonical high base) AND an Office runtime core
     //    module (mso.dll / mso20win32client.dll / mso30win32client.dll / mso40uiwin32client.dll)
     //    are loaded, AppVIsvSubsystems*.dll / C2R*.dll / .detourc bootstrap is 100% complete!
-    //    In Word / PowerPoint / Outlook this occurs at ~130-260 ms — 450-700 ms BEFORE OpusApp /
-    //    PPTFrameClass shows and paints Frame #1 — so injecting now renders 100% of the Ribbon
-    //    and Document/Slide Canvas in macOS FreeType from pixel #1!
-    //    (Microsoft Excel itself is Zero-Injection OS Native Pipeline Only in IsMandatoryExcludedProcess.)
+    //    In Excel / Word / PowerPoint this occurs at ~130-260 ms — 450-700 ms BEFORE XLMAIN /
+    //    OpusApp / PPTFrameClass shows and paints Frame #1 — so injecting now renders 100% of
+    //    the Ribbon, Formula Bar, Grid, and Document Canvas in macOS FreeType from pixel #1!
     bool hasDWrite = false;
     bool hasOfficeCore = false;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
@@ -1281,7 +1280,7 @@ bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
         return true;
     }
 
-    // 3. Fallback for headless/Protected View sandboxed children (e.g. "/Embedding")
+    // 3. Fallback for headless/Protected View sandboxed children (e.g. "EXCEL.EXE /Embedding")
     //    that lack an MSO core DLL or visible frame: require dwrite.dll + >= 1000 ms uptime.
     return hasDWrite && (QueryProcessUptimeMs(pid) >= 1000ULL);
 }

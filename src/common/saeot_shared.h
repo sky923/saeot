@@ -72,16 +72,6 @@ enum SaeotChromiumBoostMode : uint32_t {
     kChromiumBoostAll       = 2
 };
 
-// Controls how Microsoft Excel (excel.exe / excelcnv.exe) is rendered:
-//  - ComAddin (0, default): Official per-user Excel COM Add-in (IDTExtensibility2, zero remote injection)
-//  - Exclude  (1): Excluded from saeot rendering (safe stock Excel)
-//  - V2118    (2): v2.11.8 Golden-Window pre-Frame-1 remote injection + NetUI cache flush (experimental)
-enum SaeotExcelRenderMode : uint32_t {
-    kExcelRenderComAddin = 0,
-    kExcelRenderExclude  = 1,
-    kExcelRenderV2118    = 2
-};
-
 // Update delivery channel:
 //  - Release (default): Stable releases published from the master branch only (never pre-releases/beta).
 //  - Beta: Latest revision across both release (stable) and beta (unstable/develop) builds.
@@ -163,8 +153,6 @@ struct SaeotSharedControl {
     wchar_t          macInputBlocker[64];      // Process name pausing macOS input when macInputState == kMacInputStateSuspendedAc
     // Auto-promote DPI-Unaware legacy GDI apps/installers to UNAWARE_GDISCALED (0 = enabled [default], 1 = disabled)
     volatile LONG    disableAutoGdiScaling;
-    // Microsoft Excel rendering strategy (SaeotExcelRenderMode: 0=ComAddin [default], 1=Exclude, 2=V2118)
-    volatile LONG    excelRenderMode;
 };
 #pragma pack(pop)
 
@@ -175,7 +163,6 @@ static_assert(offsetof(SaeotSharedControl, enableTraceLog) == 752, "SaeotSharedC
 static_assert(offsetof(SaeotSharedControl, chromiumBoostMode) == 756, "SaeotSharedControl chromiumBoostMode occupies former padding slot safely");
 static_assert(offsetof(SaeotSharedControl, macInputState) == 760, "SaeotSharedControl macInputState offset must match across x86/x64/arm64");
 static_assert(offsetof(SaeotSharedControl, disableAutoGdiScaling) == 896, "SaeotSharedControl disableAutoGdiScaling offset must match across x86/x64/arm64");
-static_assert(offsetof(SaeotSharedControl, excelRenderMode) == 900, "SaeotSharedControl excelRenderMode occupies former padding slot safely");
 static_assert(sizeof(SaeotSharedControl) == 904, "SaeotSharedControl total ABI size must match across x86, x64, and arm64");
 
 // Unified macOS-calibrated DirectWrite / Chromium Skia contrast & ClearType level formulas.
@@ -490,21 +477,6 @@ public:
     inline void SetAutoGdiScalingEnabled(bool enable) noexcept {
         if (!m_view || m_readOnly) return;
         InterlockedExchange(&m_view->disableAutoGdiScaling, enable ? 0 : 1);
-        InterlockedIncrement(&m_view->generation);
-    }
-
-    inline SaeotExcelRenderMode GetExcelRenderMode() const noexcept {
-        if (!m_view) return kExcelRenderComAddin;
-        LONG raw = m_view->excelRenderMode;
-        if (raw == static_cast<LONG>(kExcelRenderExclude)) return kExcelRenderExclude;
-        if (raw == static_cast<LONG>(kExcelRenderV2118))   return kExcelRenderV2118;
-        return kExcelRenderComAddin;
-    }
-
-    inline void SetExcelRenderMode(SaeotExcelRenderMode mode) noexcept {
-        if (!m_view || m_readOnly) return;
-        LONG val = (mode <= kExcelRenderV2118) ? static_cast<LONG>(mode) : static_cast<LONG>(kExcelRenderComAddin);
-        InterlockedExchange(&m_view->excelRenderMode, val);
         InterlockedIncrement(&m_view->generation);
     }
 

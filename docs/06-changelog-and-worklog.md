@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.12.0` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.12.1` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.12.1** | **Excel 전용 옵션 · COM Add-in 구현 전면 제거 및 Excel 포함 전 Office 제품군 `v2.11.8` 방식 회귀** — '렌더링' 탭 Excel 렌더링 방식 콤보박스·수동 예외 상태 배지·CLI `excel-mode`·`SaeotExcelRenderMode`·훅 DLL 내장 COM Add-in(`DllGetClassObject`/`IDTExtensibility2`)을 전부 제거하고 Excel을 포함한 모든 Office 제품군을 `v2.11.8` 골든 윈도우(25ms 사전 주입 + `WM_THEMECHANGED`/`WM_SYSCOLORCHANGE` 캐시 플러시) 방식으로 복귀. `v2.11.11`~`v2.12.0` 업그레이드 PC의 구 `Saeot.ExcelFontAddin` HKCU 레지스트리 잔여 키는 자동 정리(197/197 PASS) | [129. v2.12.1 ↓](#v2-12-1) |
 | **v2.12.0** | **'렌더링' 탭 Microsoft Excel 전용 렌더링 방식 선택 옵션(3개 모드) 및 수동 예외 상태 배지 추가** — ① `새옷 렌더링 예외 항목에 지정 (안전함)`(`exclude`: 무주입·무간섭·기실행 Excel 즉시 네이티브 복귀), ② `엑셀 COM Add-in (실험적, 기본값)`(`com_addin`: 외부 주입 0건·공식 `IDTExtensibility2` 메인 UI 스레드 부착), ③ `v2.11.8 방식의 렌더링 (실험적)`(`v2118`: 25ms 골든 윈도우 사전 주입 + `XLMAIN` `WM_THEMECHANGED`/`WM_SYSCOLORCHANGE` 캐시 플러시) 선택 콤보박스를 5개 언어·CLI(`excel-mode`)·공유 메모리(`SaeotSharedControl` 904B ABI 불변)로 완결 구현, 호환성 탭에 `excel.exe`가 수동 등록된 경우 콤보박스 우측에 활성(예외 우선 적용 중)/비활성 상태 배지를 실시간 표기(198/198 PASS) | [128. v2.12.0 ↓](#v2-12-0) |
 | **v2.11.11** | **Microsoft Excel 공식 네이티브 COM Add-in(`IDTExtensibility2`) 전환 — 외부 원격 주입 0건 + 첫 픽셀부터 100% macOS FreeType 렌더링** — 비후킹 Excel이 DirectWrite(`Avalon.Graphics`) 대신 GDI(`ExtTextOutW`)로 UI·시트 대부분을 그려 OS 보정만으로 macOS 렌더링이 적용되지 않던 한계를 근본 해결. `saeot_hook64.dll`·`saeot_hook32.dll` 자체에 `ole32.dll` 0임포트·PE `.tls` `0 [0]` 경량 COM 서버(`DllGetClassObject`/`DllCanUnloadNow`/`IDTExtensibility2`)를 내장하고 HKCU 자동 등록/해제(`Saeot.ExcelFontAddin`)를 연동해, 외부 `CreateRemoteThread`·초기 APC 없이 Excel 스스로 App-V·`MsoSplash` 완료 직후·`XLMAIN` 첫 프레임 표시 전 메인 UI 스레드에서 FreeType을 부착·리본 폭 재측정하도록 구현(보안 경고 0건·크래시 0건·잘림/부분 갱신 0건, Excel 외 Office는 `v2.11.8` 유지, 198/198 PASS) | [127. v2.11.11 ↓](#v2-11-11) |
 | **v2.11.10** | **Microsoft Excel Zero-Injection(OS 네이티브 보정 전용) 전환 & 나머지 Office 제품군 `v2.11.8` 복원** — ① `excel.exe`·`excelcnv.exe`를 기본 필수 제외 및 신규 `OS 네이티브 보정 전용 (무주입)` 카테고리(5개 언어)로 분리해 DLL 주입·추가 창 메시지 0건으로 크래시·안전모드·부분 렌더링을 원천 차단하고 Windows `Avalon.Graphics` DirectWrite 감마/대비·그레이스케일 및 HKCU EBDT 제거 섀도우 폰트로만 깔끔하게 렌더링, ② Word·PowerPoint·Outlook·OneNote 등 Excel 외 Office 제품군은 `v2.11.8`의 `dwrite.dll`+`mso*.dll` 25ms 골든 윈도우 사전 주입(첫 프레임 전 부착) 및 `WM_THEMECHANGED`+`WM_SYSCOLORCHANGE` 캐시 플러시로 복원(197/197 PASS) | [126. v2.11.10 ↓](#v2-11-10) |
@@ -2510,3 +2511,12 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 |---|---|---|
 | **Excel 3모드 설정(`SaeotExcelRenderMode`) · 공유 메모리 ABI · CLI 통합** | `SaeotSharedControl`의 기존 4바이트 패딩 슬롯(오프셋 `900`, 총 크기 `904`바이트 불변)에 `excelRenderMode`를 추가하고 `[Rendering] ExcelRenderMode=exclude\|com_addin\|v2118` 영속화 및 CLI `excel-mode`·`status`·`reset`을 연동. ① `exclude`(안전함): 원격 주입·COM Add-in·`XLMAIN` 캐시 플러시 전면 차단 및 기실행 Excel 즉시 네이티브 패스스루, ② `com_addin`(실험적·기본값): 원격 주입 0건·HKCU 공식 `IDTExtensibility2` COM Add-in 자동 등록/부착, ③ `v2118`(실험적): COM Add-in 자동 해제 후 `v2.11.8` 25ms 골든 윈도우 사전 주입 + `XLMAIN` `WM_THEMECHANGED`/`WM_SYSCOLORCHANGE` 캐시 플러시 적용 | `src/common/saeot_shared.h`, `src/common/saeot_config.h/.cpp`, `src/common/saeot_safety.cpp`, `src/service/injector.cpp`, `src/service/main.cpp`, `src/hook/dllmain.cpp`, `src/hook/hook_state.cpp`, `src/cli/main.cpp` |
 | **'렌더링' 탭 콤보박스 UI · 호환성 탭 수동 예외 상태 배지** | `렌더링` 서브탭의 엔진 설정 카드에 `Microsoft Excel 렌더링 방식` 콤보박스(`ComboExcelRenderMode`, 5개 언어)를 배치하고, 호환성 탭의 사용자 예외 목록에 `excel.exe`가 수동 등록되어 있을 경우 콤보박스 바로 옆에 실시간 상태 배지(`BadgeExcelManualExcl` — 활성 시 Amber 경고 `호환성 탭 예외에 수동 등록됨 (예외 우선 적용 중)`, 비활성 시 Slate 안내 `호환성 탭 예외 목록에 수동 등록됨 (비활성)`)를 표시하도록 구현. Test 21(3모드 INI 왕복·XAML 컨트롤·`XLMAIN` 정책 검증) 통과(198/198 PASS) | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h/.cpp`, `src/ui/TrayBackend.h/.cpp`, `src/common/saeot_i18n*.cpp`, `tests/saeot_tests.cpp` |
+
+---
+
+<a id="v2-12-1"></a>
+## 129. v2.12.1 — Excel 전용 렌더링 옵션 및 COM Add-in 전면 제거 · `v2.11.8` 방식 회귀
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **'렌더링' 탭 Excel 옵션 · CLI · COM Add-in 전면 제거 및 `v2.11.8` 회귀** | `v2.11.9`~`v2.12.0`에서 도입한 '렌더링' 탭 Excel 렌더링 방식 콤보박스·수동 예외 상태 배지·CLI `excel-mode`·`SaeotExcelRenderMode`·훅 DLL 내장 COM Add-in(`DllGetClassObject`/`DllCanUnloadNow`/`IDTExtensibility2`) 구현을 모두 제거하고, Excel(`EXCEL.EXE`)을 포함한 전 Office 제품군을 `v2.11.8` 골든 윈도우(25ms 사전 주입 + `WM_THEMECHANGED`/`WM_SYSCOLORCHANGE` 캐시 플러시) 방식으로 회귀. 기존 `v2.11.11`~`v2.12.0` 설치 PC 업그레이드 시 잔류할 수 있는 구 `Saeot.ExcelFontAddin` HKCU 레지스트리 키는 `CleanupLegacyExcelComAddinKeys()` 및 `restore-native.ps1`에서 자동 정리(197/197 PASS, PE `.tls` `0 [0]`) | `src/hook/dllmain.cpp`, `src/hook/hook_state.cpp`, `src/service/injector.cpp`, `src/service/main.cpp`, `src/common/saeot_shared.h`, `src/common/saeot_config.h/.cpp`, `src/common/saeot_process_probe.cpp`, `src/common/saeot_safety.h/.cpp`, `src/common/saeot_i18n*.cpp`, `src/ui/MainWindow.xaml*`, `src/ui/TrayBackend.h/.cpp`, `src/cli/main.cpp`, `tests/saeot_tests.cpp` |
