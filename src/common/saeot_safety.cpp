@@ -1843,8 +1843,46 @@ SaeotInstallStatus QuerySaeotInstallStatus(DWORD servicePid) {
     return st;
 }
 
+static bool IsOfficeMainFrameWindowClassForRefresh(const wchar_t* cls) noexcept {
+    if (!cls || !cls[0]) return false;
+    static const wchar_t* kOfficeFrames[] = {
+        L"XLMAIN",
+        L"OpusApp",
+        L"PPTFrameClass",
+        L"rctrl_renwnd32",
+        L"Framework::CFrame",
+        L"OMain",
+        L"MSWinPub",
+        L"VISIOA",
+        L"JWinProjMainClass"
+    };
+    for (const wchar_t* f : kOfficeFrames) {
+        if (_wcsicmp(cls, f) == 0) return true;
+    }
+    return false;
+}
+
+static BOOL CALLBACK FlushOfficeChildWindowProc(HWND child, LPARAM) {
+    if (IsWindowVisible(child)) {
+        PostMessageW(child, WM_THEMECHANGED, 0, 0);
+        PostMessageW(child, WM_SYSCOLORCHANGE, 0, 0);
+    }
+    return TRUE;
+}
+
 static BOOL CALLBACK InvalidateTopWindowProc(HWND hwnd, LPARAM) {
     if (IsWindowVisible(hwnd)) {
+        // Office apps (Excel/Word/PowerPoint/Outlook) ignore plain WM_SETTINGCHANGE/RedrawWindow
+        // on cached NetUI Ribbon & Grid offscreen bitmaps; posting WM_THEMECHANGED + WM_SYSCOLORCHANGE
+        // forces an immediate full-window repaint on live toggle / preset / font-sub changes!
+        wchar_t cls[64]{};
+        if (GetClassNameW(hwnd, cls, _countof(cls)) > 0 && IsOfficeMainFrameWindowClassForRefresh(cls)) {
+            PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
+            PostMessageW(hwnd, WM_SYSCOLORCHANGE, 0, 0);
+            EnumChildWindows(hwnd, FlushOfficeChildWindowProc, 0);
+            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+            return TRUE;
+        }
         // Async invalidation (NO RDW_UPDATENOW!) prevents multi-second desktop stalls on toggle/preset change
         RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME);
     }

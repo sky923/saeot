@@ -14333,6 +14333,83 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
         CHECK(dwriteStressOk,
               "Hooked DWriteCreateFactory(SHARED+ISOLATED) under active font substitution executes with zero recursion or fault");
     }
+
+    // 8. Verify Office Click-to-Run post-attach & live-toggle full cache refresh (WM_THEMECHANGED + WM_SYSCOLORCHANGE)
+    {
+        HINSTANCE hInst = GetModuleHandleW(nullptr);
+        struct RefreshTrack {
+            int themeCount = 0;
+            int sysColCount = 0;
+            int childThemeCount = 0;
+            int childSysColCount = 0;
+        } track{};
+
+        auto topProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
+            auto* t = reinterpret_cast<RefreshTrack*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            if (t) {
+                if (msg == WM_THEMECHANGED)   ++t->themeCount;
+                if (msg == WM_SYSCOLORCHANGE) ++t->sysColCount;
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        };
+        auto childProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
+            auto* t = reinterpret_cast<RefreshTrack*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            if (t) {
+                if (msg == WM_THEMECHANGED)   ++t->childThemeCount;
+                if (msg == WM_SYSCOLORCHANGE) ++t->childSysColCount;
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        };
+
+        WNDCLASSW wcTop{};
+        wcTop.lpfnWndProc = topProc;
+        wcTop.hInstance = hInst;
+        wcTop.lpszClassName = L"XLMAIN";
+        ATOM aTop = RegisterClassW(&wcTop);
+
+        WNDCLASSW wcChild{};
+        wcChild.lpfnWndProc = childProc;
+        wcChild.hInstance = hInst;
+        wcChild.lpszClassName = L"SaeotTestOfficeChild";
+        ATOM aChild = RegisterClassW(&wcChild);
+
+        HWND hTop = CreateWindowExW(WS_EX_NOACTIVATE, L"XLMAIN", L"Book1 - Excel",
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE, -2000, -2000, 400, 300, nullptr, nullptr, hInst, nullptr);
+        HWND hChild = hTop ? CreateWindowExW(0, L"SaeotTestOfficeChild", L"NetUI",
+            WS_CHILD | WS_VISIBLE, 0, 0, 300, 100, hTop, nullptr, hInst, nullptr) : nullptr;
+        if (hTop)   SetWindowLongPtrW(hTop,   GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&track));
+        if (hChild) SetWindowLongPtrW(hChild, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&track));
+
+        // Pump initial creation messages, then wait past broadcast coalesce window and trigger refresh
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        Sleep(400);
+        BroadcastSystemFontRefresh();
+        const ULONGLONG tEnd = GetTickCount64() + 300ULL;
+        while (GetTickCount64() < tEnd) {
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (track.themeCount > 0 && track.sysColCount > 0 &&
+                track.childThemeCount > 0 && track.childSysColCount > 0) {
+                break;
+            }
+            Sleep(10);
+        }
+
+        if (hChild) DestroyWindow(hChild);
+        if (hTop)   DestroyWindow(hTop);
+        if (aChild) UnregisterClassW(L"SaeotTestOfficeChild", hInst);
+        if (aTop)   UnregisterClassW(L"XLMAIN", hInst);
+
+        CHECK(track.themeCount > 0 && track.sysColCount > 0 &&
+              track.childThemeCount > 0 && track.childSysColCount > 0,
+              "BroadcastSystemFontRefresh dispatches WM_THEMECHANGED + WM_SYSCOLORCHANGE to Office frames & visible children");
+    }
 }
 
 int main(int argc, char** argv) {
