@@ -1523,6 +1523,8 @@ bool NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(
     ApplyDesktopFontSmoothingAtomically(p.enableFontSmoothing, p.fontSmoothingType, p.gammaLevel, p.fontSmoothingOrientation);
     // Activate built-in "Saeot Symbols" font (Apple Logo, Apple Keyboard, Nintendo Buttons, Linux Tux)
     ActivateSaeotSymbolsFont();
+    // Register official per-user Excel COM Add-in (zero remote injection; honors excel.exe user exclusion)
+    SyncExcelComAddinRegistration(/*enable=*/true);
     return true;
 }
 
@@ -1638,7 +1640,163 @@ bool NativeRegistryGuard::RestoreNativeWindowsSettings() {
     }
     // Cleanly remove "Saeot Symbols" registration & FontLink entries when saeot is deactivated/restored
     DeactivateSaeotSymbolsFont();
+    // Cleanly unregister per-user Excel COM Add-in so stock Excel loads zero saeot modules when disabled
+    SyncExcelComAddinRegistration(/*enable=*/false);
     return true;
+}
+
+static constexpr const wchar_t* kDefaultExcelAddinProgId = L"Saeot.ExcelFontAddin";
+static constexpr const wchar_t* kDefaultExcelAddinClsid  = L"{8E4A9D3F-6B2C-4F18-9A7D-3C5E1B82F401}";
+
+static void DeleteHkcuTreeBothViews(const std::wstring& subKey) noexcept {
+    const REGSAM views[2] = { KEY_WOW64_64KEY, KEY_WOW64_32KEY };
+    for (REGSAM view : views) {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, subKey.c_str(), 0, DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE | view, &hKey) == ERROR_SUCCESS) {
+            RegDeleteTreeW(hKey, nullptr);
+            RegCloseKey(hKey);
+        }
+        RegDeleteKeyExW(HKEY_CURRENT_USER, subKey.c_str(), view, 0);
+    }
+}
+
+static bool WriteExcelAddinView(
+    REGSAM wowView,
+    const std::wstring& progId,
+    const std::wstring& clsid,
+    const std::wstring& dllPath) noexcept
+{
+    auto writeStr = [](HKEY h, const wchar_t* name, const std::wstring& val) -> bool {
+        const DWORD bytes = static_cast<DWORD>((val.size() + 1u) * sizeof(wchar_t));
+        return RegSetValueExW(h, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(val.c_str()), bytes) == ERROR_SUCCESS;
+    };
+
+    bool ok = true;
+    HKEY hProg = nullptr;
+    const std::wstring progClsidPath = L"Software\\Classes\\" + progId + L"\\CLSID";
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, progClsidPath.c_str(), 0, nullptr, 0, KEY_WRITE | wowView, nullptr, &hProg, nullptr) == ERROR_SUCCESS) {
+        ok &= writeStr(hProg, nullptr, clsid);
+        RegCloseKey(hProg);
+    } else {
+        ok = false;
+    }
+
+    HKEY hInproc = nullptr;
+    const std::wstring inprocPath = L"Software\\Classes\\CLSID\\" + clsid + L"\\InprocServer32";
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, inprocPath.c_str(), 0, nullptr, 0, KEY_WRITE | wowView, nullptr, &hInproc, nullptr) == ERROR_SUCCESS) {
+        ok &= writeStr(hInproc, nullptr, dllPath);
+        ok &= writeStr(hInproc, L"ThreadingModel", L"Apartment");
+        RegCloseKey(hInproc);
+    } else {
+        ok = false;
+    }
+
+    HKEY hAddin = nullptr;
+    const std::wstring addinPath = L"Software\\Microsoft\\Office\\Excel\\Addins\\" + progId;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, addinPath.c_str(), 0, nullptr, 0, KEY_WRITE | wowView, nullptr, &hAddin, nullptr) == ERROR_SUCCESS) {
+        ok &= writeStr(hAddin, L"FriendlyName", L"saeot (macOS Font Renderer)");
+        ok &= writeStr(hAddin, L"Description", L"Official in-process FreeType font rendering bridge for Microsoft Excel");
+        const DWORD loadBehavior = 3u; // Load at startup
+        ok &= (RegSetValueExW(hAddin, L"LoadBehavior", 0, REG_DWORD,
+            reinterpret_cast<const BYTE*>(&loadBehavior), sizeof(loadBehavior)) == ERROR_SUCCESS);
+        RegCloseKey(hAddin);
+    } else {
+        ok = false;
+    }
+    return ok;
+}
+
+bool NativeRegistryGuard::SyncExcelComAddinRegistration(
+    bool enable,
+    const std::wstring& installDir,
+    const wchar_t* progIdOverride,
+    const wchar_t* clsidOverride)
+{
+    const bool isTestOverride = (progIdOverride != nullptr && progIdOverride[0] != L'\0') ||
+                                (clsidOverride  != nullptr && clsidOverride[0]  != L'\0');
+    if (!isTestOverride) {
+        // Never touch the live user's real Excel Add-in registry keys from automated test runs!
+        const std::wstring selfProc = GetCurrentProcessNameLower();
+        if (selfProc == L"saeot_tests.exe") {
+            return true;
+        }
+    }
+
+    const std::wstring progId = (progIdOverride && progIdOverride[0]) ? std::wstring(progIdOverride) : std::wstring(kDefaultExcelAddinProgId);
+    const std::wstring clsid  = (clsidOverride  && clsidOverride[0])  ? std::wstring(clsidOverride)  : std::wstring(kDefaultExcelAddinClsid);
+
+    // If user explicitly added excel.exe to their personal [ExcludeProcesses] list as enabled,
+    // automatically unregister the official Excel COM Add-in so Excel stays 100% untouched.
+    if (enable && !isTestOverride) {
+        SaeotConfig tmpCfg{};
+        std::vector<std::wstring> activeExcl;
+        if (LoadConfigFromIni(GetDefaultConfigPath(), tmpCfg, &activeExcl, nullptr)) {
+            for (const auto& ex : activeExcl) {
+                if (ex == L"excel.exe") {
+                    enable = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (!enable) {
+        DeleteHkcuTreeBothViews(L"Software\\Microsoft\\Office\\Excel\\Addins\\" + progId);
+        DeleteHkcuTreeBothViews(L"Software\\Classes\\CLSID\\" + clsid);
+        DeleteHkcuTreeBothViews(L"Software\\Classes\\" + progId);
+        return true;
+    }
+
+    std::wstring dir = installDir.empty() ? GetExecutableDirectory() : installDir;
+    while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) {
+        dir.pop_back();
+    }
+    if (dir.empty()) {
+        return false;
+    }
+
+    auto exists = [](const std::wstring& p) -> bool {
+        const DWORD attr = GetFileAttributesW(p.c_str());
+        return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
+    };
+
+#if defined(_M_ARM64) || defined(__aarch64__)
+    const std::wstring hook64 = dir + L"\\saeot_hookarm64.dll";
+#else
+    const std::wstring hook64 = dir + L"\\saeot_hook64.dll";
+#endif
+    const std::wstring hook32 = dir + L"\\saeot_hook32.dll";
+    const bool has64 = exists(hook64);
+    const bool has32 = exists(hook32);
+    if (!has64 && !has32) {
+        return false;
+    }
+
+    bool ok = false;
+    if (has64) {
+        ok |= WriteExcelAddinView(KEY_WOW64_64KEY, progId, clsid, hook64);
+    }
+    if (has32) {
+        ok |= WriteExcelAddinView(KEY_WOW64_32KEY, progId, clsid, hook32);
+    }
+    return ok;
+}
+
+bool NativeRegistryGuard::IsExcelComAddinRegistered(const wchar_t* progIdOverride) {
+    const std::wstring progId = (progIdOverride && progIdOverride[0]) ? std::wstring(progIdOverride) : std::wstring(kDefaultExcelAddinProgId);
+    const std::wstring addinPath = L"Software\\Microsoft\\Office\\Excel\\Addins\\" + progId;
+    const REGSAM views[2] = { KEY_WOW64_64KEY, KEY_WOW64_32KEY };
+    for (REGSAM view : views) {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, addinPath.c_str(), 0, KEY_READ | view, &hKey) == ERROR_SUCCESS) {
+            DWORD lb = 0, type = 0, sz = sizeof(lb);
+            const bool valid = (RegQueryValueExW(hKey, L"LoadBehavior", nullptr, &type,
+                reinterpret_cast<LPBYTE>(&lb), &sz) == ERROR_SUCCESS && type == REG_DWORD && (lb & 2u) != 0);
+            RegCloseKey(hKey);
+            if (valid) return true;
+        }
+    }
+    return false;
 }
 
 bool GrantAppContainerReadExecuteAcl(const std::wstring& filePath) {

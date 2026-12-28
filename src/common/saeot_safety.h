@@ -200,6 +200,17 @@ public:
 
     // Restores the exact backed-up Windows native ClearType, Avalon.Graphics, WindowMetrics & FontSubstitutes settings cleanly.
     static bool RestoreNativeWindowsSettings();
+
+    // Registers or unregisters the official HKCU per-user Microsoft Excel COM Add-in
+    // (Saeot.ExcelFontAddin -> saeot_hook64.dll / saeot_hook32.dll) so Excel loads FreeType
+    // synchronously on its own UI thread before XLMAIN Frame #1 with zero remote injection.
+    // progIdOverride/clsidOverride allow isolated test runs without touching the user's real Excel keys.
+    static bool SyncExcelComAddinRegistration(
+        bool enable,
+        const std::wstring& installDir = L"",
+        const wchar_t* progIdOverride = nullptr,
+        const wchar_t* clsidOverride = nullptr);
+    static bool IsExcelComAddinRegistered(const wchar_t* progIdOverride = nullptr);
 };
 
 // Returns true if the current process is running with elevated Administrator privileges.

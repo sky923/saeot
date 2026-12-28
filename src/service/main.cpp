@@ -159,6 +159,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     // Safety Check 1: Safe Mode Auto-Disable
     if (IsWindowsSafeMode()) {
         DeactivateSaeotSymbolsFont();
+        NativeRegistryGuard::SyncExcelComAddinRegistration(false);
         LogMessage(L"Service", L"Windows Safe Mode detected. Saeot will remain completely inactive.");
         return 0;
     }
@@ -212,6 +213,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     if (!healthy || bypassKeyHeld || !genSettings.enabled) {
         shared.SetEnabled(false);
         DeactivateSaeotSymbolsFont();
+        NativeRegistryGuard::SyncExcelComAddinRegistration(false);
         LogMessage(L"Service", L"Starting in %s (healthy=%d, bootBypassKey=%d, savedEnabled=%d).",
             (!healthy || bypassKeyHeld) ? L"SAFE BYPASS MODE" : L"PAUSED MODE (saved user preference)",
             healthy ? 1 : 0, bypassKeyHeld ? 1 : 0, genSettings.enabled ? 1 : 0);
@@ -222,6 +224,9 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(cfg, shared.GetChromiumBoostMode());
         } else {
             ActivateSaeotSymbolsFont();
+            if (interactiveDesktopMode) {
+                NativeRegistryGuard::SyncExcelComAddinRegistration(true);
+            }
         }
         LogMessage(L"Service", L"saeot activated (%s, elevated=%d, globalIPC=%d).",
             RenderModeToName(static_cast<SaeotRenderMode>(cfg.renderMode)).c_str(),
@@ -461,6 +466,9 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
                 NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(shared.Get()->config, shared.GetChromiumBoostMode());
             } else {
                 ActivateSaeotSymbolsFont();
+                if (interactiveDesktopMode) {
+                    NativeRegistryGuard::SyncExcelComAddinRegistration(true);
+                }
             }
             if (interactiveDesktopMode) {
                 NativeRegistryGuard::ApplyLegacySystemFontSubstitutionFromDisk(true);
@@ -493,6 +501,9 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
                 NativeRegistryGuard::ApplyLegacySystemFontSubstitutionFromDisk(true);
             }
             if (exclusionsChanged) {
+                if (interactiveDesktopMode) {
+                    NativeRegistryGuard::SyncExcelComAddinRegistration(true);
+                }
                 svc::ScanAndInjectDesktopProcesses(
                     g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
                 InterlockedExchange(&shared.Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());

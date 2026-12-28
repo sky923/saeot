@@ -1875,6 +1875,7 @@ bool ActionSaveUserExclusions(const std::vector<UserExclusionEntry>& entries) {
         InterlockedIncrement(&g_be.shared.Get()->generation);
     }
     SignalConfigSyncEvent();
+    NativeRegistryGuard::SyncExcelComAddinRegistration(g_be.generalSettings.enabled);
     BroadcastSystemFontRefresh();
 
     if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
