@@ -946,7 +946,7 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.compat.cat.gpu"]              = L"GPU デーモン";
     m["gui.compat.cat.cli"]              = L"CLI · バックグラウンド";
     m["gui.compat.cat.saeot"]            = L"saeot 内部";
-    m["gui.compat.cat.native_os"]        = L"OSネイティブ補正専用（非注入）";
+    m["gui.compat.cat.native_os"]        = L"公式アドイン専用（外部注入なし）";
     m["gui.compat.msg.invalid"]          = L"有効な実行ファイル名 (例: app.exe) を入力してください。";
     m["gui.compat.msg.already_builtin"]  = L"'%s' はすでに標準の互換性例外リストに含まれています。";
     m["gui.compat.msg.duplicate"]        = L"'%s' はすでにユーザー例外リストで有効です。";

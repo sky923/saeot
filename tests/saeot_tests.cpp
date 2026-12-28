@@ -14448,6 +14448,76 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
               track.excelThemeCount == 0 && track.excelSysColCount == 0,
               "BroadcastSystemFontRefresh flushes non-Excel Office (OpusApp) while keeping Excel (XLMAIN) Zero-Injection untouched");
     }
+
+    // 9. Official Microsoft Excel COM Add-in (IDTExtensibility2) server exports & HKCU registration round-trip
+    {
+        const std::wstring hookDll = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(hookDll.c_str());
+        using FnGetClassObj = HRESULT(STDAPICALLTYPE*)(REFCLSID, REFIID, LPVOID*);
+        using FnCanUnload   = HRESULT(STDAPICALLTYPE*)();
+        auto pGetClassObj = hHook ? reinterpret_cast<FnGetClassObj>(GetProcAddress(hHook, "DllGetClassObject")) : nullptr;
+        auto pCanUnload   = hHook ? reinterpret_cast<FnCanUnload>(GetProcAddress(hHook, "DllCanUnloadNow")) : nullptr;
+
+        static constexpr GUID kClsidExcel =
+            { 0x8E4A9D3F, 0x6B2C, 0x4F18, { 0x9A, 0x7D, 0x3C, 0x5E, 0x1B, 0x82, 0xF4, 0x01 } };
+        static constexpr GUID kClsidBogus =
+            { 0x11111111, 0x2222, 0x3333, { 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB } };
+        static constexpr GUID kIidFactory =
+            { 0x00000001, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+        static constexpr GUID kIidDte2 =
+            { 0xB65AD801, 0xABAF, 0x11D0, { 0xBB, 0x8B, 0x00, 0xA0, 0xC9, 0x0F, 0x27, 0x44 } };
+
+        struct TestDte2 : public IDispatch {
+            virtual HRESULT STDMETHODCALLTYPE OnConnection(IDispatch*, int, IDispatch*, SAFEARRAY**) = 0;
+            virtual HRESULT STDMETHODCALLTYPE OnDisconnection(int, SAFEARRAY**) = 0;
+            virtual HRESULT STDMETHODCALLTYPE OnAddInsUpdate(SAFEARRAY**) = 0;
+            virtual HRESULT STDMETHODCALLTYPE OnStartupComplete(SAFEARRAY**) = 0;
+            virtual HRESULT STDMETHODCALLTYPE OnBeginShutdown(SAFEARRAY**) = 0;
+        };
+
+        bool comServerOk = false;
+        if (pGetClassObj && pCanUnload) {
+            void* bogus = nullptr;
+            const bool bogusRejected = (pGetClassObj(kClsidBogus, kIidFactory, &bogus) == CLASS_E_CLASSNOTAVAILABLE);
+            IClassFactory* factory = nullptr;
+            if (bogusRejected && SUCCEEDED(pGetClassObj(kClsidExcel, kIidFactory, reinterpret_cast<void**>(&factory))) && factory) {
+                TestDte2* addin = nullptr;
+                if (SUCCEEDED(factory->CreateInstance(nullptr, kIidDte2, reinterpret_cast<void**>(&addin))) && addin) {
+                    const bool busyWhileHeld = (pCanUnload() == S_FALSE);
+                    const bool lifecycleOk =
+                        SUCCEEDED(addin->OnConnection(nullptr, 1, nullptr, nullptr)) &&
+                        SUCCEEDED(addin->OnAddInsUpdate(nullptr)) &&
+                        SUCCEEDED(addin->OnStartupComplete(nullptr)) &&
+                        SUCCEEDED(addin->OnBeginShutdown(nullptr)) &&
+                        SUCCEEDED(addin->OnDisconnection(0, nullptr));
+                    addin->Release();
+                    factory->Release();
+                    comServerOk = busyWhileHeld && lifecycleOk && (pCanUnload() == S_OK);
+                } else {
+                    factory->Release();
+                }
+            }
+        }
+        if (hHook) FreeLibrary(hHook);
+
+        const wchar_t* kTestProgId = L"Saeot.UnitTestExcelAddin";
+        const wchar_t* kTestClsid  = L"{8E4A9D3F-6B2C-4F18-9A7D-3C5E1B82F4FF}";
+        NativeRegistryGuard::SyncExcelComAddinRegistration(false, L"", kTestProgId, kTestClsid);
+        const bool regOk   = NativeRegistryGuard::SyncExcelComAddinRegistration(true, GetExecutableDirectory(), kTestProgId, kTestClsid) &&
+                             NativeRegistryGuard::IsExcelComAddinRegistered(kTestProgId);
+        const bool unregOk = NativeRegistryGuard::SyncExcelComAddinRegistration(false, L"", kTestProgId, kTestClsid) &&
+                             !NativeRegistryGuard::IsExcelComAddinRegistered(kTestProgId);
+
+        CHECK(comServerOk && regOk && unregOk,
+              "Excel official COM Add-in (DllGetClassObject/IDTExtensibility2) & HKCU registration round-trip succeed cleanly");
+    }
 }
 
 int main(int argc, char** argv) {

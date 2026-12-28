@@ -11,7 +11,9 @@
 #include "../common/saeot_process_probe.h"
 
 #include "saeot_hook_api.h"
+#include <oaidl.h>
 #include <atomic>
+#include <cstring>
 #include <mutex>
 #include <vector>
 
@@ -377,7 +379,7 @@ static void RefreshCurrentProcessFontCachesIfNeeded() {
     }
 }
 
-static bool InitializeAllHooksInternal(bool standaloneMode) {
+static bool InitializeAllHooksInternal(bool standaloneMode, bool fromOfficialExcelAddin = false) {
     auto& state = GetHookState();
     if (state.initialized.exchange(true)) {
         return true;
@@ -408,10 +410,12 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     }
 
     // Safety Check 2: Never hook mandatory excluded processes (unless explicitly called in standalone test mode,
-    // or saeot_tray.exe explicitly opting into self-rendering via General.ApplyToTray)
+    // saeot_tray.exe opting into self-rendering via General.ApplyToTray, OR Microsoft Excel loading us cleanly
+    // through its official in-process COM Add-in IDTExtensibility2 on its own UI thread!).
     std::vector<std::wstring> userExclusions;
     std::wstring procName = GetCurrentProcessNameLower();
     const bool isSelfTray = (procName == L"saeot_tray.exe");
+    const bool isOfficialExcelAddinHost = fromOfficialExcelAddin && (procName == L"excel.exe");
     SaeotConfig diskCfg{};
     SaeotGeneralSettings diskGeneral{};
     if (!standaloneMode) {
@@ -427,7 +431,17 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
             std::wstring selfExePath = (exeLen > 0 && exeLen < _countof(selfExeBuf))
                 ? std::wstring(selfExeBuf, exeLen) : std::wstring{};
             const wchar_t* selfCmd = GetCommandLineW();
-            if (IsProcessExcluded(procName, userExclusions) ||
+            bool userExcluded = false;
+            for (const auto& ex : userExclusions) {
+                if (procName == ex) {
+                    userExcluded = true;
+                    break;
+                }
+            }
+            const bool blockedByExclusion = isOfficialExcelAddinHost
+                ? userExcluded
+                : (userExcluded || IsMandatoryExcludedProcess(procName));
+            if (blockedByExclusion ||
                 IsAntiCheatProtectedImagePath(selfExePath) ||
                 (selfCmd && IsNonRenderingChromiumSubprocessCommandLine(selfCmd))) {
                 state.initialized.store(false);
@@ -580,7 +594,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     }
 
     state.SyncEngineConfig();
-    if (!standaloneMode) {
+    if (!standaloneMode && !fromOfficialExcelAddin) {
         if (!safeFontOnly && !officeClickToRun) {
             RefreshCurrentProcessTitlebars();
         }
@@ -628,20 +642,216 @@ static void ShutdownAllHooksInternal() {
     GetGlobalEngine().Shutdown();
 }
 
-static void SafeInitializeAllHooks(bool standaloneMode) noexcept {
+static void SafeInitializeAllHooks(bool standaloneMode, bool fromOfficialExcelAddin = false) noexcept {
     __try {
-        InitializeAllHooksInternal(standaloneMode);
+        InitializeAllHooksInternal(standaloneMode, fromOfficialExcelAddin);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        GetHookState().RecordFaultAndTripBreaker(L"DeferredInitThread", GetExceptionCode());
+        GetHookState().RecordFaultAndTripBreaker(
+            fromOfficialExcelAddin ? L"ExcelComAddinInit" : L"DeferredInitThread",
+            GetExceptionCode());
     }
 }
 
 static DWORD WINAPI DeferredInitThread(LPVOID) {
     // Runs outside DllMain loader lock to avoid deadlocks; SEH barrier prevents any unexpected
     // early-startup exception from terminating the host application.
-    SafeInitializeAllHooks(false);
+    SafeInitializeAllHooks(false, false);
     return 0;
 }
+
+// ============================================================================
+// Official Microsoft Excel In-Process COM Add-in (IDTExtensibility2)
+// Loaded directly by EXCEL.EXE on its own main UI thread AFTER App-V / Click-to-Run /
+// MsoSplash finish and BEFORE XLMAIN becomes visible & paints Frame #1!
+// Zero CreateRemoteThread, zero ole32.dll import, zero static PE .tls!
+// ============================================================================
+static constexpr GUID kClsidSaeotExcelAddin =
+    { 0x8E4A9D3F, 0x6B2C, 0x4F18, { 0x9A, 0x7D, 0x3C, 0x5E, 0x1B, 0x82, 0xF4, 0x01 } };
+static constexpr GUID kIidIUnknown =
+    { 0x00000000, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+static constexpr GUID kIidIDispatch =
+    { 0x00020400, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+static constexpr GUID kIidIClassFactory =
+    { 0x00000001, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+static constexpr GUID kIidIDTExtensibility2 =
+    { 0xB65AD801, 0xABAF, 0x11D0, { 0xBB, 0x8B, 0x00, 0xA0, 0xC9, 0x0F, 0x27, 0x44 } };
+
+static bool ComGuidEqual(const GUID& a, const GUID& b) noexcept {
+    return std::memcmp(&a, &b, sizeof(GUID)) == 0;
+}
+
+static std::atomic<LONG> g_excelComObjCount{ 0 };
+
+static BOOL CALLBACK GentlyInvalidateVisibleExcelWindowProc(HWND hwnd, LPARAM lParam) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == static_cast<DWORD>(lParam) && IsWindowVisible(hwnd)) {
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+    }
+    return TRUE;
+}
+
+static void AttachFromExcelComAddin(bool alreadyVisible) noexcept {
+    if (IsWindowsSafeMode()) {
+        return;
+    }
+    const std::wstring procName = GetCurrentProcessNameLower();
+    if (procName != L"excel.exe") {
+        return;
+    }
+
+    // Only activate when saeot is currently running and enabled in Global\SaeotSharedControl_v2.
+    SharedControlHandle sh;
+    if (!sh.OpenExisting(true) || !sh.IsValid() ||
+        sh.Get()->emergencyKill != 0 || sh.Get()->enabled == 0) {
+        return;
+    }
+    sh.Close();
+
+    auto& state = GetHookState();
+    if (!state.initialized.load(std::memory_order_acquire)) {
+        SafeInitializeAllHooks(/*standaloneMode=*/false, /*fromOfficialExcelAddin=*/true);
+    }
+    if (alreadyVisible && state.initialized.load(std::memory_order_acquire)) {
+        EnumWindows(GentlyInvalidateVisibleExcelWindowProc, static_cast<LPARAM>(GetCurrentProcessId()));
+    }
+}
+
+static BOOL CALLBACK RefreshExcelRibbonMetricsOwnThreadProc(HWND hwnd, LPARAM lParam) {
+    DWORD pid = 0;
+    const DWORD tid = GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == static_cast<DWORD>(lParam) && tid == GetCurrentThreadId()) {
+        wchar_t cls[32]{};
+        if (GetClassNameW(hwnd, cls, _countof(cls)) > 0 && _wcsicmp(cls, L"XLMAIN") == 0) {
+            SendMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETNONCLIENTMETRICS,
+                reinterpret_cast<LPARAM>(L"WindowMetrics"));
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static void SafeRefreshExcelRibbonMetricsOwnThread() noexcept {
+    __try {
+        EnumWindows(RefreshExcelRibbonMetricsOwnThreadProc, static_cast<LPARAM>(GetCurrentProcessId()));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+struct SaeotIDTExtensibility2 : public IDispatch {
+    virtual HRESULT STDMETHODCALLTYPE OnConnection(
+        IDispatch* Application, int ConnectMode, IDispatch* AddInInst, SAFEARRAY** custom) = 0;
+    virtual HRESULT STDMETHODCALLTYPE OnDisconnection(int RemoveMode, SAFEARRAY** custom) = 0;
+    virtual HRESULT STDMETHODCALLTYPE OnAddInsUpdate(SAFEARRAY** custom) = 0;
+    virtual HRESULT STDMETHODCALLTYPE OnStartupComplete(SAFEARRAY** custom) = 0;
+    virtual HRESULT STDMETHODCALLTYPE OnBeginShutdown(SAFEARRAY** custom) = 0;
+};
+
+class SaeotExcelComAddin final : public SaeotIDTExtensibility2 {
+    LONG m_ref = 1;
+public:
+    SaeotExcelComAddin() noexcept { g_excelComObjCount.fetch_add(1, std::memory_order_acq_rel); }
+    ~SaeotExcelComAddin() noexcept { g_excelComObjCount.fetch_sub(1, std::memory_order_acq_rel); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (ComGuidEqual(riid, kIidIUnknown) ||
+            ComGuidEqual(riid, kIidIDispatch) ||
+            ComGuidEqual(riid, kIidIDTExtensibility2)) {
+            *ppv = static_cast<SaeotIDTExtensibility2*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(InterlockedIncrement(&m_ref)); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG r = static_cast<ULONG>(InterlockedDecrement(&m_ref));
+        if (r == 0) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE GetTypeInfoCount(UINT* pctinfo) override {
+        if (pctinfo) *pctinfo = 0;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetTypeInfo(UINT, LCID, ITypeInfo**) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetIDsOfNames(REFIID, LPOLESTR*, UINT, LCID, DISPID*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE Invoke(DISPID, REFIID, LCID, WORD, DISPPARAMS*, VARIANT*, EXCEPINFO*, UINT*) override { return E_NOTIMPL; }
+
+    HRESULT STDMETHODCALLTYPE OnConnection(IDispatch*, int ConnectMode, IDispatch*, SAFEARRAY**) override {
+        // ConnectMode == 0 (ext_cm_AfterStartup): user manually enabled add-in while Excel is open.
+        // ConnectMode == 1 (ext_cm_Startup): App-V / C2R / MsoSplash are already complete and XLMAIN
+        // is still hidden (xlVis == 0), so attaching here hooks Excel's own UI thread before Frame #1!
+        AttachFromExcelComAddin(/*alreadyVisible=*/(ConnectMode == 0));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDisconnection(int RemoveMode, SAFEARRAY**) override {
+        // RemoveMode == 1 (ext_dm_UserClosed): user manually unchecked add-in while Excel stays open.
+        // On host shutdown (RemoveMode == 0), let Excel exit cleanly without unhooking live render threads.
+        if (RemoveMode == 1 && GetCurrentProcessNameLower() == L"excel.exe") {
+            ShutdownAllHooksInternal();
+            EnumWindows(GentlyInvalidateVisibleExcelWindowProc, static_cast<LPARAM>(GetCurrentProcessId()));
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnAddInsUpdate(SAFEARRAY**) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnStartupComplete(SAFEARRAY**) override {
+        AttachFromExcelComAddin(/*alreadyVisible=*/false);
+        // When font substitution is active (e.g. Noto Sans KR Medium wider than Segoe UI),
+        // let Excel's own UI thread re-measure NetUI Ribbon tab widths once before XLMAIN shows
+        // so labels like "Page Layout" and "Comments" never clip by even 1px!
+        auto& state = GetHookState();
+        const LONG curGen = state.shared.IsValid() ? state.shared.Get()->generation : 0;
+        if (GetCurrentProcessNameLower() == L"excel.exe" &&
+            state.initialized.load(std::memory_order_acquire) &&
+            !state.processCircuitBroken.load(std::memory_order_acquire) &&
+            HasActiveRuntimeFontSubstitution(curGen)) {
+            SafeRefreshExcelRibbonMetricsOwnThread();
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnBeginShutdown(SAFEARRAY**) override { return S_OK; }
+};
+
+class SaeotExcelComClassFactory final : public IClassFactory {
+    LONG m_ref = 1;
+public:
+    SaeotExcelComClassFactory() noexcept { g_excelComObjCount.fetch_add(1, std::memory_order_acq_rel); }
+    ~SaeotExcelComClassFactory() noexcept { g_excelComObjCount.fetch_sub(1, std::memory_order_acq_rel); }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (ComGuidEqual(riid, kIidIUnknown) || ComGuidEqual(riid, kIidIClassFactory)) {
+            *ppv = static_cast<IClassFactory*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(InterlockedIncrement(&m_ref)); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG r = static_cast<ULONG>(InterlockedDecrement(&m_ref));
+        if (r == 0) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* pOuter, REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (pOuter) return CLASS_E_NOAGGREGATION;
+        auto* obj = new (std::nothrow) SaeotExcelComAddin();
+        if (!obj) return E_OUTOFMEMORY;
+        const HRESULT hr = obj->QueryInterface(riid, ppv);
+        obj->Release();
+        return hr;
+    }
+    HRESULT STDMETHODCALLTYPE LockServer(BOOL fLock) override {
+        if (fLock) g_excelComObjCount.fetch_add(1, std::memory_order_acq_rel);
+        else       g_excelComObjCount.fetch_sub(1, std::memory_order_acq_rel);
+        return S_OK;
+    }
+};
 
 } // namespace saeot::hook
 
@@ -650,7 +860,12 @@ static DWORD WINAPI DeferredInitThread(LPVOID) {
 // ============================================================================
 extern "C" {
 
-#if !defined(_WIN64)
+#if defined(_WIN64)
+#pragma comment(linker, "/export:DllGetClassObject,PRIVATE")
+#pragma comment(linker, "/export:DllCanUnloadNow,PRIVATE")
+#else
+#pragma comment(linker, "/export:DllGetClassObject=_DllGetClassObject@12,PRIVATE")
+#pragma comment(linker, "/export:DllCanUnloadNow=_DllCanUnloadNow@0,PRIVATE")
 #pragma comment(linker, "/export:SaeotHookInit=_SaeotHookInit@4")
 #pragma comment(linker, "/export:SaeotHookShutdown=_SaeotHookShutdown@0")
 #pragma comment(linker, "/export:SaeotSetStandaloneActive=_SaeotSetStandaloneActive@4")
@@ -747,6 +962,30 @@ __declspec(dllexport) BOOL WINAPI SaeotTestGetLastCaptionFace(LPWSTR outFace, UI
 // Exported CBT hook callback for clean desktop GUI injection via SetWindowsHookExW(WH_CBT, ...)
 __declspec(dllexport) LRESULT CALLBACK SaeotCbtHookProc(int nCode, WPARAM wParam, LPARAM lParam) {
     return CallNextHookEx(nullptr, nCode, wParam, lParam);
+}
+
+// Official COM in-process server exports for Microsoft Excel (Saeot.ExcelFontAddin)
+HRESULT STDAPICALLTYPE DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID* ppv) {
+    if (!ppv) return E_POINTER;
+    *ppv = nullptr;
+    if (!saeot::hook::ComGuidEqual(rclsid, saeot::hook::kClsidSaeotExcelAddin)) {
+        return CLASS_E_CLASSNOTAVAILABLE;
+    }
+    auto* factory = new (std::nothrow) saeot::hook::SaeotExcelComClassFactory();
+    if (!factory) return E_OUTOFMEMORY;
+    const HRESULT hr = factory->QueryInterface(riid, ppv);
+    factory->Release();
+    return hr;
+}
+
+HRESULT STDAPICALLTYPE DllCanUnloadNow() {
+    if (saeot::hook::g_excelComObjCount.load(std::memory_order_acquire) > 0) {
+        return S_FALSE;
+    }
+    if (saeot::hook::GetHookState().initialized.load(std::memory_order_acquire)) {
+        return S_FALSE;
+    }
+    return S_OK;
 }
 
 } // extern "C"

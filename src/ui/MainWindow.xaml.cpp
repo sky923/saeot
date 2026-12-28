@@ -10892,7 +10892,8 @@ void MainWindow::AddCompatExclusionFromInput() {
         return;
     }
 
-    if (IsMandatoryExcludedProcess(norm)) {
+    // Allow excel.exe in user exclusions so users can explicitly opt out of even the official Excel COM Add-in.
+    if (IsMandatoryExcludedProcess(norm) && norm != L"excel.exe") {
         ShowCompatFeedback(i18n::TrFmt("gui.compat.msg.already_builtin", norm.c_str()), L"Amber");
         return;
     }

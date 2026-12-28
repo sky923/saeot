@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.11.10` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.11.11` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.11.11** | **Microsoft Excel 공식 네이티브 COM Add-in(`IDTExtensibility2`) 전환 — 외부 원격 주입 0건 + 첫 픽셀부터 100% macOS FreeType 렌더링** — 비후킹 Excel이 DirectWrite(`Avalon.Graphics`) 대신 GDI(`ExtTextOutW`)로 UI·시트 대부분을 그려 OS 보정만으로 macOS 렌더링이 적용되지 않던 한계를 근본 해결. `saeot_hook64.dll`·`saeot_hook32.dll` 자체에 `ole32.dll` 0임포트·PE `.tls` `0 [0]` 경량 COM 서버(`DllGetClassObject`/`DllCanUnloadNow`/`IDTExtensibility2`)를 내장하고 HKCU 자동 등록/해제(`Saeot.ExcelFontAddin`)를 연동해, 외부 `CreateRemoteThread`·초기 APC 없이 Excel 스스로 App-V·`MsoSplash` 완료 직후·`XLMAIN` 첫 프레임 표시 전 메인 UI 스레드에서 FreeType을 부착·리본 폭 재측정하도록 구현(보안 경고 0건·크래시 0건·잘림/부분 갱신 0건, Excel 외 Office는 `v2.11.8` 유지, 198/198 PASS) | [127. v2.11.11 ↓](#v2-11-11) |
 | **v2.11.10** | **Microsoft Excel Zero-Injection(OS 네이티브 보정 전용) 전환 & 나머지 Office 제품군 `v2.11.8` 복원** — ① `excel.exe`·`excelcnv.exe`를 기본 필수 제외 및 신규 `OS 네이티브 보정 전용 (무주입)` 카테고리(5개 언어)로 분리해 DLL 주입·추가 창 메시지 0건으로 크래시·안전모드·부분 렌더링을 원천 차단하고 Windows `Avalon.Graphics` DirectWrite 감마/대비·그레이스케일 및 HKCU EBDT 제거 섀도우 폰트로만 깔끔하게 렌더링, ② Word·PowerPoint·Outlook·OneNote 등 Excel 외 Office 제품군은 `v2.11.8`의 `dwrite.dll`+`mso*.dll` 25ms 골든 윈도우 사전 주입(첫 프레임 전 부착) 및 `WM_THEMECHANGED`+`WM_SYSCOLORCHANGE` 캐시 플러시로 복원(197/197 PASS) | [126. v2.11.10 ↓](#v2-11-10) |
 | **v2.11.9** | Microsoft Office(Excel·Word·PowerPoint·Outlook) **무크래시 안전 주입 + 즉시 전체 균일 렌더링** 동시 달성 — `v2.11.8`의 `MsoSplash` 중 조기 주입을 전면 폐기하고 `v2.11.7`에서 크래시 0건으로 검증된 **post-`MsoSplash` 메인 프레임 가시화 + 50ms 안정화** 주입 게이트로 복원(비차단 40ms 워커 최대 15초 대기), 부착 직후 및 250ms 안정화 패스에서 동기 전용 `WM_SETTINGCHANGE(SPI_SETNONCLIENTMETRICS, "WindowMetrics")`(`SendMessageTimeoutW`, 비-UI 스레드 전용) + `WM_THEMECHANGED` + `WM_SYSCOLORCHANGE` + `SWP_FRAMECHANGED\|SWP_ASYNCWINDOWPOS` + 전체 `RedrawWindow`로 타이틀바·리본·수식 입력줄·시트 그리드·시트 탭·상태 표시줄까지 잘림·부분 갱신 없이 100% 즉시 macOS FreeType 렌더링(197/197 PASS) | [125. v2.11.9 ↓](#v2-11-9) |
 | **v2.11.8** | Microsoft Office(Excel·Word·PowerPoint·Outlook 등) 실행 직후 부분 갱신 영역에만 새옷이 적용되던 지연·불균일 렌더링 문제 해소 — ① `dwrite.dll`+`mso*.dll` 로드 완료 직후(`t≈130~260ms`, `XLMAIN`/`OpusApp`/`PPTFrameClass` 첫 프레임 그리기 450~700ms 전) 비차단 25ms 골든 윈도우 대기 워커로 즉시 주입해 타이틀바·리본·수식 입력줄·시트·문서 전체를 첫 픽셀부터 macOS FreeType으로 균일 렌더링, ② 이미 실행 중인 Office 창 부착 및 ON/OFF·설정 전환 시 NetUI 리본·그리드 캐시까지 즉시 비우는 `WM_THEMECHANGED`+`WM_SYSCOLORCHANGE`+자식 창 전체 무효화 추가 | [124. v2.11.8 ↓](#v2-11-8) |
@@ -2487,3 +2488,14 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 |---|---|---|
 | **Microsoft Excel(`excel.exe`·`excelcnv.exe`) Zero-Injection 전환** | 특정 Microsoft 365 / Click-to-Run / COM·XLL·DRM 환경에서 유독 Excel만 충돌·이상이 재발하는 문제를 근본 해소하기 위해 `excel.exe`·`excelcnv.exe`를 `IsMandatoryExcludedProcess` 및 기본 내장 호환성 예외 카탈로그의 신규 `BuiltInExclusionCategory::NativeOsPipeline`(5개 언어: `OS 네이티브 보정 전용 (무주입)` 등)에 편입. 프로세스 메모리 내 DLL 주입·초기 APC·`XLMAIN` 추가 테마/색상 메시지 송신을 0건으로 차단하고, Windows OS 레벨의 `Avalon.Graphics` DirectWrite 감마/대비·그레이스케일(`ClearTypeLevel=0`) 및 HKCU EBDT 제거 섀도우 폰트·`Saeot Symbols`만 적용해 크래시 0%·부분 렌더링 0% 보장 | `src/common/saeot_config.h/.cpp`, `src/common/saeot_i18n*.cpp`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_safety.cpp` |
 | **Excel 외 나머지 Office 제품군(`WINWORD.EXE`·`POWERPNT.EXE`·`OUTLOOK.EXE` 등) `v2.11.8` 복원** | Excel을 제외한 모든 Office 데스크톱 앱은 `v2.11.8` 방식의 `dwrite.dll`+`mso*.dll` 25ms 골든 윈도우 사전 주입(첫 프레임 전 부착, 첫 픽셀부터 macOS FreeType 균일 렌더링) 및 기실행/실시간 전환 시 `WM_THEMECHANGED`+`WM_SYSCOLORCHANGE`+자식 창 `RedrawWindow` 전체 캐시 플러시로 복원. Test 21 검증 갱신 및 PE `.tls` `0 [0]` 유지 확인(197/197 PASS) | `src/common/saeot_process_probe.cpp`, `src/service/injector.cpp`, `src/hook/dllmain.cpp`, `src/common/saeot_safety.cpp`, `tests/saeot_tests.cpp` |
+
+---
+
+<a id="v2-11-11"></a>
+## 127. v2.11.11 — Microsoft Excel 공식 네이티브 COM Add-in(`IDTExtensibility2`) 전환 (외부 원격 주입 0건 · 첫 픽셀부터 100% macOS FreeType 렌더링)
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **비후킹 Excel GDI 렌더링 한계 원인 규명** | `EXCEL.EXE`는 UI(타이틀바·리본·수식 입력줄·시트 탭·상태 표시줄)와 워크시트 그리드 대부분을 DirectWrite가 아닌 GDI(`ExtTextOutW`)로 그려 `Avalon.Graphics` 보정과 `HKCU` 섀도우 폰트를 읽지 못하며, 새옷 전역 `FontSmoothingType=1`(Grayscale) 상태에서 구형 GDI 힌팅 그레이스케일로 떨어지는 한계를 실측 확인 | — |
+| **훅 DLL 내장 공식 Excel COM Add-in 서버(`IDTExtensibility2`) 구현** | 신규 DLL 추가 없이 `saeot_hook64.dll`·`saeot_hook32.dll` 자체에 `DllGetClassObject`/`DllCanUnloadNow`(x86/x64 무장식 `PRIVATE` export)·`IClassFactory`·`IDTExtensibility2`를 내장(`ole32.dll` 정적 임포트 0·PE `.tls` `0 [0]` 유지). `excel.exe`는 `IsMandatoryExcludedProcess`로 외부 `CreateRemoteThread`/초기 APC를 영구 차단하고, Excel 스스로 App-V·Click-to-Run·`MsoSplash` 완료 직후(`dwrite=1, mso=1, splashVis=0, xlmain=1, xlVis=0`) 자신의 메인 UI 스레드에서 `OnConnection`→`OnStartupComplete`로 FreeType 훅을 동기 부착. 폰트 대체 활성 시 `OnStartupComplete`에서 Excel 자체 UI 스레드로 `WM_SETTINGCHANGE(SPI_SETNONCLIENTMETRICS)`를 1회 전달해 `Page Layout`·`Comments` 등 리본 탭 폭 잘림까지 0px로 제거 | `src/hook/dllmain.cpp` |
+| **HKCU 자동 등록/해제 · 사용자 예외 선택 해제 · 긴급 복구 연동** | `NativeRegistryGuard::SyncExcelComAddinRegistration`이 새옷 활성 시 64/32비트 WOW64 양 레지스트리 뷰에 `HKCU\Software\Microsoft\Office\Excel\Addins\Saeot.ExcelFontAddin` (`LoadBehavior=3`)을 자동 등록하고, 비활성/제거/복구(`restore-native.ps1`) 또는 사용자가 `excel.exe`를 개인 예외 목록에 추가할 경우 즉시 해제. 호환성 탭 카테고리 라벨을 5개 언어(`공식 Add-in 전용 (외부 주입 제외)` 등)로 갱신하고, Test 21 Part 9 COM 서버·레지스트리 왕복 검증 추가(198/198 PASS) 및 실 `EXCEL.EXE` 전체 창 육안 검증 완료 | `src/common/saeot_safety.h/.cpp`, `src/service/main.cpp`, `src/ui/TrayBackend.cpp`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_i18n*.cpp`, `scripts/restore-native.ps1`, `tests/saeot_tests.cpp` |

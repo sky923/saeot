@@ -58,8 +58,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Releas
 
 | 작업 | 명령어 | 설명 |
 |---|---|---|
-| **대화형 설치** | `saeot-v2.11.10-win11-x64-setup.exe` | UAC → 약관 동의 → 경로 선택(기본 `C:\Program Files\saeot`) → 자동 시작 |
-| **조용한 설치** | `saeot-v2.11.10-win11-x64-setup.exe /S [/DIR="D:\Apps\saeot"]` | 무인 설치(약관 표시·자동 동의) |
+| **대화형 설치** | `saeot-v2.11.11-win11-x64-setup.exe` | UAC → 약관 동의 → 경로 선택(기본 `C:\Program Files\saeot`) → 자동 시작 |
+| **조용한 설치** | `saeot-v2.11.11-win11-x64-setup.exe /S [/DIR="D:\Apps\saeot"]` | 무인 설치(약관 표시·자동 동의) |
 | **통합 상태 조회** | `saeot_cli status [--brief \| --font "<폰트명>"]` | 엔진·파이프라인·폰트 교체·순환·셸 아이콘·macOS 키 입력·진단 리포트 및 개별 폰트 추적 |
 | **폰트 교체** | 설정 **폰트 교체** 3탭 / `saeot_cli fontsub` | 1순위 폰트군 > 2순위 윈도우 UI(크기 포함) > 3순위 공통 스타일, 누락 영역 보완, 순환 차단 |
 | **시스템 디자인 설정 (셸 아이콘)** | 설정 **시스템 디자인 설정** / `saeot_cli system` | 크기별 바로가기 화살표·UAC 방패 아이콘 숨김/교체 및 탐색기 캐시 초기화 |
