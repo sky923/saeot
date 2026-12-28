@@ -463,6 +463,10 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.cycle.chain_notice"]         = L"链式替换提示（%s）：目标字体“%s”同时也是另一条规则的源字体（%s）。当前可正常终止于最终字体，但若回指到先前的字体将触发循环拦截。";
     m["gui.fontsub.cycle.region_self_warn"]     = L"已拦截循环回退：补充字体“%s”与本规则的目标字体相同（%s），渲染时将忽略该补充值。";
     m["gui.fontsub.cycle.region_cycle_warn"]    = L"已拦截循环回退（%s）：补充字体“%s”与其他替换规则形成循环（%s），渲染时将忽略该补充值。";
+    m["gui.fontsub.cycle.region_cycle_cross_warn"] = L"已拦截循环回退：补充字体“%s”与其他替换设置形成循环（%s），渲染时将忽略该补充值。";
+    m["gui.fontsub.cycle.cross_tier_warn"]      = L"已拦截循环冲突：指定的“%s”与其他替换设置构成循环（%s）。为防止无限循环，渲染时将忽略该设置并回退到系统默认字体。";
+    m["gui.fontsub.cycle.source_blocked_hint"]  = L"循环替换起点字体 — 渲染时不执行替换，直接使用系统默认字体渲染。";
+    m["gui.fontsub.cycle.slot_blocked_hint"]    = L"检测到循环替换 — 渲染时将忽略此目标字体并回退到系统默认字体。";
     m["gui.fontsub.common.title"]        = L"通用样式代表字体（第 3 优先级）";
     m["gui.fontsub.common.desc"]         = L"类似网页浏览器设置，可为 Sans-serif（无衬线）、Serif（衬线）与 Fixed-width（等宽）指定系统级代表字体。留空或未注册的字体将遵循系统默认设置。";
     m["gui.fontsub.common.enable"]       = L"启用通用样式字体替换";

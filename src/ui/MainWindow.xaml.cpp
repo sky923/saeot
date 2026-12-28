@@ -4347,8 +4347,15 @@ static std::wstring FormatCycleIssueText(const FontSubCycleIssue& iss) {
             return i18n::TrFmt("gui.fontsub.cycle.rule_warn",
                 rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
         case FontSubCycleKind::LeadsIntoCycle:
+            if (iss.involvedRuleIndices.empty()) {
+                return i18n::TrFmt("gui.fontsub.cycle.cross_tier_warn",
+                    iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+            }
             return i18n::TrFmt("gui.fontsub.cycle.leads_warn",
                 rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::CrossTierCycle:
+            return i18n::TrFmt("gui.fontsub.cycle.cross_tier_warn",
+                iss.offendingFont.c_str(), iss.cycleChainText.c_str());
         case FontSubCycleKind::ChainedTargetNotice:
             return i18n::TrFmt("gui.fontsub.cycle.chain_notice",
                 rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
@@ -4356,6 +4363,10 @@ static std::wstring FormatCycleIssueText(const FontSubCycleIssue& iss) {
             return i18n::TrFmt("gui.fontsub.cycle.region_self_warn",
                 iss.offendingFont.c_str(), iss.cycleChainText.c_str());
         case FontSubCycleKind::RegionFallbackCycle:
+            if (iss.involvedRuleIndices.empty()) {
+                return i18n::TrFmt("gui.fontsub.cycle.region_cycle_cross_warn",
+                    iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+            }
             return i18n::TrFmt("gui.fontsub.cycle.region_cycle_warn",
                 rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
         default:
@@ -4422,6 +4433,39 @@ static std::wstring FormatPriorityAdjustmentsText(const std::vector<FontPriority
     return out;
 }
 
+static std::wstring FormatSlotCycleAndAdjustmentsText(
+    const std::vector<FontSubCycleIssue>& slotCycleIssues,
+    const std::vector<FontPriorityAdjustment>& adjustments,
+    bool& outHasCycleBlock)
+{
+    outHasCycleBlock = false;
+    std::wstring out;
+    for (const auto& iss : slotCycleIssues) {
+        if (iss.isRegionFallback) continue;
+        const std::wstring msg = FormatCycleIssueText(iss);
+        if (msg.empty()) continue;
+        if (iss.blocksAtRuntime) outHasCycleBlock = true;
+        if (!out.empty()) out += L"\n";
+        out += std::wstring(iss.blocksAtRuntime ? L"\u26A0 " : L"\u24D8 ") + msg;
+    }
+    const bool hasExplicitSlotCycle = outHasCycleBlock;
+    std::vector<FontPriorityAdjustment> filtered;
+    filtered.reserve(adjustments.size());
+    for (const auto& a : adjustments) {
+        if (a.kind == PriorityAdjustmentKind::TargetBlockedByCycle) {
+            outHasCycleBlock = true;
+            if (hasExplicitSlotCycle) continue; // Already explained with full chain above
+        }
+        filtered.push_back(a);
+    }
+    const std::wstring adjText = FormatPriorityAdjustmentsText(filtered);
+    if (!adjText.empty()) {
+        if (!out.empty()) out += L"\n";
+        out += adjText;
+    }
+    return out;
+}
+
 void MainWindow::SelectFontSubSubTab(int tabIdx) {
     DismissAllOpenDropdowns();
     CancelOrFlushActiveInlineEditor(/*commitIfNewSource=*/false);
@@ -4439,6 +4483,11 @@ void MainWindow::UpdateFontSubTabChrome() {
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
     const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
+    const ToneBrushes redTb     = GetToneBrushes(L"Red", dark);
+    const FontSubCycleReport tabCycleRep = AnalyzeFontSubstitutionCycles(m_fontSubDraft);
+    const bool rulesHasCycle  = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::CustomRule);
+    const bool winUiHasCycle  = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::WinUiComponent);
+    const bool commonHasCycle = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::CommonStyle);
     const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
     const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
     const SolidColorBrush stripBg       = dark ? MakeBrush(24, 26, 31)     : MakeBrush(230, 236, 244);
@@ -4482,11 +4531,15 @@ void MainWindow::UpdateFontSubTabChrome() {
     }
 
     auto styleChromeTab = [&](Border const& tab, Border const& accent, TextBlock const& lbl,
-                              int idx, bool tierEnabled, const ToneBrushes& activeTone)
+                              int idx, bool tierEnabled, bool hasCycleWarn,
+                              const std::wstring& baseTitle, const ToneBrushes& activeTone)
     {
         if (!tab) return;
         const bool active  = (m_fontSubActiveTab == idx);
         const bool hovered = (!active && m_fontSubHoveredTab == idx);
+        if (lbl) {
+            lbl.Text(W2H(hasCycleWarn ? (L"\u26A0 " + baseTitle) : baseTitle));
+        }
         if (active) {
             tab.Background(pageBg);
             tab.BorderBrush(pageBorder);
@@ -4494,11 +4547,11 @@ void MainWindow::UpdateFontSubTabChrome() {
             tab.Margin({ 0, 0, 0, 0 }); // Covers TabStripBottomHairline directly for a 0px seamless Chrome weld!
             Canvas::SetZIndex(tab, 3);
             if (accent) {
-                accent.Background(tierEnabled ? activeTone.dot : offAccent);
+                accent.Background(hasCycleWarn ? redTb.dot : (tierEnabled ? activeTone.dot : offAccent));
                 accent.Opacity(1.0);
             }
             if (lbl) {
-                lbl.Foreground(activeFg);
+                lbl.Foreground(hasCycleWarn ? redTb.title : activeFg);
                 lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
             }
         } else {
@@ -4508,12 +4561,13 @@ void MainWindow::UpdateFontSubTabChrome() {
             tab.Margin({ 2, 3, 2, 1 });
             Canvas::SetZIndex(tab, 0);
             if (accent) {
-                accent.Background(transparentBr);
-                accent.Opacity(0.0);
+                accent.Background(hasCycleWarn ? redTb.dot : transparentBr);
+                accent.Opacity(hasCycleWarn ? 0.9 : 0.0);
             }
             if (lbl) {
-                lbl.Foreground(hovered ? hoverFg : mutedFg);
-                lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
+                lbl.Foreground(hasCycleWarn ? redTb.title : (hovered ? hoverFg : mutedFg));
+                lbl.FontWeight(hasCycleWarn ? winrt::Windows::UI::Text::FontWeights::SemiBold()
+                                            : winrt::Windows::UI::Text::FontWeights::Normal());
             }
         }
     };
@@ -4522,9 +4576,9 @@ void MainWindow::UpdateFontSubTabChrome() {
     const bool winUiOn  = ChkWinUiFontEnable()   ? ChkWinUiFontEnable().IsChecked().Value()   : m_fontSubDraft.winUi.enabled;
     const bool commonOn = ChkCommonStyleEnable() ? ChkCommonStyleEnable().IsChecked().Value() : m_fontSubDraft.commonStyleEnabled;
 
-    styleChromeTab(TabFontSubRules(),  AccentTabRules(),  LblFontSubTabRules(),  0, rulesOn,  emeraldTb);
-    styleChromeTab(TabFontSubWinUi(),  AccentTabWinUi(),  LblFontSubTabWinUi(),  1, winUiOn,  blueTb);
-    styleChromeTab(TabFontSubCommon(), AccentTabCommon(), LblFontSubTabCommon(), 2, commonOn, amberTb);
+    styleChromeTab(TabFontSubRules(),  AccentTabRules(),  LblFontSubTabRules(),  0, rulesOn,  rulesHasCycle,  i18n::Tr("gui.fontsub.tab.rules"),  emeraldTb);
+    styleChromeTab(TabFontSubWinUi(),  AccentTabWinUi(),  LblFontSubTabWinUi(),  1, winUiOn,  winUiHasCycle,  i18n::Tr("gui.fontsub.tab.winui"),  blueTb);
+    styleChromeTab(TabFontSubCommon(), AccentTabCommon(), LblFontSubTabCommon(), 2, commonOn, commonHasCycle, i18n::Tr("gui.fontsub.tab.common"), amberTb);
 
     // Chrome-style vertical dividers appear ONLY between two adjacent inactive & non-hovered tabs
     if (SepFontSubTab01()) {
@@ -5780,23 +5834,43 @@ void MainWindow::UpdateWinUiLivePreview(const FontSubPriorityReport& report) {
 
 void MainWindow::RefreshFontSubPriorityAndPreviews() {
     const FontSubPriorityReport report = AnalyzeFontSubstitutionPriorities(m_fontSubDraft);
-    const FontSubCycleReport cycleReport = AnalyzeFontSubstitutionCycles(m_fontSubDraft);
+    const FontSubCycleReport& cycleReport = report.cycles;
     if (m_activeFontEditor.active && m_activeFontEditor.ownerTier != FontSubOwnerTier::CustomRule) {
         m_activeInlineEditorBox = nullptr;
     }
 
+    // 0. Global circular substitution warning banner across ALL 3 tabs + Chrome tab red warning badges
+    const bool dark = Backend().uiDarkMode;
+    const ToneBrushes redTb   = GetToneBrushes(L"Red", dark);
+    if (BannerFontSubGlobalCycle() && LblFontSubGlobalCycleTitle() && LblFontSubGlobalCycleDesc()) {
+        size_t blockingCycleCount = 0;
+        for (const auto& iss : cycleReport.issues) {
+            if (iss.blocksAtRuntime) ++blockingCycleCount;
+        }
+        if (blockingCycleCount > 0) {
+            BannerFontSubGlobalCycle().Background(redTb.bg);
+            BannerFontSubGlobalCycle().BorderBrush(redTb.border);
+            LblFontSubGlobalCycleTitle().Foreground(redTb.title);
+            LblFontSubGlobalCycleDesc().Foreground(redTb.title);
+            LblFontSubGlobalCycleTitle().Text(W2H(L"\u26A0 " + i18n::TrFmt("gui.fontsub.cycle.banner_title", blockingCycleCount)));
+            LblFontSubGlobalCycleDesc().Text(W2H(i18n::Tr("gui.fontsub.cycle.banner_desc")));
+            BannerFontSubGlobalCycle().Visibility(Visibility::Visible);
+        } else {
+            BannerFontSubGlobalCycle().Visibility(Visibility::Collapsed);
+        }
+    }
+    UpdateFontSubTabChrome();
+
     // 1. Top live miniature Windows UI component preview
     UpdateWinUiLivePreview(report);
 
-    // 2. All 7 Windows UI System Font setting cards + explicit priority adjustment reason boxes
-    const bool dark = Backend().uiDarkMode;
+    // 2. All 7 Windows UI System Font setting cards + explicit priority adjustment & cycle warning boxes
     const SolidColorBrush neutralCardBg = dark ? MakeBrush(31, 33, 38)    : MakeBrush(241, 245, 249);
     const SolidColorBrush neutralPrevBg = dark ? MakeBrush(38, 40, 46)    : MakeBrush(251, 251, 253);
     const SolidColorBrush neutralBorder = dark ? MakeBrush(58, 62, 71)    : MakeBrush(226, 232, 240);
     const SolidColorBrush mutedBrush    = dark ? MakeBrush(148, 163, 184) : MakeBrush(100, 116, 139);
     const SolidColorBrush normalBrush   = dark ? MakeBrush(241, 245, 249) : MakeBrush(24, 24, 27);
     const ToneBrushes greenTb = GetToneBrushes(L"Emerald", dark);
-    const ToneBrushes redTb   = GetToneBrushes(L"Red", dark);
     const ToneBrushes amberTb = GetToneBrushes(L"Amber", dark);
     const std::wstring sample = i18n::Tr("gui.fontsub.preview_sample");
 
@@ -5804,6 +5878,11 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
         for (size_t i = 0; i < kWinUiFontComponentCount; ++i) {
             auto& ui = m_winUiCards[i];
             const auto& r = report.winUi[i];
+            const auto comp = static_cast<WinUiFontComponent>(i);
+            const auto slotCycleIssues = cycleReport.IssuesForWinUiSlot(comp);
+            bool hasCycleBlock = cycleReport.IsWinUiSlotBlocked(comp);
+            const std::wstring adjMsg = FormatSlotCycleAndAdjustmentsText(slotCycleIssues, r.adjustments, hasCycleBlock);
+            if (cycleReport.IsWinUiSlotBlocked(comp)) hasCycleBlock = true;
             if (ui.sub) ui.sub.Foreground(mutedBrush);
             if (ui.syncButtons) ui.syncButtons();
 
@@ -5836,7 +5915,10 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
             }
 
             if (r.configuredFont.empty()) {
-                if (hasCustomSize) {
+                if (hasCycleBlock) {
+                    if (ui.card)          { ui.card.Background(redTb.bg); ui.card.BorderBrush(redTb.border); }
+                    if (ui.previewBorder) { ui.previewBorder.Background(redTb.bg); ui.previewBorder.BorderBrush(redTb.border); }
+                } else if (hasCustomSize) {
                     if (ui.card)          { ui.card.Background(greenTb.bg); ui.card.BorderBrush(greenTb.border); }
                     if (ui.previewBorder) { ui.previewBorder.Background(greenTb.bg); ui.previewBorder.BorderBrush(greenTb.border); }
                 } else {
@@ -5850,12 +5932,24 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
                     ui.previewText.Foreground(hasCustomSize ? normalBrush : mutedBrush);
                     ui.previewText.Text(W2H(i18n::Tr("gui.fontsub.system_default") + L" (" + std::to_wstring(effPt) + L" pt)  —  " + sample));
                 }
+            } else if (hasCycleBlock) {
+                if (ui.card)          { ui.card.Background(redTb.bg); ui.card.BorderBrush(redTb.border); }
+                if (ui.previewBorder) { ui.previewBorder.Background(redTb.bg); ui.previewBorder.BorderBrush(redTb.border); }
+                if (ui.previewText) {
+                    ui.previewText.FontFamily(FontFamily::XamlAutoFontFamily());
+                    ui.previewText.FontSize(12.5);
+                    ui.previewText.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+                    ui.previewText.FontStyle(winrt::Windows::UI::Text::FontStyle::Normal);
+                    ui.previewText.Foreground(redTb.title);
+                    ui.previewText.Text(W2H(L"\u26A0 " + i18n::Tr("gui.fontsub.cycle.slot_blocked_hint")));
+                }
             } else if (r.isUninstalled && r.effectiveFont.empty()) {
                 if (ui.card)          { ui.card.Background(redTb.bg); ui.card.BorderBrush(redTb.border); }
                 if (ui.previewBorder) { ui.previewBorder.Background(redTb.bg); ui.previewBorder.BorderBrush(redTb.border); }
                 if (ui.previewText) {
                     ui.previewText.FontFamily(FontFamily::XamlAutoFontFamily());
                     ui.previewText.FontSize(13.0);
+                    ui.previewText.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
                     ui.previewText.FontStyle(winrt::Windows::UI::Text::FontStyle::Italic);
                     ui.previewText.Foreground(redTb.title);
                     ui.previewText.Text(W2H(i18n::Tr("gui.fontsub.preview_missing")));
@@ -5866,6 +5960,7 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
                 if (ui.card)          { ui.card.Background(cardTone.bg); ui.card.BorderBrush(cardTone.border); }
                 if (ui.previewBorder) { ui.previewBorder.Background(cardTone.bg); ui.previewBorder.BorderBrush(cardTone.border); }
                 if (ui.previewText) {
+                    ui.previewText.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
                     if (!r.effectiveFont.empty()) {
                         ui.previewText.FontFamily(FontFamily(W2H(r.effectiveFont)));
                         ui.previewText.FontSize(cardPrevDip);
@@ -5883,14 +5978,9 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
             }
 
             if (ui.adjBorder && ui.adjText) {
-                const std::wstring adjMsg = FormatPriorityAdjustmentsText(r.adjustments);
                 if (adjMsg.empty()) {
                     ui.adjBorder.Visibility(Visibility::Collapsed);
                 } else {
-                    bool hasCycleBlock = false;
-                    for (const auto& a : r.adjustments) {
-                        if (a.kind == PriorityAdjustmentKind::TargetBlockedByCycle) { hasCycleBlock = true; break; }
-                    }
                     const ToneBrushes& aTone = hasCycleBlock ? redTb : amberTb;
                     ui.adjBorder.Background(aTone.bg);
                     ui.adjBorder.BorderBrush(aTone.border);
@@ -5904,7 +5994,7 @@ void MainWindow::RefreshFontSubPriorityAndPreviews() {
                 PopulateSlotFallbackPanel(
                     ui.fallbackHost,
                     FontSubOwnerTier::WinUiComponent,
-                    static_cast<WinUiFontComponent>(i),
+                    comp,
                     0,
                     r.effectiveFont,
                     cycleReport);
@@ -6332,6 +6422,11 @@ void MainWindow::UpdateCommonStylePreview(
     const ToneBrushes redTb   = GetToneBrushes(L"Red", dark);
     const ToneBrushes amberTb = GetToneBrushes(L"Amber", dark);
 
+    const auto slotCycleIssues = cycleReport.IssuesForCommonSlot(commonIdx);
+    bool hasCycleBlock = cycleReport.IsCommonSlotBlocked(commonIdx);
+    const std::wstring adjMsg = FormatSlotCycleAndAdjustmentsText(slotCycleIssues, res.adjustments, hasCycleBlock);
+    if (cycleReport.IsCommonSlotBlocked(commonIdx)) hasCycleBlock = true;
+
     const std::wstring sample = isMono
         ? i18n::Tr("gui.fontsub.preview_sample_mono")
         : i18n::Tr("gui.fontsub.preview_sample");
@@ -6340,13 +6435,23 @@ void MainWindow::UpdateCommonStylePreview(
         if (cardBorder)    { cardBorder.Background(neutralCardBg); cardBorder.BorderBrush(neutralBorder); }
         if (previewBorder) { previewBorder.Background(neutralPrevBg); previewBorder.BorderBrush(neutralBorder); }
         previewTb.FontFamily(FontFamily::XamlAutoFontFamily());
+        previewTb.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
         previewTb.FontStyle(winrt::Windows::UI::Text::FontStyle::Normal);
         previewTb.Foreground(mutedBrush);
         previewTb.Text(W2H(i18n::Tr("gui.fontsub.system_default") + L"  —  " + sample));
+    } else if (hasCycleBlock) {
+        if (cardBorder)    { cardBorder.Background(redTb.bg); cardBorder.BorderBrush(redTb.border); }
+        if (previewBorder) { previewBorder.Background(redTb.bg); previewBorder.BorderBrush(redTb.border); }
+        previewTb.FontFamily(FontFamily::XamlAutoFontFamily());
+        previewTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+        previewTb.FontStyle(winrt::Windows::UI::Text::FontStyle::Normal);
+        previewTb.Foreground(redTb.title);
+        previewTb.Text(W2H(L"\u26A0 " + i18n::Tr("gui.fontsub.cycle.slot_blocked_hint")));
     } else if (res.isUninstalled && res.effectiveFont.empty()) {
         if (cardBorder)    { cardBorder.Background(redTb.bg); cardBorder.BorderBrush(redTb.border); }
         if (previewBorder) { previewBorder.Background(redTb.bg); previewBorder.BorderBrush(redTb.border); }
         previewTb.FontFamily(FontFamily::XamlAutoFontFamily());
+        previewTb.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
         previewTb.FontStyle(winrt::Windows::UI::Text::FontStyle::Italic);
         previewTb.Foreground(redTb.title);
         previewTb.Text(W2H(i18n::Tr("gui.fontsub.preview_missing")));
@@ -6354,6 +6459,7 @@ void MainWindow::UpdateCommonStylePreview(
         const ToneBrushes& cardTone = res.isUninstalled ? redTb : greenTb;
         if (cardBorder)    { cardBorder.Background(cardTone.bg); cardBorder.BorderBrush(cardTone.border); }
         if (previewBorder) { previewBorder.Background(cardTone.bg); previewBorder.BorderBrush(cardTone.border); }
+        previewTb.FontWeight(winrt::Windows::UI::Text::FontWeights::Normal());
         if (!res.effectiveFont.empty()) {
             previewTb.FontFamily(FontFamily(W2H(res.effectiveFont)));
             previewTb.FontStyle(winrt::Windows::UI::Text::FontStyle::Normal);
@@ -6368,14 +6474,9 @@ void MainWindow::UpdateCommonStylePreview(
     }
 
     if (adjBorder && adjTb) {
-        const std::wstring adjMsg = FormatPriorityAdjustmentsText(res.adjustments);
         if (adjMsg.empty()) {
             adjBorder.Visibility(Visibility::Collapsed);
         } else {
-            bool hasCycleBlock = false;
-            for (const auto& a : res.adjustments) {
-                if (a.kind == PriorityAdjustmentKind::TargetBlockedByCycle) { hasCycleBlock = true; break; }
-            }
             const ToneBrushes& aTone = hasCycleBlock ? redTb : amberTb;
             adjBorder.Background(aTone.bg);
             adjBorder.BorderBrush(aTone.border);
@@ -6419,7 +6520,7 @@ UIElement MainWindow::BuildSlotRegionFallbackChipControl(
     chipGrid.VerticalAlignment(VerticalAlignment::Center);
 
     TextBlock lbl;
-    lbl.Text(W2H(fontName));
+    lbl.Text(W2H(cycleBlocked ? (L"\u26A0 " + fontName) : fontName));
     lbl.FontSize(12);
     lbl.Foreground(chipTone.title);
     lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::Medium());
@@ -6954,7 +7055,7 @@ UIElement MainWindow::BuildFontChipControl(
     chipGrid.VerticalAlignment(VerticalAlignment::Center);
 
     TextBlock lbl;
-    lbl.Text(W2H(displayLabel));
+    lbl.Text(W2H(cycleBlocked ? (L"\u26A0 " + displayLabel) : displayLabel));
     lbl.FontSize(12.5);
     lbl.Foreground(chipFg);
     lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::Medium());
@@ -7075,7 +7176,7 @@ UIElement MainWindow::BuildRegionFallbackChipControl(
     chipGrid.VerticalAlignment(VerticalAlignment::Center);
 
     TextBlock lbl;
-    lbl.Text(W2H(fontName));
+    lbl.Text(W2H(cycleBlocked ? (L"\u26A0 " + fontName) : fontName));
     lbl.FontSize(12);
     lbl.Foreground(chipTone.title);
     lbl.FontWeight(winrt::Windows::UI::Text::FontWeights::Medium());
@@ -7570,41 +7671,6 @@ void MainWindow::RebuildFontSubRuleList() {
     const std::wstring missingText    = i18n::Tr("gui.fontsub.source_missing");
     const FontSubCycleReport cycleReport = AnalyzeFontSubstitutionCycles(m_fontSubDraft);
 
-    // Top-of-list circular substitution alert banner whenever any blocking cycle is detected
-    size_t blockingCycleCount = 0;
-    for (const auto& iss : cycleReport.issues) {
-        if (iss.blocksAtRuntime) ++blockingCycleCount;
-    }
-    if (blockingCycleCount > 0) {
-        Border cycBanner;
-        cycBanner.CornerRadius({ 8, 8, 8, 8 });
-        cycBanner.Padding({ 14, 10, 14, 10 });
-        cycBanner.BorderThickness({ 1, 1, 1, 1 });
-        cycBanner.Background(redTb.bg);
-        cycBanner.BorderBrush(redTb.border);
-        cycBanner.Margin({ 0, 0, 0, 4 });
-
-        StackPanel cycSp;
-        cycSp.Spacing(3);
-        TextBlock cycTitle;
-        cycTitle.Text(W2H(L"\u26A0 " + i18n::TrFmt("gui.fontsub.cycle.banner_title", blockingCycleCount)));
-        cycTitle.FontSize(13);
-        cycTitle.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-        cycTitle.Foreground(redTb.title);
-        cycTitle.TextWrapping(TextWrapping::Wrap);
-        cycSp.Children().Append(cycTitle);
-
-        TextBlock cycDesc;
-        cycDesc.Text(W2H(i18n::Tr("gui.fontsub.cycle.banner_desc")));
-        cycDesc.FontSize(12);
-        cycDesc.Foreground(redTb.title);
-        cycDesc.TextWrapping(TextWrapping::Wrap);
-        cycSp.Children().Append(cycDesc);
-
-        cycBanner.Child(cycSp);
-        ListFontSubRules().Items().Append(cycBanner);
-    }
-
     auto makePlusBtn = [&](size_t ruleIdx, bool isTarget) -> Button {
         Button b;
         b.Content(box_value(L"+"));
@@ -7687,10 +7753,11 @@ void MainWindow::RebuildFontSubRuleList() {
             if (editingThis) {
                 srcChips.Children().Append(BuildInlineFontEditorControl(m_activeFontEditor, rule.sources[sIdx]));
             } else {
+                const bool srcCycleBlocked = cycleReport.IsRuleSourceBlocked(rIdx, rule.sources[sIdx]);
                 std::wstring label = multiSrc
                     ? (L"[" + std::to_wstring(sIdx) + L"] " + rule.sources[sIdx])
                     : rule.sources[sIdx];
-                srcChips.Children().Append(BuildFontChipControl(rule.sources[sIdx], label, rIdx, false, sIdx));
+                srcChips.Children().Append(BuildFontChipControl(rule.sources[sIdx], label, rIdx, false, sIdx, srcCycleBlocked));
             }
         }
 
@@ -7727,6 +7794,7 @@ void MainWindow::RebuildFontSubRuleList() {
             for (size_t sIdx = 0; sIdx < rule.sources.size(); ++sIdx) {
                 const auto& srcName = rule.sources[sIdx];
                 const bool inst = IsFontInstalledOnSystem(srcName);
+                const bool srcCycleBlocked = cycleReport.IsRuleSourceBlocked(rIdx, srcName);
 
                 Grid lineGrid;
                 lineGrid.ColumnSpacing(8);
@@ -7741,11 +7809,15 @@ void MainWindow::RebuildFontSubRuleList() {
                     idxTb.FontFamily(FontFamily(L"Consolas"));
                     idxTb.FontSize(12);
                     idxTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-                    idxTb.Foreground(inst ? greenTb.title : redTb.title);
+                    idxTb.Foreground((inst && !srcCycleBlocked) ? greenTb.title : redTb.title);
                     idxTb.VerticalAlignment(VerticalAlignment::Center);
                     Grid::SetColumn(idxTb, 0);
                     lineGrid.Children().Append(idxTb);
                 }
+
+                StackPanel prevCol;
+                prevCol.Spacing(3);
+                prevCol.VerticalAlignment(VerticalAlignment::Center);
 
                 TextBlock prevTb;
                 prevTb.TextWrapping(TextWrapping::Wrap);
@@ -7763,15 +7835,26 @@ void MainWindow::RebuildFontSubRuleList() {
                     prevTb.Foreground(redTb.title);
                     prevTb.Text(W2H(missingText));
                 }
-                Grid::SetColumn(prevTb, 1);
-                lineGrid.Children().Append(prevTb);
+                prevCol.Children().Append(prevTb);
+
+                if (srcCycleBlocked) {
+                    TextBlock cycSrcTb;
+                    cycSrcTb.Text(W2H(L"\u26A0 " + i18n::Tr("gui.fontsub.cycle.source_blocked_hint")));
+                    cycSrcTb.FontSize(11.5);
+                    cycSrcTb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+                    cycSrcTb.Foreground(redTb.title);
+                    cycSrcTb.TextWrapping(TextWrapping::Wrap);
+                    prevCol.Children().Append(cycSrcTb);
+                }
+                Grid::SetColumn(prevCol, 1);
+                lineGrid.Children().Append(prevCol);
 
                 Border lineCard;
                 lineCard.CornerRadius({ 5, 5, 5, 5 });
                 lineCard.Padding({ 8, 5, 8, 5 });
                 lineCard.BorderThickness({ 1, 1, 1, 1 });
-                lineCard.Background(inst ? greenTb.bg : redTb.bg);
-                lineCard.BorderBrush(inst ? greenTb.border : redTb.border);
+                lineCard.Background((inst && !srcCycleBlocked) ? greenTb.bg : redTb.bg);
+                lineCard.BorderBrush((inst && !srcCycleBlocked) ? greenTb.border : redTb.border);
                 lineCard.Child(lineGrid);
                 srcPrevList.Children().Append(lineCard);
             }
@@ -8333,6 +8416,11 @@ void MainWindow::UpdateMacInputTabChrome() {
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
     const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
+    const ToneBrushes redTb     = GetToneBrushes(L"Red", dark);
+    const FontSubCycleReport tabCycleRep = AnalyzeFontSubstitutionCycles(m_fontSubDraft);
+    const bool rulesHasCycle  = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::CustomRule);
+    const bool winUiHasCycle  = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::WinUiComponent);
+    const bool commonHasCycle = tabCycleRep.HasBlockingCycleInTier(FontSubOwnerTier::CommonStyle);
     const ToneBrushes slateTb   = GetToneBrushes(L"Slate", dark);
     const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
     const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);

@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.11.4` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.11.5` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.11.5** | 폰트 대체 기능 전 3단계(폰트군 규칙·윈도우 UI·공통 스타일 및 영역 보완) 통합 무한 순환 점검·차단 구현 — `RuleCount==0` 환경, 공통 스타일 상호 순환(`Sans-serif`↔`Serif`↔`Fixed-width`), 교차 단계 순환(Tier 2/3↔Tier 1), 웨이트 서브패밀리 순환, 부분 자기 순환까지 모두 탐지해 순환이 시작되는 정확한 설정 지점(원본 칩·대상 카드·영역 보완 행·전역 배너·탭 배지)에 5개 언어 경고를 표시하고 렌더링 시 시스템 기본 폰트로 안전 폴백 | [121. v2.11.5 ↓](#v2-11-5) |
 | **v2.11.4** | Windows Terminal(`wt.exe`)에서 `Jetendard` 등 고정폭(Monospace) 폰트가 공통 스타일 `Sans-serif`(비례 폰트)로 오분류·치환되어 자간 겹침·벌어짐(`W ndows`, `gi t`, `Consol e`)이 발생하던 버그 수정 — `IDWriteFont1::IsMonospacedFont()` 실측 메타데이터 우선 판별, `Jetendard` 고정폭 목록 교정·`Monotype Corsiva` 오탐 차단, Tier-3 공통 스타일이 활성 대체 대상·영역 보완 폰트를 재가로채기하지 않도록 보호 | [120. v2.11.4 ↓](#v2-11-4) |
 | **v2.11.3** | PotPlayer 선택 탭 등 32비트 혼합 XRGB DIB(`0x00FFFFFF` 내부 + `0xFF` 테두리)의 안티앨리어싱 검은 외곽 점 버그 수정(프리멀티플라이드 불변성 검사 + 픽셀별 가드), 레거시 Win32 GDI/Uniscribe(`ScriptStringAnalyse`·`DrawTextExW`·`GetCharWidth32W`·`GetCharABCWidthsW`·`GetTextExtent*`)에서 ``(`U+F8FF`) 등 새옷 전용 기호 폭을 공식 `piDx`·메트릭 훅으로 정확히 전달하고 `BuildAppleLogoGlyph` 좌우 사이드베어링 대칭 정렬(`lsb=105`/`rsb=105`)해 가짜 후행 공백·겹침 완전 해소 | [119. v2.11.3 ↓](#v2-11-3) |
 | **v2.11.2** | `Noto Sans KR` / Source Han CJK 대체 폰트에서 Windows 11 설정(`taskbar`/`title bars`/`window`/`accent`)의 `bar`·`in`·`cc` 가로 폭이 1-em CJK 사각 단위(`㍴`/`㏌`/`㏄`)로 뭉개지는 OpenType `dlig` 버그 차단(DirectWrite `GetGlyphs`·`SetTypography` & Uniscribe `ScriptShapeOpenType`), Windows `제목 표시줄 및 창 테두리에 테마 색 표시`(`DWM\ColorPrevalence=1`) 활성 시 설정 창 외곽선에 Accent Color 실시간 적용, x64 단독 패키징 시 32비트 WoW64 헬퍼 자동 동봉 및 업그레이드 전 구 오류 로그 정리 | [118. v2.11.2 ↓](#v2-11-2) |
@@ -2417,3 +2418,13 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 | **실측 `IDWriteFont1::IsMonospacedFont()` 기반 고정폭 분류** | 설치된 폰트 카탈로그 구축 시 DirectWrite `IDWriteFont1::IsMonospacedFont()`(Windows Terminal과 동일한 고정폭 판별 기준) 및 Win32 서브패밀리·이중언어 별칭의 고정폭 메타데이터를 수집해 `ClassifyFontGenericStyle` 최우선 단계에서 판별하도록 개편. `Jetendard`가 기존 `kSansExact[]`에 오등록되어 Windows Terminal에서 비례 `Noto Sans KR`로 치환되며 셀 격자와 충돌(`W ndows`, `Ter mi nal`, `gi t`, `Consol e`)하던 근본 원인을 해소하고 `Monaspace`·`HackGen`·`Cica`·`Sarasa Term` 등 커스텀 코딩 폰트 전반을 일관 보호 | `src/common/saeot_font_sub.cpp` |
 | **비례 폰트 부분문자열 오탐 차단 & 웨이트 서브패밀리 정규화** | 실측상 비례 폰트(`IsMonospacedFont() == FALSE`)로 확인된 서체(예: `Monotype Corsiva`) 및 `monotype`/`encode`/`decode`가 `kFixedSub` 부분일치로 고정폭에 오분류되던 문제 차단. `StripWeightStyleSuffixLower`를 `ClassifyFontGenericStyle`에도 적용해 `Jetendard Medium`·`Consolas Bold` 등 서브패밀리명 분류 정합성 확보 | `src/common/saeot_font_sub.cpp` |
 | **Tier-3 공통 스타일 활성 대상·보완 폰트 재가로채기 방지** | `ResolveFromCompiled`의 3순위 공통 스타일 단계에서 Tier 1/2/3 활성 대체 대상(예: `FixedWidth=Jetendard`) 및 영역 보완 폰트(예: `Google Sans Medium`)를 다른 공통 스타일 슬롯(`SansSerif` 등)으로 재치환하지 않도록 보호 가드 및 회귀 테스트 추가(187/187 PASS) | `src/common/saeot_font_sub.cpp`, `tests/saeot_tests.cpp` |
+
+---
+
+<a id="v2-11-5"></a>
+## 121. v2.11.5 — 폰트 대체 전 3단계 통합 무한 순환 점검 · 설정 지점별 인라인 경고 · 시스템 기본 폰트 안전 렌더링
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **전 3단계 통합 순환 그래프 분석 및 런타임 시스템 기본 폰트 차단** | 기존 `RuleCount == 0` 조기 종료로 누락되던 Tier 2(윈도우 UI)·Tier 3(공통 스타일) 및 영역 보완 순환 검사를 전면 활성화. Tier 3 상호 스타일 순환(`Sans-serif`↔`Serif`↔`Fixed-width` 2/3-사이클 및 진입 경로), Tier 2/3↔Tier 1 교차 단계 순환, 웨이트 서브패밀리 순환(`Arial → Segoe UI Semibold` + `Segoe UI → Arial`), Tier 2 경유 보완 폰트 순환, 부분 자기 순환(`{ Helvetica, Arial } → Arial`의 `Arial` 단독 차단)까지 탐지해 `CompileSettings`·`CompileTierSlotTarget`에서 시스템 기본 폰트로 안전 렌더링 보장 | `src/common/saeot_font_sub.h`, `src/common/saeot_font_sub.cpp` |
+| **순환 시작 설정 지점별 인라인 경고 UI & CLI 상태 연동** | 설정 창 `폰트 교체` 상단 전역 순환 경고 배너(`BannerFontSubGlobalCycle`) 및 탭 헤더 적색 `⚠` 경고를 추가하고, 순환이 시작되는 정확한 지점 — Tier 1 원본 폰트 칩/미리보기 행·대상 칩/미리보기·영역 보완 칩, Tier 2 윈도우 UI 카드·미리보기·영역 보완, Tier 3 공통 스타일 카드·미리보기·영역 보완 — 에 적색 강조 및 5개 언어(`ko`/`en`/`ja`/`zh-cn`/`zh-tw`) 경고 메시지 표시. `saeot_cli status`/`fontsub list`/`fontsub trace`에도 2·3순위 순환 차단 표시 반영(188/188 PASS) | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_i18n*.cpp`, `src/cli/main.cpp`, `tests/saeot_tests.cpp` |

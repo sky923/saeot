@@ -84,7 +84,7 @@ flowchart LR
 
 ### 1) システムインストーラー（推奨）
 
-[GitHub Releases](https://github.com/sky923/saeot/releases) から `saeot-v2.11.4-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）をダウンロードして実行します。
+[GitHub Releases](https://github.com/sky923/saeot/releases) から `saeot-v2.11.5-win11-<arch>-setup.exe`（`x64` / `arm64` / `x86`）をダウンロードして実行します。
 
 > [!NOTE]
 > **Windows 11 Smart App Control (SAC):** 未署名ビルドのため SAC が *オン* の環境ではブロックされます。**Windows セキュリティ → アプリとブラウザー コントロール → スマート アプリ コントロールの設定** を *オフ* にしてください（Defender・SmartScreen は維持されます）。詳細: [FAQ.md](FAQ.md)
@@ -111,7 +111,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-build-env.ps1
 # 3. Release ビルド + インストーラー・ZIP 生成 [一般ユーザー]
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Config Release -Arch all -Package
 
-# 4. 187項目自動テスト実行 [一般ユーザー]
+# 4. 188項目自動テスト実行 [一般ユーザー]
 .\dist\x64\saeot_tests.exe
 
 # 5. 自動起動登録 / 完全削除 [管理者推奨]
