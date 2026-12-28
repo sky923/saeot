@@ -1149,7 +1149,9 @@ namespace {
 
 struct ClickToRunWinProbeCtx {
     DWORD pid = 0;
+    bool  hasMainFrameWindow = false;
     bool  hasVisibleMainFrame = false;
+    bool  hasProtectedViewFrame = false;
     bool  hasVisibleSplash = false;
 };
 
@@ -1157,6 +1159,7 @@ bool IsOfficeMainFrameWindowClass(const wchar_t* cls) noexcept {
     if (!cls || !cls[0]) return false;
     static const wchar_t* kMainClasses[] = {
         L"XLMAIN",
+        L"XLMAINPV",
         L"OpusApp",
         L"PPTFrameClass",
         L"rctrl_renwnd32",
@@ -1178,17 +1181,29 @@ BOOL CALLBACK CheckClickToRunWinForPidProc(HWND hwnd, LPARAM lParam) {
     DWORD winPid = 0;
     GetWindowThreadProcessId(hwnd, &winPid);
     if (winPid != ctx->pid) return TRUE;
-    if (!IsWindowVisible(hwnd)) return TRUE;
 
     wchar_t cls[64]{};
     GetClassNameW(hwnd, cls, _countof(cls));
+
+    const bool visible = (IsWindowVisible(hwnd) != FALSE);
     if (_wcsicmp(cls, L"MsoSplash") == 0) {
-        ctx->hasVisibleSplash = true;
+        if (visible) {
+            ctx->hasVisibleSplash = true;
+        }
         return TRUE;
     }
     if (_wcsicmp(cls, L"MSO_BORDEREFFECT_WINDOW_CLASS") == 0) {
         return TRUE;
     }
+
+    if (IsOfficeMainFrameWindowClass(cls)) {
+        ctx->hasMainFrameWindow = true;
+        if (_wcsicmp(cls, L"XLMAINPV") == 0) {
+            ctx->hasProtectedViewFrame = true;
+        }
+    }
+
+    if (!visible) return TRUE;
 
     RECT rc{};
     if (!GetWindowRect(hwnd, &rc)) return TRUE;
@@ -1231,58 +1246,134 @@ uint64_t QueryProcessUptimeMs(DWORD pid) noexcept {
 
 } // namespace
 
+bool IsOfficeEmbeddingCommandLine(const std::wstring& cmdLine) noexcept {
+    if (cmdLine.empty()) return false;
+    size_t i = 0;
+    const size_t n = cmdLine.size();
+    bool firstToken = true;
+    while (i < n) {
+        while (i < n && (cmdLine[i] == L' ' || cmdLine[i] == L'\t')) ++i;
+        if (i >= n) break;
+        std::wstring tok;
+        bool inQuotes = false;
+        while (i < n) {
+            wchar_t ch = cmdLine[i++];
+            if (ch == L'"') {
+                inQuotes = !inQuotes;
+            } else if (!inQuotes && (ch == L' ' || ch == L'\t')) {
+                break;
+            } else {
+                tok.push_back(static_cast<wchar_t>(std::towlower(ch)));
+            }
+        }
+        if (firstToken) {
+            firstToken = false;
+            continue;
+        }
+        if (tok == L"/embedding" || tok == L"-embedding") {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool EvaluateClickToRunReadiness(const ClickToRunReadinessSnapshot& snap) noexcept {
+    // 1. NEVER inject while Office's MsoSplash ("Opening - Excel/Word/PowerPoint") is visible!
+    if (snap.hasVisibleSplash) {
+        return false;
+    }
+
+    // 2. Primary settled pre-Frame-1 "Golden Window":
+    //    Wait until BOTH the Office main frame window (XLMAIN / XLMAINPV / OpusApp / PPTFrameClass /
+    //    etc., even while IsWindowVisible == FALSE) has been created on the UI thread AND all core
+    //    Office/font DLLs (dwrite.dll + full mso.dll + gdiplus.dll) are ALREADY mapped!
+    //    Empirically in Excel/Word/PowerPoint this occurs at t = 270-400 ms (after App-V/C2R/
+    //    module-version verification and ~135+ DLL loads are complete, eliminating mid-bootstrap
+    //    races and secondary lazy MH_ApplyQueued freezes) yet STILL 250-390 ms BEFORE Frame #1
+    //    paints — delivering 100% pixel-#1 uniform macOS FreeType rendering with zero patchwork!
+    if (snap.hasMainFrameWindow && snap.hasDWrite && snap.hasMso && snap.hasGdiPlus) {
+        // For Protected View AppContainer / /Embedding children (XLMAINPV) that never become a
+        // visible top-level window, let the parent<->sandbox IPC handshake settle >= 400 ms first.
+        if ((snap.hasProtectedViewFrame || snap.isAppContainer || snap.isEmbeddingChild) &&
+            !snap.hasVisibleMainFrame) {
+            return snap.uptimeMs >= 400ULL;
+        }
+        return true;
+    }
+
+    // 3. Visible main frame fallback (non-MSO Click-to-Run/Detours apps, Office apps that don't
+    //    preload gdiplus.dll, or already-open Office windows when saeot starts later):
+    if (snap.hasVisibleMainFrame) {
+        return true;
+    }
+
+    // 4. Headless /Embedding child fallback ONLY (never fires prematurely on a slow-opening main
+    //    "EXCEL.EXE file.xlsx" before XLMAIN is created!):
+    if (snap.isEmbeddingChild && snap.hasDWrite && snap.hasMso && snap.hasGdiPlus &&
+        snap.uptimeMs >= 2500ULL) {
+        return true;
+    }
+
+    return false;
+}
+
 bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
     if (pid <= 4) return false;
     if (IsProcessSuspendedOrUninitialized(pid)) return false;
 
-    // 1. Primary "Golden Window" check (pre-Frame-1):
-    //    Once BOTH dwrite.dll (mapped at its canonical high base) AND an Office runtime core
-    //    module (mso.dll / mso20win32client.dll / mso30win32client.dll / mso40uiwin32client.dll)
-    //    are loaded, AppVIsvSubsystems*.dll / C2R*.dll / .detourc bootstrap is 100% complete!
-    //    In Excel / Word / PowerPoint this occurs at ~130-260 ms — 450-700 ms BEFORE XLMAIN /
-    //    OpusApp / PPTFrameClass shows and paints Frame #1 — so injecting now renders 100% of
-    //    the Ribbon, Formula Bar, Grid, and Document Canvas in macOS FreeType from pixel #1!
-    bool hasDWrite = false;
-    bool hasOfficeCore = false;
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-    if (snap != INVALID_HANDLE_VALUE) {
-        MODULEENTRY32W me{};
-        me.dwSize = sizeof(me);
-        if (Module32FirstW(snap, &me)) {
-            do {
-                if (_wcsicmp(me.szModule, L"dwrite.dll") == 0) {
-                    hasDWrite = true;
-                } else if (_wcsicmp(me.szModule, L"mso.dll") == 0 ||
-                           _wcsicmp(me.szModule, L"mso20win32client.dll") == 0 ||
-                           _wcsicmp(me.szModule, L"mso30win32client.dll") == 0 ||
-                           _wcsicmp(me.szModule, L"mso40uiwin32client.dll") == 0) {
-                    hasOfficeCore = true;
-                }
-                if (hasDWrite && hasOfficeCore) {
-                    break;
-                }
-            } while (Module32NextW(snap, &me));
-        }
-        CloseHandle(snap);
-    }
-    if (hasDWrite && hasOfficeCore) {
-        return true;
-    }
+    ClickToRunReadinessSnapshot snap{};
 
-    // 2. Fallback window check (non-MSO Click-to-Run / Detours executables or before dwrite.dll loads):
-    //    Wait while MsoSplash is visible; unlock once a real non-splash frame window is visible.
-    ClickToRunWinProbeCtx winCtx{ pid, false, false };
+    // Step 1: Always inspect windows FIRST so visible MsoSplash is strictly respected!
+    ClickToRunWinProbeCtx winCtx{ pid, false, false, false, false };
     EnumWindows(CheckClickToRunWinForPidProc, reinterpret_cast<LPARAM>(&winCtx));
-    if (winCtx.hasVisibleSplash) {
+    snap.hasVisibleSplash      = winCtx.hasVisibleSplash;
+    snap.hasMainFrameWindow    = winCtx.hasMainFrameWindow;
+    snap.hasVisibleMainFrame   = winCtx.hasVisibleMainFrame;
+    snap.hasProtectedViewFrame = winCtx.hasProtectedViewFrame;
+    if (snap.hasVisibleSplash) {
         return false;
     }
-    if (winCtx.hasVisibleMainFrame) {
-        return true;
+
+    // Step 2: Inspect loaded Office/font modules in one snapshot
+    HANDLE snapMod = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snapMod != INVALID_HANDLE_VALUE) {
+        MODULEENTRY32W me{};
+        me.dwSize = sizeof(me);
+        if (Module32FirstW(snapMod, &me)) {
+            do {
+                if (_wcsicmp(me.szModule, L"dwrite.dll") == 0) {
+                    snap.hasDWrite = true;
+                } else if (_wcsicmp(me.szModule, L"mso.dll") == 0) {
+                    snap.hasMso = true;
+                } else if (_wcsicmp(me.szModule, L"gdiplus.dll") == 0) {
+                    snap.hasGdiPlus = true;
+                }
+                if (snap.hasDWrite && snap.hasMso && snap.hasGdiPlus) {
+                    break;
+                }
+            } while (Module32NextW(snapMod, &me));
+        }
+        CloseHandle(snapMod);
     }
 
-    // 3. Fallback for headless/Protected View sandboxed children (e.g. "EXCEL.EXE /Embedding")
-    //    that lack an MSO core DLL or visible frame: require dwrite.dll + >= 1000 ms uptime.
-    return hasDWrite && (QueryProcessUptimeMs(pid) >= 1000ULL);
+    // Step 3: Query lightweight AppContainer/Embedding/uptime metadata only when needed
+    if (!snap.hasVisibleMainFrame) {
+        std::wstring cmdLine;
+        if (QueryProcessCommandLineW(pid, cmdLine)) {
+            snap.isEmbeddingChild = IsOfficeEmbeddingCommandLine(cmdLine);
+        }
+        if (HANDLE hLim = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+            bool isAc = false, isLpac = false;
+            QueryProcessTokenContainerFlags(hLim, isAc, isLpac);
+            snap.isAppContainer = isAc || isLpac;
+            CloseHandle(hLim);
+        }
+        if (snap.hasProtectedViewFrame || snap.isAppContainer || snap.isEmbeddingChild) {
+            snap.uptimeMs = QueryProcessUptimeMs(pid);
+        }
+    }
+
+    return EvaluateClickToRunReadiness(snap);
 }
 
 bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) noexcept {

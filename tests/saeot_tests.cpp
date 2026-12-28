@@ -14410,6 +14410,77 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
               track.childThemeCount > 0 && track.childSysColCount > 0,
               "BroadcastSystemFontRefresh dispatches WM_THEMECHANGED + WM_SYSCOLORCHANGE to Office frames & visible children");
     }
+
+    // 9. Settled pre-Frame-1 Click-to-Run readiness state machine & /Embedding command-line classifier
+    {
+        // Premature t=174ms (dwrite + mso only, no XLMAIN frame and no gdiplus yet) MUST defer
+        ClickToRunReadinessSnapshot premature{};
+        premature.hasDWrite = true;
+        premature.hasMso    = true;
+        const bool rejectPrematureNoFrame = !EvaluateClickToRunReadiness(premature);
+
+        // Even with gdiplus loaded, still defer until hidden XLMAIN/OpusApp/PPTFrameClass exists
+        ClickToRunReadinessSnapshot noFrameYet = premature;
+        noFrameYet.hasGdiPlus = true;
+        noFrameYet.uptimeMs   = 3000ULL;
+        const bool rejectSlowOpenBeforeFrame = !EvaluateClickToRunReadiness(noFrameYet);
+
+        // Visible MsoSplash MUST ALWAYS block even when hidden frame + all core DLLs exist!
+        ClickToRunReadinessSnapshot splashVis{};
+        splashVis.hasVisibleSplash   = true;
+        splashVis.hasMainFrameWindow = true;
+        splashVis.hasDWrite          = true;
+        splashVis.hasMso             = true;
+        splashVis.hasGdiPlus         = true;
+        const bool rejectVisibleSplash = !EvaluateClickToRunReadiness(splashVis);
+
+        // True settled pre-Frame-1 window: hidden XLMAIN exists + dwrite/mso/gdiplus loaded + no visible splash -> UNLOCK!
+        ClickToRunReadinessSnapshot preFrame1{};
+        preFrame1.hasMainFrameWindow  = true;
+        preFrame1.hasVisibleMainFrame = false;
+        preFrame1.hasVisibleSplash    = false;
+        preFrame1.hasDWrite           = true;
+        preFrame1.hasMso              = true;
+        preFrame1.hasGdiPlus          = true;
+        const bool acceptPreFrame1 = EvaluateClickToRunReadiness(preFrame1);
+
+        // Missing gdiplus on hidden frame -> wait so single MH_ApplyQueued catches all font DLLs at once
+        ClickToRunReadinessSnapshot missingGdip = preFrame1;
+        missingGdip.hasGdiPlus = false;
+        const bool rejectHiddenMissingGdip = !EvaluateClickToRunReadiness(missingGdip);
+
+        // Protected View AppContainer child (XLMAINPV): wait < 400ms, unlock >= 400ms
+        ClickToRunReadinessSnapshot pvEarly = preFrame1;
+        pvEarly.hasProtectedViewFrame = true;
+        pvEarly.isAppContainer        = true;
+        pvEarly.isEmbeddingChild      = true;
+        pvEarly.uptimeMs              = 200ULL;
+        ClickToRunReadinessSnapshot pvSettled = pvEarly;
+        pvSettled.uptimeMs = 450ULL;
+        const bool pvGateOk = !EvaluateClickToRunReadiness(pvEarly) && EvaluateClickToRunReadiness(pvSettled);
+
+        // Headless /Embedding child without frame: wait < 2500ms, unlock >= 2500ms
+        ClickToRunReadinessSnapshot embEarly{};
+        embEarly.isEmbeddingChild = true;
+        embEarly.hasDWrite        = true;
+        embEarly.hasMso           = true;
+        embEarly.hasGdiPlus       = true;
+        embEarly.uptimeMs         = 1200ULL;
+        ClickToRunReadinessSnapshot embSettled = embEarly;
+        embSettled.uptimeMs = 2600ULL;
+        const bool embGateOk = !EvaluateClickToRunReadiness(embEarly) && EvaluateClickToRunReadiness(embSettled);
+
+        // /Embedding command-line detection (must NOT false-positive on workbook path containing "Embedding"!)
+        const bool embCmdOk =
+            IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\"  /Embedding") &&
+            IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" -embedding") &&
+            !IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" \"C:\\Users\\test\\My Embedding Sheet.xlsx\"") &&
+            !IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" \"C:\\Users\\test\\report.xlsx\"");
+
+        CHECK(rejectPrematureNoFrame && rejectSlowOpenBeforeFrame && rejectVisibleSplash &&
+              acceptPreFrame1 && rejectHiddenMissingGdip && pvGateOk && embGateOk && embCmdOk,
+              "Click-to-Run pre-Frame-1 readiness gate enforces hidden frame + core DLLs + splash/Protected-View guards");
+    }
 }
 
 int main(int argc, char** argv) {

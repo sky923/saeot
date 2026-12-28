@@ -159,9 +159,30 @@ bool IsCurrentProcessSafeFontOnlyUi() noexcept;
 // CreateProcessW/A, LoadLibraryExW, CreateWindowExW/A (AutoGdiScaling), and Titlebar hooks that
 // collide with AppVIsvSubsystems*.dll's Microsoft Detours hooks and custom Office CSD chrome.
 bool IsCurrentProcessOfficeClickToRun() noexcept;
+// Snapshot of window & module readiness state for Microsoft Office Click-to-Run / Detours apps.
+struct ClickToRunReadinessSnapshot {
+    bool     hasVisibleSplash      = false;
+    bool     hasMainFrameWindow    = false; // Office main frame exists (hidden OR visible: XLMAIN/OpusApp/PPTFrameClass/...)
+    bool     hasVisibleMainFrame   = false; // Non-splash main frame is already visible
+    bool     hasProtectedViewFrame = false; // XLMAINPV AppContainer Protected View child frame
+    bool     isAppContainer        = false;
+    bool     isEmbeddingChild      = false; // /Embedding or -Embedding child process
+    bool     hasDWrite             = false;
+    bool     hasMso                = false; // Full core mso.dll loaded
+    bool     hasGdiPlus            = false; // gdiplus.dll loaded (all hooked font DLLs already mapped)
+    uint64_t uptimeMs              = 0ULL;
+};
+
+// Pure decision function for Click-to-Run pre-Frame-1 readiness (unit-testable across all states).
+bool EvaluateClickToRunReadiness(const ClickToRunReadinessSnapshot& snap) noexcept;
+
+// Returns true if `cmdLine` contains a standalone /Embedding or -Embedding switch.
+bool IsOfficeEmbeddingCommandLine(const std::wstring& cmdLine) noexcept;
+
 // Returns true once a Click-to-Run / Detours target process (`pid`) has completed early App-V /
-// Detours bootstrap (owns a visible top-level window OR has finished loading dwrite.dll / mso.dll),
-// making remote DLL injection safe without loader/Detours startup races.
+// Detours bootstrap and reached the settled pre-Frame-1 window (hidden main frame created +
+// dwrite.dll + mso.dll + gdiplus.dll loaded with MsoSplash not visible), OR already displays a
+// non-splash main frame window.
 bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept;
 // Returns true for Chromium/CEF/Electron non-rendering subprocess command lines
 // (--type=gpu-process, --type=utility, --type=crashpad-handler, --type=broker, --type=ppapi,

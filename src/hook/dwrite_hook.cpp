@@ -819,6 +819,35 @@ struct ScopedDWriteBatchApply {
     }
 };
 
+// Returns true strictly when `addr` resides inside dwrite.dll or DWriteCore.dll
+// (or saeot_tests.exe during unit tests). Prevents VTableSlotTable from ever inline-patching
+// app-implemented custom COM wrappers (e.g. Microsoft Office mso.dll / oart.dll / gfx.dll /
+// EXCEL.EXE or 3rd-party COM add-in IDWriteFontFallback/IDWriteFontFace objects) or triggering
+// mid-render MinHook SuspendThread freezes on foreign modules!
+static bool IsAddressInDWriteModule(const void* addr) noexcept {
+    if (!addr) return false;
+    HMODULE hOwner = nullptr;
+    if (!GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(addr), &hOwner) || !hOwner) {
+        return false;
+    }
+    const HMODULE hDw = GetModuleHandleW(L"dwrite.dll");
+    if (hDw && hOwner == hDw) return true;
+    const HMODULE hDwCore = GetModuleHandleW(L"DWriteCore.dll");
+    if (hDwCore && hOwner == hDwCore) return true;
+
+    int testSt = g_isTestRunnerState.load(std::memory_order_acquire);
+    if (testSt < 0) {
+        testSt = (GetCurrentProcessNameLower() == L"saeot_tests.exe") ? 1 : 0;
+        g_isTestRunnerState.store(testSt, std::memory_order_release);
+    }
+    if (testSt != 0 && hOwner == GetModuleHandleW(nullptr)) {
+        return true;
+    }
+    return false;
+}
+
 template <typename Tag, typename Ret, typename... Args>
 struct VTableSlotTable {
     using Fn = Ret(STDMETHODCALLTYPE*)(Args...);
@@ -832,7 +861,7 @@ struct VTableSlotTable {
     }
 
     static bool HookLocked(void* target) {
-        if (!target) return false;
+        if (!target || !IsAddressInDWriteModule(target)) return false;
         size_t freeSlot = kMaxSlots;
         for (size_t i = 0; i < kMaxSlots; ++i) {
             if (targets[i] == target) return true;
@@ -4775,19 +4804,21 @@ static void HookFontFallbackVTableIfNew(IDWriteFontFallback* fb) {
         }
     }
 
-    ScopedDWriteBatchApply batch;
-    void** fbVtbl = reinterpret_cast<void**>(vtblPtr);
-    // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: slot 3 = IDWriteFontFallback::MapCharacters
-    TblFallbackMapChars0::HookLocked(fbVtbl[3]);
+    if (IsAddressInDWriteModule(vtblPtr)) {
+        ScopedDWriteBatchApply batch;
+        void** fbVtbl = reinterpret_cast<void**>(vtblPtr);
+        // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: slot 3 = IDWriteFontFallback::MapCharacters
+        TblFallbackMapChars0::HookLocked(fbVtbl[3]);
 
-    IDWriteFontFallback1* fb1 = nullptr;
-    if (SUCCEEDED(fb->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&fb1))) && fb1) {
-        void** fb1Vtbl = *reinterpret_cast<void***>(fb1);
-        // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h: slot 4 = IDWriteFontFallback1::MapCharacters
-        if (fb1Vtbl) TblFallbackMapChars1::HookLocked(fb1Vtbl[4]);
-        fb1->Release();
+        IDWriteFontFallback1* fb1 = nullptr;
+        if (SUCCEEDED(fb->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&fb1))) && fb1) {
+            void** fb1Vtbl = *reinterpret_cast<void***>(fb1);
+            // Verified Windows 11 SDK 10.0.26100.0 dwrite_3.h: slot 4 = IDWriteFontFallback1::MapCharacters
+            if (fb1Vtbl) TblFallbackMapChars1::HookLocked(fb1Vtbl[4]);
+            fb1->Release();
+        }
+        batch.Commit();
     }
-    batch.Commit();
 
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenFallbackVtables[i].load(std::memory_order_relaxed) == nullptr) {
@@ -5769,15 +5800,17 @@ static void HookTextFormatVTableIfNew(IDWriteTextFormat* tf) {
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenTextFormatVtables[i].load(std::memory_order_relaxed) == vtblPtr) return;
     }
-    ScopedDWriteBatchApply batch;
-    IDWriteTextFormat1* tf1 = nullptr;
-    if (SUCCEEDED(tf->QueryInterface(__uuidof(IDWriteTextFormat1), reinterpret_cast<void**>(&tf1))) && tf1) {
-        void** tf1Vtbl = *reinterpret_cast<void***>(tf1);
-        // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: IUnknown(3)+IDWriteTextFormat(25)+6 = slot 34
-        if (tf1Vtbl) TblTextFormat1SetFontFallback::HookLocked(tf1Vtbl[34]);
-        tf1->Release();
+    if (IsAddressInDWriteModule(vtblPtr)) {
+        ScopedDWriteBatchApply batch;
+        IDWriteTextFormat1* tf1 = nullptr;
+        if (SUCCEEDED(tf->QueryInterface(__uuidof(IDWriteTextFormat1), reinterpret_cast<void**>(&tf1))) && tf1) {
+            void** tf1Vtbl = *reinterpret_cast<void***>(tf1);
+            // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: IUnknown(3)+IDWriteTextFormat(25)+6 = slot 34
+            if (tf1Vtbl) TblTextFormat1SetFontFallback::HookLocked(tf1Vtbl[34]);
+            tf1->Release();
+        }
+        batch.Commit();
     }
-    batch.Commit();
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenTextFormatVtables[i].load(std::memory_order_relaxed) == nullptr) {
             g_seenTextFormatVtables[i].store(vtblPtr, std::memory_order_release);
@@ -5797,21 +5830,23 @@ static void HookTextLayoutVTableIfNew(IDWriteTextLayout* tl) {
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenTextLayoutVtables[i].load(std::memory_order_relaxed) == vtblPtr) return;
     }
-    ScopedDWriteBatchApply batch;
-    void** tlVtbl = reinterpret_cast<void**>(vtblPtr);
-    // Verified Windows 11 SDK 10.0.26100.0 dwrite.h:
-    // IUnknown(3)+IDWriteTextFormat(25)+3  = slot 31 (SetFontFamilyName)
-    // IUnknown(3)+IDWriteTextFormat(25)+12 = slot 40 (SetTypography)
-    TblTextLayoutSetFontFamilyName::HookLocked(tlVtbl[31]);
-    TblTextLayoutSetTypography::HookLocked(tlVtbl[40]);
-    IDWriteTextLayout2* tl2 = nullptr;
-    if (SUCCEEDED(tl->QueryInterface(__uuidof(IDWriteTextLayout2), reinterpret_cast<void**>(&tl2))) && tl2) {
-        void** tl2Vtbl = *reinterpret_cast<void***>(tl2);
-        // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: IUnknown(3)+TF(25)+TL(39)+TL1(4)+7 = slot 78
-        if (tl2Vtbl) TblTextLayout2SetFontFallback::HookLocked(tl2Vtbl[78]);
-        tl2->Release();
+    if (IsAddressInDWriteModule(vtblPtr)) {
+        ScopedDWriteBatchApply batch;
+        void** tlVtbl = reinterpret_cast<void**>(vtblPtr);
+        // Verified Windows 11 SDK 10.0.26100.0 dwrite.h:
+        // IUnknown(3)+IDWriteTextFormat(25)+3  = slot 31 (SetFontFamilyName)
+        // IUnknown(3)+IDWriteTextFormat(25)+12 = slot 40 (SetTypography)
+        TblTextLayoutSetFontFamilyName::HookLocked(tlVtbl[31]);
+        TblTextLayoutSetTypography::HookLocked(tlVtbl[40]);
+        IDWriteTextLayout2* tl2 = nullptr;
+        if (SUCCEEDED(tl->QueryInterface(__uuidof(IDWriteTextLayout2), reinterpret_cast<void**>(&tl2))) && tl2) {
+            void** tl2Vtbl = *reinterpret_cast<void***>(tl2);
+            // Verified Windows 11 SDK 10.0.26100.0 dwrite_2.h: IUnknown(3)+TF(25)+TL(39)+TL1(4)+7 = slot 78
+            if (tl2Vtbl) TblTextLayout2SetFontFallback::HookLocked(tl2Vtbl[78]);
+            tl2->Release();
+        }
+        batch.Commit();
     }
-    batch.Commit();
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenTextLayoutVtables[i].load(std::memory_order_relaxed) == nullptr) {
             g_seenTextLayoutVtables[i].store(vtblPtr, std::memory_order_release);
@@ -6395,16 +6430,18 @@ static void HookLocalFontFileLoaderIfNew(IDWriteLocalFontFileLoader* localLoader
         }
     }
 
-    ScopedDWriteBatchApply batch;
-    // Verified against Windows 11 SDK 10.0.26100.0 dwrite.h:
-    // IDWriteFontFileLoader::CreateStreamFromKey             = slot 3
-    // IDWriteLocalFontFileLoader::GetFilePathLengthFromKey   = slot 4
-    // IDWriteLocalFontFileLoader::GetFilePathFromKey         = slot 5
-    void** vtbl = reinterpret_cast<void**>(vtblPtr);
-    TblLocalCreateStream::HookLocked(vtbl[3]);
-    TblLocalGetFilePathLen::HookLocked(vtbl[4]);
-    TblLocalGetFilePath::HookLocked(vtbl[5]);
-    batch.Commit();
+    if (IsAddressInDWriteModule(vtblPtr)) {
+        ScopedDWriteBatchApply batch;
+        // Verified against Windows 11 SDK 10.0.26100.0 dwrite.h:
+        // IDWriteFontFileLoader::CreateStreamFromKey             = slot 3
+        // IDWriteLocalFontFileLoader::GetFilePathLengthFromKey   = slot 4
+        // IDWriteLocalFontFileLoader::GetFilePathFromKey         = slot 5
+        void** vtbl = reinterpret_cast<void**>(vtblPtr);
+        TblLocalCreateStream::HookLocked(vtbl[3]);
+        TblLocalGetFilePathLen::HookLocked(vtbl[4]);
+        TblLocalGetFilePath::HookLocked(vtbl[5]);
+        batch.Commit();
+    }
 
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenLocalLoaderVtables[i].load(std::memory_order_relaxed) == nullptr) {
@@ -6433,45 +6470,47 @@ static void HookFontFaceVTableIfNew(IDWriteFontFace* face) {
         }
     }
 
-    ScopedDWriteBatchApply batch;
-    // Verified against Windows 11 SDK 10.0.26100.0:
-    // IDWriteFontFace::TryGetFontTable              = slot 12
-    // IDWriteFontFace::ReleaseFontTable             = slot 13
-    // IDWriteFontFace::GetRecommendedRenderingMode  = slot 15
-    // IDWriteFontFace1::GetRecommendedRenderingMode = slot 27
-    // IDWriteFontFace2::GetRecommendedRenderingMode = slot 34
-    // IDWriteFontFace3::GetRecommendedRenderingMode = slot 44
-    // CRITICAL INVARIANT: Never install TryGetFontTable unless ReleaseFontTable succeeded,
-    // and activate both atomically inside one MH_ApplyQueued() batch!
-    void** vtbl0 = reinterpret_cast<void**>(vtblPtr);
-    const bool releaseHookOk = TblReleaseFontTable::HookLocked(vtbl0[13]);
-    if (releaseHookOk) {
-        TblTryGetFontTable::HookLocked(vtbl0[12]);
-    }
-    TblGetRecMode0::HookLocked(vtbl0[15]);
+    if (IsAddressInDWriteModule(vtblPtr)) {
+        ScopedDWriteBatchApply batch;
+        // Verified against Windows 11 SDK 10.0.26100.0:
+        // IDWriteFontFace::TryGetFontTable              = slot 12
+        // IDWriteFontFace::ReleaseFontTable             = slot 13
+        // IDWriteFontFace::GetRecommendedRenderingMode  = slot 15
+        // IDWriteFontFace1::GetRecommendedRenderingMode = slot 27
+        // IDWriteFontFace2::GetRecommendedRenderingMode = slot 34
+        // IDWriteFontFace3::GetRecommendedRenderingMode = slot 44
+        // CRITICAL INVARIANT: Never install TryGetFontTable unless ReleaseFontTable succeeded,
+        // and activate both atomically inside one MH_ApplyQueued() batch!
+        void** vtbl0 = reinterpret_cast<void**>(vtblPtr);
+        const bool releaseHookOk = TblReleaseFontTable::HookLocked(vtbl0[13]);
+        if (releaseHookOk) {
+            TblTryGetFontTable::HookLocked(vtbl0[12]);
+        }
+        TblGetRecMode0::HookLocked(vtbl0[15]);
 
-    IDWriteFontFace1* ff1 = nullptr;
-    if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace1), reinterpret_cast<void**>(&ff1))) && ff1) {
-        void** vtbl1 = *reinterpret_cast<void***>(ff1);
-        if (vtbl1) TblGetRecMode1::HookLocked(vtbl1[27]);
-        ff1->Release();
-    }
+        IDWriteFontFace1* ff1 = nullptr;
+        if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace1), reinterpret_cast<void**>(&ff1))) && ff1) {
+            void** vtbl1 = *reinterpret_cast<void***>(ff1);
+            if (vtbl1) TblGetRecMode1::HookLocked(vtbl1[27]);
+            ff1->Release();
+        }
 
-    IDWriteFontFace2* ff2 = nullptr;
-    if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace2), reinterpret_cast<void**>(&ff2))) && ff2) {
-        void** vtbl2 = *reinterpret_cast<void***>(ff2);
-        if (vtbl2) TblGetRecMode2::HookLocked(vtbl2[34]);
-        ff2->Release();
-    }
+        IDWriteFontFace2* ff2 = nullptr;
+        if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace2), reinterpret_cast<void**>(&ff2))) && ff2) {
+            void** vtbl2 = *reinterpret_cast<void***>(ff2);
+            if (vtbl2) TblGetRecMode2::HookLocked(vtbl2[34]);
+            ff2->Release();
+        }
 
-    IDWriteFontFace3* ff3 = nullptr;
-    if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace3), reinterpret_cast<void**>(&ff3))) && ff3) {
-        void** vtbl3 = *reinterpret_cast<void***>(ff3);
-        if (vtbl3) TblGetRecMode3::HookLocked(vtbl3[44]);
-        ff3->Release();
-    }
+        IDWriteFontFace3* ff3 = nullptr;
+        if (SUCCEEDED(face->QueryInterface(__uuidof(IDWriteFontFace3), reinterpret_cast<void**>(&ff3))) && ff3) {
+            void** vtbl3 = *reinterpret_cast<void***>(ff3);
+            if (vtbl3) TblGetRecMode3::HookLocked(vtbl3[44]);
+            ff3->Release();
+        }
 
-    batch.Commit();
+        batch.Commit();
+    }
 
     for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
         if (g_seenFaceVtables[i].load(std::memory_order_relaxed) == nullptr) {

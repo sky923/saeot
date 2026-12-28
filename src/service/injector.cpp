@@ -27,6 +27,7 @@ struct PidState {
     bool      settled           = false;
     bool      isCig             = false;
     bool      remoteLoadQueued  = false;
+    bool      inFlight          = false;
 };
 
 std::mutex g_injCacheMutex;
@@ -69,34 +70,53 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
         }
     } guard{ args->pid };
 
-    // Poll every 25ms (up to 4.0s) for the Click-to-Run "Golden Window":
-    // as soon as BOTH dwrite.dll AND an Office core DLL (mso*.dll) finish loading
-    // (typically t = 130-260ms — 450-700ms BEFORE XLMAIN/OpusApp/PPTFrameClass paints
-    // Frame #1!), inject immediately so 100% of Ribbon, Formula Bar, Grid, and Document
-    // Canvas render in macOS FreeType from pixel #1 with zero stale ClearType patches!
-    constexpr int kMaxPolls = 160; // 160 * 25ms = 4000ms
-    for (int i = 0; i < kMaxPolls; ++i) {
+    // Poll adaptively (25ms for the first 3.0s, then 50ms up to 12.0s for large/network workbooks)
+    // for the settled Click-to-Run pre-Frame-1 "Golden Window": hidden main frame created
+    // (XLMAIN / OpusApp / PPTFrameClass) + dwrite.dll + mso.dll + gdiplus.dll ALL loaded with
+    // MsoSplash not visible (~250-390ms BEFORE Frame #1 paints!).
+    constexpr int kFastPolls  = 120; // 120 * 25ms = 3000ms
+    constexpr int kTotalPolls = 300; // + 180 * 50ms = 12000ms total
+    for (int i = 0; i < kTotalPolls; ++i) {
         if (args->keepRunning && !args->keepRunning->load(std::memory_order_acquire)) {
             return 0;
         }
         if (!IsPidStillAlive(args->pid)) {
             return 0;
         }
+        bool waitOtherThread = false;
         {
             std::lock_guard<std::mutex> lock(g_injCacheMutex);
             auto it = g_pidStates.find(args->pid);
-            if (it != g_pidStates.end() && it->second.settled) {
-                return 0;
+            if (it != g_pidStates.end()) {
+                if (it->second.settled || it->second.remoteLoadQueued) {
+                    return 0;
+                }
+                if (it->second.inFlight) {
+                    waitOtherThread = true;
+                }
             }
+        }
+        if (waitOtherThread) {
+            Sleep(25);
+            continue;
         }
         if (IsProcessReadyForClickToRunInjection(args->pid)) {
             TryInjectSinglePid(
                 args->pid, args->nameLower,
                 args->hook64Path, args->helper32Path, args->hook32Path,
                 args->userExclusions);
-            return 0;
+            bool done = false;
+            {
+                std::lock_guard<std::mutex> lock(g_injCacheMutex);
+                auto it = g_pidStates.find(args->pid);
+                done = (it != g_pidStates.end() &&
+                        (it->second.settled || it->second.remoteLoadQueued || it->second.attempts > 0));
+            }
+            if (done) {
+                return 0;
+            }
         }
-        Sleep(25);
+        Sleep((i < kFastPolls) ? 25 : 50);
     }
     return 0;
 }
@@ -114,7 +134,7 @@ void ScheduleClickToRunGoldenWindowInject(
     {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         auto it = g_pidStates.find(pid);
-        if (it != g_pidStates.end() && it->second.settled) return;
+        if (it != g_pidStates.end() && (it->second.settled || it->second.remoteLoadQueued)) return;
         if (g_c2rWaitingPids.count(pid) != 0) return;
         if (g_activeC2rWaiters.load(std::memory_order_acquire) >= kMaxConcurrentC2rWaiters) return;
         g_c2rWaitingPids.insert(pid);
@@ -384,28 +404,47 @@ void TryInjectSinglePid(
 
     const ULONGLONG now = GetTickCount64();
     bool alreadyQueuedRemoteLoad = false;
+    bool deferBackoffActive = false;
     int attemptNum = 0;
 
+    // CRITICAL MUTUAL EXCLUSION (eliminates concurrent double-injection into EXCEL.EXE):
+    // ClickToRunGoldenWindowWaitWorker (threadpool), ETW worker, WinEvent callback, and periodic
+    // sweeps can all target the same PID simultaneously. Atomically claim per-PID `inFlight` here
+    // so AT MOST ONE thread can probe & call CreateRemoteThread(LoadLibraryW) for `pid` at a time!
     {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
-        if (st.settled) return;
+        if (st.settled || st.inFlight) return;
         if (st.attempts >= kMaxRetryAttempts) {
             st.settled = true;
             return;
         }
         if (st.attempts > 0 && now < st.nextRetryTick) return;
-        // If previously deferred (attempts == 0) waiting for startup bootstrap, allow an
-        // immediate wake-up as soon as the process shows a visible top-level window OR
-        // enters the Office Click-to-Run Golden Window (dwrite.dll + mso*.dll loaded)!
-        if (st.attempts == 0 && st.deferredCount > 0 && now < st.nextRetryTick) {
-            const bool officeReady = IsOfficeClickToRunAppProcessName(nameLower) &&
-                                     IsProcessReadyForClickToRunInjection(pid);
-            if (!officeReady && !HasVisibleTopLevelWindowForPid(pid)) {
-                return;
+        deferBackoffActive = (st.attempts == 0 && st.deferredCount > 0 && now < st.nextRetryTick);
+        st.inFlight = true;
+        alreadyQueuedRemoteLoad = st.remoteLoadQueued;
+    }
+
+    struct InFlightGuard {
+        DWORD targetPid;
+        ~InFlightGuard() {
+            std::lock_guard<std::mutex> lock(g_injCacheMutex);
+            auto it = g_pidStates.find(targetPid);
+            if (it != g_pidStates.end()) {
+                it->second.inFlight = false;
             }
         }
-        alreadyQueuedRemoteLoad = st.remoteLoadQueued;
+    } inFlightGuard{ pid };
+
+    // Evaluate deferred early wake-up OUTSIDE g_injCacheMutex (avoids holding global mutex during
+    // CreateToolhelp32Snapshot / EnumWindows): wake up early only if a real visible window appeared
+    // OR the Office Click-to-Run process reached the settled pre-Frame-1 window.
+    if (deferBackoffActive) {
+        const bool officeReady = IsOfficeClickToRunAppProcessName(nameLower) &&
+                                 IsProcessReadyForClickToRunInjection(pid);
+        if (!officeReady && !HasVisibleTopLevelWindowForPid(pid)) {
+            return;
+        }
     }
 
     auto markSettled = [&](bool isCig) {
@@ -1133,7 +1172,7 @@ bool IsPidSettledOrBackingOff(DWORD pid) {
     std::lock_guard<std::mutex> lock(g_injCacheMutex);
     auto it = g_pidStates.find(pid);
     if (it == g_pidStates.end()) return false;
-    if (it->second.settled) return true;
+    if (it->second.settled || it->second.inFlight) return true;
     return it->second.attempts > 0 && GetTickCount64() < it->second.nextRetryTick;
 }
 

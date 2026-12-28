@@ -83,10 +83,24 @@ static FnLdrUnregisterDllNotification g_pLdrUnregister = nullptr;
 static FnLdrLockLoaderLock            g_pLdrLockLoaderLock = nullptr;
 static FnLdrUnlockLoaderLock          g_pLdrUnlockLoaderLock = nullptr;
 
+static void ResolveNtdllLoaderLockApisOnce() noexcept {
+    if (g_pLdrLockLoaderLock && g_pLdrUnlockLoaderLock) return;
+    if (HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll")) {
+        if (!g_pLdrLockLoaderLock) {
+            g_pLdrLockLoaderLock = reinterpret_cast<FnLdrLockLoaderLock>(GetProcAddress(hNtdll, "LdrLockLoaderLock"));
+        }
+        if (!g_pLdrUnlockLoaderLock) {
+            g_pLdrUnlockLoaderLock = reinterpret_cast<FnLdrUnlockLoaderLock>(GetProcAddress(hNtdll, "LdrUnlockLoaderLock"));
+        }
+    }
+}
+
 static void WaitForLoaderLockDrain() noexcept {
     // Acquire and immediately release the OS loader lock WITHOUT holding g_lazyHookMutex.
-    // This guarantees any in-progress LdrLoadDll + DllMain routines have completely finished
-    // and released LdrpLoaderLock before we call GetProcAddress / MinHook MH_ApplyQueued!
+    // This guarantees any in-progress LdrLoadDll + DllMain routines (including our own
+    // remote LoadLibraryW("saeot_hook*.dll") thread and Office App-V delay-loads!) have
+    // completely exited ntdll!LdrpLoaderLock before we probe DWrite or call MH_ApplyQueued!
+    ResolveNtdllLoaderLockApisOnce();
     if (g_pLdrLockLoaderLock && g_pLdrUnlockLoaderLock) {
         ULONG disposition = 0;
         PVOID cookie = nullptr;
@@ -94,6 +108,21 @@ static void WaitForLoaderLockDrain() noexcept {
             g_pLdrUnlockLoaderLock(0, cookie);
         }
     }
+}
+
+static uint64_t QueryCurrentProcessUptimeMs() noexcept {
+    FILETIME ftCreate{}, ftExit{}, ftKernel{}, ftUser{};
+    if (!GetProcessTimes(GetCurrentProcess(), &ftCreate, &ftExit, &ftKernel, &ftUser)) {
+        return 0ULL;
+    }
+    FILETIME ftNow{};
+    GetSystemTimeAsFileTime(&ftNow);
+    ULARGE_INTEGER c{}, n{};
+    c.LowPart = ftCreate.dwLowDateTime;
+    c.HighPart = ftCreate.dwHighDateTime;
+    n.LowPart = ftNow.dwLowDateTime;
+    n.HighPart = ftNow.dwHighDateTime;
+    return (n.QuadPart >= c.QuadPart) ? ((n.QuadPart - c.QuadPart) / 10000ULL) : 0ULL;
 }
 
 static void QueueDeferredLazyHookWorker() noexcept;
@@ -254,14 +283,28 @@ static VOID CALLBACK OnLdrDllNotification(
         InvalidateRuntimeEngineCache();
     }
 
-    if (isChromiumBrowserDll || eqI(L"dwrite.dll") || eqI(L"dwritecore.dll") ||
-        eqI(L"d2d1.dll") || eqI(L"gdiplus.dll") || eqI(L"usp10.dll") || eqI(L"uxtheme.dll")) {
-        // If the current thread is already inside Hook_LoadLibraryExW, the outermost LoadLibraryExW
-        // call will install hooks synchronously the instant LdrLoadDll releases the loader lock —
-        // skip spawning a racing worker thread! Only defer when loaded via direct LdrLoadDll/delay-load.
-        if (GetLoadLibraryDepth() == 0) {
-            QueueDeferredLazyHookWorker();
-        }
+    // Only queue a deferred worker when the newly-loaded DLL actually still needs hooking!
+    // Prevents spurious worker spawns under loader lock when e.g. usp10.dll loads at t~570ms
+    // in Excel while ScriptTextOut is ALREADY hooked via gdi32full.dll, or d2d1.dll loads in
+    // Office Click-to-Run / Safe Font-Only processes where Direct2D hooks are intentionally skipped.
+    bool needLazyHook = false;
+    if (isChromiumBrowserDll) {
+        needLazyHook = !IsChromiumRenderTextPuaHookInstalled();
+    } else if (eqI(L"dwrite.dll")) {
+        needLazyHook = !IsDirectWriteHookInstalled();
+    } else if (eqI(L"dwritecore.dll")) {
+        needLazyHook = !IsDirectWriteCoreHookInstalled();
+    } else if (eqI(L"d2d1.dll")) {
+        needLazyHook = !IsCurrentProcessSafeFontOnlyUi() && !IsCurrentProcessOfficeClickToRun() && !IsDirect2DHookInstalled();
+    } else if (eqI(L"gdiplus.dll")) {
+        needLazyHook = !IsGdiPlusHookInstalled();
+    } else if (eqI(L"usp10.dll")) {
+        needLazyHook = !IsScriptTextOutHookInstalled();
+    } else if (eqI(L"uxtheme.dll")) {
+        needLazyHook = !IsThemeSysFontHookInstalled();
+    }
+    if (needLazyHook && GetLoadLibraryDepth() == 0) {
+        QueueDeferredLazyHookWorker();
     }
 }
 
@@ -310,11 +353,15 @@ static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam)
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == targetPid) {
         if (IsCurrentProcessOfficeClickToRun()) {
-            // In Office Click-to-Run, skip hidden/splash/border-effect windows so startup IPC is untouched.
-            // On already-visible Office UI frames (XLMAIN, OpusApp, PPTFrameClass, Outlook, etc.),
-            // plain RedrawWindow/WM_SETTINGCHANGE is ignored by cached NetUI Ribbon & Sheet Grid bitmaps;
-            // posting WM_THEMECHANGED + WM_SYSCOLORCHANGE to the frame and visible UI children (NetUIHWND,
-            // EXCEL7, _WwG, mdiClass) immediately flushes cached offscreen text bitmaps across the whole UI!
+            // In Office Click-to-Run:
+            // - During pre-Frame-1 attach (XLMAIN/OpusApp/PPTFrameClass hidden), IsWindowVisible is FALSE
+            //   so ZERO startup messages are sent and Frame #1 paints natively through our active hooks!
+            // - If a frame just appeared during early workbook-open (< 2500ms uptime), use ONLY gentle
+            //   RedrawWindow (matching v2.11.7's crash-free startup behavior — NEVER blast WM_THEMECHANGED
+            //   or WM_SYSCOLORCHANGE to Excel/COM-addin child HWNDs mid-workbook-open!).
+            // - When attaching to a long-running already-open Office window (>= 2500ms uptime, e.g. user
+            //   starts saeot while Excel is already open), flush cached NetUI offscreen bitmaps via
+            //   WM_FONTCHANGE + WM_THEMECHANGED + WM_SYSCOLORCHANGE cleanly.
             if (!IsWindowVisible(hwnd)) return TRUE;
             wchar_t cls[64]{};
             if (GetClassNameW(hwnd, cls, _countof(cls)) > 0 &&
@@ -322,13 +369,15 @@ static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam)
                  _wcsicmp(cls, L"MSO_BORDEREFFECT_WINDOW_CLASS") == 0)) {
                 return TRUE;
             }
-            PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
-            PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE, 0);
-            PostMessageW(hwnd, WM_FONTCHANGE, 0, 0);
-            PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
-            PostMessageW(hwnd, WM_SYSCOLORCHANGE, 0, 0);
-            EnumChildWindows(hwnd, NotifyOfficeChildFontCacheFlush, 0);
-            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+            if (QueryCurrentProcessUptimeMs() >= 2500ULL) {
+                PostMessageW(hwnd, WM_FONTCHANGE, 0, 0);
+                PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
+                PostMessageW(hwnd, WM_SYSCOLORCHANGE, 0, 0);
+                EnumChildWindows(hwnd, NotifyOfficeChildFontCacheFlush, 0);
+                RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+            } else {
+                RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+            }
             return TRUE;
         }
         PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
@@ -490,6 +539,13 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         L", sharedRO=" + (state.shared.IsReadOnly() ? L"1" : L"0") + L")",
         nullptr, state.shared.IsValid() ? &state.shared : nullptr);
 
+    // Ensure our own LoadLibraryW("saeot_hook*.dll") thread and any concurrent Office App-V/C2R
+    // delay-loads have completely exited ntdll!LdrpLoaderLock BEFORE we probe DirectWrite factories
+    // or freeze host threads inside MinHook MH_ApplyQueued()!
+    if (!standaloneMode) {
+        WaitForLoaderLockDrain();
+    }
+
     MH_STATUS mhInit = MH_Initialize();
     if (mhInit != MH_OK) {
         LogRenderFailure(DiagLevel::Error, L"HOOK_INIT", L"minhook_init_failed", L"InitializeAllHooksInternal",
@@ -533,6 +589,12 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
                 }
             }
         }
+    }
+
+    // Drain ntdll!LdrpLoaderLock once more right before MinHook freezes host threads so no thread
+    // is suspended mid-LdrLoadDll / mid-DllMain!
+    if (!standaloneMode) {
+        WaitForLoaderLockDrain();
     }
 
     MH_STATUS mhApply = MH_ApplyQueued();
