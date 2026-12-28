@@ -147,6 +147,13 @@ bool IsComSurrogateProcessName(const std::wstring& procNameLower) noexcept;
 // (/qn, /quiet), or headless custom-action / -Embedding background workers!
 bool IsMsiInstallerProcessName(const std::wstring& procNameLower) noexcept;
 
+// Returns true for Microsoft Office Click-to-Run user applications (Excel, Word, PowerPoint,
+// Outlook, OneNote, Access, Publisher, Visio, Project) that load AppVIsvSubsystems*.dll /
+// Microsoft Detours (.c2r / .detourc). These stay 100% ENABLED for GDI + DirectWrite + D2D + GDI+
+// macOS font rendering, while skipping pre-entry APC, premature ETW startup injection, and
+// conflicting CreateProcess/LoadLibraryExW/CreateWindowEx/Titlebar hooks!
+bool IsOfficeClickToRunAppProcessName(const std::wstring& procNameLower) noexcept;
+
 // Localized display names (powered by saeot::i18n)
 std::wstring PresetToName(SaeotPreset preset);
 std::wstring RenderModeToName(SaeotRenderMode mode);

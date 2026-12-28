@@ -117,6 +117,27 @@ inline int ColorLuma(Color c) {
     return (299 * static_cast<int>(c.R) + 587 * static_cast<int>(c.G) + 114 * static_cast<int>(c.B)) / 1000;
 }
 
+inline Color QueryWindowsSystemAccentForSurface(bool isDark) {
+    const Color base = QueryWindowsSystemAccentColor();
+    try {
+        winrt::Windows::UI::ViewManagement::UISettings uis;
+        if (isDark && ColorLuma(base) < 130) {
+            return uis.GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::AccentLight2);
+        }
+        if (!isDark && ColorLuma(base) > 185) {
+            return uis.GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::AccentDark1);
+        }
+        return base;
+    } catch (...) {}
+    if (isDark && ColorLuma(base) < 130) {
+        return BlendRgb(base, Color{ 255, 255, 255, 255 }, 0.35);
+    }
+    if (!isDark && ColorLuma(base) > 185) {
+        return BlendRgb(base, Color{ 255, 0, 0, 0 }, 0.30);
+    }
+    return base;
+}
+
 inline LinearGradientBrush MakeVerticalGradient(std::initializer_list<std::pair<double, Color>> stops) {
     LinearGradientBrush br;
     br.StartPoint({ 0.0, 0.0 });
@@ -712,8 +733,7 @@ void MainWindow::RefreshTitleBarToggleSwitch() {
     std::wstring tipText;
     if (toggleBusy) {
         const ToneBrushes blueTb = GetToneBrushes(L"Blue", dark);
-        track.Background(blueTb.bg);
-        track.BorderBrush(blueTb.border);
+        track.Fill(blueTb.bg);
         thumb.Visibility(Visibility::Collapsed);
         if (TitleToggleOnGlyph())  TitleToggleOnGlyph().Visibility(Visibility::Collapsed);
         if (TitleToggleOffRing())  TitleToggleOffRing().Visibility(Visibility::Collapsed);
@@ -732,35 +752,29 @@ void MainWindow::RefreshTitleBarToggleSwitch() {
         btn.IsEnabled(true);
 
         if (st == kVisualActive) {
-            // Vibrant iOS/Android emerald ON track, thumb docked right, crisp white checkmark on left
-            track.Background(dark ? MakeBrush(16, 185, 129) : MakeBrush(5, 150, 105));
-            track.BorderBrush(dark ? MakeBrush(52, 211, 153) : MakeBrush(4, 120, 87));
+            // Vibrant borderless Direct2D emerald ON track, thumb docked right, crisp vector checkmark on left
+            track.Fill(dark ? MakeBrush(16, 185, 129) : MakeBrush(5, 150, 105));
             thumb.HorizontalAlignment(HorizontalAlignment::Right);
-            thumb.BorderBrush(MakeBrush(0, 0, 0, 32));
             if (TitleToggleOnGlyph()) TitleToggleOnGlyph().Visibility(Visibility::Visible);
             if (TitleToggleOffRing()) TitleToggleOffRing().Visibility(Visibility::Collapsed);
             tipText = i18n::Tr("gui.toggle.switch_active_tip");
         } else if (st == kVisualInactive) {
-            // Sleek neutral slate OFF track, thumb docked left, subtle ring indicator on right
-            track.Background(dark ? MakeBrush(71, 85, 105) : MakeBrush(203, 213, 225));
-            track.BorderBrush(dark ? MakeBrush(100, 116, 139) : MakeBrush(148, 163, 184));
+            // Clean borderless slate OFF track, thumb docked left, subtle ring indicator on right
+            track.Fill(dark ? MakeBrush(71, 85, 105) : MakeBrush(148, 163, 184));
             thumb.HorizontalAlignment(HorizontalAlignment::Left);
-            thumb.BorderBrush(MakeBrush(0, 0, 0, 36));
             if (TitleToggleOnGlyph()) TitleToggleOnGlyph().Visibility(Visibility::Collapsed);
             if (TitleToggleOffRing()) {
-                TitleToggleOffRing().Stroke(dark ? MakeBrush(203, 213, 225, 200) : MakeBrush(71, 85, 105, 180));
+                TitleToggleOffRing().Stroke(dark ? MakeBrush(226, 232, 240, 210) : MakeBrush(255, 255, 255, 225));
                 TitleToggleOffRing().Visibility(Visibility::Visible);
             }
             tipText = i18n::Tr("gui.toggle.switch_paused_tip");
         } else {
-            // Engine stopped: amber-tinted OFF track, thumb docked left
-            track.Background(dark ? MakeBrush(146, 64, 14) : MakeBrush(245, 158, 11));
-            track.BorderBrush(dark ? MakeBrush(217, 119, 6) : MakeBrush(217, 119, 6));
+            // Engine stopped: borderless amber OFF track, thumb docked left
+            track.Fill(dark ? MakeBrush(180, 83, 9) : MakeBrush(217, 119, 6));
             thumb.HorizontalAlignment(HorizontalAlignment::Left);
-            thumb.BorderBrush(MakeBrush(0, 0, 0, 36));
             if (TitleToggleOnGlyph()) TitleToggleOnGlyph().Visibility(Visibility::Collapsed);
             if (TitleToggleOffRing()) {
-                TitleToggleOffRing().Stroke(MakeBrush(255, 255, 255, 220));
+                TitleToggleOffRing().Stroke(MakeBrush(255, 255, 255, 225));
                 TitleToggleOffRing().Visibility(Visibility::Visible);
             }
             tipText = i18n::Tr("gui.toggle.switch_stopped_tip");
@@ -2924,14 +2938,28 @@ void MainWindow::RefreshHeroAndBadges() {
     HeroStatusTitle().Text(W2H(hdr));
     HeroStatusSub().Text(W2H(sub));
 
-    // Titlebar Icon-Only Administrator Privilege Indicator (tooltip explains full privilege status)
+    // Titlebar Outline-Only Administrator Shield Indicator (colored with Windows system Accent Color)
     {
         const bool isAdmin = IsCurrentProcessElevated();
-        ToneBrushes privTb = GetToneBrushes(isAdmin ? L"Blue" : L"Amber", dark);
-        TitlePrivPill().Background(privTb.bg);
-        TitlePrivPill().BorderBrush(privTb.border);
-        TitlePrivIcon().Glyph(isAdmin ? L"\uEA18" : L"\uE7BA");
-        TitlePrivIcon().Foreground(privTb.title);
+        if (isAdmin) {
+            const Color accent = QueryWindowsSystemAccentForSurface(dark);
+            if (TitlePrivShieldOutline()) {
+                TitlePrivShieldOutline().Stroke(SolidColorBrush(accent));
+                TitlePrivShieldOutline().Visibility(Visibility::Visible);
+            }
+            if (TitlePrivUserWarnIcon()) {
+                TitlePrivUserWarnIcon().Visibility(Visibility::Collapsed);
+            }
+        } else {
+            ToneBrushes privTb = GetToneBrushes(L"Amber", dark);
+            if (TitlePrivShieldOutline()) {
+                TitlePrivShieldOutline().Visibility(Visibility::Collapsed);
+            }
+            if (TitlePrivUserWarnIcon()) {
+                TitlePrivUserWarnIcon().Foreground(privTb.title);
+                TitlePrivUserWarnIcon().Visibility(Visibility::Visible);
+            }
+        }
         const std::wstring privTip = i18n::Tr(isAdmin ? "gui.priv.admin_tip" : "gui.priv.user_tip");
         ToolTipService::SetToolTip(TitlePrivPill(), box_value(W2H(privTip)));
         winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(TitlePrivPill(), W2H(privTip));

@@ -287,10 +287,17 @@ void TryInjectSinglePid(
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
         if (st.settled) return;
-        if ((st.attempts > 0 || st.deferredCount > 0) && now < st.nextRetryTick) return;
         if (st.attempts >= kMaxRetryAttempts) {
             st.settled = true;
             return;
+        }
+        if (st.attempts > 0 && now < st.nextRetryTick) return;
+        // If previously deferred (attempts == 0) waiting for startup bootstrap, allow an
+        // immediate wake-up as soon as the process shows a visible top-level window!
+        if (st.attempts == 0 && st.deferredCount > 0 && now < st.nextRetryTick) {
+            if (!HasVisibleTopLevelWindowForPid(pid)) {
+                return;
+            }
         }
         alreadyQueuedRemoteLoad = st.remoteLoadQueued;
     }
@@ -303,13 +310,13 @@ void TryInjectSinglePid(
         if (isCig) g_cigProtectedPids.insert(pid);
     };
 
-    auto markDeferred = [&]() {
+    auto markDeferred = [&](int maxDeferCount = 8) {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
         st.deferredCount++;
-        const ULONGLONG waitMs = (st.deferredCount <= 2) ? 600ULL : (st.deferredCount <= 5 ? 2000ULL : 4000ULL);
+        const ULONGLONG waitMs = (st.deferredCount <= 4) ? 500ULL : (st.deferredCount <= 10 ? 1200ULL : 2500ULL);
         st.nextRetryTick = GetTickCount64() + waitMs;
-        if (st.deferredCount >= 8) {
+        if (st.deferredCount >= maxDeferCount) {
             st.settled = true;
         }
     };
@@ -364,6 +371,21 @@ void TryInjectSinglePid(
     // AppCompat/Fondue .NET 3.5 installer holds, or UWP suspended apps). Wait until resumed!
     if (!alreadyQueuedRemoteLoad && IsProcessSuspendedOrUninitialized(pid)) {
         markDeferred();
+        return;
+    }
+
+    // For Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) processes (e.g. Excel,
+    // Word, PowerPoint opening a document directly), wait until AppVIsvSubsystems*.dll & .detourc
+    // finish startup bootstrap (visible window OR dwrite.dll/mso.dll loaded) before injecting!
+    bool isClickToRunTarget = IsOfficeClickToRunAppProcessName(nameLower);
+    if (!isClickToRunTarget && !targetPath.empty()) {
+        PeExecInfo c2rPe{};
+        if (QueryExecutablePeInfo(targetPath, c2rPe) && c2rPe.IsClickToRunOrDetoursInstrumented()) {
+            isClickToRunTarget = true;
+        }
+    }
+    if (!alreadyQueuedRemoteLoad && isClickToRunTarget && !IsProcessReadyForClickToRunInjection(pid)) {
+        markDeferred(/*maxDeferCount=*/24);
         return;
     }
 
@@ -1169,6 +1191,13 @@ void InjectGuiProcessByPidEarly(
     } else {
         PeExecInfo pe{};
         if (!QueryExecutablePeInfo(fullPath, pe) || !pe.IsGuiSubsystem()) {
+            return;
+        }
+        // Defer Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) apps out of
+        // t=5ms ETW ProcessStart injection so AppVIsvSubsystems*.dll completes bootstrap cleanly.
+        // OnDesktopWindowEvent (XLMAIN/OpusApp show) and the 500ms delta sweep hook them immediately
+        // once ready, with zero Detours race and zero Safe Mode triggers!
+        if (pe.IsClickToRunOrDetoursInstrumented() || IsOfficeClickToRunAppProcessName(nameLower)) {
             return;
         }
         if (IsNonRenderingChromiumSubprocessPid(pid)) {

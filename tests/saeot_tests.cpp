@@ -13697,6 +13697,461 @@ static void TestGdiUniscribeSymbolMetricParity() {
     }
 }
 
+void TestConhostFontDialogAndNarrowMacChars() {
+    printf("\n[Test 20] Conhost Font Dialog DBCS Charset Preservation & 1-Cell macOS Special Char Spacing\n");
+
+    // Part 1: Every non-ASCII macOS Option / Option+Shift special character (including Apple Logo U+F8FF)
+    // is classified as a 1-cell narrow conhost character, while Hangul / CJK / Fullwidth / Box Drawing / Emoji are excluded.
+    {
+        using saeot::hook::IsConhostNarrowMacOptionChar;
+        using saeot::hook::ComputeConhostNarrowSymbolFitScale;
+
+        bool allMacCovered = true;
+        int checkedNonAscii = 0;
+        for (const auto& def : GetAllMacOptionShortcuts()) {
+            if (def.codePoint >= 0x80u) {
+                ++checkedNonAscii;
+                if (!IsConhostNarrowMacOptionChar(def.codePoint)) {
+                    printf("    [DIAG Test20] Missing macOS char U+%04X (%s)\n", def.codePoint, def.id);
+                    allMacCovered = false;
+                }
+            }
+        }
+        const bool zeroFalsePositives =
+            !IsConhostNarrowMacOptionChar(L'A') &&
+            !IsConhostNarrowMacOptionChar(L' ') &&
+            !IsConhostNarrowMacOptionChar(0xAC00u) && // Hangul '가'
+            !IsConhostNarrowMacOptionChar(0xD7A3u) && // Hangul '힣'
+            !IsConhostNarrowMacOptionChar(0x4E2Du) && // CJK '中'
+            !IsConhostNarrowMacOptionChar(0x3042u) && // Hiragana 'あ'
+            !IsConhostNarrowMacOptionChar(0xFF21u) && // Fullwidth 'Ａ'
+            !IsConhostNarrowMacOptionChar(0x2500u) && // Box Drawing '─'
+            !IsConhostNarrowMacOptionChar(0x1F600u);  // Emoji '😀'
+
+        // Optical 1-cell fitting scale preserves sidebearings on 5x12, 7x16, 8x16, 10x20 cells
+        const float s5x12  = ComputeConhostNarrowSymbolFitScale(5.0f, 12.0f, 7.5f, 9.0f);
+        const float s7x16  = ComputeConhostNarrowSymbolFitScale(7.0f, 16.0f, 9.8f, 12.1f);
+        const float s8x16  = ComputeConhostNarrowSymbolFitScale(8.0f, 16.0f, 9.8f, 12.1f);
+        const float s10x20 = ComputeConhostNarrowSymbolFitScale(10.0f, 20.0f, 12.2f, 15.1f);
+        const float sSmall = ComputeConhostNarrowSymbolFitScale(8.0f, 16.0f, 5.0f, 8.0f);
+        const bool fitScaleOk =
+            (s5x12  > 0.50f && s5x12  < 0.65f && 7.5f  * s5x12  <= 4.55f) &&
+            (s7x16  > 0.55f && s7x16  < 0.70f && 9.8f  * s7x16  <= 6.10f) &&
+            (s8x16  > 0.65f && s8x16  < 0.80f && 9.8f  * s8x16  <= 7.05f) &&
+            (s10x20 > 0.65f && s10x20 < 0.80f && 12.2f * s10x20 <= 9.05f) &&
+            (sSmall == 1.0f);
+
+        CHECK(allMacCovered && checkedNonAscii >= 90 && zeroFalsePositives && fitScaleOk,
+              "All 94 macOS Option shortcuts (incl. U+F8FF) map to 1-cell narrow conhost symbols with balanced optical fitting & zero CJK/Emoji false positives");
+    }
+
+    // Part 2: Smart DBCS lfCharSet preservation under live GDI Font Substitution —
+    // Substituting a HANGEUL_CHARSET (0x81) LOGFONT to a Korean-supporting target (e.g. GulimChe / Malgun Gothic)
+    // preserves tm.tmCharSet == HANGEUL_CHARSET (0x81) instead of smashing to DEFAULT_CHARSET -> tmCharSet=0xFE,
+    // while substituting to a Latin-only target (Consolas) still falls back to DEFAULT_CHARSET so the target loads!
+    {
+        std::wstring dllName =
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        std::wstring dllPath = GetExecutableDirectory() + L"\\" + dllName;
+        HMODULE hHook = LoadLibraryW(dllPath.c_str());
+        using FnInit   = BOOL(WINAPI*)(BOOL);
+        using FnShut   = void(WINAPI*)();
+        using FnSetAct = void(WINAPI*)(BOOL);
+        using FnLoadFs = BOOL(WINAPI*)(LPCWSTR);
+        using FnClrFs  = void(WINAPI*)();
+        auto pInit  = hHook ? reinterpret_cast<FnInit>(GetProcAddress(hHook, "SaeotHookInit")) : nullptr;
+        auto pShut  = hHook ? reinterpret_cast<FnShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
+        auto pAct   = hHook ? reinterpret_cast<FnSetAct>(GetProcAddress(hHook, "SaeotSetStandaloneActive")) : nullptr;
+        auto pLoad  = hHook ? reinterpret_cast<FnLoadFs>(GetProcAddress(hHook, "SaeotTestLoadFontSubFile")) : nullptr;
+        auto pClear = hHook ? reinterpret_cast<FnClrFs>(GetProcAddress(hHook, "SaeotTestClearFontSubOverride")) : nullptr;
+
+        SharedControlHandle sh;
+        sh.CreateOrOpen(false);
+        const LONG origEnabled = sh.IsValid() ? sh.Get()->enabled : 0;
+        const SaeotConfig origCfg = sh.IsValid() ? sh.Get()->config : MakePresetConfig(kDefaultPreset);
+        if (sh.IsValid()) {
+            SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
+            cfg.hookGdi = 1;
+            sh.UpdateConfig(cfg);
+            sh.SetEnabled(true);
+        }
+
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmpDir);
+        const std::wstring tmpIni = std::wstring(tmpDir) + L"saeot_test_dbcs_charset.ini";
+        DeleteFileW(tmpIni.c_str());
+
+        bool dbcsPreservedOk = true;
+        bool latinFallbackOk = true;
+        if (hHook && pInit && pShut && pAct && pLoad && pClear && pInit(TRUE) != FALSE) {
+            // Pick a Korean-capable target installed on this machine (Malgun Gothic / GulimChe)
+            const wchar_t* koTarget = IsFontInstalledOnSystem(L"Malgun Gothic") ? L"Malgun Gothic"
+                                    : (IsFontInstalledOnSystem(L"GulimChe") ? L"GulimChe" : nullptr);
+
+            FontSubstitutionSettings fs{};
+            fs.enabled = true;
+            fs.rulesEnabled = true;
+            if (koTarget) {
+                FontSubstitutionRule r1{};
+                r1.sources = { L"Courier New" };
+                r1.target  = koTarget;
+                fs.rules.push_back(r1);
+            }
+            if (IsFontInstalledOnSystem(L"Consolas")) {
+                FontSubstitutionRule r2{};
+                r2.sources = { L"BatangChe" };
+                r2.target  = L"Consolas";
+                fs.rules.push_back(r2);
+            }
+            SaveFontSubstitutionSettings(fs, &tmpIni);
+            pLoad(tmpIni.c_str());
+            pAct(TRUE);
+
+            HDC hdc = CreateCompatibleDC(nullptr);
+            if (hdc) {
+                if (koTarget) {
+                    LOGFONTW lf{};
+                    lf.lfHeight  = -16;
+                    lf.lfWeight  = FW_NORMAL;
+                    lf.lfCharSet = HANGEUL_CHARSET; // 0x81
+                    wcscpy_s(lf.lfFaceName, L"Courier New");
+                    HFONT hf = CreateFontIndirectW(&lf);
+                    if (hf) {
+                        HGDIOBJ oldF = SelectObject(hdc, hf);
+                        TEXTMETRICW tm{};
+                        wchar_t realFace[LF_FACESIZE]{};
+                        GetTextMetricsW(hdc, &tm);
+                        GetTextFaceW(hdc, LF_FACESIZE, realFace);
+                        // Target supports HANGEUL_CHARSET -> tmCharSet MUST stay 0x81 (never 0xFE!)
+                        dbcsPreservedOk = (tm.tmCharSet == HANGEUL_CHARSET) &&
+                                          (_wcsicmp(realFace, koTarget) == 0);
+                        if (!dbcsPreservedOk) {
+                            printf("    [DIAG Test20] koTarget='%ls' gotFace='%ls' tmCharSet=0x%02X\n",
+                                   koTarget, realFace, static_cast<unsigned>(tm.tmCharSet));
+                        }
+                        SelectObject(hdc, oldF);
+                        DeleteObject(hf);
+                    } else {
+                        dbcsPreservedOk = false;
+                    }
+                }
+                if (IsFontInstalledOnSystem(L"Consolas")) {
+                    LOGFONTW lf{};
+                    lf.lfHeight  = -16;
+                    lf.lfWeight  = FW_NORMAL;
+                    lf.lfCharSet = HANGEUL_CHARSET; // 0x81 (not supported by Consolas)
+                    wcscpy_s(lf.lfFaceName, L"BatangChe");
+                    HFONT hf = CreateFontIndirectW(&lf);
+                    if (hf) {
+                        HGDIOBJ oldF = SelectObject(hdc, hf);
+                        wchar_t realFace[LF_FACESIZE]{};
+                        GetTextFaceW(hdc, LF_FACESIZE, realFace);
+                        // Latin-only target falls back to DEFAULT_CHARSET so Consolas still realizes cleanly (not Gulim!)
+                        latinFallbackOk = (_wcsicmp(realFace, L"Consolas") == 0);
+                        if (!latinFallbackOk) {
+                            printf("    [DIAG Test20] latinTarget='Consolas' gotFace='%ls'\n", realFace);
+                        }
+                        SelectObject(hdc, oldF);
+                        DeleteObject(hf);
+                    } else {
+                        latinFallbackOk = false;
+                    }
+                }
+                DeleteDC(hdc);
+            }
+
+            pClear();
+            pShut();
+        }
+        DeleteFileW(tmpIni.c_str());
+        if (hHook) FreeLibrary(hHook);
+        if (sh.IsValid()) {
+            sh.UpdateConfig(origCfg);
+            sh.SetEnabled(origEnabled != 0);
+        }
+
+        CHECK(dbcsPreservedOk && latinFallbackOk,
+              "GDI FontSub preserves HANGEUL_CHARSET (0x81, not 0xFE) for Korean-capable targets & falls back to DEFAULT_CHARSET for Latin-only targets");
+    }
+}
+
+// ============================================================================
+// Test 21: Office Click-to-Run / Detours Compatibility & UAC-Free Verification
+// ============================================================================
+static void TestOfficeClickToRunAndUacFreeVerification() {
+    printf("\n[Test 21] Office Click-to-Run / Detours Compatibility & UAC-Free Verification\n");
+
+    // 1. Generalized PE section parser detects .c2r & .detourc/.detourd (PE64 & PE32) cleanly
+    {
+        auto buildSyntheticPe = [](bool is64, WORD subsystem, std::initializer_list<const char*> secNames) {
+            std::vector<uint8_t> buf(4096, 0);
+            IMAGE_DOS_HEADER dos{};
+            dos.e_magic  = IMAGE_DOS_SIGNATURE;
+            dos.e_lfanew = 0x80;
+            std::memcpy(buf.data(), &dos, sizeof(dos));
+
+            const size_t ntOff = static_cast<size_t>(dos.e_lfanew);
+            const DWORD peSig  = IMAGE_NT_SIGNATURE;
+            std::memcpy(buf.data() + ntOff, &peSig, sizeof(peSig));
+
+            IMAGE_FILE_HEADER fh{};
+            fh.Machine              = is64 ? IMAGE_FILE_MACHINE_AMD64 : IMAGE_FILE_MACHINE_I386;
+            fh.NumberOfSections     = static_cast<WORD>(secNames.size());
+            fh.SizeOfOptionalHeader = is64 ? static_cast<WORD>(sizeof(IMAGE_OPTIONAL_HEADER64))
+                                           : static_cast<WORD>(sizeof(IMAGE_OPTIONAL_HEADER32));
+            std::memcpy(buf.data() + ntOff + sizeof(DWORD), &fh, sizeof(fh));
+
+            const size_t optOff = ntOff + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER);
+            if (is64) {
+                IMAGE_OPTIONAL_HEADER64 opt{};
+                opt.Magic     = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+                opt.Subsystem = subsystem;
+                std::memcpy(buf.data() + optOff, &opt, sizeof(opt));
+            } else {
+                IMAGE_OPTIONAL_HEADER32 opt{};
+                opt.Magic     = IMAGE_NT_OPTIONAL_HDR32_MAGIC;
+                opt.Subsystem = subsystem;
+                std::memcpy(buf.data() + optOff, &opt, sizeof(opt));
+            }
+
+            size_t secOff = optOff + fh.SizeOfOptionalHeader;
+            for (const char* name : secNames) {
+                IMAGE_SECTION_HEADER sh{};
+                std::strncpy(reinterpret_cast<char*>(sh.Name), name, IMAGE_SIZEOF_SHORT_NAME);
+                std::memcpy(buf.data() + secOff, &sh, sizeof(sh));
+                secOff += sizeof(sh);
+            }
+            return buf;
+        };
+
+        auto peNormal  = buildSyntheticPe(true,  IMAGE_SUBSYSTEM_WINDOWS_GUI, { ".text", ".rdata", ".data" });
+        auto peC2r     = buildSyntheticPe(true,  IMAGE_SUBSYSTEM_WINDOWS_GUI, { ".text", ".c2r", ".rsrc" });
+        auto peDetours = buildSyntheticPe(true,  IMAGE_SUBSYSTEM_WINDOWS_GUI, { ".text", ".detourc", ".rsrc" });
+        auto pe32Both  = buildSyntheticPe(false, IMAGE_SUBSYSTEM_WINDOWS_GUI, { ".text", ".C2R", ".detourd" });
+
+        PeExecInfo iNormal{}, iC2r{}, iDetours{}, i32Both{};
+        const bool parseOk =
+            ParsePeExecInfoFromBytes(peNormal.data(),  peNormal.size(),  iNormal) &&
+            iNormal.IsGuiSubsystem() && !iNormal.hasC2rSection && !iNormal.hasDetoursSection && !iNormal.IsClickToRunOrDetoursInstrumented() &&
+            ParsePeExecInfoFromBytes(peC2r.data(),     peC2r.size(),     iC2r) &&
+            iC2r.IsGuiSubsystem() && iC2r.hasC2rSection && !iC2r.hasDetoursSection && iC2r.IsClickToRunOrDetoursInstrumented() &&
+            ParsePeExecInfoFromBytes(peDetours.data(), peDetours.size(), iDetours) &&
+            iDetours.IsGuiSubsystem() && !iDetours.hasC2rSection && iDetours.hasDetoursSection && iDetours.IsClickToRunOrDetoursInstrumented() &&
+            ParsePeExecInfoFromBytes(pe32Both.data(),  pe32Both.size(),  i32Both) &&
+            i32Both.IsGuiSubsystem() && i32Both.machine == IMAGE_FILE_MACHINE_I386 &&
+            i32Both.hasC2rSection && i32Both.hasDetoursSection && i32Both.IsClickToRunOrDetoursInstrumented();
+
+        // Optional live host probe when Microsoft Office 16 is installed
+        bool liveExcelOk = true;
+        const std::wstring excelPath = L"C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE";
+        if (GetFileAttributesW(excelPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            PeExecInfo excelPe{};
+            liveExcelOk = QueryExecutablePeInfo(excelPath, excelPe) &&
+                          excelPe.IsGuiSubsystem() &&
+                          excelPe.IsClickToRunOrDetoursInstrumented();
+        }
+        CHECK(parseOk && liveExcelOk,
+              "PE section parser detects Office Click-to-Run (.c2r) & Microsoft Detours (.detourc/.detourd) on PE32/PE64");
+    }
+
+    // 2. Office Click-to-Run infrastructure daemons excluded while user Office apps stay enabled for font rendering
+    {
+        const bool infraExcluded =
+            IsMandatoryExcludedProcess(L"officeclicktorun.exe") &&
+            IsMandatoryExcludedProcess(L"officec2rclient.exe") &&
+            IsMandatoryExcludedProcess(L"integratedoffice.exe") &&
+            IsMandatoryExcludedProcess(L"appvshnotify.exe") &&
+            IsMandatoryExcludedProcess(L"mavinject32.exe") &&
+            IsMandatoryExcludedProcess(L"officesvcmgr.exe") &&
+            IsMandatoryExcludedProcess(L"sdxhelper.exe") &&
+            IsMandatoryExcludedProcess(L"protocolhandler.exe") &&
+            IsMandatoryExcludedProcess(L"officescrbroker.exe") &&
+            IsMandatoryExcludedProcess(L"officeappguardwin32.exe") &&
+            IsMandatoryExcludedProcess(L"msoadfsb.exe");
+
+        const bool officeAppsActive =
+            !IsMandatoryExcludedProcess(L"excel.exe") &&
+            !IsMandatoryExcludedProcess(L"winword.exe") &&
+            !IsMandatoryExcludedProcess(L"powerpnt.exe") &&
+            !IsMandatoryExcludedProcess(L"outlook.exe") &&
+            !IsMandatoryExcludedProcess(L"onenote.exe") &&
+            !IsMandatoryExcludedProcess(L"msaccess.exe") &&
+            IsOfficeClickToRunAppProcessName(L"excel.exe") &&
+            IsOfficeClickToRunAppProcessName(L"winword.exe") &&
+            IsOfficeClickToRunAppProcessName(L"powerpnt.exe") &&
+            IsOfficeClickToRunAppProcessName(L"outlook.exe") &&
+            IsOfficeClickToRunAppProcessName(L"onenote.exe") &&
+            !IsOfficeClickToRunAppProcessName(L"notepad.exe");
+
+        const bool gdiScalingBlocked =
+            IsGdiScalingDisallowedProcessName(L"excel.exe") &&
+            IsGdiScalingDisallowedProcessName(L"winword.exe") &&
+            IsGdiScalingDisallowedProcessName(L"powerpnt.exe") &&
+            IsGdiScalingDisallowedProcessName(L"outlook.exe") &&
+            IsGdiScalingDisallowedProcessName(L"onenote.exe") &&
+            IsGdiScalingDisallowedRuntimeModule(L"AppVIsvSubsystems64.dll") &&
+            IsGdiScalingDisallowedRuntimeModule(L"c2r64.dll") &&
+            IsGdiScalingDisallowedRuntimeModule(L"mso20win32client.dll") &&
+            IsDialogGdiScalingDisallowedRuntimeModule(L"AppVIsvSubsystems64.dll") &&
+            IsGdiScalingDisallowedSiblingFile(L"AppVIsvSubsystems64.dll");
+
+        CHECK(infraExcluded && officeAppsActive && gdiScalingBlocked,
+              "Office C2R daemons excluded, user Office apps enabled for rendering, and AutoGdiScaling blocked on Office/App-V");
+    }
+
+    // 3. CreateProcessW early-APC skips Office Click-to-Run (EXCEL.EXE) so AppVIsvSubsystems/Detours never races
+    {
+        wchar_t selfExe[MAX_PATH * 2]{};
+        GetModuleFileNameW(nullptr, selfExe, _countof(selfExe));
+
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(_countof(tmpDir), tmpDir);
+        const std::wstring probeDir = std::wstring(tmpDir) + L"saeot_c2r_apc_" + std::to_wstring(GetCurrentProcessId());
+        CreateDirectoryW(probeDir.c_str(), nullptr);
+        const std::wstring excelProbe = probeDir + L"\\excel.exe";
+        const std::wstring normalProbe = probeDir + L"\\normal_gui_probe.exe";
+
+        auto makeGuiCopy = [&](const std::wstring& dstPath) -> bool {
+            if (!CopyFileW(selfExe, dstPath.c_str(), FALSE)) return false;
+            HANDLE hF = CreateFileW(dstPath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hF == INVALID_HANDLE_VALUE) return false;
+            IMAGE_DOS_HEADER dos{};
+            DWORD rw = 0;
+            bool patched = false;
+            if (ReadFile(hF, &dos, sizeof(dos), &rw, nullptr) && rw == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE) {
+                LARGE_INTEGER subPos{};
+                const WORD guiSub = IMAGE_SUBSYSTEM_WINDOWS_GUI;
+#if defined(_WIN64)
+                subPos.QuadPart = dos.e_lfanew + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) + offsetof(IMAGE_OPTIONAL_HEADER64, Subsystem);
+#else
+                subPos.QuadPart = dos.e_lfanew + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) + offsetof(IMAGE_OPTIONAL_HEADER32, Subsystem);
+#endif
+                if (SetFilePointerEx(hF, subPos, nullptr, FILE_BEGIN) &&
+                    WriteFile(hF, &guiSub, sizeof(guiSub), &rw, nullptr) && rw == sizeof(guiSub)) {
+                    patched = true;
+                }
+            }
+            CloseHandle(hF);
+            return patched;
+        };
+
+        const bool copiesOk = makeGuiCopy(excelProbe) && makeGuiCopy(normalProbe);
+
+        SharedControlHandle sh;
+        SaeotConfig origCfg{};
+        LONG origEnabled = 1;
+        if (sh.OpenExisting(false) && sh.IsValid()) {
+            origCfg = sh.Get()->config;
+            origEnabled = sh.Get()->enabled;
+            sh.SetEnabled(true);
+        }
+
+        const std::wstring hookDll = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(hookDll.c_str());
+        using FnHookInit = BOOL(WINAPI*)(BOOL);
+        using FnHookShut = void(WINAPI*)();
+        auto pInit = hHook ? reinterpret_cast<FnHookInit>(GetProcAddress(hHook, "SaeotHookInit")) : nullptr;
+        auto pShut = hHook ? reinterpret_cast<FnHookShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
+
+        DWORD excelExit  = 999;
+        DWORD normalExit = 999;
+        if (copiesOk && pInit && pShut && pInit(TRUE)) {
+            auto runChild = [](const std::wstring& exePath) -> DWORD {
+                std::wstring cmd = L"\"" + exePath + L"\" --check-early-hook";
+                STARTUPINFOW si{ sizeof(si) };
+                PROCESS_INFORMATION pi{};
+                DWORD code = 998;
+                if (CreateProcessW(exePath.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+                    WaitForSingleObject(pi.hProcess, 10000);
+                    GetExitCodeProcess(pi.hProcess, &code);
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                }
+                return code;
+            };
+            excelExit  = runChild(excelProbe);
+            normalExit = runChild(normalProbe);
+            pShut();
+        }
+
+        if (hHook) FreeLibrary(hHook);
+        if (sh.IsValid()) {
+            sh.UpdateConfig(origCfg);
+            sh.SetEnabled(origEnabled != 0);
+        }
+        DeleteFileW(excelProbe.c_str());
+        DeleteFileW(normalProbe.c_str());
+        RemoveDirectoryW(probeDir.c_str());
+
+        if (!(copiesOk && excelExit == 1 && normalExit == 42)) {
+            printf("    [DIAG Test21] copiesOk=%d excelExit=%lu (want 1=skipped) normalExit=%lu (want 42=injected)\n",
+                copiesOk ? 1 : 0, excelExit, normalExit);
+        }
+        CHECK(copiesOk && excelExit == 1 && normalExit == 42,
+              "CreateProcessW early APC skips Office Click-to-Run (excel.exe) while still injecting standard GUI children");
+    }
+
+    // 4. UAC-free automated test runner invariant + headless WinUI 3 titlebar XAML regression check
+    {
+        wchar_t selfExe[MAX_PATH * 2]{};
+        GetModuleFileNameW(nullptr, selfExe, _countof(selfExe));
+        std::string selfMan;
+        if (HMODULE hMod = LoadLibraryExW(selfExe, nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)) {
+            if (HRSRC hRes = FindResourceW(hMod, MAKEINTRESOURCEW(1), RT_MANIFEST)) {
+                DWORD sz = SizeofResource(hMod, hRes);
+                HGLOBAL hMem = LoadResource(hMod, hRes);
+                const char* ptr = hMem ? static_cast<const char*>(LockResource(hMem)) : nullptr;
+                if (ptr && sz > 0) selfMan.assign(ptr, ptr + sz);
+            }
+            FreeLibrary(hMod);
+        }
+        const bool testRunnerNoUac = (selfMan.find("requireAdministrator") == std::string::npos);
+
+        // Locate src/ui/MainWindow.xaml relative to executable directory (covers dist\, dist\x64\, build\x64-Release\)
+        std::wstring dir = GetExecutableDirectory();
+        std::wstring xamlPath;
+        for (int up = 0; up < 4; ++up) {
+            std::wstring cand = dir + L"\\src\\ui\\MainWindow.xaml";
+            if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                xamlPath = cand;
+                break;
+            }
+            size_t sl = dir.find_last_of(L"\\/");
+            if (sl == std::wstring::npos || sl < 2) break;
+            dir.resize(sl);
+        }
+
+        bool xamlInvariantsOk = true;
+        if (!xamlPath.empty()) {
+            std::ifstream ifs(xamlPath, std::ios::binary);
+            std::string xaml((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            xamlInvariantsOk =
+                xaml.find("<Rectangle x:Name=\"TitleToggleTrack\"") != std::string::npos &&
+                xaml.find("<Ellipse x:Name=\"TitleToggleThumb\"") != std::string::npos &&
+                xaml.find("<Path x:Name=\"TitleToggleOnGlyph\"") != std::string::npos &&
+                xaml.find("<Ellipse x:Name=\"TitleToggleOffRing\"") != std::string::npos &&
+                xaml.find("<Path x:Name=\"TitlePrivShieldOutline\"") != std::string::npos &&
+                xaml.find("Fill=\"Transparent\" StrokeThickness=\"1.5\"") != std::string::npos &&
+                xaml.find("<Border x:Name=\"TitlePrivPill\"") == std::string::npos;
+        }
+        CHECK(testRunnerNoUac && xamlInvariantsOk,
+              "Automated test suite runs UAC-free (no requireAdministrator) and verifies vector titlebar toggle + outline shield XAML");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -13959,6 +14414,8 @@ int main(int argc, char** argv) {
     Test7ZipActCtxEarlyApcAndCompatExclusions();
     TestCjkSquareUnitDligGuard();
     TestGdiUniscribeSymbolMetricParity();
+    TestConhostFontDialogAndNarrowMacChars();
+    TestOfficeClickToRunAndUacFreeVerification();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

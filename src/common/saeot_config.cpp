@@ -1196,7 +1196,24 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"gameinputrawinputproxy.exe",
         L"gameinputredistservice.exe",
         L"gameinputsvc.exe",
-        L"mixedrealitypairinghelper.exe"
+        L"mixedrealitypairinghelper.exe",
+        // Microsoft Office Click-to-Run virtualization/streaming infrastructure daemons & brokers
+        // (NOT user apps like excel.exe/winword.exe/powerpnt.exe — those stay 100% enabled for font rendering!)
+        L"officeclicktorun.exe",
+        L"officec2rclient.exe",
+        L"integratedoffice.exe",
+        L"appvshnotify.exe",
+        L"mavinject32.exe",
+        L"officesvcmgr.exe",
+        L"appvcleaner.exe",
+        L"logcollector.exe",
+        L"sdxhelper.exe",
+        L"sdxhelperbgt.exe",
+        L"protocolhandler.exe",
+        L"officescrbroker.exe",
+        L"officescrsanbroker.exe",
+        L"officeappguardwin32.exe",
+        L"msoadfsb.exe"
     };
 
     for (const wchar_t* name : kMandatoryExcludes) {
@@ -1352,7 +1369,12 @@ const std::vector<BuiltInExclusionEntry>& GetBuiltInExclusionEntries() {
             L"cl.exe", L"link.exe", L"lib.exe", L"ninja.exe", L"cmake.exe", L"msbuild.exe",
             L"mspdbsrv.exe", L"searchindexer.exe", L"searchprotocolhost.exe", L"searchfilterhost.exe",
             L"runtimebroker.exe", L"backgroundtaskhost.exe", L"wmiprvse.exe",
-            L"tiworker.exe", L"trustedinstaller.exe", L"mousocoreworker.exe"
+            L"tiworker.exe", L"trustedinstaller.exe", L"mousocoreworker.exe",
+            L"officeclicktorun.exe", L"officec2rclient.exe", L"integratedoffice.exe",
+            L"appvshnotify.exe", L"mavinject32.exe", L"officesvcmgr.exe",
+            L"appvcleaner.exe", L"logcollector.exe", L"sdxhelper.exe", L"sdxhelperbgt.exe",
+            L"protocolhandler.exe", L"officescrbroker.exe", L"officescrsanbroker.exe",
+            L"officeappguardwin32.exe", L"msoadfsb.exe"
         });
 
         // 5. saeot Internal Processes
@@ -1380,6 +1402,29 @@ bool IsComSurrogateProcessName(const std::wstring& procNameLower) noexcept {
 
 bool IsMsiInstallerProcessName(const std::wstring& procNameLower) noexcept {
     return procNameLower == L"msiexec.exe";
+}
+
+bool IsOfficeClickToRunAppProcessName(const std::wstring& procNameLower) noexcept {
+    if (procNameLower.empty()) return false;
+    static const wchar_t* kOfficeApps[] = {
+        L"excel.exe",
+        L"winword.exe",
+        L"powerpnt.exe",
+        L"outlook.exe",
+        L"onenote.exe",
+        L"onenotem.exe",
+        L"msaccess.exe",
+        L"mspub.exe",
+        L"visio.exe",
+        L"winproj.exe",
+        L"excelcnv.exe",
+        L"wordconv.exe",
+        L"lync.exe"
+    };
+    for (const wchar_t* name : kOfficeApps) {
+        if (procNameLower == name) return true;
+    }
+    return false;
 }
 
 std::wstring PresetToName(SaeotPreset preset) {

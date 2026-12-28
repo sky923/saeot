@@ -37,6 +37,68 @@ inline bool IsConhostAmbiguousEastAsianEmojiBmp(uint32_t cp) noexcept {
     return false;
 }
 
+// Returns true for non-ASCII macOS Option / Option+Shift special characters (Latin-1 symbols,
+// punctuation, math operators, Greek π/Ω, ligatures, Apple Logo U+F8FF) that must always be
+// treated as 1-byte / 1-cell narrow glyphs inside conhost.exe (never 2-cell DBCS wide chars),
+// even under CJK monospace fonts such as GulimChe or when rendered via Saeot Symbols.
+inline bool IsConhostNarrowMacOptionChar(uint32_t cp) noexcept {
+    if (cp < 0x00A1u) return false;
+    if (cp <= 0x00FFu) return true; // Latin-1 Supplement (¡ ¢ £ ¥ § ¨ © ª « ¬ ® ¯ ° ± ´ µ ¶ · ¸ º » ¿ × ÷ accented Latin)
+    if (cp == 0xF8FFu) return true; // Apple Logo (macOS Option+Shift+K)
+    if (cp >= 0x3000u && cp < 0xFB00u) return false; // Fast-reject CJK / Hangul / Kana / other PUA
+    switch (cp) {
+        // Latin Extended-A/B
+        case 0x0131u: case 0x0152u: case 0x0153u: case 0x0192u:
+        // Spacing Modifier Letters
+        case 0x02C6u: case 0x02C7u:
+        case 0x02D8u: case 0x02D9u: case 0x02DAu: case 0x02DBu: case 0x02DCu: case 0x02DDu:
+        // Greek (Ω, π)
+        case 0x03A9u: case 0x03C0u:
+        // General Punctuation & Currency & Letterlike
+        case 0x2013u: case 0x2014u:
+        case 0x2018u: case 0x2019u: case 0x201Au:
+        case 0x201Cu: case 0x201Du: case 0x201Eu:
+        case 0x2020u: case 0x2021u: case 0x2022u: case 0x2026u:
+        case 0x2030u: case 0x2039u: case 0x203Au: case 0x2044u:
+        case 0x20ACu: case 0x2122u:
+        // Mathematical Operators & Geometric Shapes
+        case 0x2202u: case 0x2206u: case 0x220Fu: case 0x2211u:
+        case 0x221Au: case 0x221Eu: case 0x222Bu: case 0x2248u:
+        case 0x2260u: case 0x2264u: case 0x2265u:
+        case 0x25CAu:
+        // Latin Ligatures (ﬁ, ﬂ)
+        case 0xFB01u: case 0xFB02u:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// Computes optical 1-cell fitting scale for a narrow macOS/Saeot symbol inside a conhost.exe
+// monospace cell [cellAdvX x lineH] so it preserves balanced sidebearings and natural kerning
+// with adjacent characters without overflowing or clipping.
+inline float ComputeConhostNarrowSymbolFitScale(
+    float cellAdvX,
+    float lineH,
+    float glyphWidth,
+    float glyphHeight) noexcept
+{
+    if (cellAdvX < 4.0f || glyphWidth <= 0.0f || glyphHeight <= 0.0f) return 1.0f;
+    // Leave subtle optical sidebearings (~0.5px each side on small cells, ~12-14% total on larger cells)
+    // matching capital ASCII glyph rhythm (e.g. 'A', 'O', '@') in monospace terminal fonts.
+    const float maxInkW = (cellAdvX >= 5.0f)
+        ? std::max(cellAdvX - 1.0f, cellAdvX * 0.86f)
+        : (cellAdvX * 0.88f);
+    float fitScale = 1.0f;
+    if (glyphWidth > maxInkW) {
+        fitScale = std::min(fitScale, maxInkW / glyphWidth);
+    }
+    if (lineH >= 6.0f && glyphHeight > lineH) {
+        fitScale = std::min(fitScale, lineH / glyphHeight);
+    }
+    return fitScale;
+}
+
 // Represents any multi-UTF-16-unit emoji cluster on a conhost.exe row (ZWJ, skin-tone,
 // regional-indicator flag, subdivision tag flag, keycap, emoji+VS16, or astral surrogate pair).
 // Used to make Backspace / Delete / Left / Right treat the entire cluster as one atomic character

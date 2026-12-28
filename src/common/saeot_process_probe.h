@@ -30,9 +30,11 @@ enum FontModuleFlags : uint32_t {
 };
 
 struct PeExecInfo {
-    bool     valid     = false;
-    uint16_t machine   = IMAGE_FILE_MACHINE_UNKNOWN;
-    uint16_t subsystem = IMAGE_SUBSYSTEM_UNKNOWN;
+    bool     valid             = false;
+    uint16_t machine           = IMAGE_FILE_MACHINE_UNKNOWN;
+    uint16_t subsystem         = IMAGE_SUBSYSTEM_UNKNOWN;
+    bool     hasC2rSection     = false; // PE contains ".c2r" section (Microsoft Office Click-to-Run)
+    bool     hasDetoursSection = false; // PE contains ".detourc"/".detourd" section (Microsoft Detours)
 
     bool IsGuiSubsystem() const noexcept {
         return valid && subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI;
@@ -40,7 +42,13 @@ struct PeExecInfo {
     bool IsConsoleSubsystem() const noexcept {
         return valid && subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI;
     }
+    bool IsClickToRunOrDetoursInstrumented() const noexcept {
+        return valid && (hasC2rSection || hasDetoursSection);
+    }
 };
+
+// Pure in-memory PE header & section parser (extracts machine, subsystem, and .c2r/.detourc/.detourd sections).
+bool ParsePeExecInfoFromBytes(const uint8_t* data, size_t size, PeExecInfo& outInfo) noexcept;
 
 // Returns the IMAGE_FILE_MACHINE_* constant for the current compiled binary.
 uint16_t GetCurrentBinaryMachine() noexcept;
@@ -144,6 +152,17 @@ bool IsCurrentProcessCigChromiumBrowser() noexcept;
 // GDI + DirectWrite + GDI+ macOS font rendering remain 100% ACTIVE while conflicting D2D/DXGI,
 // CreateProcess APC, and Titlebar overlay hooks are skipped cleanly.
 bool IsCurrentProcessSafeFontOnlyUi() noexcept;
+// Returns true when the current process is a Microsoft Office Click-to-Run / App-V / Microsoft
+// Detours-instrumented desktop application (loading AppVIsvSubsystems*.dll / C2R*.dll / mso*.dll,
+// carrying .c2r/.detourc PE sections, or matching Office desktop apps like excel.exe/winword.exe).
+// Keeps GDI + DirectWrite + Direct2D + GDI+ macOS font rendering 100% ACTIVE while skipping
+// CreateProcessW/A, LoadLibraryExW, CreateWindowExW/A (AutoGdiScaling), and Titlebar hooks that
+// collide with AppVIsvSubsystems*.dll's Microsoft Detours hooks and custom Office CSD chrome.
+bool IsCurrentProcessOfficeClickToRun() noexcept;
+// Returns true once a Click-to-Run / Detours target process (`pid`) has completed early App-V /
+// Detours bootstrap (owns a visible top-level window OR has finished loading dwrite.dll / mso.dll),
+// making remote DLL injection safe without loader/Detours startup races.
+bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept;
 // Returns true for Chromium/CEF/Electron non-rendering subprocess command lines
 // (--type=gpu-process, --type=utility, --type=crashpad-handler, --type=broker, --type=ppapi,
 // --type=zygote, --type=storage-service, --type=audio, --type=network).

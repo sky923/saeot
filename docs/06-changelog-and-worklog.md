@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.11.5` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.11.6` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.11.6** | Microsoft Excel/Office Click-to-Run(`.c2r`/`.detourc`·`AppVIsvSubsystems*.dll`) 문서 직접 열기 시 크래시·안전모드 진입·렌더러 미적용 근본 수정(Click-to-Run 인프라 데몬 제외, Explorer 조기 APC·ETW 5ms 충돌 차단, Detours 중복 훅 제거·지연 로드 캐시 갱신), `conhost` 폰트 변경 `'Point size should be between 5 and 72'` 오류 및 macOS 특수문자(`` 등 94종) 1셀 자간 수정, ≤2K DPI 타이틀바 토글 스위치 벡터화 및 Accent Color 아웃라인 방패 적용, UAC 없는 194항목 자동화 테스트 정립 | [122. v2.11.6 ↓](#v2-11-6) |
 | **v2.11.5** | 폰트 대체 기능 전 3단계(폰트군 규칙·윈도우 UI·공통 스타일 및 영역 보완) 통합 무한 순환 점검·차단 구현 — `RuleCount==0` 환경, 공통 스타일 상호 순환(`Sans-serif`↔`Serif`↔`Fixed-width`), 교차 단계 순환(Tier 2/3↔Tier 1), 웨이트 서브패밀리 순환, 부분 자기 순환까지 모두 탐지해 순환이 시작되는 정확한 설정 지점(원본 칩·대상 카드·영역 보완 행·전역 배너·탭 배지)에 5개 언어 경고를 표시하고 렌더링 시 시스템 기본 폰트로 안전 폴백 | [121. v2.11.5 ↓](#v2-11-5) |
 | **v2.11.4** | Windows Terminal(`wt.exe`)에서 `Jetendard` 등 고정폭(Monospace) 폰트가 공통 스타일 `Sans-serif`(비례 폰트)로 오분류·치환되어 자간 겹침·벌어짐(`W ndows`, `gi t`, `Consol e`)이 발생하던 버그 수정 — `IDWriteFont1::IsMonospacedFont()` 실측 메타데이터 우선 판별, `Jetendard` 고정폭 목록 교정·`Monotype Corsiva` 오탐 차단, Tier-3 공통 스타일이 활성 대체 대상·영역 보완 폰트를 재가로채기하지 않도록 보호 | [120. v2.11.4 ↓](#v2-11-4) |
 | **v2.11.3** | PotPlayer 선택 탭 등 32비트 혼합 XRGB DIB(`0x00FFFFFF` 내부 + `0xFF` 테두리)의 안티앨리어싱 검은 외곽 점 버그 수정(프리멀티플라이드 불변성 검사 + 픽셀별 가드), 레거시 Win32 GDI/Uniscribe(`ScriptStringAnalyse`·`DrawTextExW`·`GetCharWidth32W`·`GetCharABCWidthsW`·`GetTextExtent*`)에서 ``(`U+F8FF`) 등 새옷 전용 기호 폭을 공식 `piDx`·메트릭 훅으로 정확히 전달하고 `BuildAppleLogoGlyph` 좌우 사이드베어링 대칭 정렬(`lsb=105`/`rsb=105`)해 가짜 후행 공백·겹침 완전 해소 | [119. v2.11.3 ↓](#v2-11-3) |
@@ -2428,3 +2429,15 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 |---|---|---|
 | **전 3단계 통합 순환 그래프 분석 및 런타임 시스템 기본 폰트 차단** | 기존 `RuleCount == 0` 조기 종료로 누락되던 Tier 2(윈도우 UI)·Tier 3(공통 스타일) 및 영역 보완 순환 검사를 전면 활성화. Tier 3 상호 스타일 순환(`Sans-serif`↔`Serif`↔`Fixed-width` 2/3-사이클 및 진입 경로), Tier 2/3↔Tier 1 교차 단계 순환, 웨이트 서브패밀리 순환(`Arial → Segoe UI Semibold` + `Segoe UI → Arial`), Tier 2 경유 보완 폰트 순환, 부분 자기 순환(`{ Helvetica, Arial } → Arial`의 `Arial` 단독 차단)까지 탐지해 `CompileSettings`·`CompileTierSlotTarget`에서 시스템 기본 폰트로 안전 렌더링 보장 | `src/common/saeot_font_sub.h`, `src/common/saeot_font_sub.cpp` |
 | **순환 시작 설정 지점별 인라인 경고 UI & CLI 상태 연동** | 설정 창 `폰트 교체` 상단 전역 순환 경고 배너(`BannerFontSubGlobalCycle`) 및 탭 헤더 적색 `⚠` 경고를 추가하고, 순환이 시작되는 정확한 지점 — Tier 1 원본 폰트 칩/미리보기 행·대상 칩/미리보기·영역 보완 칩, Tier 2 윈도우 UI 카드·미리보기·영역 보완, Tier 3 공통 스타일 카드·미리보기·영역 보완 — 에 적색 강조 및 5개 언어(`ko`/`en`/`ja`/`zh-cn`/`zh-tw`) 경고 메시지 표시. `saeot_cli status`/`fontsub list`/`fontsub trace`에도 2·3순위 순환 차단 표시 반영(188/188 PASS) | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_i18n*.cpp`, `src/cli/main.cpp`, `tests/saeot_tests.cpp` |
+
+---
+
+<a id="v2-11-6"></a>
+## 122. v2.11.6 — Microsoft Excel/Office Click-to-Run 호환성·렌더링 안정화 · `conhost` 폰트 대화상자/1셀 특수문자 수정 · 타이틀바 벡터 UI · UAC 없는 자동화 테스트
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **Microsoft Excel / Office Click-to-Run(`.c2r`·`.detourc`) 호환성 & 문서 직접 열기 안정화** | Office Click-to-Run 바이너리의 `.c2r`·`.detourc`/`.detourd` PE 섹션 및 `AppVIsvSubsystems*.dll`/`C2R*.dll` 런타임 자동 탐지 도입. ① `OfficeClickToRun.exe`·`OfficeC2RClient.exe`·`IntegratedOffice.exe`·`SDXHelper.exe`·`ProtocolHandler.exe`·`OfficeScrBroker.exe` 등 가상화 인프라 데몬은 필수 예외로 분리하고 사용자 Office 앱(`EXCEL.EXE`·`WINWORD.EXE`·`POWERPNT.EXE` 등)은 렌더링 활성 유지, ② 탐색기에서 `.xlsx` 등 문서를 직접 열 때 발생하는 `CreateProcessW` 사전 APC 주입 및 ETW `t=5ms` 조기 주입을 생략해 지연 로드 DLL 조기 초기화·Detours 레이스·안전모드 진입 원천 차단, ③ `IsProcessReadyForClickToRunInjection`으로 `XLMAIN` 표시 또는 `dwrite.dll` 로드 완료 직후 안전하게 주입(가시 창 이벤트 시 대기 즉시 해제), ④ Office 프로세스 내부에서는 `AppVIsvSubsystems*.dll`의 Microsoft Detours 훅과 충돌하는 `CreateProcessW/A`·`LoadLibraryExW`·`CreateWindowExW/A`(AutoGdiScaling)·타이틀바 훅을 생략하고 공식 `ntdll!LdrRegisterDllNotification` + 지연 훅 후 폰트 캐시 자동 갱신으로 GDI·DirectWrite·Direct2D·GDI+ FreeType 렌더링이 안정적으로 적용되도록 구현 | `src/common/saeot_config.h/.cpp`, `src/common/saeot_process_probe.h/.cpp`, `src/common/saeot_gdi_scaling.h`, `src/hook/process_hook.cpp`, `src/hook/dllmain.cpp`, `src/hook/gdi_hook.cpp`, `src/service/injector.cpp` |
+| **`conhost` 폰트 변경 오류(`Point size should be between 5 and 72`) & macOS 특수문자 1셀 자간 수정** | `console.dll` 호출자 폰트 대체 우회(`IsCallerInConsoleDll`), DBCS 문자셋(`HANGEUL_CHARSET` 등) 보존(`ResolveSubLogFontCharSet`), `conhost` 전용 `GetTextFaceW` 정합성 훅을 추가해 속성창 크기 목록 소실 오류를 해소. ``(`U+F8FF`) 포함 macOS 특수문자 94종을 `conhost.exe`에서 1셀(`'0'` 폭)로 고정하고 1셀 슬롯 중앙 광학 피팅(`ComputeConhostNarrowSymbolFitScale`)으로 가짜 후행 공백 제거 | `src/hook/conhost_layout.h`, `src/hook/gdi_hook.cpp` |
+| **설정 창 타이틀바 토글 스위치 ≤2K DPI 벡터 개선 & Accent Color 아웃라인 방패** | 타이틀바 토글 스위치를 `Border`/비트맵 글리프 대신 순수 Direct2D 벡터(`Rectangle` `44×24`, `Ellipse` `16×16`, 벡터 `Path` 체크, 대칭 `8×8` `Ellipse`)로 교체해 ≤2K 배율 지글거림 해소. 관리자 권한 표기를 채움 없는 외곽선 전용 방패 `Path`(`TitlePrivShieldOutline`, `StrokeThickness="1.5"`)로 변경하고 Windows 시스템 Accent Color(`UISettings`)에 연동 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.cpp` |
+| **UAC 확인 없는 194항목 자동화 검증 스위트 정립** | 권한 상승 확인이 필요하던 외부 UI 캡처 스크립트를 제거하고, `saeot_tests.exe`(`asInvoker`) 내부에서 `MainWindow.xaml` 타이틀바 벡터/방패 불변성·Office Click-to-Run PE 섹션 파서·조기 APC 건너뛰기·`conhost` DBCS/1셀 자간까지 무인 검증하도록 통합(Test 20~21 추가, 194/194 PASS) | `tests/saeot_tests.cpp` |

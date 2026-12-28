@@ -38,6 +38,32 @@ std::unordered_map<std::wstring, PeExecInfo> g_peInfoCache;
 std::atomic<int> g_skiaRuntimeState{ -1 };     // -1 = unknown, 0 = not detected yet, 1 = confirmed Chromium/Skia
 std::atomic<int> g_wpfRuntimeState{ -1 };      // -1 = unknown, 0 = not detected yet, 1 = confirmed WPF runtime
 std::atomic<int> g_safeFontOnlyState{ -1 };    // -1 = unknown, 0 = normal, 1 = Safe Font-Only Mode (GPU overlay / CEF)
+std::atomic<int> g_officeC2rState{ -1 };       // -1 = unknown, 0 = normal, 1 = Office Click-to-Run / App-V / Detours
+
+bool SectionNameEqualsI(const BYTE name[IMAGE_SIZEOF_SHORT_NAME], const char* target) noexcept {
+    const size_t tLen = std::strlen(target);
+    if (tLen > IMAGE_SIZEOF_SHORT_NAME) return false;
+    for (size_t i = 0; i < tLen; ++i) {
+        unsigned char a = name[i];
+        unsigned char b = static_cast<unsigned char>(target[i]);
+        if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char>(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char>(b - 'A' + 'a');
+        if (a != b) return false;
+    }
+    if (tLen < IMAGE_SIZEOF_SHORT_NAME && name[tLen] != 0) {
+        return false;
+    }
+    return true;
+}
+
+void ClassifyPeSectionHeader(const IMAGE_SECTION_HEADER& sh, PeExecInfo& info) noexcept {
+    if (SectionNameEqualsI(sh.Name, ".c2r")) {
+        info.hasC2rSection = true;
+    } else if (SectionNameEqualsI(sh.Name, ".detourc") ||
+               SectionNameEqualsI(sh.Name, ".detourd")) {
+        info.hasDetoursSection = true;
+    }
+}
 
 bool ProbePeHeadersFromFile(const std::wstring& exePath, PeExecInfo& outInfo) {
     outInfo = {};
@@ -99,6 +125,26 @@ bool ProbePeHeadersFromFile(const std::wstring& exePath, PeExecInfo& outInfo) {
                         outInfo.subsystem = sub;
                         ok = true;
                     }
+
+                    // Scan PE section headers for Click-to-Run (".c2r") & Microsoft Detours (".detourc"/".detourd")
+                    if (ok && fh.NumberOfSections > 0 && fh.SizeOfOptionalHeader >= sizeof(WORD)) {
+                        const uint32_t secCount = std::min<uint32_t>(fh.NumberOfSections, 64u);
+                        LARGE_INTEGER secOff{};
+                        secOff.QuadPart = static_cast<LONGLONG>(dos.e_lfanew) +
+                                          static_cast<LONGLONG>(sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER)) +
+                                          static_cast<LONGLONG>(fh.SizeOfOptionalHeader);
+                        if (SetFilePointerEx(hFile, secOff, nullptr, FILE_BEGIN)) {
+                            IMAGE_SECTION_HEADER secs[64]{};
+                            const DWORD wantBytes = static_cast<DWORD>(secCount * sizeof(IMAGE_SECTION_HEADER));
+                            DWORD secRead = 0;
+                            if (ReadFile(hFile, secs, wantBytes, &secRead, nullptr)) {
+                                const uint32_t gotSecs = secRead / static_cast<DWORD>(sizeof(IMAGE_SECTION_HEADER));
+                                for (uint32_t i = 0; i < gotSecs; ++i) {
+                                    ClassifyPeSectionHeader(secs[i], outInfo);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -109,6 +155,66 @@ bool ProbePeHeadersFromFile(const std::wstring& exePath, PeExecInfo& outInfo) {
 }
 
 } // namespace
+
+bool ParsePeExecInfoFromBytes(const uint8_t* data, size_t size, PeExecInfo& outInfo) noexcept {
+    outInfo = {};
+    if (!data || size < sizeof(IMAGE_DOS_HEADER)) return false;
+
+    IMAGE_DOS_HEADER dos{};
+    std::memcpy(&dos, data, sizeof(dos));
+    if (dos.e_magic != IMAGE_DOS_SIGNATURE ||
+        dos.e_lfanew < static_cast<LONG>(sizeof(IMAGE_DOS_HEADER)) ||
+        dos.e_lfanew >= 16 * 1024 * 1024) {
+        return false;
+    }
+
+    const size_t ntOff = static_cast<size_t>(dos.e_lfanew);
+    if (ntOff > size || size - ntOff < sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) + sizeof(WORD)) {
+        return false;
+    }
+
+    DWORD sig = 0;
+    std::memcpy(&sig, data + ntOff, sizeof(sig));
+    if (sig != IMAGE_NT_SIGNATURE) return false;
+
+    IMAGE_FILE_HEADER fh{};
+    std::memcpy(&fh, data + ntOff + sizeof(DWORD), sizeof(fh));
+
+    const size_t optOff   = ntOff + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER);
+    const size_t optAvail = size - optOff;
+    WORD optMagic = 0;
+    std::memcpy(&optMagic, data + optOff, sizeof(optMagic));
+
+    if (optMagic == IMAGE_NT_OPTIONAL_HDR32_MAGIC &&
+        optAvail >= offsetof(IMAGE_OPTIONAL_HEADER32, Subsystem) + sizeof(WORD)) {
+        WORD sub = 0;
+        std::memcpy(&sub, data + optOff + offsetof(IMAGE_OPTIONAL_HEADER32, Subsystem), sizeof(sub));
+        outInfo.valid     = true;
+        outInfo.machine   = fh.Machine;
+        outInfo.subsystem = sub;
+    } else if (optMagic == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
+               optAvail >= offsetof(IMAGE_OPTIONAL_HEADER64, Subsystem) + sizeof(WORD)) {
+        WORD sub = 0;
+        std::memcpy(&sub, data + optOff + offsetof(IMAGE_OPTIONAL_HEADER64, Subsystem), sizeof(sub));
+        outInfo.valid     = true;
+        outInfo.machine   = fh.Machine;
+        outInfo.subsystem = sub;
+    } else {
+        return false;
+    }
+
+    const size_t secOff = optOff + fh.SizeOfOptionalHeader;
+    if (fh.NumberOfSections > 0 && secOff < size) {
+        const uint32_t maxFit = static_cast<uint32_t>((size - secOff) / sizeof(IMAGE_SECTION_HEADER));
+        const uint32_t secCount = std::min<uint32_t>(std::min<uint32_t>(fh.NumberOfSections, 64u), maxFit);
+        for (uint32_t i = 0; i < secCount; ++i) {
+            IMAGE_SECTION_HEADER sh{};
+            std::memcpy(&sh, data + secOff + static_cast<size_t>(i) * sizeof(IMAGE_SECTION_HEADER), sizeof(sh));
+            ClassifyPeSectionHeader(sh, outInfo);
+        }
+    }
+    return true;
+}
 
 uint16_t GetCurrentBinaryMachine() noexcept {
 #if defined(_M_ARM64) || defined(__aarch64__)
@@ -764,13 +870,15 @@ std::wstring FormatRenderingModulesSummary(uint32_t flags) {
 }
 
 void InvalidateRuntimeEngineCache() noexcept {
-    // Only invalidate if not yet confirmed true (once Chromium/Skia, WPF, or GPU/CEF Safe Font-Only is loaded, it stays loaded)
+    // Only invalidate if not yet confirmed true (once Chromium/Skia, WPF, Safe Font-Only, or Office C2R is loaded, it stays loaded)
     int expectedSkia = 0;
     g_skiaRuntimeState.compare_exchange_strong(expectedSkia, -1, std::memory_order_release);
     int expectedWpf = 0;
     g_wpfRuntimeState.compare_exchange_strong(expectedWpf, -1, std::memory_order_release);
     int expectedSafeFont = 0;
     g_safeFontOnlyState.compare_exchange_strong(expectedSafeFont, -1, std::memory_order_release);
+    int expectedOfficeC2r = 0;
+    g_officeC2rState.compare_exchange_strong(expectedOfficeC2r, -1, std::memory_order_release);
 }
 
 bool IsCurrentProcessWpfRuntime() noexcept {
@@ -989,6 +1097,84 @@ bool IsCurrentProcessSafeFontOnlyUi() noexcept {
     }
     g_safeFontOnlyState.store(safeOnly ? 1 : 0, std::memory_order_release);
     return safeOnly;
+}
+
+bool IsCurrentProcessOfficeClickToRun() noexcept {
+    int st = g_officeC2rState.load(std::memory_order_acquire);
+    if (st >= 0) {
+        return st != 0;
+    }
+
+    bool isC2r = false;
+    static const wchar_t* kOfficeC2rMods[] = {
+        L"AppVIsvSubsystems64.dll",
+        L"AppVIsvSubsystems32.dll",
+        L"C2R64.dll",
+        L"C2R32.dll",
+        L"mso20win32client.dll",
+        L"mso30win32client.dll",
+        L"mso.dll"
+    };
+    for (const wchar_t* mod : kOfficeC2rMods) {
+        if (GetModuleHandleW(mod) != nullptr) {
+            isC2r = true;
+            break;
+        }
+    }
+
+    if (!isC2r) {
+        const std::wstring procLower = GetCurrentProcessNameLower();
+        if (IsOfficeClickToRunAppProcessName(procLower)) {
+            isC2r = true;
+        }
+    }
+
+    if (!isC2r) {
+        wchar_t exeBuf[MAX_PATH * 2]{};
+        DWORD len = GetModuleFileNameW(nullptr, exeBuf, _countof(exeBuf));
+        if (len > 0 && len < _countof(exeBuf)) {
+            PeExecInfo pe{};
+            if (QueryExecutablePeInfo(std::wstring(exeBuf, len), pe) &&
+                pe.IsClickToRunOrDetoursInstrumented()) {
+                isC2r = true;
+            }
+        }
+    }
+
+    g_officeC2rState.store(isC2r ? 1 : 0, std::memory_order_release);
+    return isC2r;
+}
+
+bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
+    if (pid <= 4) return false;
+    if (IsProcessSuspendedOrUninitialized(pid)) return false;
+
+    // Visible top-level window (e.g. XLMAIN / OpusApp / PPTFrameClass) proves Click-to-Run
+    // App-V / Detours startup bootstrap has completed!
+    if (HasVisibleTopLevelWindowForPid(pid)) {
+        return true;
+    }
+
+    // For Protected View sandboxed children (e.g. "EXCEL.EXE /Embedding") or pre-show Office
+    // windows, wait until dwrite.dll is loaded (confirming AppVIsvSubsystems*.dll, C2R*.dll,
+    // .detourc, and mso*.dll bootstrap have finished and DirectWrite can be hooked immediately!).
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snap == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    bool hasDWrite = false;
+    MODULEENTRY32W me{};
+    me.dwSize = sizeof(me);
+    if (Module32FirstW(snap, &me)) {
+        do {
+            if (_wcsicmp(me.szModule, L"dwrite.dll") == 0) {
+                hasDWrite = true;
+                break;
+            }
+        } while (Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
+    return hasDWrite;
 }
 
 bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) noexcept {
