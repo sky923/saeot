@@ -561,6 +561,11 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
             state.initialized.store(false);
             return false;
         }
+        if (officeClickToRun) {
+            // Self-heal any poisoned Office Font Bitmap Cache (%APPDATA%\Microsoft\Office\fbc*.tmp)
+            // left on disk by pre-v2.12.2-beta.4 builds before the user opens the Font dropdown!
+            PurgeCorruptedOfficeFontBitmapCaches();
+        }
     }
 
     MH_STATUS mhInit = MH_Initialize();

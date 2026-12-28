@@ -6917,6 +6917,9 @@ static void TestFontSubstitution() {
             IsFontExcludedFromSubstitution(L"Segoe MDL2 Assets") &&
             IsFontExcludedFromSubstitution(L"Saeot Symbols") &&
             IsFontExcludedFromSubstitution(L"Marlett") &&
+            IsFontExcludedFromSubstitution(L"msofp_4_43") &&
+            IsFontExcludedFromSubstitution(L"MSOFP_5_0") &&
+            IsFontExcludedFromSubstitution(L"flat_officeFontsPreview_4_43") &&
             !IsFontExcludedFromSubstitution(L"Arial") &&
             !IsFontExcludedFromSubstitution(L"Consolas");
         bool classOk =
@@ -6931,6 +6934,7 @@ static void TestFontSubstitution() {
             ClassifyFontGenericStyle(L"Monaspace Neon", 0) == SaeotFontGenericStyle::FixedWidth &&
             ClassifyFontGenericStyle(L"Monotype Corsiva", 0) != SaeotFontGenericStyle::FixedWidth &&
             ClassifyFontGenericStyle(L"Encode Sans", 0) == SaeotFontGenericStyle::SansSerif &&
+            ClassifyFontGenericStyle(L"msofp_4_43", 0x27) == SaeotFontGenericStyle::None &&
             ClassifyFontGenericStyle(L"UnknownCustomMono", FIXED_PITCH | FF_MODERN) == SaeotFontGenericStyle::FixedWidth;
 
         CHECK(cleanList && allMatch && hasArial && hasCons && !hasFake && hitCons && exclOk && classOk,
@@ -6948,7 +6952,8 @@ static void TestFontSubstitution() {
             const bool emptyFixedSafe =
                 !ResolveFontSubstitutionFromSettings(wtEmpty, L"Jetendard", 0, outEmpty) &&
                 !ResolveFontSubstitutionFromSettings(wtEmpty, L"Monaspace Neon", 0, outEmpty) &&
-                !ResolveFontSubstitutionFromSettings(wtEmpty, L"Monotype Corsiva", 0, outEmpty);
+                !ResolveFontSubstitutionFromSettings(wtEmpty, L"Monotype Corsiva", 0, outEmpty) &&
+                !ResolveFontSubstitutionFromSettings(wtEmpty, L"msofp_4_43", 0x27, outEmpty);
 
             // 2) With FixedWidth configured, requesting the FixedWidth target or a companion fallback must stay untouched,
             //    while other monospace fonts (Courier New, Jetendard when FixedWidth!=Jetendard) map to FixedWidth (never SansSerif)!
@@ -14547,6 +14552,168 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
               acceptPreFrame1 && rejectPrematureDummyFrame && lingerAndStubGateOk &&
               startupBoostGateOk && nonOartPreFrame1Ok && pvGateOk && embGateOk && embCmdOk,
               "Click-to-Run pre-Frame-1 readiness gate enforces Startup Boost, oart, /x, close-linger/stub, splash & Protected-View guards");
+    }
+
+    // 10. Excel / Office Font Dropdown 1-bit monochrome bitmap pass-through & msofp_ preview protection
+    {
+        std::wstring dllPath = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(dllPath.c_str());
+        using FnHookInit = BOOL(WINAPI*)(BOOL);
+        using FnHookShut = void(WINAPI*)();
+        auto pInit = hHook ? reinterpret_cast<FnHookInit>(GetProcAddress(hHook, "SaeotHookInit")) : nullptr;
+        auto pShut = hHook ? reinterpret_cast<FnHookShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
+
+        SharedControlHandle sh;
+        sh.CreateOrOpen(false);
+        const LONG origEnabled = sh.IsValid() ? sh.Get()->enabled : 0;
+        const SaeotConfig origCfg = sh.IsValid() ? sh.Get()->config : MakePresetConfig(kDefaultPreset);
+        sh.UpdateConfig(MakePresetConfig(kDefaultPreset));
+        sh.SetEnabled(true);
+
+        bool mono1bppClean = false;
+        bool symPathExcluded = !IsFontPathEligibleForSaeotSymbols(
+            L"C:\\Users\\test\\AppData\\Local\\Microsoft\\FontCache\\4\\PreviewFont\\flat_officeFontsPreview_4_43.ttf");
+        int whitePx = 0;
+        int blackPx = 0;
+
+        if (hHook && pInit && pShut && pInit(TRUE) != FALSE) {
+            constexpr int kW = 240;
+            constexpr int kH = 30;
+            HDC memDc = CreateCompatibleDC(nullptr);
+            HBITMAP monoBmp = CreateBitmap(kW, kH, 1, 1, nullptr);
+            LOGFONTW lf{};
+            lf.lfHeight = 30;
+            lf.lfWeight = FW_NORMAL;
+            lf.lfCharSet = DEFAULT_CHARSET;
+            wcsncpy_s(lf.lfFaceName, L"Arial", _TRUNCATE);
+            HFONT hf = CreateFontIndirectW(&lf);
+
+            if (memDc && monoBmp && hf) {
+                HGDIOBJ oldBmp = SelectObject(memDc, monoBmp);
+                HGDIOBJ oldFnt = SelectObject(memDc, hf);
+                SetBkMode(memDc, OPAQUE);
+                SetBkColor(memDc, RGB(255, 255, 255));
+                SetTextColor(memDc, RGB(0, 0, 0));
+                RECT rc{ 0, 0, kW, kH };
+                const BOOL ok = ExtTextOutW(memDc, 10, 0, ETO_OPAQUE | ETO_CLIPPED, &rc, L"Calibri", 7, nullptr);
+                GdiFlush();
+
+                if (ok) {
+                    for (int y = 0; y < kH; ++y) {
+                        for (int x = 0; x < kW; ++x) {
+                            COLORREF px = GetPixel(memDc, x, y);
+                            if (px == RGB(255, 255, 255)) ++whitePx;
+                            else if (px == RGB(0, 0, 0)) ++blackPx;
+                        }
+                    }
+                    // Before the 1bpp guard, 32bpp 0xFFFFFFFF -> 1bpp BitBlt mapped 100% of pixels to black
+                    // (whitePx == 0, blackPx == 7200). With native pass-through, background stays white (>60%)
+                    // while crisp black text strokes remain visible (>40 pixels).
+                    mono1bppClean = (whitePx > (kW * kH * 6) / 10) && (blackPx > 40);
+                }
+
+                SelectObject(memDc, oldFnt);
+                SelectObject(memDc, oldBmp);
+            }
+            if (hf) DeleteObject(hf);
+            if (monoBmp) DeleteObject(monoBmp);
+            if (memDc) DeleteDC(memDc);
+            pShut();
+        }
+        if (hHook) FreeLibrary(hHook);
+
+        if (sh.IsValid()) {
+            sh.UpdateConfig(origCfg);
+            sh.SetEnabled(origEnabled != 0);
+        }
+        if (!mono1bppClean || !symPathExcluded) {
+            printf("  [DBG] 1bpp mono test: whitePx=%d blackPx=%d symPathExcluded=%d\n",
+                   whitePx, blackPx, symPathExcluded ? 1 : 0);
+        }
+        CHECK(mono1bppClean && symPathExcluded,
+              "GDI 1-bit monochrome bitmap ExtTextOutW passes natively without solid-bar corruption & excludes Office msofp_ preview font");
+
+        // 10b. Self-healing Office Font Bitmap Cache (%APPDATA%\Microsoft\Office\fbc*.tmp) cleaner:
+        //      MUST detect & purge poisoned caches (>=85% 0x00 solid-black rows) while preserving
+        //      healthy caches (~85-95% 0xFF white background) and unrelated temp files!
+        {
+            auto makeFbc = [](bool poisoned) -> std::vector<uint8_t> {
+                constexpr uint32_t kW = 390u, kH = 30u, kRowBytes = 50u, kBsz = kRowBytes * kH;
+                constexpr uint32_t kBoff = 32u + 84u;
+                std::vector<uint8_t> buf(kBoff + kBsz, 0u);
+                auto putU32 = [&](size_t off, uint32_t v) { std::memcpy(buf.data() + off, &v, sizeof(v)); };
+                putU32(0u, 4u);    // Office FBC v4
+                putU32(16u, 1u);   // 1 entry
+                putU32(20u, 0x409u);
+                putU32(28u, kH);
+                std::memcpy(buf.data() + 32u + 24u, "Calibri", 8u);
+                putU32(32u + 60u, kW);
+                putU32(32u + 64u, kH);
+                putU32(32u + 68u, kBoff);
+                putU32(32u + 72u, kBsz);
+                for (uint32_t r = 0; r < kH; ++r) {
+                    uint8_t* row = buf.data() + kBoff + r * kRowBytes;
+                    if (poisoned) {
+                        row[0] = 0xFFu;
+                        row[1] = 0xC0u;
+                        // remaining 48 bytes stay 0x00 (96% solid black!)
+                    } else {
+                        std::memset(row, 0xFFu, kRowBytes);
+                        row[2] = 0xAAu; // crisp black text stroke bits
+                        row[3] = 0x55u;
+                    }
+                }
+                return buf;
+            };
+            const auto badBytes  = makeFbc(true);
+            const auto goodBytes = makeFbc(false);
+            const bool detectOk =
+                IsCorruptedOfficeFontBitmapCacheBytes(badBytes.data(), badBytes.size()) &&
+                !IsCorruptedOfficeFontBitmapCacheBytes(goodBytes.data(), goodBytes.size()) &&
+                !IsCorruptedOfficeFontBitmapCacheBytes(badBytes.data(), 40u);
+
+            wchar_t tmpRoot[MAX_PATH]{};
+            GetTempPathW(_countof(tmpRoot), tmpRoot);
+            std::wstring fbcDir = std::wstring(tmpRoot) + L"saeot_fbc_test_" + std::to_wstring(GetCurrentProcessId());
+            CreateDirectoryW(fbcDir.c_str(), nullptr);
+
+            auto writeBin = [](const std::wstring& p, const std::vector<uint8_t>& d) {
+                HANDLE hf = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (hf != INVALID_HANDLE_VALUE) {
+                    DWORD wr = 0;
+                    WriteFile(hf, d.data(), static_cast<DWORD>(d.size()), &wr, nullptr);
+                    CloseHandle(hf);
+                }
+            };
+            const std::wstring pBad   = fbcDir + L"\\fbc1111.tmp";
+            const std::wstring pGood  = fbcDir + L"\\fbc2222.tmp";
+            const std::wstring pOther = fbcDir + L"\\other.tmp";
+            writeBin(pBad, badBytes);
+            writeBin(pGood, goodBytes);
+            writeBin(pOther, badBytes);
+
+            const uint32_t purged = PurgeCorruptedOfficeFontBitmapCaches(&fbcDir);
+            const bool purgeOk =
+                (purged == 1u) &&
+                (GetFileAttributesW(pBad.c_str())   == INVALID_FILE_ATTRIBUTES) &&
+                (GetFileAttributesW(pGood.c_str())  != INVALID_FILE_ATTRIBUTES) &&
+                (GetFileAttributesW(pOther.c_str()) != INVALID_FILE_ATTRIBUTES);
+
+            DeleteFileW(pBad.c_str());
+            DeleteFileW(pGood.c_str());
+            DeleteFileW(pOther.c_str());
+            RemoveDirectoryW(fbcDir.c_str());
+
+            CHECK(detectOk && purgeOk,
+                  "PurgeCorruptedOfficeFontBitmapCaches removes poisoned Office fbc*.tmp caches while preserving healthy caches");
+        }
     }
 }
 

@@ -3347,6 +3347,8 @@ bool IsFontPathEligibleForSaeotSymbols(const std::wstring& fontPath) noexcept {
         stem == L"opens___" ||
         stem.rfind(L"wingding", 0u) == 0u ||
         stem.rfind(L"wingdng", 0u) == 0u ||
+        stem.rfind(L"msofp_", 0u) == 0u ||
+        stem.find(L"officefontspreview") != std::wstring::npos ||
         stem.find(L"emoji") != std::wstring::npos ||
         stem.find(L"fontawesome") != std::wstring::npos ||
         stem.find(L"font awesome") != std::wstring::npos ||

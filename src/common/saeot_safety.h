@@ -241,6 +241,12 @@ SaeotInstallStatus QuerySaeotInstallStatus(DWORD servicePid = 0);
 // Broadcasts WM_SETTINGCHANGE / WM_FONTCHANGE and triggers top-level windows to repaint immediately.
 void BroadcastSystemFontRefresh();
 
+// Detects poisoned Microsoft Office Font Bitmap Cache (`%APPDATA%\Microsoft\Office\fbc*.tmp`) payloads
+// whose 1-bit monochrome entries were turned into solid black bars (>= 85% 0x00 bytes) by pre-v2.12.2-beta.4
+// 32bpp->1bpp BitBlt conversion, and deletes ONLY corrupted `fbc*.tmp` files (preserving healthy caches).
+bool IsCorruptedOfficeFontBitmapCacheBytes(const uint8_t* data, size_t size) noexcept;
+uint32_t PurgeCorruptedOfficeFontBitmapCaches(const std::wstring* explicitDir = nullptr) noexcept;
+
 // Appends a timestamped diagnostic message to %ProgramData%\Saeot\logs\saeot.log.
 void LogMessage(const wchar_t* component, const wchar_t* fmt, ...);
 

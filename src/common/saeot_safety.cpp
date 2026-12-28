@@ -2028,6 +2028,107 @@ void BroadcastSystemFontRefresh() {
     }
 }
 
+bool IsCorruptedOfficeFontBitmapCacheBytes(const uint8_t* data, size_t size) noexcept {
+    // Office Font Bitmap Cache (fbc*.tmp) v4 layout:
+    //   32-byte header: [0]=version(4), [4]=entryCount, [5]=lcid, [7]=bitmapHeight (e.g. 30)
+    //   Followed by entryCount x 84-byte records where offsets +60,+64,+68,+72 hold (width, height, bitOffset, bitSize)
+    //   Followed by 1bpp monochrome bitmap payloads (1=white background 0xFF, 0=black text ink 0x00).
+    // Healthy text previews are ~80-95% white (0xFF); pre-fix 32bpp->1bpp BitBlt poisoned entries are ~92-96% 0x00!
+    if (!data || size < 32u + 84u) return false;
+
+    auto readU32 = [&](size_t off) noexcept -> uint32_t {
+        uint32_t v = 0;
+        std::memcpy(&v, data + off, sizeof(v));
+        return v;
+    };
+
+    const uint32_t version = readU32(0u);
+    const uint32_t count   = readU32(16u);
+    const uint32_t bmpH    = readU32(28u);
+    if (version != 4u || count == 0u || count > 8192u || bmpH < 8u || bmpH > 256u) {
+        return false;
+    }
+
+    const uint64_t tableEnd = 32ULL + static_cast<uint64_t>(count) * 84ULL;
+    if (tableEnd >= size) return false;
+
+    for (uint32_t i = 0; i < count; ++i) {
+        const size_t eOff = 32u + static_cast<size_t>(i) * 84u;
+        const uint32_t w    = readU32(eOff + 60u);
+        const uint32_t h    = readU32(eOff + 64u);
+        const uint32_t boff = readU32(eOff + 68u);
+        const uint32_t bsz  = readU32(eOff + 72u);
+        if (w < 64u || h < 8u || bsz < 100u || boff < tableEnd ||
+            static_cast<uint64_t>(boff) + static_cast<uint64_t>(bsz) > size) {
+            continue;
+        }
+        size_t zeroBytes = 0u;
+        const uint8_t* p = data + boff;
+        for (uint32_t k = 0; k < bsz; ++k) {
+            if (p[k] == 0x00u) ++zeroBytes;
+        }
+        if (zeroBytes * 100u >= static_cast<size_t>(bsz) * 85u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint32_t PurgeCorruptedOfficeFontBitmapCaches(const std::wstring* explicitDir) noexcept {
+    try {
+        std::wstring dir;
+        if (explicitDir && !explicitDir->empty()) {
+            dir = *explicitDir;
+        } else {
+            wchar_t appData[MAX_PATH * 2]{};
+            DWORD len = GetEnvironmentVariableW(L"APPDATA", appData, _countof(appData));
+            if (len == 0 || len >= _countof(appData)) return 0u;
+            dir.assign(appData, len);
+            dir += L"\\Microsoft\\Office";
+        }
+        while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) {
+            dir.pop_back();
+        }
+        if (dir.empty()) return 0u;
+
+        std::wstring pattern = dir + L"\\fbc*.tmp";
+        WIN32_FIND_DATAW fd{};
+        HANDLE hFind = FindFirstFileW(pattern.c_str(), &fd);
+        if (hFind == INVALID_HANDLE_VALUE) return 0u;
+
+        uint32_t purged = 0u;
+        std::vector<uint8_t> buf;
+        do {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
+            const uint64_t fSize = (static_cast<uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+            if (fSize < 32ULL + 84ULL || fSize > 16ULL * 1024ULL * 1024ULL) continue;
+
+            std::wstring fullPath = dir + L"\\" + fd.cFileName;
+            HANDLE hFile = CreateFileW(
+                fullPath.c_str(), GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hFile == INVALID_HANDLE_VALUE) continue;
+
+            buf.resize(static_cast<size_t>(fSize));
+            DWORD rd = 0;
+            const bool readOk = ReadFile(hFile, buf.data(), static_cast<DWORD>(fSize), &rd, nullptr) &&
+                                (rd == static_cast<DWORD>(fSize));
+            CloseHandle(hFile);
+
+            if (readOk && IsCorruptedOfficeFontBitmapCacheBytes(buf.data(), buf.size())) {
+                if (DeleteFileW(fullPath.c_str())) {
+                    ++purged;
+                }
+            }
+        } while (FindNextFileW(hFind, &fd));
+        FindClose(hFind);
+        return purged;
+    } catch (...) {
+        return 0u;
+    }
+}
+
 void LogMessage(const wchar_t* component, const wchar_t* fmt, ...) {
     std::wstring logDir = GetSaeotDataDir() + L"\\logs";
     CreateDirectoryW(logDir.c_str(), nullptr);

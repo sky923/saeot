@@ -3762,11 +3762,17 @@ bool IsFontExcludedFromSubstitution(const std::wstring& fontName) noexcept {
         if (low == ex) return true;
     }
 
+    // Exclude Microsoft Office private Cloud Font Preview PUA glyph-atlas fonts (e.g. "msofp_4_43"
+    // from flat_officeFontsPreview_*.ttf) where each single glyph in U+F0000..U+F022E renders an
+    // entire font name preview; substituting them turns dropdown rows into [X] .notdef tofu boxes!
+    if (low.rfind(L"msofp_", 0) == 0) return true;
+
     static constexpr const wchar_t* kExcludedSub[] = {
         L"emoji", L"icon", L"mdl2", L"fontawesome", L"font awesome",
         L"codicon", L"icomoon", L"dingbat", L"wingding", L"webding",
         L"barcode", L"marlett", L"material symbols", L"saeot symbols",
-        L"(saeot)", L"segoe boot", L"glyph", L"symbol"
+        L"(saeot)", L"segoe boot", L"glyph", L"symbol",
+        L"officefontspreview", L"officefontpreview"
     };
     for (const wchar_t* sub : kExcludedSub) {
         if (low.find(sub) != std::wstring::npos) return true;

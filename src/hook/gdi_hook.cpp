@@ -1380,7 +1380,7 @@ static bool IsGdiFaceEligibleForSymbolAugment(
         L"emoji", L"icon", L"mdl2", L"fontawesome", L"font awesome",
         L"codicon", L"icomoon", L"nerd font", L"powerline", L"dingbat",
         L"wingding", L"webding", L"barcode", L"marlett", L"material symbols",
-        L"saeot symbols", L"segoe ui symbol", L"segoe boot"
+        L"saeot symbols", L"segoe ui symbol", L"segoe boot", L"msofp_"
     };
     for (const wchar_t* sub : kExcludedSubstrings) {
         if (low.find(sub) != std::wstring::npos) {
@@ -1633,7 +1633,8 @@ static std::shared_ptr<const AugmentedGdiSfnt> ResolveOrBuildAugmentedGdiSfnt(
         (_wcsicmp(effectiveFaceName, L"Wingdings") == 0) ||
         (_wcsicmp(effectiveFaceName, L"Wingdings 2") == 0) ||
         (_wcsicmp(effectiveFaceName, L"Wingdings 3") == 0) ||
-        (_wcsicmp(effectiveFaceName, L"Symbol") == 0);
+        (_wcsicmp(effectiveFaceName, L"Symbol") == 0) ||
+        (_wcsnicmp(effectiveFaceName, L"msofp_", 6) == 0);
 
     if (!IsGdiFaceEligibleForSymbolAugment(effectiveFaceName, isSymbolCharset, isIconFont, isSaeotSym, isSegUiSym, false)) {
         std::lock_guard<std::mutex> lock(g_gdiAugSfntMutex);
@@ -1901,7 +1902,8 @@ static bool ResolveGdiFont(HDC hdc, CachedGdiFontInfo& outInfo, TEXTMETRICW& out
         (_wcsicmp(effectiveFaceName, L"Wingdings") == 0) ||
         (_wcsicmp(effectiveFaceName, L"Wingdings 2") == 0) ||
         (_wcsicmp(effectiveFaceName, L"Wingdings 3") == 0) ||
-        (_wcsicmp(effectiveFaceName, L"Symbol") == 0);
+        (_wcsicmp(effectiveFaceName, L"Symbol") == 0) ||
+        (_wcsnicmp(effectiveFaceName, L"msofp_", 6) == 0);
 
     {
         const LONG curGen = GetHookState().GetCurrentGeneration();
@@ -2582,10 +2584,22 @@ static bool RenderGdiTextCore_Impl(
 {
     if (!hdc) return false;
 
-    // Only intercept display / memory bitmap DCs (never printers, metafiles, info DCs)
+    // Only intercept display / truecolor memory bitmap DCs (never printers, metafiles, info DCs,
+    // 1-bit monochrome masks such as Office Font Dropdown preview bitmaps, or <16bpp palettized bitmaps).
+    // Blitting a 32-bit DIB with A=0xFF onto a 1bpp monochrome DC maps every pixel != GetBkColor(0x00FFFFFF)
+    // to solid black ink (0), turning the entire text rect into a solid dark bar!
     DWORD objType = GetObjectType(hdc);
     if (objType != OBJ_DC && objType != OBJ_MEMDC) return false;
     if (GetDeviceCaps(hdc, TECHNOLOGY) != DT_RASDISPLAY) return false;
+    HBITMAP hDstMemBmp = nullptr;
+    if (objType == OBJ_MEMDC) {
+        hDstMemBmp = static_cast<HBITMAP>(GetCurrentObject(hdc, OBJ_BITMAP));
+        BITMAP dstBm{};
+        if (!hDstMemBmp || GetObjectW(hDstMemBmp, sizeof(dstBm), &dstBm) != sizeof(dstBm) ||
+            dstBm.bmBitsPixel < 16) {
+            return false;
+        }
+    }
 
     // Skip non-standard mapping modes; support GM_ADVANCED scaling, oblique shear, and subpixel translation
     // (critical for Qt QWindowsFontEngine::drawGDIGlyph at 125%/150%/200% DPI & scaled GDI canvases!).
@@ -3667,9 +3681,8 @@ static bool RenderGdiTextCore_Impl(
     // 0xFF000000 opaque black boxes onto zero-alpha icon/glyph DIBs!
     bool dstIs32BitDib = false;
     DIBSECTION dstDs{};
-    if (objType == OBJ_MEMDC) {
-        HBITMAP hDstBmp = static_cast<HBITMAP>(GetCurrentObject(hdc, OBJ_BITMAP));
-        if (hDstBmp && GetObjectW(hDstBmp, sizeof(DIBSECTION), &dstDs) == sizeof(DIBSECTION) &&
+    if (objType == OBJ_MEMDC && hDstMemBmp) {
+        if (GetObjectW(hDstMemBmp, sizeof(DIBSECTION), &dstDs) == sizeof(DIBSECTION) &&
             dstDs.dsBm.bmBits != nullptr && dstDs.dsBm.bmBitsPixel == 32 &&
             dstDs.dsBm.bmWidth > 0 && dstDs.dsBmih.biHeight != 0) {
             dstIs32BitDib = true;
