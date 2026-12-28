@@ -1244,6 +1244,68 @@ uint64_t QueryProcessUptimeMs(DWORD pid) noexcept {
     return uptimeMs;
 }
 
+// Returns true if another live non-/Embedding, non-AppContainer process with the exact same
+// executable basename is currently alive in the same interactive session.
+// Covers two critical Office single-instance races:
+//   1. Close -> immediate re-open: after WM_CLOSE, XLMAIN hides in ~88ms while EXCEL.EXE #1
+//      lingers alive for ~2.3s flushing App-V / MRU / add-in state while EXCEL.EXE #2 sits
+//      blocked with a hidden XLMAIN waiting for #1 to finish exiting!
+//   2. Double-clicking a 2nd .xlsx while EXCEL.EXE #1 is open: spawns a transient EXCEL.EXE #2
+//      handoff stub that exits within ~200-400ms without ever showing a visible window!
+bool HasOtherMainSameAppProcess(DWORD pid) noexcept {
+    std::wstring targetPath, targetBaseLower;
+    if (!GetProcessFullImagePath(pid, targetPath, &targetBaseLower) || targetBaseLower.empty()) {
+        return false;
+    }
+    DWORD targetSession = 0;
+    if (!ProcessIdToSessionId(pid, &targetSession) || targetSession == 0) {
+        return false;
+    }
+
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+
+    bool foundOther = false;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            const DWORD otherPid = pe.th32ProcessID;
+            if (otherPid <= 4 || otherPid == pid) continue;
+            if (_wcsicmp(pe.szExeFile, targetBaseLower.c_str()) != 0) continue;
+
+            DWORD otherSession = 0;
+            if (!ProcessIdToSessionId(otherPid, &otherSession) || otherSession != targetSession) {
+                continue;
+            }
+
+            HANDLE hOther = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, otherPid);
+            if (!hOther) continue;
+
+            DWORD exitCode = STILL_ACTIVE;
+            const bool stillAlive =
+                (!GetExitCodeProcess(hOther, &exitCode) || exitCode == STILL_ACTIVE) &&
+                (WaitForSingleObject(hOther, 0) != WAIT_OBJECT_0);
+            bool otherAc = false, otherLpac = false;
+            if (stillAlive) {
+                QueryProcessTokenContainerFlags(hOther, otherAc, otherLpac);
+            }
+            CloseHandle(hOther);
+            if (!stillAlive || otherAc || otherLpac) continue;
+
+            std::wstring otherCmd;
+            if (QueryProcessCommandLineW(otherPid, otherCmd) && IsOfficeEmbeddingCommandLine(otherCmd)) {
+                continue;
+            }
+
+            foundOther = true;
+            break;
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return foundOther;
+}
+
 } // namespace
 
 bool IsOfficeEmbeddingCommandLine(const std::wstring& cmdLine) noexcept {
@@ -1283,32 +1345,48 @@ bool EvaluateClickToRunReadiness(const ClickToRunReadinessSnapshot& snap) noexce
         return false;
     }
 
-    // 2. Primary settled pre-Frame-1 "Golden Window":
-    //    Wait until BOTH the Office main frame window (XLMAIN / XLMAINPV / OpusApp / PPTFrameClass /
-    //    etc., even while IsWindowVisible == FALSE) has been created on the UI thread AND all core
-    //    Office/font DLLs (dwrite.dll + full mso.dll + gdiplus.dll) are ALREADY mapped!
-    //    Empirically in Excel/Word/PowerPoint this occurs at t = 270-400 ms (after App-V/C2R/
-    //    module-version verification and ~135+ DLL loads are complete, eliminating mid-bootstrap
-    //    races and secondary lazy MH_ApplyQueued freezes) yet STILL 250-390 ms BEFORE Frame #1
-    //    paints — delivering 100% pixel-#1 uniform macOS FreeType rendering with zero patchwork!
-    if (snap.hasMainFrameWindow && snap.hasDWrite && snap.hasMso && snap.hasGdiPlus) {
+    // 2. Visible non-splash main frame ALWAYS unlocks cleanly (covers explicit 2nd instances such
+    //    as `EXCEL.EXE /x`, non-MSO Click-to-Run apps without oart.dll, and already-open Office
+    //    windows when saeot starts later):
+    if (snap.hasVisibleMainFrame) {
+        return true;
+    }
+
+    // 3. Single-instance close-linger & transient-handoff-stub guard:
+    //    While another main process of the same Office app is alive in this session (e.g. a
+    //    closing EXCEL.EXE #1 lingering ~2.4s after WM_CLOSE, or an already-open EXCEL.EXE #1
+    //    receiving a 2nd .xlsx handoff from a transient EXCEL.EXE #2 stub), NEVER inject pre-Frame-1!
+    //    - On close -> immediate re-open: once #1 finishes exiting cleanly, #2 is STILL hidden
+    //      pre-Frame-1 and injects immediately BEFORE Frame #1 paints!
+    //    - On 2nd .xlsx -> open #1: the transient stub exits cleanly without ever being injected!
+    //    - On Protected View /Embedding / AppContainer children: unaffected by their own host!
+    if (snap.hasOtherMainSameAppProcess &&
+        !snap.isEmbeddingChild &&
+        !snap.isAppContainer &&
+        !snap.hasProtectedViewFrame) {
+        return false;
+    }
+
+    // 4. Primary settled pre-Frame-1 "Golden Window":
+    //    Wait until BOTH the Office main frame window (XLMAIN / XLMAINPV / OpusApp / PPTFrameClass,
+    //    even while IsWindowVisible == FALSE) AND the full settled pre-Frame-1 Office/UI module
+    //    stack (dwrite.dll + mso.dll + gdiplus.dll + oart.dll + uiautomationcore.dll/gfx.dll) are
+    //    loaded! Empirically this skips Excel's premature dummy XLMAIN #1 (t=270ms, 137 mods) and
+    //    waits until real XLMAIN #2 + OfficeArt + IME/UIA settle (t~411ms, 156+ mods) while STILL
+    //    providing +200-370ms lead time BEFORE Frame #1 paints -> 100% pixel-#1 macOS FreeType!
+    if (snap.hasMainFrameWindow &&
+        snap.hasDWrite && snap.hasMso && snap.hasGdiPlus &&
+        snap.hasOart && snap.hasUiAutomationOrGfx) {
         // For Protected View AppContainer / /Embedding children (XLMAINPV) that never become a
         // visible top-level window, let the parent<->sandbox IPC handshake settle >= 400 ms first.
-        if ((snap.hasProtectedViewFrame || snap.isAppContainer || snap.isEmbeddingChild) &&
-            !snap.hasVisibleMainFrame) {
+        if (snap.hasProtectedViewFrame || snap.isAppContainer || snap.isEmbeddingChild) {
             return snap.uptimeMs >= 400ULL;
         }
         return true;
     }
 
-    // 3. Visible main frame fallback (non-MSO Click-to-Run/Detours apps, Office apps that don't
-    //    preload gdiplus.dll, or already-open Office windows when saeot starts later):
-    if (snap.hasVisibleMainFrame) {
-        return true;
-    }
-
-    // 4. Headless /Embedding child fallback ONLY (never fires prematurely on a slow-opening main
-    //    "EXCEL.EXE file.xlsx" before XLMAIN is created!):
+    // 5. Headless /Embedding child fallback ONLY (never fires prematurely on a slow-opening main
+    //    "EXCEL.EXE file.xlsx" before XLMAIN & UI stack settle!):
     if (snap.isEmbeddingChild && snap.hasDWrite && snap.hasMso && snap.hasGdiPlus &&
         snap.uptimeMs >= 2500ULL) {
         return true;
@@ -1323,7 +1401,8 @@ bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
 
     ClickToRunReadinessSnapshot snap{};
 
-    // Step 1: Always inspect windows FIRST so visible MsoSplash is strictly respected!
+    // Step 1: Always inspect windows FIRST so visible MsoSplash is strictly respected, and an
+    // already-visible non-splash main frame unlocks immediately without unnecessary snapshots!
     ClickToRunWinProbeCtx winCtx{ pid, false, false, false, false };
     EnumWindows(CheckClickToRunWinForPidProc, reinterpret_cast<LPARAM>(&winCtx));
     snap.hasVisibleSplash      = winCtx.hasVisibleSplash;
@@ -1333,8 +1412,11 @@ bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
     if (snap.hasVisibleSplash) {
         return false;
     }
+    if (snap.hasVisibleMainFrame) {
+        return EvaluateClickToRunReadiness(snap);
+    }
 
-    // Step 2: Inspect loaded Office/font modules in one snapshot
+    // Step 2: Inspect loaded Office/font/UI modules in one snapshot
     HANDLE snapMod = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
     if (snapMod != INVALID_HANDLE_VALUE) {
         MODULEENTRY32W me{};
@@ -1347,8 +1429,14 @@ bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
                     snap.hasMso = true;
                 } else if (_wcsicmp(me.szModule, L"gdiplus.dll") == 0) {
                     snap.hasGdiPlus = true;
+                } else if (_wcsicmp(me.szModule, L"oart.dll") == 0) {
+                    snap.hasOart = true;
+                } else if (_wcsicmp(me.szModule, L"uiautomationcore.dll") == 0 ||
+                           _wcsicmp(me.szModule, L"gfx.dll") == 0) {
+                    snap.hasUiAutomationOrGfx = true;
                 }
-                if (snap.hasDWrite && snap.hasMso && snap.hasGdiPlus) {
+                if (snap.hasDWrite && snap.hasMso && snap.hasGdiPlus &&
+                    snap.hasOart && snap.hasUiAutomationOrGfx) {
                     break;
                 }
             } while (Module32NextW(snapMod, &me));
@@ -1356,21 +1444,26 @@ bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
         CloseHandle(snapMod);
     }
 
-    // Step 3: Query lightweight AppContainer/Embedding/uptime metadata only when needed
-    if (!snap.hasVisibleMainFrame) {
-        std::wstring cmdLine;
-        if (QueryProcessCommandLineW(pid, cmdLine)) {
-            snap.isEmbeddingChild = IsOfficeEmbeddingCommandLine(cmdLine);
+    // Step 3: Query lightweight AppContainer / /Embedding / sibling-contention / uptime metadata
+    std::wstring cmdLine;
+    if (QueryProcessCommandLineW(pid, cmdLine)) {
+        snap.isEmbeddingChild = IsOfficeEmbeddingCommandLine(cmdLine);
+    }
+    if (HANDLE hLim = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        bool isAc = false, isLpac = false;
+        QueryProcessTokenContainerFlags(hLim, isAc, isLpac);
+        snap.isAppContainer = isAc || isLpac;
+        CloseHandle(hLim);
+    }
+    if (!snap.isEmbeddingChild && !snap.isAppContainer && !snap.hasProtectedViewFrame) {
+        // Only pay the process-snapshot check once our core modules are actually ready
+        if (snap.hasMainFrameWindow && snap.hasDWrite && snap.hasMso && snap.hasGdiPlus &&
+            snap.hasOart && snap.hasUiAutomationOrGfx) {
+            snap.hasOtherMainSameAppProcess = HasOtherMainSameAppProcess(pid);
         }
-        if (HANDLE hLim = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
-            bool isAc = false, isLpac = false;
-            QueryProcessTokenContainerFlags(hLim, isAc, isLpac);
-            snap.isAppContainer = isAc || isLpac;
-            CloseHandle(hLim);
-        }
-        if (snap.hasProtectedViewFrame || snap.isAppContainer || snap.isEmbeddingChild) {
-            snap.uptimeMs = QueryProcessUptimeMs(pid);
-        }
+    }
+    if (snap.hasProtectedViewFrame || snap.isAppContainer || snap.isEmbeddingChild) {
+        snap.uptimeMs = QueryProcessUptimeMs(pid);
     }
 
     return EvaluateClickToRunReadiness(snap);

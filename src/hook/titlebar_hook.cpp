@@ -2798,6 +2798,7 @@ inline void PreHandleDefProcTransition(HWND hwnd, UINT msg, WPARAM wParam) noexc
 }
 
 LRESULT WINAPI Hook_DefWindowProcW(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (IsHookProcessTerminating()) return g_origDefWindowProcW(hwnd, msg, wParam, lParam);
     if (HandleTsfSubwordQueryMessage(msg, wParam)) {
         return 1;
     }
@@ -2821,6 +2822,7 @@ LRESULT WINAPI Hook_DefWindowProcW(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 }
 
 LRESULT WINAPI Hook_DefWindowProcA(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (IsHookProcessTerminating()) return g_origDefWindowProcA(hwnd, msg, wParam, lParam);
     const bool tracked = IsTrackedTitlebarMessage(msg) && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook();
     if (tracked) {
         LastErrorGuard preErr;
@@ -2841,6 +2843,7 @@ LRESULT WINAPI Hook_DefWindowProcA(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 }
 
 LRESULT WINAPI Hook_DefDlgProcW(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (IsHookProcessTerminating()) return g_origDefDlgProcW(hwnd, msg, wParam, lParam);
     const bool tracked = IsTrackedTitlebarMessage(msg) && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook();
     if (tracked) {
         LastErrorGuard preErr;
@@ -2861,6 +2864,7 @@ LRESULT WINAPI Hook_DefDlgProcW(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 }
 
 LRESULT WINAPI Hook_DefDlgProcA(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (IsHookProcessTerminating()) return g_origDefDlgProcA(hwnd, msg, wParam, lParam);
     const bool tracked = IsTrackedTitlebarMessage(msg) && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook();
     if (tracked) {
         LastErrorGuard preErr;
@@ -2916,6 +2920,7 @@ void UpdateOrDispatchFromExternalApi(HWND hwnd, UINT msg, WPARAM wParam, const w
 }
 
 BOOL WINAPI Hook_ShowWindow(HWND hwnd, int nCmdShow) {
+    if (IsHookProcessTerminating()) return g_origShowWindow(hwnd, nCmdShow);
     const bool track = (GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook());
     if (track && hwnd && IsWindow(hwnd)) {
         LastErrorGuard preErr;
@@ -2948,6 +2953,7 @@ BOOL WINAPI Hook_ShowWindow(HWND hwnd, int nCmdShow) {
 }
 
 BOOL WINAPI Hook_SetWindowTextW(HWND hwnd, LPCWSTR lpString) {
+    if (IsHookProcessTerminating()) return g_origSetWindowTextW(hwnd, lpString);
     BOOL res = g_origSetWindowTextW(hwnd, lpString);
     if (res && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook()) {
         LastErrorGuard postErr;
@@ -2957,6 +2963,7 @@ BOOL WINAPI Hook_SetWindowTextW(HWND hwnd, LPCWSTR lpString) {
 }
 
 BOOL WINAPI Hook_SetWindowTextA(HWND hwnd, LPCSTR lpString) {
+    if (IsHookProcessTerminating()) return g_origSetWindowTextA(hwnd, lpString);
     BOOL res = g_origSetWindowTextA(hwnd, lpString);
     if (res && GetTitlebarReentrancyDepth() == 0 && !ReentrancyGuard::IsInsideHook()) {
         LastErrorGuard postErr;

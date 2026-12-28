@@ -161,16 +161,19 @@ bool IsCurrentProcessSafeFontOnlyUi() noexcept;
 bool IsCurrentProcessOfficeClickToRun() noexcept;
 // Snapshot of window & module readiness state for Microsoft Office Click-to-Run / Detours apps.
 struct ClickToRunReadinessSnapshot {
-    bool     hasVisibleSplash      = false;
-    bool     hasMainFrameWindow    = false; // Office main frame exists (hidden OR visible: XLMAIN/OpusApp/PPTFrameClass/...)
-    bool     hasVisibleMainFrame   = false; // Non-splash main frame is already visible
-    bool     hasProtectedViewFrame = false; // XLMAINPV AppContainer Protected View child frame
-    bool     isAppContainer        = false;
-    bool     isEmbeddingChild      = false; // /Embedding or -Embedding child process
-    bool     hasDWrite             = false;
-    bool     hasMso                = false; // Full core mso.dll loaded
-    bool     hasGdiPlus            = false; // gdiplus.dll loaded (all hooked font DLLs already mapped)
-    uint64_t uptimeMs              = 0ULL;
+    bool     hasVisibleSplash           = false;
+    bool     hasMainFrameWindow         = false; // Office main frame exists (hidden OR visible: XLMAIN/OpusApp/PPTFrameClass/...)
+    bool     hasVisibleMainFrame        = false; // Non-splash main frame is already visible
+    bool     hasProtectedViewFrame      = false; // XLMAINPV AppContainer Protected View child frame
+    bool     isAppContainer             = false;
+    bool     isEmbeddingChild           = false; // /Embedding or -Embedding child process
+    bool     hasOtherMainSameAppProcess = false; // Another live non-/Embedding non-AppContainer process with same exe name in same session
+    bool     hasDWrite                  = false;
+    bool     hasMso                     = false; // Full core mso.dll loaded
+    bool     hasGdiPlus                 = false; // gdiplus.dll loaded (all hooked font DLLs already mapped)
+    bool     hasOart                    = false; // oart.dll loaded (OfficeArt — skips premature dummy XLMAIN #1)
+    bool     hasUiAutomationOrGfx       = false; // uiautomationcore.dll OR gfx.dll loaded (settled pre-Frame-1 UI stack)
+    uint64_t uptimeMs                   = 0ULL;
 };
 
 // Pure decision function for Click-to-Run pre-Frame-1 readiness (unit-testable across all states).
@@ -181,8 +184,9 @@ bool IsOfficeEmbeddingCommandLine(const std::wstring& cmdLine) noexcept;
 
 // Returns true once a Click-to-Run / Detours target process (`pid`) has completed early App-V /
 // Detours bootstrap and reached the settled pre-Frame-1 window (hidden main frame created +
-// dwrite.dll + mso.dll + gdiplus.dll loaded with MsoSplash not visible), OR already displays a
-// non-splash main frame window.
+// dwrite.dll + mso.dll + gdiplus.dll + oart.dll + uiautomationcore/gfx loaded, MsoSplash not
+// visible, and no previous closing/open same-app main process contending), OR already displays
+// a non-splash main frame window.
 bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept;
 // Returns true for Chromium/CEF/Electron non-rendering subprocess command lines
 // (--type=gpu-process, --type=utility, --type=crashpad-handler, --type=broker, --type=ppapi,

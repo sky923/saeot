@@ -142,6 +142,7 @@ static bool AnyLazyFontModuleNeedsHook() noexcept {
 static void RefreshCurrentProcessFontCachesIfNeeded();
 
 static void TryInstallLazyModuleHooks(bool nonBlocking) {
+    if (IsHookProcessTerminating()) return;
     if (GetHookTlsFlag(HookTlsFlag::InLazyModuleHook)) return;
     auto& state = GetHookState();
     if (!state.initialized.load(std::memory_order_acquire) || state.shuttingDown.load(std::memory_order_acquire)) {
@@ -209,6 +210,10 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
 }
 
 static DWORD WINAPI LdrDeferredLazyHookWorker(LPVOID) {
+    if (IsHookProcessTerminating()) {
+        g_ldrWorkItemQueued.store(false, std::memory_order_release);
+        return 0;
+    }
     auto& state = GetHookState();
     if (!state.initialized.load(std::memory_order_acquire) || state.shuttingDown.load(std::memory_order_acquire)) {
         g_ldrWorkItemQueued.store(false, std::memory_order_release);
@@ -244,6 +249,7 @@ static VOID CALLBACK OnLdrDllNotification(
     const SaeotLdrDllNotificationData* data,
     PVOID)
 {
+    if (IsHookProcessTerminating()) return;
     LastErrorGuard errGuard;
     if (reason != kLdrDllReasonLoaded || !data || !data->Loaded.BaseDllName || !data->Loaded.BaseDllName->Buffer) {
         return;
@@ -309,6 +315,9 @@ static VOID CALLBACK OnLdrDllNotification(
 }
 
 static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, DWORD dwFlags) {
+    if (IsHookProcessTerminating()) {
+        return g_origLoadLibraryExW(lpLibFileName, hFile, dwFlags);
+    }
     AdjustLoadLibraryDepth(+1);
     HMODULE hMod = g_origLoadLibraryExW(lpLibFileName, hFile, dwFlags);
     // CRITICAL: Capture the exact LastError returned by real LoadLibraryExW BEFORE any
@@ -325,6 +334,7 @@ static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
     // on Open-Shell context menu right-click) MUST NEVER invoke MinHook / g_lazyHookMutex under loader lock.
     // Also defer if a direct LdrLoadDll notification work item is already queued on this process.
     if (hMod &&
+        !IsHookProcessTerminating() &&
         GetLoadLibraryDepth() == 0 &&
         !GetHookTlsFlag(HookTlsFlag::InLazyModuleHook) &&
         !(dwFlags & (LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)) &&
@@ -427,6 +437,9 @@ static void RefreshCurrentProcessFontCachesIfNeeded() {
 }
 
 static bool InitializeAllHooksInternal(bool standaloneMode) {
+    if (IsHookProcessTerminating()) {
+        return false;
+    }
     auto& state = GetHookState();
     if (state.initialized.exchange(true)) {
         return true;
@@ -544,6 +557,10 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     // or freeze host threads inside MinHook MH_ApplyQueued()!
     if (!standaloneMode) {
         WaitForLoaderLockDrain();
+        if (IsHookProcessTerminating()) {
+            state.initialized.store(false);
+            return false;
+        }
     }
 
     MH_STATUS mhInit = MH_Initialize();
@@ -595,6 +612,9 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     // is suspended mid-LdrLoadDll / mid-DllMain!
     if (!standaloneMode) {
         WaitForLoaderLockDrain();
+        if (IsHookProcessTerminating()) {
+            return false;
+        }
     }
 
     MH_STATUS mhApply = MH_ApplyQueued();
@@ -873,9 +893,14 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
                 saeot::hook::ShutdownAllHooksInternal();
                 saeot::hook::FreeHookTlsSlot();
             } else {
-                // Process termination: only decrement telemetry safely (never write to read-only mapping!)
+                // CRITICAL SHUTDOWN SAFETY (Excel / Office LdrShutdownProcess UAF fix):
+                // Set the trivially-destructible termination sentinel FIRST so every still-patched
+                // hook immediately passes straight through to the original OS API with ZERO mutex,
+                // unordered_map, TLS, or HookRuntimeState access even AFTER MSVC CRT _cexit() runs
+                // and destroys this DLL's C++ globals ahead of mso.dll / oart.dll / gdiplus.dll!
+                saeot::hook::MarkHookProcessTerminating();
                 auto& state = saeot::hook::GetHookState();
-                state.shuttingDown.store(true);
+                state.shuttingDown.store(true, std::memory_order_release);
                 state.FlushTelemetryNow();
                 if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
                     InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);

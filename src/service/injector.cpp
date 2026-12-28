@@ -21,6 +21,7 @@ namespace {
 constexpr int kMaxRetryAttempts = 5;
 
 struct PidState {
+    uint64_t  createTime100ns   = 0ULL;
     int       attempts          = 0;
     int       deferredCount     = 0;
     ULONGLONG nextRetryTick     = 0;
@@ -37,8 +38,40 @@ std::unordered_set<DWORD> g_c2rWaitingPids;
 std::atomic<int> g_activeC2rWaiters{ 0 };
 constexpr int kMaxConcurrentC2rWaiters = 8;
 
+uint64_t QueryPidCreateTime100ns(DWORD pid) noexcept {
+    if (pid <= 4) return 0ULL;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return 0ULL;
+    FILETIME ftCreate{}, ftExit{}, ftKernel{}, ftUser{};
+    uint64_t ct = 0ULL;
+    if (GetProcessTimes(h, &ftCreate, &ftExit, &ftKernel, &ftUser)) {
+        ULARGE_INTEGER u{};
+        u.LowPart  = ftCreate.dwLowDateTime;
+        u.HighPart = ftCreate.dwHighDateTime;
+        ct = u.QuadPart;
+    }
+    CloseHandle(h);
+    return ct;
+}
+
+// Caller MUST hold g_injCacheMutex. Resets stale PidState automatically whenever Windows
+// recycles an exited PID for a freshly-launched process (common on close -> immediate re-open!).
+PidState& GetOrResetPidStateLocked(DWORD pid, uint64_t liveCreateTime100ns) {
+    PidState& st = g_pidStates[pid];
+    if (liveCreateTime100ns != 0ULL && st.createTime100ns != 0ULL &&
+        st.createTime100ns != liveCreateTime100ns) {
+        st = PidState{};
+        g_cigProtectedPids.erase(pid);
+    }
+    if (liveCreateTime100ns != 0ULL) {
+        st.createTime100ns = liveCreateTime100ns;
+    }
+    return st;
+}
+
 struct ClickToRunWaitArgs {
     DWORD pid = 0;
+    uint64_t expectedCreateTime100ns = 0ULL;
     std::wstring nameLower;
     std::wstring hook64Path;
     std::wstring helper32Path;
@@ -70,12 +103,11 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
         }
     } guard{ args->pid };
 
-    // Poll adaptively (25ms for the first 3.0s, then 50ms up to 12.0s for large/network workbooks)
-    // for the settled Click-to-Run pre-Frame-1 "Golden Window": hidden main frame created
-    // (XLMAIN / OpusApp / PPTFrameClass) + dwrite.dll + mso.dll + gdiplus.dll ALL loaded with
-    // MsoSplash not visible (~250-390ms BEFORE Frame #1 paints!).
-    constexpr int kFastPolls  = 120; // 120 * 25ms = 3000ms
-    constexpr int kTotalPolls = 300; // + 180 * 50ms = 12000ms total
+    // Poll adaptively (20ms for the first 4.0s to catch close-linger release immediately before
+    // Frame #1 paints, then 40ms up to 14.0s for large/network workbooks) for the settled
+    // Click-to-Run pre-Frame-1 "Golden Window".
+    constexpr int kFastPolls  = 200; // 200 * 20ms = 4000ms (covers full 2.4s Office close-linger!)
+    constexpr int kTotalPolls = 450; // + 250 * 40ms = 14000ms total
     for (int i = 0; i < kTotalPolls; ++i) {
         if (args->keepRunning && !args->keepRunning->load(std::memory_order_acquire)) {
             return 0;
@@ -83,21 +115,33 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
         if (!IsPidStillAlive(args->pid)) {
             return 0;
         }
+        if (args->expectedCreateTime100ns != 0ULL) {
+            const uint64_t liveCt = QueryPidCreateTime100ns(args->pid);
+            if (liveCt != 0ULL && liveCt != args->expectedCreateTime100ns) {
+                return 0; // PID was recycled by a different process; stop cleanly
+            }
+        }
         bool waitOtherThread = false;
         {
             std::lock_guard<std::mutex> lock(g_injCacheMutex);
             auto it = g_pidStates.find(args->pid);
             if (it != g_pidStates.end()) {
-                if (it->second.settled || it->second.remoteLoadQueued) {
-                    return 0;
-                }
-                if (it->second.inFlight) {
-                    waitOtherThread = true;
+                const bool sameInstance =
+                    (args->expectedCreateTime100ns == 0ULL ||
+                     it->second.createTime100ns == 0ULL ||
+                     it->second.createTime100ns == args->expectedCreateTime100ns);
+                if (sameInstance) {
+                    if (it->second.settled || it->second.remoteLoadQueued) {
+                        return 0;
+                    }
+                    if (it->second.inFlight) {
+                        waitOtherThread = true;
+                    }
                 }
             }
         }
         if (waitOtherThread) {
-            Sleep(25);
+            Sleep(20);
             continue;
         }
         if (IsProcessReadyForClickToRunInjection(args->pid)) {
@@ -116,7 +160,7 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
                 return 0;
             }
         }
-        Sleep((i < kFastPolls) ? 25 : 50);
+        Sleep((i < kFastPolls) ? 20 : 40);
     }
     return 0;
 }
@@ -131,10 +175,11 @@ void ScheduleClickToRunGoldenWindowInject(
     const std::atomic<bool>* keepRunning)
 {
     if (pid <= 4) return;
+    const uint64_t liveCt = QueryPidCreateTime100ns(pid);
     {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
-        auto it = g_pidStates.find(pid);
-        if (it != g_pidStates.end() && (it->second.settled || it->second.remoteLoadQueued)) return;
+        PidState& st = GetOrResetPidStateLocked(pid, liveCt);
+        if (st.settled || st.remoteLoadQueued) return;
         if (g_c2rWaitingPids.count(pid) != 0) return;
         if (g_activeC2rWaiters.load(std::memory_order_acquire) >= kMaxConcurrentC2rWaiters) return;
         g_c2rWaitingPids.insert(pid);
@@ -142,7 +187,7 @@ void ScheduleClickToRunGoldenWindowInject(
     g_activeC2rWaiters.fetch_add(1, std::memory_order_acq_rel);
 
     auto* args = new ClickToRunWaitArgs{
-        pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, keepRunning
+        pid, liveCt, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, keepRunning
     };
     if (!QueueUserWorkItem(ClickToRunGoldenWindowWaitWorker, args, WT_EXECUTELONGFUNCTION)) {
         delete args;
@@ -403,6 +448,7 @@ void TryInjectSinglePid(
     if (pid <= 4 || pid == GetCurrentProcessId()) return;
 
     const ULONGLONG now = GetTickCount64();
+    const uint64_t liveCreateTime100ns = QueryPidCreateTime100ns(pid);
     bool alreadyQueuedRemoteLoad = false;
     bool deferBackoffActive = false;
     int attemptNum = 0;
@@ -411,9 +457,10 @@ void TryInjectSinglePid(
     // ClickToRunGoldenWindowWaitWorker (threadpool), ETW worker, WinEvent callback, and periodic
     // sweeps can all target the same PID simultaneously. Atomically claim per-PID `inFlight` here
     // so AT MOST ONE thread can probe & call CreateRemoteThread(LoadLibraryW) for `pid` at a time!
+    // Also resets stale PidState if Windows rapidly recycled this PID after a close -> reopen!
     {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
-        PidState& st = g_pidStates[pid];
+        PidState& st = GetOrResetPidStateLocked(pid, liveCreateTime100ns);
         if (st.settled || st.inFlight) return;
         if (st.attempts >= kMaxRetryAttempts) {
             st.settled = true;
@@ -1169,11 +1216,32 @@ bool IsMultiProcessGuiPid(DWORD pid) {
 }
 
 bool IsPidSettledOrBackingOff(DWORD pid) {
-    std::lock_guard<std::mutex> lock(g_injCacheMutex);
-    auto it = g_pidStates.find(pid);
-    if (it == g_pidStates.end()) return false;
-    if (it->second.settled || it->second.inFlight) return true;
-    return it->second.attempts > 0 && GetTickCount64() < it->second.nextRetryTick;
+    uint64_t cachedCreateTime = 0ULL;
+    bool provisionallySettled = false;
+    {
+        std::lock_guard<std::mutex> lock(g_injCacheMutex);
+        auto it = g_pidStates.find(pid);
+        if (it == g_pidStates.end()) return false;
+        cachedCreateTime = it->second.createTime100ns;
+        provisionallySettled =
+            it->second.settled ||
+            it->second.inFlight ||
+            (it->second.attempts > 0 && GetTickCount64() < it->second.nextRetryTick);
+    }
+    if (!provisionallySettled) return false;
+    if (cachedCreateTime != 0ULL) {
+        const uint64_t liveCt = QueryPidCreateTime100ns(pid);
+        if (liveCt != 0ULL && liveCt != cachedCreateTime) {
+            std::lock_guard<std::mutex> lock(g_injCacheMutex);
+            auto it = g_pidStates.find(pid);
+            if (it != g_pidStates.end() && it->second.createTime100ns == cachedCreateTime) {
+                g_pidStates.erase(it);
+                g_cigProtectedPids.erase(pid);
+            }
+            return false;
+        }
+    }
+    return true;
 }
 
 LONG GetActiveCigProtectedCount() {

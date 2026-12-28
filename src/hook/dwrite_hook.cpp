@@ -857,6 +857,9 @@ struct VTableSlotTable {
 
     template <size_t Slot>
     static Ret STDMETHODCALLTYPE Thunk(Args... args) {
+        if (IsHookProcessTerminating()) {
+            return origs[Slot](args...);
+        }
         return Tag::Call(origs[Slot], args...);
     }
 
@@ -6973,8 +6976,11 @@ static HRESULT WINAPI Hook_DWriteCreateFactory(
     REFIID iid,
     IUnknown** factory)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origDWriteCreateFactory(factoryType, iid, factory);
+    }
     HRESULT hr = g_origDWriteCreateFactory(factoryType, iid, factory);
-    if (SUCCEEDED(hr) && factory && *factory) {
+    if (SUCCEEDED(hr) && factory && *factory && !IsHookProcessTerminating()) {
         HookFactoryVTableOnce(*factory);
     }
     return hr;
@@ -6985,8 +6991,11 @@ static HRESULT WINAPI Hook_DWriteCoreCreateFactory(
     REFIID iid,
     IUnknown** factory)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origDWriteCoreCreateFactory(factoryType, iid, factory);
+    }
     HRESULT hr = g_origDWriteCoreCreateFactory(factoryType, iid, factory);
-    if (SUCCEEDED(hr) && factory && *factory) {
+    if (SUCCEEDED(hr) && factory && *factory && !IsHookProcessTerminating()) {
         HookFactoryVTableOnce(*factory);
     }
     return hr;

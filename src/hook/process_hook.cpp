@@ -379,6 +379,7 @@ bool SafeQueueEarlyApc(
 }
 
 bool CanInterceptChildProcess(DWORD dwCreationFlags, LPPROCESS_INFORMATION lpProcessInformation) noexcept {
+    if (IsHookProcessTerminating()) return false;
     if (!lpProcessInformation) return false;
     if (ReentrancyGuard::IsInsideHook()) return false;
     if (IsCurrentProcessSandboxed()) return false;

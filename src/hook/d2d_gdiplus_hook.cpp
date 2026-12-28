@@ -215,8 +215,9 @@ static HRESULT STDMETHODCALLTYPE Hook_DevCreateDeviceContext(
     D2D1_DEVICE_CONTEXT_OPTIONS options,
     ID2D1DeviceContext** outCtx)
 {
+    if (IsHookProcessTerminating()) return g_origDevCreateDevCtx(self, options, outCtx);
     HRESULT hr = g_origDevCreateDevCtx(self, options, outCtx);
-    if (SUCCEEDED(hr) && outCtx && *outCtx) {
+    if (SUCCEEDED(hr) && outCtx && *outCtx && !IsHookProcessTerminating()) {
         ConfigureAndHookRenderTarget(*outCtx);
     }
     return hr;
@@ -242,8 +243,9 @@ static HRESULT STDMETHODCALLTYPE Hook_Fac1CreateDevice(
     IDXGIDevice* dxgiDevice,
     ID2D1Device** outDev)
 {
+    if (IsHookProcessTerminating()) return g_origFac1CreateDevice(self, dxgiDevice, outDev);
     HRESULT hr = g_origFac1CreateDevice(self, dxgiDevice, outDev);
-    if (SUCCEEDED(hr) && outDev && *outDev) {
+    if (SUCCEEDED(hr) && outDev && *outDev && !IsHookProcessTerminating()) {
         HookD2DDeviceOnce(*outDev);
     }
     return hr;
@@ -255,8 +257,9 @@ static HRESULT STDMETHODCALLTYPE Hook_CreateHwndRT(
     const D2D1_HWND_RENDER_TARGET_PROPERTIES* hwndProps,
     ID2D1HwndRenderTarget** outRt)
 {
+    if (IsHookProcessTerminating()) return g_origCreateHwndRT(self, rtProps, hwndProps, outRt);
     HRESULT hr = g_origCreateHwndRT(self, rtProps, hwndProps, outRt);
-    if (SUCCEEDED(hr) && outRt && *outRt) {
+    if (SUCCEEDED(hr) && outRt && *outRt && !IsHookProcessTerminating()) {
         ConfigureAndHookRenderTarget(*outRt);
     }
     return hr;
@@ -268,8 +271,9 @@ static HRESULT STDMETHODCALLTYPE Hook_CreateDxgiRT(
     const D2D1_RENDER_TARGET_PROPERTIES* rtProps,
     ID2D1RenderTarget** outRt)
 {
+    if (IsHookProcessTerminating()) return g_origCreateDxgiRT(self, dxgiSurface, rtProps, outRt);
     HRESULT hr = g_origCreateDxgiRT(self, dxgiSurface, rtProps, outRt);
-    if (SUCCEEDED(hr) && outRt && *outRt) {
+    if (SUCCEEDED(hr) && outRt && *outRt && !IsHookProcessTerminating()) {
         ConfigureAndHookRenderTarget(*outRt);
     }
     return hr;
@@ -280,8 +284,9 @@ static HRESULT STDMETHODCALLTYPE Hook_CreateDcRT(
     const D2D1_RENDER_TARGET_PROPERTIES* rtProps,
     ID2D1DCRenderTarget** outRt)
 {
+    if (IsHookProcessTerminating()) return g_origCreateDcRT(self, rtProps, outRt);
     HRESULT hr = g_origCreateDcRT(self, rtProps, outRt);
-    if (SUCCEEDED(hr) && outRt && *outRt) {
+    if (SUCCEEDED(hr) && outRt && *outRt && !IsHookProcessTerminating()) {
         ConfigureAndHookRenderTarget(*outRt);
     }
     return hr;
@@ -331,8 +336,9 @@ static HRESULT WINAPI Hook_D2D1CreateFactory(
     const D2D1_FACTORY_OPTIONS* factoryOptions,
     void** ppIFactory)
 {
+    if (IsHookProcessTerminating()) return g_origD2D1CreateFactory(factoryType, riid, factoryOptions, ppIFactory);
     HRESULT hr = g_origD2D1CreateFactory(factoryType, riid, factoryOptions, ppIFactory);
-    if (SUCCEEDED(hr) && ppIFactory && *ppIFactory) {
+    if (SUCCEEDED(hr) && ppIFactory && *ppIFactory && !IsHookProcessTerminating()) {
         HookD2DFactoryOnce(static_cast<IUnknown*>(*ppIFactory));
     }
     return hr;
@@ -343,8 +349,9 @@ static HRESULT WINAPI Hook_D2D1CreateDevice(
     const D2D1_CREATION_PROPERTIES* creationProperties,
     ID2D1Device** d2dDevice)
 {
+    if (IsHookProcessTerminating()) return g_origD2D1CreateDevice(dxgiDevice, creationProperties, d2dDevice);
     HRESULT hr = g_origD2D1CreateDevice(dxgiDevice, creationProperties, d2dDevice);
-    if (SUCCEEDED(hr) && d2dDevice && *d2dDevice) {
+    if (SUCCEEDED(hr) && d2dDevice && *d2dDevice && !IsHookProcessTerminating()) {
         HookD2DDeviceOnce(*d2dDevice);
     }
     return hr;
@@ -355,8 +362,9 @@ static HRESULT WINAPI Hook_D2D1CreateDeviceContext(
     const D2D1_CREATION_PROPERTIES* creationProperties,
     ID2D1DeviceContext** d2dDeviceContext)
 {
+    if (IsHookProcessTerminating()) return g_origD2D1CreateDevCtx(dxgiSurface, creationProperties, d2dDeviceContext);
     HRESULT hr = g_origD2D1CreateDevCtx(dxgiSurface, creationProperties, d2dDeviceContext);
-    if (SUCCEEDED(hr) && d2dDeviceContext && *d2dDeviceContext) {
+    if (SUCCEEDED(hr) && d2dDeviceContext && *d2dDeviceContext && !IsHookProcessTerminating()) {
         ConfigureAndHookRenderTarget(*d2dDeviceContext);
     }
     return hr;
@@ -557,8 +565,11 @@ static void EraseGdipSurfaceKind(void* graphics) {
 }
 
 static int WINAPI Hook_GdipGetImageGraphicsContext(void* image, void** graphics) {
+    if (IsHookProcessTerminating()) {
+        return g_origGdipGetImageGraphicsContext(image, graphics);
+    }
     int st = g_origGdipGetImageGraphicsContext(image, graphics);
-    if (st == 0 && image && graphics && *graphics) {
+    if (st == 0 && image && graphics && *graphics && !IsHookProcessTerminating()) {
         int imgType = 1; // ImageTypeBitmap default
         if (g_pGdipGetImageType) {
             g_pGdipGetImageType(image, &imgType);
@@ -571,7 +582,9 @@ static int WINAPI Hook_GdipGetImageGraphicsContext(void* image, void** graphics)
 }
 
 static int WINAPI Hook_GdipDeleteGraphics(void* graphics) {
-    EraseGdipSurfaceKind(graphics);
+    if (!IsHookProcessTerminating()) {
+        EraseGdipSurfaceKind(graphics);
+    }
     return g_origGdipDeleteGraphics(graphics);
 }
 
@@ -1044,6 +1057,9 @@ static int WINAPI Hook_GdipDrawString(
     void* graphics, const WCHAR* str, INT len, const void* font,
     const GpRectF* layoutRect, const void* fmt, const void* brush)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origGdipDrawString(graphics, str, len, font, layoutRect, fmt, brush);
+    }
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() &&
         !GetHookTlsFlag(HookTlsFlag::InGdiPlusDrawString) &&
@@ -1064,6 +1080,9 @@ static int WINAPI Hook_GdipDrawString(
 static int WINAPI Hook_GdipCreateFontFamilyFromName(
     const WCHAR* name, void* fontCollection, void** fontFamily)
 {
+    if (IsHookProcessTerminating()) {
+        return g_origGdipCreateFontFamilyFromName(name, fontCollection, fontFamily);
+    }
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiPlusActive() &&
         !fontCollection && name && name[0] != L'\0' && !IsCurrentProcessWpfRuntime()) {
@@ -1085,6 +1104,9 @@ static int WINAPI Hook_GdipCreateFontFamilyFromName(
 }
 
 static int WINAPI Hook_GdipCreateFontFromLogfontW(HDC hdc, const LOGFONTW* logfont, void** font) {
+    if (IsHookProcessTerminating()) {
+        return g_origGdipCreateFontFromLogfontW(hdc, logfont, font);
+    }
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiPlusActive() &&
         logfont && logfont->lfCharSet != SYMBOL_CHARSET && !IsCurrentProcessWpfRuntime()) {
@@ -1125,6 +1147,9 @@ static int WINAPI Hook_GdipCreateFontFromLogfontW(HDC hdc, const LOGFONTW* logfo
 }
 
 static int WINAPI Hook_GdipCreateFontFromLogfontA(HDC hdc, const LOGFONTA* logfont, void** font) {
+    if (IsHookProcessTerminating()) {
+        return g_origGdipCreateFontFromLogfontA(hdc, logfont, font);
+    }
     auto& state = GetHookState();
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiPlusActive() &&
         logfont && logfont->lfCharSet != SYMBOL_CHARSET && !IsCurrentProcessWpfRuntime()) {
@@ -1179,6 +1204,9 @@ static int WINAPI Hook_GdipCreateFontFromLogfontA(HDC hdc, const LOGFONTA* logfo
 }
 
 static int WINAPI Hook_GdipSetTextRenderingHint(void* graphics, int mode) {
+    if (IsHookProcessTerminating()) {
+        return g_origGdipSetTextRenderingHint(graphics, mode);
+    }
     if (GetHookState().IsGdiPlusActive()) {
         SaeotConfig cfg = GetHookState().GetEffectiveConfig();
         if (cfg.forceDisableClearType) {

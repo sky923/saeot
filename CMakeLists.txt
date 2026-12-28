@@ -90,7 +90,25 @@ set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
 
 add_subdirectory(third_party/freetype EXCLUDE_FROM_ALL)
 if(NOT SAEOT_ARCH_ARM64)
-    add_subdirectory(third_party/minhook EXCLUDE_FROM_ALL)
+    # Build MinHook directly with our atomic EnableHookLL implementation (src/hook/minhook_hook_atomic.c)
+    # using InterlockedExchange64 / InterlockedExchange16 while keeping the third_party/minhook
+    # submodule 100% pristine for deterministic CI and local builds!
+    set(SAEOT_MINHOOK_HDE_SRC
+        "$<IF:$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>,${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/src/hde/hde64.c,${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/src/hde/hde32.c>"
+    )
+    add_library(minhook STATIC
+        third_party/minhook/src/buffer.c
+        src/hook/minhook_hook_atomic.c
+        third_party/minhook/src/trampoline.c
+        ${SAEOT_MINHOOK_HDE_SRC}
+    )
+    target_include_directories(minhook PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/include
+    )
+    target_include_directories(minhook PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook/src/hde
+    )
 endif()
 
 # ============================================================================

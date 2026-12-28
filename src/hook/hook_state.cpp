@@ -5,6 +5,7 @@
 
 namespace saeot::hook {
 
+std::atomic<bool> g_hookProcessTerminating{ false };
 static std::atomic<DWORD> g_hookTlsSlot{ TLS_OUT_OF_INDEXES };
 static std::atomic<DWORD> g_hookTlsSlot2{ TLS_OUT_OF_INDEXES };
 static HookRuntimeState g_hookState;
@@ -199,6 +200,7 @@ void HookRuntimeState::TryReconnectSharedIfNeeded() noexcept {
 }
 
 static bool IsGlobalActive(HookRuntimeState& s) noexcept {
+    if (IsHookProcessTerminating()) return false;
     if (s.shuttingDown.load(std::memory_order_relaxed)) return false;
     if (!s.localEnabled.load(std::memory_order_relaxed)) return false;
     if (s.userExcludedLive.load(std::memory_order_relaxed)) return false;

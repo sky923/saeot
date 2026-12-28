@@ -70,6 +70,9 @@ extern "C" int32_t __cdecl SaeotChromiumCharTypeHookCdecl(
     uint32_t codepoint,
     FnIcuCharTypeCdecl origFn) noexcept
 {
+    if (IsHookProcessTerminating()) {
+        return origFn ? static_cast<int32_t>(static_cast<uint8_t>(origFn(static_cast<int32_t>(codepoint)))) : 0;
+    }
     g_puaInHookCount.fetch_add(1, std::memory_order_acq_rel);
     int32_t res = 0;
     if (GetHookState().IsDWriteActive() &&
@@ -93,6 +96,9 @@ extern "C" int32_t __cdecl SaeotChromiumCharTypeHookFastcall(
     uint32_t codepoint,
     FnIcuCharTypeFastcall origFn) noexcept
 {
+    if (IsHookProcessTerminating()) {
+        return origFn ? static_cast<int32_t>(static_cast<uint8_t>(origFn(static_cast<int32_t>(codepoint)))) : 0;
+    }
     g_puaInHookCount.fetch_add(1, std::memory_order_acq_rel);
     int32_t res = 0;
     if (GetHookState().IsDWriteActive() &&
