@@ -230,6 +230,13 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath, const std::wstring&
     if (!pe.IsGuiSubsystem()) {
         return false;
     }
+    // Never pre-entry APC inject Microsoft Office Click-to-Run (.c2r) or embedded Detours (.detourc)
+    // executables (e.g. EXCEL.EXE / WINWORD.EXE / POWERPNT.EXE opened directly from File Explorer):
+    // their static imports intentionally delay-load user32/gdi32/ole32/shell32 so AppVIsvSubsystems
+    // can initialize App-V virtual registry/COM/Detours before WinMain. Defer to saeot_svc!
+    if (pe.IsClickToRunOrDetoursInstrumented() || IsOfficeClickToRunAppProcessName(baseLower)) {
+        return false;
+    }
     if (pe.machine != GetCurrentBinaryMachine()) {
         return false; // Cross-arch (e.g. x64 -> x86) handled safely by saeot_svc + saeot_helper32
     }

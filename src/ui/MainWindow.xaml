@@ -43,36 +43,42 @@
                        Stretch="Uniform" VerticalAlignment="Center" UseLayoutRounding="True" />
                 <TextBlock x:Name="TitleBarAppName" Grid.Column="1" Text="새옷 (saeot)" FontWeight="SemiBold" FontSize="13"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                <!-- Icon-Only Administrator Privilege Indicator (full text in tooltip) -->
-                <Border x:Name="TitlePrivPill" Grid.Column="2" CornerRadius="11" Width="26" Height="22"
-                        BorderThickness="1" VerticalAlignment="Center">
-                    <FontIcon x:Name="TitlePrivIcon" Glyph="&#xEA18;" FontSize="12"
-                              HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
-                <!-- Intuitive iOS / Android Style Engine Toggle Switch (replaces separate status badge + verbose button) -->
+                <!-- Outline-Only Administrator Shield Indicator (Windows system Accent Color; full text in tooltip) -->
+                <Grid x:Name="TitlePrivPill" Grid.Column="2" Width="20" Height="20"
+                      Background="Transparent" VerticalAlignment="Center" UseLayoutRounding="True">
+                    <Path x:Name="TitlePrivShieldOutline" Width="16" Height="16"
+                          Data="M 8,1.2 L 13.8,3.4 V 7.8 C 13.8,11.3 11.3,13.9 8,15.0 C 4.7,13.9 2.2,11.3 2.2,7.8 V 3.4 Z"
+                          Fill="Transparent" StrokeThickness="1.5" StrokeLineJoin="Round"
+                          Stretch="None" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <FontIcon x:Name="TitlePrivUserWarnIcon" Glyph="&#xE7BA;" FontSize="13"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                </Grid>
+                <!-- Intuitive iOS / Android Style Engine Toggle Switch (pure Direct2D vector shapes for crisp rendering at <=2K DPI) -->
                 <Button x:Name="BtnToggleActive" Grid.Column="3" TabIndex="99"
                         Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
                         VerticalAlignment="Center"
                         Click="OnToggleActiveClick"
                         SizeChanged="OnTitleBarInteractiveSizeChanged">
-                    <Border x:Name="TitleToggleTrack" Width="46" Height="24" CornerRadius="12"
-                            BorderThickness="1" VerticalAlignment="Center">
-                        <Grid>
-                            <FontIcon x:Name="TitleToggleOnGlyph" Glyph="&#xE73E;" FontSize="9.5"
-                                      Foreground="White" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                      Margin="6,0,0,0" Visibility="Visible" />
-                            <Ellipse x:Name="TitleToggleOffRing" Width="7" Height="7"
-                                     StrokeThickness="1.4" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                     Margin="0,0,6,0" Visibility="Collapsed" />
-                            <Border x:Name="TitleToggleThumb" Width="18" Height="18" CornerRadius="9"
-                                    Background="White" BorderThickness="0.5"
-                                    HorizontalAlignment="Right" VerticalAlignment="Center"
-                                    Margin="2,0,2,0" />
-                            <ProgressRing x:Name="TitleToggleBusyRing" Width="14" Height="14"
-                                          HorizontalAlignment="Center" VerticalAlignment="Center"
-                                          IsActive="False" Visibility="Collapsed" />
-                        </Grid>
-                    </Border>
+                    <Grid Width="44" Height="24" VerticalAlignment="Center" UseLayoutRounding="True">
+                        <Rectangle x:Name="TitleToggleTrack" Width="44" Height="24"
+                                   RadiusX="12" RadiusY="12" StrokeThickness="0" />
+                        <Path x:Name="TitleToggleOnGlyph" Width="10" Height="9"
+                              Data="M 1.2,4.6 L 3.8,7.2 L 8.8,1.8"
+                              Stroke="White" StrokeThickness="1.6" Stretch="None"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              HorizontalAlignment="Left" VerticalAlignment="Center"
+                              Margin="7,0,0,0" Visibility="Visible" />
+                        <Ellipse x:Name="TitleToggleOffRing" Width="8" Height="8"
+                                 StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                 Margin="0,0,8,0" Visibility="Collapsed" />
+                        <Ellipse x:Name="TitleToggleThumb" Width="16" Height="16"
+                                 Fill="White" StrokeThickness="0"
+                                 HorizontalAlignment="Right" VerticalAlignment="Center"
+                                 Margin="4,0,4,0" />
+                        <ProgressRing x:Name="TitleToggleBusyRing" Width="14" Height="14"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      IsActive="False" Visibility="Collapsed" />
+                    </Grid>
                 </Button>
                 <!-- Clickable System Reboot Required Pill (shown when legacy Windows UI font changes require reboot) -->
                 <Button x:Name="BtnTitleRebootPill" Grid.Column="4" TabIndex="98"

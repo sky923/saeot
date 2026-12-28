@@ -175,7 +175,14 @@ inline constexpr const wchar_t* kGdiScalingDisallowedModules[] = {
     L"jvm.dll",
     L"sdl2.dll",
     L"sdl3.dll",
-    L"unityplayer.dll"
+    L"unityplayer.dll",
+    L"appvisvsubsystems64.dll",
+    L"appvisvsubsystems32.dll",
+    L"c2r64.dll",
+    L"c2r32.dll",
+    L"mso20win32client.dll",
+    L"mso30win32client.dll",
+    L"mso.dll"
 };
 
 // Modern browser, Electron, CEF, Qt, IDE, and GPU-composited application process names that either
@@ -224,7 +231,21 @@ inline constexpr const wchar_t* kGdiScalingDisallowedProcessNames[] = {
     L"webstorm64.exe",
     L"clion64.exe",
     L"studio64.exe",
-    L"devenv.exe"
+    L"devenv.exe",
+    L"excel.exe",
+    L"winword.exe",
+    L"powerpnt.exe",
+    L"outlook.exe",
+    L"olk.exe",
+    L"onenote.exe",
+    L"onenotem.exe",
+    L"msaccess.exe",
+    L"mspub.exe",
+    L"visio.exe",
+    L"winproj.exe",
+    L"excelcnv.exe",
+    L"wordconv.exe",
+    L"lync.exe"
 };
 
 // Generalized side-by-side sibling files in an executable's directory that identify Chromium,
@@ -242,7 +263,9 @@ inline constexpr const wchar_t* kGdiScalingDisallowedSiblingFiles[] = {
     L"Qt6Gui.dll",
     L"flutter_windows.dll",
     L"UnityPlayer.dll",
-    L"jvm.dll"
+    L"jvm.dll",
+    L"AppVIsvSubsystems64.dll",
+    L"AppVIsvSubsystems32.dll"
 };
 
 inline bool IsGdiScalingDisallowedProcessName(std::wstring_view procNameLower) noexcept {
@@ -346,7 +369,14 @@ inline constexpr const wchar_t* kDialogGdiScalingDisallowedModules[] = {
     L"jvm.dll",
     L"sdl2.dll",
     L"sdl3.dll",
-    L"unityplayer.dll"
+    L"unityplayer.dll",
+    L"appvisvsubsystems64.dll",
+    L"appvisvsubsystems32.dll",
+    L"c2r64.dll",
+    L"c2r32.dll",
+    L"mso20win32client.dll",
+    L"mso30win32client.dll",
+    L"mso.dll"
 };
 
 inline bool IsDialogGdiScalingDisallowedRuntimeModule(std::wstring_view moduleName) noexcept {

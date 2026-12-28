@@ -110,6 +110,8 @@ static bool AnyLazyFontModuleNeedsHook() noexcept {
         (!IsChromiumRenderTextPuaHookInstalled() && IsChromiumRenderTextHostModuleLoaded());
 }
 
+static void RefreshCurrentProcessFontCachesIfNeeded();
+
 static void TryInstallLazyModuleHooks(bool nonBlocking) {
     if (GetHookTlsFlag(HookTlsFlag::InLazyModuleHook)) return;
     auto& state = GetHookState();
@@ -167,6 +169,13 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
     }
     InvalidateRuntimeEngineCache();
     SetHookTlsFlag(HookTlsFlag::InLazyModuleHook, false);
+
+    // When DirectWrite / Direct2D / GDI+ / Uniscribe hooks attach lazily AFTER startup
+    // (e.g. Office Click-to-Run delay-loading dwrite.dll/d2d1.dll), flush stale pre-hook
+    // glyph caches so visible windows repaint immediately with FreeType rendering!
+    if (queuedAny && !state.isStandaloneMode.load(std::memory_order_acquire)) {
+        RefreshCurrentProcessFontCachesIfNeeded();
+    }
 }
 
 static DWORD WINAPI LdrDeferredLazyHookWorker(LPVOID) {
@@ -236,7 +245,11 @@ static VOID CALLBACK OnLdrDllNotification(
         eqI(L"directwriteforwarder.dll") ||
         eqI(L"nvspcap64.dll") || eqI(L"nvspcap.dll") ||
         eqI(L"rtsshooks64.dll") || eqI(L"rtsshooks.dll") ||
-        eqI(L"gameoverlayrenderer64.dll") || eqI(L"gameoverlayrenderer.dll")) {
+        eqI(L"gameoverlayrenderer64.dll") || eqI(L"gameoverlayrenderer.dll") ||
+        eqI(L"appvisvsubsystems64.dll") || eqI(L"appvisvsubsystems32.dll") ||
+        eqI(L"c2r64.dll") || eqI(L"c2r32.dll") ||
+        eqI(L"mso20win32client.dll") || eqI(L"mso30win32client.dll") ||
+        eqI(L"mso.dll")) {
         InvalidateRuntimeEngineCache();
     }
 
@@ -405,6 +418,14 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     // the 3 non-font hook layers (Direct2D DXGI surface hooks, CreateProcessW APC, Titlebar overlay)
     // that race with DXGI/Vulkan present chains, CEF sandbox brokers, or frameless overlay windows!
     const bool safeFontOnly = !standaloneMode && IsCurrentProcessSafeFontOnlyUi();
+    // Office Click-to-Run / App-V / Microsoft Detours compatibility profile (Excel, Word, PowerPoint,
+    // Outlook, OneNote, Access, Publisher, Visio, Project):
+    // AppVIsvSubsystems*.dll detours CreateProcessW/A, LoadLibraryExW, and CreateWindowExW/A via
+    // Microsoft Detours (.detourc) and Office draws its own CSD ribbon titlebar. Keeping GDI +
+    // DirectWrite + Direct2D + GDI+ font hooks 100% ACTIVE while skipping CreateProcess, LoadLibraryExW
+    // (relying cleanly on official ntdll!LdrRegisterDllNotification), CreateWindowEx/AutoGdiScaling,
+    // and Titlebar hooks eliminates crashes & Safe Mode prompts while delivering full macOS rendering!
+    const bool officeClickToRun = !standaloneMode && IsCurrentProcessOfficeClickToRun();
 
     // IMPORTANT COMPATIBILITY RULE:
     // NEVER call SetProcessDpiAwarenessContext(UNAWARE_GDISCALED) at process level inside DllMain
@@ -455,19 +476,23 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     bool dwOk  = InstallDirectWriteHooks();
     bool d2dOk = safeFontOnly ? false : InstallDirect2DHooks();
     bool gpOk  = InstallGdiPlusHooks();
-    bool tbOk  = safeFontOnly ? false : InstallTitlebarHooks();
+    bool tbOk  = (safeFontOnly || officeClickToRun) ? false : InstallTitlebarHooks();
     bool tsfOk = standaloneMode ? false : InstallTsfSubwordHook(tbOk);
-    bool prOk  = (isSelfTray || safeFontOnly) ? false : InstallProcessHooks(userExclusions);
+    bool prOk  = (isSelfTray || safeFontOnly || officeClickToRun) ? false : InstallProcessHooks(userExclusions);
 
-    // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/dwritecore/d2d1/gdiplus
-    HMODULE hKernelBase = GetModuleHandleW(L"kernelbase.dll");
-    if (!hKernelBase) hKernelBase = GetModuleHandleW(L"kernel32.dll");
-    if (hKernelBase) {
-        g_targetLoadLibraryExW = reinterpret_cast<void*>(GetProcAddress(hKernelBase, "LoadLibraryExW"));
-        if (g_targetLoadLibraryExW) {
-            if (MH_CreateHook(g_targetLoadLibraryExW, reinterpret_cast<void*>(&Hook_LoadLibraryExW),
-                              reinterpret_cast<void**>(&g_origLoadLibraryExW)) == MH_OK) {
-                MH_QueueEnableHook(g_targetLoadLibraryExW);
+    // Hook LoadLibraryExW in kernelbase.dll / kernel32.dll to catch late-loaded dwrite/dwritecore/d2d1/gdiplus.
+    // Skip in Office Click-to-Run / App-V processes where AppVIsvSubsystems*.dll already detours
+    // LoadLibraryExW; ntdll!LdrRegisterDllNotification catches every delay-loaded DLL with zero conflict!
+    if (!officeClickToRun) {
+        HMODULE hKernelBase = GetModuleHandleW(L"kernelbase.dll");
+        if (!hKernelBase) hKernelBase = GetModuleHandleW(L"kernel32.dll");
+        if (hKernelBase) {
+            g_targetLoadLibraryExW = reinterpret_cast<void*>(GetProcAddress(hKernelBase, "LoadLibraryExW"));
+            if (g_targetLoadLibraryExW) {
+                if (MH_CreateHook(g_targetLoadLibraryExW, reinterpret_cast<void*>(&Hook_LoadLibraryExW),
+                                  reinterpret_cast<void**>(&g_origLoadLibraryExW)) == MH_OK) {
+                    MH_QueueEnableHook(g_targetLoadLibraryExW);
+                }
             }
         }
     }
@@ -490,7 +515,8 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
                         L", titlebar=" + (tbOk ? L"1" : L"0") +
                         L", tsf=" + (tsfOk ? L"1" : L"0") +
                         L", proc=" + (prOk ? L"1" : L"0") +
-                        L", safeFontOnly=" + (safeFontOnly ? L"1" : L"0");
+                        L", safeFontOnly=" + (safeFontOnly ? L"1" : L"0") +
+                        L", officeC2r=" + (officeClickToRun ? L"1" : L"0");
         LogDiagEvent(okEv, state.shared.IsValid() ? &state.shared : nullptr);
     }
 
@@ -517,7 +543,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
 
     state.SyncEngineConfig();
     if (!standaloneMode) {
-        if (!safeFontOnly) {
+        if (!safeFontOnly && !officeClickToRun) {
             RefreshCurrentProcessTitlebars();
         }
         RefreshCurrentProcessFontCachesIfNeeded();
