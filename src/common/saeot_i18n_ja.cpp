@@ -463,6 +463,10 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.cycle.chain_notice"]         = L"連鎖置換の案内 (%s): 置換先 '%s' は別ルールの置換元にも登録されています (%s)。現在は循環せず正常に適用されますが、元のフォントへ戻ると循環参照としてブロックされます。";
     m["gui.fontsub.cycle.region_self_warn"]     = L"循環フォールバックをブロック: 補完フォント '%s' がこのルールの置換先フォントと同一です (%s)。レンダリング時は無視されます。";
     m["gui.fontsub.cycle.region_cycle_warn"]    = L"循環フォールバックをブロック (%s): 補完フォント '%s' が別ルールと循環競合しています (%s)。レンダリング時は使用されません。";
+    m["gui.fontsub.cycle.region_cycle_cross_warn"] = L"循環フォールバックをブロック: 補完フォント '%s' が別の置換設定と循環競合しています (%s)。レンダリング時は使用されません。";
+    m["gui.fontsub.cycle.cross_tier_warn"]      = L"循環置換をブロック: 指定した '%s' が他の置換設定と循環競合しています (%s)。無限ループ防止のためレンダリング時は使用されず、システム標準フォントで描画されます。";
+    m["gui.fontsub.cycle.source_blocked_hint"]  = L"循環置換の起点となるフォント — レンダリング時は置換されず、システム標準フォントで描画されます。";
+    m["gui.fontsub.cycle.slot_blocked_hint"]    = L"循環置換が検出されたため、この置換先は使用されずシステム標準フォントで描画されます。";
     m["gui.fontsub.common.title"]        = L"共通スタイル代表フォント置換 (3位)";
     m["gui.fontsub.common.desc"]         = L"Web ブラウザーのように Sans-serif、Serif、Fixed-width の代表フォントを指定してシステム全体へ適用します。未指定または未登録のフォントはシステム標準に従います。";
     m["gui.fontsub.common.enable"]       = L"共通スタイルフォント置換を有効にする";

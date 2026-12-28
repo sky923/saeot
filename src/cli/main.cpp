@@ -444,8 +444,15 @@ std::wstring FormatCliCycleIssue(const FontSubCycleIssue& iss) {
             return i18n::TrFmt("gui.fontsub.cycle.rule_warn",
                 rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
         case FontSubCycleKind::LeadsIntoCycle:
+            if (iss.involvedRuleIndices.empty()) {
+                return i18n::TrFmt("gui.fontsub.cycle.cross_tier_warn",
+                    iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+            }
             return i18n::TrFmt("gui.fontsub.cycle.leads_warn",
                 rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+        case FontSubCycleKind::CrossTierCycle:
+            return i18n::TrFmt("gui.fontsub.cycle.cross_tier_warn",
+                iss.offendingFont.c_str(), iss.cycleChainText.c_str());
         case FontSubCycleKind::ChainedTargetNotice:
             return i18n::TrFmt("gui.fontsub.cycle.chain_notice",
                 rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
@@ -453,6 +460,10 @@ std::wstring FormatCliCycleIssue(const FontSubCycleIssue& iss) {
             return i18n::TrFmt("gui.fontsub.cycle.region_self_warn",
                 iss.offendingFont.c_str(), iss.cycleChainText.c_str());
         case FontSubCycleKind::RegionFallbackCycle:
+            if (iss.involvedRuleIndices.empty()) {
+                return i18n::TrFmt("gui.fontsub.cycle.region_cycle_cross_warn",
+                    iss.offendingFont.c_str(), iss.cycleChainText.c_str());
+            }
             return i18n::TrFmt("gui.fontsub.cycle.region_cycle_warn",
                 rulesStr.c_str(), iss.offendingFont.c_str(), iss.cycleChainText.c_str());
         default:
@@ -701,21 +712,54 @@ void PrintFontSubStatusReport(const FontSubstitutionSettings& fs, bool includeHe
         const std::wstring szInfo = (cfgSz > 0)
             ? i18n::TrFmt("gui.fontsub.winui.size.current_custom", cfgSz, natSz)
             : i18n::TrFmt("gui.fontsub.winui.size.current_default", natSz);
-        PrintW(L"    %-12s: %s  [%s]\n", WinUiComponentToCliKey(c), fmtSlotFont(fs.winUi.fonts[i]).c_str(), szInfo.c_str());
-        PrintCliPriorityAdjustments(pr.winUi[i].adjustments);
+        std::wstring slotDisp = fmtSlotFont(fs.winUi.fonts[i]);
+        if (pr.cycles.IsWinUiSlotBlocked(c) && !fs.winUi.fonts[i].empty()) {
+            slotDisp += cycleBlkTag;
+        }
+        PrintW(L"    %-12s: %s  [%s]\n", WinUiComponentToCliKey(c), slotDisp.c_str(), szInfo.c_str());
+        const auto slotIssues = pr.cycles.IssuesForWinUiSlot(c);
+        for (const auto& iss : slotIssues) {
+            const std::wstring msg = FormatCliCycleIssue(iss);
+            if (!msg.empty()) PrintW(L"      [!] %s\n", msg.c_str());
+        }
+        if (slotIssues.empty()) {
+            PrintCliPriorityAdjustments(pr.winUi[i].adjustments);
+        } else {
+            std::vector<FontPriorityAdjustment> nonCyc;
+            for (const auto& a : pr.winUi[i].adjustments) {
+                if (a.kind != PriorityAdjustmentKind::TargetBlockedByCycle) nonCyc.push_back(a);
+            }
+            PrintCliPriorityAdjustments(nonCyc);
+        }
         printSlotFallbackDetails(pr.winUi[i].effectiveFont, fs.winUi.fallbacks[i], FontSubOwnerTier::WinUiComponent, c, 0);
     }
 
     PrintRawW(i18n::TrFmt("cli.fontsub.common_state", fs.commonStyleEnabled ? onLbl.c_str() : offLbl.c_str()));
-    PrintW(L"    %-12s: %s\n", L"Sans-serif",  fmtSlotFont(fs.sansSerifFont).c_str());
-    PrintCliPriorityAdjustments(pr.common[0].adjustments);
-    printSlotFallbackDetails(pr.common[0].effectiveFont, fs.sansFallback, FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 0);
-    PrintW(L"    %-12s: %s\n", L"Serif",       fmtSlotFont(fs.serifFont).c_str());
-    PrintCliPriorityAdjustments(pr.common[1].adjustments);
-    printSlotFallbackDetails(pr.common[1].effectiveFont, fs.serifFallback, FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 1);
-    PrintW(L"    %-12s: %s\n", L"Fixed-width", fmtSlotFont(fs.fixedWidthFont).c_str());
-    PrintCliPriorityAdjustments(pr.common[2].adjustments);
-    printSlotFallbackDetails(pr.common[2].effectiveFont, fs.fixedFallback, FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 2);
+    static constexpr const wchar_t* kCommonDispLabels[3] = { L"Sans-serif", L"Serif", L"Fixed-width" };
+    const std::wstring* commonSlotFonts[3] = { &fs.sansSerifFont, &fs.serifFont, &fs.fixedWidthFont };
+    const FontSlotFallbackPolicy* commonSlotFbs[3] = { &fs.sansFallback, &fs.serifFallback, &fs.fixedFallback };
+    for (int ci = 0; ci < 3; ++ci) {
+        std::wstring slotDisp = fmtSlotFont(*commonSlotFonts[ci]);
+        if (pr.cycles.IsCommonSlotBlocked(ci) && !commonSlotFonts[ci]->empty()) {
+            slotDisp += cycleBlkTag;
+        }
+        PrintW(L"    %-12s: %s\n", kCommonDispLabels[ci], slotDisp.c_str());
+        const auto slotIssues = pr.cycles.IssuesForCommonSlot(ci);
+        for (const auto& iss : slotIssues) {
+            const std::wstring msg = FormatCliCycleIssue(iss);
+            if (!msg.empty()) PrintW(L"      [!] %s\n", msg.c_str());
+        }
+        if (slotIssues.empty()) {
+            PrintCliPriorityAdjustments(pr.common[ci].adjustments);
+        } else {
+            std::vector<FontPriorityAdjustment> nonCyc;
+            for (const auto& a : pr.common[ci].adjustments) {
+                if (a.kind != PriorityAdjustmentKind::TargetBlockedByCycle) nonCyc.push_back(a);
+            }
+            PrintCliPriorityAdjustments(nonCyc);
+        }
+        printSlotFallbackDetails(pr.common[ci].effectiveFont, *commonSlotFbs[ci], FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, ci);
+    }
     if (includeHeader) {
         PrintRawW(L"\n");
     }
@@ -888,9 +932,18 @@ void PrintSingleFontTraceReport(const std::wstring& fontQuery, bool ko) {
     }
 
     if (tr.blockedByCycle) {
-        PrintW(ko ? L"  폰트 교체 결과:   ⚠ [무한 순환 차단] 1순위 규칙 #%zu (%s) -> 렌더링 시 미적용 (원본 '%s' 유지)\n\n"
-                  : L"  Substitution:     ⚠ [BLOCKED: Circular Loop] 1st-priority Rule #%zu (%s) -> ignored at runtime (keeps '%s')\n\n",
-               tr.matchedRuleIndex, tr.cycleChainText.c_str(), tr.effectiveFont.c_str());
+        if (tr.matchedTier == 1) {
+            PrintW(ko ? L"  폰트 교체 결과:   ⚠ [무한 순환 차단] 1순위 규칙 #%zu (%s) -> 렌더링 시 미적용 (시스템 기본 '%s' 유지)\n\n"
+                      : L"  Substitution:     ⚠ [BLOCKED: Circular Loop] 1st-priority Rule #%zu (%s) -> ignored at runtime (keeps '%s')\n\n",
+                   tr.matchedRuleIndex, tr.cycleChainText.c_str(), tr.effectiveFont.c_str());
+        } else {
+            const wchar_t* tierName = (tr.matchedTier == 2)
+                ? (ko ? L"2순위 윈도우 UI 시스템 폰트" : L"2nd-priority Windows UI Font")
+                : (ko ? L"3순위 공통 스타일 대표 폰트" : L"3rd-priority Common Style");
+            PrintW(ko ? L"  폰트 교체 결과:   ⚠ [무한 순환 차단] %s (%s) -> 렌더링 시 미적용 (시스템 기본 '%s' 유지)\n\n"
+                      : L"  Substitution:     ⚠ [BLOCKED: Circular Loop] %s (%s) -> ignored at runtime (keeps '%s')\n\n",
+                   tierName, tr.cycleChainText.c_str(), tr.effectiveFont.c_str());
+        }
         return;
     }
 

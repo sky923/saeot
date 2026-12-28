@@ -302,10 +302,11 @@ enum class FontSubCycleKind : uint8_t {
     None = 0,
     SelfCycle,           // Rule #i maps source A -> target A (same family / bilingual alias) -> blocked at runtime
     RuleCycle,           // Rule #i's target participates in a cross-rule loop (e.g. A -> B -> A) -> blocked at runtime
-    LeadsIntoCycle,      // Rule #i's target enters a downstream cycle (e.g. X -> A -> B -> A) -> blocked at runtime
+    LeadsIntoCycle,      // Rule/slot's target enters a downstream cycle (e.g. X -> A -> B -> A) -> blocked at runtime
     RegionFallbackSelf,  // Missing-region fallback equals this rule/slot's own target font -> blocked at runtime
-    RegionFallbackCycle, // Missing-region fallback enters a cycle or loops back via another rule -> blocked at runtime
+    RegionFallbackCycle, // Missing-region fallback enters a cycle or loops back via another rule/tier -> blocked at runtime
     ChainedTargetNotice, // Acyclic cross-rule chain (Rule #i target is a source in Rule #j: A -> B -> C) -> notice only
+    CrossTierCycle,      // Cross-tier or cross-style cycle (e.g. WinUI <-> Rule, CommonStyle <-> Rule, Sans <-> Serif) -> blocked at runtime
 };
 
 struct FontSubCycleIssue {
@@ -323,12 +324,21 @@ struct FontSubCycleIssue {
 };
 
 struct FontSubCycleReport {
-    std::vector<FontSubCycleIssue> issues;
-    std::vector<bool>              ruleTargetBlocked; // Indexed by ruleIndex; true iff rule's target is blocked due to a cycle
+    std::vector<FontSubCycleIssue>         issues;
+    std::vector<bool>                      ruleTargetBlocked;    // Indexed by ruleIndex; true iff rule's target is blocked due to a cycle
+    std::vector<std::vector<std::wstring>> ruleBlockedSources;   // Indexed by ruleIndex; exact source font names where a cycle begins
+    bool                                   winUiSlotBlocked[kWinUiFontComponentCount]{}; // true iff WinUI component slot target is blocked
+    bool                                   commonSlotBlocked[3]{}; // 0=Sans, 1=Serif, 2=Fixed; true iff Common Style slot target is blocked
 
     bool HasAnyBlockingCycle() const noexcept {
         for (const auto& iss : issues) {
             if (iss.blocksAtRuntime) return true;
+        }
+        return false;
+    }
+    bool HasBlockingCycleInTier(FontSubOwnerTier tier) const noexcept {
+        for (const auto& iss : issues) {
+            if (iss.blocksAtRuntime && iss.ownerTier == tier) return true;
         }
         return false;
     }
@@ -337,6 +347,14 @@ struct FontSubCycleReport {
     }
     bool IsRuleTargetBlocked(size_t ruleIdx) const noexcept {
         return ruleIdx < ruleTargetBlocked.size() && ruleTargetBlocked[ruleIdx];
+    }
+    bool IsRuleSourceBlocked(size_t ruleIdx, const std::wstring& srcFont) const;
+    bool IsWinUiSlotBlocked(WinUiFontComponent comp) const noexcept {
+        const size_t idx = static_cast<size_t>(comp);
+        return idx < kWinUiFontComponentCount && winUiSlotBlocked[idx];
+    }
+    bool IsCommonSlotBlocked(int commonIdx) const noexcept {
+        return commonIdx >= 0 && commonIdx < 3 && commonSlotBlocked[commonIdx];
     }
     bool IsRegionFallbackBlocked(size_t ruleIdx, FontUnicodeRegion region) const noexcept {
         for (const auto& iss : issues) {
@@ -369,6 +387,26 @@ struct FontSubCycleReport {
         std::vector<FontSubCycleIssue> out;
         for (const auto& iss : issues) {
             if (iss.ownerTier == FontSubOwnerTier::CustomRule && iss.ruleIndex == ruleIdx) out.push_back(iss);
+        }
+        return out;
+    }
+    std::vector<FontSubCycleIssue> IssuesForWinUiSlot(WinUiFontComponent comp) const {
+        std::vector<FontSubCycleIssue> out;
+        for (const auto& iss : issues) {
+            if (iss.ownerTier == FontSubOwnerTier::WinUiComponent &&
+                !iss.isRegionFallback && iss.winUiComponent == comp) {
+                out.push_back(iss);
+            }
+        }
+        return out;
+    }
+    std::vector<FontSubCycleIssue> IssuesForCommonSlot(int commonIdx) const {
+        std::vector<FontSubCycleIssue> out;
+        for (const auto& iss : issues) {
+            if (iss.ownerTier == FontSubOwnerTier::CommonStyle &&
+                !iss.isRegionFallback && iss.commonStyleIndex == commonIdx) {
+                out.push_back(iss);
+            }
         }
         return out;
     }

@@ -531,6 +531,10 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.cycle.chain_notice"]         = L"연쇄 대체 안내 (%s): 대체 대상 '%s'이(가) 다른 규칙의 원본 폰트군에도 지정되어 있습니다 (%s). 현재는 순환 없이 최종 폰트로 일관 적용되지만, 원래 폰트로 되돌아가면 무한 순환으로 차단됩니다.";
     m["gui.fontsub.cycle.region_self_warn"]     = L"무한 순환 차단: 보완 폰트 '%s'이(가) 대체 대상 폰트와 동일합니다 (%s). 렌더링 시 이 보완 값은 무시됩니다.";
     m["gui.fontsub.cycle.region_cycle_warn"]    = L"무한 순환 차단 (%s): 보완 폰트 '%s'이(가) 다른 대체 규칙과 순환 충돌합니다 (%s). 렌더링 시 이 보완 값은 사용되지 않습니다.";
+    m["gui.fontsub.cycle.region_cycle_cross_warn"] = L"무한 순환 차단: 보완 폰트 '%s'이(가) 다른 대체 설정과 순환 충돌합니다 (%s). 렌더링 시 이 보완 값은 사용되지 않습니다.";
+    m["gui.fontsub.cycle.cross_tier_warn"]      = L"무한 순환 차단: 지정한 '%s'이(가) 다른 대체 설정과 순환 충돌합니다 (%s). 무한 순환 방지를 위해 렌더링 시 사용되지 않고 시스템 기본 폰트로 렌더링됩니다.";
+    m["gui.fontsub.cycle.source_blocked_hint"]  = L"무한 순환이 시작되는 폰트 — 렌더링 시 대체되지 않고 시스템 기본 폰트로 렌더링됩니다.";
+    m["gui.fontsub.cycle.slot_blocked_hint"]    = L"무한 순환이 감지되어 이 대체 폰트는 사용되지 않고 시스템 기본 폰트로 렌더링됩니다.";
     m["gui.fontsub.common.title"]        = L"공통 스타일 대표 폰트 교체 (3순위)";
     m["gui.fontsub.common.desc"]         = L"웹브라우저처럼 Sans-serif, Serif, Fixed-width 대표 글꼴을 지정하면 시스템 전반에 해당 규칙이 적용됩니다. 비워 두거나 현재 시스템에 등록되지 않은 폰트인 경우 시스템 기본 설정을 따릅니다.";
     m["gui.fontsub.common.enable"]       = L"공통 스타일 폰트 교체 활성화";
@@ -1505,6 +1509,10 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.cycle.chain_notice"]         = L"Chained Substitution Notice (%s): Target '%s' is also listed as a source in another rule (%s). It currently terminates cleanly, but looping back to an earlier font will trigger cycle blocking.";
     m["gui.fontsub.cycle.region_self_warn"]     = L"Circular Fallback Blocked: Companion font '%s' is identical to this rule's target font (%s). Ignored during rendering.";
     m["gui.fontsub.cycle.region_cycle_warn"]    = L"Circular Fallback Blocked (%s): Companion font '%s' loops through another rule (%s). Ignored during rendering.";
+    m["gui.fontsub.cycle.region_cycle_cross_warn"] = L"Circular Fallback Blocked: Companion font '%s' loops through another substitution setting (%s). Ignored during rendering.";
+    m["gui.fontsub.cycle.cross_tier_warn"]      = L"Circular Loop Blocked: Selected '%s' forms a circular substitution loop (%s). Ignored during rendering so the system default font is used.";
+    m["gui.fontsub.cycle.source_blocked_hint"]  = L"Circular loop starts here — ignored during rendering (rendered with system default font).";
+    m["gui.fontsub.cycle.slot_blocked_hint"]    = L"Circular substitution detected — ignored during rendering (system default font is used).";
     m["gui.fontsub.common.title"]        = L"Common Style Representative Fonts (3rd Priority)";
     m["gui.fontsub.common.desc"]         = L"Like a web browser, set representative fonts for Sans-serif, Serif, and Fixed-width to apply system-wide. Unset or unregistered fonts fall back to system defaults.";
     m["gui.fontsub.common.enable"]       = L"Enable Common Style Font Substitution";

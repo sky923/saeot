@@ -9378,6 +9378,161 @@ static void TestFontSubstitution() {
                           "Tier 2 & Tier 3 companion fallback cycle guard detects self/cross-rule loops & strips them at runtime");
                 }
 
+                // 10C2: Comprehensive 3-tier cycle audit (RuleCount==0 Tier2/3 loops, Tier3<->Tier3 cross-style
+                //       2/3/lollipop cycles, Tier2<->Tier1 & Tier3<->Tier1 cross-tier cycles, weight-subfamily
+                //       cycles, partial self-cycle source-pinpoint & live GDI system-default enforcement)
+                {
+                    // (a) RuleCount == 0: Tier 2 & Tier 3 region fallback self-loops (exact & weight-subfamily)
+                    FontSubstitutionSettings zeroRule{};
+                    zeroRule.enabled = true;
+                    zeroRule.rulesEnabled = false;
+                    zeroRule.winUi.enabled = true;
+                    zeroRule.winUi.At(WinUiFontComponent::Caption) = L"Segoe UI Semibold";
+                    zeroRule.winUi.FallbackAt(WinUiFontComponent::Caption).SetRegionFallbackFont(FontUnicodeRegion::Hangul, L"Segoe UI");
+                    zeroRule.commonStyleEnabled = true;
+                    zeroRule.sansSerifFont = L"Malgun Gothic";
+                    zeroRule.sansFallback.SetRegionFallbackFont(FontUnicodeRegion::CjkKanjiJp, L"Malgun Gothic");
+                    zeroRule.sansFallback.SetRegionFallbackFont(FontUnicodeRegion::LatinExtended, L"Tahoma"); // Clean -> KEPT!
+                    const FontSubCycleReport repZero = AnalyzeFontSubstitutionCycles(zeroRule);
+                    const bool okZeroRule =
+                        repZero.HasAnyBlockingCycle() &&
+                        repZero.HasBlockingCycleInTier(FontSubOwnerTier::WinUiComponent) &&
+                        repZero.HasBlockingCycleInTier(FontSubOwnerTier::CommonStyle) &&
+                        repZero.IsWinUiRegionFallbackBlocked(WinUiFontComponent::Caption, FontUnicodeRegion::Hangul) &&
+                        repZero.IsCommonRegionFallbackBlocked(0, FontUnicodeRegion::CjkKanjiJp) &&
+                        !repZero.IsCommonRegionFallbackBlocked(0, FontUnicodeRegion::LatinExtended);
+
+                    // (b) Tier 3 <-> Tier 3 cross-style 2-cycle (SansSerif=Georgia, Serif=Arial) + 3-cycle + lollipop
+                    FontSubstitutionSettings cs2{};
+                    cs2.enabled = true;
+                    cs2.rulesEnabled = false;
+                    cs2.commonStyleEnabled = true;
+                    cs2.sansSerifFont = L"Georgia";
+                    cs2.serifFont     = L"Arial";
+                    const FontSubCycleReport repCs2 = AnalyzeFontSubstitutionCycles(cs2);
+                    const FontSubPriorityReport prCs2 = AnalyzeFontSubstitutionPriorities(cs2);
+                    const FontSubTraceResult trCs2A = TraceFontSubstitutionFromSettings(cs2, L"Verdana");
+                    const FontSubTraceResult trCs2S = TraceFontSubstitutionFromSettings(cs2, L"Times New Roman");
+                    std::wstring oCs2A, oCs2S;
+                    const bool okCs2 =
+                        repCs2.IsCommonSlotBlocked(0) && repCs2.IsCommonSlotBlocked(1) && !repCs2.IsCommonSlotBlocked(2) &&
+                        prCs2.common[0].effectiveFont.empty() && prCs2.common[1].effectiveFont.empty() &&
+                        !ResolveFontSubstitutionFromSettings(cs2, L"Verdana", 0, oCs2A) &&
+                        !ResolveFontSubstitutionFromSettings(cs2, L"Times New Roman", 0, oCs2S) &&
+                        trCs2A.blockedByCycle && trCs2A.matchedTier == 3 && !trCs2A.substituted &&
+                        trCs2S.blockedByCycle && trCs2S.matchedTier == 3 && !trCs2S.substituted;
+
+                    // Live GDI check on Tier 3 cross-style 2-cycle: Verdana & Times New Roman must keep system default!
+                    SaveFontSubstitutionSettings(cs2, &tmpIni);
+                    pLoad(tmpIni.c_str());
+                    HDC hdcCs = CreateCompatibleDC(nullptr);
+                    HFONT hfV = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                        DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                        DEFAULT_PITCH | FF_DONTCARE, L"Verdana");
+                    wchar_t faceV[LF_FACESIZE]{};
+                    if (hdcCs && hfV) {
+                        HGDIOBJ o = SelectObject(hdcCs, hfV);
+                        GetTextFaceW(hdcCs, LF_FACESIZE, faceV);
+                        SelectObject(hdcCs, o);
+                    }
+                    if (hfV) DeleteObject(hfV);
+                    if (hdcCs) DeleteDC(hdcCs);
+                    pClear();
+                    const bool okCs2LiveGdi = AreSameFontFamilyByAlias(faceV, L"Verdana");
+
+                    // 3-way cross-style cycle (Sans=Georgia, Serif=Consolas, Fixed=Arial)
+                    FontSubstitutionSettings cs3{};
+                    cs3.enabled = true;
+                    cs3.rulesEnabled = false;
+                    cs3.commonStyleEnabled = true;
+                    cs3.sansSerifFont  = L"Georgia";
+                    cs3.serifFont      = L"Consolas";
+                    cs3.fixedWidthFont = L"Arial";
+                    const FontSubCycleReport repCs3 = AnalyzeFontSubstitutionCycles(cs3);
+                    const bool okCs3 = repCs3.IsCommonSlotBlocked(0) && repCs3.IsCommonSlotBlocked(1) && repCs3.IsCommonSlotBlocked(2);
+
+                    // (c) Tier 2 <-> Tier 1 cross-tier cycle (WinUI SystemUi=Arial + Rule Arial->Segoe UI)
+                    FontSubstitutionSettings t2t1{};
+                    t2t1.enabled = true;
+                    t2t1.rulesEnabled = true;
+                    t2t1.winUi.enabled = true;
+                    t2t1.winUi.At(WinUiFontComponent::SystemUi) = L"Arial";
+                    t2t1.rules.push_back({ { L"Arial" }, L"Segoe UI" });
+                    const FontSubCycleReport repT2T1 = AnalyzeFontSubstitutionCycles(t2t1);
+                    const FontSubPriorityReport prT2T1 = AnalyzeFontSubstitutionPriorities(t2t1);
+                    std::wstring oWinUi;
+                    const bool okT2T1 =
+                        repT2T1.IsWinUiSlotBlocked(WinUiFontComponent::SystemUi) &&
+                        !repT2T1.IsRuleTargetBlocked(0) &&
+                        prT2T1.winUi[static_cast<size_t>(WinUiFontComponent::SystemUi)].effectiveFont.empty() &&
+                        !ResolveWinUiComponentFontFromSettings(t2t1, WinUiFontComponent::SystemUi, L"Segoe UI", oWinUi);
+
+                    // (d) Tier 3 <-> Tier 1 cross-tier cycle (Common SansSerif=Georgia + Rule Georgia->Arial)
+                    FontSubstitutionSettings t3t1{};
+                    t3t1.enabled = true;
+                    t3t1.rulesEnabled = true;
+                    t3t1.commonStyleEnabled = true;
+                    t3t1.sansSerifFont = L"Georgia";
+                    t3t1.rules.push_back({ { L"Georgia" }, L"Arial" });
+                    const FontSubCycleReport repT3T1 = AnalyzeFontSubstitutionCycles(t3t1);
+                    std::wstring oT3T1;
+                    const bool okT3T1 =
+                        repT3T1.IsCommonSlotBlocked(0) &&
+                        !ResolveFontSubstitutionFromSettings(t3t1, L"Verdana", 0, oT3T1);
+
+                    // (e) Weight-subfamily cross-rule cycle (Arial -> Segoe UI Semibold, Segoe UI -> Arial)
+                    //     vs benign single-rule weight promotion (Segoe UI -> Segoe UI Semibold)
+                    FontSubstitutionSettings wtCyc{};
+                    wtCyc.enabled = true;
+                    wtCyc.rules.push_back({ { L"Arial" }, L"Segoe UI Semibold" });
+                    wtCyc.rules.push_back({ { L"Segoe UI" }, L"Arial" });
+                    const FontSubCycleReport repWtCyc = AnalyzeFontSubstitutionCycles(wtCyc);
+                    std::wstring oWt1, oWt2;
+                    FontSubstitutionSettings wtSafe{};
+                    wtSafe.enabled = true;
+                    wtSafe.rules.push_back({ { L"Segoe UI" }, L"Segoe UI Semibold" });
+                    const FontSubCycleReport repWtSafe = AnalyzeFontSubstitutionCycles(wtSafe);
+                    const bool okWtCyc =
+                        repWtCyc.IsRuleTargetBlocked(0) && repWtCyc.IsRuleTargetBlocked(1) &&
+                        !ResolveFontSubstitutionFromSettings(wtCyc, L"Arial", 0, oWt1) &&
+                        !ResolveFontSubstitutionFromSettings(wtCyc, L"Segoe UI Semibold", 0, oWt2) &&
+                        !repWtSafe.HasAnyBlockingCycle();
+
+                    // (f) Partial self-cycle source pinpointing ({ Helvetica, Arial } -> Arial)
+                    FontSubstitutionSettings partSelf{};
+                    partSelf.enabled = true;
+                    partSelf.rules.push_back({ { L"Helvetica", L"Arial" }, L"Arial" });
+                    const FontSubCycleReport repPart = AnalyzeFontSubstitutionCycles(partSelf);
+                    std::wstring oHelv, oAri;
+                    const bool okPart =
+                        !repPart.IsRuleTargetBlocked(0) &&
+                        repPart.IsRuleSourceBlocked(0, L"Arial") &&
+                        !repPart.IsRuleSourceBlocked(0, L"Helvetica") &&
+                        ResolveFontSubstitutionFromSettings(partSelf, L"Helvetica", 0, oHelv) &&
+                        AreSameFontFamilyByAlias(oHelv, L"Arial") &&
+                        !ResolveFontSubstitutionFromSettings(partSelf, L"Arial", 0, oAri);
+
+                    // (g) Cross-Tier-2 companion fallback loop (Common Sans=Georgia, fallback=Segoe UI, WinUI SystemUi=Georgia)
+                    FontSubstitutionSettings fbT2{};
+                    fbT2.enabled = true;
+                    fbT2.rulesEnabled = false;
+                    fbT2.winUi.enabled = true;
+                    fbT2.winUi.At(WinUiFontComponent::SystemUi) = L"Georgia";
+                    fbT2.commonStyleEnabled = true;
+                    fbT2.sansSerifFont = L"Georgia";
+                    fbT2.sansFallback.SetRegionFallbackFont(FontUnicodeRegion::Hangul, L"Segoe UI");
+                    const FontSubCycleReport repFbT2 = AnalyzeFontSubstitutionCycles(fbT2);
+                    const bool okFbT2 = repFbT2.IsCommonRegionFallbackBlocked(0, FontUnicodeRegion::Hangul);
+
+                    if (!(okZeroRule && okCs2 && okCs2LiveGdi && okCs3 && okT2T1 && okT3T1 && okWtCyc && okPart && okFbT2)) {
+                        printf("    [DIAG 10C2] zero=%d cs2=%d gdi=%d cs3=%d t2t1=%d t3t1=%d wt=%d part=%d fbt2=%d\n",
+                            okZeroRule?1:0, okCs2?1:0, okCs2LiveGdi?1:0, okCs3?1:0,
+                            okT2T1?1:0, okT3T1?1:0, okWtCyc?1:0, okPart?1:0, okFbT2?1:0);
+                    }
+                    CHECK(okZeroRule && okCs2 && okCs2LiveGdi && okCs3 && okT2T1 && okT3T1 && okWtCyc && okPart && okFbT2,
+                          "Unified 3-tier cycle guard blocks RuleCount==0/cross-style/cross-tier/weight-variant/partial cycles to system default");
+                }
+
                 // 10D: Live DirectWrite & GDI Uniscribe enforcement for BOTH Tier 2 (WinUI) and Tier 3 (Common Style)!
                 if (IsFontInstalledOnSystem(L"Malgun Gothic") && IsFontInstalledOnSystem(L"Yu Gothic") &&
                     IsFontInstalledOnSystem(L"Consolas") && IsFontInstalledOnSystem(L"Arial"))

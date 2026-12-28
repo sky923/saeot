@@ -462,6 +462,10 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.fontsub.cycle.chain_notice"]         = L"串接取代提醒 (%s)：目標字型「%s」同時也是另一條規則的來源字型 (%s)。目前可正常解析至最終字型，但若回指先前的字型將觸發循環封鎖。";
     m["gui.fontsub.cycle.region_self_warn"]     = L"已封鎖循環備援：輔助字型「%s」與此規則的目標字型相同 (%s)，渲染時將略過此輔助設定。";
     m["gui.fontsub.cycle.region_cycle_warn"]    = L"已封鎖循環備援 (%s)：輔助字型「%s」與其他取代規則構成循環 (%s)，渲染時將略過此輔助設定。";
+    m["gui.fontsub.cycle.region_cycle_cross_warn"] = L"已封鎖循環備援：輔助字型「%s」與其他取代設定構成循環 (%s)，渲染時將略過此輔助設定。";
+    m["gui.fontsub.cycle.cross_tier_warn"]      = L"已封鎖循環衝突：指定的「%s」與其他取代設定構成循環 (%s)。為避免無窮迴圈，渲染時將略過此設定並改以系統預設字型渲染。";
+    m["gui.fontsub.cycle.source_blocked_hint"]  = L"循環取代起點字型 — 渲染時不執行取代，直接以系統預設字型渲染。";
+    m["gui.fontsub.cycle.slot_blocked_hint"]    = L"偵測到循環取代 — 渲染時將略過此目標字型並改以系統預設字型渲染。";
     m["gui.fontsub.common.title"]        = L"通用樣式代表字型 (第 3 順位)";
     m["gui.fontsub.common.desc"]         = L"比照網頁瀏覽器設定，為無襯線 (Sans-serif)、襯線 (Serif) 與等寬 (Fixed-width) 指定系統級代表字型。留空或未登錄的字型將依循系統預設值。";
     m["gui.fontsub.common.enable"]       = L"啟用通用樣式字型取代";

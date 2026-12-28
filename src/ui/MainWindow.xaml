@@ -891,6 +891,16 @@
                                     </StackPanel>
                                 </Border>
 
+                                <!-- Global Circular Substitution Warning Banner (visible across all 3 sub-tabs when any blocking cycle exists) -->
+                                <Border x:Name="BannerFontSubGlobalCycle" CornerRadius="10" Padding="14,10" BorderThickness="1"
+                                        Visibility="Collapsed">
+                                    <StackPanel Spacing="3">
+                                        <TextBlock x:Name="LblFontSubGlobalCycleTitle" FontSize="13" FontWeight="SemiBold"
+                                                   TextWrapping="Wrap" />
+                                        <TextBlock x:Name="LblFontSubGlobalCycleDesc" FontSize="12" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
                                 <!-- Chrome-Style Connected Three-Tab Shell (1st Rules | 2nd Windows UI | 3rd Common Style) -->
                                 <Grid x:Name="FontSubChromeTabShell" RowSpacing="0">
                                     <Grid.RowDefinitions>

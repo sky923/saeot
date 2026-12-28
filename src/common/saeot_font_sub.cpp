@@ -1504,6 +1504,37 @@ bool ParseFontSubSettingsUtf8(const std::string& raw, FontSubstitutionSettings& 
 //   2. Windows UI System Font Replacement (middle)
 //   3. Common Style Font Replacement (lowest)
 // ============================================================================
+// Strips up to two trailing Win32 weight/style suffixes (e.g. "jetendard medium" -> "jetendard",
+// "nanumsquare bold italic" -> "nanumsquare", "malgun gothic semilight" -> "malgun gothic")
+// so GDI/DirectWrite realized sub-family names still resolve their parent family's substitution policy.
+std::wstring StripWeightStyleSuffixLower(const std::wstring& low) {
+    static constexpr const wchar_t* kSuffixes[] = {
+        L" extra bold", L" extra light", L" ultra bold", L" ultra light",
+        L" semi bold", L" semi light", L" demi bold",
+        L" extrabold", L" extralight", L" ultrabold", L" ultralight",
+        L" semibold", L" semilight", L" demibold",
+        L" regular", L" normal", L" medium", L" bold", L" light",
+        L" thin", L" hairline", L" black", L" heavy",
+        L" italic", L" oblique", L" condensed", L" narrow", L" extended"
+    };
+    std::wstring cur = TrimFontName(low);
+    for (int pass = 0; pass < 2; ++pass) {
+        bool stripped = false;
+        for (const wchar_t* suf : kSuffixes) {
+            const size_t slen = wcslen(suf);
+            if (cur.size() > slen + 1u &&
+                cur.compare(cur.size() - slen, slen, suf) == 0) {
+                cur.resize(cur.size() - slen);
+                cur = TrimFontName(cur);
+                stripped = true;
+                break;
+            }
+        }
+        if (!stripped) break;
+    }
+    return cur;
+}
+
 // Canonical equivalence-class key for circular-reference graph analysis (case-insensitive + bilingual alias aware,
 // e.g. "맑은 고딕" and "Malgun Gothic" always map to the exact same graph node, even for uninstalled names).
 std::wstring CanonicalGraphFontKey(const std::wstring& fontName) {
@@ -1517,11 +1548,36 @@ std::wstring CanonicalGraphFontKey(const std::wstring& fontName) {
     return *std::min_element(aliases.begin(), aliases.end());
 }
 
-FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSettings& settings) {
+// Weight-stripped base family graph key (e.g. "Noto Sans KR Medium" -> "noto sans kr") so weight sub-family
+// companion fallbacks and cross-rule cycles are caught consistently with runtime StripWeightStyleSuffixLower.
+std::wstring CanonicalBaseGraphFontKey(const std::wstring& fontName) {
+    std::wstring key = CanonicalGraphFontKey(fontName);
+    if (key.empty()) return {};
+    std::wstring stripped = StripWeightStyleSuffixLower(key);
+    if (stripped.empty() || stripped == key) return key;
+    std::wstring baseKey = CanonicalGraphFontKey(stripped);
+    return baseKey.empty() ? stripped : baseKey;
+}
+
+FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(
+    const FontSubstitutionSettings& settings,
+    const std::wstring* nativeFontsOverride = nullptr)
+{
     FontSubCycleReport report{};
     const size_t n = settings.rules.size();
     report.ruleTargetBlocked.assign(n, false);
-    if (n == 0) return report;
+    report.ruleBlockedSources.resize(n);
+
+    auto addUniqueBlockedSource = [&](size_t ruleIdx, const std::wstring& srcDisp) {
+        if (ruleIdx >= n) return;
+        std::wstring sk = CanonicalGraphFontKey(srcDisp);
+        if (sk.empty()) return;
+        auto& vec = report.ruleBlockedSources[ruleIdx];
+        for (const auto& existing : vec) {
+            if (CanonicalGraphFontKey(existing) == sk) return;
+        }
+        vec.push_back(TrimFontName(srcDisp));
+    };
 
     std::vector<std::wstring> ruleTargetDisp(n);
     std::vector<std::wstring> ruleTargetKey(n);
@@ -1533,6 +1589,25 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
     // First-rule-wins map from canonical source key -> owning rule index (matches CompileSettings semantics).
     std::unordered_map<std::wstring, size_t> sourceKeyToRuleIdx;
     sourceKeyToRuleIdx.reserve(n * 3u);
+
+    auto findRuleForKey = [&](const std::wstring& key, bool* outViaBaseStrip = nullptr) -> const size_t* {
+        if (outViaBaseStrip) *outViaBaseStrip = false;
+        if (key.empty() || sourceKeyToRuleIdx.empty()) return nullptr;
+        auto it = sourceKeyToRuleIdx.find(key);
+        if (it != sourceKeyToRuleIdx.end()) return &it->second;
+        std::wstring stripped = StripWeightStyleSuffixLower(key);
+        if (!stripped.empty() && stripped != key) {
+            std::wstring baseKey = CanonicalGraphFontKey(stripped);
+            if (!baseKey.empty()) {
+                auto it2 = sourceKeyToRuleIdx.find(baseKey);
+                if (it2 != sourceKeyToRuleIdx.end()) {
+                    if (outViaBaseStrip) *outViaBaseStrip = true;
+                    return &it2->second;
+                }
+            }
+        }
+        return nullptr;
+    };
 
     // Pass 1: Detect same-rule self-cycles (A -> A) and populate source ownership table.
     for (size_t i = 0; i < n; ++i) {
@@ -1552,6 +1627,7 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
             if (!ruleTargetKey[i].empty() && sKey == ruleTargetKey[i]) {
                 ++selfSrcCount;
                 if (firstSelfDisp.empty()) firstSelfDisp = sDisp;
+                addUniqueBlockedSource(i, sDisp);
             }
             if (sourceKeyToRuleIdx.find(sKey) == sourceKeyToRuleIdx.end()) {
                 sourceKeyToRuleIdx.emplace(sKey, i);
@@ -1576,18 +1652,22 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
     auto findMatchingSourceInRule = [&](size_t ruleIdx, const std::wstring& targetKey) -> std::wstring {
         if (ruleIdx >= n) return {};
         std::wstring firstNonEmpty;
+        std::wstring baseMatch;
+        const std::wstring targetBase = targetKey.empty() ? std::wstring{} : CanonicalBaseGraphFontKey(targetKey);
         for (const auto& sRaw : settings.rules[ruleIdx].sources) {
             std::wstring sDisp = TrimFontName(sRaw);
             if (sDisp.empty()) continue;
             if (firstNonEmpty.empty()) firstNonEmpty = sDisp;
-            if (!targetKey.empty() && CanonicalGraphFontKey(sDisp) == targetKey) {
-                return sDisp;
+            if (!targetKey.empty()) {
+                const std::wstring sk = CanonicalGraphFontKey(sDisp);
+                if (sk == targetKey) return sDisp;
+                if (baseMatch.empty() && !targetBase.empty() && sk == targetBase) baseMatch = sDisp;
             }
         }
-        return firstNonEmpty;
+        return !baseMatch.empty() ? baseMatch : firstNonEmpty;
     };
 
-    // Pass 2: Walk directed edges (rule[i].target -> rule[j] owning that font in sources) to detect:
+    // Pass 2: Walk directed edges (rule[i].target -> rule[j] owning that font or its weight-stripped base) to detect:
     //  - RuleCycle (cycle returns directly to rule i)
     //  - LeadsIntoCycle (path enters a downstream cycle or pure self-cycle)
     //  - ChainedTargetNotice (acyclic cross-rule chain A -> B -> C)
@@ -1603,19 +1683,20 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
         std::wstring curKey = ruleTargetKey[i];
         bool foundCycle = false;
         bool stoppedOnEmptyTarget = false;
-        size_t emptyTargetRuleIdx = 0;
 
         for (size_t step = 0; step <= n + 1u; ++step) {
-            auto it = sourceKeyToRuleIdx.find(curKey);
-            if (it == sourceKeyToRuleIdx.end()) {
+            bool viaBaseStrip = false;
+            const size_t* pNext = findRuleForKey(curKey, &viaBaseStrip);
+            if (!pNext) {
                 break;
             }
-            const size_t nextIdx = it->second;
+            const size_t nextIdx = *pNext;
 
             // If we hit rule i itself:
             if (nextIdx == i) {
                 if (visitedRules.size() == 1u) {
-                    // Partial self-cycle (e.g. { Helvetica, Arial } -> Arial) was already reported in Pass 1.
+                    // Partial self-cycle (e.g. { Helvetica, Arial } -> Arial) was already reported in Pass 1,
+                    // and single-rule weight promotion (e.g. { Noto Sans KR } -> Noto Sans KR Medium) terminates cleanly.
                     break;
                 }
                 const std::wstring entrySrc = findMatchingSourceInRule(i, curKey);
@@ -1632,6 +1713,7 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
                 iss.involvedRuleIndices = visitedRules;
                 report.issues.push_back(std::move(iss));
                 report.ruleTargetBlocked[i] = true;
+                if (!entrySrc.empty()) addUniqueBlockedSource(i, entrySrc);
                 foundCycle = true;
                 break;
             }
@@ -1653,6 +1735,9 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
                 iss.involvedRuleIndices = visitedRules;
                 report.issues.push_back(std::move(iss));
                 report.ruleTargetBlocked[i] = true;
+                for (const auto& sRaw : settings.rules[i].sources) {
+                    addUniqueBlockedSource(i, sRaw);
+                }
                 foundCycle = true;
                 break;
             }
@@ -1660,7 +1745,6 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
             // Downstream rule has an empty/excluded target (terminates at system default)
             if (ruleTargetKey[nextIdx].empty()) {
                 stoppedOnEmptyTarget = true;
-                emptyTargetRuleIdx   = nextIdx;
                 visitedRules.push_back(nextIdx);
                 break;
             }
@@ -1678,7 +1762,6 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
             }
             if (stoppedOnEmptyTarget) {
                 chain += L" \u2192 (system default)";
-                (void)emptyTargetRuleIdx;
             }
             FontSubCycleIssue iss{};
             iss.kind                = FontSubCycleKind::ChainedTargetNotice;
@@ -1691,20 +1774,381 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
         }
     }
 
-    // Pass 3: Detect missing-region companion fallback self-loops and cross-rule cycles.
+    // Prepare authentic native OS Windows UI fonts for cross-tier Tier 2 analysis (runs even when n == 0!)
+    std::wstring nativeFonts[kWinUiFontComponentCount];
+    if (nativeFontsOverride) {
+        for (size_t ci = 0; ci < kWinUiFontComponentCount; ++ci) {
+            nativeFonts[ci] = TrimFontName(nativeFontsOverride[ci]);
+            if (nativeFonts[ci].empty()) nativeFonts[ci] = L"Segoe UI";
+        }
+    } else if (!NativeRegistryGuard::TryLoadBackedUpNativeWinUiFonts(nativeFonts, nullptr, nullptr)) {
+        QueryNativeWinUiComponentFonts(nativeFonts);
+    }
+
+    // Collect canonical source keys owned by each WinUI component (matches TryClassifyWinUiDirectComponent).
+    std::unordered_set<std::wstring> winUiSourceKeys[kWinUiFontComponentCount];
+    std::wstring winUiPrimarySourceDisp[kWinUiFontComponentCount];
+    {
+        auto addWinUiSrc = [&](WinUiFontComponent comp, const std::wstring& face) {
+            std::wstring key = CanonicalGraphFontKey(face);
+            if (!key.empty()) {
+                winUiSourceKeys[static_cast<size_t>(comp)].insert(key);
+            }
+        };
+        for (size_t ci = 0; ci < kWinUiFontComponentCount; ++ci) {
+            const auto comp = static_cast<WinUiFontComponent>(ci);
+            winUiPrimarySourceDisp[ci] = nativeFonts[ci];
+            addWinUiSrc(comp, nativeFonts[ci]);
+        }
+        static constexpr const wchar_t* kSysUiBuiltins[] = {
+            L"Segoe UI", L"Segoe UI Variable", L"Segoe UI Variable Text",
+            L"Malgun Gothic", L"Yu Gothic UI", L"Meiryo UI",
+            L"Microsoft YaHei UI", L"Microsoft JhengHei UI"
+        };
+        for (const wchar_t* f : kSysUiBuiltins) addWinUiSrc(WinUiFontComponent::SystemUi, f);
+        static constexpr const wchar_t* kMsgBuiltins[] = {
+            L"MS Shell Dlg", L"MS Shell Dlg 2", L"MS Sans Serif", L"Microsoft Sans Serif", L"Tahoma"
+        };
+        for (const wchar_t* f : kMsgBuiltins) addWinUiSrc(WinUiFontComponent::Message, f);
+        addWinUiSrc(WinUiFontComponent::Caption, L"Segoe UI Variable Display");
+        addWinUiSrc(WinUiFontComponent::Status,  L"Segoe UI Variable Small");
+    }
+
+    const bool rulesActiveForCrossTier = settings.rulesEnabled && n > 0;
+    auto findRuleChainText = [&](size_t ruleIdx) -> std::wstring {
+        for (const auto& iss : report.issues) {
+            if (iss.blocksAtRuntime && iss.ownerTier == FontSubOwnerTier::CustomRule &&
+                !iss.isRegionFallback && iss.ruleIndex == ruleIdx) {
+                return iss.cycleChainText;
+            }
+        }
+        return {};
+    };
+
+    // Pass 3: Tier 2 (Windows UI System Fonts) slot-level cycle checks (runs even when n == 0!)
+    //   3A. Configured target hits a cycle-blocked Tier 1 rule (LeadsIntoCycle)
+    //   3B. Cross-tier Tier 2 <-> Tier 1 cycle: OS component font -> configured target -> Tier 1 Rule(s) -> OS component font!
+    std::wstring winUiEffDisp[kWinUiFontComponentCount];
+    std::wstring winUiEffKey[kWinUiFontComponentCount];
+    for (size_t ci = 0; ci < kWinUiFontComponentCount; ++ci) {
+        const auto comp = static_cast<WinUiFontComponent>(ci);
+        const std::wstring cfgDisp = TrimFontName(settings.winUi.fonts[ci]);
+        const std::wstring cfgKey  = CanonicalGraphFontKey(cfgDisp);
+        winUiEffDisp[ci] = cfgDisp;
+        winUiEffKey[ci]  = cfgKey;
+        if (cfgKey.empty()) continue;
+
+        if (rulesActiveForCrossTier) {
+            // Walk active Tier 1 rules starting from configured target
+            std::wstring curKey = cfgKey;
+            std::wstring curDisp = cfgDisp;
+            std::vector<size_t> walkedRules;
+            std::vector<std::wstring> walkedNames{ cfgDisp };
+            std::unordered_set<size_t> seenRules;
+            bool blockedHere = false;
+
+            // Check if component's native OS source directly hits a cycle-blocked Tier 1 rule
+            for (const auto& osKey : winUiSourceKeys[ci]) {
+                if (const size_t* pOsR = findRuleForKey(osKey)) {
+                    if (report.ruleTargetBlocked[*pOsR]) {
+                        report.winUiSlotBlocked[ci] = true;
+                        winUiEffDisp[ci].clear();
+                        winUiEffKey[ci].clear();
+                        std::wstring ch = findRuleChainText(*pOsR);
+                        if (ch.empty()) ch = winUiPrimarySourceDisp[ci] + L" \u2192 " + cfgDisp;
+                        FontSubCycleIssue iss{};
+                        iss.kind                = FontSubCycleKind::LeadsIntoCycle;
+                        iss.ownerTier           = FontSubOwnerTier::WinUiComponent;
+                        iss.winUiComponent      = comp;
+                        iss.blocksAtRuntime     = true;
+                        iss.offendingFont       = cfgDisp;
+                        iss.cycleChainText      = std::move(ch);
+                        iss.involvedRuleIndices = { *pOsR };
+                        report.issues.push_back(std::move(iss));
+                        blockedHere = true;
+                        break;
+                    }
+                }
+            }
+            if (blockedHere) continue;
+
+            const bool cfgIsAlreadyOwnSource = (winUiSourceKeys[ci].find(cfgKey) != winUiSourceKeys[ci].end());
+            for (size_t step = 0; step <= n + 1u; ++step) {
+                const size_t* pR = findRuleForKey(curKey);
+                if (!pR) break;
+                const size_t rIdx = *pR;
+                if (report.ruleTargetBlocked[rIdx]) {
+                    report.winUiSlotBlocked[ci] = true;
+                    winUiEffDisp[ci].clear();
+                    winUiEffKey[ci].clear();
+                    walkedRules.push_back(rIdx);
+                    std::wstring ch = findRuleChainText(rIdx);
+                    if (ch.empty()) ch = cfgDisp + L" \u2192 " + ruleTargetDisp[rIdx];
+                    FontSubCycleIssue iss{};
+                    iss.kind                = FontSubCycleKind::LeadsIntoCycle;
+                    iss.ownerTier           = FontSubOwnerTier::WinUiComponent;
+                    iss.winUiComponent      = comp;
+                    iss.blocksAtRuntime     = true;
+                    iss.offendingFont       = cfgDisp;
+                    iss.cycleChainText      = std::move(ch);
+                    iss.involvedRuleIndices = std::move(walkedRules);
+                    report.issues.push_back(std::move(iss));
+                    blockedHere = true;
+                    break;
+                }
+                if (!seenRules.insert(rIdx).second) {
+                    report.winUiSlotBlocked[ci] = true;
+                    winUiEffDisp[ci].clear();
+                    winUiEffKey[ci].clear();
+                    std::wstring ch = winUiPrimarySourceDisp[ci];
+                    for (const auto& wn : walkedNames) ch += L" \u2192 " + wn;
+                    FontSubCycleIssue iss{};
+                    iss.kind                = FontSubCycleKind::CrossTierCycle;
+                    iss.ownerTier           = FontSubOwnerTier::WinUiComponent;
+                    iss.winUiComponent      = comp;
+                    iss.blocksAtRuntime     = true;
+                    iss.offendingFont       = cfgDisp;
+                    iss.cycleChainText      = std::move(ch);
+                    iss.involvedRuleIndices = std::move(walkedRules);
+                    report.issues.push_back(std::move(iss));
+                    blockedHere = true;
+                    break;
+                }
+                walkedRules.push_back(rIdx);
+                if (ruleTargetKey[rIdx].empty()) {
+                    curDisp.clear();
+                    curKey.clear();
+                    break;
+                }
+                curDisp = ruleTargetDisp[rIdx];
+                curKey  = ruleTargetKey[rIdx];
+                walkedNames.push_back(curDisp);
+
+                // Cross-tier loop back into this WinUI component's own OS source face(s)!
+                if (!cfgIsAlreadyOwnSource && winUiSourceKeys[ci].find(curKey) != winUiSourceKeys[ci].end()) {
+                    report.winUiSlotBlocked[ci] = true;
+                    winUiEffDisp[ci].clear();
+                    winUiEffKey[ci].clear();
+                    std::wstring ch = curDisp;
+                    for (const auto& wn : walkedNames) ch += L" \u2192 " + wn;
+                    FontSubCycleIssue iss{};
+                    iss.kind                = FontSubCycleKind::CrossTierCycle;
+                    iss.ownerTier           = FontSubOwnerTier::WinUiComponent;
+                    iss.winUiComponent      = comp;
+                    iss.blocksAtRuntime     = true;
+                    iss.offendingFont       = cfgDisp;
+                    iss.cycleChainText      = std::move(ch);
+                    iss.involvedRuleIndices = std::move(walkedRules);
+                    report.issues.push_back(std::move(iss));
+                    blockedHere = true;
+                    break;
+                }
+            }
+            if (!blockedHere) {
+                winUiEffDisp[ci] = curDisp;
+                winUiEffKey[ci]  = curKey;
+            }
+        }
+    }
+
+    // Pass 4: Tier 3 (Common Style) slot-level cycle checks (runs even when n == 0!)
+    //   4A. Configured Common Style target hits a cycle-blocked Tier 1 rule (LeadsIntoCycle)
+    //   4B. Cross-tier Tier 3 <-> Tier 1 cycle: style[s] -> T -> Tier 1 Rule(s) -> F (where style(F) == style[s], F != T)
+    //   4C. Cross-style Tier 3 <-> Tier 3 cycle: e.g. SansSerif=Georgia(Serif) & Serif=Arial(SansSerif),
+    //       or 3-way SansSerif->Serif->FixedWidth->SansSerif, or lollipop entering a 2-style cycle!
+    static constexpr SaeotFontGenericStyle kCommonStyles[3] = {
+        SaeotFontGenericStyle::SansSerif,
+        SaeotFontGenericStyle::Serif,
+        SaeotFontGenericStyle::FixedWidth
+    };
+    static constexpr const wchar_t* kCommonStyleLabels[3] = {
+        L"Sans-serif", L"Serif", L"Fixed-width"
+    };
+    const std::wstring* commonRawPtrs[3] = {
+        &settings.sansSerifFont, &settings.serifFont, &settings.fixedWidthFont
+    };
+    std::wstring commonCfgDisp[3];
+    std::wstring commonEffDisp[3];
+    std::wstring commonEffKey[3];
+
+    for (int s = 0; s < 3; ++s) {
+        commonCfgDisp[s] = TrimFontName(*commonRawPtrs[s]);
+        const std::wstring cfgKey = CanonicalGraphFontKey(commonCfgDisp[s]);
+        commonEffDisp[s] = commonCfgDisp[s];
+        commonEffKey[s]  = cfgKey;
+        if (cfgKey.empty()) continue;
+
+        if (rulesActiveForCrossTier) {
+            std::wstring curKey = cfgKey;
+            std::wstring curDisp = commonCfgDisp[s];
+            std::vector<size_t> walkedRules;
+            std::vector<std::wstring> walkedNames{ commonCfgDisp[s] };
+            std::unordered_set<size_t> seenRules;
+            bool blockedHere = false;
+
+            for (size_t step = 0; step <= n + 1u; ++step) {
+                const size_t* pR = findRuleForKey(curKey);
+                if (!pR) break;
+                const size_t rIdx = *pR;
+                if (report.ruleTargetBlocked[rIdx]) {
+                    report.commonSlotBlocked[s] = true;
+                    commonEffDisp[s].clear();
+                    commonEffKey[s].clear();
+                    walkedRules.push_back(rIdx);
+                    std::wstring ch = findRuleChainText(rIdx);
+                    if (ch.empty()) ch = commonCfgDisp[s] + L" \u2192 " + ruleTargetDisp[rIdx];
+                    FontSubCycleIssue iss{};
+                    iss.kind                = FontSubCycleKind::LeadsIntoCycle;
+                    iss.ownerTier           = FontSubOwnerTier::CommonStyle;
+                    iss.commonStyleIndex    = s;
+                    iss.blocksAtRuntime     = true;
+                    iss.offendingFont       = commonCfgDisp[s];
+                    iss.cycleChainText      = std::move(ch);
+                    iss.involvedRuleIndices = std::move(walkedRules);
+                    report.issues.push_back(std::move(iss));
+                    blockedHere = true;
+                    break;
+                }
+                if (!seenRules.insert(rIdx).second) {
+                    report.commonSlotBlocked[s] = true;
+                    commonEffDisp[s].clear();
+                    commonEffKey[s].clear();
+                    std::wstring ch = std::wstring(kCommonStyleLabels[s]);
+                    for (const auto& wn : walkedNames) ch += L" \u2192 " + wn;
+                    FontSubCycleIssue iss{};
+                    iss.kind                = FontSubCycleKind::CrossTierCycle;
+                    iss.ownerTier           = FontSubOwnerTier::CommonStyle;
+                    iss.commonStyleIndex    = s;
+                    iss.blocksAtRuntime     = true;
+                    iss.offendingFont       = commonCfgDisp[s];
+                    iss.cycleChainText      = std::move(ch);
+                    iss.involvedRuleIndices = std::move(walkedRules);
+                    report.issues.push_back(std::move(iss));
+                    blockedHere = true;
+                    break;
+                }
+                walkedRules.push_back(rIdx);
+                if (ruleTargetKey[rIdx].empty()) {
+                    curDisp.clear();
+                    curKey.clear();
+                    break;
+                }
+                curDisp = ruleTargetDisp[rIdx];
+                curKey  = ruleTargetKey[rIdx];
+                walkedNames.push_back(curDisp);
+
+                // Cross-tier loop: Common Style [s] -> target -> Tier 1 rule(s) -> font classified back in style [s]!
+                if (!AreSameFontFamilyByAlias(curDisp, commonCfgDisp[s]) &&
+                    ClassifyFontGenericStyle(curDisp, 0u) == kCommonStyles[s]) {
+                    report.commonSlotBlocked[s] = true;
+                    commonEffDisp[s].clear();
+                    commonEffKey[s].clear();
+                    std::wstring ch = std::wstring(kCommonStyleLabels[s]);
+                    for (const auto& wn : walkedNames) ch += L" \u2192 " + wn;
+                    ch += L" (" + std::wstring(kCommonStyleLabels[s]) + L")";
+                    FontSubCycleIssue iss{};
+                    iss.kind                = FontSubCycleKind::CrossTierCycle;
+                    iss.ownerTier           = FontSubOwnerTier::CommonStyle;
+                    iss.commonStyleIndex    = s;
+                    iss.blocksAtRuntime     = true;
+                    iss.offendingFont       = commonCfgDisp[s];
+                    iss.cycleChainText      = std::move(ch);
+                    iss.involvedRuleIndices = std::move(walkedRules);
+                    report.issues.push_back(std::move(iss));
+                    blockedHere = true;
+                    break;
+                }
+            }
+            if (!blockedHere) {
+                commonEffDisp[s] = curDisp;
+                commonEffKey[s]  = curKey;
+            }
+        }
+    }
+
+    // 4C: Detect cross-style cycles among the 3 Common Style slots (Sans-serif <-> Serif <-> Fixed-width)
+    int commonDestSlot[3] = { -1, -1, -1 };
+    for (int s = 0; s < 3; ++s) {
+        if (report.commonSlotBlocked[s] || commonEffDisp[s].empty()) continue;
+        const SaeotFontGenericStyle destStyle = ClassifyFontGenericStyle(commonEffDisp[s], 0u);
+        int destIdx = -1;
+        if (destStyle == SaeotFontGenericStyle::SansSerif)       destIdx = 0;
+        else if (destStyle == SaeotFontGenericStyle::Serif)      destIdx = 1;
+        else if (destStyle == SaeotFontGenericStyle::FixedWidth) destIdx = 2;
+        if (destIdx != -1 && destIdx != s &&
+            !report.commonSlotBlocked[destIdx] && !commonEffDisp[destIdx].empty()) {
+            commonDestSlot[s] = destIdx;
+        }
+    }
+    bool crossStyleBlocked[3] = { false, false, false };
+    std::wstring crossStyleChain[3];
+    for (int s = 0; s < 3; ++s) {
+        if (commonDestSlot[s] == -1) continue;
+        std::vector<int> visited;
+        visited.push_back(s);
+        std::wstring chain = std::wstring(kCommonStyleLabels[s]) + L" \u2192 " + commonEffDisp[s];
+        int cur = commonDestSlot[s];
+        for (int step = 0; step < 4 && cur != -1; ++step) {
+            if (std::find(visited.begin(), visited.end(), cur) != visited.end()) {
+                chain += L" (" + std::wstring(kCommonStyleLabels[cur]) + L")";
+                crossStyleBlocked[s] = true;
+                crossStyleChain[s]   = std::move(chain);
+                break;
+            }
+            visited.push_back(cur);
+            chain += L" (" + std::wstring(kCommonStyleLabels[cur]) + L") \u2192 " + commonEffDisp[cur];
+            cur = commonDestSlot[cur];
+        }
+    }
+    for (int s = 0; s < 3; ++s) {
+        if (crossStyleBlocked[s]) {
+            report.commonSlotBlocked[s] = true;
+            commonEffDisp[s].clear();
+            commonEffKey[s].clear();
+            FontSubCycleIssue iss{};
+            iss.kind             = FontSubCycleKind::CrossTierCycle;
+            iss.ownerTier        = FontSubOwnerTier::CommonStyle;
+            iss.commonStyleIndex = s;
+            iss.blocksAtRuntime  = true;
+            iss.offendingFont    = commonCfgDisp[s];
+            iss.cycleChainText   = std::move(crossStyleChain[s]);
+            report.issues.push_back(std::move(iss));
+        }
+    }
+
+    // Build active non-blocked Tier 2 WinUI direct-face -> effective target map so companion fallbacks
+    // across Tier 1 / Tier 2 / Tier 3 cannot loop back through an active Tier 2 WinUI slot!
+    std::unordered_map<std::wstring, std::pair<std::wstring, std::wstring>> activeWinUiFaceToTarget;
+    if (settings.winUi.enabled) {
+        for (size_t ci = 0; ci < kWinUiFontComponentCount; ++ci) {
+            if (report.winUiSlotBlocked[ci] || winUiEffKey[ci].empty()) continue;
+            for (const auto& srcKey : winUiSourceKeys[ci]) {
+                if (srcKey == winUiEffKey[ci]) continue;
+                if (activeWinUiFaceToTarget.find(srcKey) == activeWinUiFaceToTarget.end()) {
+                    activeWinUiFaceToTarget.emplace(srcKey, std::make_pair(winUiEffKey[ci], winUiEffDisp[ci]));
+                }
+            }
+        }
+    }
+
+    // Pass 5: Detect missing-region companion fallback self-loops and cross-rule / cross-tier cycles
+    //         for Tier 1 Custom Rules!
     // Note: picking one of Rule i's OWN source fonts as a missing-region fallback for Rule i is intentional
     // and safe (resolved under FontFallbackTlsGuard / ReentrancyGuard without re-substituting).
     for (size_t i = 0; i < n; ++i) {
         const auto& r = settings.rules[i];
         if (r.regionFallbacks.empty()) continue;
+        const std::wstring ruleTargetBaseKey = CanonicalBaseGraphFontKey(ruleTargetDisp[i]);
 
         for (const auto& rf : r.regionFallbacks) {
-            std::wstring fbDisp = TrimFontName(rf.font);
-            std::wstring fbKey  = CanonicalGraphFontKey(fbDisp);
+            std::wstring fbDisp    = TrimFontName(rf.font);
+            std::wstring fbKey     = CanonicalGraphFontKey(fbDisp);
+            std::wstring fbBaseKey = CanonicalBaseGraphFontKey(fbDisp);
             if (fbKey.empty()) continue;
 
-            // 3A: Region fallback equals this rule's own target font (pointless self-loop)
-            if (!ruleTargetKey[i].empty() && fbKey == ruleTargetKey[i]) {
+            // 5A: Region fallback equals this rule's own target font or its base weight family (pointless self-loop)
+            if (!ruleTargetKey[i].empty() &&
+                (fbKey == ruleTargetKey[i] || (!ruleTargetBaseKey.empty() && fbBaseKey == ruleTargetBaseKey))) {
                 FontSubCycleIssue iss{};
                 iss.kind             = FontSubCycleKind::RegionFallbackSelf;
                 iss.blocksAtRuntime  = true;
@@ -1718,10 +2162,10 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
                 continue;
             }
 
-            // 3B: Region fallback matches another rule j != i that is cycle-blocked or loops back to rule i's target
-            auto it = sourceKeyToRuleIdx.find(fbKey);
-            if (it != sourceKeyToRuleIdx.end() && it->second != i) {
-                const size_t startJ = it->second;
+            // 5B: Region fallback matches another rule j != i that is cycle-blocked or loops back to rule i's target
+            const size_t* pFbRule = findRuleForKey(fbKey);
+            if (pFbRule && *pFbRule != i) {
+                const size_t startJ = *pFbRule;
                 bool cyclicFb = false;
                 std::vector<size_t> fbRules{ i };
                 std::wstring chain = (ruleTargetDisp[i].empty() ? fbDisp : (ruleTargetDisp[i] + L" [" + fbDisp + L"]"));
@@ -1742,13 +2186,15 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
                     fbRules.push_back(curRule);
                     if (ruleTargetKey[curRule].empty()) break;
                     chain += L" \u2192 " + ruleTargetDisp[curRule];
-                    if (!ruleTargetKey[i].empty() && ruleTargetKey[curRule] == ruleTargetKey[i]) {
+                    if (!ruleTargetKey[i].empty() &&
+                        (ruleTargetKey[curRule] == ruleTargetKey[i] ||
+                         (!ruleTargetBaseKey.empty() && CanonicalBaseGraphFontKey(ruleTargetDisp[curRule]) == ruleTargetBaseKey))) {
                         cyclicFb = true;
                         break;
                     }
-                    auto nxt = sourceKeyToRuleIdx.find(ruleTargetKey[curRule]);
-                    if (nxt == sourceKeyToRuleIdx.end()) break;
-                    curRule = nxt->second;
+                    const size_t* pNxt = findRuleForKey(ruleTargetKey[curRule]);
+                    if (!pNxt) break;
+                    curRule = *pNxt;
                 }
 
                 if (cyclicFb) {
@@ -1763,36 +2209,60 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
                     iss.cycleChainText      = std::move(chain);
                     iss.involvedRuleIndices = std::move(fbRules);
                     report.issues.push_back(std::move(iss));
+                    continue;
+                }
+            }
+
+            // 5C: Region fallback loops back via an active Tier 2 WinUI slot (unless it's one of Rule i's own sources)
+            if (!ruleTargetKey[i].empty() && !activeWinUiFaceToTarget.empty()) {
+                bool isOwnRuleSource = false;
+                for (const auto& sRaw : r.sources) {
+                    if (CanonicalGraphFontKey(sRaw) == fbKey) { isOwnRuleSource = true; break; }
+                }
+                if (!isOwnRuleSource) {
+                    auto wit = activeWinUiFaceToTarget.find(fbKey);
+                    if (wit != activeWinUiFaceToTarget.end() &&
+                        (wit->second.first == ruleTargetKey[i] ||
+                         (!ruleTargetBaseKey.empty() && CanonicalBaseGraphFontKey(wit->second.second) == ruleTargetBaseKey))) {
+                        FontSubCycleIssue iss{};
+                        iss.kind             = FontSubCycleKind::RegionFallbackCycle;
+                        iss.ownerTier        = FontSubOwnerTier::CustomRule;
+                        iss.blocksAtRuntime  = true;
+                        iss.ruleIndex        = i;
+                        iss.isRegionFallback = true;
+                        iss.region           = rf.region;
+                        iss.offendingFont    = fbDisp;
+                        iss.cycleChainText   = ruleTargetDisp[i] + L" [" + fbDisp + L"] \u2192 " + wit->second.second;
+                        iss.involvedRuleIndices.push_back(i);
+                        report.issues.push_back(std::move(iss));
+                    }
                 }
             }
         }
     }
 
-    // Pass 4: Detect self-loops and cross-rule cycles in Tier 2 (Windows UI) & Tier 3 (Common Style) region fallbacks.
+    // Pass 6: Detect self-loops and cross-rule / cross-tier cycles in Tier 2 (Windows UI) & Tier 3 (Common Style)
+    //         region fallbacks (ALWAYS runs even when RuleCount == 0!).
     auto checkSlotRegionFallbacks = [&](FontSubOwnerTier tier,
                                         WinUiFontComponent comp,
                                         int commonIdx,
-                                        const std::wstring& configuredSlotFont,
+                                        const std::wstring& effectiveSlotDisp,
+                                        const std::wstring& effectiveSlotKey,
                                         const FontSlotFallbackPolicy& fbPol) {
         if (fbPol.regionFallbacks.empty()) return;
-        std::wstring slotDisp = TrimFontName(configuredSlotFont);
-        std::wstring slotKey  = CanonicalGraphFontKey(slotDisp);
-        // Resolve effective target if a non-blocked 1st-priority rule redirects this slot font
-        if (!slotKey.empty()) {
-            auto itSlot = sourceKeyToRuleIdx.find(slotKey);
-            if (itSlot != sourceKeyToRuleIdx.end() && !report.ruleTargetBlocked[itSlot->second] &&
-                !ruleTargetKey[itSlot->second].empty()) {
-                slotDisp = ruleTargetDisp[itSlot->second];
-                slotKey  = ruleTargetKey[itSlot->second];
-            }
-        }
+        const std::wstring slotDisp    = effectiveSlotDisp;
+        const std::wstring slotKey     = effectiveSlotKey;
+        const std::wstring slotBaseKey = CanonicalBaseGraphFontKey(slotDisp);
 
         for (const auto& rf : fbPol.regionFallbacks) {
-            std::wstring fbDisp = TrimFontName(rf.font);
-            std::wstring fbKey  = CanonicalGraphFontKey(fbDisp);
+            std::wstring fbDisp    = TrimFontName(rf.font);
+            std::wstring fbKey     = CanonicalGraphFontKey(fbDisp);
+            std::wstring fbBaseKey = CanonicalBaseGraphFontKey(fbDisp);
             if (fbKey.empty()) continue;
 
-            if (!slotKey.empty() && fbKey == slotKey) {
+            // 6A: Same as slot's own effective target (or same base weight family, e.g. Noto Sans KR Medium -> Noto Sans KR)
+            if (!slotKey.empty() &&
+                (fbKey == slotKey || (!slotBaseKey.empty() && fbBaseKey == slotBaseKey))) {
                 FontSubCycleIssue iss{};
                 iss.kind             = FontSubCycleKind::RegionFallbackSelf;
                 iss.ownerTier        = tier;
@@ -1807,47 +2277,72 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
                 continue;
             }
 
-            auto it = sourceKeyToRuleIdx.find(fbKey);
-            if (it != sourceKeyToRuleIdx.end()) {
-                bool cyclicFb = false;
-                std::vector<size_t> fbRules;
-                std::wstring chain = slotDisp.empty() ? fbDisp : (slotDisp + L" [" + fbDisp + L"]");
-                size_t curRule = it->second;
-                std::unordered_set<size_t> seen;
-                for (size_t step = 0; step <= n + 1u; ++step) {
-                    if (report.ruleTargetBlocked[curRule]) {
+            // 6B: Cross-rule loop via active Tier 1 rules (exact or weight-stripped)
+            if (rulesActiveForCrossTier) {
+                if (const size_t* pFbR = findRuleForKey(fbKey)) {
+                    bool cyclicFb = false;
+                    std::vector<size_t> fbRules;
+                    std::wstring chain = slotDisp.empty() ? fbDisp : (slotDisp + L" [" + fbDisp + L"]");
+                    size_t curRule = *pFbR;
+                    std::unordered_set<size_t> seen;
+                    for (size_t step = 0; step <= n + 1u; ++step) {
+                        if (report.ruleTargetBlocked[curRule]) {
+                            fbRules.push_back(curRule);
+                            if (!ruleTargetDisp[curRule].empty()) chain += L" \u2192 " + ruleTargetDisp[curRule];
+                            cyclicFb = true;
+                            break;
+                        }
+                        if (!seen.insert(curRule).second) {
+                            cyclicFb = true;
+                            break;
+                        }
                         fbRules.push_back(curRule);
-                        if (!ruleTargetDisp[curRule].empty()) chain += L" \u2192 " + ruleTargetDisp[curRule];
-                        cyclicFb = true;
-                        break;
+                        if (ruleTargetKey[curRule].empty()) break;
+                        chain += L" \u2192 " + ruleTargetDisp[curRule];
+                        if (!slotKey.empty() &&
+                            (ruleTargetKey[curRule] == slotKey ||
+                             (!slotBaseKey.empty() && CanonicalBaseGraphFontKey(ruleTargetDisp[curRule]) == slotBaseKey))) {
+                            cyclicFb = true;
+                            break;
+                        }
+                        const size_t* pNxt = findRuleForKey(ruleTargetKey[curRule]);
+                        if (!pNxt) break;
+                        curRule = *pNxt;
                     }
-                    if (!seen.insert(curRule).second) {
-                        cyclicFb = true;
-                        break;
+                    if (cyclicFb) {
+                        FontSubCycleIssue iss{};
+                        iss.kind                = FontSubCycleKind::RegionFallbackCycle;
+                        iss.ownerTier           = tier;
+                        iss.winUiComponent      = comp;
+                        iss.commonStyleIndex    = commonIdx;
+                        iss.blocksAtRuntime     = true;
+                        iss.isRegionFallback    = true;
+                        iss.region              = rf.region;
+                        iss.offendingFont       = fbDisp;
+                        iss.cycleChainText      = std::move(chain);
+                        iss.involvedRuleIndices = std::move(fbRules);
+                        report.issues.push_back(std::move(iss));
+                        continue;
                     }
-                    fbRules.push_back(curRule);
-                    if (ruleTargetKey[curRule].empty()) break;
-                    chain += L" \u2192 " + ruleTargetDisp[curRule];
-                    if (!slotKey.empty() && ruleTargetKey[curRule] == slotKey) {
-                        cyclicFb = true;
-                        break;
-                    }
-                    auto nxt = sourceKeyToRuleIdx.find(ruleTargetKey[curRule]);
-                    if (nxt == sourceKeyToRuleIdx.end()) break;
-                    curRule = nxt->second;
                 }
-                if (cyclicFb) {
+            }
+
+            // 6C: Cross-Tier-2 loop (companion fallback hits an active WinUI direct face mapped back to slotDisp)
+            if (!slotKey.empty() && !activeWinUiFaceToTarget.empty()) {
+                auto wit = activeWinUiFaceToTarget.find(fbKey);
+                if (wit != activeWinUiFaceToTarget.end() &&
+                    (wit->second.first == slotKey ||
+                     (!slotBaseKey.empty() && CanonicalBaseGraphFontKey(wit->second.second) == slotBaseKey))) {
                     FontSubCycleIssue iss{};
-                    iss.kind                = FontSubCycleKind::RegionFallbackCycle;
-                    iss.ownerTier           = tier;
-                    iss.winUiComponent      = comp;
-                    iss.commonStyleIndex    = commonIdx;
-                    iss.blocksAtRuntime     = true;
-                    iss.isRegionFallback    = true;
-                    iss.region              = rf.region;
-                    iss.offendingFont       = fbDisp;
-                    iss.cycleChainText      = std::move(chain);
-                    iss.involvedRuleIndices = std::move(fbRules);
+                    iss.kind             = FontSubCycleKind::RegionFallbackCycle;
+                    iss.ownerTier        = tier;
+                    iss.winUiComponent   = comp;
+                    iss.commonStyleIndex = commonIdx;
+                    iss.blocksAtRuntime  = true;
+                    iss.isRegionFallback = true;
+                    iss.region           = rf.region;
+                    iss.offendingFont    = fbDisp;
+                    iss.cycleChainText   = slotDisp + L" [" + fbDisp + L"] \u2192 " + wit->second.second;
                     report.issues.push_back(std::move(iss));
                 }
             }
@@ -1857,14 +2352,14 @@ FontSubCycleReport AnalyzeFontSubstitutionCyclesImpl(const FontSubstitutionSetti
     for (size_t ci = 0; ci < kWinUiFontComponentCount; ++ci) {
         const auto comp = static_cast<WinUiFontComponent>(ci);
         checkSlotRegionFallbacks(FontSubOwnerTier::WinUiComponent, comp, 0,
-            settings.winUi.fonts[ci], settings.winUi.fallbacks[ci]);
+            winUiEffDisp[ci], winUiEffKey[ci], settings.winUi.fallbacks[ci]);
     }
     checkSlotRegionFallbacks(FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 0,
-        settings.sansSerifFont, settings.sansFallback);
+        commonEffDisp[0], commonEffKey[0], settings.sansFallback);
     checkSlotRegionFallbacks(FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 1,
-        settings.serifFont, settings.serifFallback);
+        commonEffDisp[1], commonEffKey[1], settings.serifFallback);
     checkSlotRegionFallbacks(FontSubOwnerTier::CommonStyle, WinUiFontComponent::SystemUi, 2,
-        settings.fixedWidthFont, settings.fixedFallback);
+        commonEffDisp[2], commonEffKey[2], settings.fixedFallback);
 
     return report;
 }
@@ -1876,7 +2371,8 @@ struct CompiledCustomMatch {
 };
 
 struct CompiledSlotTarget {
-    bool                  configuredAndInstalled = false; // True if user set an installed font (even if custom rule cleared it!)
+    bool                  configuredAndInstalled = false; // True if user set an installed font (even if custom rule/cycle cleared it!)
+    bool                  blockedByCycle = false;         // True if slot's target participates in a circular reference -> keep system default
     std::wstring          effectiveTarget;                // Final canonical target after 1st-priority Custom Rule override
     FontUnicodeRegionMask effectiveTargetRegions = 0u;    // Live cmap-verified region mask of effectiveTarget
     FontUnicodeRegionMask companionFallbackRegions = 0u;  // Regions covered by configured companion fallbacks
@@ -1917,37 +2413,6 @@ std::atomic<bool> g_runtimeBypassSelfTray{ false };
 std::atomic<bool> g_runtimeHasTestOverride{ false };
 FontSubstitutionSettings g_runtimeTestOverride;
 
-// Strips up to two trailing Win32 weight/style suffixes (e.g. "jetendard medium" -> "jetendard",
-// "nanumsquare bold italic" -> "nanumsquare", "malgun gothic semilight" -> "malgun gothic")
-// so GDI/DirectWrite realized sub-family names still resolve their parent family's substitution policy.
-std::wstring StripWeightStyleSuffixLower(const std::wstring& low) {
-    static constexpr const wchar_t* kSuffixes[] = {
-        L" extra bold", L" extra light", L" ultra bold", L" ultra light",
-        L" semi bold", L" semi light", L" demi bold",
-        L" extrabold", L" extralight", L" ultrabold", L" ultralight",
-        L" semibold", L" semilight", L" demibold",
-        L" regular", L" normal", L" medium", L" bold", L" light",
-        L" thin", L" hairline", L" black", L" heavy",
-        L" italic", L" oblique", L" condensed", L" narrow", L" extended"
-    };
-    std::wstring cur = TrimFontName(low);
-    for (int pass = 0; pass < 2; ++pass) {
-        bool stripped = false;
-        for (const wchar_t* suf : kSuffixes) {
-            const size_t slen = wcslen(suf);
-            if (cur.size() > slen + 1u &&
-                cur.compare(cur.size() - slen, slen, suf) == 0) {
-                cur.resize(cur.size() - slen);
-                cur = TrimFontName(cur);
-                stripped = true;
-                break;
-            }
-        }
-        if (!stripped) break;
-    }
-    return cur;
-}
-
 void AppendUniqueInstalledFallback(
     std::vector<std::wstring>& dst,
     const std::wstring& candidate,
@@ -1981,12 +2446,14 @@ void PrependUniqueInstalledFallback(
     dst.insert(dst.begin(), std::move(canon));
 }
 
-// Looks up a font name (or any bilingual alias / canonical name) inside the compiled 1st-priority Custom Rule map.
+// Looks up a font name (or any bilingual alias / canonical name / weight-stripped base) inside the compiled 1st-priority Custom Rule map.
 const CompiledCustomMatch* LookupCustomRuleForFont(
     const std::unordered_map<std::wstring, CompiledCustomMatch>& customMap,
     const std::wstring& fontName,
-    const std::wstring& canonicalName = {})
+    const std::wstring& canonicalName = {},
+    bool* outViaBaseStrip = nullptr)
 {
+    if (outViaBaseStrip) *outViaBaseStrip = false;
     if (customMap.empty()) return nullptr;
     std::vector<std::wstring> probes;
     auto addProbes = [&](const std::wstring& raw) {
@@ -2001,6 +2468,21 @@ const CompiledCustomMatch* LookupCustomRuleForFont(
     for (const auto& p : probes) {
         auto it = customMap.find(p);
         if (it != customMap.end()) {
+            return &it->second;
+        }
+    }
+    // Fallback to weight-stripped base family (matches ResolveFromCompiled semantics)
+    std::vector<std::wstring> strippedProbes;
+    for (const auto& p : probes) {
+        std::wstring st = StripWeightStyleSuffixLower(p);
+        if (!st.empty() && st != p) {
+            CollectAliasesForLower(st, strippedProbes);
+        }
+    }
+    for (const auto& sp : strippedProbes) {
+        auto it = customMap.find(sp);
+        if (it != customMap.end()) {
+            if (outViaBaseStrip) *outViaBaseStrip = true;
             return &it->second;
         }
     }
@@ -2044,6 +2526,16 @@ CompiledSlotTarget CompileTierSlotTarget(
             }
         }
     };
+
+    const bool slotBlockedByCycle = (ownerTier == FontSubOwnerTier::WinUiComponent)
+        ? cycleReport.IsWinUiSlotBlocked(winUiComp)
+        : cycleReport.IsCommonSlotBlocked(commonIdx);
+    if (slotBlockedByCycle) {
+        slot.configuredAndInstalled = true;
+        slot.blockedByCycle = true;
+        slot.effectiveTarget.clear();
+        return slot;
+    }
 
     std::wstring canonical = ResolveCanonicalInstalledFontName(trimmed);
     if (canonical.empty() || IsFontExcludedFromSubstitution(canonical)) {
@@ -2187,8 +2679,16 @@ std::shared_ptr<const CompiledRuntimeFontSub> CompileSettings(const FontSubstitu
         bool abortedCycle = false;
 
         for (size_t hop = 0; hop < 16u; ++hop) {
-            const CompiledCustomMatch* nextM = LookupCustomRuleForFont(compiled->customSourceToTarget, curTarget);
+            bool viaBaseStrip = false;
+            const CompiledCustomMatch* nextM = LookupCustomRuleForFont(compiled->customSourceToTarget, curTarget, {}, &viaBaseStrip);
             if (!nextM) break;
+            if (hop == 0u && nextM->ruleIndex == kv.second.ruleIndex &&
+                (viaBaseStrip || nextM->target.empty())) {
+                // Single-rule weight promotion (e.g. Noto Sans KR -> Noto Sans KR Medium) or
+                // partial self-cycle (e.g. { Helvetica, Arial } -> Arial where Arial itself is blocked
+                // to system default while Helvetica -> Arial terminates cleanly): stop at curTarget!
+                break;
+            }
             if (nextM->blockedByCycle) {
                 abortedCycle = true;
                 break;
@@ -2828,6 +3328,16 @@ bool ResolveWinUiComponentFromCompiled(
 
 } // namespace
 
+bool FontSubCycleReport::IsRuleSourceBlocked(size_t ruleIdx, const std::wstring& srcFont) const {
+    if (ruleIdx >= ruleBlockedSources.size()) return false;
+    const std::wstring targetKey = CanonicalGraphFontKey(srcFont);
+    if (targetKey.empty()) return false;
+    for (const auto& blockedSrc : ruleBlockedSources[ruleIdx]) {
+        if (CanonicalGraphFontKey(blockedSrc) == targetKey) return true;
+    }
+    return false;
+}
+
 std::wstring TrimFontName(const std::wstring& s) {
     size_t b = 0;
     while (b < s.size() && std::iswspace(s[b])) ++b;
@@ -3414,17 +3924,23 @@ FontSubTraceResult TraceFontSubstitutionFromSettings(
     if (!compiled->enabled || res.isExcluded) return res;
 
     const std::wstring reqLow = ToLowerW(res.requestedFont);
+    const std::wstring strippedLow = StripWeightStyleSuffixLower(reqLow);
+    const bool hasStripped = (!strippedLow.empty() && strippedLow != reqLow);
 
-    // Check Tier 1 first (including cycle-blocked custom matches!)
+    // Check Tier 1 first (including cycle-blocked custom matches and weight-stripped base matches!)
     if (!compiled->customSourceToTarget.empty()) {
         auto it = compiled->customSourceToTarget.find(reqLow);
+        if (it == compiled->customSourceToTarget.end() && hasStripped) {
+            it = compiled->customSourceToTarget.find(strippedLow);
+        }
         if (it != compiled->customSourceToTarget.end()) {
             res.matchedTier = 1;
             res.matchedRuleIndex = it->second.ruleIndex;
             if (it->second.blockedByCycle) {
                 res.blockedByCycle = true;
                 for (const auto& iss : compiled->cycleReport.issues) {
-                    if (iss.blocksAtRuntime && !iss.isRegionFallback && iss.ruleIndex == it->second.ruleIndex) {
+                    if (iss.blocksAtRuntime && iss.ownerTier == FontSubOwnerTier::CustomRule &&
+                        !iss.isRegionFallback && iss.ruleIndex == it->second.ruleIndex) {
                         res.cycleChainText = iss.cycleChainText;
                         break;
                     }
@@ -3442,11 +3958,26 @@ FontSubTraceResult TraceFontSubstitutionFromSettings(
         }
     }
 
-    // Check Tier 2 (Windows UI direct faces)
+    // Check Tier 2 (Windows UI direct faces — including cycle-blocked WinUI slots!)
     if (compiled->winUiEnabled) {
         const CompiledSlotTarget* winSlot = nullptr;
-        if (TryResolveWinUiDirectFace(*compiled, reqLow, winSlot) && winSlot) {
+        if ((TryResolveWinUiDirectFace(*compiled, reqLow, winSlot) ||
+             (hasStripped && TryResolveWinUiDirectFace(*compiled, strippedLow, winSlot))) && winSlot) {
             res.matchedTier = 2;
+            if (winSlot->blockedByCycle) {
+                res.blockedByCycle = true;
+                WinUiFontComponent primary = WinUiFontComponent::SystemUi;
+                WinUiFontComponent fallback = WinUiFontComponent::SystemUi;
+                if (TryClassifyWinUiDirectComponent(*compiled, reqLow, primary, fallback) ||
+                    (hasStripped && TryClassifyWinUiDirectComponent(*compiled, strippedLow, primary, fallback))) {
+                    auto issues = compiled->cycleReport.IssuesForWinUiSlot(primary);
+                    if (issues.empty() && fallback != primary) {
+                        issues = compiled->cycleReport.IssuesForWinUiSlot(fallback);
+                    }
+                    if (!issues.empty()) res.cycleChainText = issues.front().cycleChainText;
+                }
+                return res;
+            }
             if (!winSlot->effectiveTarget.empty() && !AreSameFontFamilyByAlias(winSlot->effectiveTarget, res.requestedFont)) {
                 res.substituted = true;
                 res.effectiveFont = winSlot->effectiveTarget;
@@ -3456,8 +3987,20 @@ FontSubTraceResult TraceFontSubstitutionFromSettings(
         }
     }
 
-    // Check Tier 3 (Common Style)
+    // Check Tier 3 (Common Style — including cycle-blocked Common Style slots!)
     if (compiled->commonStyleEnabled) {
+        int commonIdx = -1;
+        const CompiledSlotTarget* cSlot = nullptr;
+        if (res.genericStyle == SaeotFontGenericStyle::SansSerif)       { commonIdx = 0; cSlot = &compiled->sansSlot; }
+        else if (res.genericStyle == SaeotFontGenericStyle::Serif)      { commonIdx = 1; cSlot = &compiled->serifSlot; }
+        else if (res.genericStyle == SaeotFontGenericStyle::FixedWidth) { commonIdx = 2; cSlot = &compiled->fixedSlot; }
+        if (cSlot && cSlot->blockedByCycle) {
+            res.matchedTier = 3;
+            res.blockedByCycle = true;
+            auto issues = compiled->cycleReport.IssuesForCommonSlot(commonIdx);
+            if (!issues.empty()) res.cycleChainText = issues.front().cycleChainText;
+            return res;
+        }
         std::wstring outTgt;
         RuntimeFontSubPolicy outPol{};
         if (ResolveFromCompiled(*compiled, res.requestedFont, gdiPitchAndFamily, outTgt, &outPol)) {
@@ -3492,7 +4035,7 @@ FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
     FontSubstitutionSettings analysisCopy = settings;
     analysisCopy.enabled = true;
     auto compiled = CompileSettings(analysisCopy);
-    report.cycles = AnalyzeFontSubstitutionCyclesImpl(settings);
+    report.cycles = AnalyzeFontSubstitutionCyclesImpl(settings, nativeFonts);
 
     auto findCycleChainForRule = [&](size_t ruleIdx) -> std::wstring {
         for (const auto& iss : compiled->cycleReport.issues) {
@@ -3597,6 +4140,11 @@ FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
                 res.effectiveFont = canonicalCfg;
             }
         }
+        // Strict cycle enforcement: if this WinUI component participates in a circular reference
+        // (including cross-tier Tier 2 <-> Tier 1 loops), always fall back to OS system default!
+        if (report.cycles.IsWinUiSlotBlocked(comp)) {
+            res.effectiveFont.clear();
+        }
     }
 
     // 2. Analyze all 3 Common Styles (3rd priority vs 1st-priority Custom Rules & 2nd-priority Windows UI)
@@ -3644,6 +4192,11 @@ FontSubPriorityReport AnalyzeFontSubstitutionPriorities(
             } else if (!res.isUninstalled && !IsFontExcludedFromSubstitution(canonicalCfg)) {
                 res.effectiveFont = canonicalCfg;
             }
+        }
+        // Strict cycle enforcement: if this Common Style slot participates in a circular reference
+        // (e.g. Sans-serif <-> Serif cross-style loop or Tier 3 <-> Tier 1 loop), keep system default!
+        if (report.cycles.IsCommonSlotBlocked(static_cast<int>(s))) {
+            res.effectiveFont.clear();
         }
 
         // Only report partial/tier overrides when this Common Style slot actually has a configured font
