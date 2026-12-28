@@ -34,7 +34,8 @@ enum class BuiltInExclusionCategory : uint32_t {
     SecurityAndAntiCheat = 1,
     GpuDaemon            = 2,
     CliAndBackground     = 3,
-    SaeotInternal        = 4
+    SaeotInternal        = 4,
+    NativeOsPipeline     = 5
 };
 
 struct BuiltInExclusionEntry {

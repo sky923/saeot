@@ -10308,6 +10308,7 @@ static std::wstring BuiltInExclusionCategoryText(BuiltInExclusionCategory cat) {
         case BuiltInExclusionCategory::GpuDaemon:            return i18n::Tr("gui.compat.cat.gpu");
         case BuiltInExclusionCategory::CliAndBackground:     return i18n::Tr("gui.compat.cat.cli");
         case BuiltInExclusionCategory::SaeotInternal:        return i18n::Tr("gui.compat.cat.saeot");
+        case BuiltInExclusionCategory::NativeOsPipeline:     return i18n::Tr("gui.compat.cat.native_os");
         default:                                             return i18n::Tr("gui.compat.cat.system");
     }
 }
@@ -10317,6 +10318,7 @@ static const wchar_t* BuiltInExclusionCategoryTone(BuiltInExclusionCategory cat)
         case BuiltInExclusionCategory::SecurityAndAntiCheat: return L"Amber";
         case BuiltInExclusionCategory::GpuDaemon:            return L"Blue";
         case BuiltInExclusionCategory::SaeotInternal:        return L"Emerald";
+        case BuiltInExclusionCategory::NativeOsPipeline:     return L"Blue";
         default:                                             return L"Slate";
     }
 }

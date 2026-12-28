@@ -1235,14 +1235,43 @@ bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
     if (pid <= 4) return false;
     if (IsProcessSuspendedOrUninitialized(pid)) return false;
 
-    // CRITICAL COMPATIBILITY INVARIANT (verified on real Click-to-Run crash systems in v2.11.7):
-    // NEVER inject while Office's MsoSplash ("Opening - Excel/Word/PowerPoint") is visible or
-    // before the main UI frame appears! Office Click-to-Run / App-V / DRM / COM add-ins /
-    // workbook-open bootstrap run critical initialization during MsoSplash; injecting mid-splash
-    // causes 0xC0000005 / OFFICE_MODULE_VERSION_MISMATCH crashes on affected systems.
-    // Wait strictly until MsoSplash is gone AND a real Office frame (XLMAIN / OpusApp /
-    // PPTFrameClass / Outlook / etc.) is visible — then inject immediately and perform a full
-    // NetUI/Grid/Canvas relayout & cache flush so 100% of the UI renders in macOS FreeType!
+    // 1. Primary "Golden Window" check (pre-Frame-1, restored from v2.11.8 for non-Excel Office apps):
+    //    Once BOTH dwrite.dll (mapped at its canonical high base) AND an Office runtime core
+    //    module (mso.dll / mso20win32client.dll / mso30win32client.dll / mso40uiwin32client.dll)
+    //    are loaded, AppVIsvSubsystems*.dll / C2R*.dll / .detourc bootstrap is 100% complete!
+    //    In Word / PowerPoint / Outlook this occurs at ~130-260 ms — 450-700 ms BEFORE OpusApp /
+    //    PPTFrameClass shows and paints Frame #1 — so injecting now renders 100% of the Ribbon
+    //    and Document/Slide Canvas in macOS FreeType from pixel #1!
+    //    (Microsoft Excel itself is Zero-Injection OS Native Pipeline Only in IsMandatoryExcludedProcess.)
+    bool hasDWrite = false;
+    bool hasOfficeCore = false;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snap != INVALID_HANDLE_VALUE) {
+        MODULEENTRY32W me{};
+        me.dwSize = sizeof(me);
+        if (Module32FirstW(snap, &me)) {
+            do {
+                if (_wcsicmp(me.szModule, L"dwrite.dll") == 0) {
+                    hasDWrite = true;
+                } else if (_wcsicmp(me.szModule, L"mso.dll") == 0 ||
+                           _wcsicmp(me.szModule, L"mso20win32client.dll") == 0 ||
+                           _wcsicmp(me.szModule, L"mso30win32client.dll") == 0 ||
+                           _wcsicmp(me.szModule, L"mso40uiwin32client.dll") == 0) {
+                    hasOfficeCore = true;
+                }
+                if (hasDWrite && hasOfficeCore) {
+                    break;
+                }
+            } while (Module32NextW(snap, &me));
+        }
+        CloseHandle(snap);
+    }
+    if (hasDWrite && hasOfficeCore) {
+        return true;
+    }
+
+    // 2. Fallback window check (non-MSO Click-to-Run / Detours executables or before dwrite.dll loads):
+    //    Wait while MsoSplash is visible; unlock once a real non-splash frame window is visible.
     ClickToRunWinProbeCtx winCtx{ pid, false, false };
     EnumWindows(CheckClickToRunWinForPidProc, reinterpret_cast<LPARAM>(&winCtx));
     if (winCtx.hasVisibleSplash) {
@@ -1252,30 +1281,9 @@ bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
         return true;
     }
 
-    // For headless/Protected View sandboxed children (e.g. "EXCEL.EXE /Embedding") that do not
-    // create a visible XLMAIN frame, require BOTH >= 1000 ms uptime AND dwrite.dll loaded so
-    // AppVIsvSubsystems*.dll, C2R*.dll, .detourc, and workbook open bootstrap are fully settled.
-    if (QueryProcessUptimeMs(pid) < 1000ULL) {
-        return false;
-    }
-
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-    if (snap == INVALID_HANDLE_VALUE) {
-        return false;
-    }
-    bool hasDWrite = false;
-    MODULEENTRY32W me{};
-    me.dwSize = sizeof(me);
-    if (Module32FirstW(snap, &me)) {
-        do {
-            if (_wcsicmp(me.szModule, L"dwrite.dll") == 0) {
-                hasDWrite = true;
-                break;
-            }
-        } while (Module32NextW(snap, &me));
-    }
-    CloseHandle(snap);
-    return hasDWrite;
+    // 3. Fallback for headless/Protected View sandboxed children (e.g. "/Embedding")
+    //    that lack an MSO core DLL or visible frame: require dwrite.dll + >= 1000 ms uptime.
+    return hasDWrite && (QueryProcessUptimeMs(pid) >= 1000ULL);
 }
 
 bool IsNonRenderingChromiumSubprocessCommandLine(const std::wstring& cmdLine) noexcept {

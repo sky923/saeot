@@ -946,6 +946,7 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.compat.cat.gpu"]              = L"GPU 守护进程";
     m["gui.compat.cat.cli"]              = L"CLI · 后台进程";
     m["gui.compat.cat.saeot"]            = L"saeot 内部";
+    m["gui.compat.cat.native_os"]        = L"仅 OS 原生校准（零注入）";
     m["gui.compat.msg.invalid"]          = L"请输入有效的可执行文件名（例如：app.exe）。";
     m["gui.compat.msg.already_builtin"]  = L"“%s”已包含在默认兼容性例外列表中。";
     m["gui.compat.msg.duplicate"]        = L"“%s”已在用户例外列表中处于启用状态。";

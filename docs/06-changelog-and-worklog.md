@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.11.9` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.11.10` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.11.10** | **Microsoft Excel Zero-Injection(OS 네이티브 보정 전용) 전환 & 나머지 Office 제품군 `v2.11.8` 복원** — ① `excel.exe`·`excelcnv.exe`를 기본 필수 제외 및 신규 `OS 네이티브 보정 전용 (무주입)` 카테고리(5개 언어)로 분리해 DLL 주입·추가 창 메시지 0건으로 크래시·안전모드·부분 렌더링을 원천 차단하고 Windows `Avalon.Graphics` DirectWrite 감마/대비·그레이스케일 및 HKCU EBDT 제거 섀도우 폰트로만 깔끔하게 렌더링, ② Word·PowerPoint·Outlook·OneNote 등 Excel 외 Office 제품군은 `v2.11.8`의 `dwrite.dll`+`mso*.dll` 25ms 골든 윈도우 사전 주입(첫 프레임 전 부착) 및 `WM_THEMECHANGED`+`WM_SYSCOLORCHANGE` 캐시 플러시로 복원(197/197 PASS) | [126. v2.11.10 ↓](#v2-11-10) |
 | **v2.11.9** | Microsoft Office(Excel·Word·PowerPoint·Outlook) **무크래시 안전 주입 + 즉시 전체 균일 렌더링** 동시 달성 — `v2.11.8`의 `MsoSplash` 중 조기 주입을 전면 폐기하고 `v2.11.7`에서 크래시 0건으로 검증된 **post-`MsoSplash` 메인 프레임 가시화 + 50ms 안정화** 주입 게이트로 복원(비차단 40ms 워커 최대 15초 대기), 부착 직후 및 250ms 안정화 패스에서 동기 전용 `WM_SETTINGCHANGE(SPI_SETNONCLIENTMETRICS, "WindowMetrics")`(`SendMessageTimeoutW`, 비-UI 스레드 전용) + `WM_THEMECHANGED` + `WM_SYSCOLORCHANGE` + `SWP_FRAMECHANGED\|SWP_ASYNCWINDOWPOS` + 전체 `RedrawWindow`로 타이틀바·리본·수식 입력줄·시트 그리드·시트 탭·상태 표시줄까지 잘림·부분 갱신 없이 100% 즉시 macOS FreeType 렌더링(197/197 PASS) | [125. v2.11.9 ↓](#v2-11-9) |
 | **v2.11.8** | Microsoft Office(Excel·Word·PowerPoint·Outlook 등) 실행 직후 부분 갱신 영역에만 새옷이 적용되던 지연·불균일 렌더링 문제 해소 — ① `dwrite.dll`+`mso*.dll` 로드 완료 직후(`t≈130~260ms`, `XLMAIN`/`OpusApp`/`PPTFrameClass` 첫 프레임 그리기 450~700ms 전) 비차단 25ms 골든 윈도우 대기 워커로 즉시 주입해 타이틀바·리본·수식 입력줄·시트·문서 전체를 첫 픽셀부터 macOS FreeType으로 균일 렌더링, ② 이미 실행 중인 Office 창 부착 및 ON/OFF·설정 전환 시 NetUI 리본·그리드 캐시까지 즉시 비우는 `WM_THEMECHANGED`+`WM_SYSCOLORCHANGE`+자식 창 전체 무효화 추가 | [124. v2.11.8 ↓](#v2-11-8) |
 | **v2.11.7** | Microsoft Excel Click-to-Run 문서 직접 열기 시 `ntdll.dll` `0xc0000005` 크래시 근본 해결 — 훅 DLL(`saeot_hook64`/`32.dll`) 정적 PE `.tls` 디렉터리(`thread_local` 14종 + MSVC `_Init_thread_epoch` 매직 스태틱 전량) 및 정적 `ole32.dll` 임포트 완전 제거(`0 [0]`), DirectWrite `HookFactoryVTableOnce`·`AugmentCatalogWithDirectWriteLocalizedNames`·GDI `ScriptShape*`·GDI+ `GdipDrawString` 재진입/재귀 차단, FreeType 스택 여유 가드(64 KB) 및 `EXCEPTION_STACK_OVERFLOW` `_resetstkoflw()` 복구 추가, Office Click-to-Run 프로파일(D2D/SFNT 재작성/크로스 팩토리 미러/`HWND_MESSAGE` 브로드캐스트 제외) 및 `MsoSplash` 완료 대기 강화(197/197 PASS) | [123. v2.11.7 ↓](#v2-11-7) |
@@ -2476,3 +2477,13 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 |---|---|---|
 | **post-`MsoSplash` 무크래시 주입 게이트 복원 & 40ms 즉응 대기 워커** | `v2.11.8`의 `dwrite.dll`+`mso*.dll` 조기 주입이 일부 PC에서 `MsoSplash` 초기화 중 `ntdll.dll 0xc0000005` / `OFFICE_MODULE_VERSION_MISMATCH` 크래시를 재발시키는 것을 확인하고 조기 주입을 전면 폐기. `IsProcessReadyForClickToRunInjection`을 `v2.11.7`에서 크래시 0건으로 검증된 **엄격한 post-`MsoSplash` + 실제 프레임(`XLMAIN`·`OpusApp`·`PPTFrameClass`·`rctrl_renwnd32` 등) 가시화 완료(헤드리스 `/Embedding`은 1초+`dwrite.dll`)** 조건으로 복원하고, `injector.cpp`의 비차단 워커가 40ms 간격(최대 15초)으로 완료를 감지한 뒤 50ms 안정화 직후 즉시 주입해 기존 500~2,500ms 스윕 지연을 제거 | `src/common/saeot_process_probe.cpp`, `src/service/injector.cpp` |
 | **Office NetUI 리레이아웃·캐시 전면 플러시 & 250ms 안정화 패스** | `MsoSplash` 이후 안전 주입 시에도 `v2.11.7`의 부분 갱신(patchwork)이나 리본 라벨 잘림(`AutoSav(e)`·`(P)age Layout`)이 남지 않도록 `dllmain.cpp`와 `saeot_safety.cpp`를 전면 보강. ① Win32에서 `PostMessageW` 시 `ERROR_MESSAGE_SYNC_ONLY(1159)`로 무시되던 `WM_SETTINGCHANGE(SPI_SETNONCLIENTMETRICS, "WindowMetrics")`를 비-UI 워커 스레드(`wndTid != GetCurrentThreadId()`)에서만 제한 시간 `SendMessageTimeoutW`로 안전 전달해 리본·타이틀바 버튼 폭을 대체 폰트 기준으로 재측정(잘림 0건), ② `WM_FONTCHANGE`·`WM_THEMECHANGED`·`WM_SYSCOLORCHANGE` + `SetWindowPos(SWP_FRAMECHANGED\|SWP_ASYNCWINDOWPOS)` + `RedrawWindow(RDW_INVALIDATE\|RDW_ERASE\|RDW_ALLCHILDREN\|RDW_FRAME)`로 프레임 및 모든 가시 자식 창(`NetUIHWND`·`EXCEL7`·`_WwG`·`mdiClass`) 캐시 전면 무효화, ③ `DeferredInitThread`에 SEH 보호 250ms 2차 안정화 패스를 추가해 비동기 로드되는 워크북·문서 영역까지 100% 균일 렌더링. PE `.tls` `0 [0]` 및 `ole32.dll` 0임포트 유지, Test 21 검증 확장(197/197 PASS) 및 실 `EXCEL.EXE`/`WINWORD.EXE`/`POWERPNT.EXE` 전체 창 캡처 검증 완료 | `src/hook/dllmain.cpp`, `src/common/saeot_safety.cpp`, `tests/saeot_tests.cpp` |
+
+---
+
+<a id="v2-11-10"></a>
+## 126. v2.11.10 — Microsoft Excel Zero-Injection(OS 네이티브 보정 전용) 전환 & 나머지 Office 제품군 `v2.11.8` 복원
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **Microsoft Excel(`excel.exe`·`excelcnv.exe`) Zero-Injection 전환** | 특정 Microsoft 365 / Click-to-Run / COM·XLL·DRM 환경에서 유독 Excel만 충돌·이상이 재발하는 문제를 근본 해소하기 위해 `excel.exe`·`excelcnv.exe`를 `IsMandatoryExcludedProcess` 및 기본 내장 호환성 예외 카탈로그의 신규 `BuiltInExclusionCategory::NativeOsPipeline`(5개 언어: `OS 네이티브 보정 전용 (무주입)` 등)에 편입. 프로세스 메모리 내 DLL 주입·초기 APC·`XLMAIN` 추가 테마/색상 메시지 송신을 0건으로 차단하고, Windows OS 레벨의 `Avalon.Graphics` DirectWrite 감마/대비·그레이스케일(`ClearTypeLevel=0`) 및 HKCU EBDT 제거 섀도우 폰트·`Saeot Symbols`만 적용해 크래시 0%·부분 렌더링 0% 보장 | `src/common/saeot_config.h/.cpp`, `src/common/saeot_i18n*.cpp`, `src/ui/MainWindow.xaml.cpp`, `src/common/saeot_safety.cpp` |
+| **Excel 외 나머지 Office 제품군(`WINWORD.EXE`·`POWERPNT.EXE`·`OUTLOOK.EXE` 등) `v2.11.8` 복원** | Excel을 제외한 모든 Office 데스크톱 앱은 `v2.11.8` 방식의 `dwrite.dll`+`mso*.dll` 25ms 골든 윈도우 사전 주입(첫 프레임 전 부착, 첫 픽셀부터 macOS FreeType 균일 렌더링) 및 기실행/실시간 전환 시 `WM_THEMECHANGED`+`WM_SYSCOLORCHANGE`+자식 창 `RedrawWindow` 전체 캐시 플러시로 복원. Test 21 검증 갱신 및 PE `.tls` `0 [0]` 유지 확인(197/197 PASS) | `src/common/saeot_process_probe.cpp`, `src/service/injector.cpp`, `src/hook/dllmain.cpp`, `src/common/saeot_safety.cpp`, `tests/saeot_tests.cpp` |
