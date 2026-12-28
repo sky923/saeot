@@ -1001,6 +1001,9 @@ static bool SafeTryWrapAnalysis(
     const DWRITE_GLYPH_RUN* glyphRun, float pixelsPerDip, const DWRITE_MATRIX* transform,
     float bx, float by, bool prefer1x1, IDWriteGlyphRunAnalysis** ppAnalysis, DWORD* outCode)
 {
+    if (!HasSufficientStackHeadroom(kMinFreeTypeStackHeadroomBytes)) {
+        return false;
+    }
     __try {
         return TryWrapGlyphRunAnalysis_Impl(glyphRun, pixelsPerDip, transform, bx, by, prefer1x1, ppAnalysis);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -2099,6 +2102,9 @@ static bool SafeTryDrawBitmapGlyphRun(
     IDWriteBitmapRenderTarget* self, FLOAT bx, FLOAT by,
     DWRITE_GLYPH_RUN const* glyphRun, COLORREF textColor, RECT* blackBoxRect, DWORD* outCode)
 {
+    if (!HasSufficientStackHeadroom(kMinFreeTypeStackHeadroomBytes)) {
+        return false;
+    }
     __try {
         return TryDrawBitmapGlyphRun_Impl(self, bx, by, glyphRun, textColor, blackBoxRect);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -2372,6 +2378,18 @@ static bool TryFindSaeotSymbolsInCollection(
     return ok;
 }
 
+// File-scope cached buffers guarded by g_symFallbackMutex (ZERO C++ magic static / PE .tls!)
+static std::vector<uint8_t> g_dwEmbeddedSymbolsTtf;
+static std::vector<DWRITE_UNICODE_RANGE> g_dwSymKbdRanges;
+static std::vector<DWRITE_UNICODE_RANGE> g_dwSymPuaRanges;
+
+static const std::vector<uint8_t>& GetEmbeddedSymbolsTtfLocked() {
+    if (g_dwEmbeddedSymbolsTtf.empty()) {
+        g_dwEmbeddedSymbolsTtf = BuildSaeotSymbolsTtfBuffer();
+    }
+    return g_dwEmbeddedSymbolsTtf;
+}
+
 static bool ResolveSaeotSymbolsFallbackFont(
     bool isCore,
     IDWriteFontCollection* baseFontCollection,
@@ -2431,8 +2449,8 @@ static bool ResolveSaeotSymbolsFallbackFont(
             cache.factory->CreateFontFileReference(diskPath.c_str(), nullptr, &fontFile);
         }
         if (!fontFile) {
-            static const std::vector<uint8_t> kMemTtf = BuildSaeotSymbolsTtfBuffer();
-            if (!kMemTtf.empty()) {
+            const auto& memTtf = GetEmbeddedSymbolsTtfLocked();
+            if (!memTtf.empty()) {
                 if (!cache.memLoader) {
                     if (SUCCEEDED(cache.factory->CreateInMemoryFontFileLoader(&cache.memLoader)) && cache.memLoader) {
                         if (FAILED(cache.factory->RegisterFontFileLoader(cache.memLoader))) {
@@ -2444,8 +2462,8 @@ static bool ResolveSaeotSymbolsFallbackFont(
                 if (cache.memLoader) {
                     cache.memLoader->CreateInMemoryFontFileReference(
                         cache.factory,
-                        kMemTtf.data(),
-                        static_cast<UINT32>(kMemTtf.size()),
+                        memTtf.data(),
+                        static_cast<UINT32>(memTtf.size()),
                         nullptr,
                         &fontFile);
                 }
@@ -2544,8 +2562,8 @@ static bool EnsureSaeotSymbolsCollectionLocked(SaeotSymbolsDWriteCache& cache, b
             cache.factory->CreateFontFileReference(diskPath.c_str(), nullptr, &fontFile);
         }
         if (!fontFile) {
-            static const std::vector<uint8_t> kMemTtf = BuildSaeotSymbolsTtfBuffer();
-            if (!kMemTtf.empty()) {
+            const auto& memTtf = GetEmbeddedSymbolsTtfLocked();
+            if (!memTtf.empty()) {
                 if (!cache.memLoader) {
                     if (SUCCEEDED(cache.factory->CreateInMemoryFontFileLoader(&cache.memLoader)) && cache.memLoader) {
                         if (FAILED(cache.factory->RegisterFontFileLoader(cache.memLoader))) {
@@ -2556,7 +2574,7 @@ static bool EnsureSaeotSymbolsCollectionLocked(SaeotSymbolsDWriteCache& cache, b
                 }
                 if (cache.memLoader) {
                     cache.memLoader->CreateInMemoryFontFileReference(
-                        cache.factory, kMemTtf.data(), static_cast<UINT32>(kMemTtf.size()), nullptr, &fontFile);
+                        cache.factory, memTtf.data(), static_cast<UINT32>(memTtf.size()), nullptr, &fontFile);
                 }
             }
         }
@@ -2606,25 +2624,23 @@ static IDWriteFontFallback* BuildChainedFallbackLocked(
         return nullptr;
     }
 
-    static std::vector<DWRITE_UNICODE_RANGE> s_kbdRanges;
-    static std::vector<DWRITE_UNICODE_RANGE> s_puaRanges;
-    if (s_kbdRanges.empty() || s_puaRanges.empty()) {
-        BuildSaeotSymbolUnicodeRanges(s_kbdRanges, s_puaRanges);
+    if (g_dwSymKbdRanges.empty() || g_dwSymPuaRanges.empty()) {
+        BuildSaeotSymbolUnicodeRanges(g_dwSymKbdRanges, g_dwSymPuaRanges);
     }
 
     const WCHAR* famNames[1] = { kSaeotSymbolsFamilyName };
     HRESULT hr = S_OK;
-    if (!s_kbdRanges.empty()) {
+    if (!g_dwSymKbdRanges.empty()) {
         hr = fbBuilder->AddMapping(
-            s_kbdRanges.data(), static_cast<UINT32>(s_kbdRanges.size()),
+            g_dwSymKbdRanges.data(), static_cast<UINT32>(g_dwSymKbdRanges.size()),
             famNames, 1, cache.customCol, nullptr, nullptr, 1.0f);
     }
     if (SUCCEEDED(hr)) {
         hr = fbBuilder->AddMappings(baseFallback);
     }
-    if (SUCCEEDED(hr) && !s_puaRanges.empty()) {
+    if (SUCCEEDED(hr) && !g_dwSymPuaRanges.empty()) {
         hr = fbBuilder->AddMapping(
-            s_puaRanges.data(), static_cast<UINT32>(s_puaRanges.size()),
+            g_dwSymPuaRanges.data(), static_cast<UINT32>(g_dwSymPuaRanges.size()),
             famNames, 1, cache.customCol, nullptr, nullptr, 1.0f);
     }
 
@@ -2710,19 +2726,17 @@ static IDWriteFontFallback* BuildRuleChainedFallbackLocked(
         return nullptr;
     }
 
-    static std::vector<DWRITE_UNICODE_RANGE> s_kbdRanges;
-    static std::vector<DWRITE_UNICODE_RANGE> s_puaRanges;
-    if (s_kbdRanges.empty() || s_puaRanges.empty()) {
-        BuildSaeotSymbolUnicodeRanges(s_kbdRanges, s_puaRanges);
+    if (g_dwSymKbdRanges.empty() || g_dwSymPuaRanges.empty()) {
+        BuildSaeotSymbolUnicodeRanges(g_dwSymKbdRanges, g_dwSymPuaRanges);
     }
 
     const WCHAR* symNames[1] = { kSaeotSymbolsFamilyName };
     HRESULT hr = S_OK;
 
     // Stage 1: 28 standard Unicode Apple Keyboard symbols -> Saeot Symbols
-    if (!s_kbdRanges.empty()) {
+    if (!g_dwSymKbdRanges.empty()) {
         hr = fbBuilder->AddMapping(
-            s_kbdRanges.data(), static_cast<UINT32>(s_kbdRanges.size()),
+            g_dwSymKbdRanges.data(), static_cast<UINT32>(g_dwSymKbdRanges.size()),
             symNames, 1, cache.customCol, nullptr, nullptr, 1.0f);
     }
 
@@ -2899,9 +2913,9 @@ static IDWriteFontFallback* BuildRuleChainedFallbackLocked(
     }
 
     // Stage 4: 75 PUA Saeot Symbols (Apple Logo, Nintendo Buttons, Linux Tux)
-    if (SUCCEEDED(hr) && !s_puaRanges.empty()) {
+    if (SUCCEEDED(hr) && !g_dwSymPuaRanges.empty()) {
         hr = fbBuilder->AddMapping(
-            s_puaRanges.data(), static_cast<UINT32>(s_puaRanges.size()),
+            g_dwSymPuaRanges.data(), static_cast<UINT32>(g_dwSymPuaRanges.size()),
             symNames, 1, cache.customCol, nullptr, nullptr, 1.0f);
     }
 
@@ -3249,7 +3263,13 @@ static bool TryLookupDWriteFontSubPolicyForBase(WCHAR const* baseFamilyName, Run
         outPolicy = RuntimeFontSubPolicy{};
         if (!baseFamilyName || baseFamilyName[0] == L'\0') return false;
         auto& state = GetHookState();
-        if (!state.IsDWriteActive() || IsCurrentProcessWpfRuntime()) return false;
+        if (!state.IsDWriteActive() ||
+            ReentrancyGuard::IsInsideHook() ||
+            GetHookTlsFlag(HookTlsFlag::InDWriteFactoryInit) ||
+            IsCurrentProcessWpfRuntime()) {
+            return false;
+        }
+        FontFallbackTlsGuard fbGuard;
         ReentrancyGuard gdiGuard;
         const LONG gen = state.GetCurrentGeneration();
         if (!HasActiveRuntimeFontSubstitution(gen)) return false;
@@ -3269,13 +3289,20 @@ static bool TryLookupDWriteFontSubPolicyForBase(WCHAR const* baseFamilyName, Run
 // to obtain the family index or font face for F. Without this guard, our
 // FindFamilyName/GetMatchingFonts hooks would re-substitute F right back into the
 // replacement target font (which lacks the missing glyph), producing tofu boxes!
+// Stored in a fixed TID-keyed ring buffer (ZERO C++ thread_local / static PE .tls!)
+// with a ~1ns lock-free atomic timestamp fast path when idle.
 // ============================================================================
 struct ThreadFallbackBypassSlot {
+    DWORD     tid = 0;
     wchar_t   family[128]{};
     ULONGLONG expireTick = 0;
     int       remainingHits = 0;
 };
-static thread_local ThreadFallbackBypassSlot t_recentFallbackBypass{};
+static constexpr size_t kThreadFallbackBypassCap = 16;
+static std::mutex g_threadFallbackBypassMutex;
+static ThreadFallbackBypassSlot g_threadFallbackBypass[kThreadFallbackBypassCap]{};
+static size_t g_threadFallbackBypassCursor = 0;
+static std::atomic<ULONGLONG> g_threadFallbackBypassActiveUntil{ 0 };
 
 struct IpcFallbackBypassSlot {
     wchar_t   family[128]{};
@@ -3288,13 +3315,48 @@ static IpcFallbackBypassSlot g_ipcFallbackBypass[kIpcFallbackBypassCap]{};
 static size_t g_ipcFallbackBypassCursor = 0;
 static std::atomic<ULONGLONG> g_ipcFallbackBypassActiveUntil{ 0 };
 
+static void ClearCurrentThreadFallbackBypass() noexcept {
+    const ULONGLONG now = GetTickCount64();
+    if (g_threadFallbackBypassActiveUntil.load(std::memory_order_acquire) < now) {
+        return;
+    }
+    const DWORD tid = GetCurrentThreadId();
+    std::lock_guard<std::mutex> lock(g_threadFallbackBypassMutex);
+    for (size_t i = 0; i < kThreadFallbackBypassCap; ++i) {
+        if (g_threadFallbackBypass[i].tid == tid) {
+            g_threadFallbackBypass[i].remainingHits = 0;
+        }
+    }
+}
+
 static void RecordRecentFallbackFamilyBypass(const std::wstring& familyName) noexcept {
     try {
         if (familyName.empty() || familyName.size() >= 127u) return;
         const ULONGLONG now = GetTickCount64();
-        wcsncpy_s(t_recentFallbackBypass.family, familyName.c_str(), _TRUNCATE);
-        t_recentFallbackBypass.expireTick    = now + 40ULL;
-        t_recentFallbackBypass.remainingHits = 4;
+        const ULONGLONG exp = now + 40ULL;
+        const DWORD tid = GetCurrentThreadId();
+        {
+            std::lock_guard<std::mutex> lock(g_threadFallbackBypassMutex);
+            size_t slotIdx = kThreadFallbackBypassCap;
+            for (size_t i = 0; i < kThreadFallbackBypassCap; ++i) {
+                if (g_threadFallbackBypass[i].tid == tid) {
+                    slotIdx = i;
+                    break;
+                }
+            }
+            if (slotIdx == kThreadFallbackBypassCap) {
+                slotIdx = g_threadFallbackBypassCursor++ % kThreadFallbackBypassCap;
+            }
+            auto& slot = g_threadFallbackBypass[slotIdx];
+            slot.tid = tid;
+            wcsncpy_s(slot.family, familyName.c_str(), _TRUNCATE);
+            slot.expireTick    = exp;
+            slot.remainingHits = 4;
+            ULONGLONG prev = g_threadFallbackBypassActiveUntil.load(std::memory_order_relaxed);
+            if (exp > prev) {
+                g_threadFallbackBypassActiveUntil.store(exp, std::memory_order_release);
+            }
+        }
 
         // In Chromium/Edge/WebView2/Electron/Firefox browser processes, a renderer IPC
         // FindFamily/MatchFamilyName call following MapCharacters may land on a sibling thread.
@@ -3331,17 +3393,25 @@ static bool ShouldBypassSubForRecentFallback(const wchar_t* familyName) noexcept
         if (!familyName || familyName[0] == L'\0') return false;
         const ULONGLONG now = GetTickCount64();
 
-        // 1. Zero-lock thread-local fast path (same-thread MapCharacters -> FindFamilyName / GetMatchingFonts)
-        if (t_recentFallbackBypass.remainingHits > 0) {
-            if (now <= t_recentFallbackBypass.expireTick) {
-                if (AreSameFontFamilyByAlias(familyName, t_recentFallbackBypass.family)) {
-                    --t_recentFallbackBypass.remainingHits;
-                    return true;
+        // 1. Same-thread TID-ring fast path (1 atomic load when idle)
+        if (g_threadFallbackBypassActiveUntil.load(std::memory_order_acquire) >= now) {
+            const DWORD tid = GetCurrentThreadId();
+            std::lock_guard<std::mutex> lock(g_threadFallbackBypassMutex);
+            for (size_t i = 0; i < kThreadFallbackBypassCap; ++i) {
+                auto& slot = g_threadFallbackBypass[i];
+                if (slot.tid == tid && slot.remainingHits > 0) {
+                    if (now <= slot.expireTick) {
+                        if (AreSameFontFamilyByAlias(familyName, slot.family)) {
+                            --slot.remainingHits;
+                            return true;
+                        }
+                        // Thread moved on to a different family -> clear immediately so primary lookups never stall
+                        slot.remainingHits = 0;
+                    } else {
+                        slot.remainingHits = 0;
+                    }
+                    break;
                 }
-                // Thread moved on to a different family -> clear immediately so primary lookups never stall
-                t_recentFallbackBypass.remainingHits = 0;
-            } else {
-                t_recentFallbackBypass.remainingHits = 0;
             }
         }
 
@@ -3362,7 +3432,16 @@ static bool ShouldBypassSubForRecentFallback(const wchar_t* familyName) noexcept
 }
 
 static void ClearRecentFallbackBypassAll() noexcept {
-    t_recentFallbackBypass.remainingHits = 0;
+    g_threadFallbackBypassActiveUntil.store(0ULL, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(g_threadFallbackBypassMutex);
+        for (size_t i = 0; i < kThreadFallbackBypassCap; ++i) {
+            g_threadFallbackBypass[i].tid = 0;
+            g_threadFallbackBypass[i].remainingHits = 0;
+            g_threadFallbackBypass[i].expireTick = 0;
+            g_threadFallbackBypass[i].family[0] = L'\0';
+        }
+    }
     g_ipcFallbackBypassActiveUntil.store(0ULL, std::memory_order_release);
     std::lock_guard<std::mutex> lock(g_ipcFallbackBypassMutex);
     for (size_t i = 0; i < kIpcFallbackBypassCap; ++i) {
@@ -5222,7 +5301,7 @@ static void SanitizeExistingLayoutTypographyIfCjkDlig(IDWriteTextLayout* tl, DWR
 struct TagTextLayoutSetFontFamilyName {
     template <typename OrigFn>
     static HRESULT Call(OrigFn orig, IDWriteTextLayout* self, WCHAR const* fontFamilyName, DWRITE_TEXT_RANGE textRange) {
-        t_recentFallbackBypass.remainingHits = 0;
+        ClearCurrentThreadFallbackBypass();
         if (fontFamilyName && fontFamilyName[0] != L'\0' &&
             !GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) &&
             GetHookState().IsDWriteActive() && !IsCurrentProcessWpfRuntime()) {
@@ -5749,7 +5828,7 @@ struct TagCreateTextFormat0 {
         DWRITE_FONT_WEIGHT fontWeight, DWRITE_FONT_STYLE fontStyle, DWRITE_FONT_STRETCH fontStretch,
         FLOAT fontSize, WCHAR const* localeName, IDWriteTextFormat** textFormat)
     {
-        t_recentFallbackBypass.remainingHits = 0;
+        ClearCurrentThreadFallbackBypass();
         RuntimeFontSubPolicy subPolicy{};
         std::wstring effFamilyBuf;
         WCHAR const* effFamily = fontFamilyName;
@@ -5843,7 +5922,7 @@ struct TagCreateTextFormat6 {
         DWRITE_FONT_AXIS_VALUE const* fontAxisValues, UINT32 fontAxisValueCount,
         FLOAT fontSize, WCHAR const* localeName, IDWriteTextFormat3** textFormat)
     {
-        t_recentFallbackBypass.remainingHits = 0;
+        ClearCurrentThreadFallbackBypass();
         RuntimeFontSubPolicy subPolicy{};
         std::wstring effFamilyBuf;
         WCHAR const* effFamily = fontFamilyName;
@@ -6098,8 +6177,10 @@ static void TrySubstituteSymbolAugmentedFontFace(IDWriteFontFace*& inOutFace, co
     //   reliably open mirror files outside C:\Windows\Fonts; they use in-memory fallback + HKCU!
     if (!inOutFace || !GetHookState().IsDWriteActive() ||
         GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
+        GetHookTlsFlag(HookTlsFlag::InDWriteFactoryInit) ||
         IsCurrentProcessWpfRuntime() ||
         IsCurrentProcessGeckoBrowser() ||
+        IsCurrentProcessOfficeClickToRun() ||
         IsCurrentProcessSandboxed()) {
         return;
     }
@@ -6116,8 +6197,10 @@ static void TrySubstituteSymbolAugmentedFontFace(IDWriteFontFace*& inOutFace, co
 static void TrySubstituteSymbolAugmentedFontFace3(IDWriteFontFace3*& inOutFace3, const void* ownerObj) noexcept {
     if (!inOutFace3 || !GetHookState().IsDWriteActive() ||
         GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
+        GetHookTlsFlag(HookTlsFlag::InDWriteFactoryInit) ||
         IsCurrentProcessWpfRuntime() ||
         IsCurrentProcessGeckoBrowser() ||
+        IsCurrentProcessOfficeClickToRun() ||
         IsCurrentProcessSandboxed()) {
         return;
     }
@@ -6138,8 +6221,10 @@ static void TrySubstituteSymbolAugmentedFontFace3(IDWriteFontFace3*& inOutFace3,
 static void TrySubstituteSymbolAugmentedFontFace5(IDWriteFontFace5*& inOutFace5, const void* ownerObj) noexcept {
     if (!inOutFace5 || !GetHookState().IsDWriteActive() ||
         GetHookTlsFlag(HookTlsFlag::InFontFallbackHook) ||
+        GetHookTlsFlag(HookTlsFlag::InDWriteFactoryInit) ||
         IsCurrentProcessWpfRuntime() ||
         IsCurrentProcessGeckoBrowser() ||
+        IsCurrentProcessOfficeClickToRun() ||
         IsCurrentProcessSandboxed()) {
         return;
     }
@@ -6396,8 +6481,19 @@ static void HookFontFaceVTableIfNew(IDWriteFontFace* face) {
     }
 }
 
+struct ScopedDWriteFactoryInitGuard {
+    bool prev;
+    ScopedDWriteFactoryInitGuard() noexcept : prev(GetHookTlsFlag(HookTlsFlag::InDWriteFactoryInit)) {
+        SetHookTlsFlag(HookTlsFlag::InDWriteFactoryInit, true);
+    }
+    ~ScopedDWriteFactoryInitGuard() noexcept {
+        SetHookTlsFlag(HookTlsFlag::InDWriteFactoryInit, prev);
+    }
+};
+
 static void HookFactoryVTableOnce(IUnknown* unk) {
     if (!unk) return;
+    if (GetHookTlsFlag(HookTlsFlag::InDWriteFactoryInit)) return;
 
     IDWriteFactory* fac0 = nullptr;
     if (FAILED(unk->QueryInterface(__uuidof(IDWriteFactory), reinterpret_cast<void**>(&fac0))) || !fac0) {
@@ -6419,10 +6515,30 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
         }
     }
 
+    // CRITICAL RE-ENTRANCY & CONCURRENCY BARRIER:
+    // Claim facVtblPtr in g_seenFactoryVtables BEFORE executing any COM probes below AND hold
+    // InDWriteFactoryInit + ReentrancyGuard + FontFallbackTlsGuard across all probes so internal
+    // CreateFontW / CreateTextFormat / GetSystemFontCollection calls can NEVER recurse back into
+    // Hook_CreateFontW -> EnsureCatalogLoaded -> DWriteCreateFactory -> HookFactoryVTableOnce!
+    ScopedDWriteFactoryInitGuard factoryInitGuard;
+    ReentrancyGuard gdiReentrancyGuard;
     ScopedDWriteBatchApply batch;
 
     {
         std::lock_guard<std::mutex> lock(g_vtableHookMutex);
+        for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+            if (g_seenFactoryVtables[i].load(std::memory_order_relaxed) == facVtblPtr) {
+                fac0->Release();
+                return;
+            }
+        }
+        for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
+            if (g_seenFactoryVtables[i].load(std::memory_order_relaxed) == nullptr) {
+                g_seenFactoryVtables[i].store(facVtblPtr, std::memory_order_release);
+                break;
+            }
+        }
+
         void** vtbl = reinterpret_cast<void**>(facVtblPtr);
         // Verified against Windows 11 SDK 10.0.26100.0:
         // slot  9 = CreateFontFace
@@ -6810,26 +6926,6 @@ static void HookFactoryVTableOnce(IUnknown* unk) {
     }
 
     batch.Commit();
-
-    {
-        std::lock_guard<std::mutex> lock(g_vtableHookMutex);
-        bool exists = false;
-        for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
-            if (g_seenFactoryVtables[i].load(std::memory_order_relaxed) == facVtblPtr) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists) {
-            for (size_t i = 0; i < kMaxSeenFaceVtables; ++i) {
-                if (g_seenFactoryVtables[i].load(std::memory_order_relaxed) == nullptr) {
-                    g_seenFactoryVtables[i].store(facVtblPtr, std::memory_order_release);
-                    break;
-                }
-            }
-        }
-    }
-
     fac0->Release();
 }
 

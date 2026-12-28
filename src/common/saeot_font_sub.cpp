@@ -832,15 +832,84 @@ struct InstalledFontCatalog {
 
 std::mutex g_catalogMutex;
 InstalledFontCatalog g_catalog;
-thread_local int t_catalogBuildDepth = 0;
-thread_local int t_runtimeCompileDepth = 0;
 
-struct ScopedTlsDepth {
-    int& depth;
-    explicit ScopedTlsDepth(int& d) noexcept : depth(d) { ++depth; }
-    ~ScopedTlsDepth() noexcept { --depth; }
-    ScopedTlsDepth(const ScopedTlsDepth&) = delete;
-    ScopedTlsDepth& operator=(const ScopedTlsDepth&) = delete;
+// Dynamic Win32 TlsAlloc-backed depth counters (ZERO C++ thread_local / static PE .tls directory!
+// Dynamically loading a hook DLL with static .tls via LoadLibraryW into multi-threaded hosts such
+// as Office Click-to-Run can race with LdrpHandleTlsData on existing threads).
+// Low 16 bits = catalogBuildDepth, high 16 bits = runtimeCompileDepth.
+std::atomic<DWORD> g_fontSubTlsSlot{ TLS_OUT_OF_INDEXES };
+
+inline DWORD EnsureFontSubTlsSlot() noexcept {
+    DWORD slot = g_fontSubTlsSlot.load(std::memory_order_acquire);
+    if (slot != TLS_OUT_OF_INDEXES) return slot;
+    DWORD fresh = TlsAlloc();
+    if (fresh == TLS_OUT_OF_INDEXES) return TLS_OUT_OF_INDEXES;
+    DWORD expected = TLS_OUT_OF_INDEXES;
+    if (!g_fontSubTlsSlot.compare_exchange_strong(expected, fresh, std::memory_order_acq_rel)) {
+        TlsFree(fresh);
+        return expected;
+    }
+    return fresh;
+}
+
+inline uint32_t ReadFontSubTlsBits() noexcept {
+    DWORD slot = g_fontSubTlsSlot.load(std::memory_order_acquire);
+    if (slot == TLS_OUT_OF_INDEXES) return 0u;
+    const DWORD savedErr = GetLastError();
+    const uintptr_t raw = reinterpret_cast<uintptr_t>(TlsGetValue(slot));
+    SetLastError(savedErr);
+    return static_cast<uint32_t>(raw);
+}
+
+inline void WriteFontSubTlsBits(uint32_t bits) noexcept {
+    const DWORD savedErr = GetLastError();
+    DWORD slot = EnsureFontSubTlsSlot();
+    if (slot != TLS_OUT_OF_INDEXES) {
+        TlsSetValue(slot, reinterpret_cast<LPVOID>(static_cast<uintptr_t>(bits)));
+    }
+    SetLastError(savedErr);
+}
+
+inline int GetCatalogBuildDepth() noexcept {
+    return static_cast<int>(ReadFontSubTlsBits() & 0xFFFFu);
+}
+
+inline int GetRuntimeCompileDepth() noexcept {
+    return static_cast<int>((ReadFontSubTlsBits() >> 16) & 0xFFFFu);
+}
+
+struct ScopedCatalogBuildDepth {
+    ScopedCatalogBuildDepth() noexcept {
+        uint32_t bits = ReadFontSubTlsBits();
+        uint32_t cur = bits & 0xFFFFu;
+        if (cur < 0xFFFFu) ++cur;
+        WriteFontSubTlsBits((bits & 0xFFFF0000u) | cur);
+    }
+    ~ScopedCatalogBuildDepth() noexcept {
+        uint32_t bits = ReadFontSubTlsBits();
+        uint32_t cur = bits & 0xFFFFu;
+        if (cur > 0u) --cur;
+        WriteFontSubTlsBits((bits & 0xFFFF0000u) | cur);
+    }
+    ScopedCatalogBuildDepth(const ScopedCatalogBuildDepth&) = delete;
+    ScopedCatalogBuildDepth& operator=(const ScopedCatalogBuildDepth&) = delete;
+};
+
+struct ScopedRuntimeCompileDepth {
+    ScopedRuntimeCompileDepth() noexcept {
+        uint32_t bits = ReadFontSubTlsBits();
+        uint32_t cur = (bits >> 16) & 0xFFFFu;
+        if (cur < 0xFFFFu) ++cur;
+        WriteFontSubTlsBits((bits & 0x0000FFFFu) | (cur << 16));
+    }
+    ~ScopedRuntimeCompileDepth() noexcept {
+        uint32_t bits = ReadFontSubTlsBits();
+        uint32_t cur = (bits >> 16) & 0xFFFFu;
+        if (cur > 0u) --cur;
+        WriteFontSubTlsBits((bits & 0x0000FFFFu) | (cur << 16));
+    }
+    ScopedRuntimeCompileDepth(const ScopedRuntimeCompileDepth&) = delete;
+    ScopedRuntimeCompileDepth& operator=(const ScopedRuntimeCompileDepth&) = delete;
 };
 
 bool IsInternalOrHiddenFontName(const std::wstring& name) {
@@ -877,10 +946,22 @@ int CALLBACK EnumFontCatalogProc(
 
 void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
     using FnDWriteCreateFactory = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
-    // Always acquire an explicit per-call module reference via LoadLibraryW so another thread
-    // can never FreeLibrary(dwrite.dll) out from under us mid-enumeration!
-    HMODULE hDw = LoadLibraryW(L"dwrite.dll");
-    if (!hDw) return;
+    // Prefer pinning an ALREADY-loaded dwrite.dll via GetModuleHandleExW so we NEVER forcibly
+    // LoadLibraryW/FreeLibrary("dwrite.dll") inside a hooked host process (e.g. Office Click-to-Run)
+    // before the host itself delay-loads DirectWrite (which caused premature relocation/double-load).
+    // Standalone saeot tools (tray/CLI/service/tests where saeot_hook*.dll is not loaded) may load
+    // dwrite.dll on demand for complete bilingual font catalog metadata.
+    HMODULE hDw = nullptr;
+    if (!GetModuleHandleExW(0, L"dwrite.dll", &hDw) || !hDw) {
+        const bool insideHookedHost =
+            GetModuleHandleW(L"saeot_hook64.dll") != nullptr ||
+            GetModuleHandleW(L"saeot_hook32.dll") != nullptr;
+        if (insideHookedHost) {
+            return;
+        }
+        hDw = LoadLibraryW(L"dwrite.dll");
+        if (!hDw) return;
+    }
 
     auto pCreate = reinterpret_cast<FnDWriteCreateFactory>(GetProcAddress(hDw, "DWriteCreateFactory"));
     if (pCreate) {
@@ -1074,14 +1155,14 @@ void AugmentCatalogWithDirectWriteLocalizedNames(InstalledFontCatalog& cat) {
 // reentrancy guard so GDI/DirectWrite hooks triggered by EnumFontFamiliesExW or DWriteCreateFactory
 // can NEVER re-enter or self-deadlock g_catalogMutex!
 void EnsureCatalogLoaded(bool forceRefresh) {
-    if (t_catalogBuildDepth > 0) return;
+    if (GetCatalogBuildDepth() > 0) return;
 
     if (!forceRefresh) {
         std::lock_guard<std::mutex> lock(g_catalogMutex);
         if (g_catalog.loaded) return;
     }
 
-    ScopedTlsDepth buildGuard(t_catalogBuildDepth);
+    ScopedCatalogBuildDepth buildGuard;
     InstalledFontCatalog fresh;
     HDC hdc = CreateCompatibleDC(nullptr);
     if (hdc) {
@@ -2936,7 +3017,7 @@ std::shared_ptr<const CompiledRuntimeFontSub> GetOrReloadCompiledRuntime(LONG cu
     // Reentrancy guard: while compiling font substitution settings (which queries GDI/DirectWrite
     // installed font catalogs and OS WindowMetrics), any hook re-entry on this thread MUST bail out
     // immediately without re-entering CompileSettings or locking g_runtimeMutex recursively!
-    if (t_runtimeCompileDepth > 0 || t_catalogBuildDepth > 0) {
+    if (GetRuntimeCompileDepth() > 0 || GetCatalogBuildDepth() > 0) {
         return nullptr;
     }
 
@@ -2951,7 +3032,7 @@ std::shared_ptr<const CompiledRuntimeFontSub> GetOrReloadCompiledRuntime(LONG cu
     }
 
     // Perform disk I/O + GDI/DirectWrite catalog & WindowMetrics compilation COMPLETELY OUTSIDE g_runtimeMutex!
-    ScopedTlsDepth compileGuard(t_runtimeCompileDepth);
+    ScopedRuntimeCompileDepth compileGuard;
     FontSubstitutionSettings loaded;
     bool useOverride = false;
     {
@@ -3731,7 +3812,7 @@ SaeotFontGenericStyle ClassifyFontGenericStyle(const std::wstring& fontName, uin
     uint8_t pf = gdiPitchAndFamily;
     bool hasInstalledMonoInfo = false;
     bool installedIsMono = false;
-    if (t_catalogBuildDepth == 0) {
+    if (GetCatalogBuildDepth() == 0) {
         std::lock_guard<std::mutex> lock(g_catalogMutex);
         if (g_catalog.loaded) {
             auto mit = g_catalog.lowerToIsMonospace.find(low);
@@ -4282,7 +4363,7 @@ void SetRuntimeFontSubstitutionOverride(const FontSubstitutionSettings* settings
     if (settings) {
         std::shared_ptr<const CompiledRuntimeFontSub> compiled;
         {
-            ScopedTlsDepth compileGuard(t_runtimeCompileDepth);
+            ScopedRuntimeCompileDepth compileGuard;
             compiled = CompileSettings(*settings);
         }
         std::lock_guard<std::mutex> lock(g_runtimeMutex);
@@ -4303,7 +4384,7 @@ void SetRuntimeFontSubstitutionOverride(const FontSubstitutionSettings* settings
 
 void InvalidateRuntimeFontSubstitutionCache() noexcept {
     try {
-        if (t_runtimeCompileDepth > 0) return;
+        if (GetRuntimeCompileDepth() > 0) return;
         std::lock_guard<std::mutex> lock(g_runtimeMutex);
         if (!g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
             g_runtimeCompiled.reset();
@@ -4314,7 +4395,7 @@ void InvalidateRuntimeFontSubstitutionCache() noexcept {
 
 bool HasActiveRuntimeFontSubstitution(LONG currentGeneration) noexcept {
     try {
-        if (t_runtimeCompileDepth > 0 || t_catalogBuildDepth > 0) return false;
+        if (GetRuntimeCompileDepth() > 0 || GetCatalogBuildDepth() > 0) return false;
         if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
         if (g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
             return g_runtimeHasEffective.load(std::memory_order_acquire);
@@ -4331,7 +4412,7 @@ bool HasActiveRuntimeFontSubstitution(LONG currentGeneration) noexcept {
 
 bool HasActiveRuntimeWinUiFontSubstitution(LONG currentGeneration) noexcept {
     try {
-        if (t_runtimeCompileDepth > 0 || t_catalogBuildDepth > 0) return false;
+        if (GetRuntimeCompileDepth() > 0 || GetCatalogBuildDepth() > 0) return false;
         if (IsFontSubstitutionBypassedForCurrentProcess()) return false;
         if (g_runtimeHasTestOverride.load(std::memory_order_acquire)) {
             return g_runtimeHasEffective.load(std::memory_order_acquire);

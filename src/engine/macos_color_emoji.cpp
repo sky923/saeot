@@ -1235,10 +1235,19 @@ struct EmojiShaperContext {
     }
 };
 
+INIT_ONCE g_emojiShaperOnce = INIT_ONCE_STATIC_INIT;
+EmojiShaperContext* g_emojiShaperCtx = nullptr;
+
+BOOL CALLBACK InitEmojiShaperOnce(PINIT_ONCE, PVOID, PVOID*) {
+    g_emojiShaperCtx = new EmojiShaperContext();
+    return TRUE;
+}
+
 EmojiShaperContext& GetEmojiShaperContext() {
-    // Intentionally leak-on-exit heap singleton so GDI/Uniscribe cleanup never runs under DllMain loader lock.
-    static EmojiShaperContext* s_ctx = new EmojiShaperContext();
-    return *s_ctx;
+    // Intentionally leak-on-exit heap singleton initialized via Win32 InitOnceExecuteOnce
+    // (ZERO C++ magic static / _Init_thread_epoch / PE .tls!).
+    InitOnceExecuteOnce(&g_emojiShaperOnce, InitEmojiShaperOnce, nullptr, nullptr);
+    return *g_emojiShaperCtx;
 }
 
 } // namespace
@@ -1500,16 +1509,22 @@ bool DecodePngBytesToPBGRA(
 {
     if (!pngData || pngSize < 8) return false;
 
-    // Dynamically load windowscodecs.dll so injected hook DLLs keep zero extra static imports!
+    // Dynamically load windowscodecs.dll so injected hook DLLs keep zero extra static imports
+    // and use atomic one-time init (ZERO C++ magic static / _Init_thread_epoch / PE .tls!).
     using FnWICCreateImagingFactory = HRESULT(WINAPI*)(UINT, IWICImagingFactory**);
-    static HMODULE s_hWic = LoadLibraryW(L"windowscodecs.dll");
-    static auto s_pCreateFactory = s_hWic
-        ? reinterpret_cast<FnWICCreateImagingFactory>(GetProcAddress(s_hWic, "WICCreateImagingFactory_Proxy"))
-        : nullptr;
-    if (!s_pCreateFactory) return false;
+    static std::atomic<void*> s_pCreateFactoryAtomic{ nullptr };
+    static std::atomic<bool>  s_wicResolved{ false };
+    if (!s_wicResolved.load(std::memory_order_acquire)) {
+        HMODULE hWic = LoadLibraryW(L"windowscodecs.dll");
+        void* fn = hWic ? reinterpret_cast<void*>(GetProcAddress(hWic, "WICCreateImagingFactory_Proxy")) : nullptr;
+        s_pCreateFactoryAtomic.store(fn, std::memory_order_relaxed);
+        s_wicResolved.store(true, std::memory_order_release);
+    }
+    auto pCreateFactory = reinterpret_cast<FnWICCreateImagingFactory>(s_pCreateFactoryAtomic.load(std::memory_order_relaxed));
+    if (!pCreateFactory) return false;
 
     IWICImagingFactory* factory = nullptr;
-    HRESULT hr = s_pCreateFactory(WINCODEC_SDK_VERSION, &factory);
+    HRESULT hr = pCreateFactory(WINCODEC_SDK_VERSION, &factory);
     if (FAILED(hr) || !factory) return false;
 
     bool ok = false;

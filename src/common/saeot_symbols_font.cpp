@@ -2339,8 +2339,11 @@ SaeotSymbolCategory ClassifySaeotSymbol(uint32_t cp) noexcept {
     }
 }
 
-const std::vector<uint32_t>& GetAllSaeotSymbolCodepoints() {
-    static const std::vector<uint32_t> kAll = {
+static INIT_ONCE g_allSymCpsOnce = INIT_ONCE_STATIC_INIT;
+static std::vector<uint32_t>* g_allSymCpsPtr = nullptr;
+
+static BOOL CALLBACK InitAllSymCpsOnce(PINIT_ONCE, PVOID, PVOID*) {
+    g_allSymCpsPtr = new std::vector<uint32_t>{
         // Apple Logo (5)
         0xF8FFu, 0xF302u, 0xF179u, 0xE711u, 0xF0035u,
 
@@ -2369,7 +2372,12 @@ const std::vector<uint32_t>& GetAllSaeotSymbolCodepoints() {
         // Linux Penguin / Tux (4)
         0xF17Cu, 0xF31Au, 0xE712u, 0xF033Du,
     };
-    return kAll;
+    return TRUE;
+}
+
+const std::vector<uint32_t>& GetAllSaeotSymbolCodepoints() {
+    InitOnceExecuteOnce(&g_allSymCpsOnce, InitAllSymCpsOnce, nullptr, nullptr);
+    return *g_allSymCpsPtr;
 }
 
 std::vector<uint8_t> BuildSaeotSymbolsTtfBuffer() {
@@ -2690,30 +2698,36 @@ struct SymbolGlyphGroup {
     std::vector<uint32_t> codepoints;
 };
 
-static const std::vector<SymbolGlyphGroup>& GetSaeotSymbolGlyphGroups() {
-    static const std::vector<SymbolGlyphGroup> kGroups = []() {
-        std::vector<SymbolGlyphGroup> groups;
-        groups.push_back({ BuildAppleLogoGlyph(), { 0xF8FFu, 0xF302u, 0xF179u, 0xE711u, 0xF0035u } });
-        groups.push_back({ BuildLinuxTuxGlyph(),  { 0xF17Cu, 0xF31Au, 0xE712u, 0xF033Du } });
+static INIT_ONCE g_symGlyphGroupsOnce = INIT_ONCE_STATIC_INIT;
+static std::vector<SymbolGlyphGroup>* g_symGlyphGroupsPtr = nullptr;
 
-        std::set<uint32_t> covered = {
-            0xF8FFu, 0xF302u, 0xF179u, 0xE711u, 0xF0035u,
-            0xF17Cu, 0xF31Au, 0xE712u, 0xF033Du
-        };
-        for (uint32_t cp : GetAllSaeotSymbolCodepoints()) {
-            if (covered.count(cp)) continue;
-            SaeotSymbolCategory cat = ClassifySaeotSymbol(cp);
-            if (cat == SaeotSymbolCategory::AppleKeyboard) {
-                groups.push_back({ BuildAppleKeyboardGlyph(cp), { cp } });
-                covered.insert(cp);
-            } else if (cat == SaeotSymbolCategory::NintendoButton) {
-                groups.push_back({ BuildNintendoGlyph(cp), { cp } });
-                covered.insert(cp);
-            }
+static BOOL CALLBACK InitSymGlyphGroupsOnce(PINIT_ONCE, PVOID, PVOID*) {
+    auto* groups = new std::vector<SymbolGlyphGroup>();
+    groups->push_back({ BuildAppleLogoGlyph(), { 0xF8FFu, 0xF302u, 0xF179u, 0xE711u, 0xF0035u } });
+    groups->push_back({ BuildLinuxTuxGlyph(),  { 0xF17Cu, 0xF31Au, 0xE712u, 0xF033Du } });
+
+    std::set<uint32_t> covered = {
+        0xF8FFu, 0xF302u, 0xF179u, 0xE711u, 0xF0035u,
+        0xF17Cu, 0xF31Au, 0xE712u, 0xF033Du
+    };
+    for (uint32_t cp : GetAllSaeotSymbolCodepoints()) {
+        if (covered.count(cp)) continue;
+        SaeotSymbolCategory cat = ClassifySaeotSymbol(cp);
+        if (cat == SaeotSymbolCategory::AppleKeyboard) {
+            groups->push_back({ BuildAppleKeyboardGlyph(cp), { cp } });
+            covered.insert(cp);
+        } else if (cat == SaeotSymbolCategory::NintendoButton) {
+            groups->push_back({ BuildNintendoGlyph(cp), { cp } });
+            covered.insert(cp);
         }
-        return groups;
-    }();
-    return kGroups;
+    }
+    g_symGlyphGroupsPtr = groups;
+    return TRUE;
+}
+
+static const std::vector<SymbolGlyphGroup>& GetSaeotSymbolGlyphGroups() {
+    InitOnceExecuteOnce(&g_symGlyphGroupsOnce, InitSymGlyphGroupsOnce, nullptr, nullptr);
+    return *g_symGlyphGroupsPtr;
 }
 
 static BuiltGlyph ScaleBuiltGlyph(const BuiltGlyph& src, float scale) {
@@ -4883,8 +4897,17 @@ static bool TryWriteSymbolsFontAt(const std::wstring& path, const std::vector<ui
     return true;
 }
 
+static INIT_ONCE g_symTtfBufOnce = INIT_ONCE_STATIC_INIT;
+static std::vector<uint8_t>* g_symTtfBufPtr = nullptr;
+
+static BOOL CALLBACK InitSymTtfBufOnce(PINIT_ONCE, PVOID, PVOID*) {
+    g_symTtfBufPtr = new std::vector<uint8_t>(BuildSaeotSymbolsTtfBuffer());
+    return TRUE;
+}
+
 std::wstring EnsureSaeotSymbolsFontFile() {
-    static const std::vector<uint8_t> kFontBytes = BuildSaeotSymbolsTtfBuffer();
+    InitOnceExecuteOnce(&g_symTtfBufOnce, InitSymTtfBufOnce, nullptr, nullptr);
+    const std::vector<uint8_t>& kFontBytes = *g_symTtfBufPtr;
     if (kFontBytes.size() < 256) return {};
 
     // Try system-wide %ProgramData%\saeot\fonts first (accessible to all users + LPAC/AppContainer)
@@ -5197,10 +5220,10 @@ bool SyncGeckoWebfontSymbolRulesForProfileDir(const std::wstring& profileDir, bo
         return false;
     }
 
-    static const std::string kCssBegin = "/* >>> SAEOT-SYMBOLS-BEGIN";
-    static const std::string kCssEnd   = "/* <<< SAEOT-SYMBOLS-END <<< */";
-    static const std::string kJsBegin  = "// >>> SAEOT-SYMBOLS-BEGIN";
-    static const std::string kJsEnd    = "// <<< SAEOT-SYMBOLS-END <<<";
+    const std::string kCssBegin = "/* >>> SAEOT-SYMBOLS-BEGIN";
+    const std::string kCssEnd   = "/* <<< SAEOT-SYMBOLS-END <<< */";
+    const std::string kJsBegin  = "// >>> SAEOT-SYMBOLS-BEGIN";
+    const std::string kJsEnd    = "// <<< SAEOT-SYMBOLS-END <<<";
 
     const std::wstring chromeDir = profileDir + L"\\chrome";
     const std::wstring cssPath   = chromeDir + L"\\userContent.css";

@@ -195,11 +195,12 @@ bool TryAppendLineWithRotation(
 }
 
 std::wstring GetUserFallbackLogsDir() {
-    PWSTR localPath = nullptr;
+    // Use SHGetFolderPathW instead of SHGetKnownFolderPath + CoTaskMemFree so saeot_hook*.dll
+    // has ZERO static import dependency on ole32.dll (avoids pulling COM into minimal/C2R targets).
     std::wstring base;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &localPath)) && localPath) {
-        base = localPath;
-        CoTaskMemFree(localPath);
+    wchar_t pathBuf[MAX_PATH]{};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, pathBuf)) && pathBuf[0] != L'\0') {
+        base = pathBuf;
     } else {
         wchar_t envBuf[MAX_PATH]{};
         DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", envBuf, MAX_PATH);

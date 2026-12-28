@@ -99,7 +99,7 @@ static void WaitForLoaderLockDrain() noexcept {
 static void QueueDeferredLazyHookWorker() noexcept;
 
 static bool AnyLazyFontModuleNeedsHook() noexcept {
-    const bool allowD2D = !IsCurrentProcessSafeFontOnlyUi();
+    const bool allowD2D = !IsCurrentProcessSafeFontOnlyUi() && !IsCurrentProcessOfficeClickToRun();
     return
         (!IsDirectWriteHookInstalled()     && GetModuleHandleW(L"dwrite.dll")     != nullptr) ||
         (!IsDirectWriteCoreHookInstalled() && GetModuleHandleW(L"DWriteCore.dll") != nullptr) ||
@@ -151,7 +151,8 @@ static void TryInstallLazyModuleHooks(bool nonBlocking) {
         InstallDirectWriteHooks();
         queuedAny = true;
     }
-    if (!IsCurrentProcessSafeFontOnlyUi() && !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
+    if (!IsCurrentProcessSafeFontOnlyUi() && !IsCurrentProcessOfficeClickToRun() &&
+        !IsDirect2DHookInstalled() && GetModuleHandleW(L"d2d1.dll")) {
         RetainHookedModuleRef(L"d2d1.dll");
         InstallDirect2DHooks();
         queuedAny = true;
@@ -299,6 +300,20 @@ static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam)
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == targetPid) {
+        if (IsCurrentProcessOfficeClickToRun()) {
+            // In Office Click-to-Run, never broadcast WM_SETTINGCHANGE/WM_FONTCHANGE to hidden
+            // or splash/border-effect windows during workbook startup; gently invalidate only
+            // real visible non-splash windows so cells/UI repaint with FreeType cleanly.
+            if (!IsWindowVisible(hwnd)) return TRUE;
+            wchar_t cls[64]{};
+            if (GetClassNameW(hwnd, cls, _countof(cls)) > 0 &&
+                (_wcsicmp(cls, L"MsoSplash") == 0 ||
+                 _wcsicmp(cls, L"MSO_BORDEREFFECT_WINDOW_CLASS") == 0)) {
+                return TRUE;
+            }
+            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+            return TRUE;
+        }
         PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
         PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE, 0);
         PostMessageW(hwnd, WM_FONTCHANGE, 0, 0);
@@ -314,6 +329,7 @@ static void RefreshCurrentProcessFontCachesIfNeeded() {
     // notify this process's own top-level & hidden message-only windows (e.g., Chromium's
     // gfx::SingletonHwnd & Qt's QWindowsContext) so stale pre-hook glyph caches flush immediately!
     const DWORD selfPid = GetCurrentProcessId();
+    const bool isOfficeC2r = IsCurrentProcessOfficeClickToRun();
     if (IsConsoleHostProcessName(GetCurrentProcessNameLower())) {
         // ConsoleWindowClass spoofs GetWindowThreadProcessId() to cmd.exe/pwsh.exe;
         // enumerate our own threads' windows so existing conhost windows repaint immediately!
@@ -330,14 +346,16 @@ static void RefreshCurrentProcessFontCachesIfNeeded() {
     } else {
         EnumWindows(NotifyOwnProcessWindowFontRefresh, static_cast<LPARAM>(selfPid));
     }
-    HWND msgWnd = nullptr;
-    while ((msgWnd = FindWindowExW(HWND_MESSAGE, msgWnd, nullptr, nullptr)) != nullptr) {
-        DWORD pid = 0;
-        GetWindowThreadProcessId(msgWnd, &pid);
-        if (pid == selfPid) {
-            PostMessageW(msgWnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
-            PostMessageW(msgWnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE, 0);
-            PostMessageW(msgWnd, WM_FONTCHANGE, 0, 0);
+    if (!isOfficeC2r) {
+        HWND msgWnd = nullptr;
+        while ((msgWnd = FindWindowExW(HWND_MESSAGE, msgWnd, nullptr, nullptr)) != nullptr) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(msgWnd, &pid);
+            if (pid == selfPid) {
+                PostMessageW(msgWnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
+                PostMessageW(msgWnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE, 0);
+                PostMessageW(msgWnd, WM_FONTCHANGE, 0, 0);
+            }
         }
     }
 }
@@ -466,15 +484,18 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
 
     // Batch-queue all initial hooks across GDI, DirectWrite, Direct2D, GDI+, Titlebar,
     // Child-Process Early Injection, and LoadLibraryExW, then activate in ONE single thread freeze (~1-2ms)!
+    // Note: In Office Click-to-Run (officeClickToRun), Direct2D text ALREADY routes through
+    // DirectWrite CreateGlyphRunAnalysis, so skipping Direct2D render-target hooks eliminates
+    // mid-frame MH_ApplyQueued() thread freezes across 150+ Excel threads with zero visual loss!
     RetainHookedModuleRef(L"usp10.dll");
     RetainHookedModuleRef(L"uxtheme.dll");
     RetainHookedModuleRef(L"dwrite.dll");
     RetainHookedModuleRef(L"DWriteCore.dll");
-    if (!safeFontOnly) RetainHookedModuleRef(L"d2d1.dll");
+    if (!safeFontOnly && !officeClickToRun) RetainHookedModuleRef(L"d2d1.dll");
     RetainHookedModuleRef(L"gdiplus.dll");
     bool gdiOk = InstallGdiHooks();
     bool dwOk  = InstallDirectWriteHooks();
-    bool d2dOk = safeFontOnly ? false : InstallDirect2DHooks();
+    bool d2dOk = (safeFontOnly || officeClickToRun) ? false : InstallDirect2DHooks();
     bool gpOk  = InstallGdiPlusHooks();
     bool tbOk  = (safeFontOnly || officeClickToRun) ? false : InstallTitlebarHooks();
     bool tsfOk = standaloneMode ? false : InstallTsfSubwordHook(tbOk);
@@ -759,7 +780,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             if (hThread) {
                 // Boost init thread priority so batched hook installation finishes (~2ms)
                 // BEFORE fast-starting GUI apps (e.g. P4Merge/Qt/Win32 tools) paint their first frame!
-                SetThreadPriority(hThread, THREAD_PRIORITY_HIGHEST);
+                // Keep normal priority in Office Click-to-Run so App-V startup threads are never starved.
+                if (!saeot::IsOfficeClickToRunAppProcessName(proc)) {
+                    SetThreadPriority(hThread, THREAD_PRIORITY_HIGHEST);
+                }
                 CloseHandle(hThread);
             }
             break;

@@ -723,9 +723,9 @@ public:
         int cellW = 0,
         int cellH = 0)
     {
-        static const std::vector<ConhostCompactSpan> kEmpty;
+        const std::vector<ConhostCompactSpan> emptySpans;
         return OnTextRun(dcKey, rowTop, cellW, cellH, runLogicalLeft, runLogicalRight,
-                         kEmpty, localClusters, runText, runTextLen, runDx, bkColor);
+                         emptySpans, localClusters, runText, runTextLen, runDx, bkColor);
     }
 
     // Transforms an InvertRect (native selection) or PatBlt(DSTINVERT/PATINVERT) (cursor) rect.

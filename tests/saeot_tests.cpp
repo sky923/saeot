@@ -14150,6 +14150,189 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
         CHECK(testRunnerNoUac && xamlInvariantsOk,
               "Automated test suite runs UAC-free (no requireAdministrator) and verifies vector titlebar toggle + outline shield XAML");
     }
+
+    // 5. Zero static PE .tls directory & zero static ole32.dll import in saeot_hook*.dll:
+    //    Dynamically loading a hook DLL with static .tls into multi-threaded hosts (Excel C2R)
+    //    can race with ntdll!LdrpHandleTlsData -> 0xC0000005; all hook per-thread state MUST use TlsAlloc!
+    {
+        const std::wstring hookDll = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        std::ifstream ifs(hookDll, std::ios::binary);
+        std::vector<uint8_t> peBytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        bool peParsed = false;
+        bool zeroTlsDir = false;
+        bool noOle32Import = false;
+        if (peBytes.size() > sizeof(IMAGE_DOS_HEADER)) {
+            const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(peBytes.data());
+            if (dos->e_magic == IMAGE_DOS_SIGNATURE && dos->e_lfanew > 0 &&
+                static_cast<size_t>(dos->e_lfanew) + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) < peBytes.size()) {
+                const size_t ntOff = static_cast<size_t>(dos->e_lfanew);
+                const DWORD sig = *reinterpret_cast<const DWORD*>(peBytes.data() + ntOff);
+                const auto* fh = reinterpret_cast<const IMAGE_FILE_HEADER*>(peBytes.data() + ntOff + sizeof(DWORD));
+                const size_t optOff = ntOff + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER);
+                const size_t secOff = optOff + fh->SizeOfOptionalHeader;
+                if (sig == IMAGE_NT_SIGNATURE && secOff + fh->NumberOfSections * sizeof(IMAGE_SECTION_HEADER) <= peBytes.size()) {
+                    const uint16_t magic = *reinterpret_cast<const uint16_t*>(peBytes.data() + optOff);
+                    const IMAGE_DATA_DIRECTORY* dirs = nullptr;
+                    DWORD numDirs = 0;
+                    if (magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC && optOff + sizeof(IMAGE_OPTIONAL_HEADER64) <= peBytes.size()) {
+                        const auto* oh = reinterpret_cast<const IMAGE_OPTIONAL_HEADER64*>(peBytes.data() + optOff);
+                        dirs = oh->DataDirectory;
+                        numDirs = oh->NumberOfRvaAndSizes;
+                    } else if (magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC && optOff + sizeof(IMAGE_OPTIONAL_HEADER32) <= peBytes.size()) {
+                        const auto* oh = reinterpret_cast<const IMAGE_OPTIONAL_HEADER32*>(peBytes.data() + optOff);
+                        dirs = oh->DataDirectory;
+                        numDirs = oh->NumberOfRvaAndSizes;
+                    }
+                    if (dirs && numDirs > IMAGE_DIRECTORY_ENTRY_TLS) {
+                        peParsed = true;
+                        zeroTlsDir = (dirs[IMAGE_DIRECTORY_ENTRY_TLS].VirtualAddress == 0 &&
+                                      dirs[IMAGE_DIRECTORY_ENTRY_TLS].Size == 0);
+                        auto rvaToOff = [&](DWORD rva) -> size_t {
+                            const auto* secs = reinterpret_cast<const IMAGE_SECTION_HEADER*>(peBytes.data() + secOff);
+                            for (WORD i = 0; i < fh->NumberOfSections; ++i) {
+                                const DWORD va = secs[i].VirtualAddress;
+                                const DWORD span = std::max(secs[i].Misc.VirtualSize, secs[i].SizeOfRawData);
+                                if (rva >= va && rva < va + span) {
+                                    return static_cast<size_t>(secs[i].PointerToRawData) + (rva - va);
+                                }
+                            }
+                            return 0;
+                        };
+                        noOle32Import = true;
+                        const DWORD impRva = dirs[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+                        if (impRva != 0) {
+                            size_t impOff = rvaToOff(impRva);
+                            while (impOff != 0 && impOff + sizeof(IMAGE_IMPORT_DESCRIPTOR) <= peBytes.size()) {
+                                const auto* desc = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(peBytes.data() + impOff);
+                                if (desc->Name == 0 && desc->FirstThunk == 0) break;
+                                const size_t nameOff = rvaToOff(desc->Name);
+                                if (nameOff != 0 && nameOff < peBytes.size()) {
+                                    const char* dllName = reinterpret_cast<const char*>(peBytes.data() + nameOff);
+                                    if (_stricmp(dllName, "ole32.dll") == 0) {
+                                        noOle32Import = false;
+                                    }
+                                }
+                                impOff += sizeof(IMAGE_IMPORT_DESCRIPTOR);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        CHECK(peParsed && zeroTlsDir && noOle32Import,
+              "Hook DLL has zero static PE .tls directory (TlsAlloc-only) and zero static ole32.dll import");
+    }
+
+    // 6. Click-to-Run readiness gate rejects visible MsoSplash and accepts visible main frame
+    {
+        HINSTANCE hInst = GetModuleHandleW(nullptr);
+        WNDCLASSW wcSplash{};
+        wcSplash.lpfnWndProc = DefWindowProcW;
+        wcSplash.hInstance = hInst;
+        wcSplash.lpszClassName = L"MsoSplash";
+        ATOM aSplash = RegisterClassW(&wcSplash);
+
+        WNDCLASSW wcFrame{};
+        wcFrame.lpfnWndProc = DefWindowProcW;
+        wcFrame.hInstance = hInst;
+        wcFrame.lpszClassName = L"SaeotTestC2RFrame";
+        ATOM aFrame = RegisterClassW(&wcFrame);
+
+        HWND hSplash = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"MsoSplash", L"Opening",
+            WS_POPUP | WS_VISIBLE, -2000, -2000, 320, 180, nullptr, nullptr, hInst, nullptr);
+        HWND hFrame = CreateWindowExW(WS_EX_NOACTIVATE, L"SaeotTestC2RFrame", L"Workbook",
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE, -2000, -2000, 400, 300, nullptr, nullptr, hInst, nullptr);
+
+        const bool blockedDuringSplash = !IsProcessReadyForClickToRunInjection(GetCurrentProcessId());
+        if (hSplash) ShowWindow(hSplash, SW_HIDE);
+        const bool readyAfterSplash = IsProcessReadyForClickToRunInjection(GetCurrentProcessId());
+
+        if (hSplash) DestroyWindow(hSplash);
+        if (hFrame)  DestroyWindow(hFrame);
+        if (aSplash) UnregisterClassW(L"MsoSplash", hInst);
+        if (aFrame)  UnregisterClassW(L"SaeotTestC2RFrame", hInst);
+
+        CHECK(blockedDuringSplash && readyAfterSplash,
+              "IsProcessReadyForClickToRunInjection defers while MsoSplash is visible and unlocks once main frame is shown");
+    }
+
+    // 7. DirectWrite factory probe + Font Substitution reentrancy stress check (no stack overflow / recursion)
+    {
+        const std::wstring hookDll = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(hookDll.c_str());
+        using FnHookInit = BOOL(WINAPI*)(BOOL);
+        using FnHookShut = void(WINAPI*)();
+        using FnSetActive = void(WINAPI*)(BOOL);
+        using FnBroken = BOOL(WINAPI*)();
+        using FnLoadFsub = BOOL(WINAPI*)(LPCWSTR);
+        using FnClearFsub = void(WINAPI*)();
+        using FnReloadFsub = void(WINAPI*)();
+        auto pInit   = hHook ? reinterpret_cast<FnHookInit>(GetProcAddress(hHook, "SaeotHookInit")) : nullptr;
+        auto pShut   = hHook ? reinterpret_cast<FnHookShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
+        auto pActive = hHook ? reinterpret_cast<FnSetActive>(GetProcAddress(hHook, "SaeotSetStandaloneActive")) : nullptr;
+        auto pBroken = hHook ? reinterpret_cast<FnBroken>(GetProcAddress(hHook, "SaeotIsCircuitBroken")) : nullptr;
+        auto pLoadFs = hHook ? reinterpret_cast<FnLoadFsub>(GetProcAddress(hHook, "SaeotTestLoadFontSubFile")) : nullptr;
+        auto pClrFs  = hHook ? reinterpret_cast<FnClearFsub>(GetProcAddress(hHook, "SaeotTestClearFontSubOverride")) : nullptr;
+        auto pRelFs  = hHook ? reinterpret_cast<FnReloadFsub>(GetProcAddress(hHook, "SaeotReloadFontSubstitution")) : nullptr;
+
+        bool dwriteStressOk = false;
+        wchar_t tmpDir[MAX_PATH]{};
+        std::wstring tmpFsubIni;
+        if (GetTempPathW(MAX_PATH, tmpDir) > 0) {
+            tmpFsubIni = std::wstring(tmpDir) + L"saeot_test21_fsub.ini";
+            FontSubstitutionSettings fsub{};
+            fsub.enabled = true;
+            fsub.commonStyleEnabled = true;
+            fsub.sansSerifFont = L"Segoe UI";
+            SaveFontSubstitutionSettings(fsub, &tmpFsubIni);
+        }
+
+        if (pInit && pShut && pActive && pBroken && pLoadFs && pClrFs && pRelFs && !tmpFsubIni.empty() && pInit(TRUE)) {
+            pActive(TRUE);
+            pLoadFs(tmpFsubIni.c_str());
+            pRelFs();
+
+            IDWriteFactory* facShared = nullptr;
+            IDWriteFactory* facIso = nullptr;
+            HRESULT hr1 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&facShared));
+            HRESULT hr2 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&facIso));
+            IDWriteTextFormat* tf = nullptr;
+            HRESULT hr3 = (SUCCEEDED(hr1) && facShared)
+                ? facShared->CreateTextFormat(L"Arial", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                      DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &tf)
+                : E_FAIL;
+            HFONT hf = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                DEFAULT_PITCH | FF_DONTCARE, L"Arial");
+            if (hf) DeleteObject(hf);
+            if (tf) tf->Release();
+            if (facIso) facIso->Release();
+            if (facShared) facShared->Release();
+
+            dwriteStressOk = SUCCEEDED(hr1) && SUCCEEDED(hr2) && SUCCEEDED(hr3) && (hf != nullptr) && (pBroken() == FALSE);
+            pClrFs();
+            pActive(FALSE);
+            pShut();
+        }
+        if (!tmpFsubIni.empty()) DeleteFileW(tmpFsubIni.c_str());
+        if (hHook) FreeLibrary(hHook);
+        CHECK(dwriteStressOk,
+              "Hooked DWriteCreateFactory(SHARED+ISOLATED) under active font substitution executes with zero recursion or fault");
+    }
 }
 
 int main(int argc, char** argv) {

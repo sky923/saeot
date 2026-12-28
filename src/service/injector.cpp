@@ -385,7 +385,7 @@ void TryInjectSinglePid(
         }
     }
     if (!alreadyQueuedRemoteLoad && isClickToRunTarget && !IsProcessReadyForClickToRunInjection(pid)) {
-        markDeferred(/*maxDeferCount=*/24);
+        markDeferred(/*maxDeferCount=*/60);
         return;
     }
 
