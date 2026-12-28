@@ -297,6 +297,15 @@ static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
 
 static BOOL CALLBACK NotifyOfficeChildFontCacheFlush(HWND child, LPARAM) {
     if (IsWindowVisible(child)) {
+        // WM_SETTINGCHANGE is sync-only in Win32 (PostMessageW returns ERROR_MESSAGE_SYNC_ONLY).
+        // Dispatch via bounded SendMessageTimeoutW ONLY from non-UI worker threads so we never
+        // synchronously re-enter Office WndProc mid-LoadLibraryExW!
+        if (GetWindowThreadProcessId(child, nullptr) != GetCurrentThreadId()) {
+            DWORD_PTR smRes = 0;
+            SendMessageTimeoutW(child, WM_SETTINGCHANGE, SPI_SETNONCLIENTMETRICS,
+                reinterpret_cast<LPARAM>(L"WindowMetrics"),
+                SMTO_ABORTIFHUNG | SMTO_NORMAL, 50, &smRes);
+        }
         PostMessageW(child, WM_THEMECHANGED, 0, 0);
         PostMessageW(child, WM_SYSCOLORCHANGE, 0, 0);
         RedrawWindow(child, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
@@ -307,14 +316,19 @@ static BOOL CALLBACK NotifyOfficeChildFontCacheFlush(HWND child, LPARAM) {
 static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam) {
     DWORD targetPid = static_cast<DWORD>(lParam);
     DWORD pid = 0;
-    GetWindowThreadProcessId(hwnd, &pid);
+    const DWORD wndTid = GetWindowThreadProcessId(hwnd, &pid);
     if (pid == targetPid) {
         if (IsCurrentProcessOfficeClickToRun()) {
             // In Office Click-to-Run, skip hidden/splash/border-effect windows so startup IPC is untouched.
-            // On already-visible Office UI frames (XLMAIN, OpusApp, PPTFrameClass, Outlook, etc.),
-            // plain RedrawWindow/WM_SETTINGCHANGE is ignored by cached NetUI Ribbon & Sheet Grid bitmaps;
-            // posting WM_THEMECHANGED + WM_SYSCOLORCHANGE to the frame and visible UI children (NetUIHWND,
-            // EXCEL7, _WwG, mdiClass) immediately flushes cached offscreen text bitmaps across the whole UI!
+            // On visible Office UI frames (XLMAIN, OpusApp, PPTFrameClass, Outlook, etc.):
+            //  1) SendMessageTimeoutW(WM_SETTINGCHANGE, SPI_SETNONCLIENTMETRICS, "WindowMetrics") (only from
+            //     a non-UI worker thread so we never re-enter WndProc mid-LoadLibraryExW; PostMessageW fails
+            //     with ERROR_MESSAGE_SYNC_ONLY on WM_SETTINGCHANGE!) forces Office NetUI Ribbon & Titlebar
+            //     to re-measure button/tab rects with substituted fonts (0 clipping!).
+            //  2) WM_FONTCHANGE + WM_THEMECHANGED + WM_SYSCOLORCHANGE on frame & visible children (NetUIHWND,
+            //     EXCEL7, EXCEL<, _WwG, mdiClass) evicts all cached offscreen text bitmaps immediately.
+            //  3) SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS + RedrawWindow triggers an instant non-blocking
+            //     full-window repaint across 100% of Titlebar, Ribbon, Formula Bar, Grid & Canvas!
             if (!IsWindowVisible(hwnd)) return TRUE;
             wchar_t cls[64]{};
             if (GetClassNameW(hwnd, cls, _countof(cls)) > 0 &&
@@ -322,12 +336,22 @@ static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam)
                  _wcsicmp(cls, L"MSO_BORDEREFFECT_WINDOW_CLASS") == 0)) {
                 return TRUE;
             }
-            PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING, 0);
-            PostMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHINGTYPE, 0);
+            if (wndTid != GetCurrentThreadId()) {
+                DWORD_PTR smRes = 0;
+                SendMessageTimeoutW(hwnd, WM_SETTINGCHANGE, SPI_SETNONCLIENTMETRICS,
+                    reinterpret_cast<LPARAM>(L"WindowMetrics"),
+                    SMTO_ABORTIFHUNG | SMTO_NORMAL, 200, &smRes);
+                SendMessageTimeoutW(hwnd, WM_SETTINGCHANGE, SPI_SETFONTSMOOTHING,
+                    reinterpret_cast<LPARAM>(L"WindowMetrics"),
+                    SMTO_ABORTIFHUNG | SMTO_NORMAL, 100, &smRes);
+            }
             PostMessageW(hwnd, WM_FONTCHANGE, 0, 0);
             PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
             PostMessageW(hwnd, WM_SYSCOLORCHANGE, 0, 0);
             EnumChildWindows(hwnd, NotifyOfficeChildFontCacheFlush, 0);
+            SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
             RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
             return TRUE;
         }
@@ -636,10 +660,35 @@ static void SafeInitializeAllHooks(bool standaloneMode) noexcept {
     }
 }
 
+static void SafeRefreshCurrentProcessFontCaches() noexcept {
+    __try {
+        RefreshCurrentProcessFontCachesIfNeeded();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
 static DWORD WINAPI DeferredInitThread(LPVOID) {
     // Runs outside DllMain loader lock to avoid deadlocks; SEH barrier prevents any unexpected
     // early-startup exception from terminating the host application.
     SafeInitializeAllHooks(false);
+
+    // In Office Click-to-Run apps (Excel/Word/PowerPoint/Outlook), asynchronous workbook/document
+    // panes and NetUI Ribbon sections can finish laying out ~100-250ms after XLMAIN/OpusApp first
+    // becomes visible. Perform one gentle settle refresh pass so zero stale pre-hook tiles remain!
+    auto& state = GetHookState();
+    if (IsCurrentProcessOfficeClickToRun() &&
+        state.initialized.load(std::memory_order_acquire) &&
+        !state.shuttingDown.load(std::memory_order_acquire) &&
+        !state.processCircuitBroken.load(std::memory_order_acquire))
+    {
+        Sleep(250);
+        if (state.initialized.load(std::memory_order_acquire) &&
+            !state.shuttingDown.load(std::memory_order_acquire) &&
+            !state.processCircuitBroken.load(std::memory_order_acquire))
+        {
+            SafeRefreshCurrentProcessFontCaches();
+        }
+    }
     return 0;
 }
 

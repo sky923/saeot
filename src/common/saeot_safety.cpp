@@ -1864,8 +1864,15 @@ static bool IsOfficeMainFrameWindowClassForRefresh(const wchar_t* cls) noexcept 
 
 static BOOL CALLBACK FlushOfficeChildWindowProc(HWND child, LPARAM) {
     if (IsWindowVisible(child)) {
+        // WM_SETTINGCHANGE is synchronous-only in Win32 (PostMessageW fails with ERROR_MESSAGE_SYNC_ONLY);
+        // use bounded SendMessageTimeoutW so Office NetUI children actually re-measure text widths!
+        DWORD_PTR smRes = 0;
+        SendMessageTimeoutW(child, WM_SETTINGCHANGE, SPI_SETNONCLIENTMETRICS,
+            reinterpret_cast<LPARAM>(L"WindowMetrics"),
+            SMTO_ABORTIFHUNG | SMTO_NORMAL, 50, &smRes);
         PostMessageW(child, WM_THEMECHANGED, 0, 0);
         PostMessageW(child, WM_SYSCOLORCHANGE, 0, 0);
+        RedrawWindow(child, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
     }
     return TRUE;
 }
@@ -1874,12 +1881,15 @@ static BOOL CALLBACK InvalidateTopWindowProc(HWND hwnd, LPARAM) {
     if (IsWindowVisible(hwnd)) {
         // Office apps (Excel/Word/PowerPoint/Outlook) ignore plain WM_SETTINGCHANGE/RedrawWindow
         // on cached NetUI Ribbon & Grid offscreen bitmaps; posting WM_THEMECHANGED + WM_SYSCOLORCHANGE
-        // forces an immediate full-window repaint on live toggle / preset / font-sub changes!
+        // + SWP_FRAMECHANGED forces an immediate full-window relayout & repaint on live toggle / preset changes!
         wchar_t cls[64]{};
         if (GetClassNameW(hwnd, cls, _countof(cls)) > 0 && IsOfficeMainFrameWindowClassForRefresh(cls)) {
             PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
             PostMessageW(hwnd, WM_SYSCOLORCHANGE, 0, 0);
             EnumChildWindows(hwnd, FlushOfficeChildWindowProc, 0);
+            SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
             RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
             return TRUE;
         }

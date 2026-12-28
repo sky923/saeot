@@ -14334,12 +14334,14 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
               "Hooked DWriteCreateFactory(SHARED+ISOLATED) under active font substitution executes with zero recursion or fault");
     }
 
-    // 8. Verify Office Click-to-Run post-attach & live-toggle full cache refresh (WM_THEMECHANGED + WM_SYSCOLORCHANGE)
+    // 8. Verify Office Click-to-Run post-attach & live-toggle full cache refresh & relayout
+    //    (WM_SETTINGCHANGE[SPI_SETNONCLIENTMETRICS] + WM_THEMECHANGED + WM_SYSCOLORCHANGE)
     {
         HINSTANCE hInst = GetModuleHandleW(nullptr);
         struct RefreshTrack {
             int themeCount = 0;
             int sysColCount = 0;
+            int childNcmCount = 0;
             int childThemeCount = 0;
             int childSysColCount = 0;
         } track{};
@@ -14355,6 +14357,7 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
         auto childProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
             auto* t = reinterpret_cast<RefreshTrack*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
             if (t) {
+                if (msg == WM_SETTINGCHANGE && wp == SPI_SETNONCLIENTMETRICS) ++t->childNcmCount;
                 if (msg == WM_THEMECHANGED)   ++t->childThemeCount;
                 if (msg == WM_SYSCOLORCHANGE) ++t->childSysColCount;
             }
@@ -14395,7 +14398,7 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
                 DispatchMessageW(&msg);
             }
             if (track.themeCount > 0 && track.sysColCount > 0 &&
-                track.childThemeCount > 0 && track.childSysColCount > 0) {
+                track.childNcmCount > 0 && track.childThemeCount > 0 && track.childSysColCount > 0) {
                 break;
             }
             Sleep(10);
@@ -14407,8 +14410,8 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
         if (aTop)   UnregisterClassW(L"XLMAIN", hInst);
 
         CHECK(track.themeCount > 0 && track.sysColCount > 0 &&
-              track.childThemeCount > 0 && track.childSysColCount > 0,
-              "BroadcastSystemFontRefresh dispatches WM_THEMECHANGED + WM_SYSCOLORCHANGE to Office frames & visible children");
+              track.childNcmCount > 0 && track.childThemeCount > 0 && track.childSysColCount > 0,
+              "BroadcastSystemFontRefresh dispatches WM_SETTINGCHANGE(NCM) + WM_THEMECHANGED + WM_SYSCOLORCHANGE to Office frames & visible children");
     }
 }
 
