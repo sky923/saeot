@@ -52,6 +52,9 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["chromium_boost.off"]     = L"關閉 (預設均衡)";
     m["chromium_boost.hanja"]   = L"僅漢字清晰增強";
     m["chromium_boost.all"]     = L"所有字元加粗 (全域伽瑪)";
+    m["excel_mode.exclude"]     = L"指定為 saeot 渲染例外 (安全)";
+    m["excel_mode.com_addin"]   = L"Excel COM 增益集 (實驗性，預設)";
+    m["excel_mode.v2118"]       = L"v2.11.8 方式渲染 (實驗性)";
 
     // Update channels
     m["channel.release"]        = L"正式版 (Release · 穩定)";
@@ -660,6 +663,9 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["cli.msg.theme_err"]      = L"[錯誤] 未知的介面主題 '%s' (可用值：auto | system | light | dark)\n";
     m["cli.msg.chromium_boost_ok"]  = L"[saeot] Chromium 瀏覽器增強模式已儲存並套用：%s (%s)\n";
     m["cli.msg.chromium_boost_err"] = L"[錯誤] 未知的 Chromium 增強模式 '%s' (可用值：off | hanja | all)\n";
+    m["cli.status.excel_mode"]      = L"  Excel 模式:     %s (%s)\n";
+    m["cli.msg.excel_mode_ok"]      = L"[saeot] ● 已切換 Excel 渲染方式：%s (%s)\n";
+    m["cli.msg.excel_mode_err"]     = L"[錯誤] 未知的 Excel 渲染方式 '%s' (可用值：exclude | com_addin | v2118)\n";
     m["cli.msg.channel_ok"]         = L"[saeot] 更新頻道已儲存：%s (%s)\n";
     m["cli.msg.channel_err"]        = L"[錯誤] 未知的更新頻道 '%s' (可用值：release | beta)\n";
     m["cli.msg.update_banner"]      = L"  ★ [更新 · %s 頻道] 發現新版本 %s (%s) (目前已安裝 v%s) — 執行 'saeot_cli upgrade' 即可升級\n";
@@ -863,6 +869,10 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
 
     // Explicit Option Footnotes
     m["gui.footnote.chromium_boost"]   = L"※ 重新啟動 Chromium 核心瀏覽器 (Chrome、Edge 等) 後生效。";
+    m["gui.lbl.excel_mode"]            = L"Microsoft Excel 渲染方式";
+    m["gui.footnote.excel_mode"]       = L"※ 重新啟動 Excel 後生效。若在相容性分頁手動新增 excel.exe，將優先套用例外。";
+    m["gui.excel_mode.manual_excl_active"]   = L"已在相容性分頁手動加入例外 (例外優先套用中)";
+    m["gui.excel_mode.manual_excl_inactive"] = L"已列入相容性分頁例外清單 (已停用)";
     m["gui.footnote.auto_gdi_scaling"] = L"※ 對新啟動的舊版應用程式與對話方塊立即生效 (已開啟的應用程式需重新啟動)。";
     m["gui.footnote.fontsub.rules"]    = L"※ 已掛鉤應用程式會立即或在重新啟動後生效；僅在舊版系統 FontSubstitutes 變更時才需重新開機。";
     m["gui.footnote.fontsub.winui"]    = L"※ 字型大小變更會立即生效 (部分 Shell 介面需重啟檔案總管或重新登入；支援 Firefox 分頁列/標題列縮放，Chrome 分頁列為 Chromium 固定 12px 設計)。舊版系統對話方塊字型取代 (FontSubstitutes) 需重新開機後完全生效。";

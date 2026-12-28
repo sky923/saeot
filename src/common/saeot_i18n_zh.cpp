@@ -53,6 +53,9 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["chromium_boost.off"]     = L"关闭（默认均衡）";
     m["chromium_boost.hanja"]   = L"仅汉字清晰增强";
     m["chromium_boost.all"]     = L"全部字符加粗（全局伽马）";
+    m["excel_mode.exclude"]     = L"指定为 saeot 渲染例外（安全）";
+    m["excel_mode.com_addin"]   = L"Excel COM 加载项（实验性，默认）";
+    m["excel_mode.v2118"]       = L"v2.11.8 方式渲染（实验性）";
 
     // Update channels
     m["channel.release"]        = L"正式版（Release · 稳定）";
@@ -661,6 +664,9 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["cli.msg.theme_err"]      = L"[错误] 未知的界面主题 '%s'（可用值：auto | system | light | dark）\n";
     m["cli.msg.chromium_boost_ok"]  = L"[saeot] Chromium 浏览器增强模式已保存并应用：%s（%s）\n";
     m["cli.msg.chromium_boost_err"] = L"[错误] 未知的 Chromium 增强模式 '%s'（可用值：off | hanja | all）\n";
+    m["cli.status.excel_mode"]      = L"  Excel 模式:     %s (%s)\n";
+    m["cli.msg.excel_mode_ok"]      = L"[saeot] ● 已切换 Excel 渲染方式：%s (%s)\n";
+    m["cli.msg.excel_mode_err"]     = L"[错误] 未知的 Excel 渲染方式 '%s'（可用值：exclude | com_addin | v2118）\n";
     m["cli.msg.channel_ok"]         = L"[saeot] 更新通道已保存：%s（%s）\n";
     m["cli.msg.channel_err"]        = L"[错误] 未知的更新通道 '%s'（可用值：release | beta）\n";
     m["cli.msg.update_banner"]      = L"  ★ [更新 · %s 通道] 发现新版本 %s（%s）（当前 v%s）— 运行 'saeot_cli upgrade' 即可升级\n";
@@ -864,6 +870,10 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
 
     // Explicit Option Footnotes
     m["gui.footnote.chromium_boost"]   = L"※ 重启基于 Chromium 的浏览器（Chrome、Edge 等）后生效。";
+    m["gui.lbl.excel_mode"]            = L"Microsoft Excel 渲染方式";
+    m["gui.footnote.excel_mode"]       = L"※ 重新启动 Excel 后生效。如果在兼容性标签页手动添加了 excel.exe，则优先按例外排除。";
+    m["gui.excel_mode.manual_excl_active"]   = L"已在兼容性标签页手动加入例外（例外优先生效中）";
+    m["gui.excel_mode.manual_excl_inactive"] = L"已列入兼容性标签页例外列表（已禁用）";
     m["gui.footnote.auto_gdi_scaling"] = L"※ 对新启动的旧版应用与对话框立即生效（已打开的应用需重启）。";
     m["gui.footnote.fontsub.rules"]    = L"※ 已挂钩应用会立即或在重启应用后生效；仅当旧版系统 FontSubstitutes 发生变更时才需要重启电脑。";
     m["gui.footnote.fontsub.winui"]    = L"※ 字号修改立即生效（部分 Shell 界面需重启资源管理器或重新登录；支持 Firefox 标签栏/标题栏缩放，Chrome 标签栏为 Chromium 固定 12px 策略）。旧版系统对话框字体替换（FontSubstitutes）需重启系统后完全生效。";

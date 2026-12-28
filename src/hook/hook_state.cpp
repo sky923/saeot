@@ -262,6 +262,10 @@ void HookRuntimeState::SyncEngineConfig() noexcept {
                                 break;
                             }
                         }
+                        if (!nowExcluded && IsExcelProcessName(selfName) &&
+                            ctrl->excelRenderMode == static_cast<LONG>(kExcelRenderExclude)) {
+                            nowExcluded = true;
+                        }
                         userExcludedLive.store(nowExcluded, std::memory_order_release);
                     }
                 }

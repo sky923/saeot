@@ -462,6 +462,22 @@
                                                        Foreground="{ThemeResource SaeotMutedText}" />
                                         </StackPanel>
                                     </Grid>
+                                    <StackPanel x:Name="FieldExcelRenderMode" Spacing="5" Margin="0,2,0,0">
+                                        <TextBlock x:Name="LblExcelRenderMode" Text="Microsoft Excel 렌더링 방식" FontSize="12.5" TextWrapping="Wrap" />
+                                        <local:WrapPanel HorizontalSpacing="10" VerticalSpacing="6">
+                                            <ComboBox x:Name="ComboExcelRenderMode" MinWidth="280" SelectionChanged="OnExcelRenderModeChanged" />
+                                            <Border x:Name="BadgeExcelManualExcl" CornerRadius="6" Padding="9,5" BorderThickness="1"
+                                                    VerticalAlignment="Center" Visibility="Collapsed">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <FontIcon x:Name="IconExcelManualExcl" Glyph="&#xE7BA;" FontSize="12" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="LblExcelManualExcl" FontSize="11.5" FontWeight="SemiBold"
+                                                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Border>
+                                        </local:WrapPanel>
+                                        <TextBlock x:Name="LblFootnoteExcelRenderMode" FontSize="11" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                    </StackPanel>
                                     <Border x:Name="RenderingRestartNotice" CornerRadius="8" Padding="12,9" BorderThickness="1">
                                         <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions>
