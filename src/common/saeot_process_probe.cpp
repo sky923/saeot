@@ -1145,19 +1145,117 @@ bool IsCurrentProcessOfficeClickToRun() noexcept {
     return isC2r;
 }
 
+namespace {
+
+struct ClickToRunWinProbeCtx {
+    DWORD pid = 0;
+    bool  hasVisibleMainFrame = false;
+    bool  hasVisibleSplash = false;
+};
+
+bool IsOfficeMainFrameWindowClass(const wchar_t* cls) noexcept {
+    if (!cls || !cls[0]) return false;
+    static const wchar_t* kMainClasses[] = {
+        L"XLMAIN",
+        L"OpusApp",
+        L"PPTFrameClass",
+        L"rctrl_renwnd32",
+        L"Framework::CFrame",
+        L"OMain",
+        L"MSWinPub",
+        L"VISIOA",
+        L"JWinProjMainClass",
+        L"NUIDialog"
+    };
+    for (const wchar_t* c : kMainClasses) {
+        if (_wcsicmp(cls, c) == 0) return true;
+    }
+    return false;
+}
+
+BOOL CALLBACK CheckClickToRunWinForPidProc(HWND hwnd, LPARAM lParam) {
+    auto* ctx = reinterpret_cast<ClickToRunWinProbeCtx*>(lParam);
+    DWORD winPid = 0;
+    GetWindowThreadProcessId(hwnd, &winPid);
+    if (winPid != ctx->pid) return TRUE;
+    if (!IsWindowVisible(hwnd)) return TRUE;
+
+    wchar_t cls[64]{};
+    GetClassNameW(hwnd, cls, _countof(cls));
+    if (_wcsicmp(cls, L"MsoSplash") == 0) {
+        ctx->hasVisibleSplash = true;
+        return TRUE;
+    }
+    if (_wcsicmp(cls, L"MSO_BORDEREFFECT_WINDOW_CLASS") == 0) {
+        return TRUE;
+    }
+
+    RECT rc{};
+    if (!GetWindowRect(hwnd, &rc)) return TRUE;
+    const int w = rc.right - rc.left;
+    const int h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return TRUE;
+
+    if (IsOfficeMainFrameWindowClass(cls)) {
+        ctx->hasVisibleMainFrame = true;
+        return TRUE;
+    }
+
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    if ((style & WS_CAPTION) != 0 && w >= 200 && h >= 120) {
+        ctx->hasVisibleMainFrame = true;
+    }
+    return TRUE;
+}
+
+uint64_t QueryProcessUptimeMs(DWORD pid) noexcept {
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hProc) return 0ULL;
+    FILETIME ftCreate{}, ftExit{}, ftKernel{}, ftUser{};
+    uint64_t uptimeMs = 0ULL;
+    if (GetProcessTimes(hProc, &ftCreate, &ftExit, &ftKernel, &ftUser)) {
+        FILETIME ftNow{};
+        GetSystemTimeAsFileTime(&ftNow);
+        ULARGE_INTEGER c{}, n{};
+        c.LowPart = ftCreate.dwLowDateTime;
+        c.HighPart = ftCreate.dwHighDateTime;
+        n.LowPart = ftNow.dwLowDateTime;
+        n.HighPart = ftNow.dwHighDateTime;
+        if (n.QuadPart >= c.QuadPart) {
+            uptimeMs = (n.QuadPart - c.QuadPart) / 10000ULL;
+        }
+    }
+    CloseHandle(hProc);
+    return uptimeMs;
+}
+
+} // namespace
+
 bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept {
     if (pid <= 4) return false;
     if (IsProcessSuspendedOrUninitialized(pid)) return false;
 
-    // Visible top-level window (e.g. XLMAIN / OpusApp / PPTFrameClass) proves Click-to-Run
-    // App-V / Detours startup bootstrap has completed!
-    if (HasVisibleTopLevelWindowForPid(pid)) {
+    // Inspect top-level windows first:
+    // - While Office's MsoSplash ("Opening - Excel") is still visible, Click-to-Run / App-V /
+    //   workbook-open bootstrap is actively running -> defer injection until splash dismisses!
+    // - Once a real non-splash Office frame window (XLMAIN / OpusApp / PPTFrameClass / etc.)
+    //   is visible and splash is gone, startup bootstrap is 100% complete!
+    ClickToRunWinProbeCtx winCtx{ pid, false, false };
+    EnumWindows(CheckClickToRunWinForPidProc, reinterpret_cast<LPARAM>(&winCtx));
+    if (winCtx.hasVisibleSplash) {
+        return false;
+    }
+    if (winCtx.hasVisibleMainFrame) {
         return true;
     }
 
-    // For Protected View sandboxed children (e.g. "EXCEL.EXE /Embedding") or pre-show Office
-    // windows, wait until dwrite.dll is loaded (confirming AppVIsvSubsystems*.dll, C2R*.dll,
-    // .detourc, and mso*.dll bootstrap have finished and DirectWrite can be hooked immediately!).
+    // For headless/Protected View sandboxed children (e.g. "EXCEL.EXE /Embedding") that do not
+    // create a visible XLMAIN frame, require BOTH dwrite.dll loaded AND >= 1000 ms uptime so
+    // AppVIsvSubsystems*.dll, C2R*.dll, .detourc, and workbook open bootstrap are fully settled.
+    if (QueryProcessUptimeMs(pid) < 1000ULL) {
+        return false;
+    }
+
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
     if (snap == INVALID_HANDLE_VALUE) {
         return false;

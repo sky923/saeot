@@ -83,18 +83,23 @@ using FnRtlGetVersion                    = LONG(WINAPI*)(OSVERSIONINFOEXW*);
 // True on Windows 11+ (Build >= 22000); false on Windows 10 (1809-22H2) so Win11-only DWM
 // features (Top Snap Bar handoff, DWMWA_WINDOW_CORNER_PREFERENCE) degrade cleanly on Win10.
 bool IsWindows11OrNewer() noexcept {
-    static const bool s_isWin11 = []() noexcept -> bool {
-        HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll");
-        if (!hNtdll) return true;
+    static std::atomic<int> s_isWin11{ -1 };
+    int v = s_isWin11.load(std::memory_order_acquire);
+    if (v >= 0) return v != 0;
+    bool res = true;
+    if (HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll")) {
         auto pRtlGetVersion = reinterpret_cast<FnRtlGetVersion>(GetProcAddress(hNtdll, "RtlGetVersion"));
-        if (!pRtlGetVersion) return true;
-        OSVERSIONINFOEXW osv{};
-        osv.dwOSVersionInfoSize = sizeof(osv);
-        if (pRtlGetVersion(&osv) != 0) return true;
-        return (osv.dwMajorVersion > 10u) ||
-               (osv.dwMajorVersion == 10u && osv.dwBuildNumber >= 22000u);
-    }();
-    return s_isWin11;
+        if (pRtlGetVersion) {
+            OSVERSIONINFOEXW osv{};
+            osv.dwOSVersionInfoSize = sizeof(osv);
+            if (pRtlGetVersion(&osv) == 0) {
+                res = (osv.dwMajorVersion > 10u) ||
+                      (osv.dwMajorVersion == 10u && osv.dwBuildNumber >= 22000u);
+            }
+        }
+    }
+    s_isWin11.store(res ? 1 : 0, std::memory_order_release);
+    return res;
 }
 
 using FnDefWindowProcW = LRESULT(WINAPI*)(HWND, UINT, WPARAM, LPARAM);

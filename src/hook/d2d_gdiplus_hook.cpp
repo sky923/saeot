@@ -1030,14 +1030,29 @@ static bool TryDrawGdiPlusTextViaMacOS(
     return ok;
 }
 
+struct ScopedGdiPlusDrawGuard {
+    bool prev;
+    ScopedGdiPlusDrawGuard() noexcept : prev(GetHookTlsFlag(HookTlsFlag::InGdiPlusDrawString)) {
+        SetHookTlsFlag(HookTlsFlag::InGdiPlusDrawString, true);
+    }
+    ~ScopedGdiPlusDrawGuard() noexcept {
+        SetHookTlsFlag(HookTlsFlag::InGdiPlusDrawString, prev);
+    }
+};
+
 static int WINAPI Hook_GdipDrawString(
     void* graphics, const WCHAR* str, INT len, const void* font,
     const GpRectF* layoutRect, const void* fmt, const void* brush)
 {
     auto& state = GetHookState();
-    if (!ReentrancyGuard::IsInsideHook() && state.IsGdiPlusActive() && str) {
+    if (!ReentrancyGuard::IsInsideHook() &&
+        !GetHookTlsFlag(HookTlsFlag::InGdiPlusDrawString) &&
+        state.IsGdiPlusActive() && str &&
+        HasSufficientStackHeadroom(kMinFreeTypeStackHeadroomBytes))
+    {
         int actualLen = (len < 0) ? static_cast<int>(wcslen(str)) : len;
         if (actualLen > 0 && actualLen <= 2048) {
+            ScopedGdiPlusDrawGuard drawGuard;
             if (TryDrawGdiPlusTextViaMacOS(graphics, str, actualLen, font, layoutRect, fmt, brush)) {
                 return 0; // Gdiplus::Ok
             }

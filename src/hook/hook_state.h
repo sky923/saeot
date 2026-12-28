@@ -54,20 +54,44 @@ HookRuntimeState& GetHookState() noexcept;
 // Win32 TlsAlloc-backed per-thread state (NEVER uses implicit PE .tls / gs:[0x58],
 // eliminating 0xC0000005 crashes on injected threads lacking static TLS pointers!).
 enum class HookTlsFlag : uint32_t {
-    InLazyModuleHook         = 1u << 16,
+    InLazyModuleHook          = 1u << 16,
     BypassLocalLoaderRedirect = 1u << 17,
-    BatchDWriteHooks         = 1u << 18,
-    InFontFallbackHook       = 1u << 19,
+    BatchDWriteHooks          = 1u << 18,
+    InFontFallbackHook        = 1u << 19,
+    InDWriteFactoryInit       = 1u << 20,
+    InGdiPlusDrawString       = 1u << 21,
+};
+
+// Second Win32 TlsAlloc-backed slot for GDI/UxTheme/Conhost per-thread guards (zero PE .tls).
+enum class HookTlsFlag2 : uint32_t {
+    InCompositedThemeText     = 1u << 8,
+    InConhostCoordRemap       = 1u << 9,
+    ForceConhostShiftDown     = 1u << 10,
+    InSsaSymbolDxPass         = 1u << 11,
+    InGdiMetricHook           = 1u << 12,
 };
 
 void InitHookTlsSlot() noexcept;
 void FreeHookTlsSlot() noexcept;
 bool GetHookTlsFlag(HookTlsFlag flag) noexcept;
 void SetHookTlsFlag(HookTlsFlag flag, bool value) noexcept;
+bool GetHookTlsFlag2(HookTlsFlag2 flag) noexcept;
+void SetHookTlsFlag2(HookTlsFlag2 flag, bool value) noexcept;
+int  GetDrawThemeTextDepth() noexcept;
+void AdjustDrawThemeTextDepth(int delta) noexcept;
 int  GetTitlebarReentrancyDepth() noexcept;
 void AdjustTitlebarReentrancyDepth(int delta) noexcept;
 int  GetLoadLibraryDepth() noexcept;
 void AdjustLoadLibraryDepth(int delta) noexcept;
+
+// Minimum stack headroom required before entering heavy FreeType rasterization frames
+// (FreeType smooth raster pool = 16 KB + CFF/TT interpreter frames up to ~26 KB).
+inline constexpr size_t kMinFreeTypeStackHeadroomBytes = 64u * 1024u;
+
+// Returns true if the current thread has at least `requiredBytes` of remaining stack space
+// above its stack low limit (preventing 0xC00000FD / ntdll!__chkstk 0xC0000005 crashes on
+// small-stack worker threads or deeply nested host call stacks).
+bool HasSufficientStackHeadroom(size_t requiredBytes = kMinFreeTypeStackHeadroomBytes) noexcept;
 
 // Zero-overhead RAII guard that preserves TEB->LastErrorValue across hook bookkeeping.
 // Prevents Windows APIs like TlsGetValue() (which always resets LastError to 0) or

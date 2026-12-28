@@ -230,11 +230,6 @@ static FnGdiSetThreadDpiCtx         g_pGdiSetThreadDpiCtx            = nullptr;
 static FnGdiAreDpiCtxEqual          g_pGdiAreDpiCtxEqual             = nullptr;
 static FnGdiGetDpiForMonitor        g_pGdiGetDpiForMonitor           = nullptr;
 static std::atomic<bool>            g_gdiDpiApisResolved{ false };
-static thread_local int             t_drawThemeTextDepth             = 0;
-static thread_local bool            t_inCompositedThemeText          = false;
-static thread_local bool            t_inConhostCoordRemap            = false;
-static thread_local bool            t_forceConhostShiftDown          = false;
-static thread_local bool            t_inSsaSymbolDxPass              = false;
 
 static void* g_targetExtTextOutW_Full      = nullptr;
 static void* g_targetExtTextOutA_Full      = nullptr;
@@ -451,14 +446,22 @@ static bool ScanConhostEmojiClusterAt(
 }
 
 static inline bool IsConhostHookProcess() noexcept {
-    static const bool s_isConhost = IsConsoleHostProcessName(GetCurrentProcessNameLower());
-    return s_isConhost;
+    static std::atomic<int> s_isConhost{ -1 };
+    int v = s_isConhost.load(std::memory_order_acquire);
+    if (v >= 0) return v != 0;
+    const bool res = IsConsoleHostProcessName(GetCurrentProcessNameLower());
+    s_isConhost.store(res ? 1 : 0, std::memory_order_release);
+    return res;
 }
 
 struct ScopedConhostRemapGuard {
     bool prev;
-    ScopedConhostRemapGuard() noexcept : prev(t_inConhostCoordRemap) { t_inConhostCoordRemap = true; }
-    ~ScopedConhostRemapGuard() noexcept { t_inConhostCoordRemap = prev; }
+    ScopedConhostRemapGuard() noexcept : prev(GetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap)) {
+        SetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap, true);
+    }
+    ~ScopedConhostRemapGuard() noexcept {
+        SetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap, prev);
+    }
 };
 
 // Process-lifetime substituted stock HFONT cache (for GetStockObject(DEFAULT_GUI_FONT/SYSTEM_FONT/ANSI_*_FONT)).
@@ -814,14 +817,38 @@ static bool LookupGdiFontSubPolicy(HFONT hf, const wchar_t* realizedFace, Runtim
     return false;
 }
 
-// Short-lived thread-local bypass armed when Uniscribe ScriptShape* returns USP_E_SCRIPT_NOT_IN_FONT
+// Short-lived per-thread bypass armed when Uniscribe ScriptShape* returns USP_E_SCRIPT_NOT_IN_FONT
 // (0x80040200) on a substituted font whose policy allows system-default fallback: prevents our
 // CreateFontIndirectW hook from hijacking ScriptStringAnalyse / LpkDrawTextEx's immediate OS
 // fallback font creation (e.g. Segoe UI / Malgun Gothic / Tahoma / Leelawadee UI / Nirmala UI)
 // right back into the missing-script replacement font!
-static thread_local ULONGLONG t_uniscribeFallbackBypassUntil = 0;
-static thread_local int       t_uniscribeFallbackBypassHits  = 0;
-static thread_local LONG      t_uniscribeFallbackBypassGen   = -999999;
+// Stored in a fixed TID-keyed ring table (ZERO C++ thread_local / static PE .tls!) with a ~1ns
+// lock-free atomic timestamp fast path when idle.
+struct UniscribeFallbackBypassSlot {
+    DWORD     tid = 0;
+    ULONGLONG until = 0;
+    int       hits  = 0;
+    LONG      gen   = -999999;
+};
+static constexpr size_t kUniscribeBypassCap = 16;
+static std::mutex g_uniscribeBypassMutex;
+static UniscribeFallbackBypassSlot g_uniscribeBypassSlots[kUniscribeBypassCap]{};
+static size_t g_uniscribeBypassCursor = 0;
+static std::atomic<ULONGLONG> g_uniscribeBypassActiveUntil{ 0 };
+
+static void ClearCurrentThreadUniscribeFallbackBypass() noexcept {
+    const ULONGLONG now = GetTickCount64();
+    if (g_uniscribeBypassActiveUntil.load(std::memory_order_acquire) < now) {
+        return;
+    }
+    const DWORD tid = GetCurrentThreadId();
+    std::lock_guard<std::mutex> lock(g_uniscribeBypassMutex);
+    for (size_t i = 0; i < kUniscribeBypassCap; ++i) {
+        if (g_uniscribeBypassSlots[i].tid == tid) {
+            g_uniscribeBypassSlots[i].hits = 0;
+        }
+    }
+}
 
 static void ArmUniscribeFallbackCreateFontBypass(HDC hdc, SCRIPT_CACHE* psc) noexcept {
     try {
@@ -841,19 +868,45 @@ static void ArmUniscribeFallbackCreateFontBypass(HDC hdc, SCRIPT_CACHE* psc) noe
             return;
         }
         (void)psc;
-        t_uniscribeFallbackBypassUntil = GetTickCount64() + 25ULL;
-        t_uniscribeFallbackBypassHits  = 2;
-        t_uniscribeFallbackBypassGen   = gen;
+        const ULONGLONG exp = GetTickCount64() + 25ULL;
+        const DWORD tid = GetCurrentThreadId();
+        std::lock_guard<std::mutex> lock(g_uniscribeBypassMutex);
+        size_t idx = kUniscribeBypassCap;
+        for (size_t i = 0; i < kUniscribeBypassCap; ++i) {
+            if (g_uniscribeBypassSlots[i].tid == tid) {
+                idx = i;
+                break;
+            }
+        }
+        if (idx == kUniscribeBypassCap) {
+            idx = g_uniscribeBypassCursor++ % kUniscribeBypassCap;
+        }
+        g_uniscribeBypassSlots[idx] = { tid, exp, 2, gen };
+        ULONGLONG prev = g_uniscribeBypassActiveUntil.load(std::memory_order_relaxed);
+        if (exp > prev) {
+            g_uniscribeBypassActiveUntil.store(exp, std::memory_order_release);
+        }
     } catch (...) {}
 }
 
 static bool ConsumeUniscribeFallbackCreateFontBypass(LONG gen) noexcept {
-    if (t_uniscribeFallbackBypassHits <= 0) return false;
-    if (gen == t_uniscribeFallbackBypassGen && GetTickCount64() <= t_uniscribeFallbackBypassUntil) {
-        --t_uniscribeFallbackBypassHits;
-        return true;
+    const ULONGLONG now = GetTickCount64();
+    if (g_uniscribeBypassActiveUntil.load(std::memory_order_acquire) < now) {
+        return false;
     }
-    t_uniscribeFallbackBypassHits = 0;
+    const DWORD tid = GetCurrentThreadId();
+    std::lock_guard<std::mutex> lock(g_uniscribeBypassMutex);
+    for (size_t i = 0; i < kUniscribeBypassCap; ++i) {
+        auto& slot = g_uniscribeBypassSlots[i];
+        if (slot.tid == tid && slot.hits > 0) {
+            if (gen == slot.gen && now <= slot.until) {
+                --slot.hits;
+                return true;
+            }
+            slot.hits = 0;
+            return false;
+        }
+    }
     return false;
 }
 
@@ -1177,9 +1230,17 @@ struct SaeotSentinelCodec {
     }
 };
 
+static INIT_ONCE g_sentinelCodecOnce = INIT_ONCE_STATIC_INIT;
+static SaeotSentinelCodec* g_sentinelCodecPtr = nullptr;
+
+static BOOL CALLBACK InitSaeotSentinelCodecOnce(PINIT_ONCE, PVOID, PVOID*) {
+    g_sentinelCodecPtr = new SaeotSentinelCodec();
+    return TRUE;
+}
+
 static const SaeotSentinelCodec& GetSaeotSentinelCodec() {
-    static const SaeotSentinelCodec s_codec;
-    return s_codec;
+    InitOnceExecuteOnce(&g_sentinelCodecOnce, InitSaeotSentinelCodecOnce, nullptr, nullptr);
+    return *g_sentinelCodecPtr;
 }
 
 static inline bool IsSaeotSentinelGlyph(uint32_t gidx) noexcept {
@@ -1295,6 +1356,7 @@ static inline constexpr uint32_t GdiTagBE(char a, char b, char c, char d) noexce
 static inline bool IsGdiProcessEligibleForSymbolAugment() noexcept {
     return !IsCurrentProcessWpfRuntime() &&
            !IsCurrentProcessGeckoBrowser() &&
+           !IsCurrentProcessOfficeClickToRun() &&
            !IsCurrentProcessSandboxed();
 }
 
@@ -2097,8 +2159,12 @@ static bool HasDialogDisallowedGdiScalingRuntimeLoaded() noexcept {
 }
 
 static bool IsCurrentProcessShellLegacyDialogHost() noexcept {
-    static const bool s_isShellHost = IsWindowsShellLegacyDialogHost(GetCurrentProcessNameLower());
-    return s_isShellHost;
+    static std::atomic<int> s_isShellHost{ -1 };
+    int v = s_isShellHost.load(std::memory_order_acquire);
+    if (v >= 0) return v != 0;
+    const bool res = IsWindowsShellLegacyDialogHost(GetCurrentProcessNameLower());
+    s_isShellHost.store(res ? 1 : 0, std::memory_order_release);
+    return res;
 }
 
 static bool HasDisallowedGdiScalingSiblingFiles() noexcept {
@@ -3674,7 +3740,7 @@ static bool RenderGdiTextCore_Impl(
             isPremulArgbSurface = true;
         } else if (!hasOpaqueFill && !anyNonPremulPixel && anyNonZeroAlpha && (anyPartialAlpha || anyZeroAlpha)) {
             isPremulArgbSurface = true;
-        } else if (!anyNonZeroAlpha && !t_inCompositedThemeText) {
+        } else if (!anyNonZeroAlpha && !GetHookTlsFlag2(HookTlsFlag2::InCompositedThemeText)) {
             preserveZeroAlphaXrgb = true;
         }
     }
@@ -3880,6 +3946,9 @@ static bool SafeInvokeGdiRender(
     HDC hdc, int x, int y, UINT options, const RECT* lprect, LPCWSTR lpString, UINT c,
     const INT* lpDx, const GOFFSET* pGoffset, DWORD* outCode, const INT* lpOrigAdv = nullptr)
 {
+    if (!HasSufficientStackHeadroom(kMinFreeTypeStackHeadroomBytes)) {
+        return false;
+    }
     __try {
         return RenderGdiTextCore_Impl(hdc, x, y, options, lprect, lpString, c, lpDx, pGoffset, lpOrigAdv);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -3900,7 +3969,7 @@ static BOOL WINAPI Dispatch_ExtTextOutW(
     bool enteredConhostRemap = false;
     if (IsConhostHookProcess() &&
         !ReentrancyGuard::IsInsideHook() &&
-        !t_inConhostCoordRemap &&
+        !GetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap) &&
         state.IsGdiActive() &&
         hdc)
     {
@@ -4009,10 +4078,10 @@ static BOOL WINAPI Dispatch_ExtTextOutW(
         }
     }
 
-    const bool prevRemap = t_inConhostCoordRemap;
-    if (enteredConhostRemap) t_inConhostCoordRemap = true;
+    const bool prevRemap = enteredConhostRemap ? GetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap) : false;
+    if (enteredConhostRemap) SetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap, true);
     auto restoreRemap = [&]() noexcept {
-        if (enteredConhostRemap) t_inConhostCoordRemap = prevRemap;
+        if (enteredConhostRemap) SetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap, prevRemap);
     };
 
     if (!ReentrancyGuard::IsInsideHook() && state.IsGdiActive()) {
@@ -4529,19 +4598,20 @@ static HRESULT WINAPI Hook_ScriptShape(
 {
     HRESULT hr = g_origScriptShape(hdc, psc, pwcChars, cChars, cMaxGlyphs, psa, pwOutGlyphs, pwLogClust, psva, pcGlyphs);
     if (SUCCEEDED(hr)) {
-        t_uniscribeFallbackBypassHits = 0;
+        ClearCurrentThreadUniscribeFallbackBypass();
     }
     if (hr == USP_E_SCRIPT_NOT_IN_FONT && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
         ReentrancyGuard guard;
         ArmUniscribeFallbackCreateFontBypass(hdc, psc);
     } else if (SUCCEEDED(hr) && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive() &&
         pcGlyphs && *pcGlyphs > 0 &&
-        (RunContainsAnySaeotSymbol(pwcChars, cChars) ||
-         (RunHasAnyMissingGlyph(pwOutGlyphs, *pcGlyphs) &&
-          (HasActiveRuntimeFontSubstitution(GetHookState().GetCurrentGeneration()) ||
-           RunContainsAnyEmoji(pwcChars, cChars))))) {
+        (RunContainsAnySaeotSymbol(pwcChars, cChars) || RunHasAnyMissingGlyph(pwOutGlyphs, *pcGlyphs))) {
         ReentrancyGuard guard;
-        SafePatchScriptShape(hdc, psc, pwcChars, cChars, psa, pwOutGlyphs, pwLogClust, psva, nullptr, *pcGlyphs);
+        if (RunContainsAnySaeotSymbol(pwcChars, cChars) ||
+            HasActiveRuntimeFontSubstitution(GetHookState().GetCurrentGeneration()) ||
+            RunContainsAnyEmoji(pwcChars, cChars)) {
+            SafePatchScriptShape(hdc, psc, pwcChars, cChars, psa, pwOutGlyphs, pwLogClust, psva, nullptr, *pcGlyphs);
+        }
     } else if (SUCCEEDED(hr) && hdc && psc && *psc && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
         // Warm SCRIPT_CACHE -> font metadata lazily only if hdc was provided and not yet mapped
         bool known = false;
@@ -4696,19 +4766,20 @@ static HRESULT WINAPI Hook_ScriptShapeOpenType(
         hdc, psc, psa, tagScript, tagLangSys, rcRangeChars, effectiveRangeProps, cRanges,
         pwcChars, cChars, cMaxGlyphs, pwLogClust, pCharProps, pwOutGlyphs, pOutGlyphProps, pcGlyphs);
     if (SUCCEEDED(hr)) {
-        t_uniscribeFallbackBypassHits = 0;
+        ClearCurrentThreadUniscribeFallbackBypass();
     }
     if (hr == USP_E_SCRIPT_NOT_IN_FONT && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
         ReentrancyGuard guard;
         ArmUniscribeFallbackCreateFontBypass(hdc, psc);
     } else if (SUCCEEDED(hr) && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive() &&
         pcGlyphs && *pcGlyphs > 0 &&
-        (RunContainsAnySaeotSymbol(pwcChars, cChars) ||
-         (RunHasAnyMissingGlyph(pwOutGlyphs, *pcGlyphs) &&
-          (HasActiveRuntimeFontSubstitution(GetHookState().GetCurrentGeneration()) ||
-           RunContainsAnyEmoji(pwcChars, cChars))))) {
+        (RunContainsAnySaeotSymbol(pwcChars, cChars) || RunHasAnyMissingGlyph(pwOutGlyphs, *pcGlyphs))) {
         ReentrancyGuard guard;
-        SafePatchScriptShape(hdc, psc, pwcChars, cChars, psa, pwOutGlyphs, pwLogClust, nullptr, pOutGlyphProps, *pcGlyphs);
+        if (RunContainsAnySaeotSymbol(pwcChars, cChars) ||
+            HasActiveRuntimeFontSubstitution(GetHookState().GetCurrentGeneration()) ||
+            RunContainsAnyEmoji(pwcChars, cChars)) {
+            SafePatchScriptShape(hdc, psc, pwcChars, cChars, psa, pwOutGlyphs, pwLogClust, nullptr, pOutGlyphProps, *pcGlyphs);
+        }
     } else if (SUCCEEDED(hr) && hdc && psc && *psc && !ReentrancyGuard::IsInsideHook() && GetHookState().IsGdiActive()) {
         bool known = false;
         {
@@ -5055,10 +5126,10 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
 {
     auto& state = GetHookState();
     if (hdc && !ReentrancyGuard::IsInsideHook() && state.IsGdiActive() && !IsCurrentProcessWpfRuntime()) {
+        LastErrorGuard leGuard;
+        ReentrancyGuard guard;
         const LONG curGen = state.GetCurrentGeneration();
         if (HasActiveRuntimeFontSubstitution(curGen)) {
-            LastErrorGuard leGuard;
-            ReentrancyGuard guard;
             ObserveHdcPreSubNativeFont(hdc, curGen);
         }
     }
@@ -5072,7 +5143,7 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
     // ScriptStringGetLogicalWidths, substituting ONLY the upgraded Saeot Symbol slots with exact
     // Saeot Symbols hmtx advances, and passing official piDx keeps DrawTextExW, Desktop icons,
     // menus, SSA_FIT ellipsis, ScriptString_pSize, CPtoX & XtoCP 100% consistent!
-    if (!t_inSsaSymbolDxPass &&
+    if (!GetHookTlsFlag2(HookTlsFlag2::InSsaSymbolDxPass) &&
         !ReentrancyGuard::IsInsideHook() &&
         state.IsGdiActive() &&
         hdc && pString && pssa && piDx == nullptr &&
@@ -5105,7 +5176,7 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
                     CollectSsaSymbolWidthAdjustments(hdc, wStr, cString, adjs);
                 }
                 if (!adjs.empty()) {
-                    t_inSsaSymbolDxPass = true;
+                    SetHookTlsFlag2(HookTlsFlag2::InSsaSymbolDxPass, true);
                     const DWORD probeFlags = dwFlags & ~(SSA_FIT | SSA_CLIP);
                     SCRIPT_STRING_ANALYSIS probeSsa = nullptr;
                     HRESULT probeHr = g_origScriptStringAnalyse(
@@ -5131,7 +5202,7 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
                             }
                             if (!anyChanged && probeFlags == dwFlags) {
                                 *pssa = probeSsa;
-                                t_inSsaSymbolDxPass = false;
+                                SetHookTlsFlag2(HookTlsFlag2::InSsaSymbolDxPass, false);
                                 return probeHr;
                             }
                             g_origScriptStringFree(&probeSsa);
@@ -5178,14 +5249,14 @@ static HRESULT WINAPI Hook_ScriptStringAnalyse(
                                 HRESULT hr2 = g_origScriptStringAnalyse(
                                     hdc, pString, effLen, cGlyphs, iCharset, effFlags, effReqWidth,
                                     psControl, psState, logicalWidths.data(), pTabdef, pbInClass, pssa);
-                                t_inSsaSymbolDxPass = false;
+                                SetHookTlsFlag2(HookTlsFlag2::InSsaSymbolDxPass, false);
                                 return hr2;
                             }
                         } else {
                             g_origScriptStringFree(&probeSsa);
                         }
                     }
-                    t_inSsaSymbolDxPass = false;
+                    SetHookTlsFlag2(HookTlsFlag2::InSsaSymbolDxPass, false);
                 }
             }
         }
@@ -5397,7 +5468,7 @@ static HRESULT WINAPI Hook_ScriptStringOut(
     const RECT* effPrc = prc;
     bool didConhostRemap = false;
 
-    if (foundRec && IsConhostHookProcess() && rec.hdc && !t_inConhostCoordRemap) {
+    if (foundRec && IsConhostHookProcess() && rec.hdc && !GetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap)) {
         const int runLogicalLeft  = iX;
         const int runLogicalRight = (prc && prc->right > iX)
             ? prc->right
@@ -5438,12 +5509,15 @@ static HRESULT WINAPI Hook_ScriptStringOut(
 
     HRESULT hr = S_OK;
     {
-        const bool prevRemap = t_inConhostCoordRemap;
-        if (didConhostRemap || (foundRec && IsConhostHookProcess())) {
-            t_inConhostCoordRemap = true;
+        const bool needRemap = (didConhostRemap || (foundRec && IsConhostHookProcess()));
+        const bool prevRemap = needRemap ? GetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap) : false;
+        if (needRemap) {
+            SetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap, true);
         }
         hr = g_origScriptStringOut(ssa, effX, iY, uOptions, effPrc, iMinSel, iMaxSel, fDisabled);
-        t_inConhostCoordRemap = prevRemap;
+        if (needRemap) {
+            SetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap, prevRemap);
+        }
     }
 
     if (SUCCEEDED(hr) && foundRec && rec.hdc && !rec.overlays.empty() &&
@@ -5496,7 +5570,7 @@ static BOOL WINAPI Dispatch_ConhostPatBlt(
         (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
          g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) &&
         !ReentrancyGuard::IsInsideHook() &&
-        !t_inConhostCoordRemap &&
+        !GetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap) &&
         GetHookState().IsGdiActive())
     {
         const uintptr_t dcKey = reinterpret_cast<uintptr_t>(hdc);
@@ -5532,7 +5606,7 @@ static BOOL WINAPI Dispatch_ConhostBitBlt(
     const bool trackActive =
         hdcDst && hdcSrc && rop == SRCCOPY && cx > 0 && cy > 0 &&
         !ReentrancyGuard::IsInsideHook() &&
-        !t_inConhostCoordRemap &&
+        !GetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap) &&
         GetHookState().IsGdiActive();
 
     BOOL blitOk = FALSE;
@@ -5634,7 +5708,7 @@ static int WINAPI Hook_ConhostFillRect(HDC hdc, const RECT* lprc, HBRUSH hbr) {
         (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
          g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) &&
         !ReentrancyGuard::IsInsideHook() &&
-        !t_inConhostCoordRemap &&
+        !GetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap) &&
         GetHookState().IsGdiActive())
     {
         uint32_t brushCol = 0xFFFFFFFFu;
@@ -5664,7 +5738,7 @@ static BOOL WINAPI Hook_ConhostInvertRect(HDC hdc, const RECT* lprc) {
         (g_conhostHasEmojiClusters.load(std::memory_order_acquire) ||
          g_conhostHasActiveClusterOp.load(std::memory_order_acquire)) &&
         !ReentrancyGuard::IsInsideHook() &&
-        !t_inConhostCoordRemap &&
+        !GetHookTlsFlag2(HookTlsFlag2::InConhostCoordRemap) &&
         GetHookState().IsGdiActive())
     {
         ConhostRectTransformResult tr{};
@@ -5704,7 +5778,7 @@ static inline bool IsConhostConsoleWindowHwnd(HWND hwnd) noexcept {
 }
 
 static SHORT WINAPI Hook_ConhostGetKeyState(int nVirtKey) {
-    if (t_forceConhostShiftDown && (nVirtKey == VK_SHIFT || nVirtKey == VK_LSHIFT)) {
+    if (GetHookTlsFlag2(HookTlsFlag2::ForceConhostShiftDown) && (nVirtKey == VK_SHIFT || nVirtKey == VK_LSHIFT)) {
         return static_cast<SHORT>(0x8001);
     }
     return g_origGetKeyState(nVirtKey);
@@ -5776,8 +5850,8 @@ static LRESULT WINAPI Hook_ConhostDispatchMessageW(const MSG* lpMsg) {
             // Note: conhost.exe's message loop calls user32!TranslateMessageEx(), which rewrites
             // character-producing WM_KEYDOWN (such as VK_BACK == 0x08) in-place into WM_CHAR with
             // bit 31 of lParam == 0 (down) and WM_KEYUP into WM_CHAR with bit 31 == 1 (up)!
-            static thread_local LPARAM   t_lastBackKeyDownLParam = 0;
-            static thread_local uint64_t t_lastBackKeyDownMs     = 0;
+            static std::atomic<intptr_t> s_lastBackKeyDownLParam{ 0 };
+            static std::atomic<uint64_t> s_lastBackKeyDownMs{ 0 };
 
             const bool isCharMsg  = (msgId == WM_CHAR);
             const bool isKeyUpBit = ((static_cast<uint32_t>(lpMsg->lParam) & 0x80000000u) != 0u);
@@ -5790,17 +5864,17 @@ static LRESULT WINAPI Hook_ConhostDispatchMessageW(const MSG* lpMsg) {
             // Check synthetic Shift+Left / Shift+Right FIRST (even if user already released Shift!)
             if (msgId == WM_KEYDOWN) {
                 if (code == VK_LEFT && TryConsumeConhostSyntheticKey(ConhostEditKey::ShiftLeft)) {
-                    const bool prev = t_forceConhostShiftDown;
-                    t_forceConhostShiftDown = true;
+                    const bool prev = GetHookTlsFlag2(HookTlsFlag2::ForceConhostShiftDown);
+                    SetHookTlsFlag2(HookTlsFlag2::ForceConhostShiftDown, true);
                     const LRESULT r = g_origDispatchMessageW(lpMsg);
-                    t_forceConhostShiftDown = prev;
+                    SetHookTlsFlag2(HookTlsFlag2::ForceConhostShiftDown, prev);
                     return r;
                 }
                 if (code == VK_RIGHT && TryConsumeConhostSyntheticKey(ConhostEditKey::ShiftRight)) {
-                    const bool prev = t_forceConhostShiftDown;
-                    t_forceConhostShiftDown = true;
+                    const bool prev = GetHookTlsFlag2(HookTlsFlag2::ForceConhostShiftDown);
+                    SetHookTlsFlag2(HookTlsFlag2::ForceConhostShiftDown, true);
                     const LRESULT r = g_origDispatchMessageW(lpMsg);
-                    t_forceConhostShiftDown = prev;
+                    SetHookTlsFlag2(HookTlsFlag2::ForceConhostShiftDown, prev);
                     return r;
                 }
             }
@@ -5818,15 +5892,16 @@ static LRESULT WINAPI Hook_ConhostDispatchMessageW(const MSG* lpMsg) {
                 else if (code == VK_DELETE && !shiftDown) editKey = ConhostEditKey::Delete;
                 else if (code == VK_BACK && !shiftDown) {
                     editKey = ConhostEditKey::Back;
-                    t_lastBackKeyDownLParam = lpMsg->lParam;
-                    t_lastBackKeyDownMs     = GetTickCount64();
+                    s_lastBackKeyDownLParam.store(static_cast<intptr_t>(lpMsg->lParam), std::memory_order_relaxed);
+                    s_lastBackKeyDownMs.store(GetTickCount64(), std::memory_order_release);
                 }
             } else if (isCharMsg && code == VK_BACK && !shiftDown) {
                 // Defensive dedup if a message loop ever dispatches both WM_KEYDOWN(VK_BACK) and WM_CHAR(0x08)
                 const uint64_t nowMs = GetTickCount64();
-                if (t_lastBackKeyDownMs != 0 &&
-                    lpMsg->lParam == t_lastBackKeyDownLParam &&
-                    (nowMs - t_lastBackKeyDownMs) <= 5u)
+                const uint64_t prevMs = s_lastBackKeyDownMs.load(std::memory_order_acquire);
+                if (prevMs != 0 &&
+                    static_cast<intptr_t>(lpMsg->lParam) == s_lastBackKeyDownLParam.load(std::memory_order_relaxed) &&
+                    (nowMs - prevMs) <= 5u)
                 {
                     return g_origDispatchMessageW(lpMsg);
                 }
@@ -6182,6 +6257,9 @@ static bool SafeInvokeGetGlyphOutline(
     LPGLYPHMETRICS lpgm, DWORD cjBuffer, LPVOID pvBuffer, CONST MAT2* lpmat2,
     DWORD* outResult, DWORD* outCode)
 {
+    if (!HasSufficientStackHeadroom(kMinFreeTypeStackHeadroomBytes)) {
+        return false;
+    }
     __try {
         return RenderGdiGlyphOutline_Impl(origFn, hdc, uChar, fuFormat, lpgm, cjBuffer, pvBuffer, lpmat2, outResult);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -6737,14 +6815,17 @@ static DWORD WINAPI Hook_GetGlyphIndicesW_Gdi(HDC hdc, LPCWSTR lpstr, int c, LPW
 // Fast-rejects 99.99% of calls in ~2ns when no Saeot Symbol codepoint is present;
 // when an upgraded Saeot Symbol (e.g. Apple Logo U+F8FF) IS present, supplies the
 // exact Saeot Symbols advance/ABC metrics matching ScriptPlace & ScriptStringAnalyse!
-// Guarded with t_inGdiMetricHook so gdi32.dll -> gdi32full.dll forwarding never
-// applies the metric adjustment twice!
+// Guarded with HookTlsFlag2::InGdiMetricHook so gdi32.dll -> gdi32full.dll forwarding never
+// applies the metric adjustment twice! (Dynamic TlsAlloc — zero static PE .tls!)
 // ============================================================================
-static thread_local bool t_inGdiMetricHook = false;
 struct ScopedGdiMetricHookGuard {
     bool prev;
-    ScopedGdiMetricHookGuard() noexcept : prev(t_inGdiMetricHook) { t_inGdiMetricHook = true; }
-    ~ScopedGdiMetricHookGuard() noexcept { t_inGdiMetricHook = prev; }
+    ScopedGdiMetricHookGuard() noexcept : prev(GetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook)) {
+        SetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook, true);
+    }
+    ~ScopedGdiMetricHookGuard() noexcept {
+        SetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook, prev);
+    }
 };
 
 static inline bool IsConhostNarrowSpecialChar(uint32_t cp) noexcept {
@@ -6782,7 +6863,7 @@ static int QueryConhostMonospaceCellWidth(HDC hdc) noexcept {
 static BOOL WINAPI Dispatch_GetCharWidth32W(
     FnGetCharWidth32W origFn, HDC hdc, UINT iFirst, UINT iLast, LPINT lpBuffer)
 {
-    if (t_inGdiMetricHook || ReentrancyGuard::IsInsideHook() ||
+    if (GetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook) || ReentrancyGuard::IsInsideHook() ||
         !lpBuffer || !hdc || iLast < iFirst || (iLast - iFirst) > 8192u ||
         !GetHookState().IsGdiActive()) {
         return origFn(hdc, iFirst, iLast, lpBuffer);
@@ -6843,7 +6924,7 @@ static BOOL WINAPI Hook_GetCharWidth32W_Gdi(HDC hdc, UINT iFirst, UINT iLast, LP
 static BOOL WINAPI Dispatch_GetCharABCWidthsW(
     FnGetCharABCWidthsW origFn, HDC hdc, UINT uFirst, UINT uLast, LPABC lpABC)
 {
-    if (t_inGdiMetricHook || ReentrancyGuard::IsInsideHook() ||
+    if (GetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook) || ReentrancyGuard::IsInsideHook() ||
         !lpABC || !hdc || uLast < uFirst || (uLast - uFirst) > 8192u ||
         !GetHookState().IsGdiActive()) {
         return origFn(hdc, uFirst, uLast, lpABC);
@@ -6906,7 +6987,7 @@ static BOOL WINAPI Hook_GetCharABCWidthsW_Gdi(HDC hdc, UINT uFirst, UINT uLast, 
 static BOOL WINAPI Dispatch_GetTextExtentPoint32W(
     FnGetTextExtentPoint32W origFn, HDC hdc, LPCWSTR lpString, int c, LPSIZE lpSize)
 {
-    if (t_inGdiMetricHook || ReentrancyGuard::IsInsideHook() || IsConhostHookProcess() ||
+    if (GetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook) || ReentrancyGuard::IsInsideHook() || IsConhostHookProcess() ||
         !lpSize || !hdc || !lpString || c <= 0 || c > 8192 ||
         !QuickHasAnySaeotSymbol(lpString, c) || !GetHookState().IsGdiActive()) {
         return origFn(hdc, lpString, c, lpSize);
@@ -6950,7 +7031,7 @@ static BOOL WINAPI Dispatch_GetTextExtentExPointW(
     HDC hdc, LPCWSTR lpszString, int cchString, int nMaxExtent,
     LPINT lpnFit, LPINT lpnDx, LPSIZE lpSize)
 {
-    if (!t_inGdiMetricHook && !ReentrancyGuard::IsInsideHook() && !IsConhostHookProcess() &&
+    if (!GetHookTlsFlag2(HookTlsFlag2::InGdiMetricHook) && !ReentrancyGuard::IsInsideHook() && !IsConhostHookProcess() &&
         hdc && lpszString && cchString > 0 && cchString <= 8192 &&
         GetHookState().IsGdiActive() && QuickHasAnySaeotSymbol(lpszString, cchString))
     {
@@ -8068,13 +8149,15 @@ static HRESULT WINAPI Hook_GetThemeFont(HANDLE hTheme, HDC hdc, int iPartId, int
 // ============================================================================
 struct ScopedThemeTextGuards {
     bool prevComposited = false;
-    ScopedThemeTextGuards(bool composited) noexcept : prevComposited(t_inCompositedThemeText) {
-        ++t_drawThemeTextDepth;
-        t_inCompositedThemeText = composited;
+    ScopedThemeTextGuards(bool composited) noexcept
+        : prevComposited(GetHookTlsFlag2(HookTlsFlag2::InCompositedThemeText))
+    {
+        AdjustDrawThemeTextDepth(+1);
+        SetHookTlsFlag2(HookTlsFlag2::InCompositedThemeText, composited);
     }
     ~ScopedThemeTextGuards() noexcept {
-        t_inCompositedThemeText = prevComposited;
-        --t_drawThemeTextDepth;
+        SetHookTlsFlag2(HookTlsFlag2::InCompositedThemeText, prevComposited);
+        AdjustDrawThemeTextDepth(-1);
     }
 };
 
@@ -8083,7 +8166,7 @@ static bool TryRenderThemeTextWithColorEmoji(
     LPCWSTR pszText, int cchText, DWORD dwTextFlags,
     const RECT* pRect, const DTTOPTS* pOptions, DWORD legacyFlags2)
 {
-    if (t_drawThemeTextDepth > 0 || ReentrancyGuard::IsInsideHook()) return false;
+    if (GetDrawThemeTextDepth() > 0 || ReentrancyGuard::IsInsideHook()) return false;
     if (!hTheme || !hdc || !pRect) return false;
     if ((dwTextFlags & (DT_CALCRECT | DT_MODIFYSTRING)) != 0) return false;
 

@@ -1359,9 +1359,9 @@ uint64_t MacOSFreeTypeEngine::EnsureFallbackSlotFace(FallbackSlot slot) {
             return symKey;
         }
         // Always works even inside sandboxed processes or standalone tests before disk materialization!
-        static const std::vector<uint8_t> kEmbeddedSymbolsTtf = BuildSaeotSymbolsTtfBuffer();
-        if (!kEmbeddedSymbolsTtf.empty() &&
-            RegisterOrGetFaceFromMemory(symKey, kEmbeddedSymbolsTtf.data(), kEmbeddedSymbolsTtf.size(), 0)) {
+        const std::vector<uint8_t> embeddedSymbolsTtf = BuildSaeotSymbolsTtfBuffer();
+        if (!embeddedSymbolsTtf.empty() &&
+            RegisterOrGetFaceFromMemory(symKey, embeddedSymbolsTtf.data(), embeddedSymbolsTtf.size(), 0)) {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_fallbackFaceKeys[slot] = symKey;
             return symKey;

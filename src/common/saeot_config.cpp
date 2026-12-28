@@ -811,15 +811,15 @@ static bool IsSharedContainerFolderName(const std::wstring& leafLower) noexcept 
     return false;
 }
 
-static bool DirContainsAntiCheatMarkers(const std::wstring& dirPath) {
-    static std::mutex s_acDirCacheMutex;
-    static std::unordered_map<std::wstring, bool> s_acDirCache;
+static std::mutex g_acDirCacheMutex;
+static std::unordered_map<std::wstring, bool> g_acDirCache;
 
+static bool DirContainsAntiCheatMarkers(const std::wstring& dirPath) {
     std::wstring key = ToLower(dirPath);
     {
-        std::lock_guard<std::mutex> lock(s_acDirCacheMutex);
-        auto it = s_acDirCache.find(key);
-        if (it != s_acDirCache.end()) {
+        std::lock_guard<std::mutex> lock(g_acDirCacheMutex);
+        auto it = g_acDirCache.find(key);
+        if (it != g_acDirCache.end()) {
             return it->second;
         }
     }
@@ -853,11 +853,11 @@ static bool DirContainsAntiCheatMarkers(const std::wstring& dirPath) {
         hasFile(L"EAAntiCheat.GameServiceLauncher.exe");
 
     {
-        std::lock_guard<std::mutex> lock(s_acDirCacheMutex);
-        if (s_acDirCache.size() > 512) {
-            s_acDirCache.clear();
+        std::lock_guard<std::mutex> lock(g_acDirCacheMutex);
+        if (g_acDirCache.size() > 512) {
+            g_acDirCache.clear();
         }
-        s_acDirCache[std::move(key)] = found;
+        g_acDirCache[std::move(key)] = found;
     }
     return found;
 }
@@ -1312,21 +1312,23 @@ bool SaveUserExclusionEntries(const std::wstring& iniPath, const std::vector<Use
     return okPrimary;
 }
 
-const std::vector<BuiltInExclusionEntry>& GetBuiltInExclusionEntries() {
-    static const std::vector<BuiltInExclusionEntry> kCatalog = []() {
-        std::vector<BuiltInExclusionEntry> out;
-        std::unordered_set<std::wstring> seen;
-        auto addGroup = [&](BuiltInExclusionCategory cat, std::initializer_list<const wchar_t*> names) {
-            for (const wchar_t* n : names) {
-                std::wstring low = ToLower(n);
-                if (!low.empty() && seen.insert(low).second) {
-                    out.push_back({ std::move(low), cat });
-                }
-            }
-        };
+static INIT_ONCE g_builtInExclOnce = INIT_ONCE_STATIC_INIT;
+static std::vector<BuiltInExclusionEntry>* g_builtInExclPtr = nullptr;
 
-        // 1. OS & Desktop Core (mandatory system stability)
-        addGroup(BuiltInExclusionCategory::SystemCore, {
+static BOOL CALLBACK InitBuiltInExclOnce(PINIT_ONCE, PVOID, PVOID*) {
+    auto* out = new std::vector<BuiltInExclusionEntry>();
+    std::unordered_set<std::wstring> seen;
+    auto addGroup = [&](BuiltInExclusionCategory cat, std::initializer_list<const wchar_t*> names) {
+        for (const wchar_t* n : names) {
+            std::wstring low = ToLower(n);
+            if (!low.empty() && seen.insert(low).second) {
+                out->push_back({ std::move(low), cat });
+            }
+        }
+    };
+
+    // 1. OS & Desktop Core (mandatory system stability)
+    addGroup(BuiltInExclusionCategory::SystemCore, {
             L"system", L"registry", L"smss.exe", L"csrss.exe", L"wininit.exe", L"winlogon.exe",
             L"services.exe", L"lsass.exe", L"lsaiso.exe", L"svchost.exe", L"dwm.exe",
             L"fontdrvhost.exe", L"sihost.exe", L"ctfmon.exe", L"logonui.exe", L"lockapp.exe",
@@ -1383,13 +1385,17 @@ const std::vector<BuiltInExclusionEntry>& GetBuiltInExclusionEntries() {
             L"saeot_tray.exe", L"saeot_setup.exe", L"saeot_tests.exe"
         });
 
-        std::sort(out.begin(), out.end(), [](const BuiltInExclusionEntry& a, const BuiltInExclusionEntry& b) {
-            if (a.category != b.category) return static_cast<uint32_t>(a.category) < static_cast<uint32_t>(b.category);
-            return a.processName < b.processName;
-        });
-        return out;
-    }();
-    return kCatalog;
+    std::sort(out->begin(), out->end(), [](const BuiltInExclusionEntry& a, const BuiltInExclusionEntry& b) {
+        if (a.category != b.category) return static_cast<uint32_t>(a.category) < static_cast<uint32_t>(b.category);
+        return a.processName < b.processName;
+    });
+    g_builtInExclPtr = out;
+    return TRUE;
+}
+
+const std::vector<BuiltInExclusionEntry>& GetBuiltInExclusionEntries() {
+    InitOnceExecuteOnce(&g_builtInExclOnce, InitBuiltInExclOnce, nullptr, nullptr);
+    return *g_builtInExclPtr;
 }
 
 bool IsConsoleHostProcessName(const std::wstring& procNameLower) noexcept {
