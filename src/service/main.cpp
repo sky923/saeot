@@ -190,6 +190,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     shared.UpdateConfig(cfg);
     shared.SetTraceLogEnabled(genSettings.enableTraceLog);
     shared.SetChromiumBoostMode(genSettings.chromiumBoostMode);
+    shared.SetExcelRenderMode(genSettings.excelRenderMode);
     shared.SetAutoGdiScalingEnabled(genSettings.autoGdiScaling);
     InterlockedExchange(&shared.Get()->servicePid, static_cast<LONG>(GetCurrentProcessId()));
     InterlockedExchange(&shared.Get()->serviceElevated, elevated ? 1 : 0);
@@ -300,6 +301,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
     };
 
     uint32_t lastSyncedHanjaTier = ComputeHanjaBoostTier(cfg, shared.GetChromiumBoostMode());
+    SaeotExcelRenderMode lastSyncedExcelMode = shared.GetExcelRenderMode();
     auto syncEbdtMirrorCacheTelemetry = [&]() {
         const uint32_t curTier = ComputeHanjaBoostTier(shared.Get()->config, shared.GetChromiumBoostMode());
         lastSyncedHanjaTier = curTier;
@@ -474,6 +476,7 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
                 NativeRegistryGuard::ApplyLegacySystemFontSubstitutionFromDisk(true);
             }
             lastSyncedGen = shared.Get()->generation;
+            lastSyncedExcelMode = shared.GetExcelRenderMode();
             svc::ScanAndInjectDesktopProcesses(
                 g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);
             InterlockedExchange(&shared.Get()->cigProtectedProcesses, svc::GetActiveCigProtectedCount());
@@ -500,9 +503,20 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
             if (interactiveDesktopMode) {
                 NativeRegistryGuard::ApplyLegacySystemFontSubstitutionFromDisk(true);
             }
-            if (exclusionsChanged) {
+            const SaeotExcelRenderMode curExcelMode = shared.GetExcelRenderMode();
+            const bool excelModeChanged = (curExcelMode != lastSyncedExcelMode);
+            if (excelModeChanged) {
+                lastSyncedExcelMode = curExcelMode;
                 if (interactiveDesktopMode) {
                     NativeRegistryGuard::SyncExcelComAddinRegistration(true);
+                }
+            }
+            if (exclusionsChanged || excelModeChanged) {
+                if (interactiveDesktopMode && exclusionsChanged && !excelModeChanged) {
+                    NativeRegistryGuard::SyncExcelComAddinRegistration(true);
+                }
+                if (excelModeChanged && curExcelMode == kExcelRenderV2118) {
+                    svc::ResetInjectorCache();
                 }
                 svc::ScanAndInjectDesktopProcesses(
                     g_eventCtx.hook64Path, g_eventCtx.helper32Path, g_eventCtx.hook32Path, g_eventCtx.userExclusions);

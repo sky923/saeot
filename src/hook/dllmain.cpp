@@ -415,7 +415,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode, bool fromOfficialExc
     std::vector<std::wstring> userExclusions;
     std::wstring procName = GetCurrentProcessNameLower();
     const bool isSelfTray = (procName == L"saeot_tray.exe");
-    const bool isOfficialExcelAddinHost = fromOfficialExcelAddin && (procName == L"excel.exe");
+    const bool isExcelProc = IsExcelProcessName(procName);
     SaeotConfig diskCfg{};
     SaeotGeneralSettings diskGeneral{};
     if (!standaloneMode) {
@@ -438,10 +438,22 @@ static bool InitializeAllHooksInternal(bool standaloneMode, bool fromOfficialExc
                     break;
                 }
             }
-            const bool blockedByExclusion = isOfficialExcelAddinHost
-                ? userExcluded
-                : (userExcluded || IsMandatoryExcludedProcess(procName));
-            if (blockedByExclusion ||
+            bool blockedByExcelMode = false;
+            if (isExcelProc) {
+                SaeotExcelRenderMode effExcelMode = diskGeneral.excelRenderMode;
+                SharedControlHandle probeSh;
+                if (probeSh.OpenExisting(true) && probeSh.IsValid()) {
+                    effExcelMode = probeSh.GetExcelRenderMode();
+                }
+                if (effExcelMode == kExcelRenderExclude) {
+                    blockedByExcelMode = true;
+                } else if (effExcelMode == kExcelRenderComAddin && !fromOfficialExcelAddin) {
+                    blockedByExcelMode = true;
+                } else if (effExcelMode == kExcelRenderV2118 && fromOfficialExcelAddin) {
+                    blockedByExcelMode = true;
+                }
+            }
+            if (userExcluded || IsMandatoryExcludedProcess(procName) || blockedByExcelMode ||
                 IsAntiCheatProtectedImagePath(selfExePath) ||
                 (selfCmd && IsNonRenderingChromiumSubprocessCommandLine(selfCmd))) {
                 state.initialized.store(false);
@@ -700,10 +712,11 @@ static void AttachFromExcelComAddin(bool alreadyVisible) noexcept {
         return;
     }
 
-    // Only activate when saeot is currently running and enabled in Global\SaeotSharedControl_v2.
+    // Only activate via COM Add-in when saeot is running, enabled, and ExcelRenderMode == ComAddin.
     SharedControlHandle sh;
     if (!sh.OpenExisting(true) || !sh.IsValid() ||
-        sh.Get()->emergencyKill != 0 || sh.Get()->enabled == 0) {
+        sh.Get()->emergencyKill != 0 || sh.Get()->enabled == 0 ||
+        sh.GetExcelRenderMode() != kExcelRenderComAddin) {
         return;
     }
     sh.Close();
@@ -1018,6 +1031,18 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 
             if (saeot::IsMandatoryExcludedProcess(proc)) {
                 return TRUE;
+            }
+
+            // For Microsoft Excel (excel.exe / excelcnv.exe), only spawn DeferredInitThread when
+            // explicitly configured to v2.11.8 remote-injection mode; in Exclude or COM Add-in
+            // (default) modes, DllMain returns immediately with zero background threads!
+            if (saeot::IsExcelProcessName(proc)) {
+                saeot::SharedControlHandle sh;
+                const bool allowV2118 = sh.OpenExisting(true) && sh.IsValid() &&
+                    (sh.GetExcelRenderMode() == saeot::kExcelRenderV2118);
+                if (!allowV2118) {
+                    return TRUE;
+                }
             }
 
             // Fast command-line gate for non-rendering Chromium/CEF subprocesses (--type=gpu-process,

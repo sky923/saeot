@@ -50,6 +50,8 @@ struct MainWindow : MainWindowT<MainWindow> {
                             winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnChromiumBoostChanged(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnExcelRenderModeChanged(winrt::Windows::Foundation::IInspectable const&,
+                                  winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnSliderValueChanged(winrt::Windows::Foundation::IInspectable const&,
                               winrt::Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
     void OnTuningEditClick(winrt::Windows::Foundation::IInspectable const&,
@@ -308,6 +310,7 @@ private:
     void EnsureCompatBuiltInListBuilt(bool forceRebuild);
     void ApplyCompatSearchFilter();
     void UpdateCompatSummaryAndBadge();
+    void UpdateExcelManualExclusionBadge();
     void ShowCompatFeedback(const std::wstring& msg, const wchar_t* tone);
     void AddCompatExclusionFromInput();
     std::wstring BrowseForExeFilePath();

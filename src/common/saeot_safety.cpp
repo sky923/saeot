@@ -1725,16 +1725,27 @@ bool NativeRegistryGuard::SyncExcelComAddinRegistration(
     const std::wstring progId = (progIdOverride && progIdOverride[0]) ? std::wstring(progIdOverride) : std::wstring(kDefaultExcelAddinProgId);
     const std::wstring clsid  = (clsidOverride  && clsidOverride[0])  ? std::wstring(clsidOverride)  : std::wstring(kDefaultExcelAddinClsid);
 
-    // If user explicitly added excel.exe to their personal [ExcludeProcesses] list as enabled,
-    // automatically unregister the official Excel COM Add-in so Excel stays 100% untouched.
+    // Only register the official Excel COM Add-in when ExcelRenderMode == ComAddin AND
+    // excel.exe is NOT explicitly enabled in the user's personal [ExcludeProcesses] list.
     if (enable && !isTestOverride) {
-        SaeotConfig tmpCfg{};
-        std::vector<std::wstring> activeExcl;
-        if (LoadConfigFromIni(GetDefaultConfigPath(), tmpCfg, &activeExcl, nullptr)) {
-            for (const auto& ex : activeExcl) {
-                if (ex == L"excel.exe") {
-                    enable = false;
-                    break;
+        SaeotExcelRenderMode excelMode = kExcelRenderComAddin;
+        SharedControlHandle sh;
+        if (sh.OpenExisting(true) && sh.IsValid()) {
+            excelMode = sh.GetExcelRenderMode();
+        } else {
+            excelMode = LoadExcelRenderModeFromIni();
+        }
+        if (excelMode != kExcelRenderComAddin) {
+            enable = false;
+        } else {
+            SaeotConfig tmpCfg{};
+            std::vector<std::wstring> activeExcl;
+            if (LoadConfigFromIni(GetDefaultConfigPath(), tmpCfg, &activeExcl, nullptr)) {
+                for (const auto& ex : activeExcl) {
+                    if (ex == L"excel.exe") {
+                        enable = false;
+                        break;
+                    }
                 }
             }
         }
@@ -2001,10 +2012,21 @@ SaeotInstallStatus QuerySaeotInstallStatus(DWORD servicePid) {
     return st;
 }
 
+static bool IsExcelV2118ModeActiveForRefresh() noexcept {
+    SharedControlHandle sh;
+    if (sh.OpenExisting(true) && sh.IsValid()) {
+        return sh.GetExcelRenderMode() == kExcelRenderV2118;
+    }
+    return LoadExcelRenderModeFromIni() == kExcelRenderV2118;
+}
+
 static bool IsOfficeMainFrameWindowClassForRefresh(const wchar_t* cls) noexcept {
     if (!cls || !cls[0]) return false;
-    // Note: Excel (XLMAIN) uses Zero-Injection OS Native Pipeline Only and is intentionally excluded
-    // from extra WM_THEMECHANGED/WM_SYSCOLORCHANGE cache flushes so Excel is never disturbed.
+    // Excel (XLMAIN) only participates in WM_THEMECHANGED/WM_SYSCOLORCHANGE cache flushes when
+    // explicitly configured to v2.11.8 rendering mode; Exclude & COM Add-in modes leave XLMAIN untouched.
+    if (_wcsicmp(cls, L"XLMAIN") == 0) {
+        return IsExcelV2118ModeActiveForRefresh();
+    }
     static const wchar_t* kOfficeFrames[] = {
         L"OpusApp",
         L"PPTFrameClass",

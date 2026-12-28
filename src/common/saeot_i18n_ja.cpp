@@ -53,6 +53,9 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["chromium_boost.off"]     = L"オフ (標準バランス)";
     m["chromium_boost.hanja"]   = L"漢字のみ鮮明化";
     m["chromium_boost.all"]     = L"すべての文字を濃く (グローバルガンマ)";
+    m["excel_mode.exclude"]     = L"saeot レンダリング例外に指定 (安全)";
+    m["excel_mode.com_addin"]   = L"Excel COM アドイン (実験的・既定)";
+    m["excel_mode.v2118"]       = L"v2.11.8 方式のレンダリング (実験的)";
 
     // Update channels
     m["channel.release"]        = L"安定版 (Release)";
@@ -661,6 +664,9 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["cli.msg.theme_err"]      = L"[エラー] 不明な UI テーマ '%s' (指定可能: auto | system | light | dark)\n";
     m["cli.msg.chromium_boost_ok"]  = L"[saeot] Chromium ブラウザーブーストモードを保存・適用しました: %s (%s)\n";
     m["cli.msg.chromium_boost_err"] = L"[エラー] 不明な Chromium ブーストモード '%s' (指定可能: off | hanja | all)\n";
+    m["cli.status.excel_mode"]      = L"  Excel 方式:     %s (%s)\n";
+    m["cli.msg.excel_mode_ok"]      = L"[saeot] ● Excel レンダリング方式を変更しました: %s (%s)\n";
+    m["cli.msg.excel_mode_err"]     = L"[エラー] 不明な Excel レンダリング方式 '%s' (指定可能: exclude | com_addin | v2118)\n";
     m["cli.msg.channel_ok"]         = L"[saeot] アップデートチャンネルを保存しました: %s (%s)\n";
     m["cli.msg.channel_err"]        = L"[エラー] 不明なアップデートチャンネル '%s' (指定可能: release | beta)\n";
     m["cli.msg.update_banner"]      = L"  ★ [アップデート · %s チャンネル] 新バージョン %s (%s) が利用可能 (現在 v%s) — 'saeot_cli upgrade' で更新\n";
@@ -864,6 +870,10 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
 
     // Explicit Option Footnotes
     m["gui.footnote.chromium_boost"]   = L"※ Chromium 系ブラウザー (Chrome・Edge 等) を再起動すると反映されます。";
+    m["gui.lbl.excel_mode"]            = L"Microsoft Excel レンダリング方式";
+    m["gui.footnote.excel_mode"]       = L"※ Excel を再起動すると反映されます。互換性タブに excel.exe を手動追加した場合は例外が優先されます。";
+    m["gui.excel_mode.manual_excl_active"]   = L"互換性タブの例外に手動登録済み (例外を優先適用中)";
+    m["gui.excel_mode.manual_excl_inactive"] = L"互換性タブの例外リストに手動登録済み (無効)";
     m["gui.footnote.auto_gdi_scaling"] = L"※ 新規起動するレガシーアプリ・ダイアログから即時適用されます (起動中のアプリは再起動が必要)。";
     m["gui.footnote.fontsub.rules"]    = L"※ フック済みアプリは即時またはアプリ再起動後に反映されます。レガシー OS の FontSubstitutes が変更された場合のみシステム再起動が必要です。";
     m["gui.footnote.fontsub.winui"]    = L"※ フォントサイズは即時反映されます (一部シェル UI はエクスプローラー再起動または再サインインが必要・Firefox タブ/タイトルバー対応・Chrome タブバーは Chromium 固定 12px 仕様)。レガシー OS ダイアログのフォント変更 (FontSubstitutes) は再起動後に完全反映されます。";

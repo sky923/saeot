@@ -267,6 +267,7 @@ bool IsMutatingCliCommand(const std::wstring& cmd, int argc, wchar_t** argv) {
             cmd == L"style" || cmd == L"preset" ||
             cmd == L"pixel" || cmd == L"hinting" || cmd == L"subpixel" || cmd == L"lcdfilter" ||
             cmd == L"chromium-boost" || cmd == L"cjk-boost" || cmd == L"hanja-boost" || cmd == L"hanja" ||
+            cmd == L"excel-mode" || cmd == L"excel" ||
             cmd == L"channel" || cmd == L"update-channel" || cmd == L"ch") {
             return true;
         }
@@ -1454,6 +1455,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         const bool renderingActive = daemonRunning && sh.IsRenderingActive();
         const SaeotConfig& effCfg = daemonRunning ? s->config : savedCfg;
         const SaeotChromiumBoostMode effBoost = daemonRunning ? sh.GetChromiumBoostMode() : savedGen.chromiumBoostMode;
+        const SaeotExcelRenderMode   effExcel = daemonRunning ? sh.GetExcelRenderMode()   : savedGen.excelRenderMode;
 
         PrintRawW(L"\n========================================================================\n");
         PrintW(ko ? L"  새옷 (saeot) v%s [%s · %s] — 종합 폰트 렌더링 상태 리포트\n"
@@ -1523,6 +1525,9 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
             PrintRawW(i18n::TrFmt("cli.status.chromium_boost",
                 ChromiumBoostModeToName(effBoost).c_str(),
                 ChromiumBoostModeToKey(effBoost).c_str()));
+            PrintRawW(i18n::TrFmt("cli.status.excel_mode",
+                ExcelRenderModeToName(effExcel).c_str(),
+                ExcelRenderModeToKey(effExcel).c_str()));
             if (!briefMode) {
                 PrintLiveDesktopRegistrySummary(ko);
                 std::wstring rebootReason;
@@ -1797,6 +1802,7 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
             sh.UpdateConfig(def);
             sh.SetChromiumBoostMode(kChromiumBoostOff);
+            sh.SetExcelRenderMode(kExcelRenderComAddin);
             sh.SetAutoGdiScalingEnabled(true);
             if (sh.IsRenderingActive() && def.forceDisableClearType) {
                 NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(def, kChromiumBoostOff);
@@ -1994,6 +2000,43 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
         PrintRawW(i18n::TrFmt("cli.msg.chromium_boost_ok",
             ChromiumBoostModeToName(mode).c_str(),
             ChromiumBoostModeToKey(mode).c_str()));
+        return 0;
+    }
+
+    if (cmd == L"excel-mode" || cmd == L"excel") {
+        if (argc < 3) {
+            SaeotExcelRenderMode curMode = LoadExcelRenderModeFromIni();
+            SharedControlHandle sh;
+            if (sh.OpenExisting(true) && sh.IsValid()) {
+                curMode = sh.GetExcelRenderMode();
+            }
+            PrintRawW(i18n::TrFmt("cli.status.excel_mode",
+                ExcelRenderModeToName(curMode).c_str(),
+                ExcelRenderModeToKey(curMode).c_str()));
+            PrintW(L"  Available: exclude (safe) | com_addin (experimental default) | v2118 (experimental)\n");
+            return 0;
+        }
+        std::wstring req = argv[2];
+        SaeotExcelRenderMode mode = kExcelRenderComAddin;
+        if (!ParseExcelRenderMode(req, mode)) {
+            PrintRawW(i18n::TrFmt("cli.msg.excel_mode_err", req.c_str()));
+            return 1;
+        }
+        SaveExcelRenderModeToIni(mode);
+        SharedControlHandle sh;
+        bool isActive = false;
+        if (sh.OpenExisting(false) && !sh.IsReadOnly()) {
+            sh.SetExcelRenderMode(mode);
+            isActive = sh.IsRenderingActive();
+        }
+        NativeRegistryGuard::SyncExcelComAddinRegistration(isActive);
+        SignalConfigSyncEvent();
+        if (isActive) {
+            BroadcastSystemFontRefresh();
+        }
+        PrintRawW(i18n::TrFmt("cli.msg.excel_mode_ok",
+            ExcelRenderModeToName(mode).c_str(),
+            ExcelRenderModeToKey(mode).c_str()));
         return 0;
     }
 

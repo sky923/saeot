@@ -13975,25 +13975,50 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
             IsMandatoryExcludedProcess(L"officeappguardwin32.exe") &&
             IsMandatoryExcludedProcess(L"msoadfsb.exe");
 
-        bool excelZeroInjectCatalog = false;
-        for (const auto& entry : GetBuiltInExclusionEntries()) {
-            if (entry.processName == L"excel.exe" &&
-                entry.category == BuiltInExclusionCategory::NativeOsPipeline) {
-                excelZeroInjectCatalog = true;
-                break;
+        SaeotExcelRenderMode mExcl = kExcelRenderComAddin, mCom = kExcelRenderExclude, m2118 = kExcelRenderExclude;
+        const bool excelModeParseOk =
+            ParseExcelRenderMode(L"exclude", mExcl)   && mExcl == kExcelRenderExclude &&
+            ParseExcelRenderMode(L"com_addin", mCom)  && mCom  == kExcelRenderComAddin &&
+            ParseExcelRenderMode(L"v2118", m2118)     && m2118 == kExcelRenderV2118 &&
+            ExcelRenderModeToKey(kExcelRenderExclude)  == L"exclude" &&
+            ExcelRenderModeToKey(kExcelRenderComAddin) == L"com_addin" &&
+            ExcelRenderModeToKey(kExcelRenderV2118)    == L"v2118" &&
+            IsExcelProcessName(L"excel.exe") &&
+            IsExcelProcessName(L"excelcnv.exe") &&
+            !IsExcelProcessName(L"winword.exe");
+
+        // Verify INI round-trip for all 3 ExcelRenderMode values on an isolated temp file
+        bool excelIniRoundTripOk = false;
+        {
+            wchar_t tmpDir[MAX_PATH]{};
+            if (GetTempPathW(_countof(tmpDir), tmpDir) > 0) {
+                const std::wstring tmpIni = std::wstring(tmpDir) + L"saeot_test21_excel_mode.ini";
+                DeleteFileW(tmpIni.c_str());
+                SaeotConfig c = MakePresetConfig(kDefaultPreset);
+                SaeotGeneralSettings gSave{}, gLoad{};
+                bool allThreeOk = true;
+                for (SaeotExcelRenderMode mode : { kExcelRenderExclude, kExcelRenderComAddin, kExcelRenderV2118 }) {
+                    gSave.excelRenderMode = mode;
+                    gLoad.excelRenderMode = (mode == kExcelRenderExclude) ? kExcelRenderV2118 : kExcelRenderExclude;
+                    if (!SaveConfigToIni(tmpIni, c, {}, &gSave) ||
+                        !LoadConfigFromIni(tmpIni, c, nullptr, &gLoad) ||
+                        gLoad.excelRenderMode != mode) {
+                        allThreeOk = false;
+                    }
+                }
+                DeleteFileW(tmpIni.c_str());
+                excelIniRoundTripOk = allThreeOk;
             }
         }
-        const bool excelZeroInject =
-            IsMandatoryExcludedProcess(L"excel.exe") &&
-            IsMandatoryExcludedProcess(L"excelcnv.exe") &&
-            excelZeroInjectCatalog;
 
-        const bool otherOfficeAppsActive =
+        const bool officeAppsClassified =
+            !IsMandatoryExcludedProcess(L"excel.exe") &&
             !IsMandatoryExcludedProcess(L"winword.exe") &&
             !IsMandatoryExcludedProcess(L"powerpnt.exe") &&
             !IsMandatoryExcludedProcess(L"outlook.exe") &&
             !IsMandatoryExcludedProcess(L"onenote.exe") &&
             !IsMandatoryExcludedProcess(L"msaccess.exe") &&
+            IsOfficeClickToRunAppProcessName(L"excel.exe") &&
             IsOfficeClickToRunAppProcessName(L"winword.exe") &&
             IsOfficeClickToRunAppProcessName(L"powerpnt.exe") &&
             IsOfficeClickToRunAppProcessName(L"outlook.exe") &&
@@ -14012,8 +14037,8 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
             IsDialogGdiScalingDisallowedRuntimeModule(L"AppVIsvSubsystems64.dll") &&
             IsGdiScalingDisallowedSiblingFile(L"AppVIsvSubsystems64.dll");
 
-        CHECK(infraExcluded && excelZeroInject && otherOfficeAppsActive && gdiScalingBlocked,
-              "Excel uses Zero-Injection OS Native Pipeline, C2R daemons excluded, non-Excel Office apps enabled, AutoGdiScaling blocked");
+        CHECK(infraExcluded && excelModeParseOk && excelIniRoundTripOk && officeAppsClassified && gdiScalingBlocked,
+              "Excel 3-mode config/INI round-trip (exclude/com_addin/v2118), C2R daemons excluded, Office apps & AutoGdiScaling verified");
     }
 
     // 3. CreateProcessW early-APC skips Excel (Zero-Injection) & non-Excel Office C2R (WINWORD.EXE -> Golden Window)
@@ -14160,7 +14185,9 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
                 xaml.find("<Ellipse x:Name=\"TitleToggleOffRing\"") != std::string::npos &&
                 xaml.find("<Path x:Name=\"TitlePrivShieldOutline\"") != std::string::npos &&
                 xaml.find("Fill=\"Transparent\" StrokeThickness=\"1.5\"") != std::string::npos &&
-                xaml.find("<Border x:Name=\"TitlePrivPill\"") == std::string::npos;
+                xaml.find("<Border x:Name=\"TitlePrivPill\"") == std::string::npos &&
+                xaml.find("<ComboBox x:Name=\"ComboExcelRenderMode\"") != std::string::npos &&
+                xaml.find("<Border x:Name=\"BadgeExcelManualExcl\"") != std::string::npos;
         }
         CHECK(testRunnerNoUac && xamlInvariantsOk,
               "Automated test suite runs UAC-free (no requireAdministrator) and verifies vector titlebar toggle + outline shield XAML");
@@ -14443,10 +14470,21 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
         if (aChild) UnregisterClassW(L"SaeotTestOfficeChild", hInst);
         if (aWord)  UnregisterClassW(L"OpusApp", hInst);
 
+        SaeotExcelRenderMode effExcelMode = LoadExcelRenderModeFromIni();
+        {
+            SharedControlHandle shProbe;
+            if (shProbe.OpenExisting(true) && shProbe.IsValid()) {
+                effExcelMode = shProbe.GetExcelRenderMode();
+            }
+        }
+        const bool excelRefreshMatchesPolicy = (effExcelMode == kExcelRenderV2118)
+            ? (track.excelThemeCount > 0 && track.excelSysColCount > 0)
+            : (track.excelThemeCount == 0 && track.excelSysColCount == 0);
+
         CHECK(track.wordThemeCount > 0 && track.wordSysColCount > 0 &&
               track.wordChildThemeCount > 0 && track.wordChildSysColCount > 0 &&
-              track.excelThemeCount == 0 && track.excelSysColCount == 0,
-              "BroadcastSystemFontRefresh flushes non-Excel Office (OpusApp) while keeping Excel (XLMAIN) Zero-Injection untouched");
+              excelRefreshMatchesPolicy,
+              "BroadcastSystemFontRefresh flushes Office (OpusApp) and honors ExcelRenderMode policy for XLMAIN");
     }
 
     // 9. Official Microsoft Excel COM Add-in (IDTExtensibility2) server exports & HKCU registration round-trip

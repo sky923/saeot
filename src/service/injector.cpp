@@ -48,6 +48,18 @@ struct ClickToRunWaitArgs {
 
 bool IsPidStillAlive(DWORD pid) noexcept;
 
+// Remote injection into EXCEL.EXE / EXCELCNV.EXE is ONLY permitted when the user explicitly selects
+// kExcelRenderV2118 ("v2.11.8 방식의 렌더링"). In both Exclude and COM Add-in (default) modes,
+// saeot_svc never opens or injects into Excel!
+static bool IsExcelRemoteInjectionDisallowed(const std::wstring& nameLower) noexcept {
+    if (!IsExcelProcessName(nameLower)) return false;
+    SharedControlHandle sh;
+    if (sh.OpenExisting(true) && sh.IsValid()) {
+        return sh.GetExcelRenderMode() != kExcelRenderV2118;
+    }
+    return LoadExcelRenderModeFromIni() != kExcelRenderV2118;
+}
+
 void TryInjectSinglePid(
     DWORD pid,
     const std::wstring& nameLower,
@@ -429,7 +441,7 @@ void TryInjectSinglePid(
         }
     };
 
-    if (IsProcessExcluded(nameLower, userExclusions)) {
+    if (IsProcessExcluded(nameLower, userExclusions) || IsExcelRemoteInjectionDisallowed(nameLower)) {
         markSettled(false);
         return;
     }
@@ -799,6 +811,7 @@ bool InjectDllSameArch(
     std::wstring fullPath, nameLower;
     GetProcessFullImagePath(pid, fullPath, &nameLower);
     if (IsMandatoryExcludedProcess(nameLower) ||
+        IsExcelRemoteInjectionDisallowed(nameLower) ||
         IsAntiCheatProtectedImagePath(fullPath) ||
         IsNonRenderingChromiumSubprocessPid(pid)) {
         if (outOutcome) *outOutcome = InjectOutcome::SandboxProtected;
@@ -1159,6 +1172,7 @@ void InjectGuiProcessByPid(
     }
 
     if (IsProcessExcluded(nameLower, userExclusions) ||
+        IsExcelRemoteInjectionDisallowed(nameLower) ||
         IsAntiCheatProtectedImagePath(fullPath) ||
         IsDescendantOfAntiCheatProcess(pid) ||
         IsNonRenderingChromiumSubprocessPid(pid)) {
@@ -1236,7 +1250,7 @@ void InjectGuiProcessByPid(
         if (IsPidSettledOrBackingOff(targetPid)) continue;
         auto nameIt = pidToName.find(targetPid);
         if (nameIt == pidToName.end()) continue;
-        if (IsProcessExcluded(nameIt->second, userExclusions)) continue;
+        if (IsProcessExcluded(nameIt->second, userExclusions) || IsExcelRemoteInjectionDisallowed(nameIt->second)) continue;
 
         std::wstring childPath;
         GetProcessFullImagePath(targetPid, childPath);
@@ -1267,6 +1281,7 @@ void InjectGuiProcessByPidEarly(
 
     if (IsConsoleHostProcessName(nameLower) ||
         IsProcessExcluded(nameLower, userExclusions) ||
+        IsExcelRemoteInjectionDisallowed(nameLower) ||
         IsAntiCheatProtectedImagePath(fullPath) ||
         IsDescendantOfAntiCheatProcess(pid)) {
         return;
@@ -1359,7 +1374,7 @@ void ScanAndInjectNewGuiProcesses(
             if (IsPidSettledOrBackingOff(pid)) continue;
 
             std::wstring nameLower = ToLower(pe.szExeFile);
-            if (IsProcessExcluded(nameLower, userExclusions)) {
+            if (IsProcessExcluded(nameLower, userExclusions) || IsExcelRemoteInjectionDisallowed(nameLower)) {
                 std::lock_guard<std::mutex> lock(g_injCacheMutex);
                 g_pidStates[pid].settled = true;
                 continue;
@@ -1480,7 +1495,7 @@ void ScanAndInjectDesktopProcesses(
             if (pid <= 4 || pid == GetCurrentProcessId()) continue;
 
             std::wstring nameLower = ToLower(pe.szExeFile);
-            if (IsProcessExcluded(nameLower, userExclusions)) {
+            if (IsProcessExcluded(nameLower, userExclusions) || IsExcelRemoteInjectionDisallowed(nameLower)) {
                 std::lock_guard<std::mutex> lock(g_injCacheMutex);
                 g_pidStates[pid].settled = true;
                 continue;
