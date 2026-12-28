@@ -84,7 +84,7 @@ flowchart LR
 
 ### 1) 관리자 설치 패키지 (권장)
 
-[GitHub Releases](https://github.com/sky923/saeot/releases)에서 `saeot-v2.11.8-win11-<arch>-setup.exe`를 내려받아 실행합니다.
+[GitHub Releases](https://github.com/sky923/saeot/releases)에서 `saeot-v2.11.9-win11-<arch>-setup.exe`를 내려받아 실행합니다.
 
 > [!NOTE]
 > **Windows 11 스마트 앱 컨트롤(SAC):** 미서명 빌드이므로 SAC가 *켜기*면 설치·실행이 차단됩니다(*추가 정보 → 실행* 없음). **Windows 보안 → 앱 및 브라우저 컨트롤 → 스마트 앱 컨트롤 설정**에서 *끄기*로 전환하세요(구형 빌드는 화면 안내 확인 · Defender/SmartScreen 유지). 자세히: [FAQ.md](FAQ.md#1-1-windows-11-스마트-앱-컨트롤smart-app-control이-설치나-실행을-막는-경우-어떻게-해야-하나요)

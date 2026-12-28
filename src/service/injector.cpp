@@ -69,12 +69,12 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
         }
     } guard{ args->pid };
 
-    // Poll every 25ms (up to 4.0s) for the Click-to-Run "Golden Window":
-    // as soon as BOTH dwrite.dll AND an Office core DLL (mso*.dll) finish loading
-    // (typically t = 130-260ms — 450-700ms BEFORE XLMAIN/OpusApp/PPTFrameClass paints
-    // Frame #1!), inject immediately so 100% of Ribbon, Formula Bar, Grid, and Document
-    // Canvas render in macOS FreeType from pixel #1 with zero stale ClearType patches!
-    constexpr int kMaxPolls = 160; // 160 * 25ms = 4000ms
+    // Poll every 40ms (up to 15.0s for large workbooks / network files / COM add-ins) until
+    // Office finishes MsoSplash and displays its real main frame (XLMAIN / OpusApp / PPTFrameClass),
+    // matching v2.11.7's 100% crash-free post-splash readiness gate! Once ready, settle 50ms so
+    // initial WM_SHOWWINDOW finishes cleanly, then inject immediately (instead of waiting 500-2500ms)
+    // and let dllmain's full Office NetUI/Grid relayout flush repaint 100% of the UI instantaneously.
+    constexpr int kMaxPolls = 375; // 375 * 40ms = 15000ms
     for (int i = 0; i < kMaxPolls; ++i) {
         if (args->keepRunning && !args->keepRunning->load(std::memory_order_acquire)) {
             return 0;
@@ -90,13 +90,20 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
             }
         }
         if (IsProcessReadyForClickToRunInjection(args->pid)) {
+            Sleep(50);
+            if (args->keepRunning && !args->keepRunning->load(std::memory_order_acquire)) {
+                return 0;
+            }
+            if (!IsPidStillAlive(args->pid) || !IsProcessReadyForClickToRunInjection(args->pid)) {
+                continue;
+            }
             TryInjectSinglePid(
                 args->pid, args->nameLower,
                 args->hook64Path, args->helper32Path, args->hook32Path,
                 args->userExclusions);
             return 0;
         }
-        Sleep(25);
+        Sleep(40);
     }
     return 0;
 }
@@ -1304,10 +1311,9 @@ void InjectGuiProcessByPidEarly(
         if (!QueryExecutablePeInfo(fullPath, pe) || !pe.IsGuiSubsystem()) {
             return;
         }
-        // For Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) apps, do NOT inject
-        // at t=5ms before AppVIsvSubsystems*.dll & dwrite.dll load; instead schedule our non-blocking
-        // 25ms Golden-Window waiter so we inject the instant dwrite.dll + mso*.dll finish loading
-        // (t~130-260ms — 450-700ms BEFORE XLMAIN/OpusApp/PPTFrameClass paints Frame #1!).
+        // For Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) apps, NEVER inject
+        // during early startup or MsoSplash; schedule our non-blocking 40ms post-splash waiter so
+        // we inject ~50ms after MsoSplash closes and XLMAIN/OpusApp/PPTFrameClass is visible!
         if (pe.IsClickToRunOrDetoursInstrumented() || IsOfficeClickToRunAppProcessName(nameLower)) {
             ScheduleClickToRunGoldenWindowInject(
                 pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, keepRunning);
