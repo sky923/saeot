@@ -48,18 +48,6 @@ struct ClickToRunWaitArgs {
 
 bool IsPidStillAlive(DWORD pid) noexcept;
 
-// Remote injection into EXCEL.EXE / EXCELCNV.EXE is ONLY permitted when the user explicitly selects
-// kExcelRenderV2118 ("v2.11.8 방식의 렌더링"). In both Exclude and COM Add-in (default) modes,
-// saeot_svc never opens or injects into Excel!
-static bool IsExcelRemoteInjectionDisallowed(const std::wstring& nameLower) noexcept {
-    if (!IsExcelProcessName(nameLower)) return false;
-    SharedControlHandle sh;
-    if (sh.OpenExisting(true) && sh.IsValid()) {
-        return sh.GetExcelRenderMode() != kExcelRenderV2118;
-    }
-    return LoadExcelRenderModeFromIni() != kExcelRenderV2118;
-}
-
 void TryInjectSinglePid(
     DWORD pid,
     const std::wstring& nameLower,
@@ -81,11 +69,11 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
         }
     } guard{ args->pid };
 
-    // Poll every 25ms (up to 4.0s) for the Click-to-Run "Golden Window" (v2.11.8 flow):
+    // Poll every 25ms (up to 4.0s) for the Click-to-Run "Golden Window":
     // as soon as BOTH dwrite.dll AND an Office core DLL (mso*.dll) finish loading
-    // (typically t = 130-260ms — 450-700ms BEFORE OpusApp/PPTFrameClass paints Frame #1!),
-    // inject immediately so 100% of Ribbon and Document/Slide Canvas render in macOS FreeType
-    // from pixel #1 with zero stale ClearType patches! (Excel is excluded via Zero-Injection.)
+    // (typically t = 130-260ms — 450-700ms BEFORE XLMAIN/OpusApp/PPTFrameClass paints
+    // Frame #1!), inject immediately so 100% of Ribbon, Formula Bar, Grid, and Document
+    // Canvas render in macOS FreeType from pixel #1 with zero stale ClearType patches!
     constexpr int kMaxPolls = 160; // 160 * 25ms = 4000ms
     for (int i = 0; i < kMaxPolls; ++i) {
         if (args->keepRunning && !args->keepRunning->load(std::memory_order_acquire)) {
@@ -441,7 +429,7 @@ void TryInjectSinglePid(
         }
     };
 
-    if (IsProcessExcluded(nameLower, userExclusions) || IsExcelRemoteInjectionDisallowed(nameLower)) {
+    if (IsProcessExcluded(nameLower, userExclusions)) {
         markSettled(false);
         return;
     }
@@ -811,7 +799,6 @@ bool InjectDllSameArch(
     std::wstring fullPath, nameLower;
     GetProcessFullImagePath(pid, fullPath, &nameLower);
     if (IsMandatoryExcludedProcess(nameLower) ||
-        IsExcelRemoteInjectionDisallowed(nameLower) ||
         IsAntiCheatProtectedImagePath(fullPath) ||
         IsNonRenderingChromiumSubprocessPid(pid)) {
         if (outOutcome) *outOutcome = InjectOutcome::SandboxProtected;
@@ -1172,7 +1159,6 @@ void InjectGuiProcessByPid(
     }
 
     if (IsProcessExcluded(nameLower, userExclusions) ||
-        IsExcelRemoteInjectionDisallowed(nameLower) ||
         IsAntiCheatProtectedImagePath(fullPath) ||
         IsDescendantOfAntiCheatProcess(pid) ||
         IsNonRenderingChromiumSubprocessPid(pid)) {
@@ -1250,7 +1236,7 @@ void InjectGuiProcessByPid(
         if (IsPidSettledOrBackingOff(targetPid)) continue;
         auto nameIt = pidToName.find(targetPid);
         if (nameIt == pidToName.end()) continue;
-        if (IsProcessExcluded(nameIt->second, userExclusions) || IsExcelRemoteInjectionDisallowed(nameIt->second)) continue;
+        if (IsProcessExcluded(nameIt->second, userExclusions)) continue;
 
         std::wstring childPath;
         GetProcessFullImagePath(targetPid, childPath);
@@ -1281,7 +1267,6 @@ void InjectGuiProcessByPidEarly(
 
     if (IsConsoleHostProcessName(nameLower) ||
         IsProcessExcluded(nameLower, userExclusions) ||
-        IsExcelRemoteInjectionDisallowed(nameLower) ||
         IsAntiCheatProtectedImagePath(fullPath) ||
         IsDescendantOfAntiCheatProcess(pid)) {
         return;
@@ -1319,11 +1304,10 @@ void InjectGuiProcessByPidEarly(
         if (!QueryExecutablePeInfo(fullPath, pe) || !pe.IsGuiSubsystem()) {
             return;
         }
-        // For non-Excel Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) apps,
-        // do NOT inject at t=5ms before AppVIsvSubsystems*.dll & dwrite.dll load; instead schedule
-        // our non-blocking 25ms Golden-Window waiter so we inject the instant dwrite.dll + mso*.dll
-        // finish loading (t~130-260ms — 450-700ms BEFORE OpusApp/PPTFrameClass paints Frame #1!).
-        // (excel.exe & excelcnv.exe are already skipped above via IsMandatoryExcludedProcess.)
+        // For Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) apps, do NOT inject
+        // at t=5ms before AppVIsvSubsystems*.dll & dwrite.dll load; instead schedule our non-blocking
+        // 25ms Golden-Window waiter so we inject the instant dwrite.dll + mso*.dll finish loading
+        // (t~130-260ms — 450-700ms BEFORE XLMAIN/OpusApp/PPTFrameClass paints Frame #1!).
         if (pe.IsClickToRunOrDetoursInstrumented() || IsOfficeClickToRunAppProcessName(nameLower)) {
             ScheduleClickToRunGoldenWindowInject(
                 pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, keepRunning);
@@ -1374,7 +1358,7 @@ void ScanAndInjectNewGuiProcesses(
             if (IsPidSettledOrBackingOff(pid)) continue;
 
             std::wstring nameLower = ToLower(pe.szExeFile);
-            if (IsProcessExcluded(nameLower, userExclusions) || IsExcelRemoteInjectionDisallowed(nameLower)) {
+            if (IsProcessExcluded(nameLower, userExclusions)) {
                 std::lock_guard<std::mutex> lock(g_injCacheMutex);
                 g_pidStates[pid].settled = true;
                 continue;
@@ -1495,7 +1479,7 @@ void ScanAndInjectDesktopProcesses(
             if (pid <= 4 || pid == GetCurrentProcessId()) continue;
 
             std::wstring nameLower = ToLower(pe.szExeFile);
-            if (IsProcessExcluded(nameLower, userExclusions) || IsExcelRemoteInjectionDisallowed(nameLower)) {
+            if (IsProcessExcluded(nameLower, userExclusions)) {
                 std::lock_guard<std::mutex> lock(g_injCacheMutex);
                 g_pidStates[pid].settled = true;
                 continue;

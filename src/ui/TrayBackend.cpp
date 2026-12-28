@@ -308,7 +308,6 @@ void EnableMacOSRenderingInternal() {
         g_be.shared.UpdateConfig(g_be.editingCfg);
         g_be.shared.SetTraceLogEnabled(g_be.generalSettings.enableTraceLog);
         g_be.shared.SetChromiumBoostMode(g_be.generalSettings.chromiumBoostMode);
-        g_be.shared.SetExcelRenderMode(g_be.generalSettings.excelRenderMode);
         g_be.shared.SetAutoGdiScalingEnabled(g_be.generalSettings.autoGdiScaling);
         g_be.shared.SetEnabled(true);
     }
@@ -479,7 +478,6 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         const uint32_t oldTier = ComputeHanjaBoostTier(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
                         g_be.editingCfg = g_be.shared.Get()->config;
                         g_be.generalSettings.chromiumBoostMode = g_be.shared.GetChromiumBoostMode();
-                        g_be.generalSettings.excelRenderMode   = g_be.shared.GetExcelRenderMode();
                         g_be.generalSettings.autoGdiScaling    = g_be.shared.IsAutoGdiScalingEnabled();
                         const uint32_t newTier = ComputeHanjaBoostTier(g_be.editingCfg, g_be.generalSettings.chromiumBoostMode);
                         if (newTier != oldTier) g_be.ebdtSummaryLoaded = false;
@@ -1116,7 +1114,6 @@ bool InitializeTrayBackend(HINSTANCE hInst, bool forceStartService, const TrayUi
         }
         g_be.editingCfg = g_be.shared.Get()->config;
         g_be.generalSettings.chromiumBoostMode = g_be.shared.GetChromiumBoostMode();
-        g_be.generalSettings.excelRenderMode   = g_be.shared.GetExcelRenderMode();
         g_be.generalSettings.autoGdiScaling    = g_be.shared.IsAutoGdiScalingEnabled();
         g_be.lastObservedGen = g_be.shared.Get()->generation;
     }
@@ -1684,7 +1681,6 @@ bool ActionToggleActive() {
                 localShared.UpdateConfig(cfgCopy);
                 localShared.SetTraceLogEnabled(genEnabled.enableTraceLog);
                 localShared.SetChromiumBoostMode(genEnabled.chromiumBoostMode);
-                localShared.SetExcelRenderMode(genEnabled.excelRenderMode);
                 localShared.SetAutoGdiScalingEnabled(genEnabled.autoGdiScaling);
                 localShared.SetEnabled(true);
             }
@@ -1742,7 +1738,6 @@ bool ActionApplySettings() {
         g_be.shared.UpdateConfig(g_be.editingCfg);
         g_be.shared.SetTraceLogEnabled(g_be.generalSettings.enableTraceLog);
         g_be.shared.SetChromiumBoostMode(g_be.generalSettings.chromiumBoostMode);
-        g_be.shared.SetExcelRenderMode(g_be.generalSettings.excelRenderMode);
         g_be.shared.SetAutoGdiScalingEnabled(g_be.generalSettings.autoGdiScaling);
         g_be.shared.SetEnabled(true);
     }
@@ -1765,12 +1760,10 @@ bool ActionResetDefaults() {
 
     g_be.editingCfg = ResetConfigToDefaults(true);
     g_be.generalSettings.chromiumBoostMode = kChromiumBoostOff;
-    g_be.generalSettings.excelRenderMode   = kExcelRenderComAddin;
     g_be.generalSettings.autoGdiScaling    = true;
     if (g_be.shared.IsValid()) {
         g_be.shared.UpdateConfig(g_be.editingCfg);
         g_be.shared.SetChromiumBoostMode(g_be.generalSettings.chromiumBoostMode);
-        g_be.shared.SetExcelRenderMode(g_be.generalSettings.excelRenderMode);
         g_be.shared.SetAutoGdiScalingEnabled(true);
     }
     if (QueryVisualState() == kVisualActive && g_be.editingCfg.forceDisableClearType) {
@@ -1882,7 +1875,6 @@ bool ActionSaveUserExclusions(const std::vector<UserExclusionEntry>& entries) {
         InterlockedIncrement(&g_be.shared.Get()->generation);
     }
     SignalConfigSyncEvent();
-    NativeRegistryGuard::SyncExcelComAddinRegistration(g_be.generalSettings.enabled);
     BroadcastSystemFontRefresh();
 
     if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
@@ -2154,24 +2146,6 @@ void ActionChangeChromiumBoost(SaeotChromiumBoostMode mode) {
     RefreshEbdtMirrorStatus(true, false);
     if (QueryVisualState() == kVisualActive && g_be.editingCfg.forceDisableClearType) {
         NativeRegistryGuard::ApplyMacOSFriendlyDesktopSmoothing(g_be.editingCfg, mode);
-        BroadcastSystemFontRefresh();
-    }
-    if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();
-}
-
-void ActionChangeExcelRenderMode(SaeotExcelRenderMode mode) {
-    ScopedBackendActionGuard guard(112, 200, true);
-    if (!guard.IsEntered()) return;
-
-    g_be.generalSettings.excelRenderMode = mode;
-    SaveExcelRenderModeToIni(mode);
-    if (g_be.shared.IsValid() && !g_be.shared.IsReadOnly()) {
-        g_be.shared.SetExcelRenderMode(mode);
-    }
-    const bool isActive = (QueryVisualState() == kVisualActive);
-    NativeRegistryGuard::SyncExcelComAddinRegistration(isActive);
-    SignalConfigSyncEvent();
-    if (isActive) {
         BroadcastSystemFontRefresh();
     }
     if (g_be.callbacks.onStateChanged) g_be.callbacks.onStateChanged();

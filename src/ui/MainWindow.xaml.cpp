@@ -1579,7 +1579,6 @@ void MainWindow::InstallDropdownDismissGuards() {
     RegisterManagedComboBox(ComboSubpixel());
     RegisterManagedComboBox(ComboLcdFilter());
     RegisterManagedComboBox(ComboChromiumBoost());
-    RegisterManagedComboBox(ComboExcelRenderMode());
     RegisterManagedComboBox(ComboMacCharsTrigger());
     RegisterManagedComboBox(ComboMacGoogleDocsPngSize());
     RegisterManagedComboBox(ComboMacSubwordTrigger());
@@ -1690,7 +1689,6 @@ void MainWindow::SelectPage(UiNavPage page) {
             LblRenderingRestartNotice().Foreground(infoTb.title);
             if (IconRenderingRestartNotice()) IconRenderingRestartNotice().Foreground(infoTb.title);
         }
-        UpdateExcelManualExclusionBadge();
         UpdateRenderingTabChrome();
         if (m_renderingActiveTab == 0) {
             UpdateOpticalTuningLockUi();
@@ -1858,7 +1856,6 @@ void MainWindow::ApplyTheme(bool isDark) {
             LblRenderingRestartNotice().Foreground(infoTb.title);
             if (IconRenderingRestartNotice()) IconRenderingRestartNotice().Foreground(infoTb.title);
         }
-        UpdateExcelManualExclusionBadge();
         if (FontSubRestartNotice() && LblFontSubRestartNotice()) {
             FontSubRestartNotice().Background(infoTb.bg);
             FontSubRestartNotice().BorderBrush(infoTb.border);
@@ -2246,8 +2243,6 @@ void MainWindow::RefreshLocalization() {
     LblLcdFilter().Text    (W2H(i18n::Tr("gui.lbl.lcdfilter")));
     LblChromiumBoost().Text(W2H(i18n::Tr("gui.lbl.chromium_boost")));
     if (LblFootnoteChromiumBoost()) LblFootnoteChromiumBoost().Text(W2H(i18n::Tr("gui.footnote.chromium_boost")));
-    if (LblExcelRenderMode()) LblExcelRenderMode().Text(W2H(i18n::Tr("gui.lbl.excel_mode")));
-    if (LblFootnoteExcelRenderMode()) LblFootnoteExcelRenderMode().Text(W2H(i18n::Tr("gui.footnote.excel_mode")));
 
     // Optical Fine-Tuning user-friendly titles & detailed descriptions
     LblStemTitle().Text        (W2H(i18n::Tr("gui.tuning.stem.title")));
@@ -2313,11 +2308,6 @@ void MainWindow::RefreshLocalization() {
         i18n::Tr("chromium_boost.off"),
         i18n::Tr("chromium_boost.hanja"),
         i18n::Tr("chromium_boost.all")
-    });
-    refillCombo(ComboExcelRenderMode(), {
-        i18n::Tr("excel_mode.exclude"),
-        i18n::Tr("excel_mode.com_addin"),
-        i18n::Tr("excel_mode.v2118")
     });
     refillCombo(ComboUpdateChannel(), {
         i18n::Tr("channel.release"),
@@ -2823,13 +2813,6 @@ void MainWindow::SyncControlsFromEditingConfig() {
     ComboSubpixel().SelectedIndex(SubpixelPhasesToComboIndex(cfg.subpixelPhases));
     ComboLcdFilter().SelectedIndex(static_cast<int>(std::min<uint32_t>(cfg.lcdFilterMode, 2u)));
     ComboChromiumBoost().SelectedIndex(static_cast<int>(std::min<uint32_t>(static_cast<uint32_t>(gen.chromiumBoostMode), 2u)));
-    if (ComboExcelRenderMode()) {
-        int excelIdx = 1; // Default: index 1 = COM Add-in
-        if (gen.excelRenderMode == kExcelRenderExclude)    excelIdx = 0;
-        else if (gen.excelRenderMode == kExcelRenderV2118) excelIdx = 2;
-        ComboExcelRenderMode().SelectedIndex(excelIdx);
-    }
-    UpdateExcelManualExclusionBadge();
     ComboUpdateChannel().SelectedIndex(gen.updateChannel == kUpdateChannelBeta ? 1 : 0);
 
     if (!m_diagLayoutLoadedFromBe) {
@@ -3171,18 +3154,6 @@ void MainWindow::OnChromiumBoostChanged(IInspectable const&, SelectionChangedEve
     int idx = ComboChromiumBoost().SelectedIndex();
     if (idx < 0 || idx > 2) return;
     ActionChangeChromiumBoost(static_cast<SaeotChromiumBoostMode>(idx));
-}
-
-void MainWindow::OnExcelRenderModeChanged(IInspectable const&, SelectionChangedEventArgs const&) {
-    if (m_syncingUi) return;
-    if (!ComboExcelRenderMode()) return;
-    int idx = ComboExcelRenderMode().SelectedIndex();
-    if (idx < 0 || idx > 2) return;
-    SaeotExcelRenderMode mode = kExcelRenderComAddin;
-    if (idx == 0)      mode = kExcelRenderExclude;
-    else if (idx == 2) mode = kExcelRenderV2118;
-    ActionChangeExcelRenderMode(mode);
-    UpdateExcelManualExclusionBadge();
 }
 
 void MainWindow::SetOpticalTuningEditUnlocked(bool unlocked) {
@@ -10337,7 +10308,6 @@ static std::wstring BuiltInExclusionCategoryText(BuiltInExclusionCategory cat) {
         case BuiltInExclusionCategory::GpuDaemon:            return i18n::Tr("gui.compat.cat.gpu");
         case BuiltInExclusionCategory::CliAndBackground:     return i18n::Tr("gui.compat.cat.cli");
         case BuiltInExclusionCategory::SaeotInternal:        return i18n::Tr("gui.compat.cat.saeot");
-        case BuiltInExclusionCategory::NativeOsPipeline:     return i18n::Tr("gui.compat.cat.native_os");
         default:                                             return i18n::Tr("gui.compat.cat.system");
     }
 }
@@ -10347,7 +10317,6 @@ static const wchar_t* BuiltInExclusionCategoryTone(BuiltInExclusionCategory cat)
         case BuiltInExclusionCategory::SecurityAndAntiCheat: return L"Amber";
         case BuiltInExclusionCategory::GpuDaemon:            return L"Blue";
         case BuiltInExclusionCategory::SaeotInternal:        return L"Emerald";
-        case BuiltInExclusionCategory::NativeOsPipeline:     return L"Blue";
         default:                                             return L"Slate";
     }
 }
@@ -10535,40 +10504,6 @@ void MainWindow::UpdateCompatSummaryAndBadge() {
         LblCompatCountSummary().Text(W2H(i18n::TrFmt(
             "gui.compat.summary_fmt", totalUser, activeUserCount, totalBuiltIn)));
     }
-    UpdateExcelManualExclusionBadge();
-}
-
-void MainWindow::UpdateExcelManualExclusionBadge() {
-    if (!BadgeExcelManualExcl() || !LblExcelManualExcl()) return;
-    const auto& entries = (m_compatSyncedRev == Backend().exclusionsRevision && !m_compatUserEntries.empty())
-        ? m_compatUserEntries
-        : Backend().userExclusionEntries;
-    bool found = false;
-    bool active = false;
-    for (const auto& e : entries) {
-        if (IsExcelProcessName(e.processName)) {
-            found = true;
-            if (e.enabled) {
-                active = true;
-                break;
-            }
-        }
-    }
-    if (!found) {
-        BadgeExcelManualExcl().Visibility(Visibility::Collapsed);
-        return;
-    }
-    const ToneBrushes tb = GetToneBrushes(active ? L"Amber" : L"Slate", Backend().uiDarkMode);
-    BadgeExcelManualExcl().Background(tb.bg);
-    BadgeExcelManualExcl().BorderBrush(tb.border);
-    LblExcelManualExcl().Foreground(tb.title);
-    if (IconExcelManualExcl()) {
-        IconExcelManualExcl().Glyph(active ? L"\uE7BA" : L"\uE946");
-        IconExcelManualExcl().Foreground(tb.title);
-    }
-    LblExcelManualExcl().Text(W2H(i18n::Tr(
-        active ? "gui.excel_mode.manual_excl_active" : "gui.excel_mode.manual_excl_inactive")));
-    BadgeExcelManualExcl().Visibility(Visibility::Visible);
 }
 
 void MainWindow::ShowCompatFeedback(const std::wstring& msg, const wchar_t* tone) {

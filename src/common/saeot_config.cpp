@@ -358,9 +358,6 @@ static bool WriteConfigSingleFile(
             std::wstring boostKey = ChromiumBoostModeToKey(general->chromiumBoostMode);
             ok &= (WritePrivateProfileStringW(L"Rendering", L"ChromiumBoostMode",
                 boostKey.c_str(), targetPath.c_str()) != FALSE);
-            std::wstring excelKey = ExcelRenderModeToKey(general->excelRenderMode);
-            ok &= (WritePrivateProfileStringW(L"Rendering", L"ExcelRenderMode",
-                excelKey.c_str(), targetPath.c_str()) != FALSE);
             ok &= WriteIniUInt(L"Rendering", L"AutoGdiScaling", general->autoGdiScaling ? 1u : 0u, targetPath);
         }
 
@@ -427,7 +424,6 @@ bool LoadConfigFromIni(
         outGeneral->enableTraceLog    = false;
         outGeneral->uiTheme           = L"auto";
         outGeneral->chromiumBoostMode = kChromiumBoostOff;
-        outGeneral->excelRenderMode   = kExcelRenderComAddin;
         outGeneral->updateChannel     = kUpdateChannelRelease;
         outGeneral->autoGdiScaling    = true;
         outGeneral->diagDetailRatio   = static_cast<float>(kDiagDefaultDetailRatio);
@@ -464,12 +460,6 @@ bool LoadConfigFromIni(
         SaeotChromiumBoostMode parsedBoost = kChromiumBoostOff;
         if (ParseChromiumBoostMode(boostBuf, parsedBoost)) {
             outGeneral->chromiumBoostMode = parsedBoost;
-        }
-        wchar_t excelBuf[64]{};
-        GetPrivateProfileStringW(L"Rendering", L"ExcelRenderMode", L"com_addin", excelBuf, 64, iniPath.c_str());
-        SaeotExcelRenderMode parsedExcel = kExcelRenderComAddin;
-        if (ParseExcelRenderMode(excelBuf, parsedExcel)) {
-            outGeneral->excelRenderMode = parsedExcel;
         }
         outGeneral->autoGdiScaling = (GetPrivateProfileIntW(L"Rendering", L"AutoGdiScaling", 1, iniPath.c_str()) != 0);
     }
@@ -739,67 +729,6 @@ SaeotChromiumBoostMode LoadChromiumBoostModeFromIni() {
     GetPrivateProfileStringW(L"Rendering", L"ChromiumBoostMode", L"off", buf, 64, path.c_str());
     SaeotChromiumBoostMode parsed = kChromiumBoostOff;
     return ParseChromiumBoostMode(buf, parsed) ? parsed : kChromiumBoostOff;
-}
-
-bool ParseExcelRenderMode(const std::wstring& raw, SaeotExcelRenderMode& outMode) {
-    std::wstring low = ToLower(raw);
-    if (low == L"exclude" || low == L"excluded" || low == L"off" || low == L"safe" || low == L"none" || low == L"1") {
-        outMode = kExcelRenderExclude;
-        return true;
-    }
-    if (low == L"com_addin" || low == L"com-addin" || low == L"addin" || low == L"com" || low == L"default" || low == L"0") {
-        outMode = kExcelRenderComAddin;
-        return true;
-    }
-    if (low == L"v2118" || low == L"v2.11.8" || low == L"2.11.8" || low == L"golden" || low == L"inject" || low == L"2") {
-        outMode = kExcelRenderV2118;
-        return true;
-    }
-    return false;
-}
-
-std::wstring ExcelRenderModeToKey(SaeotExcelRenderMode mode) {
-    switch (mode) {
-        case kExcelRenderExclude: return L"exclude";
-        case kExcelRenderV2118:   return L"v2118";
-        default:                  return L"com_addin";
-    }
-}
-
-std::wstring ExcelRenderModeToName(SaeotExcelRenderMode mode) {
-    switch (mode) {
-        case kExcelRenderExclude: return i18n::Tr("excel_mode.exclude");
-        case kExcelRenderV2118:   return i18n::Tr("excel_mode.v2118");
-        default:                  return i18n::Tr("excel_mode.com_addin");
-    }
-}
-
-bool SaveExcelRenderModeToIni(SaeotExcelRenderMode mode) {
-    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
-    const std::wstring val = ExcelRenderModeToKey(mode);
-    const std::wstring userPath = GetUserConfigPath();
-    const std::wstring sysPath  = GetSystemConfigPath();
-    bool ok1 = (WritePrivateProfileStringW(L"Rendering", L"ExcelRenderMode", val.c_str(), userPath.c_str()) != FALSE);
-    bool ok2 = (WritePrivateProfileStringW(L"Rendering", L"ExcelRenderMode", val.c_str(), sysPath.c_str()) != FALSE);
-    FlushWin32IniCache(userPath);
-    FlushWin32IniCache(sysPath);
-    return ok1 || ok2;
-}
-
-SaeotExcelRenderMode LoadExcelRenderModeFromIni() {
-    ScopedNamedMutex cfgLock(kMutexConfigIniName, 5000);
-    std::wstring path = GetDefaultConfigPath();
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        return kExcelRenderComAddin;
-    }
-    wchar_t buf[64]{};
-    GetPrivateProfileStringW(L"Rendering", L"ExcelRenderMode", L"com_addin", buf, 64, path.c_str());
-    SaeotExcelRenderMode parsed = kExcelRenderComAddin;
-    return ParseExcelRenderMode(buf, parsed) ? parsed : kExcelRenderComAddin;
-}
-
-bool IsExcelProcessName(const std::wstring& procNameLower) noexcept {
-    return procNameLower == L"excel.exe" || procNameLower == L"excelcnv.exe";
 }
 
 bool ParseUpdateChannel(const std::wstring& raw, SaeotUpdateChannel& outChannel) {
@@ -1269,8 +1198,7 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"gameinputsvc.exe",
         L"mixedrealitypairinghelper.exe",
         // Microsoft Office Click-to-Run virtualization/streaming infrastructure daemons & brokers
-        // (Word/PowerPoint/Outlook/OneNote/Access/etc. use v2.11.8 Golden Window;
-        // Microsoft Excel is controlled dynamically via Rendering.ExcelRenderMode: Exclude / COM Add-in / v2.11.8!)
+        // (NOT user apps like excel.exe/winword.exe/powerpnt.exe — those stay 100% enabled for font rendering!)
         L"officeclicktorun.exe",
         L"officec2rclient.exe",
         L"integratedoffice.exe",

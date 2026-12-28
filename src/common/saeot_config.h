@@ -13,7 +13,6 @@ struct SaeotGeneralSettings {
     bool                   enableTraceLog    = false;   // false = errors-only log (default); true = also record full attempt/info trace
     std::wstring           uiTheme           = L"auto"; // "auto" (follow system), "light", or "dark"
     SaeotChromiumBoostMode chromiumBoostMode = kChromiumBoostOff;     // Chromium CIG boost scope: off (default) | hanja | all
-    SaeotExcelRenderMode   excelRenderMode   = kExcelRenderComAddin;  // Excel rendering strategy: com_addin (default) | exclude | v2118
     SaeotUpdateChannel     updateChannel     = kUpdateChannelRelease; // Update channel: release (default) | beta
     bool                   autoGdiScaling    = true;                  // Auto-promote DPI-Unaware legacy GDI apps/installers to UNAWARE_GDISCALED (default true)
     float                  diagDetailRatio   = 0.44f;                 // Diagnostic log explanation pane size ratio [0.15..0.88]
@@ -35,8 +34,7 @@ enum class BuiltInExclusionCategory : uint32_t {
     SecurityAndAntiCheat = 1,
     GpuDaemon            = 2,
     CliAndBackground     = 3,
-    SaeotInternal        = 4,
-    NativeOsPipeline     = 5
+    SaeotInternal        = 4
 };
 
 struct BuiltInExclusionEntry {
@@ -76,12 +74,6 @@ std::wstring ChromiumBoostModeToKey(SaeotChromiumBoostMode mode);
 std::wstring ChromiumBoostModeToName(SaeotChromiumBoostMode mode);
 bool SaveChromiumBoostModeToIni(SaeotChromiumBoostMode mode);
 SaeotChromiumBoostMode LoadChromiumBoostModeFromIni();
-bool ParseExcelRenderMode(const std::wstring& raw, SaeotExcelRenderMode& outMode);
-std::wstring ExcelRenderModeToKey(SaeotExcelRenderMode mode);
-std::wstring ExcelRenderModeToName(SaeotExcelRenderMode mode);
-bool SaveExcelRenderModeToIni(SaeotExcelRenderMode mode);
-SaeotExcelRenderMode LoadExcelRenderModeFromIni();
-bool IsExcelProcessName(const std::wstring& procNameLower) noexcept;
 bool ParseUpdateChannel(const std::wstring& raw, SaeotUpdateChannel& outChannel);
 std::wstring UpdateChannelToKey(SaeotUpdateChannel ch);
 std::wstring UpdateChannelToName(SaeotUpdateChannel ch);

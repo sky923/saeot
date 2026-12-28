@@ -13960,7 +13960,7 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
               "PE section parser detects Office Click-to-Run (.c2r) & Microsoft Detours (.detourc/.detourd) on PE32/PE64");
     }
 
-    // 2. Office C2R daemons & Excel (Zero-Injection OS Native Pipeline) excluded while non-Excel Office apps stay enabled
+    // 2. Office Click-to-Run infrastructure daemons excluded while user Office apps stay enabled for font rendering
     {
         const bool infraExcluded =
             IsMandatoryExcludedProcess(L"officeclicktorun.exe") &&
@@ -13975,43 +13975,7 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
             IsMandatoryExcludedProcess(L"officeappguardwin32.exe") &&
             IsMandatoryExcludedProcess(L"msoadfsb.exe");
 
-        SaeotExcelRenderMode mExcl = kExcelRenderComAddin, mCom = kExcelRenderExclude, m2118 = kExcelRenderExclude;
-        const bool excelModeParseOk =
-            ParseExcelRenderMode(L"exclude", mExcl)   && mExcl == kExcelRenderExclude &&
-            ParseExcelRenderMode(L"com_addin", mCom)  && mCom  == kExcelRenderComAddin &&
-            ParseExcelRenderMode(L"v2118", m2118)     && m2118 == kExcelRenderV2118 &&
-            ExcelRenderModeToKey(kExcelRenderExclude)  == L"exclude" &&
-            ExcelRenderModeToKey(kExcelRenderComAddin) == L"com_addin" &&
-            ExcelRenderModeToKey(kExcelRenderV2118)    == L"v2118" &&
-            IsExcelProcessName(L"excel.exe") &&
-            IsExcelProcessName(L"excelcnv.exe") &&
-            !IsExcelProcessName(L"winword.exe");
-
-        // Verify INI round-trip for all 3 ExcelRenderMode values on an isolated temp file
-        bool excelIniRoundTripOk = false;
-        {
-            wchar_t tmpDir[MAX_PATH]{};
-            if (GetTempPathW(_countof(tmpDir), tmpDir) > 0) {
-                const std::wstring tmpIni = std::wstring(tmpDir) + L"saeot_test21_excel_mode.ini";
-                DeleteFileW(tmpIni.c_str());
-                SaeotConfig c = MakePresetConfig(kDefaultPreset);
-                SaeotGeneralSettings gSave{}, gLoad{};
-                bool allThreeOk = true;
-                for (SaeotExcelRenderMode mode : { kExcelRenderExclude, kExcelRenderComAddin, kExcelRenderV2118 }) {
-                    gSave.excelRenderMode = mode;
-                    gLoad.excelRenderMode = (mode == kExcelRenderExclude) ? kExcelRenderV2118 : kExcelRenderExclude;
-                    if (!SaveConfigToIni(tmpIni, c, {}, &gSave) ||
-                        !LoadConfigFromIni(tmpIni, c, nullptr, &gLoad) ||
-                        gLoad.excelRenderMode != mode) {
-                        allThreeOk = false;
-                    }
-                }
-                DeleteFileW(tmpIni.c_str());
-                excelIniRoundTripOk = allThreeOk;
-            }
-        }
-
-        const bool officeAppsClassified =
+        const bool officeAppsActive =
             !IsMandatoryExcludedProcess(L"excel.exe") &&
             !IsMandatoryExcludedProcess(L"winword.exe") &&
             !IsMandatoryExcludedProcess(L"powerpnt.exe") &&
@@ -14037,11 +14001,11 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
             IsDialogGdiScalingDisallowedRuntimeModule(L"AppVIsvSubsystems64.dll") &&
             IsGdiScalingDisallowedSiblingFile(L"AppVIsvSubsystems64.dll");
 
-        CHECK(infraExcluded && excelModeParseOk && excelIniRoundTripOk && officeAppsClassified && gdiScalingBlocked,
-              "Excel 3-mode config/INI round-trip (exclude/com_addin/v2118), C2R daemons excluded, Office apps & AutoGdiScaling verified");
+        CHECK(infraExcluded && officeAppsActive && gdiScalingBlocked,
+              "Office C2R daemons excluded, user Office apps enabled for rendering, and AutoGdiScaling blocked on Office/App-V");
     }
 
-    // 3. CreateProcessW early-APC skips Excel (Zero-Injection) & non-Excel Office C2R (WINWORD.EXE -> Golden Window)
+    // 3. CreateProcessW early-APC skips Office Click-to-Run (EXCEL.EXE) so AppVIsvSubsystems/Detours never races
     {
         wchar_t selfExe[MAX_PATH * 2]{};
         GetModuleFileNameW(nullptr, selfExe, _countof(selfExe));
@@ -14050,8 +14014,7 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
         GetTempPathW(_countof(tmpDir), tmpDir);
         const std::wstring probeDir = std::wstring(tmpDir) + L"saeot_c2r_apc_" + std::to_wstring(GetCurrentProcessId());
         CreateDirectoryW(probeDir.c_str(), nullptr);
-        const std::wstring excelProbe  = probeDir + L"\\excel.exe";
-        const std::wstring wordProbe   = probeDir + L"\\winword.exe";
+        const std::wstring excelProbe = probeDir + L"\\excel.exe";
         const std::wstring normalProbe = probeDir + L"\\normal_gui_probe.exe";
 
         auto makeGuiCopy = [&](const std::wstring& dstPath) -> bool {
@@ -14078,7 +14041,7 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
             return patched;
         };
 
-        const bool copiesOk = makeGuiCopy(excelProbe) && makeGuiCopy(wordProbe) && makeGuiCopy(normalProbe);
+        const bool copiesOk = makeGuiCopy(excelProbe) && makeGuiCopy(normalProbe);
 
         SharedControlHandle sh;
         SaeotConfig origCfg{};
@@ -14104,7 +14067,6 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
         auto pShut = hHook ? reinterpret_cast<FnHookShut>(GetProcAddress(hHook, "SaeotHookShutdown")) : nullptr;
 
         DWORD excelExit  = 999;
-        DWORD wordExit   = 999;
         DWORD normalExit = 999;
         if (copiesOk && pInit && pShut && pInit(TRUE)) {
             auto runChild = [](const std::wstring& exePath) -> DWORD {
@@ -14121,7 +14083,6 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
                 return code;
             };
             excelExit  = runChild(excelProbe);
-            wordExit   = runChild(wordProbe);
             normalExit = runChild(normalProbe);
             pShut();
         }
@@ -14132,16 +14093,15 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
             sh.SetEnabled(origEnabled != 0);
         }
         DeleteFileW(excelProbe.c_str());
-        DeleteFileW(wordProbe.c_str());
         DeleteFileW(normalProbe.c_str());
         RemoveDirectoryW(probeDir.c_str());
 
-        if (!(copiesOk && excelExit == 1 && wordExit == 1 && normalExit == 42)) {
-            printf("    [DIAG Test21] copiesOk=%d excelExit=%lu wordExit=%lu (want 1=skipped) normalExit=%lu (want 42=injected)\n",
-                copiesOk ? 1 : 0, excelExit, wordExit, normalExit);
+        if (!(copiesOk && excelExit == 1 && normalExit == 42)) {
+            printf("    [DIAG Test21] copiesOk=%d excelExit=%lu (want 1=skipped) normalExit=%lu (want 42=injected)\n",
+                copiesOk ? 1 : 0, excelExit, normalExit);
         }
-        CHECK(copiesOk && excelExit == 1 && wordExit == 1 && normalExit == 42,
-              "CreateProcessW early APC skips Excel (Zero-Injection) & Word C2R while still injecting standard GUI children");
+        CHECK(copiesOk && excelExit == 1 && normalExit == 42,
+              "CreateProcessW early APC skips Office Click-to-Run (excel.exe) while still injecting standard GUI children");
     }
 
     // 4. UAC-free automated test runner invariant + headless WinUI 3 titlebar XAML regression check
@@ -14185,9 +14145,7 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
                 xaml.find("<Ellipse x:Name=\"TitleToggleOffRing\"") != std::string::npos &&
                 xaml.find("<Path x:Name=\"TitlePrivShieldOutline\"") != std::string::npos &&
                 xaml.find("Fill=\"Transparent\" StrokeThickness=\"1.5\"") != std::string::npos &&
-                xaml.find("<Border x:Name=\"TitlePrivPill\"") == std::string::npos &&
-                xaml.find("<ComboBox x:Name=\"ComboExcelRenderMode\"") != std::string::npos &&
-                xaml.find("<Border x:Name=\"BadgeExcelManualExcl\"") != std::string::npos;
+                xaml.find("<Border x:Name=\"TitlePrivPill\"") == std::string::npos;
         }
         CHECK(testRunnerNoUac && xamlInvariantsOk,
               "Automated test suite runs UAC-free (no requireAdministrator) and verifies vector titlebar toggle + outline shield XAML");
@@ -14376,71 +14334,51 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
               "Hooked DWriteCreateFactory(SHARED+ISOLATED) under active font substitution executes with zero recursion or fault");
     }
 
-    // 8. Verify non-Excel Office (OpusApp) full cache refresh (WM_THEMECHANGED + WM_SYSCOLORCHANGE)
-    //    while Excel (XLMAIN) stays untouched by extra theme/syscolor messages (Zero-Injection policy)
+    // 8. Verify Office Click-to-Run post-attach & live-toggle full cache refresh (WM_THEMECHANGED + WM_SYSCOLORCHANGE)
     {
         HINSTANCE hInst = GetModuleHandleW(nullptr);
         struct RefreshTrack {
-            int wordThemeCount = 0;
-            int wordSysColCount = 0;
-            int wordChildThemeCount = 0;
-            int wordChildSysColCount = 0;
-            int excelThemeCount = 0;
-            int excelSysColCount = 0;
+            int themeCount = 0;
+            int sysColCount = 0;
+            int childThemeCount = 0;
+            int childSysColCount = 0;
         } track{};
 
-        auto wordTopProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
+        auto topProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
             auto* t = reinterpret_cast<RefreshTrack*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
             if (t) {
-                if (msg == WM_THEMECHANGED)   ++t->wordThemeCount;
-                if (msg == WM_SYSCOLORCHANGE) ++t->wordSysColCount;
+                if (msg == WM_THEMECHANGED)   ++t->themeCount;
+                if (msg == WM_SYSCOLORCHANGE) ++t->sysColCount;
             }
             return DefWindowProcW(hwnd, msg, wp, lp);
         };
-        auto wordChildProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
+        auto childProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
             auto* t = reinterpret_cast<RefreshTrack*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
             if (t) {
-                if (msg == WM_THEMECHANGED)   ++t->wordChildThemeCount;
-                if (msg == WM_SYSCOLORCHANGE) ++t->wordChildSysColCount;
-            }
-            return DefWindowProcW(hwnd, msg, wp, lp);
-        };
-        auto excelTopProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
-            auto* t = reinterpret_cast<RefreshTrack*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-            if (t) {
-                if (msg == WM_THEMECHANGED)   ++t->excelThemeCount;
-                if (msg == WM_SYSCOLORCHANGE) ++t->excelSysColCount;
+                if (msg == WM_THEMECHANGED)   ++t->childThemeCount;
+                if (msg == WM_SYSCOLORCHANGE) ++t->childSysColCount;
             }
             return DefWindowProcW(hwnd, msg, wp, lp);
         };
 
-        WNDCLASSW wcWord{};
-        wcWord.lpfnWndProc = wordTopProc;
-        wcWord.hInstance = hInst;
-        wcWord.lpszClassName = L"OpusApp";
-        ATOM aWord = RegisterClassW(&wcWord);
+        WNDCLASSW wcTop{};
+        wcTop.lpfnWndProc = topProc;
+        wcTop.hInstance = hInst;
+        wcTop.lpszClassName = L"XLMAIN";
+        ATOM aTop = RegisterClassW(&wcTop);
 
         WNDCLASSW wcChild{};
-        wcChild.lpfnWndProc = wordChildProc;
+        wcChild.lpfnWndProc = childProc;
         wcChild.hInstance = hInst;
         wcChild.lpszClassName = L"SaeotTestOfficeChild";
         ATOM aChild = RegisterClassW(&wcChild);
 
-        WNDCLASSW wcExcel{};
-        wcExcel.lpfnWndProc = excelTopProc;
-        wcExcel.hInstance = hInst;
-        wcExcel.lpszClassName = L"XLMAIN";
-        ATOM aExcel = RegisterClassW(&wcExcel);
-
-        HWND hWord = CreateWindowExW(WS_EX_NOACTIVATE, L"OpusApp", L"Document1 - Word",
+        HWND hTop = CreateWindowExW(WS_EX_NOACTIVATE, L"XLMAIN", L"Book1 - Excel",
             WS_OVERLAPPEDWINDOW | WS_VISIBLE, -2000, -2000, 400, 300, nullptr, nullptr, hInst, nullptr);
-        HWND hChild = hWord ? CreateWindowExW(0, L"SaeotTestOfficeChild", L"NetUI",
-            WS_CHILD | WS_VISIBLE, 0, 0, 300, 100, hWord, nullptr, hInst, nullptr) : nullptr;
-        HWND hExcel = CreateWindowExW(WS_EX_NOACTIVATE, L"XLMAIN", L"Book1 - Excel",
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE, -2000, -2000, 400, 300, nullptr, nullptr, hInst, nullptr);
-        if (hWord)  SetWindowLongPtrW(hWord,  GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&track));
+        HWND hChild = hTop ? CreateWindowExW(0, L"SaeotTestOfficeChild", L"NetUI",
+            WS_CHILD | WS_VISIBLE, 0, 0, 300, 100, hTop, nullptr, hInst, nullptr) : nullptr;
+        if (hTop)   SetWindowLongPtrW(hTop,   GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&track));
         if (hChild) SetWindowLongPtrW(hChild, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&track));
-        if (hExcel) SetWindowLongPtrW(hExcel, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&track));
 
         // Pump initial creation messages, then wait past broadcast coalesce window and trigger refresh
         MSG msg{};
@@ -14456,105 +14394,21 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            if (track.wordThemeCount > 0 && track.wordSysColCount > 0 &&
-                track.wordChildThemeCount > 0 && track.wordChildSysColCount > 0) {
+            if (track.themeCount > 0 && track.sysColCount > 0 &&
+                track.childThemeCount > 0 && track.childSysColCount > 0) {
                 break;
             }
             Sleep(10);
         }
 
-        if (hExcel) DestroyWindow(hExcel);
         if (hChild) DestroyWindow(hChild);
-        if (hWord)  DestroyWindow(hWord);
-        if (aExcel) UnregisterClassW(L"XLMAIN", hInst);
+        if (hTop)   DestroyWindow(hTop);
         if (aChild) UnregisterClassW(L"SaeotTestOfficeChild", hInst);
-        if (aWord)  UnregisterClassW(L"OpusApp", hInst);
+        if (aTop)   UnregisterClassW(L"XLMAIN", hInst);
 
-        SaeotExcelRenderMode effExcelMode = LoadExcelRenderModeFromIni();
-        {
-            SharedControlHandle shProbe;
-            if (shProbe.OpenExisting(true) && shProbe.IsValid()) {
-                effExcelMode = shProbe.GetExcelRenderMode();
-            }
-        }
-        const bool excelRefreshMatchesPolicy = (effExcelMode == kExcelRenderV2118)
-            ? (track.excelThemeCount > 0 && track.excelSysColCount > 0)
-            : (track.excelThemeCount == 0 && track.excelSysColCount == 0);
-
-        CHECK(track.wordThemeCount > 0 && track.wordSysColCount > 0 &&
-              track.wordChildThemeCount > 0 && track.wordChildSysColCount > 0 &&
-              excelRefreshMatchesPolicy,
-              "BroadcastSystemFontRefresh flushes Office (OpusApp) and honors ExcelRenderMode policy for XLMAIN");
-    }
-
-    // 9. Official Microsoft Excel COM Add-in (IDTExtensibility2) server exports & HKCU registration round-trip
-    {
-        const std::wstring hookDll = GetExecutableDirectory() + L"\\" +
-#if defined(_M_ARM64) || defined(__aarch64__)
-            L"saeot_hookarm64.dll";
-#elif defined(_WIN64)
-            L"saeot_hook64.dll";
-#else
-            L"saeot_hook32.dll";
-#endif
-        HMODULE hHook = LoadLibraryW(hookDll.c_str());
-        using FnGetClassObj = HRESULT(STDAPICALLTYPE*)(REFCLSID, REFIID, LPVOID*);
-        using FnCanUnload   = HRESULT(STDAPICALLTYPE*)();
-        auto pGetClassObj = hHook ? reinterpret_cast<FnGetClassObj>(GetProcAddress(hHook, "DllGetClassObject")) : nullptr;
-        auto pCanUnload   = hHook ? reinterpret_cast<FnCanUnload>(GetProcAddress(hHook, "DllCanUnloadNow")) : nullptr;
-
-        static constexpr GUID kClsidExcel =
-            { 0x8E4A9D3F, 0x6B2C, 0x4F18, { 0x9A, 0x7D, 0x3C, 0x5E, 0x1B, 0x82, 0xF4, 0x01 } };
-        static constexpr GUID kClsidBogus =
-            { 0x11111111, 0x2222, 0x3333, { 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB } };
-        static constexpr GUID kIidFactory =
-            { 0x00000001, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
-        static constexpr GUID kIidDte2 =
-            { 0xB65AD801, 0xABAF, 0x11D0, { 0xBB, 0x8B, 0x00, 0xA0, 0xC9, 0x0F, 0x27, 0x44 } };
-
-        struct TestDte2 : public IDispatch {
-            virtual HRESULT STDMETHODCALLTYPE OnConnection(IDispatch*, int, IDispatch*, SAFEARRAY**) = 0;
-            virtual HRESULT STDMETHODCALLTYPE OnDisconnection(int, SAFEARRAY**) = 0;
-            virtual HRESULT STDMETHODCALLTYPE OnAddInsUpdate(SAFEARRAY**) = 0;
-            virtual HRESULT STDMETHODCALLTYPE OnStartupComplete(SAFEARRAY**) = 0;
-            virtual HRESULT STDMETHODCALLTYPE OnBeginShutdown(SAFEARRAY**) = 0;
-        };
-
-        bool comServerOk = false;
-        if (pGetClassObj && pCanUnload) {
-            void* bogus = nullptr;
-            const bool bogusRejected = (pGetClassObj(kClsidBogus, kIidFactory, &bogus) == CLASS_E_CLASSNOTAVAILABLE);
-            IClassFactory* factory = nullptr;
-            if (bogusRejected && SUCCEEDED(pGetClassObj(kClsidExcel, kIidFactory, reinterpret_cast<void**>(&factory))) && factory) {
-                TestDte2* addin = nullptr;
-                if (SUCCEEDED(factory->CreateInstance(nullptr, kIidDte2, reinterpret_cast<void**>(&addin))) && addin) {
-                    const bool busyWhileHeld = (pCanUnload() == S_FALSE);
-                    const bool lifecycleOk =
-                        SUCCEEDED(addin->OnConnection(nullptr, 1, nullptr, nullptr)) &&
-                        SUCCEEDED(addin->OnAddInsUpdate(nullptr)) &&
-                        SUCCEEDED(addin->OnStartupComplete(nullptr)) &&
-                        SUCCEEDED(addin->OnBeginShutdown(nullptr)) &&
-                        SUCCEEDED(addin->OnDisconnection(0, nullptr));
-                    addin->Release();
-                    factory->Release();
-                    comServerOk = busyWhileHeld && lifecycleOk && (pCanUnload() == S_OK);
-                } else {
-                    factory->Release();
-                }
-            }
-        }
-        if (hHook) FreeLibrary(hHook);
-
-        const wchar_t* kTestProgId = L"Saeot.UnitTestExcelAddin";
-        const wchar_t* kTestClsid  = L"{8E4A9D3F-6B2C-4F18-9A7D-3C5E1B82F4FF}";
-        NativeRegistryGuard::SyncExcelComAddinRegistration(false, L"", kTestProgId, kTestClsid);
-        const bool regOk   = NativeRegistryGuard::SyncExcelComAddinRegistration(true, GetExecutableDirectory(), kTestProgId, kTestClsid) &&
-                             NativeRegistryGuard::IsExcelComAddinRegistered(kTestProgId);
-        const bool unregOk = NativeRegistryGuard::SyncExcelComAddinRegistration(false, L"", kTestProgId, kTestClsid) &&
-                             !NativeRegistryGuard::IsExcelComAddinRegistered(kTestProgId);
-
-        CHECK(comServerOk && regOk && unregOk,
-              "Excel official COM Add-in (DllGetClassObject/IDTExtensibility2) & HKCU registration round-trip succeed cleanly");
+        CHECK(track.themeCount > 0 && track.sysColCount > 0 &&
+              track.childThemeCount > 0 && track.childSysColCount > 0,
+              "BroadcastSystemFontRefresh dispatches WM_THEMECHANGED + WM_SYSCOLORCHANGE to Office frames & visible children");
     }
 }
 
