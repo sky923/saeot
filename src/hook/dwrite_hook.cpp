@@ -837,6 +837,17 @@ static bool IsAddressInDWriteModule(const void* addr) noexcept {
     const HMODULE hDwCore = GetModuleHandleW(L"DWriteCore.dll");
     if (hDwCore && hOwner == hDwCore) return true;
 
+    // Fallback for rare processes loading a second private copy of DWriteCore.dll (e.g. plugin SDK):
+    wchar_t modPath[MAX_PATH * 2]{};
+    const DWORD pathLen = GetModuleFileNameW(hOwner, modPath, _countof(modPath));
+    if (pathLen > 0 && pathLen < _countof(modPath)) {
+        const wchar_t* base = wcsrchr(modPath, L'\\');
+        base = base ? (base + 1) : modPath;
+        if (_wcsicmp(base, L"dwrite.dll") == 0 || _wcsicmp(base, L"dwritecore.dll") == 0) {
+            return true;
+        }
+    }
+
     int testSt = g_isTestRunnerState.load(std::memory_order_acquire);
     if (testSt < 0) {
         testSt = (GetCurrentProcessNameLower() == L"saeot_tests.exe") ? 1 : 0;

@@ -14465,15 +14465,47 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
             !EvaluateClickToRunReadiness(missingUiStack);
 
         // Close -> immediate re-open linger OR transient 2nd-.xlsx handoff stub:
-        // while another live main EXCEL.EXE exists, pre-Frame-1 MUST defer; once the previous
-        // process exits (or an explicit 2nd visible window shows, e.g. `EXCEL.EXE /x`), UNLOCK!
+        // - While another live main EXCEL.EXE is closing/lingering (otherMainHasVisibleWindow == false),
+        //   pre-Frame-1 MUST defer even for explicit `/x`!
+        // - While another live main EXCEL.EXE is open & visible (otherMainHasVisibleWindow == true),
+        //   a normal launch (transient handoff stub) MUST defer pre-Frame-1, whereas explicit `/x`
+        //   unlocks pre-Frame-1 cleanly!
+        // - Once any frame actually shows (`hasVisibleMainFrame == true`), UNLOCK!
         ClickToRunReadinessSnapshot lingerBlocked = preFrame1;
         lingerBlocked.hasOtherMainSameAppProcess = true;
+        lingerBlocked.otherMainHasVisibleWindow  = false;
+        ClickToRunReadinessSnapshot lingerBlocksExplicitX = lingerBlocked;
+        lingerBlocksExplicitX.isExplicitNewInstance = true;
+        ClickToRunReadinessSnapshot openStubBlocked = lingerBlocked;
+        openStubBlocked.otherMainHasVisibleWindow = true;
+        ClickToRunReadinessSnapshot openExplicitXAllowed = openStubBlocked;
+        openExplicitXAllowed.isExplicitNewInstance = true;
         ClickToRunReadinessSnapshot explicitSecondVisible = lingerBlocked;
         explicitSecondVisible.hasVisibleMainFrame = true;
         const bool lingerAndStubGateOk =
             !EvaluateClickToRunReadiness(lingerBlocked) &&
+            !EvaluateClickToRunReadiness(lingerBlocksExplicitX) &&
+            !EvaluateClickToRunReadiness(openStubBlocked) &&
+            EvaluateClickToRunReadiness(openExplicitXAllowed) &&
             EvaluateClickToRunReadiness(explicitSecondVisible);
+
+        // Office Startup Boost (Microsoft 365 v25xx-v2612+ background warmup/paused process):
+        // MUST NEVER inject pre-Frame-1 even if all modules & hidden XLMAIN exist;
+        // unlocks immediately once woken and visible (`hasVisibleMainFrame == true`)!
+        ClickToRunReadinessSnapshot boostHidden = preFrame1;
+        boostHidden.isStartupBoost = true;
+        ClickToRunReadinessSnapshot boostWoken = boostHidden;
+        boostWoken.hasVisibleMainFrame = true;
+        const bool startupBoostGateOk =
+            !EvaluateClickToRunReadiness(boostHidden) &&
+            EvaluateClickToRunReadiness(boostWoken);
+
+        // Non-oart Office apps (e.g. OneNote / Access where expectsOart == false) MUST still
+        // unlock pre-Frame-1 once hidden frame + dwrite/mso/gdiplus + uiautomationcore/gfx exist!
+        ClickToRunReadinessSnapshot nonOartApp = preFrame1;
+        nonOartApp.expectsOart = false;
+        nonOartApp.hasOart     = false;
+        const bool nonOartPreFrame1Ok = EvaluateClickToRunReadiness(nonOartApp);
 
         // Protected View AppContainer child (XLMAINPV): wait < 400ms, unlock >= 400ms even while host EXCEL.EXE is open
         ClickToRunReadinessSnapshot pvEarly = preFrame1;
@@ -14497,17 +14529,24 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
         embSettled.uptimeMs = 2600ULL;
         const bool embGateOk = !EvaluateClickToRunReadiness(embEarly) && EvaluateClickToRunReadiness(embSettled);
 
-        // /Embedding command-line detection (must NOT false-positive on workbook path containing "Embedding"!)
+        // /Embedding, Startup Boost, and /x explicit new-instance command-line classifiers
+        // (must NOT false-positive on workbook paths containing switch-like words!)
         const bool embCmdOk =
             IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\"  /Embedding") &&
             IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" -embedding") &&
             !IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" \"C:\\Users\\test\\My Embedding Sheet.xlsx\"") &&
-            !IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" \"C:\\Users\\test\\report.xlsx\"");
+            !IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" \"C:\\Users\\test\\report.xlsx\"") &&
+            IsOfficeStartupBoostCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" /startupboost") &&
+            IsOfficeStartupBoostCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\WINWORD.EXE\" /prelaunch") &&
+            IsOfficeStartupBoostCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" /automation -Embedding") &&
+            !IsOfficeStartupBoostCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" \"C:\\Users\\test\\boost_report.xlsx\"") &&
+            IsOfficeExplicitNewInstanceCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" /x \"C:\\Users\\test\\report.xlsx\"") &&
+            !IsOfficeExplicitNewInstanceCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" \"C:\\Users\\test\\x.xlsx\"");
 
         CHECK(rejectPrematureNoFrame && rejectSlowOpenBeforeFrame && rejectVisibleSplash &&
               acceptPreFrame1 && rejectPrematureDummyFrame && lingerAndStubGateOk &&
-              pvGateOk && embGateOk && embCmdOk,
-              "Click-to-Run pre-Frame-1 readiness gate enforces settled UI stack, close-linger/stub, splash & Protected-View guards");
+              startupBoostGateOk && nonOartPreFrame1Ok && pvGateOk && embGateOk && embCmdOk,
+              "Click-to-Run pre-Frame-1 readiness gate enforces Startup Boost, oart, /x, close-linger/stub, splash & Protected-View guards");
     }
 }
 

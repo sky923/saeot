@@ -223,6 +223,11 @@ if(SAEOT_ARCH_ARM64)
     target_link_libraries(${SAEOT_HOOK_NAME} PRIVATE saeot_engine saeot_common gdi32 user32 advapi32)
 else()
     target_link_libraries(${SAEOT_HOOK_NAME} PRIVATE saeot_engine saeot_common minhook gdi32 user32 advapi32)
+    if(MSVC)
+        # Mark x64/x86 hook DLLs Hardware-enforced Stack Protection (Intel CET / AMD Shadow Stack)
+        # compatible so modern Windows 11 24H2+ / Microsoft 365 v26xx CET-enabled hosts load them cleanly!
+        target_link_options(${SAEOT_HOOK_NAME} PRIVATE /CETCOMPAT)
+    endif()
 endif()
 
 # ============================================================================

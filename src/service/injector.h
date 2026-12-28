@@ -87,7 +87,9 @@ void ScanAndInjectNewGuiProcesses(
 bool IsMultiProcessGuiPid(DWORD pid);
 
 // Fast lock-checked query: returns true if PID is settled (injected/excluded/CIG) OR waiting on retry backoff.
-bool IsPidSettledOrBackingOff(DWORD pid);
+// Pass `verifyCreateTime = true` on event-driven callbacks (ETW/WinEvent) to defeat fast Windows PID reuse
+// while periodic 500ms sweeps keep `verifyCreateTime = false` (zero extra OpenProcess syscalls!).
+bool IsPidSettledOrBackingOff(DWORD pid, bool verifyCreateTime = false);
 
 // Returns live count of CIG-protected (MicrosoftSignedOnly) processes using Avalon.Graphics calibration.
 LONG GetActiveCigProtectedCount();

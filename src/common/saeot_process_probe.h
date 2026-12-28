@@ -167,7 +167,11 @@ struct ClickToRunReadinessSnapshot {
     bool     hasProtectedViewFrame      = false; // XLMAINPV AppContainer Protected View child frame
     bool     isAppContainer             = false;
     bool     isEmbeddingChild           = false; // /Embedding or -Embedding child process
-    bool     hasOtherMainSameAppProcess = false; // Another live non-/Embedding non-AppContainer process with same exe name in same session
+    bool     isStartupBoost             = false; // Office Startup Boost pre-warmed/background prelaunch process (v25xx-v2612+)
+    bool     isExplicitNewInstance      = false; // Explicit 2nd instance switch (e.g. `EXCEL.EXE /x`)
+    bool     hasOtherMainSameAppProcess = false; // Another live active non-/Embedding/non-Boost process with same exe name in same session
+    bool     otherMainHasVisibleWindow  = false; // True if the other live same-app process is actively visible (not mid-WM_CLOSE linger)
+    bool     expectsOart                = true;  // True for Office apps that preload oart.dll pre-Frame-1 (Excel/Word/PPT/Outlook/Pub/Visio/Project)
     bool     hasDWrite                  = false;
     bool     hasMso                     = false; // Full core mso.dll loaded
     bool     hasGdiPlus                 = false; // gdiplus.dll loaded (all hooked font DLLs already mapped)
@@ -182,11 +186,23 @@ bool EvaluateClickToRunReadiness(const ClickToRunReadinessSnapshot& snap) noexce
 // Returns true if `cmdLine` contains a standalone /Embedding or -Embedding switch.
 bool IsOfficeEmbeddingCommandLine(const std::wstring& cmdLine) noexcept;
 
+// Returns true if `cmdLine` indicates an Office Startup Boost / background prelaunch or automation
+// warm-up invocation (/startupboost, /boost, /prelaunch, /preload, /warmup, /b, /automation).
+bool IsOfficeStartupBoostCommandLine(const std::wstring& cmdLine) noexcept;
+
+// Returns true if `cmdLine` explicitly requests an independent 2nd Office instance (/x or -x).
+bool IsOfficeExplicitNewInstanceCommandLine(const std::wstring& cmdLine) noexcept;
+
+// Returns true if `pid` appears to be a background Office Startup Boost prelaunch process
+// (matching Startup Boost switches or spawned by sdxhelper.exe / OfficeClickToRun.exe / taskeng.exe)
+// with no visible window yet.
+bool IsOfficeStartupBoostPid(DWORD pid) noexcept;
+
 // Returns true once a Click-to-Run / Detours target process (`pid`) has completed early App-V /
 // Detours bootstrap and reached the settled pre-Frame-1 window (hidden main frame created +
-// dwrite.dll + mso.dll + gdiplus.dll + oart.dll + uiautomationcore/gfx loaded, MsoSplash not
-// visible, and no previous closing/open same-app main process contending), OR already displays
-// a non-splash main frame window.
+// dwrite.dll + mso.dll + gdiplus.dll + expected oart.dll + uiautomationcore/gfx loaded, MsoSplash
+// not visible, not a sleeping Startup Boost background instance, and no previous closing/open
+// same-app main process contending), OR already displays a non-splash main frame window.
 bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept;
 // Returns true for Chromium/CEF/Electron non-rendering subprocess command lines
 // (--type=gpu-process, --type=utility, --type=crashpad-handler, --type=broker, --type=ppapi,

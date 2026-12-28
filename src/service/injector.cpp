@@ -27,6 +27,7 @@ struct PidState {
     ULONGLONG nextRetryTick     = 0;
     bool      settled           = false;
     bool      isCig             = false;
+    bool      isAntiCheatSkip   = false;
     bool      remoteLoadQueued  = false;
     bool      inFlight          = false;
 };
@@ -143,6 +144,12 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
         if (waitOtherThread) {
             Sleep(20);
             continue;
+        }
+        // If this Office instance is a sleeping Startup Boost background warmup, exit the short-lived
+        // threadpool waiter cleanly WITHOUT marking settled; WinEvent EVENT_OBJECT_SHOW will wake
+        // TryInjectSinglePid the millisecond the user launches a document and XLMAIN becomes visible!
+        if (IsOfficeStartupBoostPid(args->pid)) {
+            return 0;
         }
         if (IsProcessReadyForClickToRunInjection(args->pid)) {
             TryInjectSinglePid(
@@ -494,23 +501,27 @@ void TryInjectSinglePid(
         }
     }
 
-    auto markSettled = [&](bool isCig) {
+    auto markSettled = [&](bool isCig, bool isAntiCheat = false) {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
         st.settled = true;
         st.isCig = isCig;
+        if (isAntiCheat) {
+            st.isAntiCheatSkip = true;
+            st.createTime100ns = 0ULL; // Never open handles again to settled anti-cheat games!
+        }
         if (isCig) g_cigProtectedPids.insert(pid);
     };
 
-    auto markDeferred = [&](int maxDeferCount = 8, bool fastClickToRun = false) {
+    auto markDeferred = [&](int maxDeferCount = 8, bool fastClickToRun = false, bool neverSettle = false) {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         PidState& st = g_pidStates[pid];
-        st.deferredCount++;
+        if (st.deferredCount < 1000000) st.deferredCount++;
         const ULONGLONG waitMs = fastClickToRun
             ? ((st.deferredCount <= 12) ? 50ULL : (st.deferredCount <= 24 ? 200ULL : 500ULL))
             : ((st.deferredCount <= 4) ? 500ULL : (st.deferredCount <= 10 ? 1200ULL : 2500ULL));
         st.nextRetryTick = GetTickCount64() + waitMs;
-        if (st.deferredCount >= maxDeferCount) {
+        if (!neverSettle && st.deferredCount >= maxDeferCount) {
             st.settled = true;
         }
     };
@@ -541,7 +552,7 @@ void TryInjectSinglePid(
         acEv.detail   = L"Skipped anti-cheat launcher or anti-cheat-protected game process cleanly (zero VM/thread probe)";
         acEv.target   = &acInfo;
         LogDiagEventOnce(acEv);
-        markSettled(false);
+        markSettled(false, /*isAntiCheat=*/true);
         return;
     }
     if (IsNonRenderingChromiumSubprocessPid(pid)) {
@@ -561,16 +572,18 @@ void TryInjectSinglePid(
         return;
     }
 
-    // Do NOT inject or burn retry attempts on suspended / pre-init processes (e.g. CREATE_SUSPENDED,
-    // AppCompat/Fondue .NET 3.5 installer holds, or UWP suspended apps). Wait until resumed!
+    // Do NOT inject, burn retries, or permanently settle suspended / pre-init processes
+    // (including CREATE_SUSPENDED, AppCompat holds, suspended UWP apps, and Microsoft 365
+    // Office Startup Boost pre-warmed paused EXCEL.EXE / WINWORD.EXE processes!).
+    // Keeping neverSettle=true lets WinEvent EVENT_OBJECT_SHOW wake us immediately when resumed!
     if (!alreadyQueuedRemoteLoad && IsProcessSuspendedOrUninitialized(pid)) {
-        markDeferred();
+        markDeferred(/*maxDeferCount=*/8, /*fastClickToRun=*/false, /*neverSettle=*/true);
         return;
     }
 
     // For Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) processes (e.g. Excel,
     // Word, PowerPoint opening a document directly), wait until AppVIsvSubsystems*.dll & .detourc
-    // finish startup bootstrap (visible window OR dwrite.dll/mso.dll loaded) before injecting!
+    // finish startup bootstrap (settled pre-Frame-1 window OR visible window) before injecting!
     bool isClickToRunTarget = IsOfficeClickToRunAppProcessName(nameLower);
     if (!isClickToRunTarget && !targetPath.empty()) {
         PeExecInfo c2rPe{};
@@ -579,10 +592,13 @@ void TryInjectSinglePid(
         }
     }
     if (!alreadyQueuedRemoteLoad && isClickToRunTarget && !IsProcessReadyForClickToRunInjection(pid)) {
-        markDeferred(/*maxDeferCount=*/60, /*fastClickToRun=*/true);
-        // Also ensure our 25ms Golden-Window waiter is active even if triggered via WinEvent/sweep without ETW!
-        ScheduleClickToRunGoldenWindowInject(
-            pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, nullptr);
+        const bool isBoostSleeping = IsOfficeStartupBoostPid(pid);
+        markDeferred(/*maxDeferCount=*/60, /*fastClickToRun=*/!isBoostSleeping, /*neverSettle=*/true);
+        if (!isBoostSleeping) {
+            // Ensure our 20ms Golden-Window waiter is active even if triggered via WinEvent/sweep without ETW!
+            ScheduleClickToRunGoldenWindowInject(
+                pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, nullptr);
+        }
         return;
     }
 
@@ -1215,21 +1231,23 @@ bool IsMultiProcessGuiPid(DWORD pid) {
     return instances >= 2;
 }
 
-bool IsPidSettledOrBackingOff(DWORD pid) {
+bool IsPidSettledOrBackingOff(DWORD pid, bool verifyCreateTime) {
     uint64_t cachedCreateTime = 0ULL;
+    bool antiCheatSkip = false;
     bool provisionallySettled = false;
     {
         std::lock_guard<std::mutex> lock(g_injCacheMutex);
         auto it = g_pidStates.find(pid);
         if (it == g_pidStates.end()) return false;
         cachedCreateTime = it->second.createTime100ns;
+        antiCheatSkip    = it->second.isAntiCheatSkip;
         provisionallySettled =
             it->second.settled ||
             it->second.inFlight ||
             (it->second.attempts > 0 && GetTickCount64() < it->second.nextRetryTick);
     }
     if (!provisionallySettled) return false;
-    if (cachedCreateTime != 0ULL) {
+    if (verifyCreateTime && !antiCheatSkip && cachedCreateTime != 0ULL) {
         const uint64_t liveCt = QueryPidCreateTime100ns(pid);
         if (liveCt != 0ULL && liveCt != cachedCreateTime) {
             std::lock_guard<std::mutex> lock(g_injCacheMutex);
@@ -1340,7 +1358,7 @@ void InjectGuiProcessByPid(
     }
 
     for (DWORD targetPid : targets) {
-        if (IsPidSettledOrBackingOff(targetPid)) continue;
+        if (IsPidSettledOrBackingOff(targetPid, /*verifyCreateTime=*/true)) continue;
         auto nameIt = pidToName.find(targetPid);
         if (nameIt == pidToName.end()) continue;
         if (IsProcessExcluded(nameIt->second, userExclusions)) continue;
@@ -1362,7 +1380,7 @@ void InjectGuiProcessByPidEarly(
     const std::atomic<bool>* keepRunning)
 {
     if (pid <= 4 || pid == GetCurrentProcessId()) return;
-    if (IsPidSettledOrBackingOff(pid)) return;
+    if (IsPidSettledOrBackingOff(pid, /*verifyCreateTime=*/true)) return;
 
     DWORD procSession = 0;
     if (!ProcessIdToSessionId(pid, &procSession) || procSession == 0) return;
@@ -1416,8 +1434,10 @@ void InjectGuiProcessByPidEarly(
         // 25ms Golden-Window waiter so we inject the instant dwrite.dll + mso*.dll finish loading
         // (t~130-260ms — 450-700ms BEFORE XLMAIN/OpusApp/PPTFrameClass paints Frame #1!).
         if (pe.IsClickToRunOrDetoursInstrumented() || IsOfficeClickToRunAppProcessName(nameLower)) {
-            ScheduleClickToRunGoldenWindowInject(
-                pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, keepRunning);
+            if (!IsOfficeStartupBoostPid(pid)) {
+                ScheduleClickToRunGoldenWindowInject(
+                    pid, nameLower, hook64Path, helper32Path, hook32Path, userExclusions, keepRunning);
+            }
             return;
         }
         if (IsNonRenderingChromiumSubprocessPid(pid)) {
@@ -1462,7 +1482,6 @@ void ScanAndInjectNewGuiProcesses(
             DWORD pid = pe.th32ProcessID;
             alivePids.insert(pid);
             if (pid <= 4 || pid == GetCurrentProcessId()) continue;
-            if (IsPidSettledOrBackingOff(pid)) continue;
 
             std::wstring nameLower = ToLower(pe.szExeFile);
             if (IsProcessExcluded(nameLower, userExclusions)) {
@@ -1470,6 +1489,7 @@ void ScanAndInjectNewGuiProcesses(
                 g_pidStates[pid].settled = true;
                 continue;
             }
+            if (IsPidSettledOrBackingOff(pid)) continue;
             candidates.emplace_back(pid, std::move(nameLower));
         } while (Process32NextW(snap, &pe));
     }
