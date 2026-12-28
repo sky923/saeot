@@ -14714,6 +14714,46 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
             CHECK(detectOk && purgeOk,
                   "PurgeCorruptedOfficeFontBitmapCaches removes poisoned Office fbc*.tmp caches while preserving healthy caches");
         }
+
+        // 7d. Office Font Dropdown 1bpp FontBitmapCache bypass stack matcher:
+        //     Matches ONLY mso98win32client.dll (inner frame) <- mso40uiwin32client.dll (outer NetUI paint frame)
+        //     so Office uses its built-in 32-bit direct-draw path (smooth anti-aliased FreeType) instead of
+        //     legacy 1bpp monochrome bitmaps, while leaving unrelated tooltip animations & RDP checks untouched!
+        {
+            const void* kMso98  = reinterpret_cast<const void*>(0x180000000ULL);
+            const void* kMso40  = reinterpret_cast<const void*>(0x190000000ULL);
+            const void* kMso20  = reinterpret_cast<const void*>(0x1A0000000ULL);
+            const void* kUser32 = reinterpret_cast<const void*>(0x1B0000000ULL);
+            const void* kExcel  = reinterpret_cast<const void*>(0x140000000ULL);
+
+            // Real x64 Excel stack (tail-jumped through mso20): [mso98, mso98, mso98, mso40, mso40]
+            const void* x64FontDd[] = { kMso98, kMso98, kMso98, kMso40, kMso40 };
+            // Real x86 Excel stack (non-tail-call mso20 frame): [mso20, mso98, mso98, mso98, mso40]
+            const void* x86FontDd[] = { kMso20, kMso98, kMso98, kMso98, kMso40 };
+            // Unrelated mso98 tooltip animation (no mso40 outer paint frame)
+            const void* tooltipStack[] = { kMso98, kMso98, kUser32, kExcel };
+            // Wrong module order (mso40 before mso98, no mso40 after mso98)
+            const void* wrongOrder[] = { kMso40, kMso98, kUser32 };
+            // Deep/accidental mso98 frame (>= 4) should be rejected
+            const void* deepMso98[] = { kUser32, kExcel, kMso20, kUser32, kMso98, kMso40 };
+            // General Office RDP check outside mso98
+            const void* generalRdp[] = { kMso20, kExcel, kMso40 };
+
+            const bool stackOk =
+                ShouldBypassOfficeFontBitmapCacheFromStack(x64FontDd, _countof(x64FontDd), kMso98, kMso40) &&
+                ShouldBypassOfficeFontBitmapCacheFromStack(x86FontDd, _countof(x86FontDd), kMso98, kMso40) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(tooltipStack, _countof(tooltipStack), kMso98, kMso40) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(wrongOrder, _countof(wrongOrder), kMso98, kMso40) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(deepMso98, _countof(deepMso98), kMso98, kMso40) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(generalRdp, _countof(generalRdp), kMso98, kMso40) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(x64FontDd, _countof(x64FontDd), nullptr, kMso40) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(x64FontDd, _countof(x64FontDd), kMso98, nullptr) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(x64FontDd, _countof(x64FontDd), kMso98, kMso98) &&
+                !ShouldBypassOfficeFontBitmapCacheFromStack(nullptr, 0, kMso98, kMso40);
+
+            CHECK(stackOk,
+                  "ShouldBypassOfficeFontBitmapCacheFromStack matches only Office Font Dropdown (mso98<-mso40) across x64/x86 and rejects tooltips/RDP");
+        }
     }
 }
 

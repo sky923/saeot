@@ -79,6 +79,7 @@ using FnDeleteObject = BOOL(WINAPI*)(HGDIOBJ);
 using FnSystemParametersInfoW      = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT);
 using FnSystemParametersInfoA      = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT);
 using FnSystemParametersInfoForDpi = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
+using FnGetSystemMetrics           = int(WINAPI*)(int);
 using FnGetThemeSysFont            = HRESULT(WINAPI*)(HANDLE, int, LOGFONTW*);
 using FnGetThemeFont               = HRESULT(WINAPI*)(HANDLE, HDC, int, int, int, LOGFONTW*);
 using FnGetThemeColor              = HRESULT(WINAPI*)(HANDLE, int, int, int, COLORREF*);
@@ -177,6 +178,7 @@ static FnDeleteObject          g_origDeleteObject_Gdi           = nullptr;
 static FnSystemParametersInfoW      g_origSystemParametersInfoW      = nullptr;
 static FnSystemParametersInfoA      g_origSystemParametersInfoA      = nullptr;
 static FnSystemParametersInfoForDpi g_origSystemParametersInfoForDpi = nullptr;
+static FnGetSystemMetrics           g_origGetSystemMetrics           = nullptr;
 static FnGetThemeSysFont            g_origGetThemeSysFont            = nullptr;
 static FnGetThemeFont               g_origGetThemeFont               = nullptr;
 static FnGetThemeColor              g_pGetThemeColor                 = nullptr;
@@ -292,6 +294,7 @@ static void* g_targetDeleteObject_Gdi           = nullptr;
 static void* g_targetSystemParametersInfoW      = nullptr;
 static void* g_targetSystemParametersInfoA      = nullptr;
 static void* g_targetSystemParametersInfoForDpi = nullptr;
+static void* g_targetGetSystemMetrics           = nullptr;
 static void* g_targetGetThemeSysFont            = nullptr;
 static void* g_targetGetThemeFont               = nullptr;
 static void* g_targetDrawThemeTextEx            = nullptr;
@@ -8271,6 +8274,49 @@ static BOOL WINAPI Hook_SystemParametersInfoForDpi(UINT uiAction, UINT uiParam, 
     return ok;
 }
 
+static bool IsOfficeFontDropdownBitmapCacheInitStack() noexcept {
+    HMODULE hMso98 = GetModuleHandleW(L"mso98win32client.dll");
+    HMODULE hMso40 = GetModuleHandleW(L"mso40uiwin32client.dll");
+    if (!hMso98 || !hMso40) return false;
+
+    void* frames[12]{};
+    const USHORT n = CaptureStackBackTrace(1, static_cast<DWORD>(_countof(frames)), frames, nullptr);
+    if (n == 0) return false;
+
+    const void* frameMods[12]{};
+    for (USHORT i = 0; i < n; ++i) {
+        HMODULE hMod = nullptr;
+        if (frames[i] &&
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                static_cast<LPCWSTR>(frames[i]), &hMod)) {
+            frameMods[i] = hMod;
+        }
+    }
+    return ShouldBypassOfficeFontBitmapCacheFromStack(frameMods, n, hMso98, hMso40);
+}
+
+// Microsoft Office's Font Dropdown (Excel/Word/PowerPoint/Outlook/OneNote/etc. via mso98win32client.dll)
+// caches local font previews in a legacy 1-bit monochrome bitmap (`CreateBitmap(390, 30, 1, 1)` + `fbc*.tmp`)
+// unless `GetSystemMetrics(SM_REMOTESESSION)` is non-zero, in which case Office switches to its built-in
+// 32-bit direct-draw `ExtTextOutW(destDC, ...)` path. Scoping this hook strictly to Office processes AND
+// verifying the `mso98win32client.dll` <- `mso40uiwin32client.dll` NetUI paint call stack upgrades every
+// local font name in the Font Dropdown from jagged 1-bit bi-level pixels to crisp anti-aliased FreeType
+// rendering with zero impact on Office tooltips, animations, or non-Office processes.
+static int WINAPI Hook_GetSystemMetrics(int nIndex) {
+    if (nIndex == SM_REMOTESESSION &&
+        !IsHookProcessTerminating() &&
+        GetHookState().IsGdiActive() &&
+        !ReentrancyGuard::IsInsideHook()) {
+        LastErrorGuard leGuard;
+        ReentrancyGuard guard;
+        if (IsOfficeFontDropdownBitmapCacheInitStack()) {
+            return 1;
+        }
+    }
+    return g_origGetSystemMetrics ? g_origGetSystemMetrics(nIndex) : 0;
+}
+
 static HRESULT WINAPI Hook_GetThemeSysFont(HANDLE hTheme, int iFontId, LOGFONTW* plf) {
     if (IsHookProcessTerminating()) {
         return g_origGetThemeSysFont(hTheme, iFontId, plf);
@@ -8734,6 +8780,10 @@ bool InstallGdiHooks() {
                                 reinterpret_cast<void**>(&g_origSystemParametersInfoForDpi), g_targetSystemParametersInfoForDpi);
         }
         const std::wstring curProc = GetCurrentProcessNameLower();
+        if (IsOfficeClickToRunAppProcessName(curProc) && !g_targetGetSystemMetrics) {
+            CreateAndEnableHook(GetProcAddress(hUser, "GetSystemMetrics"), &Hook_GetSystemMetrics,
+                                reinterpret_cast<void**>(&g_origGetSystemMetrics), g_targetGetSystemMetrics);
+        }
         const bool isShellLegacyHost = IsCurrentProcessShellLegacyDialogHost();
         const bool isSelfTest = (curProc == L"saeot_tests.exe");
         const bool isDisallowedGdiScaleProc = !isSelfTest && !isShellLegacyHost && IsCurrentProcessDisallowedForGdiScaling();
@@ -8900,6 +8950,7 @@ void UninstallGdiHooks() {
     rem(g_targetGetThemeFont);
     rem(g_targetGetThemeSysFont);
     g_pGetThemeColor = nullptr;
+    rem(g_targetGetSystemMetrics);
     rem(g_targetSystemParametersInfoForDpi);
     rem(g_targetSystemParametersInfoA);
     rem(g_targetSystemParametersInfoW);

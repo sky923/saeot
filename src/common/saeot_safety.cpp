@@ -2129,6 +2129,34 @@ uint32_t PurgeCorruptedOfficeFontBitmapCaches(const std::wstring* explicitDir) n
     }
 }
 
+bool ShouldBypassOfficeFontBitmapCacheFromStack(
+    const void* const* frameModules,
+    size_t count,
+    const void* mso98Mod,
+    const void* mso40Mod) noexcept
+{
+    if (!frameModules || count < 2u || !mso98Mod || !mso40Mod || mso98Mod == mso40Mod) {
+        return false;
+    }
+    // The Office Font Dropdown cache check always calls GetSystemMetrics(SM_REMOTESESSION)
+    // from mso98win32client.dll (frame 0 on x64 tail-jump via mso20, or frames 1..3 on x86/non-tail-call),
+    // invoked by mso40uiwin32client.dll's NetUI dropdown paint pipeline in an outer frame.
+    // Unrelated mso98win32client.dll tooltip animations do NOT have mso40uiwin32client.dll as an outer caller.
+    bool sawMso98Inner = false;
+    for (size_t i = 0; i < count; ++i) {
+        const void* mod = frameModules[i];
+        if (!mod) continue;
+        if (!sawMso98Inner) {
+            if (i < 4u && mod == mso98Mod) {
+                sawMso98Inner = true;
+            }
+        } else if (mod == mso40Mod) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void LogMessage(const wchar_t* component, const wchar_t* fmt, ...) {
     std::wstring logDir = GetSaeotDataDir() + L"\\logs";
     CreateDirectoryW(logDir.c_str(), nullptr);

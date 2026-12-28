@@ -247,6 +247,17 @@ void BroadcastSystemFontRefresh();
 bool IsCorruptedOfficeFontBitmapCacheBytes(const uint8_t* data, size_t size) noexcept;
 uint32_t PurgeCorruptedOfficeFontBitmapCaches(const std::wstring* explicitDir = nullptr) noexcept;
 
+// Evaluates a stack-frame module sequence (innermost -> outermost) to detect Microsoft Office's
+// Font Dropdown 1bpp monochrome FontBitmapCache (`fbc*.tmp`) initialization inside `mso98win32client.dll`
+// painted by `mso40uiwin32client.dll` NetUI. Returning true allows Office to use its built-in 32-bit
+// direct-draw Font Dropdown path so every font preview renders with full anti-aliased FreeType text
+// instead of jagged 1-bit bi-level monochrome bitmaps.
+bool ShouldBypassOfficeFontBitmapCacheFromStack(
+    const void* const* frameModules,
+    size_t count,
+    const void* mso98Mod,
+    const void* mso40Mod) noexcept;
+
 // Appends a timestamped diagnostic message to %ProgramData%\Saeot\logs\saeot.log.
 void LogMessage(const wchar_t* component, const wchar_t* fmt, ...);
 
