@@ -14488,21 +14488,21 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
         visUnresponsive.mainFrameResponsive = false;
         const bool rejectUnresponsive = !EvaluateClickToRunReadiness(visUnresponsive);
 
-        // Visible + responsive XLMAIN immediately after ShowWindow (visibleSettledMs < 450ms or uptime < 1000ms) -> DEFER!
+        // Visible + responsive XLMAIN immediately after ShowWindow (visibleSettledMs < 50ms or uptime < 250ms) -> DEFER!
         ClickToRunReadinessSnapshot visTooFresh = visUnresponsive;
         visTooFresh.mainFrameResponsive = true;
-        visTooFresh.visibleSettledMs    = 150ULL;
-        visTooFresh.uptimeMs            = 1200ULL;
+        visTooFresh.visibleSettledMs    = 20ULL;
+        visTooFresh.uptimeMs            = 600ULL;
         ClickToRunReadinessSnapshot visLowUptime = visTooFresh;
-        visLowUptime.visibleSettledMs   = 500ULL;
-        visLowUptime.uptimeMs           = 700ULL;
+        visLowUptime.visibleSettledMs   = 60ULL;
+        visLowUptime.uptimeMs           = 180ULL;
         const bool rejectUnsettled =
             !EvaluateClickToRunReadiness(visTooFresh) &&
             !EvaluateClickToRunReadiness(visLowUptime);
 
-        // Visible + responsive XLMAIN settled >= 450ms & uptime >= 1000ms -> UNLOCK!
+        // Visible + responsive XLMAIN settled >= 50ms & uptime >= 250ms -> UNLOCK fast (~60ms post-visible)!
         ClickToRunReadinessSnapshot visSettled = visLowUptime;
-        visSettled.uptimeMs = 1100ULL;
+        visSettled.uptimeMs = 350ULL;
         const bool acceptVisSettled = EvaluateClickToRunReadiness(visSettled);
 
         // Already-running Office window (>= 5000ms uptime, e.g. saeot started while Excel already open)
@@ -14515,16 +14515,15 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
         alreadyOpen.uptimeMs            = 6000ULL;
         const bool acceptAlreadyOpen = EvaluateClickToRunReadiness(alreadyOpen);
 
-        // Close -> immediate re-open linger: while a prior closing same-app EXCEL.EXE has NO visible
-        // window (2.4s shutdown linger), fresh launches defer until it exits; when the other EXCEL.EXE
-        // IS visibly open (e.g. `EXCEL.EXE /x`), settled visible 2nd instance unlocks cleanly!
-        ClickToRunReadinessSnapshot lingerBlocked = visSettled;
-        lingerBlocked.hasOtherMainSameAppProcess = true;
-        lingerBlocked.otherMainHasVisibleWindow  = false;
-        ClickToRunReadinessSnapshot otherOpenVisible = lingerBlocked;
+        // Close -> immediate re-open: once #2 owns its own visible & WM_NULL-responsive XLMAIN (not a
+        // hidden handoff stub!), a lingering invisible closing #1 in the background must NOT stall #2 for 2.3s!
+        ClickToRunReadinessSnapshot reopenVis = visSettled;
+        reopenVis.hasOtherMainSameAppProcess = true;
+        reopenVis.otherMainHasVisibleWindow  = false;
+        ClickToRunReadinessSnapshot otherOpenVisible = reopenVis;
         otherOpenVisible.otherMainHasVisibleWindow = true;
         const bool lingerGateOk =
-            !EvaluateClickToRunReadiness(lingerBlocked) &&
+            EvaluateClickToRunReadiness(reopenVis) &&
             EvaluateClickToRunReadiness(otherOpenVisible);
 
         // Office Startup Boost (Microsoft 365 v25xx-v2612+ background warmup/paused process):

@@ -104,12 +104,12 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
         }
     } guard{ args->pid };
 
-    // Poll gently every 100ms (up to 20.0s for large/network workbooks & COM add-ins) until
-    // Office finishes MsoSplash, displays its genuine main frame (XLMAIN / OpusApp / PPTFrameClass),
-    // enters its idle message pump (WM_NULL responsive -> Safe Mode Resiliency startup marker cleared),
-    // and remains settled (>= 450ms visible+responsive & >= 1000ms uptime). Zero cross-process
-    // module snapshots or remote threads run while Office startup bootstrap is still active!
-    constexpr int kTotalPolls = 200; // 200 * 100ms = 20000ms total
+    // Adaptive low-overhead polling (zero cross-process module snapshots during startup!):
+    // - First 3.0s: 20ms polls (150 iterations) so we detect XLMAIN visible + WM_NULL-idle and
+    //   complete the >= 50ms two-probe settle within ~60-80ms of window appearance!
+    // - Next 17.0s: 100ms polls (170 iterations) for large/network workbooks & slow COM add-ins.
+    constexpr int kFastPolls  = 150; // 150 * 20ms  = 3000ms
+    constexpr int kTotalPolls = 320; // + 170 * 100ms = 20000ms total
     for (int i = 0; i < kTotalPolls; ++i) {
         if (args->keepRunning && !args->keepRunning->load(std::memory_order_acquire)) {
             return 0;
@@ -143,13 +143,12 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
             }
         }
         if (waitOtherThread) {
-            Sleep(50);
+            Sleep(20);
             continue;
         }
-        // If this Office instance is a sleeping Startup Boost background warmup, exit the short-lived
-        // threadpool waiter cleanly WITHOUT marking settled; WinEvent EVENT_OBJECT_SHOW will wake
-        // TryInjectSinglePid once the user opens a document and XLMAIN becomes visible & idle!
-        if (IsOfficeStartupBoostPid(args->pid)) {
+        // Check sleeping Office Startup Boost background warmup on poll 0 and every 10th poll
+        // (avoids per-20ms command-line / parent-PID overhead on normal interactive launches).
+        if ((i == 0 || (i % 10) == 0) && IsOfficeStartupBoostPid(args->pid)) {
             return 0;
         }
         if (IsProcessReadyForClickToRunInjection(args->pid)) {
@@ -168,7 +167,7 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
                 return 0;
             }
         }
-        Sleep(100);
+        Sleep(i < kFastPolls ? 20 : 100);
     }
     return 0;
 }
@@ -523,7 +522,7 @@ void TryInjectSinglePid(
         PidState& st = g_pidStates[pid];
         if (st.deferredCount < 1000000) st.deferredCount++;
         const ULONGLONG waitMs = fastClickToRun
-            ? ((st.deferredCount <= 12) ? 50ULL : (st.deferredCount <= 24 ? 200ULL : 500ULL))
+            ? ((st.deferredCount <= 25) ? 20ULL : (st.deferredCount <= 50 ? 50ULL : 200ULL))
             : ((st.deferredCount <= 4) ? 500ULL : (st.deferredCount <= 10 ? 1200ULL : 2500ULL));
         st.nextRetryTick = GetTickCount64() + waitMs;
         if (!neverSettle && st.deferredCount >= maxDeferCount) {

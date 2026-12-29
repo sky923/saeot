@@ -568,11 +568,6 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
             state.initialized.store(false);
             return false;
         }
-        if (officeClickToRun) {
-            // Self-heal any poisoned Office Font Bitmap Cache (%APPDATA%\Microsoft\Office\fbc*.tmp)
-            // left on disk by pre-v2.12.2-beta.4 builds before the user opens the Font dropdown!
-            PurgeCorruptedOfficeFontBitmapCaches();
-        }
     }
 
     MH_STATUS mhInit = MH_Initialize();
@@ -742,8 +737,12 @@ static DWORD WINAPI DeferredInitThread(LPVOID) {
     // early-startup exception from terminating the host application.
     SafeInitializeAllHooks(false);
 
-    // In Office Click-to-Run apps, perform one gentle 300ms follow-up async PostMessageW flush so
-    // any late-arriving workbook task pane / recovery pane / chart also repaints uniformly.
+    // In Office Click-to-Run apps:
+    // 1. Self-heal any poisoned %APPDATA%\Microsoft\Office\fbc*.tmp AFTER hooks & initial repaint
+    //    have already fired (so disk I/O adds 0ms to visible font transition while still completing
+    //    well before the user opens the Font dropdown).
+    // 2. Perform one gentle 180ms follow-up async PostMessageW flush so any late-arriving workbook
+    //    task pane / recovery pane / chart also repaints uniformly.
     auto& state = GetHookState();
     if (!IsHookProcessTerminating() &&
         IsCurrentProcessOfficeClickToRun() &&
@@ -751,7 +750,8 @@ static DWORD WINAPI DeferredInitThread(LPVOID) {
         !state.shuttingDown.load(std::memory_order_acquire) &&
         !state.processCircuitBroken.load(std::memory_order_acquire))
     {
-        Sleep(300);
+        PurgeCorruptedOfficeFontBitmapCaches();
+        Sleep(180);
         if (!IsHookProcessTerminating() &&
             state.initialized.load(std::memory_order_acquire) &&
             !state.shuttingDown.load(std::memory_order_acquire) &&
@@ -915,12 +915,11 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 
             HANDLE hThread = CreateThread(nullptr, 0, saeot::hook::DeferredInitThread, nullptr, 0, nullptr);
             if (hThread) {
-                // Boost init thread priority so batched hook installation finishes (~2ms)
-                // BEFORE fast-starting GUI apps (e.g. P4Merge/Qt/Win32 tools) paint their first frame!
-                // Keep normal priority in Office Click-to-Run so App-V startup threads are never starved.
-                if (!saeot::IsOfficeClickToRunAppProcessName(proc)) {
-                    SetThreadPriority(hThread, THREAD_PRIORITY_HIGHEST);
-                }
+                // Boost init thread priority so batched hook installation finishes (~2-4ms)
+                // immediately on attach. In Office Click-to-Run we attach strictly post-visible
+                // after WM_NULL idle, so ABOVE_NORMAL snaps fonts on the very next frame cleanly.
+                SetThreadPriority(hThread, saeot::IsOfficeClickToRunAppProcessName(proc)
+                    ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_HIGHEST);
                 CloseHandle(hThread);
             }
             break;

@@ -209,8 +209,9 @@ bool IsOfficeStartupBoostPid(DWORD pid) noexcept;
 // bootstrap completely: MsoSplash is gone, a genuine Office main frame (XLMAIN / OpusApp /
 // PPTFrameClass / etc., never NUIDialog or hidden XLMAIN!) is visible AND responsive to WM_NULL
 // (UI thread entered idle message pump and cleared Excel's Safe Mode Resiliency startup marker),
-// and the state has remained settled (>= 450ms visible+responsive & >= 1000ms uptime, or immediately
-// when already running >= 5000ms). Protected View /Embedding AppContainer children unlock after 2500ms.
+// and the state has remained settled (>= 50ms across >= 2 WM_NULL idle probes & >= 250ms uptime,
+// or immediately when already running >= 5000ms). Protected View /Embedding AppContainer children
+// unlock after 2500ms.
 bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept;
 // Returns true for Chromium/CEF/Electron non-rendering subprocess command lines
 // (--type=gpu-process, --type=utility, --type=crashpad-handler, --type=broker, --type=ppapi,
