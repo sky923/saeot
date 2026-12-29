@@ -3083,7 +3083,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <!-- Stacked responsive toolbar + full-width wrapping trace toggle (zero overlap!) -->
+                                <!-- Stacked responsive toolbar + notification/trace toggles (zero overlap!) -->
                                 <StackPanel Grid.Row="1" Spacing="8">
                                     <local:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
                                         <Button x:Name="BtnDiagOpenErr" Padding="12,6" Click="OnDiagOpenErrClick" />
@@ -3092,7 +3092,18 @@
                                         <Button x:Name="BtnDiagRefresh" Padding="12,6" Click="OnDiagRefreshClick" />
                                         <Button x:Name="BtnDiagClear" Padding="12,6" Click="OnDiagClearClick" />
                                     </local:WrapPanel>
-                                    <ToggleSwitch x:Name="ToggleTraceLog" Toggled="OnTraceLogToggled" />
+                                    <StackPanel Spacing="3">
+                                        <local:WrapPanel HorizontalSpacing="20" VerticalSpacing="6">
+                                            <ToggleSwitch x:Name="ToggleErrorNotifications" Toggled="OnErrorNotificationsToggled" />
+                                            <ToggleSwitch x:Name="ToggleTraceLog" Toggled="OnTraceLogToggled" />
+                                        </local:WrapPanel>
+                                        <TextBlock x:Name="LblFootnoteErrorNotifications" FontSize="11" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                    </StackPanel>
+                                    <Border x:Name="BorderDiagActionFeedback" CornerRadius="8" Padding="11,7" BorderThickness="1"
+                                            Visibility="Collapsed">
+                                        <TextBlock x:Name="LblDiagActionFeedback" FontSize="12" TextWrapping="Wrap" />
+                                    </Border>
                                 </StackPanel>
 
                                 <!-- Resizable 2-Pane Split Container (Event List <-> Explanation Detail) -->
@@ -3110,7 +3121,7 @@
 
                                     <Border x:Name="DiagListCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource SaeotCardStyle}" Padding="0">
                                         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                                            <Grid MinWidth="740">
+                                            <Grid MinWidth="900">
                                                 <Grid.RowDefinitions>
                                                     <RowDefinition Height="Auto" />
                                                     <RowDefinition Height="*" />
@@ -3126,6 +3137,7 @@
                                                             <ColumnDefinition Width="156" />
                                                             <ColumnDefinition Width="140" />
                                                             <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="166" />
                                                         </Grid.ColumnDefinitions>
                                                         <TextBlock x:Name="ColDiagTime" Grid.Column="0" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                         <TextBlock x:Name="ColDiagLevel" Grid.Column="1" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
@@ -3133,6 +3145,7 @@
                                                         <TextBlock x:Name="ColDiagStage" Grid.Column="3" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                         <TextBlock x:Name="ColDiagCode" Grid.Column="4" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                         <TextBlock x:Name="ColDiagSummary" Grid.Column="5" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock x:Name="ColDiagAction" Grid.Column="6" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
                                                     </Grid>
                                                 </Border>
                                                 <ListView x:Name="ListDiag" Grid.Row="1" SelectionMode="Single"
@@ -3179,6 +3192,9 @@
                                                 <TextBlock x:Name="LblDiagDetailHdr" Grid.Row="0" Grid.Column="0" FontSize="12.5" FontWeight="SemiBold"
                                                            TextWrapping="Wrap" VerticalAlignment="Center" />
                                                 <StackPanel x:Name="PanelDiagDetailHdrBtns" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <Button x:Name="BtnDiagQuickExclude" Padding="10,4" MinHeight="28"
+                                                            Visibility="Collapsed"
+                                                            Click="OnDiagDetailQuickExcludeClick" />
                                                     <Button x:Name="BtnDiagSplitOrientation" Padding="8,4" MinHeight="28"
                                                             Visibility="Collapsed"
                                                             Click="OnDiagSplitOrientationClick" />
@@ -3672,6 +3688,11 @@
                                 <StackPanel Spacing="2">
                                     <ToggleSwitch x:Name="ToggleApplyToTray" Toggled="OnApplyToTrayToggled" />
                                     <TextBlock x:Name="LblFootnoteApplyToTray" FontSize="11" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource SaeotMutedText}" />
+                                </StackPanel>
+                                <StackPanel Spacing="2">
+                                    <ToggleSwitch x:Name="ToggleGenErrorNotifications" Toggled="OnGenErrorNotificationsToggled" />
+                                    <TextBlock x:Name="LblFootnoteGenErrorNotifications" FontSize="11" TextWrapping="Wrap"
                                                Foreground="{ThemeResource SaeotMutedText}" />
                                 </StackPanel>
                             </StackPanel>

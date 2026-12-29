@@ -36,6 +36,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
             rc = static_cast<int>(saeot::svc::kHelper32ExitLoaderLockTimeout);
         } else if (outcome == saeot::svc::InjectOutcome::Deferred) {
             rc = static_cast<int>(saeot::svc::kHelper32ExitDeferred);
+        } else if (outcome == saeot::svc::InjectOutcome::LoadLibraryRejected) {
+            rc = static_cast<int>(saeot::svc::kHelper32ExitLoadLibraryRejected);
         } else {
             rc = static_cast<int>(saeot::svc::kHelper32ExitFailed);
         }

@@ -16,21 +16,23 @@ bool IsModuleLoadedInProcess(DWORD pid, const wchar_t* moduleFileName);
 // Structured outcome for DLL injection attempts so callers can distinguish genuine errors
 // from benign lifecycle events (process already exited, OS kernel sandbox / LowerToken race).
 enum class InjectOutcome : int {
-    Succeeded         = 0,
-    Failed            = 1,
-    TargetExited      = 2,
-    SandboxProtected  = 3,
-    LoaderLockTimeout = 4,
-    Deferred          = 5, // Target is CREATE_SUSPENDED or PEB.Ldr uninitialized; retry later with zero error
+    Succeeded           = 0,
+    Failed              = 1,
+    TargetExited        = 2,
+    SandboxProtected    = 3,
+    LoaderLockTimeout   = 4,
+    Deferred            = 5, // Target is CREATE_SUSPENDED or PEB.Ldr uninitialized; retry later with zero error
+    LoadLibraryRejected = 6, // Target process explicitly returned NULL from LoadLibraryW (anti-cheat/EDR/ACL); already logged
 };
 
 // Exit codes returned by saeot_helper32.exe --inject
-constexpr DWORD kHelper32ExitOk                = 0;
-constexpr DWORD kHelper32ExitFailed            = 2;
-constexpr DWORD kHelper32ExitTargetExited      = 10;
-constexpr DWORD kHelper32ExitSandboxProtected  = 11;
-constexpr DWORD kHelper32ExitLoaderLockTimeout = 12;
-constexpr DWORD kHelper32ExitDeferred          = 13;
+constexpr DWORD kHelper32ExitOk                  = 0;
+constexpr DWORD kHelper32ExitFailed              = 2;
+constexpr DWORD kHelper32ExitTargetExited        = 10;
+constexpr DWORD kHelper32ExitSandboxProtected    = 11;
+constexpr DWORD kHelper32ExitLoaderLockTimeout   = 12;
+constexpr DWORD kHelper32ExitDeferred            = 13;
+constexpr DWORD kHelper32ExitLoadLibraryRejected = 14;
 
 // Injects a same-architecture DLL into target PID via VirtualAllocEx + CreateRemoteThread(LoadLibraryW).
 // If `outTimedOutInLoaderLock` is non-null, sets it true when LoadLibraryW is still pending behind loader lock.

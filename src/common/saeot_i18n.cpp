@@ -1133,6 +1133,22 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.perf.mode.ext_ft"]              = L"외부 FreeType";
     m["gui.perf.mode.self_tray"]           = L"설정 UI 자체";
     m["gui.perf.mode.hooked"]              = L"훅 적용 중";
+
+    // Error Notification Dedup, Silent Mode, Red Tray Alert Badge & Diag Quick-Exclude
+    m["tray.tip.error_suffix"]             = L"⚠ 오류 %zu건";
+    m["menu.diag_errors"]                  = L"⚠ 오류 로그 확인 (%zu건)...";
+    m["gui.chk.error_notifications"]       = L"오류 발생 시 Windows 시스템 알림 표시";
+    m["gui.footnote.error_notifications"]  = L"※ 같은 유형의 오류는 프로세스 종류별로 1회만 알림을 표시합니다. 끄면 시스템 알림 대신 트레이 아이콘의 붉은 느낌표(!) 배지로만 알려줍니다.";
+    m["gui.diag.col_action"]               = L"빠른 조치";
+    m["gui.diag.btn_quick_exclude"]        = L"예외 리스트 추가";
+    m["gui.diag.btn_excluded_done"]        = L"예외 등록됨";
+    m["gui.diag.tip_quick_exclude"]        = L"'%s'을(를) 새옷 렌더링 예외 리스트와 macOS식 단축키 예외 리스트에 모두 바로 추가합니다.";
+    m["gui.diag.tip_excluded_done"]        = L"'%s'은(는) 이미 새옷 렌더링 및 macOS식 단축키 예외 리스트에 등록되어 있습니다.";
+    m["gui.diag.exclude_comment_fmt"]      = L"오류 로그에서 추가 (%s)";
+    m["gui.diag.exclude_comment_default"]  = L"오류 로그에서 추가";
+    m["gui.diag.msg_excluded_both"]        = L"'%s'을(를) 새옷 렌더링 예외 및 macOS식 단축키 예외 리스트에 모두 추가하고 즉시 적용했습니다.";
+    m["gui.diag.msg_already_excluded"]     = L"'%s'은(는) 이미 새옷 렌더링 및 macOS식 단축키 예외 리스트에 모두 등록되어 있습니다.";
+    m["gui.diag.msg_exclude_failed"]       = L"예외 리스트 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.";
 }
 
 void PopulateBuiltInEnglish(StringMap& m) {
@@ -2195,6 +2211,22 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.perf.mode.ext_ft"]              = L"External FreeType";
     m["gui.perf.mode.self_tray"]           = L"Settings UI";
     m["gui.perf.mode.hooked"]              = L"Hooked";
+
+    // Error Notification Dedup, Silent Mode, Red Tray Alert Badge & Diag Quick-Exclude
+    m["tray.tip.error_suffix"]             = L"⚠ %zu error(s)";
+    m["menu.diag_errors"]                  = L"⚠ View Error Log (%zu)...";
+    m["gui.chk.error_notifications"]       = L"Show Windows system notifications on errors";
+    m["gui.footnote.error_notifications"]  = L"※ Duplicate errors of the same type notify at most once per process kind. When turned off, Windows notifications are silenced and only the red '!' badge on the tray icon alerts you.";
+    m["gui.diag.col_action"]               = L"Quick Action";
+    m["gui.diag.btn_quick_exclude"]        = L"Add to Exclusions";
+    m["gui.diag.btn_excluded_done"]        = L"Excluded";
+    m["gui.diag.tip_quick_exclude"]        = L"Add '%s' to both the saeot Rendering exclusion list and the macOS Shortcut exclusion list.";
+    m["gui.diag.tip_excluded_done"]        = L"'%s' is already excluded in both the saeot Rendering and macOS Shortcut exclusion lists.";
+    m["gui.diag.exclude_comment_fmt"]      = L"Added from error log (%s)";
+    m["gui.diag.exclude_comment_default"]  = L"Added from error log";
+    m["gui.diag.msg_excluded_both"]        = L"Added '%s' to both saeot Rendering and macOS Shortcut exclusion lists and applied immediately.";
+    m["gui.diag.msg_already_excluded"]     = L"'%s' is already in both saeot Rendering and macOS Shortcut exclusion lists.";
+    m["gui.diag.msg_exclude_failed"]       = L"Failed to save exclusion lists. Please try again.";
 }
 
 bool LoadLanguageFileLocked(const std::wstring& filePath) {

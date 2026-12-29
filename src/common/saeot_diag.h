@@ -148,4 +148,18 @@ bool ClearDiagLogs();
 // Clears in-process deduplication cache (used by unit tests).
 void ResetDiagDedupCache();
 
+// Builds a canonical system-notification deduplication key:
+//   "<category_lower>|<event_lower>|<proc_basename_lower>"
+// Ensures repeated errors of the same type on the same process kind (across retries,
+// multiple instances, or relaunches) trigger a system notification at most once.
+std::wstring BuildDiagNotificationDedupKey(
+    const std::wstring& category,
+    const std::wstring& eventName,
+    const std::wstring& procName);
+
+// Returns true if this diagnostic error is a target-process-scoped compatibility/injection/hook
+// failure (such as INJECT/load_library_returned_null) where offering a one-click button to add
+// the target process to both Rendering & macOS Shortcut exclusion lists is actionable.
+bool IsActionableProcessExclusionDiagError(const DiagFailureRecord& rec);
+
 } // namespace saeot

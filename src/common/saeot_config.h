@@ -11,6 +11,7 @@ struct SaeotGeneralSettings {
     std::wstring           language          = L"auto"; // "auto", "ko", "en", or any lang/*.lang code
     bool                   applyToTray       = true;    // true = apply macOS font rendering to saeot Settings & tray UI itself
     bool                   enableTraceLog    = false;   // false = errors-only log (default); true = also record full attempt/info trace
+    bool                   enableErrorNotifications = true; // true = show OS balloon/toast on new error (deduplicated per error type + process); false = silent (red '!' tray overlay only)
     std::wstring           uiTheme           = L"auto"; // "auto" (follow system), "light", or "dark"
     SaeotChromiumBoostMode chromiumBoostMode = kChromiumBoostOff;     // Chromium CIG boost scope: off (default) | hanja | all
     SaeotUpdateChannel     updateChannel     = kUpdateChannelRelease; // Update channel: release (default) | beta
@@ -81,6 +82,8 @@ bool SaveUpdateChannelToIni(SaeotUpdateChannel ch);
 SaeotUpdateChannel LoadUpdateChannelFromIni();
 bool SaveAutoGdiScalingToIni(bool enabled);
 bool SaveDiagPaneLayoutToIni(float detailRatio, bool sideBySide);
+bool SaveErrorNotificationsToIni(bool enabled);
+bool LoadErrorNotificationsFromIni();
 
 // Normalizes user input ("auto"/"system"/"default" -> "auto", "light" -> "light", "dark" -> "dark", invalid -> "")
 std::wstring NormalizeUiThemePreference(const std::wstring& rawPref);

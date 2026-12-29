@@ -27,6 +27,7 @@
 #include "../src/common/saeot_psreadline_compat.h"
 #include "../src/common/saeot_safety.h"
 #include "../src/common/saeot_system_icons.h"
+#include "../src/common/saeot_tray_icon.h"
 #include "../src/common/saeot_symbols_font.h"
 #include "../src/common/saeot_titlebar_layout.h"
 #include "../src/common/saeot_i18n.h"
@@ -16563,6 +16564,191 @@ void TestInstallRestartDialogAndSaeotPerfMonitor() {
     }
 }
 
+// ============================================================================
+// Test 29: Error Notification Dedup, Silent Toggle, Red Tray Badge & Quick-Exclude
+// ============================================================================
+void TestErrorNotificationDedupRedBadgeAndQuickExclude() {
+    printf("\n[Test 29] Error Notification Dedup, Silent Option, Red Tray Badge & Quick-Exclude\n");
+
+    // Part 1: Per-(error type, process kind) notification deduplication key & actionable classifier
+    {
+        const std::wstring k1 = BuildDiagNotificationDedupKey(L"INJECT", L"load_library_returned_null", L"l2.bin");
+        const std::wstring k2 = BuildDiagNotificationDedupKey(L"inject", L"LOAD_LIBRARY_RETURNED_NULL", L"C:\\Program Files (x86)\\NC\\Lineage2_KR\\system\\L2.BIN");
+        const std::wstring k3 = BuildDiagNotificationDedupKey(L"INJECT", L"load_library_returned_null", L"othergame.exe");
+        const std::wstring k4 = BuildDiagNotificationDedupKey(L"FAULT",  L"circuit_breaker_tripped",    L"l2.bin");
+        CHECK(k1 == L"inject|load_library_returned_null|l2.bin" && k1 == k2 && k1 != k3 && k1 != k4,
+              "BuildDiagNotificationDedupKey deduplicates same error type per process kind across paths/case/PIDs");
+
+        DiagFailureRecord recL2{};
+        recL2.category = L"INJECT";
+        recL2.event    = L"load_library_returned_null";
+        recL2.proc     = L"l2.bin";
+        recL2.pid      = 19716;
+
+        DiagFailureRecord recMissing{};
+        recMissing.category = L"INJECT";
+        recMissing.event    = L"helper32_missing";
+        recMissing.proc     = L"l2.bin";
+
+        DiagFailureRecord recSaeot{};
+        recSaeot.category = L"HOOK_INIT";
+        recSaeot.event    = L"minhook_init_failed";
+        recSaeot.proc     = L"saeot_tray.exe";
+
+        const bool binNormOk =
+            (NormalizeExclusionProcessName(L"C:\\Program Files (x86)\\NC\\Lineage2_KR\\system\\l2.bin") == L"l2.bin") &&
+            (NormalizeExcludedAppName(L"C:\\Program Files (x86)\\NC\\Lineage2_KR\\system\\l2.bin") == L"l2.bin");
+
+        CHECK(IsActionableProcessExclusionDiagError(recL2) &&
+              !IsActionableProcessExclusionDiagError(recMissing) &&
+              !IsActionableProcessExclusionDiagError(recSaeot) &&
+              binNormOk,
+              "Actionable diag error classifier & .bin executable normalization accept l2.bin and reject install/core errors");
+    }
+
+    // Part 2: EnableErrorNotifications INI persistence round-trip (isolated temp INI, never touches user config)
+    {
+        wchar_t tmpDir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmpDir);
+        const std::wstring tmpIni = std::wstring(tmpDir) + L"saeot_test29_notif_" + std::to_wstring(GetCurrentProcessId()) + L".ini";
+        DeleteFileW(tmpIni.c_str());
+
+        SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
+        SaeotGeneralSettings gDef{};
+        const bool defaultOn = gDef.enableErrorNotifications;
+
+        SaeotGeneralSettings gOff{};
+        gOff.enableErrorNotifications = false;
+        const bool savedOff = SaveConfigToIni(tmpIni, cfg, {}, &gOff);
+        SaeotConfig loadedCfg{};
+        SaeotGeneralSettings loadedOff{};
+        const bool okOff = LoadConfigFromIni(tmpIni, loadedCfg, nullptr, &loadedOff);
+
+        SaeotGeneralSettings gOn{};
+        gOn.enableErrorNotifications = true;
+        const bool savedOn = SaveConfigToIni(tmpIni, cfg, {}, &gOn);
+        SaeotGeneralSettings loadedOn{};
+        const bool okOn = LoadConfigFromIni(tmpIni, loadedCfg, nullptr, &loadedOn);
+        DeleteFileW(tmpIni.c_str());
+
+        CHECK(defaultOn && savedOff && okOff && !loadedOff.enableErrorNotifications &&
+              savedOn && okOn && loadedOn.enableErrorNotifications,
+              "EnableErrorNotifications defaults to true and round-trips cleanly through saeot.ini");
+    }
+
+    // Part 3: Crisp Red '!' Tray Icon Overlay on Vivid Active (and Paused/Stopped) Icons across 16/20/24/32px & Dark/Light
+    {
+        bool allSizesOk = true;
+        const int sizes[] = { 16, 20, 24, 32 };
+        for (int sz : sizes) {
+            for (bool dark : { true, false }) {
+                std::vector<uint8_t> baseActive, errActive, errPaused;
+                if (!RenderSaeotTrayIconBGRA(sz, dark, TrayIconRenderMode::Active, baseActive, false) ||
+                    !RenderSaeotTrayIconBGRA(sz, dark, TrayIconRenderMode::Active, errActive,  true)  ||
+                    !RenderSaeotTrayIconBGRA(sz, dark, TrayIconRenderMode::Paused, errPaused,  true)) {
+                    allSizesOk = false;
+                    continue;
+                }
+                if (baseActive == errActive) {
+                    allSizesOk = false;
+                    continue;
+                }
+
+                // 1) Upper half of Active icon (the ㅇ & ㅗ of '옷') must remain 100% identical vivid crisp strokes!
+                bool topHalfIdentical = true;
+                const int halfY = (sz * 4) / 10; // top 40% completely outside bottom-right badge cutout
+                for (int y = 0; y < halfY; ++y) {
+                    for (int x = 0; x < sz; ++x) {
+                        const size_t o = (static_cast<size_t>(y) * static_cast<size_t>(sz) + static_cast<size_t>(x)) * 4u;
+                        if (baseActive[o + 0] != errActive[o + 0] || baseActive[o + 1] != errActive[o + 1] ||
+                            baseActive[o + 2] != errActive[o + 2] || baseActive[o + 3] != errActive[o + 3]) {
+                            topHalfIdentical = false;
+                        }
+                    }
+                }
+
+                // 2) Bottom-right quadrant must contain vivid signal-red pixels AND bright white '!' pixels!
+                int redPx = 0, whiteExclPx = 0;
+                for (int y = sz / 2; y < sz; ++y) {
+                    for (int x = sz / 2; x < sz; ++x) {
+                        const size_t o = (static_cast<size_t>(y) * static_cast<size_t>(sz) + static_cast<size_t>(x)) * 4u;
+                        const uint8_t b = errActive[o + 0], g = errActive[o + 1], r = errActive[o + 2], a = errActive[o + 3];
+                        if (a >= 200 && r >= 200 && g <= 90 && b <= 90) ++redPx;
+                        if (a >= 220 && r >= 240 && g >= 200 && b >= 200) ++whiteExclPx;
+                    }
+                }
+                if (!topHalfIdentical || redPx < 4 || whiteExclPx < 1) {
+                    allSizesOk = false;
+                }
+            }
+        }
+        CHECK(allSizesOk,
+              "RenderSaeotTrayIconBGRA overlays a crisp vivid red '!' badge at 16/20/24/32px while keeping Active icon 100% vivid");
+    }
+
+    // Part 4: 5-language i18n parity + UI / TrayBackend contracts
+    {
+        const std::wstring prevLang = i18n::GetLanguagePreference();
+        const wchar_t* langs[] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+        const char* keys[] = {
+            "tray.tip.error_suffix", "menu.diag_errors",
+            "gui.chk.error_notifications", "gui.footnote.error_notifications",
+            "gui.diag.col_action", "gui.diag.btn_quick_exclude", "gui.diag.btn_excluded_done",
+            "gui.diag.tip_quick_exclude", "gui.diag.tip_excluded_done",
+            "gui.diag.exclude_comment_fmt", "gui.diag.exclude_comment_default",
+            "gui.diag.msg_excluded_both", "gui.diag.msg_already_excluded", "gui.diag.msg_exclude_failed"
+        };
+        bool allTranslated = true;
+        for (const wchar_t* lc : langs) {
+            i18n::SetLanguage(lc);
+            for (const char* k : keys) {
+                const std::wstring v = i18n::Tr(k);
+                std::wstring keyW(k, k + std::strlen(k));
+                if (v.empty() || v == keyW) {
+                    allTranslated = false;
+                }
+            }
+        }
+        i18n::SetLanguage(prevLang);
+        CHECK(allTranslated,
+              "All 5 languages (ko/en/ja/zh-cn/zh-tw) provide translations for error notification & quick-exclude keys");
+
+        auto findRepoFile = [](const wchar_t* rel) -> std::wstring {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 5; ++up) {
+                std::wstring cand = dir + L"\\" + rel;
+                if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) return cand;
+                size_t sl = dir.find_last_of(L"\\/");
+                if (sl == std::wstring::npos) break;
+                dir.resize(sl);
+            }
+            return {};
+        };
+        bool contractsOk = true;
+        const std::wstring trayPath = findRepoFile(L"src\\ui\\TrayBackend.cpp");
+        const std::wstring uiPath   = findRepoFile(L"src\\ui\\MainWindow.xaml.cpp");
+        const std::wstring xamlPath = findRepoFile(L"src\\ui\\MainWindow.xaml");
+        if (!trayPath.empty() && !uiPath.empty() && !xamlPath.empty()) {
+            std::ifstream f1(trayPath), f2(uiPath), f3(xamlPath);
+            const std::string s1((std::istreambuf_iterator<char>(f1)), std::istreambuf_iterator<char>());
+            const std::string s2((std::istreambuf_iterator<char>(f2)), std::istreambuf_iterator<char>());
+            const std::string s3((std::istreambuf_iterator<char>(f3)), std::istreambuf_iterator<char>());
+            contractsOk =
+                (s1.find("BuildDiagNotificationDedupKey") != std::string::npos) &&
+                (s1.find("enableErrorNotifications") != std::string::npos) &&
+                (s1.find("ActionQuickExcludeProcessFromDiag") != std::string::npos) &&
+                (s2.find("seenQuickExcludeProcs") != std::string::npos) &&
+                (s2.find("ExecuteDiagQuickExclude") != std::string::npos) &&
+                (s3.find("ToggleErrorNotifications") != std::string::npos) &&
+                (s3.find("ToggleGenErrorNotifications") != std::string::npos) &&
+                (s3.find("ColDiagAction") != std::string::npos) &&
+                (s3.find("BtnDiagQuickExclude") != std::string::npos);
+        }
+        CHECK(contractsOk,
+              "TrayBackend & MainWindow wire deduplicated notifications, silent toggle, red tray badge & per-process quick-exclude");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -16834,6 +17020,7 @@ int main(int argc, char** argv) {
     TestMultiMonitorAndSettingsHardening();
     TestPerMonitorMixedDpiAndUninstallerHardening();
     TestInstallRestartDialogAndSaeotPerfMonitor();
+    TestErrorNotificationDedupRedBadgeAndQuickExclude();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

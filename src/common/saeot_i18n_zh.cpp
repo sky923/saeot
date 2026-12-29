@@ -1065,6 +1065,22 @@ void PopulateBuiltInChinese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.perf.mode.ext_ft"]              = L"外部 FreeType";
     m["gui.perf.mode.self_tray"]           = L"设置界面本身";
     m["gui.perf.mode.hooked"]              = L"已挂钩";
+
+    // Error Notification Dedup, Silent Mode, Red Tray Alert Badge & Diag Quick-Exclude
+    m["tray.tip.error_suffix"]             = L"⚠ %zu 条错误";
+    m["menu.diag_errors"]                  = L"⚠ 查看错误日志 (%zu)...";
+    m["gui.chk.error_notifications"]       = L"发生错误时显示 Windows 系统通知";
+    m["gui.footnote.error_notifications"]  = L"※ 同类型错误按进程种类最多通知一次。关闭后将不再弹出系统通知，仅在托盘图标上以红色感叹号(!)徽标提示。";
+    m["gui.diag.col_action"]               = L"快捷操作";
+    m["gui.diag.btn_quick_exclude"]        = L"加入排除列表";
+    m["gui.diag.btn_excluded_done"]        = L"已加入排除";
+    m["gui.diag.tip_quick_exclude"]        = L"立即将“%s”同时添加到 saeot 渲染排除列表与 macOS 快捷键排除列表。";
+    m["gui.diag.tip_excluded_done"]        = L"“%s”已存在于 saeot 渲染与 macOS 快捷键排除列表中。";
+    m["gui.diag.exclude_comment_fmt"]      = L"从错误日志添加 (%s)";
+    m["gui.diag.exclude_comment_default"]  = L"从错误日志添加";
+    m["gui.diag.msg_excluded_both"]        = L"已将“%s”同时添加到 saeot 渲染与 macOS 快捷键排除列表并立即生效。";
+    m["gui.diag.msg_already_excluded"]     = L"“%s”已同时存在于两个排除列表中。";
+    m["gui.diag.msg_exclude_failed"]       = L"保存排除列表失败，请稍后重试。";
 }
 
 } // namespace saeot::i18n

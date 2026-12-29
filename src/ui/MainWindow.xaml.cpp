@@ -1619,6 +1619,9 @@ void MainWindow::ShowAndNavigate(UiNavPage page) {
         TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, chChanged);
     }
 
+    if (page == UiNavPage::Diagnostics) {
+        m_diagActiveTab = 0;
+    }
     SelectPage(page);
     RefreshFromBackend();
 
@@ -1877,7 +1880,9 @@ void MainWindow::SelectPage(UiNavPage page) {
         }
         PopulateEbdtList();
     } else if (page == UiNavPage::Diagnostics) {
-        AcknowledgeDiagAlert();
+        if (m_diagActiveTab == 0) {
+            AcknowledgeDiagAlert();
+        }
         RefreshDiagFailureStatus(false);
         UpdateDiagTabChrome();
         if (PanelDiagLogsTab()) PanelDiagLogsTab().Visibility(m_diagActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
@@ -2751,6 +2756,8 @@ void MainWindow::RefreshLocalization() {
     if (LblFootnoteMacVsCode())    LblFootnoteMacVsCode().Text(W2H(i18n::Tr("gui.footnote.mac.ide_restart")));
     if (LblFootnoteMacJetBrains()) LblFootnoteMacJetBrains().Text(W2H(i18n::Tr("gui.footnote.mac.ide_restart")));
     if (LblFootnoteApplyToTray())  LblFootnoteApplyToTray().Text(W2H(i18n::Tr("gui.footnote.apply_to_tray")));
+    if (LblFootnoteErrorNotifications())    LblFootnoteErrorNotifications().Text(W2H(i18n::Tr("gui.footnote.error_notifications")));
+    if (LblFootnoteGenErrorNotifications()) LblFootnoteGenErrorNotifications().Text(W2H(i18n::Tr("gui.footnote.error_notifications")));
 
     // Page 1D System Settings (Shell Icon Overlays) labels
     if (LblSysBannerTitle())       LblSysBannerTitle().Text(W2H(i18n::Tr("gui.sys.banner.title")));
@@ -2864,12 +2871,14 @@ void MainWindow::RefreshLocalization() {
     SetButtonLabel(BtnDiagRefresh(), i18n::Tr("gui.diag.btn_refresh"));
     SetButtonLabel(BtnDiagClear(),   i18n::Tr("gui.diag.btn_clear"));
     SetToggleHeader(ToggleTraceLog(), i18n::Tr("gui.chk.trace_log"));
+    if (ToggleErrorNotifications()) SetToggleHeader(ToggleErrorNotifications(), i18n::Tr("gui.chk.error_notifications"));
     ColDiagTime().Text      (W2H(i18n::Tr("gui.diag.col_time")));
     ColDiagLevel().Text     (W2H(i18n::Tr("gui.diag.col_level")));
     ColDiagProc().Text      (W2H(i18n::Tr("gui.diag.col_proc")));
     ColDiagStage().Text     (W2H(i18n::Tr("gui.diag.col_event")));
     ColDiagCode().Text      (W2H(i18n::Tr("gui.diag.col_code")));
     ColDiagSummary().Text   (W2H(i18n::Tr("gui.diag.col_summary")));
+    if (ColDiagAction()) ColDiagAction().Text(W2H(i18n::Tr("gui.diag.col_action")));
     LblDiagDetailHdr().Text (W2H(i18n::Tr("gui.diag.detail_hdr")));
     if (DiagSplitter()) {
         ToolTipService::SetToolTip(DiagSplitter(), box_value(W2H(i18n::Tr("gui.diag.tip_splitter"))));
@@ -2891,6 +2900,7 @@ void MainWindow::RefreshLocalization() {
     LblLang().Text            (W2H(i18n::Tr("gui.lbl.language")));
     LblTheme().Text           (W2H(i18n::Tr("gui.lbl.theme")));
     SetToggleHeader(ToggleApplyToTray(), i18n::Tr("gui.chk.apply_to_tray"));
+    if (ToggleGenErrorNotifications()) SetToggleHeader(ToggleGenErrorNotifications(), i18n::Tr("gui.chk.error_notifications"));
     SetButtonLabel(BtnStopAll(),   i18n::Tr("menu.stop_all"));
 
     if (LblGenDevTitle())      LblGenDevTitle().Text     (W2H(i18n::Tr("gui.gen.dev.title")));
@@ -3044,6 +3054,8 @@ void MainWindow::SyncControlsFromEditingConfig() {
     ToggleAutoGdiScaling().IsOn(gen.autoGdiScaling);
     ToggleApplyToTray().IsOn(gen.applyToTray);
     ToggleTraceLog().IsOn(gen.enableTraceLog);
+    if (ToggleErrorNotifications())    ToggleErrorNotifications().IsOn(gen.enableErrorNotifications);
+    if (ToggleGenErrorNotifications()) ToggleGenErrorNotifications().IsOn(gen.enableErrorNotifications);
 
     int langSel = 0;
     if (!gen.language.empty() && _wcsicmp(gen.language.c_str(), L"auto") != 0) {
@@ -3608,7 +3620,83 @@ void MainWindow::OnEbdtOpenDirClick(IInspectable const&, RoutedEventArgs const&)
 // ============================================================================
 // PAGE 3: Diagnostic & Error Log Viewer
 // ============================================================================
+void MainWindow::ShowDiagActionFeedback(const std::wstring& msg, const wchar_t* tone) {
+    if (!BorderDiagActionFeedback() || !LblDiagActionFeedback()) return;
+    if (msg.empty()) {
+        BorderDiagActionFeedback().Visibility(Visibility::Collapsed);
+        return;
+    }
+    const ToneBrushes tb = GetToneBrushes(tone ? tone : L"Emerald", Backend().uiDarkMode);
+    BorderDiagActionFeedback().Background(tb.bg);
+    BorderDiagActionFeedback().BorderBrush(tb.border);
+    LblDiagActionFeedback().Foreground(tb.title);
+    LblDiagActionFeedback().Text(W2H(msg));
+    BorderDiagActionFeedback().Visibility(Visibility::Visible);
+}
+
+void MainWindow::UpdateDiagDetailQuickExcludeButton() {
+    if (!BtnDiagQuickExclude()) return;
+    const int idx = ListDiag() ? ListDiag().SelectedIndex() : -1;
+    if (idx < 0 || static_cast<size_t>(idx) >= m_diagRows.size()) {
+        BtnDiagQuickExclude().Visibility(Visibility::Collapsed);
+        return;
+    }
+    const auto& r = m_diagRows[static_cast<size_t>(idx)];
+    if (!IsActionableProcessExclusionDiagError(r)) {
+        BtnDiagQuickExclude().Visibility(Visibility::Collapsed);
+        return;
+    }
+    const std::wstring normProc = NormalizeExclusionProcessName(r.proc);
+    if (normProc.empty()) {
+        BtnDiagQuickExclude().Visibility(Visibility::Collapsed);
+        return;
+    }
+    const bool excludedBoth = IsProcessExcludedFromBothLists(normProc);
+    BtnDiagQuickExclude().Visibility(Visibility::Visible);
+    BtnDiagQuickExclude().IsEnabled(!excludedBoth);
+    if (excludedBoth) {
+        SetIconTextButtonLabel(
+            BtnDiagQuickExclude(), L"\uE73E",
+            i18n::Tr("gui.diag.btn_excluded_done"),
+            i18n::TrFmt("gui.diag.tip_excluded_done", normProc.c_str()));
+    } else {
+        SetIconTextButtonLabel(
+            BtnDiagQuickExclude(), L"\uE710",
+            i18n::Tr("gui.diag.btn_quick_exclude"),
+            i18n::TrFmt("gui.diag.tip_quick_exclude", normProc.c_str()));
+    }
+}
+
+void MainWindow::ExecuteDiagQuickExclude(const std::wstring& procName, const std::wstring& eventName) {
+    const DiagQuickExcludeResult res = ActionQuickExcludeProcessFromDiag(procName, eventName);
+    if (!res.ok) {
+        ShowDiagActionFeedback(i18n::Tr("gui.diag.msg_exclude_failed"), L"Red");
+        return;
+    }
+
+    // Keep Compatibility tabs & badges 100% synchronized immediately
+    SyncCompatExclusionsFromBackend(true);
+    SyncMacInputFromBackend(true);
+    UpdateCompatSummaryAndBadge();
+    UpdateMacCompatSummaryAndBadge();
+
+    PopulateDiagList();
+    UpdateDiagDetailQuickExcludeButton();
+    RefreshHeroAndBadges();
+
+    if (res.alreadyExcludedBoth) {
+        ShowDiagActionFeedback(
+            i18n::TrFmt("gui.diag.msg_already_excluded", res.normProcessName.c_str()),
+            L"Slate");
+    } else {
+        ShowDiagActionFeedback(
+            i18n::TrFmt("gui.diag.msg_excluded_both", res.normProcessName.c_str()),
+            L"Emerald");
+    }
+}
+
 void MainWindow::PopulateDiagList() {
+    const int prevSelIdx = ListDiag() ? ListDiag().SelectedIndex() : -1;
     m_diagRows = Backend().recentDiagFailures;
     const std::wstring errPath = ResolveActiveErrorLogPath();
 
@@ -3624,11 +3712,15 @@ void MainWindow::PopulateDiagList() {
 
     ListDiag().Items().Clear();
     const bool dark = Backend().uiDarkMode;
+    const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     auto makeColDef = [](double w, bool star) {
         ColumnDefinition cd;
         cd.Width(star ? GridLength{ 1.0, GridUnitType::Star } : GridLength{ w, GridUnitType::Pixel });
         return cd;
     };
+
+    // Show at most ONE quick-exclude action button per unique process name across duplicate log rows
+    std::unordered_set<std::wstring> seenQuickExcludeProcs;
 
     for (const auto& r : m_diagRows) {
         Grid row;
@@ -3640,6 +3732,7 @@ void MainWindow::PopulateDiagList() {
         row.ColumnDefinitions().Append(makeColDef(156, false));
         row.ColumnDefinitions().Append(makeColDef(140, false));
         row.ColumnDefinitions().Append(makeColDef(0, true));
+        row.ColumnDefinitions().Append(makeColDef(166, false));
 
         std::wstring shortTime = r.ts;
         if (shortTime.size() >= 19) shortTime = shortTime.substr(5, 14);
@@ -3676,16 +3769,84 @@ void MainWindow::PopulateDiagList() {
         addCell(4, ex.codeLabel, codeBrush);
         addCell(5, ex.summary);
 
+        if (IsActionableProcessExclusionDiagError(r)) {
+            const std::wstring normProc = NormalizeExclusionProcessName(r.proc);
+            if (!normProc.empty() && seenQuickExcludeProcs.insert(normProc).second) {
+                const bool excludedBoth = IsProcessExcludedFromBothLists(normProc);
+                if (excludedBoth) {
+                    Border pill;
+                    pill.CornerRadius({ 6, 6, 6, 6 });
+                    pill.Padding({ 8, 3, 8, 3 });
+                    pill.BorderThickness({ 1, 1, 1, 1 });
+                    pill.Background(emeraldTb.bg);
+                    pill.BorderBrush(emeraldTb.border);
+                    pill.HorizontalAlignment(HorizontalAlignment::Right);
+                    pill.VerticalAlignment(VerticalAlignment::Center);
+                    StackPanel sp;
+                    sp.Orientation(Orientation::Horizontal);
+                    sp.Spacing(4);
+                    FontIcon ic;
+                    ic.Glyph(L"\uE73E");
+                    ic.FontSize(11);
+                    ic.Foreground(emeraldTb.title);
+                    ic.VerticalAlignment(VerticalAlignment::Center);
+                    TextBlock ptb;
+                    ptb.Text(W2H(i18n::Tr("gui.diag.btn_excluded_done")));
+                    ptb.FontSize(11);
+                    ptb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+                    ptb.Foreground(emeraldTb.title);
+                    ptb.VerticalAlignment(VerticalAlignment::Center);
+                    sp.Children().Append(ic);
+                    sp.Children().Append(ptb);
+                    pill.Child(sp);
+                    ToolTipService::SetToolTip(pill, box_value(W2H(i18n::TrFmt("gui.diag.tip_excluded_done", normProc.c_str()))));
+                    Grid::SetColumn(pill, 6);
+                    row.Children().Append(pill);
+                } else {
+                    Button btn;
+                    btn.Padding({ 8, 3, 8, 3 });
+                    btn.MinHeight(26);
+                    btn.HorizontalAlignment(HorizontalAlignment::Right);
+                    btn.VerticalAlignment(VerticalAlignment::Center);
+                    btn.AllowFocusOnInteraction(false);
+                    StackPanel sp;
+                    sp.Orientation(Orientation::Horizontal);
+                    sp.Spacing(5);
+                    FontIcon ic;
+                    ic.Glyph(L"\uE710");
+                    ic.FontSize(11);
+                    ic.VerticalAlignment(VerticalAlignment::Center);
+                    TextBlock btb;
+                    btb.Text(W2H(i18n::Tr("gui.diag.btn_quick_exclude")));
+                    btb.FontSize(11);
+                    btb.VerticalAlignment(VerticalAlignment::Center);
+                    sp.Children().Append(ic);
+                    sp.Children().Append(btb);
+                    btn.Content(sp);
+                    ToolTipService::SetToolTip(btn, box_value(W2H(i18n::TrFmt("gui.diag.tip_quick_exclude", normProc.c_str()))));
+                    const std::wstring procCopy = normProc;
+                    const std::wstring evCopy   = r.event;
+                    btn.Click([this, procCopy, evCopy](IInspectable const&, RoutedEventArgs const&) {
+                        ExecuteDiagQuickExclude(procCopy, evCopy);
+                    });
+                    Grid::SetColumn(btn, 6);
+                    row.Children().Append(btn);
+                }
+            }
+        }
+
         ListDiag().Items().Append(row);
     }
 
     if (!m_diagRows.empty()) {
-        ListDiag().SelectedIndex(0);
+        const int targetSel = (prevSelIdx >= 0 && static_cast<size_t>(prevSelIdx) < m_diagRows.size()) ? prevSelIdx : 0;
+        ListDiag().SelectedIndex(targetSel);
     } else {
         m_currentDiagDetail.clear();
         TxtDiagDetail().Text(W2H(i18n::Tr("gui.diag.detail_empty")));
         BtnDiagCopy().IsEnabled(false);
     }
+    UpdateDiagDetailQuickExcludeButton();
     if (BadgeDiagLogCount() && LblDiagLogCount()) {
         if (!m_diagRows.empty()) {
             LblDiagLogCount().Text(W2H(std::to_wstring(m_diagRows.size())));
@@ -3702,11 +3863,13 @@ void MainWindow::OnDiagSelectionChanged(IInspectable const&, SelectionChangedEve
         m_currentDiagDetail.clear();
         TxtDiagDetail().Text(W2H(i18n::Tr("gui.diag.detail_empty")));
         BtnDiagCopy().IsEnabled(false);
+        UpdateDiagDetailQuickExcludeButton();
         return;
     }
     m_currentDiagDetail = FormatDiagDetailText(m_diagRows[static_cast<size_t>(idx)]);
     TxtDiagDetail().Text(W2H(m_currentDiagDetail));
     BtnDiagCopy().IsEnabled(true);
+    UpdateDiagDetailQuickExcludeButton();
 }
 
 void MainWindow::OnDiagOpenErrClick(IInspectable const&, RoutedEventArgs const&) {
@@ -3739,11 +3902,13 @@ void MainWindow::OnDiagCopyClick(IInspectable const&, RoutedEventArgs const&) {
 void MainWindow::OnDiagRefreshClick(IInspectable const&, RoutedEventArgs const&) {
     Backend().diagStatusLoaded = false;
     RefreshDiagFailureStatus(false);
+    AcknowledgeDiagAlert();
     PopulateDiagList();
     RefreshHeroAndBadges();
 }
 
 void MainWindow::OnDiagClearClick(IInspectable const&, RoutedEventArgs const&) {
+    ShowDiagActionFeedback(L"", L"Slate");
     ActionClearDiagLogs();
     PopulateDiagList();
     RefreshHeroAndBadges();
@@ -3752,6 +3917,23 @@ void MainWindow::OnDiagClearClick(IInspectable const&, RoutedEventArgs const&) {
 void MainWindow::OnTraceLogToggled(IInspectable const&, RoutedEventArgs const&) {
     if (m_syncingUi) return;
     ActionChangeTraceLog(ToggleTraceLog().IsOn());
+}
+
+void MainWindow::OnErrorNotificationsToggled(IInspectable const&, RoutedEventArgs const&) {
+    if (m_syncingUi) return;
+    const bool enabled = ToggleErrorNotifications().IsOn();
+    m_syncingUi = true;
+    if (ToggleGenErrorNotifications()) ToggleGenErrorNotifications().IsOn(enabled);
+    m_syncingUi = false;
+    ActionChangeErrorNotifications(enabled);
+}
+
+void MainWindow::OnDiagDetailQuickExcludeClick(IInspectable const&, RoutedEventArgs const&) {
+    const int idx = ListDiag() ? ListDiag().SelectedIndex() : -1;
+    if (idx < 0 || static_cast<size_t>(idx) >= m_diagRows.size()) return;
+    const auto& r = m_diagRows[static_cast<size_t>(idx)];
+    if (!IsActionableProcessExclusionDiagError(r)) return;
+    ExecuteDiagQuickExclude(r.proc, r.event);
 }
 
 void MainWindow::UpdateDiagSplitterVisual() {
@@ -3987,6 +4169,7 @@ void MainWindow::SelectDiagSubTab(int tabIdx) {
     if (ScrollDiagPerf())   ScrollDiagPerf().Visibility  (m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
     UpdateDiagTabChrome();
     if (m_diagActiveTab == 0) {
+        AcknowledgeDiagAlert();
         StopPerfMonitorTimer();
         ApplyDiagSplitLayout();
     } else {
@@ -5120,6 +5303,15 @@ void MainWindow::OnThemeChanged(IInspectable const&, SelectionChangedEventArgs c
 void MainWindow::OnApplyToTrayToggled(IInspectable const&, RoutedEventArgs const&) {
     if (m_syncingUi) return;
     ActionChangeApplyToTray(ToggleApplyToTray().IsOn());
+}
+
+void MainWindow::OnGenErrorNotificationsToggled(IInspectable const&, RoutedEventArgs const&) {
+    if (m_syncingUi) return;
+    const bool enabled = ToggleGenErrorNotifications().IsOn();
+    m_syncingUi = true;
+    if (ToggleErrorNotifications()) ToggleErrorNotifications().IsOn(enabled);
+    m_syncingUi = false;
+    ActionChangeErrorNotifications(enabled);
 }
 
 void MainWindow::OnStopAllClick(IInspectable const&, RoutedEventArgs const&) {

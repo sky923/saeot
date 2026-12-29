@@ -1065,6 +1065,22 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.perf.mode.ext_ft"]              = L"外部 FreeType";
     m["gui.perf.mode.self_tray"]           = L"設定 UI 本体";
     m["gui.perf.mode.hooked"]              = L"フック適用中";
+
+    // Error Notification Dedup, Silent Mode, Red Tray Alert Badge & Diag Quick-Exclude
+    m["tray.tip.error_suffix"]             = L"⚠ エラー %zu件";
+    m["menu.diag_errors"]                  = L"⚠ エラーログを確認 (%zu件)...";
+    m["gui.chk.error_notifications"]       = L"エラー発生時に Windows システム通知を表示";
+    m["gui.footnote.error_notifications"]  = L"※ 同じ種類のエラーはプロセス種別ごとに 1 回のみ通知されます。オフにするとシステム通知は表示されず、トレイアイコンの赤い「!」バッジのみで知らせます。";
+    m["gui.diag.col_action"]               = L"クイック操作";
+    m["gui.diag.btn_quick_exclude"]        = L"除外リストへ追加";
+    m["gui.diag.btn_excluded_done"]        = L"除外登録済み";
+    m["gui.diag.tip_quick_exclude"]        = L"「%s」を saeot レンダリング除外リストと macOS ショートカット除外リストの両方にすぐ追加します。";
+    m["gui.diag.tip_excluded_done"]        = L"「%s」はすでに saeot レンダリングと macOS ショートカットの除外リストに登録されています。";
+    m["gui.diag.exclude_comment_fmt"]      = L"エラーログから追加 (%s)";
+    m["gui.diag.exclude_comment_default"]  = L"エラーログから追加";
+    m["gui.diag.msg_excluded_both"]        = L"「%s」を saeot レンダリング除外と macOS ショートカット除外の両リストに追加し、即時適用しました。";
+    m["gui.diag.msg_already_excluded"]     = L"「%s」はすでに両方の除外リストに登録されています。";
+    m["gui.diag.msg_exclude_failed"]       = L"除外リストの保存に失敗しました。もう一度お試しください。";
 }
 
 } // namespace saeot::i18n
