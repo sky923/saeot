@@ -929,6 +929,7 @@ gui.footnote.error_notifications=※ 相同類型的錯誤依處理程序種類�
 gui.diag.col_action=快速操作
 gui.diag.btn_quick_exclude=加入排除清單
 gui.diag.btn_excluded_done=已加入排除
+gui.diag.action_taken=已採取措施
 gui.diag.tip_quick_exclude=立即將「%s」同時加入 saeot 算繪排除清單與 macOS 快速鍵排除清單。
 gui.diag.tip_excluded_done=「%s」已存在於 saeot 算繪與 macOS 快速鍵排除清單中。
 gui.diag.exclude_comment_fmt=從錯誤記錄加入 (%s)

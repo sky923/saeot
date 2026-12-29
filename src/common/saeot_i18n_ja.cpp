@@ -1074,6 +1074,7 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.diag.col_action"]               = L"クイック操作";
     m["gui.diag.btn_quick_exclude"]        = L"除外リストへ追加";
     m["gui.diag.btn_excluded_done"]        = L"除外登録済み";
+    m["gui.diag.action_taken"]             = L"対処済み";
     m["gui.diag.tip_quick_exclude"]        = L"「%s」を saeot レンダリング除外リストと macOS ショートカット除外リストの両方にすぐ追加します。";
     m["gui.diag.tip_excluded_done"]        = L"「%s」はすでに saeot レンダリングと macOS ショートカットの除外リストに登録されています。";
     m["gui.diag.exclude_comment_fmt"]      = L"エラーログから追加 (%s)";

@@ -1142,6 +1142,7 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.diag.col_action"]               = L"빠른 조치";
     m["gui.diag.btn_quick_exclude"]        = L"예외 리스트 추가";
     m["gui.diag.btn_excluded_done"]        = L"예외 등록됨";
+    m["gui.diag.action_taken"]             = L"조치가 취해짐";
     m["gui.diag.tip_quick_exclude"]        = L"'%s'을(를) 새옷 렌더링 예외 리스트와 macOS식 단축키 예외 리스트에 모두 바로 추가합니다.";
     m["gui.diag.tip_excluded_done"]        = L"'%s'은(는) 이미 새옷 렌더링 및 macOS식 단축키 예외 리스트에 등록되어 있습니다.";
     m["gui.diag.exclude_comment_fmt"]      = L"오류 로그에서 추가 (%s)";
@@ -2220,6 +2221,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.diag.col_action"]               = L"Quick Action";
     m["gui.diag.btn_quick_exclude"]        = L"Add to Exclusions";
     m["gui.diag.btn_excluded_done"]        = L"Excluded";
+    m["gui.diag.action_taken"]             = L"Action taken";
     m["gui.diag.tip_quick_exclude"]        = L"Add '%s' to both the saeot Rendering exclusion list and the macOS Shortcut exclusion list.";
     m["gui.diag.tip_excluded_done"]        = L"'%s' is already excluded in both the saeot Rendering and macOS Shortcut exclusion lists.";
     m["gui.diag.exclude_comment_fmt"]      = L"Added from error log (%s)";

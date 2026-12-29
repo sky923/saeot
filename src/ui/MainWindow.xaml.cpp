@@ -2878,7 +2878,6 @@ void MainWindow::RefreshLocalization() {
     ColDiagStage().Text     (W2H(i18n::Tr("gui.diag.col_event")));
     ColDiagCode().Text      (W2H(i18n::Tr("gui.diag.col_code")));
     ColDiagSummary().Text   (W2H(i18n::Tr("gui.diag.col_summary")));
-    if (ColDiagAction()) ColDiagAction().Text(W2H(i18n::Tr("gui.diag.col_action")));
     LblDiagDetailHdr().Text (W2H(i18n::Tr("gui.diag.detail_hdr")));
     if (DiagSplitter()) {
         ToolTipService::SetToolTip(DiagSplitter(), box_value(W2H(i18n::Tr("gui.diag.tip_splitter"))));
@@ -3635,35 +3634,71 @@ void MainWindow::ShowDiagActionFeedback(const std::wstring& msg, const wchar_t* 
 }
 
 void MainWindow::UpdateDiagDetailQuickExcludeButton() {
-    if (!BtnDiagQuickExclude()) return;
+    if (!BorderDiagQuickActionBar()) return;
     const int idx = ListDiag() ? ListDiag().SelectedIndex() : -1;
     if (idx < 0 || static_cast<size_t>(idx) >= m_diagRows.size()) {
-        BtnDiagQuickExclude().Visibility(Visibility::Collapsed);
+        BorderDiagQuickActionBar().Visibility(Visibility::Collapsed);
         return;
     }
     const auto& r = m_diagRows[static_cast<size_t>(idx)];
     if (!IsActionableProcessExclusionDiagError(r)) {
-        BtnDiagQuickExclude().Visibility(Visibility::Collapsed);
+        BorderDiagQuickActionBar().Visibility(Visibility::Collapsed);
         return;
     }
     const std::wstring normProc = NormalizeExclusionProcessName(r.proc);
     if (normProc.empty()) {
-        BtnDiagQuickExclude().Visibility(Visibility::Collapsed);
+        BorderDiagQuickActionBar().Visibility(Visibility::Collapsed);
         return;
     }
+
+    const bool dark         = Backend().uiDarkMode;
     const bool excludedBoth = IsProcessExcludedFromBothLists(normProc);
-    BtnDiagQuickExclude().Visibility(Visibility::Visible);
-    BtnDiagQuickExclude().IsEnabled(!excludedBoth);
+    const ToneBrushes tb    = GetToneBrushes(excludedBoth ? L"Emerald" : L"Blue", dark);
+
+    BorderDiagQuickActionBar().Background(tb.bg);
+    BorderDiagQuickActionBar().BorderBrush(tb.border);
+    BorderDiagQuickActionBar().Visibility(Visibility::Visible);
+
+    if (IconDiagQuickAction()) {
+        IconDiagQuickAction().Glyph(excludedBoth ? L"\uE73E" : L"\uE945");
+        IconDiagQuickAction().Foreground(tb.title);
+    }
+    if (LblDiagQuickActionTitle()) {
+        LblDiagQuickActionTitle().Text(W2H(i18n::Tr("gui.diag.col_action")));
+        LblDiagQuickActionTitle().Foreground(tb.title);
+    }
+    if (LblDiagQuickActionDesc()) {
+        LblDiagQuickActionDesc().Text(W2H(i18n::TrFmt(
+            excludedBoth ? "gui.diag.tip_excluded_done" : "gui.diag.tip_quick_exclude",
+            normProc.c_str())));
+    }
+
     if (excludedBoth) {
-        SetIconTextButtonLabel(
-            BtnDiagQuickExclude(), L"\uE73E",
-            i18n::Tr("gui.diag.btn_excluded_done"),
-            i18n::TrFmt("gui.diag.tip_excluded_done", normProc.c_str()));
+        if (BtnDiagQuickExclude()) {
+            BtnDiagQuickExclude().Visibility(Visibility::Collapsed);
+        }
+        if (BadgeDiagActionTaken()) {
+            BadgeDiagActionTaken().Background(tb.bg);
+            BadgeDiagActionTaken().BorderBrush(tb.border);
+            BadgeDiagActionTaken().Visibility(Visibility::Visible);
+        }
+        if (IconDiagActionTaken()) IconDiagActionTaken().Foreground(tb.title);
+        if (LblDiagActionTaken()) {
+            LblDiagActionTaken().Text(W2H(i18n::Tr("gui.diag.action_taken")));
+            LblDiagActionTaken().Foreground(tb.title);
+        }
     } else {
-        SetIconTextButtonLabel(
-            BtnDiagQuickExclude(), L"\uE710",
-            i18n::Tr("gui.diag.btn_quick_exclude"),
-            i18n::TrFmt("gui.diag.tip_quick_exclude", normProc.c_str()));
+        if (BadgeDiagActionTaken()) {
+            BadgeDiagActionTaken().Visibility(Visibility::Collapsed);
+        }
+        if (BtnDiagQuickExclude()) {
+            BtnDiagQuickExclude().Visibility(Visibility::Visible);
+            BtnDiagQuickExclude().IsEnabled(true);
+            SetIconTextButtonLabel(
+                BtnDiagQuickExclude(), L"\uE710",
+                i18n::Tr("gui.diag.btn_quick_exclude"),
+                i18n::TrFmt("gui.diag.tip_quick_exclude", normProc.c_str()));
+        }
     }
 }
 
@@ -3680,7 +3715,6 @@ void MainWindow::ExecuteDiagQuickExclude(const std::wstring& procName, const std
     UpdateCompatSummaryAndBadge();
     UpdateMacCompatSummaryAndBadge();
 
-    PopulateDiagList();
     UpdateDiagDetailQuickExcludeButton();
     RefreshHeroAndBadges();
 
@@ -3712,15 +3746,11 @@ void MainWindow::PopulateDiagList() {
 
     ListDiag().Items().Clear();
     const bool dark = Backend().uiDarkMode;
-    const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
     auto makeColDef = [](double w, bool star) {
         ColumnDefinition cd;
         cd.Width(star ? GridLength{ 1.0, GridUnitType::Star } : GridLength{ w, GridUnitType::Pixel });
         return cd;
     };
-
-    // Show at most ONE quick-exclude action button per unique process name across duplicate log rows
-    std::unordered_set<std::wstring> seenQuickExcludeProcs;
 
     for (const auto& r : m_diagRows) {
         Grid row;
@@ -3732,7 +3762,6 @@ void MainWindow::PopulateDiagList() {
         row.ColumnDefinitions().Append(makeColDef(156, false));
         row.ColumnDefinitions().Append(makeColDef(140, false));
         row.ColumnDefinitions().Append(makeColDef(0, true));
-        row.ColumnDefinitions().Append(makeColDef(166, false));
 
         std::wstring shortTime = r.ts;
         if (shortTime.size() >= 19) shortTime = shortTime.substr(5, 14);
@@ -3768,72 +3797,6 @@ void MainWindow::PopulateDiagList() {
         addCell(3, stageStr);
         addCell(4, ex.codeLabel, codeBrush);
         addCell(5, ex.summary);
-
-        if (IsActionableProcessExclusionDiagError(r)) {
-            const std::wstring normProc = NormalizeExclusionProcessName(r.proc);
-            if (!normProc.empty() && seenQuickExcludeProcs.insert(normProc).second) {
-                const bool excludedBoth = IsProcessExcludedFromBothLists(normProc);
-                if (excludedBoth) {
-                    Border pill;
-                    pill.CornerRadius({ 6, 6, 6, 6 });
-                    pill.Padding({ 8, 3, 8, 3 });
-                    pill.BorderThickness({ 1, 1, 1, 1 });
-                    pill.Background(emeraldTb.bg);
-                    pill.BorderBrush(emeraldTb.border);
-                    pill.HorizontalAlignment(HorizontalAlignment::Right);
-                    pill.VerticalAlignment(VerticalAlignment::Center);
-                    StackPanel sp;
-                    sp.Orientation(Orientation::Horizontal);
-                    sp.Spacing(4);
-                    FontIcon ic;
-                    ic.Glyph(L"\uE73E");
-                    ic.FontSize(11);
-                    ic.Foreground(emeraldTb.title);
-                    ic.VerticalAlignment(VerticalAlignment::Center);
-                    TextBlock ptb;
-                    ptb.Text(W2H(i18n::Tr("gui.diag.btn_excluded_done")));
-                    ptb.FontSize(11);
-                    ptb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-                    ptb.Foreground(emeraldTb.title);
-                    ptb.VerticalAlignment(VerticalAlignment::Center);
-                    sp.Children().Append(ic);
-                    sp.Children().Append(ptb);
-                    pill.Child(sp);
-                    ToolTipService::SetToolTip(pill, box_value(W2H(i18n::TrFmt("gui.diag.tip_excluded_done", normProc.c_str()))));
-                    Grid::SetColumn(pill, 6);
-                    row.Children().Append(pill);
-                } else {
-                    Button btn;
-                    btn.Padding({ 8, 3, 8, 3 });
-                    btn.MinHeight(26);
-                    btn.HorizontalAlignment(HorizontalAlignment::Right);
-                    btn.VerticalAlignment(VerticalAlignment::Center);
-                    btn.AllowFocusOnInteraction(false);
-                    StackPanel sp;
-                    sp.Orientation(Orientation::Horizontal);
-                    sp.Spacing(5);
-                    FontIcon ic;
-                    ic.Glyph(L"\uE710");
-                    ic.FontSize(11);
-                    ic.VerticalAlignment(VerticalAlignment::Center);
-                    TextBlock btb;
-                    btb.Text(W2H(i18n::Tr("gui.diag.btn_quick_exclude")));
-                    btb.FontSize(11);
-                    btb.VerticalAlignment(VerticalAlignment::Center);
-                    sp.Children().Append(ic);
-                    sp.Children().Append(btb);
-                    btn.Content(sp);
-                    ToolTipService::SetToolTip(btn, box_value(W2H(i18n::TrFmt("gui.diag.tip_quick_exclude", normProc.c_str()))));
-                    const std::wstring procCopy = normProc;
-                    const std::wstring evCopy   = r.event;
-                    btn.Click([this, procCopy, evCopy](IInspectable const&, RoutedEventArgs const&) {
-                        ExecuteDiagQuickExclude(procCopy, evCopy);
-                    });
-                    Grid::SetColumn(btn, 6);
-                    row.Children().Append(btn);
-                }
-            }
-        }
 
         ListDiag().Items().Append(row);
     }
