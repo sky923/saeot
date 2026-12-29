@@ -297,8 +297,6 @@ struct MainWindow : MainWindowT<MainWindow> {
                         winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnApplyToTrayToggled(winrt::Windows::Foundation::IInspectable const&,
                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnGenErrorNotificationsToggled(winrt::Windows::Foundation::IInspectable const&,
-                                        winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnGenOpenAuthorClick(winrt::Windows::Foundation::IInspectable const&,
                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnGenOpenGithubClick(winrt::Windows::Foundation::IInspectable const&,

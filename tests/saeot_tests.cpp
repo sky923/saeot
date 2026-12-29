@@ -16740,7 +16740,7 @@ void TestErrorNotificationDedupRedBadgeAndQuickExclude() {
                 (s2.find("ExecuteDiagQuickExclude") != std::string::npos) &&
                 (s2.find("gui.diag.action_taken") != std::string::npos) &&
                 (s3.find("ToggleErrorNotifications") != std::string::npos) &&
-                (s3.find("ToggleGenErrorNotifications") != std::string::npos) &&
+                (s3.find("ToggleGenErrorNotifications") == std::string::npos) &&
                 (s3.find("ColDiagAction") == std::string::npos) &&
                 (s3.find("BorderDiagQuickActionBar") != std::string::npos) &&
                 (s3.find("BadgeDiagActionTaken") != std::string::npos) &&
