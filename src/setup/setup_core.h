@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include "../common/saeot_updater.h"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -41,6 +42,19 @@ struct UninstallCleanupReport {
     bool deletedUserSettings = true;
     bool anyFileLocked       = false;
     bool rebootRecommended   = false;
+};
+
+enum class PostInstallRestartChoice : uint8_t {
+    Later           = 0, // Default choice (ContentDialogButton::Close)
+    RestartExplorer = 1, // ContentDialogButton::Secondary
+    RestartSystem   = 2, // ContentDialogButton::Primary
+};
+
+struct InstallOutcomeInfo {
+    bool                            isUpgrade = false;
+    std::wstring                    fromVersion;
+    std::wstring                    toVersion;
+    std::vector<HookedProcessEntry> preUpgradeHooked;
 };
 
 // Returns true when an uninstall invocation should bypass the interactive confirmation prompt
@@ -134,7 +148,14 @@ bool PerformSystemInstall(
     const SetupOptions& opts,
     bool korean,
     const SetupProgressCallback& onProgress,
-    std::wstring& outErr);
+    std::wstring& outErr,
+    InstallOutcomeInfo* outInfo = nullptr);
+
+// Enables SE_SHUTDOWN_NAME and initiates a planned Windows system restart cleanly.
+bool InitiateSystemRestart();
+
+// Gracefully restarts explorer.exe at the user's non-elevated Medium-IL token while flushing Shell icon cache.
+bool RestartExplorerShellGracefully();
 
 // Full System Uninstall (in-process engine stop, task/registry/PATH/shortcut/cache/data & installDir cleanup).
 bool PerformSystemUninstall(

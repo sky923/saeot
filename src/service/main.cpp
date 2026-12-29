@@ -2,6 +2,7 @@
 #include "mac_input_engine.h"
 #include "process_monitor.h"
 #include "../common/saeot_shared.h"
+#include "../common/saeot_perf_ipc.h"
 #include "../common/saeot_config.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_process_probe.h"
@@ -179,6 +180,8 @@ int RunSaeotDaemonLoop(bool interactiveDesktopMode) {
         LogMessage(L"Service", L"Failed to create/open shared control memory!");
         return 1;
     }
+    PerfTelemetryHandle perfTelemetry;
+    perfTelemetry.CreateOrOpen(false);
 
     SaeotConfig cfg = MakePresetConfig(kDefaultPreset);
     SaeotGeneralSettings genSettings{};

@@ -10,6 +10,7 @@
 #include "psreadline_hook.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
+#include "../common/saeot_perf_ipc.h"
 #include "../common/saeot_process_probe.h"
 
 #include "saeot_hook_api.h"
@@ -589,6 +590,7 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
         okEv.site     = L"InitializeAllHooksInternal";
         okEv.detail   = L"Hooks active: psConsoleOnly=1, psreadline=1";
         LogDiagEvent(okEv, state.shared.IsValid() ? &state.shared : nullptr);
+        PerfTelemetryEnsureRegistered(kPerfModeConsoleOnly);
         return true;
     }
 
@@ -738,6 +740,15 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
 
     state.SyncEngineConfig();
     if (!standaloneMode) {
+        PerfHookModeTag perfMode = kPerfModeFull;
+        if (isSelfTray)            perfMode = kPerfModeSelfTray;
+        else if (winShellXamlHost) perfMode = kPerfModeShellXamlSafe;
+        else if (officeClickToRun) perfMode = kPerfModeOfficeC2R;
+        else if (safeFontOnly)     perfMode = kPerfModeSafeFontOnly;
+        else if (ftOk)             perfMode = kPerfModeExternalFreeType;
+        PerfTelemetryEnsureRegistered(perfMode);
+    }
+    if (!standaloneMode) {
         if (!safeFontOnly && !officeClickToRun && !winShellXamlHost) {
             RefreshCurrentProcessTitlebars();
         }
@@ -780,6 +791,7 @@ static void ShutdownAllHooksInternal() {
     ReleaseRetainedHookedModuleRefs();
 
     state.FlushTelemetryNow();
+    PerfTelemetryUnregisterCurrentProcess();
     if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
         InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);
     }
@@ -1039,6 +1051,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
                 auto& state = saeot::hook::GetHookState();
                 state.shuttingDown.store(true, std::memory_order_release);
                 state.FlushTelemetryNow();
+                saeot::PerfTelemetryUnregisterCurrentProcess();
                 if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
                     InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);
                 }

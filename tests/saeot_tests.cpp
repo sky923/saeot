@@ -34,6 +34,8 @@
 #include "../src/common/saeot_external_freetype.h"
 #include "../src/common/saeot_gdi_scaling.h"
 #include "../src/common/saeot_updater.h"
+#include "../src/common/saeot_perf_ipc.h"
+#include "../src/common/saeot_perf_monitor.h"
 #include "../src/common/saeot_task_broker.h"
 #include "../src/setup/setup_core.h"
 #include "../src/engine/macos_freetype_engine.h"
@@ -15366,6 +15368,14 @@ void TestMonospaceSymbolFittingAndTerminalCaretParity() {
             auto pClearFs  = reinterpret_cast<FnClearFs>(GetProcAddress(hHook, "SaeotTestClearFontSubOverride"));
 
             if (pInit && pShutdown && pSetAct && pSetProc) {
+                SharedControlHandle sh;
+                const bool hasSh = sh.OpenExisting(false) && sh.IsValid() && !sh.IsReadOnly();
+                const LONG origEn   = hasSh ? sh.Get()->enabled : 1;
+                const LONG origKill = hasSh ? sh.Get()->emergencyKill : 0;
+                if (hasSh) {
+                    sh.SetEnabled(true);
+                }
+
                 wchar_t tmpDir[MAX_PATH]{};
                 GetTempPathW(MAX_PATH, tmpDir);
                 std::wstring emptyFsIni = std::wstring(tmpDir) + L"saeot_t23_nofsub.ini";
@@ -15374,31 +15384,48 @@ void TestMonospaceSymbolFittingAndTerminalCaretParity() {
                     offFs.enabled = false;
                     SaveFontSubstitutionSettings(offFs, &emptyFsIni);
                 }
-                if (pInit(TRUE)) {
+
+                // Build isolated stock (strictly un-augmented) Consolas + Segoe UI collection via
+                // IDWriteInMemoryFontFileLoader so LocalFontFileLoader unhint_cache augmentation
+                // NEVER redirects C:\Windows\Fonts\consola.ttf to a pre-augmented cache file
+                // (this sub-test specifically validates OTF/un-augmented monospace fallback scaling).
+                std::vector<uint8_t> consolaBytes, segoeBytes;
+                readFileBytes(sysFontsDir + L"\\consola.ttf", consolaBytes);
+                readFileBytes(sysFontsDir + L"\\segoeui.ttf", segoeBytes);
+
+                IDWriteFactory5* preFac = nullptr;
+                IDWriteInMemoryFontFileLoader* memLoader = nullptr;
+                IDWriteFontFile* ffConsola = nullptr;
+                IDWriteFontFile* ffSegoe   = nullptr;
+                IDWriteFontSetBuilder1* fsb = nullptr;
+                IDWriteFontSet* fs = nullptr;
+                IDWriteFontCollection1* stockCol = nullptr;
+                if (!consolaBytes.empty() && !segoeBytes.empty() &&
+                    SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
+                                                  reinterpret_cast<IUnknown**>(&preFac))) && preFac &&
+                    SUCCEEDED(preFac->CreateInMemoryFontFileLoader(&memLoader)) && memLoader &&
+                    SUCCEEDED(preFac->RegisterFontFileLoader(memLoader))) {
+                    if (SUCCEEDED(memLoader->CreateInMemoryFontFileReference(
+                            preFac, consolaBytes.data(), static_cast<UINT32>(consolaBytes.size()), nullptr, &ffConsola)) && ffConsola &&
+                        SUCCEEDED(memLoader->CreateInMemoryFontFileReference(
+                            preFac, segoeBytes.data(), static_cast<UINT32>(segoeBytes.size()), nullptr, &ffSegoe)) && ffSegoe &&
+                        SUCCEEDED(preFac->CreateFontSetBuilder(&fsb)) && fsb &&
+                        SUCCEEDED(fsb->AddFontFile(ffConsola)) &&
+                        SUCCEEDED(fsb->AddFontFile(ffSegoe)) &&
+                        SUCCEEDED(fsb->CreateFontSet(&fs)) && fs) {
+                        preFac->CreateFontCollectionFromFontSet(fs, &stockCol);
+                    }
+                }
+
+                if (stockCol && pInit(TRUE)) {
                     pSetAct(TRUE);
                     pSetProc(TRUE);
                     if (pLoadFs) pLoadFs(emptyFsIni.c_str());
                     IDWriteFactory5* liveFac = nullptr;
                     if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
                                                       reinterpret_cast<IUnknown**>(&liveFac))) && liveFac) {
-                        // Build isolated collection with stock un-augmented consola.ttf + segoeui.ttf
-                        IDWriteFontFile* ffConsola = nullptr;
-                        IDWriteFontFile* ffSegoe   = nullptr;
-                        IDWriteFontSetBuilder1* fsb = nullptr;
-                        IDWriteFontSet* fs = nullptr;
-                        IDWriteFontCollection1* stockCol = nullptr;
                         IDWriteFontFallback* sysFb = nullptr;
-
-                        const std::wstring consolaPath = sysFontsDir + L"\\consola.ttf";
-                        const std::wstring segoePath   = sysFontsDir + L"\\segoeui.ttf";
-                        if (SUCCEEDED(liveFac->CreateFontFileReference(consolaPath.c_str(), nullptr, &ffConsola)) && ffConsola &&
-                            SUCCEEDED(liveFac->CreateFontFileReference(segoePath.c_str(), nullptr, &ffSegoe)) && ffSegoe &&
-                            SUCCEEDED(liveFac->CreateFontSetBuilder(&fsb)) && fsb &&
-                            SUCCEEDED(fsb->AddFontFile(ffConsola)) &&
-                            SUCCEEDED(fsb->AddFontFile(ffSegoe)) &&
-                            SUCCEEDED(fsb->CreateFontSet(&fs)) && fs &&
-                            SUCCEEDED(liveFac->CreateFontCollectionFromFontSet(fs, &stockCol)) && stockCol &&
-                            SUCCEEDED(liveFac->GetSystemFontFallback(&sysFb)) && sysFb) {
+                        if (SUCCEEDED(liveFac->GetSystemFontFallback(&sysFb)) && sysFb) {
                             auto* src = new SimpleTextAnalysisSource(L"\xF8FF\xF8FF\x2325"); // ⌥
                             // Consolas cell = 1126/2048 = 0.549805 em;  = 820/1000 = 0.820; ⌥ = 880/1000 = 0.880
                             const float expectAppleSc = ComputeMonospaceSymbolFallbackScale(1126.0f / 2048.0f, 0.820f);
@@ -15443,8 +15470,41 @@ void TestMonospaceSymbolFittingAndTerminalCaretParity() {
                             }
 
                             if (!v0Ok) {
-                                printf("  [DBG] MapChars0 mono: r0(len=%u sc=%.4f exp=%.4f) r1(len=%u sc=%.4f exp=%.4f) prop(len=%u sc=%.4f)\n",
-                                       len0, sc0, expectAppleSc, len1, sc1, expectOptSc, lenProp, scProp);
+                                auto getFontFam = [](IDWriteFont* f) -> std::wstring {
+                                    std::wstring out = L"<null>";
+                                    if (!f) return out;
+                                    IDWriteFontFamily* fFam = nullptr;
+                                    if (SUCCEEDED(f->GetFontFamily(&fFam)) && fFam) {
+                                        IDWriteLocalizedStrings* fNm = nullptr;
+                                        if (SUCCEEDED(fFam->GetFamilyNames(&fNm)) && fNm && fNm->GetCount() > 0) {
+                                            UINT32 nl = 0;
+                                            if (SUCCEEDED(fNm->GetStringLength(0, &nl)) && nl < 128) {
+                                                out.resize(nl + 1, L'\0');
+                                                fNm->GetString(0, out.data(), nl + 1);
+                                                out.resize(wcslen(out.c_str()));
+                                            }
+                                            fNm->Release();
+                                        }
+                                        fFam->Release();
+                                    }
+                                    return out;
+                                };
+                                std::wstring mf0Fam = getFontFam(mf0);
+                                std::wstring mf1Fam = getFontFam(mf1);
+                                BOOL conHasF8FF = FALSE;
+                                UINT32 ci = 0; BOOL cex = FALSE;
+                                if (SUCCEEDED(stockCol->FindFamilyName(L"Consolas", &ci, &cex)) && cex) {
+                                    IDWriteFontFamily* cf = nullptr; IDWriteFont* cfn = nullptr;
+                                    if (SUCCEEDED(stockCol->GetFontFamily(ci, &cf)) && cf) {
+                                        if (SUCCEEDED(cf->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &cfn)) && cfn) {
+                                            cfn->HasCharacter(0xF8FFu, &conHasF8FF);
+                                            cfn->Release();
+                                        }
+                                        cf->Release();
+                                    }
+                                }
+                                printf("  [DBG] MapChars0 mono: mf0Fam='%ls' mf1Fam='%ls' conHasF8FF=%d r0(len=%u sc=%.4f exp=%.4f) r1(len=%u sc=%.4f exp=%.4f) prop(len=%u sc=%.4f)\n",
+                                       mf0Fam.c_str(), mf1Fam.c_str(), conHasF8FF ? 1 : 0, len0, sc0, expectAppleSc, len1, sc1, expectOptSc, lenProp, scProp);
                             }
                             fbMonoOk = v0Ok && v1Ok;
 
@@ -15454,18 +15514,25 @@ void TestMonospaceSymbolFittingAndTerminalCaretParity() {
                             src->Release();
                         }
                         if (sysFb)     sysFb->Release();
-                        if (stockCol)  stockCol->Release();
-                        if (fs)        fs->Release();
-                        if (fsb)       fsb->Release();
-                        if (ffSegoe)   ffSegoe->Release();
-                        if (ffConsola) ffConsola->Release();
                         liveFac->Release();
                     }
                     if (pClearFs) pClearFs();
                     pSetAct(FALSE);
                     pShutdown();
                 }
+                if (stockCol)  stockCol->Release();
+                if (fs)        fs->Release();
+                if (fsb)       fsb->Release();
+                if (ffSegoe)   ffSegoe->Release();
+                if (ffConsola) ffConsola->Release();
+                if (memLoader && preFac) preFac->UnregisterFontFileLoader(memLoader);
+                if (memLoader) memLoader->Release();
+                if (preFac)    preFac->Release();
                 DeleteFileW(emptyFsIni.c_str());
+                if (hasSh) {
+                    if (origKill != 0) sh.TriggerEmergencyKill();
+                    else sh.SetEnabled(origEn != 0);
+                }
             }
             FreeLibrary(hHook);
         }
@@ -16244,6 +16311,258 @@ static void TestPerMonitorMixedDpiAndUninstallerHardening() {
     }
 }
 
+// ============================================================================
+// Test 28: Post-Install/Update Restart Dialog & Saeot-Scoped Perf Monitor
+// ============================================================================
+void TestInstallRestartDialogAndSaeotPerfMonitor() {
+    printf("\n[Test 28] Post-Install/Update Restart Dialog & Saeot-Scoped Performance Monitor\n");
+
+    // Part 1: Isolated PerfTelemetryHandle shared memory + per-process 64B cache-line slot accounting
+    {
+        const std::wstring customName = L"Local\\SaeotPerfTelemetry_Test28_" + std::to_wstring(GetCurrentProcessId());
+        PerfTelemetryHandle host;
+        const bool created = host.CreateOrOpen(false, customName.c_str());
+        CHECK(created && host.IsValid() && host.Get()->qpcFrequency > 0,
+              "PerfTelemetryHandle creates isolated shared telemetry block cleanly");
+
+        if (created && host.IsValid()) {
+            PerfTelemetryBindForTest(host.Get());
+            PerfTelemetryEnsureRegistered(kPerfModeFull);
+            PerfTelemetrySetLiveCacheBytes(512 * 1024);
+            PerfTelemetryRecordFontIoBytes(128 * 1024);
+            for (int i = 0; i < 70; ++i) PerfTelemetryRecordGlyphHitBatched();
+            PerfTelemetryRecordRasterMiss(25000, 768 * 1024);
+            PerfTelemetryRecordHookActivity(kPerfApiDirectWrite, 10000, 15000);
+            PerfTelemetryRecordHookActivity(kPerfApiDirect2DGpu, 0, 12000);
+            PerfTelemetryFlushLocalBatches();
+
+            const SaeotPerfSharedBlock* blk = host.Get();
+            const LONG myPid = static_cast<LONG>(GetCurrentProcessId());
+            const SaeotPerfSlot* mySlot = nullptr;
+            for (size_t i = 0; i < kPerfMaxProcessSlots; ++i) {
+                if (blk->slots[i].pid == myPid) {
+                    mySlot = &blk->slots[i];
+                    break;
+                }
+            }
+            const bool slotAccOk =
+                (mySlot != nullptr) &&
+                (mySlot->modeTag == kPerfModeFull) &&
+                (mySlot->liveCacheBytes == 768 * 1024) &&
+                (mySlot->ioReadBytes >= 128 * 1024) &&
+                (mySlot->glyphHits >= 70) &&
+                (mySlot->glyphMisses >= 1) &&
+                (mySlot->cpuQpcTicks >= 35000) &&
+                (mySlot->gpuQpcTicks >= 27000) &&
+                (blk->totalDWriteRenderCalls >= 1) &&
+                (blk->totalD2dGpuCalls >= 1);
+            CHECK(slotAccOk,
+                  "Per-process 64B telemetry slot accurately tracks live cache bytes, CPU/GPU QPC ticks, font I/O & glyph hits");
+
+            // Sample via SaeotPerfMonitor pointing at the isolated custom telemetry block
+            SaeotPerfMonitor mon;
+            mon.SetCustomTelemetryName(customName);
+            const SaeotPerfSnapshot s1 = mon.SampleNow(/*refreshProcessList=*/false);
+            Sleep(120);
+            PerfTelemetrySetLiveCacheBytes(1024 * 1024);
+            PerfTelemetryRecordFontIoBytes(64 * 1024);
+            PerfTelemetryRecordRasterMiss(50000, 1024 * 1024);
+            PerfTelemetryRecordHookActivity(kPerfApiDirect2DGpu, 0, 40000);
+            PerfTelemetryFlushLocalBatches();
+            const SaeotPerfSnapshot s2 = mon.SampleNow(/*refreshProcessList=*/true);
+
+            const bool monOk =
+                (s1.histMemSharePct.size() == 1) &&
+                (s2.histMemSharePct.size() == 2) &&
+                (s2.histIoTotalKBs.size() == 2) &&
+                (s2.histCpuTotalPct.size() == 2) &&
+                (s2.histGpuTotalPct.size() == 2) &&
+                (s1.hookCacheMemMB >= 0.73 && s1.hookCacheMemMB <= 0.78) &&
+                (s2.hookCacheMemMB >= 0.99 && s2.hookCacheMemMB <= 1.05) &&
+                ((s2.hookCacheMemMB - s1.hookCacheMemMB) >= 0.20) &&
+                (s2.hookIoKBs > 0.0) &&
+                (s2.memSharePct >= 0.0 && s2.memSharePct <= 100.0) &&
+                (s2.totalCpuPct >= 0.0 && s2.totalCpuPct <= 100.0) &&
+                (s2.totalGpuPct >= 0.0 && s2.totalGpuPct <= 100.0) &&
+                std::isfinite(s2.memDeltaKBs) &&
+                (s2.coreProcessCount > 0 || s2.memDeltaKBs > 0.0);
+            if (!monOk) {
+                printf("  [DBG Test28] coreCnt=%zu s1HookMB=%.3f s2HookMB=%.3f hookIo=%.2f memDelta=%.2f share=%.4f cpu=%.3f gpu=%.3f\n",
+                       s2.coreProcessCount, s1.hookCacheMemMB, s2.hookCacheMemMB, s2.hookIoKBs,
+                       s2.memDeltaKBs, s2.memSharePct, s2.totalCpuPct, s2.totalGpuPct);
+            }
+            CHECK(monOk,
+                  "SaeotPerfMonitor computes strictly Saeot-scoped cache MB, signed mem delta KB/s, hook I/O & bounded CPU/GPU histories");
+
+            PerfTelemetryUnregisterCurrentProcess();
+            CHECK(mySlot && mySlot->pid == 0 && mySlot->liveCacheBytes == 0,
+                  "PerfTelemetryUnregisterCurrentProcess releases slot & zeroes live cache bytes cleanly");
+            PerfTelemetryBindForTest(nullptr);
+        }
+    }
+
+    // Part 2: System Specifications Query & Anti-Aliased BGRA Chart Renderer
+    {
+        const SaeotSystemSpecs sp = QuerySaeotSystemSpecs();
+        const bool specsOk =
+            !sp.cpuName.empty() &&
+            sp.cpuPhysicalCores > 0 &&
+            sp.cpuLogicalCores >= sp.cpuPhysicalCores &&
+            sp.ramTotalMB > 0 &&
+            !sp.osDisplayName.empty() &&
+            !sp.monitors.empty() &&
+            sp.monitors[0].widthPx > 0 &&
+            sp.monitors[0].heightPx > 0 &&
+            sp.monitors[0].dpi >= 72 &&
+            sp.glyphCacheCapPerProc >= 8192u;
+        CHECK(specsOk,
+              "QuerySaeotSystemSpecs returns live CPU/RAM/OS/multi-monitor topology & glyph cache cap");
+
+        const std::vector<double> sPrimary   = { 0.12, 0.15, 0.18, 0.22, 0.19, 0.25, 0.24 };
+        const std::vector<double> sSecondary = { -12.0, 24.0, 48.0, -8.0, 64.0, 10.0, -16.0 };
+        PerfChartSeriesSpec pSpec{ &sPrimary, 59, 130, 246, true, false, 0.0, 0.5 };
+        PerfChartSeriesSpec qSpec{ &sSecondary, 16, 185, 129, false, true, -100.0, 100.0 };
+
+        std::vector<uint8_t> darkBuf, lightBuf;
+        RenderPerfChartBGRA(320, 128, 1.5, true,  pSpec, &qSpec, darkBuf);
+        RenderPerfChartBGRA(320, 128, 1.5, false, pSpec, &qSpec, lightBuf);
+
+        auto hasDistinctCurvePixels = [](const std::vector<uint8_t>& buf) {
+            if (buf.size() != 320u * 128u * 4u) return false;
+            std::unordered_set<uint32_t> uniq;
+            for (size_t i = 0; i < buf.size(); i += 4) {
+                if (buf[i + 3] != 255u) return false;
+                uint32_t px = static_cast<uint32_t>(buf[i]) | (static_cast<uint32_t>(buf[i + 1]) << 8) | (static_cast<uint32_t>(buf[i + 2]) << 16);
+                uniq.insert(px);
+                if (uniq.size() > 24) return true;
+            }
+            return uniq.size() > 24;
+        };
+        CHECK(hasDistinctCurvePixels(darkBuf) && hasDistinctCurvePixels(lightBuf) && darkBuf != lightBuf,
+              "RenderPerfChartBGRA produces valid distinct Dark & Light anti-aliased premultiplied BGRA charts");
+    }
+
+    // Part 3: Hook DLL PE invariants (zero static pdh.dll / dxgi.dll / ole32.dll imports after perf IPC integration)
+    {
+        std::wstring hookPath = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        bool noHeavyImports = false;
+        HANDLE hf = CreateFileW(hookPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (hf != INVALID_HANDLE_VALUE) {
+            DWORD sz = GetFileSize(hf, nullptr);
+            if (sz > 1024 && sz < 32u * 1024u * 1024u) {
+                std::vector<uint8_t> pe(sz);
+                DWORD rd = 0;
+                if (ReadFile(hf, pe.data(), sz, &rd, nullptr) && rd == sz) {
+                    auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(pe.data());
+                    if (dos->e_magic == IMAGE_DOS_SIGNATURE && static_cast<size_t>(dos->e_lfanew) + sizeof(IMAGE_NT_HEADERS) <= sz) {
+                        auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(pe.data() + dos->e_lfanew);
+                        auto rvaToOff = [&](DWORD rva) -> size_t {
+                            auto* sec = IMAGE_FIRST_SECTION(nt);
+                            for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+                                if (rva >= sec[i].VirtualAddress && rva < sec[i].VirtualAddress + std::max(sec[i].Misc.VirtualSize, sec[i].SizeOfRawData)) {
+                                    return static_cast<size_t>(sec[i].PointerToRawData) + (rva - sec[i].VirtualAddress);
+                                }
+                            }
+                            return 0;
+                        };
+                        const auto& impDir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+                        const size_t impOff = impDir.VirtualAddress ? rvaToOff(impDir.VirtualAddress) : 0;
+                        bool foundForbidden = false;
+                        if (impOff > 0 && impOff + sizeof(IMAGE_IMPORT_DESCRIPTOR) <= sz) {
+                            auto* desc = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(pe.data() + impOff);
+                            for (; desc->Name != 0; ++desc) {
+                                const size_t nmOff = rvaToOff(desc->Name);
+                                if (nmOff > 0 && nmOff < sz) {
+                                    const char* dll = reinterpret_cast<const char*>(pe.data() + nmOff);
+                                    if (_stricmp(dll, "pdh.dll") == 0 || _stricmp(dll, "dxgi.dll") == 0 || _stricmp(dll, "ole32.dll") == 0) {
+                                        foundForbidden = true;
+                                    }
+                                }
+                            }
+                        }
+                        noHeavyImports = !foundForbidden;
+                    }
+                }
+            }
+            CloseHandle(hf);
+        }
+        CHECK(noHeavyImports,
+              "Injected hook DLL imports zero pdh.dll / dxgi.dll / ole32.dll after perf telemetry IPC addition");
+    }
+
+    // Part 4: 5-language i18n parity + Post-Install/Update Restart Dialog & Diag Sub-Tabs UI contracts
+    {
+        const std::wstring prevLang = i18n::GetLanguagePreference();
+        const wchar_t* langs[] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+        const char* keys[] = {
+            "gui.rst.btn_restart_sys", "gui.rst.btn_restart_exp", "gui.rst.btn_later",
+            "gui.rst.recommend_msg", "gui.diag.tab.logs", "gui.diag.tab.perf",
+            "gui.perf.banner.title", "gui.perf.specs.title", "gui.perf.chart.mem_title",
+            "gui.perf.chart.io_title", "gui.perf.chart.cpugpu_title", "gui.perf.procs.title"
+        };
+        bool allTranslated = true;
+        for (const wchar_t* lc : langs) {
+            i18n::SetLanguage(lc);
+            for (const char* k : keys) {
+                const std::wstring v = i18n::Tr(k);
+                std::wstring keyW(k, k + std::strlen(k));
+                if (v.empty() || v == keyW) {
+                    allTranslated = false;
+                }
+            }
+        }
+        i18n::SetLanguage(prevLang);
+        CHECK(allTranslated,
+              "All 5 languages (ko/en/ja/zh-cn/zh-tw) provide translations for restart dialog & Perf Monitor keys");
+
+        auto findRepoFile = [](const wchar_t* rel) -> std::wstring {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 5; ++up) {
+                std::wstring cand = dir + L"\\" + rel;
+                if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) return cand;
+                size_t sl = dir.find_last_of(L"\\/");
+                if (sl == std::wstring::npos) break;
+                dir.resize(sl);
+            }
+            return {};
+        };
+        bool contractsOk = true;
+        const std::wstring setupUiPath = findRepoFile(L"src\\ui\\SetupWindow.xaml.cpp");
+        const std::wstring mainUiPath  = findRepoFile(L"src\\ui\\MainWindow.xaml.cpp");
+        const std::wstring xamlPath    = findRepoFile(L"src\\ui\\MainWindow.xaml");
+        if (!setupUiPath.empty() && !mainUiPath.empty() && !xamlPath.empty()) {
+            std::ifstream f1(setupUiPath), f2(mainUiPath), f3(xamlPath);
+            const std::string s1((std::istreambuf_iterator<char>(f1)), std::istreambuf_iterator<char>());
+            const std::string s2((std::istreambuf_iterator<char>(f2)), std::istreambuf_iterator<char>());
+            const std::string s3((std::istreambuf_iterator<char>(f3)), std::istreambuf_iterator<char>());
+            contractsOk =
+                (s1.find("ShowPostInstallRestartDialog") != std::string::npos) &&
+                (s1.find("gui.rst.btn_restart_sys") != std::string::npos) &&
+                (s1.find("gui.rst.btn_restart_exp") != std::string::npos) &&
+                (s1.find("gui.rst.btn_later") != std::string::npos) &&
+                (s1.find("DefaultButton(ContentDialogButton::Close)") != std::string::npos) &&
+                (s2.find("gui.rst.btn_restart_sys") != std::string::npos) &&
+                (s2.find("gui.rst.btn_restart_exp") != std::string::npos) &&
+                (s2.find("gui.rst.btn_later") != std::string::npos) &&
+                (s3.find("x:Name=\"TabDiagLogs\"") != std::string::npos) &&
+                (s3.find("x:Name=\"TabDiagPerf\"") != std::string::npos) &&
+                (s3.find("x:Name=\"ImgPerfMemChart\"") != std::string::npos) &&
+                (s3.find("x:Name=\"ImgPerfIoChart\"") != std::string::npos) &&
+                (s3.find("x:Name=\"ImgPerfCpuGpuChart\"") != std::string::npos) &&
+                (s3.find("x:Name=\"ListPerfProcs\"") != std::string::npos);
+        }
+        CHECK(contractsOk,
+              "Setup/Upgrade restart dialog defaults to Later with 3 choices & Diagnostics hosts Logs/Perf sub-tabs");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -16514,6 +16833,7 @@ int main(int argc, char** argv) {
     TestConsoleScintillaSubwordAndMaximizedTitlebar();
     TestMultiMonitorAndSettingsHardening();
     TestPerMonitorMixedDpiAndUninstallerHardening();
+    TestInstallRestartDialogAndSaeotPerfMonitor();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

@@ -107,9 +107,17 @@ static void Dispatch_D2DDrawText(
     const D2D1_RECT_F* layoutRect, ID2D1Brush* defaultFillBrush,
     D2D1_DRAW_TEXT_OPTIONS options, DWRITE_MEASURING_MODE measuringMode)
 {
+    const bool active = GetHookState().IsD2DActive();
+    LARGE_INTEGER t0{};
+    if (active) QueryPerformanceCounter(&t0);
     options = EnableColorFontIfEligible(self, options);
     if (g_origDrawText[slot]) {
         g_origDrawText[slot](self, string, stringLength, textFormat, layoutRect, defaultFillBrush, options, measuringMode);
+    }
+    if (active) {
+        LARGE_INTEGER t1{};
+        QueryPerformanceCounter(&t1);
+        GetHookState().RecordD2dGpuCall((t1.QuadPart > t0.QuadPart) ? (t1.QuadPart - t0.QuadPart) : 0);
     }
 }
 
@@ -118,9 +126,17 @@ static void Dispatch_D2DDrawTextLayout(
     D2D1_POINT_2F origin, IDWriteTextLayout* textLayout,
     ID2D1Brush* defaultFillBrush, D2D1_DRAW_TEXT_OPTIONS options)
 {
+    const bool active = GetHookState().IsD2DActive();
+    LARGE_INTEGER t0{};
+    if (active) QueryPerformanceCounter(&t0);
     options = EnableColorFontIfEligible(self, options);
     if (g_origDrawTextLayout[slot]) {
         g_origDrawTextLayout[slot](self, origin, textLayout, defaultFillBrush, options);
+    }
+    if (active) {
+        LARGE_INTEGER t1{};
+        QueryPerformanceCounter(&t1);
+        GetHookState().RecordD2dGpuCall((t1.QuadPart > t0.QuadPart) ? (t1.QuadPart - t0.QuadPart) : 0);
     }
 }
 

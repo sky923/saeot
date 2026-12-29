@@ -1,5 +1,6 @@
 #include "hook_state.h"
 #include "../common/saeot_diag.h"
+#include "../common/saeot_perf_ipc.h"
 #include <cstdio>
 #include <malloc.h>
 
@@ -341,6 +342,7 @@ bool HookRuntimeState::IsPsReadLineCompatActive() noexcept {
 }
 
 void HookRuntimeState::FlushTelemetryNow() noexcept {
+    PerfTelemetryFlushLocalBatches();
     if (!shared.IsValid() || shared.IsReadOnly()) return;
     uint32_t gdi = pendingGdiCalls.exchange(0, std::memory_order_relaxed);
     uint32_t dw  = pendingDWriteCalls.exchange(0, std::memory_order_relaxed);
@@ -351,6 +353,7 @@ void HookRuntimeState::FlushTelemetryNow() noexcept {
 }
 
 void HookRuntimeState::RecordGdiCall(uint32_t glyphCount) noexcept {
+    PerfTelemetryRecordHookActivity(kPerfApiGdi, 0, 0);
     if (!shared.IsValid() || shared.IsReadOnly()) return;
     uint32_t gdi = pendingGdiCalls.fetch_add(1, std::memory_order_relaxed) + 1;
     if (glyphCount > 0) pendingGlyphs.fetch_add(glyphCount, std::memory_order_relaxed);
@@ -360,7 +363,8 @@ void HookRuntimeState::RecordGdiCall(uint32_t glyphCount) noexcept {
     }
 }
 
-void HookRuntimeState::RecordDWriteCall(uint32_t glyphCount) noexcept {
+void HookRuntimeState::RecordDWriteCall(uint32_t glyphCount, int64_t gpuQpcTicks) noexcept {
+    PerfTelemetryRecordHookActivity(kPerfApiDirectWrite, 0, gpuQpcTicks);
     if (!shared.IsValid() || shared.IsReadOnly()) return;
     uint32_t dw = pendingDWriteCalls.fetch_add(1, std::memory_order_relaxed) + 1;
     if (glyphCount > 0) pendingGlyphs.fetch_add(glyphCount, std::memory_order_relaxed);
@@ -369,8 +373,22 @@ void HookRuntimeState::RecordDWriteCall(uint32_t glyphCount) noexcept {
     }
 }
 
+void HookRuntimeState::RecordD2dGpuCall(int64_t gpuQpcTicks) noexcept {
+    PerfTelemetryRecordHookActivity(kPerfApiDirect2DGpu, 0, gpuQpcTicks);
+}
+
+void HookRuntimeState::RecordTitlebarCall(int64_t gpuQpcTicks) noexcept {
+    PerfTelemetryRecordHookActivity(kPerfApiTitlebar, 0, gpuQpcTicks);
+}
+
 void HookRuntimeState::RecordExternalFreeTypeCall(uint32_t glyphCount) noexcept {
-    RecordGdiCall(glyphCount);
+    PerfTelemetryRecordHookActivity(kPerfApiExtFreeType, 0, 0);
+    if (!shared.IsValid() || shared.IsReadOnly()) return;
+    uint32_t gdi = pendingGdiCalls.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (glyphCount > 0) pendingGlyphs.fetch_add(glyphCount, std::memory_order_relaxed);
+    if (gdi == 1 || (gdi & 31u) == 0) {
+        FlushTelemetryNow();
+    }
 }
 
 void HookRuntimeState::RecordEbdtMirrorRedirect() noexcept {

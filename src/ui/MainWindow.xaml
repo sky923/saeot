@@ -2943,137 +2943,569 @@
                 </Grid>
 
                 <!-- ================================================================ -->
-                <!-- PAGE 3: Diagnostic & Error Log Viewer                            -->
+                <!-- PAGE 3: Diagnostics (Connected Sub-Tabs: Logs | Performance)     -->
                 <!-- ================================================================ -->
-                <Grid x:Name="PageDiag" Visibility="Collapsed" Padding="24,16,24,20" RowSpacing="10">
+                <Grid x:Name="PageDiag" Visibility="Collapsed" Padding="24,16,24,18" RowSpacing="0">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <Border x:Name="DiagBannerCard" Grid.Row="0" CornerRadius="10" Padding="16,12" BorderThickness="1"
-                            Background="{ThemeResource SaeotBrandSoftBg}"
-                            BorderBrush="{ThemeResource SaeotBrandSoftBorder}">
-                        <StackPanel Spacing="4">
-                            <TextBlock x:Name="LblDiagBannerTitle" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"
-                                       Foreground="{ThemeResource SaeotBrandTitle}" />
-                            <TextBlock x:Name="LblDiagBannerSub" FontSize="12" TextWrapping="Wrap"
-                                       Foreground="{ThemeResource SaeotMutedText}" />
-                        </StackPanel>
+                    <!-- Row 0: Chrome-Style Recessed Two-Tab Strip (Logs | Performance) -->
+                    <Border x:Name="DiagTabStripBg" Grid.Row="0"
+                            CornerRadius="10,10,0,0" Padding="0"
+                            BorderThickness="1,1,1,0"
+                            Background="{ThemeResource SaeotTabStripBg}"
+                            BorderBrush="{ThemeResource SaeotCardBorder}">
+                        <Grid>
+                            <Border x:Name="DiagTabStripHairline" Height="1" VerticalAlignment="Bottom"
+                                    Canvas.ZIndex="1"
+                                    Background="{ThemeResource SaeotCardBorder}" />
+                            <Grid x:Name="GridDiagChromeTabs" Margin="8,8,8,0" ColumnSpacing="0"
+                                  Canvas.ZIndex="2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Sub-Tab 0: Logs -->
+                                <Border x:Name="TabDiagLogs" Grid.Column="0" Tag="0"
+                                        CornerRadius="9,9,0,0" BorderThickness="1,1,1,0" Padding="0"
+                                        Tapped="OnDiagTabBorderTapped"
+                                        PointerEntered="OnDiagTabPointerEntered"
+                                        PointerExited="OnDiagTabPointerExited">
+                                    <Grid RowSpacing="0">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="3" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
+                                        <Border x:Name="AccentTabDiagLogs" Grid.Row="0" Height="3"
+                                                CornerRadius="2" Margin="10,0,10,0" VerticalAlignment="Top" />
+                                        <Grid x:Name="InnerTabDiagLogs" Grid.Row="1" Padding="12,7,12,9" ColumnSpacing="7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon x:Name="IconTabDiagLogs" Grid.Column="0" Glyph="&#xE7BA;" FontSize="13"
+                                                      VerticalAlignment="Center" />
+                                            <Button x:Name="BtnDiagTabLogs" Grid.Column="1"
+                                                    Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                    Click="OnDiagTabLogsClick">
+                                                <TextBlock x:Name="LblDiagTabLogs" Text="로그" FontSize="12.5"
+                                                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
+                                                           VerticalAlignment="Center" />
+                                            </Button>
+                                            <Border x:Name="BadgeDiagLogCount" Grid.Column="2"
+                                                    CornerRadius="9" Padding="6,1" BorderThickness="1"
+                                                    VerticalAlignment="Center" Visibility="Collapsed">
+                                                <TextBlock x:Name="LblDiagLogCount" FontSize="10.5"
+                                                           FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            </Border>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Subtle Divider -->
+                                <Border x:Name="SepDiagTab01" Grid.Column="1" Width="1" Height="18"
+                                        VerticalAlignment="Center" Margin="2,2,2,2"
+                                        Background="{ThemeResource SaeotCardBorder}" />
+
+                                <!-- Sub-Tab 1: Performance Monitor -->
+                                <Border x:Name="TabDiagPerf" Grid.Column="2" Tag="1"
+                                        CornerRadius="9,9,0,0" BorderThickness="1,1,1,0" Padding="0"
+                                        Tapped="OnDiagTabBorderTapped"
+                                        PointerEntered="OnDiagTabPointerEntered"
+                                        PointerExited="OnDiagTabPointerExited">
+                                    <Grid RowSpacing="0">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="3" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
+                                        <Border x:Name="AccentTabDiagPerf" Grid.Row="0" Height="3"
+                                                CornerRadius="2" Margin="10,0,10,0" VerticalAlignment="Top" />
+                                        <Grid x:Name="InnerTabDiagPerf" Grid.Row="1" Padding="12,7,12,9" ColumnSpacing="7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon x:Name="IconTabDiagPerf" Grid.Column="0" Glyph="&#xE9D9;" FontSize="13"
+                                                      VerticalAlignment="Center" />
+                                            <Button x:Name="BtnDiagTabPerf" Grid.Column="1"
+                                                    Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                    Click="OnDiagTabPerfClick">
+                                                <TextBlock x:Name="LblDiagTabPerf" Text="성능" FontSize="12.5"
+                                                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
+                                                           VerticalAlignment="Center" />
+                                            </Button>
+                                            <Border x:Name="BadgeDiagPerfCount" Grid.Column="2"
+                                                    CornerRadius="9" Padding="6,1" BorderThickness="1"
+                                                    VerticalAlignment="Center" Visibility="Collapsed">
+                                                <TextBlock x:Name="LblDiagPerfCount" FontSize="10.5"
+                                                           FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            </Border>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Grid>
                     </Border>
 
-                    <!-- Stacked responsive toolbar + full-width wrapping trace toggle (zero overlap!) -->
-                    <StackPanel Grid.Row="1" Spacing="8">
-                        <local:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
-                            <Button x:Name="BtnDiagOpenErr" Padding="12,6" Click="OnDiagOpenErrClick" />
-                            <Button x:Name="BtnDiagOpenDir" Padding="12,6" Click="OnDiagOpenDirClick" />
-                            <Button x:Name="BtnDiagCopy" Padding="12,6" IsEnabled="False" Click="OnDiagCopyClick" />
-                            <Button x:Name="BtnDiagRefresh" Padding="12,6" Click="OnDiagRefreshClick" />
-                            <Button x:Name="BtnDiagClear" Padding="12,6" Click="OnDiagClearClick" />
-                        </local:WrapPanel>
-                        <ToggleSwitch x:Name="ToggleTraceLog" Toggled="OnTraceLogToggled" />
-                    </StackPanel>
-
-                    <!-- Resizable 2-Pane Split Container (Event List <-> Explanation Detail) -->
-                    <Grid x:Name="DiagSplitGrid" Grid.Row="2" SizeChanged="OnDiagSplitGridSizeChanged">
-                        <Grid.RowDefinitions>
-                            <RowDefinition x:Name="DiagRowList" Height="*" />
-                            <RowDefinition x:Name="DiagRowSplit" Height="12" />
-                            <RowDefinition x:Name="DiagRowDetail" Height="240" />
-                        </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition x:Name="DiagColList" Width="*" />
-                            <ColumnDefinition x:Name="DiagColSplit" Width="0" />
-                            <ColumnDefinition x:Name="DiagColDetail" Width="0" />
-                        </Grid.ColumnDefinitions>
-
-                        <Border x:Name="DiagListCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource SaeotCardStyle}" Padding="0">
-                            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                                <Grid MinWidth="740">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="*" />
-                                    </Grid.RowDefinitions>
-                                    <Border Grid.Row="0" Padding="12,8" BorderThickness="0,0,0,1"
-                                            BorderBrush="{ThemeResource SaeotCardBorder}"
-                                            Background="{ThemeResource SaeotSubtleSurface}" CornerRadius="10,10,0,0">
-                                        <Grid ColumnSpacing="8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="112" />
-                                                <ColumnDefinition Width="64" />
-                                                <ColumnDefinition Width="150" />
-                                                <ColumnDefinition Width="156" />
-                                                <ColumnDefinition Width="140" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock x:Name="ColDiagTime" Grid.Column="0" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock x:Name="ColDiagLevel" Grid.Column="1" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock x:Name="ColDiagProc" Grid.Column="2" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock x:Name="ColDiagStage" Grid.Column="3" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock x:Name="ColDiagCode" Grid.Column="4" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock x:Name="ColDiagSummary" Grid.Column="5" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        </Grid>
-                                    </Border>
-                                    <ListView x:Name="ListDiag" Grid.Row="1" SelectionMode="Single"
-                                              SelectionChanged="OnDiagSelectionChanged" />
-                                </Grid>
-                            </ScrollViewer>
-                        </Border>
-
-                        <!-- Interactive Fluent 2 Splitter Handle (Drag to resize, double-click to reset) -->
-                        <local:SplitHandle x:Name="DiagSplitter" Grid.Row="1" Grid.Column="0"
-                                           Background="Transparent"
-                                           HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                                           PointerEntered="OnDiagSplitterPointerEntered"
-                                           PointerExited="OnDiagSplitterPointerExited"
-                                           PointerPressed="OnDiagSplitterPointerPressed"
-                                           PointerMoved="OnDiagSplitterPointerMoved"
-                                           PointerReleased="OnDiagSplitterPointerReleased"
-                                           PointerCaptureLost="OnDiagSplitterPointerCaptureLost"
-                                           DoubleTapped="OnDiagSplitterDoubleTapped">
-                            <Border x:Name="DiagSplitterTrack" CornerRadius="6" Background="Transparent"
-                                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-                                <Border x:Name="DiagSplitterPill" Width="52" Height="4" CornerRadius="2"
-                                        HorizontalAlignment="Center" VerticalAlignment="Center"
-                                        Background="{ThemeResource SaeotCardBorder}" />
-                            </Border>
-                        </local:SplitHandle>
-
-                        <!-- Resizable Plain-Language Explanation & Recommended Action Pane -->
-                        <Border x:Name="DiagDetailCard" Grid.Row="2" Grid.Column="0" Style="{StaticResource SaeotCardStyle}" Padding="14,10">
-                            <Grid RowSpacing="8">
+                    <!-- Row 1: Connected Page Frame -->
+                    <Border x:Name="DiagConnectedPageFrame" Grid.Row="1"
+                            CornerRadius="0,0,10,10" BorderThickness="1,0,1,1"
+                            Background="{ThemeResource SaeotCardBackground}"
+                            BorderBrush="{ThemeResource SaeotCardBorder}"
+                            Padding="16,14,16,14">
+                        <Grid>
+                            <!-- ============================================================ -->
+                            <!-- SUB-TAB 0: Logs (All existing Diagnostics & Error Log UI)    -->
+                            <!-- ============================================================ -->
+                            <Grid x:Name="PanelDiagLogsTab" RowSpacing="10" Visibility="Visible">
                                 <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
-                                <Grid x:Name="GridDiagDetailHdr" Grid.Row="0" ColumnSpacing="8" RowSpacing="6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition x:Name="ColDiagDetailHdrRight" Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock x:Name="LblDiagDetailHdr" Grid.Row="0" Grid.Column="0" FontSize="12.5" FontWeight="SemiBold"
-                                               TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <StackPanel x:Name="PanelDiagDetailHdrBtns" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <Button x:Name="BtnDiagSplitOrientation" Padding="8,4" MinHeight="28"
-                                                Visibility="Collapsed"
-                                                Click="OnDiagSplitOrientationClick" />
-                                        <Button x:Name="BtnDiagDetailExpand" Padding="8,4" MinHeight="28"
-                                                Click="OnDiagDetailExpandClick" />
+
+                                <Border x:Name="DiagBannerCard" Grid.Row="0" CornerRadius="10" Padding="16,12" BorderThickness="1"
+                                        Background="{ThemeResource SaeotBrandSoftBg}"
+                                        BorderBrush="{ThemeResource SaeotBrandSoftBorder}">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock x:Name="LblDiagBannerTitle" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotBrandTitle}" />
+                                        <TextBlock x:Name="LblDiagBannerSub" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotMutedText}" />
                                     </StackPanel>
+                                </Border>
+
+                                <!-- Stacked responsive toolbar + full-width wrapping trace toggle (zero overlap!) -->
+                                <StackPanel Grid.Row="1" Spacing="8">
+                                    <local:WrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                        <Button x:Name="BtnDiagOpenErr" Padding="12,6" Click="OnDiagOpenErrClick" />
+                                        <Button x:Name="BtnDiagOpenDir" Padding="12,6" Click="OnDiagOpenDirClick" />
+                                        <Button x:Name="BtnDiagCopy" Padding="12,6" IsEnabled="False" Click="OnDiagCopyClick" />
+                                        <Button x:Name="BtnDiagRefresh" Padding="12,6" Click="OnDiagRefreshClick" />
+                                        <Button x:Name="BtnDiagClear" Padding="12,6" Click="OnDiagClearClick" />
+                                    </local:WrapPanel>
+                                    <ToggleSwitch x:Name="ToggleTraceLog" Toggled="OnTraceLogToggled" />
+                                </StackPanel>
+
+                                <!-- Resizable 2-Pane Split Container (Event List <-> Explanation Detail) -->
+                                <Grid x:Name="DiagSplitGrid" Grid.Row="2" SizeChanged="OnDiagSplitGridSizeChanged">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition x:Name="DiagRowList" Height="*" />
+                                        <RowDefinition x:Name="DiagRowSplit" Height="12" />
+                                        <RowDefinition x:Name="DiagRowDetail" Height="240" />
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition x:Name="DiagColList" Width="*" />
+                                        <ColumnDefinition x:Name="DiagColSplit" Width="0" />
+                                        <ColumnDefinition x:Name="DiagColDetail" Width="0" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border x:Name="DiagListCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource SaeotCardStyle}" Padding="0">
+                                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                            <Grid MinWidth="740">
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="*" />
+                                                </Grid.RowDefinitions>
+                                                <Border Grid.Row="0" Padding="12,8" BorderThickness="0,0,0,1"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                        Background="{ThemeResource SaeotSubtleSurface}" CornerRadius="10,10,0,0">
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="112" />
+                                                            <ColumnDefinition Width="64" />
+                                                            <ColumnDefinition Width="150" />
+                                                            <ColumnDefinition Width="156" />
+                                                            <ColumnDefinition Width="140" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock x:Name="ColDiagTime" Grid.Column="0" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock x:Name="ColDiagLevel" Grid.Column="1" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock x:Name="ColDiagProc" Grid.Column="2" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock x:Name="ColDiagStage" Grid.Column="3" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock x:Name="ColDiagCode" Grid.Column="4" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock x:Name="ColDiagSummary" Grid.Column="5" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    </Grid>
+                                                </Border>
+                                                <ListView x:Name="ListDiag" Grid.Row="1" SelectionMode="Single"
+                                                          SelectionChanged="OnDiagSelectionChanged" />
+                                            </Grid>
+                                        </ScrollViewer>
+                                    </Border>
+
+                                    <!-- Interactive Fluent 2 Splitter Handle (Drag to resize, double-click to reset) -->
+                                    <local:SplitHandle x:Name="DiagSplitter" Grid.Row="1" Grid.Column="0"
+                                                       Background="Transparent"
+                                                       HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                       PointerEntered="OnDiagSplitterPointerEntered"
+                                                       PointerExited="OnDiagSplitterPointerExited"
+                                                       PointerPressed="OnDiagSplitterPointerPressed"
+                                                       PointerMoved="OnDiagSplitterPointerMoved"
+                                                       PointerReleased="OnDiagSplitterPointerReleased"
+                                                       PointerCaptureLost="OnDiagSplitterPointerCaptureLost"
+                                                       DoubleTapped="OnDiagSplitterDoubleTapped">
+                                        <Border x:Name="DiagSplitterTrack" CornerRadius="6" Background="Transparent"
+                                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                                            <Border x:Name="DiagSplitterPill" Width="52" Height="4" CornerRadius="2"
+                                                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                    Background="{ThemeResource SaeotCardBorder}" />
+                                        </Border>
+                                    </local:SplitHandle>
+
+                                    <!-- Resizable Plain-Language Explanation & Recommended Action Pane -->
+                                    <Border x:Name="DiagDetailCard" Grid.Row="2" Grid.Column="0" Style="{StaticResource SaeotCardStyle}" Padding="14,10">
+                                        <Grid RowSpacing="8">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="*" />
+                                            </Grid.RowDefinitions>
+                                            <Grid x:Name="GridDiagDetailHdr" Grid.Row="0" ColumnSpacing="8" RowSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition x:Name="ColDiagDetailHdrRight" Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <TextBlock x:Name="LblDiagDetailHdr" Grid.Row="0" Grid.Column="0" FontSize="12.5" FontWeight="SemiBold"
+                                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <StackPanel x:Name="PanelDiagDetailHdrBtns" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <Button x:Name="BtnDiagSplitOrientation" Padding="8,4" MinHeight="28"
+                                                            Visibility="Collapsed"
+                                                            Click="OnDiagSplitOrientationClick" />
+                                                    <Button x:Name="BtnDiagDetailExpand" Padding="8,4" MinHeight="28"
+                                                            Click="OnDiagDetailExpandClick" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <TextBox x:Name="TxtDiagDetail" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True"
+                                                     TextWrapping="Wrap" FontFamily="Consolas" FontSize="12"
+                                                     HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                     MinHeight="64"
+                                                     ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                                        </Grid>
+                                    </Border>
                                 </Grid>
-                                <TextBox x:Name="TxtDiagDetail" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True"
-                                         TextWrapping="Wrap" FontFamily="Consolas" FontSize="12"
-                                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                                         MinHeight="64"
-                                         ScrollViewer.VerticalScrollBarVisibility="Auto" />
                             </Grid>
-                        </Border>
-                    </Grid>
+
+                            <!-- ============================================================ -->
+                            <!-- SUB-TAB 1: Performance (Saeot-Scoped Resource & Process Mon) -->
+                            <!-- ============================================================ -->
+                            <ScrollViewer x:Name="ScrollDiagPerf" Visibility="Collapsed"
+                                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="PanelDiagPerfTab" Spacing="12" HorizontalAlignment="Stretch" Padding="0,0,2,4">
+                                    <!-- Scope Header & Live Sampling Controls -->
+                                    <Border x:Name="PerfBannerCard" CornerRadius="10" Padding="14,11" BorderThickness="1"
+                                            Background="{ThemeResource SaeotBrandSoftBg}"
+                                            BorderBrush="{ThemeResource SaeotBrandSoftBorder}">
+                                        <Grid x:Name="GridPerfBanner" ColumnSpacing="12" RowSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition x:Name="ColPerfBannerRight" Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="3">
+                                                <TextBlock x:Name="LblPerfBannerTitle" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource SaeotBrandTitle}" />
+                                                <TextBlock x:Name="LblPerfBannerSub" FontSize="12" TextWrapping="Wrap"
+                                                           Foreground="{ThemeResource SaeotMutedText}" />
+                                            </StackPanel>
+                                            <local:WrapPanel x:Name="PanelPerfBannerControls" Grid.Row="0" Grid.Column="1"
+                                                             HorizontalSpacing="8" VerticalSpacing="6" VerticalAlignment="Center">
+                                                <Border x:Name="BadgePerfLive" CornerRadius="12" Padding="9,4" BorderThickness="1"
+                                                        VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                        <Ellipse x:Name="DotPerfLive" Width="7" Height="7" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="LblPerfLiveState" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <Button x:Name="BtnPerfPauseResume" Padding="10,5" MinHeight="28" Click="OnPerfPauseResumeClick" />
+                                                <Button x:Name="BtnPerfRefreshNow" Padding="10,5" MinHeight="28" Click="OnPerfRefreshNowClick" />
+                                            </local:WrapPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- System & Saeot Engine Specifications Card -->
+                                    <Border x:Name="CardPerfSysSpecs" Style="{StaticResource SaeotCardStyle}" Padding="14,12">
+                                        <StackPanel Spacing="10">
+                                            <TextBlock x:Name="LblPerfSpecsTitle" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <Grid x:Name="GridPerfSpecs" ColumnSpacing="10" RowSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition x:Name="ColPerfSpecRight" Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+
+                                                <Border x:Name="TilePerfSpecCpu" Grid.Row="0" Grid.Column="0" CornerRadius="8" Padding="10,8"
+                                                        Background="{ThemeResource SaeotSubtleSurface}" BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1">
+                                                    <StackPanel Spacing="2">
+                                                        <TextBlock x:Name="LblPerfSpecCpuKey" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource SaeotMutedText}" />
+                                                        <TextBlock x:Name="LblPerfSpecCpuVal" FontSize="12" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border x:Name="TilePerfSpecGpu" Grid.Row="0" Grid.Column="1" CornerRadius="8" Padding="10,8"
+                                                        Background="{ThemeResource SaeotSubtleSurface}" BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1">
+                                                    <StackPanel Spacing="2">
+                                                        <TextBlock x:Name="LblPerfSpecGpuKey" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource SaeotMutedText}" />
+                                                        <TextBlock x:Name="LblPerfSpecGpuVal" FontSize="12" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border x:Name="TilePerfSpecRam" Grid.Row="1" Grid.Column="0" CornerRadius="8" Padding="10,8"
+                                                        Background="{ThemeResource SaeotSubtleSurface}" BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1">
+                                                    <StackPanel Spacing="2">
+                                                        <TextBlock x:Name="LblPerfSpecRamKey" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource SaeotMutedText}" />
+                                                        <TextBlock x:Name="LblPerfSpecRamVal" FontSize="12" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border x:Name="TilePerfSpecOs" Grid.Row="1" Grid.Column="1" CornerRadius="8" Padding="10,8"
+                                                        Background="{ThemeResource SaeotSubtleSurface}" BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1">
+                                                    <StackPanel Spacing="2">
+                                                        <TextBlock x:Name="LblPerfSpecOsKey" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource SaeotMutedText}" />
+                                                        <TextBlock x:Name="LblPerfSpecOsVal" FontSize="12" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border x:Name="TilePerfSpecDisp" Grid.Row="2" Grid.Column="0" CornerRadius="8" Padding="10,8"
+                                                        Background="{ThemeResource SaeotSubtleSurface}" BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1">
+                                                    <StackPanel Spacing="2">
+                                                        <TextBlock x:Name="LblPerfSpecDispKey" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource SaeotMutedText}" />
+                                                        <TextBlock x:Name="LblPerfSpecDispVal" FontSize="12" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border x:Name="TilePerfSpecSaeot" Grid.Row="2" Grid.Column="1" CornerRadius="8" Padding="10,8"
+                                                        Background="{ThemeResource SaeotSubtleSurface}" BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1">
+                                                    <StackPanel Spacing="2">
+                                                        <TextBlock x:Name="LblPerfSpecSaeotKey" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource SaeotMutedText}" />
+                                                        <TextBlock x:Name="LblPerfSpecSaeotVal" FontSize="12" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Real-Time Saeot-Scoped Charts Grid -->
+                                    <Grid x:Name="GridPerfCharts" ColumnSpacing="12" RowSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition x:Name="ColPerfChartRight" Width="0" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+
+                                        <!-- Chart Card 1: Saeot Memory Share (%) & Change Rate (Δ KB/s) -->
+                                        <Border x:Name="CardPerfMemChart" Grid.Row="0" Grid.Column="0" Style="{StaticResource SaeotCardStyle}" Padding="14,12">
+                                            <StackPanel Spacing="8">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="LblPerfMemChartTitle" Grid.Column="0" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                    <Border x:Name="BadgePerfMemDelta" Grid.Column="1" CornerRadius="8" Padding="8,2" BorderThickness="1" VerticalAlignment="Center">
+                                                        <TextBlock x:Name="LblPerfMemDelta" FontSize="11.5" FontWeight="SemiBold" FontFamily="Consolas" />
+                                                    </Border>
+                                                </Grid>
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock x:Name="LblPerfMemPrimary" FontSize="20" FontWeight="SemiBold" FontFamily="Consolas" />
+                                                    <TextBlock x:Name="LblPerfMemSub" FontSize="11.5" TextWrapping="Wrap" Foreground="{ThemeResource SaeotMutedText}" />
+                                                </StackPanel>
+                                                <Border x:Name="PerfMemChartFrame" Height="132" CornerRadius="8" BorderThickness="1"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                        SizeChanged="OnPerfChartFrameSizeChanged">
+                                                    <Grid>
+                                                        <Image x:Name="ImgPerfMemChart" Stretch="Fill" />
+                                                        <Grid Padding="6,4,6,4" IsHitTestVisible="False">
+                                                            <TextBlock x:Name="LblPerfMemAxisTop" FontSize="10" FontFamily="Consolas" Opacity="0.75" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                                                            <TextBlock x:Name="LblPerfMemAxisMid" FontSize="10" FontFamily="Consolas" Opacity="0.65" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                                            <TextBlock x:Name="LblPerfMemAxisBot" FontSize="10" FontFamily="Consolas" Opacity="0.75" HorizontalAlignment="Left" VerticalAlignment="Bottom" />
+                                                        </Grid>
+                                                    </Grid>
+                                                </Border>
+                                                <local:WrapPanel HorizontalSpacing="14" VerticalSpacing="4">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <Ellipse Width="8" Height="8" Fill="#3B82F6" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="LblPerfMemLegPrimary" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <Ellipse Width="8" Height="8" Fill="#10B981" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="LblPerfMemLegSecondary" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+                                                    <TextBlock x:Name="LblPerfMemWindow" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
+                                                </local:WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Chart Card 2: Saeot I/O Throughput & Change Rate (KB/s, Δ KB/s) -->
+                                        <Border x:Name="CardPerfIoChart" Grid.Row="1" Grid.Column="0" Style="{StaticResource SaeotCardStyle}" Padding="14,12">
+                                            <StackPanel Spacing="8">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="LblPerfIoChartTitle" Grid.Column="0" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                    <Border x:Name="BadgePerfIoDelta" Grid.Column="1" CornerRadius="8" Padding="8,2" BorderThickness="1" VerticalAlignment="Center">
+                                                        <TextBlock x:Name="LblPerfIoDelta" FontSize="11.5" FontWeight="SemiBold" FontFamily="Consolas" />
+                                                    </Border>
+                                                </Grid>
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock x:Name="LblPerfIoPrimary" FontSize="20" FontWeight="SemiBold" FontFamily="Consolas" />
+                                                    <TextBlock x:Name="LblPerfIoSub" FontSize="11.5" TextWrapping="Wrap" Foreground="{ThemeResource SaeotMutedText}" />
+                                                </StackPanel>
+                                                <Border x:Name="PerfIoChartFrame" Height="132" CornerRadius="8" BorderThickness="1"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                        SizeChanged="OnPerfChartFrameSizeChanged">
+                                                    <Grid>
+                                                        <Image x:Name="ImgPerfIoChart" Stretch="Fill" />
+                                                        <Grid Padding="6,4,6,4" IsHitTestVisible="False">
+                                                            <TextBlock x:Name="LblPerfIoAxisTop" FontSize="10" FontFamily="Consolas" Opacity="0.75" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                                                            <TextBlock x:Name="LblPerfIoAxisMid" FontSize="10" FontFamily="Consolas" Opacity="0.65" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                                            <TextBlock x:Name="LblPerfIoAxisBot" FontSize="10" FontFamily="Consolas" Opacity="0.75" HorizontalAlignment="Left" VerticalAlignment="Bottom" />
+                                                        </Grid>
+                                                    </Grid>
+                                                </Border>
+                                                <local:WrapPanel HorizontalSpacing="14" VerticalSpacing="4">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <Ellipse Width="8" Height="8" Fill="#F59E0B" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="LblPerfIoLegPrimary" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <Ellipse Width="8" Height="8" Fill="#8B5CF6" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="LblPerfIoLegSecondary" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+                                                    <TextBlock x:Name="LblPerfIoWindow" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
+                                                </local:WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Chart Card 3: Saeot CPU & GPU Utilization (%) -->
+                                        <Border x:Name="CardPerfCpuGpuChart" Grid.Row="2" Grid.Column="0" Style="{StaticResource SaeotCardStyle}" Padding="14,12">
+                                            <StackPanel Spacing="8">
+                                                <TextBlock x:Name="LblPerfCpuGpuChartTitle" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <local:WrapPanel HorizontalSpacing="20" VerticalSpacing="4">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                        <Ellipse Width="9" Height="9" Fill="#0EA5E9" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="LblPerfCpuPrimary" FontSize="19" FontWeight="SemiBold" FontFamily="Consolas" />
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                        <Ellipse Width="9" Height="9" Fill="#F43F5E" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="LblPerfGpuPrimary" FontSize="19" FontWeight="SemiBold" FontFamily="Consolas" />
+                                                    </StackPanel>
+                                                </local:WrapPanel>
+                                                <TextBlock x:Name="LblPerfCpuGpuSub" FontSize="11.5" TextWrapping="Wrap" Foreground="{ThemeResource SaeotMutedText}" />
+                                                <Border x:Name="PerfCpuGpuChartFrame" Height="146" CornerRadius="8" BorderThickness="1"
+                                                        BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                        SizeChanged="OnPerfChartFrameSizeChanged">
+                                                    <Grid>
+                                                        <Image x:Name="ImgPerfCpuGpuChart" Stretch="Fill" />
+                                                        <Grid Padding="6,4,6,4" IsHitTestVisible="False">
+                                                            <TextBlock x:Name="LblPerfCpuGpuAxisTop" FontSize="10" FontFamily="Consolas" Opacity="0.75" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                                                            <TextBlock x:Name="LblPerfCpuGpuAxisMid" FontSize="10" FontFamily="Consolas" Opacity="0.65" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                                                            <TextBlock x:Name="LblPerfCpuGpuAxisBot" FontSize="10" FontFamily="Consolas" Opacity="0.75" HorizontalAlignment="Left" VerticalAlignment="Bottom" />
+                                                        </Grid>
+                                                    </Grid>
+                                                </Border>
+                                                <local:WrapPanel HorizontalSpacing="14" VerticalSpacing="4">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <Ellipse Width="8" Height="8" Fill="#0EA5E9" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="LblPerfCpuLegPrimary" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <Ellipse Width="8" Height="8" Fill="#F43F5E" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="LblPerfGpuLegSecondary" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
+                                                    </StackPanel>
+                                                    <TextBlock x:Name="LblPerfCpuGpuWindow" FontSize="11" Foreground="{ThemeResource SaeotMutedText}" />
+                                                </local:WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+
+                                    <!-- Affected Processes List Card -->
+                                    <Border x:Name="CardPerfProcs" Style="{StaticResource SaeotCardStyle}" Padding="14,12">
+                                        <StackPanel Spacing="10">
+                                            <Grid ColumnSpacing="10" RowSpacing="4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Spacing="2">
+                                                    <TextBlock x:Name="LblPerfProcsTitle" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="LblPerfProcsSub" FontSize="11.5" TextWrapping="Wrap" Foreground="{ThemeResource SaeotMutedText}" />
+                                                </StackPanel>
+                                                <TextBlock x:Name="LblPerfProcCountSummary" Grid.Column="1" FontSize="12" FontWeight="SemiBold"
+                                                           VerticalAlignment="Center" Foreground="{ThemeResource SaeotMutedText}" />
+                                            </Grid>
+
+                                            <TextBox x:Name="TxtPerfProcSearch" TextChanged="OnPerfProcSearchChanged" />
+
+                                            <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource SaeotCardBorder}">
+                                                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                                    <Grid MinWidth="780">
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                        </Grid.RowDefinitions>
+                                                        <Border Grid.Row="0" Padding="10,8" BorderThickness="0,0,0,1"
+                                                                BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                                Background="{ThemeResource SaeotSubtleSurface}" CornerRadius="8,8,0,0">
+                                                            <Grid ColumnSpacing="8">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="150" />
+                                                                    <ColumnDefinition Width="62" />
+                                                                    <ColumnDefinition Width="56" />
+                                                                    <ColumnDefinition Width="134" />
+                                                                    <ColumnDefinition Width="72" />
+                                                                    <ColumnDefinition Width="72" />
+                                                                    <ColumnDefinition Width="86" />
+                                                                    <ColumnDefinition Width="84" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock x:Name="ColPerfProcName" Grid.Column="0" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock x:Name="ColPerfProcPid" Grid.Column="1" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock x:Name="ColPerfProcArch" Grid.Column="2" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock x:Name="ColPerfProcMode" Grid.Column="3" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock x:Name="ColPerfProcCpu" Grid.Column="4" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock x:Name="ColPerfProcGpu" Grid.Column="5" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock x:Name="ColPerfProcMem" Grid.Column="6" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock x:Name="ColPerfProcIo" Grid.Column="7" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock x:Name="ColPerfProcTitle" Grid.Column="8" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                            </Grid>
+                                                        </Border>
+                                                        <Grid Grid.Row="1">
+                                                            <ListView x:Name="ListPerfProcs" MaxHeight="340" SelectionMode="None" />
+                                                            <TextBlock x:Name="LblPerfProcsEmpty" Padding="14,18" FontSize="12"
+                                                                       HorizontalAlignment="Center" Visibility="Collapsed"
+                                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                                        </Grid>
+                                                    </Grid>
+                                                </ScrollViewer>
+                                            </Border>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
                 </Grid>
 
                 <!-- ================================================================ -->

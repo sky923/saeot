@@ -1,4 +1,5 @@
 #include "macos_freetype_engine.h"
+#include "../common/saeot_perf_ipc.h"
 #include "macos_color_emoji.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_symbols_font.h"
@@ -539,10 +540,13 @@ void MacOSFreeTypeEngine::Shutdown() {
         m_glyphMap.clear();
         m_faceCacheMeta.clear();
         m_cacheEpoch.fetch_add(1u, std::memory_order_acq_rel);
+        m_trackedGlyphCacheBytes.store(0, std::memory_order_relaxed);
     }
 
     // Must destroy FT_Face objects BEFORE FT_Done_FreeType!
     m_faces.clear();
+    m_trackedFaceHeapBytes.store(0, std::memory_order_relaxed);
+    PerfTelemetrySetLiveCacheBytes(0);
     m_systemEmojiFaceKey = 0;
     m_systemEmojiProbed = false;
     m_systemEmojiFamilyName.clear();
@@ -607,6 +611,8 @@ void MacOSFreeTypeEngine::UpdateConfig(const SaeotConfig& config, uint32_t gener
         if (needCacheFlush) {
             m_glyphMap.clear();
             m_cacheEpoch.fetch_add(1u, std::memory_order_acq_rel);
+            m_trackedGlyphCacheBytes.store(0, std::memory_order_relaxed);
+            PerfTelemetrySetLiveCacheBytes(m_trackedFaceHeapBytes.load(std::memory_order_relaxed));
         }
     }
 }
@@ -764,16 +770,33 @@ void MacOSFreeTypeEngine::EvictFaceIfFullLocked() {
     }
     if (victim != m_faces.end()) {
         uint64_t evictedKey = victim->first;
+        const int64_t evictedFaceBytes = (victim->second && !victim->second->fontBytes.empty())
+            ? static_cast<int64_t>(victim->second->fontBytes.size()) : 0;
         m_faces.erase(victim);
+        if (evictedFaceBytes > 0) {
+            int64_t curFace = m_trackedFaceHeapBytes.load(std::memory_order_relaxed) - evictedFaceBytes;
+            m_trackedFaceHeapBytes.store(curFace > 0 ? curFace : 0, std::memory_order_relaxed);
+        }
         m_faceCacheMeta.erase(evictedKey);
         // Evict ONLY glyphs belonging to the evicted face (keep all other cached glyphs warm!)
+        int64_t evictedGlyphBytes = 0;
         for (auto it = m_glyphMap.begin(); it != m_glyphMap.end(); ) {
             if (it->first.faceKey == evictedKey) {
+                if (it->second.glyph) {
+                    evictedGlyphBytes += static_cast<int64_t>(sizeof(GlyphCacheKey) + sizeof(CachedGlyph) + it->second.glyph->pixels.capacity());
+                }
                 it = m_glyphMap.erase(it);
             } else {
                 ++it;
             }
         }
+        if (evictedGlyphBytes > 0) {
+            int64_t curGl = m_trackedGlyphCacheBytes.load(std::memory_order_relaxed) - evictedGlyphBytes;
+            m_trackedGlyphCacheBytes.store(curGl > 0 ? curGl : 0, std::memory_order_relaxed);
+        }
+        PerfTelemetrySetLiveCacheBytes(
+            m_trackedGlyphCacheBytes.load(std::memory_order_relaxed) +
+            m_trackedFaceHeapBytes.load(std::memory_order_relaxed));
         m_cacheEpoch.fetch_add(1u, std::memory_order_acq_rel);
     }
 }
@@ -862,7 +885,11 @@ bool MacOSFreeTypeEngine::RegisterOrGetFaceFromMemory(
 
     const bool isColor = entry->isColorFont;
     const bool hasEbdt = entry->hasEmbeddedBitmaps;
+    const int64_t heapFaceSz = static_cast<int64_t>(entry->fontBytes.size());
     m_faces.emplace(faceKey, std::move(entry));
+    const int64_t nextFaceBytes = m_trackedFaceHeapBytes.fetch_add(heapFaceSz, std::memory_order_relaxed) + heapFaceSz;
+    PerfTelemetryRecordFontIoBytes(heapFaceSz);
+    PerfTelemetrySetLiveCacheBytes(m_trackedGlyphCacheBytes.load(std::memory_order_relaxed) + nextFaceBytes);
     {
         ScopedSrwExclusive cacheLock(m_glyphCacheLock);
         m_faceCacheMeta.insert_or_assign(faceKey, FaceCacheMeta(isColor, hasEbdt, GetTickCount64()));
@@ -979,6 +1006,7 @@ bool MacOSFreeTypeEngine::RegisterOrGetFaceFromFile(
     const bool isColor = entry->isColorFont;
     const bool hasEbdt = entry->hasEmbeddedBitmaps;
     m_faces.emplace(faceKey, std::move(entry));
+    PerfTelemetryRecordFontIoBytes(static_cast<int64_t>(sz));
     {
         ScopedSrwExclusive cacheLock(m_glyphCacheLock);
         m_faceCacheMeta.insert_or_assign(faceKey, FaceCacheMeta(isColor, hasEbdt, GetTickCount64()));
@@ -2158,13 +2186,33 @@ void MacOSFreeTypeEngine::InsertGlyphCacheEntry(
                 [](const auto& a, const auto& b) { return a.first < b.first; });
         }
         const size_t toErase = std::min(evictCount, entries.size());
+        int64_t evictedBytes = 0;
         for (size_t i = 0; i < toErase; ++i) {
-            m_glyphMap.erase(entries[i].second);
+            auto eit = m_glyphMap.find(entries[i].second);
+            if (eit != m_glyphMap.end()) {
+                if (eit->second.glyph) {
+                    evictedBytes += static_cast<int64_t>(sizeof(GlyphCacheKey) + sizeof(CachedGlyph) + eit->second.glyph->pixels.capacity());
+                }
+                m_glyphMap.erase(eit);
+            }
+        }
+        if (evictedBytes > 0) {
+            int64_t curGl = m_trackedGlyphCacheBytes.load(std::memory_order_relaxed) - evictedBytes;
+            m_trackedGlyphCacheBytes.store(curGl > 0 ? curGl : 0, std::memory_order_relaxed);
         }
     }
 
+    const int64_t newEntryBytes = static_cast<int64_t>(sizeof(GlyphCacheKey) + sizeof(CachedGlyph) + glyph->pixels.capacity());
+    auto prevIt = m_glyphMap.find(key);
+    int64_t prevEntryBytes = 0;
+    if (prevIt != m_glyphMap.end() && prevIt->second.glyph) {
+        prevEntryBytes = static_cast<int64_t>(sizeof(GlyphCacheKey) + sizeof(CachedGlyph) + prevIt->second.glyph->pixels.capacity());
+    }
     const uint64_t stamp = (GetTickCount64() << 20) | ((++m_insertSeq) & 0xFFFFFu);
     m_glyphMap.insert_or_assign(key, GlyphCacheSlot(glyph, stamp));
+    int64_t nextGl = m_trackedGlyphCacheBytes.load(std::memory_order_relaxed) + (newEntryBytes - prevEntryBytes);
+    if (nextGl < 0) nextGl = 0;
+    m_trackedGlyphCacheBytes.store(nextGl, std::memory_order_relaxed);
 }
 
 std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
@@ -2205,12 +2253,15 @@ std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
             if (metaIt->second.lastUseTick.load(std::memory_order_relaxed) != nowTick) {
                 metaIt->second.lastUseTick.store(nowTick, std::memory_order_relaxed);
             }
+            PerfTelemetryRecordGlyphHitBatched();
             return mapIt->second.glyph;
         }
     }
 
     // Slow Path 2: Cache miss -> serialize FreeType rasterization under m_mutex, then release m_mutex
     // before acquiring exclusive m_glyphCacheLock for insertion.
+    LARGE_INTEGER qpcStart{};
+    QueryPerformanceCounter(&qpcStart);
     PreparedGlyphKey pk{};
     uint64_t epochBefore = 0;
     std::shared_ptr<const CachedGlyph> result;
@@ -2471,6 +2522,14 @@ std::shared_ptr<const CachedGlyph> MacOSFreeTypeEngine::RasterizeGlyph(
 
     if (result) {
         InsertGlyphCacheEntry(pk.key, result, epochBefore);
+        LARGE_INTEGER qpcEnd{};
+        QueryPerformanceCounter(&qpcEnd);
+        const int64_t liveBytes =
+            m_trackedGlyphCacheBytes.load(std::memory_order_relaxed) +
+            m_trackedFaceHeapBytes.load(std::memory_order_relaxed);
+        PerfTelemetryRecordRasterMiss(
+            (qpcEnd.QuadPart > qpcStart.QuadPart) ? (qpcEnd.QuadPart - qpcStart.QuadPart) : 0,
+            liveBytes);
     }
     return result;
 }

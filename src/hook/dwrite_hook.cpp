@@ -706,6 +706,8 @@ public:
         // Skia (Chromium/Electron) applies its own luminance-aware gamma+contrast preblend LUT on top of
         // CreateAlphaTexture, so skip extra midtone alpha inflation to avoid double-boosted dark mode halos!
         const bool applyAlphaShape = (!isAliasedMono && !IsSkiaChromiumProcess() && blender != nullptr);
+        LARGE_INTEGER qpcStart{};
+        QueryPerformanceCounter(&qpcStart);
         uint32_t renderedCount = 0;
 
         for (const auto& item : m_glyphs) {
@@ -763,7 +765,10 @@ public:
             ++renderedCount;
         }
 
-        GetHookState().RecordDWriteCall(renderedCount);
+        LARGE_INTEGER qpcEnd{};
+        QueryPerformanceCounter(&qpcEnd);
+        const int64_t gpuTicks = (qpcEnd.QuadPart > qpcStart.QuadPart) ? (qpcEnd.QuadPart - qpcStart.QuadPart) : 0;
+        GetHookState().RecordDWriteCall(renderedCount, gpuTicks);
         return S_OK;
     }
 

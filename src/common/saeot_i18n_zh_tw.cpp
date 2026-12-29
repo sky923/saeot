@@ -980,6 +980,85 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.macinput.compat.msg.duplicate"]         = L"「%s」已於所選例外清單中啟用。";
     m["gui.macinput.compat.msg.already_builtin"]   = L"「%s」已包含在預設相容性例外 (防作弊與遊戲保護) 中。";
     m["gui.macinput.compat.msg.comment_updated"]   = L"已更新「%s」的備註。";
+
+    // Install / Update Completion Restart Recommendation Dialog
+    m["gui.rst.setup_title_install"] = L"saeot 安裝完成";
+    m["gui.rst.setup_title_upgrade"] = L"saeot 更新完成";
+    m["gui.rst.setup_hdr_install"]   = L"v%s 安裝已完成 — 建議重新啟動系統";
+    m["gui.rst.setup_hdr_upgrade"]   = L"已更新至 v%s — 建議重新啟動系統";
+    m["gui.rst.setup_hooked_hdr"]    = L"仍在使用舊版本的執行中處理程序 (%zu 個)：";
+    m["gui.rst.recommend_title"]     = L"建議重新啟動系統";
+    m["gui.rst.recommend_msg"]       = L"為確保所有執行中的應用程式、系統介面、Shell 圖示覆蓋與字型快取完整套用，建議重新啟動 Windows。";
+    m["gui.rst.explorer_hint"]       = L"若暫時不便重新開機，可選擇「重新啟動 Explorer」立即更新工作列與桌面，或選擇「稍後」於方便時重啟。";
+    m["gui.rst.btn_restart_sys"]     = L"重新啟動系統";
+    m["gui.rst.btn_restart_exp"]     = L"重新啟動 Explorer";
+    m["gui.rst.btn_later"]           = L"稍後";
+    m["gui.rst.err_restart_sys"]     = L"無法啟動系統重新啟動，請由開始功能表手動重新啟動。";
+    m["gui.rst.msg_restarting_exp"]  = L"正在安全重新啟動 Windows 檔案總管 (Explorer)...";
+    m["gui.rst.msg_restarted_exp"]   = L"已重新啟動 Windows 檔案總管並更新 Shell 與圖示快取。";
+    m["gui.rst.err_restart_exp"]     = L"重新啟動 Explorer 失敗，請於方便時重新啟動 Windows。";
+
+    // Diagnostics Connected Sub-Tabs (Logs | Performance Monitor)
+    m["gui.diag.tab.logs"]                 = L"記錄";
+    m["gui.diag.tab.perf"]                 = L"效能";
+    m["gui.perf.banner.title"]             = L"saeot 資源與效能即時監控";
+    m["gui.perf.banner.sub"]               = L"僅隔離統計 saeot 核心處理程序 (服務/系統匣) 與掛鉤應用程式內 saeot 算繪邏輯使用的資源，而非整機總量。";
+    m["gui.perf.state.live"]               = L"即時採樣中 · 1秒";
+    m["gui.perf.state.paused"]             = L"已暫停";
+    m["gui.perf.btn.pause"]                = L"暫停";
+    m["gui.perf.btn.resume"]               = L"繼續";
+    m["gui.perf.btn.refresh"]              = L"立即更新";
+    m["gui.perf.specs.title"]              = L"系統規格與 saeot 引擎組態";
+    m["gui.perf.specs.cpu"]                = L"處理器 (CPU)";
+    m["gui.perf.specs.gpu"]                = L"顯示卡 (GPU)";
+    m["gui.perf.specs.ram"]                = L"系統記憶體 (RAM)";
+    m["gui.perf.specs.ram_avail"]          = L"可用";
+    m["gui.perf.specs.os"]                 = L"作業系統";
+    m["gui.perf.specs.disp"]               = L"顯示器組態";
+    m["gui.perf.specs.disp_count"]         = L"已連接 %zu 台";
+    m["gui.perf.specs.disp_primary"]       = L", 主螢幕";
+    m["gui.perf.specs.saeot"]              = L"saeot 引擎規格";
+    m["gui.perf.specs.cache_cap"]          = L"單一處理程序字形快取上限 %zu 筆";
+    m["gui.perf.chart.mem_title"]          = L"saeot 記憶體佔用率與變化率";
+    m["gui.perf.chart.mem_leg_share"]      = L"saeot 記憶體佔比 (%)";
+    m["gui.perf.chart.mem_leg_delta"]      = L"記憶體變化率 (Δ KB/s)";
+    m["gui.perf.chart.io_title"]           = L"saeot I/O 速率與變化率";
+    m["gui.perf.chart.io_leg_rate"]        = L"saeot I/O 傳輸量 (KB/s)";
+    m["gui.perf.chart.io_leg_delta"]       = L"I/O 變化率 (Δ KB/s)";
+    m["gui.perf.chart.cpugpu_title"]       = L"saeot CPU 與 GPU 使用率";
+    m["gui.perf.chart.cpu_leg"]            = L"saeot CPU 使用率 (%)";
+    m["gui.perf.chart.gpu_leg"]            = L"saeot GPU 使用率 (%)";
+    m["gui.perf.chart.window_60s"]         = L"最近 60 秒";
+    m["gui.perf.mem_sub"]                  = L"核心處理程序 %.1f MB · 掛鉤字形快取 %.1f MB";
+    m["gui.perf.io_sub"]                   = L"核心讀寫 %.1f KB/s · 掛鉤字型/鏡像 I/O %.1f KB/s";
+    m["gui.perf.cpugpu_sub"]               = L"CPU (核心 %.2f%% + 掛鉤邏輯 %.2f%%) · GPU (核心 %.2f%% + 掛鉤管線 %.2f%% · 視訊記憶體 %.1f MB) · 快取命中 %.1f%% · 算繪 %.0f/s";
+    m["gui.perf.procs.title"]              = L"受 saeot 影響的處理程序清單";
+    m["gui.perf.procs.sub"]                = L"顯示 saeot 核心處理程序與目前已套用 saeot 算繪掛鉤的桌面應用程式之 saeot 專屬資源使用量。";
+    m["gui.perf.procs.summary"]            = L"共 %zu 個 (核心 %zu · 已掛鉤 %zu)";
+    m["gui.perf.procs.summary_short"]      = L"核心 %zu · 掛鉤 %zu 個";
+    m["gui.perf.procs.search_placeholder"] = L"依處理程序名稱、PID、套用模式或視窗標題篩選...";
+    m["gui.perf.procs.col_proc"]           = L"處理程序";
+    m["gui.perf.procs.col_pid"]            = L"PID";
+    m["gui.perf.procs.col_arch"]           = L"架構";
+    m["gui.perf.procs.col_mode"]           = L"套用模式";
+    m["gui.perf.procs.col_cpu"]            = L"saeot CPU";
+    m["gui.perf.procs.col_gpu"]            = L"saeot GPU";
+    m["gui.perf.procs.col_mem"]            = L"saeot 記憶體";
+    m["gui.perf.procs.col_io"]             = L"saeot I/O";
+    m["gui.perf.procs.col_title"]          = L"視窗標題";
+    m["gui.perf.procs.empty"]              = L"目前尚未偵測到 saeot 相關處理程序。";
+    m["gui.perf.procs.no_match"]           = L"沒有符合篩選條件的處理程序。";
+    m["gui.perf.procs.tip_host_ram"]       = L"宿主處理程序總工作集";
+    m["gui.perf.procs.tip_hit_rate"]       = L"字形快取命中率";
+    m["gui.perf.mode.core"]                = L"saeot 核心";
+    m["gui.perf.mode.full"]                = L"完整掛鉤";
+    m["gui.perf.mode.shell_xaml"]          = L"Shell XAML 安全";
+    m["gui.perf.mode.safe_font"]           = L"安全僅字型";
+    m["gui.perf.mode.office_c2r"]          = L"Office C2R";
+    m["gui.perf.mode.console"]             = L"主控台相容";
+    m["gui.perf.mode.ext_ft"]              = L"外部 FreeType";
+    m["gui.perf.mode.self_tray"]           = L"設定介面本身";
+    m["gui.perf.mode.hooked"]              = L"已掛鉤";
 }
 
 } // namespace saeot::i18n

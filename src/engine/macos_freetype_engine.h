@@ -451,6 +451,8 @@ private:
     size_t m_maxCachedGlyphs = kMinCachedGlyphs;
     uint64_t m_insertSeq = 0;
     std::atomic<uint64_t> m_cacheEpoch{1};
+    std::atomic<int64_t>  m_trackedGlyphCacheBytes{0};
+    std::atomic<int64_t>  m_trackedFaceHeapBytes{0};
     std::unordered_map<uint64_t, FaceCacheMeta> m_faceCacheMeta;
     std::unordered_map<GlyphCacheKey, GlyphCacheSlot, GlyphCacheKeyHash> m_glyphMap;
 };

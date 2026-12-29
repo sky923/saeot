@@ -981,6 +981,85 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.macinput.compat.msg.duplicate"]         = L"'%s' は選択した例外リストですでに有効です。";
     m["gui.macinput.compat.msg.already_builtin"]   = L"'%s' はすでに標準の互換性例外 (アンチチート・ゲーム保護) に含まれています。";
     m["gui.macinput.compat.msg.comment_updated"]   = L"'%s' のメモを更新しました。";
+
+    // Install / Update Completion Restart Recommendation Dialog
+    m["gui.rst.setup_title_install"] = L"saeot インストール完了";
+    m["gui.rst.setup_title_upgrade"] = L"saeot アップデート完了";
+    m["gui.rst.setup_hdr_install"]   = L"v%s のインストールが完了しました — システムの再起動を推奨します";
+    m["gui.rst.setup_hdr_upgrade"]   = L"v%s へのアップデートが完了しました — システムの再起動を推奨します";
+    m["gui.rst.setup_hooked_hdr"]    = L"旧バージョンを保持したまま実行中のプロセス (%zu件):";
+    m["gui.rst.recommend_title"]     = L"システムの再起動を推奨";
+    m["gui.rst.recommend_msg"]       = L"実行中の全アプリ・システム UI・シェルアイコンオーバーレイ・フォントキャッシュへ完全に反映するため、Windows の再起動を推奨します。";
+    m["gui.rst.explorer_hint"]       = L"今すぐ再起動できない場合は「Explorer 再起動」でタスクバーとデスクトップを即時更新するか、「あとで」を選んで後ほど再起動できます。";
+    m["gui.rst.btn_restart_sys"]     = L"システム再起動";
+    m["gui.rst.btn_restart_exp"]     = L"Explorer 再起動";
+    m["gui.rst.btn_later"]           = L"あとで";
+    m["gui.rst.err_restart_sys"]     = L"システム再起動を開始できませんでした。スタートメニューから手動で再起動してください。";
+    m["gui.rst.msg_restarting_exp"]  = L"Windows エクスプローラーを安全に再起動しています...";
+    m["gui.rst.msg_restarted_exp"]   = L"Windows エクスプローラーを再起動し、シェルおよびアイコンキャッシュを更新しました。";
+    m["gui.rst.err_restart_exp"]     = L"Explorer の再起動に失敗しました。必要に応じて Windows を再起動してください。";
+
+    // Diagnostics Connected Sub-Tabs (Logs | Performance Monitor)
+    m["gui.diag.tab.logs"]                 = L"ログ";
+    m["gui.diag.tab.perf"]                 = L"パフォーマンス";
+    m["gui.perf.banner.title"]             = L"saeot リソース・パフォーマンス リアルタイムモニター";
+    m["gui.perf.banner.sub"]               = L"PC 全体ではなく、saeot コアプロセス (サービス・トレイ) とフック先アプリ内の saeot 描画ロジックが使用したリソースのみを分離計測します。";
+    m["gui.perf.state.live"]               = L"リアルタイム計測中 · 1秒";
+    m["gui.perf.state.paused"]             = L"一時停止中";
+    m["gui.perf.btn.pause"]                = L"一時停止";
+    m["gui.perf.btn.resume"]               = L"再開";
+    m["gui.perf.btn.refresh"]              = L"今すぐ更新";
+    m["gui.perf.specs.title"]              = L"システム仕様および saeot エンジン構成";
+    m["gui.perf.specs.cpu"]                = L"プロセッサ (CPU)";
+    m["gui.perf.specs.gpu"]                = L"グラフィックス (GPU)";
+    m["gui.perf.specs.ram"]                = L"システムメモリ (RAM)";
+    m["gui.perf.specs.ram_avail"]          = L"空き";
+    m["gui.perf.specs.os"]                 = L"オペレーティングシステム";
+    m["gui.perf.specs.disp"]               = L"ディスプレイ構成";
+    m["gui.perf.specs.disp_count"]         = L"%zu台接続";
+    m["gui.perf.specs.disp_primary"]       = L", 主";
+    m["gui.perf.specs.saeot"]              = L"saeot エンジン仕様";
+    m["gui.perf.specs.cache_cap"]          = L"プロセス毎グリフキャッシュ上限 %zu件";
+    m["gui.perf.chart.mem_title"]          = L"saeot メモリ占有率・変化率";
+    m["gui.perf.chart.mem_leg_share"]      = L"saeot メモリ占有率 (%)";
+    m["gui.perf.chart.mem_leg_delta"]      = L"メモリ変化率 (Δ KB/s)";
+    m["gui.perf.chart.io_title"]           = L"saeot I/O 使用量・変化率";
+    m["gui.perf.chart.io_leg_rate"]        = L"saeot I/O 転送量 (KB/s)";
+    m["gui.perf.chart.io_leg_delta"]       = L"I/O 変化率 (Δ KB/s)";
+    m["gui.perf.chart.cpugpu_title"]       = L"saeot CPU・GPU 使用率";
+    m["gui.perf.chart.cpu_leg"]            = L"saeot CPU 使用率 (%)";
+    m["gui.perf.chart.gpu_leg"]            = L"saeot GPU 使用率 (%)";
+    m["gui.perf.chart.window_60s"]         = L"直近 60秒";
+    m["gui.perf.mem_sub"]                  = L"コアプロセス %.1f MB · フックキャッシュ %.1f MB";
+    m["gui.perf.io_sub"]                   = L"コア R/W %.1f KB/s · フックフォント/ミラー I/O %.1f KB/s";
+    m["gui.perf.cpugpu_sub"]               = L"CPU (コア %.2f%% + フック %.2f%%) · GPU (コア %.2f%% + フック処理 %.2f%% · VRAM %.1f MB) · キャッシュ的中 %.1f%% · 描画 %.0f/s";
+    m["gui.perf.procs.title"]              = L"saeot が影響しているプロセス一覧";
+    m["gui.perf.procs.sub"]                = L"saeot コアプロセスと、現在 saeot フックが適用されているアプリの saeot 専用リソース内訳です。";
+    m["gui.perf.procs.summary"]            = L"合計 %zu件 (コア %zu · フック適用 %zu)";
+    m["gui.perf.procs.summary_short"]      = L"コア %zu · フック %zu件";
+    m["gui.perf.procs.search_placeholder"] = L"プロセス名、PID、適用モード、ウィンドウタイトルで検索...";
+    m["gui.perf.procs.col_proc"]           = L"プロセス";
+    m["gui.perf.procs.col_pid"]            = L"PID";
+    m["gui.perf.procs.col_arch"]           = L"アーキ";
+    m["gui.perf.procs.col_mode"]           = L"適用モード";
+    m["gui.perf.procs.col_cpu"]            = L"saeot CPU";
+    m["gui.perf.procs.col_gpu"]            = L"saeot GPU";
+    m["gui.perf.procs.col_mem"]            = L"saeot メモリ";
+    m["gui.perf.procs.col_io"]             = L"saeot I/O";
+    m["gui.perf.procs.col_title"]          = L"ウィンドウタイトル";
+    m["gui.perf.procs.empty"]              = L"saeot 関連プロセスはまだ検出されていません。";
+    m["gui.perf.procs.no_match"]           = L"検索条件に一致するプロセスがありません。";
+    m["gui.perf.procs.tip_host_ram"]       = L"ホストプロセス全体のワーキングセット";
+    m["gui.perf.procs.tip_hit_rate"]       = L"グリフキャッシュ的中率";
+    m["gui.perf.mode.core"]                = L"saeot コア";
+    m["gui.perf.mode.full"]                = L"フルフック";
+    m["gui.perf.mode.shell_xaml"]          = L"Shell XAML 安全";
+    m["gui.perf.mode.safe_font"]           = L"安全フォント専用";
+    m["gui.perf.mode.office_c2r"]          = L"Office C2R";
+    m["gui.perf.mode.console"]             = L"コンソール互換";
+    m["gui.perf.mode.ext_ft"]              = L"外部 FreeType";
+    m["gui.perf.mode.self_tray"]           = L"設定 UI 本体";
+    m["gui.perf.mode.hooked"]              = L"フック適用中";
 }
 
 } // namespace saeot::i18n

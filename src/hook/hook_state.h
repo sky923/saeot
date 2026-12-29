@@ -46,7 +46,9 @@ struct HookRuntimeState {
     void FlushTelemetryNow() noexcept;
 
     void RecordGdiCall(uint32_t glyphCount) noexcept;
-    void RecordDWriteCall(uint32_t glyphCount) noexcept;
+    void RecordDWriteCall(uint32_t glyphCount, int64_t gpuQpcTicks = 0) noexcept;
+    void RecordD2dGpuCall(int64_t gpuQpcTicks) noexcept;
+    void RecordTitlebarCall(int64_t gpuQpcTicks) noexcept;
     void RecordExternalFreeTypeCall(uint32_t glyphCount) noexcept;
     void RecordEbdtMirrorRedirect() noexcept;
     void RecordFaultAndTripBreaker(const wchar_t* site, DWORD exceptionCode) noexcept;

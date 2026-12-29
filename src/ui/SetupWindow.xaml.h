@@ -32,6 +32,7 @@ private:
     void UpdateMinWindowSizeForCurrentDpi();
     void UpdateStepUi();
     void StartSetupWorker();
+    void ShowPostInstallRestartDialog(const saeot::setup::InstallOutcomeInfo& info);
     void FinishAndClose(int exitCode);
 
     winrt::Microsoft::UI::Dispatching::DispatcherQueue m_dispatcher{ nullptr };
@@ -48,9 +49,12 @@ private:
     bool m_completed = false;
     bool m_succeeded = false;
     bool m_browsing  = false;
+    bool m_restartDialogOpen = false;
+    bool m_restartingExplorer = false;
     ULONGLONG m_silentStartTick = 0;
     std::atomic<bool> m_closing{ false };
     std::thread m_worker;
+    std::thread m_explorerWorker;
 };
 
 } // namespace winrt::SaeotWinUI::implementation

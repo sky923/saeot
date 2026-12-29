@@ -922,7 +922,8 @@ bool PerformSystemInstall(
     const SetupOptions& opts,
     bool korean,
     const SetupProgressCallback& onProgress,
-    std::wstring& outErr)
+    std::wstring& outErr,
+    InstallOutcomeInfo* outInfo)
 {
     auto emit = [&](int pct, const std::wstring& msg) {
         if (onProgress) onProgress(pct, msg);
@@ -1167,10 +1168,20 @@ bool PerformSystemInstall(
         InitializeFirstInstallSystemIconsIfNeeded(/*applyToRegistry=*/true);
     }
 
-    if (upgradeReport.valid && !opts.upgradeCli) {
+    // Interactive SetupWindow displays its own post-install/update restart recommendation dialog,
+    // so only persist PendingUpgradeReport for silent in-app /UPGRADE-UI upgrades to prevent
+    // duplicate overlapping dialogs when saeot_tray.exe starts right after setup finishes.
+    if (opts.upgradeUi && upgradeReport.valid && !opts.upgradeCli) {
         SavePendingUpgradeReport(upgradeReport);
-    } else if (opts.upgradeCli) {
+    } else {
         DeleteFileW(GetPendingUpgradeReportPath().c_str());
+    }
+
+    if (outInfo) {
+        outInfo->isUpgrade        = isUpgradeFlow;
+        outInfo->fromVersion      = prevInstalledVer;
+        outInfo->toVersion        = kAppVersionW;
+        outInfo->preUpgradeHooked = upgradeReport.preUpgradeHooked;
     }
 
     if (!opts.noStart) {
@@ -1341,6 +1352,32 @@ bool PerformSystemUninstall(
              L"已解除安裝 saeot 並還原 Windows 預設字型算繪（已保留使用者設定）。"));
     (void)outErr;
     return true;
+}
+
+bool InitiateSystemRestart() {
+    HANDLE hToken = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &hToken)) {
+        TOKEN_PRIVILEGES tp{};
+        if (LookupPrivilegeValueW(nullptr, SE_SHUTDOWN_NAME, &tp.Privileges[0].Luid)) {
+            tp.PrivilegeCount = 1;
+            tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+            AdjustTokenPrivileges(hToken, FALSE, &tp, sizeof(tp), nullptr, nullptr);
+        }
+        CloseHandle(hToken);
+    }
+
+    if (ExitWindowsEx(
+            EWX_REBOOT | EWX_FORCEIFHUNG,
+            SHTDN_REASON_MAJOR_APPLICATION | SHTDN_REASON_MINOR_INSTALLATION | SHTDN_REASON_FLAG_PLANNED)) {
+        return true;
+    }
+
+    DWORD exitCode = 1;
+    return RunHiddenProcess(L"shutdown.exe /r /t 0 /d p:4:2", 5000, &exitCode) && exitCode == 0;
+}
+
+bool RestartExplorerShellGracefully() {
+    return RefreshShellIconCache(/*restartExplorer=*/true, nullptr);
 }
 
 std::wstring BrowseForFolder(HWND owner, const std::wstring& initialDir) {
