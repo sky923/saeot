@@ -25,6 +25,24 @@ inline bool IsSaeotSymbolCodepoint(uint32_t codepoint) noexcept {
     return ClassifySaeotSymbol(codepoint) != SaeotSymbolCategory::None;
 }
 
+// Computes the isotropic fallback scale factor so a proportional fallback symbol
+// (advance = symAdvanceEmRatio em) fits inside a 1-cell monospace slot
+// (advance = monoCellEmRatio em) without snapping to 2 cells or drifting terminal carets.
+// Returns 1.0f if the symbol already fits or if ratios are out of valid range.
+inline constexpr float ComputeMonospaceSymbolFallbackScale(
+    float monoCellEmRatio,
+    float symAdvanceEmRatio) noexcept
+{
+    if (monoCellEmRatio < 0.25f || monoCellEmRatio > 1.05f || symAdvanceEmRatio <= 0.05f) {
+        return 1.0f;
+    }
+    if (symAdvanceEmRatio <= monoCellEmRatio + 0.005f) {
+        return 1.0f;
+    }
+    const float ratio = monoCellEmRatio / symAdvanceEmRatio;
+    return (ratio < 0.45f) ? 0.45f : ((ratio > 1.0f) ? 1.0f : ratio);
+}
+
 // Returns the ordered list of all Unicode codepoints mapped in "Saeot Symbols".
 const std::vector<uint32_t>& GetAllSaeotSymbolCodepoints();
 

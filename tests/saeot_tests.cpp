@@ -15000,6 +15000,481 @@ static void TestExternalFreeTypeAndJetBrainsUpdater() {
     }
 }
 
+// ============================================================================
+// Test 23: Monospace 1-Cell Symbol Fitting (Notepad 2x-width & Windows Terminal Caret Parity)
+// ============================================================================
+void TestMonospaceSymbolFittingAndTerminalCaretParity() {
+    printf("\n[Test 23] Monospace 1-Cell Symbol Fitting & Terminal Caret Parity\n");
+
+    // 1. Pure fallback scale math invariants
+    {
+        const float scSourceCode = ComputeMonospaceSymbolFallbackScale(0.600f, 0.820f);
+        const float scD2Coding   = ComputeMonospaceSymbolFallbackScale(0.500f, 0.820f);
+        const float scConsolasOpt = ComputeMonospaceSymbolFallbackScale(0.550f, 0.880f);
+        const float scAlreadyFits = ComputeMonospaceSymbolFallbackScale(0.600f, 0.550f);
+        const float scInvalid     = ComputeMonospaceSymbolFallbackScale(0.0f,   0.820f);
+        CHECK(std::fabs(scSourceCode * 0.820f - 0.600f) < 0.002f &&
+              std::fabs(scD2Coding   * 0.820f - 0.500f) < 0.002f &&
+              std::fabs(scConsolasOpt * 0.880f - 0.550f) < 0.002f &&
+              std::fabs(scAlreadyFits - 1.0f) < 0.001f &&
+              std::fabs(scInvalid     - 1.0f) < 0.001f,
+              "ComputeMonospaceSymbolFallbackScale maps oversized symbols cleanly onto 1 monospace cell");
+    }
+
+    auto readFileBytes = [](const std::wstring& path, std::vector<uint8_t>& out) -> bool {
+        std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+        if (!ifs.is_open()) return false;
+        const std::streamoff sz = ifs.tellg();
+        if (sz < 256 || sz > 64LL * 1024LL * 1024LL) return false;
+        out.resize(static_cast<size_t>(sz));
+        ifs.seekg(0, std::ios::beg);
+        return !!ifs.read(reinterpret_cast<char*>(out.data()), sz);
+    };
+
+    auto readHheaAdvMax = [](const std::vector<uint8_t>& sfnt, uint32_t faceIdx = 0u) -> uint16_t {
+        if (sfnt.size() < 16u) return 0u;
+        auto be16 = [&](size_t off) -> uint16_t {
+            return static_cast<uint16_t>((static_cast<uint16_t>(sfnt[off]) << 8u) | sfnt[off + 1u]);
+        };
+        auto be32 = [&](size_t off) -> uint32_t {
+            return (static_cast<uint32_t>(sfnt[off]) << 24u) |
+                   (static_cast<uint32_t>(sfnt[off + 1u]) << 16u) |
+                   (static_cast<uint32_t>(sfnt[off + 2u]) << 8u) |
+                   static_cast<uint32_t>(sfnt[off + 3u]);
+        };
+        size_t fo = 0u;
+        if (be32(0u) == 0x74746366u) { // 'ttcf'
+            const uint32_t n = be32(8u);
+            if (faceIdx >= n || 12u + static_cast<size_t>(faceIdx) * 4u + 4u > sfnt.size()) return 0u;
+            fo = be32(12u + static_cast<size_t>(faceIdx) * 4u);
+        }
+        if (fo + 12u > sfnt.size()) return 0u;
+        const uint16_t nt = be16(fo + 4u);
+        for (uint16_t i = 0; i < nt; ++i) {
+            const size_t r = fo + 12u + static_cast<size_t>(i) * 16u;
+            if (r + 16u > sfnt.size()) break;
+            if (be32(r) == 0x68686561u) { // 'hhea'
+                const uint32_t off = be32(r + 8u);
+                const uint32_t len = be32(r + 12u);
+                if (len >= 12u && static_cast<size_t>(off) + 12u <= sfnt.size()) {
+                    return be16(static_cast<size_t>(off) + 10u);
+                }
+            }
+        }
+        return 0u;
+    };
+
+    IDWriteFactory5* fac5 = nullptr;
+    IDWriteTextAnalyzer* analyzer = nullptr;
+    const bool hasDw =
+        SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory5), reinterpret_cast<IUnknown**>(&fac5))) &&
+        fac5 != nullptr &&
+        SUCCEEDED(fac5->CreateTextAnalyzer(&analyzer)) &&
+        analyzer != nullptr;
+    CHECK(hasDw, "Isolated DirectWrite Factory5 + TextAnalyzer ready for monospace shaping tests");
+
+    auto inspectAugmentedFace = [&](
+        const std::vector<uint8_t>& origBytes,
+        const std::vector<uint8_t>& augBytes,
+        uint32_t faceIdx,
+        bool expectMonospace,
+        std::string& diagOut) -> bool
+    {
+        if (!hasDw) return false;
+        IDWriteInMemoryFontFileLoader* loader = nullptr;
+        if (FAILED(fac5->CreateInMemoryFontFileLoader(&loader)) || !loader) return false;
+        if (FAILED(fac5->RegisterFontFileLoader(loader))) { loader->Release(); return false; }
+
+        const UINT32 probeCps[] = { 'a', '0', 'M', 0xF8FFu, 0x2318u, 0x2325u, 0x21E7u, 0x2303u };
+        UINT16 origGids[8]{};
+        {
+            IDWriteFontFile* origFf = nullptr;
+            if (SUCCEEDED(loader->CreateInMemoryFontFileReference(fac5, origBytes.data(), static_cast<UINT32>(origBytes.size()), nullptr, &origFf)) && origFf) {
+                BOOL sup = FALSE; DWRITE_FONT_FILE_TYPE ft{}; DWRITE_FONT_FACE_TYPE fct{}; UINT32 nf = 0;
+                if (SUCCEEDED(origFf->Analyze(&sup, &ft, &fct, &nf)) && sup && faceIdx < nf) {
+                    IDWriteFontFace* oface = nullptr;
+                    if (SUCCEEDED(fac5->CreateFontFace(fct, 1u, &origFf, faceIdx, DWRITE_FONT_SIMULATIONS_NONE, &oface)) && oface) {
+                        oface->GetGlyphIndicesW(probeCps, 8u, origGids);
+                        oface->Release();
+                    }
+                }
+                origFf->Release();
+            }
+        }
+
+        bool ok = false;
+        IDWriteFontFile* ff = nullptr;
+        if (SUCCEEDED(loader->CreateInMemoryFontFileReference(fac5, augBytes.data(), static_cast<UINT32>(augBytes.size()), nullptr, &ff)) && ff) {
+            BOOL isSup = FALSE;
+            DWRITE_FONT_FILE_TYPE fileT{};
+            DWRITE_FONT_FACE_TYPE faceT{};
+            UINT32 numFaces = 0;
+            if (SUCCEEDED(ff->Analyze(&isSup, &fileT, &faceT, &numFaces)) && isSup && faceIdx < numFaces) {
+                IDWriteFontFace* face = nullptr;
+                if (SUCCEEDED(fac5->CreateFontFace(faceT, 1u, &ff, faceIdx, DWRITE_FONT_SIMULATIONS_NONE, &face)) && face) {
+                    DWRITE_FONT_METRICS fm{};
+                    face->GetMetrics(&fm);
+
+                    UINT16 gids[8]{};
+                    DWRITE_GLYPH_METRICS gms[8]{};
+                    if (SUCCEEDED(face->GetGlyphIndicesW(probeCps, 8u, gids)) &&
+                        SUCCEEDED(face->GetDesignGlyphMetrics(gids, 8u, gms, FALSE)) &&
+                        gids[0] != 0u && gids[3] != 0u) {
+                        const UINT32 cellAdv = gms[0].advanceWidth;
+                        const auto& appleGm  = gms[3];
+                        const int32_t appleLsb = appleGm.leftSideBearing;
+                        const int32_t appleRsb = appleGm.rightSideBearing;
+                        const int32_t sbDiff   = std::abs(appleLsb - appleRsb);
+
+                        if (expectMonospace) {
+                            bool allAppendedSym1Cell = true;
+                            for (int k = 3; k < 8; ++k) {
+                                if (origGids[k] != 0u) {
+                                    // Pre-existing native glyph must NEVER be overwritten!
+                                    if (gids[k] != origGids[k]) allAppendedSym1Cell = false;
+                                } else {
+                                    // Appended Saeot symbol MUST be exact 1-cell advance!
+                                    if (gids[k] == 0u || gms[k].advanceWidth != cellAdv) {
+                                        allAppendedSym1Cell = false;
+                                    }
+                                }
+                            }
+                            const bool symCentered = (appleLsb >= 0 && appleRsb >= 0 && sbDiff <= 2);
+
+                            // Live DirectWrite GetGlyphPlacements (Windows Terminal) + GetGdiCompatibleGlyphPlacements (Notepad)
+                            const wchar_t testStr[] = L"a\xF8FF\xF8FF\xF8FF" L"b";
+                            const UINT32 len = 5u;
+                            UINT16 clMap[5]{ 0, 1, 2, 3, 4 };
+                            DWRITE_SHAPING_TEXT_PROPERTIES tp[5]{};
+                            DWRITE_SHAPING_GLYPH_PROPERTIES gp[5]{};
+                            UINT16 runGids[8]{};
+                            UINT32 actualCount = 0;
+                            DWRITE_SCRIPT_ANALYSIS sa{};
+                            bool dwShapeOk = false;
+                            if (SUCCEEDED(analyzer->GetGlyphs(
+                                    testStr, len, face, FALSE, FALSE, &sa, L"en-US",
+                                    nullptr, nullptr, nullptr, 0, 8u, clMap, tp, runGids, gp, &actualCount)) &&
+                                actualCount == len) {
+                                FLOAT natAdvs[8]{}, gdiAdvs[8]{};
+                                DWRITE_GLYPH_OFFSET offs[8]{};
+                                const HRESULT hrNat = analyzer->GetGlyphPlacements(
+                                    testStr, clMap, tp, len, runGids, gp, actualCount,
+                                    face, 16.0f, FALSE, FALSE, &sa, L"en-US",
+                                    nullptr, nullptr, 0, natAdvs, offs);
+                                const HRESULT hrGdi = analyzer->GetGdiCompatibleGlyphPlacements(
+                                    testStr, clMap, tp, len, runGids, gp, actualCount,
+                                    face, 16.0f, 1.0f, nullptr, FALSE, FALSE, FALSE, &sa, L"en-US",
+                                    nullptr, nullptr, 0, gdiAdvs, offs);
+                                if (SUCCEEDED(hrNat) && SUCCEEDED(hrGdi)) {
+                                    const bool nat1Cell =
+                                        std::fabs(natAdvs[1] - natAdvs[0]) < 0.01f &&
+                                        std::fabs(natAdvs[2] - natAdvs[0]) < 0.01f &&
+                                        std::fabs(natAdvs[3] - natAdvs[0]) < 0.01f;
+                                    const bool gdi1Cell =
+                                        std::fabs(gdiAdvs[1] - gdiAdvs[0]) < 0.01f &&
+                                        std::fabs(gdiAdvs[2] - gdiAdvs[0]) < 0.01f &&
+                                        std::fabs(gdiAdvs[3] - gdiAdvs[0]) < 0.01f;
+                                    dwShapeOk = nat1Cell && gdi1Cell;
+                                    if (!allAppendedSym1Cell || !symCentered || !dwShapeOk) {
+                                        char buf[256]{};
+                                        snprintf(buf, sizeof(buf),
+                                                 "cell=%u appleAw=%u lsb=%d rsb=%d natA=%.2f natAp=%.2f gdiA=%.2f gdiAp=%.2f",
+                                                 cellAdv, appleGm.advanceWidth, appleLsb, appleRsb,
+                                                 natAdvs[0], natAdvs[1], gdiAdvs[0], gdiAdvs[1]);
+                                        diagOut = buf;
+                                    }
+                                }
+                            }
+                            ok = allAppendedSym1Cell && symCentered && dwShapeOk;
+                        } else {
+                            // Proportional font must keep natural ~0.82 em advance and symmetric sidebearings!
+                            const int32_t expectedAdv = static_cast<int32_t>(std::lround(0.82f * fm.designUnitsPerEm));
+                            const bool propAdvOk = std::abs(static_cast<int32_t>(appleGm.advanceWidth) - expectedAdv) <= 2;
+                            const bool symCentered = (appleLsb > 0 && appleRsb > 0 && sbDiff <= 4);
+                            ok = propAdvOk && symCentered;
+                            if (!ok) {
+                                char buf[192]{};
+                                snprintf(buf, sizeof(buf), "prop expectedAw=%d got=%u lsb=%d rsb=%d",
+                                         expectedAdv, appleGm.advanceWidth, appleLsb, appleRsb);
+                                diagOut = buf;
+                            }
+                        }
+                    }
+                    face->Release();
+                }
+            }
+            ff->Release();
+        }
+        fac5->UnregisterFontFileLoader(loader);
+        loader->Release();
+        return ok;
+    };
+
+    wchar_t winDir[MAX_PATH]{};
+    const std::wstring sysFontsDir = (GetWindowsDirectoryW(winDir, MAX_PATH) > 0)
+        ? (std::wstring(winDir) + L"\\Fonts")
+        : L"C:\\Windows\\Fonts";
+
+    // 2. Pure monospace & Variable monospace system fonts (Consolas, Cascadia Mono, Courier New, Lucida Console)
+    {
+        struct MonoCase { const wchar_t* file; bool checkAdvMaxUninflated; };
+        const MonoCase cases[] = {
+            { L"consola.ttf",      true  },
+            { L"CascadiaMono.ttf", true  },
+            { L"cour.ttf",         true  },
+            { L"lucon.ttf",        true  },
+        };
+        int tested = 0;
+        bool allMonoOk = true;
+        for (const auto& mc : cases) {
+            const std::wstring full = sysFontsDir + L"\\" + mc.file;
+            std::vector<uint8_t> bytes;
+            if (!readFileBytes(full, bytes)) continue;
+            ++tested;
+            const std::vector<uint8_t> origBytes = bytes;
+            const uint16_t origAdvMax = readHheaAdvMax(bytes, 0u);
+            uint32_t added = 0u;
+            const bool augOk = AugmentTrueTypeBufferWithSaeotSymbols(bytes, &added) && added > 0u;
+            const uint16_t newAdvMax = readHheaAdvMax(bytes, 0u);
+            std::string diag;
+            const bool shapeOk = augOk && inspectAugmentedFace(origBytes, bytes, 0u, true, diag);
+            const bool advMaxOk = !mc.checkAdvMaxUninflated || (newAdvMax == origAdvMax);
+            if (!augOk || !shapeOk || !advMaxOk) {
+                printf("  [DBG] mono '%ls': aug=%d shape=%d advMax=%u->%u (%s)\n",
+                       mc.file, augOk ? 1 : 0, shapeOk ? 1 : 0, origAdvMax, newAdvMax, diag.c_str());
+                allMonoOk = false;
+            }
+        }
+        CHECK(tested >= 2 && allMonoOk,
+              "Monospace TrueType/Variable fonts (Consolas/CascadiaMono/CourierNew/LucidaConsole) emit exact 1-cell centered symbols without inflating hhea.advanceWidthMax");
+    }
+
+    // 3. Installed user/system CJK monospace fonts (Jetendard, D2Coding) if present on machine
+    {
+        wchar_t localApp[MAX_PATH]{};
+        std::wstring userFontsDir;
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, localApp))) {
+            userFontsDir = std::wstring(localApp) + L"\\Microsoft\\Windows\\Fonts";
+        }
+        const std::vector<std::wstring> cjkMonoCandidates = {
+            userFontsDir + L"\\Jetendard-Regular.ttf",
+            sysFontsDir  + L"\\Jetendard-Regular.ttf",
+            userFontsDir + L"\\D2Coding-Ver1.3.2-20180524-ligature.ttc",
+            sysFontsDir  + L"\\D2Coding-Ver1.3.2-20180524-ligature.ttc",
+            sysFontsDir  + L"\\GulimChe-alt.ttf",
+            sysFontsDir  + L"\\IntelOneMono-Regular.ttf",
+        };
+        bool cjkMonoOk = true;
+        int cjkTested = 0;
+        for (const auto& p : cjkMonoCandidates) {
+            std::vector<uint8_t> bytes;
+            if (!readFileBytes(p, bytes)) continue;
+            ++cjkTested;
+            const std::vector<uint8_t> origBytes = bytes;
+            uint32_t added = 0u;
+            std::string diag;
+            const bool augOk = AugmentTrueTypeBufferWithSaeotSymbols(bytes, &added) && added > 0u;
+            const bool shapeOk = augOk && inspectAugmentedFace(origBytes, bytes, 0u, true, diag);
+            if (!shapeOk) {
+                printf("  [DBG] cjkMono '%ls': aug=%d (%s)\n", p.c_str(), augOk ? 1 : 0, diag.c_str());
+                cjkMonoOk = false;
+            }
+        }
+        if (cjkTested > 0) {
+            CHECK(cjkMonoOk,
+                  "Installed CJK/extra monospace fonts (Jetendard/D2Coding/GulimChe/IntelOneMono) keep exact 1-cell advance in DirectWrite (Terminal) & GDI-compatible (Notepad) placement");
+        }
+    }
+
+    // 4. Proportional font preservation (Segoe UI / Arial stay at natural ~0.82 em)
+    {
+        std::vector<uint8_t> bytes;
+        if (readFileBytes(sysFontsDir + L"\\segoeui.ttf", bytes) ||
+            readFileBytes(sysFontsDir + L"\\arial.ttf", bytes)) {
+            const std::vector<uint8_t> origBytes = bytes;
+            uint32_t added = 0u;
+            std::string diag;
+            const bool augOk = AugmentTrueTypeBufferWithSaeotSymbols(bytes, &added) && added > 0u;
+            const bool propOk = augOk && inspectAugmentedFace(origBytes, bytes, 0u, false, diag);
+            if (!propOk) {
+                printf("  [DBG] proportional: aug=%d (%s)\n", augOk ? 1 : 0, diag.c_str());
+            }
+            CHECK(propOk, "Proportional fonts (Segoe UI / Arial) retain natural 0.82 em centered symbol advance");
+        }
+    }
+
+    // 5. Mixed proportional + monospace TTC dual-variant support (msgothic.ttc / gulim.ttc)
+    {
+        struct MixedTtcCase { const wchar_t* file; uint32_t monoFace; uint32_t propFace; };
+        const MixedTtcCase mixedCases[] = {
+            { L"msgothic.ttc", 0u, 2u }, // MS Gothic (mono) + MS PGothic (prop)
+            { L"gulim.ttc",    1u, 0u }, // GulimChe (mono) + Gulim (prop)
+        };
+        int mixedTested = 0;
+        bool mixedAllOk = true;
+        for (const auto& mc : mixedCases) {
+            std::vector<uint8_t> bytes;
+            if (!readFileBytes(sysFontsDir + L"\\" + mc.file, bytes)) continue;
+            ++mixedTested;
+            const std::vector<uint8_t> origBytes = bytes;
+            uint32_t added = 0u;
+            std::string diagProp, diagMono;
+            const bool augOk = AugmentTrueTypeBufferWithSaeotSymbols(bytes, &added) && added > 0u;
+            const bool validDw = augOk && ValidateSfntBufferWithDirectWrite(bytes);
+            const bool propOk = validDw && inspectAugmentedFace(origBytes, bytes, mc.propFace, false, diagProp);
+            const bool monoOk = validDw && inspectAugmentedFace(origBytes, bytes, mc.monoFace, true,  diagMono);
+            if (!propOk || !monoOk) {
+                printf("  [DBG] mixedTTC '%ls': aug=%d validDw=%d prop(f%u)=%d(%s) mono(f%u)=%d(%s)\n",
+                       mc.file, augOk ? 1 : 0, validDw ? 1 : 0,
+                       mc.propFace, propOk ? 1 : 0, diagProp.c_str(),
+                       mc.monoFace, monoOk ? 1 : 0, diagMono.c_str());
+                mixedAllOk = false;
+            }
+        }
+        if (mixedTested > 0) {
+            CHECK(mixedAllOk,
+                  "Mixed TTC (msgothic.ttc/gulim.ttc) emits proportional symbols for proportional faces and exact 1-cell symbols for monospace faces");
+        }
+    }
+
+    // 6. Live hooked DirectWrite MapCharacters / MapCharacters1 monospace fallback scaling
+    //    (covers non-augmented / OTF monospace fonts falling back to "Saeot Symbols")
+    {
+        std::wstring hookDllPath = GetExecutableDirectory() + L"\\" +
+#if defined(_M_ARM64) || defined(__aarch64__)
+            L"saeot_hookarm64.dll";
+#elif defined(_WIN64)
+            L"saeot_hook64.dll";
+#else
+            L"saeot_hook32.dll";
+#endif
+        HMODULE hHook = LoadLibraryW(hookDllPath.c_str());
+        bool fbMonoOk = false;
+        if (hHook) {
+            using FnInit     = BOOL(WINAPI*)(BOOL);
+            using FnShutdown = void(WINAPI*)();
+            using FnSetBool  = void(WINAPI*)(BOOL);
+            using FnLoadFs   = BOOL(WINAPI*)(LPCWSTR);
+            using FnClearFs  = void(WINAPI*)();
+            auto pInit     = reinterpret_cast<FnInit>(GetProcAddress(hHook, "SaeotHookInit"));
+            auto pShutdown = reinterpret_cast<FnShutdown>(GetProcAddress(hHook, "SaeotHookShutdown"));
+            auto pSetAct   = reinterpret_cast<FnSetBool>(GetProcAddress(hHook, "SaeotSetStandaloneActive"));
+            auto pSetProc  = reinterpret_cast<FnSetBool>(GetProcAddress(hHook, "SaeotSetProcessEnabled"));
+            auto pLoadFs   = reinterpret_cast<FnLoadFs>(GetProcAddress(hHook, "SaeotTestLoadFontSubFile"));
+            auto pClearFs  = reinterpret_cast<FnClearFs>(GetProcAddress(hHook, "SaeotTestClearFontSubOverride"));
+
+            if (pInit && pShutdown && pSetAct && pSetProc) {
+                wchar_t tmpDir[MAX_PATH]{};
+                GetTempPathW(MAX_PATH, tmpDir);
+                std::wstring emptyFsIni = std::wstring(tmpDir) + L"saeot_t23_nofsub.ini";
+                {
+                    FontSubstitutionSettings offFs{};
+                    offFs.enabled = false;
+                    SaveFontSubstitutionSettings(offFs, &emptyFsIni);
+                }
+                if (pInit(TRUE)) {
+                    pSetAct(TRUE);
+                    pSetProc(TRUE);
+                    if (pLoadFs) pLoadFs(emptyFsIni.c_str());
+                    IDWriteFactory5* liveFac = nullptr;
+                    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
+                                                      reinterpret_cast<IUnknown**>(&liveFac))) && liveFac) {
+                        // Build isolated collection with stock un-augmented consola.ttf + segoeui.ttf
+                        IDWriteFontFile* ffConsola = nullptr;
+                        IDWriteFontFile* ffSegoe   = nullptr;
+                        IDWriteFontSetBuilder1* fsb = nullptr;
+                        IDWriteFontSet* fs = nullptr;
+                        IDWriteFontCollection1* stockCol = nullptr;
+                        IDWriteFontFallback* sysFb = nullptr;
+
+                        const std::wstring consolaPath = sysFontsDir + L"\\consola.ttf";
+                        const std::wstring segoePath   = sysFontsDir + L"\\segoeui.ttf";
+                        if (SUCCEEDED(liveFac->CreateFontFileReference(consolaPath.c_str(), nullptr, &ffConsola)) && ffConsola &&
+                            SUCCEEDED(liveFac->CreateFontFileReference(segoePath.c_str(), nullptr, &ffSegoe)) && ffSegoe &&
+                            SUCCEEDED(liveFac->CreateFontSetBuilder(&fsb)) && fsb &&
+                            SUCCEEDED(fsb->AddFontFile(ffConsola)) &&
+                            SUCCEEDED(fsb->AddFontFile(ffSegoe)) &&
+                            SUCCEEDED(fsb->CreateFontSet(&fs)) && fs &&
+                            SUCCEEDED(liveFac->CreateFontCollectionFromFontSet(fs, &stockCol)) && stockCol &&
+                            SUCCEEDED(liveFac->GetSystemFontFallback(&sysFb)) && sysFb) {
+                            auto* src = new SimpleTextAnalysisSource(L"\xF8FF\xF8FF\x2325"); // ⌥
+                            // Consolas cell = 1126/2048 = 0.549805 em;  = 820/1000 = 0.820; ⌥ = 880/1000 = 0.880
+                            const float expectAppleSc = ComputeMonospaceSymbolFallbackScale(1126.0f / 2048.0f, 0.820f);
+                            const float expectOptSc   = ComputeMonospaceSymbolFallbackScale(1126.0f / 2048.0f, 0.880f);
+
+                            // MapCharacters (v0): run 0 ("") split before "⌥", run 1 ("⌥"), and proportional Segoe UI == 1.0
+                            UINT32 len0 = 0, len1 = 0, lenProp = 0;
+                            FLOAT sc0 = 0.0f, sc1 = 0.0f, scProp = 0.0f;
+                            IDWriteFont *mf0 = nullptr, *mf1 = nullptr, *mfProp = nullptr;
+                            const HRESULT hr0 = sysFb->MapCharacters(
+                                src, 0, 3, stockCol, L"Consolas",
+                                DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                &len0, &mf0, &sc0);
+                            const HRESULT hr1 = sysFb->MapCharacters(
+                                src, 2, 1, stockCol, L"Consolas",
+                                DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                &len1, &mf1, &sc1);
+                            const HRESULT hrP = sysFb->MapCharacters(
+                                src, 0, 3, stockCol, L"Segoe UI",
+                                DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                &lenProp, &mfProp, &scProp);
+
+                            bool v0Ok =
+                                SUCCEEDED(hr0) && mf0 != nullptr && len0 == 2u && std::fabs(sc0 - expectAppleSc) < 0.015f &&
+                                SUCCEEDED(hr1) && mf1 != nullptr && len1 == 1u && std::fabs(sc1 - expectOptSc)   < 0.015f &&
+                                SUCCEEDED(hrP) && mfProp != nullptr && std::fabs(scProp - 1.0f) < 0.01f;
+
+                            // MapCharacters1 (v1): same exact 1-cell scale on IDWriteFontFallback1
+                            bool v1Ok = true;
+                            IDWriteFontFallback1* sysFb1 = nullptr;
+                            if (SUCCEEDED(sysFb->QueryInterface(__uuidof(IDWriteFontFallback1), reinterpret_cast<void**>(&sysFb1))) && sysFb1) {
+                                UINT32 l10 = 0; FLOAT s10 = 0.0f; IDWriteFontFace5* f10 = nullptr;
+                                DWRITE_FONT_AXIS_VALUE ax{ DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f };
+                                const HRESULT hr10 = sysFb1->MapCharacters(src, 0, 3, stockCol, L"Consolas", &ax, 1, &l10, &s10, &f10);
+                                v1Ok = SUCCEEDED(hr10) && f10 != nullptr && l10 == 2u && std::fabs(s10 - expectAppleSc) < 0.015f;
+                                if (!v1Ok) {
+                                    printf("  [DBG] MapChars1 mono: hr=0x%08X len=%u sc=%.4f expect=%.4f\n",
+                                           static_cast<unsigned>(hr10), l10, s10, expectAppleSc);
+                                }
+                                if (f10) f10->Release();
+                                sysFb1->Release();
+                            }
+
+                            if (!v0Ok) {
+                                printf("  [DBG] MapChars0 mono: r0(len=%u sc=%.4f exp=%.4f) r1(len=%u sc=%.4f exp=%.4f) prop(len=%u sc=%.4f)\n",
+                                       len0, sc0, expectAppleSc, len1, sc1, expectOptSc, lenProp, scProp);
+                            }
+                            fbMonoOk = v0Ok && v1Ok;
+
+                            if (mf0) mf0->Release();
+                            if (mf1) mf1->Release();
+                            if (mfProp) mfProp->Release();
+                            src->Release();
+                        }
+                        if (sysFb)     sysFb->Release();
+                        if (stockCol)  stockCol->Release();
+                        if (fs)        fs->Release();
+                        if (fsb)       fsb->Release();
+                        if (ffSegoe)   ffSegoe->Release();
+                        if (ffConsola) ffConsola->Release();
+                        liveFac->Release();
+                    }
+                    if (pClearFs) pClearFs();
+                    pSetAct(FALSE);
+                    pShutdown();
+                }
+                DeleteFileW(emptyFsIni.c_str());
+            }
+            FreeLibrary(hHook);
+        }
+        CHECK(fbMonoOk,
+              "Live DirectWrite MapCharacters/MapCharacters1 scales non-augmented monospace fallback to exact 1-cell advance while keeping proportional 1.0x");
+    }
+
+    if (analyzer) analyzer->Release();
+    if (fac5) fac5->Release();
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -15265,6 +15740,7 @@ int main(int argc, char** argv) {
     TestConhostFontDialogAndNarrowMacChars();
     TestOfficeClickToRunAndUacFreeVerification();
     TestExternalFreeTypeAndJetBrainsUpdater();
+    TestMonospaceSymbolFittingAndTerminalCaretParity();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

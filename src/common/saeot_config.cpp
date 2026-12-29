@@ -1684,8 +1684,8 @@ uint32_t ComputeOpenTypeChecksum(const uint8_t* data, size_t len) noexcept {
     return sum;
 }
 
-constexpr uint64_t kEbdtMirrorHashSalt   = 0xEBD7CACE00000004ULL; // v4: EBDT stripped + gasp 0x000A + Saeot Symbols (TTF/Var/TTC)
-constexpr uint64_t kUnhintMirrorHashSalt = 0x04117CA5E0000003ULL; // v3: gasp 0x000A + Saeot Symbols (TTF/Var/TTC unhinted symmetric)
+constexpr uint64_t kEbdtMirrorHashSalt   = 0xEBD7CACE00000005ULL; // v5: EBDT stripped + gasp 0x000A + monospace 1-cell Saeot Symbols (TTF/Var/TTC)
+constexpr uint64_t kUnhintMirrorHashSalt = 0x04117CA5E0000004ULL; // v4: gasp 0x000A + monospace 1-cell Saeot Symbols (TTF/Var/TTC unhinted symmetric)
 
 uint64_t HashWideStringAndMeta(const std::wstring& pathLower, uint64_t fileSize, uint32_t ftLow, uint32_t ftHigh, uint64_t salt) noexcept {
     uint64_t h = 14695981039346656037ULL ^ salt;

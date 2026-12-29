@@ -2614,6 +2614,90 @@ static int WINAPI Hook_MessageBoxIndirectA(const MSGBOXPARAMSA* lpmbp) {
     return g_origMessageBoxIndirectA ? g_origMessageBoxIndirectA(lpmbp) : 0;
 }
 
+// Resolves the best face + glyph index for an upgraded Saeot Symbol codepoint in GDI/Uniscribe:
+// Prefers the host font's own augmented symbol glyph (already 1-cell monospace-fitted and centered
+// when the host font is monospaced!) before falling back to standalone proportional "Saeot Symbols".
+static bool ResolveUpgradedSaeotSymbolFaceAndGlyph(
+    MacOSFreeTypeEngine& engine,
+    const CachedGdiFontInfo& fontInfo,
+    uint32_t cp,
+    uint64_t& symFaceCache,
+    uint64_t& outFace,
+    uint32_t& outGidx) noexcept
+{
+    outFace = 0u;
+    outGidx = 0u;
+    if (fontInfo.hasAugmentedSfnt && !fontInfo.isSegoeUiSymbol && !fontInfo.isKbdFallbackFont &&
+        !fontInfo.isIconFont && !fontInfo.isSaeotSymbolsFace && fontInfo.faceKey != 0u) {
+        const uint32_t hostGidx = engine.GetGlyphIndex(fontInfo.faceKey, cp);
+        if (hostGidx != 0u && hostGidx >= fontInfo.origGlyphCount && hostGidx < fontInfo.augGlyphCount) {
+            outFace = fontInfo.faceKey;
+            outGidx = hostGidx;
+            return true;
+        }
+    }
+    if (symFaceCache == 0u) {
+        symFaceCache = engine.EnsureSaeotSymbolsFallbackFace();
+    }
+    if (symFaceCache != 0u) {
+        const uint32_t symGidx = engine.GetGlyphIndex(symFaceCache, cp);
+        if (symGidx != 0u) {
+            outFace = symFaceCache;
+            outGidx = symGidx;
+            return true;
+        }
+    }
+    return false;
+}
+
+// When a non-augmented (e.g. OTF/CFF) monospace host font falls back to standalone "Saeot Symbols"
+// in GDI/Uniscribe, computes the isotropic scale factor (and host 1-cell pixel advance) needed so
+// the symbol fits cleanly within 1 monospace cell.
+static float ComputeGdiMonospaceSymbolFitScale(
+    MacOSFreeTypeEngine& engine,
+    const CachedGdiFontInfo& fontInfo,
+    float effPpemX,
+    float effPpemY,
+    uint64_t symFace,
+    uint32_t symGidx,
+    float* outMonoCellPx = nullptr) noexcept
+{
+    if (outMonoCellPx) *outMonoCellPx = 0.0f;
+    if (fontInfo.faceKey == 0u || fontInfo.isRasterFont || fontInfo.isIconFont ||
+        fontInfo.isSaeotSymbolsFace || symFace == 0u || symFace == fontInfo.faceKey ||
+        symGidx == 0u || effPpemX < 2.0f || effPpemY < 2.0f) {
+        return 1.0f;
+    }
+
+    static constexpr uint32_t kSamples[6] = { 'A', 'M', 'W', 'i', 'l', '0' };
+    int cnt = 0;
+    int32_t minAdv = INT32_MAX;
+    int32_t maxAdv = 0;
+    int64_t sumAdv = 0;
+    for (uint32_t cp : kSamples) {
+        const uint32_t g = engine.GetGlyphIndex(fontInfo.faceKey, cp);
+        if (g == 0u) continue;
+        auto cg = engine.RasterizeGlyph(fontInfo.faceKey, g, effPpemX, effPpemY, 0.0f, kSynthNone, false);
+        if (!cg || cg->advanceX26_6 <= 0) continue;
+        minAdv = std::min(minAdv, cg->advanceX26_6);
+        maxAdv = std::max(maxAdv, cg->advanceX26_6);
+        sumAdv += cg->advanceX26_6;
+        ++cnt;
+    }
+    if (cnt < 5 || (maxAdv - minAdv) > 64) {
+        return 1.0f;
+    }
+    const float monoCellPx = (static_cast<float>(sumAdv) / static_cast<float>(cnt)) / 64.0f;
+    if (outMonoCellPx) *outMonoCellPx = monoCellPx;
+
+    auto symCg = engine.RasterizeGlyph(symFace, symGidx, effPpemX, effPpemY, 0.0f, kSynthNone, false);
+    if (!symCg || symCg->advanceX26_6 <= 0) {
+        return 1.0f;
+    }
+    const float symAdvPx = static_cast<float>(symCg->advanceX26_6) / 64.0f;
+    return ComputeMonospaceSymbolFallbackScale(monoCellPx / effPpemX, symAdvPx / effPpemX);
+}
+
 // Unified GDI & Uniscribe macOS FreeType + Full-Color Emoji renderer.
 // Supports both Unicode strings (TextOutW/ExtTextOutW/PolyTextOutW) and shaped glyph-index
 // arrays with GOFFSET positioning (ScriptTextOut / DrawTextW / DrawThemeTextEx / Win32 controls).
@@ -3135,16 +3219,14 @@ static bool RenderGdiTextCore_Impl(
             }
             if (uint32_t sentinelCp = DecodeSaeotSentinelGlyph(gidx)) {
                 resolvedCp = sentinelCp;
-                uint64_t symFace = engine.EnsureSaeotSymbolsFallbackFace();
-                if (symFace != 0) {
-                    uint32_t symGidx = engine.GetGlyphIndex(symFace, sentinelCp);
-                    if (symGidx != 0) {
-                        activeFace = symFace;
-                        gidx = symGidx;
-                        isSaeotSymGlyph = true;
-                    } else {
-                        gidx = 0;
-                    }
+                uint64_t symFaceCache = 0u;
+                uint64_t resolvedFace = 0u;
+                uint32_t resolvedGidx = 0u;
+                if (ResolveUpgradedSaeotSymbolFaceAndGlyph(
+                        engine, fontInfo, sentinelCp, symFaceCache, resolvedFace, resolvedGidx)) {
+                    activeFace = resolvedFace;
+                    gidx = resolvedGidx;
+                    isSaeotSymGlyph = true;
                 } else {
                     gidx = 0;
                 }
@@ -3516,6 +3598,22 @@ static bool RenderGdiTextCore_Impl(
                     drawY += (-scaledAscent - topOff);
                 } else if (botOff > scaledDescent) {
                     drawY -= (botOff - scaledDescent);
+                }
+            }
+        } else if (isSaeotSymGlyph && activeFace != fontInfo.faceKey && !fontInfo.isRasterFont &&
+                   cg && cg->width > 0 && cg->height > 0) {
+            float monoCellPx = 0.0f;
+            const float monoFit = ComputeGdiMonospaceSymbolFitScale(
+                engine, fontInfo, effPpemX, effPpemY, activeFace, gidx, &monoCellPx);
+            if (monoFit < 0.96f && monoCellPx >= 3.0f) {
+                const float fitPpemX = std::max(static_cast<float>(cfg.minPpem), effPpemX * monoFit);
+                const float fitPpemY = std::max(static_cast<float>(cfg.minPpem), effPpemY * monoFit);
+                if (auto fitted = engine.RasterizeGlyph(activeFace, gidx, fitPpemX, fitPpemY,
+                                                        pageOriginX + drawX, effSynth, allowColor, fgR, fgG, fgB,
+                                                        useSubpixelY ? (baselineY + drawY) : 0.0f, skewX)) {
+                    cg = std::move(fitted);
+                    const float targetSlot = (lpDx && cellAdvX >= 3.0f) ? cellAdvX : monoCellPx;
+                    drawX += (targetSlot - static_cast<float>(cg->width)) * 0.5f - static_cast<float>(cg->bearingX);
                 }
             }
         }
@@ -4673,10 +4771,16 @@ static void PatchScriptPlaceForSaeotSymbols_Impl(
                 pGoffset[i].dv = 0;
             }
         } else if (uint32_t cp = DecodeSaeotSentinelGlyph(g)) {
-            if (hasMeta && symFace != 0u && meta.effPpemX > 0.5f && meta.effPpemY > 0.5f) {
-                uint32_t symGidx = engine.GetGlyphIndex(symFace, cp);
-                if (symGidx != 0u) {
-                    if (auto cg = engine.RasterizeGlyph(symFace, symGidx, meta.effPpemX, meta.effPpemY,
+            if (hasMeta && meta.effPpemX > 0.5f && meta.effPpemY > 0.5f) {
+                uint64_t useFace = 0u;
+                uint32_t useGidx = 0u;
+                if (ResolveUpgradedSaeotSymbolFaceAndGlyph(engine, meta.fontInfo, cp, symFace, useFace, useGidx)) {
+                    const float monoFit = (useFace != meta.fontInfo.faceKey)
+                        ? ComputeGdiMonospaceSymbolFitScale(engine, meta.fontInfo, meta.effPpemX, meta.effPpemY, useFace, useGidx)
+                        : 1.0f;
+                    const float mPpemX = meta.effPpemX * monoFit;
+                    const float mPpemY = meta.effPpemY * monoFit;
+                    if (auto cg = engine.RasterizeGlyph(useFace, useGidx, mPpemX, mPpemY,
                                                         0.0f, kSynthNone, false)) {
                         int newAdv = std::max(1, static_cast<int>(std::lround(
                             (static_cast<float>(cg->advanceX26_6) / 64.0f) / scaleX)));
@@ -5223,9 +5327,16 @@ static bool TryComputeUpgradedSaeotSymbolMetrics(
         (fi.isKbdFallbackFont && cat == SaeotSymbolCategory::AppleKeyboard);
     if (!shouldUpgrade) return false;
 
-    const uint32_t symGidx = engine.GetGlyphIndex(ctx.symFace, cp);
-    if (symGidx == 0u) return false;
-    auto cg = engine.RasterizeGlyph(ctx.symFace, symGidx, ctx.effPpemX, ctx.effPpemY, 0.0f, kSynthNone, false);
+    uint64_t symFaceCache = ctx.symFace;
+    uint64_t useFace = 0u;
+    uint32_t useGidx = 0u;
+    if (!ResolveUpgradedSaeotSymbolFaceAndGlyph(engine, fi, cp, symFaceCache, useFace, useGidx)) {
+        return false;
+    }
+    const float monoFit = (useFace != fi.faceKey)
+        ? ComputeGdiMonospaceSymbolFitScale(engine, fi, ctx.effPpemX, ctx.effPpemY, useFace, useGidx)
+        : 1.0f;
+    auto cg = engine.RasterizeGlyph(useFace, useGidx, ctx.effPpemX * monoFit, ctx.effPpemY * monoFit, 0.0f, kSynthNone, false);
     if (!cg) return false;
 
     const int adv = std::max(1, static_cast<int>(std::lround(
@@ -6776,12 +6887,9 @@ static bool PatchGetCharWidthI_Impl(
         }
         uint64_t activeFace = 0u;
         uint32_t gidx = 0u;
+        bool isUpgradedSym = false;
         if (uint32_t cp = DecodeSaeotSentinelGlyph(g)) {
-            if (symFace == 0u) symFace = engine.EnsureSaeotSymbolsFallbackFace();
-            if (symFace != 0u) {
-                gidx = engine.GetGlyphIndex(symFace, cp);
-                activeFace = symFace;
-            }
+            isUpgradedSym = ResolveUpgradedSaeotSymbolFaceAndGlyph(engine, fontInfo, cp, symFace, activeFace, gidx);
         } else if (DecodeDynFallbackSentinel(g, activeFace, gidx)) {
             // Resolved dynamic policy fallback sentinel
         } else if (IsAppendedAugmentedGlyph(fontInfo, g)) {
@@ -6789,7 +6897,10 @@ static bool PatchGetCharWidthI_Impl(
             gidx = g;
         }
         if (activeFace != 0u && gidx != 0u) {
-            if (auto cg = engine.RasterizeGlyph(activeFace, gidx, fontInfo.ppemX, fontInfo.ppem,
+            const float monoFit = (isUpgradedSym && activeFace != fontInfo.faceKey)
+                ? ComputeGdiMonospaceSymbolFitScale(engine, fontInfo, fontInfo.ppemX, fontInfo.ppem, activeFace, gidx)
+                : 1.0f;
+            if (auto cg = engine.RasterizeGlyph(activeFace, gidx, fontInfo.ppemX * monoFit, fontInfo.ppem * monoFit,
                                                 0.0f, kSynthNone, false)) {
                 piWidths[k] = std::max(1, static_cast<int>(std::lround(static_cast<float>(cg->advanceX26_6) / 64.0f)));
             }
@@ -6902,12 +7013,9 @@ static bool PatchGetCharABCWidthsI_Impl(
         }
         uint64_t activeFace = 0u;
         uint32_t gidx = 0u;
+        bool isUpgradedSym = false;
         if (uint32_t cp = DecodeSaeotSentinelGlyph(g)) {
-            if (symFace == 0u) symFace = engine.EnsureSaeotSymbolsFallbackFace();
-            if (symFace != 0u) {
-                gidx = engine.GetGlyphIndex(symFace, cp);
-                activeFace = symFace;
-            }
+            isUpgradedSym = ResolveUpgradedSaeotSymbolFaceAndGlyph(engine, fontInfo, cp, symFace, activeFace, gidx);
         } else if (DecodeDynFallbackSentinel(g, activeFace, gidx)) {
             // Resolved dynamic policy fallback sentinel
         } else if (IsAppendedAugmentedGlyph(fontInfo, g)) {
@@ -6915,7 +7023,10 @@ static bool PatchGetCharABCWidthsI_Impl(
             gidx = g;
         }
         if (activeFace != 0u && gidx != 0u) {
-            if (auto cg = engine.RasterizeGlyph(activeFace, gidx, fontInfo.ppemX, fontInfo.ppem,
+            const float monoFit = (isUpgradedSym && activeFace != fontInfo.faceKey)
+                ? ComputeGdiMonospaceSymbolFitScale(engine, fontInfo, fontInfo.ppemX, fontInfo.ppem, activeFace, gidx)
+                : 1.0f;
+            if (auto cg = engine.RasterizeGlyph(activeFace, gidx, fontInfo.ppemX * monoFit, fontInfo.ppem * monoFit,
                                                 0.0f, kSynthNone, false)) {
                 const int adv = std::max(1, static_cast<int>(std::lround(static_cast<float>(cg->advanceX26_6) / 64.0f)));
                 const int a   = cg->bearingX;

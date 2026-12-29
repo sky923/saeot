@@ -4285,6 +4285,131 @@ static int EvaluatePolicyForDWriteMapChars(
     return 0;
 }
 
+// Computes isotropic fallback scale for "Saeot Symbols" when a non-augmented (e.g. OTF/CFF)
+// monospace base font falls back via IDWriteFontFallback::MapCharacters/MapCharacters1.
+// Caller MUST already hold FontFallbackTlsGuard!
+static float ComputeMonospaceDWriteFallbackScale(
+    bool isCore,
+    IDWriteFontCollection* baseFontCollection,
+    const wchar_t* baseFamilyName,
+    DWRITE_FONT_WEIGHT baseWeight,
+    DWRITE_FONT_STYLE baseStyle,
+    DWRITE_FONT_STRETCH baseStretch,
+    DWRITE_FONT_AXIS_VALUE const* fontAxisValues,
+    UINT32 fontAxisValueCount,
+    bool isMapChars1,
+    IDWriteFont* mappedSymFont,
+    IDWriteFontFace5* mappedSymFace5,
+    const std::wstring& slice,
+    UINT32 mappedLen,
+    UINT32& outClampLen) noexcept
+{
+    outClampLen = mappedLen;
+    if (!baseFamilyName || baseFamilyName[0] == L'\0' || slice.empty() || mappedLen == 0u) {
+        return 1.0f;
+    }
+    if (!mappedSymFont && !mappedSymFace5) {
+        return 1.0f;
+    }
+
+    IDWriteFontCollection* col = AcquireSystemCollectionForFallback(isCore, baseFontCollection, isMapChars1);
+    if (!col) return 1.0f;
+
+    IDWriteFontFace* baseFace = nullptr;
+    if (isMapChars1) {
+        IDWriteFontFace5* bf5 = FindMatchingFontFace5InCollection(col, baseFamilyName, fontAxisValues, fontAxisValueCount);
+        baseFace = bf5;
+    } else {
+        IDWriteFont* bf = FindMatchingFontInCollection(col, baseFamilyName, baseWeight, baseStyle, baseStretch);
+        if (bf) {
+            bf->CreateFontFace(&baseFace);
+            bf->Release();
+        }
+    }
+    col->Release();
+    if (!baseFace) return 1.0f;
+
+    DWRITE_FONT_METRICS baseMetrics{};
+    baseFace->GetMetrics(&baseMetrics);
+    float monoRatio = 0.0f;
+    if (baseMetrics.designUnitsPerEm > 0u) {
+        static constexpr UINT32 kAsciiProbe[8] = { 'A', 'M', 'W', 'i', 'l', '0', 'a', 'e' };
+        UINT16 gids[8]{};
+        DWRITE_GLYPH_METRICS gms[8]{};
+        if (SUCCEEDED(baseFace->GetGlyphIndicesW(kAsciiProbe, 8u, gids)) &&
+            SUCCEEDED(baseFace->GetDesignGlyphMetrics(gids, 8u, gms, FALSE))) {
+            UINT32 cnt = 0u, minAw = 0xFFFFFFFFu, maxAw = 0u, sumAw = 0u;
+            for (int i = 0; i < 8; ++i) {
+                if (gids[i] == 0u || gms[i].advanceWidth == 0u) continue;
+                minAw = std::min(minAw, gms[i].advanceWidth);
+                maxAw = std::max(maxAw, gms[i].advanceWidth);
+                sumAw += gms[i].advanceWidth;
+                ++cnt;
+            }
+            if (cnt >= 6u && (maxAw - minAw) <= 1u) {
+                monoRatio = (static_cast<float>(sumAw) / static_cast<float>(cnt)) /
+                            static_cast<float>(baseMetrics.designUnitsPerEm);
+            }
+        }
+    }
+    baseFace->Release();
+
+    if (monoRatio < 0.25f || monoRatio > 1.05f) {
+        return 1.0f;
+    }
+
+    IDWriteFontFace* symFace = nullptr;
+    if (mappedSymFace5) {
+        symFace = mappedSymFace5;
+        symFace->AddRef();
+    } else if (mappedSymFont) {
+        mappedSymFont->CreateFontFace(&symFace);
+    }
+    if (!symFace) return 1.0f;
+
+    float resultScale = 1.0f;
+    DWRITE_FONT_METRICS symMetrics{};
+    symFace->GetMetrics(&symMetrics);
+    if (symMetrics.designUnitsPerEm > 0u) {
+        size_t u0 = 0;
+        const UINT32 cp0 = DecodeUtf16At(slice, 0, u0);
+        UINT16 gid0 = 0;
+        DWRITE_GLYPH_METRICS gm0{};
+        if (SUCCEEDED(symFace->GetGlyphIndicesW(&cp0, 1u, &gid0)) && gid0 != 0u &&
+            SUCCEEDED(symFace->GetDesignGlyphMetrics(&gid0, 1u, &gm0, FALSE)) &&
+            gm0.advanceWidth > 0u) {
+            const float symRatio = static_cast<float>(gm0.advanceWidth) /
+                                   static_cast<float>(symMetrics.designUnitsPerEm);
+            resultScale = ComputeMonospaceSymbolFallbackScale(monoRatio, symRatio);
+
+            // If scaling down for monospace, split before any subsequent symbol with a materially
+            // different advance width so each symbol gets its exact 1-cell scale.
+            if (resultScale < 0.999f) {
+                const size_t limit = std::min<size_t>(slice.size(), mappedLen);
+                size_t pos = u0;
+                while (pos < limit) {
+                    size_t ul = 0;
+                    const UINT32 cp = DecodeUtf16At(slice, pos, ul);
+                    UINT16 g = 0;
+                    DWRITE_GLYPH_METRICS gm{};
+                    if (FAILED(symFace->GetGlyphIndicesW(&cp, 1u, &g)) || g == 0u ||
+                        FAILED(symFace->GetDesignGlyphMetrics(&g, 1u, &gm, FALSE))) {
+                        break;
+                    }
+                    const int32_t diff = static_cast<int32_t>(gm.advanceWidth) - static_cast<int32_t>(gm0.advanceWidth);
+                    if (diff < -8 || diff > 8) {
+                        outClampLen = static_cast<UINT32>(pos);
+                        break;
+                    }
+                    pos += ul;
+                }
+            }
+        }
+    }
+    symFace->Release();
+    return resultScale;
+}
+
 struct TagFallbackMapChars0 {
     template <typename OrigFn>
     static HRESULT Call(
@@ -4380,6 +4505,57 @@ struct TagFallbackMapChars0 {
                     }
                 } else if (splitLen > 0 && splitLen < *mappedLength) {
                     *mappedLength = splitLen;
+                }
+            }
+        }
+
+        bool mappedIsSaeotSymbols = appliedSaeot;
+        bool appliedMonoSymScale = false;
+        if (*mappedFont != nullptr && scale != nullptr &&
+            effBaseFamilyName && effBaseFamilyName[0] != L'\0') {
+            bool checkMonoSym = mappedIsSaeotSymbols;
+            if (!checkMonoSym) {
+                std::wstring mappedFam;
+                if (ReadFontPrimaryFamilyName(*mappedFont, mappedFam) && !mappedFam.empty()) {
+                    if (_wcsicmp(mappedFam.c_str(), kSaeotSymbolsFamilyName) == 0) {
+                        mappedIsSaeotSymbols = true;
+                        checkMonoSym = true;
+                    } else if (!AreSameFontFamilyByAlias(mappedFam, effBaseFamilyName)) {
+                        if (slice.empty()) {
+                            ReadTextSourceSlice(analysisSource, textPosition, std::min<UINT32>(*mappedLength, 64u), slice);
+                        }
+                        if (!slice.empty()) {
+                            size_t u0 = 0;
+                            const uint32_t cp0 = DecodeUtf16At(slice, 0, u0);
+                            const SaeotSymbolCategory cat0 = ClassifySaeotSymbol(cp0);
+                            const bool isEmojiVs = (cat0 == SaeotSymbolCategory::AppleKeyboard &&
+                                                    u0 < slice.size() && slice[u0] == 0xFE0Fu);
+                            if (cat0 != SaeotSymbolCategory::None && !isEmojiVs) {
+                                checkMonoSym = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (checkMonoSym) {
+                if (slice.empty()) {
+                    ReadTextSourceSlice(analysisSource, textPosition, std::min<UINT32>(*mappedLength, 64u), slice);
+                }
+                if (!slice.empty()) {
+                    UINT32 monoClampLen = *mappedLength;
+                    const float monoScale = ComputeMonospaceDWriteFallbackScale(
+                        isCore, baseFontCollection, effBaseFamilyName,
+                        effBaseWeight, baseStyle, baseStretch,
+                        nullptr, 0u, false,
+                        *mappedFont, nullptr,
+                        slice, *mappedLength, monoClampLen);
+                    if (monoScale < 0.999f) {
+                        *scale = monoScale;
+                        appliedMonoSymScale = true;
+                        if (monoClampLen > 0u && monoClampLen < *mappedLength) {
+                            *mappedLength = monoClampLen;
+                        }
+                    }
                 }
             }
         }
@@ -4512,7 +4688,7 @@ struct TagFallbackMapChars0 {
         if (*mappedFont) {
             std::wstring finalFam;
             if (ReadFontPrimaryFamilyName(*mappedFont, finalFam) && !finalFam.empty()) {
-                if (scale && !appliedSaeot && !isOwnSaeotFb && winUiSizeScale != 1.0f &&
+                if (scale && !mappedIsSaeotSymbols && !appliedMonoSymScale && !isOwnSaeotFb && winUiSizeScale != 1.0f &&
                     !IsFontExcludedFromSubstitution(finalFam)) {
                     const FLOAT curSc = (*scale > 0.0f ? *scale : 1.0f);
                     const bool alreadyScaledByBuilder =
@@ -4633,6 +4809,57 @@ struct TagFallbackMapChars1 {
                     }
                 } else if (splitLen > 0 && splitLen < *mappedLength) {
                     *mappedLength = splitLen;
+                }
+            }
+        }
+
+        bool mappedIsSaeotSymbols = appliedSaeot;
+        bool appliedMonoSymScale = false;
+        if (*mappedFontFace != nullptr && scale != nullptr &&
+            effBaseFamilyName && effBaseFamilyName[0] != L'\0') {
+            bool checkMonoSym = mappedIsSaeotSymbols;
+            if (!checkMonoSym) {
+                std::wstring mappedFam;
+                if (ReadFontFace5PrimaryFamilyName(*mappedFontFace, mappedFam) && !mappedFam.empty()) {
+                    if (_wcsicmp(mappedFam.c_str(), kSaeotSymbolsFamilyName) == 0) {
+                        mappedIsSaeotSymbols = true;
+                        checkMonoSym = true;
+                    } else if (!AreSameFontFamilyByAlias(mappedFam, effBaseFamilyName)) {
+                        if (slice.empty()) {
+                            ReadTextSourceSlice(analysisSource, textPosition, std::min<UINT32>(*mappedLength, 64u), slice);
+                        }
+                        if (!slice.empty()) {
+                            size_t u0 = 0;
+                            const uint32_t cp0 = DecodeUtf16At(slice, 0, u0);
+                            const SaeotSymbolCategory cat0 = ClassifySaeotSymbol(cp0);
+                            const bool isEmojiVs = (cat0 == SaeotSymbolCategory::AppleKeyboard &&
+                                                    u0 < slice.size() && slice[u0] == 0xFE0Fu);
+                            if (cat0 != SaeotSymbolCategory::None && !isEmojiVs) {
+                                checkMonoSym = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (checkMonoSym) {
+                if (slice.empty()) {
+                    ReadTextSourceSlice(analysisSource, textPosition, std::min<UINT32>(*mappedLength, 64u), slice);
+                }
+                if (!slice.empty()) {
+                    UINT32 monoClampLen = *mappedLength;
+                    const float monoScale = ComputeMonospaceDWriteFallbackScale(
+                        isCore, baseFontCollection, effBaseFamilyName,
+                        DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                        effAxes, effAxisCount, true,
+                        nullptr, *mappedFontFace,
+                        slice, *mappedLength, monoClampLen);
+                    if (monoScale < 0.999f) {
+                        *scale = monoScale;
+                        appliedMonoSymScale = true;
+                        if (monoClampLen > 0u && monoClampLen < *mappedLength) {
+                            *mappedLength = monoClampLen;
+                        }
+                    }
                 }
             }
         }
@@ -4771,7 +4998,7 @@ struct TagFallbackMapChars1 {
         if (*mappedFontFace) {
             std::wstring finalFam;
             if (ReadFontFace5PrimaryFamilyName(*mappedFontFace, finalFam) && !finalFam.empty()) {
-                if (scale && !appliedSaeot && !isOwnSaeotFb && winUiSizeScale != 1.0f &&
+                if (scale && !mappedIsSaeotSymbols && !appliedMonoSymScale && !isOwnSaeotFb && winUiSizeScale != 1.0f &&
                     !IsFontExcludedFromSubstitution(finalFam)) {
                     const FLOAT curSc = (*scale > 0.0f ? *scale : 1.0f);
                     const bool alreadyScaledByBuilder =
