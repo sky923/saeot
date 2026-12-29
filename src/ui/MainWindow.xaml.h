@@ -385,7 +385,7 @@ private:
         winrt::Microsoft::UI::Xaml::Controls::Grid             inputGrid{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition actionsCol{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::AutoSuggestBox   box{ nullptr };
-        winrt::Microsoft::UI::Xaml::Controls::StackPanel       actionsPanel{ nullptr };
+        winrt::SaeotWinUI::WrapPanel                           actionsPanel{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button           copyBtn{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button           pasteBtn{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::Button           cancelBtn{ nullptr };
@@ -437,7 +437,7 @@ private:
     winrt::Microsoft::UI::Xaml::Controls::Button MakeFontPasteIconButton(
         double sizePx,
         std::function<void(const std::wstring&)> onPaste);
-    void ApplyFontSubInputRowsResponsiveLayout(bool stacked);
+    void ApplyFontSubInputRowsResponsiveLayout(bool stackWinUi, bool stackCommon, bool stackWinUiSystemUi = false);
     void HandleWinUiFontCommit(saeot::WinUiFontComponent comp, const std::wstring& value);
     void RefreshFontSubPriorityAndPreviews();
     void ScheduleRefreshFontSubPriorityAndPreviews();
