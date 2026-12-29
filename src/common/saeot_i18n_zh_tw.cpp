@@ -87,19 +87,19 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["balloon.reset.title"]    = L"已重設為預設值";
     m["balloon.reset.msg"]      = L"所有字型與像素渲染設定均已還原為原廠預設值 (macOS Classic Grayscale)。";
     m["balloon.saved.title"]    = L"設定已儲存並套用";
-    m["balloon.saved.msg"]      = L"渲染風格設定已儲存並套用。已執行中的應用程式可能需要重新啟動或重新開機，變更才會完全生效。";
+    m["balloon.saved.msg"]      = L"渲染風格設定已儲存並套用。建議重新啟動已執行中的應用程式或系統，讓變更完全生效。";
     m["balloon.fontsub_saved.title"]   = L"字型取代設定已儲存並套用";
-    m["balloon.fontsub_saved.msg_on"]  = L"已套用字型取代設定 (通用樣式：%s，規則：%zu 筆)。可能需要重新啟動執行中的應用程式或重新開機以完全生效。";
-    m["balloon.fontsub_saved.msg_on_v2"] = L"已套用字型取代設定 (Windows UI：%s，通用樣式：%s，字型群組規則：%zu 筆)。可能需要重新啟動執行中的應用程式或重新開機以完全生效。";
-    m["balloon.fontsub_saved.msg_on_v3"] = L"已套用字型取代設定 (字型群組規則：%s %zu 筆，Windows UI：%s，通用樣式：%s)。可能需要重新啟動執行中的應用程式或重新開機以完全生效。";
-    m["balloon.fontsub_saved.msg_off"] = L"已停用字型取代設定。執行中的應用程式可能需要重新啟動或重新開機，才能完全還原為預設字型。";
-    m["balloon.fontsub_reboot.title"]  = L"需要重新開機";
-    m["balloon.fontsub_reboot.msg"]    = L"已儲存舊版 Windows UI 系統字型設定 (%s)。由於 Windows 僅於開機時載入該區域，請重新啟動電腦以完全生效。";
-    m["balloon.fontsub_reboot.msg_restore"] = L"舊版 Windows UI 系統字型設定 (%s) 已還原為預設值。請重新啟動電腦以完全還原為原廠字型。";
+    m["balloon.fontsub_saved.msg_on"]  = L"已套用字型取代設定 (通用樣式：%s，規則：%zu 筆)。建議重新啟動執行中的應用程式或系統以完全生效。";
+    m["balloon.fontsub_saved.msg_on_v2"] = L"已套用字型取代設定 (Windows UI：%s，通用樣式：%s，字型群組規則：%zu 筆)。建議重新啟動執行中的應用程式或系統以完全生效。";
+    m["balloon.fontsub_saved.msg_on_v3"] = L"已套用字型取代設定 (字型群組規則：%s %zu 筆，Windows UI：%s，通用樣式：%s)。建議重新啟動執行中的應用程式或系統以完全生效。";
+    m["balloon.fontsub_saved.msg_off"] = L"已停用字型取代設定。建議重新啟動執行中的應用程式或系統，以完全還原為預設字型。";
+    m["balloon.fontsub_reboot.title"]  = L"建議重新啟動系統";
+    m["balloon.fontsub_reboot.msg"]    = L"已儲存舊版 Windows UI 系統字型設定 (%s)。由於 Windows 僅於開機時載入該區域，建議重新啟動系統以完全生效。";
+    m["balloon.fontsub_reboot.msg_restore"] = L"舊版 Windows UI 系統字型設定 (%s) 已還原為預設值。建議重新啟動系統以完全還原為原廠字型。";
     m["balloon.ebdt_refreshed.title"] = L"EBDT 鏡像快取已重新整理";
     m["balloon.ebdt_refreshed.msg"]   = L"已重新建立並驗證 %zu/%zu 個系統安裝的 EBDT 字型鏡像。";
     m["balloon.diag.title"]           = L"偵測到相容性問題";
-    m["balloon.diag.msg"]             = L"「%s」記錄了一次渲染/掛鉤失敗 (%s)。請前往設定視窗的 [診斷與錯誤記錄] 分頁檢視詳情。";
+    m["balloon.diag.msg"]             = L"「%s」記錄了一次渲染/掛鉤失敗 (%s)。請前往設定視窗的 [診斷與記錄] 分頁檢視詳情。";
 
     // Tray Menu (kept intentionally compact so popup menu stays narrow and sleek)
     m["menu.status.active"]     = L"● 已啟用：%s";
@@ -329,10 +329,10 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.nav.macinput.exp_short"] = L"實驗";
     m["gui.nav.macinput.tip"]   = L"macOS 鍵盤輸入支援 (實驗性功能)";
     m["gui.nav.ebdt"]           = L"EBDT 鏡像快取";
-    m["gui.nav.diag"]           = L"診斷與錯誤記錄";
+    m["gui.nav.diag"]           = L"診斷與記錄";
     m["gui.nav.updates"]        = L"更新";
     m["gui.nav.updates_tip_avail"] = L"有新版本 %s 可用 — 按一下檢視並升級";
-    m["gui.nav.general"]        = L"一般與條款";
+    m["gui.nav.general"]        = L"一般";
     m["gui.sec.preview"]        = L"即時 FreeType 預覽 (淺色 / 深色)";
     m["gui.sec.rendering"]      = L"渲染設定檔與輸出引擎";
     m["gui.sec.tuning"]         = L"光學微調";
@@ -371,9 +371,9 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.toggle.switch_paused_tip"]  = L"saeot 已暫停 — 點擊以啟用 (macOS 字型)";
     m["gui.toggle.switch_stopped_tip"] = L"引擎已停止 — 點擊以啟動引擎並啟用 saeot";
     m["gui.toggle.switch_busy_tip"]    = L"正在切換 saeot 狀態...";
-    m["gui.reboot.title_badge"]        = L"需要重新開機";
-    m["gui.reboot.nav_pill"]           = L"需重開機";
-    m["gui.reboot.badge_tip"]          = L"需要重新開機以完整套用傳統 Windows UI 字型變更。點擊前往「字型取代」分頁。";
+    m["gui.reboot.title_badge"]        = L"建議重新啟動系統";
+    m["gui.reboot.nav_pill"]           = L"建議重啟";
+    m["gui.reboot.badge_tip"]          = L"建議重新啟動系統以完整套用傳統 Windows UI 字型變更。點擊前往「字型取代」分頁。";
     m["gui.upd.homepage_hdr"]          = L"官方網站";
     m["gui.upd.homepage_desc"]         = L"在 saeot 官方網站瀏覽功能介紹、下載指南、常見問題與疑難排解說明。";
     m["gui.upd.btn_homepage"]          = L"開啟官方網站";
@@ -383,10 +383,10 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.btn.reset"]          = L"重設為預設值";
     m["gui.btn.revert"]         = L"緊急復原";
     m["gui.footer"]             = L"緊急復原：Ctrl+Alt+Shift+F12  |  系統匣 (옷)：銳利單色 (啟用)·ClearType 色邊 (暫停)·琥珀色 ! (停止)  |  設定自動儲存";
-    m["gui.rendering.restart_notice"]    = L"變更渲染風格後，已執行中的應用程式可能需要重新啟動或重新開機，效果才會完全套用。";
+    m["gui.rendering.restart_notice"]    = L"變更渲染風格後，建議重新啟動已執行中的應用程式或系統，讓效果完全套用。";
 
     // Font Substitution Page
-    m["gui.fontsub.restart_notice"]      = L"套用字型取代後，已執行中的應用程式可能需要重新啟動或重新開機，取代效果才會完全生效。";
+    m["gui.fontsub.restart_notice"]      = L"套用字型取代後，建議重新啟動已執行中的應用程式或系統，讓取代效果完全生效。";
     m["gui.fontsub.tab.rules"]           = L"字型群組取代規則";
     m["gui.fontsub.tab.winui"]           = L"Windows UI 系統字型";
     m["gui.fontsub.tab.common"]          = L"通用樣式代表字型";
@@ -540,17 +540,17 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["gui.fontsub.saved_active_v2"]     = L"已啟用 · Windows UI %s · 通用樣式 %s · %zu 筆字型群組規則";
     m["gui.fontsub.saved_active_v3"]     = L"已啟用 · 字型群組規則 %s (%zu 筆) · Windows UI %s · 通用樣式 %s";
     m["gui.fontsub.saved_off"]           = L"已停用 — 勾選任一分頁標題旁的啟用方塊並按一下 [儲存並套用] 即可啟用。";
-    m["gui.fontsub.saved_reboot_needed"] = L"⚠ 已儲存 · 需要重新開機才能讓舊版 Windows UI 變更完全生效";
-    m["gui.fontsub.reboot.dlg_title"]    = L"需要重新啟動系統 (重新開機)";
-    m["gui.fontsub.reboot.dlg_hdr_apply"]   = L"需要重新啟動電腦，舊版 Windows UI 字型取代才會完全生效。";
-    m["gui.fontsub.reboot.dlg_hdr_restore"] = L"需要重新啟動電腦，才能將舊版 Windows UI 字型完全還原為系統預設值。";
-    m["gui.fontsub.reboot.dlg_body"]     = L"Windows 僅在開機時將傳統對話方塊、選單、標題列與檔案總管圖示所使用的舊版系統字型對應 (FontSubstitutes / WindowMetrics) 載入至核心。\n\n您的變更已安全儲存，重新啟動電腦後即可完整套用於舊版 Windows 介面。(停用或解除安裝 saeot 時將會自動還原為原生 Windows 字型。)";
-    m["gui.fontsub.reboot.dlg_areas_lbl"]= L"需重新開機才會生效的系統區域：%s";
+    m["gui.fontsub.saved_reboot_needed"] = L"⚠ 已儲存 · 建議重新啟動系統以讓舊版 Windows UI 變更完全生效";
+    m["gui.fontsub.reboot.dlg_title"]    = L"建議重新啟動系統";
+    m["gui.fontsub.reboot.dlg_hdr_apply"]   = L"建議重新啟動系統，讓舊版 Windows UI 字型取代完全生效。";
+    m["gui.fontsub.reboot.dlg_hdr_restore"] = L"建議重新啟動系統，將舊版 Windows UI 字型完全還原為系統預設值。";
+    m["gui.fontsub.reboot.dlg_body"]     = L"Windows 僅在開機時將傳統對話方塊、選單、標題列與檔案總管圖示所使用的舊版系統字型對應 (FontSubstitutes / WindowMetrics) 載入至核心。\n\n您的變更已安全儲存，重新啟動系統後即可完整套用於舊版 Windows 介面。(停用或解除安裝 saeot 時將會自動還原為原生 Windows 字型。)";
+    m["gui.fontsub.reboot.dlg_areas_lbl"]= L"建議重新啟動的系統區域：%s";
     m["gui.fontsub.reboot.dlg_admin_note"]= L"注意：目前未執行具系統管理員權限的背景引擎，因此已略過 HKLM 系統字型對應 (MS Shell Dlg / Segoe UI)。如需完整涵蓋舊版系統對話方塊，請以系統管理員身分執行安裝程式或 'saeot_cli install'。";
-    m["gui.fontsub.reboot.dlg_close"]    = L"確定 (稍後重新開機)";
-    m["gui.fontsub.reboot.banner_title"] = L"需要重新開機 — 舊版 Windows UI 字型變更等待生效";
-    m["gui.fontsub.reboot.banner_desc"]  = L"開機時載入的舊版 Windows UI 字型設定 (%s) 已變更。請重新啟動電腦，讓變更完整套用於傳統對話方塊、選單、標題列與檔案總管。";
-    m["gui.fontsub.reboot.banner_desc_restore"] = L"舊版 Windows UI 字型設定 (%s) 已還原為預設值。請重新啟動電腦以完成原生 Windows 字型的還原。";
+    m["gui.fontsub.reboot.dlg_close"]    = L"確定 (稍後重新啟動)";
+    m["gui.fontsub.reboot.banner_title"] = L"建議重新啟動系統 — 舊版 Windows UI 字型變更等待生效";
+    m["gui.fontsub.reboot.banner_desc"]  = L"開機時載入的舊版 Windows UI 字型設定 (%s) 已變更。建議重新啟動系統，讓變更完整套用於傳統對話方塊、選單、標題列與檔案總管。";
+    m["gui.fontsub.reboot.banner_desc_restore"] = L"舊版 Windows UI 字型設定 (%s) 已還原為預設值。建議重新啟動系統以完成原生 Windows 字型的還原。";
 
     // CLI
     m["cli.banner"]             = L"  saeot (새옷) v%s [%s] — Windows 10/11 macOS 字型渲染與彩色表情符號控制工具";
@@ -727,8 +727,8 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     m["cli.fontsub.cycle_blocked_tag"]    = L" [已封鎖：循環參照 — 執行階段不使用]";
     m["cli.fontsub.cycle_ok"]             = L"  循環參照檢查：    ✓ 未偵測到循環取代衝突\n";
     m["cli.fontsub.cycle_found"]          = L"  循環參照檢查：    ⚠ 偵測到 %zu 筆循環衝突 (渲染時將自動略過衝突目標)\n";
-    m["cli.fontsub.reboot_required"]= L"\n[!] 需要重新啟動系統 (重新開機)\n  已變更的舊版 Windows UI 系統字型區域：%s\n  Windows 僅於開機時載入這些對應表，請重新啟動電腦以完全生效。\n";
-    m["cli.fontsub.reboot_restore"] = L"\n[!] 需要重新啟動系統 (重新開機)\n  已還原為原生預設值的舊版 Windows UI 系統字型區域：%s\n  請重新啟動電腦以完成原生 Windows 字型的還原。\n";
+    m["cli.fontsub.reboot_required"]= L"\n[!] 建議重新啟動系統\n  已變更的舊版 Windows UI 系統字型區域：%s\n  Windows 僅於開機時載入這些對應表，建議重新啟動系統以完全生效。\n";
+    m["cli.fontsub.reboot_restore"] = L"\n[!] 建議重新啟動系統\n  已還原為原生預設值的舊版 Windows UI 系統字型區域：%s\n  建議重新啟動系統以完成原生 Windows 字型的還原。\n";
     m["cli.fontsub.reboot_admin_note"] = L"  [提示] 目前未執行具系統管理員權限的背景引擎，HKLM FontSubstitutes (MS Shell Dlg / Segoe UI) 尚未同步。\n         請於系統管理員終端機中執行，或透過 'saeot_cli install' 登錄背景服務。\n";
     m["cli.fontsub.usage"]          =
         L"\n[saeot_cli fontsub 用法]\n"
@@ -864,9 +864,9 @@ void PopulateBuiltInChineseTraditional(std::unordered_map<std::string, std::wstr
     // Explicit Option Footnotes
     m["gui.footnote.chromium_boost"]   = L"※ 重新啟動 Chromium 核心瀏覽器 (Chrome、Edge 等) 後生效。";
     m["gui.footnote.auto_gdi_scaling"] = L"※ 對新啟動的舊版應用程式與對話方塊立即生效 (已開啟的應用程式需重新啟動)。";
-    m["gui.footnote.fontsub.rules"]    = L"※ 已掛鉤應用程式會立即或在重新啟動後生效；僅在舊版系統 FontSubstitutes 變更時才需重新開機。";
-    m["gui.footnote.fontsub.winui"]    = L"※ 字型大小變更會立即生效 (部分 Shell 介面需重啟檔案總管或重新登入；支援 Firefox 分頁列/標題列縮放，Chrome 分頁列為 Chromium 固定 12px 設計)。舊版系統對話方塊字型取代 (FontSubstitutes) 需重新開機後完全生效。";
-    m["gui.footnote.fontsub.common"]   = L"※ 執行中的應用程式會立即或重新啟動後生效；若系統預設無襯線字型對應至舊版 FontSubstitutes，未掛鉤系統對話方塊可能需要重新開機。";
+    m["gui.footnote.fontsub.rules"]    = L"※ 已掛鉤應用程式會立即或在重新啟動後生效；僅在舊版系統 FontSubstitutes 變更時建議重新啟動系統。";
+    m["gui.footnote.fontsub.winui"]    = L"※ 字型大小變更會立即生效 (部分 Shell 介面建議重啟檔案總管或重新登入；支援 Firefox 分頁列/標題列縮放，Chrome 分頁列為 Chromium 固定 12px 設計)。舊版系統對話方塊字型取代 (FontSubstitutes) 建議於重新啟動系統後完全生效。";
+    m["gui.footnote.fontsub.common"]   = L"※ 執行中的應用程式會立即或重新啟動後生效；若系統預設無襯線字型對應至舊版 FontSubstitutes，建議重新啟動系統以涵蓋未掛鉤系統對話方塊。";
     m["gui.footnote.mac.ide_restart"]  = L"※ 登錄或更新快速鍵對應後，需重新啟動對應的 IDE 才會生效。";
     m["gui.footnote.apply_to_tray"]    = L"※ 變更後立即套用於 saeot 設定視窗 (無需重新啟動或登出)。";
     m["gui.fontsub.saved_metrics_instant"] = L"✓ 已儲存並立即生效 (WindowMetrics 已更新 · 部分 Shell 介面於重啟檔案總管或重新登入後更新)";

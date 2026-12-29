@@ -1485,8 +1485,8 @@ int RunCliCommand(int argc, wchar_t** argv, bool& outSkipUpdateBanner) {
                 std::wstring rebootReason;
                 bool rebootRestored = false;
                 if (IsLegacyRebootPendingInCurrentBoot(&rebootReason, &rebootRestored)) {
-                    PrintW(ko ? L"  레거시 UI 동기화: ⚠ 시스템 재시작 필요 (%s — %s)\n"
-                              : L"  Legacy UI Sync: ⚠ System reboot pending (%s — %s)\n",
+                    PrintW(ko ? L"  레거시 UI 동기화: ⚠ 시스템 재시작 권장 (%s — %s)\n"
+                              : L"  Legacy UI Sync: ⚠ System restart recommended (%s — %s)\n",
                            rebootRestored ? (ko ? L"기본값 복원 대기" : L"native restore pending")
                                           : (ko ? L"변경 적용 대기" : L"changes pending"),
                            rebootReason.empty() ? L"WindowMetrics / FontSubstitutes" : rebootReason.c_str());

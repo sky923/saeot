@@ -88,19 +88,19 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["balloon.reset.title"]    = L"初期設定にリセットしました";
     m["balloon.reset.msg"]      = L"すべてのフォント・ピクセルレンダリング設定を初期値 (macOS Classic Grayscale) に復元しました。";
     m["balloon.saved.title"]    = L"設定を保存して適用しました";
-    m["balloon.saved.msg"]      = L"レンダリングスタイル設定を保存・適用しました。すでに実行中のアプリは、再起動またはシステム再起動後に完全に反映される場合があります。";
+    m["balloon.saved.msg"]      = L"レンダリングスタイル設定を保存・適用しました。すでに実行中のアプリは、再起動またはシステムを再起動すると完全に反映されます。";
     m["balloon.fontsub_saved.title"]   = L"フォント置換設定を保存して適用しました";
-    m["balloon.fontsub_saved.msg_on"]  = L"フォント置換設定を適用しました (共通スタイル: %s、ルール: %zu件)。完全に反映するには実行中のアプリの再起動または PC の再起動が必要な場合があります。";
-    m["balloon.fontsub_saved.msg_on_v2"] = L"フォント置換設定を適用しました (Windows UI: %s、共通スタイル: %s、グループ別ルール: %zu件)。完全に反映するには実行中のアプリの再起動または PC の再起動が必要な場合があります。";
-    m["balloon.fontsub_saved.msg_on_v3"] = L"フォント置換設定を適用しました (グループ別ルール: %s %zu件、Windows UI: %s、共通スタイル: %s)。完全に反映するには実行中のアプリの再起動または PC の再起動が必要な場合があります。";
-    m["balloon.fontsub_saved.msg_off"] = L"フォント置換設定を無効にして保存しました。すでに実行中のアプリが既定フォントへ完全に戻るには、アプリまたは PC の再起動が必要な場合があります。";
-    m["balloon.fontsub_reboot.title"]  = L"システムの再起動が必要";
-    m["balloon.fontsub_reboot.msg"]    = L"レガシー Windows UI システムフォント設定 (%s) を保存しました。Windows 起動時に読み込まれる領域のため、完全に反映するには PC を再起動してください。";
-    m["balloon.fontsub_reboot.msg_restore"] = L"レガシー Windows UI システムフォント設定 (%s) を初期値に復元しました。PC を再起動すると完全に元の状態に戻ります。";
+    m["balloon.fontsub_saved.msg_on"]  = L"フォント置換設定を適用しました (共通スタイル: %s、ルール: %zu件)。完全に反映するには実行中のアプリやシステムの再起動をおすすめします。";
+    m["balloon.fontsub_saved.msg_on_v2"] = L"フォント置換設定を適用しました (Windows UI: %s、共通スタイル: %s、グループ別ルール: %zu件)。完全に反映するには実行中のアプリやシステムの再起動をおすすめします。";
+    m["balloon.fontsub_saved.msg_on_v3"] = L"フォント置換設定を適用しました (グループ別ルール: %s %zu件、Windows UI: %s、共通スタイル: %s)。完全に反映するには実行中のアプリやシステムの再起動をおすすめします。";
+    m["balloon.fontsub_saved.msg_off"] = L"フォント置換設定を無効にして保存しました。すでに実行中のアプリを既定フォントへ完全に戻すには、アプリやシステムの再起動をおすすめします。";
+    m["balloon.fontsub_reboot.title"]  = L"システムの再起動を推奨";
+    m["balloon.fontsub_reboot.msg"]    = L"レガシー Windows UI システムフォント設定 (%s) を保存しました。Windows 起動時に読み込まれる領域のため、完全に反映するにはシステムを再起動することをおすすめします。";
+    m["balloon.fontsub_reboot.msg_restore"] = L"レガシー Windows UI システムフォント設定 (%s) を初期値に復元しました。システムを再起動すると完全に元の状態に戻ります。";
     m["balloon.ebdt_refreshed.title"] = L"EBDT ミラーキャッシュを更新しました";
     m["balloon.ebdt_refreshed.msg"]   = L"インストール済みのシステム EBDT フォントミラー %zu/%zu 件を最新状態に再生成・検証しました。";
     m["balloon.diag.title"]           = L"互換性の問題を検出しました";
-    m["balloon.diag.msg"]             = L"'%s' でレンダリング／フック失敗 (%s) が記録されました。設定画面の [診断・エラーログ] タブで確認してください。";
+    m["balloon.diag.msg"]             = L"'%s' でレンダリング／フック失敗 (%s) が記録されました。設定画面の [診断・ログ] タブで確認してください。";
 
     // Tray Menu (kept intentionally compact so popup menu stays narrow and sleek)
     m["menu.status.active"]     = L"● 有効: %s";
@@ -330,10 +330,10 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.nav.macinput.exp_short"] = L"実験的";
     m["gui.nav.macinput.tip"]   = L"macOS キー入力支援 (実験的機能)";
     m["gui.nav.ebdt"]           = L"EBDT ミラーキャッシュ";
-    m["gui.nav.diag"]           = L"診断・エラーログ";
+    m["gui.nav.diag"]           = L"診断・ログ";
     m["gui.nav.updates"]        = L"アップデート";
     m["gui.nav.updates_tip_avail"] = L"新しいバージョン %s が利用可能 — クリックして確認・アップグレード";
-    m["gui.nav.general"]        = L"一般・利用規約";
+    m["gui.nav.general"]        = L"一般";
     m["gui.sec.preview"]        = L"リアルタイム FreeType プレビュー (ライト / ダーク)";
     m["gui.sec.rendering"]      = L"レンダリングプロファイルおよび出力エンジン";
     m["gui.sec.tuning"]         = L"光学微調整";
@@ -372,9 +372,9 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.toggle.switch_paused_tip"]  = L"saeot 一時停止中 — クリックして有効化 (macOS フォント)";
     m["gui.toggle.switch_stopped_tip"] = L"エンジン停止中 — クリックしてエンジンを起動・有効化";
     m["gui.toggle.switch_busy_tip"]    = L"saeot の状態を切替中...";
-    m["gui.reboot.title_badge"]        = L"再起動が必要";
-    m["gui.reboot.nav_pill"]           = L"再起動";
-    m["gui.reboot.badge_tip"]          = L"レガシー Windows UI フォントの変更を完全に反映するには、システムの再起動が必要です。クリックして「フォント置換」タブへ移動します。";
+    m["gui.reboot.title_badge"]        = L"システムの再起動を推奨";
+    m["gui.reboot.nav_pill"]           = L"再起動推奨";
+    m["gui.reboot.badge_tip"]          = L"レガシー Windows UI フォントの変更を完全に反映するには、システムを再起動することをおすすめします。クリックして「フォント置換」タブへ移動します。";
     m["gui.upd.homepage_hdr"]          = L"公式ホームページ";
     m["gui.upd.homepage_desc"]         = L"saeot 公式ホームページで機能紹介・ダウンロード・FAQ・トラブルシューティングを確認できます。";
     m["gui.upd.btn_homepage"]          = L"ホームページを開く";
@@ -384,10 +384,10 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.btn.reset"]          = L"初期設定に戻す";
     m["gui.btn.revert"]         = L"緊急復元";
     m["gui.footer"]             = L"緊急復元: Ctrl+Alt+Shift+F12  |  トレイ(옷): 単色くっきり(有効)・ClearType色にじみ(一時停止)・アンバー!(停止)  |  設定自動保存";
-    m["gui.rendering.restart_notice"]    = L"レンダリングスタイルの変更を完全に反映するには、すでに実行中のアプリを再起動するか、システムを再起動する必要がある場合があります。";
+    m["gui.rendering.restart_notice"]    = L"レンダリングスタイルの変更を完全に反映するには、すでに実行中のアプリやシステムを再起動することをおすすめします。";
 
     // Font Substitution Page
-    m["gui.fontsub.restart_notice"]      = L"フォント置換の効果を完全に反映するには、すでに実行中のアプリを再起動するか、システムを再起動する必要がある場合があります。";
+    m["gui.fontsub.restart_notice"]      = L"フォント置換の効果を完全に反映するには、すでに実行中のアプリやシステムを再起動することをおすすめします。";
     m["gui.fontsub.tab.rules"]           = L"フォントグループ別置換ルール";
     m["gui.fontsub.tab.winui"]           = L"Windows UI システムフォント置換";
     m["gui.fontsub.tab.common"]          = L"共通スタイル代表フォント置換";
@@ -541,17 +541,17 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["gui.fontsub.saved_active_v2"]     = L"適用中 · Windows UI %s · 共通スタイル %s · グループ別ルール %zu件";
     m["gui.fontsub.saved_active_v3"]     = L"適用中 · グループ別ルール %s (%zu件) · Windows UI %s · 共通スタイル %s";
     m["gui.fontsub.saved_off"]           = L"無効 — 各タブタイトル横のチェックボックスをオンにして [保存して適用] を押すと有効になります。";
-    m["gui.fontsub.saved_reboot_needed"] = L"⚠ 保存済み · レガシー Windows UI へ完全に適用するにはシステムの再起動が必要です";
-    m["gui.fontsub.reboot.dlg_title"]    = L"システムの再起動 (リブート) が必要です";
-    m["gui.fontsub.reboot.dlg_hdr_apply"]   = L"レガシー Windows UI フォント置換を完全に適用するには PC を再起動する必要があります。";
-    m["gui.fontsub.reboot.dlg_hdr_restore"] = L"レガシー Windows UI フォントを初期値へ完全に復元するには PC を再起動する必要があります。";
-    m["gui.fontsub.reboot.dlg_body"]     = L"Windows は、レガシーダイアログ・メニュー・タイトルバー・エクスプローラーアイコンで使用されるシステムフォントマッピング (FontSubstitutes / WindowMetrics) を起動時にカーネルへ読み込みます。\n\n変更内容は安全に保存されており、PC を再起動するとレガシー Windows UI 全般へ反映されます。(saeot を無効化またはアンインストールすると、元の Windows 標準フォントへ自動復元されます。)";
-    m["gui.fontsub.reboot.dlg_areas_lbl"]= L"再起動が必要な変更領域: %s";
+    m["gui.fontsub.saved_reboot_needed"] = L"⚠ 保存済み · レガシー Windows UI へ完全に適用するにはシステムの再起動を推奨します";
+    m["gui.fontsub.reboot.dlg_title"]    = L"システムの再起動を推奨";
+    m["gui.fontsub.reboot.dlg_hdr_apply"]   = L"レガシー Windows UI フォント置換を完全に反映するには、システムを再起動することをおすすめします。";
+    m["gui.fontsub.reboot.dlg_hdr_restore"] = L"レガシー Windows UI フォントを初期値へ完全に復元するには、システムを再起動することをおすすめします。";
+    m["gui.fontsub.reboot.dlg_body"]     = L"Windows は、レガシーダイアログ・メニュー・タイトルバー・エクスプローラーアイコンで使用されるシステムフォントマッピング (FontSubstitutes / WindowMetrics) を起動時にカーネルへ読み込みます。\n\n変更内容は安全に保存されており、システムを再起動するとレガシー Windows UI 全般へ反映されます。(saeot を無効化またはアンインストールすると、元の Windows 標準フォントへ自動復元されます。)";
+    m["gui.fontsub.reboot.dlg_areas_lbl"]= L"再起動を推奨する変更領域: %s";
     m["gui.fontsub.reboot.dlg_admin_note"]= L"注意: 管理者権限のバックグラウンドエンジンが実行されていないため、HKLM システムフォントマッピング (MS Shell Dlg / Segoe UI) はスキップされました。レガシーシステムダイアログまで完全に適用するには、インストーラーまたは管理者権限で 'saeot_cli install' を実行してください。";
     m["gui.fontsub.reboot.dlg_close"]    = L"OK (後で再起動)";
-    m["gui.fontsub.reboot.banner_title"] = L"システムの再起動が必要 — レガシー Windows UI フォント変更が保留中";
-    m["gui.fontsub.reboot.banner_desc"]  = L"Windows 起動時に読み込まれるレガシーシステムフォント設定 (%s) が変更されました。レガシーダイアログ・メニュー・タイトルバー・エクスプローラーへ完全に反映するには PC を再起動してください。";
-    m["gui.fontsub.reboot.banner_desc_restore"] = L"レガシー Windows UI システムフォント設定 (%s) が初期値に復元されました。PC を再起動すると完全に元の状態に戻ります。";
+    m["gui.fontsub.reboot.banner_title"] = L"システムの再起動を推奨 — レガシー Windows UI フォント変更が保留中";
+    m["gui.fontsub.reboot.banner_desc"]  = L"Windows 起動時に読み込まれるレガシーシステムフォント設定 (%s) が変更されました。レガシーダイアログ・メニュー・タイトルバー・エクスプローラーへ完全に反映するにはシステムを再起動することをおすすめします。";
+    m["gui.fontsub.reboot.banner_desc_restore"] = L"レガシー Windows UI システムフォント設定 (%s) が初期値に復元されました。システムを再起動すると完全に元の状態に戻ります。";
 
     // CLI
     m["cli.banner"]             = L"  saeot (새옷) v%s [%s] — Windows 10/11 用 macOS フォント＆カラー絵文字コントローラー";
@@ -728,8 +728,8 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     m["cli.fontsub.cycle_blocked_tag"]    = L" [循環参照ブロック — 実行時は未使用]";
     m["cli.fontsub.cycle_ok"]             = L"  循環参照チェック:   ✓ 循環置換の競合はありません\n";
     m["cli.fontsub.cycle_found"]          = L"  循環参照チェック:   ⚠ 循環競合を %zu件検出 (該当の置換先はレンダリング時に自動無視)\n";
-    m["cli.fontsub.reboot_required"]= L"\n[!] システムの再起動 (リブート) が必要です\n  レガシー Windows UI システムフォント領域 (%s) が変更されました。\n  Windows 起動時に読み込まれる領域のため、完全に反映するには PC を再起動してください。\n";
-    m["cli.fontsub.reboot_restore"] = L"\n[!] システムの再起動 (リブート) が必要です\n  レガシー Windows UI システムフォント領域 (%s) が初期値に復元されました。\n  Windows 標準フォントへ完全に元に戻すには PC を再起動してください。\n";
+    m["cli.fontsub.reboot_required"]= L"\n[!] システムの再起動を推奨\n  レガシー Windows UI システムフォント領域 (%s) が変更されました。\n  Windows 起動時に読み込まれる領域のため、完全に反映するにはシステムを再起動することをおすすめします。\n";
+    m["cli.fontsub.reboot_restore"] = L"\n[!] システムの再起動を推奨\n  レガシー Windows UI システムフォント領域 (%s) が初期値に復元されました。\n  Windows 標準フォントへ完全に元に戻すにはシステムを再起動することをおすすめします。\n";
     m["cli.fontsub.reboot_admin_note"] = L"  [注意] 管理者権限のバックグラウンドエンジンが未実行のため、HKLM FontSubstitutes (MS Shell Dlg / Segoe UI) は同期されませんでした。\n         管理者ターミナルで実行するか、'saeot_cli install' でバックグラウンドエンジンを登録してください。\n";
     m["cli.fontsub.usage"]          =
         L"\n[saeot_cli fontsub の使い方]\n"
@@ -865,9 +865,9 @@ void PopulateBuiltInJapanese(std::unordered_map<std::string, std::wstring>& m) {
     // Explicit Option Footnotes
     m["gui.footnote.chromium_boost"]   = L"※ Chromium 系ブラウザー (Chrome・Edge 等) を再起動すると反映されます。";
     m["gui.footnote.auto_gdi_scaling"] = L"※ 新規起動するレガシーアプリ・ダイアログから即時適用されます (起動中のアプリは再起動が必要)。";
-    m["gui.footnote.fontsub.rules"]    = L"※ フック済みアプリは即時またはアプリ再起動後に反映されます。レガシー OS の FontSubstitutes が変更された場合のみシステム再起動が必要です。";
-    m["gui.footnote.fontsub.winui"]    = L"※ フォントサイズは即時反映されます (一部シェル UI はエクスプローラー再起動または再サインインが必要・Firefox タブ/タイトルバー対応・Chrome タブバーは Chromium 固定 12px 仕様)。レガシー OS ダイアログのフォント変更 (FontSubstitutes) は再起動後に完全反映されます。";
-    m["gui.footnote.fontsub.common"]   = L"※ 実行中のアプリは即時または再起動後に適用されます。システム既定の Sans-serif がレガシー FontSubstitutes に連動する場合は、完全反映に再起動が必要になることがあります。";
+    m["gui.footnote.fontsub.rules"]    = L"※ フック済みアプリは即時またはアプリ再起動後に反映されます。レガシー OS の FontSubstitutes が変更された場合のみシステムの再起動を推奨します。";
+    m["gui.footnote.fontsub.winui"]    = L"※ フォントサイズは即時反映されます (一部シェル UI はエクスプローラー再起動または再サインインを推奨・Firefox タブ/タイトルバー対応・Chrome タブバーは Chromium 固定 12px 仕様)。レガシー OS ダイアログのフォント変更 (FontSubstitutes) はシステム再起動後に完全反映されます。";
+    m["gui.footnote.fontsub.common"]   = L"※ 実行中のアプリは即時または再起動後に適用されます。システム既定の Sans-serif がレガシー FontSubstitutes に連動する場合は、完全反映のためシステムの再起動をおすすめします。";
     m["gui.footnote.mac.ide_restart"]  = L"※ キーマップの登録・変更後、該当 IDE を再起動すると反映されます。";
     m["gui.footnote.apply_to_tray"]    = L"※ 設定変更と同時に saeot 設定ウィンドウへ即時反映されます (再起動・再ログイン不要)。";
     m["gui.fontsub.saved_metrics_instant"] = L"✓ 保存・即時適用しました (WindowMetrics 更新済み・一部シェル UI はエクスプローラー再起動または再サインイン後に反映)";

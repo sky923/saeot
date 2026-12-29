@@ -716,7 +716,7 @@ void MainWindow::UpdateTitleBarPassthroughRegions() {
         const int32_t rightInset = std::max<int32_t>(0, tb.RightInset());
         const int32_t usableRight = std::max<int32_t>(0, barW - rightInset);
 
-        // Collect all visible interactive titlebar controls (toggle switch + reboot pill) so clicks always reach them
+        // Collect visible interactive titlebar controls (toggle switch) so clicks always reach them
         std::vector<std::pair<int32_t, int32_t>> holes;
         auto collectHole = [&](FrameworkElement const& el) {
             if (!el || el.Visibility() != Visibility::Visible || el.ActualWidth() <= 0.0 || el.ActualHeight() <= 0.0) return;
@@ -728,7 +728,6 @@ void MainWindow::UpdateTitleBarPassthroughRegions() {
             if (r > l) holes.emplace_back(l, r);
         };
         collectHole(BtnToggleActive());
-        collectHole(BtnTitleRebootPill());
 
         std::sort(holes.begin(), holes.end());
         std::vector<winrt::Windows::Graphics::RectInt32> dragRects;
@@ -850,17 +849,28 @@ void MainWindow::UpdateNavPaneFooterAndBadges() {
         txt.FontSize(isOpen ? 11.0 : 9.5);
     }
 
-    // Font Substitution nav tab reboot badges: inline amber pill when expanded, Caution InfoBadge on icon when compact
+    // Font Substitution nav tab restart-recommended badges: inline amber pill when expanded, Caution InfoBadge when compact
     if (BadgeNavFontSubReboot()) {
         BadgeNavFontSubReboot().Visibility(m_fontSubRebootPending ? Visibility::Visible : Visibility::Collapsed);
     }
     if (NavFontSubRebootBadge()) {
         NavFontSubRebootBadge().Visibility((m_fontSubRebootPending && !isOpen) ? Visibility::Visible : Visibility::Collapsed);
     }
-}
 
-void MainWindow::OnTitleRebootPillClick(IInspectable const&, RoutedEventArgs const&) {
-    SelectPage(UiNavPage::FontSubstitution);
+    // General nav tab update-available badges: inline amber pill when expanded, Attention InfoBadge when compact
+    if (BadgeNavGeneralUpdate()) {
+        const ToneBrushes amberTb = GetToneBrushes(L"Amber", Backend().uiDarkMode);
+        BadgeNavGeneralUpdate().Background(amberTb.bg);
+        BadgeNavGeneralUpdate().BorderBrush(amberTb.border);
+        if (LblNavGeneralUpdate()) {
+            LblNavGeneralUpdate().Foreground(amberTb.title);
+        }
+        BadgeNavGeneralUpdate().Visibility(m_generalUpdateAvail ? Visibility::Visible : Visibility::Collapsed);
+    }
+    if (NavGeneralUpdateBadge()) {
+        NavGeneralUpdateBadge().Value(1);
+        NavGeneralUpdateBadge().Visibility((m_generalUpdateAvail && !isOpen) ? Visibility::Visible : Visibility::Collapsed);
+    }
 }
 
 void MainWindow::UpdateTitleBarResponsiveLayout(double winW) {
@@ -903,9 +913,9 @@ void MainWindow::UpdateTitleBarResponsiveLayout(double winW) {
     }
 
     // 3 progressive tiers based on usable width strictly left of system caption controls (- [] X):
-    //   tier 2 (>= 370dp): icon + full app name + admin shield icon + toggle switch + full reboot pill
-    //   tier 1 (270..369dp): icon + app name (max 104dp) + admin shield icon + toggle switch + icon-only reboot pill
-    //   tier 0 (< 270dp): icon + admin shield icon + toggle switch + icon-only reboot pill
+    //   tier 2 (>= 370dp): icon + full app name + admin shield icon + toggle switch
+    //   tier 1 (270..369dp): icon + app name (max 104dp) + admin shield icon + toggle switch
+    //   tier 0 (< 270dp): icon + admin shield icon + toggle switch
     const double usableW = std::max(0.0, winW - rightReserveDip);
     const int newTier = (usableW >= 370.0) ? 2 : (usableW >= 270.0 ? 1 : 0);
 
@@ -924,12 +934,6 @@ void MainWindow::UpdateTitleBarResponsiveLayout(double winW) {
     if (TitleBarAppName()) {
         TitleBarAppName().Visibility((newTier >= 1) ? Visibility::Visible : Visibility::Collapsed);
         TitleBarAppName().MaxWidth((newTier == 1) ? 104.0 : std::numeric_limits<double>::infinity());
-    }
-    if (LblTitleRebootPill()) {
-        LblTitleRebootPill().Visibility((newTier >= 2) ? Visibility::Visible : Visibility::Collapsed);
-    }
-    if (BorderTitleRebootPill()) {
-        BorderTitleRebootPill().Padding((newTier >= 2) ? Thickness{ 8, 2, 8, 2 } : Thickness{ 6, 3, 6, 3 });
     }
 
     ScheduleTitleBarPassthroughUpdate();
@@ -1015,9 +1019,7 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
     if (FontSubBottomBar())   FontSubBottomBar().Padding({ padX, 12, padX, 12 });
     if (MacInputContainer())  MacInputContainer().Padding({ padX, 16, padX, 16 });
     if (MacInputBottomBar())  MacInputBottomBar().Padding({ padX, 12, padX, 12 });
-    if (PageEbdt())           PageEbdt().Padding({ padX, 16, padX, 18 });
     if (PageDiag())           PageDiag().Padding({ padX, 16, padX, 18 });
-    if (UpdatesContainer())   UpdatesContainer().Padding({ padX, 16, padX, 24 });
     if (GeneralContainer())   GeneralContainer().Padding({ padX, 16, padX, 24 });
 
     // Live FreeType preview: side-by-side Light|Dark (162dp) on normal/wide windows, stacked Top/Bottom (260dp) when compact
@@ -1066,7 +1068,7 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         if (GridWinUiMockInner()) GridWinUiMockInner().Padding({ 10, 10, 10, 10 });
     }
 
-    // 1. Hero status shortcut button, preview header metadata, Updates channel row & General StopAll button
+    // 1. Hero status shortcut button, preview header metadata & stacked narrow headers
     if (tier == 0) {
         HeroColRight().Width(zeroLen);
         Grid::SetRow(BtnHeroUpdateShortcut(), 1);
@@ -1075,23 +1077,6 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         PreviewMetaCol().Width(zeroLen);
         Grid::SetRow(LblPreviewMeta(), 1);
         Grid::SetColumn(LblPreviewMeta(), 0);
-
-        ColUpdChannelRight().Width(zeroLen);
-        GridUpdChannelRow().ColumnSpacing(0);
-        Grid::SetRow(ComboUpdateChannel(), 1);
-        Grid::SetColumn(ComboUpdateChannel(), 0);
-        ComboUpdateChannel().MinWidth(0.0);
-
-        if (ColUpdHomepageRight() && BtnOpenHomepage()) {
-            ColUpdHomepageRight().Width(zeroLen);
-            GridUpdHomepageRow().ColumnSpacing(0);
-            Grid::SetRow(BtnOpenHomepage(), 1);
-            Grid::SetColumn(BtnOpenHomepage(), 0);
-        }
-
-        ColAboutRight().Width(zeroLen);
-        Grid::SetRow(BtnStopAll(), 1);
-        Grid::SetColumn(BtnStopAll(), 0);
 
         if (ColGenDevRight() && PanelGenDevRight()) {
             ColGenDevRight().Width(zeroLen);
@@ -1122,6 +1107,12 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             if (inner) { inner.Padding({ 5, 6, 5, 8 }); inner.ColumnSpacing(4); }
         }
         for (auto const& lbl : { LblMacInputTabChars(), LblMacInputTabSubword(), LblMacInputTabCompat() }) {
+            if (lbl) { lbl.FontSize(11.0); lbl.MaxLines(3); }
+        }
+        for (auto const& inner : { InnerTabDiagLogs(), InnerTabDiagPerf(), InnerTabDiagEbdt() }) {
+            if (inner) { inner.Padding({ 5, 6, 5, 8 }); inner.ColumnSpacing(4); }
+        }
+        for (auto const& lbl : { LblDiagTabLogs(), LblDiagTabPerf(), LblDiagTabEbdt() }) {
             if (lbl) { lbl.FontSize(11.0); lbl.MaxLines(3); }
         }
 
@@ -1214,23 +1205,6 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
         Grid::SetRow(LblPreviewMeta(), 0);
         Grid::SetColumn(LblPreviewMeta(), 1);
 
-        ColUpdChannelRight().Width(autoLen);
-        GridUpdChannelRow().ColumnSpacing(16);
-        Grid::SetRow(ComboUpdateChannel(), 0);
-        Grid::SetColumn(ComboUpdateChannel(), 1);
-        ComboUpdateChannel().MinWidth((tier >= 3) ? 180.0 : 220.0);
-
-        if (ColUpdHomepageRight() && BtnOpenHomepage()) {
-            ColUpdHomepageRight().Width(autoLen);
-            GridUpdHomepageRow().ColumnSpacing(16);
-            Grid::SetRow(BtnOpenHomepage(), 0);
-            Grid::SetColumn(BtnOpenHomepage(), 1);
-        }
-
-        ColAboutRight().Width(autoLen);
-        Grid::SetRow(BtnStopAll(), 0);
-        Grid::SetColumn(BtnStopAll(), 1);
-
         if (ColGenDevRight() && PanelGenDevRight()) {
             ColGenDevRight().Width(starLen);
             GridGenDevDetails().ColumnSpacing(14);
@@ -1260,6 +1234,12 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             if (inner) { inner.Padding({ 10, 7, 10, 9 }); inner.ColumnSpacing(7); }
         }
         for (auto const& lbl : { LblMacInputTabChars(), LblMacInputTabSubword(), LblMacInputTabCompat() }) {
+            if (lbl) { lbl.FontSize(12.5); lbl.MaxLines(2); }
+        }
+        for (auto const& inner : { InnerTabDiagLogs(), InnerTabDiagPerf(), InnerTabDiagEbdt() }) {
+            if (inner) { inner.Padding({ 12, 7, 12, 9 }); inner.ColumnSpacing(7); }
+        }
+        for (auto const& lbl : { LblDiagTabLogs(), LblDiagTabPerf(), LblDiagTabEbdt() }) {
             if (lbl) { lbl.FontSize(12.5); lbl.MaxLines(2); }
         }
 
@@ -1384,30 +1364,33 @@ void MainWindow::ApplyResponsiveLayout(double contentWidth) {
             Grid::SetRow(CardMacSubwordJetBrains(), 1); Grid::SetColumn(CardMacSubwordJetBrains(), 0);
         }
     }
-    if (ColUpdBottomRight() && GridUpdBottomCards()) {
-        if (tier >= 3) {
-            ColUpdBottomRight().Width(starLen);
-            GridUpdBottomCards().ColumnSpacing(14);
-            Grid::SetRow(CardUpdChannel(),  0); Grid::SetColumn(CardUpdChannel(),  0);
-            Grid::SetRow(CardUpdHomepage(), 0); Grid::SetColumn(CardUpdHomepage(), 1);
-        } else {
-            ColUpdBottomRight().Width(zeroLen);
-            GridUpdBottomCards().ColumnSpacing(0);
-            Grid::SetRow(CardUpdChannel(),  0); Grid::SetColumn(CardUpdChannel(),  0);
-            Grid::SetRow(CardUpdHomepage(), 1); Grid::SetColumn(CardUpdHomepage(), 0);
-        }
-    }
     if (ColGenTopRight() && GridGenTopCards()) {
         if (tier >= 3) {
             ColGenTopRight().Width(starLen);
             GridGenTopCards().ColumnSpacing(14);
             Grid::SetRow(CardGenAppearance(), 0); Grid::SetColumn(CardGenAppearance(), 0);
-            Grid::SetRow(CardGenAbout(),      0); Grid::SetColumn(CardGenAbout(),      1);
+            Grid::SetRow(PanelGenUpdates(),   0); Grid::SetColumn(PanelGenUpdates(),   1);
         } else {
             ColGenTopRight().Width(zeroLen);
             GridGenTopCards().ColumnSpacing(0);
             Grid::SetRow(CardGenAppearance(), 0); Grid::SetColumn(CardGenAppearance(), 0);
-            Grid::SetRow(CardGenAbout(),      1); Grid::SetColumn(CardGenAbout(),      0);
+            Grid::SetRow(PanelGenUpdates(),   1); Grid::SetColumn(PanelGenUpdates(),   0);
+        }
+    }
+    if (ColUpdChannelRight() && GridUpdChannelRow() && ComboUpdateChannel()) {
+        // Stack channel ComboBox below description on compact windows OR when PanelGenUpdates sits in 2-col half-width (tier == 3)
+        if (tier == 0 || tier == 3) {
+            ColUpdChannelRight().Width(zeroLen);
+            GridUpdChannelRow().ColumnSpacing(0);
+            Grid::SetRow(ComboUpdateChannel(), 1);
+            Grid::SetColumn(ComboUpdateChannel(), 0);
+            ComboUpdateChannel().MinWidth(0.0);
+        } else {
+            ColUpdChannelRight().Width(autoLen);
+            GridUpdChannelRow().ColumnSpacing(16);
+            Grid::SetRow(ComboUpdateChannel(), 0);
+            Grid::SetColumn(ComboUpdateChannel(), 1);
+            ComboUpdateChannel().MinWidth(220.0);
         }
     }
     if (ColSysCardsRight() && GridSysOverlayCards()) {
@@ -1608,23 +1591,30 @@ void MainWindow::ShowAndNavigate(UiNavPage page) {
         }
     }
 
-    // Always kick off a non-blocking background update check when Settings opens;
-    // when a newer release exists, NavUpdateBadge + Updates tab notify automatically!
+    // Always kick off a non-blocking background update check whenever Settings opens;
+    // when a newer release exists, the General nav tab highlights automatically!
     // Avoid firing a duplicate concurrent GitHub API call when opening straight onto
-    // an uncached Updates page (SelectPage(Updates) will run StartUpdateCheck immediately).
+    // an uncached General page (SelectPage(General) will run StartUpdateCheck immediately).
     bool hasChannelCache = false;
     {
         std::lock_guard<std::mutex> lock(Backend().updateMutex);
         hasChannelCache = Backend().hasCachedUpdate &&
                           Backend().cachedUpdate.channel == Backend().generalSettings.updateChannel;
     }
-    const bool willRunPageCheck = (page == UiNavPage::Updates && m_updPhase == UpdateDialogPhase::Idle && !hasChannelCache);
-    if (!willRunPageCheck) {
+    const bool openingGeneralUncached =
+        ((page == UiNavPage::General || page == UiNavPage::Updates) &&
+         m_updPhase == UpdateDialogPhase::Idle && !hasChannelCache);
+    if (!GetLaunchConfig().standalonePreview && !openingGeneralUncached) {
         TriggerAsyncUpdateCheck(/*notifyBalloon=*/false, chChanged);
     }
 
     if (page == UiNavPage::Diagnostics) {
         m_diagActiveTab = 0;
+    } else if (page == UiNavPage::EbdtMirrors) {
+        m_diagActiveTab = 2;
+        page = UiNavPage::Diagnostics;
+    } else if (page == UiNavPage::Updates) {
+        page = UiNavPage::General;
     }
     SelectPage(page);
     RefreshFromBackend();
@@ -1730,7 +1720,6 @@ void MainWindow::InstallDropdownDismissGuards() {
     guardScrollViewer(ScrollFontSub());
     guardScrollViewer(ScrollMacInput());
     guardScrollViewer(ScrollSystem());
-    guardScrollViewer(PageUpdates());
     guardScrollViewer(PageGeneral());
 
     // 3. Dismiss open dropdowns whenever the Settings window moves, resizes, or loses activation
@@ -1752,6 +1741,13 @@ void MainWindow::InstallDropdownDismissGuards() {
 
 void MainWindow::SelectPage(UiNavPage page) {
     DismissAllOpenDropdowns();
+    // Normalize legacy standalone routes into their consolidated host pages
+    if (page == UiNavPage::EbdtMirrors) {
+        m_diagActiveTab = 2;
+        page = UiNavPage::Diagnostics;
+    } else if (page == UiNavPage::Updates) {
+        page = UiNavPage::General;
+    }
     m_currentPage = page;
     m_syncingUi = true;
     switch (page) {
@@ -1759,10 +1755,9 @@ void MainWindow::SelectPage(UiNavPage page) {
         case UiNavPage::FontSubstitution: NavView().SelectedItem(NavItemFontSub());   break;
         case UiNavPage::MacInput:         NavView().SelectedItem(NavItemMacInput());  break;
         case UiNavPage::SystemSettings:   NavView().SelectedItem(NavItemSystem());    break;
-        case UiNavPage::EbdtMirrors:      NavView().SelectedItem(NavItemEbdt());      break;
         case UiNavPage::Diagnostics:      NavView().SelectedItem(NavItemDiag());      break;
-        case UiNavPage::Updates:          NavView().SelectedItem(NavItemUpdates());   break;
         case UiNavPage::General:          NavView().SelectedItem(NavItemGeneral());   break;
+        default:                          NavView().SelectedItem(NavItemRendering()); break;
     }
     m_syncingUi = false;
 
@@ -1780,9 +1775,7 @@ void MainWindow::SelectPage(UiNavPage page) {
     PageFontSub().Visibility  (page == UiNavPage::FontSubstitution ? Visibility::Visible : Visibility::Collapsed);
     PageMacInput().Visibility (page == UiNavPage::MacInput         ? Visibility::Visible : Visibility::Collapsed);
     PageSystem().Visibility   (page == UiNavPage::SystemSettings   ? Visibility::Visible : Visibility::Collapsed);
-    PageEbdt().Visibility     (page == UiNavPage::EbdtMirrors      ? Visibility::Visible : Visibility::Collapsed);
     PageDiag().Visibility     (page == UiNavPage::Diagnostics      ? Visibility::Visible : Visibility::Collapsed);
-    PageUpdates().Visibility  (page == UiNavPage::Updates          ? Visibility::Visible : Visibility::Collapsed);
     PageGeneral().Visibility  (page == UiNavPage::General          ? Visibility::Visible : Visibility::Collapsed);
 
     if (page == UiNavPage::Rendering) {
@@ -1878,11 +1871,6 @@ void MainWindow::SelectPage(UiNavPage page) {
         SyncSystemIconsFromBackend(false);
         RefreshSystemIconPreviews();
         UpdateSystemIconsStatusLine();
-    } else if (page == UiNavPage::EbdtMirrors) {
-        if (!Backend().ebdtSummaryLoaded) {
-            RefreshEbdtMirrorStatus(true, false);
-        }
-        PopulateEbdtList();
     } else if (page == UiNavPage::Diagnostics) {
         if (m_diagActiveTab == 0) {
             AcknowledgeDiagAlert();
@@ -1891,21 +1879,33 @@ void MainWindow::SelectPage(UiNavPage page) {
         UpdateDiagTabChrome();
         if (PanelDiagLogsTab()) PanelDiagLogsTab().Visibility(m_diagActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
         if (ScrollDiagPerf())   ScrollDiagPerf().Visibility  (m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+        if (PanelDiagEbdtTab()) PanelDiagEbdtTab().Visibility(m_diagActiveTab == 2 ? Visibility::Visible : Visibility::Collapsed);
         PopulateDiagList();
         if (m_diagActiveTab == 0) {
             StopPerfMonitorTimer();
             ApplyDiagSplitLayout();
-        } else {
+        } else if (m_diagActiveTab == 1) {
             StartPerfMonitorIfVisible();
-        }
-    } else if (page == UiNavPage::Updates) {
-        SyncCachedUpdateFromBackend();
-        SyncUpdatePageUi();
-        if (m_updPhase == UpdateDialogPhase::Idle) {
-            StartUpdateCheck(/*isInitial=*/true);
+        } else {
+            StopPerfMonitorTimer();
+            if (!Backend().ebdtSummaryLoaded) {
+                RefreshEbdtMirrorStatus(true, false);
+            }
+            PopulateEbdtList();
         }
     } else if (page == UiNavPage::General) {
         RefreshTermsAndAbout();
+        SyncCachedUpdateFromBackend();
+        bool bgInFlight = false;
+        {
+            std::lock_guard<std::mutex> lock(Backend().updateMutex);
+            bgInFlight = Backend().updateCheckInFlight;
+        }
+        if (m_updPhase == UpdateDialogPhase::Idle && !bgInFlight && !GetLaunchConfig().standalonePreview) {
+            StartUpdateCheck(/*isInitial=*/true);
+        } else {
+            SyncUpdatePageUi();
+        }
     }
     ScheduleScrollDepthShadowUpdate();
 }
@@ -1919,10 +1919,8 @@ void MainWindow::OnNavSelectionChanged(NavigationView const&, NavigationViewSele
     else if (tag == L"fontsub")   SelectPage(UiNavPage::FontSubstitution);
     else if (tag == L"macinput")  SelectPage(UiNavPage::MacInput);
     else if (tag == L"system")    SelectPage(UiNavPage::SystemSettings);
-    else if (tag == L"ebdt")      SelectPage(UiNavPage::EbdtMirrors);
-    else if (tag == L"diag")    SelectPage(UiNavPage::Diagnostics);
-    else if (tag == L"updates") SelectPage(UiNavPage::Updates);
-    else if (tag == L"general") SelectPage(UiNavPage::General);
+    else if (tag == L"diag")      SelectPage(UiNavPage::Diagnostics);
+    else if (tag == L"general")   SelectPage(UiNavPage::General);
 }
 
 void MainWindow::ApplyTheme(bool isDark) {
@@ -2041,19 +2039,23 @@ void MainWindow::ApplyTheme(bool isDark) {
     if (m_currentPage == UiNavPage::SystemSettings) {
         RefreshSystemIconPreviews();
     }
-    if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
     if (m_currentPage == UiNavPage::Diagnostics) {
         UpdateDiagTabChrome();
         PopulateDiagList();
         if (m_diagActiveTab == 0) {
             ApplyDiagSplitLayout();
-        } else {
+        } else if (m_diagActiveTab == 1) {
             if (m_perfSpecsLoaded) ApplyPerfSpecsToUi();
             if (m_perfHasSnapshot) ApplyPerfSnapshotToUi();
+        } else {
+            PopulateEbdtList();
         }
     }
-    if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
-    if (m_currentPage == UiNavPage::General)     RefreshTermsAndAbout();
+    if (m_currentPage == UiNavPage::General) {
+        RefreshTermsAndAbout();
+        SyncUpdatePageUi();
+    }
+    UpdateNavPaneFooterAndBadges();
 }
 
 void MainWindow::ApplySystemThemeShellSurfaces(bool isDark) {
@@ -2232,7 +2234,6 @@ void MainWindow::InstallScrollDepthShadowWatchers() {
     hookSv(ScrollMacInput());
     hookSv(ScrollSystem());
     hookSv(ScrollDiagPerf());
-    hookSv(PageUpdates());
     hookSv(PageGeneral());
 }
 
@@ -2260,10 +2261,6 @@ void MainWindow::UpdateActivePageScrollDepthShadows() {
             if (m_diagActiveTab == 1) {
                 activeSv = ScrollDiagPerf();
             }
-            activeBottom = ViewportBottomScrollShadow();
-            break;
-        case UiNavPage::Updates:
-            activeSv     = PageUpdates();
             activeBottom = ViewportBottomScrollShadow();
             break;
         case UiNavPage::General:
@@ -2328,12 +2325,6 @@ void MainWindow::RefreshLocalization() {
     TitleBarAppName().Text(W2H(brandName));
     ToolTipService::SetToolTip(TitleBarBrandIcon(), box_value(W2H(brandName)));
     ToolTipService::SetToolTip(TitleBarAppName(),   box_value(W2H(brandName)));
-    if (LblTitleRebootPill()) LblTitleRebootPill().Text(W2H(i18n::Tr("gui.reboot.title_badge")));
-    if (BtnTitleRebootPill()) {
-        const std::wstring rTip = i18n::Tr("gui.reboot.badge_tip");
-        ToolTipService::SetToolTip(BtnTitleRebootPill(), box_value(W2H(rTip)));
-        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(BtnTitleRebootPill(), W2H(rTip));
-    }
 
     // Nav items
     NavItemRendering().Content(box_value(W2H(i18n::Tr("gui.nav.rendering"))));
@@ -2345,10 +2336,9 @@ void MainWindow::RefreshLocalization() {
     winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(
         NavItemMacInput(), W2H(i18n::Tr("gui.nav.macinput.tip")));
     NavItemSystem().Content   (box_value(W2H(i18n::Tr("gui.nav.system"))));
-    NavItemEbdt().Content     (box_value(W2H(i18n::Tr("gui.nav.ebdt"))));
     NavItemDiag().Content     (box_value(W2H(i18n::Tr("gui.nav.diag"))));
-    NavItemUpdates().Content  (box_value(W2H(i18n::Tr("gui.nav.updates"))));
-    NavItemGeneral().Content  (box_value(W2H(i18n::Tr("gui.nav.general"))));
+    if (LblNavGeneral())       LblNavGeneral().Text(W2H(i18n::Tr("gui.nav.general")));
+    if (LblNavGeneralUpdate()) LblNavGeneralUpdate().Text(W2H(i18n::Tr("gui.nav.updates")));
     UpdateNavPaneFooterAndBadges();
 
     // Page 1 labels (Rendering | Compatibility sub-tabs)
@@ -2826,9 +2816,13 @@ void MainWindow::RefreshLocalization() {
     ColEbdtVerify().Text    (W2H(i18n::Tr("gui.ebdt.col_verify")));
     LblEbdtDetailHdr().Text (W2H(i18n::Tr("gui.ebdt.detail_hdr")));
 
-    // Page 3 Diag labels (Connected Sub-Tabs: Logs | Performance)
+    // Page 3 Diag labels (Connected Sub-Tabs: Logs | Performance | EBDT Mirror Cache)
     if (LblDiagTabLogs()) LblDiagTabLogs().Text(W2H(i18n::Tr("gui.diag.tab.logs")));
     if (LblDiagTabPerf()) LblDiagTabPerf().Text(W2H(i18n::Tr("gui.diag.tab.perf")));
+    if (LblDiagTabEbdt()) LblDiagTabEbdt().Text(W2H(i18n::Tr("gui.nav.ebdt")));
+    if (BtnDiagTabLogs()) ToolTipService::SetToolTip(BtnDiagTabLogs(), box_value(W2H(i18n::Tr("gui.diag.tab.logs"))));
+    if (BtnDiagTabPerf()) ToolTipService::SetToolTip(BtnDiagTabPerf(), box_value(W2H(i18n::Tr("gui.diag.tab.perf"))));
+    if (BtnDiagTabEbdt()) ToolTipService::SetToolTip(BtnDiagTabEbdt(), box_value(W2H(i18n::Tr("gui.nav.ebdt"))));
     if (LblPerfBannerTitle()) LblPerfBannerTitle().Text(W2H(i18n::Tr("gui.perf.banner.title")));
     if (LblPerfBannerSub())   LblPerfBannerSub().Text  (W2H(i18n::Tr("gui.perf.banner.sub")));
     if (BtnPerfRefreshNow())  SetButtonLabel(BtnPerfRefreshNow(), i18n::Tr("gui.perf.btn.refresh"));
@@ -2888,23 +2882,18 @@ void MainWindow::RefreshLocalization() {
     }
     UpdateDiagPaneButtonsUi(m_diagCanSideBySide);
 
-    // Page 4 Updates labels
+    // Page 5 General (Updates + Appearance + Developer Info + User Terms) labels
     LblUpdChannelHdr().Text(W2H(i18n::Tr("gui.lbl.update_channel")));
     LblUpdChannelDesc().Text(W2H(i18n::Tr("gui.upd.channel_desc")));
-    if (LblUpdHomepageHdr())  LblUpdHomepageHdr().Text(W2H(i18n::Tr("gui.upd.homepage_hdr")));
-    if (LblUpdHomepageDesc()) LblUpdHomepageDesc().Text(W2H(i18n::Tr("gui.upd.homepage_desc")));
-    if (BtnOpenHomepage())    SetButtonLabel(BtnOpenHomepage(), i18n::Tr("gui.upd.btn_homepage"));
     SetButtonLabel(BtnUpgradeNow(),      i18n::Tr("gui.upd.btn_upgrade"));
     SetButtonLabel(BtnRecheckUpdates(),  i18n::Tr("gui.upd.btn_recheck"));
     SetButtonLabel(BtnOpenReleasePage(), i18n::Tr("gui.upd.btn_release"));
 
-    // Page 5 General & Terms labels
     LblGenAppearanceHdr().Text(W2H(i18n::Tr("gui.sec.appearance")));
     LblLang().Text            (W2H(i18n::Tr("gui.lbl.language")));
     LblTheme().Text           (W2H(i18n::Tr("gui.lbl.theme")));
     SetToggleHeader(ToggleApplyToTray(), i18n::Tr("gui.chk.apply_to_tray"));
     if (ToggleGenErrorNotifications()) SetToggleHeader(ToggleGenErrorNotifications(), i18n::Tr("gui.chk.error_notifications"));
-    SetButtonLabel(BtnStopAll(),   i18n::Tr("menu.stop_all"));
 
     if (LblGenDevTitle())      LblGenDevTitle().Text     (W2H(i18n::Tr("gui.gen.dev.title")));
     if (LblGenDevSubtitle())   LblGenDevSubtitle().Text  (W2H(i18n::Tr("gui.gen.dev.subtitle")));
@@ -2950,19 +2939,22 @@ void MainWindow::RefreshLocalization() {
         }
         UpdateMacInputSaveStatusLine();
     }
-    if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
     if (m_currentPage == UiNavPage::Diagnostics) {
         UpdateDiagTabChrome();
         PopulateDiagList();
         if (m_diagActiveTab == 0) {
             ApplyDiagSplitLayout();
-        } else {
+        } else if (m_diagActiveTab == 1) {
             if (m_perfSpecsLoaded) ApplyPerfSpecsToUi();
             if (m_perfHasSnapshot) ApplyPerfSnapshotToUi();
+        } else {
+            PopulateEbdtList();
         }
     }
-    if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
-    if (m_currentPage == UiNavPage::General)     RefreshTermsAndAbout();
+    if (m_currentPage == UiNavPage::General) {
+        RefreshTermsAndAbout();
+        SyncUpdatePageUi();
+    }
 }
 
 void MainWindow::RefreshFromBackend() {
@@ -2995,19 +2987,22 @@ void MainWindow::RefreshFromBackend() {
         RefreshSystemIconPreviews();
         UpdateSystemIconsStatusLine();
     }
-    if (m_currentPage == UiNavPage::EbdtMirrors) PopulateEbdtList();
     if (m_currentPage == UiNavPage::Diagnostics) {
         UpdateDiagTabChrome();
         PopulateDiagList();
         if (m_diagActiveTab == 0) {
             ApplyDiagSplitLayout();
-        } else {
+        } else if (m_diagActiveTab == 1) {
             if (m_perfSpecsLoaded) ApplyPerfSpecsToUi();
             if (m_perfHasSnapshot) ApplyPerfSnapshotToUi();
+        } else {
+            PopulateEbdtList();
         }
     }
-    if (m_currentPage == UiNavPage::Updates)     SyncUpdatePageUi();
-    if (m_currentPage == UiNavPage::General)     RefreshTermsAndAbout();
+    if (m_currentPage == UiNavPage::General) {
+        RefreshTermsAndAbout();
+        SyncUpdatePageUi();
+    }
 }
 
 void MainWindow::SyncControlsFromEditingConfig() {
@@ -3236,18 +3231,26 @@ void MainWindow::RefreshHeroAndBadges() {
             updTag = Backend().cachedUpdate.latestTag;
         }
     }
+    m_generalUpdateAvail = updAvail;
     if (updAvail) {
-        NavUpdateBadge().Value(1);
-        NavUpdateBadge().Visibility(Visibility::Visible);
         const std::wstring tipTag = !updTag.empty() ? updTag : (L"v" + updVer);
-        ToolTipService::SetToolTip(NavItemUpdates(), box_value(W2H(i18n::TrFmt("gui.nav.updates_tip_avail", tipTag.c_str()))));
+        const std::wstring tipTxt = i18n::TrFmt("gui.nav.updates_tip_avail", tipTag.c_str());
+        if (NavItemGeneral()) {
+            ToolTipService::SetToolTip(NavItemGeneral(), box_value(W2H(tipTxt)));
+            winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(
+                NavItemGeneral(), W2H(i18n::Tr("gui.nav.general") + L" — " + tipTxt));
+        }
         SetButtonLabel(BtnHeroUpdateShortcut(), i18n::TrFmt(updSwitch ? "gui.upd.btn_switch_short" : "gui.upd.btn_avail", updVer.c_str()));
         BtnHeroUpdateShortcut().Visibility(Visibility::Visible);
     } else {
-        NavUpdateBadge().Visibility(Visibility::Collapsed);
-        ToolTipService::SetToolTip(NavItemUpdates(), nullptr);
+        if (NavItemGeneral()) {
+            const std::wstring genName = i18n::Tr("gui.nav.general");
+            ToolTipService::SetToolTip(NavItemGeneral(), box_value(W2H(genName)));
+            winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(NavItemGeneral(), W2H(genName));
+        }
         BtnHeroUpdateShortcut().Visibility(Visibility::Collapsed);
     }
+    UpdateNavPaneFooterAndBadges();
 }
 
 void MainWindow::RefreshLivePreviewBitmap(bool forceRedraw) {
@@ -4128,19 +4131,26 @@ void MainWindow::OnDiagDetailExpandClick(IInspectable const&, RoutedEventArgs co
 }
 
 // ============================================================================
-// PAGE 3B: Diagnostics Connected Sub-Tabs (Logs | Performance Monitor)
+// PAGE 3B: Diagnostics Connected Sub-Tabs (Logs | Performance | EBDT Mirror Cache)
 // ============================================================================
 void MainWindow::SelectDiagSubTab(int tabIdx) {
-    m_diagActiveTab = (tabIdx == 1) ? 1 : 0;
+    m_diagActiveTab = (tabIdx == 1) ? 1 : (tabIdx == 2 ? 2 : 0);
     if (PanelDiagLogsTab()) PanelDiagLogsTab().Visibility(m_diagActiveTab == 0 ? Visibility::Visible : Visibility::Collapsed);
     if (ScrollDiagPerf())   ScrollDiagPerf().Visibility  (m_diagActiveTab == 1 ? Visibility::Visible : Visibility::Collapsed);
+    if (PanelDiagEbdtTab()) PanelDiagEbdtTab().Visibility(m_diagActiveTab == 2 ? Visibility::Visible : Visibility::Collapsed);
     UpdateDiagTabChrome();
     if (m_diagActiveTab == 0) {
         AcknowledgeDiagAlert();
         StopPerfMonitorTimer();
         ApplyDiagSplitLayout();
-    } else {
+    } else if (m_diagActiveTab == 1) {
         StartPerfMonitorIfVisible();
+    } else {
+        StopPerfMonitorTimer();
+        if (!Backend().ebdtSummaryLoaded) {
+            RefreshEbdtMirrorStatus(true, false);
+        }
+        PopulateEbdtList();
     }
     ScheduleScrollDepthShadowUpdate();
 }
@@ -4149,6 +4159,7 @@ void MainWindow::UpdateDiagTabChrome() {
     const bool dark = Backend().uiDarkMode;
     const ToneBrushes blueTb    = GetToneBrushes(L"Blue", dark);
     const ToneBrushes emeraldTb = GetToneBrushes(L"Emerald", dark);
+    const ToneBrushes amberTb   = GetToneBrushes(L"Amber", dark);
     const ToneBrushes redTb     = GetToneBrushes(L"Red", dark);
     const SolidColorBrush pageBg        = dark ? MakeBrush(38, 40, 46)     : MakeBrush(251, 251, 253);
     const SolidColorBrush pageBorder    = dark ? MakeBrush(58, 62, 71)     : MakeBrush(226, 232, 240);
@@ -4212,20 +4223,24 @@ void MainWindow::UpdateDiagTabChrome() {
 
     styleTab(TabDiagLogs(), AccentTabDiagLogs(), IconTabDiagLogs(), LblDiagTabLogs(), 0, blueTb);
     styleTab(TabDiagPerf(), AccentTabDiagPerf(), IconTabDiagPerf(), LblDiagTabPerf(), 1, emeraldTb);
+    styleTab(TabDiagEbdt(), AccentTabDiagEbdt(), IconTabDiagEbdt(), LblDiagTabEbdt(), 2, amberTb);
 
     if (SepDiagTab01()) {
         SepDiagTab01().Background(sepBrush);
-        SepDiagTab01().Opacity(0.0);
+        const bool show01 = (m_diagActiveTab != 0 && m_diagActiveTab != 1 &&
+                             m_diagHoveredTab != 0 && m_diagHoveredTab != 1);
+        SepDiagTab01().Opacity(show01 ? 1.0 : 0.0);
+    }
+    if (SepDiagTab12()) {
+        SepDiagTab12().Background(sepBrush);
+        const bool show12 = (m_diagActiveTab != 1 && m_diagActiveTab != 2 &&
+                             m_diagHoveredTab != 1 && m_diagHoveredTab != 2);
+        SepDiagTab12().Opacity(show12 ? 1.0 : 0.0);
     }
     if (BadgeDiagLogCount() && LblDiagLogCount()) {
         BadgeDiagLogCount().Background(redTb.bg);
         BadgeDiagLogCount().BorderBrush(redTb.border);
         LblDiagLogCount().Foreground(redTb.title);
-    }
-    if (BadgeDiagPerfCount() && LblDiagPerfCount()) {
-        BadgeDiagPerfCount().Background(emeraldTb.bg);
-        BadgeDiagPerfCount().BorderBrush(emeraldTb.border);
-        LblDiagPerfCount().Foreground(emeraldTb.title);
     }
 }
 
@@ -4235,6 +4250,10 @@ void MainWindow::OnDiagTabLogsClick(IInspectable const&, RoutedEventArgs const&)
 
 void MainWindow::OnDiagTabPerfClick(IInspectable const&, RoutedEventArgs const&) {
     if (m_diagActiveTab != 1) SelectDiagSubTab(1);
+}
+
+void MainWindow::OnDiagTabEbdtClick(IInspectable const&, RoutedEventArgs const&) {
+    if (m_diagActiveTab != 2) SelectDiagSubTab(2);
 }
 
 void MainWindow::OnDiagTabBorderTapped(IInspectable const& sender, TappedRoutedEventArgs const& e) {
@@ -4461,17 +4480,6 @@ void MainWindow::ApplyPerfSnapshotToUi() {
     if (!m_perfHasSnapshot) return;
     const auto& s = m_perfSnapshot;
     const bool dark = Backend().uiDarkMode;
-
-    // Tab process count badge
-    const size_t totalProcs = s.processes.size();
-    if (BadgeDiagPerfCount() && LblDiagPerfCount()) {
-        if (totalProcs > 0) {
-            LblDiagPerfCount().Text(W2H(std::to_wstring(totalProcs)));
-            BadgeDiagPerfCount().Visibility(Visibility::Visible);
-        } else {
-            BadgeDiagPerfCount().Visibility(Visibility::Collapsed);
-        }
-    }
 
     // Memory KPI
     {
@@ -5198,38 +5206,10 @@ void MainWindow::OnOpenReleasePageClick(IInspectable const&, RoutedEventArgs con
     }
 }
 
-void MainWindow::OnOpenHomepageClick(IInspectable const&, RoutedEventArgs const&) {
-    ShellExecuteW(nullptr, L"open", L"https://sky923.github.io/saeot/", nullptr, nullptr, SW_SHOWNORMAL);
-}
-
 // ============================================================================
-// PAGE 5: General, Appearance & User Terms
+// PAGE 5: General (Appearance, Updates, Developer Info & User Terms)
 // ============================================================================
 void MainWindow::RefreshTermsAndAbout() {
-    const std::wstring verStr = kAppIsBetaBuild
-        ? i18n::TrFmt("gui.banner.version_beta", kAppVersionW)
-        : i18n::TrFmt("gui.banner.version", kAppVersionW);
-    LblGenAboutTitle().Text(W2H(std::wstring(L"새옷 (saeot) ") + verStr + L" (" + GetUpdaterArchTagW() + L")"));
-
-    DWORD svcPid = (Backend().shared.IsValid() && Backend().shared.Get()->servicePid > 0)
-        ? static_cast<DWORD>(Backend().shared.Get()->servicePid) : 0;
-    const SaeotInstallStatus instSt = QuerySaeotInstallStatus(svcPid);
-    std::wstring aboutDetail = std::wstring(i18n::PickActive5(
-        L"긴급 복구 단축키: Ctrl + Alt + Shift + F12\n실행 경로: ",
-        L"Emergency Revert Hotkey: Ctrl + Alt + Shift + F12\nExecutable Path: ",
-        L"緊急復元ショートカット: Ctrl + Alt + Shift + F12\n実行パス: ",
-        L"紧急恢复快捷键: Ctrl + Alt + Shift + F12\n可执行路径: ",
-        L"緊急還原快速鍵: Ctrl + Alt + Shift + F12\n執行路徑: ")) + instSt.currentExecDir;
-    if (instSt.hasOfficialInstallRecord) {
-        aboutDetail += std::wstring(i18n::PickActive5(
-            L"\n공식 설치 경로: ",
-            L"\nOfficial Install Path: ",
-            L"\n公式インストール先: ",
-            L"\n官方安装路径: ",
-            L"\n官方安裝路徑: ")) + instSt.registeredInstallDir;
-    }
-    LblGenAboutDetail().Text(W2H(aboutDetail));
-
     if (LblGenDevBuildVal()) {
         const std::wstring chLabel = kAppIsBetaBuild ? L"Beta" : L"Release";
         std::wstring buildLine = std::wstring(L"v") + kAppVersionW + L" · " + chLabel +
@@ -5281,8 +5261,8 @@ void MainWindow::OnGenErrorNotificationsToggled(IInspectable const&, RoutedEvent
     ActionChangeErrorNotifications(enabled);
 }
 
-void MainWindow::OnStopAllClick(IInspectable const&, RoutedEventArgs const&) {
-    ActionStopAllAndExit();
+void MainWindow::OnGenOpenAuthorClick(IInspectable const&, RoutedEventArgs const&) {
+    ShellExecuteW(nullptr, L"open", L"https://github.com/sky923", nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 void MainWindow::OnGenOpenGithubClick(IInspectable const&, RoutedEventArgs const&) {
@@ -7286,22 +7266,7 @@ void MainWindow::UpdateFontSubRebootBanner() {
 
     const ToneBrushes amberTb = GetToneBrushes(L"Amber", Backend().uiDarkMode);
 
-    // 1. Titlebar Reboot Required pill (clickable -> jumps straight to Font Substitution tab)
-    if (BtnTitleRebootPill() && BorderTitleRebootPill()) {
-        BorderTitleRebootPill().Background(amberTb.bg);
-        BorderTitleRebootPill().BorderBrush(amberTb.border);
-        if (IconTitleRebootPill()) IconTitleRebootPill().Foreground(amberTb.dot);
-        if (LblTitleRebootPill()) {
-            LblTitleRebootPill().Foreground(amberTb.title);
-            LblTitleRebootPill().Text(W2H(i18n::Tr("gui.reboot.title_badge")));
-        }
-        const std::wstring tip = i18n::Tr("gui.reboot.badge_tip");
-        ToolTipService::SetToolTip(BtnTitleRebootPill(), box_value(W2H(tip)));
-        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(BtnTitleRebootPill(), W2H(tip));
-        BtnTitleRebootPill().Visibility(pending ? Visibility::Visible : Visibility::Collapsed);
-    }
-
-    // 2. Left Navigation "Font Replacement" tab pill + compact InfoBadge + tooltip
+    // Left Navigation "Font Replacement" tab pill + compact InfoBadge + tooltip
     if (BadgeNavFontSubReboot()) {
         BadgeNavFontSubReboot().Background(amberTb.bg);
         BadgeNavFontSubReboot().BorderBrush(amberTb.border);

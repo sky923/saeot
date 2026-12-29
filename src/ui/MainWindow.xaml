@@ -36,7 +36,6 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <Image x:Name="TitleBarBrandIcon" Grid.Column="0" Width="24" Height="24"
@@ -80,21 +79,6 @@
                                       IsActive="False" Visibility="Collapsed" />
                     </Grid>
                 </Button>
-                <!-- Clickable System Reboot Required Pill (shown when legacy Windows UI font changes require reboot) -->
-                <Button x:Name="BtnTitleRebootPill" Grid.Column="4" TabIndex="98"
-                        Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
-                        VerticalAlignment="Center" Visibility="Collapsed"
-                        Click="OnTitleRebootPillClick"
-                        SizeChanged="OnTitleBarInteractiveSizeChanged">
-                    <Border x:Name="BorderTitleRebootPill" CornerRadius="11" Padding="8,2" BorderThickness="1"
-                            VerticalAlignment="Center">
-                        <StackPanel x:Name="StackTitleRebootPill" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <FontIcon x:Name="IconTitleRebootPill" Glyph="&#xE7BA;" FontSize="11" VerticalAlignment="Center" />
-                            <TextBlock x:Name="LblTitleRebootPill" FontSize="11" FontWeight="SemiBold"
-                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                    </Border>
-                </Button>
             </Grid>
         </Grid>
 
@@ -130,7 +114,7 @@
                             <TextBlock x:Name="LblNavFontSub" Text="폰트 교체" VerticalAlignment="Center" />
                             <Border x:Name="BadgeNavFontSubReboot" CornerRadius="4" Padding="5,1"
                                     BorderThickness="1" VerticalAlignment="Center" Visibility="Collapsed">
-                                <TextBlock x:Name="LblNavFontSubReboot" Text="리부트 필요" FontSize="10" FontWeight="SemiBold" />
+                                <TextBlock x:Name="LblNavFontSubReboot" Text="재시작 권장" FontSize="10" FontWeight="SemiBold" />
                             </Border>
                         </StackPanel>
                     </NavigationViewItem.Content>
@@ -158,12 +142,7 @@
                         <FontIcon Glyph="&#xE8A9;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavItemEbdt" Tag="ebdt" Content="EBDT 미러 캐시">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE74C;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="NavItemDiag" Tag="diag" Content="진단 · 오류 로그">
+                <NavigationViewItem x:Name="NavItemDiag" Tag="diag" Content="진단 · 로그">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE9D9;" />
                     </NavigationViewItem.Icon>
@@ -173,23 +152,27 @@
                                    Visibility="Collapsed" />
                     </NavigationViewItem.InfoBadge>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavItemUpdates" Tag="updates" Content="업데이트">
+            </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="NavItemGeneral" Tag="general">
                     <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE895;" />
+                        <FontIcon Glyph="&#xE713;" />
                     </NavigationViewItem.Icon>
+                    <NavigationViewItem.Content>
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock x:Name="LblNavGeneral" Text="일반" VerticalAlignment="Center" />
+                            <Border x:Name="BadgeNavGeneralUpdate" CornerRadius="4" Padding="5,1"
+                                    BorderThickness="1" VerticalAlignment="Center" Visibility="Collapsed">
+                                <TextBlock x:Name="LblNavGeneralUpdate" Text="업데이트" FontSize="10" FontWeight="SemiBold" />
+                            </Border>
+                        </StackPanel>
+                    </NavigationViewItem.Content>
                     <NavigationViewItem.InfoBadge>
-                        <InfoBadge x:Name="NavUpdateBadge"
+                        <InfoBadge x:Name="NavGeneralUpdateBadge"
                                    Style="{StaticResource AttentionValueInfoBadgeStyle}"
                                    Value="1"
                                    Visibility="Collapsed" />
                     </NavigationViewItem.InfoBadge>
-                </NavigationViewItem>
-            </NavigationView.MenuItems>
-            <NavigationView.FooterMenuItems>
-                <NavigationViewItem x:Name="NavItemGeneral" Tag="general" Content="일반 · 약관">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE713;" />
-                    </NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="NavItemVersionFooter" Tag="version_footer"
                                     SelectsOnInvoked="False" IsTabStop="False"
@@ -2868,82 +2851,7 @@
                 </Grid>
 
                 <!-- ================================================================ -->
-                <!-- PAGE 2: Per-Font EBDT Mirror Cache Inspector                     -->
-                <!-- ================================================================ -->
-                <Grid x:Name="PageEbdt" Visibility="Collapsed" Padding="24,16,24,20" RowSpacing="12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <Border x:Name="EbdtBannerCard" Grid.Row="0" CornerRadius="10" Padding="16,12" BorderThickness="1"
-                            Background="{ThemeResource SaeotBrandSoftBg}"
-                            BorderBrush="{ThemeResource SaeotBrandSoftBorder}">
-                        <StackPanel Spacing="4">
-                            <TextBlock x:Name="LblEbdtBannerTitle" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"
-                                       Foreground="{ThemeResource SaeotBrandTitle}" />
-                            <TextBlock x:Name="LblEbdtBannerMeta" FontSize="12" TextWrapping="Wrap"
-                                       Foreground="{ThemeResource SaeotMutedText}" />
-                            <TextBlock x:Name="LblEbdtBannerSubnote" FontSize="11.5" TextWrapping="Wrap"
-                                       Foreground="{ThemeResource SaeotMutedText}" />
-                        </StackPanel>
-                    </Border>
-
-                    <local:WrapPanel Grid.Row="1" HorizontalSpacing="8" VerticalSpacing="8">
-                        <Button x:Name="BtnEbdtRebuild" Padding="14,7" Style="{StaticResource AccentButtonStyle}"
-                                Click="OnEbdtRebuildClick" />
-                        <ProgressRing x:Name="EbdtBusyRing" Width="20" Height="20" VerticalAlignment="Center"
-                                      IsActive="False" Visibility="Collapsed" />
-                        <Button x:Name="BtnEbdtOpenDir" Padding="14,7" Click="OnEbdtOpenDirClick" />
-                    </local:WrapPanel>
-
-                    <Border Grid.Row="2" Style="{StaticResource SaeotCardStyle}" Padding="0" MinHeight="120">
-                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                            <Grid MinWidth="660">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                </Grid.RowDefinitions>
-                                <Border Grid.Row="0" Padding="12,8" BorderThickness="0,0,0,1"
-                                        BorderBrush="{ThemeResource SaeotCardBorder}"
-                                        Background="{ThemeResource SaeotSubtleSurface}" CornerRadius="10,10,0,0">
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="92" />
-                                            <ColumnDefinition Width="150" />
-                                            <ColumnDefinition Width="56" />
-                                            <ColumnDefinition Width="106" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="140" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="ColEbdtStatus" Grid.Column="0" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="ColEbdtFont" Grid.Column="1" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="ColEbdtFaces" Grid.Column="2" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="ColEbdtTables" Grid.Column="3" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="ColEbdtMirror" Grid.Column="4" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock x:Name="ColEbdtVerify" Grid.Column="5" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                    </Grid>
-                                </Border>
-                                <ListView x:Name="ListEbdt" Grid.Row="1" SelectionMode="Single"
-                                          SelectionChanged="OnEbdtSelectionChanged" />
-                            </Grid>
-                        </ScrollViewer>
-                    </Border>
-
-                    <Border Grid.Row="3" Style="{StaticResource SaeotCardStyle}" Padding="14,10">
-                        <StackPanel Spacing="6">
-                            <TextBlock x:Name="LblEbdtDetailHdr" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
-                            <TextBox x:Name="TxtEbdtDetail" IsReadOnly="True" AcceptsReturn="True"
-                                     TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" MinHeight="52" MaxHeight="110"
-                                     ScrollViewer.VerticalScrollBarVisibility="Auto" />
-                        </StackPanel>
-                    </Border>
-                </Grid>
-
-                <!-- ================================================================ -->
-                <!-- PAGE 3: Diagnostics (Connected Sub-Tabs: Logs | Performance)     -->
+                <!-- PAGE 3: Diagnostics (Connected Sub-Tabs: Logs | Performance | EBDT) -->
                 <!-- ================================================================ -->
                 <Grid x:Name="PageDiag" Visibility="Collapsed" Padding="24,16,24,18" RowSpacing="0">
                     <Grid.RowDefinitions>
@@ -2951,7 +2859,7 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <!-- Row 0: Chrome-Style Recessed Two-Tab Strip (Logs | Performance) -->
+                    <!-- Row 0: Chrome-Style Recessed Three-Tab Strip (Logs | Performance | EBDT Mirror Cache) -->
                     <Border x:Name="DiagTabStripBg" Grid.Row="0"
                             CornerRadius="10,10,0,0" Padding="0"
                             BorderThickness="1,1,1,0"
@@ -2964,6 +2872,8 @@
                             <Grid x:Name="GridDiagChromeTabs" Margin="8,8,8,0" ColumnSpacing="0"
                                   Canvas.ZIndex="2">
                                 <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
@@ -3008,7 +2918,7 @@
                                     </Grid>
                                 </Border>
 
-                                <!-- Subtle Divider -->
+                                <!-- Subtle Divider 0-1 -->
                                 <Border x:Name="SepDiagTab01" Grid.Column="1" Width="1" Height="18"
                                         VerticalAlignment="Center" Margin="2,2,2,2"
                                         Background="{ThemeResource SaeotCardBorder}" />
@@ -3030,7 +2940,6 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <FontIcon x:Name="IconTabDiagPerf" Grid.Column="0" Glyph="&#xE9D9;" FontSize="13"
                                                       VerticalAlignment="Center" />
@@ -3042,12 +2951,43 @@
                                                            TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
                                                            VerticalAlignment="Center" />
                                             </Button>
-                                            <Border x:Name="BadgeDiagPerfCount" Grid.Column="2"
-                                                    CornerRadius="9" Padding="6,1" BorderThickness="1"
-                                                    VerticalAlignment="Center" Visibility="Collapsed">
-                                                <TextBlock x:Name="LblDiagPerfCount" FontSize="10.5"
-                                                           FontWeight="SemiBold" VerticalAlignment="Center" />
-                                            </Border>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Subtle Divider 1-2 -->
+                                <Border x:Name="SepDiagTab12" Grid.Column="3" Width="1" Height="18"
+                                        VerticalAlignment="Center" Margin="2,2,2,2"
+                                        Background="{ThemeResource SaeotCardBorder}" />
+
+                                <!-- Sub-Tab 2: EBDT Mirror Cache -->
+                                <Border x:Name="TabDiagEbdt" Grid.Column="4" Tag="2"
+                                        CornerRadius="9,9,0,0" BorderThickness="1,1,1,0" Padding="0"
+                                        Tapped="OnDiagTabBorderTapped"
+                                        PointerEntered="OnDiagTabPointerEntered"
+                                        PointerExited="OnDiagTabPointerExited">
+                                    <Grid RowSpacing="0">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="3" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
+                                        <Border x:Name="AccentTabDiagEbdt" Grid.Row="0" Height="3"
+                                                CornerRadius="2" Margin="10,0,10,0" VerticalAlignment="Top" />
+                                        <Grid x:Name="InnerTabDiagEbdt" Grid.Row="1" Padding="12,7,12,9" ColumnSpacing="7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon x:Name="IconTabDiagEbdt" Grid.Column="0" Glyph="&#xE74C;" FontSize="13"
+                                                      VerticalAlignment="Center" />
+                                            <Button x:Name="BtnDiagTabEbdt" Grid.Column="1"
+                                                    Style="{StaticResource SaeotChromeTabTitleButtonStyle}"
+                                                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                    Click="OnDiagTabEbdtClick">
+                                                <TextBlock x:Name="LblDiagTabEbdt" Text="EBDT 미러 캐시" FontSize="12.5"
+                                                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
+                                                           VerticalAlignment="Center" />
+                                            </Button>
                                         </Grid>
                                     </Grid>
                                 </Border>
@@ -3552,133 +3492,93 @@
                                     </Border>
                                 </StackPanel>
                             </ScrollViewer>
+
+                            <!-- ============================================================ -->
+                            <!-- SUB-TAB 2: Per-Font EBDT Mirror Cache Inspector              -->
+                            <!-- ============================================================ -->
+                            <Grid x:Name="PanelDiagEbdtTab" RowSpacing="12" Visibility="Collapsed">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <Border x:Name="EbdtBannerCard" Grid.Row="0" CornerRadius="10" Padding="16,12" BorderThickness="1"
+                                        Background="{ThemeResource SaeotBrandSoftBg}"
+                                        BorderBrush="{ThemeResource SaeotBrandSoftBorder}">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock x:Name="LblEbdtBannerTitle" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotBrandTitle}" />
+                                        <TextBlock x:Name="LblEbdtBannerMeta" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                        <TextBlock x:Name="LblEbdtBannerSubnote" FontSize="11.5" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <local:WrapPanel Grid.Row="1" HorizontalSpacing="8" VerticalSpacing="8">
+                                    <Button x:Name="BtnEbdtRebuild" Padding="14,7" Style="{StaticResource AccentButtonStyle}"
+                                            Click="OnEbdtRebuildClick" />
+                                    <ProgressRing x:Name="EbdtBusyRing" Width="20" Height="20" VerticalAlignment="Center"
+                                                  IsActive="False" Visibility="Collapsed" />
+                                    <Button x:Name="BtnEbdtOpenDir" Padding="14,7" Click="OnEbdtOpenDirClick" />
+                                </local:WrapPanel>
+
+                                <Border Grid.Row="2" Style="{StaticResource SaeotCardStyle}" Padding="0" MinHeight="120">
+                                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                        <Grid MinWidth="660">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="*" />
+                                            </Grid.RowDefinitions>
+                                            <Border Grid.Row="0" Padding="12,8" BorderThickness="0,0,0,1"
+                                                    BorderBrush="{ThemeResource SaeotCardBorder}"
+                                                    Background="{ThemeResource SaeotSubtleSurface}" CornerRadius="10,10,0,0">
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="92" />
+                                                        <ColumnDefinition Width="150" />
+                                                        <ColumnDefinition Width="56" />
+                                                        <ColumnDefinition Width="106" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="140" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="ColEbdtStatus" Grid.Column="0" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock x:Name="ColEbdtFont" Grid.Column="1" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock x:Name="ColEbdtFaces" Grid.Column="2" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock x:Name="ColEbdtTables" Grid.Column="3" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock x:Name="ColEbdtMirror" Grid.Column="4" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock x:Name="ColEbdtVerify" Grid.Column="5" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                </Grid>
+                                            </Border>
+                                            <ListView x:Name="ListEbdt" Grid.Row="1" SelectionMode="Single"
+                                                      SelectionChanged="OnEbdtSelectionChanged" />
+                                        </Grid>
+                                    </ScrollViewer>
+                                </Border>
+
+                                <Border Grid.Row="3" Style="{StaticResource SaeotCardStyle}" Padding="14,10">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock x:Name="LblEbdtDetailHdr" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBox x:Name="TxtEbdtDetail" IsReadOnly="True" AcceptsReturn="True"
+                                                 TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" MinHeight="52" MaxHeight="110"
+                                                 ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
                         </Grid>
                     </Border>
                 </Grid>
 
                 <!-- ================================================================ -->
-                <!-- PAGE 4: Update Check, Channel & One-Click Upgrade                -->
-                <!-- ================================================================ -->
-                <ScrollViewer x:Name="PageUpdates" Visibility="Collapsed"
-                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <Grid x:Name="UpdatesContainer" Padding="24,16,24,24">
-                        <StackPanel Spacing="14" HorizontalAlignment="Stretch">
-                            <!-- Update Status Hero Card + Progress + Action Bar -->
-                            <Border x:Name="UpdateHeroCard" CornerRadius="10" Padding="18,16" BorderThickness="1"
-                                    Background="{ThemeResource SaeotInfoSoftBg}"
-                                    BorderBrush="{ThemeResource SaeotInfoSoftBorder}">
-                                <StackPanel Spacing="12">
-                                    <Grid ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border x:Name="UpdHeroIconBadge" Grid.Column="0" Width="36" Height="36"
-                                                CornerRadius="8" VerticalAlignment="Top"
-                                                Background="{ThemeResource SaeotCardBackground}"
-                                                BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1">
-                                            <FontIcon x:Name="UpdHeroIcon" Glyph="&#xE895;" FontSize="16"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        </Border>
-                                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                                            <TextBlock x:Name="LblUpdHeroTitle" FontSize="16" FontWeight="SemiBold"
-                                                       TextWrapping="Wrap" Foreground="{ThemeResource SaeotInfoTitle}" />
-                                            <TextBlock x:Name="LblUpdHeroSub" FontSize="12.5" TextWrapping="Wrap"
-                                                       Foreground="{ThemeResource SaeotMutedText}" />
-                                        </StackPanel>
-                                    </Grid>
-
-                                    <TextBlock x:Name="LblUpdDetail" FontSize="12" TextWrapping="Wrap"
-                                               Visibility="Collapsed" Foreground="{ThemeResource SaeotMutedText}" />
-                                    <ProgressBar x:Name="UpdProgressBar" Minimum="0" Maximum="100" Value="0"
-                                                 Height="8" Visibility="Collapsed" />
-
-                                    <local:WrapPanel x:Name="UpdActionWrap" HorizontalSpacing="8" VerticalSpacing="8">
-                                        <!-- Collapsed & disabled unless EvaluateUpdateDialogPolicy().showUpgradeBtn == true -->
-                                        <Button x:Name="BtnUpgradeNow" Padding="14,7" Visibility="Collapsed" IsEnabled="False"
-                                                Style="{StaticResource AccentButtonStyle}"
-                                                Click="OnUpgradeNowClick" />
-                                        <Button x:Name="BtnRecheckUpdates" Padding="14,7" Click="OnRecheckUpdatesClick" />
-                                        <Button x:Name="BtnOpenReleasePage" Padding="14,7" IsEnabled="False" Click="OnOpenReleasePageClick" />
-                                    </local:WrapPanel>
-                                </StackPanel>
-                            </Border>
-
-                            <!-- Adaptive 1-col -> 2-col Update Channel & Official Homepage Cards -->
-                            <Grid x:Name="GridUpdBottomCards" ColumnSpacing="14" RowSpacing="14">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition x:Name="ColUpdBottomRight" Width="0" />
-                                </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-
-                                <!-- Update Channel Card (Windows 11 Settings adaptive 2-col -> 1-col row) -->
-                                <Border x:Name="CardUpdChannel" Grid.Row="0" Grid.Column="0" Style="{StaticResource SaeotCardStyle}">
-                                    <Grid x:Name="GridUpdChannelRow" ColumnSpacing="16" RowSpacing="10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition x:Name="ColUpdChannelRight" Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
-                                        <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4" VerticalAlignment="Center">
-                                            <TextBlock x:Name="LblUpdChannelHdr" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            <TextBlock x:Name="LblUpdChannelDesc" FontSize="12" TextWrapping="Wrap"
-                                                       Foreground="{ThemeResource SaeotMutedText}" />
-                                        </StackPanel>
-                                        <ComboBox x:Name="ComboUpdateChannel" Grid.Row="0" Grid.Column="1"
-                                                  MinWidth="220" VerticalAlignment="Center" HorizontalAlignment="Stretch"
-                                                  SelectionChanged="OnUpdateChannelChanged" />
-                                    </Grid>
-                                </Border>
-
-                                <!-- Official Homepage (GitHub Pages .io site) Card -->
-                                <Border x:Name="CardUpdHomepage" Grid.Row="1" Grid.Column="0" Style="{StaticResource SaeotCardStyle}">
-                                    <Grid x:Name="GridUpdHomepageRow" ColumnSpacing="16" RowSpacing="10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition x:Name="ColUpdHomepageRight" Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
-                                        <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4" VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                                <FontIcon Glyph="&#xE774;" FontSize="14" VerticalAlignment="Center"
-                                                          Foreground="{ThemeResource SaeotBrandBrush}" />
-                                                <TextBlock x:Name="LblUpdHomepageHdr" FontSize="14" FontWeight="SemiBold"
-                                                           TextWrapping="Wrap" VerticalAlignment="Center" />
-                                            </StackPanel>
-                                            <TextBlock x:Name="LblUpdHomepageDesc" FontSize="12" TextWrapping="Wrap"
-                                                       Foreground="{ThemeResource SaeotMutedText}" />
-                                            <TextBlock x:Name="LblUpdHomepageUrl" Text="https://sky923.github.io/saeot/"
-                                                       FontSize="11.5" FontFamily="Consolas" TextWrapping="Wrap"
-                                                       Foreground="{ThemeResource SaeotBrandTitle}" />
-                                        </StackPanel>
-                                        <Button x:Name="BtnOpenHomepage" Grid.Row="0" Grid.Column="1"
-                                                Padding="14,7" VerticalAlignment="Center" HorizontalAlignment="Left"
-                                                Click="OnOpenHomepageClick" />
-                                    </Grid>
-                                </Border>
-                            </Grid>
-                        </StackPanel>
-                    </Grid>
-                </ScrollViewer>
-
-                <!-- ================================================================ -->
-                <!-- PAGE 5: General, Appearance, System Info & User Terms            -->
+                <!-- PAGE 5: General (Appearance, Updates, Developer Info & Terms)    -->
                 <!-- ================================================================ -->
                 <ScrollViewer x:Name="PageGeneral" Visibility="Collapsed"
                               VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <Grid x:Name="GeneralContainer" Padding="24,16,24,24">
                         <StackPanel Spacing="14" HorizontalAlignment="Stretch">
-                        <!-- Adaptive 1-col -> 2-col Appearance + System Info cards on wide screens -->
+                        <!-- Adaptive 1-col -> 2-col Appearance + Updates cards on wide screens -->
                         <Grid x:Name="GridGenTopCards" ColumnSpacing="14" RowSpacing="14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -3725,27 +3625,71 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- System & Shutdown Card -->
-                        <Border x:Name="CardGenAbout" Grid.Row="1" Grid.Column="0" Style="{StaticResource SaeotCardStyle}">
-                            <Grid x:Name="GridGenAbout" ColumnSpacing="16" RowSpacing="10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition x:Name="ColAboutRight" Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
-                                    <TextBlock x:Name="LblGenAboutTitle" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock x:Name="LblGenAboutDetail" FontSize="12" TextWrapping="Wrap"
-                                               Foreground="{ThemeResource SaeotMutedText}" />
+                        <!-- Update Check, Channel & One-Click Upgrade (replaces removed Stop-All card) -->
+                        <StackPanel x:Name="PanelGenUpdates" Grid.Row="1" Grid.Column="0" Spacing="14">
+                            <!-- Update Status Hero Card + Progress + Action Bar -->
+                            <Border x:Name="UpdateHeroCard" CornerRadius="10" Padding="18,16" BorderThickness="1"
+                                    Background="{ThemeResource SaeotInfoSoftBg}"
+                                    BorderBrush="{ThemeResource SaeotInfoSoftBorder}">
+                                <StackPanel Spacing="12">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border x:Name="UpdHeroIconBadge" Grid.Column="0" Width="36" Height="36"
+                                                CornerRadius="8" VerticalAlignment="Top"
+                                                Background="{ThemeResource SaeotCardBackground}"
+                                                BorderBrush="{ThemeResource SaeotCardBorder}" BorderThickness="1">
+                                            <FontIcon x:Name="UpdHeroIcon" Glyph="&#xE895;" FontSize="16"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock x:Name="LblUpdHeroTitle" FontSize="16" FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" Foreground="{ThemeResource SaeotInfoTitle}" />
+                                            <TextBlock x:Name="LblUpdHeroSub" FontSize="12.5" TextWrapping="Wrap"
+                                                       Foreground="{ThemeResource SaeotMutedText}" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <TextBlock x:Name="LblUpdDetail" FontSize="12" TextWrapping="Wrap"
+                                               Visibility="Collapsed" Foreground="{ThemeResource SaeotMutedText}" />
+                                    <ProgressBar x:Name="UpdProgressBar" Minimum="0" Maximum="100" Value="0"
+                                                 Height="8" Visibility="Collapsed" />
+
+                                    <local:WrapPanel x:Name="UpdActionWrap" HorizontalSpacing="8" VerticalSpacing="8">
+                                        <!-- Collapsed & disabled unless EvaluateUpdateDialogPolicy().showUpgradeBtn == true -->
+                                        <Button x:Name="BtnUpgradeNow" Padding="14,7" Visibility="Collapsed" IsEnabled="False"
+                                                Style="{StaticResource AccentButtonStyle}"
+                                                Click="OnUpgradeNowClick" />
+                                        <Button x:Name="BtnRecheckUpdates" Padding="14,7" Click="OnRecheckUpdatesClick" />
+                                        <Button x:Name="BtnOpenReleasePage" Padding="14,7" IsEnabled="False" Click="OnOpenReleasePageClick" />
+                                    </local:WrapPanel>
                                 </StackPanel>
-                                <Button x:Name="BtnStopAll" Grid.Row="0" Grid.Column="1" Padding="14,7"
-                                        VerticalAlignment="Center" HorizontalAlignment="Left"
-                                        Click="OnStopAllClick" />
-                            </Grid>
-                        </Border>
+                            </Border>
+
+                            <!-- Update Channel Card -->
+                            <Border x:Name="CardUpdChannel" Style="{StaticResource SaeotCardStyle}">
+                                <Grid x:Name="GridUpdChannelRow" ColumnSpacing="16" RowSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition x:Name="ColUpdChannelRight" Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock x:Name="LblUpdChannelHdr" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="LblUpdChannelDesc" FontSize="12" TextWrapping="Wrap"
+                                                   Foreground="{ThemeResource SaeotMutedText}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="ComboUpdateChannel" Grid.Row="0" Grid.Column="1"
+                                              MinWidth="220" VerticalAlignment="Center" HorizontalAlignment="Stretch"
+                                              SelectionChanged="OnUpdateChannelChanged" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
                         </Grid>
 
                         <!-- Developer & Development Info Card -->
@@ -3781,8 +3725,17 @@
                                             <StackPanel Spacing="2">
                                                 <TextBlock x:Name="LblGenDevAuthorKey" FontSize="11" FontWeight="SemiBold"
                                                            Foreground="{ThemeResource SaeotMutedText}" />
-                                                <TextBlock x:Name="LblGenDevAuthorVal" Text="sky923 (https://github.com/sky923)"
-                                                           FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                                                <local:WrapPanel HorizontalSpacing="6" VerticalSpacing="2">
+                                                    <TextBlock x:Name="LblGenDevAuthorVal" Text="sky923"
+                                                               FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                               IsTextSelectionEnabled="True" />
+                                                    <HyperlinkButton x:Name="LinkGenDevAuthorUrl" Padding="0" MinHeight="0" MinWidth="0"
+                                                                     VerticalAlignment="Center" Click="OnGenOpenAuthorClick"
+                                                                     ToolTipService.ToolTip="https://github.com/sky923">
+                                                        <TextBlock Text="https://github.com/sky923"
+                                                                   FontSize="12" FontFamily="Consolas" TextWrapping="Wrap" />
+                                                    </HyperlinkButton>
+                                                </local:WrapPanel>
                                             </StackPanel>
                                             <StackPanel Spacing="2">
                                                 <TextBlock x:Name="LblGenDevLicenseKey" FontSize="11" FontWeight="SemiBold"
@@ -3792,16 +3745,22 @@
                                             <StackPanel Spacing="2">
                                                 <TextBlock x:Name="LblGenDevRepoKey" FontSize="11" FontWeight="SemiBold"
                                                            Foreground="{ThemeResource SaeotMutedText}" />
-                                                <TextBlock x:Name="LblGenDevRepoVal" Text="https://github.com/sky923/saeot"
-                                                           FontSize="12" FontFamily="Consolas" TextWrapping="Wrap"
-                                                           Foreground="{ThemeResource SaeotBrandTitle}" IsTextSelectionEnabled="True" />
+                                                <HyperlinkButton x:Name="LinkGenDevRepoUrl" Padding="0" MinHeight="0" MinWidth="0"
+                                                                 HorizontalAlignment="Left" Click="OnGenOpenGithubClick"
+                                                                 ToolTipService.ToolTip="https://github.com/sky923/saeot">
+                                                    <TextBlock x:Name="LblGenDevRepoVal" Text="https://github.com/sky923/saeot"
+                                                               FontSize="12" FontFamily="Consolas" TextWrapping="Wrap" />
+                                                </HyperlinkButton>
                                             </StackPanel>
                                             <StackPanel Spacing="2">
                                                 <TextBlock x:Name="LblGenDevWebKey" FontSize="11" FontWeight="SemiBold"
                                                            Foreground="{ThemeResource SaeotMutedText}" />
-                                                <TextBlock x:Name="LblGenDevWebVal" Text="https://sky923.github.io/saeot/"
-                                                           FontSize="12" FontFamily="Consolas" TextWrapping="Wrap"
-                                                           Foreground="{ThemeResource SaeotBrandTitle}" IsTextSelectionEnabled="True" />
+                                                <HyperlinkButton x:Name="LinkGenDevWebUrl" Padding="0" MinHeight="0" MinWidth="0"
+                                                                 HorizontalAlignment="Left" Click="OnGenOpenWebsiteClick"
+                                                                 ToolTipService.ToolTip="https://sky923.github.io/saeot/">
+                                                    <TextBlock x:Name="LblGenDevWebVal" Text="https://sky923.github.io/saeot/"
+                                                               FontSize="12" FontFamily="Consolas" TextWrapping="Wrap" />
+                                                </HyperlinkButton>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>

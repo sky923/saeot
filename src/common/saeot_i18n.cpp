@@ -156,19 +156,19 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["balloon.reset.title"]    = L"기본값으로 초기화 완료";
     m["balloon.reset.msg"]      = L"모든 폰트·픽셀 렌더링 설정이 기본값(macOS Classic Grayscale)으로 복원되었습니다.";
     m["balloon.saved.title"]    = L"설정 저장 및 적용 완료";
-    m["balloon.saved.msg"]      = L"렌더링 스타일 설정이 저장되어 적용되었습니다. 이미 실행 중인 앱은 다시 시작하거나 시스템 리부팅 후 완전히 반영될 수 있습니다.";
+    m["balloon.saved.msg"]      = L"렌더링 스타일 설정이 저장되어 적용되었습니다. 이미 실행 중인 앱은 다시 시작하거나 시스템을 다시 시작하면 완전히 반영될 수 있습니다.";
     m["balloon.fontsub_saved.title"]   = L"폰트 교체 설정 저장 및 적용 완료";
-    m["balloon.fontsub_saved.msg_on"]  = L"폰트 교체 설정이 적용되었습니다 (공통 스타일: %s, 규칙: %zu개). 교체 효과를 위해 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
-    m["balloon.fontsub_saved.msg_on_v2"] = L"폰트 교체 설정이 적용되었습니다 (윈도우 UI: %s, 공통 스타일: %s, 폰트군 규칙: %zu개). 교체 효과를 위해 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
-    m["balloon.fontsub_saved.msg_on_v3"] = L"폰트 교체 설정이 적용되었습니다 (폰트군 규칙: %s %zu개, 윈도우 UI: %s, 공통 스타일: %s). 교체 효과를 위해 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
-    m["balloon.fontsub_saved.msg_off"] = L"폰트 교체 설정이 저장되었습니다(비활성화). 이미 실행 중인 앱은 다시 시작하거나 시스템 리부팅 후 기본 폰트로 완전히 돌아갈 수 있습니다.";
-    m["balloon.fontsub_reboot.title"]  = L"시스템 리부트 필요";
-    m["balloon.fontsub_reboot.msg"]    = L"레거시 Windows UI 시스템 폰트 설정(%s)이 저장되었습니다. Windows 부팅 시 로드되는 영역이므로 PC를 다시 시작해야 완전히 반영됩니다.";
-    m["balloon.fontsub_reboot.msg_restore"] = L"레거시 Windows UI 시스템 폰트 설정(%s)이 기본값으로 복원되었습니다. PC를 다시 시작하면 완전히 원래 상태로 돌아갑니다.";
+    m["balloon.fontsub_saved.msg_on"]  = L"폰트 교체 설정이 적용되었습니다 (공통 스타일: %s, 규칙: %zu개). 완전한 반영을 위해 실행 중인 앱이나 시스템을 다시 시작하는 것을 권장합니다.";
+    m["balloon.fontsub_saved.msg_on_v2"] = L"폰트 교체 설정이 적용되었습니다 (윈도우 UI: %s, 공통 스타일: %s, 폰트군 규칙: %zu개). 완전한 반영을 위해 실행 중인 앱이나 시스템을 다시 시작하는 것을 권장합니다.";
+    m["balloon.fontsub_saved.msg_on_v3"] = L"폰트 교체 설정이 적용되었습니다 (폰트군 규칙: %s %zu개, 윈도우 UI: %s, 공통 스타일: %s). 완전한 반영을 위해 실행 중인 앱이나 시스템을 다시 시작하는 것을 권장합니다.";
+    m["balloon.fontsub_saved.msg_off"] = L"폰트 교체 설정이 저장되었습니다(비활성화). 이미 실행 중인 앱이 기본 폰트로 완전히 돌아가려면 앱이나 시스템을 다시 시작하는 것을 권장합니다.";
+    m["balloon.fontsub_reboot.title"]  = L"시스템 재시작 권장";
+    m["balloon.fontsub_reboot.msg"]    = L"레거시 Windows UI 시스템 폰트 설정(%s)이 저장되었습니다. Windows 부팅 시 로드되는 영역이므로 완전한 반영을 위해 시스템을 다시 시작하는 것을 권장합니다.";
+    m["balloon.fontsub_reboot.msg_restore"] = L"레거시 Windows UI 시스템 폰트 설정(%s)이 기본값으로 복원되었습니다. 시스템을 다시 시작하시면 완전히 원래 상태로 돌아갑니다.";
     m["balloon.ebdt_refreshed.title"] = L"EBDT 미러 캐시 갱신 완료";
     m["balloon.ebdt_refreshed.msg"]   = L"설치된 시스템 EBDT 폰트 미러 %zu/%zu개가 최신 상태로 갱신·검증되었습니다.";
     m["balloon.diag.title"]           = L"호환성 문제 감지됨";
-    m["balloon.diag.msg"]             = L"'%s'에서 렌더링/훅 실패(%s)가 기록되었습니다. 설정 창의 [진단 · 오류 로그] 탭에서 확인하세요.";
+    m["balloon.diag.msg"]             = L"'%s'에서 렌더링/훅 실패(%s)가 기록되었습니다. 설정 창의 [진단 · 로그] 탭에서 확인하세요.";
 
     // Tray Menu (kept intentionally compact so popup menu stays narrow and sleek)
     m["menu.status.active"]     = L"● 활성: %s";
@@ -398,10 +398,10 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.nav.macinput.exp_short"] = L"실험적";
     m["gui.nav.macinput.tip"]   = L"macOS 키 입력 지원 (실험적 기능)";
     m["gui.nav.ebdt"]           = L"EBDT 미러 캐시";
-    m["gui.nav.diag"]           = L"진단 · 오류 로그";
+    m["gui.nav.diag"]           = L"진단 · 로그";
     m["gui.nav.updates"]        = L"업데이트";
     m["gui.nav.updates_tip_avail"] = L"새 버전 %s 사용 가능 — 클릭하여 확인 및 업그레이드";
-    m["gui.nav.general"]        = L"일반 · 약관";
+    m["gui.nav.general"]        = L"일반";
     m["gui.sec.preview"]        = L"실시간 FreeType 미리보기 (라이트 / 다크)";
     m["gui.sec.rendering"]      = L"렌더링 프로파일 및 출력 엔진";
     m["gui.sec.tuning"]         = L"광학 미세 조정";
@@ -440,9 +440,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.toggle.switch_paused_tip"]  = L"새옷 일시 중지됨 — 클릭하여 새옷 켜기 (macOS 폰트)";
     m["gui.toggle.switch_stopped_tip"] = L"엔진 중지됨 — 클릭하여 엔진 시작 및 새옷 켜기";
     m["gui.toggle.switch_busy_tip"]    = L"새옷 상태 전환 중...";
-    m["gui.reboot.title_badge"]        = L"시스템 리부트 필요";
-    m["gui.reboot.nav_pill"]           = L"리부트 필요";
-    m["gui.reboot.badge_tip"]          = L"레거시 Windows UI 폰트 변경 사항을 완전히 적용하려면 시스템 리부트가 필요합니다. 클릭하여 폰트 교체 탭으로 이동합니다.";
+    m["gui.reboot.title_badge"]        = L"시스템 재시작 권장";
+    m["gui.reboot.nav_pill"]           = L"재시작 권장";
+    m["gui.reboot.badge_tip"]          = L"레거시 Windows UI 폰트 변경 사항을 완전히 반영하려면 시스템을 다시 시작하는 것을 권장합니다. 클릭하여 폰트 교체 탭으로 이동합니다.";
     m["gui.upd.homepage_hdr"]          = L"공식 홈페이지";
     m["gui.upd.homepage_desc"]         = L"새옷(saeot) 공식 웹페이지에서 주요 기능, 설치 안내, FAQ 및 문제 해결 가이드를 확인할 수 있습니다.";
     m["gui.upd.btn_homepage"]          = L"홈페이지 열기";
@@ -452,10 +452,10 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.btn.reset"]          = L"기본값 복원";
     m["gui.btn.revert"]         = L"긴급 복구";
     m["gui.footer"]             = L"긴급 복구: Ctrl+Alt+Shift+F12  |  트레이(옷): 초선명 단색(활성)·ClearType 색번짐(비활성)·앰버 !(중지)  |  설정 자동 저장";
-    m["gui.rendering.restart_notice"]    = L"렌더링 스타일 변경 효과를 완전히 적용하려면 이미 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
+    m["gui.rendering.restart_notice"]    = L"렌더링 스타일 변경 효과를 완전히 적용하려면 이미 실행 중인 앱이나 시스템을 다시 시작하는 것을 권장합니다.";
 
     // Font Substitution Page
-    m["gui.fontsub.restart_notice"]      = L"폰트 교체 효과를 완전히 적용하려면 이미 실행 중인 앱을 다시 시작하거나 시스템 리부팅이 필요할 수 있습니다.";
+    m["gui.fontsub.restart_notice"]      = L"폰트 교체 효과를 완전히 적용하려면 이미 실행 중인 앱이나 시스템을 다시 시작하는 것을 권장합니다.";
     m["gui.fontsub.tab.rules"]           = L"폰트군 별 대체 규칙";
     m["gui.fontsub.tab.winui"]           = L"윈도우 UI 시스템 폰트 교체";
     m["gui.fontsub.tab.common"]          = L"공통 스타일 대표 폰트 교체";
@@ -609,17 +609,17 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["gui.fontsub.saved_active_v2"]     = L"적용 중 · 윈도우 UI %s · 공통 스타일 %s · 폰트군 규칙 %zu개";
     m["gui.fontsub.saved_active_v3"]     = L"적용 중 · 폰트군 규칙 %s(%zu개) · 윈도우 UI %s · 공통 스타일 %s";
     m["gui.fontsub.saved_off"]           = L"비활성화됨 — 각 탭 제목 옆 체크박스를 켜고 [저장 및 적용]을 누르면 적용됩니다.";
-    m["gui.fontsub.saved_reboot_needed"] = L"⚠ 저장됨 · 레거시 Windows UI 완전 적용을 위해 시스템 리부트가 필요합니다";
-    m["gui.fontsub.reboot.dlg_title"]    = L"시스템 재시작(리부트) 필요";
-    m["gui.fontsub.reboot.dlg_hdr_apply"]   = L"레거시 Windows UI 폰트 교체를 완전히 적용하려면 PC를 다시 시작해야 합니다.";
-    m["gui.fontsub.reboot.dlg_hdr_restore"] = L"레거시 Windows UI 폰트를 원래 기본값으로 완전히 복원하려면 PC를 다시 시작해야 합니다.";
-    m["gui.fontsub.reboot.dlg_body"]     = L"Windows는 레거시 대화상자·메뉴·타이틀바·탐색기 아이콘에 사용되는 시스템 폰트 매핑(FontSubstitutes / WindowMetrics)을 부팅 시 커널에 로드합니다.\n\n변경 내용이 안전하게 저장되었으며, PC를 다시 시작하면 레거시 Windows UI 전반에 반영됩니다. (새옷을 끄거나 제거하면 원래 Windows 기본 폰트로 자동 복원됩니다.)";
-    m["gui.fontsub.reboot.dlg_areas_lbl"]= L"리부트가 필요한 변경 영역: %s";
+    m["gui.fontsub.saved_reboot_needed"] = L"⚠ 저장됨 · 레거시 Windows UI 완전 적용을 위해 시스템 재시작을 권장합니다";
+    m["gui.fontsub.reboot.dlg_title"]    = L"시스템 재시작 권장";
+    m["gui.fontsub.reboot.dlg_hdr_apply"]   = L"레거시 Windows UI 폰트 교체를 완전히 반영하려면 시스템을 다시 시작하는 것을 권장합니다.";
+    m["gui.fontsub.reboot.dlg_hdr_restore"] = L"레거시 Windows UI 폰트를 원래 기본값으로 완전히 복원하려면 시스템을 다시 시작하는 것을 권장합니다.";
+    m["gui.fontsub.reboot.dlg_body"]     = L"Windows는 레거시 대화상자·메뉴·타이틀바·탐색기 아이콘에 사용되는 시스템 폰트 매핑(FontSubstitutes / WindowMetrics)을 부팅 시 커널에 로드합니다.\n\n변경 내용이 안전하게 저장되었으며, 시스템을 다시 시작하면 레거시 Windows UI 전반에 완전히 반영됩니다. (새옷을 끄거나 제거하면 원래 Windows 기본 폰트로 자동 복원됩니다.)";
+    m["gui.fontsub.reboot.dlg_areas_lbl"]= L"재시작을 권장하는 변경 영역: %s";
     m["gui.fontsub.reboot.dlg_admin_note"]= L"참고: 관리자 권한 백그라운드 엔진이 실행 중이지 않아 HKLM 시스템 폰트 매핑(MS Shell Dlg / Segoe UI)은 생략되었습니다. 레거시 시스템 대화상자까지 완전히 적용하려면 설치 프로그램 또는 관리자 권한에서 'saeot_cli install'을 실행해 주세요.";
     m["gui.fontsub.reboot.dlg_close"]    = L"확인 (나중에 재시작)";
-    m["gui.fontsub.reboot.banner_title"] = L"시스템 리부트 필요 — 레거시 Windows UI 폰트 변경 대기 중";
-    m["gui.fontsub.reboot.banner_desc"]  = L"Windows 부팅 시 로드되는 레거시 시스템 폰트 설정(%s)이 변경되었습니다. PC를 다시 시작해야 레거시 대화상자·메뉴·타이틀바·탐색기에 완전히 반영됩니다.";
-    m["gui.fontsub.reboot.banner_desc_restore"] = L"레거시 Windows UI 시스템 폰트 설정(%s)이 기본값으로 복원되었습니다. PC를 다시 시작하면 완전히 원래 상태로 돌아갑니다.";
+    m["gui.fontsub.reboot.banner_title"] = L"시스템 재시작 권장 — 레거시 Windows UI 폰트 변경 대기 중";
+    m["gui.fontsub.reboot.banner_desc"]  = L"Windows 부팅 시 로드되는 레거시 시스템 폰트 설정(%s)이 변경되었습니다. 레거시 대화상자·메뉴·타이틀바·탐색기에 완전히 반영하려면 시스템을 다시 시작하는 것을 권장합니다.";
+    m["gui.fontsub.reboot.banner_desc_restore"] = L"레거시 Windows UI 시스템 폰트 설정(%s)이 기본값으로 복원되었습니다. 시스템을 다시 시작하시면 완전히 원래 상태로 돌아갑니다.";
 
     // CLI
     m["cli.banner"]             = L"  새옷 (saeot) v%s [%s] — Windows 10/11용 macOS 폰트 & 컬러 이모지 컨트롤러";
@@ -796,8 +796,8 @@ void PopulateBuiltInKorean(StringMap& m) {
     m["cli.fontsub.cycle_blocked_tag"]    = L" [무한 순환 차단 — 렌더링 시 미사용]";
     m["cli.fontsub.cycle_ok"]             = L"  순환 참조 검사:    ✓ 무한 순환 충돌 없음\n";
     m["cli.fontsub.cycle_found"]          = L"  순환 참조 검사:    ⚠ 무한 순환 충돌 %zu건 감지됨 (렌더링 시 해당 대체값 자동 미사용)\n";
-    m["cli.fontsub.reboot_required"]= L"\n[!] 시스템 재시작(리부트) 필요\n  레거시 Windows UI 시스템 폰트 영역(%s)이 변경되었습니다.\n  Windows가 부팅 시 로드하는 영역이므로 PC를 다시 시작해야 완전히 반영됩니다.\n";
-    m["cli.fontsub.reboot_restore"] = L"\n[!] 시스템 재시작(리부트) 필요\n  레거시 Windows UI 시스템 폰트 영역(%s)이 원래 기본값으로 복원되었습니다.\n  PC를 다시 시작해야 완전히 원래 상태로 돌아갑니다.\n";
+    m["cli.fontsub.reboot_required"]= L"\n[!] 시스템 재시작 권장\n  레거시 Windows UI 시스템 폰트 영역(%s)이 변경되었습니다.\n  Windows가 부팅 시 로드하는 영역이므로 완전한 반영을 위해 시스템을 다시 시작하는 것을 권장합니다.\n";
+    m["cli.fontsub.reboot_restore"] = L"\n[!] 시스템 재시작 권장\n  레거시 Windows UI 시스템 폰트 영역(%s)이 원래 기본값으로 복원되었습니다.\n  원래 상태로 완전히 복원하려면 시스템을 다시 시작하는 것을 권장합니다.\n";
     m["cli.fontsub.reboot_admin_note"] = L"  [참고] 관리자 권한 엔진이 실행 중이지 않아 HKLM FontSubstitutes(MS Shell Dlg / Segoe UI)는 동기화되지 않았습니다.\n         관리자 권한 터미널에서 실행하거나 'saeot_cli install'로 백그라운드 엔진을 등록하세요.\n";
     m["cli.fontsub.usage"]          =
         L"\n[saeot_cli fontsub 사용법]\n"
@@ -933,9 +933,9 @@ void PopulateBuiltInKorean(StringMap& m) {
     // Explicit Option Footnotes (Instant Apply vs. App/Explorer Restart vs. Re-login/Reboot)
     m["gui.footnote.chromium_boost"]   = L"※ 변경 사항은 크로미움 계열 브라우저(Chrome·Edge 등)를 재시작하면 적용됩니다.";
     m["gui.footnote.auto_gdi_scaling"] = L"※ 새로 실행되는 레거시 앱·대화상자부터 즉시 적용됩니다 (이미 열린 앱은 재시작 필요).";
-    m["gui.footnote.fontsub.rules"]    = L"※ 후킹된 앱은 즉시 또는 앱 재시작 후 반영됩니다. 레거시 OS 시스템 폰트(FontSubstitutes)가 변경된 경우에만 시스템 재부팅이 필요합니다.";
-    m["gui.footnote.fontsub.winui"]    = L"※ 폰트 크기는 즉시 반영됩니다(일부 Windows 셸 UI는 탐색기 재시작 또는 재로그인 필요 · Firefox 탭/타이틀바 크기 지원 · Chrome 탭바는 Chromium 12px 고정 정책). 레거시 OS 대화상자 폰트 교체(FontSubstitutes)는 시스템 재부팅 후 완전히 반영됩니다.";
-    m["gui.footnote.fontsub.common"]   = L"※ 실행 중인 앱은 즉시 또는 앱 재시작 후 적용됩니다. 시스템 기본 Sans-serif(Segoe UI 등)가 레거시 FontSubstitutes에 연동된 경우 완전 적용을 위해 재부팅이 필요할 수 있습니다.";
+    m["gui.footnote.fontsub.rules"]    = L"※ 후킹된 앱은 즉시 또는 앱 재시작 후 반영됩니다. 레거시 OS 시스템 폰트(FontSubstitutes)가 변경된 경우에만 시스템 재시작을 권장합니다.";
+    m["gui.footnote.fontsub.winui"]    = L"※ 폰트 크기는 즉시 반영됩니다(일부 Windows 셸 UI는 탐색기 재시작 또는 재로그인 권장 · Firefox 탭/타이틀바 크기 지원 · Chrome 탭바는 Chromium 12px 고정 정책). 레거시 OS 대화상자 폰트 교체(FontSubstitutes)는 시스템을 다시 시작한 뒤 완전히 반영됩니다.";
+    m["gui.footnote.fontsub.common"]   = L"※ 실행 중인 앱은 즉시 또는 앱 재시작 후 적용됩니다. 시스템 기본 Sans-serif(Segoe UI 등)가 레거시 FontSubstitutes에 연동된 경우 완전 적용을 위해 시스템 재시작을 권장합니다.";
     m["gui.footnote.mac.ide_restart"]  = L"※ 키맵 등록·변경 후 해당 IDE를 재시작해야 반영됩니다.";
     m["gui.footnote.apply_to_tray"]    = L"※ 변경 즉시 새옷 설정 창에 반영됩니다 (재시작·재부팅 불필요).";
     m["gui.fontsub.saved_metrics_instant"] = L"✓ 저장 및 즉시 적용됨 (WindowMetrics 갱신 완료 · 일부 셸 UI는 탐색기 재시작 또는 재로그인 시 반영)";
@@ -1235,15 +1235,15 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["balloon.reset.title"]    = L"Settings Reset to Defaults";
     m["balloon.reset.msg"]      = L"All font & pixel rendering options have been restored to factory defaults (macOS Classic Grayscale).";
     m["balloon.saved.title"]    = L"Settings Saved & Applied";
-    m["balloon.saved.msg"]      = L"Rendering style settings saved. You may need to restart running apps or reboot your system for the change to take full effect.";
+    m["balloon.saved.msg"]      = L"Rendering style settings saved. Restarting running apps or Windows is recommended for the change to take full effect.";
     m["balloon.fontsub_saved.title"]   = L"Font Substitution Saved & Applied";
-    m["balloon.fontsub_saved.msg_on"]  = L"Font substitution applied (Common styles: %s, Rules: %zu). Restart running apps or reboot your system for full effect.";
-    m["balloon.fontsub_saved.msg_on_v2"] = L"Font substitution applied (Windows UI: %s, Common Styles: %s, Group Rules: %zu). Restart running apps or reboot your system for full effect.";
-    m["balloon.fontsub_saved.msg_on_v3"] = L"Font substitution applied (Group Rules: %s %zu, Windows UI: %s, Common Styles: %s). Restart running apps or reboot your system for full effect.";
-    m["balloon.fontsub_saved.msg_off"] = L"Font substitution disabled. Restart running apps or reboot your system for all apps to return to default fonts.";
-    m["balloon.fontsub_reboot.title"]  = L"System Reboot Required";
-    m["balloon.fontsub_reboot.msg"]    = L"Legacy Windows UI font settings (%s) were saved. Because Windows loads them at boot, please restart your PC for full effect.";
-    m["balloon.fontsub_reboot.msg_restore"] = L"Legacy Windows UI font settings (%s) were restored to defaults. Please restart your PC to complete reverting to native fonts.";
+    m["balloon.fontsub_saved.msg_on"]  = L"Font substitution applied (Common styles: %s, Rules: %zu). Restarting running apps or your system is recommended for full effect.";
+    m["balloon.fontsub_saved.msg_on_v2"] = L"Font substitution applied (Windows UI: %s, Common Styles: %s, Group Rules: %zu). Restarting running apps or your system is recommended for full effect.";
+    m["balloon.fontsub_saved.msg_on_v3"] = L"Font substitution applied (Group Rules: %s %zu, Windows UI: %s, Common Styles: %s). Restarting running apps or your system is recommended for full effect.";
+    m["balloon.fontsub_saved.msg_off"] = L"Font substitution disabled. Restarting running apps or your system is recommended so all apps return to default fonts.";
+    m["balloon.fontsub_reboot.title"]  = L"System Restart Recommended";
+    m["balloon.fontsub_reboot.msg"]    = L"Legacy Windows UI font settings (%s) were saved. Because Windows loads them at boot, restarting your PC is recommended for full effect.";
+    m["balloon.fontsub_reboot.msg_restore"] = L"Legacy Windows UI font settings (%s) were restored to defaults. Restarting your PC is recommended to complete reverting to native fonts.";
     m["balloon.ebdt_refreshed.title"] = L"EBDT Mirror Cache Refreshed";
     m["balloon.ebdt_refreshed.msg"]   = L"Rebuilt and verified %zu/%zu installed EBDT font mirrors cleanly.";
     m["balloon.diag.title"]           = L"Compatibility Issue Detected";
@@ -1480,7 +1480,7 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.nav.diag"]           = L"Diagnostics & Logs";
     m["gui.nav.updates"]        = L"Updates";
     m["gui.nav.updates_tip_avail"] = L"New version %s available — click to review and upgrade";
-    m["gui.nav.general"]        = L"General & Terms";
+    m["gui.nav.general"]        = L"General";
     m["gui.sec.preview"]        = L"Live FreeType Preview (Light / Dark)";
     m["gui.sec.rendering"]      = L"Rendering Profile & Output Engine";
     m["gui.sec.tuning"]         = L"Optical Fine-Tuning";
@@ -1519,9 +1519,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.toggle.switch_paused_tip"]  = L"saeot Paused — Click to enable (macOS Fonts)";
     m["gui.toggle.switch_stopped_tip"] = L"Engine Stopped — Click to start engine & enable saeot";
     m["gui.toggle.switch_busy_tip"]    = L"Switching saeot state...";
-    m["gui.reboot.title_badge"]        = L"Reboot Required";
-    m["gui.reboot.nav_pill"]           = L"Reboot";
-    m["gui.reboot.badge_tip"]          = L"A system reboot is required to fully apply legacy Windows UI font changes. Click to open Font Replacement.";
+    m["gui.reboot.title_badge"]        = L"Restart Recommended";
+    m["gui.reboot.nav_pill"]           = L"Restart Rec.";
+    m["gui.reboot.badge_tip"]          = L"Restarting your PC is recommended to fully apply legacy Windows UI font changes. Click to open Font Substitution.";
     m["gui.upd.homepage_hdr"]          = L"Official Homepage";
     m["gui.upd.homepage_desc"]         = L"Browse features, downloads, FAQ, and troubleshooting guides on the official saeot website.";
     m["gui.upd.btn_homepage"]          = L"Open Homepage";
@@ -1531,10 +1531,10 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.btn.reset"]          = L"Reset Defaults";
     m["gui.btn.revert"]         = L"Emergency Revert";
     m["gui.footer"]             = L"Emergency Revert: Ctrl+Alt+Shift+F12  |  Tray (옷): Crisp Mono(Active)·ClearType Fringe(Paused)·Amber !(Stopped)  |  Auto-Saved";
-    m["gui.rendering.restart_notice"]    = L"After changing the rendering style, you may need to restart already-running apps or reboot your system for the change to take full effect.";
+    m["gui.rendering.restart_notice"]    = L"After changing the rendering style, restarting running apps or your system is recommended for the change to take full effect.";
 
     // Font Substitution Page
-    m["gui.fontsub.restart_notice"]      = L"After applying font substitution, you may need to restart already-running apps or reboot your system for the replacement to take full effect.";
+    m["gui.fontsub.restart_notice"]      = L"After applying font substitution, restarting running apps or your system is recommended for the replacement to take full effect.";
     m["gui.fontsub.tab.rules"]           = L"Font Group Rules";
     m["gui.fontsub.tab.winui"]           = L"Windows UI System Fonts";
     m["gui.fontsub.tab.common"]          = L"Common Style Fonts";
@@ -1688,17 +1688,17 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["gui.fontsub.saved_active_v2"]     = L"Active · Windows UI %s · Common Styles %s · %zu Group Rule(s)";
     m["gui.fontsub.saved_active_v3"]     = L"Active · Group Rules %s (%zu) · Windows UI %s · Common Styles %s";
     m["gui.fontsub.saved_off"]           = L"Disabled — check any tab's enable box next to its title and click [Save & Apply] to activate.";
-    m["gui.fontsub.saved_reboot_needed"] = L"⚠ Saved · System reboot is required for legacy Windows UI changes to take full effect";
-    m["gui.fontsub.reboot.dlg_title"]    = L"System Restart (Reboot) Required";
-    m["gui.fontsub.reboot.dlg_hdr_apply"]   = L"A PC restart (reboot) is required for the legacy Windows UI font changes to take full effect.";
-    m["gui.fontsub.reboot.dlg_hdr_restore"] = L"A PC restart (reboot) is required to completely restore legacy Windows UI fonts to system defaults.";
+    m["gui.fontsub.saved_reboot_needed"] = L"⚠ Saved · Restarting your system is recommended for legacy Windows UI changes to take full effect";
+    m["gui.fontsub.reboot.dlg_title"]    = L"System Restart Recommended";
+    m["gui.fontsub.reboot.dlg_hdr_apply"]   = L"Restarting your PC is recommended so legacy Windows UI font changes take full effect.";
+    m["gui.fontsub.reboot.dlg_hdr_restore"] = L"Restarting your PC is recommended to completely restore legacy Windows UI fonts to system defaults.";
     m["gui.fontsub.reboot.dlg_body"]     = L"Windows loads legacy system UI font mappings (FontSubstitutes / WindowMetrics) used by classic dialogs, menus, titlebars, and Explorer icons into the kernel at boot time.\n\nYour changes have been safely saved and will apply across legacy Windows UI after restarting your PC. (Turning saeot off or uninstalling automatically restores native Windows fonts.)";
-    m["gui.fontsub.reboot.dlg_areas_lbl"]= L"Changed OS areas requiring reboot: %s";
+    m["gui.fontsub.reboot.dlg_areas_lbl"]= L"Changed OS areas where restart is recommended: %s";
     m["gui.fontsub.reboot.dlg_admin_note"]= L"Note: The elevated background engine is not currently running, so HKLM system font mappings (MS Shell Dlg / Segoe UI) were skipped. Run the installer or 'saeot_cli install' as Administrator for full legacy system dialog coverage.";
     m["gui.fontsub.reboot.dlg_close"]    = L"OK (Restart Later)";
-    m["gui.fontsub.reboot.banner_title"] = L"System Reboot Required — Legacy Windows UI Font Changes Pending";
-    m["gui.fontsub.reboot.banner_desc"]  = L"Boot-time legacy Windows UI font settings (%s) were changed. Restart your PC for changes to apply completely across classic dialogs, menus, titlebars, and Explorer.";
-    m["gui.fontsub.reboot.banner_desc_restore"] = L"Legacy Windows UI font settings (%s) were restored to defaults. Restart your PC to finish reverting to native Windows fonts.";
+    m["gui.fontsub.reboot.banner_title"] = L"System Restart Recommended — Legacy Windows UI Font Changes Pending";
+    m["gui.fontsub.reboot.banner_desc"]  = L"Boot-time legacy Windows UI font settings (%s) were changed. Restarting your PC is recommended for changes to apply completely across classic dialogs, menus, titlebars, and Explorer.";
+    m["gui.fontsub.reboot.banner_desc_restore"] = L"Legacy Windows UI font settings (%s) were restored to defaults. Restarting your PC is recommended to finish reverting to native Windows fonts.";
 
     // CLI
     m["cli.banner"]             = L"  saeot (새옷) v%s [%s] — macOS Font Rendering & Color Emoji Controller for Windows 10/11";
@@ -1875,8 +1875,8 @@ void PopulateBuiltInEnglish(StringMap& m) {
     m["cli.fontsub.cycle_blocked_tag"]    = L" [BLOCKED: Circular Loop — Unused at Runtime]";
     m["cli.fontsub.cycle_ok"]             = L"  Cycle Check:       ✓ No circular substitution conflicts detected\n";
     m["cli.fontsub.cycle_found"]          = L"  Cycle Check:       ⚠ %zu circular conflict(s) detected (offending targets ignored during rendering)\n";
-    m["cli.fontsub.reboot_required"]= L"\n[!] System Restart (Reboot) Required\n  Legacy Windows UI system font area(s) changed: %s\n  Windows loads these tables at boot, so a PC restart is required for full effect.\n";
-    m["cli.fontsub.reboot_restore"] = L"\n[!] System Restart (Reboot) Required\n  Legacy Windows UI system font area(s) restored to native defaults: %s\n  Please restart your PC to finish reverting to native Windows fonts.\n";
+    m["cli.fontsub.reboot_required"]= L"\n[!] System Restart Recommended\n  Legacy Windows UI system font area(s) changed: %s\n  Windows loads these tables at boot, so restarting your PC is recommended for full effect.\n";
+    m["cli.fontsub.reboot_restore"] = L"\n[!] System Restart Recommended\n  Legacy Windows UI system font area(s) restored to native defaults: %s\n  Restarting your PC is recommended to finish reverting to native Windows fonts.\n";
     m["cli.fontsub.reboot_admin_note"] = L"  [Note] Elevated background engine is not running, so HKLM FontSubstitutes (MS Shell Dlg / Segoe UI) were not synced.\n         Run in an elevated terminal or register the background service via 'saeot_cli install'.\n";
     m["cli.fontsub.usage"]          =
         L"\n[saeot_cli fontsub Usage]\n"
@@ -2012,9 +2012,9 @@ void PopulateBuiltInEnglish(StringMap& m) {
     // Explicit Option Footnotes (Instant Apply vs. App/Explorer Restart vs. Re-login/Reboot)
     m["gui.footnote.chromium_boost"]   = L"※ Restart Chromium-based browsers (Chrome, Edge, etc.) for changes to take effect.";
     m["gui.footnote.auto_gdi_scaling"] = L"※ Applies immediately to newly launched legacy apps/dialogs (restart already-open apps).";
-    m["gui.footnote.fontsub.rules"]    = L"※ Hooked apps update immediately or on app restart. A system reboot is only required when legacy OS FontSubstitutes entries change.";
-    m["gui.footnote.fontsub.winui"]    = L"※ Font sizes apply immediately (some Windows shell UI needs Explorer restart or sign-out/in; Firefox tab/titlebar sizing supported; Chrome's CR2023 tab bar fixes 12px). Legacy OS dialog font face changes (FontSubstitutes) require a reboot.";
-    m["gui.footnote.fontsub.common"]   = L"※ Applies immediately or after restarting running apps. If default system Sans-serif maps into legacy FontSubstitutes, a reboot may be needed for unhooked OS dialogs.";
+    m["gui.footnote.fontsub.rules"]    = L"※ Hooked apps update immediately or on app restart. Restarting your system is recommended only when legacy OS FontSubstitutes entries change.";
+    m["gui.footnote.fontsub.winui"]    = L"※ Font sizes apply immediately (some Windows shell UI updates on Explorer restart or sign-out/in; Firefox tab/titlebar sizing supported; Chrome's CR2023 tab bar fixes 12px). Restarting your system is recommended for legacy OS dialog font changes (FontSubstitutes).";
+    m["gui.footnote.fontsub.common"]   = L"※ Applies immediately or after restarting running apps. If default system Sans-serif maps into legacy FontSubstitutes, restarting your system is recommended for unhooked OS dialogs.";
     m["gui.footnote.mac.ide_restart"]  = L"※ Restart the IDE after registering or updating the keymap bridge.";
     m["gui.footnote.apply_to_tray"]    = L"※ Takes effect immediately on the saeot Settings window (no restart or reboot needed).";
     m["gui.fontsub.saved_metrics_instant"] = L"✓ Saved & applied immediately (WindowMetrics updated · some shell UI updates on Explorer restart or re-login)";
