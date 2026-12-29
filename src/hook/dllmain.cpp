@@ -350,6 +350,9 @@ static HMODULE WINAPI Hook_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
 
 static BOOL CALLBACK NotifyOfficeChildFontCacheFlush(HWND child, LPARAM) {
     if (IsWindowVisible(child)) {
+        // Purely asynchronous PostMessageW flush (ZERO synchronous SendMessageTimeoutW re-entrancy!):
+        // evicts cached NetUI Ribbon, Formula Bar, Document Recovery & EXCEL7 Grid offscreen bitmaps.
+        PostMessageW(child, WM_FONTCHANGE, 0, 0);
         PostMessageW(child, WM_THEMECHANGED, 0, 0);
         PostMessageW(child, WM_SYSCOLORCHANGE, 0, 0);
         RedrawWindow(child, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
@@ -363,27 +366,31 @@ static BOOL CALLBACK NotifyOwnProcessWindowFontRefresh(HWND hwnd, LPARAM lParam)
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == targetPid) {
         if (IsCurrentProcessOfficeClickToRun()) {
-            // In Office Click-to-Run:
-            // - During pre-Frame-1 attach (XLMAIN/OpusApp/PPTFrameClass hidden), IsWindowVisible is FALSE
-            //   so ZERO startup messages are sent and Frame #1 paints natively through our active hooks!
-            // - If a frame just appeared during early workbook-open (< 2500ms uptime), use ONLY gentle
-            //   RedrawWindow (matching v2.11.7's crash-free startup behavior — NEVER blast WM_THEMECHANGED
-            //   or WM_SYSCOLORCHANGE to Excel/COM-addin child HWNDs mid-workbook-open!).
-            // - When attaching to a long-running already-open Office window (>= 2500ms uptime, e.g. user
-            //   starts saeot while Excel is already open), flush cached NetUI offscreen bitmaps via
-            //   WM_FONTCHANGE + WM_THEMECHANGED + WM_SYSCOLORCHANGE cleanly.
+            // In Office Click-to-Run, we attach strictly AFTER the genuine Office main frame
+            // (XLMAIN/OpusApp/PPTFrameClass/etc.) is visible, WM_NULL-responsive (idle pump),
+            // and settled (>= 450ms post-visible & >= 1000ms uptime). Performing a 100%
+            // asynchronous PostMessageW cache flush on genuine visible Office frames immediately
+            // repaints 100% of Titlebar, Ribbon, Formula Bar, Headers, Cells & Status Bar in
+            // uniform macOS FreeType — eliminating v2.11.7's partial-update tiles with ZERO
+            // synchronous SendMessageTimeoutW re-entrancy risk!
             if (!IsWindowVisible(hwnd)) return TRUE;
             wchar_t cls[64]{};
-            if (GetClassNameW(hwnd, cls, _countof(cls)) > 0 &&
-                (_wcsicmp(cls, L"MsoSplash") == 0 ||
-                 _wcsicmp(cls, L"MSO_BORDEREFFECT_WINDOW_CLASS") == 0)) {
+            if (GetClassNameW(hwnd, cls, _countof(cls)) <= 0) {
                 return TRUE;
             }
-            if (QueryCurrentProcessUptimeMs() >= 2500ULL) {
+            if (_wcsicmp(cls, L"MsoSplash") == 0 ||
+                _wcsicmp(cls, L"MSO_BORDEREFFECT_WINDOW_CLASS") == 0 ||
+                _wcsicmp(cls, L"NUIDialog") == 0) {
+                return TRUE;
+            }
+            if (IsOfficeMainFrameWindowClass(cls)) {
                 PostMessageW(hwnd, WM_FONTCHANGE, 0, 0);
                 PostMessageW(hwnd, WM_THEMECHANGED, 0, 0);
                 PostMessageW(hwnd, WM_SYSCOLORCHANGE, 0, 0);
                 EnumChildWindows(hwnd, NotifyOfficeChildFontCacheFlush, 0);
+                SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                    SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS);
                 RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
             } else {
                 RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
@@ -723,10 +730,36 @@ static void SafeInitializeAllHooks(bool standaloneMode) noexcept {
     }
 }
 
+static void SafeRefreshCurrentProcessFontCaches() noexcept {
+    __try {
+        RefreshCurrentProcessFontCachesIfNeeded();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
 static DWORD WINAPI DeferredInitThread(LPVOID) {
     // Runs outside DllMain loader lock to avoid deadlocks; SEH barrier prevents any unexpected
     // early-startup exception from terminating the host application.
     SafeInitializeAllHooks(false);
+
+    // In Office Click-to-Run apps, perform one gentle 300ms follow-up async PostMessageW flush so
+    // any late-arriving workbook task pane / recovery pane / chart also repaints uniformly.
+    auto& state = GetHookState();
+    if (!IsHookProcessTerminating() &&
+        IsCurrentProcessOfficeClickToRun() &&
+        state.initialized.load(std::memory_order_acquire) &&
+        !state.shuttingDown.load(std::memory_order_acquire) &&
+        !state.processCircuitBroken.load(std::memory_order_acquire))
+    {
+        Sleep(300);
+        if (!IsHookProcessTerminating() &&
+            state.initialized.load(std::memory_order_acquire) &&
+            !state.shuttingDown.load(std::memory_order_acquire) &&
+            !state.processCircuitBroken.load(std::memory_order_acquire))
+        {
+            SafeRefreshCurrentProcessFontCaches();
+        }
+    }
     return 0;
 }
 

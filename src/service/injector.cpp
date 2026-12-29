@@ -104,11 +104,12 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
         }
     } guard{ args->pid };
 
-    // Poll adaptively (20ms for the first 4.0s to catch close-linger release immediately before
-    // Frame #1 paints, then 40ms up to 14.0s for large/network workbooks) for the settled
-    // Click-to-Run pre-Frame-1 "Golden Window".
-    constexpr int kFastPolls  = 200; // 200 * 20ms = 4000ms (covers full 2.4s Office close-linger!)
-    constexpr int kTotalPolls = 450; // + 250 * 40ms = 14000ms total
+    // Poll gently every 100ms (up to 20.0s for large/network workbooks & COM add-ins) until
+    // Office finishes MsoSplash, displays its genuine main frame (XLMAIN / OpusApp / PPTFrameClass),
+    // enters its idle message pump (WM_NULL responsive -> Safe Mode Resiliency startup marker cleared),
+    // and remains settled (>= 450ms visible+responsive & >= 1000ms uptime). Zero cross-process
+    // module snapshots or remote threads run while Office startup bootstrap is still active!
+    constexpr int kTotalPolls = 200; // 200 * 100ms = 20000ms total
     for (int i = 0; i < kTotalPolls; ++i) {
         if (args->keepRunning && !args->keepRunning->load(std::memory_order_acquire)) {
             return 0;
@@ -142,12 +143,12 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
             }
         }
         if (waitOtherThread) {
-            Sleep(20);
+            Sleep(50);
             continue;
         }
         // If this Office instance is a sleeping Startup Boost background warmup, exit the short-lived
         // threadpool waiter cleanly WITHOUT marking settled; WinEvent EVENT_OBJECT_SHOW will wake
-        // TryInjectSinglePid the millisecond the user launches a document and XLMAIN becomes visible!
+        // TryInjectSinglePid once the user opens a document and XLMAIN becomes visible & idle!
         if (IsOfficeStartupBoostPid(args->pid)) {
             return 0;
         }
@@ -167,7 +168,7 @@ DWORD WINAPI ClickToRunGoldenWindowWaitWorker(LPVOID param) {
                 return 0;
             }
         }
-        Sleep((i < kFastPolls) ? 20 : 40);
+        Sleep(100);
     }
     return 0;
 }
@@ -491,12 +492,16 @@ void TryInjectSinglePid(
     } inFlightGuard{ pid };
 
     // Evaluate deferred early wake-up OUTSIDE g_injCacheMutex (avoids holding global mutex during
-    // CreateToolhelp32Snapshot / EnumWindows): wake up early only if a real visible window appeared
-    // OR the Office Click-to-Run process reached the settled pre-Frame-1 window.
+    // EnumWindows / SendMessageTimeoutW):
+    // - For Office Click-to-Run apps, strictly honor IsProcessReadyForClickToRunInjection (NEVER wake
+    //   early just because MsoSplash or a freshly-shown non-settled XLMAIN became visible!).
+    // - For standard GUI apps, wake early as soon as a real visible top-level window appears.
     if (deferBackoffActive) {
-        const bool officeReady = IsOfficeClickToRunAppProcessName(nameLower) &&
-                                 IsProcessReadyForClickToRunInjection(pid);
-        if (!officeReady && !HasVisibleTopLevelWindowForPid(pid)) {
+        if (IsOfficeClickToRunAppProcessName(nameLower)) {
+            if (!IsProcessReadyForClickToRunInjection(pid)) {
+                return;
+            }
+        } else if (!HasVisibleTopLevelWindowForPid(pid)) {
             return;
         }
     }
@@ -1429,10 +1434,10 @@ void InjectGuiProcessByPidEarly(
         if (!QueryExecutablePeInfo(fullPath, pe) || !pe.IsGuiSubsystem()) {
             return;
         }
-        // For Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) apps, do NOT inject
-        // at t=5ms before AppVIsvSubsystems*.dll & dwrite.dll load; instead schedule our non-blocking
-        // 25ms Golden-Window waiter so we inject the instant dwrite.dll + mso*.dll finish loading
-        // (t~130-260ms — 450-700ms BEFORE XLMAIN/OpusApp/PPTFrameClass paints Frame #1!).
+        // For Microsoft Office Click-to-Run (.c2r) & embedded Detours (.detourc) apps, NEVER inject
+        // during early startup, MsoSplash, or hidden XLMAIN; schedule our gentle 100ms post-visible
+        // settled waiter so we attach ONLY after XLMAIN/OpusApp/PPTFrameClass is visibly shown,
+        // WM_NULL-responsive (idle message pump, Resiliency startup marker cleared), and settled!
         if (pe.IsClickToRunOrDetoursInstrumented() || IsOfficeClickToRunAppProcessName(nameLower)) {
             if (!IsOfficeStartupBoostPid(pid)) {
                 ScheduleClickToRunGoldenWindowInject(

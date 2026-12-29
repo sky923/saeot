@@ -14416,111 +14416,110 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
               "BroadcastSystemFontRefresh dispatches WM_THEMECHANGED + WM_SYSCOLORCHANGE to Office frames & visible children");
     }
 
-    // 9. Settled pre-Frame-1 Click-to-Run readiness state machine, close-linger/stub guard & /Embedding classifier
+    // 9. Post-visible settled Click-to-Run readiness state machine, WM_NULL responsiveness, modal dialog exclusion & /Embedding classifier
     {
-        // Premature t=174ms (dwrite + mso only, no XLMAIN frame and no gdiplus yet) MUST defer
-        ClickToRunReadinessSnapshot premature{};
-        premature.hasDWrite = true;
-        premature.hasMso    = true;
-        const bool rejectPrematureNoFrame = !EvaluateClickToRunReadiness(premature);
+        // Office main frame class filter: genuine document frames ONLY (NEVER NUIDialog / MsoSplash!)
+        const bool frameClsOk =
+            IsOfficeMainFrameWindowClass(L"XLMAIN") &&
+            IsOfficeMainFrameWindowClass(L"XLMAINPV") &&
+            IsOfficeMainFrameWindowClass(L"OpusApp") &&
+            IsOfficeMainFrameWindowClass(L"PPTFrameClass") &&
+            IsOfficeMainFrameWindowClass(L"rctrl_renwnd32") &&
+            IsOfficeMainFrameWindowClass(L"OMain") &&
+            !IsOfficeMainFrameWindowClass(L"NUIDialog") &&
+            !IsOfficeMainFrameWindowClass(L"MsoSplash") &&
+            !IsOfficeMainFrameWindowClass(L"#32770");
 
-        // Even with all core DLLs loaded, still defer until hidden XLMAIN/OpusApp/PPTFrameClass exists
-        ClickToRunReadinessSnapshot noFrameYet = premature;
-        noFrameYet.hasGdiPlus           = true;
-        noFrameYet.hasOart              = true;
-        noFrameYet.hasUiAutomationOrGfx = true;
-        noFrameYet.uptimeMs             = 3000ULL;
-        const bool rejectSlowOpenBeforeFrame = !EvaluateClickToRunReadiness(noFrameYet);
+        // Pre-Frame-1 (hidden XLMAIN + all DLLs loaded, !hasVisibleMainFrame) MUST DEFER!
+        // Prevents mid-startup injection crashes & Safe Mode loops on Microsoft 365 v2612 (Excel 16.0.20729+).
+        ClickToRunReadinessSnapshot hiddenPreFrame1{};
+        hiddenPreFrame1.hasMainFrameWindow   = true;
+        hiddenPreFrame1.hasVisibleMainFrame  = false;
+        hiddenPreFrame1.hasVisibleSplash     = false;
+        hiddenPreFrame1.hasDWrite            = true;
+        hiddenPreFrame1.hasMso               = true;
+        hiddenPreFrame1.hasGdiPlus           = true;
+        hiddenPreFrame1.hasOart              = true;
+        hiddenPreFrame1.hasUiAutomationOrGfx = true;
+        hiddenPreFrame1.uptimeMs             = 1500ULL;
+        const bool rejectHiddenPreFrame1 = !EvaluateClickToRunReadiness(hiddenPreFrame1);
 
-        // Visible MsoSplash MUST ALWAYS block even when hidden/visible frame + all core DLLs exist!
+        // Visible MsoSplash MUST ALWAYS block even when visible frame + responsive + settled!
         ClickToRunReadinessSnapshot splashVis{};
-        splashVis.hasVisibleSplash     = true;
-        splashVis.hasMainFrameWindow   = true;
-        splashVis.hasVisibleMainFrame  = true;
-        splashVis.hasDWrite            = true;
-        splashVis.hasMso               = true;
-        splashVis.hasGdiPlus           = true;
-        splashVis.hasOart              = true;
-        splashVis.hasUiAutomationOrGfx = true;
+        splashVis.hasVisibleSplash    = true;
+        splashVis.hasMainFrameWindow  = true;
+        splashVis.hasVisibleMainFrame = true;
+        splashVis.mainFrameResponsive = true;
+        splashVis.visibleSettledMs    = 800ULL;
+        splashVis.uptimeMs            = 2000ULL;
         const bool rejectVisibleSplash = !EvaluateClickToRunReadiness(splashVis);
 
-        // True settled pre-Frame-1 window: hidden XLMAIN exists + dwrite/mso/gdiplus/oart/uia-or-gfx
-        // loaded + no visible splash + no competing same-app main process -> UNLOCK!
-        ClickToRunReadinessSnapshot preFrame1{};
-        preFrame1.hasMainFrameWindow   = true;
-        preFrame1.hasVisibleMainFrame  = false;
-        preFrame1.hasVisibleSplash     = false;
-        preFrame1.hasDWrite            = true;
-        preFrame1.hasMso               = true;
-        preFrame1.hasGdiPlus           = true;
-        preFrame1.hasOart              = true;
-        preFrame1.hasUiAutomationOrGfx = true;
-        const bool acceptPreFrame1 = EvaluateClickToRunReadiness(preFrame1);
+        // Visible XLMAIN but UI thread NOT yet responsive to WM_NULL (still opening workbook/add-ins) -> DEFER!
+        ClickToRunReadinessSnapshot visUnresponsive = splashVis;
+        visUnresponsive.hasVisibleSplash    = false;
+        visUnresponsive.mainFrameResponsive = false;
+        const bool rejectUnresponsive = !EvaluateClickToRunReadiness(visUnresponsive);
 
-        // Premature dummy XLMAIN #1 (t=270ms): missing gdiplus, oart, or uiautomationcore/gfx -> DEFER!
-        ClickToRunReadinessSnapshot missingGdip = preFrame1;
-        missingGdip.hasGdiPlus = false;
-        ClickToRunReadinessSnapshot missingOart = preFrame1;
-        missingOart.hasOart = false;
-        ClickToRunReadinessSnapshot missingUiStack = preFrame1;
-        missingUiStack.hasUiAutomationOrGfx = false;
-        const bool rejectPrematureDummyFrame =
-            !EvaluateClickToRunReadiness(missingGdip) &&
-            !EvaluateClickToRunReadiness(missingOart) &&
-            !EvaluateClickToRunReadiness(missingUiStack);
+        // Visible + responsive XLMAIN immediately after ShowWindow (visibleSettledMs < 450ms or uptime < 1000ms) -> DEFER!
+        ClickToRunReadinessSnapshot visTooFresh = visUnresponsive;
+        visTooFresh.mainFrameResponsive = true;
+        visTooFresh.visibleSettledMs    = 150ULL;
+        visTooFresh.uptimeMs            = 1200ULL;
+        ClickToRunReadinessSnapshot visLowUptime = visTooFresh;
+        visLowUptime.visibleSettledMs   = 500ULL;
+        visLowUptime.uptimeMs           = 700ULL;
+        const bool rejectUnsettled =
+            !EvaluateClickToRunReadiness(visTooFresh) &&
+            !EvaluateClickToRunReadiness(visLowUptime);
 
-        // Close -> immediate re-open linger OR transient 2nd-.xlsx handoff stub:
-        // - While another live main EXCEL.EXE is closing/lingering (otherMainHasVisibleWindow == false),
-        //   pre-Frame-1 MUST defer even for explicit `/x`!
-        // - While another live main EXCEL.EXE is open & visible (otherMainHasVisibleWindow == true),
-        //   a normal launch (transient handoff stub) MUST defer pre-Frame-1, whereas explicit `/x`
-        //   unlocks pre-Frame-1 cleanly!
-        // - Once any frame actually shows (`hasVisibleMainFrame == true`), UNLOCK!
-        ClickToRunReadinessSnapshot lingerBlocked = preFrame1;
+        // Visible + responsive XLMAIN settled >= 450ms & uptime >= 1000ms -> UNLOCK!
+        ClickToRunReadinessSnapshot visSettled = visLowUptime;
+        visSettled.uptimeMs = 1100ULL;
+        const bool acceptVisSettled = EvaluateClickToRunReadiness(visSettled);
+
+        // Already-running Office window (>= 5000ms uptime, e.g. saeot started while Excel already open)
+        // unlocks immediately once visible + responsive without waiting an extra settle cycle!
+        ClickToRunReadinessSnapshot alreadyOpen{};
+        alreadyOpen.hasMainFrameWindow  = true;
+        alreadyOpen.hasVisibleMainFrame = true;
+        alreadyOpen.mainFrameResponsive = true;
+        alreadyOpen.visibleSettledMs    = 0ULL;
+        alreadyOpen.uptimeMs            = 6000ULL;
+        const bool acceptAlreadyOpen = EvaluateClickToRunReadiness(alreadyOpen);
+
+        // Close -> immediate re-open linger: while a prior closing same-app EXCEL.EXE has NO visible
+        // window (2.4s shutdown linger), fresh launches defer until it exits; when the other EXCEL.EXE
+        // IS visibly open (e.g. `EXCEL.EXE /x`), settled visible 2nd instance unlocks cleanly!
+        ClickToRunReadinessSnapshot lingerBlocked = visSettled;
         lingerBlocked.hasOtherMainSameAppProcess = true;
         lingerBlocked.otherMainHasVisibleWindow  = false;
-        ClickToRunReadinessSnapshot lingerBlocksExplicitX = lingerBlocked;
-        lingerBlocksExplicitX.isExplicitNewInstance = true;
-        ClickToRunReadinessSnapshot openStubBlocked = lingerBlocked;
-        openStubBlocked.otherMainHasVisibleWindow = true;
-        ClickToRunReadinessSnapshot openExplicitXAllowed = openStubBlocked;
-        openExplicitXAllowed.isExplicitNewInstance = true;
-        ClickToRunReadinessSnapshot explicitSecondVisible = lingerBlocked;
-        explicitSecondVisible.hasVisibleMainFrame = true;
-        const bool lingerAndStubGateOk =
+        ClickToRunReadinessSnapshot otherOpenVisible = lingerBlocked;
+        otherOpenVisible.otherMainHasVisibleWindow = true;
+        const bool lingerGateOk =
             !EvaluateClickToRunReadiness(lingerBlocked) &&
-            !EvaluateClickToRunReadiness(lingerBlocksExplicitX) &&
-            !EvaluateClickToRunReadiness(openStubBlocked) &&
-            EvaluateClickToRunReadiness(openExplicitXAllowed) &&
-            EvaluateClickToRunReadiness(explicitSecondVisible);
+            EvaluateClickToRunReadiness(otherOpenVisible);
 
         // Office Startup Boost (Microsoft 365 v25xx-v2612+ background warmup/paused process):
-        // MUST NEVER inject pre-Frame-1 even if all modules & hidden XLMAIN exist;
-        // unlocks immediately once woken and visible (`hasVisibleMainFrame == true`)!
-        ClickToRunReadinessSnapshot boostHidden = preFrame1;
+        // NEVER injects while non-visible (even after 5s); unlocks cleanly once woken, visible,
+        // responsive, and settled!
+        ClickToRunReadinessSnapshot boostHidden = hiddenPreFrame1;
         boostHidden.isStartupBoost = true;
-        ClickToRunReadinessSnapshot boostWoken = boostHidden;
-        boostWoken.hasVisibleMainFrame = true;
+        boostHidden.uptimeMs       = 10000ULL;
+        ClickToRunReadinessSnapshot boostWoken = visSettled;
+        boostWoken.isStartupBoost = true;
         const bool startupBoostGateOk =
             !EvaluateClickToRunReadiness(boostHidden) &&
             EvaluateClickToRunReadiness(boostWoken);
 
-        // Non-oart Office apps (e.g. OneNote / Access where expectsOart == false) MUST still
-        // unlock pre-Frame-1 once hidden frame + dwrite/mso/gdiplus + uiautomationcore/gfx exist!
-        ClickToRunReadinessSnapshot nonOartApp = preFrame1;
-        nonOartApp.expectsOart = false;
-        nonOartApp.hasOart     = false;
-        const bool nonOartPreFrame1Ok = EvaluateClickToRunReadiness(nonOartApp);
-
-        // Protected View AppContainer child (XLMAINPV): wait < 400ms, unlock >= 400ms even while host EXCEL.EXE is open
-        ClickToRunReadinessSnapshot pvEarly = preFrame1;
+        // Protected View AppContainer / `/Embedding` child (XLMAINPV): wait < 2500ms, unlock >= 2500ms
+        ClickToRunReadinessSnapshot pvEarly = hiddenPreFrame1;
         pvEarly.hasProtectedViewFrame      = true;
         pvEarly.isAppContainer             = true;
         pvEarly.isEmbeddingChild           = true;
         pvEarly.hasOtherMainSameAppProcess = true;
-        pvEarly.uptimeMs                   = 200ULL;
+        pvEarly.uptimeMs                   = 1200ULL;
         ClickToRunReadinessSnapshot pvSettled = pvEarly;
-        pvSettled.uptimeMs = 450ULL;
+        pvSettled.uptimeMs = 2600ULL;
         const bool pvGateOk = !EvaluateClickToRunReadiness(pvEarly) && EvaluateClickToRunReadiness(pvSettled);
 
         // Headless /Embedding child without frame: wait < 2500ms, unlock >= 2500ms
@@ -14535,7 +14534,6 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
         const bool embGateOk = !EvaluateClickToRunReadiness(embEarly) && EvaluateClickToRunReadiness(embSettled);
 
         // /Embedding, Startup Boost, and /x explicit new-instance command-line classifiers
-        // (must NOT false-positive on workbook paths containing switch-like words!)
         const bool embCmdOk =
             IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\"  /Embedding") &&
             IsOfficeEmbeddingCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" -embedding") &&
@@ -14548,10 +14546,10 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
             IsOfficeExplicitNewInstanceCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" /x \"C:\\Users\\test\\report.xlsx\"") &&
             !IsOfficeExplicitNewInstanceCommandLine(L"\"C:\\Program Files\\Microsoft Office\\Root\\Office16\\EXCEL.EXE\" \"C:\\Users\\test\\x.xlsx\"");
 
-        CHECK(rejectPrematureNoFrame && rejectSlowOpenBeforeFrame && rejectVisibleSplash &&
-              acceptPreFrame1 && rejectPrematureDummyFrame && lingerAndStubGateOk &&
-              startupBoostGateOk && nonOartPreFrame1Ok && pvGateOk && embGateOk && embCmdOk,
-              "Click-to-Run pre-Frame-1 readiness gate enforces Startup Boost, oart, /x, close-linger/stub, splash & Protected-View guards");
+        CHECK(frameClsOk && rejectHiddenPreFrame1 && rejectVisibleSplash && rejectUnresponsive &&
+              rejectUnsettled && acceptVisSettled && acceptAlreadyOpen && lingerGateOk &&
+              startupBoostGateOk && pvGateOk && embGateOk && embCmdOk,
+              "Click-to-Run post-visible settled gate blocks hidden pre-Frame-1/NUIDialog/busy UI & unlocks after WM_NULL settle");
     }
 
     // 10. Excel / Office Font Dropdown 1-bit monochrome bitmap pass-through & msofp_ preview protection

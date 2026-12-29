@@ -159,11 +159,17 @@ bool IsCurrentProcessSafeFontOnlyUi() noexcept;
 // CreateProcessW/A, LoadLibraryExW, CreateWindowExW/A (AutoGdiScaling), and Titlebar hooks that
 // collide with AppVIsvSubsystems*.dll's Microsoft Detours hooks and custom Office CSD chrome.
 bool IsCurrentProcessOfficeClickToRun() noexcept;
+// Returns true when `cls` is a genuine Microsoft Office document main frame window class
+// (XLMAIN, XLMAINPV, OpusApp, PPTFrameClass, rctrl_renwnd32, Framework::CFrame, OMain, MSWinPub,
+// VISIOA, JWinProjMainClass) — strictly excludes MsoSplash, NUIDialog, and modal startup dialogs!
+bool IsOfficeMainFrameWindowClass(const wchar_t* cls) noexcept;
+
 // Snapshot of window & module readiness state for Microsoft Office Click-to-Run / Detours apps.
 struct ClickToRunReadinessSnapshot {
     bool     hasVisibleSplash           = false;
     bool     hasMainFrameWindow         = false; // Office main frame exists (hidden OR visible: XLMAIN/OpusApp/PPTFrameClass/...)
-    bool     hasVisibleMainFrame        = false; // Non-splash main frame is already visible
+    bool     hasVisibleMainFrame        = false; // Genuine non-splash Office main frame is visible (excludes NUIDialog / Safe Mode / modal popups)
+    bool     mainFrameResponsive        = false; // Visible main frame responded to WM_NULL (UI thread exited startup & entered idle message pump!)
     bool     hasProtectedViewFrame      = false; // XLMAINPV AppContainer Protected View child frame
     bool     isAppContainer             = false;
     bool     isEmbeddingChild           = false; // /Embedding or -Embedding child process
@@ -171,16 +177,17 @@ struct ClickToRunReadinessSnapshot {
     bool     isExplicitNewInstance      = false; // Explicit 2nd instance switch (e.g. `EXCEL.EXE /x`)
     bool     hasOtherMainSameAppProcess = false; // Another live active non-/Embedding/non-Boost process with same exe name in same session
     bool     otherMainHasVisibleWindow  = false; // True if the other live same-app process is actively visible (not mid-WM_CLOSE linger)
-    bool     expectsOart                = true;  // True for Office apps that preload oart.dll pre-Frame-1 (Excel/Word/PPT/Outlook/Pub/Visio/Project)
+    bool     expectsOart                = true;  // True for Office apps that preload oart.dll
     bool     hasDWrite                  = false;
     bool     hasMso                     = false; // Full core mso.dll loaded
-    bool     hasGdiPlus                 = false; // gdiplus.dll loaded (all hooked font DLLs already mapped)
-    bool     hasOart                    = false; // oart.dll loaded (OfficeArt — skips premature dummy XLMAIN #1)
-    bool     hasUiAutomationOrGfx       = false; // uiautomationcore.dll OR gfx.dll loaded (settled pre-Frame-1 UI stack)
+    bool     hasGdiPlus                 = false; // gdiplus.dll loaded
+    bool     hasOart                    = false; // oart.dll loaded
+    bool     hasUiAutomationOrGfx       = false; // uiautomationcore.dll OR gfx.dll loaded
+    uint64_t visibleSettledMs           = 0ULL;  // Continuous ms that (visible main frame && responsive && no splash) has held
     uint64_t uptimeMs                   = 0ULL;
 };
 
-// Pure decision function for Click-to-Run pre-Frame-1 readiness (unit-testable across all states).
+// Pure decision function for Click-to-Run post-visible settled readiness (unit-testable across all states).
 bool EvaluateClickToRunReadiness(const ClickToRunReadinessSnapshot& snap) noexcept;
 
 // Returns true if `cmdLine` contains a standalone /Embedding or -Embedding switch.
@@ -198,11 +205,12 @@ bool IsOfficeExplicitNewInstanceCommandLine(const std::wstring& cmdLine) noexcep
 // with no visible window yet.
 bool IsOfficeStartupBoostPid(DWORD pid) noexcept;
 
-// Returns true once a Click-to-Run / Detours target process (`pid`) has completed early App-V /
-// Detours bootstrap and reached the settled pre-Frame-1 window (hidden main frame created +
-// dwrite.dll + mso.dll + gdiplus.dll + expected oart.dll + uiautomationcore/gfx loaded, MsoSplash
-// not visible, not a sleeping Startup Boost background instance, and no previous closing/open
-// same-app main process contending), OR already displays a non-splash main frame window.
+// Returns true strictly once a Click-to-Run / Detours target process (`pid`) has finished startup
+// bootstrap completely: MsoSplash is gone, a genuine Office main frame (XLMAIN / OpusApp /
+// PPTFrameClass / etc., never NUIDialog or hidden XLMAIN!) is visible AND responsive to WM_NULL
+// (UI thread entered idle message pump and cleared Excel's Safe Mode Resiliency startup marker),
+// and the state has remained settled (>= 450ms visible+responsive & >= 1000ms uptime, or immediately
+// when already running >= 5000ms). Protected View /Embedding AppContainer children unlock after 2500ms.
 bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept;
 // Returns true for Chromium/CEF/Electron non-rendering subprocess command lines
 // (--type=gpu-process, --type=utility, --type=crashpad-handler, --type=broker, --type=ppapi,
