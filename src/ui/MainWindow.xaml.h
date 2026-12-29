@@ -577,11 +577,31 @@ private:
     bool m_ebdtRebuilding = false;
 
     // Diagnostics sub-tab & real-time Saeot-scoped Performance Monitor state
+    struct PerfProcRowUi {
+        DWORD        pid = 0;
+        std::wstring procLower;
+        std::wstring lastCpu;
+        std::wstring lastGpu;
+        std::wstring lastMem;
+        std::wstring lastIo;
+        std::wstring lastTitle;
+        std::wstring lastMode;
+        std::wstring lastTip;
+        winrt::Microsoft::UI::Xaml::Controls::Grid      row{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock tbCpu{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock tbGpu{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock tbMem{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock tbIo{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::TextBlock tbTitle{ nullptr };
+    };
     int      m_diagActiveTab  = 0;  // 0 = Logs, 1 = Performance
     int      m_diagHoveredTab = -1;
     bool     m_perfPaused     = false;
     bool     m_perfSpecsLoaded = false;
     bool     m_perfHasSnapshot = false;
+    bool     m_perfProcRowsDark = false;
+    std::wstring m_perfProcRowsLang;
+    std::vector<PerfProcRowUi> m_perfProcRows;
     winrt::Microsoft::UI::Xaml::DispatcherTimer m_perfTimer{ nullptr };
     std::atomic<bool> m_perfSampleInFlight{ false };
     std::atomic<bool> m_perfClosing{ false };

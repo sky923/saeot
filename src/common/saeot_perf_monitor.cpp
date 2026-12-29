@@ -70,7 +70,42 @@ size_t ComputeMonitorCacheCap(int monitorCount) noexcept {
 bool IsSaeotCoreExeNameLower(const std::wstring& lower) noexcept {
     return lower == L"saeot_svc.exe" ||
            lower == L"saeot_tray.exe" ||
-           lower == L"saeot_helper32.exe";
+           lower == L"saeot_helper32.exe" ||
+           lower == L"saeot_cli.exe" ||
+           lower == L"saeot_setup.exe";
+}
+
+int SaeotCoreProcessSortRank(const std::wstring& lower) noexcept {
+    if (lower == L"saeot_svc.exe")      return 0;
+    if (lower == L"saeot_tray.exe")     return 1;
+    if (lower == L"saeot_helper32.exe") return 2;
+    if (lower == L"saeot_cli.exe")      return 3;
+    if (lower == L"saeot_setup.exe")    return 4;
+    return 5;
+}
+
+std::unordered_map<DWORD, std::wstring> CollectWindowTitlesForPids(const std::unordered_set<DWORD>& targetPids) {
+    struct Ctx {
+        const std::unordered_set<DWORD>* pids;
+        std::unordered_map<DWORD, std::wstring> titles;
+    } ctx{ &targetPids, {} };
+    if (targetPids.empty()) return ctx.titles;
+
+    EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
+        auto* c = reinterpret_cast<Ctx*>(lp);
+        if (!IsWindowVisible(hwnd)) return TRUE;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (c->pids->find(pid) == c->pids->end()) return TRUE;
+        if (c->titles.find(pid) != c->titles.end()) return TRUE;
+        wchar_t buf[256]{};
+        const int len = GetWindowTextW(hwnd, buf, _countof(buf));
+        if (len > 0) {
+            c->titles.emplace(pid, std::wstring(buf, static_cast<size_t>(len)));
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.titles;
 }
 
 std::wstring QueryProcessArchTag(HANDLE hProc) noexcept {
@@ -593,6 +628,9 @@ SaeotPerfSnapshot SaeotPerfMonitor::SampleNow(bool refreshProcessList) {
     }
 
     std::unordered_set<DWORD> liveCorePids;
+    for (const auto& cr : coreRows) liveCorePids.insert(cr.pid);
+    const auto coreWindowTitles = CollectWindowTitlesForPids(liveCorePids);
+
     uint64_t coreMemBytesTotal = 0;
     double   coreCpuPctTotal   = 0.0;
     double   coreIoKBsTotal    = 0.0;
@@ -600,7 +638,6 @@ SaeotPerfSnapshot SaeotPerfMonitor::SampleNow(bool refreshProcessList) {
     double   coreVramMBTotal   = 0.0;
 
     for (const auto& cr : coreRows) {
-        liveCorePids.insert(cr.pid);
         uint64_t cpu100 = 0, wsBytes = 0, privBytes = 0, ioBytes = 0;
         std::wstring arch, imgPath;
         if (!QueryProcessCounters(cr.pid, cpu100, wsBytes, privBytes, ioBytes, &arch, &imgPath)) {
@@ -640,6 +677,8 @@ SaeotPerfSnapshot SaeotPerfMonitor::SampleNow(bool refreshProcessList) {
         pi.procName         = cr.name;
         pi.arch             = arch;
         pi.imagePath        = imgPath;
+        auto wtit = coreWindowTitles.find(cr.pid);
+        if (wtit != coreWindowTitles.end()) pi.windowTitle = wtit->second;
         pi.isCoreProcess    = true;
         pi.modeTag          = (ToLowerW(cr.name) == L"saeot_tray.exe") ? kPerfModeSelfTray : kPerfModeFull;
         pi.saeotCpuPct      = procCpuPct;
@@ -654,14 +693,9 @@ SaeotPerfSnapshot SaeotPerfMonitor::SampleNow(bool refreshProcessList) {
         else ++it;
     }
     snap.coreProcessCount = snap.processes.size();
+    (void)refreshProcessList;
 
-    // 3. Refresh hooked desktop processes list (at most every 2s unless forced)
-    if (refreshProcessList || m_lastHookEnumMs == 0 || (nowMs - m_lastHookEnumMs) >= 2000ULL) {
-        m_cachedHookedList = EnumerateHookedProcesses();
-        m_lastHookEnumMs = nowMs;
-    }
-
-    // 4. Read live per-process hook telemetry slots (strictly Saeot logic inside hooked apps!)
+    // 3. Read live per-process hook telemetry slots (strictly Saeot logic inside hooked apps!)
     struct SlotDeltaMetrics {
         PerfHookModeTag modeTag        = kPerfModeUnknown;
         int64_t         liveCacheBytes = 0;
@@ -678,6 +712,7 @@ SaeotPerfSnapshot SaeotPerfMonitor::SampleNow(bool refreshProcessList) {
     int64_t deltaHitsTotal      = 0;
     int64_t deltaMissTotal      = 0;
     double  renderCallsPerSec   = 0.0;
+    size_t  liveHookSlotCount   = 0u;
 
     if (m_telemetry.IsValid()) {
         const SaeotPerfSharedBlock* blk = m_telemetry.Get();
@@ -741,6 +776,7 @@ SaeotPerfSnapshot SaeotPerfMonitor::SampleNow(bool refreshProcessList) {
 
             // Avoid double-counting saeot_tray.exe self-rendering in core totals (still keep slotMetrics for hit rate)
             if (liveCorePids.find(pid) == liveCorePids.end()) {
+                ++liveHookSlotCount;
                 hookCacheBytesTotal += curCache;
                 hookCpuPctTotal     += sm.cpuPct;
                 hookGpuPctTotal     += sm.gpuPct;
@@ -784,43 +820,20 @@ SaeotPerfSnapshot SaeotPerfMonitor::SampleNow(bool refreshProcessList) {
         m_prevRenderCalls  = totCalls;
     }
 
-    // 5. Merge hooked desktop processes with live Saeot telemetry into affected process list
-    for (const auto& hp : m_cachedHookedList) {
-        if (liveCorePids.find(hp.pid) != liveCorePids.end()) continue;
-        SaeotAffectedProcessInfo pi{};
-        pi.pid           = hp.pid;
-        pi.procName      = hp.procName;
-        pi.arch          = hp.arch;
-        pi.imagePath     = hp.imagePath;
-        pi.windowTitle   = hp.windowTitle;
-        pi.isCoreProcess = false;
-
-        uint64_t dummyCpu = 0, wsBytes = 0, privBytes = 0, dummyIo = 0;
-        if (QueryProcessCounters(hp.pid, dummyCpu, wsBytes, privBytes, dummyIo)) {
-            pi.hostWorkingSetMB = static_cast<double>(wsBytes) / (1024.0 * 1024.0);
-        }
-
-        auto smIt = slotMetricsByPid.find(hp.pid);
+    // 4. Keep process list strictly scoped to saeot's own processes (stable order -> zero visual churn!)
+    //    Hooked desktop app telemetry continues to feed the live graphs & engine summary cleanly.
+    snap.hookedProcessCount = liveHookSlotCount;
+    for (auto& pi : snap.processes) {
+        auto smIt = slotMetricsByPid.find(pi.pid);
         if (smIt != slotMetricsByPid.end()) {
-            pi.modeTag         = smIt->second.modeTag;
-            pi.saeotCpuPct     = smIt->second.cpuPct;
-            pi.saeotGpuPct     = smIt->second.gpuPct;
-            pi.saeotMemKB      = static_cast<double>(smIt->second.liveCacheBytes) / 1024.0;
-            pi.saeotIoKBs      = smIt->second.ioKBs;
             pi.glyphHitRatePct = smIt->second.hitRatePct;
         }
-        snap.processes.push_back(std::move(pi));
     }
-    snap.hookedProcessCount = (snap.processes.size() >= snap.coreProcessCount)
-        ? (snap.processes.size() - snap.coreProcessCount) : 0u;
 
-    // Sort: Core processes first, then hooked processes with highest Saeot memory/CPU activity, then alphabetical
     std::sort(snap.processes.begin(), snap.processes.end(), [](const SaeotAffectedProcessInfo& a, const SaeotAffectedProcessInfo& b) {
-        if (a.isCoreProcess != b.isCoreProcess) return a.isCoreProcess > b.isCoreProcess;
-        const bool aVis = !a.windowTitle.empty();
-        const bool bVis = !b.windowTitle.empty();
-        if (aVis != bVis) return aVis > bVis;
-        if (std::fabs(a.saeotMemKB - b.saeotMemKB) > 16.0) return a.saeotMemKB > b.saeotMemKB;
+        const int ra = SaeotCoreProcessSortRank(ToLowerW(a.procName));
+        const int rb = SaeotCoreProcessSortRank(ToLowerW(b.procName));
+        if (ra != rb) return ra < rb;
         int cmp = _wcsicmp(a.procName.c_str(), b.procName.c_str());
         if (cmp != 0) return cmp < 0;
         return a.pid < b.pid;
