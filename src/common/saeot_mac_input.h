@@ -323,4 +323,29 @@ bool ShouldBlockSubwordForNonEditSurface(
     bool allowTsfRead,
     bool fgStale) noexcept;
 
+// Returns true when the foreground window/element is a console host or terminal emulator
+// (conhost.exe / OpenConsole.exe / Windows Terminal wt.exe / TermControl / mintty / etc.)
+// where Shift+Arrow enters terminal selection/mark mode instead of editable text selection,
+// so subword deletion must emit direct VK_BACK/VK_DELETE steps rather than Shift+Arrow+VK_BACK.
+bool IsConsoleOrTerminalFocus(
+    std::wstring_view fgClass,
+    std::wstring_view fgProcLower,
+    std::wstring_view elemClass) noexcept;
+
+// Trims trailing blank screen-buffer padding spaces strictly past `caretOffset` in console UIA lines
+// so forward subword move/delete stops cleanly at the end of typed text instead of stepping across
+// 80+ empty terminal columns.
+std::wstring_view TrimConsoleTrailingPadding(std::wstring_view lineView, size_t caretOffset) noexcept;
+
+// Returns true when `cls` is a Scintilla editor window class (e.g. Notepad++, SciTE).
+bool IsScintillaWindowClassName(std::wstring_view cls) noexcept;
+
+// Computes the exact next subword target byte offset inside an encoded byte window
+// (`CP_UTF8` or ANSI `codePage`) around `caretByteInWindow` using `ComputeSubwordBoundary`.
+size_t ComputeEncodedSubwordByteTarget(
+    std::string_view encodedWindow,
+    size_t caretByteInWindow,
+    UINT codePage,
+    bool moveRight) noexcept;
+
 } // namespace saeot
