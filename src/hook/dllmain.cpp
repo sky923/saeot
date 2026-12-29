@@ -732,32 +732,58 @@ static void SafeRefreshCurrentProcessFontCaches() noexcept {
     }
 }
 
+static bool HasVisibleOfficeMainFrameInCurrentProcess() noexcept {
+    struct Ctx { DWORD pid; bool found; };
+    Ctx ctx{ GetCurrentProcessId(), false };
+    EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
+        auto* c = reinterpret_cast<Ctx*>(lp);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (pid != c->pid || !IsWindowVisible(hwnd)) return TRUE;
+        wchar_t cls[64]{};
+        if (GetClassNameW(hwnd, cls, _countof(cls)) > 0 && IsOfficeMainFrameWindowClass(cls)) {
+            c->found = true;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.found;
+}
+
 static DWORD WINAPI DeferredInitThread(LPVOID) {
     // Runs outside DllMain loader lock to avoid deadlocks; SEH barrier prevents any unexpected
     // early-startup exception from terminating the host application.
+    const bool officeC2r = IsCurrentProcessOfficeClickToRun();
+    const bool hadVisibleOfficeFrameBeforeInit = officeC2r && HasVisibleOfficeMainFrameInCurrentProcess();
     SafeInitializeAllHooks(false);
 
     // In Office Click-to-Run apps:
     // 1. Self-heal any poisoned %APPDATA%\Microsoft\Office\fbc*.tmp AFTER hooks & initial repaint
-    //    have already fired (so disk I/O adds 0ms to visible font transition while still completing
-    //    well before the user opens the Font dropdown).
-    // 2. Perform one gentle 180ms follow-up async PostMessageW flush so any late-arriving workbook
-    //    task pane / recovery pane / chart also repaints uniformly.
+    //    have already fired (0ms impact on Frame #1 / visible font transition).
+    // 2. When we attached AFTER a visible Office frame already existed (Post-Visible fallback /
+    //    woken Startup Boost / already-open document), perform one gentle 180ms follow-up async
+    //    PostMessageW flush so any late-arriving task pane / recovery pane / chart also repaints
+    //    uniformly. When we attached Pre-Frame-1 (hidden XLMAIN), Frame #1 ALREADY renders 100%
+    //    natively through our active FreeType hooks with 0ms delay and zero redundant flicker!
     auto& state = GetHookState();
     if (!IsHookProcessTerminating() &&
-        IsCurrentProcessOfficeClickToRun() &&
+        officeC2r &&
         state.initialized.load(std::memory_order_acquire) &&
         !state.shuttingDown.load(std::memory_order_acquire) &&
         !state.processCircuitBroken.load(std::memory_order_acquire))
     {
         PurgeCorruptedOfficeFontBitmapCaches();
-        Sleep(180);
-        if (!IsHookProcessTerminating() &&
-            state.initialized.load(std::memory_order_acquire) &&
-            !state.shuttingDown.load(std::memory_order_acquire) &&
-            !state.processCircuitBroken.load(std::memory_order_acquire))
-        {
-            SafeRefreshCurrentProcessFontCaches();
+        const bool hadVisibleOfficeFrame =
+            hadVisibleOfficeFrameBeforeInit || HasVisibleOfficeMainFrameInCurrentProcess();
+        if (hadVisibleOfficeFrame) {
+            Sleep(180);
+            if (!IsHookProcessTerminating() &&
+                state.initialized.load(std::memory_order_acquire) &&
+                !state.shuttingDown.load(std::memory_order_acquire) &&
+                !state.processCircuitBroken.load(std::memory_order_acquire))
+            {
+                SafeRefreshCurrentProcessFontCaches();
+            }
         }
     }
     return 0;

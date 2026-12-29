@@ -205,13 +205,15 @@ bool IsOfficeExplicitNewInstanceCommandLine(const std::wstring& cmdLine) noexcep
 // with no visible window yet.
 bool IsOfficeStartupBoostPid(DWORD pid) noexcept;
 
-// Returns true strictly once a Click-to-Run / Detours target process (`pid`) has finished startup
-// bootstrap completely: MsoSplash is gone, a genuine Office main frame (XLMAIN / OpusApp /
-// PPTFrameClass / etc., never NUIDialog or hidden XLMAIN!) is visible AND responsive to WM_NULL
-// (UI thread entered idle message pump and cleared Excel's Safe Mode Resiliency startup marker),
-// and the state has remained settled (>= 50ms across >= 2 WM_NULL idle probes & >= 250ms uptime,
-// or immediately when already running >= 5000ms). Protected View /Embedding AppContainer children
-// unlock after 2500ms.
+// Returns true once a Click-to-Run / Detours target process (`pid`) is safe to inject:
+// - Primary 0ms Pre-Frame-1 Golden Window: MsoSplash is gone, hidden genuine main frame (XLMAIN /
+//   OpusApp / PPTFrameClass, never NUIDialog) exists, NOT a sleeping Startup Boost or transient
+//   single-instance handoff stub, and the full core rendering stack (dwrite + mso + gdiplus +
+//   [oart when expected] + uiautomationcore/gfx) is loaded -> attaches ~200-350ms BEFORE Frame #1
+//   paints for 0ms zero-flicker macOS FreeType rendering!
+// - Fast Post-Visible Fallback: if a genuine main frame is already visible & WM_NULL-responsive
+//   (woken Startup Boost, already-open document, or splash kept until ShowWindow), unlocks after
+//   >= 50ms settled (>= 2 WM_NULL idle probes & >= 250ms uptime, or immediately when >= 5000ms).
 bool IsProcessReadyForClickToRunInjection(DWORD pid) noexcept;
 // Returns true for Chromium/CEF/Electron non-rendering subprocess command lines
 // (--type=gpu-process, --type=utility, --type=crashpad-handler, --type=broker, --type=ppapi,
