@@ -69,8 +69,6 @@ struct MainWindow : MainWindowT<MainWindow> {
 
     void OnToggleActiveClick(winrt::Windows::Foundation::IInspectable const&,
                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnTitleRebootPillClick(winrt::Windows::Foundation::IInspectable const&,
-                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnApplyClick(winrt::Windows::Foundation::IInspectable const&,
                       winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnResetClick(winrt::Windows::Foundation::IInspectable const&,
@@ -222,10 +220,12 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnEbdtSelectionChanged(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
 
-    // Diagnostics Page events (Connected Sub-Tabs: Logs | Performance)
+    // Diagnostics Page events (Connected Sub-Tabs: Logs | Performance | EBDT Mirror Cache)
     void OnDiagTabLogsClick(winrt::Windows::Foundation::IInspectable const&,
                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnDiagTabPerfClick(winrt::Windows::Foundation::IInspectable const&,
+                            winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnDiagTabEbdtClick(winrt::Windows::Foundation::IInspectable const&,
                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnDiagTabBorderTapped(winrt::Windows::Foundation::IInspectable const&,
                                winrt::Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
@@ -289,8 +289,6 @@ struct MainWindow : MainWindowT<MainWindow> {
                                winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnOpenReleasePageClick(winrt::Windows::Foundation::IInspectable const&,
                                 winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnOpenHomepageClick(winrt::Windows::Foundation::IInspectable const&,
-                             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     // General & Terms Page events
     void OnLangChanged(winrt::Windows::Foundation::IInspectable const&,
@@ -301,8 +299,8 @@ struct MainWindow : MainWindowT<MainWindow> {
                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnGenErrorNotificationsToggled(winrt::Windows::Foundation::IInspectable const&,
                                         winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnStopAllClick(winrt::Windows::Foundation::IInspectable const&,
-                        winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGenOpenAuthorClick(winrt::Windows::Foundation::IInspectable const&,
+                              winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnGenOpenGithubClick(winrt::Windows::Foundation::IInspectable const&,
                               winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnGenOpenWebsiteClick(winrt::Windows::Foundation::IInspectable const&,
@@ -603,8 +601,9 @@ private:
         winrt::Microsoft::UI::Xaml::Controls::TextBlock tbIo{ nullptr };
         winrt::Microsoft::UI::Xaml::Controls::TextBlock tbTitle{ nullptr };
     };
-    int      m_diagActiveTab  = 0;  // 0 = Logs, 1 = Performance
+    int      m_diagActiveTab  = 0;  // 0 = Logs, 1 = Performance, 2 = EBDT Mirror Cache
     int      m_diagHoveredTab = -1;
+    bool     m_generalUpdateAvail = false;
     bool     m_perfPaused     = false;
     bool     m_perfSpecsLoaded = false;
     bool     m_perfHasSnapshot = false;

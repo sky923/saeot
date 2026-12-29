@@ -16757,6 +16757,117 @@ void TestErrorNotificationDedupRedBadgeAndQuickExclude() {
     }
 }
 
+// ============================================================================
+// Test 30: v2.14.0 Settings UI Consolidation, Softened Restart Copy & Auto-Update
+// ============================================================================
+void TestSettingsUiConsolidationSoftRestartAndAutoUpdate() {
+    printf("\n[Test 30] Settings UI Consolidation, Softened Restart Wording, Clickable Dev Links & General Update Badge\n");
+
+    // Part 1: 5-language nav renames & softened restart recommendation copy (zero harsh reboot-required phrases)
+    {
+        const std::wstring prevLang = i18n::GetLanguagePreference();
+        bool navNamesOk = true;
+        i18n::SetLanguage(L"ko");
+        navNamesOk = navNamesOk && (i18n::Tr("gui.nav.diag") == L"진단 · 로그") && (i18n::Tr("gui.nav.general") == L"일반");
+        i18n::SetLanguage(L"en");
+        navNamesOk = navNamesOk && (i18n::Tr("gui.nav.diag") == L"Diagnostics & Logs") && (i18n::Tr("gui.nav.general") == L"General");
+        i18n::SetLanguage(L"ja");
+        navNamesOk = navNamesOk && (i18n::Tr("gui.nav.diag") == L"診断・ログ") && (i18n::Tr("gui.nav.general") == L"一般");
+        i18n::SetLanguage(L"zh-cn");
+        navNamesOk = navNamesOk && (i18n::Tr("gui.nav.diag") == L"诊断与日志") && (i18n::Tr("gui.nav.general") == L"常规");
+        i18n::SetLanguage(L"zh-tw");
+        navNamesOk = navNamesOk && (i18n::Tr("gui.nav.diag") == L"診斷與記錄") && (i18n::Tr("gui.nav.general") == L"一般");
+
+        const wchar_t* langs[] = { L"ko", L"en", L"ja", L"zh-cn", L"zh-tw" };
+        const char* rebootKeys[] = {
+            "balloon.fontsub_reboot.title", "balloon.fontsub_reboot.msg", "balloon.fontsub_reboot.msg_restore",
+            "gui.reboot.title_badge", "gui.reboot.nav_pill", "gui.reboot.badge_tip",
+            "gui.fontsub.saved_reboot_needed", "gui.fontsub.reboot.dlg_title",
+            "gui.fontsub.reboot.dlg_hdr_apply", "gui.fontsub.reboot.dlg_hdr_restore",
+            "gui.fontsub.reboot.dlg_areas_lbl", "gui.fontsub.reboot.banner_title",
+            "gui.fontsub.reboot.banner_desc", "gui.fontsub.reboot.banner_desc_restore",
+            "cli.fontsub.reboot_required", "cli.fontsub.reboot_restore"
+        };
+        const wchar_t* forbiddenPhrases[] = {
+            L"리부트 필요", L"리부트가 필요", L"리부트) 필요", L"Reboot Required",
+            L"再起動が必要", L"再起動 (リブート) が必要", L"需要重启", L"需要重新開機", L"需要重新啟動"
+        };
+        bool softenedOk = true;
+        for (const wchar_t* lc : langs) {
+            i18n::SetLanguage(lc);
+            for (const char* k : rebootKeys) {
+                const std::wstring v = i18n::Tr(k);
+                std::wstring keyW(k, k + std::strlen(k));
+                if (v.empty() || v == keyW) {
+                    softenedOk = false;
+                }
+                for (const wchar_t* bad : forbiddenPhrases) {
+                    if (v.find(bad) != std::wstring::npos) {
+                        printf("  [DBG Test30] harsh wording in %ls:%s => %ls\n", lc, k, v.c_str());
+                        softenedOk = false;
+                    }
+                }
+            }
+        }
+        i18n::SetLanguage(prevLang);
+        CHECK(navNamesOk && softenedOk,
+              "All 5 languages use updated Diagnostics/General nav titles and softened restart-recommendation wording");
+    }
+
+    // Part 2: MainWindow XAML & C++ structural contracts
+    {
+        auto findRepoFile = [](const wchar_t* rel) -> std::wstring {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 5; ++up) {
+                std::wstring cand = dir + L"\\" + rel;
+                if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) return cand;
+                size_t sl = dir.find_last_of(L"\\/");
+                if (sl == std::wstring::npos) break;
+                dir.resize(sl);
+            }
+            return {};
+        };
+        bool uiConsolidatedOk = true;
+        const std::wstring xamlPath = findRepoFile(L"src\\ui\\MainWindow.xaml");
+        const std::wstring cppPath  = findRepoFile(L"src\\ui\\MainWindow.xaml.cpp");
+        if (!xamlPath.empty() && !cppPath.empty()) {
+            std::ifstream fx(xamlPath), fc(cppPath);
+            const std::string sx((std::istreambuf_iterator<char>(fx)), std::istreambuf_iterator<char>());
+            const std::string sc((std::istreambuf_iterator<char>(fc)), std::istreambuf_iterator<char>());
+
+            const bool noRemovedItems =
+                (sx.find("BtnTitleRebootPill") == std::string::npos) &&
+                (sc.find("BtnTitleRebootPill") == std::string::npos) &&
+                (sx.find("BadgeDiagPerfCount") == std::string::npos) &&
+                (sc.find("BadgeDiagPerfCount") == std::string::npos) &&
+                (sx.find("NavItemEbdt") == std::string::npos) &&
+                (sx.find("PageEbdt") == std::string::npos) &&
+                (sx.find("NavItemUpdates") == std::string::npos) &&
+                (sx.find("PageUpdates") == std::string::npos) &&
+                (sx.find("CardUpdHomepage") == std::string::npos) &&
+                (sx.find("CardGenAbout") == std::string::npos) &&
+                (sx.find("BtnStopAll") == std::string::npos);
+
+            const bool consolidatedItemsPresent =
+                (sx.find("x:Name=\"TabDiagEbdt\"") != std::string::npos) &&
+                (sx.find("x:Name=\"PanelDiagEbdtTab\"") != std::string::npos) &&
+                (sc.find("OnDiagTabEbdtClick") != std::string::npos) &&
+                (sx.find("x:Name=\"PanelGenUpdates\"") != std::string::npos) &&
+                (sx.find("x:Name=\"BadgeNavGeneralUpdate\"") != std::string::npos) &&
+                (sx.find("x:Name=\"NavGeneralUpdateBadge\"") != std::string::npos) &&
+                (sx.find("x:Name=\"LinkGenDevAuthorUrl\"") != std::string::npos) &&
+                (sx.find("x:Name=\"LinkGenDevRepoUrl\"") != std::string::npos) &&
+                (sx.find("x:Name=\"LinkGenDevWebUrl\"") != std::string::npos) &&
+                (sc.find("OnGenOpenAuthorClick") != std::string::npos) &&
+                (sc.find("TriggerAsyncUpdateCheck") != std::string::npos);
+
+            uiConsolidatedOk = noRemovedItems && consolidatedItemsPresent;
+        }
+        CHECK(uiConsolidatedOk,
+              "MainWindow removes titlebar reboot pill/perf count/homepage/stop-all cards, embeds EBDT & Updates tabs, adds clickable dev links & General update badge");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -17029,6 +17140,7 @@ int main(int argc, char** argv) {
     TestPerMonitorMixedDpiAndUninstallerHardening();
     TestInstallRestartDialogAndSaeotPerfMonitor();
     TestErrorNotificationDedupRedBadgeAndQuickExclude();
+    TestSettingsUiConsolidationSoftRestartAndAutoUpdate();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);
