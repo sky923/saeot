@@ -2751,7 +2751,6 @@ void MainWindow::RefreshLocalization() {
     if (LblFootnoteMacJetBrains()) LblFootnoteMacJetBrains().Text(W2H(i18n::Tr("gui.footnote.mac.ide_restart")));
     if (LblFootnoteApplyToTray())  LblFootnoteApplyToTray().Text(W2H(i18n::Tr("gui.footnote.apply_to_tray")));
     if (LblFootnoteErrorNotifications())    LblFootnoteErrorNotifications().Text(W2H(i18n::Tr("gui.footnote.error_notifications")));
-    if (LblFootnoteGenErrorNotifications()) LblFootnoteGenErrorNotifications().Text(W2H(i18n::Tr("gui.footnote.error_notifications")));
 
     // Page 1D System Settings (Shell Icon Overlays) labels
     if (LblSysBannerTitle())       LblSysBannerTitle().Text(W2H(i18n::Tr("gui.sys.banner.title")));
@@ -2893,7 +2892,6 @@ void MainWindow::RefreshLocalization() {
     LblLang().Text            (W2H(i18n::Tr("gui.lbl.language")));
     LblTheme().Text           (W2H(i18n::Tr("gui.lbl.theme")));
     SetToggleHeader(ToggleApplyToTray(), i18n::Tr("gui.chk.apply_to_tray"));
-    if (ToggleGenErrorNotifications()) SetToggleHeader(ToggleGenErrorNotifications(), i18n::Tr("gui.chk.error_notifications"));
 
     if (LblGenDevTitle())      LblGenDevTitle().Text     (W2H(i18n::Tr("gui.gen.dev.title")));
     if (LblGenDevSubtitle())   LblGenDevSubtitle().Text  (W2H(i18n::Tr("gui.gen.dev.subtitle")));
@@ -3052,8 +3050,7 @@ void MainWindow::SyncControlsFromEditingConfig() {
     ToggleAutoGdiScaling().IsOn(gen.autoGdiScaling);
     ToggleApplyToTray().IsOn(gen.applyToTray);
     ToggleTraceLog().IsOn(gen.enableTraceLog);
-    if (ToggleErrorNotifications())    ToggleErrorNotifications().IsOn(gen.enableErrorNotifications);
-    if (ToggleGenErrorNotifications()) ToggleGenErrorNotifications().IsOn(gen.enableErrorNotifications);
+    if (ToggleErrorNotifications()) ToggleErrorNotifications().IsOn(gen.enableErrorNotifications);
 
     int langSel = 0;
     if (!gen.language.empty() && _wcsicmp(gen.language.c_str(), L"auto") != 0) {
@@ -3891,11 +3888,7 @@ void MainWindow::OnTraceLogToggled(IInspectable const&, RoutedEventArgs const&) 
 
 void MainWindow::OnErrorNotificationsToggled(IInspectable const&, RoutedEventArgs const&) {
     if (m_syncingUi) return;
-    const bool enabled = ToggleErrorNotifications().IsOn();
-    m_syncingUi = true;
-    if (ToggleGenErrorNotifications()) ToggleGenErrorNotifications().IsOn(enabled);
-    m_syncingUi = false;
-    ActionChangeErrorNotifications(enabled);
+    ActionChangeErrorNotifications(ToggleErrorNotifications().IsOn());
 }
 
 void MainWindow::OnDiagDetailQuickExcludeClick(IInspectable const&, RoutedEventArgs const&) {
@@ -5250,15 +5243,6 @@ void MainWindow::OnThemeChanged(IInspectable const&, SelectionChangedEventArgs c
 void MainWindow::OnApplyToTrayToggled(IInspectable const&, RoutedEventArgs const&) {
     if (m_syncingUi) return;
     ActionChangeApplyToTray(ToggleApplyToTray().IsOn());
-}
-
-void MainWindow::OnGenErrorNotificationsToggled(IInspectable const&, RoutedEventArgs const&) {
-    if (m_syncingUi) return;
-    const bool enabled = ToggleGenErrorNotifications().IsOn();
-    m_syncingUi = true;
-    if (ToggleErrorNotifications()) ToggleErrorNotifications().IsOn(enabled);
-    m_syncingUi = false;
-    ActionChangeErrorNotifications(enabled);
 }
 
 void MainWindow::OnGenOpenAuthorClick(IInspectable const&, RoutedEventArgs const&) {

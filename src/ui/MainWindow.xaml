@@ -3617,11 +3617,6 @@
                                     <TextBlock x:Name="LblFootnoteApplyToTray" FontSize="11" TextWrapping="Wrap"
                                                Foreground="{ThemeResource SaeotMutedText}" />
                                 </StackPanel>
-                                <StackPanel Spacing="2">
-                                    <ToggleSwitch x:Name="ToggleGenErrorNotifications" Toggled="OnGenErrorNotificationsToggled" />
-                                    <TextBlock x:Name="LblFootnoteGenErrorNotifications" FontSize="11" TextWrapping="Wrap"
-                                               Foreground="{ThemeResource SaeotMutedText}" />
-                                </StackPanel>
                             </StackPanel>
                         </Border>
 

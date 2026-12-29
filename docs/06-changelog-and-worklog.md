@@ -1,6 +1,6 @@
 # saeot 개발 작업 로그 및 검증 보고서 (Changelog & Worklog)
 
-**최신 버전**: `v2.14.0` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
+**최신 버전**: `v2.14.1` · **검증 환경**: Windows 11 Pro (`26300`), MSVC 19.52 (VS 18 Community), Windows SDK `10.0.26100.0`, CMake + Ninja  
 
 > [!TIP]
 > v1.0 초기 구축부터 최신 릴리스까지 시간순으로 기록합니다. 최신 변경은 아래 목차로 이동하세요.
@@ -9,6 +9,7 @@
 
 | 버전 | 주요 변경 요약 | 바로가기 |
 |---|---|---|
+| **v2.14.1** | **`일반` 탭의 중복 `오류 발생 시 Windows 시스템 알림 표시` 토글 제거 (`release` 채널)** — `일반` 탭(`CardGenAppearance`)에 중복 배치되어 있던 `ToggleGenErrorNotifications` 및 각주(`LblFootnoteGenErrorNotifications`)를 제거해 해당 옵션을 `진단 · 로그` → `로그` 탭으로 일원화하고 `Test 29` 계약을 갱신 | [151. v2.14.1 ↓](#v2-14-1) |
 | **v2.14.0** | **설정 창 내비게이션·UI 대폭 간소화, 재시작 안내 표현 순화, 개발자 URL 클릭 열기 및 설정 창 열기 시 자동 업데이트 확인 (`release` 채널)** — ① 설정 창 타이틀바의 `시스템 리부트 필요` 알약(`BtnTitleRebootPill`)을 완전히 제거하고, 새옷 전반(GUI·트레이 알림·대화상자·배너·각주·CLI)의 `시스템 리부트 필요` 표현을 5개 언어(`ko`/`en`/`ja`/`zh-cn`/`zh-tw`) 모두 **시스템 재시작 권장** 표현으로 순화, ② `진단 · 오류 로그` 탭을 **`진단 · 로그`**로 개명하고 `성능` 서브 탭의 숫자 배지(`BadgeDiagPerfCount`)를 제거하며, 기존 독립 메뉴였던 **`EBDT 미러 캐시`**를 **`진단 · 로그`** 하위의 3번째 연결 서브 탭(`로그` · `성능` · `EBDT 미러 캐시`)으로 통합(`UiNavPage::EbdtMirrors` 단축 경로 자동 라우팅), ③ `일반 · 약관` 탭을 **`일반`**으로 개명하고 기존 `일반` 탭의 **`새옷 완전 끄기` 카드(`CardGenAbout`)**와 `업데이트` 탭의 **`공식 홈페이지` 카드(`CardUpdHomepage`)** 및 별도 `업데이트` 메뉴를 제거한 뒤 `업데이트` 컨텐츠(`UpdateHeroCard`·`CardUpdChannel`)를 `일반` 탭의 해당 위치로 통합(`UiNavPage::Updates` 단축 경로 자동 라우팅), ④ `개발자 · 개발 정보` 카드의 저자(`https://github.com/sky923`)·저장소(`https://github.com/sky923/saeot`)·웹사이트(`https://sky923.github.io/saeot/`) URL을 클릭 시 기본 브라우저로 즉시 열리는 `HyperlinkButton` 링크로 개선, ⑤ 설정 창이 열릴 때 비차단 백그라운드 업데이트 확인을 자동 실행하고 새 업데이트가 존재하면 **`일반` 탭**에 배지(`BadgeNavGeneralUpdate`·`NavGeneralUpdateBadge`·툴팁)를 실시간 표시, 신규 `Test 30` 포함 **249/249 PASS** | [150. v2.14.0 ↓](#v2-14-0) |
 | **v2.13.4** | **폰트 교체(공통 스타일·윈도우 UI·폰트군 규칙) 카드 및 미지원 문자 영역 보완 레이아웃 붕괴 근본 수정 (`release` 채널)** — ① `PopulateSlotFallbackPanel`이 3열 공통 스타일·2열 윈도우 UI 카드 내부에서도 좌측 `255px` 고정 열을 강제해 우측 보완 폰트 버튼·칩·미리보기 텍스트가 1글자 세로 줄로 압착되던 근본 원인을 제거하고, 1순위 규칙 카드와 동일하게 영역 제목(줄바꿈 지원)과 보완 폰트 피커를 100% 전체 카드 폭으로 상하 적층, ② `공통 스타일 대표 폰트 교체` 3열 배치를 충분한 카드 폭(`>= 412dp`)이 확보되는 울트라와이드(`tier >= 4`, `>= 1360dp`)로 상향해 일반 창 폭(`1040~1359dp`)의 과밀 압착을 해소, ③ 공통 스타일·윈도우 UI·인라인 편집기의 모든 폰트 액션 버튼 바를 고정 `StackPanel`에서 자동 줄바꿈 `WrapPanel`로 전환하고 1순위 규칙 카드 상하 적층 임계값을 `tier < 2`(`< 680dp`)로 개선, **247/247 PASS** | [149. v2.13.4 ↓](#v2-13-4) |
 | **v2.13.3** | **오류 로그 `빠른 조치`를 하단 설명 뷰 상단으로 이동 & 이미 조치 완료 시 버튼 숨김 + `조치가 취해짐` 상태 표시 (`release` 채널)** — ① 상단 오류 로그 리스트(`ListDiag`)에서 `빠른 조치` 열을 제거해 6열 테이블을 간결하게 복원하고, 조치 가능한 오류 항목 선택 시 하단 설명 뷰(`DiagDetailCard`) 최상단에 전용 **`빠른 조치` 바(`BorderDiagQuickActionBar`)**를 표시, ② 이미 새옷 렌더링 및 macOS식 단축키 예외 리스트에 모두 등록된 프로세스라면 **`예외 리스트 추가` 버튼을 완전히 숨기고(`Visibility::Collapsed`)** 에메랄드 **`✓ 조치가 취해짐`** 배지(`BadgeDiagActionTaken` · 5개 언어 현지화)를 표시, **247/247 PASS** | [148. v2.13.3 ↓](#v2-13-3) |
@@ -2766,3 +2767,12 @@ Qt 5/6(P4V·P4Merge 등 96 DPI/100% GDI·DirectWrite 혼용) 기호 미출력·`
 | **`진단 · 로그` 통합 (`로그` · `성능` · `EBDT 미러 캐시`) & `성능` 탭 숫자 배지 제거** | ① 좌측 메뉴 `진단 · 오류 로그`를 **`진단 · 로그`**(`ko`/`ja`/`zh-cn`/`zh-tw`/`en`)로 변경, ② `성능` 서브 탭(`TabDiagPerf`)의 프로세스 개수 숫자 배지(`BadgeDiagPerfCount`)를 완전히 제거, ③ 기존 독립 메뉴 `EBDT 미러 캐시`(`NavItemEbdt`·`PageEbdt`)를 제거하고 `PageDiag`의 3번째 연결 서브 탭(`TabDiagEbdt`·`PanelDiagEbdtTab`)으로 통합(기존 렌더링 탭 EBDT 바로가기 및 CLI `--page=ebdt`는 자동으로 `진단 · 로그` → `EBDT 미러 캐시` 서브 탭으로 라우팅) | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp` |
 | **`일반` 탭 통합 (업데이트 이관 · `새옷 완전 끄기`/`공식 홈페이지` 제거) & 클릭 가능한 개발자 URL** | ① 좌측 메뉴 `일반 · 약관`을 **`일반`**으로 변경, ② `업데이트` 메뉴(`NavItemUpdates`)·독립 페이지(`PageUpdates`)·`공식 홈페이지` 카드(`CardUpdHomepage`) 및 `일반` 탭의 `새옷 완전 끄기` 카드(`CardGenAbout`·`BtnStopAll`, 트레이 컨텍스트 메뉴 종료 기능은 유지)를 제거하고, `업데이트` 컨텐츠(`UpdateHeroCard`·`CardUpdChannel`)를 `일반` 탭의 해당 자리(`PanelGenUpdates`)로 통합(트레이/히어로/CLI 업데이트 단축 경로는 `일반` 탭으로 자동 라우팅), ③ `개발자 · 개발 정보` 카드(`CardGenDevInfo`)의 저자(`https://github.com/sky923`), 저장소(`https://github.com/sky923/saeot`), 웹사이트(`https://sky923.github.io/saeot/`) URL을 `ShellExecuteW` 기반 `HyperlinkButton`으로 교체해 클릭 즉시 기본 브라우저로 열람 가능 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp` |
 | **설정 창 열기 시 자동 업데이트 확인 및 `일반` 탭 알림 배지 표시** | 설정 창이 열릴 때(`MainWindow::ShowAndNavigate`) 비차단 백그라운드 업데이트 확인(`TriggerAsyncUpdateCheck`)을 자동 실행하고, 새 업데이트가 존재하면 `일반` 탭에 확장 시 인라인 배지(`BadgeNavGeneralUpdate`)·축소 시 아이콘 배지(`NavGeneralUpdateBadge`) 및 버전 툴팁을 실시간 표시. 신규 `Test 30` 추가 및 전 테스트 검증 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `tests/saeot_tests.cpp`, `VERSION` |
+
+---
+
+<a id="v2-14-1"></a>
+## 151. v2.14.1 — `일반` 탭 중복 `오류 발생 시 Windows 시스템 알림 표시` 토글 제거 (`release` 채널)
+
+| 항목 | 상세 내용 | 파일 |
+|---|---|---|
+| **`일반` 탭 중복 오류 알림 토글 제거 (`진단 · 로그` → `로그` 탭으로 일원화)** | `일반` 탭(`CardGenAppearance`)에 중복 노출되던 `오류 발생 시 Windows 시스템 알림 표시` 토글(`ToggleGenErrorNotifications`·`LblFootnoteGenErrorNotifications`·`OnGenErrorNotificationsToggled`)을 제거해 `진단 · 로그` → `로그` 탭의 `ToggleErrorNotifications` 한 곳에서만 깔끔하게 관리하도록 일원화하고 `Test 29` 검증 계약 업데이트 | `src/ui/MainWindow.xaml`, `src/ui/MainWindow.xaml.h`, `src/ui/MainWindow.xaml.cpp`, `tests/saeot_tests.cpp`, `VERSION` |
