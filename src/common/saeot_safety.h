@@ -258,6 +258,19 @@ bool ShouldBypassOfficeFontBitmapCacheFromStack(
     const void* mso98Mod,
     const void* mso40Mod) noexcept;
 
+// Preserves originally requested GDI charset & font-family metadata inside GetTextMetricsW() for
+// substituted HFONTs in Microsoft Office apps (Excel/Word/PowerPoint/etc.). Excel's GdiFontInit
+// stores realized tm.tmCharSet (+0x52) and tm.tmPitchAndFamily>>4 (+0x51) into its font table while
+// FindFontComparator compares them strictly against the requested XLFONT; a mismatch (e.g. 0xFE vs
+// ANSI_CHARSET/HANGEUL_CHARSET or FF_DONTCARE vs FF_SWISS) causes Formula Bar RICHED20::TxNotify to
+// recurse ~620x until the 1020 KB main-thread stack overflows. Preserves all geometric metrics and
+// lower 4 TMPF_* pitch/format bits untouched from the physical substituted font.
+void ApplyOfficeSubFontTextMetricsParity(
+    BYTE& tmCharSet,
+    BYTE& tmPitchAndFamily,
+    BYTE origCharSet,
+    BYTE origPitchAndFamily) noexcept;
+
 // Appends a timestamped diagnostic message to %ProgramData%\Saeot\logs\saeot.log.
 void LogMessage(const wchar_t* component, const wchar_t* fmt, ...);
 

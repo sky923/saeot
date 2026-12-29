@@ -75,6 +75,7 @@ using FnCreateFontA = HFONT(WINAPI*)(int, int, int, int, int, DWORD, DWORD, DWOR
 using FnGetStockObject = HGDIOBJ(WINAPI*)(int);
 using FnGetTextFaceAliasW = int(WINAPI*)(HDC, int, LPWSTR);
 using FnGetTextFaceW = int(WINAPI*)(HDC, int, LPWSTR);
+using FnGetTextMetricsW = BOOL(WINAPI*)(HDC, LPTEXTMETRICW);
 using FnDeleteObject = BOOL(WINAPI*)(HGDIOBJ);
 using FnSystemParametersInfoW      = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT);
 using FnSystemParametersInfoA      = BOOL(WINAPI*)(UINT, UINT, PVOID, UINT);
@@ -174,6 +175,8 @@ static FnGetTextFaceAliasW     g_origGetTextFaceAliasW_Full     = nullptr;
 static FnGetTextFaceAliasW     g_origGetTextFaceAliasW_Gdi      = nullptr;
 static FnGetTextFaceW          g_origGetTextFaceW_Full          = nullptr;
 static FnGetTextFaceW          g_origGetTextFaceW_Gdi           = nullptr;
+static FnGetTextMetricsW       g_origGetTextMetricsW_Full       = nullptr;
+static FnGetTextMetricsW       g_origGetTextMetricsW_Gdi        = nullptr;
 static FnDeleteObject          g_origDeleteObject_Gdi           = nullptr;
 static FnSystemParametersInfoW      g_origSystemParametersInfoW      = nullptr;
 static FnSystemParametersInfoA      g_origSystemParametersInfoA      = nullptr;
@@ -290,6 +293,8 @@ static void* g_targetGetTextFaceAliasW_Full     = nullptr;
 static void* g_targetGetTextFaceAliasW_Gdi      = nullptr;
 static void* g_targetGetTextFaceW_Full          = nullptr;
 static void* g_targetGetTextFaceW_Gdi           = nullptr;
+static void* g_targetGetTextMetricsW_Full       = nullptr;
+static void* g_targetGetTextMetricsW_Gdi        = nullptr;
 static void* g_targetDeleteObject_Gdi           = nullptr;
 static void* g_targetSystemParametersInfoW      = nullptr;
 static void* g_targetSystemParametersInfoA      = nullptr;
@@ -714,8 +719,10 @@ static bool DecodeDynFallbackSentinel(uint32_t gidx, uint64_t& outFaceKey, uint3
 }
 
 struct SubHfontPolicyEntry {
-    LONG                 gen    = -999999;
-    uint64_t             lfHash = 0;
+    LONG                 gen                = -999999;
+    uint64_t             lfHash             = 0;
+    BYTE                 origCharSet        = DEFAULT_CHARSET;
+    BYTE                 origPitchAndFamily = 0;
     wchar_t              origRequestedFace[LF_FACESIZE]{};
     RuntimeFontSubPolicy policy;
 };
@@ -738,13 +745,18 @@ static void RecordSubHfontPolicy(
     HFONT hf,
     LONG gen,
     const wchar_t* origRequestedFace,
-    const RuntimeFontSubPolicy& policy)
+    const RuntimeFontSubPolicy& policy,
+    BYTE origCharSet = DEFAULT_CHARSET,
+    BYTE origPitchAndFamily = 0)
 {
     const bool hasOrigFace = (origRequestedFace && origRequestedFace[0] != L'\0');
-    if (!hf || (!policy.hasPolicy && !hasOrigFace)) return;
+    const bool hasOrigMeta = (origCharSet != DEFAULT_CHARSET) || ((origPitchAndFamily & 0xF0u) != 0u);
+    if (!hf || (!policy.hasPolicy && !hasOrigFace && !hasOrigMeta)) return;
     SubHfontPolicyEntry entry{};
-    entry.gen    = gen;
-    entry.policy = policy;
+    entry.gen                = gen;
+    entry.origCharSet        = origCharSet;
+    entry.origPitchAndFamily = origPitchAndFamily;
+    entry.policy             = policy;
     LOGFONTW curLf{};
     if (GetObjectW(hf, sizeof(curLf), &curLf) == sizeof(curLf)) {
         entry.lfHash = ComputeSubHfontLfHash(curLf);
@@ -755,7 +767,7 @@ static void RecordSubHfontPolicy(
     std::lock_guard<std::mutex> lock(g_subHfontPolicyMutex);
     if (g_subHfontPolicies.size() >= 1024u) {
         // Reclaim destroyed or stale-generation HFONTs first so live dialog/UI fonts retain their
-        // GetTextFaceAliasW original requested face name in long-running processes like explorer.exe!
+        // GetTextFaceAliasW / GetTextFaceW / GetTextMetricsW original requested metadata!
         for (auto it = g_subHfontPolicies.begin(); it != g_subHfontPolicies.end(); ) {
             if (it->second.gen != gen || GetObjectType(it->first) != OBJ_FONT) {
                 it = g_subHfontPolicies.erase(it);
@@ -794,6 +806,36 @@ static bool LookupSubHfontOrigFace(HFONT hf, LONG gen, wchar_t outFace[LF_FACESI
         }
     }
     return outFace[0] != L'\0';
+}
+
+static bool LookupSubHfontOrigMeta(HFONT hf, LONG gen, BYTE& outOrigCharSet, BYTE& outOrigPitchAndFamily) {
+    outOrigCharSet        = DEFAULT_CHARSET;
+    outOrigPitchAndFamily = 0;
+    if (!hf) return false;
+    uint64_t expectedHash = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_subHfontPolicyMutex);
+        auto it = g_subHfontPolicies.find(hf);
+        if (it == g_subHfontPolicies.end() || it->second.gen != gen) {
+            return false;
+        }
+        expectedHash          = it->second.lfHash;
+        outOrigCharSet        = it->second.origCharSet;
+        outOrigPitchAndFamily = it->second.origPitchAndFamily;
+    }
+    if (outOrigCharSet == DEFAULT_CHARSET && (outOrigPitchAndFamily & 0xF0u) == 0u) {
+        return false;
+    }
+    if (expectedHash != 0) {
+        LOGFONTW curLf{};
+        if (GetObjectW(hf, sizeof(curLf), &curLf) != sizeof(curLf) ||
+            ComputeSubHfontLfHash(curLf) != expectedHash) {
+            outOrigCharSet        = DEFAULT_CHARSET;
+            outOrigPitchAndFamily = 0;
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool LookupGdiFontSubPolicy(HFONT hf, const wchar_t* realizedFace, RuntimeFontSubPolicy& outPolicy) {
@@ -861,6 +903,7 @@ static void ArmUniscribeFallbackCreateFontBypass(HDC hdc, SCRIPT_CACHE* psc) noe
         if (!HasActiveRuntimeFontSubstitution(gen)) return;
 
         // Respect explicit fallbackToSystemDefault == false (allow-missing) policies!
+        ReentrancyGuard guard;
         HFONT hf = hdc ? static_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT)) : nullptr;
         wchar_t realized[LF_FACESIZE]{};
         if (hdc) {
@@ -7384,21 +7427,22 @@ static bool IsCallerInConsoleDll(void* callerAddr) noexcept {
     return addr < end;
 }
 
-static inline bool IsDbcsLogFontCharSet(BYTE cs) noexcept {
-    return cs == SHIFTJIS_CHARSET || cs == HANGEUL_CHARSET ||
-           cs == JOHAB_CHARSET || cs == GB2312_CHARSET || cs == CHINESEBIG5_CHARSET;
-}
-
 static std::mutex g_subCharsetCacheMutex;
 static LONG g_subCharsetCacheGen = -999999;
 static std::unordered_map<std::wstring, bool> g_subCharsetCache;
 
-// Preserves CJK DBCS charsets (e.g. HANGEUL_CHARSET 0x81) on substituted LOGFONTs whenever the
-// target font natively supports that charset, avoiding GDI mapping DEFAULT_CHARSET -> tmCharSet=0xFE
-// which breaks CJK DBCS font-charset filters (e.g. conhost.exe / legacy DBCS apps).
+// Preserves concrete requested charsets (ANSI_CHARSET 0x00, HANGEUL_CHARSET 0x81,
+// SHIFTJIS_CHARSET 0x80, GB2312_CHARSET 0x86, CHINESEBIG5_CHARSET 0x88, EASTEUROPE/RUSSIAN/etc.)
+// on substituted LOGFONTs whenever the target font natively supports that charset, avoiding GDI
+// mapping DEFAULT_CHARSET (1) -> tmCharSet=0xFE (254) which breaks CJK DBCS font-charset filters
+// (conhost.exe) AND Microsoft Excel's GdiFontInit -> FindFontComparator font-table identity check
+// (preventing 620-deep EXCEL.EXE <-> RICHED20.DLL Formula Bar stack overflows!).
 // Caller MUST hold ReentrancyGuard before invoking this helper!
 static BYTE ResolveSubLogFontCharSet(const wchar_t* targetFace, BYTE origCharSet, LONG gen) noexcept {
-    if (!targetFace || targetFace[0] == L'\0' || !IsDbcsLogFontCharSet(origCharSet)) {
+    if (!targetFace || targetFace[0] == L'\0' ||
+        origCharSet == DEFAULT_CHARSET ||
+        origCharSet == SYMBOL_CHARSET ||
+        origCharSet == OEM_CHARSET) {
         return DEFAULT_CHARSET;
     }
     std::wstring key;
@@ -7472,7 +7516,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectW(FnCreateFontIndirectW origFn, c
             ReentrancyGuard guard;
             sub.lfCharSet = ResolveSubLogFontCharSet(target.c_str(), lplf->lfCharSet, gen);
             HFONT hf = origFn(&sub);
-            if (hf) RecordSubHfontPolicy(hf, gen, lplf->lfFaceName, policy);
+            if (hf) RecordSubHfontPolicy(hf, gen, lplf->lfFaceName, policy, lplf->lfCharSet, lplf->lfPitchAndFamily);
             return hf;
         }
         if (!pinnedNative && ShouldClearGdiLogFontWidth(lplf->lfFaceName, lplf->lfCharSet, lplf->lfWidth, consumedBypass)) {
@@ -7523,7 +7567,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExW(FnCreateFontIndirectExW origF
             ReentrancyGuard guard;
             sub.elfEnumLogfontEx.elfLogFont.lfCharSet = ResolveSubLogFontCharSet(target.c_str(), lf.lfCharSet, gen);
             HFONT hf = origFn(&sub);
-            if (hf) RecordSubHfontPolicy(hf, gen, lf.lfFaceName, policy);
+            if (hf) RecordSubHfontPolicy(hf, gen, lf.lfFaceName, policy, lf.lfCharSet, lf.lfPitchAndFamily);
             return hf;
         }
         if (!pinnedNative && ShouldClearGdiLogFontWidth(lf.lfFaceName, lf.lfCharSet, lf.lfWidth, consumedBypass)) {
@@ -7589,7 +7633,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectExA(FnCreateFontIndirectExA origF
                     ReentrancyGuard guard;
                     sub.lfCharSet        = ResolveSubLogFontCharSet(target.c_str(), lf.lfCharSet, gen);
                     HFONT hf = createW(&sub);
-                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy);
+                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy, lf.lfCharSet, lf.lfPitchAndFamily);
                     return hf;
                 }
             }
@@ -7677,7 +7721,7 @@ static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
         // Clear legacy raster .FON lfWidth (e.g. SYSTEM_FONT w=7/9, ANSI_VAR_FONT w=9) & raster precision
         // so scalable CJK/proportional TrueType targets never get horizontally squished!
         sub.lfWidth          = 0;
-        sub.lfCharSet        = DEFAULT_CHARSET;
+        sub.lfCharSet        = ResolveSubLogFontCharSet(target.c_str(), lf.lfCharSet, gen);
         sub.lfOutPrecision   = OUT_DEFAULT_PRECIS;
         sub.lfPitchAndFamily = isFixedFont
             ? static_cast<BYTE>(FIXED_PITCH | FF_MODERN)
@@ -7729,7 +7773,7 @@ static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
             entry.targetFace = target;
             if (entry.hFont) {
                 protectStockHfontLocked(entry.hFont);
-                RecordSubHfontPolicy(entry.hFont, gen, origFace.c_str(), stockPolicy);
+                RecordSubHfontPolicy(entry.hFont, gen, origFace.c_str(), stockPolicy, lf.lfCharSet, lf.lfPitchAndFamily);
             }
             return entry.hFont ? static_cast<HGDIOBJ>(entry.hFont) : origObj;
         }
@@ -7741,7 +7785,7 @@ static HGDIOBJ WINAPI Dispatch_GetStockObject(FnGetStockObject origFn, int i) {
     HFONT hf = createW ? createW(&sub) : CreateFontIndirectW(&sub);
     if (!hf) return origObj;
     protectStockHfontLocked(hf);
-    RecordSubHfontPolicy(hf, gen, origFace.c_str(), stockPolicy);
+    RecordSubHfontPolicy(hf, gen, origFace.c_str(), stockPolicy, lf.lfCharSet, lf.lfPitchAndFamily);
     g_stockFontCache.push_back(CachedStockSubFont{ i, gen, target, hf });
     return hf;
 }
@@ -7801,12 +7845,15 @@ static int WINAPI Hook_GetTextFaceAliasW_Gdi(HDC hdc, int c, LPWSTR lpName) {
     return Dispatch_GetTextFaceAliasW(g_origGetTextFaceAliasW_Gdi, hdc, c, lpName);
 }
 
-// Conhost-only GetTextFaceW parity hook: conhost.exe!GdiEngine::_DoUpdateFont calls GetTextFaceW
-// after CreateFontIndirectW to store its realized console face name and pass it to console.dll.
-// Returning the original requested face name for substituted HFONTs prevents conhost from leaking
-// a non-TrueTypeFont substituted face into Properties / HKCU\Console while saeot's internal
-// ResolveGdiFont (inside ReentrancyGuard) continues seeing the true physical substituted font!
-static int WINAPI Dispatch_ConhostGetTextFaceW(FnGetTextFaceW origFn, HDC hdc, int c, LPWSTR lpName) {
+// Conhost & Microsoft Office GetTextFaceW parity hook:
+// - conhost.exe!GdiEngine::_DoUpdateFont calls GetTextFaceW after CreateFontIndirectW to store its
+//   realized console face name and pass it to console.dll.
+// - Microsoft Excel (GdiFontInit -> CompareLogFont) calls GetTextFaceW right after CreateFontIndirectW
+//   and enters a 5-retry ANSI/OEM/SYMBOL fallback loop if GetTextFaceW does not match the requested
+//   face name.
+// Returning the original requested face name for substituted HFONTs satisfies both apps while saeot's
+// internal ResolveGdiFont (inside ReentrancyGuard) continues seeing the true physical substituted font!
+static int WINAPI Dispatch_GetTextFaceW_OrigParity(FnGetTextFaceW origFn, HDC hdc, int c, LPWSTR lpName) {
     if (IsHookProcessTerminating()) {
         return origFn(hdc, c, lpName);
     }
@@ -7842,11 +7889,50 @@ static int WINAPI Dispatch_ConhostGetTextFaceW(FnGetTextFaceW origFn, HDC hdc, i
 }
 
 static int WINAPI Hook_GetTextFaceW_Full(HDC hdc, int c, LPWSTR lpName) {
-    return Dispatch_ConhostGetTextFaceW(g_origGetTextFaceW_Full, hdc, c, lpName);
+    return Dispatch_GetTextFaceW_OrigParity(g_origGetTextFaceW_Full, hdc, c, lpName);
 }
 
 static int WINAPI Hook_GetTextFaceW_Gdi(HDC hdc, int c, LPWSTR lpName) {
-    return Dispatch_ConhostGetTextFaceW(g_origGetTextFaceW_Gdi, hdc, c, lpName);
+    return Dispatch_GetTextFaceW_OrigParity(g_origGetTextFaceW_Gdi, hdc, c, lpName);
+}
+
+// Microsoft Office GetTextMetricsW metadata parity hook:
+// Preserves originally requested tmCharSet and upper family nibble of tmPitchAndFamily for substituted
+// HFONTs so Excel's GdiFontInit -> FindFontComparator always matches the table entry it just created
+// (even when a DBCS source font substitutes to a Latin-only target or FF_SWISS substitutes to FF_DONTCARE),
+// preventing 620-deep EXCEL.EXE <-> RICHED20.DLL Formula Bar stack overflows while keeping all geometric
+// metrics (tmHeight/tmAscent/tmDescent/tmAveCharWidth/etc.) 100% authentic from the substituted font.
+static BOOL WINAPI Dispatch_GetTextMetricsW_OfficeParity(FnGetTextMetricsW origFn, HDC hdc, LPTEXTMETRICW lptm) {
+    if (IsHookProcessTerminating() || ReentrancyGuard::IsInsideHook()) {
+        return origFn(hdc, lptm);
+    }
+    ReentrancyGuard guard;
+    const BOOL ok = origFn(hdc, lptm);
+    if (ok && lptm && hdc) {
+        auto& state = GetHookState();
+        if (state.IsGdiActive()) {
+            const LONG gen = state.GetCurrentGeneration();
+            LastErrorGuard leGuard;
+            if (HasActiveRuntimeFontSubstitution(gen)) {
+                HFONT hf = reinterpret_cast<HFONT>(GetCurrentObject(hdc, OBJ_FONT));
+                BYTE origCharSet = DEFAULT_CHARSET;
+                BYTE origPitchAndFamily = 0;
+                if (hf && LookupSubHfontOrigMeta(hf, gen, origCharSet, origPitchAndFamily)) {
+                    ApplyOfficeSubFontTextMetricsParity(
+                        lptm->tmCharSet, lptm->tmPitchAndFamily, origCharSet, origPitchAndFamily);
+                }
+            }
+        }
+    }
+    return ok;
+}
+
+static BOOL WINAPI Hook_GetTextMetricsW_Full(HDC hdc, LPTEXTMETRICW lptm) {
+    return Dispatch_GetTextMetricsW_OfficeParity(g_origGetTextMetricsW_Full, hdc, lptm);
+}
+
+static BOOL WINAPI Hook_GetTextMetricsW_Gdi(HDC hdc, LPTEXTMETRICW lptm) {
+    return Dispatch_GetTextMetricsW_OfficeParity(g_origGetTextMetricsW_Gdi, hdc, lptm);
 }
 
 // Preserves Win32's stock-object DeleteObject() no-op contract for substituted GetStockObject() HFONTs.
@@ -7904,7 +7990,8 @@ static HFONT WINAPI Dispatch_CreateFontW(
             HFONT hf = origFn(cHeight, 0, cEscapement, cOrientation, cWeight,
                               bItalic, bUnderline, bStrikeOut, effCs,
                               iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
-            if (hf) RecordSubHfontPolicy(hf, gen, pszFaceName, policy);
+            if (hf) RecordSubHfontPolicy(hf, gen, pszFaceName, policy,
+                                         static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily));
             return hf;
         }
         const int effWidth = (!pinnedNative && ShouldClearGdiLogFontWidth(pszFaceName, static_cast<BYTE>(iCharSet), cWidth, consumedBypass)) ? 0 : cWidth;
@@ -7968,7 +8055,7 @@ static HFONT WINAPI Dispatch_CreateFontIndirectA(FnCreateFontIndirectA origFn, c
                     ReentrancyGuard guard;
                     sub.lfCharSet        = ResolveSubLogFontCharSet(target.c_str(), lplf->lfCharSet, gen);
                     HFONT hf = createW(&sub);
-                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy);
+                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy, lplf->lfCharSet, lplf->lfPitchAndFamily);
                     return hf;
                 }
             }
@@ -8028,7 +8115,8 @@ static HFONT WINAPI Dispatch_CreateFontA(
                     HFONT hf = createW(cHeight, 0, cEscapement, cOrientation, cWeight,
                                        bItalic, bUnderline, bStrikeOut, effCs,
                                        iOutPrecision, iClipPrecision, iQuality, iPitchAndFamily, target.c_str());
-                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy);
+                    if (hf) RecordSubHfontPolicy(hf, gen, wFace, policy,
+                                                 static_cast<BYTE>(iCharSet), static_cast<BYTE>(iPitchAndFamily));
                     return hf;
                 }
             }
@@ -8135,7 +8223,7 @@ static bool PatchLogFontWForWinUiComponent(LOGFONTW& lf, WinUiFontComponent comp
         !target.empty() && target.size() < LF_FACESIZE) {
         wcsncpy_s(lf.lfFaceName, target.c_str(), _TRUNCATE);
         lf.lfWidth   = 0;
-        lf.lfCharSet = DEFAULT_CHARSET;
+        lf.lfCharSet = ResolveSubLogFontCharSet(target.c_str(), lf.lfCharSet, gen);
         modified = true;
     } else if (lf.lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
         lf.lfWidth = 0;
@@ -8169,7 +8257,7 @@ static bool PatchLogFontAForWinUiComponent(LOGFONTA& lf, WinUiFontComponent comp
         if (alen > 1) {
             strncpy_s(lf.lfFaceName, ansiBuf, _TRUNCATE);
             lf.lfWidth   = 0;
-            lf.lfCharSet = DEFAULT_CHARSET;
+            lf.lfCharSet = ResolveSubLogFontCharSet(target.c_str(), lf.lfCharSet, gen);
             modified = true;
         }
     } else if (lf.lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
@@ -8385,7 +8473,7 @@ static HRESULT WINAPI Hook_GetThemeFont(HANDLE hTheme, HDC hdc, int iPartId, int
                             !target.empty() && target.size() < LF_FACESIZE) {
                             wcsncpy_s(pFont->lfFaceName, target.c_str(), _TRUNCATE);
                             pFont->lfWidth   = 0;
-                            pFont->lfCharSet = DEFAULT_CHARSET;
+                            pFont->lfCharSet = ResolveSubLogFontCharSet(target.c_str(), pFont->lfCharSet, gen);
                         } else if (pFont->lfWidth != 0 && ShouldSanitizeLogFontWidthForRuntimeSub(origFace.c_str(), gen)) {
                             pFont->lfWidth = 0;
                         }
@@ -8857,12 +8945,41 @@ bool InstallGdiHooks() {
         }
     }
 
+    // Conhost & Microsoft Office GetTextFaceW / GetTextMetricsW metadata parity hooks
+    const bool isConhostProc = IsConhostHookProcess();
+    const bool isOfficeProc  = IsCurrentProcessOfficeClickToRun();
+    if (isConhostProc || isOfficeProc) {
+        if (hFull) {
+            if (!g_targetGetTextFaceW_Full) {
+                CreateAndEnableHook(GetProcAddress(hFull, "GetTextFaceW"), &Hook_GetTextFaceW_Full,
+                                    reinterpret_cast<void**>(&g_origGetTextFaceW_Full), g_targetGetTextFaceW_Full);
+            }
+            if (isOfficeProc && !g_targetGetTextMetricsW_Full) {
+                CreateAndEnableHook(GetProcAddress(hFull, "GetTextMetricsW"), &Hook_GetTextMetricsW_Full,
+                                    reinterpret_cast<void**>(&g_origGetTextMetricsW_Full), g_targetGetTextMetricsW_Full);
+            }
+        }
+        if (hGdi) {
+            auto hookParityIfDistinct = [&](const char* name, void* fullTarget, void* detour, void** orig, void*& slot) {
+                if (slot) return;
+                void* p = reinterpret_cast<void*>(GetProcAddress(hGdi, name));
+                if (p && p != fullTarget) {
+                    CreateAndEnableHook(p, detour, orig, slot);
+                }
+            };
+            hookParityIfDistinct("GetTextFaceW", g_targetGetTextFaceW_Full, &Hook_GetTextFaceW_Gdi,
+                                 reinterpret_cast<void**>(&g_origGetTextFaceW_Gdi), g_targetGetTextFaceW_Gdi);
+            if (isOfficeProc) {
+                hookParityIfDistinct("GetTextMetricsW", g_targetGetTextMetricsW_Full, &Hook_GetTextMetricsW_Gdi,
+                                     reinterpret_cast<void**>(&g_origGetTextMetricsW_Gdi), g_targetGetTextMetricsW_Gdi);
+            }
+        }
+    }
+
     // Conhost-only caret / selection / dirty-rect BitBlt / IME caret synchronization
     // (never installed in any process other than conhost.exe / OpenConsole.exe!)
-    if (IsConhostHookProcess()) {
+    if (isConhostProc) {
         if (hFull) {
-            CreateAndEnableHook(GetProcAddress(hFull, "GetTextFaceW"), &Hook_GetTextFaceW_Full,
-                                reinterpret_cast<void**>(&g_origGetTextFaceW_Full), g_targetGetTextFaceW_Full);
             CreateAndEnableHook(GetProcAddress(hFull, "PatBlt"), &Hook_PatBlt_Full,
                                 reinterpret_cast<void**>(&g_origPatBlt_Full), g_targetPatBlt_Full);
             CreateAndEnableHook(GetProcAddress(hFull, "BitBlt"), &Hook_BitBlt_Full,
@@ -8875,8 +8992,6 @@ bool InstallGdiHooks() {
                     CreateAndEnableHook(p, detour, orig, slot);
                 }
             };
-            hookGdiIfDistinct("GetTextFaceW", g_targetGetTextFaceW_Full, &Hook_GetTextFaceW_Gdi,
-                              reinterpret_cast<void**>(&g_origGetTextFaceW_Gdi), g_targetGetTextFaceW_Gdi);
             hookGdiIfDistinct("PatBlt", g_targetPatBlt_Full, &Hook_PatBlt_Gdi,
                               reinterpret_cast<void**>(&g_origPatBlt_Gdi), g_targetPatBlt_Gdi);
             hookGdiIfDistinct("BitBlt", g_targetBitBlt_Full, &Hook_BitBlt_Gdi,
@@ -8935,6 +9050,8 @@ void UninstallGdiHooks() {
     rem(g_targetBitBlt_Full);
     rem(g_targetPatBlt_Gdi);
     rem(g_targetPatBlt_Full);
+    rem(g_targetGetTextMetricsW_Gdi);
+    rem(g_targetGetTextMetricsW_Full);
     rem(g_targetGetTextFaceW_Gdi);
     rem(g_targetGetTextFaceW_Full);
     for (size_t i = 0; i < 7u; ++i) {

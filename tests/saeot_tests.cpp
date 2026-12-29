@@ -13793,6 +13793,7 @@ void TestConhostFontDialogAndNarrowMacChars() {
         DeleteFileW(tmpIni.c_str());
 
         bool dbcsPreservedOk = true;
+        bool ansiPreservedOk = true;
         bool latinFallbackOk = true;
         if (hHook && pInit && pShut && pAct && pLoad && pClear && pInit(TRUE) != FALSE) {
             // Pick a Korean-capable target installed on this machine (Malgun Gothic / GulimChe)
@@ -13845,6 +13846,33 @@ void TestConhostFontDialogAndNarrowMacChars() {
                     } else {
                         dbcsPreservedOk = false;
                     }
+
+                    // Excel regression guard: ANSI_CHARSET (0x00) MUST also stay 0x00 (never smashed to
+                    // DEFAULT_CHARSET -> tmCharSet=0xFE, which breaks Excel's FindFontComparator & triggers
+                    // 620-deep EXCEL.EXE <-> RICHED20.DLL Formula Bar stack overflow!)
+                    LOGFONTW lfAnsi{};
+                    lfAnsi.lfHeight  = -16;
+                    lfAnsi.lfWeight  = FW_NORMAL;
+                    lfAnsi.lfCharSet = ANSI_CHARSET; // 0x00
+                    wcscpy_s(lfAnsi.lfFaceName, L"Courier New");
+                    HFONT hfAnsi = CreateFontIndirectW(&lfAnsi);
+                    if (hfAnsi) {
+                        HGDIOBJ oldF = SelectObject(hdc, hfAnsi);
+                        TEXTMETRICW tm{};
+                        wchar_t realFace[LF_FACESIZE]{};
+                        GetTextMetricsW(hdc, &tm);
+                        GetTextFaceW(hdc, LF_FACESIZE, realFace);
+                        ansiPreservedOk = (tm.tmCharSet == ANSI_CHARSET) &&
+                                          (_wcsicmp(realFace, koTarget) == 0);
+                        if (!ansiPreservedOk) {
+                            printf("    [DIAG Test20] ansi koTarget='%ls' gotFace='%ls' tmCharSet=0x%02X\n",
+                                   koTarget, realFace, static_cast<unsigned>(tm.tmCharSet));
+                        }
+                        SelectObject(hdc, oldF);
+                        DeleteObject(hfAnsi);
+                    } else {
+                        ansiPreservedOk = false;
+                    }
                 }
                 if (IsFontInstalledOnSystem(L"Consolas")) {
                     LOGFONTW lf{};
@@ -13881,8 +13909,8 @@ void TestConhostFontDialogAndNarrowMacChars() {
             sh.SetEnabled(origEnabled != 0);
         }
 
-        CHECK(dbcsPreservedOk && latinFallbackOk,
-              "GDI FontSub preserves HANGEUL_CHARSET (0x81, not 0xFE) for Korean-capable targets & falls back to DEFAULT_CHARSET for Latin-only targets");
+        CHECK(dbcsPreservedOk && ansiPreservedOk && latinFallbackOk,
+              "GDI FontSub preserves ANSI_CHARSET (0x00) & HANGEUL_CHARSET (0x81, never 0xFE) for capable targets & falls back to DEFAULT_CHARSET for Latin-only targets");
     }
 }
 
@@ -14751,6 +14779,42 @@ static void TestOfficeClickToRunAndUacFreeVerification() {
 
             CHECK(stackOk,
                   "ShouldBypassOfficeFontBitmapCacheFromStack matches only Office Font Dropdown (mso98<-mso40) across x64/x86 and rejects tooltips/RDP");
+        }
+
+        // 7e. Office GetTextMetricsW metadata parity (Excel 16.0.20729 Formula Bar 620x stack overflow fix):
+        //     Restores originally requested concrete tmCharSet and upper family nibble of tmPitchAndFamily
+        //     while keeping all lower TMPF_* pitch/format bits and DEFAULT/SYMBOL/OEM semantics intact.
+        {
+            // Case 1: ANSI_CHARSET + FF_SWISS substituted to target reporting 0xFE + FF_DONTCARE(0x07)
+            BYTE cs1 = 0xFEu;
+            BYTE pf1 = static_cast<BYTE>(FF_DONTCARE | TMPF_TRUETYPE | TMPF_VECTOR | TMPF_FIXED_PITCH); // 0x07
+            ApplyOfficeSubFontTextMetricsParity(cs1, pf1, ANSI_CHARSET, static_cast<BYTE>(FF_SWISS | DEFAULT_PITCH));
+            const bool c1Ok = (cs1 == ANSI_CHARSET) && (pf1 == static_cast<BYTE>(FF_SWISS | 0x07u));
+
+            // Case 2: HANGEUL_CHARSET + FF_ROMAN substituted to Latin-only target reporting 0xFE + FF_SWISS(0x27)
+            BYTE cs2 = 0xFEu;
+            BYTE pf2 = static_cast<BYTE>(FF_SWISS | 0x07u);
+            ApplyOfficeSubFontTextMetricsParity(cs2, pf2, HANGEUL_CHARSET, static_cast<BYTE>(FF_ROMAN | VARIABLE_PITCH));
+            const bool c2Ok = (cs2 == HANGEUL_CHARSET) && (pf2 == static_cast<BYTE>(FF_ROMAN | 0x07u));
+
+            // Case 3: DEFAULT_CHARSET + FF_DONTCARE leaves realized tmCharSet (0xFE) & tmPitchAndFamily untouched
+            BYTE cs3 = 0xFEu;
+            BYTE pf3 = static_cast<BYTE>(FF_SWISS | 0x07u);
+            ApplyOfficeSubFontTextMetricsParity(cs3, pf3, DEFAULT_CHARSET, static_cast<BYTE>(FF_DONTCARE | DEFAULT_PITCH));
+            const bool c3Ok = (cs3 == 0xFEu) && (pf3 == static_cast<BYTE>(FF_SWISS | 0x07u));
+
+            // Case 4: SYMBOL_CHARSET / OEM_CHARSET never overwrite tmCharSet
+            BYTE cs4 = 0x00u;
+            BYTE pf4 = static_cast<BYTE>(FF_MODERN | 0x06u);
+            ApplyOfficeSubFontTextMetricsParity(cs4, pf4, SYMBOL_CHARSET, static_cast<BYTE>(FF_DONTCARE));
+            BYTE cs5 = 0x00u;
+            BYTE pf5 = static_cast<BYTE>(FF_MODERN | 0x06u);
+            ApplyOfficeSubFontTextMetricsParity(cs5, pf5, OEM_CHARSET, static_cast<BYTE>(FF_DONTCARE));
+            const bool c45Ok = (cs4 == 0x00u) && (pf4 == static_cast<BYTE>(FF_MODERN | 0x06u)) &&
+                               (cs5 == 0x00u) && (pf5 == static_cast<BYTE>(FF_MODERN | 0x06u));
+
+            CHECK(c1Ok && c2Ok && c3Ok && c45Ok,
+                  "ApplyOfficeSubFontTextMetricsParity preserves requested concrete tmCharSet & family nibble while retaining TMPF_* bits and DEFAULT/SYMBOL/OEM behavior");
         }
     }
 }

@@ -2157,6 +2157,23 @@ bool ShouldBypassOfficeFontBitmapCacheFromStack(
     return false;
 }
 
+void ApplyOfficeSubFontTextMetricsParity(
+    BYTE& tmCharSet,
+    BYTE& tmPitchAndFamily,
+    BYTE origCharSet,
+    BYTE origPitchAndFamily) noexcept
+{
+    if (origCharSet != DEFAULT_CHARSET &&
+        origCharSet != SYMBOL_CHARSET &&
+        origCharSet != OEM_CHARSET) {
+        tmCharSet = origCharSet;
+    }
+    const BYTE origFamily = static_cast<BYTE>(origPitchAndFamily & 0xF0u);
+    if (origFamily != 0u) {
+        tmPitchAndFamily = static_cast<BYTE>((tmPitchAndFamily & 0x0Fu) | origFamily);
+    }
+}
+
 void LogMessage(const wchar_t* component, const wchar_t* fmt, ...) {
     std::wstring logDir = GetSaeotDataDir() + L"\\logs";
     CreateDirectoryW(logDir.c_str(), nullptr);
