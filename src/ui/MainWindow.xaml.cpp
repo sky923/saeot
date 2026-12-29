@@ -4502,103 +4502,66 @@ void MainWindow::RebuildPerfProcessListUi() {
     if (!ListPerfProcs() || !m_perfHasSnapshot) return;
     const auto& s = m_perfSnapshot;
     const bool dark = Backend().uiDarkMode;
+    const std::wstring curLang = i18n::GetActiveLanguageCode();
 
     std::wstring query;
     if (TxtPerfProcSearch()) {
         query = ToLowerFontKey(std::wstring(TxtPerfProcSearch().Text().c_str()));
     }
 
-    if (LblPerfProcCountSummary()) {
-        LblPerfProcCountSummary().Text(W2H(i18n::TrFmt(
-            "gui.perf.procs.summary", s.processes.size(), s.coreProcessCount, s.hookedProcessCount)));
-    }
-
-    auto modeLabelAndTone = [](const SaeotAffectedProcessInfo& p, const wchar_t*& outTone) -> std::wstring {
-        if (p.isCoreProcess) {
+    auto roleLabelAndTone = [](const SaeotAffectedProcessInfo& p, const wchar_t*& outTone) -> std::wstring {
+        const std::wstring low = ToLowerFontKey(p.procName);
+        if (low == L"saeot_svc.exe") {
             outTone = L"Blue";
-            return i18n::Tr("gui.perf.mode.core");
+            return i18n::Tr("gui.perf.role.svc");
         }
-        switch (p.modeTag) {
-            case kPerfModeFull:             outTone = L"Emerald"; return i18n::Tr("gui.perf.mode.full");
-            case kPerfModeShellXamlSafe:    outTone = L"Slate";   return i18n::Tr("gui.perf.mode.shell_xaml");
-            case kPerfModeSafeFontOnly:     outTone = L"Amber";   return i18n::Tr("gui.perf.mode.safe_font");
-            case kPerfModeOfficeC2R:        outTone = L"Emerald"; return i18n::Tr("gui.perf.mode.office_c2r");
-            case kPerfModeConsoleOnly:      outTone = L"Slate";   return i18n::Tr("gui.perf.mode.console");
-            case kPerfModeExternalFreeType: outTone = L"Blue";    return i18n::Tr("gui.perf.mode.ext_ft");
-            case kPerfModeSelfTray:         outTone = L"Blue";    return i18n::Tr("gui.perf.mode.self_tray");
-            default:                        outTone = L"Emerald"; return i18n::Tr("gui.perf.mode.hooked");
+        if (low == L"saeot_tray.exe") {
+            outTone = L"Emerald";
+            return i18n::Tr("gui.perf.role.tray");
         }
+        if (low == L"saeot_helper32.exe") {
+            outTone = L"Slate";
+            return i18n::Tr("gui.perf.role.helper32");
+        }
+        if (low == L"saeot_cli.exe") {
+            outTone = L"Slate";
+            return i18n::Tr("gui.perf.role.cli");
+        }
+        if (low == L"saeot_setup.exe") {
+            outTone = L"Amber";
+            return i18n::Tr("gui.perf.role.setup");
+        }
+        outTone = L"Blue";
+        return i18n::Tr("gui.perf.mode.core");
     };
 
-    auto makeColDef = [](double w, bool star) {
-        ColumnDefinition cd;
-        cd.Width(star ? GridLength{ 1.0, GridUnitType::Star } : GridLength{ w, GridUnitType::Pixel });
-        return cd;
+    struct FilteredEntry {
+        const SaeotAffectedProcessInfo* proc = nullptr;
+        std::wstring procLower;
+        std::wstring modeText;
+        const wchar_t* modeTone = L"Blue";
+        std::wstring cpuStr;
+        std::wstring gpuStr;
+        std::wstring memStr;
+        std::wstring ioStr;
+        std::wstring titleStr;
+        std::wstring tipStr;
     };
 
-    ListPerfProcs().Items().Clear();
-    size_t shownCount = 0;
+    std::vector<FilteredEntry> filtered;
+    filtered.reserve(s.processes.size());
+    size_t saeotTotalCount = 0;
 
     for (const auto& p : s.processes) {
-        const wchar_t* modeTone = L"Slate";
-        const std::wstring modeText = modeLabelAndTone(p, modeTone);
+        if (!p.isCoreProcess) continue;
+        ++saeotTotalCount;
 
+        const wchar_t* modeTone = L"Blue";
+        const std::wstring modeText = roleLabelAndTone(p, modeTone);
         if (!query.empty()) {
             const std::wstring hay = ToLowerFontKey(
                 p.procName + L" " + std::to_wstring(p.pid) + L" " + p.arch + L" " + modeText + L" " + p.windowTitle);
             if (hay.find(query) == std::wstring::npos) continue;
-        }
-
-        Grid row;
-        row.ColumnSpacing(8);
-        row.Padding({ 4, 5, 4, 5 });
-        row.ColumnDefinitions().Append(makeColDef(150, false));
-        row.ColumnDefinitions().Append(makeColDef(62,  false));
-        row.ColumnDefinitions().Append(makeColDef(56,  false));
-        row.ColumnDefinitions().Append(makeColDef(134, false));
-        row.ColumnDefinitions().Append(makeColDef(72,  false));
-        row.ColumnDefinitions().Append(makeColDef(72,  false));
-        row.ColumnDefinitions().Append(makeColDef(86,  false));
-        row.ColumnDefinitions().Append(makeColDef(84,  false));
-        row.ColumnDefinitions().Append(makeColDef(0,   true));
-
-        auto addCell = [&](int col, const std::wstring& txt, bool rightAlign = false, bool bold = false, bool mono = false) {
-            TextBlock tb;
-            tb.Text(W2H(txt));
-            tb.FontSize(11.5);
-            tb.TextTrimming(TextTrimming::CharacterEllipsis);
-            tb.VerticalAlignment(VerticalAlignment::Center);
-            if (rightAlign) tb.HorizontalAlignment(HorizontalAlignment::Right);
-            if (bold)       tb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-            if (mono)       tb.FontFamily(FontFamily(L"Consolas"));
-            Grid::SetColumn(tb, col);
-            row.Children().Append(tb);
-        };
-
-        addCell(0, p.procName, false, p.isCoreProcess, false);
-        addCell(1, std::to_wstring(p.pid), true, false, true);
-        addCell(2, p.arch, false, false, true);
-
-        // Mode pill badge
-        {
-            const ToneBrushes tb = GetToneBrushes(modeTone, dark);
-            Border pill;
-            pill.CornerRadius({ 6, 6, 6, 6 });
-            pill.Padding({ 7, 2, 7, 2 });
-            pill.BorderThickness({ 1, 1, 1, 1 });
-            pill.Background(tb.bg);
-            pill.BorderBrush(tb.border);
-            pill.HorizontalAlignment(HorizontalAlignment::Left);
-            pill.VerticalAlignment(VerticalAlignment::Center);
-            TextBlock ptb;
-            ptb.Text(W2H(modeText));
-            ptb.FontSize(10.5);
-            ptb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
-            ptb.Foreground(tb.title);
-            ptb.TextTrimming(TextTrimming::CharacterEllipsis);
-            pill.Child(ptb);
-            Grid::SetColumn(pill, 3);
-            row.Children().Append(pill);
         }
 
         wchar_t cBuf[32]{}, gBuf[32]{}, mBuf[32]{}, iBuf[32]{};
@@ -4609,34 +4572,170 @@ void MainWindow::RebuildPerfProcessListUi() {
         if (p.saeotIoKBs >= 1024.0) swprintf_s(iBuf, L"%.1f MB/s", p.saeotIoKBs / 1024.0);
         else                        swprintf_s(iBuf, L"%.1f KB/s", p.saeotIoKBs);
 
-        addCell(4, cBuf, true, false, true);
-        addCell(5, gBuf, true, false, true);
-        addCell(6, mBuf, true, false, true);
-        addCell(7, iBuf, true, false, true);
-        addCell(8, p.windowTitle.empty() ? L"-" : p.windowTitle, false, false, false);
-
-        // Rich hover tooltip with executable path, host RAM context, and glyph cache hit rate
         std::wstring tip = p.procName + L" (PID " + std::to_wstring(p.pid) + L", " + p.arch + L")";
         if (!p.imagePath.empty()) tip += L"\n" + p.imagePath;
-        if (p.hostWorkingSetMB > 0.0) {
-            wchar_t hbuf[96]{};
-            swprintf_s(hbuf, L"\n%s: %.1f MB", i18n::Tr("gui.perf.procs.tip_host_ram").c_str(), p.hostWorkingSetMB);
-            tip += hbuf;
-        }
         if (p.glyphHitRatePct >= 0.0) {
             wchar_t kbuf[96]{};
             swprintf_s(kbuf, L"\n%s: %.1f%%", i18n::Tr("gui.perf.procs.tip_hit_rate").c_str(), p.glyphHitRatePct);
             tip += kbuf;
         }
-        ToolTipService::SetToolTip(row, box_value(W2H(tip)));
 
-        ListPerfProcs().Items().Append(row);
-        ++shownCount;
+        FilteredEntry fe{};
+        fe.proc      = &p;
+        fe.procLower = ToLowerFontKey(p.procName);
+        fe.modeText  = modeText;
+        fe.modeTone  = modeTone;
+        fe.cpuStr    = cBuf;
+        fe.gpuStr    = gBuf;
+        fe.memStr    = mBuf;
+        fe.ioStr     = iBuf;
+        fe.titleStr  = p.windowTitle.empty() ? L"-" : p.windowTitle;
+        fe.tipStr    = std::move(tip);
+        filtered.push_back(std::move(fe));
+    }
+
+    if (LblPerfProcCountSummary()) {
+        LblPerfProcCountSummary().Text(W2H(i18n::TrFmt("gui.perf.procs.summary", saeotTotalCount)));
+    }
+
+    // Flicker-free fast path: when the exact list of PIDs, theme, and language match existing rows,
+    // update ONLY changed TextBlock cells in-place without clearing or recreating any ListViewItem!
+    bool canUpdateInPlace = (m_perfProcRows.size() == filtered.size()) &&
+                            (m_perfProcRowsDark == dark) &&
+                            (m_perfProcRowsLang == curLang);
+    if (canUpdateInPlace) {
+        for (size_t i = 0; i < filtered.size(); ++i) {
+            if (m_perfProcRows[i].pid != filtered[i].proc->pid ||
+                m_perfProcRows[i].procLower != filtered[i].procLower ||
+                m_perfProcRows[i].lastMode != filtered[i].modeText) {
+                canUpdateInPlace = false;
+                break;
+            }
+        }
+    }
+
+    if (canUpdateInPlace) {
+        for (size_t i = 0; i < filtered.size(); ++i) {
+            auto& ui = m_perfProcRows[i];
+            const auto& fe = filtered[i];
+            if (ui.lastCpu != fe.cpuStr && ui.tbCpu) {
+                ui.tbCpu.Text(W2H(fe.cpuStr));
+                ui.lastCpu = fe.cpuStr;
+            }
+            if (ui.lastGpu != fe.gpuStr && ui.tbGpu) {
+                ui.tbGpu.Text(W2H(fe.gpuStr));
+                ui.lastGpu = fe.gpuStr;
+            }
+            if (ui.lastMem != fe.memStr && ui.tbMem) {
+                ui.tbMem.Text(W2H(fe.memStr));
+                ui.lastMem = fe.memStr;
+            }
+            if (ui.lastIo != fe.ioStr && ui.tbIo) {
+                ui.tbIo.Text(W2H(fe.ioStr));
+                ui.lastIo = fe.ioStr;
+            }
+            if (ui.lastTitle != fe.titleStr && ui.tbTitle) {
+                ui.tbTitle.Text(W2H(fe.titleStr));
+                ui.lastTitle = fe.titleStr;
+            }
+            if (ui.lastTip != fe.tipStr && ui.row) {
+                ToolTipService::SetToolTip(ui.row, box_value(W2H(fe.tipStr)));
+                ui.lastTip = fe.tipStr;
+            }
+        }
+    } else {
+        auto makeColDef = [](double w, bool star) {
+            ColumnDefinition cd;
+            cd.Width(star ? GridLength{ 1.0, GridUnitType::Star } : GridLength{ w, GridUnitType::Pixel });
+            return cd;
+        };
+
+        ListPerfProcs().Items().Clear();
+        m_perfProcRows.clear();
+        m_perfProcRows.reserve(filtered.size());
+        m_perfProcRowsDark = dark;
+        m_perfProcRowsLang = curLang;
+
+        for (const auto& fe : filtered) {
+            const auto& p = *fe.proc;
+            Grid row;
+            row.ColumnSpacing(8);
+            row.Padding({ 4, 5, 4, 5 });
+            row.ColumnDefinitions().Append(makeColDef(150, false));
+            row.ColumnDefinitions().Append(makeColDef(62,  false));
+            row.ColumnDefinitions().Append(makeColDef(56,  false));
+            row.ColumnDefinitions().Append(makeColDef(134, false));
+            row.ColumnDefinitions().Append(makeColDef(72,  false));
+            row.ColumnDefinitions().Append(makeColDef(72,  false));
+            row.ColumnDefinitions().Append(makeColDef(86,  false));
+            row.ColumnDefinitions().Append(makeColDef(84,  false));
+            row.ColumnDefinitions().Append(makeColDef(0,   true));
+
+            auto addCell = [&](int col, const std::wstring& txt, bool rightAlign = false, bool bold = false, bool mono = false) -> TextBlock {
+                TextBlock tb;
+                tb.Text(W2H(txt));
+                tb.FontSize(11.5);
+                tb.TextTrimming(TextTrimming::CharacterEllipsis);
+                tb.VerticalAlignment(VerticalAlignment::Center);
+                if (rightAlign) tb.HorizontalAlignment(HorizontalAlignment::Right);
+                if (bold)       tb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+                if (mono)       tb.FontFamily(FontFamily(L"Consolas"));
+                Grid::SetColumn(tb, col);
+                row.Children().Append(tb);
+                return tb;
+            };
+
+            addCell(0, p.procName, false, true, false);
+            addCell(1, std::to_wstring(p.pid), true, false, true);
+            addCell(2, p.arch, false, false, true);
+
+            {
+                const ToneBrushes tb = GetToneBrushes(fe.modeTone, dark);
+                Border pill;
+                pill.CornerRadius({ 6, 6, 6, 6 });
+                pill.Padding({ 7, 2, 7, 2 });
+                pill.BorderThickness({ 1, 1, 1, 1 });
+                pill.Background(tb.bg);
+                pill.BorderBrush(tb.border);
+                pill.HorizontalAlignment(HorizontalAlignment::Left);
+                pill.VerticalAlignment(VerticalAlignment::Center);
+                TextBlock ptb;
+                ptb.Text(W2H(fe.modeText));
+                ptb.FontSize(10.5);
+                ptb.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
+                ptb.Foreground(tb.title);
+                ptb.TextTrimming(TextTrimming::CharacterEllipsis);
+                pill.Child(ptb);
+                Grid::SetColumn(pill, 3);
+                row.Children().Append(pill);
+            }
+
+            PerfProcRowUi ui{};
+            ui.pid       = p.pid;
+            ui.procLower = fe.procLower;
+            ui.lastMode  = fe.modeText;
+            ui.lastCpu   = fe.cpuStr;
+            ui.lastGpu   = fe.gpuStr;
+            ui.lastMem   = fe.memStr;
+            ui.lastIo    = fe.ioStr;
+            ui.lastTitle = fe.titleStr;
+            ui.lastTip   = fe.tipStr;
+            ui.row       = row;
+            ui.tbCpu     = addCell(4, fe.cpuStr,   true,  false, true);
+            ui.tbGpu     = addCell(5, fe.gpuStr,   true,  false, true);
+            ui.tbMem     = addCell(6, fe.memStr,   true,  false, true);
+            ui.tbIo      = addCell(7, fe.ioStr,    true,  false, true);
+            ui.tbTitle   = addCell(8, fe.titleStr, false, false, false);
+
+            ToolTipService::SetToolTip(row, box_value(W2H(fe.tipStr)));
+            ListPerfProcs().Items().Append(row);
+            m_perfProcRows.push_back(std::move(ui));
+        }
     }
 
     if (LblPerfProcsEmpty()) {
         LblPerfProcsEmpty().Text(W2H(i18n::Tr(query.empty() ? "gui.perf.procs.empty" : "gui.perf.procs.no_match")));
-        LblPerfProcsEmpty().Visibility(shownCount == 0 ? Visibility::Visible : Visibility::Collapsed);
+        LblPerfProcsEmpty().Visibility(filtered.empty() ? Visibility::Visible : Visibility::Collapsed);
     }
 }
 

@@ -187,8 +187,6 @@ private:
 
     std::unordered_map<DWORD, ProcPrevSample> m_prevCoreProcs;
     std::unordered_map<DWORD, SlotPrevSample> m_prevSlots;
-    std::vector<HookedProcessEntry>           m_cachedHookedList;
-    uint64_t                                  m_lastHookEnumMs = 0;
 
     std::deque<double> m_histMemSharePct;
     std::deque<double> m_histMemDeltaKBs;

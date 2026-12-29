@@ -3492,7 +3492,12 @@
                                                             </Grid>
                                                         </Border>
                                                         <Grid Grid.Row="1">
-                                                            <ListView x:Name="ListPerfProcs" MaxHeight="340" SelectionMode="None" />
+                                                            <ListView x:Name="ListPerfProcs" MaxHeight="340"
+                                                                      SelectionMode="None" IsItemClickEnabled="False">
+                                                                <ListView.ItemContainerTransitions>
+                                                                    <TransitionCollection />
+                                                                </ListView.ItemContainerTransitions>
+                                                            </ListView>
                                                             <TextBlock x:Name="LblPerfProcsEmpty" Padding="14,18" FontSize="12"
                                                                        HorizontalAlignment="Center" Visibility="Collapsed"
                                                                        Foreground="{ThemeResource SaeotMutedText}" />
