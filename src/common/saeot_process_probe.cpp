@@ -1991,6 +1991,127 @@ bool IsInteractiveJavaUiPid(DWORD pid, const std::wstring& exePath) {
     return IsInteractiveJavaUiCommandLine(cmdLine, exePath);
 }
 
+bool IsInteractiveWinPowerShellCommandLine(const std::wstring& cmdLine) noexcept {
+    if (cmdLine.empty()) return false;
+
+    // Tokenize Windows command line arguments (respecting double-quoted argv[0] and parameters)
+    std::vector<std::wstring> tokens;
+    const size_t n = cmdLine.size();
+    size_t i = 0;
+    while (i < n) {
+        while (i < n && std::iswspace(cmdLine[i])) ++i;
+        if (i >= n) break;
+        std::wstring tok;
+        bool inQuotes = false;
+        while (i < n) {
+            const wchar_t ch = cmdLine[i];
+            if (ch == L'"') {
+                inQuotes = !inQuotes;
+                ++i;
+                continue;
+            }
+            if (!inQuotes && std::iswspace(ch)) break;
+            tok.push_back(ch);
+            ++i;
+        }
+        if (!tok.empty()) {
+            tokens.push_back(ToLowerW(std::move(tok)));
+        }
+    }
+    if (tokens.empty()) return false;
+
+    bool hasNoExit = false;
+    bool hasScriptOrCommand = false;
+    bool expectValue = false;
+    bool expectWindowStyleValue = false;
+
+    for (size_t idx = 1; idx < tokens.size(); ++idx) {
+        const std::wstring& raw = tokens[idx];
+        if (expectWindowStyleValue) {
+            expectWindowStyleValue = false;
+            if (raw == L"hidden" || raw == L"h") {
+                return false;
+            }
+            continue;
+        }
+        if (expectValue) {
+            expectValue = false;
+            continue;
+        }
+
+        const bool isSwitch = (!raw.empty() && (raw[0] == L'-' || raw[0] == L'/'));
+        if (!isSwitch) {
+            // Bare script path or command argument (e.g. `powershell.exe script.ps1`)
+            hasScriptOrCommand = true;
+            continue;
+        }
+
+        std::wstring sw = raw.substr(1);
+        if (!sw.empty() && sw[0] == L'-') sw.erase(0, 1);
+        std::wstring inlineVal;
+        const size_t sep = sw.find_first_of(L":=");
+        if (sep != std::wstring::npos) {
+            inlineVal = sw.substr(sep + 1);
+            sw.resize(sep);
+        }
+
+        // Always non-interactive switches (even if -NoExit is also supplied)
+        if (sw == L"noninteractive" || sw == L"noni" || sw == L"nonint" ||
+            sw == L"help" || sw == L"?" || sw == L"version" || sw == L"v") {
+            return false;
+        }
+        if (sw == L"windowstyle" || sw == L"w") {
+            if (!inlineVal.empty()) {
+                if (inlineVal == L"hidden" || inlineVal == L"h") return false;
+            } else {
+                expectWindowStyleValue = true;
+            }
+            continue;
+        }
+
+        // Interactive / session-preserving flags
+        if (sw == L"noexit" || sw == L"noe") {
+            hasNoExit = true;
+            continue;
+        }
+        if (sw == L"nologo" || sw == L"nol" ||
+            sw == L"noprofile" || sw == L"nop" ||
+            sw == L"sta" || sw == L"mta") {
+            continue;
+        }
+        if (sw == L"executionpolicy" || sw == L"ep" || sw == L"ex" ||
+            sw == L"inputformat" || sw == L"if" ||
+            sw == L"outputformat" || sw == L"of" ||
+            sw == L"configurationname" || sw == L"config" ||
+            sw == L"psconsolefile" || sw == L"psc" ||
+            sw == L"workingdirectory" || sw == L"wd") {
+            if (inlineVal.empty()) expectValue = true;
+            continue;
+        }
+
+        // One-shot script/command flags (terminate after executing unless -NoExit is set)
+        if (sw == L"command" || sw == L"c" ||
+            sw == L"encodedcommand" || sw == L"enc" || sw == L"ec" || sw == L"e" ||
+            sw == L"encodedarguments" || sw == L"ea" ||
+            sw == L"file" || sw == L"f") {
+            hasScriptOrCommand = true;
+            // All remaining tokens belong to the script/command unless -NoExit already appeared
+            break;
+        }
+    }
+
+    if (hasScriptOrCommand && !hasNoExit) {
+        return false;
+    }
+    return true;
+}
+
+bool IsInteractiveWinPowerShellPid(DWORD pid) {
+    std::wstring cmdLine;
+    if (!QueryProcessCommandLineW(pid, cmdLine)) return false;
+    return IsInteractiveWinPowerShellCommandLine(cmdLine);
+}
+
 namespace {
 
 struct VisibleTopWinCtx {

@@ -427,6 +427,9 @@ bool IsGeneralizedGuiOrFontProcess(DWORD pid, const std::wstring& fullPath, bool
                 return true;
             }
         }
+        if (IsWinPowerShellProcessName(baseLower)) {
+            return IsInteractiveWinPowerShellPid(pid);
+        }
     }
 
     // Skip suspended (CREATE_SUSPENDED / AppCompat Fondue hold / UWP frozen) or uninitialized processes
@@ -1447,6 +1450,21 @@ void InjectGuiProcessByPidEarly(
             isInteractiveJava = IsInteractiveJavaUiPid(pid, fullPath);
         }
         if (!isInteractiveJava) {
+            return;
+        }
+    } else if (IsWinPowerShellProcessName(nameLower)) {
+        // Early-inject interactive Windows PowerShell 5.1 sessions in ultra-lightweight
+        // Console-Only Mode (zero FreeType / GDI / DWrite hooks) so PSReadLine 2.0.0's
+        // U+2189..U+FFE6 buffer-cell width bug never causes caret drift in Windows Terminal,
+        // while keeping one-shot scripts (-Command/-File/-EncodedCommand/-NonInteractive) untouched!
+        bool isInteractivePs = IsInteractiveWinPowerShellPid(pid);
+        if (!isInteractivePs) {
+            Sleep(5);
+            if (keepRunning && !keepRunning->load(std::memory_order_acquire)) return;
+            if (!IsPidStillAlive(pid)) return;
+            isInteractivePs = IsInteractiveWinPowerShellPid(pid);
+        }
+        if (!isInteractivePs) {
             return;
         }
     } else {

@@ -1161,9 +1161,10 @@ bool IsMandatoryExcludedProcess(const std::wstring& procNameLower) {
         L"saeot_setup.exe",
         L"saeot_tests.exe",
         // Headless CLI, build tools, indexers & background workers (never need GUI font hooks -> saves massive RAM/CPU)
+        // Note: interactive powershell.exe is selectively gated in Console-Only Mode (PSReadLine 2.0.0 caret fix),
+        // while non-interactive powershell.exe scripts (-Command/-File/-EncodedCommand/-NonInteractive) stay excluded!
         L"cmd.exe",
         L"pwsh.exe",
-        L"powershell.exe",
         L"git.exe",
         L"p4.exe",
         L"svn.exe",
@@ -1366,7 +1367,7 @@ static BOOL CALLBACK InitBuiltInExclOnce(PINIT_ONCE, PVOID, PVOID*) {
 
         // 4. Headless CLI, Build Tools & Background System Workers
         addGroup(BuiltInExclusionCategory::CliAndBackground, {
-            L"cmd.exe", L"pwsh.exe", L"powershell.exe", L"git.exe", L"p4.exe", L"svn.exe",
+            L"cmd.exe", L"pwsh.exe", L"git.exe", L"p4.exe", L"svn.exe",
             L"hg.exe", L"ssh.exe", L"node.exe", L"python.exe", L"pythonw.exe",
             L"cl.exe", L"link.exe", L"lib.exe", L"ninja.exe", L"cmake.exe", L"msbuild.exe",
             L"mspdbsrv.exe", L"searchindexer.exe", L"searchprotocolhost.exe", L"searchfilterhost.exe",
@@ -1412,6 +1413,10 @@ bool IsMsiInstallerProcessName(const std::wstring& procNameLower) noexcept {
 
 bool IsJavaConsoleLauncherProcessName(const std::wstring& procNameLower) noexcept {
     return procNameLower == L"java.exe";
+}
+
+bool IsWinPowerShellProcessName(const std::wstring& procNameLower) noexcept {
+    return procNameLower == L"powershell.exe";
 }
 
 bool IsOfficeClickToRunAppProcessName(const std::wstring& procNameLower) noexcept {

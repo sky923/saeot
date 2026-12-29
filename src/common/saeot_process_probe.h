@@ -241,6 +241,12 @@ bool IsInteractiveMsiInstallerPid(DWORD pid);
 // -version, gradle, maven, javac, jps, compiler daemons).
 bool IsInteractiveJavaUiCommandLine(const std::wstring& cmdLine, const std::wstring& exePath = {}) noexcept;
 bool IsInteractiveJavaUiPid(DWORD pid, const std::wstring& exePath = {});
+// Returns true for interactive Windows PowerShell 5.1 (`powershell.exe`) sessions while strictly
+// rejecting non-interactive/script/automation invocations (-Command, -File, -EncodedCommand,
+// -NonInteractive, -WindowStyle Hidden, -Version, -Help, bare script args) unless -NoExit is set.
+// Allows attaching ultra-lightweight Console-Only PSReadLine 2.0.0 caret-drift correction.
+bool IsInteractiveWinPowerShellCommandLine(const std::wstring& cmdLine) noexcept;
+bool IsInteractiveWinPowerShellPid(DWORD pid);
 // Returns true if `pid` owns at least one visible top-level window with non-zero bounds or WS_CAPTION.
 bool HasVisibleTopLevelWindowForPid(DWORD pid) noexcept;
 void InvalidateRuntimeEngineCache() noexcept;

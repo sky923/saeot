@@ -307,6 +307,10 @@ bool HookRuntimeState::IsTitlebarOverlayActive() noexcept {
     return cfg.hookGdi != 0 && cfg.enableTitlebarEmoji != 0;
 }
 
+bool HookRuntimeState::IsPsReadLineCompatActive() noexcept {
+    return IsGlobalActive(*this);
+}
+
 void HookRuntimeState::FlushTelemetryNow() noexcept {
     if (!shared.IsValid() || shared.IsReadOnly()) return;
     uint32_t gdi = pendingGdiCalls.exchange(0, std::memory_order_relaxed);

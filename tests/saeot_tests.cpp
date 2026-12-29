@@ -24,6 +24,7 @@
 #include "../src/common/saeot_mac_input.h"
 #include "../src/common/saeot_ide_bridge.h"
 #include "../src/common/saeot_process_probe.h"
+#include "../src/common/saeot_psreadline_compat.h"
 #include "../src/common/saeot_safety.h"
 #include "../src/common/saeot_system_icons.h"
 #include "../src/common/saeot_symbols_font.h"
@@ -15475,6 +15476,330 @@ void TestMonospaceSymbolFittingAndTerminalCaretParity() {
     if (fac5) fac5->Release();
 }
 
+// ============================================================================
+// Test 24: Windows PowerShell 5.1 (PSReadLine 2.0.0) Caret Drift Fix in wt.exe
+// ============================================================================
+static void TestWinPowerShellPsReadLineCaretDriftCompat() {
+    printf("\n[Test 24] Windows PowerShell 5.1 (PSReadLine 2.0.0) Caret Drift Fix (wt.exe)\n");
+
+    // 24A. Exact 19-byte IL bug signature scanner (auto-disabled on fixed PSReadLine 2.1+/2.4.5+)
+    {
+        const uint8_t syntheticBuggy[] = {
+            0x00, 0x16, 0x02, 0x20, 0x89, 0x21, 0x00, 0x00, 0x32, 0x0D,
+            0x02, 0x20, 0xE6, 0xFF, 0x00, 0x00, 0xFE, 0x02, 0x16, 0xFE, 0x01, 0x2A
+        };
+        const uint8_t syntheticFixed[] = {
+            0x00, 0x16, 0x02, 0x20, 0x89, 0x21, 0x00, 0x00, 0xFE, 0x01,
+            0x02, 0x20, 0xE0, 0xFF, 0x00, 0x00, 0x32, 0x0D, 0x02, 0x20, 0xE6, 0xFF, 0x00, 0x00
+        };
+        bool sigOk = BufferContainsPsReadLine200WidthBug(syntheticBuggy, sizeof(syntheticBuggy)) &&
+                     !BufferContainsPsReadLine200WidthBug(syntheticFixed, sizeof(syntheticFixed)) &&
+                     !BufferContainsPsReadLine200WidthBug(syntheticBuggy, 10u);
+
+        // Verify PowerShell 7's upgraded PSReadLine (if installed) is NEVER misidentified as buggy
+        const wchar_t* pwshPsrlPath = L"C:\\Program Files\\PowerShell\\7\\Modules\\PSReadLine\\Microsoft.PowerShell.PSReadLine.dll";
+        if (GetFileAttributesW(pwshPsrlPath) != INVALID_FILE_ATTRIBUTES) {
+            std::ifstream f(pwshPsrlPath, std::ios::binary);
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            if (!bytes.empty() && BufferContainsPsReadLine200WidthBug(bytes.data(), bytes.size())) {
+                sigOk = false;
+            }
+        }
+        CHECK(sigOk, "PSReadLine 2.0.0 IL bug signature matches exact 19-byte pattern and rejects fixed/PS7 builds");
+    }
+
+    // 24B. Exact buggy cell-width table + coordinate remapper across single-row, mixed Hangul, CP949 2-cell, and soft-wrap
+    {
+        const bool widthsOk =
+            ComputePsReadLine200BuggyCellWidth(L'a') == 1 &&
+            ComputePsReadLine200BuggyCellWidth(L' ') == 1 &&
+            ComputePsReadLine200BuggyCellWidth(L'\xAC00') == 2 && // 가 (genuine 2-cell)
+            ComputePsReadLine200BuggyCellWidth(L'\xF8FF') == 2 && //  (buggy 2-cell in PSRL 2.0.0)
+            ComputePsReadLine200BuggyCellWidth(L'\x2318') == 2 && // ⌘
+            ComputePsReadLine200BuggyCellWidth(L'\x2325') == 2 && // ⌥
+            ComputePsReadLine200BuggyCellWidth(L'\x21E7') == 2 && // ⇧
+            ComputePsReadLine200BuggyCellWidth(L'\x2303') == 2 && // ⌃
+            ComputePsReadLine200BuggyCellWidth(L'\x2264') == 2;   // ≤
+        CHECK(widthsOk, "ComputePsReadLine200BuggyCellWidth mirrors exact Windows 11 PSReadLine 2.0.0 IL");
+
+        // Single row: anchorX=22, row content = "ab   ..."
+        std::vector<ConsoleBufferCellInfo> row(80);
+        row[0] = { L'a', false, false };
+        row[1] = { L'\xF8FF', false, false };
+        row[2] = { L'\xF8FF', false, false };
+        row[3] = { L'\xF8FF', false, false };
+        row[4] = { L'b', false, false };
+
+        int rx = 0, ry = 0;
+        const bool endOk   = RemapPsReadLine200CursorCoord(22, 5, 30, 5, 120, row.data(), row.size(), true, rx, ry) && rx == 27 && ry == 5;
+        const bool befBOk  = RemapPsReadLine200CursorCoord(22, 5, 29, 5, 120, row.data(), row.size(), true, rx, ry) && rx == 26 && ry == 5;
+        const bool befA3Ok = RemapPsReadLine200CursorCoord(22, 5, 27, 5, 120, row.data(), row.size(), true, rx, ry) && rx == 25 && ry == 5;
+        const bool befA1Ok = !RemapPsReadLine200CursorCoord(22, 5, 23, 5, 120, row.data(), row.size(), true, rx, ry) && rx == 23 && ry == 5;
+        const bool homeOk  = !RemapPsReadLine200CursorCoord(22, 5, 22, 5, 120, row.data(), row.size(), true, rx, ry) && rx == 22 && ry == 5;
+        CHECK(endOk && befBOk && befA3Ok && befA1Ok && homeOk,
+              "Single-row RemapPsReadLine200CursorCoord cancels exact N-cell drift at end, Left-Arrow, and Home");
+
+        // Mixed Hangul + Apple: "a가b" (real cells: a[1], 가[2:lead+trail], [1], b[1] = 5; buggy = 6)
+        std::vector<ConsoleBufferCellInfo> mix(80);
+        mix[0] = { L'a', false, false };
+        mix[1] = { L'\xAC00', true, false };
+        mix[2] = { L'\xAC00', false, true };
+        mix[3] = { L'\xF8FF', false, false };
+        mix[4] = { L'b', false, false };
+        const bool mixOk = RemapPsReadLine200CursorCoord(22, 5, 28, 5, 120, mix.data(), mix.size(), true, rx, ry) && rx == 27 && ry == 5;
+
+        // Pure ASCII + Hangul: "a가나다b" -> strict no-op
+        std::vector<ConsoleBufferCellInfo> pureKr(80);
+        pureKr[0] = { L'a', false, false };
+        pureKr[1] = { L'\xAC00', true, false };
+        pureKr[2] = { L'\xAC00', false, true };
+        pureKr[3] = { L'\xB098', true, false };
+        pureKr[4] = { L'\xB098', false, true };
+        pureKr[5] = { L'b', false, false };
+        const bool pureKrNoop = !RemapPsReadLine200CursorCoord(22, 5, 28, 5, 120, pureKr.data(), pureKr.size(), true, rx, ry);
+
+        // Self-calibration: if host (e.g. legacy CP949 conhost) actually occupies 2 cells (lead+trail) for U+F8FF -> strict no-op!
+        std::vector<ConsoleBufferCellInfo> cp949Row(80);
+        cp949Row[0] = { L'a', false, false };
+        cp949Row[1] = { L'\xF8FF', true, false };
+        cp949Row[2] = { L'\xF8FF', false, true };
+        cp949Row[3] = { L'b', false, false };
+        const bool cp949Noop = !RemapPsReadLine200CursorCoord(22, 5, 26, 5, 120, cp949Row.data(), cp949Row.size(), true, rx, ry);
+
+        // Multi-row soft wrap: bufW=30, anchorX=22, 6 apples after 'a' -> buggy wraps to row 6 col 5, real stays on row 5 col 29!
+        std::vector<ConsoleBufferCellInfo> wrapBuf(60);
+        wrapBuf[22] = { L'a', false, false };
+        for (int k = 0; k < 6; ++k) wrapBuf[23 + k] = { L'\xF8FF', false, false };
+        // Buggy positions: 22(a)->23, 23()->25, 25()->27, 27()->29, 29( wraps)->(0+2=2, row 6), (2+2=4, row 6), (4+2=6, row 6)
+        const bool wrapOk = RemapPsReadLine200CursorCoord(22, 5, 6, 6, 30, wrapBuf.data(), wrapBuf.size(), false, rx, ry) && rx == 29 && ry == 5;
+
+        CHECK(mixOk && pureKrNoop && cp949Noop && wrapOk,
+              "RemapPsReadLine200CursorCoord handles mixed Hangul, pure Hangul no-op, CP949 2-cell no-op, and soft-wrap rows");
+    }
+
+    // 24C. Interactive Windows PowerShell 5.1 process & command-line classifier
+    {
+        const bool procOk =
+            IsWinPowerShellProcessName(L"powershell.exe") &&
+            !IsWinPowerShellProcessName(L"pwsh.exe") &&
+            !IsWinPowerShellProcessName(L"cmd.exe");
+
+        const bool cmdOk =
+            IsInteractiveWinPowerShellCommandLine(L"powershell.exe") &&
+            IsInteractiveWinPowerShellCommandLine(L"\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoLogo -NoProfile") &&
+            IsInteractiveWinPowerShellCommandLine(L"powershell.exe -NoExit -Command \"Set-Location C:\\\"") &&
+            IsInteractiveWinPowerShellCommandLine(L"powershell.exe -ExecutionPolicy Bypass -NoLogo") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -Command \"Get-Date\"") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -c \"1+1\"") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -File build.ps1") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -EncodedCommand SQB=") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -NonInteractive") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -NonInteractive -NoExit") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -WindowStyle Hidden") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -WindowStyle Hidden -NoExit") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe -Version") &&
+            !IsInteractiveWinPowerShellCommandLine(L"powershell.exe script.ps1") &&
+            !IsInteractiveWinPowerShellCommandLine(L"");
+        CHECK(procOk && cmdOk,
+              "Interactive Windows PowerShell 5.1 classifier accepts REPL sessions and strictly excludes pwsh.exe & scripts");
+    }
+
+    // 24D. Live End-to-End ConPTY + Injected saeot_hook64.dll Proof on Built-in PSReadLine 2.0.0
+#if defined(_WIN64) && !defined(_M_ARM64) && !defined(__aarch64__)
+    {
+        const wchar_t* stockPsrlPath = L"C:\\Program Files\\WindowsPowerShell\\Modules\\PSReadLine\\2.0.0\\Microsoft.PowerShell.PSReadLine.dll";
+        bool hostHasBuggyPsrl200 = false;
+        if (GetFileAttributesW(stockPsrlPath) != INVALID_FILE_ATTRIBUTES) {
+            std::ifstream f(stockPsrlPath, std::ios::binary);
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            hostHasBuggyPsrl200 = !bytes.empty() && BufferContainsPsReadLine200WidthBug(bytes.data(), bytes.size());
+        }
+
+        // Only run live ConPTY injection if host actually ships the buggy PSReadLine 2.0.0 IL
+        // AND if a live service shared memory isn't explicitly paused (disabled by user).
+        bool canRunLive = hostHasBuggyPsrl200;
+        SharedControlHandle scopedShared;
+        {
+            SharedControlHandle probe;
+            if (probe.OpenExisting(true)) {
+                if (!probe.IsRenderingActive()) {
+                    canRunLive = false;
+                }
+                probe.Close();
+            } else if (canRunLive) {
+                if (scopedShared.CreateOrOpen()) {
+                    scopedShared.Get()->enabled = 1;
+                    scopedShared.Get()->config = MakePresetConfig(kDefaultPreset);
+                } else {
+                    canRunLive = false;
+                }
+            }
+        }
+
+        if (canRunLive) {
+            std::wstring hookDll = GetExecutableDirectory() + L"\\saeot_hook64.dll";
+            bool liveZeroDriftOk = false;
+            int appleCount = 0;
+            int driftEscCount = 0;
+            bool injectedOk = false;
+
+            HANDLE inR = nullptr, inW = nullptr, outR = nullptr, outW = nullptr;
+            HPCON hpc = nullptr;
+            if (GetFileAttributesW(hookDll.c_str()) != INVALID_FILE_ATTRIBUTES &&
+                CreatePipe(&inR, &inW, nullptr, 0) &&
+                CreatePipe(&outR, &outW, nullptr, 0) &&
+                SUCCEEDED(CreatePseudoConsole(COORD{ 120, 30 }, inR, outW, 0, &hpc))) {
+
+                CloseHandle(inR); inR = nullptr;
+                CloseHandle(outW); outW = nullptr;
+
+                // Build clean environment with stock WindowsPowerShell PSModulePath so PS 5.1 loads PSReadLine 2.0.0
+                std::wstring envBlock;
+                if (LPWCH curEnv = GetEnvironmentStringsW()) {
+                    for (const wchar_t* p = curEnv; *p; p += wcslen(p) + 1) {
+                        std::wstring entry(p);
+                        if (_wcsnicmp(entry.c_str(), L"PSModulePath=", 13) == 0) continue;
+                        envBlock.append(entry);
+                        envBlock.push_back(L'\0');
+                    }
+                    FreeEnvironmentStringsW(curEnv);
+                }
+                envBlock.append(L"PSModulePath=C:\\Program Files\\WindowsPowerShell\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules");
+                envBlock.push_back(L'\0');
+                envBlock.push_back(L'\0');
+
+                SIZE_T attrSize = 0;
+                InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+                std::vector<uint8_t> attrBuf(attrSize);
+                auto* attrList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+                STARTUPINFOEXW si{};
+                si.StartupInfo.cb = sizeof(si);
+                si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+                si.lpAttributeList = attrList;
+                PROCESS_INFORMATION pi{};
+                std::wstring cmd = L"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoLogo -NoProfile";
+
+                if (InitializeProcThreadAttributeList(attrList, 1, 0, &attrSize) &&
+                    UpdateProcThreadAttribute(attrList, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc, sizeof(hpc), nullptr, nullptr) &&
+                    CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                                   EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                                   envBlock.data(), nullptr, &si.StartupInfo, &pi)) {
+
+                    // Inject freshly built saeot_hook64.dll into the interactive powershell.exe child
+                    const size_t pathBytes = (hookDll.size() + 1u) * sizeof(wchar_t);
+                    if (void* remMem = VirtualAllocEx(pi.hProcess, nullptr, pathBytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)) {
+                        if (WriteProcessMemory(pi.hProcess, remMem, hookDll.c_str(), pathBytes, nullptr)) {
+                            auto pLoadLib = reinterpret_cast<LPTHREAD_START_ROUTINE>(
+                                GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
+                            if (pLoadLib) {
+                                if (HANDLE hRt = CreateRemoteThread(pi.hProcess, nullptr, 0, pLoadLib, remMem, 0, nullptr)) {
+                                    WaitForSingleObject(hRt, 4000);
+                                    CloseHandle(hRt);
+                                    injectedOk = true;
+                                }
+                            }
+                        }
+                        VirtualFreeEx(pi.hProcess, remMem, 0, MEM_RELEASE);
+                    }
+
+                    // Drain ConPTY output on a reader thread while driving real keystrokes
+                    struct ReaderCtx { HANDLE hPipe; std::string data; };
+                    ReaderCtx rctx{ outR, {} };
+                    HANDLE hReader = CreateThread(nullptr, 0, [](LPVOID lp) -> DWORD {
+                        auto* c = static_cast<ReaderCtx*>(lp);
+                        char buf[4096];
+                        DWORD n = 0;
+                        while (ReadFile(c->hPipe, buf, sizeof(buf), &n, nullptr) && n > 0) {
+                            c->data.append(buf, n);
+                        }
+                        return 0;
+                    }, &rctx, 0, nullptr);
+
+                    // Wait up to 6s for PowerShell prompt (and DeferredInitThread hook installation)
+                    for (int t = 0; t < 60; ++t) {
+                        Sleep(100);
+                        if (rctx.data.find("> ") != std::string::npos) break;
+                    }
+                    Sleep(300);
+
+                    const size_t markBeforeInput = rctx.data.size();
+                    auto sendRaw = [&](const char* s, DWORD len) {
+                        DWORD wr = 0;
+                        WriteFile(inW, s, len, &wr, nullptr);
+                        Sleep(140);
+                    };
+
+                    // Type 'a' + 4x Apple Logo (U+F8FF = UTF-8 EF A3 BF) + Backspace + 'b'
+                    sendRaw("a", 1);
+                    for (int k = 0; k < 4; ++k) {
+                        sendRaw("\xEF\xA3\xBF", 3);
+                    }
+                    sendRaw("\x7F", 1); // Backspace deletes 4th apple
+                    sendRaw("b", 1);
+                    Sleep(250);
+
+                    const size_t markAfterInput = rctx.data.size();
+                    // Clean exit
+                    sendRaw("\x03", 1);
+                    sendRaw("exit\r", 5);
+                    WaitForSingleObject(pi.hProcess, 4000);
+                    TerminateProcess(pi.hProcess, 0);
+
+                    ClosePseudoConsole(hpc); hpc = nullptr;
+                    CloseHandle(inW); inW = nullptr;
+                    if (hReader) {
+                        WaitForSingleObject(hReader, 2000);
+                        CloseHandle(hReader);
+                    }
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                    DeleteProcThreadAttributeList(attrList);
+
+                    // Inspect captured VT output strictly between markBeforeInput and markAfterInput
+                    const std::string slice = (markAfterInput >= markBeforeInput && markAfterInput <= rctx.data.size())
+                        ? rctx.data.substr(markBeforeInput, markAfterInput - markBeforeInput)
+                        : std::string{};
+
+                    // Count UTF-8 U+F8FF occurrences and ANY `<ESC>[<digits>C` cursor-right jump after first apple!
+                    size_t firstApplePos = slice.find("\xEF\xA3\xBF");
+                    for (size_t pos = 0; (pos = slice.find("\xEF\xA3\xBF", pos)) != std::string::npos; pos += 3u) {
+                        ++appleCount;
+                    }
+                    if (firstApplePos != std::string::npos) {
+                        for (size_t pos = firstApplePos; pos + 3u < slice.size(); ++pos) {
+                            if (slice[pos] == '\x1B' && slice[pos + 1u] == '[') {
+                                size_t j = pos + 2u;
+                                while (j < slice.size() && slice[j] >= '0' && slice[j] <= '9') ++j;
+                                if (j > pos + 2u && j < slice.size() && slice[j] == 'C') {
+                                    ++driftEscCount;
+                                }
+                            }
+                        }
+                    }
+
+                    liveZeroDriftOk = injectedOk && (appleCount >= 4) && (driftEscCount == 0);
+                    if (!liveZeroDriftOk) {
+                        printf("  [DBG] Test 24D ConPTY: injected=%d apples=%d driftEscC=%d sliceLen=%zu\n",
+                               injectedOk ? 1 : 0, appleCount, driftEscCount, slice.size());
+                    }
+                } else {
+                    DeleteProcThreadAttributeList(attrList);
+                }
+            }
+            if (hpc)  ClosePseudoConsole(hpc);
+            if (inR)  CloseHandle(inR);
+            if (inW)  CloseHandle(inW);
+            if (outR) CloseHandle(outR);
+            if (outW) CloseHandle(outW);
+
+            CHECK(liveZeroDriftOk,
+                  "Live ConPTY PowerShell 5.1 (PSReadLine 2.0.0) + injected saeot_hook64.dll emits ZERO <ESC>[NC caret drift across 4x U+F8FF + Backspace");
+        }
+        scopedShared.Close();
+    }
+#endif
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -15741,6 +16066,7 @@ int main(int argc, char** argv) {
     TestOfficeClickToRunAndUacFreeVerification();
     TestExternalFreeTypeAndJetBrainsUpdater();
     TestMonospaceSymbolFittingAndTerminalCaretParity();
+    TestWinPowerShellPsReadLineCaretDriftCompat();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

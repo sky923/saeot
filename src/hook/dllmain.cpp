@@ -7,6 +7,7 @@
 #include "titlebar_hook.h"
 #include "tsf_subword_hook.h"
 #include "process_hook.h"
+#include "psreadline_hook.h"
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_process_probe.h"
@@ -544,6 +545,57 @@ static bool InitializeAllHooksInternal(bool standaloneMode) {
     // and Titlebar hooks eliminates crashes & Safe Mode prompts while delivering full macOS rendering!
     const bool officeClickToRun = !standaloneMode && IsCurrentProcessOfficeClickToRun();
 
+    // Ultra-lightweight Console-Only Mode for interactive Windows PowerShell 5.1 (`powershell.exe`):
+    // Skips FreeType engine and all GDI/DirectWrite/D2D/GDI+/Titlebar/TSF/Process/LoadLibraryExW
+    // hooks; installs ONLY the 5 tiny kernelbase console hooks that self-activate strictly when
+    // Windows 11's buggy PSReadLine 2.0.0 IL signature is mapped (0ms impact, auto no-op on 2.1+).
+    const bool psConsoleOnly = !standaloneMode && IsWinPowerShellProcessName(procName);
+    if (psConsoleOnly) {
+        const wchar_t* psCmd = GetCommandLineW();
+        if (!psCmd || !IsInteractiveWinPowerShellCommandLine(psCmd)) {
+            if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
+                InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);
+            }
+            state.shared.Close();
+            state.initialized.store(false);
+            return false;
+        }
+        WaitForLoaderLockDrain();
+        if (IsHookProcessTerminating()) {
+            state.initialized.store(false);
+            return false;
+        }
+        MH_STATUS mhInit = MH_Initialize();
+        if (mhInit != MH_OK) {
+            if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
+                InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);
+            }
+            state.shared.Close();
+            state.initialized.store(false);
+            return false;
+        }
+        const bool psrlOk = InstallPsReadLineConsoleHooks();
+        MH_STATUS mhApply = psrlOk ? MH_ApplyQueued() : MH_ERROR_NOT_CREATED;
+        if (mhApply != MH_OK) {
+            UninstallPsReadLineConsoleHooks();
+            MH_Uninitialize();
+            if (state.shared.IsValid() && !state.shared.IsReadOnly() && state.registeredInShared.exchange(false)) {
+                InterlockedDecrement(&state.shared.Get()->activeHookedProcesses);
+            }
+            state.shared.Close();
+            state.initialized.store(false);
+            return false;
+        }
+        DiagEvent okEv{};
+        okEv.level    = DiagLevel::Info;
+        okEv.category = L"HOOK_INIT";
+        okEv.event    = L"hook_init_ok";
+        okEv.site     = L"InitializeAllHooksInternal";
+        okEv.detail   = L"Hooks active: psConsoleOnly=1, psreadline=1";
+        LogDiagEvent(okEv, state.shared.IsValid() ? &state.shared : nullptr);
+        return true;
+    }
+
     // IMPORTANT COMPATIBILITY RULE:
     // NEVER call SetProcessDpiAwarenessContext(UNAWARE_GDISCALED) at process level inside DllMain
     // or DeferredInitThread! Modern apps (Chrome, Edge, Firefox, Electron, Qt, Java, WPF, games)
@@ -715,6 +767,7 @@ static void ShutdownAllHooksInternal() {
         g_targetLoadLibraryExW = nullptr;
     }
 
+    UninstallPsReadLineConsoleHooks();
     UninstallProcessHooks();
     UninstallTsfSubwordHook();
     UninstallTitlebarHooks();
@@ -951,6 +1004,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             // Renderer (--type=renderer) and main GPU/CEF UI processes DO proceed and render in Safe Font-Only Mode.
             const wchar_t* cmdLine = GetCommandLineW();
             if (cmdLine && saeot::IsNonRenderingChromiumSubprocessCommandLine(cmdLine)) {
+                return TRUE;
+            }
+            if (saeot::IsWinPowerShellProcessName(proc) &&
+                (!cmdLine || !saeot::IsInteractiveWinPowerShellCommandLine(cmdLine))) {
                 return TRUE;
             }
 

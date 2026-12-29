@@ -37,6 +37,7 @@ struct HookRuntimeState {
     bool IsGdiPlusActive() noexcept;
     bool IsExternalFreeTypeActive() noexcept;
     bool IsTitlebarOverlayActive() noexcept;
+    bool IsPsReadLineCompatActive() noexcept;
 
     SaeotConfig GetEffectiveConfig() noexcept;
     LONG GetCurrentGeneration() noexcept;

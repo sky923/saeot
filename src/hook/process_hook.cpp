@@ -231,7 +231,10 @@ bool ShouldEarlyInjectTargetExe(const std::wstring& exePath, const std::wstring&
     const bool isInteractiveJavaUi =
         IsJavaConsoleLauncherProcessName(baseLower) &&
         IsInteractiveJavaUiCommandLine(cmdLine, exePath);
-    if (!pe.IsGuiSubsystem() && !isInteractiveJavaUi) {
+    const bool isInteractiveWinPs =
+        IsWinPowerShellProcessName(baseLower) &&
+        IsInteractiveWinPowerShellCommandLine(cmdLine);
+    if (!pe.IsGuiSubsystem() && !isInteractiveJavaUi && !isInteractiveWinPs) {
         return false;
     }
     // Never pre-entry APC inject Microsoft Office Click-to-Run (.c2r) or embedded Detours (.detourc)

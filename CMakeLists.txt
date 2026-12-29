@@ -133,6 +133,7 @@ add_library(saeot_common STATIC
     src/common/saeot_i18n_zh_tw.cpp
     src/common/saeot_process_probe.h
     src/common/saeot_process_probe.cpp
+    src/common/saeot_psreadline_compat.h
     src/common/saeot_symbols_font.h
     src/common/saeot_symbols_font.cpp
     src/common/saeot_font_sub.h
@@ -209,6 +210,8 @@ set(SAEOT_HOOK_SOURCES
     src/hook/tsf_subword_hook.cpp
     src/hook/process_hook.h
     src/hook/process_hook.cpp
+    src/hook/psreadline_hook.h
+    src/hook/psreadline_hook.cpp
     src/hook/dllmain.cpp
     src/hook/saeot_hook.rc
 )
