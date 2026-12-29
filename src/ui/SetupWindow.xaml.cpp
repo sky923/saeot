@@ -111,6 +111,7 @@ void SetupWindow::ConfigureChrome() {
         if (auto xr = SetupRootGrid().XamlRoot()) {
             xr.Changed([this](XamlRoot const&, XamlRootChangedEventArgs const&) {
                 UpdateBrandIconsForCurrentDpi();
+                UpdateMinWindowSizeForCurrentDpi();
             });
         }
     });
@@ -147,9 +148,8 @@ void SetupWindow::ConfigureChrome() {
     if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
         presenter.IsResizable(true);
         presenter.IsMaximizable(false);
-        presenter.PreferredMinimumWidth(MulDiv(520, static_cast<int>(dpi), 96));
-        presenter.PreferredMinimumHeight(MulDiv(440, static_cast<int>(dpi), 96));
     }
+    UpdateMinWindowSizeForCurrentDpi();
 
     HMONITOR mon = m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST)
                           : MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
@@ -158,6 +158,25 @@ void SetupWindow::ConfigureChrome() {
         int cx = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - physW) / 2;
         int cy = mi.rcWork.top  + ((mi.rcWork.bottom - mi.rcWork.top) - physH) / 2;
         appWin.Move({ cx, cy });
+    }
+}
+
+void SetupWindow::UpdateMinWindowSizeForCurrentDpi() {
+    auto appWin = AppWindow();
+    if (!appWin) return;
+    UINT dpi = 96u;
+    if (auto xr = SetupRootGrid().XamlRoot()) {
+        const double rs = xr.RasterizationScale();
+        if (rs > 0.0) dpi = static_cast<UINT>(std::lround(rs * 96.0));
+    } else if (m_hwnd) {
+        dpi = GetDpiForWindow(m_hwnd);
+    } else {
+        dpi = GetDpiForSystem();
+    }
+    if (dpi < 96u || dpi > 576u) dpi = 96u;
+    if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
+        presenter.PreferredMinimumWidth(MulDiv(520, static_cast<int>(dpi), 96));
+        presenter.PreferredMinimumHeight(MulDiv(440, static_cast<int>(dpi), 96));
     }
 }
 

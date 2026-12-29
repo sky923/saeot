@@ -501,6 +501,7 @@ private:
     saeot::UpdateDialogPolicy BuildUpdatePolicy() const;
     void SyncCachedUpdateFromBackend();
     void UpdateTitleBarBrandIconForCurrentDpi();
+    void UpdateMinWindowSizeForCurrentDpi();
     void SyncUpdatePageUi();
     void StartUpdateCheck(bool isInitial);
     void StartUpgradeFlow();

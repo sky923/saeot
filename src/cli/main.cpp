@@ -116,53 +116,10 @@ bool RunHiddenCommand(const std::wstring& cmdLine, DWORD* outExitCode = nullptr)
     return code == 0;
 }
 
-bool AnyProcessNameRunning(const wchar_t* const* names, size_t count) {
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return true; // Conservative fallback
-    bool found = false;
-    PROCESSENTRY32W pe{};
-    pe.dwSize = sizeof(pe);
-    if (Process32FirstW(snap, &pe)) {
-        do {
-            for (size_t i = 0; i < count; ++i) {
-                if (_wcsicmp(pe.szExeFile, names[i]) == 0) {
-                    found = true;
-                    break;
-                }
-            }
-        } while (!found && Process32NextW(snap, &pe));
-    }
-    CloseHandle(snap);
-    return found;
-}
-
 void StopRunningDaemons() {
-    HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Local\\SaeotDaemonStopEvent");
-    if (ev) {
-        SetEvent(ev);
-        CloseHandle(ev);
-        Sleep(350);
-    }
-
-    HWND trayWnd = FindWindowW(kTrayWindowClass, nullptr);
-    if (trayWnd) {
-        PostMessageW(trayWnd, WM_CLOSE, 0, 0);
-        Sleep(200);
-    }
-
-    static constexpr const wchar_t* kSaeotProcs[] = {
-        L"saeot_helper32.exe", L"saeot_svc.exe", L"saeot_tray.exe",
-        L"winfont_helper32.exe", L"winfont_svc.exe", L"winfont_tray.exe"
-    };
-    if (!AnyProcessNameRunning(kSaeotProcs, _countof(kSaeotProcs))) {
-        return; // Already stopped cleanly — avoid spawning 6 redundant taskkill processes under rapid CLI loops!
-    }
-
-    for (const wchar_t* proc : kSaeotProcs) {
-        if (AnyProcessNameRunning(&proc, 1)) {
-            RunHiddenCommand(std::wstring(L"taskkill /F /IM ") + proc);
-        }
-    }
+    // Use wizard-safe PID-aware shutdown (NEVER blind `taskkill /F /IM saeot_tray.exe`, which
+    // would kill an active WinUI 3 `saeot_tray.exe --setup-wizard` installer/uninstaller!).
+    setup::StopExistingSaeotProcessesExceptSelf();
 }
 
 void StartDaemons(bool openPreview = false, int openPageIdx = 0) {

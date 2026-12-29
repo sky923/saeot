@@ -992,6 +992,18 @@ void HandleInteractiveDragStep(HWND hwnd, const WINDOWPOS* wp) noexcept {
 
     if (!inSizeMove || !isVisible || inHandoff) return;
 
+    // Cross-monitor mixed-DPI transition during interactive drag (especially critical for System-Aware
+    // apps like Notepad++ and DPI-Unaware windows, which NEVER receive WM_DPICHANGED when crossing
+    // from e.g. a 100% 2K monitor onto a 150%/200% 4K monitor!):
+    // Hand off briefly to native DWM for 1 frame so UpdateTitlebarForWindow re-renders at the new
+    // monitor's physical DPI and re-anchors dragAnchorLog/Phys/Dpi instead of applying Monitor A's
+    // stale coordinate ratio on Monitor B!
+    const UINT liveMonDpi = ResolveWindowPhysicalMonitorDpi(hwnd);
+    if (liveMonDpi != monPhysDpi) {
+        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/true, HandoffSettleMode::QuickFrame);
+        return;
+    }
+
     // Tear-off unmaximize drag (dragging a Maximized window downward) changes IsZoomed and jumps size:
     // skip applying stale maximized relOffsetX/relOffsetY so WM_WINDOWPOSCHANGED recomputes exact restored rect!
     const bool isZoomedNow = (IsZoomed(hwnd) != FALSE);
@@ -1469,10 +1481,12 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
             bool inSizeMove = false;
             bool driftedPureMove = false;
             bool driftedSizeOrZoom = false;
+            bool dpiChanged = false;
             bool configChanged = false;
             RECT curWinRc{};
             const bool haveRc = (GetWindowRect(owner, &curWinRc) != FALSE);
             const bool isZoomedNow = (IsZoomed(owner) != FALSE);
+            const UINT liveMonDpi = ResolveWindowPhysicalMonitorDpi(owner);
             const uint32_t curGen = static_cast<uint32_t>(GetHookState().GetCurrentGeneration());
             {
                 std::lock_guard<std::mutex> lock(g_overlayMutex);
@@ -1482,6 +1496,9 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
                     if (it->second.visible && it->second.lastConfigGen != curGen) {
                         configChanged = true;
                     }
+                    if (!inSizeMove && it->second.visible && it->second.lastDpi != liveMonDpi) {
+                        dpiChanged = true;
+                    }
                     if (!inSizeMove && haveRc && it->second.visible && it->second.hasBaselineGeom &&
                         !EqualRect(&curWinRc, &it->second.lastWinRc))
                     {
@@ -1489,7 +1506,7 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
                         const int curH  = curWinRc.bottom - curWinRc.top;
                         const int prevW = it->second.lastWinRc.right - it->second.lastWinRc.left;
                         const int prevH = it->second.lastWinRc.bottom - it->second.lastWinRc.top;
-                        if (curW == prevW && curH == prevH && isZoomedNow == it->second.lastZoomed) {
+                        if (curW == prevW && curH == prevH && isZoomedNow == it->second.lastZoomed && !dpiChanged) {
                             driftedPureMove = true;
                         } else {
                             driftedSizeOrZoom = true;
@@ -1507,6 +1524,10 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
                 if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::WatchdogConfig", ex);
                 return 0;
             }
+            if (dpiChanged || driftedSizeOrZoom) {
+                EnterNativeHandoff(owner, false, HandoffSettleMode::QuickFrame);
+                return 0;
+            }
             if (driftedPureMove) {
                 // Pure translation outside WM_ENTERSIZEMOVE (e.g. custom drag via MoveWindow/SetWindowPos):
                 // sync overlay position seamlessly without hiding it or flashing native DWM caption!
@@ -1514,9 +1535,6 @@ LRESULT CALLBACK OverlayWndProc(HWND hwndOverlay, UINT msg, WPARAM wParam, LPARA
                 SafeUpdateTitlebar(owner, WM_MOVE, 0, &ex);
                 if (ex != 0) GetHookState().RecordFaultAndTripBreaker(L"Titlebar::WatchdogMove", ex);
                 return 0;
-            }
-            if (driftedSizeOrZoom) {
-                EnterNativeHandoff(owner, false, HandoffSettleMode::QuickFrame);
             }
             return 0;
         }
@@ -2373,7 +2391,9 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
     if (IsExcludedCustomChromeClass(hwnd)) return;
 
     if (triggerMsg == WM_DPICHANGED || triggerMsg == WM_DISPLAYCHANGE) {
-        EnterNativeHandoff(hwnd, false, HandoffSettleMode::QuickFrame);
+        // Preserve inSizeMove across WM_DPICHANGED so dragging a window from a 2K monitor to a 4K
+        // monitor keeps synchronous 1:1 tracking active after the 1-frame QuickFrame settle!
+        EnterNativeHandoff(hwnd, /*keepInSizeMove=*/(triggerMsg == WM_DPICHANGED), HandoffSettleMode::QuickFrame);
         return;
     }
 
@@ -2489,12 +2509,24 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
 
     // Evaluate Snap Bar once cleanly before acquiring g_overlayMutex (avoids duplicate cursorDy mutation).
     bool inDragTracked = false;
+    bool needRefreshDragAnchor = false;
     {
         std::lock_guard<std::mutex> lock(g_overlayMutex);
         auto it = g_overlays.find(hwnd);
         if (it != g_overlays.end() && it->second.inSizeMove) {
             inDragTracked = true;
+            if (it->second.dragMonPhysDpi != dpi || triggerMsg == kMsgOverlayReveal) {
+                needRefreshDragAnchor = true;
+            }
         }
+    }
+    RECT freshDragLogRc{};
+    UINT freshDragWinLogDpi = 96u;
+    if (needRefreshDragAnchor) {
+        ScopedWindowDpiContext winScope(hwnd);
+        GetWindowRect(hwnd, &freshDragLogRc);
+        freshDragWinLogDpi = g_pGetDpiForWindow ? g_pGetDpiForWindow(hwnd) : 96u;
+        if (freshDragWinLogDpi == 0u) freshDragWinLogDpi = 96u;
     }
     if (inDragTracked && triggerMsg != kMsgOverlayReveal &&
         EvaluateDragSnapBarState(hwnd, true, ownerWinRc.top, /*allowInlineReveal=*/false))
@@ -2677,6 +2709,18 @@ void UpdateTitlebarForWindow(HWND hwnd, UINT triggerMsg, WPARAM wParam) {
                 st.relOffsetX    = capRc.left - ownerWinRc.left;
                 st.relOffsetY    = capRc.top  - ownerWinRc.top;
                 st.lastDpi       = dpi;
+                if (st.inSizeMove && needRefreshDragAnchor) {
+                    st.dragAnchorLogX     = freshDragLogRc.left;
+                    st.dragAnchorLogY     = freshDragLogRc.top;
+                    st.dragAnchorLogW     = freshDragLogRc.right - freshDragLogRc.left;
+                    st.dragAnchorLogH     = freshDragLogRc.bottom - freshDragLogRc.top;
+                    st.dragAnchorPhysX    = ownerWinRc.left;
+                    st.dragAnchorPhysY    = ownerWinRc.top;
+                    st.dragWinLogDpi      = freshDragWinLogDpi;
+                    st.dragMonPhysDpi     = dpi;
+                    st.dragScaleLogToPhys = (freshDragWinLogDpi != dpi) ||
+                        (std::abs((ownerWinRc.right - ownerWinRc.left) - st.dragAnchorLogW) > 4);
+                }
                 st.lastFgColor   = fgColor;
                 st.lastOwnerAlpha = ownerAlpha;
                 st.lastConfigGen = cfgGen;

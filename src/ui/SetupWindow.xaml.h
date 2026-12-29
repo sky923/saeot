@@ -29,6 +29,7 @@ struct SetupWindow : SetupWindowT<SetupWindow> {
 private:
     void ConfigureChrome();
     void UpdateBrandIconsForCurrentDpi();
+    void UpdateMinWindowSizeForCurrentDpi();
     void UpdateStepUi();
     void StartSetupWorker();
     void FinishAndClose(int exitCode);

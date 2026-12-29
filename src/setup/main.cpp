@@ -248,11 +248,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     }
 
     if (!stageDir.empty()) {
-        DeleteDirectoryRecursiveBestEffort(stageDir);
+        // Give Windows a brief moment to release WinUI 3 DLL image mappings after the child wizard exits.
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            DeleteDirectoryRecursiveBestEffort(stageDir);
+            if (GetFileAttributesW(stageDir.c_str()) == INVALID_FILE_ATTRIBUTES) break;
+            Sleep(200);
+        }
     }
 
-    // Fallback safety: if WinUI 3 wizard could not launch (e.g., stripped OS / missing DLLs in silent mode),
-    // execute core setup directly in silent mode or report a clear error in interactive mode.
+    // Fallback safety: if WinUI 3 wizard could not launch (e.g., stripped OS / broken partial install),
+    // execute core setup directly in silent mode, or offer direct in-process uninstall in interactive mode.
     if (!launchedUi) {
         if (opts.silent) {
             std::wstring err;
@@ -261,6 +266,34 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                 : PerformSystemInstall(opts, korean, progressToConsole, err);
             exitCode = ok ? 0 : 1;
             if (!ok && !err.empty()) PrintConsoleW(L"  [ERROR] " + err + L"\n");
+        } else if (opts.uninstall) {
+            std::wstring prompt = std::wstring(i18n::PickActive5(
+                L"제거 마법사 UI를 시작하지 못했습니다. 새옷 (saeot)을 바로 제거하시겠습니까?\n\n설치 위치: ",
+                L"The uninstall wizard UI could not start. Uninstall saeot directly now?\n\nInstall Location: ",
+                L"アンインストールウィザード UI を起動できませんでした。今すぐ saeot を直接アンインストールしますか？\n\nインストール先: ",
+                L"无法启动卸载向导界面。是否立即直接卸载 saeot？\n\n安装位置: ",
+                L"無法啟動解除安裝精靈介面。是否立即直接解除安裝 saeot？\n\n安裝位置: ")) + opts.installDir;
+            if (MessageBoxW(nullptr, prompt.c_str(), L"새옷 (saeot) Uninstall", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                if (opts.userDataPolicy == UninstallUserDataPolicy::Ask) {
+                    opts.userDataPolicy = UninstallUserDataPolicy::Delete;
+                }
+                std::wstring err;
+                UninstallCleanupReport rpt{};
+                const bool ok = PerformSystemUninstall(opts, korean, progressToConsole, err, &rpt);
+                exitCode = ok ? 0 : 1;
+                MessageBoxW(nullptr,
+                    ok ? i18n::PickActive5(
+                             L"새옷 (saeot) 제거 및 Windows 순정 복원이 완료되었습니다.",
+                             L"saeot has been uninstalled and native Windows rendering restored.",
+                             L"saeot のアンインストールと Windows 標準設定への復元が完了しました。",
+                             L"已完成 saeot 卸载并恢复 Windows 原生设置。",
+                             L"已完成 saeot 解除安裝並還原 Windows 預設設定。")
+                       : (err.empty() ? L"Uninstall failed." : err.c_str()),
+                    L"새옷 (saeot) Uninstall",
+                    MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONERROR));
+            } else {
+                exitCode = 1;
+            }
         } else {
             std::wstring msg = std::wstring(i18n::PickActive5(
                 L"WinUI 3 설치 마법사를 시작하지 못했습니다.\n\n",

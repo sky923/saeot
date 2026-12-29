@@ -95,6 +95,14 @@ bool LoadEmbeddedPayloadFromExePath(const std::wstring& exePath, bool korean, st
 // Returns true for hook/helper/service binaries that must NEVER be dropped into %TEMP% for WinUI 3 wizard staging.
 bool IsSetupTempExcludedBinary(const std::wstring& relPath) noexcept;
 
+// Returns true for files in installDir that should be skipped when staging the WinUI 3 uninstall UI
+// (hook/helper/service binaries, saeot_setup.exe itself, and transient *.old.* / *.bak.* hot-swap files).
+bool IsSetupUninstallTempExcludedFile(const std::wstring& relPath) noexcept;
+
+// Returns true if a running process command line belongs to an active WinUI 3 Setup/Uninstall wizard
+// (`saeot_tray.exe --setup-wizard ...`), which MUST NEVER be terminated by daemon stop/uninstall routines!
+bool IsSetupWizardCommandLine(const std::wstring& cmdLine) noexcept;
+
 // Returns install priority tier: 0 = core paired UI/XBF/service/primary hook, 1 = runtime/lang/docs, 2 = optional WoW64 helper.
 int InstallFilePriority(const std::wstring& relPath) noexcept;
 
@@ -128,7 +136,7 @@ bool PerformSystemInstall(
     const SetupProgressCallback& onProgress,
     std::wstring& outErr);
 
-// Full System Uninstall (runs saeot_cli uninstall, removes metadata/PATH/shortcuts, cleans data dirs & installDir).
+// Full System Uninstall (in-process engine stop, task/registry/PATH/shortcut/cache/data & installDir cleanup).
 bool PerformSystemUninstall(
     const SetupOptions& opts,
     bool korean,

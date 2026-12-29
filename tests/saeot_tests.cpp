@@ -16115,6 +16115,135 @@ static void TestMultiMonitorAndSettingsHardening() {
     }
 }
 
+// ============================================================================
+// Test 27: Per-Monitor Mixed-DPI Multi-Monitor Rendering & Uninstaller Hardening
+// ============================================================================
+static void TestPerMonitorMixedDpiAndUninstallerHardening() {
+    printf("\n[Test 27] Per-Monitor Mixed-DPI Multi-Monitor & Uninstaller Wizard Hardening\n");
+
+    // 27A. Per-monitor mixed-DPI WinUI metric font height (prevents 4K secondary monitors from shrinking to 96 DPI!)
+    {
+        // Primary = 96 DPI (100%), Secondary 4K = 192 DPI (200%): native 9pt @ 192 DPI -> -24px.
+        // User overrides to 11pt -> must scale proportionally to -29px (NOT -15px primary 96-DPI size!).
+        const LONG h4k200 = ComputePerMonitorMetricFontHeight(-24, 11, 9, 0u, 96u);
+        // Secondary 4K = 144 DPI (150%): native 9pt @ 144 DPI -> -18px. Target 12pt -> -24px.
+        const LONG h4k150 = ComputePerMonitorMetricFontHeight(-18, 12, 9, 0u, 96u);
+        // Primary 2K = 96 DPI (100%): native 9pt @ 96 DPI -> -12px. Target 12pt -> -16px.
+        const LONG h2k100 = ComputePerMonitorMetricFontHeight(-12, 12, 9, 0u, 192u);
+        // Explicit DPI (SystemParametersInfoForDpi / WindowFromDC GetDpiForWindow @ 175% = 168 DPI): 10pt -> -23px.
+        const LONG hExp168 = ComputePerMonitorMetricFontHeight(-12, 10, 9, 168u, 96u);
+        // Unchanged size preserves exact original height untouched.
+        const LONG hSame = ComputePerMonitorMetricFontHeight(-18, 9, 9, 0u, 96u);
+        // Missing origHeight (0) falls back cleanly to systemFallbackDpi.
+        const LONG hZero = ComputePerMonitorMetricFontHeight(0, 12, 9, 0u, 144u);
+
+        CHECK(h4k200 == -29 && h4k150 == -24 && h2k100 == -16 &&
+              hExp168 == -23 && hSame == -18 && hZero == -24,
+              "ComputePerMonitorMetricFontHeight preserves secondary monitor DPI (100%/150%/175%/200%) without primary-DPI distortion");
+    }
+
+    // 27B. GDI+ mixed-DPI secondary monitor compatibility (GetDeviceCaps primary DPI vs GetDpiForWindow monitor DPI)
+    {
+        const bool gdipMixedOk =
+             IsGdiPlusDpiCompatibleWithDc(144.0f, 144.0f, 96, 96, 144u) &&   // 4K 150% secondary beside 100% primary
+             IsGdiPlusDpiCompatibleWithDc(192.0f, 192.0f, 96, 96, 192u) &&   // 4K 200% secondary beside 100% primary
+             IsGdiPlusDpiCompatibleWithDc(96.0f,  96.0f,  192, 192, 96u) &&  // 2K 100% secondary beside 200% primary
+             IsGdiPlusDpiCompatibleWithDc(120.0f, 120.0f, 120, 120, 0u) &&   // Memory DC matching primary DPI
+            !IsGdiPlusDpiCompatibleWithDc(300.0f, 300.0f, 96, 96, 144u) &&   // Reject mismatched printer/scaled DPI
+            !IsGdiPlusDpiCompatibleWithDc(144.0f, 96.0f,  96, 96, 144u);     // Reject anisotropic DPI
+
+        CHECK(gdipMixedOk,
+              "IsGdiPlusDpiCompatibleWithDc accepts mixed-DPI secondary monitor windows while still rejecting printers & anisotropic DCs");
+    }
+
+    // 27C. Uninstaller wizard self-preservation, staging filter & zero-suicide in-process cleanup contract
+    {
+        const bool cmdDetectOk =
+             setup::IsSetupWizardCommandLine(L"\"C:\\Users\\test\\AppData\\Local\\Temp\\saeot-uninst-ui-123\\saeot_tray.exe\" --setup-wizard --uninstall") &&
+             setup::IsSetupWizardCommandLine(L"saeot_tray.exe --SETUP-WIZARD --dir=\"C:\\Program Files\\saeot\"") &&
+            !setup::IsSetupWizardCommandLine(L"\"C:\\Program Files\\saeot\\saeot_tray.exe\" --preview") &&
+            !setup::IsSetupWizardCommandLine(L"");
+
+        const bool exclFilterOk =
+             setup::IsSetupUninstallTempExcludedFile(L"saeot_setup.exe") &&
+             setup::IsSetupUninstallTempExcludedFile(L"saeot_cli.exe") &&
+             setup::IsSetupUninstallTempExcludedFile(L"saeot_svc.exe") &&
+             setup::IsSetupUninstallTempExcludedFile(L"saeot_hook64.dll") &&
+             setup::IsSetupUninstallTempExcludedFile(L"saeot_hook32.dll") &&
+             setup::IsSetupUninstallTempExcludedFile(L"saeot_helper32.exe") &&
+             setup::IsSetupUninstallTempExcludedFile(L"saeot_tray.exe.old.123456") &&
+             setup::IsSetupUninstallTempExcludedFile(L"MainWindow.xbf.bak.999") &&
+            !setup::IsSetupUninstallTempExcludedFile(L"saeot_tray.exe") &&
+            !setup::IsSetupUninstallTempExcludedFile(L"MainWindow.xbf") &&
+            !setup::IsSetupUninstallTempExcludedFile(L"resources.pri");
+
+        // Isolated staging test: CopyWinUiRuntimeForUninstallToDir copies WinUI UI files while skipping
+        // saeot_setup.exe (28MB), hooks/CLI/service binaries, and *.old.* hot-swap leftovers!
+        wchar_t tmpRoot[MAX_PATH]{};
+        GetTempPathW(_countof(tmpRoot), tmpRoot);
+        const std::wstring base = std::wstring(tmpRoot) + L"saeot_test27_uninst_" + std::to_wstring(GetCurrentProcessId());
+        const std::wstring fakeInstall = base + L"\\install";
+        const std::wstring fakeStage   = base + L"\\stage";
+        setup::DeleteDirectoryRecursiveBestEffort(base);
+        setup::CreateDirectoriesRecursive(fakeInstall);
+
+        auto touchFile = [](const std::wstring& p) {
+            HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                DWORD wr = 0;
+                WriteFile(h, "ok", 2, &wr, nullptr);
+                CloseHandle(h);
+            }
+        };
+        touchFile(fakeInstall + L"\\saeot_tray.exe");
+        touchFile(fakeInstall + L"\\MainWindow.xbf");
+        touchFile(fakeInstall + L"\\saeot_setup.exe");
+        touchFile(fakeInstall + L"\\saeot_cli.exe");
+        touchFile(fakeInstall + L"\\saeot_hook64.dll");
+        touchFile(fakeInstall + L"\\saeot_tray.exe.old.42");
+
+        std::wstring stageErr;
+        const bool copiedOk = setup::CopyWinUiRuntimeForUninstallToDir(fakeInstall, fakeStage, stageErr);
+        const bool stagingLayoutOk =
+            copiedOk &&
+            GetFileAttributesW((fakeStage + L"\\saeot_tray.exe").c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW((fakeStage + L"\\MainWindow.xbf").c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW((fakeStage + L"\\saeot_setup.exe").c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW((fakeStage + L"\\saeot_cli.exe").c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW((fakeStage + L"\\saeot_hook64.dll").c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW((fakeStage + L"\\saeot_tray.exe.old.42").c_str()) == INVALID_FILE_ATTRIBUTES;
+        setup::DeleteDirectoryRecursiveBestEffort(base);
+
+        // Regression contract: neither setup_core.cpp nor cli/main.cpp may ever kill the running uninstall wizard!
+        auto findRepoFile = [](const wchar_t* rel) -> std::wstring {
+            std::wstring dir = GetExecutableDirectory();
+            for (int up = 0; up < 5; ++up) {
+                std::wstring cand = dir + L"\\" + rel;
+                if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) return cand;
+                size_t sl = dir.find_last_of(L"\\/");
+                if (sl == std::wstring::npos) break;
+                dir.resize(sl);
+            }
+            return {};
+        };
+        bool noSelfKillContractOk = true;
+        const std::wstring setupCorePath = findRepoFile(L"src\\setup\\setup_core.cpp");
+        const std::wstring cliMainPath   = findRepoFile(L"src\\cli\\main.cpp");
+        if (!setupCorePath.empty() && !cliMainPath.empty()) {
+            std::ifstream fs(setupCorePath), fc(cliMainPath);
+            const std::string setupSrc((std::istreambuf_iterator<char>(fs)), std::istreambuf_iterator<char>());
+            const std::string cliSrc((std::istreambuf_iterator<char>(fc)), std::istreambuf_iterator<char>());
+            noSelfKillContractOk =
+                (setupSrc.find("uninstall --from-setup") == std::string::npos) &&
+                (setupSrc.find("StopExistingSaeotProcessesExceptSelf();") != std::string::npos) &&
+                (cliSrc.find("L\"taskkill /F /IM") == std::string::npos);
+        }
+
+        CHECK(cmdDetectOk && exclFilterOk && stagingLayoutOk && noSelfKillContractOk,
+              "Uninstaller executes in-process without wizard-killing taskkill/saeot_cli & stages clean minimal WinUI runtime");
+    }
+}
+
 int main(int argc, char** argv) {
     // Live Windows 11 kernel ACG (ProcessDynamicCodePolicy::ProhibitDynamicCode) child probe for Test 12
     if (argc >= 2 && std::strcmp(argv[1], "--test-acg-child") == 0) {
@@ -16384,6 +16513,7 @@ int main(int argc, char** argv) {
     TestWinPowerShellPsReadLineCaretDriftCompat();
     TestConsoleScintillaSubwordAndMaximizedTitlebar();
     TestMultiMonitorAndSettingsHardening();
+    TestPerMonitorMixedDpiAndUninstallerHardening();
 
     printf("\n=============================================================\n");
     printf("  SUMMARY: %d PASSED, %d FAILED\n", g_passed, g_failed);

@@ -3,6 +3,7 @@
 #include "../common/saeot_diag.h"
 #include "../common/saeot_font_sub.h"
 #include "../common/saeot_process_probe.h"
+#include "../common/saeot_titlebar_layout.h"
 #include "../engine/macos_color_emoji.h"
 
 #include <d2d1.h>
@@ -983,8 +984,18 @@ static bool TryDrawGdiPlusTextViaMacOS(
     if (gpDpiX > 1.0f && gpDpiY > 1.0f) {
         const int dcDpiX = GetDeviceCaps(hdc, LOGPIXELSX);
         const int dcDpiY = GetDeviceCaps(hdc, LOGPIXELSY);
-        if ((dcDpiX > 0 && std::fabs(gpDpiX - static_cast<float>(dcDpiX)) > 1.5f) ||
-            (dcDpiY > 0 && std::fabs(gpDpiY - static_cast<float>(dcDpiY)) > 1.5f)) {
+        UINT winDpi = 0u;
+        if (dcObjType == OBJ_DC) {
+            if (HWND hwndDc = WindowFromDC(hdc)) {
+                using PFN_GetDpiForWindow = UINT(WINAPI*)(HWND);
+                if (HMODULE hUser = GetModuleHandleW(L"user32.dll")) {
+                    if (auto pGetWinDpi = reinterpret_cast<PFN_GetDpiForWindow>(GetProcAddress(hUser, "GetDpiForWindow"))) {
+                        winDpi = pGetWinDpi(hwndDc);
+                    }
+                }
+            }
+        }
+        if (!IsGdiPlusDpiCompatibleWithDc(gpDpiX, gpDpiY, dcDpiX, dcDpiY, winDpi)) {
             g_pGdipReleaseDC(graphics, hdc);
             return false;
         }

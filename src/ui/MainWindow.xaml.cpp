@@ -537,9 +537,11 @@ MainWindow::MainWindow() {
         if (auto xr = RootGrid().XamlRoot()) {
             xr.Changed([this](XamlRoot const&, XamlRootChangedEventArgs const&) {
                 UpdateTitleBarBrandIconForCurrentDpi();
+                UpdateMinWindowSizeForCurrentDpi();
                 UpdateTitleBarResponsiveLayout(RootGrid().ActualWidth());
                 ScheduleTitleBarPassthroughUpdate();
                 ScheduleScrollDepthShadowUpdate();
+                RefreshLivePreviewBitmap(false);
             });
         }
     });
@@ -597,10 +599,7 @@ void MainWindow::ConfigureWindowChrome() {
     int physW = MulDiv(targetW, static_cast<int>(dpi), 96);
     int physH = MulDiv(targetH, static_cast<int>(dpi), 96);
 
-    if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
-        presenter.PreferredMinimumWidth(MulDiv(460, static_cast<int>(dpi), 96));
-        presenter.PreferredMinimumHeight(MulDiv(420, static_cast<int>(dpi), 96));
-    }
+    UpdateMinWindowSizeForCurrentDpi();
 
     HMONITOR mon = m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST)
                           : MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
@@ -623,6 +622,25 @@ void MainWindow::ConfigureWindowChrome() {
         auto tb = appWin.TitleBar();
         tb.ButtonBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
         tb.ButtonInactiveBackgroundColor(winrt::Microsoft::UI::Colors::Transparent());
+    }
+}
+
+void MainWindow::UpdateMinWindowSizeForCurrentDpi() {
+    auto appWin = AppWindow();
+    if (!appWin) return;
+    UINT dpi = 96u;
+    if (auto xr = RootGrid().XamlRoot()) {
+        const double rs = xr.RasterizationScale();
+        if (rs > 0.0) dpi = static_cast<UINT>(std::lround(rs * 96.0));
+    } else if (m_hwnd) {
+        dpi = GetDpiForWindow(m_hwnd);
+    } else {
+        dpi = GetDpiForSystem();
+    }
+    if (dpi < 96u || dpi > 576u) dpi = 96u;
+    if (auto presenter = appWin.Presenter().try_as<OverlappedPresenter>()) {
+        presenter.PreferredMinimumWidth(MulDiv(460, static_cast<int>(dpi), 96));
+        presenter.PreferredMinimumHeight(MulDiv(420, static_cast<int>(dpi), 96));
     }
 }
 
